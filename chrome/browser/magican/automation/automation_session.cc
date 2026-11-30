@@ -451,6 +451,13 @@ void AutomationSession::SendBootstrap(const std::string& main_session_id) {
     if (it == attachments_.end()) {
       return;
     }
+    // G3 holds for the session's own commands too: on a tab the user holds,
+    // only the read-only ones (the domain enables) are sent.
+    if (host_->registry().GetControl(it->second->target.tab) ==
+            Control::kUser &&
+        !IsAllowedUnderUserControl(method)) {
+      continue;
+    }
     SendInternal(*it->second, method, std::move(params));
   }
 }

@@ -770,5 +770,21 @@ TEST_F(MagicanAutomationSessionTest, LargeIntegersStayIntegers) {
   EXPECT_EQ(std::string::npos, raw_received_[0].find("1764600000000.0"));
 }
 
+// G3: attaching to a tab the user holds sends no write from the bootstrap.
+TEST_F(MagicanAutomationSessionTest, BootstrapSendsOnlyReadsUnderUserControl) {
+  host_.AddTab(1, "https://a.example/");
+  host_.registry().Own("thread-1", 1);
+  host_.registry().SetControl(1, Control::kUser);
+  Hello("agent-browser", R"("thread-1")");
+  AttachTo("T1");
+  std::vector<std::string> methods;
+  for (const base::DictValue& sent : host_.channels[0]->sent) {
+    methods.push_back(*sent.FindString("method"));
+  }
+  EXPECT_EQ(std::vector<std::string>({"Network.enable", "Runtime.enable",
+                                      "DOM.enable", "Page.enable"}),
+            methods);
+}
+
 }  // namespace
 }  // namespace magican::automation
