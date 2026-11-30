@@ -40,6 +40,15 @@ constexpr char kClientMagician[] = "magician";
 // (agent-browser actions.rs:8214-8221), so the parity answer stays.
 constexpr char kBridgeProduct[] = "Chrome/magicutor-bridge";
 
+// Integral numbers go out without a fraction, as JSON.stringify and content
+// write them. Base's reader keeps integers above 2^31 as doubles, and the
+// default writer would append ".0" (base/json/json_writer.cc:85-98), so
+// Date.now() would reach the client as 1764600000000.0.
+std::optional<std::string> ToJson(const base::DictValue& message) {
+  return base::WriteJsonWithOptions(
+      message, base::JSONWriter::OPTIONS_OMIT_DOUBLE_TYPE_PRESERVATION);
+}
+
 // DM8: magicutor/extension/debugger_actions.js:184-193.
 std::string ExceptionMessage(const base::DictValue& details) {
   if (const base::DictValue* exception = details.FindDict("exception")) {
@@ -297,7 +306,7 @@ void AutomationSession::HandleSessionMessage(int id,
   if (session_id != attachment->main_session_id) {
     message.Set("sessionId", session_id);
   }
-  std::optional<std::string> json = base::WriteJson(message);
+  std::optional<std::string> json = ToJson(message);
   if (json) {
     attachment->channel->Send(std::move(*json));
   }
@@ -453,7 +462,7 @@ void AutomationSession::SendInternal(Attachment& attachment,
   message.Set("id", next_internal_id_--);
   message.Set("method", method);
   message.Set("params", std::move(params));
-  if (std::optional<std::string> json = base::WriteJson(message)) {
+  if (std::optional<std::string> json = ToJson(message)) {
     attachment.channel->Send(std::move(*json));
   }
 }
@@ -790,7 +799,7 @@ void AutomationSession::SendEvent(std::string_view method,
 }
 
 void AutomationSession::SendToClient(base::DictValue message) {
-  std::optional<std::string> json = base::WriteJson(message);
+  std::optional<std::string> json = ToJson(message);
   if (!json) {
     return;
   }

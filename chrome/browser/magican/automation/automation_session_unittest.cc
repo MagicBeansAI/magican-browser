@@ -137,6 +137,7 @@ class MagicanAutomationSessionTest : public testing::Test {
   }
 
   void OnSend(std::string message) {
+    raw_received_.push_back(message);
     std::optional<base::DictValue> parsed =
         base::JSONReader::ReadDict(message, base::JSON_PARSE_RFC);
     ASSERT_TRUE(parsed) << message;
@@ -181,6 +182,7 @@ class MagicanAutomationSessionTest : public testing::Test {
   FakeHost host_;
   std::unique_ptr<AutomationSession> session_;
   std::vector<base::DictValue> received_;
+  std::vector<std::string> raw_received_;
   bool closed_ = false;
 };
 
@@ -749,6 +751,23 @@ TEST_F(MagicanAutomationSessionTest, DetachingAChildTellsContentAndSilencesIt) {
       R"({"method":"Runtime.consoleAPICalled","sessionId":"CHILD",)"
       R"("params":{}})");
   EXPECT_TRUE(received_.empty());
+}
+
+// Integers above 2^31 keep their shape (Date.now() must not become N.0).
+TEST_F(MagicanAutomationSessionTest, LargeIntegersStayIntegers) {
+  host_.AddTab(1, "https://a.example/");
+  host_.registry().Own("thread-1", 1);
+  Hello("agent-browser", R"("thread-1")");
+  AttachTo("T1");
+  ChannelRecord& record = *host_.channels[0];
+  raw_received_.clear();
+  record.client->OnTabMessage(
+      record.channel,
+      R"({"id":28,"result":{"result":{"type":"number",)"
+      R"("value":1764600000000}}})");
+  ASSERT_EQ(1u, raw_received_.size());
+  EXPECT_NE(std::string::npos, raw_received_[0].find("1764600000000"));
+  EXPECT_EQ(std::string::npos, raw_received_[0].find("1764600000000.0"));
 }
 
 }  // namespace
