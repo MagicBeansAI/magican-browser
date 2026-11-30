@@ -541,6 +541,7 @@ if (is_win) {
   }
 
   mac_app_bundle("chrome_app") {
+    # Magican: The full name gives the browser a distinct .app filename.
     output_name = chrome_product_full_name
 
     info_plist_target = ":chrome_app_plist"
