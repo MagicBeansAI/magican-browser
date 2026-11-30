@@ -259,6 +259,42 @@ IN_PROC_BROWSER_TEST_F(ChromeContentBrowserClientBrowserTest,
             page_entry->GetURL());
 }
 
+// Magican: Unsupported overrides fall back to the stock UI origin.
+struct MagicanUiOriginCase {
+  const char* origin;
+  const char* home;
+};
+
+class MagicanUiOriginBrowserTest
+    : public ChromeContentBrowserClientBrowserTest,
+      public testing::WithParamInterface<MagicanUiOriginCase> {
+ public:
+  void SetUpCommandLine(base::CommandLine* command_line) override {
+    ChromeContentBrowserClientBrowserTest::SetUpCommandLine(command_line);
+    command_line->AppendSwitchASCII(switches::kMagicanUiOrigin,
+                                    GetParam().origin);
+  }
+};
+
+IN_PROC_BROWSER_TEST_P(MagicanUiOriginBrowserTest, MatchesWebShell) {
+  auto entry = content::NavigationController::CreateNavigationEntry(
+      GURL("magican://home"), content::Referrer(),
+      /*initiator_origin=*/std::nullopt, /*initiator_base_url=*/std::nullopt,
+      ui::PAGE_TRANSITION_TYPED, /*is_renderer_initiated=*/false, std::string(),
+      browser()->profile(), /*blob_url_loader_factory=*/nullptr);
+  EXPECT_EQ(GURL(GetParam().home), entry->GetURL());
+}
+
+INSTANTIATE_TEST_SUITE_P(
+    Magican,
+    MagicanUiOriginBrowserTest,
+    testing::Values(MagicanUiOriginCase{"http://localhost:5173",
+                                        "http://localhost:5173/home"},
+                    MagicanUiOriginCase{"http://127.0.0.1:5173",
+                                        "http://127.0.0.1:5173/home"},
+                    MagicanUiOriginCase{"http://[::1]:5173",
+                                        "http://127.0.0.1:3002/home"}));
+
 // Helper class to mark "https://ntp.com/" as an isolated origin.
 class IsolatedOriginNTPBrowserTest : public InProcessBrowserTest,
                                      public InstantTestBase {

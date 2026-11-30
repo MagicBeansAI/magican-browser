@@ -943,10 +943,12 @@ bool IsIsolatedWebAppUrl(const GURL& url) {
 GURL GetMagicanUiOrigin() {
   GURL origin(base::CommandLine::ForCurrentProcess()->GetSwitchValueASCII(
       switches::kMagicanUiOrigin));
+  // The web app's local shell accepts these browser hostnames. Other
+  // loopback addresses (for example [::1]) redirect Home to the landing page.
   if (origin.is_valid() && origin.SchemeIsHTTPOrHTTPS() &&
-      net::IsLocalhost(origin) && !origin.has_username() &&
-      !origin.has_password() && origin.path() == "/" && !origin.has_query() &&
-      !origin.has_ref()) {
+      (origin.host() == "127.0.0.1" || origin.host() == "localhost") &&
+      !origin.has_username() && !origin.has_password() &&
+      origin.path() == "/" && !origin.has_query() && !origin.has_ref()) {
     return origin;
   }
   return GURL("http://127.0.0.1:3002");
