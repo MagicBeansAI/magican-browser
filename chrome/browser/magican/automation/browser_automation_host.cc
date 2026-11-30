@@ -1,0 +1,229 @@
+// Copyright 2026 The Chromium Authors
+// Use of this source code is governed by a BSD-style license that can be
+// found in the LICENSE file.
+
+#include "chrome/browser/magican/automation/browser_automation_host.h"
+
+#include <utility>
+
+#include "base/functional/bind.h"
+#include "base/strings/strcat.h"
+#include "base/strings/utf_string_conversions.h"
+#include "base/task/single_thread_task_runner.h"
+#include "base/version_info/version_info.h"
+#include "chrome/browser/magican/automation/tab_attachment.h"
+#include "chrome/browser/magican/automation/url_policy.h"
+#include "chrome/browser/profiles/profile.h"
+#include "chrome/browser/profiles/profile_manager.h"
+#include "chrome/browser/ui/navigator/browser_navigator.h"
+#include "chrome/browser/ui/navigator/browser_navigator_params.h"
+#include "components/tabs/public/tab_interface.h"
+#include "content/public/browser/devtools_agent_host.h"
+#include "content/public/browser/web_contents.h"
+#include "content/public/browser/web_contents_observer.h"
+#include "ui/base/page_transition_types.h"
+#include "ui/base/window_open_disposition.h"
+#include "url/gurl.h"
+
+namespace magican::automation {
+
+namespace {
+
+// The extension saw only its own profile's regular tabs: no incognito, no
+// devtools windows, no extension or app windows without a tab.
+tabs::TabInterface* AutomatableTab(content::WebContents* contents) {
+  if (!contents) {
+    return nullptr;
+  }
+  Profile* profile = Profile::FromBrowserContext(contents->GetBrowserContext());
+  if (!profile || profile->IsOffTheRecord()) {
+    return nullptr;
+  }
+  // TODO(magican): restrict to the Magican profile once there is one; the
+  // extension lived in a single profile.
+  return tabs::TabInterface::MaybeGetFromContents(contents);
+}
+
+}  // namespace
+
+// Watches one owned tab's WebContents.
+class BrowserAutomationHost::TabWatcher : public content::WebContentsObserver {
+ public:
+  TabWatcher(BrowserAutomationHost* owner,
+             TabKey tab,
+             content::WebContents* contents)
+      : content::WebContentsObserver(contents), owner_(owner), tab_(tab) {}
+
+  // O3: every tab an owned tab opens joins its lane, as the extension's
+  // webNavigation.onCreatedNavigationTarget ledger did (tabs.js:49-61),
+  // noopener popups included.
+  void DidOpenRequestedURL(content::WebContents* new_contents,
+                           content::RenderFrameHost* source_render_frame_host,
+                           const GURL& url,
+                           const content::Referrer& referrer,
+                           WindowOpenDisposition disposition,
+                           ui::PageTransition transition,
+                           bool started_from_context_menu,
+                           bool renderer_initiated) override {
+    owner_->OnPopupOpened(tab_, new_contents);
+  }
+
+  void WebContentsDestroyed() override {
+    // Deletes `this`.
+    owner_->OnContentsDestroyed(tab_);
+  }
+
+ private:
+  const raw_ptr<BrowserAutomationHost> owner_;
+  const TabKey tab_;
+};
+
+BrowserAutomationHost::BrowserAutomationHost() = default;
+BrowserAutomationHost::~BrowserAutomationHost() = default;
+
+LaneRegistry& BrowserAutomationHost::registry() {
+  return registry_;
+}
+
+std::string BrowserAutomationHost::BrowserProduct() {
+  return base::StrCat(
+      {version_info::GetProductName(), "/", version_info::GetVersionNumber()});
+}
+
+std::optional<TabTarget> BrowserAutomationHost::TargetFor(
+    content::WebContents* contents) {
+  tabs::TabInterface* tab = AutomatableTab(contents);
+  if (!tab) {
+    return std::nullopt;
+  }
+  scoped_refptr<content::DevToolsAgentHost> agent_host =
+      content::DevToolsAgentHost::GetOrCreateFor(contents);
+  if (!agent_host) {
+    return std::nullopt;
+  }
+  const GURL url = contents->GetLastCommittedURL();
+  // F3: a tab the client cannot attach to is not listed either.
+  if (!MayAttachToURL(url, /*is_webui=*/contents->GetWebUI() != nullptr)) {
+    return std::nullopt;
+  }
+  TabTarget target;
+  target.target_id = agent_host->GetId();
+  target.tab = tab->GetHandle().raw_value();
+  target.url = url.spec();
+  target.title = base::UTF16ToUTF8(contents->GetTitle());
+  Watch(target.tab, contents);
+  return target;
+}
+
+std::vector<TabTarget> BrowserAutomationHost::ListTabs() {
+  std::vector<TabTarget> targets;
+  for (const scoped_refptr<content::DevToolsAgentHost>& agent_host :
+       content::DevToolsAgentHost::GetOrCreateAll()) {
+    if (agent_host->GetType() != content::DevToolsAgentHost::kTypePage) {
+      continue;
+    }
+    content::WebContents* contents = agent_host->GetWebContents();
+    // Only a tab's own main-frame host; prerendered pages and frames have
+    // their own hosts.
+    if (!contents ||
+        content::DevToolsAgentHost::GetOrCreateFor(contents) != agent_host) {
+      continue;
+    }
+    if (std::optional<TabTarget> target = TargetFor(contents)) {
+      targets.push_back(std::move(*target));
+    }
+  }
+  return targets;
+}
+
+std::optional<TabTarget> BrowserAutomationHost::FindTarget(
+    std::string_view target_id) {
+  scoped_refptr<content::DevToolsAgentHost> agent_host =
+      content::DevToolsAgentHost::GetForId(std::string(target_id));
+  if (!agent_host) {
+    return std::nullopt;
+  }
+  content::WebContents* contents = agent_host->GetWebContents();
+  if (!contents ||
+      content::DevToolsAgentHost::GetOrCreateFor(contents) != agent_host) {
+    return std::nullopt;
+  }
+  return TargetFor(contents);
+}
+
+std::optional<TabTarget> BrowserAutomationHost::CreateTab(
+    const std::string& url,
+    bool background) {
+  Profile* profile = ProfileManager::GetLastUsedProfile();
+  if (!profile) {
+    return std::nullopt;
+  }
+  NavigateParams params(profile->GetOriginalProfile(), GURL(url),
+                        ui::PAGE_TRANSITION_AUTO_TOPLEVEL);
+  // TODO(magican): open in the lane's own window or tab group (spec O9, A5).
+  // Until then a task tab always opens in the background of the last active
+  // window, so it never takes the owner's focus; `background` is moot.
+  params.disposition = WindowOpenDisposition::kNewBackgroundTab;
+  Navigate(&params);
+  return TargetFor(params.navigated_or_inserted_contents);
+}
+
+bool BrowserAutomationHost::CloseTab(TabKey tab) {
+  tabs::TabInterface* tab_interface = tabs::TabHandle(tab).Get();
+  if (!tab_interface) {
+    return false;
+  }
+  tab_interface->Close();
+  return true;
+}
+
+std::unique_ptr<TabChannel> BrowserAutomationHost::Attach(
+    const TabTarget& target,
+    TabChannelClient* client) {
+  return TabAttachment::Create(
+      content::DevToolsAgentHost::GetForId(target.target_id), client);
+}
+
+void BrowserAutomationHost::Watch(TabKey tab, content::WebContents* contents) {
+  auto it = watchers_.find(tab);
+  if (it != watchers_.end() && it->second->web_contents() == contents) {
+    return;
+  }
+  watchers_[tab] = std::make_unique<TabWatcher>(this, tab, contents);
+}
+
+void BrowserAutomationHost::OnPopupOpened(TabKey opener,
+                                          content::WebContents* popup) {
+  tabs::TabInterface* popup_tab = AutomatableTab(popup);
+  if (!popup_tab) {
+    // TODO(magican): a popup that is not yet in a tab strip (window.open
+    // into a new popup window) has no TabInterface at this point.
+    return;
+  }
+  const TabKey popup_key = popup_tab->GetHandle().raw_value();
+  if (registry_.ClaimPopup(opener, popup_key)) {
+    Watch(popup_key, popup);
+  }
+}
+
+void BrowserAutomationHost::OnContentsDestroyed(TabKey tab) {
+  watchers_.erase(tab);
+  // A discarded or replaced tab keeps its handle with new contents; only a
+  // tab that is really gone loses its ownership (O7). Check once the swap
+  // has finished.
+  base::SingleThreadTaskRunner::GetCurrentDefault()->PostTask(
+      FROM_HERE,
+      base::BindOnce(&BrowserAutomationHost::CheckTabAfterContentsDestroyed,
+                     weak_factory_.GetWeakPtr(), tab));
+}
+
+void BrowserAutomationHost::CheckTabAfterContentsDestroyed(TabKey tab) {
+  tabs::TabInterface* tab_interface = tabs::TabHandle(tab).Get();
+  if (tab_interface && tab_interface->GetContents()) {
+    Watch(tab, tab_interface->GetContents());
+    return;
+  }
+  registry_.DropTab(tab);
+}
+
+}  // namespace magican::automation

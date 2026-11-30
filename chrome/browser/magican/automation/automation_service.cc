@@ -1,0 +1,81 @@
+// Copyright 2026 The Chromium Authors
+// Use of this source code is governed by a BSD-style license that can be
+// found in the LICENSE file.
+
+#include "chrome/browser/magican/automation/automation_service.h"
+
+#include <memory>
+
+#include "base/callback_list.h"
+#include "base/command_line.h"
+#include "base/files/file_path.h"
+#include "base/functional/bind.h"
+#include "base/logging.h"
+#include "base/no_destructor.h"
+#include "build/build_config.h"
+#include "chrome/browser/lifetime/termination_notification.h"
+#include "chrome/browser/magican/automation/browser_automation_host.h"
+
+#if BUILDFLAG(IS_POSIX)
+#include "chrome/browser/magican/automation/automation_server.h"
+#endif
+
+namespace magican::automation {
+
+namespace {
+
+struct Service {
+  BrowserAutomationHost host;
+#if BUILDFLAG(IS_POSIX)
+  std::unique_ptr<AutomationServer> server;
+#endif
+  base::CallbackListSubscription on_terminating;
+};
+
+std::unique_ptr<Service>& ServiceSlot() {
+  static base::NoDestructor<std::unique_ptr<Service>> slot;
+  return *slot;
+}
+
+void Stop() {
+  std::unique_ptr<Service>& service = ServiceSlot();
+  if (!service) {
+    return;
+  }
+#if BUILDFLAG(IS_POSIX)
+  // Connections detach from tabs before the host and its registry go.
+  service->server.reset();
+#endif
+  service.reset();
+}
+
+}  // namespace
+
+void MaybeStartFromCommandLine() {
+  const base::CommandLine& command_line =
+      *base::CommandLine::ForCurrentProcess();
+  if (!command_line.HasSwitch(kAutomationSocketSwitch) || ServiceSlot()) {
+    return;
+  }
+  const base::FilePath socket_path =
+      command_line.GetSwitchValuePath(kAutomationSocketSwitch);
+  if (socket_path.empty() || !socket_path.IsAbsolute()) {
+    LOG(ERROR) << "magican automation: --" << kAutomationSocketSwitch
+               << " needs an absolute path";
+    return;
+  }
+#if BUILDFLAG(IS_POSIX)
+  auto service = std::make_unique<Service>();
+  service->server = AutomationServer::Start(socket_path, &service->host);
+  if (!service->server) {
+    return;
+  }
+  service->on_terminating =
+      browser_shutdown::AddAppTerminatingCallback(base::BindOnce(&Stop));
+  ServiceSlot() = std::move(service);
+#else
+  LOG(ERROR) << "magican automation: unix sockets only";
+#endif
+}
+
+}  // namespace magican::automation

@@ -47,3 +47,35 @@ source_set("unit_tests") {
     "//url",
   ]
 }
+
+# The browser side: per-tab restricted DevTools clients, the tab host, the
+# socket server and the --magican-automation-socket entry point.
+source_set("automation") {
+  sources = [
+    "automation_service.cc",
+    "automation_service.h",
+    "browser_automation_host.cc",
+    "browser_automation_host.h",
+    "tab_attachment.cc",
+    "tab_attachment.h",
+  ]
+  if (is_posix) {
+    sources += [
+      "automation_server.cc",
+      "automation_server.h",
+    ]
+  }
+  public_deps = [ ":core" ]
+  deps = [
+    "//base",
+    "//base/version_info",
+    "//chrome/browser/lifetime:termination_notification",
+    "//chrome/browser/profiles:profile",
+    "//chrome/browser/profiles:profile_manager",
+    "//chrome/browser/ui/navigator",
+    "//components/tabs:public",
+    "//content/public/browser",
+    "//ui/base",
+    "//url",
+  ]
+}

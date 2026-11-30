@@ -13,6 +13,8 @@
 namespace magican::automation {
 namespace {
 
+using std::string_literals::operator""s;
+
 base::span<const uint8_t> Bytes(std::string_view text) {
   return base::as_byte_span(text);
 }
@@ -20,7 +22,7 @@ base::span<const uint8_t> Bytes(std::string_view text) {
 TEST(MagicanNulFrameReaderTest, SplitsMessagesOnNul) {
   NulFrameReader reader;
   std::vector<std::string> messages;
-  const std::string input("{\"id\":1}\0{\"id\":2}\0", 18);
+  const std::string input = "{\"id\":1}\0{\"id\":2}\0"s;
   EXPECT_EQ(NulFrameReader::Result::kOk, reader.Append(Bytes(input), messages));
   ASSERT_EQ(2u, messages.size());
   EXPECT_EQ("{\"id\":1}", messages[0]);
@@ -35,7 +37,7 @@ TEST(MagicanNulFrameReaderTest, KeepsPartialMessageAcrossReads) {
             reader.Append(Bytes("{\"id\""), messages));
   EXPECT_TRUE(messages.empty());
   EXPECT_EQ(5u, reader.buffered_bytes());
-  const std::string rest(":7}\0{\"i", 7);
+  const std::string rest = ":7}\0{\"i"s;
   EXPECT_EQ(NulFrameReader::Result::kOk, reader.Append(Bytes(rest), messages));
   ASSERT_EQ(1u, messages.size());
   EXPECT_EQ("{\"id\":7}", messages[0]);
@@ -45,7 +47,7 @@ TEST(MagicanNulFrameReaderTest, KeepsPartialMessageAcrossReads) {
 TEST(MagicanNulFrameReaderTest, EmptyMessageBetweenNulsIsReported) {
   NulFrameReader reader;
   std::vector<std::string> messages;
-  const std::string input("\0\0", 2);
+  const std::string input = "\0\0"s;
   EXPECT_EQ(NulFrameReader::Result::kOk, reader.Append(Bytes(input), messages));
   ASSERT_EQ(2u, messages.size());
   EXPECT_TRUE(messages[0].empty());
@@ -64,7 +66,7 @@ TEST(MagicanNulFrameReaderTest, OverflowWithoutNulIsReported) {
 TEST(MagicanNulFrameReaderTest, MessageAtTheLimitIsAccepted) {
   NulFrameReader reader(/*max_message_bytes=*/8);
   std::vector<std::string> messages;
-  const std::string input("12345678\0", 9);
+  const std::string input = "12345678\0"s;
   EXPECT_EQ(NulFrameReader::Result::kOk, reader.Append(Bytes(input), messages));
   ASSERT_EQ(1u, messages.size());
   EXPECT_EQ("12345678", messages[0]);
