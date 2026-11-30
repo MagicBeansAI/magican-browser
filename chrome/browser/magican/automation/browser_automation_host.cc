@@ -37,7 +37,7 @@ class BrowserAutomationHost::TabWatcher : public content::WebContentsObserver {
              content::WebContents* contents)
       : content::WebContentsObserver(contents), owner_(owner), tab_(tab) {}
 
-  // O3: every tab an owned tab opens joins its lane, as the extension's
+  // O3: every tab an owned page opens joins its lane, as the extension's
   // webNavigation.onCreatedNavigationTarget ledger did (tabs.js:49-61),
   // noopener popups included.
   void DidOpenRequestedURL(content::WebContents* new_contents,
@@ -48,6 +48,13 @@ class BrowserAutomationHost::TabWatcher : public content::WebContentsObserver {
                            ui::PageTransition transition,
                            bool started_from_context_menu,
                            bool renderer_initiated) override {
+    // Only the page opens popups for the lane. "Open link in new tab" and
+    // other browser-initiated openings are the user's: the context menu
+    // calls WebContents::OpenURL browser-initiated with the context-menu
+    // flag (render_view_context_menu.cc:3940-3964).
+    if (started_from_context_menu || !renderer_initiated) {
+      return;
+    }
     owner_->OnPopupOpened(tab_, new_contents);
   }
 
