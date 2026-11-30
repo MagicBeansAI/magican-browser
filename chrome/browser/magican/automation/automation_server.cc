@@ -56,6 +56,9 @@ constexpr size_t kMaxQueuedOutboundBytes = 4 * kMaxOutboundMessageBytes;
 // read input is still waiting.
 constexpr size_t kMaxQueuedInboundBytes = 4 * kMaxInboundMessageBytes;
 constexpr base::TimeDelta kInboundBackoff = base::Milliseconds(10);
+// After a client half-closes, replies to what it sent (some come back from
+// content asynchronously) get this long before the connection closes.
+constexpr base::TimeDelta kDrainAfterReadEnd = base::Seconds(5);
 constexpr size_t kReadChunkBytes = 64 * 1024;
 
 // A connected socket shared by the reader thread, the writer sequence and
@@ -347,7 +350,15 @@ class AutomationServer::Connection {
       }
       const ssize_t read_bytes =
           HANDLE_EINTR(read(socket->fd(), buffer.data(), buffer.size()));
+      if (read_bytes == 0 && !socket->is_shut_down()) {
+        // The client closed its write side. Messages already read still
+        // get their replies before the connection closes.
+        ui->PostTask(FROM_HERE,
+                     base::BindOnce(&Connection::OnReadEnded, connection));
+        return;
+      }
       if (read_bytes <= 0) {
+        // A read error, or EOF after this side shut the socket down.
         break;
       }
       std::vector<std::string> messages;
@@ -454,6 +465,15 @@ class AutomationServer::Connection {
     session_->OnClientMessage(message);
   }
 
+  // Orderly EOF: let replies to messages already handled go out (they are
+  // queued on the writer, or still coming back from content), then close.
+  void OnReadEnded() {
+    hello_timer_.Stop();
+    drain_timer_.Start(FROM_HERE, kDrainAfterReadEnd,
+                       base::BindOnce(&Connection::CloseAfterPendingWrites,
+                                      base::Unretained(this)));
+  }
+
   void OnHelloTimeout() {
     if (!session_->hello_done()) {
       LOG(WARNING) << "magican automation: no hello, closing";
@@ -473,6 +493,7 @@ class AutomationServer::Connection {
   std::unique_ptr<base::Thread> reader_;
   std::unique_ptr<AutomationSession> session_;
   base::OneShotTimer hello_timer_;
+  base::OneShotTimer drain_timer_;
   // Framed bytes handed to the writer and not yet written. UI thread.
   size_t queued_bytes_ = 0;
   bool overflowed_ = false;
