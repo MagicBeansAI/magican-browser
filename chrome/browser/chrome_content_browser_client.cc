@@ -1006,6 +1006,21 @@ bool HandleMagicanURLReverseRewrite(GURL* url,
   return true;
 }
 
+#if !BUILDFLAG(IS_ANDROID)
+// Magican: Use Home as the default NTP for regular browser profiles.
+bool HandleMagicanNewTabURLRewrite(GURL* url,
+                                   content::BrowserContext* browser_context) {
+  if (!url->SchemeIs(content::kChromeUIScheme) ||
+      url->host() != chrome::kChromeUINewTabHost ||
+      Profile::FromBrowserContext(browser_context)->IsOffTheRecord()) {
+    return false;
+  }
+
+  *url = GURL("magican://home");
+  return HandleMagicanURLRewrite(url, browser_context);
+}
+#endif  // !BUILDFLAG(IS_ANDROID)
+
 // Handles the rewriting of the new tab page URL based on group policy.
 bool HandleNewTabPageLocationOverride(
     GURL* url,
@@ -5319,6 +5334,11 @@ void ChromeContentBrowserClient::BrowserURLHandlerCreated(
   handler->AddHandlerPair(&chrome::android::HandleAndroidNativePageURL,
                           BrowserURLHandler::null_handler());
 #else   // BUILDFLAG(IS_ANDROID)
+  // Magican: Policy and extension handlers have already had a chance to win.
+  handler->AddHandlerPair(
+      &HandleMagicanNewTabURLRewrite, &HandleMagicanURLReverseRewrite,
+      BrowserURLHandler::HandlerScope::kBrowserInitiatedTopLevel);
+
   // Handler to rewrite chrome://newtab for InstantExtended.
   handler->AddHandlerPair(&search::HandleNewTabURLRewrite,
                           &search::HandleNewTabURLReverseRewrite);
