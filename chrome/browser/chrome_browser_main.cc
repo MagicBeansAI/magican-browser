@@ -240,6 +240,10 @@
 #endif
 #endif  // BUILDFLAG(IS_MAC)
 
+#if BUILDFLAG(IS_MAC) || BUILDFLAG(IS_LINUX)
+#include "chrome/browser/magican/automation/automation_service.h"
+#endif
+
 #if (BUILDFLAG(IS_MAC) && defined(ARCH_CPU_X86_64)) || \
     BUILDFLAG(CHROME_FOR_TESTING)
 #include "base/logging.h"
@@ -1733,6 +1737,12 @@ void ChromeBrowserMainParts::PostBrowserStart() {
   }
 
   browser_process_->browser_policy_connector()->OnBrowserStarted();
+
+#if BUILDFLAG(IS_MAC) || BUILDFLAG(IS_LINUX)
+  // Magican: the restricted automation client, only with
+  // --magican-automation-socket.
+  magican::automation::MaybeStartFromCommandLine();
+#endif
 
 #if BUILDFLAG(ENABLE_PROCESS_SINGLETON)
   // Allow ProcessSingleton to process messages.
