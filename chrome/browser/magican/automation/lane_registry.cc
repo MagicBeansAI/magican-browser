@@ -35,26 +35,28 @@ const LaneRegistry::Lane* LaneRegistry::FindLane(
   return it == lanes_.end() ? nullptr : &it->second;
 }
 
-void LaneRegistry::Own(const std::string& lane, TabKey tab) {
+bool LaneRegistry::Own(const std::string& lane, TabKey tab) {
   // A tab belongs to one lane at most.
   if (std::optional<std::string> current = LaneOf(tab);
       current && *current != lane) {
-    return;
+    return false;
   }
   if (lanes_[lane].owned.insert(tab).second) {
     control_.emplace(tab, Control::kAgent);
   }
+  return true;
 }
 
-void LaneRegistry::Bind(const std::string& lane, TabKey tab) {
+bool LaneRegistry::Bind(const std::string& lane, TabKey tab) {
   if (std::optional<std::string> current = LaneOf(tab);
       current && *current != lane) {
-    return;
+    return false;
   }
   Lane& state = lanes_[lane];
   state.bound = tab;
   state.owned.insert(tab);
   control_.emplace(tab, Control::kAgent);
+  return true;
 }
 
 std::optional<std::string> LaneRegistry::ClaimPopup(TabKey opener,

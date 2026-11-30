@@ -35,13 +35,15 @@ class LaneRegistry {
   ~LaneRegistry();
 
   // O1: a tab the lane created. Idempotent. Created tabs start under agent
-  // control.
-  void Own(const std::string& lane, TabKey tab);
+  // control. Returns false, changing nothing, if another lane owns the tab.
+  bool Own(const std::string& lane, TabKey tab);
 
   // O2: an existing owner tab bound to the lane. It is owned and survives
   // CloseLane. It starts under agent control like a created tab: nothing in
   // the browser can hand control back yet (G1, G2 is a TODO per SD7).
-  void Bind(const std::string& lane, TabKey tab);
+  // Binding is exclusive: returns false, changing nothing, if another lane
+  // owns the tab, so two runs never drive one tab (hunt-X1-cdp-policy).
+  bool Bind(const std::string& lane, TabKey tab);
 
   // O3: `popup` was opened by `opener`. If a lane owns the opener, that lane
   // owns the popup too, under the opener's control. Returns the claiming

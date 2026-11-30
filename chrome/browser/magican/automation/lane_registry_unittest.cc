@@ -170,5 +170,18 @@ TEST(MagicanLaneRegistryTest, CloseLaneLeavesUserHeldTabsOpen) {
   EXPECT_EQ(Tabs({8, 9}), result.owned);
 }
 
+// hunt-X1-cdp-policy: binding one tab to two runs must not let both drive it.
+TEST(MagicanLaneRegistryTest, BindingIsExclusive) {
+  LaneRegistry registry;
+  EXPECT_TRUE(registry.Bind("a", 7));
+  EXPECT_FALSE(registry.Bind("b", 7));
+  EXPECT_FALSE(registry.Own("b", 7));
+  EXPECT_TRUE(registry.IsOwned("a", 7));
+  EXPECT_FALSE(registry.IsOwned("b", 7));
+  EXPECT_FALSE(registry.BoundTab("b"));
+  // Rebinding within the same lane is fine.
+  EXPECT_TRUE(registry.Bind("a", 7));
+}
+
 }  // namespace
 }  // namespace magican::automation
