@@ -9,10 +9,12 @@
 #include <poll.h>
 #include <sys/socket.h>
 #include <sys/stat.h>
+#include <sys/time.h>
 #include <sys/types.h>
 #include <sys/un.h>
 #include <unistd.h>
 
+#include <algorithm>
 #include <array>
 #include <string>
 #include <utility>
@@ -42,6 +44,11 @@ constexpr int kListenBacklog = 16;
 // A client must say hello this soon, or the connection (and its reader
 // thread) is closed.
 constexpr base::TimeDelta kHelloTimeout = base::Seconds(10);
+// A client that stops reading: a write that cannot progress for this long
+// fails, and output queued beyond this many bytes closes the connection,
+// so a stalled client cannot grow the browser's memory without bound.
+constexpr int kSendTimeoutSeconds = 30;
+constexpr size_t kMaxQueuedOutboundBytes = 4 * kMaxOutboundMessageBytes;
 constexpr size_t kReadChunkBytes = 64 * 1024;
 
 // A connected socket shared by the reader thread, the writer sequence and
@@ -249,6 +256,9 @@ class AutomationServer::Acceptor {
       const int on = 1;
       setsockopt(client.get(), SOL_SOCKET, SO_NOSIGPIPE, &on, sizeof(on));
 #endif
+      const struct timeval send_timeout = {kSendTimeoutSeconds, 0};
+      setsockopt(client.get(), SOL_SOCKET, SO_SNDTIMEO, &send_timeout,
+                 sizeof(send_timeout));
       ui->PostTask(FROM_HERE, base::BindOnce(&AutomationServer::OnAccepted,
                                              server, std::move(client)));
     }
@@ -367,7 +377,10 @@ class AutomationServer::Connection {
     if (!WriteAll(socket, data)) {
       ui->PostTask(FROM_HERE,
                    base::BindOnce(&Connection::OnClosed, connection));
+      return;
     }
+    ui->PostTask(FROM_HERE, base::BindOnce(&Connection::OnWritten, connection,
+                                           data.size()));
   }
 
   // Runs after every write queued before it.
@@ -380,11 +393,28 @@ class AutomationServer::Connection {
   }
 
   void SendToClient(std::string message) {
+    std::string framed = FrameMessage(message);
+    queued_bytes_ += framed.size();
+    if (queued_bytes_ > kMaxQueuedOutboundBytes) {
+      if (!overflowed_) {
+        overflowed_ = true;
+        LOG(WARNING) << "magican automation: client is not reading, closing";
+        // Posted: this runs inside the session, which closing destroys.
+        base::SequencedTaskRunner::GetCurrentDefault()->PostTask(
+            FROM_HERE,
+            base::BindOnce(&Connection::OnClosed, weak_factory_.GetWeakPtr()));
+      }
+      return;
+    }
     writer_->PostTask(
         FROM_HERE,
-        base::BindOnce(&Connection::Write, socket_, FrameMessage(message),
+        base::BindOnce(&Connection::Write, socket_, std::move(framed),
                        base::SequencedTaskRunner::GetCurrentDefault(),
                        weak_factory_.GetWeakPtr()));
+  }
+
+  void OnWritten(size_t bytes) {
+    queued_bytes_ -= std::min(bytes, queued_bytes_);
   }
 
   // The session asked to close (hello refused): its error reply is already
@@ -420,6 +450,9 @@ class AutomationServer::Connection {
   std::unique_ptr<base::Thread> reader_;
   std::unique_ptr<AutomationSession> session_;
   base::OneShotTimer hello_timer_;
+  // Framed bytes handed to the writer and not yet written. UI thread.
+  size_t queued_bytes_ = 0;
+  bool overflowed_ = false;
   base::WeakPtrFactory<Connection> weak_factory_{this};
 };
 
