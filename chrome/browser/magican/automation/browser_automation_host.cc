@@ -193,7 +193,9 @@ std::optional<TabTarget> BrowserAutomationHost::FindTarget(
 std::optional<TabTarget> BrowserAutomationHost::CreateTab(
     const std::string& url,
     bool background) {
-  Profile* profile = ProfileManager::GetLastUsedProfile();
+  // GetLastUsedProfile() may load a profile with blocking I/O on the UI
+  // thread (profile_manager.h:82-88); a loaded one is enough here.
+  Profile* profile = ProfileManager::GetLastUsedProfileIfLoaded();
   if (!profile) {
     return std::nullopt;
   }
