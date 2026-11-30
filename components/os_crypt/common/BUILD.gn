@@ -40,6 +40,7 @@ source_set("unit_tests") {
     deps = [
       ":keychain_password_mac",
       "//base",
+      "//build:branding_buildflags",
       "//crypto:mock_apple_keychain",
       "//testing/gmock",
       "//testing/gtest",

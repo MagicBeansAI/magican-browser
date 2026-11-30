@@ -28,7 +28,11 @@ const char kLegacyInitialPreferencesFileName[] =
     "Google Chrome Master Preferences";
 #else
 const NSSearchPathDirectory kSearchPath = NSApplicationSupportDirectory;
+#if BUILDFLAG(GOOGLE_CHROME_FOR_TESTING_BRANDING)
 const char kInitialPreferencesDirectory[] = "Chromium";
+#else
+const char kInitialPreferencesDirectory[] = "Magican/Browser";
+#endif
 const char kInitialPreferencesFileName[] = "Chromium Initial Preferences";
 const char kLegacyInitialPreferencesFileName[] = "Chromium Master Preferences";
 #endif  // BUILDFLAG(GOOGLE_CHROME_BRANDING)
@@ -45,10 +49,7 @@ base::FilePath InitialPrefsPath() {
     return base::FilePath();
 #endif  // BUILDFLAG(GOOGLE_CHROME_BRANDING)
 
-  // On official builds, try
-  //~/Library/Application Support/Google/Chrome/Google Chrome Master Preferences
-  // On chromium builds, try
-  //~/Library/Application Support/Chromium/Chromium Master Preferences
+  // Look for initial preferences in the product's default data directory.
   // This intentionally doesn't use eventual --user-data-dir overrides.
   base::FilePath user_application_support_path;
   if (chrome::GetDefaultUserDataDirectory(&user_application_support_path)) {
@@ -63,9 +64,7 @@ base::FilePath InitialPrefsPath() {
       return old_path;
   }
 
-  // On official builds, try /Library/Google/Google Chrome Master Preferences
-  // On chromium builds, try
-  // /Library/Application Support/Chromium/Chromium Master Preferences
+  // Then look for system-wide initial preferences.
   base::FilePath search_path;
   if (!base::apple::GetLocalDirectory(kSearchPath, &search_path)) {
     return base::FilePath();

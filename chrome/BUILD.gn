@@ -519,7 +519,14 @@ if (is_win) {
   }
 
   tweak_info_plist("chrome_app_plist") {
-    info_plist = "app/app-Info.plist"
+    if (is_chrome_branded || is_chrome_for_testing_branded) {
+      info_plist = "app/app-Info.plist"
+    } else {
+      info_plists = [
+        "app/app-Info.plist",
+        "app/magican-profile-Info.plist",
+      ]
+    }
     args = [
       "--breakpad=0",
       "--scm=1",
