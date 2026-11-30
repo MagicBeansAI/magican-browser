@@ -1,0 +1,140 @@
+// Copyright 2026 The Chromium Authors
+// Use of this source code is governed by a BSD-style license that can be
+// found in the LICENSE file.
+
+#include "chrome/browser/magican/automation/lane_registry.h"
+
+#include <vector>
+
+#include "testing/gtest/include/gtest/gtest.h"
+
+// Ports of the ownership tests in magicutor/src/server/cdp_proxy.rs
+// (spec §2.3). Rust test names are given per test.
+namespace magican::automation {
+namespace {
+
+using Tabs = std::vector<TabKey>;
+
+// seed_owned_tabs_is_idempotent
+TEST(MagicanLaneRegistryTest, OwnIsIdempotent) {
+  LaneRegistry registry;
+  registry.Own("a", 1);
+  registry.Own("a", 1);
+  registry.Own("a", 2);
+  EXPECT_EQ(Tabs({1, 2}), registry.OwnedTabs("a"));
+}
+
+// check_tab_ownership_rejects_when_owned_set_empty_pre_bootstrap
+TEST(MagicanLaneRegistryTest, EmptyOwnedSetFailsClosed) {
+  LaneRegistry registry;
+  EXPECT_FALSE(registry.IsOwned("a", 1));
+  registry.AddConnection("a");
+  EXPECT_FALSE(registry.IsOwned("a", 1));
+}
+
+// owned_tabs_isolates_threads,
+// check_tab_ownership_isolates_owned_sets_across_threads
+TEST(MagicanLaneRegistryTest, LanesAreIsolated) {
+  LaneRegistry registry;
+  registry.Own("a", 1);
+  registry.Own("b", 2);
+  EXPECT_TRUE(registry.IsOwned("a", 1));
+  EXPECT_FALSE(registry.IsOwned("a", 2));
+  EXPECT_FALSE(registry.IsOwned("b", 1));
+  // A tab belongs to one lane at most.
+  registry.Own("b", 1);
+  EXPECT_FALSE(registry.IsOwned("b", 1));
+}
+
+// claim_owned_tab_if_chained_claims_when_opener_is_owned
+TEST(MagicanLaneRegistryTest, PopupOfOwnedTabIsClaimed) {
+  LaneRegistry registry;
+  registry.Own("a", 1);
+  EXPECT_EQ("a", registry.ClaimPopup(/*opener=*/1, /*popup=*/5));
+  EXPECT_TRUE(registry.IsOwned("a", 5));
+  // A popup of a popup chains too.
+  EXPECT_EQ("a", registry.ClaimPopup(5, 6));
+  EXPECT_EQ(Control::kAgent, registry.GetControl(6));
+}
+
+// claim_owned_tab_if_chained_ignores_unrelated_opener
+TEST(MagicanLaneRegistryTest, PopupOfUnownedTabStaysUnowned) {
+  LaneRegistry registry;
+  registry.Own("a", 1);
+  EXPECT_FALSE(registry.ClaimPopup(/*opener=*/9, /*popup=*/5));
+  EXPECT_FALSE(registry.LaneOf(5));
+}
+
+// enumeration_never_claims_a_user_tab_from_window_membership: the registry
+// has no notion of windows, so a user tab is only owned if claimed.
+TEST(MagicanLaneRegistryTest, UserTabIsNeverOwnedImplicitly) {
+  LaneRegistry registry;
+  registry.Own("a", 1);
+  EXPECT_FALSE(registry.LaneOf(2));
+  EXPECT_FALSE(registry.GetControl(2));
+}
+
+// drop_owned_tab_removes_entry_and_is_idempotent,
+// update_owned_tabs_from_event_keeps_detached_tabs_until_destroyed
+TEST(MagicanLaneRegistryTest, DropTabEndsOwnershipAndIsIdempotent) {
+  LaneRegistry registry;
+  registry.Own("a", 1);
+  registry.Own("a", 2);
+  registry.DropTab(1);
+  registry.DropTab(1);
+  EXPECT_EQ(Tabs({2}), registry.OwnedTabs("a"));
+}
+
+TEST(MagicanLaneRegistryTest, BoundTabIsOwnedAndControlCanChange) {
+  LaneRegistry registry;
+  registry.Bind("a", 7);
+  EXPECT_TRUE(registry.IsOwned("a", 7));
+  EXPECT_EQ(7, registry.BoundTab("a"));
+  EXPECT_EQ(Control::kAgent, registry.GetControl(7));
+  registry.SetControl(7, Control::kUser);
+  EXPECT_EQ(Control::kUser, registry.GetControl(7));
+}
+
+TEST(MagicanLaneRegistryTest, SetControlIgnoresUnownedTabs) {
+  LaneRegistry registry;
+  registry.SetControl(3, Control::kAgent);
+  EXPECT_FALSE(registry.GetControl(3));
+}
+
+// cdp_clear_thread: created tabs close, the bound owner tab stays.
+TEST(MagicanLaneRegistryTest, CloseLaneKeepsBoundTab) {
+  LaneRegistry registry;
+  registry.Bind("a", 7);
+  registry.Own("a", 8);
+  registry.Own("a", 9);
+  LaneRegistry::CloseResult result = registry.CloseLane("a", false);
+  EXPECT_EQ(7, result.bound_tab);
+  EXPECT_EQ(Tabs({8, 9}), result.to_close);
+  EXPECT_EQ(Tabs({7, 8, 9}), result.owned);
+  EXPECT_TRUE(registry.OwnedTabs("a").empty());
+  EXPECT_FALSE(registry.GetControl(8));
+}
+
+TEST(MagicanLaneRegistryTest, CloseLaneWithKeepTabsClosesNothing) {
+  LaneRegistry registry;
+  registry.Own("a", 8);
+  LaneRegistry::CloseResult result = registry.CloseLane("a", true);
+  EXPECT_TRUE(result.to_close.empty());
+  EXPECT_EQ(Tabs({8}), result.owned);
+  EXPECT_FALSE(registry.LaneOf(8));
+}
+
+TEST(MagicanLaneRegistryTest, ConnectionsAreCountedPerLane) {
+  LaneRegistry registry;
+  registry.AddConnection("a");
+  registry.AddConnection("a");
+  registry.Own("a", 1);
+  EXPECT_EQ(1, registry.RemoveConnection("a"));
+  EXPECT_EQ(0, registry.RemoveConnection("a"));
+  // Ownership outlives the connections: only CloseLane or tab death ends it.
+  EXPECT_TRUE(registry.IsOwned("a", 1));
+  EXPECT_EQ(0, registry.LiveConnections("b"));
+}
+
+}  // namespace
+}  // namespace magican::automation

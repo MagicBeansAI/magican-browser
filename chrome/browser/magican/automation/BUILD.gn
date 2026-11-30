@@ -5,12 +5,15 @@
 # Magican restricted automation client: the in-process replacement for the
 # extension's CDP path. Policy: plans/work/out/C2-cdp-policy-spec.md.
 
-# Browser-independent pieces: framing, method policy. No //chrome/browser
+# Browser-independent pieces: framing, method and URL policy, lane
+# ownership, the protocol session. No //chrome/browser
 # deps, so unit tests build without a browser.
 source_set("core") {
   sources = [
     "evaluate_params.cc",
     "evaluate_params.h",
+    "lane_registry.cc",
+    "lane_registry.h",
     "method_policy.cc",
     "method_policy.h",
     "nul_framing.cc",
@@ -29,6 +32,7 @@ source_set("unit_tests") {
   testonly = true
   sources = [
     "evaluate_params_unittest.cc",
+    "lane_registry_unittest.cc",
     "method_policy_unittest.cc",
     "nul_framing_unittest.cc",
     "url_policy_unittest.cc",
