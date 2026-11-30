@@ -141,6 +141,12 @@ void AutomationSession::OnClientMessage(std::string_view message) {
               "a message needs an integer id and a method");
     return;
   }
+  // Ids at or below kFirstInternalId belong to the session's own commands
+  // (bootstrap, child detach); their replies are dropped.
+  if (*id <= kFirstInternalId) {
+    SendError(*id, kErrorInvalidRequest, "request id is reserved");
+    return;
+  }
 
   base::DictValue params;
   if (base::DictValue* found = parsed->FindDict("params")) {

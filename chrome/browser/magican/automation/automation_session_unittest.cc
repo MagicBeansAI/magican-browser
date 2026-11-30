@@ -786,5 +786,18 @@ TEST_F(MagicanAutomationSessionTest, BootstrapSendsOnlyReadsUnderUserControl) {
             methods);
 }
 
+// Ids the session reserves for its own commands are refused, so a client's
+// reply can never be mistaken for an internal one and dropped.
+TEST_F(MagicanAutomationSessionTest, ReservedRequestIdsAreRefused) {
+  Hello("agent-browser", R"("thread-1")");
+  base::DictValue reply =
+      Call(R"({"id":-1000000001,"method":"Browser.getVersion"})");
+  EXPECT_EQ(-1000000001, reply.FindInt("id"));
+  EXPECT_EQ(-32600, ErrorCode(reply));
+  // agent-browser's inspect server counts down from -1000: still accepted.
+  EXPECT_TRUE(
+      Call(R"({"id":-1000,"method":"Browser.getVersion"})").FindDict("result"));
+}
+
 }  // namespace
 }  // namespace magican::automation
