@@ -52,6 +52,11 @@ TEST(MagicanMethodPolicyTest, AutomationOverrideIsDeniedOnSessions) {
             ClassifySessionMethod("Emulation.setAutomationOverride"));
 }
 
+TEST(MagicanMethodPolicyTest, RendererCrashIsDenied) {
+  EXPECT_EQ(SessionAction::kDenied, ClassifySessionMethod("Page.crash"));
+  EXPECT_EQ(BrowserLevelAction::kDenied, ClassifyBrowserLevel("Page.crash"));
+}
+
 TEST(MagicanMethodPolicyTest, BrowserMethodsAreDeniedOnSessions) {
   EXPECT_EQ(SessionAction::kDenied, ClassifySessionMethod("Browser.close"));
   EXPECT_EQ(SessionAction::kDenied, ClassifySessionMethod("Magican.hello"));

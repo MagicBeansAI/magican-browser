@@ -36,6 +36,10 @@ constexpr auto kBrowserLevel =
 constexpr auto kDeniedOnSessions = base::MakeFixedFlatSet<std::string_view>({
     // Sets navigator.webdriver; Google sign-in rejects automated browsers.
     "Emulation.setAutomationOverride",
+    // Ends in a fatal NOTREACHED in the renderer's IO session: a scoped
+    // client could crash any tab it owns, a bound owner tab included
+    // (blink devtools_session.cc:135-145).
+    "Page.crash",
     "Page.setDownloadBehavior",
     "Target.attachToBrowserTarget",
     "Target.closeTarget",

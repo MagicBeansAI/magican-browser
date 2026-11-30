@@ -441,6 +441,19 @@ TEST_F(MagicanAutomationSessionTest, AutomationOverrideIsDenied) {
   EXPECT_TRUE(host_.channels[0]->sent.empty());
 }
 
+// Page.crash never reaches the tab.
+TEST_F(MagicanAutomationSessionTest, PageCrashIsDenied) {
+  host_.AddTab(1, "https://a.example/");
+  host_.registry().Own("thread-1", 1);
+  Hello("agent-browser", R"("thread-1")");
+  const std::string session_id = AttachTo("T1");
+  host_.channels[0]->sent.clear();
+  EXPECT_EQ(kErrorMethodNotAllowed,
+            ErrorCode(Call(R"({"id":29,"sessionId":")" + session_id +
+                           R"(","method":"Page.crash"})")));
+  EXPECT_TRUE(host_.channels[0]->sent.empty());
+}
+
 // T2: a client's page-session auto-attach never reaches content.
 TEST_F(MagicanAutomationSessionTest, PageSessionAutoAttachIsNoop) {
   host_.AddTab(1, "https://a.example/");
