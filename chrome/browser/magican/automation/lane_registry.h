@@ -84,8 +84,10 @@ class LaneRegistry {
     std::vector<TabKey> owned;
   };
 
-  // O10: forgets the lane's ownership and returns what to close. The lane's
-  // live-connection count is kept: a connection may still be open.
+  // O10: releases the lane's tabs and returns what to close. Handed-off,
+  // bound and user-held tabs leave the lane at once; tabs to close stay
+  // owned until DropTab, so a failed or cancelled close can be retried. The
+  // lane's live-connection count is kept: a connection may still be open.
   CloseResult CloseLane(const std::string& lane, bool keep_tabs);
 
  private:

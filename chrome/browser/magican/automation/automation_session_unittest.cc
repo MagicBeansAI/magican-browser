@@ -7,6 +7,7 @@
 #include <map>
 #include <memory>
 #include <optional>
+#include <set>
 #include <string>
 #include <vector>
 
@@ -90,8 +91,14 @@ class FakeHost : public AutomationHost {
     return AddTab(next_tab_++, url);
   }
   bool CloseTab(TabKey tab) override {
+    if (unclosable_tabs.contains(tab)) {
+      return false;
+    }
     closed_tabs.push_back(tab);
-    return tabs_.erase(tab) > 0;
+    const bool closed = tabs_.erase(tab) > 0;
+    // The real host drops ownership when the tab is destroyed.
+    registry_.DropTab(tab);
+    return closed;
   }
   std::unique_ptr<TabChannel> Attach(const TabTarget& target,
                                      TabChannelClient* client) override {
@@ -115,6 +122,7 @@ class FakeHost : public AutomationHost {
 
   std::vector<std::string> created_urls;
   std::vector<TabKey> closed_tabs;
+  std::set<TabKey> unclosable_tabs;
   std::vector<std::unique_ptr<ChannelRecord>> channels;
 
  private:
@@ -810,6 +818,27 @@ TEST_F(MagicanAutomationSessionTest, ReservedRequestIdsAreRefused) {
   // agent-browser's inspect server counts down from -1000: still accepted.
   EXPECT_TRUE(
       Call(R"({"id":-1000,"method":"Browser.getVersion"})").FindDict("result"));
+}
+
+// O10: a tab that fails to close stays owned, and the result says so.
+TEST_F(MagicanAutomationSessionTest, CloseLaneReportsAndKeepsFailedTabs) {
+  host_.AddTab(1, "https://a.example/");
+  host_.AddTab(2, "https://b.example/");
+  host_.registry().Own("thread-1", 1);
+  host_.registry().Own("thread-1", 2);
+  host_.unclosable_tabs.insert(2);
+  Hello("agent-browser", R"("thread-1")");
+  base::DictValue reply = Call(
+      R"({"id":30,"method":"Magican.closeLane","params":{"lane":"thread-1"}})");
+  EXPECT_EQ(false, reply.FindBoolByDottedPath("result.cleared"));
+  EXPECT_EQ(1, reply.FindIntByDottedPath("result.failedTabs"));
+  EXPECT_TRUE(host_.registry().IsOwned("thread-1", 2));
+  // The retry closes it.
+  host_.unclosable_tabs.clear();
+  reply = Call(
+      R"({"id":31,"method":"Magican.closeLane","params":{"lane":"thread-1"}})");
+  EXPECT_EQ(true, reply.FindBoolByDottedPath("result.cleared"));
+  EXPECT_FALSE(host_.registry().IsOwned("thread-1", 2));
 }
 
 }  // namespace

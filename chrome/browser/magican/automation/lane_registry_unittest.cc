@@ -111,8 +111,22 @@ TEST(MagicanLaneRegistryTest, CloseLaneKeepsBoundTab) {
   EXPECT_EQ(7, result.bound_tab);
   EXPECT_EQ(Tabs({8, 9}), result.to_close);
   EXPECT_EQ(Tabs({7, 8, 9}), result.owned);
+  // The bound tab leaves the lane; tabs being closed stay until they die.
+  EXPECT_FALSE(registry.IsOwned("a", 7));
+  EXPECT_FALSE(registry.GetControl(7));
+  EXPECT_EQ(Tabs({8, 9}), registry.OwnedTabs("a"));
+  registry.DropTab(8);
+  registry.DropTab(9);
   EXPECT_TRUE(registry.OwnedTabs("a").empty());
-  EXPECT_FALSE(registry.GetControl(8));
+}
+
+// O10: a close that did not happen can be retried.
+TEST(MagicanLaneRegistryTest, CloseLaneCanBeRetriedForSurvivingTabs) {
+  LaneRegistry registry;
+  registry.Own("a", 8);
+  EXPECT_EQ(Tabs({8}), registry.CloseLane("a", false).to_close);
+  // The tab survived (the page cancelled the close): a second close finds it.
+  EXPECT_EQ(Tabs({8}), registry.CloseLane("a", false).to_close);
 }
 
 TEST(MagicanLaneRegistryTest, CloseLaneWithKeepTabsClosesNothing) {

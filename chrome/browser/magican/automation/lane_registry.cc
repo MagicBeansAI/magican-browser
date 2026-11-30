@@ -154,21 +154,29 @@ LaneRegistry::CloseResult LaneRegistry::CloseLane(const std::string& lane,
   }
   result.bound_tab = state->bound;
   result.owned.assign(state->owned.begin(), state->owned.end());
+  std::set<TabKey> closing;
   if (!keep_tabs) {
     for (TabKey tab : state->owned) {
       // The bound owner tab and any tab the user holds stay open: closing
       // is a write the user-control gate refuses (spec G3).
       if (tab != state->bound && GetControl(tab) != Control::kUser) {
         result.to_close.push_back(tab);
+        closing.insert(tab);
       }
     }
   }
+  // Tabs handed to the user leave the lane now. Tabs being closed stay
+  // owned until they are really gone (DropTab), so a close that fails or
+  // that the page cancels (beforeunload) can be retried (spec O10,
+  // cdp_proxy.rs:745-817 retains ownership on failure).
   for (TabKey tab : state->owned) {
-    control_.erase(tab);
+    if (!closing.contains(tab)) {
+      control_.erase(tab);
+    }
   }
-  state->owned.clear();
+  state->owned = std::move(closing);
   state->bound.reset();
-  if (state->live_connections == 0) {
+  if (state->live_connections == 0 && state->owned.empty()) {
     lanes_.erase(lane);
   }
   return result;

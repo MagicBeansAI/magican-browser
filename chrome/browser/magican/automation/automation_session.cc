@@ -596,17 +596,23 @@ void AutomationSession::CloseLane(int id, const base::DictValue& params) {
   for (const std::string& main_id : released) {
     DetachAndNotify(main_id);
   }
+  // A tab that fails to close stays in the lane (LaneRegistry::CloseLane),
+  // so the caller can retry; `cleared` is false until every close went out.
   int closed_count = 0;
+  int failed_count = 0;
   for (TabKey tab : closed.to_close) {
     if (host_->CloseTab(tab)) {
       ++closed_count;
+    } else {
+      ++failed_count;
     }
   }
   // TODO(magican): with keepTabs the extension also ungrouped the tabs
   // (background.js:1610-1611); there is no lane tab group yet.
   base::DictValue result;
-  result.Set("cleared", true);
+  result.Set("cleared", failed_count == 0);
   result.Set("closedTabs", closed_count);
+  result.Set("failedTabs", failed_count);
   result.Set("ownedTabs", static_cast<int>(closed.owned.size()));
   SendResult(id, std::move(result));
 }
