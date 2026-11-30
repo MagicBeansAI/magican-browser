@@ -15,8 +15,10 @@
 #include "base/files/file_util.h"
 #include "base/functional/bind.h"
 #include "base/logging.h"
+#include "base/strings/strcat.h"
 #include "base/strings/sys_string_conversions.h"
 #include "chrome/browser/platform_util_internal.h"
+#include "chrome/common/url_constants.h"
 #include "content/public/browser/browser_task_traits.h"
 #include "content/public/browser/browser_thread.h"
 #include "content/public/common/content_switches.h"
@@ -96,20 +98,25 @@ void OpenExternal(const GURL& url) {
   if (!internal::AreShellOperationsAllowed()) {
     return;
   }
+  // Magican Desktop links can carry one-time enrollment credentials.
+  const std::string url_for_diagnostics =
+      url.SchemeIs(chrome::kMagicanDesktopScheme)
+          ? base::StrCat({url.scheme(), ":"})
+          : url.possibly_invalid_spec();
   NSURL* ns_url = net::NSURLWithGURL(url);
 
   if (!ns_url) {
-    LOG(WARNING) << "NSWorkspace failed to open URL " << url;
+    LOG(WARNING) << "NSWorkspace failed to open URL " << url_for_diagnostics;
     return;
   }
 
-  std::string url_string = url.possibly_invalid_spec();
   [[NSWorkspace sharedWorkspace]
                 openURL:ns_url
           configuration:[NSWorkspaceOpenConfiguration configuration]
       completionHandler:^(NSRunningApplication* app, NSError* error) {
         if (error) {
-          LOG(WARNING) << "NSWorkspace failed to open URL " << url_string;
+          LOG(WARNING) << "NSWorkspace failed to open URL "
+                       << url_for_diagnostics;
         }
       }];
 }

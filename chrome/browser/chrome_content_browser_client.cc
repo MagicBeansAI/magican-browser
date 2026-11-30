@@ -115,6 +115,7 @@
 #include "chrome/browser/language_detection/language_detection_model_service_factory.h"
 #include "chrome/browser/lifetime/browser_shutdown.h"
 #include "chrome/browser/loader/keep_alive_request_tracker.h"
+#include "chrome/browser/magican_url.h"
 #include "chrome/browser/media/audio_service_util.h"
 #include "chrome/browser/media/autoplay_policy_status_observer.h"
 #include "chrome/browser/media/media_engagement_service.h"
@@ -937,6 +938,93 @@ bool IsIsolatedWebAppUrl(const GURL& url) {
   return url.SchemeIs(webapps::kIsolatedAppScheme);
 }
 #endif
+
+// Magican: The display alias always resolves to an ordinary loopback origin.
+GURL GetMagicanUiOrigin() {
+  GURL origin(base::CommandLine::ForCurrentProcess()->GetSwitchValueASCII(
+      switches::kMagicanUiOrigin));
+  // The web app's local shell accepts these browser hostnames. Other
+  // loopback addresses (for example [::1]) redirect Home to the landing page.
+  if (origin.is_valid() && origin.SchemeIsHTTPOrHTTPS() &&
+      (origin.host() == "127.0.0.1" || origin.host() == "localhost") &&
+      !origin.has_username() && !origin.has_password() &&
+      origin.path() == "/" && !origin.has_query() && !origin.has_ref()) {
+    return origin;
+  }
+  return GURL("http://127.0.0.1:3002");
+}
+
+bool HandleMagicanURLRewrite(GURL* url, content::BrowserContext*) {
+  // Native actions are dispatched only from macOS URL-open events.
+  if (!url->SchemeIs(chrome::kMagicanScheme) ||
+      chrome::IsMagicanDesktopLink(*url)) {
+    return false;
+  }
+
+  // Mirror Desktop's deep_link_path: prepend the host to the path, and use
+  // /home for an empty path or root. Preserve query and fragment components.
+  std::string path = url->has_host()
+                         ? base::StrCat({"/", url->host(), url->path()})
+                         : url->GetPath();
+  std::string_view trimmed = base::TrimWhitespaceASCII(path, base::TRIM_ALL);
+  if (trimmed.empty() || trimmed == "/") {
+    path = "/home";
+  }
+
+  GURL::Replacements replacements;
+  replacements.SetPathStr(path);
+  if (url->has_query()) {
+    replacements.SetQueryStr(url->query());
+  }
+  if (url->has_ref()) {
+    replacements.SetRefStr(url->ref());
+  }
+  *url = GetMagicanUiOrigin().ReplaceComponents(replacements);
+  return true;
+}
+
+bool HandleMagicanURLReverseRewrite(GURL* url,
+                                    content::BrowserContext* browser_context) {
+  // Returning true with the URL as-is also clears the old virtual URL on a
+  // redirect away from the UI origin.
+  if (!url->SchemeIsHTTPOrHTTPS() || url->has_username() ||
+      url->has_password() ||
+      !url::Origin::Create(GetMagicanUiOrigin()).IsSameOriginWith(*url) ||
+      url->path() == "/") {
+    return true;
+  }
+
+  // Prefer magican://task/x, with magican:///task/x as a fallback for
+  // segments that cannot round-trip as hosts.
+  for (std::string_view separator : {"://", ":///"}) {
+    std::string_view path = url->PathForRequestPiece();
+    GURL alias(base::StrCat({chrome::kMagicanScheme, separator, path.substr(1),
+                             url->has_ref() ? "#" : "", url->ref()}));
+    GURL resolved = alias;
+    if (alias.is_valid() &&
+        HandleMagicanURLRewrite(&resolved, browser_context) &&
+        resolved == *url) {
+      *url = std::move(alias);
+      break;
+    }
+  }
+  return true;
+}
+
+#if !BUILDFLAG(IS_ANDROID)
+// Magican: Use Home as the default NTP for regular browser profiles.
+bool HandleMagicanNewTabURLRewrite(GURL* url,
+                                   content::BrowserContext* browser_context) {
+  if (!url->SchemeIs(content::kChromeUIScheme) ||
+      url->host() != chrome::kChromeUINewTabHost ||
+      Profile::FromBrowserContext(browser_context)->IsOffTheRecord()) {
+    return false;
+  }
+
+  *url = GURL("magican://home");
+  return HandleMagicanURLRewrite(url, browser_context);
+}
+#endif  // !BUILDFLAG(IS_ANDROID)
 
 // Handles the rewriting of the new tab page URL based on group policy.
 bool HandleNewTabPageLocationOverride(
@@ -5241,11 +5329,21 @@ void ChromeContentBrowserClient::BrowserURLHandlerCreated(
   handler->AddHandlerPair(&HandleChromeAboutAndChromeSyncRewrite,
                           BrowserURLHandler::null_handler());
 
+  // Magican: Only browser-initiated top-level loads can reach the UI alias.
+  handler->AddHandlerPair(
+      &HandleMagicanURLRewrite, &HandleMagicanURLReverseRewrite,
+      BrowserURLHandler::HandlerScope::kBrowserInitiatedTopLevel);
+
 #if BUILDFLAG(IS_ANDROID)
   // Handler to rewrite chrome://newtab on Android.
   handler->AddHandlerPair(&chrome::android::HandleAndroidNativePageURL,
                           BrowserURLHandler::null_handler());
 #else   // BUILDFLAG(IS_ANDROID)
+  // Magican: Policy and extension handlers have already had a chance to win.
+  handler->AddHandlerPair(
+      &HandleMagicanNewTabURLRewrite, &HandleMagicanURLReverseRewrite,
+      BrowserURLHandler::HandlerScope::kBrowserInitiatedTopLevel);
+
   // Handler to rewrite chrome://newtab for InstantExtended.
   handler->AddHandlerPair(&search::HandleNewTabURLRewrite,
                           &search::HandleNewTabURLReverseRewrite);
@@ -7536,6 +7634,12 @@ bool ChromeContentBrowserClient::HandleExternalProtocol(
     const net::IsolationInfo& isolation_info,
     mojo::PendingRemote<network::mojom::URLLoaderFactory>* out_factory) {
   CHECK(content::BrowserThread::CurrentlyOn(content::BrowserThread::UI));
+
+  // Magican: A web navigation that bypasses the rewrite must not launch this
+  // browser through its own OS registration.
+  if (url.SchemeIs(chrome::kMagicanScheme)) {
+    return false;
+  }
 
 #if BUILDFLAG(IS_CHROMEOS) || BUILDFLAG(IS_LINUX) || BUILDFLAG(IS_MAC) || \
     BUILDFLAG(IS_WIN)
