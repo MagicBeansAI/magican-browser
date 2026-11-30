@@ -373,7 +373,6 @@ void AutomationSession::AttachToTarget(int id, const base::DictValue& params) {
   attachment->main_session_id =
       base::Uuid::GenerateRandomV4().AsLowercaseString();
   const std::string session_id = attachment->main_session_id;
-  Attachment& ref = *attachment;
   attachments_.emplace(session_id, std::move(attachment));
 
   // T5: the reply, then the attachedToTarget event real Chrome sends
@@ -386,10 +385,10 @@ void AutomationSession::AttachToTarget(int id, const base::DictValue& params) {
   event.Set("targetInfo", TargetInfo(*target, /*attached=*/true));
   event.Set("waitingForDebugger", false);
   SendEvent("Target.attachedToTarget", std::move(event));
-  SendBootstrap(ref);
+  SendBootstrap(session_id);
 }
 
-void AutomationSession::SendBootstrap(Attachment& attachment) {
+void AutomationSession::SendBootstrap(const std::string& main_session_id) {
   // cdp_proxy.rs:2357-2418.
   std::vector<std::pair<std::string, base::DictValue>> commands;
   commands.emplace_back("Network.enable", base::DictValue());
@@ -421,13 +420,25 @@ void AutomationSession::SendBootstrap(Attachment& attachment) {
     commands.emplace_back("Page.setWebLifecycleState", std::move(lifecycle));
   }
   for (auto& [method, params] : commands) {
-    base::DictValue message;
-    message.Set("id", next_internal_id_--);
-    message.Set("method", method);
-    message.Set("params", std::move(params));
-    if (std::optional<std::string> json = base::WriteJson(message)) {
-      attachment.channel->Send(std::move(*json));
+    // Each Send reaches content synchronously; look the attachment up again
+    // in case the tab went away during the previous one.
+    auto it = attachments_.find(main_session_id);
+    if (it == attachments_.end()) {
+      return;
     }
+    SendInternal(*it->second, method, std::move(params));
+  }
+}
+
+void AutomationSession::SendInternal(Attachment& attachment,
+                                     std::string_view method,
+                                     base::DictValue params) {
+  base::DictValue message;
+  message.Set("id", next_internal_id_--);
+  message.Set("method", method);
+  message.Set("params", std::move(params));
+  if (std::optional<std::string> json = base::WriteJson(message)) {
+    attachment.channel->Send(std::move(*json));
   }
 }
 
@@ -455,15 +466,20 @@ void AutomationSession::DetachFromTarget(
       DetachMainSession(session_id);
       continue;
     }
-    // A child session rides its parent's attachment; forgetting it is
-    // enough (cdp_proxy.rs:1869-1873).
+    // A child session rides its parent's attachment. Content is told too,
+    // so the child's events stop; anything already queued is dropped in
+    // OnTabMessage because the id is no longer registered.
     auto child = child_to_main_.find(session_id);
     if (child != child_to_main_.end()) {
       auto parent = attachments_.find(child->second);
+      child_to_main_.erase(child);
       if (parent != attachments_.end()) {
         parent->second->child_session_ids.erase(session_id);
+        base::DictValue detach;
+        detach.Set("sessionId", session_id);
+        SendInternal(*parent->second, "Target.detachFromTarget",
+                     std::move(detach));
       }
-      child_to_main_.erase(child);
     }
   }
   SendResult(id, base::DictValue(), message_session_id);
@@ -591,6 +607,11 @@ void AutomationSession::OnTabMessage(TabChannel* channel,
   const std::string* child_session = parsed->FindString("sessionId");
   const std::string session_id =
       child_session ? *child_session : attachment->main_session_id;
+  // A child this client detached, or never saw attach, stays silent.
+  if (child_session &&
+      !attachment->child_session_ids.contains(*child_session)) {
+    return;
+  }
 
   if (std::optional<int> id = parsed->FindInt("id")) {
     // Replies to the session's own bootstrap are not the client's.

@@ -133,7 +133,11 @@ class AutomationSession : public TabChannelClient {
   void CloseTarget(int id, const base::DictValue& params);
   void CloseLane(int id, const base::DictValue& params);
 
-  void SendBootstrap(Attachment& attachment);
+  void SendBootstrap(const std::string& main_session_id);
+  // Sends one of the session's own commands on `attachment`'s channel.
+  void SendInternal(Attachment& attachment,
+                    std::string_view method,
+                    base::DictValue params);
   void DetachMainSession(const std::string& main_session_id);
   // Detaches and tells the client, as real Chrome does when a target goes.
   void DetachAndNotify(const std::string& main_session_id);

@@ -700,5 +700,34 @@ TEST_F(MagicanAutomationSessionTest, EventsFromATabNoLongerOwnedAreDropped) {
   EXPECT_EQ("Target.detachedFromTarget", *received_[0].FindString("method"));
 }
 
+// T6 for a child: content is told, and the child's later events are dropped.
+TEST_F(MagicanAutomationSessionTest, DetachingAChildTellsContentAndSilencesIt) {
+  host_.AddTab(1, "https://a.example/");
+  host_.registry().Own("thread-1", 1);
+  Hello("agent-browser", R"("thread-1")");
+  AttachTo("T1");
+  ChannelRecord& record = *host_.channels[0];
+  record.client->OnTabMessage(
+      record.channel,
+      R"({"method":"Target.attachedToTarget","params":{"sessionId":"CHILD",)"
+      R"("targetInfo":{"targetId":"F1","type":"iframe"}}})");
+  record.sent.clear();
+  base::DictValue reply =
+      Call(R"({"id":27,"method":"Target.detachFromTarget",)"
+           R"("params":{"sessionId":"CHILD"}})");
+  EXPECT_TRUE(reply.FindDict("result"));
+  EXPECT_FALSE(record.detached);
+  ASSERT_EQ(1u, record.sent.size());
+  EXPECT_EQ("Target.detachFromTarget", *record.sent[0].FindString("method"));
+  EXPECT_EQ("CHILD",
+            *record.sent[0].FindStringByDottedPath("params.sessionId"));
+  received_.clear();
+  record.client->OnTabMessage(
+      record.channel,
+      R"({"method":"Runtime.consoleAPICalled","sessionId":"CHILD",)"
+      R"("params":{}})");
+  EXPECT_TRUE(received_.empty());
+}
+
 }  // namespace
 }  // namespace magican::automation
