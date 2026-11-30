@@ -102,11 +102,18 @@ class BrowserAutomationHost::PendingPopupWatcher
   const TabKey opener_;
 };
 
-BrowserAutomationHost::BrowserAutomationHost() = default;
+BrowserAutomationHost::BrowserAutomationHost() {
+  // The host is created after the browser starts (PostBrowserStart), when
+  // the startup profile is loaded: pin it now, not whenever a client first
+  // asks. Explicit selection is a C1 decision (see the status file).
+  AutomationProfile();
+}
 BrowserAutomationHost::~BrowserAutomationHost() = default;
 
 Profile* BrowserAutomationHost::AutomationProfile() {
-  if (!profile_) {
+  // Chosen once and never switched: after the profile is destroyed nothing
+  // is visible rather than another profile's tabs.
+  if (!profile_ && !profile_chosen_) {
     // GetLastUsedProfile() may load a profile with blocking I/O on the UI
     // thread (profile_manager.h:82-92); a loaded one is enough here.
     Profile* last_used = ProfileManager::GetLastUsedProfileIfLoaded();
@@ -114,6 +121,7 @@ Profile* BrowserAutomationHost::AutomationProfile() {
       return nullptr;
     }
     profile_ = last_used->GetOriginalProfile();
+    profile_chosen_ = true;
     profile_observation_.Observe(profile_.get());
   }
   return profile_;
