@@ -1157,6 +1157,7 @@ class ScopedFakeExternalProtocolHandlerDelegate
     EXPECT_EQ(program_name_, program_name);
     external_protocol_dialog_called_ = true;
     launched_url_with_security_check_ = url.spec();
+    has_user_gesture_ = has_user_gesture;
     initiating_origin_ = initiating_origin;
   }
 
@@ -1180,6 +1181,7 @@ class ScopedFakeExternalProtocolHandlerDelegate
   std::string_view launched_url_with_security_check() const {
     return launched_url_with_security_check_;
   }
+  bool has_user_gesture() const { return has_user_gesture_; }
   const std::optional<url::Origin>& initiating_origin() const {
     return initiating_origin_;
   }
@@ -1188,12 +1190,45 @@ class ScopedFakeExternalProtocolHandlerDelegate
   base::RunLoop launch_url_run_loop_;
   const std::u16string program_name_ = u"custom";
   bool external_protocol_dialog_called_ = false;
+  bool has_user_gesture_ = false;
   std::string launched_url_without_security_check_;
   std::string launched_url_with_security_check_;
   std::optional<url::Origin> initiating_origin_;
 };
 
 }  // namespace
+
+#if BUILDFLAG(IS_MAC)
+IN_PROC_BROWSER_TEST_F(ChromeContentBrowserClientBrowserTest,
+                       MagicanDesktopLinksUseExternalProtocol) {
+  ASSERT_TRUE(embedded_test_server()->Start());
+  const GURL page_url = embedded_test_server()->GetURL("/title1.html");
+  content::WebContents* web_contents =
+      browser()->tab_strip_model()->GetActiveWebContents();
+
+  for (const char* spec :
+       {"magican-desktop://connect?kind=desktop&id=example",
+        "magican-desktop://android-observation/play-integrity"}) {
+    SCOPED_TRACE(spec);
+    const GURL desktop_url(spec);
+    ASSERT_TRUE(desktop_url.SchemeIs(chrome::kMagicanDesktopScheme));
+    ASSERT_FALSE(
+        content::GetContentClient()->browser()->IsHandledURL(desktop_url));
+    ASSERT_TRUE(ui_test_utils::NavigateToURL(browser(), page_url));
+
+    ScopedFakeExternalProtocolHandlerDelegate delegate;
+    ASSERT_TRUE(content::ExecJs(
+        web_contents, content::JsReplace("location.assign($1)", desktop_url)));
+    delegate.WaitExternalUrlLaunchCompleted();
+
+    EXPECT_TRUE(delegate.external_protocol_dialog_called());
+    EXPECT_TRUE(delegate.has_user_gesture());
+    EXPECT_EQ(desktop_url.spec(), delegate.launched_url_with_security_check());
+    EXPECT_EQ(url::Origin::Create(page_url), delegate.initiating_origin());
+    EXPECT_EQ(page_url, web_contents->GetLastCommittedURL());
+  }
+}
+#endif  // BUILDFLAG(IS_MAC)
 
 IN_PROC_BROWSER_TEST_F(ProtocolHandlerLocalOnlyTest,
                        URLAllowlistOverridesLocalOnlyBlock) {

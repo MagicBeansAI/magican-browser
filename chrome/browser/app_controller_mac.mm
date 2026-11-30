@@ -2085,7 +2085,8 @@ class AppControllerProfileObserver : public ProfileAttributesStorage::Observer,
         if (chrome::IsMagicanDesktopLink(gurl)) {
           NSURLComponents* components = [NSURLComponents componentsWithURL:url
                                                    resolvingAgainstBaseURL:NO];
-          components.scheme = @"magican-desktop";
+          components.scheme =
+              base::SysUTF8ToNSString(chrome::kMagicanDesktopScheme);
           if (NSURL* desktopURL = components.URL) {
             [NSWorkspace.sharedWorkspace openURL:desktopURL];
           }

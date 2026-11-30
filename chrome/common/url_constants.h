@@ -30,6 +30,8 @@ namespace chrome {
 
 // Magican: A display alias for the loopback UI.
 inline constexpr char kMagicanScheme[] = "magican";
+// The companion app registers this protocol with the OS.
+inline constexpr char kMagicanDesktopScheme[] = "magican-desktop";
 
 // "Learn more" URL linked in the dialog to cast using a code.
 inline constexpr char kAccessCodeCastLearnMoreURL[] =
