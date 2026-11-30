@@ -26,6 +26,7 @@
 #include "base/task/sequenced_task_runner.h"
 #include "base/task/single_thread_task_runner.h"
 #include "base/task/thread_pool.h"
+#include "base/threading/scoped_blocking_call.h"
 #include "base/threading/thread.h"
 #include "build/build_config.h"
 #include "chrome/browser/magican/automation/automation_session.h"
@@ -331,6 +332,9 @@ class AutomationServer::Connection {
   // Writer sequence: one framed message, written in full.
   static bool WriteAll(const scoped_refptr<SharedSocket>& socket,
                        const std::string& data) {
+    // Lets the pool add a worker while this one waits on a slow reader.
+    base::ScopedBlockingCall blocking(FROM_HERE,
+                                      base::BlockingType::WILL_BLOCK);
     base::span<const char> rest(data);
     while (!rest.empty()) {
 #if BUILDFLAG(IS_LINUX) || BUILDFLAG(IS_CHROMEOS)
