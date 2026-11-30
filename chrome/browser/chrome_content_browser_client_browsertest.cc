@@ -101,6 +101,7 @@
 #include "content/public/common/content_client.h"
 #include "content/public/common/content_features.h"
 #include "content/public/common/content_switches.h"
+#include "content/public/common/referrer.h"
 #include "content/public/common/url_utils.h"
 #include "content/public/test/browser_test.h"
 #include "content/public/test/browser_test_utils.h"
@@ -230,6 +231,32 @@ IN_PROC_BROWSER_TEST_F(ChromeContentBrowserClientBrowserTest,
   const GURL expected_url(chrome::kChromeUIOmniboxInternalsURL);
   EXPECT_EQ(expected_url, entry->GetURL());
   EXPECT_EQ(expected_url, entry->GetVirtualURL());
+}
+
+// Magican: Browser navigation cannot send native commands to the loopback UI.
+IN_PROC_BROWSER_TEST_F(ChromeContentBrowserClientBrowserTest,
+                       MagicanNativeLinksStayOutOfWebRewrite) {
+  for (const char* spec :
+       {"magican://connect?kind=desktop", "magican://connect?%6Bind=desktop",
+        "magican:///connect?kind=desktop", "magican://android-observation",
+        "magican:///android-observation/play-integrity"}) {
+    const GURL url(spec);
+    ASSERT_TRUE(url.is_valid());
+    auto entry = content::NavigationController::CreateNavigationEntry(
+        url, content::Referrer(), /*initiator_origin=*/std::nullopt,
+        /*initiator_base_url=*/std::nullopt, ui::PAGE_TRANSITION_TYPED,
+        /*is_renderer_initiated=*/false, std::string(), browser()->profile(),
+        /*blob_url_loader_factory=*/nullptr);
+    EXPECT_EQ(url, entry->GetURL());
+  }
+
+  auto page_entry = content::NavigationController::CreateNavigationEntry(
+      GURL("magican://task/example?filter=1#selection"), content::Referrer(),
+      /*initiator_origin=*/std::nullopt, /*initiator_base_url=*/std::nullopt,
+      ui::PAGE_TRANSITION_TYPED, /*is_renderer_initiated=*/false, std::string(),
+      browser()->profile(), /*blob_url_loader_factory=*/nullptr);
+  EXPECT_EQ(GURL("http://127.0.0.1:3002/task/example?filter=1#selection"),
+            page_entry->GetURL());
 }
 
 // Helper class to mark "https://ntp.com/" as an isolated origin.

@@ -115,6 +115,7 @@
 #include "chrome/browser/language_detection/language_detection_model_service_factory.h"
 #include "chrome/browser/lifetime/browser_shutdown.h"
 #include "chrome/browser/loader/keep_alive_request_tracker.h"
+#include "chrome/browser/magican_url.h"
 #include "chrome/browser/media/audio_service_util.h"
 #include "chrome/browser/media/autoplay_policy_status_observer.h"
 #include "chrome/browser/media/media_engagement_service.h"
@@ -952,7 +953,9 @@ GURL GetMagicanUiOrigin() {
 }
 
 bool HandleMagicanURLRewrite(GURL* url, content::BrowserContext*) {
-  if (!url->SchemeIs(chrome::kMagicanScheme)) {
+  // Native actions are dispatched only from macOS URL-open events.
+  if (!url->SchemeIs(chrome::kMagicanScheme) ||
+      chrome::IsMagicanDesktopLink(*url)) {
     return false;
   }
 

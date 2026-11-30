@@ -10,7 +10,6 @@
 
 #include <algorithm>
 #include <memory>
-#include <string_view>
 #include <vector>
 
 #include "base/apple/bridging.h"
@@ -58,6 +57,7 @@
 #include "chrome/browser/lifetime/browser_shutdown.h"
 #include "chrome/browser/mac/auth_session_request.h"
 #include "chrome/browser/mac/key_window_notifier.h"
+#include "chrome/browser/magican_url.h"
 #include "chrome/browser/policy/chrome_browser_policy_connector.h"
 #include "chrome/browser/prefs/incognito_mode_prefs.h"
 #include "chrome/browser/profiles/keep_alive/profile_keep_alive_types.h"
@@ -436,29 +436,6 @@ base::FilePath GetStartupProfilePathMac() {
 
 void OpenStartupTabsInBrowserWithProfile(const StartupTabs& tabs,
                                          Profile* profile);
-
-// Magican: Route native actions to Desktop, which validates the complete link.
-bool ShouldForwardMagicanLinkToDesktop(const GURL& url,
-                                       NSURLComponents* components) {
-  std::string_view host = url.host();
-  std::string_view path = url.path();
-  if ((host == "android-observation" &&
-       (path.empty() || path == "/play-integrity")) ||
-      (host.empty() && (path == "/android-observation" ||
-                        path == "/android-observation/play-integrity"))) {
-    return true;
-  }
-
-  if (host == "connect" && (path.empty() || path == "/")) {
-    for (NSURLQueryItem* item in components.queryItems) {
-      if ([item.name isEqualToString:@"kind"] &&
-          [item.value isEqualToString:@"desktop"]) {
-        return true;
-      }
-    }
-  }
-  return false;
-}
 
 void OpenStartupTabsInBrowser(StartupTabs tabs) {
   StartupTabs regular_tabs;
@@ -2105,9 +2082,9 @@ class AppControllerProfileObserver : public ProfileAttributesStorage::Observer,
         if (!gurl.is_valid()) {
           continue;
         }
-        NSURLComponents* components = [NSURLComponents componentsWithURL:url
-                                                 resolvingAgainstBaseURL:NO];
-        if (ShouldForwardMagicanLinkToDesktop(gurl, components)) {
+        if (chrome::IsMagicanDesktopLink(gurl)) {
+          NSURLComponents* components = [NSURLComponents componentsWithURL:url
+                                                   resolvingAgainstBaseURL:NO];
           components.scheme = @"magican-desktop";
           if (NSURL* desktopURL = components.URL) {
             [NSWorkspace.sharedWorkspace openURL:desktopURL];
