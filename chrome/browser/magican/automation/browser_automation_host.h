@@ -12,20 +12,29 @@
 #include <string_view>
 #include <vector>
 
+#include "base/memory/raw_ptr.h"
 #include "base/memory/weak_ptr.h"
+#include "base/scoped_observation.h"
 #include "chrome/browser/magican/automation/automation_session.h"
 #include "chrome/browser/magican/automation/lane_registry.h"
+#include "chrome/browser/profiles/profile.h"
+#include "chrome/browser/profiles/profile_observer.h"
 
 namespace content {
 class WebContents;
 }  // namespace content
+
+namespace tabs {
+class TabInterface;
+}  // namespace tabs
 
 namespace magican::automation {
 
 // AutomationHost backed by the real browser: tabs come from the DevTools
 // agent hosts of regular-profile tabs, new tabs open through Navigate(), and
 // owned tabs are watched for popups (O3) and destruction (O7). UI thread.
-class BrowserAutomationHost : public AutomationHost {
+class BrowserAutomationHost : public AutomationHost,
+                              public ProfileObserver {
  public:
   BrowserAutomationHost();
   BrowserAutomationHost(const BrowserAutomationHost&) = delete;
@@ -43,9 +52,19 @@ class BrowserAutomationHost : public AutomationHost {
   std::unique_ptr<TabChannel> Attach(const TabTarget& target,
                                      TabChannelClient* client) override;
 
+  // ProfileObserver:
+  void OnProfileWillBeDestroyed(Profile* profile) override;
+
  private:
   class TabWatcher;
   class PendingPopupWatcher;
+
+  // The one profile automation works in, chosen on first use: the original
+  // profile of the last used one. The extension lived in a single profile
+  // (debugger_api.cc:181-192); tabs of every other profile are invisible.
+  Profile* AutomationProfile();
+  // `contents`' tab if it is a regular tab of the automation profile.
+  tabs::TabInterface* AutomatableTab(content::WebContents* contents);
 
   // The target for `contents` if the restricted client may see it.
   std::optional<TabTarget> TargetFor(content::WebContents* contents);
@@ -60,6 +79,8 @@ class BrowserAutomationHost : public AutomationHost {
   void CheckTabAfterContentsDestroyed(TabKey tab);
 
   LaneRegistry registry_;
+  raw_ptr<Profile> profile_ = nullptr;
+  base::ScopedObservation<Profile, ProfileObserver> profile_observation_{this};
   std::map<TabKey, std::unique_ptr<TabWatcher>> watchers_;
   // Popups from owned tabs not yet in a tab strip; each knows its opener.
   std::vector<std::unique_ptr<PendingPopupWatcher>> pending_popups_;

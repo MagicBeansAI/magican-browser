@@ -29,25 +29,6 @@
 
 namespace magican::automation {
 
-namespace {
-
-// The extension saw only its own profile's regular tabs: no incognito, no
-// devtools windows, no extension or app windows without a tab.
-tabs::TabInterface* AutomatableTab(content::WebContents* contents) {
-  if (!contents) {
-    return nullptr;
-  }
-  Profile* profile = Profile::FromBrowserContext(contents->GetBrowserContext());
-  if (!profile || profile->IsOffTheRecord()) {
-    return nullptr;
-  }
-  // TODO(magican): restrict to the Magican profile once there is one; the
-  // extension lived in a single profile.
-  return tabs::TabInterface::MaybeGetFromContents(contents);
-}
-
-}  // namespace
-
 // Watches one owned tab's WebContents.
 class BrowserAutomationHost::TabWatcher : public content::WebContentsObserver {
  public:
@@ -116,6 +97,42 @@ class BrowserAutomationHost::PendingPopupWatcher
 
 BrowserAutomationHost::BrowserAutomationHost() = default;
 BrowserAutomationHost::~BrowserAutomationHost() = default;
+
+Profile* BrowserAutomationHost::AutomationProfile() {
+  if (!profile_) {
+    // GetLastUsedProfile() may load a profile with blocking I/O on the UI
+    // thread (profile_manager.h:82-92); a loaded one is enough here.
+    Profile* last_used = ProfileManager::GetLastUsedProfileIfLoaded();
+    if (!last_used) {
+      return nullptr;
+    }
+    profile_ = last_used->GetOriginalProfile();
+    profile_observation_.Observe(profile_.get());
+  }
+  return profile_;
+}
+
+void BrowserAutomationHost::OnProfileWillBeDestroyed(Profile* profile) {
+  if (profile == profile_) {
+    profile_observation_.Reset();
+    profile_ = nullptr;
+  }
+}
+
+tabs::TabInterface* BrowserAutomationHost::AutomatableTab(
+    content::WebContents* contents) {
+  if (!contents) {
+    return nullptr;
+  }
+  // Only regular tabs of the automation profile: no incognito, no other
+  // profile, no devtools or app windows without a tab.
+  Profile* profile = AutomationProfile();
+  if (!profile ||
+      Profile::FromBrowserContext(contents->GetBrowserContext()) != profile) {
+    return nullptr;
+  }
+  return tabs::TabInterface::MaybeGetFromContents(contents);
+}
 
 LaneRegistry& BrowserAutomationHost::registry() {
   return registry_;
@@ -193,14 +210,11 @@ std::optional<TabTarget> BrowserAutomationHost::FindTarget(
 std::optional<TabTarget> BrowserAutomationHost::CreateTab(
     const std::string& url,
     bool background) {
-  // GetLastUsedProfile() may load a profile with blocking I/O on the UI
-  // thread (profile_manager.h:82-88); a loaded one is enough here.
-  Profile* profile = ProfileManager::GetLastUsedProfileIfLoaded();
+  Profile* profile = AutomationProfile();
   if (!profile) {
     return std::nullopt;
   }
-  NavigateParams params(profile->GetOriginalProfile(), GURL(url),
-                        ui::PAGE_TRANSITION_AUTO_TOPLEVEL);
+  NavigateParams params(profile, GURL(url), ui::PAGE_TRANSITION_AUTO_TOPLEVEL);
   // TODO(magican): open in the lane's own window or tab group (spec O9, A5).
   // Until then a task tab always opens in the background of the last active
   // window, so it never takes the owner's focus; `background` is moot.
@@ -211,7 +225,7 @@ std::optional<TabTarget> BrowserAutomationHost::CreateTab(
 
 bool BrowserAutomationHost::CloseTab(TabKey tab) {
   tabs::TabInterface* tab_interface = tabs::TabHandle(tab).Get();
-  if (!tab_interface) {
+  if (!tab_interface || !AutomatableTab(tab_interface->GetContents())) {
     return false;
   }
   tab_interface->Close();
