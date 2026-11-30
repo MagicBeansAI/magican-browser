@@ -24,6 +24,7 @@
 #include "base/feature_list.h"
 #include "base/files/file_path.h"
 #include "base/functional/bind.h"
+#include "base/logging.h"
 #include "base/mac/mac_util.h"
 #include "base/memory/raw_ptr.h"
 #include "base/memory/weak_ptr.h"
@@ -155,6 +156,12 @@
 #include "url/gurl.h"
 
 namespace {
+
+// Magican: Desktop enrollment links can contain one-time credentials.
+void LogMagicanDesktopLaunchFailure() {
+  LOG(WARNING) << "NSWorkspace failed to open Magican Desktop link ("
+               << chrome::kMagicanDesktopScheme << ":)";
+}
 
 // True while AppController is calling chrome::NewEmptyWindow(). We need a
 // global flag here, analogue to StartupBrowserCreator::InProcessStartup()
@@ -2088,7 +2095,16 @@ class AppControllerProfileObserver : public ProfileAttributesStorage::Observer,
           components.scheme =
               base::SysUTF8ToNSString(chrome::kMagicanDesktopScheme);
           if (NSURL* desktopURL = components.URL) {
-            [NSWorkspace.sharedWorkspace openURL:desktopURL];
+            [NSWorkspace.sharedWorkspace
+                          openURL:desktopURL
+                    configuration:[NSWorkspaceOpenConfiguration configuration]
+                completionHandler:^(NSRunningApplication*, NSError* error) {
+                  if (error) {
+                    LogMagicanDesktopLaunchFailure();
+                  }
+                }];
+          } else {
+            LogMagicanDesktopLaunchFailure();
           }
           continue;
         }
