@@ -332,9 +332,17 @@ void AutomationSession::CreateTarget(int id, const base::DictValue& params) {
   const std::string* url_param = params.FindString("url");
   const std::string url =
       url_param && !url_param->empty() ? *url_param : "about:blank";
+  // A schemeless string parses to an empty GURL, and Navigate() DCHECKs on
+  // empty URLs; refuse anything invalid, as Page.navigate does
+  // (page_handler.cc:1022-1026).
+  const GURL gurl(url);
+  if (!gurl.is_valid()) {
+    SendError(id, kErrorGeneric, "Cannot navigate to invalid URL");
+    return;
+  }
   // The tab is opened by the browser, not by the page, so the URL policy is
   // checked here: content's own check (target_handler.cc:1398) never runs.
-  if (!MayAttachToURL(GURL(url), /*is_webui=*/false)) {
+  if (!MayAttachToURL(gurl, /*is_webui=*/false)) {
     SendError(id, kErrorGeneric, "Not allowed");
     return;
   }

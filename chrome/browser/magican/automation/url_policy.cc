@@ -40,8 +40,17 @@ bool MayAttachToURL(const GURL& url, bool is_webui) {
   if (is_webui) {
     return false;
   }
+  // A frame that has not committed anything yet.
+  if (url.is_empty()) {
+    return true;
+  }
+  // GURL::spec() on an invalid URL is fatal outside official builds, and
+  // nothing invalid is worth attaching to.
+  if (!url.is_valid()) {
+    return false;
+  }
   // debugger_api.cc:201-208: blank pages and the error page are fine.
-  if (url.is_empty() || url.spec() == "about:" || url.IsAboutBlank() ||
+  if (url.spec() == "about:" || url.IsAboutBlank() ||
       url.IsAboutSrcdoc() || url.spec() == content::kUnreachableWebDataURL) {
     return true;
   }

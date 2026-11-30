@@ -303,7 +303,8 @@ TEST_F(MagicanAutomationSessionTest, CreateTargetRefusesPrivilegedUrls) {
   Hello("agent-browser", R"("thread-1")");
   for (const char* url :
        {"chrome://settings", "file:///etc/passwd", "javascript:alert(1)",
-        "devtools://devtools/bundled/inspector.html"}) {
+        "devtools://devtools/bundled/inspector.html", "example.com",
+        "https://exa mple.com"}) {
     base::DictValue reply =
         Call(std::string(R"({"id":3,"method":"Target.createTarget",)") +
              R"("params":{"url":")" + url + R"("}})");
