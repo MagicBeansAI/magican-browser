@@ -16,6 +16,7 @@
 
 #include <algorithm>
 #include <array>
+#include <atomic>
 #include <string>
 #include <utility>
 #include <vector>
@@ -28,6 +29,7 @@
 #include "base/task/sequenced_task_runner.h"
 #include "base/task/single_thread_task_runner.h"
 #include "base/task/thread_pool.h"
+#include "base/threading/platform_thread.h"
 #include "base/threading/scoped_blocking_call.h"
 #include "base/threading/thread.h"
 #include "base/time/time.h"
@@ -49,6 +51,11 @@ constexpr base::TimeDelta kHelloTimeout = base::Seconds(10);
 // so a stalled client cannot grow the browser's memory without bound.
 constexpr int kSendTimeoutSeconds = 30;
 constexpr size_t kMaxQueuedOutboundBytes = 4 * kMaxOutboundMessageBytes;
+// A client that sends faster than the UI thread handles: the reader stops
+// reading (the socket buffer then pushes back on the client) while this much
+// read input is still waiting.
+constexpr size_t kMaxQueuedInboundBytes = 4 * kMaxInboundMessageBytes;
+constexpr base::TimeDelta kInboundBackoff = base::Milliseconds(10);
 constexpr size_t kReadChunkBytes = 64 * 1024;
 
 // A connected socket shared by the reader thread, the writer sequence and
@@ -60,13 +67,21 @@ class SharedSocket : public base::RefCountedThreadSafe<SharedSocket> {
 
   int fd() const { return fd_.get(); }
   // Unblocks a pending read and makes later writes fail.
-  void Shutdown() { shutdown(fd_.get(), SHUT_RDWR); }
+  void Shutdown() {
+    shut_down_.store(true);
+    shutdown(fd_.get(), SHUT_RDWR);
+  }
+  bool is_shut_down() const { return shut_down_.load(); }
+
+  // Bytes read but not yet handled on the UI thread.
+  std::atomic<size_t> inbound_pending{0};
 
  private:
   friend class base::RefCountedThreadSafe<SharedSocket>;
   ~SharedSocket() = default;
 
   base::ScopedFD fd_;
+  std::atomic<bool> shut_down_{false};
 };
 
 // Contract §Endpoint: a peer running as another uid is closed unanswered.
@@ -324,6 +339,12 @@ class AutomationServer::Connection {
     NulFrameReader reader;
     std::vector<uint8_t> buffer(kReadChunkBytes);
     while (true) {
+      while (socket->inbound_pending.load() > kMaxQueuedInboundBytes) {
+        if (socket->is_shut_down()) {
+          return;
+        }
+        base::PlatformThread::Sleep(kInboundBackoff);
+      }
       const ssize_t read_bytes =
           HANDLE_EINTR(read(socket->fd(), buffer.data(), buffer.size()));
       if (read_bytes <= 0) {
@@ -334,6 +355,7 @@ class AutomationServer::Connection {
           base::span(buffer).first(static_cast<size_t>(read_bytes)),
           messages);
       for (std::string& message : messages) {
+        socket->inbound_pending.fetch_add(message.size());
         ui->PostTask(FROM_HERE, base::BindOnce(&Connection::OnMessage,
                                                connection, std::move(message)));
       }
@@ -428,6 +450,7 @@ class AutomationServer::Connection {
   }
 
   void OnMessage(std::string message) {
+    socket_->inbound_pending.fetch_sub(message.size());
     session_->OnClientMessage(message);
   }
 
