@@ -16,6 +16,7 @@
 
 #include "base/functional/callback.h"
 #include "base/memory/raw_ptr.h"
+#include "base/memory/weak_ptr.h"
 #include "base/values.h"
 #include "chrome/browser/magican/automation/lane_registry.h"
 
@@ -134,6 +135,11 @@ class AutomationSession : public TabChannelClient {
 
   void SendBootstrap(Attachment& attachment);
   void DetachMainSession(const std::string& main_session_id);
+  // Detaches and tells the client, as real Chrome does when a target goes.
+  void DetachAndNotify(const std::string& main_session_id);
+  // A scoped lane drives only tabs it still owns: a tab handed to the user
+  // by Magican.closeLane or dropped from the lane is detached (spec O5, O10).
+  bool LaneStillOwns(const Attachment& attachment) const;
 
   Attachment* FindAttachmentByChannel(TabChannel* channel);
   // Returns the attachment a sessionId belongs to, main or child.
@@ -168,9 +174,14 @@ class AutomationSession : public TabChannelClient {
   // Child session id -> main session id.
   std::map<std::string, std::string> child_to_main_;
 
+  // Main sessions with a detach already posted.
+  std::set<std::string> pending_detaches_;
+
   // Ids for the session's own bootstrap commands. Negative and far from the
   // ids clients use, so their replies can be told apart and dropped.
   int next_internal_id_;
+
+  base::WeakPtrFactory<AutomationSession> weak_factory_{this};
 };
 
 }  // namespace magican::automation

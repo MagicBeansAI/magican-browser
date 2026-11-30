@@ -15,6 +15,7 @@
 #include "base/json/json_writer.h"
 #include "base/memory/raw_ptr.h"
 #include "base/strings/string_number_conversions.h"
+#include "base/test/task_environment.h"
 #include "base/values.h"
 #include "chrome/browser/magican/automation/lane_registry.h"
 #include "chrome/browser/magican/automation/method_policy.h"
@@ -164,6 +165,7 @@ class MagicanAutomationSessionTest : public testing::Test {
     return message.FindIntByDottedPath("error.code").value_or(0);
   }
 
+  base::test::SingleThreadTaskEnvironment task_environment_;
   FakeHost host_;
   std::unique_ptr<AutomationSession> session_;
   std::vector<base::DictValue> received_;
@@ -636,6 +638,63 @@ TEST_F(MagicanAutomationSessionTest, CloseLaneOfAnotherLaneIsDenied) {
             ErrorCode(Call(R"({"id":23,"method":"Magican.closeLane",)"
                            R"("params":{"lane":"thread-2"}})")));
   EXPECT_TRUE(host_.closed_tabs.empty());
+}
+
+// O10: a handed-off tab leaves the lane's sessions at once.
+TEST_F(MagicanAutomationSessionTest, CloseLaneWithKeepTabsDetaches) {
+  host_.AddTab(1, "https://a.example/");
+  host_.registry().Own("thread-1", 1);
+  Hello("agent-browser", R"("thread-1")");
+  const std::string session_id = AttachTo("T1");
+  received_.clear();
+  Send(R"({"id":25,"method":"Magican.closeLane",)"
+       R"("params":{"lane":"thread-1","keepTabs":true}})");
+  EXPECT_TRUE(host_.channels[0]->detached);
+  EXPECT_TRUE(host_.closed_tabs.empty());
+  ASSERT_EQ(2u, received_.size());
+  EXPECT_EQ("Target.detachedFromTarget", *received_[0].FindString("method"));
+  EXPECT_EQ(session_id,
+            *received_[0].FindStringByDottedPath("params.sessionId"));
+  EXPECT_EQ(25, received_[1].FindInt("id"));
+}
+
+// O5: a session drives only tabs its lane still owns.
+TEST_F(MagicanAutomationSessionTest, CommandOnATabNoLongerOwnedDetaches) {
+  host_.AddTab(1, "https://a.example/");
+  host_.registry().Own("thread-1", 1);
+  Hello("agent-browser", R"("thread-1")");
+  const std::string session_id = AttachTo("T1");
+  // Another connection of the lane handed the tab off.
+  host_.registry().CloseLane("thread-1", /*keep_tabs=*/true);
+  host_.channels[0]->sent.clear();
+  received_.clear();
+  Send(R"({"id":26,"sessionId":")" + session_id +
+       R"(","method":"Runtime.evaluate","params":{"expression":"1"}})");
+  EXPECT_TRUE(host_.channels[0]->detached);
+  EXPECT_TRUE(host_.channels[0]->sent.empty());
+  ASSERT_EQ(2u, received_.size());
+  EXPECT_EQ("Target.detachedFromTarget", *received_[0].FindString("method"));
+  EXPECT_EQ(kErrorGeneric, ErrorCode(received_[1]));
+}
+
+TEST_F(MagicanAutomationSessionTest, EventsFromATabNoLongerOwnedAreDropped) {
+  host_.AddTab(1, "https://a.example/");
+  host_.registry().Own("thread-1", 1);
+  Hello("agent-browser", R"("thread-1")");
+  AttachTo("T1");
+  ChannelRecord& record = *host_.channels[0];
+  host_.registry().DropTab(1);
+  received_.clear();
+  record.client->OnTabMessage(
+      record.channel,
+      R"({"method":"Network.requestWillBeSent","params":{}})");
+  EXPECT_TRUE(received_.empty());
+  // The detach is posted, never done inside the agent host's dispatch.
+  EXPECT_FALSE(record.detached);
+  task_environment_.RunUntilIdle();
+  EXPECT_TRUE(record.detached);
+  ASSERT_EQ(1u, received_.size());
+  EXPECT_EQ("Target.detachedFromTarget", *received_[0].FindString("method"));
 }
 
 }  // namespace

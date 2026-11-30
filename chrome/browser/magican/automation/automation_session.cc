@@ -4,12 +4,15 @@
 
 #include "chrome/browser/magican/automation/automation_session.h"
 
+#include <algorithm>
 #include <utility>
 
 #include "base/json/json_reader.h"
+#include "base/functional/bind.h"
 #include "base/json/json_writer.h"
 #include "base/logging.h"
 #include "base/strings/strcat.h"
+#include "base/task/single_thread_task_runner.h"
 #include "base/uuid.h"
 #include "chrome/browser/magican/automation/evaluate_params.h"
 #include "chrome/browser/magican/automation/method_policy.h"
@@ -240,6 +243,12 @@ void AutomationSession::HandleSessionMessage(int id,
     // Parity with cdp_proxy.rs:2163-2174.
     SendError(id, kErrorGeneric, "no tab attached for this session",
               &session_id);
+    return;
+  }
+  if (!LaneStillOwns(*attachment)) {
+    DetachAndNotify(attachment->main_session_id);
+    SendError(id, kErrorGeneric,
+              "the tab is no longer owned by this execution", &session_id);
     return;
   }
 
@@ -520,6 +529,19 @@ void AutomationSession::CloseLane(int id, const base::DictValue& params) {
   const bool keep_tabs = params.FindBool("keepTabs").value_or(false);
   LaneRegistry::CloseResult closed =
       host_->registry().CloseLane(*lane, keep_tabs);
+  // Handed-off and closed tabs leave this connection now, as the extension
+  // detached the debugger from the session's tabs (background.js:1614-1618).
+  // Other connections of the lane let go on their next message.
+  std::vector<std::string> released;
+  for (const auto& [main_id, attachment] : attachments_) {
+    if (std::ranges::find(closed.owned, attachment->target.tab) !=
+        closed.owned.end()) {
+      released.push_back(main_id);
+    }
+  }
+  for (const std::string& main_id : released) {
+    DetachAndNotify(main_id);
+  }
   int closed_count = 0;
   for (TabKey tab : closed.to_close) {
     if (host_->CloseTab(tab)) {
@@ -539,6 +561,26 @@ void AutomationSession::OnTabMessage(TabChannel* channel,
                                      std::string_view message) {
   Attachment* attachment = FindAttachmentByChannel(channel);
   if (!attachment) {
+    return;
+  }
+  if (!LaneStillOwns(*attachment)) {
+    // Nothing from a tab the lane no longer owns reaches the client. The
+    // detach is posted: this runs inside the agent host's dispatch, which
+    // must not lose its client mid-call.
+    const std::string main_id = attachment->main_session_id;
+    if (pending_detaches_.insert(main_id).second) {
+      base::SingleThreadTaskRunner::GetCurrentDefault()->PostTask(
+          FROM_HERE,
+          base::BindOnce(
+              [](base::WeakPtr<AutomationSession> session,
+                 const std::string& main_id) {
+                if (session) {
+                  session->pending_detaches_.erase(main_id);
+                  session->DetachAndNotify(main_id);
+                }
+              },
+              weak_factory_.GetWeakPtr(), main_id));
+    }
     return;
   }
   std::optional<base::DictValue> parsed = base::JSONReader::ReadDict(
@@ -605,13 +647,24 @@ void AutomationSession::OnTabClosed(TabChannel* channel) {
   if (!attachment) {
     return;
   }
-  const std::string main_session_id = attachment->main_session_id;
-  const std::string target_id = attachment->target.target_id;
+  DetachAndNotify(attachment->main_session_id);
+}
+
+void AutomationSession::DetachAndNotify(const std::string& main_session_id) {
+  auto it = attachments_.find(main_session_id);
+  if (it == attachments_.end()) {
+    return;
+  }
+  const std::string target_id = it->second->target.target_id;
   DetachMainSession(main_session_id);
   base::DictValue params;
   params.Set("sessionId", main_session_id);
   params.Set("targetId", target_id);
   SendEvent("Target.detachedFromTarget", std::move(params));
+}
+
+bool AutomationSession::LaneStillOwns(const Attachment& attachment) const {
+  return !lane_ || host_->registry().IsOwned(*lane_, attachment.target.tab);
 }
 
 AutomationSession::Attachment* AutomationSession::FindAttachmentByChannel(
