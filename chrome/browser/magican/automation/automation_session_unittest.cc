@@ -857,7 +857,9 @@ TEST_F(MagicanAutomationSessionTest, ATabBeingClosedLeavesTheLaneAtOnce) {
       R"({"id":1,"method":"Target.attachToTarget",)"
       R"("params":{"targetId":"T1"}})");
   ASSERT_EQ(2u, host_.channels.size());
-  Call(R"({"id":32,"method":"Magican.closeLane",)"
+  // Send, not Call: closeLane also emits Target.detachedFromTarget for this
+  // connection's own session before its reply.
+  Send(R"({"id":32,"method":"Magican.closeLane",)"
        R"("params":{"lane":"thread-1"}})");
   EXPECT_FALSE(host_.registry().IsOwned("thread-1", 1));
   // The other connection's next event from the tab detaches it.
