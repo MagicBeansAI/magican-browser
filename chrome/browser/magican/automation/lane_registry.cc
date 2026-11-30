@@ -64,6 +64,10 @@ std::optional<std::string> LaneRegistry::ClaimPopup(TabKey opener,
     return std::nullopt;
   }
   Own(*lane, popup);
+  // A tab the user opened from a tab they hold is theirs to drive too.
+  if (std::optional<Control> opener_control = GetControl(opener)) {
+    control_.insert_or_assign(popup, *opener_control);
+  }
   return lane;
 }
 
@@ -152,7 +156,9 @@ LaneRegistry::CloseResult LaneRegistry::CloseLane(const std::string& lane,
   result.owned.assign(state->owned.begin(), state->owned.end());
   if (!keep_tabs) {
     for (TabKey tab : state->owned) {
-      if (tab != state->bound) {
+      // The bound owner tab and any tab the user holds stay open: closing
+      // is a write the user-control gate refuses (spec G3).
+      if (tab != state->bound && GetControl(tab) != Control::kUser) {
         result.to_close.push_back(tab);
       }
     }

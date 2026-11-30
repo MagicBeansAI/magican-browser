@@ -44,7 +44,8 @@ class LaneRegistry {
   void Bind(const std::string& lane, TabKey tab);
 
   // O3: `popup` was opened by `opener`. If a lane owns the opener, that lane
-  // owns the popup too. Returns the claiming lane.
+  // owns the popup too, under the opener's control. Returns the claiming
+  // lane.
   std::optional<std::string> ClaimPopup(TabKey opener, TabKey popup);
 
   // O7: the tab is gone. Ownership ends on destruction, not on detach.
@@ -76,8 +77,8 @@ class LaneRegistry {
     ~CloseResult();
 
     std::optional<TabKey> bound_tab;
-    // Tabs the caller should close: owned tabs except the bound one, or none
-    // when keep_tabs is set (cdp_proxy.rs:745-817).
+    // Tabs the caller should close: owned tabs except the bound one and any
+    // the user holds, or none when keep_tabs is set (cdp_proxy.rs:745-817).
     std::vector<TabKey> to_close;
     // Every tab the lane owned, including the bound one.
     std::vector<TabKey> owned;

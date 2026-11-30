@@ -136,5 +136,25 @@ TEST(MagicanLaneRegistryTest, ConnectionsAreCountedPerLane) {
   EXPECT_EQ(0, registry.LiveConnections("b"));
 }
 
+// G3: a popup the user opens from a tab they hold is not the agent's.
+TEST(MagicanLaneRegistryTest, PopupInheritsTheOpenersControl) {
+  LaneRegistry registry;
+  registry.Own("a", 1);
+  registry.SetControl(1, Control::kUser);
+  EXPECT_EQ("a", registry.ClaimPopup(1, 5));
+  EXPECT_EQ(Control::kUser, registry.GetControl(5));
+}
+
+// G3: closing a lane leaves the tabs the user holds open.
+TEST(MagicanLaneRegistryTest, CloseLaneLeavesUserHeldTabsOpen) {
+  LaneRegistry registry;
+  registry.Own("a", 8);
+  registry.Own("a", 9);
+  registry.SetControl(9, Control::kUser);
+  LaneRegistry::CloseResult result = registry.CloseLane("a", false);
+  EXPECT_EQ(Tabs({8}), result.to_close);
+  EXPECT_EQ(Tabs({8, 9}), result.owned);
+}
+
 }  // namespace
 }  // namespace magican::automation
