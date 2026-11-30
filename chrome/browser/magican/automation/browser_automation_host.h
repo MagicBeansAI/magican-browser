@@ -45,16 +45,24 @@ class BrowserAutomationHost : public AutomationHost {
 
  private:
   class TabWatcher;
+  class PendingPopupWatcher;
 
   // The target for `contents` if the restricted client may see it.
   std::optional<TabTarget> TargetFor(content::WebContents* contents);
   void Watch(TabKey tab, content::WebContents* contents);
   void OnPopupOpened(TabKey opener, content::WebContents* popup);
+  // Claims a popup that was opened before it had a tab, once it has one.
+  void TryClaimPendingPopup(content::WebContents* popup);
+  void ForgetPendingPopup(content::WebContents* popup);
+  std::vector<std::unique_ptr<PendingPopupWatcher>>::iterator FindPendingPopup(
+      content::WebContents* popup);
   void OnContentsDestroyed(TabKey tab);
   void CheckTabAfterContentsDestroyed(TabKey tab);
 
   LaneRegistry registry_;
   std::map<TabKey, std::unique_ptr<TabWatcher>> watchers_;
+  // Popups from owned tabs not yet in a tab strip; each knows its opener.
+  std::vector<std::unique_ptr<PendingPopupWatcher>> pending_popups_;
   base::WeakPtrFactory<BrowserAutomationHost> weak_factory_{this};
 };
 

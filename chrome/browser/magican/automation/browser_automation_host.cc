@@ -4,6 +4,7 @@
 
 #include "chrome/browser/magican/automation/browser_automation_host.h"
 
+#include <algorithm>
 #include <utility>
 
 #include "base/functional/bind.h"
@@ -19,6 +20,7 @@
 #include "chrome/browser/ui/navigator/browser_navigator_params.h"
 #include "components/tabs/public/tab_interface.h"
 #include "content/public/browser/devtools_agent_host.h"
+#include "content/public/browser/navigation_handle.h"
 #include "content/public/browser/web_contents.h"
 #include "content/public/browser/web_contents_observer.h"
 #include "ui/base/page_transition_types.h"
@@ -78,6 +80,40 @@ class BrowserAutomationHost::TabWatcher : public content::WebContentsObserver {
   const TabKey tab_;
 };
 
+// Watches a popup that window.open created before it had a tab:
+// WebContentsImpl::CreateNewWindow notifies DidOpenRequestedURL while the
+// new contents is still pending, before the browser inserts it into a tab
+// strip (content/browser/web_contents/web_contents_impl.cc:5925-5944).
+class BrowserAutomationHost::PendingPopupWatcher
+    : public content::WebContentsObserver {
+ public:
+  PendingPopupWatcher(BrowserAutomationHost* owner,
+                      TabKey opener,
+                      content::WebContents* contents)
+      : content::WebContentsObserver(contents),
+        owner_(owner),
+        opener_(opener) {}
+
+  TabKey opener() const { return opener_; }
+
+  void DidStartNavigation(content::NavigationHandle* handle) override {
+    // May delete `this`.
+    owner_->TryClaimPendingPopup(web_contents());
+  }
+  void DidFinishNavigation(content::NavigationHandle* handle) override {
+    // May delete `this`.
+    owner_->TryClaimPendingPopup(web_contents());
+  }
+  void WebContentsDestroyed() override {
+    // Deletes `this`.
+    owner_->ForgetPendingPopup(web_contents());
+  }
+
+ private:
+  const raw_ptr<BrowserAutomationHost> owner_;
+  const TabKey opener_;
+};
+
 BrowserAutomationHost::BrowserAutomationHost() = default;
 BrowserAutomationHost::~BrowserAutomationHost() = default;
 
@@ -92,6 +128,9 @@ std::string BrowserAutomationHost::BrowserProduct() {
 
 std::optional<TabTarget> BrowserAutomationHost::TargetFor(
     content::WebContents* contents) {
+  // A popup seen for the first time since it got its tab joins its lane
+  // before it is listed.
+  TryClaimPendingPopup(contents);
   tabs::TabInterface* tab = AutomatableTab(contents);
   if (!tab) {
     return std::nullopt;
@@ -194,16 +233,58 @@ void BrowserAutomationHost::Watch(TabKey tab, content::WebContents* contents) {
 
 void BrowserAutomationHost::OnPopupOpened(TabKey opener,
                                           content::WebContents* popup) {
+  if (!registry_.LaneOf(opener)) {
+    return;
+  }
   tabs::TabInterface* popup_tab = AutomatableTab(popup);
   if (!popup_tab) {
-    // TODO(magican): a popup that is not yet in a tab strip (window.open
-    // into a new popup window) has no TabInterface at this point.
+    // window.open: not in a tab strip yet. Claim it once it is.
+    if (FindPendingPopup(popup) == pending_popups_.end()) {
+      pending_popups_.push_back(
+          std::make_unique<PendingPopupWatcher>(this, opener, popup));
+    }
     return;
   }
   const TabKey popup_key = popup_tab->GetHandle().raw_value();
   if (registry_.ClaimPopup(opener, popup_key)) {
     Watch(popup_key, popup);
   }
+}
+
+void BrowserAutomationHost::TryClaimPendingPopup(
+    content::WebContents* popup) {
+  auto it = FindPendingPopup(popup);
+  if (it == pending_popups_.end()) {
+    return;
+  }
+  tabs::TabInterface* popup_tab = AutomatableTab(popup);
+  if (!popup_tab) {
+    return;
+  }
+  const TabKey opener = (*it)->opener();
+  // Deletes the watcher, which may be the caller.
+  pending_popups_.erase(it);
+  const TabKey popup_key = popup_tab->GetHandle().raw_value();
+  if (registry_.ClaimPopup(opener, popup_key)) {
+    Watch(popup_key, popup);
+  }
+}
+
+void BrowserAutomationHost::ForgetPendingPopup(content::WebContents* popup) {
+  auto it = FindPendingPopup(popup);
+  if (it != pending_popups_.end()) {
+    pending_popups_.erase(it);
+  }
+}
+
+std::vector<std::unique_ptr<BrowserAutomationHost::PendingPopupWatcher>>::
+    iterator
+    BrowserAutomationHost::FindPendingPopup(content::WebContents* popup) {
+  return std::ranges::find_if(
+      pending_popups_,
+      [popup](const std::unique_ptr<PendingPopupWatcher>& watcher) {
+        return watcher->web_contents() == popup;
+      });
 }
 
 void BrowserAutomationHost::OnContentsDestroyed(TabKey tab) {
