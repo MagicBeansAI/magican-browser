@@ -28,6 +28,8 @@
 #include "base/task/thread_pool.h"
 #include "base/threading/scoped_blocking_call.h"
 #include "base/threading/thread.h"
+#include "base/time/time.h"
+#include "base/timer/timer.h"
 #include "build/build_config.h"
 #include "chrome/browser/magican/automation/automation_session.h"
 #include "chrome/browser/magican/automation/nul_framing.h"
@@ -37,6 +39,9 @@ namespace magican::automation {
 namespace {
 
 constexpr int kListenBacklog = 16;
+// A client must say hello this soon, or the connection (and its reader
+// thread) is closed.
+constexpr base::TimeDelta kHelloTimeout = base::Seconds(10);
 constexpr size_t kReadChunkBytes = 64 * 1024;
 
 // A connected socket shared by the reader thread, the writer sequence and
@@ -295,6 +300,9 @@ class AutomationServer::Connection {
         base::BindOnce(&Connection::ReadLoop, socket_,
                        base::SequencedTaskRunner::GetCurrentDefault(),
                        weak_factory_.GetWeakPtr()));
+    hello_timer_.Start(FROM_HERE, kHelloTimeout,
+                       base::BindOnce(&Connection::OnHelloTimeout,
+                                      base::Unretained(this)));
     return true;
   }
 
@@ -393,6 +401,14 @@ class AutomationServer::Connection {
     session_->OnClientMessage(message);
   }
 
+  void OnHelloTimeout() {
+    if (!session_->hello_done()) {
+      LOG(WARNING) << "magican automation: no hello, closing";
+      // Deletes `this`.
+      OnClosed();
+    }
+  }
+
   void OnClosed() {
     // Deletes `this`.
     server_->OnConnectionClosed(this);
@@ -403,6 +419,7 @@ class AutomationServer::Connection {
   scoped_refptr<base::SequencedTaskRunner> writer_;
   std::unique_ptr<base::Thread> reader_;
   std::unique_ptr<AutomationSession> session_;
+  base::OneShotTimer hello_timer_;
   base::WeakPtrFactory<Connection> weak_factory_{this};
 };
 
