@@ -41,6 +41,9 @@ class FakeChannel : public TabChannel {
   ~FakeChannel() override {
     record_->detached = true;
     record_->channel = nullptr;
+    // The record outlives the session; a raw_ptr to the freed session would
+    // trip the dangling-pointer check.
+    record_->client = nullptr;
   }
   void Send(std::string message) override {
     std::optional<base::DictValue> parsed =
