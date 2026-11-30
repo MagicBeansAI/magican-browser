@@ -602,6 +602,19 @@ TEST_F(MagicanAutomationSessionTest, CloseTargetOnlyClosesOwnedTabs) {
   EXPECT_FALSE(host_.registry().IsOwned("thread-1", 1));
 }
 
+// G3: closing is refused while the user holds the tab.
+TEST_F(MagicanAutomationSessionTest, CloseTargetUnderUserControlIsRefused) {
+  host_.AddTab(1, "https://a.example/");
+  host_.registry().Own("thread-1", 1);
+  host_.registry().SetControl(1, Control::kUser);
+  Hello("agent-browser", R"("thread-1")");
+  EXPECT_EQ(kErrorUnderUserControl,
+            ErrorCode(Call(R"({"id":24,"method":"Target.closeTarget",)"
+                           R"("params":{"targetId":"T1"}})")));
+  EXPECT_TRUE(host_.closed_tabs.empty());
+  EXPECT_TRUE(host_.registry().IsOwned("thread-1", 1));
+}
+
 // O10, spec §4.2.
 TEST_F(MagicanAutomationSessionTest, CloseLaneKeepsTheBoundTab) {
   host_.AddTab(1, "https://a.example/");

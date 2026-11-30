@@ -490,6 +490,11 @@ void AutomationSession::CloseTarget(int id, const base::DictValue& params) {
                             "tab, and their popups"}));
     return;
   }
+  // G3: closing is a write; refused while the user holds the tab.
+  if (host_->registry().GetControl(target->tab) == Control::kUser) {
+    SendError(id, kErrorUnderUserControl, "tab is under user control");
+    return;
+  }
   if (!host_->CloseTab(target->tab)) {
     SendError(id, kErrorGeneric, "Failed to close the tab");
     return;
