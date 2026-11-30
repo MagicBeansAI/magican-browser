@@ -9,23 +9,34 @@
 # deps, so unit tests build without a browser.
 source_set("core") {
   sources = [
+    "evaluate_params.cc",
+    "evaluate_params.h",
     "method_policy.cc",
     "method_policy.h",
     "nul_framing.cc",
     "nul_framing.h",
+    "url_policy.cc",
+    "url_policy.h",
   ]
   public_deps = [ "//base" ]
+  deps = [
+    "//content/public/common",
+    "//url",
+  ]
 }
 
 source_set("unit_tests") {
   testonly = true
   sources = [
+    "evaluate_params_unittest.cc",
     "method_policy_unittest.cc",
     "nul_framing_unittest.cc",
+    "url_policy_unittest.cc",
   ]
   deps = [
     ":core",
     "//base",
     "//testing/gtest",
+    "//url",
   ]
 }
