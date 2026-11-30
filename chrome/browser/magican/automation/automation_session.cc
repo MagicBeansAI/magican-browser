@@ -671,7 +671,7 @@ void AutomationSession::OnTabClosed(TabChannel* channel) {
   DetachAndNotify(attachment->main_session_id);
 }
 
-void AutomationSession::DetachAndNotify(const std::string& main_session_id) {
+void AutomationSession::DetachAndNotify(std::string main_session_id) {
   auto it = attachments_.find(main_session_id);
   if (it == attachments_.end()) {
     return;

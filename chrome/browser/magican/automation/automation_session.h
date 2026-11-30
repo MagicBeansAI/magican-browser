@@ -140,7 +140,9 @@ class AutomationSession : public TabChannelClient {
                     base::DictValue params);
   void DetachMainSession(const std::string& main_session_id);
   // Detaches and tells the client, as real Chrome does when a target goes.
-  void DetachAndNotify(const std::string& main_session_id);
+  // Takes the id by value: callers pass the attachment's own copy, which the
+  // detach destroys.
+  void DetachAndNotify(std::string main_session_id);
   // A scoped lane drives only tabs it still owns: a tab handed to the user
   // by Magican.closeLane or dropped from the lane is detached (spec O5, O10).
   bool LaneStillOwns(const Attachment& attachment) const;

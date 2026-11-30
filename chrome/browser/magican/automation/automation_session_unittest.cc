@@ -677,6 +677,10 @@ TEST_F(MagicanAutomationSessionTest, CommandOnATabNoLongerOwnedDetaches) {
   EXPECT_TRUE(host_.channels[0]->sent.empty());
   ASSERT_EQ(2u, received_.size());
   EXPECT_EQ("Target.detachedFromTarget", *received_[0].FindString("method"));
+  // The id outlives the attachment it came from (ASan catches a regression).
+  EXPECT_EQ(session_id,
+            *received_[0].FindStringByDottedPath("params.sessionId"));
+  EXPECT_EQ("T1", *received_[0].FindStringByDottedPath("params.targetId"));
   EXPECT_EQ(kErrorGeneric, ErrorCode(received_[1]));
 }
 
