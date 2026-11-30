@@ -1,0 +1,721 @@
+// Copyright 2026 The Chromium Authors
+// Use of this source code is governed by a BSD-style license that can be
+// found in the LICENSE file.
+
+#include "chrome/browser/magican/automation/automation_session.h"
+
+#include <utility>
+
+#include "base/json/json_reader.h"
+#include "base/json/json_writer.h"
+#include "base/logging.h"
+#include "base/strings/strcat.h"
+#include "base/uuid.h"
+#include "chrome/browser/magican/automation/evaluate_params.h"
+#include "chrome/browser/magican/automation/method_policy.h"
+#include "chrome/browser/magican/automation/nul_framing.h"
+#include "chrome/browser/magican/automation/url_policy.h"
+#include "url/gurl.h"
+
+namespace magican::automation {
+
+namespace {
+
+constexpr int kProtocolVersion = 0;
+constexpr int kFirstInternalId = -1'000'000'000;
+
+// JSON-RPC codes for malformed input.
+constexpr int kErrorParse = -32700;
+constexpr int kErrorInvalidRequest = -32600;
+constexpr int kErrorInvalidParams = -32602;
+
+constexpr char kClientAgentBrowser[] = "agent-browser";
+constexpr char kClientMagicVault[] = "magicvault";
+constexpr char kClientMagician[] = "magician";
+
+// T1: agent-browser picks its download path on this exact product
+// (agent-browser actions.rs:8214-8221), so the parity answer stays.
+constexpr char kBridgeProduct[] = "Chrome/magicutor-bridge";
+
+// DM8: magicutor/extension/debugger_actions.js:184-193.
+std::string ExceptionMessage(const base::DictValue& details) {
+  if (const base::DictValue* exception = details.FindDict("exception")) {
+    if (const std::string* description = exception->FindString("description");
+        description && !description->empty()) {
+      return *description;
+    }
+    if (const base::Value* value = exception->Find("value")) {
+      if (value->is_string() && !value->GetString().empty()) {
+        return value->GetString();
+      }
+      if (!value->is_none()) {
+        if (std::optional<std::string> json = base::WriteJson(*value)) {
+          return *json;
+        }
+      }
+    }
+  }
+  if (const std::string* text = details.FindString("text");
+      text && !text->empty()) {
+    return *text;
+  }
+  return "JavaScript execution error";
+}
+
+}  // namespace
+
+AutomationSession::Attachment::Attachment() = default;
+AutomationSession::Attachment::~Attachment() = default;
+
+AutomationSession::AutomationSession(AutomationHost* host,
+                                     SendCallback send,
+                                     base::OnceClosure close)
+    : host_(host),
+      send_(std::move(send)),
+      close_(std::move(close)),
+      next_internal_id_(kFirstInternalId) {}
+
+AutomationSession::~AutomationSession() {
+  // Closing the socket detaches every session this connection opened
+  // (contract §Scope). Channels detach in their destructors.
+  attachments_.clear();
+  if (hello_done_ && lane_) {
+    // TODO(magican): when the last connection of a lane closes, end the
+    // lane's automation UI (cdp_proxy.rs:1107-1142, session_ended). That UI
+    // is a non-CDP duty (G1 inventory) and does not exist yet.
+    host_->registry().RemoveConnection(*lane_);
+  }
+}
+
+void AutomationSession::OnClientMessage(std::string_view message) {
+  if (closing_) {
+    return;
+  }
+  std::optional<base::DictValue> parsed =
+      base::JSONReader::ReadDict(message, base::JSON_PARSE_RFC);
+  std::optional<int> id = parsed ? parsed->FindInt("id") : std::nullopt;
+  const std::string* method = parsed ? parsed->FindString("method") : nullptr;
+
+  if (!hello_done_) {
+    if (!id || !method || *method != kHelloMethod) {
+      SendError(id.value_or(0), kErrorHelloRequired, "hello required");
+      RequestClose();
+      return;
+    }
+    const base::DictValue* params = parsed->FindDict("params");
+    HandleHello(*id, params ? *params : base::DictValue());
+    return;
+  }
+
+  if (!parsed) {
+    base::DictValue error;
+    error.Set("code", kErrorParse);
+    error.Set("message", "parse error");
+    base::DictValue response;
+    response.Set("error", std::move(error));
+    SendToClient(std::move(response));
+    return;
+  }
+  if (!id || !method) {
+    SendError(id.value_or(0), kErrorInvalidRequest,
+              "a message needs an integer id and a method");
+    return;
+  }
+
+  base::DictValue params;
+  if (base::DictValue* found = parsed->FindDict("params")) {
+    params = std::move(*found);
+  }
+  if (const std::string* session_id = parsed->FindString("sessionId")) {
+    HandleSessionMessage(*id, *session_id, *method, std::move(params));
+    return;
+  }
+  HandleBrowserLevel(*id, *method, params);
+}
+
+void AutomationSession::HandleHello(int id, const base::DictValue& params) {
+  auto refuse = [&](std::string_view why) {
+    SendError(id, kErrorHelloRequired, base::StrCat({"hello refused: ", why}));
+    RequestClose();
+  };
+
+  if (params.FindInt("protocol") != kProtocolVersion) {
+    refuse("unsupported protocol");
+    return;
+  }
+  const std::string* client = params.FindString("client");
+  if (!client || (*client != kClientAgentBrowser &&
+                  *client != kClientMagicVault && *client != kClientMagician)) {
+    refuse("unknown client");
+    return;
+  }
+  std::optional<std::string> lane;
+  if (const base::Value* lane_value = params.Find("lane");
+      lane_value && !lane_value->is_none()) {
+    if (!lane_value->is_string() || lane_value->GetString().empty()) {
+      refuse("lane must be a non-empty string or null");
+      return;
+    }
+    lane = lane_value->GetString();
+  }
+  // SD1: an unscoped connection sees every tab, so only MagicVault may
+  // open one. Every agent run gets an owned set.
+  if (!lane && *client != kClientMagicVault) {
+    refuse("this client needs a lane");
+    return;
+  }
+  // TODO(magican): label, surface and focus (spec A4, A5, O9) shape the
+  // lane's window or tab group; the prototype opens tabs in the last active
+  // window instead.
+
+  hello_done_ = true;
+  client_ = *client;
+  lane_ = std::move(lane);
+  if (lane_) {
+    host_->registry().AddConnection(*lane_);
+  }
+  base::DictValue result;
+  result.Set("protocol", kProtocolVersion);
+  result.Set("browser", host_->BrowserProduct());
+  SendResult(id, std::move(result));
+}
+
+void AutomationSession::HandleBrowserLevel(int id,
+                                           const std::string& method,
+                                           const base::DictValue& params) {
+  switch (ClassifyBrowserLevel(method)) {
+    case BrowserLevelAction::kHello:
+      SendError(id, kErrorInvalidRequest, "hello already done");
+      return;
+    case BrowserLevelAction::kGetVersion: {
+      base::DictValue result;
+      result.Set("protocolVersion", "1.3");
+      result.Set("product", kBridgeProduct);
+      result.Set("revision", "");
+      result.Set("userAgent", "magicutor-cdp-proxy");
+      result.Set("jsVersion", "");
+      SendResult(id, std::move(result));
+      return;
+    }
+    case BrowserLevelAction::kNoop:
+      SendResult(id, base::DictValue());
+      return;
+    case BrowserLevelAction::kActivateTarget:
+      // TODO(magican): SD3, un-discard the tab and load it in the
+      // background, never focusing the window. A no-op today, as in
+      // cdp_proxy.rs:1695.
+      SendResult(id, base::DictValue());
+      return;
+    case BrowserLevelAction::kGetTargets:
+      GetTargets(id);
+      return;
+    case BrowserLevelAction::kCreateTarget:
+      CreateTarget(id, params);
+      return;
+    case BrowserLevelAction::kAttachToTarget:
+      AttachToTarget(id, params);
+      return;
+    case BrowserLevelAction::kDetachFromTarget:
+      DetachFromTarget(id, params, nullptr);
+      return;
+    case BrowserLevelAction::kCloseTarget:
+      CloseTarget(id, params);
+      return;
+    case BrowserLevelAction::kCloseLane:
+      CloseLane(id, params);
+      return;
+    case BrowserLevelAction::kDenied:
+      SendError(id, kErrorMethodNotAllowed,
+                base::StrCat({"method not allowed: ", method}));
+      return;
+  }
+}
+
+void AutomationSession::HandleSessionMessage(int id,
+                                             const std::string& session_id,
+                                             const std::string& method,
+                                             base::DictValue params) {
+  Attachment* attachment = FindAttachmentBySession(session_id);
+  if (!attachment) {
+    // Parity with cdp_proxy.rs:2163-2174.
+    SendError(id, kErrorGeneric, "no tab attached for this session",
+              &session_id);
+    return;
+  }
+
+  switch (ClassifySessionMethod(method)) {
+    case SessionAction::kDenied:
+      SendError(id, kErrorMethodNotAllowed,
+                base::StrCat({"method not allowed: ", method}), &session_id);
+      return;
+    case SessionAction::kNoop:
+      SendResult(id, base::DictValue(), &session_id);
+      return;
+    case SessionAction::kDetachFromTarget:
+      DetachFromTarget(id, params, &session_id);
+      return;
+    case SessionAction::kForward:
+      break;
+  }
+
+  // G3: while the user holds the tab, only reads go through.
+  if (host_->registry().GetControl(attachment->target.tab) == Control::kUser &&
+      !IsAllowedUnderUserControl(method)) {
+    SendError(id, kErrorUnderUserControl, "tab is under user control",
+              &session_id);
+    return;
+  }
+
+  if (method == "Runtime.evaluate") {
+    params = PrepareEvaluateParams(params);
+    attachment->pending_evaluates.emplace(session_id, id);
+  }
+
+  base::DictValue message;
+  message.Set("id", id);
+  message.Set("method", method);
+  message.Set("params", std::move(params));
+  // The main session is the channel itself; child sessions are Chrome's own
+  // ids on that channel and travel as they are (cdp_proxy.rs:2040-2062).
+  if (session_id != attachment->main_session_id) {
+    message.Set("sessionId", session_id);
+  }
+  std::optional<std::string> json = base::WriteJson(message);
+  if (json) {
+    attachment->channel->Send(std::move(*json));
+  }
+}
+
+void AutomationSession::GetTargets(int id) {
+  base::ListValue infos;
+  for (const TabTarget& target : host_->ListTabs()) {
+    // A3, O5, O6: a lane sees only what it owns; MagicVault's unscoped
+    // connection sees every attachable tab.
+    if (lane_ && !host_->registry().IsOwned(*lane_, target.tab)) {
+      continue;
+    }
+    infos.Append(TargetInfo(target, /*attached=*/false));
+  }
+  base::DictValue result;
+  result.Set("targetInfos", std::move(infos));
+  SendResult(id, std::move(result));
+}
+
+void AutomationSession::CreateTarget(int id, const base::DictValue& params) {
+  if (!lane_) {
+    SendError(id, kErrorGeneric,
+              "Creating a tab requires a scoped browser session");
+    return;
+  }
+  if (const std::string* context = params.FindString("browserContextId");
+      context && *context != "default") {
+    SendError(id, kErrorGeneric, "browser contexts are not supported");
+    return;
+  }
+  const std::string* url_param = params.FindString("url");
+  const std::string url =
+      url_param && !url_param->empty() ? *url_param : "about:blank";
+  // The tab is opened by the browser, not by the page, so the URL policy is
+  // checked here: content's own check (target_handler.cc:1398) never runs.
+  if (!MayAttachToURL(GURL(url), /*is_webui=*/false)) {
+    SendError(id, kErrorGeneric, "Not allowed");
+    return;
+  }
+  const bool background = params.FindBool("background").value_or(false);
+  std::optional<TabTarget> created = host_->CreateTab(url, background);
+  if (!created) {
+    SendError(id, kErrorGeneric, "The task's browser window is unavailable");
+    return;
+  }
+  host_->registry().Own(*lane_, created->tab);
+  base::DictValue result;
+  result.Set("targetId", created->target_id);
+  SendResult(id, std::move(result));
+}
+
+void AutomationSession::AttachToTarget(int id, const base::DictValue& params) {
+  const std::string* target_id = params.FindString("targetId");
+  if (!target_id) {
+    SendError(id, kErrorInvalidParams, "targetId is required");
+    return;
+  }
+  std::optional<TabTarget> target = host_->FindTarget(*target_id);
+  if (!target) {
+    SendError(id, kErrorGeneric,
+              base::StrCat({"invalid targetId: ", *target_id}));
+    return;
+  }
+  if (lane_ && !host_->registry().IsOwned(*lane_, target->tab)) {
+    // O5, wording from cdp_proxy.rs:1487.
+    SendError(id, kErrorGeneric,
+              base::StrCat({"tab ", *target_id,
+                            " is not owned by this execution; attach is only "
+                            "allowed on task-created tabs, the bound owner "
+                            "tab, and their popups"}));
+    return;
+  }
+  auto attachment = std::make_unique<Attachment>();
+  attachment->channel = host_->Attach(*target, this);
+  if (!attachment->channel) {
+    SendError(id, kErrorGeneric, "Failed to attach to the tab");
+    return;
+  }
+  attachment->target = *target;
+  attachment->main_session_id =
+      base::Uuid::GenerateRandomV4().AsLowercaseString();
+  const std::string session_id = attachment->main_session_id;
+  Attachment& ref = *attachment;
+  attachments_.emplace(session_id, std::move(attachment));
+
+  // T5: the reply, then the attachedToTarget event real Chrome sends
+  // (cdp_proxy.rs:1832-1846), then the bootstrap.
+  base::DictValue result;
+  result.Set("sessionId", session_id);
+  SendResult(id, std::move(result));
+  base::DictValue event;
+  event.Set("sessionId", session_id);
+  event.Set("targetInfo", TargetInfo(*target, /*attached=*/true));
+  event.Set("waitingForDebugger", false);
+  SendEvent("Target.attachedToTarget", std::move(event));
+  SendBootstrap(ref);
+}
+
+void AutomationSession::SendBootstrap(Attachment& attachment) {
+  // cdp_proxy.rs:2357-2418.
+  std::vector<std::pair<std::string, base::DictValue>> commands;
+  commands.emplace_back("Network.enable", base::DictValue());
+  commands.emplace_back("Runtime.enable", base::DictValue());
+  commands.emplace_back("DOM.enable", base::DictValue());
+  commands.emplace_back("Page.enable", base::DictValue());
+  {
+    base::DictValue filter_entry;
+    filter_entry.Set("type", "iframe");
+    filter_entry.Set("exclude", false);
+    base::ListValue filter;
+    filter.Append(std::move(filter_entry));
+    base::DictValue auto_attach;
+    auto_attach.Set("autoAttach", true);
+    auto_attach.Set("waitForDebuggerOnStart", false);
+    auto_attach.Set("flatten", true);
+    auto_attach.Set("filter", std::move(filter));
+    commands.emplace_back("Target.setAutoAttach", std::move(auto_attach));
+  }
+  if (lane_) {
+    // A task tab renders in the background; emulated focus keeps its
+    // timers and load events normal (cdp_proxy.rs:2350-2356).
+    base::DictValue focus;
+    focus.Set("enabled", true);
+    commands.emplace_back("Emulation.setFocusEmulationEnabled",
+                          std::move(focus));
+    base::DictValue lifecycle;
+    lifecycle.Set("state", "active");
+    commands.emplace_back("Page.setWebLifecycleState", std::move(lifecycle));
+  }
+  for (auto& [method, params] : commands) {
+    base::DictValue message;
+    message.Set("id", next_internal_id_--);
+    message.Set("method", method);
+    message.Set("params", std::move(params));
+    if (std::optional<std::string> json = base::WriteJson(message)) {
+      attachment.channel->Send(std::move(*json));
+    }
+  }
+}
+
+void AutomationSession::DetachFromTarget(
+    int id,
+    const base::DictValue& params,
+    const std::string* message_session_id) {
+  // T6: params.sessionId, else every session on params.targetId, else the
+  // message's own sessionId (cdp_proxy.rs:1191-1214).
+  std::vector<std::string> sessions;
+  if (const std::string* session_id = params.FindString("sessionId")) {
+    sessions.push_back(*session_id);
+  } else if (const std::string* target_id = params.FindString("targetId")) {
+    for (const auto& [main_id, attachment] : attachments_) {
+      if (attachment->target.target_id == *target_id) {
+        sessions.push_back(main_id);
+      }
+    }
+  } else if (message_session_id) {
+    sessions.push_back(*message_session_id);
+  }
+
+  for (const std::string& session_id : sessions) {
+    if (attachments_.contains(session_id)) {
+      DetachMainSession(session_id);
+      continue;
+    }
+    // A child session rides its parent's attachment; forgetting it is
+    // enough (cdp_proxy.rs:1869-1873).
+    auto child = child_to_main_.find(session_id);
+    if (child != child_to_main_.end()) {
+      auto parent = attachments_.find(child->second);
+      if (parent != attachments_.end()) {
+        parent->second->child_session_ids.erase(session_id);
+      }
+      child_to_main_.erase(child);
+    }
+  }
+  SendResult(id, base::DictValue(), message_session_id);
+}
+
+void AutomationSession::DetachMainSession(const std::string& main_session_id) {
+  auto it = attachments_.find(main_session_id);
+  if (it == attachments_.end()) {
+    return;
+  }
+  for (const std::string& child : it->second->child_session_ids) {
+    child_to_main_.erase(child);
+  }
+  // Destroying the channel detaches the restricted client.
+  attachments_.erase(it);
+}
+
+void AutomationSession::CloseTarget(int id, const base::DictValue& params) {
+  const std::string* target_id = params.FindString("targetId");
+  std::optional<TabTarget> target =
+      target_id ? host_->FindTarget(*target_id) : std::nullopt;
+  if (!target) {
+    SendError(id, kErrorGeneric,
+              base::StrCat({"invalid targetId: ",
+                            target_id ? *target_id : std::string()}));
+    return;
+  }
+  if (lane_ && !host_->registry().IsOwned(*lane_, target->tab)) {
+    SendError(id, kErrorGeneric,
+              base::StrCat({"tab ", *target_id,
+                            " is not owned by this execution; close is only "
+                            "allowed on task-created tabs, the bound owner "
+                            "tab, and their popups"}));
+    return;
+  }
+  if (!host_->CloseTab(target->tab)) {
+    SendError(id, kErrorGeneric, "Failed to close the tab");
+    return;
+  }
+  host_->registry().DropTab(target->tab);
+  base::DictValue result;
+  result.Set("success", true);
+  SendResult(id, std::move(result));
+}
+
+void AutomationSession::CloseLane(int id, const base::DictValue& params) {
+  const std::string* lane = params.FindString("lane");
+  if (!lane || lane->empty()) {
+    SendError(id, kErrorInvalidParams, "lane is required");
+    return;
+  }
+  // Only the lane itself, or Magician, may close a lane (spec §4.2).
+  if (client_ != kClientMagician && lane_ != *lane) {
+    SendError(id, kErrorMethodNotAllowed,
+              "method not allowed: Magican.closeLane for another lane");
+    return;
+  }
+  const bool keep_tabs = params.FindBool("keepTabs").value_or(false);
+  LaneRegistry::CloseResult closed =
+      host_->registry().CloseLane(*lane, keep_tabs);
+  int closed_count = 0;
+  for (TabKey tab : closed.to_close) {
+    if (host_->CloseTab(tab)) {
+      ++closed_count;
+    }
+  }
+  // TODO(magican): with keepTabs the extension also ungrouped the tabs
+  // (background.js:1610-1611); there is no lane tab group yet.
+  base::DictValue result;
+  result.Set("cleared", true);
+  result.Set("closedTabs", closed_count);
+  result.Set("ownedTabs", static_cast<int>(closed.owned.size()));
+  SendResult(id, std::move(result));
+}
+
+void AutomationSession::OnTabMessage(TabChannel* channel,
+                                     std::string_view message) {
+  Attachment* attachment = FindAttachmentByChannel(channel);
+  if (!attachment) {
+    return;
+  }
+  std::optional<base::DictValue> parsed = base::JSONReader::ReadDict(
+      message, base::JSON_REPLACE_INVALID_CHARACTERS);
+  if (!parsed) {
+    return;
+  }
+  const std::string* child_session = parsed->FindString("sessionId");
+  const std::string session_id =
+      child_session ? *child_session : attachment->main_session_id;
+
+  if (std::optional<int> id = parsed->FindInt("id")) {
+    // Replies to the session's own bootstrap are not the client's.
+    if (*id <= kFirstInternalId && *id > next_internal_id_) {
+      return;
+    }
+    // DM8: an evaluate that threw becomes an error, as the extension did.
+    if (attachment->pending_evaluates.erase({session_id, *id}) > 0) {
+      const base::DictValue* result = parsed->FindDict("result");
+      const base::DictValue* details =
+          result ? result->FindDict("exceptionDetails") : nullptr;
+      if (details) {
+        SendError(*id, kErrorGeneric, ExceptionMessage(*details), &session_id);
+        return;
+      }
+    }
+    parsed->Set("sessionId", session_id);
+    SendToClient(std::move(*parsed));
+    return;
+  }
+
+  const std::string* method = parsed->FindString("method");
+  if (!method || IsFloodProneEvent(*method)) {
+    return;
+  }
+  base::DictValue* params = parsed->FindDict("params");
+  if (*method == "Target.attachedToTarget" && params) {
+    // F4: only iframe children are registered; the auto-attach filter keeps
+    // workers out.
+    const base::DictValue* info = params->FindDict("targetInfo");
+    const std::string* type = info ? info->FindString("type") : nullptr;
+    const std::string* child = params->FindString("sessionId");
+    if (type && *type == "iframe" && child) {
+      attachment->child_session_ids.insert(*child);
+      child_to_main_[*child] = attachment->main_session_id;
+    }
+  } else if (*method == "Target.detachedFromTarget" && params) {
+    if (const std::string* child = params->FindString("sessionId")) {
+      attachment->child_session_ids.erase(*child);
+      child_to_main_.erase(*child);
+    }
+  }
+  // TODO(magican): R1, fetch XHR/fetch response bodies at the source and
+  // attach them to Network.loadingFinished for the trace observer (SD5).
+
+  // F5: a tab's own events go out under its main session, a child's under
+  // the child's own id.
+  parsed->Set("sessionId", session_id);
+  SendToClient(std::move(*parsed));
+}
+
+void AutomationSession::OnTabClosed(TabChannel* channel) {
+  Attachment* attachment = FindAttachmentByChannel(channel);
+  if (!attachment) {
+    return;
+  }
+  const std::string main_session_id = attachment->main_session_id;
+  const std::string target_id = attachment->target.target_id;
+  DetachMainSession(main_session_id);
+  base::DictValue params;
+  params.Set("sessionId", main_session_id);
+  params.Set("targetId", target_id);
+  SendEvent("Target.detachedFromTarget", std::move(params));
+}
+
+AutomationSession::Attachment* AutomationSession::FindAttachmentByChannel(
+    TabChannel* channel) {
+  for (auto& [session_id, attachment] : attachments_) {
+    if (attachment->channel.get() == channel) {
+      return attachment.get();
+    }
+  }
+  return nullptr;
+}
+
+AutomationSession::Attachment* AutomationSession::FindAttachmentBySession(
+    const std::string& session_id) {
+  auto it = attachments_.find(session_id);
+  if (it != attachments_.end()) {
+    return it->second.get();
+  }
+  auto child = child_to_main_.find(session_id);
+  if (child == child_to_main_.end()) {
+    return nullptr;
+  }
+  it = attachments_.find(child->second);
+  return it == attachments_.end() ? nullptr : it->second.get();
+}
+
+base::DictValue AutomationSession::TargetInfo(const TabTarget& target,
+                                              bool attached) const {
+  // F1, cdp_proxy.rs:2782-2801. windowId and automationSessionId stay
+  // internal.
+  base::DictValue info;
+  info.Set("targetId", target.target_id);
+  info.Set("type", "page");
+  info.Set("title", target.title);
+  info.Set("url", target.url.empty() ? "about:blank" : target.url);
+  info.Set("attached", attached);
+  info.Set("canAccessOpener", false);
+  info.Set("browserContextId", "default");
+  return info;
+}
+
+void AutomationSession::SendResult(int id,
+                                   base::DictValue result,
+                                   const std::string* session_id) {
+  base::DictValue response;
+  response.Set("id", id);
+  response.Set("result", std::move(result));
+  if (session_id) {
+    response.Set("sessionId", *session_id);
+  }
+  SendToClient(std::move(response));
+}
+
+void AutomationSession::SendError(int id,
+                                  int code,
+                                  std::string_view message,
+                                  const std::string* session_id) {
+  base::DictValue error;
+  error.Set("code", code);
+  error.Set("message", message);
+  base::DictValue response;
+  response.Set("id", id);
+  response.Set("error", std::move(error));
+  if (session_id) {
+    response.Set("sessionId", *session_id);
+  }
+  SendToClient(std::move(response));
+}
+
+void AutomationSession::SendEvent(std::string_view method,
+                                  base::DictValue params,
+                                  const std::string* session_id) {
+  base::DictValue event;
+  event.Set("method", method);
+  event.Set("params", std::move(params));
+  if (session_id) {
+    event.Set("sessionId", *session_id);
+  }
+  SendToClient(std::move(event));
+}
+
+void AutomationSession::SendToClient(base::DictValue message) {
+  std::optional<std::string> json = base::WriteJson(message);
+  if (!json) {
+    return;
+  }
+  if (json->size() > kMaxOutboundMessageBytes) {
+    // Spec §4.4: an oversize reply becomes an error; an oversize event is
+    // dropped.
+    std::optional<int> id = message.FindInt("id");
+    if (!id) {
+      LOG(WARNING) << "magican automation: dropped an oversize event";
+      return;
+    }
+    const std::string* session_id = message.FindString("sessionId");
+    std::optional<std::string> session_copy =
+        session_id ? std::optional<std::string>(*session_id) : std::nullopt;
+    SendError(*id, kErrorResponseTooLarge, "response too large",
+              session_copy ? &*session_copy : nullptr);
+    return;
+  }
+  send_.Run(std::move(*json));
+}
+
+void AutomationSession::RequestClose() {
+  closing_ = true;
+  if (close_) {
+    std::move(close_).Run();
+  }
+}
+
+}  // namespace magican::automation

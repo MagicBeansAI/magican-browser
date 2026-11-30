@@ -1,0 +1,178 @@
+// Copyright 2026 The Chromium Authors
+// Use of this source code is governed by a BSD-style license that can be
+// found in the LICENSE file.
+
+#ifndef CHROME_BROWSER_MAGICAN_AUTOMATION_AUTOMATION_SESSION_H_
+#define CHROME_BROWSER_MAGICAN_AUTOMATION_AUTOMATION_SESSION_H_
+
+#include <map>
+#include <memory>
+#include <optional>
+#include <set>
+#include <string>
+#include <string_view>
+#include <utility>
+#include <vector>
+
+#include "base/functional/callback.h"
+#include "base/memory/raw_ptr.h"
+#include "base/values.h"
+#include "chrome/browser/magican/automation/lane_registry.h"
+
+namespace magican::automation {
+
+// One restricted DevTools client on one tab. Destroying it detaches.
+class TabChannel {
+ public:
+  virtual ~TabChannel() = default;
+  // Sends one CDP message (JSON) to the tab's agent host.
+  virtual void Send(std::string message) = 0;
+};
+
+// Receives what a TabChannel's agent host sends.
+class TabChannelClient {
+ public:
+  virtual ~TabChannelClient() = default;
+  virtual void OnTabMessage(TabChannel* channel, std::string_view message) = 0;
+  // The agent host went away (tab closed or replaced). The client may
+  // destroy `channel` inside this call, so the channel must call it last and
+  // touch nothing of its own afterwards.
+  virtual void OnTabClosed(TabChannel* channel) = 0;
+};
+
+// A tab the client may see.
+struct TabTarget {
+  std::string target_id;
+  TabKey tab = 0;
+  std::string url;
+  std::string title;
+};
+
+// Browser services the session needs. The real implementation is
+// BrowserAutomationHost; tests use a fake. UI thread.
+class AutomationHost {
+ public:
+  virtual ~AutomationHost() = default;
+
+  virtual LaneRegistry& registry() = 0;
+  // "<product>/<version>" for the hello reply.
+  virtual std::string BrowserProduct() = 0;
+  // Every tab the restricted client may attach to (url_policy applied).
+  virtual std::vector<TabTarget> ListTabs() = 0;
+  // An attachable tab by DevTools targetId.
+  virtual std::optional<TabTarget> FindTarget(std::string_view target_id) = 0;
+  // Opens `url` in a new tab. The URL has already passed url_policy.
+  virtual std::optional<TabTarget> CreateTab(const std::string& url,
+                                             bool background) = 0;
+  virtual bool CloseTab(TabKey tab) = 0;
+  // Attaches a new restricted client to the tab. Null on failure.
+  virtual std::unique_ptr<TabChannel> Attach(const TabTarget& target,
+                                             TabChannelClient* client) = 0;
+};
+
+// The protocol side of one browser.sock connection: the Magican.hello
+// handshake, the emulated browser target (Browser.getVersion, Target.*), the
+// method policy, and routing between the client and its tab channels.
+// Spec: plans/work/out/C2-cdp-policy-spec.md; contract:
+// plans/work/contract-browser-sock.md. UI thread.
+class AutomationSession : public TabChannelClient {
+ public:
+  // Sends one message (JSON, no framing) to the client.
+  using SendCallback = base::RepeatingCallback<void(std::string)>;
+
+  // `close` asks the owner to close the connection. It must not destroy the
+  // session synchronously.
+  AutomationSession(AutomationHost* host,
+                    SendCallback send,
+                    base::OnceClosure close);
+  AutomationSession(const AutomationSession&) = delete;
+  AutomationSession& operator=(const AutomationSession&) = delete;
+  ~AutomationSession() override;
+
+  // One message from the client, already split on NUL.
+  void OnClientMessage(std::string_view message);
+
+  bool hello_done() const { return hello_done_; }
+  const std::optional<std::string>& lane() const { return lane_; }
+
+  // TabChannelClient:
+  void OnTabMessage(TabChannel* channel, std::string_view message) override;
+  void OnTabClosed(TabChannel* channel) override;
+
+ private:
+  // One attached tab: the channel plus its sessions.
+  struct Attachment {
+    Attachment();
+    ~Attachment();
+
+    std::unique_ptr<TabChannel> channel;
+    TabTarget target;
+    std::string main_session_id;
+    // Chrome-issued child (OOPIF) session ids on this channel (F4).
+    std::set<std::string> child_session_ids;
+    // (sessionId, id) of Runtime.evaluate calls awaiting a reply (DM8).
+    std::set<std::pair<std::string, int>> pending_evaluates;
+  };
+
+  void HandleHello(int id, const base::DictValue& params);
+  void HandleBrowserLevel(int id,
+                          const std::string& method,
+                          const base::DictValue& params);
+  void HandleSessionMessage(int id,
+                            const std::string& session_id,
+                            const std::string& method,
+                            base::DictValue params);
+
+  void GetTargets(int id);
+  void CreateTarget(int id, const base::DictValue& params);
+  void AttachToTarget(int id, const base::DictValue& params);
+  void DetachFromTarget(int id,
+                        const base::DictValue& params,
+                        const std::string* message_session_id);
+  void CloseTarget(int id, const base::DictValue& params);
+  void CloseLane(int id, const base::DictValue& params);
+
+  void SendBootstrap(Attachment& attachment);
+  void DetachMainSession(const std::string& main_session_id);
+
+  Attachment* FindAttachmentByChannel(TabChannel* channel);
+  // Returns the attachment a sessionId belongs to, main or child.
+  Attachment* FindAttachmentBySession(const std::string& session_id);
+
+  base::DictValue TargetInfo(const TabTarget& target, bool attached) const;
+
+  void SendResult(int id,
+                  base::DictValue result,
+                  const std::string* session_id = nullptr);
+  void SendError(int id,
+                 int code,
+                 std::string_view message,
+                 const std::string* session_id = nullptr);
+  void SendEvent(std::string_view method,
+                 base::DictValue params,
+                 const std::string* session_id = nullptr);
+  void SendToClient(base::DictValue message);
+  void RequestClose();
+
+  const raw_ptr<AutomationHost> host_;
+  SendCallback send_;
+  base::OnceClosure close_;
+  bool closing_ = false;
+
+  bool hello_done_ = false;
+  std::string client_;
+  std::optional<std::string> lane_;
+
+  // Keyed by main session id.
+  std::map<std::string, std::unique_ptr<Attachment>> attachments_;
+  // Child session id -> main session id.
+  std::map<std::string, std::string> child_to_main_;
+
+  // Ids for the session's own bootstrap commands. Negative and far from the
+  // ids clients use, so their replies can be told apart and dropped.
+  int next_internal_id_;
+};
+
+}  // namespace magican::automation
+
+#endif  // CHROME_BROWSER_MAGICAN_AUTOMATION_AUTOMATION_SESSION_H_

@@ -69,10 +69,10 @@ TEST(MagicanMethodPolicyTest, PageSessionAutoAttachIsNoop) {
 
 TEST(MagicanMethodPolicyTest, OrdinaryPageMethodsAreForwarded) {
   for (const char* method :
-       {"Page.enable", "Runtime.evaluate", "DOM.getDocument", "Input.insertText",
-        "Network.getResponseBody", "Page.navigate", "Page.getFrameTree",
-        "Page.createIsolatedWorld", "Runtime.callFunctionOn",
-        "Target.getTargetInfo"}) {
+       {"Page.enable", "Runtime.evaluate", "DOM.getDocument",
+        "Input.insertText", "Network.getResponseBody", "Page.navigate",
+        "Page.getFrameTree", "Page.createIsolatedWorld",
+        "Runtime.callFunctionOn", "Target.getTargetInfo"}) {
     EXPECT_EQ(SessionAction::kForward, ClassifySessionMethod(method))
         << method;
   }
@@ -91,8 +91,9 @@ TEST(MagicanMethodPolicyTest, UserControlRefusesEvaluateNavigateDomWrites) {
 
 TEST(MagicanMethodPolicyTest, UserControlAllowsReads) {
   for (const char* method :
-       {"Page.captureScreenshot", "DOM.getDocument", "DOMSnapshot.captureSnapshot",
-        "Accessibility.getFullAXTree", "Page.getFrameTree"}) {
+       {"Page.captureScreenshot", "DOM.getDocument",
+        "DOMSnapshot.captureSnapshot", "Accessibility.getFullAXTree",
+        "Page.getFrameTree"}) {
     EXPECT_TRUE(IsAllowedUnderUserControl(method)) << method;
   }
 }

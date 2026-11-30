@@ -10,6 +10,8 @@
 # deps, so unit tests build without a browser.
 source_set("core") {
   sources = [
+    "automation_session.cc",
+    "automation_session.h",
     "evaluate_params.cc",
     "evaluate_params.h",
     "lane_registry.cc",
@@ -31,6 +33,7 @@ source_set("core") {
 source_set("unit_tests") {
   testonly = true
   sources = [
+    "automation_session_unittest.cc",
     "evaluate_params_unittest.cc",
     "lane_registry_unittest.cc",
     "method_policy_unittest.cc",
