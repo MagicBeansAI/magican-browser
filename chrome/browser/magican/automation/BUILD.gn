@@ -1,0 +1,31 @@
+# Copyright 2026 The Chromium Authors
+# Use of this source code is governed by a BSD-style license that can be
+# found in the LICENSE file.
+
+# Magican restricted automation client: the in-process replacement for the
+# extension's CDP path. Policy: plans/work/out/C2-cdp-policy-spec.md.
+
+# Browser-independent pieces: framing, method policy. No //chrome/browser
+# deps, so unit tests build without a browser.
+source_set("core") {
+  sources = [
+    "method_policy.cc",
+    "method_policy.h",
+    "nul_framing.cc",
+    "nul_framing.h",
+  ]
+  public_deps = [ "//base" ]
+}
+
+source_set("unit_tests") {
+  testonly = true
+  sources = [
+    "method_policy_unittest.cc",
+    "nul_framing_unittest.cc",
+  ]
+  deps = [
+    ":core",
+    "//base",
+    "//testing/gtest",
+  ]
+}
