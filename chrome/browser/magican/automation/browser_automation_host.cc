@@ -12,6 +12,7 @@
 #include "base/strings/utf_string_conversions.h"
 #include "base/task/single_thread_task_runner.h"
 #include "base/version_info/version_info.h"
+#include "chrome/browser/browser_process.h"
 #include "chrome/browser/magican/automation/tab_attachment.h"
 #include "chrome/browser/magican/automation/url_policy.h"
 #include "chrome/browser/profiles/profile.h"
@@ -111,19 +112,29 @@ BrowserAutomationHost::BrowserAutomationHost() {
 BrowserAutomationHost::~BrowserAutomationHost() = default;
 
 Profile* BrowserAutomationHost::AutomationProfile() {
-  // Chosen once and never switched: after the profile is destroyed nothing
-  // is visible rather than another profile's tabs.
-  if (!profile_ && !profile_chosen_) {
-    // GetLastUsedProfile() may load a profile with blocking I/O on the UI
-    // thread (profile_manager.h:82-92); a loaded one is enough here.
+  if (profile_) {
+    return profile_;
+  }
+  Profile* profile = nullptr;
+  if (profile_path_.empty()) {
+    // First choice. GetLastUsedProfile() may load a profile with blocking I/O
+    // on the UI thread (profile_manager.h:82-92); a loaded one is enough.
     Profile* last_used = ProfileManager::GetLastUsedProfileIfLoaded();
     if (!last_used) {
       return nullptr;
     }
-    profile_ = last_used->GetOriginalProfile();
-    profile_chosen_ = true;
-    profile_observation_.Observe(profile_.get());
+    profile = last_used->GetOriginalProfile();
+    profile_path_ = profile->GetPath();
+  } else {
+    // The pinned profile, if it is loaded again; never another one.
+    ProfileManager* manager = g_browser_process->profile_manager();
+    profile = manager ? manager->GetProfileByPath(profile_path_) : nullptr;
+    if (!profile) {
+      return nullptr;
+    }
   }
+  profile_ = profile;
+  profile_observation_.Observe(profile_.get());
   return profile_;
 }
 

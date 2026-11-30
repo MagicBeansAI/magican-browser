@@ -12,6 +12,7 @@
 #include <string_view>
 #include <vector>
 
+#include "base/files/file_path.h"
 #include "base/memory/raw_ptr.h"
 #include "base/memory/weak_ptr.h"
 #include "base/scoped_observation.h"
@@ -61,9 +62,11 @@ class BrowserAutomationHost : public AutomationHost,
 
   // The one profile automation works in: the original profile of the
   // startup (last used) profile, chosen once when the host is created, or on
-  // first use if none was loaded then. The extension lived in a single
-  // profile (debugger_api.cc:181-192); tabs of every other profile are
-  // invisible.
+  // first use if none was loaded then. It is pinned by path, so when macOS
+  // unloads it on last-window close and the user reopens it, the reloaded
+  // profile is the automation profile again; no other profile ever is. The
+  // extension lived in a single profile (debugger_api.cc:181-192); tabs of
+  // every other profile are invisible. Null while the profile is unloaded.
   Profile* AutomationProfile();
   // `contents`' tab if it is a regular tab of the automation profile.
   tabs::TabInterface* AutomatableTab(content::WebContents* contents);
@@ -82,7 +85,7 @@ class BrowserAutomationHost : public AutomationHost,
 
   LaneRegistry registry_;
   raw_ptr<Profile> profile_ = nullptr;
-  bool profile_chosen_ = false;
+  base::FilePath profile_path_;
   base::ScopedObservation<Profile, ProfileObserver> profile_observation_{this};
   std::map<TabKey, std::unique_ptr<TabWatcher>> watchers_;
   // Popups from owned tabs not yet in a tab strip; each knows its opener.
