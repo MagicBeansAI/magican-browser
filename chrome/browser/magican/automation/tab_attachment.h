@@ -60,6 +60,8 @@ class TabAttachment : public TabChannel,
 
   scoped_refptr<content::DevToolsAgentHost> agent_host_;
   const raw_ptr<TabChannelClient> client_;
+  // Set once detaching starts; content's last messages are not forwarded.
+  bool detaching_ = false;
 };
 
 }  // namespace magican::automation

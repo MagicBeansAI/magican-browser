@@ -80,8 +80,16 @@ AutomationSession::AutomationSession(AutomationHost* host,
 
 AutomationSession::~AutomationSession() {
   // Closing the socket detaches every session this connection opened
-  // (contract §Scope). Channels detach in their destructors.
+  // (contract §Scope). Channels detach in their destructors, and content
+  // calls back into this session while they do (DetachClient disposes the
+  // DevTools session, whose Target handler reports each auto-attached iframe
+  // as detached). So the map is moved out first and callbacks are ignored.
+  destroying_ = true;
+  child_to_main_.clear();
+  std::map<std::string, std::unique_ptr<Attachment>> attachments =
+      std::move(attachments_);
   attachments_.clear();
+  attachments.clear();
   if (hello_done_ && lane_) {
     // TODO(magican): when the last connection of a lane closes, end the
     // lane's automation UI (cdp_proxy.rs:1107-1142, session_ended). That UI
@@ -575,6 +583,9 @@ void AutomationSession::CloseLane(int id, const base::DictValue& params) {
 
 void AutomationSession::OnTabMessage(TabChannel* channel,
                                      std::string_view message) {
+  if (destroying_) {
+    return;
+  }
   Attachment* attachment = FindAttachmentByChannel(channel);
   if (!attachment) {
     return;
@@ -664,6 +675,9 @@ void AutomationSession::OnTabMessage(TabChannel* channel,
 }
 
 void AutomationSession::OnTabClosed(TabChannel* channel) {
+  if (destroying_) {
+    return;
+  }
   Attachment* attachment = FindAttachmentByChannel(channel);
   if (!attachment) {
     return;

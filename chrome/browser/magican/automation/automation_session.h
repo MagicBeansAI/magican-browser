@@ -170,6 +170,9 @@ class AutomationSession : public TabChannelClient {
   SendCallback send_;
   base::OnceClosure close_;
   bool closing_ = false;
+  // Set while the destructor releases channels: content calls back into the
+  // client during DetachClient (child Target.detachedFromTarget events).
+  bool destroying_ = false;
 
   bool hello_done_ = false;
   std::string client_;

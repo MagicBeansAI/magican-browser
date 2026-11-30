@@ -39,6 +39,15 @@ class FakeChannel : public TabChannel {
     record_->channel = this;
   }
   ~FakeChannel() override {
+    // Like content, report an auto-attached iframe as detached to the client
+    // while the client is detaching (DevToolsSession::Dispose ->
+    // TargetHandler::Disable -> Session::Detach).
+    if (record_->client) {
+      record_->client->OnTabMessage(
+          this,
+          R"({"method":"Target.detachedFromTarget",)"
+          R"("params":{"sessionId":"CHILD","targetId":"F1"}})");
+    }
     record_->detached = true;
     record_->channel = nullptr;
     // The record outlives the session; a raw_ptr to the freed session would
@@ -564,14 +573,22 @@ TEST_F(MagicanAutomationSessionTest, DetachBySessionIdInParams) {
   EXPECT_TRUE(host_.channels[0]->detached);
 }
 
-// Contract §Scope: closing the socket detaches every session.
+// Contract §Scope: closing the socket detaches every session, also when
+// content calls back during the detach (the fake channel does, as content
+// does for iframe children).
 TEST_F(MagicanAutomationSessionTest, ClosingTheConnectionDetaches) {
   host_.AddTab(1, "https://a.example/");
+  host_.AddTab(2, "https://b.example/");
   host_.registry().Own("thread-1", 1);
+  host_.registry().Own("thread-1", 2);
   Hello("agent-browser", R"("thread-1")");
   AttachTo("T1");
+  AttachTo("T2");
+  received_.clear();
   session_.reset();
   EXPECT_TRUE(host_.channels[0]->detached);
+  EXPECT_TRUE(host_.channels[1]->detached);
+  EXPECT_TRUE(received_.empty());
   // Ownership outlives the connection.
   EXPECT_TRUE(host_.registry().IsOwned("thread-1", 1));
 }

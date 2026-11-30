@@ -62,7 +62,9 @@ TabAttachment::TabAttachment(
     : agent_host_(std::move(agent_host)), client_(client) {}
 
 TabAttachment::~TabAttachment() {
+  detaching_ = true;
   if (agent_host_) {
+    // Content dispatches child detach events to this client during the call.
     agent_host_->DetachClient(this);
   }
 }
@@ -76,6 +78,9 @@ void TabAttachment::Send(std::string message) {
 void TabAttachment::DispatchProtocolMessage(
     content::DevToolsAgentHost* agent_host,
     base::span<const uint8_t> message) {
+  if (detaching_) {
+    return;
+  }
   client_->OnTabMessage(this, base::as_string_view(message));
 }
 
