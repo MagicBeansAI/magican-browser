@@ -10,6 +10,7 @@
 
 #include <algorithm>
 #include <memory>
+#include <string_view>
 #include <vector>
 
 #include "base/apple/bridging.h"
@@ -435,6 +436,29 @@ base::FilePath GetStartupProfilePathMac() {
 
 void OpenStartupTabsInBrowserWithProfile(const StartupTabs& tabs,
                                          Profile* profile);
+
+// Magican: Route native actions to Desktop, which validates the complete link.
+bool ShouldForwardMagicanLinkToDesktop(const GURL& url,
+                                       NSURLComponents* components) {
+  std::string_view host = url.host();
+  std::string_view path = url.path();
+  if ((host == "android-observation" &&
+       (path.empty() || path == "/play-integrity")) ||
+      (host.empty() && (path == "/android-observation" ||
+                        path == "/android-observation/play-integrity"))) {
+    return true;
+  }
+
+  if (host == "connect" && (path.empty() || path == "/")) {
+    for (NSURLQueryItem* item in components.queryItems) {
+      if ([item.name isEqualToString:@"kind"] &&
+          [item.value isEqualToString:@"desktop"]) {
+        return true;
+      }
+    }
+  }
+  return false;
+}
 
 void OpenStartupTabsInBrowser(StartupTabs tabs) {
   StartupTabs regular_tabs;
@@ -2073,8 +2097,26 @@ class AppControllerProfileObserver : public ProfileAttributesStorage::Observer,
         startupTabs.emplace_back(gurl, /*is_untrusted_launch=*/true);
       }
     } else {
-      startupTabs.emplace_back(net::GURLWithNSURL(url),
-                               /*is_untrusted_launch=*/false);
+      GURL gurl = net::GURLWithNSURL(url);
+      // Magican: Forward native links without adding a tab. UI links go
+      // through the browser's usual startup navigation and alias rewrite.
+      const bool is_magican_link = gurl.SchemeIs(chrome::kMagicanScheme);
+      if (is_magican_link) {
+        if (!gurl.is_valid()) {
+          continue;
+        }
+        NSURLComponents* components = [NSURLComponents componentsWithURL:url
+                                                 resolvingAgainstBaseURL:NO];
+        if (ShouldForwardMagicanLinkToDesktop(gurl, components)) {
+          components.scheme = @"magican-desktop";
+          if (NSURL* desktopURL = components.URL) {
+            [NSWorkspace.sharedWorkspace openURL:desktopURL];
+          }
+          continue;
+        }
+      }
+      startupTabs.emplace_back(std::move(gurl),
+                               /*is_untrusted_launch=*/is_magican_link);
     }
   }
 
