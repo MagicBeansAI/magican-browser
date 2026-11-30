@@ -106,7 +106,7 @@ void AutomationSession::OnClientMessage(std::string_view message) {
       return;
     }
     const base::DictValue* params = parsed->FindDict("params");
-    HandleHello(*id, params ? *params : base::DictValue());
+    HandleHello(*id, params ? params->Clone() : base::DictValue());
     return;
   }
 
