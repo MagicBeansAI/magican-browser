@@ -62,6 +62,30 @@ TEST_F(BrowserURLHandlerImplTest, BasicRewriteAndReverse) {
   ASSERT_EQ(saved_url, url);
 }
 
+TEST_F(BrowserURLHandlerImplTest, BrowserInitiatedTopLevelOnly) {
+  BrowserTaskEnvironment task_environment;
+  TestBrowserContext browser_context;
+  BrowserURLHandlerImpl handler;
+  handler.AddHandlerPair(
+      FooRewriter, BarRewriter,
+      BrowserURLHandler::HandlerScope::kBrowserInitiatedTopLevel);
+
+  const GURL original_url("foo://bar");
+  GURL url = original_url;
+  bool reverse_on_redirect = false;
+  handler.RewriteURLIfNecessary(&url, &browser_context, &reverse_on_redirect);
+  EXPECT_EQ(original_url, url);
+  EXPECT_FALSE(reverse_on_redirect);
+  EXPECT_TRUE(handler.GetPossibleRewrites(url, &browser_context).empty());
+
+  handler.RewriteURLIfNecessary(&url, &browser_context, &reverse_on_redirect,
+                                /*browser_initiated_top_level=*/true);
+  EXPECT_EQ(GURL("bar://bar"), url);
+  EXPECT_TRUE(reverse_on_redirect);
+  EXPECT_TRUE(handler.ReverseURLRewrite(&url, original_url, &browser_context));
+  EXPECT_EQ(GURL("foo://foo"), url);
+}
+
 TEST_F(BrowserURLHandlerImplTest, NullHandlerReverse) {
   BrowserTaskEnvironment task_environment;
   TestBrowserContext browser_context;

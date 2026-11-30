@@ -31,6 +31,8 @@ bool ProfileIOData::IsHandledProtocol(std::string_view scheme) {
   CHECK_EQ(scheme, base::ToLowerASCII(scheme), base::NotFatalUntil::M162);
 
   constexpr auto kProtocolList = base::MakeFixedFlatSet<std::string_view>({
+      // Magican: Recognize the display alias in the omnibox and startup URLs.
+      chrome::kMagicanScheme,
       url::kHttpScheme,
       url::kHttpsScheme,
 #if BUILDFLAG(ENABLE_WEBSOCKETS)
