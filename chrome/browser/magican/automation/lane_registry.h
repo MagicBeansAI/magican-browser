@@ -88,8 +88,9 @@ class LaneRegistry {
 
   // O10: releases the lane's tabs and returns what to close. Handed-off,
   // bound and user-held tabs leave the lane at once; tabs to close stay
-  // owned until DropTab, so a failed or cancelled close can be retried. The
-  // lane's live-connection count is kept: a connection may still be open.
+  // owned until the caller drops them (DropTab once their close went out),
+  // so a close that could not be requested can be retried. The lane's
+  // live-connection count is kept: a connection may still be open.
   CloseResult CloseLane(const std::string& lane, bool keep_tabs);
 
  private:

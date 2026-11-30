@@ -596,12 +596,16 @@ void AutomationSession::CloseLane(int id, const base::DictValue& params) {
   for (const std::string& main_id : released) {
     DetachAndNotify(main_id);
   }
-  // A tab that fails to close stays in the lane (LaneRegistry::CloseLane),
-  // so the caller can retry; `cleared` is false until every close went out.
+  // A tab whose close went out leaves the lane at once, so no connection of
+  // the lane can drive it while it closes. If its page keeps it open
+  // (beforeunload, "Stay"), the user chose to keep it: it is theirs, like a
+  // handed-off tab. A tab whose close could not even be requested stays in
+  // the lane for a retry, and `cleared` is false.
   int closed_count = 0;
   int failed_count = 0;
   for (TabKey tab : closed.to_close) {
     if (host_->CloseTab(tab)) {
+      host_->registry().DropTab(tab);
       ++closed_count;
     } else {
       ++failed_count;

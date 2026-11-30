@@ -74,10 +74,17 @@ std::optional<std::string> LaneRegistry::ClaimPopup(TabKey opener,
 }
 
 void LaneRegistry::DropTab(TabKey tab) {
-  for (auto& [name, lane] : lanes_) {
+  for (auto it = lanes_.begin(); it != lanes_.end();) {
+    Lane& lane = it->second;
     lane.owned.erase(tab);
     if (lane.bound == tab) {
       lane.bound.reset();
+    }
+    // A lane with no tabs and no connection is gone.
+    if (lane.owned.empty() && lane.live_connections == 0) {
+      it = lanes_.erase(it);
+    } else {
+      ++it;
     }
   }
   control_.erase(tab);
@@ -167,10 +174,10 @@ LaneRegistry::CloseResult LaneRegistry::CloseLane(const std::string& lane,
       }
     }
   }
-  // Tabs handed to the user leave the lane now. Tabs being closed stay
-  // owned until they are really gone (DropTab), so a close that fails or
-  // that the page cancels (beforeunload) can be retried (spec O10,
-  // cdp_proxy.rs:745-817 retains ownership on failure).
+  // Tabs handed to the user leave the lane now. Tabs to close stay owned
+  // until the caller drops them, so a close that could not be requested can
+  // be retried (spec O10, cdp_proxy.rs:745-817 retains ownership on
+  // failure).
   for (TabKey tab : state->owned) {
     if (!closing.contains(tab)) {
       control_.erase(tab);

@@ -12,6 +12,7 @@
 #include <vector>
 
 #include "base/functional/bind.h"
+#include "base/functional/callback_helpers.h"
 #include "base/json/json_reader.h"
 #include "base/json/json_writer.h"
 #include "base/memory/raw_ptr.h"
@@ -95,10 +96,9 @@ class FakeHost : public AutomationHost {
       return false;
     }
     closed_tabs.push_back(tab);
-    const bool closed = tabs_.erase(tab) > 0;
-    // The real host drops ownership when the tab is destroyed.
-    registry_.DropTab(tab);
-    return closed;
+    // Like TabInterface::Close: the close is requested; a beforeunload
+    // handler may still keep the tab, so it stays listed here.
+    return tabs_.contains(tab);
   }
   std::unique_ptr<TabChannel> Attach(const TabTarget& target,
                                      TabChannelClient* client) override {
@@ -839,6 +839,33 @@ TEST_F(MagicanAutomationSessionTest, CloseLaneReportsAndKeepsFailedTabs) {
       R"({"id":31,"method":"Magican.closeLane","params":{"lane":"thread-1"}})");
   EXPECT_EQ(true, reply.FindBoolByDottedPath("result.cleared"));
   EXPECT_FALSE(host_.registry().IsOwned("thread-1", 2));
+}
+
+// A tab whose page keeps it open after the close request (beforeunload) is
+// no longer the lane's: the lane's other connections cannot drive it.
+TEST_F(MagicanAutomationSessionTest, ATabBeingClosedLeavesTheLaneAtOnce) {
+  host_.AddTab(1, "https://a.example/");
+  host_.registry().Own("thread-1", 1);
+  Hello("agent-browser", R"("thread-1")");
+  const std::string session_id = AttachTo("T1");
+  // A second connection of the lane, attached to the same tab.
+  AutomationSession other(&host_, base::DoNothing(), base::DoNothing());
+  other.OnClientMessage(
+      R"({"id":0,"method":"Magican.hello","params":{"protocol":0,)"
+      R"("client":"agent-browser","lane":"thread-1"}})");
+  other.OnClientMessage(
+      R"({"id":1,"method":"Target.attachToTarget",)"
+      R"("params":{"targetId":"T1"}})");
+  ASSERT_EQ(2u, host_.channels.size());
+  Call(R"({"id":32,"method":"Magican.closeLane",)"
+       R"("params":{"lane":"thread-1"}})");
+  EXPECT_FALSE(host_.registry().IsOwned("thread-1", 1));
+  // The other connection's next event from the tab detaches it.
+  ChannelRecord& record = *host_.channels[1];
+  record.client->OnTabMessage(
+      record.channel, R"({"method":"Page.loadEventFired","params":{}})");
+  task_environment_.RunUntilIdle();
+  EXPECT_TRUE(record.detached);
 }
 
 }  // namespace
