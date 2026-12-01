@@ -16,16 +16,30 @@
 
 namespace magican {
 
+// The document a tab showed when the user clicked: the id of the
+// cross-document navigation that committed it
+// (RenderFrameHost::GetNavigationId, unchanged by same-document
+// navigations) and its committed origin, serialized.
+struct BindTicketDocument {
+  int64_t navigation_id = 0;
+  std::string origin;
+
+  bool operator==(const BindTicketDocument&) const = default;
+};
+
 // One-time tickets that carry the user's consent from the side panel to
 // Magican.bindTab (contract v1 §4.6, amendment 7; C1, 1 Dec 03:50). The
 // panel coordinator mints one on a trusted user activation in the panel for
 // the window's active tab; Magician passes it back in bindTab, which
 // consumes it. A ticket is 128 random bits as 32 lowercase hex characters,
-// single use, valid for kLifetime, and bound to one tab id and one profile.
-// Never logged. UI thread.
+// single use, valid for kLifetime, and bound to one tab id, one profile and
+// the document the tab showed at the click: bindTab refuses it once the tab
+// shows another document (C1, 1 Dec 04:25). Never logged. UI thread.
 class BindTicketStore {
  public:
-  static constexpr base::TimeDelta kLifetime = base::Seconds(60);
+  // Long enough for Magician's first browser action, which is when it
+  // binds (C1, 1 Dec 04:25, option A).
+  static constexpr base::TimeDelta kLifetime = base::Minutes(10);
   // Oldest tickets are dropped beyond this many outstanding.
   static constexpr size_t kMaxOutstanding = 16;
   static constexpr size_t kTicketLength = 32;
@@ -35,16 +49,21 @@ class BindTicketStore {
   BindTicketStore& operator=(const BindTicketStore&) = delete;
   ~BindTicketStore();
 
-  // A new ticket for `tab_id` in the profile identified by `profile_key`
-  // (the Profile's address; compared, never dereferenced).
-  std::string Mint(int tab_id, const void* profile_key, base::TimeTicks now);
+  // A new ticket for `tab_id` showing `document`, in the profile identified
+  // by `profile_key` (the Profile's address; compared, never dereferenced).
+  std::string Mint(int tab_id,
+                   const void* profile_key,
+                   BindTicketDocument document,
+                   base::TimeTicks now);
 
-  // True at most once per ticket: it was minted for `tab_id` and
-  // `profile_key`, is unused and unexpired. A presented ticket that matches
-  // a stored one is removed whatever the outcome, so it cannot be retried.
+  // True at most once per ticket: it was minted for `tab_id`, `profile_key`
+  // and `document` (what the tab shows now), is unused and unexpired. A
+  // presented ticket that matches a stored one is removed whatever the
+  // outcome, so it cannot be retried.
   bool Consume(std::string_view ticket,
                int tab_id,
                const void* profile_key,
+               const BindTicketDocument& document,
                base::TimeTicks now);
 
   // Forgets `ticket`, if stored (the active tab changed before it was used).
@@ -57,6 +76,7 @@ class BindTicketStore {
     std::string ticket;
     int tab_id;
     uintptr_t profile_key;
+    BindTicketDocument document;
     base::TimeTicks minted;
   };
 
