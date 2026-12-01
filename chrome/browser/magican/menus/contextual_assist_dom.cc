@@ -1,0 +1,203 @@
+// Copyright 2026 The Chromium Authors
+// Use of this source code is governed by a BSD-style license that can be
+// found in the LICENSE file.
+
+#include "chrome/browser/magican/menus/contextual_assist_dom.h"
+
+#include <utility>
+
+#include "base/functional/bind.h"
+#include "base/location.h"
+#include "base/memory/ref_counted.h"
+#include "base/task/sequenced_task_runner.h"
+#include "chrome/common/chrome_isolated_world_ids.h"
+#include "content/public/browser/render_frame_host.h"
+#include "content/public/browser/web_contents.h"
+#include "url/gurl.h"
+
+namespace magican::menus {
+
+namespace {
+
+// Delivers the first of the script's answer and the timeout; drops the
+// other. UI thread only, so a plain ref count is enough.
+class FirstAnswer : public base::RefCounted<FirstAnswer> {
+ public:
+  explicit FirstAnswer(FrameAnswerCallback callback)
+      : callback_(std::move(callback)) {}
+  FirstAnswer(const FirstAnswer&) = delete;
+  FirstAnswer& operator=(const FirstAnswer&) = delete;
+
+  void Deliver(std::optional<base::DictValue> answer) {
+    if (callback_) {
+      std::move(callback_).Run(std::move(answer));
+    }
+  }
+
+ private:
+  friend class base::RefCounted<FirstAnswer>;
+  ~FirstAnswer() = default;
+
+  FrameAnswerCallback callback_;
+};
+
+void OnScriptResult(scoped_refptr<FirstAnswer> first, base::Value result) {
+  // The content script's callers kept only `response?.ok` answers
+  // (contextual_assist_background.js:46, contextual_assist_menu.js:204).
+  if (!result.is_dict() || result.GetDict().FindBool("ok") != true) {
+    first->Deliver(std::nullopt);
+    return;
+  }
+  first->Deliver(std::move(result).TakeDict());
+}
+
+// Collects one answer per frame and reports the answered ones in frame
+// order once every frame has answered or timed out.
+class FrameAnswers : public base::RefCounted<FrameAnswers> {
+ public:
+  FrameAnswers(size_t count, ProbeFramesCallback callback)
+      : answers_(count), remaining_(count), callback_(std::move(callback)) {}
+  FrameAnswers(const FrameAnswers&) = delete;
+  FrameAnswers& operator=(const FrameAnswers&) = delete;
+
+  void Set(size_t index, std::optional<base::DictValue> answer) {
+    if (answer) {
+      answer->Set("frameId", static_cast<int>(index));
+    }
+    answers_[index] = std::move(answer);
+    if (--remaining_ > 0) {
+      return;
+    }
+    std::vector<base::DictValue> answered;
+    for (std::optional<base::DictValue>& slot : answers_) {
+      if (slot) {
+        answered.push_back(std::move(*slot));
+      }
+    }
+    std::move(callback_).Run(std::move(answered));
+  }
+
+ private:
+  friend class base::RefCounted<FrameAnswers>;
+  ~FrameAnswers() = default;
+
+  std::vector<std::optional<base::DictValue>> answers_;
+  size_t remaining_;
+  ProbeFramesCallback callback_;
+};
+
+bool IsState(const base::DictValue& answer, std::string_view state) {
+  const std::string* value = answer.FindString("state");
+  return value && *value == state;
+}
+
+bool IsTrue(const base::DictValue& answer, std::string_view key) {
+  return answer.FindBool(key).value_or(false);
+}
+
+}  // namespace
+
+bool IsScriptableUrl(const GURL& url) {
+  return url.SchemeIsHTTPOrHTTPS() || url.SchemeIsFile();
+}
+
+void RunAssistScriptInFrame(content::RenderFrameHost* frame,
+                            AssistScript which,
+                            base::TimeDelta timeout,
+                            FrameAnswerCallback callback) {
+  auto first = base::MakeRefCounted<FirstAnswer>(std::move(callback));
+  scoped_refptr<base::SequencedTaskRunner> runner =
+      base::SequencedTaskRunner::GetCurrentDefault();
+  if (!frame || !frame->IsRenderFrameLive() ||
+      !IsScriptableUrl(frame->GetLastCommittedURL())) {
+    runner->PostTask(FROM_HERE,
+                     base::BindOnce(&FirstAnswer::Deliver, first,
+                                    std::optional<base::DictValue>()));
+    return;
+  }
+  runner->PostDelayedTask(FROM_HERE,
+                          base::BindOnce(&FirstAnswer::Deliver, first,
+                                         std::optional<base::DictValue>()),
+                          timeout);
+  frame->ExecuteJavaScriptInIsolatedWorld(
+      BuildContextualAssistScript(which),
+      base::BindOnce(&OnScriptResult, first),
+      ISOLATED_WORLD_ID_CHROME_INTERNAL);
+}
+
+void ProbeAllFrames(content::WebContents* contents,
+                    ProbeFramesCallback callback) {
+  // chrome.webNavigation.getAllFrames lists the tab's frames, main frame
+  // first (contextual_assist_background.js:26-37). ForEachRenderFrameHost
+  // walks the same tree from the main frame down.
+  std::vector<content::RenderFrameHost*> frames;
+  contents->GetPrimaryMainFrame()->ForEachRenderFrameHost(
+      [&frames](content::RenderFrameHost* frame) {
+        if (frame->IsRenderFrameLive() &&
+            IsScriptableUrl(frame->GetLastCommittedURL())) {
+          frames.push_back(frame);
+        }
+      });
+  if (frames.empty()) {
+    base::SequencedTaskRunner::GetCurrentDefault()->PostTask(
+        FROM_HERE,
+        base::BindOnce(std::move(callback), std::vector<base::DictValue>()));
+    return;
+  }
+  auto answers =
+      base::MakeRefCounted<FrameAnswers>(frames.size(), std::move(callback));
+  for (size_t index = 0; index < frames.size(); ++index) {
+    RunAssistScriptInFrame(
+        frames[index], AssistScript::kProbe, kFrameAnswerTimeout,
+        base::BindOnce(&FrameAnswers::Set, answers, index));
+  }
+}
+
+int ProbeRank(const base::DictValue& answer) {
+  if (!IsTrue(answer, "eligible")) {
+    return 0;
+  }
+  if (IsState(answer, "selection-field")) {
+    return 40;
+  }
+  if (IsState(answer, "selection")) {
+    return 35;
+  }
+  if (IsTrue(answer, "hasSelection")) {
+    return 30;
+  }
+  if (IsState(answer, "draft")) {
+    return 20;
+  }
+  if (IsTrue(answer, "isWritable")) {
+    return 15;
+  }
+  return 1;
+}
+
+const base::DictValue* BestProbe(const std::vector<base::DictValue>& answers) {
+  const base::DictValue* best = nullptr;
+  int best_rank = -1;
+  for (const base::DictValue& answer : answers) {
+    const int rank = ProbeRank(answer);
+    if (rank > best_rank) {
+      best = &answer;
+      best_rank = rank;
+    }
+  }
+  return best;
+}
+
+std::string SummarizeIneligible(const std::vector<base::DictValue>& answers) {
+  for (const base::DictValue& answer : answers) {
+    const std::string* reason = answer.FindString("reason");
+    if (reason && *reason == "secure_field") {
+      return "secure_field";
+    }
+  }
+  // Every answer that arrived had `ok: true` (OnScriptResult).
+  return answers.empty() ? "content_script_unavailable"
+                         : "no_eligible_dom_context";
+}
+
+}  // namespace magican::menus
