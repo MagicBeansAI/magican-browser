@@ -1,0 +1,436 @@
+// Copyright 2026 The Chromium Authors
+// Use of this source code is governed by a BSD-style license that can be
+// found in the LICENSE file.
+
+#include "chrome/browser/magican/shell/magican_quick_box.h"
+
+#include <algorithm>
+#include <utility>
+#include <vector>
+
+#include "base/files/file_path.h"
+#include "base/functional/bind.h"
+#include "base/location.h"
+#include "base/memory/scoped_refptr.h"
+#include "base/task/sequenced_task_runner.h"
+#include "build/build_config.h"
+#include "chrome/browser/file_select_helper.h"
+#include "chrome/browser/profiles/profile.h"
+#include "chrome/browser/ui/navigator/browser_navigator.h"
+#include "chrome/browser/ui/navigator/browser_navigator_params.h"
+#include "components/input/native_web_keyboard_event.h"
+#include "content/public/browser/file_select_listener.h"
+#include "content/public/browser/navigation_controller.h"
+#include "content/public/browser/navigation_handle.h"
+#include "content/public/browser/page_navigator.h"
+#include "content/public/browser/web_contents.h"
+#include "third_party/skia/include/core/SkColor.h"
+#include "ui/base/page_transition_types.h"
+#include "ui/base/ui_base_types.h"
+#include "ui/base/window_open_disposition.h"
+#include "ui/display/display.h"
+#include "ui/display/screen.h"
+#include "ui/events/keycodes/keyboard_codes.h"
+#include "ui/views/controls/webview/web_contents_set_background_color.h"
+#include "ui/views/controls/webview/webview.h"
+#include "ui/views/widget/widget_delegate.h"
+
+namespace magican::shell {
+
+namespace {
+
+// Desktop's HUD stage (desktop/src-tauri/src/overlay.rs:71-75): wide enough
+// to clear unified-ui's phone breakpoint, tall enough for popups below the
+// panel, and capped to 90% of a small screen.
+constexpr int kStageWidth = 1000;
+constexpr int kStageHeight = 760;
+constexpr float kMaxScreenFraction = 0.9f;
+
+// A click on the menu-bar item can take key status from the box just before
+// the click itself arrives. Within this window that click means "close".
+constexpr base::TimeDelta kReopenGuard = base::Milliseconds(300);
+
+// Tells the box when a file chooser opened from the page closes, so the
+// chooser taking key status does not hide the box.
+class QuickBoxFileSelectListener : public content::FileSelectListener {
+ public:
+  QuickBoxFileSelectListener(base::WeakPtr<MagicanQuickBox> box,
+                             scoped_refptr<content::FileSelectListener> inner)
+      : box_(std::move(box)), inner_(std::move(inner)) {
+    if (box_) {
+      box_->OnFileChooserOpened();
+    }
+  }
+
+  QuickBoxFileSelectListener(const QuickBoxFileSelectListener&) = delete;
+  QuickBoxFileSelectListener& operator=(const QuickBoxFileSelectListener&) =
+      delete;
+
+  // content::FileSelectListener:
+  void FileSelected(std::vector<blink::mojom::FileChooserFileInfoPtr> files,
+                    const base::FilePath& base_dir,
+                    blink::mojom::FileChooserParams::Mode mode) override {
+    MarkClosed();
+    inner_->FileSelected(std::move(files), base_dir, mode);
+  }
+
+  void FileSelectionCanceled() override {
+    MarkClosed();
+    inner_->FileSelectionCanceled();
+  }
+
+ protected:
+  ~QuickBoxFileSelectListener() override { MarkClosed(); }
+
+ private:
+  void MarkClosed() {
+    if (closed_) {
+      return;
+    }
+    closed_ = true;
+    if (box_) {
+      box_->OnFileChooserClosed();
+    }
+  }
+
+  base::WeakPtr<MagicanQuickBox> box_;
+  scoped_refptr<content::FileSelectListener> inner_;
+  bool closed_ = false;
+};
+
+}  // namespace
+
+MagicanQuickBox::MagicanQuickBox(Profile* profile) : profile_(profile) {}
+
+MagicanQuickBox::~MagicanQuickBox() {
+  widget_observation_.Reset();
+  if (web_view_) {
+    web_view_->SetWebContents(nullptr);
+    web_view_ = nullptr;
+  }
+  widget_.reset();
+  widget_delegate_.reset();
+  Observe(nullptr);
+  web_contents_.reset();
+}
+
+void MagicanQuickBox::Toggle() {
+  if (IsShowing()) {
+    Hide();
+    return;
+  }
+  if (!last_auto_hide_.is_null() &&
+      base::TimeTicks::Now() - last_auto_hide_ < kReopenGuard) {
+    return;
+  }
+  Show();
+}
+
+void MagicanQuickBox::Show() {
+  EnsureWebContents();
+  if (reload_on_show_) {
+    LoadHud();
+  }
+  EnsureWidget();
+  widget_->SetBounds(ComputeBounds());
+  widget_->Show();
+  widget_->Activate();
+  web_contents_->Focus();
+}
+
+void MagicanQuickBox::Hide() {
+  if (widget_ && !widget_->IsClosed()) {
+    widget_->Hide();
+  }
+}
+
+bool MagicanQuickBox::IsShowing() const {
+  return widget_ && !widget_->IsClosed() && widget_->IsVisible();
+}
+
+void MagicanQuickBox::OpenInBrowser(const GURL& url) {
+  Hide();
+  if (!url.is_valid()) {
+    return;
+  }
+  NavigateParams params(profile_.get(), url, ui::PAGE_TRANSITION_LINK);
+  params.disposition = WindowOpenDisposition::kNewForegroundTab;
+  params.window_action = NavigateParams::WindowAction::kShowWindow;
+  Navigate(&params);
+}
+
+void MagicanQuickBox::OnFileChooserOpened() {
+  file_chooser_open_ = true;
+}
+
+void MagicanQuickBox::OnFileChooserClosed() {
+  file_chooser_open_ = false;
+}
+
+content::WebContents* MagicanQuickBox::OpenURLFromTab(
+    content::WebContents* source,
+    const content::OpenURLParams& params,
+    base::OnceCallback<void(content::NavigationHandle&)>
+        navigation_handle_callback) {
+  // Links the page opens elsewhere (new tab, new window, modifier clicks)
+  // land in a regular browser tab.
+  if (params.url.SchemeIsHTTPOrHTTPS()) {
+    OpenInBrowser(params.url);
+  }
+  return nullptr;
+}
+
+content::WebContents* MagicanQuickBox::AddNewContents(
+    content::WebContents* source,
+    std::unique_ptr<content::WebContents> new_contents,
+    const GURL& target_url,
+    WindowOpenDisposition disposition,
+    const blink::mojom::WindowFeatures& window_features,
+    bool user_gesture,
+    bool* was_blocked) {
+  // window.open() from the page: the new contents become a regular tab.
+  Hide();
+  NavigateParams params(profile_.get(), target_url, ui::PAGE_TRANSITION_LINK);
+  params.contents_to_insert = std::move(new_contents);
+  params.disposition = WindowOpenDisposition::kNewForegroundTab;
+  params.window_action = NavigateParams::WindowAction::kShowWindow;
+  params.user_gesture = user_gesture;
+  Navigate(&params);
+  return nullptr;
+}
+
+bool MagicanQuickBox::IsWebContentsCreationOverridden(
+    content::RenderFrameHost* opener,
+    content::SiteInstance* source_site_instance,
+    content::mojom::WindowContainerType window_container_type,
+    const GURL& opener_url,
+    const std::string& frame_name,
+    const GURL& target_url) {
+  // Only the dismiss request is intercepted; it never creates a window.
+  return target_url == GURL(kDismissUrl);
+}
+
+content::WebContents* MagicanQuickBox::CreateCustomWebContents(
+    content::RenderFrameHost* opener,
+    content::SiteInstance* source_site_instance,
+    bool is_new_browsing_instance,
+    const GURL& opener_url,
+    const std::string& frame_name,
+    const GURL& target_url,
+    WindowOpenDisposition disposition,
+    const blink::mojom::WindowFeatures& window_features,
+    const content::StoragePartitionConfig& partition_config,
+    content::SessionStorageNamespaceHandle* session_storage_namespace) {
+  // The page asked to be dismissed. Hide outside the window-creation IPC;
+  // returning null makes window.open() return null.
+  base::SequencedTaskRunner::GetCurrentDefault()->PostTask(
+      FROM_HERE,
+      base::BindOnce(&MagicanQuickBox::Hide, weak_factory_.GetWeakPtr()));
+  return nullptr;
+}
+
+void MagicanQuickBox::CloseContents(content::WebContents* source) {
+  // window.close() leaves the renderer's page closing for good, so the box
+  // starts over with fresh contents on the next show. The contents cannot be
+  // destroyed inside their own delegate call.
+  Hide();
+  base::SequencedTaskRunner::GetCurrentDefault()->PostTask(
+      FROM_HERE, base::BindOnce(&MagicanQuickBox::ResetWebContents,
+                                weak_factory_.GetWeakPtr()));
+}
+
+bool MagicanQuickBox::HandleKeyboardEvent(
+    content::WebContents* source,
+    const input::NativeWebKeyboardEvent& event) {
+  // Escape the page did not handle (for example on an error page) hides the
+  // box. /hud handles its own Escape and asks to be dismissed.
+  if (event.GetType() == blink::WebInputEvent::Type::kRawKeyDown &&
+      event.windows_key_code == ui::VKEY_ESCAPE) {
+    Hide();
+    return true;
+  }
+  return false;
+}
+
+void MagicanQuickBox::RunFileChooser(
+    content::RenderFrameHost* render_frame_host,
+    scoped_refptr<content::FileSelectListener> listener,
+    const blink::mojom::FileChooserParams& params) {
+  FileSelectHelper::RunFileChooser(
+      render_frame_host,
+      base::MakeRefCounted<QuickBoxFileSelectListener>(
+          weak_factory_.GetWeakPtr(), std::move(listener)),
+      params);
+}
+
+void MagicanQuickBox::DidFinishNavigation(
+    content::NavigationHandle* navigation_handle) {
+  if (!navigation_handle->IsInPrimaryMainFrame() ||
+      !navigation_handle->HasCommitted() ||
+      navigation_handle->IsErrorPage()) {
+    return;
+  }
+  const GURL& url = navigation_handle->GetURL();
+  if (IsHudUrl(url)) {
+    if (!hud_origin_) {
+      hud_origin_ = url::Origin::Create(url);
+    }
+    return;
+  }
+  // about:blank (the box going quiet) and other internal pages stay put.
+  if (!url.SchemeIsHTTPOrHTTPS()) {
+    return;
+  }
+  // Expand to /chat, a thread pick, /vibe, /login, or a plain link: the page
+  // left /hud, so it continues in a tab. Not from inside the observer call.
+  base::SequencedTaskRunner::GetCurrentDefault()->PostTask(
+      FROM_HERE, base::BindOnce(&MagicanQuickBox::LeaveHud,
+                                weak_factory_.GetWeakPtr(), url));
+}
+
+void MagicanQuickBox::PrimaryMainFrameRenderProcessGone(
+    base::TerminationStatus status) {
+  Hide();
+  reload_on_show_ = true;
+}
+
+void MagicanQuickBox::OnWidgetActivationChanged(views::Widget* widget,
+                                                bool active) {
+  if (active || file_chooser_open_) {
+    return;
+  }
+  // Click-outside dismiss, as Desktop's HUD does. Activation can flicker
+  // while the window is reordered, so check again after this event.
+  base::SequencedTaskRunner::GetCurrentDefault()->PostTask(
+      FROM_HERE, base::BindOnce(&MagicanQuickBox::HideIfInactive,
+                                weak_factory_.GetWeakPtr()));
+}
+
+void MagicanQuickBox::OnWidgetDestroying(views::Widget* widget) {
+  // The platform window closed (for example Command+W). The WebView goes with
+  // it; the contents survive and the widget is rebuilt on the next show.
+  widget_observation_.Reset();
+  web_view_ = nullptr;
+}
+
+void MagicanQuickBox::EnsureWebContents() {
+  if (web_contents_) {
+    return;
+  }
+  content::WebContents::CreateParams params(profile_.get());
+  // The page detects the box by window.name (hudWindow.ts).
+  params.main_frame_name = kFrameName;
+  web_contents_ = content::WebContents::Create(params);
+  web_contents_->SetDelegate(this);
+  // /hud draws its own rounded panel on a transparent stage.
+  views::WebContentsSetBackgroundColor::CreateForWebContentsWithColor(
+      web_contents_.get(), SK_ColorTRANSPARENT);
+  Observe(web_contents_.get());
+  if (web_view_) {
+    web_view_->SetWebContents(web_contents_.get());
+  }
+  LoadHud();
+}
+
+void MagicanQuickBox::EnsureWidget() {
+  if (widget_ && !widget_->IsClosed()) {
+    return;
+  }
+  widget_observation_.Reset();
+  web_view_ = nullptr;
+  widget_.reset();
+  widget_delegate_.reset();
+
+  auto delegate = std::make_unique<views::WidgetDelegate>();
+  delegate->SetCanActivate(true);
+  delegate->SetHasWindowSizeControls(false);
+  auto web_view = std::make_unique<views::WebView>(profile_.get());
+  web_view->SetWebContents(web_contents_.get());
+  web_view_ = delegate->SetContentsView(std::move(web_view));
+  widget_delegate_ = std::move(delegate);
+
+  views::Widget::InitParams params(
+      views::Widget::InitParams::CLIENT_OWNS_WIDGET,
+      views::Widget::InitParams::TYPE_WINDOW);
+  params.name = "MagicanQuickBox";
+  params.delegate = widget_delegate_.get();
+  params.remove_standard_frame = true;
+  params.opacity = views::Widget::InitParams::WindowOpacity::kTranslucent;
+  params.shadow_type = views::Widget::InitParams::ShadowType::kNone;
+  params.activatable = views::Widget::InitParams::Activatable::kYes;
+  params.z_order = ui::ZOrderLevel::kFloatingWindow;
+  params.visible_on_all_workspaces = true;
+  params.bounds = ComputeBounds();
+
+  widget_ = std::make_unique<views::Widget>();
+  widget_->Init(std::move(params));
+#if BUILDFLAG(IS_MAC)
+  // A borderless panel over other apps: using it does not bring Magican's
+  // browser windows forward.
+  widget_->SetActivationIndependence(true);
+#endif
+  widget_observation_.Observe(widget_.get());
+}
+
+void MagicanQuickBox::LoadHud() {
+  reload_on_show_ = false;
+  // Browser-initiated, so the magican:// alias resolves to the UI origin.
+  content::NavigationController::LoadURLParams load_params{GURL(kHudUrl)};
+  load_params.transition_type = ui::PAGE_TRANSITION_AUTO_TOPLEVEL;
+  web_contents_->GetController().LoadURLWithParams(load_params);
+}
+
+void MagicanQuickBox::HideIfInactive() {
+  if (!IsShowing() || widget_->IsActive() || file_chooser_open_) {
+    return;
+  }
+  last_auto_hide_ = base::TimeTicks::Now();
+  Hide();
+}
+
+void MagicanQuickBox::LeaveHud(const GURL& url) {
+  OpenInBrowser(url);
+  // Quiet the box so the page does not keep running twice; /hud loads again
+  // on the next show.
+  reload_on_show_ = true;
+  if (web_contents_) {
+    content::NavigationController::LoadURLParams blank{GURL("about:blank")};
+    web_contents_->GetController().LoadURLWithParams(blank);
+  }
+}
+
+void MagicanQuickBox::ResetWebContents() {
+  if (web_view_) {
+    web_view_->SetWebContents(nullptr);
+  }
+  Observe(nullptr);
+  web_contents_.reset();
+  reload_on_show_ = false;
+}
+
+bool MagicanQuickBox::IsHudUrl(const GURL& url) const {
+  if (!url.SchemeIsHTTPOrHTTPS() ||
+      (url.path() != "/hud" && url.path() != "/hud/")) {
+    return false;
+  }
+  return !hud_origin_ || hud_origin_->IsSameOriginWith(url);
+}
+
+gfx::Rect MagicanQuickBox::ComputeBounds() const {
+  display::Screen* screen = display::Screen::Get();
+  const gfx::Rect work_area =
+      screen ? screen->GetDisplayNearestPoint(screen->GetCursorScreenPoint())
+                   .work_area()
+             : gfx::Rect(kStageWidth, kStageHeight);
+  const int width = std::min(
+      kStageWidth, static_cast<int>(work_area.width() * kMaxScreenFraction));
+  const int height = std::min(
+      kStageHeight, static_cast<int>(work_area.height() * kMaxScreenFraction));
+  gfx::Rect bounds(width, height);
+  bounds.set_origin(gfx::Point(work_area.x() + (work_area.width() - width) / 2,
+                               work_area.y() +
+                                   (work_area.height() - height) / 2));
+  return bounds;
+}
+
+}  // namespace magican::shell
