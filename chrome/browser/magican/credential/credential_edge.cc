@@ -4,8 +4,11 @@
 
 #include "chrome/browser/magican/credential/credential_edge.h"
 
+#include <algorithm>
 #include <string>
+#include <utility>
 
+#include "base/containers/span.h"
 #include "base/json/json_reader.h"
 #include "base/values.h"
 #include "chrome/browser/magican/credential/credential_policy.h"
@@ -36,10 +39,9 @@ bool KnownAccessKey(std::string_view key) {
   return key == "client_id" || key == "client_secret";
 }
 
-}  // namespace
-
-std::optional<std::string> AcceptedEdgeProfile(const GURL& origin,
-                                               std::string_view encoded) {
+std::optional<base::DictValue> ValidatedProfileFields(
+    const GURL& origin,
+    std::string_view encoded) {
   if (!origin.is_valid() || encoded.size() > kMaxProfileBytes) {
     return std::nullopt;
   }
@@ -89,16 +91,21 @@ std::optional<std::string> AcceptedEdgeProfile(const GURL& origin,
       return std::nullopt;
     }
   }
-  return std::string(encoded);
+  return fields;
+}
+
+}  // namespace
+
+std::optional<std::string> AcceptedEdgeProfile(const GURL& origin,
+                                               std::string_view encoded) {
+  return ValidatedProfileFields(origin, encoded)
+             ? std::make_optional<std::string>(encoded)
+             : std::nullopt;
 }
 
 std::optional<std::string> EdgeProfileDeviceId(const GURL& origin,
                                                std::string_view encoded) {
-  if (!AcceptedEdgeProfile(origin, encoded)) {
-    return std::nullopt;
-  }
-  std::optional<base::DictValue> fields =
-      base::JSONReader::ReadDict(encoded, base::JSON_PARSE_RFC);
+  auto fields = ValidatedProfileFields(origin, encoded);
   if (!fields) {
     return std::nullopt;
   }
@@ -107,6 +114,25 @@ std::optional<std::string> EdgeProfileDeviceId(const GURL& origin,
     return std::nullopt;
   }
   return *device;
+}
+
+std::optional<EdgeOuterAccess> DecodeEdgeOuterAccess(const GURL& origin,
+                                                     std::string_view encoded) {
+  if (origin != url::Origin::Create(origin).GetURL() ||
+      !origin.SchemeIs("https")) {
+    return std::nullopt;
+  }
+  auto fields = ValidatedProfileFields(origin, encoded);
+  if (!fields) {
+    return std::nullopt;
+  }
+  std::ranges::fill(base::span(*fields->FindString("token")), '\0');
+  EdgeOuterAccess result;
+  if (auto* access = fields->FindDict("cloudflare_access")) {
+    result.client_id = std::move(*access->FindString("client_id"));
+    result.client_secret = std::move(*access->FindString("client_secret"));
+  }
+  return result;
 }
 
 }  // namespace magican::credential

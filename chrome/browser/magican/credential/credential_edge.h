@@ -47,6 +47,17 @@ std::optional<std::string> AcceptedEdgeProfile(const GURL& origin,
 std::optional<std::string> EdgeProfileDeviceId(const GURL& origin,
                                                std::string_view encoded);
 
+// The two optional Cloudflare access headers from an already-authorized
+// profile. An absent profile or an origin mismatch returns nullopt. An
+// unprotected origin with an enrolled profile yields empty fields.
+struct EdgeOuterAccess {
+  std::string client_id;
+  std::string client_secret;
+};
+std::optional<EdgeOuterAccess> DecodeEdgeOuterAccess(const GURL& origin,
+                                                     std::string_view encoded);
+std::optional<EdgeOuterAccess> ReadEdgeOuterAccess(const GURL& origin);
+
 }  // namespace magican::credential
 
 #endif  // CHROME_BROWSER_MAGICAN_CREDENTIAL_CREDENTIAL_EDGE_H_

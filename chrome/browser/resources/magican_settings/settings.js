@@ -30,6 +30,106 @@ magicanHost.credentialStatus().then(reply => {
   }
 });
 
+const edgeStatus = document.querySelector('#edge-status');
+const edgeOrigin = document.querySelector('#edge-origin');
+const edgeError = document.querySelector('#edge-error');
+const edgeEnroll = document.querySelector('#edge-enroll');
+const edgeRetry = document.querySelector('#edge-retry');
+const edgeRevoke = document.querySelector('#edge-revoke');
+const edgeConfirmation = document.querySelector('#edge-confirmation');
+const edgeConfirmRevoke = document.querySelector('#edge-confirm-revoke');
+const edgeCancelRevoke = document.querySelector('#edge-cancel-revoke');
+edgeRevoke.addEventListener('click', () => {
+  edgeConfirmation.hidden = false;
+  edgeConfirmRevoke.focus();
+});
+edgeCancelRevoke.addEventListener('click', () => {
+  edgeConfirmation.hidden = true;
+  edgeRevoke.focus();
+});
+const edgeActions = [
+  [edgeEnroll, magicanHost.enrollEdgeClient],
+  [edgeRetry, magicanHost.retryEdgeClient],
+  [edgeConfirmRevoke, magicanHost.revokeEdgeClient],
+];
+let edgeBusy = false;
+let edgeChecking = false;
+let lastEdgeOrigin = '';
+
+async function refreshEdge() {
+  if (edgeChecking) {
+    return;
+  }
+  edgeChecking = true;
+  try {
+    const state = await magicanHost.getEdgeClientStatus();
+    if (!state.ok) {
+      throw new Error(state.error);
+    }
+    if (lastEdgeOrigin !== state.origin || !state.owner || !state.enrolled) {
+      edgeConfirmation.hidden = true;
+    }
+    lastEdgeOrigin = state.origin;
+    edgeOrigin.textContent = state.origin;
+    edgeOrigin.hidden = !state.origin;
+    const label = state.message ||
+        (state.connected    ? 'Connected' :
+             state.enrolled ? 'Enrolled. Waiting for connection.' :
+             state.working  ? 'Checking Edge…' :
+             state.owner    ? 'Ready to enroll' :
+             state.browserSelected ?
+                           'Select a signed-in HTTPS server for Edge.' :
+                           'Edge is managed by Magican Desktop.');
+    if (edgeStatus.textContent !== label) {
+      edgeStatus.textContent = label;
+    }
+    edgeEnroll.hidden = !state.owner || state.enrolled || state.pending;
+    edgeRetry.hidden = !state.owner || state.connected || state.pending;
+    edgeRetry.textContent =
+        state.enrolled ? 'Retry connection' : 'Retry Keychain access';
+    edgeRevoke.hidden = !state.owner || !state.enrolled || state.pending;
+    edgeRevoke.disabled = edgeBusy || state.working;
+    for (const [button] of edgeActions) {
+      button.disabled = edgeBusy || state.working;
+    }
+  } catch {
+    edgeStatus.textContent = 'Edge status is unavailable.';
+    edgeRevoke.hidden = true;
+    edgeConfirmation.hidden = true;
+    for (const [button] of edgeActions) {
+      button.hidden = true;
+    }
+  } finally {
+    edgeChecking = false;
+  }
+}
+
+for (const [button, action] of edgeActions) {
+  button.addEventListener('click', async () => {
+    if (edgeBusy) {
+      return;
+    }
+    edgeConfirmation.hidden = true;
+    edgeBusy = true;
+    edgeError.hidden = true;
+    try {
+      const reply = await action();
+      if (!reply.ok) {
+        throw new Error(reply.error);
+      }
+    } catch (error) {
+      edgeError.textContent = error.message;
+      edgeError.hidden = false;
+    } finally {
+      edgeBusy = false;
+      void refreshEdge();
+    }
+  });
+}
+
+void refreshEdge();
+window.setInterval(refreshEdge, 2000);
+
 try {
   const state = await magicanHost.getSelectedEngineState();
   server.textContent =
