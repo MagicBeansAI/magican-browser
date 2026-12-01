@@ -293,11 +293,12 @@ If you update this file, be sure also to update google_chrome_strings.grd. -->
           </message>
         </then>
         <else>
+          <!-- Magican: Use the browser name during coexistence with Desktop. -->
           <message name="IDS_PRODUCT_NAME" desc="The Chrome application name" translateable="false">
-            Chromium
+            Magican Browser
           </message>
           <message name="IDS_SHORT_PRODUCT_NAME" desc="The Chrome application short name." translateable="false">
-            Chromium
+            Magican Browser
           </message>
         </else>
       </if>
@@ -1187,8 +1188,9 @@ Chromium is unable to recover your settings.
       </if>
 
       <if expr="is_macosx">
+        <!-- Magican: Distinguish the browser in the macOS application menu. -->
         <message name="IDS_APP_MENU_PRODUCT_NAME" desc="The application's short name, used for the Mac's application menu, activity monitor, etc. This should be less than 16 characters. Example: Chrome, not Google Chrome." translateable="false">
-          Chromium
+          Magican Browser
         </message>
         <message name="IDS_HELPER_NAME" desc="The helper application's name.  Should contain the Chrome application name (IDS_PRODUCT_NAME). Example: Google Chrome Helper.">
           Chromium Helper

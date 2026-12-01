@@ -201,6 +201,15 @@
 				<string>%DIRECT_LAUNCH_URL_SCHEME%</string>
 			</array>
 		</dict>
+		<!-- Magican: Accept UI and Desktop links from macOS. -->
+		<dict>
+			<key>CFBundleURLName</key>
+			<string>Magican link</string>
+			<key>CFBundleURLSchemes</key>
+			<array>
+				<string>magican</string>
+			</array>
+		</dict>
 	</array>
 	<key>LSEnvironment</key>
 	<dict>
@@ -716,6 +725,8 @@
 	<string>banner</string>
 	<key>GPUEjectPolicy</key>
 	<string>wait</string>
+	<key>NSAppleEventsUsageDescription</key>
+	<string>Magican uses Automation to send messages or create reminders when you choose those features.</string>
 	<key>NSAppTransportSecurity</key>
 	<dict>
 		<key>NSAllowsArbitraryLoads</key>

@@ -19,6 +19,7 @@
 #include "base/strings/sys_string_conversions.h"
 #include "base/threading/scoped_blocking_call.h"
 #include "base/version_info/channel.h"
+#include "build/branding_buildflags.h"
 #include "chrome/browser/shell_integration.h"
 #include "chrome/browser/shortcuts/platform_util_mac.h"
 #include "chrome/browser/web_applications/os_integration/mac/icon_utils.h"
@@ -38,6 +39,10 @@ namespace {
 std::atomic<bool> g_have_localized_app_dir_name{false};
 
 base::FilePath GetLocalizableAppShortcutsSubdirName() {
+#if BUILDFLAG(CHROMIUM_BRANDING) && \
+    !BUILDFLAG(GOOGLE_CHROME_FOR_TESTING_BRANDING)
+  return base::FilePath("Magican Apps.localized");
+#else
   static const char kChromiumAppDirName[] = "Chromium Apps.localized";
   static const char kChromeAppDirName[] = "Chrome Apps.localized";
   static const char kChromeCanaryAppDirName[] = "Chrome Canary Apps.localized";
@@ -52,6 +57,7 @@ base::FilePath GetLocalizableAppShortcutsSubdirName() {
     default:
       return base::FilePath(kChromeAppDirName);
   }
+#endif
 }
 
 base::FilePath GetWritableApplicationsDirectory() {
@@ -115,12 +121,15 @@ bool UpdateAppShortcutsSubdirLocalizedName(
   }
 
   base::FilePath directory_name = apps_directory.BaseName().RemoveExtension();
-  std::u16string localized_name =
-      shell_integration::GetAppShortcutsSubdirName();
-  NSDictionary* strings_dict = @{
-    base::apple::FilePathToNSString(directory_name) :
-        base::SysUTF16ToNSString(localized_name)
-  };
+#if BUILDFLAG(CHROMIUM_BRANDING) && \
+    !BUILDFLAG(GOOGLE_CHROME_FOR_TESTING_BRANDING)
+  NSString* localized_name = base::apple::FilePathToNSString(directory_name);
+#else
+  NSString* localized_name =
+      base::SysUTF16ToNSString(shell_integration::GetAppShortcutsSubdirName());
+#endif
+  NSDictionary* strings_dict =
+      @{base::apple::FilePathToNSString(directory_name) : localized_name};
 
   base::i18n::LanguageTag locale_tag =
       base::i18n::LanguageTagConverter::GetInstance()
