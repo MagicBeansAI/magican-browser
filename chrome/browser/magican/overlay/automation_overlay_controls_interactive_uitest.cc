@@ -4,6 +4,7 @@
 
 #include "chrome/browser/magican/overlay/automation_overlay_controls.h"
 
+#include <optional>
 #include <string>
 #include <string_view>
 #include <utility>
@@ -58,6 +59,7 @@ struct Request {
 class AutomationOverlayControlsInteractiveTest : public InProcessBrowserTest {
  protected:
   void SetUpOnMainThread() override {
+    pending_navigation_.emplace(embedded_test_server(), kPendingNavigationPath);
     embedded_test_server()->ServeFilesFromSourceDirectory("content/test/data");
     ASSERT_TRUE(embedded_test_server()->Start());
     ASSERT_TRUE(ui_test_utils::BringBrowserWindowToFront(browser()));
@@ -114,8 +116,7 @@ class AutomationOverlayControlsInteractiveTest : public InProcessBrowserTest {
         ui_controls::LEFT, ui_controls::DOWN | ui_controls::UP, window));
   }
 
-  net::test_server::ControllableHttpResponse pending_navigation_{
-      embedded_test_server(), kPendingNavigationPath};
+  std::optional<net::test_server::ControllableHttpResponse> pending_navigation_;
   std::vector<Request> requests_;
 };
 
@@ -302,7 +303,7 @@ IN_PROC_BROWSER_TEST_F(AutomationOverlayControlsInteractiveTest,
   content::TestNavigationObserver navigation(contents);
   ASSERT_TRUE(content::ExecJs(
       contents, content::JsReplace("location.href = $1;", pending_url)));
-  pending_navigation_.WaitForRequest();
+  pending_navigation_->WaitForRequest();
   EXPECT_EQ(original_url, contents->GetLastCommittedURL());
 
   auto* controls = ControlsFor(contents);
@@ -326,10 +327,10 @@ IN_PROC_BROWSER_TEST_F(AutomationOverlayControlsInteractiveTest,
   ASSERT_TRUE(WaitForButton(contents, Action::kCancel, true));
 
   auto stale = controls->GetButtonCallbackForTesting(Action::kCancel);
-  pending_navigation_.Send("HTTP/1.1 200 OK\r\n"
-                           "Content-Type: text/html\r\n\r\n"
-                           "<title>New document</title>");
-  pending_navigation_.Done();
+  pending_navigation_->Send("HTTP/1.1 200 OK\r\n"
+                            "Content-Type: text/html\r\n\r\n"
+                            "<title>New document</title>");
+  pending_navigation_->Done();
   navigation.Wait();
   EXPECT_TRUE(navigation.last_navigation_succeeded());
   EXPECT_EQ(pending_url, contents->GetLastCommittedURL());
