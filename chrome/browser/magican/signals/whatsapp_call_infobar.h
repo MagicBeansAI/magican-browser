@@ -19,13 +19,15 @@ namespace magican::signals {
 // "... is on a WhatsApp call" with Listen, Cancel and Ignore. When Magician
 // did not take the user's Join or Listen, the same choices come back under
 // the refusal text instead (C1 decision on swap-opus-X1-signals-r1 I-1).
+// When Magician can answer the call only from its Observe panel, the text
+// says so and OK opens Observe (C1 on swap-opus-X1-signals-r2 I-2).
 // It survives navigation and has no close button, as the banner had none.
 // A choice goes to the call controller in a posted task, so the controller
 // can close the infobar on every tab without closing this one under its own
 // click.
 class WhatsAppCallInfoBarDelegate : public ConfirmInfoBarDelegate {
  public:
-  WhatsAppCallInfoBarDelegate(const Offer& offer, bool refused);
+  WhatsAppCallInfoBarDelegate(const Offer& offer, Refusal refusal);
   WhatsAppCallInfoBarDelegate(const WhatsAppCallInfoBarDelegate&) = delete;
   WhatsAppCallInfoBarDelegate& operator=(const WhatsAppCallInfoBarDelegate&) =
       delete;
@@ -48,9 +50,12 @@ class WhatsAppCallInfoBarDelegate : public ConfirmInfoBarDelegate {
   // Hands `choice` to the controller after this click returns. Always
   // true: the clicked infobar closes now.
   bool Choose(RingChoice choice);
+  // Opens Magician's Observe page in a new foreground tab of this tab's
+  // profile. The infobar stays: the call is still ringing.
+  void OpenObserve();
 
   const Offer offer_;
-  const bool refused_;
+  const Refusal refusal_;
   const InfoBarLayout layout_;
 };
 

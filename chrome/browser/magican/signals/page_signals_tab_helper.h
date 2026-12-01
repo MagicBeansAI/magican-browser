@@ -102,7 +102,7 @@ class PageSignalsTabHelper
   OfferKind infobar_kind_ = OfferKind::kIncoming;
   std::string infobar_caller_;
   std::string infobar_token_;
-  bool infobar_refused_ = false;
+  Refusal infobar_refusal_ = Refusal::kNone;
 
 #if BUILDFLAG(ENABLE_EXTENSIONS)
   base::ScopedObservation<extensions::ExtensionRegistry,

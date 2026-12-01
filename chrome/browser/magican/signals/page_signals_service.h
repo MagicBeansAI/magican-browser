@@ -19,10 +19,13 @@ class WhatsAppCallController;
 AmbientCollector& GetAmbientCollector();
 WhatsAppCallController& GetWhatsAppCallController();
 
-// Magican.setWhatsAppRing {phase, callId?, surface?, profile?} (contract
-// browser.sock v1 §14): Magician's ring view changed. Only `phase` and
-// `call_id` (empty when absent) drive the browser.
-void OnWhatsAppRingPushed(std::string_view phase, std::string_view call_id);
+// Magican.setWhatsAppRing {phase, callId?, reason?, surface?, profile?}
+// (contract browser.sock v1 §14): Magician's ring view changed. Only
+// `phase`, `call_id` and `reason` (each empty when absent) drive the
+// browser.
+void OnWhatsAppRingPushed(std::string_view phase,
+                          std::string_view call_id,
+                          std::string_view reason);
 
 }  // namespace magican::signals
 

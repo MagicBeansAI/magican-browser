@@ -61,21 +61,35 @@ bool IsAttendanceDecision(std::string_view decision);
 // `surface` is kept only as "ongoing".
 std::optional<RingMessage> RingMessageFromPage(const base::DictValue& report);
 
+// Who a Magican.whatsappRing event speaks for (contract §14.1 `source`):
+// the WhatsApp page's own watcher, or the user's choice in the call
+// infobar. Magician opens its voice gate only on a `page` join or listen
+// for the call (swap-opus-X1-signals-r2 I-1). The `ended`/`cleared` the
+// browser reports for a call whose page went away, or that another call
+// replaced, are about the page's call and go as `page`.
+enum class RingSource { kPage, kChoice };
+
 // The Magican.whatsappRing params for `message` (contract §14):
-// {requestId, callId, decision, url, title, caller?, surface?}. `callId` is
-// the call token of the call the report is about, which Magician echoes on
-// its setWhatsAppRing pushes. `occurrence` is never sent. `caller` only when non-empty, as the
+// {requestId, callId, source, decision, url, title, caller?, surface?}.
+// `callId` is the call token of the call the report is about, which
+// Magician echoes on its setWhatsAppRing pushes. `occurrence` is never
+// sent. `caller` only when non-empty, as the
 // payload did; `surface` only for an attendance decision from an ongoing
 // call, which Magician's Join/Listen prelude reads (ring.mjs:155-157). The
 // browser never sends `profile`: no page or choice carries one.
 base::DictValue RingEventParams(const RingMessage& message,
                                 std::string_view request_id,
-                                std::string_view call_id);
+                                std::string_view call_id,
+                                RingSource source);
 
 // The Magican.setWhatsAppRing phase Magician sends once, with the event's
 // callId, when it does not take a Join or Listen (contract §14.2). Not a
 // phase of Magician's ring view; PlanRingApply plans nothing for it.
 inline constexpr char kRingPhaseRefused[] = "refused";
+// The `reason` on a `refused` push when the call can be answered only from
+// Magician's Observe panel (an install where the native path can't take
+// it). Any other or no reason is a plain refusal.
+inline constexpr char kRefusalReasonUseObserve[] = "use_observe";
 
 // What the WhatsApp page is told to do (its whatsapp_call_apply message).
 enum class RingApply { kJoin, kListen, kIgnore, kCancel, kLeave };

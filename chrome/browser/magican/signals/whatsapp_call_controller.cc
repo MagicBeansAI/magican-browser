@@ -30,11 +30,6 @@ std::string_view ChoiceDecision(RingChoice choice) {
   NOTREACHED();
 }
 
-// The ring-view phase that says Magician took `choice` for the call.
-std::string_view ApprovalPhase(RingChoice choice) {
-  return choice == RingChoice::kListen ? "listening" : "approved";
-}
-
 // The decisions the extension notes before posting (background.js:1472-
 // 1478): every RING_DECISIONS value but "profile".
 bool IsNotedDecision(std::string_view decision) {
@@ -59,9 +54,11 @@ Offer::Offer(const Offer&) = default;
 Offer& Offer::operator=(const Offer&) = default;
 Offer::~Offer() = default;
 
-InfoBarLayout InfoBarLayoutFor(OfferKind kind) {
+InfoBarLayout InfoBarLayoutFor(OfferKind kind, Refusal refusal) {
   InfoBarLayout layout;
-  if (kind == OfferKind::kOngoing) {
+  if (refusal == Refusal::kUseObserve) {
+    layout.ok_opens_observe = true;
+  } else if (kind == OfferKind::kOngoing) {
     layout.ok = RingChoice::kListen;
   } else {
     layout.ok = RingChoice::kJoin;
@@ -115,7 +112,14 @@ void WhatsAppCallController::OnPageRing(DocumentId document,
     }
     // A new call, or a call first seen in this document: whatever was live
     // is over for the browser, and so is anything bound to its token.
-    Reset();
+    // Magician hears that with the old call's own token first, so a session
+    // it runs for that call stops even though the page will not report it
+    // again (a second call in the same tab; C1 on swap-opus-X1-signals-r2).
+    if (call_) {
+      EndLiveCall();
+    } else {
+      Reset();
+    }
     call_ = LiveCall{CallTarget{document, message.occurrence},
                      base::Uuid::GenerateRandomV4().AsLowercaseString()};
   }
@@ -127,7 +131,7 @@ void WhatsAppCallController::OnPageRing(DocumentId document,
   }
   Report(IsAttendanceDecision(message.decision) ? AttendanceMessage(message)
                                                 : message,
-         token);
+         token, RingSource::kPage);
 }
 
 void WhatsAppCallController::OnPageIgnore(DocumentId document,
@@ -139,7 +143,7 @@ void WhatsAppCallController::OnPageIgnore(DocumentId document,
   // reported to Magician. A Join or Listen still waiting is dropped, so its
   // timeout does not bring the infobar back.
   StopAwaiting();
-  refused_ = false;
+  refusal_ = Refusal::kNone;
   dismissed_ = true;
   NotifyOfferChanged();
   Apply(RingApply::kIgnore);
@@ -151,6 +155,14 @@ void WhatsAppCallController::OnDocumentGone(DocumentId document) {
   }
   // The call's page is gone (navigation, reload, tab close, discard or a
   // renderer crash), and the call with it: WhatsApp Web ran it there.
+  EndLiveCall();
+  NotifyOfferChanged();
+}
+
+void WhatsAppCallController::EndLiveCall() {
+  if (!call_) {
+    return;
+  }
   RingMessage gone;
   const bool answered =
       (applied_ && (*applied_ == "join" || *applied_ == "listen")) ||
@@ -159,8 +171,7 @@ void WhatsAppCallController::OnDocumentGone(DocumentId document) {
   const std::string token = call_->token;
   const RingMessage report = AttendanceMessage(gone);
   Reset();
-  NotifyOfferChanged();
-  Report(report, token);
+  Report(report, token, RingSource::kPage);
 }
 
 void WhatsAppCallController::OnChoice(RingChoice choice, const Offer& shown) {
@@ -183,7 +194,7 @@ void WhatsAppCallController::OnChoice(RingChoice choice, const Offer& shown) {
   const RingMessage report = AttendanceMessage(chosen);
   if (choice == RingChoice::kCancel) {
     // Report, note it if Magician took it, and hang up either way.
-    if (Report(report, call_->token)) {
+    if (Report(report, call_->token, RingSource::kChoice)) {
       Note(report);
     }
     Apply(RingApply::kCancel);
@@ -193,16 +204,17 @@ void WhatsAppCallController::OnChoice(RingChoice choice, const Offer& shown) {
   // which answered the call on the user's own microphone whenever Magician
   // refused (swap-opus-X1-signals-r1 I-1). Now only Magician's approval
   // answers it (OnRingPushed).
-  if (!Report(report, call_->token)) {
+  if (!Report(report, call_->token, RingSource::kChoice)) {
     // No control connection took it, so no approval can come.
-    Refuse();
+    Refuse(Refusal::kRefused);
     return;
   }
   AwaitMagician(choice);
 }
 
 void WhatsAppCallController::OnRingPushed(std::string_view phase,
-                                          std::string_view call_id) {
+                                          std::string_view call_id,
+                                          std::string_view reason) {
   if (dormant_ || !polling_) {
     return;
   }
@@ -214,19 +226,24 @@ void WhatsAppCallController::OnRingPushed(std::string_view phase,
   }
   if (phase == kRingPhaseRefused) {
     if (awaiting_) {
-      Refuse();
+      Refuse(reason == kRefusalReasonUseObserve ? Refusal::kUseObserve
+                                                : Refusal::kRefused);
     }
     return;
   }
   const RingPlan plan = PlanRingApply(applied_, phase);
   if (plan.apply == RingApply::kJoin || plan.apply == RingApply::kListen) {
-    // Answering the call needs the user's own Join or Listen for it, and
-    // Magician's word that it took that one. Anything else leaves the call
-    // ringing and the latch as it was.
-    if (!awaiting_ || phase != ApprovalPhase(*awaiting_)) {
-      return;
-    }
+    // Magician took this call: its session is live (it pushes `starting`
+    // until then). That answers an infobar choice, or an approval made in
+    // Magician's Observe panel with no infobar choice, including after the
+    // infobar showed a refusal (C1 on swap-opus-X1-signals-r2 I-2). The
+    // token check above binds it to this call and its document. A waiting
+    // choice and any refusal end here, and the offer hides as it did when
+    // the extension noted a join.
     StopAwaiting();
+    refusal_ = Refusal::kNone;
+    dismissed_ = true;
+    NotifyOfferChanged();
   }
   applied_ = plan.applied;
   if (plan.apply) {
@@ -258,7 +275,7 @@ void WhatsAppCallController::Note(const RingMessage& message) {
       // A new offer: a choice made for the previous one, or its refusal,
       // is about an offer that is gone.
       StopAwaiting();
-      refused_ = false;
+      refusal_ = Refusal::kNone;
       dismissed_ = false;
     }
     Offer next;
@@ -276,20 +293,20 @@ void WhatsAppCallController::Note(const RingMessage& message) {
     dismissed_ = true;
   } else if (decision == "cancel") {
     StopAwaiting();
-    refused_ = false;
+    refusal_ = Refusal::kNone;
     watching_ = false;
     applied_ = "cancel";
     dismissed_ = true;
     offer_.reset();
   } else if (decision == "ignored") {
     StopAwaiting();
-    refused_ = false;
+    refusal_ = Refusal::kNone;
     watching_ = false;
     applied_ = "ignored";
     dismissed_ = true;
   } else if (decision == "ended" || decision == "cleared") {
     StopAwaiting();
-    refused_ = false;
+    refusal_ = Refusal::kNone;
     watching_ = false;
     applied_.reset();
     dismissed_ = false;
@@ -324,11 +341,12 @@ RingMessage WhatsAppCallController::AttendanceMessage(
 }
 
 bool WhatsAppCallController::Report(const RingMessage& message,
-                                    std::string_view token) {
+                                    std::string_view token,
+                                    RingSource source) {
   const std::string request_id =
       base::Uuid::GenerateRandomV4().AsLowercaseString();
   if (send_.Run(kWhatsAppRingEvent,
-                RingEventParams(message, request_id, token))) {
+                RingEventParams(message, request_id, token, source))) {
     return true;
   }
   // A fixed code only: never the caller, title or URL (contract v1 §2).
@@ -343,18 +361,19 @@ void WhatsAppCallController::AwaitMagician(RingChoice choice) {
   watching_ = true;
   applied_.reset();
   dismissed_ = true;
-  refused_ = false;
+  refusal_ = Refusal::kNone;
   awaiting_ = choice;
   approval_timer_.Start(FROM_HERE, kWhatsAppApprovalTimeout,
                         base::BindOnce(&WhatsAppCallController::Refuse,
-                                       base::Unretained(this)));
+                                       base::Unretained(this),
+                                       Refusal::kRefused));
   NotifyOfferChanged();
   polling_ = true;
 }
 
-void WhatsAppCallController::Refuse() {
+void WhatsAppCallController::Refuse(Refusal refusal) {
   StopAwaiting();
-  refused_ = true;
+  refusal_ = refusal;
   // The offer comes back on every tab with the refusal, so the user can
   // answer the still-ringing call, cancel or ignore it, or try again.
   dismissed_ = false;
@@ -390,7 +409,7 @@ void WhatsAppCallController::Reset() {
   applied_.reset();
   call_.reset();
   StopAwaiting();
-  refused_ = false;
+  refusal_ = Refusal::kNone;
 }
 
 }  // namespace magican::signals

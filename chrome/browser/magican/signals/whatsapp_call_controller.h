@@ -59,17 +59,33 @@ inline constexpr base::TimeDelta kWhatsAppApprovalTimeout = base::Seconds(10);
 // What the user picked in the call infobar.
 enum class RingChoice { kJoin, kListen, kCancel, kIgnore };
 
+// Whether, and why, Magician did not take the user's last Join or Listen.
+// kUseObserve: Magician can answer this call only from its Observe panel
+// (`refused` with reason "use_observe"). kRefused: any other refusal, a
+// timeout, or no control connection.
+enum class Refusal { kNone, kRefused, kUseObserve };
+
 // The infobar's controls for an offer (design-P1signals §2, C1 decision 6;
 // whatsapp_call_watch.js:264-268): incoming is OK "Join as Magican", extra
 // "Listen", Cancel "Cancel", link "Ignore"; ongoing is OK "Listen", Cancel
-// "Cancel", link "Ignore".
+// "Cancel", link "Ignore". After a kUseObserve refusal, OK opens Magician's
+// Observe page instead and there is no Listen (C1 on swap-opus-X1-signals-r2
+// I-2): Join and Listen from the infobar would only be refused again.
 struct InfoBarLayout {
+  // OK opens Magician's Observe page (magican://observe) instead of making
+  // a choice; `ok` is then unused.
+  bool ok_opens_observe = false;
   RingChoice ok = RingChoice::kJoin;
   std::optional<RingChoice> extra;
   RingChoice cancel = RingChoice::kCancel;
   RingChoice link = RingChoice::kIgnore;
 };
-InfoBarLayout InfoBarLayoutFor(OfferKind kind);
+InfoBarLayout InfoBarLayoutFor(OfferKind kind,
+                               Refusal refusal = Refusal::kNone);
+
+// Magician's Observe page, through the magican:// UI route
+// (HandleMagicanURLRewrite maps it to the UI origin's /observe).
+inline constexpr char kMagicanObserveUrl[] = "magican://observe";
 
 // The native port of the extension's WhatsApp call state
 // (background.js:1033-1202, :1315-1358, :1409-1499, meetable_bot
@@ -80,13 +96,14 @@ InfoBarLayout InfoBarLayoutFor(OfferKind kind);
 //
 // Unlike the extension, the browser never answers a call on its own: a Join
 // or Listen in the infobar only goes to Magician. The WhatsApp tab is told
-// to answer only when Magician's push for the same call says it took that
-// choice (`approved` for Join, `listening` for Listen). A `refused` push, no
-// such push within kWhatsAppApprovalTimeout, or a choice no control
-// connection took, shows the infobar again with the refusal, and the call
-// keeps ringing for the user. Magician's own approval of a call the user
-// made no choice for answers nothing. Cancel and Ignore act at once, as in
-// the extension.
+// to answer only when Magician's push for the live call says it took the
+// call (`approved` or `listening`). That push may answer an infobar choice,
+// or an authenticated approval in Magician's Observe panel with no infobar
+// choice at all (C1 on swap-opus-X1-signals-r2 I-2); either way it is bound
+// to the call's token and document. A `refused` push, no approval within
+// kWhatsAppApprovalTimeout of a choice, or a choice no control connection
+// took, shows the infobar again with the refusal, and the call keeps
+// ringing for the user. Cancel and Ignore act at once, as in the extension.
 //
 // The call token (C1 decision on swap-codex-P1signals-r2): the browser mints
 // an opaque v4 UUID for each (document, occurrence) the first time a page
@@ -135,8 +152,10 @@ class WhatsAppCallController {
   void OnPageIgnore(DocumentId document, int occurrence);
   // `document` went away: its host was destroyed. If it had the live call,
   // the call is over for the browser. It is reported to Magician as
-  // `ended` (answered or ongoing) or `cleared` (still ringing), so Magician
-  // stops anything it started for it, and the infobar goes.
+  // `ended` (answered or ongoing) or `cleared` (still ringing) with that
+  // call's token, so Magician stops anything it started for it, and the
+  // infobar goes. A ring that replaces the live call reports the replaced
+  // one the same way first.
   void OnDocumentGone(DocumentId document);
   // A choice in the infobar that showed `shown` (:1409-1465), dropped
   // unless `shown.token` is the live call's. Cancel and Ignore apply to the
@@ -146,8 +165,11 @@ class WhatsAppCallController {
   // Magican.setWhatsAppRing: Magician's ring view changed
   // (pollWhatsAppRingOnce, :1349-1358). `call_id` is the token of the call
   // Magician's view is about; a push about another call, or about none
-  // (empty), changes nothing.
-  void OnRingPushed(std::string_view phase, std::string_view call_id);
+  // (empty), changes nothing. `reason` is the refusal's reason (empty when
+  // absent).
+  void OnRingPushed(std::string_view phase,
+                    std::string_view call_id,
+                    std::string_view reason = std::string_view());
 
   // The extension declares the WhatsApp content script, so the native watch
   // and infobar stand down. Any change starts from empty state.
@@ -163,9 +185,10 @@ class WhatsAppCallController {
   // infobar is hidden meanwhile.
   bool awaiting() const { return awaiting_.has_value(); }
   // Magician did not take the last Join or Listen: the infobar shows the
-  // refusal (with the same choices) until the call or its offer changes, or
-  // the user chooses again.
-  bool refused() const { return refused_; }
+  // refusal until the call or its offer changes, the user chooses again, or
+  // Magician answers the call after all.
+  bool refused() const { return refusal_ != Refusal::kNone; }
+  Refusal refusal() const { return refusal_; }
   // The live call's token, or empty when there is none. A new kind of
   // offer for the same occurrence, the caller's name, a choice (Cancel too:
   // the call stays up until the page reports it gone) or a dismissal keep
@@ -191,7 +214,14 @@ class WhatsAppCallController {
   bool IsLive(DocumentId document, int occurrence) const;
   // Sends one Magican.whatsappRing event about the call `token`; false
   // when no control connection accepted it, which counts as a failed post.
-  bool Report(const RingMessage& message, std::string_view token);
+  bool Report(const RingMessage& message,
+              std::string_view token,
+              RingSource source);
+  // Ends the live call for the browser because its page went away or
+  // another call replaced it: reports `ended` (answered or ongoing) or
+  // `cleared` (still ringing) with its own token, and resets. Does not
+  // notify.
+  void EndLiveCall();
   // Sends `decision` to the live call's document. Nothing without one.
   void Apply(RingApply decision);
   // Sends Join or Listen to Magician's answer: hides the infobar and
@@ -199,7 +229,7 @@ class WhatsAppCallController {
   void AwaitMagician(RingChoice choice);
   // Magician did not take it (or never got it, or never answered): shows
   // the infobar again with the refusal.
-  void Refuse();
+  void Refuse(Refusal refusal);
   void StopAwaiting();
   void NotifyOfferChanged();
   // Ends the live call for the browser: no token, no offer, no wait, no
@@ -218,7 +248,7 @@ class WhatsAppCallController {
   // The Join or Listen waiting for Magician's answer, for the current call.
   std::optional<RingChoice> awaiting_;
   base::OneShotTimer approval_timer_;
-  bool refused_ = false;
+  Refusal refusal_ = Refusal::kNone;
 };
 
 }  // namespace magican::signals

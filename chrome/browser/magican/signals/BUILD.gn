@@ -64,6 +64,7 @@ source_set("signals") {
     "//chrome/browser/magican/common",
     "//components/infobars/content",
     "//components/tabs:public",
+    "//content/public/common",
     "//third_party/blink/public/common",
     "//ui/base",
     "//url",

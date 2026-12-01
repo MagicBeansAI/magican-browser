@@ -107,13 +107,13 @@ void PageSignalsTabHelper::SyncInfoBar() {
     return;
   }
   const Offer& offer = *controller.offer();
-  const bool refused = controller.refused();
+  const Refusal refusal = controller.refusal();
   // The same offer stays up; a new kind or caller replaces it, as the
   // banner repainted (whatsapp_call_prompt.js:72-84), and so do another
   // call (token), Magician's refusal of a Join or Listen, or its end.
   if (infobar_ && infobar_->owner() && infobar_kind_ == offer.kind &&
       infobar_caller_ == offer.caller && infobar_token_ == offer.token &&
-      infobar_refused_ == refused) {
+      infobar_refusal_ == refusal) {
     return;
   }
   RemoveInfoBar();
@@ -123,7 +123,7 @@ void PageSignalsTabHelper::SyncInfoBar() {
     return;
   }
   infobars::InfoBar* infobar = manager->AddInfoBar(CreateConfirmInfoBar(
-      std::make_unique<WhatsAppCallInfoBarDelegate>(offer, refused)));
+      std::make_unique<WhatsAppCallInfoBarDelegate>(offer, refusal)));
   if (!infobar) {
     return;
   }
@@ -131,7 +131,7 @@ void PageSignalsTabHelper::SyncInfoBar() {
   infobar_kind_ = offer.kind;
   infobar_caller_ = offer.caller;
   infobar_token_ = offer.token;
-  infobar_refused_ = refused;
+  infobar_refusal_ = refusal;
 }
 
 void PageSignalsTabHelper::RemoveInfoBar() {

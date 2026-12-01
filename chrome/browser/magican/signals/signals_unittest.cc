@@ -49,6 +49,9 @@ struct FakeLink {
   const std::string* LastCallId() const {
     return sent.empty() ? nullptr : sent.back().second.FindString("callId");
   }
+  const std::string* LastSource() const {
+    return sent.empty() ? nullptr : sent.back().second.FindString("source");
+  }
 };
 
 base::DictValue Signal(int n) {
@@ -171,9 +174,11 @@ TEST(MagicanSignalsTest, RingReportsKeepThePayloadRules) {
   EXPECT_EQ(std::string(kRingTextLimit, 'a'), message->caller);
   EXPECT_EQ("", message->surface);
 
-  base::DictValue params = RingEventParams(*message, "req-1", "call-1");
+  base::DictValue params =
+      RingEventParams(*message, "req-1", "call-1", RingSource::kPage);
   EXPECT_EQ("req-1", *params.FindString("requestId"));
   EXPECT_EQ("call-1", *params.FindString("callId"));
+  EXPECT_EQ("page", *params.FindString("source"));
   EXPECT_EQ("approved", *params.FindString("decision"));
   EXPECT_EQ("https://web.whatsapp.com/", *params.FindString("url"));
   EXPECT_EQ("x y", *params.FindString("title"));
@@ -183,19 +188,22 @@ TEST(MagicanSignalsTest, RingReportsKeepThePayloadRules) {
   EXPECT_FALSE(params.Find("occurrence"));
 
   RingMessage incoming = PageRing("incoming");
-  params = RingEventParams(incoming, "req-2", "call-1");
+  params = RingEventParams(incoming, "req-2", "call-1", RingSource::kChoice);
+  EXPECT_EQ("choice", *params.FindString("source"));
   EXPECT_FALSE(params.Find("caller"));
   EXPECT_EQ("(161) WhatsApp", *params.FindString("title"));
 
   // Only an attendance decision carries surface, for Magician's prelude.
   const base::DictValue cancel =
-      RingEventParams(PageRing("cancel", "Ada", "ongoing"), "r", "c");
+      RingEventParams(PageRing("cancel", "Ada", "ongoing"), "r", "c",
+                      RingSource::kChoice);
   EXPECT_FALSE(cancel.Find("surface"));
   const base::DictValue listen =
-      RingEventParams(PageRing("listen", "Ada", "ongoing"), "r", "c");
+      RingEventParams(PageRing("listen", "Ada", "ongoing"), "r", "c",
+                      RingSource::kPage);
   EXPECT_EQ("ongoing", *listen.FindString("surface"));
   const base::DictValue join =
-      RingEventParams(PageRing("join", "Ada"), "r", "c");
+      RingEventParams(PageRing("join", "Ada"), "r", "c", RingSource::kPage);
   EXPECT_EQ("Ada", *join.FindString("caller"));
 }
 
@@ -324,6 +332,8 @@ TEST(MagicanSignalsTest, IncomingRingOffersAndReports) {
   EXPECT_EQ("incoming", *f.link.sent[0].second.FindString("decision"));
   EXPECT_TRUE(f.link.sent[0].second.FindString("requestId"));
   EXPECT_EQ(token, *f.link.LastCallId());
+  // The page's own watcher speaks for the page.
+  EXPECT_EQ("page", *f.link.LastSource());
 
   // The offer shows even when the report cannot go out (background.js:1468).
   // The call answered in WhatsApp is the same call: same token.
@@ -350,6 +360,9 @@ TEST(MagicanSignalsTest, JoinChoiceReportsAndWaitsForMagician) {
   EXPECT_EQ("join", *params.FindString("decision"));
   EXPECT_EQ("Ada", *params.FindString("caller"));
   EXPECT_EQ(f.Token(), *params.FindString("callId"));
+  // An infobar choice is the user's, not the page's: Magician opens its
+  // voice gate only on the page's own join after Accept is clicked.
+  EXPECT_EQ("choice", *params.FindString("source"));
   EXPECT_FALSE(params.Find("surface"));
   // Hidden while Magician decides; nothing applied, nothing latched.
   EXPECT_FALSE(f.controller.ShouldShowOffer());
@@ -365,21 +378,20 @@ TEST(MagicanSignalsTest, NoAcceptWithoutApproval) {
   CallFixture f;
   f.controller.OnPageRing(kDoc, PageRing("incoming", "Ada"));
 
-  // Magician approving a call the user made no choice for answers nothing.
-  f.controller.OnRingPushed("approved", f.Token());
-  f.controller.OnRingPushed("listening", f.Token());
-  EXPECT_TRUE(f.observer.applied.empty());
-  EXPECT_FALSE(f.controller.applied());
-
-  // While Join waits, Magician's view saying anything but `approved` (the
-  // ring still incoming, a failed start, Listen) answers nothing.
+  // Join goes to Magician and nothing answers the call until Magician says
+  // it took it: not the ring still incoming, a failed start, Magician still
+  // starting, a refusal, or the deadline.
   f.controller.OnChoice(RingChoice::kJoin, *f.controller.offer());
+  EXPECT_TRUE(f.observer.applied.empty());
   f.controller.OnRingPushed("incoming", f.Token());
   f.controller.OnRingPushed("failed", f.Token());
-  f.controller.OnRingPushed("listening", f.Token());
   f.controller.OnRingPushed("starting", f.Token());
   EXPECT_TRUE(f.observer.applied.empty());
   EXPECT_TRUE(f.controller.awaiting());
+  task_environment.FastForwardBy(kWhatsAppApprovalTimeout);
+  EXPECT_TRUE(f.controller.refused());
+  EXPECT_TRUE(f.observer.applied.empty());
+  EXPECT_FALSE(f.controller.applied());
 }
 
 TEST(MagicanSignalsTest, AcceptAfterMatchingApproval) {
@@ -417,7 +429,7 @@ TEST(MagicanSignalsTest, AcceptAfterMatchingApproval) {
   f.controller.OnChoice(RingChoice::kListen, *f.controller.offer());
   ASSERT_EQ(1u, f.link.sent.size());
   EXPECT_EQ("ongoing", *f.link.sent[0].second.FindString("surface"));
-  f.controller.OnRingPushed("approved", f.Token());
+  f.controller.OnRingPushed("starting", f.Token());
   EXPECT_EQ(2u, f.observer.applied.size());
   f.controller.OnRingPushed("listening", f.Token());
   ASSERT_EQ(3u, f.observer.applied.size());
@@ -467,12 +479,6 @@ TEST(MagicanSignalsTest, TimeoutShowsTheRefusal) {
   EXPECT_TRUE(f.controller.ShouldShowOffer());
   EXPECT_EQ(changes + 1, f.observer.offer_changes);
   EXPECT_TRUE(f.observer.applied.empty());
-
-  // A late approval does not answer a call the user was told Magician
-  // could not take.
-  f.controller.OnRingPushed("approved", f.Token());
-  EXPECT_TRUE(f.observer.applied.empty());
-  EXPECT_FALSE(f.controller.applied());
 
   // Choosing again (say, after signing in) waits again; this time
   // Magician takes it.
@@ -555,7 +561,6 @@ TEST(MagicanSignalsTest, IgnoreWhileWaitingDropsTheWait) {
   task_environment.FastForwardBy(kWhatsAppApprovalTimeout);
   EXPECT_FALSE(f.controller.refused());
   EXPECT_FALSE(f.controller.ShouldShowOffer());
-  f.controller.OnRingPushed("approved", f.Token());
   ASSERT_EQ(1u, f.observer.applied.size());
   EXPECT_EQ(RingApply::kIgnore, f.observer.applied[0]);
 }
@@ -791,6 +796,7 @@ TEST(MagicanSignalsTest, DocumentGoneEndsItsCall) {
   ASSERT_EQ(1u, f.link.sent.size());
   EXPECT_EQ("cleared", *f.link.LastDecision());
   EXPECT_EQ(ringing, *f.link.LastCallId());
+  EXPECT_EQ("page", *f.link.LastSource());
   // The wait's deadline brings nothing back.
   task_environment.FastForwardBy(kWhatsAppApprovalTimeout);
   EXPECT_FALSE(f.controller.refused());
@@ -973,6 +979,125 @@ TEST(MagicanSignalsTest, DutyAnExtensionGivesBackResumes) {
   EXPECT_FALSE(ambient_page.SetDormancy(false, false));
   EXPECT_FALSE(ambient_page.whatsapp());
   EXPECT_TRUE(ambient_page.ambient());
+}
+
+// swap-opus-X1-signals-r2 I-2 (C1): an approval made in Magician's Observe
+// panel reaches the browser as `approved`/`listening` for the live call's
+// token with no infobar choice. It answers that call, in its own document
+// only, and hides the offer.
+TEST(MagicanSignalsTest, ObserveApprovalAnswersWithoutAChoice) {
+  base::test::TaskEnvironment task_environment(
+      base::test::TaskEnvironment::TimeSource::MOCK_TIME);
+  CallFixture f;
+  f.controller.OnPageRing(kDoc, PageRing("incoming", "Ada"));
+  ASSERT_FALSE(f.controller.awaiting());
+
+  // Not without the token, and not for another call.
+  f.controller.OnRingPushed("approved", "");
+  f.controller.OnRingPushed("approved", "not-a-call");
+  EXPECT_TRUE(f.observer.applied.empty());
+
+  f.controller.OnRingPushed("approved", f.Token());
+  ASSERT_EQ(1u, f.observer.applied.size());
+  EXPECT_EQ(RingApply::kJoin, f.observer.applied[0]);
+  EXPECT_EQ(kDoc, f.observer.targets[0].document);
+  EXPECT_EQ(1, f.observer.targets[0].occurrence);
+  EXPECT_EQ("join", f.controller.applied());
+  EXPECT_FALSE(f.controller.ShouldShowOffer());
+  // Repeats of the same view answer nothing more.
+  f.controller.OnRingPushed("approved", f.Token());
+  EXPECT_EQ(1u, f.observer.applied.size());
+
+  // Listen from Observe on the document's next call.
+  f.controller.OnPageRing(kDoc, PageRing("ended"));
+  f.controller.OnPageRing(kDoc, PageRing("ongoing", "Bo", "ongoing", 2));
+  f.controller.OnRingPushed("listening", f.Token());
+  ASSERT_EQ(2u, f.observer.applied.size());
+  EXPECT_EQ(RingApply::kListen, f.observer.applied[1]);
+  EXPECT_EQ(2, f.observer.targets[1].occurrence);
+}
+
+// swap-opus-X1-signals-r2 I-2 (C1): where Magician can take a call only from
+// Observe, it refuses the infobar's Join or Listen with reason
+// "use_observe". The infobar then says so and its OK button opens Observe;
+// an Observe approval afterwards answers the call. Other refusals keep the
+// plain refusal and the usual choices.
+TEST(MagicanSignalsTest, UseObserveRefusalOffersObserve) {
+  base::test::TaskEnvironment task_environment(
+      base::test::TaskEnvironment::TimeSource::MOCK_TIME);
+  CallFixture f;
+  f.controller.OnPageRing(kDoc, PageRing("incoming", "Ada"));
+  f.controller.OnChoice(RingChoice::kJoin, *f.controller.offer());
+  f.controller.OnRingPushed(kRingPhaseRefused, f.Token(),
+                            kRefusalReasonUseObserve);
+  EXPECT_EQ(Refusal::kUseObserve, f.controller.refusal());
+  EXPECT_TRUE(f.controller.ShouldShowOffer());
+  EXPECT_TRUE(f.observer.applied.empty());
+
+  const InfoBarLayout observe =
+      InfoBarLayoutFor(OfferKind::kIncoming, Refusal::kUseObserve);
+  EXPECT_TRUE(observe.ok_opens_observe);
+  EXPECT_FALSE(observe.extra);
+  EXPECT_EQ(RingChoice::kCancel, observe.cancel);
+  EXPECT_EQ(RingChoice::kIgnore, observe.link);
+  EXPECT_EQ(std::string_view("magican://observe"), kMagicanObserveUrl);
+
+  // The user answers in Observe.
+  f.controller.OnRingPushed("approved", f.Token());
+  EXPECT_EQ(Refusal::kNone, f.controller.refusal());
+  ASSERT_EQ(1u, f.observer.applied.size());
+  EXPECT_EQ(RingApply::kJoin, f.observer.applied[0]);
+  EXPECT_FALSE(f.controller.ShouldShowOffer());
+
+  // Any other reason, or none, is the plain refusal with the usual layout.
+  f.controller.OnPageRing(kDoc, PageRing("ended"));
+  f.controller.OnPageRing(kDoc, PageRing("incoming", "Bo", "", 2));
+  f.controller.OnChoice(RingChoice::kListen, *f.controller.offer());
+  f.controller.OnRingPushed(kRingPhaseRefused, f.Token(), "scope_unavailable");
+  EXPECT_EQ(Refusal::kRefused, f.controller.refusal());
+  const InfoBarLayout plain =
+      InfoBarLayoutFor(OfferKind::kIncoming, Refusal::kRefused);
+  EXPECT_FALSE(plain.ok_opens_observe);
+  EXPECT_EQ(RingChoice::kJoin, plain.ok);
+  EXPECT_EQ(RingChoice::kListen, plain.extra);
+  // A timeout is a plain refusal too.
+  f.controller.OnChoice(RingChoice::kJoin, *f.controller.offer());
+  task_environment.FastForwardBy(kWhatsAppApprovalTimeout);
+  EXPECT_EQ(Refusal::kRefused, f.controller.refusal());
+}
+
+// C1 on swap-opus-X1-signals-r2 (not counted): when a second call rings in
+// the same tab, the first call's end still reaches Magician with the first
+// call's token, before the second call's ring.
+TEST(MagicanSignalsTest, SecondCallReportsTheFirstOnesEnd) {
+  CallFixture f;
+  // The user answered A in WhatsApp; B rings while A is up (call waiting).
+  f.controller.OnPageRing(kDoc, PageRing("ongoing", "Ada", "ongoing"));
+  const std::string first = f.Token();
+  f.link.sent.clear();
+  f.controller.OnPageRing(kDoc, PageRing("incoming", "Bo", "", 2));
+  const std::string second = f.Token();
+  ASSERT_NE(first, second);
+  ASSERT_EQ(2u, f.link.sent.size());
+  EXPECT_EQ("ended", *f.link.sent[0].second.FindString("decision"));
+  EXPECT_EQ(first, *f.link.sent[0].second.FindString("callId"));
+  EXPECT_EQ("page", *f.link.sent[0].second.FindString("source"));
+  EXPECT_EQ("incoming", *f.link.sent[1].second.FindString("decision"));
+  EXPECT_EQ(second, *f.link.sent[1].second.FindString("callId"));
+
+  // A ringing call replaced by another document's ring is reported
+  // cleared, with its own token.
+  f.link.sent.clear();
+  f.controller.OnPageRing(kOtherDoc, PageRing("incoming", "Cy"));
+  ASSERT_EQ(2u, f.link.sent.size());
+  EXPECT_EQ("cleared", *f.link.sent[0].second.FindString("decision"));
+  EXPECT_EQ(second, *f.link.sent[0].second.FindString("callId"));
+
+  // The same call reporting again replaces nothing.
+  f.link.sent.clear();
+  f.controller.OnPageRing(kOtherDoc, PageRing("incoming", "Cy"));
+  ASSERT_EQ(1u, f.link.sent.size());
+  EXPECT_EQ("incoming", *f.link.LastDecision());
 }
 
 }  // namespace magican::signals

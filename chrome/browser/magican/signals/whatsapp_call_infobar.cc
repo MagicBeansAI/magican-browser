@@ -11,7 +11,14 @@
 #include "base/task/sequenced_task_runner.h"
 #include "chrome/browser/magican/signals/page_signals_service.h"
 #include "chrome/grit/generated_resources.h"
+#include "components/infobars/content/content_infobar_manager.h"
+#include "content/public/browser/page_navigator.h"
+#include "content/public/browser/web_contents.h"
+#include "content/public/common/referrer.h"
 #include "ui/base/l10n/l10n_util.h"
+#include "ui/base/page_transition_types.h"
+#include "ui/base/window_open_disposition.h"
+#include "url/gurl.h"
 
 namespace magican::signals {
 
@@ -38,10 +45,10 @@ void RunChoice(RingChoice choice, const Offer& shown) {
 }  // namespace
 
 WhatsAppCallInfoBarDelegate::WhatsAppCallInfoBarDelegate(const Offer& offer,
-                                                         bool refused)
+                                                         Refusal refusal)
     : offer_(offer),
-      refused_(refused),
-      layout_(InfoBarLayoutFor(offer.kind)) {}
+      refusal_(refusal),
+      layout_(InfoBarLayoutFor(offer.kind, refusal)) {}
 
 WhatsAppCallInfoBarDelegate::~WhatsAppCallInfoBarDelegate() = default;
 
@@ -51,8 +58,13 @@ WhatsAppCallInfoBarDelegate::GetIdentifier() const {
 }
 
 std::u16string WhatsAppCallInfoBarDelegate::GetMessageText() const {
-  if (refused_) {
-    return l10n_util::GetStringUTF16(IDS_MAGICAN_WHATSAPP_CALL_REFUSED);
+  switch (refusal_) {
+    case Refusal::kUseObserve:
+      return l10n_util::GetStringUTF16(IDS_MAGICAN_WHATSAPP_CALL_USE_OBSERVE);
+    case Refusal::kRefused:
+      return l10n_util::GetStringUTF16(IDS_MAGICAN_WHATSAPP_CALL_REFUSED);
+    case Refusal::kNone:
+      break;
   }
   const std::u16string who =
       offer_.caller.empty()
@@ -72,7 +84,10 @@ std::u16string WhatsAppCallInfoBarDelegate::GetButtonLabel(
     InfoBarButton button) const {
   switch (button) {
     case BUTTON_OK:
-      return ChoiceLabel(layout_.ok);
+      return layout_.ok_opens_observe
+                 ? l10n_util::GetStringUTF16(
+                       IDS_MAGICAN_WHATSAPP_CALL_OPEN_OBSERVE)
+                 : ChoiceLabel(layout_.ok);
     case BUTTON_CANCEL:
       return ChoiceLabel(layout_.cancel);
     case BUTTON_EXTRA:
@@ -84,6 +99,11 @@ std::u16string WhatsAppCallInfoBarDelegate::GetButtonLabel(
 }
 
 bool WhatsAppCallInfoBarDelegate::Accept() {
+  if (layout_.ok_opens_observe) {
+    OpenObserve();
+    // Keep the infobar: the call still rings, and Cancel and Ignore stay.
+    return false;
+  }
   return Choose(layout_.ok);
 }
 
@@ -116,6 +136,21 @@ bool WhatsAppCallInfoBarDelegate::ShouldExpire(
 
 bool WhatsAppCallInfoBarDelegate::IsCloseable() const {
   return false;
+}
+
+void WhatsAppCallInfoBarDelegate::OpenObserve() {
+  content::WebContents* contents =
+      infobars::ContentInfoBarManager::WebContentsFromInfoBar(infobar());
+  if (!contents) {
+    return;
+  }
+  // Browser-initiated, so the magican:// rewrite to Magician's UI applies.
+  contents->OpenURL(
+      content::OpenURLParams(GURL(kMagicanObserveUrl), content::Referrer(),
+                             WindowOpenDisposition::kNewForegroundTab,
+                             ui::PAGE_TRANSITION_AUTO_TOPLEVEL,
+                             /*is_renderer_initiated=*/false),
+      /*navigation_handle_callback=*/{});
 }
 
 bool WhatsAppCallInfoBarDelegate::Choose(RingChoice choice) {
