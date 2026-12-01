@@ -352,6 +352,14 @@ void Serve(base::ScopedFD client,
                                   base::Unretained(state)));
     return;
   }
+  // The accept loop never runs the dialog itself. A missing worker is an
+  // error, not an inline prompt.
+  if (!authorize_runner && IsAuthorizePayload(frame.payload)) {
+    SendReply(
+        client.get(),
+        ErrorJson("The keychain authorization worker is unavailable"));
+    return;
+  }
   // The payload is a brokered operation. It is not logged.
   SendReply(client.get(),
             HandleCredentialPayload(frame.payload, *state->sessions,

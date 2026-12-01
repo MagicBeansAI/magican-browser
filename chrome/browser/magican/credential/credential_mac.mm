@@ -24,7 +24,6 @@
 #include "base/apple/foundation_util.h"
 #include "base/compiler_specific.h"
 #include "base/containers/span.h"
-#include "base/no_destructor.h"
 #include "base/strings/string_util.h"
 #include "base/strings/string_view_util.h"
 #include "base/strings/sys_string_conversions.h"
@@ -32,6 +31,8 @@
 #include "base/synchronization/waitable_event.h"
 #include "base/time/time.h"
 #include "chrome/browser/magican/credential/credential_policy.h"
+#include "crypto/apple/scoped_keychain_user_interaction_allowed.h"
+#include "crypto/apple/security_framework_lock.h"
 
 namespace magican::credential {
 
@@ -408,15 +409,12 @@ std::string KeychainFailure(OSStatus status, bool allow_ui) {
 
 // Apple's file-based SecItem path does not read kSecUseAuthenticationUI
 // or kSecUseAuthenticationContext. Password bytes come from
-// SecKeychainItemCopyContent, which prompts unless this process flag is
-// off (FB16959400). The flag is process-global, so every copy holds the
-// lock until SecItemCopyMatching returns. A prompt sets `PromptInFlight`
-// before it waits, so a quiet read does not block on the dialog.
-base::Lock& KeychainInteractionLock() {
-  static base::NoDestructor<base::Lock> lock;
-  return *lock;
-}
-
+// SecKeychainItemCopyContent, which prompts unless the process flag is
+// off (FB16959400). That flag is process-global. Quiet copies and
+// prompts both hold GetSecurityFrameworkLock across the flag change and
+// SecItemCopyMatching, which is the lock Chromium's other writer holds.
+// A prompt sets `PromptInFlight` before it waits. A quiet read uses
+// Try() and returns instead of blocking the accept thread.
 std::atomic<bool>& PromptInFlight() {
   static std::atomic<bool> in_flight{false};
   return in_flight;
@@ -447,45 +445,19 @@ class ScopedPromptInFlight {
   const bool armed_;
 };
 
-// Restores the previous Keychain UI flag. `active()` is false when the
-// flag could not be changed. A quiet caller must not copy in that case.
-class ScopedKeychainUserInteraction {
- public:
-  explicit ScopedKeychainUserInteraction(bool allowed) {
-#pragma clang diagnostic push
-#pragma clang diagnostic ignored "-Wdeprecated-declarations"
-    if (SecKeychainGetUserInteractionAllowed(&was_allowed_) !=
-        errSecSuccess) {
-      return;
-    }
-    const Boolean value = static_cast<Boolean>(allowed);
-    if (SecKeychainSetUserInteractionAllowed(value) != errSecSuccess) {
-      return;
-    }
-#pragma clang diagnostic pop
-    active_ = true;
+// Caller holds GetSecurityFrameworkLock. A quiet call that cannot turn
+// interaction off does not copy.
+OSStatus CopyMatchingWithInteraction(NSDictionary* query,
+                                     bool allow_ui,
+                                     CFTypeRef* raw) {
+  OSStatus interaction = noErr;
+  crypto::apple::ScopedKeychainUserInteractionAllowed ui(
+      static_cast<Boolean>(allow_ui), &interaction);
+  if (!allow_ui && interaction != noErr) {
+    return errSecInteractionNotAllowed;
   }
-
-  ScopedKeychainUserInteraction(const ScopedKeychainUserInteraction&) =
-      delete;
-  ScopedKeychainUserInteraction& operator=(
-      const ScopedKeychainUserInteraction&) = delete;
-
-  ~ScopedKeychainUserInteraction() {
-#pragma clang diagnostic push
-#pragma clang diagnostic ignored "-Wdeprecated-declarations"
-    if (active_) {
-      SecKeychainSetUserInteractionAllowed(was_allowed_);
-    }
-#pragma clang diagnostic pop
-  }
-
-  bool active() const { return active_; }
-
- private:
-  Boolean was_allowed_ = 0;
-  bool active_ = false;
-};
+  return SecItemCopyMatching((__bridge CFDictionaryRef)query, raw);
+}
 
 }  // namespace
 
@@ -518,23 +490,24 @@ base::expected<std::optional<std::string>, std::string> CopyGenericPassword(
     if (!allow_ui && PromptIsInFlight()) {
       return base::unexpected(std::string(kAuthorizationRequired));
     }
-    // Declared outside the lock so the flag stays set until the lock is
-    // released. A quiet caller can then return without enqueueing behind
-    // the dialog.
+    // Declared outside the lock so a quiet caller sees the prompt before
+    // the worker blocks, and still sees it until the lock is released.
     ScopedPromptInFlight prompt(allow_ui);
     CFTypeRef raw = nullptr;
     OSStatus status = errSecNotAvailable;
-    {
-      base::AutoLock guard(KeychainInteractionLock());
-      if (!allow_ui && PromptIsInFlight()) {
+    base::Lock& interaction_lock =
+        crypto::apple::GetSecurityFrameworkLock();
+    if (allow_ui) {
+      base::AutoLock guard(interaction_lock);
+      status = CopyMatchingWithInteraction(query, true, &raw);
+    } else {
+      // Try, do not wait. The accept thread must not sit behind a prompt
+      // or behind Chromium's other legacy Keychain call.
+      base::AutoTryLock guard(interaction_lock);
+      if (!guard.is_acquired() || PromptIsInFlight()) {
         return base::unexpected(std::string(kAuthorizationRequired));
       }
-      ScopedKeychainUserInteraction interaction(allow_ui);
-      // The legacy copy prompts when this flag stays on. Do not call it.
-      if (!allow_ui && !interaction.active()) {
-        return base::unexpected(std::string(kAuthorizationRequired));
-      }
-      status = SecItemCopyMatching((__bridge CFDictionaryRef)query, &raw);
+      status = CopyMatchingWithInteraction(query, false, &raw);
     }
     if (status == errSecItemNotFound) {
       return base::ok(std::optional<std::string>());
