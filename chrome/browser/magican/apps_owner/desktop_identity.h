@@ -5,6 +5,8 @@
 #ifndef CHROME_BROWSER_MAGICAN_APPS_OWNER_DESKTOP_IDENTITY_H_
 #define CHROME_BROWSER_MAGICAN_APPS_OWNER_DESKTOP_IDENTITY_H_
 
+#include <stdint.h>
+
 #include <optional>
 #include <string>
 #include <string_view>
@@ -24,6 +26,16 @@ struct DesktopIdentityMetadata {
   std::string key_id;
   std::string public_key_hex;
   std::string fingerprint;
+};
+
+struct DesktopIdentityApproval {
+  std::string_view code_digest;
+  int64_t expires_at_ms;
+};
+
+struct DesktopIdentityAttestation {
+  std::string challenge_json;
+  std::string attestation_json;
 };
 
 class DesktopIdentityKey {
@@ -53,6 +65,32 @@ class DesktopIdentityKey {
   crypto::keypair::PrivateKey key_;
   DesktopIdentityMetadata metadata_;
 };
+
+// The caller supplies the unconsumed approval created by trusted Settings
+// and commits the returned challenge/attestation pair before exposing it.
+std::optional<DesktopIdentityAttestation> AttestDesktopIdentity(
+    std::string_view challenge_json,
+    const DesktopIdentityApproval& approval,
+    std::string_view host_identity_digest,
+    const DesktopIdentityKey& identity,
+    int64_t now_ms);
+
+namespace internal {
+
+struct DesktopIdentityAttestationBytes {
+  std::string challenge_json;
+  std::string unsigned_json;
+  std::string signing_bytes;
+};
+
+std::optional<DesktopIdentityAttestationBytes>
+PrepareDesktopIdentityAttestation(std::string_view challenge_json,
+                                  const DesktopIdentityApproval& approval,
+                                  std::string_view host_identity_digest,
+                                  const DesktopIdentityMetadata& identity,
+                                  int64_t now_ms);
+
+}  // namespace internal
 
 }  // namespace magican::apps_owner
 
