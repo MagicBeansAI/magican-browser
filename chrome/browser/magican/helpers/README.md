@@ -1,0 +1,165 @@
+# Magican desktop helper
+
+The Mac browser can launch its embedded `Contents/Helpers/Magican Helper.app`
+with `--magican-desktop-helper`. The helper is an accessory application with
+the signing identifier `ai.magicbeans.magican.desktop-helper`. The browser
+must match the build's `MAC_BUNDLE_ID` and have the same Apple Team and
+certificate class. The helper is signed before the outer browser bundle.
+
+The browser launches the installed application through Launch Services. The
+IPC path is unique to each launch inside the login user's private temporary
+directory. An exclusive lock lets one browser hold the listener at a time.
+Each side checks uid, the expected PID in the connection's audit token, and
+the live peer's signature. The browser then shares its already-locked file
+descriptor with the authenticated helper. The helper keeps that reference
+until process exit. The browser also keeps its reference while a launch is
+pending and until the returned application is confirmed dead.
+
+Protocol 1 carries a JSON object followed by a NUL, with a 64 KiB frame cap.
+
+| Message | Fields |
+|---|---|
+| Request | `v`, positive `id`, `method`, object `params` |
+| Success | `v`, matching `id`, object `result` |
+| Error | `v`, matching `id`, object `error` |
+| Event | `v`, `event`, object `params` |
+
+The browser sends `hello` and waits for its reply and the helper's `ready`
+event. Periodic `ping` requests detect a stuck or disconnected helper. Launch
+and I/O have deadlines. Failure retries between one and thirty seconds, with
+the initial delay restored after a stable session. Typed events can arrive
+between or during requests. They do not consume the outstanding reply.
+Browser shutdown sends `stop` and allows 750 ms for cleanup and exit before
+force-terminating the tracked application. The helper also exits if it stops
+receiving heartbeats.
+
+## Desktop window checkpoint
+
+Tauri still owns the desktop duties and the gateway continues forwarding to
+Tauri. Launch alone leaves the helper without windows. For a signed checkpoint,
+close the corresponding Tauri window and explicitly select the helper window
+with `--magican-desktop-helper --magican-desktop-helper-window=<label>`.
+
+| Label | Signed document | Native window |
+|---|---|---|
+| `overlay` | `/hud` | Floating HUD, with an in-place expanded mode |
+| `draw-overlay` | `/draw-overlay` | Level 102, click-through unless the Tutor lease has a blackboard |
+| `contextual-assist` | `/contextual-assist` | Floating chip or expanded menu anchored near the cursor |
+| `notify-overlay` | `/notify-overlay` | Level 103, bottom-right, transparent and click-through when hidden |
+| `screen-region-picker` | `/screen-region-picker` | Floating selector over one display |
+| `magician-notch-orb` | `/orb` | Nonactivating status panel at the right bezel |
+| `notch-attention` | `/attention?native_attention=1&notch_attention=1` | Nonactivating status panel next to the orb |
+
+The helper loads each selected page from `magican://desktop-helpers`. Bundle
+the existing unified UI with `VITE_MAGICAN_HELPER_BUILD=true npm run build`
+and the existing desktop Vite application with `pnpm build` in `desktop`.
+Stage the full outputs in a fresh directory, with unified UI
+`build-desktop-helper/` under `ui/` and desktop `dist/` under `orb/`.
+Set GN's `magican_helper_assets_dir` to the staged directory's absolute path.
+The directory is copied into the helper's signed resources. Leave the GN
+argument empty for a transport-only build. Replace the staging directory by
+using a new path for each UI revision so the bundle copy is regenerated.
+
+For the Attention checkpoint also provide
+`--magican-desktop-helper-server-origin=<selected Magician origin>` and
+`--magican-desktop-helper-attention-url=<origin>/attention?native_attention=1&notch_attention=1`
+as separate, quoted launch arguments. They must have the same scheme, host
+and port. Plain HTTP must be loopback. The admitted URL identifies the
+selected app. The webview mounts the signed local Attention document.
+
+The custom scheme serves the label's document and its matching asset tree.
+Navigation and invoke both check the main frame and exact route. The bridge
+accepts the window's local lifecycle commands and event subscriptions.
+The package blocks network requests, child frames, WebKit media capture and
+file panels. The browser owns backend calls and credentials.
+
+### Window messages
+
+These are requests on the authenticated browser-to-helper channel. Each
+uses a `label` and a browser-issued `lease`. A live lease is exclusive per
+label. The helper releases all windows on session loss.
+
+- `surface.acquire` reserves and opens the label. An optional `display` is a
+  CoreGraphics display ID. Draw requires an `owner` of `stage` or `tutor`.
+  Notch Attention also requires `server_origin` and `attention_url`.
+- `surface.present`, `surface.hide` and `surface.release` affect only the
+  matching lease. Releasing destroys the webview and subscriptions.
+- `surface.status` returns visibility, the display ID, AppKit frame in
+  desktop points, backing scale, and any completed region rectangle. The
+  rectangle uses display-local pixels from the top-left. It contains
+  geometry only.
+- `surface.blackboard` takes `enabled` for a visible Tutor draw lease.
+  The capture of input expires after 15 seconds unless renewed. Closing,
+  losing key focus or changing the selected display releases it.
+- `surface.state` carries the label, lease and new state on visibility changes
+  and navigation failure, including when the helper dismisses a window itself.
+- `surface.event` takes an allowlisted event name and payload. Draw shapes
+  use the existing Svelte model coordinates. The producing lane retains
+  normalization from screen and capture coordinates.
+
+The signed checkpoint covers loaded pages, wrong-label and wrong-origin
+rejection, native levels and focus, stale leases, mixed-scale displays,
+region cancellation, and shutdown with a blackboard open.
+
+## Draw and HUD capture checkpoint
+
+Select `--magican-desktop-helper-duties` with the existing helper switch.
+The helper reports readiness after loading the signed draw and desktop
+payloads. The browser can route draw, draw status and assist-open through
+the signed connection after the host gateway's per-route cutover. Tauri
+serves all three routes before that gate. A disconnected helper resolves
+queued work as unavailable without replaying it against a later lease.
+
+Draw uses the shared Rust geometry and reveal timing and the existing AppKit
+draw window. Draw and Assist open lazily under a dedicated lease. Assist
+honors the browser's enable and excluded-app settings. Window ownership
+remains exclusive with manual surface checkpoints.
+
+For the HUD, also select the `overlay` window. A browser with a registered
+capture stager uses its selected engine. For a standalone signed checkpoint,
+provide `--magican-desktop-helper-server-origin` and
+`--magican-desktop-helper-engine-account` for the selected engine. The account
+is the same nonsecret origin-derived identifier as Desktop's login store.
+The browser sends the fixed screen-capture request only with a valid
+origin-bound engine session.
+The attach button is available when the stager is registered. It hides the
+HUD briefly and uses ScreenCaptureKit to capture one foreground window on
+macOS 14 or later. The helper checks its own Screen Recording grant and
+restores the HUD on success, failure or timeout. Setup reports this grant
+under Magican Helper. The image moves in bounded chunks on the signed
+connection. The browser uploads it to the selected engine and returns only
+the staged attachment metadata to the HUD.
+
+## Voice and capture checkpoint
+
+Stage the same-architecture `libmagican_helper_voice.a` from Magician's
+`magican-helper-voice` package, the existing `libvosk.dylib` and
+`vosk-model/`, and the unchanged `magician-macos-speech-helper.bin`. Set
+`magican_helper_voice_dir` to that directory. The signer signs the two
+nested executables before the accessory app and signs the accessory app
+before the browser.
+
+Tauri owns production duties. In a signed checkpoint, select a duty with
+`--magican-desktop-helper-voice=wake|ptt|speech|playback` in addition to
+the helper switch, after enabling the matching duty for the helper in the
+checkpoint. The default launch opens no audio devices. For wake, an explicit
+`--magican-desktop-helper-wake-phrase` arms Vosk only with a pre-existing
+microphone grant. For Speech, also select `magician-notch-orb` as the
+checkpoint window, hold Option to record, then release to transcribe.
+`--magican-desktop-helper-right-option` selects the right-hand key. The
+browser tap transmits only typed hold, release and cancel gestures. Neither
+a status read nor an initial lease can open a consent dialog.
+
+Live PTT opens only if the browser has registered a selected-engine
+`BrowserVoiceTransport`. The provider owns the allowlisted HTTP session
+operations and the authenticated WebSocket. The helper sees a lease,
+control, bounded 24 kHz PCM and playback data. Builds without that provider
+can check local voice duties while Live PTT stays inactive. The signed
+checkpoint needs the combined provider before enabling that duty.
+
+The supervisor requests `helper.permissions` on the authenticated
+connection. Microphone, Accessibility and Screen Recording come from
+status-only preflights in the helper. An asynchronous `helper.permissions`
+event from the Swift binary's `status` operation supplies Speech Recognition.
+The browser clears the snapshot when the helper connection ends. These
+reads neither acquire a media lease nor call an authorization entry point.

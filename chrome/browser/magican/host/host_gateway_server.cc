@@ -22,6 +22,8 @@
 #include "base/files/file_util.h"
 #include "base/functional/bind.h"
 #include "base/functional/callback_helpers.h"
+#include "base/json/json_reader.h"
+#include "base/json/json_writer.h"
 #include "base/logging.h"
 #include "base/memory/ref_counted.h"
 #include "base/memory/scoped_refptr.h"
@@ -29,14 +31,17 @@
 #include "base/strings/strcat.h"
 #include "base/strings/string_number_conversions.h"
 #include "base/strings/string_view_util.h"
+#include "base/synchronization/waitable_event.h"
 #include "base/task/thread_pool.h"
 #include "base/threading/scoped_blocking_call.h"
 #include "base/time/time.h"
+#include "chrome/browser/magican/helpers/desktop_duties.h"
 #include "chrome/browser/magican/host/forward_table.h"
 #include "chrome/browser/magican/host/host_gateway_request.h"
 #include "chrome/browser/magican/host/host_group3.h"
 #include "chrome/browser/magican/host/host_group4.h"
 #include "chrome/browser/magican/host/token_files.h"
+#include "chrome/browser/magican/settings/settings_store.h"
 
 namespace magican::host {
 namespace {
@@ -50,7 +55,8 @@ constexpr auto kMaxTokenRetry = base::Seconds(30);
 // Tauri's read and write deadlines do not include time spent in its handler.
 constexpr auto kResponseStartDeadline = base::Seconds(130);
 constexpr base::TaskTraits kSocketTaskTraits{
-    base::MayBlock(), base::TaskPriority::USER_VISIBLE,
+    base::MayBlock(), base::WithBaseSyncPrimitives(),
+    base::TaskPriority::USER_VISIBLE,
     base::TaskShutdownBehavior::CONTINUE_ON_SHUTDOWN};
 
 struct ServerState : base::RefCountedThreadSafe<ServerState> {
@@ -170,6 +176,77 @@ void SendError(int fd,
                     base::NumberToString(body.size()),
                     "\r\nConnection: close\r\n\r\n", body});
   SendAll(fd, reply, wake, base::TimeTicks::Now() + kIoDeadline);
+}
+
+class HelperResponse : public base::RefCountedThreadSafe<HelperResponse> {
+ public:
+  void Publish(helpers::DesktopRouteReply response) {
+    reply = std::move(response);
+    ready.Signal();
+  }
+
+  base::WaitableEvent ready;
+  helpers::DesktopRouteReply reply{503, {}};
+
+ private:
+  friend class base::RefCountedThreadSafe<HelperResponse>;
+  ~HelperResponse() = default;
+};
+
+void ServeHelperRoute(int fd,
+                      int wake,
+                      const GatewayRequestHead& head,
+                      std::string_view frame) {
+  const size_t end = frame.find("\r\n\r\n");
+  auto body = end == std::string_view::npos
+                  ? std::nullopt
+                  : base::JSONReader::ReadDict(frame.substr(end + 4),
+                                               base::JSON_PARSE_RFC);
+  if (!body) {
+    SendError(fd, wake, "400 Bad Request", "invalid desktop JSON request");
+    return;
+  }
+  settings::AssistPolicy policy;
+  if (head.path == "/host/contextual-assist/open") {
+    auto config = settings::ReadConfigFile(
+        settings::ConfigPathForHome(base::GetHomeDir(), "macos"));
+    auto loaded =
+        config.has_value() ? settings::ReadAssistPolicy(*config) : std::nullopt;
+    if (!loaded) {
+      SendError(fd, wake, "503 Service Unavailable",
+                "desktop settings unavailable");
+      return;
+    }
+    policy = std::move(*loaded);
+  }
+  base::ListValue excluded;
+  for (auto& app : policy.excluded_apps) {
+    excluded.Append(std::move(app));
+  }
+  const auto response = base::MakeRefCounted<HelperResponse>();
+  if (!helpers::DispatchDesktopHelperRoute(
+          head.method, head.path, std::move(*body), policy.enabled, excluded,
+          base::BindOnce(&HelperResponse::Publish, response)) ||
+      !response->ready.TimedWait(base::Seconds(4))) {
+    SendError(fd, wake, "503 Service Unavailable",
+              "desktop helper unavailable");
+    return;
+  }
+  auto json = base::WriteJson(response->reply.body);
+  if (!json) {
+    SendError(fd, wake, "502 Bad Gateway", "invalid desktop helper reply");
+    return;
+  }
+  const auto status = response->reply.status;
+  const std::string wire =
+      base::StrCat({"HTTP/1.1 ",
+                    status == 200   ? "200 OK"
+                    : status == 400 ? "400 Bad Request"
+                                    : "503 Service Unavailable",
+                    "\r\nContent-Type: application/json\r\nContent-Length: ",
+                    base::NumberToString(json->size()),
+                    "\r\nConnection: close\r\n\r\n", *json});
+  SendAll(fd, wire, wake, base::TimeTicks::Now() + kIoDeadline);
 }
 
 base::ScopedFD ConnectToDesktop(int wake, base::TimeTicks deadline) {
@@ -296,6 +373,11 @@ void ServeConnection(base::ScopedFD fd,
         SendRouteReply(fd.get(), wake, *reply);
         return;
       }
+    }
+    if (head.has_value() &&
+        helpers::IsDesktopHelperRoute(head->method, head->path)) {
+      ServeHelperRoute(fd.get(), wake, *head, request);
+      return;
     }
     SendError(fd.get(), wake, "502 Bad Gateway", "browser handler unavailable");
     return;

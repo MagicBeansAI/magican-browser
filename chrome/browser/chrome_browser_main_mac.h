@@ -14,6 +14,10 @@ namespace mac_metrics {
 class Metrics;
 }
 
+namespace magican::helpers {
+class Supervisor;
+}  // namespace magican::helpers
+
 class ChromeBrowserMainPartsMac : public ChromeBrowserMainPartsPosix {
  public:
   ChromeBrowserMainPartsMac(bool is_integration_test,
@@ -32,6 +36,7 @@ class ChromeBrowserMainPartsMac : public ChromeBrowserMainPartsPosix {
   int PreCreateThreads() override;
   void PreProfileInit() override;
   void PostProfileInit(Profile* profile, bool is_initial_profile) override;
+  void PostMainMessageLoopRun() override;
 
   // Perform platform-specific work that needs to be done after the main event
   // loop has ended. The embedder must be sure to call this.
@@ -41,6 +46,7 @@ class ChromeBrowserMainPartsMac : public ChromeBrowserMainPartsPosix {
   // Records mac related metrics. Some metrics are recorded on startup, some
   // are recorded later in response to an events.
   std::unique_ptr<mac_metrics::Metrics> metrics_;
+  std::unique_ptr<magican::helpers::Supervisor> helper_supervisor_;
 
   // Prevent code sign verification issues of the running instance of Chrome
   // when it has been updated on disk. CodeSignCloneManager does this by

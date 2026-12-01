@@ -1,0 +1,81 @@
+// Copyright 2026 The Chromium Authors
+// Use of this source code is governed by a BSD-style license that can be
+// found in the LICENSE file.
+
+#ifndef CHROME_BROWSER_MAGICAN_HELPERS_VOICE_CHECKPOINT_H_
+#define CHROME_BROWSER_MAGICAN_HELPERS_VOICE_CHECKPOINT_H_
+
+#include <deque>
+#include <memory>
+#include <optional>
+#include <string>
+
+#include "base/functional/callback.h"
+#include "base/memory/ref_counted.h"
+#include "base/synchronization/lock.h"
+#include "chrome/browser/magican/helpers/voice_broker.h"
+#include "chrome/browser/magican/helpers/wire.h"
+
+namespace magican::helpers {
+
+class GestureQueue : public base::RefCountedThreadSafe<GestureQueue> {
+ public:
+  GestureQueue();
+  void Push(VoiceGesture event);
+  std::optional<VoiceGesture> Take();
+  void Clear();
+  bool Holding();
+
+ private:
+  friend class base::RefCountedThreadSafe<GestureQueue>;
+  ~GestureQueue();
+  base::Lock lock_;
+  std::deque<VoiceGesture> queued_ GUARDED_BY(lock_);
+  bool holding_ GUARDED_BY(lock_) = false;
+};
+
+// Worker-owned state for one opt-in duty and one signed helper connection.
+class VoiceCheckpoint {
+ public:
+  using Request =
+      base::RepeatingCallback<std::optional<Message>(std::string,
+                                                     base::DictValue)>;
+  using SendEvent = base::RepeatingCallback<bool(Message)>;
+
+  VoiceCheckpoint(std::string duty,
+                  std::string wake_phrase,
+                  scoped_refptr<GestureQueue> gestures,
+                  bool show_transcript);
+  ~VoiceCheckpoint();
+
+  bool Start(const Request& request);
+  bool Poll(const Request& request, const SendEvent& event);
+  void OnEvent(const Message& message);
+  bool active() const { return active_; }
+
+ private:
+  bool HandleGesture(VoiceGesture gesture,
+                     const Request& request,
+                     const SendEvent& event);
+  bool SendGesture(VoiceGesture gesture, const SendEvent& event);
+  bool BeginTransport(const Request& request,
+                      const SendEvent& event,
+                      bool require_hold);
+
+  std::string duty_;
+  std::string wake_phrase_;
+  std::string lease_;
+  scoped_refptr<GestureQueue> gestures_;
+  std::unique_ptr<BrowserVoiceTransport> transport_;
+  bool active_ = false;
+  bool capturing_ = false;
+  bool microphone_prompt_ = false;
+  bool pending_cancel_ = false;
+  bool wake_pending_ = false;
+  const bool show_transcript_;
+  std::optional<std::string> pending_transcript_;
+};
+
+}  // namespace magican::helpers
+
+#endif  // CHROME_BROWSER_MAGICAN_HELPERS_VOICE_CHECKPOINT_H_

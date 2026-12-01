@@ -1,0 +1,63 @@
+// Copyright 2026 The Chromium Authors
+// Use of this source code is governed by a BSD-style license that can be
+// found in the LICENSE file.
+
+#ifndef CHROME_BROWSER_MAGICAN_CREDENTIAL_CREDENTIAL_REQUEST_H_
+#define CHROME_BROWSER_MAGICAN_CREDENTIAL_CREDENTIAL_REQUEST_H_
+
+#include <optional>
+#include <string>
+#include <string_view>
+
+#include "base/types/expected.h"
+#include "chrome/browser/magican/credential/credential_policy.h"
+
+namespace magican::credential {
+
+// One named login-keychain item. The blob is the stored JSON, not a token
+// the caller may print. `nullopt` is a missing item. An error string never
+// contains the blob.
+class SessionSource {
+ public:
+  virtual ~SessionSource() = default;
+  virtual base::expected<std::optional<std::string>, std::string> Read(
+      std::string_view service,
+      std::string_view account) = 0;
+};
+
+// Performs one HTTP request. Does not follow redirects. Does not log the
+// request or the response.
+class FetchTransport {
+ public:
+  virtual ~FetchTransport() = default;
+  virtual base::expected<InboundHttp, std::string> Send(
+      const OutboundHttp& request) = 0;
+};
+
+// Status words are "granted", "missing", or "unknown". This read does not
+// prompt. Input Monitoring and Automation stay on Tauri because those probes
+// can prompt. Speech stays with the helper.
+struct TccStatuses {
+  std::string microphone = "unknown";
+  std::string accessibility = "unknown";
+  std::string screen_recording = "unknown";
+  std::string full_disk_access = "unknown";
+};
+
+class TccStatusSource {
+ public:
+  virtual ~TccStatusSource() = default;
+  virtual TccStatuses Read() = 0;
+};
+
+// One JSON payload, already unframed. The returned JSON is the whole
+// response body. It does not carry the bearer or the setup token unless the
+// upstream body itself does.
+std::string HandleCredentialPayload(std::string_view payload,
+                                    SessionSource& sessions,
+                                    FetchTransport& transport,
+                                    TccStatusSource& tcc);
+
+}  // namespace magican::credential
+
+#endif  // CHROME_BROWSER_MAGICAN_CREDENTIAL_CREDENTIAL_REQUEST_H_

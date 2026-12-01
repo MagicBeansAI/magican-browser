@@ -1669,8 +1669,12 @@ source_set("core") {
     ]
   }
 
+  # Credential socket and the :3017 listener are macOS only.
   if (is_mac) {
-    deps += [ "//chrome/browser/magican/host" ]
+    deps += [
+      "//chrome/browser/magican/credential",
+      "//chrome/browser/magican/host",
+    ]
   }
 
   if (!is_android || is_desktop_android) {
@@ -1841,6 +1845,7 @@ source_set("core") {
       "//chrome/browser/enterprise/connectors/device_trust/key_management/core/mac",
       "//chrome/browser/mac",
       "//chrome/browser/mac:impl",
+      "//chrome/browser/magican/helpers:supervisor",
       "//chrome/browser/renderer_host:delegate",
       "//chrome/browser/renderer_host:delegate_impl",
       "//chrome/browser/renderer_host:history_swiper",
