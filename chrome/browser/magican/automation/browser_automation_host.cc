@@ -302,18 +302,20 @@ bool BrowserAutomationHost::SendControlEvent(std::string_view method,
                                              const base::DictValue& params) {
   // Every open control connection gets it; Magician dedupes on the payload's
   // capture_id (notes.rs:2524-2577). Sending never closes a session
-  // synchronously, so the list cannot change under the loop. True only if a
-  // connection queued it (contract v1 §9.3).
-  bool queued = false;
-  // A copy: a session that closes leaves control_sessions_ at once
-  // (RequestClose), so the loop must not depend on the list staying put.
+  // synchronously. True only if a connection took it for writing: a session
+  // that is closing, or whose outbound queue is full, does not count
+  // (contract v1 §9.3; swap-codex-P1signals-r2 #5, swap-X3-C2-followups-r2).
+  bool accepted = false;
+  // A copy: a session that closes, or whose transport refuses the frame,
+  // leaves control_sessions_ at once, so the loop must not depend on the
+  // list staying put.
   const std::vector<raw_ptr<AutomationSession>> recipients = control_sessions_;
   for (AutomationSession* session : recipients) {
     if (session->SendControlEvent(method, params)) {
-      queued = true;
+      accepted = true;
     }
   }
-  return queued;
+  return accepted;
 }
 
 Profile* BrowserAutomationHost::AutomationProfile() {

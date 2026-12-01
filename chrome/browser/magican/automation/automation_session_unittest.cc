@@ -231,12 +231,19 @@ class MagicanAutomationSessionTest : public testing::Test {
                        base::Unretained(this)));
   }
 
-  void OnSend(std::string message) {
+  bool OnSend(std::string message) {
+    if (transport_full_) {
+      // As the server's connection over its outbound cap: not queued.
+      return false;
+    }
     raw_received_.push_back(message);
     std::optional<base::DictValue> parsed =
         base::JSONReader::ReadDict(message, base::JSON_PARSE_RFC);
-    ASSERT_TRUE(parsed) << message;
-    received_.push_back(std::move(*parsed));
+    EXPECT_TRUE(parsed) << message;
+    if (parsed) {
+      received_.push_back(std::move(*parsed));
+    }
+    return true;
   }
   void OnClose() { closed_ = true; }
 
@@ -279,6 +286,7 @@ class MagicanAutomationSessionTest : public testing::Test {
   std::vector<base::DictValue> received_;
   std::vector<std::string> raw_received_;
   bool closed_ = false;
+  bool transport_full_ = false;
 };
 
 // Contract §Handshake.
@@ -607,6 +615,32 @@ TEST_F(MagicanAutomationSessionTest, AClosingControlConnectionLeavesAtOnce) {
   received_.clear();
   EXPECT_FALSE(session_->SendControlEvent("Magican.saveSelectionToNotes",
                                           base::DictValue()));
+  EXPECT_TRUE(received_.empty());
+  session_.reset();
+  EXPECT_TRUE(host_.control_sessions.empty());
+}
+
+// swap-codex-P1signals-r2 #5 and swap-X3-C2-followups-r2: an event counts
+// as delivered only when the transport took it. A full outbound queue says
+// no, and that connection is closing, so it leaves the control list at once
+// and takes nothing more.
+TEST_F(MagicanAutomationSessionTest, ControlEventReportsWhetherItWasTaken) {
+  CreateSession(PeerIdentity::Verified("com.magicbeans.magician"));
+  Hello("magician", "null");
+  ASSERT_EQ(1u, host_.control_sessions.size());
+  base::DictValue params;
+  params.Set("executionId", "e-1");
+  EXPECT_TRUE(
+      session_->SendControlEvent("Magican.executionControlRequested", params));
+
+  transport_full_ = true;
+  EXPECT_FALSE(
+      session_->SendControlEvent("Magican.executionControlRequested", params));
+  EXPECT_TRUE(host_.control_sessions.empty());
+  transport_full_ = false;
+  received_.clear();
+  EXPECT_FALSE(
+      session_->SendControlEvent("Magican.executionControlRequested", params));
   EXPECT_TRUE(received_.empty());
   session_.reset();
   EXPECT_TRUE(host_.control_sessions.empty());

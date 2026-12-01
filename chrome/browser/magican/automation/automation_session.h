@@ -148,8 +148,9 @@ class AutomationHost {
 // plans/work/contract-browser-sock.md. UI thread.
 class AutomationSession : public TabChannelClient, public LaneTraceSink {
  public:
-  // Sends one message (JSON, no framing) to the client.
-  using SendCallback = base::RepeatingCallback<void(std::string)>;
+  // Sends one message (JSON, no framing) to the client. False when the
+  // transport did not take it (its outbound queue is over its cap).
+  using SendCallback = base::RepeatingCallback<bool(std::string)>;
 
   // `peer` is what the socket verified about the connected process; the
   // hello's client must match it. `close` asks the owner to close the
@@ -174,8 +175,11 @@ class AutomationSession : public TabChannelClient, public LaneTraceSink {
   const std::optional<std::string>& lane() const { return lane_; }
 
   // Sends a browser-to-Magician event. Only on a Magician control
-  // connection that has said hello and is not closing; ignored otherwise.
-  // Returns whether the event was queued.
+  // connection that has said hello and is not closing. True only when the
+  // transport took the frame for writing; a closing connection, an
+  // oversize event or a full outbound queue return false, so the caller
+  // keeps what it sent or reports the action as not delivered (contract v1
+  // §9.3; swap-codex-P1signals-r2 #5, swap-X3-C2-followups-r2).
   bool SendControlEvent(std::string_view method, const base::DictValue& params);
 
   // TabChannelClient:
@@ -324,10 +328,11 @@ class AutomationSession : public TabChannelClient, public LaneTraceSink {
                  int code,
                  std::string_view message,
                  const std::string* session_id = nullptr);
-  void SendEvent(std::string_view method,
+  // Both return whether the transport took the message.
+  bool SendEvent(std::string_view method,
                  base::DictValue params,
                  const std::string* session_id = nullptr);
-  void SendToClient(base::DictValue message);
+  bool SendToClient(base::DictValue message);
   void RequestClose();
   // Leaves the host's control-session list, once.
   void LeaveControlSessions();
@@ -342,6 +347,9 @@ class AutomationSession : public TabChannelClient, public LaneTraceSink {
   bool control_registered_ = false;
   // Set by OnClientReadEnded.
   bool client_gone_ = false;
+  // The transport refused a frame, so the connection is closing (outbound
+  // queue over its cap). No longer a control recipient.
+  bool transport_refused_ = false;
   // Contextual-assist requests whose reply has not come back, by id. Settled
   // with an error before this connection becomes an observer.
   // A multiset: a client that reuses an id while a request is pending gets
