@@ -90,6 +90,8 @@ TEST(MagicanMethodPolicyTest, RendererCrashIsDenied) {
 TEST(MagicanMethodPolicyTest, IgnoringInputIsDenied) {
   EXPECT_EQ(SessionAction::kDenied,
             ClassifySessionMethod("Input.setIgnoreInputEvents"));
+  EXPECT_EQ(SessionAction::kDenied,
+            ClassifySessionMethod("Overlay.setInspectMode"));
 }
 
 TEST(MagicanMethodPolicyTest, BrowserMethodsAreDeniedOnSessions) {
