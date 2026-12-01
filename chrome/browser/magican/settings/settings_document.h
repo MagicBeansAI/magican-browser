@@ -7,6 +7,7 @@
 
 #include <stddef.h>
 
+#include <optional>
 #include <string>
 #include <string_view>
 
@@ -63,6 +64,19 @@ base::expected<DocumentResult, DocumentError> ApplySetSettings(
 // The document a caller may see. The whole `[api_keys]` section is removed.
 base::expected<std::string, DocumentError> SettingsForCaller(
     std::string_view on_disk);
+
+// One field of the on-disk document, read for the runtime lifecycle. A
+// string is decoded. Any other value is its raw TOML text. nullopt when the
+// field is absent, the document is malformed or over the cap, or `section` is
+// `api_keys`: no key value leaves this store.
+struct SettingsValue {
+  bool is_string = false;
+  std::string text;
+};
+
+std::optional<SettingsValue> ReadSettingsValue(std::string_view on_disk,
+                                               std::string_view section,
+                                               std::string_view key);
 
 enum class FrameStatus {
   kOk,

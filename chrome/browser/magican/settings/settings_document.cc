@@ -668,6 +668,26 @@ base::expected<std::string, DocumentError> SettingsForCaller(
   return visible;
 }
 
+std::optional<SettingsValue> ReadSettingsValue(std::string_view on_disk,
+                                               std::string_view section,
+                                               std::string_view key) {
+  if (on_disk.size() > kMaxSettingsDocumentBytes || section == kApiKeys) {
+    return std::nullopt;
+  }
+  std::optional<Doc> doc = Parser(std::string(on_disk)).Parse();
+  if (!doc || DuplicateFields(*doc) || DisallowedApiKeysShape(*doc)) {
+    return std::nullopt;
+  }
+  const Assignment* field = FindField(*doc, section, key);
+  if (!field) {
+    return std::nullopt;
+  }
+  if (field->is_string) {
+    return SettingsValue{true, field->decoded};
+  }
+  return SettingsValue{false, RawValue(*doc, *field)};
+}
+
 base::expected<DocumentResult, DocumentError> ApplySetSettings(
     std::string_view current_text,
     std::string_view proposed_text,

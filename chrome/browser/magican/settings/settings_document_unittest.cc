@@ -435,5 +435,31 @@ TEST(MagicanSettingsDocument, FrameAcceptsOnePayload) {
   EXPECT_EQ(frame.payload, "{\"op\":\"get\"}");
 }
 
+TEST(MagicanSettingsDocument, ReadsOneFieldForTheRuntime) {
+  const char kDocument[] =
+      "network.magicutor_port = 3005\n"
+      "[general]\ncontainer_image = \"img\\u0041\"\n"
+      "manage_runtime_stack = false\n"
+      "[api_keys]\nopenai = \"secret\"\n";
+  const auto image = ReadSettingsValue(kDocument, "general", "container_image");
+  ASSERT_TRUE(image.has_value());
+  EXPECT_TRUE(image->is_string);
+  EXPECT_EQ(image->text, "imgA");
+  const auto managed =
+      ReadSettingsValue(kDocument, "general", "manage_runtime_stack");
+  ASSERT_TRUE(managed.has_value());
+  EXPECT_FALSE(managed->is_string);
+  EXPECT_EQ(managed->text, "false");
+  const auto port = ReadSettingsValue(kDocument, "network", "magicutor_port");
+  ASSERT_TRUE(port.has_value());
+  EXPECT_EQ(port->text, "3005");
+  EXPECT_FALSE(
+      ReadSettingsValue(kDocument, "network", "magician_port").has_value());
+  EXPECT_FALSE(ReadSettingsValue(kDocument, "api_keys", "openai").has_value());
+  EXPECT_FALSE(
+      ReadSettingsValue("[general]\nx = \"a\"\nx = \"b\"\n", "general", "x")
+          .has_value());
+}
+
 }  // namespace
 }  // namespace magican::settings
