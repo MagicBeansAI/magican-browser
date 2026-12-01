@@ -10,6 +10,7 @@
 #include <string_view>
 
 #include "base/types/expected.h"
+#include "base/values.h"
 #include "chrome/browser/magican/credential/credential_policy.h"
 
 namespace magican::credential {
@@ -65,6 +66,18 @@ std::string HandleCredentialPayload(std::string_view payload,
                                     SessionSource& sessions,
                                     FetchTransport& transport,
                                     TccStatusSource& tcc);
+
+// In-process page fetch. `selected` is the browser's selected engine.
+// A non-loopback engine is not fetched; the caller keeps the Desktop
+// command until P2-08. The URL must stay on `selected`. The setup-token
+// family is refused, including a percent-encoded slash or a dot segment.
+// A redirect is an error and is not followed. 304 is not a redirect.
+// The signed socket does not use this entry, so native callers still
+// reach those paths.
+std::string HandlePageBrokerFetch(const base::DictValue& request,
+                                  const ApiOrigin& selected,
+                                  SessionSource& sessions,
+                                  FetchTransport& transport);
 
 }  // namespace magican::credential
 

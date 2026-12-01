@@ -567,6 +567,222 @@ TEST(MagicanCredentialRequest, AuthorizeRejectsASecondItemAndASecretKey) {
   EXPECT_EQ(transport.calls, 0);
 }
 
+ApiOrigin LoopbackEngine() {
+  return *ParseApiOrigin("http://127.0.0.1:3002");
+}
+
+base::DictValue PageRequest(std::string_view path) {
+  base::DictValue dict;
+  dict.Set("method", "GET");
+  dict.Set("url", std::string("http://127.0.0.1:3002") + std::string(path));
+  dict.Set("origin", "http://127.0.0.1:3002");
+  dict.Set("read_session", true);
+  return dict;
+}
+
+std::string LoopbackBlob(std::string_view token) {
+  base::DictValue dict;
+  dict.Set("version", 1);
+  dict.Set("origin", "http://127.0.0.1:3002");
+  dict.Set("token", token);
+  return Write(std::move(dict));
+}
+
+TEST(MagicanCredentialRequest, PageFetchUsesTheSelectedEngine) {
+  const ApiOrigin selected = LoopbackEngine();
+  MapSource sessions;
+  sessions.items[std::string(kEngineSessionService) + "\n" +
+                 EngineKeychainAccount(selected)] = LoopbackBlob(kBearer);
+  ScriptedTransport transport;
+  transport.reply.status = 200;
+  transport.reply.body = "providers";
+  const std::string json = HandlePageBrokerFetch(
+      PageRequest("/api/magician/v2/media/providers"), selected, sessions,
+      transport);
+  EXPECT_EQ(json.find(kBearer), std::string::npos) << json;
+  const base::DictValue dict = Parse(json);
+  EXPECT_TRUE(dict.FindBool("ok").value_or(false));
+  EXPECT_EQ(*dict.FindString("body"), "providers");
+  ASSERT_EQ(transport.calls, 1);
+  EXPECT_EQ(transport.last.url,
+            "http://127.0.0.1:3002/api/magician/v2/media/providers");
+  EXPECT_EQ(HeaderValue(transport.last, "authorization"),
+            std::string("Bearer ") + kBearer);
+  EXPECT_TRUE(HeaderValue(transport.last, kSetupTokenHeader).empty());
+  EXPECT_TRUE(sessions.authorizations.empty());
+}
+
+TEST(MagicanCredentialRequest, PageAdminFetchInjectsSetupAndHidesIt) {
+  const ApiOrigin selected = LoopbackEngine();
+  MapSource sessions;
+  sessions.items[std::string(kEngineSessionService) + "\n" +
+                 EngineKeychainAccount(selected)] = LoopbackBlob(kBearer);
+  sessions.items[std::string(kSetupAdminService) + "\n" +
+                 SetupKeychainAccount(selected)] = LoopbackBlob(kSetup);
+  ScriptedTransport transport;
+  transport.reply.status = 200;
+  transport.reply.body = "{\"ok\":true}";
+  base::DictValue request =
+      PageRequest("/api/magician/v2/components/admin-access");
+  request.Set("admin", true);
+  const std::string json =
+      HandlePageBrokerFetch(request, selected, sessions, transport);
+  EXPECT_EQ(json.find(kBearer), std::string::npos) << json;
+  EXPECT_EQ(json.find(kSetup), std::string::npos) << json;
+  ASSERT_EQ(transport.calls, 1);
+  EXPECT_EQ(HeaderValue(transport.last, kSetupTokenHeader), kSetup);
+  EXPECT_EQ(HeaderValue(transport.last, "authorization"),
+            std::string("Bearer ") + kBearer);
+}
+
+TEST(MagicanCredentialRequest, PageFetchRefusesARemoteEngine) {
+  MapSource sessions;
+  ScriptedTransport transport;
+  const ApiOrigin remote = *ParseApiOrigin("https://notes.example");
+  base::DictValue request = FetchRequest();
+  request.Set("read_session", true);
+  const base::DictValue dict =
+      Parse(HandlePageBrokerFetch(request, remote, sessions, transport));
+  EXPECT_EQ(json_error(dict),
+            "Remote Magician authentication is unavailable");
+  EXPECT_EQ(transport.calls, 0);
+  EXPECT_TRUE(sessions.calls.empty());
+}
+
+TEST(MagicanCredentialRequest, PageFetchStaysOnTheSelectedOrigin) {
+  const ApiOrigin selected = LoopbackEngine();
+  MapSource sessions;
+  ScriptedTransport transport;
+  base::DictValue other_port =
+      PageRequest("/api/magician/v2/media/providers");
+  other_port.Set(
+      "url", "http://127.0.0.1:3003/api/magician/v2/media/providers");
+  EXPECT_EQ(json_error(Parse(HandlePageBrokerFetch(other_port, selected,
+                                                   sessions, transport))),
+            "Refusing a desktop request outside the selected Magician API");
+  base::DictValue other_hint =
+      PageRequest("/api/magician/v2/media/providers");
+  other_hint.Set("origin", "https://notes.example");
+  EXPECT_FALSE(Parse(HandlePageBrokerFetch(other_hint, selected, sessions,
+                                           transport))
+                   .FindBool("ok")
+                   .value_or(true));
+  base::DictValue fragment =
+      PageRequest("/api/magician/v2/media/providers");
+  fragment.Set("url",
+               "http://127.0.0.1:3002/api/magician/v2/media/providers#x");
+  EXPECT_FALSE(Parse(HandlePageBrokerFetch(fragment, selected, sessions,
+                                           transport))
+                   .FindBool("ok")
+                   .value_or(true));
+  EXPECT_EQ(transport.calls, 0);
+  EXPECT_TRUE(sessions.calls.empty());
+}
+
+TEST(MagicanCredentialRequest, PageFetchRefusesTheSetupTokenFamily) {
+  const ApiOrigin selected = LoopbackEngine();
+  MapSource sessions;
+  ScriptedTransport transport;
+  const char* paths[] = {
+      "/api/magician/v2/secrets/setup-token",
+      "/api/magician/v2/secrets/setup-token/acknowledge",
+      "/api/magician/v2/secrets/setup-token/rotate",
+      "/api/magician/v2/secrets/./setup-token",
+      "/api/magician/v2/media/../secrets/setup-token",
+      "/api/magician/v2/secrets/setup-token%2facknowledge",
+      "/api/magician/v2/secrets/setup-token%252frotate",
+  };
+  for (const char* path : paths) {
+    const std::string json = HandlePageBrokerFetch(
+        PageRequest(path), selected, sessions, transport);
+    const base::DictValue dict = Parse(json);
+    EXPECT_FALSE(dict.FindBool("ok").value_or(true)) << path;
+    EXPECT_EQ(json_error(dict),
+              "Refusing a desktop request outside the selected Magician API")
+        << path;
+  }
+  EXPECT_EQ(transport.calls, 0);
+  EXPECT_TRUE(sessions.calls.empty());
+}
+
+TEST(MagicanCredentialRequest, PageFetchKeepsASameOriginQuery) {
+  const ApiOrigin selected = LoopbackEngine();
+  MapSource sessions;
+  ScriptedTransport transport;
+  transport.reply.status = 200;
+  transport.reply.body = "[]";
+  const std::string json = HandlePageBrokerFetch(
+      PageRequest("/api/magician/v2/chat/sessions/abc?workspace=1"), selected,
+      sessions, transport);
+  EXPECT_TRUE(Parse(json).FindBool("ok").value_or(false));
+  ASSERT_EQ(transport.calls, 1);
+  EXPECT_EQ(
+      transport.last.url,
+      "http://127.0.0.1:3002/api/magician/v2/chat/sessions/abc?workspace=1");
+}
+
+TEST(MagicanCredentialRequest, PageFetchDoesNotFollowARedirect) {
+  const ApiOrigin selected = LoopbackEngine();
+  MapSource sessions;
+  ScriptedTransport transport;
+  transport.reply.status = 302;
+  transport.reply.headers = {{"Location", "https://evil.example/steal"}};
+  transport.reply.body = kBearer;
+  const std::string json = HandlePageBrokerFetch(
+      PageRequest("/api/magician/v2/media/providers"), selected, sessions,
+      transport);
+  EXPECT_EQ(transport.calls, 1);
+  EXPECT_EQ(json.find(kBearer), std::string::npos) << json;
+  EXPECT_EQ(json.find("evil.example"), std::string::npos) << json;
+  EXPECT_EQ(json.find("location"), std::string::npos) << json;
+  EXPECT_EQ(json_error(Parse(json)),
+            "The Magician API redirect was not followed");
+}
+
+TEST(MagicanCredentialRequest, PageFetchKeepsAuthorizationRequired) {
+  const ApiOrigin selected = LoopbackEngine();
+  MapSource sessions;
+  sessions.read_error = kAuthorizationRequired;
+  ScriptedTransport transport;
+  const base::DictValue dict = Parse(HandlePageBrokerFetch(
+      PageRequest("/api/magician/v2/media/providers"), selected, sessions,
+      transport));
+  EXPECT_EQ(json_error(dict), kAuthorizationRequired);
+  EXPECT_EQ(transport.calls, 0);
+}
+
+TEST(MagicanCredentialRequest, PageAdminFetchRequiresSetup) {
+  const ApiOrigin selected = LoopbackEngine();
+  MapSource sessions;
+  ScriptedTransport transport;
+  base::DictValue request =
+      PageRequest("/api/magician/v2/components/admin-access");
+  request.Set("admin", true);
+  const base::DictValue dict =
+      Parse(HandlePageBrokerFetch(request, selected, sessions, transport));
+  EXPECT_EQ(json_error(dict), "This Magician server's setup token is required");
+  EXPECT_EQ(transport.calls, 0);
+}
+
+TEST(MagicanCredentialRequest, SignedSocketStillFetchesTheSetupToken) {
+  MapSource sessions;
+  ScriptedTransport transport;
+  FixedTcc tcc;
+  transport.reply.status = 200;
+  transport.reply.body = "{\"available\":false}";
+  base::DictValue request = FetchRequest();
+  request.Set("url",
+              "https://notes.example/api/magician/v2/secrets/setup-token");
+  request.Set("read_session", true);
+  const base::DictValue dict = Parse(
+      HandleCredentialPayload(Write(std::move(request)), sessions, transport,
+                              tcc));
+  EXPECT_TRUE(dict.FindBool("ok").value_or(false));
+  EXPECT_EQ(transport.calls, 1);
+  EXPECT_EQ(transport.last.url,
+            "https://notes.example/api/magician/v2/secrets/setup-token");
+}
+
 TEST(MagicanCredentialRequest, TransportFailureHidesTheDetail) {
   MapSource sessions;
   ScriptedTransport transport;
