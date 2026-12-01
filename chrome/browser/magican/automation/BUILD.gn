@@ -93,6 +93,7 @@ source_set("automation") {
     "//base/version_info",
     "//chrome/browser:browser_process",
     "//chrome/browser/lifetime:termination_notification",
+    "//chrome/browser/magican/menus",
     "//chrome/browser/profiles:profile",
     "//chrome/browser/profiles:profile_manager",
     "//chrome/browser/ui/navigator",

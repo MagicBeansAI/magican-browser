@@ -112,6 +112,28 @@ class FakeHost : public AutomationHost {
     return channel;
   }
 
+  bool ContextualAssistAvailable() override { return assist_available; }
+  void ProbeContextualAssist(ControlReply reply) override {
+    base::DictValue result;
+    result.Set("ok", true);
+    result.Set("eligible", false);
+    std::move(reply).Run(std::move(result));
+  }
+  void CaptureContextualAssistTab(std::optional<int> tab_id,
+                                  ControlReply reply) override {
+    captured_tab_ids.push_back(tab_id);
+    base::DictValue result;
+    result.Set("ok", true);
+    result.Set("captured", false);
+    std::move(reply).Run(std::move(result));
+  }
+  void OnControlSessionOpened(AutomationSession* session) override {
+    control_sessions.push_back(session);
+  }
+  void OnControlSessionClosed(AutomationSession* session) override {
+    std::erase(control_sessions, session);
+  }
+
   TabTarget AddTab(TabKey tab, const std::string& url) {
     TabTarget target;
     target.tab = tab;
@@ -126,6 +148,9 @@ class FakeHost : public AutomationHost {
   std::vector<TabKey> closed_tabs;
   std::set<TabKey> unclosable_tabs;
   std::vector<std::unique_ptr<ChannelRecord>> channels;
+  bool assist_available = false;
+  std::vector<std::optional<int>> captured_tab_ids;
+  std::vector<raw_ptr<AutomationSession>> control_sessions;
 
  private:
   LaneRegistry registry_;
@@ -381,6 +406,76 @@ TEST_F(MagicanAutomationSessionTest, ControlConnectionSeesNoTabs) {
     EXPECT_EQ(kErrorMethodNotAllowed, ErrorCode(reply)) << method;
   }
   EXPECT_TRUE(host_.channels.empty());
+}
+
+// P1-menus: contextual assist on the control connection.
+TEST_F(MagicanAutomationSessionTest, ContextualAssistNeedsAHostThatOffersIt) {
+  Hello("magician", "null");
+  EXPECT_EQ(kErrorMethodNotAllowed,
+            ErrorCode(Call(R"({"id":1,"method":"Magican.probeContextualAssist"})")));
+  EXPECT_EQ(kErrorMethodNotAllowed,
+            ErrorCode(Call(
+                R"({"id":2,"method":"Magican.captureContextualAssistTab"})")));
+}
+
+TEST_F(MagicanAutomationSessionTest, ContextualAssistOnTheControlConnection) {
+  host_.assist_available = true;
+  Hello("magician", "null");
+  base::DictValue reply =
+      Call(R"({"id":1,"method":"Magican.probeContextualAssist"})");
+  EXPECT_EQ(false, reply.FindBoolByDottedPath("result.eligible")) << reply;
+  reply = Call(
+      R"({"id":2,"method":"Magican.captureContextualAssistTab",)"
+      R"("params":{"tabId":7}})");
+  EXPECT_EQ(false, reply.FindBoolByDottedPath("result.captured")) << reply;
+  reply = Call(
+      R"({"id":3,"method":"Magican.captureContextualAssistTab",)"
+      R"("params":{"tabId":null}})");
+  EXPECT_TRUE(reply.FindDict("result")) << reply;
+  ASSERT_EQ(2u, host_.captured_tab_ids.size());
+  EXPECT_EQ(std::optional<int>(7), host_.captured_tab_ids[0]);
+  EXPECT_FALSE(host_.captured_tab_ids[1].has_value());
+  // -32602: a tabId that is neither an integer nor null.
+  EXPECT_EQ(-32602, ErrorCode(Call(
+                        R"({"id":4,"method":"Magican.captureContextualAssistTab",)"
+                        R"("params":{"tabId":"7"}})")));
+}
+
+TEST_F(MagicanAutomationSessionTest, ContextualAssistIsMagicianOnly) {
+  host_.assist_available = true;
+  Hello("agent-browser", R"("thread-1")");
+  for (const char* method : {"Magican.probeContextualAssist",
+                             "Magican.captureContextualAssistTab"}) {
+    base::DictValue reply =
+        Call(base::StrCat({R"({"id":5,"method":")", method, R"("})"}));
+    EXPECT_EQ(kErrorMethodNotAllowed, ErrorCode(reply)) << method;
+  }
+  EXPECT_TRUE(host_.captured_tab_ids.empty());
+}
+
+TEST_F(MagicanAutomationSessionTest, ControlEventsGoToControlConnections) {
+  Hello("magician", "null");
+  ASSERT_EQ(1u, host_.control_sessions.size());
+  received_.clear();
+  base::DictValue params;
+  params.Set("text", "keep this");
+  host_.control_sessions[0]->SendControlEvent("Magican.saveSelectionToNotes",
+                                              params);
+  ASSERT_EQ(1u, received_.size());
+  EXPECT_EQ("Magican.saveSelectionToNotes",
+            *received_[0].FindString("method"));
+  EXPECT_EQ("keep this", *received_[0].FindStringByDottedPath("params.text"));
+  EXPECT_FALSE(received_[0].Find("id"));
+  session_.reset();
+  EXPECT_TRUE(host_.control_sessions.empty());
+}
+
+TEST_F(MagicanAutomationSessionTest, LaneConnectionsGetNoControlEvents) {
+  Hello("agent-browser", R"("thread-1")");
+  EXPECT_TRUE(host_.control_sessions.empty());
+  received_.clear();
+  session_->SendControlEvent("Magican.saveSelectionToNotes", base::DictValue());
+  EXPECT_TRUE(received_.empty());
 }
 
 TEST_F(MagicanAutomationSessionTest, OnlyMagicianGrants) {

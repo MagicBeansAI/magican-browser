@@ -31,6 +31,9 @@ enum class BrowserLevelAction {
   kGrantLane,             // Magican.grantLane (contract v1 draft).
   kRevokeLane,            // Magican.revokeLane (contract v1 draft).
   kGrantUnscoped,         // Magican.grantUnscoped (contract v1 draft).
+  // Contract v1 addition (P1-menus): Magician only.
+  kProbeContextualAssist,       // Magican.probeContextualAssist.
+  kCaptureContextualAssistTab,  // Magican.captureContextualAssistTab.
   kGetVersion,            // T1: static answer.
   kNoop,                  // T2: answered with {}.
   kGetTargets,            // T3.

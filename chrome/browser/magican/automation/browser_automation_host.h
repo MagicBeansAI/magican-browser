@@ -18,6 +18,7 @@
 #include "base/scoped_observation.h"
 #include "chrome/browser/magican/automation/automation_session.h"
 #include "chrome/browser/magican/automation/lane_registry.h"
+#include "chrome/browser/magican/menus/menus_bridge.h"
 #include "chrome/browser/profiles/profile.h"
 #include "chrome/browser/profiles/profile_observer.h"
 
@@ -37,7 +38,8 @@ namespace magican::automation {
 // agent hosts of regular-profile tabs, new tabs open through Navigate(), and
 // owned tabs are watched for popups (O3) and destruction (O7). UI thread.
 class BrowserAutomationHost : public AutomationHost,
-                              public ProfileObserver {
+                              public ProfileObserver,
+                              public magican::menus::ControlEventSink {
  public:
   BrowserAutomationHost();
   BrowserAutomationHost(const BrowserAutomationHost&) = delete;
@@ -54,6 +56,16 @@ class BrowserAutomationHost : public AutomationHost,
   bool CloseTab(TabKey tab) override;
   std::unique_ptr<TabChannel> Attach(const TabTarget& target,
                                      TabChannelClient* client) override;
+  bool ContextualAssistAvailable() override;
+  void ProbeContextualAssist(ControlReply reply) override;
+  void CaptureContextualAssistTab(std::optional<int> tab_id,
+                                  ControlReply reply) override;
+  void OnControlSessionOpened(AutomationSession* session) override;
+  void OnControlSessionClosed(AutomationSession* session) override;
+
+  // magican::menus::ControlEventSink:
+  bool SendControlEvent(std::string_view method,
+                        const base::DictValue& params) override;
 
   // ProfileObserver:
   void OnProfileWillBeDestroyed(Profile* profile) override;
@@ -98,6 +110,8 @@ class BrowserAutomationHost : public AutomationHost,
   std::map<TabKey, std::unique_ptr<TabWatcher>> watchers_;
   // Popups from owned tabs not yet in a tab strip; each knows its opener.
   std::vector<std::unique_ptr<PendingPopupWatcher>> pending_popups_;
+  // Magician control connections that said hello, in order.
+  std::vector<raw_ptr<AutomationSession>> control_sessions_;
   base::WeakPtrFactory<BrowserAutomationHost> weak_factory_{this};
 };
 

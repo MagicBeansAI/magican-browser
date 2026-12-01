@@ -15,6 +15,7 @@
 #include "build/build_config.h"
 #include "chrome/browser/lifetime/termination_notification.h"
 #include "chrome/browser/magican/automation/browser_automation_host.h"
+#include "chrome/browser/magican/menus/menus_bridge.h"
 #include "chrome/common/chrome_paths_internal.h"
 
 #if BUILDFLAG(IS_POSIX)
@@ -44,6 +45,7 @@ void Stop() {
   if (!service) {
     return;
   }
+  magican::menus::SetRunDirectory(base::FilePath());
 #if BUILDFLAG(IS_POSIX)
   // Connections detach from tabs before the host and its registry go.
   service->server.reset();
@@ -96,6 +98,9 @@ void MaybeStartFromCommandLine() {
   service->on_terminating =
       browser_shutdown::AddAppTerminatingCallback(base::BindOnce(&Stop));
   ServiceSlot() = std::move(service);
+  // <data_root>/run: the menus read the desktop's host gateway token there
+  // (P1-menus), from the same directory the socket was bound in.
+  magican::menus::SetRunDirectory(socket_path.DirName());
 #else
   LOG(ERROR) << "magican automation: unix sockets only";
 #endif

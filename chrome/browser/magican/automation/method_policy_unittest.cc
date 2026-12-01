@@ -38,6 +38,16 @@ TEST(MagicanMethodPolicyTest, CookieWipesAreDenied) {
             ClassifySessionMethod("Network.getAllCookies"));
 }
 
+// P1-menus: contract v1 addition.
+TEST(MagicanMethodPolicyTest, ContextualAssistIsBrowserLevel) {
+  EXPECT_EQ(BrowserLevelAction::kProbeContextualAssist,
+            ClassifyBrowserLevel("Magican.probeContextualAssist"));
+  EXPECT_EQ(BrowserLevelAction::kCaptureContextualAssistTab,
+            ClassifyBrowserLevel("Magican.captureContextualAssistTab"));
+  EXPECT_EQ(SessionAction::kDenied,
+            ClassifySessionMethod("Magican.probeContextualAssist"));
+}
+
 TEST(MagicanMethodPolicyTest, LaneGrantsAreBrowserLevel) {
   EXPECT_EQ(BrowserLevelAction::kGrantLane,
             ClassifyBrowserLevel("Magican.grantLane"));

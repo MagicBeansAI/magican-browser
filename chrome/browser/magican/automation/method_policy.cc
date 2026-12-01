@@ -20,6 +20,11 @@ constexpr auto kBrowserLevel =
         {"Magican.grantLane", BrowserLevelAction::kGrantLane},
         {"Magican.revokeLane", BrowserLevelAction::kRevokeLane},
         {"Magican.grantUnscoped", BrowserLevelAction::kGrantUnscoped},
+        // Contextual assist, Magician only (contract v1 addition, P1-menus).
+        {"Magican.probeContextualAssist",
+         BrowserLevelAction::kProbeContextualAssist},
+        {"Magican.captureContextualAssistTab",
+         BrowserLevelAction::kCaptureContextualAssistTab},
         // T1: agent-browser branches on the product string, so the answer
         // is static (agent-browser actions.rs:8214-8221).
         {"Browser.getVersion", BrowserLevelAction::kGetVersion},

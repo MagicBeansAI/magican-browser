@@ -17,6 +17,7 @@
 #include "base/functional/callback.h"
 #include "base/memory/raw_ptr.h"
 #include "base/memory/weak_ptr.h"
+#include "base/types/expected.h"
 #include "base/values.h"
 #include "chrome/browser/magican/automation/client_identity.h"
 #include "chrome/browser/magican/automation/cookie_scope.h"
@@ -24,6 +25,8 @@
 #include "chrome/browser/magican/automation/world_guard.h"
 
 namespace magican::automation {
+
+class AutomationSession;
 
 // One restricted DevTools client on one tab. Destroying it detaches.
 class TabChannel {
@@ -72,6 +75,22 @@ class AutomationHost {
   // Attaches a new restricted client to the tab. Null on failure.
   virtual std::unique_ptr<TabChannel> Attach(const TabTarget& target,
                                              TabChannelClient* client) = 0;
+
+  // Contextual assist on Magician's control connection (contract v1
+  // addition, out/contract-browser-sock-v1-draft-P1menus.md): the result
+  // object, or the message of a JSON-RPC error. The defaults offer none, so
+  // the methods are refused with -32601.
+  using ControlReply = base::OnceCallback<void(
+      base::expected<base::DictValue, std::string>)>;
+  virtual bool ContextualAssistAvailable();
+  virtual void ProbeContextualAssist(ControlReply reply);
+  virtual void CaptureContextualAssistTab(std::optional<int> tab_id,
+                                          ControlReply reply);
+
+  // A Magician control connection said hello, or is going away. Browser-to-
+  // Magician events (Magican.saveSelectionToNotes) go to the open ones.
+  virtual void OnControlSessionOpened(AutomationSession* session);
+  virtual void OnControlSessionClosed(AutomationSession* session);
 };
 
 // The protocol side of one browser.sock connection: the Magican.hello
@@ -100,6 +119,11 @@ class AutomationSession : public TabChannelClient {
 
   bool hello_done() const { return hello_done_; }
   const std::optional<std::string>& lane() const { return lane_; }
+
+  // Sends a browser-to-Magician event. Only on a Magician control
+  // connection that has said hello; ignored otherwise.
+  void SendControlEvent(std::string_view method,
+                        const base::DictValue& params);
 
   // TabChannelClient:
   void OnTabMessage(TabChannel* channel, std::string_view message) override;
@@ -169,6 +193,11 @@ class AutomationSession : public TabChannelClient {
   void GrantLane(int id, const base::DictValue& params);
   void RevokeLane(int id, const base::DictValue& params);
   void GrantUnscoped(int id);
+  // Contextual assist (contract v1 addition, P1-menus): Magician only, and
+  // only where the host offers it.
+  void HandleProbeContextualAssist(int id);
+  void HandleCaptureContextualAssistTab(int id, const base::DictValue& params);
+  void ReplyControl(int id, base::expected<base::DictValue, std::string> result);
   // False once the lane's grant no longer covers this connection: the lane
   // was revoked, or granted after this connection said hello without its
   // token; or, unscoped, Magician started granting unscoped access after
