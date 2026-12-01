@@ -1661,6 +1661,11 @@ source_set("core") {
     ]
   }
 
+  # Magican restricted automation client (unix socket; desktop POSIX only).
+  if (is_mac || is_linux) {
+    deps += [ "//chrome/browser/magican/automation" ]
+  }
+
   if (!is_android || is_desktop_android) {
     deps += [
       "//chrome/browser/ui/webui/ai_overlay_dialog",

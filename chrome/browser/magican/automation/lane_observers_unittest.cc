@@ -1,0 +1,175 @@
+// Copyright 2026 The Chromium Authors
+// Use of this source code is governed by a BSD-style license that can be
+// found in the LICENSE file.
+
+#include "chrome/browser/magican/automation/lane_observers.h"
+
+#include <optional>
+#include <string>
+#include <vector>
+
+#include "base/json/json_reader.h"
+#include "base/values.h"
+#include "testing/gtest/include/gtest/gtest.h"
+
+// Contract v1 §9 (plans/work/out/contract-browser-sock-v1.md).
+namespace magican::automation {
+namespace {
+
+LaneCommand Fill(const std::string& method, const std::string& params_json) {
+  std::optional<base::DictValue> params =
+      base::JSONReader::ReadDict(params_json, base::JSON_PARSE_RFC);
+  EXPECT_TRUE(params) << params_json;
+  LaneCommand command;
+  command.method = method;
+  if (params) {
+    FillCommandDetails(*params, command);
+  }
+  return command;
+}
+
+TEST(MagicanLaneObserversTest, PointFromTopLevelXY) {
+  LaneCommand command = Fill("Input.dispatchMouseEvent",
+                             R"({"type":"mousePressed","x":10,"y":20.5})");
+  ASSERT_TRUE(command.point);
+  EXPECT_EQ(gfx::PointF(10, 20.5f), *command.point);
+  EXPECT_FALSE(command.rect);
+  EXPECT_FALSE(command.navigate_url);
+}
+
+TEST(MagicanLaneObserversTest, PointNeedsBothCoordinates) {
+  EXPECT_FALSE(Fill("Input.dispatchMouseEvent", R"({"x":10})").point);
+  EXPECT_FALSE(Fill("Input.dispatchMouseEvent", R"({"x":"10","y":2})").point);
+  // Beyond float's range.
+  EXPECT_FALSE(Fill("Input.dispatchMouseEvent", R"({"x":1e300,"y":2})").point);
+}
+
+TEST(MagicanLaneObserversTest, RectFromClipOrRect) {
+  LaneCommand clip = Fill("Page.captureScreenshot",
+                          R"({"clip":{"x":1,"y":2,"width":3,"height":4,)"
+                          R"("scale":1}})");
+  ASSERT_TRUE(clip.rect);
+  EXPECT_EQ(gfx::RectF(1, 2, 3, 4), *clip.rect);
+
+  LaneCommand rect = Fill("DOM.scrollIntoViewIfNeeded",
+                          R"({"rect":{"x":5,"y":6,"width":7,"height":8}})");
+  ASSERT_TRUE(rect.rect);
+  EXPECT_EQ(gfx::RectF(5, 6, 7, 8), *rect.rect);
+
+  EXPECT_FALSE(
+      Fill("Page.captureScreenshot", R"({"clip":{"x":1,"y":2,"width":3}})")
+          .rect);
+}
+
+TEST(MagicanLaneObserversTest, NavigateUrlOnlyForPageNavigate) {
+  EXPECT_EQ("https://a.example/",
+            Fill("Page.navigate", R"({"url":"https://a.example/"})")
+                .navigate_url.value_or(""));
+  EXPECT_FALSE(Fill("Target.createTarget", R"({"url":"https://a.example/"})")
+                   .navigate_url);
+}
+
+class StatusLog : public LaneStatusObserver {
+ public:
+  void OnLaneStatusChanged(const LaneStatus& status) override {
+    seen.push_back(status.execution_id);
+  }
+  void OnLaneStatusCleared(const std::string& lane) override {
+    seen.push_back("cleared " + lane);
+  }
+
+  std::vector<std::string> seen;
+};
+
+TEST(MagicanLaneObserversTest, NewExecutionReplacesStatus) {
+  LaneObservers observers;
+  StatusLog log;
+  observers.AddStatusObserver(&log);
+  LaneStatus first;
+  first.lane = "a";
+  first.execution_id = "e1";
+  first.status = LaneRunStatus::kPaused;
+  observers.SetStatus(first);
+  LaneStatus second;
+  second.lane = "a";
+  second.execution_id = "e2";
+  observers.SetStatus(second);
+  ASSERT_TRUE(observers.GetStatus("a"));
+  EXPECT_EQ("e2", observers.GetStatus("a")->execution_id);
+  EXPECT_EQ(LaneRunStatus::kRunning, observers.GetStatus("a")->status);
+  observers.ClearStatus("a");
+  observers.ClearStatus("a");
+  EXPECT_EQ(std::vector<std::string>({"e1", "e2", "cleared a"}), log.seen);
+  observers.RemoveStatusObserver(&log);
+}
+
+TEST(MagicanLaneObserversTest, StatusNames) {
+  EXPECT_EQ(LaneRunStatus::kRunning, ParseLaneRunStatus("running"));
+  EXPECT_EQ(LaneRunStatus::kWaitingUser, ParseLaneRunStatus("waiting_user"));
+  EXPECT_EQ(LaneRunStatus::kPaused, ParseLaneRunStatus("paused"));
+  EXPECT_EQ(LaneRunStatus::kWaitingChildren,
+            ParseLaneRunStatus("waiting_children"));
+  EXPECT_EQ(LaneRunStatus::kSucceeded, ParseLaneRunStatus("succeeded"));
+  EXPECT_EQ(LaneRunStatus::kFailed, ParseLaneRunStatus("failed"));
+  // Magician normalises; the browser takes only the six names.
+  EXPECT_FALSE(ParseLaneRunStatus("cancelled"));
+  EXPECT_FALSE(ParseLaneRunStatus("Running"));
+  EXPECT_FALSE(ParseLaneRunStatus(""));
+}
+
+// Contract v1 §4.8, §9.2a.
+class RecordingSink : public LaneTraceSink {
+ public:
+  void SendTraceFrame(std::string_view method,
+                      base::DictValue params) override {
+    frames.emplace_back(method);
+  }
+  void EndTrace(const std::string& lane, bool end_marker) override {
+    ends.push_back(end_marker ? "end " + lane : "gap " + lane);
+  }
+
+  std::vector<std::string> frames;
+  std::vector<std::string> ends;
+};
+
+TEST(MagicanLaneObserversTest, TraceFramesReachTheLanesSink) {
+  LaneObservers observers;
+  RecordingSink sink;
+  observers.SendTraceFrame("a", "Magican.traceGap", base::DictValue());
+  observers.SetTraceSink("a", &sink);
+  EXPECT_TRUE(observers.IsObserved("a"));
+  observers.SendTraceFrame("a", "Magican.traceEvent", base::DictValue());
+  observers.SendTraceFrame("b", "Magican.traceEvent", base::DictValue());
+  EXPECT_EQ(std::vector<std::string>({"Magican.traceEvent"}), sink.frames);
+
+  observers.EndTrace("a", /*end_marker=*/true);
+  observers.EndTrace("a", /*end_marker=*/true);  // Already ended.
+  EXPECT_EQ(std::vector<std::string>({"end a"}), sink.ends);
+  EXPECT_FALSE(observers.IsObserved("a"));
+}
+
+TEST(MagicanLaneObserversTest, ANewSinkReplacesTheOld) {
+  LaneObservers observers;
+  RecordingSink first;
+  RecordingSink second;
+  observers.SetTraceSink("a", &first);
+  observers.SetTraceSink("a", &second);
+  EXPECT_EQ(std::vector<std::string>({"gap a"}), first.ends);
+  observers.SendTraceFrame("a", "Magican.traceEvent", base::DictValue());
+  EXPECT_TRUE(first.frames.empty());
+  EXPECT_EQ(1u, second.frames.size());
+
+  observers.RemoveTraceSink(&second);
+  EXPECT_FALSE(observers.IsObserved("a"));
+  EXPECT_TRUE(second.ends.empty());
+}
+
+TEST(MagicanLaneObserversTest, IdsAreUnique) {
+  LaneObservers observers;
+  EXPECT_NE(observers.NextCommandId(), observers.NextCommandId());
+  EXPECT_NE(observers.NextGeneration(), observers.NextGeneration());
+  EXPECT_GT(observers.NextGeneration(), 0);
+}
+
+}  // namespace
+}  // namespace magican::automation

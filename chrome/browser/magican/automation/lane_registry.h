@@ -1,0 +1,199 @@
+// Copyright 2026 The Chromium Authors
+// Use of this source code is governed by a BSD-style license that can be
+// found in the LICENSE file.
+
+#ifndef CHROME_BROWSER_MAGICAN_AUTOMATION_LANE_REGISTRY_H_
+#define CHROME_BROWSER_MAGICAN_AUTOMATION_LANE_REGISTRY_H_
+
+#include <cstdint>
+#include <map>
+#include <optional>
+#include <set>
+#include <string>
+#include <string_view>
+#include <vector>
+
+#include "base/time/time.h"
+#include "chrome/browser/magican/automation/lane_observers.h"
+
+namespace magican::automation {
+
+// Who may drive a tab (spec §2.6, G1).
+enum class Control {
+  kAgent,
+  kUser,
+};
+
+// Lane authority C (contract v1 draft, out/contract-browser-sock-v1-draft.md):
+// whether a hello or a live connection of a lane may act for it.
+enum class LaneAdmission {
+  // Magician never granted the lane: admitted on the hello's word, as in v0.
+  // Transition only, until every client sends tokens.
+  kUngranted,
+  // The lane is granted and the token matches.
+  kTokenValid,
+  // The lane is granted and the token is missing or wrong, or the lane's
+  // grant was revoked.
+  kRefused,
+};
+
+// Browser-wide lane state, the C++ home of magicutor's THREAD_* statics
+// (cdp_proxy.rs:44-153). Lanes are magician thread ids. Several connections
+// of one lane share it (spec §4.1). UI thread only.
+class LaneRegistry {
+ public:
+  LaneRegistry();
+  LaneRegistry(const LaneRegistry&) = delete;
+  LaneRegistry& operator=(const LaneRegistry&) = delete;
+  ~LaneRegistry();
+
+  // O1: a tab the lane created. Idempotent. Created tabs start under agent
+  // control. Returns false, changing nothing, if another lane owns the tab.
+  bool Own(const std::string& lane, TabKey tab);
+
+  // O2: an existing owner tab bound to the lane. It is owned and survives
+  // CloseLane. It starts under agent control like a created tab: nothing in
+  // the browser can hand control back yet (G1, G2 is a TODO per SD7).
+  // Binding is exclusive: returns false, changing nothing, if another lane
+  // owns the tab, so two runs never drive one tab (hunt-X1-cdp-policy).
+  bool Bind(const std::string& lane, TabKey tab);
+
+  // O3: `popup` was opened by `opener`. If a lane owns the opener, that lane
+  // owns the popup too, under the opener's control. Returns the claiming
+  // lane.
+  std::optional<std::string> ClaimPopup(TabKey opener, TabKey popup);
+
+  // O7: the tab is gone. Ownership ends on destruction, not on detach.
+  void DropTab(TabKey tab);
+
+  // O5: an empty owned set fails closed.
+  bool IsOwned(const std::string& lane, TabKey tab) const;
+
+  // Sorted.
+  std::vector<TabKey> OwnedTabs(const std::string& lane) const;
+  std::optional<TabKey> BoundTab(const std::string& lane) const;
+  std::optional<std::string> LaneOf(TabKey tab) const;
+
+  // Live connections of a lane (cdp_proxy.rs:1115-1129).
+  void AddConnection(const std::string& lane);
+  // Returns the connections left.
+  int RemoveConnection(const std::string& lane);
+  int LiveConnections(const std::string& lane) const;
+
+  // G1: std::nullopt for tabs no lane owns. The user-control gate (G3)
+  // applies only to owned tabs.
+  std::optional<Control> GetControl(TabKey tab) const;
+  void SetControl(TabKey tab, Control control);
+
+  // Cookie scope B2: the sites (cookie_scope.h SiteForHost) the lane's tabs
+  // committed while it owned them. Fed by the host's navigation observer;
+  // ignored for tabs no lane owns. Cleared by CloseLane: the run is over.
+  void AddSite(TabKey tab, std::string site);
+  std::set<std::string> SitesOf(const std::string& lane) const;
+
+  struct CloseResult {
+    CloseResult();
+    CloseResult(const CloseResult&);
+    CloseResult& operator=(const CloseResult&);
+    ~CloseResult();
+
+    std::optional<TabKey> bound_tab;
+    // Tabs the caller should close: owned tabs except the bound one and any
+    // the user holds, or none when keep_tabs is set (cdp_proxy.rs:745-817).
+    std::vector<TabKey> to_close;
+    // Every tab the lane owned, including the bound one.
+    std::vector<TabKey> owned;
+  };
+
+  // O10: releases the lane's tabs and returns what to close. Handed-off,
+  // bound and user-held tabs leave the lane at once; tabs to close stay
+  // owned until the caller drops them (DropTab once their close went out),
+  // so a close that could not be requested can be retried. The lane's
+  // live-connection count is kept: a connection may still be open.
+  CloseResult CloseLane(const std::string& lane, bool keep_tabs);
+
+  // Lane capability tokens (lane authority C). Magician grants a lane before
+  // the run's clients connect and hands them the token; a hello for a
+  // granted lane must present it.
+  //
+  // Returns the lane's token, minting one if it has none (idempotent, so a
+  // second grant does not cut off clients holding the first). Clears an
+  // earlier revocation.
+  std::string GrantLane(const std::string& lane);
+  // Drops the lane's token. Until the lane is granted again, no hello for it
+  // is admitted and its live connections lose their authority. Returns
+  // whether the lane had a token.
+  bool RevokeLane(const std::string& lane);
+  // Whether Magician holds a current grant for the lane (granted, not
+  // revoked since).
+  bool IsGranted(const std::string& lane) const {
+    return lane_tokens_.contains(lane);
+  }
+  // Magician's closeLane ended the lane's run: pushed status is ignored
+  // until the next GrantLane opens a new one (contract v1 §4.5).
+  void EndRun(const std::string& lane) { ended_runs_.insert(lane); }
+  // Granted, and its run not ended.
+  bool RunIsOpen(const std::string& lane) const {
+    return IsGranted(lane) && !ended_runs_.contains(lane);
+  }
+  // `token` may be null (none presented). Compared in constant time.
+  LaneAdmission AdmitLane(const std::string& lane,
+                          const std::string* token) const;
+
+  // A single-use token for one unscoped connection (SD1 under C: MagicVault
+  // asks Magician per fill). Valid for kUnscopedGrantLifetime from `now`.
+  static constexpr base::TimeDelta kUnscopedGrantLifetime = base::Minutes(1);
+  // At most this many unused unscoped tokens are kept; the oldest goes.
+  static constexpr size_t kMaxUnscopedGrants = 16;
+  std::string GrantUnscoped(base::TimeTicks now);
+  // Spends `token` if it is a live unscoped grant.
+  bool ConsumeUnscoped(std::string_view token, base::TimeTicks now);
+  // Transition: once Magician has granted unscoped access at all, an
+  // unscoped hello needs a token.
+  bool unscoped_requires_token() const { return unscoped_granted_; }
+
+  // Contract v1 §9: told of ownership and connection changes here, and of
+  // commands, events and pushed status by the session.
+  LaneObservers& observers() { return observers_; }
+
+ private:
+  struct Lane {
+    Lane();
+    Lane(const Lane&);
+    Lane& operator=(const Lane&);
+    ~Lane();
+
+    std::set<TabKey> owned;
+    std::optional<TabKey> bound;
+    // Every tab bound in this run, the current one included: the user's own
+    // tabs, which closeLane never closes (contract v1 §4.4).
+    std::set<TabKey> bound_ever;
+    int live_connections = 0;
+    std::set<std::string> sites;
+  };
+
+  Lane* FindLane(const std::string& lane);
+  const Lane* FindLane(const std::string& lane) const;
+
+  struct UnscopedGrant {
+    std::string token;
+    base::TimeTicks expires;
+  };
+
+  std::map<std::string, Lane> lanes_;
+  std::map<TabKey, Control> control_;
+  // Kept apart from lanes_: a grant outlives the lane's tabs and
+  // connections, and a revocation must outlive the grant.
+  std::map<std::string, std::string> lane_tokens_;
+  std::set<std::string> revoked_lanes_;
+  // Granted lanes whose run Magician closed; cleared by GrantLane and
+  // RevokeLane.
+  std::set<std::string> ended_runs_;
+  std::vector<UnscopedGrant> unscoped_grants_;
+  bool unscoped_granted_ = false;
+  LaneObservers observers_;
+};
+
+}  // namespace magican::automation
+
+#endif  // CHROME_BROWSER_MAGICAN_AUTOMATION_LANE_REGISTRY_H_

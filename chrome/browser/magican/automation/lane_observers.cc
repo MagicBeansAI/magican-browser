@@ -1,0 +1,228 @@
+// Copyright 2026 The Chromium Authors
+// Use of this source code is governed by a BSD-style license that can be
+// found in the LICENSE file.
+
+#include "chrome/browser/magican/automation/lane_observers.h"
+
+#include <cmath>
+#include <utility>
+
+#include "base/numerics/safe_conversions.h"
+
+namespace magican::automation {
+
+namespace {
+
+// A number stored under `key` that a float holds; ints count too. Client
+// params can carry anything, and converting a double beyond float's range is
+// undefined.
+std::optional<double> FiniteNumber(const base::DictValue& dict,
+                                   std::string_view key) {
+  std::optional<double> value = dict.FindDouble(key);
+  if (!value || !std::isfinite(*value) ||
+      !base::IsValueInRangeForNumericType<float>(*value)) {
+    return std::nullopt;
+  }
+  return value;
+}
+
+std::optional<gfx::RectF> FiniteRect(const base::DictValue* dict) {
+  if (!dict) {
+    return std::nullopt;
+  }
+  std::optional<double> x = FiniteNumber(*dict, "x");
+  std::optional<double> y = FiniteNumber(*dict, "y");
+  std::optional<double> width = FiniteNumber(*dict, "width");
+  std::optional<double> height = FiniteNumber(*dict, "height");
+  if (!x || !y || !width || !height) {
+    return std::nullopt;
+  }
+  return gfx::RectF(static_cast<float>(*x), static_cast<float>(*y),
+                    static_cast<float>(*width), static_cast<float>(*height));
+}
+
+}  // namespace
+
+LaneStatus::LaneStatus() = default;
+LaneStatus::LaneStatus(const LaneStatus&) = default;
+LaneStatus& LaneStatus::operator=(const LaneStatus&) = default;
+LaneStatus::LaneStatus(LaneStatus&&) = default;
+LaneStatus& LaneStatus::operator=(LaneStatus&&) = default;
+LaneStatus::~LaneStatus() = default;
+
+LaneCommand::LaneCommand() = default;
+LaneCommand::LaneCommand(const LaneCommand&) = default;
+LaneCommand& LaneCommand::operator=(const LaneCommand&) = default;
+LaneCommand::LaneCommand(LaneCommand&&) = default;
+LaneCommand& LaneCommand::operator=(LaneCommand&&) = default;
+LaneCommand::~LaneCommand() = default;
+
+std::optional<LaneRunStatus> ParseLaneRunStatus(std::string_view status) {
+  if (status == "running") {
+    return LaneRunStatus::kRunning;
+  }
+  if (status == "waiting_user") {
+    return LaneRunStatus::kWaitingUser;
+  }
+  if (status == "paused") {
+    return LaneRunStatus::kPaused;
+  }
+  if (status == "waiting_children") {
+    return LaneRunStatus::kWaitingChildren;
+  }
+  if (status == "succeeded") {
+    return LaneRunStatus::kSucceeded;
+  }
+  if (status == "failed") {
+    return LaneRunStatus::kFailed;
+  }
+  return std::nullopt;
+}
+
+void FillCommandDetails(const base::DictValue& params, LaneCommand& command) {
+  std::optional<double> x = FiniteNumber(params, "x");
+  std::optional<double> y = FiniteNumber(params, "y");
+  if (x && y) {
+    command.point = gfx::PointF(static_cast<float>(*x), static_cast<float>(*y));
+  }
+  command.rect = FiniteRect(params.FindDict("clip"));
+  if (!command.rect) {
+    command.rect = FiniteRect(params.FindDict("rect"));
+  }
+  if (command.method == "Page.navigate") {
+    if (const std::string* url = params.FindString("url")) {
+      command.navigate_url = *url;
+    }
+  }
+}
+
+LaneObservers::LaneObservers() = default;
+LaneObservers::~LaneObservers() = default;
+
+void LaneObservers::AddStatusObserver(LaneStatusObserver* observer) {
+  status_observers_.AddObserver(observer);
+}
+
+void LaneObservers::RemoveStatusObserver(LaneStatusObserver* observer) {
+  status_observers_.RemoveObserver(observer);
+}
+
+void LaneObservers::AddCommandObserver(LaneCommandObserver* observer) {
+  command_observers_.AddObserver(observer);
+}
+
+void LaneObservers::RemoveCommandObserver(LaneCommandObserver* observer) {
+  command_observers_.RemoveObserver(observer);
+}
+
+bool LaneObservers::HasCommandObservers() const {
+  return !command_observers_.empty();
+}
+
+void LaneObservers::SetStatus(LaneStatus status) {
+  statuses_.insert_or_assign(status.lane, status);
+  // Observers get their own copy: one may set or clear the stored status
+  // while the others are told.
+  for (LaneStatusObserver& observer : status_observers_) {
+    observer.OnLaneStatusChanged(status);
+  }
+}
+
+const LaneStatus* LaneObservers::GetStatus(const std::string& lane) const {
+  auto it = statuses_.find(lane);
+  return it == statuses_.end() ? nullptr : &it->second;
+}
+
+void LaneObservers::ClearStatus(const std::string& lane) {
+  // A copy: `lane` may be the stored status's own field.
+  const std::string cleared = lane;
+  if (statuses_.erase(cleared) == 0) {
+    return;
+  }
+  for (LaneStatusObserver& observer : status_observers_) {
+    observer.OnLaneStatusCleared(cleared);
+  }
+}
+
+void LaneObservers::SetTraceSink(const std::string& lane, LaneTraceSink* sink) {
+  LaneTraceSink* earlier = nullptr;
+  if (auto it = trace_sinks_.find(lane); it != trace_sinks_.end()) {
+    earlier = it->second;
+  }
+  trace_sinks_.insert_or_assign(lane, sink);
+  if (earlier && earlier != sink) {
+    earlier->EndTrace(lane, /*end_marker=*/false);
+  }
+}
+
+void LaneObservers::RemoveTraceSink(LaneTraceSink* sink) {
+  std::erase_if(trace_sinks_,
+                [sink](const auto& entry) { return entry.second == sink; });
+}
+
+bool LaneObservers::IsObserved(const std::string& lane) const {
+  return trace_sinks_.contains(lane);
+}
+
+void LaneObservers::SendTraceFrame(const std::string& lane,
+                                   std::string_view method,
+                                   base::DictValue params) {
+  if (auto it = trace_sinks_.find(lane); it != trace_sinks_.end()) {
+    it->second->SendTraceFrame(method, std::move(params));
+  }
+}
+
+void LaneObservers::EndTrace(const std::string& lane, bool end_marker) {
+  auto it = trace_sinks_.find(lane);
+  if (it == trace_sinks_.end()) {
+    return;
+  }
+  // Out of the map first: the sink closes, and a lane is observed at most
+  // once.
+  LaneTraceSink* sink = it->second;
+  const std::string ended = lane;
+  trace_sinks_.erase(it);
+  sink->EndTrace(ended, end_marker);
+}
+
+void LaneObservers::NotifyConnectionsChanged(const std::string& lane,
+                                             int live) {
+  for (LaneStatusObserver& observer : status_observers_) {
+    observer.OnLaneConnectionsChanged(lane, live);
+  }
+}
+
+void LaneObservers::NotifyTabLaneChanged(
+    TabKey tab,
+    const std::optional<std::string>& lane) {
+  for (LaneStatusObserver& observer : status_observers_) {
+    observer.OnTabLaneChanged(tab, lane);
+  }
+}
+
+void LaneObservers::NotifyCommandWillDispatch(const LaneCommand& command) {
+  for (LaneCommandObserver& observer : command_observers_) {
+    observer.OnLaneCommandWillDispatch(command);
+  }
+}
+
+void LaneObservers::NotifyCommandCompleted(
+    const LaneCommand& command,
+    const std::optional<std::string>& error) {
+  for (LaneCommandObserver& observer : command_observers_) {
+    observer.OnLaneCommandCompleted(command, error);
+  }
+}
+
+void LaneObservers::NotifyEvent(const std::string& lane,
+                                TabKey tab,
+                                int generation,
+                                const std::optional<std::string>& child_session,
+                                std::string_view method,
+                                const base::DictValue& params) {
+  for (LaneCommandObserver& observer : command_observers_) {
+    observer.OnLaneEvent(lane, tab, generation, child_session, method, params);
+  }
+}
+
+}  // namespace magican::automation

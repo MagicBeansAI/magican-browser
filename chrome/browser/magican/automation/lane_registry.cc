@@ -1,0 +1,309 @@
+// Copyright 2026 The Chromium Authors
+// Use of this source code is governed by a BSD-style license that can be
+// found in the LICENSE file.
+
+#include "chrome/browser/magican/automation/lane_registry.h"
+
+#include <algorithm>
+
+#include "base/check_op.h"
+#include "base/containers/span.h"
+#include "base/rand_util.h"
+#include "base/strings/string_number_conversions.h"
+#include "crypto/secure_util.h"
+
+namespace magican::automation {
+
+namespace {
+
+constexpr size_t kTokenBytes = 32;
+
+std::string MintToken() {
+  return base::HexEncodeLower(base::RandBytesAsVector(kTokenBytes));
+}
+
+bool TokensEqual(std::string_view a, std::string_view b) {
+  return a.size() == b.size() &&
+         crypto::SecureMemEqual(base::as_byte_span(a), base::as_byte_span(b));
+}
+
+}  // namespace
+
+LaneRegistry::Lane::Lane() = default;
+LaneRegistry::Lane::Lane(const Lane&) = default;
+LaneRegistry::Lane& LaneRegistry::Lane::operator=(const Lane&) = default;
+LaneRegistry::Lane::~Lane() = default;
+
+LaneRegistry::CloseResult::CloseResult() = default;
+LaneRegistry::CloseResult::CloseResult(const CloseResult&) = default;
+LaneRegistry::CloseResult& LaneRegistry::CloseResult::operator=(
+    const CloseResult&) = default;
+LaneRegistry::CloseResult::~CloseResult() = default;
+
+LaneRegistry::LaneRegistry() = default;
+LaneRegistry::~LaneRegistry() = default;
+
+LaneRegistry::Lane* LaneRegistry::FindLane(const std::string& lane) {
+  auto it = lanes_.find(lane);
+  return it == lanes_.end() ? nullptr : &it->second;
+}
+
+const LaneRegistry::Lane* LaneRegistry::FindLane(
+    const std::string& lane) const {
+  auto it = lanes_.find(lane);
+  return it == lanes_.end() ? nullptr : &it->second;
+}
+
+bool LaneRegistry::Own(const std::string& lane, TabKey tab) {
+  // A tab belongs to one lane at most.
+  if (std::optional<std::string> current = LaneOf(tab);
+      current && *current != lane) {
+    return false;
+  }
+  if (lanes_[lane].owned.insert(tab).second) {
+    control_.emplace(tab, Control::kAgent);
+    observers_.NotifyTabLaneChanged(tab, lane);
+  }
+  return true;
+}
+
+bool LaneRegistry::Bind(const std::string& lane, TabKey tab) {
+  if (std::optional<std::string> current = LaneOf(tab);
+      current && *current != lane) {
+    return false;
+  }
+  Lane& state = lanes_[lane];
+  state.bound = tab;
+  state.bound_ever.insert(tab);
+  const bool joined = state.owned.insert(tab).second;
+  control_.emplace(tab, Control::kAgent);
+  if (joined) {
+    observers_.NotifyTabLaneChanged(tab, lane);
+  }
+  return true;
+}
+
+std::optional<std::string> LaneRegistry::ClaimPopup(TabKey opener,
+                                                    TabKey popup) {
+  std::optional<std::string> lane = LaneOf(opener);
+  if (!lane || LaneOf(popup)) {
+    return std::nullopt;
+  }
+  Own(*lane, popup);
+  // A tab the user opened from a tab they hold is theirs to drive too.
+  if (std::optional<Control> opener_control = GetControl(opener)) {
+    control_.insert_or_assign(popup, *opener_control);
+  }
+  return lane;
+}
+
+void LaneRegistry::DropTab(TabKey tab) {
+  // At most one lane owns the tab (Own and Bind are exclusive).
+  bool left_lane = false;
+  for (auto it = lanes_.begin(); it != lanes_.end();) {
+    Lane& lane = it->second;
+    if (lane.owned.erase(tab) > 0) {
+      left_lane = true;
+    }
+    lane.bound_ever.erase(tab);
+    if (lane.bound == tab) {
+      lane.bound.reset();
+    }
+    // A lane with no tabs and no connection is gone.
+    if (lane.owned.empty() && lane.live_connections == 0) {
+      it = lanes_.erase(it);
+    } else {
+      ++it;
+    }
+  }
+  control_.erase(tab);
+  // Told once the registry is consistent again.
+  // The lane's pushed status stays: only Magician's closeLane ends the run
+  // (contract v1 §4.5, amendment 3).
+  if (left_lane) {
+    observers_.NotifyTabLaneChanged(tab, std::nullopt);
+  }
+}
+
+bool LaneRegistry::IsOwned(const std::string& lane, TabKey tab) const {
+  const Lane* state = FindLane(lane);
+  return state && state->owned.contains(tab);
+}
+
+std::vector<TabKey> LaneRegistry::OwnedTabs(const std::string& lane) const {
+  const Lane* state = FindLane(lane);
+  if (!state) {
+    return {};
+  }
+  return std::vector<TabKey>(state->owned.begin(), state->owned.end());
+}
+
+std::optional<TabKey> LaneRegistry::BoundTab(const std::string& lane) const {
+  const Lane* state = FindLane(lane);
+  return state ? state->bound : std::nullopt;
+}
+
+std::optional<std::string> LaneRegistry::LaneOf(TabKey tab) const {
+  for (const auto& [name, lane] : lanes_) {
+    if (lane.owned.contains(tab)) {
+      return name;
+    }
+  }
+  return std::nullopt;
+}
+
+void LaneRegistry::AddConnection(const std::string& lane) {
+  const int live = ++lanes_[lane].live_connections;
+  observers_.NotifyConnectionsChanged(lane, live);
+}
+
+int LaneRegistry::RemoveConnection(const std::string& lane) {
+  Lane* state = FindLane(lane);
+  if (!state) {
+    return 0;
+  }
+  DCHECK_GT(state->live_connections, 0);
+  state->live_connections = std::max(0, state->live_connections - 1);
+  const int left = state->live_connections;
+  if (left == 0 && state->owned.empty()) {
+    lanes_.erase(lane);
+  }
+  observers_.NotifyConnectionsChanged(lane, left);
+  return left;
+}
+
+int LaneRegistry::LiveConnections(const std::string& lane) const {
+  const Lane* state = FindLane(lane);
+  return state ? state->live_connections : 0;
+}
+
+std::optional<Control> LaneRegistry::GetControl(TabKey tab) const {
+  auto it = control_.find(tab);
+  if (it == control_.end()) {
+    return std::nullopt;
+  }
+  return it->second;
+}
+
+void LaneRegistry::SetControl(TabKey tab, Control control) {
+  if (LaneOf(tab)) {
+    control_.insert_or_assign(tab, control);
+  }
+}
+
+void LaneRegistry::AddSite(TabKey tab, std::string site) {
+  for (auto& [name, lane] : lanes_) {
+    if (lane.owned.contains(tab)) {
+      lane.sites.insert(std::move(site));
+      return;
+    }
+  }
+}
+
+std::set<std::string> LaneRegistry::SitesOf(const std::string& lane) const {
+  const Lane* state = FindLane(lane);
+  return state ? state->sites : std::set<std::string>();
+}
+
+LaneRegistry::CloseResult LaneRegistry::CloseLane(const std::string& lane,
+                                                  bool keep_tabs) {
+  CloseResult result;
+  Lane* state = FindLane(lane);
+  if (!state) {
+    return result;
+  }
+  result.bound_tab = state->bound;
+  result.owned.assign(state->owned.begin(), state->owned.end());
+  std::set<TabKey> closing;
+  if (!keep_tabs) {
+    for (TabKey tab : state->owned) {
+      // The bound owner tab and any tab the user holds stay open: closing
+      // is a write the user-control gate refuses (spec G3).
+      if (!state->bound_ever.contains(tab) &&
+          GetControl(tab) != Control::kUser) {
+        result.to_close.push_back(tab);
+        closing.insert(tab);
+      }
+    }
+  }
+  // Tabs handed to the user leave the lane now. Tabs to close stay owned
+  // until the caller drops them, so a close that could not be requested can
+  // be retried (spec O10, cdp_proxy.rs:745-817 retains ownership on
+  // failure).
+  std::vector<TabKey> leaving;
+  for (TabKey tab : state->owned) {
+    if (!closing.contains(tab)) {
+      control_.erase(tab);
+      leaving.push_back(tab);
+    }
+  }
+  state->owned = std::move(closing);
+  state->bound.reset();
+  state->bound_ever.clear();
+  state->sites.clear();
+  if (state->live_connections == 0 && state->owned.empty()) {
+    lanes_.erase(lane);
+  }
+  // `state` may be gone from here on. Tabs still to close leave the lane
+  // when they are dropped. The pushed status is the caller's: only a
+  // control connection's closeLane clears it (contract v1 §4.4).
+  for (TabKey tab : leaving) {
+    observers_.NotifyTabLaneChanged(tab, std::nullopt);
+  }
+  return result;
+}
+
+std::string LaneRegistry::GrantLane(const std::string& lane) {
+  revoked_lanes_.erase(lane);
+  ended_runs_.erase(lane);
+  auto [it, inserted] = lane_tokens_.try_emplace(lane);
+  if (inserted) {
+    it->second = MintToken();
+  }
+  return it->second;
+}
+
+bool LaneRegistry::RevokeLane(const std::string& lane) {
+  revoked_lanes_.insert(lane);
+  ended_runs_.erase(lane);
+  return lane_tokens_.erase(lane) > 0;
+}
+
+LaneAdmission LaneRegistry::AdmitLane(const std::string& lane,
+                                      const std::string* token) const {
+  if (revoked_lanes_.contains(lane)) {
+    return LaneAdmission::kRefused;
+  }
+  auto it = lane_tokens_.find(lane);
+  if (it == lane_tokens_.end()) {
+    // A token for a lane nobody granted is wrong, not a bonus.
+    return token ? LaneAdmission::kRefused : LaneAdmission::kUngranted;
+  }
+  return token && TokensEqual(*token, it->second) ? LaneAdmission::kTokenValid
+                                                  : LaneAdmission::kRefused;
+}
+
+std::string LaneRegistry::GrantUnscoped(base::TimeTicks now) {
+  std::erase_if(unscoped_grants_, [now](const UnscopedGrant& grant) {
+    return grant.expires <= now;
+  });
+  if (unscoped_grants_.size() >= kMaxUnscopedGrants) {
+    unscoped_grants_.erase(unscoped_grants_.begin());
+  }
+  unscoped_granted_ = true;
+  unscoped_grants_.push_back({MintToken(), now + kUnscopedGrantLifetime});
+  return unscoped_grants_.back().token;
+}
+
+bool LaneRegistry::ConsumeUnscoped(std::string_view token,
+                                   base::TimeTicks now) {
+  for (auto it = unscoped_grants_.begin(); it != unscoped_grants_.end(); ++it) {
+    if (it->expires > now && TokensEqual(token, it->token)) {
+      unscoped_grants_.erase(it);
+      return true;
+    }
+  }
+  return false;
+}
+
+}  // namespace magican::automation
