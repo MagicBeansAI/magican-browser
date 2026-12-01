@@ -20,6 +20,9 @@ namespace {
 
 constexpr char kDerivedAccount[] =
     "8f016cdaec80bcbf6973a9d15cf7e77d51c24ab327dcd2a8c778bda89d1b0060";
+// blake3 of the WHATWG origin `https://notes.example`, not `:443`.
+constexpr char kSetupAccount[] =
+    "bd027d0b66663412fbc8767b5ffac2d440c6df3651bd8147ebce004ffc868dfa";
 constexpr char kBearer[] = "sekret-token";
 constexpr char kSetup[] = "setup-token";
 
@@ -96,7 +99,7 @@ std::string SessionBlob() {
 std::string SetupBlob() {
   base::DictValue dict;
   dict.Set("version", 1);
-  dict.Set("origin", "https://notes.example:443");
+  dict.Set("origin", "https://notes.example");
   dict.Set("token", kSetup);
   return Write(std::move(dict));
 }
@@ -196,7 +199,7 @@ TEST(MagicanCredentialRequest, AdminKeychainAddsTheSetupHeader) {
   MapSource sessions;
   sessions.items[std::string(kEngineSessionService) + "\n" + kDerivedAccount] =
       SessionBlob();
-  sessions.items[std::string(kSetupAdminService) + "\n" + kDerivedAccount] =
+  sessions.items[std::string(kSetupAdminService) + "\n" + kSetupAccount] =
       SetupBlob();
   ScriptedTransport transport;
   FixedTcc tcc;
@@ -215,7 +218,7 @@ TEST(MagicanCredentialRequest, AdminKeychainAddsTheSetupHeader) {
   EXPECT_EQ(sessions.calls[0].first, kEngineSessionService);
   EXPECT_EQ(sessions.calls[1].first, kSetupAdminService);
   EXPECT_EQ(sessions.calls[0].second, kDerivedAccount);
-  EXPECT_EQ(sessions.calls[1].second, kDerivedAccount);
+  EXPECT_EQ(sessions.calls[1].second, kSetupAccount);
   EXPECT_EQ(HeaderValue(transport.last, kSetupTokenHeader), kSetup);
   EXPECT_EQ(HeaderValue(transport.last, "authorization"),
             std::string("Bearer ") + kBearer);
@@ -235,12 +238,12 @@ TEST(MagicanCredentialRequest, AdminWithoutASetupTokenDoesNotFetch) {
   EXPECT_EQ(transport.calls, 0);
   ASSERT_EQ(sessions.calls.size(), 1u);
   EXPECT_EQ(sessions.calls[0].first, kSetupAdminService);
-  EXPECT_EQ(sessions.calls[0].second, kDerivedAccount);
+  EXPECT_EQ(sessions.calls[0].second, kSetupAccount);
 }
 
 TEST(MagicanCredentialRequest, SetupReadDoesNotTouchEdgeOrIdentity) {
   MapSource sessions;
-  sessions.items[std::string(kSetupAdminService) + "\n" + kDerivedAccount] =
+  sessions.items[std::string(kSetupAdminService) + "\n" + kSetupAccount] =
       SetupBlob();
   ScriptedTransport transport;
   FixedTcc tcc;
@@ -252,7 +255,7 @@ TEST(MagicanCredentialRequest, SetupReadDoesNotTouchEdgeOrIdentity) {
   HandleCredentialPayload(Write(std::move(request)), sessions, transport, tcc);
   ASSERT_EQ(sessions.calls.size(), 1u);
   EXPECT_EQ(sessions.calls[0].first, kSetupAdminService);
-  EXPECT_EQ(sessions.calls[0].second, kDerivedAccount);
+  EXPECT_EQ(sessions.calls[0].second, kSetupAccount);
   EXPECT_NE(sessions.calls[0].first, kEdgeService);
   EXPECT_NE(sessions.calls[0].first, kMacosIdentityService);
   EXPECT_NE(sessions.calls[0].first, kAndroidOwnerService);

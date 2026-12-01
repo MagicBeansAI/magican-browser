@@ -223,8 +223,14 @@ std::string HandleFetch(const base::DictValue& request,
     return ErrorJson(kMalformed);
   }
   const bool load_setup = *admin && (!read_setup_present || *read_setup);
-  const std::string account = EngineKeychainAccount(*origin);
-  if ((*read_session || load_setup) && !IsKeychainAccount(account)) {
+  // The engine session keeps the port. Setup hashes the WHATWG origin,
+  // which omits a default port, matching Desktop's stored account.
+  const std::string session_account = EngineKeychainAccount(*origin);
+  const std::string setup_account = SetupKeychainAccount(*origin);
+  if (*read_session && !IsKeychainAccount(session_account)) {
+    return ErrorJson(kMalformed);
+  }
+  if (load_setup && !IsKeychainAccount(setup_account)) {
     return ErrorJson(kMalformed);
   }
 
@@ -264,12 +270,12 @@ std::string HandleFetch(const base::DictValue& request,
   }
 
   base::expected<std::optional<std::string>, std::string> bearer =
-      LoadSession(*origin, *read_session, account, sessions);
+      LoadSession(*origin, *read_session, session_account, sessions);
   if (!bearer.has_value()) {
     return ErrorJson(bearer.error());
   }
   base::expected<std::optional<std::string>, std::string> setup =
-      LoadSetup(*origin, load_setup, account, sessions);
+      LoadSetup(*origin, load_setup, setup_account, sessions);
   if (!setup.has_value()) {
     if (bearer->has_value()) {
       Wipe(&**bearer);
