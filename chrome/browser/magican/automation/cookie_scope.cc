@@ -236,7 +236,11 @@ CookieMethodDecision ClassifyCookieMethod(std::string_view method,
       base::StartsWith(method, "FedCm.") ||
       base::StartsWith(method, "Debugger.") ||
       base::StartsWith(method, "HeapProfiler.") ||
-      base::StartsWith(method, "Memory.")) {
+      base::StartsWith(method, "Memory.") ||
+      // DOMDebugger.getEventListeners {pierce:true} returns content
+      // scripts' listener functions under a main-world object id
+      // (inspector_dom_debugger_agent.cc:118-122, 446-457).
+      base::StartsWith(method, "DOMDebugger.")) {
     return {CookieMethodAction::kDeny,
             base::StrCat({"method not allowed: ", method})};
   }
