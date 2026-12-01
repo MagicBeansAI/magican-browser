@@ -245,6 +245,20 @@ TEST(MagicanCookieScopeTest, AuthChallengesAndExchangesAreScrubbed) {
       params.FindStringByDottedPath("info.outerResponse.headers.Set-Cookie"));
 }
 
+// Self round 2 (independent read, C-2, I-2): other routes to every site.
+TEST(MagicanCookieScopeTest, CrossSiteLoadsAndWorkersAreDenied) {
+  for (const char* method :
+       {"Network.loadNetworkResource", "ServiceWorker.enable",
+        "ServiceWorker.unregister", "ServiceWorker.deliverPushMessage",
+        "BackgroundService.startObserving"}) {
+    CookieMethodDecision decision =
+        ClassifyCookieMethod(method, Dict("{}"), kSites);
+    EXPECT_EQ(CookieMethodAction::kDeny, decision.action) << method;
+  }
+  EXPECT_EQ(CookieMethodAction::kNotCookie,
+            Action("Network.enable", "{}", kSites));
+}
+
 TEST(MagicanCookieScopeTest, EmptyLaneReachesNothing) {
   EXPECT_EQ(CookieMethodAction::kRefuse,
             Action("Network.setCookie",

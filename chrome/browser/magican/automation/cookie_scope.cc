@@ -205,6 +205,21 @@ CookieMethodDecision ClassifyCookieMethod(std::string_view method,
     return {CookieMethodAction::kDeny,
             base::StrCat({"method not allowed: ", method})};
   }
+  // A credentialed load of any URL from the tab's frame, whose reply holds
+  // every response header, Set-Cookie included, and the body without CORS
+  // (network_handler.cc:4136-4139, 4194-4220).
+  if (method == "Network.loadNetworkResource") {
+    return {CookieMethodAction::kDeny,
+            base::StrCat({"method not allowed: ", method})};
+  }
+  // Every site's service workers and background-service records:
+  // ServiceWorker.enable lists all registrations and unregister or
+  // deliverPushMessage take any origin (service_worker_handler.cc:285-327).
+  if (base::StartsWith(method, "ServiceWorker.") ||
+      base::StartsWith(method, "BackgroundService.")) {
+    return {CookieMethodAction::kDeny,
+            base::StrCat({"method not allowed: ", method})};
+  }
   return {};
 }
 
