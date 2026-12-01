@@ -23,6 +23,8 @@ source_set("core") {
     "runtime_paths.h",
     "runtime_status.cc",
     "runtime_status.h",
+    "tool_runner.cc",
+    "tool_runner.h",
   ]
   public_deps = [
     "//base",
@@ -61,6 +63,7 @@ source_set("unit_tests") {
     "lifecycle_owner_unittest.cc",
     "runtime_paths_unittest.cc",
     "runtime_status_unittest.cc",
+    "tool_runner_unittest.cc",
   ]
   deps = [
     ":core",

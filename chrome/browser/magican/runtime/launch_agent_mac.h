@@ -33,18 +33,21 @@ std::vector<std::string> KickstartArgs(uid_t uid, bool kill_running);
 struct LaunchctlResult {
   // Exit status zero.
   bool success = false;
-  // stdout and stderr together. Never logged or returned whole.
+  // stderr, a newline, then stdout, so the first line is the one Tauri shows.
+  // Never logged or returned whole.
   std::string output;
 };
 
-// Runs one launchctl command. Blocking.
+// Runs one launchctl command. Blocking; needs MayBlock and base sync
+// primitives.
 class LaunchctlRunner {
  public:
   virtual ~LaunchctlRunner() = default;
   virtual LaunchctlResult Run(const std::vector<std::string>& args) = 0;
 };
 
-// The real runner: kLaunchctlPath with each argument added by AppendArg.
+// The real runner: kLaunchctlPath with each argument added by AppendArg,
+// killed after a minute (Tauri waits forever; self r2 m3).
 class SystemLaunchctlRunner : public LaunchctlRunner {
  public:
   LaunchctlResult Run(const std::vector<std::string>& args) override;

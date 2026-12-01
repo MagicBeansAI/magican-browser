@@ -8,26 +8,22 @@
 #include <string_view>
 #include <vector>
 
-#include "base/command_line.h"
-#include "base/process/launch.h"
 #include "base/strings/strcat.h"
 #include "base/strings/string_number_conversions.h"
-#include "base/strings/string_split.h"
-#include "base/threading/scoped_blocking_call.h"
+#include "base/time/time.h"
 #include "chrome/browser/magican/runtime/runtime_paths.h"
+#include "chrome/browser/magican/runtime/tool_runner.h"
 
 namespace magican::runtime {
 namespace {
 
 constexpr char kNotLoaded[] = "Could not find service";
 constexpr char kUnknownError[] = "unknown operating-system error";
+constexpr char kTimedOut[] = "launchctl timed out after 60 seconds";
 
-// The first non-empty line, trimmed. Empty when there is none.
-std::string_view FirstLine(std::string_view output) {
-  const std::vector<std::string_view> lines = base::SplitStringPiece(
-      output, "\r\n", base::TRIM_WHITESPACE, base::SPLIT_WANT_NONEMPTY);
-  return lines.empty() ? std::string_view() : lines.front();
-}
+// Tauri has no limit. bootout and kickstart -k wait at most the agent's
+// ExitTimeOut (20 s by default), so a minute is only ever a hang.
+constexpr base::TimeDelta kLaunchctlTimeout = base::Seconds(60);
 
 }  // namespace
 
@@ -64,14 +60,16 @@ std::vector<std::string> KickstartArgs(uid_t uid, bool kill_running) {
 
 LaunchctlResult SystemLaunchctlRunner::Run(
     const std::vector<std::string>& args) {
-  base::ScopedBlockingCall blocking(FROM_HERE, base::BlockingType::MAY_BLOCK);
-  // Never CommandLine(argv): that parses `-k` and friends as switches.
-  base::CommandLine command{base::FilePath(kLaunchctlPath)};
-  for (const std::string& arg : args) {
-    command.AppendArg(arg);
-  }
+  const ToolResult run =
+      RunTool(base::FilePath(kLaunchctlPath), args, kLaunchctlTimeout);
   LaunchctlResult result;
-  result.success = base::GetAppOutputAndError(command, &result.output);
+  result.success = run.success();
+  if (run.timed_out) {
+    result.output = kTimedOut;
+    return result;
+  }
+  // stderr first, as command_success reads it (native_runtime.rs:1525-1544).
+  result.output = base::StrCat({run.err, "\n", run.out});
   return result;
 }
 
