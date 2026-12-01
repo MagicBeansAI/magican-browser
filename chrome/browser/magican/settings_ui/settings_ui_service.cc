@@ -33,6 +33,7 @@
 #include "chrome/browser/magican/settings/settings_service.h"
 #include "chrome/browser/magican/settings/settings_store.h"
 #include "chrome/browser/profiles/profile.h"
+#include "chrome/common/magican_ui_origin.h"
 #include "content/public/browser/page_navigator.h"
 #include "content/public/browser/render_frame_host.h"
 #include "content/public/browser/weak_document_ptr.h"
@@ -88,6 +89,19 @@ std::optional<Command> ParseCommand(std::string_view command) {
     }
   }
   return std::nullopt;
+}
+
+std::optional<GURL> UiOriginOverride() {
+  GURL origin(base::CommandLine::ForCurrentProcess()->GetSwitchValueASCII(
+      "magican-ui-origin"));
+  return chrome::IsValidMagicanUiOrigin(origin) ? std::make_optional(origin)
+                                                : std::nullopt;
+}
+
+bool IsUiOriginOverride(const GURL& caller_origin) {
+  const auto override = UiOriginOverride();
+  return override &&
+         url::Origin::Create(*override).IsSameOriginWith(caller_origin);
 }
 
 bool IsLoopback(const GURL& url) {
@@ -226,6 +240,28 @@ bool EngineConnected(const GURL& origin,
   return response && response->status >= 200 && response->status < 300;
 }
 
+std::unique_ptr<credential::FetchTransport> HealthTransport(
+    const GURL& origin,
+    const GURL& browser_edge_origin) {
+  if (origin == browser_edge_origin) {
+    auto outer = std::make_unique<RemoteSettingsTransport>(origin);
+    if (outer->Ready()) {
+      return outer;
+    }
+  }
+  return credential::CreateUrlSessionTransport();
+}
+
+bool IsConnectedSettingsOrigin(const GURL& caller_origin,
+                               const std::optional<GURL>& selected,
+                               const GURL& browser_edge_origin) {
+  return selected &&
+         url::Origin::Create(*selected).IsSameOriginWith(caller_origin) &&
+         EngineConnected(*selected,
+                         *HealthTransport(*selected, browser_edge_origin)) &&
+         edge::ReadSelectedSettingsEngine() == selected;
+}
+
 // Web Settings gets the P2-01 command set. In particular, the setup check
 // returns a boolean. The setup-token creation/rotation family and arbitrary
 // broker paths remain available only to their existing native callers.
@@ -248,7 +284,8 @@ bool CanFetchFromSettings(const GURL& url,
 }
 
 base::DictValue ReadEngineState(const std::optional<GURL>& origin,
-                                const GURL& browser_edge_origin) {
+                                const GURL& browser_edge_origin,
+                                bool already_connected) {
   base::DictValue state;
   state.Set("deviceLabel", "Mac");
   state.Set("origin", base::Value());
@@ -270,14 +307,29 @@ base::DictValue ReadEngineState(const std::optional<GURL>& origin,
       transport = std::move(outer);
     }
   }
-  state.Set("connected", EngineConnected(*origin, *transport));
+  state.Set("connected",
+            already_connected || EngineConnected(*origin, *transport));
   state.Set("signedIn", credential::ReadEngineSessionTag(*origin).has_value());
   return state;
 }
 
 base::DictValue RunBlocking(Command command,
                             base::DictValue args,
-                            GURL browser_edge_origin) {
+                            GURL browser_edge_origin,
+                            GURL caller_origin) {
+  const auto selected = edge::ReadSelectedSettingsEngine();
+  const bool connected_caller =
+      !caller_origin.is_empty() && !IsUiOriginOverride(caller_origin);
+  if (connected_caller && !IsConnectedSettingsOrigin(caller_origin, selected,
+                                                     browser_edge_origin)) {
+    return SettingsUiError(kUnavailable);
+  }
+  if (command == Command::kOpenThisMacSettings) {
+    return base::DictValue().Set("ok", true).Set("origin", kSettingsUrl);
+  }
+  if (command == Command::kGetEdgeClientStatus) {
+    return base::DictValue().Set("ok", true);
+  }
   if (command == Command::kSettingsGet || command == Command::kSettingsSet) {
     args.Set("op", command == Command::kSettingsGet ? "get" : "set");
     const auto json = base::WriteJson(args);
@@ -289,22 +341,21 @@ base::DictValue RunBlocking(Command command,
   if (command == Command::kCredentialStatus) {
     args.Set("op", "status");
   } else {
-    const auto selected = edge::ReadSelectedSettingsEngine();
     if (command == Command::kGetSelectedEngineState) {
-      return ReadEngineState(selected, browser_edge_origin);
+      return ReadEngineState(selected, browser_edge_origin, connected_caller);
     }
     if (command == Command::kOpenSharedSettings) {
-      if (selected && *selected == browser_edge_origin) {
-        transport = std::make_unique<RemoteSettingsTransport>(*selected);
-      }
-      if (!selected || !EngineConnected(*selected, *transport)) {
+      if (!selected ||
+          (!connected_caller &&
+           !EngineConnected(
+               *selected, *HealthTransport(*selected, browser_edge_origin)))) {
         return SettingsUiError(kEngineUnavailable);
       }
+      const auto override =
+          IsLoopback(*selected) ? UiOriginOverride() : std::nullopt;
       return base::DictValue()
           .Set("ok", true)
-          .Set("origin",
-               (IsLoopback(*selected) ? GetMagicanUiOrigin() : *selected)
-                   .spec());
+          .Set("origin", override.value_or(*selected).spec());
     }
     if (!selected) {
       return SettingsUiError(kEngineUnavailable);
@@ -391,10 +442,11 @@ base::DictValue OpenSettings(
   return base::DictValue().Set("ok", true);
 }
 
-void OpenSharedSettingsIfCurrent(content::WeakDocumentPtr document,
-                                 std::string section,
-                                 SettingsReply reply,
-                                 base::DictValue result) {
+void OpenSettingsIfCurrent(content::WeakDocumentPtr document,
+                           bool shared,
+                           std::string section,
+                           SettingsReply reply,
+                           base::DictValue result) {
   auto* frame = document.AsRenderFrameHostIfValid();
   if (!frame || !IsActiveRegularPrimaryFrame(*frame) ||
       (!IsLocalSettingsUrl(frame->GetLastCommittedURL()) &&
@@ -409,8 +461,37 @@ void OpenSharedSettingsIfCurrent(content::WeakDocumentPtr document,
   }
   std::move(reply).Run(OpenSettings(
       *frame,
-      GURL(*origin).Resolve("/settings?embed=1&host=browser&device=Mac"),
+      shared
+          ? GURL(*origin).Resolve("/settings?embed=1&host=browser&device=Mac")
+          : GURL(*origin),
       section));
+}
+
+GURL EnrolledEdgeOrigin(const edge::EdgeService::Status& status) {
+  return status.owner && status.enrolled && !status.working ? status.origin
+                                                            : GURL();
+}
+
+edge::EdgeService::Status EdgeStatusForFrame(content::RenderFrameHost& frame) {
+  auto& profile = *Profile::FromBrowserContext(frame.GetBrowserContext());
+  auto* service = edge::GetEdgeSettingsService(profile);
+  return service ? service->GetStatus() : edge::EdgeService::Status{};
+}
+
+void ReplyEdgeStatusIfCurrent(content::WeakDocumentPtr document,
+                              SettingsReply reply,
+                              base::DictValue result) {
+  auto* frame = document.AsRenderFrameHostIfValid();
+  if (!frame || !IsActiveRegularPrimaryFrame(*frame) ||
+      !IsServerSettingsUrl(frame->GetLastCommittedURL())) {
+    std::move(reply).Run(SettingsUiError(kUnavailable));
+    return;
+  }
+  if (result.FindBool("ok").value_or(false)) {
+    result = edge::GetPublicEdgeStatus(
+        *Profile::FromBrowserContext(frame->GetBrowserContext()));
+  }
+  std::move(reply).Run(std::move(result));
 }
 
 bool IsEdgeAction(Command command) {
@@ -466,22 +547,43 @@ void FinishEdgeAction(content::WeakDocumentPtr document,
 
 }  // namespace
 
-GURL GetMagicanUiOrigin() {
-  const GURL origin(base::CommandLine::ForCurrentProcess()->GetSwitchValueASCII(
-      "magican-ui-origin"));
-  if (origin.is_valid() && origin.SchemeIsHTTPOrHTTPS() &&
-      (origin.host() == "127.0.0.1" || origin.host() == "localhost") &&
-      !origin.has_username() && !origin.has_password() &&
-      origin.path() == "/" && !origin.has_query() && !origin.has_ref()) {
-    return origin;
-  }
-  return GURL("http://127.0.0.1:3002");
+bool IsServerSettingsUrl(const GURL& url) {
+  return url.is_valid() && url.SchemeIsHTTPOrHTTPS() && !url.has_username() &&
+         !url.has_password() &&
+         (url.path() == "/settings" || url.path() == "/settings/");
 }
 
-bool IsServerSettingsUrl(const GURL& url) {
-  return url.is_valid() && !url.has_username() && !url.has_password() &&
-         (url.path() == "/settings" || url.path() == "/settings/") &&
-         url::Origin::Create(GetMagicanUiOrigin()).IsSameOriginWith(url);
+void CheckServerSettingsOrigin(content::RenderFrameHost& frame,
+                               base::OnceCallback<void(bool)> reply) {
+  const GURL origin = frame.GetLastCommittedOrigin().GetURL();
+  if (IsUiOriginOverride(origin)) {
+    std::move(reply).Run(true);
+    return;
+  }
+  if (Pending().normal >= kMaxPendingOperations) {
+    std::move(reply).Run(false);
+    return;
+  }
+  ++Pending().normal;
+  auto replies = base::SplitOnceCallback(std::move(reply));
+  if (!base::ThreadPool::PostTaskAndReplyWithResult(
+          FROM_HERE, {base::MayBlock(), base::TaskPriority::USER_VISIBLE},
+          base::BindOnce(
+              [](GURL origin, GURL browser_edge_origin) {
+                return IsConnectedSettingsOrigin(
+                    origin, edge::ReadSelectedSettingsEngine(),
+                    browser_edge_origin);
+              },
+              origin, EnrolledEdgeOrigin(EdgeStatusForFrame(frame))),
+          base::BindOnce(
+              [](base::OnceCallback<void(bool)> reply, bool allowed) {
+                --Pending().normal;
+                std::move(reply).Run(allowed);
+              },
+              std::move(replies.first)))) {
+    --Pending().normal;
+    std::move(replies.second).Run(false);
+  }
 }
 
 bool IsLocalSettingsUrl(const GURL& url) {
@@ -514,14 +616,20 @@ void RunSettingsUiCommand(content::RenderFrameHost& frame,
     std::move(reply).Run(SettingsUiError(kBadArguments));
     return;
   }
-  auto& profile = *Profile::FromBrowserContext(frame.GetBrowserContext());
+  const GURL caller_origin = IsLocalSettingsUrl(frame.GetLastCommittedURL())
+                                 ? GURL()
+                                 : frame.GetLastCommittedOrigin().GetURL();
   if (*command == Command::kGetEdgeClientStatus) {
-    std::move(reply).Run(edge::GetPublicEdgeStatus(profile));
-    return;
+    if (caller_origin.is_empty()) {
+      auto& profile = *Profile::FromBrowserContext(frame.GetBrowserContext());
+      std::move(reply).Run(edge::GetPublicEdgeStatus(profile));
+      return;
+    }
+    reply = base::BindOnce(&ReplyEdgeStatusIfCurrent,
+                           frame.GetWeakDocumentPtr(), std::move(reply));
   }
-  auto* service = edge::GetEdgeSettingsService(profile);
-  const auto edge_state =
-      service ? service->GetStatus() : edge::EdgeService::Status{};
+  const auto edge_state = EdgeStatusForFrame(frame);
+  const GURL browser_edge_origin = EnrolledEdgeOrigin(edge_state);
   const bool edge_action = IsEdgeAction(*command);
   if (edge_action && (!edge_state.owner || edge_state.working ||
                       !frame.ConsumeTransientUserActivation())) {
@@ -529,15 +637,12 @@ void RunSettingsUiCommand(content::RenderFrameHost& frame,
         "Select an Edge action in Settings while the browser owns Edge"));
     return;
   }
-  const auto* section = args.FindString("section");
-  if (*command == Command::kOpenThisMacSettings) {
-    std::move(reply).Run(OpenSettings(frame, GURL(kSettingsUrl),
-                                      section ? *section : std::string_view()));
-    return;
-  }
-  if (*command == Command::kOpenSharedSettings) {
+  if (*command == Command::kOpenThisMacSettings ||
+      *command == Command::kOpenSharedSettings) {
+    const auto* section = args.FindString("section");
     reply =
-        base::BindOnce(&OpenSharedSettingsIfCurrent, frame.GetWeakDocumentPtr(),
+        base::BindOnce(&OpenSettingsIfCurrent, frame.GetWeakDocumentPtr(),
+                       *command == Command::kOpenSharedSettings,
                        section ? *section : std::string(), std::move(reply));
   }
   const bool authorization = *command == Command::kCredentialAuthorize;
@@ -561,10 +666,16 @@ void RunSettingsUiCommand(content::RenderFrameHost& frame,
     if (!base::ThreadPool::PostTaskAndReplyWithResult(
             FROM_HERE, {base::MayBlock(), base::TaskPriority::USER_VISIBLE},
             base::BindOnce(
-                [](GURL origin) {
+                [](GURL origin, GURL caller_origin, GURL browser_edge_origin) {
+                  if (!caller_origin.is_empty() &&
+                      !IsUiOriginOverride(caller_origin) &&
+                      !IsConnectedSettingsOrigin(caller_origin, origin,
+                                                 browser_edge_origin)) {
+                    return false;
+                  }
                   return ReadBrowserEngineSession(origin).has_value();
                 },
-                edge_state.origin),
+                edge_state.origin, caller_origin, browser_edge_origin),
             base::BindOnce(&FinishEdgeAction, frame.GetWeakDocumentPtr(),
                            *command, edge_state.origin,
                            std::move(replies.first)))) {
@@ -576,11 +687,8 @@ void RunSettingsUiCommand(content::RenderFrameHost& frame,
   auto replies = base::SplitOnceCallback(std::move(reply));
   if (!base::ThreadPool::PostTaskAndReplyWithResult(
           FROM_HERE, {base::MayBlock(), base::TaskPriority::USER_VISIBLE},
-          base::BindOnce(
-              &RunBlocking, *command, std::move(args),
-              edge_state.owner && edge_state.enrolled && !edge_state.working
-                  ? edge_state.origin
-                  : GURL()),
+          base::BindOnce(&RunBlocking, *command, std::move(args),
+                         browser_edge_origin, caller_origin),
           base::BindOnce(&Finish, authorization, std::move(replies.first)))) {
     Finish(authorization, std::move(replies.second),
            SettingsUiError(kUnavailable));

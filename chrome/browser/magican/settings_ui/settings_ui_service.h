@@ -22,9 +22,11 @@ inline constexpr char kSettingsHost[] = "magican-settings";
 inline constexpr char kSettingsUrl[] = "chrome://magican-settings/";
 inline constexpr char kSettingsInvokeMessage[] = "magicanInvoke";
 
-// Shared with the Phase 0 Magican display alias on integration.
-GURL GetMagicanUiOrigin();
+// Structural check only. The document service additionally checks the browser
+// origin, document identity, and the current selected engine's connectivity.
 bool IsServerSettingsUrl(const GURL& url);
+void CheckServerSettingsOrigin(content::RenderFrameHost& frame,
+                               base::OnceCallback<void(bool)> reply);
 bool IsLocalSettingsUrl(const GURL& url);
 bool IsActiveRegularPrimaryFrame(content::RenderFrameHost& frame);
 
