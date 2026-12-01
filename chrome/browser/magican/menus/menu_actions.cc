@@ -1,0 +1,87 @@
+// Copyright 2026 The Chromium Authors
+// Use of this source code is governed by a BSD-style license that can be
+// found in the LICENSE file.
+
+#include "chrome/browser/magican/menus/menu_actions.h"
+
+#include <optional>
+#include <utility>
+
+#include "base/functional/bind.h"
+#include "base/logging.h"
+#include "base/time/time.h"
+#include "base/uuid.h"
+#include "base/values.h"
+#include "chrome/browser/magican/menus/contextual_assist_dom.h"
+#include "chrome/browser/magican/menus/host_gateway_client.h"
+#include "chrome/browser/magican/menus/menus_bridge.h"
+#include "content/public/browser/render_frame_host.h"
+
+namespace magican::menus {
+
+namespace {
+
+// The extension awaited its content script with no deadline
+// (contextual_assist_menu.js:121). A deadline is still needed here, so it is
+// generous; past it the frame counts as unverified.
+constexpr base::TimeDelta kAskContextTimeout = base::Seconds(2);
+
+void OnAskContext(MenuClick click, std::optional<base::DictValue> context) {
+  // Fail closed: the menu's saved selection may come from a password field
+  // or a region the page marked private, and only the page script can tell
+  // (contextual_assist_context.js:50-56, :128-147). Without its affirmative
+  // "not secure" answer (no answer in time, a frame it cannot run in, a
+  // script error), nothing is sent.
+  if (!context || context->FindBool("secure") != false) {
+    LOG(WARNING) << "magican menus: could not confirm the field is not "
+                    "secure, so Ask sent nothing";
+    return;
+  }
+  std::optional<base::DictValue> payload = BuildAskPayload(click, &*context);
+  if (!payload) {
+    // A secure field, or nothing to assist with: the extension returned
+    // without posting (contextual_assist_menu.js:122-124, :129).
+    return;
+  }
+  PostContextualAssistOpen(std::move(*payload));
+}
+
+}  // namespace
+
+void RunAskFromMenu(MenuClick click, content::GlobalRenderFrameHostId frame) {
+  content::RenderFrameHost* host = content::RenderFrameHost::FromID(frame);
+  // Only the automation profile's pages are read, as only its pages had the
+  // extension's content script.
+  if (!host || !IsAutomationProfile(host->GetBrowserContext())) {
+    return;
+  }
+  RunAssistScriptInFrame(host, AssistScript::kContext, kAskContextTimeout,
+                         base::BindOnce(&OnAskContext, std::move(click)));
+}
+
+void RunAskAboutPage(MenuClick click) {
+  std::optional<base::DictValue> payload = BuildAskPagePayload(click);
+  if (!payload) {
+    return;
+  }
+  PostContextualAssistOpen(std::move(*payload));
+}
+
+void RunSaveSelectionToNotes(MenuClick click) {
+  // One id per click, so Magician files a resent capture once
+  // (notes_capture_menu.js:59-69).
+  std::optional<base::DictValue> payload = BuildNotesPayload(
+      click, base::Uuid::GenerateRandomV4().AsLowercaseString());
+  if (!payload) {
+    // The selection vanished between the right-click and the dispatch
+    // (notes_capture_menu.js:73-77).
+    return;
+  }
+  AutomationLink* link = GetAutomationLink();
+  if (!link || !link->SendControlEvent(kSaveSelectionToNotesEvent, *payload)) {
+    LOG(WARNING) << "magican menus: no Magician control connection took the "
+                    "event, so the selection was not saved to Notes";
+  }
+}
+
+}  // namespace magican::menus

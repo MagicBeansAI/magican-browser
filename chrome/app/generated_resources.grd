@@ -646,6 +646,15 @@ are declared in tools/grit/grit_args.gni.
         <message name="IDS_CONTENT_CONTEXT_SAVE_TO_MEMORY_BANKS" desc="The name of the Save to Memory Banks command in the context menu">
           Save to Memory
         </message>
+        <message name="IDS_CONTENT_CONTEXT_MAGICAN_ASK" desc="Magican: the context menu item, shown for selected text or a text field, that opens the Magican assistant on it. Magican is a product name and is not translated.">
+          Magican
+        </message>
+        <message name="IDS_CONTENT_CONTEXT_MAGICAN_ASK_PAGE" desc="Magican: the context menu item that opens the Magican assistant on the current page. Magican is a product name and is not translated.">
+          Ask Magican about this page
+        </message>
+        <message name="IDS_CONTENT_CONTEXT_MAGICAN_SAVE_TO_NOTES" desc="Magican: the context menu item that saves the selected text to Magican Notes. Magican Notes is a product name and is not translated.">
+          Save selection to Magican Notes
+        </message>
         <message name="IDS_CONTENT_CONTEXT_ACCESSIBILITY_LABELS_DIALOG_TITLE" desc="The title of a dialog that asks whether to integrate the accessibility image labeling service of Google to Chrome.">
           Get image descriptions from Google?
         </message>
