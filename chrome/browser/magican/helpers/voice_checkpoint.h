@@ -58,9 +58,8 @@ class VoiceCheckpoint {
                      const Request& request,
                      const SendEvent& event);
   bool SendGesture(VoiceGesture gesture, const SendEvent& event);
-  bool BeginTransport(const Request& request,
-                      const SendEvent& event,
-                      bool require_hold);
+  void BeginTransport(bool require_hold);
+  bool FinishTransportStart(const Request& request, const SendEvent& event);
 
   std::string duty_;
   std::string wake_phrase_;
@@ -68,6 +67,7 @@ class VoiceCheckpoint {
   scoped_refptr<GestureQueue> gestures_;
   std::unique_ptr<BrowserVoiceTransport> transport_;
   bool active_ = false;
+  std::optional<bool> starting_hold_;
   bool capturing_ = false;
   bool microphone_prompt_ = false;
   bool pending_cancel_ = false;

@@ -191,3 +191,20 @@ Transcription uses Apple Speech's
 on-device file path. Synthesis returns WAV bytes in the existing JSON
 envelope. Caller disconnect, deadline and browser shutdown cancel work.
 A replacement can start while the prior child is being reaped.
+
+## Browser voice transport
+
+The initial regular browser profile registers the native voice transport.
+The voice checkpoint acquires microphone capture only after the selected
+engine acknowledges its session. Session registration, the control WebSocket
+and heartbeat run off the signed helper loop. The browser derives the fixed
+media paths from the selected local settings and the server-issued session ID.
+It reads the origin-bound engine credential quietly, refuses redirects and
+keeps the credential within the network owner.
+
+Releasing a hold before connection closes the pending turn without opening
+the microphone. Once capture starts, a release commits through the ordered
+control stream. Cancel, transport failure, engine changes and helper loss
+revoke the turn and clear buffered output. The transport closes its socket
+and attempts deletion of the bound session. The supervisor still launches
+under the existing helper checkpoint gate during coexistence.

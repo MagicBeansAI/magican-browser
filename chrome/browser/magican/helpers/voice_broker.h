@@ -16,6 +16,8 @@
 namespace magican::helpers {
 
 enum class VoiceGesture { kHoldStart, kHoldRelease, kCancel };
+enum class VoiceStart { kHold, kWake };
+enum class VoiceConnectionState { kIdle, kStarting, kReady, kFailed };
 
 struct VoiceOutput {
   enum class Kind { kBegin, kPcm, kEnd, kClear };
@@ -52,7 +54,9 @@ std::optional<BrowserVoiceEndpoint> GetBrowserVoiceEndpoint(
 class BrowserVoiceTransport {
  public:
   virtual ~BrowserVoiceTransport() = default;
-  virtual bool Begin(base::TimeTicks deadline) = 0;
+  virtual bool Begin(VoiceStart start, base::TimeTicks deadline) = 0;
+  virtual VoiceConnectionState state() const = 0;
+  // PCM from the helper is base64-encoded on the signed channel only.
   virtual bool SendAudio(std::string_view pcm, base::TimeTicks deadline) = 0;
   virtual bool Release(base::TimeTicks deadline) = 0;
   virtual std::optional<VoiceOutput> TakeOutput() = 0;

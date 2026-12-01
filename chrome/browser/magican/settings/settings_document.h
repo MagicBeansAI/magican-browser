@@ -70,6 +70,18 @@ base::expected<std::string, DocumentError> SettingsForCaller(
 // malformed settings. Callers validate the resulting filesystem path.
 std::string ReadRuntimeRoot(std::string_view on_disk);
 
+struct VoiceSettings {
+  std::string engine_origin;
+  std::string thread = "desktop-general";
+  std::string realtime_profile = "voice_realtime_openai_backend";
+  std::string ptt_mode = "recording";
+  std::string orb_mode = "hands_free";
+
+  bool operator==(const VoiceSettings&) const = default;
+};
+
+std::optional<VoiceSettings> ReadVoiceSettings(std::string_view on_disk);
+
 struct AssistPolicy {
   bool enabled = true;
   std::vector<std::string> excluded_apps;

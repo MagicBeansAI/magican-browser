@@ -15,6 +15,7 @@
 
 #include "base/json/json_reader.h"
 #include "base/json/json_writer.h"
+#include "base/strings/string_number_conversions.h"
 #include "base/strings/string_util.h"
 #include "base/values.h"
 
@@ -692,6 +693,55 @@ std::string ReadRuntimeRoot(std::string_view on_disk) {
     return {};
   }
   return root->decoded;
+}
+
+std::optional<VoiceSettings> ReadVoiceSettings(std::string_view on_disk) {
+  if (on_disk.size() > kMaxSettingsDocumentBytes) {
+    return std::nullopt;
+  }
+  auto doc = Parser(std::string(on_disk)).Parse();
+  if (!doc || DuplicateFields(*doc) || DisallowedApiKeysShape(*doc) ||
+      FindKey(*doc, "", "network")) {
+    return std::nullopt;
+  }
+  VoiceSettings settings;
+  const auto read = [&doc](const char* section, const char* key,
+                           std::string& value) {
+    const auto* field = FindField(*doc, section, key);
+    if (!field) {
+      return true;
+    }
+    if (!field->is_string || field->decoded.size() > 2048 ||
+        field->decoded.find('\0') != std::string::npos) {
+      return false;
+    }
+    value =
+        std::string(base::TrimWhitespaceASCII(field->decoded, base::TRIM_ALL));
+    return true;
+  };
+  if (!read("network", "engine_base_url", settings.engine_origin) ||
+      !read("voice", "default_thread_id", settings.thread) ||
+      !read("voice", "live_ptt_realtime_profile", settings.realtime_profile) ||
+      !read("voice", "voice_mode", settings.ptt_mode) ||
+      !read("orb", "voice_mode", settings.orb_mode)) {
+    return std::nullopt;
+  }
+  if (settings.engine_origin.empty()) {
+    int port = 3002;
+    if (const auto* field = FindField(*doc, "network", "magician_port");
+        field && (!base::StringToInt(RawValue(*doc, *field), &port) ||
+                  port < 1 || port > 65535)) {
+      return std::nullopt;
+    }
+    settings.engine_origin = "http://127.0.0.1:" + base::NumberToString(port);
+  }
+  if (settings.thread.empty()) {
+    settings.thread = VoiceSettings().thread;
+  }
+  if (settings.realtime_profile.empty()) {
+    settings.realtime_profile = VoiceSettings().realtime_profile;
+  }
+  return settings;
 }
 
 std::optional<AssistPolicy> ReadAssistPolicy(std::string_view on_disk) {

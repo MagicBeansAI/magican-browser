@@ -151,6 +151,7 @@ bool VoiceCheckpoint::HandleGesture(VoiceGesture gesture,
         .has_value();
   }
   if (gesture == VoiceGesture::kCancel) {
+    starting_hold_.reset();
     capturing_ = false;
     if (transport_) {
       transport_->Close();
@@ -161,9 +162,14 @@ bool VoiceCheckpoint::HandleGesture(VoiceGesture gesture,
     return true;
   }
   if (gesture == VoiceGesture::kHoldRelease) {
+    if (starting_hold_.value_or(false)) {
+      starting_hold_.reset();
+      transport_->Close();
+    }
     return !capturing_ || SendGesture(gesture, event);
   }
-  if (capturing_ || microphone_prompt_ || !gestures_->Holding()) {
+  if (starting_hold_.has_value() || capturing_ || microphone_prompt_ ||
+      !gestures_->Holding()) {
     return true;
   }
 
@@ -194,15 +200,27 @@ bool VoiceCheckpoint::HandleGesture(VoiceGesture gesture,
     capturing_ = Accepted(recording);
     return recording.has_value();
   }
-  return BeginTransport(request, event, /*require_hold=*/true);
+  BeginTransport(/*require_hold=*/true);
+  return true;
 }
 
-bool VoiceCheckpoint::BeginTransport(const Request& request,
-                                     const SendEvent& event,
-                                     bool require_hold) {
-  if (!transport_ || !transport_->Begin(base::TimeTicks::Now() + kVoiceIo)) {
+void VoiceCheckpoint::BeginTransport(bool require_hold) {
+  if (!transport_ || starting_hold_.has_value()) {
+    return;
+  }
+  if (transport_->Begin(require_hold ? VoiceStart::kHold : VoiceStart::kWake,
+                        base::TimeTicks::Now() + base::Seconds(15))) {
+    starting_hold_ = require_hold;
+  }
+}
+
+bool VoiceCheckpoint::FinishTransportStart(const Request& request,
+                                           const SendEvent& event) {
+  if (!starting_hold_.has_value() ||
+      transport_->state() != VoiceConnectionState::kReady) {
     return true;
   }
+  const bool require_hold = *std::exchange(starting_hold_, std::nullopt);
   const auto output =
       request.Run("voice.output.start", base::DictValue().Set("lease", lease_));
   if (!output) {
@@ -220,9 +238,8 @@ bool VoiceCheckpoint::Poll(const Request& request, const SendEvent& event) {
   if (!active_ || (duty_ != "ptt" && duty_ != "speech" && duty_ != "wake")) {
     return true;
   }
-  if (std::exchange(wake_pending_, false) && !capturing_ &&
-      !BeginTransport(request, event, /*require_hold=*/false)) {
-    return false;
+  if (std::exchange(wake_pending_, false) && !capturing_) {
+    BeginTransport(/*require_hold=*/false);
   }
   if (pending_transcript_) {
     auto text = std::exchange(pending_transcript_, std::nullopt);
@@ -254,6 +271,12 @@ bool VoiceCheckpoint::Poll(const Request& request, const SendEvent& event) {
   }
   if (!transport_) {
     return true;
+  }
+  if (transport_->state() == VoiceConnectionState::kFailed) {
+    return HandleGesture(VoiceGesture::kCancel, request, event);
+  }
+  if (!FinishTransportStart(request, event)) {
+    return false;
   }
   for (int count = 0; count < 4; ++count) {
     auto next = transport_->TakeOutput();
