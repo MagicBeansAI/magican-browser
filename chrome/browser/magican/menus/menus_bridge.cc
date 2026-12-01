@@ -6,6 +6,7 @@
 
 #include "base/command_line.h"
 #include "base/no_destructor.h"
+#include "chrome/browser/profiles/profile.h"
 #include "chrome/common/chrome_switches.h"
 #include "content/public/browser/browser_thread.h"
 
@@ -18,9 +19,9 @@ base::FilePath& RunDirectorySlot() {
   return *slot;
 }
 
-ControlEventSink*& SinkSlot() {
-  static ControlEventSink* sink = nullptr;
-  return sink;
+AutomationLink*& LinkSlot() {
+  static AutomationLink* link = nullptr;
+  return link;
 }
 
 }  // namespace
@@ -41,14 +42,24 @@ base::FilePath GetRunDirectory() {
   return RunDirectorySlot();
 }
 
-void SetControlEventSink(ControlEventSink* sink) {
+void SetAutomationLink(AutomationLink* link) {
   DCHECK_CURRENTLY_ON(content::BrowserThread::UI);
-  SinkSlot() = sink;
+  LinkSlot() = link;
 }
 
-ControlEventSink* GetControlEventSink() {
+AutomationLink* GetAutomationLink() {
   DCHECK_CURRENTLY_ON(content::BrowserThread::UI);
-  return SinkSlot();
+  return LinkSlot();
+}
+
+bool IsAutomationProfile(content::BrowserContext* context) {
+  AutomationLink* link = GetAutomationLink();
+  if (!link || !context) {
+    return false;
+  }
+  Profile* automation_profile = link->GetAutomationProfile();
+  return automation_profile &&
+         Profile::FromBrowserContext(context) == automation_profile;
 }
 
 }  // namespace magican::menus

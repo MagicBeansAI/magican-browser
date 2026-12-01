@@ -31,8 +31,8 @@ class MagicanMenuObserver : public RenderViewContextMenuObserver {
   ~MagicanMenuObserver() override;
 
   // Whether the items belong in menus of `context`: only with
-  // --magican-native-automation, and never off the record (the extension
-  // was not allowed in incognito).
+  // --magican-native-automation, and only in the automation profile, the one
+  // the extension lived in (never off the record).
   static bool ShouldShow(content::BrowserContext* context);
 
   // RenderViewContextMenuObserver:

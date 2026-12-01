@@ -70,8 +70,7 @@ MagicanMenuObserver::~MagicanMenuObserver() = default;
 
 // static
 bool MagicanMenuObserver::ShouldShow(content::BrowserContext* context) {
-  return context && IsNativeAutomationEnabled() &&
-         !Profile::FromBrowserContext(context)->IsOffTheRecord();
+  return IsNativeAutomationEnabled() && IsAutomationProfile(context);
 }
 
 void MagicanMenuObserver::InitMenu(const content::ContextMenuParams& params) {
@@ -112,7 +111,9 @@ bool MagicanMenuObserver::IsCommandIdEnabled(int command_id) {
 }
 
 void MagicanMenuObserver::ExecuteCommand(int command_id) {
-  if (!params_) {
+  // The automation profile may have been unloaded or replaced since the menu
+  // opened.
+  if (!params_ || !ShouldShow(proxy_->GetBrowserContext())) {
     return;
   }
   MenuClick click;

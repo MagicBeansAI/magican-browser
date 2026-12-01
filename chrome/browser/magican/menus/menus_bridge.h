@@ -10,6 +10,12 @@
 #include "base/files/file_path.h"
 #include "base/values.h"
 
+class Profile;
+
+namespace content {
+class BrowserContext;
+}  // namespace content
+
 // What the menus need from the browser.sock automation service, without
 // depending on it: the automation service depends on this target instead
 // (it serves the contextual-assist control methods from here).
@@ -33,21 +39,30 @@ bool IsNativeAutomationEnabled();
 void SetRunDirectory(const base::FilePath& run_directory);
 base::FilePath GetRunDirectory();
 
-// Sends browser-to-Magician events on the browser.sock control connections.
-// The automation host implements it. UI thread.
-class ControlEventSink {
+// What the menus need from the running automation service. The automation
+// host implements it. UI thread.
+class AutomationLink {
  public:
-  virtual ~ControlEventSink() = default;
+  virtual ~AutomationLink() = default;
 
   // Sends `method` with `params` to every open Magician control connection.
   // Returns false when none is open, so nothing was sent.
   virtual bool SendControlEvent(std::string_view method,
                                 const base::DictValue& params) = 0;
+
+  // The one profile automation works in (C2's pinned startup profile), or
+  // null while it is unloaded. The extension lived in that profile only.
+  virtual Profile* GetAutomationProfile() = 0;
 };
 
-// Registers the sink. It must stay alive until it is cleared with nullptr.
-void SetControlEventSink(ControlEventSink* sink);
-ControlEventSink* GetControlEventSink();
+// Registers the link. It must stay alive until it is cleared with nullptr.
+void SetAutomationLink(AutomationLink* link);
+AutomationLink* GetAutomationLink();
+
+// Whether `context` is the automation profile. False when automation is not
+// running or its profile is unloaded, so callers fail closed. Off-the-record
+// profiles are never it.
+bool IsAutomationProfile(content::BrowserContext* context);
 
 }  // namespace magican::menus
 

@@ -34,8 +34,13 @@ void OnAskContext(MenuClick click, std::optional<base::DictValue> context) {
 }  // namespace
 
 void RunAskFromMenu(MenuClick click, content::GlobalRenderFrameHostId frame) {
-  RunAssistScriptInFrame(content::RenderFrameHost::FromID(frame),
-                         AssistScript::kContext, kFrameAnswerTimeout,
+  content::RenderFrameHost* host = content::RenderFrameHost::FromID(frame);
+  // Only the automation profile's pages are read, as only its pages had the
+  // extension's content script.
+  if (!host || !IsAutomationProfile(host->GetBrowserContext())) {
+    return;
+  }
+  RunAssistScriptInFrame(host, AssistScript::kContext, kFrameAnswerTimeout,
                          base::BindOnce(&OnAskContext, std::move(click)));
 }
 
@@ -57,8 +62,8 @@ void RunSaveSelectionToNotes(MenuClick click) {
     // (notes_capture_menu.js:73-77).
     return;
   }
-  ControlEventSink* sink = GetControlEventSink();
-  if (!sink || !sink->SendControlEvent(kSaveSelectionToNotesEvent, *payload)) {
+  AutomationLink* link = GetAutomationLink();
+  if (!link || !link->SendControlEvent(kSaveSelectionToNotesEvent, *payload)) {
     LOG(WARNING) << "magican menus: Magician has no control connection open, "
                     "so the selection was not saved to Notes";
   }
