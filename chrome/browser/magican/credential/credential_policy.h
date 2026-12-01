@@ -44,9 +44,31 @@ inline constexpr char kSetupTokenHeader[] = "x-magician-setup-token";
 
 bool IsNamedKeychainService(std::string_view service);
 
-// 64 lowercase hex chars, the blake3 account both session stores use.
-// The browser does not re-hash the origin.
+// 64 lowercase hex characters. Engine and setup accounts are
+// `EngineKeychainAccount`. The browser derives that from the origin.
+// A client-supplied account is rejected. Edge accounts are
+// `EdgeKeychainAccount` and are not this shape.
 bool IsKeychainAccount(std::string_view account);
+
+// One-chunk BLAKE3, lowercase hex. Empty when `input` is longer than one
+// chunk (1024 bytes): the caller treats that as a malformed request rather
+// than a different hash.
+std::string Blake3Hex(std::string_view input);
+
+// Tauri engine-session origin: scheme, bracketed IPv6 host, and the port,
+// including the scheme default. `https://notes.example` is
+// `https://notes.example:443`.
+std::string CanonicalEngineOrigin(const ApiOrigin& origin);
+
+// 64 lowercase hex, or empty when the origin cannot be hashed.
+std::string EngineKeychainAccount(const ApiOrigin& origin);
+
+// WHATWG origin serialization. Default ports are omitted.
+// `https://notes.example:443` is `https://notes.example`.
+std::string CanonicalEdgeOrigin(const ApiOrigin& origin);
+
+// `origin:` plus the blake3 of `CanonicalEdgeOrigin`, or empty.
+std::string EdgeKeychainAccount(const ApiOrigin& origin);
 
 // scheme/host/port after ws→http and wss→https. http is only loopback.
 // Compared by components, so a default port may be written or omitted.
