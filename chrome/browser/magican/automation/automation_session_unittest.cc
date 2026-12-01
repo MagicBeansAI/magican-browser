@@ -865,6 +865,30 @@ TEST_F(MagicanAutomationSessionTest, TraceBodyIsCappedAndSentBeforeClose) {
   EXPECT_TRUE(observer.closed);
 }
 
+TEST_F(MagicanAutomationSessionTest, TraceCommandEvictionReportsGap) {
+  host_.AddTab(1, "https://a.example/");
+  host_.registry().Own("thread-1", 1);
+  const std::string token = host_.registry().GrantLane("thread-1");
+  Send(base::StrCat(
+      {R"({"id":0,"method":"Magican.hello","params":{"protocol":0,)",
+       R"("client":"agent-browser","lane":"thread-1","token":")", token,
+       R"("}})"}));
+  OtherConnection observer(&host_,
+                           PeerIdentity::Verified("com.magicbeans.magician"));
+  ASSERT_NO_FATAL_FAILURE(observer.ObserveLane(token));
+  const std::string session_id = AttachTo("T1");
+  ASSERT_FALSE(session_id.empty());
+  for (int id = 1000; id < 1513; ++id) {
+    Send(base::StrCat({R"({"id":)", base::NumberToString(id),
+                       R"(,"sessionId":")", session_id,
+                       R"(","method":"Page.getFrameTree"})"}));
+  }
+  ASSERT_EQ(1u, observer.received.size());
+  ASSERT_TRUE(observer.received[0].FindString("method"));
+  EXPECT_EQ("Magican.traceGap", *observer.received[0].FindString("method"));
+  EXPECT_EQ(1, observer.received[0].FindIntByDottedPath("params.dropped"));
+}
+
 TEST_F(MagicanAutomationSessionTest, RevokeEndsObservationWithoutTraceEnd) {
   const std::string token = host_.registry().GrantLane("thread-1");
   CreateSession(PeerIdentity::Verified("com.magicbeans.magician"));
