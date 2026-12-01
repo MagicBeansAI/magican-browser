@@ -25,6 +25,8 @@ source_set("side_panel") {
     "history_clusters/history_clusters_side_panel_coordinator.h",
     "history_clusters/history_clusters_tab_helper.cc",
     "history_clusters/history_clusters_tab_helper.h",
+    "magican/magican_side_panel_coordinator.cc",
+    "magican/magican_side_panel_coordinator.h",
     "reading_list/read_later_side_panel_web_view.cc",
     "reading_list/read_later_side_panel_web_view.h",
     "reading_list/reading_list_side_panel_coordinator.cc",
@@ -99,6 +101,7 @@ source_set("side_panel") {
     "//chrome/browser/contextual_tasks",
     "//chrome/browser/favicon",
     "//chrome/browser/glic",
+    "//chrome/browser/magican/bind_ticket",
     "//chrome/browser/media/webrtc",
     "//chrome/browser/new_tab_page",
     "//chrome/browser/performance_manager",
@@ -117,8 +120,10 @@ source_set("side_panel") {
     "//chrome/browser/ui/actions",
     "//chrome/browser/ui/animation",
     "//chrome/browser/ui/bookmarks",
+    "//chrome/browser/magican/automation:core",
     "//chrome/browser/ui/browser_window",
     "//chrome/browser/ui/extensions",
+    "//chrome/browser/ui/navigator",
     "//chrome/browser/ui/side_panel",
     "//chrome/browser/ui/tabs:tab_strip",
     "//chrome/browser/ui/tabs:tabs_public",
@@ -154,6 +159,7 @@ source_set("side_panel") {
     "//components/performance_manager",
     "//components/pref_registry",
     "//components/search",
+    "//components/sessions",
     "//components/strings:components_strings",
     "//components/strings:components_strings_grit",
     "//components/translate/core/browser",
@@ -247,14 +253,19 @@ source_set("interactive_ui_tests") {
 
 source_set("unit_tests") {
   testonly = true
-  sources = [ "tabs_from_other_devices/tabs_from_other_devices_side_panel_metrics_unittest.cc" ]
+  sources = [
+    "magican/magican_side_panel_coordinator_unittest.cc",
+    "tabs_from_other_devices/tabs_from_other_devices_side_panel_metrics_unittest.cc",
+  ]
   deps = [
     ":side_panel",
     "//base",
     "//base/test:test_support",
+    "//chrome/browser/magican/automation:core",
     "//chrome/browser/profiles:profile",
     "//chrome/test:test_support",
     "//content/test:test_support",
     "//testing/gtest",
+    "//url",
   ]
 }

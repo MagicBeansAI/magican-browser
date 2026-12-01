@@ -384,6 +384,7 @@ if (!is_android) {
       "//chrome/browser/ui/webui/omnibox_popup",
       "//chrome/browser/ui/webui/util",
       "//chrome/browser/undo",
+      "//chrome/common:constants",
       "//components/collaboration/public:features",
       "//components/commerce/core:metrics",
       "//components/multistep_filter/core:features",

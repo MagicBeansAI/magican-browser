@@ -344,6 +344,7 @@
   E(kActionSidePanelShowHistory, IDC_SHOW_HISTORY_SIDE_PANEL) \
   E(kActionSidePanelShowLens) \
   E(kActionSidePanelShowLensOverlayResults) \
+  E(kActionSidePanelShowMagican) \
   E(kActionSidePanelShowReadAnything) \
   E(kActionShowReadingModeSidePanel, IDC_SHOW_READING_MODE) \
   E(kActionShowReadingModeKeyboard, IDC_SHOW_READING_MODE_KEYBOARD) \

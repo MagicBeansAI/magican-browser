@@ -1,0 +1,219 @@
+// Copyright 2026 The Chromium Authors
+// Use of this source code is governed by a BSD-style license that can be
+// found in the LICENSE file.
+
+#ifndef CHROME_BROWSER_UI_VIEWS_SIDE_PANEL_MAGICAN_MAGICAN_SIDE_PANEL_COORDINATOR_H_
+#define CHROME_BROWSER_UI_VIEWS_SIDE_PANEL_MAGICAN_MAGICAN_SIDE_PANEL_COORDINATOR_H_
+
+#include <cstdint>
+#include <memory>
+#include <optional>
+#include <string>
+#include <string_view>
+
+#include "base/functional/callback_forward.h"
+#include "base/memory/raw_ptr.h"
+#include "base/memory/weak_ptr.h"
+#include "base/time/time.h"
+#include "chrome/browser/magican/bind_ticket/bind_ticket_store.h"
+#include "chrome/browser/ui/tabs/tab_change_type.h"
+#include "chrome/browser/ui/tabs/tab_strip_model_observer.h"
+#include "content/public/browser/web_contents_observer.h"
+#include "ui/base/unowned_user_data/scoped_unowned_user_data.h"
+#include "ui/base/window_open_disposition.h"
+#include "url/gurl.h"
+
+class BrowserWindowInterface;
+class Profile;
+class SidePanelEntryScope;
+class TabStripModel;
+struct TabStripSelectionChange;
+
+namespace blink {
+class WebInputEvent;
+}  // namespace blink
+
+namespace blink::mojom {
+class WindowFeatures;
+}  // namespace blink::mojom
+
+namespace content {
+class NavigationHandle;
+class NavigationThrottleRegistry;
+struct OpenURLParams;
+class WebContents;
+}  // namespace content
+
+namespace views {
+class View;
+}  // namespace views
+
+// Registers and manages the Magican SidePanelEntry when
+// --magican-native-automation is enabled. Hosts the UI-origin /side-panel page
+// inside an unprivileged views::WebView confined to the UI origin, and syncs
+// the active eligible tab id into the URL fragment (#tab=<int> or #tab=).
+class MagicanSidePanelCoordinator : public TabStripModelObserver,
+                                    public content::WebContentsObserver {
+ public:
+  explicit MagicanSidePanelCoordinator(BrowserWindowInterface* browser);
+  MagicanSidePanelCoordinator(const MagicanSidePanelCoordinator&) = delete;
+  MagicanSidePanelCoordinator& operator=(const MagicanSidePanelCoordinator&) =
+      delete;
+  ~MagicanSidePanelCoordinator() override;
+
+  DECLARE_USER_DATA(MagicanSidePanelCoordinator);
+  static MagicanSidePanelCoordinator* From(BrowserWindowInterface* browser);
+
+  static bool IsSupported(Profile* profile);
+
+  // Attaches a main-frame navigation throttle when `registry` belongs to a
+  // Magican side-panel WebContents.
+  static void MaybeAddNavigationThrottle(
+      content::NavigationThrottleRegistry& registry);
+
+  // Resolves `--magican-ui-origin` if valid HTTP(S) loopback (127.0.0.1 or
+  // localhost without userinfo/path/query/ref), otherwise defaults to
+  // http://127.0.0.1:3002.
+  static GURL ResolveUiOrigin(std::string_view raw_origin);
+
+  // True iff `url` stays on `ui_origin` over HTTP(S) without userinfo.
+  static bool IsAllowedNavigationUrl(const GURL& ui_origin, const GURL& url);
+
+  // A bind request names the tab and the document generation the page
+  // displayed, and a non-secret correlation nonce the reply echoes:
+  // "bind=<tab>&gen=<generation>&nonce=<nonce>" (contract v1 §4.6,
+  // amendment 7; A's request, 2 Dec 02:20).
+  struct BindTicketRequest {
+    int tab_id = 0;
+    uint64_t generation = 0;
+    std::string nonce;
+  };
+  // The request in `committed` when it is the panel page on the UI origin
+  // with a well-formed "bind=<positive int>&gen=<int>&nonce=<8-64 of
+  // [0-9A-Za-z_-]>" ref, in that order and nothing else; nullopt otherwise.
+  static std::optional<BindTicketRequest> ParseBindTicketRequest(
+      const GURL& ui_origin,
+      const GURL& committed);
+
+  // `tab_fragment` with "&gen=<generation>" appended when it names a tab
+  // ("tab=<int>"); "tab=" unchanged. The generation changes whenever the
+  // window's active tab or that tab's document changes, so a request can
+  // only name the document the page displayed at the click
+  // (swap-X3-C2-bindticket-r1 re-check, Critical).
+  static std::string WithDocumentGeneration(std::string_view tab_fragment,
+                                            uint64_t generation);
+
+  // The message the panel page receives for its bind request (contract v1
+  // §4.6, amendment 7): {"type":"magican.bindTicket","tabId":<int>,
+  // "ticket":"<32 hex>","nonce":"<request's nonce>"}, or "tabId":0,
+  // "ticket":null when no ticket was issued. "nonce" is present whenever
+  // the request carried a valid one. Delivered only by postMessage to the
+  // panel's own document, never in a URL (swap-X3-C2-bindticket-r1,
+  // Critical 2).
+  static std::string BindTicketMessage(int tab_id,
+                                       std::string_view ticket,
+                                       std::string_view nonce);
+
+  // The URL to load so the panel's committed `/side-panel` page carries
+  // `#<fragment>`, or nullopt when nothing should be pushed: the committed
+  // page is not the panel page on the UI origin, or the ref the page will
+  // end up with already equals `fragment`. That ref is `pending_ref`, the
+  // coordinator's own push still in flight (it lands after what is
+  // committed now), or else the committed ref. So a hash the page lost (a
+  // login round trip) is restored, a stale in-flight push is overtaken at
+  // once, and an identical push is never restarted while one is loading
+  // (contract v1 §4.6, amendment 6; swap-X3-p1panel-fixes I2).
+  static std::optional<GURL> FragmentPushTarget(
+      const GURL& ui_origin,
+      const GURL& committed,
+      std::optional<std::string_view> pending_ref,
+      std::string_view fragment);
+
+  // Computes the fragment ref without leading '#' ("tab=<int>" or "tab=").
+  // Ineligible tabs (non-HTTP(S), incognito, UI origin, or other Magician
+  // loopback URLs) produce "tab=".
+  static std::string FormatTabFragment(const GURL& ui_origin,
+                                       const GURL& committed_url,
+                                       const GURL& visible_url,
+                                       bool is_off_the_record,
+                                       int tab_id);
+
+  // Navigation confinement hooks invoked by MagicanSidePanelWebView and the
+  // navigation throttle.
+  bool AllowNavigation(content::NavigationHandle& handle, bool is_start);
+  content::WebContents* HandleOpenURLFromTab(
+      content::WebContents* source,
+      const content::OpenURLParams& params);
+  content::WebContents* HandleAddNewContents(
+      std::unique_ptr<content::WebContents> new_contents,
+      const GURL& target_url,
+      bool user_gesture);
+  void HandleCloseContents();
+
+  // TabStripModelObserver:
+  void OnTabStripModelChanged(TabStripModel* tab_strip_model,
+                              const TabStripModelChange& change,
+                              const TabStripSelectionChange& selection) override;
+  void OnTabChangedAt(tabs::TabInterface* tab,
+                      TabChangeType change_type) override;
+
+  // content::WebContentsObserver:
+  void DidFinishNavigation(
+      content::NavigationHandle* navigation_handle) override;
+  void DidGetUserInteraction(const blink::WebInputEvent& event) override;
+  void RenderFrameCreated(content::RenderFrameHost* render_frame_host) override;
+  void RenderFrameDeleted(content::RenderFrameHost* render_frame_host) override;
+  void WebContentsDestroyed() override;
+
+ private:
+  std::unique_ptr<views::View> CreateMagicanWebView(
+      SidePanelEntryScope& scope);
+
+  GURL GetUiOrigin() const;
+  GURL BuildSidePanelUrl(std::string_view fragment) const;
+  std::string CurrentTabFragment() const;
+  void UpdateTabFragment();
+  void ClearPendingPush();
+  // The active tab and its document when the user clicked in the panel
+  // (swap-X3-C2-bindticket-r1, Critical 1): a ticket is issued only for
+  // this, and only if the tab still shows it when the request arrives.
+  struct ClickSnapshot {
+    base::TimeTicks time;
+    int tab_id = 0;
+    uint64_t generation = 0;
+    magican::BindTicketDocument document;
+  };
+  // The generation of the active tab's current document (see
+  // WithDocumentGeneration); bumps it when that changed.
+  uint64_t DocumentGeneration(int tab_id, int64_t navigation_id) const;
+  // True when the panel's document has any subframe.
+  bool PanelHasSubframe();
+  // The eligible active tab now, with its profile in `profile`; nullopt if
+  // none or not eligible.
+  std::optional<ClickSnapshot> SnapshotActiveTab(Profile** profile) const;
+  // Answers the panel page's #bind request in `navigation_handle`.
+  void HandleBindTicketRequest(content::NavigationHandle* navigation_handle);
+  void OpenInBrowserTab(const GURL& url, bool user_gesture);
+  void DetachObservedWebContents();
+
+  const raw_ptr<BrowserWindowInterface> browser_;
+  // The coordinator's fragment push still in flight: its navigation id and
+  // ref. Cleared when that navigation finishes (committed or not), when the
+  // panel's WebContents is detached or goes away.
+  std::optional<int64_t> pending_push_id_;
+  std::string pending_push_ref_;
+  // The armed approval: the active tab and document at the user's input in
+  // the panel. A later input on the same document refreshes its time; one
+  // that sees another tab or document cancels it and arms nothing (C1, 2 Dec
+  // 01:50). Taken by the next bind request.
+  std::optional<ClickSnapshot> click_;
+  // DocumentGeneration's state: the last (tab, document) seen and its count.
+  mutable int generation_tab_ = 0;
+  mutable int64_t generation_navigation_ = 0;
+  mutable uint64_t generation_ = 0;
+  ui::ScopedUnownedUserData<MagicanSidePanelCoordinator>
+      scoped_unowned_user_data_;
+  base::WeakPtrFactory<MagicanSidePanelCoordinator> weak_factory_{this};
+};
+
+#endif  // CHROME_BROWSER_UI_VIEWS_SIDE_PANEL_MAGICAN_MAGICAN_SIDE_PANEL_COORDINATOR_H_

@@ -68,6 +68,7 @@ chromium-metrics-reviews@google.com.
   <variant name="HistoryClusters" summary="history clusters"/>
   <variant name="Lens" summary="lens"/>
   <variant name="LensOverlayResults" summary="lens overlay results"/>
+  <variant name="Magican" summary="magican"/>
   <variant name="MerchantTrust" summary="merchant trust"/>
   <variant name="Performance" summary="performance"/>
   <variant name="ReadAnything" summary="read anything"/>

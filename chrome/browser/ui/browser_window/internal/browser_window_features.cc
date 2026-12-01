@@ -152,6 +152,7 @@
 #include "chrome/browser/ui/views/side_panel/comments/comments_side_panel_coordinator.h"
 #include "chrome/browser/ui/views/side_panel/history/history_side_panel_coordinator.h"
 #include "chrome/browser/ui/views/side_panel/history_clusters/history_clusters_side_panel_coordinator.h"
+#include "chrome/browser/ui/views/side_panel/magican/magican_side_panel_coordinator.h"
 #include "chrome/browser/ui/views/side_panel/reading_list/reading_list_side_panel_coordinator.h"
 #include "chrome/browser/ui/views/side_panel/side_panel_coordinator.h"
 #include "chrome/browser/ui/views/side_panel/tabs_from_other_devices/tabs_from_other_devices_side_panel_coordinator.h"
@@ -923,6 +924,12 @@ void BrowserWindowFeatures::InitPostWindowConstruction(
               .CreateInstance<TabsFromOtherDevicesSidePanelCoordinator>(
                   *browser, browser, profile);
     }
+
+    if (MagicanSidePanelCoordinator::IsSupported(profile)) {
+      magican_side_panel_coordinator_ =
+          GetUserDataFactory().CreateInstance<MagicanSidePanelCoordinator>(
+              *browser, browser);
+    }
   }
 
   reading_list_side_panel_coordinator_ =
@@ -1202,6 +1209,7 @@ void BrowserWindowFeatures::TearDownPreBrowserWindowDestruction() {
   history_side_panel_coordinator_.reset();
   history_clusters_side_panel_coordinator_.reset();
   comments_side_panel_coordinator_.reset();
+  magican_side_panel_coordinator_.reset();
   bookmarks_side_panel_coordinator_.reset();
   // TODO(crbug.com/346148093): This logic should not be gated behind a
   // conditional.

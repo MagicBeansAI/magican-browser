@@ -45,6 +45,10 @@
 #include "chrome/browser/ui/login/login_navigation_throttle.h"
 #include "chrome/browser/ui/passwords/password_manager_navigation_throttle.h"
 #include "chrome/browser/ui/passwords/well_known_change_password_navigation_throttle.h"
+#if BUILDFLAG(IS_WIN) || BUILDFLAG(IS_MAC) || BUILDFLAG(IS_LINUX) || \
+    BUILDFLAG(IS_CHROMEOS)
+#include "chrome/browser/ui/views/side_panel/magican/magican_side_panel_coordinator.h"
+#endif
 #include "chrome/browser/ui/web_applications/navigation_capturing_redirection_throttle.h"
 #include "chrome/common/chrome_features.h"
 #include "chrome/common/chrome_switches.h"
@@ -636,6 +640,11 @@ void CreateAndAddChromeThrottlesForNavigation(
   glic::GlicGuestNavigationThrottle::MaybeCreateAndAdd(registry);
 
   pwc::PwcNavigationThrottle::MaybeCreateAndAdd(registry);
+
+#if BUILDFLAG(IS_WIN) || BUILDFLAG(IS_MAC) || BUILDFLAG(IS_LINUX) || \
+    BUILDFLAG(IS_CHROMEOS)
+  MagicanSidePanelCoordinator::MaybeAddNavigationThrottle(registry);
+#endif
 }
 
 void CreateAndAddChromeThrottlesForCommitWithoutUrlLoader(
@@ -654,6 +663,11 @@ void CreateAndAddChromeThrottlesForCommitWithoutUrlLoader(
   pwc::PwcNavigationThrottle::MaybeCreateAndAdd(registry);
 
   glic::GlicGuestNavigationThrottle::MaybeCreateAndAdd(registry);
+
+#if BUILDFLAG(IS_WIN) || BUILDFLAG(IS_MAC) || BUILDFLAG(IS_LINUX) || \
+    BUILDFLAG(IS_CHROMEOS)
+  MagicanSidePanelCoordinator::MaybeAddNavigationThrottle(registry);
+#endif
 
 #if !BUILDFLAG(ENABLE_EXTENSIONS_CORE) && BUILDFLAG(ENABLE_GUEST_VIEW)
   guest_view::MaybeCreateAndAddSlimWebViewNavigationThrottle(registry);
