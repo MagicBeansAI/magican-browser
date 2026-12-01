@@ -11,12 +11,17 @@
 #include "base/memory/ref_counted.h"
 #include "base/task/sequenced_task_runner.h"
 #include "chrome/common/chrome_isolated_world_ids.h"
+#include "extensions/buildflags/buildflags.h"
 #include "content/public/browser/render_frame_host.h"
 #include "content/public/browser/web_contents.h"
 #include "url/gurl.h"
 #include "url/origin.h"
 #include "url/scheme_host_port.h"
 #include "url/url_constants.h"
+
+#if BUILDFLAG(ENABLE_EXTENSIONS)
+#include "extensions/common/extension_urls.h"
+#endif
 
 namespace magican::menus {
 
@@ -116,20 +121,31 @@ bool IsScriptableUrl(const GURL& url) {
   return url.SchemeIsHTTPOrHTTPS() || url.SchemeIsFile();
 }
 
+bool IsWebstorePage(const GURL& url) {
+#if BUILDFLAG(ENABLE_EXTENSIONS)
+  return extension_urls::IsWebstoreDomain(url);
+#else
+  return false;
+#endif
+}
+
 bool IsScriptableFrame(const content::RenderFrameHost& frame) {
   const GURL& url = frame.GetLastCommittedURL();
   if (IsScriptableUrl(url)) {
-    return true;
+    return !IsWebstorePage(url);
   }
   if (!url.SchemeIs(url::kAboutScheme) && !url.SchemeIs(url::kDataScheme) &&
       !url.SchemeIsBlob() && !url.SchemeIsFileSystem()) {
     return false;
   }
-  const std::string& scheme = frame.GetLastCommittedOrigin()
-                                  .GetTupleOrPrecursorTupleIfOpaque()
-                                  .scheme();
-  return scheme == url::kHttpScheme || scheme == url::kHttpsScheme ||
-         scheme == url::kFileScheme;
+  const url::SchemeHostPort& tuple =
+      frame.GetLastCommittedOrigin().GetTupleOrPrecursorTupleIfOpaque();
+  const std::string& scheme = tuple.scheme();
+  if (scheme != url::kHttpScheme && scheme != url::kHttpsScheme &&
+      scheme != url::kFileScheme) {
+    return false;
+  }
+  return !IsWebstorePage(tuple.GetURL());
 }
 
 void RunAssistScriptInFrame(content::RenderFrameHost* frame,

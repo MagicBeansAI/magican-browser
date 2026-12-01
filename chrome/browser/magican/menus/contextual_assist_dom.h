@@ -38,10 +38,16 @@ using FrameAnswerCallback =
 // <all_urls> pattern covers http, https and file.
 bool IsScriptableUrl(const GURL& url);
 
+// Whether `url` is a Chrome Web Store page, which no extension may script or
+// capture (ChromeExtensionsClient::IsScriptableURL,
+// chrome_extensions_client.cc:154-165; PermissionsData::IsRestrictedUrl).
+bool IsWebstorePage(const GURL& url);
+
 // Whether it ran in `frame`: a scriptable URL, or, through
 // match_origin_as_fallback (manifest.json:60), an about:, data:, blob: or
 // filesystem: document whose origin, or the origin that created it, is
-// http, https or file. An about:blank rich-text editor frame is one.
+// http, https or file. An about:blank rich-text editor frame is one. Never
+// a Web Store page, by URL or by that origin.
 bool IsScriptableFrame(const content::RenderFrameHost& frame);
 
 // Runs `which` in `frame`. Answers once, on a later task: the script's

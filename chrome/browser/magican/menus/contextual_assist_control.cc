@@ -248,7 +248,11 @@ void CaptureContextualAssistTab(Profile* profile,
   std::string refusal;
   if (!visible || !visible->GetContents()) {
     refusal = "No active web contents to capture";
-  } else if (!IsHttpUrl(visible->GetContents()->GetLastCommittedURL())) {
+  } else if (const GURL& visible_url =
+                 visible->GetContents()->GetLastCommittedURL();
+             !IsHttpUrl(visible_url) || IsWebstorePage(visible_url)) {
+    // The Web Store needs an explicit activeTab grant to be captured
+    // (permissions_data.cc:603-632); the extension had none.
     refusal = "Cannot access contents of the page";
   }
   if (!refusal.empty()) {

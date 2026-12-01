@@ -7,6 +7,8 @@
 # Notes menus, plus the DOM probe and visible-tab capture Magician drives over
 # browser.sock. Design: plans/work/out/design-P1menus.md.
 
+import("//extensions/buildflags/buildflags.gni")
+
 assert(!is_android)
 
 source_set("menus") {
@@ -50,6 +52,7 @@ source_set("menus") {
     "//components/sessions",
     "//components/tabs:public",
     "//components/viz/common",
+    "//extensions/buildflags",
     "//net",
     "//services/network/public/cpp",
     "//services/network/public/mojom",
@@ -59,6 +62,11 @@ source_set("menus") {
     "//ui/gfx",
     "//ui/gfx/codec",
   ]
+
+  if (enable_extensions) {
+    # extension_urls: the Web Store hosts no extension may script or capture.
+    deps += [ "//extensions/common" ]
+  }
 }
 
 source_set("unit_tests") {
@@ -68,6 +76,7 @@ source_set("unit_tests") {
     ":menus",
     "//base",
     "//content/public/browser",
+    "//extensions/buildflags",
     "//testing/gtest",
     "//third_party/blink/public:blink_headers",
     "//url",

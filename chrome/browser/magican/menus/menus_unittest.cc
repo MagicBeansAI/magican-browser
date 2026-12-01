@@ -11,6 +11,7 @@
 #include "chrome/browser/magican/menus/contextual_assist_dom.h"
 #include "chrome/browser/magican/menus/host_gateway_client.h"
 #include "content/public/browser/context_menu_params.h"
+#include "extensions/buildflags/buildflags.h"
 #include "testing/gtest/include/gtest/gtest.h"
 #include "third_party/blink/public/mojom/context_menu/context_menu.mojom.h"
 #include "url/gurl.h"
@@ -232,6 +233,15 @@ TEST(MagicanMenusTest, ScriptableUrls) {
   EXPECT_FALSE(IsScriptableUrl(GURL("chrome://settings/")));
   EXPECT_FALSE(IsScriptableUrl(GURL("about:blank")));
 }
+
+#if BUILDFLAG(ENABLE_EXTENSIONS)
+TEST(MagicanMenusTest, WebstorePagesAreOffLimits) {
+  EXPECT_TRUE(IsWebstorePage(GURL("https://chromewebstore.google.com/")));
+  EXPECT_TRUE(
+      IsWebstorePage(GURL("https://chromewebstore.google.com/detail/abc")));
+  EXPECT_FALSE(IsWebstorePage(GURL("https://example.com/")));
+}
+#endif
 
 TEST(MagicanMenusTest, HostTokenParsing) {
   const std::string token(64, 'a');
