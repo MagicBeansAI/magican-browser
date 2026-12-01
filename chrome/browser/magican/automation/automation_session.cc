@@ -97,8 +97,6 @@ std::string_view BindRefusalMessage(BindRefusal refusal) {
       return "the tab is a Magician page";
     case BindRefusal::kOwnedByAnotherLane:
       return "the tab belongs to another lane";
-    case BindRefusal::kNotActive:
-      return "the tab is not the active tab in its window";
   }
   NOTREACHED();
 }

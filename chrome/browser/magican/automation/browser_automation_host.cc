@@ -619,7 +619,6 @@ base::expected<TabTarget, BindRefusal> BrowserAutomationHost::BindTab(
   // (contextual_assist_control.cc FindTab).
   Profile* profile = AutomationProfile();
   content::WebContents* contents = nullptr;
-  bool active = false;
   if (profile) {
     for (BrowserWindowInterface* window : GetAllBrowserWindowInterfaces()) {
       if (window->GetProfile() != profile) {
@@ -630,7 +629,6 @@ base::expected<TabTarget, BindRefusal> BrowserAutomationHost::BindTab(
             sessions::SessionTabHelper::IdForTab(tab->GetContents()).id() ==
                 tab_id) {
           contents = tab->GetContents();
-          active = tab->IsActivated();
           break;
         }
       }
@@ -653,14 +651,6 @@ base::expected<TabTarget, BindRefusal> BrowserAutomationHost::BindTab(
   // http(s) only, as the extension's bind (cdp_proxy.rs:529-596).
   if (!committed.SchemeIsHTTPOrHTTPS()) {
     return base::unexpected(BindRefusal::kNotHttp);
-  }
-  // The click's authority covers the window's active tab only (§4.6). The
-  // panel's #tab= can still name the previous tab while it settles after a
-  // fast switch; that tab is no longer active here, so it is refused, not
-  // bound (swap-X3-p1panel-fixes I1). A switch away between the click and
-  // this call is refused too; the user starts again.
-  if (!active) {
-    return base::unexpected(BindRefusal::kNotActive);
   }
   std::optional<TabTarget> target = TargetFor(contents);
   if (!target) {
