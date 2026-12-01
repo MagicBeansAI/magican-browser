@@ -70,6 +70,9 @@ constexpr auto kDeniedOnSessions = base::MakeFixedFlatSet<std::string_view>({
     // the lane detaches (inspector_emulation_agent.cc:595-602,
     // thread_cpu_throttler.cc:91-146). No client uses it.
     "Emulation.setCPUThrottlingRate",
+    // While on, the user's drag-and-drop in the tab goes to the client
+    // instead of the page. No client uses it.
+    "Input.setInterceptDrags",
     // Cookie scope B2: wipe every cookie the user has, on any session
     // (network_handler.cc, storage_handler.cc:491-505).
     "Network.clearBrowserCookies",
