@@ -7,6 +7,7 @@
 #include <cmath>
 #include <utility>
 
+#include "base/notreached.h"
 #include "base/numerics/safe_conversions.h"
 
 namespace magican::automation {
@@ -56,6 +57,34 @@ LaneCommand& LaneCommand::operator=(const LaneCommand&) = default;
 LaneCommand::LaneCommand(LaneCommand&&) = default;
 LaneCommand& LaneCommand::operator=(LaneCommand&&) = default;
 LaneCommand::~LaneCommand() = default;
+
+std::string_view ExecutionControlActionName(ExecutionControlAction action) {
+  switch (action) {
+    case ExecutionControlAction::kStop:
+      return "stop";
+    case ExecutionControlAction::kCancel:
+      return "cancel";
+    case ExecutionControlAction::kResume:
+      return "resume";
+    case ExecutionControlAction::kDone:
+      return "done";
+    case ExecutionControlAction::kKeepTrying:
+      return "keep_trying";
+  }
+  NOTREACHED();
+}
+
+base::DictValue ExecutionControlParams(std::string_view request_id,
+                                       std::string_view lane,
+                                       std::string_view execution_id,
+                                       ExecutionControlAction action) {
+  base::DictValue params;
+  params.Set("requestId", request_id);
+  params.Set("lane", lane);
+  params.Set("executionId", execution_id);
+  params.Set("action", ExecutionControlActionName(action));
+  return params;
+}
 
 std::optional<LaneRunStatus> ParseLaneRunStatus(std::string_view status) {
   if (status == "running") {

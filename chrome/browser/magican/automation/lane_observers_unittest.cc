@@ -103,6 +103,23 @@ TEST(MagicanLaneObserversTest, NewExecutionReplacesStatus) {
   observers.RemoveStatusObserver(&log);
 }
 
+// Contract v1 §5.2.
+TEST(MagicanLaneObserversTest, ExecutionControlParams) {
+  base::DictValue params = ExecutionControlParams(
+      "r-1", "thread-1", "e1", ExecutionControlAction::kKeepTrying);
+  EXPECT_EQ("r-1", *params.FindString("requestId"));
+  EXPECT_EQ("thread-1", *params.FindString("lane"));
+  EXPECT_EQ("e1", *params.FindString("executionId"));
+  EXPECT_EQ("keep_trying", *params.FindString("action"));
+  EXPECT_EQ(4u, params.size());
+  EXPECT_EQ("stop", ExecutionControlActionName(ExecutionControlAction::kStop));
+  EXPECT_EQ("cancel",
+            ExecutionControlActionName(ExecutionControlAction::kCancel));
+  EXPECT_EQ("resume",
+            ExecutionControlActionName(ExecutionControlAction::kResume));
+  EXPECT_EQ("done", ExecutionControlActionName(ExecutionControlAction::kDone));
+}
+
 TEST(MagicanLaneObserversTest, StatusNames) {
   EXPECT_EQ(LaneRunStatus::kRunning, ParseLaneRunStatus("running"));
   EXPECT_EQ(LaneRunStatus::kWaitingUser, ParseLaneRunStatus("waiting_user"));

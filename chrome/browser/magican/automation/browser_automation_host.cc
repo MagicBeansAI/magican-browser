@@ -14,6 +14,7 @@
 #include "base/strings/strcat.h"
 #include "base/strings/utf_string_conversions.h"
 #include "base/task/single_thread_task_runner.h"
+#include "base/uuid.h"
 #include "base/version_info/version_info.h"
 #include "chrome/browser/browser_process.h"
 #include "chrome/browser/magican/automation/cookie_scope.h"
@@ -222,6 +223,23 @@ BrowserAutomationHost::~BrowserAutomationHost() {
   if (magican::menus::GetAutomationLink() == this) {
     magican::menus::SetAutomationLink(nullptr);
   }
+}
+
+std::optional<std::string> BrowserAutomationHost::RequestExecutionControl(
+    const std::string& lane,
+    const std::string& execution_id,
+    ExecutionControlAction action) {
+  const LaneStatus* status = registry_.observers().GetStatus(lane);
+  if (control_sessions_.empty() || !status ||
+      status->execution_id != execution_id) {
+    return std::nullopt;
+  }
+  std::string request_id = base::Uuid::GenerateRandomV4().AsLowercaseString();
+  // Every control connection that said hello; Magician dedupes on requestId.
+  SendControlEvent(
+      "Magican.executionControlRequested",
+      ExecutionControlParams(request_id, lane, execution_id, action));
+  return request_id;
 }
 
 bool BrowserAutomationHost::ContextualAssistAvailable() {

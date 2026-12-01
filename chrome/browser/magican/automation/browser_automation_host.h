@@ -85,6 +85,20 @@ class BrowserAutomationHost : public AutomationHost,
   // ProfileObserver:
   void OnProfileWillBeDestroyed(Profile* profile) override;
 
+  // Contract v1 §5.2, §9.3: X2's overlay asks for a control action after it
+  // checked the click. Sends Magican.executionControlRequested to every
+  // control connection and returns its requestId; nullopt, sending nothing,
+  // when no control connection is open or `execution_id` is not the lane's
+  // current run. Clearing a pending button (on the lane's next status, or
+  // after 10 s) is the caller's. UI thread.
+  std::optional<std::string> RequestExecutionControl(
+      const std::string& lane,
+      const std::string& execution_id,
+      ExecutionControlAction action);
+  // Whether a Magician control connection is open (else the overlay shows
+  // its controls disabled).
+  bool HasControlConnection() const { return !control_sessions_.empty(); }
+
   // LaneStatusObserver: the group title's ⏸/✓ mark follows the run.
   void OnLaneStatusChanged(const LaneStatus& status) override;
   void OnLaneStatusCleared(const std::string& lane) override;

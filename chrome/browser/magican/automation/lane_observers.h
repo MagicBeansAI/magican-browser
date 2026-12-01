@@ -41,6 +41,24 @@ enum class LaneRunStatus {
   kFailed,
 };
 
+// What the user asked of the run from the overlay (contract v1 §5.2).
+enum class ExecutionControlAction {
+  kStop,
+  kCancel,
+  kResume,
+  kDone,
+  kKeepTrying,
+};
+
+// The wire name: stop, cancel, resume, done or keep_trying.
+std::string_view ExecutionControlActionName(ExecutionControlAction action);
+
+// Magican.executionControlRequested's params (contract v1 §5.2).
+base::DictValue ExecutionControlParams(std::string_view request_id,
+                                       std::string_view lane,
+                                       std::string_view execution_id,
+                                       ExecutionControlAction action);
+
 // Magican.setLaneStatus's `status` (contract v1 §4.5); nullopt for anything
 // else.
 std::optional<LaneRunStatus> ParseLaneRunStatus(std::string_view status);
