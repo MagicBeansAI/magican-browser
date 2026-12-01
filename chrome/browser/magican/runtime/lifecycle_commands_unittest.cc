@@ -43,11 +43,15 @@ TEST(MagicanLifecycleCommands, NamesAreTauriInvokeNames) {
   EXPECT_FALSE(LifecycleCommandFromName("").has_value());
 }
 
-TEST(MagicanLifecycleCommands, OnlyStatusIsReadOnly) {
+// C1's Q7 gate covers approve_setup, install, uninstall, free_ports and
+// restart_with_new_config, none of which this slice has; start, stop and
+// restart stay ungated (self r1 M1). The gated path gets its tests with
+// free_ports in slice 2.
+TEST(MagicanLifecycleCommands, NoSliceOneCommandNeedsAClick) {
   EXPECT_FALSE(IsStateChanging(LifecycleCommand::kGetStatus));
-  EXPECT_TRUE(IsStateChanging(LifecycleCommand::kStartContainer));
-  EXPECT_TRUE(IsStateChanging(LifecycleCommand::kStopContainer));
-  EXPECT_TRUE(IsStateChanging(LifecycleCommand::kRestartContainer));
+  EXPECT_FALSE(IsStateChanging(LifecycleCommand::kStartContainer));
+  EXPECT_FALSE(IsStateChanging(LifecycleCommand::kStopContainer));
+  EXPECT_FALSE(IsStateChanging(LifecycleCommand::kRestartContainer));
 }
 
 TEST(MagicanLifecycleCommands, StatusNeedsNoActivation) {
@@ -57,16 +61,15 @@ TEST(MagicanLifecycleCommands, StatusNeedsNoActivation) {
   EXPECT_EQ(activation.consumed, 0);
 }
 
-TEST(MagicanLifecycleCommands, StateChangesConsumeOneActivation) {
-  Activation activation;
+TEST(MagicanLifecycleCommands, StartStopRestartSpendNoClick) {
+  Activation activation{.granted = false};
   EXPECT_EQ(Decide("restart_container", nullptr, activation),
             LifecycleCommand::kRestartContainer);
-  EXPECT_EQ(activation.consumed, 1);
-
-  activation.granted = false;
   EXPECT_EQ(Decide("stop_container", nullptr, activation),
-            base::unexpected(InvokeRefusal::kNeedsUserActivation));
-  EXPECT_EQ(activation.consumed, 2);
+            LifecycleCommand::kStopContainer);
+  EXPECT_EQ(Decide("start_container", nullptr, activation),
+            LifecycleCommand::kStartContainer);
+  EXPECT_EQ(activation.consumed, 0);
 }
 
 TEST(MagicanLifecycleCommands, UnknownAndUnlistedAreRefusedAlike) {
@@ -80,7 +83,7 @@ TEST(MagicanLifecycleCommands, UnknownAndUnlistedAreRefusedAlike) {
   EXPECT_EQ(activation.consumed, 0);
 }
 
-TEST(MagicanLifecycleCommands, ArgumentsAreRefusedBeforeTheClickIsSpent) {
+TEST(MagicanLifecycleCommands, ArgumentsMustBeEmpty) {
   Activation activation;
   const base::Value none;
   const base::Value empty(base::Value::Type::DICT);
@@ -88,12 +91,11 @@ TEST(MagicanLifecycleCommands, ArgumentsAreRefusedBeforeTheClickIsSpent) {
   const base::Value list(base::Value::Type::LIST);
   EXPECT_TRUE(Decide("start_container", &none, activation).has_value());
   EXPECT_TRUE(Decide("start_container", &empty, activation).has_value());
-  EXPECT_EQ(activation.consumed, 2);
   EXPECT_EQ(Decide("start_container", &given, activation),
             base::unexpected(InvokeRefusal::kBadArguments));
   EXPECT_EQ(Decide("get_status", &list, activation),
             base::unexpected(InvokeRefusal::kBadArguments));
-  EXPECT_EQ(activation.consumed, 2);
+  EXPECT_EQ(activation.consumed, 0);
 }
 
 TEST(MagicanLifecycleCommands, RefusalTextNeverEchoes) {

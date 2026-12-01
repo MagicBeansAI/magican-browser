@@ -40,7 +40,7 @@ TEST(MagicanRuntimeStatus, ReadsTheFieldsGetStatusUses) {
       "[general]\ncontainer_image = \"img:1\"\n"
       "manage_runtime_stack = false\n"
       "[network]\nmagician_port = 4002\nmagicutor_port = 4003\n"
-      "engine_base_url = \"  https://engine.example.com//  \"\n");
+      "engine_base_url = \"  https://engine.example.com/  \"\n");
   EXPECT_EQ(config.container_image, "img:1");
   EXPECT_FALSE(config.manage_runtime_stack);
   EXPECT_EQ(config.magician_port, 4002);
@@ -54,6 +54,10 @@ TEST(MagicanRuntimeStatus, ReadsTheFieldsGetStatusUses) {
 
 TEST(MagicanRuntimeStatus, AnyBadFieldFallsBackToEveryDefault) {
   for (const char* toml : {
+           // A path after the origin is refused, as Tauri's config.rs:841.
+           "[network]\nengine_base_url = \"https://h.example//\"\n",
+           // A relative data folder is refused, as config.rs:732-746.
+           "[general]\nruntime_root = \"relative/dir\"\n",
            "[general]\ncontainer_image = 5\nmanage_runtime_stack = false\n",
            "[general]\nmanage_runtime_stack = \"no\"\n",
            "[network]\nmagician_port = 70000\n",
@@ -143,7 +147,8 @@ TEST(MagicanRuntimeStatus, HealthMatchesCheckServiceHealth) {
   EXPECT_FALSE(IsHealthyResponse(0, std::nullopt));
   EXPECT_FALSE(IsHealthyResponse(503, std::string("{}")));
   EXPECT_FALSE(IsHealthyResponse(302, std::nullopt));
-  EXPECT_TRUE(IsHealthyResponse(200, std::nullopt));
+  // An unreadable or oversized body is not healthy (self r1 M6).
+  EXPECT_FALSE(IsHealthyResponse(200, std::nullopt));
   EXPECT_TRUE(IsHealthyResponse(200, std::string("not json")));
   EXPECT_TRUE(IsHealthyResponse(204, std::string()));
   EXPECT_TRUE(IsHealthyResponse(200, std::string("{}")));

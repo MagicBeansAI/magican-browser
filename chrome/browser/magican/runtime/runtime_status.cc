@@ -93,13 +93,22 @@ bool EngineOriginValid(const RuntimeConfig& config) {
 RuntimeConfig ParseRuntimeConfig(std::string_view toml) {
   RuntimeConfig parsed;
   std::string engine_base_url;
+  std::string runtime_root;
   if (!ReadString(toml, "general", "container_image",
                   &parsed.container_image) ||
       !ReadBool(toml, "general", "manage_runtime_stack",
                 &parsed.manage_runtime_stack) ||
       !ReadPort(toml, "network", "magician_port", &parsed.magician_port) ||
       !ReadPort(toml, "network", "magicutor_port", &parsed.magicutor_port) ||
-      !ReadString(toml, "network", "engine_base_url", &engine_base_url)) {
+      !ReadString(toml, "network", "engine_base_url", &engine_base_url) ||
+      !ReadString(toml, "general", "runtime_root", &runtime_root)) {
+    return RuntimeConfig();
+  }
+  // Tauri refuses a relative data folder and falls back to every default
+  // (config.rs:732-746, :1051).
+  const std::string_view root =
+      base::TrimWhitespaceASCII(runtime_root, base::TRIM_ALL);
+  if (!root.empty() && !root.starts_with('/')) {
     return RuntimeConfig();
   }
   parsed.engine_base_url =
@@ -226,8 +235,11 @@ bool IsHealthyResponse(int http_status,
   if (http_status < 200 || http_status > 299) {
     return false;
   }
+  // No body: a read error or one over the size cap. Tauri reads the whole
+  // body and checks its status, so an unreadable one is not healthy
+  // (self r1 M6).
   if (!body) {
-    return true;
+    return false;
   }
   const std::optional<base::Value> json =
       base::JSONReader::Read(*body, base::JSON_PARSE_RFC);

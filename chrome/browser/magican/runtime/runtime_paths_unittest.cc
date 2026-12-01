@@ -13,27 +13,31 @@
 namespace magican::runtime {
 namespace {
 
-const base::FilePath kHome("/Users/someone");
+constexpr char kHomePath[] = "/Users/someone";
 
 TEST(MagicanRuntimePaths, PrefixDefaultsUnderHome) {
-  EXPECT_EQ(InstallPrefixFrom(std::nullopt, kHome).value(),
+  EXPECT_EQ(InstallPrefixFrom(std::nullopt, base::FilePath(kHomePath)).value(),
             "/Users/someone/.magician");
-  EXPECT_EQ(InstallPrefixFrom(std::string(), kHome).value(),
+  EXPECT_EQ(InstallPrefixFrom(std::string(), base::FilePath(kHomePath)).value(),
             "/Users/someone/.magician");
   EXPECT_TRUE(InstallPrefixFrom(std::nullopt, base::FilePath()).empty());
 }
 
 TEST(MagicanRuntimePaths, PrefixHonoursAnAbsoluteOverrideOnly) {
-  EXPECT_EQ(InstallPrefixFrom(std::string("/opt/magician"), kHome).value(),
-            "/opt/magician");
-  EXPECT_TRUE(InstallPrefixFrom(std::string("magician"), kHome).empty());
+  EXPECT_EQ(
+      InstallPrefixFrom(std::string("/opt/magician"), base::FilePath(kHomePath))
+          .value(),
+      "/opt/magician");
+  EXPECT_TRUE(
+      InstallPrefixFrom(std::string("magician"), base::FilePath(kHomePath))
+          .empty());
 }
 
 TEST(MagicanRuntimePaths, SupportManifestAndPlist) {
-  EXPECT_EQ(InstallManifestPath(kHome).value(),
+  EXPECT_EQ(InstallManifestPath(base::FilePath(kHomePath)).value(),
             "/Users/someone/Library/Application Support/dev.magician.desktop/"
             "install-manifest.json");
-  EXPECT_EQ(LaunchAgentPlistPath(kHome).value(),
+  EXPECT_EQ(LaunchAgentPlistPath(base::FilePath(kHomePath)).value(),
             "/Users/someone/Library/LaunchAgents/"
             "ai.magicbeans.magican.backend.plist");
   EXPECT_TRUE(SupportDirectory(base::FilePath()).empty());

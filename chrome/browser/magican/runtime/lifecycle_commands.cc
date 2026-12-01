@@ -38,12 +38,15 @@ std::optional<LifecycleCommand> LifecycleCommandFromName(
 
 bool IsStateChanging(LifecycleCommand command) {
   switch (command) {
+    // Q7 lists approve_setup, install, uninstall, free_ports and
+    // restart_with_new_config; start/stop/restart are not on it. Gating them
+    // would also break Settings' free-ports-then-start sequence, where
+    // free_ports spends the one click (self r1 M1).
     case LifecycleCommand::kGetStatus:
-      return false;
     case LifecycleCommand::kStartContainer:
     case LifecycleCommand::kStopContainer:
     case LifecycleCommand::kRestartContainer:
-      return true;
+      return false;
   }
   return true;
 }
