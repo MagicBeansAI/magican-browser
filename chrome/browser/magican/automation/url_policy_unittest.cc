@@ -72,5 +72,18 @@ TEST(MagicanUrlPolicyTest, MagicianUiUrls) {
   EXPECT_FALSE(IsMagicianUiUrl(GURL("https://example.com:3002/")));
 }
 
+// Magician's UI moved to another loopback port with --magican-ui-origin.
+TEST(MagicanUrlPolicyTest, MagicianUiOnAnotherPort) {
+  const GURL ui_origin("http://127.0.0.1:4002");
+  EXPECT_TRUE(
+      IsMagicianUiUrl(GURL("http://127.0.0.1:4002/side-panel"), ui_origin));
+  EXPECT_TRUE(IsMagicianUiUrl(GURL("http://127.0.0.1:3002/"), ui_origin));
+  EXPECT_FALSE(IsMagicianUiUrl(GURL("http://127.0.0.1:4003/"), ui_origin));
+  // Only a loopback origin counts, as the browser accepts it.
+  EXPECT_FALSE(IsMagicianUiUrl(GURL("https://example.com/"),
+                               GURL("https://example.com")));
+  EXPECT_FALSE(IsMagicianUiUrl(GURL("http://127.0.0.1:4002/"), GURL()));
+}
+
 }  // namespace
 }  // namespace magican::automation

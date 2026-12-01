@@ -76,6 +76,18 @@ bool MayAttachToURL(const GURL& url, bool is_webui) {
   return IsAllowedWebUrl(url);
 }
 
+bool IsMagicianUiUrl(const GURL& url, const GURL& ui_origin) {
+  if (IsMagicianUiUrl(url)) {
+    return true;
+  }
+  if (!ui_origin.is_valid() || !ui_origin.SchemeIsHTTPOrHTTPS() ||
+      (ui_origin.host() != "127.0.0.1" && ui_origin.host() != "localhost")) {
+    return false;
+  }
+  return url.is_valid() && url::Origin::Create(url).IsSameOriginWith(
+                               url::Origin::Create(ui_origin));
+}
+
 bool IsMagicianUiUrl(const GURL& url) {
   static constexpr auto kMagicianLoopbackPorts =
       std::to_array<int>({3002, 3003, 3013, 3017, 3027});
