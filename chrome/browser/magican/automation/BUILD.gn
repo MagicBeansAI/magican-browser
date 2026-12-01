@@ -114,6 +114,7 @@ source_set("automation") {
     "//chrome/browser/ui/tabs:tab_strip",
     "//chrome/common",
     "//chrome/common:constants",
+    "//components/sessions",
     "//components/sessions:session_id",
     "//components/tab_groups",
     "//components/tabs:public",

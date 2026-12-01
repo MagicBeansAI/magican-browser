@@ -17,6 +17,7 @@
 #include "base/functional/callback.h"
 #include "base/memory/raw_ptr.h"
 #include "base/memory/weak_ptr.h"
+#include "base/types/expected.h"
 #include "base/values.h"
 #include "chrome/browser/magican/automation/client_identity.h"
 #include "chrome/browser/magican/automation/cookie_scope.h"
@@ -52,6 +53,19 @@ struct TabTarget {
   std::string title;
 };
 
+// Why Magican.bindTab refused a tab (contract v1 §4.6).
+enum class BindRefusal {
+  // No such tab in the automation profile (incognito and other profiles
+  // count as unknown).
+  kNoSuchTab,
+  // Its page is not http or https.
+  kNotHttp,
+  // Its page is one of Magician's own (url_policy.h IsMagicianUiUrl).
+  kMagicianPage,
+  // Another lane owns it.
+  kOwnedByAnotherLane,
+};
+
 // Browser services the session needs. The real implementation is
 // BrowserAutomationHost; tests use a fake. UI thread.
 class AutomationHost {
@@ -71,6 +85,12 @@ class AutomationHost {
   virtual std::optional<TabTarget> CreateTab(const std::string& lane,
                                              const std::string& url,
                                              bool background) = 0;
+  // Magican.bindTab: binds the tab whose session id (the id chrome.tabs
+  // used) is `tab_id` to `lane`, and adds the sites it already committed to
+  // the lane's (contract v1 §4.6).
+  virtual base::expected<TabTarget, BindRefusal> BindTab(
+      const std::string& lane,
+      int tab_id) = 0;
   // Magican.closeLane: the lane's `tabs` that are still open leave its task
   // group, and the lane's surface is forgotten (contract v1 §4.4).
   virtual void ReleaseLaneSurface(const std::string& lane,
@@ -184,6 +204,8 @@ class AutomationSession : public TabChannelClient {
   void GrantUnscoped(int id);
   // Contract v1 §4.5.
   void SetLaneStatus(int id, const base::DictValue& params);
+  // Contract v1 §4.6.
+  void BindTab(int id, const base::DictValue& params);
   // False once the lane's grant no longer covers this connection: the lane
   // was revoked, or granted after this connection said hello without its
   // token; or, unscoped, Magician started granting unscoped access after

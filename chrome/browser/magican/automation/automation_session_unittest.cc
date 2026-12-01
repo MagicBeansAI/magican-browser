@@ -23,8 +23,10 @@
 #include "base/test/task_environment.h"
 #include "base/time/time.h"
 #include "base/values.h"
+#include "chrome/browser/magican/automation/cookie_scope.h"
 #include "chrome/browser/magican/automation/lane_registry.h"
 #include "chrome/browser/magican/automation/method_policy.h"
+#include "chrome/browser/magican/automation/url_policy.h"
 #include "testing/gtest/include/gtest/gtest.h"
 
 namespace magican::automation {
@@ -100,6 +102,28 @@ class FakeHost : public AutomationHost {
   void ReleaseLaneSurface(const std::string& lane,
                           const std::vector<TabKey>& tabs) override {
     released.emplace_back(lane, tabs);
+  }
+  // Here a tab's session id is its key.
+  base::expected<TabTarget, BindRefusal> BindTab(const std::string& lane,
+                                                 int tab_id) override {
+    auto it = tabs_.find(tab_id);
+    if (it == tabs_.end()) {
+      return base::unexpected(BindRefusal::kNoSuchTab);
+    }
+    const GURL url(it->second.url);
+    if (IsMagicianUiUrl(url)) {
+      return base::unexpected(BindRefusal::kMagicianPage);
+    }
+    if (!url.SchemeIsHTTPOrHTTPS()) {
+      return base::unexpected(BindRefusal::kNotHttp);
+    }
+    if (!registry_.Bind(lane, tab_id)) {
+      return base::unexpected(BindRefusal::kOwnedByAnotherLane);
+    }
+    if (std::optional<std::string> site = SiteForUrl(url)) {
+      registry_.AddSite(tab_id, *site);
+    }
+    return it->second;
   }
   bool CloseTab(TabKey tab) override {
     if (unclosable_tabs.contains(tab)) {
@@ -464,6 +488,56 @@ TEST_F(MagicanAutomationSessionTest, OnlyTheControlConnectionSetsStatus) {
                            R"("params":{"lane":"thread-1",)"
                            R"("executionId":"e1","status":"running"}})")));
   EXPECT_FALSE(host_.registry().observers().GetStatus("thread-1"));
+}
+
+// Contract v1 §4.6.
+TEST_F(MagicanAutomationSessionTest, BindTabBindsAndJoinsTheTabsSites) {
+  host_.AddTab(5, "https://www.bank.com/account");
+  host_.registry().GrantLane("thread-1");
+  CreateSession(PeerIdentity::Verified("com.magicbeans.magician"));
+  Hello("magician", "null");
+  base::DictValue reply = Call(R"({"id":8,"method":"Magican.bindTab",)"
+                               R"("params":{"lane":"thread-1","tabId":5}})");
+  EXPECT_EQ("T5", *reply.FindStringByDottedPath("result.targetId")) << reply;
+  EXPECT_TRUE(host_.registry().IsOwned("thread-1", 5));
+  EXPECT_EQ(5, host_.registry().BoundTab("thread-1"));
+  // Amendment 5b: the bound tab's site joins the lane.
+  EXPECT_TRUE(host_.registry().SitesOf("thread-1").contains("bank.com"));
+}
+
+TEST_F(MagicanAutomationSessionTest, BindTabRefusals) {
+  host_.AddTab(5, "https://a.example/");
+  host_.AddTab(6, "http://127.0.0.1:3002/side-panel");
+  host_.AddTab(7, "chrome://settings/");
+  host_.AddTab(8, "https://b.example/");
+  host_.registry().Own("thread-2", 8);
+  CreateSession(PeerIdentity::Verified("com.magicbeans.magician"));
+  Hello("magician", "null");
+  // Not granted yet.
+  EXPECT_EQ(-32602, ErrorCode(Call(R"({"id":8,"method":"Magican.bindTab",)"
+                                   R"("params":{"lane":"thread-1",)"
+                                   R"("tabId":5}})")));
+  host_.registry().GrantLane("thread-1");
+  for (const char* tab : {"99", "6", "7", "8", "\"5\""}) {
+    base::DictValue reply = Call(
+        base::StrCat({R"({"id":8,"method":"Magican.bindTab",)",
+                      R"("params":{"lane":"thread-1","tabId":)", tab, "}}"}));
+    EXPECT_EQ(-32602, ErrorCode(reply)) << tab;
+  }
+  EXPECT_FALSE(host_.registry().IsOwned("thread-1", 6));
+  EXPECT_FALSE(host_.registry().IsOwned("thread-1", 7));
+  EXPECT_TRUE(host_.registry().IsOwned("thread-2", 8));
+}
+
+TEST_F(MagicanAutomationSessionTest, OnlyTheControlConnectionBindsTabs) {
+  host_.AddTab(5, "https://a.example/");
+  const std::string token = host_.registry().GrantLane("thread-1");
+  Hello("agent-browser",
+        base::StrCat({R"("thread-1","token":")", token, R"(")"}));
+  EXPECT_EQ(kErrorMethodNotAllowed,
+            ErrorCode(Call(R"({"id":8,"method":"Magican.bindTab",)"
+                           R"("params":{"lane":"thread-1","tabId":5}})")));
+  EXPECT_FALSE(host_.registry().IsOwned("thread-1", 5));
 }
 
 // Contract v1 §4: a Magician connection with a lane is scoped, not the

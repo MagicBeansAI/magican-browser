@@ -24,6 +24,7 @@
 #include "chrome/browser/profiles/profile.h"
 #include "chrome/browser/profiles/profile_manager.h"
 #include "chrome/browser/ui/browser_window/public/browser_window_interface.h"
+#include "chrome/browser/ui/browser_window/public/browser_window_interface_iterator.h"
 #include "chrome/browser/ui/browser_window/public/create_browser_window.h"
 #include "chrome/browser/ui/browser_window/public/global_browser_collection.h"
 #include "chrome/browser/ui/browser_window/public/profile_browser_collection.h"
@@ -31,6 +32,7 @@
 #include "chrome/browser/ui/navigator/browser_navigator_params.h"
 #include "chrome/browser/ui/tabs/tab_group_model.h"
 #include "chrome/browser/ui/tabs/tab_strip_model.h"
+#include "components/sessions/content/session_tab_helper.h"
 #include "components/tab_groups/tab_group_color.h"
 #include "components/tab_groups/tab_group_visual_data.h"
 #include "components/tabs/public/tab_group.h"
@@ -540,6 +542,60 @@ void BrowserAutomationHost::RetitleGroup(const std::string& lane) {
   }
   visuals.SetTitle(title);
   strip->ChangeTabGroupVisuals(group, std::move(visuals));
+}
+
+base::expected<TabTarget, BindRefusal> BrowserAutomationHost::BindTab(
+    const std::string& lane,
+    int tab_id) {
+  // The session id chrome.tabs used, as P1-menus resolves it
+  // (contextual_assist_control.cc FindTab).
+  Profile* profile = AutomationProfile();
+  content::WebContents* contents = nullptr;
+  if (profile) {
+    for (BrowserWindowInterface* window : GetAllBrowserWindowInterfaces()) {
+      if (window->GetProfile() != profile) {
+        continue;
+      }
+      for (tabs::TabInterface* tab : window->GetAllTabInterfaces()) {
+        if (tab && tab->GetContents() &&
+            sessions::SessionTabHelper::IdForTab(tab->GetContents()).id() ==
+                tab_id) {
+          contents = tab->GetContents();
+          break;
+        }
+      }
+      if (contents) {
+        break;
+      }
+    }
+  }
+  if (!contents || !AutomatableTab(contents)) {
+    return base::unexpected(BindRefusal::kNoSuchTab);
+  }
+  // Magician's own pages first: a magican:// page is not http either, and
+  // its committed URL is the rewritten loopback one (contract v1 §4.6,
+  // amendment 5a).
+  const GURL& committed = contents->GetLastCommittedURL();
+  if (IsMagicianUiUrl(committed) ||
+      IsMagicianUiUrl(contents->GetVisibleURL())) {
+    return base::unexpected(BindRefusal::kMagicianPage);
+  }
+  // http(s) only, as the extension's bind (cdp_proxy.rs:529-596).
+  if (!committed.SchemeIsHTTPOrHTTPS()) {
+    return base::unexpected(BindRefusal::kNotHttp);
+  }
+  std::optional<TabTarget> target = TargetFor(contents);
+  if (!target) {
+    return base::unexpected(BindRefusal::kNoSuchTab);
+  }
+  if (!registry_.Bind(lane, target->tab)) {
+    return base::unexpected(BindRefusal::kOwnedByAnotherLane);
+  }
+  Watch(target->tab, contents);
+  // Binding is the user's consent: the sites the tab already shows join the
+  // lane's (cookie scope B2; contract v1 §4.6, amendment 5b).
+  RecordCurrentSites(target->tab, contents);
+  return *target;
 }
 
 void BrowserAutomationHost::ReleaseLaneSurface(

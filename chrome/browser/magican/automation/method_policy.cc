@@ -22,6 +22,8 @@ constexpr auto kBrowserLevel =
         {"Magican.grantUnscoped", BrowserLevelAction::kGrantUnscoped},
         // Contract v1 §4.5: the run's state, pushed by Magician.
         {"Magican.setLaneStatus", BrowserLevelAction::kSetLaneStatus},
+        // Contract v1 §4.6: "use this tab".
+        {"Magican.bindTab", BrowserLevelAction::kBindTab},
         // T1: agent-browser branches on the product string, so the answer
         // is static (agent-browser actions.rs:8214-8221).
         {"Browser.getVersion", BrowserLevelAction::kGetVersion},

@@ -47,6 +47,8 @@ TEST(MagicanMethodPolicyTest, LaneGrantsAreBrowserLevel) {
             ClassifyBrowserLevel("Magican.grantUnscoped"));
   EXPECT_EQ(BrowserLevelAction::kSetLaneStatus,
             ClassifyBrowserLevel("Magican.setLaneStatus"));
+  EXPECT_EQ(BrowserLevelAction::kBindTab,
+            ClassifyBrowserLevel("Magican.bindTab"));
   // Never on a tab session.
   EXPECT_EQ(SessionAction::kDenied, ClassifySessionMethod("Magican.grantLane"));
 }

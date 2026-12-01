@@ -7,10 +7,11 @@
 #include <algorithm>
 #include <utility>
 
-#include "base/json/json_reader.h"
 #include "base/functional/bind.h"
+#include "base/json/json_reader.h"
 #include "base/json/json_writer.h"
 #include "base/logging.h"
+#include "base/notreached.h"
 #include "base/strings/strcat.h"
 #include "base/strings/string_util.h"
 #include "base/task/single_thread_task_runner.h"
@@ -75,6 +76,21 @@ std::string ExceptionMessage(const base::DictValue& details) {
     return *text;
   }
   return "JavaScript execution error";
+}
+
+// Fixed texts: error messages never echo params (contract v1 §2).
+std::string_view BindRefusalMessage(BindRefusal refusal) {
+  switch (refusal) {
+    case BindRefusal::kNoSuchTab:
+      return "no such tab";
+    case BindRefusal::kNotHttp:
+      return "the tab is not an http(s) page";
+    case BindRefusal::kMagicianPage:
+      return "the tab is a Magician page";
+    case BindRefusal::kOwnedByAnotherLane:
+      return "the tab belongs to another lane";
+  }
+  NOTREACHED();
 }
 
 }  // namespace
@@ -273,6 +289,7 @@ void AutomationSession::HandleBrowserLevel(int id,
       case BrowserLevelAction::kRevokeLane:
       case BrowserLevelAction::kGrantUnscoped:
       case BrowserLevelAction::kSetLaneStatus:
+      case BrowserLevelAction::kBindTab:
         break;
       default:
         SendError(id, kErrorMethodNotAllowed,
@@ -333,6 +350,9 @@ void AutomationSession::HandleBrowserLevel(int id,
       return;
     case BrowserLevelAction::kSetLaneStatus:
       SetLaneStatus(id, params);
+      return;
+    case BrowserLevelAction::kBindTab:
+      BindTab(id, params);
       return;
     case BrowserLevelAction::kDenied:
       SendError(id, kErrorMethodNotAllowed,
@@ -918,6 +938,34 @@ void AutomationSession::SetLaneStatus(int id, const base::DictValue& params) {
     host_->registry().observers().SetStatus(std::move(lane_status));
   }
   SendResult(id, base::DictValue());
+}
+
+void AutomationSession::BindTab(int id, const base::DictValue& params) {
+  if (!control_only_) {
+    SendError(id, kErrorMethodNotAllowed,
+              "method not allowed: Magican.bindTab");
+    return;
+  }
+  const std::string* lane = params.FindString("lane");
+  const std::optional<int> tab_id = params.FindInt("tabId");
+  if (!lane || lane->empty() || !tab_id) {
+    SendError(id, kErrorInvalidParams, "lane and tabId are required");
+    return;
+  }
+  // The user's click on Magician's page binds a tab to a run Magician
+  // started: the lane must be granted.
+  if (!host_->registry().IsGranted(*lane)) {
+    SendError(id, kErrorInvalidParams, "lane not granted");
+    return;
+  }
+  base::expected<TabTarget, BindRefusal> bound = host_->BindTab(*lane, *tab_id);
+  if (!bound.has_value()) {
+    SendError(id, kErrorInvalidParams, BindRefusalMessage(bound.error()));
+    return;
+  }
+  base::DictValue result;
+  result.Set("targetId", bound->target_id);
+  SendResult(id, std::move(result));
 }
 
 bool AutomationSession::LaneAuthorityHolds() const {
