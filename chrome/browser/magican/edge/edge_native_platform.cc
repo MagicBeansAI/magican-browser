@@ -5,6 +5,7 @@
 #include "chrome/browser/magican/edge/edge_native_platform.h"
 
 #include <algorithm>
+#include <cstdint>
 #include <optional>
 #include <utility>
 
