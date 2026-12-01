@@ -144,9 +144,7 @@ AutomationSession::AutomationSession(AutomationHost* host,
 AutomationSession::~AutomationSession() {
   // An observer leaves its lane (contract v1 §4.8).
   host_->registry().observers().RemoveTraceSink(this);
-  if (hello_done_ && control_only_) {
-    host_->OnControlSessionClosed(this);
-  }
+  LeaveControlSessions();
   // Closing the socket detaches every session this connection opened
   // (contract §Scope). Channels detach in their destructors, and content
   // calls back into this session while they do (DetachClient disposes the
@@ -316,6 +314,7 @@ void AutomationSession::HandleHello(int id, const base::DictValue& params) {
   SendResult(id, std::move(result));
   if (control_only_) {
     host_->OnControlSessionOpened(this);
+    control_registered_ = true;
   }
 }
 
@@ -1098,7 +1097,7 @@ void AutomationSession::ObserveLane(int id, const base::DictValue& params) {
   // connection. It leaves the host's control-session list first, so it gets
   // no control events (§5.1, §5.2) and is not left there once it closes
   // (contract v1 §11, wire r2 I-2).
-  host_->OnControlSessionClosed(this);
+  LeaveControlSessions();
   control_only_ = false;
   observed_lane_ = *lane;
   host_->registry().observers().SetTraceSink(*lane, this);
@@ -1177,12 +1176,13 @@ void AutomationSession::ReplyControl(
   SendResult(id, std::move(result).value());
 }
 
-void AutomationSession::SendControlEvent(std::string_view method,
+bool AutomationSession::SendControlEvent(std::string_view method,
                                          const base::DictValue& params) {
   if (closing_ || destroying_ || !hello_done_ || !control_only_) {
-    return;
+    return false;
   }
   SendEvent(method, params.Clone());
+  return true;
 }
 
 bool AutomationSession::LaneAuthorityHolds() const {
@@ -1583,8 +1583,18 @@ void AutomationSession::SendToClient(base::DictValue message) {
 
 void AutomationSession::RequestClose() {
   closing_ = true;
+  // A closing connection gets no more control events, so it must not count
+  // as an open one (HasControlConnection, RequestExecutionControl).
+  LeaveControlSessions();
   if (close_) {
     std::move(close_).Run();
+  }
+}
+
+void AutomationSession::LeaveControlSessions() {
+  if (control_registered_) {
+    control_registered_ = false;
+    host_->OnControlSessionClosed(this);
   }
 }
 

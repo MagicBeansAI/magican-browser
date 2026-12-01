@@ -538,6 +538,27 @@ TEST_F(MagicanAutomationSessionTest, ControlEventsGoToControlConnections) {
   EXPECT_TRUE(host_.control_sessions.empty());
 }
 
+// Swap r1 (Codex) I1: a closing control connection leaves the list at once,
+// so the host never counts it as open.
+TEST_F(MagicanAutomationSessionTest, AClosingControlConnectionLeavesAtOnce) {
+  CreateSession(PeerIdentity::Verified("com.magicbeans.magician"));
+  Hello("magician", "null");
+  ASSERT_EQ(1u, host_.control_sessions.size());
+  // A refused observeLane closes the connection; the session lives on until
+  // the socket drains.
+  EXPECT_EQ(kErrorHelloRequired,
+            ErrorCode(Call(R"({"id":1,"method":"Magican.observeLane",)"
+                           R"("params":{"lane":"thread-1","token":"x"}})")));
+  EXPECT_TRUE(closed_);
+  EXPECT_TRUE(host_.control_sessions.empty());
+  received_.clear();
+  EXPECT_FALSE(session_->SendControlEvent("Magican.saveSelectionToNotes",
+                                          base::DictValue()));
+  EXPECT_TRUE(received_.empty());
+  session_.reset();
+  EXPECT_TRUE(host_.control_sessions.empty());
+}
+
 // Contract v1 §4.8, §11: an observer is no longer a control connection.
 TEST_F(MagicanAutomationSessionTest, AnObserverLeavesTheControlSessions) {
   const std::string token = host_.registry().GrantLane("thread-1");

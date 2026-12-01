@@ -258,11 +258,11 @@ bool BrowserAutomationHost::RequestExecutionControl(
     return false;
   }
   // Every control connection that said hello; Magician dedupes on requestId.
-  SendControlEvent(
+  // True only if one of them queued it.
+  return SendControlEvent(
       "Magican.executionControlRequested",
       ExecutionControlParams(base::Uuid::GenerateRandomV4().AsLowercaseString(),
                              lane, execution_id, *parsed));
-  return true;
 }
 
 bool BrowserAutomationHost::ContextualAssistAvailable() {
@@ -298,11 +298,15 @@ bool BrowserAutomationHost::SendControlEvent(std::string_view method,
                                              const base::DictValue& params) {
   // Every open control connection gets it; Magician dedupes on the payload's
   // capture_id (notes.rs:2524-2577). Sending never closes a session
-  // synchronously, so the list cannot change under the loop.
+  // synchronously, so the list cannot change under the loop. True only if a
+  // connection queued it (contract v1 §9.3).
+  bool queued = false;
   for (AutomationSession* session : control_sessions_) {
-    session->SendControlEvent(method, params);
+    if (session->SendControlEvent(method, params)) {
+      queued = true;
+    }
   }
-  return !control_sessions_.empty();
+  return queued;
 }
 
 Profile* BrowserAutomationHost::AutomationProfile() {

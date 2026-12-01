@@ -169,9 +169,9 @@ class AutomationSession : public TabChannelClient, public LaneTraceSink {
   const std::optional<std::string>& lane() const { return lane_; }
 
   // Sends a browser-to-Magician event. Only on a Magician control
-  // connection that has said hello; ignored otherwise.
-  void SendControlEvent(std::string_view method,
-                        const base::DictValue& params);
+  // connection that has said hello and is not closing; ignored otherwise.
+  // Returns whether the event was queued.
+  bool SendControlEvent(std::string_view method, const base::DictValue& params);
 
   // TabChannelClient:
   void OnTabMessage(TabChannel* channel, std::string_view message) override;
@@ -324,12 +324,17 @@ class AutomationSession : public TabChannelClient, public LaneTraceSink {
                  const std::string* session_id = nullptr);
   void SendToClient(base::DictValue message);
   void RequestClose();
+  // Leaves the host's control-session list, once.
+  void LeaveControlSessions();
 
   const raw_ptr<AutomationHost> host_;
   const PeerIdentity peer_;
   SendCallback send_;
   base::OnceClosure close_;
   bool closing_ = false;
+  // In the host's control-session list (OnControlSessionOpened): from a
+  // control connection's hello until it closes, observes or goes away.
+  bool control_registered_ = false;
   // Set while the destructor releases channels: content calls back into the
   // client during DetachClient (child Target.detachedFromTarget events).
   bool destroying_ = false;
