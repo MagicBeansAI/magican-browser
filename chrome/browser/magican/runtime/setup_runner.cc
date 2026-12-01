@@ -59,8 +59,11 @@ Context ReadContext() {
 base::FilePath RootDirFor(const Context& context, const RuntimeConfig& config) {
   std::unique_ptr<base::Environment> env = base::Environment::Create();
   return RuntimeRootDir(
-      [&env](std::string_view key) { return env->GetVar(key); }, config,
-      context.facts.home, context.support);
+      [&env](std::string_view key) {
+        // GetVar takes a cstring_view, which needs a NUL-terminated string.
+        return env->GetVar(std::string(key));
+      },
+      config, context.facts.home, context.support);
 }
 
 void Progress(const SetupEmitter& emit,
