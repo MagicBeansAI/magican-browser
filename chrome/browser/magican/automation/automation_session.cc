@@ -826,7 +826,14 @@ void AutomationSession::CloseLane(int id, const base::DictValue& params) {
               "method not allowed: Magican.closeLane for another lane");
     return;
   }
-  const bool keep_tabs = params.FindBool("keepTabs").value_or(false);
+  // A wrong type is refused rather than read as false, which would close
+  // tabs the caller meant to keep (contract v1 §4).
+  const base::Value* keep_tabs_value = FindOptional(params, "keepTabs");
+  if (keep_tabs_value && !keep_tabs_value->is_bool()) {
+    SendError(id, kErrorInvalidParams, "keepTabs must be a boolean");
+    return;
+  }
+  const bool keep_tabs = keep_tabs_value && keep_tabs_value->GetBool();
   LaneRegistry::CloseResult closed =
       host_->registry().CloseLane(*lane, keep_tabs);
   // Handed-off and closed tabs leave this connection now, as the extension

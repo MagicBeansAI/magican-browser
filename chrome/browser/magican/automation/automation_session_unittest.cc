@@ -1614,6 +1614,17 @@ TEST_F(MagicanAutomationSessionTest, OnlyMagiciansCloseLaneClearsStatus) {
   EXPECT_FALSE(host_.registry().observers().GetStatus("thread-1"));
 }
 
+TEST_F(MagicanAutomationSessionTest, CloseLaneRefusesAWrongKeepTabs) {
+  host_.AddTab(2, "https://b.example/");
+  host_.registry().Own("thread-1", 2);
+  Hello("agent-browser", R"("thread-1")");
+  EXPECT_EQ(-32602, ErrorCode(Call(
+                        R"({"id":24,"method":"Magican.closeLane",)"
+                        R"("params":{"lane":"thread-1","keepTabs":"yes"}})")));
+  EXPECT_TRUE(host_.closed_tabs.empty());
+  EXPECT_TRUE(host_.registry().IsOwned("thread-1", 2));
+}
+
 // A Magician connection with a lane is scoped: it closes only its own lane.
 TEST_F(MagicanAutomationSessionTest, ScopedMagicianClosesOnlyItsLane) {
   host_.AddTab(2, "https://b.example/");
