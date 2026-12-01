@@ -40,7 +40,7 @@ std::u16string ArmScript(const std::string& nonce) {
        "  if (document.visibilityState !== 'visible') return 'hidden';"
        "  const probe = {nonce: '",
        nonce,
-       "', drew: false};"
+       "', doc: document, drew: false};"
        "  window.__magicanRenderingProbe = probe;"
        "  requestAnimationFrame(() => { probe.drew = true; });"
        "  return 'armed';"
@@ -48,11 +48,14 @@ std::u16string ArmScript(const std::string& nonce) {
 }
 
 // Step 2: true or false for this probe's record, null if the document
-// changed.
+// changed. The document is compared too: a window that keeps its global
+// for a new document (an initial blank popup navigating same-origin) keeps
+// the record.
 std::u16string ReadScript(const std::string& nonce) {
   return base::UTF8ToUTF16(
       base::StrCat({"(p => p && p.nonce === '", nonce,
-                    "' ? p.drew : null)(window.__magicanRenderingProbe)"}));
+                    "' && p.doc === document ? p.drew : null)"
+                    "(window.__magicanRenderingProbe)"}));
 }
 
 // Delivers the first answer only: a script's reply, or the timeout.
