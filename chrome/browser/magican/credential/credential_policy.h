@@ -64,11 +64,15 @@ std::string Blake3Hex(std::string_view input);
 // Callers enforce their respective input byte ceilings before hashing.
 std::string Blake3DocumentHex(std::string_view input);
 
-// Streaming unkeyed BLAKE3. A full pending chunk is retained until the next
-// update so FinalHex can distinguish a final chunk from a completed subtree.
+// Streaming BLAKE3. The default constructor selects unkeyed mode. A full
+// pending chunk is retained until the next update so FinalHex can distinguish a
+// final chunk from a completed subtree.
 class Blake3Hasher {
  public:
   Blake3Hasher();
+  explicit Blake3Hasher(base::span<const uint8_t, 32> key);
+  Blake3Hasher(const Blake3Hasher&) = delete;
+  Blake3Hasher& operator=(const Blake3Hasher&) = delete;
   ~Blake3Hasher();
 
   void Update(base::span<const uint8_t> bytes);
@@ -78,6 +82,8 @@ class Blake3Hasher {
   void PushChunk();
 
   std::array<char, 1024> pending_ = {};
+  std::array<uint32_t, 8> initial_chaining_;
+  uint32_t mode_flags_ = 0;
   size_t pending_bytes_ = 0;
   uint64_t completed_chunks_ = 0;
   std::vector<std::array<uint32_t, 8>> parents_;

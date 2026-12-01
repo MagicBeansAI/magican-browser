@@ -13,6 +13,7 @@
 #include "base/strings/string_number_conversions.h"
 #include "base/strings/string_util.h"
 #include "base/values.h"
+#include "chrome/browser/magican/apps_owner/closed_scalar_json.h"
 #include "chrome/browser/magican/apps_owner/desktop_identity.h"
 #include "chrome/browser/magican/credential/credential_policy.h"
 
@@ -56,63 +57,6 @@ std::string NullableDigest(const std::optional<std::string>& digest) {
   return digest ? base::StrCat({"\"", *digest, "\""}) : "null";
 }
 
-std::string_view TakeStringToken(std::string_view& input) {
-  if (!input.starts_with('"')) {
-    return {};
-  }
-  for (size_t index = 1; index < input.size(); ++index) {
-    if (input[index] == '\\') {
-      ++index;
-    } else if (input[index] == '"') {
-      const auto token = input.substr(0, index + 1);
-      input.remove_prefix(token.size());
-      return token;
-    }
-  }
-  return {};
-}
-
-// The JSON reader validates the grammar and decodes its strings. Keep these
-// original scalar tokens to read integers without a double round-trip and
-// reject duplicate fields that the dictionary would otherwise merge.
-std::optional<std::array<std::string_view, kFields.size()>> ReadScalarTokens(
-    std::string_view valid_json) {
-  auto input = base::TrimWhitespaceASCII(valid_json, base::TRIM_ALL);
-  std::array<std::string_view, kFields.size()> fields{};
-  while (input.starts_with('{') || input.starts_with(',')) {
-    input.remove_prefix(1);
-    input = base::TrimWhitespaceASCII(input, base::TRIM_LEADING);
-    const auto key =
-        base::JSONReader::Read(TakeStringToken(input), base::JSON_PARSE_RFC);
-    if (!key || !key->is_string()) {
-      return std::nullopt;
-    }
-    const auto found = std::ranges::find(kFields, key->GetString());
-    if (found == kFields.end()) {
-      return std::nullopt;
-    }
-    auto& field = fields[static_cast<size_t>(found - kFields.begin())];
-    input = base::TrimWhitespaceASCII(input, base::TRIM_LEADING);
-    if (!field.empty() || !input.starts_with(':')) {
-      return std::nullopt;
-    }
-    input.remove_prefix(1);
-    input = base::TrimWhitespaceASCII(input, base::TRIM_LEADING);
-    if (input.starts_with('"')) {
-      field = TakeStringToken(input);
-    } else {
-      const auto end = input.find_first_of(",}");
-      if (end == std::string_view::npos) {
-        return std::nullopt;
-      }
-      field = base::TrimWhitespaceASCII(input.substr(0, end), base::TRIM_ALL);
-      input.remove_prefix(end);
-    }
-    input = base::TrimWhitespaceASCII(input, base::TRIM_LEADING);
-  }
-  return input == "}" ? std::optional(fields) : std::nullopt;
-}
-
 std::string ChallengeDigest(const AndroidOwnerStatusChallenge& challenge) {
   const std::string material = base::StrCat(
       {R"(["magician.android-apps-owner.status-challenge.v1",{"schema":")",
@@ -143,16 +87,17 @@ std::optional<AndroidOwnerStatusChallenge> ParseAndroidOwnerStatusChallenge(
   const auto* nonce = request->FindString("challenge_nonce");
   const auto* identity = request->FindString("desktop_identity_digest");
   const auto* latest = request->Find("known_latest_receipt_digest");
-  const auto tokens = ReadScalarTokens(body);
+  std::array<std::string_view, kFields.size()> tokens{};
   uint64_t generation = 0;
   int64_t issued = 0;
   int64_t expires = 0;
   if (!schema || *schema != kSchema || !nonce || !Token(*nonce, 192) ||
       !identity || !Digest(*identity) ||
-      (latest && !latest->is_none() && !latest->is_string()) || !tokens ||
-      !base::StringToUint64((*tokens)[3], &generation) ||
-      !base::StringToInt64((*tokens)[5], &issued) ||
-      !base::StringToInt64((*tokens)[6], &expires)) {
+      (latest && !latest->is_none() && !latest->is_string()) ||
+      !ReadClosedScalarTokens(body, kFields, tokens) ||
+      !base::StringToUint64(tokens[3], &generation) ||
+      !base::StringToInt64(tokens[5], &issued) ||
+      !base::StringToInt64(tokens[6], &expires)) {
     return std::nullopt;
   }
   const auto last = latest && latest->is_string()

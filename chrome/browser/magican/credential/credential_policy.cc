@@ -17,6 +17,7 @@
 #include "base/strings/string_util.h"
 #include "base/strings/string_view_util.h"
 #include "base/values.h"
+#include "crypto/secure_util.h"
 #include "url/gurl.h"
 #include "url/origin.h"
 
@@ -62,6 +63,7 @@ constexpr uint32_t kBlake3ChunkStart = 1;
 constexpr uint32_t kBlake3ChunkEnd = 2;
 constexpr uint32_t kBlake3Parent = 4;
 constexpr uint32_t kBlake3Root = 8;
+constexpr uint32_t kBlake3KeyedHash = 16;
 
 constexpr std::array<uint32_t, 8> kBlake3Iv = {
     0x6A09E667, 0xBB67AE85, 0x3C6EF372, 0xA54FF53A,
@@ -141,7 +143,7 @@ void Blake3Compress(base::span<uint32_t, 8> chaining,
 using Blake3ChainingValue = std::array<uint32_t, 8>;
 
 struct Blake3Output {
-  Blake3ChainingValue chaining = kBlake3Iv;
+  Blake3ChainingValue chaining;
   std::array<uint8_t, kBlake3BlockBytes> block = {};
   uint64_t counter = 0;
   uint32_t length = 0;
@@ -167,16 +169,19 @@ struct Blake3Output {
   }
 };
 
-Blake3Output Blake3ChunkOutput(std::string_view input, uint64_t chunk) {
-  Blake3Output output;
+Blake3Output Blake3ChunkOutput(std::string_view input,
+                               uint64_t chunk,
+                               const Blake3ChainingValue& initial_chaining,
+                               uint32_t mode_flags) {
+  Blake3Output output{.chaining = initial_chaining};
   output.counter = chunk;
-  output.flags = kBlake3ChunkStart;
+  output.flags = mode_flags | kBlake3ChunkStart;
   while (input.size() > kBlake3BlockBytes) {
     Blake3Compress(output.chaining,
                    base::as_bytes(base::span(input).first<kBlake3BlockBytes>()),
                    kBlake3BlockBytes, chunk, output.flags);
     input.remove_prefix(kBlake3BlockBytes);
-    output.flags = 0;
+    output.flags = mode_flags;
   }
   output.length = static_cast<uint32_t>(input.size());
   output.flags |= kBlake3ChunkEnd;
@@ -187,9 +192,11 @@ Blake3Output Blake3ChunkOutput(std::string_view input, uint64_t chunk) {
 }
 
 Blake3Output Blake3ParentOutput(const Blake3ChainingValue& left,
-                                const Blake3ChainingValue& right) {
-  Blake3Output output;
-  output.flags = kBlake3Parent;
+                                const Blake3ChainingValue& right,
+                                const Blake3ChainingValue& initial_chaining,
+                                uint32_t mode_flags) {
+  Blake3Output output{.chaining = initial_chaining};
+  output.flags = mode_flags | kBlake3Parent;
   output.length = kBlake3BlockBytes;
   for (size_t i = 0; i < left.size(); ++i) {
     base::span(output.block)
@@ -258,7 +265,7 @@ std::string Blake3Hex(std::string_view input) {
   if (input.size() > kBlake3ChunkBytes) {
     return {};
   }
-  return Blake3ChunkOutput(input, 0).RootHex();
+  return Blake3ChunkOutput(input, 0, kBlake3Iv, 0).RootHex();
 }
 
 std::string Blake3DocumentHex(std::string_view input) {
@@ -267,18 +274,37 @@ std::string Blake3DocumentHex(std::string_view input) {
   return hasher.FinalHex();
 }
 
-Blake3Hasher::Blake3Hasher() = default;
-Blake3Hasher::~Blake3Hasher() = default;
+Blake3Hasher::Blake3Hasher() : initial_chaining_(kBlake3Iv) {}
+
+Blake3Hasher::Blake3Hasher(base::span<const uint8_t, 32> key)
+    : mode_flags_(kBlake3KeyedHash) {
+  auto chaining = base::span(initial_chaining_);
+  for (size_t index = 0; index < chaining.size(); ++index) {
+    chaining[index] =
+        base::U32FromLittleEndian(key.subspan(index * 4, 4).first<4>());
+  }
+}
+
+Blake3Hasher::~Blake3Hasher() {
+  if (mode_flags_ == kBlake3KeyedHash) {
+    crypto::SecureZeroBuffer(base::as_writable_byte_span(initial_chaining_));
+    crypto::SecureZeroBuffer(base::as_writable_byte_span(pending_));
+    crypto::SecureZeroBuffer(base::as_writable_byte_span(parents_));
+  }
+}
 
 void Blake3Hasher::PushChunk() {
   auto value =
-      Blake3ChunkOutput(base::as_string_view(pending_), completed_chunks_)
+      Blake3ChunkOutput(base::as_string_view(pending_), completed_chunks_,
+                        initial_chaining_, mode_flags_)
           .ChainingValue();
   ++completed_chunks_;
   pending_bytes_ = 0;
   // Merge every complete subtree ending in this chunk before pushing it.
   for (uint64_t count = completed_chunks_; (count & 1) == 0; count >>= 1) {
-    value = Blake3ParentOutput(parents_.back(), value).ChainingValue();
+    value = Blake3ParentOutput(parents_.back(), value, initial_chaining_,
+                               mode_flags_)
+                .ChainingValue();
     parents_.pop_back();
   }
   parents_.push_back(value);
@@ -301,9 +327,10 @@ void Blake3Hasher::Update(base::span<const uint8_t> bytes) {
 std::string Blake3Hasher::FinalHex() const {
   auto output = Blake3ChunkOutput(
       base::as_string_view(base::span(pending_).first(pending_bytes_)),
-      completed_chunks_);
+      completed_chunks_, initial_chaining_, mode_flags_);
   for (auto parent = parents_.rbegin(); parent != parents_.rend(); ++parent) {
-    output = Blake3ParentOutput(*parent, output.ChainingValue());
+    output = Blake3ParentOutput(*parent, output.ChainingValue(),
+                                initial_chaining_, mode_flags_);
   }
   return output.RootHex();
 }

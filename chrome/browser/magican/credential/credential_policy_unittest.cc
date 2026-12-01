@@ -6,6 +6,7 @@
 
 #include <stdint.h>
 
+#include <array>
 #include <string>
 
 #include "base/files/file_path.h"
@@ -110,6 +111,23 @@ TEST(MagicanCredentialPolicy, Blake3MatchesAcrossBlocksAndTreeBoundaries) {
   streaming.Update(base::as_byte_span(bytes.substr(1024, 7)));
   streaming.Update(base::as_byte_span(bytes.substr(1031)));
   EXPECT_EQ(streaming.FinalHex(), Blake3DocumentHex(bytes));
+}
+
+TEST(MagicanCredentialPolicy, KeyedBlake3MatchesAcrossChunkBoundaries) {
+  std::array<uint8_t, 32> key{};
+  for (size_t index = 0; index < key.size(); ++index) {
+    base::span(key)[index] = static_cast<uint8_t>(index);
+  }
+  std::string input;
+  for (size_t index = 0; index < 3073; ++index) {
+    input.push_back(static_cast<char>(index % 251));
+  }
+  Blake3Hasher mac(key);
+  const auto bytes = base::as_byte_span(input);
+  mac.Update(bytes.first(1024));
+  mac.Update(bytes.subspan(1024));
+  EXPECT_EQ(mac.FinalHex(),
+            "66eabf3a0a1a262221ee9eed633621a5065e4e73d098277c7de4162559edb9b4");
 }
 
 TEST(MagicanCredentialPolicy, HttpIsLoopbackOnly) {
