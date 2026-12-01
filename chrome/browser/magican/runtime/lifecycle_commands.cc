@@ -7,20 +7,31 @@
 #include <algorithm>
 #include <utility>
 
+#include "chrome/browser/magican/runtime/port_check.h"
+
 namespace magican::runtime {
 namespace {
 
-constexpr std::array<std::pair<std::string_view, LifecycleCommand>, 4>
+constexpr std::array<std::pair<std::string_view, LifecycleCommand>, 6>
     kCommandNames = {{
         {"get_status", LifecycleCommand::kGetStatus},
         {"start_container", LifecycleCommand::kStartContainer},
         {"stop_container", LifecycleCommand::kStopContainer},
         {"restart_container", LifecycleCommand::kRestartContainer},
+        {"check_ports", LifecycleCommand::kCheckPorts},
+        {"free_ports", LifecycleCommand::kFreePorts},
     }};
 
 bool NoArguments(const base::Value* args) {
   return !args || args->is_none() ||
          (args->is_dict() && args->GetDict().empty());
+}
+
+bool ArgumentsValid(LifecycleCommand command, const base::Value* args) {
+  if (command == LifecycleCommand::kFreePorts) {
+    return ParseFreePortsArgs(args).has_value();
+  }
+  return NoArguments(args);
 }
 
 }  // namespace
@@ -37,14 +48,17 @@ std::optional<LifecycleCommand> LifecycleCommandFromName(
 
 bool NeedsUserActivation(LifecycleCommand command) {
   switch (command) {
+    case LifecycleCommand::kFreePorts:
+      return true;
     // Q7 lists approve_setup, install, uninstall, free_ports and
     // restart_with_new_config; start/stop/restart are not on it. Gating them
     // would also break Settings' free-ports-then-start sequence, where
-    // free_ports spends the one click (self r1 M1).
+    // free_ports spends the one click (self r1 M1, Settings.svelte:1256-1260).
     case LifecycleCommand::kGetStatus:
     case LifecycleCommand::kStartContainer:
     case LifecycleCommand::kStopContainer:
     case LifecycleCommand::kRestartContainer:
+    case LifecycleCommand::kCheckPorts:
       return false;
   }
   return true;
@@ -55,7 +69,7 @@ std::string_view InvokeRefusalText(InvokeRefusal refusal) {
     case InvokeRefusal::kNotAvailable:
       return "This command is not available here.";
     case InvokeRefusal::kBadArguments:
-      return "This command takes no arguments.";
+      return "This command does not take these arguments.";
     case InvokeRefusal::kNeedsUserActivation:
       return "Click the action again to continue.";
   }
@@ -72,7 +86,7 @@ base::expected<LifecycleCommand, InvokeRefusal> DecideInvoke(
   if (!command || !std::ranges::contains(allowed, *command)) {
     return base::unexpected(InvokeRefusal::kNotAvailable);
   }
-  if (!NoArguments(args)) {
+  if (!ArgumentsValid(*command, args)) {
     return base::unexpected(InvokeRefusal::kBadArguments);
   }
   if (NeedsUserActivation(*command) && !consume_activation()) {

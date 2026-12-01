@@ -38,20 +38,94 @@ TEST(MagicanLifecycleCommands, NamesAreTauriInvokeNames) {
             LifecycleCommand::kStopContainer);
   EXPECT_EQ(LifecycleCommandFromName("restart_container"),
             LifecycleCommand::kRestartContainer);
+  EXPECT_EQ(LifecycleCommandFromName("check_ports"),
+            LifecycleCommand::kCheckPorts);
+  EXPECT_EQ(LifecycleCommandFromName("free_ports"),
+            LifecycleCommand::kFreePorts);
   EXPECT_FALSE(LifecycleCommandFromName("uninstall").has_value());
   EXPECT_FALSE(LifecycleCommandFromName("Get_Status").has_value());
   EXPECT_FALSE(LifecycleCommandFromName("").has_value());
 }
 
 // C1's Q7 gate covers approve_setup, install, uninstall, free_ports and
-// restart_with_new_config, none of which this slice has; start, stop and
-// restart stay ungated (self r1 M1). The gated path gets its tests with
-// free_ports in slice 2.
-TEST(MagicanLifecycleCommands, NoSliceOneCommandNeedsAClick) {
+// restart_with_new_config. Of the ported commands only free_ports is on it;
+// start, stop and restart stay ungated (self r1 M1).
+TEST(MagicanLifecycleCommands, OnlyFreePortsNeedsAClick) {
   EXPECT_FALSE(NeedsUserActivation(LifecycleCommand::kGetStatus));
   EXPECT_FALSE(NeedsUserActivation(LifecycleCommand::kStartContainer));
   EXPECT_FALSE(NeedsUserActivation(LifecycleCommand::kStopContainer));
   EXPECT_FALSE(NeedsUserActivation(LifecycleCommand::kRestartContainer));
+  EXPECT_FALSE(NeedsUserActivation(LifecycleCommand::kCheckPorts));
+  EXPECT_TRUE(NeedsUserActivation(LifecycleCommand::kFreePorts));
+}
+
+base::Value PidsArgs() {
+  return base::Value(
+      base::DictValue().Set("pids", base::ListValue().Append(4242)));
+}
+
+TEST(MagicanLifecycleCommands, FreePortsWithoutAClickIsRefused) {
+  Activation activation{.granted = false};
+  const base::Value args = PidsArgs();
+  EXPECT_EQ(Decide("free_ports", &args, activation),
+            base::unexpected(InvokeRefusal::kNeedsUserActivation));
+  EXPECT_EQ(activation.consumed, 1);
+  EXPECT_FALSE(InvokeRefusalText(InvokeRefusal::kNeedsUserActivation).empty());
+}
+
+TEST(MagicanLifecycleCommands, FreePortsWithAClickSpendsIt) {
+  Activation activation;
+  const base::Value args = PidsArgs();
+  EXPECT_EQ(Decide("free_ports", &args, activation),
+            LifecycleCommand::kFreePorts);
+  EXPECT_EQ(activation.consumed, 1);
+}
+
+TEST(MagicanLifecycleCommands, RefusedFreePortsSpendsNoClick) {
+  Activation activation;
+  const base::Value empty(base::Value::Type::DICT);
+  EXPECT_EQ(Decide("free_ports", nullptr, activation),
+            base::unexpected(InvokeRefusal::kBadArguments));
+  EXPECT_EQ(Decide("free_ports", &empty, activation),
+            base::unexpected(InvokeRefusal::kBadArguments));
+  constexpr std::array<LifecycleCommand, 1> kStatusOnly = {
+      LifecycleCommand::kGetStatus};
+  const base::Value args = PidsArgs();
+  EXPECT_EQ(Decide("free_ports", &args, activation, kStatusOnly),
+            base::unexpected(InvokeRefusal::kNotAvailable));
+  EXPECT_EQ(activation.consumed, 0);
+}
+
+// Settings.svelte:1251-1260: one click runs free_ports, which spends it,
+// then start_container after an await with no click left. Start is not
+// gated, so the retry still runs.
+TEST(MagicanLifecycleCommands, SettingsFreePortsThenStartStillWorks) {
+  int clicks = 1;
+  int consumed = 0;
+  const auto consume = [&clicks, &consumed] {
+    ++consumed;
+    return clicks-- > 0;
+  };
+  const base::Value args = PidsArgs();
+  EXPECT_EQ(DecideInvoke("free_ports", &args, kSetupPageCommands, consume),
+            LifecycleCommand::kFreePorts);
+  EXPECT_EQ(
+      DecideInvoke("start_container", nullptr, kSetupPageCommands, consume),
+      LifecycleCommand::kStartContainer);
+  EXPECT_EQ(consumed, 1);
+  // A second free_ports from the same click is refused.
+  EXPECT_EQ(DecideInvoke("free_ports", &args, kSetupPageCommands, consume),
+            base::unexpected(InvokeRefusal::kNeedsUserActivation));
+}
+
+TEST(MagicanLifecycleCommands, CheckPortsTakesNoArguments) {
+  Activation activation{.granted = false};
+  const base::Value args = PidsArgs();
+  EXPECT_EQ(Decide("check_ports", nullptr, activation),
+            LifecycleCommand::kCheckPorts);
+  EXPECT_EQ(Decide("check_ports", &args, activation),
+            base::unexpected(InvokeRefusal::kBadArguments));
+  EXPECT_EQ(activation.consumed, 0);
 }
 
 TEST(MagicanLifecycleCommands, StatusNeedsNoActivation) {

@@ -7,8 +7,6 @@
 
 #include <optional>
 #include <string>
-#include <utility>
-#include <vector>
 
 #include "base/functional/callback.h"
 #include "base/memory/scoped_refptr.h"
@@ -18,9 +16,8 @@
 #include "base/task/sequenced_task_runner.h"
 #include "base/types/expected.h"
 #include "base/values.h"
-#include "chrome/browser/magican/runtime/launch_agent_mac.h"
 #include "chrome/browser/magican/runtime/lifecycle_commands.h"
-#include "chrome/browser/magican/runtime/runtime_status.h"
+#include "chrome/browser/magican/runtime/port_check.h"
 
 namespace network {
 class SharedURLLoaderFactory;
@@ -28,16 +25,36 @@ class SharedURLLoaderFactory;
 
 namespace magican::runtime {
 
-// The browser's port of Tauri's get_status and the native start, stop and
-// restart commands. UI thread. Every file read and every launchctl run is on
-// one sequence. One state-changing command at a time: another answers
-// "busy". get_status is never refused as busy, and it queues behind a
-// running command on the same sequence.
+// The browser's port of Tauri's get_status, start/stop/restart_container
+// (native and container placements), check_ports and free_ports. UI thread.
+//
+// Commands that change state run on one sequence, one at a time: another
+// answers "busy". get_status and check_ports only read, and run as their own
+// pool tasks, so a slow launchctl or container CLI never holds them up.
+// Every child process runs under a watchdog (tool_runner.h).
 class RuntimeLifecycleService {
  public:
   // A Tauri command's Ok value (null for Ok(())) or its error string.
   using Result = base::expected<base::Value, std::string>;
-  using ResultCallback = base::OnceCallback<void(Result)>;
+
+  // What a command answers, and what the page learns about ports.
+  struct Reply {
+    Reply();
+    explicit Reply(Result result);
+    Reply(Reply&&);
+    Reply& operator=(Reply&&);
+    ~Reply();
+
+    Result result;
+    // A port check the page has now seen: check_ports' answer, or a
+    // start's pre-check that Tauri emits as `port-conflict`. Its pids are
+    // the only ones a later free_ports from the page may signal (D6 = B).
+    std::optional<PortConflicts> port_check;
+    // Tell the page `port-conflict` with `port_check`, as Tauri's
+    // app.emit("port-conflict") (commands.rs:1778,1792).
+    bool emit_port_conflict = false;
+  };
+  using ReplyCallback = base::OnceCallback<void(Reply)>;
 
   static RuntimeLifecycleService& GetInstance();
 
@@ -45,36 +62,21 @@ class RuntimeLifecycleService {
   RuntimeLifecycleService& operator=(const RuntimeLifecycleService&) = delete;
 
   // The caller has already applied DecideInvoke. `url_loader_factory` runs
-  // get_status's health checks. A state-changing command also needs the
-  // runtime-lifecycle owner marker to name the browser.
+  // get_status's health checks. `to_free` is free_ports' list, already cut
+  // down to the page's last port check. A state-changing command also needs
+  // the runtime-lifecycle owner marker to name the browser.
   void Run(LifecycleCommand command,
            scoped_refptr<network::SharedURLLoaderFactory> url_loader_factory,
-           ResultCallback callback);
+           PortConflicts to_free,
+           ReplyCallback callback);
 
  private:
   friend class base::NoDestructor<RuntimeLifecycleService>;
 
-  // What get_status reads from disk and the environment.
-  struct Facts {
-    RuntimeConfig config;
-    bool installed_by_desktop = false;
-    std::optional<bool> env_manage;
-  };
-
   RuntimeLifecycleService();
   ~RuntimeLifecycleService();
 
-  static Facts ReadFacts();
-  static LaunchAgentResult RunNativeCommand(LifecycleCommand command);
-
-  void OnFacts(scoped_refptr<network::SharedURLLoaderFactory> factory,
-               ResultCallback callback,
-               Facts facts);
-  void OnHealth(Placement placement,
-                RuntimeConfig config,
-                ResultCallback callback,
-                std::vector<std::pair<int, bool>> results);
-  void OnCommandDone(ResultCallback callback, LaunchAgentResult result);
+  void OnCommandDone(ReplyCallback callback, Reply reply);
 
   SEQUENCE_CHECKER(sequence_checker_);
   const scoped_refptr<base::SequencedTaskRunner> task_runner_;

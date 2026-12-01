@@ -17,29 +17,30 @@
 namespace magican::runtime {
 
 // The Tauri commands this lane has ported, by their `invoke` names
-// (commands.rs:192,293,298,303).
+// (commands.rs:192,293,298,303,1623,1634).
 enum class LifecycleCommand {
   kGetStatus,
   kStartContainer,
   kStopContainer,
   kRestartContainer,
+  kCheckPorts,
+  kFreePorts,
 };
 
 std::optional<LifecycleCommand> LifecycleCommandFromName(std::string_view name);
 
 // Whether `command` needs a transient user activation in the page: C1's Q7
 // list (approve_setup, install, uninstall, free_ports,
-// restart_with_new_config). None of this slice's commands is on it. The
-// runtime-lifecycle owner marker (D2, D3) is checked separately, by the
-// service, for every native start, stop and restart.
+// restart_with_new_config). Of the ported commands only free_ports is on
+// it. The runtime-lifecycle owner marker (D2, D3) is checked separately, by
+// the service, for every command that changes state.
 bool NeedsUserActivation(LifecycleCommand command);
 
-// What chrome://magican-setup may invoke in this slice.
-inline constexpr std::array<LifecycleCommand, 4> kSetupPageCommands = {
-    LifecycleCommand::kGetStatus,
-    LifecycleCommand::kStartContainer,
-    LifecycleCommand::kStopContainer,
-    LifecycleCommand::kRestartContainer,
+// What chrome://magican-setup may invoke.
+inline constexpr std::array<LifecycleCommand, 6> kSetupPageCommands = {
+    LifecycleCommand::kGetStatus,     LifecycleCommand::kStartContainer,
+    LifecycleCommand::kStopContainer, LifecycleCommand::kRestartContainer,
+    LifecycleCommand::kCheckPorts,    LifecycleCommand::kFreePorts,
 };
 
 enum class InvokeRefusal {
@@ -52,10 +53,11 @@ enum class InvokeRefusal {
 // Error text for the page. It never repeats the command or its arguments.
 std::string_view InvokeRefusalText(InvokeRefusal refusal);
 
-// `args` is the optional third element of the invoke message: absent, null
-// and an empty dictionary are accepted, as these commands take none.
-// `consume_activation` runs only for an allowed state-changing command with
-// valid arguments, so one click cannot be spent on a refused command.
+// `args` is the optional third element of the invoke message. free_ports
+// takes exactly {"pids": [...]} (ParseFreePortsArgs); every other command
+// takes none, so only absent, null and an empty dictionary pass.
+// `consume_activation` runs only for an allowed gated command with valid
+// arguments, so one click cannot be spent on a refused command.
 base::expected<LifecycleCommand, InvokeRefusal> DecideInvoke(
     std::string_view name,
     const base::Value* args,

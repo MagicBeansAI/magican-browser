@@ -4,7 +4,9 @@
 
 #include "chrome/browser/magican/runtime/lifecycle_message_handler.h"
 
+#include <optional>
 #include <utility>
+#include <vector>
 
 #include "base/functional/bind.h"
 #include "base/memory/scoped_refptr.h"
@@ -34,8 +36,10 @@ void LifecycleMessageHandler::RegisterMessages() {
 }
 
 void LifecycleMessageHandler::OnJavascriptDisallowed() {
-  // A reload or navigation drops the replies still in flight.
+  // A reload or navigation drops the replies still in flight, and the next
+  // page starts without a port check.
   weak_factory_.InvalidateWeakPtrs();
+  last_port_check_.clear();
 }
 
 content::RenderFrameHost* LifecycleMessageHandler::PageFrame() {
@@ -61,13 +65,25 @@ void LifecycleMessageHandler::HandleInvoke(const base::ListValue& args) {
         base::Value(InvokeRefusalText(InvokeRefusal::kNotAvailable)));
     return;
   }
-  const auto command = DecideInvoke(
-      args[1].GetString(), args.size() == 3 ? &args[2] : nullptr, allowed_,
-      [frame] { return frame->ConsumeTransientUserActivation(); });
+  const base::Value* command_args = args.size() == 3 ? &args[2] : nullptr;
+  const auto command =
+      DecideInvoke(args[1].GetString(), command_args, allowed_,
+                   [frame] { return frame->ConsumeTransientUserActivation(); });
   if (!command.has_value()) {
     RejectJavascriptCallback(callback_id,
                              base::Value(InvokeRefusalText(command.error())));
     return;
+  }
+  PortConflicts to_free;
+  if (*command == LifecycleCommand::kFreePorts) {
+    // DecideInvoke has checked the arguments. D6 = B: only pids from this
+    // page's last port check, which one free_ports spends.
+    const std::optional<std::vector<uint32_t>> pids =
+        ParseFreePortsArgs(command_args);
+    if (pids) {
+      to_free = ConflictsForPids(*pids, last_port_check_);
+    }
+    last_port_check_.clear();
   }
   RuntimeLifecycleService::GetInstance().Run(
       *command,
@@ -76,19 +92,27 @@ void LifecycleMessageHandler::HandleInvoke(const base::ListValue& args) {
           ->GetBrowserContext()
           ->GetDefaultStoragePartition()
           ->GetURLLoaderFactoryForBrowserProcess(),
+      std::move(to_free),
       base::BindOnce(&LifecycleMessageHandler::OnResult,
                      weak_factory_.GetWeakPtr(), std::move(callback_id)));
 }
 
 void LifecycleMessageHandler::OnResult(base::Value callback_id,
-                                       RuntimeLifecycleService::Result result) {
+                                       RuntimeLifecycleService::Reply reply) {
   if (!IsJavascriptAllowed() || !PageFrame()) {
     return;
   }
-  if (result.has_value()) {
-    ResolveJavascriptCallback(callback_id, *result);
+  if (reply.port_check) {
+    last_port_check_ = std::move(*reply.port_check);
+    if (reply.emit_port_conflict) {
+      // Before the reply, as Tauri emits before it returns the error.
+      FireWebUIListener(kPortConflictEvent, PortCheckToValue(last_port_check_));
+    }
+  }
+  if (reply.result.has_value()) {
+    ResolveJavascriptCallback(callback_id, *reply.result);
   } else {
-    RejectJavascriptCallback(callback_id, base::Value(result.error()));
+    RejectJavascriptCallback(callback_id, base::Value(reply.result.error()));
   }
 }
 

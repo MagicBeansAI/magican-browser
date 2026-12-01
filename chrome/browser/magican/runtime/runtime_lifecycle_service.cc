@@ -4,26 +4,29 @@
 
 #include "chrome/browser/magican/runtime/runtime_lifecycle_service.h"
 
-#include <sys/stat.h>
+#include <sys/types.h>
 #include <unistd.h>
 
 #include <memory>
-#include <string_view>
+#include <optional>
+#include <string>
+#include <utility>
+#include <vector>
 
 #include "base/barrier_callback.h"
-#include "base/environment.h"
 #include "base/files/file_path.h"
-#include "base/files/file_util.h"
 #include "base/functional/bind.h"
 #include "base/location.h"
 #include "base/notreached.h"
 #include "base/task/thread_pool.h"
 #include "base/threading/scoped_blocking_call.h"
 #include "base/time/time.h"
-#include "build/build_config.h"
+#include "chrome/browser/magican/runtime/container_runtime.h"
+#include "chrome/browser/magican/runtime/launch_agent_mac.h"
 #include "chrome/browser/magican/runtime/lifecycle_owner.h"
+#include "chrome/browser/magican/runtime/runtime_facts.h"
 #include "chrome/browser/magican/runtime/runtime_paths.h"
-#include "chrome/browser/magican/settings/settings_store.h"
+#include "chrome/browser/magican/runtime/runtime_status.h"
 #include "net/base/load_flags.h"
 #include "net/base/net_errors.h"
 #include "net/http/http_response_headers.h"
@@ -38,15 +41,23 @@
 namespace magican::runtime {
 namespace {
 
+using Reply = RuntimeLifecycleService::Reply;
+using ReplyCallback = RuntimeLifecycleService::ReplyCallback;
+
 // check_local_services' client timeout (health.rs:179-182).
 constexpr base::TimeDelta kHealthTimeout = base::Seconds(2);
 constexpr size_t kMaxHealthBodyBytes = 64 * 1024;
-constexpr size_t kMaxManifestBytes = 1024 * 1024;
 
 constexpr char kBusy[] = "busy";
 constexpr char kNotOwner[] = "Managed by Magican Desktop";
-constexpr char kContainerUnsupported[] =
-    "Container runtimes are not managed by the browser yet";
+// Tauri's answer when it has no container runtime (commands.rs:1817,1842,1864).
+constexpr char kNoRuntime[] = "No runtime available";
+
+// Every child runs under the watchdog, which waits on the child.
+constexpr base::TaskTraits kBlockingTraits = {
+    base::MayBlock(), base::WithBaseSyncPrimitives(),
+    base::TaskPriority::USER_VISIBLE,
+    base::TaskShutdownBehavior::CONTINUE_ON_SHUTDOWN};
 
 constexpr net::NetworkTrafficAnnotationTag kHealthTrafficAnnotation =
     net::DefineNetworkTrafficAnnotation("magican_runtime_health", R"(
@@ -82,39 +93,6 @@ constexpr net::NetworkTrafficAnnotationTag kHealthTrafficAnnotation =
           policy_exception_justification:
             "A status check of the user's own services."
         })");
-
-#if defined(ARCH_CPU_ARM64)
-// Path::is_file(): follows symlinks, then a regular file.
-bool IsRegularFile(const base::FilePath& path) {
-  struct stat info = {};
-  return stat(path.value().c_str(), &info) == 0 && S_ISREG(info.st_mode);
-}
-#endif
-
-// installed_by_desktop() (native_runtime.rs:229-233).
-bool InstalledByDesktop(const base::FilePath& home) {
-  std::string manifest;
-  if (!base::ReadFileToStringWithMaxSize(InstallManifestPath(home), &manifest,
-                                         kMaxManifestBytes) ||
-      !ManifestNamesNativeRuntime(manifest)) {
-    return false;
-  }
-#if defined(ARCH_CPU_ARM64)
-  const base::FilePath prefix = InstallPrefix(home);
-  if (prefix.empty()) {
-    return false;
-  }
-  for (std::string_view name : kInstalledPrefixFiles) {
-    if (!IsRegularFile(prefix.AppendASCII(name))) {
-      return false;
-    }
-  }
-  return true;
-#else
-  // platform_target() refuses Intel Macs (native_runtime.rs:107-113).
-  return false;
-#endif
-}
 
 void OnHealthBody(std::unique_ptr<network::SimpleURLLoader> loader,
                   base::OnceCallback<void(bool)> done,
@@ -155,115 +133,65 @@ void ProbeHealth(network::SharedURLLoaderFactory* factory,
       kMaxHealthBodyBytes);
 }
 
-}  // namespace
+// What get_status reads, on its own pool task.
+struct StatusFacts {
+  RuntimeFacts facts;
+  // Unset when Tauri would have no container runtime: not the container
+  // placement, or no magician.toml yet.
+  std::optional<ContainerTool> tool;
+  ContainerStatus container_status = ContainerStatus::kNotFound;
+};
 
-// static
-RuntimeLifecycleService& RuntimeLifecycleService::GetInstance() {
-  static base::NoDestructor<RuntimeLifecycleService> instance;
-  return *instance;
-}
-
-RuntimeLifecycleService::RuntimeLifecycleService()
-    : task_runner_(base::ThreadPool::CreateSequencedTaskRunner(
-          {base::MayBlock(), base::TaskPriority::USER_VISIBLE,
-           base::TaskShutdownBehavior::CONTINUE_ON_SHUTDOWN})) {}
-
-RuntimeLifecycleService::~RuntimeLifecycleService() = default;
-
-void RuntimeLifecycleService::Run(
-    LifecycleCommand command,
-    scoped_refptr<network::SharedURLLoaderFactory> url_loader_factory,
-    ResultCallback callback) {
-  DCHECK_CALLED_ON_VALID_SEQUENCE(sequence_checker_);
-  if (command == LifecycleCommand::kGetStatus) {
-    task_runner_->PostTaskAndReplyWithResult(
-        FROM_HERE, base::BindOnce(&RuntimeLifecycleService::ReadFacts),
-        base::BindOnce(&RuntimeLifecycleService::OnFacts,
-                       weak_factory_.GetWeakPtr(),
-                       std::move(url_loader_factory), std::move(callback)));
-    return;
-  }
-  if (busy_) {
-    std::move(callback).Run(base::unexpected(kBusy));
-    return;
-  }
-  busy_ = true;
-  if (!task_runner_->PostTaskAndReplyWithResult(
-          FROM_HERE,
-          base::BindOnce(&RuntimeLifecycleService::RunNativeCommand, command),
-          base::BindOnce(&RuntimeLifecycleService::OnCommandDone,
-                         weak_factory_.GetWeakPtr(), std::move(callback)))) {
-    // Only during shutdown. The callback went with the refused task.
-    busy_ = false;
-  }
-}
-
-// static
-RuntimeLifecycleService::Facts RuntimeLifecycleService::ReadFacts() {
+StatusFacts ReadStatusFacts() {
   base::ScopedBlockingCall blocking(FROM_HERE, base::BlockingType::MAY_BLOCK);
-  Facts facts;
-  facts.env_manage = ManageRuntimeFromEnv(
-      base::Environment::Create()->GetVar("MAGICIAN_DESKTOP_MANAGE_RUNTIME"));
-  const base::FilePath home = HomeDirectory();
-  if (home.empty()) {
-    return facts;
+  StatusFacts status;
+  status.facts = ReadRuntimeFacts();
+  if (status.facts.placement() != Placement::kContainer ||
+      !status.facts.config_file_exists) {
+    return status;
   }
-  // A missing file is an empty document, which is every default.
-  const auto toml =
-      settings::ReadConfigFile(settings::ConfigPathForHome(home, "macos"));
-  if (toml.has_value()) {
-    facts.config = ParseRuntimeConfig(*toml);
-  }
-  facts.installed_by_desktop = InstalledByDesktop(home);
-  return facts;
+  const ContainerTool tool = DetectContainerTool();
+  status.tool = tool;
+  SystemContainerCli cli(tool, ResolveToolProgram(tool));
+  // get_status maps an inspect error to NotFound (commands.rs:212-220).
+  status.container_status =
+      InspectContainer(cli, status.facts.config.container_name)
+          .value_or(ContainerStatus::kNotFound);
+  return status;
 }
 
-// static
-LaunchAgentResult RuntimeLifecycleService::RunNativeCommand(
-    LifecycleCommand command) {
-  base::ScopedBlockingCall blocking(FROM_HERE, base::BlockingType::MAY_BLOCK);
-  const base::FilePath home = HomeDirectory();
-  if (!BrowserOwnsRuntimeLifecycle(SupportDirectory(home))) {
-    return base::unexpected(kNotOwner);
+void OnHealth(Placement placement,
+              RuntimeConfig config,
+              ReplyCallback callback,
+              std::vector<std::pair<int, bool>> results) {
+  bool magician_healthy = false;
+  bool magicutor_healthy = false;
+  for (const auto& [index, healthy] : results) {
+    if (index == 0) {
+      magician_healthy = healthy;
+    } else {
+      magicutor_healthy = healthy;
+    }
   }
-  const Facts facts = ReadFacts();
-  if (ChoosePlacement(facts.installed_by_desktop, facts.config,
-                      facts.env_manage) != Placement::kNative) {
-    return base::unexpected(kContainerUnsupported);
-  }
-  SystemLaunchctlRunner runner;
-  const uid_t uid = geteuid();
-  switch (command) {
-    case LifecycleCommand::kStartContainer:
-      return EnsureServiceStarted(runner, uid, LaunchAgentPlistPath(home));
-    case LifecycleCommand::kStopContainer:
-      return StopService(runner, uid);
-    case LifecycleCommand::kRestartContainer:
-      return RestartService(runner, uid);
-    case LifecycleCommand::kGetStatus:
-      break;
-  }
-  NOTREACHED();
+  std::move(callback).Run(Reply(base::Value(
+      StatusFor(placement, config, magician_healthy, magicutor_healthy))));
 }
 
-void RuntimeLifecycleService::OnFacts(
-    scoped_refptr<network::SharedURLLoaderFactory> factory,
-    ResultCallback callback,
-    Facts facts) {
-  DCHECK_CALLED_ON_VALID_SEQUENCE(sequence_checker_);
-  const Placement placement = ChoosePlacement(facts.installed_by_desktop,
-                                              facts.config, facts.env_manage);
+void OnStatusFacts(scoped_refptr<network::SharedURLLoaderFactory> factory,
+                   ReplyCallback callback,
+                   StatusFacts status) {
+  const Placement placement = status.facts.placement();
   if (placement == Placement::kContainer) {
-    std::move(callback).Run(base::unexpected(kContainerUnsupported));
+    std::move(callback).Run(Reply(base::Value(ContainerStatusFor(
+        status.tool, status.container_status, status.facts.config))));
     return;
   }
-  const GURL magician = MagicianHealthUrl(facts.config);
-  const GURL magicutor = MagicutorHealthUrl(facts.config);
+  const RuntimeConfig& config = status.facts.config;
+  const GURL magician = MagicianHealthUrl(config);
+  const GURL magicutor = MagicutorHealthUrl(config);
   // Both checks run at once, as check_local_services joins them.
   const auto barrier = base::BarrierCallback<std::pair<int, bool>>(
-      2, base::BindOnce(&RuntimeLifecycleService::OnHealth,
-                        weak_factory_.GetWeakPtr(), placement,
-                        std::move(facts.config), std::move(callback)));
+      2, base::BindOnce(&OnHealth, placement, config, std::move(callback)));
   ProbeHealth(factory.get(), magician,
               base::BindOnce(
                   [](base::RepeatingCallback<void(std::pair<int, bool>)> done,
@@ -276,35 +204,177 @@ void RuntimeLifecycleService::OnFacts(
                   barrier));
 }
 
-void RuntimeLifecycleService::OnHealth(
-    Placement placement,
-    RuntimeConfig config,
-    ResultCallback callback,
-    std::vector<std::pair<int, bool>> results) {
-  DCHECK_CALLED_ON_VALID_SEQUENCE(sequence_checker_);
-  bool magician_healthy = false;
-  bool magicutor_healthy = false;
-  for (const auto& [index, healthy] : results) {
-    if (index == 0) {
-      magician_healthy = healthy;
-    } else {
-      magicutor_healthy = healthy;
-    }
-  }
-  std::move(callback).Run(base::Value(
-      StatusFor(placement, config, magician_healthy, magicutor_healthy)));
+// check_ports (commands.rs:1622-1631): the configured host ports.
+PortConflicts CheckPortsNow() {
+  const RuntimeFacts facts = ReadRuntimeFacts();
+  SystemPortOps ports;
+  return ports.Check(ContainerHostPorts(facts.config),
+                     facts.config.container_name);
 }
 
-void RuntimeLifecycleService::OnCommandDone(ResultCallback callback,
-                                            LaunchAgentResult result) {
-  DCHECK_CALLED_ON_VALID_SEQUENCE(sequence_checker_);
-  busy_ = false;
+void ReplyWithPortCheck(ReplyCallback callback, PortConflicts conflicts) {
+  Reply reply(base::Value(PortCheckToValue(conflicts)));
+  reply.port_check = std::move(conflicts);
+  std::move(callback).Run(std::move(reply));
+}
+
+Reply FromLaunchAgent(LaunchAgentResult result) {
   if (!result.has_value()) {
-    std::move(callback).Run(base::unexpected(std::move(result.error())));
-    return;
+    return Reply(base::unexpected(std::move(result.error())));
   }
   // Tauri's Ok(()) reaches the page as null.
-  std::move(callback).Run(base::Value());
+  return Reply(base::Value());
+}
+
+Reply FromContainer(ContainerResult result) {
+  if (!result.has_value()) {
+    return Reply(base::unexpected(std::move(result.error())));
+  }
+  return Reply(base::Value());
+}
+
+Reply RunNativeCommand(LifecycleCommand command, const base::FilePath& home) {
+  SystemLaunchctlRunner runner;
+  const uid_t uid = geteuid();
+  switch (command) {
+    case LifecycleCommand::kStartContainer:
+      return FromLaunchAgent(
+          EnsureServiceStarted(runner, uid, LaunchAgentPlistPath(home)));
+    case LifecycleCommand::kStopContainer:
+      return FromLaunchAgent(StopService(runner, uid));
+    case LifecycleCommand::kRestartContainer:
+      return FromLaunchAgent(RestartService(runner, uid));
+    case LifecycleCommand::kGetStatus:
+    case LifecycleCommand::kCheckPorts:
+    case LifecycleCommand::kFreePorts:
+      break;
+  }
+  NOTREACHED();
+}
+
+Reply RunContainerCommand(LifecycleCommand command,
+                          const RuntimeConfig& config) {
+  const ContainerTool tool = DetectContainerTool();
+  SystemContainerCli cli(tool, ResolveToolProgram(tool));
+  switch (command) {
+    case LifecycleCommand::kStartContainer: {
+      SystemPortOps ports;
+      ContainerStartResult start = StartContainer(cli, config, ports);
+      Reply reply = FromContainer(std::move(start.result));
+      if (start.port_conflict) {
+        reply.port_check = std::move(start.port_conflict);
+        reply.emit_port_conflict = true;
+      }
+      return reply;
+    }
+    case LifecycleCommand::kStopContainer:
+      return FromContainer(StopContainer(cli, config.container_name));
+    case LifecycleCommand::kRestartContainer:
+      return FromContainer(RestartContainer(cli, config.container_name));
+    case LifecycleCommand::kGetStatus:
+    case LifecycleCommand::kCheckPorts:
+    case LifecycleCommand::kFreePorts:
+      break;
+  }
+  NOTREACHED();
+}
+
+// Every state-changing command, on the lifecycle sequence.
+Reply RunCommand(LifecycleCommand command, PortConflicts to_free) {
+  base::ScopedBlockingCall blocking(FROM_HERE, base::BlockingType::MAY_BLOCK);
+  const RuntimeFacts facts = ReadRuntimeFacts();
+  if (!BrowserOwnsRuntimeLifecycle(SupportDirectory(facts.home))) {
+    return Reply(base::unexpected(kNotOwner));
+  }
+  if (command == LifecycleCommand::kFreePorts) {
+    // free_ports (commands.rs:1634-1653), with the D6 list.
+    SystemPortOps ports;
+    return Reply(base::Value(PortsToValue(ports.Free(to_free))));
+  }
+  switch (facts.placement()) {
+    case Placement::kNative:
+      return RunNativeCommand(command, facts.home);
+    case Placement::kExternal:
+      // Tauri picks no container runtime for an unmanaged stack
+      // (main.rs:860-881).
+      return Reply(base::unexpected(kNoRuntime));
+    case Placement::kContainer:
+      if (!facts.config_file_exists) {
+        return Reply(base::unexpected(kNoRuntime));
+      }
+      return RunContainerCommand(command, facts.config);
+  }
+  NOTREACHED();
+}
+
+}  // namespace
+
+RuntimeLifecycleService::Reply::Reply() = default;
+RuntimeLifecycleService::Reply::Reply(Result result)
+    : result(std::move(result)) {}
+RuntimeLifecycleService::Reply::Reply(Reply&&) = default;
+RuntimeLifecycleService::Reply& RuntimeLifecycleService::Reply::operator=(
+    Reply&&) = default;
+RuntimeLifecycleService::Reply::~Reply() = default;
+
+// static
+RuntimeLifecycleService& RuntimeLifecycleService::GetInstance() {
+  static base::NoDestructor<RuntimeLifecycleService> instance;
+  return *instance;
+}
+
+RuntimeLifecycleService::RuntimeLifecycleService()
+    : task_runner_(
+          base::ThreadPool::CreateSequencedTaskRunner(kBlockingTraits)) {}
+
+RuntimeLifecycleService::~RuntimeLifecycleService() = default;
+
+void RuntimeLifecycleService::Run(
+    LifecycleCommand command,
+    scoped_refptr<network::SharedURLLoaderFactory> url_loader_factory,
+    PortConflicts to_free,
+    ReplyCallback callback) {
+  DCHECK_CALLED_ON_VALID_SEQUENCE(sequence_checker_);
+  switch (command) {
+    case LifecycleCommand::kGetStatus:
+      // Off the lifecycle sequence, so a hung command cannot stall it
+      // (self r2 m3).
+      base::ThreadPool::PostTaskAndReplyWithResult(
+          FROM_HERE, kBlockingTraits, base::BindOnce(&ReadStatusFacts),
+          base::BindOnce(&OnStatusFacts, std::move(url_loader_factory),
+                         std::move(callback)));
+      return;
+    case LifecycleCommand::kCheckPorts:
+      base::ThreadPool::PostTaskAndReplyWithResult(
+          FROM_HERE, kBlockingTraits, base::BindOnce(&CheckPortsNow),
+          base::BindOnce(&ReplyWithPortCheck, std::move(callback)));
+      return;
+    case LifecycleCommand::kStartContainer:
+    case LifecycleCommand::kStopContainer:
+    case LifecycleCommand::kRestartContainer:
+    case LifecycleCommand::kFreePorts:
+      break;
+  }
+  if (busy_) {
+    std::move(callback).Run(Reply(base::unexpected(kBusy)));
+    return;
+  }
+  busy_ = true;
+  if (!task_runner_->PostTaskAndReplyWithResult(
+          FROM_HERE, base::BindOnce(&RunCommand, command, std::move(to_free)),
+          base::BindOnce(&RuntimeLifecycleService::OnCommandDone,
+                         weak_factory_.GetWeakPtr(), std::move(callback)))) {
+    // Only during shutdown. The callback went with the refused task.
+    busy_ = false;
+  }
+}
+
+void RuntimeLifecycleService::OnCommandDone(ReplyCallback callback,
+                                            Reply reply) {
+  DCHECK_CALLED_ON_VALID_SEQUENCE(sequence_checker_);
+  // Every child is bounded by the watchdog, so this always runs.
+  busy_ = false;
+  std::move(callback).Run(std::move(reply));
 }
 
 }  // namespace magican::runtime
