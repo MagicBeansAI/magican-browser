@@ -45,9 +45,11 @@ class DesktopIdentityKey {
   std::string SignCanonical(std::string_view canonical) const;
 
  private:
-  DesktopIdentityKey(crypto::keypair::PrivateKey key,
+  DesktopIdentityKey(base::ScopedFD lease,
+                     crypto::keypair::PrivateKey key,
                      DesktopIdentityMetadata metadata);
 
+  base::ScopedFD lease_;
   crypto::keypair::PrivateKey key_;
   DesktopIdentityMetadata metadata_;
 };

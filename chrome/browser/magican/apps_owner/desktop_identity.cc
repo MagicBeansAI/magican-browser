@@ -112,16 +112,23 @@ std::optional<crypto::keypair::PrivateKey> DecodeLegacyDesktopIdentity(
   return result;
 }
 
-DesktopIdentityKey::DesktopIdentityKey(crypto::keypair::PrivateKey key,
+DesktopIdentityKey::DesktopIdentityKey(base::ScopedFD lease,
+                                       crypto::keypair::PrivateKey key,
                                        DesktopIdentityMetadata metadata)
-    : key_(std::move(key)), metadata_(std::move(metadata)) {}
+    : lease_(std::move(lease)),
+      key_(std::move(key)),
+      metadata_(std::move(metadata)) {}
 
 DesktopIdentityKey::~DesktopIdentityKey() = default;
 DesktopIdentityKey::DesktopIdentityKey(DesktopIdentityKey&&) = default;
 
 base::expected<DesktopIdentityKey, StoreError> DesktopIdentityKey::Load(
-    const OwnerStore&,
+    const OwnerStore& owner,
     bool trusted_settings_confirmation) {
+  auto lease = owner.HoldLease();
+  if (!lease.is_valid()) {
+    return base::unexpected(StoreError::kUnavailable);
+  }
   auto item = credential::CopyGenericPassword(credential::kMacosIdentityService,
                                               kIdentityAccount,
                                               trusted_settings_confirmation);
@@ -153,12 +160,14 @@ base::expected<DesktopIdentityKey, StoreError> DesktopIdentityKey::Load(
   if (!metadata) {
     return base::unexpected(StoreError::kInvalid);
   }
-  return DesktopIdentityKey(std::move(*key), std::move(*metadata));
+  return DesktopIdentityKey(std::move(lease), std::move(*key),
+                            std::move(*metadata));
 }
 
 std::string DesktopIdentityKey::SignCanonical(
     std::string_view canonical) const {
-  if (canonical.empty() || canonical.size() > kMaxCanonicalReceipt) {
+  if (!lease_.is_valid() || canonical.empty() ||
+      canonical.size() > kMaxCanonicalReceipt) {
     return {};
   }
   const auto signature = crypto::sign::Sign(crypto::sign::ED25519, key_,

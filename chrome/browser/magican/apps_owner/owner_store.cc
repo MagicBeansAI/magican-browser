@@ -5,6 +5,7 @@
 #include "chrome/browser/magican/apps_owner/owner_store.h"
 
 #include <fcntl.h>
+#include <limits.h>
 #include <stdint.h>
 #include <stdio.h>
 #include <sys/file.h>
@@ -22,6 +23,7 @@
 #include "base/posix/eintr_wrapper.h"
 #include "base/strings/strcat.h"
 #include "base/strings/string_util.h"
+#include "base/strings/string_view_util.h"
 #include "base/uuid.h"
 
 namespace magican::apps_owner {
@@ -174,10 +176,32 @@ base::expected<void, StoreError> StateDirectory::Replace(std::string_view name,
     unlinkat(directory_.get(), temporary.c_str(), 0);
     return base::unexpected(StoreError::kUnavailable);
   }
-  if (HANDLE_EINTR(fsync(directory_.get())) != 0) {
+  if (!Sync()) {
     return base::unexpected(StoreError::kUnavailable);
   }
   return base::ok();
+}
+
+base::expected<base::FilePath, StoreError> StateDirectory::CanonicalPath()
+    const {
+  std::array<char, PATH_MAX> bytes = {};
+  if (HANDLE_EINTR(fcntl(directory_.get(), F_GETPATH, bytes.data())) != 0) {
+    return base::unexpected(StoreError::kUnavailable);
+  }
+  const auto text = base::as_string_view(base::span(bytes));
+  const auto trailing_zero = text.find('\0');
+  if (trailing_zero == std::string_view::npos) {
+    return base::unexpected(StoreError::kInvalid);
+  }
+  base::FilePath path(text.substr(0, trailing_zero));
+  if (!path.IsAbsolute()) {
+    return base::unexpected(StoreError::kInvalid);
+  }
+  return path;
+}
+
+bool StateDirectory::Sync() const {
+  return HANDLE_EINTR(fsync(directory_.get())) == 0;
 }
 
 OwnerStore::OwnerStore(base::ScopedFD lock,
@@ -189,6 +213,10 @@ OwnerStore::OwnerStore(base::ScopedFD lock,
 
 OwnerStore::~OwnerStore() = default;
 OwnerStore::OwnerStore(OwnerStore&&) = default;
+
+base::ScopedFD OwnerStore::HoldLease() const {
+  return base::ScopedFD(HANDLE_EINTR(fcntl(lock_.get(), F_DUPFD_CLOEXEC, 0)));
+}
 
 base::expected<OwnerStore, StoreError> OwnerStore::OpenForBrowser(
     const base::FilePath& app_data) {

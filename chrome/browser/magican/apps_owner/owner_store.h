@@ -47,6 +47,8 @@ class StateDirectory {
   base::expected<void, StoreError> Replace(std::string_view name,
                                            std::string_view bytes,
                                            size_t limit) const;
+  base::expected<base::FilePath, StoreError> CanonicalPath() const;
+  bool Sync() const;
 
  private:
   friend class OwnerStore;
@@ -66,6 +68,8 @@ class OwnerStore {
   static base::expected<OwnerStore, StoreError> OpenForBrowser(
       const base::FilePath& app_data);
 
+  // A child owner keeps the same open-file-description lock alive.
+  base::ScopedFD HoldLease() const;
   const StateDirectory& app_data() const { return app_data_; }
   const StateDirectory& coordination() const { return coordination_; }
 
