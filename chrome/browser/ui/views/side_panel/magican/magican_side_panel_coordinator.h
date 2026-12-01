@@ -14,6 +14,8 @@
 #include "base/functional/callback_forward.h"
 #include "base/memory/raw_ptr.h"
 #include "base/memory/weak_ptr.h"
+#include "base/time/time.h"
+#include "chrome/browser/magican/bind_ticket/bind_ticket_store.h"
 #include "chrome/browser/ui/tabs/tab_change_type.h"
 #include "chrome/browser/ui/tabs/tab_strip_model_observer.h"
 #include "content/public/browser/web_contents_observer.h"
@@ -26,6 +28,10 @@ class Profile;
 class SidePanelEntryScope;
 class TabStripModel;
 struct TabStripSelectionChange;
+
+namespace blink {
+class WebInputEvent;
+}  // namespace blink
 
 namespace blink::mojom {
 class WindowFeatures;
@@ -79,10 +85,12 @@ class MagicanSidePanelCoordinator : public TabStripModelObserver,
   // with a transient user activation, which it consumes.
   static bool IsBindTicketRequest(const GURL& ui_origin, const GURL& committed);
 
-  // `tab_fragment` ("tab=<int>") with "&ticket=<ticket>" appended; unchanged
-  // when it names no tab ("tab=") or `ticket` is empty.
-  static std::string AppendBindTicket(std::string_view tab_fragment,
-                                      std::string_view ticket);
+  // The message the panel page receives for its bind request (contract v1
+  // §4.6, amendment 7): {"type":"magican.bindTicket","tabId":<int>,
+  // "ticket":"<32 hex>"}, or "tabId":0,"ticket":null when no ticket was
+  // issued. Delivered only by postMessage to the panel's own document, never
+  // in a URL (swap-X3-C2-bindticket-r1, Critical 2).
+  static std::string BindTicketMessage(int tab_id, std::string_view ticket);
 
   // The URL to load so the panel's committed `/side-panel` page carries
   // `#<fragment>`, or nullopt when nothing should be pushed: the committed
@@ -130,6 +138,7 @@ class MagicanSidePanelCoordinator : public TabStripModelObserver,
   // content::WebContentsObserver:
   void DidFinishNavigation(
       content::NavigationHandle* navigation_handle) override;
+  void DidGetUserInteraction(const blink::WebInputEvent& event) override;
   void WebContentsDestroyed() override;
 
  private:
@@ -141,14 +150,19 @@ class MagicanSidePanelCoordinator : public TabStripModelObserver,
   std::string CurrentTabFragment() const;
   void UpdateTabFragment();
   void ClearPendingPush();
-  // The window's active tab's session id, or 0.
-  int ActiveTabId() const;
-  // Mints a bind ticket for the active tab if it is eligible, replacing any
-  // earlier one.
-  void MintBindTicket();
-  // Takes the current bind ticket out of the fragment. It stays valid in
-  // the store for a start request that already carries it.
-  void DropBindTicket();
+  // The active tab and its document when the user clicked in the panel
+  // (swap-X3-C2-bindticket-r1, Critical 1): a ticket is issued only for
+  // this, and only if the tab still shows it when the request arrives.
+  struct ClickSnapshot {
+    base::TimeTicks time;
+    int tab_id = 0;
+    magican::BindTicketDocument document;
+  };
+  // The eligible active tab now, with its profile in `profile`; nullopt if
+  // none or not eligible.
+  std::optional<ClickSnapshot> SnapshotActiveTab(Profile** profile) const;
+  // Answers the panel page's #bind request in `navigation_handle`.
+  void HandleBindTicketRequest(content::NavigationHandle* navigation_handle);
   void OpenInBrowserTab(const GURL& url, bool user_gesture);
   void DetachObservedWebContents();
 
@@ -158,10 +172,9 @@ class MagicanSidePanelCoordinator : public TabStripModelObserver,
   // panel's WebContents is detached or goes away.
   std::optional<int64_t> pending_push_id_;
   std::string pending_push_ref_;
-  // The bind ticket the fragment carries, for `bind_ticket_tab_` only.
-  // Dropped from the fragment when the active tab changes or the panel goes.
-  std::string bind_ticket_;
-  int bind_ticket_tab_ = 0;
+  // The last user input in the panel, if it hit while an eligible tab was
+  // active. Taken by the next bind request.
+  std::optional<ClickSnapshot> click_;
   ui::ScopedUnownedUserData<MagicanSidePanelCoordinator>
       scoped_unowned_user_data_;
   base::WeakPtrFactory<MagicanSidePanelCoordinator> weak_factory_{this};

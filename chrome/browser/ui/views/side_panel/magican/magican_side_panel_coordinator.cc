@@ -9,11 +9,14 @@
 #include "base/command_line.h"
 #include "base/functional/bind.h"
 #include "base/functional/callback_helpers.h"
+#include "base/json/json_writer.h"
 #include "base/location.h"
 #include "base/strings/strcat.h"
 #include "base/strings/string_number_conversions.h"
+#include "base/strings/utf_string_conversions.h"
 #include "base/task/sequenced_task_runner.h"
 #include "base/time/time.h"
+#include "base/values.h"
 #include "chrome/browser/magican/automation/url_policy.h"
 #include "chrome/browser/magican/bind_ticket/bind_ticket_store.h"
 #include "chrome/browser/performance_manager/public/side_panel_loading_policy.h"
@@ -29,6 +32,7 @@
 #include "chrome/common/chrome_switches.h"
 #include "components/sessions/content/session_tab_helper.h"
 #include "components/tabs/public/tab_interface.h"
+#include "content/public/browser/message_port_provider.h"
 #include "content/public/browser/navigation_controller.h"
 #include "content/public/browser/navigation_handle.h"
 #include "content/public/browser/navigation_throttle.h"
@@ -37,6 +41,9 @@
 #include "content/public/browser/web_contents.h"
 #include "content/public/browser/web_contents_delegate.h"
 #include "content/public/browser/web_contents_user_data.h"
+#include "third_party/blink/public/common/frame/user_activation_state.h"
+#include "third_party/blink/public/common/input/web_input_event.h"
+#include "third_party/blink/public/common/messaging/string_message_codec.h"
 #include "third_party/blink/public/mojom/window_features/window_features.mojom.h"
 #include "ui/base/metadata/metadata_header_macros.h"
 #include "ui/base/metadata/metadata_impl_macros.h"
@@ -250,13 +257,19 @@ bool MagicanSidePanelCoordinator::IsBindTicketRequest(const GURL& ui_origin,
 }
 
 // static
-std::string MagicanSidePanelCoordinator::AppendBindTicket(
-    std::string_view tab_fragment,
+std::string MagicanSidePanelCoordinator::BindTicketMessage(
+    int tab_id,
     std::string_view ticket) {
-  if (ticket.empty() || tab_fragment == kEmptyTabFragment) {
-    return std::string(tab_fragment);
+  base::DictValue message;
+  message.Set("type", "magican.bindTicket");
+  if (ticket.empty()) {
+    message.Set("tabId", 0);
+    message.Set("ticket", base::Value());
+  } else {
+    message.Set("tabId", tab_id);
+    message.Set("ticket", ticket);
   }
-  return base::StrCat({tab_fragment, "&ticket=", ticket});
+  return base::WriteJson(message).value_or(std::string());
 }
 
 // static
@@ -391,30 +404,13 @@ void MagicanSidePanelCoordinator::DidFinishNavigation(
     return;
   }
   // The page asks for a bind ticket by moving to #bind on the user's click
-  // (contract v1 §4.6, amendment 7). Only a renderer-initiated same-document
-  // commit that still carries the user's transient activation gets one; the
-  // activation is consumed so one click mints one ticket. The re-check below
-  // then pushes #tab=<id>&ticket=<hex>, or the plain fragment without it.
-  // The request must come from the UI origin itself: activation reaches the
-  // panel's main frame from a click in any of its subframes, and a frame or
-  // an opened window of another origin must not mint (self r2 M1). A
-  // request that mints nothing drops any earlier ticket, so the fragment
-  // goes back to the plain #tab= (M2).
+  // (contract v1 §4.6, amendment 7). The answer comes by postMessage, never
+  // in a URL; the re-check below then restores the plain #tab=.
   if (navigation_handle->HasCommitted() &&
       navigation_handle->IsSameDocument() &&
       navigation_handle->IsRendererInitiated() &&
       IsBindTicketRequest(GetUiOrigin(), navigation_handle->GetURL())) {
-    const std::optional<url::Origin>& initiator =
-        navigation_handle->GetInitiatorOrigin();
-    content::RenderFrameHost* const frame =
-        navigation_handle->GetRenderFrameHost();
-    if (initiator &&
-        initiator->IsSameOriginWith(url::Origin::Create(GetUiOrigin())) &&
-        frame && frame->ConsumeTransientUserActivation()) {
-      MintBindTicket();
-    } else {
-      DropBindTicket();
-    }
+    HandleBindTicketRequest(navigation_handle);
   }
   // Never navigate from inside DidFinishNavigation: a push that is
   // cancelled by a newer navigation finishes inside that navigation's start
@@ -429,7 +425,7 @@ void MagicanSidePanelCoordinator::DidFinishNavigation(
 
 void MagicanSidePanelCoordinator::WebContentsDestroyed() {
   ClearPendingPush();
-  DropBindTicket();
+  click_.reset();
   Observe(nullptr);
 }
 
@@ -477,76 +473,106 @@ std::string MagicanSidePanelCoordinator::CurrentTabFragment() const {
   const bool is_off_the_record = !profile || profile->IsOffTheRecord();
   const int tab_id =
       sessions::SessionTabHelper::IdForTab(active_contents).id();
-  const std::string fragment = FormatTabFragment(
+  return FormatTabFragment(
       GetUiOrigin(), active_contents->GetLastCommittedURL(),
       active_contents->GetVisibleURL(), is_off_the_record, tab_id);
-  if (!bind_ticket_.empty() && tab_id == bind_ticket_tab_) {
-    return AppendBindTicket(fragment, bind_ticket_);
-  }
-  return fragment;
 }
 
-int MagicanSidePanelCoordinator::ActiveTabId() const {
-  TabStripModel* const tab_strip_model = browser_->GetTabStripModel();
-  content::WebContents* const active_contents =
-      tab_strip_model ? tab_strip_model->GetActiveWebContents() : nullptr;
-  return active_contents
-             ? sessions::SessionTabHelper::IdForTab(active_contents).id()
-             : 0;
-}
-
-void MagicanSidePanelCoordinator::MintBindTicket() {
-  DropBindTicket();
+std::optional<MagicanSidePanelCoordinator::ClickSnapshot>
+MagicanSidePanelCoordinator::SnapshotActiveTab(Profile** profile) const {
   TabStripModel* const tab_strip_model = browser_->GetTabStripModel();
   content::WebContents* const active_contents =
       tab_strip_model ? tab_strip_model->GetActiveWebContents() : nullptr;
   if (!active_contents) {
-    return;
+    return std::nullopt;
   }
-  Profile* const profile =
+  Profile* const tab_profile =
       Profile::FromBrowserContext(active_contents->GetBrowserContext());
-  if (!profile || profile->IsOffTheRecord()) {
-    return;
+  if (!tab_profile || tab_profile->IsOffTheRecord()) {
+    return std::nullopt;
   }
   const int tab_id = sessions::SessionTabHelper::IdForTab(active_contents).id();
-  // Only an eligible tab gets a ticket: the same rule as the fragment.
+  // Only an eligible tab: the same rule as the fragment.
   if (FormatTabFragment(GetUiOrigin(), active_contents->GetLastCommittedURL(),
                         active_contents->GetVisibleURL(),
                         /*is_off_the_record=*/false,
                         tab_id) == kEmptyTabFragment) {
-    return;
+    return std::nullopt;
   }
-  // The ticket is for the document the tab shows now (C1, 1 Dec 04:25);
-  // bindTab refuses it once the tab shows another.
   content::RenderFrameHost* const main_frame =
       active_contents->GetPrimaryMainFrame();
-  bind_ticket_ = magican::GetBindTicketStore().Mint(
-      tab_id, profile,
-      magican::BindTicketDocument{
-          main_frame->GetNavigationId(),
-          main_frame->GetLastCommittedOrigin().Serialize()},
-      base::TimeTicks::Now());
-  bind_ticket_tab_ = tab_id;
+  if (profile) {
+    *profile = tab_profile;
+  }
+  return ClickSnapshot{base::TimeTicks::Now(), tab_id,
+                       magican::BindTicketDocument{
+                           main_frame->GetNavigationId(),
+                           main_frame->GetLastCommittedOrigin().Serialize()}};
 }
 
-void MagicanSidePanelCoordinator::DropBindTicket() {
-  // Only the fragment forgets it. The store keeps it: the page may already
-  // have sent it with a start request, and Magician binds on the run's first
-  // browser action, often after the user has switched tabs (C1, 1 Dec 04:25).
-  // Single use, the 10 minute lifetime and the tab, profile and document
-  // binding bound it instead.
-  bind_ticket_.clear();
-  bind_ticket_tab_ = 0;
+void MagicanSidePanelCoordinator::DidGetUserInteraction(
+    const blink::WebInputEvent& event) {
+  // The user's own activating input only, as SD7 counts it: not a scroll
+  // start, not input a debugger injected.
+  if (event.GetType() == blink::WebInputEvent::Type::kGestureScrollBegin ||
+      (event.GetModifiers() & blink::WebInputEvent::kFromDebugger)) {
+    return;
+  }
+  click_ = SnapshotActiveTab(/*profile=*/nullptr);
+}
+
+void MagicanSidePanelCoordinator::HandleBindTicketRequest(
+    content::NavigationHandle* navigation_handle) {
+  // One click, one request: the snapshot is taken whatever happens.
+  const std::optional<ClickSnapshot> click =
+      std::exchange(click_, std::nullopt);
+  content::RenderFrameHost* const frame =
+      navigation_handle->GetRenderFrameHost();
+  if (!frame) {
+    return;
+  }
+  const url::Origin ui_origin = url::Origin::Create(GetUiOrigin());
+  // The activation must be the panel document's own (Important 1): with no
+  // subframe in the panel, no other frame can have lent it. The request
+  // must also be initiated by the UI origin (self r2 M1).
+  bool only_frame = true;
+  frame->ForEachRenderFrameHost([&](content::RenderFrameHost* each) {
+    if (each != frame) {
+      only_frame = false;
+    }
+  });
+  const std::optional<url::Origin>& initiator =
+      navigation_handle->GetInitiatorOrigin();
+  std::string ticket;
+  int tab_id = 0;
+  if (click && only_frame && initiator &&
+      initiator->IsSameOriginWith(ui_origin) &&
+      base::TimeTicks::Now() - click->time <= blink::kActivationLifespan &&
+      frame->ConsumeTransientUserActivation()) {
+    // The tab and document the user saw at the click, and only if the tab
+    // still shows them now (Critical 1).
+    Profile* profile = nullptr;
+    const std::optional<ClickSnapshot> now = SnapshotActiveTab(&profile);
+    if (now && profile && now->tab_id == click->tab_id &&
+        now->document == click->document) {
+      ticket = magican::GetBindTicketStore().Mint(
+          click->tab_id, profile, click->document, base::TimeTicks::Now());
+      tab_id = ticket.empty() ? 0 : click->tab_id;
+    }
+  }
+  // Delivered to the panel's own document only, never in a URL, history or
+  // a navigation trace (Critical 2; C1, 2 Dec 00:40). A null ticket tells
+  // the page no bind was approved.
+  content::MessagePortProvider::PostMessageToFrame(
+      frame->GetPage(), &ui_origin, &ui_origin,
+      blink::WebMessagePayload(
+          base::UTF8ToUTF16(BindTicketMessage(tab_id, ticket))));
 }
 
 void MagicanSidePanelCoordinator::UpdateTabFragment() {
   content::WebContents* const contents = web_contents();
   if (!contents) {
     return;
-  }
-  // A ticket is for the tab that was active at the click only.
-  if (!bind_ticket_.empty() && ActiveTabId() != bind_ticket_tab_) {
-    DropBindTicket();
   }
   // Compares with the committed ref, or with our own push still in flight
   // (FragmentPushTarget). Each push finishing re-runs this, so the fragment
@@ -604,5 +630,5 @@ void MagicanSidePanelCoordinator::DetachObservedWebContents() {
     Observe(nullptr);
   }
   ClearPendingPush();
-  DropBindTicket();
+  click_.reset();
 }

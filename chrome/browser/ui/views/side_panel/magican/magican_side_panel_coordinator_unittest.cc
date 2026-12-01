@@ -166,12 +166,13 @@ TEST(MagicanSidePanelCoordinatorTest, RecognisesTheBindTicketRequest) {
       ui_origin, GURL("https://example.com/side-panel#bind")));
 }
 
-TEST(MagicanSidePanelCoordinatorTest, AppendsTheTicketOnlyToAnEligibleTab) {
-  const std::string ticket = "0123456789abcdef0123456789abcdef";
-  EXPECT_EQ("tab=42&ticket=0123456789abcdef0123456789abcdef",
-            MagicanSidePanelCoordinator::AppendBindTicket("tab=42", ticket));
-  EXPECT_EQ("tab=",
-            MagicanSidePanelCoordinator::AppendBindTicket("tab=", ticket));
-  EXPECT_EQ("tab=42",
-            MagicanSidePanelCoordinator::AppendBindTicket("tab=42", ""));
+// swap-X3-C2-bindticket-r1, Critical 2: the ticket reaches the page in a
+// postMessage, never in a URL.
+TEST(MagicanSidePanelCoordinatorTest, FormatsTheBindTicketMessage) {
+  EXPECT_EQ(R"({"tabId":42,"ticket":"0123456789abcdef0123456789abcdef",)"
+            R"("type":"magican.bindTicket"})",
+            MagicanSidePanelCoordinator::BindTicketMessage(
+                42, "0123456789abcdef0123456789abcdef"));
+  EXPECT_EQ(R"({"tabId":0,"ticket":null,"type":"magican.bindTicket"})",
+            MagicanSidePanelCoordinator::BindTicketMessage(42, ""));
 }
