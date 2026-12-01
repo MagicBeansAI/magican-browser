@@ -64,6 +64,7 @@ class BrowserAutomationHost : public AutomationHost,
                                                  int tab_id) override;
   void SetLanePresentation(const std::string& lane,
                            const LanePresentation& presentation) override;
+  void EndLanePresentation(const std::string& lane) override;
   bool CloseTab(TabKey tab) override;
   std::unique_ptr<TabChannel> Attach(const TabTarget& target,
                                      TabChannelClient* client) override;

@@ -103,6 +103,10 @@ class AutomationHost {
   // Magican.grantLane's label, surface and focus for `lane`.
   virtual void SetLanePresentation(const std::string& lane,
                                    const LanePresentation& presentation) = 0;
+  // The run is over (Magician's closeLane, or revokeLane): forget its
+  // presentation, so a later run of the lane starts from the defaults
+  // (contract v1 §4.1).
+  virtual void EndLanePresentation(const std::string& lane) = 0;
   // Magican.bindTab: binds the tab whose session id (the id chrome.tabs
   // used) is `tab_id` to `lane`, and adds the sites it already committed to
   // the lane's (contract v1 §4.6).

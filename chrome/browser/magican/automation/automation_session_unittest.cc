@@ -118,6 +118,9 @@ class FakeHost : public AutomationHost {
       stored.focus = presentation.focus;
     }
   }
+  void EndLanePresentation(const std::string& lane) override {
+    presentations.erase(lane);
+  }
   // Here a tab's session id is its key.
   base::expected<TabTarget, BindRefusal> BindTab(const std::string& lane,
                                                  int tab_id) override {
@@ -471,6 +474,13 @@ TEST_F(MagicanAutomationSessionTest, GrantLaneCarriesThePresentation) {
   EXPECT_EQ(-32602, ErrorCode(Call(R"({"id":3,"method":"Magican.grantLane",)"
                                    R"("params":{"lane":"thread-1",)"
                                    R"("focus":"yes"}})")));
+
+  // The run ends with Magician's closeLane: the next run starts from the
+  // defaults.
+  ASSERT_TRUE(Call(R"({"id":4,"method":"Magican.closeLane",)"
+                   R"("params":{"lane":"thread-1"}})")
+                  .FindDict("result"));
+  EXPECT_FALSE(host_.presentations.contains("thread-1"));
 }
 
 // Contract v1 §4.5.

@@ -872,6 +872,7 @@ void AutomationSession::CloseLane(int id, const base::DictValue& params) {
   // tabs keeps it.
   if (control_only_) {
     host_->registry().observers().ClearStatus(*lane);
+    host_->EndLanePresentation(*lane);
     // The observer gets traceEnd after every earlier frame, then closes
     // (contract v1 §4.8, §5.3).
     host_->registry().observers().EndTrace(*lane, /*end_marker=*/true);
@@ -942,6 +943,7 @@ void AutomationSession::RevokeLane(int id, const base::DictValue& params) {
   result.Set("revoked", host_->registry().RevokeLane(*lane));
   // The lane's observer closes without traceEnd (contract v1 §4.8).
   host_->registry().observers().EndTrace(*lane, /*end_marker=*/false);
+  host_->EndLanePresentation(*lane);
   SendResult(id, std::move(result));
 }
 

@@ -578,6 +578,10 @@ void BrowserAutomationHost::SetLanePresentation(
   }
 }
 
+void BrowserAutomationHost::EndLanePresentation(const std::string& lane) {
+  presentations_.erase(lane);
+}
+
 std::string BrowserAutomationHost::LabelOf(const std::string& lane) const {
   auto it = presentations_.find(lane);
   return it != presentations_.end() && it->second.label
