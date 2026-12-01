@@ -4,6 +4,7 @@
 
 #include "chrome/browser/ui/views/side_panel/magican/magican_side_panel_coordinator.h"
 
+#include <optional>
 #include <string>
 
 #include "testing/gtest/include/gtest/gtest.h"
@@ -154,26 +155,42 @@ TEST(MagicanSidePanelCoordinatorTest, CoalescesWithThePushInFlight) {
 // on the panel page, and the fragment then carries it.
 TEST(MagicanSidePanelCoordinatorTest, RecognisesTheBindTicketRequest) {
   const GURL ui_origin("http://127.0.0.1:3002");
-  EXPECT_EQ(42,
-            MagicanSidePanelCoordinator::BindTicketRequestTab(
-                ui_origin, GURL("http://127.0.0.1:3002/side-panel#bind=42")));
-  EXPECT_EQ(7,
-            MagicanSidePanelCoordinator::BindTicketRequestTab(
-                ui_origin, GURL("http://127.0.0.1:3002/side-panel/#bind=7")));
-  for (const char* url : {"http://127.0.0.1:3002/side-panel#bind",
-                          "http://127.0.0.1:3002/side-panel#bind=",
-                          "http://127.0.0.1:3002/side-panel#bind=0",
-                          "http://127.0.0.1:3002/side-panel#bind=042",
-                          "http://127.0.0.1:3002/side-panel#bind=-4",
-                          "http://127.0.0.1:3002/side-panel#bind=4x",
-                          "http://127.0.0.1:3002/side-panel#bind=99999999999",
-                          "http://127.0.0.1:3002/side-panel#tab=4",
-                          "http://127.0.0.1:3002/login#bind=4",
-                          "https://example.com/side-panel#bind=4"}) {
-    EXPECT_FALSE(
-        MagicanSidePanelCoordinator::BindTicketRequestTab(ui_origin, GURL(url)))
+  const std::optional<MagicanSidePanelCoordinator::BindTicketRequest> request =
+      MagicanSidePanelCoordinator::ParseBindTicketRequest(
+          ui_origin, GURL("http://127.0.0.1:3002/side-panel#bind=42&gen=7"));
+  ASSERT_TRUE(request);
+  EXPECT_EQ(42, request->tab_id);
+  EXPECT_EQ(7u, request->generation);
+  EXPECT_TRUE(MagicanSidePanelCoordinator::ParseBindTicketRequest(
+      ui_origin, GURL("http://127.0.0.1:3002/side-panel/#bind=7&gen=0")));
+  for (const char* url : {
+           "http://127.0.0.1:3002/side-panel#bind",
+           "http://127.0.0.1:3002/side-panel#bind=42",
+           "http://127.0.0.1:3002/side-panel#bind=42&gen=",
+           "http://127.0.0.1:3002/side-panel#bind=42&gen=07",
+           "http://127.0.0.1:3002/side-panel#bind=42&gen=-1",
+           "http://127.0.0.1:3002/side-panel#bind=0&gen=3",
+           "http://127.0.0.1:3002/side-panel#bind=042&gen=3",
+           "http://127.0.0.1:3002/side-panel#bind=4x&gen=3",
+           "http://127.0.0.1:3002/side-panel#bind=99999999999&gen=3",
+           "http://127.0.0.1:3002/side-panel#bind=4&gen=3&x=1",
+           "http://127.0.0.1:3002/side-panel#tab=4&gen=3",
+           "http://127.0.0.1:3002/login#bind=4&gen=3",
+           "https://example.com/side-panel#bind=4&gen=3",
+       }) {
+    EXPECT_FALSE(MagicanSidePanelCoordinator::ParseBindTicketRequest(ui_origin,
+                                                                     GURL(url)))
         << url;
   }
+}
+
+// swap-X3-C2-bindticket-r1 re-check, Critical: the fragment carries the
+// document generation the page must echo.
+TEST(MagicanSidePanelCoordinatorTest, AppendsTheDocumentGenerationToATab) {
+  EXPECT_EQ("tab=42&gen=7",
+            MagicanSidePanelCoordinator::WithDocumentGeneration("tab=42", 7));
+  EXPECT_EQ("tab=",
+            MagicanSidePanelCoordinator::WithDocumentGeneration("tab=", 7));
 }
 
 // swap-X3-C2-bindticket-r1, Critical 2: the ticket reaches the page in a

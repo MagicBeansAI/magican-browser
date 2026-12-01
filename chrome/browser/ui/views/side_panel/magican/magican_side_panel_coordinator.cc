@@ -250,10 +250,11 @@ std::optional<GURL> MagicanSidePanelCoordinator::FragmentPushTarget(
 }
 
 // static
-std::optional<int> MagicanSidePanelCoordinator::BindTicketRequestTab(
-    const GURL& ui_origin,
-    const GURL& committed) {
+std::optional<MagicanSidePanelCoordinator::BindTicketRequest>
+MagicanSidePanelCoordinator::ParseBindTicketRequest(const GURL& ui_origin,
+                                                    const GURL& committed) {
   constexpr std::string_view kPrefix = "bind=";
+  constexpr std::string_view kGeneration = "&gen=";
   if (!IsAllowedNavigationUrl(ui_origin, committed) ||
       (committed.path() != kSidePanelPath &&
        committed.path() != "/side-panel/")) {
@@ -263,14 +264,62 @@ std::optional<int> MagicanSidePanelCoordinator::BindTicketRequestTab(
   if (!ref.starts_with(kPrefix)) {
     return std::nullopt;
   }
-  const std::string_view digits = ref.substr(kPrefix.size());
-  int tab_id = 0;
-  if (digits.empty() || digits.front() == '0' ||
-      !std::ranges::all_of(digits, base::IsAsciiDigit<char>) ||
-      !base::StringToInt(digits, &tab_id) || tab_id <= 0) {
+  const std::string_view rest = ref.substr(kPrefix.size());
+  const size_t split = rest.find(kGeneration);
+  if (split == std::string_view::npos) {
     return std::nullopt;
   }
-  return tab_id;
+  const std::string_view tab_digits = rest.substr(0, split);
+  const std::string_view generation_digits =
+      rest.substr(split + kGeneration.size());
+  auto is_decimal = [](std::string_view digits) {
+    return !digits.empty() && (digits == "0" || digits.front() != '0') &&
+           std::ranges::all_of(digits, base::IsAsciiDigit<char>);
+  };
+  BindTicketRequest request;
+  if (!is_decimal(tab_digits) || !is_decimal(generation_digits) ||
+      !base::StringToInt(tab_digits, &request.tab_id) || request.tab_id <= 0 ||
+      !base::StringToUint64(generation_digits, &request.generation)) {
+    return std::nullopt;
+  }
+  return request;
+}
+
+// static
+std::string MagicanSidePanelCoordinator::WithDocumentGeneration(
+    std::string_view tab_fragment,
+    uint64_t generation) {
+  if (tab_fragment == kEmptyTabFragment) {
+    return std::string(tab_fragment);
+  }
+  return base::StrCat(
+      {tab_fragment, "&gen=", base::NumberToString(generation)});
+}
+
+uint64_t MagicanSidePanelCoordinator::DocumentGeneration(
+    int tab_id,
+    int64_t navigation_id) const {
+  if (tab_id != generation_tab_ || navigation_id != generation_navigation_) {
+    generation_tab_ = tab_id;
+    generation_navigation_ = navigation_id;
+    ++generation_;
+  }
+  return generation_;
+}
+
+bool MagicanSidePanelCoordinator::PanelHasSubframe() {
+  content::WebContents* const contents = web_contents();
+  if (!contents) {
+    return false;
+  }
+  bool has_subframe = false;
+  contents->GetPrimaryMainFrame()->ForEachRenderFrameHost(
+      [&](content::RenderFrameHost* each) {
+        if (each->GetParent()) {
+          has_subframe = true;
+        }
+      });
+  return has_subframe;
 }
 
 // static
@@ -426,7 +475,7 @@ void MagicanSidePanelCoordinator::DidFinishNavigation(
   if (navigation_handle->HasCommitted() &&
       navigation_handle->IsSameDocument() &&
       navigation_handle->IsRendererInitiated() &&
-      BindTicketRequestTab(GetUiOrigin(), navigation_handle->GetURL())) {
+      ParseBindTicketRequest(GetUiOrigin(), navigation_handle->GetURL())) {
     HandleBindTicketRequest(navigation_handle);
   }
   // Never navigate from inside DidFinishNavigation: a push that is
@@ -490,9 +539,12 @@ std::string MagicanSidePanelCoordinator::CurrentTabFragment() const {
   const bool is_off_the_record = !profile || profile->IsOffTheRecord();
   const int tab_id =
       sessions::SessionTabHelper::IdForTab(active_contents).id();
-  return FormatTabFragment(
-      GetUiOrigin(), active_contents->GetLastCommittedURL(),
-      active_contents->GetVisibleURL(), is_off_the_record, tab_id);
+  return WithDocumentGeneration(
+      FormatTabFragment(GetUiOrigin(), active_contents->GetLastCommittedURL(),
+                        active_contents->GetVisibleURL(), is_off_the_record,
+                        tab_id),
+      DocumentGeneration(
+          tab_id, active_contents->GetPrimaryMainFrame()->GetNavigationId()));
 }
 
 std::optional<MagicanSidePanelCoordinator::ClickSnapshot>
@@ -521,10 +573,12 @@ MagicanSidePanelCoordinator::SnapshotActiveTab(Profile** profile) const {
   if (profile) {
     *profile = tab_profile;
   }
-  return ClickSnapshot{base::TimeTicks::Now(), tab_id,
-                       magican::BindTicketDocument{
-                           main_frame->GetNavigationId(),
-                           main_frame->GetLastCommittedOrigin().Serialize()}};
+  return ClickSnapshot{
+      base::TimeTicks::Now(), tab_id,
+      DocumentGeneration(tab_id, main_frame->GetNavigationId()),
+      magican::BindTicketDocument{
+          main_frame->GetNavigationId(),
+          main_frame->GetLastCommittedOrigin().Serialize()}};
 }
 
 void MagicanSidePanelCoordinator::DidGetUserInteraction(
@@ -535,7 +589,44 @@ void MagicanSidePanelCoordinator::DidGetUserInteraction(
       (event.GetModifiers() & blink::WebInputEvent::kFromDebugger)) {
     return;
   }
-  click_ = SnapshotActiveTab(/*profile=*/nullptr);
+  // Input with a subframe present never arms: the activation must be the
+  // panel document's own (re-check, Important).
+  if (PanelHasSubframe()) {
+    click_.reset();
+    return;
+  }
+  std::optional<ClickSnapshot> now = SnapshotActiveTab(/*profile=*/nullptr);
+  if (click_ && now && now->tab_id == click_->tab_id &&
+      now->generation == click_->generation) {
+    // The same document: the approval stays, with a fresh time.
+    click_->time = now->time;
+    return;
+  }
+  if (click_ &&
+      base::TimeTicks::Now() - click_->time <= blink::kActivationLifespan) {
+    // A live approval is never replaced (C1, 2 Dec 01:50): an input that
+    // sees another tab or document cancels it and arms nothing.
+    click_.reset();
+    return;
+  }
+  click_ = std::move(now);
+}
+
+void MagicanSidePanelCoordinator::RenderFrameCreated(
+    content::RenderFrameHost* render_frame_host) {
+  // A change in the panel's frame tree cancels the armed approval (re-check,
+  // Important): a child that took input and then went away must not leave
+  // it behind.
+  if (render_frame_host && render_frame_host->GetParent()) {
+    click_.reset();
+  }
+}
+
+void MagicanSidePanelCoordinator::RenderFrameDeleted(
+    content::RenderFrameHost* render_frame_host) {
+  if (render_frame_host && render_frame_host->GetParent()) {
+    click_.reset();
+  }
 }
 
 void MagicanSidePanelCoordinator::HandleBindTicketRequest(
@@ -570,12 +661,15 @@ void MagicanSidePanelCoordinator::HandleBindTicketRequest(
     // still shows them now (Critical 1).
     Profile* profile = nullptr;
     const std::optional<ClickSnapshot> now = SnapshotActiveTab(&profile);
-    // The page names the tab it displayed: a lagging panel whose last
-    // input saw another tab gets nothing (self r2 M1).
-    const std::optional<int> requested =
-        BindTicketRequestTab(GetUiOrigin(), navigation_handle->GetURL());
-    if (now && profile && requested == click->tab_id &&
-        now->tab_id == click->tab_id && now->document == click->document) {
+    // The page names the tab and document generation it displayed. All
+    // three must agree: the request, the armed approval and what the tab
+    // shows now (self r2 M1; re-check, Critical).
+    const std::optional<BindTicketRequest> requested =
+        ParseBindTicketRequest(GetUiOrigin(), navigation_handle->GetURL());
+    if (now && profile && requested && requested->tab_id == click->tab_id &&
+        requested->generation == click->generation &&
+        now->tab_id == click->tab_id && now->generation == click->generation &&
+        now->document == click->document) {
       ticket = magican::GetBindTicketStore().Mint(
           click->tab_id, profile, click->document, base::TimeTicks::Now());
       tab_id = ticket.empty() ? 0 : click->tab_id;

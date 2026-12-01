@@ -79,13 +79,26 @@ class MagicanSidePanelCoordinator : public TabStripModelObserver,
   // True iff `url` stays on `ui_origin` over HTTP(S) without userinfo.
   static bool IsAllowedNavigationUrl(const GURL& ui_origin, const GURL& url);
 
-  // The tab id the page names when `committed` is the panel page on the UI
-  // origin with the ref "bind=<positive int>": the page asking for a bind
-  // ticket for the tab it displayed (contract v1 §4.6, amendment 7).
-  // nullopt otherwise. The coordinator mints only if that tab is the one
-  // the click snapshotted (self r2 M1), with a consumed user activation.
-  static std::optional<int> BindTicketRequestTab(const GURL& ui_origin,
-                                                 const GURL& committed);
+  // A bind request names the tab and the document generation the page
+  // displayed: "bind=<tab>&gen=<generation>" (contract v1 §4.6, amendment 7).
+  struct BindTicketRequest {
+    int tab_id = 0;
+    uint64_t generation = 0;
+  };
+  // The request in `committed` when it is the panel page on the UI origin
+  // with a well-formed "bind=<positive int>&gen=<int>" ref; nullopt
+  // otherwise.
+  static std::optional<BindTicketRequest> ParseBindTicketRequest(
+      const GURL& ui_origin,
+      const GURL& committed);
+
+  // `tab_fragment` with "&gen=<generation>" appended when it names a tab
+  // ("tab=<int>"); "tab=" unchanged. The generation changes whenever the
+  // window's active tab or that tab's document changes, so a request can
+  // only name the document the page displayed at the click
+  // (swap-X3-C2-bindticket-r1 re-check, Critical).
+  static std::string WithDocumentGeneration(std::string_view tab_fragment,
+                                            uint64_t generation);
 
   // The message the panel page receives for its bind request (contract v1
   // §4.6, amendment 7): {"type":"magican.bindTicket","tabId":<int>,
@@ -141,6 +154,8 @@ class MagicanSidePanelCoordinator : public TabStripModelObserver,
   void DidFinishNavigation(
       content::NavigationHandle* navigation_handle) override;
   void DidGetUserInteraction(const blink::WebInputEvent& event) override;
+  void RenderFrameCreated(content::RenderFrameHost* render_frame_host) override;
+  void RenderFrameDeleted(content::RenderFrameHost* render_frame_host) override;
   void WebContentsDestroyed() override;
 
  private:
@@ -158,8 +173,14 @@ class MagicanSidePanelCoordinator : public TabStripModelObserver,
   struct ClickSnapshot {
     base::TimeTicks time;
     int tab_id = 0;
+    uint64_t generation = 0;
     magican::BindTicketDocument document;
   };
+  // The generation of the active tab's current document (see
+  // WithDocumentGeneration); bumps it when that changed.
+  uint64_t DocumentGeneration(int tab_id, int64_t navigation_id) const;
+  // True when the panel's document has any subframe.
+  bool PanelHasSubframe();
   // The eligible active tab now, with its profile in `profile`; nullopt if
   // none or not eligible.
   std::optional<ClickSnapshot> SnapshotActiveTab(Profile** profile) const;
@@ -174,9 +195,15 @@ class MagicanSidePanelCoordinator : public TabStripModelObserver,
   // panel's WebContents is detached or goes away.
   std::optional<int64_t> pending_push_id_;
   std::string pending_push_ref_;
-  // The last user input in the panel, if it hit while an eligible tab was
-  // active. Taken by the next bind request.
+  // The armed approval: the active tab and document at the user's input in
+  // the panel. A later input on the same document refreshes its time; one
+  // that sees another tab or document cancels it and arms nothing (C1, 2 Dec
+  // 01:50). Taken by the next bind request.
   std::optional<ClickSnapshot> click_;
+  // DocumentGeneration's state: the last (tab, document) seen and its count.
+  mutable int generation_tab_ = 0;
+  mutable int64_t generation_navigation_ = 0;
+  mutable uint64_t generation_ = 0;
   ui::ScopedUnownedUserData<MagicanSidePanelCoordinator>
       scoped_unowned_user_data_;
   base::WeakPtrFactory<MagicanSidePanelCoordinator> weak_factory_{this};
