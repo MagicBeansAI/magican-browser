@@ -145,9 +145,10 @@ class WhatsAppCallController {
   void Note(const RingMessage& message);
   // whatsAppAttendanceMessage (:1141-1151).
   RingMessage AttendanceMessage(const RingMessage& message) const;
-  // Sends one Magican.whatsappRing event; false when it was dropped (no
-  // control connection), which counts as a failed post.
-  bool Report(const RingMessage& message);
+  // Sends one Magican.whatsappRing event about the call `call_key`; false
+  // when it was dropped (no control connection), which counts as a failed
+  // post.
+  bool Report(const RingMessage& message, std::string_view call_key);
   void Apply(RingApply decision);
   // Sends Join or Listen to Magician's answer: hides the infobar and
   // starts the approval timer.

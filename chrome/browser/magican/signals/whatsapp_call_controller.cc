@@ -83,12 +83,18 @@ void WhatsAppCallController::OnPageRing(const RingMessage& message) {
   if (dormant_) {
     return;
   }
+  // An ended or cleared report is about the call that just went, whose
+  // key Note() replaces with the next one's.
+  const std::string reported_call = call_key_;
+  const bool closing =
+      message.decision == "ended" || message.decision == "cleared";
   // The banner shows on other tabs even when the report fails (:1468).
   if (IsNotedDecision(message.decision)) {
     Note(message);
   }
   Report(IsAttendanceDecision(message.decision) ? AttendanceMessage(message)
-                                                : message);
+                                                : message,
+         closing ? reported_call : call_key_);
 }
 
 void WhatsAppCallController::OnPageIgnore() {
@@ -123,7 +129,7 @@ void WhatsAppCallController::OnChoice(RingChoice choice, const Offer& shown) {
   const RingMessage report = AttendanceMessage(chosen);
   if (choice == RingChoice::kCancel) {
     // Report, note it if Magician took it, and hang up either way.
-    if (Report(report)) {
+    if (Report(report, call_key_)) {
       Note(report);
     }
     Apply(RingApply::kCancel);
@@ -133,7 +139,7 @@ void WhatsAppCallController::OnChoice(RingChoice choice, const Offer& shown) {
   // which answered the call on the user's own microphone whenever Magician
   // refused (swap-opus-X1-signals-r1 I-1). Now only Magician's approval
   // answers it (OnRingPushed).
-  if (!Report(report)) {
+  if (!Report(report, call_key_)) {
     // No control connection took it, so no approval can come.
     Refuse();
     return;
@@ -265,11 +271,12 @@ RingMessage WhatsAppCallController::AttendanceMessage(
   return report;
 }
 
-bool WhatsAppCallController::Report(const RingMessage& message) {
+bool WhatsAppCallController::Report(const RingMessage& message,
+                                    std::string_view call_key) {
   const std::string request_id =
       base::Uuid::GenerateRandomV4().AsLowercaseString();
   if (send_.Run(kWhatsAppRingEvent,
-                RingEventParams(message, request_id, call_key_))) {
+                RingEventParams(message, request_id, call_key))) {
     return true;
   }
   // A fixed code only: never the caller, title or URL (contract v1 §2).

@@ -771,8 +771,14 @@ TEST(MagicanSignalsTest, PushForAnotherCallIsIgnored) {
   controller.OnPageRing(PageRing("incoming", "Ada"));
   const std::string first = controller.call_key();
   controller.OnPageRing(PageRing("ended"));
+  // The ended report is about the call that ended, not the next state.
+  EXPECT_EQ("ended", *link.sent.back().second.FindString("decision"));
+  EXPECT_EQ(first, *link.sent.back().second.FindString("callId"));
+  EXPECT_NE(first, controller.call_key());
   controller.OnPageRing(PageRing("incoming", "Bo"));
   ASSERT_NE(first, controller.call_key());
+  EXPECT_EQ(controller.call_key(),
+            *link.sent.back().second.FindString("callId"));
 
   controller.OnRingPushed("leaving", first);
   controller.OnRingPushed("cancelled", "");
