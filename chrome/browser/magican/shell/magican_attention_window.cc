@@ -246,6 +246,8 @@ content::WebContents* MagicanAttentionWindow::AddNewContents(
   }
   NavigateParams params(profile_.get(), target_url, ui::PAGE_TRANSITION_LINK);
   params.contents_to_insert = std::move(new_contents);
+  // A popup keeps the size and position it asked for (self r1 M3).
+  params.window_features = window_features;
   ApplyHandOff(*hand_off, params);
   ::Navigate(&params);
   return nullptr;

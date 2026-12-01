@@ -507,6 +507,9 @@ bool MagicanShellController::HandleAttentionDeepLink(const GURL& link,
   switch (DecideAttentionDeepLink(/*shell_has_profile=*/profile_ != nullptr,
                                   browser_startup_complete_)) {
     case AttentionDeepLinkAction::kOpen:
+      // The newest link wins: a held one whose posted open has not run yet
+      // is superseded (self r1 M1).
+      held_attention_link_.reset();
       return OpenAppPath(path);
     case AttentionDeepLinkAction::kHold:
       held_attention_link_ = link;
@@ -528,8 +531,13 @@ std::optional<GURL> MagicanShellController::OnBrowserStartupComplete() {
 }
 
 void MagicanShellController::OpenHeldAttentionLink() {
-  // A Stop() since Start() posted this keeps the link for the next Start().
+  // After startup a Stop() since Start() posted this drops the link: a much
+  // later Start() must not open a stale window unprompted (self r1 M2).
+  // Before startup completes it stays held for the next Start().
   if (!profile_ || !held_attention_link_) {
+    if (browser_startup_complete_) {
+      held_attention_link_.reset();
+    }
     return;
   }
   const GURL link = *std::exchange(held_attention_link_, std::nullopt);
