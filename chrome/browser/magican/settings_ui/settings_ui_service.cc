@@ -26,6 +26,7 @@
 #include "chrome/browser/magican/settings/settings_service.h"
 #include "chrome/browser/magican/settings/settings_store.h"
 #include "chrome/browser/profiles/profile.h"
+#include "chrome/common/magican_ui_origin.h"
 #include "content/public/browser/page_navigator.h"
 #include "content/public/browser/render_frame_host.h"
 #include "content/public/browser/weak_document_ptr.h"
@@ -73,6 +74,13 @@ std::optional<Command> ParseCommand(std::string_view command) {
     }
   }
   return std::nullopt;
+}
+
+std::optional<GURL> UiOriginOverride() {
+  GURL origin(base::CommandLine::ForCurrentProcess()->GetSwitchValueASCII(
+      "magican-ui-origin"));
+  return chrome::IsValidMagicanUiOrigin(origin) ? std::make_optional(origin)
+                                                : std::nullopt;
 }
 
 bool IsLoopback(const GURL& url) {
@@ -152,6 +160,20 @@ bool EngineConnected(const GURL& origin) {
   return response && response->status >= 200 && response->status < 300;
 }
 
+bool IsUiOriginOverride(const GURL& caller_origin) {
+  const auto override = UiOriginOverride();
+  return override &&
+         url::Origin::Create(*override).IsSameOriginWith(caller_origin);
+}
+
+bool IsConnectedSettingsOrigin(const GURL& caller_origin,
+                               const std::optional<GURL>& selected) {
+  return selected &&
+         url::Origin::Create(*selected).IsSameOriginWith(caller_origin) &&
+         EngineConnected(*selected) &&
+         ReadSelectedEngine(settings::SettingsConfigPath()) == selected;
+}
+
 // Web Settings gets the P2-01 command set. In particular, the setup check
 // returns a boolean. The setup-token creation/rotation family and arbitrary
 // broker paths remain available only to their existing native callers.
@@ -173,7 +195,8 @@ bool CanFetchFromSettings(const GURL& url,
           (method == "PUT" && path == "/api/magician/v2/media/audio-settings"));
 }
 
-base::DictValue ReadEngineState(const std::optional<GURL>& origin) {
+base::DictValue ReadEngineState(const std::optional<GURL>& origin,
+                                bool already_connected) {
   base::DictValue state;
   state.Set("deviceLabel", "Mac");
   state.Set("origin", base::Value());
@@ -189,7 +212,7 @@ base::DictValue ReadEngineState(const std::optional<GURL>& origin) {
   }
   state.Set("origin", url::Origin::Create(*origin).Serialize());
   state.Set("isRemote", !IsLoopback(*origin));
-  const bool connected = EngineConnected(*origin);
+  const bool connected = already_connected || EngineConnected(*origin);
   state.Set("connected", connected);
   if (!connected) {
     return state;
@@ -208,8 +231,19 @@ base::DictValue ReadEngineState(const std::optional<GURL>& origin) {
   return state;
 }
 
-base::DictValue RunBlocking(Command command, base::DictValue args) {
+base::DictValue RunBlocking(Command command,
+                            base::DictValue args,
+                            GURL caller_origin) {
   const auto config_path = settings::SettingsConfigPath();
+  const auto selected = ReadSelectedEngine(config_path);
+  const bool connected_caller =
+      !caller_origin.is_empty() && !IsUiOriginOverride(caller_origin);
+  if (connected_caller && !IsConnectedSettingsOrigin(caller_origin, selected)) {
+    return SettingsUiError(kUnavailable);
+  }
+  if (command == Command::kOpenThisMacSettings) {
+    return base::DictValue().Set("ok", true).Set("origin", kSettingsUrl);
+  }
   if (command == Command::kSettingsGet || command == Command::kSettingsSet) {
     args.Set("op", command == Command::kSettingsGet ? "get" : "set");
     const auto json = base::WriteJson(args);
@@ -220,19 +254,18 @@ base::DictValue RunBlocking(Command command, base::DictValue args) {
   if (command == Command::kCredentialStatus) {
     args.Set("op", "status");
   } else {
-    const auto selected = ReadSelectedEngine(config_path);
     if (command == Command::kGetSelectedEngineState) {
-      return ReadEngineState(selected);
+      return ReadEngineState(selected, connected_caller);
     }
     if (command == Command::kOpenSharedSettings) {
-      if (!selected || !EngineConnected(*selected)) {
+      if (!selected || (!connected_caller && !EngineConnected(*selected))) {
         return SettingsUiError(kEngineUnavailable);
       }
+      const auto override =
+          IsLoopback(*selected) ? UiOriginOverride() : std::nullopt;
       return base::DictValue()
           .Set("ok", true)
-          .Set("origin",
-               (IsLoopback(*selected) ? GetMagicanUiOrigin() : *selected)
-                   .spec());
+          .Set("origin", override.value_or(*selected).spec());
     }
     if (!selected) {
       return SettingsUiError(kEngineUnavailable);
@@ -310,10 +343,11 @@ base::DictValue OpenSettings(content::RenderFrameHost& frame,
   return base::DictValue().Set("ok", true);
 }
 
-void OpenSharedSettingsIfCurrent(content::WeakDocumentPtr document,
-                                 std::string section,
-                                 SettingsReply reply,
-                                 base::DictValue result) {
+void OpenSettingsIfCurrent(content::WeakDocumentPtr document,
+                           bool shared,
+                           std::string section,
+                           SettingsReply reply,
+                           base::DictValue result) {
   auto* frame = document.AsRenderFrameHostIfValid();
   if (!frame || !IsActiveRegularPrimaryFrame(*frame) ||
       (!IsLocalSettingsUrl(frame->GetLastCommittedURL()) &&
@@ -328,28 +362,50 @@ void OpenSharedSettingsIfCurrent(content::WeakDocumentPtr document,
   }
   std::move(reply).Run(OpenSettings(
       *frame,
-      GURL(*origin).Resolve("/settings?embed=1&host=browser&device=Mac"),
+      shared
+          ? GURL(*origin).Resolve("/settings?embed=1&host=browser&device=Mac")
+          : GURL(*origin),
       section));
 }
 
 }  // namespace
 
-GURL GetMagicanUiOrigin() {
-  const GURL origin(base::CommandLine::ForCurrentProcess()->GetSwitchValueASCII(
-      "magican-ui-origin"));
-  if (origin.is_valid() && origin.SchemeIsHTTPOrHTTPS() &&
-      (origin.host() == "127.0.0.1" || origin.host() == "localhost") &&
-      !origin.has_username() && !origin.has_password() &&
-      origin.path() == "/" && !origin.has_query() && !origin.has_ref()) {
-    return origin;
-  }
-  return GURL("http://127.0.0.1:3002");
+bool IsServerSettingsUrl(const GURL& url) {
+  return url.is_valid() && url.SchemeIsHTTPOrHTTPS() && !url.has_username() &&
+         !url.has_password() &&
+         (url.path() == "/settings" || url.path() == "/settings/");
 }
 
-bool IsServerSettingsUrl(const GURL& url) {
-  return url.is_valid() && !url.has_username() && !url.has_password() &&
-         (url.path() == "/settings" || url.path() == "/settings/") &&
-         url::Origin::Create(GetMagicanUiOrigin()).IsSameOriginWith(url);
+void CheckServerSettingsOrigin(content::RenderFrameHost& frame,
+                               base::OnceCallback<void(bool)> reply) {
+  const GURL origin = frame.GetLastCommittedOrigin().GetURL();
+  if (IsUiOriginOverride(origin)) {
+    std::move(reply).Run(true);
+    return;
+  }
+  if (Pending().normal >= kMaxPendingOperations) {
+    std::move(reply).Run(false);
+    return;
+  }
+  ++Pending().normal;
+  auto replies = base::SplitOnceCallback(std::move(reply));
+  if (!base::ThreadPool::PostTaskAndReplyWithResult(
+          FROM_HERE, {base::MayBlock(), base::TaskPriority::USER_VISIBLE},
+          base::BindOnce(
+              [](GURL origin) {
+                return IsConnectedSettingsOrigin(
+                    origin, ReadSelectedEngine(settings::SettingsConfigPath()));
+              },
+              origin),
+          base::BindOnce(
+              [](base::OnceCallback<void(bool)> reply, bool allowed) {
+                --Pending().normal;
+                std::move(reply).Run(allowed);
+              },
+              std::move(replies.first)))) {
+    --Pending().normal;
+    std::move(replies.second).Run(false);
+  }
 }
 
 bool IsLocalSettingsUrl(const GURL& url) {
@@ -382,15 +438,15 @@ void RunSettingsUiCommand(content::RenderFrameHost& frame,
     std::move(reply).Run(SettingsUiError(kBadArguments));
     return;
   }
-  const auto* section = args.FindString("section");
-  if (*command == Command::kOpenThisMacSettings) {
-    std::move(reply).Run(OpenSettings(frame, GURL(kSettingsUrl),
-                                      section ? *section : std::string_view()));
-    return;
-  }
-  if (*command == Command::kOpenSharedSettings) {
+  const GURL caller_origin = IsLocalSettingsUrl(frame.GetLastCommittedURL())
+                                 ? GURL()
+                                 : frame.GetLastCommittedOrigin().GetURL();
+  if (*command == Command::kOpenThisMacSettings ||
+      *command == Command::kOpenSharedSettings) {
+    const auto* section = args.FindString("section");
     reply =
-        base::BindOnce(&OpenSharedSettingsIfCurrent, frame.GetWeakDocumentPtr(),
+        base::BindOnce(&OpenSettingsIfCurrent, frame.GetWeakDocumentPtr(),
+                       *command == Command::kOpenSharedSettings,
                        section ? *section : std::string(), std::move(reply));
   }
   const bool authorization = *command == Command::kCredentialAuthorize;
@@ -412,7 +468,8 @@ void RunSettingsUiCommand(content::RenderFrameHost& frame,
   auto replies = base::SplitOnceCallback(std::move(reply));
   if (!base::ThreadPool::PostTaskAndReplyWithResult(
           FROM_HERE, {base::MayBlock(), base::TaskPriority::USER_VISIBLE},
-          base::BindOnce(&RunBlocking, *command, std::move(args)),
+          base::BindOnce(&RunBlocking, *command, std::move(args),
+                         caller_origin),
           base::BindOnce(&Finish, authorization, std::move(replies.first)))) {
     Finish(authorization, std::move(replies.second),
            SettingsUiError(kUnavailable));

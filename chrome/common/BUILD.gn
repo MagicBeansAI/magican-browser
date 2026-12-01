@@ -115,8 +115,16 @@ source_set("ini_parser") {
   deps = [ "//base" ]
 }
 
+source_set("magican_ui_origin") {
+  sources = [ "magican_ui_origin.h" ]
+  public_deps = [ "//url" ]
+}
+
 group("common") {
-  public_deps = [ ":common_lib" ]
+  public_deps = [
+    ":common_lib",
+    ":magican_ui_origin",
+  ]
   if (is_win) {
     public_deps += [ "//chrome/common/win:delay_load_hooks" ]
   }

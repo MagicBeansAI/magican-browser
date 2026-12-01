@@ -23,6 +23,7 @@ source_set("settings_ui") {
     "//chrome/browser/magican/credential",
     "//chrome/browser/magican/settings",
     "//chrome/browser/profiles:profile",
+    "//chrome/common:magican_ui_origin",
     "//services/network/public/mojom",
     "//ui/base",
     "//url",

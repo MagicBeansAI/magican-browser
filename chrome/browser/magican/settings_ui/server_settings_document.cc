@@ -48,7 +48,8 @@ bool CanUseServerSettings(content::RenderFrameHost& frame) {
   return IsActiveRegularPrimaryFrame(frame) &&
          AdmittedSettingsDocument::GetForCurrentDocument(&frame) &&
          IsServerSettingsUrl(frame.GetLastCommittedURL()) &&
-         frame.GetLastCommittedOrigin().IsSameOriginWith(GetMagicanUiOrigin());
+         frame.GetLastCommittedOrigin().IsSameOriginWith(
+             frame.GetLastCommittedURL());
 }
 
 class SettingsNavigationObserver final
@@ -70,7 +71,7 @@ class SettingsNavigationObserver final
     auto* frame = navigation->GetRenderFrameHost();
     if (frame && IsActiveRegularPrimaryFrame(*frame) &&
         frame->GetLastCommittedOrigin().IsSameOriginWith(
-            GetMagicanUiOrigin()) &&
+            navigation->GetURL()) &&
         !AdmittedSettingsDocument::GetForCurrentDocument(frame)) {
       AdmittedSettingsDocument::CreateForCurrentDocument(frame);
     }
@@ -94,13 +95,26 @@ class ServerSettingsDocument final
   ~ServerSettingsDocument() override = default;
 
   void Probe(ProbeCallback reply) override {
-    std::move(reply).Run(CanUseServerSettings(render_frame_host()));
+    if (!CanUseServerSettings(render_frame_host())) {
+      std::move(reply).Run(false);
+      return;
+    }
+    CheckServerSettingsOrigin(
+        render_frame_host(),
+        base::BindOnce(&ServerSettingsDocument::FinishProbe,
+                       weak_factory_.GetWeakPtr(), std::move(reply)));
+  }
+
+  void FinishProbe(ProbeCallback reply, bool allowed) {
+    const bool current = allowed && CanUseServerSettings(render_frame_host());
+    admitted_ |= current;
+    std::move(reply).Run(current);
   }
 
   void Invoke(const std::string& command,
               const std::string& arguments_json,
               InvokeCallback reply) override {
-    if (!CanUseServerSettings(render_frame_host())) {
+    if (!admitted_ || !CanUseServerSettings(render_frame_host())) {
       std::move(reply).Run(kUnavailable);
       return;
     }
@@ -129,6 +143,7 @@ class ServerSettingsDocument final
     std::move(reply).Run(base::WriteJson(result).value_or(kUnavailable));
   }
 
+  bool admitted_ = false;
   base::WeakPtrFactory<ServerSettingsDocument> weak_factory_{this};
 };
 
