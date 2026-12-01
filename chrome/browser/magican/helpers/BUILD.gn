@@ -10,6 +10,9 @@ declare_args() {
   # Directory containing the Magician unified UI and desktop Vite outputs,
   # staged as ui/ and orb/. An empty value keeps the slice 1 app usable.
   magican_helper_assets_dir = ""
+
+  # A checkpoint-staged Rust staticlib, Vosk runtime/model and Swift binary.
+  magican_helper_voice_dir = ""
 }
 
 bundle_data("desktop_bridge") {
@@ -21,6 +24,23 @@ if (magican_helper_assets_dir != "") {
   bundle_data("desktop_assets") {
     sources = [ magican_helper_assets_dir ]
     outputs = [ "{{bundle_resources_dir}}/desktop-helpers" ]
+  }
+}
+
+if (magican_helper_voice_dir != "") {
+  bundle_data("voice_speech") {
+    sources = [ "$magican_helper_voice_dir/magician-macos-speech-helper.bin" ]
+    outputs = [ "{{bundle_executable_dir}}/{{source_file_part}}" ]
+  }
+
+  bundle_data("voice_vosk") {
+    sources = [ "$magican_helper_voice_dir/libvosk.dylib" ]
+    outputs = [ "{{bundle_contents_dir}}/Frameworks/{{source_file_part}}" ]
+  }
+
+  bundle_data("voice_model") {
+    sources = [ "$magican_helper_voice_dir/vosk-model" ]
+    outputs = [ "{{bundle_resources_dir}}/vosk-model" ]
   }
 }
 
@@ -42,11 +62,23 @@ source_set("ipc") {
 
 source_set("supervisor") {
   sources = [
+    "helper_permissions.cc",
+    "helper_permissions.h",
     "supervisor.h",
     "supervisor_mac.mm",
+    "voice_broker.cc",
+    "voice_broker.h",
+    "voice_checkpoint.cc",
+    "voice_checkpoint.h",
+    "voice_gesture_mac.h",
+    "voice_gesture_mac.mm",
   ]
   deps = [ ":ipc" ]
-  frameworks = [ "AppKit.framework" ]
+  frameworks = [
+    "AppKit.framework",
+    "ApplicationServices.framework",
+    "CoreGraphics.framework",
+  ]
 }
 
 mac_app_bundle("helper_app") {
@@ -58,6 +90,8 @@ mac_app_bundle("helper_app") {
     "surface_assets_mac.mm",
     "surfaces_mac.h",
     "surfaces_mac.mm",
+    "voice_mac.h",
+    "voice_mac.mm",
   ]
   deps = [
     ":ipc",
@@ -65,6 +99,9 @@ mac_app_bundle("helper_app") {
   ]
   frameworks = [
     "AppKit.framework",
+    "ApplicationServices.framework",
+    "AVFoundation.framework",
+    "CoreGraphics.framework",
     "WebKit.framework",
   ]
   bundle_deps = [ ":desktop_bridge" ]
@@ -72,10 +109,32 @@ mac_app_bundle("helper_app") {
     bundle_deps += [ ":desktop_assets" ]
   }
 
+  ldflags = []
+  if (magican_helper_voice_dir != "") {
+    defines = [ "MAGICAN_HELPER_HAS_VOICE" ]
+    libs = [
+      "$magican_helper_voice_dir/libmagican_helper_voice.a",
+      "$magican_helper_voice_dir/libvosk.dylib",
+    ]
+    frameworks += [
+      "AudioToolbox.framework",
+      "AudioUnit.framework",
+      "CoreAudio.framework",
+      "CoreFoundation.framework",
+      "CoreMIDI.framework",
+    ]
+    ldflags += [ "-Wl,-rpath,@executable_path/../Frameworks" ]
+    bundle_deps += [
+      ":voice_model",
+      ":voice_speech",
+      ":voice_vosk",
+    ]
+  }
+
   if (is_component_build) {
     # Resolve the same component libraries from either the build output
     # bundle or its copy nested inside the browser bundle.
-    ldflags = [
+    ldflags += [
       "-Wl,-rpath,@executable_path/../../..",
       "-Wl,-rpath,@executable_path/../../../../../..",
     ]

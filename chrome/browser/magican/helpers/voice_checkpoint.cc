@@ -1,0 +1,338 @@
+// Copyright 2026 The Chromium Authors
+// Use of this source code is governed by a BSD-style license that can be
+// found in the LICENSE file.
+
+#include "chrome/browser/magican/helpers/voice_checkpoint.h"
+
+#include <utility>
+
+#include "base/logging.h"
+#include "base/uuid.h"
+
+namespace magican::helpers {
+namespace {
+
+constexpr auto kVoiceIo = base::Milliseconds(500);
+
+bool Accepted(const std::optional<Message>& result) {
+  return result && result->kind == Message::Kind::kResult;
+}
+
+const char* GestureName(VoiceGesture gesture) {
+  switch (gesture) {
+    case VoiceGesture::kHoldStart:
+      return "hold_start";
+    case VoiceGesture::kHoldRelease:
+      return "hold_release";
+    case VoiceGesture::kCancel:
+      return "cancel";
+  }
+}
+
+}  // namespace
+
+GestureQueue::GestureQueue() = default;
+GestureQueue::~GestureQueue() = default;
+
+void GestureQueue::Push(VoiceGesture event) {
+  base::AutoLock lock(lock_);
+  holding_ = event == VoiceGesture::kHoldStart;
+  if (queued_.size() >= 16) {
+    queued_.clear();
+    holding_ = false;
+    queued_.push_back(VoiceGesture::kCancel);
+    return;
+  }
+  queued_.push_back(event);
+}
+
+std::optional<VoiceGesture> GestureQueue::Take() {
+  base::AutoLock lock(lock_);
+  if (queued_.empty()) {
+    return std::nullopt;
+  }
+  const auto gesture = queued_.front();
+  queued_.pop_front();
+  return gesture;
+}
+
+void GestureQueue::Clear() {
+  base::AutoLock lock(lock_);
+  queued_.clear();
+  holding_ = false;
+}
+
+bool GestureQueue::Holding() {
+  base::AutoLock lock(lock_);
+  return holding_;
+}
+
+VoiceCheckpoint::VoiceCheckpoint(std::string duty,
+                                 std::string wake_phrase,
+                                 scoped_refptr<GestureQueue> gestures,
+                                 bool show_transcript)
+    : duty_(std::move(duty)),
+      wake_phrase_(std::move(wake_phrase)),
+      lease_(base::Uuid::GenerateRandomV4().AsLowercaseString()),
+      gestures_(std::move(gestures)),
+      show_transcript_(show_transcript) {}
+
+VoiceCheckpoint::~VoiceCheckpoint() {
+  if (transport_) {
+    transport_->Close();
+  }
+  gestures_->Clear();
+}
+
+bool VoiceCheckpoint::Start(const Request& request) {
+  if (duty_.empty()) {
+    return true;
+  }
+  auto result =
+      request.Run("voice.acquire",
+                  base::DictValue().Set("lease", lease_).Set("duty", duty_));
+  if (!result) {
+    return false;
+  }
+  if (!Accepted(result)) {
+    LOG(WARNING) << "Magican helper did not acquire the selected voice duty";
+    return true;
+  }
+
+  active_ = true;
+  gestures_->Clear();
+  if (duty_ == "ptt" || duty_ == "wake") {
+    auto factory = GetBrowserVoiceTransportFactory();
+    if (factory) {
+      transport_ = factory.Run();
+    }
+    if (!transport_ && duty_ == "ptt") {
+      LOG(WARNING) << "Magican Live PTT browser transport is unavailable";
+    }
+  }
+  if (duty_ == "wake" && !wake_phrase_.empty()) {
+    // Restore only an explicit setting. The helper checks existing
+    // authorization without requesting it, including after a crash.
+    return request
+        .Run("voice.wake.arm",
+             base::DictValue().Set("lease", lease_).Set("phrase", wake_phrase_))
+        .has_value();
+  } else if (duty_ == "speech") {
+    return request
+        .Run("voice.speech.status", base::DictValue().Set("lease", lease_))
+        .has_value();
+  }
+  return true;
+}
+
+bool VoiceCheckpoint::SendGesture(VoiceGesture gesture,
+                                  const SendEvent& event) {
+  return event.Run({Message::Kind::kEvent, 0, "voice.gesture",
+                    base::DictValue()
+                        .Set("lease", lease_)
+                        .Set("gesture", GestureName(gesture))});
+}
+
+bool VoiceCheckpoint::HandleGesture(VoiceGesture gesture,
+                                    const Request& request,
+                                    const SendEvent& event) {
+  if (duty_ == "speech" && !show_transcript_) {
+    return true;
+  }
+  if (duty_ == "speech" && gesture != VoiceGesture::kHoldStart) {
+    if (gesture == VoiceGesture::kHoldRelease && !capturing_) {
+      return true;
+    }
+    capturing_ = false;
+    return request
+        .Run(gesture == VoiceGesture::kCancel ? "voice.speech.cancel"
+                                              : "voice.speech.transcribe",
+             base::DictValue().Set("lease", lease_))
+        .has_value();
+  }
+  if (gesture == VoiceGesture::kCancel) {
+    capturing_ = false;
+    if (transport_) {
+      transport_->Close();
+    }
+    return SendGesture(gesture, event);
+  }
+  if (duty_ == "ptt" && !transport_) {
+    return true;
+  }
+  if (gesture == VoiceGesture::kHoldRelease) {
+    return !capturing_ || SendGesture(gesture, event);
+  }
+  if (capturing_ || microphone_prompt_ || !gestures_->Holding()) {
+    return true;
+  }
+
+  auto status =
+      request.Run("voice.mic.status", base::DictValue().Set("lease", lease_));
+  if (!status) {
+    return false;
+  }
+  if (!gestures_->Holding()) {
+    return true;
+  }
+  const std::string* mic = status->payload.FindString("microphone");
+  if (mic && *mic == "unknown") {
+    microphone_prompt_ = true;
+    auto authorize = request.Run("voice.mic.authorize",
+                                 base::DictValue().Set("lease", lease_));
+    if (!Accepted(authorize)) {
+      microphone_prompt_ = false;
+    }
+    return authorize.has_value();
+  }
+  if (!mic || *mic != "granted") {
+    return true;
+  }
+  if (duty_ == "speech") {
+    const auto recording = request.Run("voice.speech.record",
+                                       base::DictValue().Set("lease", lease_));
+    capturing_ = Accepted(recording);
+    return recording.has_value();
+  }
+  return BeginTransport(request, event, /*require_hold=*/true);
+}
+
+bool VoiceCheckpoint::BeginTransport(const Request& request,
+                                     const SendEvent& event,
+                                     bool require_hold) {
+  if (!transport_ || !transport_->Begin(base::TimeTicks::Now() + kVoiceIo)) {
+    return true;
+  }
+  const auto output =
+      request.Run("voice.output.start", base::DictValue().Set("lease", lease_));
+  if (!output) {
+    return false;
+  }
+  if (!Accepted(output) || (require_hold && !gestures_->Holding())) {
+    transport_->Close();
+    return true;
+  }
+  capturing_ = true;
+  return SendGesture(VoiceGesture::kHoldStart, event);
+}
+
+bool VoiceCheckpoint::Poll(const Request& request, const SendEvent& event) {
+  if (!active_ || (duty_ != "ptt" && duty_ != "speech" && duty_ != "wake")) {
+    return true;
+  }
+  if (std::exchange(wake_pending_, false) && !capturing_ &&
+      !BeginTransport(request, event, /*require_hold=*/false)) {
+    return false;
+  }
+  if (pending_transcript_) {
+    auto text = std::exchange(pending_transcript_, std::nullopt);
+    if (!request.Run("surface.event",
+                     base::DictValue()
+                         .Set("label", "magician-notch-orb")
+                         .Set("lease", "checkpoint")
+                         .Set("event", "orb://caption")
+                         .Set("payload", base::DictValue()
+                                             .Set("role", "user")
+                                             .Set("speaker_name", "You")
+                                             .Set("text", std::move(*text))
+                                             .Set("final_caption", true)))) {
+      return false;
+    }
+  }
+  if (std::exchange(pending_cancel_, false) &&
+      !HandleGesture(VoiceGesture::kCancel, request, event)) {
+    return false;
+  }
+  for (int count = 0; count < 4; ++count) {
+    auto next = gestures_->Take();
+    if (!next) {
+      break;
+    }
+    if (!HandleGesture(*next, request, event)) {
+      return false;
+    }
+  }
+  if (!transport_) {
+    return true;
+  }
+  for (int count = 0; count < 4; ++count) {
+    auto next = transport_->TakeOutput();
+    if (!next) {
+      break;
+    }
+    const char* method = nullptr;
+    base::DictValue params;
+    params.Set("lease", lease_);
+    switch (next->kind) {
+      case VoiceOutput::Kind::kBegin:
+        method = "voice.output.begin";
+        break;
+      case VoiceOutput::Kind::kPcm:
+        method = "voice.output.audio";
+        if (next->pcm_base64.empty() || next->pcm_base64.size() > 28'000) {
+          pending_cancel_ = true;
+          return true;
+        }
+        params.Set("pcm", std::move(next->pcm_base64));
+        break;
+      case VoiceOutput::Kind::kEnd:
+        method = "voice.output.end";
+        break;
+      case VoiceOutput::Kind::kClear:
+        method = "voice.output.clear";
+        break;
+    }
+    auto reply = request.Run(method, std::move(params));
+    if (!reply) {
+      return false;
+    }
+    if (!Accepted(reply)) {
+      pending_cancel_ = true;
+      break;
+    }
+  }
+  return true;
+}
+
+void VoiceCheckpoint::OnEvent(const Message& message) {
+  const std::string* lease = message.payload.FindString("lease");
+  if (!active_ || !lease || *lease != lease_) {
+    return;
+  }
+  if (message.name == "voice.permission") {
+    const std::string* target = message.payload.FindString("target");
+    if (target && *target == "microphone") {
+      microphone_prompt_ = false;
+    }
+  } else if (duty_ == "wake" && !wake_phrase_.empty() &&
+             message.name == "voice.wake") {
+    VLOG(1) << "Magican helper detected the configured wake phrase";
+    wake_pending_ = true;
+  } else if (duty_ == "speech" && message.name == "voice.transcript") {
+    const auto* transcript = message.payload.FindString("transcript");
+    if (show_transcript_ && transcript && transcript->size() <= 8 * 1024) {
+      pending_transcript_ = *transcript;
+    }
+  } else if (duty_ == "speech" && message.name == "voice.error") {
+    capturing_ = false;
+  } else if (message.name == "voice.error" && transport_) {
+    pending_cancel_ = true;
+  } else if (message.name == "voice.state" && capturing_ && transport_) {
+    const auto* state = message.payload.FindString("state");
+    if (state && *state == "released") {
+      capturing_ = false;
+      if (!transport_->Release(base::TimeTicks::Now() + kVoiceIo)) {
+        pending_cancel_ = true;
+      }
+    }
+  } else if (message.name == "voice.audio" && capturing_ && transport_) {
+    const auto* pcm = message.payload.FindString("pcm");
+    if (!pcm || pcm->empty() || pcm->size() > 1'280 ||
+        !transport_->SendAudio(*pcm, base::TimeTicks::Now() + kVoiceIo)) {
+      capturing_ = false;
+      pending_cancel_ = true;
+    }
+  }
+}
+
+}  // namespace magican::helpers

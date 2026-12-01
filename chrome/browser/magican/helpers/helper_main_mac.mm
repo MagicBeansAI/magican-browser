@@ -5,6 +5,7 @@
 #import <AppKit/AppKit.h>
 #include <dispatch/dispatch.h>
 
+#include <algorithm>
 #include <optional>
 #include <string>
 #include <utility>
@@ -18,6 +19,7 @@
 #include "base/time/time.h"
 #include "chrome/browser/magican/helpers/socket.h"
 #include "chrome/browser/magican/helpers/surfaces_mac.h"
+#include "chrome/browser/magican/helpers/voice_mac.h"
 #include "chrome/browser/magican/helpers/wire.h"
 
 namespace magican::helpers {
@@ -45,19 +47,24 @@ class HelperSession : public base::RefCountedThreadSafe<HelperSession> {
     return sent;
   }
 
+  void PostEvent(Message message) {
+    const auto session = base::WrapRefCounted(this);
+    const auto frame =
+        base::MakeRefCounted<base::RefCountedData<Message>>(std::move(message));
+    const auto deadline = base::TimeTicks::Now() + kReplyTimeout;
+    dispatch_async(sender_, ^{
+      session->SendOnQueue(frame->data, deadline);
+    });
+  }
+
   void PostSurfaceState(std::string label,
                         std::string lease,
                         std::string state) {
-    const auto session = base::WrapRefCounted(this);
-    const auto deadline = base::TimeTicks::Now() + kReplyTimeout;
-    dispatch_async(sender_, ^{
-      session->SendOnQueue({Message::Kind::kEvent, 0, "surface.state",
-                            base::DictValue()
-                                .Set("label", label)
-                                .Set("lease", lease)
-                                .Set("state", state)},
-                           deadline);
-    });
+    PostEvent({Message::Kind::kEvent, 0, "surface.state",
+               base::DictValue()
+                   .Set("label", label)
+                   .Set("lease", lease)
+                   .Set("state", state)});
   }
 
  private:
@@ -107,12 +114,49 @@ void Serve(const base::FilePath& path, int pid) {
   // The browser pings every ten seconds. Exit if its worker stops
   // supervising us even when the browser process still holds its socket.
   constexpr auto kBrowserIdleTimeout = base::Seconds(20);
+  auto voice = VoiceSession::Create(
+      base::BindRepeating(&HelperSession::PostEvent, session));
+  auto idle_deadline = base::TimeTicks::Now() + kBrowserIdleTimeout;
   for (;;) {
     @autoreleasepool {
-      auto request =
-          session->Receive(base::TimeTicks::Now() + kBrowserIdleTimeout);
+      auto receive_deadline = idle_deadline;
+      if (voice->active()) {
+        for (int count = 0; count < 4; ++count) {
+          auto event = voice->TakeEvent();
+          if (!event) {
+            break;
+          }
+          if (!session->Send(*event, base::TimeTicks::Now() + kReplyTimeout)) {
+            return;
+          }
+        }
+        receive_deadline = std::min(
+            receive_deadline, base::TimeTicks::Now() + base::Milliseconds(10));
+      }
+      bool timed_out = false;
+      auto request = session->Receive(receive_deadline, &timed_out);
       if (!request) {
+        if (timed_out && base::TimeTicks::Now() < idle_deadline) {
+          continue;
+        }
         return;
+      }
+      idle_deadline = base::TimeTicks::Now() + kBrowserIdleTimeout;
+      if (request->kind == Message::Kind::kEvent &&
+          request->name == "voice.gesture") {
+        Message response = voice->Handle(*request);
+        if (response.kind == Message::Kind::kError) {
+          if (const auto* lease = request->payload.FindString("lease")) {
+            response.payload.Set("lease", *lease);
+            response.kind = Message::Kind::kEvent;
+            response.name = "voice.error";
+            if (!session->Send(response,
+                               base::TimeTicks::Now() + kReplyTimeout)) {
+              return;
+            }
+          }
+        }
+        continue;
       }
       if (request->kind != Message::Kind::kRequest) {
         return;
@@ -121,6 +165,7 @@ void Serve(const base::FilePath& path, int pid) {
       deadline = base::TimeTicks::Now() + kReplyTimeout;
       Message reply{Message::Kind::kResult, request->id, {}, {}};
       if (request->name == "stop" && request->payload.empty()) {
+        voice.reset();
         dispatch_sync(dispatch_get_main_queue(), ^{
           CloseSurfaces();
         });
@@ -128,7 +173,10 @@ void Serve(const base::FilePath& path, int pid) {
         return;
       }
 
-      if (request->name.starts_with("surface.")) {
+      if (request->name.starts_with("voice.") ||
+          request->name == "helper.permissions") {
+        reply = voice->Handle(*request);
+      } else if (request->name.starts_with("surface.")) {
         // All window and WebKit state belongs to the AppKit thread. If it
         // stops responding, the browser's I/O deadline still ends the peer.
         auto* response = &reply;

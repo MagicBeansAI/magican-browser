@@ -25,6 +25,11 @@ inline constexpr char kHelperServerOriginSwitch[] =
     "magican-desktop-helper-server-origin";
 inline constexpr char kHelperAttentionURLSwitch[] =
     "magican-desktop-helper-attention-url";
+inline constexpr char kVoiceDutySwitch[] = "magican-desktop-helper-voice";
+inline constexpr char kWakePhraseSwitch[] =
+    "magican-desktop-helper-wake-phrase";
+inline constexpr char kRightOptionSwitch[] =
+    "magican-desktop-helper-right-option";
 inline constexpr char kSocketSwitch[] = "magican-helper-socket";
 inline constexpr char kBrowserPidSwitch[] = "magican-helper-browser-pid";
 

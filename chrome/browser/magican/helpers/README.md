@@ -101,3 +101,37 @@ label. The helper releases all windows on session loss.
 The signed checkpoint covers loaded pages, wrong-label and wrong-origin
 rejection, native levels and focus, stale leases, mixed-scale displays,
 region cancellation, and shutdown with a blackboard open.
+
+## Voice and capture checkpoint
+
+Stage the same-architecture `libmagican_helper_voice.a` from Magician's
+`magican-helper-voice` package, the existing `libvosk.dylib` and
+`vosk-model/`, and the unchanged `magician-macos-speech-helper.bin`. Set
+`magican_helper_voice_dir` to that directory. The signer signs the two
+nested executables before the accessory app and signs the accessory app
+before the browser.
+
+Tauri owns production duties. In a signed checkpoint, select a duty with
+`--magican-desktop-helper-voice=wake|ptt|speech|playback` in addition to
+the helper switch, after enabling the matching duty for the helper in the
+checkpoint. The default launch opens no audio devices. For wake, an explicit
+`--magican-desktop-helper-wake-phrase` arms Vosk only with a pre-existing
+microphone grant. For Speech, also select `magician-notch-orb` as the
+checkpoint window, hold Option to record, then release to transcribe.
+`--magican-desktop-helper-right-option` selects the right-hand key. The
+browser tap transmits only typed hold, release and cancel gestures. Neither
+a status read nor an initial lease can open a consent dialog.
+
+Live PTT opens only if the browser has registered a selected-engine
+`BrowserVoiceTransport`. The provider owns the allowlisted HTTP session
+operations and the authenticated WebSocket. The helper sees a lease,
+control, bounded 24 kHz PCM and playback data. Builds without that provider
+can check local voice duties while Live PTT stays inactive. The signed
+checkpoint needs the combined provider before enabling that duty.
+
+The supervisor requests `helper.permissions` on the authenticated
+connection. Microphone, Accessibility and Screen Recording come from
+status-only preflights in the helper. An asynchronous `helper.permissions`
+event from the Swift binary's `status` operation supplies Speech Recognition.
+The browser clears the snapshot when the helper connection ends. These
+reads neither acquire a media lease nor call an authorization entry point.
