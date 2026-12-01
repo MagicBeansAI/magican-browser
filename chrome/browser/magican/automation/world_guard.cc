@@ -16,6 +16,8 @@ namespace magican::automation {
 namespace {
 
 constexpr char kExtensionOriginPrefix[] = "chrome-extension://";
+constexpr char kChromeUntrustedOriginPrefix[] = "chrome-untrusted://";
+constexpr char kChromeOriginPrefix[] = "chrome://";
 
 // X2's overlay world (ISOLATED_WORLD_ID_MAGICAN_OVERLAY), by the stable name
 // and origin it gives the world (contract v1 §7.2,
@@ -26,7 +28,7 @@ constexpr char kOverlayWorldOrigin[] =
     "chrome-untrusted://magican-automation-overlay";
 
 // P1-signals' page-signals world (chrome_isolated_world_ids.h:44,
-// page_signals_agent.cc:198). It holds the privileged binding that forwards
+// page_signals_agent.cc:206-212). It holds the privileged binding that forwards
 // ring decisions from a WhatsApp page (magican.whatsappRing), so a lane
 // owning such a tab must never name it (C1, 1 Dec 22:15; contract §7.2).
 constexpr char kPageSignalsWorldName[] = "MagicanPageSignals";
@@ -89,10 +91,19 @@ bool WorldGuard::OnEvent(const std::string& session_id,
     }
     const std::string* origin = context->FindString("origin");
     const std::string* name = context->FindString("name");
-    // Extension content-script worlds and Magican's overlay world are
-    // hidden alike.
+    // Extension content-script worlds, Magican's overlay and page-signals
+    // worlds, and every chrome:// or chrome-untrusted:// context are hidden
+    // alike (C1, 1 Dec 00:05). A lane reaches only web pages (url_policy.cc)
+    // and WebUI frames are refused (tab_attachment.cc), and a world a lane
+    // creates takes the page's origin, so these origins can only be
+    // Chrome's or Magican's own privileged worlds; X1's V8 predicate hides
+    // chrome-untrusted:// the same way. The explicit overlay and
+    // page-signals entries stay: they document the worlds, and their names
+    // also catch a world whose origin was never set.
     const bool extension =
         (origin && (base::StartsWith(*origin, kExtensionOriginPrefix) ||
+                    base::StartsWith(*origin, kChromeUntrustedOriginPrefix) ||
+                    base::StartsWith(*origin, kChromeOriginPrefix) ||
                     base::StartsWith(*origin, kOverlayWorldOrigin) ||
                     base::StartsWith(*origin, kPageSignalsWorldOrigin))) ||
         (name &&
