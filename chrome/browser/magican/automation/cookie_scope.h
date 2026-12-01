@@ -63,7 +63,9 @@ CookieMethodDecision ClassifyCookieMethod(std::string_view method,
 // fetch() to any site would show that site's cookies. On a scoped session:
 // the raw-header events (ExtraInfo, early hints, WebSocket handshakes) are
 // dropped, since no client reads them; request and response objects whose
-// URL is outside `sites` lose their cookie headers. Returns false if the
+// URL is outside `sites` lose their cookie headers (requestWillBeSent,
+// responseReceived, signedExchangeReceived, Fetch.requestPaused and
+// Fetch.authRequired). Returns false if the
 // event must not be sent at all.
 bool ScrubCookieEvent(std::string_view method,
                       base::DictValue& params,

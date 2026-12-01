@@ -222,6 +222,17 @@ bool ScrubCookieEvent(std::string_view method,
     ScrubResponse(params.FindDict("redirectResponse"), sites);
   } else if (method == "Network.responseReceived") {
     ScrubResponse(params.FindDict("response"), sites);
+  } else if (method == "Network.signedExchangeReceived") {
+    if (base::DictValue* info = params.FindDict("info")) {
+      ScrubResponse(info->FindDict("outerResponse"), sites);
+    }
+  } else if (method == "Fetch.authRequired") {
+    // Carries the request's full Cookie line, HttpOnly cookies included
+    // (devtools_url_loader_interceptor.cc:2318-2321).
+    if (base::DictValue* request = params.FindDict("request");
+        request && OutsideSites(request->FindString("url"), sites)) {
+      StripCookieHeaders(request->FindDict("headers"));
+    }
   } else if (method == "Fetch.requestPaused") {
     base::DictValue* request = params.FindDict("request");
     if (OutsideSites(request ? request->FindString("url") : nullptr, sites)) {

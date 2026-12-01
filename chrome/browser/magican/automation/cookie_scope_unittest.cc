@@ -226,6 +226,25 @@ TEST(MagicanCookieScopeTest, PausedOutOfLaneResponsesLoseSetCookie) {
   EXPECT_EQ("Content-Type", *(*headers)[0].GetDict().FindString("name"));
 }
 
+// Self round 2 (independent read, C-1).
+TEST(MagicanCookieScopeTest, AuthChallengesAndExchangesAreScrubbed) {
+  base::DictValue params = Dict(
+      R"({"requestId":"1","request":{"url":"https://bank.com/api",)"
+      R"("headers":{"Cookie":"s=1","Accept":"*/*"}},)"
+      R"("authChallenge":{"origin":"https://bank.com","scheme":"basic"}})");
+  EXPECT_TRUE(ScrubCookieEvent("Fetch.authRequired", params, kSites));
+  EXPECT_FALSE(params.FindStringByDottedPath("request.headers.Cookie"));
+  EXPECT_TRUE(params.FindStringByDottedPath("request.headers.Accept"));
+
+  params = Dict(R"({"requestId":"2","info":{"outerResponse":{)"
+                R"("url":"https://bank.com/sxg","headers":)"
+                R"({"Set-Cookie":"s=2"}}}})");
+  EXPECT_TRUE(
+      ScrubCookieEvent("Network.signedExchangeReceived", params, kSites));
+  EXPECT_FALSE(
+      params.FindStringByDottedPath("info.outerResponse.headers.Set-Cookie"));
+}
+
 TEST(MagicanCookieScopeTest, EmptyLaneReachesNothing) {
   EXPECT_EQ(CookieMethodAction::kRefuse,
             Action("Network.setCookie",
