@@ -17,6 +17,12 @@ namespace {
 
 constexpr char kExtensionOriginPrefix[] = "chrome-extension://";
 
+// X2's overlay world (ISOLATED_WORLD_ID_MAGICAN_OVERLAY), by the stable name
+// it gives the world (contract v1 §7.2, design-X2-p1-overlay.md:19). It
+// holds the overlay's action binding, so a lane must never name it. TODO(X2):
+// add the world's internal origin here once X2 names it.
+constexpr char kOverlayWorldName[] = "MagicanAutomationOverlay";
+
 // An integer exactly as V8 writes one: an optional '-', then digits with no
 // leading zero. Anything V8 might also accept (whitespace, '+', leading
 // zeros) is not canonical and is refused.
@@ -72,8 +78,12 @@ bool WorldGuard::OnEvent(const std::string& session_id,
       return true;
     }
     const std::string* origin = context->FindString("origin");
+    const std::string* name = context->FindString("name");
+    // Extension content-script worlds and Magican's overlay world are
+    // hidden alike.
     const bool extension =
-        origin && base::StartsWith(*origin, kExtensionOriginPrefix);
+        (origin && base::StartsWith(*origin, kExtensionOriginPrefix)) ||
+        (name && *name == kOverlayWorldName);
     const std::string* unique = context->FindString("uniqueId");
     SessionContexts& contexts = sessions_[session_id];
     if (std::optional<int> id = context->FindInt("id")) {

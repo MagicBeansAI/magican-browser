@@ -66,6 +66,23 @@ TEST_F(MagicanWorldGuardTest, ExtensionWorldEventsAreHidden) {
   EXPECT_FALSE(Allows(R"({"contextId":1})"));
 }
 
+// Contract v1 §7.2: Magican's overlay world is hidden like an extension
+// world, whatever its origin.
+TEST_F(MagicanWorldGuardTest, OverlayWorldIsHidden) {
+  EXPECT_FALSE(guard_.OnEvent(
+      "main", "Runtime.executionContextCreated",
+      Dict(R"({"context":{"id":8,"uniqueId":"u-overlay",)"
+           R"("origin":"https://example.com",)"
+           R"("name":"MagicanAutomationOverlay",)"
+           R"("auxData":{"isDefault":false,"type":"isolated"}}})")));
+  EXPECT_FALSE(Allows(R"({"contextId":8})"));
+  EXPECT_FALSE(Allows(R"({"uniqueContextId":"u-overlay"})"));
+  EXPECT_FALSE(Allows(R"({"objectId":"0.8.1"})"));
+  EXPECT_FALSE(guard_.OnEvent(
+      "main", "Runtime.consoleAPICalled",
+      Dict(R"({"type":"log","args":[],"executionContextId":8})")));
+}
+
 // Self round 6 (independent read, I-3): an unknown context may be an
 // extension world not reported yet.
 TEST_F(MagicanWorldGuardTest, UnknownContextEventsAreDropped) {
