@@ -7,9 +7,12 @@
 #include <stddef.h>
 
 #include <algorithm>
+#include <optional>
+#include <string>
 #include <utility>
 
 #include "base/functional/bind.h"
+#include "base/json/json_writer.h"
 #include "base/logging.h"
 #include "chrome/browser/magican/signals/whatsapp_ring.h"
 
@@ -21,8 +24,22 @@ AmbientCollector::AmbientCollector(SendCallback send)
 AmbientCollector::~AmbientCollector() = default;
 
 void AmbientCollector::Enqueue(base::DictValue signal) {
-  queue_.push_back(std::move(signal));
+  const std::optional<std::string> json = base::WriteJson(signal);
+  if (!json) {
+    return;
+  }
+  const size_t bytes = json->size();
+  // The oldest signal the 200 cap is about to drop no longer counts.
+  const size_t leaving =
+      queue_.size() >= kMaxQueue ? queue_.front().second : 0;
+  if (queued_bytes_ - leaving + bytes > kMaxQueueBytes) {
+    VLOG(1) << "ambient: signal dropped, queue full";
+    return;
+  }
+  queue_.emplace_back(std::move(signal), bytes);
+  queued_bytes_ += bytes;
   while (queue_.size() > kMaxQueue) {
+    queued_bytes_ -= queue_.front().second;
     queue_.pop_front();
   }
   if (!timer_.IsRunning()) {
@@ -41,7 +58,7 @@ void AmbientCollector::Flush() {
   const size_t count = std::min(kBatchSize, queue_.size());
   base::ListValue signals;
   for (size_t i = 0; i < count; ++i) {
-    signals.Append(queue_[i].Clone());
+    signals.Append(queue_[i].first.Clone());
   }
   base::DictValue params;
   params.Set("signals", std::move(signals));
@@ -55,6 +72,9 @@ void AmbientCollector::Flush() {
   }
   // Nothing can enqueue during the synchronous send, so the first `count`
   // are exactly the ones sent (:91-96).
+  for (size_t i = 0; i < count; ++i) {
+    queued_bytes_ -= queue_[i].second;
+  }
   queue_.erase(queue_.begin(),
                queue_.begin() + static_cast<ptrdiff_t>(count));
   VLOG(1) << "ambient: " << count << " sent, " << queue_.size() << " queued";

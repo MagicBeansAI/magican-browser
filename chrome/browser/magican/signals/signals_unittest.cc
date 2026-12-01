@@ -167,6 +167,29 @@ TEST(MagicanSignalsTest, AmbientQueueDropsTheOldestPastTwoHundred) {
   EXPECT_EQ(160u, collector.queue_size());
 }
 
+// chrome.storage.local's quota bounded the extension's queue: a write past
+// it failed and lost the new signal, never the queued ones.
+TEST(MagicanSignalsTest, AmbientQueueIsBoundedInBytes) {
+  base::test::TaskEnvironment task_environment;
+  FakeLink link;
+  AmbientCollector collector(
+      base::BindRepeating(&FakeLink::Send, base::Unretained(&link)));
+  base::DictValue big = Signal(1);
+  big.Set("title", std::string(AmbientCollector::kMaxQueueBytes / 2, 'x'));
+  collector.Enqueue(big.Clone());
+  EXPECT_EQ(1u, collector.queue_size());
+  EXPECT_GT(collector.queued_bytes(), AmbientCollector::kMaxQueueBytes / 2);
+
+  collector.Enqueue(std::move(big));
+  EXPECT_EQ(1u, collector.queue_size());
+  collector.Enqueue(Signal(2));
+  EXPECT_EQ(2u, collector.queue_size());
+
+  collector.Flush();
+  EXPECT_EQ(0u, collector.queue_size());
+  EXPECT_EQ(0u, collector.queued_bytes());
+}
+
 TEST(MagicanSignalsTest, AmbientBatchIsKeptWhenNothingTookIt) {
   base::test::TaskEnvironment task_environment;
   FakeLink link;
