@@ -21,9 +21,42 @@ namespace {
 constexpr char kSource[] = "chrome_context_menu";
 constexpr char kApp[] = "Google Chrome";
 
-// String.prototype.trim(): leading and trailing whitespace.
+// ECMAScript WhiteSpace and LineTerminator, what String.prototype.trim()
+// removes. It differs from base's whitespace set: U+FEFF is trimmed here,
+// U+0085 is not (v8/src/builtins/string-trim.tq).
+bool IsEcmaScriptSpace(char16_t c) {
+  switch (c) {
+    case 0x0009:
+    case 0x000A:
+    case 0x000B:
+    case 0x000C:
+    case 0x000D:
+    case 0x0020:
+    case 0x00A0:
+    case 0x1680:
+    case 0x2028:
+    case 0x2029:
+    case 0x202F:
+    case 0x205F:
+    case 0x3000:
+    case 0xFEFF:
+      return true;
+    default:
+      return c >= 0x2000 && c <= 0x200A;
+  }
+}
+
+// String.prototype.trim().
 std::u16string Trimmed(const std::u16string& text) {
-  return std::u16string(base::TrimWhitespace(text, base::TRIM_ALL));
+  size_t begin = 0;
+  size_t end = text.size();
+  while (begin < end && IsEcmaScriptSpace(text[begin])) {
+    ++begin;
+  }
+  while (end > begin && IsEcmaScriptSpace(text[end - 1])) {
+    --end;
+  }
+  return text.substr(begin, end - begin);
 }
 
 // Writes `value`, or null when it is empty (the extension's `x || null`).

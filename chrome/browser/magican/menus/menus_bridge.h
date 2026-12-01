@@ -23,8 +23,9 @@ namespace magican::menus {
 
 // Browser-to-Magician event on the control connection (contract v1,
 // out/contract-browser-sock-v1-draft-P1menus.md). Its params are the
-// extension's capture payload byte for byte
-// (magicutor/extension/notes_capture_menu.js:79-85).
+// extension's capture payload key for key and value for value
+// (magicutor/extension/notes_capture_menu.js:79-85); only the JSON
+// serialisation differs (key order, escaping), which a parser never sees.
 inline constexpr char kSaveSelectionToNotesEvent[] =
     "Magican.saveSelectionToNotes";
 

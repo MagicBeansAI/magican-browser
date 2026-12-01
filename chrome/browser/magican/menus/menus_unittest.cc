@@ -182,6 +182,20 @@ TEST(MagicanMenusTest, NotesPayloadMatchesTheExtension) {
   EXPECT_FALSE(BuildNotesPayload(blank, "id"));
 }
 
+TEST(MagicanMenusTest, TrimsAsJavaScriptDoes) {
+  MenuClick click = Click();
+  // U+FEFF is trimmed by String.prototype.trim(); U+0085 is not.
+  click.selection_text = u"\uFEFF\u3000a b\u2028";
+  std::optional<base::DictValue> notes = BuildNotesPayload(click, "id");
+  ASSERT_TRUE(notes);
+  EXPECT_EQ(*Str(*notes, "text"), "a b");
+
+  click.selection_text = u"\u0085x\u0085";
+  notes = BuildNotesPayload(click, "id");
+  ASSERT_TRUE(notes);
+  EXPECT_EQ(*Str(*notes, "text"), "\u0085x\u0085");
+}
+
 TEST(MagicanMenusTest, ProbeRankingMatchesTheExtension) {
   base::DictValue ineligible;
   ineligible.Set("eligible", false);
