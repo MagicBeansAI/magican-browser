@@ -113,6 +113,14 @@ base::expected<StateDirectory, StoreError> StateDirectory::OpenAppData(
   return StateDirectory(std::move(directory));
 }
 
+base::expected<StateDirectory, StoreError> StateDirectory::Duplicate() const {
+  base::ScopedFD copy(HANDLE_EINTR(fcntl(directory_.get(), F_DUPFD_CLOEXEC, 0)));
+  if (!copy.is_valid()) {
+    return base::unexpected(StoreError::kUnavailable);
+  }
+  return StateDirectory(std::move(copy));
+}
+
 base::expected<StateDirectory, StoreError> StateDirectory::OpenPrivateChild(
     std::string_view name,
     bool create) const {

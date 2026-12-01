@@ -39,6 +39,7 @@ class StateDirectory {
 
   static base::expected<StateDirectory, StoreError> OpenAppData(
       const base::FilePath& path);
+  base::expected<StateDirectory, StoreError> Duplicate() const;
   base::expected<StateDirectory, StoreError> OpenPrivateChild(
       std::string_view name,
       bool create = false) const;
