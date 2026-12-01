@@ -92,6 +92,18 @@ TEST(MagicanCredentialPolicy, Blake3MatchesTheEmptyAndEngineAccounts) {
   EXPECT_NE(SetupKeychainAccount(origin), EngineKeychainAccount(origin));
 }
 
+TEST(MagicanCredentialPolicy, Blake3MatchesAcrossBlocks) {
+  std::string input;
+  for (size_t i = 0; i < 1024; ++i) {
+    input.push_back(static_cast<char>(i % 251));
+  }
+  const std::string_view bytes(input);
+  EXPECT_EQ(Blake3Hex(bytes.substr(0, 65)),
+            "de1e5fa0be70df6d2be8fffd0e99ceaa8eb6e8c93a63f2d8d1c30ecb6b263dee");
+  EXPECT_EQ(Blake3Hex(bytes),
+            "42214739f095a406f3fc83deb889744ac00df831c10daa55189b5d121c855af7");
+}
+
 TEST(MagicanCredentialPolicy, SetupAccountUsesTheWhatwgOrigin) {
   const std::optional<ApiOrigin> loopback = ParseApiOrigin("http://[::1]:80");
   ASSERT_TRUE(loopback);

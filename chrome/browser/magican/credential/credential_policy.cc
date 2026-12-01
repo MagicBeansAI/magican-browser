@@ -139,28 +139,29 @@ std::string Blake3OneChunk(std::string_view input) {
   if (input.size() > kBlake3ChunkBytes) {
     return std::string();
   }
+  // ROOT belongs only on the final compression. Setting it on every
+  // block disagrees with Desktop once the input passes 64 bytes.
   std::array<uint32_t, 8> chaining = kBlake3Iv;
+  std::array<uint8_t, 64> last = {};
   size_t offset = 0;
   bool first = true;
-  while (true) {
-    const size_t remaining = input.size() - offset;
-    const size_t take = remaining < 64 ? remaining : 64;
+  while (input.size() - offset > 64) {
     std::array<uint8_t, 64> block = {};
-    base::span(block).first(take).copy_from(
-        base::as_bytes(base::span(input).subspan(offset, take)));
-    uint32_t flags = kBlake3Root;
-    if (first) {
-      flags |= kBlake3ChunkStart;
-      first = false;
-    }
-    if (offset + 64 >= input.size()) {
-      flags |= kBlake3ChunkEnd;
-      Blake3Compress(chaining, block, static_cast<uint32_t>(take), flags);
-      break;
-    }
+    base::span(block).copy_from(
+        base::as_bytes(base::span(input).subspan(offset, 64)));
+    const uint32_t flags = first ? kBlake3ChunkStart : 0;
+    first = false;
     Blake3Compress(chaining, block, 64, flags);
     offset += 64;
   }
+  const size_t take = input.size() - offset;
+  if (take > 0) {
+    base::span(last).first(take).copy_from(
+        base::as_bytes(base::span(input).subspan(offset, take)));
+  }
+  const uint32_t last_flags =
+      (first ? kBlake3ChunkStart : 0) | kBlake3ChunkEnd | kBlake3Root;
+  Blake3Compress(chaining, last, static_cast<uint32_t>(take), last_flags);
   std::array<uint8_t, 32> bytes = {};
   for (size_t i = 0; i < 8; ++i) {
     const std::array<uint8_t, 4> encoded =
