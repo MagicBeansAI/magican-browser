@@ -101,6 +101,7 @@
 #include "content/public/common/content_client.h"
 #include "content/public/common/content_features.h"
 #include "content/public/common/content_switches.h"
+#include "content/public/common/referrer.h"
 #include "content/public/common/url_utils.h"
 #include "content/public/test/browser_test.h"
 #include "content/public/test/browser_test_utils.h"
@@ -231,6 +232,68 @@ IN_PROC_BROWSER_TEST_F(ChromeContentBrowserClientBrowserTest,
   EXPECT_EQ(expected_url, entry->GetURL());
   EXPECT_EQ(expected_url, entry->GetVirtualURL());
 }
+
+// Magican: Browser navigation cannot send native commands to the loopback UI.
+IN_PROC_BROWSER_TEST_F(ChromeContentBrowserClientBrowserTest,
+                       MagicanNativeLinksStayOutOfWebRewrite) {
+  for (const char* spec :
+       {"magican://connect?kind=desktop", "magican://connect?%6Bind=desktop",
+        "magican:///connect?kind=desktop", "magican://android-observation",
+        "magican:///android-observation/play-integrity"}) {
+    const GURL url(spec);
+    ASSERT_TRUE(url.is_valid());
+    auto entry = content::NavigationController::CreateNavigationEntry(
+        url, content::Referrer(), /*initiator_origin=*/std::nullopt,
+        /*initiator_base_url=*/std::nullopt, ui::PAGE_TRANSITION_TYPED,
+        /*is_renderer_initiated=*/false, std::string(), browser()->profile(),
+        /*blob_url_loader_factory=*/nullptr);
+    EXPECT_EQ(url, entry->GetURL());
+  }
+
+  auto page_entry = content::NavigationController::CreateNavigationEntry(
+      GURL("magican://task/example?filter=1#selection"), content::Referrer(),
+      /*initiator_origin=*/std::nullopt, /*initiator_base_url=*/std::nullopt,
+      ui::PAGE_TRANSITION_TYPED, /*is_renderer_initiated=*/false, std::string(),
+      browser()->profile(), /*blob_url_loader_factory=*/nullptr);
+  EXPECT_EQ(GURL("http://127.0.0.1:3002/task/example?filter=1#selection"),
+            page_entry->GetURL());
+}
+
+// Magican: Unsupported overrides fall back to the stock UI origin.
+struct MagicanUiOriginCase {
+  const char* origin;
+  const char* home;
+};
+
+class MagicanUiOriginBrowserTest
+    : public ChromeContentBrowserClientBrowserTest,
+      public testing::WithParamInterface<MagicanUiOriginCase> {
+ public:
+  void SetUpCommandLine(base::CommandLine* command_line) override {
+    ChromeContentBrowserClientBrowserTest::SetUpCommandLine(command_line);
+    command_line->AppendSwitchASCII(switches::kMagicanUiOrigin,
+                                    GetParam().origin);
+  }
+};
+
+IN_PROC_BROWSER_TEST_P(MagicanUiOriginBrowserTest, MatchesWebShell) {
+  auto entry = content::NavigationController::CreateNavigationEntry(
+      GURL("magican://home"), content::Referrer(),
+      /*initiator_origin=*/std::nullopt, /*initiator_base_url=*/std::nullopt,
+      ui::PAGE_TRANSITION_TYPED, /*is_renderer_initiated=*/false, std::string(),
+      browser()->profile(), /*blob_url_loader_factory=*/nullptr);
+  EXPECT_EQ(GURL(GetParam().home), entry->GetURL());
+}
+
+INSTANTIATE_TEST_SUITE_P(
+    Magican,
+    MagicanUiOriginBrowserTest,
+    testing::Values(MagicanUiOriginCase{"http://localhost:5173",
+                                        "http://localhost:5173/home"},
+                    MagicanUiOriginCase{"http://127.0.0.1:5173",
+                                        "http://127.0.0.1:5173/home"},
+                    MagicanUiOriginCase{"http://[::1]:5173",
+                                        "http://127.0.0.1:3002/home"}));
 
 // Helper class to mark "https://ntp.com/" as an isolated origin.
 class IsolatedOriginNTPBrowserTest : public InProcessBrowserTest,
@@ -1094,6 +1157,7 @@ class ScopedFakeExternalProtocolHandlerDelegate
     EXPECT_EQ(program_name_, program_name);
     external_protocol_dialog_called_ = true;
     launched_url_with_security_check_ = url.spec();
+    has_user_gesture_ = has_user_gesture;
     initiating_origin_ = initiating_origin;
   }
 
@@ -1117,6 +1181,7 @@ class ScopedFakeExternalProtocolHandlerDelegate
   std::string_view launched_url_with_security_check() const {
     return launched_url_with_security_check_;
   }
+  bool has_user_gesture() const { return has_user_gesture_; }
   const std::optional<url::Origin>& initiating_origin() const {
     return initiating_origin_;
   }
@@ -1125,12 +1190,45 @@ class ScopedFakeExternalProtocolHandlerDelegate
   base::RunLoop launch_url_run_loop_;
   const std::u16string program_name_ = u"custom";
   bool external_protocol_dialog_called_ = false;
+  bool has_user_gesture_ = false;
   std::string launched_url_without_security_check_;
   std::string launched_url_with_security_check_;
   std::optional<url::Origin> initiating_origin_;
 };
 
 }  // namespace
+
+#if BUILDFLAG(IS_MAC)
+IN_PROC_BROWSER_TEST_F(ChromeContentBrowserClientBrowserTest,
+                       MagicanDesktopLinksUseExternalProtocol) {
+  ASSERT_TRUE(embedded_test_server()->Start());
+  const GURL page_url = embedded_test_server()->GetURL("/title1.html");
+  content::WebContents* web_contents =
+      browser()->tab_strip_model()->GetActiveWebContents();
+
+  for (const char* spec :
+       {"magican-desktop://connect?kind=desktop&id=example",
+        "magican-desktop://android-observation/play-integrity"}) {
+    SCOPED_TRACE(spec);
+    const GURL desktop_url(spec);
+    ASSERT_TRUE(desktop_url.SchemeIs(chrome::kMagicanDesktopScheme));
+    ASSERT_FALSE(
+        content::GetContentClient()->browser()->IsHandledURL(desktop_url));
+    ASSERT_TRUE(ui_test_utils::NavigateToURL(browser(), page_url));
+
+    ScopedFakeExternalProtocolHandlerDelegate delegate;
+    ASSERT_TRUE(content::ExecJs(
+        web_contents, content::JsReplace("location.assign($1)", desktop_url)));
+    delegate.WaitExternalUrlLaunchCompleted();
+
+    EXPECT_TRUE(delegate.external_protocol_dialog_called());
+    EXPECT_TRUE(delegate.has_user_gesture());
+    EXPECT_EQ(desktop_url.spec(), delegate.launched_url_with_security_check());
+    EXPECT_EQ(url::Origin::Create(page_url), delegate.initiating_origin());
+    EXPECT_EQ(page_url, web_contents->GetLastCommittedURL());
+  }
+}
+#endif  // BUILDFLAG(IS_MAC)
 
 IN_PROC_BROWSER_TEST_F(ProtocolHandlerLocalOnlyTest,
                        URLAllowlistOverridesLocalOnlyBlock) {

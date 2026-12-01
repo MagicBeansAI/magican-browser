@@ -24,6 +24,7 @@
 #include "base/feature_list.h"
 #include "base/files/file_path.h"
 #include "base/functional/bind.h"
+#include "base/logging.h"
 #include "base/mac/mac_util.h"
 #include "base/memory/raw_ptr.h"
 #include "base/memory/weak_ptr.h"
@@ -58,6 +59,7 @@
 #include "chrome/browser/lifetime/browser_shutdown.h"
 #include "chrome/browser/mac/auth_session_request.h"
 #include "chrome/browser/mac/key_window_notifier.h"
+#include "chrome/browser/magican_url.h"
 #include "chrome/browser/policy/chrome_browser_policy_connector.h"
 #include "chrome/browser/prefs/incognito_mode_prefs.h"
 #include "chrome/browser/profiles/keep_alive/profile_keep_alive_types.h"
@@ -155,6 +157,31 @@
 #include "url/gurl.h"
 
 namespace {
+
+// Magican: Desktop enrollment links can contain one-time credentials.
+void LogMagicanDesktopLaunchFailure() {
+  LOG(WARNING) << "NSWorkspace failed to open Magican Desktop link ("
+               << chrome::kMagicanDesktopScheme << ":)";
+}
+
+void ForwardMagicanDesktopUrl(NSURL* url) {
+  NSURLComponents* components = [NSURLComponents componentsWithURL:url
+                                             resolvingAgainstBaseURL:NO];
+  components.scheme = base::SysUTF8ToNSString(chrome::kMagicanDesktopScheme);
+  if (NSURL* desktop_url = components.URL) {
+    [NSWorkspace.sharedWorkspace
+                  openURL:desktop_url
+            configuration:[NSWorkspaceOpenConfiguration configuration]
+        completionHandler:^(NSRunningApplication*, NSError* error) {
+          if (error) {
+            LogMagicanDesktopLaunchFailure();
+          }
+        }];
+  } else {
+    LogMagicanDesktopLaunchFailure();
+  }
+}
+
 
 // True while AppController is calling chrome::NewEmptyWindow(). We need a
 // global flag here, analogue to StartupBrowserCreator::InProcessStartup()
@@ -2076,22 +2103,7 @@ class AppControllerProfileObserver : public ProfileAttributesStorage::Observer,
                     }
                     return;
                   }
-                  NSURLComponents* link =
-                      [NSURLComponents componentsWithURL:url
-                                resolvingAgainstBaseURL:NO];
-                  link.scheme = @"magican-desktop";
-                  if (NSURL* desktop_url = link.URL) {
-                    [NSWorkspace.sharedWorkspace
-                                  openURL:desktop_url
-                            configuration:[NSWorkspaceOpenConfiguration configuration]
-                        completionHandler:^(NSRunningApplication*, NSError* error) {
-                          if (error) {
-                            LOG(WARNING) << "Could not open the Desktop Edge handler";
-                          }
-                        }];
-                  } else {
-                    LOG(WARNING) << "Could not open the Desktop Edge handler";
-                  }
+                  ForwardMagicanDesktopUrl(url);
                 }))) {
       continue;
     }
@@ -2109,8 +2121,21 @@ class AppControllerProfileObserver : public ProfileAttributesStorage::Observer,
         startupTabs.emplace_back(gurl, /*is_untrusted_launch=*/true);
       }
     } else {
-      startupTabs.emplace_back(net::GURLWithNSURL(url),
-                               /*is_untrusted_launch=*/false);
+      GURL gurl = net::GURLWithNSURL(url);
+      // Magican: Forward native links without adding a tab. UI links go
+      // through the browser's usual startup navigation and alias rewrite.
+      const bool is_magican_link = gurl.SchemeIs(chrome::kMagicanScheme);
+      if (is_magican_link) {
+        if (!gurl.is_valid()) {
+          continue;
+        }
+        if (chrome::IsMagicanDesktopLink(gurl)) {
+          ForwardMagicanDesktopUrl(url);
+          continue;
+        }
+      }
+      startupTabs.emplace_back(std::move(gurl),
+                               /*is_untrusted_launch=*/is_magican_link);
     }
   }
 
