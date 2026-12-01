@@ -1,0 +1,437 @@
+// Copyright 2026 The Chromium Authors
+// Use of this source code is governed by a BSD-style license that can be
+// found in the LICENSE file.
+
+#include "chrome/browser/magican/shell/magican_attention_window.h"
+
+#include <utility>
+
+#include "base/functional/bind.h"
+#include "base/location.h"
+#include "base/memory/scoped_refptr.h"
+#include "base/task/sequenced_task_runner.h"
+#include "build/build_config.h"
+#include "chrome/browser/file_select_helper.h"
+#include "chrome/browser/magican/shell/magican_app_path.h"
+#include "chrome/browser/profiles/profile.h"
+#include "chrome/browser/ui/navigator/browser_navigator.h"
+#include "chrome/browser/ui/navigator/browser_navigator_params.h"
+#include "content/public/browser/file_select_listener.h"
+#include "content/public/browser/navigation_controller.h"
+#include "content/public/browser/navigation_handle.h"
+#include "content/public/browser/page_navigator.h"
+#include "content/public/browser/web_contents.h"
+#include "content/public/browser/web_contents_user_data.h"
+#include "ui/base/metadata/metadata_header_macros.h"
+#include "ui/base/metadata/metadata_impl_macros.h"
+#include "ui/base/page_transition_types.h"
+#include "ui/base/window_open_disposition.h"
+#include "ui/display/display.h"
+#include "ui/display/screen.h"
+#include "ui/views/controls/webview/webview.h"
+#include "ui/views/widget/widget_delegate.h"
+
+namespace magican::shell {
+
+namespace {
+
+// Desktop's ATTENTION_WINDOW_TITLE (tray.rs:1023).
+constexpr char16_t kTitle[] = u"Magican — Needs You";
+
+// The page, kept between Desktop's minimum and maximum sizes while the user
+// resizes the window. The client view takes its size limits from here.
+class AttentionWebView : public views::WebView {
+  METADATA_HEADER(AttentionWebView, views::WebView)
+
+ public:
+  explicit AttentionWebView(Profile* profile) : views::WebView(profile) {}
+  AttentionWebView(const AttentionWebView&) = delete;
+  AttentionWebView& operator=(const AttentionWebView&) = delete;
+  ~AttentionWebView() override = default;
+
+  // views::View:
+  gfx::Size GetMinimumSize() const override { return kAttentionPageMinSize; }
+  gfx::Size GetMaximumSize() const override { return kAttentionPageMaxSize; }
+};
+
+BEGIN_METADATA(AttentionWebView)
+END_METADATA
+
+// Marks the window's WebContents so its navigation throttle can find it.
+class AttentionWindowTag
+    : public content::WebContentsUserData<AttentionWindowTag> {
+ public:
+  AttentionWindowTag(const AttentionWindowTag&) = delete;
+  AttentionWindowTag& operator=(const AttentionWindowTag&) = delete;
+  ~AttentionWindowTag() override = default;
+
+  MagicanAttentionWindow* window() const { return window_.get(); }
+
+ private:
+  friend class content::WebContentsUserData<AttentionWindowTag>;
+
+  AttentionWindowTag(content::WebContents* contents,
+                     base::WeakPtr<MagicanAttentionWindow> window)
+      : content::WebContentsUserData<AttentionWindowTag>(*contents),
+        window_(std::move(window)) {}
+
+  base::WeakPtr<MagicanAttentionWindow> window_;
+
+  WEB_CONTENTS_USER_DATA_KEY_DECL();
+};
+
+WEB_CONTENTS_USER_DATA_KEY_IMPL(AttentionWindowTag);
+
+}  // namespace
+
+MagicanAttentionWindow::MagicanAttentionWindow(Profile* profile)
+    : profile_(profile) {}
+
+MagicanAttentionWindow::~MagicanAttentionWindow() {
+  widget_observation_.Reset();
+  if (web_view_) {
+    web_view_->SetWebContents(nullptr);
+    web_view_ = nullptr;
+  }
+  widget_.reset();
+  widget_delegate_.reset();
+  Observe(nullptr);
+  web_contents_.reset();
+}
+
+// static
+MagicanAttentionWindow* MagicanAttentionWindow::FromWebContents(
+    content::WebContents* web_contents) {
+  AttentionWindowTag* tag =
+      web_contents ? AttentionWindowTag::FromWebContents(web_contents)
+                   : nullptr;
+  return tag ? tag->window() : nullptr;
+}
+
+void MagicanAttentionWindow::Open(const GURL& url) {
+  EnsureWebContents();
+  // Every request loads its item, as Desktop navigates its reused window.
+  Load(url);
+  EnsureWidget();
+  if (widget_->IsMinimized()) {
+    widget_->Restore();
+  }
+  widget_->Show();
+  widget_->Activate();
+  web_contents_->Focus();
+}
+
+void MagicanAttentionWindow::Close() {
+  if (widget_ && !widget_->IsClosed()) {
+    widget_->Close();
+  }
+}
+
+bool MagicanAttentionWindow::AllowNavigation(content::NavigationHandle& handle,
+                                             bool is_start) {
+  const GURL& url = handle.GetURL();
+  if (!handle.IsRendererInitiated()) {
+    // The window's own loads: about:blank to go quiet, and
+    // magican://attention, whose URL here is already the alias's resolution
+    // and so fixes the UI origin.
+    if (url.IsAboutBlank()) {
+      return true;
+    }
+    if (is_start && IsAttentionPath(url)) {
+      ui_origin_ = url::Origin::Create(url);
+      return true;
+    }
+  }
+  if (IsAttentionUrl(url)) {
+    return true;
+  }
+  // Anything else never commits in the window. An http(s) page continues in
+  // a tab; posted, since this runs inside the navigation. If it was the
+  // window's own load (the server redirected it, say to /login), the window
+  // has nothing to show and closes.
+  if (handle.IsInPrimaryMainFrame() && url.SchemeIsHTTPOrHTTPS()) {
+    base::SequencedTaskRunner::GetCurrentDefault()->PostTask(
+        FROM_HERE, handle.IsRendererInitiated()
+                       ? base::BindOnce(&MagicanAttentionWindow::OpenInBrowser,
+                                        weak_factory_.GetWeakPtr(), url)
+                       : base::BindOnce(&MagicanAttentionWindow::LeaveAttention,
+                                        weak_factory_.GetWeakPtr(), url));
+  }
+  return false;
+}
+
+content::WebContents* MagicanAttentionWindow::OpenURLFromTab(
+    content::WebContents* source,
+    const content::OpenURLParams& params,
+    base::OnceCallback<void(content::NavigationHandle&)>
+        navigation_handle_callback) {
+  // A same-tab navigation stays in the window; its throttle and
+  // DidFinishNavigation move it to a tab if it leaves the attention routes.
+  if (params.disposition == WindowOpenDisposition::kCurrentTab) {
+    source->GetController().LoadURLWithParams(
+        content::NavigationController::LoadURLParams(params));
+    return source;
+  }
+  // Links the page opens elsewhere (new tab, new window, modifier clicks)
+  // land in a regular browser tab.
+  if (params.url.SchemeIsHTTPOrHTTPS()) {
+    OpenInBrowser(params.url);
+  }
+  return nullptr;
+}
+
+content::WebContents* MagicanAttentionWindow::AddNewContents(
+    content::WebContents* source,
+    std::unique_ptr<content::WebContents> new_contents,
+    const GURL& target_url,
+    WindowOpenDisposition disposition,
+    const blink::mojom::WindowFeatures& window_features,
+    bool user_gesture,
+    bool* was_blocked) {
+  // window.open() from the page: the new contents become a regular tab.
+  NavigateParams params(profile_.get(), target_url, ui::PAGE_TRANSITION_LINK);
+  params.contents_to_insert = std::move(new_contents);
+  params.disposition = WindowOpenDisposition::kNewForegroundTab;
+  params.window_action = NavigateParams::WindowAction::kShowWindow;
+  params.user_gesture = user_gesture;
+  ::Navigate(&params);
+  return nullptr;
+}
+
+bool MagicanAttentionWindow::IsWebContentsCreationOverridden(
+    content::RenderFrameHost* opener,
+    content::SiteInstance* source_site_instance,
+    content::mojom::WindowContainerType window_container_type,
+    const GURL& opener_url,
+    const std::string& frame_name,
+    const GURL& target_url) {
+  // Only the dismiss request is intercepted; it never creates a window.
+  return target_url == GURL(kDismissUrl);
+}
+
+content::WebContents* MagicanAttentionWindow::CreateCustomWebContents(
+    content::RenderFrameHost* opener,
+    content::SiteInstance* source_site_instance,
+    bool is_new_browsing_instance,
+    const GURL& opener_url,
+    const std::string& frame_name,
+    const GURL& target_url,
+    WindowOpenDisposition disposition,
+    const blink::mojom::WindowFeatures& window_features,
+    const content::StoragePartitionConfig& partition_config,
+    content::SessionStorageNamespaceHandle* session_storage_namespace) {
+  // The page asked to be closed. Close outside the window-creation IPC;
+  // returning null makes window.open() return null.
+  base::SequencedTaskRunner::GetCurrentDefault()->PostTask(
+      FROM_HERE, base::BindOnce(&MagicanAttentionWindow::Close,
+                                weak_factory_.GetWeakPtr()));
+  return nullptr;
+}
+
+void MagicanAttentionWindow::CloseContents(content::WebContents* source) {
+  // window.close() leaves the renderer's page closing for good, so the next
+  // request starts over with fresh contents. The contents cannot be destroyed
+  // inside their own delegate call.
+  Close();
+  base::SequencedTaskRunner::GetCurrentDefault()->PostTask(
+      FROM_HERE, base::BindOnce(&MagicanAttentionWindow::ResetWebContents,
+                                weak_factory_.GetWeakPtr()));
+}
+
+void MagicanAttentionWindow::RunFileChooser(
+    content::RenderFrameHost* render_frame_host,
+    scoped_refptr<content::FileSelectListener> listener,
+    const blink::mojom::FileChooserParams& params) {
+  FileSelectHelper::RunFileChooser(render_frame_host, std::move(listener),
+                                   params);
+}
+
+void MagicanAttentionWindow::RequestMediaAccessPermission(
+    content::WebContents* web_contents,
+    const content::MediaStreamRequest& request,
+    content::MediaResponseCallback callback) {
+  // The page uses no camera or microphone with native_attention=1.
+  std::move(callback).Run(
+      blink::mojom::StreamDevicesSet(),
+      blink::mojom::MediaStreamRequestResult::PERMISSION_DENIED,
+      /*ui=*/nullptr);
+}
+
+bool MagicanAttentionWindow::CheckMediaAccessPermission(
+    content::RenderFrameHost* render_frame_host,
+    const url::Origin& security_origin,
+    blink::mojom::MediaStreamType type) {
+  return false;
+}
+
+void MagicanAttentionWindow::DidFinishNavigation(
+    content::NavigationHandle* navigation_handle) {
+  if (!navigation_handle->IsInPrimaryMainFrame() ||
+      !navigation_handle->HasCommitted()) {
+    return;
+  }
+  const GURL& url = navigation_handle->GetURL();
+  // The window's own (browser-initiated) load of magican://attention,
+  // resolved by the alias, fixes the UI origin; renderer-initiated loads
+  // never do.
+  if (!ui_origin_ && !navigation_handle->IsRendererInitiated() &&
+      IsAttentionPath(url)) {
+    ui_origin_ = url::Origin::Create(url);
+  }
+  // Error pages commit with the URL that failed; the next request retries.
+  if (IsAttentionUrl(url) || !url.SchemeIsHTTPOrHTTPS()) {
+    return;
+  }
+  // A same-document route change (SvelteKit's goto) to /chat, a thread, or
+  // /login: the page left the attention routes, so it continues in a tab.
+  // Not from inside the observer call.
+  base::SequencedTaskRunner::GetCurrentDefault()->PostTask(
+      FROM_HERE, base::BindOnce(&MagicanAttentionWindow::LeaveAttention,
+                                weak_factory_.GetWeakPtr(), url));
+}
+
+void MagicanAttentionWindow::PrimaryMainFrameRenderProcessGone(
+    base::TerminationStatus status) {
+  // Nothing useful is left to show; the next request loads the page again.
+  Close();
+}
+
+void MagicanAttentionWindow::OnWidgetDestroying(views::Widget* widget) {
+  // The platform window closed (the red button, Command+W, or Close()). The
+  // WebView goes with it; the contents survive, and the widget is rebuilt
+  // where it was on the next request.
+  last_bounds_ = widget->GetRestoredBounds();
+  widget_observation_.Reset();
+  web_view_ = nullptr;
+}
+
+void MagicanAttentionWindow::EnsureWebContents() {
+  if (web_contents_) {
+    return;
+  }
+  content::WebContents::CreateParams params(profile_.get());
+  // The page detects the window by window.name (nativeWindow.ts).
+  params.main_frame_name = kFrameName;
+  web_contents_ = content::WebContents::Create(params);
+  web_contents_->SetDelegate(this);
+  AttentionWindowTag::CreateForWebContents(web_contents_.get(),
+                                           weak_factory_.GetWeakPtr());
+  Observe(web_contents_.get());
+  if (web_view_) {
+    web_view_->SetWebContents(web_contents_.get());
+  }
+}
+
+void MagicanAttentionWindow::EnsureWidget() {
+  if (widget_ && !widget_->IsClosed()) {
+    return;
+  }
+  widget_observation_.Reset();
+  web_view_ = nullptr;
+  widget_.reset();
+  widget_delegate_.reset();
+
+  auto delegate = std::make_unique<views::WidgetDelegate>();
+  delegate->SetCanActivate(true);
+  delegate->SetTitle(kTitle);
+  delegate->SetCanResize(true);
+  delegate->SetCanMinimize(true);
+  // The page has a maximum size, so no full screen.
+  delegate->SetCanMaximize(false);
+  delegate->SetCanFullscreen(false);
+  auto web_view = std::make_unique<AttentionWebView>(profile_.get());
+  web_view->SetWebContents(web_contents_.get());
+  web_view_ = delegate->SetContentsView(std::move(web_view));
+  widget_delegate_ = std::move(delegate);
+
+  const bool first_show = !last_bounds_;
+  views::Widget::InitParams params(
+      views::Widget::InitParams::CLIENT_OWNS_WIDGET,
+      views::Widget::InitParams::TYPE_WINDOW);
+  params.name = "MagicanAttentionWindow";
+  params.delegate = widget_delegate_.get();
+  params.bounds = ComputeBounds();
+
+  widget_ = std::make_unique<views::Widget>();
+  widget_->Init(std::move(params));
+#if BUILDFLAG(IS_MAC)
+  // Showing it does not bring Magican's browser windows forward.
+  widget_->SetActivationIndependence(true);
+#endif
+  if (first_show) {
+    // Desktop sizes the page, not the window: add the title bar now that the
+    // frame exists, and centre again.
+    const gfx::Rect window = widget_->GetWindowBoundsInScreen();
+    const gfx::Rect client = widget_->GetClientAreaBoundsInScreen();
+    const gfx::Size frame(window.width() - client.width(),
+                          window.height() - client.height());
+    if (frame.width() > 0 || frame.height() > 0) {
+      display::Screen* screen = display::Screen::Get();
+      widget_->SetBounds(ComputeAttentionWindowBounds(
+          screen ? screen->GetDisplayMatching(window).work_area() : window,
+          frame));
+    }
+  }
+  widget_observation_.Observe(widget_.get());
+}
+
+void MagicanAttentionWindow::Load(const GURL& url) {
+  // Browser-initiated, so the magican:// alias resolves to the UI origin.
+  content::NavigationController::LoadURLParams load_params{url};
+  load_params.transition_type = ui::PAGE_TRANSITION_AUTO_TOPLEVEL;
+  web_contents_->GetController().LoadURLWithParams(load_params);
+}
+
+void MagicanAttentionWindow::OpenInBrowser(const GURL& url) {
+  if (!url.is_valid()) {
+    return;
+  }
+  NavigateParams params(profile_.get(), url, ui::PAGE_TRANSITION_LINK);
+  params.disposition = WindowOpenDisposition::kNewForegroundTab;
+  params.window_action = NavigateParams::WindowAction::kShowWindow;
+  ::Navigate(&params);
+}
+
+void MagicanAttentionWindow::LeaveAttention(const GURL& url) {
+  OpenInBrowser(url);
+  // Close rather than reload: a page that keeps leaving (signed out, say)
+  // would otherwise open tab after tab. The next request loads it again.
+  Close();
+  if (web_contents_) {
+    content::NavigationController::LoadURLParams blank{GURL("about:blank")};
+    web_contents_->GetController().LoadURLWithParams(blank);
+  }
+}
+
+void MagicanAttentionWindow::ResetWebContents() {
+  if (web_view_) {
+    web_view_->SetWebContents(nullptr);
+  }
+  Observe(nullptr);
+  web_contents_.reset();
+}
+
+bool MagicanAttentionWindow::IsAttentionUrl(const GURL& url) const {
+  return IsAttentionPath(url) && ui_origin_ &&
+         ui_origin_->IsSameOriginWith(url);
+}
+
+gfx::Rect MagicanAttentionWindow::ComputeBounds() const {
+  display::Screen* screen = display::Screen::Get();
+  if (last_bounds_) {
+    // Where the user left it, kept on a display that is still attached.
+    gfx::Rect bounds = *last_bounds_;
+    if (screen) {
+      bounds.AdjustToFit(screen->GetDisplayMatching(bounds).work_area());
+    }
+    return bounds;
+  }
+  // First show: centred on the display the user is working on.
+  const gfx::Rect work_area =
+      screen ? screen->GetDisplayNearestPoint(screen->GetCursorScreenPoint())
+                   .work_area()
+             : gfx::Rect(kAttentionPageSize);
+  return ComputeAttentionWindowBounds(work_area, gfx::Size());
+}
+
+}  // namespace magican::shell

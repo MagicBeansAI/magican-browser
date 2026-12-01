@@ -2,9 +2,9 @@
 # Use of this source code is governed by a BSD-style license that can be
 # found in the LICENSE file.
 
-# Magican: the menu-bar item and its quick box (macOS). Off unless
-# --enable-features=MagicanMenuBarItem. Design:
-# plans/work/out/design-P1quick.md.
+# Magican: the menu-bar item, its quick box and the attention window (macOS).
+# Off unless --enable-features=MagicanMenuBarItem. Designs:
+# plans/work/out/design-P1quick.md, plans/work/out/design-C2-p2-06.md.
 
 import("//build/config/ui.gni")
 
@@ -30,6 +30,10 @@ source_set("app_path") {
 
 source_set("shell") {
   sources = [
+    "magican_attention_navigation_throttle.cc",
+    "magican_attention_navigation_throttle.h",
+    "magican_attention_window.cc",
+    "magican_attention_window.h",
     "magican_quick_box.cc",
     "magican_quick_box.h",
     "magican_quick_box_navigation_throttle.cc",
@@ -53,6 +57,7 @@ source_set("shell") {
   ]
 
   deps = [
+    ":app_path",
     "//chrome/browser:browser_process",
     "//chrome/browser:file_select_helper",
     "//chrome/browser/media/webrtc",
