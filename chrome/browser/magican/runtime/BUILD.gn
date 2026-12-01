@@ -71,6 +71,8 @@ source_set("runtime") {
     "lifecycle_message_handler.h",
     "runtime_lifecycle_service.cc",
     "runtime_lifecycle_service.h",
+    "setup_health_wait.cc",
+    "setup_health_wait.h",
   ]
   public_deps = [
     ":core",
