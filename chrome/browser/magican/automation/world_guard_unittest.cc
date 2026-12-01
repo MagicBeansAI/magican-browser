@@ -91,8 +91,9 @@ TEST_F(MagicanWorldGuardTest, OverlayWorldIsHidden) {
   EXPECT_FALSE(Allows(R"({"contextId":9})"));
 }
 
-// By design (C1, swap r2 disposition): a command naming no context runs in
-// the page's main world and is forwarded; only named contexts are checked.
+// By design (C1, swap r2 disposition): a Runtime.evaluate naming no context
+// runs in the page's main world and is forwarded unpinned; only named
+// contexts are checked.
 TEST_F(MagicanWorldGuardTest, CommandsNamingNoContextAreAllowed) {
   EXPECT_TRUE(Allows(R"({"expression":"document.title"})"));
   EXPECT_TRUE(Allows(R"({"expression":"1","returnByValue":true})"));
