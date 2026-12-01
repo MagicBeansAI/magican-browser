@@ -146,7 +146,8 @@ class MagicanSidePanelCoordinator : public TabStripModelObserver,
   // Mints a bind ticket for the active tab if it is eligible, replacing any
   // earlier one.
   void MintBindTicket();
-  // Revokes and forgets the current bind ticket, if any.
+  // Takes the current bind ticket out of the fragment. It stays valid in
+  // the store for a start request that already carries it.
   void DropBindTicket();
   void OpenInBrowserTab(const GURL& url, bool user_gesture);
   void DetachObservedWebContents();
@@ -158,7 +159,7 @@ class MagicanSidePanelCoordinator : public TabStripModelObserver,
   std::optional<int64_t> pending_push_id_;
   std::string pending_push_ref_;
   // The bind ticket the fragment carries, for `bind_ticket_tab_` only.
-  // Dropped (and revoked) when the active tab changes or the panel goes.
+  // Dropped from the fragment when the active tab changes or the panel goes.
   std::string bind_ticket_;
   int bind_ticket_tab_ = 0;
   ui::ScopedUnownedUserData<MagicanSidePanelCoordinator>

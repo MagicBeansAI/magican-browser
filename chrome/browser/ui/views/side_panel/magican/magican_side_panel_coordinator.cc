@@ -530,9 +530,11 @@ void MagicanSidePanelCoordinator::MintBindTicket() {
 }
 
 void MagicanSidePanelCoordinator::DropBindTicket() {
-  if (!bind_ticket_.empty()) {
-    magican::GetBindTicketStore().Revoke(bind_ticket_);
-  }
+  // Only the fragment forgets it. The store keeps it: the page may already
+  // have sent it with a start request, and Magician binds on the run's first
+  // browser action, often after the user has switched tabs (C1, 1 Dec 04:25).
+  // Single use, the 10 minute lifetime and the tab, profile and document
+  // binding bound it instead.
   bind_ticket_.clear();
   bind_ticket_tab_ = 0;
 }
