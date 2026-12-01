@@ -747,10 +747,10 @@ index 00000000..2e36f845
 +42
 diff --git a/test/inspector/runtime/magican-protected-worlds.js b/test/inspector/runtime/magican-protected-worlds.js
 new file mode 100644
-index 00000000..414f490b
+index 00000000..7a223a47
 --- /dev/null
 +++ b/test/inspector/runtime/magican-protected-worlds.js
-@@ -0,0 +1,50 @@
+@@ -0,0 +1,54 @@
 +// Copyright 2026 The V8 project authors. All rights reserved.
 +// Use of this source code is governed by a BSD-style license that can be
 +// found in the LICENSE file.
@@ -781,6 +781,10 @@ index 00000000..414f490b
 +  utils.createContext(contextGroup.id, 'extension', 'chrome-extension://test');
 +  contextGroup.createContext('MagicanAutomationOverlay');
 +  contextGroup.createContext('page');
++
++  // Context notifications are posted to the frontend task runner.
++  await Promise.all([trusted, untrusted].map(
++      protocol => protocol.Runtime.evaluate({expression: 'void 0'})));
 +
 +  for (const name of ['extension', 'MagicanAutomationOverlay', 'page']) {
 +    await trusted.Runtime.evaluate({
