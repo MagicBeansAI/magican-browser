@@ -19,6 +19,7 @@
 #include "base/time/time.h"
 #include "chrome/browser/browser_process.h"
 #include "chrome/browser/magican/menus/menus_bridge.h"
+#include "net/base/load_flags.h"
 #include "net/base/net_errors.h"
 #include "net/http/http_response_headers.h"
 #include "net/traffic_annotation/network_traffic_annotation.h"
@@ -113,6 +114,12 @@ void SendOpen(base::DictValue payload, std::optional<std::string> token) {
   request->credentials_mode = network::mojom::CredentialsMode::kOmit;
   // The token must not follow a redirect anywhere else.
   request->redirect_mode = network::mojom::RedirectMode::kError;
+  // Nor go through a proxy: a manual proxy configuration can remove the
+  // implicit loopback bypass (net/docs/proxy.md, "Overriding the implicit
+  // bypass rules"), which would hand the token and the selected text to the
+  // proxy. LOAD_BYPASS_PROXY forces a direct connection
+  // (http_stream_factory_job_controller.cc:843).
+  request->load_flags = net::LOAD_BYPASS_PROXY;
   request->headers.SetHeader(kHostTokenHeader, *token);
   std::unique_ptr<network::SimpleURLLoader> loader =
       network::SimpleURLLoader::Create(std::move(request), kTrafficAnnotation);
