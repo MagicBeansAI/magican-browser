@@ -121,7 +121,12 @@ class BrowserAutomationHost : public AutomationHost,
   void ProbeLane(const std::string& lane);
   void OnProbed(const std::string& lane,
                 tab_groups::TabGroupId group,
+                TabKey tab,
                 RenderingProbeResult result);
+  // `key` is in `group` in `window`, with a client attached.
+  bool IsProbeable(TabKey key,
+                   BrowserWindowInterface* window,
+                   tab_groups::TabGroupId group);
   void RecheckInWindowLanes();
   void MoveLaneToOwnWindow(const std::string& lane);
 

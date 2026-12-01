@@ -642,23 +642,41 @@ void BrowserAutomationHost::ProbeLane(const std::string& lane) {
   }
   // One of the lane's tabs in its group with a client attached, as the
   // extension probed only attached tabs (automation_surface.js:240-244).
+  // A loading page cannot be judged, so one that has loaded goes first.
   const tab_groups::TabGroupId group = *surfaces_[lane].group;
+  std::optional<TabKey> chosen;
   for (TabKey key : registry_.OwnedTabs(lane)) {
-    tabs::TabInterface* tab = tabs::TabHandle(key).Get();
-    if (!attached_.contains(key) || !tab ||
-        tab->GetBrowserWindowInterface() != window ||
-        tab->GetGroup() != group) {
+    if (!IsProbeable(key, window, group)) {
       continue;
     }
-    ProbeRendering(tab->GetContents(),
-                   base::BindOnce(&BrowserAutomationHost::OnProbed,
-                                  weak_factory_.GetWeakPtr(), lane, group));
+    if (!tabs::TabHandle(key).Get()->GetContents()->IsLoading()) {
+      chosen = key;
+      break;
+    }
+    if (!chosen) {
+      chosen = key;
+    }
+  }
+  if (!chosen) {
     return;
   }
+  ProbeRendering(
+      tabs::TabHandle(*chosen).Get()->GetContents(),
+      base::BindOnce(&BrowserAutomationHost::OnProbed,
+                     weak_factory_.GetWeakPtr(), lane, group, *chosen));
+}
+
+bool BrowserAutomationHost::IsProbeable(TabKey key,
+                                        BrowserWindowInterface* window,
+                                        tab_groups::TabGroupId group) {
+  tabs::TabInterface* tab = tabs::TabHandle(key).Get();
+  return attached_.contains(key) && tab &&
+         tab->GetBrowserWindowInterface() == window && tab->GetGroup() == group;
 }
 
 void BrowserAutomationHost::OnProbed(const std::string& lane,
                                      tab_groups::TabGroupId group,
+                                     TabKey tab,
                                      RenderingProbeResult result) {
   // Only a page that answered "hidden" or drew no frame has stopped
   // rendering; anything else waits for the next check.
@@ -670,6 +688,12 @@ void BrowserAutomationHost::OnProbed(const std::string& lane,
   // another surface meanwhile.
   auto surface = surfaces_.find(lane);
   if (surface == surfaces_.end() || surface->second.group != group) {
+    return;
+  }
+  // The probed tab must still speak for the group: still attached, still in
+  // it, in the surface window.
+  BrowserWindowInterface* window = LiveSurfaceWindow(lane);
+  if (!window || !IsProbeable(tab, window, group)) {
     return;
   }
   MoveLaneToOwnWindow(lane);
