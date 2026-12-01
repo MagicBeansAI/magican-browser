@@ -40,8 +40,10 @@ class BindTicketStore {
   // Long enough for Magician's first browser action, which is when it
   // binds (C1, 1 Dec 04:25, option A).
   static constexpr base::TimeDelta kLifetime = base::Minutes(10);
-  // Oldest tickets are dropped beyond this many outstanding.
-  static constexpr size_t kMaxOutstanding = 16;
+  // At most this many unexpired tickets are outstanding. A ticket already
+  // handed out is never evicted for a new one: Mint refuses instead
+  // (swap-X3-C2-bindticket-r1, Important 2).
+  static constexpr size_t kMaxOutstanding = 32;
   static constexpr size_t kTicketLength = 32;
 
   BindTicketStore();
@@ -51,6 +53,7 @@ class BindTicketStore {
 
   // A new ticket for `tab_id` showing `document`, in the profile identified
   // by `profile_key` (the Profile's address; compared, never dereferenced).
+  // Empty when kMaxOutstanding unexpired tickets are outstanding.
   std::string Mint(int tab_id,
                    const void* profile_key,
                    BindTicketDocument document,

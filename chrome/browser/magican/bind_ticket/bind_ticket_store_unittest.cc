@@ -95,15 +95,24 @@ TEST(MagicanBindTicketStoreTest, RefusesMalformedRevokedAndUnknownTickets) {
   EXPECT_FALSE(store.Consume(ticket, 42, &kProfileA, Doc(), t0));
 }
 
-TEST(MagicanBindTicketStoreTest, KeepsAtMostTheNewestTickets) {
+// swap-X3-C2-bindticket-r1, Important 2: when full, a new mint is refused;
+// tickets already handed out stay valid.
+TEST(MagicanBindTicketStoreTest, RefusesNewTicketsWhenFull) {
   BindTicketStore store;
   const base::TimeTicks t0 = base::TimeTicks() + base::Seconds(100);
   const std::string first = store.Mint(1, &kProfileA, Doc(), t0);
-  for (size_t i = 0; i < BindTicketStore::kMaxOutstanding; ++i) {
-    store.Mint(2, &kProfileA, Doc(), t0);
+  for (size_t i = 1; i < BindTicketStore::kMaxOutstanding; ++i) {
+    EXPECT_FALSE(store.Mint(2, &kProfileA, Doc(), t0).empty());
   }
+  EXPECT_TRUE(store.Mint(3, &kProfileA, Doc(), t0).empty());
   EXPECT_EQ(BindTicketStore::kMaxOutstanding, store.outstanding_for_testing());
-  EXPECT_FALSE(store.Consume(first, 1, &kProfileA, Doc(), t0));
+  EXPECT_TRUE(store.Consume(first, 1, &kProfileA, Doc(), t0));
+  // A slot freed by use or expiry takes a new ticket.
+  EXPECT_FALSE(store.Mint(3, &kProfileA, Doc(), t0).empty());
+  EXPECT_FALSE(store
+                   .Mint(3, &kProfileA, Doc(),
+                         t0 + BindTicketStore::kLifetime + base::Seconds(1))
+                   .empty());
 }
 
 }  // namespace

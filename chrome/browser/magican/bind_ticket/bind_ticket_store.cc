@@ -42,7 +42,7 @@ std::string BindTicketStore::Mint(int tab_id,
   DCHECK_CALLED_ON_VALID_SEQUENCE(sequence_checker_);
   Purge(now);
   if (entries_.size() >= kMaxOutstanding) {
-    entries_.erase(entries_.begin());
+    return std::string();
   }
   const std::array<uint8_t, kTicketLength / 2> bytes =
       crypto::RandBytesAsArray<kTicketLength / 2>();
