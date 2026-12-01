@@ -32,6 +32,10 @@ struct Listener {
 // One listener per login user's temporary directory. Call on a blocking
 // sequence. The private, per-launch socket path is removed with the listener.
 std::unique_ptr<Listener> CreateListener();
+
+// The browser sends the NSWorkspace PID once over its private control pair.
+// A closed control pair cancels launch and later socket I/O.
+pid_t WaitForLaunchPid(int control_fd, base::TimeTicks deadline);
 base::ScopedFD AcceptPeer(const Listener& listener,
                           pid_t pid,
                           int cancel_fd,

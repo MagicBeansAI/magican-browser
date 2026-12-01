@@ -35,7 +35,11 @@ void Serve(const base::FilePath& path, int pid) {
     return;
   }
 
-  while (auto request = channel.Receive(base::TimeTicks::Max())) {
+  // The browser pings every ten seconds. Exit if its worker stops
+  // supervising us even when the browser process still holds its socket.
+  constexpr auto kBrowserIdleTimeout = base::Seconds(20);
+  while (auto request =
+             channel.Receive(base::TimeTicks::Now() + kBrowserIdleTimeout)) {
     if (request->kind != Message::Kind::kRequest) {
       return;
     }
@@ -72,9 +76,9 @@ int main(int argc, const char** argv) {
         command_line.GetSwitchValuePath(magican::helpers::kSocketSwitch);
     int pid = 0;
     if (!path.IsAbsolute() ||
-        !base::StringToInt(
-            command_line.GetSwitchValueASCII(magican::helpers::kBrowserPidSwitch),
-            &pid) ||
+        !base::StringToInt(command_line.GetSwitchValueASCII(
+                               magican::helpers::kBrowserPidSwitch),
+                           &pid) ||
         pid <= 0) {
       return 1;
     }

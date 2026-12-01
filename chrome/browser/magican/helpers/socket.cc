@@ -54,10 +54,7 @@ bool ConfigureSocket(int fd) {
 
 enum class WaitResult { kReady, kTimeout, kClosed };
 
-WaitResult Wait(int fd,
-                short events,
-                int cancel_fd,
-                base::TimeTicks deadline) {
+WaitResult Wait(int fd, short events, int cancel_fd, base::TimeTicks deadline) {
   std::array<pollfd, 2> fds = {{{fd, events, 0}, {cancel_fd, POLLIN, 0}}};
   for (;;) {
     int timeout = -1;
@@ -123,9 +120,9 @@ bool CheckPeer(int fd, pid_t pid, std::string_view identifier) {
                        token_data.get());
   base::apple::ScopedCFTypeRef<SecCodeRef> code;
   // Validate only the running peer associated with this socket audit token.
-  return SecCodeCopyGuestWithAttributes(nullptr, attributes.get(),
-                                       kSecCSDefaultFlags,
-                                       code.InitializeInto()) == errSecSuccess &&
+  return SecCodeCopyGuestWithAttributes(
+             nullptr, attributes.get(), kSecCSDefaultFlags,
+             code.InitializeInto()) == errSecSuccess &&
          SecCodeCheckValidity(code.get(), kSecCSNoNetworkAccess,
                               signing_requirement.get()) == errSecSuccess;
 }
@@ -159,9 +156,8 @@ std::unique_ptr<Listener> CreateListener() {
   }
 
   auto listener = std::make_unique<Listener>();
-  listener->owner_lock.reset(openat(root_fd.get(), "owner",
-                                    O_CREAT | O_RDWR | O_NOFOLLOW | O_CLOEXEC,
-                                    0600));
+  listener->owner_lock.reset(openat(
+      root_fd.get(), "owner", O_CREAT | O_RDWR | O_NOFOLLOW | O_CLOEXEC, 0600));
   if (!listener->owner_lock.is_valid() ||
       !OwnerOnly(listener->owner_lock.get(), S_IFREG, 0600) ||
       flock(listener->owner_lock.get(), LOCK_EX | LOCK_NB) != 0 ||
@@ -174,15 +170,25 @@ std::unique_ptr<Listener> CreateListener() {
     return nullptr;
   }
   listener->socket.reset(socket(AF_UNIX, SOCK_STREAM, 0));
-  if (!listener->socket.is_valid() || !ConfigureSocket(listener->socket.get()) ||
-      bind(listener->socket.get(),
-           reinterpret_cast<const sockaddr*>(&*address), sizeof(*address)) !=
-          0 ||
+  if (!listener->socket.is_valid() ||
+      !ConfigureSocket(listener->socket.get()) ||
+      bind(listener->socket.get(), reinterpret_cast<const sockaddr*>(&*address),
+           sizeof(*address)) != 0 ||
       chmod(listener->socket_path.value().c_str(), 0600) != 0 ||
       listen(listener->socket.get(), 4) != 0) {
     return nullptr;
   }
   return listener;
+}
+
+pid_t WaitForLaunchPid(int control_fd, base::TimeTicks deadline) {
+  pid_t pid = 0;
+  if (Wait(control_fd, POLLIN, -1, deadline) != WaitResult::kReady ||
+      HANDLE_EINTR(recv(control_fd, &pid, sizeof(pid), MSG_DONTWAIT)) !=
+          static_cast<ssize_t>(sizeof(pid))) {
+    return 0;
+  }
+  return pid;
 }
 
 base::ScopedFD AcceptPeer(const Listener& listener,
@@ -239,9 +245,8 @@ bool Channel::Send(const Message& message, base::TimeTicks deadline) {
     return false;
   }
   std::string_view remaining(*frame);
-  while (!remaining.empty() &&
-         Wait(socket_.get(), POLLOUT, cancel_fd_, deadline) ==
-             WaitResult::kReady) {
+  while (!remaining.empty() && Wait(socket_.get(), POLLOUT, cancel_fd_,
+                                    deadline) == WaitResult::kReady) {
     const ssize_t written = HANDLE_EINTR(
         send(socket_.get(), remaining.data(), remaining.size(), 0));
     if (written <= 0) {

@@ -25,4 +25,4 @@ The browser sends `hello` and waits for its reply and the helper's `ready`
 event. Periodic `ping` requests detect a stuck or disconnected helper. Launch
 and I/O have deadlines. Failure retries between one and thirty seconds, with
 the initial delay restored after a stable session. Browser shutdown cancels
-the session. The helper currently provides the handshake and heartbeat.
+the session. The helper also exits if it stops receiving heartbeats.

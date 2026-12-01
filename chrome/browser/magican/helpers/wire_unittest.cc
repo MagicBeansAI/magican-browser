@@ -28,7 +28,8 @@ TEST(HelperWireTest, RequestAndEventRoundTrip) {
     auto frame = Encode(message);
     ASSERT_TRUE(frame);
     ASSERT_EQ(frame->back(), '\0');
-    auto decoded = Decode(std::string_view(*frame).substr(0, frame->size() - 1));
+    auto decoded =
+        Decode(std::string_view(*frame).substr(0, frame->size() - 1));
     ASSERT_TRUE(decoded);
     EXPECT_EQ(decoded->kind, kind);
     EXPECT_EQ(decoded->id, id);
@@ -69,9 +70,24 @@ TEST(HelperWireTest, ReadsConsecutiveFramesFromOneConnection) {
   EXPECT_EQ(second->name, "ready");
 }
 
+TEST(HelperWireTest, LaunchControlReportsPidAndCancelsOnClose) {
+  std::array<int, 2> pair;
+  ASSERT_EQ(socketpair(AF_UNIX, SOCK_STREAM, 0, pair.data()), 0);
+  base::ScopedFD browser(pair[0]);
+  base::ScopedFD worker(pair[1]);
+  const pid_t pid = 123;
+  ASSERT_EQ(write(browser.get(), &pid, sizeof(pid)),
+            static_cast<ssize_t>(sizeof(pid)));
+  const auto deadline = base::TimeTicks::Now() + base::Seconds(1);
+  EXPECT_EQ(WaitForLaunchPid(worker.get(), deadline), pid);
+  browser.reset();
+  EXPECT_EQ(WaitForLaunchPid(worker.get(), deadline), 0);
+}
+
 TEST(HelperWireTest, ReplyKindIsPreserved) {
   auto result = Decode(R"({"v":1,"id":1,"result":{}})");
-  auto error = Decode(R"({"v":1,"id":2,"error":{"code":"unsupported_method"}})");
+  auto error =
+      Decode(R"({"v":1,"id":2,"error":{"code":"unsupported_method"}})");
   ASSERT_TRUE(result);
   ASSERT_TRUE(error);
   EXPECT_EQ(result->kind, Message::Kind::kResult);

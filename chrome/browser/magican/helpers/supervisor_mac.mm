@@ -7,12 +7,12 @@
 #import <AppKit/AppKit.h>
 #include <dispatch/dispatch.h>
 #include <fcntl.h>
+#include <stdint.h>
 #include <sys/socket.h>
 #include <unistd.h>
 
 #include <algorithm>
 #include <array>
-#include <atomic>
 #include <limits>
 #include <memory>
 #include <optional>
@@ -26,12 +26,11 @@
 #include "base/files/scoped_file.h"
 #include "base/functional/bind.h"
 #include "base/logging.h"
-#include "base/memory/ref_counted.h"
 #include "base/memory/weak_ptr.h"
+#include "base/posix/eintr_wrapper.h"
 #include "base/strings/strcat.h"
 #include "base/strings/string_number_conversions.h"
 #include "base/strings/sys_string_conversions.h"
-#include "base/synchronization/waitable_event.h"
 #include "base/task/bind_post_task.h"
 #include "base/task/thread_pool.h"
 #include "base/threading/scoped_blocking_call.h"
@@ -51,54 +50,42 @@ constexpr base::TimeDelta kStableRun = base::Seconds(30);
 constexpr base::TimeDelta kInitialBackoff = base::Seconds(1);
 constexpr base::TimeDelta kMaxBackoff = base::Seconds(30);
 
-class LaunchState : public base::RefCountedThreadSafe<LaunchState> {
- public:
-  base::WaitableEvent finished;
-  std::atomic<pid_t> pid{0};
-
- private:
-  friend class base::RefCountedThreadSafe<LaunchState>;
-  ~LaunchState() = default;
-};
-
 bool ResultFor(const std::optional<Message>& reply, int id) {
   return reply && reply->kind == Message::Kind::kResult && reply->id == id &&
          reply->payload.empty();
 }
 
-bool RunAttempt(base::ScopedFD cancel,
-                scoped_refptr<LaunchState> launch_state,
-                base::OnceCallback<void(base::FilePath)> launch) {
+bool RunAttempt(
+    base::ScopedFD control,
+    base::OnceCallback<void(base::FilePath, base::TimeTicks)> launch) {
   base::ScopedBlockingCall blocking(FROM_HERE, base::BlockingType::WILL_BLOCK);
   auto listener = CreateListener();
   if (!listener) {
     return false;
   }
-  std::move(launch).Run(listener->socket_path);
-  if (!launch_state->finished.TimedWait(kLaunchTimeout)) {
-    return false;
-  }
-  const pid_t pid = launch_state->pid.load();
+  const auto launch_deadline = base::TimeTicks::Now() + kLaunchTimeout;
+  std::move(launch).Run(listener->socket_path, launch_deadline);
+  const pid_t pid = WaitForLaunchPid(control.get(), launch_deadline);
   if (pid <= 0) {
     return false;
   }
 
   auto deadline = base::TimeTicks::Now() + kHandshakeTimeout;
-  auto peer = AcceptPeer(*listener, pid, cancel.get(), deadline);
+  auto peer = AcceptPeer(*listener, pid, control.get(), deadline);
   if (!peer.is_valid()) {
     return false;
   }
   // The connection is exclusive. Keep the ownership lock but stop accepting
   // further connections for this launch.
   listener->socket.reset();
-  Channel channel(std::move(peer), cancel.get());
+  Channel channel(std::move(peer), control.get());
   if (!channel.Send({Message::Kind::kRequest, 1, "hello", {}}, deadline) ||
       !ResultFor(channel.Receive(deadline), 1)) {
     return false;
   }
   auto ready = channel.Receive(deadline);
-  if (!ready || ready->kind != Message::Kind::kEvent || ready->name != "ready" ||
-      !ready->payload.empty()) {
+  if (!ready || ready->kind != Message::Kind::kEvent ||
+      ready->name != "ready" || !ready->payload.empty()) {
     return false;
   }
 
@@ -136,23 +123,25 @@ class SupervisorMac final : public Supervisor {
       Retry(false);
       return;
     }
-    base::ScopedFD cancel(pair[0]);
-    base::ScopedFD worker_cancel(pair[1]);
-    if (fcntl(cancel.get(), F_SETFD, FD_CLOEXEC) != 0 ||
-        fcntl(worker_cancel.get(), F_SETFD, FD_CLOEXEC) != 0) {
+    base::ScopedFD control(pair[0]);
+    base::ScopedFD worker_control(pair[1]);
+    const int on = 1;
+    if (fcntl(control.get(), F_SETFD, FD_CLOEXEC) != 0 ||
+        fcntl(worker_control.get(), F_SETFD, FD_CLOEXEC) != 0 ||
+        setsockopt(control.get(), SOL_SOCKET, SO_NOSIGPIPE, &on, sizeof(on)) !=
+            0) {
       Retry(false);
       return;
     }
 
-    cancel_ = std::move(cancel);
-    attempt_ = base::MakeRefCounted<LaunchState>();
+    control_ = std::move(control);
     auto launch = base::BindPostTaskToCurrentDefault(base::BindOnce(
-        &SupervisorMac::Launch, weak_factory_.GetWeakPtr(), attempt_));
+        &SupervisorMac::Launch, weak_factory_.GetWeakPtr(), ++attempt_));
     if (!base::ThreadPool::PostTaskAndReplyWithResult(
             FROM_HERE,
-            {base::MayBlock(), base::WithBaseSyncPrimitives(),
+            {base::MayBlock(),
              base::TaskShutdownBehavior::CONTINUE_ON_SHUTDOWN},
-            base::BindOnce(&RunAttempt, std::move(worker_cancel), attempt_,
+            base::BindOnce(&RunAttempt, std::move(worker_control),
                            std::move(launch)),
             base::BindOnce(&SupervisorMac::Retry,
                            weak_factory_.GetWeakPtr()))) {
@@ -160,8 +149,9 @@ class SupervisorMac final : public Supervisor {
     }
   }
 
-  void Launch(scoped_refptr<LaunchState> attempt, base::FilePath path) {
-    if (attempt_ != attempt) {
+  void Launch(uint64_t attempt, base::FilePath path, base::TimeTicks deadline) {
+    if (attempt_ != attempt || !control_.is_valid() ||
+        base::TimeTicks::Now() >= deadline) {
       return;
     }
     NSWorkspaceOpenConfiguration* configuration =
@@ -179,7 +169,7 @@ class SupervisorMac final : public Supervisor {
     ];
     NSURL* expected_url = base::apple::FilePathToNSURL(bundle_path_);
     if (!expected_url) {
-      attempt->finished.Signal();
+      control_.reset();
       return;
     }
     const base::FilePath expected_path = bundle_path_;
@@ -189,27 +179,32 @@ class SupervisorMac final : public Supervisor {
                configuration:configuration
            completionHandler:^(NSRunningApplication* app, NSError* error) {
              dispatch_async(dispatch_get_main_queue(), ^{
-               if (app && !error &&
+               const bool launched =
+                   app && !error &&
                    base::apple::NSURLToFilePath(app.bundleURL)
-                           .StripTrailingSeparators() == expected_path) {
-                 if (weak && weak->attempt_ == attempt) {
-                   weak->app_ = app;
-                   attempt->pid.store(app.processIdentifier);
-                 } else {
-                   [app forceTerminate];
-                 }
+                           .StripTrailingSeparators() == expected_path;
+               if (weak && weak->attempt_ == attempt &&
+                   weak->control_.is_valid()) {
+                 weak->OnLaunched(launched ? app : nil);
+               } else if (launched) {
+                 [app forceTerminate];
                }
-               attempt->finished.Signal();
              });
            }];
   }
 
-  void StopAttempt() {
-    cancel_.reset();
-    if (attempt_) {
-      attempt_->finished.Signal();
-      attempt_.reset();
+  void OnLaunched(NSRunningApplication* app) {
+    app_ = app;
+    const pid_t pid = app.processIdentifier;
+    if (pid <= 0 ||
+        HANDLE_EINTR(send(control_.get(), &pid, sizeof(pid), MSG_DONTWAIT)) !=
+            static_cast<ssize_t>(sizeof(pid))) {
+      control_.reset();
     }
+  }
+
+  void StopAttempt() {
+    control_.reset();
     if (app_) {
       // This object is returned by our exact, non-substituting launch.
       [app_ forceTerminate];
@@ -228,8 +223,8 @@ class SupervisorMac final : public Supervisor {
 
   const base::FilePath bundle_path_;
   NSRunningApplication* __strong app_ = nil;
-  scoped_refptr<LaunchState> attempt_;
-  base::ScopedFD cancel_;
+  uint64_t attempt_ = 0;
+  base::ScopedFD control_;
   base::OneShotTimer retry_;
   base::TimeDelta backoff_ = kInitialBackoff;
   base::WeakPtrFactory<SupervisorMac> weak_factory_{this};

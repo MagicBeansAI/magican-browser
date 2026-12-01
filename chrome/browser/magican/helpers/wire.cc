@@ -35,9 +35,9 @@ std::optional<Message> Decode(std::string_view frame) {
   }
   auto id = dict->FindInt("id");
   auto* params = dict->FindDict("params");
-  if (auto* method = dict->FindString("method");
-      method && ValidName(*method) && params && id && *id > 0 &&
-      dict->size() == 4) {
+  if (auto* method = dict->FindString("method"); method && ValidName(*method) &&
+                                                 params && id && *id > 0 &&
+                                                 dict->size() == 4) {
     return Message{Message::Kind::kRequest, *id, *method, std::move(*params)};
   }
   if (auto* event = dict->FindString("event");
