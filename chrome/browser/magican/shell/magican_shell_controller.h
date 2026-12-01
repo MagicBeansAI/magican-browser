@@ -5,11 +5,13 @@
 #ifndef CHROME_BROWSER_MAGICAN_SHELL_MAGICAN_SHELL_CONTROLLER_H_
 #define CHROME_BROWSER_MAGICAN_SHELL_MAGICAN_SHELL_CONTROLLER_H_
 
+#include <cstdint>
 #include <memory>
 #include <string_view>
 #include <vector>
 
 #include "base/memory/raw_ptr.h"
+#include "base/memory/weak_ptr.h"
 #include "base/scoped_observation.h"
 #include "chrome/browser/magican/shell/magican_tray.h"
 #include "chrome/browser/profiles/profile_manager_observer.h"
@@ -67,10 +69,16 @@ class MagicanShellController : public ProfileManagerObserver,
 
   // Shows `count` pending approvals next to the menu-bar icon, as Desktop's
   // set_pending_approval_count (tray.rs:775-791) does; zero clears it. A
-  // negative count counts as zero, and above kMaxShownPendingApprovals it
-  // shows as "999+". The count is kept while the item is down and shown when
-  // it comes back. UI thread only.
-  void SetPendingApprovalCount(int count);
+  // count of zero clears it; above kMaxShownPendingApprovals it shows as
+  // "999+". Unsigned, as Desktop's u32, so a large count never wraps
+  // negative. The count is kept while the item is down and shown when it
+  // comes back. UI thread only.
+  void SetPendingApprovalCount(uint32_t count);
+
+  // Called by the tray's menu model as its menu opens and closes. A rebuild
+  // asked for while it is open runs after it closes.
+  void OnTrayMenuOpened();
+  void OnTrayMenuClosed();
 
   // ProfileManagerObserver:
   void OnProfileAdded(Profile* profile) override;
@@ -104,7 +112,9 @@ class MagicanShellController : public ProfileManagerObserver,
   void OnIncognitoAvailabilityChanged();
   void ShowStatusIcon();
   void HideStatusIcon();
-  // Gives the item a new menu model built from `tray_menu_`.
+  // Gives the item a new menu model built from `tray_menu_`. While the menu
+  // is open the rebuild waits until it closes: the open Cocoa menu keeps
+  // its items, and they would reach a destroyed model (self r1, Important).
   void RebuildMenu();
   // Shows `pending_approval_count_` as the item's title and in its tooltip.
   void ApplyPendingApprovalCount();
@@ -125,6 +135,8 @@ class MagicanShellController : public ProfileManagerObserver,
   // The shell's own items (Quick Automate, Open App), added by Start().
   TrayMenu::DutyId shell_duty_;
   int pending_approval_count_ = 0;
+  bool tray_menu_open_ = false;
+  bool rebuild_pending_ = false;
   ui::Accelerator hotkey_;
   PrefChangeRegistrar profile_pref_registrar_;
   std::unique_ptr<HotkeyRegistrar> hotkey_registrar_;
@@ -133,6 +145,7 @@ class MagicanShellController : public ProfileManagerObserver,
       profile_manager_observation_{this};
   base::ScopedObservation<Profile, ProfileObserver> profile_observation_{
       this};
+  base::WeakPtrFactory<MagicanShellController> weak_factory_{this};
 };
 
 // MagicanShellController::OpenAppPath() on the running shell, for callers
@@ -144,7 +157,7 @@ bool OpenAppPath(std::string_view path);
 // MagicanShellController::SetPendingApprovalCount() on the shell, for X2's
 // helper, which forwards the notify overlay's set_pending_approval_count.
 // False when the shell is off (kMagicanMenuBarItem). UI thread only.
-bool SetPendingApprovalCount(int count);
+bool SetPendingApprovalCount(uint32_t count);
 
 // Opens a magican:// deep link to /attention or /approvals in the attention
 // window. False for any other link, or when OpenAppPath() returns false, so

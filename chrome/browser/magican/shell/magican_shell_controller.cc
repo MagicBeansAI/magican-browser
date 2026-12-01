@@ -37,6 +37,7 @@
 #include "chrome/browser/ui/navigator/browser_navigator_params.h"
 #include "components/policy/core/common/policy_pref_names.h"
 #include "components/vector_icons/vector_icons.h"
+#include "content/public/browser/browser_thread.h"
 #include "third_party/skia/include/core/SkColor.h"
 #include "ui/base/accelerators/command.h"
 #include "ui/base/accelerators/global_accelerator_listener/global_accelerator_listener.h"
@@ -99,6 +100,32 @@ void QuitBrowser() {
   base::SequencedTaskRunner::GetCurrentDefault()->PostTask(
       FROM_HERE, base::BindOnce(&chrome::AttemptExit));
 }
+
+// Tells the controller when its menu opens and closes. StatusIconMenuModel
+// is its own SimpleMenuModel delegate; MenuClosed arrives in a task posted
+// as the menu closes (simple_menu_model.cc MenuWillClose).
+class TrayMenuModel : public StatusIconMenuModel {
+ public:
+  explicit TrayMenuModel(MagicanShellController* controller)
+      : StatusIconMenuModel(controller), controller_(controller) {}
+  TrayMenuModel(const TrayMenuModel&) = delete;
+  TrayMenuModel& operator=(const TrayMenuModel&) = delete;
+  ~TrayMenuModel() override = default;
+
+  // ui::SimpleMenuModel::Delegate:
+  void OnMenuWillShow(ui::SimpleMenuModel* source) override {
+    StatusIconMenuModel::OnMenuWillShow(source);
+    controller_->OnTrayMenuOpened();
+  }
+  void MenuClosed(ui::SimpleMenuModel* source) override {
+    StatusIconMenuModel::MenuClosed(source);
+    controller_->OnTrayMenuClosed();
+  }
+
+ private:
+  // The controller owns the status icon, which owns this model.
+  const raw_ptr<MagicanShellController> controller_;
+};
 
 }  // namespace
 
@@ -261,9 +288,11 @@ void MagicanShellController::RemoveTrayDuty(TrayMenu::DutyId duty) {
   }
 }
 
-void MagicanShellController::SetPendingApprovalCount(int count) {
+void MagicanShellController::SetPendingApprovalCount(uint32_t raw_count) {
+  DCHECK_CURRENTLY_ON(content::BrowserThread::UI);
   // Anything above the cap reads the same ("999+").
-  count = std::clamp(count, 0, kMaxShownPendingApprovals + 1);
+  const int count = static_cast<int>(std::min<uint32_t>(
+      raw_count, static_cast<uint32_t>(kMaxShownPendingApprovals) + 1));
   if (count == pending_approval_count_) {
     return;
   }
@@ -346,10 +375,16 @@ void MagicanShellController::RebuildMenu() {
   if (!status_icon_) {
     return;
   }
-  // Replacing the model is safe while its menu is open, or from inside its
-  // ExecuteCommand(): the menu holds it weakly, and SimpleMenuModel's
-  // ActivatedAt() does not touch it after the command runs.
-  auto menu = std::make_unique<StatusIconMenuModel>(this);
+  // Never while the menu is open: an open Cocoa menu keeps its items, and
+  // StatusIconMac only swaps its model pointer, so a click there would reach
+  // the destroyed model (self r1, Important). Replacing it from inside
+  // ExecuteCommand() is fine: the menu has closed by then, and ActivatedAt()
+  // does not touch the model after the command runs.
+  if (tray_menu_open_) {
+    rebuild_pending_ = true;
+    return;
+  }
+  auto menu = std::make_unique<TrayMenuModel>(this);
   for (int command_id : tray_menu_.Layout()) {
     if (command_id == kTraySeparator) {
       menu->AddSeparator(ui::NORMAL_SEPARATOR);
@@ -364,6 +399,22 @@ void MagicanShellController::RebuildMenu() {
     }
   }
   status_icon_->SetContextMenu(std::move(menu));
+}
+
+void MagicanShellController::OnTrayMenuOpened() {
+  tray_menu_open_ = true;
+}
+
+void MagicanShellController::OnTrayMenuClosed() {
+  tray_menu_open_ = false;
+  if (rebuild_pending_) {
+    rebuild_pending_ = false;
+    // Not from inside the closing model's callback, which the rebuild
+    // destroys.
+    base::SequencedTaskRunner::GetCurrentDefault()->PostTask(
+        FROM_HERE, base::BindOnce(&MagicanShellController::RebuildMenu,
+                                  weak_factory_.GetWeakPtr()));
+  }
 }
 
 void MagicanShellController::ApplyPendingApprovalCount() {
@@ -447,7 +498,7 @@ bool OpenAppPath(std::string_view path) {
   return controller && controller->OpenAppPath(path);
 }
 
-bool SetPendingApprovalCount(int count) {
+bool SetPendingApprovalCount(uint32_t count) {
   GlobalFeatures* features =
       g_browser_process ? g_browser_process->GetFeatures() : nullptr;
   MagicanShellController* controller =
