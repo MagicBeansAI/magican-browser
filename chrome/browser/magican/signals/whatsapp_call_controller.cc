@@ -225,7 +225,10 @@ void WhatsAppCallController::OnRingPushed(std::string_view phase,
     return;
   }
   if (phase == kRingPhaseRefused) {
-    if (awaiting_) {
+    // Answers a waiting choice, or corrects a refusal already shown (the
+    // deadline passed before Magician's answer arrived), so the infobar
+    // says what the user can do. With neither, there is nothing to answer.
+    if (awaiting_ || refusal_ != Refusal::kNone) {
       Refuse(reason == kRefusalReasonUseObserve ? Refusal::kUseObserve
                                                 : Refusal::kRefused);
     }

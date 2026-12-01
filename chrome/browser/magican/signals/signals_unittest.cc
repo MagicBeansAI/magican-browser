@@ -1064,6 +1064,12 @@ TEST(MagicanSignalsTest, UseObserveRefusalOffersObserve) {
   f.controller.OnChoice(RingChoice::kJoin, *f.controller.offer());
   task_environment.FastForwardBy(kWhatsAppApprovalTimeout);
   EXPECT_EQ(Refusal::kRefused, f.controller.refusal());
+  // Magician's own answer arriving after the deadline corrects the text.
+  f.controller.OnRingPushed(kRingPhaseRefused, f.Token(),
+                            kRefusalReasonUseObserve);
+  EXPECT_EQ(Refusal::kUseObserve, f.controller.refusal());
+  EXPECT_TRUE(f.controller.ShouldShowOffer());
+  EXPECT_EQ(1u, f.observer.applied.size());
 }
 
 // C1 on swap-opus-X1-signals-r2 (not counted): when a second call rings in
