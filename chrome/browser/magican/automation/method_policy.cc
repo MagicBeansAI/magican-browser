@@ -48,6 +48,9 @@ constexpr auto kDeniedOnSessions = base::MakeFixedFlatSet<std::string_view>({
     // (network_handler.cc, storage_handler.cc:491-505).
     "Network.clearBrowserCookies",
     "Storage.clearCookies",
+    // Same kind of profile-wide wipe, of every site's HTTP cache
+    // (network_handler.cc:2325-2338).
+    "Network.clearBrowserCache",
     "Page.setDownloadBehavior",
     "Target.attachToBrowserTarget",
     "Target.closeTarget",

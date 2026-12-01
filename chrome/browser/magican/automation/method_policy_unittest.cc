@@ -32,6 +32,8 @@ TEST(MagicanMethodPolicyTest, CookieWipesAreDenied) {
             ClassifySessionMethod("Network.clearBrowserCookies"));
   EXPECT_EQ(SessionAction::kDenied,
             ClassifySessionMethod("Storage.clearCookies"));
+  EXPECT_EQ(SessionAction::kDenied,
+            ClassifySessionMethod("Network.clearBrowserCache"));
   EXPECT_EQ(SessionAction::kForward,
             ClassifySessionMethod("Network.getAllCookies"));
 }
