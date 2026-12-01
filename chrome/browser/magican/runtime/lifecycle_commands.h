@@ -11,6 +11,7 @@
 
 #include "base/containers/span.h"
 #include "base/functional/function_ref.h"
+#include "base/time/time.h"
 #include "base/types/expected.h"
 #include "base/values.h"
 
@@ -35,11 +36,49 @@ std::optional<LifecycleCommand> LifecycleCommandFromName(std::string_view name);
 
 // Whether `command` needs a transient user activation in the page: C1's Q7
 // list (approve_setup, install, uninstall, free_ports,
-// restart_with_new_config). Of the ported commands free_ports, approve_setup
-// and apply_setup_selection, which saves the placement or starts the install
-// plan, are on it. The runtime-lifecycle owner marker (D2, D3) is checked
-// separately, by the service, for every command that changes state.
+// restart_with_new_config) and every other command that changes state (C1,
+// 2 Dec 05:30, on X1 r1 I4). Of the ported commands free_ports,
+// approve_setup, apply_setup_selection, which saves the placement or starts
+// the install plan, and start/stop/restart_container are gated. The
+// runtime-lifecycle owner marker (D2, D3) is checked separately, by the
+// service, for every command that changes state.
 bool NeedsUserActivation(LifecycleCommand command);
+
+// Settings' free-ports-then-start (Settings.svelte:1251-1260): one click
+// runs free_ports, which spends it, then start_container after an await,
+// with no click left. A free_ports that spent a click and freed every port
+// grants its page one start_container without a new activation, for
+// kStartContinuationWindow after it answers (X1 r1 I4). Any other invoke
+// clears the grant, and so does one that comes before free_ports answers;
+// the start spends it. One per page handler.
+inline constexpr base::TimeDelta kStartContinuationWindow = base::Seconds(10);
+
+class StartContinuation {
+ public:
+  StartContinuation();
+  StartContinuation(const StartContinuation&) = delete;
+  StartContinuation& operator=(const StartContinuation&) = delete;
+  ~StartContinuation();
+
+  // Every invoke, first, with its command or nullopt for an unknown name.
+  // True, once, for start_container while a grant is open. Every call
+  // clears the grant and any free_ports still to answer.
+  bool Take(std::optional<LifecycleCommand> command, base::TimeTicks now);
+
+  // A free_ports was admitted, spending a click.
+  void ExpectFreePortsAnswer();
+
+  // free_ports answered. Grants when no other invoke came since it was
+  // admitted and it freed every port, as Settings then starts.
+  void OnFreePortsAnswered(bool freed_every_port, base::TimeTicks now);
+
+  // Navigation or reload.
+  void Clear();
+
+ private:
+  bool awaiting_free_ports_ = false;
+  std::optional<base::TimeTicks> granted_at_;
+};
 
 // What chrome://magican-setup may invoke: the runtime commands, and the
 // setup commands Setup.svelte and App.svelte call (Setup.svelte:137,185,243;
@@ -69,11 +108,16 @@ std::string_view InvokeRefusalText(InvokeRefusal refusal);
 // so only absent, null and an empty dictionary pass.
 // `consume_activation` runs only for an allowed gated command with valid
 // arguments, so one click cannot be spent on a refused command.
+// `continuation` sees every invoke (StartContinuation::Take); a
+// start_container it admits needs no click. An admitted free_ports is
+// expected to answer to it.
 base::expected<LifecycleCommand, InvokeRefusal> DecideInvoke(
     std::string_view name,
     const base::Value* args,
     base::span<const LifecycleCommand> allowed,
-    base::FunctionRef<bool()> consume_activation);
+    base::FunctionRef<bool()> consume_activation,
+    StartContinuation& continuation,
+    base::TimeTicks now);
 
 }  // namespace magican::runtime
 

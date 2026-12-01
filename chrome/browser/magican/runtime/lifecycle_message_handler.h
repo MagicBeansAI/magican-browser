@@ -42,7 +42,8 @@ inline constexpr char kPortConflictEvent[] = "port-conflict";
 //
 // The handler keeps the page's last port check, from check_ports or from a
 // start's `port-conflict`. free_ports may only signal pids from it (D6 = B),
-// and spends it.
+// and spends it. Every state-changing command needs a click, except the one
+// start_container a click-spending free_ports grants (StartContinuation).
 class LifecycleMessageHandler : public content::WebUIMessageHandler {
  public:
   LifecycleMessageHandler(const GURL& page_url,
@@ -60,12 +61,17 @@ class LifecycleMessageHandler : public content::WebUIMessageHandler {
   void HandleFinishSetup(const base::Value& callback_id,
                          const base::Value* args);
   void OnResult(base::Value callback_id, RuntimeLifecycleService::Reply reply);
+  // free_ports' answer may grant the start continuation (X1 r1 I4).
+  void OnFreePortsResult(base::Value callback_id,
+                         RuntimeLifecycleService::Reply reply);
   void OnSetupEvent(std::string event, base::Value payload);
   content::RenderFrameHost* PageFrame();
 
   const url::Origin page_origin_;
   const std::vector<LifecycleCommand> allowed_;
   PortConflicts last_port_check_;
+  // Settings' free_ports then start_container (X1 r1 I4).
+  StartContinuation start_continuation_;
   base::WeakPtrFactory<LifecycleMessageHandler> weak_factory_{this};
 };
 

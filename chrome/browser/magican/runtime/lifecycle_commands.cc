@@ -72,15 +72,13 @@ bool NeedsUserActivation(LifecycleCommand command) {
     // It saves the existing local or remote placement, and starts the
     // install plan of the others.
     case LifecycleCommand::kApplySetupSelection:
-      return true;
-    // Q7 lists approve_setup, install, uninstall, free_ports and
-    // restart_with_new_config; start/stop/restart are not on it. Gating them
-    // would also break Settings' free-ports-then-start sequence, where
-    // free_ports spends the one click (self r1 M1, Settings.svelte:1256-1260).
-    case LifecycleCommand::kGetStatus:
+    // State-changing (X1 r1 I4). Settings' start after free_ports goes
+    // through StartContinuation instead of a second click.
     case LifecycleCommand::kStartContainer:
     case LifecycleCommand::kStopContainer:
     case LifecycleCommand::kRestartContainer:
+      return true;
+    case LifecycleCommand::kGetStatus:
     case LifecycleCommand::kCheckPorts:
     case LifecycleCommand::kGetSetupOptions:
     // Not on Q7. In the browser it only closes the page, or refuses.
@@ -88,6 +86,34 @@ bool NeedsUserActivation(LifecycleCommand command) {
       return false;
   }
   return true;
+}
+
+StartContinuation::StartContinuation() = default;
+StartContinuation::~StartContinuation() = default;
+
+bool StartContinuation::Take(std::optional<LifecycleCommand> command,
+                             base::TimeTicks now) {
+  const bool open = granted_at_ && now >= *granted_at_ &&
+                    now - *granted_at_ <= kStartContinuationWindow;
+  Clear();
+  return open && command == LifecycleCommand::kStartContainer;
+}
+
+void StartContinuation::ExpectFreePortsAnswer() {
+  awaiting_free_ports_ = true;
+}
+
+void StartContinuation::OnFreePortsAnswered(bool freed_every_port,
+                                            base::TimeTicks now) {
+  if (awaiting_free_ports_ && freed_every_port) {
+    granted_at_ = now;
+  }
+  awaiting_free_ports_ = false;
+}
+
+void StartContinuation::Clear() {
+  awaiting_free_ports_ = false;
+  granted_at_.reset();
 }
 
 std::string_view InvokeRefusalText(InvokeRefusal refusal) {
@@ -106,17 +132,24 @@ base::expected<LifecycleCommand, InvokeRefusal> DecideInvoke(
     std::string_view name,
     const base::Value* args,
     base::span<const LifecycleCommand> allowed,
-    base::FunctionRef<bool()> consume_activation) {
+    base::FunctionRef<bool()> consume_activation,
+    StartContinuation& continuation,
+    base::TimeTicks now) {
   const std::optional<LifecycleCommand> command =
       LifecycleCommandFromName(name);
+  // Every invoke, refused or not, spends or clears the continuation.
+  const bool continued = continuation.Take(command, now);
   if (!command || !std::ranges::contains(allowed, *command)) {
     return base::unexpected(InvokeRefusal::kNotAvailable);
   }
   if (!ArgumentsValid(*command, args)) {
     return base::unexpected(InvokeRefusal::kBadArguments);
   }
-  if (NeedsUserActivation(*command) && !consume_activation()) {
+  if (NeedsUserActivation(*command) && !continued && !consume_activation()) {
     return base::unexpected(InvokeRefusal::kNeedsUserActivation);
+  }
+  if (*command == LifecycleCommand::kFreePorts) {
+    continuation.ExpectFreePortsAnswer();
   }
   return *command;
 }

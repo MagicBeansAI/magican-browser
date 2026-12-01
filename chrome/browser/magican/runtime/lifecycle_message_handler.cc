@@ -10,6 +10,7 @@
 
 #include "base/functional/bind.h"
 #include "base/memory/scoped_refptr.h"
+#include "base/time/time.h"
 #include "chrome/browser/magican/runtime/setup_plan.h"
 #include "chrome/browser/magican/runtime/setup_runner.h"
 #include "content/public/browser/browser_context.h"
@@ -42,6 +43,7 @@ void LifecycleMessageHandler::OnJavascriptDisallowed() {
   // page starts without a port check.
   weak_factory_.InvalidateWeakPtrs();
   last_port_check_.clear();
+  start_continuation_.Clear();
 }
 
 content::RenderFrameHost* LifecycleMessageHandler::PageFrame() {
@@ -57,20 +59,24 @@ void LifecycleMessageHandler::HandleInvoke(const base::ListValue& args) {
   content::RenderFrameHost* frame = PageFrame();
   // Without the page's frame or a callback id there is no one to answer.
   if (!frame || args.empty() || !args[0].is_string()) {
+    // Any invoke other than the granted start ends the continuation.
+    start_continuation_.Clear();
     return;
   }
   AllowJavascript();
   base::Value callback_id = args[0].Clone();
   if (args.size() < 2 || args.size() > 3 || !args[1].is_string()) {
+    start_continuation_.Clear();
     RejectJavascriptCallback(
         callback_id,
         base::Value(InvokeRefusalText(InvokeRefusal::kNotAvailable)));
     return;
   }
   const base::Value* command_args = args.size() == 3 ? &args[2] : nullptr;
-  const auto command =
-      DecideInvoke(args[1].GetString(), command_args, allowed_,
-                   [frame] { return frame->ConsumeTransientUserActivation(); });
+  const auto command = DecideInvoke(
+      args[1].GetString(), command_args, allowed_,
+      [frame] { return frame->ConsumeTransientUserActivation(); },
+      start_continuation_, base::TimeTicks::Now());
   if (!command.has_value()) {
     RejectJavascriptCallback(callback_id,
                              base::Value(InvokeRefusalText(command.error())));
@@ -117,8 +123,23 @@ void LifecycleMessageHandler::HandleInvoke(const base::ListValue& args) {
   }
   RuntimeLifecycleService::GetInstance().Run(
       *command, std::move(factory), std::move(to_free),
-      base::BindOnce(&LifecycleMessageHandler::OnResult,
+      base::BindOnce(*command == LifecycleCommand::kFreePorts
+                         ? &LifecycleMessageHandler::OnFreePortsResult
+                         : &LifecycleMessageHandler::OnResult,
                      weak_factory_.GetWeakPtr(), std::move(callback_id)));
+}
+
+void LifecycleMessageHandler::OnFreePortsResult(
+    base::Value callback_id,
+    RuntimeLifecycleService::Reply reply) {
+  // Before the page sees the answer, so the start it sends next finds the
+  // grant. free_ports answers the ports still blocked; Settings starts only
+  // when there are none (Settings.svelte:1256-1260).
+  start_continuation_.OnFreePortsAnswered(
+      IsJavascriptAllowed() && PageFrame() && reply.result.has_value() &&
+          reply.result->is_list() && reply.result->GetList().empty(),
+      base::TimeTicks::Now());
+  OnResult(std::move(callback_id), std::move(reply));
 }
 
 void LifecycleMessageHandler::OnResult(base::Value callback_id,

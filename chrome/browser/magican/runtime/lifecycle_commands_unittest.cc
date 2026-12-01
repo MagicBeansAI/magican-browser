@@ -5,7 +5,9 @@
 #include "chrome/browser/magican/runtime/lifecycle_commands.h"
 
 #include <array>
+#include <string_view>
 
+#include "base/time/time.h"
 #include "base/values.h"
 #include "testing/gtest/include/gtest/gtest.h"
 
@@ -23,10 +25,14 @@ base::expected<LifecycleCommand, InvokeRefusal> Decide(
     const base::Value* args,
     Activation& activation,
     base::span<const LifecycleCommand> allowed = kSetupPageCommands) {
-  return DecideInvoke(name, args, allowed, [&activation] {
-    ++activation.consumed;
-    return activation.granted;
-  });
+  StartContinuation none;
+  return DecideInvoke(
+      name, args, allowed,
+      [&activation] {
+        ++activation.consumed;
+        return activation.granted;
+      },
+      none, base::TimeTicks());
 }
 
 TEST(MagicanLifecycleCommands, NamesAreTauriInvokeNames) {
@@ -57,18 +63,17 @@ TEST(MagicanLifecycleCommands, NamesAreTauriInvokeNames) {
 }
 
 // C1's Q7 gate covers approve_setup, install, uninstall, free_ports and
-// restart_with_new_config. Of the ported commands free_ports, approve_setup
-// and apply_setup_selection are on it; start, stop and restart stay ungated
-// (self r1 M1).
-TEST(MagicanLifecycleCommands, TheQ7CommandsNeedAClick) {
+// restart_with_new_config, and C1's disposition of X1 r1 I4 every other
+// state-changing command: start, stop and restart too.
+TEST(MagicanLifecycleCommands, StateChangingCommandsNeedAClick) {
   EXPECT_TRUE(NeedsUserActivation(LifecycleCommand::kApproveSetup));
   EXPECT_TRUE(NeedsUserActivation(LifecycleCommand::kApplySetupSelection));
   EXPECT_FALSE(NeedsUserActivation(LifecycleCommand::kGetSetupOptions));
   EXPECT_FALSE(NeedsUserActivation(LifecycleCommand::kFinishSetup));
   EXPECT_FALSE(NeedsUserActivation(LifecycleCommand::kGetStatus));
-  EXPECT_FALSE(NeedsUserActivation(LifecycleCommand::kStartContainer));
-  EXPECT_FALSE(NeedsUserActivation(LifecycleCommand::kStopContainer));
-  EXPECT_FALSE(NeedsUserActivation(LifecycleCommand::kRestartContainer));
+  EXPECT_TRUE(NeedsUserActivation(LifecycleCommand::kStartContainer));
+  EXPECT_TRUE(NeedsUserActivation(LifecycleCommand::kStopContainer));
+  EXPECT_TRUE(NeedsUserActivation(LifecycleCommand::kRestartContainer));
   EXPECT_FALSE(NeedsUserActivation(LifecycleCommand::kCheckPorts));
   EXPECT_TRUE(NeedsUserActivation(LifecycleCommand::kFreePorts));
 }
@@ -110,25 +115,152 @@ TEST(MagicanLifecycleCommands, RefusedFreePortsSpendsNoClick) {
   EXPECT_EQ(activation.consumed, 0);
 }
 
-// Settings.svelte:1251-1260: one click runs free_ports, which spends it,
-// then start_container after an await with no click left. Start is not
-// gated, so the retry still runs.
-TEST(MagicanLifecycleCommands, SettingsFreePortsThenStartStillWorks) {
-  int clicks = 1;
+// Counts clicks: `clicks` are available, each consumption spends one.
+struct Clicks {
+  int clicks = 0;
   int consumed = 0;
-  const auto consume = [&clicks, &consumed] {
-    ++consumed;
-    return clicks-- > 0;
-  };
-  const base::Value args = PidsArgs();
-  EXPECT_EQ(DecideInvoke("free_ports", &args, kSetupPageCommands, consume),
-            LifecycleCommand::kFreePorts);
-  EXPECT_EQ(
-      DecideInvoke("start_container", nullptr, kSetupPageCommands, consume),
-      LifecycleCommand::kStartContainer);
-  EXPECT_EQ(consumed, 1);
-  // A second free_ports from the same click is refused.
-  EXPECT_EQ(DecideInvoke("free_ports", &args, kSetupPageCommands, consume),
+};
+
+class MagicanStartContinuationTest : public testing::Test {
+ protected:
+  base::expected<LifecycleCommand, InvokeRefusal> Invoke(
+      std::string_view name,
+      const base::Value* args = nullptr) {
+    return DecideInvoke(
+        name, args, kSetupPageCommands,
+        [this] {
+          ++clicks_.consumed;
+          return clicks_.clicks-- > 0;
+        },
+        continuation_, now_);
+  }
+
+  // One click, free_ports, and its answer after `took`.
+  void FreePortsWithAClick(bool freed_every_port = true,
+                           base::TimeDelta took = base::Seconds(2)) {
+    clicks_.clicks = 1;
+    const base::Value args(
+        base::DictValue().Set("pids", base::ListValue().Append(4242)));
+    ASSERT_EQ(Invoke("free_ports", &args), LifecycleCommand::kFreePorts);
+    now_ += took;
+    continuation_.OnFreePortsAnswered(freed_every_port, now_);
+  }
+
+  Clicks clicks_;
+  StartContinuation continuation_;
+  base::TimeTicks now_ = base::TimeTicks() + base::Hours(1);
+};
+
+// X1 r1 I4: standalone start, stop and restart need a click.
+TEST_F(MagicanStartContinuationTest, StandaloneStartStopRestartNeedAClick) {
+  for (const char* name :
+       {"start_container", "stop_container", "restart_container"}) {
+    clicks_.clicks = 0;
+    EXPECT_EQ(Invoke(name),
+              base::unexpected(InvokeRefusal::kNeedsUserActivation))
+        << name;
+    clicks_.clicks = 1;
+    EXPECT_TRUE(Invoke(name).has_value()) << name;
+  }
+  EXPECT_EQ(clicks_.consumed, 6);
+}
+
+// Settings.svelte:1251-1260: one click runs free_ports, which spends it,
+// then start_container after an await with no click left. The grant admits
+// that one start.
+TEST_F(MagicanStartContinuationTest, FreePortsThenStartWorksOnce) {
+  FreePortsWithAClick();
+  now_ += base::Milliseconds(5);
+  EXPECT_EQ(Invoke("start_container"), LifecycleCommand::kStartContainer);
+  EXPECT_EQ(clicks_.consumed, 1);
+  // A second start needs a new click.
+  EXPECT_EQ(Invoke("start_container"),
+            base::unexpected(InvokeRefusal::kNeedsUserActivation));
+  // So does a second free_ports from the same click.
+  const base::Value args(
+      base::DictValue().Set("pids", base::ListValue().Append(4242)));
+  EXPECT_EQ(Invoke("free_ports", &args),
+            base::unexpected(InvokeRefusal::kNeedsUserActivation));
+}
+
+TEST_F(MagicanStartContinuationTest, TheWindowIsTenSeconds) {
+  FreePortsWithAClick();
+  now_ += kStartContinuationWindow;
+  EXPECT_EQ(Invoke("start_container"), LifecycleCommand::kStartContainer);
+
+  FreePortsWithAClick();
+  now_ += kStartContinuationWindow + base::Milliseconds(1);
+  EXPECT_EQ(Invoke("start_container"),
+            base::unexpected(InvokeRefusal::kNeedsUserActivation));
+}
+
+// The window runs from free_ports' answer, not its click: freeing a port
+// can take a few seconds.
+TEST_F(MagicanStartContinuationTest, TheWindowStartsAtTheAnswer) {
+  FreePortsWithAClick(true, base::Seconds(8));
+  now_ += base::Seconds(9);
+  EXPECT_EQ(Invoke("start_container"), LifecycleCommand::kStartContainer);
+}
+
+TEST_F(MagicanStartContinuationTest, ADifferentCommandClearsTheGrant) {
+  for (const char* other : {"stop_container", "restart_container", "get_status",
+                            "check_ports", "uninstall"}) {
+    FreePortsWithAClick();
+    clicks_.clicks = 0;
+    EXPECT_NE(Invoke(other), LifecycleCommand::kStartContainer) << other;
+    EXPECT_EQ(Invoke("start_container"),
+              base::unexpected(InvokeRefusal::kNeedsUserActivation))
+        << other;
+  }
+}
+
+TEST_F(MagicanStartContinuationTest, TheGrantDoesNotCoverStopOrRestart) {
+  FreePortsWithAClick();
+  EXPECT_EQ(Invoke("restart_container"),
+            base::unexpected(InvokeRefusal::kNeedsUserActivation));
+  FreePortsWithAClick();
+  EXPECT_EQ(Invoke("stop_container"),
+            base::unexpected(InvokeRefusal::kNeedsUserActivation));
+}
+
+// Settings starts only when free_ports answers no blocked ports.
+TEST_F(MagicanStartContinuationTest, PortsStillBlockedGrantNothing) {
+  FreePortsWithAClick(false);
+  EXPECT_EQ(Invoke("start_container"),
+            base::unexpected(InvokeRefusal::kNeedsUserActivation));
+}
+
+// An invoke between free_ports and its answer cancels the grant to come,
+// and an answer nothing awaits grants nothing.
+TEST_F(MagicanStartContinuationTest, AnInvokeBeforeTheAnswerCancelsIt) {
+  clicks_.clicks = 1;
+  const base::Value args(
+      base::DictValue().Set("pids", base::ListValue().Append(4242)));
+  ASSERT_EQ(Invoke("free_ports", &args), LifecycleCommand::kFreePorts);
+  EXPECT_EQ(Invoke("get_status"), LifecycleCommand::kGetStatus);
+  continuation_.OnFreePortsAnswered(true, now_);
+  EXPECT_EQ(Invoke("start_container"),
+            base::unexpected(InvokeRefusal::kNeedsUserActivation));
+
+  continuation_.OnFreePortsAnswered(true, now_);
+  EXPECT_EQ(Invoke("start_container"),
+            base::unexpected(InvokeRefusal::kNeedsUserActivation));
+}
+
+TEST_F(MagicanStartContinuationTest, NavigationClearsTheGrant) {
+  FreePortsWithAClick();
+  continuation_.Clear();
+  EXPECT_EQ(Invoke("start_container"),
+            base::unexpected(InvokeRefusal::kNeedsUserActivation));
+}
+
+// A granted start with bad arguments is refused and still spends the grant.
+TEST_F(MagicanStartContinuationTest, ARefusedStartSpendsTheGrant) {
+  FreePortsWithAClick();
+  const base::Value given(base::DictValue().Set("name", "x"));
+  EXPECT_EQ(Invoke("start_container", &given),
+            base::unexpected(InvokeRefusal::kBadArguments));
+  EXPECT_EQ(Invoke("start_container"),
             base::unexpected(InvokeRefusal::kNeedsUserActivation));
 }
 
@@ -146,17 +278,6 @@ TEST(MagicanLifecycleCommands, StatusNeedsNoActivation) {
   Activation activation{.granted = false};
   EXPECT_EQ(Decide("get_status", nullptr, activation),
             LifecycleCommand::kGetStatus);
-  EXPECT_EQ(activation.consumed, 0);
-}
-
-TEST(MagicanLifecycleCommands, StartStopRestartSpendNoClick) {
-  Activation activation{.granted = false};
-  EXPECT_EQ(Decide("restart_container", nullptr, activation),
-            LifecycleCommand::kRestartContainer);
-  EXPECT_EQ(Decide("stop_container", nullptr, activation),
-            LifecycleCommand::kStopContainer);
-  EXPECT_EQ(Decide("start_container", nullptr, activation),
-            LifecycleCommand::kStartContainer);
   EXPECT_EQ(activation.consumed, 0);
 }
 
@@ -183,7 +304,8 @@ TEST(MagicanLifecycleCommands, ArgumentsMustBeEmpty) {
             base::unexpected(InvokeRefusal::kBadArguments));
   EXPECT_EQ(Decide("get_status", &list, activation),
             base::unexpected(InvokeRefusal::kBadArguments));
-  EXPECT_EQ(activation.consumed, 0);
+  // The two admitted starts each spent a click; the refused one did not.
+  EXPECT_EQ(activation.consumed, 2);
 }
 
 TEST(MagicanLifecycleCommands, SetupCommandsTakeTheScreensArguments) {
