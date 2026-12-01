@@ -23,6 +23,7 @@
 #include "content/public/browser/web_contents.h"
 #include "ui/base/l10n/l10n_util.h"
 #include "ui/base/mojom/dialog_button.mojom-shared.h"
+#include "ui/events/event.h"
 #include "ui/gfx/geometry/insets.h"
 #include "ui/gfx/geometry/rect.h"
 #include "ui/views/bubble/bubble_border.h"
@@ -61,6 +62,28 @@ base::span<const Action> ActionsForState(OverlayState state) {
     case OverlayState::kFailed:
     case OverlayState::kCancelled:
       return {};
+  }
+  NOTREACHED();
+}
+
+int StatusLabel(OverlayState state) {
+  switch (state) {
+    case OverlayState::kRunning:
+      return IDS_MAGICAN_AUTOMATION_RUNNING;
+    case OverlayState::kPaused:
+      return IDS_MAGICAN_AUTOMATION_PAUSED;
+    case OverlayState::kWaitingForInput:
+      return IDS_MAGICAN_AUTOMATION_WAITING_FOR_INPUT;
+    case OverlayState::kWaitingForChildren:
+      return IDS_MAGICAN_AUTOMATION_WAITING_FOR_CHILDREN;
+    case OverlayState::kEscalated:
+      return IDS_MAGICAN_AUTOMATION_ESCALATED;
+    case OverlayState::kLoopDetected:
+      return IDS_MAGICAN_AUTOMATION_LOOP_DETECTED;
+    case OverlayState::kSucceeded:
+    case OverlayState::kFailed:
+    case OverlayState::kCancelled:
+      NOTREACHED();
   }
   NOTREACHED();
 }
@@ -253,7 +276,15 @@ void AutomationOverlayControls::Refresh() {
   views::View* first_button = nullptr;
   for (Action action : ActionsForState(*state_)) {
     auto button = std::make_unique<views::MdTextButton>(
-        BindButton(action), l10n_util::GetStringUTF16(ButtonLabel(action)));
+        base::BindRepeating(
+            [](base::RepeatingClosure request, const ui::Event& event) {
+              // Holding Enter across a redraw must not accept another action.
+              if (!event.IsKeyEvent() || !event.AsKeyEvent()->is_repeat()) {
+                request.Run();
+              }
+            },
+            BindButton(action)),
+        l10n_util::GetStringUTF16(ButtonLabel(action)));
     button->SetEnabled(enabled_ && !request_.is_null());
     button->SetID(ButtonId(action));
     auto* child = row->AddChildView(std::move(button));
@@ -265,6 +296,8 @@ void AutomationOverlayControls::Refresh() {
   bubble_delegate_ = std::make_unique<ControlsBubbleDelegate>(anchor);
   bubble_delegate_->SetTitle(
       l10n_util::GetStringUTF16(IDS_MAGICAN_AUTOMATION_CONTROLS));
+  bubble_delegate_->SetSubtitle(
+      l10n_util::GetStringUTF16(StatusLabel(*state_)));
   bubble_delegate_->SetButtons(
       static_cast<int>(ui::mojom::DialogButton::kNone));
   bubble_delegate_->set_close_on_deactivate(false);

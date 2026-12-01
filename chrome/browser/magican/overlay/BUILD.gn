@@ -43,6 +43,7 @@ source_set("controls") {
     "//components/tabs:public",
     "//ui/base",
     "//ui/base/mojom:ui_base_types",
+    "//ui/events",
     "//ui/gfx/geometry",
     "//url",
   ]

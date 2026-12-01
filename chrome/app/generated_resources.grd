@@ -649,6 +649,24 @@ are declared in tools/grit/grit_args.gni.
         <message name="IDS_MAGICAN_AUTOMATION_CONTROLS" desc="Title of the native Magican Browser controls for an automation run. Magican is the product name.">
           Magican run controls
         </message>
+        <message name="IDS_MAGICAN_AUTOMATION_RUNNING" desc="Status in the native Magican controls while automation is running.">
+          Automation is running
+        </message>
+        <message name="IDS_MAGICAN_AUTOMATION_PAUSED" desc="Status in the native Magican controls while automation is paused.">
+          Automation is paused
+        </message>
+        <message name="IDS_MAGICAN_AUTOMATION_WAITING_FOR_INPUT" desc="Status in the native Magican controls when the user must respond in Magician, the companion app.">
+          Input needed in Magician
+        </message>
+        <message name="IDS_MAGICAN_AUTOMATION_WAITING_FOR_CHILDREN" desc="Status in the native Magican controls while the automation waits for work it delegated.">
+          Waiting for delegated work
+        </message>
+        <message name="IDS_MAGICAN_AUTOMATION_ESCALATED" desc="Status in the native Magican controls when the automation needs the user to intervene.">
+          Automation needs your help
+        </message>
+        <message name="IDS_MAGICAN_AUTOMATION_LOOP_DETECTED" desc="Status in the native Magican controls when the automation is repeating the same actions without progress.">
+          Automation is stuck in a loop
+        </message>
         <message name="IDS_MAGICAN_AUTOMATION_STOP" desc="Button that stops the running Magican automation and closes its automation tabs.">
           Stop
         </message>
