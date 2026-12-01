@@ -15,9 +15,9 @@ inline constexpr char kAutomationSocketSwitch[] = "magican-automation-socket";
 // --magican-automation-allow-unverified-peers: developer escape from the peer
 // code-signing check (lane authority B). Any process of the browser's user
 // may then connect and claim any client. Honoured only in non-official builds
-// (it is not even read when OFFICIAL_BUILD is defined) and never on by
-// default. Without it, an unsigned or ad-hoc signed browser does not open the
-// socket at all.
+// (it is not even read when OFFICIAL_BUILD is defined), only with a
+// non-default --user-data-dir, and never on by default. Without it, an
+// unsigned or ad-hoc signed browser does not open the socket at all.
 inline constexpr char kAllowUnverifiedPeersSwitch[] =
     "magican-automation-allow-unverified-peers";
 

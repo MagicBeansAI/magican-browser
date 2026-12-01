@@ -15,6 +15,7 @@
 #include "build/build_config.h"
 #include "chrome/browser/lifetime/termination_notification.h"
 #include "chrome/browser/magican/automation/browser_automation_host.h"
+#include "chrome/common/chrome_paths_internal.h"
 
 #if BUILDFLAG(IS_POSIX)
 #include "chrome/browser/magican/automation/automation_server.h"
@@ -69,6 +70,17 @@ void MaybeStartFromCommandLine() {
   bool allow_unverified = false;
 #if !defined(OFFICIAL_BUILD)
   allow_unverified = command_line.HasSwitch(kAllowUnverifiedPeersSwitch);
+  // Like upstream's remote debugging (remote_debugging_server.cc:349), the
+  // escape never applies to the user's real profile: otherwise any process
+  // of the user could relaunch a non-official build on it with the escape
+  // and drive every logged-in tab, the escalation option B closes.
+  if (allow_unverified &&
+      chrome::IsUsingDefaultDataDirectory().value_or(true)) {
+    LOG(ERROR) << "magican automation: --" << kAllowUnverifiedPeersSwitch
+               << " is ignored on the default user data directory; pass "
+                  "--user-data-dir";
+    allow_unverified = false;
+  }
 #endif
   std::unique_ptr<PeerVerifier> verifier =
       PeerVerifier::Create(allow_unverified);
