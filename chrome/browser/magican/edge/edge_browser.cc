@@ -62,6 +62,10 @@ class EdgeBrowser final : public ProfileManagerObserver,
     return service_.get();
   }
 
+  bool BrowserSelected() const {
+    return platform_ && platform_->BrowserSelected();
+  }
+
   void OfferTicket(EnrollmentTicket ticket) {
     if (!pending_ticket_ && !terminating_) {
       pending_ticket_ = std::move(ticket);
@@ -192,6 +196,24 @@ base::ScopedClosureRunner OverrideEdgeBrowserForTesting(
 
 EdgeService* GetEdgeSettingsService(Profile& profile) {
   return BrowserState().ServiceFor(profile);
+}
+
+base::DictValue GetPublicEdgeStatus(Profile& profile) {
+  auto* service = GetEdgeSettingsService(profile);
+  const auto status = service ? service->GetStatus() : EdgeService::Status{};
+  const bool browser_selected = BrowserState().BrowserSelected();
+  return base::DictValue()
+      .Set("ok", true)
+      .Set("origin", status.origin.spec())
+      .Set("browserSelected", browser_selected)
+      .Set("owner", status.owner)
+      .Set("enrolled", status.enrolled)
+      .Set("connected", status.connected)
+      .Set("pending", status.confirmation_pending)
+      .Set("working", status.working)
+      .Set("message", browser_selected && !service
+                          ? "Edge is managed by another browser profile."
+                          : status.message);
 }
 
 bool RouteEdgeEnrollmentFromOs(

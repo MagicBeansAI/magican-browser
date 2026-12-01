@@ -162,6 +162,24 @@ class KeychainEdgeCredentialProvider : public EdgeCredentialProvider {
 
 }  // namespace
 
+std::optional<EdgeOuterAccess> ReadEdgeOuterAccess(const GURL& origin) {
+  const auto parsed = ParsedOrigin(origin);
+  if (!parsed || parsed->scheme != "https") {
+    return std::nullopt;
+  }
+  const std::string account = EdgeKeychainAccount(*parsed);
+  if (account.empty()) {
+    return std::nullopt;
+  }
+  auto item = CopyGenericPassword(kEdgeService, account, false);
+  if (!item || !*item) {
+    return std::nullopt;
+  }
+  auto access = DecodeEdgeOuterAccess(origin, **item);
+  Wipe(&**item);
+  return access;
+}
+
 std::unique_ptr<EdgeCredentialProvider> CreateEdgeCredentialProvider() {
   return std::make_unique<KeychainEdgeCredentialProvider>();
 }

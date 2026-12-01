@@ -60,7 +60,9 @@ window.edgeStatus = (state) => {
   const status = state.message || (state.connected ? 'Connected' :
       state.enrolled ? 'Enrolled. Waiting for connection.' :
       state.working ? 'Checking Edge…' :
-      state.owner ? 'Ready to enroll' : 'Edge is managed by Magican Desktop.');
+      state.owner ? 'Ready to enroll' : state.browserSelected ?
+      'Select a signed-in HTTPS engine for Edge.' :
+      'Edge is managed by Magican Desktop.');
   if (byId('status').textContent !== status) {
     byId('status').textContent = status;
   }
@@ -156,17 +158,10 @@ void EdgeSettingsUI::SendStatus(const base::ListValue&) {
     return;
   }
   auto* profile = LocalProfile(web_ui()->GetWebContents()->GetBrowserContext());
-  const auto* service = profile ? GetEdgeSettingsService(*profile) : nullptr;
-  const auto status = service ? service->GetStatus() : EdgeService::Status{};
-  base::DictValue public_status;
-  public_status.Set("origin", status.origin.spec());
-  public_status.Set("owner", status.owner);
-  public_status.Set("enrolled", status.enrolled);
-  public_status.Set("connected", status.connected);
-  public_status.Set("pending", status.confirmation_pending);
-  public_status.Set("working", status.working);
-  public_status.Set("message", status.message);
-  web_ui()->CallJavascriptFunctionUnsafe("edgeStatus", public_status);
+  if (profile) {
+    web_ui()->CallJavascriptFunctionUnsafe("edgeStatus",
+                                           GetPublicEdgeStatus(*profile));
+  }
 }
 
 void EdgeSettingsUI::HandleAction(Action action, const base::ListValue& args) {

@@ -21,6 +21,8 @@ source_set("settings_ui") {
     "//base",
     "//chrome/browser:resources",
     "//chrome/browser/magican/credential",
+    "//chrome/browser/magican/edge",
+    "//chrome/browser/magican/host",
     "//chrome/browser/magican/settings",
     "//chrome/browser/profiles:profile",
     "//chrome/common:magican_ui_origin",

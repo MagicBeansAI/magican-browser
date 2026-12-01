@@ -239,6 +239,7 @@
 #include "chrome/common/env_vars.h"
 #include "chrome/common/google_url_loader_throttle.h"
 #include "chrome/common/logging_chrome.h"
+#include "chrome/common/magican_ui_origin.h"
 #include "chrome/common/pref_names.h"
 #include "chrome/common/profiler/main_thread_stack_sampling_profiler.h"
 #include "chrome/common/profiler/process_type.h"
@@ -942,17 +943,10 @@ bool IsIsolatedWebAppUrl(const GURL& url) {
 
 // Magican: The display alias always resolves to an ordinary loopback origin.
 GURL GetMagicanUiOrigin() {
-  GURL origin(base::CommandLine::ForCurrentProcess()->GetSwitchValueASCII(
+  const GURL origin(base::CommandLine::ForCurrentProcess()->GetSwitchValueASCII(
       switches::kMagicanUiOrigin));
-  // The web app's local shell accepts these browser hostnames. Other
-  // loopback addresses (for example [::1]) redirect Home to the landing page.
-  if (origin.is_valid() && origin.SchemeIsHTTPOrHTTPS() &&
-      (origin.host() == "127.0.0.1" || origin.host() == "localhost") &&
-      !origin.has_username() && !origin.has_password() &&
-      origin.path() == "/" && !origin.has_query() && !origin.has_ref()) {
-    return origin;
-  }
-  return GURL("http://127.0.0.1:3002");
+  return chrome::IsValidMagicanUiOrigin(origin) ? origin
+                                                : GURL("http://127.0.0.1:3002");
 }
 
 bool HandleMagicanURLRewrite(GURL* url, content::BrowserContext*) {

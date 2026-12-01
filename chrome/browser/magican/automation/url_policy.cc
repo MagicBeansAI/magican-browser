@@ -9,6 +9,7 @@
 #include <string_view>
 
 #include "base/strings/string_util.h"
+#include "chrome/common/magican_ui_origin.h"
 #include "content/public/common/url_constants.h"
 #include "net/base/url_util.h"
 #include "url/gurl.h"
@@ -80,12 +81,7 @@ bool IsMagicianUiUrl(const GURL& url, const GURL& ui_origin) {
   if (IsMagicianUiUrl(url)) {
     return true;
   }
-  // GetMagicanUiOrigin's acceptance rules, exactly
-  // (chrome_content_browser_client.cc:947-951).
-  if (!ui_origin.is_valid() || !ui_origin.SchemeIsHTTPOrHTTPS() ||
-      (ui_origin.host() != "127.0.0.1" && ui_origin.host() != "localhost") ||
-      ui_origin.has_username() || ui_origin.has_password() ||
-      ui_origin.path() != "/" || ui_origin.has_query() || ui_origin.has_ref()) {
+  if (!chrome::IsValidMagicanUiOrigin(ui_origin)) {
     return false;
   }
   return url.is_valid() && url::Origin::Create(url).IsSameOriginWith(

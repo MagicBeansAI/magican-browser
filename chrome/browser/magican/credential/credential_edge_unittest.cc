@@ -30,6 +30,28 @@ TEST(MagicanCredentialEdge, AcceptsASchemaOneProfileForTheOrigin) {
   EXPECT_EQ(EdgeProfileDeviceId(Notes(), kProfile), "device-1");
 }
 
+TEST(MagicanCredentialEdge, OuterAccessIsBoundToTheExactHttpsOrigin) {
+  auto access = DecodeEdgeOuterAccess(Notes(), kProfile);
+  ASSERT_TRUE(access);
+  EXPECT_EQ(access->client_id, "cf-id");
+  EXPECT_EQ(access->client_secret, "cf-secret");
+  EXPECT_FALSE(
+      DecodeEdgeOuterAccess(GURL("https://notes.example:8443/"), kProfile));
+  EXPECT_FALSE(DecodeEdgeOuterAccess(GURL("https://other.example/"), kProfile));
+  EXPECT_FALSE(DecodeEdgeOuterAccess(GURL("http://notes.example/"), kProfile));
+}
+
+TEST(MagicanCredentialEdge, AbsentOuterAccessIsValidForAnEnrolledOrigin) {
+  auto access = DecodeEdgeOuterAccess(
+      Notes(),
+      R"({"schema_version":1,"origin":"https://notes.example",)"
+      R"("device_id":"device-1","label":"Desk","principal":"user@example.com",)"
+      R"("workspace":"notes","token":"edge-token","cloudflare_access":null})");
+  ASSERT_TRUE(access);
+  EXPECT_TRUE(access->client_id.empty());
+  EXPECT_TRUE(access->client_secret.empty());
+}
+
 TEST(MagicanCredentialEdge, RejectsACorruptOrForeignProfile) {
   EXPECT_FALSE(AcceptedEdgeProfile(GURL("https://other.example/"), kProfile));
   EXPECT_FALSE(AcceptedEdgeProfile(Notes(), R"({"schema_version":2})"));

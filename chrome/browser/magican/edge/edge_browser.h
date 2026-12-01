@@ -11,6 +11,7 @@
 #include "base/callback_list.h"
 #include "base/functional/callback.h"
 #include "base/functional/callback_helpers.h"
+#include "base/values.h"
 #include "chrome/browser/magican/edge/edge_service.h"
 
 class Profile;
@@ -29,6 +30,7 @@ inline constexpr char kEdgeSettingsUrl[] = "chrome://magican-edge/";
 // and observer contain only selected engine state, never engine credentials.
 class EdgeBrowserPlatform : public EdgeCredentialReader {
  public:
+  virtual bool BrowserSelected() const { return false; }
   virtual std::optional<EdgeConfiguration> GetEdgeConfiguration(
       Profile& profile) = 0;
   virtual base::CallbackListSubscription WatchEdgeConfiguration(
@@ -42,6 +44,7 @@ base::ScopedClosureRunner OverrideEdgeBrowserForTesting(
     ProfileManager& profiles,
     std::unique_ptr<EdgeBrowserPlatform> platform);
 EdgeService* GetEdgeSettingsService(Profile& profile);
+base::DictValue GetPublicEdgeStatus(Profile& profile);
 
 // The platform router forwards to the normal Desktop handler while Desktop
 // owns Edge, or opens the fixed local Settings URL after browser handover.

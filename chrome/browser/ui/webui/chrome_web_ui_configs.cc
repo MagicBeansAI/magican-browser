@@ -279,10 +279,10 @@ void RegisterChromeWebUIConfigs() {
 
   auto& map = content::WebUIConfigMap::GetInstance();
 #if BUILDFLAG(IS_MAC)
+  map.AddWebUIConfig(std::make_unique<magican::edge::EdgeSettingsUIConfig>());
   // Magican: This Mac stays available when the engine is offline.
   map.AddWebUIConfig(
       std::make_unique<magican::settings_ui::SettingsUIConfig>());
-  map.AddWebUIConfig(std::make_unique<magican::edge::EdgeSettingsUIConfig>());
 #endif
   map.AddWebUIConfig(std::make_unique<AccessibilityUIConfig>());
   map.AddWebUIConfig(std::make_unique<AutofillInternalsUIConfig>());
