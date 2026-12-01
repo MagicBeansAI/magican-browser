@@ -30,6 +30,10 @@ source_set("unit_tests") {
     "//base/test:test_support",
     "//testing/gtest",
   ]
+  if (is_posix) {
+    sources += [ "settings_server_unittest.cc" ]
+    deps += [ ":settings" ]
+  }
 }
 
 source_set("settings") {

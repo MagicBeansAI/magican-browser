@@ -668,6 +668,21 @@ base::expected<std::string, DocumentError> SettingsForCaller(
   return visible;
 }
 
+std::string ReadRuntimeRoot(std::string_view on_disk) {
+  if (on_disk.size() > kMaxSettingsDocumentBytes) {
+    return {};
+  }
+  std::optional<Doc> doc = Parser(std::string(on_disk)).Parse();
+  if (!doc || DuplicateFields(*doc) || DisallowedApiKeysShape(*doc)) {
+    return {};
+  }
+  const Assignment* root = FindField(*doc, "general", "runtime_root");
+  if (!root || !root->is_string || root->decoded.find('\0') != std::string::npos) {
+    return {};
+  }
+  return root->decoded;
+}
+
 base::expected<DocumentResult, DocumentError> ApplySetSettings(
     std::string_view current_text,
     std::string_view proposed_text,

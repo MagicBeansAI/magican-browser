@@ -64,6 +64,10 @@ base::expected<DocumentResult, DocumentError> ApplySetSettings(
 base::expected<std::string, DocumentError> SettingsForCaller(
     std::string_view on_disk);
 
+// The decoded general.runtime_root string, or empty for an absent value or
+// malformed settings. Callers validate the resulting filesystem path.
+std::string ReadRuntimeRoot(std::string_view on_disk);
+
 enum class FrameStatus {
   kOk,
   kMalformed,

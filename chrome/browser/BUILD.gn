@@ -1669,6 +1669,14 @@ source_set("core") {
     ]
   }
 
+  # Credential socket and the :3017 listener are macOS only.
+  if (is_mac) {
+    deps += [
+      "//chrome/browser/magican/credential",
+      "//chrome/browser/magican/host",
+    ]
+  }
+
   if (!is_android || is_desktop_android) {
     deps += [
       "//chrome/browser/ui/webui/ai_overlay_dialog",
