@@ -1,0 +1,44 @@
+// Copyright 2026 The Chromium Authors
+// Use of this source code is governed by a BSD-style license that can be
+// found in the LICENSE file.
+
+#ifndef CHROME_BROWSER_MAGICAN_SETTINGS_SETTINGS_STORE_H_
+#define CHROME_BROWSER_MAGICAN_SETTINGS_SETTINGS_STORE_H_
+
+#include <string>
+#include <string_view>
+
+#include "base/files/file_path.h"
+#include "base/types/expected.h"
+#include "chrome/browser/magican/settings/settings_document.h"
+
+namespace magican::settings {
+
+// `os` is "macos" or "linux". Empty when `home` is empty or `os` is neither.
+// macOS: ~/Library/Application Support/dev.magician.desktop/config/magician.toml
+// Linux: ~/.config/magician/config/magician.toml
+base::FilePath ConfigPathForHome(const base::FilePath& home,
+                                 std::string_view os);
+
+// <support dir>/run/settings.sock. Same support dir as ConfigPathForHome.
+base::FilePath SettingsSocketForHome(const base::FilePath& home,
+                                     std::string_view os);
+
+// Missing file is an empty document, not an error. A file over the cap is
+// kTooLarge. A short read is kIo and the bytes are not returned.
+base::expected<std::string, DocumentError> ReadConfigFile(
+    const base::FilePath& path);
+
+// Temp file is `magician.toml.tmp` beside `path`, then rename. The toml is
+// not chmod'd. Parent directories are created. False on any IO failure, and
+// the temp file is removed.
+bool WriteConfigFile(const base::FilePath& path, std::string_view document);
+
+base::expected<DocumentResult, DocumentError> SetDocument(
+    const base::FilePath& path,
+    std::string_view proposed,
+    const base::FilePath& installed_speech_helper);
+
+}  // namespace magican::settings
+
+#endif  // CHROME_BROWSER_MAGICAN_SETTINGS_SETTINGS_STORE_H_

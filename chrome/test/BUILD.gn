@@ -3678,7 +3678,10 @@ test("unit_tests") {
   # Magican's restricted automation client is built on mac and Linux only
   # (chrome/browser/BUILD.gn, //chrome/browser/magican/automation).
   if (is_mac || is_linux) {
-    deps += [ "//chrome/browser/magican/automation:unit_tests" ]
+    deps += [
+      "//chrome/browser/magican/automation:unit_tests",
+      "//chrome/browser/magican/settings:unit_tests",
+    ]
   }
 
   # This target intentionally has no sources of its own; it only aggregates
