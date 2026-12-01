@@ -37,6 +37,7 @@ BindTicketStore::~BindTicketStore() = default;
 
 std::string BindTicketStore::Mint(int tab_id,
                                   const void* profile_key,
+                                  BindTicketDocument document,
                                   base::TimeTicks now) {
   DCHECK_CALLED_ON_VALID_SEQUENCE(sequence_checker_);
   Purge(now);
@@ -46,14 +47,16 @@ std::string BindTicketStore::Mint(int tab_id,
   const std::array<uint8_t, kTicketLength / 2> bytes =
       crypto::RandBytesAsArray<kTicketLength / 2>();
   std::string ticket = base::HexEncodeLower(bytes);
-  entries_.push_back(
-      Entry{ticket, tab_id, reinterpret_cast<uintptr_t>(profile_key), now});
+  entries_.push_back(Entry{ticket, tab_id,
+                           reinterpret_cast<uintptr_t>(profile_key),
+                           std::move(document), now});
   return ticket;
 }
 
 bool BindTicketStore::Consume(std::string_view ticket,
                               int tab_id,
                               const void* profile_key,
+                              const BindTicketDocument& document,
                               base::TimeTicks now) {
   DCHECK_CALLED_ON_VALID_SEQUENCE(sequence_checker_);
   Purge(now);
@@ -66,8 +69,11 @@ bool BindTicketStore::Consume(std::string_view ticket,
   }
   const Entry entry = std::move(entries_[index]);
   entries_.erase(entries_.begin() + static_cast<ptrdiff_t>(index));
+  // A document with no committing navigation (an initial empty document)
+  // never matches.
   return entry.tab_id == tab_id &&
-         entry.profile_key == reinterpret_cast<uintptr_t>(profile_key);
+         entry.profile_key == reinterpret_cast<uintptr_t>(profile_key) &&
+         entry.document.navigation_id != 0 && entry.document == document;
 }
 
 void BindTicketStore::Revoke(std::string_view ticket) {
