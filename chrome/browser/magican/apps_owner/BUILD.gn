@@ -1,0 +1,33 @@
+# Copyright 2026 The Chromium Authors
+# Use of this source code is governed by a BSD-style license that can be
+# found in the LICENSE file.
+
+source_set("apps_owner") {
+  assert(is_mac)
+  sources = [
+    "desktop_identity.cc",
+    "desktop_identity.h",
+    "macos_replay.cc",
+    "macos_replay.h",
+    "owner_store.cc",
+    "owner_store.h",
+  ]
+  public_deps = [
+    "//base",
+    "//crypto",
+  ]
+  deps = [ "//chrome/browser/magican/credential" ]
+}
+
+source_set("unit_tests") {
+  assert(is_mac)
+  testonly = true
+  sources = [
+    "desktop_identity_unittest.cc",
+    "macos_replay_unittest.cc",
+  ]
+  deps = [
+    ":apps_owner",
+    "//testing/gtest",
+  ]
+}

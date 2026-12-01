@@ -1,0 +1,227 @@
+// Copyright 2026 The Chromium Authors
+// Use of this source code is governed by a BSD-style license that can be
+// found in the LICENSE file.
+
+#include "chrome/browser/magican/apps_owner/owner_store.h"
+
+#include <fcntl.h>
+#include <stdint.h>
+#include <stdio.h>
+#include <sys/file.h>
+#include <sys/mount.h>
+#include <sys/stat.h>
+#include <unistd.h>
+
+#include <algorithm>
+#include <array>
+#include <cerrno>
+#include <utility>
+
+#include "base/containers/span.h"
+#include "base/files/file.h"
+#include "base/posix/eintr_wrapper.h"
+#include "base/strings/strcat.h"
+#include "base/strings/string_util.h"
+#include "base/uuid.h"
+
+namespace magican::apps_owner {
+namespace {
+
+constexpr int kDirFlags = O_RDONLY | O_DIRECTORY | O_CLOEXEC | O_NOFOLLOW;
+constexpr int kFileFlags = O_CLOEXEC | O_NOFOLLOW | O_NONBLOCK;
+
+bool LeafName(std::string_view name) {
+  return !name.empty() && name.size() <= 128 && name != "." && name != ".." &&
+         std::ranges::all_of(name, [](char ch) {
+           return base::IsAsciiAlphaNumeric(ch) || ch == '-' || ch == '_' ||
+                  ch == '.';
+         });
+}
+
+bool OwnershipEnforced(int fd) {
+  struct statfs volume = {};
+  return HANDLE_EINTR(fstatfs(fd, &volume)) == 0 &&
+         !(volume.f_flags & MNT_IGNORE_OWNERSHIP);
+}
+
+bool StateFile(const struct stat& info) {
+  return S_ISREG(info.st_mode) && info.st_uid == geteuid() &&
+         (info.st_mode & 0077) == 0 && info.st_nlink == 1;
+}
+
+bool DirectoryAllowed(int fd, bool private_directory) {
+  struct stat info = {};
+  const mode_t disallowed_bits = private_directory ? 0077 : 0022;
+  return fd >= 0 && HANDLE_EINTR(fstat(fd, &info)) == 0 &&
+         S_ISDIR(info.st_mode) && info.st_uid == geteuid() &&
+         (info.st_mode & disallowed_bits) == 0 && OwnershipEnforced(fd);
+}
+
+bool ExistingFileAllowed(int directory, const std::string& name) {
+  struct stat info = {};
+  if (HANDLE_EINTR(
+          fstatat(directory, name.c_str(), &info, AT_SYMLINK_NOFOLLOW)) != 0) {
+    return errno == ENOENT;
+  }
+  return StateFile(info);
+}
+
+base::expected<void, StoreError> CheckBrowserMarker(
+    const StateDirectory& directory) {
+  const auto marker = directory.Read(kOwnerMarker, 16);
+  if (!marker) {
+    return base::unexpected(marker.error());
+  }
+  if (!*marker ||
+      base::TrimWhitespaceASCII(**marker, base::TRIM_ALL) != "browser") {
+    return base::unexpected(StoreError::kWrongOwner);
+  }
+  return base::ok();
+}
+
+}  // namespace
+
+StateDirectory::StateDirectory(base::ScopedFD directory)
+    : directory_(std::move(directory)) {}
+
+StateDirectory::~StateDirectory() = default;
+StateDirectory::StateDirectory(StateDirectory&&) = default;
+StateDirectory& StateDirectory::operator=(StateDirectory&&) = default;
+
+base::expected<StateDirectory, StoreError> StateDirectory::OpenAppData(
+    const base::FilePath& path) {
+  if (!path.IsAbsolute()) {
+    return base::unexpected(StoreError::kInvalid);
+  }
+  base::ScopedFD directory(HANDLE_EINTR(open(path.value().c_str(), kDirFlags)));
+  if (!DirectoryAllowed(directory.get(), /*private_directory=*/false)) {
+    return base::unexpected(StoreError::kUnavailable);
+  }
+  return StateDirectory(std::move(directory));
+}
+
+base::expected<StateDirectory, StoreError> StateDirectory::OpenPrivateChild(
+    std::string_view name) const {
+  if (!LeafName(name)) {
+    return base::unexpected(StoreError::kInvalid);
+  }
+  const std::string leaf(name);
+  base::ScopedFD directory(
+      HANDLE_EINTR(openat(directory_.get(), leaf.c_str(), kDirFlags)));
+  if (!DirectoryAllowed(directory.get(), /*private_directory=*/true)) {
+    return base::unexpected(StoreError::kUnavailable);
+  }
+  return StateDirectory(std::move(directory));
+}
+
+base::expected<std::optional<std::string>, StoreError> StateDirectory::Read(
+    std::string_view name,
+    size_t limit) const {
+  if (!LeafName(name)) {
+    return base::unexpected(StoreError::kInvalid);
+  }
+  const std::string leaf(name);
+  base::ScopedFD fd(HANDLE_EINTR(
+      openat(directory_.get(), leaf.c_str(), O_RDONLY | kFileFlags)));
+  if (!fd.is_valid()) {
+    if (errno == ENOENT) {
+      return std::nullopt;
+    }
+    return base::unexpected(StoreError::kUnavailable);
+  }
+  struct stat info = {};
+  if (HANDLE_EINTR(fstat(fd.get(), &info)) != 0 || !StateFile(info) ||
+      !OwnershipEnforced(fd.get()) || info.st_size < 0 ||
+      static_cast<uint64_t>(info.st_size) > limit) {
+    return base::unexpected(StoreError::kInvalid);
+  }
+  base::File file(std::move(fd));
+  std::string bytes(static_cast<size_t>(info.st_size), '\0');
+  std::array<uint8_t, 1> extra;
+  if ((!bytes.empty() &&
+       !file.ReadAtCurrentPosAndCheck(base::as_writable_byte_span(bytes))) ||
+      file.ReadAtCurrentPos(extra) != 0u) {
+    return base::unexpected(StoreError::kUnavailable);
+  }
+  return std::optional(std::move(bytes));
+}
+
+base::expected<void, StoreError> StateDirectory::Replace(std::string_view name,
+                                                         std::string_view bytes,
+                                                         size_t limit) const {
+  if (!LeafName(name) || bytes.empty() || bytes.size() > limit) {
+    return base::unexpected(StoreError::kInvalid);
+  }
+  const std::string leaf(name);
+  if (!OwnershipEnforced(directory_.get()) ||
+      !ExistingFileAllowed(directory_.get(), leaf)) {
+    return base::unexpected(StoreError::kInvalid);
+  }
+  const std::string temporary = base::StrCat(
+      {".", leaf, ".", base::Uuid::GenerateRandomV4().AsLowercaseString(),
+       ".tmp"});
+  base::ScopedFD fd(
+      HANDLE_EINTR(openat(directory_.get(), temporary.c_str(),
+                          O_WRONLY | O_CREAT | O_EXCL | kFileFlags, 0600)));
+  if (!fd.is_valid()) {
+    return base::unexpected(StoreError::kUnavailable);
+  }
+  base::File file(std::move(fd));
+  if (!file.WriteAtCurrentPosAndCheck(base::as_byte_span(bytes)) ||
+      HANDLE_EINTR(fsync(file.GetPlatformFile())) != 0 ||
+      HANDLE_EINTR(renameat(directory_.get(), temporary.c_str(),
+                            directory_.get(), leaf.c_str())) != 0) {
+    unlinkat(directory_.get(), temporary.c_str(), 0);
+    return base::unexpected(StoreError::kUnavailable);
+  }
+  if (HANDLE_EINTR(fsync(directory_.get())) != 0) {
+    return base::unexpected(StoreError::kUnavailable);
+  }
+  return base::ok();
+}
+
+OwnerStore::OwnerStore(base::ScopedFD lock,
+                       StateDirectory app_data,
+                       StateDirectory coordination)
+    : lock_(std::move(lock)),
+      app_data_(std::move(app_data)),
+      coordination_(std::move(coordination)) {}
+
+OwnerStore::~OwnerStore() = default;
+OwnerStore::OwnerStore(OwnerStore&&) = default;
+
+base::expected<OwnerStore, StoreError> OwnerStore::OpenForBrowser(
+    const base::FilePath& app_data) {
+  auto data = StateDirectory::OpenAppData(app_data);
+  if (!data) {
+    return base::unexpected(data.error());
+  }
+  auto coordination = data->OpenPrivateChild(kOwnerDirectory);
+  if (!coordination) {
+    return base::unexpected(coordination.error());
+  }
+  auto marker = CheckBrowserMarker(*coordination);
+  if (!marker) {
+    return base::unexpected(marker.error());
+  }
+  base::ScopedFD lock(
+      HANDLE_EINTR(openat(coordination->directory_.get(), kOwnerLock,
+                          O_RDWR | O_CREAT | kFileFlags, 0600)));
+  struct stat info = {};
+  if (!lock.is_valid() || HANDLE_EINTR(fstat(lock.get(), &info)) != 0 ||
+      !StateFile(info) || !OwnershipEnforced(lock.get())) {
+    return base::unexpected(StoreError::kUnavailable);
+  }
+  if (HANDLE_EINTR(flock(lock.get(), LOCK_EX | LOCK_NB)) != 0) {
+    return base::unexpected(errno == EWOULDBLOCK ? StoreError::kBusy
+                                                 : StoreError::kUnavailable);
+  }
+  marker = CheckBrowserMarker(*coordination);
+  if (!marker) {
+    return base::unexpected(marker.error());
+  }
+  return OwnerStore(std::move(lock), std::move(*data),
+                    std::move(*coordination));
+}
+
+}  // namespace magican::apps_owner
