@@ -389,14 +389,23 @@ content::WebContents* BrowserAutomationHost::OpenInNewSurface(
     const std::string& lane,
     Profile* profile,
     const GURL& url) {
-  // TODO(magican): the lane's surface kind and focus come from
-  // Magican.grantLane (contract v1 §4.1), once C1 approves it; until then
-  // every lane is `auto` and unfocused.
-  //
+  // The surface kind and focus from Magican.grantLane (contract v1 §4.1);
+  // an ungranted lane is `auto` and unfocused.
+  SurfaceKind kind = SurfaceKind::kAuto;
+  bool focus = false;
+  if (auto it = presentations_.find(lane); it != presentations_.end()) {
+    kind = it->second.surface.value_or(SurfaceKind::kAuto);
+    focus = it->second.focus.value_or(false);
+  }
+
   // auto / in_window: a background tab in the owner's last active normal
-  // window, in a new group (automation_surface.js:158-179).
+  // window, in a new group (automation_surface.js:158-179). `focus` is for
+  // a new window only: a task tab never takes the owner's window.
   BrowserWindowInterface* owner =
-      ProfileBrowserCollection::GetForProfile(profile)->FindTabbedBrowser();
+      kind == SurfaceKind::kOwnWindow
+          ? nullptr
+          : ProfileBrowserCollection::GetForProfile(profile)
+                ->FindTabbedBrowser();
   if (owner && owner->GetProfile() == profile &&
       owner->GetTabStripModel()->SupportsTabGroups()) {
     NavigateParams params(owner, GURL(url), ui::PAGE_TRANSITION_AUTO_TOPLEVEL);
@@ -423,16 +432,19 @@ content::WebContents* BrowserAutomationHost::OpenInNewSurface(
     return contents;
   }
 
-  // own_window_group: a window of its own that does not take focus, its tabs
-  // grouped.
+  // own_window_group (auto, in_window): a window of its own, its tabs
+  // grouped; own_window: the same without a group. It takes focus only when
+  // Magician asked (Live Stage).
   BrowserWindowInterface* window = CreateOwnWindow(profile);
   if (!window) {
     return nullptr;
   }
   NavigateParams params(window, GURL(url), ui::PAGE_TRANSITION_AUTO_TOPLEVEL);
-  // The window's first tab; the window shows without taking focus.
+  // The window's first tab.
   params.disposition = WindowOpenDisposition::kNewForegroundTab;
-  params.window_action = NavigateParams::WindowAction::kShowWindowInactive;
+  params.window_action =
+      focus ? NavigateParams::WindowAction::kShowWindow
+            : NavigateParams::WindowAction::kShowWindowInactive;
   Navigate(&params);
   content::WebContents* contents = params.navigated_or_inserted_contents;
   if (!contents || params.browser != window) {
@@ -442,7 +454,8 @@ content::WebContents* BrowserAutomationHost::OpenInNewSurface(
   }
   LaneSurface surface;
   surface.window = window->GetSessionID();
-  if (window->GetTabStripModel()->SupportsTabGroups()) {
+  if (kind != SurfaceKind::kOwnWindow &&
+      window->GetTabStripModel()->SupportsTabGroups()) {
     surface.group = GroupNewTab(lane, contents);
   }
   surfaces_[lane] = surface;
@@ -466,7 +479,7 @@ std::optional<tab_groups::TabGroupId> BrowserAutomationHost::GroupNewTab(
   // v1 §4.1); until then the default.
   strip->ChangeTabGroupVisuals(
       group, tab_groups::TabGroupVisualData(
-                 GroupTitle(DefaultLaneLabel(lane),
+                 GroupTitle(LabelOf(lane),
                             MarkFor(registry_.observers().GetStatus(lane))),
                  kGroupColors[GroupColorIndex(lane)]));
   return group;
@@ -535,13 +548,41 @@ void BrowserAutomationHost::RetitleGroup(const std::string& lane) {
   const tab_groups::TabGroupId group = *surfaces_[lane].group;
   tab_groups::TabGroupVisualData visuals =
       *strip->group_model()->GetTabGroup(group)->visual_data();
-  const std::u16string title = GroupTitle(
-      DefaultLaneLabel(lane), MarkFor(registry_.observers().GetStatus(lane)));
+  const std::u16string title =
+      GroupTitle(LabelOf(lane), MarkFor(registry_.observers().GetStatus(lane)));
   if (visuals.title() == title) {
     return;
   }
   visuals.SetTitle(title);
   strip->ChangeTabGroupVisuals(group, std::move(visuals));
+}
+
+void BrowserAutomationHost::SetLanePresentation(
+    const std::string& lane,
+    const LanePresentation& presentation) {
+  LanePresentation& stored = presentations_[lane];
+  const bool relabel = presentation.label && presentation.label != stored.label;
+  if (presentation.label) {
+    stored.label = presentation.label;
+  }
+  if (presentation.surface) {
+    stored.surface = presentation.surface;
+  }
+  if (presentation.focus) {
+    stored.focus = presentation.focus;
+  }
+  // A new label renames the group at once; a new surface or focus applies
+  // to the next surface the lane makes (contract v1 §4.1).
+  if (relabel) {
+    RetitleGroup(lane);
+  }
+}
+
+std::string BrowserAutomationHost::LabelOf(const std::string& lane) const {
+  auto it = presentations_.find(lane);
+  return it != presentations_.end() && it->second.label
+             ? *it->second.label
+             : DefaultLaneLabel(lane);
 }
 
 base::expected<TabTarget, BindRefusal> BrowserAutomationHost::BindTab(

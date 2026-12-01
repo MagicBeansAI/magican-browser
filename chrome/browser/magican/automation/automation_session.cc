@@ -95,6 +95,12 @@ std::string_view BindRefusalMessage(BindRefusal refusal) {
 
 }  // namespace
 
+LanePresentation::LanePresentation() = default;
+LanePresentation::LanePresentation(const LanePresentation&) = default;
+LanePresentation& LanePresentation::operator=(const LanePresentation&) =
+    default;
+LanePresentation::~LanePresentation() = default;
+
 AutomationSession::Attachment::Attachment() = default;
 AutomationSession::Attachment::~Attachment() = default;
 
@@ -861,8 +867,30 @@ void AutomationSession::GrantLane(int id, const base::DictValue& params) {
     SendError(id, kErrorInvalidParams, "lane is required");
     return;
   }
+  // Contract v1 §4.1: how the lane's task surface looks.
+  const base::Value* label = params.Find("label");
+  const base::Value* surface = params.Find("surface");
+  const base::Value* focus = params.Find("focus");
+  if ((label && !label->is_string()) || (surface && !surface->is_string()) ||
+      (focus && !focus->is_bool())) {
+    SendError(id, kErrorInvalidParams,
+              "label and surface must be strings, focus a boolean");
+    return;
+  }
+  LanePresentation presentation;
+  if (label) {
+    // Empty after trimming counts as absent.
+    presentation.label = NormalizeLaneLabel(label->GetString());
+  }
+  if (surface) {
+    presentation.surface = ParseSurfaceKind(surface->GetString());
+  }
+  if (focus) {
+    presentation.focus = focus->GetBool();
+  }
   base::DictValue result;
   result.Set("token", host_->registry().GrantLane(*lane));
+  host_->SetLanePresentation(*lane, presentation);
   SendResult(id, std::move(result));
 }
 

@@ -22,6 +22,7 @@
 #include "chrome/browser/magican/automation/client_identity.h"
 #include "chrome/browser/magican/automation/cookie_scope.h"
 #include "chrome/browser/magican/automation/lane_registry.h"
+#include "chrome/browser/magican/automation/surface_title.h"
 #include "chrome/browser/magican/automation/world_guard.h"
 
 namespace magican::automation {
@@ -51,6 +52,20 @@ struct TabTarget {
   TabKey tab = 0;
   std::string url;
   std::string title;
+};
+
+// How Magician presents a lane (Magican.grantLane, contract v1 §4.1). A
+// repeat grant replaces the fields it sets and keeps the others.
+struct LanePresentation {
+  LanePresentation();
+  LanePresentation(const LanePresentation&);
+  LanePresentation& operator=(const LanePresentation&);
+  ~LanePresentation();
+
+  // Already normalised (NormalizeLaneLabel).
+  std::optional<std::string> label;
+  std::optional<SurfaceKind> surface;
+  std::optional<bool> focus;
 };
 
 // Why Magican.bindTab refused a tab (contract v1 §4.6).
@@ -85,6 +100,9 @@ class AutomationHost {
   virtual std::optional<TabTarget> CreateTab(const std::string& lane,
                                              const std::string& url,
                                              bool background) = 0;
+  // Magican.grantLane's label, surface and focus for `lane`.
+  virtual void SetLanePresentation(const std::string& lane,
+                                   const LanePresentation& presentation) = 0;
   // Magican.bindTab: binds the tab whose session id (the id chrome.tabs
   // used) is `tab_id` to `lane`, and adds the sites it already committed to
   // the lane's (contract v1 §4.6).

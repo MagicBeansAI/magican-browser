@@ -103,6 +103,19 @@ class FakeHost : public AutomationHost {
                           const std::vector<TabKey>& tabs) override {
     released.emplace_back(lane, tabs);
   }
+  void SetLanePresentation(const std::string& lane,
+                           const LanePresentation& presentation) override {
+    LanePresentation& stored = presentations[lane];
+    if (presentation.label) {
+      stored.label = presentation.label;
+    }
+    if (presentation.surface) {
+      stored.surface = presentation.surface;
+    }
+    if (presentation.focus) {
+      stored.focus = presentation.focus;
+    }
+  }
   // Here a tab's session id is its key.
   base::expected<TabTarget, BindRefusal> BindTab(const std::string& lane,
                                                  int tab_id) override {
@@ -155,6 +168,7 @@ class FakeHost : public AutomationHost {
   }
 
   std::vector<std::string> created_lanes;
+  std::map<std::string, LanePresentation> presentations;
   std::vector<std::string> created_urls;
   std::vector<std::pair<std::string, std::vector<TabKey>>> released;
   std::vector<TabKey> closed_tabs;
@@ -428,6 +442,33 @@ TEST_F(MagicanAutomationSessionTest, OnlyMagicianGrants) {
   }
   EXPECT_EQ(LaneAdmission::kUngranted,
             host_.registry().AdmitLane("thread-1", nullptr));
+}
+
+// Contract v1 §4.1.
+TEST_F(MagicanAutomationSessionTest, GrantLaneCarriesThePresentation) {
+  CreateSession(PeerIdentity::Verified("com.magicbeans.magician"));
+  Hello("magician", "null");
+  ASSERT_TRUE(Call(R"({"id":1,"method":"Magican.grantLane","params":)"
+                   R"({"lane":"thread-1","label":"  Reddit\t launch  ",)"
+                   R"("surface":"own_window","focus":true}})")
+                  .FindDict("result"));
+  const LanePresentation& first = host_.presentations["thread-1"];
+  EXPECT_EQ("Reddit launch", first.label.value_or(""));
+  EXPECT_EQ(SurfaceKind::kOwnWindow, first.surface);
+  EXPECT_TRUE(first.focus.value_or(false));
+
+  // A repeat grant replaces only what it sets; unknown surfaces are auto.
+  ASSERT_TRUE(Call(R"({"id":2,"method":"Magican.grantLane","params":)"
+                   R"({"lane":"thread-1","surface":"elsewhere"}})")
+                  .FindDict("result"));
+  const LanePresentation& second = host_.presentations["thread-1"];
+  EXPECT_EQ("Reddit launch", second.label.value_or(""));
+  EXPECT_EQ(SurfaceKind::kAuto, second.surface);
+  EXPECT_TRUE(second.focus.value_or(false));
+
+  EXPECT_EQ(-32602, ErrorCode(Call(R"({"id":3,"method":"Magican.grantLane",)"
+                                   R"("params":{"lane":"thread-1",)"
+                                   R"("focus":"yes"}})")));
 }
 
 // Contract v1 §4.5.

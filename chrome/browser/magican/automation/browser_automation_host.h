@@ -62,6 +62,8 @@ class BrowserAutomationHost : public AutomationHost,
                           const std::vector<TabKey>& tabs) override;
   base::expected<TabTarget, BindRefusal> BindTab(const std::string& lane,
                                                  int tab_id) override;
+  void SetLanePresentation(const std::string& lane,
+                           const LanePresentation& presentation) override;
   bool CloseTab(TabKey tab) override;
   std::unique_ptr<TabChannel> Attach(const TabTarget& target,
                                      TabChannelClient* client) override;
@@ -112,6 +114,8 @@ class BrowserAutomationHost : public AutomationHost,
                       std::optional<TabKey> owner_tab);
   // Renames the lane's group from its label and pushed status.
   void RetitleGroup(const std::string& lane);
+  // The group label Magician gave the lane, or the Chat/Task default.
+  std::string LabelOf(const std::string& lane) const;
 
   // A 1280x800 normal window of the profile, not shown yet.
   BrowserWindowInterface* CreateOwnWindow(Profile* profile);
@@ -169,6 +173,8 @@ class BrowserAutomationHost : public AutomationHost,
   // Popups from owned tabs not yet in a tab strip; each knows its opener.
   std::vector<std::unique_ptr<PendingPopupWatcher>> pending_popups_;
   std::map<std::string, LaneSurface> surfaces_;
+  // Magican.grantLane's label, surface and focus, by lane.
+  std::map<std::string, LanePresentation> presentations_;
   // Live client attachments per tab.
   std::map<TabKey, int> attached_;
   base::RepeatingTimer recheck_timer_;
