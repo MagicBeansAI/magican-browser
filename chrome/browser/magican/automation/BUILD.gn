@@ -66,6 +66,8 @@ source_set("unit_tests") {
     "//base/test:test_support",
     "//testing/gmock",
     "//testing/gtest",
+    # gfx::PrintTo for EXPECT_EQ on PointF and RectF.
+    "//ui/gfx:test_support",
     "//url",
   ]
 }
