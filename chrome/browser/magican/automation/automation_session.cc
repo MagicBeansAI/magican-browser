@@ -1095,7 +1095,10 @@ void AutomationSession::ObserveLane(int id, const base::DictValue& params) {
     return;
   }
   // One way: no longer a control connection, never counted as a live lane
-  // connection.
+  // connection. It leaves the host's control-session list first, so it gets
+  // no control events (§5.1, §5.2) and is not left there once it closes
+  // (contract v1 §11, wire r2 I-2).
+  host_->OnControlSessionClosed(this);
   control_only_ = false;
   observed_lane_ = *lane;
   host_->registry().observers().SetTraceSink(*lane, this);

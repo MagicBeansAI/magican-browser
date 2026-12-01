@@ -538,6 +538,24 @@ TEST_F(MagicanAutomationSessionTest, ControlEventsGoToControlConnections) {
   EXPECT_TRUE(host_.control_sessions.empty());
 }
 
+// Contract v1 §4.8, §11: an observer is no longer a control connection.
+TEST_F(MagicanAutomationSessionTest, AnObserverLeavesTheControlSessions) {
+  const std::string token = host_.registry().GrantLane("thread-1");
+  CreateSession(PeerIdentity::Verified("com.magicbeans.magician"));
+  Hello("magician", "null");
+  ASSERT_EQ(1u, host_.control_sessions.size());
+  ASSERT_TRUE(Call(base::StrCat(
+                       {R"({"id":1,"method":"Magican.observeLane","params":)",
+                        R"({"lane":"thread-1","token":")", token, R"("}})"}))
+                  .FindDict("result"));
+  EXPECT_TRUE(host_.control_sessions.empty());
+  received_.clear();
+  session_->SendControlEvent("Magican.saveSelectionToNotes", base::DictValue());
+  EXPECT_TRUE(received_.empty());
+  session_.reset();
+  EXPECT_TRUE(host_.control_sessions.empty());
+}
+
 TEST_F(MagicanAutomationSessionTest, LaneConnectionsGetNoControlEvents) {
   Hello("agent-browser", R"("thread-1")");
   EXPECT_TRUE(host_.control_sessions.empty());
