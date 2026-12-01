@@ -763,6 +763,46 @@ TEST_F(MagicanAutomationSessionTest, FulfillCannotPlantOtherSitesCookies) {
       1u, record.sent[1].FindListByDottedPath("params.responseHeaders")->size());
 }
 
+TEST_F(MagicanAutomationSessionTest, ProxyAuthPassesServerAuthElsewhereDoesNot) {
+  host_.AddTab(1, "https://www.example.com/");
+  host_.registry().Own("thread-1", 1);
+  host_.registry().AddSite(1, "example.com");
+  Hello("agent-browser", R"("thread-1")");
+  const std::string session_id = AttachTo("T1");
+  ChannelRecord& record = *host_.channels[0];
+  record.client->OnTabMessage(
+      record.channel,
+      R"({"method":"Fetch.authRequired","params":{"requestId":"p",)"
+      R"("request":{"url":"https://bank.com/","headers":{}},)"
+      R"("authChallenge":{"source":"Proxy","origin":"http://proxy:8080",)"
+      R"("scheme":"basic","realm":""}}})");
+  record.client->OnTabMessage(
+      record.channel,
+      R"({"method":"Fetch.authRequired","params":{"requestId":"s",)"
+      R"("request":{"url":"https://bank.com/","headers":{}},)"
+      R"("authChallenge":{"source":"Server","origin":"https://bank.com",)"
+      R"("scheme":"basic","realm":""}}})");
+  record.sent.clear();
+  auto answer = [&](const char* request_id) {
+    return Call(base::StrCat(
+        {R"({"id":30,"sessionId":")", session_id,
+         R"(","method":"Fetch.continueWithAuth","params":{"requestId":")",
+         request_id,
+         R"(","authChallengeResponse":{"response":"ProvideCredentials",)",
+         R"("username":"u","password":"p"}}})"}));
+  };
+  received_.clear();
+  Send(base::StrCat(
+      {R"({"id":30,"sessionId":")", session_id,
+       R"(","method":"Fetch.continueWithAuth","params":{"requestId":"p",)",
+       R"("authChallengeResponse":{"response":"ProvideCredentials",)",
+       R"("username":"u","password":"p"}}})"}));
+  EXPECT_TRUE(received_.empty());
+  EXPECT_EQ(1u, record.sent.size());
+  EXPECT_EQ(kErrorOutsideLaneSites, ErrorCode(answer("s")));
+  EXPECT_EQ(1u, record.sent.size());
+}
+
 TEST_F(MagicanAutomationSessionTest, UnscopedCookieReadsAreNotFiltered) {
   host_.AddTab(1, "https://www.example.com/");
   Hello("magicvault", "null");

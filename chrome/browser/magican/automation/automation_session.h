@@ -19,6 +19,7 @@
 #include "base/memory/weak_ptr.h"
 #include "base/values.h"
 #include "chrome/browser/magican/automation/client_identity.h"
+#include "chrome/browser/magican/automation/cookie_scope.h"
 #include "chrome/browser/magican/automation/lane_registry.h"
 
 namespace magican::automation {
@@ -127,8 +128,12 @@ class AutomationSession : public TabChannelClient {
     std::map<int, PendingCookieRead> pending_cookie_reads;
     // URLs of requests Fetch paused on this tab, by requestId, so a response
     // override can be checked against the lane's sites (cookie scope B2).
-    // Bounded: the oldest entries go first.
+    // Bounded: past the cap the lowest key goes, which fails closed (an
+    // unknown request counts as outside the lane).
     std::map<std::string, std::string> paused_request_urls;
+    // Fetch.authRequired challenges on this tab, by requestId, until
+    // answered. Bounded like paused_request_urls.
+    std::map<std::string, AuthChallenge> auth_challenges;
   };
 
   void HandleHello(int id, const base::DictValue& params);

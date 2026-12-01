@@ -85,6 +85,26 @@ CookieMethodDecision ScrubResponseOverride(std::string_view method,
                                            base::DictValue& params,
                                            bool request_in_lane);
 
+// What the session saw of a Fetch.authRequired challenge.
+struct AuthChallenge {
+  std::string url;
+  // authChallenge.source == "Proxy".
+  bool proxy = false;
+};
+
+// Fetch.continueWithAuth on a scoped session. Credentials provided for a
+// server's challenge land in the HTTP auth cache for that server, which is
+// not partitioned by default (http_auth_controller.cc:396), so a lane could
+// plant credentials for any site. ProvideCredentials is allowed for a proxy
+// challenge (agent-browser answers those with its proxy credentials,
+// actions.rs:978-1012) or a server inside `sites`; refused otherwise,
+// including for a challenge the session never saw (`challenge` null).
+// Default and CancelAuth always pass. kNotCookie for every other method.
+CookieMethodDecision CheckAuthResponse(std::string_view method,
+                                       const base::DictValue& params,
+                                       const AuthChallenge* challenge,
+                                       const std::set<std::string>& sites);
+
 // Drops the entries of `result`'s "cookies" list whose domain is outside
 // `sites`.
 void FilterCookies(base::DictValue& result, const std::set<std::string>& sites);

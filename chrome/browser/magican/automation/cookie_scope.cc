@@ -305,6 +305,27 @@ CookieMethodDecision ScrubResponseOverride(std::string_view method,
   return {CookieMethodAction::kForward, {}};
 }
 
+CookieMethodDecision CheckAuthResponse(std::string_view method,
+                                       const base::DictValue& params,
+                                       const AuthChallenge* challenge,
+                                       const std::set<std::string>& sites) {
+  if (method != "Fetch.continueWithAuth") {
+    return {};
+  }
+  const std::string* response =
+      params.FindStringByDottedPath("authChallengeResponse.response");
+  if (!response || *response != "ProvideCredentials") {
+    return {CookieMethodAction::kForward, {}};
+  }
+  if (challenge &&
+      (challenge->proxy || !OutsideSites(&challenge->url, sites))) {
+    return {CookieMethodAction::kForward, {}};
+  }
+  return Refuse(
+      "Fetch.continueWithAuth: credentials for a server outside this "
+      "execution's sites");
+}
+
 void FilterCookies(base::DictValue& result,
                    const std::set<std::string>& sites) {
   base::ListValue* cookies = result.FindList("cookies");

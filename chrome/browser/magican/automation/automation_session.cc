@@ -418,6 +418,24 @@ void AutomationSession::HandleSessionMessage(int id,
                   &session_id);
         return;
       }
+      if (method == "Fetch.continueWithAuth") {
+        const AuthChallenge* challenge = nullptr;
+        auto seen = request_id ? attachment->auth_challenges.find(*request_id)
+                               : attachment->auth_challenges.end();
+        if (seen != attachment->auth_challenges.end()) {
+          challenge = &seen->second;
+        }
+        CookieMethodDecision auth_decision =
+            CheckAuthResponse(method, params, challenge, sites);
+        if (auth_decision.action == CookieMethodAction::kRefuse) {
+          SendError(id, kErrorOutsideLaneSites, auth_decision.reason,
+                    &session_id);
+          return;
+        }
+        if (seen != attachment->auth_challenges.end()) {
+          attachment->auth_challenges.erase(seen);
+        }
+      }
       // These end the pause; a later pause of the same request (response
       // stage) is recorded again.
       if (request_id &&
@@ -914,6 +932,20 @@ void AutomationSession::OnTabMessage(TabChannel* channel,
             attachment->paused_request_urls.begin());
       }
       attachment->paused_request_urls.insert_or_assign(*request_id, *url);
+    }
+  }
+  if (lane_ && params && *method == "Fetch.authRequired") {
+    const std::string* request_id = params->FindString("requestId");
+    const std::string* url = params->FindStringByDottedPath("request.url");
+    const std::string* source =
+        params->FindStringByDottedPath("authChallenge.source");
+    if (request_id && url) {
+      constexpr size_t kMaxAuthChallenges = 256;
+      if (attachment->auth_challenges.size() >= kMaxAuthChallenges) {
+        attachment->auth_challenges.erase(attachment->auth_challenges.begin());
+      }
+      attachment->auth_challenges.insert_or_assign(
+          *request_id, AuthChallenge{*url, source && *source == "Proxy"});
     }
   }
   // Cookie scope B2: other sites' cookies do not ride out on Network events.

@@ -290,6 +290,33 @@ TEST(MagicanCookieScopeTest, OutOfLaneResponseOverridesLoseSetCookie) {
                 .action);
 }
 
+// Self round 3 (independent sweep, I-2): no planting HTTP-auth credentials
+// for other sites.
+TEST(MagicanCookieScopeTest, AuthCredentialsOnlyForProxiesAndLaneServers) {
+  const base::DictValue provide = Dict(
+      R"({"requestId":"1","authChallengeResponse":{)"
+      R"("response":"ProvideCredentials","username":"u","password":"p"}})");
+  const AuthChallenge proxy{"https://bank.com/", /*proxy=*/true};
+  const AuthChallenge lane_server{"https://intranet.example.com/", false};
+  const AuthChallenge other_server{"https://bank.com/", false};
+  auto action = [&](const base::DictValue& params,
+                    const AuthChallenge* challenge) {
+    return CheckAuthResponse("Fetch.continueWithAuth", params, challenge,
+                             kSites)
+        .action;
+  };
+  EXPECT_EQ(CookieMethodAction::kForward, action(provide, &proxy));
+  EXPECT_EQ(CookieMethodAction::kForward, action(provide, &lane_server));
+  EXPECT_EQ(CookieMethodAction::kRefuse, action(provide, &other_server));
+  EXPECT_EQ(CookieMethodAction::kRefuse, action(provide, nullptr));
+  const base::DictValue cancel = Dict(
+      R"({"requestId":"1","authChallengeResponse":{"response":"CancelAuth"}})");
+  EXPECT_EQ(CookieMethodAction::kForward, action(cancel, nullptr));
+  EXPECT_EQ(CookieMethodAction::kNotCookie,
+            CheckAuthResponse("Fetch.continueRequest", provide, nullptr, kSites)
+                .action);
+}
+
 TEST(MagicanCookieScopeTest, EmptyLaneReachesNothing) {
   EXPECT_EQ(CookieMethodAction::kRefuse,
             Action("Network.setCookie",
