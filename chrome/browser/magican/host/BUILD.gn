@@ -14,20 +14,32 @@ source_set("host") {
     "host_gateway_server.h",
     "host_gateway_service.cc",
     "host_gateway_service.h",
+    "host_routes.cc",
+    "host_routes.h",
+    "host_routes_mac.mm",
     "token_files.cc",
     "token_files.h",
   ]
   deps = [
     "//base",
     "//chrome/browser/lifetime:termination_notification",
+    "//chrome/browser/magican/credential:credential",
     "//chrome/browser/magican/settings:core",
     "//crypto",
+  ]
+  frameworks = [
+    "ApplicationServices.framework",
+    "CoreServices.framework",
+    "IOKit.framework",
   ]
 }
 
 source_set("unit_tests") {
   testonly = true
-  sources = [ "host_gateway_unittest.cc" ]
+  sources = [
+    "host_gateway_unittest.cc",
+    "host_routes_unittest.cc",
+  ]
   deps = [
     ":host",
     "//base",

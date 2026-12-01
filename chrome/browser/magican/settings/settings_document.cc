@@ -610,6 +610,66 @@ std::optional<std::string> OkJson(std::string_view document,
       dict, base::JSONWriter::OPTIONS_OMIT_DOUBLE_TYPE_PRESERVATION);
 }
 
+std::optional<int> ParsePort(std::string_view raw) {
+  raw = base::TrimWhitespaceASCII(raw, base::TRIM_ALL);
+  if (raw.empty() || raw.size() > 5 || (raw.size() > 1 && raw.front() == '0')) {
+    return std::nullopt;
+  }
+  int value = 0;
+  for (unsigned char c : raw) {
+    if (c < '0' || c > '9') {
+      return std::nullopt;
+    }
+    value = value * 10 + (c - '0');
+  }
+  if (value < 1 || value > 65535) {
+    return std::nullopt;
+  }
+  return value;
+}
+
+void ApplyString(const Doc& doc,
+                 std::string* dest,
+                 std::string_view section,
+                 std::string_view key) {
+  const Assignment* field = FindField(doc, section, key);
+  if (!field || !field->is_string ||
+      field->decoded.find('\0') != std::string::npos) {
+    return;
+  }
+  *dest = field->decoded;
+}
+
+void ApplyPort(const Doc& doc,
+               int* dest,
+               std::string_view section,
+               std::string_view key) {
+  const Assignment* field = FindField(doc, section, key);
+  if (!field || field->is_string) {
+    return;
+  }
+  if (const std::optional<int> port = ParsePort(RawValue(doc, *field))) {
+    *dest = *port;
+  }
+}
+
+void ApplyBool(const Doc& doc,
+               bool* dest,
+               std::string_view section,
+               std::string_view key) {
+  const Assignment* field = FindField(doc, section, key);
+  if (!field || field->is_string) {
+    return;
+  }
+  const std::string raw =
+      base::TrimWhitespaceASCII(RawValue(doc, *field), base::TRIM_ALL);
+  if (raw == "true") {
+    *dest = true;
+  } else if (raw == "false") {
+    *dest = false;
+  }
+}
+
 // The copied section always ends in a newline, so the following header cannot
 // glue onto the last value when the on-disk section was the end of the file.
 std::string SectionText(const Doc& doc, const Section& section) {
@@ -681,6 +741,29 @@ std::string ReadRuntimeRoot(std::string_view on_disk) {
     return {};
   }
   return root->decoded;
+}
+
+RouteSettings ReadRouteSettings(std::string_view on_disk) {
+  RouteSettings settings;
+  if (on_disk.size() > kMaxSettingsDocumentBytes) {
+    return settings;
+  }
+  std::optional<Doc> doc = Parser(std::string(on_disk)).Parse();
+  if (!doc || DuplicateFields(*doc) || DisallowedApiKeysShape(*doc)) {
+    return settings;
+  }
+  ApplyBool(*doc, &settings.gateway_enabled, "host_gateway", "enabled");
+  ApplyString(*doc, &settings.bind_host, "host_gateway", "bind_host");
+  ApplyPort(*doc, &settings.gateway_port, "host_gateway", "port");
+  ApplyString(*doc, &settings.runtime_url, "host_gateway", "runtime_url");
+  ApplyString(*doc, &settings.local_url, "host_gateway", "local_url");
+  ApplyString(*doc, &settings.ui_url, "host_gateway", "ui_url");
+  ApplyPort(*doc, &settings.magician_port, "network", "magician_port");
+  ApplyPort(*doc, &settings.magicutor_port, "network", "magicutor_port");
+  ApplyString(*doc, &settings.engine_base_url, "network", "engine_base_url");
+  ApplyString(*doc, &settings.speech_helper_bin, "host_gateway",
+              "macos_speech_helper_bin");
+  return settings;
 }
 
 base::expected<DocumentResult, DocumentError> ApplySetSettings(

@@ -19,13 +19,17 @@
 #include <string_view>
 #include <utility>
 
+#include "base/base_paths.h"
 #include "base/containers/span.h"
+#include "base/environment.h"
+#include "base/files/file_path.h"
 #include "base/files/file_util.h"
 #include "base/functional/bind.h"
 #include "base/functional/callback_helpers.h"
 #include "base/logging.h"
 #include "base/memory/ref_counted.h"
 #include "base/memory/scoped_refptr.h"
+#include "base/path_service.h"
 #include "base/posix/eintr_wrapper.h"
 #include "base/strings/strcat.h"
 #include "base/strings/string_number_conversions.h"
@@ -35,7 +39,9 @@
 #include "base/time/time.h"
 #include "chrome/browser/magican/host/forward_table.h"
 #include "chrome/browser/magican/host/host_gateway_request.h"
+#include "chrome/browser/magican/host/host_routes.h"
 #include "chrome/browser/magican/host/token_files.h"
+#include "chrome/browser/magican/settings/settings_store.h"
 
 namespace magican::host {
 namespace {
@@ -144,6 +150,42 @@ bool SendAll(int fd,
   return bytes.empty();
 }
 
+settings::RouteSettings LoadRouteSettings() {
+  std::unique_ptr<base::Environment> env = base::Environment::Create();
+  base::FilePath home;
+  if (const auto value = env->GetVar("HOME"); value && !value->empty()) {
+    const base::FilePath from_env(*value);
+    if (from_env.IsAbsolute()) {
+      home = from_env;
+    }
+  }
+  if (home.empty()) {
+    base::PathService::Get(base::DIR_HOME, &home);
+  }
+  if (home.empty() || !home.IsAbsolute()) {
+    return {};
+  }
+  const auto document =
+      settings::ReadConfigFile(settings::ConfigPathForHome(home, "macos"));
+  if (!document.has_value()) {
+    return {};
+  }
+  return settings::ReadRouteSettings(*document);
+}
+
+void SendJson(int fd,
+              int wake,
+              int status,
+              std::string_view reason,
+              std::string_view body) {
+  const std::string reply = base::StrCat(
+      {"HTTP/1.1 ", base::NumberToString(status), " ", reason,
+       "\r\nContent-Type: application/json\r\nContent-Length: ",
+       base::NumberToString(body.size()), "\r\nConnection: close\r\n\r\n",
+       body});
+  SendAll(fd, reply, wake, base::TimeTicks::Now() + kIoDeadline);
+}
+
 void SendError(int fd,
                int wake,
                std::string_view status,
@@ -157,6 +199,23 @@ void SendError(int fd,
                     base::NumberToString(body.size()),
                     "\r\nConnection: close\r\n\r\n", body});
   SendAll(fd, reply, wake, base::TimeTicks::Now() + kIoDeadline);
+}
+
+void ServeChecked(int fd, int wake, const GatewayRequestHead& head) {
+  const settings::RouteSettings settings = LoadRouteSettings();
+  PermissionWords words;
+  // The accept loop already dropped a non-loopback peer. Probes run only
+  // for the permissions route, and only once that route is checked in.
+  if (head.method == "GET" && head.path == "/host/permissions/status") {
+    words = ReadPermissionWords(settings);
+  }
+  const std::optional<RouteReply> reply =
+      ReplyForRoute(head.method, head.path, true, settings, words);
+  if (!reply) {
+    SendError(fd, wake, "502 Bad Gateway", "browser handler unavailable");
+    return;
+  }
+  SendJson(fd, wake, reply->status, reply->reason, reply->body);
 }
 
 base::ScopedFD ConnectToDesktop(int wake, base::TimeTicks deadline) {
@@ -271,7 +330,11 @@ void ServeConnection(base::ScopedFD fd,
       break;
   }
   if (checked) {
-    SendError(fd.get(), wake, "502 Bad Gateway", "browser handler unavailable");
+    const auto head = ParseGatewayRequestHead(request);
+    if (!head.has_value()) {
+      return;
+    }
+    ServeChecked(fd.get(), wake, *head);
     return;
   }
   ForwardRequest(fd.get(), request, wake);
