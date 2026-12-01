@@ -1,0 +1,37 @@
+# Copyright 2026 The Chromium Authors
+# Use of this source code is governed by a BSD-style license that can be
+# found in the LICENSE file.
+
+assert(is_mac)
+
+source_set("host") {
+  sources = [
+    "forward_table.cc",
+    "forward_table.h",
+    "host_gateway_request.cc",
+    "host_gateway_request.h",
+    "host_gateway_server.cc",
+    "host_gateway_server.h",
+    "host_gateway_service.cc",
+    "host_gateway_service.h",
+    "token_files.cc",
+    "token_files.h",
+  ]
+  deps = [
+    "//base",
+    "//chrome/browser/lifetime:termination_notification",
+    "//chrome/browser/magican/settings:core",
+    "//crypto",
+  ]
+}
+
+source_set("unit_tests") {
+  testonly = true
+  sources = [ "host_gateway_unittest.cc" ]
+  deps = [
+    ":host",
+    "//base",
+    "//chrome/browser/magican/settings:core",
+    "//testing/gtest",
+  ]
+}
