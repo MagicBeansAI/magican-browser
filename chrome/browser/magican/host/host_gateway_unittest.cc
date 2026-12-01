@@ -130,6 +130,28 @@ TEST(HostGatewayTest, RuntimeRootComesFromDecodedSettings) {
                   .empty());
 }
 
+TEST(HostGatewayTest, FailedPublicationLeavesExemptAdmissionOpen) {
+  base::ScopedTempDir root;
+  ASSERT_TRUE(root.CreateUniqueTempDir());
+  const auto run = root.GetPath().AppendASCII("run");
+  ASSERT_TRUE(base::CreateDirectory(run));
+  ASSERT_TRUE(base::SetPosixFilePermissions(run, 0770));
+  EXPECT_FALSE(PublishGatewayTokens(root.GetPath()).has_value());
+
+  auto health = ParseGatewayRequestHead("GET /health HTTP/1.1\r\n\r\n");
+  auto guarded = ParseGatewayRequestHead(
+      "GET /host/imessage/status HTTP/1.1\r\nx-magician-host-token: old"
+      "\r\n\r\n");
+  ASSERT_TRUE(health.has_value());
+  ASSERT_TRUE(guarded.has_value());
+  EXPECT_EQ(RequestAdmission::kAllowed, AdmitGatewayRequest(*health, "", ""));
+  EXPECT_EQ(RequestAdmission::kHostToken,
+            AdmitGatewayRequest(*guarded, "", ""));
+
+  ASSERT_TRUE(base::SetPosixFilePermissions(run, 0700));
+  EXPECT_TRUE(PublishGatewayTokens(root.GetPath()).has_value());
+}
+
 TEST(HostGatewayTest, OperatorMarkerAndPrivateTokenRotation) {
   base::ScopedTempDir root;
   ASSERT_TRUE(root.CreateUniqueTempDir());
