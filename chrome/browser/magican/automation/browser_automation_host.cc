@@ -31,12 +31,14 @@
 #include "chrome/browser/ui/tabs/tab_strip_model.h"
 #include "components/tab_groups/tab_group_color.h"
 #include "components/tab_groups/tab_group_visual_data.h"
+#include "components/tabs/public/tab_group.h"
 #include "components/tabs/public/tab_interface.h"
 #include "content/public/browser/devtools_agent_host.h"
 #include "content/public/browser/navigation_handle.h"
 #include "content/public/browser/render_frame_host.h"
 #include "content/public/browser/web_contents.h"
 #include "content/public/browser/web_contents_observer.h"
+#include "ui/base/base_window.h"
 #include "ui/base/page_transition_types.h"
 #include "ui/base/window_open_disposition.h"
 #include "ui/gfx/geometry/rect.h"
@@ -409,8 +411,12 @@ content::WebContents* BrowserAutomationHost::OpenInNewSurface(
   BrowserWindowCreateParams create_params(BrowserWindowInterface::TYPE_NORMAL,
                                           *profile,
                                           /*from_user_gesture=*/false);
+  // Only the size is the extension's (windows.create with width and height,
+  // automation_surface.js:25); the browser places the window.
   create_params.initial_bounds =
       gfx::Rect(0, 0, kOwnWindowWidth, kOwnWindowHeight);
+  create_params.initial_origin_specified =
+      BrowserWindowCreateParams::ValueSpecified::kUnspecified;
   BrowserWindowInterface* window =
       CreateBrowserWindow(std::move(create_params));
   if (!window) {
@@ -422,6 +428,11 @@ content::WebContents* BrowserAutomationHost::OpenInNewSurface(
   params.window_action = NavigateParams::WindowAction::kShowWindowInactive;
   Navigate(&params);
   content::WebContents* contents = params.navigated_or_inserted_contents;
+  if (!contents || params.browser != window) {
+    // Nothing opened in the new window: it would stay hidden and empty.
+    window->GetWindow()->Close();
+    return contents;
+  }
   LaneSurface surface;
   surface.window = window->GetSessionID();
   if (window->GetTabStripModel()->SupportsTabGroups()) {
@@ -510,12 +521,20 @@ void BrowserAutomationHost::RetitleGroup(const std::string& lane) {
   if (!window || !surfaces_[lane].group) {
     return;
   }
-  window->GetTabStripModel()->ChangeTabGroupVisuals(
-      *surfaces_[lane].group,
-      tab_groups::TabGroupVisualData(
-          GroupTitle(DefaultLaneLabel(lane),
-                     MarkFor(registry_.observers().GetStatus(lane))),
-          kGroupColors[GroupColorIndex(lane)]));
+  // Only the title changes, as the extension's tabGroups.update({title})
+  // did (automation_surface.js:250-258): the user's colour and collapsed
+  // state stay.
+  TabStripModel* strip = window->GetTabStripModel();
+  const tab_groups::TabGroupId group = *surfaces_[lane].group;
+  tab_groups::TabGroupVisualData visuals =
+      *strip->group_model()->GetTabGroup(group)->visual_data();
+  const std::u16string title = GroupTitle(
+      DefaultLaneLabel(lane), MarkFor(registry_.observers().GetStatus(lane)));
+  if (visuals.title() == title) {
+    return;
+  }
+  visuals.SetTitle(title);
+  strip->ChangeTabGroupVisuals(group, std::move(visuals));
 }
 
 void BrowserAutomationHost::ReleaseLaneSurface(
