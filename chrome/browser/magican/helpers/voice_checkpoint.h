@@ -51,6 +51,7 @@ class VoiceCheckpoint {
   bool Start(const Request& request);
   bool Poll(const Request& request, const SendEvent& event);
   void OnEvent(const Message& message);
+  void Control(VoiceControl control);
   bool active() const { return active_; }
 
  private:
@@ -60,6 +61,7 @@ class VoiceCheckpoint {
   bool SendGesture(VoiceGesture gesture, const SendEvent& event);
   void BeginTransport(bool require_hold);
   bool FinishTransportStart(const Request& request, const SendEvent& event);
+  void ReceiveNoteChunk(const base::DictValue& payload);
 
   std::string duty_;
   std::string wake_phrase_;
@@ -74,6 +76,10 @@ class VoiceCheckpoint {
   bool wake_pending_ = false;
   const bool show_transcript_;
   std::optional<std::string> pending_transcript_;
+  std::string note_id_;
+  std::string note_wav_;
+  base::TimeTicks note_deadline_;
+  bool uploading_note_ = false;
 };
 
 }  // namespace magican::helpers

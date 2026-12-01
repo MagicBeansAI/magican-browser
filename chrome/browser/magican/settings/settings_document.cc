@@ -726,6 +726,17 @@ std::optional<VoiceSettings> ReadVoiceSettings(std::string_view on_disk) {
       !read("orb", "voice_mode", settings.orb_mode)) {
     return std::nullopt;
   }
+  for (const auto& [key, value] :
+       {std::pair{"retain_voice_note_audio", &settings.retain_audio},
+        std::pair{"output_muted", &settings.output_muted}}) {
+    if (const auto* field = FindField(*doc, "voice", key)) {
+      const auto raw = RawValue(*doc, *field);
+      if (raw != "true" && raw != "false") {
+        return std::nullopt;
+      }
+      *value = raw == "true";
+    }
+  }
   if (settings.engine_origin.empty()) {
     int port = 3002;
     if (const auto* field = FindField(*doc, "network", "magician_port");

@@ -208,3 +208,14 @@ control stream. Cancel, transport failure, engine changes and helper loss
 revoke the turn and clear buffered output. The transport closes its socket
 and attempts deletion of the bound session. The supervisor still launches
 under the existing helper checkpoint gate during coexistence.
+
+The `note` checkpoint duty captures a bounded mono WAV after engine and
+microphone admission. Signed events carry ordered chunks tied to the
+browser-generated recording ID. The browser assembles only the active note
+and uploads it as multipart to the bound engine with its thread and retention
+setting. The nested helper voice library must include recording ID support.
+
+Live capture derives its half-duplex mode from the selected voice mode. The
+transport can gate input, clear buffered audio, mute output, interrupt the
+current response or yield playback to Tutor. A failed wake turn attempts to
+rearm the configured detector after cancellation.

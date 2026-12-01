@@ -76,6 +76,8 @@ struct VoiceSettings {
   std::string realtime_profile = "voice_realtime_openai_backend";
   std::string ptt_mode = "recording";
   std::string orb_mode = "hands_free";
+  bool retain_audio = false;
+  bool output_muted = false;
 
   bool operator==(const VoiceSettings&) const = default;
 };

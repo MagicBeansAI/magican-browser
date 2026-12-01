@@ -532,7 +532,8 @@ class SupervisorMac final : public Supervisor {
         voice_duty_(std::move(voice_duty)),
         wake_phrase_(std::move(wake_phrase)),
         desktop_duties_(desktop_duties) {
-    if (voice_duty_ == "ptt" || voice_duty_ == "speech") {
+    if (voice_duty_ == "ptt" || voice_duty_ == "speech" ||
+        voice_duty_ == "note") {
       gesture_tap_ = VoiceGestureTap::Create(
           right_option, base::BindRepeating(&GestureQueue::Push, gestures_));
     }

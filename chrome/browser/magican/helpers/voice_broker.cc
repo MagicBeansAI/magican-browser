@@ -41,6 +41,11 @@ std::optional<BrowserVoiceEndpoint> GetBrowserVoiceEndpoint(
       case BrowserVoiceOperation::kVoiceNoteEvent:
         return BrowserVoiceEndpoint{
             "POST", base::StrCat({kMedia, "/voice-notes/events"})};
+      case BrowserVoiceOperation::kReadDefaultThread:
+        return BrowserVoiceEndpoint{
+            "GET", "/api/magician/v2/ui-threads/desktop-general"};
+      case BrowserVoiceOperation::kCreateDefaultThread:
+        return BrowserVoiceEndpoint{"POST", "/api/magician/v2/ui-threads"};
       default:
         return std::nullopt;
     }

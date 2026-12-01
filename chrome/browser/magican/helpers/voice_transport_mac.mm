@@ -10,6 +10,7 @@
 #include <algorithm>
 #include <atomic>
 #include <deque>
+#include <iterator>
 #include <memory>
 #include <optional>
 #include <string>
@@ -23,6 +24,8 @@
 #include "base/json/json_reader.h"
 #include "base/json/json_writer.h"
 #include "base/memory/ref_counted.h"
+#include "base/no_destructor.h"
+#include "base/strings/strcat.h"
 #include "base/strings/string_util.h"
 #include "base/strings/sys_string_conversions.h"
 #include "base/synchronization/lock.h"
@@ -30,6 +33,7 @@
 #include "chrome/browser/magican/credential/credential_mac.h"
 #include "chrome/browser/magican/credential/credential_policy.h"
 #include "chrome/browser/magican/helpers/voice_broker.h"
+#include "chrome/browser/magican/helpers/wire.h"
 #include "chrome/browser/magican/settings/settings_store.h"
 #include "crypto/hash.h"
 #include "url/gurl.h"
@@ -47,6 +51,8 @@ constexpr auto kHeartbeat = base::Seconds(20);
 class Turn : public base::RefCountedThreadSafe<Turn> {
  public:
   VoiceConnectionState state() const { return state_.load(); }
+  void SetHalfDuplex(bool value) { half_duplex_.store(value); }
+  bool half_duplex() const { return half_duplex_.load(); }
   bool stopped() const {
     return state() == VoiceConnectionState::kIdle ||
            state() == VoiceConnectionState::kFailed;
@@ -107,6 +113,7 @@ class Turn : public base::RefCountedThreadSafe<Turn> {
 
   std::atomic<VoiceConnectionState> state_{VoiceConnectionState::kStarting};
   std::atomic_size_t pending_audio_{0};
+  std::atomic_bool half_duplex_{false};
   base::Lock lock_;
   std::deque<VoiceOutput> output_ GUARDED_BY(lock_);
 };
@@ -116,7 +123,9 @@ struct Selection {
   credential::ApiOrigin origin;
   decltype(crypto::hash::Sha256(std::string_view())) credential_tag;
 
-  bool operator==(const Selection&) const = default;
+  bool SameOwner(const Selection& other) const {
+    return origin == other.origin && credential_tag == other.credential_tag;
+  }
 };
 
 std::optional<Selection> ReadSelection(std::string& bearer) {
@@ -171,7 +180,20 @@ std::optional<std::string> StreamingMode(std::string_view mode) {
   return std::nullopt;
 }
 
-enum class HttpStep { kRegister, kHeartbeat, kDelete };
+enum class HttpStep {
+  kCheckDefaultThread,
+  kCreateDefaultThread,
+  kRegister,
+  kHeartbeat,
+  kDelete,
+  kNote
+};
+
+const std::string& PresenceSession() {
+  static const base::NoDestructor<std::string> id(
+      base::Uuid::GenerateRandomV4().AsLowercaseString());
+  return *id;
+}
 
 struct PendingFrame {
   NSURLSessionWebSocketMessage* __strong message;
@@ -183,6 +205,7 @@ struct PendingFrame {
 
 using magican::helpers::BrowserVoiceOperation;
 using magican::helpers::GetBrowserVoiceEndpoint;
+using magican::helpers::VoiceControl;
 using magican::helpers::VoiceOutput;
 using magican::helpers::VoiceStart;
 using namespace magican::helpers::voice_detail;
@@ -195,12 +218,19 @@ using namespace magican::helpers::voice_detail;
 - (void)engageWithDeadline:(base::TimeTicks)deadline;
 - (void)audio:(std::string)pcm deadline:(base::TimeTicks)deadline;
 - (void)releaseWithDeadline:(base::TimeTicks)deadline;
+- (void)control:(VoiceControl)control;
+- (void)uploadNote:(std::string)wav;
+- (void)noteEvent:(BOOL)started;
 - (void)close:(BOOL)failed;
 @end
 
 @interface MagicanBrowserVoiceConnection ()
+- (void)startMedia;
 - (NSMutableURLRequest*)request:(BrowserVoiceOperation)op;
 - (void)http:(HttpStep)step json:(base::DictValue)json;
+- (void)sendHttp:(NSMutableURLRequest*)request
+            step:(HttpStep)step
+    limitSeconds:(int64_t)limit;
 - (void)tick;
 - (void)dispose;
 - (void)command:(std::string_view)kind payload:(base::DictValue)payload;
@@ -228,6 +258,9 @@ using namespace magican::helpers::voice_detail;
   HttpStep step_;
   NSInteger http_status_;
   bool continuous_;
+  bool note_;
+  bool output_muted_;
+  bool tutor_focus_;
   bool closing_;
   bool sending_;
   bool output_open_;
@@ -254,14 +287,19 @@ using namespace magican::helpers::voice_detail;
     return;
   }
   continuous_ = start == VoiceStart::kWake;
+  note_ = start == VoiceStart::kNote;
   auto mode = StreamingMode(continuous_ ? selected_->config.orb_mode
                                         : selected_->config.ptt_mode);
-  if (!mode) {
+  if (!mode && !note_) {
     std::ranges::fill(base::span(token), '\0');
     [self close:YES];
     return;
   }
-  mode_ = std::move(*mode);
+  if (mode) {
+    mode_ = std::move(*mode);
+  }
+  turn_->SetHalfDuplex(mode_ == "hands_free");
+  output_muted_ = selected_->config.output_muted;
   token.insert(0, "Bearer ");
   authorization_ = base::SysUTF8ToNSString(token);
   std::ranges::fill(base::span(token), '\0');
@@ -279,22 +317,11 @@ using namespace magican::helpers::voice_detail;
   session_ = [NSURLSession sessionWithConfiguration:config
                                            delegate:self
                                       delegateQueue:delegate];
-  auto registration =
-      base::DictValue()
-          .Set("surface_type", "tray_macos")
-          .Set("transport", "websocket")
-          .Set("source_surface", "global_live_ptt")
-          .Set("thread_id", selected_->config.thread)
-          .Set("display_label", "Magican Browser Live PTT")
-          .Set("capabilities", base::DictValue()
-                                   .Set("mic", true)
-                                   .Set("realtime_voice", true)
-                                   .Set("provider_tts", true))
-          .Set("permissions", base::DictValue()
-                                  .Set("mic", "granted")
-                                  .Set("transcription", "granted")
-                                  .Set("raw_media_persistence", "denied"));
-  [self http:HttpStep::kRegister json:std::move(registration)];
+  if (selected_->config.thread == "desktop-general") {
+    [self http:HttpStep::kCheckDefaultThread json:base::DictValue()];
+  } else {
+    [self startMedia];
+  }
   if (closing_) {
     return;
   }
@@ -307,6 +334,37 @@ using namespace magican::helpers::voice_detail;
     [weak tick];
   });
   dispatch_activate(timer_);
+}
+
+- (void)startMedia {
+  if (closing_ || turn_->stopped() || base::TimeTicks::Now() >= deadline_) {
+    [self close:!turn_->stopped()];
+    return;
+  }
+  auto registration =
+      base::DictValue()
+          .Set("surface_type", "tray_macos")
+          .Set("transport", "websocket")
+          .Set("source_surface", "global_live_ptt")
+          .Set("thread_id", selected_->config.thread)
+          .Set("presence_session_id", PresenceSession())
+          .Set("display_label", "Magican Browser Live PTT")
+          .Set("capabilities", base::DictValue()
+                                   .Set("mic", true)
+                                   .Set("realtime_voice", true)
+                                   .Set("provider_tts", true))
+          .Set("permissions", base::DictValue()
+                                  .Set("mic", "granted")
+                                  .Set("transcription", "granted")
+                                  .Set("raw_media_persistence", "denied"));
+  if (note_) {
+    turn_->Ready();
+  } else {
+    [self http:HttpStep::kRegister json:std::move(registration)];
+    if (closing_) {
+      return;
+    }
+  }
 }
 
 - (NSMutableURLRequest*)request:(BrowserVoiceOperation)op {
@@ -340,6 +398,12 @@ using namespace magican::helpers::voice_detail;
 - (void)http:(HttpStep)step json:(base::DictValue)json {
   BrowserVoiceOperation op;
   switch (step) {
+    case HttpStep::kCheckDefaultThread:
+      op = BrowserVoiceOperation::kReadDefaultThread;
+      break;
+    case HttpStep::kCreateDefaultThread:
+      op = BrowserVoiceOperation::kCreateDefaultThread;
+      break;
     case HttpStep::kRegister:
       op = BrowserVoiceOperation::kStartSession;
       break;
@@ -349,6 +413,8 @@ using namespace magican::helpers::voice_detail;
     case HttpStep::kDelete:
       op = BrowserVoiceOperation::kEndSession;
       break;
+    case HttpStep::kNote:
+      return;
   }
   auto* request = [self request:op];
   auto data = base::WriteJson(json);
@@ -361,23 +427,98 @@ using namespace magican::helpers::voice_detail;
     return;
   }
   request.timeoutInterval = step == HttpStep::kRegister ? 12 : 5;
-  if (step != HttpStep::kDelete) {
+  if (step != HttpStep::kDelete && step != HttpStep::kCheckDefaultThread) {
     request.HTTPBody = [NSData dataWithBytes:data->data() length:data->size()];
     [request setValue:@"application/json" forHTTPHeaderField:@"Content-Type"];
   }
+  [self sendHttp:request
+              step:step
+      limitSeconds:step == HttpStep::kRegister ? 12 : 5];
+}
+
+- (void)sendHttp:(NSMutableURLRequest*)request
+            step:(HttpStep)step
+    limitSeconds:(int64_t)limit {
   step_ = step;
   http_status_ = 0;
   body_ = [[NSMutableData alloc] init];
   http_ = [session_ dataTaskWithRequest:request];
   [http_ resume];
-  // The request timeout is an inactivity timeout. Bound a slow-drip
-  // response and a closing registration independently of that timeout.
+  // Bound slow-drip responses as well as inactivity.
   __weak NSURLSessionDataTask* weak_task = http_;
-  const int64_t limit = step == HttpStep::kRegister ? 12 : 5;
   dispatch_after(dispatch_time(DISPATCH_TIME_NOW, limit * NSEC_PER_SEC), queue_,
                  ^{
                    [weak_task cancel];
                  });
+}
+
+- (void)uploadNote:(std::string)wav {
+  if (closing_ || turn_->stopped() || !note_ || http_) {
+    return;
+  }
+  std::string token;
+  auto current = ReadSelection(token);
+  std::ranges::fill(base::span(token), '\0');
+  if (!current || !selected_->SameOwner(*current)) {
+    [self close:YES];
+    return;
+  }
+  auto* request = [self request:BrowserVoiceOperation::kVoiceNote];
+  if (!request || wav.size() <= 44 ||
+      wav.size() > magican::helpers::kMaxVoiceNoteBytes ||
+      !wav.starts_with("RIFF") || wav.compare(8, 4, "WAVE") != 0) {
+    [self close:YES];
+    return;
+  }
+  const auto boundary = base::Uuid::GenerateRandomV4().AsLowercaseString();
+  auto body = base::StrCat(
+      {"--", boundary,
+       "\r\nContent-Disposition: form-data; name=\"file\"; "
+       "filename=\"voice-note.wav\"\r\nContent-Type: audio/wav\r\n\r\n"});
+  body.append(wav);
+  body.append("\r\n");
+  const std::pair<std::string_view, std::string_view> fields[] = {
+      {"thread_id", selected_->config.thread},
+      {"source_surface", "global_voice_note"},
+      {"mode", "ask"},
+      {"presence_session_id", PresenceSession()},
+      {"retain_audio", selected_->config.retain_audio ? "true" : "false"}};
+  for (const auto& [name, value] : fields) {
+    base::StrAppend(
+        &body, {"--", boundary, "\r\nContent-Disposition: form-data; name=\"",
+                name, "\"\r\n\r\n", value, "\r\n"});
+  }
+  base::StrAppend(&body, {"--", boundary, "--\r\n"});
+  request.timeoutInterval = 120;
+  [request setValue:base::SysUTF8ToNSString("multipart/form-data; boundary=" +
+                                            boundary)
+      forHTTPHeaderField:@"Content-Type"];
+  request.HTTPBody = [NSData dataWithBytes:body.data() length:body.size()];
+  [self sendHttp:request step:HttpStep::kNote limitSeconds:120];
+}
+
+- (void)noteEvent:(BOOL)started {
+  if (closing_ || turn_->stopped() || !note_) {
+    return;
+  }
+  auto* request = [self request:BrowserVoiceOperation::kVoiceNoteEvent];
+  auto json = base::WriteJson(
+      base::DictValue()
+          .Set("event_type", started ? "media.voice_note.recording_started"
+                                     : "media.voice_note.recording_stopped")
+          .Set("payload", base::DictValue()
+                              .Set("thread_id", selected_->config.thread)
+                              .Set("presence_session_id", PresenceSession())
+                              .Set("source_surface", "global_voice_note")));
+  if (!request || !json) {
+    return;
+  }
+  request.timeoutInterval = 5;
+  [request setValue:@"application/json" forHTTPHeaderField:@"Content-Type"];
+  request.HTTPBody = [NSData dataWithBytes:json->data() length:json->size()];
+  NSURLSessionDataTask* task = [session_ dataTaskWithRequest:request];
+  // A lifecycle receipt is best effort. The delegate refuses its body.
+  [task resume];
 }
 
 - (void)tick {
@@ -392,9 +533,19 @@ using namespace magican::helpers::voice_detail;
   std::string token;
   auto current = ReadSelection(token);
   std::ranges::fill(base::span(token), '\0');
-  if (current != selected_) {
+  if (!current || !selected_->SameOwner(*current) ||
+      (!note_ && (current->config.thread != selected_->config.thread ||
+                  current->config.realtime_profile !=
+                      selected_->config.realtime_profile ||
+                  current->config.ptt_mode != selected_->config.ptt_mode ||
+                  current->config.orb_mode != selected_->config.orb_mode))) {
     [self close:YES];
     return;
+  }
+  if (current->config.output_muted != selected_->config.output_muted) {
+    selected_->config.output_muted = current->config.output_muted;
+    [self control:current->config.output_muted ? VoiceControl::kMuteOutput
+                                               : VoiceControl::kUnmuteOutput];
   }
   if (!id_.empty() && !http_ && now >= next_heartbeat_) {
     next_heartbeat_ = now + kHeartbeat;
@@ -491,7 +642,43 @@ using namespace magican::helpers::voice_detail;
     [self dispose];
     return;
   }
+  if (step_ == HttpStep::kCheckDefaultThread ||
+      step_ == HttpStep::kCreateDefaultThread) {
+    if (turn_->stopped()) {
+      [self close:NO];
+    } else if (step_ == HttpStep::kCheckDefaultThread && !error &&
+               http_status_ == 404) {
+      [self http:HttpStep::kCreateDefaultThread
+            json:base::DictValue()
+                     .Set("id", "desktop-general")
+                     .Set("name", "Desktop")];
+    } else {
+      [self startMedia];
+    }
+    return;
+  }
   const bool ok = !error && http_status_ >= 200 && http_status_ < 300;
+  if (step_ == HttpStep::kNote) {
+    const auto result =
+        ok && body_.length
+            ? base::JSONReader::ReadDict(
+                  std::string_view(static_cast<const char*>(body_.bytes),
+                                   body_.length),
+                  base::JSON_PARSE_RFC)
+            : std::nullopt;
+    const auto* transcript =
+        result ? result->FindString("transcript") : nullptr;
+    if (!transcript || transcript->size() > 8 * 1024 || turn_->stopped()) {
+      [self close:YES];
+      return;
+    }
+    turn_->Push({VoiceOutput::Kind::kTranscript, *transcript});
+    closing_ = true;
+    dispatch_source_cancel(timer_);
+    timer_ = nil;
+    [self dispose];
+    return;
+  }
   if (step_ == HttpStep::kHeartbeat) {
     if (!ok) {
       [self close:YES];
@@ -591,6 +778,51 @@ using namespace magican::helpers::voice_detail;
     [self command:"ptt.release" payload:base::DictValue()];
   } else if (!closing_) {
     [self close:YES];
+  }
+}
+
+- (void)control:(VoiceControl)control {
+  if (closing_) {
+    return;
+  }
+  switch (control) {
+    case VoiceControl::kMuteInput:
+      if (!note_) {
+        auto first = std::next(outbound_.begin(), sending_ ? 1 : 0);
+        outbound_.erase(std::remove_if(first, outbound_.end(),
+                                       [self](const auto& frame) {
+                                         if (frame.audio) {
+                                           self->turn_->ReleaseAudio();
+                                         }
+                                         return frame.audio;
+                                       }),
+                        outbound_.end());
+        [self command:"input.clear" payload:base::DictValue()];
+      }
+      return;
+    case VoiceControl::kUnmuteInput:
+      return;
+    case VoiceControl::kInterrupt:
+      if (!note_) {
+        [self command:"response.interrupt" payload:base::DictValue()];
+      }
+      break;
+    case VoiceControl::kMuteOutput:
+      output_muted_ = true;
+      break;
+    case VoiceControl::kUnmuteOutput:
+      output_muted_ = false;
+      return;
+    case VoiceControl::kTutorFocus:
+      tutor_focus_ = true;
+      break;
+    case VoiceControl::kTutorBlur:
+      tutor_focus_ = false;
+      return;
+  }
+  output_open_ = false;
+  if (!note_) {
+    turn_->Push({VoiceOutput::Kind::kClear, {}});
   }
 }
 
@@ -698,7 +930,8 @@ using namespace magican::helpers::voice_detail;
     }
     if (*kind == "session.ready") {
       turn_->Ready();
-    } else if (*kind == "audio.output.started") {
+    } else if (*kind == "audio.output.started" && !output_muted_ &&
+               !tutor_focus_) {
       output_open_ = true;
       if (!turn_->Push({VoiceOutput::Kind::kBegin, {}})) {
         [self close:YES];
@@ -740,7 +973,7 @@ class MacBrowserVoiceTransport final : public BrowserVoiceTransport {
 
   bool Begin(VoiceStart start, base::TimeTicks deadline) override {
     if (turn_ && turn_->state() == VoiceConnectionState::kReady &&
-        start == start_) {
+        start == start_ && start != VoiceStart::kNote) {
       turn_->Starting();
       auto* connection = connection_;
       dispatch_async(queue_, ^{
@@ -764,7 +997,47 @@ class MacBrowserVoiceTransport final : public BrowserVoiceTransport {
     return turn_ ? turn_->state() : VoiceConnectionState::kIdle;
   }
 
+  bool half_duplex() const override { return turn_ && turn_->half_duplex(); }
+
+  void Control(VoiceControl control) override {
+    if (control == VoiceControl::kMuteInput ||
+        control == VoiceControl::kUnmuteInput) {
+      input_muted_ = control == VoiceControl::kMuteInput;
+    }
+    if (state() == VoiceConnectionState::kReady) {
+      auto* connection = connection_;
+      dispatch_async(queue_, ^{
+        [connection control:control];
+      });
+    }
+  }
+
+  void NoteEvent(bool started) override {
+    if (state() == VoiceConnectionState::kReady &&
+        start_ == VoiceStart::kNote) {
+      auto* connection = connection_;
+      dispatch_async(queue_, ^{
+        [connection noteEvent:started];
+      });
+    }
+  }
+
+  bool SubmitNote(std::string wav) override {
+    if (state() != VoiceConnectionState::kReady ||
+        start_ != VoiceStart::kNote) {
+      return false;
+    }
+    auto* connection = connection_;
+    dispatch_async(queue_, ^{
+      [connection uploadNote:wav];
+    });
+    return true;
+  }
+
   bool SendAudio(std::string_view pcm, base::TimeTicks deadline) override {
+    if (input_muted_) {
+      return true;
+    }
     std::string bytes;
     if (state() != VoiceConnectionState::kReady || pcm.size() > 1280 ||
         !base::Base64Decode(pcm, &bytes) || bytes.empty() ||
@@ -811,6 +1084,7 @@ class MacBrowserVoiceTransport final : public BrowserVoiceTransport {
   scoped_refptr<Turn> turn_;
   MagicanBrowserVoiceConnection* __strong connection_ = nil;
   VoiceStart start_ = VoiceStart::kHold;
+  bool input_muted_ = false;
 };
 
 }  // namespace

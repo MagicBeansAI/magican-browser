@@ -6,6 +6,7 @@
 
 #include <utility>
 
+#include "base/base64.h"
 #include "base/logging.h"
 #include "base/uuid.h"
 
@@ -101,12 +102,12 @@ bool VoiceCheckpoint::Start(const Request& request) {
 
   active_ = true;
   gestures_->Clear();
-  if (duty_ == "ptt" || duty_ == "wake") {
+  if (duty_ == "ptt" || duty_ == "wake" || duty_ == "note") {
     auto factory = GetBrowserVoiceTransportFactory();
     if (factory) {
       transport_ = factory.Run();
     }
-    if (!transport_ && duty_ == "ptt") {
+    if (!transport_ && duty_ != "wake") {
       LOG(WARNING) << "Magican Live PTT browser transport is unavailable";
     }
   }
@@ -127,10 +128,14 @@ bool VoiceCheckpoint::Start(const Request& request) {
 
 bool VoiceCheckpoint::SendGesture(VoiceGesture gesture,
                                   const SendEvent& event) {
-  return event.Run({Message::Kind::kEvent, 0, "voice.gesture",
-                    base::DictValue()
-                        .Set("lease", lease_)
-                        .Set("gesture", GestureName(gesture))});
+  auto params = base::DictValue()
+                    .Set("lease", lease_)
+                    .Set("gesture", GestureName(gesture));
+  if (gesture == VoiceGesture::kHoldStart && transport_) {
+    params.Set("half_duplex", transport_->half_duplex());
+  }
+  return event.Run(
+      {Message::Kind::kEvent, 0, "voice.gesture", std::move(params)});
 }
 
 bool VoiceCheckpoint::HandleGesture(VoiceGesture gesture,
@@ -156,9 +161,32 @@ bool VoiceCheckpoint::HandleGesture(VoiceGesture gesture,
     if (transport_) {
       transport_->Close();
     }
-    return SendGesture(gesture, event);
+    if (duty_ == "note") {
+      uploading_note_ = false;
+      note_wav_.clear();
+      if (note_id_.empty()) {
+        return true;
+      }
+      return request
+          .Run("voice.note.cancel",
+               base::DictValue()
+                   .Set("lease", lease_)
+                   .Set("note_id", std::exchange(note_id_, {})))
+          .has_value();
+    }
+    if (!SendGesture(gesture, event)) {
+      return false;
+    }
+    if (duty_ == "wake" && !wake_phrase_.empty()) {
+      return request
+          .Run("voice.wake.arm", base::DictValue()
+                                     .Set("lease", lease_)
+                                     .Set("phrase", wake_phrase_))
+          .has_value();
+    }
+    return true;
   }
-  if (duty_ == "ptt" && !transport_) {
+  if ((duty_ == "ptt" || duty_ == "note") && !transport_) {
     return true;
   }
   if (gesture == VoiceGesture::kHoldRelease) {
@@ -166,10 +194,26 @@ bool VoiceCheckpoint::HandleGesture(VoiceGesture gesture,
       starting_hold_.reset();
       transport_->Close();
     }
-    return !capturing_ || SendGesture(gesture, event);
+    if (!capturing_) {
+      return true;
+    }
+    if (duty_ == "note") {
+      capturing_ = false;
+      note_deadline_ = base::TimeTicks::Now() + base::Seconds(10);
+      const auto result = request.Run(
+          "voice.note.finish",
+          base::DictValue().Set("lease", lease_).Set("note_id", note_id_));
+      if (Accepted(result)) {
+        transport_->NoteEvent(/*started=*/false);
+      } else {
+        pending_cancel_ = true;
+      }
+      return result.has_value();
+    }
+    return SendGesture(gesture, event);
   }
-  if (starting_hold_.has_value() || capturing_ || microphone_prompt_ ||
-      !gestures_->Holding()) {
+  if (starting_hold_.has_value() || capturing_ || !note_id_.empty() ||
+      microphone_prompt_ || !gestures_->Holding()) {
     return true;
   }
 
@@ -208,8 +252,10 @@ void VoiceCheckpoint::BeginTransport(bool require_hold) {
   if (!transport_ || starting_hold_.has_value()) {
     return;
   }
-  if (transport_->Begin(require_hold ? VoiceStart::kHold : VoiceStart::kWake,
-                        base::TimeTicks::Now() + base::Seconds(15))) {
+  const auto start = duty_ == "note" ? VoiceStart::kNote
+                     : require_hold  ? VoiceStart::kHold
+                                     : VoiceStart::kWake;
+  if (transport_->Begin(start, base::TimeTicks::Now() + base::Seconds(15))) {
     starting_hold_ = require_hold;
   }
 }
@@ -221,6 +267,24 @@ bool VoiceCheckpoint::FinishTransportStart(const Request& request,
     return true;
   }
   const bool require_hold = *std::exchange(starting_hold_, std::nullopt);
+  if (require_hold && !gestures_->Holding()) {
+    transport_->Close();
+    return true;
+  }
+  if (duty_ == "note") {
+    note_id_ = base::Uuid::GenerateRandomV4().AsLowercaseString();
+    note_wav_.clear();
+    note_deadline_ = base::TimeTicks::Now() + base::Seconds(119);
+    const auto response = request.Run(
+        "voice.note.start",
+        base::DictValue().Set("lease", lease_).Set("note_id", note_id_));
+    capturing_ = Accepted(response);
+    pending_cancel_ = !capturing_;
+    if (capturing_) {
+      transport_->NoteEvent(/*started=*/true);
+    }
+    return response.has_value();
+  }
   const auto output =
       request.Run("voice.output.start", base::DictValue().Set("lease", lease_));
   if (!output) {
@@ -235,7 +299,8 @@ bool VoiceCheckpoint::FinishTransportStart(const Request& request,
 }
 
 bool VoiceCheckpoint::Poll(const Request& request, const SendEvent& event) {
-  if (!active_ || (duty_ != "ptt" && duty_ != "speech" && duty_ != "wake")) {
+  if (!active_ || (duty_ != "ptt" && duty_ != "speech" && duty_ != "wake" &&
+                   duty_ != "note")) {
     return true;
   }
   if (std::exchange(wake_pending_, false) && !capturing_) {
@@ -254,6 +319,15 @@ bool VoiceCheckpoint::Poll(const Request& request, const SendEvent& event) {
                                              .Set("text", std::move(*text))
                                              .Set("final_caption", true)))) {
       return false;
+    }
+  }
+  if (!note_id_.empty() && base::TimeTicks::Now() >= note_deadline_) {
+    if (capturing_) {
+      if (!HandleGesture(VoiceGesture::kHoldRelease, request, event)) {
+        return false;
+      }
+    } else {
+      pending_cancel_ = true;
     }
   }
   if (std::exchange(pending_cancel_, false) &&
@@ -292,11 +366,11 @@ bool VoiceCheckpoint::Poll(const Request& request, const SendEvent& event) {
         break;
       case VoiceOutput::Kind::kPcm:
         method = "voice.output.audio";
-        if (next->pcm_base64.empty() || next->pcm_base64.size() > 28'000) {
+        if (next->data.empty() || next->data.size() > 28'000) {
           pending_cancel_ = true;
           return true;
         }
-        params.Set("pcm", std::move(next->pcm_base64));
+        params.Set("pcm", std::move(next->data));
         break;
       case VoiceOutput::Kind::kEnd:
         method = "voice.output.end";
@@ -304,6 +378,13 @@ bool VoiceCheckpoint::Poll(const Request& request, const SendEvent& event) {
       case VoiceOutput::Kind::kClear:
         method = "voice.output.clear";
         break;
+      case VoiceOutput::Kind::kTranscript:
+        uploading_note_ = false;
+        note_id_.clear();
+        if (show_transcript_) {
+          pending_transcript_ = std::move(next->data);
+        }
+        continue;
     }
     auto reply = request.Run(method, std::move(params));
     if (!reply) {
@@ -315,6 +396,39 @@ bool VoiceCheckpoint::Poll(const Request& request, const SendEvent& event) {
     }
   }
   return true;
+}
+
+void VoiceCheckpoint::Control(VoiceControl control) {
+  if (transport_) {
+    transport_->Control(control);
+  }
+}
+
+void VoiceCheckpoint::ReceiveNoteChunk(const base::DictValue& payload) {
+  const auto* id = payload.FindString("note_id");
+  if (capturing_ || uploading_note_ || note_id_.empty() || !id ||
+      *id != note_id_) {
+    return;
+  }
+  const auto offset = payload.FindInt("offset");
+  const auto* encoded = payload.FindString("wav");
+  const auto done = payload.FindBool("done");
+  std::string part;
+  if (!offset || *offset < 0 ||
+      static_cast<size_t>(*offset) != note_wav_.size() || !encoded ||
+      encoded->size() > kVoiceNoteChunkBytes / 3 * 4 ||
+      !base::Base64Decode(*encoded, &part) || part.empty() ||
+      part.size() > kMaxVoiceNoteBytes - note_wav_.size() ||
+      !done.has_value()) {
+    pending_cancel_ = true;
+    return;
+  }
+  note_wav_.append(part);
+  if (*done) {
+    uploading_note_ = transport_->SubmitNote(std::exchange(note_wav_, {}));
+    note_deadline_ = base::TimeTicks::Now() + base::Seconds(122);
+    pending_cancel_ = !uploading_note_;
+  }
 }
 
 void VoiceCheckpoint::OnEvent(const Message& message) {
@@ -331,6 +445,8 @@ void VoiceCheckpoint::OnEvent(const Message& message) {
              message.name == "voice.wake") {
     VLOG(1) << "Magican helper detected the configured wake phrase";
     wake_pending_ = true;
+  } else if (duty_ == "note" && message.name == "voice.note.chunk") {
+    ReceiveNoteChunk(message.payload);
   } else if (duty_ == "speech" && message.name == "voice.transcript") {
     const auto* transcript = message.payload.FindString("transcript");
     if (show_transcript_ && transcript && transcript->size() <= 8 * 1024) {
