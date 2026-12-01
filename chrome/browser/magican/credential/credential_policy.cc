@@ -238,6 +238,14 @@ std::string EngineKeychainAccount(const ApiOrigin& origin) {
   return Blake3Hex(CanonicalEngineOrigin(origin));
 }
 
+std::string SetupKeychainAccount(const ApiOrigin& origin) {
+  const std::string serialized = CanonicalEdgeOrigin(origin);
+  if (serialized.empty()) {
+    return std::string();
+  }
+  return Blake3Hex(serialized);
+}
+
 std::string CanonicalEdgeOrigin(const ApiOrigin& origin) {
   const std::string spec = CanonicalEngineOrigin(origin);
   const GURL url{std::string_view(spec)};
