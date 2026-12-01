@@ -13,6 +13,7 @@
 
 #include <algorithm>
 #include <array>
+#include <atomic>
 #include <limits>
 #include <memory>
 #include <optional>
@@ -64,6 +65,7 @@ namespace {
 constexpr base::TimeDelta kLaunchTimeout = base::Seconds(10);
 constexpr base::TimeDelta kPingInterval = base::Seconds(10);
 constexpr base::TimeDelta kPingTimeout = base::Seconds(3);
+constexpr base::TimeDelta kEngineScopeInterval = base::Seconds(1);
 constexpr base::TimeDelta kStableRun = base::Seconds(30);
 constexpr base::TimeDelta kInitialBackoff = base::Seconds(1);
 constexpr base::TimeDelta kMaxBackoff = base::Seconds(30);
@@ -210,6 +212,8 @@ bool EmptyResult(const std::optional<Message>& reply) {
          reply->payload.empty();
 }
 
+enum class EngineScopeState { kCurrent, kChecking, kRevoked };
+
 bool Supervise(Channel& channel,
                int control_fd,
                NSRunningApplication* app,
@@ -262,6 +266,14 @@ bool Supervise(Channel& channel,
     }
     ++id;
   }
+  const auto engine_scope =
+      duty_queue ? BindHelperEngineScope() : base::RepeatingCallback<bool()>();
+  using EngineScopeStatus = base::RefCountedData<std::atomic<EngineScopeState>>;
+  const auto engine_scope_status =
+      engine_scope ? base::MakeRefCounted<EngineScopeStatus>(
+                         std::in_place, EngineScopeState::kCurrent)
+                   : nullptr;
+  auto next_scope_check = base::TimeTicks::Now() + kEngineScopeInterval;
   auto stage = duty_queue && surface_label == "overlay"
                    ? GetScreenCaptureStager()
                    : ScreenCaptureStager();
@@ -413,6 +425,29 @@ bool Supervise(Channel& channel,
     return result;
   };
   while (connected && !ControlClosed(control_fd)) {
+    if (engine_scope_status) {
+      const auto state = engine_scope_status->data.load();
+      if (state == EngineScopeState::kRevoked) {
+        break;
+      }
+      if (state == EngineScopeState::kCurrent &&
+          base::TimeTicks::Now() >= next_scope_check) {
+        next_scope_check = base::TimeTicks::Now() + kEngineScopeInterval;
+        engine_scope_status->data.store(EngineScopeState::kChecking);
+        if (!base::ThreadPool::PostTask(
+                FROM_HERE, {base::MayBlock(), base::TaskPriority::USER_VISIBLE},
+                base::BindOnce(
+                    [](scoped_refptr<EngineScopeStatus> status,
+                       base::RepeatingCallback<bool()> scope) {
+                      status->data.store(scope.Run()
+                                             ? EngineScopeState::kCurrent
+                                             : EngineScopeState::kRevoked);
+                    },
+                    engine_scope_status, engine_scope))) {
+          break;
+        }
+      }
+    }
     speech_wake->Drain();
     if (!std::ranges::all_of(speech, [&](HostSpeechClient& slot) {
           return slot.Poll(channel, request_voice);

@@ -199,4 +199,23 @@ ScreenCaptureStager MakeConfiguredCaptureStager() {
       std::move(*origin), *tag);
 }
 
+base::RepeatingCallback<bool()> BindHelperEngineScope() {
+  auto origin = ConfiguredEngine();
+  std::optional<SessionTag> tag;
+  if (origin) {
+    tag = CaptureCredentialTag(*origin,
+                               credential::EngineKeychainAccount(*origin));
+  }
+  return base::BindRepeating(
+      [](const std::optional<credential::ApiOrigin>& admitted,
+         const std::optional<SessionTag>& tag) {
+        const auto current = ConfiguredEngine();
+        return current == admitted &&
+               (!current || CaptureCredentialTag(
+                                *current, credential::EngineKeychainAccount(
+                                              *current)) == tag);
+      },
+      std::move(origin), tag);
+}
+
 }  // namespace magican::helpers

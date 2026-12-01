@@ -109,6 +109,9 @@ payloads. The browser can route draw, draw status and assist-open through
 the signed connection after the host gateway's per-route cutover. Tauri
 serves all three routes before that gate. A disconnected helper resolves
 queued work as unavailable without replaying it against a later lease.
+Periodic checks compare the configured engine and existing login session off
+the supervisor loop. A change closes the signed connection, clears pending
+work and releases its surface leases before a new helper attempt.
 
 Draw uses the shared Rust geometry and reveal timing and the existing AppKit
 draw window. Draw and Assist open lazily under a dedicated lease. Assist
