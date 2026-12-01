@@ -21,6 +21,7 @@
 #include "chrome/browser/magican/automation/surface_title.h"
 #include "chrome/browser/magican/automation/tab_attachment.h"
 #include "chrome/browser/magican/automation/url_policy.h"
+#include "chrome/browser/magican/automation/user_input.h"
 #include "chrome/browser/profiles/profile.h"
 #include "chrome/browser/profiles/profile_manager.h"
 #include "chrome/browser/ui/browser_window/public/browser_window_interface.h"
@@ -42,6 +43,8 @@
 #include "content/public/browser/render_frame_host.h"
 #include "content/public/browser/web_contents.h"
 #include "content/public/browser/web_contents_observer.h"
+#include "third_party/blink/public/common/frame/user_activation_state.h"
+#include "third_party/blink/public/common/input/web_input_event.h"
 #include "ui/base/base_window.h"
 #include "ui/base/mojom/window_show_state.mojom.h"
 #include "ui/base/page_transition_types.h"
@@ -146,7 +149,22 @@ class BrowserAutomationHost::TabWatcher : public content::WebContentsObserver {
     if (started_from_context_menu || !renderer_initiated) {
       return;
     }
+    // SD7: so is a page the user's own gesture opened, a middle- or
+    // Cmd-click included: their latest input reached the tab without
+    // DevTools' kFromDebugger marker, within the activation lifespan.
+    if (OpenedByUser(last_interaction_, base::TimeTicks::Now(),
+                     blink::kActivationLifespan)) {
+      return;
+    }
     owner_->OnPopupOpened(tab_, new_contents);
+  }
+
+  // SD7: the tab's latest user-interaction input, and whether DevTools
+  // injected it (a lane's Input.dispatch*) or the user made it.
+  void DidGetUserInteraction(const blink::WebInputEvent& event) override {
+    last_interaction_ = TabInteraction{
+        (event.GetModifiers() & blink::WebInputEvent::kFromDebugger) != 0,
+        base::TimeTicks::Now()};
   }
 
   // Cookie scope B2: every document a frame of the tab commits, main frame
@@ -166,6 +184,7 @@ class BrowserAutomationHost::TabWatcher : public content::WebContentsObserver {
  private:
   const raw_ptr<BrowserAutomationHost> owner_;
   const TabKey tab_;
+  std::optional<TabInteraction> last_interaction_;
 };
 
 // Watches a popup that window.open created before it had a tab:
