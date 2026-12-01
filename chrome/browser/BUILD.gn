@@ -5445,6 +5445,7 @@ if (!is_android) {
         "//chrome/app:command_ids",
         "//chrome/browser/history",
         "//chrome/browser/lifetime",
+        "//chrome/browser/magican/edge",
         "//chrome/browser/profiles:profile",
         "//chrome/browser/ui/cocoa",
         "//chrome/browser/ui/views/profiles:profile_picker_view",

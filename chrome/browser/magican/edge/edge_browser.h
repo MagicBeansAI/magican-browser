@@ -10,6 +10,7 @@
 
 #include "base/callback_list.h"
 #include "base/functional/callback.h"
+#include "base/functional/callback_helpers.h"
 #include "chrome/browser/magican/edge/edge_service.h"
 
 class Profile;
@@ -37,6 +38,9 @@ class EdgeBrowserPlatform : public EdgeCredentialReader {
 
 void RegisterEdgeBrowserPlatform(std::unique_ptr<EdgeBrowserPlatform> platform);
 void MaybeStartEdgeBrowser(ProfileManager& profiles);
+base::ScopedClosureRunner OverrideEdgeBrowserForTesting(
+    ProfileManager& profiles,
+    std::unique_ptr<EdgeBrowserPlatform> platform);
 EdgeService* GetEdgeSettingsService(Profile& profile);
 
 // The platform router forwards to the normal Desktop handler while Desktop

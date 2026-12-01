@@ -7,6 +7,7 @@
 #include <optional>
 #include <utility>
 
+#include "base/check.h"
 #include "base/functional/bind.h"
 #include "base/memory/raw_ptr.h"
 #include "base/no_destructor.h"
@@ -153,7 +154,12 @@ class EdgeBrowser final : public ProfileManagerObserver,
 EdgeBrowser::EdgeBrowser() = default;
 EdgeBrowser::~EdgeBrowser() = default;
 
+EdgeBrowser* browser_for_testing = nullptr;
+
 EdgeBrowser& BrowserState() {
+  if (browser_for_testing) {
+    return *browser_for_testing;
+  }
   static base::NoDestructor<EdgeBrowser> state;
   return *state;
 }
@@ -167,6 +173,19 @@ void RegisterEdgeBrowserPlatform(
 
 void MaybeStartEdgeBrowser(ProfileManager& profiles) {
   BrowserState().Start(profiles);
+}
+
+base::ScopedClosureRunner OverrideEdgeBrowserForTesting(
+    ProfileManager& profiles,
+    std::unique_ptr<EdgeBrowserPlatform> platform) {
+  CHECK(!browser_for_testing);
+  auto state = std::make_unique<EdgeBrowser>();
+  browser_for_testing = state.get();
+  state->Register(std::move(platform));
+  state->Start(profiles);
+  return base::ScopedClosureRunner(base::BindOnce(
+      [](std::unique_ptr<EdgeBrowser>) { browser_for_testing = nullptr; },
+      std::move(state)));
 }
 
 EdgeService* GetEdgeSettingsService(Profile& profile) {
