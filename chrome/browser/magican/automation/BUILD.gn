@@ -32,6 +32,8 @@ source_set("core") {
     "surface_title.h",
     "url_policy.cc",
     "url_policy.h",
+    "user_input.cc",
+    "user_input.h",
     "world_guard.cc",
     "world_guard.h",
   ]
@@ -61,6 +63,7 @@ source_set("unit_tests") {
     "nul_framing_unittest.cc",
     "surface_title_unittest.cc",
     "url_policy_unittest.cc",
+    "user_input_unittest.cc",
     "world_guard_unittest.cc",
   ]
   deps = [
@@ -127,6 +130,7 @@ source_set("automation") {
     "//components/tab_groups",
     "//components/tabs:public",
     "//content/public/browser",
+    "//third_party/blink/public/common:headers",
     "//ui/base",
     "//ui/display",
     "//url",
