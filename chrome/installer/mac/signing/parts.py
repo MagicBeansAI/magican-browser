@@ -167,6 +167,7 @@ def get_parts(config):
             '{.app_product}.app/Contents/Helpers/Magican Helper.app'.format(config),
             'ai.magicbeans.magican.desktop-helper',
             options=CodeSignOptions.FULL_HARDENED_RUNTIME_OPTIONS,
+            entitlements='voice-entitlements.plist',
             verify_options=verify_options,
         )
 
@@ -301,9 +302,29 @@ async def sign_chrome(paths, config, sign_framework=False):
     if 'privileged-helper' in parts:
         signing.sign_part(paths, config, parts['privileged-helper'])
 
-    # This helper is inside the outer app, outside the shared framework.
+    # The optional voice payload is inside the accessory app. Sign its
+    # unchanged Swift executable and Vosk library before sealing that app.
     if 'magican-desktop-helper' in parts:
-        signing.sign_part(paths, config, parts['magican-desktop-helper'])
+        helper = parts['magican-desktop-helper']
+        for relative, identifier, entitlements in (
+            ('Contents/MacOS/magician-macos-speech-helper.bin',
+             'ai.magicbeans.magican.desktop-helper.speech',
+             'voice-entitlements.plist'),
+            ('Contents/Frameworks/libvosk.dylib',
+             'ai.magicbeans.magican.desktop-helper.vosk', None),
+        ):
+            path = os.path.join(helper.path, relative)
+            if commands.file_exists(os.path.join(paths.work, path)):
+                signing.sign_part(
+                    paths, config,
+                    CodeSignedProduct(
+                        path,
+                        identifier,
+                        options=CodeSignOptions.FULL_HARDENED_RUNTIME_OPTIONS,
+                        sign_with_identifier=True,
+                        entitlements=entitlements,
+                    ))
+        signing.sign_part(paths, config, helper)
 
     # Sign the outer app bundle.
     signing.sign_part(paths, config, parts['app'])
