@@ -5,6 +5,7 @@
 #import <AppKit/AppKit.h>
 #include <dispatch/dispatch.h>
 
+#include <string>
 #include <utility>
 
 #include "base/at_exit.h"
@@ -27,6 +28,13 @@ void Serve(const base::FilePath& path, int pid) {
     return;
   }
 
+  auto owner_lock = ReceiveOwnerLock(peer.get(), deadline);
+  if (!owner_lock.is_valid()) {
+    return;
+  }
+  // The kernel closes this reference at process exit, after AppKit teardown.
+  // The browser may have already lost its reference if it crashed.
+  static_cast<void>(owner_lock.release());
   Channel channel(std::move(peer));
   auto hello = channel.Receive(deadline);
   if (!hello || hello->kind != Message::Kind::kRequest ||
@@ -53,6 +61,14 @@ void Serve(const base::FilePath& path, int pid) {
       constexpr auto kReplyTimeout = base::Seconds(3);
       deadline = base::TimeTicks::Now() + kReplyTimeout;
       Message reply{Message::Kind::kResult, request->id, {}, {}};
+      if (request->name == "stop" && request->payload.empty()) {
+        dispatch_sync(dispatch_get_main_queue(), ^{
+          CloseSurfaces();
+        });
+        channel.Send(reply, deadline);
+        return;
+      }
+
       if (request->name.starts_with("surface.")) {
         // All window and WebKit state belongs to the AppKit thread. If it
         // stops responding, the browser's I/O deadline still ends the peer.
@@ -66,6 +82,15 @@ void Serve(const base::FilePath& path, int pid) {
         reply.payload.Set("code", "unsupported_method");
       }
       if (!channel.Send(reply, deadline)) {
+        return;
+      }
+      const std::string* state = reply.payload.FindString("state");
+      const std::string* label = request->payload.FindString("label");
+      if (reply.kind == Message::Kind::kResult && state && label &&
+          !channel.Send(
+              {Message::Kind::kEvent, 0, "surface.state",
+               base::DictValue().Set("label", *label).Set("state", *state)},
+              deadline)) {
         return;
       }
     }

@@ -33,9 +33,9 @@ struct Listener {
 // sequence. The private, per-launch socket path is removed with the listener.
 std::unique_ptr<Listener> CreateListener();
 
-// The browser sends the NSWorkspace PID once over its private control pair.
-// A closed control pair cancels launch and later socket I/O.
-pid_t WaitForLaunchPid(int control_fd, base::TimeTicks deadline);
+// Closing the browser end cancels the attempt and wakes its worker.
+bool ControlClosed(int control_fd);
+
 base::ScopedFD AcceptPeer(const Listener& listener,
                           pid_t pid,
                           int cancel_fd,
@@ -43,6 +43,15 @@ base::ScopedFD AcceptPeer(const Listener& listener,
 base::ScopedFD ConnectToBrowser(const base::FilePath& path,
                                 pid_t pid,
                                 base::TimeTicks deadline);
+
+// Transfers a reference to the locked file description after mutual peer
+// authentication. The helper holds it until the process exits, even if its
+// browser dies. The descriptor is carried before the JSON handshake.
+bool ShareOwnerLock(int peer_fd,
+                    int owner_fd,
+                    int cancel_fd,
+                    base::TimeTicks deadline);
+base::ScopedFD ReceiveOwnerLock(int peer_fd, base::TimeTicks deadline);
 
 // Requires a peer admitted by AcceptPeer or ConnectToBrowser. A failed read or
 // write ends the channel. cancel_fd is borrowed for the Channel's lifetime.
@@ -52,8 +61,9 @@ class Channel {
   ~Channel();
 
   bool Send(const Message& message, base::TimeTicks deadline);
-  std::optional<Message> Receive(base::TimeTicks deadline);
-  bool IdleFor(base::TimeDelta duration);
+  std::optional<Message> Receive(base::TimeTicks deadline,
+                                 bool* timed_out = nullptr);
+  void DetachCancellation();
 
  private:
   base::ScopedFD socket_;

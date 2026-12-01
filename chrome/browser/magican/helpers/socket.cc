@@ -20,12 +20,15 @@
 #include <array>
 #include <string_view>
 #include <utility>
+#include <vector>
 
 #include "base/apple/scoped_cftyperef.h"
 #include "base/containers/span.h"
 #include "base/mac/process_requirement.h"
 #include "base/numerics/safe_conversions.h"
 #include "base/posix/eintr_wrapper.h"
+#include "base/posix/unix_domain_socket.h"
+#include "chrome/common/chrome_version.h"
 
 namespace magican::helpers {
 
@@ -181,14 +184,9 @@ std::unique_ptr<Listener> CreateListener() {
   return listener;
 }
 
-pid_t WaitForLaunchPid(int control_fd, base::TimeTicks deadline) {
-  pid_t pid = 0;
-  if (Wait(control_fd, POLLIN, -1, deadline) != WaitResult::kReady ||
-      HANDLE_EINTR(recv(control_fd, &pid, sizeof(pid), MSG_DONTWAIT)) !=
-          static_cast<ssize_t>(sizeof(pid))) {
-    return 0;
-  }
-  return pid;
+bool ControlClosed(int control_fd) {
+  pollfd control = {control_fd, POLLIN, 0};
+  return HANDLE_EINTR(poll(&control, 1, 0)) != 0;
 }
 
 base::ScopedFD AcceptPeer(const Listener& listener,
@@ -228,10 +226,34 @@ base::ScopedFD ConnectToBrowser(const base::FilePath& path,
       return {};
     }
   }
-  if (!CheckPeer(peer.get(), pid, kBrowserSigningId)) {
+  if (!CheckPeer(peer.get(), pid, MAC_BUNDLE_IDENTIFIER_STRING)) {
     return {};
   }
   return peer;
+}
+
+bool ShareOwnerLock(int peer_fd,
+                    int owner_fd,
+                    int cancel_fd,
+                    base::TimeTicks deadline) {
+  const std::array<uint8_t, 1> marker = {'L'};
+  return Wait(peer_fd, POLLOUT, cancel_fd, deadline) == WaitResult::kReady &&
+         base::UnixDomainSocket::SendMsg(peer_fd, marker, {owner_fd});
+}
+
+base::ScopedFD ReceiveOwnerLock(int peer_fd, base::TimeTicks deadline) {
+  if (Wait(peer_fd, POLLIN, -1, deadline) != WaitResult::kReady) {
+    return {};
+  }
+  std::array<uint8_t, 1> marker;
+  std::vector<base::ScopedFD> files;
+  if (base::UnixDomainSocket::RecvMsg(peer_fd, marker, &files) != 1 ||
+      marker[0] != 'L' || files.size() != 1 ||
+      !OwnerOnly(files[0].get(), S_IFREG, 0600) ||
+      fcntl(files[0].get(), F_SETFD, FD_CLOEXEC) != 0) {
+    return {};
+  }
+  return std::move(files[0]);
 }
 
 Channel::Channel(base::ScopedFD socket, int cancel_fd)
@@ -257,7 +279,11 @@ bool Channel::Send(const Message& message, base::TimeTicks deadline) {
   return remaining.empty();
 }
 
-std::optional<Message> Channel::Receive(base::TimeTicks deadline) {
+std::optional<Message> Channel::Receive(base::TimeTicks deadline,
+                                        bool* timed_out) {
+  if (timed_out) {
+    *timed_out = false;
+  }
   size_t scanned = 0;
   for (;;) {
     const size_t end = pending_.find('\0', scanned);
@@ -266,9 +292,14 @@ std::optional<Message> Channel::Receive(base::TimeTicks deadline) {
       pending_.erase(0, end + 1);
       return message;
     }
-    if (pending_.size() > kMaxFrameBytes ||
-        Wait(socket_.get(), POLLIN, cancel_fd_, deadline) !=
-            WaitResult::kReady) {
+    if (pending_.size() > kMaxFrameBytes) {
+      return std::nullopt;
+    }
+    const auto status = Wait(socket_.get(), POLLIN, cancel_fd_, deadline);
+    if (status != WaitResult::kReady) {
+      if (timed_out) {
+        *timed_out = status == WaitResult::kTimeout;
+      }
       return std::nullopt;
     }
     std::array<char, 4096> buffer;
@@ -282,10 +313,8 @@ std::optional<Message> Channel::Receive(base::TimeTicks deadline) {
   }
 }
 
-bool Channel::IdleFor(base::TimeDelta duration) {
-  return pending_.empty() &&
-         Wait(socket_.get(), POLLIN, cancel_fd_,
-              base::TimeTicks::Now() + duration) == WaitResult::kTimeout;
+void Channel::DetachCancellation() {
+  cancel_fd_ = -1;
 }
 
 }  // namespace magican::helpers

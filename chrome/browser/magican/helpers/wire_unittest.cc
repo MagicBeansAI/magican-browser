@@ -4,6 +4,8 @@
 
 #include "chrome/browser/magican/helpers/wire.h"
 
+#include <fcntl.h>
+#include <sys/file.h>
 #include <sys/socket.h>
 #include <unistd.h>
 
@@ -13,6 +15,7 @@
 #include <utility>
 
 #include "base/files/scoped_file.h"
+#include "base/files/scoped_temp_dir.h"
 #include "base/time/time.h"
 #include "chrome/browser/magican/helpers/socket.h"
 #include "testing/gtest/include/gtest/gtest.h"
@@ -70,18 +73,44 @@ TEST(HelperWireTest, ReadsConsecutiveFramesFromOneConnection) {
   EXPECT_EQ(second->name, "ready");
 }
 
-TEST(HelperWireTest, LaunchControlReportsPidAndCancelsOnClose) {
+TEST(HelperWireTest, SharedOwnerLockSurvivesBrowserReference) {
+  base::ScopedTempDir dir;
+  ASSERT_TRUE(dir.CreateUniqueTempDir());
+  const auto path = dir.GetPath().Append("owner");
+  base::ScopedFD browser_lock(
+      open(path.value().c_str(), O_CREAT | O_RDWR, 0600));
+  ASSERT_TRUE(browser_lock.is_valid());
+  ASSERT_EQ(flock(browser_lock.get(), LOCK_EX | LOCK_NB), 0);
+
   std::array<int, 2> pair;
   ASSERT_EQ(socketpair(AF_UNIX, SOCK_STREAM, 0, pair.data()), 0);
-  base::ScopedFD browser(pair[0]);
-  base::ScopedFD worker(pair[1]);
-  const pid_t pid = 123;
-  ASSERT_EQ(write(browser.get(), &pid, sizeof(pid)),
-            static_cast<ssize_t>(sizeof(pid)));
+  base::ScopedFD sender(pair[0]);
+  base::ScopedFD receiver(pair[1]);
   const auto deadline = base::TimeTicks::Now() + base::Seconds(1);
-  EXPECT_EQ(WaitForLaunchPid(worker.get(), deadline), pid);
-  browser.reset();
-  EXPECT_EQ(WaitForLaunchPid(worker.get(), deadline), 0);
+  ASSERT_TRUE(ShareOwnerLock(sender.get(), browser_lock.get(), -1, deadline));
+  auto helper_lock = ReceiveOwnerLock(receiver.get(), deadline);
+  ASSERT_TRUE(helper_lock.is_valid());
+  browser_lock.reset();
+
+  base::ScopedFD next_browser(open(path.value().c_str(), O_RDWR));
+  ASSERT_TRUE(next_browser.is_valid());
+  EXPECT_NE(flock(next_browser.get(), LOCK_EX | LOCK_NB), 0);
+  helper_lock.reset();
+  EXPECT_EQ(flock(next_browser.get(), LOCK_EX | LOCK_NB), 0);
+}
+
+TEST(HelperWireTest, DistinguishesIdleTimeoutFromClosedChannel) {
+  std::array<int, 2> pair;
+  ASSERT_EQ(socketpair(AF_UNIX, SOCK_STREAM, 0, pair.data()), 0);
+  base::ScopedFD writer(pair[0]);
+  Channel channel{base::ScopedFD(pair[1])};
+  bool timed_out = false;
+  EXPECT_FALSE(channel.Receive(base::TimeTicks::Now(), &timed_out));
+  EXPECT_TRUE(timed_out);
+  writer.reset();
+  EXPECT_FALSE(
+      channel.Receive(base::TimeTicks::Now() + base::Seconds(1), &timed_out));
+  EXPECT_FALSE(timed_out);
 }
 
 TEST(HelperWireTest, ReplyKindIsPreserved) {

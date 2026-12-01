@@ -32,6 +32,7 @@ source_set("ipc") {
     "wire.h",
   ]
   public_deps = [ "//base" ]
+  deps = [ "//chrome/common:version_header" ]
   frameworks = [
     "CoreFoundation.framework",
     "Security.framework",

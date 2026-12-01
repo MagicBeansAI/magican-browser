@@ -25,14 +25,20 @@
 #include "base/files/file_path.h"
 #include "base/files/scoped_file.h"
 #include "base/functional/bind.h"
+#include "base/functional/callback_helpers.h"
 #include "base/logging.h"
+#include "base/memory/ref_counted.h"
 #include "base/memory/weak_ptr.h"
 #include "base/posix/eintr_wrapper.h"
+#include "base/process/process.h"
 #include "base/strings/strcat.h"
 #include "base/strings/string_number_conversions.h"
 #include "base/strings/sys_string_conversions.h"
+#include "base/synchronization/lock.h"
+#include "base/synchronization/waitable_event.h"
 #include "base/task/bind_post_task.h"
 #include "base/task/thread_pool.h"
+#include "base/threading/platform_thread.h"
 #include "base/threading/scoped_blocking_call.h"
 #include "base/time/time.h"
 #include "base/timer/timer.h"
@@ -50,38 +56,135 @@ constexpr base::TimeDelta kStableRun = base::Seconds(30);
 constexpr base::TimeDelta kInitialBackoff = base::Seconds(1);
 constexpr base::TimeDelta kMaxBackoff = base::Seconds(30);
 
-bool ResultFor(const std::optional<Message>& reply, int id) {
-  return reply && reply->kind == Message::Kind::kResult && reply->id == id &&
+constexpr base::TimeDelta kStopGrace = base::Milliseconds(750);
+constexpr base::TimeDelta kLaunchPoll = base::Milliseconds(100);
+
+void WaitForDeath(NSRunningApplication* app) {
+  if (!app || app.isTerminated || app.processIdentifier <= 0) {
+    return;
+  }
+  // Use Launch Services' identity-bearing object to signal. The kernel
+  // process wait works even if the browser UI run loop is shutting down.
+  base::Process process = base::Process::Open(app.processIdentifier);
+  [app forceTerminate];
+  while (!app.isTerminated &&
+         !process.WaitForExitWithTimeout(base::Seconds(1), nullptr)) {
+    base::PlatformThread::Sleep(kLaunchPoll);
+  }
+}
+
+class LaunchState : public base::RefCountedThreadSafe<LaunchState> {
+ public:
+  explicit LaunchState(base::ScopedFD owner) : owner_(std::move(owner)) {}
+
+  bool CanLaunch() {
+    base::AutoLock lock(lock_);
+    return !stopped_;
+  }
+
+  void Complete(NSRunningApplication* app) {
+    {
+      base::AutoLock lock(lock_);
+      if (!stopped_) {
+        app_ = app;
+        completed_.Signal();
+        return;
+      }
+    }
+    // The worker timed out or quit while Launch Services was still working.
+    // Keep this attempt's lock until the exact returned app has exited.
+    const auto state = base::WrapRefCounted(this);
+    dispatch_async(dispatch_get_global_queue(QOS_CLASS_UTILITY, 0), ^{
+      @autoreleasepool {
+        state->Reap(app);
+      }
+    });
+  }
+
+  NSRunningApplication* WaitForApp(int control_fd, base::TimeTicks deadline) {
+    while (!ControlClosed(control_fd)) {
+      const auto remaining = deadline - base::TimeTicks::Now();
+      if (!remaining.is_positive()) {
+        break;
+      }
+      if (completed_.TimedWait(std::min(remaining, kLaunchPoll))) {
+        base::AutoLock lock(lock_);
+        return app_;
+      }
+    }
+    return nil;
+  }
+
+  void Stop() {
+    NSRunningApplication* app = nil;
+    {
+      base::AutoLock lock(lock_);
+      stopped_ = true;
+      app = app_;
+      app_ = nil;
+    }
+    Reap(app);
+  }
+
+  int owner_fd() const { return owner_.get(); }
+
+ private:
+  friend class base::RefCountedThreadSafe<LaunchState>;
+  ~LaunchState() = default;
+
+  void Reap(NSRunningApplication* app) { WaitForDeath(app); }
+
+  const base::ScopedFD owner_;
+  base::Lock lock_;
+  NSRunningApplication* __strong app_ GUARDED_BY(lock_) = nil;
+  bool stopped_ GUARDED_BY(lock_) = false;
+  base::WaitableEvent completed_;
+};
+
+void DispatchEvent(const Message& message) {
+  if (message.name == "surface.state") {
+    const std::string* label = message.payload.FindString("label");
+    const std::string* state = message.payload.FindString("state");
+    if (label && state) {
+      VLOG(1) << "Magican desktop helper surface " << *label << ": " << *state;
+    }
+  }
+  // Future event names do not invalidate the authenticated session.
+}
+
+std::optional<Message> ReceiveReply(Channel& channel,
+                                    int id,
+                                    base::TimeTicks deadline) {
+  while (base::TimeTicks::Now() < deadline) {
+    auto frame = channel.Receive(deadline);
+    if (!frame) {
+      break;
+    }
+    if (frame->kind == Message::Kind::kEvent) {
+      DispatchEvent(*frame);
+      continue;
+    }
+    if (frame->id == id && (frame->kind == Message::Kind::kResult ||
+                            frame->kind == Message::Kind::kError)) {
+      return frame;
+    }
+    break;
+  }
+  return std::nullopt;
+}
+
+bool EmptyResult(const std::optional<Message>& reply) {
+  return reply && reply->kind == Message::Kind::kResult &&
          reply->payload.empty();
 }
 
-bool RunAttempt(
-    base::ScopedFD control,
-    base::DictValue checkpoint_surface,
-    base::OnceCallback<void(base::FilePath, base::TimeTicks)> launch) {
-  base::ScopedBlockingCall blocking(FROM_HERE, base::BlockingType::WILL_BLOCK);
-  auto listener = CreateListener();
-  if (!listener) {
-    return false;
-  }
-  const auto launch_deadline = base::TimeTicks::Now() + kLaunchTimeout;
-  std::move(launch).Run(listener->socket_path, launch_deadline);
-  const pid_t pid = WaitForLaunchPid(control.get(), launch_deadline);
-  if (pid <= 0) {
-    return false;
-  }
-
+bool Supervise(Channel& channel,
+               int control_fd,
+               NSRunningApplication* app,
+               base::DictValue checkpoint_surface) {
   auto deadline = base::TimeTicks::Now() + kHandshakeTimeout;
-  auto peer = AcceptPeer(*listener, pid, control.get(), deadline);
-  if (!peer.is_valid()) {
-    return false;
-  }
-  // The connection is exclusive. Keep the ownership lock but stop accepting
-  // further connections for this launch.
-  listener->socket.reset();
-  Channel channel(std::move(peer), control.get());
   if (!channel.Send({Message::Kind::kRequest, 1, "hello", {}}, deadline) ||
-      !ResultFor(channel.Receive(deadline), 1)) {
+      !EmptyResult(ReceiveReply(channel, 1, deadline))) {
     return false;
   }
   auto ready = channel.Receive(deadline);
@@ -93,20 +196,16 @@ bool RunAttempt(
   VLOG(1) << "Magican desktop helper is ready";
   const auto started = base::TimeTicks::Now();
   int id = 2;
+  bool connected = true;
   if (!checkpoint_surface.empty()) {
     deadline = base::TimeTicks::Now() + kPingTimeout;
-    if (!channel.Send({Message::Kind::kRequest, id, "surface.acquire",
-                       std::move(checkpoint_surface)},
-                      deadline)) {
-      return false;
-    }
-    auto result = channel.Receive(deadline);
-    if (!result || result->id != id ||
-        (result->kind != Message::Kind::kResult &&
-         result->kind != Message::Kind::kError)) {
-      return false;
-    }
-    if (result->kind == Message::Kind::kError) {
+    auto result = channel.Send({Message::Kind::kRequest, id, "surface.acquire",
+                                std::move(checkpoint_surface)},
+                               deadline)
+                      ? ReceiveReply(channel, id, deadline)
+                      : std::nullopt;
+    connected = result.has_value();
+    if (result && result->kind == Message::Kind::kError) {
       const std::string* code = result->payload.FindString("code");
       LOG(WARNING) << "Magican desktop checkpoint window refused: "
                    << (code ? *code : "invalid_reply");
@@ -114,15 +213,84 @@ bool RunAttempt(
     ++id;
   }
 
-  while (channel.IdleFor(kPingInterval)) {
+  auto next_ping = base::TimeTicks::Now() + kPingInterval;
+  while (connected && !ControlClosed(control_fd)) {
+    if (base::TimeTicks::Now() < next_ping) {
+      bool idle = false;
+      auto frame = channel.Receive(next_ping, &idle);
+      if (frame) {
+        if (frame->kind != Message::Kind::kEvent) {
+          break;
+        }
+        DispatchEvent(*frame);
+        continue;
+      }
+      if (!idle) {
+        break;
+      }
+    }
     deadline = base::TimeTicks::Now() + kPingTimeout;
     if (!channel.Send({Message::Kind::kRequest, id, "ping", {}}, deadline) ||
-        !ResultFor(channel.Receive(deadline), id)) {
+        !EmptyResult(ReceiveReply(channel, id, deadline))) {
       break;
     }
     id = id == std::numeric_limits<int>::max() ? 2 : id + 1;
+    next_ping = base::TimeTicks::Now() + kPingInterval;
+  }
+
+  if (ControlClosed(control_fd)) {
+    // A request of its own, with a fresh deadline, after the control FD has
+    // canceled the heartbeat or acquisition. Use a distinct request ID.
+    channel.DetachCancellation();
+    deadline = base::TimeTicks::Now() + kStopGrace;
+    if (channel.Send({Message::Kind::kRequest, 1, "stop", {}}, deadline)) {
+      ReceiveReply(channel, 1, deadline);
+      if (!app.isTerminated) {
+        auto remaining =
+            std::max(base::TimeDelta(), deadline - base::TimeTicks::Now());
+        base::Process::Open(app.processIdentifier)
+            .WaitForExitWithTimeout(remaining, nullptr);
+      }
+    }
   }
   return base::TimeTicks::Now() - started >= kStableRun;
+}
+
+bool RunAttempt(base::ScopedFD control,
+                base::DictValue checkpoint_surface,
+                base::OnceCallback<void(scoped_refptr<LaunchState>,
+                                        base::FilePath,
+                                        base::TimeTicks)> launch) {
+  @autoreleasepool {
+    base::ScopedBlockingCall blocking(FROM_HERE,
+                                      base::BlockingType::WILL_BLOCK);
+    auto listener = CreateListener();
+    if (!listener) {
+      return false;
+    }
+    const auto state =
+        base::MakeRefCounted<LaunchState>(std::move(listener->owner_lock));
+    base::ScopedClosureRunner finish(base::BindOnce(&LaunchState::Stop, state));
+    const auto launch_deadline = base::TimeTicks::Now() + kLaunchTimeout;
+    std::move(launch).Run(state, listener->socket_path, launch_deadline);
+    NSRunningApplication* app =
+        state->WaitForApp(control.get(), launch_deadline);
+    if (!app || app.isTerminated || app.processIdentifier <= 0) {
+      return false;
+    }
+
+    const auto deadline = base::TimeTicks::Now() + kHandshakeTimeout;
+    auto peer =
+        AcceptPeer(*listener, app.processIdentifier, control.get(), deadline);
+    if (!peer.is_valid() || !ShareOwnerLock(peer.get(), state->owner_fd(),
+                                            control.get(), deadline)) {
+      return false;
+    }
+    listener->socket.reset();
+    Channel channel(std::move(peer), control.get());
+    return Supervise(channel, control.get(), app,
+                     std::move(checkpoint_surface));
+  }
 }
 
 class SupervisorMac final : public Supervisor {
@@ -148,11 +316,8 @@ class SupervisorMac final : public Supervisor {
     }
     base::ScopedFD control(pair[0]);
     base::ScopedFD worker_control(pair[1]);
-    const int on = 1;
     if (fcntl(control.get(), F_SETFD, FD_CLOEXEC) != 0 ||
-        fcntl(worker_control.get(), F_SETFD, FD_CLOEXEC) != 0 ||
-        setsockopt(control.get(), SOL_SOCKET, SO_NOSIGPIPE, &on, sizeof(on)) !=
-            0) {
+        fcntl(worker_control.get(), F_SETFD, FD_CLOEXEC) != 0) {
       Retry(false);
       return;
     }
@@ -162,8 +327,7 @@ class SupervisorMac final : public Supervisor {
         &SupervisorMac::Launch, weak_factory_.GetWeakPtr(), ++attempt_));
     if (!base::ThreadPool::PostTaskAndReplyWithResult(
             FROM_HERE,
-            {base::MayBlock(),
-             base::TaskShutdownBehavior::CONTINUE_ON_SHUTDOWN},
+            {base::MayBlock(), base::TaskShutdownBehavior::BLOCK_SHUTDOWN},
             base::BindOnce(&RunAttempt, std::move(worker_control),
                            checkpoint_surface_.Clone(), std::move(launch)),
             base::BindOnce(&SupervisorMac::Retry,
@@ -172,9 +336,12 @@ class SupervisorMac final : public Supervisor {
     }
   }
 
-  void Launch(uint64_t attempt, base::FilePath path, base::TimeTicks deadline) {
+  void Launch(uint64_t attempt,
+              scoped_refptr<LaunchState> state,
+              base::FilePath path,
+              base::TimeTicks deadline) {
     if (attempt_ != attempt || !control_.is_valid() ||
-        base::TimeTicks::Now() >= deadline) {
+        base::TimeTicks::Now() >= deadline || !state->CanLaunch()) {
       return;
     }
     NSWorkspaceOpenConfiguration* configuration =
@@ -192,48 +359,26 @@ class SupervisorMac final : public Supervisor {
     ];
     NSURL* expected_url = base::apple::FilePathToNSURL(bundle_path_);
     if (!expected_url) {
-      control_.reset();
+      state->Complete(nil);
       return;
     }
     const base::FilePath expected_path = bundle_path_;
-    const auto weak = weak_factory_.GetWeakPtr();
     [NSWorkspace.sharedWorkspace
         openApplicationAtURL:expected_url
                configuration:configuration
            completionHandler:^(NSRunningApplication* app, NSError* error) {
-             dispatch_async(dispatch_get_main_queue(), ^{
-               const bool launched =
-                   app && !error &&
-                   base::apple::NSURLToFilePath(app.bundleURL)
-                           .StripTrailingSeparators() == expected_path;
-               if (weak && weak->attempt_ == attempt &&
-                   weak->control_.is_valid()) {
-                 weak->OnLaunched(launched ? app : nil);
-               } else if (launched) {
-                 [app forceTerminate];
-               }
-             });
+             if (error) {
+               VLOG(1)
+                   << "Launch Services reported a desktop helper launch error";
+             }
+             const bool launched =
+                 app && base::apple::NSURLToFilePath(app.bundleURL)
+                                .StripTrailingSeparators() == expected_path;
+             state->Complete(launched ? app : nil);
            }];
   }
 
-  void OnLaunched(NSRunningApplication* app) {
-    app_ = app;
-    const pid_t pid = app.processIdentifier;
-    if (pid <= 0 ||
-        HANDLE_EINTR(send(control_.get(), &pid, sizeof(pid), MSG_DONTWAIT)) !=
-            static_cast<ssize_t>(sizeof(pid))) {
-      control_.reset();
-    }
-  }
-
-  void StopAttempt() {
-    control_.reset();
-    if (app_) {
-      // This object is returned by our exact, non-substituting launch.
-      [app_ forceTerminate];
-      app_ = nil;
-    }
-  }
+  void StopAttempt() { control_.reset(); }
 
   void Retry(bool stable) {
     StopAttempt();
@@ -246,7 +391,6 @@ class SupervisorMac final : public Supervisor {
 
   const base::FilePath bundle_path_;
   const base::DictValue checkpoint_surface_;
-  NSRunningApplication* __strong app_ = nil;
   uint64_t attempt_ = 0;
   base::ScopedFD control_;
   base::OneShotTimer retry_;

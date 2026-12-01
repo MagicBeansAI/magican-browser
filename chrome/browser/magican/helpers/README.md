@@ -3,14 +3,17 @@
 The Mac browser can launch its embedded `Contents/Helpers/Magican Helper.app`
 with `--magican-desktop-helper`. The helper is an accessory application with
 the signing identifier `ai.magicbeans.magican.desktop-helper`. The browser
-must be signed as `ai.magicbeans.magican` with the same Apple Team and
+must match the build's `MAC_BUNDLE_ID` and have the same Apple Team and
 certificate class. The helper is signed before the outer browser bundle.
 
 The browser launches the installed application through Launch Services. The
 IPC path is unique to each launch inside the login user's private temporary
 directory. An exclusive lock lets one browser hold the listener at a time.
 Each side checks uid, the expected PID in the connection's audit token, and
-the live peer's signature before sending or reading messages.
+the live peer's signature. The browser then shares its already-locked file
+descriptor with the authenticated helper. The helper keeps that reference
+until process exit. The browser also keeps its reference while a launch is
+pending and until the returned application is confirmed dead.
 
 Protocol 1 carries a JSON object followed by a NUL, with a 64 KiB frame cap.
 
@@ -24,8 +27,11 @@ Protocol 1 carries a JSON object followed by a NUL, with a 64 KiB frame cap.
 The browser sends `hello` and waits for its reply and the helper's `ready`
 event. Periodic `ping` requests detect a stuck or disconnected helper. Launch
 and I/O have deadlines. Failure retries between one and thirty seconds, with
-the initial delay restored after a stable session. Browser shutdown cancels
-the session. The helper also exits if it stops receiving heartbeats.
+the initial delay restored after a stable session. Typed events can arrive
+between or during requests. They do not consume the outstanding reply.
+Browser shutdown sends `stop` and allows 750 ms for cleanup and exit before
+force-terminating the tracked application. The helper also exits if it stops
+receiving heartbeats.
 
 ## Desktop window checkpoint
 
