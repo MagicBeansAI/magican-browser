@@ -53,12 +53,22 @@ std::optional<RelayTarget> CurrentRelayTarget() {
 }
 
 void RelayMain(base::ScopedFD wake_read) {
-  // D3: Tauri skips its relay when it is not the owner, and the browser
-  // runs one only when it is. The marker changes only with both apps
-  // stopped (runbook), so a browser that is not the owner never relays.
+  // Held for as long as the loop runs. It is closed, and so released, when
+  // the loop returns at stop.
+  base::ScopedFD relay_lock;
   {
     base::ScopedBlockingCall blocking(FROM_HERE, base::BlockingType::MAY_BLOCK);
-    if (!BrowserOwnsRuntimeLifecycle(SupportDirectory(HomeDirectory()))) {
+    // D3: Tauri skips its relay when it is not the owner, and the browser
+    // runs one only when it is. The marker changes only with both apps
+    // stopped (runbook), so a browser that is not the owner never relays.
+    const base::FilePath support = SupportDirectory(HomeDirectory());
+    const bool owner = BrowserOwnsRuntimeLifecycle(support);
+    // Self r1 m3: the marker is per user, so every browser process of the
+    // user would pass it. Only the one that takes the lock relays; the
+    // others stay idle until stop, as a browser that is not the owner does.
+    const RelayLockResult lock = owner ? TakeHostRelayLock(support, &relay_lock)
+                                       : RelayLockResult::kRefused;
+    if (!ShouldRelay(owner, lock)) {
       return;
     }
   }

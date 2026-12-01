@@ -13,6 +13,12 @@ namespace magican::runtime {
 // (D2, D3), and it relays only while the placement is a managed local
 // container with host_gateway.enabled. It stops at app termination, without
 // blocking the UI thread. UI thread.
+//
+// One browser process per user relays: the one holding the flock on
+// <support>/run/host-relay.lock, taken on the relay thread before the first
+// session and released at stop (self r1 m3). A second browser instance of
+// the same user, with another --user-data-dir, finds the lock held and
+// never relays.
 void MaybeStartHostRelay();
 
 }  // namespace magican::runtime

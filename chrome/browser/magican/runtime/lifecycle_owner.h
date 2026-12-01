@@ -10,6 +10,7 @@
 #include <string_view>
 
 #include "base/files/file_path.h"
+#include "base/files/scoped_file.h"
 #include "base/functional/function_ref.h"
 
 namespace magican::runtime {
@@ -28,6 +29,37 @@ bool MarkerNamesBrowser(std::string_view contents);
 // ownership, and the marker names the browser. Blocking.
 bool BrowserOwnsRuntimeLifecycle(
     const base::FilePath& support_dir,
+    base::FunctionRef<int(int, struct statfs*)> stat_volume = &fstatfs);
+
+// One container host relay per user (self r1 m3): the relaying browser
+// holds an exclusive flock on <support>/run/host-relay.lock. Another
+// browser process of the same user (a second instance with its own
+// --user-data-dir, or a test browser) finds it held and does not relay.
+inline constexpr char kHostRelayLock[] = "host-relay.lock";
+
+enum class RelayLockResult {
+  kTaken,
+  // Another process holds the lock.
+  kHeldElsewhere,
+  // The run directory or the lock file failed a check, or flock failed.
+  kRefused,
+};
+
+// What flock(LOCK_EX | LOCK_NB) answered: its result and errno.
+RelayLockResult RelayLockResultFor(int flock_result, int flock_errno);
+
+// The relay runs only in the owner (D3) that holds the lock.
+bool ShouldRelay(bool browser_owns_lifecycle, RelayLockResult lock);
+
+// Opens the lock under `support_dir`, creating it 0600, with the owner
+// marker's checks: `run` and the lock owned by this user without group or
+// other write, neither a symlink, neither on a volume that ignores
+// ownership, and the lock a regular file. Then takes an exclusive
+// non-blocking flock. On kTaken, `*lock` holds it until it is closed. The fd
+// is close-on-exec, so no child inherits the lock. Blocking.
+RelayLockResult TakeHostRelayLock(
+    const base::FilePath& support_dir,
+    base::ScopedFD* lock,
     base::FunctionRef<int(int, struct statfs*)> stat_volume = &fstatfs);
 
 }  // namespace magican::runtime

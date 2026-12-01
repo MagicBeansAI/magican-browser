@@ -4,13 +4,16 @@
 
 #include "chrome/browser/magican/runtime/lifecycle_owner.h"
 
+#include <errno.h>
 #include <fcntl.h>
 #include <stddef.h>
+#include <sys/file.h>
 #include <sys/mount.h>
 #include <sys/stat.h>
 #include <unistd.h>
 
 #include <array>
+#include <utility>
 
 #include "base/containers/span.h"
 #include "base/files/scoped_file.h"
@@ -36,6 +39,31 @@ bool OwnedAndNotShared(const struct stat& info) {
   return info.st_uid == geteuid() && (info.st_mode & (S_IWGRP | S_IWOTH)) == 0;
 }
 
+// <support>/run when it is a directory owned by this user without group or
+// other write, not reached through a symlink, on a volume that enforces
+// ownership. Invalid otherwise.
+base::ScopedFD OpenRunDirectory(
+    const base::FilePath& support_dir,
+    base::FunctionRef<int(int, struct statfs*)> stat_volume) {
+  if (support_dir.empty() || !support_dir.IsAbsolute()) {
+    return base::ScopedFD();
+  }
+  base::ScopedFD support(HANDLE_EINTR(
+      open(support_dir.value().c_str(), O_RDONLY | O_DIRECTORY | O_CLOEXEC)));
+  if (!support.is_valid()) {
+    return base::ScopedFD();
+  }
+  base::ScopedFD run(HANDLE_EINTR(openat(
+      support.get(), "run", O_RDONLY | O_DIRECTORY | O_CLOEXEC | O_NOFOLLOW)));
+  struct stat run_info = {};
+  if (!run.is_valid() || fstat(run.get(), &run_info) != 0 ||
+      !S_ISDIR(run_info.st_mode) || !OwnedAndNotShared(run_info) ||
+      !OwnershipEnforced(run.get(), stat_volume)) {
+    return base::ScopedFD();
+  }
+  return run;
+}
+
 }  // namespace
 
 bool MarkerNamesBrowser(std::string_view contents) {
@@ -46,21 +74,9 @@ bool MarkerNamesBrowser(std::string_view contents) {
 bool BrowserOwnsRuntimeLifecycle(
     const base::FilePath& support_dir,
     base::FunctionRef<int(int, struct statfs*)> stat_volume) {
-  if (support_dir.empty() || !support_dir.IsAbsolute()) {
-    return false;
-  }
   base::ScopedBlockingCall blocking(FROM_HERE, base::BlockingType::MAY_BLOCK);
-  base::ScopedFD support(HANDLE_EINTR(
-      open(support_dir.value().c_str(), O_RDONLY | O_DIRECTORY | O_CLOEXEC)));
-  if (!support.is_valid()) {
-    return false;
-  }
-  base::ScopedFD run(HANDLE_EINTR(openat(
-      support.get(), "run", O_RDONLY | O_DIRECTORY | O_CLOEXEC | O_NOFOLLOW)));
-  struct stat run_info = {};
-  if (!run.is_valid() || fstat(run.get(), &run_info) != 0 ||
-      !S_ISDIR(run_info.st_mode) || !OwnedAndNotShared(run_info) ||
-      !OwnershipEnforced(run.get(), stat_volume)) {
+  const base::ScopedFD run = OpenRunDirectory(support_dir, stat_volume);
+  if (!run.is_valid()) {
     return false;
   }
   // O_NONBLOCK: a FIFO planted under the marker name must not hang the read.
@@ -82,6 +98,46 @@ bool BrowserOwnsRuntimeLifecycle(
   }
   return MarkerNamesBrowser(
       base::as_string_view(base::span(buffer).first(static_cast<size_t>(n))));
+}
+
+RelayLockResult RelayLockResultFor(int flock_result, int flock_errno) {
+  if (flock_result == 0) {
+    return RelayLockResult::kTaken;
+  }
+  return flock_errno == EWOULDBLOCK ? RelayLockResult::kHeldElsewhere
+                                    : RelayLockResult::kRefused;
+}
+
+bool ShouldRelay(bool browser_owns_lifecycle, RelayLockResult lock) {
+  return browser_owns_lifecycle && lock == RelayLockResult::kTaken;
+}
+
+RelayLockResult TakeHostRelayLock(
+    const base::FilePath& support_dir,
+    base::ScopedFD* lock,
+    base::FunctionRef<int(int, struct statfs*)> stat_volume) {
+  base::ScopedBlockingCall blocking(FROM_HERE, base::BlockingType::MAY_BLOCK);
+  const base::ScopedFD run = OpenRunDirectory(support_dir, stat_volume);
+  if (!run.is_valid()) {
+    return RelayLockResult::kRefused;
+  }
+  // O_NONBLOCK: a FIFO planted under the lock's name must not hang the open.
+  base::ScopedFD file(HANDLE_EINTR(
+      openat(run.get(), kHostRelayLock,
+             O_RDONLY | O_CREAT | O_CLOEXEC | O_NOFOLLOW | O_NONBLOCK, 0600)));
+  struct stat info = {};
+  if (!file.is_valid() || fstat(file.get(), &info) != 0 ||
+      !S_ISREG(info.st_mode) || !OwnedAndNotShared(info) ||
+      !OwnershipEnforced(file.get(), stat_volume)) {
+    return RelayLockResult::kRefused;
+  }
+  const int taken = HANDLE_EINTR(flock(file.get(), LOCK_EX | LOCK_NB));
+  const RelayLockResult result =
+      RelayLockResultFor(taken, taken == 0 ? 0 : errno);
+  if (result == RelayLockResult::kTaken) {
+    *lock = std::move(file);
+  }
+  return result;
 }
 
 }  // namespace magican::runtime
