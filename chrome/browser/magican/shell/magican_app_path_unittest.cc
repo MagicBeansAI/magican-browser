@@ -258,5 +258,32 @@ TEST(MagicanAppPathTest, DecideAttentionHandOff) {
   }
 }
 
+TEST(MagicanAppPathTest, DecideAttentionPopupCheck) {
+  using enum AttentionPopupCheck;
+  // The arguments: popup_blocking_disabled, site_allows_popups, user_gesture,
+  // trusted_event.
+  // --disable-popup-blocking, or the site's popup setting at Allow: Chrome
+  // opens everything, even what the abusive-popup blocker would stop.
+  for (bool user_gesture : {false, true}) {
+    for (bool trusted_event : {false, true}) {
+      EXPECT_EQ(
+          DecideAttentionPopupCheck(true, false, user_gesture, trusted_event),
+          kAllow);
+      EXPECT_EQ(
+          DecideAttentionPopupCheck(false, true, user_gesture, trusted_event),
+          kAllow);
+    }
+  }
+  // Otherwise no gesture blocks it, trusted event or not.
+  EXPECT_EQ(DecideAttentionPopupCheck(false, false, false, false), kBlock);
+  EXPECT_EQ(DecideAttentionPopupCheck(false, false, false, true), kBlock);
+  // A gestured link the user really clicked opens.
+  EXPECT_EQ(DecideAttentionPopupCheck(false, false, true, true), kAllow);
+  // A gestured window.open(), or a link from a script's synthetic event: the
+  // abusive-popup blocker decides.
+  EXPECT_EQ(DecideAttentionPopupCheck(false, false, true, false),
+            kAskAbusiveBlocker);
+}
+
 }  // namespace
 }  // namespace magican::shell

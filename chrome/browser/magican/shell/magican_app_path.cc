@@ -220,6 +220,23 @@ std::optional<AttentionHandOff> DecideAttentionHandOff(
   return std::nullopt;
 }
 
+AttentionPopupCheck DecideAttentionPopupCheck(bool popup_blocking_disabled,
+                                              bool site_allows_popups,
+                                              bool user_gesture,
+                                              bool trusted_event) {
+  if (popup_blocking_disabled || site_allows_popups) {
+    return AttentionPopupCheck::kAllow;
+  }
+  if (!user_gesture) {
+    return AttentionPopupCheck::kBlock;
+  }
+  // A trusted user action, such as a shift-click.
+  if (trusted_event) {
+    return AttentionPopupCheck::kAllow;
+  }
+  return AttentionPopupCheck::kAskAbusiveBlocker;
+}
+
 gfx::Rect ComputeAttentionWindowBounds(const gfx::Rect& work_area,
                                        const gfx::Size& frame) {
   const int page_width = std::max(

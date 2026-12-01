@@ -117,6 +117,30 @@ std::optional<AttentionHandOff> DecideAttentionHandOff(
     bool user_gesture,
     bool user_with_window);
 
+// What Chrome's popup blocker still says about a request
+// DecideAttentionHandOff() admitted. Chrome's own check lets the attention
+// window's requests through, since it needs a tab, so the window asks the
+// same questions in the order components/blocked_content/popup_blocker.cc
+// (ShouldBlockPopup) asks them.
+enum class AttentionPopupCheck {
+  // Chrome lets it open.
+  kAllow,
+  // Chrome blocks it: no gesture, and the site's popup setting is not Allow.
+  kBlock,
+  // Chrome lets it open unless its abusive-popup blocker
+  // (SafeBrowsingTriggeredPopupBlocker) applies to the page that asked.
+  kAskAbusiveBlocker,
+};
+
+// `popup_blocking_disabled`: --disable-popup-blocking. `site_allows_popups`:
+// the POPUPS content setting for the page's URL is Allow. `trusted_event`: a
+// link open (OpenURLFromTab) not triggered by an untrusted script event;
+// never true for window.open().
+AttentionPopupCheck DecideAttentionPopupCheck(bool popup_blocking_disabled,
+                                              bool site_allows_popups,
+                                              bool user_gesture,
+                                              bool trusted_event);
+
 // The window bounds for the attention window's first show: the page at its
 // default size, shrunk to fit `work_area` but never below the minimum, plus
 // `frame` (what the window frame adds to the page), centred in `work_area`.
