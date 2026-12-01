@@ -164,6 +164,10 @@ class FakeHost : public AutomationHost {
 
   bool ContextualAssistAvailable() override { return assist_available; }
   void ProbeContextualAssist(ControlReply reply) override {
+    if (defer_assist_replies) {
+      deferred_replies.push_back(std::move(reply));
+      return;
+    }
     base::DictValue result;
     result.Set("ok", true);
     result.Set("eligible", false);
@@ -202,6 +206,9 @@ class FakeHost : public AutomationHost {
   std::set<TabKey> unclosable_tabs;
   std::vector<std::unique_ptr<ChannelRecord>> channels;
   bool assist_available = false;
+  // Hold contextual-assist replies until a test runs them.
+  bool defer_assist_replies = false;
+  std::vector<ControlReply> deferred_replies;
   std::vector<std::optional<int>> captured_tab_ids;
   std::vector<raw_ptr<AutomationSession>> control_sessions;
 
@@ -536,6 +543,33 @@ TEST_F(MagicanAutomationSessionTest, ControlEventsGoToControlConnections) {
   EXPECT_FALSE(received_[0].Find("id"));
   session_.reset();
   EXPECT_TRUE(host_.control_sessions.empty());
+}
+
+// Swap r1 (Codex) I2: a probe still pending when the connection becomes an
+// observer is settled first; its late reply is dropped.
+TEST_F(MagicanAutomationSessionTest, PendingAssistIsSettledBeforeObserving) {
+  host_.assist_available = true;
+  host_.defer_assist_replies = true;
+  const std::string token = host_.registry().GrantLane("thread-1");
+  CreateSession(PeerIdentity::Verified("com.magicbeans.magician"));
+  Hello("magician", "null");
+  received_.clear();
+  Send(R"({"id":4,"method":"Magican.probeContextualAssist"})");
+  EXPECT_TRUE(received_.empty());
+  ASSERT_EQ(1u, host_.deferred_replies.size());
+
+  Send(base::StrCat({R"({"id":5,"method":"Magican.observeLane","params":)",
+                     R"({"lane":"thread-1","token":")", token, R"("}})"}));
+  ASSERT_EQ(2u, received_.size());
+  EXPECT_EQ(4, received_[0].FindInt("id"));
+  EXPECT_EQ(kErrorGeneric, ErrorCode(received_[0]));
+  EXPECT_EQ(5, received_[1].FindInt("id"));
+  EXPECT_TRUE(received_[1].FindDict("result"));
+
+  base::DictValue late;
+  late.Set("ok", true);
+  std::move(host_.deferred_replies[0]).Run(std::move(late));
+  EXPECT_EQ(2u, received_.size());
 }
 
 // Swap r1 (Codex) I1: a closing control connection leaves the list at once,

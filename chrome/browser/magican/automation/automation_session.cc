@@ -1098,6 +1098,14 @@ void AutomationSession::ObserveLane(int id, const base::DictValue& params) {
   // no control events (§5.1, §5.2) and is not left there once it closes
   // (contract v1 §11, wire r2 I-2).
   LeaveControlSessions();
+  // Contextual-assist requests still pending are settled now, before the
+  // acknowledgement: an observer receives trace frames only, so their late
+  // replies are dropped (Codex swap r1, I2).
+  for (int pending : pending_control_replies_) {
+    SendError(pending, kErrorGeneric,
+              "cancelled: the connection became an observer");
+  }
+  pending_control_replies_.clear();
   control_only_ = false;
   observed_lane_ = *lane;
   host_->registry().observers().SetTraceSink(*lane, this);
@@ -1132,6 +1140,7 @@ void AutomationSession::HandleProbeContextualAssist(int id) {
               "method not allowed: Magican.probeContextualAssist");
     return;
   }
+  pending_control_replies_.insert(id);
   host_->ProbeContextualAssist(base::BindOnce(
       &AutomationSession::ReplyControl, weak_factory_.GetWeakPtr(), id));
 }
@@ -1158,6 +1167,7 @@ void AutomationSession::HandleCaptureContextualAssistTab(
     }
     tab_id = value->GetInt();
   }
+  pending_control_replies_.insert(id);
   host_->CaptureContextualAssistTab(
       tab_id, base::BindOnce(&AutomationSession::ReplyControl,
                              weak_factory_.GetWeakPtr(), id));
@@ -1166,7 +1176,10 @@ void AutomationSession::HandleCaptureContextualAssistTab(
 void AutomationSession::ReplyControl(
     int id,
     base::expected<base::DictValue, std::string> result) {
-  if (closing_ || destroying_) {
+  // Only a request still pending: one settled when the connection became an
+  // observer gets nothing more (contract v1 §4.8).
+  if (pending_control_replies_.erase(id) == 0 || closing_ || destroying_ ||
+      observed_lane_) {
     return;
   }
   if (!result.has_value()) {

@@ -335,6 +335,9 @@ class AutomationSession : public TabChannelClient, public LaneTraceSink {
   // In the host's control-session list (OnControlSessionOpened): from a
   // control connection's hello until it closes, observes or goes away.
   bool control_registered_ = false;
+  // Contextual-assist requests whose reply has not come back, by id. Settled
+  // with an error before this connection becomes an observer.
+  std::set<int> pending_control_replies_;
   // Set while the destructor releases channels: content calls back into the
   // client during DetachClient (child Target.detachedFromTarget events).
   bool destroying_ = false;
