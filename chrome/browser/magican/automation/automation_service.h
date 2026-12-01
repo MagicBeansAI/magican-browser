@@ -7,6 +7,8 @@
 
 namespace magican::automation {
 
+class BrowserAutomationHost;
+
 // --magican-automation-socket=<path>: serve the restricted automation client
 // on the unix socket at <path> (plans/work/contract-browser-sock.md). Without
 // it nothing listens.
@@ -24,6 +26,12 @@ inline constexpr char kAllowUnverifiedPeersSwitch[] =
 // Starts the automation server when the switch is present. Call once on the
 // UI thread after the browser has started. It stops when the app terminates.
 void MaybeStartFromCommandLine();
+
+// The running host, for in-process consumers of its lane observers (contract
+// v1 §9): null when automation is off. UI thread. It lives until the app
+// terminates; re-fetch it rather than keep it, and skip removing an observer
+// when it is null by then.
+BrowserAutomationHost* GetBrowserAutomationHost();
 
 }  // namespace magican::automation
 

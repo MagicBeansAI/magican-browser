@@ -101,4 +101,9 @@ void MaybeStartFromCommandLine() {
 #endif
 }
 
+BrowserAutomationHost* GetBrowserAutomationHost() {
+  std::unique_ptr<Service>& service = ServiceSlot();
+  return service ? &service->host : nullptr;
+}
+
 }  // namespace magican::automation
