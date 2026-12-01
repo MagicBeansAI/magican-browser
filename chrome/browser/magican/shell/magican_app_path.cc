@@ -192,6 +192,34 @@ bool MayRaiseTabOnLeave(bool user_with_window,
   return user_with_window || fresh_open_navigation_id == leaving_navigation_id;
 }
 
+std::optional<AttentionHandOff> DecideAttentionHandOff(
+    WindowOpenDisposition requested,
+    bool user_gesture,
+    bool user_with_window) {
+  if (!user_gesture || !user_with_window) {
+    return std::nullopt;
+  }
+  switch (requested) {
+    case WindowOpenDisposition::kNewForegroundTab:
+    case WindowOpenDisposition::kNewPopup:
+    case WindowOpenDisposition::kNewWindow:
+      return AttentionHandOff{requested, /*show_window=*/true};
+    case WindowOpenDisposition::kNewBackgroundTab:
+      return AttentionHandOff{requested, /*show_window=*/false};
+    case WindowOpenDisposition::kUnknown:
+    case WindowOpenDisposition::kCurrentTab:
+    case WindowOpenDisposition::kSingletonTab:
+    case WindowOpenDisposition::kSaveToDisk:
+    case WindowOpenDisposition::kOffTheRecord:
+    case WindowOpenDisposition::kIgnoreAction:
+    case WindowOpenDisposition::kSwitchToTab:
+    case WindowOpenDisposition::kNewPictureInPicture:
+    case WindowOpenDisposition::kNewSplitView:
+      return std::nullopt;
+  }
+  return std::nullopt;
+}
+
 gfx::Rect ComputeAttentionWindowBounds(const gfx::Rect& work_area,
                                        const gfx::Size& frame) {
   const int page_width = std::max(

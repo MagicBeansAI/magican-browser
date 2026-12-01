@@ -9,6 +9,7 @@
 #include <string_view>
 
 #include "testing/gtest/include/gtest/gtest.h"
+#include "ui/base/window_open_disposition.h"
 #include "ui/gfx/geometry/rect.h"
 #include "ui/gfx/geometry/size.h"
 #include "url/gurl.h"
@@ -217,6 +218,44 @@ TEST(MagicanAppPathTest, MayRaiseTabOnLeave) {
   EXPECT_FALSE(MayRaiseTabOnLeave(/*user_with_window=*/false, 3, 7));
   // No exception: it lapsed, the load committed, or the window closed.
   EXPECT_FALSE(MayRaiseTabOnLeave(/*user_with_window=*/false, std::nullopt, 7));
+}
+
+// What DecideAttentionHandOff() does with a request: "shown" (opens and
+// brings the window forward), "bg" (opens without showing it) or "dropped".
+// It never changes the disposition.
+std::string HandOffFor(WindowOpenDisposition requested,
+                       bool user_gesture,
+                       bool user_with_window) {
+  std::optional<AttentionHandOff> hand_off =
+      DecideAttentionHandOff(requested, user_gesture, user_with_window);
+  if (!hand_off) {
+    return "dropped";
+  }
+  EXPECT_EQ(hand_off->disposition, requested);
+  return hand_off->show_window ? "shown" : "bg";
+}
+
+TEST(MagicanAppPathTest, DecideAttentionHandOff) {
+  using enum ui::mojom::WindowOpenDisposition;
+  // A user click at the window keeps what it asked for.
+  EXPECT_EQ(HandOffFor(kNewForegroundTab, true, true), "shown");
+  EXPECT_EQ(HandOffFor(kNewBackgroundTab, true, true), "bg");
+  EXPECT_EQ(HandOffFor(kNewPopup, true, true), "shown");
+  EXPECT_EQ(HandOffFor(kNewWindow, true, true), "shown");
+  // No gesture (a script on a timer), or no user at the window (closed,
+  // hidden, in the background): nothing opens.
+  for (WindowOpenDisposition disposition :
+       {kNewForegroundTab, kNewBackgroundTab, kNewPopup, kNewWindow}) {
+    EXPECT_EQ(HandOffFor(disposition, false, true), "dropped");
+    EXPECT_EQ(HandOffFor(disposition, true, false), "dropped");
+    EXPECT_EQ(HandOffFor(disposition, false, false), "dropped");
+  }
+  // Not a new tab or window, even from a user click.
+  for (WindowOpenDisposition disposition :
+       {kUnknown, kCurrentTab, kSingletonTab, kSaveToDisk, kOffTheRecord,
+        kIgnoreAction, kSwitchToTab, kNewPictureInPicture, kNewSplitView}) {
+    EXPECT_EQ(HandOffFor(disposition, true, true), "dropped");
+  }
 }
 
 }  // namespace

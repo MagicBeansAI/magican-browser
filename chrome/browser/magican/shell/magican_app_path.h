@@ -10,6 +10,7 @@
 #include <string>
 #include <string_view>
 
+#include "ui/base/window_open_disposition.h"
 #include "ui/gfx/geometry/rect.h"
 #include "ui/gfx/geometry/size.h"
 #include "url/gurl.h"
@@ -94,6 +95,27 @@ AttentionDeepLinkAction DecideAttentionDeepLink(bool shell_has_profile,
 bool MayRaiseTabOnLeave(bool user_with_window,
                         std::optional<int64_t> fresh_open_navigation_id,
                         int64_t leaving_navigation_id);
+
+// How a tab or window the attention page asks for opens in the browser.
+struct AttentionHandOff {
+  // As requested: a background tab stays in the background.
+  WindowOpenDisposition disposition;
+  // Whether to bring the browser window forward; only for a foreground
+  // request.
+  bool show_window;
+};
+
+// The hand-off for a request from the attention page to open something with
+// `requested` (window.open(), a target=_blank or modifier click, a context
+// menu item), or nullopt to drop it. Needs the request's `user_gesture` and
+// the user at the window (`user_with_window`); keeps the requested
+// disposition; and takes only a new tab, window or popup. Anything else
+// (the current tab, Incognito, a download, picture-in-picture, a split view)
+// is dropped.
+std::optional<AttentionHandOff> DecideAttentionHandOff(
+    WindowOpenDisposition requested,
+    bool user_gesture,
+    bool user_with_window);
 
 // The window bounds for the attention window's first show: the page at its
 // default size, shrunk to fit `work_area` but never below the minimum, plus

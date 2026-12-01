@@ -18,6 +18,7 @@ source_set("app_path") {
     "magican_app_path.h",
   ]
   public_deps = [
+    "//ui/base:types",
     "//ui/gfx/geometry",
     "//url",
   ]

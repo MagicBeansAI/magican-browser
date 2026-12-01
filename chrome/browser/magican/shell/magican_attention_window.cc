@@ -37,6 +37,15 @@ namespace magican::shell {
 
 namespace {
 
+// Applies the page's request, as DecideAttentionHandOff() admitted it.
+void ApplyHandOff(const AttentionHandOff& hand_off, NavigateParams& params) {
+  params.disposition = hand_off.disposition;
+  params.window_action = hand_off.show_window
+                             ? NavigateParams::WindowAction::kShowWindow
+                             : NavigateParams::WindowAction::kNoAction;
+  params.user_gesture = true;
+}
+
 // Desktop's ATTENTION_WINDOW_TITLE (tray.rs:1023).
 constexpr char16_t kTitle[] = u"Magican — Needs You";
 
@@ -191,11 +200,19 @@ content::WebContents* MagicanAttentionWindow::OpenURLFromTab(
         content::NavigationController::LoadURLParams(params));
     return source;
   }
-  // Links the page opens elsewhere (new tab, new window, modifier clicks)
-  // land in a regular browser tab.
-  if (params.url.SchemeIsHTTPOrHTTPS()) {
-    OpenInBrowser(params.url);
+  // Links the page opens elsewhere (target=_blank, modifier clicks, the
+  // context menu) land in a regular browser tab or window, as asked, but
+  // only from a user gesture at a window the user is with; anything else is
+  // dropped (X1 swap r1, I2).
+  const std::optional<AttentionHandOff> hand_off = DecideAttentionHandOff(
+      params.disposition, params.user_gesture, MayHandOff());
+  if (!hand_off || !params.url.SchemeIsHTTPOrHTTPS()) {
+    return nullptr;
   }
+  NavigateParams nav_params(profile_.get(), params.url,
+                            ui::PAGE_TRANSITION_LINK);
+  ApplyHandOff(*hand_off, nav_params);
+  ::Navigate(&nav_params);
   return nullptr;
 }
 
@@ -207,12 +224,29 @@ content::WebContents* MagicanAttentionWindow::AddNewContents(
     const blink::mojom::WindowFeatures& window_features,
     bool user_gesture,
     bool* was_blocked) {
-  // window.open() from the page: the new contents become a regular tab.
+  // window.open() from the page (the dismiss request never gets here; see
+  // IsWebContentsCreationOverridden()). Chrome's popup blocker cannot attach
+  // to this contents: PopupBlockerTabHelper lives on a tabs::TabInterface
+  // (components/blocked_content/popup_blocker_tab_helper.cc), which a
+  // standalone WebContents has none of, and a blocked popup is offered back
+  // through the omnibox, which this window lacks. So MaybeBlockPopup() lets
+  // everything through and the window applies its own, stricter rule (X1 swap
+  // r1, I2): only a user gesture at a window the user is with opens anything,
+  // where Chrome's blocker admits any gestured popup and, with the site's
+  // popup setting on, gestureless ones too. What it opens keeps the requested
+  // disposition. A dropped request's contents are destroyed here, and
+  // window.open() sees a closed window.
+  const std::optional<AttentionHandOff> hand_off =
+      DecideAttentionHandOff(disposition, user_gesture, MayHandOff());
+  if (!hand_off) {
+    if (was_blocked) {
+      *was_blocked = true;
+    }
+    return nullptr;
+  }
   NavigateParams params(profile_.get(), target_url, ui::PAGE_TRANSITION_LINK);
   params.contents_to_insert = std::move(new_contents);
-  params.disposition = WindowOpenDisposition::kNewForegroundTab;
-  params.window_action = NavigateParams::WindowAction::kShowWindow;
-  params.user_gesture = user_gesture;
+  ApplyHandOff(*hand_off, params);
   ::Navigate(&params);
   return nullptr;
 }
