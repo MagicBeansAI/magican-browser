@@ -128,6 +128,13 @@ class TrayMenuModel : public StatusIconMenuModel {
   const raw_ptr<MagicanShellController> controller_;
 };
 
+// The running shell, or null when kMagicanMenuBarItem is off.
+MagicanShellController* GetShellController() {
+  GlobalFeatures* features =
+      g_browser_process ? g_browser_process->GetFeatures() : nullptr;
+  return features ? features->magican_shell_controller() : nullptr;
+}
+
 }  // namespace
 
 // Registers the optional quick-box chord with the OS for as long as it lives.
@@ -332,6 +339,13 @@ void MagicanShellController::Start(Profile* profile) {
                                     base::Unretained(this)))});
   tray_menu_.SetOwned(shell_duty_, true);
   ShowStatusIcon();
+  if (held_attention_link_) {
+    // Not from inside the profile manager's notification.
+    base::SequencedTaskRunner::GetCurrentDefault()->PostTask(
+        FROM_HERE,
+        base::BindOnce(&MagicanShellController::OpenHeldAttentionLink,
+                       weak_factory_.GetWeakPtr()));
+  }
 }
 
 void MagicanShellController::Stop() {
@@ -487,6 +501,43 @@ bool MagicanShellController::OpenAppPath(std::string_view path) {
   NOTREACHED();
 }
 
+bool MagicanShellController::HandleAttentionDeepLink(const GURL& link,
+                                                     std::string_view path) {
+  DCHECK_CURRENTLY_ON(content::BrowserThread::UI);
+  switch (DecideAttentionDeepLink(/*shell_has_profile=*/profile_ != nullptr,
+                                  browser_startup_complete_)) {
+    case AttentionDeepLinkAction::kOpen:
+      return OpenAppPath(path);
+    case AttentionDeepLinkAction::kHold:
+      held_attention_link_ = link;
+      return true;
+    case AttentionDeepLinkAction::kOpenInTab:
+      return false;
+  }
+  NOTREACHED();
+}
+
+std::optional<GURL> MagicanShellController::OnBrowserStartupComplete() {
+  DCHECK_CURRENTLY_ON(content::BrowserThread::UI);
+  browser_startup_complete_ = true;
+  // With a profile, Start() has already posted OpenHeldAttentionLink().
+  if (profile_) {
+    return std::nullopt;
+  }
+  return std::exchange(held_attention_link_, std::nullopt);
+}
+
+void MagicanShellController::OpenHeldAttentionLink() {
+  // A Stop() since Start() posted this keeps the link for the next Start().
+  if (!profile_ || !held_attention_link_) {
+    return;
+  }
+  const GURL link = *std::exchange(held_attention_link_, std::nullopt);
+  if (std::optional<std::string> path = AppPathFromDeepLink(link)) {
+    OpenAppPath(*path);
+  }
+}
+
 void MagicanShellController::OpenInTab(const GURL& url) {
   if (!profile_) {
     return;
@@ -498,18 +549,12 @@ void MagicanShellController::OpenInTab(const GURL& url) {
 }
 
 bool OpenAppPath(std::string_view path) {
-  GlobalFeatures* features =
-      g_browser_process ? g_browser_process->GetFeatures() : nullptr;
-  MagicanShellController* controller =
-      features ? features->magican_shell_controller() : nullptr;
+  MagicanShellController* controller = GetShellController();
   return controller && controller->OpenAppPath(path);
 }
 
 bool SetPendingApprovalCount(uint32_t count) {
-  GlobalFeatures* features =
-      g_browser_process ? g_browser_process->GetFeatures() : nullptr;
-  MagicanShellController* controller =
-      features ? features->magican_shell_controller() : nullptr;
+  MagicanShellController* controller = GetShellController();
   if (!controller) {
     return false;
   }
@@ -523,9 +568,20 @@ bool OpenAttentionDeepLink(const GURL& url) {
     return false;
   }
   const std::optional<AppDestination> destination = ResolveAppPath(*path);
-  return destination &&
-         destination->kind == AppDestination::Kind::kAttentionWindow &&
-         OpenAppPath(*path);
+  if (!destination ||
+      destination->kind != AppDestination::Kind::kAttentionWindow) {
+    return false;
+  }
+  MagicanShellController* controller = GetShellController();
+  return controller && controller->HandleAttentionDeepLink(url, *path);
+}
+
+std::optional<GURL> OnBrowserStartupComplete() {
+  MagicanShellController* controller = GetShellController();
+  if (!controller) {
+    return std::nullopt;
+  }
+  return controller->OnBrowserStartupComplete();
 }
 
 }  // namespace magican::shell

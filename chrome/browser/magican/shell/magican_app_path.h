@@ -64,6 +64,26 @@ bool IsAttentionPath(const GURL& url);
 // other URL.
 std::optional<std::string> AppPathFromDeepLink(const GURL& url);
 
+// What to do with a magican:// link to /attention or /approvals that Launch
+// Services delivers while the shell runs (kMagicanMenuBarItem on).
+enum class AttentionDeepLinkAction {
+  // The shell has its profile: open the attention window now.
+  kOpen,
+  // The browser is still starting and the shell has no eligible profile yet:
+  // hold the link and open it when the shell starts on a profile.
+  kHold,
+  // Startup is over and the shell has no eligible profile (the profile
+  // picker, a guest-only or Incognito-forced start): open a tab, as the
+  // browser does with any other link.
+  kOpenInTab,
+};
+
+// `shell_has_profile`: the shell has started on an eligible profile.
+// `browser_startup_complete`: AppController has finished launching and
+// drained its startup links (-applicationDidFinishLaunching:).
+AttentionDeepLinkAction DecideAttentionDeepLink(bool shell_has_profile,
+                                                bool browser_startup_complete);
+
 // The window bounds for the attention window's first show: the page at its
 // default size, shrunk to fit `work_area` but never below the minimum, plus
 // `frame` (what the window frame adds to the page), centred in `work_area`.

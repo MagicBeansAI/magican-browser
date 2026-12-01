@@ -175,6 +175,17 @@ std::optional<std::string> AppPathFromDeepLink(const GURL& url) {
   return path;
 }
 
+AttentionDeepLinkAction DecideAttentionDeepLink(bool shell_has_profile,
+                                                bool browser_startup_complete) {
+  if (shell_has_profile) {
+    return AttentionDeepLinkAction::kOpen;
+  }
+  // Before startup completes the startup profile may still be on its way
+  // (or picked); after it, a shell without a profile has none to wait for.
+  return browser_startup_complete ? AttentionDeepLinkAction::kOpenInTab
+                                  : AttentionDeepLinkAction::kHold;
+}
+
 gfx::Rect ComputeAttentionWindowBounds(const gfx::Rect& work_area,
                                        const gfx::Size& frame) {
   const int page_width = std::max(

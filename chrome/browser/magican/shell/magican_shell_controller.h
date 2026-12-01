@@ -7,6 +7,7 @@
 
 #include <cstdint>
 #include <memory>
+#include <optional>
 #include <string_view>
 #include <vector>
 
@@ -20,8 +21,8 @@
 #include "chrome/browser/status_icons/status_icon_observer.h"
 #include "components/prefs/pref_change_registrar.h"
 #include "ui/base/accelerators/accelerator.h"
+#include "url/gurl.h"
 
-class GURL;
 class Profile;
 class ProfileManager;
 class ScopedProfileKeepAlive;
@@ -58,6 +59,20 @@ class MagicanShellController : public ProfileManagerObserver,
   // the UI origin; anything else is refused (see ResolveAppPath()). Returns
   // false when refused or when the shell has no profile. UI thread only.
   bool OpenAppPath(std::string_view path);
+
+  // A magican:// `link` to /attention or /approvals (its UI path `path`) from
+  // Launch Services. Opens it now when the shell has its profile; during
+  // startup, before it has one, holds it (the latest link wins) and opens it
+  // once the shell starts on a profile (X1 swap r1, I1). Returns false when
+  // the caller should open the link in a tab: startup is over and the shell
+  // has no eligible profile, or OpenAppPath() refuses the path. UI thread
+  // only.
+  bool HandleAttentionDeepLink(const GURL& link, std::string_view path);
+
+  // Called once AppController has finished launching. Returns the held link
+  // if the shell still has no profile, for the caller to open as a tab; from
+  // now on a shell without a profile hands its links straight back.
+  std::optional<GURL> OnBrowserStartupComplete();
 
   // The menu-bar item's menu (design-C2-p2-06.md §2, "Tray"). A lane adds its
   // items as a duty and marks it owned while the browser owns that duty; until
@@ -121,6 +136,9 @@ class MagicanShellController : public ProfileManagerObserver,
   void ShowQuickBox();
   void ToggleQuickBox();
   void OpenApp();
+  // Opens the link HandleAttentionDeepLink() held, now that the shell has a
+  // profile. Posted by Start().
+  void OpenHeldAttentionLink();
   // Opens `url` in a new foreground tab of the shell's profile,
   // browser-initiated so a magican:// alias resolves to the UI origin.
   void OpenInTab(const GURL& url);
@@ -130,6 +148,11 @@ class MagicanShellController : public ProfileManagerObserver,
   std::unique_ptr<MagicanQuickBox> quick_box_;
   // Created on the first attention request.
   std::unique_ptr<MagicanAttentionWindow> attention_window_;
+  // An attention deep link delivered during startup before the shell had a
+  // profile; the latest wins.
+  std::optional<GURL> held_attention_link_;
+  // Set by OnBrowserStartupComplete().
+  bool browser_startup_complete_ = false;
   raw_ptr<StatusIcon> status_icon_ = nullptr;
   TrayMenu tray_menu_;
   // The shell's own items (Quick Automate, Open App), added by Start().
@@ -162,9 +185,16 @@ bool OpenAppPath(std::string_view path);
 bool SetPendingApprovalCount(uint32_t count);
 
 // Opens a magican:// deep link to /attention or /approvals in the attention
-// window. False for any other link, or when OpenAppPath() returns false, so
-// the caller opens the link in a tab as before.
+// window, or holds it while the browser starts (see
+// MagicanShellController::HandleAttentionDeepLink()). False for any other
+// link, when the shell is off (kMagicanMenuBarItem), or when the shell hands
+// it back, so the caller opens the link in a tab as before.
 bool OpenAttentionDeepLink(const GURL& url);
+
+// MagicanShellController::OnBrowserStartupComplete() on the shell, for
+// AppController's -applicationDidFinishLaunching:. Nullopt when the shell is
+// off or holds no link.
+std::optional<GURL> OnBrowserStartupComplete();
 
 }  // namespace magican::shell
 

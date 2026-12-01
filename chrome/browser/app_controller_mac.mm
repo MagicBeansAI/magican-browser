@@ -10,6 +10,7 @@
 
 #include <algorithm>
 #include <memory>
+#include <optional>
 #include <vector>
 
 #include "base/apple/bridging.h"
@@ -1349,6 +1350,13 @@ class AppControllerProfileObserver : public ProfileAttributesStorage::Observer,
     _lastActiveBrowser = browser->GetWeakPtr();
   }
   [self updateHandoffManager:activeWebContents];
+  // Magican: an attention link held during launch for a menu-bar shell that
+  // never found an eligible profile joins the other startup links.
+  if (std::optional<GURL> heldLink =
+          magican::shell::OnBrowserStartupComplete()) {
+    _startupTabs.emplace_back(std::move(*heldLink),
+                              /*is_untrusted_launch=*/true);
+  }
   [self openStartupUrls];
 
   PrefService* localState = g_browser_process->local_state();
@@ -2110,8 +2118,9 @@ class AppControllerProfileObserver : public ProfileAttributesStorage::Observer,
           continue;
         }
         // Attention and approvals links open the attention window while the
-        // menu-bar shell runs, as Desktop's deep links do. Other UI links, or
-        // a shell that is off, take the usual startup tab.
+        // menu-bar shell runs, as Desktop's deep links do; during launch the
+        // shell holds them until it has a profile. Other UI links, or a shell
+        // that is off, take the usual startup tab.
         if (magican::shell::OpenAttentionDeepLink(gurl)) {
           continue;
         }

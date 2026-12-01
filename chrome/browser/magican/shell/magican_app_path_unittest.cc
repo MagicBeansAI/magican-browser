@@ -188,5 +188,23 @@ TEST(MagicanAppPathTest, ComputeAttentionWindowBounds) {
       gfx::Rect(90, 120, 820, 760));
 }
 
+TEST(MagicanAppPathTest, DecideAttentionDeepLink) {
+  // Warm: the shell has its profile, whether or not startup has finished.
+  EXPECT_EQ(DecideAttentionDeepLink(/*shell_has_profile=*/true,
+                                    /*browser_startup_complete=*/true),
+            AttentionDeepLinkAction::kOpen);
+  EXPECT_EQ(DecideAttentionDeepLink(/*shell_has_profile=*/true,
+                                    /*browser_startup_complete=*/false),
+            AttentionDeepLinkAction::kOpen);
+  // Cold: held until the shell starts or startup ends.
+  EXPECT_EQ(DecideAttentionDeepLink(/*shell_has_profile=*/false,
+                                    /*browser_startup_complete=*/false),
+            AttentionDeepLinkAction::kHold);
+  // No eligible profile after startup: a tab, as before.
+  EXPECT_EQ(DecideAttentionDeepLink(/*shell_has_profile=*/false,
+                                    /*browser_startup_complete=*/true),
+            AttentionDeepLinkAction::kOpenInTab);
+}
+
 }  // namespace
 }  // namespace magican::shell
