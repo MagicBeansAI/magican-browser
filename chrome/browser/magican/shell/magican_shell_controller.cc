@@ -17,6 +17,7 @@
 #include "chrome/browser/prefs/incognito_mode_prefs.h"
 #include "chrome/browser/profiles/keep_alive/profile_keep_alive_types.h"
 #include "chrome/browser/profiles/keep_alive/scoped_profile_keep_alive.h"
+#include "chrome/browser/profiles/nuke_profile_directory_utils.h"
 #include "chrome/browser/profiles/profile.h"
 #include "chrome/browser/profiles/profile_manager.h"
 #include "chrome/browser/status_icons/status_icon.h"
@@ -127,8 +128,16 @@ MagicanShellController::MagicanShellController() {
     return;
   }
   profile_manager_observation_.Observe(profile_manager);
+  PickProfile();
+}
+
+void MagicanShellController::PickProfile() {
+  ProfileManager* profile_manager = g_browser_process->profile_manager();
+  if (profile_ || !profile_manager) {
+    return;
+  }
   // Prefer the startup (last used) profile if it is already loaded, as C2's
-  // automation host does; otherwise the first regular profile to load.
+  // automation host does; otherwise the first eligible profile to load.
   if (Profile* last_used = ProfileManager::GetLastUsedProfileIfLoaded()) {
     OnProfileAdded(last_used->GetOriginalProfile());
   }
@@ -151,6 +160,7 @@ void MagicanShellController::OnProfileAdded(Profile* profile) {
 // static
 bool MagicanShellController::IsEligible(Profile* profile) {
   return profile && profile->IsRegularProfile() &&
+         !IsProfileDirectoryMarkedForDeletion(profile->GetPath()) &&
          IncognitoModePrefs::GetAvailability(profile) !=
              policy::IncognitoModeAvailability::kForced;
 }
@@ -161,6 +171,18 @@ void MagicanShellController::OnIncognitoAvailabilityChanged() {
   if (profile_ && !IsEligible(profile_)) {
     Stop();
   }
+}
+
+void MagicanShellController::OnProfileMarkedForPermanentDeletion(
+    Profile* profile) {
+  if (profile != profile_) {
+    return;
+  }
+  // The profile is being deleted: drop the box (its WebContents) before the
+  // keep-alive, so the profile can unload, then move to another eligible
+  // profile if one is loaded, or wait for the next one.
+  Stop();
+  PickProfile();
 }
 
 void MagicanShellController::OnProfileManagerDestroying() {

@@ -40,6 +40,7 @@ source_set("shell") {
     "//chrome/browser/media/webrtc",
     "//chrome/browser/prefs",
     "//chrome/browser/profiles:profile_manager",
+    "//chrome/browser/profiles:profile_util",
     "//chrome/browser/profiles/keep_alive",
     "//chrome/browser/ui/navigator",
     "//components/input",

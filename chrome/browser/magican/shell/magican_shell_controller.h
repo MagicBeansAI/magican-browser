@@ -46,6 +46,7 @@ class MagicanShellController : public ProfileManagerObserver,
 
   // ProfileManagerObserver:
   void OnProfileAdded(Profile* profile) override;
+  void OnProfileMarkedForPermanentDeletion(Profile* profile) override;
   void OnProfileManagerDestroying() override;
 
   // ProfileObserver:
@@ -64,9 +65,13 @@ class MagicanShellController : public ProfileManagerObserver,
   // profile) and brings up the item, the box and the optional hotkey.
   void Start(Profile* profile);
   void Stop();
-  // Whether `profile` may host the shell: a regular profile whose policy does
-  // not force Incognito (the box would otherwise browse with the profile's
-  // persistent storage, which the policy forbids).
+  // Pins the startup profile if it is eligible, else the first eligible
+  // loaded profile, if any.
+  void PickProfile();
+  // Whether `profile` may host the shell: a regular profile that is not being
+  // deleted and whose policy does not force Incognito (the box would
+  // otherwise browse with the profile's persistent storage, which the policy
+  // forbids).
   static bool IsEligible(Profile* profile);
   void OnIncognitoAvailabilityChanged();
   void ShowStatusIcon();
