@@ -446,7 +446,9 @@ class AutomationServer::Connection {
                  base::BindOnce(&Connection::OnClosed, connection));
   }
 
-  void SendToClient(std::string message) {
+  // False when the frame was not queued for writing: the client stopped
+  // reading and the connection is closing.
+  bool SendToClient(std::string message) {
     std::string framed = FrameMessage(message);
     queued_bytes_ += framed.size();
     if (queued_bytes_ > kMaxQueuedOutboundBytes) {
@@ -458,13 +460,14 @@ class AutomationServer::Connection {
             FROM_HERE,
             base::BindOnce(&Connection::OnClosed, weak_factory_.GetWeakPtr()));
       }
-      return;
+      return false;
     }
     writer_->PostTask(
         FROM_HERE,
         base::BindOnce(&Connection::Write, socket_, std::move(framed),
                        base::SequencedTaskRunner::GetCurrentDefault(),
                        weak_factory_.GetWeakPtr()));
+    return true;
   }
 
   void OnWritten(size_t bytes) {

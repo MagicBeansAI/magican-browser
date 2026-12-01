@@ -1221,12 +1221,12 @@ void AutomationSession::ReplyControl(
   SendResult(id, std::move(result).value());
 }
 
-void AutomationSession::SendControlEvent(std::string_view method,
+bool AutomationSession::SendControlEvent(std::string_view method,
                                          const base::DictValue& params) {
   if (closing_ || destroying_ || !hello_done_ || !control_only_) {
-    return;
+    return false;
   }
-  SendEvent(method, params.Clone());
+  return SendEvent(method, params.Clone());
 }
 
 bool AutomationSession::LaneAuthorityHolds() const {
@@ -1590,7 +1590,7 @@ void AutomationSession::SendError(int id,
   SendToClient(std::move(response));
 }
 
-void AutomationSession::SendEvent(std::string_view method,
+bool AutomationSession::SendEvent(std::string_view method,
                                   base::DictValue params,
                                   const std::string* session_id) {
   base::DictValue event;
@@ -1599,13 +1599,13 @@ void AutomationSession::SendEvent(std::string_view method,
   if (session_id) {
     event.Set("sessionId", *session_id);
   }
-  SendToClient(std::move(event));
+  return SendToClient(std::move(event));
 }
 
-void AutomationSession::SendToClient(base::DictValue message) {
+bool AutomationSession::SendToClient(base::DictValue message) {
   std::optional<std::string> json = ToJson(message);
   if (!json) {
-    return;
+    return false;
   }
   if (json->size() > kMaxOutboundMessageBytes) {
     // Spec §4.4: an oversize reply becomes an error; an oversize event is
@@ -1613,16 +1613,17 @@ void AutomationSession::SendToClient(base::DictValue message) {
     std::optional<int> id = message.FindInt("id");
     if (!id) {
       LOG(WARNING) << "magican automation: dropped an oversize event";
-      return;
+      return false;
     }
     const std::string* session_id = message.FindString("sessionId");
     std::optional<std::string> session_copy =
         session_id ? std::optional<std::string>(*session_id) : std::nullopt;
     SendError(*id, kErrorResponseTooLarge, "response too large",
               session_copy ? &*session_copy : nullptr);
-    return;
+    // The reply went out as an error, not as itself.
+    return false;
   }
-  send_.Run(std::move(*json));
+  return send_.Run(std::move(*json));
 }
 
 void AutomationSession::RequestClose() {

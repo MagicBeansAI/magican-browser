@@ -156,8 +156,9 @@ class AutomationHost {
 // plans/work/contract-browser-sock.md. UI thread.
 class AutomationSession : public TabChannelClient, public LaneTraceSink {
  public:
-  // Sends one message (JSON, no framing) to the client.
-  using SendCallback = base::RepeatingCallback<void(std::string)>;
+  // Sends one message (JSON, no framing) to the client. False when the
+  // transport did not take it (its outbound queue is over its cap).
+  using SendCallback = base::RepeatingCallback<bool(std::string)>;
 
   // `peer` is what the socket verified about the connected process; the
   // hello's client must match it. `close` asks the owner to close the
@@ -177,8 +178,11 @@ class AutomationSession : public TabChannelClient, public LaneTraceSink {
   const std::optional<std::string>& lane() const { return lane_; }
 
   // Sends a browser-to-Magician event. Only on a Magician control
-  // connection that has said hello; ignored otherwise.
-  void SendControlEvent(std::string_view method,
+  // connection that has said hello and is not closing. True only when the
+  // transport took the frame for writing; a closing connection, an
+  // oversize event or a full outbound queue return false, so the caller
+  // keeps what it sent for later (swap-codex-P1signals-r2 #5).
+  bool SendControlEvent(std::string_view method,
                         const base::DictValue& params);
 
   // TabChannelClient:
@@ -329,10 +333,11 @@ class AutomationSession : public TabChannelClient, public LaneTraceSink {
                  int code,
                  std::string_view message,
                  const std::string* session_id = nullptr);
-  void SendEvent(std::string_view method,
+  // Both return whether the transport took the message.
+  bool SendEvent(std::string_view method,
                  base::DictValue params,
                  const std::string* session_id = nullptr);
-  void SendToClient(base::DictValue message);
+  bool SendToClient(base::DictValue message);
   void RequestClose();
 
   const raw_ptr<AutomationHost> host_;

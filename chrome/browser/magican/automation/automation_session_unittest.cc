@@ -236,12 +236,19 @@ class MagicanAutomationSessionTest : public testing::Test {
                        base::Unretained(this)));
   }
 
-  void OnSend(std::string message) {
+  bool OnSend(std::string message) {
+    if (transport_full_) {
+      // As the server's connection over its outbound cap: not queued.
+      return false;
+    }
     raw_received_.push_back(message);
     std::optional<base::DictValue> parsed =
         base::JSONReader::ReadDict(message, base::JSON_PARSE_RFC);
-    ASSERT_TRUE(parsed) << message;
-    received_.push_back(std::move(*parsed));
+    EXPECT_TRUE(parsed) << message;
+    if (parsed) {
+      received_.push_back(std::move(*parsed));
+    }
+    return true;
   }
   void OnClose() { closed_ = true; }
 
@@ -284,6 +291,7 @@ class MagicanAutomationSessionTest : public testing::Test {
   std::vector<base::DictValue> received_;
   std::vector<std::string> raw_received_;
   bool closed_ = false;
+  bool transport_full_ = false;
 };
 
 // Contract §Handshake.
@@ -610,6 +618,35 @@ TEST_F(MagicanAutomationSessionTest, ControlEventsGoToControlConnections) {
   EXPECT_FALSE(received_[0].Find("id"));
   session_.reset();
   EXPECT_TRUE(host_.control_sessions.empty());
+}
+
+// swap-codex-P1signals-r2 #5: an event counts as delivered only when the
+// transport took it. A full outbound queue or a closing connection says no,
+// so the ambient collector keeps its batch for the next flush.
+TEST_F(MagicanAutomationSessionTest, ControlEventReportsWhetherItWasTaken) {
+  Hello("magician", "null");
+  ASSERT_EQ(1u, host_.control_sessions.size());
+  base::DictValue params;
+  params.Set("client_queue_depth", 1);
+  EXPECT_TRUE(session_->SendControlEvent("Magican.ambientSignalsBatch",
+                                         params));
+
+  transport_full_ = true;
+  EXPECT_FALSE(session_->SendControlEvent("Magican.ambientSignalsBatch",
+                                          params));
+  transport_full_ = false;
+
+  // A refused observe closes the connection after its error reply. It stays
+  // in the host's control list until it is destroyed, but takes nothing
+  // more (the r2 #5 scenario).
+  Send(R"({"id":1,"method":"Magican.observeLane",)"
+       R"("params":{"lane":"thread-1","token":"wrong"}})");
+  ASSERT_TRUE(closed_);
+  EXPECT_EQ(1u, host_.control_sessions.size());
+  received_.clear();
+  EXPECT_FALSE(session_->SendControlEvent("Magican.ambientSignalsBatch",
+                                          params));
+  EXPECT_TRUE(received_.empty());
 }
 
 // Contract v1 §4.8, §11: an observer is no longer a control connection.
