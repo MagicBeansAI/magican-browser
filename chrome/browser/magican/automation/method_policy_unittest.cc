@@ -86,6 +86,12 @@ TEST(MagicanMethodPolicyTest, RendererCrashIsDenied) {
   EXPECT_EQ(BrowserLevelAction::kDenied, ClassifyBrowserLevel("Page.crash"));
 }
 
+// A lane must not make a tab ignore the user's input.
+TEST(MagicanMethodPolicyTest, IgnoringInputIsDenied) {
+  EXPECT_EQ(SessionAction::kDenied,
+            ClassifySessionMethod("Input.setIgnoreInputEvents"));
+}
+
 TEST(MagicanMethodPolicyTest, BrowserMethodsAreDeniedOnSessions) {
   EXPECT_EQ(SessionAction::kDenied, ClassifySessionMethod("Browser.close"));
   EXPECT_EQ(SessionAction::kDenied, ClassifySessionMethod("Magican.hello"));

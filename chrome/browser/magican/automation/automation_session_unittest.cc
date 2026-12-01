@@ -1382,6 +1382,20 @@ TEST_F(MagicanAutomationSessionTest, PageCrashIsDenied) {
   EXPECT_TRUE(host_.channels[0]->sent.empty());
 }
 
+// C1, 1 Dec 19:55: a lane cannot make its tab ignore the user's input.
+TEST_F(MagicanAutomationSessionTest, IgnoreInputEventsIsDenied) {
+  host_.AddTab(1, "https://a.example/");
+  host_.registry().Own("thread-1", 1);
+  Hello("agent-browser", R"("thread-1")");
+  const std::string session_id = AttachTo("T1");
+  host_.channels[0]->sent.clear();
+  EXPECT_EQ(kErrorMethodNotAllowed,
+            ErrorCode(Call(R"({"id":30,"sessionId":")" + session_id +
+                           R"(","method":"Input.setIgnoreInputEvents",)"
+                           R"("params":{"ignore":true}})")));
+  EXPECT_TRUE(host_.channels[0]->sent.empty());
+}
+
 // T2: a client's page-session auto-attach never reaches content.
 TEST_F(MagicanAutomationSessionTest, PageSessionAutoAttachIsNoop) {
   host_.AddTab(1, "https://a.example/");
