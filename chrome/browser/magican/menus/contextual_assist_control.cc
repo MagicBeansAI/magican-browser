@@ -4,7 +4,6 @@
 
 #include "chrome/browser/magican/menus/contextual_assist_control.h"
 
-#include <cmath>
 #include <utility>
 #include <vector>
 
@@ -174,9 +173,9 @@ void OnCaptured(ControlResultCallback callback,
   result.Set("mimeType", "image/png");
   result.Set("imageB64", std::move(png_base64).value());
   SetTabFields(result, tab);
-  // Date.now(): whole milliseconds.
-  result.Set("timestamp",
-             std::floor(base::Time::Now().InMillisecondsFSinceUnixEpoch()));
+  // Date.now(): whole milliseconds, a JSON number.
+  result.Set("timestamp", static_cast<double>(
+                              base::Time::Now().InMillisecondsSinceUnixEpoch()));
   std::move(callback).Run(std::move(result));
 }
 
@@ -240,16 +239,24 @@ void CaptureContextualAssistTab(Profile* profile,
     return;
   }
   // captureVisibleTab(tab.windowId) shoots that window's active tab, which
-  // need not be `tab` (:166). Kept as it was.
+  // need not be `tab` (:166). Kept as it was. Its permission check is on the
+  // tab it shoots (tabs_api.cc:2615-2620): with <all_urls> the extension
+  // could not capture chrome:// or other browser pages, so neither can this.
   BrowserWindowInterface* window = tab->GetBrowserWindowInterface();
   tabs::TabInterface* visible =
       window ? window->GetActiveTabInterface() : nullptr;
+  std::string refusal;
   if (!visible || !visible->GetContents()) {
+    refusal = "No active web contents to capture";
+  } else if (!IsHttpUrl(visible->GetContents()->GetLastCommittedURL())) {
+    refusal = "Cannot access contents of the page";
+  }
+  if (!refusal.empty()) {
     base::DictValue result;
     result.Set("ok", true);
     result.Set("captured", false);
     result.Set("reason", "capture_visible_tab_failed");
-    result.Set("error", "No active web contents to capture");
+    result.Set("error", refusal);
     SetTabFields(result, snapshot);
     Answer(std::move(callback), std::move(result));
     return;
