@@ -12,6 +12,7 @@
 #include <string_view>
 #include <vector>
 
+#include "base/callback_list.h"
 #include "base/files/file_path.h"
 #include "base/memory/raw_ptr.h"
 #include "base/memory/weak_ptr.h"
@@ -105,6 +106,10 @@ class BrowserAutomationHost : public AutomationHost,
   // Whether a Magician control connection is open (else the overlay shows
   // its controls disabled).
   bool HasControlConnection() const { return !control_sessions_.empty(); }
+
+  // UI thread. Notified on the first control session open and the last close.
+  base::CallbackListSubscription AddControlConnectionObserver(
+      base::RepeatingCallback<void(bool)> callback);
 
   // LaneStatusObserver: the group title's ⏸/✓ mark follows the run.
   void OnLaneStatusChanged(const LaneStatus& status) override;
@@ -216,6 +221,7 @@ class BrowserAutomationHost : public AutomationHost,
   base::RepeatingTimer recheck_timer_;
   // Magician control connections that said hello, in order.
   std::vector<raw_ptr<AutomationSession>> control_sessions_;
+  base::RepeatingCallbackList<void(bool)> control_connection_observers_;
   base::WeakPtrFactory<BrowserAutomationHost> weak_factory_{this};
 };
 

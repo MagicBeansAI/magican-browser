@@ -9,6 +9,7 @@
 #include <memory>
 #include <optional>
 #include <string>
+#include <string_view>
 
 #include "base/base_paths.h"
 #include "base/callback_list.h"
@@ -24,6 +25,7 @@
 #include "chrome/browser/magican/automation/browser_automation_host.h"
 #include "chrome/browser/magican/automation/data_root.h"
 #include "chrome/browser/magican/menus/menus_bridge.h"
+#include "chrome/browser/magican/overlay/automation_overlay_lane_observer.h"
 #include "chrome/common/chrome_paths_internal.h"
 #include "chrome/common/chrome_switches.h"
 
@@ -38,6 +40,8 @@ namespace {
 
 struct Service {
   BrowserAutomationHost host;
+  std::unique_ptr<AutomationOverlayLaneObserver> overlay;
+  base::CallbackListSubscription on_control_connection;
 #if BUILDFLAG(IS_POSIX)
   std::unique_ptr<AutomationServer> server;
 #endif
@@ -151,6 +155,21 @@ void MaybeStartFromCommandLine() {
   if (!service->server) {
     return;
   }
+  service->overlay = std::make_unique<AutomationOverlayLaneObserver>(
+      service->host.registry(),
+      base::BindRepeating(
+          [](BrowserAutomationHost* host, std::string_view lane,
+             std::string_view execution_id, ExecutionControlAction action) {
+            return host->RequestExecutionControl(
+                lane, execution_id, ExecutionControlActionName(action));
+          },
+          base::Unretained(&service->host)));
+  service->on_control_connection = service->host.AddControlConnectionObserver(
+      base::BindRepeating(
+          &AutomationOverlayLaneObserver::SetControlConnectionAvailable,
+          base::Unretained(service->overlay.get())));
+  service->overlay->SetControlConnectionAvailable(
+      service->host.HasControlConnection());
   service->on_terminating =
       browser_shutdown::AddAppTerminatingCallback(base::BindOnce(&Stop));
   ServiceSlot() = std::move(service);

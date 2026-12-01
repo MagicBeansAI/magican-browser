@@ -125,6 +125,23 @@ std::optional<LaneRunStatus> ParseLaneRunStatus(std::string_view status) {
 }
 
 void FillCommandDetails(const base::DictValue& params, LaneCommand& command) {
+  if (const std::string* type = params.FindString("type")) {
+    if (command.method == "Input.dispatchMouseEvent") {
+      if (*type == "mouseMoved") {
+        command.pointer_event = params.FindInt("buttons").value_or(0) != 0
+                                    ? LanePointerEvent::kDrag
+                                    : LanePointerEvent::kMove;
+      } else if (*type == "mousePressed") {
+        command.pointer_event = LanePointerEvent::kPress;
+      } else if (*type == "mouseReleased") {
+        command.pointer_event = LanePointerEvent::kRelease;
+      } else if (*type == "mouseWheel") {
+        command.pointer_event = LanePointerEvent::kWheel;
+      }
+    } else if (command.method == "Input.dispatchKeyEvent") {
+      command.key_release = *type == "keyUp";
+    }
+  }
   std::optional<double> x = FiniteNumber(params, "x");
   std::optional<double> y = FiniteNumber(params, "y");
   if (x && y) {
@@ -326,6 +343,12 @@ void LaneObservers::FinishDeferredTraceEnd(const std::string& lane,
 void LaneObservers::OnTraceBodyDeadline(const std::string& lane,
                                         uint64_t trace_epoch) {
   FinishDeferredTraceEnd(lane, trace_epoch);
+}
+
+void LaneObservers::NotifyLaneRevoked(const std::string& lane) {
+  for (auto& observer : status_observers_) {
+    observer.OnLaneRevoked(lane);
+  }
 }
 
 void LaneObservers::NotifyConnectionsChanged(const std::string& lane,

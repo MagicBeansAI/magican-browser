@@ -40,11 +40,39 @@ TEST(MagicanLaneObserversTest, PointFromTopLevelXY) {
   EXPECT_FALSE(command.navigate_url);
 }
 
+TEST(MagicanLaneObserversTest, PointerAndKeyDisplayCategories) {
+  EXPECT_EQ(LanePointerEvent::kMove,
+            Fill("Input.dispatchMouseEvent", R"({"type":"mouseMoved"})")
+                .pointer_event);
+  EXPECT_EQ(
+      LanePointerEvent::kDrag,
+      Fill("Input.dispatchMouseEvent", R"({"type":"mouseMoved","buttons":1})")
+          .pointer_event);
+  EXPECT_EQ(LanePointerEvent::kRelease,
+            Fill("Input.dispatchMouseEvent", R"({"type":"mouseReleased"})")
+                .pointer_event);
+  EXPECT_EQ(LanePointerEvent::kWheel,
+            Fill("Input.dispatchMouseEvent", R"({"type":"mouseWheel"})")
+                .pointer_event);
+  EXPECT_FALSE(
+      Fill("Input.dispatchMouseEvent", R"({"type":"other"})").pointer_event);
+  EXPECT_TRUE(
+      Fill("Input.dispatchKeyEvent", R"({"type":"keyUp"})").key_release);
+  EXPECT_FALSE(Fill("Input.insertText", R"({"type":"keyUp"})").key_release);
+}
+
 TEST(MagicanLaneObserversTest, PointNeedsBothCoordinates) {
   EXPECT_FALSE(Fill("Input.dispatchMouseEvent", R"({"x":10})").point);
   EXPECT_FALSE(Fill("Input.dispatchMouseEvent", R"({"x":"10","y":2})").point);
   // Beyond float's range.
   EXPECT_FALSE(Fill("Input.dispatchMouseEvent", R"({"x":1e300,"y":2})").point);
+}
+
+TEST(MagicanLaneObserversTest, GeometryFitsFloatStorage) {
+  EXPECT_FALSE(Fill("Input.dispatchMouseEvent", R"({"x":1e100,"y":2})").point);
+  EXPECT_FALSE(Fill("Page.captureScreenshot",
+                    R"({"clip":{"x":1,"y":2,"width":3,"height":1e100}})")
+                   .rect);
 }
 
 TEST(MagicanLaneObserversTest, RectFromClipOrRect) {

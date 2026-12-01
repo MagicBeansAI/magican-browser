@@ -28,6 +28,7 @@ enum ChromeIsolatedWorldIDs {
   // Isolated world ID for Magican's page signals: the ambient browsing and
   // WhatsApp call scripts the Magican extension ran as content scripts.
   ISOLATED_WORLD_ID_MAGICAN_PAGE_SIGNALS,
+  ISOLATED_WORLD_ID_MAGICAN_OVERLAY,
 #endif  // !BUILDFLAG(IS_ANDROID)
 
   // Numbers for isolated worlds for extensions are set in
@@ -44,6 +45,10 @@ enum ChromeIsolatedWorldIDs {
 inline constexpr char kMagicanPageSignalsWorldName[] = "MagicanPageSignals";
 inline constexpr char kMagicanPageSignalsWorldOrigin[] =
     "chrome-untrusted://magican-page-signals";
+
+inline constexpr char kMagicanOverlayWorldName[] = "MagicanAutomationOverlay";
+inline constexpr char kMagicanOverlayWorldOrigin[] =
+    "chrome-untrusted://magican-automation-overlay";
 #endif  // !BUILDFLAG(IS_ANDROID)
 
 #endif  // CHROME_COMMON_CHROME_ISOLATED_WORLD_IDS_H_

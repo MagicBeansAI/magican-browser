@@ -765,6 +765,7 @@ mojom("mojo_bindings") {
   if (!is_android) {
     sources += [
       "indigo/indigo.mojom",
+      "magican/automation_overlay.mojom",
       "magican/page_signals.mojom",
       "password_manager/remote_actor_credential_sharing.mojom",
     ]

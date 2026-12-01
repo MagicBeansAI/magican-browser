@@ -1,0 +1,50 @@
+// Copyright 2026 The Chromium Authors
+// Use of this source code is governed by a BSD-style license that can be
+// found in the LICENSE file.
+
+module magican.mojom;
+
+enum OverlayState {
+  kRunning,
+  kPaused,
+  kWaitingForInput,
+  kWaitingForChildren,
+  kEscalated,
+  kLoopDetected,
+  kSucceeded,
+  kFailed,
+  kCancelled,
+};
+
+enum OverlayAction {
+  kPointer,
+  kMove,
+  kClick,
+  kDrag,
+  kScroll,
+  kType,
+  kKey,
+  kNavigate,
+  kScreenshot,
+};
+
+enum OverlayEffectPhase {
+  kPreview,
+  kComplete,
+  kFailed,
+};
+
+// Top-frame viewport coordinates in CSS pixels.
+struct OverlayRect {
+  float x;
+  float y;
+  float width;
+  float height;
+};
+
+// Browser-owned display channel for an active primary document.
+interface AutomationOverlayAgent {
+  Update(OverlayState state, bool effects_enabled);
+  ShowEffect(OverlayAction action, OverlayEffectPhase phase, OverlayRect? rect);
+  Clear();
+};

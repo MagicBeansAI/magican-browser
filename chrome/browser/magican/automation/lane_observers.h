@@ -87,6 +87,9 @@ struct LaneStatus {
   std::optional<std::string> input_type;
 };
 
+// Display-only classification of a pointer command's CDP subtype.
+enum class LanePointerEvent { kMove, kDrag, kPress, kRelease, kWheel };
+
 // One command a scoped client sent to a tab it owns, as the overlay and the
 // trace see it.
 struct LaneCommand {
@@ -110,6 +113,8 @@ struct LaneCommand {
   // OnLaneCommandCompleted.
   int64_t command_id = 0;
   std::string method;
+  std::optional<LanePointerEvent> pointer_event;
+  bool key_release = false;
   // params.x and params.y, when both are finite numbers.
   std::optional<gfx::PointF> point;
   // params.clip or params.rect ({x, y, width, height}), when all four are
@@ -119,7 +124,7 @@ struct LaneCommand {
   std::optional<std::string> navigate_url;
 };
 
-// Fills `command`'s point, rect and navigate_url from the command's params.
+// Copies bounded geometry and display categories, plus the navigation URL.
 void FillCommandDetails(const base::DictValue& params, LaneCommand& command);
 
 // Observers must not change lane ownership or connections, or close tabs,
@@ -132,6 +137,8 @@ class LaneStatusObserver : public base::CheckedObserver {
   // The lane's status is gone: Magician's control connection closed the
   // lane (contract v1 §4.4). Called once per stored status.
   virtual void OnLaneStatusCleared(const std::string& lane) {}
+  // Authority ended. The last status remains stored until control closeLane.
+  virtual void OnLaneRevoked(const std::string& lane) {}
   // The lane's live (scoped) connection count changed. Reaching 0 is the
   // extension's session_ended (cdp_proxy.rs:1107-1142): the overlay stays
   // only while the run is paused or waiting (background.js:674-717).
@@ -215,6 +222,7 @@ class LaneObservers {
   // Forgets the lane's status; observers hear of it only if there was one.
   void ClearStatus(const std::string& lane);
 
+  void NotifyLaneRevoked(const std::string& lane);
   void NotifyConnectionsChanged(const std::string& lane, int live);
   void NotifyTabLaneChanged(TabKey tab, const std::optional<std::string>& lane);
 

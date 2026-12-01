@@ -266,7 +266,11 @@ std::string LaneRegistry::GrantLane(const std::string& lane) {
 bool LaneRegistry::RevokeLane(const std::string& lane) {
   revoked_lanes_.insert(lane);
   ended_runs_.erase(lane);
-  return lane_tokens_.erase(lane) > 0;
+  if (lane_tokens_.erase(lane) == 0) {
+    return false;
+  }
+  observers_.NotifyLaneRevoked(lane);
+  return true;
 }
 
 LaneAdmission LaneRegistry::AdmitLane(const std::string& lane,
