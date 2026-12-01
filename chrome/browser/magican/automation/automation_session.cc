@@ -871,6 +871,11 @@ void AutomationSession::OnTabMessage(TabChannel* channel,
     return;
   }
   base::DictValue* params = parsed->FindDict("params");
+  // Cookie scope B2: other sites' cookies do not ride out on Network events.
+  if (lane_ && params &&
+      !ScrubCookieEvent(*method, *params, host_->registry().SitesOf(*lane_))) {
+    return;
+  }
   if (*method == "Target.attachedToTarget" && params) {
     // F4: only iframe children are registered; the auto-attach filter keeps
     // workers out.

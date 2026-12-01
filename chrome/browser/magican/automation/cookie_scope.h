@@ -57,6 +57,18 @@ CookieMethodDecision ClassifyCookieMethod(std::string_view method,
                                           const base::DictValue& params,
                                           const std::set<std::string>& sites);
 
+// Cookie scope B2 for events. Content puts raw Cookie and Set-Cookie headers
+// and full cookie objects into Network and Fetch events for every request
+// the tab makes (network_handler.cc:4033-4097), so a page's credentialed
+// fetch() to any site would show that site's cookies. On a scoped session:
+// the raw-header events (ExtraInfo, early hints, WebSocket handshakes) are
+// dropped, since no client reads them; request and response objects whose
+// URL is outside `sites` lose their cookie headers. Returns false if the
+// event must not be sent at all.
+bool ScrubCookieEvent(std::string_view method,
+                      base::DictValue& params,
+                      const std::set<std::string>& sites);
+
 // Drops the entries of `result`'s "cookies" list whose domain is outside
 // `sites`.
 void FilterCookies(base::DictValue& result, const std::set<std::string>& sites);

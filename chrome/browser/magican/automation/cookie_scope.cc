@@ -24,6 +24,60 @@ constexpr auto kCookieReads = base::MakeFixedFlatSet<std::string_view>({
     "Storage.getCookies",
 });
 
+// Events that exist to carry raw headers and cookie objects. No scoped
+// client reads them (agent-browser, the trace capture and MagicVault use
+// Network.requestWillBeSent and responseReceived).
+constexpr auto kRawHeaderEvents = base::MakeFixedFlatSet<std::string_view>({
+    "Network.requestWillBeSentExtraInfo",
+    "Network.responseReceivedEarlyHints",
+    "Network.responseReceivedExtraInfo",
+    "Network.webSocketHandshakeResponseReceived",
+    "Network.webSocketWillSendHandshakeRequest",
+});
+
+bool IsCookieHeader(std::string_view name) {
+  return base::EqualsCaseInsensitiveASCII(name, "cookie") ||
+         base::EqualsCaseInsensitiveASCII(name, "cookie2") ||
+         base::EqualsCaseInsensitiveASCII(name, "set-cookie") ||
+         base::EqualsCaseInsensitiveASCII(name, "set-cookie2");
+}
+
+bool OutsideSites(const std::string* url, const std::set<std::string>& sites) {
+  if (!url) {
+    return true;
+  }
+  std::optional<std::string> site = SiteForUrl(GURL(*url));
+  return !site || !sites.contains(*site);
+}
+
+// Network.Headers: an object of name -> value.
+void StripCookieHeaders(base::DictValue* headers) {
+  if (!headers) {
+    return;
+  }
+  std::vector<std::string> names;
+  for (const auto [name, value] : *headers) {
+    if (IsCookieHeader(name)) {
+      names.push_back(name);
+    }
+  }
+  for (const std::string& name : names) {
+    headers->Remove(name);
+  }
+}
+
+// A Network.Response for a URL outside the lane's sites.
+void ScrubResponse(base::DictValue* response,
+                   const std::set<std::string>& sites) {
+  if (!response || !OutsideSites(response->FindString("url"), sites)) {
+    return;
+  }
+  StripCookieHeaders(response->FindDict("headers"));
+  StripCookieHeaders(response->FindDict("requestHeaders"));
+  response->Remove("headersText");
+  response->Remove("requestHeadersText");
+}
+
 CookieMethodDecision Refuse(std::string reason) {
   return {CookieMethodAction::kRefuse, std::move(reason)};
 }
@@ -152,6 +206,39 @@ CookieMethodDecision ClassifyCookieMethod(std::string_view method,
             base::StrCat({"method not allowed: ", method})};
   }
   return {};
+}
+
+bool ScrubCookieEvent(std::string_view method,
+                      base::DictValue& params,
+                      const std::set<std::string>& sites) {
+  if (kRawHeaderEvents.contains(method)) {
+    return false;
+  }
+  if (method == "Network.requestWillBeSent") {
+    if (base::DictValue* request = params.FindDict("request");
+        request && OutsideSites(request->FindString("url"), sites)) {
+      StripCookieHeaders(request->FindDict("headers"));
+    }
+    ScrubResponse(params.FindDict("redirectResponse"), sites);
+  } else if (method == "Network.responseReceived") {
+    ScrubResponse(params.FindDict("response"), sites);
+  } else if (method == "Fetch.requestPaused") {
+    base::DictValue* request = params.FindDict("request");
+    if (OutsideSites(request ? request->FindString("url") : nullptr, sites)) {
+      if (request) {
+        StripCookieHeaders(request->FindDict("headers"));
+      }
+      // Fetch.HeaderEntry list: [{name, value}].
+      if (base::ListValue* headers = params.FindList("responseHeaders")) {
+        headers->EraseIf([](const base::Value& entry) {
+          const std::string* name =
+              entry.is_dict() ? entry.GetDict().FindString("name") : nullptr;
+          return name && IsCookieHeader(*name);
+        });
+      }
+    }
+  }
+  return true;
 }
 
 void FilterCookies(base::DictValue& result,

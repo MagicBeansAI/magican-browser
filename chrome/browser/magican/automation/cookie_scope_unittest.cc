@@ -168,6 +168,64 @@ TEST(MagicanCookieScopeTest, OtherStorageMethodsAreDenied) {
             Action("Storage.getCookies", "{}", kSites));
 }
 
+// Self round 1 (independent read, C-2): events carry cookies too.
+TEST(MagicanCookieScopeTest, RawHeaderEventsAreDropped) {
+  for (const char* method :
+       {"Network.requestWillBeSentExtraInfo",
+        "Network.responseReceivedExtraInfo",
+        "Network.responseReceivedEarlyHints",
+        "Network.webSocketWillSendHandshakeRequest",
+        "Network.webSocketHandshakeResponseReceived"}) {
+    base::DictValue params = Dict(R"({"requestId":"1"})");
+    EXPECT_FALSE(ScrubCookieEvent(method, params, kSites)) << method;
+  }
+  base::DictValue params = Dict(R"({"timestamp":1})");
+  EXPECT_TRUE(ScrubCookieEvent("Page.loadEventFired", params, kSites));
+}
+
+TEST(MagicanCookieScopeTest, OutOfLaneRequestsLoseCookieHeaders) {
+  base::DictValue params = Dict(
+      R"({"request":{"url":"https://bank.com/api",)"
+      R"("headers":{"Cookie":"s=1","Accept":"*/*"}},)"
+      R"("redirectResponse":{"url":"https://bank.com/old",)"
+      R"("headers":{"set-cookie":"s=2","Location":"/api"},)"
+      R"("headersText":"HTTP/1.1 302\r\nSet-Cookie: s=2"}})");
+  EXPECT_TRUE(ScrubCookieEvent("Network.requestWillBeSent", params, kSites));
+  EXPECT_FALSE(params.FindStringByDottedPath("request.headers.Cookie"));
+  EXPECT_TRUE(params.FindStringByDottedPath("request.headers.Accept"));
+  EXPECT_FALSE(
+      params.FindStringByDottedPath("redirectResponse.headers.set-cookie"));
+  EXPECT_TRUE(params.FindStringByDottedPath("redirectResponse.headers.Location"));
+  EXPECT_FALSE(params.FindStringByDottedPath("redirectResponse.headersText"));
+}
+
+TEST(MagicanCookieScopeTest, InLaneRequestsKeepCookieHeaders) {
+  base::DictValue params = Dict(
+      R"({"response":{"url":"https://app.example.com/",)"
+      R"("headers":{"Set-Cookie":"s=1"}}})");
+  EXPECT_TRUE(ScrubCookieEvent("Network.responseReceived", params, kSites));
+  EXPECT_TRUE(params.FindStringByDottedPath("response.headers.Set-Cookie"));
+
+  params = Dict(R"({"response":{"url":"https://bank.com/",)"
+                R"("headers":{"Set-Cookie":"s=1"},)"
+                R"("requestHeaders":{"cookie":"s=0"}}})");
+  EXPECT_TRUE(ScrubCookieEvent("Network.responseReceived", params, kSites));
+  EXPECT_FALSE(params.FindStringByDottedPath("response.headers.Set-Cookie"));
+  EXPECT_FALSE(params.FindStringByDottedPath("response.requestHeaders.cookie"));
+}
+
+TEST(MagicanCookieScopeTest, PausedOutOfLaneResponsesLoseSetCookie) {
+  base::DictValue params = Dict(
+      R"({"request":{"url":"https://bank.com/","headers":{"Cookie":"s=1"}},)"
+      R"("responseHeaders":[{"name":"Set-Cookie","value":"s=2"},)"
+      R"({"name":"Content-Type","value":"text/html"}]})");
+  EXPECT_TRUE(ScrubCookieEvent("Fetch.requestPaused", params, kSites));
+  EXPECT_FALSE(params.FindStringByDottedPath("request.headers.Cookie"));
+  const base::ListValue* headers = params.FindList("responseHeaders");
+  ASSERT_EQ(1u, headers->size());
+  EXPECT_EQ("Content-Type", *(*headers)[0].GetDict().FindString("name"));
+}
+
 TEST(MagicanCookieScopeTest, EmptyLaneReachesNothing) {
   EXPECT_EQ(CookieMethodAction::kRefuse,
             Action("Network.setCookie",

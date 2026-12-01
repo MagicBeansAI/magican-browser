@@ -692,6 +692,28 @@ TEST_F(MagicanAutomationSessionTest, CookieWritesOutsideTheLaneAreRefused) {
   EXPECT_TRUE(record.sent.empty());
 }
 
+TEST_F(MagicanAutomationSessionTest, CookieHeaderEventsDoNotReachScopedLanes) {
+  host_.AddTab(1, "https://www.example.com/");
+  host_.registry().Own("thread-1", 1);
+  host_.registry().AddSite(1, "example.com");
+  Hello("agent-browser", R"("thread-1")");
+  AttachTo("T1");
+  ChannelRecord& record = *host_.channels[0];
+  received_.clear();
+  record.client->OnTabMessage(
+      record.channel,
+      R"({"method":"Network.requestWillBeSentExtraInfo","params":)"
+      R"({"requestId":"1","associatedCookies":[],"headers":{"Cookie":"s=1"}}})");
+  EXPECT_TRUE(received_.empty());
+  record.client->OnTabMessage(
+      record.channel,
+      R"({"method":"Network.requestWillBeSent","params":{"requestId":"2",)"
+      R"("request":{"url":"https://bank.com/","headers":{"Cookie":"s=1"}}}})");
+  ASSERT_EQ(1u, received_.size());
+  EXPECT_FALSE(
+      received_[0].FindStringByDottedPath("params.request.headers.Cookie"));
+}
+
 TEST_F(MagicanAutomationSessionTest, UnscopedCookieReadsAreNotFiltered) {
   host_.AddTab(1, "https://www.example.com/");
   Hello("magicvault", "null");
