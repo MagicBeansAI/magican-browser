@@ -53,7 +53,7 @@ std::optional<base::DictValue> Stage(const std::string& origin,
     return std::nullopt;
   }
   auto body = base::DictValue()
-                  .Set("mode", "region")
+                  .Set("mode", "provided_region")
                   .Set("region_rect", rect->Clone())
                   .Set("image_b64", base::Base64Encode(png));
   for (const auto* key : {"session_id", "source_app", "source_window_title"}) {
