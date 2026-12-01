@@ -19,22 +19,34 @@ namespace magican::automation {
 inline constexpr base::TimeDelta kRenderingProbeFrameWait =
     base::Milliseconds(1500);
 
+enum class RenderingProbeResult {
+  // The page reported visible and drew a frame.
+  kRenders,
+  // The page answered that it is hidden.
+  kHidden,
+  // The page was visible but the same document drew no frame in time.
+  kNoFrame,
+  // No answer that says anything about background rendering: the page is
+  // loading, the frame went away or navigated between the two steps, or it
+  // did not answer in time. The next check tries again.
+  kInconclusive,
+};
+
 // Whether a task tab in the owner's window keeps rendering in the background
-// (contract v1 §4.1, design-C2-p1-core.md §2.1): `done` gets true only when
-// the page of `contents`' primary main frame reports visible and draws an
-// animation frame within kRenderingProbeFrameWait. It gets false if the
-// frame goes away or does not answer.
+// (contract v1 §4.1, design-C2-p1-core.md §2.1), from the primary main frame
+// of `contents`.
 //
 // The extension's probe was one promise (automation_surface.js:27-32,
 // :196-210). Scripts run with ExecuteJavaScriptInIsolatedWorld are not
 // awaited (local_frame_mojo_handler.cc:1017, kDoNotWait), so the same test
 // runs in two calls in ISOLATED_WORLD_ID_CHROME_INTERNAL: the first checks
-// visibility and asks for a frame, the second reads whether it came. The
-// page never sees either script, and no CDP session is involved.
+// visibility and asks for a frame, the second reads whether it came. A
+// random nonce ties the two to one document. The page never sees either
+// script, and no CDP session is involved.
 //
 // `done` is called once, asynchronously, on the UI thread.
 void ProbeRendering(content::WebContents* contents,
-                    base::OnceCallback<void(bool)> done);
+                    base::OnceCallback<void(RenderingProbeResult)> done);
 
 }  // namespace magican::automation
 

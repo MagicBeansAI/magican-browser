@@ -646,15 +646,27 @@ void BrowserAutomationHost::ProbeLane(const std::string& lane) {
     }
     ProbeRendering(tab->GetContents(),
                    base::BindOnce(&BrowserAutomationHost::OnProbed,
-                                  weak_factory_.GetWeakPtr(), lane));
+                                  weak_factory_.GetWeakPtr(), lane, group));
     return;
   }
 }
 
-void BrowserAutomationHost::OnProbed(const std::string& lane, bool renders) {
-  if (!renders) {
-    MoveLaneToOwnWindow(lane);
+void BrowserAutomationHost::OnProbed(const std::string& lane,
+                                     tab_groups::TabGroupId group,
+                                     RenderingProbeResult result) {
+  // Only a page that answered "hidden" or drew no frame has stopped
+  // rendering; anything else waits for the next check.
+  if (result != RenderingProbeResult::kHidden &&
+      result != RenderingProbeResult::kNoFrame) {
+    return;
   }
+  // The answer is about this group; the lane may have moved or started
+  // another surface meanwhile.
+  auto surface = surfaces_.find(lane);
+  if (surface == surfaces_.end() || surface->second.group != group) {
+    return;
+  }
+  MoveLaneToOwnWindow(lane);
 }
 
 void BrowserAutomationHost::RecheckInWindowLanes() {

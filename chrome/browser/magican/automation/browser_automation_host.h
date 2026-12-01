@@ -19,6 +19,7 @@
 #include "base/timer/timer.h"
 #include "chrome/browser/magican/automation/automation_session.h"
 #include "chrome/browser/magican/automation/lane_registry.h"
+#include "chrome/browser/magican/automation/rendering_probe.h"
 #include "chrome/browser/profiles/profile.h"
 #include "chrome/browser/profiles/profile_observer.h"
 #include "components/sessions/core/session_id.h"
@@ -118,7 +119,9 @@ class BrowserAutomationHost : public AutomationHost,
   // lane, on one of its attached tabs; a lane that fails moves to a window of
   // its own (automation_surface.js:212-248).
   void ProbeLane(const std::string& lane);
-  void OnProbed(const std::string& lane, bool renders);
+  void OnProbed(const std::string& lane,
+                tab_groups::TabGroupId group,
+                RenderingProbeResult result);
   void RecheckInWindowLanes();
   void MoveLaneToOwnWindow(const std::string& lane);
 
