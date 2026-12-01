@@ -36,8 +36,8 @@ WhatsAppCallController& GetWhatsAppCallController() {
   return *controller;
 }
 
-void OnWhatsAppRingPushed(std::string_view phase) {
-  GetWhatsAppCallController().OnRingPushed(phase);
+void OnWhatsAppRingPushed(std::string_view phase, std::string_view call_id) {
+  GetWhatsAppCallController().OnRingPushed(phase, call_id);
 }
 
 }  // namespace magican::signals

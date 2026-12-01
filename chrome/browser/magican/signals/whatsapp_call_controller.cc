@@ -69,7 +69,8 @@ InfoBarLayout InfoBarLayoutFor(OfferKind kind) {
 }
 
 WhatsAppCallController::WhatsAppCallController(SendCallback send)
-    : send_(std::move(send)) {}
+    : send_(std::move(send)),
+      call_key_(base::Uuid::GenerateRandomV4().AsLowercaseString()) {}
 
 WhatsAppCallController::~WhatsAppCallController() = default;
 
@@ -131,8 +132,14 @@ void WhatsAppCallController::OnChoice(RingChoice choice, const Offer& shown) {
   Apply(ChoiceApply(choice));
 }
 
-void WhatsAppCallController::OnRingPushed(std::string_view phase) {
+void WhatsAppCallController::OnRingPushed(std::string_view phase,
+                                          std::string_view call_id) {
   if (dormant_ || !polling_) {
+    return;
+  }
+  // Magician's view of another call (one that ended, or one from before a
+  // browser restart), or a push that names no call, never acts on this one.
+  if (call_id != call_key_) {
     return;
   }
   const RingPlan plan = PlanRingApply(applied_, phase);
@@ -161,7 +168,7 @@ void WhatsAppCallController::Note(const RingMessage& message) {
         decision == "ongoing" ? OfferKind::kOngoing : OfferKind::kIncoming;
     const bool first = !offer_ || offer_->kind != kind;
     if (!call_open_) {
-      ++call_id_;
+      NextCall();
       call_open_ = true;
     }
     watching_ = true;
@@ -195,7 +202,7 @@ void WhatsAppCallController::Note(const RingMessage& message) {
     applied_.reset();
     dismissed_ = false;
     offer_.reset();
-    ++call_id_;
+    NextCall();
     call_open_ = false;
   }
   NotifyOfferChanged();
@@ -227,7 +234,8 @@ RingMessage WhatsAppCallController::AttendanceMessage(
 bool WhatsAppCallController::Report(const RingMessage& message) {
   const std::string request_id =
       base::Uuid::GenerateRandomV4().AsLowercaseString();
-  if (send_.Run(kWhatsAppRingEvent, RingEventParams(message, request_id))) {
+  if (send_.Run(kWhatsAppRingEvent,
+                RingEventParams(message, request_id, call_key_))) {
     return true;
   }
   // A fixed code only: never the caller, title or URL (contract v1 §2).
@@ -253,8 +261,13 @@ void WhatsAppCallController::Reset() {
   watching_ = false;
   polling_ = false;
   applied_.reset();
-  ++call_id_;
+  NextCall();
   call_open_ = false;
+}
+
+void WhatsAppCallController::NextCall() {
+  ++call_id_;
+  call_key_ = base::Uuid::GenerateRandomV4().AsLowercaseString();
 }
 
 }  // namespace magican::signals

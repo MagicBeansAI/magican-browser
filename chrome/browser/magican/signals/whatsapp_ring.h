@@ -56,13 +56,15 @@ bool IsAttendanceDecision(std::string_view decision);
 std::optional<RingMessage> RingMessageFromPage(const base::DictValue& report);
 
 // The Magican.whatsappRing params for `message` (contract §14):
-// {requestId, decision, url, title, caller?, surface?}. `caller` only when
-// non-empty, as the payload did; `surface` only for an attendance decision
-// from an ongoing call, which Magician's Join/Listen prelude reads
-// (ring.mjs:155-157). The browser never sends `profile`: no page or choice
-// carries one.
+// {requestId, callId, decision, url, title, caller?, surface?}. `callId` is
+// the browser's id for the call the report is about, which Magician echoes
+// on its setWhatsAppRing pushes. `caller` only when non-empty, as the
+// payload did; `surface` only for an attendance decision from an ongoing
+// call, which Magician's Join/Listen prelude reads (ring.mjs:155-157). The
+// browser never sends `profile`: no page or choice carries one.
 base::DictValue RingEventParams(const RingMessage& message,
-                                std::string_view request_id);
+                                std::string_view request_id,
+                                std::string_view call_id);
 
 // What the WhatsApp page is told to do (its whatsapp_call_apply message).
 enum class RingApply { kJoin, kListen, kIgnore, kCancel, kLeave };

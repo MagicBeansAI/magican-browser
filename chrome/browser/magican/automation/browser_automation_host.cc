@@ -258,13 +258,15 @@ void BrowserAutomationHost::CaptureContextualAssistTab(
                                              std::move(reply));
 }
 
-bool BrowserAutomationHost::SetWhatsAppRing(std::string_view phase) {
+bool BrowserAutomationHost::SetWhatsAppRing(std::string_view phase,
+                                            std::string_view call_id) {
   // The page signals run only with the switch (P1-signals); the call
-  // controller applies the view only while its poll latch is set.
+  // controller applies the view only while its poll latch is set, and only
+  // for its current call.
   if (!magican::menus::IsNativeAutomationEnabled()) {
     return false;
   }
-  magican::signals::OnWhatsAppRingPushed(phase);
+  magican::signals::OnWhatsAppRingPushed(phase, call_id);
   return true;
 }
 

@@ -81,9 +81,11 @@ std::optional<RingMessage> RingMessageFromPage(const base::DictValue& report) {
 }
 
 base::DictValue RingEventParams(const RingMessage& message,
-                                std::string_view request_id) {
+                                std::string_view request_id,
+                                std::string_view call_id) {
   base::DictValue params;
   params.Set("requestId", request_id);
+  params.Set("callId", call_id);
   params.Set("decision", message.decision);
   // whatsAppRingPayload: anything but WhatsApp Web's own URL becomes its
   // root.

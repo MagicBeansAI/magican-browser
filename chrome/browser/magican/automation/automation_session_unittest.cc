@@ -163,11 +163,13 @@ class FakeHost : public AutomationHost {
   }
 
   bool ContextualAssistAvailable() override { return assist_available; }
-  bool SetWhatsAppRing(std::string_view phase) override {
+  bool SetWhatsAppRing(std::string_view phase,
+                       std::string_view call_id) override {
     if (!ring_available) {
       return false;
     }
     ring_phases.emplace_back(phase);
+    ring_call_ids.emplace_back(call_id);
     return true;
   }
   void ProbeContextualAssist(ControlReply reply) override {
@@ -212,6 +214,7 @@ class FakeHost : public AutomationHost {
   std::vector<std::optional<int>> captured_tab_ids;
   bool ring_available = false;
   std::vector<std::string> ring_phases;
+  std::vector<std::string> ring_call_ids;
   std::vector<raw_ptr<AutomationSession>> control_sessions;
 
  private:
@@ -549,7 +552,20 @@ TEST_F(MagicanAutomationSessionTest, WhatsAppRingOnTheControlConnection) {
   EXPECT_TRUE(reply.FindDict("result")) << reply;
   ASSERT_EQ(1u, host_.ring_phases.size());
   EXPECT_EQ("approved", host_.ring_phases[0]);
-  // -32602: no phase, or a surface or profile that is not a string.
+  // No callId: the host gets an empty one, which matches no call.
+  EXPECT_EQ("", host_.ring_call_ids[0]);
+  // The call the view is about reaches the host; null counts as absent.
+  reply = Call(R"({"id":5,"method":"Magican.setWhatsAppRing",)"
+               R"("params":{"phase":"refused","callId":"c-1"}})");
+  EXPECT_TRUE(reply.FindDict("result")) << reply;
+  reply = Call(R"({"id":6,"method":"Magican.setWhatsAppRing",)"
+               R"("params":{"phase":"idle","callId":null}})");
+  EXPECT_TRUE(reply.FindDict("result")) << reply;
+  ASSERT_EQ(3u, host_.ring_call_ids.size());
+  EXPECT_EQ("refused", host_.ring_phases[1]);
+  EXPECT_EQ("c-1", host_.ring_call_ids[1]);
+  EXPECT_EQ("", host_.ring_call_ids[2]);
+  // -32602: no phase, or a callId, surface or profile that is not a string.
   EXPECT_EQ(-32602,
             ErrorCode(Call(R"({"id":2,"method":"Magican.setWhatsAppRing",)"
                            R"("params":{}})")));
@@ -559,7 +575,10 @@ TEST_F(MagicanAutomationSessionTest, WhatsAppRingOnTheControlConnection) {
   EXPECT_EQ(-32602,
             ErrorCode(Call(R"({"id":4,"method":"Magican.setWhatsAppRing",)"
                            R"("params":{"phase":"idle","profile":true}})")));
-  EXPECT_EQ(1u, host_.ring_phases.size());
+  EXPECT_EQ(-32602,
+            ErrorCode(Call(R"({"id":7,"method":"Magican.setWhatsAppRing",)"
+                           R"("params":{"phase":"approved","callId":7}})")));
+  EXPECT_EQ(3u, host_.ring_phases.size());
 }
 
 TEST_F(MagicanAutomationSessionTest, WhatsAppRingIsControlConnectionOnly) {

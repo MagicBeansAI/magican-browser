@@ -87,8 +87,10 @@ class WhatsAppCallController {
   // A choice in the infobar that showed `shown` (:1409-1465).
   void OnChoice(RingChoice choice, const Offer& shown);
   // Magican.setWhatsAppRing: Magician's ring view changed
-  // (pollWhatsAppRingOnce, :1349-1358).
-  void OnRingPushed(std::string_view phase);
+  // (pollWhatsAppRingOnce, :1349-1358). `call_id` is the call_key() of the
+  // call Magician's view is about; a push about another call, or about none
+  // (empty), changes nothing.
+  void OnRingPushed(std::string_view phase, std::string_view call_id);
 
   // The extension declares the WhatsApp content script, so the native watch
   // and infobar stand down. Any change starts from empty state.
@@ -107,6 +109,11 @@ class WhatsAppCallController {
   // A decision kept for a page that is still loading goes only to the call
   // it was made for.
   uint64_t call_id() const { return call_id_; }
+  // The same call on browser.sock: a fresh v4 UUID whenever call_id()
+  // changes, sent as `callId` on every Magican.whatsappRing event. Unique
+  // across browser restarts, so a push about a call from before one never
+  // matches.
+  const std::string& call_key() const { return call_key_; }
 
  private:
   // noteWhatsAppRingDecision (:1153-1202).
@@ -119,6 +126,8 @@ class WhatsAppCallController {
   void Apply(RingApply decision);
   void NotifyOfferChanged();
   void Reset();
+  // The state is now about a new call: bumps call_id_ and call_key_.
+  void NextCall();
 
   SendCallback send_;
   base::ObserverList<Observer> observers_;
@@ -129,6 +138,7 @@ class WhatsAppCallController {
   bool dormant_ = false;
   std::optional<std::string> applied_;
   uint64_t call_id_ = 0;
+  std::string call_key_;
   // A ring was noted and the call has not been reported ended or cleared.
   bool call_open_ = false;
 };

@@ -136,10 +136,12 @@ class AutomationHost {
                                           ControlReply reply);
 
   // Magican.setWhatsAppRing on Magician's control connection (contract
-  // v1.1 §14, P1-signals): Magician's WhatsApp ring view changed to `phase`.
+  // v1.1 §14, P1-signals): Magician's WhatsApp ring view changed to `phase`,
+  // for the browser's call `call_id` (empty when the push named none).
   // False when the host serves no page signals; the method is then refused
   // with -32601, as the default does.
-  virtual bool SetWhatsAppRing(std::string_view phase);
+  virtual bool SetWhatsAppRing(std::string_view phase,
+                               std::string_view call_id);
 
   // A Magician control connection said hello, or is going away. Browser-to-
   // Magician events (Magican.saveSelectionToNotes) go to the open ones.

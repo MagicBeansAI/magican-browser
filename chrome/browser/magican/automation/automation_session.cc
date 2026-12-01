@@ -124,7 +124,8 @@ void AutomationHost::CaptureContextualAssistTab(std::optional<int> tab_id,
       base::unexpected(std::string("contextual assist is unavailable")));
 }
 
-bool AutomationHost::SetWhatsAppRing(std::string_view phase) {
+bool AutomationHost::SetWhatsAppRing(std::string_view phase,
+                                     std::string_view call_id) {
   return false;
 }
 
@@ -1180,19 +1181,26 @@ void AutomationSession::HandleSetWhatsAppRing(int id,
               "method not allowed: Magican.setWhatsAppRing");
     return;
   }
-  // {phase, surface?, profile?}: the fields the extension's ring poll kept
-  // (whatsapp_call_ring.mjs:114-119). Only `phase` drives the browser.
+  // {phase, callId?, surface?, profile?}: the fields the extension's ring
+  // poll kept (whatsapp_call_ring.mjs:114-119), and the call the view is
+  // about. `phase` and `callId` drive the browser; a push without a callId
+  // is answered and changes nothing there.
   const std::string* phase = params.FindString("phase");
+  const base::Value* call_id = FindOptional(params, "callId");
   const base::Value* surface = FindOptional(params, "surface");
   const base::Value* profile = FindOptional(params, "profile");
-  if (!phase || (surface && !surface->is_string()) ||
+  if (!phase || (call_id && !call_id->is_string()) ||
+      (surface && !surface->is_string()) ||
       (profile && !profile->is_string())) {
     // Fixed text: error messages never echo params (contract v1 §2).
     SendError(id, kErrorInvalidParams,
-              "phase is required; surface and profile must be strings");
+              "phase is required; callId, surface and profile must be "
+              "strings");
     return;
   }
-  if (!host_->SetWhatsAppRing(*phase)) {
+  const std::string_view call =
+      call_id ? std::string_view(call_id->GetString()) : std::string_view();
+  if (!host_->SetWhatsAppRing(*phase, call)) {
     SendError(id, kErrorMethodNotAllowed,
               "method not allowed: Magican.setWhatsAppRing");
     return;

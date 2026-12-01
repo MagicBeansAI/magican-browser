@@ -124,8 +124,9 @@ TEST(MagicanSignalsTest, RingReportsKeepThePayloadRules) {
   EXPECT_EQ(std::string(kRingTextLimit, 'a'), message->caller);
   EXPECT_EQ("", message->surface);
 
-  base::DictValue params = RingEventParams(*message, "req-1");
+  base::DictValue params = RingEventParams(*message, "req-1", "call-1");
   EXPECT_EQ("req-1", *params.FindString("requestId"));
+  EXPECT_EQ("call-1", *params.FindString("callId"));
   EXPECT_EQ("approved", *params.FindString("decision"));
   EXPECT_EQ("https://web.whatsapp.com/", *params.FindString("url"));
   EXPECT_EQ("x y", *params.FindString("title"));
@@ -133,18 +134,19 @@ TEST(MagicanSignalsTest, RingReportsKeepThePayloadRules) {
   EXPECT_FALSE(params.Find("profile"));
 
   RingMessage incoming = PageRing("incoming");
-  params = RingEventParams(incoming, "req-2");
+  params = RingEventParams(incoming, "req-2", "call-1");
   EXPECT_FALSE(params.Find("caller"));
   EXPECT_EQ("(161) WhatsApp", *params.FindString("title"));
 
   // Only an attendance decision carries surface, for Magician's prelude.
   const base::DictValue cancel =
-      RingEventParams(PageRing("cancel", "Ada", "ongoing"), "r");
+      RingEventParams(PageRing("cancel", "Ada", "ongoing"), "r", "c");
   EXPECT_FALSE(cancel.Find("surface"));
   const base::DictValue listen =
-      RingEventParams(PageRing("listen", "Ada", "ongoing"), "r");
+      RingEventParams(PageRing("listen", "Ada", "ongoing"), "r", "c");
   EXPECT_EQ("ongoing", *listen.FindString("surface"));
-  const base::DictValue join = RingEventParams(PageRing("join", "Ada"), "r");
+  const base::DictValue join =
+      RingEventParams(PageRing("join", "Ada"), "r", "c");
   EXPECT_EQ("Ada", *join.FindString("caller"));
 }
 
@@ -266,6 +268,7 @@ TEST(MagicanSignalsTest, IncomingRingOffersAndReports) {
   EXPECT_EQ(kWhatsAppRingEvent, link.sent[0].first);
   EXPECT_EQ("incoming", *link.sent[0].second.FindString("decision"));
   EXPECT_TRUE(link.sent[0].second.FindString("requestId"));
+  EXPECT_EQ(controller.call_key(), *link.sent[0].second.FindString("callId"));
 
   // The offer shows even when the report cannot go out (background.js:1468).
   link.connected = false;
@@ -297,10 +300,10 @@ TEST(MagicanSignalsTest, JoinChoiceReportsNotesAndApplies) {
   EXPECT_EQ(RingApply::kJoin, observer.applied[0]);
 
   // Magician's view says approved: already applied, nothing more.
-  controller.OnRingPushed("approved");
+  controller.OnRingPushed("approved", controller.call_key());
   EXPECT_EQ(1u, observer.applied.size());
   // Observe's Leave: the page hangs up.
-  controller.OnRingPushed("leaving");
+  controller.OnRingPushed("leaving", controller.call_key());
   ASSERT_EQ(2u, observer.applied.size());
   EXPECT_EQ(RingApply::kLeave, observer.applied[1]);
   controller.RemoveObserver(&observer);
@@ -363,7 +366,7 @@ TEST(MagicanSignalsTest, PushesApplyOnlyWhilePolling) {
   controller.AddObserver(&observer);
 
   // Nothing noted yet: a push is not applied (no poll was running).
-  controller.OnRingPushed("approved");
+  controller.OnRingPushed("approved", controller.call_key());
   EXPECT_TRUE(observer.applied.empty());
 
   controller.OnPageRing(PageRing("incoming", "Ada"));
@@ -372,10 +375,10 @@ TEST(MagicanSignalsTest, PushesApplyOnlyWhilePolling) {
   EXPECT_FALSE(controller.watching());
   ASSERT_EQ(1u, observer.applied.size());
   // Magician confirms the cancel: already applied, and the poll stops.
-  controller.OnRingPushed("cancelled");
+  controller.OnRingPushed("cancelled", controller.call_key());
   EXPECT_EQ(1u, observer.applied.size());
   EXPECT_FALSE(controller.polling());
-  controller.OnRingPushed("approved");
+  controller.OnRingPushed("approved", controller.call_key());
   EXPECT_EQ(1u, observer.applied.size());
   controller.RemoveObserver(&observer);
 }
@@ -503,10 +506,15 @@ TEST(MagicanSignalsTest, CallIdChangesOnlyWithTheCall) {
   WhatsAppCallController controller(
       base::BindRepeating(&FakeLink::Send, base::Unretained(&link)));
   const uint64_t idle = controller.call_id();
+  const std::string idle_key = controller.call_key();
+  EXPECT_FALSE(idle_key.empty());
 
   controller.OnPageRing(PageRing("incoming", "Ada"));
   const uint64_t ringing = controller.call_id();
+  const std::string ringing_key = controller.call_key();
   EXPECT_NE(idle, ringing);
+  // The wire id follows the internal one.
+  EXPECT_NE(idle_key, ringing_key);
   // The same call: a repeated ring, the answer turning it ongoing, a join
   // and an ignore keep it.
   controller.OnPageRing(PageRing("incoming", "Ada"));
@@ -514,6 +522,7 @@ TEST(MagicanSignalsTest, CallIdChangesOnlyWithTheCall) {
   controller.OnChoice(RingChoice::kJoin, *controller.offer());
   controller.OnChoice(RingChoice::kIgnore, *controller.offer());
   EXPECT_EQ(ringing, controller.call_id());
+  EXPECT_EQ(ringing_key, controller.call_key());
 
   controller.OnPageRing(PageRing("ended"));
   const uint64_t ended = controller.call_id();
@@ -546,6 +555,34 @@ TEST(MagicanSignalsTest, CallIdChangesOnlyWithTheCall) {
 
   controller.SetDormant(true);
   EXPECT_NE(third, controller.call_id());
+}
+
+// Magician's push names the call its view is about. A push about another
+// call (one that ended, or one from before a browser restart), or one that
+// names none, changes nothing (C1 decision on swap-opus-X1-signals-r1 I-1).
+TEST(MagicanSignalsTest, PushForAnotherCallIsIgnored) {
+  FakeLink link;
+  WhatsAppCallController controller(
+      base::BindRepeating(&FakeLink::Send, base::Unretained(&link)));
+  FakeCallObserver observer;
+  controller.AddObserver(&observer);
+  controller.OnPageRing(PageRing("incoming", "Ada"));
+  const std::string first = controller.call_key();
+  controller.OnPageRing(PageRing("ended"));
+  controller.OnPageRing(PageRing("incoming", "Bo"));
+  ASSERT_NE(first, controller.call_key());
+
+  controller.OnRingPushed("leaving", first);
+  controller.OnRingPushed("cancelled", "");
+  controller.OnRingPushed("ignored", "not-a-call");
+  EXPECT_TRUE(observer.applied.empty());
+  EXPECT_FALSE(controller.applied());
+  EXPECT_TRUE(controller.polling());
+
+  controller.OnRingPushed("leaving", controller.call_key());
+  ASSERT_EQ(1u, observer.applied.size());
+  EXPECT_EQ(RingApply::kLeave, observer.applied[0]);
+  controller.RemoveObserver(&observer);
 }
 
 }  // namespace magican::signals
