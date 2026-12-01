@@ -24,6 +24,7 @@
 #include "base/task/thread_pool.h"
 #include "chrome/browser/magican/edge/edge_protocol.h"
 #include "net/base/load_flags.h"
+#include "net/base/net_errors.h"
 #include "net/traffic_annotation/network_traffic_annotation.h"
 #include "services/network/public/cpp/resource_request.h"
 #include "services/network/public/cpp/simple_url_loader.h"
@@ -34,7 +35,7 @@ namespace magican::edge {
 namespace {
 
 constexpr std::string_view kGateway = "http://127.0.0.1:3017";
-constexpr auto kHostTimeout = base::Seconds(15);
+constexpr auto kCuaHandlerLimit = base::Seconds(60);
 
 std::optional<std::string> ReadOwnedSmallFile(const base::FilePath& path,
                                               bool private_file) {
@@ -167,7 +168,11 @@ std::optional<HostRequest::Credentials> HostRequest::ReadTokens(
 
 void HostRequest::OnTokens(std::optional<Credentials> credentials) {
   const auto remaining = deadline_ - base::Time::Now();
-  if (!credentials || !remaining.is_positive()) {
+  if (!remaining.is_positive()) {
+    std::move(callback_).Run(std::nullopt, std::string(kDeadlineExceeded));
+    return;
+  }
+  if (!credentials) {
     std::move(callback_).Run(std::nullopt, "host_unavailable");
     return;
   }
@@ -183,7 +188,9 @@ void HostRequest::OnTokens(std::optional<Credentials> credentials) {
                                credentials->messages);
   }
   loader_ = network::SimpleURLLoader::Create(std::move(request), kHostTraffic);
-  loader_->SetTimeoutDuration(std::min(kHostTimeout, remaining));
+  loader_->SetTimeoutDuration(path_.starts_with("/host/ax/")
+                                  ? std::min(kCuaHandlerLimit, remaining)
+                                  : remaining);
   loader_->AttachStringForUpload(std::move(body_), "application/json");
   loader_->DownloadAsStream(factory_.get(), this);
 }
@@ -200,7 +207,12 @@ void HostRequest::OnDataReceived(std::string_view chunk,
 }
 
 void HostRequest::OnComplete(bool success) {
-  if (!success || deadline_ <= base::Time::Now()) {
+  if (deadline_ <= base::Time::Now() ||
+      loader_->NetError() == net::ERR_TIMED_OUT) {
+    std::move(callback_).Run(std::nullopt, std::string(kDeadlineExceeded));
+    return;
+  }
+  if (!success) {
     std::move(callback_).Run(std::nullopt, "host_unavailable");
     return;
   }

@@ -62,8 +62,34 @@ TEST(EdgeProtocolTest, HelloKeepsBrowserCapabilityOff) {
 TEST(EdgeProtocolTest, HeartbeatEncodesLargeTimestampAsAnInteger) {
   const Session session{"session", 3, 1000, 5000, 1};
   const std::string heartbeat = EncodeHeartbeat(session, 1700000000000);
-  EXPECT_NE(std::string::npos, heartbeat.find("\"sent_at_ms\":1700000000000}"));
+  auto message = base::JSONReader::ReadDict(heartbeat, base::JSON_PARSE_RFC);
+  ASSERT_TRUE(message);
+  const auto* body = message->FindDict("body");
+  ASSERT_TRUE(body);
+  EXPECT_EQ(1700000000000.0, body->FindDouble("sent_at_ms"));
   EXPECT_EQ(std::string::npos, heartbeat.find("1700000000000.0"));
+}
+
+TEST(EdgeProtocolTest, DeadlineExpiryIsNonRetryable) {
+  auto frame = DecodeServerMessage(kInvoke, 1700000000000);
+  ASSERT_TRUE(frame);
+  auto* invoke = std::get_if<Invocation>(&*frame);
+  ASSERT_TRUE(invoke);
+  auto result = base::JSONReader::ReadDict(
+      EncodeResult(*invoke, std::nullopt, kDeadlineExceeded),
+      base::JSON_PARSE_RFC);
+  ASSERT_TRUE(result);
+  const auto* body = result->FindDict("body");
+  ASSERT_TRUE(body);
+  const auto* status = body->FindString("status");
+  ASSERT_TRUE(status);
+  EXPECT_EQ("cancelled", *status);
+  const auto* error = body->FindDict("error");
+  ASSERT_TRUE(error);
+  const auto* code = error->FindString("code");
+  ASSERT_TRUE(code);
+  EXPECT_EQ("deadline_exceeded", *code);
+  EXPECT_EQ(false, error->FindBool("retryable"));
 }
 
 TEST(EdgeOwnershipTest, RequiresOperatorMarkerAndAnExclusiveLease) {

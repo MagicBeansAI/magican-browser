@@ -275,11 +275,13 @@ std::string EncodeResult(const Invocation& invocation,
     }
     error_code = "capability_response_too_large";
   }
-  body.Set("status", "unavailable");
+  const bool deadline_passed = error_code == kDeadlineExceeded;
+  body.Set("status", deadline_passed ? "cancelled" : "unavailable");
   base::DictValue error;
   error.Set("code", error_code);
   error.Set("message", "The local host could not complete this request");
-  error.Set("retryable", error_code != "capability_response_too_large");
+  error.Set("retryable",
+            !deadline_passed && error_code != "capability_response_too_large");
   body.Set("error", std::move(error));
   return Encode("result", std::move(body));
 }
