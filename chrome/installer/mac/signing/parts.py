@@ -162,6 +162,14 @@ def get_parts(config):
         ),
     }
 
+    if not config.is_chrome_branded():
+        parts['magican-desktop-helper'] = CodeSignedProduct(
+            '{.app_product}.app/Contents/Helpers/Magican Helper.app'.format(config),
+            'ai.magicbeans.magican.desktop-helper',
+            options=CodeSignOptions.FULL_HARDENED_RUNTIME_OPTIONS,
+            verify_options=verify_options,
+        )
+
     if config.enable_updater:
         parts['privileged-helper'] = CodeSignedProduct(
             (
@@ -265,7 +273,9 @@ async def sign_chrome(paths, config, sign_framework=False):
         # signing the Current version.
         # https://developer.apple.com/library/content/technotes/tn2206/_index.html#//apple_ref/doc/uid/DTS40007919-CH1-TNTAG13
         for name, part in parts.items():
-            if name in ('app', 'framework', 'privileged-helper'):
+            if name in (
+                'app', 'framework', 'privileged-helper', 'magican-desktop-helper',
+            ):
                 continue
             signing.sign_part(paths, config, part)
 
@@ -290,6 +300,10 @@ async def sign_chrome(paths, config, sign_framework=False):
     # Sign the privileged helper.
     if 'privileged-helper' in parts:
         signing.sign_part(paths, config, parts['privileged-helper'])
+
+    # This helper is inside the outer app, outside the shared framework.
+    if 'magican-desktop-helper' in parts:
+        signing.sign_part(paths, config, parts['magican-desktop-helper'])
 
     # Sign the outer app bundle.
     signing.sign_part(paths, config, parts['app'])

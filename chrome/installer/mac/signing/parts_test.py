@@ -348,6 +348,27 @@ class TestSignChrome(unittest.TestCase):
         self.assertEqual(0, kwargs['copy_files'].call_count)
 
     @mock.patch('signing.parts._sanity_check_version_keys')
+    def test_sign_magican_helper_with_outer_app(self, *args, **kwargs):
+        kwargs['run_command_all_output_async'].return_value = ('', 0, '', '')
+        config = model.Distribution().to_config(
+            test_config.TestConfigNonChromeBranded()
+        )
+
+        asyncio.run(parts.sign_chrome(self.paths, config, sign_framework=False))
+
+        signed = [call[1][2] for call in kwargs['sign_part'].mock_calls]
+        self.assertEqual(
+            [part.path for part in signed],
+            [
+                'App Product.app/Contents/Helpers/Magican Helper.app',
+                'App Product.app',
+            ],
+        )
+        self.assertEqual(
+            signed[0].identifier, 'ai.magicbeans.magican.desktop-helper'
+        )
+
+    @mock.patch('signing.parts._sanity_check_version_keys')
     def test_sign_chrome_no_framework(self, *args, **kwargs):
         kwargs['run_command_all_output_async'].return_value = ('', 0, '', '')
         manager = mock.Mock()

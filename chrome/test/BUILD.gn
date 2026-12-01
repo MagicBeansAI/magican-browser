@@ -3684,6 +3684,10 @@ test("unit_tests") {
     ]
   }
 
+  if (is_mac) {
+    deps += [ "//chrome/browser/magican/helpers:unit_tests" ]
+  }
+
   # This target intentionally has no sources of its own; it only aggregates
   # test dependencies. Do NOT add sources here -- new tests belong in a
   # dedicated, properly-scoped target. Kept last so an accidental
