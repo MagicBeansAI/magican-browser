@@ -165,6 +165,9 @@ class LaneRegistry {
 
     std::set<TabKey> owned;
     std::optional<TabKey> bound;
+    // Every tab bound in this run, the current one included: the user's own
+    // tabs, which closeLane never closes (contract v1 §4.4).
+    std::set<TabKey> bound_ever;
     int live_connections = 0;
     std::set<std::string> sites;
   };

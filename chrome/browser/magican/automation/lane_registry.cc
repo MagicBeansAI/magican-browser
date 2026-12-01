@@ -74,6 +74,7 @@ bool LaneRegistry::Bind(const std::string& lane, TabKey tab) {
   }
   Lane& state = lanes_[lane];
   state.bound = tab;
+  state.bound_ever.insert(tab);
   const bool joined = state.owned.insert(tab).second;
   control_.emplace(tab, Control::kAgent);
   if (joined) {
@@ -104,6 +105,7 @@ void LaneRegistry::DropTab(TabKey tab) {
     if (lane.owned.erase(tab) > 0) {
       left_lane = true;
     }
+    lane.bound_ever.erase(tab);
     if (lane.bound == tab) {
       lane.bound.reset();
     }
@@ -217,7 +219,8 @@ LaneRegistry::CloseResult LaneRegistry::CloseLane(const std::string& lane,
     for (TabKey tab : state->owned) {
       // The bound owner tab and any tab the user holds stay open: closing
       // is a write the user-control gate refuses (spec G3).
-      if (tab != state->bound && GetControl(tab) != Control::kUser) {
+      if (!state->bound_ever.contains(tab) &&
+          GetControl(tab) != Control::kUser) {
         result.to_close.push_back(tab);
         closing.insert(tab);
       }
@@ -236,6 +239,7 @@ LaneRegistry::CloseResult LaneRegistry::CloseLane(const std::string& lane,
   }
   state->owned = std::move(closing);
   state->bound.reset();
+  state->bound_ever.clear();
   state->sites.clear();
   if (state->live_connections == 0 && state->owned.empty()) {
     lanes_.erase(lane);

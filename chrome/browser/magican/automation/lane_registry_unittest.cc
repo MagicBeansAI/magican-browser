@@ -401,5 +401,18 @@ TEST(MagicanLaneRegistryTest, CloseLaneReleasesTheTabsItLeavesOpen) {
   EXPECT_FALSE(registry.IsOwned("b", 4));
 }
 
+// Wire r3, M-1: a tab bound earlier in the run is the user's too; a second
+// bindTab must not make closeLane close it.
+TEST(MagicanLaneRegistryTest, CloseLaneSparesEveryBoundTab) {
+  LaneRegistry registry;
+  registry.Bind("a", 1);
+  registry.Bind("a", 2);
+  registry.Own("a", 3);
+  LaneRegistry::CloseResult closed = registry.CloseLane("a", false);
+  EXPECT_EQ(Tabs({3}), closed.to_close);
+  EXPECT_FALSE(registry.IsOwned("a", 1));
+  EXPECT_FALSE(registry.IsOwned("a", 2));
+}
+
 }  // namespace
 }  // namespace magican::automation
