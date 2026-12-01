@@ -316,6 +316,14 @@ RuntimeLifecycleService::Reply& RuntimeLifecycleService::Reply::operator=(
     Reply&&) = default;
 RuntimeLifecycleService::Reply::~Reply() = default;
 
+RuntimeLifecycleService::Reply RuntimeLifecycleService::Reply::Clone() const {
+  Reply copy(result.has_value() ? Result(result->Clone())
+                                : Result(base::unexpected(result.error())));
+  copy.port_check = port_check;
+  copy.emit_port_conflict = emit_port_conflict;
+  return copy;
+}
+
 // static
 RuntimeLifecycleService& RuntimeLifecycleService::GetInstance() {
   static base::NoDestructor<RuntimeLifecycleService> instance;
@@ -336,17 +344,34 @@ void RuntimeLifecycleService::Run(
   DCHECK_CALLED_ON_VALID_SEQUENCE(sequence_checker_);
   switch (command) {
     case LifecycleCommand::kGetStatus:
+      // One at a time (self r1 m4): a second waits for the first's answer.
+      if (!status_reads_.Join(std::move(callback))) {
+        return;
+      }
       // Off the lifecycle sequence, so a hung command cannot stall it
       // (self r2 m3).
-      base::ThreadPool::PostTaskAndReplyWithResult(
-          FROM_HERE, kBlockingTraits, base::BindOnce(&ReadStatusFacts),
-          base::BindOnce(&OnStatusFacts, std::move(url_loader_factory),
-                         std::move(callback)));
+      if (!base::ThreadPool::PostTaskAndReplyWithResult(
+              FROM_HERE, kBlockingTraits, base::BindOnce(&ReadStatusFacts),
+              base::BindOnce(
+                  &OnStatusFacts, std::move(url_loader_factory),
+                  base::BindOnce(&RuntimeLifecycleService::OnStatusRead,
+                                 weak_factory_.GetWeakPtr())))) {
+        // Only during shutdown.
+        status_reads_.Abandon();
+      }
       return;
     case LifecycleCommand::kCheckPorts:
-      base::ThreadPool::PostTaskAndReplyWithResult(
-          FROM_HERE, kBlockingTraits, base::BindOnce(&CheckPortsNow),
-          base::BindOnce(&ReplyWithPortCheck, std::move(callback)));
+      if (!port_check_reads_.Join(std::move(callback))) {
+        return;
+      }
+      if (!base::ThreadPool::PostTaskAndReplyWithResult(
+              FROM_HERE, kBlockingTraits, base::BindOnce(&CheckPortsNow),
+              base::BindOnce(
+                  &ReplyWithPortCheck,
+                  base::BindOnce(&RuntimeLifecycleService::OnPortCheckRead,
+                                 weak_factory_.GetWeakPtr())))) {
+        port_check_reads_.Abandon();
+      }
       return;
     case LifecycleCommand::kStartContainer:
     case LifecycleCommand::kStopContainer:
@@ -374,6 +399,17 @@ void RuntimeLifecycleService::OnCommandDone(ReplyCallback callback,
   // Every child is bounded by the watchdog, so this always runs.
   busy_ = false;
   std::move(callback).Run(std::move(reply));
+}
+
+void RuntimeLifecycleService::OnStatusRead(Reply reply) {
+  DCHECK_CALLED_ON_VALID_SEQUENCE(sequence_checker_);
+  // Every child and health check is bounded, so this always runs.
+  status_reads_.Finish(reply);
+}
+
+void RuntimeLifecycleService::OnPortCheckRead(Reply reply) {
+  DCHECK_CALLED_ON_VALID_SEQUENCE(sequence_checker_);
+  port_check_reads_.Finish(reply);
 }
 
 }  // namespace magican::runtime

@@ -18,6 +18,7 @@
 #include "base/values.h"
 #include "chrome/browser/magican/runtime/lifecycle_commands.h"
 #include "chrome/browser/magican/runtime/port_check.h"
+#include "chrome/browser/magican/runtime/read_coalescer.h"
 
 namespace network {
 class SharedURLLoaderFactory;
@@ -32,6 +33,12 @@ namespace magican::runtime {
 // answers "busy". get_status and check_ports only read, and run as their own
 // pool tasks, so a slow launchctl or container CLI never holds them up.
 // Every child process runs under a watchdog (tool_runner.h).
+//
+// At most one get_status and one check_ports are in flight, for every page
+// together: a request that comes while one runs gets that one's answer
+// (self r1 m4), so no page can start lsof, ps or a container CLI without
+// bound. A get_status that joins another uses the first caller's URL loader
+// factory for its health checks.
 class RuntimeLifecycleService {
  public:
   // A Tauri command's Ok value (null for Ok(())) or its error string.
@@ -44,6 +51,9 @@ class RuntimeLifecycleService {
     Reply(Reply&&);
     Reply& operator=(Reply&&);
     ~Reply();
+
+    // A copy, for a read answered to more than one caller.
+    Reply Clone() const;
 
     Result result;
     // A port check the page has now seen: check_ports' answer, or a
@@ -77,10 +87,14 @@ class RuntimeLifecycleService {
   ~RuntimeLifecycleService();
 
   void OnCommandDone(ReplyCallback callback, Reply reply);
+  void OnStatusRead(Reply reply);
+  void OnPortCheckRead(Reply reply);
 
   SEQUENCE_CHECKER(sequence_checker_);
   const scoped_refptr<base::SequencedTaskRunner> task_runner_;
   bool busy_ = false;
+  ReadCoalescer<Reply> status_reads_;
+  ReadCoalescer<Reply> port_check_reads_;
   base::WeakPtrFactory<RuntimeLifecycleService> weak_factory_{this};
 };
 
