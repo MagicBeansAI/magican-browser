@@ -406,6 +406,22 @@ TEST_F(MagicanAutomationSessionTest, OnlyMagicianGrants) {
             host_.registry().AdmitLane("thread-1", nullptr));
 }
 
+// Contract v1 §4: a Magician connection with a lane is scoped, not the
+// control connection, so it may not mint or revoke tokens either.
+TEST_F(MagicanAutomationSessionTest, OnlyTheControlConnectionGrants) {
+  CreateSession(PeerIdentity::Verified("com.magicbeans.magician"));
+  Hello("magician", R"("thread-1")");
+  for (const char* method :
+       {"Magican.grantLane", "Magican.revokeLane", "Magican.grantUnscoped"}) {
+    base::DictValue reply =
+        Call(base::StrCat({R"({"id":5,"method":")", method,
+                           R"(","params":{"lane":"thread-2"}})"}));
+    EXPECT_EQ(kErrorMethodNotAllowed, ErrorCode(reply)) << method;
+  }
+  EXPECT_EQ(LaneAdmission::kUngranted,
+            host_.registry().AdmitLane("thread-2", nullptr));
+}
+
 // Self round 1 (independent read, I-2): the unscoped transition ends for
 // live connections too, as it does for lanes.
 TEST_F(MagicanAutomationSessionTest, ClaimOnlyUnscopedLosesAccessOnceGranted) {

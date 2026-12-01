@@ -809,7 +809,9 @@ void AutomationSession::CloseLane(int id, const base::DictValue& params) {
 }
 
 void AutomationSession::GrantLane(int id, const base::DictValue& params) {
-  if (client_ != kClientMagician) {
+  // Contract v1 §4: Magician's control connection only, not a Magician
+  // connection that said hello with a lane.
+  if (!control_only_) {
     SendError(id, kErrorMethodNotAllowed,
               "method not allowed: Magican.grantLane");
     return;
@@ -825,7 +827,9 @@ void AutomationSession::GrantLane(int id, const base::DictValue& params) {
 }
 
 void AutomationSession::RevokeLane(int id, const base::DictValue& params) {
-  if (client_ != kClientMagician) {
+  // Contract v1 §4: Magician's control connection only, not a Magician
+  // connection that said hello with a lane.
+  if (!control_only_) {
     SendError(id, kErrorMethodNotAllowed,
               "method not allowed: Magican.revokeLane");
     return;
@@ -842,7 +846,9 @@ void AutomationSession::RevokeLane(int id, const base::DictValue& params) {
 }
 
 void AutomationSession::GrantUnscoped(int id) {
-  if (client_ != kClientMagician) {
+  // Contract v1 §4: Magician's control connection only, not a Magician
+  // connection that said hello with a lane.
+  if (!control_only_) {
     SendError(id, kErrorMethodNotAllowed,
               "method not allowed: Magican.grantUnscoped");
     return;
