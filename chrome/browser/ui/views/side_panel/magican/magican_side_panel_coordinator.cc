@@ -369,7 +369,15 @@ void MagicanSidePanelCoordinator::DidFinishNavigation(
   if (!navigation_handle->HasCommitted() && !own_push) {
     return;
   }
-  UpdateTabFragment();
+  // Never navigate from inside DidFinishNavigation: a push that is
+  // cancelled by a newer navigation finishes inside that navigation's start
+  // (or inside FrameTree shutdown), and loading again there trips
+  // NavigationController's re-entrancy CHECK (self-C2-p1panel-x3fix-r2,
+  // Critical). The re-check runs as a task, against what the panel shows
+  // then.
+  base::SequencedTaskRunner::GetCurrentDefault()->PostTask(
+      FROM_HERE, base::BindOnce(&MagicanSidePanelCoordinator::UpdateTabFragment,
+                                weak_factory_.GetWeakPtr()));
 }
 
 void MagicanSidePanelCoordinator::WebContentsDestroyed() {
@@ -432,8 +440,8 @@ void MagicanSidePanelCoordinator::UpdateTabFragment() {
   if (!contents) {
     return;
   }
-  // Only the committed ref counts: each push commits (same-document, or a
-  // reload from an error page), which runs this again, so the fragment
+  // Compares with the committed ref, or with our own push still in flight
+  // (FragmentPushTarget). Each push finishing re-runs this, so the fragment
   // converges on the active tab even when tab switches outrun the panel's
   // renderer.
   // While a push is in flight, compare with it instead: unchanged tab
@@ -457,11 +465,11 @@ void MagicanSidePanelCoordinator::UpdateTabFragment() {
   params.force_no_https_upgrade = true;
   base::WeakPtr<content::NavigationHandle> handle =
       contents->GetController().LoadURLWithParams(params);
+  // A null handle means nothing started, so an earlier push still in
+  // flight keeps its marker.
   if (handle) {
     pending_push_id_ = handle->GetNavigationId();
     pending_push_ref_ = std::string(next_url->ref());
-  } else {
-    ClearPendingPush();
   }
 }
 
