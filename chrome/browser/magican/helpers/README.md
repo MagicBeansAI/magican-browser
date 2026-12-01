@@ -163,3 +163,31 @@ status-only preflights in the helper. An asynchronous `helper.permissions`
 event from the Swift binary's `status` operation supplies Speech Recognition.
 The browser clears the snapshot when the helper connection ends. These
 reads neither acquire a media lease nor call an authorization entry point.
+
+## Host gateway speech
+
+Group 2 exposes `GET /host/speech/status`,
+`POST /host/speech/transcribe`, and `POST /host/speech/synthesize` in the
+browser gateway. The existing host-token check applies to each route. The
+gateway forwards each route to Tauri until its individual checkpoint passes.
+Both POST requests retain the 40 MiB body ceiling.
+
+The browser transfers an anonymous read-only request file and a separate
+write-only response file after the helper acknowledges `speech.prepare`
+on the signed connection. Only the two local descriptors cross that step.
+`speech.poll` and `speech.cancel` use ordinary bounded control frames.
+Status uses its own slot and the Swift binary's quiet status command.
+Transcription and synthesis each have a separate slot with one waiter for
+up to two seconds. The supervisor sleeps until input arrives or a scheduled
+poll is due. Temporary unavailability returns HTTP 503 with `Retry-After: 1`.
+A confirmed disabled gateway or missing installed Swift binary remains a
+completed status result.
+
+Magican Helper launches its installed Swift Speech executable. The HTTP
+caller supplies audio or text and optional speech settings. Input audio or
+text and synthesized WAV output use owner-only files in a private temporary
+directory. The Swift executable watches its immediate helper parent.
+Transcription uses Apple Speech's
+on-device file path. Synthesis returns WAV bytes in the existing JSON
+envelope. Caller disconnect, deadline and browser shutdown cancel work.
+A replacement can start while the prior child is being reaped.

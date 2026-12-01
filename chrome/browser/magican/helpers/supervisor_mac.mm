@@ -48,6 +48,7 @@
 #include "chrome/browser/magican/helpers/checkpoint_capture_stage.h"
 #include "chrome/browser/magican/helpers/desktop_duties.h"
 #include "chrome/browser/magican/helpers/helper_permissions.h"
+#include "chrome/browser/magican/helpers/host_speech_bridge.h"
 #include "chrome/browser/magican/helpers/socket.h"
 #include "chrome/browser/magican/helpers/voice_checkpoint.h"
 #include "chrome/browser/magican/helpers/voice_gesture_mac.h"
@@ -322,6 +323,15 @@ bool Supervise(Channel& channel,
   if (connected) {
     connected = voice.Start(request_voice);
   }
+  const auto speech_wake = base::MakeRefCounted<HostSpeechWake>();
+  if (speech_wake->read_fd() < 0) {
+    return false;
+  }
+  std::array<HostSpeechClient, kHostSpeechOperations.size()> speech = {
+      HostSpeechClient(HostSpeechOperation::kStatus, speech_wake),
+      HostSpeechClient(HostSpeechOperation::kTranscribe, speech_wake),
+      HostSpeechClient(HostSpeechOperation::kSynthesize, speech_wake),
+  };
 
   auto next_ping = base::TimeTicks::Now() + kPingInterval;
   const auto forward_duty = [&request_voice](DesktopRequest& request) {
@@ -365,6 +375,12 @@ bool Supervise(Channel& channel,
     return result;
   };
   while (connected && !ControlClosed(control_fd)) {
+    speech_wake->Drain();
+    if (!std::ranges::all_of(speech, [&](HostSpeechClient& slot) {
+          return slot.Poll(channel, request_voice);
+        })) {
+      break;
+    }
     if (duty_queue) {
       if (auto request = duty_queue->Take()) {
         if (base::TimeTicks::Now() >= request->expires) {
@@ -402,12 +418,17 @@ bool Supervise(Channel& channel,
     }
     if (base::TimeTicks::Now() < next_ping) {
       auto receive_deadline = next_ping;
+      if (std::ranges::any_of(speech, &HostSpeechClient::active)) {
+        receive_deadline = std::min(
+            next_ping, base::TimeTicks::Now() + base::Milliseconds(50));
+      }
       if (voice.active() || duty_queue) {
         receive_deadline = std::min(
             next_ping, base::TimeTicks::Now() + base::Milliseconds(15));
       }
       bool idle = false;
-      auto frame = channel.Receive(receive_deadline, &idle);
+      auto frame =
+          channel.Receive(receive_deadline, &idle, speech_wake->read_fd());
       if (frame) {
         if (frame->kind != Message::Kind::kEvent) {
           break;
@@ -435,6 +456,9 @@ bool Supervise(Channel& channel,
   }
 
   disconnect_duties.RunAndReset();
+  for (auto& slot : speech) {
+    slot.Disconnect();
+  }
   if (ControlClosed(control_fd)) {
     // A request of its own, with a fresh deadline, after the control FD has
     // canceled the heartbeat or acquisition. Use a distinct request ID.

@@ -866,6 +866,24 @@ std::optional<AssistPolicy> ReadAssistPolicy(std::string_view on_disk) {
   return policy;
 }
 
+std::optional<bool> ReadHostGatewayEnabled(std::string_view on_disk) {
+  if (on_disk.size() > kMaxSettingsDocumentBytes) {
+    return std::nullopt;
+  }
+  auto doc = Parser(std::string(on_disk)).Parse();
+  if (!doc || DuplicateFields(*doc) || DisallowedApiKeysShape(*doc)) {
+    return std::nullopt;
+  }
+  const auto* enabled = FindField(*doc, "host_gateway", "enabled");
+  if (!enabled) {
+    return true;
+  }
+  const auto value = RawValue(*doc, *enabled);
+  return value == "true"    ? std::optional<bool>(true)
+         : value == "false" ? std::optional<bool>(false)
+                            : std::nullopt;
+}
+
 base::expected<DocumentResult, DocumentError> ApplySetSettings(
     std::string_view current_text,
     std::string_view proposed_text,

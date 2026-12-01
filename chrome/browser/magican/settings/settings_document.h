@@ -102,6 +102,9 @@ struct AssistPolicy {
 
 std::optional<AssistPolicy> ReadAssistPolicy(std::string_view on_disk);
 
+// Matches Desktop's default when the setting is absent.
+std::optional<bool> ReadHostGatewayEnabled(std::string_view on_disk);
+
 enum class FrameStatus {
   kOk,
   kMalformed,

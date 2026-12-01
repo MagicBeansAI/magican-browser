@@ -43,6 +43,7 @@
 #include "chrome/browser/magican/host/app_open_bridge.h"
 #include "chrome/browser/magican/host/forward_table.h"
 #include "chrome/browser/magican/host/host_gateway_request.h"
+#include "chrome/browser/magican/host/host_group2.h"
 #include "chrome/browser/magican/host/host_group3.h"
 #include "chrome/browser/magican/host/host_group4.h"
 #include "chrome/browser/magican/host/host_routes.h"
@@ -181,11 +182,17 @@ settings::RouteSettings LoadRouteSettings() {
 }
 
 void SendRouteReply(int fd, int wake, const RouteReply& reply) {
+  const auto retry_after =
+      reply.retry_after_seconds
+          ? base::StrCat({"Retry-After: ",
+                          base::NumberToString(*reply.retry_after_seconds),
+                          "\r\n"})
+          : std::string();
   const auto head = base::StrCat(
       {"HTTP/1.1 ", base::NumberToString(reply.status), " ", reply.reason,
        "\r\nContent-Type: application/json\r\nContent-Length: ",
-       base::NumberToString(reply.body.size()),
-       "\r\nConnection: close\r\n\r\n"});
+       base::NumberToString(reply.body.size()), "\r\n", retry_after,
+       "Connection: close\r\n\r\n"});
   const auto deadline = base::TimeTicks::Now() + kIoDeadline;
   if (SendAll(fd, head, wake, deadline)) {
     SendAll(fd, reply.body, wake, deadline);
@@ -304,6 +311,9 @@ void ServeChecked(int fd, int wake, std::string_view request) {
       head.method, head.path, body, &magican::shell::OpenAppPath);
   if (!reply) {
     reply = ReplyForRoute(head.method, head.path, true, settings, words);
+  }
+  if (!reply) {
+    reply = ReplyForHostGroup2(head.method, head.path, body, wake, fd);
   }
   if (!reply) {
     reply = ReplyForHostGroup3(head.method, head.path, body, wake);
