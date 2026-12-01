@@ -103,7 +103,9 @@ std::optional<ApiOrigin> ParseApiOrigin(std::string_view value) {
   if (value.empty() || value.size() > 2048) {
     return std::nullopt;
   }
-  const GURL url(std::string(value));
+  // Brace initialization. `const GURL url(std::string_view(value));` is a
+  // function declaration, and this core target has to compile.
+  const GURL url{std::string_view(value)};
   if (!url.is_valid() || !url.has_host() || url.host().empty()) {
     return std::nullopt;
   }
@@ -119,7 +121,9 @@ std::optional<ApiOrigin> ParseApiOrigin(std::string_view value) {
   if (!url.username().empty() || !url.password().empty()) {
     return std::nullopt;
   }
-  const std::string host(url.host());
+  // host() keeps the brackets around an IPv6 literal. Desktop compares the
+  // unbracketed form, and so does the loopback allowlist below.
+  const std::string host(url.HostNoBracketsPiece());
   if (scheme == "http" && host != "127.0.0.1" && host != "localhost" &&
       host != "::1") {
     return std::nullopt;
@@ -135,7 +139,7 @@ bool IsTrustedApiUrl(std::string_view url, const ApiOrigin& origin) {
   if (url.empty() || url.size() > 8192) {
     return false;
   }
-  const GURL parsed(std::string(url));
+  const GURL parsed{std::string_view(url)};
   if (!parsed.is_valid()) {
     return false;
   }
