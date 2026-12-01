@@ -1834,6 +1834,7 @@ source_set("core") {
       "//chrome/browser/enterprise/connectors/device_trust/key_management/core/mac",
       "//chrome/browser/mac",
       "//chrome/browser/mac:impl",
+      "//chrome/browser/magican/shell",
       "//chrome/browser/renderer_host:delegate",
       "//chrome/browser/renderer_host:delegate_impl",
       "//chrome/browser/renderer_host:history_swiper",
