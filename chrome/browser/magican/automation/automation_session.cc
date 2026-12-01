@@ -887,7 +887,10 @@ void AutomationSession::GrantUnscoped(int id) {
 }
 
 void AutomationSession::HandleProbeContextualAssist(int id) {
-  if (client_ != kClientMagician || !host_->ContextualAssistAvailable()) {
+  // The control connection only: a Magician connection admitted with a lane
+  // is a scoped client and gets nothing more than its lane.
+  if (client_ != kClientMagician || !control_only_ ||
+      !host_->ContextualAssistAvailable()) {
     SendError(id, kErrorMethodNotAllowed,
               "method not allowed: Magican.probeContextualAssist");
     return;
@@ -899,7 +902,8 @@ void AutomationSession::HandleProbeContextualAssist(int id) {
 void AutomationSession::HandleCaptureContextualAssistTab(
     int id,
     const base::DictValue& params) {
-  if (client_ != kClientMagician || !host_->ContextualAssistAvailable()) {
+  if (client_ != kClientMagician || !control_only_ ||
+      !host_->ContextualAssistAvailable()) {
     SendError(id, kErrorMethodNotAllowed,
               "method not allowed: Magican.captureContextualAssistTab");
     return;

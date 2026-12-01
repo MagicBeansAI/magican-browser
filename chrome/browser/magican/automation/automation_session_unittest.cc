@@ -441,6 +441,21 @@ TEST_F(MagicanAutomationSessionTest, ContextualAssistOnTheControlConnection) {
                         R"("params":{"tabId":"7"}})")));
 }
 
+// Swap r1 (Codex): a Magician connection that said hello with a lane is
+// scoped, not the control connection.
+TEST_F(MagicanAutomationSessionTest, ContextualAssistIsControlConnectionOnly) {
+  host_.assist_available = true;
+  Hello("magician", R"("thread-1")");
+  for (const char* method : {"Magican.probeContextualAssist",
+                             "Magican.captureContextualAssistTab"}) {
+    base::DictValue reply =
+        Call(base::StrCat({R"({"id":5,"method":")", method, R"("})"}));
+    EXPECT_EQ(kErrorMethodNotAllowed, ErrorCode(reply)) << method;
+  }
+  EXPECT_TRUE(host_.captured_tab_ids.empty());
+  EXPECT_TRUE(host_.control_sessions.empty());
+}
+
 TEST_F(MagicanAutomationSessionTest, ContextualAssistIsMagicianOnly) {
   host_.assist_available = true;
   Hello("agent-browser", R"("thread-1")");
