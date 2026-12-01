@@ -305,7 +305,10 @@ bool BrowserAutomationHost::SendControlEvent(std::string_view method,
   // synchronously, so the list cannot change under the loop. True only if a
   // connection queued it (contract v1 §9.3).
   bool queued = false;
-  for (AutomationSession* session : control_sessions_) {
+  // A copy: a session that closes leaves control_sessions_ at once
+  // (RequestClose), so the loop must not depend on the list staying put.
+  const std::vector<raw_ptr<AutomationSession>> recipients = control_sessions_;
+  for (AutomationSession* session : recipients) {
     if (session->SendControlEvent(method, params)) {
       queued = true;
     }

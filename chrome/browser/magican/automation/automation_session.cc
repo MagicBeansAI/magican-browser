@@ -1178,8 +1178,12 @@ void AutomationSession::ReplyControl(
     base::expected<base::DictValue, std::string> result) {
   // Only a request still pending: one settled when the connection became an
   // observer gets nothing more (contract v1 §4.8).
-  if (pending_control_replies_.erase(id) == 0 || closing_ || destroying_ ||
-      observed_lane_) {
+  auto pending = pending_control_replies_.find(id);
+  if (pending == pending_control_replies_.end()) {
+    return;
+  }
+  pending_control_replies_.erase(pending);
+  if (closing_ || destroying_ || observed_lane_) {
     return;
   }
   if (!result.has_value()) {

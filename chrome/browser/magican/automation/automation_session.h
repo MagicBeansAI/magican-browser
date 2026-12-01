@@ -344,7 +344,9 @@ class AutomationSession : public TabChannelClient, public LaneTraceSink {
   bool client_gone_ = false;
   // Contextual-assist requests whose reply has not come back, by id. Settled
   // with an error before this connection becomes an observer.
-  std::set<int> pending_control_replies_;
+  // A multiset: a client that reuses an id while a request is pending gets
+  // both replies.
+  std::multiset<int> pending_control_replies_;
   // Set while the destructor releases channels: content calls back into the
   // client during DetachClient (child Target.detachedFromTarget events).
   bool destroying_ = false;
