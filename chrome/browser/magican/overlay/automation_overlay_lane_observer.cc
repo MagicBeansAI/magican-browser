@@ -6,6 +6,7 @@
 
 #include <utility>
 
+#include "base/functional/bind.h"
 #include "base/notreached.h"
 #include "chrome/browser/magican/automation/lane_registry.h"
 #include "components/tabs/public/tab_interface.h"
@@ -126,6 +127,19 @@ AutomationOverlayLaneObserver::~AutomationOverlayLaneObserver() {
   }
 }
 
+void AutomationOverlayLaneObserver::SetControlRequestHandler(
+    ControlRequestHandler handler,
+    bool control_connection_available) {
+  control_request_handler_ = std::move(handler);
+  control_connection_available_ = control_connection_available;
+  for (const auto& [tab, contents] : displayed_tabs_) {
+    if (auto* controller = FindController(contents.get())) {
+      controller->SetControlRequestHandler(HandlerForTab(tab),
+                                           control_connection_available_);
+    }
+  }
+}
+
 void AutomationOverlayLaneObserver::OnLaneStatusChanged(
     const automation::LaneStatus& status) {
   for (automation::TabKey tab : registry_->OwnedTabs(status.lane)) {
@@ -185,9 +199,27 @@ void AutomationOverlayLaneObserver::UpdateTab(
       ClearTab(tab);
     }
     displayed_tabs_.insert_or_assign(tab, contents->GetWeakPtr());
-    AutomationOverlayController::GetOrCreateForWebContents(contents)->Update(
-        status.lane, status.execution_id, ToOverlayState(status));
+    auto* controller =
+        AutomationOverlayController::GetOrCreateForWebContents(contents);
+    controller->Update(status.lane, status.execution_id,
+                       ToOverlayState(status));
+    controller->SetControlRequestHandler(HandlerForTab(tab),
+                                         control_connection_available_);
   }
+}
+
+AutomationOverlayController::ControlRequestHandler
+AutomationOverlayLaneObserver::HandlerForTab(automation::TabKey tab) const {
+  if (control_request_handler_.is_null()) {
+    return {};
+  }
+  return base::BindRepeating(
+      [](ControlRequestHandler handler, automation::TabKey tab,
+         std::string_view lane, std::string_view execution_id,
+         mojom::OverlayControlAction action) {
+        return handler.Run(tab, lane, execution_id, action);
+      },
+      control_request_handler_, tab);
 }
 
 void AutomationOverlayLaneObserver::ClearTab(automation::TabKey tab) {

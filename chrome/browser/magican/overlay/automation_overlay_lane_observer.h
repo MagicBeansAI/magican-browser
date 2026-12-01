@@ -9,7 +9,9 @@
 #include <map>
 #include <optional>
 #include <string>
+#include <string_view>
 
+#include "base/functional/callback.h"
 #include "base/memory/raw_ref.h"
 #include "base/memory/weak_ptr.h"
 #include "chrome/browser/magican/automation/lane_observers.h"
@@ -25,8 +27,20 @@ class AutomationOverlayLaneObserver final
     : public automation::LaneStatusObserver,
       public automation::LaneCommandObserver {
  public:
+  using ControlRequestHandler =
+      base::RepeatingCallback<bool(automation::TabKey,
+                                   std::string_view,
+                                   std::string_view,
+                                   mojom::OverlayControlAction)>;
+
   explicit AutomationOverlayLaneObserver(automation::LaneRegistry& registry);
   ~AutomationOverlayLaneObserver() override;
+
+  // The per-tab handler must check that `tab` is still owned by `lane`, that
+  // `execution_id` is current, and then request the action from C2's host.
+  // Install it only after both the WorldGuard and V8 inspector fences land.
+  void SetControlRequestHandler(ControlRequestHandler handler,
+                                bool control_connection_available);
 
  private:
   struct PendingCommand {
@@ -48,11 +62,15 @@ class AutomationOverlayLaneObserver final
 
   void UpdateTab(automation::TabKey tab, const automation::LaneStatus& status);
   void ClearTab(automation::TabKey tab);
+  AutomationOverlayController::ControlRequestHandler HandlerForTab(
+      automation::TabKey tab) const;
 
   const raw_ref<automation::LaneRegistry> registry_;
   std::map<automation::TabKey, base::WeakPtr<content::WebContents>>
       displayed_tabs_;
   std::map<automation::TabKey, PendingCommand> pending_commands_;
+  ControlRequestHandler control_request_handler_;
+  bool control_connection_available_ = false;
 };
 
 }  // namespace magican
