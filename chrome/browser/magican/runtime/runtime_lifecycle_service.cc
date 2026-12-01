@@ -25,6 +25,7 @@
 #include "chrome/browser/magican/runtime/runtime_paths.h"
 #include "chrome/browser/magican/settings/settings_store.h"
 #include "net/base/load_flags.h"
+#include "net/base/net_errors.h"
 #include "net/http/http_response_headers.h"
 #include "net/traffic_annotation/network_traffic_annotation.h"
 #include "services/network/public/cpp/resource_request.h"
@@ -120,6 +121,12 @@ void OnHealthBody(std::unique_ptr<network::SimpleURLLoader> loader,
                   std::optional<std::string> body) {
   const network::mojom::URLResponseHead* head = loader->ResponseInfo();
   const int status = head && head->headers ? head->headers->response_code() : 0;
+  // A body over the cap could hide a non-ok status that Tauri, which reads
+  // it all, would see; it is not healthy (self r1 M6, r2 m1).
+  if (!body && loader->NetError() == net::ERR_INSUFFICIENT_RESOURCES) {
+    std::move(done).Run(false);
+    return;
+  }
   std::move(done).Run(IsHealthyResponse(status, body));
 }
 

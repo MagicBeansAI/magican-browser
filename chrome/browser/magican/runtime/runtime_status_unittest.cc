@@ -147,8 +147,9 @@ TEST(MagicanRuntimeStatus, HealthMatchesCheckServiceHealth) {
   EXPECT_FALSE(IsHealthyResponse(0, std::nullopt));
   EXPECT_FALSE(IsHealthyResponse(503, std::string("{}")));
   EXPECT_FALSE(IsHealthyResponse(302, std::nullopt));
-  // An unreadable or oversized body is not healthy (self r1 M6).
-  EXPECT_FALSE(IsHealthyResponse(200, std::nullopt));
+  // An unreadable 2xx body is healthy, as Tauri (health.rs:213); the
+  // oversized case is decided by the caller.
+  EXPECT_TRUE(IsHealthyResponse(200, std::nullopt));
   EXPECT_TRUE(IsHealthyResponse(200, std::string("not json")));
   EXPECT_TRUE(IsHealthyResponse(204, std::string()));
   EXPECT_TRUE(IsHealthyResponse(200, std::string("{}")));

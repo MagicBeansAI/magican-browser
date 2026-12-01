@@ -48,10 +48,10 @@ TEST(MagicanLifecycleCommands, NamesAreTauriInvokeNames) {
 // restart stay ungated (self r1 M1). The gated path gets its tests with
 // free_ports in slice 2.
 TEST(MagicanLifecycleCommands, NoSliceOneCommandNeedsAClick) {
-  EXPECT_FALSE(IsStateChanging(LifecycleCommand::kGetStatus));
-  EXPECT_FALSE(IsStateChanging(LifecycleCommand::kStartContainer));
-  EXPECT_FALSE(IsStateChanging(LifecycleCommand::kStopContainer));
-  EXPECT_FALSE(IsStateChanging(LifecycleCommand::kRestartContainer));
+  EXPECT_FALSE(NeedsUserActivation(LifecycleCommand::kGetStatus));
+  EXPECT_FALSE(NeedsUserActivation(LifecycleCommand::kStartContainer));
+  EXPECT_FALSE(NeedsUserActivation(LifecycleCommand::kStopContainer));
+  EXPECT_FALSE(NeedsUserActivation(LifecycleCommand::kRestartContainer));
 }
 
 TEST(MagicanLifecycleCommands, StatusNeedsNoActivation) {

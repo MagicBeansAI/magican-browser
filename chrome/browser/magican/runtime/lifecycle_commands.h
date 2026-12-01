@@ -27,10 +27,12 @@ enum class LifecycleCommand {
 
 std::optional<LifecycleCommand> LifecycleCommandFromName(std::string_view name);
 
-// State-changing commands need a transient user activation in the page
-// (Q7) and the runtime-lifecycle owner marker (D2, D3). get_status needs
-// neither.
-bool IsStateChanging(LifecycleCommand command);
+// Whether `command` needs a transient user activation in the page: C1's Q7
+// list (approve_setup, install, uninstall, free_ports,
+// restart_with_new_config). None of this slice's commands is on it. The
+// runtime-lifecycle owner marker (D2, D3) is checked separately, by the
+// service, for every native start, stop and restart.
+bool NeedsUserActivation(LifecycleCommand command);
 
 // What chrome://magican-setup may invoke in this slice.
 inline constexpr std::array<LifecycleCommand, 4> kSetupPageCommands = {

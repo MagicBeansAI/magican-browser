@@ -36,7 +36,7 @@ std::optional<LifecycleCommand> LifecycleCommandFromName(
   return std::nullopt;
 }
 
-bool IsStateChanging(LifecycleCommand command) {
+bool NeedsUserActivation(LifecycleCommand command) {
   switch (command) {
     // Q7 lists approve_setup, install, uninstall, free_ports and
     // restart_with_new_config; start/stop/restart are not on it. Gating them
@@ -76,7 +76,7 @@ base::expected<LifecycleCommand, InvokeRefusal> DecideInvoke(
   if (!NoArguments(args)) {
     return base::unexpected(InvokeRefusal::kBadArguments);
   }
-  if (IsStateChanging(*command) && !consume_activation()) {
+  if (NeedsUserActivation(*command) && !consume_activation()) {
     return base::unexpected(InvokeRefusal::kNeedsUserActivation);
   }
   return *command;

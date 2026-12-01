@@ -235,11 +235,11 @@ bool IsHealthyResponse(int http_status,
   if (http_status < 200 || http_status > 299) {
     return false;
   }
-  // No body: a read error or one over the size cap. Tauri reads the whole
-  // body and checks its status, so an unreadable one is not healthy
-  // (self r1 M6).
+  // A 2xx whose body could not be read is healthy, as Tauri's
+  // check_service_health (health.rs:213). One over our size cap never
+  // reaches here: the caller treats it as unhealthy (self r2 m1).
   if (!body) {
-    return false;
+    return true;
   }
   const std::optional<base::Value> json =
       base::JSONReader::Read(*body, base::JSON_PARSE_RFC);
