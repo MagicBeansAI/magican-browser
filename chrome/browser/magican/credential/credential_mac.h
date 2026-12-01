@@ -25,8 +25,9 @@ std::unique_ptr<TccStatusSource> CreateMacTccStatus();
 // Login-keychain generic password. `allow_ui` false must not prompt.
 // File-based items ignore LAContext and kSecUseAuthenticationUI, so a
 // quiet call also sets SecKeychainSetUserInteractionAllowed(false).
-// A would-prompt is `authorization_required`. The socket broker does
-// not call these directly. The Edge provider does.
+// A would-prompt, including one already in flight, is
+// `authorization_required`. The socket broker does not call these
+// directly. The Edge provider does.
 base::expected<std::optional<std::string>, std::string> CopyGenericPassword(
     std::string_view service,
     std::string_view account,
