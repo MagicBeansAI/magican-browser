@@ -64,6 +64,20 @@ constexpr auto kDeniedOnSessions = base::MakeFixedFlatSet<std::string_view>({
     // and stays on (inspect_tools.cc:273-302). No client uses the Overlay
     // domain.
     "Overlay.setInspectMode",
+    // Runs a nested loop that ignores input and pauses every page of the
+    // renderer process, the user's own tabs included, until
+    // Runtime.runIfWaitingForDebugger; detaching does not release it
+    // (web_dev_tools_agent_impl.cc:197-208, :251-276,
+    // scoped_page_pauser.cc:62-71). No client uses it.
+    "Page.waitForDebugger",
+    // No upper bound, and it throttles the whole renderer process: at a high
+    // rate the tab, and the user's tabs sharing its process, freeze until
+    // the lane detaches (inspector_emulation_agent.cc:595-602,
+    // thread_cpu_throttler.cc:91-146). No client uses it.
+    "Emulation.setCPUThrottlingRate",
+    // While on, the user's drag-and-drop in the tab goes to the client
+    // instead of the page. No client uses it.
+    "Input.setInterceptDrags",
     // Cookie scope B2: wipe every cookie the user has, on any session
     // (network_handler.cc, storage_handler.cc:491-505).
     "Network.clearBrowserCookies",
