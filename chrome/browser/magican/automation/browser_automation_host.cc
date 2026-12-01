@@ -56,6 +56,7 @@
 #include "ui/gfx/geometry/rect.h"
 #include "ui/gfx/geometry/size.h"
 #include "url/gurl.h"
+#include "url/origin.h"
 
 namespace magican::automation {
 
@@ -663,8 +664,15 @@ base::expected<TabTarget, BindRefusal> BrowserAutomationHost::BindTab(
   // ticket the side panel minted for this tab and profile on the user's
   // click. Re-binding a tab the lane already owns (Magician's reconnect,
   // resume and recovery) needs none.
+  // The ticket is for the document the tab showed at the click (C1, 1 Dec
+  // 04:25): the same main-frame document, after any same-document
+  // navigations.
+  content::RenderFrameHost* const main_frame = contents->GetPrimaryMainFrame();
+  const BindTicketDocument document{
+      main_frame->GetNavigationId(),
+      main_frame->GetLastCommittedOrigin().Serialize()};
   if (!registry_.IsOwned(lane, target->tab) &&
-      !GetBindTicketStore().Consume(bind_ticket, tab_id, profile,
+      !GetBindTicketStore().Consume(bind_ticket, tab_id, profile, document,
                                     base::TimeTicks::Now())) {
     return base::unexpected(BindRefusal::kNoTicket);
   }
