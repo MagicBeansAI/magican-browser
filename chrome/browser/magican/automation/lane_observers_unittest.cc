@@ -103,6 +103,20 @@ TEST(MagicanLaneObserversTest, NewExecutionReplacesStatus) {
   observers.RemoveStatusObserver(&log);
 }
 
+TEST(MagicanLaneObserversTest, StatusNames) {
+  EXPECT_EQ(LaneRunStatus::kRunning, ParseLaneRunStatus("running"));
+  EXPECT_EQ(LaneRunStatus::kWaitingUser, ParseLaneRunStatus("waiting_user"));
+  EXPECT_EQ(LaneRunStatus::kPaused, ParseLaneRunStatus("paused"));
+  EXPECT_EQ(LaneRunStatus::kWaitingChildren,
+            ParseLaneRunStatus("waiting_children"));
+  EXPECT_EQ(LaneRunStatus::kSucceeded, ParseLaneRunStatus("succeeded"));
+  EXPECT_EQ(LaneRunStatus::kFailed, ParseLaneRunStatus("failed"));
+  // Magician normalises; the browser takes only the six names.
+  EXPECT_FALSE(ParseLaneRunStatus("cancelled"));
+  EXPECT_FALSE(ParseLaneRunStatus("Running"));
+  EXPECT_FALSE(ParseLaneRunStatus(""));
+}
+
 TEST(MagicanLaneObserversTest, IdsAreUnique) {
   LaneObservers observers;
   EXPECT_NE(observers.NextCommandId(), observers.NextCommandId());

@@ -406,6 +406,66 @@ TEST_F(MagicanAutomationSessionTest, OnlyMagicianGrants) {
             host_.registry().AdmitLane("thread-1", nullptr));
 }
 
+// Contract v1 §4.5.
+TEST_F(MagicanAutomationSessionTest, SetLaneStatusStoresAGrantedLanesState) {
+  host_.registry().GrantLane("thread-1");
+  CreateSession(PeerIdentity::Verified("com.magicbeans.magician"));
+  Hello("magician", "null");
+  base::DictValue reply = Call(
+      R"({"id":7,"method":"Magican.setLaneStatus","params":{"lane":"thread-1",)"
+      R"("executionId":"e1","status":"waiting_user",)"
+      R"("escalation":"loop_detected","inputType":"External_Action"}})");
+  ASSERT_TRUE(reply.FindDict("result")) << reply;
+  const LaneStatus* status = host_.registry().observers().GetStatus("thread-1");
+  ASSERT_TRUE(status);
+  EXPECT_EQ("e1", status->execution_id);
+  EXPECT_EQ(LaneRunStatus::kWaitingUser, status->status);
+  EXPECT_EQ("loop_detected", status->escalation.value_or(""));
+  EXPECT_EQ("external_action", status->input_type.value_or(""));
+}
+
+TEST_F(MagicanAutomationSessionTest, SetLaneStatusIgnoresAnUngrantedLane) {
+  CreateSession(PeerIdentity::Verified("com.magicbeans.magician"));
+  Hello("magician", "null");
+  base::DictValue reply = Call(
+      R"({"id":7,"method":"Magican.setLaneStatus","params":{"lane":"thread-1",)"
+      R"("executionId":"e1","status":"running"}})");
+  ASSERT_TRUE(reply.FindDict("result")) << reply;
+  EXPECT_FALSE(host_.registry().observers().GetStatus("thread-1"));
+}
+
+TEST_F(MagicanAutomationSessionTest, SetLaneStatusChecksItsParams) {
+  host_.registry().GrantLane("thread-1");
+  CreateSession(PeerIdentity::Verified("com.magicbeans.magician"));
+  Hello("magician", "null");
+  for (const char* params :
+       {R"({"lane":"thread-1","status":"running"})",
+        R"({"lane":"thread-1","executionId":"e1","status":"cancelled"})",
+        R"({"lane":"thread-1","executionId":"e1","status":"paused",)"
+        R"("inputType":3})"}) {
+    base::DictValue reply =
+        Call(base::StrCat({R"({"id":7,"method":"Magican.setLaneStatus",)",
+                           R"("params":)", params, "}"}));
+    EXPECT_EQ(-32602, ErrorCode(reply)) << params;
+    // Fixed messages: params are never echoed.
+    const std::string* message = reply.FindStringByDottedPath("error.message");
+    EXPECT_TRUE(message && message->find("cancelled") == std::string::npos);
+  }
+  EXPECT_FALSE(host_.registry().observers().GetStatus("thread-1"));
+}
+
+TEST_F(MagicanAutomationSessionTest, OnlyTheControlConnectionSetsStatus) {
+  host_.registry().GrantLane("thread-1");
+  const std::string token = host_.registry().GrantLane("thread-1");
+  Hello("agent-browser",
+        base::StrCat({R"("thread-1","token":")", token, R"(")"}));
+  EXPECT_EQ(kErrorMethodNotAllowed,
+            ErrorCode(Call(R"({"id":7,"method":"Magican.setLaneStatus",)"
+                           R"("params":{"lane":"thread-1",)"
+                           R"("executionId":"e1","status":"running"}})")));
+  EXPECT_FALSE(host_.registry().observers().GetStatus("thread-1"));
+}
+
 // Contract v1 §4: a Magician connection with a lane is scoped, not the
 // control connection, so it may not mint or revoke tokens either.
 TEST_F(MagicanAutomationSessionTest, OnlyTheControlConnectionGrants) {

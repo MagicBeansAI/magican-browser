@@ -124,6 +124,11 @@ class LaneRegistry {
   // is admitted and its live connections lose their authority. Returns
   // whether the lane had a token.
   bool RevokeLane(const std::string& lane);
+  // Whether Magician holds a current grant for the lane (granted, not
+  // revoked since).
+  bool IsGranted(const std::string& lane) const {
+    return lane_tokens_.contains(lane);
+  }
   // `token` may be null (none presented). Compared in constant time.
   LaneAdmission AdmitLane(const std::string& lane,
                           const std::string* token) const;

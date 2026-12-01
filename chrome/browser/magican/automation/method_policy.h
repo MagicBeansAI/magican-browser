@@ -26,20 +26,21 @@ inline constexpr char kHelloMethod[] = "Magican.hello";
 // What the browser-level endpoint does with a message that carries no
 // sessionId (spec §2.4, §2.5).
 enum class BrowserLevelAction {
-  kHello,                 // Magican.hello.
-  kCloseLane,             // Magican.closeLane (spec §4.2).
-  kGrantLane,             // Magican.grantLane (contract v1 draft).
-  kRevokeLane,            // Magican.revokeLane (contract v1 draft).
-  kGrantUnscoped,         // Magican.grantUnscoped (contract v1 draft).
-  kGetVersion,            // T1: static answer.
-  kNoop,                  // T2: answered with {}.
-  kGetTargets,            // T3.
-  kCreateTarget,          // T4.
-  kAttachToTarget,        // T5.
-  kDetachFromTarget,      // T6.
-  kCloseTarget,           // T7.
-  kActivateTarget,        // T2 / SD3.
-  kDenied,                // DM1, DM2, T9, T11: -32601.
+  kHello,             // Magican.hello.
+  kCloseLane,         // Magican.closeLane (spec §4.2).
+  kGrantLane,         // Magican.grantLane (contract v1 draft).
+  kRevokeLane,        // Magican.revokeLane (contract v1 draft).
+  kGrantUnscoped,     // Magican.grantUnscoped (contract v1 draft).
+  kSetLaneStatus,     // Magican.setLaneStatus (contract v1 §4.5).
+  kGetVersion,        // T1: static answer.
+  kNoop,              // T2: answered with {}.
+  kGetTargets,        // T3.
+  kCreateTarget,      // T4.
+  kAttachToTarget,    // T5.
+  kDetachFromTarget,  // T6.
+  kCloseTarget,       // T7.
+  kActivateTarget,    // T2 / SD3.
+  kDenied,            // DM1, DM2, T9, T11: -32601.
 };
 
 BrowserLevelAction ClassifyBrowserLevel(std::string_view method);

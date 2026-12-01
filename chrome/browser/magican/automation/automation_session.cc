@@ -272,6 +272,7 @@ void AutomationSession::HandleBrowserLevel(int id,
       case BrowserLevelAction::kGrantLane:
       case BrowserLevelAction::kRevokeLane:
       case BrowserLevelAction::kGrantUnscoped:
+      case BrowserLevelAction::kSetLaneStatus:
         break;
       default:
         SendError(id, kErrorMethodNotAllowed,
@@ -329,6 +330,9 @@ void AutomationSession::HandleBrowserLevel(int id,
       return;
     case BrowserLevelAction::kGrantUnscoped:
       GrantUnscoped(id);
+      return;
+    case BrowserLevelAction::kSetLaneStatus:
+      SetLaneStatus(id, params);
       return;
     case BrowserLevelAction::kDenied:
       SendError(id, kErrorMethodNotAllowed,
@@ -860,6 +864,53 @@ void AutomationSession::GrantUnscoped(int id) {
              static_cast<int>(
                  LaneRegistry::kUnscopedGrantLifetime.InMilliseconds()));
   SendResult(id, std::move(result));
+}
+
+void AutomationSession::SetLaneStatus(int id, const base::DictValue& params) {
+  if (!control_only_) {
+    SendError(id, kErrorMethodNotAllowed,
+              "method not allowed: Magican.setLaneStatus");
+    return;
+  }
+  const std::string* lane = params.FindString("lane");
+  const std::string* execution_id = params.FindString("executionId");
+  const std::string* status_name = params.FindString("status");
+  if (!lane || lane->empty() || !execution_id || execution_id->empty() ||
+      !status_name) {
+    SendError(id, kErrorInvalidParams,
+              "lane, executionId and status are required");
+    return;
+  }
+  std::optional<LaneRunStatus> status = ParseLaneRunStatus(*status_name);
+  if (!status) {
+    // Fixed text: error messages never echo params (contract v1 §2).
+    SendError(id, kErrorInvalidParams, "unknown status");
+    return;
+  }
+  const base::Value* escalation = params.Find("escalation");
+  const base::Value* input_type = params.Find("inputType");
+  if ((escalation && !escalation->is_string()) ||
+      (input_type && !input_type->is_string())) {
+    SendError(id, kErrorInvalidParams,
+              "escalation and inputType must be strings");
+    return;
+  }
+  // An ungranted lane stores nothing, so a race with closeLane or
+  // revokeLane is harmless.
+  if (host_->registry().IsGranted(*lane)) {
+    LaneStatus lane_status;
+    lane_status.lane = *lane;
+    lane_status.execution_id = *execution_id;
+    lane_status.status = *status;
+    if (escalation) {
+      lane_status.escalation = escalation->GetString();
+    }
+    if (input_type) {
+      lane_status.input_type = base::ToLowerASCII(input_type->GetString());
+    }
+    host_->registry().observers().SetStatus(std::move(lane_status));
+  }
+  SendResult(id, base::DictValue());
 }
 
 bool AutomationSession::LaneAuthorityHolds() const {

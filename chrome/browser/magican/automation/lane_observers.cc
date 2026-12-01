@@ -57,6 +57,28 @@ LaneCommand::LaneCommand(LaneCommand&&) = default;
 LaneCommand& LaneCommand::operator=(LaneCommand&&) = default;
 LaneCommand::~LaneCommand() = default;
 
+std::optional<LaneRunStatus> ParseLaneRunStatus(std::string_view status) {
+  if (status == "running") {
+    return LaneRunStatus::kRunning;
+  }
+  if (status == "waiting_user") {
+    return LaneRunStatus::kWaitingUser;
+  }
+  if (status == "paused") {
+    return LaneRunStatus::kPaused;
+  }
+  if (status == "waiting_children") {
+    return LaneRunStatus::kWaitingChildren;
+  }
+  if (status == "succeeded") {
+    return LaneRunStatus::kSucceeded;
+  }
+  if (status == "failed") {
+    return LaneRunStatus::kFailed;
+  }
+  return std::nullopt;
+}
+
 void FillCommandDetails(const base::DictValue& params, LaneCommand& command) {
   std::optional<double> x = FiniteNumber(params, "x");
   std::optional<double> y = FiniteNumber(params, "y");

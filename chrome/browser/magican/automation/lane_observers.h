@@ -40,6 +40,10 @@ enum class LaneRunStatus {
   kFailed,
 };
 
+// Magican.setLaneStatus's `status` (contract v1 §4.5); nullopt for anything
+// else.
+std::optional<LaneRunStatus> ParseLaneRunStatus(std::string_view status);
+
 struct LaneStatus {
   LaneStatus();
   LaneStatus(const LaneStatus&);

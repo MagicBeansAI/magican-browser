@@ -182,6 +182,8 @@ class AutomationSession : public TabChannelClient {
   void GrantLane(int id, const base::DictValue& params);
   void RevokeLane(int id, const base::DictValue& params);
   void GrantUnscoped(int id);
+  // Contract v1 §4.5.
+  void SetLaneStatus(int id, const base::DictValue& params);
   // False once the lane's grant no longer covers this connection: the lane
   // was revoked, or granted after this connection said hello without its
   // token; or, unscoped, Magician started granting unscoped access after
