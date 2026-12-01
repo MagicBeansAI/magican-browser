@@ -31,6 +31,25 @@ source_set("core") {
   deps = [ "//chrome/browser/magican/settings:core" ]
 }
 
+# The service. Every launchctl run and file read is on its one sequence.
+source_set("runtime") {
+  sources = [
+    "runtime_lifecycle_service.cc",
+    "runtime_lifecycle_service.h",
+  ]
+  public_deps = [
+    ":core",
+    "//base",
+    "//url",
+  ]
+  deps = [
+    "//chrome/browser/magican/settings:core",
+    "//net",
+    "//services/network/public/cpp",
+    "//services/network/public/mojom:url_loader_base",
+  ]
+}
+
 source_set("unit_tests") {
   testonly = true
   sources = [
