@@ -28,9 +28,25 @@ struct HostSpeechReply {
 class HostSpeechClient;
 class HostSpeechQueue;
 
+class HostSpeechWake : public base::RefCountedThreadSafe<HostSpeechWake> {
+ public:
+  HostSpeechWake();
+  int read_fd() const { return read_.get(); }
+  void Signal() const;
+  void Drain() const;
+
+ private:
+  friend class base::RefCountedThreadSafe<HostSpeechWake>;
+  ~HostSpeechWake();
+  base::ScopedFD read_;
+  base::ScopedFD write_;
+};
+
 class HostSpeechJob : public base::RefCountedThreadSafe<HostSpeechJob> {
  public:
-  HostSpeechJob(HostSpeechOperation operation, std::string_view body);
+  HostSpeechJob(HostSpeechOperation operation,
+                std::string_view body,
+                scoped_refptr<HostSpeechWake> wake);
 
   // The admitted HTTP worker owns cancellation and reads the reply after Wait.
   void Cancel();
@@ -47,6 +63,7 @@ class HostSpeechJob : public base::RefCountedThreadSafe<HostSpeechJob> {
   void Complete(HostSpeechReply reply);
 
   const HostSpeechOperation operation_;
+  const scoped_refptr<HostSpeechWake> wake_;
   const base::TimeTicks deadline_;
   std::string body_;
   std::atomic_bool cancelled_{false};
@@ -54,8 +71,8 @@ class HostSpeechJob : public base::RefCountedThreadSafe<HostSpeechJob> {
   HostSpeechReply reply_{0, {}};
 };
 
-// Called only by the checked HTTP handlers. A signed session allows one media
-// operation and one independent status read. A missing or busy slot refuses.
+// The signed connection has independent, bounded queues for status,
+// transcription and synthesis. Only checked HTTP handlers may submit work.
 scoped_refptr<HostSpeechJob> SubmitHostSpeech(HostSpeechOperation operation,
                                               std::string_view body);
 
@@ -67,15 +84,17 @@ class HostSpeechClient {
       base::RepeatingCallback<std::optional<Message>(std::string,
                                                      base::DictValue)>;
 
-  explicit HostSpeechClient(bool status_slot);
+  HostSpeechClient(HostSpeechOperation operation,
+                   scoped_refptr<HostSpeechWake> wake);
   ~HostSpeechClient();
   bool Poll(Channel& channel, const Request& request);
   void Disconnect();
+  bool active() const { return active_ != nullptr; }
 
  private:
   void Finish(HostSpeechReply reply);
 
-  const bool status_slot_;
+  const HostSpeechOperation operation_;
   scoped_refptr<HostSpeechQueue> queue_;
   scoped_refptr<HostSpeechJob> active_;
   base::File response_;

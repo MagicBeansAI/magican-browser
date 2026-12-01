@@ -153,11 +153,17 @@ bool SendAll(int fd,
 }
 
 void SendRouteReply(int fd, int wake, const RouteReply& reply) {
+  const auto retry_after =
+      reply.retry_after_seconds
+          ? base::StrCat({"Retry-After: ",
+                          base::NumberToString(*reply.retry_after_seconds),
+                          "\r\n"})
+          : std::string();
   const auto head = base::StrCat(
       {"HTTP/1.1 ", base::NumberToString(reply.status), " ", reply.reason,
        "\r\nContent-Type: application/json\r\nContent-Length: ",
-       base::NumberToString(reply.body.size()),
-       "\r\nConnection: close\r\n\r\n"});
+       base::NumberToString(reply.body.size()), "\r\n", retry_after,
+       "Connection: close\r\n\r\n"});
   const auto deadline = base::TimeTicks::Now() + kIoDeadline;
   if (SendAll(fd, head, wake, deadline)) {
     SendAll(fd, reply.body, wake, deadline);
@@ -366,7 +372,8 @@ void ServeConnection(base::ScopedFD fd,
     const auto end_of_head = request.find("\r\n\r\n");
     if (head && end_of_head != std::string::npos) {
       const auto body = std::string_view(request).substr(end_of_head + 4);
-      auto reply = ReplyForHostGroup2(head->method, head->path, body, wake);
+      auto reply =
+          ReplyForHostGroup2(head->method, head->path, body, wake, fd.get());
       if (!reply) {
         reply = ReplyForHostGroup3(head->method, head->path, body, wake);
       }

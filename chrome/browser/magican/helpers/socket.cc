@@ -56,10 +56,15 @@ bool ConfigureSocket(int fd) {
          setsockopt(fd, SOL_SOCKET, SO_NOSIGPIPE, &on, sizeof(on)) == 0;
 }
 
-enum class WaitResult { kReady, kTimeout, kClosed };
+enum class WaitResult { kReady, kTimeout, kWork, kClosed };
 
-WaitResult Wait(int fd, short events, int cancel_fd, base::TimeTicks deadline) {
-  std::array<pollfd, 2> fds = {{{fd, events, 0}, {cancel_fd, POLLIN, 0}}};
+WaitResult Wait(int fd,
+                short events,
+                int cancel_fd,
+                base::TimeTicks deadline,
+                int work_fd = -1) {
+  std::array<pollfd, 3> fds = {
+      {{fd, events, 0}, {cancel_fd, POLLIN, 0}, {work_fd, POLLIN, 0}}};
   for (;;) {
     int timeout = -1;
     if (!deadline.is_max()) {
@@ -77,9 +82,13 @@ WaitResult Wait(int fd, short events, int cancel_fd, base::TimeTicks deadline) {
     if (result == 0) {
       return WaitResult::kTimeout;
     }
-    return result > 0 && !fds[1].revents && (fds[0].revents & events)
-               ? WaitResult::kReady
-               : WaitResult::kClosed;
+    if (result < 0 || fds[1].revents) {
+      return WaitResult::kClosed;
+    }
+    if (fds[2].revents) {
+      return WaitResult::kWork;
+    }
+    return (fds[0].revents & events) ? WaitResult::kReady : WaitResult::kClosed;
   }
 }
 
@@ -289,9 +298,10 @@ bool Channel::Send(const Message& message, base::TimeTicks deadline) {
 }
 
 std::optional<Message> Channel::Receive(base::TimeTicks deadline,
-                                        bool* timed_out) {
-  if (timed_out) {
-    *timed_out = false;
+                                        bool* idle,
+                                        int work_fd) {
+  if (idle) {
+    *idle = false;
   }
   size_t scanned = 0;
   for (;;) {
@@ -304,10 +314,11 @@ std::optional<Message> Channel::Receive(base::TimeTicks deadline,
     if (pending_.size() > kMaxFrameBytes) {
       return std::nullopt;
     }
-    const auto status = Wait(socket_.get(), POLLIN, cancel_fd_, deadline);
+    const auto status =
+        Wait(socket_.get(), POLLIN, cancel_fd_, deadline, work_fd);
     if (status != WaitResult::kReady) {
-      if (timed_out) {
-        *timed_out = status == WaitResult::kTimeout;
+      if (idle) {
+        *idle = status == WaitResult::kTimeout || status == WaitResult::kWork;
       }
       return std::nullopt;
     }

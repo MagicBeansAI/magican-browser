@@ -16,7 +16,8 @@ namespace magican::host {
 std::optional<RouteReply> ReplyForHostGroup2(std::string_view method,
                                              std::string_view path,
                                              std::string_view body,
-                                             int wake_fd = -1);
+                                             int wake_fd,
+                                             int client_fd);
 
 }  // namespace magican::host
 

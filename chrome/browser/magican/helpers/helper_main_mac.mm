@@ -6,6 +6,7 @@
 #include <dispatch/dispatch.h>
 
 #include <algorithm>
+#include <array>
 #include <optional>
 #include <string>
 #include <utility>
@@ -126,14 +127,7 @@ void Serve(const base::FilePath& path, int pid) {
   constexpr auto kBrowserIdleTimeout = base::Seconds(20);
   auto voice = VoiceSession::Create(
       base::BindRepeating(&HelperSession::PostEvent, session));
-  HostSpeechSession host_speech;
-  HostSpeechSession speech_status;
-  base::ScopedClosureRunner cancel_speech(base::BindOnce(
-      [](HostSpeechSession* media, HostSpeechSession* status) {
-        media->Cancel();
-        status->Cancel();
-      },
-      base::Unretained(&host_speech), base::Unretained(&speech_status)));
+  std::array<HostSpeechSession, kHostSpeechOperations.size()> speech;
   auto idle_deadline = base::TimeTicks::Now() + kBrowserIdleTimeout;
   std::string draw_input;
   for (;;) {
@@ -183,10 +177,8 @@ void Serve(const base::FilePath& path, int pid) {
       if (request->name == "speech.prepare") {
         const auto* name = request->payload.FindString("operation");
         auto operation = name ? ParseHostSpeechOperation(*name) : std::nullopt;
-        auto& slot = operation == HostSpeechOperation::kStatus ? speech_status
-                                                               : host_speech;
-        const bool ready =
-            request->payload.size() == 1 && operation && slot.CanStart();
+        const bool ready = request->payload.size() == 1 && operation &&
+                           speech[HostSpeechSlot(*operation)].CanStart();
         deadline = base::TimeTicks::Now() + kReplyTimeout;
         Message reply{ready ? Message::Kind::kResult : Message::Kind::kError,
                       request->id,
@@ -200,7 +192,8 @@ void Serve(const base::FilePath& path, int pid) {
         }
         if (ready) {
           auto files = session->ReceiveSpeechFiles(deadline);
-          if (!files || !slot.Start(*operation, std::move(*files))) {
+          if (!files || !speech[HostSpeechSlot(*operation)].Start(
+                            *operation, std::move(*files))) {
             return;
           }
         }
@@ -258,8 +251,9 @@ void Serve(const base::FilePath& path, int pid) {
       deadline = base::TimeTicks::Now() + kReplyTimeout;
       Message reply{Message::Kind::kResult, request->id, {}, {}};
       if (request->name == "stop" && request->payload.empty()) {
-        host_speech.Cancel();
-        speech_status.Cancel();
+        for (auto& slot : speech) {
+          slot.Cancel();
+        }
         voice.reset();
         dispatch_sync(dispatch_get_main_queue(), ^{
           CloseSurfaces();
@@ -269,12 +263,14 @@ void Serve(const base::FilePath& path, int pid) {
       }
 
       if (request->name == "speech.poll" || request->name == "speech.cancel") {
-        auto status_slot = request->payload.FindBool("status");
-        if (request->payload.size() != 1 || !status_slot) {
+        const auto* name = request->payload.FindString("operation");
+        const auto operation =
+            name ? ParseHostSpeechOperation(*name) : std::nullopt;
+        if (request->payload.size() != 1 || !operation) {
           reply.kind = Message::Kind::kError;
           reply.payload.Set("code", "invalid_speech_slot");
         } else {
-          auto& slot = *status_slot ? speech_status : host_speech;
+          auto& slot = speech[HostSpeechSlot(*operation)];
           if (request->name == "speech.poll") {
             reply = slot.Poll(request->id);
           } else {

@@ -66,8 +66,11 @@ class Channel {
   ~Channel();
 
   bool Send(const Message& message, base::TimeTicks deadline);
+  // Work arriving on work_fd interrupts an idle read without discarding
+  // partial frame bytes. The caller owns and drains that descriptor.
   std::optional<Message> Receive(base::TimeTicks deadline,
-                                 bool* timed_out = nullptr);
+                                 bool* idle = nullptr,
+                                 int work_fd = -1);
   // Only between the acknowledged speech.prepare and the next JSON frame.
   bool SendSpeechFiles(int request, int response, base::TimeTicks deadline);
   std::optional<SpeechFiles> ReceiveSpeechFiles(base::TimeTicks deadline);

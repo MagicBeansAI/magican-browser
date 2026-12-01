@@ -176,14 +176,18 @@ The browser transfers an anonymous read-only request file and a separate
 write-only response file after the helper acknowledges `speech.prepare`
 on the signed connection. Only the two local descriptors cross that step.
 `speech.poll` and `speech.cancel` use ordinary bounded control frames.
-Status uses its own slot and the Swift binary's status command, which
-does not prompt. One transcription or synthesis can run beside it without
-blocking the socket reader or the AppKit thread.
+Status uses its own slot and the Swift binary's quiet status command.
+Transcription and synthesis each have a separate slot with one waiter for
+up to two seconds. The supervisor sleeps until input arrives or a scheduled
+poll is due. Temporary unavailability returns HTTP 503 with `Retry-After: 1`.
+A confirmed disabled gateway or missing installed Swift binary remains a
+completed status result.
 
 Magican Helper launches its installed Swift Speech executable. The HTTP
 caller supplies audio or text and optional speech settings. Input audio or
-text and synthesized WAV output use a private temporary directory that the
-helper removes when the operation ends. Transcription uses Apple Speech's
+text and synthesized WAV output use owner-only files in a private temporary
+directory. The Swift executable watches its immediate helper parent.
+Transcription uses Apple Speech's
 on-device file path. Synthesis returns WAV bytes in the existing JSON
-envelope. Deadlines, helper disconnects, and browser shutdown cancel work
-for that connection.
+envelope. Caller disconnect, deadline and browser shutdown cancel work.
+A replacement can start while the prior child is being reaped.

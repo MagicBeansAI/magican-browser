@@ -5,6 +5,8 @@
 #ifndef CHROME_BROWSER_MAGICAN_HELPERS_HOST_SPEECH_MAC_H_
 #define CHROME_BROWSER_MAGICAN_HELPERS_HOST_SPEECH_MAC_H_
 
+#include <vector>
+
 #include "base/memory/ref_counted.h"
 #include "chrome/browser/magican/helpers/host_speech_protocol.h"
 #include "chrome/browser/magican/helpers/socket.h"
@@ -13,8 +15,8 @@ namespace magican::helpers {
 
 class SwiftSpeechJob;
 
-// One connection-local operation, including while it is cancelling. The
-// operation runs away from both the helper socket reader and AppKit thread.
+// One active operation per slot. Cancel detaches the old worker, which
+// keeps its private files until its child exits.
 class HostSpeechSession {
  public:
   HostSpeechSession();
@@ -26,9 +28,11 @@ class HostSpeechSession {
   void Cancel();
 
  private:
+  void PruneRetiredJobs();
+
   scoped_refptr<SwiftSpeechJob> job_;
+  std::vector<scoped_refptr<SwiftSpeechJob>> retired_;
   base::ScopedFD cancel_write_;
-  bool cancelling_ = false;
 };
 
 }  // namespace magican::helpers

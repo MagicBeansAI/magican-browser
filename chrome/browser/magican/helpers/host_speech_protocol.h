@@ -5,6 +5,7 @@
 #ifndef CHROME_BROWSER_MAGICAN_HELPERS_HOST_SPEECH_PROTOCOL_H_
 #define CHROME_BROWSER_MAGICAN_HELPERS_HOST_SPEECH_PROTOCOL_H_
 
+#include <array>
 #include <cstddef>
 #include <optional>
 #include <string_view>
@@ -15,6 +16,16 @@ inline constexpr size_t kMaxHostSpeechRequestBytes = 40 * 1024 * 1024;
 inline constexpr size_t kMaxHostSpeechResponseBytes = 64 * 1024 * 1024;
 
 enum class HostSpeechOperation { kStatus, kTranscribe, kSynthesize };
+
+inline constexpr auto kHostSpeechOperations = std::to_array({
+    HostSpeechOperation::kStatus,
+    HostSpeechOperation::kTranscribe,
+    HostSpeechOperation::kSynthesize,
+});
+
+constexpr size_t HostSpeechSlot(HostSpeechOperation operation) {
+  return static_cast<size_t>(operation);
+}
 
 inline const char* HostSpeechOperationName(HostSpeechOperation operation) {
   switch (operation) {

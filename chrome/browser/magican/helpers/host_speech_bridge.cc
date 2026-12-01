@@ -4,6 +4,8 @@
 
 #include "chrome/browser/magican/helpers/host_speech_bridge.h"
 
+#include <unistd.h>
+
 #include <array>
 #include <utility>
 
@@ -11,6 +13,7 @@
 #include "base/files/file_util.h"
 #include "base/files/scoped_temp_dir.h"
 #include "base/no_destructor.h"
+#include "base/posix/eintr_wrapper.h"
 #include "base/synchronization/lock.h"
 
 namespace magican::helpers {
@@ -75,35 +78,76 @@ std::optional<std::string> ReadResponse(base::File& file) {
 
 }  // namespace
 
+HostSpeechWake::HostSpeechWake() {
+  if (!base::CreatePipe(&read_, &write_, /*non_blocking=*/true)) {
+    read_.reset();
+    write_.reset();
+  }
+}
+
+HostSpeechWake::~HostSpeechWake() = default;
+
+void HostSpeechWake::Signal() const {
+  constexpr char kByte = 'w';
+  if (write_.is_valid()) {
+    // EAGAIN means the supervisor already has a pending wake.
+    const auto written = HANDLE_EINTR(write(write_.get(), &kByte, 1));
+    static_cast<void>(written);
+  }
+}
+
+void HostSpeechWake::Drain() const {
+  if (!read_.is_valid()) {
+    return;
+  }
+  std::array<char, 32> bytes;
+  while (HANDLE_EINTR(read(read_.get(), bytes.data(), bytes.size())) > 0) {
+  }
+}
+
 class HostSpeechQueue : public base::RefCountedThreadSafe<HostSpeechQueue> {
  public:
-  HostSpeechQueue() = default;
+  explicit HostSpeechQueue(scoped_refptr<HostSpeechWake> wake)
+      : wake_(std::move(wake)) {}
 
   scoped_refptr<HostSpeechJob> Submit(HostSpeechOperation operation,
                                       std::string_view body) {
     base::AutoLock lock(lock_);
-    if (!connected_ || active_) {
+    ExpirePendingLocked();
+    if (!connected_ || pending_) {
       return nullptr;
     }
-    active_ = base::MakeRefCounted<HostSpeechJob>(operation, body);
-    taken_ = false;
-    return active_;
+    auto job = base::MakeRefCounted<HostSpeechJob>(operation, body, wake_);
+    if (current_) {
+      pending_ = job;
+      pending_deadline_ = base::TimeTicks::Now() + base::Seconds(2);
+    } else {
+      current_ = job;
+    }
+    wake_->Signal();
+    return job;
   }
 
   scoped_refptr<HostSpeechJob> Take() {
     base::AutoLock lock(lock_);
-    if (!active_ || taken_) {
-      return nullptr;
-    }
-    taken_ = true;
-    return active_;
+    ExpirePendingLocked();
+    return current_;
+  }
+
+  void ExpirePending() {
+    base::AutoLock lock(lock_);
+    ExpirePendingLocked();
   }
 
   void Finish(HostSpeechReply reply) {
     scoped_refptr<HostSpeechJob> finished;
     {
       base::AutoLock lock(lock_);
-      finished = std::move(active_);
+      ExpirePendingLocked();
+      finished = std::exchange(current_, std::move(pending_));
+      if (current_) {
+        wake_->Signal();
+      }
     }
     if (finished) {
       finished->Complete(std::move(reply));
@@ -111,32 +155,44 @@ class HostSpeechQueue : public base::RefCountedThreadSafe<HostSpeechQueue> {
   }
 
   void Disconnect() {
-    {
-      base::AutoLock lock(lock_);
-      connected_ = false;
+    base::AutoLock lock(lock_);
+    connected_ = false;
+    if (current_) {
+      current_->Complete({0, {}});
+      current_.reset();
     }
-    Finish({0, {}});
+    if (pending_) {
+      pending_->Complete({0, {}});
+      pending_.reset();
+    }
   }
 
  private:
   friend class base::RefCountedThreadSafe<HostSpeechQueue>;
   ~HostSpeechQueue() = default;
 
+  void ExpirePendingLocked() EXCLUSIVE_LOCKS_REQUIRED(lock_) {
+    if (pending_ && (pending_->cancelled_.load(std::memory_order_relaxed) ||
+                     base::TimeTicks::Now() >= pending_deadline_)) {
+      pending_->Complete({0, {}});
+      pending_.reset();
+    }
+  }
+
+  const scoped_refptr<HostSpeechWake> wake_;
   base::Lock lock_;
   bool connected_ GUARDED_BY(lock_) = true;
-  bool taken_ GUARDED_BY(lock_) = false;
-  scoped_refptr<HostSpeechJob> active_ GUARDED_BY(lock_);
+  scoped_refptr<HostSpeechJob> current_ GUARDED_BY(lock_);
+  scoped_refptr<HostSpeechJob> pending_ GUARDED_BY(lock_);
+  base::TimeTicks pending_deadline_ GUARDED_BY(lock_);
 };
 
 namespace {
 
-constexpr size_t SlotIndex(bool status_slot) {
-  return status_slot ? 1u : 0u;
-}
-
 struct Registration {
   base::Lock lock;
-  std::array<scoped_refptr<HostSpeechQueue>, 2> queues GUARDED_BY(lock);
+  std::array<scoped_refptr<HostSpeechQueue>, kHostSpeechOperations.size()>
+      queues GUARDED_BY(lock);
 };
 
 Registration& Published() {
@@ -147,8 +203,10 @@ Registration& Published() {
 }  // namespace
 
 HostSpeechJob::HostSpeechJob(HostSpeechOperation operation,
-                             std::string_view body)
+                             std::string_view body,
+                             scoped_refptr<HostSpeechWake> wake)
     : operation_(operation),
+      wake_(std::move(wake)),
       deadline_(base::TimeTicks::Now() + Budget(operation)),
       body_(body) {}
 
@@ -156,6 +214,7 @@ HostSpeechJob::~HostSpeechJob() = default;
 
 void HostSpeechJob::Cancel() {
   cancelled_.store(true, std::memory_order_relaxed);
+  wake_->Signal();
 }
 
 bool HostSpeechJob::Wait(base::TimeDelta timeout) {
@@ -180,18 +239,18 @@ scoped_refptr<HostSpeechJob> SubmitHostSpeech(HostSpeechOperation operation,
   {
     auto& published = Published();
     base::AutoLock lock(published.lock);
-    queue =
-        published.queues[SlotIndex(operation == HostSpeechOperation::kStatus)];
+    queue = published.queues[HostSpeechSlot(operation)];
   }
   return queue ? queue->Submit(operation, body) : nullptr;
 }
 
-HostSpeechClient::HostSpeechClient(bool status_slot)
-    : status_slot_(status_slot),
-      queue_(base::MakeRefCounted<HostSpeechQueue>()) {
+HostSpeechClient::HostSpeechClient(HostSpeechOperation operation,
+                                   scoped_refptr<HostSpeechWake> wake)
+    : operation_(operation),
+      queue_(base::MakeRefCounted<HostSpeechQueue>(std::move(wake))) {
   auto& published = Published();
   base::AutoLock lock(published.lock);
-  published.queues[SlotIndex(status_slot_)] = queue_;
+  published.queues[HostSpeechSlot(operation_)] = queue_;
 }
 
 HostSpeechClient::~HostSpeechClient() {
@@ -205,7 +264,7 @@ void HostSpeechClient::Disconnect() {
   {
     auto& published = Published();
     base::AutoLock lock(published.lock);
-    auto& published_slot = published.queues[SlotIndex(status_slot_)];
+    auto& published_slot = published.queues[HostSpeechSlot(operation_)];
     if (published_slot == queue_) {
       published_slot.reset();
     }
@@ -266,11 +325,13 @@ bool HostSpeechClient::Poll(Channel& channel, const Request& request) {
     return true;
   }
 
+  queue_->ExpirePending();
+  const auto* operation = HostSpeechOperationName(operation_);
   if (active_->cancelled_.load(std::memory_order_relaxed) ||
       base::TimeTicks::Now() >= active_->deadline()) {
     const bool connected =
         request
-            .Run("speech.cancel", base::DictValue().Set("status", status_slot_))
+            .Run("speech.cancel", base::DictValue().Set("operation", operation))
             .has_value();
     Finish({0, {}});
     return connected;
@@ -280,7 +341,7 @@ bool HostSpeechClient::Poll(Channel& channel, const Request& request) {
   }
   next_poll_ = base::TimeTicks::Now() + base::Milliseconds(100);
   auto status =
-      request.Run("speech.poll", base::DictValue().Set("status", status_slot_));
+      request.Run("speech.poll", base::DictValue().Set("operation", operation));
   if (!status) {
     return false;
   }
@@ -289,10 +350,11 @@ bool HostSpeechClient::Poll(Channel& channel, const Request& request) {
     return true;
   }
   const int http_status = status->payload.FindInt("status").value_or(0);
-  auto body = status->kind == Message::Kind::kResult &&
-                      (http_status == 200 || http_status == 500)
-                  ? ReadResponse(response_)
-                  : std::nullopt;
+  auto body =
+      status->kind == Message::Kind::kResult &&
+              (http_status == 200 || http_status == 500 || http_status == 503)
+          ? ReadResponse(response_)
+          : std::nullopt;
   Finish(body ? HostSpeechReply{http_status, std::move(*body)}
               : HostSpeechReply{0, {}});
   return true;

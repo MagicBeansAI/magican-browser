@@ -5,6 +5,7 @@
 #include "chrome/browser/magican/helpers/host_speech_mac.h"
 
 #include <dispatch/dispatch.h>
+#include <unistd.h>
 
 #include <algorithm>
 #include <atomic>
@@ -24,10 +25,10 @@
 #include "base/files/scoped_temp_dir.h"
 #include "base/json/json_reader.h"
 #include "base/json/json_writer.h"
+#include "base/strings/string_number_conversions.h"
 #include "base/strings/string_util.h"
 #include "base/strings/stringprintf.h"
 #include "base/strings/utf_string_conversions.h"
-#include "base/synchronization/waitable_event.h"
 #include "chrome/browser/magican/helpers/speech_executable_mac.h"
 #include "chrome/browser/magican/host/host_route_process.h"
 
@@ -89,9 +90,11 @@ const char* AudioExt(const base::DictValue& body) {
   return mime.find("aif") != std::string::npos ? "aiff" : "audio";
 }
 
-std::optional<base::DictValue> RunSwift(const base::CommandLine& command,
+std::optional<base::DictValue> RunSwift(base::CommandLine& command,
                                         base::TimeDelta timeout,
                                         int wake) {
+  command.AppendArg("--parent-pid");
+  command.AppendArg(base::NumberToString(getpid()));
   auto result = host::RunHostCommand(command, timeout, wake);
   if (!result || result->exit_code != 0) {
     return std::nullopt;
@@ -121,18 +124,27 @@ Reply SpeechStatus(const base::FilePath& executable, bool exists, int wake) {
   const auto authorized =
       status ? status->FindBool("authorized") : std::nullopt;
   const auto* word = status ? status->FindString("status") : nullptr;
-  body.Set("stt_available", authorized.value_or(false));
-  body.Set("stt_authorized", authorized.value_or(false));
-  body.Set("stt_authorization_status", word ? *word : "unknown");
   if (!word || !authorized.has_value()) {
-    body.Set("reason", "macOS Speech helper status failed");
-  } else if (!*authorized) {
+    return {503, base::DictValue()
+                     .Set("ready", false)
+                     .Set("transient", true)
+                     .Set("reason", "macOS Speech helper status failed")};
+  }
+  body.Set("stt_available", *authorized);
+  body.Set("stt_authorized", *authorized);
+  body.Set("stt_authorization_status", *word);
+  if (!*authorized) {
     body.Set("reason", "macOS Speech recognition authorization is " + *word);
   }
   if (const auto* voices = status ? status->FindList("voices") : nullptr) {
     body.Set("voices", voices->Clone());
   }
   return {200, std::move(body)};
+}
+
+bool WritePrivateFile(const base::FilePath& path, std::string_view bytes) {
+  base::File file(path, base::File::FLAG_CREATE | base::File::FLAG_WRITE);
+  return file.IsValid() && file.WriteAndCheck(0, base::as_byte_span(bytes));
 }
 
 Reply Transcribe(const base::FilePath& executable,
@@ -154,7 +166,7 @@ Reply Transcribe(const base::FilePath& executable,
   }
 
   const auto file = directory.Append("input").AddExtension(AudioExt(body));
-  if (!base::WriteFile(file, audio)) {
+  if (!WritePrivateFile(file, audio)) {
     return Error("could not prepare macOS Speech input");
   }
   const auto budget = base::Seconds(
@@ -191,7 +203,7 @@ Reply Synthesize(const base::FilePath& executable,
   }
   const auto input = directory.Append("input.txt");
   const auto output = directory.Append("output.wav");
-  if (!base::WriteFile(input, text)) {
+  if (!WritePrivateFile(input, text)) {
     return Error("could not prepare macOS Speech input");
   }
   base::CommandLine command(executable);
@@ -296,12 +308,10 @@ class SwiftSpeechJob : public base::RefCountedThreadSafe<SwiftSpeechJob> {
       input_.Close();
       output_.Close();
       status_.store(written ? reply.status : -1, std::memory_order_release);
-      done_.Signal();
     }
   }
 
   int status() const { return status_.load(std::memory_order_acquire); }
-  void WaitForShutdown() { done_.TimedWait(base::Seconds(3)); }
 
  private:
   friend class base::RefCountedThreadSafe<SwiftSpeechJob>;
@@ -312,23 +322,23 @@ class SwiftSpeechJob : public base::RefCountedThreadSafe<SwiftSpeechJob> {
   base::File output_;
   base::ScopedFD wake_;
   std::atomic_int status_{0};
-  base::WaitableEvent done_;
 };
 
 HostSpeechSession::HostSpeechSession() = default;
 
 HostSpeechSession::~HostSpeechSession() {
   Cancel();
-  if (job_) {
-    job_->WaitForShutdown();
-  }
+}
+
+void HostSpeechSession::PruneRetiredJobs() {
+  std::erase_if(retired_, [](const auto& job) { return job->status() != 0; });
 }
 
 bool HostSpeechSession::CanStart() {
-  if (cancelling_ && job_ && job_->status() != 0) {
-    job_.reset();
-  }
-  return !job_;
+  PruneRetiredJobs();
+  // One detached job may finish while its replacement runs. Bound cleanup
+  // work if callers connect and cancel faster than children can exit.
+  return !job_ && retired_.size() < 2;
 }
 
 bool HostSpeechSession::Start(HostSpeechOperation operation,
@@ -337,7 +347,6 @@ bool HostSpeechSession::Start(HostSpeechOperation operation,
   if (!CanStart() || !base::CreatePipe(&wake, &cancel_write_, true)) {
     return false;
   }
-  cancelling_ = false;
   job_ = base::MakeRefCounted<SwiftSpeechJob>(operation, std::move(files),
                                               std::move(wake));
   const auto job = job_;
@@ -348,7 +357,7 @@ bool HostSpeechSession::Start(HostSpeechOperation operation,
 }
 
 Message HostSpeechSession::Poll(int id) {
-  if (!job_ || cancelling_) {
+  if (!job_) {
     return {Message::Kind::kError,
             id,
             {},
@@ -366,8 +375,12 @@ Message HostSpeechSession::Poll(int id) {
 }
 
 void HostSpeechSession::Cancel() {
-  cancelling_ = true;
   cancel_write_.reset();
+  PruneRetiredJobs();
+  if (job_) {
+    // Do not wait for the detached worker or its files on the socket reader.
+    retired_.push_back(std::move(job_));
+  }
 }
 
 }  // namespace magican::helpers
