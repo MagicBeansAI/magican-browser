@@ -20,11 +20,11 @@
 // Request and response bodies are never logged.
 namespace magican::runtime {
 
-// REQUEST_LIMIT and RESPONSE_LIMIT (container_host_relay.rs:11-13).
+// REQUEST_LIMIT and RESPONSE_LIMIT (container_host_relay.rs:12-13).
 inline constexpr size_t kRelayRequestLimit = 1024 * 1024;
 inline constexpr size_t kRelayResponseLimit = 32 * 1024 * 1024;
 // A frame from the container, newline included: the request limit with
-// base64 and JSON overhead (:121-123).
+// base64 and JSON overhead (:130-136).
 inline constexpr size_t kRelayMaxFrame = 2 * kRelayRequestLimit;
 
 // Headers the gateway may send before the body.
@@ -38,10 +38,10 @@ inline constexpr int kRelayGatewayPort = 3017;
 // `python3 -u -c`. Tauri's text, with two lines reflowed to fit 80 columns.
 std::string_view HostRelayWorker();
 
-// allowed() (:23-57): the methods and paths the container may reach.
+// allowed() (:23-58): the methods and paths the container may reach.
 bool RelayRouteAllowed(std::string_view method, std::string_view path);
 
-// The worker's first line must be exactly {"ready": 1} (:137-142).
+// The worker's first line must be exactly {"ready": 1} (:143-151).
 bool IsRelayReadyFrame(std::string_view line);
 
 // A request frame: exactly the string fields method, path and body (base64),
@@ -63,14 +63,14 @@ using GatewayCall = base::FunctionRef<GatewayResponse(std::string_view method,
                                                       std::string_view path,
                                                       std::string_view body)>;
 
-// forward() (:59-104): 403 for a route off the allowlist, 502 with
+// forward() (:60-107): 403 for a route off the allowlist, 502 with
 // {"error": ...} for a bad body or a failed call, else the gateway's answer.
 // The iMessage query, which Tauri answers itself from host_imessage.rs, is
 // 501 here: the browser has no port of it.
 std::pair<int, std::string> ForwardRelayRequest(const RelayRequest& request,
                                                 GatewayCall gateway);
 
-// {"status": <status>, "body": <base64>} and a newline (:146-150).
+// {"status": <status>, "body": <base64>} and a newline (:156-161).
 std::string RelayResponseFrame(int status, std::string_view body);
 
 // The HTTP/1.1 request the relay sends, with Connection: close.

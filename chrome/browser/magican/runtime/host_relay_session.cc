@@ -35,7 +35,7 @@
 namespace magican::runtime {
 namespace {
 
-// container_host_relay.rs:126,133,146,193,198.
+// container_host_relay.rs:203,189,137,124,163.
 constexpr base::TimeDelta kIdleWait = base::Seconds(5);
 constexpr base::TimeDelta kRecheck = base::Seconds(2);
 constexpr base::TimeDelta kReadyTimeout = base::Seconds(20);
@@ -71,7 +71,7 @@ bool MakePipe(base::ScopedFD& read_end, base::ScopedFD& write_end) {
 }
 
 // Waits for one fd while watching the wake pipe and, every 2 s, the target
-// (Tauri's select! against a 2 s sleep, :187-197).
+// (Tauri's select! against a 2 s sleep, :184-198).
 class RelayIo {
  public:
   RelayIo(int wake_fd, RelayTargetCallback target, std::string container)
@@ -185,7 +185,7 @@ Wait WriteAll(RelayIo& io,
   return Wait::kReady;
 }
 
-// The reqwest call of forward() (:85-103): 127.0.0.1:3017 only, no proxy,
+// The reqwest call of forward() (:86-106): 127.0.0.1:3017 only, no proxy,
 // no redirect, 130 s in all. `interrupted` records a wake or a retarget.
 GatewayResponse CallGateway(RelayIo& io,
                             Wait& interrupted,
@@ -267,7 +267,7 @@ GatewayResponse CallGateway(RelayIo& io,
   return ParseGatewayResponse(raw);
 }
 
-// session() (:106-168). Returns how it ended.
+// session() (:109-168). Returns how it ended.
 Wait RunSession(int wake_fd,
                 const RelayTarget& target,
                 const RelayTargetCallback& target_callback) {

@@ -235,7 +235,7 @@ std::string RelayResponseFrame(int status, std::string_view body) {
 std::string BuildGatewayRequest(std::string_view method,
                                 std::string_view path,
                                 std::string_view body) {
-  // Never a caller-provided origin, header or redirect (:85-87).
+  // Never a caller-provided origin, header or redirect (:86-91).
   return base::StrCat({method, " ", path,
                        " HTTP/1.1\r\nHost: ", kRelayGatewayHost, ":",
                        base::NumberToString(kRelayGatewayPort),

@@ -30,7 +30,7 @@ struct RelayTarget {
 using RelayTargetCallback =
     base::RepeatingCallback<std::optional<RelayTarget>()>;
 
-// Tauri's monitor() (container_host_relay.rs:170-200) on the calling
+// Tauri's monitor() (container_host_relay.rs:170-205) on the calling
 // thread, until `wake_fd` is readable or hangs up. A session runs
 // `<program> exec --interactive <name> /usr/bin/python3 -u -c <worker>`
 // with stdin and stdout piped and stderr to /dev/null, waits 20 s for the
