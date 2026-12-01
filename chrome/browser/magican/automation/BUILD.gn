@@ -76,7 +76,7 @@ source_set("unit_tests") {
 }
 
 # The browser side: per-tab restricted DevTools clients, the tab host, the
-# socket server and the --magican-automation-socket entry point.
+# socket server and the --magican-native-automation entry point.
 source_set("automation") {
   sources = [
     "automation_service.cc",

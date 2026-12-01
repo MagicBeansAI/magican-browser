@@ -1740,7 +1740,7 @@ void ChromeBrowserMainParts::PostBrowserStart() {
 
 #if BUILDFLAG(IS_MAC) || BUILDFLAG(IS_LINUX)
   // Magican: the restricted automation client, only with
-  // --magican-automation-socket.
+  // --magican-native-automation.
   magican::automation::MaybeStartFromCommandLine();
 #endif
 
