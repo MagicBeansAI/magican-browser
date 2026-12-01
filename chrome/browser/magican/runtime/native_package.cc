@@ -92,6 +92,7 @@ base::expected<void, std::string> RunPackageInstaller(
     const base::FilePath& prefix) {
   ToolOptions options;
   options.current_directory = root;
+  options.new_process_group = true;
   const ToolResult result =
       RunToolWith(base::FilePath(kBashPath), PackageInstallerArgs(root, prefix),
                   kPackageInstallerTimeout, options);

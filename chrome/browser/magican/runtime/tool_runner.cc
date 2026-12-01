@@ -64,6 +64,15 @@ bool ReadSome(int fd, std::string& sink, size_t max_output) {
   return true;
 }
 
+// On a timeout. A group leader not yet reaped keeps its pgid, so the group
+// signal cannot reach a recycled one.
+void KillTimedOut(base::Process process, bool whole_group) {
+  if (whole_group) {
+    kill(-process.Pid(), SIGKILL);
+  }
+  KillAndReap(std::move(process));
+}
+
 // Never CommandLine(argv): that parses `-k`, `-9` and friends as switches.
 base::CommandLine CommandFor(const base::FilePath& program,
                              const std::vector<std::string>& args) {
@@ -101,6 +110,7 @@ ToolResult RunToolWith(const base::FilePath& program,
   base::LaunchOptions options;
   options.current_directory = tool_options.current_directory;
   options.environment = tool_options.environment;
+  options.new_process_group = tool_options.new_process_group;
   // stdin is /dev/null when it is not remapped (launch_mac.cc).
   options.fds_to_remap.emplace_back(out_write.get(), STDOUT_FILENO);
   options.fds_to_remap.emplace_back(err_write.get(), STDERR_FILENO);
@@ -142,7 +152,7 @@ ToolResult RunToolWith(const base::FilePath& program,
     }
   }
   if (result.timed_out || read_failed) {
-    KillAndReap(std::move(process));
+    KillTimedOut(std::move(process), tool_options.new_process_group);
     return result;
   }
   // Both pipes are closed; the child is exiting or has handed them on.
@@ -151,7 +161,7 @@ ToolResult RunToolWith(const base::FilePath& program,
       std::max(deadline - base::TimeTicks::Now(), base::TimeDelta());
   if (!process.WaitForExitWithTimeout(left, &exit_code)) {
     result.timed_out = true;
-    KillAndReap(std::move(process));
+    KillTimedOut(std::move(process), tool_options.new_process_group);
     return result;
   }
   result.exit_code = exit_code;
@@ -202,8 +212,7 @@ ToolResult RunLoggedTool(const base::FilePath& program,
   }
   result.timed_out = true;
   // The installer leads its own group: its builds go with it.
-  kill(-process.Pid(), SIGKILL);
-  KillAndReap(std::move(process));
+  KillTimedOut(std::move(process), /*whole_group=*/true);
   return result;
 }
 

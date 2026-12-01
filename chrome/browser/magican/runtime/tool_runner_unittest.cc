@@ -4,12 +4,19 @@
 
 #include "chrome/browser/magican/runtime/tool_runner.h"
 
+#include <errno.h>
+#include <signal.h>
+#include <sys/types.h>
+
 #include <string>
 
 #include "base/files/file.h"
 #include "base/files/file_path.h"
 #include "base/files/file_util.h"
 #include "base/files/scoped_temp_dir.h"
+#include "base/strings/string_number_conversions.h"
+#include "base/strings/string_util.h"
+#include "base/threading/platform_thread.h"
 #include "base/time/time.h"
 #include "testing/gtest/include/gtest/gtest.h"
 
@@ -128,6 +135,34 @@ TEST(MagicanToolRunner, LoggedToolKillsItsWholeGroupAfterTheTimeout) {
   EXPECT_TRUE(result.timed_out);
   EXPECT_GE(beats, 2);
   EXPECT_LT(base::TimeTicks::Now() - start, base::Seconds(20));
+}
+
+// True once `pid` is gone. A killed orphan is reaped by launchd, which
+// adopts it, so this waits up to ten seconds.
+bool GoneSoon(pid_t pid) {
+  for (int i = 0; i < 200; ++i) {
+    if (kill(pid, 0) != 0 && errno == ESRCH) {
+      return true;
+    }
+    base::PlatformThread::Sleep(base::Milliseconds(50));
+  }
+  return false;
+}
+
+TEST(MagicanToolRunner, AGroupedToolLosesItsWholeGroupAfterTheTimeout) {
+  ToolOptions options;
+  options.new_process_group = true;
+  // The grandchild keeps stdout open, so the run lasts until the timeout.
+  const ToolResult result = RunToolWith(base::FilePath(kShell),
+                                        {"-c", "/bin/sleep 30 & echo $!; wait"},
+                                        base::Milliseconds(500), options);
+  EXPECT_TRUE(result.launched);
+  EXPECT_TRUE(result.timed_out);
+  int grandchild = 0;
+  ASSERT_TRUE(base::StringToInt(
+      base::TrimWhitespaceASCII(result.out, base::TRIM_ALL), &grandchild));
+  ASSERT_GT(grandchild, 1);
+  EXPECT_TRUE(GoneSoon(static_cast<pid_t>(grandchild)));
 }
 
 }  // namespace

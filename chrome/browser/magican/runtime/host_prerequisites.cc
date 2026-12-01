@@ -84,8 +84,11 @@ std::optional<std::string> SystemHostTools::PathEnv() {
 
 ToolResult SystemHostTools::InstallFormula(const base::FilePath& brew,
                                            std::string_view formula) {
-  return RunTool(brew, {"install", std::string(formula)},
-                 kFormulaInstallTimeout);
+  ToolOptions options;
+  // brew's downloads and builds go with it on a timeout.
+  options.new_process_group = true;
+  return RunToolWith(brew, {"install", std::string(formula)},
+                     kFormulaInstallTimeout, options);
 }
 
 base::FilePath FindBrewPath(HostTools& tools) {

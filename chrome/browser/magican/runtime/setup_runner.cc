@@ -220,7 +220,9 @@ class SystemNativeServiceTools : public NativeServiceTools {
 
   ToolResult RunScript(const base::FilePath& python,
                        const std::vector<std::string>& args) override {
-    return RunTool(python, args, kServiceScriptTimeout);
+    ToolOptions options;
+    options.new_process_group = true;
+    return RunToolWith(python, args, kServiceScriptTimeout, options);
   }
   LaunchctlRunner& launchctl() override { return launchctl_; }
   HostTools& host() override { return host_; }
@@ -425,6 +427,7 @@ SetupResult FinishNativeSetup(const NativeInstall& install,
     ToolOptions options;
     // bind_runtime_root (runtime_paths.rs:12-15).
     options.environment["MAGICIAN_ROOT_DIR"] = install.runtime_root.value();
+    options.new_process_group = true;
     const ToolResult result =
         RunToolWith(base::FilePath(kBashPath), SourceVerifyArgs(install.prefix),
                     kSourceVerifyTimeout, options);
