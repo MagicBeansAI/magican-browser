@@ -59,6 +59,9 @@ std::vector<std::string> KillArgs(uint32_t pid, bool force);
 // identify_port_holder_unix: the first stdout line, trimmed, as a u32.
 std::optional<uint32_t> ParseLsofPid(std::string_view out);
 
+// Whether `pid` is one of the lines of `lsof -t` output.
+bool LsofListsPid(std::string_view out, uint32_t pid);
+
 // get_process_name: stdout trimmed, when not empty.
 std::optional<std::string> ParseProcessName(std::string_view out);
 
@@ -81,10 +84,16 @@ PortConflicts CheckPortsWith(
     base::FunctionRef<std::optional<PortHolder>(uint16_t)> holder);
 
 // free_conflicted_ports (port_check.rs:153-181) over injected probes: the
-// ports still held. `kill` is kill_port_holder. Unlike Tauri, a pid that
-// holds two ports is signalled once; its second port is only rechecked.
+// ports still held. `kill` is kill_port_holder. Unlike Tauri:
+// - `holds` asks lsof again whether the pid still listens on the port, just
+//   before `kill`. A pid that no longer does is not signalled, and its port
+//   is only rechecked: the conflicts can be minutes old, and their pid may
+//   have exited and been reused (self r1 m2).
+// - A pid that holds two ports is signalled once; its second port is only
+//   rechecked.
 std::vector<uint16_t> FreeConflictsWith(
     base::span<const PortConflict> conflicts,
+    base::FunctionRef<bool(uint16_t, uint32_t)> holds,
     base::FunctionRef<bool(uint32_t)> kill,
     base::FunctionRef<bool(uint16_t)> available);
 

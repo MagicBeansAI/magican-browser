@@ -7,6 +7,7 @@
 #include <array>
 #include <optional>
 #include <string>
+#include <utility>
 #include <vector>
 
 #include "base/json/json_writer.h"
@@ -102,7 +103,7 @@ TEST(MagicanPortCheck, FreeKillsEachPidOnceAndRechecks) {
   };
   std::vector<uint32_t> signalled;
   const std::vector<uint16_t> still = FreeConflictsWith(
-      conflicts,
+      conflicts, [](uint16_t, uint32_t) { return true; },
       [&signalled](uint32_t pid) {
         signalled.push_back(pid);
         return pid != 20;
@@ -110,6 +111,44 @@ TEST(MagicanPortCheck, FreeKillsEachPidOnceAndRechecks) {
       [](uint16_t port) { return port != 3006; });
   EXPECT_EQ(signalled, (std::vector<uint32_t>{10, 20, 30}));
   EXPECT_EQ(still, (std::vector<uint16_t>{3004, 3005, 3006}));
+}
+
+// Self r1 m2: a pid is signalled only while lsof still lists it on the
+// port. Otherwise the port is only rechecked.
+TEST(MagicanPortCheck, FreeSkipsAPidThatNoLongerHoldsItsPort) {
+  const PortConflicts conflicts = {
+      {3002, 10, "gone", false},       {3003, 20, "reused", false},
+      {3004, 30, "still here", false}, {3005, 40, "two ports", false},
+      {3006, 40, "two ports", false},
+  };
+  std::vector<std::pair<uint16_t, uint32_t>> asked;
+  std::vector<uint32_t> signalled;
+  const std::vector<uint16_t> still = FreeConflictsWith(
+      conflicts,
+      [&asked](uint16_t port, uint32_t pid) {
+        asked.emplace_back(port, pid);
+        // 10 and 20 have left their ports; 40 has left only 3005.
+        return pid == 30 || (pid == 40 && port == 3006);
+      },
+      [&signalled](uint32_t pid) {
+        signalled.push_back(pid);
+        return true;
+      },
+      // 3003 is held by whatever process now has it.
+      [](uint16_t port) { return port != 3003; });
+  EXPECT_EQ(asked,
+            (std::vector<std::pair<uint16_t, uint32_t>>{
+                {3002, 10}, {3003, 20}, {3004, 30}, {3005, 40}, {3006, 40}}));
+  EXPECT_EQ(signalled, (std::vector<uint32_t>{30, 40}));
+  EXPECT_EQ(still, (std::vector<uint16_t>{3003}));
+}
+
+TEST(MagicanPortCheck, LsofListsEveryPid) {
+  EXPECT_TRUE(LsofListsPid("1234\n5678\n", 5678));
+  EXPECT_TRUE(LsofListsPid("  77  \n", 77));
+  EXPECT_FALSE(LsofListsPid("1234\n5678\n", 567));
+  EXPECT_FALSE(LsofListsPid("", 0));
+  EXPECT_FALSE(LsofListsPid("abc\n", 0));
 }
 
 TEST(MagicanPortCheck, ResultJsonIsPortCheckResult) {

@@ -18,6 +18,7 @@
 #include "base/files/scoped_file.h"
 #include "base/strings/strcat.h"
 #include "base/strings/string_number_conversions.h"
+#include "base/strings/string_split.h"
 #include "base/strings/string_util.h"
 #include "base/threading/platform_thread.h"
 #include "base/threading/scoped_blocking_call.h"
@@ -58,6 +59,13 @@ std::optional<PortHolder> IdentifyPortHolder(uint16_t port) {
       RunTool(base::FilePath(kPsPath), PsArgs(*pid), kProbeTimeout);
   return PortHolder(*pid,
                     ps.success() ? ParseProcessName(ps.out) : std::nullopt);
+}
+
+// Whether lsof still lists `pid` as listening on `port`.
+bool StillHoldsPort(uint16_t port, uint32_t pid) {
+  const ToolResult lsof =
+      RunTool(base::FilePath(kLsofPath), LsofArgs(port), kProbeTimeout);
+  return lsof.success() && LsofListsPid(lsof.out, pid);
 }
 
 // kill_port_holder (port_check.rs:121-150): SIGTERM, then SIGKILL when that
@@ -130,6 +138,17 @@ std::optional<uint32_t> ParseLsofPid(std::string_view out) {
   return pid;
 }
 
+bool LsofListsPid(std::string_view out, uint32_t pid) {
+  for (std::string_view line : base::SplitStringPiece(
+           out, "\n", base::TRIM_WHITESPACE, base::SPLIT_WANT_NONEMPTY)) {
+    uint32_t listed = 0;
+    if (base::StringToUint(line, &listed) && listed == pid) {
+      return true;
+    }
+  }
+  return false;
+}
+
 std::optional<std::string> ParseProcessName(std::string_view out) {
   const std::string_view name = base::TrimWhitespaceASCII(out, base::TRIM_ALL);
   if (name.empty()) {
@@ -179,6 +198,7 @@ PortConflicts CheckPortsWith(
 
 std::vector<uint16_t> FreeConflictsWith(
     base::span<const PortConflict> conflicts,
+    base::FunctionRef<bool(uint16_t, uint32_t)> holds,
     base::FunctionRef<bool(uint32_t)> kill,
     base::FunctionRef<bool(uint16_t)> available) {
   std::vector<uint16_t> still_blocked;
@@ -189,7 +209,7 @@ std::vector<uint16_t> FreeConflictsWith(
       continue;
     }
     const uint32_t pid = *conflict.pid;
-    if (!killed.contains(pid)) {
+    if (!killed.contains(pid) && holds(conflict.port, pid)) {
       if (!kill(pid)) {
         still_blocked.push_back(conflict.port);
         continue;
@@ -292,7 +312,8 @@ PortConflicts SystemPortOps::Check(base::span<const uint16_t> ports,
 std::vector<uint16_t> SystemPortOps::Free(
     base::span<const PortConflict> conflicts) {
   base::ScopedBlockingCall blocking(FROM_HERE, base::BlockingType::MAY_BLOCK);
-  return FreeConflictsWith(conflicts, &KillPortHolder, &IsPortAvailable);
+  return FreeConflictsWith(conflicts, &StillHoldsPort, &KillPortHolder,
+                           &IsPortAvailable);
 }
 
 bool IsPortAvailable(uint16_t port) {
