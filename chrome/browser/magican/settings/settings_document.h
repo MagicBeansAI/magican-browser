@@ -10,6 +10,7 @@
 #include <optional>
 #include <string>
 #include <string_view>
+#include <vector>
 
 #include "base/files/file_path.h"
 #include "base/types/expected.h"
@@ -93,6 +94,13 @@ struct RouteSettings {
 };
 
 RouteSettings ReadRouteSettings(std::string_view on_disk);
+
+struct AssistPolicy {
+  bool enabled = true;
+  std::vector<std::string> excluded_apps;
+};
+
+std::optional<AssistPolicy> ReadAssistPolicy(std::string_view on_disk);
 
 enum class FrameStatus {
   kOk,
