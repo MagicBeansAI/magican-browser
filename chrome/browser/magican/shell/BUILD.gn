@@ -1,0 +1,57 @@
+# Copyright 2026 The Chromium Authors
+# Use of this source code is governed by a BSD-style license that can be
+# found in the LICENSE file.
+
+# Magican: the menu-bar item and its quick box (macOS). Off unless
+# --enable-features=MagicanMenuBarItem. Design:
+# plans/work/out/design-P1quick.md.
+
+import("//build/config/ui.gni")
+
+assert(is_mac)
+assert(toolkit_views)
+
+source_set("shell") {
+  sources = [
+    "magican_quick_box.cc",
+    "magican_quick_box.h",
+    "magican_quick_box_navigation_throttle.cc",
+    "magican_quick_box_navigation_throttle.h",
+    "magican_shell_controller.cc",
+    "magican_shell_controller.h",
+    "magican_shell_features.cc",
+    "magican_shell_features.h",
+  ]
+
+  public_deps = [
+    "//base",
+    "//chrome/browser/profiles:profile",
+    "//chrome/browser/status_icons",
+    "//components/prefs",
+    "//content/public/browser",
+    "//ui/base",
+    "//ui/gfx",
+    "//ui/views",
+    "//url",
+  ]
+
+  deps = [
+    "//chrome/browser:browser_process",
+    "//chrome/browser:file_select_helper",
+    "//chrome/browser/media/webrtc",
+    "//chrome/browser/prefs",
+    "//chrome/browser/profiles:profile_manager",
+    "//chrome/browser/profiles:profile_util",
+    "//chrome/browser/profiles/keep_alive",
+    "//chrome/browser/ui/navigator",
+    "//components/input",
+    "//components/permissions",
+    "//components/policy/core/common:common_constants",
+    "//components/vector_icons",
+    "//skia",
+    "//ui/base/accelerators/global_accelerator_listener",
+    "//ui/display",
+    "//ui/events",
+    "//ui/views/controls/webview",
+  ]
+}

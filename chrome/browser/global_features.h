@@ -47,6 +47,12 @@ namespace omnibox_everywhere {
 class OmniboxEverywhereController;
 }
 
+#if BUILDFLAG(IS_MAC)
+namespace magican::shell {
+class MagicanShellController;
+}  // namespace magican::shell
+#endif
+
 class ApplicationLocaleStorage;
 class AudioProcessMlModelForwarder;
 class BrowserProcess;
@@ -321,6 +327,11 @@ class GlobalFeatures {
       glic_background_mode_manager_;
   std::unique_ptr<omnibox_everywhere::OmniboxEverywhereController>
       omnibox_everywhere_controller_;
+#endif
+#if BUILDFLAG(IS_MAC)
+  // Magican: the menu-bar item and quick box (kMagicanMenuBarItem).
+  std::unique_ptr<magican::shell::MagicanShellController>
+      magican_shell_controller_;
 #endif
   std::unique_ptr<glic::GlicSyntheticTrialManager> synthetic_trial_manager_;
 
