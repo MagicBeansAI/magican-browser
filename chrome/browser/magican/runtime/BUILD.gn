@@ -44,6 +44,8 @@ source_set("core") {
     "setup_plan.h",
     "setup_records.cc",
     "setup_records.h",
+    "setup_runner.cc",
+    "setup_runner.h",
     "tool_runner.cc",
     "tool_runner.h",
   ]
