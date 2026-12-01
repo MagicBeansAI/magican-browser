@@ -349,9 +349,11 @@ void MagicanSidePanelCoordinator::HandleCloseContents() {
 
 void MagicanSidePanelCoordinator::DidFinishNavigation(
     content::NavigationHandle* navigation_handle) {
+  // Same-document commits count too: the panel's own fragment pushes, and
+  // the client-side routing that brings the page back to /side-panel after
+  // /login, which drops the hash (contract v1 §4.6).
   if (!navigation_handle || !navigation_handle->IsInPrimaryMainFrame() ||
-      !navigation_handle->HasCommitted() ||
-      navigation_handle->IsSameDocument()) {
+      !navigation_handle->HasCommitted()) {
     return;
   }
   UpdateTabFragment();
