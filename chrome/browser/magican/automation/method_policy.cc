@@ -44,6 +44,10 @@ constexpr auto kDeniedOnSessions = base::MakeFixedFlatSet<std::string_view>({
     // client could crash any tab it owns, a bound owner tab included
     // (blink devtools_session.cc:135-145).
     "Page.crash",
+    // Cookie scope B2: wipe every cookie the user has, on any session
+    // (network_handler.cc, storage_handler.cc:491-505).
+    "Network.clearBrowserCookies",
+    "Storage.clearCookies",
     "Page.setDownloadBehavior",
     "Target.attachToBrowserTarget",
     "Target.closeTarget",

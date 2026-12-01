@@ -26,6 +26,16 @@ TEST(MagicanMethodPolicyTest, SessionlessUnknownMethodsAreDenied) {
   }
 }
 
+// Cookie scope B2: wiping every cookie the user has is never allowed.
+TEST(MagicanMethodPolicyTest, CookieWipesAreDenied) {
+  EXPECT_EQ(SessionAction::kDenied,
+            ClassifySessionMethod("Network.clearBrowserCookies"));
+  EXPECT_EQ(SessionAction::kDenied,
+            ClassifySessionMethod("Storage.clearCookies"));
+  EXPECT_EQ(SessionAction::kForward,
+            ClassifySessionMethod("Network.getAllCookies"));
+}
+
 TEST(MagicanMethodPolicyTest, LaneGrantsAreBrowserLevel) {
   EXPECT_EQ(BrowserLevelAction::kGrantLane,
             ClassifyBrowserLevel("Magican.grantLane"));
