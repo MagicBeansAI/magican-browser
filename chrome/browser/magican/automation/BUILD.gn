@@ -70,6 +70,7 @@ source_set("unit_tests") {
     ":core",
     "//base",
     "//base/test:test_support",
+    "//chrome/browser/magican/bind_ticket:unit_tests",
     "//testing/gmock",
     "//testing/gtest",
     # gfx::PrintTo for EXPECT_EQ on PointF and RectF.
@@ -116,6 +117,7 @@ source_set("automation") {
     "//base",
     "//base/version_info",
     "//chrome/browser:browser_process",
+    "//chrome/browser/magican/bind_ticket",
     "//chrome/browser/lifetime:termination_notification",
     "//chrome/browser/profiles:profile",
     "//chrome/browser/profiles:profile_manager",

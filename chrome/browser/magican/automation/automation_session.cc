@@ -97,6 +97,8 @@ std::string_view BindRefusalMessage(BindRefusal refusal) {
       return "the tab is a Magician page";
     case BindRefusal::kOwnedByAnotherLane:
       return "the tab belongs to another lane";
+    case BindRefusal::kNoTicket:
+      return "a valid bind ticket is required";
   }
   NOTREACHED();
 }
@@ -1066,7 +1068,11 @@ void AutomationSession::BindTab(int id, const base::DictValue& params) {
     SendError(id, kErrorInvalidParams, "lane not granted");
     return;
   }
-  base::expected<TabTarget, BindRefusal> bound = host_->BindTab(*lane, *tab_id);
+  // The user's consent (C1, 1 Dec 03:50): a one-time ticket the side panel
+  // minted on the click. Never logged or echoed.
+  const std::string* ticket = params.FindString("bindTicket");
+  base::expected<TabTarget, BindRefusal> bound = host_->BindTab(
+      *lane, *tab_id, ticket ? std::string_view(*ticket) : std::string_view());
   if (!bound.has_value()) {
     SendError(id, kErrorInvalidParams, BindRefusalMessage(bound.error()));
     return;
