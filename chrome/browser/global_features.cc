@@ -44,6 +44,11 @@
 #include "chrome/browser/ui/tabs/tab_drag_api/desktop_tab_drag_impl/tab_drag_session_desktop_injector.h"
 #endif
 
+#if BUILDFLAG(IS_MAC)
+#include "chrome/browser/magican/shell/magican_shell_controller.h"
+#include "chrome/browser/magican/shell/magican_shell_features.h"
+#endif
+
 #if BUILDFLAG(IS_WIN) || BUILDFLAG(IS_MAC) || BUILDFLAG(IS_LINUX)
 #include "chrome/browser/default_browser/default_browser_manager.h"
 #include "chrome/browser/ui/startup/default_browser_prompt/default_browser_prompt_manager.h"
@@ -152,6 +157,15 @@ void GlobalFeatures::PostBrowserProcessInit() {
   if (base::FeatureList::IsEnabled(omnibox::kOmniboxEverywhere)) {
     omnibox_everywhere_controller_ =
         std::make_unique<omnibox_everywhere::OmniboxEverywhereController>();
+  }
+#endif
+
+#if BUILDFLAG(IS_MAC)
+  // Magican: the menu-bar item and quick box. Off by default.
+  if (g_browser_process->profile_manager() &&
+      base::FeatureList::IsEnabled(magican::shell::kMagicanMenuBarItem)) {
+    magican_shell_controller_ =
+        std::make_unique<magican::shell::MagicanShellController>();
   }
 #endif
 
@@ -301,6 +315,11 @@ void GlobalFeatures::PostMainMessageLoopRun() {
 #if BUILDFLAG(IS_WIN) || BUILDFLAG(IS_MAC) || BUILDFLAG(IS_LINUX)
   scheduled_restart_bubble_controller_.reset();
   scheduled_restart_manager_.reset();
+#endif
+
+#if BUILDFLAG(IS_MAC)
+  // Before profiles go: it holds a profile keep-alive and a WebContents.
+  magican_shell_controller_.reset();
 #endif
 
 #if !BUILDFLAG(IS_ANDROID)
