@@ -22,6 +22,7 @@
 #include "base/files/scoped_temp_dir.h"
 #include "base/json/json_reader.h"
 #include "base/json/json_writer.h"
+#include "base/logging.h"
 #include "base/memory/ref_counted.h"
 #include "base/strings/string_util.h"
 #include "base/strings/string_view_util.h"
@@ -269,8 +270,9 @@ void VoiceSessionMac::Clear() {
     speech_.reset();
   }
   runtime_.reset();
-  if (recording_dir_.IsValid()) {
-    recording_dir_.Delete();
+  if (recording_dir_.IsValid() && !recording_dir_.Delete()) {
+    LOG(WARNING)
+        << "Could not remove the helper's temporary recording directory";
   }
   recording_ = false;
   recording_ready_ = false;
