@@ -8,6 +8,7 @@
 #include <CoreGraphics/CoreGraphics.h>
 #include <CoreServices/CoreServices.h>
 
+#include <memory>
 #include <string_view>
 #include <utility>
 
@@ -23,6 +24,8 @@
 #include "chrome/browser/magican/credential/credential_mac.h"
 #include "chrome/browser/magican/helpers/helper_permissions.h"
 #endif
+#include "chrome/browser/magican/runtime/lifecycle_commands.h"
+#include "chrome/browser/magican/runtime/lifecycle_message_handler.h"
 #include "chrome/browser/magican/setup/setup_constants.h"
 #include "chrome/browser/magican/setup/setup_resources.h"
 #include "chrome/browser/profiles/profile.h"
@@ -234,6 +237,10 @@ SetupUI::SetupUI(content::WebUI* web_ui) : content::WebUIController(web_ui) {
         message,
         base::BindRepeating(&SetupUI::Handle, base::Unretained(this), action));
   }
+  // Tauri `invoke` for the runtime lifecycle (P2-02 D1), this page's
+  // commands only.
+  web_ui->AddMessageHandler(std::make_unique<runtime::LifecycleMessageHandler>(
+      GURL(kSetupUrl), runtime::kSetupPageCommands));
 }
 
 SetupUI::~SetupUI() = default;
