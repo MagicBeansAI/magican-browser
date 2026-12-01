@@ -4,9 +4,8 @@
 
 #include "chrome/browser/magican/runtime/lifecycle_commands.h"
 
+#include <algorithm>
 #include <utility>
-
-#include "base/containers/contains.h"
 
 namespace magican::runtime {
 namespace {
@@ -70,7 +69,7 @@ base::expected<LifecycleCommand, InvokeRefusal> DecideInvoke(
     base::FunctionRef<bool()> consume_activation) {
   const std::optional<LifecycleCommand> command =
       LifecycleCommandFromName(name);
-  if (!command || !base::Contains(allowed, *command)) {
+  if (!command || !std::ranges::contains(allowed, *command)) {
     return base::unexpected(InvokeRefusal::kNotAvailable);
   }
   if (!NoArguments(args)) {
