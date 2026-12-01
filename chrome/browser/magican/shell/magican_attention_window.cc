@@ -394,7 +394,13 @@ void MagicanAttentionWindow::OpenInBrowser(const GURL& url) {
 }
 
 void MagicanAttentionWindow::LeaveAttention(const GURL& url) {
-  OpenInBrowser(url);
+  // Only a window the user is looking at hands its route to a tab. A closed
+  // window's page keeps polling, and a 401 there sends it to /login; that
+  // must not raise a login tab out of nowhere (self r1, Important). The page
+  // just goes blank, and the next request loads the attention route again.
+  if (widget_ && !widget_->IsClosed() && widget_->IsVisible()) {
+    OpenInBrowser(url);
+  }
   // Close rather than reload: a page that keeps leaving (signed out, say)
   // would otherwise open tab after tab. The next request loads it again.
   Close();
