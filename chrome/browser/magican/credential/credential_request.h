@@ -109,6 +109,18 @@ std::string HandleCredentialPayload(std::string_view payload,
                                     FetchTransport& transport,
                                     TccStatusSource& tcc);
 
+// In-process page fetch. `selected` is the browser's selected engine.
+// A non-loopback engine is not fetched; the caller keeps the Desktop
+// command until P2-08. The URL must stay on `selected`. The setup-token
+// family is refused, including a percent-encoded slash or a dot segment.
+// A redirect is an error and is not followed. 304 is not a redirect.
+// The signed socket does not use this entry, so native callers still
+// reach those paths.
+std::string HandlePageBrokerFetch(const base::DictValue& request,
+                                  const ApiOrigin& selected,
+                                  SessionSource& sessions,
+                                  FetchTransport& transport);
+
 }  // namespace magican::credential
 
 #endif  // CHROME_BROWSER_MAGICAN_CREDENTIAL_CREDENTIAL_REQUEST_H_
