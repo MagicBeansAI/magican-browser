@@ -49,8 +49,6 @@ inline constexpr size_t kCaptureMaxBytes = 1'350'000;
 inline constexpr size_t kCaptureChunkBytes = 24 * 1024;
 inline constexpr size_t kDrawMaxRequestBytes = 512 * 1024 + 256;
 inline constexpr char kDutiesSwitch[] = "magican-desktop-helper-duties";
-inline constexpr char kEngineAccountSwitch[] =
-    "magican-desktop-helper-engine-account";
 
 struct DesktopRequest {
   std::string method;
@@ -67,12 +65,17 @@ class DesktopDutyQueue : public base::RefCountedThreadSafe<DesktopDutyQueue> {
   bool Push(DesktopRequest request);
   std::optional<DesktopRequest> Take();
   bool connected();
+  std::string_view SurfaceLease(bool assist) const {
+    return assist ? assist_lease_ : draw_lease_;
+  }
   void Disconnect();
 
  private:
   friend class base::RefCountedThreadSafe<DesktopDutyQueue>;
   ~DesktopDutyQueue();
 
+  const std::string draw_lease_;
+  const std::string assist_lease_;
   base::Lock lock_;
   bool connected_ GUARDED_BY(lock_) = true;
   std::deque<DesktopRequest> requests_ GUARDED_BY(lock_);

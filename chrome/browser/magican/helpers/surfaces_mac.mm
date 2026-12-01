@@ -416,6 +416,7 @@ id JSONValue(const base::Value& value) {
               auto payload =
                   base::DictValue()
                       .Set("capture_id", id)
+                      .Set("lease", base::SysNSStringToUTF8(target.lease))
                       .Set("offset", static_cast<int>(offset))
                       .Set("done", offset + part.size() == encoded.size())
                       .Set("base64", std::move(part));
@@ -1545,13 +1546,21 @@ Message HandleSurfaceRequest(
     return Failure(request, "desktop_bundle_unavailable");
   }
   if (request.name == "hud.capture.complete") {
-    [Surfaces()[@"overlay"] finishCapture:params];
+    MagicanDesktopSurface* surface = Surfaces()[@"overlay"];
+    const auto* lease = params.FindString("lease");
+    if (!lease ||
+        ![surface.lease isEqualToString:base::SysUTF8ToNSString(*lease)]) {
+      return Failure(request, "surface_lease_refused");
+    }
+    [surface finishCapture:params];
     return {Message::Kind::kResult, request.id, {}, {}};
   }
 
   if (request.name.starts_with("desktop.")) {
     const auto* body = params.FindDict("body");
-    if (!body || NSScreen.screens.count == 0) {
+    const auto* duty_lease = params.FindString("lease");
+    if (!body || !duty_lease || !ValidLease(*duty_lease) ||
+        NSScreen.screens.count == 0) {
       return Failure(request, "desktop_body_or_display_unavailable");
     }
     const bool assist = request.name == "desktop.assist_open";
@@ -1655,7 +1664,7 @@ Message HandleSurfaceRequest(
     if (!surface) {
       auto acquire = base::DictValue()
                          .Set("label", base::SysNSStringToUTF8(label))
-                         .Set("lease", "desktop-duty")
+                         .Set("lease", *duty_lease)
                          .Set("hidden", true);
       if (!assist) {
         acquire.Set("owner", "tutor");
@@ -1669,7 +1678,7 @@ Message HandleSurfaceRequest(
       }
       surface = Surfaces()[label];
     }
-    if (![surface.lease isEqualToString:@"desktop-duty"]) {
+    if (![surface.lease isEqualToString:base::SysUTF8ToNSString(*duty_lease)]) {
       return Failure(request, "surface_owned");
     }
     if (assist) {

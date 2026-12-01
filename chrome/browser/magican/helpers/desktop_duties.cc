@@ -8,6 +8,7 @@
 
 #include "base/no_destructor.h"
 #include "base/strings/string_util.h"
+#include "base/uuid.h"
 
 namespace magican::helpers {
 namespace {
@@ -29,7 +30,9 @@ DesktopRouteReply Unavailable() {
 
 }  // namespace
 
-DesktopDutyQueue::DesktopDutyQueue() = default;
+DesktopDutyQueue::DesktopDutyQueue()
+    : draw_lease_(base::Uuid::GenerateRandomV4().AsLowercaseString()),
+      assist_lease_(base::Uuid::GenerateRandomV4().AsLowercaseString()) {}
 DesktopDutyQueue::~DesktopDutyQueue() = default;
 
 bool DesktopDutyQueue::Push(DesktopRequest request) {
@@ -131,6 +134,7 @@ bool DispatchDesktopHelperRoute(std::string_view method,
 
   base::DictValue params;
   params.Set("body", std::move(body));
+  params.Set("lease", queue->SurfaceLease(command == "desktop.assist_open"));
   if (command == "desktop.assist_open") {
     params.Set("enabled", assist_enabled);
     params.Set("excluded_apps", excluded_apps.Clone());

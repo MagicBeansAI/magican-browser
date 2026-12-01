@@ -45,6 +45,7 @@
 #include "base/threading/scoped_blocking_call.h"
 #include "base/time/time.h"
 #include "base/timer/timer.h"
+#include "base/uuid.h"
 #include "chrome/browser/magican/helpers/capture_upload.h"
 #include "chrome/browser/magican/helpers/checkpoint_capture_stage.h"
 #include "chrome/browser/magican/helpers/desktop_duties.h"
@@ -229,9 +230,10 @@ bool Supervise(Channel& channel,
   int id = 2;
   const auto* label = checkpoint_surface.FindString("label");
   const std::string surface_label = label ? *label : std::string();
-  const auto* lease = checkpoint_surface.FindString("lease");
+  const auto* lease_value = checkpoint_surface.FindString("lease");
+  const std::string lease = lease_value ? *lease_value : std::string();
   const std::string orb_lease =
-      surface_label == "magician-notch-orb" && lease ? *lease : std::string();
+      surface_label == "magician-notch-orb" ? lease : std::string();
   if (!orb_lease.empty()) {
     if (const auto document = settings::ReadConfigFile(
             settings::ConfigPathForHome(base::GetHomeDir(), "macos"))) {
@@ -256,11 +258,17 @@ bool Supervise(Channel& channel,
     }
     ++id;
   }
-  auto stage = duty_queue ? GetScreenCaptureStager() : ScreenCaptureStager();
-  if (stage && surface_label == "overlay") {
+  auto stage = duty_queue && surface_label == "overlay"
+                   ? GetScreenCaptureStager()
+                   : ScreenCaptureStager();
+  if (!stage && duty_queue && surface_label == "overlay") {
+    stage = MakeConfiguredCaptureStager();
+  }
+  const std::string capture_lease = stage ? lease : std::string();
+  if (!capture_lease.empty()) {
     checkpoint_surface.Set("capture", true);
   }
-  CaptureUpload capture(duty_queue, std::move(stage));
+  CaptureUpload capture(duty_queue, std::move(stage), capture_lease);
   bool connected = true;
   if (!checkpoint_surface.empty()) {
     deadline = base::TimeTicks::Now() + kPingTimeout;
@@ -667,17 +675,13 @@ std::unique_ptr<Supervisor> Supervisor::MaybeStart() {
     return nullptr;
   }
   const bool desktop_duties = command_line.HasSwitch(kDutiesSwitch);
-  if (desktop_duties && !GetScreenCaptureStager()) {
-    RegisterScreenCaptureStager(MakeCheckpointCaptureStager(
-        command_line.GetSwitchValueASCII(kHelperServerOriginSwitch),
-        command_line.GetSwitchValueASCII(kEngineAccountSwitch)));
-  }
 
   base::DictValue checkpoint_surface;
   const auto label = command_line.GetSwitchValueASCII(kSurfaceSwitch);
   if (!label.empty()) {
     checkpoint_surface.Set("label", label);
-    checkpoint_surface.Set("lease", "checkpoint");
+    checkpoint_surface.Set("lease",
+                           base::Uuid::GenerateRandomV4().AsLowercaseString());
     if (label == "draw-overlay") {
       checkpoint_surface.Set("owner", "tutor");
     }
