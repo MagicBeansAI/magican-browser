@@ -11,7 +11,6 @@
 
 #include "base/callback_list.h"
 #include "base/command_line.h"
-#include "base/files/file_util.h"
 #include "base/functional/bind.h"
 #include "base/memory/weak_ptr.h"
 #include "base/strings/string_split.h"
@@ -21,16 +20,18 @@
 #include "base/timer/timer.h"
 #include "chrome/browser/magican/credential/credential_engine_snapshot.h"
 #include "chrome/browser/magican/credential/credential_mac.h"
+#include "chrome/browser/magican/credential/credential_policy.h"
 #include "chrome/browser/magican/edge/edge_browser.h"
 #include "chrome/browser/magican/edge/edge_host.h"
 #include "chrome/browser/magican/edge/edge_protocol.h"
-#include "chrome/browser/magican/host/forward_table.h"
 #include "chrome/browser/magican/host/host_group4.h"
 #include "chrome/browser/magican/host/host_route_process.h"
 #include "chrome/browser/magican/host/token_files.h"
 #include "chrome/browser/magican/settings/settings_document.h"
+#include "chrome/browser/magican/settings/settings_service.h"
 #include "chrome/browser/magican/settings/settings_store.h"
 #include "chrome/browser/profiles/profile.h"
+#include "content/public/browser/storage_partition.h"
 #include "url/gurl.h"
 
 namespace magican::edge {
@@ -43,7 +44,7 @@ constexpr size_t kMaxCuaOperations = 64;
 
 struct HostReadiness {
   std::vector<std::string> cua_operations;
-  bool messages_available = false;
+  HostReadinessTokens tokens;
 };
 
 struct SelectedEngine {
@@ -54,7 +55,7 @@ struct SelectedEngine {
   bool operator==(const SelectedEngine&) const = default;
 };
 
-struct ProbeResult {
+struct EngineSnapshot {
   EdgeConfiguration config;
   credential::EngineSessionTag tag;
   std::optional<HostReadiness> readiness;
@@ -80,45 +81,31 @@ std::vector<std::string> ProbeCuaInventory() {
 }
 
 HostReadiness ProbeHostReadiness(const base::FilePath& root) {
-  // This process can assert its own FDA status when it serves the native
-  // query. An unknown status on the coexistence path omits the capability.
-  const bool native_messages =
-      host::BrowserOwnsHostGateway(root) &&
-      host::IsCheckedHostRoute("POST", "/host/imessage/query");
-  return {
-      .cua_operations = ProbeCuaInventory(),
-      .messages_available =
-          native_messages &&
-          credential::CreateMacTccStatus()->Read().full_disk_access ==
-              "granted",
-  };
+  const auto tokens = CheckHostReadinessTokens(root);
+  return {.cua_operations =
+              tokens.host ? ProbeCuaInventory() : std::vector<std::string>(),
+          .tokens = tokens};
 }
 
-std::optional<SelectedEngine> ReadSelectedEngine() {
-  const auto root = host::ResolveGatewayRuntimeRoot();
-  if (!root.IsAbsolute() || !BrowserEdgeSelected(root)) {
+std::optional<SelectedEngine> ReadSelectedEngine(const base::FilePath& root) {
+  if (!BrowserEdgeSelected(root)) {
     return std::nullopt;
   }
-  const auto document = settings::ReadConfigFile(
-      settings::ConfigPathForHome(base::GetHomeDir(), "macos"));
-  if (!document) {
+  const auto origin = ReadSelectedSettingsEngine();
+  if (!origin || !IsRemoteEdgeOrigin(*origin)) {
     return std::nullopt;
   }
-  const auto configured = settings::ReadEngineBaseUrl(*document);
-  const GURL origin(base::TrimWhitespaceASCII(configured, base::TRIM_ALL));
-  if (!IsRemoteEdgeOrigin(origin)) {
-    return std::nullopt;
-  }
-  const auto tag = credential::ReadEngineSessionTag(origin);
+  const auto tag = credential::ReadEngineSessionTag(*origin);
   if (!tag) {
     return std::nullopt;
   }
-  return SelectedEngine{root, origin, *tag};
+  return SelectedEngine{root, *origin, *tag};
 }
 
-std::optional<ProbeResult> ReadSnapshot(base::FilePath previous_root,
-                                        bool check_host) {
-  const auto selected = ReadSelectedEngine();
+std::optional<EngineSnapshot> ReadSnapshot(const base::FilePath& root,
+                                           base::FilePath previous_root,
+                                           bool check_host) {
+  const auto selected = ReadSelectedEngine(root);
   if (!selected) {
     return std::nullopt;
   }
@@ -127,11 +114,12 @@ std::optional<ProbeResult> ReadSnapshot(base::FilePath previous_root,
     readiness = ProbeHostReadiness(selected->runtime_root);
     // The bounded subprocess probes can take seconds. Re-read the selected
     // engine so a sign-out or origin change during them cannot be published.
-    if (ReadSelectedEngine() != selected) {
+    if (ReadSelectedEngine(root) != selected ||
+        host::ResolveGatewayRuntimeRoot() != root) {
       return std::nullopt;
     }
   }
-  return ProbeResult{
+  return EngineSnapshot{
       .config = {.runtime_root = selected->runtime_root,
                  .origin = selected->origin,
                  .credential_revision = 0,
@@ -141,6 +129,19 @@ std::optional<ProbeResult> ReadSnapshot(base::FilePath previous_root,
       .tag = selected->tag,
       .readiness = std::move(readiness),
   };
+}
+
+struct ProbeResult {
+  bool browser_selected;
+  std::optional<EngineSnapshot> engine;
+};
+
+ProbeResult ReadProviderState(base::FilePath previous_root, bool check_host) {
+  const auto root = host::ResolveGatewayRuntimeRoot();
+  auto engine = ReadSnapshot(root, std::move(previous_root), check_host);
+  const bool browser_selected = BrowserEdgeSelected(root);
+  return {browser_selected,
+          browser_selected ? std::move(engine) : std::nullopt};
 }
 
 class NativeEdgePlatform final : public EdgeBrowserPlatform {
@@ -156,6 +157,8 @@ class NativeEdgePlatform final : public EdgeBrowserPlatform {
                : std::nullopt;
   }
 
+  bool BrowserSelected() const override { return browser_selected_; }
+
   base::CallbackListSubscription WatchEdgeConfiguration(
       Profile& profile,
       base::RepeatingClosure changed) override {
@@ -166,6 +169,8 @@ class NativeEdgePlatform final : public EdgeBrowserPlatform {
     auto subscription = changed_.Add(std::move(changed));
     if (profile_path_.empty()) {
       profile_path_ = profile.GetPath();
+      host_factory_ = profile.GetDefaultStoragePartition()
+                          ->GetURLLoaderFactoryForBrowserProcess();
       timer_.Start(FROM_HERE, kRefreshInterval, this,
                    &NativeEdgePlatform::Refresh);
       Refresh();
@@ -247,7 +252,7 @@ class NativeEdgePlatform final : public EdgeBrowserPlatform {
         FROM_HERE,
         {base::MayBlock(), base::TaskShutdownBehavior::SKIP_ON_SHUTDOWN},
         base::BindOnce(
-            &ReadSnapshot,
+            &ReadProviderState,
             configuration_ ? configuration_->runtime_root : base::FilePath(),
             last_readiness_.is_null() ||
                 base::TimeTicks::Now() - last_readiness_ >= kReadinessInterval),
@@ -255,12 +260,15 @@ class NativeEdgePlatform final : public EdgeBrowserPlatform {
                        weak_factory_.GetWeakPtr()));
   }
 
-  void OnSnapshot(std::optional<ProbeResult> snapshot) {
+  void OnSnapshot(ProbeResult result) {
     refresh_pending_ = false;
+    browser_selected_ = result.browser_selected;
+    auto& snapshot = result.engine;
     if (!snapshot) {
       if (configuration_) {
         ++credential_revision_;
         configuration_.reset();
+        host_probe_.reset();
         engine_tag_.reset();
         last_readiness_ = {};
         changed_.Notify();
@@ -273,37 +281,101 @@ class NativeEdgePlatform final : public EdgeBrowserPlatform {
         engine_tag_ == snapshot->tag;
     if (!same_identity) {
       ++credential_revision_;
+      host_probe_.reset();
       engine_tag_ = snapshot->tag;
+      last_readiness_ = {};
     }
     auto& next = snapshot->config;
     next.credential_revision = credential_revision_;
-    if (snapshot->readiness) {
-      last_readiness_ = base::TimeTicks::Now();
-      next.cua_operations = std::move(snapshot->readiness->cua_operations);
-      next.messages_available = snapshot->readiness->messages_available;
-    } else if (same_identity) {
+    if (same_identity) {
       next.cua_operations = configuration_->cua_operations;
       next.messages_available = configuration_->messages_available;
     }
+    if (snapshot->readiness) {
+      last_readiness_ = base::TimeTicks::Now();
+      if (!snapshot->readiness->tokens.host) {
+        host_probe_.reset();
+        next.cua_operations.clear();
+        next.messages_available = false;
+      }
+    }
     if (configuration_ != next) {
       configuration_ = std::move(next);
+      changed_.Notify();
+    }
+    if (snapshot->readiness && snapshot->readiness->tokens.host) {
+      // Require a live authenticated gateway before advertising CUA. Only a
+      // positive status from the acting Messages owner admits its capability.
+      host_probe_ = std::make_unique<HostRequest>(
+          host_factory_,
+          base::BindOnce(&NativeEdgePlatform::OnHostReadiness,
+                         weak_factory_.GetWeakPtr(), credential_revision_,
+                         std::move(*snapshot->readiness)));
+      host_probe_->StartReadiness(configuration_->runtime_root);
+    }
+  }
+
+  void OnHostReadiness(uint64_t revision,
+                       HostReadiness readiness,
+                       std::optional<base::Value> response,
+                       std::string /*error*/) {
+    if (revision != credential_revision_ || !configuration_) {
+      return;
+    }
+    host_probe_.reset();
+    const auto* status = response ? response->GetIfDict() : nullptr;
+    const auto* readable = status ? status->Find("readable") : nullptr;
+    if (!readable || (!readable->is_bool() && !readable->is_none())) {
+      readiness.cua_operations.clear();
+    }
+    const bool messages = readiness.tokens.messages && readable &&
+                          readable->is_bool() && readable->GetBool();
+    if (configuration_->cua_operations != readiness.cua_operations ||
+        configuration_->messages_available != messages) {
+      configuration_->cua_operations = std::move(readiness.cua_operations);
+      configuration_->messages_available = messages;
       changed_.Notify();
     }
   }
 
   const std::unique_ptr<credential::EdgeCredentialProvider> credentials_;
   base::FilePath profile_path_;
+  scoped_refptr<network::SharedURLLoaderFactory> host_factory_;
+  std::unique_ptr<HostRequest> host_probe_;
   base::RepeatingClosureList changed_;
   base::RepeatingTimer timer_;
   uint64_t credential_revision_ = 0;
   std::optional<credential::EngineSessionTag> engine_tag_;
   std::optional<EdgeConfiguration> configuration_;
   base::TimeTicks last_readiness_;
+  bool browser_selected_ = false;
   bool refresh_pending_ = false;
   base::WeakPtrFactory<NativeEdgePlatform> weak_factory_{this};
 };
 
 }  // namespace
+
+std::optional<GURL> ReadSelectedSettingsEngine() {
+  const auto path = settings::SettingsConfigPath();
+  if (!path.IsAbsolute()) {
+    return std::nullopt;
+  }
+  const auto document = settings::ReadConfigFile(path);
+  if (!document) {
+    return std::nullopt;
+  }
+  const auto configured = settings::ReadSettingsEngineUrl(*document);
+  if (!configured) {
+    return std::nullopt;
+  }
+  GURL url(*configured);
+  if (!url.is_valid() || !url.SchemeIsHTTPOrHTTPS() || url.has_username() ||
+      url.has_password() || url.has_query() || url.has_ref() ||
+      url.path() != "/" || !credential::ParseApiOrigin(url.spec())) {
+    return std::nullopt;
+  }
+  return url;
+}
 
 std::vector<std::string> ParseEdgeCuaInventory(std::string_view output) {
   std::vector<std::string> names;

@@ -30,6 +30,12 @@ namespace magican::edge {
 // This function never writes the marker. The returned lease is held for the
 // life of the Edge client.
 bool BrowserEdgeSelected(const base::FilePath& runtime_root);
+struct HostReadinessTokens {
+  bool host = false;
+  bool messages = false;
+};
+HostReadinessTokens CheckHostReadinessTokens(
+    const base::FilePath& runtime_root);
 
 struct EdgeOwnershipAttempt {
   base::ScopedFD lease;
@@ -52,6 +58,7 @@ class HostRequest : private network::SimpleURLLoaderStreamConsumer {
 
   // The caller has already checked session and capability admission.
   void Start(const base::FilePath& runtime_root, const Invocation& invocation);
+  void StartReadiness(const base::FilePath& runtime_root);
 
  private:
   struct Credentials {
@@ -60,6 +67,7 @@ class HostRequest : private network::SimpleURLLoaderStreamConsumer {
   };
   static std::optional<Credentials> ReadTokens(const base::FilePath& root,
                                                bool messages);
+  void LoadTokens(const base::FilePath& runtime_root, bool messages);
   void OnTokens(std::optional<Credentials> credentials);
   void OnDataReceived(std::string_view chunk,
                       base::OnceClosure resume) override;
@@ -73,6 +81,7 @@ class HostRequest : private network::SimpleURLLoaderStreamConsumer {
   std::string body_;
   std::string response_;
   size_t response_limit_ = 0;
+  bool readiness_ = false;
   base::Time deadline_;
   std::unique_ptr<network::SimpleURLLoader> loader_;
   base::WeakPtrFactory<HostRequest> weak_factory_{this};
