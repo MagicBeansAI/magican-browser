@@ -100,7 +100,9 @@ source_set("interactive_ui_tests") {
     "//components/tabs:public",
     "//content/test:test_support",
     "//net:test_support",
+    "//ui/base",
     "//ui/base:test_support",
+    "//ui/events",
     "//ui/gfx/geometry",
     "//ui/views",
   ]

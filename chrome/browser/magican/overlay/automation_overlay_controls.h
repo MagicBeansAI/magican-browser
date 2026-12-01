@@ -24,6 +24,10 @@ namespace tabs {
 class TabInterface;
 }
 
+namespace ui {
+class Event;
+}  // namespace ui
+
 namespace views {
 class BubbleDialogDelegate;
 class View;
@@ -53,8 +57,6 @@ class AutomationOverlayControls final
   friend class content::WebContentsUserData<AutomationOverlayControls>;
   explicit AutomationOverlayControls(content::WebContents* contents);
 
-  void DidStartNavigation(content::NavigationHandle* navigation) override;
-  void DidFinishNavigation(content::NavigationHandle* navigation) override;
   void PrimaryPageChanged(content::Page& page) override;
   void PrimaryMainFrameRenderProcessGone(
       base::TerminationStatus status) override;
@@ -68,6 +70,7 @@ class AutomationOverlayControls final
   void Refresh();
   void HideBubble();
   void OnBubbleClosed(views::Widget::ClosedReason reason);
+  void OnButtonPressed(base::RepeatingClosure request, const ui::Event& event);
   base::RepeatingClosure BindButton(Action action);
   void RequestAction(uint64_t revision,
                      content::WeakDocumentPtr document,
@@ -78,7 +81,6 @@ class AutomationOverlayControls final
   Request request_;
   uint64_t revision_ = 0;
   bool refresh_scheduled_ = false;
-  std::optional<int64_t> navigation_id_;
   content::WeakDocumentPtr presented_document_;
   base::CallbackListSubscription activate_subscription_;
   base::CallbackListSubscription deactivate_subscription_;

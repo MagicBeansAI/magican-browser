@@ -26,11 +26,18 @@
 #include "content/public/test/browser_test.h"
 #include "content/public/test/browser_test_utils.h"
 #include "content/public/test/test_devtools_protocol_client.h"
+#include "content/public/test/test_navigation_observer.h"
+#include "net/test/embedded_test_server/controllable_http_response.h"
 #include "net/test/embedded_test_server/embedded_test_server.h"
+#include "ui/base/accelerators/accelerator.h"
 #include "ui/base/test/ui_controls.h"
+#include "ui/events/event_constants.h"
+#include "ui/events/keycodes/keyboard_codes.h"
 #include "ui/gfx/geometry/point.h"
 #include "ui/views/view.h"
 #include "ui/views/widget/widget.h"
+#include "ui/views/window/dialog_client_view.h"
+#include "ui/views/window/dialog_delegate.h"
 
 namespace magican {
 
@@ -40,6 +47,7 @@ using Action = AutomationOverlayControls::Action;
 using automation::LaneRunStatus;
 
 constexpr char kLane[] = "overlay-controls";
+constexpr char kPendingNavigationPath[] = "/pending-overlay-navigation";
 
 struct Request {
   std::string lane;
@@ -94,13 +102,20 @@ class AutomationOverlayControlsInteractiveTest : public InProcessBrowserTest {
 
   void ClickButton(views::View* button) {
     ASSERT_TRUE(button);
-    const gfx::NativeWindow window = button->GetWidget()->GetNativeWindow();
+    auto* widget = button->GetWidget();
+    widget->widget_delegate()
+        ->AsDialogDelegate()
+        ->GetDialogClientView()
+        ->ResetViewShownTimeStampForTesting();
+    const gfx::NativeWindow window = widget->GetNativeWindow();
     ASSERT_TRUE(ui_test_utils::SendMouseMoveSync(
         button->GetBoundsInScreen().CenterPoint(), window));
     ASSERT_TRUE(ui_test_utils::SendMouseEventsSync(
         ui_controls::LEFT, ui_controls::DOWN | ui_controls::UP, window));
   }
 
+  net::test_server::ControllableHttpResponse pending_navigation_{
+      embedded_test_server(), kPendingNavigationPath};
   std::vector<Request> requests_;
 };
 
@@ -259,6 +274,72 @@ IN_PROC_BROWSER_TEST_F(AutomationOverlayControlsInteractiveTest,
   status.execution_id = "new-grant";
   registry.observers().SetStatus(status);
   EXPECT_TRUE(WaitForButton(second_contents, Action::kResume, true));
+}
+
+IN_PROC_BROWSER_TEST_F(AutomationOverlayControlsInteractiveTest,
+                       KeepsControlsWhilePrimaryNavigationIsPending) {
+  auto* tab = GetTabListInterface()->GetActiveTab();
+  auto* contents = tab->GetContents();
+  ASSERT_NO_FATAL_FAILURE(Navigate(contents, "/title1.html"));
+  const auto original_url = contents->GetLastCommittedURL();
+
+  automation::LaneRegistry registry;
+  AutomationOverlayLaneObserver observer(registry, Handler());
+  observer.SetControlConnectionAvailable(true);
+  registry.GrantLane(kLane);
+  ASSERT_TRUE(registry.Own(kLane, tab->GetHandle().raw_value()));
+  automation::LaneStatus status;
+  status.lane = kLane;
+  status.execution_id = "navigating";
+  registry.AddConnection(kLane);
+  status.status = LaneRunStatus::kRunning;
+  registry.observers().SetStatus(status);
+  auto* stop = WaitForButton(contents, Action::kStop, true);
+  ASSERT_TRUE(stop);
+
+  const auto pending_url =
+      embedded_test_server()->GetURL(kPendingNavigationPath);
+  content::TestNavigationObserver navigation(contents);
+  ASSERT_TRUE(content::ExecJs(
+      contents, content::JsReplace("location.href = $1;", pending_url)));
+  pending_navigation_.WaitForRequest();
+  EXPECT_EQ(original_url, contents->GetLastCommittedURL());
+
+  auto* controls = ControlsFor(contents);
+  ASSERT_EQ(stop, controls->GetButtonForTesting(Action::kStop));
+  EXPECT_EQ(stop,
+            stop->GetWidget()->widget_delegate()->GetInitiallyFocusedView());
+  ASSERT_NO_FATAL_FAILURE(ClickButton(stop));
+  ASSERT_TRUE(base::test::RunUntil([&] { return !requests_.empty(); }));
+  ASSERT_EQ(1u, requests_.size());
+  EXPECT_EQ(Action::kStop, requests_[0].action);
+
+  status.status = LaneRunStatus::kPaused;
+  registry.observers().SetStatus(status);
+  auto* cancel = WaitForButton(contents, Action::kCancel, true);
+  ASSERT_TRUE(cancel);
+  auto* dialog = cancel->GetWidget()->widget_delegate()->AsDialogDelegate();
+  EXPECT_EQ(cancel, dialog->GetInitiallyFocusedView());
+  EXPECT_TRUE(dialog->GetDialogClientView()->AcceleratorPressed(
+      ui::Accelerator(ui::VKEY_ESCAPE, ui::EF_NONE)));
+  EXPECT_EQ(1u, requests_.size());
+  ASSERT_TRUE(WaitForButton(contents, Action::kCancel, true));
+
+  auto stale = controls->GetButtonCallbackForTesting(Action::kCancel);
+  pending_navigation_.Send("HTTP/1.1 200 OK\r\n"
+                           "Content-Type: text/html\r\n\r\n"
+                           "<title>New document</title>");
+  pending_navigation_.Done();
+  navigation.Wait();
+  EXPECT_TRUE(navigation.last_navigation_succeeded());
+  EXPECT_EQ(pending_url, contents->GetLastCommittedURL());
+  stale.Run();
+  EXPECT_EQ(1u, requests_.size());
+  cancel = WaitForButton(contents, Action::kCancel, true);
+  ASSERT_NO_FATAL_FAILURE(ClickButton(cancel));
+  ASSERT_TRUE(base::test::RunUntil([&] { return requests_.size() >= 2u; }));
+  ASSERT_EQ(2u, requests_.size());
+  EXPECT_EQ(Action::kCancel, requests_[1].action);
 }
 
 IN_PROC_BROWSER_TEST_F(AutomationOverlayControlsInteractiveTest,

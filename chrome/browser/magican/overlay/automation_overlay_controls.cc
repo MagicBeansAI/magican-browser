@@ -18,7 +18,6 @@
 #include "chrome/browser/ui/views/frame/contents_web_view.h"
 #include "chrome/grit/generated_resources.h"
 #include "components/tabs/public/tab_interface.h"
-#include "content/public/browser/navigation_handle.h"
 #include "content/public/browser/render_frame_host.h"
 #include "content/public/browser/web_contents.h"
 #include "ui/base/l10n/l10n_util.h"
@@ -31,6 +30,7 @@
 #include "ui/views/controls/button/md_text_button.h"
 #include "ui/views/layout/box_layout.h"
 #include "ui/views/view.h"
+#include "ui/views/window/dialog_client_view.h"
 #include "url/gurl.h"
 
 namespace magican {
@@ -170,23 +170,8 @@ void AutomationOverlayControls::Clear() {
   HideBubble();
 }
 
-void AutomationOverlayControls::DidStartNavigation(
-    content::NavigationHandle* navigation) {
-  if (navigation->IsInPrimaryMainFrame() && !navigation->IsSameDocument()) {
-    navigation_id_ = navigation->GetNavigationId();
-    HideBubble();
-  }
-}
-
-void AutomationOverlayControls::DidFinishNavigation(
-    content::NavigationHandle* navigation) {
-  if (navigation_id_ == navigation->GetNavigationId()) {
-    navigation_id_.reset();
-    ScheduleRefresh();
-  }
-}
-
 void AutomationOverlayControls::PrimaryPageChanged(content::Page& page) {
+  // Keep the old document's controls available until a new page commits.
   HideBubble();
   ScheduleRefresh();
 }
@@ -222,7 +207,7 @@ void AutomationOverlayControls::OnTabDeactivating(tabs::TabInterface* tab) {
 
 views::View* AutomationOverlayControls::GetAnchor() const {
   content::WebContents* contents = web_contents();
-  if (!contents || contents->IsBeingDestroyed() || navigation_id_ ||
+  if (!contents || contents->IsBeingDestroyed() ||
       contents->GetVisibility() == content::Visibility::HIDDEN) {
     return nullptr;
   }
@@ -273,23 +258,18 @@ void AutomationOverlayControls::Refresh() {
   auto row = std::make_unique<views::View>();
   row->SetLayoutManager(std::make_unique<views::BoxLayout>(
       views::BoxLayout::Orientation::kHorizontal, gfx::Insets(), 6));
-  views::View* first_button = nullptr;
+  views::View* safe_button = nullptr;
   for (Action action : ActionsForState(*state_)) {
     auto button = std::make_unique<views::MdTextButton>(
         base::BindRepeating(
-            [](base::RepeatingClosure request, const ui::Event& event) {
-              // Holding Enter across a redraw must not accept another action.
-              if (!event.IsKeyEvent() || !event.AsKeyEvent()->is_repeat()) {
-                request.Run();
-              }
-            },
-            BindButton(action)),
+            &AutomationOverlayControls::OnButtonPressed,
+            weak_factory_.GetWeakPtr(), BindButton(action)),
         l10n_util::GetStringUTF16(ButtonLabel(action)));
     button->SetEnabled(enabled_ && !request_.is_null());
     button->SetID(ButtonId(action));
     auto* child = row->AddChildView(std::move(button));
-    if (!first_button) {
-      first_button = child;
+    if (action == Action::kStop || action == Action::kCancel) {
+      safe_button = child;
     }
   }
 
@@ -303,11 +283,12 @@ void AutomationOverlayControls::Refresh() {
   bubble_delegate_->set_close_on_deactivate(false);
   bubble_delegate_->set_accept_drag_drop(false);
   bubble_delegate_->SetContentsView(std::move(row));
-  bubble_delegate_->SetInitiallyFocusedView(first_button);
+  bubble_delegate_->SetInitiallyFocusedView(safe_button);
   bubble_ = views::BubbleDialogDelegate::CreateBubble(
       bubble_delegate_.get(),
       base::BindOnce(&AutomationOverlayControls::OnBubbleClosed,
                      weak_factory_.GetWeakPtr()));
+  bubble_delegate_->TriggerInputProtection(/*force_early=*/true);
   if (restore_focus && enabled_) {
     bubble_->Show();
   } else {
@@ -327,9 +308,27 @@ void AutomationOverlayControls::HideBubble() {
 
 void AutomationOverlayControls::OnBubbleClosed(
     views::Widget::ClosedReason reason) {
-  if (bubble_) {
-    HideBubble();
+  if (!bubble_) {
+    return;
   }
+  HideBubble();
+  if (reason == views::Widget::ClosedReason::kEscKeyPressed ||
+      reason == views::Widget::ClosedReason::kCancelButtonClicked) {
+    // Let Escape leave the bubble's focus. Its controls return inactive.
+    ScheduleRefresh();
+  }
+}
+
+void AutomationOverlayControls::OnButtonPressed(
+    base::RepeatingClosure request,
+    const ui::Event& event) {
+  if (!bubble_delegate_ ||
+      (event.IsKeyEvent() && event.AsKeyEvent()->is_repeat()) ||
+      bubble_delegate_->GetDialogClientView()->IsPossiblyUnintendedInteraction(
+          event, /*allow_key_events=*/true)) {
+    return;
+  }
+  request.Run();
 }
 
 base::RepeatingClosure AutomationOverlayControls::BindButton(Action action) {
