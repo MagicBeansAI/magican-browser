@@ -21,6 +21,7 @@
 #include "net/base/url_util.h"
 #include "net/http/http_util.h"
 #include "net/traffic_annotation/network_traffic_annotation.h"
+#include "services/network/public/cpp/simple_url_loader.h"
 #include "url/origin.h"
 #include "url/url_constants.h"
 
@@ -47,12 +48,6 @@ constexpr net::NetworkTrafficAnnotationTag kEdgeTraffic =
         policy_exception_justification: "User-managed private server."
       })");
 
-bool IsRemoteOrigin(const GURL& origin) {
-  return origin.is_valid() && origin.SchemeIs(url::kHttpsScheme) &&
-         origin == url::Origin::Create(origin).GetURL() &&
-         !net::IsLocalhost(origin);
-}
-
 bool ValidHeaderValue(const std::string* value, size_t max_length) {
   return value && !value->empty() && value->size() <= max_length &&
          net::HttpUtil::IsValidHeaderValue(*value);
@@ -76,7 +71,7 @@ EdgeService::~EdgeService() = default;
 
 void EdgeService::Configure(std::optional<EdgeConfiguration> configuration) {
   if (configuration && (!configuration->engine_session_active ||
-                        !IsRemoteOrigin(configuration->origin) ||
+                        !IsRemoteEdgeOrigin(configuration->origin) ||
                         !configuration->runtime_root.IsAbsolute())) {
     configuration.reset();
   }
@@ -85,7 +80,7 @@ void EdgeService::Configure(std::optional<EdgeConfiguration> configuration) {
       configuration->origin == configuration_->origin &&
       configuration->runtime_root == configuration_->runtime_root &&
       configuration->credential_revision == configuration_->credential_revision;
-  if (same_identity && (ownership_.is_valid() || ownership_pending_)) {
+  if (same_identity && (ownership_ || ownership_pending_)) {
     const bool changed =
         configuration_->cua_operations != configuration->cua_operations ||
         configuration_->messages_available != configuration->messages_available;
@@ -97,6 +92,10 @@ void EdgeService::Configure(std::optional<EdgeConfiguration> configuration) {
   }
 
   ++settings_revision_;
+  pending_enrollment_.reset();
+  enrollment_exchange_.reset();
+  credential_operation_pending_ = false;
+  status_message_ = {};
   reconnect_.Stop();
   ResetConnection();
   ownership_.reset();
@@ -169,7 +168,8 @@ void EdgeService::OnOwnership(uint64_t revision, base::ScopedFD lease) {
   if (!lease.is_valid() || !configuration_) {
     return;
   }
-  ownership_ = std::move(lease);
+  ownership_ = base::MakeRefCounted<OwnershipLease>(std::move(lease));
+  credential_operation_pending_ = true;
   credentials_->ReadAuthorizedEdgeProfile(
       configuration_->origin,
       base::BindOnce(&EdgeService::OnProfile, weak_factory_.GetWeakPtr(),
@@ -181,17 +181,19 @@ void EdgeService::OnProfile(uint64_t revision,
   if (revision != settings_revision_ || !configuration_) {
     return;
   }
+  credential_operation_pending_ = false;
   profile_ = ReadProfile(configuration_->origin, std::move(encoded));
   if (!profile_) {
-    ownership_.reset();
+    status_message_ = "Authorize Keychain access or enroll this browser.";
     return;
   }
+  status_message_ = {};
   UpdateCapabilities();
   Connect();
 }
 
 void EdgeService::Connect() {
-  if (!configuration_ || !profile_ || !ownership_.is_valid() || socket_) {
+  if (!configuration_ || !profile_ || !ownership_ || socket_) {
     return;
   }
   GURL::Replacements replacements;

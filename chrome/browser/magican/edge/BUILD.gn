@@ -5,8 +5,11 @@
 source_set("edge") {
   assert(is_mac)
   sources = [
+    "edge_enrollment.cc",
+    "edge_enrollment.h",
     "edge_host.cc",
     "edge_host.h",
+    "edge_lifecycle.cc",
     "edge_protocol.cc",
     "edge_protocol.h",
     "edge_service.cc",

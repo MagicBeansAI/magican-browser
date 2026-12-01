@@ -15,14 +15,20 @@
 #include "base/files/file_path.h"
 #include "base/files/scoped_file.h"
 #include "base/memory/raw_ref.h"
+#include "base/memory/ref_counted.h"
 #include "base/memory/weak_ptr.h"
 #include "base/time/time.h"
 #include "base/timer/timer.h"
+#include "chrome/browser/magican/edge/edge_enrollment.h"
 #include "chrome/browser/magican/edge/edge_host.h"
 #include "chrome/browser/magican/edge/edge_protocol.h"
 #include "components/streaming_client/streaming_websocket_client.h"
 
 class Profile;
+
+namespace network {
+class SimpleURLLoader;
+}
 
 namespace magican::edge {
 
@@ -32,9 +38,24 @@ namespace magican::edge {
 class EdgeCredentialReader {
  public:
   using Callback = base::OnceCallback<void(std::optional<std::string>)>;
+  using MutationCallback = base::OnceCallback<void(bool)>;
 
   virtual ~EdgeCredentialReader() = default;
   virtual void ReadAuthorizedEdgeProfile(GURL origin, Callback reply) = 0;
+  // Explicit trusted Settings action. Only this operation (or a confirmed
+  // mutation) may request Keychain authorization.
+  virtual void RetryEdgeProfileAuthorization(GURL origin, Callback reply) = 0;
+  virtual void StoreEdgeProfile(GURL origin,
+                                std::string profile_json,
+                                MutationCallback reply) = 0;
+  // Send the authenticated same-origin device DELETE using the engine
+  // session. If the server succeeds, delete this origin's matching item.
+  // Implementations never expose either credential to a renderer.
+  virtual void RevokeEdgeProfile(GURL origin,
+                                 std::string device_id,
+                                 std::string access_id,
+                                 std::string access_secret,
+                                 MutationCallback reply) = 0;
 };
 
 // Populated by the selected normal automation profile's settings and host
@@ -62,6 +83,24 @@ class EdgeService final
 
   void Configure(std::optional<EdgeConfiguration> configuration);
 
+  struct Status {
+    GURL origin;
+    bool owner = false;
+    bool enrolled = false;
+    bool connected = false;
+    bool confirmation_pending = false;
+    bool working = false;
+    std::string_view message;
+  };
+
+  Status GetStatus() const;
+  bool StageEnrollment(EnrollmentTicket ticket);
+  void ConfirmEnrollment();
+  void CancelEnrollment();
+  void RetryCredentials();
+  void RevokeEnrollment();
+  GURL GetEnrollmentSettingsUrl() const;
+
  private:
   struct Profile {
     std::string device_id;
@@ -77,6 +116,21 @@ class EdgeService final
 
   static std::optional<Profile> ReadProfile(const GURL& origin,
                                             std::optional<std::string> encoded);
+  using OwnershipLease = base::RefCountedData<base::ScopedFD>;
+  void OnExplicitRead(uint64_t revision,
+                      scoped_refptr<OwnershipLease> lease,
+                      std::optional<std::string> encoded);
+  void OnEnrollmentExchange(uint64_t revision,
+                            std::string device_id,
+                            std::optional<std::string> response);
+  void OnEnrollmentStored(uint64_t revision,
+                          scoped_refptr<OwnershipLease> lease,
+                          std::string encoded,
+                          bool stored);
+  void OnRevocation(uint64_t revision,
+                    scoped_refptr<OwnershipLease> lease,
+                    bool revoked);
+
   void AcquireOwnership();
   void OnOwnership(uint64_t revision, base::ScopedFD lease);
   void OnProfile(uint64_t revision, std::optional<std::string> encoded);
@@ -109,7 +163,12 @@ class EdgeService final
   const scoped_refptr<network::SharedURLLoaderFactory> host_factory_;
   std::optional<EdgeConfiguration> configuration_;
   std::optional<Profile> profile_;
-  base::ScopedFD ownership_;
+  scoped_refptr<OwnershipLease> ownership_;
+  std::optional<EnrollmentTicket> pending_enrollment_;
+  std::unique_ptr<network::SimpleURLLoader> enrollment_exchange_;
+  bool credential_operation_pending_ = false;
+  std::string_view status_message_;
+
   std::vector<Capability> capabilities_;
   uint64_t capability_generation_ = 1;
   uint64_t settings_revision_ = 0;
