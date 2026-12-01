@@ -11,6 +11,7 @@
 
 #include "base/functional/bind.h"
 #include "base/json/json_writer.h"
+#include "base/logging.h"
 #include "base/notreached.h"
 #include "base/strings/strcat.h"
 #include "base/strings/string_number_conversions.h"
@@ -163,15 +164,23 @@ void AutomationOverlayAgent::DidCreateScriptContext(
   v8::Local<v8::Function> callback;
   if (!v8::Function::New(context,
                          &AutomationOverlayAgent::RequestActionFromScript,
-                         v8::External::New(isolate, this))
+                         v8::External::New(
+                             isolate, this,
+                             v8::kExternalPointerTypeTagDefault))
            .ToLocal(&callback)) {
     return;
   }
-  context->Global()->CreateDataProperty(
-      context,
-      v8::String::NewFromUtf8Literal(isolate,
-                                     "magicanAutomationOverlayRequestAction"),
-      callback);
+  bool created_property = false;
+  if (!context->Global()
+           ->CreateDataProperty(
+               context,
+               v8::String::NewFromUtf8Literal(
+                   isolate, "magicanAutomationOverlayRequestAction"),
+               callback)
+           .To(&created_property) ||
+      !created_property) {
+    LOG(WARNING) << "Failed to install the Magican overlay action callback.";
+  }
 }
 
 v8::Isolate* AutomationOverlayAgent::GetIsolate() const {
@@ -221,7 +230,7 @@ void AutomationOverlayAgent::Update(mojom::OverlayState state,
                             effects_enabled ? "true" : "false", ", ",
                             controls_enabled ? "true" : "false", ", ",
                             action_pending ? "true" : "false", ", '",
-                            std::to_string(revision), "');"}));
+                            base::NumberToString(revision), "');"}));
   }
 }
 
@@ -262,7 +271,7 @@ void AutomationOverlayAgent::RequestActionFromScript(
     return;
   }
   auto* agent = static_cast<AutomationOverlayAgent*>(
-      args.Data().As<v8::External>()->Value());
+      args.Data().As<v8::External>()->Value(v8::kExternalPointerTypeTagDefault));
   v8::String::Utf8Value action(args.GetIsolate(), args[0]);
   v8::String::Utf8Value revision(args.GetIsolate(), args[2]);
   uint64_t parsed_revision = 0;
