@@ -1,0 +1,84 @@
+// Copyright 2026 The Chromium Authors
+// Use of this source code is governed by a BSD-style license that can be
+// found in the LICENSE file.
+
+#include "chrome/browser/magican/bind_ticket/bind_ticket_store.h"
+
+#include <string>
+
+#include "base/time/time.h"
+#include "testing/gtest/include/gtest/gtest.h"
+
+namespace magican {
+namespace {
+
+constexpr int kProfileA = 1;
+constexpr int kProfileB = 2;
+
+TEST(MagicanBindTicketStoreTest, ATicketBindsItsTabOnce) {
+  BindTicketStore store;
+  const base::TimeTicks t0 = base::TimeTicks() + base::Seconds(100);
+  const std::string ticket = store.Mint(42, &kProfileA, t0);
+  ASSERT_EQ(BindTicketStore::kTicketLength, ticket.size());
+  for (char c : ticket) {
+    EXPECT_TRUE((c >= '0' && c <= '9') || (c >= 'a' && c <= 'f')) << ticket;
+  }
+  EXPECT_TRUE(store.Consume(ticket, 42, &kProfileA, t0 + base::Seconds(1)));
+  // Single use.
+  EXPECT_FALSE(store.Consume(ticket, 42, &kProfileA, t0 + base::Seconds(2)));
+}
+
+TEST(MagicanBindTicketStoreTest, RefusesAnotherTabProfileOrAnExpiredTicket) {
+  BindTicketStore store;
+  const base::TimeTicks t0 = base::TimeTicks() + base::Seconds(100);
+  // Another tab: refused, and the ticket is gone.
+  std::string ticket = store.Mint(42, &kProfileA, t0);
+  EXPECT_FALSE(store.Consume(ticket, 7, &kProfileA, t0));
+  EXPECT_FALSE(store.Consume(ticket, 42, &kProfileA, t0));
+  // Another profile.
+  ticket = store.Mint(42, &kProfileA, t0);
+  EXPECT_FALSE(store.Consume(ticket, 42, &kProfileB, t0));
+  // Expired.
+  ticket = store.Mint(42, &kProfileA, t0);
+  EXPECT_FALSE(
+      store.Consume(ticket, 42, &kProfileA,
+                    t0 + BindTicketStore::kLifetime + base::Milliseconds(1)));
+  // At the limit it still counts.
+  ticket = store.Mint(42, &kProfileA, t0);
+  EXPECT_TRUE(
+      store.Consume(ticket, 42, &kProfileA, t0 + BindTicketStore::kLifetime));
+}
+
+TEST(MagicanBindTicketStoreTest, RefusesMalformedRevokedAndUnknownTickets) {
+  BindTicketStore store;
+  const base::TimeTicks t0 = base::TimeTicks() + base::Seconds(100);
+  const std::string ticket = store.Mint(42, &kProfileA, t0);
+  EXPECT_FALSE(store.Consume("", 42, &kProfileA, t0));
+  EXPECT_FALSE(store.Consume("ABC", 42, &kProfileA, t0));
+  std::string upper = ticket;
+  for (char& c : upper) {
+    if (c >= 'a' && c <= 'f') {
+      c = static_cast<char>(c - 'a' + 'A');
+    }
+  }
+  if (upper != ticket) {
+    EXPECT_FALSE(store.Consume(upper, 42, &kProfileA, t0));
+  }
+  EXPECT_FALSE(store.Consume(std::string(32, '0'), 42, &kProfileA, t0));
+  store.Revoke(ticket);
+  EXPECT_FALSE(store.Consume(ticket, 42, &kProfileA, t0));
+}
+
+TEST(MagicanBindTicketStoreTest, KeepsAtMostTheNewestTickets) {
+  BindTicketStore store;
+  const base::TimeTicks t0 = base::TimeTicks() + base::Seconds(100);
+  const std::string first = store.Mint(1, &kProfileA, t0);
+  for (size_t i = 0; i < BindTicketStore::kMaxOutstanding; ++i) {
+    store.Mint(2, &kProfileA, t0);
+  }
+  EXPECT_EQ(BindTicketStore::kMaxOutstanding, store.outstanding_for_testing());
+  EXPECT_FALSE(store.Consume(first, 1, &kProfileA, t0));
+}
+
+}  // namespace
+}  // namespace magican

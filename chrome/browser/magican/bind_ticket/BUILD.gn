@@ -1,0 +1,26 @@
+# Copyright 2026 The Chromium Authors
+# Use of this source code is governed by a BSD-style license that can be
+# found in the LICENSE file.
+
+# One-time bind tickets: the side panel mints one on the user's click, and
+# Magican.bindTab consumes it (contract v1 §4.6, amendment 7). A target of its
+# own so the panel and the automation client both depend on it without
+# depending on each other.
+source_set("bind_ticket") {
+  sources = [
+    "bind_ticket_store.cc",
+    "bind_ticket_store.h",
+  ]
+  public_deps = [ "//base" ]
+  deps = [ "//crypto" ]
+}
+
+source_set("unit_tests") {
+  testonly = true
+  sources = [ "bind_ticket_store_unittest.cc" ]
+  deps = [
+    ":bind_ticket",
+    "//base",
+    "//testing/gtest",
+  ]
+}
