@@ -645,7 +645,7 @@ TEST_F(MagicanAutomationSessionTest, BindTabRefusals) {
                                    R"("params":{"lane":"thread-1",)"
                                    R"("tabId":5}})")));
   host_.registry().GrantLane("thread-1");
-  for (const char* tab : {"99", "6", "7", "8", "\"5\""}) {
+  for (const char* tab : {"99", "0", "-5", "6", "7", "8", "\"5\""}) {
     base::DictValue reply = Call(
         base::StrCat({R"({"id":8,"method":"Magican.bindTab",)",
                       R"("params":{"lane":"thread-1","tabId":)", tab, "}}"}));

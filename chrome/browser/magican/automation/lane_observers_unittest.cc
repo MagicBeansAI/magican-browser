@@ -117,6 +117,53 @@ TEST(MagicanLaneObserversTest, StatusNames) {
   EXPECT_FALSE(ParseLaneRunStatus(""));
 }
 
+// Contract v1 §4.8, §9.2a.
+class RecordingSink : public LaneTraceSink {
+ public:
+  void SendTraceFrame(std::string_view method,
+                      base::DictValue params) override {
+    frames.emplace_back(method);
+  }
+  void EndTrace(const std::string& lane, bool end_marker) override {
+    ends.push_back(end_marker ? "end " + lane : "gap " + lane);
+  }
+
+  std::vector<std::string> frames;
+  std::vector<std::string> ends;
+};
+
+TEST(MagicanLaneObserversTest, TraceFramesReachTheLanesSink) {
+  LaneObservers observers;
+  RecordingSink sink;
+  observers.SendTraceFrame("a", "Magican.traceGap", base::DictValue());
+  observers.SetTraceSink("a", &sink);
+  EXPECT_TRUE(observers.IsObserved("a"));
+  observers.SendTraceFrame("a", "Magican.traceEvent", base::DictValue());
+  observers.SendTraceFrame("b", "Magican.traceEvent", base::DictValue());
+  EXPECT_EQ(std::vector<std::string>({"Magican.traceEvent"}), sink.frames);
+
+  observers.EndTrace("a", /*end_marker=*/true);
+  observers.EndTrace("a", /*end_marker=*/true);  // Already ended.
+  EXPECT_EQ(std::vector<std::string>({"end a"}), sink.ends);
+  EXPECT_FALSE(observers.IsObserved("a"));
+}
+
+TEST(MagicanLaneObserversTest, ANewSinkReplacesTheOld) {
+  LaneObservers observers;
+  RecordingSink first;
+  RecordingSink second;
+  observers.SetTraceSink("a", &first);
+  observers.SetTraceSink("a", &second);
+  EXPECT_EQ(std::vector<std::string>({"gap a"}), first.ends);
+  observers.SendTraceFrame("a", "Magican.traceEvent", base::DictValue());
+  EXPECT_TRUE(first.frames.empty());
+  EXPECT_EQ(1u, second.frames.size());
+
+  observers.RemoveTraceSink(&second);
+  EXPECT_FALSE(observers.IsObserved("a"));
+  EXPECT_TRUE(second.ends.empty());
+}
+
 TEST(MagicanLaneObserversTest, IdsAreUnique) {
   LaneObservers observers;
   EXPECT_NE(observers.NextCommandId(), observers.NextCommandId());
