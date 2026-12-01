@@ -5,6 +5,8 @@
 #ifndef CHROME_BROWSER_MAGICAN_HELPERS_SURFACES_MAC_H_
 #define CHROME_BROWSER_MAGICAN_HELPERS_SURFACES_MAC_H_
 
+#include <sys/types.h>
+
 #include <string>
 
 #include "base/functional/callback.h"
@@ -21,6 +23,8 @@ Message HandleSurfaceRequest(
     const Message& request,
     const SurfaceStateCallback& emit_state,
     const base::RepeatingCallback<void(Message)>& emit_event);
+// Configured on the AppKit sequence after mutual peer authentication.
+void SetSurfaceBrowserPid(pid_t pid);
 void CloseSurfaces();
 
 }  // namespace magican::helpers

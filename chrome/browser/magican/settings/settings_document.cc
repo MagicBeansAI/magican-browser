@@ -836,6 +836,177 @@ RouteSettings ReadRouteSettings(std::string_view on_disk) {
   return settings;
 }
 
+std::optional<VoiceSettings> ReadVoiceSettings(std::string_view on_disk) {
+  if (on_disk.size() > kMaxSettingsDocumentBytes) {
+    return std::nullopt;
+  }
+  auto doc = Parser(std::string(on_disk)).Parse();
+  if (!doc || DuplicateFields(*doc) || DisallowedApiKeysShape(*doc) ||
+      FindKey(*doc, "", "network")) {
+    return std::nullopt;
+  }
+  VoiceSettings settings;
+  const auto read = [&doc](const char* section, const char* key,
+                           std::string& value) {
+    const auto* field = FindField(*doc, section, key);
+    if (!field) {
+      return true;
+    }
+    if (!field->is_string || field->decoded.size() > 2048 ||
+        field->decoded.find('\0') != std::string::npos) {
+      return false;
+    }
+    value =
+        std::string(base::TrimWhitespaceASCII(field->decoded, base::TRIM_ALL));
+    return true;
+  };
+  if (!read("network", "engine_base_url", settings.engine_origin) ||
+      !read("voice", "default_thread_id", settings.thread) ||
+      !read("voice", "live_ptt_realtime_profile", settings.realtime_profile) ||
+      !read("voice", "voice_mode", settings.ptt_mode) ||
+      !read("orb", "voice_mode", settings.orb_mode)) {
+    return std::nullopt;
+  }
+  const auto read_bool = [&doc](const char* section, const char* key,
+                                bool& value) {
+    const auto* field = FindField(*doc, section, key);
+    if (!field) {
+      return true;
+    }
+    const auto raw = RawValue(*doc, *field);
+    if (raw != "true" && raw != "false") {
+      return false;
+    }
+    value = raw == "true";
+    return true;
+  };
+  if (!read_bool("voice", "retain_voice_note_audio", settings.retain_audio) ||
+      !read_bool("voice", "output_muted", settings.output_muted) ||
+      !read_bool("orb", "enabled", settings.orb_enabled) ||
+      !read_bool("orb", "armed_on_battery", settings.armed_on_battery)) {
+    return std::nullopt;
+  }
+  const auto read_duration = [&doc](const char* key, int minimum, int maximum,
+                                    int& value) {
+    const auto* field = FindField(*doc, "orb", key);
+    if (!field) {
+      return true;
+    }
+    int parsed = 0;
+    if (!base::StringToInt(RawValue(*doc, *field), &parsed) || parsed < 0) {
+      return false;
+    }
+    value = std::clamp(parsed, minimum, maximum);
+    return true;
+  };
+  if (!read_duration("leash_minutes", 5, 240, settings.orb_leash_minutes) ||
+      !read_duration("follow_up_seconds", 1, 60,
+                     settings.orb_follow_up_seconds)) {
+    return std::nullopt;
+  }
+  if (settings.engine_origin.empty()) {
+    int port = 3002;
+    if (const auto* field = FindField(*doc, "network", "magician_port");
+        field && (!base::StringToInt(RawValue(*doc, *field), &port) ||
+                  port < 1 || port > 65535)) {
+      return std::nullopt;
+    }
+    settings.engine_origin = "http://127.0.0.1:" + base::NumberToString(port);
+  }
+  if (settings.thread.empty()) {
+    settings.thread = VoiceSettings().thread;
+  }
+  if (settings.realtime_profile.empty()) {
+    settings.realtime_profile = VoiceSettings().realtime_profile;
+  }
+  return settings;
+}
+
+std::optional<double> ReadOrbDockY(std::string_view on_disk) {
+  if (on_disk.size() > kMaxSettingsDocumentBytes) {
+    return std::nullopt;
+  }
+  auto doc = Parser(std::string(on_disk)).Parse();
+  if (!doc || DuplicateFields(*doc)) {
+    return std::nullopt;
+  }
+  const auto* dock = FindField(*doc, "orb", "dock_y");
+  double fraction = 0;
+  if (!dock || !base::StringToDouble(RawValue(*doc, *dock), &fraction) ||
+      !std::isfinite(fraction) || fraction < 0 || fraction > 1) {
+    return std::nullopt;
+  }
+  return fraction;
+}
+
+std::optional<std::string> ApplyOrbSettingsPatch(
+    std::string_view on_disk,
+    const OrbSettingsPatch& patch) {
+  if (on_disk.size() > kMaxSettingsDocumentBytes ||
+      (patch.dock_y && (!std::isfinite(*patch.dock_y) || *patch.dock_y < 0 ||
+                        *patch.dock_y > 1))) {
+    return std::nullopt;
+  }
+  std::string next(on_disk);
+  const auto apply = [&next](const char* section, const char* key,
+                             const std::optional<std::string>& value) {
+    auto doc = Parser(next).Parse();
+    if (!doc || DuplicateFields(*doc) || DisallowedApiKeysShape(*doc)) {
+      return false;
+    }
+    if (const auto* existing = FindField(*doc, section, key)) {
+      if (value) {
+        next.replace(existing->value_begin,
+                     existing->value_end - existing->value_begin, *value);
+      } else {
+        const size_t previous =
+            existing->value_begin == 0
+                ? std::string::npos
+                : next.rfind('\n', existing->value_begin - 1);
+        const size_t start = previous == std::string::npos ? 0 : previous + 1;
+        const size_t line_end = next.find('\n', existing->value_end);
+        next.erase(start, line_end == std::string::npos ? std::string::npos
+                                                        : line_end + 1 - start);
+      }
+    } else if (value) {
+      const std::string assignment = std::string(key) + " = " + *value + "\n";
+      if (const auto* table = FindSection(*doc, section);
+          table && !table->array_table) {
+        const size_t index = table->end;
+        next.insert(index, index && next[index - 1] != '\n' ? "\n" + assignment
+                                                            : assignment);
+      } else if (!FindKey(*doc, "", section)) {
+        if (!next.empty() && next.back() != '\n') {
+          next.push_back('\n');
+        }
+        next.append("[" + std::string(section) + "]\n" + assignment);
+      } else {
+        return false;
+      }
+    }
+    return true;
+  };
+  if (patch.reset_placement) {
+    for (const auto* field :
+         {"resting_x", "resting_y", "expanded_x", "expanded_y", "dock_y"}) {
+      if (!apply("orb", field, std::nullopt)) {
+        return std::nullopt;
+      }
+    }
+  }
+  if ((patch.enabled &&
+       !apply("orb", "enabled", *patch.enabled ? "true" : "false")) ||
+      (patch.output_muted && !apply("voice", "output_muted",
+                                    *patch.output_muted ? "true" : "false")) ||
+      (patch.dock_y &&
+       !apply("orb", "dock_y", base::NumberToString(*patch.dock_y))) ||
+      next.size() > kMaxSettingsDocumentBytes ||
+      !SettingsForCaller(next).has_value()) {
+    return std::nullopt;
+  }
+  return next;
+}
+
 std::optional<AssistPolicy> ReadAssistPolicy(std::string_view on_disk) {
   if (on_disk.size() > kMaxSettingsDocumentBytes) {
     return std::nullopt;

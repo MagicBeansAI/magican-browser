@@ -11,10 +11,12 @@
 
 namespace magican::helpers {
 
-// Both values are selected at browser launch. The account is the existing
-// origin-scoped keychain lookup identifier, and is not a credential.
-ScreenCaptureStager MakeCheckpointCaptureStager(std::string origin,
-                                                std::string account);
+// Bind a production HUD lease to the configured engine and quiet session
+// revision. Both are rechecked when staging the captured pixels.
+ScreenCaptureStager MakeConfiguredCaptureStager();
+// Revoke the connection's window leases when the selected engine or its
+// login session changes. This reads existing grants without prompting.
+base::RepeatingCallback<bool()> BindHelperEngineScope();
 
 }  // namespace magican::helpers
 

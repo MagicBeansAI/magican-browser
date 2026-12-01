@@ -16,6 +16,8 @@ namespace magican::helpers {
 
 inline constexpr int kProtocolVersion = 1;
 inline constexpr size_t kMaxFrameBytes = 64 * 1024;
+inline constexpr size_t kVoiceNoteChunkBytes = 24 * 1024;
+inline constexpr size_t kMaxVoiceNoteBytes = 120 * 24000 * 2 + 1024;
 inline constexpr char kHelperSigningId[] =
     "ai.magicbeans.magican.desktop-helper";
 inline constexpr char kHelperBundleName[] = "Magican Helper.app";

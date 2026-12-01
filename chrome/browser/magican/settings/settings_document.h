@@ -95,6 +95,36 @@ struct RouteSettings {
 
 RouteSettings ReadRouteSettings(std::string_view on_disk);
 
+struct VoiceSettings {
+  std::string engine_origin;
+  std::string thread = "desktop-general";
+  std::string realtime_profile = "voice_realtime_openai_backend";
+  std::string ptt_mode = "recording";
+  std::string orb_mode = "hands_free";
+  bool retain_audio = false;
+  bool output_muted = false;
+  bool orb_enabled = true;
+  bool armed_on_battery = true;
+  int orb_leash_minutes = 120;
+  int orb_follow_up_seconds = 8;
+
+  bool operator==(const VoiceSettings&) const = default;
+};
+
+std::optional<VoiceSettings> ReadVoiceSettings(std::string_view on_disk);
+
+std::optional<double> ReadOrbDockY(std::string_view on_disk);
+
+struct OrbSettingsPatch {
+  std::optional<bool> enabled;
+  std::optional<bool> output_muted;
+  std::optional<double> dock_y;
+  bool reset_placement = false;
+};
+
+std::optional<std::string> ApplyOrbSettingsPatch(std::string_view on_disk,
+                                                 const OrbSettingsPatch& patch);
+
 struct AssistPolicy {
   bool enabled = true;
   std::vector<std::string> excluded_apps;

@@ -27,7 +27,6 @@
 #include "base/functional/bind.h"
 #include "base/json/json_writer.h"
 #include "base/logging.h"
-#include "base/no_destructor.h"
 #include "base/numerics/byte_conversions.h"
 #include "base/path_service.h"
 #include "base/posix/eintr_wrapper.h"
@@ -300,9 +299,8 @@ std::string HandleSettingsServiceRequest(const base::FilePath& config_path,
   if (payload.size() > kMaxSettingsFrameBytes) {
     return ErrorJson(DocumentErrorText(DocumentError::kTooLarge));
   }
-  // The in-process WebUI and the existing Unix listener share this writer.
-  static base::NoDestructor<base::Lock> lock;
-  base::AutoLock guard(*lock);
+  // The WebUI, Unix listener and native Orb share this writer.
+  base::AutoLock guard(SettingsWriteLock());
   const auto current = ReadConfigFile(config_path);
   if (!current) {
     return ErrorJson(DocumentErrorText(current.error()));

@@ -9,29 +9,66 @@
 #include <utility>
 
 #include "base/base64.h"
+#include "base/containers/span.h"
+#include "base/files/file_util.h"
 #include "base/functional/bind.h"
 #include "base/json/json_reader.h"
 #include "base/json/json_writer.h"
 #include "chrome/browser/magican/credential/credential_mac.h"
 #include "chrome/browser/magican/credential/credential_request.h"
+#include "chrome/browser/magican/settings/settings_store.h"
+#include "crypto/hash.h"
 #include "url/gurl.h"
-#include "url/origin.h"
 
 namespace magican::helpers {
 namespace {
+
+using SessionTag = decltype(crypto::hash::Sha256(std::string_view()));
+
+std::optional<credential::ApiOrigin> ConfiguredEngine() {
+  auto file = settings::ReadConfigFile(
+      settings::ConfigPathForHome(base::GetHomeDir(), "macos"));
+  auto selection = file ? settings::ReadVoiceSettings(*file) : std::nullopt;
+  if (!selection || !GURL(selection->engine_origin).SchemeIsHTTPOrHTTPS()) {
+    return std::nullopt;
+  }
+  return credential::ParseApiOrigin(selection->engine_origin);
+}
+
+std::optional<SessionTag> CaptureCredentialTag(
+    const credential::ApiOrigin& origin,
+    std::string_view account) {
+  auto store = credential::CreateLoginKeychain();
+  auto blob = store->Read(credential::kEngineSessionService, account);
+  if (!blob || !*blob) {
+    return std::nullopt;
+  }
+  auto decoded = credential::DecodeEngineSession(origin, **blob);
+  std::ranges::fill(base::span(**blob), '\0');
+  if (!decoded || !*decoded || (**decoded).empty()) {
+    return std::nullopt;
+  }
+  auto tag = crypto::hash::Sha256(**decoded);
+  std::ranges::fill(base::span(**decoded), '\0');
+  return tag;
+}
 
 // The normal Desktop fetch may try unauthenticated when its session is
 // missing. A window image crosses the network only with a valid bearer.
 class AuthenticatedFetch final : public credential::FetchTransport {
  public:
-  AuthenticatedFetch() : transport_(credential::CreateUrlSessionTransport()) {}
+  explicit AuthenticatedFetch(SessionTag expected)
+      : expected_(expected),
+        transport_(credential::CreateUrlSessionTransport()) {}
 
   base::expected<credential::InboundHttp, std::string> Send(
       const credential::OutboundHttp& request) override {
-    if (std::ranges::none_of(request.headers, [](const auto& header) {
+    if (std::ranges::none_of(request.headers, [this](const auto& header) {
           return header.first == "authorization" &&
                  header.second.starts_with("Bearer ") &&
-                 header.second.size() > 7;
+                 header.second.size() > 7 &&
+                 crypto::hash::Sha256(
+                     std::string_view(header.second).substr(7)) == expected_;
         })) {
       return base::unexpected(std::string("desktop_session_required"));
     }
@@ -39,11 +76,12 @@ class AuthenticatedFetch final : public credential::FetchTransport {
   }
 
  private:
+  const SessionTag expected_;
   std::unique_ptr<credential::FetchTransport> transport_;
 };
 
 std::optional<base::DictValue> Stage(const std::string& origin,
-                                     const std::string& account,
+                                     SessionTag expected,
                                      base::DictValue metadata,
                                      std::string png) {
   // Do not forward miscellaneous fields from the helper or permit a URL,
@@ -74,7 +112,6 @@ std::optional<base::DictValue> Stage(const std::string& origin,
           .Set("origin", origin)
           .Set("method", "POST")
           .Set("read_session", true)
-          .Set("account", account)
           .Set("headers",
                base::DictValue().Set("content-type", "application/json"))
           .Set("body", std::move(*json)));
@@ -82,7 +119,7 @@ std::optional<base::DictValue> Stage(const std::string& origin,
     return std::nullopt;
   }
   auto sessions = credential::CreateLoginKeychain();
-  AuthenticatedFetch transport;
+  AuthenticatedFetch transport(expected);
   auto tcc = credential::CreateMacTccStatus();
   auto response = base::JSONReader::ReadDict(
       credential::HandleCredentialPayload(*payload, *sessions, transport, *tcc),
@@ -139,22 +176,46 @@ std::optional<base::DictValue> Stage(const std::string& origin,
 
 }  // namespace
 
-ScreenCaptureStager MakeCheckpointCaptureStager(std::string origin,
-                                                std::string account) {
-  const GURL origin_url(origin);
-  if (!origin_url.is_valid() || origin_url.has_username() ||
-      origin_url.has_password() ||
-      (origin_url.has_path() && origin_url.path_piece() != "/") ||
-      origin_url.has_query() || origin_url.has_ref() ||
-      !credential::IsKeychainAccount(account)) {
+ScreenCaptureStager MakeConfiguredCaptureStager() {
+  auto origin = ConfiguredEngine();
+  if (!origin) {
     return {};
   }
-  auto selected_origin = url::Origin::Create(origin_url).Serialize();
-  if (!credential::ParseApiOrigin(selected_origin)) {
+  const auto account = credential::EngineKeychainAccount(*origin);
+  auto tag = CaptureCredentialTag(*origin, account);
+  if (!tag) {
     return {};
   }
-  return base::BindRepeating(&Stage, std::move(selected_origin),
-                             std::move(account));
+  return base::BindRepeating(
+      [](const credential::ApiOrigin& admitted, SessionTag tag,
+         base::DictValue metadata,
+         std::string png) -> std::optional<base::DictValue> {
+        if (ConfiguredEngine() != admitted) {
+          return std::nullopt;
+        }
+        return Stage(credential::CanonicalEdgeOrigin(admitted), tag,
+                     std::move(metadata), std::move(png));
+      },
+      std::move(*origin), *tag);
+}
+
+base::RepeatingCallback<bool()> BindHelperEngineScope() {
+  auto origin = ConfiguredEngine();
+  std::optional<SessionTag> tag;
+  if (origin) {
+    tag = CaptureCredentialTag(*origin,
+                               credential::EngineKeychainAccount(*origin));
+  }
+  return base::BindRepeating(
+      [](const std::optional<credential::ApiOrigin>& admitted,
+         const std::optional<SessionTag>& tag) {
+        const auto current = ConfiguredEngine();
+        return current == admitted &&
+               (!current || CaptureCredentialTag(
+                                *current, credential::EngineKeychainAccount(
+                                              *current)) == tag);
+      },
+      std::move(origin), tag);
 }
 
 }  // namespace magican::helpers
