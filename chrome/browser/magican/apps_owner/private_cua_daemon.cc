@@ -15,7 +15,6 @@
 #include <algorithm>
 #include <array>
 #include <cerrno>
-#include <cstring>
 #include <utility>
 
 #include "base/apple/foundation_util.h"
@@ -149,8 +148,7 @@ bool PrivateCuaDaemon::PeerMatches(int fd,
       length != sizeof(token)) {
     return false;
   }
-  std::array<uint8_t, sizeof(token)> token_bytes;
-  memcpy(token_bytes.data(), &token, token_bytes.size());
+  const auto token_bytes = base::byte_span_from_ref(token);
   ScopedCFTypeRef<CFDataRef> token_data(
       CFDataCreate(nullptr, token_bytes.data(), token_bytes.size()));
   if (!token_data) {
