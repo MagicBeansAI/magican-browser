@@ -15,16 +15,15 @@
 #include "base/files/file_util.h"
 #include "base/json/json_reader.h"
 #include "base/json/json_writer.h"
-#include "base/no_destructor.h"
 #include "base/posix/eintr_wrapper.h"
 #include "base/strings/string_split.h"
 #include "base/strings/string_util.h"
 #include "base/strings/utf_string_conversions.h"
-#include "base/synchronization/lock.h"
 #include "base/threading/scoped_blocking_call.h"
 #include "base/time/time.h"
 #include "base/types/expected.h"
 #include "base/values.h"
+#include "chrome/browser/magican/apps_owner/owner_store.h"
 #include "chrome/browser/magican/host/host_route_process.h"
 
 namespace magican::host {
@@ -35,9 +34,10 @@ constexpr char kDriverName[] = "cua-driver";
 constexpr char kDriverApp[] = "/Applications/CuaDriver.app";
 constexpr char kBundledDriver[] =
     "/Applications/CuaDriver.app/Contents/MacOS/cua-driver";
-// A CUA call can spend 25 seconds starting the daemon and 60 in the CLI.
-// Queued calls share this request budget with their eventual execution.
-constexpr auto kAxRequestBudget = base::Seconds(85);
+// Keep queue wait + startup + CLI below the gateway's 130-second response
+// deadline. Start each execution budget after its preceding phase.
+constexpr auto kAxLeaseWait = base::Seconds(40);
+constexpr auto kAxStartupBudget = base::Seconds(25);
 
 std::optional<base::FilePath> ExecutablePath(base::FilePath path) {
   if (path.empty()) {
@@ -127,7 +127,7 @@ bool DriverRunning(const base::FilePath& binary,
                    base::TimeTicks deadline) {
   base::CommandLine command(binary);
   command.AppendArg("status");
-  const auto result = RunAxCommand(command, timeout, wake_fd, deadline);
+  const auto result = RunHostCommand(command, timeout, wake_fd);
   return result && result->exit_code == 0;
 }
 
@@ -168,18 +168,20 @@ bool EnsureDriverRunning(const base::FilePath& binary,
 RouteReply RunLegacyAxWithLock(std::string_view action,
                                std::string_view args,
                                bool lifecycle,
-                               int wake_fd,
-                               base::TimeTicks deadline) {
+                               int wake_fd) {
+  const auto startup_deadline = base::TimeTicks::Now() + kAxStartupBudget;
   const auto binary = ResolveHostCuaDriver();
   if (!binary) {
     return Error("CuaDriver binary unavailable on the desktop host");
   }
   if (action == "status") {
     return DaemonStatus(
-        DriverRunning(*binary, base::Seconds(5), wake_fd, deadline), false);
+        DriverRunning(*binary, base::Seconds(5), wake_fd, startup_deadline),
+        false);
   }
   if (action == "serve") {
-    return DaemonStatus(EnsureDriverRunning(*binary, wake_fd, deadline), true);
+    return DaemonStatus(EnsureDriverRunning(*binary, wake_fd, startup_deadline),
+                        true);
   }
 
   base::CommandLine command(*binary);
@@ -192,14 +194,14 @@ RouteReply RunLegacyAxWithLock(std::string_view action,
     command.AppendArg("stop");
     timeout = base::Seconds(10);
   } else {
-    if (!EnsureDriverRunning(*binary, wake_fd, deadline)) {
+    if (!EnsureDriverRunning(*binary, wake_fd, startup_deadline)) {
       return Error("CuaDriver is not active in an accessible desktop session");
     }
     command.AppendArg("call");
     command.AppendArg(std::string(action));
     command.AppendArg(std::string(args));
   }
-  auto result = RunAxCommand(command, timeout, wake_fd, deadline);
+  auto result = RunHostCommand(command, timeout, wake_fd);
   if (!result) {
     return Error(result.error());
   }
@@ -237,18 +239,27 @@ RouteReply RunLegacyAx(std::string_view action,
     return Error("AX arguments must be a JSON object");
   }
   base::ScopedBlockingCall blocking(FROM_HERE, base::BlockingType::MAY_BLOCK);
-  const auto deadline = base::TimeTicks::Now() + kAxRequestBudget;
-  static base::NoDestructor<base::Lock> owner_lock;
-  while (base::TimeTicks::Now() < deadline) {
-    base::AutoTryLock lock(*owner_lock);
-    if (lock.is_acquired()) {
-      return RunLegacyAxWithLock(action, args, lifecycle, wake_fd, deadline);
-    }
-    if (!WaitForAxRetry(wake_fd, deadline, base::Milliseconds(50))) {
-      break;
-    }
+  const auto deadline = base::TimeTicks::Now() + kAxLeaseWait;
+  const auto home = base::GetHomeDir();
+  if (!home.IsAbsolute()) {
+    return Error("CuaDriver desktop I/O lock unavailable");
   }
-  return Error("CuaDriver wait cancelled or timed out");
+  const auto app_data =
+      apps_owner::StateDirectory::OpenAppData(home.AppendASCII(
+          "Library/Application Support/ai.magicbeans.magican.desktop"));
+  if (!app_data) {
+    return Error("CuaDriver desktop I/O lock unavailable");
+  }
+  const auto coordination =
+      app_data->OpenPrivateChild(apps_owner::kOwnerDirectory, /*create=*/true);
+  if (!coordination) {
+    return Error("CuaDriver desktop I/O lock unavailable");
+  }
+  const auto lease = coordination->AcquireCuaIoLease(deadline, wake_fd);
+  if (!lease) {
+    return Error("CuaDriver wait cancelled, unavailable, or timed out");
+  }
+  return RunLegacyAxWithLock(action, args, lifecycle, wake_fd);
 }
 
 }  // namespace

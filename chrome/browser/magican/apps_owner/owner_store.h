@@ -54,6 +54,14 @@ class StateDirectory {
   base::expected<base::FilePath, StoreError> CanonicalPath() const;
   bool Sync() const;
 
+  // Call on the app-owners directory. This lock protects physical desktop
+  // I/O independently of the selected typed Apps owner. Waiters in this
+  // process take turns in arrival order.
+  base::expected<base::ScopedFD, StoreError> AcquireCuaIoLease(
+      base::TimeTicks deadline,
+      int wake_fd,
+      int cancel_fd = -1) const;
+
  private:
   friend class OwnerStore;
   explicit StateDirectory(base::ScopedFD directory);

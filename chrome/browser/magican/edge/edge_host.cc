@@ -35,7 +35,8 @@ namespace magican::edge {
 namespace {
 
 constexpr std::string_view kGateway = "http://127.0.0.1:3017";
-constexpr auto kCuaHandlerLimit = base::Seconds(60);
+// The gateway bounds queueing, startup and the full AX action independently.
+constexpr auto kCuaHandlerLimit = base::Seconds(130);
 
 std::optional<std::string> ReadOwnedSmallFile(const base::FilePath& path,
                                               bool private_file) {

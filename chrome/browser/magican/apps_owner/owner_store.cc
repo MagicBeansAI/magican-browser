@@ -17,15 +17,18 @@
 #include <algorithm>
 #include <array>
 #include <cerrno>
+#include <list>
 #include <utility>
 
 #include "base/containers/span.h"
 #include "base/files/file.h"
 #include "base/files/file_util.h"
+#include "base/no_destructor.h"
 #include "base/posix/eintr_wrapper.h"
 #include "base/strings/strcat.h"
 #include "base/strings/string_util.h"
 #include "base/strings/string_view_util.h"
+#include "base/synchronization/lock.h"
 #include "base/uuid.h"
 
 namespace magican::apps_owner {
@@ -92,6 +95,41 @@ base::expected<void, StoreError> CheckBrowserMarker(
   }
   return base::ok();
 }
+
+struct CuaIoWaitQueue {
+  base::Lock lock;
+  std::list<int> waiters GUARDED_BY(lock);
+};
+
+CuaIoWaitQueue& CuaIoWaiters() {
+  static base::NoDestructor<CuaIoWaitQueue> queue;
+  return *queue;
+}
+
+class ScopedCuaIoWaiter {
+ public:
+  ScopedCuaIoWaiter() {
+    auto& queue = CuaIoWaiters();
+    base::AutoLock lock(queue.lock);
+    position_ = queue.waiters.insert(queue.waiters.end(), 0);
+  }
+  ScopedCuaIoWaiter(const ScopedCuaIoWaiter&) = delete;
+  ScopedCuaIoWaiter& operator=(const ScopedCuaIoWaiter&) = delete;
+  ~ScopedCuaIoWaiter() {
+    auto& queue = CuaIoWaiters();
+    base::AutoLock lock(queue.lock);
+    queue.waiters.erase(position_);
+  }
+
+  bool IsFirst() const {
+    auto& queue = CuaIoWaiters();
+    base::AutoLock lock(queue.lock);
+    return position_ == queue.waiters.begin();
+  }
+
+ private:
+  std::list<int>::iterator position_;
+};
 
 }  // namespace
 
@@ -276,27 +314,30 @@ base::ScopedFD OwnerStore::HoldLease() const {
   return base::ScopedFD(HANDLE_EINTR(fcntl(lock_.get(), F_DUPFD_CLOEXEC, 0)));
 }
 
-base::expected<base::ScopedFD, StoreError> OwnerStore::AcquireCuaIoLease(
+base::expected<base::ScopedFD, StoreError> StateDirectory::AcquireCuaIoLease(
     base::TimeTicks deadline,
     int wake_fd,
     int cancel_fd) const {
+  ScopedCuaIoWaiter waiter;
   std::array<pollfd, 2> wake = {{{wake_fd, POLLIN, 0}, {cancel_fd, POLLIN, 0}}};
   while (base::TimeTicks::Now() < deadline) {
     if (HANDLE_EINTR(poll(wake.data(), wake.size(), 0)) != 0) {
       return base::unexpected(StoreError::kUnavailable);
     }
-    auto lease = coordination_.TryExclusiveLock(kCuaIoLock);
-    if (lease) {
-      if (base::TimeTicks::Now() >= deadline) {
-        return base::unexpected(StoreError::kBusy);
+    if (waiter.IsFirst()) {
+      auto lease = TryExclusiveLock(kCuaIoLock);
+      if (lease) {
+        if (base::TimeTicks::Now() >= deadline) {
+          return base::unexpected(StoreError::kBusy);
+        }
+        if (HANDLE_EINTR(poll(wake.data(), wake.size(), 0)) != 0) {
+          return base::unexpected(StoreError::kUnavailable);
+        }
+        return lease;
       }
-      if (HANDLE_EINTR(poll(wake.data(), wake.size(), 0)) != 0) {
-        return base::unexpected(StoreError::kUnavailable);
+      if (lease.error() != StoreError::kBusy) {
+        return lease;
       }
-      return lease;
-    }
-    if (lease.error() != StoreError::kBusy) {
-      return lease;
     }
     const auto delay = std::clamp(deadline - base::TimeTicks::Now(),
                                   base::TimeDelta(), base::Milliseconds(50));
@@ -307,6 +348,13 @@ base::expected<base::ScopedFD, StoreError> OwnerStore::AcquireCuaIoLease(
     }
   }
   return base::unexpected(StoreError::kBusy);
+}
+
+base::expected<base::ScopedFD, StoreError> OwnerStore::AcquireCuaIoLease(
+    base::TimeTicks deadline,
+    int wake_fd,
+    int cancel_fd) const {
+  return coordination_.AcquireCuaIoLease(deadline, wake_fd, cancel_fd);
 }
 
 base::expected<OwnerStore, StoreError> OwnerStore::OpenForBrowser(
