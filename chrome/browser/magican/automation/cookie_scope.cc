@@ -224,8 +224,12 @@ CookieMethodDecision ClassifyCookieMethod(std::string_view method,
   // Every site's service workers and background-service records:
   // ServiceWorker.enable lists all registrations and unregister or
   // deliverPushMessage take any origin (service_worker_handler.cc:285-327).
+  // FedCm.* has no trust check: dialogShown reveals every account the
+  // identity provider knows, fetched with its cookies, and selectAccount
+  // signs the user in without a click (fedcm_handler.cc:92-192).
   if (base::StartsWith(method, "ServiceWorker.") ||
-      base::StartsWith(method, "BackgroundService.")) {
+      base::StartsWith(method, "BackgroundService.") ||
+      base::StartsWith(method, "FedCm.")) {
     return {CookieMethodAction::kDeny,
             base::StrCat({"method not allowed: ", method})};
   }
