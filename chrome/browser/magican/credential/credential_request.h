@@ -50,9 +50,10 @@ class TccStatusSource {
   virtual TccStatuses Read() = 0;
 };
 
-// One JSON payload, already unframed. The returned JSON is the whole
-// response body. It does not carry the bearer or the setup token unless the
-// upstream body itself does.
+// One JSON payload, already unframed. The browser reads the engine session
+// and the setup token from the login keychain. The payload must not carry
+// either secret or a client-chosen account. The returned JSON does not carry
+// the bearer or the setup token unless the upstream body itself does.
 std::string HandleCredentialPayload(std::string_view payload,
                                     SessionSource& sessions,
                                     FetchTransport& transport,
