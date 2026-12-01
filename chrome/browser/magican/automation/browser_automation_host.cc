@@ -227,21 +227,23 @@ BrowserAutomationHost::~BrowserAutomationHost() {
   }
 }
 
-std::optional<std::string> BrowserAutomationHost::RequestExecutionControl(
-    const std::string& lane,
-    const std::string& execution_id,
-    ExecutionControlAction action) {
-  const LaneStatus* status = registry_.observers().GetStatus(lane);
-  if (control_sessions_.empty() || !status ||
+bool BrowserAutomationHost::RequestExecutionControl(
+    std::string_view lane,
+    std::string_view execution_id,
+    std::string_view action) {
+  const std::optional<ExecutionControlAction> parsed =
+      ParseExecutionControlAction(action);
+  const LaneStatus* status = registry_.observers().GetStatus(std::string(lane));
+  if (control_sessions_.empty() || !parsed || !status ||
       status->execution_id != execution_id) {
-    return std::nullopt;
+    return false;
   }
-  std::string request_id = base::Uuid::GenerateRandomV4().AsLowercaseString();
   // Every control connection that said hello; Magician dedupes on requestId.
   SendControlEvent(
       "Magican.executionControlRequested",
-      ExecutionControlParams(request_id, lane, execution_id, action));
-  return request_id;
+      ExecutionControlParams(base::Uuid::GenerateRandomV4().AsLowercaseString(),
+                             lane, execution_id, *parsed));
+  return true;
 }
 
 bool BrowserAutomationHost::ContextualAssistAvailable() {

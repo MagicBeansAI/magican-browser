@@ -118,6 +118,12 @@ TEST(MagicanLaneObserversTest, ExecutionControlParams) {
   EXPECT_EQ("resume",
             ExecutionControlActionName(ExecutionControlAction::kResume));
   EXPECT_EQ("done", ExecutionControlActionName(ExecutionControlAction::kDone));
+  EXPECT_EQ(ExecutionControlAction::kKeepTrying,
+            ParseExecutionControlAction("keep_trying"));
+  EXPECT_EQ(ExecutionControlAction::kStop, ParseExecutionControlAction("stop"));
+  EXPECT_FALSE(ParseExecutionControlAction("Stop"));
+  EXPECT_FALSE(ParseExecutionControlAction("keep-trying"));
+  EXPECT_FALSE(ParseExecutionControlAction(""));
 }
 
 TEST(MagicanLaneObserversTest, StatusNames) {

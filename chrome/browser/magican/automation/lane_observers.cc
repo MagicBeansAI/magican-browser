@@ -74,6 +74,19 @@ std::string_view ExecutionControlActionName(ExecutionControlAction action) {
   NOTREACHED();
 }
 
+std::optional<ExecutionControlAction> ParseExecutionControlAction(
+    std::string_view name) {
+  for (ExecutionControlAction action :
+       {ExecutionControlAction::kStop, ExecutionControlAction::kCancel,
+        ExecutionControlAction::kResume, ExecutionControlAction::kDone,
+        ExecutionControlAction::kKeepTrying}) {
+    if (ExecutionControlActionName(action) == name) {
+      return action;
+    }
+  }
+  return std::nullopt;
+}
+
 base::DictValue ExecutionControlParams(std::string_view request_id,
                                        std::string_view lane,
                                        std::string_view execution_id,

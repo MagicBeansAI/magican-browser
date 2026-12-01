@@ -52,6 +52,9 @@ enum class ExecutionControlAction {
 
 // The wire name: stop, cancel, resume, done or keep_trying.
 std::string_view ExecutionControlActionName(ExecutionControlAction action);
+// The action for a wire name; nullopt for anything else.
+std::optional<ExecutionControlAction> ParseExecutionControlAction(
+    std::string_view name);
 
 // Magican.executionControlRequested's params (contract v1 §5.2).
 base::DictValue ExecutionControlParams(std::string_view request_id,
