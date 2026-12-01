@@ -5,6 +5,7 @@
 #ifndef CHROME_BROWSER_MAGICAN_SETTINGS_UI_SETTINGS_UI_SERVICE_H_
 #define CHROME_BROWSER_MAGICAN_SETTINGS_UI_SETTINGS_UI_SERVICE_H_
 
+#include <optional>
 #include <string_view>
 
 #include "base/functional/callback_forward.h"
@@ -21,6 +22,11 @@ namespace magican::settings_ui {
 inline constexpr char kSettingsHost[] = "magican-settings";
 inline constexpr char kSettingsUrl[] = "chrome://magican-settings/";
 inline constexpr char kSettingsInvokeMessage[] = "magicanInvoke";
+
+enum class SettingsSurface { kThisMac, kServerSettings, kSetup, kHud };
+
+std::optional<SettingsSurface> GetSettingsSurface(
+    content::RenderFrameHost& frame);
 
 // Structural check only. The document service additionally checks the browser
 // origin, document identity, and the current selected engine's connectivity.

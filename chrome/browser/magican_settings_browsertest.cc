@@ -144,4 +144,67 @@ IN_PROC_BROWSER_TEST_F(MagicanSettingsBrowserTest,
   EXPECT_EQ(false, content::EvalJs(Tab(), kReadSettings));
 }
 
+IN_PROC_BROWSER_TEST_F(MagicanSettingsBrowserTest,
+                       LocalStateScopesAndCompareAndSet) {
+  ASSERT_TRUE(ui_test_utils::NavigateToURL(browser(),
+                                           GURL("chrome://magican-settings/")));
+  EXPECT_EQ(true, content::EvalJs(Tab(), R"(
+    (async () => {
+      const {sendWithPromise} = await import('chrome://resources/js/cr.js');
+      const origin = 'http://127.0.0.1:3002';
+      const key = {origin, scope: 'owner/home'};
+      const first = await magicanHost.onboardingProgressGet(key);
+      const changed = await magicanHost.onboardingProgressPatch(key, {
+        setupStarted: true,
+      });
+      const stale = await sendWithPromise('magicanInvoke',
+          'onboardingProgressPatch', {
+            key, patch: {completed: true}, expectedRevision: first.revision,
+          });
+      const current = await magicanHost.onboardingProgressGet(key);
+      const other = await magicanHost.onboardingProgressGet({
+        origin, scope: 'owner/other',
+      });
+      const foreign = await magicanHost.onboardingProgressGet({
+        origin: 'http://localhost:3002', scope: key.scope,
+      });
+
+      const desktop = {origin, principal: 'owner', workspace: 'home',
+                       threadId: 'notes'};
+      const choice = await magicanHost.desktopConversationSelect(
+          desktop, 's1', {reason: 'select'});
+      const lateResume = await magicanHost.desktopConversationSelect(
+          desktop, 's2', {reason: 'resume', expectedSessionId: null});
+      const repeated = await magicanHost.desktopConversationSelect(
+          desktop, 's1', {reason: 'select'});
+      const saved = await magicanHost.desktopConversationGet(desktop);
+      return first.ok && !first.progress.setupStarted && changed.ok &&
+          !stale.ok && current.progress.setupStarted &&
+          !current.progress.completed && !other.progress.setupStarted &&
+          !foreign.ok && choice.changed && !lateResume.ok &&
+          repeated.ok && !repeated.changed && saved.sessionId === 's1';
+    })()
+  )"));
+}
+
+IN_PROC_BROWSER_TEST_F(MagicanSettingsBrowserTest,
+                       SetupOnlyGetsItsLocalStateCommands) {
+  ASSERT_TRUE(
+      ui_test_utils::NavigateToURL(browser(), GURL("chrome://magican-setup/")));
+  ASSERT_NO_FATAL_FAILURE(WaitForBridge());
+  EXPECT_EQ(true, content::EvalJs(Tab(), R"(
+    (async () => {
+      const origin = 'http://127.0.0.1:3002';
+      const progress = await magicanHost.onboardingProgressGet({
+        origin, scope: 'owner/home',
+      });
+      const choice = await magicanHost.desktopConversationGet({
+        origin, principal: 'owner', workspace: 'home', threadId: 'notes',
+      });
+      const settings = await magicanHost.settingsGet();
+      return progress.ok && !choice.ok && !settings.ok;
+    })()
+  )"));
+}
+
 }  // namespace

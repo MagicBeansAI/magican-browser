@@ -35,21 +35,26 @@ constexpr char kBadArguments[] =
 
 class AdmittedSettingsDocument final
     : public content::DocumentUserData<AdmittedSettingsDocument> {
+ public:
+  SettingsSurface surface() const { return surface_; }
+
  private:
   friend class content::DocumentUserData<AdmittedSettingsDocument>;
-  explicit AdmittedSettingsDocument(content::RenderFrameHost* frame)
-      : DocumentUserData(frame) {}
+  AdmittedSettingsDocument(content::RenderFrameHost* frame,
+                           SettingsSurface surface)
+      : DocumentUserData(frame), surface_(surface) {}
+
+  const SettingsSurface surface_;
   DOCUMENT_USER_DATA_KEY_DECL();
 };
 
 DOCUMENT_USER_DATA_KEY_IMPL(AdmittedSettingsDocument);
 
 bool CanUseServerSettings(content::RenderFrameHost& frame) {
-  return IsActiveRegularPrimaryFrame(frame) &&
-         AdmittedSettingsDocument::GetForCurrentDocument(&frame) &&
-         IsServerSettingsUrl(frame.GetLastCommittedURL()) &&
-         frame.GetLastCommittedOrigin().IsSameOriginWith(
-             frame.GetLastCommittedURL());
+  const auto surface = GetSettingsSurface(frame);
+  const auto* document =
+      AdmittedSettingsDocument::GetForCurrentDocument(&frame);
+  return surface && document && document->surface() == *surface;
 }
 
 class SettingsNavigationObserver final
@@ -64,16 +69,14 @@ class SettingsNavigationObserver final
     // A same-document path change cannot convert a normal web page into a
     // privileged Settings document.
     if (!navigation->HasCommitted() || navigation->IsErrorPage() ||
-        !navigation->IsInPrimaryMainFrame() || navigation->IsSameDocument() ||
-        !IsServerSettingsUrl(navigation->GetURL())) {
+        !navigation->IsInPrimaryMainFrame() || navigation->IsSameDocument()) {
       return;
     }
     auto* frame = navigation->GetRenderFrameHost();
-    if (frame && IsActiveRegularPrimaryFrame(*frame) &&
-        frame->GetLastCommittedOrigin().IsSameOriginWith(
-            navigation->GetURL()) &&
+    const auto surface = frame ? GetSettingsSurface(*frame) : std::nullopt;
+    if (surface && *surface != SettingsSurface::kThisMac &&
         !AdmittedSettingsDocument::GetForCurrentDocument(frame)) {
-      AdmittedSettingsDocument::CreateForCurrentDocument(frame);
+      AdmittedSettingsDocument::CreateForCurrentDocument(frame, *surface);
     }
   }
 

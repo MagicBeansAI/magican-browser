@@ -15,11 +15,30 @@ async function openSettings(command, section) {
   }
 }
 
+async function patchProgress(key, patch) {
+  const scopedKey = {...key};
+  const changes = {...patch};
+  const current = await invoke('onboardingProgressGet', {key: scopedKey});
+  if (!current.ok) {
+    return current;
+  }
+  return invoke('onboardingProgressPatch', {
+    key,
+    patch,
+    expectedRevision: current.revision,
+  });
+}
+
 export const magicanHost = Object.freeze({
   settingsGet: () => invoke('settingsGet'),
   settingsSet: document => invoke('settingsSet', {document}),
   credentialStatus: () => invoke('credentialStatus'),
   credentialAuthorize: item => invoke('credentialAuthorize', {item}),
+  onboardingProgressGet: key => invoke('onboardingProgressGet', {key}),
+  onboardingProgressPatch: patchProgress,
+  desktopConversationGet: key => invoke('desktopConversationGet', {key}),
+  desktopConversationSelect: (key, sessionId, change) =>
+      invoke('desktopConversationSelect', {key, sessionId, change}),
   credentialFetch: request => invoke('credentialFetch', request),
   getSelectedEngineState: () => invoke('getSelectedEngineState'),
   getEdgeClientStatus: () => invoke('getEdgeClientStatus'),
