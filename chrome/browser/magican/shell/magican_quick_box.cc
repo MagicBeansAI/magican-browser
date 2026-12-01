@@ -174,6 +174,13 @@ content::WebContents* MagicanQuickBox::OpenURLFromTab(
     const content::OpenURLParams& params,
     base::OnceCallback<void(content::NavigationHandle&)>
         navigation_handle_callback) {
+  // A same-tab navigation the browser was asked to perform stays in the box;
+  // DidFinishNavigation moves it to a tab if it leaves /hud.
+  if (params.disposition == WindowOpenDisposition::kCurrentTab) {
+    source->GetController().LoadURLWithParams(
+        content::NavigationController::LoadURLParams(params));
+    return source;
+  }
   // Links the page opens elsewhere (new tab, new window, modifier clicks)
   // land in a regular browser tab.
   if (params.url.SchemeIsHTTPOrHTTPS()) {
