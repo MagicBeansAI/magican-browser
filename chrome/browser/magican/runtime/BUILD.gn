@@ -15,6 +15,8 @@ source_set("core") {
   sources = [
     "container_runtime.cc",
     "container_runtime.h",
+    "host_prerequisites.cc",
+    "host_prerequisites.h",
     "host_relay.cc",
     "host_relay.h",
     "host_relay_session.cc",
@@ -78,6 +80,7 @@ source_set("unit_tests") {
   testonly = true
   sources = [
     "container_runtime_unittest.cc",
+    "host_prerequisites_unittest.cc",
     "host_relay_session_unittest.cc",
     "host_relay_unittest.cc",
     "launch_agent_mac_unittest.cc",
