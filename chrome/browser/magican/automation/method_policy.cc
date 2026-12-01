@@ -16,6 +16,10 @@ constexpr auto kBrowserLevel =
     base::MakeFixedFlatMap<std::string_view, BrowserLevelAction>({
         {"Magican.hello", BrowserLevelAction::kHello},
         {"Magican.closeLane", BrowserLevelAction::kCloseLane},
+        // Lane authority C: Magician only (contract v1 draft).
+        {"Magican.grantLane", BrowserLevelAction::kGrantLane},
+        {"Magican.revokeLane", BrowserLevelAction::kRevokeLane},
+        {"Magican.grantUnscoped", BrowserLevelAction::kGrantUnscoped},
         // T1: agent-browser branches on the product string, so the answer
         // is static (agent-browser actions.rs:8214-8221).
         {"Browser.getVersion", BrowserLevelAction::kGetVersion},

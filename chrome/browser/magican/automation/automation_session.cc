@@ -13,6 +13,7 @@
 #include "base/logging.h"
 #include "base/strings/strcat.h"
 #include "base/task/single_thread_task_runner.h"
+#include "base/time/time.h"
 #include "base/uuid.h"
 #include "chrome/browser/magican/automation/evaluate_params.h"
 #include "chrome/browser/magican/automation/method_policy.h"
@@ -150,6 +151,12 @@ void AutomationSession::OnClientMessage(std::string_view message) {
     return;
   }
 
+  if (!LaneAuthorityHolds()) {
+    SendError(*id, kErrorHelloRequired, "lane authority revoked");
+    RequestClose();
+    return;
+  }
+
   base::DictValue params;
   if (base::DictValue* found = parsed->FindDict("params")) {
     params = std::move(*found);
@@ -192,9 +199,38 @@ void AutomationSession::HandleHello(int id, const base::DictValue& params) {
     }
     lane = lane_value->GetString();
   }
-  // SD1: an unscoped connection sees every tab, so only MagicVault may
-  // open one. Every agent run gets an owned set.
-  if (!lane && *client != kClientMagicVault) {
+  const base::Value* token_value = params.Find("token");
+  if (token_value && !token_value->is_string()) {
+    refuse("token must be a string");
+    return;
+  }
+  const std::string* token =
+      token_value ? &token_value->GetString() : nullptr;
+  LaneRegistry& registry = host_->registry();
+  bool control_only = false;
+  if (lane) {
+    // Lane authority C: a lane Magician granted admits only its token.
+    if (registry.AdmitLane(*lane, token) == LaneAdmission::kRefused) {
+      refuse("lane token missing, wrong or revoked");
+      return;
+    }
+  } else if (*client == kClientMagicVault) {
+    // SD1: an unscoped connection sees every tab, so only MagicVault may
+    // open one, and under C only with a single-use grant from Magician.
+    if (token) {
+      if (!registry.ConsumeUnscoped(*token, base::TimeTicks::Now())) {
+        refuse("unscoped token invalid, expired or used");
+        return;
+      }
+    } else if (registry.unscoped_requires_token()) {
+      refuse("unscoped access needs a grant from Magician");
+      return;
+    }
+  } else if (*client == kClientMagician) {
+    // Magician's control connection manages lanes and sees no tab.
+    control_only = true;
+  } else {
+    // Every agent run gets an owned set.
     refuse("this client needs a lane");
     return;
   }
@@ -205,6 +241,10 @@ void AutomationSession::HandleHello(int id, const base::DictValue& params) {
   hello_done_ = true;
   client_ = *client;
   lane_ = std::move(lane);
+  control_only_ = control_only;
+  if (lane_ && token) {
+    lane_token_ = *token;
+  }
   if (lane_) {
     host_->registry().AddConnection(*lane_);
   }
@@ -217,7 +257,24 @@ void AutomationSession::HandleHello(int id, const base::DictValue& params) {
 void AutomationSession::HandleBrowserLevel(int id,
                                            const std::string& method,
                                            const base::DictValue& params) {
-  switch (ClassifyBrowserLevel(method)) {
+  const BrowserLevelAction action = ClassifyBrowserLevel(method);
+  if (control_only_) {
+    switch (action) {
+      case BrowserLevelAction::kHello:
+      case BrowserLevelAction::kGetVersion:
+      case BrowserLevelAction::kCloseLane:
+      case BrowserLevelAction::kGrantLane:
+      case BrowserLevelAction::kRevokeLane:
+      case BrowserLevelAction::kGrantUnscoped:
+        break;
+      default:
+        SendError(id, kErrorMethodNotAllowed,
+                  base::StrCat({"method not allowed on a control connection: ",
+                                method}));
+        return;
+    }
+  }
+  switch (action) {
     case BrowserLevelAction::kHello:
       SendError(id, kErrorInvalidRequest, "hello already done");
       return;
@@ -257,6 +314,15 @@ void AutomationSession::HandleBrowserLevel(int id,
       return;
     case BrowserLevelAction::kCloseLane:
       CloseLane(id, params);
+      return;
+    case BrowserLevelAction::kGrantLane:
+      GrantLane(id, params);
+      return;
+    case BrowserLevelAction::kRevokeLane:
+      RevokeLane(id, params);
+      return;
+    case BrowserLevelAction::kGrantUnscoped:
+      GrantUnscoped(id);
       return;
     case BrowserLevelAction::kDenied:
       SendError(id, kErrorMethodNotAllowed,
@@ -629,6 +695,63 @@ void AutomationSession::CloseLane(int id, const base::DictValue& params) {
   SendResult(id, std::move(result));
 }
 
+void AutomationSession::GrantLane(int id, const base::DictValue& params) {
+  if (client_ != kClientMagician) {
+    SendError(id, kErrorMethodNotAllowed,
+              "method not allowed: Magican.grantLane");
+    return;
+  }
+  const std::string* lane = params.FindString("lane");
+  if (!lane || lane->empty()) {
+    SendError(id, kErrorInvalidParams, "lane is required");
+    return;
+  }
+  base::DictValue result;
+  result.Set("token", host_->registry().GrantLane(*lane));
+  SendResult(id, std::move(result));
+}
+
+void AutomationSession::RevokeLane(int id, const base::DictValue& params) {
+  if (client_ != kClientMagician) {
+    SendError(id, kErrorMethodNotAllowed,
+              "method not allowed: Magican.revokeLane");
+    return;
+  }
+  const std::string* lane = params.FindString("lane");
+  if (!lane || lane->empty()) {
+    SendError(id, kErrorInvalidParams, "lane is required");
+    return;
+  }
+  // Live connections of the lane notice on their next message or event.
+  base::DictValue result;
+  result.Set("revoked", host_->registry().RevokeLane(*lane));
+  SendResult(id, std::move(result));
+}
+
+void AutomationSession::GrantUnscoped(int id) {
+  if (client_ != kClientMagician) {
+    SendError(id, kErrorMethodNotAllowed,
+              "method not allowed: Magican.grantUnscoped");
+    return;
+  }
+  base::DictValue result;
+  result.Set("token",
+             host_->registry().GrantUnscoped(base::TimeTicks::Now()));
+  result.Set("expiresInMs",
+             static_cast<int>(
+                 LaneRegistry::kUnscopedGrantLifetime.InMilliseconds()));
+  SendResult(id, std::move(result));
+}
+
+bool AutomationSession::LaneAuthorityHolds() const {
+  if (!lane_) {
+    return true;
+  }
+  return host_->registry().AdmitLane(
+             *lane_, lane_token_ ? &*lane_token_ : nullptr) !=
+         LaneAdmission::kRefused;
+}
+
 void AutomationSession::OnTabMessage(TabChannel* channel,
                                      std::string_view message) {
   if (destroying_) {
@@ -636,6 +759,14 @@ void AutomationSession::OnTabMessage(TabChannel* channel,
   }
   Attachment* attachment = FindAttachmentByChannel(channel);
   if (!attachment) {
+    return;
+  }
+  if (!LaneAuthorityHolds()) {
+    // The lane was revoked: nothing more reaches this connection. Closing
+    // is asynchronous, so this is safe inside the agent host's dispatch.
+    if (!closing_) {
+      RequestClose();
+    }
     return;
   }
   if (!LaneStillOwns(*attachment)) {

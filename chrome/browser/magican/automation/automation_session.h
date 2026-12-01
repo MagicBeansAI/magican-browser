@@ -135,6 +135,15 @@ class AutomationSession : public TabChannelClient {
                         const std::string* message_session_id);
   void CloseTarget(int id, const base::DictValue& params);
   void CloseLane(int id, const base::DictValue& params);
+  // Lane authority C (contract v1 draft): Magician mints and revokes the
+  // tokens clients present in hello.
+  void GrantLane(int id, const base::DictValue& params);
+  void RevokeLane(int id, const base::DictValue& params);
+  void GrantUnscoped(int id);
+  // False once the lane's grant no longer covers this connection: the lane
+  // was revoked, or granted after this connection said hello without its
+  // token.
+  bool LaneAuthorityHolds() const;
 
   void SendBootstrap(const std::string& main_session_id);
   // Sends one of the session's own commands on `attachment`'s channel.
@@ -181,6 +190,11 @@ class AutomationSession : public TabChannelClient {
   bool hello_done_ = false;
   std::string client_;
   std::optional<std::string> lane_;
+  // The lane token presented in hello, if any.
+  std::optional<std::string> lane_token_;
+  // Magician's lane-less connection: Magican.* lane management only, no
+  // tabs.
+  bool control_only_ = false;
 
   // Keyed by main session id.
   std::map<std::string, std::unique_ptr<Attachment>> attachments_;

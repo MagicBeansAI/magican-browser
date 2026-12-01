@@ -26,6 +26,17 @@ TEST(MagicanMethodPolicyTest, SessionlessUnknownMethodsAreDenied) {
   }
 }
 
+TEST(MagicanMethodPolicyTest, LaneGrantsAreBrowserLevel) {
+  EXPECT_EQ(BrowserLevelAction::kGrantLane,
+            ClassifyBrowserLevel("Magican.grantLane"));
+  EXPECT_EQ(BrowserLevelAction::kRevokeLane,
+            ClassifyBrowserLevel("Magican.revokeLane"));
+  EXPECT_EQ(BrowserLevelAction::kGrantUnscoped,
+            ClassifyBrowserLevel("Magican.grantUnscoped"));
+  // Never on a tab session.
+  EXPECT_EQ(SessionAction::kDenied, ClassifySessionMethod("Magican.grantLane"));
+}
+
 TEST(MagicanMethodPolicyTest, TargetEmulationIsHandled) {
   EXPECT_EQ(BrowserLevelAction::kHello, ClassifyBrowserLevel("Magican.hello"));
   EXPECT_EQ(BrowserLevelAction::kGetVersion,

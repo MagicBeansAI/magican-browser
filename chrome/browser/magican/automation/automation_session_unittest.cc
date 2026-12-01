@@ -16,8 +16,10 @@
 #include "base/json/json_reader.h"
 #include "base/json/json_writer.h"
 #include "base/memory/raw_ptr.h"
+#include "base/strings/strcat.h"
 #include "base/strings/string_number_conversions.h"
 #include "base/test/task_environment.h"
+#include "base/time/time.h"
 #include "base/values.h"
 #include "chrome/browser/magican/automation/lane_registry.h"
 #include "chrome/browser/magican/automation/method_policy.h"
@@ -275,6 +277,146 @@ TEST_F(MagicanAutomationSessionTest, MagicianDaemonMayAlsoSpeakForMagicVault) {
             ErrorCode(Call(R"({"id":0,"method":"Magican.hello","params":)"
                            R"({"protocol":0,"client":"agent-browser",)"
                            R"("lane":"thread-1"}})")));
+}
+
+// Lane authority C (contract v1 draft).
+TEST_F(MagicanAutomationSessionTest, GrantedLaneNeedsItsTokenInHello) {
+  const std::string token = host_.registry().GrantLane("thread-1");
+  base::DictValue reply =
+      Call(R"({"id":0,"method":"Magican.hello","params":{"protocol":0,)"
+           R"("client":"agent-browser","lane":"thread-1"}})");
+  EXPECT_EQ(kErrorHelloRequired, ErrorCode(reply));
+  EXPECT_TRUE(closed_);
+  EXPECT_EQ(0, host_.registry().LiveConnections("thread-1"));
+
+  CreateSession();
+  closed_ = false;
+  reply = Call(R"({"id":0,"method":"Magican.hello","params":{"protocol":0,)"
+               R"("client":"agent-browser","lane":"thread-1","token":")" +
+               token + R"("}})");
+  EXPECT_TRUE(reply.FindDict("result")) << reply;
+  EXPECT_FALSE(closed_);
+}
+
+TEST_F(MagicanAutomationSessionTest, TokenMustBeAString) {
+  EXPECT_EQ(kErrorHelloRequired,
+            ErrorCode(Call(R"({"id":0,"method":"Magican.hello","params":)"
+                           R"({"protocol":0,"client":"agent-browser",)"
+                           R"("lane":"thread-1","token":7}})")));
+  EXPECT_TRUE(closed_);
+}
+
+TEST_F(MagicanAutomationSessionTest, RevokingALaneCutsOffItsConnections) {
+  const std::string token = host_.registry().GrantLane("thread-1");
+  Call(R"({"id":0,"method":"Magican.hello","params":{"protocol":0,)"
+       R"("client":"agent-browser","lane":"thread-1","token":")" +
+       token + R"("}})");
+  host_.AddTab(1, "https://example.com/");
+  host_.registry().Own("thread-1", 1);
+  AttachTo("T1");
+
+  host_.registry().RevokeLane("thread-1");
+  // Events stop at once and the connection asks to close.
+  received_.clear();
+  ChannelRecord* record = host_.channels.back().get();
+  record->client->OnTabMessage(record->channel,
+                               R"({"method":"Page.loadEventFired",)"
+                               R"("params":{"timestamp":1}})");
+  EXPECT_TRUE(received_.empty());
+  EXPECT_TRUE(closed_);
+}
+
+TEST_F(MagicanAutomationSessionTest, RevokedLaneRefusesTheNextCommand) {
+  const std::string token = host_.registry().GrantLane("thread-1");
+  Call(R"({"id":0,"method":"Magican.hello","params":{"protocol":0,)"
+       R"("client":"agent-browser","lane":"thread-1","token":")" +
+       token + R"("}})");
+  host_.registry().RevokeLane("thread-1");
+  base::DictValue reply = Call(R"({"id":3,"method":"Target.getTargets"})");
+  EXPECT_EQ(kErrorHelloRequired, ErrorCode(reply));
+  EXPECT_TRUE(closed_);
+}
+
+TEST_F(MagicanAutomationSessionTest, LaneGrantedAfterAClaimOnlyHello) {
+  // Transition: a v0 connection to an ungranted lane loses it once Magician
+  // grants the lane to token holders.
+  Hello("agent-browser", R"("thread-1")");
+  EXPECT_EQ(3, Call(R"({"id":3,"method":"Target.getTargets"})").FindInt("id"));
+  host_.registry().GrantLane("thread-1");
+  EXPECT_EQ(kErrorHelloRequired,
+            ErrorCode(Call(R"({"id":4,"method":"Target.getTargets"})")));
+  EXPECT_TRUE(closed_);
+}
+
+TEST_F(MagicanAutomationSessionTest, MagicianControlConnectionGrantsLanes) {
+  Hello("magician", "null");
+  base::DictValue reply = Call(
+      R"({"id":1,"method":"Magican.grantLane","params":{"lane":"thread-1"}})");
+  const std::string* token = reply.FindStringByDottedPath("result.token");
+  ASSERT_TRUE(token) << reply;
+  const std::string token_copy = *token;
+  EXPECT_EQ(LaneAdmission::kTokenValid,
+            host_.registry().AdmitLane("thread-1", &token_copy));
+
+  reply = Call(
+      R"({"id":2,"method":"Magican.revokeLane","params":{"lane":"thread-1"}})");
+  EXPECT_EQ(true, reply.FindBoolByDottedPath("result.revoked"));
+  EXPECT_EQ(LaneAdmission::kRefused,
+            host_.registry().AdmitLane("thread-1", &token_copy));
+
+  reply = Call(R"({"id":3,"method":"Magican.grantUnscoped"})");
+  EXPECT_TRUE(reply.FindStringByDottedPath("result.token")) << reply;
+  EXPECT_EQ(60000, reply.FindIntByDottedPath("result.expiresInMs"));
+}
+
+TEST_F(MagicanAutomationSessionTest, ControlConnectionSeesNoTabs) {
+  host_.AddTab(1, "https://example.com/");
+  Hello("magician", "null");
+  for (const char* method :
+       {"Target.getTargets", "Target.attachToTarget", "Target.createTarget",
+        "Target.closeTarget", "Target.setDiscoverTargets"}) {
+    base::DictValue reply =
+        Call(base::StrCat({R"({"id":5,"method":")", method,
+                           R"(","params":{"targetId":"T1"}})"}));
+    EXPECT_EQ(kErrorMethodNotAllowed, ErrorCode(reply)) << method;
+  }
+  EXPECT_TRUE(host_.channels.empty());
+}
+
+TEST_F(MagicanAutomationSessionTest, OnlyMagicianGrants) {
+  Hello("agent-browser", R"("thread-1")");
+  for (const char* method :
+       {"Magican.grantLane", "Magican.revokeLane", "Magican.grantUnscoped"}) {
+    base::DictValue reply =
+        Call(base::StrCat({R"({"id":5,"method":")", method,
+                           R"(","params":{"lane":"thread-1"}})"}));
+    EXPECT_EQ(kErrorMethodNotAllowed, ErrorCode(reply)) << method;
+  }
+  EXPECT_EQ(LaneAdmission::kUngranted,
+            host_.registry().AdmitLane("thread-1", nullptr));
+}
+
+TEST_F(MagicanAutomationSessionTest, UnscopedHelloNeedsAGrantOnceGrantsExist) {
+  // Transition: before Magician grants unscoped access at all, SD1's claim
+  // still works.
+  Hello("magicvault", "null");
+
+  const std::string token =
+      host_.registry().GrantUnscoped(base::TimeTicks::Now());
+  CreateSession();
+  EXPECT_EQ(kErrorHelloRequired,
+            ErrorCode(Call(R"({"id":0,"method":"Magican.hello","params":)"
+                           R"({"protocol":0,"client":"magicvault",)"
+                           R"("lane":null}})")));
+  CreateSession();
+  Hello("magicvault", R"(null,"token":")" + token + R"(")");
+  // Single use.
+  CreateSession();
+  EXPECT_EQ(kErrorHelloRequired,
+            ErrorCode(Call(R"({"id":0,"method":"Magican.hello","params":)"
+                           R"({"protocol":0,"client":"magicvault",)"
+                           R"("lane":null,"token":")" +
+                           token + R"("}})")));
 }
 
 // DM1, contract §Scope.
