@@ -7,8 +7,11 @@
 #include <utility>
 
 #include "base/functional/bind.h"
+#include "base/location.h"
 #include "base/notreached.h"
+#include "base/time/time.h"
 #include "chrome/browser/magican/automation/lane_registry.h"
+#include "chrome/browser/magican/overlay/automation_overlay_controls.h"
 #include "components/tabs/public/tab_interface.h"
 #include "content/public/browser/web_contents.h"
 #include "ui/gfx/geometry/point_f.h"
@@ -17,6 +20,8 @@
 namespace magican {
 
 namespace {
+
+constexpr auto kControlActionTimeout = base::Seconds(10);
 
 content::WebContents* GetContents(automation::TabKey tab) {
   tabs::TabInterface* tab_interface = tabs::TabHandle(tab).Get();
@@ -111,8 +116,9 @@ mojom::OverlayRectPtr EffectBounds(const automation::LaneCommand& command) {
 }  // namespace
 
 AutomationOverlayLaneObserver::AutomationOverlayLaneObserver(
-    automation::LaneRegistry& registry)
-    : registry_(registry) {
+    automation::LaneRegistry& registry,
+    ControlRequestHandler request_control)
+    : registry_(registry), request_control_(std::move(request_control)) {
   registry_->observers().AddStatusObserver(this);
   registry_->observers().AddCommandObserver(this);
 }
@@ -120,28 +126,30 @@ AutomationOverlayLaneObserver::AutomationOverlayLaneObserver(
 AutomationOverlayLaneObserver::~AutomationOverlayLaneObserver() {
   registry_->observers().RemoveCommandObserver(this);
   registry_->observers().RemoveStatusObserver(this);
-  for (const auto& [tab, contents] : displayed_tabs_) {
-    if (auto* controller = FindController(contents.get())) {
-      controller->Clear();
-    }
+  while (!displayed_tabs_.empty()) {
+    ClearTab(displayed_tabs_.begin()->first);
   }
 }
 
-void AutomationOverlayLaneObserver::SetControlRequestHandler(
-    ControlRequestHandler handler,
-    bool control_connection_available) {
-  control_request_handler_ = std::move(handler);
-  control_connection_available_ = control_connection_available;
+void AutomationOverlayLaneObserver::SetControlConnectionAvailable(
+    bool available) {
+  if (control_connection_available_ == available) {
+    return;
+  }
+  control_connection_available_ = available;
   for (const auto& [tab, contents] : displayed_tabs_) {
-    if (auto* controller = FindController(contents.get())) {
-      controller->SetControlRequestHandler(HandlerForTab(tab),
-                                           control_connection_available_);
+    const std::optional<std::string> lane = registry_->LaneOf(tab);
+    if (lane && contents) {
+      if (const auto* status = registry_->observers().GetStatus(*lane)) {
+        UpdateControls(tab, contents.get(), *status);
+      }
     }
   }
 }
 
 void AutomationOverlayLaneObserver::OnLaneStatusChanged(
     const automation::LaneStatus& status) {
+  pending_controls_.erase(status.lane);
   for (automation::TabKey tab : registry_->OwnedTabs(status.lane)) {
     UpdateTab(tab, status);
   }
@@ -149,6 +157,7 @@ void AutomationOverlayLaneObserver::OnLaneStatusChanged(
 
 void AutomationOverlayLaneObserver::OnLaneStatusCleared(
     const std::string& lane) {
+  pending_controls_.erase(lane);
   for (automation::TabKey tab : registry_->OwnedTabs(lane)) {
     ClearTab(tab);
   }
@@ -206,25 +215,72 @@ void AutomationOverlayLaneObserver::UpdateTab(
     displayed_tabs_.insert_or_assign(tab, contents->GetWeakPtr());
     auto* controller =
         AutomationOverlayController::GetOrCreateForWebContents(contents);
-    controller->Update(status.lane, status.execution_id,
-                       ToOverlayState(status));
-    controller->SetControlRequestHandler(HandlerForTab(tab),
-                                         control_connection_available_);
+    controller->Update(ToOverlayState(status));
+    UpdateControls(tab, contents, status);
   }
 }
 
-AutomationOverlayController::ControlRequestHandler
-AutomationOverlayLaneObserver::HandlerForTab(automation::TabKey tab) const {
-  if (control_request_handler_.is_null()) {
-    return {};
+void AutomationOverlayLaneObserver::UpdateControls(
+    automation::TabKey tab,
+    content::WebContents* contents,
+    const automation::LaneStatus& status) {
+  if (request_control_.is_null()) {
+    return;
   }
-  return base::BindRepeating(
-      [](ControlRequestHandler handler, automation::TabKey tab,
-         std::string_view lane, std::string_view execution_id,
-         mojom::OverlayControlAction action) {
-        return handler.Run(tab, lane, execution_id, action);
-      },
-      control_request_handler_, tab);
+  auto* controls =
+      AutomationOverlayControls::GetOrCreateForWebContents(contents);
+  controls->Present(
+      ToOverlayState(status),
+      control_connection_available_ && !pending_controls_.contains(status.lane),
+      base::BindRepeating(&AutomationOverlayLaneObserver::RequestControl,
+                          weak_factory_.GetWeakPtr(), tab, status.lane,
+                          status.execution_id));
+}
+
+void AutomationOverlayLaneObserver::RefreshLaneControls(
+    const std::string& lane) {
+  const auto* status = registry_->observers().GetStatus(lane);
+  if (!status) {
+    return;
+  }
+  for (automation::TabKey tab : registry_->OwnedTabs(lane)) {
+    auto displayed = displayed_tabs_.find(tab);
+    if (displayed != displayed_tabs_.end() && displayed->second) {
+      UpdateControls(tab, displayed->second.get(), *status);
+    }
+  }
+}
+
+void AutomationOverlayLaneObserver::RequestControl(
+    automation::TabKey tab,
+    const std::string& lane,
+    const std::string& execution_id,
+    automation::ExecutionControlAction action) {
+  if (!control_connection_available_ || pending_controls_.contains(lane) ||
+      !registry_->RunIsOpen(lane) || !registry_->IsOwned(lane, tab)) {
+    return;
+  }
+  const auto* status = registry_->observers().GetStatus(lane);
+  if (!status || status->execution_id != execution_id ||
+      !AutomationOverlayControls::IsActionAllowed(ToOverlayState(*status),
+                                                  action) ||
+      !request_control_.Run(lane, execution_id, action)) {
+    return;
+  }
+
+  auto timer = std::make_unique<base::OneShotTimer>();
+  timer->Start(
+      FROM_HERE, kControlActionTimeout,
+      base::BindOnce(&AutomationOverlayLaneObserver::ClearPendingControl,
+                     weak_factory_.GetWeakPtr(), lane));
+  pending_controls_.emplace(lane, std::move(timer));
+  RefreshLaneControls(lane);
+}
+
+void AutomationOverlayLaneObserver::ClearPendingControl(
+    const std::string& lane) {
+  pending_controls_.erase(lane);
+  RefreshLaneControls(lane);
 }
 
 void AutomationOverlayLaneObserver::ClearTab(automation::TabKey tab) {
@@ -233,6 +289,12 @@ void AutomationOverlayLaneObserver::ClearTab(automation::TabKey tab) {
       displayed != displayed_tabs_.end()) {
     if (auto* controller = FindController(displayed->second.get())) {
       controller->Clear();
+    }
+    if (content::WebContents* contents = displayed->second.get()) {
+      if (auto* controls =
+              AutomationOverlayControls::FromWebContents(contents)) {
+        controls->Clear();
+      }
     }
     displayed_tabs_.erase(displayed);
   }

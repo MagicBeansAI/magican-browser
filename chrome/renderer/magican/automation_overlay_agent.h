@@ -5,17 +5,14 @@
 #ifndef CHROME_RENDERER_MAGICAN_AUTOMATION_OVERLAY_AGENT_H_
 #define CHROME_RENDERER_MAGICAN_AUTOMATION_OVERLAY_AGENT_H_
 
-#include <stdint.h>
-
 #include <string_view>
 
 #include "base/memory/weak_ptr.h"
 #include "chrome/common/magican/automation_overlay.mojom.h"
 #include "content/public/renderer/render_frame_observer.h"
 #include "mojo/public/cpp/bindings/associated_receiver.h"
-#include "mojo/public/cpp/bindings/associated_remote.h"
 #include "mojo/public/cpp/bindings/pending_associated_receiver.h"
-#include "v8/include/v8.h"
+#include "v8/include/v8-forward.h"
 
 namespace blink {
 class AssociatedInterfaceRegistry;
@@ -37,12 +34,6 @@ class AutomationOverlayAgent final : public content::RenderFrameObserver,
   void Bind(
       mojo::PendingAssociatedReceiver<mojom::AutomationOverlayAgent> receiver);
   void OnDisconnect();
-  v8::Isolate* GetIsolate() const;
-  void RequestAction(std::string_view action,
-                     bool is_trusted,
-                     uint64_t revision);
-  static void RequestActionFromScript(
-      const v8::FunctionCallbackInfo<v8::Value>& args);
   bool EnsureScript();
   void RunScript(std::string_view script);
 
@@ -51,17 +42,9 @@ class AutomationOverlayAgent final : public content::RenderFrameObserver,
   void DidCreateNewDocument() override;
   void WillReleaseScriptContext(v8::Local<v8::Context> context,
                                 int world_id) override;
-  void DidCreateScriptContext(v8::Local<v8::Context> context,
-                              int world_id) override;
 
   // mojom::AutomationOverlayAgent:
-  void BindHost(mojo::PendingAssociatedRemote<mojom::AutomationOverlayHost>
-                    host) override;
-  void Update(mojom::OverlayState state,
-              bool effects_enabled,
-              bool controls_enabled,
-              bool action_pending,
-              uint64_t revision) override;
+  void Update(mojom::OverlayState state, bool effects_enabled) override;
   void ShowEffect(mojom::OverlayAction action,
                   mojom::OverlayEffectPhase phase,
                   mojom::OverlayRectPtr rect) override;
@@ -69,7 +52,6 @@ class AutomationOverlayAgent final : public content::RenderFrameObserver,
 
   bool script_installed_ = false;
   mojo::AssociatedReceiver<mojom::AutomationOverlayAgent> receiver_{this};
-  mojo::AssociatedRemote<mojom::AutomationOverlayHost> host_;
   base::WeakPtrFactory<AutomationOverlayAgent> weak_factory_{this};
 };
 

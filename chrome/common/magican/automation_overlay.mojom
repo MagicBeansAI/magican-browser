@@ -34,14 +34,6 @@ enum OverlayEffectPhase {
   kFailed,
 };
 
-enum OverlayControlAction {
-  kStop,
-  kCancel,
-  kResume,
-  kDone,
-  kKeepTrying,
-};
-
 // Top-frame viewport coordinates in CSS pixels.
 struct OverlayRect {
   float x;
@@ -50,20 +42,9 @@ struct OverlayRect {
   float height;
 };
 
-// A document-scoped request from the closed-shadow overlay. The browser
-// validates the document, lane ownership, input provenance and action.
-interface AutomationOverlayHost {
-  RequestAction(OverlayControlAction action, bool is_trusted, uint64 revision);
-};
-
 // Browser-owned display channel for an active primary document.
 interface AutomationOverlayAgent {
-  BindHost(pending_associated_remote<AutomationOverlayHost> host);
-  Update(OverlayState state,
-         bool effects_enabled,
-         bool controls_enabled,
-         bool action_pending,
-         uint64 revision);
+  Update(OverlayState state, bool effects_enabled);
   ShowEffect(OverlayAction action, OverlayEffectPhase phase, OverlayRect? rect);
   Clear();
 };

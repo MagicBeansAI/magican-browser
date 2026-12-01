@@ -7,6 +7,7 @@
 
 #include <cstdint>
 #include <map>
+#include <memory>
 #include <optional>
 #include <string>
 #include <string_view>
@@ -14,6 +15,7 @@
 #include "base/functional/callback.h"
 #include "base/memory/raw_ref.h"
 #include "base/memory/weak_ptr.h"
+#include "base/timer/timer.h"
 #include "chrome/browser/magican/automation/lane_observers.h"
 #include "chrome/browser/magican/overlay/automation_overlay_controller.h"
 
@@ -28,19 +30,16 @@ class AutomationOverlayLaneObserver final
       public automation::LaneCommandObserver {
  public:
   using ControlRequestHandler =
-      base::RepeatingCallback<bool(automation::TabKey,
-                                   std::string_view,
-                                   std::string_view,
-                                   mojom::OverlayControlAction)>;
+      base::RepeatingCallback<bool(std::string_view lane,
+                                   std::string_view execution_id,
+                                   automation::ExecutionControlAction action)>;
 
-  explicit AutomationOverlayLaneObserver(automation::LaneRegistry& registry);
+  explicit AutomationOverlayLaneObserver(
+      automation::LaneRegistry& registry,
+      ControlRequestHandler request_control = {});
   ~AutomationOverlayLaneObserver() override;
 
-  // The per-tab handler must check that `tab` is still owned by `lane`, that
-  // `execution_id` is current, and then request the action from C2's host.
-  // Install it only after both the WorldGuard and V8 inspector fences land.
-  void SetControlRequestHandler(ControlRequestHandler handler,
-                                bool control_connection_available);
+  void SetControlConnectionAvailable(bool available);
 
  private:
   struct PendingCommand {
@@ -62,16 +61,26 @@ class AutomationOverlayLaneObserver final
                               const std::optional<std::string>& error) override;
 
   void UpdateTab(automation::TabKey tab, const automation::LaneStatus& status);
+  void UpdateControls(automation::TabKey tab,
+                      content::WebContents* contents,
+                      const automation::LaneStatus& status);
+  void RefreshLaneControls(const std::string& lane);
+  void RequestControl(automation::TabKey tab,
+                      const std::string& lane,
+                      const std::string& execution_id,
+                      automation::ExecutionControlAction action);
+  void ClearPendingControl(const std::string& lane);
   void ClearTab(automation::TabKey tab);
-  AutomationOverlayController::ControlRequestHandler HandlerForTab(
-      automation::TabKey tab) const;
-
   const raw_ref<automation::LaneRegistry> registry_;
   std::map<automation::TabKey, base::WeakPtr<content::WebContents>>
       displayed_tabs_;
   std::map<automation::TabKey, PendingCommand> pending_commands_;
-  ControlRequestHandler control_request_handler_;
+  // Genuine status pushes acknowledge requests. Other display updates only
+  // re-read this state. A lane has at most one request in flight.
+  std::map<std::string, std::unique_ptr<base::OneShotTimer>> pending_controls_;
+  ControlRequestHandler request_control_;
   bool control_connection_available_ = false;
+  base::WeakPtrFactory<AutomationOverlayLaneObserver> weak_factory_{this};
 };
 
 }  // namespace magican

@@ -18,7 +18,32 @@ source_set("overlay") {
 
   deps = [
     "//chrome/browser/profiles:profile",
-    "//third_party/blink/public/common",
+    "//third_party/blink/public/common:headers",
+    "//url",
+  ]
+}
+
+source_set("controls") {
+  sources = [
+    "automation_overlay_controls.cc",
+    "automation_overlay_controls.h",
+  ]
+
+  public_deps = [
+    "//base",
+    "//chrome/browser/magican/automation:core",
+    "//chrome/common:mojo_bindings",
+    "//content/public/browser",
+    "//ui/views",
+  ]
+
+  deps = [
+    "//chrome/app:generated_resources",
+    "//chrome/browser/ui/views/frame:browser_view_header",
+    "//components/tabs:public",
+    "//ui/base",
+    "//ui/base/mojom:ui_base_types",
+    "//ui/gfx/geometry",
     "//url",
   ]
 }
@@ -51,7 +76,28 @@ source_set("lane_observer") {
   ]
 
   deps = [
+    ":controls",
     "//components/tabs:public",
     "//ui/gfx/geometry",
+  ]
+}
+
+source_set("interactive_ui_tests") {
+  testonly = true
+  sources = [ "automation_overlay_controls_interactive_uitest.cc" ]
+
+  deps = [
+    ":controls",
+    ":lane_observer",
+    "//base/test:test_support",
+    "//chrome/browser/tab_list",
+    "//chrome/test:test_support",
+    "//chrome/test:test_support_ui",
+    "//components/tabs:public",
+    "//content/test:test_support",
+    "//net:test_support",
+    "//ui/base:test_support",
+    "//ui/gfx/geometry",
+    "//ui/views",
   ]
 }

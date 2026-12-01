@@ -261,14 +261,25 @@ void BrowserAutomationHost::CaptureContextualAssistTab(
                                              std::move(reply));
 }
 
+base::CallbackListSubscription BrowserAutomationHost::AddControlConnectionObserver(
+    base::RepeatingCallback<void(bool)> callback) {
+  return control_connection_observers_.Add(std::move(callback));
+}
+
 void BrowserAutomationHost::OnControlSessionOpened(
     AutomationSession* session) {
+  const bool already_connected = HasControlConnection();
   control_sessions_.push_back(session);
+  if (!already_connected) {
+    control_connection_observers_.Notify(true);
+  }
 }
 
 void BrowserAutomationHost::OnControlSessionClosed(
     AutomationSession* session) {
-  std::erase(control_sessions_, session);
+  if (std::erase(control_sessions_, session) && !HasControlConnection()) {
+    control_connection_observers_.Notify(false);
+  }
 }
 
 Profile* BrowserAutomationHost::GetAutomationProfile() {
