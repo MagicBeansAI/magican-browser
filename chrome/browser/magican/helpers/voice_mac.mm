@@ -28,6 +28,7 @@
 #include "base/strings/string_view_util.h"
 #include "base/strings/sys_string_conversions.h"
 #include "base/synchronization/lock.h"
+#include "chrome/browser/magican/helpers/speech_executable_mac.h"
 
 #if defined(MAGICAN_HELPER_HAS_VOICE)
 extern "C" {
@@ -101,11 +102,6 @@ std::optional<Duty> ParseDuty(std::string_view name) {
     return Duty::kSpeech;
   }
   return std::nullopt;
-}
-
-NSURL* SpeechExecutable() {
-  return [NSBundle.mainBundle.executableURL.URLByDeletingLastPathComponent
-      URLByAppendingPathComponent:@"magician-macos-speech-helper.bin"];
 }
 
 class SpeechJob : public base::RefCountedThreadSafe<SpeechJob> {

@@ -4,6 +4,7 @@
 
 #include <string>
 #include <string_view>
+#include <utility>
 
 #include "base/files/file_path.h"
 #include "base/files/file_util.h"
@@ -97,6 +98,10 @@ TEST(HostGatewayTest, EnforcesEachRouteBudgetBeforeReadingTheBody) {
   EXPECT_FALSE(fits("/host/apps/android/action", "262145"));
   EXPECT_TRUE(fits("/host/speech/transcribe", "41943040"));
   EXPECT_FALSE(fits("/host/speech/synthesize", "41943041"));
+  EXPECT_FALSE(
+      ParseGatewayRequestHead("GET /host/speech/transcribe HTTP/1.1\r\n"
+                              "Content-Length: 524289\r\n\r\n")
+          .has_value());
   EXPECT_TRUE(fits("/host/anything", "524288"));
   EXPECT_FALSE(fits("/host/anything", "524289"));
 
@@ -145,6 +150,21 @@ TEST(HostGatewayTest, PreservesExactExemptionsAndBothMessagesHeaders) {
                   "x-magician-imessage-token: messages\r\n\r\n"));
   EXPECT_FALSE(IsCheckedHostRoute("GET", "/health"));
   EXPECT_FALSE(IsCheckedHostRoute("POST", "/host/imessage/query"));
+}
+
+TEST(HostGatewayTest, SpeechRoutesStayForwardedAndTokenGated) {
+  for (const auto& [method, path] :
+       {std::pair{"GET", "/host/speech/status"},
+        std::pair{"POST", "/host/speech/transcribe"},
+        std::pair{"POST", "/host/speech/synthesize"}}) {
+    EXPECT_FALSE(IsCheckedHostRoute(method, path));
+    const std::string request =
+        base::StrCat({method, " ", path, " HTTP/1.1\r\n\r\n"});
+    const auto head = ParseGatewayRequestHead(request);
+    ASSERT_TRUE(head);
+    EXPECT_EQ(AdmitGatewayRequest(*head, "host", "messages"),
+              RequestAdmission::kHostToken);
+  }
 }
 
 TEST(HostGatewayTest, NativeGroup3ValidationKeepsRoutesForwarded) {

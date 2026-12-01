@@ -48,6 +48,7 @@
 #include "chrome/browser/magican/helpers/checkpoint_capture_stage.h"
 #include "chrome/browser/magican/helpers/desktop_duties.h"
 #include "chrome/browser/magican/helpers/helper_permissions.h"
+#include "chrome/browser/magican/helpers/host_speech_bridge.h"
 #include "chrome/browser/magican/helpers/socket.h"
 #include "chrome/browser/magican/helpers/voice_checkpoint.h"
 #include "chrome/browser/magican/helpers/voice_gesture_mac.h"
@@ -322,6 +323,8 @@ bool Supervise(Channel& channel,
   if (connected) {
     connected = voice.Start(request_voice);
   }
+  HostSpeechClient host_speech(/*status_slot=*/false);
+  HostSpeechClient speech_status(/*status_slot=*/true);
 
   auto next_ping = base::TimeTicks::Now() + kPingInterval;
   const auto forward_duty = [&request_voice](DesktopRequest& request) {
@@ -365,6 +368,10 @@ bool Supervise(Channel& channel,
     return result;
   };
   while (connected && !ControlClosed(control_fd)) {
+    if (!speech_status.Poll(channel, request_voice) ||
+        !host_speech.Poll(channel, request_voice)) {
+      break;
+    }
     if (duty_queue) {
       if (auto request = duty_queue->Take()) {
         if (base::TimeTicks::Now() >= request->expires) {
@@ -401,7 +408,8 @@ bool Supervise(Channel& channel,
       break;
     }
     if (base::TimeTicks::Now() < next_ping) {
-      auto receive_deadline = next_ping;
+      auto receive_deadline =
+          std::min(next_ping, base::TimeTicks::Now() + base::Milliseconds(50));
       if (voice.active() || duty_queue) {
         receive_deadline = std::min(
             next_ping, base::TimeTicks::Now() + base::Milliseconds(15));
@@ -435,6 +443,8 @@ bool Supervise(Channel& channel,
   }
 
   disconnect_duties.RunAndReset();
+  host_speech.Disconnect();
+  speech_status.Disconnect();
   if (ControlClosed(control_fd)) {
     // A request of its own, with a fresh deadline, after the control FD has
     // canceled the heartbeat or acquisition. Use a distinct request ID.

@@ -38,6 +38,7 @@
 #include "chrome/browser/magican/helpers/desktop_duties.h"
 #include "chrome/browser/magican/host/forward_table.h"
 #include "chrome/browser/magican/host/host_gateway_request.h"
+#include "chrome/browser/magican/host/host_group2.h"
 #include "chrome/browser/magican/host/host_group3.h"
 #include "chrome/browser/magican/host/host_group4.h"
 #include "chrome/browser/magican/host/token_files.h"
@@ -365,7 +366,10 @@ void ServeConnection(base::ScopedFD fd,
     const auto end_of_head = request.find("\r\n\r\n");
     if (head && end_of_head != std::string::npos) {
       const auto body = std::string_view(request).substr(end_of_head + 4);
-      auto reply = ReplyForHostGroup3(head->method, head->path, body, wake);
+      auto reply = ReplyForHostGroup2(head->method, head->path, body, wake);
+      if (!reply) {
+        reply = ReplyForHostGroup3(head->method, head->path, body, wake);
+      }
       if (!reply) {
         reply = ReplyForHostGroup4(head->method, head->path, body, wake);
       }

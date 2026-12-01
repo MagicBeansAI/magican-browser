@@ -15,11 +15,13 @@
 #include "base/command_line.h"
 #include "base/files/file_path.h"
 #include "base/functional/bind.h"
+#include "base/functional/callback_helpers.h"
 #include "base/json/json_reader.h"
 #include "base/memory/ref_counted.h"
 #include "base/strings/string_number_conversions.h"
 #include "base/time/time.h"
 #include "chrome/browser/magican/helpers/desktop_duties.h"
+#include "chrome/browser/magican/helpers/host_speech_mac.h"
 #include "chrome/browser/magican/helpers/socket.h"
 #include "chrome/browser/magican/helpers/surfaces_mac.h"
 #include "chrome/browser/magican/helpers/voice_mac.h"
@@ -40,6 +42,10 @@ class HelperSession : public base::RefCountedThreadSafe<HelperSession> {
   std::optional<Message> Receive(base::TimeTicks deadline,
                                  bool* timed_out = nullptr) {
     return channel_.Receive(deadline, timed_out);
+  }
+
+  std::optional<SpeechFiles> ReceiveSpeechFiles(base::TimeTicks deadline) {
+    return channel_.ReceiveSpeechFiles(deadline);
   }
 
   bool Send(const Message& message, base::TimeTicks deadline) {
@@ -120,6 +126,14 @@ void Serve(const base::FilePath& path, int pid) {
   constexpr auto kBrowserIdleTimeout = base::Seconds(20);
   auto voice = VoiceSession::Create(
       base::BindRepeating(&HelperSession::PostEvent, session));
+  HostSpeechSession host_speech;
+  HostSpeechSession speech_status;
+  base::ScopedClosureRunner cancel_speech(base::BindOnce(
+      [](HostSpeechSession* media, HostSpeechSession* status) {
+        media->Cancel();
+        status->Cancel();
+      },
+      base::Unretained(&host_speech), base::Unretained(&speech_status)));
   auto idle_deadline = base::TimeTicks::Now() + kBrowserIdleTimeout;
   std::string draw_input;
   for (;;) {
@@ -165,6 +179,32 @@ void Serve(const base::FilePath& path, int pid) {
       }
       if (request->kind != Message::Kind::kRequest) {
         return;
+      }
+      if (request->name == "speech.prepare") {
+        const auto* name = request->payload.FindString("operation");
+        auto operation = name ? ParseHostSpeechOperation(*name) : std::nullopt;
+        auto& slot = operation == HostSpeechOperation::kStatus ? speech_status
+                                                               : host_speech;
+        const bool ready =
+            request->payload.size() == 1 && operation && slot.CanStart();
+        deadline = base::TimeTicks::Now() + kReplyTimeout;
+        Message reply{ready ? Message::Kind::kResult : Message::Kind::kError,
+                      request->id,
+                      {},
+                      {}};
+        if (!ready) {
+          reply.payload.Set("code", "speech_prepare_refused");
+        }
+        if (!session->Send(reply, deadline)) {
+          return;
+        }
+        if (ready) {
+          auto files = session->ReceiveSpeechFiles(deadline);
+          if (!files || !slot.Start(*operation, std::move(*files))) {
+            return;
+          }
+        }
+        continue;
       }
       if (request->name == "desktop.draw.part") {
         const auto& payload = request->payload;
@@ -218,6 +258,8 @@ void Serve(const base::FilePath& path, int pid) {
       deadline = base::TimeTicks::Now() + kReplyTimeout;
       Message reply{Message::Kind::kResult, request->id, {}, {}};
       if (request->name == "stop" && request->payload.empty()) {
+        host_speech.Cancel();
+        speech_status.Cancel();
         voice.reset();
         dispatch_sync(dispatch_get_main_queue(), ^{
           CloseSurfaces();
@@ -226,8 +268,21 @@ void Serve(const base::FilePath& path, int pid) {
         return;
       }
 
-      if (request->name.starts_with("voice.") ||
-          request->name == "helper.permissions") {
+      if (request->name == "speech.poll" || request->name == "speech.cancel") {
+        auto status_slot = request->payload.FindBool("status");
+        if (request->payload.size() != 1 || !status_slot) {
+          reply.kind = Message::Kind::kError;
+          reply.payload.Set("code", "invalid_speech_slot");
+        } else {
+          auto& slot = *status_slot ? speech_status : host_speech;
+          if (request->name == "speech.poll") {
+            reply = slot.Poll(request->id);
+          } else {
+            slot.Cancel();
+          }
+        }
+      } else if (request->name.starts_with("voice.") ||
+                 request->name == "helper.permissions") {
         reply = voice->Handle(*request);
       } else if (request->name.starts_with("surface.") ||
                  request->name.starts_with("desktop.") ||
