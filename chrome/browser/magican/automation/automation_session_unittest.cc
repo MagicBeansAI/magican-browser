@@ -364,9 +364,13 @@ TEST_F(MagicanAutomationSessionTest, WrongProtocolOrClientIsRefused) {
                            R"({"protocol":1,"client":"magicvault"}})")));
   CreateSession();
   closed_ = false;
-  EXPECT_EQ(kErrorHelloRequired,
-            ErrorCode(Call(R"({"id":0,"method":"Magican.hello","params":)"
-                           R"({"protocol":0,"client":"curl","lane":"x"}})")));
+  // Refused as an unknown client, not for the missing token (the client is
+  // checked first).
+  base::DictValue reply = Call(R"({"id":0,"method":"Magican.hello","params":)"
+                               R"({"protocol":0,"client":"curl","lane":"x"}})");
+  EXPECT_EQ(kErrorHelloRequired, ErrorCode(reply));
+  EXPECT_EQ("hello refused: unknown client",
+            *reply.FindStringByDottedPath("error.message"));
   EXPECT_TRUE(closed_);
 }
 
@@ -394,10 +398,14 @@ TEST_F(MagicanAutomationSessionTest, MagicianDaemonMayAlsoSpeakForMagicVault) {
   CreateSession(PeerIdentity::Verified("com.magicbeans.magician"));
   Hello("magician", R"("thread-1")");
   CreateSession(PeerIdentity::Verified("com.magicbeans.magician"));
-  EXPECT_EQ(kErrorHelloRequired,
-            ErrorCode(Call(R"({"id":0,"method":"Magican.hello","params":)"
-                           R"({"protocol":0,"client":"agent-browser",)"
-                           R"("lane":"thread-1"}})")));
+  // Refused on the signature, with a valid token: not for the token.
+  base::DictValue reply = Call(base::StrCat(
+      {R"({"id":0,"method":"Magican.hello","params":)",
+       R"({"protocol":0,"client":"agent-browser","lane":"thread-1",)",
+       R"("token":")", host_.registry().GrantLane("thread-1"), R"("}})"}));
+  EXPECT_EQ(kErrorHelloRequired, ErrorCode(reply));
+  EXPECT_EQ("hello refused: client does not match the peer's code signature",
+            *reply.FindStringByDottedPath("error.message"));
 }
 
 // Lane authority C (contract v1 draft).
@@ -420,10 +428,13 @@ TEST_F(MagicanAutomationSessionTest, GrantedLaneNeedsItsTokenInHello) {
 }
 
 TEST_F(MagicanAutomationSessionTest, TokenMustBeAString) {
-  EXPECT_EQ(kErrorHelloRequired,
-            ErrorCode(Call(R"({"id":0,"method":"Magican.hello","params":)"
-                           R"({"protocol":0,"client":"agent-browser",)"
-                           R"("lane":"thread-1","token":7}})")));
+  host_.registry().GrantLane("thread-1");
+  base::DictValue reply = Call(R"({"id":0,"method":"Magican.hello","params":)"
+                               R"({"protocol":0,"client":"agent-browser",)"
+                               R"("lane":"thread-1","token":7}})");
+  EXPECT_EQ(kErrorHelloRequired, ErrorCode(reply));
+  EXPECT_EQ("hello refused: token must be a string",
+            *reply.FindStringByDottedPath("error.message"));
   EXPECT_TRUE(closed_);
 }
 
