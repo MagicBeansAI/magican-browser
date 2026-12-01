@@ -49,9 +49,7 @@ bool IsWhatsAppDocument(content::RenderFrameHost* document) {
 PageSignalsHost::PageSignalsHost(content::RenderFrameHost* document,
                                  bool ambient,
                                  bool whatsapp)
-    : document_(document->GetWeakDocumentPtr()),
-      ambient_(ambient),
-      whatsapp_(whatsapp) {}
+    : document_(document->GetWeakDocumentPtr()), duties_(ambient, whatsapp) {}
 
 PageSignalsHost::~PageSignalsHost() = default;
 
@@ -61,16 +59,22 @@ void PageSignalsHost::Start() {
     return;
   }
   document->GetRemoteAssociatedInterfaces()->GetInterface(&agent_);
-  agent_->Start(ambient_, whatsapp_,
-                ambient_ ? std::string(AmbientScript()) : std::string(),
-                whatsapp_ ? std::string(WhatsAppScript()) : std::string(),
+  const bool ambient = duties_.ambient();
+  const bool whatsapp = duties_.whatsapp();
+  agent_->Start(ambient, whatsapp,
+                ambient ? std::string(AmbientScript()) : std::string(),
+                whatsapp ? std::string(WhatsAppScript()) : std::string(),
                 receiver_.BindNewEndpointAndPassRemote());
 }
 
 void PageSignalsHost::ApplyWhatsApp(RingApply decision) {
-  if (whatsapp_ && agent_.is_bound() && BoundPrimaryDocument()) {
+  if (duties_.whatsapp() && agent_.is_bound() && BoundPrimaryDocument()) {
     agent_->ApplyWhatsApp(ToMojom(decision));
   }
+}
+
+void PageSignalsHost::StandDown(bool ambient_dormant, bool whatsapp_dormant) {
+  duties_.StandDown(ambient_dormant, whatsapp_dormant);
 }
 
 content::RenderFrameHost* PageSignalsHost::BoundPrimaryDocument() {
@@ -83,7 +87,7 @@ content::RenderFrameHost* PageSignalsHost::BoundPrimaryDocument() {
 
 void PageSignalsHost::AmbientSignal(base::DictValue signal) {
   content::RenderFrameHost* document = BoundPrimaryDocument();
-  if (!ambient_ || !document) {
+  if (!duties_.ambient() || !document) {
     return;
   }
   // The script names location.href's origin; the browser's committed URL
@@ -100,7 +104,7 @@ void PageSignalsHost::AmbientSignal(base::DictValue signal) {
 
 void PageSignalsHost::WhatsAppRing(base::DictValue ring) {
   content::RenderFrameHost* document = BoundPrimaryDocument();
-  if (!whatsapp_ || !document || !IsWhatsAppDocument(document)) {
+  if (!duties_.whatsapp() || !document || !IsWhatsAppDocument(document)) {
     return;
   }
   if (std::optional<RingMessage> message = RingMessageFromPage(ring)) {
@@ -110,7 +114,7 @@ void PageSignalsHost::WhatsAppRing(base::DictValue ring) {
 
 void PageSignalsHost::WhatsAppIgnore() {
   content::RenderFrameHost* document = BoundPrimaryDocument();
-  if (whatsapp_ && document && IsWhatsAppDocument(document)) {
+  if (duties_.whatsapp() && document && IsWhatsAppDocument(document)) {
     GetWhatsAppCallController().OnPageIgnore();
   }
 }

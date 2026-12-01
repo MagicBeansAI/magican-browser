@@ -138,16 +138,17 @@ void PageSignalsTabHelper::SyncDormancy() {
     return;
   }
   content::BrowserContext* context = web_contents()->GetBrowserContext();
-  const bool ambient_dormant = IsDutyDormant(context, SignalsDuty::kAmbient);
-  const bool whatsapp_dormant = IsDutyDormant(context, SignalsDuty::kWhatsApp);
-  const bool stood_down = (ambient_dormant && !ambient_dormant_) ||
-                          (whatsapp_dormant && !whatsapp_dormant_);
-  ambient_dormant_ = ambient_dormant;
-  whatsapp_dormant_ = whatsapp_dormant;
-  if (stood_down) {
-    // The page's scripts keep running until it navigates, but nothing they
-    // report is taken any more.
-    host_.reset();
+  ambient_dormant_ = IsDutyDormant(context, SignalsDuty::kAmbient);
+  whatsapp_dormant_ = IsDutyDormant(context, SignalsDuty::kWhatsApp);
+  if (host_) {
+    // Only a duty the extension took over stops: its script keeps running
+    // until the page navigates, but nothing it reports is taken. The other
+    // duty keeps its script and endpoints. With neither left, the binding
+    // goes.
+    host_->StandDown(ambient_dormant_, whatsapp_dormant_);
+    if (!host_->serves_any()) {
+      host_.reset();
+    }
   }
   // Any change starts the call state from empty and resyncs the infobar on
   // every tab.

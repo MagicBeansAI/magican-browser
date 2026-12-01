@@ -64,9 +64,10 @@ class PageSignalsTabHelper
   // Shows, replaces or hides the call infobar to match the controller.
   void SyncInfoBar();
   void RemoveInfoBar();
-  // Re-reads the extensions' content scripts; drops the binding when a duty
-  // it serves became dormant, and tells the call controller (which resyncs
-  // every tab's infobar when that changes anything).
+  // Re-reads the extensions' content scripts; stops on the bound page only
+  // the duties that became dormant (the binding goes once none is left), and
+  // tells the call controller (which resyncs every tab's infobar when that
+  // changes anything).
   void SyncDormancy();
 
   // content::WebContentsObserver:

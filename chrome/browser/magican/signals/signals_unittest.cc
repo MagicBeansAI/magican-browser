@@ -12,6 +12,7 @@
 #include "base/test/task_environment.h"
 #include "base/values.h"
 #include "chrome/browser/magican/signals/ambient_collector.h"
+#include "chrome/browser/magican/signals/page_duties.h"
 #include "chrome/browser/magican/signals/whatsapp_call_controller.h"
 #include "chrome/browser/magican/signals/whatsapp_ring.h"
 #include "testing/gtest/include/gtest/gtest.h"
@@ -395,6 +396,47 @@ TEST(MagicanSignalsTest, DormancyStartsFromEmptyState) {
   EXPECT_FALSE(controller.polling());
   controller.OnPageRing(PageRing("incoming", "Ada"));
   EXPECT_TRUE(controller.ShouldShowOffer());
+}
+
+// A WhatsApp Web page serves both duties. Enabling an extension that
+// declares only ambient_browsing.js stops ambient capture there and keeps
+// the call watch (swap-codex-P1signals-r1, Important 1).
+TEST(MagicanSignalsTest, AmbientOnlyExtensionKeepsTheWhatsAppDuty) {
+  PageDuties duties(/*ambient=*/true, /*whatsapp=*/true);
+  duties.StandDown(/*ambient_dormant=*/true, /*whatsapp_dormant=*/false);
+  EXPECT_FALSE(duties.ambient());
+  EXPECT_TRUE(duties.whatsapp());
+  EXPECT_TRUE(duties.any());
+
+  // Unloading the extension does not restart ambient capture on this page.
+  duties.StandDown(false, false);
+  EXPECT_FALSE(duties.ambient());
+  EXPECT_TRUE(duties.whatsapp());
+
+  // The other duty going too leaves nothing to bind.
+  duties.StandDown(false, true);
+  EXPECT_FALSE(duties.any());
+}
+
+// The reverse transition: an extension with only the WhatsApp scripts
+// stops the call watch and keeps ambient capture.
+TEST(MagicanSignalsTest, WhatsAppOnlyExtensionKeepsTheAmbientDuty) {
+  PageDuties duties(/*ambient=*/true, /*whatsapp=*/true);
+  duties.StandDown(/*ambient_dormant=*/false, /*whatsapp_dormant=*/true);
+  EXPECT_TRUE(duties.ambient());
+  EXPECT_FALSE(duties.whatsapp());
+  EXPECT_TRUE(duties.any());
+
+  duties.StandDown(false, false);
+  EXPECT_TRUE(duties.ambient());
+  EXPECT_FALSE(duties.whatsapp());
+
+  // An ambient-only page loses its one duty.
+  PageDuties ambient_page(/*ambient=*/true, /*whatsapp=*/false);
+  ambient_page.StandDown(false, true);
+  EXPECT_TRUE(ambient_page.any());
+  ambient_page.StandDown(true, false);
+  EXPECT_FALSE(ambient_page.any());
 }
 
 }  // namespace magican::signals

@@ -12,11 +12,13 @@ import("//extensions/buildflags/buildflags.gni")
 assert(!is_android)
 
 # The extension's state machines, without //content: the ring caps and plan,
-# the call state and the ambient queue. Unit tests build against this alone.
+# the call state, the ambient queue and what one document serves. Unit tests build against this alone.
 source_set("core") {
   sources = [
     "ambient_collector.cc",
     "ambient_collector.h",
+    "page_duties.cc",
+    "page_duties.h",
     "whatsapp_call_controller.cc",
     "whatsapp_call_controller.h",
     "whatsapp_ring.cc",

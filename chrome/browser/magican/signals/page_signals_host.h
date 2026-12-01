@@ -6,6 +6,7 @@
 #define CHROME_BROWSER_MAGICAN_SIGNALS_PAGE_SIGNALS_HOST_H_
 
 #include "base/values.h"
+#include "chrome/browser/magican/signals/page_duties.h"
 #include "chrome/browser/magican/signals/whatsapp_ring.h"
 #include "chrome/common/magican/page_signals.mojom.h"
 #include "content/public/browser/weak_document_ptr.h"
@@ -23,8 +24,9 @@ namespace magican::signals {
 // controller (design-P1signals §2, "Host validation"). Reports count only
 // while the document is the bound primary main document; ambient signals
 // must name the document's own origin, and ring reports must come from
-// https://web.whatsapp.com. Owned by the tab's PageSignalsTabHelper, which
-// replaces it on every primary page change. UI thread.
+// https://web.whatsapp.com. A duty that an extension takes over stops here
+// alone; the other keeps reporting. Owned by the tab's PageSignalsTabHelper,
+// which replaces it on every primary page change. UI thread.
 class PageSignalsHost : public mojom::PageSignalsHost {
  public:
   PageSignalsHost(content::RenderFrameHost* document,
@@ -38,8 +40,12 @@ class PageSignalsHost : public mojom::PageSignalsHost {
   void Start();
   // Tells a WhatsApp page to apply `decision`; ignored on other pages.
   void ApplyWhatsApp(RingApply decision);
+  // See PageDuties::StandDown.
+  void StandDown(bool ambient_dormant, bool whatsapp_dormant);
 
-  bool whatsapp() const { return whatsapp_; }
+  bool whatsapp() const { return duties_.whatsapp(); }
+  // False once every duty it started with stood down.
+  bool serves_any() const { return duties_.any(); }
 
  private:
   // The bound document's frame while it is still the primary main
@@ -52,8 +58,7 @@ class PageSignalsHost : public mojom::PageSignalsHost {
   void WhatsAppIgnore() override;
 
   const content::WeakDocumentPtr document_;
-  const bool ambient_;
-  const bool whatsapp_;
+  PageDuties duties_;
   mojo::AssociatedRemote<mojom::PageSignalsAgent> agent_;
   mojo::AssociatedReceiver<mojom::PageSignalsHost> receiver_{this};
 };
