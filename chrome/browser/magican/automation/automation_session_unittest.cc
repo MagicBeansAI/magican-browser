@@ -332,7 +332,7 @@ TEST_F(MagicanAutomationSessionTest, WrongProtocolOrClientIsRefused) {
 
 // Lane authority B: a verified peer speaks only for its own clients.
 TEST_F(MagicanAutomationSessionTest, VerifiedPeerMayClaimOnlyItsClients) {
-  CreateSession(PeerIdentity::Verified("agent-browser"));
+  CreateSession(PeerIdentity::Verified("ai.magicbeans.magican.agent-browser"));
   base::DictValue reply =
       Call(R"({"id":0,"method":"Magican.hello","params":{"protocol":0,)"
            R"("client":"magician","lane":"thread-1"}})");
@@ -342,7 +342,7 @@ TEST_F(MagicanAutomationSessionTest, VerifiedPeerMayClaimOnlyItsClients) {
   EXPECT_TRUE(closed_);
   EXPECT_EQ(0, host_.registry().LiveConnections("thread-1"));
 
-  CreateSession(PeerIdentity::Verified("agent-browser"));
+  CreateSession(PeerIdentity::Verified("ai.magicbeans.magican.agent-browser"));
   closed_ = false;
   Hello("agent-browser", R"("thread-1")");
   EXPECT_FALSE(closed_);
