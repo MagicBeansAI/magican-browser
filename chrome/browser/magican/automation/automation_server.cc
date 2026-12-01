@@ -270,7 +270,7 @@ class AutomationServer::Acceptor {
         continue;
       }
       if (!PeerIsOwner(client.get())) {
-        LOG(WARNING) << "magican automation: refused a peer of another uid";
+        LOG(WARNING) << "magican automation: method=peer_check code=uid_refused";
         continue;
       }
       // Lane authority B: only our own signed clients, unless the developer
@@ -385,7 +385,7 @@ class AutomationServer::Connection {
       }
       if (result == NulFrameReader::Result::kOverflow) {
         // Contract §Framing: an oversize message closes the connection.
-        LOG(WARNING) << "magican automation: oversize message, closing";
+        LOG(WARNING) << "magican automation: method=frame code=oversize";
         break;
       }
     }
@@ -444,7 +444,7 @@ class AutomationServer::Connection {
     if (queued_bytes_ > kMaxQueuedOutboundBytes) {
       if (!overflowed_) {
         overflowed_ = true;
-        LOG(WARNING) << "magican automation: client is not reading, closing";
+        LOG(WARNING) << "magican automation: method=outbound code=queue_limit";
         // Posted: this runs inside the session, which closing destroys.
         base::SequencedTaskRunner::GetCurrentDefault()->PostTask(
             FROM_HERE,
@@ -489,7 +489,7 @@ class AutomationServer::Connection {
 
   void OnHelloTimeout() {
     if (!session_->hello_done()) {
-      LOG(WARNING) << "magican automation: no hello, closing";
+      LOG(WARNING) << "magican automation: method=Magican.hello code=timeout";
       // Deletes `this`.
       OnClosed();
     }

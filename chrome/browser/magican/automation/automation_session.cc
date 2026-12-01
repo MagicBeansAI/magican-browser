@@ -1750,7 +1750,7 @@ void AutomationSession::SendToClient(base::DictValue message) {
     // dropped.
     std::optional<int> id = message.FindInt("id");
     if (!id) {
-      LOG(WARNING) << "magican automation: dropped an oversize event";
+      LOG(WARNING) << "magican automation: method=outbound code=oversize_event";
       return;
     }
     const std::string* session_id = message.FindString("sessionId");
