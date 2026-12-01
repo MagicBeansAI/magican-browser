@@ -1019,6 +1019,12 @@ void AutomationSession::BindTab(int id, const base::DictValue& params) {
     SendError(id, kErrorInvalidParams, "lane and tabId are required");
     return;
   }
+  // Session ids are positive: anything else names no tab.
+  if (*tab_id <= 0) {
+    SendError(id, kErrorInvalidParams,
+              BindRefusalMessage(BindRefusal::kNoSuchTab));
+    return;
+  }
   // The user's click on Magician's page binds a tab to a run Magician
   // started: the lane must be granted.
   if (!host_->registry().IsGranted(*lane)) {
