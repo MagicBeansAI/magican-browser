@@ -341,10 +341,14 @@ void Serve(base::ScopedFD client,
   }
   // One Keychain dialog at a time, off this thread. Fetch and status
   // stay here so an unanswered prompt does not hold the accept loop.
+  // The worker takes an owned string. std::string's string_view
+  // constructor is explicit, so BindOnce will not convert the view, and
+  // the view dies with `bytes` when Serve returns.
   if (authorize_runner && IsAuthorizePayload(frame.payload)) {
+    std::string payload(frame.payload);
     authorize_runner->PostTask(
         FROM_HERE, base::BindOnce(&ServeAuthorize, std::move(client),
-                                  std::move(frame.payload),
+                                  std::move(payload),
                                   base::Unretained(state)));
     return;
   }
