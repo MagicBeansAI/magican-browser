@@ -74,6 +74,23 @@ class LoginKeychain : public SessionSource {
     // Background brokered reads do not pop a keychain prompt.
     return CopyGenericPassword(service, account, false);
   }
+
+  base::expected<std::optional<std::string>, std::string> Authorize(
+      std::string_view service,
+      std::string_view account) override {
+    // Edge, the macOS identity, and the Android owner anchor are not this
+    // dialog. One call reads one broker item and may prompt once. Fetch
+    // does not call this. The dialog blocks this connection only.
+    if (service != kEngineSessionService && service != kSetupAdminService) {
+      return base::unexpected(
+          std::string("The desktop credential store is unavailable"));
+    }
+    if (!IsKeychainAccount(account)) {
+      return base::unexpected(
+          std::string("The desktop credential store is unavailable"));
+    }
+    return CopyGenericPassword(service, account, true);
+  }
 };
 
 }  // namespace
@@ -372,6 +389,25 @@ LAContext* AuthenticationContext(bool allow_ui) {
   return context;
 }
 
+// A quiet read that needs the ACL dialog must not become a silent miss.
+// A prompted read that the user cancels is not success.
+std::string KeychainFailure(OSStatus status, bool allow_ui) {
+  const bool needs_user = status == errSecInteractionNotAllowed ||
+                          status == errSecAuthFailed ||
+                          status == errSecUserCanceled;
+  if (!allow_ui && needs_user) {
+    return std::string(kAuthorizationRequired);
+  }
+  if (allow_ui &&
+      (status == errSecUserCanceled || status == errSecAuthFailed)) {
+    return std::string("The keychain authorization was cancelled");
+  }
+  if (status == errSecInteractionNotAllowed) {
+    return std::string(kAuthorizationRequired);
+  }
+  return std::string("The desktop credential store is unavailable");
+}
+
 }  // namespace
 
 base::expected<std::optional<std::string>, std::string> CopyGenericPassword(
@@ -383,15 +419,23 @@ base::expected<std::optional<std::string>, std::string> CopyGenericPassword(
         std::string("The desktop credential store is unavailable"));
   }
   @autoreleasepool {
-    LAContext* context = AuthenticationContext(allow_ui);
-    NSDictionary* query = @{
+    NSMutableDictionary* query = [@{
       (id)kSecClass : (id)kSecClassGenericPassword,
       (id)kSecAttrService : base::SysUTF8ToNSString(service),
       (id)kSecAttrAccount : base::SysUTF8ToNSString(account),
       (id)kSecReturnData : @YES,
       (id)kSecMatchLimit : (id)kSecMatchLimitOne,
-      (id)kSecUseAuthenticationContext : context,
-    };
+    } mutableCopy];
+    if (allow_ui) {
+      query[(id)kSecUseAuthenticationContext] = AuthenticationContext(true);
+    } else {
+      // The Desktop stores legacy file-based items. LAContext's
+      // interactionNotAllowed alone does not cover that Keychain path.
+#pragma clang diagnostic push
+#pragma clang diagnostic ignored "-Wdeprecated-declarations"
+      query[(id)kSecUseAuthenticationUI] = (id)kSecUseAuthenticationUIFail;
+#pragma clang diagnostic pop
+    }
     CFTypeRef raw = nullptr;
     const OSStatus status =
         SecItemCopyMatching((__bridge CFDictionaryRef)query, &raw);
@@ -402,8 +446,7 @@ base::expected<std::optional<std::string>, std::string> CopyGenericPassword(
       if (raw) {
         CFRelease(raw);
       }
-      return base::unexpected(
-        std::string("The desktop credential store is unavailable"));
+      return base::unexpected(KeychainFailure(status, allow_ui));
     }
     NSData* data = CFBridgingRelease(raw);
     const base::span<const uint8_t> bytes = base::apple::NSDataToSpan(data);

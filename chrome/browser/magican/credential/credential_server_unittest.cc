@@ -35,6 +35,11 @@ class UnusedSessions : public SessionSource {
       std::string_view) override {
     return base::ok(std::optional<std::string>());
   }
+  base::expected<std::optional<std::string>, std::string> Authorize(
+      std::string_view,
+      std::string_view) override {
+    return base::unexpected(std::string(kAuthorizationRequired));
+  }
 };
 
 class UnusedTransport : public FetchTransport {

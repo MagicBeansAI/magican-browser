@@ -7,6 +7,7 @@
 
 #include <stddef.h>
 
+#include <optional>
 #include <string>
 #include <string_view>
 
@@ -70,6 +71,10 @@ std::string ReadRuntimeRoot(std::string_view on_disk);
 
 // Reads only the configured engine URL. Callers validate its scheme and origin.
 std::string ReadEngineBaseUrl(std::string_view on_disk);
+
+// Read the effective engine URL for trusted Settings. Missing configuration
+// uses the local daemon default. A malformed configured value is refused.
+std::optional<std::string> ReadSettingsEngineUrl(std::string_view on_disk);
 
 enum class FrameStatus {
   kOk,

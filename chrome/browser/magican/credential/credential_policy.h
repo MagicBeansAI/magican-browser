@@ -45,10 +45,16 @@ inline constexpr char kAndroidOwnerService[] =
 // Setup-admin header from onboarding.rs:25. The caller cannot set it.
 inline constexpr char kSetupTokenHeader[] = "x-magician-setup-token";
 
+// A quiet login-keychain read was refused because this process is not on
+// the item's ACL. The fetch is not sent. Settings performs one prompted
+// read per item; the secret is not returned.
+inline constexpr char kAuthorizationRequired[] = "authorization_required";
+
 bool IsNamedKeychainService(std::string_view service);
 
-// 64 lowercase hex characters. Engine and setup accounts are
-// `EngineKeychainAccount`. The browser derives that from the origin.
+// 64 lowercase hex characters. The engine-session account is
+// `EngineKeychainAccount`. The setup-admin account is
+// `SetupKeychainAccount`. The browser derives both from the origin.
 // A client-supplied account is rejected. Edge accounts are
 // `EdgeKeychainAccount` and are not this shape.
 bool IsKeychainAccount(std::string_view account);
@@ -96,6 +102,12 @@ std::string CanonicalEngineOrigin(const ApiOrigin& origin);
 
 // 64 lowercase hex, or empty when the origin cannot be hashed.
 std::string EngineKeychainAccount(const ApiOrigin& origin);
+
+// Desktop setup-admin account: blake3 of the WHATWG origin
+// (`CanonicalEdgeOrigin`, no `origin:` prefix). Default ports are omitted,
+// which is `Url::origin().ascii_serialization()`. Empty when that
+// serialization is empty or longer than one BLAKE3 chunk.
+std::string SetupKeychainAccount(const ApiOrigin& origin);
 
 // WHATWG origin serialization. Default ports are omitted.
 // `https://notes.example:443` is `https://notes.example`.

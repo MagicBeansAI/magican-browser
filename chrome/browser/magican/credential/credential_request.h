@@ -22,7 +22,14 @@ namespace magican::credential {
 class SessionSource {
  public:
   virtual ~SessionSource() = default;
+  // Quiet read. Does not prompt. `kAuthorizationRequired` means the item's
+  // ACL does not include this process.
   virtual base::expected<std::optional<std::string>, std::string> Read(
+      std::string_view service,
+      std::string_view account) = 0;
+  // One explicit Settings read. May show one keychain dialog. The caller
+  // wipes the blob and does not put it on the reply.
+  virtual base::expected<std::optional<std::string>, std::string> Authorize(
       std::string_view service,
       std::string_view account) = 0;
 };

@@ -169,6 +169,11 @@
 #include "components/spellcheck/common/spellcheck.mojom.h"
 #endif
 
+#if BUILDFLAG(IS_MAC)
+#include "chrome/browser/magican/settings_ui/server_settings_document.h"
+#include "chrome/common/magican_settings.mojom.h"
+#endif
+
 namespace chrome::internal {
 
 namespace {
@@ -471,6 +476,11 @@ void BindCredentialManager(
 void PopulateChromeFrameBinders(
     mojo::BinderMapWithContext<content::RenderFrameHost*>* map,
     content::RenderFrameHost* render_frame_host) {
+#if BUILDFLAG(IS_MAC)
+  // Magican: the binder independently verifies the committed Settings document.
+  map->Add<chrome::mojom::MagicanSettings>(
+      &magican::settings_ui::BindServerSettings);
+#endif
   map->Add<glic::mojom::WebClientHandler>(&glic::BindGlicWebClientHandler);
   // Defense in depth: privileged capability interfaces are not even registered
   // for a frame outside a privileged process, so a non-PWC frame cannot

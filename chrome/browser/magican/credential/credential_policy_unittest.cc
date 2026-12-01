@@ -88,6 +88,26 @@ TEST(MagicanCredentialPolicy, Blake3MatchesTheEmptyAndEngineAccounts) {
       ParseApiOrigin("https://notes.example");
   ASSERT_TRUE(omitted);
   EXPECT_EQ(EngineKeychainAccount(*omitted), EngineKeychainAccount(origin));
+  EXPECT_EQ(SetupKeychainAccount(origin),
+            "bd027d0b66663412fbc8767b5ffac2d440c6df3651bd8147ebce004ffc868dfa");
+  EXPECT_NE(SetupKeychainAccount(origin), EngineKeychainAccount(origin));
+}
+
+TEST(MagicanCredentialPolicy, SetupAccountUsesTheWhatwgOrigin) {
+  const std::optional<ApiOrigin> loopback = ParseApiOrigin("http://[::1]:80");
+  ASSERT_TRUE(loopback);
+  EXPECT_EQ(CanonicalEdgeOrigin(*loopback), "http://[::1]");
+  EXPECT_EQ(SetupKeychainAccount(*loopback),
+            "98667c156cbca899e96f3f25e91a6bb5d074ccd073ade638ddc2bccc0c2d3088");
+  EXPECT_NE(SetupKeychainAccount(*loopback), EngineKeychainAccount(*loopback));
+  const std::optional<ApiOrigin> local = ParseApiOrigin("http://localhost");
+  ASSERT_TRUE(local);
+  EXPECT_EQ(CanonicalEdgeOrigin(*local), "http://localhost");
+  EXPECT_EQ(SetupKeychainAccount(*local),
+            "164478359938ee04024eda043bebd4108998c01425410002eea8ba8b5517adbb");
+  const ApiOrigin custom{"https", "notes.example", 8443};
+  EXPECT_EQ(CanonicalEdgeOrigin(custom), CanonicalEngineOrigin(custom));
+  EXPECT_EQ(SetupKeychainAccount(custom), EngineKeychainAccount(custom));
 }
 
 TEST(MagicanCredentialPolicy, Blake3MatchesAcrossBlocksAndTreeBoundaries) {

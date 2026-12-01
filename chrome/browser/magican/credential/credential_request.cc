@@ -137,7 +137,11 @@ base::expected<std::optional<std::string>, std::string> LoadSession(
   base::expected<std::optional<std::string>, std::string> blob =
       sessions.Read(kEngineSessionService, account);
   if (!blob.has_value()) {
-    // authorize() still sends when the store fails.
+    // An ACL refusal is not a missing session. The fetch is not sent.
+    // Any other store failure still sends without a bearer.
+    if (blob.error() == kAuthorizationRequired) {
+      return base::unexpected(std::string(kAuthorizationRequired));
+    }
     return base::ok(std::optional<std::string>());
   }
   if (!blob->has_value()) {
@@ -164,6 +168,9 @@ base::expected<std::optional<std::string>, std::string> LoadSetup(
   base::expected<std::optional<std::string>, std::string> read =
       sessions.Read(kSetupAdminService, account);
   if (!read.has_value()) {
+    if (read.error() == kAuthorizationRequired) {
+      return base::unexpected(std::string(kAuthorizationRequired));
+    }
     return base::unexpected(std::string(kSetupUnreadable));
   }
   if (!read->has_value()) {
@@ -224,8 +231,14 @@ std::string HandleFetch(const base::DictValue& request,
     return ErrorJson(kMalformed);
   }
   const bool load_setup = *admin && (!read_setup_present || *read_setup);
-  const std::string account = EngineKeychainAccount(*origin);
-  if ((*read_session || load_setup) && !IsKeychainAccount(account)) {
+  // The engine session keeps the port. Setup hashes the WHATWG origin,
+  // which omits a default port, matching Desktop's stored account.
+  const std::string session_account = EngineKeychainAccount(*origin);
+  const std::string setup_account = SetupKeychainAccount(*origin);
+  if (*read_session && !IsKeychainAccount(session_account)) {
+    return ErrorJson(kMalformed);
+  }
+  if (load_setup && !IsKeychainAccount(setup_account)) {
     return ErrorJson(kMalformed);
   }
 
@@ -265,12 +278,12 @@ std::string HandleFetch(const base::DictValue& request,
   }
 
   base::expected<std::optional<std::string>, std::string> bearer =
-      LoadSession(*origin, *read_session, account, sessions);
+      LoadSession(*origin, *read_session, session_account, sessions);
   if (!bearer.has_value()) {
     return ErrorJson(bearer.error());
   }
   base::expected<std::optional<std::string>, std::string> setup =
-      LoadSetup(*origin, load_setup, account, sessions);
+      LoadSetup(*origin, load_setup, setup_account, sessions);
   if (!setup.has_value()) {
     if (bearer->has_value()) {
       Wipe(&**bearer);
@@ -364,6 +377,73 @@ std::optional<AppsOwnerOperation> ParseAppsOwnerOperation(
   return std::nullopt;
 }
 
+// One Settings action, one item. The read may prompt. The blob is wiped
+// here and is not part of the reply.
+std::string HandleAuthorize(const base::DictValue& request,
+                            SessionSource& sessions) {
+  const std::string* origin_text = request.FindString("origin");
+  const std::string* item = request.FindString("item");
+  if (!origin_text || !item) {
+    return ErrorJson(kMalformed);
+  }
+  if (*item != "engine_session" && *item != "setup_admin") {
+    return ErrorJson(kMalformed);
+  }
+  const std::optional<ApiOrigin> origin = ParseApiOrigin(*origin_text);
+  if (!origin) {
+    return ErrorJson(kBadUrl);
+  }
+  const bool setup = *item == "setup_admin";
+  const std::string account = setup ? SetupKeychainAccount(*origin)
+                                    : EngineKeychainAccount(*origin);
+  if (!IsKeychainAccount(account)) {
+    return ErrorJson(kMalformed);
+  }
+  const char* service = setup ? kSetupAdminService : kEngineSessionService;
+  base::expected<std::optional<std::string>, std::string> blob =
+      sessions.Authorize(service, account);
+  if (!blob.has_value()) {
+    return ErrorJson(blob.error());
+  }
+  if (!blob->has_value()) {
+    return ErrorJson(setup ? std::string(kSetupRequired)
+                           : std::string("The desktop session is not in the "
+                                         "login keychain"));
+  }
+  std::string raw = std::move(**blob);
+  std::string error;
+  if (setup) {
+    base::expected<std::string, std::string> decoded =
+        DecodeSetupToken(*origin, raw);
+    if (!decoded.has_value()) {
+      error = decoded.error();
+    } else {
+      Wipe(&*decoded);
+    }
+  } else {
+    base::expected<std::optional<std::string>, std::string> decoded =
+        DecodeEngineSession(*origin, raw);
+    if (!decoded.has_value()) {
+      error = decoded.error();
+    } else if (decoded->has_value()) {
+      Wipe(&**decoded);
+    }
+  }
+  Wipe(&raw);
+  if (!error.empty()) {
+    return ErrorJson(error);
+  }
+  base::DictValue dict;
+  dict.Set("authorized", true);
+  dict.Set("ok", true);
+  std::optional<std::string> json = base::WriteJsonWithOptions(
+      dict, base::JSONWriter::OPTIONS_OMIT_DOUBLE_TYPE_PRESERVATION);
+  if (!json || json->size() > kMaxResponseFrameBytes) {
+    return ErrorJson(kMalformed);
+  }
+  return *json;
+}
+
 }  // namespace
 
 std::optional<AppsOwnerRequest> ParseAppsOwnerRequest(base::DictValue request) {
@@ -401,13 +481,17 @@ std::string HandleCredentialRequest(const base::DictValue& request,
                                     FetchTransport& transport,
                                     TccStatusSource& tcc) {
   const std::string* op = request.FindString("op");
-  if (!op || (*op != "fetch" && *op != "status")) {
+  if (!op || (*op != "fetch" && *op != "status" && *op != "authorize")) {
     return ErrorJson(kMalformed);
   }
   for (const auto [key, value] : request) {
     (void)value;
     if (*op == "status") {
       if (key != "op") {
+        return ErrorJson(kMalformed);
+      }
+    } else if (*op == "authorize") {
+      if (key != "op" && key != "origin" && key != "item") {
         return ErrorJson(kMalformed);
       }
     } else if (!AllowedKey(key)) {
@@ -419,6 +503,9 @@ std::string HandleCredentialRequest(const base::DictValue& request,
       return ErrorJson(kMalformed);
     }
     return HandleStatus(tcc);
+  }
+  if (*op == "authorize") {
+    return HandleAuthorize(request, sessions);
   }
   return HandleFetch(request, sessions, transport);
 }

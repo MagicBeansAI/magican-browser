@@ -321,6 +321,7 @@ class RequestWorkers : public base::RefCountedThreadSafe<RequestWorkers> {
   const scoped_refptr<base::SequencedTaskRunner> broker_runner =
       base::ThreadPool::CreateSequencedTaskRunner(kReplyTraits);
   std::atomic<int> broker_pending{0};
+  std::atomic<int> authorize_pending{0};
   std::atomic<int> apps_pending{0};
   std::atomic<int> control_pending{0};
 
@@ -426,16 +427,22 @@ void Serve(base::ScopedFD client, scoped_refptr<RequestWorkers> workers) {
                        std::move(*typed), std::move(release_slot)));
     return;
   }
-  if (workers->broker_pending.load(std::memory_order_relaxed) >=
-      kListenBacklog) {
+  const bool authorize = op && *op == "authorize";
+  auto& pending = authorize ? workers->authorize_pending : workers->broker_pending;
+  if (pending.load(std::memory_order_relaxed) >= (authorize ? 1 : kListenBacklog)) {
     SendFrame(client.get(), ErrorJson("Desktop API request limit reached"));
     return;
   }
-  auto release_slot = ReleaseSlot(workers, &workers->broker_pending);
-  workers->broker_runner->PostTask(
-      FROM_HERE,
-      base::BindOnce(&ReplyToBrokerRequest, std::move(client), workers,
-                     std::move(*request), std::move(release_slot)));
+  auto release_slot = ReleaseSlot(workers, &pending);
+  auto reply = base::BindOnce(&ReplyToBrokerRequest, std::move(client),
+                             workers, std::move(*request),
+                             std::move(release_slot));
+  if (authorize) {
+    // An explicit Keychain prompt must not hold up quiet API requests.
+    base::ThreadPool::PostTask(FROM_HERE, kReplyTraits, std::move(reply));
+  } else {
+    workers->broker_runner->PostTask(FROM_HERE, std::move(reply));
+  }
 }
 
 void AcceptLoop(std::unique_ptr<AcceptState> state) {

@@ -694,6 +694,10 @@ mojom("mojo_bindings") {
     "trusted_vault_encryption_keys_extension.mojom",
   ]
 
+  if (is_mac) {
+    sources += [ "magican_settings.mojom" ]
+  }
+
   deps = [
     "//components/lens:lens_mojo",
     "//ui/events/mojom",

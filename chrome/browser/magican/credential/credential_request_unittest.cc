@@ -20,17 +20,28 @@ namespace {
 
 constexpr char kDerivedAccount[] =
     "8f016cdaec80bcbf6973a9d15cf7e77d51c24ab327dcd2a8c778bda89d1b0060";
+// blake3 of the WHATWG origin `https://notes.example`, not `:443`.
+constexpr char kSetupAccount[] =
+    "bd027d0b66663412fbc8767b5ffac2d440c6df3651bd8147ebce004ffc868dfa";
 constexpr char kBearer[] = "sekret-token";
 constexpr char kSetup[] = "setup-token";
 
 class MapSource : public SessionSource {
  public:
   std::vector<std::pair<std::string, std::string>> calls;
+  std::vector<std::pair<std::string, std::string>> authorizations;
   bool fail = false;
+  std::string read_error;
+  std::string authorize_error;
+  bool authorize_missing = true;
+  std::string authorize_blob;
   base::expected<std::optional<std::string>, std::string> Read(
       std::string_view service,
       std::string_view account) override {
     calls.emplace_back(service, account);
+    if (!read_error.empty()) {
+      return base::unexpected(read_error);
+    }
     if (fail) {
       return base::unexpected(std::string("read failed"));
     }
@@ -40,6 +51,18 @@ class MapSource : public SessionSource {
       return base::ok(std::optional<std::string>());
     }
     return base::ok(std::optional<std::string>(it->second));
+  }
+  base::expected<std::optional<std::string>, std::string> Authorize(
+      std::string_view service,
+      std::string_view account) override {
+    authorizations.emplace_back(service, account);
+    if (!authorize_error.empty()) {
+      return base::unexpected(authorize_error);
+    }
+    if (authorize_missing) {
+      return base::ok(std::optional<std::string>());
+    }
+    return base::ok(std::optional<std::string>(authorize_blob));
   }
   std::map<std::string, std::string> items;
 };
@@ -123,7 +146,7 @@ std::string SessionBlob() {
 std::string SetupBlob() {
   base::DictValue dict;
   dict.Set("version", 1);
-  dict.Set("origin", "https://notes.example:443");
+  dict.Set("origin", "https://notes.example");
   dict.Set("token", kSetup);
   return Write(std::move(dict));
 }
@@ -183,6 +206,7 @@ TEST(MagicanCredentialRequest, KeychainBearerIsAttachedAndNotReturned) {
   EXPECT_EQ(response_headers->FindString("authorization"), nullptr);
   EXPECT_EQ(response_headers->FindString("set-cookie"), nullptr);
   EXPECT_EQ(tcc.calls, 0);
+  EXPECT_TRUE(sessions.authorizations.empty());
   ASSERT_EQ(sessions.calls.size(), 1u);
   EXPECT_EQ(sessions.calls[0].first, kEngineSessionService);
   EXPECT_EQ(sessions.calls[0].second, kDerivedAccount);
@@ -223,7 +247,7 @@ TEST(MagicanCredentialRequest, AdminKeychainAddsTheSetupHeader) {
   MapSource sessions;
   sessions.items[std::string(kEngineSessionService) + "\n" + kDerivedAccount] =
       SessionBlob();
-  sessions.items[std::string(kSetupAdminService) + "\n" + kDerivedAccount] =
+  sessions.items[std::string(kSetupAdminService) + "\n" + kSetupAccount] =
       SetupBlob();
   ScriptedTransport transport;
   FixedTcc tcc;
@@ -242,7 +266,7 @@ TEST(MagicanCredentialRequest, AdminKeychainAddsTheSetupHeader) {
   EXPECT_EQ(sessions.calls[0].first, kEngineSessionService);
   EXPECT_EQ(sessions.calls[1].first, kSetupAdminService);
   EXPECT_EQ(sessions.calls[0].second, kDerivedAccount);
-  EXPECT_EQ(sessions.calls[1].second, kDerivedAccount);
+  EXPECT_EQ(sessions.calls[1].second, kSetupAccount);
   EXPECT_EQ(HeaderValue(transport.last, kSetupTokenHeader), kSetup);
   EXPECT_EQ(HeaderValue(transport.last, "authorization"),
             std::string("Bearer ") + kBearer);
@@ -262,12 +286,12 @@ TEST(MagicanCredentialRequest, AdminWithoutASetupTokenDoesNotFetch) {
   EXPECT_EQ(transport.calls, 0);
   ASSERT_EQ(sessions.calls.size(), 1u);
   EXPECT_EQ(sessions.calls[0].first, kSetupAdminService);
-  EXPECT_EQ(sessions.calls[0].second, kDerivedAccount);
+  EXPECT_EQ(sessions.calls[0].second, kSetupAccount);
 }
 
 TEST(MagicanCredentialRequest, SetupReadDoesNotTouchEdgeOrIdentity) {
   MapSource sessions;
-  sessions.items[std::string(kSetupAdminService) + "\n" + kDerivedAccount] =
+  sessions.items[std::string(kSetupAdminService) + "\n" + kSetupAccount] =
       SetupBlob();
   ScriptedTransport transport;
   FixedTcc tcc;
@@ -279,7 +303,7 @@ TEST(MagicanCredentialRequest, SetupReadDoesNotTouchEdgeOrIdentity) {
   HandleCredentialPayload(Write(std::move(request)), sessions, transport, tcc);
   ASSERT_EQ(sessions.calls.size(), 1u);
   EXPECT_EQ(sessions.calls[0].first, kSetupAdminService);
-  EXPECT_EQ(sessions.calls[0].second, kDerivedAccount);
+  EXPECT_EQ(sessions.calls[0].second, kSetupAccount);
   EXPECT_NE(sessions.calls[0].first, kEdgeService);
   EXPECT_NE(sessions.calls[0].first, kMacosIdentityService);
   EXPECT_NE(sessions.calls[0].first, kAndroidOwnerService);
@@ -444,6 +468,130 @@ TEST(MagicanCredentialRequest, UnknownOpAndForeignServiceKeyAreRejected) {
   EXPECT_EQ(transport.calls, 0);
   EXPECT_TRUE(sessions.calls.empty());
   EXPECT_EQ(tcc.calls, 0);
+}
+
+TEST(MagicanCredentialRequest, AuthorizationRequiredDoesNotFetch) {
+  MapSource sessions;
+  sessions.read_error = kAuthorizationRequired;
+  ScriptedTransport transport;
+  FixedTcc tcc;
+  base::DictValue request = FetchRequest();
+  request.Set("read_session", true);
+  const base::DictValue dict = Parse(HandleCredentialPayload(
+      Write(std::move(request)), sessions, transport, tcc));
+  EXPECT_EQ(transport.calls, 0);
+  EXPECT_TRUE(sessions.authorizations.empty());
+  EXPECT_EQ(json_error(dict), kAuthorizationRequired);
+  EXPECT_EQ(dict.FindString("error")->find(kBearer), std::string::npos);
+}
+
+TEST(MagicanCredentialRequest, SetupAuthorizationRequiredDoesNotFetch) {
+  MapSource sessions;
+  sessions.read_error = kAuthorizationRequired;
+  ScriptedTransport transport;
+  FixedTcc tcc;
+  base::DictValue request = FetchRequest();
+  request.Set("admin", true);
+  request.Set("read_setup", true);
+  const base::DictValue dict = Parse(HandleCredentialPayload(
+      Write(std::move(request)), sessions, transport, tcc));
+  EXPECT_EQ(transport.calls, 0);
+  EXPECT_TRUE(sessions.authorizations.empty());
+  EXPECT_EQ(json_error(dict), kAuthorizationRequired);
+  ASSERT_EQ(sessions.calls.size(), 1u);
+  EXPECT_EQ(sessions.calls[0].first, kSetupAdminService);
+  EXPECT_EQ(sessions.calls[0].second, kSetupAccount);
+}
+
+TEST(MagicanCredentialRequest, AuthorizeOneItemWipesTheSecret) {
+  MapSource sessions;
+  sessions.authorize_missing = false;
+  sessions.authorize_blob = SessionBlob();
+  ScriptedTransport transport;
+  FixedTcc tcc;
+  base::DictValue request;
+  request.Set("op", "authorize");
+  request.Set("origin", "https://notes.example");
+  request.Set("item", "engine_session");
+  const std::string json = HandleCredentialPayload(
+      Write(std::move(request)), sessions, transport, tcc);
+  EXPECT_EQ(json.find(kBearer), std::string::npos) << json;
+  EXPECT_EQ(transport.calls, 0);
+  EXPECT_TRUE(sessions.calls.empty());
+  ASSERT_EQ(sessions.authorizations.size(), 1u);
+  EXPECT_EQ(sessions.authorizations[0].first, kEngineSessionService);
+  EXPECT_EQ(sessions.authorizations[0].second, kDerivedAccount);
+  const base::DictValue dict = Parse(json);
+  EXPECT_TRUE(dict.FindBool("ok").value_or(false));
+  EXPECT_TRUE(dict.FindBool("authorized").value_or(false));
+
+  sessions.authorize_blob = SetupBlob();
+  base::DictValue setup;
+  setup.Set("op", "authorize");
+  setup.Set("origin", "https://notes.example");
+  setup.Set("item", "setup_admin");
+  const std::string setup_json = HandleCredentialPayload(
+      Write(std::move(setup)), sessions, transport, tcc);
+  EXPECT_EQ(setup_json.find(kSetup), std::string::npos) << setup_json;
+  ASSERT_EQ(sessions.authorizations.size(), 2u);
+  EXPECT_EQ(sessions.authorizations[1].first, kSetupAdminService);
+  EXPECT_EQ(sessions.authorizations[1].second, kSetupAccount);
+  EXPECT_TRUE(Parse(setup_json).FindBool("authorized").value_or(false));
+}
+
+TEST(MagicanCredentialRequest, AuthorizeCancelAndMissingAreNotSuccess) {
+  MapSource sessions;
+  sessions.authorize_error = "The keychain authorization was cancelled";
+  ScriptedTransport transport;
+  FixedTcc tcc;
+  base::DictValue request;
+  request.Set("op", "authorize");
+  request.Set("origin", "https://notes.example");
+  request.Set("item", "engine_session");
+  const base::DictValue cancelled = Parse(HandleCredentialPayload(
+      Write(std::move(request)), sessions, transport, tcc));
+  EXPECT_FALSE(cancelled.FindBool("ok").value_or(true));
+  EXPECT_EQ(json_error(cancelled), "The keychain authorization was cancelled");
+  EXPECT_EQ(cancelled.FindBool("authorized"), std::nullopt);
+  EXPECT_EQ(transport.calls, 0);
+
+  sessions.authorize_error.clear();
+  sessions.authorize_missing = true;
+  base::DictValue missing;
+  missing.Set("op", "authorize");
+  missing.Set("origin", "https://notes.example");
+  missing.Set("item", "setup_admin");
+  const base::DictValue dict = Parse(HandleCredentialPayload(
+      Write(std::move(missing)), sessions, transport, tcc));
+  EXPECT_FALSE(dict.FindBool("ok").value_or(true));
+  EXPECT_EQ(json_error(dict), "This Magician server's setup token is required");
+  ASSERT_EQ(sessions.authorizations.size(), 2u);
+  EXPECT_EQ(sessions.authorizations[1].second, kSetupAccount);
+}
+
+TEST(MagicanCredentialRequest, AuthorizeRejectsASecondItemAndASecretKey) {
+  MapSource sessions;
+  ScriptedTransport transport;
+  FixedTcc tcc;
+  base::DictValue request;
+  request.Set("op", "authorize");
+  request.Set("origin", "https://notes.example");
+  request.Set("item", "engine_session");
+  request.Set("account", kDerivedAccount);
+  EXPECT_FALSE(Parse(HandleCredentialPayload(
+                          Write(std::move(request)), sessions, transport, tcc))
+                   .FindBool("ok")
+                   .value_or(true));
+  base::DictValue edge;
+  edge.Set("op", "authorize");
+  edge.Set("origin", "https://notes.example");
+  edge.Set("item", "edge");
+  EXPECT_FALSE(Parse(HandleCredentialPayload(
+                          Write(std::move(edge)), sessions, transport, tcc))
+                   .FindBool("ok")
+                   .value_or(true));
+  EXPECT_TRUE(sessions.authorizations.empty());
+  EXPECT_EQ(transport.calls, 0);
 }
 
 TEST(MagicanCredentialRequest, TransportFailureHidesTheDetail) {

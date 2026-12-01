@@ -92,6 +92,11 @@
       </if>
     </structures>
     <includes>
+      <if expr="is_macosx">
+        <include name="IDR_MAGICAN_SETTINGS_HTML" file="resources/magican_settings/settings.html" type="BINDATA" />
+        <include name="IDR_MAGICAN_SETTINGS_JS" file="resources/magican_settings/settings.js" type="BINDATA" />
+        <include name="IDR_MAGICAN_SETTINGS_HOST_BRIDGE_JS" file="resources/magican_settings/host_bridge.js" type="BINDATA" />
+      </if>
       <if expr="is_win or is_macosx or is_linux">
         <!-- First Run audio resources -->
         <include name="IDR_INTRO_SOUND_ALL_SET_FLAC" file="resources\intro\sounds\all_set.flac" type="BINDATA" />
