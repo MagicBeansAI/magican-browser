@@ -19,8 +19,14 @@ source_set("core") {
     "lifecycle_owner.h",
     "runtime_paths.cc",
     "runtime_paths.h",
+    "runtime_status.cc",
+    "runtime_status.h",
   ]
-  public_deps = [ "//base" ]
+  public_deps = [
+    "//base",
+    "//url",
+  ]
+  deps = [ "//chrome/browser/magican/settings:core" ]
 }
 
 source_set("unit_tests") {
@@ -29,11 +35,13 @@ source_set("unit_tests") {
     "launch_agent_mac_unittest.cc",
     "lifecycle_owner_unittest.cc",
     "runtime_paths_unittest.cc",
+    "runtime_status_unittest.cc",
   ]
   deps = [
     ":core",
     "//base",
     "//base/test:test_support",
     "//testing/gtest",
+    "//url",
   ]
 }
