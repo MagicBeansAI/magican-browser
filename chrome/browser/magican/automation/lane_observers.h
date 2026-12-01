@@ -122,8 +122,9 @@ class LaneCommandObserver : public base::CheckedObserver {
   // An accepted command, just before it goes to the tab.
   virtual void OnLaneCommandWillDispatch(const LaneCommand& command) {}
   // Its reply arrived. `error` is the reply's error message, or the
-  // exception's for a script that threw. A command whose tab detaches first
-  // gets no call.
+  // exception's for a Runtime.evaluate that threw: what the client sees as
+  // an error. A command whose tab detaches first gets no call, and nor does
+  // one whose id the client reused before its reply.
   virtual void OnLaneCommandCompleted(const LaneCommand& command,
                                       const std::optional<std::string>& error) {
   }

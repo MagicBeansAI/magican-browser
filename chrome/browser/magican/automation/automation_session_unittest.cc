@@ -1457,6 +1457,17 @@ TEST_F(MagicanAutomationSessionTest, ThrownScriptIsReportedAsAnError) {
       R"("exception":{"description":"ReferenceError: boom"}}}})");
   ASSERT_EQ(1u, observer.completed.size());
   EXPECT_EQ("ReferenceError: boom", observer.completed[0].second.value_or(""));
+
+  // callFunctionOn returns its exception as a result, to the client too.
+  Send(R"({"id":12,"sessionId":")" + session_id +
+       R"(","method":"Runtime.callFunctionOn",)"
+       R"("params":{"functionDeclaration":"() => boom.x"}})");
+  record.client->OnTabMessage(
+      record.channel,
+      R"({"id":12,"result":{"result":{"type":"object"},"exceptionDetails":)"
+      R"({"text":"Uncaught"}}})");
+  ASSERT_EQ(2u, observer.completed.size());
+  EXPECT_FALSE(observer.completed[1].second);
   host_.registry().observers().RemoveCommandObserver(&observer);
 }
 

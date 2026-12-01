@@ -1120,8 +1120,10 @@ void AutomationSession::ReportCompletion(Attachment& attachment,
   if (const base::DictValue* error_object = reply.FindDict("error")) {
     const std::string* message = error_object->FindString("message");
     error = message ? *message : std::string("error");
-  } else if (const base::DictValue* result = reply.FindDict("result")) {
-    // A script that threw, as DM8 reports it to the client.
+  } else if (const base::DictValue* result = reply.FindDict("result");
+             result && command.method == "Runtime.evaluate") {
+    // An evaluate that threw is an error to the client too (DM8); other
+    // Runtime methods return their exception as a result.
     if (const base::DictValue* details = result->FindDict("exceptionDetails")) {
       error = ExceptionMessage(*details);
     }
