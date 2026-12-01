@@ -21,6 +21,7 @@
 #include <vector>
 
 #include "base/apple/foundation_util.h"
+#include "base/compiler_specific.h"
 #include "base/containers/span.h"
 #include "base/strings/string_util.h"
 #include "base/strings/string_view_util.h"
@@ -309,8 +310,9 @@ std::string MicrophoneWord() {
 // follow MAGICIAN_IMESSAGE_DB_PATH into a Files and Folders prompt, and it
 // does not open ~/Library/Messages/chat.db. 0 is granted and 1 is denied,
 // matching the other TCC preflight services. Any other code, including a
-// missing symbol, stays unknown.
-std::string FullDiskWord() {
+// missing symbol, stays unknown. The call is a dlsym result, so indirect-call
+// CFI would abort here instead of reporting unknown.
+DISABLE_CFI_DLSYM std::string FullDiskWord() {
   using PreflightFn = int (*)(CFStringRef, CFDictionaryRef);
   static const PreflightFn fn = []() -> PreflightFn {
     void* handle = dlopen(
