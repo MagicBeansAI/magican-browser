@@ -14,6 +14,7 @@
 #include "base/strings/strcat.h"
 #include "base/strings/utf_string_conversions.h"
 #include "base/task/single_thread_task_runner.h"
+#include "base/time/time.h"
 #include "base/version_info/version_info.h"
 #include "chrome/browser/browser_process.h"
 #include "chrome/browser/magican/automation/cookie_scope.h"
@@ -22,6 +23,7 @@
 #include "chrome/browser/magican/automation/tab_attachment.h"
 #include "chrome/browser/magican/automation/url_policy.h"
 #include "chrome/browser/magican/automation/user_input.h"
+#include "chrome/browser/magican/bind_ticket/bind_ticket_store.h"
 #include "chrome/browser/profiles/profile.h"
 #include "chrome/browser/profiles/profile_manager.h"
 #include "chrome/browser/ui/browser_window/public/browser_window_interface.h"
@@ -614,7 +616,8 @@ std::string BrowserAutomationHost::LabelOf(const std::string& lane) const {
 
 base::expected<TabTarget, BindRefusal> BrowserAutomationHost::BindTab(
     const std::string& lane,
-    int tab_id) {
+    int tab_id,
+    std::string_view bind_ticket) {
   // The session id chrome.tabs used, as P1-menus resolves it
   // (contextual_assist_control.cc FindTab).
   Profile* profile = AutomationProfile();
@@ -655,6 +658,15 @@ base::expected<TabTarget, BindRefusal> BrowserAutomationHost::BindTab(
   std::optional<TabTarget> target = TargetFor(contents);
   if (!target) {
     return base::unexpected(BindRefusal::kNoSuchTab);
+  }
+  // Consent (contract v1 §4.6, amendment 7): a first bind needs the one-time
+  // ticket the side panel minted for this tab and profile on the user's
+  // click. Re-binding a tab the lane already owns (Magician's reconnect,
+  // resume and recovery) needs none.
+  if (!registry_.IsOwned(lane, target->tab) &&
+      !GetBindTicketStore().Consume(bind_ticket, tab_id, profile,
+                                    base::TimeTicks::Now())) {
+    return base::unexpected(BindRefusal::kNoTicket);
   }
   if (!registry_.Bind(lane, target->tab)) {
     return base::unexpected(BindRefusal::kOwnedByAnotherLane);

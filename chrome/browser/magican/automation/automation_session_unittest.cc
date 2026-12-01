@@ -122,8 +122,11 @@ class FakeHost : public AutomationHost {
     presentations.erase(lane);
   }
   // Here a tab's session id is its key.
-  base::expected<TabTarget, BindRefusal> BindTab(const std::string& lane,
-                                                 int tab_id) override {
+  base::expected<TabTarget, BindRefusal> BindTab(
+      const std::string& lane,
+      int tab_id,
+      std::string_view bind_ticket) override {
+    last_bind_ticket = std::string(bind_ticket);
     auto it = tabs_.find(tab_id);
     if (it == tabs_.end()) {
       return base::unexpected(BindRefusal::kNoSuchTab);
@@ -134,6 +137,12 @@ class FakeHost : public AutomationHost {
     }
     if (!url.SchemeIsHTTPOrHTTPS()) {
       return base::unexpected(BindRefusal::kNotHttp);
+    }
+    if (require_ticket && !registry_.IsOwned(lane, tab_id)) {
+      if (bind_ticket.empty() || bind_ticket != valid_ticket) {
+        return base::unexpected(BindRefusal::kNoTicket);
+      }
+      valid_ticket.clear();
     }
     if (!registry_.Bind(lane, tab_id)) {
       return base::unexpected(BindRefusal::kOwnedByAnotherLane);
@@ -178,6 +187,11 @@ class FakeHost : public AutomationHost {
   std::vector<std::pair<std::string, std::vector<TabKey>>> released;
   std::vector<TabKey> closed_tabs;
   std::set<TabKey> unclosable_tabs;
+  // The host's bind-ticket rule, when on: a first bind needs `valid_ticket`,
+  // once.
+  bool require_ticket = false;
+  std::string valid_ticket;
+  std::string last_bind_ticket;
   std::vector<std::unique_ptr<ChannelRecord>> channels;
 
  private:
@@ -654,6 +668,37 @@ TEST_F(MagicanAutomationSessionTest, BindTabRefusals) {
   EXPECT_FALSE(host_.registry().IsOwned("thread-1", 6));
   EXPECT_FALSE(host_.registry().IsOwned("thread-1", 7));
   EXPECT_TRUE(host_.registry().IsOwned("thread-2", 8));
+}
+
+// Contract v1 §4.6, amendment 7: bindTab carries the panel's one-time ticket;
+// a first bind without it is refused, a re-bind of an owned tab is not.
+TEST_F(MagicanAutomationSessionTest, BindTabNeedsTheTicketOnce) {
+  host_.AddTab(5, "https://a.example/");
+  host_.require_ticket = true;
+  host_.valid_ticket = "0123456789abcdef0123456789abcdef";
+  CreateSession(PeerIdentity::Verified("com.magicbeans.magician"));
+  Hello("magician", "null");
+  host_.registry().GrantLane("thread-1");
+
+  base::DictValue reply = Call(R"({"id":8,"method":"Magican.bindTab",)"
+                               R"("params":{"lane":"thread-1","tabId":5}})");
+  EXPECT_EQ(-32602, ErrorCode(reply));
+  const std::string* message = reply.FindStringByDottedPath("error.message");
+  ASSERT_TRUE(message);
+  EXPECT_EQ("a valid bind ticket is required", *message);
+  EXPECT_FALSE(host_.registry().IsOwned("thread-1", 5));
+
+  reply = Call(R"({"id":9,"method":"Magican.bindTab","params":)"
+               R"({"lane":"thread-1","tabId":5,)"
+               R"("bindTicket":"0123456789abcdef0123456789abcdef"}})");
+  EXPECT_TRUE(reply.FindDict("result"));
+  EXPECT_EQ("0123456789abcdef0123456789abcdef", host_.last_bind_ticket);
+  EXPECT_TRUE(host_.registry().IsOwned("thread-1", 5));
+
+  // Reconnect, resume or recovery re-sends the bind without a ticket.
+  reply = Call(R"({"id":10,"method":"Magican.bindTab",)"
+               R"("params":{"lane":"thread-1","tabId":5}})");
+  EXPECT_TRUE(reply.FindDict("result"));
 }
 
 TEST_F(MagicanAutomationSessionTest, OnlyTheControlConnectionBindsTabs) {

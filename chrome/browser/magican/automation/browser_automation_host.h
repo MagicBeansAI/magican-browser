@@ -60,8 +60,10 @@ class BrowserAutomationHost : public AutomationHost,
                                      bool background) override;
   void ReleaseLaneSurface(const std::string& lane,
                           const std::vector<TabKey>& tabs) override;
-  base::expected<TabTarget, BindRefusal> BindTab(const std::string& lane,
-                                                 int tab_id) override;
+  base::expected<TabTarget, BindRefusal> BindTab(
+      const std::string& lane,
+      int tab_id,
+      std::string_view bind_ticket) override;
   void SetLanePresentation(const std::string& lane,
                            const LanePresentation& presentation) override;
   void EndLanePresentation(const std::string& lane) override;

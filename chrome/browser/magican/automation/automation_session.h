@@ -79,6 +79,10 @@ enum class BindRefusal {
   kMagicianPage,
   // Another lane owns it.
   kOwnedByAnotherLane,
+  // The lane does not own it yet and no valid bind ticket came with the
+  // request: missing, wrong, used, expired, or minted for another tab or
+  // profile (contract v1 §4.6, amendment 7).
+  kNoTicket,
 };
 
 // Browser services the session needs. The real implementation is
@@ -110,9 +114,12 @@ class AutomationHost {
   // Magican.bindTab: binds the tab whose session id (the id chrome.tabs
   // used) is `tab_id` to `lane`, and adds the sites it already committed to
   // the lane's (contract v1 §4.6).
+  // `bind_ticket` is the one-time ticket the side panel minted on the
+  // user's click (bind_ticket_store.h); empty when none came.
   virtual base::expected<TabTarget, BindRefusal> BindTab(
       const std::string& lane,
-      int tab_id) = 0;
+      int tab_id,
+      std::string_view bind_ticket) = 0;
   // Magican.closeLane: the lane's `tabs` that are still open leave its task
   // group, and the lane's surface is forgotten (contract v1 §4.4).
   virtual void ReleaseLaneSurface(const std::string& lane,
