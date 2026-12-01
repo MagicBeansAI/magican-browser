@@ -53,6 +53,23 @@ LaneCommand& LaneCommand::operator=(LaneCommand&&) = default;
 LaneCommand::~LaneCommand() = default;
 
 void FillCommandDetails(const base::DictValue& params, LaneCommand& command) {
+  if (const std::string* type = params.FindString("type")) {
+    if (command.method == "Input.dispatchMouseEvent") {
+      if (*type == "mouseMoved") {
+        command.pointer_event = params.FindInt("buttons").value_or(0) != 0
+                                    ? LanePointerEvent::kDrag
+                                    : LanePointerEvent::kMove;
+      } else if (*type == "mousePressed") {
+        command.pointer_event = LanePointerEvent::kPress;
+      } else if (*type == "mouseReleased") {
+        command.pointer_event = LanePointerEvent::kRelease;
+      } else if (*type == "mouseWheel") {
+        command.pointer_event = LanePointerEvent::kWheel;
+      }
+    } else if (command.method == "Input.dispatchKeyEvent") {
+      command.key_release = *type == "keyUp";
+    }
+  }
   std::optional<double> x = FiniteNumber(params, "x");
   std::optional<double> y = FiniteNumber(params, "y");
   if (x && y) {

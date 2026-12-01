@@ -4,7 +4,6 @@
 
 #include "chrome/browser/magican/overlay/automation_overlay_lane_observer.h"
 
-#include <string_view>
 #include <utility>
 
 #include "base/notreached.h"
@@ -56,21 +55,37 @@ mojom::OverlayState ToOverlayState(const automation::LaneStatus& status) {
   NOTREACHED();
 }
 
-std::optional<mojom::OverlayAction> ActionForMethod(std::string_view method) {
+std::optional<mojom::OverlayAction> ActionForCommand(
+    const automation::LaneCommand& command) {
+  using automation::LanePointerEvent;
   using mojom::OverlayAction;
-  if (method == "Input.dispatchMouseEvent") {
+  if (command.pointer_event) {
+    switch (*command.pointer_event) {
+      case LanePointerEvent::kMove:
+        return OverlayAction::kMove;
+      case LanePointerEvent::kDrag:
+        return OverlayAction::kDrag;
+      case LanePointerEvent::kPress:
+      case LanePointerEvent::kRelease:
+        return OverlayAction::kClick;
+      case LanePointerEvent::kWheel:
+        return OverlayAction::kScroll;
+    }
+    NOTREACHED();
+  }
+  if (command.method == "Input.dispatchMouseEvent") {
     return OverlayAction::kPointer;
   }
-  if (method == "Input.insertText") {
+  if (command.method == "Input.insertText") {
     return OverlayAction::kType;
   }
-  if (method == "Input.dispatchKeyEvent") {
+  if (command.method == "Input.dispatchKeyEvent" && !command.key_release) {
     return OverlayAction::kKey;
   }
-  if (method == "Page.navigate") {
+  if (command.method == "Page.navigate") {
     return OverlayAction::kNavigate;
   }
-  if (method == "Page.captureScreenshot") {
+  if (command.method == "Page.captureScreenshot") {
     return OverlayAction::kScreenshot;
   }
   return std::nullopt;
@@ -183,7 +198,7 @@ void AutomationOverlayLaneObserver::ClearTab(automation::TabKey tab) {
 
 void AutomationOverlayLaneObserver::OnLaneCommandWillDispatch(
     const automation::LaneCommand& command) {
-  const auto action = ActionForMethod(command.method);
+  const auto action = ActionForCommand(command);
   if (!action || !registry_->IsOwned(command.lane, command.tab)) {
     return;
   }
@@ -225,9 +240,8 @@ void AutomationOverlayLaneObserver::OnLaneCommandCompleted(
   if (!registry_->IsOwned(command.lane, command.tab)) {
     return;
   }
-  // The command observer carries point geometry for all pointer events. Keep
-  // their preview until we can distinguish moves from completed clicks.
-  if (!error && handled.action == mojom::OverlayAction::kPointer) {
+  if (!error &&
+      command.pointer_event != automation::LanePointerEvent::kRelease) {
     return;
   }
   if (auto* controller = FindController(GetContents(command.tab))) {

@@ -57,6 +57,9 @@ struct LaneStatus {
   std::optional<std::string> input_type;
 };
 
+// Display-only classification of a pointer command's CDP subtype.
+enum class LanePointerEvent { kMove, kDrag, kPress, kRelease, kWheel };
+
 // One command a scoped client sent to a tab it owns, as the overlay and the
 // trace see it.
 struct LaneCommand {
@@ -79,6 +82,8 @@ struct LaneCommand {
   // OnLaneCommandCompleted.
   int64_t command_id = 0;
   std::string method;
+  std::optional<LanePointerEvent> pointer_event;
+  bool key_release = false;
   // params.x and params.y, when both are finite numbers.
   std::optional<gfx::PointF> point;
   // params.clip or params.rect ({x, y, width, height}), when all four are
@@ -88,7 +93,7 @@ struct LaneCommand {
   std::optional<std::string> navigate_url;
 };
 
-// Fills `command`'s point, rect and navigate_url from the command's params.
+// Copies bounded geometry and display categories, plus the navigation URL.
 void FillCommandDetails(const base::DictValue& params, LaneCommand& command);
 
 // Observers must not change lane ownership or connections, or close tabs,
