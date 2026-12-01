@@ -255,7 +255,8 @@ TEST(MagicanCookieScopeTest, CrossSiteLoadsAndWorkersAreDenied) {
         "FedCm.selectAccount", "Debugger.evaluateOnCallFrame",
         "HeapProfiler.takeHeapSnapshot",
         "Memory.simulatePressureNotification",
-        "DOMDebugger.getEventListeners"}) {
+        "DOMDebugger.getEventListeners", "Runtime.compileScript",
+        "Runtime.runScript", "Runtime.globalLexicalScopeNames"}) {
     CookieMethodDecision decision =
         ClassifyCookieMethod(method, Dict("{}"), kSites);
     EXPECT_EQ(CookieMethodAction::kDeny, decision.action) << method;

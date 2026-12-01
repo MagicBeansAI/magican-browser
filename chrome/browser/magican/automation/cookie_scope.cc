@@ -216,6 +216,18 @@ CookieMethodDecision ClassifyCookieMethod(std::string_view method,
   // their events, session ids included, and deleteDeviceBoundSession ends
   // any site's session, logging the user out (network_handler.cc:2135-2139,
   // 2222-2274).
+  // Runtime.compileScript {persistScript} binds a script to the named
+  // context, and runScript later runs it there without naming any; neither
+  // can be pinned to a uniqueContextId, and content queues them across a
+  // cross-document navigation (devtools_session.cc:244-265), so a stale
+  // context id could reach an extension world in the new renderer.
+  // globalLexicalScopeNames reads a context's top-level names. No scoped
+  // client uses them (WorldGuard, world_guard.h).
+  if (method == "Runtime.compileScript" || method == "Runtime.runScript" ||
+      method == "Runtime.globalLexicalScopeNames") {
+    return {CookieMethodAction::kDeny,
+            base::StrCat({"method not allowed: ", method})};
+  }
   if (method == "Network.enableDeviceBoundSessions" ||
       method == "Network.deleteDeviceBoundSession") {
     return {CookieMethodAction::kDeny,

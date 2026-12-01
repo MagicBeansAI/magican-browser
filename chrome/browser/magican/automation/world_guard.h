@@ -32,9 +32,11 @@ namespace magican::automation {
 // when re-reported, leave on executionContextDestroyed, and all go on
 // executionContextsCleared. The session keeps Runtime enabled on scoped
 // sessions (Runtime.disable is a no-op), so these events keep coming. Code-
-// running commands that name an integer id are rewritten to the context's
-// uniqueContextId, so a command content replays into a new renderer
-// (devtools_session.cc:266-276) fails instead of landing in another world.
+// running commands that name an integer id (Runtime.evaluate,
+// callFunctionOn) are rewritten to the context's uniqueContextId, so a
+// command content replays into a new renderer (devtools_session.cc:244-276)
+// fails instead of landing in another world. compileScript and runScript,
+// which cannot be pinned, are denied to scoped sessions (cookie_scope.cc).
 // Runtime events are forwarded only for allowed contexts. One per attached
 // tab.
 class WorldGuard {
