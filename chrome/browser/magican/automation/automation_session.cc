@@ -312,7 +312,8 @@ void AutomationSession::HandleHello(int id, const base::DictValue& params) {
   result.Set("protocol", kProtocolVersion);
   result.Set("browser", host_->BrowserProduct());
   SendResult(id, std::move(result));
-  if (control_only_) {
+  // A refused hello reply means the connection is already closing.
+  if (control_only_ && !transport_refused_) {
     host_->OnControlSessionOpened(this);
     control_registered_ = true;
   }
