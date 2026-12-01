@@ -5,11 +5,14 @@
 #include "chrome/browser/magican/host/host_routes.h"
 
 #include <algorithm>
+#include <iterator>
+#include <set>
 #include <string>
 #include <utility>
 
 #include "base/json/json_reader.h"
 #include "base/json/json_writer.h"
+#include "base/strings/string_number_conversions.h"
 #include "base/strings/string_util.h"
 #include "base/strings/utf_string_conversions.h"
 #include "base/values.h"
@@ -124,16 +127,23 @@ std::string StatusBody(const settings::RouteSettings& settings) {
   return Json(body);
 }
 
+constexpr std::pair<std::string_view, std::string PermissionWords::*>
+    kPermissionFields[] = {
+        {"microphone", &PermissionWords::microphone},
+        {"input_monitoring", &PermissionWords::input_monitoring},
+        {"accessibility", &PermissionWords::accessibility},
+        {"speech_recognition", &PermissionWords::speech_recognition},
+        {"full_disk_access", &PermissionWords::full_disk_access},
+        {"automation_messages", &PermissionWords::automation_messages},
+        {"screen_recording", &PermissionWords::screen_recording},
+        {"cua_driver", &PermissionWords::cua_driver},
+};
+
 std::string PermissionsBody(const PermissionWords& permissions) {
   base::ListValue rows;
-  AddRow(&rows, "microphone", permissions.microphone);
-  AddRow(&rows, "input_monitoring", permissions.input_monitoring);
-  AddRow(&rows, "accessibility", permissions.accessibility);
-  AddRow(&rows, "speech_recognition", permissions.speech_recognition);
-  AddRow(&rows, "full_disk_access", permissions.full_disk_access);
-  AddRow(&rows, "automation_messages", permissions.automation_messages);
-  AddRow(&rows, "screen_recording", permissions.screen_recording);
-  AddRow(&rows, "cua_driver", permissions.cua_driver);
+  for (const auto& [key, field] : kPermissionFields) {
+    AddRow(&rows, key, permissions.*field);
+  }
   return Json(rows);
 }
 
@@ -160,6 +170,82 @@ bool PathBytesAreVisible(std::string_view path) {
 }
 
 }  // namespace
+
+BrowserPermissionRows BrowserOwnedPermissionRows(CheckedRouteFn is_checked) {
+  return {
+      .screen_recording = is_checked("POST", "/host/screen/capture"),
+      .full_disk_access = is_checked("GET", "/host/imessage/status") &&
+                          is_checked("POST", "/host/imessage/query"),
+      .speech_recognition = is_checked("POST", "/host/speech/transcribe"),
+  };
+}
+
+PermissionWords MergePermissionWords(PermissionWords desktop,
+                                     const PermissionWords& browser,
+                                     BrowserPermissionRows browser_rows) {
+  if (browser_rows.screen_recording) {
+    desktop.screen_recording = browser.screen_recording;
+  }
+  if (browser_rows.full_disk_access) {
+    desktop.full_disk_access = browser.full_disk_access;
+  }
+  if (browser_rows.speech_recognition) {
+    // The separately checked speech status is served by the signed child.
+    // This aggregate has no child status source yet.
+    desktop.speech_recognition = "unknown";
+  }
+  // Voice and Assist need the accessory's grant, and CUA needs the driver's.
+  // The browser's own grant never stands in for those identities.
+  return desktop;
+}
+
+std::optional<PermissionWords> ParseDesktopPermissionReply(
+    std::string_view response) {
+  // This is the fixed HTTP framing written by Desktop's gateway write_json.
+  constexpr std::string_view kPrefix =
+      "HTTP/1.1 200 OK\r\nContent-Type: application/json\r\nContent-Length: ";
+  constexpr std::string_view kHeaderEnd = "\r\nConnection: close\r\n\r\n";
+  if (!response.starts_with(kPrefix)) {
+    return std::nullopt;
+  }
+  response.remove_prefix(kPrefix.size());
+  const size_t length_end = response.find("\r\n");
+  size_t body_size = 0;
+  if (length_end == std::string_view::npos ||
+      !base::StringToSizeT(response.substr(0, length_end), &body_size)) {
+    return std::nullopt;
+  }
+  response.remove_prefix(length_end);
+  if (!response.starts_with(kHeaderEnd)) {
+    return std::nullopt;
+  }
+  response.remove_prefix(kHeaderEnd.size());
+  if (response.size() != body_size) {
+    return std::nullopt;
+  }
+  const auto rows = base::JSONReader::ReadList(response, base::JSON_PARSE_RFC);
+  if (!rows || rows->size() != std::size(kPermissionFields)) {
+    return std::nullopt;
+  }
+  PermissionWords words;
+  std::set<std::string_view> seen;
+  for (const base::Value& row : *rows) {
+    const base::DictValue* item = row.GetIfDict();
+    const std::string* key = item ? item->FindString("key") : nullptr;
+    const std::string* state = item ? item->FindString("state") : nullptr;
+    if (!key || !state) {
+      return std::nullopt;
+    }
+    const auto* field =
+        std::ranges::find(kPermissionFields, std::string_view(*key),
+                          [](const auto& entry) { return entry.first; });
+    if (field == std::end(kPermissionFields) || !seen.insert(*key).second) {
+      return std::nullopt;
+    }
+    words.*(field->second) = Word(*state);
+  }
+  return words;
+}
 
 std::optional<RouteReply> ReplyForAppOpen(std::string_view method,
                                           std::string_view path,

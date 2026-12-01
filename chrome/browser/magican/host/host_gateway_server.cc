@@ -202,35 +202,6 @@ void SendError(int fd,
   SendAll(fd, reply, wake, base::TimeTicks::Now() + kIoDeadline);
 }
 
-void ServeChecked(int fd, int wake, std::string_view request) {
-  const auto parsed = ParseGatewayRequestHead(request);
-  if (!parsed.has_value()) {
-    return;
-  }
-  const GatewayRequestHead& head = *parsed;
-  const size_t header_end = request.find("\r\n\r\n");
-  const std::string_view body = header_end == std::string_view::npos
-                                    ? std::string_view()
-                                    : request.substr(header_end + 4);
-  const auto settings = LoadRouteSettings();
-  PermissionWords words;
-  // The accept loop already dropped a non-loopback peer. Probes run only
-  // for the permissions route, and only once that route is checked in.
-  if (head.method == "GET" && head.path == "/host/permissions/status") {
-    words = ReadPermissionWords(settings.value_or(settings::RouteSettings()));
-  }
-  std::optional<RouteReply> reply = ReplyForAppOpen(
-      head.method, head.path, body, &magican::shell::OpenAppPath);
-  if (!reply) {
-    reply = ReplyForRoute(head.method, head.path, true, settings, words);
-  }
-  if (!reply) {
-    SendError(fd, wake, "502 Bad Gateway", "browser handler unavailable");
-    return;
-  }
-  SendJson(fd, wake, reply->status, reply->reason, reply->body);
-}
-
 base::ScopedFD ConnectToDesktop(int wake, base::TimeTicks deadline) {
   base::ScopedFD fd = NewSocket();
   if (!fd.is_valid()) {
@@ -252,16 +223,23 @@ base::ScopedFD ConnectToDesktop(int wake, base::TimeTicks deadline) {
   return {};
 }
 
-void ForwardRequest(int client, std::string_view request, int wake) {
+base::ScopedFD SendDesktopRequest(std::string_view request, int wake) {
   const auto deadline = base::TimeTicks::Now() + kIoDeadline;
   base::ScopedFD desktop = ConnectToDesktop(wake, deadline);
   if (!desktop.is_valid() || !SendAll(desktop.get(), request, wake, deadline)) {
+    return {};
+  }
+  // The original admitted frame is authoritative. No other bytes can follow.
+  shutdown(desktop.get(), SHUT_WR);
+  return desktop;
+}
+
+void ForwardRequest(int client, std::string_view request, int wake) {
+  base::ScopedFD desktop = SendDesktopRequest(request, wake);
+  if (!desktop.is_valid()) {
     SendError(client, wake, "502 Bad Gateway", "desktop gateway unavailable");
     return;
   }
-  // The original bytes are authoritative. There is only one frame; a
-  // half-close also prevents any further request bytes reaching Tauri.
-  shutdown(desktop.get(), SHUT_WR);
 
   std::array<char, 8192> buffer;
   ssize_t n = Receive(desktop.get(), buffer, wake,
@@ -278,6 +256,81 @@ void ForwardRequest(int client, std::string_view request, int wake) {
     }
     n = Receive(desktop.get(), buffer, wake, write_deadline);
   } while (n > 0);
+}
+
+std::optional<PermissionWords> ReadDesktopPermissions(std::string_view request,
+                                                      int wake) {
+  constexpr size_t kMaxPermissionReply = 16 * 1024;
+  base::ScopedFD desktop = SendDesktopRequest(request, wake);
+  if (!desktop.is_valid()) {
+    return std::nullopt;
+  }
+
+  auto deadline = base::TimeTicks::Now() + kResponseStartDeadline;
+  std::array<char, 8192> buffer;
+  std::string response;
+  for (;;) {
+    const ssize_t n = Receive(desktop.get(), buffer, wake, deadline);
+    if (n == 0) {
+      return ParseDesktopPermissionReply(response);
+    }
+    if (n < 0 ||
+        static_cast<size_t>(n) > kMaxPermissionReply - response.size()) {
+      return std::nullopt;
+    }
+    if (response.empty()) {
+      deadline = base::TimeTicks::Now() + kIoDeadline;
+    }
+    response.append(
+        base::as_string_view(base::span(buffer).first(static_cast<size_t>(n))));
+  }
+}
+
+void ServeChecked(int fd, int wake, std::string_view request) {
+  const auto parsed = ParseGatewayRequestHead(request);
+  if (!parsed) {
+    return;
+  }
+  const GatewayRequestHead& head = *parsed;
+  const size_t header_end = request.find("\r\n\r\n");
+  const std::string_view body = header_end == std::string_view::npos
+                                    ? std::string_view()
+                                    : request.substr(header_end + 4);
+
+  std::optional<settings::RouteSettings> settings;
+  PermissionWords words;
+  if (head.method == "GET" && head.path == "/host/permissions/status") {
+    const BrowserPermissionRows browser_rows =
+        BrowserOwnedPermissionRows(&IsCheckedHostRoute);
+    if (!browser_rows.any()) {
+      ForwardRequest(fd, request, wake);
+      return;
+    }
+    auto desktop = ReadDesktopPermissions(request, wake);
+    if (!desktop) {
+      SendError(fd, wake, "502 Bad Gateway",
+                "desktop permission status unavailable");
+      return;
+    }
+    words = MergePermissionWords(std::move(*desktop),
+                                 ReadBrowserPermissionWords(browser_rows),
+                                 browser_rows);
+  } else if (head.method == "GET" && (head.path == "/host/runtime/endpoints" ||
+                                      head.path == "/host/status" ||
+                                      head.path == "/host/presence/status")) {
+    settings = LoadRouteSettings();
+  }
+
+  std::optional<RouteReply> reply = ReplyForAppOpen(
+      head.method, head.path, body, &magican::shell::OpenAppPath);
+  if (!reply) {
+    reply = ReplyForRoute(head.method, head.path, true, settings, words);
+  }
+  if (!reply) {
+    SendError(fd, wake, "502 Bad Gateway", "browser handler unavailable");
+    return;
+  }
+  SendJson(fd, wake, reply->status, reply->reason, reply->body);
 }
 
 void ServeConnection(base::ScopedFD fd,

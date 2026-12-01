@@ -27,6 +27,28 @@ struct PermissionWords {
   std::string cua_driver = "unknown";
 };
 
+// Route check-in moves only the permission whose acting process changed.
+struct BrowserPermissionRows {
+  bool screen_recording = false;
+  bool full_disk_access = false;
+  bool speech_recognition = false;
+
+  bool any() const {
+    return screen_recording || full_disk_access || speech_recognition;
+  }
+};
+
+using CheckedRouteFn = bool (*)(std::string_view method, std::string_view path);
+BrowserPermissionRows BrowserOwnedPermissionRows(CheckedRouteFn is_checked);
+PermissionWords MergePermissionWords(PermissionWords desktop,
+                                     const PermissionWords& browser,
+                                     BrowserPermissionRows browser_rows);
+
+// The Desktop provider's bounded, successful JSON response. The gateway
+// forwards the original admitted request and copies only known status words.
+std::optional<PermissionWords> ParseDesktopPermissionReply(
+    std::string_view response);
+
 // Group 1 only. nullopt for every other method and path, including the
 // routes that stay forwarded for the whole lane. The checked set does not
 // call this until C1's end-of-dev test for the path has passed.
@@ -46,11 +68,8 @@ std::optional<RouteReply> ReplyForAppOpen(std::string_view method,
                                           std::string_view body,
                                           OpenAppPathFn open);
 
-// Live macOS reads. None of them open the Messages database, stat a
-// caller-chosen path, or prompt. Call this only from the checked branch,
-// and only for GET /host/permissions/status, so it stays unused while the
-// route is still forwarded.
-PermissionWords ReadPermissionWords(const settings::RouteSettings& settings);
+// Quiet probes for rows whose actual capture/query owner is the browser.
+PermissionWords ReadBrowserPermissionWords(BrowserPermissionRows rows);
 
 }  // namespace magican::host
 

@@ -829,9 +829,7 @@ std::optional<RouteSettings> ReadRouteSettings(std::string_view on_disk) {
       !ApplyPort(*doc, &settings.magician_port, "network", "magician_port") ||
       !ApplyPort(*doc, &settings.magicutor_port, "network", "magicutor_port") ||
       !ApplyString(*doc, &settings.engine_base_url, "network",
-                   "engine_base_url") ||
-      !ApplyString(*doc, &settings.speech_helper_bin, "host_gateway",
-                   "macos_speech_helper_bin")) {
+                   "engine_base_url")) {
     return std::nullopt;
   }
 

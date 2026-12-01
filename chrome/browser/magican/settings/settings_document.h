@@ -82,7 +82,6 @@ struct RouteSettings {
   int magician_port = 3002;
   int magicutor_port = 3003;
   std::string engine_base_url;
-  std::string speech_helper_bin;
 };
 
 std::optional<RouteSettings> ReadRouteSettings(std::string_view on_disk);

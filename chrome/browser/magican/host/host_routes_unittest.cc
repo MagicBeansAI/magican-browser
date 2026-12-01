@@ -244,6 +244,97 @@ TEST(HostRoutesTest, RuntimeDiscoveryRequiresACleanEngineOrigin) {
   EXPECT_EQ(*body->FindString("magicianHealthUrl"), "http://[::1]:4102/health");
 }
 
+TEST(HostRoutesTest, PermissionSourcesFollowTheCheckedDuty) {
+  const auto forwarded = BrowserOwnedPermissionRows(&IsCheckedHostRoute);
+  EXPECT_FALSE(forwarded.any());
+
+  const auto capture_and_unpaired_status = BrowserOwnedPermissionRows(
+      [](std::string_view method, std::string_view path) {
+        return (method == "POST" && path == "/host/screen/capture") ||
+               (method == "GET" && path == "/host/imessage/status");
+      });
+  EXPECT_TRUE(capture_and_unpaired_status.screen_recording);
+  EXPECT_FALSE(capture_and_unpaired_status.full_disk_access);
+
+  const auto query_and_speech = BrowserOwnedPermissionRows(
+      [](std::string_view method, std::string_view path) {
+        return (method == "GET" && path == "/host/imessage/status") ||
+               (method == "POST" && path == "/host/imessage/query") ||
+               (method == "POST" && path == "/host/speech/transcribe");
+      });
+  EXPECT_FALSE(query_and_speech.screen_recording);
+  EXPECT_TRUE(query_and_speech.full_disk_access);
+  EXPECT_TRUE(query_and_speech.speech_recognition);
+
+  PermissionWords desktop;
+  desktop.microphone = "granted";
+  desktop.accessibility = "granted";
+  desktop.speech_recognition = "granted";
+  desktop.full_disk_access = "granted";
+  desktop.screen_recording = "missing";
+  desktop.cua_driver = "granted";
+  PermissionWords browser;
+  browser.microphone = "missing";
+  browser.accessibility = "missing";
+  browser.speech_recognition = "granted";
+  browser.full_disk_access = "missing";
+  browser.screen_recording = "granted";
+  browser.cua_driver = "missing";
+
+  const auto capture =
+      MergePermissionWords(desktop, browser, capture_and_unpaired_status);
+  EXPECT_EQ(capture.screen_recording, "granted");
+  EXPECT_EQ(capture.full_disk_access, "granted");
+  EXPECT_EQ(capture.speech_recognition, "granted");
+
+  const auto query = MergePermissionWords(desktop, browser, query_and_speech);
+  EXPECT_EQ(query.screen_recording, "missing");
+  EXPECT_EQ(query.full_disk_access, "missing");
+  EXPECT_EQ(query.speech_recognition, "unknown");
+  EXPECT_EQ(query.microphone, "granted");
+  EXPECT_EQ(query.accessibility, "granted");
+  EXPECT_EQ(query.cua_driver, "granted");
+}
+
+std::string DesktopJsonReply(std::string_view json) {
+  return "HTTP/1.1 200 OK\r\nContent-Type: "
+         "application/json\r\nContent-Length: " +
+         std::to_string(json.size()) + "\r\nConnection: close\r\n\r\n" +
+         std::string(json);
+}
+
+TEST(HostRoutesTest, PermissionOverlayRequiresAnAuthoritativeDesktopReply) {
+  constexpr std::string_view kDesktopBody = R"([
+    {"key":"cua_driver","state":"granted"},
+    {"key":"microphone","state":"granted"},
+    {"key":"input_monitoring","state":"missing"},
+    {"key":"accessibility","state":"missing"},
+    {"key":"speech_recognition","state":"unknown"},
+    {"key":"full_disk_access","state":"granted"},
+    {"key":"automation_messages","state":"unsupported"},
+    {"key":"screen_recording","state":"missing"}
+])";
+  const std::string response = DesktopJsonReply(kDesktopBody);
+  const auto words = ParseDesktopPermissionReply(response);
+  ASSERT_TRUE(words);
+  EXPECT_EQ(words->cua_driver, "granted");
+  EXPECT_EQ(words->microphone, "granted");
+  EXPECT_EQ(words->full_disk_access, "granted");
+  EXPECT_EQ(words->screen_recording, "missing");
+  EXPECT_EQ(words->automation_messages, "unknown");
+
+  EXPECT_FALSE(ParseDesktopPermissionReply(
+      std::string_view(response).substr(0, response.size() - 1)));
+  EXPECT_FALSE(ParseDesktopPermissionReply(response + "extra"));
+  EXPECT_FALSE(ParseDesktopPermissionReply(DesktopJsonReply("[]")));
+  EXPECT_FALSE(
+      ParseDesktopPermissionReply("HTTP/1.1 503 Service Unavailable\r\n\r\n"));
+  std::string duplicate(kDesktopBody);
+  duplicate.replace(duplicate.find("cua_driver"),
+                    std::string_view("cua_driver").size(), "microphone");
+  EXPECT_FALSE(ParseDesktopPermissionReply(DesktopJsonReply(duplicate)));
+}
+
 TEST(HostRoutesTest, PermissionsKeepDesktopOrderAndClampWords) {
   PermissionWords words;
   words.microphone = "granted";
