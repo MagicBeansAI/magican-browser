@@ -25,13 +25,15 @@ diff --git a/src/inspector/inspected-context.cc b/src/inspector/inspected-contex
 index d77db2fc..c32fb1c2 100644
 --- a/src/inspector/inspected-context.cc
 +++ b/src/inspector/inspected-context.cc
-@@ -15,6 +15,12 @@
+@@ -15,6 +15,14 @@
 
  namespace v8_inspector {
 
 +bool InspectedContext::isProtectedWorld() const {
-+  // Blink supplies the extension origin and the overlay's stable world name.
++  // Blink supplies extension and chrome-untrusted origins. The stable overlay
++  // name is retained because it is an embedder world with a custom origin.
 +  return m_origin.find("chrome-extension://") == 0 ||
++         m_origin.find("chrome-untrusted://") == 0 ||
 +         m_humanReadableName == "MagicanAutomationOverlay";
 +}
 +
