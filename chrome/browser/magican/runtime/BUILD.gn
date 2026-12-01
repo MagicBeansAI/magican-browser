@@ -1,0 +1,36 @@
+# Copyright 2026 The Chromium Authors
+# Use of this source code is governed by a BSD-style license that can be
+# found in the LICENSE file.
+
+# Magican runtime lifecycle: the browser's port of Tauri's native backend
+# status, start, stop and restart. Design:
+# plans/work/out/design-C2-p2-02.md.
+
+assert(is_mac)
+
+# Paths, the owner marker, launchctl and the status rules. No
+# //chrome/browser or //content deps, so the unit tests build without a
+# browser.
+source_set("core") {
+  sources = [
+    "lifecycle_owner.cc",
+    "lifecycle_owner.h",
+    "runtime_paths.cc",
+    "runtime_paths.h",
+  ]
+  public_deps = [ "//base" ]
+}
+
+source_set("unit_tests") {
+  testonly = true
+  sources = [
+    "lifecycle_owner_unittest.cc",
+    "runtime_paths_unittest.cc",
+  ]
+  deps = [
+    ":core",
+    "//base",
+    "//base/test:test_support",
+    "//testing/gtest",
+  ]
+}

@@ -3685,6 +3685,11 @@ test("unit_tests") {
     ]
   }
 
+  # Magican runtime lifecycle (LaunchAgent, owner marker) is macOS only.
+  if (is_mac) {
+    deps += [ "//chrome/browser/magican/runtime:unit_tests" ]
+  }
+
   # This target intentionally has no sources of its own; it only aggregates
   # test dependencies. Do NOT add sources here -- new tests belong in a
   # dedicated, properly-scoped target. Kept last so an accidental
