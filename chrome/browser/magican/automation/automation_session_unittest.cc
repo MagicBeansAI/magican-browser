@@ -1253,6 +1253,44 @@ TEST_F(MagicanAutomationSessionTest, CloseLaneKeepsTheBoundTab) {
   ASSERT_EQ(1u, host_.released.size());
   EXPECT_EQ("thread-1", host_.released[0].first);
   EXPECT_EQ(std::vector<TabKey>({1, 2}), host_.released[0].second);
+  // The bound tab stays open but leaves the lane (amendment 4).
+  EXPECT_FALSE(host_.registry().IsOwned("thread-1", 1));
+}
+
+// Contract v1 §4.4 (amendment 2): a lane closing its own tabs keeps the
+// run's status; Magician's control connection ends it.
+TEST_F(MagicanAutomationSessionTest, OnlyMagiciansCloseLaneClearsStatus) {
+  host_.registry().GrantLane("thread-1");
+  LaneStatus status;
+  status.lane = "thread-1";
+  status.execution_id = "e1";
+  host_.registry().observers().SetStatus(status);
+  const std::string token = host_.registry().GrantLane("thread-1");
+  Hello("agent-browser",
+        base::StrCat({R"("thread-1","token":")", token, R"(")"}));
+  ASSERT_TRUE(Call(R"({"id":22,"method":"Magican.closeLane",)"
+                   R"("params":{"lane":"thread-1"}})")
+                  .FindDict("result"));
+  EXPECT_TRUE(host_.registry().observers().GetStatus("thread-1"));
+
+  CreateSession(PeerIdentity::Verified("com.magicbeans.magician"));
+  Hello("magician", "null");
+  ASSERT_TRUE(Call(R"({"id":23,"method":"Magican.closeLane",)"
+                   R"("params":{"lane":"thread-1"}})")
+                  .FindDict("result"));
+  EXPECT_FALSE(host_.registry().observers().GetStatus("thread-1"));
+}
+
+// A Magician connection with a lane is scoped: it closes only its own lane.
+TEST_F(MagicanAutomationSessionTest, ScopedMagicianClosesOnlyItsLane) {
+  host_.AddTab(2, "https://b.example/");
+  host_.registry().Own("thread-2", 2);
+  CreateSession(PeerIdentity::Verified("com.magicbeans.magician"));
+  Hello("magician", R"("thread-1")");
+  EXPECT_EQ(kErrorMethodNotAllowed,
+            ErrorCode(Call(R"({"id":24,"method":"Magican.closeLane",)"
+                           R"("params":{"lane":"thread-2"}})")));
+  EXPECT_TRUE(host_.registry().IsOwned("thread-2", 2));
 }
 
 TEST_F(MagicanAutomationSessionTest, CloseLaneOfAnotherLaneIsDenied) {

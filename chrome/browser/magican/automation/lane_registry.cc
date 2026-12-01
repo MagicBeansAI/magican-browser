@@ -98,13 +98,11 @@ std::optional<std::string> LaneRegistry::ClaimPopup(TabKey opener,
 
 void LaneRegistry::DropTab(TabKey tab) {
   // At most one lane owns the tab (Own and Bind are exclusive).
-  std::optional<std::string> left_lane;
-  bool lane_emptied = false;
+  bool left_lane = false;
   for (auto it = lanes_.begin(); it != lanes_.end();) {
     Lane& lane = it->second;
     if (lane.owned.erase(tab) > 0) {
-      left_lane = it->first;
-      lane_emptied = lane.owned.empty();
+      left_lane = true;
     }
     if (lane.bound == tab) {
       lane.bound.reset();
@@ -118,12 +116,10 @@ void LaneRegistry::DropTab(TabKey tab) {
   }
   control_.erase(tab);
   // Told once the registry is consistent again.
+  // The lane's pushed status stays: only Magician's closeLane ends the run
+  // (contract v1 §4.5, amendment 3).
   if (left_lane) {
     observers_.NotifyTabLaneChanged(tab, std::nullopt);
-    if (lane_emptied) {
-      // The lane's last tab closed: its run state goes with it.
-      observers_.ClearStatus(*left_lane);
-    }
   }
 }
 
@@ -212,8 +208,6 @@ LaneRegistry::CloseResult LaneRegistry::CloseLane(const std::string& lane,
   CloseResult result;
   Lane* state = FindLane(lane);
   if (!state) {
-    // A lane with no tabs or connections may still have a pushed status.
-    observers_.ClearStatus(lane);
     return result;
   }
   result.bound_tab = state->bound;
@@ -246,12 +240,12 @@ LaneRegistry::CloseResult LaneRegistry::CloseLane(const std::string& lane,
   if (state->live_connections == 0 && state->owned.empty()) {
     lanes_.erase(lane);
   }
-  // `state` may be gone from here on. The run is over: its status goes now,
-  // and tabs still to close leave the lane when they are dropped.
+  // `state` may be gone from here on. Tabs still to close leave the lane
+  // when they are dropped. The pushed status is the caller's: only a
+  // control connection's closeLane clears it (contract v1 §4.4).
   for (TabKey tab : leaving) {
     observers_.NotifyTabLaneChanged(tab, std::nullopt);
   }
-  observers_.ClearStatus(lane);
   return result;
 }
 

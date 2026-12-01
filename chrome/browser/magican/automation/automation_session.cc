@@ -764,8 +764,9 @@ void AutomationSession::CloseLane(int id, const base::DictValue& params) {
     SendError(id, kErrorInvalidParams, "lane is required");
     return;
   }
-  // Only the lane itself, or Magician, may close a lane (spec §4.2).
-  if (client_ != kClientMagician && lane_ != *lane) {
+  // Only the lane itself, or Magician's control connection, may close a
+  // lane (spec §4.2, contract v1 §4.4).
+  if (!control_only_ && lane_ != *lane) {
     SendError(id, kErrorMethodNotAllowed,
               "method not allowed: Magican.closeLane for another lane");
     return;
@@ -804,6 +805,12 @@ void AutomationSession::CloseLane(int id, const base::DictValue& params) {
   // Tabs that stay open leave the task group, as the extension ungrouped on
   // keepTabs (background.js:1610-1611); the run is over either way.
   host_->ReleaseLaneSurface(*lane, closed.owned);
+  // Only Magician's closeLane ends the run: the lane's pushed status goes
+  // (contract v1 §4.4, §4.5, amendments 2 and 3). A lane closing its own
+  // tabs keeps it.
+  if (control_only_) {
+    host_->registry().observers().ClearStatus(*lane);
+  }
   base::DictValue result;
   result.Set("cleared", failed_count == 0);
   result.Set("closedTabs", closed_count);
