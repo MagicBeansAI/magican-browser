@@ -114,6 +114,9 @@ void Serve(const base::FilePath& path, int pid) {
   const auto session = base::MakeRefCounted<HelperSession>(std::move(peer));
   const auto emit_state =
       base::BindRepeating(&HelperSession::PostSurfaceState, session);
+  dispatch_sync(dispatch_get_main_queue(), ^{
+    SetSurfaceBrowserPid(pid);
+  });
   auto hello = session->Receive(deadline);
   if (!hello || hello->kind != Message::Kind::kRequest ||
       hello->name != "hello" || !hello->payload.empty() ||

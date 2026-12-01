@@ -160,6 +160,10 @@ void DispatchEvent(const Message& message,
     capture->OnChunk(message.payload);
     return;
   }
+  if (message.name == "desktop.shell.request") {
+    DispatchDesktopShellRequest(message.payload);
+    return;
+  }
   if (message.name == "helper.permissions") {
     UpdateHelperPermissions(message.payload);
     return;

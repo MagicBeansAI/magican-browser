@@ -10,6 +10,7 @@
 #import <WebKit/WebKit.h>
 #include <dispatch/dispatch.h>
 #include <stdint.h>
+#include <sys/types.h>
 
 #include <algorithm>
 #include <array>
@@ -170,6 +171,19 @@ NSRect FrameFor(const SurfaceSpec& surface,
   }
 }
 
+pid_t g_browser_pid = 0;
+
+void YieldToBrowser() {
+  if (@available(macOS 14.0, *)) {
+    NSRunningApplication* browser = [NSRunningApplication
+        runningApplicationWithProcessIdentifier:g_browser_pid];
+    if (browser && !browser.terminated &&
+        [browser.bundleIdentifier isEqualToString:@"ai.magicbeans.magican"]) {
+      [NSApp yieldActivationToApplication:browser];
+    }
+  }
+}
+
 NSString* const kThemeNotification = @"MagicanHelperThemeChanged";
 
 NSDictionary*& HelperTheme() {
@@ -315,6 +329,10 @@ id JSONValue(const base::Value& value) {
 - (void)presentOrb:(NSString*)mode;
 - (void)setOrbDock:(double)dock;
 - (BOOL)sendOrbControl:(NSString*)command;
+- (BOOL)forwardShellCommand:(NSString*)command
+                       args:(NSDictionary*)args
+                      reply:(void (^)(id, NSString*))reply;
+- (void)finishShellCommand:(NSString*)request ok:(BOOL)ok;
 - (base::DictValue)status;
 @end
 
@@ -346,6 +364,7 @@ id JSONValue(const base::Value& value) {
   BOOL _disposed;
   NSMutableDictionary<NSNumber*, NSString*>* _subscriptions;
   NSMutableDictionary<NSString*, id>* _latest;
+  NSMutableDictionary<NSString*, id>* _shellReplies;
   base::DictValue _selection;
   magican::helpers::SurfaceStateCallback _emitState;
   NSUInteger _blackboardGeneration;
@@ -472,6 +491,7 @@ id JSONValue(const base::Value& value) {
     return nil;
   }
   _spec = &spec;
+  _shellReplies = [[NSMutableDictionary alloc] init];
 #if defined(MAGICAN_HELPER_HAS_VOICE)
   if (spec.kind == Kind::kOrb) {
     _orb.reset(magican_orb_create());
@@ -740,6 +760,9 @@ id JSONValue(const base::Value& value) {
   _disposed = YES;
   [self finishCapture:base::DictValue().Set("capture_id", _captureId)];
   _browserPresented = NO;
+  for (NSString* key in [_shellReplies.allKeys copy]) {
+    [self finishShellCommand:key ok:NO];
+  }
   [NSNotificationCenter.defaultCenter removeObserver:self];
   [self hide];
   _view.navigationDelegate = nil;
@@ -1418,6 +1441,71 @@ id JSONValue(const base::Value& value) {
   return nil;
 }
 
+- (BOOL)forwardShellCommand:(NSString*)command
+                       args:(NSDictionary*)args
+                      reply:(void (^)(id, NSString*))reply {
+  const bool open = (_spec->kind == Kind::kOrb &&
+                     [command isEqualToString:@"orb_open_app"]) ||
+                    (_spec->kind == Kind::kNotify &&
+                     [command isEqualToString:@"open_app_at"]);
+  const bool count = _spec->kind == Kind::kNotify &&
+                     [command isEqualToString:@"set_pending_approval_count"];
+  if (!open && !count) {
+    return NO;
+  }
+  if (!_emitEvent || _shellReplies.count >= 8) {
+    reply(nil, @"Browser shell is unavailable");
+    return YES;
+  }
+  auto payload = base::DictValue()
+                     .Set("label", base::SysNSStringToUTF8(_spec->label))
+                     .Set("lease", base::SysNSStringToUTF8(_lease));
+  if (open) {
+    NSString* path = _spec->kind == Kind::kOrb
+                         ? @"/home"
+                         : base::apple::ObjCCast<NSString>(args[@"path"]);
+    if (!path || path.length > 2048 || !_panel.visible ||
+        args.count != (_spec->kind == Kind::kOrb ? 0u : 1u)) {
+      reply(nil, @"Browser path refused");
+      return YES;
+    }
+    payload.Set("verb", "open").Set("path", base::SysNSStringToUTF8(path));
+    YieldToBrowser();
+  } else {
+    NSNumber* value = FiniteNumber(args[@"count"]);
+    if (args.count != 1 || !value || value.doubleValue != value.intValue ||
+        value.intValue < 0) {
+      reply(nil, @"Invalid approval count");
+      return YES;
+    }
+    payload.Set("verb", "count").Set("count", value.intValue);
+  }
+  const std::string id = base::Uuid::GenerateRandomV4().AsLowercaseString();
+  NSString* key = base::SysUTF8ToNSString(id);
+  _shellReplies[key] = [reply copy];
+  _emitEvent.Run({magican::helpers::Message::Kind::kEvent, 0,
+                  "desktop.shell.request", payload.Set("id", id).Clone()});
+  __weak MagicanDesktopSurface* weak = self;
+  dispatch_after(dispatch_time(DISPATCH_TIME_NOW, 4 * NSEC_PER_SEC),
+                 dispatch_get_main_queue(), ^{
+                   [weak finishShellCommand:key ok:NO];
+                 });
+  return YES;
+}
+
+- (void)finishShellCommand:(NSString*)request ok:(BOOL)ok {
+  id stored = _shellReplies[request];
+  if (!stored) {
+    return;
+  }
+  void (^reply)(id, NSString*) = stored;
+  [_shellReplies removeObjectForKey:request];
+  if (ok && _spec->kind == Kind::kOrb) {
+    [self presentOrb:@"resting"];
+  }
+  reply(ok ? NSNull.null : nil, ok ? nil : @"Browser shell refused the action");
+}
+
 - (void)userContentController:(WKUserContentController*)controller
       didReceiveScriptMessage:(WKScriptMessage*)message
                  replyHandler:(void (^)(id, NSString*))reply {
@@ -1439,6 +1527,10 @@ id JSONValue(const base::Value& value) {
   if (_spec->kind == Kind::kHud && args &&
       [command isEqualToString:@"hud_attach_screen_context"]) {
     [self startCapture:args reply:reply];
+    return;
+  }
+  if (command && args &&
+      [self forwardShellCommand:command args:args reply:reply]) {
     return;
   }
   id result = command && args ? [self invoke:command args:args] : nil;
@@ -1544,6 +1636,22 @@ Message HandleSurfaceRequest(
     }
 #endif
     return Failure(request, "desktop_bundle_unavailable");
+  }
+  if (request.name == "desktop.shell.complete") {
+    const auto* label = params.FindString("label");
+    const auto* lease = params.FindString("lease");
+    const auto* id = params.FindString("id");
+    const auto ok = params.FindBool("ok");
+    if (!label || !lease || !id || !ok.has_value()) {
+      return Failure(request, "invalid_shell_reply");
+    }
+    MagicanDesktopSurface* surface =
+        Surfaces()[base::SysUTF8ToNSString(*label)];
+    if (![surface.lease isEqualToString:base::SysUTF8ToNSString(*lease)]) {
+      return Failure(request, "surface_lease_refused");
+    }
+    [surface finishShellCommand:base::SysUTF8ToNSString(*id) ok:*ok];
+    return {Message::Kind::kResult, request.id, {}, {}};
   }
   if (request.name == "hud.capture.complete") {
     MagicanDesktopSurface* surface = Surfaces()[@"overlay"];
@@ -1830,6 +1938,11 @@ Message HandleSurfaceRequest(
     return Failure(request, "unsupported_method");
   }
   return {Message::Kind::kResult, request.id, {}, [surface status]};
+}
+
+void SetSurfaceBrowserPid(pid_t pid) {
+  CHECK(NSThread.isMainThread);
+  g_browser_pid = pid;
 }
 
 void CloseSurfaces() {

@@ -5,6 +5,8 @@
 #ifndef CHROME_BROWSER_MAGICAN_HELPERS_DESKTOP_DUTIES_H_
 #define CHROME_BROWSER_MAGICAN_HELPERS_DESKTOP_DUTIES_H_
 
+#include <stdint.h>
+
 #include <deque>
 #include <memory>
 #include <optional>
@@ -35,6 +37,14 @@ bool DispatchDesktopHelperRoute(std::string_view method,
                                 bool assist_enabled,
                                 const base::ListValue& excluded_apps,
                                 DesktopRouteCallback reply);
+
+// Called on the browser UI sequence once the shell owner exists. The
+// supervisor posts authenticated helper requests back to that sequence.
+using OpenDesktopPath = base::RepeatingCallback<bool(std::string_view)>;
+using PublishPendingApprovalCount = base::RepeatingCallback<bool(uint32_t)>;
+void RegisterDesktopShell(OpenDesktopPath open,
+                          PublishPendingApprovalCount count);
+void DispatchDesktopShellRequest(const base::DictValue& request);
 
 // Browser-only stage adapter. It takes an already captured PNG and the
 // existing /screen/capture metadata. The selected engine and credentials are
