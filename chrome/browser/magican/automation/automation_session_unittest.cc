@@ -1338,7 +1338,8 @@ TEST_F(MagicanAutomationSessionTest, ATabBeingClosedLeavesTheLaneAtOnce) {
   Hello("agent-browser", R"("thread-1")");
   const std::string session_id = AttachTo("T1");
   // A second connection of the lane, attached to the same tab.
-  AutomationSession other(&host_, base::DoNothing(), base::DoNothing());
+  AutomationSession other(&host_, PeerIdentity::Unverified(),
+                          base::DoNothing(), base::DoNothing());
   other.OnClientMessage(
       R"({"id":0,"method":"Magican.hello","params":{"protocol":0,)"
       R"("client":"agent-browser","lane":"thread-1"}})");
