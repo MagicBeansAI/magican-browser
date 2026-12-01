@@ -290,6 +290,20 @@ bool Supervise(Channel& channel,
     ++id;
   }
 
+  if (connected && duty_queue && surface_label == "magician-notch-orb") {
+    deadline = base::TimeTicks::Now() + kPingTimeout;
+    auto notify =
+        base::DictValue()
+            .Set("label", "notify-overlay")
+            .Set("lease", base::Uuid::GenerateRandomV4().AsLowercaseString())
+            .Set("hidden", true);
+    connected = channel.Send({Message::Kind::kRequest, id, "surface.acquire",
+                              std::move(notify)},
+                             deadline) &&
+                ReceiveReply(channel, id, deadline).has_value();
+    ++id;
+  }
+
   VoiceCheckpoint voice(std::move(voice_duty), std::move(wake_phrase),
                         std::move(gestures), orb_lease);
   const auto request_voice = base::BindRepeating(

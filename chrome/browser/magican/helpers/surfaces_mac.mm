@@ -177,7 +177,7 @@ void YieldToBrowser() {
   if (@available(macOS 14.0, *)) {
     NSRunningApplication* browser = [NSRunningApplication
         runningApplicationWithProcessIdentifier:g_browser_pid];
-    if (browser && !browser.terminated &&
+    if (browser && !browser.isTerminated &&
         [browser.bundleIdentifier isEqualToString:@"ai.magicbeans.magican"]) {
       [NSApp yieldActivationToApplication:browser];
     }
@@ -292,6 +292,12 @@ id JSONValue(const base::Value& value) {
 }
 @end
 
+namespace magican::helpers {
+namespace {
+bool PublishNotchSummary(NSString* command, NSDictionary* args);
+}  // namespace
+}  // namespace magican::helpers
+
 @interface MagicanDesktopSurface : NSObject <NSWindowDelegate,
                                              WKNavigationDelegate,
                                              WKScriptMessageHandlerWithReply,
@@ -333,6 +339,8 @@ id JSONValue(const base::Value& value) {
                        args:(NSDictionary*)args
                       reply:(void (^)(id, NSString*))reply;
 - (void)finishShellCommand:(NSString*)request ok:(BOOL)ok;
+- (void)updateNotchRuns:(NSArray*)runs;
+- (void)updateNotchInbox:(NSArray*)items count:(NSNumber*)count;
 - (base::DictValue)status;
 @end
 
@@ -345,6 +353,8 @@ id JSONValue(const base::Value& value) {
   BOOL _voiceDrawer;
   BOOL _inboxOpen;
   BOOL _runsOpen;
+  NSArray* _notchRuns;
+  NSNumber* _notchCount;
   BOOL _reducedMotion;
   const SurfaceSpec* _spec;
   base::RepeatingCallback<void(magican::helpers::Message)> _emitEvent;
@@ -665,8 +675,26 @@ id JSONValue(const base::Value& value) {
                      @"voice_visible" : @YES,
                      @"voice_drawer_open" : @(_voiceDrawer),
                      @"inbox_open" : @(_inboxOpen || _runsOpen),
-                     @"runs_panel_open" : @(_runsOpen)
+                     @"runs_panel_open" : @(_runsOpen),
+                     @"attention_count" : _notchCount ?: @0,
+                     @"runs" : _notchRuns ?: @[]
                    }];
+}
+
+- (void)updateNotchRuns:(NSArray*)runs {
+  _notchRuns = [runs copy];
+  if (_notchRuns.count == 0) {
+    _runsOpen = NO;
+  }
+  NSString* mode = _latest[@"orb://presentation"][@"mode"] ?: @"resting";
+  [self presentOrb:mode];
+}
+
+- (void)updateNotchInbox:(NSArray*)items count:(NSNumber*)count {
+  _notchCount = count;
+  [self acceptBrowserEvent:@"notch://inbox" payload:@{@"items" : items}];
+  NSString* mode = _latest[@"orb://presentation"][@"mode"] ?: @"resting";
+  [self presentOrb:mode];
 }
 
 - (void)setOrbDock:(double)dock {
@@ -1313,6 +1341,13 @@ id JSONValue(const base::Value& value) {
       }
       break;
     case Kind::kNotify:
+      if ([command isEqualToString:@"publish_notch_inbox"] ||
+          [command isEqualToString:@"publish_notch_runs"] ||
+          [command isEqualToString:@"notch_report"]) {
+        return magican::helpers::PublishNotchSummary(command, args)
+                   ? NSNull.null
+                   : nil;
+      }
       if ([command isEqualToString:@"get_notifications_enabled"]) {
         return _latest[@"notifications-enabled-changed"] ?: @YES;
       }
@@ -1377,7 +1412,7 @@ id JSONValue(const base::Value& value) {
           _voiceDrawer = !_voiceDrawer;
           _inboxOpen = _runsOpen = NO;
         } else if ([command isEqualToString:@"notch_show_runs"]) {
-          _runsOpen = !_runsOpen;
+          _runsOpen = _notchRuns.count > 0 && !_runsOpen;
           _inboxOpen = _voiceDrawer = NO;
         } else {
           NSNumber* open = Boolean(args[@"open"]);
@@ -1545,6 +1580,95 @@ namespace {
 NSMutableDictionary<NSString*, MagicanDesktopSurface*>*& Surfaces() {
   static NSMutableDictionary<NSString*, MagicanDesktopSurface*>* surfaces;
   return surfaces;
+}
+
+bool PublishNotchSummary(NSString* command, NSDictionary* args) {
+  MagicanDesktopSurface* orb = Surfaces()[@"magician-notch-orb"];
+  if (!orb) {
+    return false;
+  }
+  if ([command isEqualToString:@"notch_report"]) {
+    NSString* item = base::apple::ObjCCast<NSString>(args[@"id"]);
+    NSNumber* ok = Boolean(args[@"ok"]);
+    NSString* message = base::apple::ObjCCast<NSString>(args[@"message"]);
+    return item && item.length <= 256 && ok &&
+           (!message || message.length <= 1024) &&
+           [orb acceptBrowserEvent:@"notch://report"
+                           payload:@{
+                             @"id" : item,
+                             @"ok" : ok,
+                             @"message" : message ?: @""
+                           }];
+  }
+  const bool runs = [command isEqualToString:@"publish_notch_runs"];
+  NSArray* rows =
+      base::apple::ObjCCast<NSArray>(args[runs ? @"runs" : @"items"]);
+  if (!rows || rows.count > 128) {
+    return false;
+  }
+  if (runs) {
+    NSMutableArray<NSDictionary*>* bounded = [[NSMutableArray alloc] init];
+    for (id row in rows) {
+      NSDictionary* item = base::apple::ObjCCast<NSDictionary>(row);
+      NSString* id_value = base::apple::ObjCCast<NSString>(item[@"id"]);
+      NSString* state = base::apple::ObjCCast<NSString>(item[@"state"]);
+      NSString* title = base::apple::ObjCCast<NSString>(item[@"title"]);
+      if (!id_value || id_value.length > 256 || !state || !title ||
+          title.length > 512 || ![@[
+            @"needs_you", @"working", @"paused", @"failed", @"stopped", @"done"
+          ] containsObject:state]) {
+        return false;
+      }
+      NSMutableDictionary* selected =
+          [@{@"id" : id_value, @"state" : state, @"title" : title} mutableCopy];
+      if (NSString* avatar = base::apple::ObjCCast<NSString>(item[@"avatar"]);
+          avatar && avatar.length <= 32) {
+        selected[@"avatar"] = avatar;
+      }
+      if (NSNumber* working = Boolean(item[@"working"])) {
+        selected[@"working"] = working;
+      }
+      [bounded addObject:selected];
+      if (bounded.count == 12) {
+        break;
+      }
+    }
+    [orb updateNotchRuns:bounded];
+  } else {
+    NSNumber* count = FiniteNumber(args[@"totalCount"]);
+    if (args[@"totalCount"] && !count) {
+      return false;
+    }
+    count = count ?: @(rows.count);
+    if (count.doubleValue != count.intValue || count.intValue < 0) {
+      return false;
+    }
+    NSMutableArray<NSDictionary*>* bounded = [[NSMutableArray alloc] init];
+    for (id row in rows) {
+      NSDictionary* item = base::apple::ObjCCast<NSDictionary>(row);
+      NSString* id_value = base::apple::ObjCCast<NSString>(item[@"id"]);
+      NSString* prompt = base::apple::ObjCCast<NSString>(item[@"prompt"]);
+      if (!id_value || id_value.length > 256 || !prompt ||
+          prompt.length > 4096) {
+        return false;
+      }
+      NSMutableDictionary* selected = [@{
+        @"id" : id_value,
+        @"prompt" : prompt,
+        @"inline" : @"open",
+        @"options" : @[]
+      } mutableCopy];
+      for (NSString* key in @[ @"correlationId", @"source", @"inputType" ]) {
+        if (NSString* value = base::apple::ObjCCast<NSString>(item[key]);
+            value && value.length <= 256) {
+          selected[key] = value;
+        }
+      }
+      [bounded addObject:selected];
+    }
+    [orb updateNotchInbox:bounded count:count];
+  }
+  return true;
 }
 
 Message Failure(const Message& request, const char* code) {

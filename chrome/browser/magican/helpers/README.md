@@ -224,3 +224,8 @@ leases respectively. Drag settlement updates the normalized dock placement
 through the browser settings writer. Reset Home removes the placement
 fields. Helper theme calls cache one validated snapshot in the helper and
 broadcast the theme event to its isolated pages.
+
+An orb checkpoint with desktop duties also starts the signed Notify page. The
+page's canonical work and approval summaries feed the orb's work dots and
+attention badge. The helper publishes those summaries to the orb presentation
+with the same fields the Desktop page already consumes.
