@@ -188,6 +188,7 @@ TEST(HostRoutesTest, BadSettingsDoNotPublishDefaultEndpoints) {
            "[network]\nmagician_port = 4__102\n",
            "[network]\nmagician_port = 4102_\n",
            "[network]\nmagician_port = 08080\n",
+           "[network]\nmagician_port = -1\n",
            "[network]\nmagician_port = 65536\n",
            "[network]\nengine_base_url = 123\n",
            "[network]\nengine_base_url = \"\\u0000\"\n",
@@ -202,6 +203,12 @@ TEST(HostRoutesTest, BadSettingsDoNotPublishDefaultEndpoints) {
     EXPECT_EQ(reply->status, 503);
     EXPECT_EQ(reply->body.find("magicianApiBase"), std::string::npos);
   }
+  const auto unbound =
+      settings::ReadRouteSettings("[network]\nmagician_port = -0\n");
+  ASSERT_TRUE(unbound);
+  EXPECT_EQ(unbound->magician_port, 0);
+  EXPECT_EQ(Reply("GET", "/host/runtime/endpoints", unbound, {}, true)->status,
+            503);
   EXPECT_FALSE(settings::ReadRouteSettings(
       std::string(settings::kMaxSettingsDocumentBytes + 1, 'a')));
   EXPECT_EQ(Reply("GET", "/health", std::nullopt, {}, true)->status, 200);

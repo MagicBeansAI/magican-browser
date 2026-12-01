@@ -174,16 +174,17 @@ std::optional<settings::RouteSettings> LoadRouteSettings() {
   return settings::ReadRouteSettings(*document);
 }
 
-void SendJson(int fd,
-              int wake,
-              int status,
-              std::string_view reason,
-              std::string_view body) {
-  const std::string reply =
-      base::StrCat({"HTTP/1.1 ", base::NumberToString(status), " ", reason,
-                    "\r\nContent-Type: application/json\r\nContent-Length: ",
-                    base::NumberToString(body.size()),
-                    "\r\nConnection: close\r\n\r\n", body});
+void SendRouteReply(int fd, int wake, const RouteReply& route) {
+  const std::string retry =
+      route.retry_after_seconds
+          ? base::StrCat({"\r\nRetry-After: ",
+                          base::NumberToString(*route.retry_after_seconds)})
+          : std::string();
+  const std::string reply = base::StrCat(
+      {"HTTP/1.1 ", base::NumberToString(route.status), " ", route.reason,
+       "\r\nContent-Type: application/json", retry,
+       "\r\nContent-Length: ", base::NumberToString(route.body.size()),
+       "\r\nConnection: close\r\n\r\n", route.body});
   SendAll(fd, reply, wake, base::TimeTicks::Now() + kIoDeadline);
 }
 
@@ -330,7 +331,7 @@ void ServeChecked(int fd, int wake, std::string_view request) {
     SendError(fd, wake, "502 Bad Gateway", "browser handler unavailable");
     return;
   }
-  SendJson(fd, wake, reply->status, reply->reason, reply->body);
+  SendRouteReply(fd, wake, *reply);
 }
 
 void ServeConnection(base::ScopedFD fd,

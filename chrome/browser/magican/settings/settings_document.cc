@@ -636,9 +636,10 @@ std::optional<int> ParsePort(std::string_view raw) {
   } else if (raw.starts_with("0b")) {
     radix = 2;
   }
+  const bool negative = radix == 10 && raw.starts_with('-');
   if (radix != 10) {
     raw.remove_prefix(2);
-  } else if (raw.starts_with('+')) {
+  } else if (negative || raw.starts_with('+')) {
     raw.remove_prefix(1);
   }
   if (raw.empty() || (radix == 10 && raw.size() > 1 && raw.front() == '0')) {
@@ -665,7 +666,8 @@ std::optional<int> ParsePort(std::string_view raw) {
     value = value * radix + digit;
     after_digit = true;
   }
-  return after_digit ? std::optional(value) : std::nullopt;
+  return after_digit && (!negative || value == 0) ? std::optional(value)
+                                                  : std::nullopt;
 }
 
 bool ApplyString(const Doc& doc,
