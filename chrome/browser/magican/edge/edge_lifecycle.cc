@@ -71,8 +71,10 @@ EdgeService::Status EdgeService::GetStatus() const {
       .connected = session_.has_value(),
       .confirmation_pending = pending_enrollment_.has_value(),
       .working = credential_operation_pending_ || ownership_pending_ ||
-                 !!enrollment_exchange_,
-      .message = status_message_,
+                 ownership_retry_.IsRunning() || !!enrollment_exchange_,
+      .message = ownership_retry_.IsRunning()
+                     ? "Waiting for the browser Edge lease."
+                     : status_message_,
   };
 }
 

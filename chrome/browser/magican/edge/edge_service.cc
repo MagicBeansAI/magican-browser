@@ -29,6 +29,7 @@ namespace {
 
 constexpr size_t kMaxProfileBytes = 32 * 1024;
 constexpr auto kHandshakeTimeout = base::Seconds(20);
+constexpr auto kOwnershipRetryDelay = base::Seconds(10);
 constexpr auto kMaxBackoff = base::Seconds(60);
 
 constexpr net::NetworkTrafficAnnotationTag kEdgeTraffic =
@@ -79,7 +80,8 @@ void EdgeService::Configure(std::optional<EdgeConfiguration> configuration) {
       configuration->origin == configuration_->origin &&
       configuration->runtime_root == configuration_->runtime_root &&
       configuration->credential_revision == configuration_->credential_revision;
-  if (same_identity && (ownership_ || ownership_pending_)) {
+  if (same_identity &&
+      (ownership_ || ownership_pending_ || ownership_retry_.IsRunning())) {
     const bool changed =
         configuration_->cua_operations != configuration->cua_operations ||
         configuration_->messages_available != configuration->messages_available;
@@ -97,6 +99,7 @@ void EdgeService::Configure(std::optional<EdgeConfiguration> configuration) {
   enrollment_to_save_.reset();
   credential_operation_pending_ = false;
   status_message_ = {};
+  ownership_retry_.Stop();
   reconnect_.Stop();
   ResetConnection();
   ownership_.reset();
@@ -107,7 +110,7 @@ void EdgeService::Configure(std::optional<EdgeConfiguration> configuration) {
 }
 
 void EdgeService::AcquireOwnership() {
-  if (!configuration_ || ownership_pending_) {
+  if (!configuration_ || ownership_ || ownership_pending_) {
     return;
   }
   ownership_pending_ = true;
@@ -159,17 +162,24 @@ std::optional<EdgeService::Profile> EdgeService::ReadProfile(
   return profile;
 }
 
-void EdgeService::OnOwnership(uint64_t revision, base::ScopedFD lease) {
+void EdgeService::OnOwnership(uint64_t revision, EdgeOwnershipAttempt attempt) {
   ownership_pending_ = false;
-  if (revision != settings_revision_) {
-    lease.reset();
+  if (!configuration_ || revision != settings_revision_) {
+    attempt.lease.reset();
     AcquireOwnership();
     return;
   }
-  if (!lease.is_valid() || !configuration_) {
+  if (!attempt.lease.is_valid()) {
+    // A previous credential operation can still be holding our old lease.
+    // Retry only while the marker selects the browser. Acquisition checks
+    // the marker again before any credential read.
+    if (attempt.browser_selected) {
+      ownership_retry_.Start(FROM_HERE, kOwnershipRetryDelay, this,
+                             &EdgeService::AcquireOwnership);
+    }
     return;
   }
-  ownership_ = base::MakeRefCounted<OwnershipLease>(std::move(lease));
+  ownership_ = base::MakeRefCounted<OwnershipLease>(std::move(attempt.lease));
   credential_operation_pending_ = true;
   credentials_->ReadAuthorizedEdgeProfile(
       configuration_->origin,

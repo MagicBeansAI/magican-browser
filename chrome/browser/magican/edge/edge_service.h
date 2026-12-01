@@ -137,7 +137,7 @@ class EdgeService final
   void StoreEnrollment(std::string encoded);
 
   void AcquireOwnership();
-  void OnOwnership(uint64_t revision, base::ScopedFD lease);
+  void OnOwnership(uint64_t revision, EdgeOwnershipAttempt attempt);
   void OnProfile(uint64_t revision, std::optional<std::string> encoded);
   void Connect();
   void Send(std::string message);
@@ -185,6 +185,7 @@ class EdgeService final
   std::optional<Session> session_;
   std::unique_ptr<streaming_client::StreamingWebSocketClient> socket_;
   std::map<std::string, Call> calls_;
+  base::OneShotTimer ownership_retry_;
   base::OneShotTimer reconnect_;
   base::OneShotTimer handshake_timeout_;
   base::RepeatingTimer heartbeat_;

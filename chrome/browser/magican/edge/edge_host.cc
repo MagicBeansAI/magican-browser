@@ -92,7 +92,7 @@ bool BrowserEdgeSelected(const base::FilePath& runtime_root) {
                             false) == "browser";
 }
 
-base::ScopedFD AcquireEdgeOwnership(const base::FilePath& runtime_root) {
+EdgeOwnershipAttempt AcquireEdgeOwnership(const base::FilePath& runtime_root) {
   if (!runtime_root.IsAbsolute()) {
     return {};
   }
@@ -108,11 +108,13 @@ base::ScopedFD AcquireEdgeOwnership(const base::FilePath& runtime_root) {
   if (!lock.is_valid() || fstat(lock.get(), &status) != 0 ||
       !S_ISREG(status.st_mode) || status.st_uid != geteuid() ||
       (status.st_mode & 0077) ||
-      HANDLE_EINTR(flock(lock.get(), LOCK_EX | LOCK_NB)) != 0 ||
-      ReadOwnedSmallFile(marker, false) != "browser") {
+      HANDLE_EINTR(flock(lock.get(), LOCK_EX | LOCK_NB)) != 0) {
+    return {.lease = {}, .browser_selected = true};
+  }
+  if (ReadOwnedSmallFile(marker, false) != "browser") {
     return {};
   }
-  return lock;
+  return {.lease = std::move(lock), .browser_selected = true};
 }
 
 HostRequest::HostRequest(scoped_refptr<network::SharedURLLoaderFactory> factory,

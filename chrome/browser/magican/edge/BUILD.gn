@@ -45,10 +45,12 @@ source_set("unit_tests") {
   sources = [
     "edge_enrollment_unittest.cc",
     "edge_protocol_unittest.cc",
+    "edge_service_unittest.cc",
   ]
   deps = [
     ":edge",
     "//base",
+    "//base/test:test_support",
     "//testing/gtest",
     "//url",
   ]

@@ -98,15 +98,20 @@ TEST(EdgeOwnershipTest, RequiresOperatorMarkerAndAnExclusiveLease) {
   const auto run = root.GetPath().AppendASCII("run");
   ASSERT_TRUE(base::CreateDirectory(run));
   const auto marker = run.AppendASCII("edge-client.owner");
-  EXPECT_FALSE(AcquireEdgeOwnership(root.GetPath()).is_valid());
+  auto unselected = AcquireEdgeOwnership(root.GetPath());
+  EXPECT_FALSE(unselected.browser_selected);
+  EXPECT_FALSE(unselected.lease.is_valid());
   EXPECT_FALSE(base::PathExists(marker));
   ASSERT_TRUE(base::WriteFile(marker, "browser\n"));
   ASSERT_TRUE(base::SetPosixFilePermissions(marker, 0600));
   auto first = AcquireEdgeOwnership(root.GetPath());
-  ASSERT_TRUE(first.is_valid());
-  EXPECT_FALSE(AcquireEdgeOwnership(root.GetPath()).is_valid());
-  first.reset();
-  EXPECT_TRUE(AcquireEdgeOwnership(root.GetPath()).is_valid());
+  ASSERT_TRUE(first.browser_selected);
+  ASSERT_TRUE(first.lease.is_valid());
+  auto busy = AcquireEdgeOwnership(root.GetPath());
+  EXPECT_TRUE(busy.browser_selected);
+  EXPECT_FALSE(busy.lease.is_valid());
+  first.lease.reset();
+  EXPECT_TRUE(AcquireEdgeOwnership(root.GetPath()).lease.is_valid());
 }
 
 }  // namespace
