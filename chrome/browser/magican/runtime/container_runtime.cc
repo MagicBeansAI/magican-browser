@@ -1,0 +1,418 @@
+// Copyright 2026 The Chromium Authors
+// Use of this source code is governed by a BSD-style license that can be
+// found in the LICENSE file.
+
+#include "chrome/browser/magican/runtime/container_runtime.h"
+
+#include <sys/stat.h>
+
+#include <array>
+#include <initializer_list>
+#include <utility>
+
+#include "base/environment.h"
+#include "base/json/json_reader.h"
+#include "base/json/string_escape.h"
+#include "base/mac/mac_util.h"
+#include "base/strings/strcat.h"
+#include "base/strings/string_number_conversions.h"
+#include "base/strings/string_split.h"
+#include "base/strings/string_util.h"
+#include "build/build_config.h"
+
+namespace magican::runtime {
+namespace {
+
+constexpr std::array<std::string_view, 3> kDockerPaths = {
+    "/opt/homebrew/bin/docker", "/usr/local/bin/docker",
+    "/Applications/Docker.app/Contents/Resources/bin/docker"};
+constexpr std::array<std::string_view, 2> kAppleContainerPaths = {
+    "/opt/homebrew/bin/container", "/usr/local/bin/container"};
+
+// get_string_path (apple.rs:465-471): the leaf must be a string.
+const std::string* StringAt(const base::Value& value,
+                            std::initializer_list<std::string_view> path) {
+  const base::Value* current = &value;
+  for (std::string_view key : path) {
+    if (!current->is_dict()) {
+      return nullptr;
+    }
+    current = current->GetDict().Find(key);
+    if (!current) {
+      return nullptr;
+    }
+  }
+  return current->is_string() ? &current->GetString() : nullptr;
+}
+
+bool StatIs(const base::FilePath& path, bool executable) {
+  struct stat info = {};
+  if (stat(path.value().c_str(), &info) != 0 || !S_ISREG(info.st_mode)) {
+    return false;
+  }
+  return !executable || (info.st_mode & 0111) != 0;
+}
+
+bool IsFile(const base::FilePath& path) {
+  return StatIs(path, /*executable=*/false);
+}
+
+bool IsExecutableFile(const base::FilePath& path) {
+  return StatIs(path, /*executable=*/true);
+}
+
+std::string DisplayCommand(ContainerTool tool,
+                           const std::vector<std::string>& args) {
+  return base::StrCat(
+      {ContainerToolCommand(tool), " ", base::JoinString(args, " ")});
+}
+
+ContainerResult RunOrFail(ContainerCli& cli,
+                          const std::vector<std::string>& args) {
+  const ToolResult result = cli.Run(args, kContainerCommandTimeout);
+  if (!result.success()) {
+    return base::unexpected(
+        ToolCommandFailure(cli.tool(), args, result, kContainerCommandTimeout));
+  }
+  return base::ok();
+}
+
+}  // namespace
+
+ContainerTool DetectContainerTool(bool arm64, int macos_major) {
+  return arm64 && macos_major >= 26 ? ContainerTool::kAppleContainer
+                                    : ContainerTool::kDocker;
+}
+
+ContainerTool DetectContainerTool() {
+#if defined(ARCH_CPU_ARM64)
+  constexpr bool kArm64 = true;
+#else
+  constexpr bool kArm64 = false;
+#endif
+  return DetectContainerTool(kArm64, base::mac::MacOSMajorVersion());
+}
+
+std::string_view ContainerToolName(ContainerTool tool) {
+  switch (tool) {
+    case ContainerTool::kAppleContainer:
+      return "Apple Container";
+    case ContainerTool::kDocker:
+      return "Docker";
+  }
+  return "Docker";
+}
+
+std::string_view ContainerToolCommand(ContainerTool tool) {
+  switch (tool) {
+    case ContainerTool::kAppleContainer:
+      return "container";
+    case ContainerTool::kDocker:
+      return "docker";
+  }
+  return "docker";
+}
+
+base::FilePath ResolveToolProgram(
+    ContainerTool tool,
+    const std::optional<std::string>& path_env,
+    base::FunctionRef<bool(const base::FilePath&)> is_file,
+    base::FunctionRef<bool(const base::FilePath&)> is_executable) {
+  const base::span<const std::string_view> fixed =
+      tool == ContainerTool::kAppleContainer
+          ? base::span<const std::string_view>(kAppleContainerPaths)
+          : base::span<const std::string_view>(kDockerPaths);
+  for (std::string_view candidate : fixed) {
+    const base::FilePath path(candidate);
+    if (is_file(path)) {
+      return path;
+    }
+  }
+  if (!path_env) {
+    return base::FilePath();
+  }
+  for (std::string_view dir : base::SplitStringPiece(
+           *path_env, ":", base::KEEP_WHITESPACE, base::SPLIT_WANT_NONEMPTY)) {
+    const base::FilePath directory(dir);
+    if (!directory.IsAbsolute()) {
+      continue;
+    }
+    const base::FilePath path =
+        directory.AppendASCII(ContainerToolCommand(tool));
+    if (is_executable(path)) {
+      return path;
+    }
+  }
+  return base::FilePath();
+}
+
+base::FilePath ResolveToolProgram(ContainerTool tool) {
+  return ResolveToolProgram(tool, base::Environment::Create()->GetVar("PATH"),
+                            &IsFile, &IsExecutableFile);
+}
+
+std::vector<std::string> InspectArgs(ContainerTool tool,
+                                     std::string_view name) {
+  if (tool == ContainerTool::kDocker) {
+    return {"inspect", "--format",
+            "{{.State.Status}}|{{.Config.Image}}|{{.Created}}",
+            std::string(name)};
+  }
+  return {"inspect", std::string(name)};
+}
+
+std::vector<std::string> StartExistingArgs(std::string_view name) {
+  return {"start", std::string(name)};
+}
+
+std::vector<std::string> StopArgs(std::string_view name) {
+  return {"stop", std::string(name)};
+}
+
+std::vector<std::string> HostRelayArgs(std::string_view name,
+                                       std::string_view worker) {
+  return {
+      "exec", "--interactive",    std::string(name), "/usr/bin/python3", "-u",
+      "-c",   std::string(worker)};
+}
+
+ContainerStatus ParseDockerInspect(std::string_view out) {
+  const std::string_view trimmed =
+      base::TrimWhitespaceASCII(out, base::TRIM_ALL);
+  const std::string_view state = base::TrimWhitespaceASCII(
+      trimmed.substr(0, trimmed.find('|')), base::TRIM_ALL);
+  if (state == "running") {
+    return ContainerStatus::kRunning;
+  }
+  if (state == "restarting") {
+    return ContainerStatus::kRestarting;
+  }
+  return ContainerStatus::kStopped;
+}
+
+base::expected<ContainerStatus, std::string> ParseAppleInspect(
+    std::string_view name,
+    std::string_view out) {
+  const std::optional<base::Value> json =
+      base::JSONReader::Read(out, base::JSON_PARSE_RFC);
+  if (!json) {
+    return base::unexpected(base::StrCat(
+        {"Failed to parse container inspect JSON for '", name, "'"}));
+  }
+  const base::Value* item = &*json;
+  if (json->is_list() && !json->GetList().empty()) {
+    item = &json->GetList().front();
+  }
+  const std::string* raw = StringAt(*item, {"status", "state"});
+  if (!raw) {
+    raw = StringAt(*item, {"status"});
+  }
+  if (!raw) {
+    raw = StringAt(*item, {"State", "Status"});
+  }
+  if (!raw) {
+    raw = StringAt(*item, {"state", "status"});
+  }
+  const std::string_view state = raw ? std::string_view(*raw) : "";
+  if (state == "running") {
+    return ContainerStatus::kRunning;
+  }
+  if (state == "restarting") {
+    return ContainerStatus::kRestarting;
+  }
+  if (state == "exited" || state == "stopped") {
+    return ContainerStatus::kStopped;
+  }
+  // {status_raw:?}, escaped onto one line.
+  return base::unexpected(
+      base::StrCat({"Unknown Apple Container state for ", name, ": ",
+                    base::GetQuotedJSONString(state)}));
+}
+
+std::string_view ContainerStatusName(ContainerStatus status) {
+  switch (status) {
+    case ContainerStatus::kRunning:
+      return "Running";
+    case ContainerStatus::kStopped:
+      return "Stopped";
+    case ContainerStatus::kRestarting:
+      return "Restarting";
+    case ContainerStatus::kNotFound:
+      return "NotFound";
+  }
+  return "NotFound";
+}
+
+base::DictValue ContainerStatusFor(std::optional<ContainerTool> tool,
+                                   ContainerStatus status,
+                                   const RuntimeConfig& config) {
+  // The container placement is the managed one, so runtime_managed is true
+  // (runtime_stack_managed, commands.rs:200).
+  if (!tool) {
+    return base::DictValue()
+        .Set("container_running", false)
+        .Set("container_status", "NoRuntime")
+        .Set("runtime_name", "none")
+        .Set("image", config.container_image)
+        .Set("health", "unknown")
+        .Set("needs_setup", true)
+        .Set("runtime_managed", true);
+  }
+  const bool running = status == ContainerStatus::kRunning;
+  return base::DictValue()
+      .Set("container_running", running)
+      .Set("container_status", ContainerStatusName(status))
+      .Set("runtime_name", ContainerToolName(*tool))
+      .Set("image", config.container_image)
+      .Set("health", running ? "checking" : "stopped")
+      .Set("needs_setup", status == ContainerStatus::kNotFound)
+      .Set("runtime_managed", true);
+}
+
+SystemContainerCli::SystemContainerCli(ContainerTool tool,
+                                       base::FilePath program)
+    : tool_(tool), program_(std::move(program)) {}
+
+SystemContainerCli::~SystemContainerCli() = default;
+
+ContainerTool SystemContainerCli::tool() const {
+  return tool_;
+}
+
+ToolResult SystemContainerCli::Run(const std::vector<std::string>& args,
+                                   base::TimeDelta timeout) {
+  return RunTool(program_, args, timeout);
+}
+
+std::string ToolCommandFailure(ContainerTool tool,
+                               const std::vector<std::string>& args,
+                               const ToolResult& result,
+                               base::TimeDelta timeout) {
+  const std::string command = DisplayCommand(tool, args);
+  if (!result.launched) {
+    return base::StrCat({"Failed to execute `", command,
+                         "`: the program could not be started"});
+  }
+  if (result.timed_out) {
+    return base::StrCat({"`", command, "` timed out after ",
+                         base::NumberToString(timeout.InSeconds()),
+                         " seconds"});
+  }
+  return base::StrCat({"`", command, "` failed (exit ",
+                       base::NumberToString(result.exit_code),
+                       "): ", FirstLine(result.err)});
+}
+
+base::expected<ContainerStatus, std::string> InspectContainer(
+    ContainerCli& cli,
+    std::string_view name) {
+  const ToolResult result =
+      cli.Run(InspectArgs(cli.tool(), name), kInspectTimeout);
+  if (!result.launched) {
+    return base::unexpected(std::string(
+        "Failed to inspect container: the program could not be started"));
+  }
+  if (result.timed_out) {
+    return base::unexpected(base::StrCat(
+        {"Failed to inspect container: timed out after ",
+         base::NumberToString(kInspectTimeout.InSeconds()), " seconds"}));
+  }
+  if (result.exit_code != 0) {
+    return ContainerStatus::kNotFound;
+  }
+  if (cli.tool() == ContainerTool::kDocker) {
+    return ParseDockerInspect(result.out);
+  }
+  return ParseAppleInspect(name, result.out);
+}
+
+ContainerStartResult::ContainerStartResult() = default;
+ContainerStartResult::ContainerStartResult(ContainerStartResult&&) = default;
+ContainerStartResult& ContainerStartResult::operator=(ContainerStartResult&&) =
+    default;
+ContainerStartResult::~ContainerStartResult() = default;
+
+ContainerStartResult StartContainer(ContainerCli& cli,
+                                    const RuntimeConfig& config,
+                                    PortOps& ports) {
+  ContainerStartResult start;
+  const std::string& name = config.container_name;
+  const base::expected<ContainerStatus, std::string> status =
+      InspectContainer(cli, name);
+  if (!status.has_value()) {
+    start.result = base::unexpected(status.error());
+    return start;
+  }
+  switch (*status) {
+    case ContainerStatus::kRunning:
+      return start;
+    case ContainerStatus::kStopped:
+      start.result = RunOrFail(cli, StartExistingArgs(name));
+      return start;
+    case ContainerStatus::kRestarting:
+      start.result =
+          base::unexpected(std::string("Container is already restarting"));
+      return start;
+    case ContainerStatus::kNotFound:
+      break;
+  }
+
+  // Pre-flight port check, then auto-free the app's own stale holders
+  // (commands.rs:1751-1802).
+  const std::vector<uint16_t> host_ports = ContainerHostPorts(config);
+  PortConflicts conflicts = ports.Check(host_ports, name);
+  if (!conflicts.empty()) {
+    PortConflicts own;
+    PortConflicts foreign;
+    for (const PortConflict& conflict : conflicts) {
+      (conflict.is_own_container ? own : foreign).push_back(conflict);
+    }
+    if (!own.empty()) {
+      const std::vector<uint16_t> still_blocked = ports.Free(own);
+      if (!still_blocked.empty()) {
+        start.result = base::unexpected(StillBlockedError(still_blocked));
+        start.port_conflict = std::move(conflicts);
+        return start;
+      }
+    }
+    if (!foreign.empty()) {
+      start.result = base::unexpected(ForeignConflictError(foreign));
+      start.port_conflict = std::move(conflicts);
+      return start;
+    }
+  }
+  // rt.start(&container_config) (commands.rs:1813) is not ported yet.
+  start.result = base::unexpected(std::string(kCreateNotSupported));
+  return start;
+}
+
+ContainerResult StopContainer(ContainerCli& cli, std::string_view name) {
+  return RunOrFail(cli, StopArgs(name));
+}
+
+ContainerResult RestartContainer(ContainerCli& cli, std::string_view name) {
+  const base::expected<ContainerStatus, std::string> status =
+      InspectContainer(cli, name);
+  if (!status.has_value()) {
+    return base::unexpected(status.error());
+  }
+  switch (*status) {
+    case ContainerStatus::kRunning: {
+      const ContainerResult stopped = StopContainer(cli, name);
+      if (!stopped.has_value()) {
+        return stopped;
+      }
+      break;
+    }
+    case ContainerStatus::kStopped:
+      break;
+    case ContainerStatus::kRestarting:
+    case ContainerStatus::kNotFound:
+      return base::unexpected(
+          base::StrCat({"Cannot restart existing container '", name,
+                        "': ", ContainerStatusName(*status)}));
+  }
+  return RunOrFail(cli, StartExistingArgs(name));
+}
+
+}  // namespace magican::runtime

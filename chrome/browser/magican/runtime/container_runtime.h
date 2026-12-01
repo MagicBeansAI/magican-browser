@@ -1,0 +1,158 @@
+// Copyright 2026 The Chromium Authors
+// Use of this source code is governed by a BSD-style license that can be
+// found in the LICENSE file.
+
+#ifndef CHROME_BROWSER_MAGICAN_RUNTIME_CONTAINER_RUNTIME_H_
+#define CHROME_BROWSER_MAGICAN_RUNTIME_CONTAINER_RUNTIME_H_
+
+#include <optional>
+#include <string>
+#include <string_view>
+#include <vector>
+
+#include "base/files/file_path.h"
+#include "base/functional/function_ref.h"
+#include "base/time/time.h"
+#include "base/types/expected.h"
+#include "base/values.h"
+#include "chrome/browser/magican/runtime/port_check.h"
+#include "chrome/browser/magican/runtime/runtime_status.h"
+#include "chrome/browser/magican/runtime/tool_runner.h"
+
+namespace magican::runtime {
+
+// DetectedRuntime (container/detect.rs:9-15).
+enum class ContainerTool { kAppleContainer, kDocker };
+
+// ContainerStatus (container/mod.rs:30-36).
+enum class ContainerStatus { kRunning, kStopped, kRestarting, kNotFound };
+
+// detect_runtime() on macOS (detect.rs:22-51): Apple Container on Apple
+// Silicon with macOS 26 or later, whether or not its CLI is installed yet;
+// Docker otherwise, whether or not its daemon runs. It never fails on macOS.
+ContainerTool DetectContainerTool(bool arm64, int macos_major);
+ContainerTool DetectContainerTool();
+
+// name() (apple.rs:161-163, docker.rs:63-65).
+std::string_view ContainerToolName(ContainerTool tool);
+
+// The CLI's own name, as Tauri's error texts show it.
+std::string_view ContainerToolCommand(ContainerTool tool);
+
+// docker_program() (docker.rs:426-472) and find_container_cli_path()
+// (apple.rs:410-416): the fixed install paths that are files, then the first
+// executable file of that name on PATH. Tauri also searches a relative PATH
+// entry; this searches absolute ones only. Empty when nothing is found.
+base::FilePath ResolveToolProgram(
+    ContainerTool tool,
+    const std::optional<std::string>& path_env,
+    base::FunctionRef<bool(const base::FilePath&)> is_file,
+    base::FunctionRef<bool(const base::FilePath&)> is_executable);
+base::FilePath ResolveToolProgram(ContainerTool tool);
+
+// argv after the program.
+// container_info: docker.rs:309-318, apple.rs:348-352.
+std::vector<std::string> InspectArgs(ContainerTool tool, std::string_view name);
+// start_existing and stop: docker.rs:57-61,297-301; apple.rs:330-340.
+std::vector<std::string> StartExistingArgs(std::string_view name);
+std::vector<std::string> StopArgs(std::string_view name);
+// host_relay_command + session (container_host_relay.rs:109-117).
+std::vector<std::string> HostRelayArgs(std::string_view name,
+                                       std::string_view worker);
+
+// A successful `docker inspect --format` (docker.rs:330-340): the first `|`
+// field picks the state, and anything unknown is Stopped.
+ContainerStatus ParseDockerInspect(std::string_view out);
+
+// A successful `container inspect` (apple.rs:363-375,423-440): JSON, the
+// first array item or the value itself, then the first status path that is
+// a string. An unknown state is an error, never Stopped.
+base::expected<ContainerStatus, std::string> ParseAppleInspect(
+    std::string_view name,
+    std::string_view out);
+
+// format!("{:?}", status).
+std::string_view ContainerStatusName(ContainerStatus status);
+
+// get_status's container branch (commands.rs:208-251). `tool` is nullopt
+// when Tauri would have no runtime yet (the first run).
+base::DictValue ContainerStatusFor(std::optional<ContainerTool> tool,
+                                   ContainerStatus status,
+                                   const RuntimeConfig& config);
+
+// Runs one container CLI command. Blocking.
+class ContainerCli {
+ public:
+  virtual ~ContainerCli() = default;
+  virtual ContainerTool tool() const = 0;
+  virtual ToolResult Run(const std::vector<std::string>& args,
+                         base::TimeDelta timeout) = 0;
+};
+
+// The real CLI at an absolute `program` (empty: not installed).
+class SystemContainerCli : public ContainerCli {
+ public:
+  SystemContainerCli(ContainerTool tool, base::FilePath program);
+  ~SystemContainerCli() override;
+
+  ContainerTool tool() const override;
+  ToolResult Run(const std::vector<std::string>& args,
+                 base::TimeDelta timeout) override;
+
+ private:
+  const ContainerTool tool_;
+  const base::FilePath program_;
+};
+
+// How long the watchdog lets an inspect, and any other command, run.
+inline constexpr base::TimeDelta kInspectTimeout = base::Seconds(30);
+inline constexpr base::TimeDelta kContainerCommandTimeout = base::Seconds(120);
+
+// The CLI wrappers' error (apple.rs:28-46, docker.rs:26-45) with only the
+// first stderr line: "`docker stop magician` failed (exit 1): <line>".
+std::string ToolCommandFailure(ContainerTool tool,
+                               const std::vector<std::string>& args,
+                               const ToolResult& result,
+                               base::TimeDelta timeout);
+
+// container_info (docker.rs:309-350, apple.rs:348-375). A failed inspect is
+// NotFound; a CLI that cannot run, or unknown output, is an error. The port
+// list Tauri also reads is not: nothing here uses it.
+base::expected<ContainerStatus, std::string> InspectContainer(
+    ContainerCli& cli,
+    std::string_view name);
+
+using ContainerResult = base::expected<void, std::string>;
+
+struct ContainerStartResult {
+  ContainerStartResult();
+  ContainerStartResult(ContainerStartResult&&);
+  ContainerStartResult& operator=(ContainerStartResult&&);
+  ~ContainerStartResult();
+
+  ContainerResult result;
+  // Set when Tauri emits `port-conflict` (commands.rs:1778,1792): the whole
+  // port check.
+  std::optional<PortConflicts> port_conflict;
+};
+
+// The text for a missing container: creating one needs the keyring
+// provisioning, API keys and packaged seed files of container start
+// (docker.rs:203-295), which the browser does not have yet.
+inline constexpr char kCreateNotSupported[] =
+    "Creating the Magician container is not supported by the browser yet";
+
+// start_container_inner's container branch (commands.rs:1724-1818).
+ContainerStartResult StartContainer(ContainerCli& cli,
+                                    const RuntimeConfig& config,
+                                    PortOps& ports);
+
+// stop_container_inner's container branch (commands.rs:1832-1843).
+ContainerResult StopContainer(ContainerCli& cli, std::string_view name);
+
+// restart_existing (container/mod.rs:440-452).
+ContainerResult RestartContainer(ContainerCli& cli, std::string_view name);
+
+}  // namespace magican::runtime
+
+#endif  // CHROME_BROWSER_MAGICAN_RUNTIME_CONTAINER_RUNTIME_H_

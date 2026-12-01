@@ -13,6 +13,8 @@ assert(is_mac)
 # browser.
 source_set("core") {
   sources = [
+    "container_runtime.cc",
+    "container_runtime.h",
     "launch_agent_mac.cc",
     "launch_agent_mac.h",
     "lifecycle_commands.cc",
@@ -62,6 +64,7 @@ source_set("runtime") {
 source_set("unit_tests") {
   testonly = true
   sources = [
+    "container_runtime_unittest.cc",
     "launch_agent_mac_unittest.cc",
     "lifecycle_commands_unittest.cc",
     "lifecycle_owner_unittest.cc",

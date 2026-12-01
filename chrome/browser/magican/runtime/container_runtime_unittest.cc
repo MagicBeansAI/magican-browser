@@ -1,0 +1,361 @@
+// Copyright 2026 The Chromium Authors
+// Use of this source code is governed by a BSD-style license that can be
+// found in the LICENSE file.
+
+#include "chrome/browser/magican/runtime/container_runtime.h"
+
+#include <deque>
+#include <optional>
+#include <string>
+#include <utility>
+#include <vector>
+
+#include "base/files/file_path.h"
+#include "base/values.h"
+#include "testing/gtest/include/gtest/gtest.h"
+
+namespace magican::runtime {
+namespace {
+
+using Args = std::vector<std::string>;
+
+constexpr char kDockerFormat[] =
+    "{{.State.Status}}|{{.Config.Image}}|{{.Created}}";
+
+ToolResult Exited(int code, std::string out = "", std::string err = "") {
+  ToolResult result;
+  result.launched = true;
+  result.exit_code = code;
+  result.out = std::move(out);
+  result.err = std::move(err);
+  return result;
+}
+
+// Answers from a script and records each argv.
+class FakeCli : public ContainerCli {
+ public:
+  FakeCli(ContainerTool tool, std::deque<ToolResult> results);
+  ~FakeCli() override;
+
+  ContainerTool tool() const override;
+  ToolResult Run(const Args& args, base::TimeDelta timeout) override;
+
+  const std::vector<Args>& calls() const { return calls_; }
+
+ private:
+  const ContainerTool tool_;
+  std::deque<ToolResult> results_;
+  std::vector<Args> calls_;
+};
+
+FakeCli::FakeCli(ContainerTool tool, std::deque<ToolResult> results)
+    : tool_(tool), results_(std::move(results)) {}
+
+FakeCli::~FakeCli() = default;
+
+ContainerTool FakeCli::tool() const {
+  return tool_;
+}
+
+ToolResult FakeCli::Run(const Args& args, base::TimeDelta timeout) {
+  calls_.push_back(args);
+  if (results_.empty()) {
+    ADD_FAILURE() << "unexpected container CLI call";
+    return {};
+  }
+  ToolResult next = std::move(results_.front());
+  results_.pop_front();
+  return next;
+}
+
+class FakePorts : public PortOps {
+ public:
+  FakePorts(PortConflicts conflicts, std::vector<uint16_t> still_blocked);
+  ~FakePorts() override;
+
+  PortConflicts Check(base::span<const uint16_t> ports,
+                      std::string_view container_name) override;
+  std::vector<uint16_t> Free(base::span<const PortConflict> conflicts) override;
+
+  int checks = 0;
+  std::vector<uint16_t> checked_ports;
+  std::vector<uint16_t> freed_ports;
+
+ private:
+  const PortConflicts conflicts_;
+  const std::vector<uint16_t> still_blocked_;
+};
+
+FakePorts::FakePorts(PortConflicts conflicts,
+                     std::vector<uint16_t> still_blocked)
+    : conflicts_(std::move(conflicts)),
+      still_blocked_(std::move(still_blocked)) {}
+
+FakePorts::~FakePorts() = default;
+
+PortConflicts FakePorts::Check(base::span<const uint16_t> ports,
+                               std::string_view container_name) {
+  ++checks;
+  checked_ports.assign(ports.begin(), ports.end());
+  return conflicts_;
+}
+
+std::vector<uint16_t> FakePorts::Free(
+    base::span<const PortConflict> conflicts) {
+  for (const PortConflict& conflict : conflicts) {
+    freed_ports.push_back(conflict.port);
+  }
+  return still_blocked_;
+}
+
+TEST(MagicanContainerRuntime, AppleContainerNeedsAppleSiliconAndMacOS26) {
+  EXPECT_EQ(DetectContainerTool(true, 26), ContainerTool::kAppleContainer);
+  EXPECT_EQ(DetectContainerTool(true, 27), ContainerTool::kAppleContainer);
+  EXPECT_EQ(DetectContainerTool(true, 25), ContainerTool::kDocker);
+  EXPECT_EQ(DetectContainerTool(false, 27), ContainerTool::kDocker);
+  EXPECT_EQ(ContainerToolName(ContainerTool::kAppleContainer),
+            "Apple Container");
+  EXPECT_EQ(ContainerToolName(ContainerTool::kDocker), "Docker");
+}
+
+TEST(MagicanContainerRuntime, ProgramsResolveAsTauriDoes) {
+  const auto nothing = [](const base::FilePath&) { return false; };
+  const auto only = [](const char* wanted) {
+    return
+        [wanted](const base::FilePath& path) { return path.value() == wanted; };
+  };
+  EXPECT_EQ(ResolveToolProgram(ContainerTool::kDocker, std::nullopt,
+                               only("/usr/local/bin/docker"), nothing),
+            base::FilePath("/usr/local/bin/docker"));
+  EXPECT_EQ(
+      ResolveToolProgram(
+          ContainerTool::kDocker, std::nullopt,
+          only("/Applications/Docker.app/Contents/Resources/bin/docker"),
+          nothing),
+      base::FilePath("/Applications/Docker.app/Contents/Resources/bin/docker"));
+  EXPECT_EQ(ResolveToolProgram(ContainerTool::kAppleContainer, std::nullopt,
+                               only("/opt/homebrew/bin/container"), nothing),
+            base::FilePath("/opt/homebrew/bin/container"));
+  // PATH: relative and empty entries are skipped.
+  EXPECT_EQ(ResolveToolProgram(ContainerTool::kDocker,
+                               std::string("bin::/usr/bin:/opt/x/bin"), nothing,
+                               only("/opt/x/bin/docker")),
+            base::FilePath("/opt/x/bin/docker"));
+  EXPECT_EQ(ResolveToolProgram(ContainerTool::kDocker, std::string("bin"),
+                               nothing, only("bin/docker")),
+            base::FilePath());
+  EXPECT_EQ(ResolveToolProgram(ContainerTool::kAppleContainer, std::nullopt,
+                               nothing, nothing),
+            base::FilePath());
+}
+
+TEST(MagicanContainerRuntime, ArgvIsTauris) {
+  EXPECT_EQ(InspectArgs(ContainerTool::kDocker, "magician"),
+            (Args{"inspect", "--format", kDockerFormat, "magician"}));
+  EXPECT_EQ(InspectArgs(ContainerTool::kAppleContainer, "magician"),
+            (Args{"inspect", "magician"}));
+  EXPECT_EQ(StartExistingArgs("magician"), (Args{"start", "magician"}));
+  EXPECT_EQ(StopArgs("magician"), (Args{"stop", "magician"}));
+  EXPECT_EQ(HostRelayArgs("magician", "print(1)"),
+            (Args{"exec", "--interactive", "magician", "/usr/bin/python3", "-u",
+                  "-c", "print(1)"}));
+  // A name with spaces or dashes stays one argument.
+  EXPECT_EQ(StopArgs("-x y"), (Args{"stop", "-x y"}));
+}
+
+TEST(MagicanContainerRuntime, DockerInspectStates) {
+  EXPECT_EQ(ParseDockerInspect("running|img|2026\n"),
+            ContainerStatus::kRunning);
+  EXPECT_EQ(ParseDockerInspect(" restarting |img"),
+            ContainerStatus::kRestarting);
+  EXPECT_EQ(ParseDockerInspect("exited|img|x"), ContainerStatus::kStopped);
+  EXPECT_EQ(ParseDockerInspect("dead"), ContainerStatus::kStopped);
+  EXPECT_EQ(ParseDockerInspect("created|img"), ContainerStatus::kStopped);
+  EXPECT_EQ(ParseDockerInspect(""), ContainerStatus::kStopped);
+}
+
+TEST(MagicanContainerRuntime, AppleInspectStates) {
+  EXPECT_EQ(ParseAppleInspect(
+                "n", R"([{"status":{"state":"running","networks":[]}}])"),
+            ContainerStatus::kRunning);
+  EXPECT_EQ(ParseAppleInspect("n", R"({"status":"running"})"),
+            ContainerStatus::kRunning);
+  EXPECT_EQ(ParseAppleInspect("n", R"({"status":{"state":"stopped"}})"),
+            ContainerStatus::kStopped);
+  EXPECT_EQ(ParseAppleInspect("n", R"({"State":{"Status":"exited"}})"),
+            ContainerStatus::kStopped);
+  EXPECT_EQ(ParseAppleInspect("n", R"({"state":{"status":"restarting"}})"),
+            ContainerStatus::kRestarting);
+  // Unknown output never authorizes a start or a replacement.
+  EXPECT_EQ(ParseAppleInspect("n", "{}"),
+            base::unexpected(
+                std::string("Unknown Apple Container state for n: \"\"")));
+  EXPECT_EQ(ParseAppleInspect("n", R"({"status":{"state":"fut\nure"}})"),
+            base::unexpected(std::string(
+                "Unknown Apple Container state for n: \"fut\\nure\"")));
+  EXPECT_EQ(ParseAppleInspect("n", "[]"),
+            base::unexpected(
+                std::string("Unknown Apple Container state for n: \"\"")));
+  EXPECT_EQ(ParseAppleInspect("n", "not json"),
+            base::unexpected(
+                std::string("Failed to parse container inspect JSON for 'n'")));
+}
+
+TEST(MagicanContainerRuntime, StatusShapes) {
+  RuntimeConfig config;
+  config.container_image = "img:2";
+  EXPECT_EQ(ContainerStatusFor(ContainerTool::kDocker,
+                               ContainerStatus::kRunning, config),
+            base::DictValue()
+                .Set("container_running", true)
+                .Set("container_status", "Running")
+                .Set("runtime_name", "Docker")
+                .Set("image", "img:2")
+                .Set("health", "checking")
+                .Set("needs_setup", false)
+                .Set("runtime_managed", true));
+  EXPECT_EQ(ContainerStatusFor(ContainerTool::kAppleContainer,
+                               ContainerStatus::kNotFound, config),
+            base::DictValue()
+                .Set("container_running", false)
+                .Set("container_status", "NotFound")
+                .Set("runtime_name", "Apple Container")
+                .Set("image", "img:2")
+                .Set("health", "stopped")
+                .Set("needs_setup", true)
+                .Set("runtime_managed", true));
+  EXPECT_EQ(
+      ContainerStatusFor(std::nullopt, ContainerStatus::kNotFound, config),
+      base::DictValue()
+          .Set("container_running", false)
+          .Set("container_status", "NoRuntime")
+          .Set("runtime_name", "none")
+          .Set("image", "img:2")
+          .Set("health", "unknown")
+          .Set("needs_setup", true)
+          .Set("runtime_managed", true));
+}
+
+TEST(MagicanContainerRuntime, InspectFailuresAndNotFound) {
+  FakeCli missing(ContainerTool::kDocker, {Exited(1, "", "No such object")});
+  EXPECT_EQ(InspectContainer(missing, "magician"), ContainerStatus::kNotFound);
+
+  ToolResult unlaunched;
+  FakeCli absent(ContainerTool::kDocker, {unlaunched});
+  EXPECT_FALSE(InspectContainer(absent, "magician").has_value());
+
+  ToolResult hung = Exited(-1);
+  hung.timed_out = true;
+  FakeCli slow(ContainerTool::kAppleContainer, {hung});
+  EXPECT_EQ(InspectContainer(slow, "magician"),
+            base::unexpected(std::string(
+                "Failed to inspect container: timed out after 30 seconds")));
+}
+
+TEST(MagicanContainerRuntime, FailuresShowTheFirstStderrLineOnly) {
+  EXPECT_EQ(ToolCommandFailure(ContainerTool::kDocker, StopArgs("magician"),
+                               Exited(1, "out", "\nError: boom\nsecret\n"),
+                               kContainerCommandTimeout),
+            "`docker stop magician` failed (exit 1): Error: boom");
+  ToolResult hung = Exited(-1);
+  hung.timed_out = true;
+  EXPECT_EQ(ToolCommandFailure(ContainerTool::kAppleContainer,
+                               StartExistingArgs("magician"), hung,
+                               kContainerCommandTimeout),
+            "`container start magician` timed out after 120 seconds");
+  EXPECT_EQ(
+      ToolCommandFailure(ContainerTool::kDocker, StopArgs("magician"),
+                         ToolResult(), kContainerCommandTimeout),
+      "Failed to execute `docker stop magician`: the program could not be "
+      "started");
+}
+
+TEST(MagicanContainerRuntime, StartRunningIsANoOp) {
+  FakeCli cli(ContainerTool::kDocker, {Exited(0, "running|img|x")});
+  FakePorts ports({}, {});
+  const ContainerStartResult start = StartContainer(cli, {}, ports);
+  EXPECT_TRUE(start.result.has_value());
+  EXPECT_FALSE(start.port_conflict.has_value());
+  EXPECT_EQ(cli.calls().size(), 1u);
+  EXPECT_EQ(ports.checks, 0);
+}
+
+TEST(MagicanContainerRuntime, StartStoppedStartsTheExistingContainer) {
+  FakeCli cli(ContainerTool::kDocker, {Exited(0, "exited|img|x"), Exited(0)});
+  FakePorts ports({}, {});
+  EXPECT_TRUE(StartContainer(cli, {}, ports).result.has_value());
+  ASSERT_EQ(cli.calls().size(), 2u);
+  EXPECT_EQ(cli.calls()[1], (Args{"start", "magician"}));
+  EXPECT_EQ(ports.checks, 0);
+}
+
+TEST(MagicanContainerRuntime, StartRestartingIsRefused) {
+  FakeCli cli(ContainerTool::kDocker, {Exited(0, "restarting|img|x")});
+  FakePorts ports({}, {});
+  EXPECT_EQ(StartContainer(cli, {}, ports).result,
+            base::unexpected(std::string("Container is already restarting")));
+}
+
+TEST(MagicanContainerRuntime, StartMissingFreesOwnHoldersBeforeCreate) {
+  FakeCli cli(ContainerTool::kDocker, {Exited(1)});
+  FakePorts ports({{3002, 10, "docker-proxy", true}}, {});
+  RuntimeConfig config;
+  config.magician_port = 4002;
+  const ContainerStartResult start = StartContainer(cli, config, ports);
+  EXPECT_EQ(ports.checked_ports, (std::vector<uint16_t>{4002, 3003}));
+  EXPECT_EQ(ports.freed_ports, (std::vector<uint16_t>{3002}));
+  EXPECT_EQ(start.result, base::unexpected(std::string(kCreateNotSupported)));
+  EXPECT_FALSE(start.port_conflict.has_value());
+}
+
+TEST(MagicanContainerRuntime, StartMissingReportsStillBlockedOwnPorts) {
+  FakeCli cli(ContainerTool::kDocker, {Exited(1)});
+  FakePorts ports({{3002, 10, "docker-proxy", true}, {3003, 11, "node", false}},
+                  {3002});
+  const ContainerStartResult start = StartContainer(cli, {}, ports);
+  EXPECT_EQ(ports.freed_ports, (std::vector<uint16_t>{3002}));
+  EXPECT_EQ(start.result,
+            base::unexpected(StillBlockedError(std::vector<uint16_t>{3002})));
+  ASSERT_TRUE(start.port_conflict.has_value());
+  EXPECT_EQ(start.port_conflict->size(), 2u);
+}
+
+TEST(MagicanContainerRuntime, StartMissingNeverFreesForeignHolders) {
+  FakeCli cli(ContainerTool::kAppleContainer, {Exited(1)});
+  const PortConflicts foreign = {{3003, 11, "node", false}};
+  FakePorts ports(foreign, {});
+  const ContainerStartResult start = StartContainer(cli, {}, ports);
+  EXPECT_TRUE(ports.freed_ports.empty());
+  EXPECT_EQ(start.result, base::unexpected(ForeignConflictError(foreign)));
+  ASSERT_TRUE(start.port_conflict.has_value());
+  EXPECT_EQ(start.port_conflict->front().port, 3003);
+}
+
+TEST(MagicanContainerRuntime, StopRunsStop) {
+  FakeCli cli(ContainerTool::kAppleContainer, {Exited(1, "", "not running")});
+  EXPECT_EQ(StopContainer(cli, "box"),
+            base::unexpected(std::string(
+                "`container stop box` failed (exit 1): not running")));
+  EXPECT_EQ(cli.calls().front(), (Args{"stop", "box"}));
+}
+
+TEST(MagicanContainerRuntime, RestartStopsThenStarts) {
+  FakeCli running(ContainerTool::kDocker,
+                  {Exited(0, "running|img|x"), Exited(0), Exited(0)});
+  EXPECT_TRUE(RestartContainer(running, "magician").has_value());
+  ASSERT_EQ(running.calls().size(), 3u);
+  EXPECT_EQ(running.calls()[1], (Args{"stop", "magician"}));
+  EXPECT_EQ(running.calls()[2], (Args{"start", "magician"}));
+
+  FakeCli stopped(ContainerTool::kDocker, {Exited(0, "exited"), Exited(0)});
+  EXPECT_TRUE(RestartContainer(stopped, "magician").has_value());
+  EXPECT_EQ(stopped.calls().size(), 2u);
+
+  FakeCli missing(ContainerTool::kDocker, {Exited(1)});
+  EXPECT_EQ(RestartContainer(missing, "magician"),
+            base::unexpected(std::string(
+                "Cannot restart existing container 'magician': NotFound")));
+}
+
+}  // namespace
+}  // namespace magican::runtime
