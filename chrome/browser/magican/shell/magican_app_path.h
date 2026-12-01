@@ -1,0 +1,75 @@
+// Copyright 2026 The Chromium Authors
+// Use of this source code is governed by a BSD-style license that can be
+// found in the LICENSE file.
+
+#ifndef CHROME_BROWSER_MAGICAN_SHELL_MAGICAN_APP_PATH_H_
+#define CHROME_BROWSER_MAGICAN_SHELL_MAGICAN_APP_PATH_H_
+
+#include <optional>
+#include <string>
+#include <string_view>
+
+#include "ui/gfx/geometry/rect.h"
+#include "ui/gfx/geometry/size.h"
+#include "url/gurl.h"
+
+// Magican: the pure parts of opening a web UI path from the shell (Desktop's
+// app_open_destination, desktop/src-tauri/src/tray.rs:1261-1330). Design:
+// plans/work/out/design-C2-p2-06.md.
+namespace magican::shell {
+
+// The attention window's page size, and the range the user may resize it
+// to (Desktop's ATTENTION_WINDOW_*_SIZE, tray.rs:1024-1027).
+inline constexpr gfx::Size kAttentionPageSize(820, 760);
+inline constexpr gfx::Size kAttentionPageMinSize(620, 560);
+inline constexpr gfx::Size kAttentionPageMaxSize(1100, 900);
+
+// The longest path OpenAppPath accepts.
+inline constexpr size_t kMaxAppPathLength = 4096;
+
+struct AppDestination {
+  enum class Kind {
+    // /attention or /approvals: the attention window.
+    kAttentionWindow,
+    // Any other UI path: a regular browser tab.
+    kTab,
+  };
+
+  Kind kind;
+  // A magican:// URL, loaded browser-initiated so the alias resolves it to
+  // the UI origin. For the attention window, AttentionWindowUrl(); for a tab,
+  // magican:/// followed by the path, query and fragment.
+  GURL url;
+};
+
+// Where a UI path goes, or nullopt when `path` is not a relative path on the
+// UI origin: it has a scheme, starts with "//", contains a backslash or a
+// control character, resolves off the origin, or is too long. A missing
+// leading slash is added and surrounding spaces are ignored, as Desktop does.
+std::optional<AppDestination> ResolveAppPath(std::string_view path);
+
+// magican://attention?native_attention=1, plus &attention_item=<item> with
+// every byte but ALPHA / DIGIT / "-" / "." / "_" / "~" percent-encoded when
+// `item_id` is not empty (Desktop's attention_deep_link_path).
+GURL AttentionWindowUrl(std::string_view item_id);
+
+// True for an http(s) URL whose path, less trailing slashes, is /attention or
+// /approvals (unified-ui's parseAttentionRouteIntent). Says nothing about the
+// origin.
+bool IsAttentionPath(const GURL& url);
+
+// The UI path a magican:// deep link names: the host joined to the path,
+// /home for an empty path, then the query and fragment (Desktop's
+// deep_link_path, desktop/src-tauri/src/main.rs:169-195). Nullopt for any
+// other URL.
+std::optional<std::string> AppPathFromDeepLink(const GURL& url);
+
+// The window bounds for the attention window's first show: the page at its
+// default size, shrunk to fit `work_area` but never below the minimum, plus
+// `frame` (what the window frame adds to the page), centred in `work_area`.
+gfx::Rect ComputeAttentionWindowBounds(const gfx::Rect& work_area,
+                                       const gfx::Size& frame);
+
+}  // namespace magican::shell
+
+#endif  // CHROME_BROWSER_MAGICAN_SHELL_MAGICAN_APP_PATH_H_

@@ -1,0 +1,196 @@
+// Copyright 2026 The Chromium Authors
+// Use of this source code is governed by a BSD-style license that can be
+// found in the LICENSE file.
+
+#include "chrome/browser/magican/shell/magican_app_path.h"
+
+#include <algorithm>
+#include <utility>
+
+#include "base/strings/escape.h"
+#include "base/strings/strcat.h"
+#include "base/strings/string_util.h"
+#include "chrome/common/url_constants.h"
+#include "net/base/url_util.h"
+#include "url/origin.h"
+
+namespace magican::shell {
+
+namespace {
+
+// Relative paths are checked against this stand-in for the UI origin; only
+// the path, query and fragment of the result are kept.
+constexpr char kPlaceholderOrigin[] = "http://magican-ui.invalid/";
+
+// The query keys that name an attention item, in the order unified-ui reads
+// them (lib/attention/routeLauncher.ts:3-7).
+constexpr std::string_view kAttentionItemKeys[] = {
+    "attention_item",
+    "approval_id",
+    "correlation_id",
+};
+
+// Desktop's percent_encode_path_segment (tray.rs:1332-1343).
+std::string PercentEncodeComponent(std::string_view input) {
+  constexpr std::string_view kHexDigits = "0123456789ABCDEF";
+  std::string output;
+  output.reserve(input.size());
+  for (char c : input) {
+    if (base::IsAsciiAlphaNumeric(c) || c == '-' || c == '_' || c == '.' ||
+        c == '~') {
+      output.push_back(c);
+      continue;
+    }
+    const unsigned char byte = static_cast<unsigned char>(c);
+    output.push_back('%');
+    output.push_back(kHexDigits[byte >> 4]);
+    output.push_back(kHexDigits[byte & 0xF]);
+  }
+  return output;
+}
+
+std::string UnescapeQueryComponent(std::string_view component) {
+  return base::UnescapeBinaryURLComponent(
+      component, base::UnescapeRule::REPLACE_PLUS_WITH_SPACE);
+}
+
+// The first non-empty item id, as URLSearchParams.get() reads each key in
+// turn: only the first occurrence of a key counts.
+std::string AttentionItemFromQuery(const GURL& url) {
+  for (std::string_view key : kAttentionItemKeys) {
+    for (net::QueryIterator query(url); !query.IsAtEnd(); query.Advance()) {
+      if (UnescapeQueryComponent(query.GetKey()) != key) {
+        continue;
+      }
+      const std::string value = UnescapeQueryComponent(query.GetValue());
+      const std::string_view item =
+          base::TrimWhitespaceASCII(value, base::TRIM_ALL);
+      if (!item.empty()) {
+        return std::string(item);
+      }
+      break;
+    }
+  }
+  return std::string();
+}
+
+}  // namespace
+
+std::optional<AppDestination> ResolveAppPath(std::string_view path) {
+  path = base::TrimString(path, " ", base::TRIM_ALL);
+  if (path.size() > kMaxAppPathLength) {
+    return std::nullopt;
+  }
+  // A backslash would read as a slash in an http URL ("/\host" is "//host").
+  if (std::ranges::any_of(
+          path, [](char c) { return base::IsAsciiControl(c) || c == '\\'; })) {
+    return std::nullopt;
+  }
+
+  std::string relative;
+  if (path.starts_with('/')) {
+    relative = std::string(path);
+  } else {
+    // "https:", "javascript:" and the like: a scheme before any path, query
+    // or fragment.
+    const size_t end = path.find_first_of(":/?#");
+    if (end != std::string_view::npos && path[end] == ':') {
+      return std::nullopt;
+    }
+    relative = base::StrCat({"/", path});
+  }
+  // A network-path reference would name another host.
+  if (relative.starts_with("//")) {
+    return std::nullopt;
+  }
+
+  const GURL placeholder(kPlaceholderOrigin);
+  const GURL url = placeholder.Resolve(relative);
+  if (!url.is_valid() || !url::IsSameOriginWith(placeholder, url) ||
+      url.has_username() || url.has_password() ||
+      url.path().starts_with("//")) {
+    return std::nullopt;
+  }
+
+  if (IsAttentionPath(url)) {
+    return AppDestination{
+        .kind = AppDestination::Kind::kAttentionWindow,
+        .url = AttentionWindowUrl(AttentionItemFromQuery(url)),
+    };
+  }
+
+  // magican:///path keeps the whole path, however its first segment reads;
+  // the alias maps it, query and fragment included, onto the UI origin.
+  GURL tab_url(
+      base::StrCat({chrome::kMagicanScheme, "://", url.PathForRequestPiece(),
+                    url.has_ref() ? "#" : "", url.ref()}));
+  if (!tab_url.is_valid()) {
+    return std::nullopt;
+  }
+  return AppDestination{
+      .kind = AppDestination::Kind::kTab,
+      .url = std::move(tab_url),
+  };
+}
+
+GURL AttentionWindowUrl(std::string_view item_id) {
+  std::string spec =
+      base::StrCat({chrome::kMagicanScheme, "://attention?native_attention=1"});
+  const std::string_view item =
+      base::TrimWhitespaceASCII(item_id, base::TRIM_ALL);
+  if (!item.empty()) {
+    base::StrAppend(&spec, {"&attention_item=", PercentEncodeComponent(item)});
+  }
+  return GURL(spec);
+}
+
+bool IsAttentionPath(const GURL& url) {
+  if (!url.SchemeIsHTTPOrHTTPS()) {
+    return false;
+  }
+  const std::string_view route =
+      base::TrimString(url.path(), "/", base::TRIM_TRAILING);
+  return route == "/attention" || route == "/approvals";
+}
+
+std::optional<std::string> AppPathFromDeepLink(const GURL& url) {
+  if (!url.is_valid() || !url.SchemeIs(chrome::kMagicanScheme)) {
+    return std::nullopt;
+  }
+  // magican://t/thread is /t/thread; magican:///tasks is /tasks.
+  std::string path = url.has_host()
+                         ? base::StrCat({"/", url.host(), url.path()})
+                         : std::string(url.path());
+  const std::string_view trimmed =
+      base::TrimWhitespaceASCII(path, base::TRIM_ALL);
+  if (trimmed.empty() || trimmed == "/") {
+    path = "/home";
+  }
+  if (url.has_query()) {
+    base::StrAppend(&path, {"?", url.query()});
+  }
+  if (url.has_ref()) {
+    base::StrAppend(&path, {"#", url.ref()});
+  }
+  return path;
+}
+
+gfx::Rect ComputeAttentionWindowBounds(const gfx::Rect& work_area,
+                                       const gfx::Size& frame) {
+  const int page_width = std::max(
+      kAttentionPageMinSize.width(),
+      std::min(kAttentionPageSize.width(), work_area.width() - frame.width()));
+  const int page_height =
+      std::max(kAttentionPageMinSize.height(),
+               std::min(kAttentionPageSize.height(),
+                        work_area.height() - frame.height()));
+  const int width = page_width + frame.width();
+  const int height = page_height + frame.height();
+  // On a work area smaller than the minimum, keep the title bar on screen.
+  return gfx::Rect(
+      work_area.x() + std::max(0, (work_area.width() - width) / 2),
+      work_area.y() + std::max(0, (work_area.height() - height) / 2), width,
+      height);
+}
+
+}  // namespace magican::shell

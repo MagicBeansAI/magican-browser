@@ -11,6 +11,23 @@ import("//build/config/ui.gni")
 assert(is_mac)
 assert(toolkit_views)
 
+# Pure path, URL and bounds logic, kept apart for unit tests.
+source_set("app_path") {
+  sources = [
+    "magican_app_path.cc",
+    "magican_app_path.h",
+  ]
+  public_deps = [
+    "//ui/gfx/geometry",
+    "//url",
+  ]
+  deps = [
+    "//base",
+    "//chrome/common",
+    "//net",
+  ]
+}
+
 source_set("shell") {
   sources = [
     "magican_quick_box.cc",
@@ -53,5 +70,17 @@ source_set("shell") {
     "//ui/display",
     "//ui/events",
     "//ui/views/controls/webview",
+  ]
+}
+
+source_set("unit_tests") {
+  testonly = true
+  sources = [ "magican_app_path_unittest.cc" ]
+  deps = [
+    ":app_path",
+    "//testing/gtest",
+    "//ui/gfx:test_support",
+    "//ui/gfx/geometry",
+    "//url",
   ]
 }
