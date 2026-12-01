@@ -240,6 +240,29 @@ void StatusIconMac::SetImageTemplate(bool is_template) {
   [item().button.image setTemplate:is_template];
 }
 
+void StatusIconMac::SetTitle(const std::u16string& title) {
+  NSStatusItem* status_item = item();
+  NSStatusBarButton* button = status_item.button;
+  if (title.empty()) {
+    // An empty string, not nil, reliably removes text already drawn.
+    button.title = @"";
+    if (has_title_) {
+      has_title_ = false;
+      button.imagePosition = untitled_image_position_;
+      status_item.length = NSSquareStatusItemLength;
+    }
+    return;
+  }
+  if (!has_title_) {
+    has_title_ = true;
+    untitled_image_position_ = button.imagePosition;
+  }
+  // A square item has no room for text: size it to the image and the title.
+  status_item.length = NSVariableStatusItemLength;
+  button.imagePosition = NSImageLeft;
+  button.title = base::SysUTF16ToNSString(title);
+}
+
 void StatusIconMac::SetVisible(bool visible) {
   if (item_) {
     item_.visible = visible;

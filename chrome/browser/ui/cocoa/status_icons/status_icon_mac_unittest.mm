@@ -5,6 +5,7 @@
 #include "chrome/browser/ui/cocoa/status_icons/status_icon_mac.h"
 
 #include <memory>
+#include <string>
 
 #include "base/strings/string_util.h"
 #include "base/strings/sys_string_conversions.h"
@@ -81,6 +82,28 @@ TEST_F(StatusIconMacTest, SecondaryClickMenuNoToolTip) {
   ASSERT_EQ(0, icon->menu_.menu.numberOfItems);
 
   EXPECT_NSEQ(base::SysUTF16ToNSString(tool_tip), icon->item().button.toolTip);
+}
+
+TEST_F(StatusIconMacTest, Title) {
+  // A title widens the item and sits to the right of the image; removing it
+  // restores the square, image-only item.
+  std::unique_ptr<StatusIconMac> icon = std::make_unique<StatusIconMac>();
+  ui::ResourceBundle& rb = ui::ResourceBundle::GetSharedInstance();
+  icon->SetImage(*rb.GetImageSkiaNamed(IDR_STATUS_TRAY_ICON));
+  const NSCellImagePosition image_position = icon->item().button.imagePosition;
+
+  icon->SetTitle(u"3");
+  EXPECT_NSEQ(@"3", icon->item().button.title);
+  EXPECT_EQ(NSVariableStatusItemLength, icon->item().length);
+  EXPECT_EQ(NSImageLeft, icon->item().button.imagePosition);
+
+  icon->SetTitle(u"12");
+  EXPECT_NSEQ(@"12", icon->item().button.title);
+
+  icon->SetTitle(std::u16string());
+  EXPECT_NSEQ(@"", icon->item().button.title);
+  EXPECT_EQ(NSSquareStatusItemLength, icon->item().length);
+  EXPECT_EQ(image_position, icon->item().button.imagePosition);
 }
 
 // Regression test for crbug.com/494614152.
