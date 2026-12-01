@@ -371,10 +371,6 @@ class AutomationSession : public TabChannelClient, public LaneTraceSink {
   std::optional<std::string> lane_;
   // The lane token presented in hello, if any.
   std::optional<std::string> lane_token_;
-  // An unscoped (MagicVault) connection admitted on the v0 claim, without a
-  // grantUnscoped token. It loses its access once Magician grants unscoped
-  // access at all, as a token-less lane connection does when its lane is
-  // granted.
   // Magician's lane-less connection: Magican.* lane management only, no
   // tabs.
   bool control_only_ = false;
