@@ -42,6 +42,11 @@ inline constexpr char kAndroidOwnerService[] =
 // Setup-admin header from onboarding.rs:25. The caller cannot set it.
 inline constexpr char kSetupTokenHeader[] = "x-magician-setup-token";
 
+// A quiet login-keychain read was refused because this process is not on
+// the item's ACL. The fetch is not sent. Settings performs one prompted
+// read per item; the secret is not returned.
+inline constexpr char kAuthorizationRequired[] = "authorization_required";
+
 bool IsNamedKeychainService(std::string_view service);
 
 // 64 lowercase hex characters. The engine-session account is
