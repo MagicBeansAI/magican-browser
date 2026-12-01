@@ -63,6 +63,13 @@ TEST(MagicanLaneObserversTest, PointNeedsBothCoordinates) {
   EXPECT_FALSE(Fill("Input.dispatchMouseEvent", R"({"x":"10","y":2})").point);
 }
 
+TEST(MagicanLaneObserversTest, GeometryFitsFloatStorage) {
+  EXPECT_FALSE(Fill("Input.dispatchMouseEvent", R"({"x":1e100,"y":2})").point);
+  EXPECT_FALSE(Fill("Page.captureScreenshot",
+                    R"({"clip":{"x":1,"y":2,"width":3,"height":1e100}})")
+                   .rect);
+}
+
 TEST(MagicanLaneObserversTest, RectFromClipOrRect) {
   LaneCommand clip = Fill("Page.captureScreenshot",
                           R"({"clip":{"x":1,"y":2,"width":3,"height":4,)"

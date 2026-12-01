@@ -5,17 +5,19 @@
 #include "chrome/browser/magican/automation/lane_observers.h"
 
 #include <cmath>
+#include <limits>
 #include <utility>
 
 namespace magican::automation {
 
 namespace {
 
-// A finite number stored under `key`; ints count too.
+// Geometry is stored as floats, so check the range before narrowing.
 std::optional<double> FiniteNumber(const base::DictValue& dict,
                                    std::string_view key) {
   std::optional<double> value = dict.FindDouble(key);
-  if (!value || !std::isfinite(*value)) {
+  if (!value || !std::isfinite(*value) ||
+      std::abs(*value) > std::numeric_limits<float>::max()) {
     return std::nullopt;
   }
   return value;
