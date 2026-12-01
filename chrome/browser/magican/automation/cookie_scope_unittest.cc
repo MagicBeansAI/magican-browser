@@ -259,6 +259,35 @@ TEST(MagicanCookieScopeTest, CrossSiteLoadsAndWorkersAreDenied) {
             Action("Network.enable", "{}", kSites));
 }
 
+// Self round 2 (independent read, I-1): no cookie planting through Fetch.
+TEST(MagicanCookieScopeTest, OutOfLaneResponseOverridesLoseSetCookie) {
+  base::DictValue params = Dict(
+      R"({"requestId":"1","responseCode":200,"responseHeaders":[)"
+      R"({"name":"set-cookie","value":"s=evil; Domain=bank.com"},)"
+      R"({"name":"Content-Type","value":"text/html"}]})");
+  CookieMethodDecision decision = ScrubResponseOverride(
+      "Fetch.fulfillRequest", params, /*request_in_lane=*/false);
+  EXPECT_EQ(CookieMethodAction::kForward, decision.action);
+  ASSERT_EQ(1u, params.FindList("responseHeaders")->size());
+
+  params = Dict(R"({"requestId":"1","responseHeaders":[)"
+                R"({"name":"Set-Cookie","value":"s=1"}]})");
+  EXPECT_EQ(CookieMethodAction::kForward,
+            ScrubResponseOverride("Fetch.continueResponse", params,
+                                  /*request_in_lane=*/true)
+                .action);
+  EXPECT_EQ(1u, params.FindList("responseHeaders")->size());
+
+  params = Dict(R"({"requestId":"1","binaryResponseHeaders":"AAAA"})");
+  EXPECT_EQ(CookieMethodAction::kRefuse,
+            ScrubResponseOverride("Fetch.fulfillRequest", params,
+                                  /*request_in_lane=*/false)
+                .action);
+  EXPECT_EQ(CookieMethodAction::kNotCookie,
+            ScrubResponseOverride("Fetch.continueRequest", params, false)
+                .action);
+}
+
 TEST(MagicanCookieScopeTest, EmptyLaneReachesNothing) {
   EXPECT_EQ(CookieMethodAction::kRefuse,
             Action("Network.setCookie",

@@ -12,6 +12,7 @@
 #include "base/json/json_writer.h"
 #include "base/logging.h"
 #include "base/strings/strcat.h"
+#include "base/strings/string_util.h"
 #include "base/task/single_thread_task_runner.h"
 #include "base/time/time.h"
 #include "base/uuid.h"
@@ -381,8 +382,8 @@ void AutomationSession::HandleSessionMessage(int id,
   // committed. MagicVault's unscoped connection is not scoped (SD1).
   int wire_id = id;
   if (lane_) {
-    CookieMethodDecision cookies = ClassifyCookieMethod(
-        method, params, host_->registry().SitesOf(*lane_));
+    const std::set<std::string> sites = host_->registry().SitesOf(*lane_);
+    CookieMethodDecision cookies = ClassifyCookieMethod(method, params, sites);
     switch (cookies.action) {
       case CookieMethodAction::kRefuse:
         SendError(id, kErrorOutsideLaneSites, cookies.reason, &session_id);
@@ -399,6 +400,33 @@ void AutomationSession::HandleSessionMessage(int id,
       case CookieMethodAction::kForward:
       case CookieMethodAction::kNotCookie:
         break;
+    }
+    if (base::StartsWith(method, "Fetch.")) {
+      const std::string* request_id = params.FindString("requestId");
+      bool request_in_lane = false;
+      if (request_id) {
+        auto paused = attachment->paused_request_urls.find(*request_id);
+        if (paused != attachment->paused_request_urls.end()) {
+          std::optional<std::string> site = SiteForUrl(GURL(paused->second));
+          request_in_lane = site && sites.contains(*site);
+        }
+      }
+      CookieMethodDecision override_decision =
+          ScrubResponseOverride(method, params, request_in_lane);
+      if (override_decision.action == CookieMethodAction::kRefuse) {
+        SendError(id, kErrorOutsideLaneSites, override_decision.reason,
+                  &session_id);
+        return;
+      }
+      // These end the pause; a later pause of the same request (response
+      // stage) is recorded again.
+      if (request_id &&
+          (method == "Fetch.fulfillRequest" ||
+           method == "Fetch.continueRequest" ||
+           method == "Fetch.continueResponse" ||
+           method == "Fetch.failRequest")) {
+        attachment->paused_request_urls.erase(*request_id);
+      }
     }
   }
 
@@ -876,6 +904,18 @@ void AutomationSession::OnTabMessage(TabChannel* channel,
     return;
   }
   base::DictValue* params = parsed->FindDict("params");
+  if (lane_ && params && *method == "Fetch.requestPaused") {
+    const std::string* request_id = params->FindString("requestId");
+    const std::string* url = params->FindStringByDottedPath("request.url");
+    if (request_id && url) {
+      constexpr size_t kMaxPausedRequests = 1024;
+      if (attachment->paused_request_urls.size() >= kMaxPausedRequests) {
+        attachment->paused_request_urls.erase(
+            attachment->paused_request_urls.begin());
+      }
+      attachment->paused_request_urls.insert_or_assign(*request_id, *url);
+    }
+  }
   // Cookie scope B2: other sites' cookies do not ride out on Network events.
   if (lane_ && params &&
       !ScrubCookieEvent(*method, *params, host_->registry().SitesOf(*lane_))) {

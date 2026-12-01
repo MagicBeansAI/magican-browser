@@ -72,6 +72,18 @@ bool ScrubCookieEvent(std::string_view method,
                       base::DictValue& params,
                       const std::set<std::string>& sites);
 
+// Fetch.fulfillRequest / Fetch.continueResponse on a scoped session. Content
+// stores the given response's Set-Cookie headers for the intercepted
+// request's URL (devtools_url_loader_interceptor.cc:1650-1700), so a lane
+// could plant another site's cookie that Network.setCookie refuses. For a
+// request outside the lane's sites, or one this session never saw paused
+// (`request_in_lane` false), Set-Cookie entries are removed;
+// binaryResponseHeaders, which carry them opaquely, are refused. kNotCookie
+// for every other method.
+CookieMethodDecision ScrubResponseOverride(std::string_view method,
+                                           base::DictValue& params,
+                                           bool request_in_lane);
+
 // Drops the entries of `result`'s "cookies" list whose domain is outside
 // `sites`.
 void FilterCookies(base::DictValue& result, const std::set<std::string>& sites);

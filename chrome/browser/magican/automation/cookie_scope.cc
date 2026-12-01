@@ -267,6 +267,31 @@ bool ScrubCookieEvent(std::string_view method,
   return true;
 }
 
+CookieMethodDecision ScrubResponseOverride(std::string_view method,
+                                           base::DictValue& params,
+                                           bool request_in_lane) {
+  if (method != "Fetch.fulfillRequest" && method != "Fetch.continueResponse") {
+    return {};
+  }
+  if (request_in_lane) {
+    return {CookieMethodAction::kForward, {}};
+  }
+  if (params.contains("binaryResponseHeaders")) {
+    return Refuse(base::StrCat(
+        {method,
+         ": binaryResponseHeaders are not allowed for a request outside "
+         "this execution's sites"}));
+  }
+  if (base::ListValue* headers = params.FindList("responseHeaders")) {
+    headers->EraseIf([](const base::Value& entry) {
+      const std::string* name =
+          entry.is_dict() ? entry.GetDict().FindString("name") : nullptr;
+      return name && IsCookieHeader(*name);
+    });
+  }
+  return {CookieMethodAction::kForward, {}};
+}
+
 void FilterCookies(base::DictValue& result,
                    const std::set<std::string>& sites) {
   base::ListValue* cookies = result.FindList("cookies");

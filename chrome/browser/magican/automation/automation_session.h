@@ -125,6 +125,10 @@ class AutomationSession : public TabChannelClient {
       std::string session_id;
     };
     std::map<int, PendingCookieRead> pending_cookie_reads;
+    // URLs of requests Fetch paused on this tab, by requestId, so a response
+    // override can be checked against the lane's sites (cookie scope B2).
+    // Bounded: the oldest entries go first.
+    std::map<std::string, std::string> paused_request_urls;
   };
 
   void HandleHello(int id, const base::DictValue& params);

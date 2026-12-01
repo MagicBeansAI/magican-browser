@@ -734,6 +734,35 @@ TEST_F(MagicanAutomationSessionTest, CookieHeaderEventsDoNotReachScopedLanes) {
       received_[0].FindStringByDottedPath("params.request.headers.Cookie"));
 }
 
+TEST_F(MagicanAutomationSessionTest, FulfillCannotPlantOtherSitesCookies) {
+  host_.AddTab(1, "https://www.example.com/");
+  host_.registry().Own("thread-1", 1);
+  host_.registry().AddSite(1, "example.com");
+  Hello("agent-browser", R"("thread-1")");
+  const std::string session_id = AttachTo("T1");
+  ChannelRecord& record = *host_.channels[0];
+  for (const char* paused :
+       {R"({"method":"Fetch.requestPaused","params":{"requestId":"r1",)"
+        R"("request":{"url":"https://bank.com/x","headers":{}}}})",
+        R"({"method":"Fetch.requestPaused","params":{"requestId":"r2",)"
+        R"("request":{"url":"https://app.example.com/","headers":{}}}})"}) {
+    record.client->OnTabMessage(record.channel, paused);
+  }
+  record.sent.clear();
+  for (const char* request_id : {"r1", "r2"}) {
+    Send(base::StrCat({R"({"id":20,"sessionId":")", session_id,
+                       R"(","method":"Fetch.fulfillRequest","params":)",
+                       R"({"requestId":")", request_id,
+                       R"(","responseCode":200,"responseHeaders":)",
+                       R"([{"name":"Set-Cookie","value":"s=1"}]}})"}));
+  }
+  ASSERT_EQ(2u, record.sent.size());
+  EXPECT_TRUE(
+      record.sent[0].FindListByDottedPath("params.responseHeaders")->empty());
+  EXPECT_EQ(
+      1u, record.sent[1].FindListByDottedPath("params.responseHeaders")->size());
+}
+
 TEST_F(MagicanAutomationSessionTest, UnscopedCookieReadsAreNotFiltered) {
   host_.AddTab(1, "https://www.example.com/");
   Hello("magicvault", "null");
