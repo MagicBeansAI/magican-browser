@@ -6,6 +6,7 @@
 
 #include <fcntl.h>
 #include <limits.h>
+#include <poll.h>
 #include <stdint.h>
 #include <stdio.h>
 #include <sys/file.h>
@@ -241,6 +242,26 @@ bool StateDirectory::Sync() const {
   return SyncStable(directory_.get());
 }
 
+base::expected<base::ScopedFD, StoreError> StateDirectory::TryExclusiveLock(
+    std::string_view name) const {
+  if (!LeafName(name)) {
+    return base::unexpected(StoreError::kInvalid);
+  }
+  const std::string leaf(name);
+  base::ScopedFD lock(HANDLE_EINTR(openat(
+      directory_.get(), leaf.c_str(), O_RDWR | O_CREAT | kFileFlags, 0600)));
+  struct stat info = {};
+  if (!lock.is_valid() || HANDLE_EINTR(fstat(lock.get(), &info)) != 0 ||
+      !StateFile(info) || !OwnershipEnforced(lock.get())) {
+    return base::unexpected(StoreError::kUnavailable);
+  }
+  if (HANDLE_EINTR(flock(lock.get(), LOCK_EX | LOCK_NB)) != 0) {
+    return base::unexpected(errno == EWOULDBLOCK ? StoreError::kBusy
+                                                 : StoreError::kUnavailable);
+  }
+  return base::ok(std::move(lock));
+}
+
 OwnerStore::OwnerStore(base::ScopedFD lock,
                        StateDirectory app_data,
                        StateDirectory coordination)
@@ -253,6 +274,39 @@ OwnerStore::OwnerStore(OwnerStore&&) = default;
 
 base::ScopedFD OwnerStore::HoldLease() const {
   return base::ScopedFD(HANDLE_EINTR(fcntl(lock_.get(), F_DUPFD_CLOEXEC, 0)));
+}
+
+base::expected<base::ScopedFD, StoreError> OwnerStore::AcquireCuaIoLease(
+    base::TimeTicks deadline,
+    int wake_fd,
+    int cancel_fd) const {
+  std::array<pollfd, 2> wake = {{{wake_fd, POLLIN, 0}, {cancel_fd, POLLIN, 0}}};
+  while (base::TimeTicks::Now() < deadline) {
+    if (HANDLE_EINTR(poll(wake.data(), wake.size(), 0)) != 0) {
+      return base::unexpected(StoreError::kUnavailable);
+    }
+    auto lease = coordination_.TryExclusiveLock(kCuaIoLock);
+    if (lease) {
+      if (base::TimeTicks::Now() >= deadline) {
+        return base::unexpected(StoreError::kBusy);
+      }
+      if (HANDLE_EINTR(poll(wake.data(), wake.size(), 0)) != 0) {
+        return base::unexpected(StoreError::kUnavailable);
+      }
+      return lease;
+    }
+    if (lease.error() != StoreError::kBusy) {
+      return lease;
+    }
+    const auto delay = std::clamp(deadline - base::TimeTicks::Now(),
+                                  base::TimeDelta(), base::Milliseconds(50));
+    if (HANDLE_EINTR(poll(wake.data(), wake.size(),
+                          static_cast<int>(delay.InMillisecondsRoundedUp()))) !=
+        0) {
+      return base::unexpected(StoreError::kUnavailable);
+    }
+  }
+  return base::unexpected(StoreError::kBusy);
 }
 
 base::expected<OwnerStore, StoreError> OwnerStore::OpenForBrowser(
@@ -269,23 +323,15 @@ base::expected<OwnerStore, StoreError> OwnerStore::OpenForBrowser(
   if (!marker) {
     return base::unexpected(marker.error());
   }
-  base::ScopedFD lock(
-      HANDLE_EINTR(openat(coordination->directory_.get(), kOwnerLock,
-                          O_RDWR | O_CREAT | kFileFlags, 0600)));
-  struct stat info = {};
-  if (!lock.is_valid() || HANDLE_EINTR(fstat(lock.get(), &info)) != 0 ||
-      !StateFile(info) || !OwnershipEnforced(lock.get())) {
-    return base::unexpected(StoreError::kUnavailable);
-  }
-  if (HANDLE_EINTR(flock(lock.get(), LOCK_EX | LOCK_NB)) != 0) {
-    return base::unexpected(errno == EWOULDBLOCK ? StoreError::kBusy
-                                                 : StoreError::kUnavailable);
+  auto lock = coordination->TryExclusiveLock(kOwnerLock);
+  if (!lock) {
+    return base::unexpected(lock.error());
   }
   marker = CheckBrowserMarker(*coordination);
   if (!marker) {
     return base::unexpected(marker.error());
   }
-  return OwnerStore(std::move(lock), std::move(*data),
+  return OwnerStore(std::move(*lock), std::move(*data),
                     std::move(*coordination));
 }
 

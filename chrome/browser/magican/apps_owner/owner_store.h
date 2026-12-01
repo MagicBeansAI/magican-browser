@@ -13,6 +13,7 @@
 
 #include "base/files/file_path.h"
 #include "base/files/scoped_file.h"
+#include "base/time/time.h"
 #include "base/types/expected.h"
 
 namespace magican::apps_owner {
@@ -27,6 +28,7 @@ enum class StoreError {
 inline constexpr char kOwnerDirectory[] = "app-owners";
 inline constexpr char kOwnerMarker[] = "active-owner";
 inline constexpr char kOwnerLock[] = "owner.lock";
+inline constexpr char kCuaIoLock[] = "cua-io.lock";
 inline constexpr char kMacosReplayJournal[] = "macos-action-replay.json";
 
 // All descendant operations use the verified parent descriptor. Reads
@@ -55,6 +57,8 @@ class StateDirectory {
  private:
   friend class OwnerStore;
   explicit StateDirectory(base::ScopedFD directory);
+  base::expected<base::ScopedFD, StoreError> TryExclusiveLock(
+      std::string_view name) const;
 
   base::ScopedFD directory_;
 };
@@ -72,6 +76,12 @@ class OwnerStore {
 
   // A child owner keeps the same open-file-description lock alive.
   base::ScopedFD HoldLease() const;
+  // Held only for physical desktop work, and shared with Desktop's legacy
+  // AX, Edge and typed actions. The Apps process lease has a longer lifetime.
+  base::expected<base::ScopedFD, StoreError> AcquireCuaIoLease(
+      base::TimeTicks deadline,
+      int wake_fd,
+      int cancel_fd = -1) const;
   const StateDirectory& app_data() const { return app_data_; }
   const StateDirectory& coordination() const { return coordination_; }
 
