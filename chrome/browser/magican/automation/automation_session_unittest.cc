@@ -163,6 +163,13 @@ class FakeHost : public AutomationHost {
   }
 
   bool ContextualAssistAvailable() override { return assist_available; }
+  bool SetWhatsAppRing(std::string_view phase) override {
+    if (!ring_available) {
+      return false;
+    }
+    ring_phases.emplace_back(phase);
+    return true;
+  }
   void ProbeContextualAssist(ControlReply reply) override {
     base::DictValue result;
     result.Set("ok", true);
@@ -203,6 +210,8 @@ class FakeHost : public AutomationHost {
   std::vector<std::unique_ptr<ChannelRecord>> channels;
   bool assist_available = false;
   std::vector<std::optional<int>> captured_tab_ids;
+  bool ring_available = false;
+  std::vector<std::string> ring_phases;
   std::vector<raw_ptr<AutomationSession>> control_sessions;
 
  private:
@@ -519,6 +528,52 @@ TEST_F(MagicanAutomationSessionTest, ContextualAssistIsMagicianOnly) {
     EXPECT_EQ(kErrorMethodNotAllowed, ErrorCode(reply)) << method;
   }
   EXPECT_TRUE(host_.captured_tab_ids.empty());
+}
+
+// P1-signals: Magican.setWhatsAppRing (contract v1.1 §14).
+TEST_F(MagicanAutomationSessionTest, WhatsAppRingNeedsAHostThatServesIt) {
+  Hello("magician", "null");
+  EXPECT_EQ(kErrorMethodNotAllowed,
+            ErrorCode(Call(R"({"id":1,"method":"Magican.setWhatsAppRing",)"
+                           R"("params":{"phase":"approved"}})")));
+  EXPECT_TRUE(host_.ring_phases.empty());
+}
+
+TEST_F(MagicanAutomationSessionTest, WhatsAppRingOnTheControlConnection) {
+  host_.ring_available = true;
+  Hello("magician", "null");
+  base::DictValue reply =
+      Call(R"({"id":1,"method":"Magican.setWhatsAppRing",)"
+           R"("params":{"phase":"approved","surface":"ringing",)"
+           R"("profile":null}})");
+  EXPECT_TRUE(reply.FindDict("result")) << reply;
+  ASSERT_EQ(1u, host_.ring_phases.size());
+  EXPECT_EQ("approved", host_.ring_phases[0]);
+  // -32602: no phase, or a surface or profile that is not a string.
+  EXPECT_EQ(-32602,
+            ErrorCode(Call(R"({"id":2,"method":"Magican.setWhatsAppRing",)"
+                           R"("params":{}})")));
+  EXPECT_EQ(-32602,
+            ErrorCode(Call(R"({"id":3,"method":"Magican.setWhatsAppRing",)"
+                           R"("params":{"phase":"idle","surface":3}})")));
+  EXPECT_EQ(-32602,
+            ErrorCode(Call(R"({"id":4,"method":"Magican.setWhatsAppRing",)"
+                           R"("params":{"phase":"idle","profile":true}})")));
+  EXPECT_EQ(1u, host_.ring_phases.size());
+}
+
+TEST_F(MagicanAutomationSessionTest, WhatsAppRingIsControlConnectionOnly) {
+  host_.ring_available = true;
+  Hello("magician", R"("thread-1")");
+  EXPECT_EQ(kErrorMethodNotAllowed,
+            ErrorCode(Call(R"({"id":1,"method":"Magican.setWhatsAppRing",)"
+                           R"("params":{"phase":"approved"}})")));
+  CreateSession();
+  Hello("agent-browser", R"("thread-1")");
+  EXPECT_EQ(kErrorMethodNotAllowed,
+            ErrorCode(Call(R"({"id":1,"method":"Magican.setWhatsAppRing",)"
+                           R"("params":{"phase":"approved"}})")));
+  EXPECT_TRUE(host_.ring_phases.empty());
 }
 
 TEST_F(MagicanAutomationSessionTest, ControlEventsGoToControlConnections) {

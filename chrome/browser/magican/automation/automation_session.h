@@ -135,6 +135,12 @@ class AutomationHost {
   virtual void CaptureContextualAssistTab(std::optional<int> tab_id,
                                           ControlReply reply);
 
+  // Magican.setWhatsAppRing on Magician's control connection (contract
+  // v1.1 §14, P1-signals): Magician's WhatsApp ring view changed to `phase`.
+  // False when the host serves no page signals; the method is then refused
+  // with -32601, as the default does.
+  virtual bool SetWhatsAppRing(std::string_view phase);
+
   // A Magician control connection said hello, or is going away. Browser-to-
   // Magician events (Magican.saveSelectionToNotes) go to the open ones.
   virtual void OnControlSessionOpened(AutomationSession* session);
@@ -267,6 +273,8 @@ class AutomationSession : public TabChannelClient, public LaneTraceSink {
   // only where the host offers it.
   void HandleProbeContextualAssist(int id);
   void HandleCaptureContextualAssistTab(int id, const base::DictValue& params);
+  // Contract v1.1 §14 (P1-signals): Magician only.
+  void HandleSetWhatsAppRing(int id, const base::DictValue& params);
   void ReplyControl(int id, base::expected<base::DictValue, std::string> result);
   // False once the lane's grant no longer covers this connection: the lane
   // was revoked, or granted after this connection said hello without its

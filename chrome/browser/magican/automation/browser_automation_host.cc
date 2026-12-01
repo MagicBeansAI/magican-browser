@@ -23,6 +23,7 @@
 #include "chrome/browser/magican/automation/tab_attachment.h"
 #include "chrome/browser/magican/automation/url_policy.h"
 #include "chrome/browser/magican/menus/contextual_assist_control.h"
+#include "chrome/browser/magican/signals/page_signals_service.h"
 #include "chrome/browser/profiles/profile.h"
 #include "chrome/browser/profiles/profile_manager.h"
 #include "chrome/browser/ui/browser_window/public/browser_window_interface.h"
@@ -255,6 +256,16 @@ void BrowserAutomationHost::CaptureContextualAssistTab(
     ControlReply reply) {
   magican::menus::CaptureContextualAssistTab(AutomationProfile(), tab_id,
                                              std::move(reply));
+}
+
+bool BrowserAutomationHost::SetWhatsAppRing(std::string_view phase) {
+  // The page signals run only with the switch (P1-signals); the call
+  // controller applies the view only while its poll latch is set.
+  if (!magican::menus::IsNativeAutomationEnabled()) {
+    return false;
+  }
+  magican::signals::OnWhatsAppRingPushed(phase);
+  return true;
 }
 
 void BrowserAutomationHost::OnControlSessionOpened(
