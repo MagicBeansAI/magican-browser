@@ -4,6 +4,8 @@
 
 #include "chrome/browser/magican/signals/page_duties.h"
 
+#include <utility>
+
 namespace magican::signals {
 
 PageDuties::PageDuties(bool ambient, bool whatsapp)
@@ -17,7 +19,33 @@ void PageDuties::StandDown(bool ambient_dormant, bool whatsapp_dormant) {
   }
   if (whatsapp_dormant) {
     whatsapp_ = false;
+    kept_.reset();
   }
+}
+
+std::optional<RingApply> PageDuties::Apply(RingApply decision,
+                                           uint64_t call_id) {
+  if (!whatsapp_) {
+    return std::nullopt;
+  }
+  if (whatsapp_ready_) {
+    return decision;
+  }
+  kept_ = decision;
+  kept_call_id_ = call_id;
+  return std::nullopt;
+}
+
+std::optional<RingApply> PageDuties::OnWhatsAppReady(uint64_t call_id) {
+  if (!whatsapp_) {
+    return std::nullopt;
+  }
+  whatsapp_ready_ = true;
+  std::optional<RingApply> kept = std::exchange(kept_, std::nullopt);
+  if (kept && kept_call_id_ != call_id) {
+    return std::nullopt;
+  }
+  return kept;
 }
 
 }  // namespace magican::signals

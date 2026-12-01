@@ -38,7 +38,9 @@ class PageSignalsHost : public mojom::PageSignalsHost {
 
   // Binds the document's agent and sends it the scripts.
   void Start();
-  // Tells a WhatsApp page to apply `decision`; ignored on other pages.
+  // Tells a WhatsApp page to apply `decision`; ignored on other pages. A
+  // page whose script has not installed its handler yet gets it once it has
+  // (WhatsAppReady), unless the call changed meanwhile.
   void ApplyWhatsApp(RingApply decision);
   // See PageDuties::StandDown.
   void StandDown(bool ambient_dormant, bool whatsapp_dormant);
@@ -56,6 +58,7 @@ class PageSignalsHost : public mojom::PageSignalsHost {
   void AmbientSignal(base::DictValue signal) override;
   void WhatsAppRing(base::DictValue ring) override;
   void WhatsAppIgnore() override;
+  void WhatsAppReady() override;
 
   const content::WeakDocumentPtr document_;
   PageDuties duties_;

@@ -5,6 +5,8 @@
 #ifndef CHROME_BROWSER_MAGICAN_SIGNALS_WHATSAPP_CALL_CONTROLLER_H_
 #define CHROME_BROWSER_MAGICAN_SIGNALS_WHATSAPP_CALL_CONTROLLER_H_
 
+#include <stdint.h>
+
 #include <optional>
 #include <string>
 #include <string_view>
@@ -98,6 +100,12 @@ class WhatsAppCallController {
   bool watching() const { return watching_; }
   bool polling() const { return polling_; }
   const std::optional<std::string>& applied() const { return applied_; }
+  // Which call the state is about. It changes when an offer starts with
+  // none before it, when the call is cancelled, ends or is cleared, and on
+  // a dormancy change; a new ring kind, the caller's name, a choice or a
+  // dismissal keep it. A decision kept for a page that is still loading
+  // goes only to the call it was made for.
+  uint64_t call_id() const { return call_id_; }
 
  private:
   // noteWhatsAppRingDecision (:1153-1202).
@@ -119,6 +127,7 @@ class WhatsAppCallController {
   bool polling_ = false;
   bool dormant_ = false;
   std::optional<std::string> applied_;
+  uint64_t call_id_ = 0;
 };
 
 }  // namespace magican::signals

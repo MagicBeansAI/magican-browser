@@ -160,6 +160,9 @@ void WhatsAppCallController::Note(const RingMessage& message) {
     const OfferKind kind =
         decision == "ongoing" ? OfferKind::kOngoing : OfferKind::kIncoming;
     const bool first = !offer_ || offer_->kind != kind;
+    if (!offer_) {
+      ++call_id_;
+    }
     watching_ = true;
     applied_.reset();
     if (first) {
@@ -182,6 +185,7 @@ void WhatsAppCallController::Note(const RingMessage& message) {
     applied_ = "cancel";
     dismissed_ = true;
     offer_.reset();
+    ++call_id_;
   } else if (decision == "ignored") {
     watching_ = false;
     applied_ = "ignored";
@@ -191,6 +195,7 @@ void WhatsAppCallController::Note(const RingMessage& message) {
     applied_.reset();
     dismissed_ = false;
     offer_.reset();
+    ++call_id_;
   }
   NotifyOfferChanged();
   // ensureWhatsAppRingPoll (:1315-1321): Magician's pushes apply from now.
@@ -247,6 +252,7 @@ void WhatsAppCallController::Reset() {
   watching_ = false;
   polling_ = false;
   applied_.reset();
+  ++call_id_;
 }
 
 }  // namespace magican::signals

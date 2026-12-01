@@ -2,6 +2,8 @@
 // Use of this source code is governed by a BSD-style license that can be
 // found in the LICENSE file.
 
+#include <stdint.h>
+
 #include <optional>
 #include <string>
 #include <string_view>
@@ -437,6 +439,85 @@ TEST(MagicanSignalsTest, WhatsAppOnlyExtensionKeepsTheAmbientDuty) {
   EXPECT_TRUE(ambient_page.any());
   ambient_page.StandDown(true, false);
   EXPECT_FALSE(ambient_page.any());
+}
+
+// A choice made while the WhatsApp page reloads waits for the new
+// document's script to install its handler, then goes to it once
+// (swap-codex-P1signals-r1, Important 2).
+TEST(MagicanSignalsTest, WhatsAppDecisionWaitsForThePageScript) {
+  PageDuties duties(/*ambient=*/true, /*whatsapp=*/true);
+  EXPECT_FALSE(duties.Apply(RingApply::kListen, /*call_id=*/3));
+  // A later decision for the same call replaces the kept one.
+  EXPECT_FALSE(duties.Apply(RingApply::kJoin, 3));
+  EXPECT_EQ(RingApply::kJoin, duties.OnWhatsAppReady(3));
+  // Delivered once; from now on decisions go out at once.
+  EXPECT_FALSE(duties.OnWhatsAppReady(3));
+  EXPECT_EQ(RingApply::kLeave, duties.Apply(RingApply::kLeave, 3));
+
+  // A document whose script was ready before any decision has nothing kept.
+  PageDuties ready_first(/*ambient=*/true, /*whatsapp=*/true);
+  EXPECT_FALSE(ready_first.OnWhatsAppReady(3));
+  EXPECT_EQ(RingApply::kCancel, ready_first.Apply(RingApply::kCancel, 3));
+
+  // A page without the WhatsApp duty never keeps or sends one.
+  PageDuties ambient_page(/*ambient=*/true, /*whatsapp=*/false);
+  EXPECT_FALSE(ambient_page.Apply(RingApply::kJoin, 3));
+  EXPECT_FALSE(ambient_page.OnWhatsAppReady(3));
+  EXPECT_FALSE(ambient_page.Apply(RingApply::kJoin, 3));
+}
+
+TEST(MagicanSignalsTest, KeptWhatsAppDecisionIsDroppedWhenTheCallChanges) {
+  PageDuties duties(/*ambient=*/true, /*whatsapp=*/true);
+  EXPECT_FALSE(duties.Apply(RingApply::kJoin, /*call_id=*/3));
+  EXPECT_FALSE(duties.OnWhatsAppReady(4));
+  // Ready now, so later decisions still go out.
+  EXPECT_EQ(RingApply::kIgnore, duties.Apply(RingApply::kIgnore, 4));
+
+  // An extension taking the WhatsApp duty over drops the kept decision.
+  PageDuties stood_down(/*ambient=*/true, /*whatsapp=*/true);
+  EXPECT_FALSE(stood_down.Apply(RingApply::kJoin, 3));
+  stood_down.StandDown(/*ambient_dormant=*/false, /*whatsapp_dormant=*/true);
+  EXPECT_FALSE(stood_down.OnWhatsAppReady(3));
+}
+
+// The call id follows the call, not each report about it.
+TEST(MagicanSignalsTest, CallIdChangesOnlyWithTheCall) {
+  FakeLink link;
+  WhatsAppCallController controller(
+      base::BindRepeating(&FakeLink::Send, base::Unretained(&link)));
+  const uint64_t idle = controller.call_id();
+
+  controller.OnPageRing(PageRing("incoming", "Ada"));
+  const uint64_t ringing = controller.call_id();
+  EXPECT_NE(idle, ringing);
+  // The same call: a repeated ring, the answer turning it ongoing, a join
+  // and an ignore keep it.
+  controller.OnPageRing(PageRing("incoming", "Ada"));
+  controller.OnPageRing(PageRing("ongoing", "Ada"));
+  controller.OnChoice(RingChoice::kJoin, *controller.offer());
+  controller.OnChoice(RingChoice::kIgnore, *controller.offer());
+  EXPECT_EQ(ringing, controller.call_id());
+
+  controller.OnPageRing(PageRing("ended"));
+  const uint64_t ended = controller.call_id();
+  EXPECT_NE(ringing, ended);
+  controller.OnPageRing(PageRing("incoming", "Bo"));
+  const uint64_t next = controller.call_id();
+  EXPECT_NE(ended, next);
+
+  // A cancel is noted, which ends the call, before it is applied: a page
+  // that is still loading keeps it under the new id and still gets it.
+  FakeCallObserver observer;
+  controller.AddObserver(&observer);
+  controller.OnChoice(RingChoice::kCancel, *controller.offer());
+  EXPECT_NE(next, controller.call_id());
+  ASSERT_EQ(1u, observer.applied.size());
+  EXPECT_EQ(RingApply::kCancel, observer.applied[0]);
+  controller.RemoveObserver(&observer);
+
+  const uint64_t cancelled = controller.call_id();
+  controller.SetDormant(true);
+  EXPECT_NE(cancelled, controller.call_id());
 }
 
 }  // namespace magican::signals

@@ -29,9 +29,9 @@ namespace magican {
 // Runs the Magican extension's ambient browsing and WhatsApp call scripts in
 // the main frame's ISOLATED_WORLD_ID_MAGICAN_PAGE_SIGNALS world, with
 // chrome.runtime replaced by a `magican` object in that world only:
-// magican.ambientSignal(signal), magican.whatsappRing(report) and
-// magican.whatsappIgnore(). The browser decides what runs (Start) and checks
-// every report. Deletes itself with its frame.
+// magican.ambientSignal(signal), magican.whatsappRing(report),
+// magican.whatsappIgnore() and magican.whatsappReady(). The browser decides
+// what runs (Start) and checks every report. Deletes itself with its frame.
 class PageSignalsAgent final
     : public content::RenderFrameObserver,
       public content::RenderFrameObserverTracker<PageSignalsAgent>,
@@ -62,6 +62,8 @@ class PageSignalsAgent final
       const v8::FunctionCallbackInfo<v8::Value>& args);
   static void WhatsAppIgnoreFromScript(
       const v8::FunctionCallbackInfo<v8::Value>& args);
+  static void WhatsAppReadyFromScript(
+      const v8::FunctionCallbackInfo<v8::Value>& args);
 
   // content::RenderFrameObserver:
   void OnDestruct() override;
@@ -81,6 +83,8 @@ class PageSignalsAgent final
   // The scripts ran in this document; a later Start only rebinds the host.
   bool started_ = false;
   bool whatsapp_started_ = false;
+  // The WhatsApp script installed magicanWhatsAppApply in this document.
+  bool whatsapp_ready_ = false;
   mojo::AssociatedReceiver<mojom::PageSignalsAgent> receiver_{this};
   mojo::AssociatedRemote<mojom::PageSignalsHost> host_;
   base::WeakPtrFactory<PageSignalsAgent> weak_factory_{this};

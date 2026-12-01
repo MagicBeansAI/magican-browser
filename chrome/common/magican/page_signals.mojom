@@ -32,6 +32,11 @@ interface PageSignalsHost {
   WhatsAppRing(mojo_base.mojom.DictionaryValue ring);
   // The page itself ignored the ring (its local:ignore effect).
   WhatsAppIgnore();
+  // The WhatsApp script installed its decision handler. Until then the
+  // browser keeps the last decision for this document instead of sending
+  // ApplyWhatsApp; the agent repeats this when a back/forward cache restore
+  // rebinds the host.
+  WhatsAppReady();
 };
 
 // Browser -> renderer, main frame only.
@@ -45,6 +50,7 @@ interface PageSignalsAgent {
         string ambient_js,
         string whatsapp_js,
         pending_associated_remote<PageSignalsHost> host);
-  // Applies `decision` to the WhatsApp call on this page.
+  // Applies `decision` to the WhatsApp call on this page. Sent only after
+  // WhatsAppReady.
   ApplyWhatsApp(WhatsAppApply decision);
 };

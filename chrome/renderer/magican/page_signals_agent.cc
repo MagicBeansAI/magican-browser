@@ -149,6 +149,7 @@ void PageSignalsAgent::DidCreateNewDocument() {
   ResetBindings();
   started_ = false;
   whatsapp_started_ = false;
+  whatsapp_ready_ = false;
 }
 
 void PageSignalsAgent::DidCreateScriptContext(v8::Local<v8::Context> context,
@@ -165,7 +166,9 @@ void PageSignalsAgent::DidCreateScriptContext(v8::Local<v8::Context> context,
       !AddFunction(context, bindings, "whatsappRing",
                    &PageSignalsAgent::WhatsAppRingFromScript) ||
       !AddFunction(context, bindings, "whatsappIgnore",
-                   &PageSignalsAgent::WhatsAppIgnoreFromScript)) {
+                   &PageSignalsAgent::WhatsAppIgnoreFromScript) ||
+      !AddFunction(context, bindings, "whatsappReady",
+                   &PageSignalsAgent::WhatsAppReadyFromScript)) {
     return;
   }
   // Only this world's global gets it: page scripts and other worlds never
@@ -191,6 +194,11 @@ void PageSignalsAgent::Start(
   host_.Bind(std::move(host));
   host_.reset_on_disconnect();
   if (started_) {
+    // A back/forward cache restore: the new host keeps decisions until it
+    // hears the handler is there, and the script will not say so again.
+    if (whatsapp && whatsapp_ready_) {
+      host_->WhatsAppReady();
+    }
     return;
   }
   started_ = true;
@@ -215,7 +223,8 @@ void PageSignalsAgent::Start(
 }
 
 void PageSignalsAgent::ApplyWhatsApp(mojom::WhatsAppApply decision) {
-  if (!whatsapp_started_) {
+  // The browser sends decisions only after WhatsAppReady.
+  if (!whatsapp_ready_) {
     return;
   }
   RunInWorld(ApplyCall(decision));
@@ -264,6 +273,19 @@ void PageSignalsAgent::WhatsAppIgnoreFromScript(
   PageSignalsAgent* agent = FromCallback(args);
   if (agent && agent->host_.is_bound()) {
     agent->host_->WhatsAppIgnore();
+  }
+}
+
+// static
+void PageSignalsAgent::WhatsAppReadyFromScript(
+    const v8::FunctionCallbackInfo<v8::Value>& args) {
+  PageSignalsAgent* agent = FromCallback(args);
+  if (!agent || !agent->whatsapp_started_) {
+    return;
+  }
+  agent->whatsapp_ready_ = true;
+  if (agent->host_.is_bound()) {
+    agent->host_->WhatsAppReady();
   }
 }
 

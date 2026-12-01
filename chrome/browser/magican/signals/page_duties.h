@@ -5,11 +5,19 @@
 #ifndef CHROME_BROWSER_MAGICAN_SIGNALS_PAGE_DUTIES_H_
 #define CHROME_BROWSER_MAGICAN_SIGNALS_PAGE_DUTIES_H_
 
+#include <stdint.h>
+
+#include <optional>
+
+#include "chrome/browser/magican/signals/whatsapp_ring.h"
+
 namespace magican::signals {
 
 // The duties one bound document serves, as its PageSignalsHost checks them:
 // the ones its scripts started with, less any that an extension took over
-// since. No //content, so unit tests build it alone. UI thread.
+// since. Also the WhatsApp decision that waits for the page's script to
+// install its handler. No //content, so unit tests build it alone. UI
+// thread.
 class PageDuties {
  public:
   PageDuties(bool ambient, bool whatsapp);
@@ -27,11 +35,26 @@ class PageDuties {
   // nothing is applied to it. The other duty keeps its script and
   // endpoints. A duty that stopped does not restart on the same document
   // (no late injection, design-P1signals §2).
+  // Standing down the WhatsApp duty also drops a kept decision.
   void StandDown(bool ambient_dormant, bool whatsapp_dormant);
+
+  // A decision for the WhatsApp page, made during the controller's call
+  // `call_id`. Returned to send at once when the page's script has
+  // installed its handler. Before that it is kept, a later decision
+  // replacing it, and nullopt is returned. Nothing on a page without the
+  // WhatsApp duty.
+  std::optional<RingApply> Apply(RingApply decision, uint64_t call_id);
+  // The page's script installed its handler. Returns the kept decision to
+  // send now if the call is still `call_id`; a decision for another call is
+  // dropped. Nothing on a page without the WhatsApp duty.
+  std::optional<RingApply> OnWhatsAppReady(uint64_t call_id);
 
  private:
   bool ambient_;
   bool whatsapp_;
+  bool whatsapp_ready_ = false;
+  std::optional<RingApply> kept_;
+  uint64_t kept_call_id_ = 0;
 };
 
 }  // namespace magican::signals

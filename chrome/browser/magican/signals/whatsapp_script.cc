@@ -20,7 +20,10 @@ namespace {
 // - the chrome.runtime.onMessage listener (:171-215) becomes
 //   globalThis.magicanWhatsAppApply(decision), which keeps the
 //   whatsapp_call_apply branch (:201-211); the snapshot and browser-bar
-//   messages have no native counterpart (design-P1signals §2, §7).
+//   messages have no native counterpart (design-P1signals §2, §7);
+// - once that handler is installed, magican.whatsappReady() tells the
+//   browser, which until then keeps a decision made while the page loaded
+//   (the extension re-sent it after re-injecting, background.js:1329-1347).
 constexpr std::string_view kWhatsAppScript = R"JS(
 (function installWhatsAppCallWatch(globalObject) {
   'use strict';
@@ -431,6 +434,10 @@ constexpr std::string_view kWhatsAppScript = R"JS(
       apply(decision === 'ended' ? 'leave' : decision);
     }
   };
+  // A decision the browser kept while this page loaded arrives now.
+  try {
+    magican.whatsappReady();
+  } catch (_) {}
 
   start();
 })();

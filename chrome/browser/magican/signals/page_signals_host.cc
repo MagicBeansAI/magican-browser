@@ -68,8 +68,12 @@ void PageSignalsHost::Start() {
 }
 
 void PageSignalsHost::ApplyWhatsApp(RingApply decision) {
-  if (duties_.whatsapp() && agent_.is_bound() && BoundPrimaryDocument()) {
-    agent_->ApplyWhatsApp(ToMojom(decision));
+  if (!agent_.is_bound() || !BoundPrimaryDocument()) {
+    return;
+  }
+  if (std::optional<RingApply> now = duties_.Apply(
+          decision, GetWhatsAppCallController().call_id())) {
+    agent_->ApplyWhatsApp(ToMojom(*now));
   }
 }
 
@@ -116,6 +120,19 @@ void PageSignalsHost::WhatsAppIgnore() {
   content::RenderFrameHost* document = BoundPrimaryDocument();
   if (duties_.whatsapp() && document && IsWhatsAppDocument(document)) {
     GetWhatsAppCallController().OnPageIgnore();
+  }
+}
+
+void PageSignalsHost::WhatsAppReady() {
+  content::RenderFrameHost* document = BoundPrimaryDocument();
+  if (!agent_.is_bound() || !document || !IsWhatsAppDocument(document)) {
+    return;
+  }
+  // A decision made while the page was loading (an infobar choice during a
+  // reload) reaches it now, if it is still about the same call.
+  if (std::optional<RingApply> kept = duties_.OnWhatsAppReady(
+          GetWhatsAppCallController().call_id())) {
+    agent_->ApplyWhatsApp(ToMojom(*kept));
   }
 }
 
