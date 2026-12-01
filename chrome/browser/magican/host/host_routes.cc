@@ -37,6 +37,13 @@ std::string Word(std::string_view word) {
   return "unknown";
 }
 
+std::string RestrictiveGrant(std::string_view desktop, std::string_view browser) {
+  if (desktop == "missing" || browser == "missing") {
+    return "missing";
+  }
+  return desktop == "granted" && browser == "granted" ? "granted" : "unknown";
+}
+
 void AddRow(base::ListValue* rows,
             std::string_view key,
             std::string_view state) {
@@ -174,8 +181,7 @@ bool PathBytesAreVisible(std::string_view path) {
 BrowserPermissionRows BrowserOwnedPermissionRows(CheckedRouteFn is_checked) {
   return {
       .screen_recording = is_checked("POST", "/host/screen/capture"),
-      .full_disk_access = is_checked("GET", "/host/imessage/status") &&
-                          is_checked("POST", "/host/imessage/query"),
+      .full_disk_access = is_checked("POST", "/host/imessage/query"),
       .speech_recognition = is_checked("POST", "/host/speech/transcribe"),
   };
 }
@@ -184,15 +190,20 @@ PermissionWords MergePermissionWords(PermissionWords desktop,
                                      const PermissionWords& browser,
                                      BrowserPermissionRows browser_rows) {
   if (browser_rows.screen_recording) {
-    desktop.screen_recording = browser.screen_recording;
+    // Desktop still captures Contextual Assist screenshots.
+    desktop.screen_recording =
+        RestrictiveGrant(desktop.screen_recording, browser.screen_recording);
   }
   if (browser_rows.full_disk_access) {
-    desktop.full_disk_access = browser.full_disk_access;
+    // Desktop still reads Messages for its container relay and Edge routes.
+    desktop.full_disk_access =
+        RestrictiveGrant(desktop.full_disk_access, browser.full_disk_access);
   }
   if (browser_rows.speech_recognition) {
     // The separately checked speech status is served by the signed child.
     // This aggregate has no child status source yet.
-    desktop.speech_recognition = "unknown";
+    desktop.speech_recognition =
+        RestrictiveGrant(desktop.speech_recognition, "unknown");
   }
   // Voice and Assist need the accessory's grant, and CUA needs the driver's.
   // The browser's own grant never stands in for those identities.

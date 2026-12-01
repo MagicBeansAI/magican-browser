@@ -265,9 +265,9 @@ TEST(HostRoutesTest, PermissionSourcesFollowTheCheckedDuty) {
 
   const auto query_and_speech = BrowserOwnedPermissionRows(
       [](std::string_view method, std::string_view path) {
-        return (method == "GET" && path == "/host/imessage/status") ||
-               (method == "POST" && path == "/host/imessage/query") ||
-               (method == "POST" && path == "/host/speech/transcribe");
+        return method == "POST" &&
+               (path == "/host/imessage/query" ||
+                path == "/host/speech/transcribe");
       });
   EXPECT_FALSE(query_and_speech.screen_recording);
   EXPECT_TRUE(query_and_speech.full_disk_access);
@@ -290,7 +290,7 @@ TEST(HostRoutesTest, PermissionSourcesFollowTheCheckedDuty) {
 
   const auto capture =
       MergePermissionWords(desktop, browser, capture_and_unpaired_status);
-  EXPECT_EQ(capture.screen_recording, "granted");
+  EXPECT_EQ(capture.screen_recording, "missing");
   EXPECT_EQ(capture.full_disk_access, "granted");
   EXPECT_EQ(capture.speech_recognition, "granted");
 
@@ -301,6 +301,45 @@ TEST(HostRoutesTest, PermissionSourcesFollowTheCheckedDuty) {
   EXPECT_EQ(query.microphone, "granted");
   EXPECT_EQ(query.accessibility, "granted");
   EXPECT_EQ(query.cua_driver, "granted");
+}
+
+TEST(HostRoutesTest, SplitPermissionRowsUseTheMoreRestrictiveGrant) {
+  struct GrantCase {
+    const char* desktop;
+    const char* browser;
+    const char* expected;
+  };
+  constexpr GrantCase kCases[] = {
+      {"granted", "granted", "granted"},
+      {"granted", "unknown", "unknown"},
+      {"granted", "missing", "missing"},
+      {"unknown", "granted", "unknown"},
+      {"unknown", "unknown", "unknown"},
+      {"unknown", "missing", "missing"},
+      {"missing", "granted", "missing"},
+      {"missing", "unknown", "missing"},
+      {"missing", "missing", "missing"},
+  };
+  constexpr BrowserPermissionRows kSplitRows = {
+      .screen_recording = true,
+      .full_disk_access = true,
+      .speech_recognition = true,
+  };
+  for (const auto& test : kCases) {
+    SCOPED_TRACE(testing::Message() << test.desktop << " / " << test.browser);
+    PermissionWords desktop;
+    desktop.screen_recording = test.desktop;
+    desktop.full_disk_access = test.desktop;
+    desktop.speech_recognition = test.desktop;
+    PermissionWords browser;
+    browser.screen_recording = test.browser;
+    browser.full_disk_access = test.browser;
+    const auto merged = MergePermissionWords(desktop, browser, kSplitRows);
+    EXPECT_EQ(merged.screen_recording, test.expected);
+    EXPECT_EQ(merged.full_disk_access, test.expected);
+    EXPECT_EQ(merged.speech_recognition,
+              desktop.speech_recognition == "missing" ? "missing" : "unknown");
+  }
 }
 
 std::string DesktopJsonReply(std::string_view json) {

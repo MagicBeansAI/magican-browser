@@ -27,7 +27,8 @@ struct PermissionWords {
   std::string cua_driver = "unknown";
 };
 
-// Route check-in moves only the permission whose acting process changed.
+// Route check-in adds a browser duty to the corresponding permission. The
+// aggregate still accounts for Desktop until its remaining duties have moved.
 struct BrowserPermissionRows {
   bool screen_recording = false;
   bool full_disk_access = false;
@@ -68,7 +69,7 @@ std::optional<RouteReply> ReplyForAppOpen(std::string_view method,
                                           std::string_view body,
                                           OpenAppPathFn open);
 
-// Quiet probes for rows whose actual capture/query owner is the browser.
+// Quiet probes for rows with a browser capture or query duty.
 PermissionWords ReadBrowserPermissionWords(BrowserPermissionRows rows);
 
 }  // namespace magican::host
