@@ -4,6 +4,7 @@
 
 #include "chrome/browser/ui/views/side_panel/magican/magican_side_panel_coordinator.h"
 
+#include <algorithm>
 #include <utility>
 
 #include "base/command_line.h"
@@ -13,6 +14,7 @@
 #include "base/location.h"
 #include "base/strings/strcat.h"
 #include "base/strings/string_number_conversions.h"
+#include "base/strings/string_util.h"
 #include "base/strings/utf_string_conversions.h"
 #include "base/task/sequenced_task_runner.h"
 #include "base/time/time.h"
@@ -248,12 +250,27 @@ std::optional<GURL> MagicanSidePanelCoordinator::FragmentPushTarget(
 }
 
 // static
-bool MagicanSidePanelCoordinator::IsBindTicketRequest(const GURL& ui_origin,
-                                                      const GURL& committed) {
-  return IsAllowedNavigationUrl(ui_origin, committed) &&
-         (committed.path() == kSidePanelPath ||
-          committed.path() == "/side-panel/") &&
-         committed.ref() == "bind";
+std::optional<int> MagicanSidePanelCoordinator::BindTicketRequestTab(
+    const GURL& ui_origin,
+    const GURL& committed) {
+  constexpr std::string_view kPrefix = "bind=";
+  if (!IsAllowedNavigationUrl(ui_origin, committed) ||
+      (committed.path() != kSidePanelPath &&
+       committed.path() != "/side-panel/")) {
+    return std::nullopt;
+  }
+  const std::string_view ref = committed.ref();
+  if (!ref.starts_with(kPrefix)) {
+    return std::nullopt;
+  }
+  const std::string_view digits = ref.substr(kPrefix.size());
+  int tab_id = 0;
+  if (digits.empty() || digits.front() == '0' ||
+      !std::ranges::all_of(digits, base::IsAsciiDigit<char>) ||
+      !base::StringToInt(digits, &tab_id) || tab_id <= 0) {
+    return std::nullopt;
+  }
+  return tab_id;
 }
 
 // static
@@ -409,7 +426,7 @@ void MagicanSidePanelCoordinator::DidFinishNavigation(
   if (navigation_handle->HasCommitted() &&
       navigation_handle->IsSameDocument() &&
       navigation_handle->IsRendererInitiated() &&
-      IsBindTicketRequest(GetUiOrigin(), navigation_handle->GetURL())) {
+      BindTicketRequestTab(GetUiOrigin(), navigation_handle->GetURL())) {
     HandleBindTicketRequest(navigation_handle);
   }
   // Never navigate from inside DidFinishNavigation: a push that is
@@ -553,8 +570,12 @@ void MagicanSidePanelCoordinator::HandleBindTicketRequest(
     // still shows them now (Critical 1).
     Profile* profile = nullptr;
     const std::optional<ClickSnapshot> now = SnapshotActiveTab(&profile);
-    if (now && profile && now->tab_id == click->tab_id &&
-        now->document == click->document) {
+    // The page names the tab it displayed: a lagging panel whose last
+    // input saw another tab gets nothing (self r2 M1).
+    const std::optional<int> requested =
+        BindTicketRequestTab(GetUiOrigin(), navigation_handle->GetURL());
+    if (now && profile && requested == click->tab_id &&
+        now->tab_id == click->tab_id && now->document == click->document) {
       ticket = magican::GetBindTicketStore().Mint(
           click->tab_id, profile, click->document, base::TimeTicks::Now());
       tab_id = ticket.empty() ? 0 : click->tab_id;

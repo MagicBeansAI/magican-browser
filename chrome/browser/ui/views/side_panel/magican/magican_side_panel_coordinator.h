@@ -79,11 +79,13 @@ class MagicanSidePanelCoordinator : public TabStripModelObserver,
   // True iff `url` stays on `ui_origin` over HTTP(S) without userinfo.
   static bool IsAllowedNavigationUrl(const GURL& ui_origin, const GURL& url);
 
-  // True iff `committed` is the panel page on the UI origin with the ref
-  // "bind": the page asking for a bind ticket (contract v1 §4.6,
-  // amendment 7). The coordinator mints one only if that navigation came
-  // with a transient user activation, which it consumes.
-  static bool IsBindTicketRequest(const GURL& ui_origin, const GURL& committed);
+  // The tab id the page names when `committed` is the panel page on the UI
+  // origin with the ref "bind=<positive int>": the page asking for a bind
+  // ticket for the tab it displayed (contract v1 §4.6, amendment 7).
+  // nullopt otherwise. The coordinator mints only if that tab is the one
+  // the click snapshotted (self r2 M1), with a consumed user activation.
+  static std::optional<int> BindTicketRequestTab(const GURL& ui_origin,
+                                                 const GURL& committed);
 
   // The message the panel page receives for its bind request (contract v1
   // §4.6, amendment 7): {"type":"magican.bindTicket","tabId":<int>,

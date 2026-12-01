@@ -154,16 +154,26 @@ TEST(MagicanSidePanelCoordinatorTest, CoalescesWithThePushInFlight) {
 // on the panel page, and the fragment then carries it.
 TEST(MagicanSidePanelCoordinatorTest, RecognisesTheBindTicketRequest) {
   const GURL ui_origin("http://127.0.0.1:3002");
-  EXPECT_TRUE(MagicanSidePanelCoordinator::IsBindTicketRequest(
-      ui_origin, GURL("http://127.0.0.1:3002/side-panel#bind")));
-  EXPECT_TRUE(MagicanSidePanelCoordinator::IsBindTicketRequest(
-      ui_origin, GURL("http://127.0.0.1:3002/side-panel/#bind")));
-  EXPECT_FALSE(MagicanSidePanelCoordinator::IsBindTicketRequest(
-      ui_origin, GURL("http://127.0.0.1:3002/side-panel#tab=4")));
-  EXPECT_FALSE(MagicanSidePanelCoordinator::IsBindTicketRequest(
-      ui_origin, GURL("http://127.0.0.1:3002/login#bind")));
-  EXPECT_FALSE(MagicanSidePanelCoordinator::IsBindTicketRequest(
-      ui_origin, GURL("https://example.com/side-panel#bind")));
+  EXPECT_EQ(42,
+            MagicanSidePanelCoordinator::BindTicketRequestTab(
+                ui_origin, GURL("http://127.0.0.1:3002/side-panel#bind=42")));
+  EXPECT_EQ(7,
+            MagicanSidePanelCoordinator::BindTicketRequestTab(
+                ui_origin, GURL("http://127.0.0.1:3002/side-panel/#bind=7")));
+  for (const char* url : {"http://127.0.0.1:3002/side-panel#bind",
+                          "http://127.0.0.1:3002/side-panel#bind=",
+                          "http://127.0.0.1:3002/side-panel#bind=0",
+                          "http://127.0.0.1:3002/side-panel#bind=042",
+                          "http://127.0.0.1:3002/side-panel#bind=-4",
+                          "http://127.0.0.1:3002/side-panel#bind=4x",
+                          "http://127.0.0.1:3002/side-panel#bind=99999999999",
+                          "http://127.0.0.1:3002/side-panel#tab=4",
+                          "http://127.0.0.1:3002/login#bind=4",
+                          "https://example.com/side-panel#bind=4"}) {
+    EXPECT_FALSE(
+        MagicanSidePanelCoordinator::BindTicketRequestTab(ui_origin, GURL(url)))
+        << url;
+  }
 }
 
 // swap-X3-C2-bindticket-r1, Critical 2: the ticket reaches the page in a
