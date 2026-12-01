@@ -61,6 +61,8 @@
 #include "chrome/browser/loader/from_gws_navigation_and_keep_alive_request_observer.h"
 #include "chrome/browser/login_detection/login_detection_tab_helper.h"
 #include "chrome/browser/lookalikes/safety_tip_web_contents_observer.h"
+#include "chrome/browser/magican/common/automation_link.h"
+#include "chrome/browser/magican/signals/page_signals_tab_helper.h"
 #include "chrome/browser/media/media_engagement_service.h"
 #include "chrome/browser/metrics/variations/google_groups_manager_factory.h"
 #include "chrome/browser/multistep_filter/chrome_filter_navigation_observer.h"
@@ -1082,6 +1084,14 @@ void TabFeatures::Init(TabInterface& tab, Profile* profile) {
         base::FeatureList::IsEnabled(features::kIndigoContextualCueingV2)) {
       indigo::IndigoCueTarget::Register(tab);
     }
+  }
+
+  // Magican page signals (design-P1signals): only with
+  // --magican-native-automation, and never in incognito, whose profile is
+  // never the automation profile.
+  if (!profile->IsOffTheRecord() && magican::IsNativeAutomationEnabled()) {
+    magican_page_signals_tab_helper_ =
+        std::make_unique<magican::signals::PageSignalsTabHelper>(tab);
   }
 
   if (base::FeatureList::IsEnabled(

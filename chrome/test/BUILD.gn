@@ -3687,6 +3687,12 @@ test("unit_tests") {
     deps += [ "//chrome/browser/magican/menus:unit_tests" ]
   }
 
+  # Magican's page signals (P1-signals), built wherever
+  # //chrome/browser/ui/tabs:impl creates their tab helper.
+  if (!is_android) {
+    deps += [ "//chrome/browser/magican/signals:unit_tests" ]
+  }
+
   # This target intentionally has no sources of its own; it only aggregates
   # test dependencies. Do NOT add sources here -- new tests belong in a
   # dedicated, properly-scoped target. Kept last so an accidental
