@@ -1,0 +1,449 @@
+// Copyright 2026 The Chromium Authors
+// Use of this source code is governed by a BSD-style license that can be
+// found in the LICENSE file.
+
+#include "chrome/browser/ui/views/side_panel/magican/magican_side_panel_coordinator.h"
+
+#include <utility>
+
+#include "base/command_line.h"
+#include "base/functional/bind.h"
+#include "base/functional/callback_helpers.h"
+#include "base/location.h"
+#include "base/strings/strcat.h"
+#include "base/strings/string_number_conversions.h"
+#include "base/task/sequenced_task_runner.h"
+#include "chrome/browser/magican/automation/url_policy.h"
+#include "chrome/browser/performance_manager/public/side_panel_loading_policy.h"
+#include "chrome/browser/profiles/profile.h"
+#include "chrome/browser/ui/browser_window/public/browser_window_interface.h"
+#include "chrome/browser/ui/navigator/browser_navigator.h"
+#include "chrome/browser/ui/navigator/browser_navigator_params.h"
+#include "chrome/browser/ui/side_panel/side_panel_entry.h"
+#include "chrome/browser/ui/side_panel/side_panel_entry_id.h"
+#include "chrome/browser/ui/side_panel/side_panel_registry.h"
+#include "chrome/browser/ui/side_panel/side_panel_ui.h"
+#include "chrome/browser/ui/tabs/tab_strip_model.h"
+#include "chrome/common/chrome_switches.h"
+#include "components/sessions/content/session_tab_helper.h"
+#include "components/tabs/public/tab_interface.h"
+#include "content/public/browser/navigation_controller.h"
+#include "content/public/browser/navigation_handle.h"
+#include "content/public/browser/navigation_throttle.h"
+#include "content/public/browser/navigation_throttle_registry.h"
+#include "content/public/browser/web_contents.h"
+#include "content/public/browser/web_contents_delegate.h"
+#include "content/public/browser/web_contents_user_data.h"
+#include "third_party/blink/public/mojom/window_features/window_features.mojom.h"
+#include "ui/base/metadata/metadata_header_macros.h"
+#include "ui/base/metadata/metadata_impl_macros.h"
+#include "ui/base/page_transition_types.h"
+#include "ui/base/window_open_disposition.h"
+#include "ui/views/controls/webview/webview.h"
+#include "url/origin.h"
+
+namespace {
+
+constexpr char kDefaultUiOrigin[] = "http://127.0.0.1:3002";
+constexpr char kUiOriginSwitch[] = "magican-ui-origin";
+constexpr char kSidePanelPath[] = "/side-panel";
+constexpr char kEmptyTabFragment[] = "tab=";
+
+class MagicanSidePanelTag
+    : public content::WebContentsUserData<MagicanSidePanelTag> {
+ public:
+  explicit MagicanSidePanelTag(
+      content::WebContents* web_contents,
+      base::WeakPtr<MagicanSidePanelCoordinator> coordinator)
+      : content::WebContentsUserData<MagicanSidePanelTag>(*web_contents),
+        coordinator_(std::move(coordinator)) {}
+
+  ~MagicanSidePanelTag() override = default;
+
+  MagicanSidePanelCoordinator* coordinator() const {
+    return coordinator_.get();
+  }
+
+  WEB_CONTENTS_USER_DATA_KEY_DECL();
+
+ private:
+  base::WeakPtr<MagicanSidePanelCoordinator> coordinator_;
+};
+
+WEB_CONTENTS_USER_DATA_KEY_IMPL(MagicanSidePanelTag);
+
+// Subclasses views::WebView so standard WebView delegate behavior
+// (accelerators, auto-resize, focus) stays intact while confining link opens
+// and popups to normal browser tabs.
+class MagicanSidePanelWebView : public views::WebView {
+  METADATA_HEADER(MagicanSidePanelWebView, views::WebView)
+
+ public:
+  MagicanSidePanelWebView(
+      content::BrowserContext* browser_context,
+      base::WeakPtr<MagicanSidePanelCoordinator> coordinator)
+      : views::WebView(browser_context), coordinator_(std::move(coordinator)) {
+    SetAcceleratorHandling(views::WebContentsAcceleratorHandling::kEnabled);
+  }
+
+  MagicanSidePanelWebView(const MagicanSidePanelWebView&) = delete;
+  MagicanSidePanelWebView& operator=(const MagicanSidePanelWebView&) = delete;
+  ~MagicanSidePanelWebView() override = default;
+
+  // views::WebView (WebContentsDelegateViews):
+  content::WebContents* OpenURLFromTab(
+      content::WebContents* source,
+      const content::OpenURLParams& params,
+      base::OnceCallback<void(content::NavigationHandle&)>
+          navigation_handle_callback) override {
+    return coordinator_ ? coordinator_->HandleOpenURLFromTab(source, params)
+                        : nullptr;
+  }
+
+  content::WebContents* AddNewContents(
+      content::WebContents* source,
+      std::unique_ptr<content::WebContents> new_contents,
+      const GURL& target_url,
+      WindowOpenDisposition disposition,
+      const blink::mojom::WindowFeatures& window_features,
+      bool user_gesture,
+      bool* was_blocked) override {
+    return coordinator_
+               ? coordinator_->HandleAddNewContents(std::move(new_contents),
+                                                    target_url, user_gesture)
+               : nullptr;
+  }
+
+  void CloseContents(content::WebContents* source) override {
+    if (coordinator_) {
+      coordinator_->HandleCloseContents();
+    }
+  }
+
+ private:
+  base::WeakPtr<MagicanSidePanelCoordinator> coordinator_;
+};
+
+BEGIN_METADATA(MagicanSidePanelWebView)
+END_METADATA
+
+class MagicanSidePanelNavigationThrottle : public content::NavigationThrottle {
+ public:
+  explicit MagicanSidePanelNavigationThrottle(
+      content::NavigationThrottleRegistry& registry)
+      : content::NavigationThrottle(registry) {}
+
+  MagicanSidePanelNavigationThrottle(
+      const MagicanSidePanelNavigationThrottle&) = delete;
+  MagicanSidePanelNavigationThrottle& operator=(
+      const MagicanSidePanelNavigationThrottle&) = delete;
+  ~MagicanSidePanelNavigationThrottle() override = default;
+
+  // content::NavigationThrottle:
+  ThrottleCheckResult WillStartRequest() override {
+    return Check(/*is_start=*/true);
+  }
+  ThrottleCheckResult WillRedirectRequest() override {
+    return Check(/*is_start=*/false);
+  }
+  ThrottleCheckResult WillCommitWithoutUrlLoader() override {
+    return Check(/*is_start=*/true);
+  }
+  const char* GetNameForLogging() override {
+    return "MagicanSidePanelNavigationThrottle";
+  }
+
+ private:
+  ThrottleCheckResult Check(bool is_start) {
+    content::NavigationHandle& handle = *navigation_handle();
+    MagicanSidePanelTag* tag =
+        MagicanSidePanelTag::FromWebContents(handle.GetWebContents());
+    MagicanSidePanelCoordinator* coordinator =
+        tag ? tag->coordinator() : nullptr;
+    if (!coordinator || coordinator->AllowNavigation(handle, is_start)) {
+      return PROCEED;
+    }
+    return CANCEL_AND_IGNORE;
+  }
+};
+
+}  // namespace
+
+DEFINE_USER_DATA(MagicanSidePanelCoordinator);
+
+// static
+MagicanSidePanelCoordinator* MagicanSidePanelCoordinator::From(
+    BrowserWindowInterface* browser) {
+  return browser ? Get(browser->GetUnownedUserDataHost()) : nullptr;
+}
+
+// static
+bool MagicanSidePanelCoordinator::IsSupported(Profile* profile) {
+  return profile && profile->IsRegularProfile() &&
+         base::CommandLine::ForCurrentProcess()->HasSwitch(
+             switches::kMagicanNativeAutomation);
+}
+
+// static
+void MagicanSidePanelCoordinator::MaybeAddNavigationThrottle(
+    content::NavigationThrottleRegistry& registry) {
+  content::NavigationHandle& handle = registry.GetNavigationHandle();
+  if (!handle.IsInPrimaryMainFrame() && !handle.IsInPrerenderedMainFrame()) {
+    return;
+  }
+  if (!MagicanSidePanelTag::FromWebContents(handle.GetWebContents())) {
+    return;
+  }
+  registry.AddThrottle(
+      std::make_unique<MagicanSidePanelNavigationThrottle>(registry));
+}
+
+// static
+GURL MagicanSidePanelCoordinator::ResolveUiOrigin(std::string_view raw_origin) {
+  GURL origin(raw_origin);
+  if (origin.is_valid() && origin.SchemeIsHTTPOrHTTPS() &&
+      (origin.host() == "127.0.0.1" || origin.host() == "localhost") &&
+      !origin.has_username() && !origin.has_password() &&
+      origin.path() == "/" && !origin.has_query() && !origin.has_ref()) {
+    return origin;
+  }
+  return GURL(kDefaultUiOrigin);
+}
+
+// static
+bool MagicanSidePanelCoordinator::IsAllowedNavigationUrl(const GURL& ui_origin,
+                                                         const GURL& url) {
+  if (!url.is_valid() || !url.SchemeIsHTTPOrHTTPS() || url.has_username() ||
+      url.has_password()) {
+    return false;
+  }
+  return url::Origin::Create(ui_origin).IsSameOriginWith(url);
+}
+
+// static
+std::string MagicanSidePanelCoordinator::FormatTabFragment(
+    const GURL& ui_origin,
+    const GURL& committed_url,
+    const GURL& visible_url,
+    bool is_off_the_record,
+    int tab_id) {
+  if (is_off_the_record || tab_id <= 0) {
+    return kEmptyTabFragment;
+  }
+  if (!committed_url.is_valid() || !committed_url.SchemeIsHTTPOrHTTPS()) {
+    return kEmptyTabFragment;
+  }
+  if (url::Origin::Create(ui_origin).IsSameOriginWith(committed_url) ||
+      magican::automation::IsMagicianUiUrl(committed_url) ||
+      magican::automation::IsMagicianUiUrl(visible_url)) {
+    return kEmptyTabFragment;
+  }
+  return base::StrCat({"tab=", base::NumberToString(tab_id)});
+}
+
+MagicanSidePanelCoordinator::MagicanSidePanelCoordinator(
+    BrowserWindowInterface* browser)
+    : browser_(browser),
+      scoped_unowned_user_data_(browser->GetUnownedUserDataHost(), *this) {
+  SidePanelRegistry::From(browser)->Register(std::make_unique<SidePanelEntry>(
+      SidePanelEntry::Key(SidePanelEntry::Id::kMagican),
+      base::BindRepeating(&MagicanSidePanelCoordinator::CreateMagicanWebView,
+                          base::Unretained(this)),
+      /*default_content_width_callback=*/base::NullCallback()));
+  browser_->GetTabStripModel()->AddObserver(this);
+}
+
+MagicanSidePanelCoordinator::~MagicanSidePanelCoordinator() {
+  if (TabStripModel* tab_strip_model = browser_->GetTabStripModel()) {
+    tab_strip_model->RemoveObserver(this);
+  }
+  DetachObservedWebContents();
+}
+
+bool MagicanSidePanelCoordinator::AllowNavigation(
+    content::NavigationHandle& handle,
+    bool is_start) {
+  const GURL& url = handle.GetURL();
+  if (IsAllowedNavigationUrl(GetUiOrigin(), url)) {
+    return true;
+  }
+  if ((handle.IsInPrimaryMainFrame() || handle.IsInPrerenderedMainFrame()) &&
+      url.SchemeIsHTTPOrHTTPS()) {
+    base::SequencedTaskRunner::GetCurrentDefault()->PostTask(
+        FROM_HERE, base::BindOnce(&MagicanSidePanelCoordinator::OpenInBrowserTab,
+                                  weak_factory_.GetWeakPtr(), url,
+                                  /*user_gesture=*/true));
+  }
+  return false;
+}
+
+void MagicanSidePanelCoordinator::OnTabStripModelChanged(
+    TabStripModel* tab_strip_model,
+    const TabStripModelChange& change,
+    const TabStripSelectionChange& selection) {
+  if (!selection.active_tab_changed()) {
+    return;
+  }
+  UpdateTabFragment();
+}
+
+void MagicanSidePanelCoordinator::OnTabChangedAt(tabs::TabInterface* tab,
+                                                 TabChangeType change_type) {
+  if (!tab || !tab->IsActivated()) {
+    return;
+  }
+  UpdateTabFragment();
+}
+
+content::WebContents* MagicanSidePanelCoordinator::HandleOpenURLFromTab(
+    content::WebContents* source,
+    const content::OpenURLParams& params) {
+  if (params.disposition == WindowOpenDisposition::kCurrentTab &&
+      IsAllowedNavigationUrl(GetUiOrigin(), params.url)) {
+    source->GetController().LoadURLWithParams(
+        content::NavigationController::LoadURLParams(params));
+    return source;
+  }
+  if (params.url.is_valid() && params.url.SchemeIsHTTPOrHTTPS()) {
+    OpenInBrowserTab(params.url, params.user_gesture);
+  }
+  return nullptr;
+}
+
+content::WebContents* MagicanSidePanelCoordinator::HandleAddNewContents(
+    std::unique_ptr<content::WebContents> new_contents,
+    const GURL& target_url,
+    bool user_gesture) {
+  NavigateParams params(browser_->GetProfile(), target_url,
+                        ui::PAGE_TRANSITION_LINK);
+  params.contents_to_insert = std::move(new_contents);
+  params.disposition = WindowOpenDisposition::kNewForegroundTab;
+  params.window_action = NavigateParams::WindowAction::kShowWindow;
+  params.user_gesture = user_gesture;
+  ::Navigate(&params);
+  return nullptr;
+}
+
+void MagicanSidePanelCoordinator::HandleCloseContents() {
+  SidePanelUI* const side_panel_ui = SidePanelUI::From(browser_);
+  if (side_panel_ui && side_panel_ui->IsSidePanelEntryShowing(
+                           SidePanelEntry::Key(SidePanelEntry::Id::kMagican))) {
+    side_panel_ui->Close();
+  }
+}
+
+void MagicanSidePanelCoordinator::DidFinishNavigation(
+    content::NavigationHandle* navigation_handle) {
+  if (!navigation_handle || !navigation_handle->IsInPrimaryMainFrame() ||
+      !navigation_handle->HasCommitted() ||
+      navigation_handle->IsSameDocument()) {
+    return;
+  }
+  UpdateTabFragment();
+}
+
+void MagicanSidePanelCoordinator::WebContentsDestroyed() {
+  last_pushed_fragment_.clear();
+  Observe(nullptr);
+}
+
+std::unique_ptr<views::View>
+MagicanSidePanelCoordinator::CreateMagicanWebView(
+    SidePanelEntryScope& scope) {
+  DetachObservedWebContents();
+  last_pushed_fragment_ = CurrentTabFragment();
+  const GURL initial_url = BuildSidePanelUrl(last_pushed_fragment_);
+
+  auto web_view = std::make_unique<MagicanSidePanelWebView>(
+      browser_->GetProfile(), weak_factory_.GetWeakPtr());
+  content::WebContents* contents = web_view->GetWebContents(initial_url);
+  MagicanSidePanelTag::CreateForWebContents(contents,
+                                            weak_factory_.GetWeakPtr());
+  Observe(contents);
+  performance_manager::priority::MarkAsSidePanel(contents);
+  web_view->LoadInitialURL(initial_url,
+                           views::WebView::HttpsUpgradePolicy::kNoUpgrade);
+  return web_view;
+}
+
+GURL MagicanSidePanelCoordinator::GetUiOrigin() const {
+  return ResolveUiOrigin(
+      base::CommandLine::ForCurrentProcess()->GetSwitchValueASCII(
+          kUiOriginSwitch));
+}
+
+GURL MagicanSidePanelCoordinator::BuildSidePanelUrl(
+    std::string_view fragment) const {
+  GURL::Replacements replacements;
+  replacements.SetPathStr(kSidePanelPath);
+  replacements.SetRefStr(fragment);
+  return GetUiOrigin().ReplaceComponents(replacements);
+}
+
+std::string MagicanSidePanelCoordinator::CurrentTabFragment() const {
+  TabStripModel* const tab_strip_model = browser_->GetTabStripModel();
+  content::WebContents* const active_contents =
+      tab_strip_model ? tab_strip_model->GetActiveWebContents() : nullptr;
+  if (!active_contents) {
+    return kEmptyTabFragment;
+  }
+  Profile* const profile =
+      Profile::FromBrowserContext(active_contents->GetBrowserContext());
+  const bool is_off_the_record = !profile || profile->IsOffTheRecord();
+  const int tab_id =
+      sessions::SessionTabHelper::IdForTab(active_contents).id();
+  return FormatTabFragment(GetUiOrigin(),
+                           active_contents->GetLastCommittedURL(),
+                           active_contents->GetVisibleURL(),
+                           is_off_the_record, tab_id);
+}
+
+void MagicanSidePanelCoordinator::UpdateTabFragment() {
+  content::WebContents* const contents = web_contents();
+  if (!contents) {
+    return;
+  }
+  const GURL& current_url = contents->GetLastCommittedURL();
+  if (!IsAllowedNavigationUrl(GetUiOrigin(), current_url) ||
+      (current_url.path() != kSidePanelPath &&
+       current_url.path() != "/side-panel/")) {
+    return;
+  }
+  const std::string fragment = CurrentTabFragment();
+  if (current_url.ref() == fragment || fragment == last_pushed_fragment_) {
+    last_pushed_fragment_ = fragment;
+    return;
+  }
+  last_pushed_fragment_ = fragment;
+
+  GURL::Replacements replacements;
+  replacements.SetRefStr(fragment);
+  const GURL next_url = current_url.ReplaceComponents(replacements);
+
+  content::NavigationController::LoadURLParams params(next_url);
+  params.referrer = content::Referrer();
+  params.transition_type = ui::PAGE_TRANSITION_AUTO_TOPLEVEL;
+  params.should_replace_current_entry = true;
+  params.force_no_https_upgrade = true;
+  contents->GetController().LoadURLWithParams(params);
+}
+
+void MagicanSidePanelCoordinator::OpenInBrowserTab(const GURL& url,
+                                                   bool user_gesture) {
+  if (!url.is_valid() || !url.SchemeIsHTTPOrHTTPS()) {
+    return;
+  }
+  NavigateParams params(browser_->GetProfile(), url, ui::PAGE_TRANSITION_LINK);
+  params.disposition = WindowOpenDisposition::kNewForegroundTab;
+  params.window_action = NavigateParams::WindowAction::kShowWindow;
+  params.user_gesture = user_gesture;
+  ::Navigate(&params);
+}
+
+void MagicanSidePanelCoordinator::DetachObservedWebContents() {
+  if (content::WebContents* contents = web_contents()) {
+    contents->RemoveUserData(MagicanSidePanelTag::UserDataKey());
+    Observe(nullptr);
+  }
+  last_pushed_fragment_.clear();
+}
