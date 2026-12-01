@@ -9,6 +9,7 @@
 #include <string_view>
 
 #include "base/files/file_path.h"
+#include "base/synchronization/lock.h"
 #include "base/types/expected.h"
 #include "chrome/browser/magican/settings/settings_document.h"
 
@@ -38,6 +39,16 @@ base::expected<DocumentResult, DocumentError> SetDocument(
     const base::FilePath& path,
     std::string_view proposed,
     const base::FilePath& installed_speech_helper);
+
+// The one lock every in-process writer of magician.toml holds across its
+// read, apply and write, so the file keeps a single writer: the settings
+// socket and the runtime lifecycle's setup (P2-02). Not held while a socket
+// is read.
+base::Lock& ConfigFileLock();
+
+// <exe dir>/magician-macos-speech-helper.bin when it exists, else empty: the
+// only non-empty `macos_speech_helper_bin` SetDocument accepts. Blocking.
+base::FilePath InstalledSpeechHelper();
 
 }  // namespace magican::settings
 

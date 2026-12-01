@@ -461,5 +461,103 @@ TEST(MagicanSettingsDocument, ReadsOneFieldForTheRuntime) {
           .has_value());
 }
 
+TEST(MagicanSettingsDocument, TomlBasicStringEscapes) {
+  EXPECT_EQ(TomlBasicString("/Users/a b/Notes"), "\"/Users/a b/Notes\"");
+  EXPECT_EQ(TomlBasicString("q\"b\\n\n\x01"), "\"q\\\"b\\\\n\\n\\u0001\"");
+  const std::string document =
+      "[general]\nroot = " + TomlBasicString("a\"\\\t\x7f") + "\n";
+  const auto value = ReadSettingsValue(document, "general", "root");
+  ASSERT_TRUE(value.has_value());
+  EXPECT_EQ(value->text, "a\"\\\t\x7f");
+}
+
+TEST(MagicanSettingsDocument, EditReplacesAddsAndRemovesFields) {
+  constexpr char kDocument[] =
+      "# kept\n"
+      "[general]\n"
+      "manage_runtime_stack = true # managed\n"
+      "launch_at_login = false\n"
+      "\n"
+      "[network]\n"
+      "magician_port = 3002\n"
+      "engine_base_url = \"https://old.example\"\n"
+      "[api_keys]\n"
+      "openai = \"secret\"\n";
+  const SettingsFieldEdit edits[] = {
+      {"general", "manage_runtime_stack", false, "false"},
+      {"general", "runtime_root", false, TomlBasicString("/Users/a/Notes")},
+      {"network", "engine_base_url", true, ""},
+  };
+  const auto edited = EditSettingsFields(kDocument, edits);
+  ASSERT_TRUE(edited.has_value());
+  EXPECT_EQ(*edited,
+            "# kept\n"
+            "[general]\n"
+            "manage_runtime_stack = false # managed\n"
+            "launch_at_login = false\n"
+            "\n"
+            "runtime_root = \"/Users/a/Notes\"\n"
+            "[network]\n"
+            "magician_port = 3002\n"
+            "[api_keys]\n"
+            "openai = \"secret\"\n");
+}
+
+TEST(MagicanSettingsDocument, EditAddsAMissingSection) {
+  const SettingsFieldEdit edits[] = {
+      {"network", "engine_base_url", false,
+       TomlBasicString("https://engine.example")},
+      {"general", "manage_runtime_stack", false, "false"},
+  };
+  const auto from_nothing = EditSettingsFields("", edits);
+  ASSERT_TRUE(from_nothing.has_value());
+  EXPECT_EQ(*from_nothing,
+            "[network]\nengine_base_url = \"https://engine.example\"\n"
+            "[general]\nmanage_runtime_stack = false\n");
+  const auto no_newline = EditSettingsFields("[orb]\nhotkey = \"\"", edits);
+  ASSERT_TRUE(no_newline.has_value());
+  EXPECT_EQ(*no_newline,
+            "[orb]\nhotkey = \"\"\n"
+            "[network]\nengine_base_url = \"https://engine.example\"\n"
+            "[general]\nmanage_runtime_stack = false\n");
+  const SettingsFieldEdit remove[] = {{"network", "engine_base_url", true, ""}};
+  const auto unchanged = EditSettingsFields("[general]\nx = 1\n", remove);
+  ASSERT_TRUE(unchanged.has_value());
+  EXPECT_EQ(*unchanged, "[general]\nx = 1\n");
+}
+
+TEST(MagicanSettingsDocument, EditReplacesADottedPreambleField) {
+  const SettingsFieldEdit edits[] = {
+      {"network", "magician_port", false, "3010"}};
+  const auto edited =
+      EditSettingsFields("network.magician_port = 3002\n", edits);
+  ASSERT_TRUE(edited.has_value());
+  EXPECT_EQ(*edited, "network.magician_port = 3010\n");
+}
+
+TEST(MagicanSettingsDocument, EditRefusesWhatItCannotEditInPlace) {
+  const SettingsFieldEdit set_url[] = {
+      {"network", "engine_base_url", false, TomlBasicString("https://e.x")}};
+  // An inline table, or a dotted preamble key, already defines `network`.
+  EXPECT_EQ(
+      EditSettingsFields("network = { magician_port = 1 }\n", set_url).error(),
+      DocumentError::kMalformed);
+  EXPECT_EQ(EditSettingsFields("network.magician_port = 1\n", set_url).error(),
+            DocumentError::kMalformed);
+  // A field that spans lines.
+  const SettingsFieldEdit remove[] = {{"network", "engine_base_url", true, ""}};
+  EXPECT_EQ(EditSettingsFields("[network]\nengine_base_url = [\n1]\n", remove)
+                .error(),
+            DocumentError::kMalformed);
+  // The section must be one bare key other than api_keys.
+  const SettingsFieldEdit keys[] = {{"api_keys", "openai", false, "\"x\""}};
+  EXPECT_EQ(EditSettingsFields("", keys).error(), DocumentError::kMalformed);
+  const SettingsFieldEdit dotted[] = {{"a.b", "c", false, "1"}};
+  EXPECT_EQ(EditSettingsFields("", dotted).error(), DocumentError::kMalformed);
+  // An edit whose value does not parse is refused at the end.
+  const SettingsFieldEdit broken[] = {{"general", "x", false, "\"open"}};
+  EXPECT_EQ(EditSettingsFields("", broken).error(), DocumentError::kMalformed);
+}
+
 }  // namespace
 }  // namespace magican::settings

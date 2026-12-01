@@ -4,8 +4,11 @@
 
 #include "chrome/browser/magican/settings/settings_store.h"
 
+#include "base/base_paths.h"
 #include "base/files/file.h"
 #include "base/files/file_util.h"
+#include "base/no_destructor.h"
+#include "base/path_service.h"
 
 namespace magican::settings {
 
@@ -109,6 +112,23 @@ base::expected<DocumentResult, DocumentError> SetDocument(
     return base::unexpected(DocumentError::kIo);
   }
   return applied;
+}
+
+base::Lock& ConfigFileLock() {
+  static base::NoDestructor<base::Lock> lock;
+  return *lock;
+}
+
+base::FilePath InstalledSpeechHelper() {
+  base::FilePath exe_dir;
+  if (!base::PathService::Get(base::DIR_EXE, &exe_dir)) {
+    return base::FilePath();
+  }
+  base::FilePath helper = exe_dir.Append("magician-macos-speech-helper.bin");
+  if (!base::PathExists(helper)) {
+    return base::FilePath();
+  }
+  return helper;
 }
 
 }  // namespace magican::settings

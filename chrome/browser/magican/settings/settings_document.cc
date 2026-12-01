@@ -6,6 +6,7 @@
 
 #include <stdint.h>
 
+#include <algorithm>
 #include <map>
 #include <optional>
 #include <set>
@@ -16,6 +17,7 @@
 #include "base/json/json_reader.h"
 #include "base/json/json_writer.h"
 #include "base/strings/string_util.h"
+#include "base/strings/stringprintf.h"
 #include "base/values.h"
 
 namespace magican::settings {
@@ -686,6 +688,162 @@ std::optional<SettingsValue> ReadSettingsValue(std::string_view on_disk,
     return SettingsValue{true, field->decoded};
   }
   return SettingsValue{false, RawValue(*doc, *field)};
+}
+
+namespace {
+
+bool IsBareKey(std::string_view key) {
+  return !key.empty() && std::ranges::all_of(key, IsBareChar);
+}
+
+// End of the line that holds `offset`, past its newline when it has one.
+size_t LineEnd(const std::string& text, size_t offset) {
+  const size_t newline = text.find('\n', offset);
+  return newline == std::string::npos ? text.size() : newline + 1;
+}
+
+size_t LineBegin(const std::string& text, size_t offset) {
+  const size_t newline = text.rfind('\n', offset);
+  return newline == std::string::npos ? 0 : newline + 1;
+}
+
+// The field is the only assignment on its line, its value is on that line,
+// and only a comment follows it.
+bool FieldOwnsItsLine(const Doc& doc, const Assignment& field) {
+  const std::string& text = doc.text;
+  const size_t line_end = LineEnd(text, field.value_begin);
+  if (field.value_end > line_end ||
+      text.find('\n', field.value_begin) < field.value_end) {
+    return false;
+  }
+  const size_t line_begin = LineBegin(text, field.value_begin);
+  for (const Assignment& other : doc.assignments) {
+    if (&other != &field && other.value_begin >= line_begin &&
+        other.value_begin < line_end) {
+      return false;
+    }
+  }
+  const std::string_view rest = base::TrimWhitespaceASCII(
+      std::string_view(text).substr(field.value_end,
+                                    line_end - field.value_end),
+      base::TRIM_ALL);
+  return rest.empty() || rest.front() == '#';
+}
+
+// A preamble dotted key `section.x`: a new `[section]` would redefine it.
+bool PreambleDefinesSection(const Doc& doc, std::string_view section) {
+  const std::string prefix = std::string(section) + ".";
+  for (const Assignment& assignment : doc.assignments) {
+    if (assignment.section.empty() && !assignment.array_table &&
+        (assignment.key == section || assignment.key.starts_with(prefix))) {
+      return true;
+    }
+  }
+  return false;
+}
+
+}  // namespace
+
+std::string TomlBasicString(std::string_view value) {
+  std::string out = "\"";
+  for (const char c : value) {
+    switch (c) {
+      case '"':
+        out += "\\\"";
+        break;
+      case '\\':
+        out += "\\\\";
+        break;
+      case '\b':
+        out += "\\b";
+        break;
+      case '\t':
+        out += "\\t";
+        break;
+      case '\n':
+        out += "\\n";
+        break;
+      case '\f':
+        out += "\\f";
+        break;
+      case '\r':
+        out += "\\r";
+        break;
+      default: {
+        const unsigned char byte = static_cast<unsigned char>(c);
+        if (byte < 0x20 || byte == 0x7f) {
+          base::StringAppendF(&out, "\\u%04X", static_cast<unsigned>(byte));
+        } else {
+          out.push_back(c);
+        }
+      }
+    }
+  }
+  out.push_back('"');
+  return out;
+}
+
+base::expected<std::string, DocumentError> EditSettingsFields(
+    std::string_view document,
+    base::span<const SettingsFieldEdit> edits) {
+  if (document.size() > kMaxSettingsDocumentBytes) {
+    return base::unexpected(DocumentError::kTooLarge);
+  }
+  std::string text(document);
+  for (const SettingsFieldEdit& edit : edits) {
+    if (!IsBareKey(edit.section) || edit.section == kApiKeys ||
+        !IsBareKey(edit.key)) {
+      return base::unexpected(DocumentError::kMalformed);
+    }
+    std::optional<Doc> doc = Parser(text).Parse();
+    if (!doc || DuplicateFields(*doc)) {
+      return base::unexpected(DocumentError::kMalformed);
+    }
+    if (DisallowedApiKeysShape(*doc)) {
+      return base::unexpected(DocumentError::kApiKeys);
+    }
+    if (FindKey(*doc, "", edit.section)) {
+      return base::unexpected(DocumentError::kMalformed);
+    }
+    if (const Assignment* field = FindField(*doc, edit.section, edit.key)) {
+      if (!FieldOwnsItsLine(*doc, *field)) {
+        return base::unexpected(DocumentError::kMalformed);
+      }
+      if (edit.remove) {
+        const size_t begin = LineBegin(text, field->value_begin);
+        text.erase(begin, LineEnd(text, field->value_begin) - begin);
+      } else {
+        text.replace(field->value_begin, field->value_end - field->value_begin,
+                     edit.toml_value);
+      }
+      continue;
+    }
+    if (edit.remove) {
+      continue;
+    }
+    const std::string line =
+        std::string(edit.key) + " = " + edit.toml_value + "\n";
+    if (const Section* section = FindSection(*doc, edit.section)) {
+      const size_t at = section->end;
+      text.insert(at, at > 0 && text[at - 1] != '\n' ? "\n" + line : line);
+      continue;
+    }
+    if (PreambleDefinesSection(*doc, edit.section)) {
+      return base::unexpected(DocumentError::kMalformed);
+    }
+    if (!text.empty() && text.back() != '\n') {
+      text.push_back('\n');
+    }
+    text += "[" + std::string(edit.section) + "]\n" + line;
+  }
+  if (text.size() > kMaxSettingsDocumentBytes) {
+    return base::unexpected(DocumentError::kTooLarge);
+  }
+  std::optional<Doc> edited = Parser(text).Parse();
+  if (!edited || DuplicateFields(*edited)) {
+    return base::unexpected(DocumentError::kMalformed);
+  }
+  return text;
 }
 
 base::expected<DocumentResult, DocumentError> ApplySetSettings(

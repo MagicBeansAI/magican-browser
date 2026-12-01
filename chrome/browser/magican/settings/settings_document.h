@@ -11,6 +11,7 @@
 #include <string>
 #include <string_view>
 
+#include "base/containers/span.h"
 #include "base/files/file_path.h"
 #include "base/types/expected.h"
 
@@ -77,6 +78,31 @@ struct SettingsValue {
 std::optional<SettingsValue> ReadSettingsValue(std::string_view on_disk,
                                                std::string_view section,
                                                std::string_view key);
+
+// `value` as a quoted TOML basic string, with `"`, `\` and control
+// characters escaped.
+std::string TomlBasicString(std::string_view value);
+
+// One field the runtime lifecycle's setup sets or removes (P2-02 slice 3).
+// `toml_value` is TOML text, such as TomlBasicString(...) or `true`, and is
+// ignored when `remove` is set.
+struct SettingsFieldEdit {
+  std::string_view section;
+  std::string_view key;
+  bool remove = false;
+  std::string toml_value;
+};
+
+// `document` with each edit applied in order, everything else byte for byte.
+// A present field has its value replaced, or its line removed. An absent
+// field is added at the end of its `[section]`, or in a new section at the
+// end. `section` must not be `api_keys` and `key` must be one bare key.
+// kMalformed when the document does not parse, when a field shares its
+// line or spans lines, or when the preamble has a value named like the
+// section (an inline table that cannot be edited in place).
+base::expected<std::string, DocumentError> EditSettingsFields(
+    std::string_view document,
+    base::span<const SettingsFieldEdit> edits);
 
 enum class FrameStatus {
   kOk,
