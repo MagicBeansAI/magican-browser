@@ -94,6 +94,8 @@ TEST(MagicanMethodPolicyTest, IgnoringInputIsDenied) {
             ClassifySessionMethod("Overlay.setInspectMode"));
   EXPECT_EQ(SessionAction::kDenied,
             ClassifySessionMethod("Page.waitForDebugger"));
+  EXPECT_EQ(SessionAction::kDenied,
+            ClassifySessionMethod("Emulation.setCPUThrottlingRate"));
 }
 
 TEST(MagicanMethodPolicyTest, BrowserMethodsAreDeniedOnSessions) {
