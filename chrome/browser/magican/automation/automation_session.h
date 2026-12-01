@@ -16,6 +16,7 @@
 #include <utility>
 #include <vector>
 
+#include "base/callback_list.h"
 #include "base/functional/callback.h"
 #include "base/memory/raw_ptr.h"
 #include "base/memory/weak_ptr.h"
@@ -307,6 +308,7 @@ class AutomationSession : public TabChannelClient, public LaneTraceSink {
   void FinishTraceBody(const std::string& session_id,
                        int internal_id,
                        const base::DictValue* reply);
+  void ClearTraceState(const std::string& lane);
   // A scoped lane drives only tabs it still owns: a tab handed to the user
   // by Magican.closeLane or dropped from the lane is detached (spec O5, O10).
   bool LaneStillOwns(const Attachment& attachment) const;
@@ -355,6 +357,7 @@ class AutomationSession : public TabChannelClient, public LaneTraceSink {
   // Set once Magican.observeLane made this connection the lane's observer:
   // it then only receives trace frames (contract v1 §4.8).
   std::optional<std::string> observed_lane_;
+  base::CallbackListSubscription trace_stopped_subscription_;
 
   // Keyed by main session id.
   std::map<std::string, std::unique_ptr<Attachment>> attachments_;

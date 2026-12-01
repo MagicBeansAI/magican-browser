@@ -148,30 +148,34 @@ void LaneObservers::ClearStatus(const std::string& lane) {
 }
 
 void LaneObservers::SetTraceSink(const std::string& lane, LaneTraceSink* sink) {
-  LaneTraceSink* earlier = nullptr;
   if (auto it = trace_sinks_.find(lane); it != trace_sinks_.end()) {
-    earlier = it->second;
+    if (it->second == sink) {
+      return;
+    }
+    EndTrace(lane, /*end_marker=*/false);
   }
   trace_epochs_.insert_or_assign(lane, next_trace_epoch_++);
   trace_sinks_.insert_or_assign(lane, sink);
-  if (earlier && earlier != sink) {
-    deferred_trace_ends_.erase(lane);
-    pending_trace_bodies_.erase(lane);
-    earlier->EndTrace(lane, /*end_marker=*/false);
-  }
 }
 
 void LaneObservers::RemoveTraceSink(LaneTraceSink* sink) {
   for (auto it = trace_sinks_.begin(); it != trace_sinks_.end();) {
     if (it->second == sink) {
-      deferred_trace_ends_.erase(it->first);
-      pending_trace_bodies_.erase(it->first);
-      trace_epochs_.erase(it->first);
+      const std::string lane = it->first;
+      deferred_trace_ends_.erase(lane);
+      pending_trace_bodies_.erase(lane);
+      trace_epochs_.erase(lane);
       it = trace_sinks_.erase(it);
+      trace_stopped_.Notify(lane);
     } else {
       ++it;
     }
   }
+}
+
+base::CallbackListSubscription LaneObservers::RegisterTraceStoppedCallback(
+    base::RepeatingCallback<void(const std::string&)> callback) {
+  return trace_stopped_.Add(std::move(callback));
 }
 
 bool LaneObservers::IsObserved(const std::string& lane) const {
@@ -200,7 +204,6 @@ void LaneObservers::EndTrace(const std::string& lane, bool end_marker) {
   if (end_marker && body_count != pending_trace_bodies_.end() &&
       body_count->second > 0) {
     PendingTraceEnd pending;
-    pending.sink = it->second;
     pending.trace_epoch = trace_epochs_[lane];
     pending.timer = std::make_unique<base::OneShotTimer>();
     pending.timer->Start(
@@ -210,18 +213,15 @@ void LaneObservers::EndTrace(const std::string& lane, bool end_marker) {
     deferred_trace_ends_.insert_or_assign(lane, std::move(pending));
     return;
   }
-  if (!end_marker) {
-    deferred_trace_ends_.erase(lane);
-    pending_trace_bodies_.erase(lane);
-  } else {
-    pending_trace_bodies_.erase(lane);
-  }
+  deferred_trace_ends_.erase(lane);
+  pending_trace_bodies_.erase(lane);
   // Out of the map first: the sink closes, and a lane is observed at most
   // once.
   LaneTraceSink* sink = it->second;
   const std::string ended = lane;
   trace_sinks_.erase(it);
   trace_epochs_.erase(lane);
+  trace_stopped_.Notify(ended);
   sink->EndTrace(ended, end_marker);
 }
 
@@ -277,12 +277,8 @@ void LaneObservers::FinishDeferredTraceEnd(const std::string& lane,
   if (pending->second.timer) {
     pending->second.timer->Stop();
   }
-  LaneTraceSink* sink = pending->second.sink;
-  deferred_trace_ends_.erase(pending);
-  trace_sinks_.erase(lane);
   pending_trace_bodies_.erase(lane);
-  trace_epochs_.erase(lane);
-  sink->EndTrace(lane, /*end_marker=*/true);
+  EndTrace(lane, /*end_marker=*/true);
 }
 
 void LaneObservers::OnTraceBodyDeadline(const std::string& lane,

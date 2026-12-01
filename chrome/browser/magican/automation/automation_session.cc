@@ -316,6 +316,9 @@ void AutomationSession::HandleHello(int id, const base::DictValue& params) {
     lane_token_ = *token;
   }
   if (lane_) {
+    trace_stopped_subscription_ =
+        registry.observers().RegisterTraceStoppedCallback(base::BindRepeating(
+            &AutomationSession::ClearTraceState, weak_factory_.GetWeakPtr()));
     host_->registry().AddConnection(*lane_);
   }
   base::DictValue result;
@@ -1460,7 +1463,12 @@ void AutomationSession::ReportCommand(Attachment& attachment,
 
   constexpr size_t kMaxObservedCommands = 512;
   if (attachment.observed_commands.size() >= kMaxObservedCommands) {
-    attachment.observed_commands.erase(attachment.observed_commands.begin());
+    auto dropped = attachment.observed_commands.begin();
+    if (dropped->second.trace_epoch != 0 &&
+        dropped->second.trace_epoch == command.trace_epoch) {
+      EmitTraceGap(1);
+    }
+    attachment.observed_commands.erase(dropped);
   }
   attachment.observed_commands.insert_or_assign({session_id, wire_id},
                                                 std::move(command));
@@ -1477,15 +1485,23 @@ void AutomationSession::ReportCompletion(Attachment& attachment,
   LaneCommand command = std::move(it->second);
   attachment.observed_commands.erase(it);
   std::optional<std::string> error;
+  std::optional<std::string_view> trace_error;
   if (const base::DictValue* error_object = reply.FindDict("error")) {
     const std::string* message = error_object->FindString("message");
     error = message ? *message : std::string("error");
+    constexpr size_t kMaxTraceErrorBytes = 256;
+    // An oversized message is withheld as a whole to avoid retaining a
+    // credential prefix that Magician's delivered-value scrub cannot match.
+    trace_error = message && message->size() <= kMaxTraceErrorBytes
+                      ? std::string_view(*message)
+                      : "cdp_error";
   } else if (const base::DictValue* result = reply.FindDict("result");
              result && command.method == "Runtime.evaluate") {
     // An evaluate that threw is an error to the client too (DM8); other
     // Runtime methods return their exception as a result.
     if (const base::DictValue* details = result->FindDict("exceptionDetails")) {
       error = ExceptionMessage(*details);
+      trace_error = "exception";
     }
   }
   host_->registry().observers().NotifyCommandCompleted(command, error);
@@ -1505,12 +1521,32 @@ void AutomationSession::ReportCompletion(Attachment& attachment,
   if (command.navigate_url) {
     frame.Set("url", *command.navigate_url);
   }
-  if (error) {
-    frame.Set("error", *error);
+  if (trace_error) {
+    frame.Set("error", *trace_error);
   }
   host_->registry().observers().SendTraceFrameForEpoch(
       command.lane, command.trace_epoch, "Magican.traceCommand",
       std::move(frame));
+}
+
+void AutomationSession::ClearTraceState(const std::string& lane) {
+  if (lane_ != lane) {
+    return;
+  }
+  const bool observe_commands =
+      host_->registry().observers().HasCommandObservers();
+  for (auto& entry : attachments_) {
+    Attachment& attachment = *entry.second;
+    attachment.trace_requests.clear();
+    attachment.trace_bodies.clear();
+    if (observe_commands) {
+      for (auto& command : attachment.observed_commands) {
+        command.second.trace_epoch = 0;
+      }
+    } else {
+      attachment.observed_commands.clear();
+    }
+  }
 }
 
 void AutomationSession::EmitTraceEvent(const Attachment& attachment,

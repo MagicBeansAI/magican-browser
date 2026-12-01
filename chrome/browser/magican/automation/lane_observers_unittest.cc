@@ -9,6 +9,9 @@
 #include <vector>
 
 #include "base/json/json_reader.h"
+#include "base/test/bind.h"
+#include "base/test/task_environment.h"
+#include "base/time/time.h"
 #include "base/values.h"
 #include "testing/gtest/include/gtest/gtest.h"
 
@@ -169,6 +172,31 @@ TEST(MagicanLaneObserversTest, IdsAreUnique) {
   EXPECT_NE(observers.NextCommandId(), observers.NextCommandId());
   EXPECT_NE(observers.NextGeneration(), observers.NextGeneration());
   EXPECT_GT(observers.NextGeneration(), 0);
+}
+
+TEST(MagicanLaneObserversTest, BodyDeadlineClearsSourceBeforeEndingTrace) {
+  base::test::SingleThreadTaskEnvironment task_environment(
+      base::test::TaskEnvironment::TimeSource::MOCK_TIME);
+  LaneObservers observers;
+  RecordingSink sink;
+  observers.SetTraceSink("a", &sink);
+  const uint64_t epoch = observers.BeginTraceBody("a");
+  ASSERT_NE(0u, epoch);
+  int cleared = 0;
+  auto subscription = observers.RegisterTraceStoppedCallback(
+      base::BindLambdaForTesting([&](const std::string& lane) {
+        EXPECT_EQ("a", lane);
+        EXPECT_FALSE(observers.IsObserved(lane));
+        EXPECT_TRUE(sink.ends.empty());
+        ++cleared;
+      }));
+  observers.EndTrace("a", /*end_marker=*/true);
+  EXPECT_TRUE(sink.ends.empty());
+  task_environment.FastForwardBy(base::Milliseconds(600));
+  EXPECT_EQ(1, cleared);
+  EXPECT_EQ(std::vector<std::string>({"end a"}), sink.ends);
+  observers.CompleteTraceBody("a", epoch);
+  EXPECT_EQ(1, cleared);
 }
 
 }  // namespace

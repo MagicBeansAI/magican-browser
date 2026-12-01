@@ -12,6 +12,7 @@
 #include <string>
 #include <string_view>
 
+#include "base/callback_list.h"
 #include "base/memory/raw_ptr.h"
 #include "base/memory/weak_ptr.h"
 #include "base/observer_list.h"
@@ -201,6 +202,9 @@ class LaneObservers {
   void SetTraceSink(const std::string& lane, LaneTraceSink* sink);
   // `sink` is going away.
   void RemoveTraceSink(LaneTraceSink* sink);
+  // Scoped sources discard capture state as soon as their sink ends.
+  base::CallbackListSubscription RegisterTraceStoppedCallback(
+      base::RepeatingCallback<void(const std::string&)> callback);
   bool IsObserved(const std::string& lane) const;
   uint64_t CurrentTraceEpoch(const std::string& lane) const;
   // Sends a frame to the lane's observer, if it has one.
@@ -233,7 +237,6 @@ class LaneObservers {
 
  private:
   struct PendingTraceEnd {
-    raw_ptr<LaneTraceSink> sink = nullptr;
     std::unique_ptr<base::OneShotTimer> timer;
     uint64_t trace_epoch = 0;
   };
@@ -247,6 +250,7 @@ class LaneObservers {
   std::map<std::string, size_t> pending_trace_bodies_;
   std::map<std::string, PendingTraceEnd> deferred_trace_ends_;
   std::map<std::string, uint64_t> trace_epochs_;
+  base::RepeatingCallbackList<void(const std::string&)> trace_stopped_;
   int64_t next_command_id_ = 1;
   int next_generation_ = 1;
   uint64_t next_trace_epoch_ = 1;

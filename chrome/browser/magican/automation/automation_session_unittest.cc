@@ -684,6 +684,16 @@ class OtherConnection {
 
   void Send(const std::string& json) { session_.OnClientMessage(json); }
 
+  void ObserveLane(const std::string& token) {
+    Send(R"({"id":0,"method":"Magican.hello","params":{"protocol":0,)"
+         R"("client":"magician","lane":null}})");
+    Send(base::StrCat({R"({"id":1,"method":"Magican.observeLane","params":)",
+                       R"({"lane":"thread-1","token":")", token, R"("}})"}));
+    ASSERT_EQ(2u, received.size());
+    ASSERT_TRUE(received.back().FindDict("result"));
+    received.clear();
+  }
+
   std::vector<base::DictValue> received;
   bool closed = false;
 
@@ -766,6 +776,93 @@ TEST_F(MagicanAutomationSessionTest, ObserverGetsFramesAndTraceEnd) {
   EXPECT_EQ("thread-1", *received_[0].FindStringByDottedPath("params.lane"));
   EXPECT_TRUE(closed_);
   EXPECT_FALSE(host_.registry().observers().IsObserved("thread-1"));
+}
+
+TEST_F(MagicanAutomationSessionTest, TraceCommandBoundsErrorDetails) {
+  host_.AddTab(1, "https://a.example/");
+  host_.registry().Own("thread-1", 1);
+  const std::string token = host_.registry().GrantLane("thread-1");
+  Send(base::StrCat(
+      {R"({"id":0,"method":"Magican.hello","params":{"protocol":0,)",
+       R"("client":"agent-browser","lane":"thread-1","token":")", token,
+       R"("}})"}));
+  OtherConnection observer(&host_,
+                           PeerIdentity::Verified("com.magicbeans.magician"));
+  ASSERT_NO_FATAL_FAILURE(observer.ObserveLane(token));
+  const std::string session_id = AttachTo("T1");
+  ASSERT_FALSE(session_id.empty());
+  ChannelRecord& record = *host_.channels[0];
+  Send(R"({"id":11,"sessionId":")" + session_id +
+       R"(","method":"Runtime.evaluate","params":{"expression":"1"}})");
+  record.client->OnTabMessage(
+      record.channel, R"({"id":11,"result":{"exceptionDetails":{"exception":)"
+                      R"({"value":"synthetic exception detail"}}}})");
+  ASSERT_EQ(1u, observer.received.size());
+  const auto* error =
+      observer.received.back().FindStringByDottedPath("params.error");
+  ASSERT_TRUE(error);
+  EXPECT_EQ("exception", *error);
+
+  Send(R"({"id":12,"sessionId":")" + session_id +
+       R"(","method":"Runtime.evaluate","params":{"expression":"1"}})");
+  record.client->OnTabMessage(record.channel,
+                              R"({"id":12,"error":{"code":-32000,"message":")" +
+                                  std::string(257, 'x') + R"("}})");
+  ASSERT_EQ(2u, observer.received.size());
+  error = observer.received.back().FindStringByDottedPath("params.error");
+  ASSERT_TRUE(error);
+  EXPECT_EQ("cdp_error", *error);
+}
+
+TEST_F(MagicanAutomationSessionTest, TraceBodyIsCappedAndSentBeforeClose) {
+  host_.AddTab(1, "https://a.example/");
+  host_.registry().Own("thread-1", 1);
+  const std::string token = host_.registry().GrantLane("thread-1");
+  Send(base::StrCat(
+      {R"({"id":0,"method":"Magican.hello","params":{"protocol":0,)",
+       R"("client":"agent-browser","lane":"thread-1","token":")", token,
+       R"("}})"}));
+  OtherConnection observer(&host_,
+                           PeerIdentity::Verified("com.magicbeans.magician"));
+  ASSERT_NO_FATAL_FAILURE(observer.ObserveLane(token));
+  ASSERT_FALSE(AttachTo("T1").empty());
+  ChannelRecord& record = *host_.channels[0];
+  record.client->OnTabMessage(
+      record.channel,
+      R"({"method":"Network.requestWillBeSent","params":{"requestId":"1",)"
+      R"("type":"Fetch","request":{"url":"https://a.example/data"}}})");
+  record.client->OnTabMessage(
+      record.channel,
+      R"({"method":"Network.responseReceived","params":{"requestId":"1",)"
+      R"("response":{"mimeType":"text/plain"}}})");
+  record.client->OnTabMessage(
+      record.channel,
+      R"({"method":"Network.loadingFinished","params":{"requestId":"1"}})");
+  ASSERT_EQ(2u, observer.received.size());
+  ASSERT_TRUE(record.sent.back().FindString("method"));
+  EXPECT_EQ("Network.getResponseBody",
+            *record.sent.back().FindString("method"));
+  const std::optional<int> body_id = record.sent.back().FindInt("id");
+  ASSERT_TRUE(body_id);
+
+  host_.registry().observers().EndTrace("thread-1", /*end_marker=*/true);
+  EXPECT_FALSE(observer.closed);
+  constexpr size_t kBodyCap = 256 * 1024;
+  const std::string body = std::string(kBodyCap - 1, 'x') + "\xc3\xa9";
+  record.client->OnTabMessage(
+      record.channel, base::StrCat({R"({"id":)", base::NumberToString(*body_id),
+                                    R"(,"result":{"body":")", body, R"("}})"}));
+  ASSERT_EQ(4u, observer.received.size());
+  const base::DictValue& finish = observer.received[2];
+  const auto* capped =
+      finish.FindStringByDottedPath("params.params.magicutorResponseBody");
+  ASSERT_TRUE(capped);
+  EXPECT_EQ(kBodyCap - 1, capped->size());
+  EXPECT_EQ(true, finish.FindBoolByDottedPath(
+                      "params.params.magicutorResponseBodyTruncated"));
+  ASSERT_TRUE(observer.received.back().FindString("method"));
+  EXPECT_EQ("Magican.traceEnd", *observer.received.back().FindString("method"));
+  EXPECT_TRUE(observer.closed);
 }
 
 TEST_F(MagicanAutomationSessionTest, RevokeEndsObservationWithoutTraceEnd) {
