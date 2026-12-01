@@ -124,7 +124,7 @@ class AutomationHost {
 // method policy, and routing between the client and its tab channels.
 // Spec: plans/work/out/C2-cdp-policy-spec.md; contract:
 // plans/work/contract-browser-sock.md. UI thread.
-class AutomationSession : public TabChannelClient {
+class AutomationSession : public TabChannelClient, public LaneTraceSink {
  public:
   // Sends one message (JSON, no framing) to the client.
   using SendCallback = base::RepeatingCallback<void(std::string)>;
@@ -149,6 +149,11 @@ class AutomationSession : public TabChannelClient {
   // TabChannelClient:
   void OnTabMessage(TabChannel* channel, std::string_view message) override;
   void OnTabClosed(TabChannel* channel) override;
+
+  // LaneTraceSink (contract v1 §4.8, §5.3), once Magican.observeLane made
+  // this connection the lane's observer:
+  void SendTraceFrame(std::string_view method, base::DictValue params) override;
+  void EndTrace(const std::string& lane, bool end_marker) override;
 
  private:
   // One attached tab: the channel plus its sessions.
@@ -229,6 +234,8 @@ class AutomationSession : public TabChannelClient {
   void SetLaneStatus(int id, const base::DictValue& params);
   // Contract v1 §4.6.
   void BindTab(int id, const base::DictValue& params);
+  // Contract v1 §4.8.
+  void ObserveLane(int id, const base::DictValue& params);
   // False once the lane's grant no longer covers this connection: the lane
   // was revoked, or granted after this connection said hello without its
   // token; or, unscoped, Magician started granting unscoped access after
@@ -308,6 +315,9 @@ class AutomationSession : public TabChannelClient {
   // Magician's lane-less connection: Magican.* lane management only, no
   // tabs.
   bool control_only_ = false;
+  // Set once Magican.observeLane made this connection the lane's observer:
+  // it then only receives trace frames (contract v1 §4.8).
+  std::optional<std::string> observed_lane_;
 
   // Keyed by main session id.
   std::map<std::string, std::unique_ptr<Attachment>> attachments_;

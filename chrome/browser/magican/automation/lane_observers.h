@@ -11,6 +11,7 @@
 #include <string>
 #include <string_view>
 
+#include "base/memory/raw_ptr.h"
 #include "base/observer_list.h"
 #include "base/observer_list_types.h"
 #include "base/values.h"
@@ -147,6 +148,23 @@ class LaneCommandObserver : public base::CheckedObserver {
   ~LaneCommandObserver() override = default;
 };
 
+// Where a lane's trace frames go: its observer connection (contract v1 §4.8,
+// §5.3). X1's trace source sends through LaneObservers::SendTraceFrame.
+class LaneTraceSink {
+ public:
+  // One §5.3 frame (Magican.traceEvent, traceCommand, traceLifecycle,
+  // traceGap).
+  virtual void SendTraceFrame(std::string_view method,
+                              base::DictValue params) = 0;
+  // The observation of `lane` ends. With `end_marker`, Magican.traceEnd
+  // {lane} goes out after every earlier frame; the connection then closes.
+  // Without it, it closes, which Magician records as a gap.
+  virtual void EndTrace(const std::string& lane, bool end_marker) = 0;
+
+ protected:
+  virtual ~LaneTraceSink() = default;
+};
+
 // Holds the observers and the lanes' pushed status. Owned by LaneRegistry,
 // which reports ownership and connection changes; the automation session
 // reports commands and events.
@@ -174,6 +192,20 @@ class LaneObservers {
   void NotifyConnectionsChanged(const std::string& lane, int live);
   void NotifyTabLaneChanged(TabKey tab, const std::optional<std::string>& lane);
 
+  // Contract v1 §4.8: one observer per lane. `sink` replaces an earlier
+  // one, which ends without traceEnd.
+  void SetTraceSink(const std::string& lane, LaneTraceSink* sink);
+  // `sink` is going away.
+  void RemoveTraceSink(LaneTraceSink* sink);
+  bool IsObserved(const std::string& lane) const;
+  // Sends a frame to the lane's observer, if it has one.
+  void SendTraceFrame(const std::string& lane,
+                      std::string_view method,
+                      base::DictValue params);
+  // Ends the lane's observation (Magician's closeLane with `end_marker`,
+  // revokeLane without).
+  void EndTrace(const std::string& lane, bool end_marker);
+
   int64_t NextCommandId() { return next_command_id_++; }
   int NextGeneration() { return next_generation_++; }
   void NotifyCommandWillDispatch(const LaneCommand& command);
@@ -190,6 +222,7 @@ class LaneObservers {
   base::ObserverList<LaneStatusObserver> status_observers_;
   base::ObserverList<LaneCommandObserver> command_observers_;
   std::map<std::string, LaneStatus> statuses_;
+  std::map<std::string, raw_ptr<LaneTraceSink>> trace_sinks_;
   int64_t next_command_id_ = 1;
   int next_generation_ = 1;
 };

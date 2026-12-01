@@ -115,6 +115,8 @@ AutomationSession::AutomationSession(AutomationHost* host,
       next_internal_id_(kFirstInternalId) {}
 
 AutomationSession::~AutomationSession() {
+  // An observer leaves its lane (contract v1 §4.8).
+  host_->registry().observers().RemoveTraceSink(this);
   // Closing the socket detaches every session this connection opened
   // (contract §Scope). Channels detach in their destructors, and content
   // calls back into this session while they do (DetachClient disposes the
@@ -178,6 +180,12 @@ void AutomationSession::OnClientMessage(std::string_view message) {
   if (!LaneAuthorityHolds()) {
     SendError(*id, kErrorHelloRequired, "lane authority revoked");
     RequestClose();
+    return;
+  }
+  // Contract v1 §4.8: an observer only receives.
+  if (observed_lane_) {
+    SendError(*id, kErrorMethodNotAllowed,
+              "method not allowed on an observer connection");
     return;
   }
 
@@ -296,6 +304,7 @@ void AutomationSession::HandleBrowserLevel(int id,
       case BrowserLevelAction::kGrantUnscoped:
       case BrowserLevelAction::kSetLaneStatus:
       case BrowserLevelAction::kBindTab:
+      case BrowserLevelAction::kObserveLane:
         break;
       default:
         SendError(id, kErrorMethodNotAllowed,
@@ -359,6 +368,9 @@ void AutomationSession::HandleBrowserLevel(int id,
       return;
     case BrowserLevelAction::kBindTab:
       BindTab(id, params);
+      return;
+    case BrowserLevelAction::kObserveLane:
+      ObserveLane(id, params);
       return;
     case BrowserLevelAction::kDenied:
       SendError(id, kErrorMethodNotAllowed,
@@ -845,6 +857,9 @@ void AutomationSession::CloseLane(int id, const base::DictValue& params) {
   // tabs keeps it.
   if (control_only_) {
     host_->registry().observers().ClearStatus(*lane);
+    // The observer gets traceEnd after every earlier frame, then closes
+    // (contract v1 §4.8, §5.3).
+    host_->registry().observers().EndTrace(*lane, /*end_marker=*/true);
   }
   base::DictValue result;
   result.Set("cleared", failed_count == 0);
@@ -910,6 +925,8 @@ void AutomationSession::RevokeLane(int id, const base::DictValue& params) {
   // Live connections of the lane notice on their next message or event.
   base::DictValue result;
   result.Set("revoked", host_->registry().RevokeLane(*lane));
+  // The lane's observer closes without traceEnd (contract v1 §4.8).
+  host_->registry().observers().EndTrace(*lane, /*end_marker=*/false);
   SendResult(id, std::move(result));
 }
 
@@ -1003,6 +1020,51 @@ void AutomationSession::BindTab(int id, const base::DictValue& params) {
   base::DictValue result;
   result.Set("targetId", bound->target_id);
   SendResult(id, std::move(result));
+}
+
+void AutomationSession::ObserveLane(int id, const base::DictValue& params) {
+  if (!control_only_) {
+    SendError(id, kErrorMethodNotAllowed,
+              "method not allowed: Magican.observeLane");
+    return;
+  }
+  const std::string* lane = params.FindString("lane");
+  const std::string* token = params.FindString("token");
+  // Observe authority needs a verified Magician peer, a current grant and
+  // the lane's token; the developer escape and the ungranted-lane
+  // transition confer none (contract v1 §4.8).
+  if (!lane || lane->empty() || !token || !peer_.verified ||
+      !host_->registry().IsGranted(*lane) ||
+      host_->registry().AdmitLane(*lane, token) != LaneAdmission::kTokenValid) {
+    SendError(id, kErrorHelloRequired, "observe refused");
+    RequestClose();
+    return;
+  }
+  // One way: no longer a control connection, never counted as a live lane
+  // connection.
+  control_only_ = false;
+  observed_lane_ = *lane;
+  host_->registry().observers().SetTraceSink(*lane, this);
+  SendResult(id, base::DictValue());
+}
+
+void AutomationSession::SendTraceFrame(std::string_view method,
+                                       base::DictValue params) {
+  if (!closing_) {
+    SendEvent(method, std::move(params));
+  }
+}
+
+void AutomationSession::EndTrace(const std::string& lane, bool end_marker) {
+  if (closing_) {
+    return;
+  }
+  if (end_marker) {
+    base::DictValue params;
+    params.Set("lane", lane);
+    SendEvent("Magican.traceEnd", std::move(params));
+  }
+  RequestClose();
 }
 
 bool AutomationSession::LaneAuthorityHolds() const {

@@ -144,6 +144,47 @@ void LaneObservers::ClearStatus(const std::string& lane) {
   }
 }
 
+void LaneObservers::SetTraceSink(const std::string& lane, LaneTraceSink* sink) {
+  LaneTraceSink* earlier = nullptr;
+  if (auto it = trace_sinks_.find(lane); it != trace_sinks_.end()) {
+    earlier = it->second;
+  }
+  trace_sinks_.insert_or_assign(lane, sink);
+  if (earlier && earlier != sink) {
+    earlier->EndTrace(lane, /*end_marker=*/false);
+  }
+}
+
+void LaneObservers::RemoveTraceSink(LaneTraceSink* sink) {
+  std::erase_if(trace_sinks_,
+                [sink](const auto& entry) { return entry.second == sink; });
+}
+
+bool LaneObservers::IsObserved(const std::string& lane) const {
+  return trace_sinks_.contains(lane);
+}
+
+void LaneObservers::SendTraceFrame(const std::string& lane,
+                                   std::string_view method,
+                                   base::DictValue params) {
+  if (auto it = trace_sinks_.find(lane); it != trace_sinks_.end()) {
+    it->second->SendTraceFrame(method, std::move(params));
+  }
+}
+
+void LaneObservers::EndTrace(const std::string& lane, bool end_marker) {
+  auto it = trace_sinks_.find(lane);
+  if (it == trace_sinks_.end()) {
+    return;
+  }
+  // Out of the map first: the sink closes, and a lane is observed at most
+  // once.
+  LaneTraceSink* sink = it->second;
+  const std::string ended = lane;
+  trace_sinks_.erase(it);
+  sink->EndTrace(ended, end_marker);
+}
+
 void LaneObservers::NotifyConnectionsChanged(const std::string& lane,
                                              int live) {
   for (LaneStatusObserver& observer : status_observers_) {

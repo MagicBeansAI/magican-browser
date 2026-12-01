@@ -20,6 +20,7 @@
 #include "base/memory/raw_ptr.h"
 #include "base/strings/strcat.h"
 #include "base/strings/string_number_conversions.h"
+#include "base/test/bind.h"
 #include "base/test/task_environment.h"
 #include "base/time/time.h"
 #include "base/values.h"
@@ -632,6 +633,148 @@ TEST_F(MagicanAutomationSessionTest, OnlyTheControlConnectionBindsTabs) {
             ErrorCode(Call(R"({"id":8,"method":"Magican.bindTab",)"
                            R"("params":{"lane":"thread-1","tabId":5}})")));
   EXPECT_FALSE(host_.registry().IsOwned("thread-1", 5));
+}
+
+// Contract v1 §4.8: a second connection beside the fixture's session.
+class OtherConnection {
+ public:
+  OtherConnection(AutomationHost* host, PeerIdentity peer)
+      : session_(host,
+                 std::move(peer),
+                 base::BindLambdaForTesting([this](std::string message) {
+                   std::optional<base::DictValue> parsed =
+                       base::JSONReader::ReadDict(message,
+                                                  base::JSON_PARSE_RFC);
+                   ASSERT_TRUE(parsed);
+                   received.push_back(std::move(*parsed));
+                 }),
+                 base::BindLambdaForTesting([this] { closed = true; })) {}
+
+  void Send(const std::string& json) { session_.OnClientMessage(json); }
+
+  std::vector<base::DictValue> received;
+  bool closed = false;
+
+ private:
+  AutomationSession session_;
+};
+
+TEST_F(MagicanAutomationSessionTest, ObserveLaneNeedsAVerifiedPeerAndToken) {
+  const std::string token = host_.registry().GrantLane("thread-1");
+  // The developer escape confers no observe authority.
+  Hello("magician", "null");
+  EXPECT_EQ(kErrorHelloRequired,
+            ErrorCode(Call(base::StrCat(
+                {R"({"id":1,"method":"Magican.observeLane","params":)",
+                 R"({"lane":"thread-1","token":")", token, R"("}})"}))));
+  EXPECT_TRUE(closed_);
+
+  closed_ = false;
+  CreateSession(PeerIdentity::Verified("com.magicbeans.magician"));
+  Hello("magician", "null");
+  EXPECT_EQ(kErrorHelloRequired,
+            ErrorCode(Call(R"({"id":1,"method":"Magican.observeLane",)"
+                           R"("params":{"lane":"thread-1","token":"x"}})")));
+  EXPECT_TRUE(closed_);
+
+  // An ungranted lane confers nothing either.
+  closed_ = false;
+  CreateSession(PeerIdentity::Verified("com.magicbeans.magician"));
+  Hello("magician", "null");
+  EXPECT_EQ(kErrorHelloRequired,
+            ErrorCode(Call(R"({"id":1,"method":"Magican.observeLane",)"
+                           R"("params":{"lane":"thread-9","token":"x"}})")));
+  EXPECT_FALSE(host_.registry().observers().IsObserved("thread-9"));
+}
+
+TEST_F(MagicanAutomationSessionTest, ObserverGetsFramesAndTraceEnd) {
+  const std::string token = host_.registry().GrantLane("thread-1");
+  CreateSession(PeerIdentity::Verified("com.magicbeans.magician"));
+  Hello("magician", "null");
+  ASSERT_TRUE(
+      Call(base::StrCat({R"({"id":1,"method":"Magican.observeLane","params":)",
+                         R"({"lane":"thread-1","token":")", token, R"("}})"}))
+          .FindDict("result"));
+  EXPECT_TRUE(host_.registry().observers().IsObserved("thread-1"));
+  // Not a live lane connection.
+  EXPECT_EQ(0, host_.registry().LiveConnections("thread-1"));
+  // An observer only receives.
+  EXPECT_EQ(kErrorMethodNotAllowed,
+            ErrorCode(Call(R"({"id":2,"method":"Browser.getVersion"})")));
+
+  received_.clear();
+  base::DictValue frame;
+  frame.Set("lane", "thread-1");
+  host_.registry().observers().SendTraceFrame("thread-1", "Magican.traceGap",
+                                              std::move(frame));
+  ASSERT_EQ(1u, received_.size());
+  EXPECT_EQ("Magican.traceGap", *received_[0].FindString("method"));
+
+  // A lane closing its own tabs does not end the trace (amendment 2).
+  OtherConnection lane_client(&host_, PeerIdentity::Unverified());
+  lane_client.Send(base::StrCat(
+      {R"({"id":0,"method":"Magican.hello","params":{"protocol":0,)",
+       R"("client":"agent-browser","lane":"thread-1","token":")", token,
+       R"("}})"}));
+  lane_client.Send(R"({"id":1,"method":"Magican.closeLane",)"
+                   R"("params":{"lane":"thread-1"}})");
+  EXPECT_FALSE(closed_);
+  EXPECT_TRUE(host_.registry().observers().IsObserved("thread-1"));
+
+  // Magician's closeLane does: traceEnd, then the connection closes.
+  OtherConnection control(&host_,
+                          PeerIdentity::Verified("com.magicbeans.magician"));
+  control.Send(R"({"id":0,"method":"Magican.hello","params":{"protocol":0,)"
+               R"("client":"magician","lane":null}})");
+  received_.clear();
+  control.Send(R"({"id":1,"method":"Magican.closeLane",)"
+               R"("params":{"lane":"thread-1"}})");
+  ASSERT_EQ(1u, received_.size());
+  EXPECT_EQ("Magican.traceEnd", *received_[0].FindString("method"));
+  EXPECT_EQ("thread-1", *received_[0].FindStringByDottedPath("params.lane"));
+  EXPECT_TRUE(closed_);
+  EXPECT_FALSE(host_.registry().observers().IsObserved("thread-1"));
+}
+
+TEST_F(MagicanAutomationSessionTest, RevokeEndsObservationWithoutTraceEnd) {
+  const std::string token = host_.registry().GrantLane("thread-1");
+  CreateSession(PeerIdentity::Verified("com.magicbeans.magician"));
+  Hello("magician", "null");
+  ASSERT_TRUE(
+      Call(base::StrCat({R"({"id":1,"method":"Magican.observeLane","params":)",
+                         R"({"lane":"thread-1","token":")", token, R"("}})"}))
+          .FindDict("result"));
+  OtherConnection control(&host_,
+                          PeerIdentity::Verified("com.magicbeans.magician"));
+  control.Send(R"({"id":0,"method":"Magican.hello","params":{"protocol":0,)"
+               R"("client":"magician","lane":null}})");
+  received_.clear();
+  control.Send(R"({"id":1,"method":"Magican.revokeLane",)"
+               R"("params":{"lane":"thread-1"}})");
+  EXPECT_TRUE(received_.empty());
+  EXPECT_TRUE(closed_);
+  EXPECT_FALSE(host_.registry().observers().IsObserved("thread-1"));
+}
+
+// One observer per lane: a new one replaces the old, which closes.
+TEST_F(MagicanAutomationSessionTest, ANewObserverReplacesTheOld) {
+  const std::string token = host_.registry().GrantLane("thread-1");
+  CreateSession(PeerIdentity::Verified("com.magicbeans.magician"));
+  Hello("magician", "null");
+  ASSERT_TRUE(
+      Call(base::StrCat({R"({"id":1,"method":"Magican.observeLane","params":)",
+                         R"({"lane":"thread-1","token":")", token, R"("}})"}))
+          .FindDict("result"));
+  OtherConnection second(&host_,
+                         PeerIdentity::Verified("com.magicbeans.magician"));
+  second.Send(R"({"id":0,"method":"Magican.hello","params":{"protocol":0,)"
+              R"("client":"magician","lane":null}})");
+  second.Send(
+      base::StrCat({R"({"id":1,"method":"Magican.observeLane","params":)",
+                    R"({"lane":"thread-1","token":")", token, R"("}})"}));
+  EXPECT_TRUE(closed_);
+  EXPECT_FALSE(second.closed);
+  EXPECT_TRUE(host_.registry().observers().IsObserved("thread-1"));
 }
 
 // Contract v1 §4: a Magician connection with a lane is scoped, not the

@@ -33,6 +33,7 @@ enum class BrowserLevelAction {
   kGrantUnscoped,     // Magican.grantUnscoped (contract v1 draft).
   kSetLaneStatus,     // Magican.setLaneStatus (contract v1 §4.5).
   kBindTab,           // Magican.bindTab (contract v1 §4.6).
+  kObserveLane,       // Magican.observeLane (contract v1 §4.8).
   kGetVersion,        // T1: static answer.
   kNoop,              // T2: answered with {}.
   kGetTargets,        // T3.
