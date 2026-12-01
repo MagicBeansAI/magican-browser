@@ -23,25 +23,33 @@ using Args = std::vector<std::string>;
 // Answers each call from a script and records the argv it was given.
 class FakeRunner : public LaunchctlRunner {
  public:
-  explicit FakeRunner(std::deque<LaunchctlResult> results)
-      : results_(std::move(results)) {}
+  explicit FakeRunner(std::deque<LaunchctlResult> results);
+  ~FakeRunner() override;
 
-  LaunchctlResult Run(const Args& args) override {
-    calls.push_back(args);
-    if (results_.empty()) {
-      ADD_FAILURE() << "unexpected launchctl call";
-      return {};
-    }
-    LaunchctlResult next = std::move(results_.front());
-    results_.pop_front();
-    return next;
-  }
+  LaunchctlResult Run(const Args& args) override;
 
-  std::vector<Args> calls;
+  const std::vector<Args>& calls() const { return calls_; }
 
  private:
   std::deque<LaunchctlResult> results_;
+  std::vector<Args> calls_;
 };
+
+FakeRunner::FakeRunner(std::deque<LaunchctlResult> results)
+    : results_(std::move(results)) {}
+
+FakeRunner::~FakeRunner() = default;
+
+LaunchctlResult FakeRunner::Run(const Args& args) {
+  calls_.push_back(args);
+  if (results_.empty()) {
+    ADD_FAILURE() << "unexpected launchctl call";
+    return {};
+  }
+  LaunchctlResult next = std::move(results_.front());
+  results_.pop_front();
+  return next;
+}
 
 LaunchctlResult Ok() {
   return {true, ""};
@@ -75,7 +83,7 @@ TEST(MagicanLaunchAgent, StartKicksAnEnabledService) {
   FakeRunner runner({Ok(), Ok()});
   EXPECT_TRUE(EnsureServiceStarted(runner, kUid, base::FilePath("/p.plist"))
                   .has_value());
-  EXPECT_EQ(runner.calls,
+  EXPECT_EQ(runner.calls(),
             (std::vector<Args>{EnableArgs(kUid), KickstartArgs(kUid, false)}));
 }
 
@@ -83,7 +91,7 @@ TEST(MagicanLaunchAgent, StartBootstrapsWhenTheKickstartFails) {
   FakeRunner runner({Ok(), Fail("not loaded"), Ok(), Ok()});
   const base::FilePath plist("/p.plist");
   EXPECT_TRUE(EnsureServiceStarted(runner, kUid, plist).has_value());
-  EXPECT_EQ(runner.calls,
+  EXPECT_EQ(runner.calls(),
             (std::vector<Args>{EnableArgs(kUid), KickstartArgs(kUid, false),
                                BootstrapArgs(kUid, plist),
                                KickstartArgs(kUid, false)}));
@@ -119,7 +127,7 @@ TEST(MagicanLaunchAgent, StartReportsEachFailingStep) {
 TEST(MagicanLaunchAgent, RestartKillsAndKicks) {
   FakeRunner runner({Ok()});
   EXPECT_TRUE(RestartService(runner, kUid).has_value());
-  EXPECT_EQ(runner.calls, (std::vector<Args>{KickstartArgs(kUid, true)}));
+  EXPECT_EQ(runner.calls(), (std::vector<Args>{KickstartArgs(kUid, true)}));
 
   FakeRunner failing({Fail("no such service\nx")});
   EXPECT_EQ(RestartService(failing, kUid).error(),
@@ -129,7 +137,7 @@ TEST(MagicanLaunchAgent, RestartKillsAndKicks) {
 TEST(MagicanLaunchAgent, StopDisablesThenBootsOut) {
   FakeRunner runner({Fail("ignored"), Ok()});
   EXPECT_TRUE(StopService(runner, kUid).has_value());
-  EXPECT_EQ(runner.calls,
+  EXPECT_EQ(runner.calls(),
             (std::vector<Args>{DisableArgs(kUid), BootoutArgs(kUid)}));
 }
 
