@@ -90,6 +90,16 @@ std::optional<std::string> NormalizeLaneLabel(std::string_view label) {
   return out;
 }
 
+SurfaceKind ParseSurfaceKind(std::string_view surface) {
+  if (surface == "in_window") {
+    return SurfaceKind::kInWindow;
+  }
+  if (surface == "own_window") {
+    return SurfaceKind::kOwnWindow;
+  }
+  return SurfaceKind::kAuto;
+}
+
 std::string DefaultLaneLabel(std::string_view lane) {
   return base::StartsWith(lane, "magician-chat-") ? "Chat" : "Task";
 }

@@ -16,6 +16,19 @@
 // rule (magicutor/src/server/cdp_proxy.rs:62, :103-110). Contract v1 §4.1.
 namespace magican::automation {
 
+// Where a lane's tabs open (contract v1 §4.1, automation_surface.js:1-17).
+enum class SurfaceKind {
+  // A group in the owner's window, else a window of its own with a group.
+  kAuto,
+  // The same as kAuto (the extension treated them alike).
+  kInWindow,
+  // A window of its own, no group.
+  kOwnWindow,
+};
+
+// grantLane's `surface`: anything unknown counts as kAuto (spec A5).
+SurfaceKind ParseSurfaceKind(std::string_view surface);
+
 // The status mark a group title carries (automation_surface.js:22).
 enum class GroupMark {
   kNone,

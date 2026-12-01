@@ -36,6 +36,14 @@ TEST(MagicanSurfaceTitleTest, LabelKeepsEightyCodePoints) {
   EXPECT_EQ(accents.substr(0, 160), NormalizeLaneLabel(accents).value_or(""));
 }
 
+TEST(MagicanSurfaceTitleTest, SurfaceKinds) {
+  EXPECT_EQ(SurfaceKind::kAuto, ParseSurfaceKind("auto"));
+  EXPECT_EQ(SurfaceKind::kInWindow, ParseSurfaceKind("in_window"));
+  EXPECT_EQ(SurfaceKind::kOwnWindow, ParseSurfaceKind("own_window"));
+  EXPECT_EQ(SurfaceKind::kAuto, ParseSurfaceKind("own_window_group"));
+  EXPECT_EQ(SurfaceKind::kAuto, ParseSurfaceKind(""));
+}
+
 TEST(MagicanSurfaceTitleTest, DefaultLabel) {
   EXPECT_EQ("Chat", DefaultLaneLabel("magician-chat-123"));
   EXPECT_EQ("Task", DefaultLaneLabel("magician-exec_1"));
