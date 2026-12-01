@@ -2159,9 +2159,12 @@ TEST_F(MagicanAutomationSessionTest, ATabBeingClosedLeavesTheLaneAtOnce) {
   // A second connection of the lane, attached to the same tab.
   AutomationSession other(&host_, PeerIdentity::Unverified(),
                           base::DoNothing(), base::DoNothing());
-  other.OnClientMessage(
-      R"({"id":0,"method":"Magican.hello","params":{"protocol":0,)"
-      R"("client":"agent-browser","lane":"thread-1"}})");
+  // The lane's token, as Magician hands it to each of its clients (the token
+  // flip, P1 exit G2); the fixture's Hello granted the lane.
+  other.OnClientMessage(base::StrCat(
+      {R"({"id":0,"method":"Magican.hello","params":{"protocol":0,)",
+       R"("client":"agent-browser","lane":"thread-1","token":")",
+       host_.registry().GrantLane("thread-1"), R"("}})"}));
   other.OnClientMessage(
       R"({"id":1,"method":"Target.attachToTarget",)"
       R"("params":{"targetId":"T1"}})");
