@@ -45,6 +45,7 @@
 #include "chrome/browser/browser_features.h"
 #include "chrome/browser/browser_process.h"
 #include "chrome/browser/browser_process_platform_part.h"
+#include "chrome/browser/magican/edge/edge_browser.h"
 #include "chrome/browser/command_updater_impl.h"
 #include "chrome/browser/download/download_core_service.h"
 #include "chrome/browser/download/download_core_service_factory.h"
@@ -2060,6 +2061,41 @@ class AppControllerProfileObserver : public ProfileAttributesStorage::Observer,
 - (void)application:(NSApplication*)sender openURLs:(NSArray<NSURL*>*)urls {
   StartupTabs startupTabs;
   for (NSURL* url in urls) {
+    const GURL native_url = net::GURLWithNSURL(url);
+    if (magican::edge::RouteEdgeEnrollmentFromOs(
+            native_url, base::BindOnce(
+                ^(bool browser_owned, Profile* selected) {
+                  if (browser_owned) {
+                    StartupTabs setup;
+                    setup.emplace_back(GURL(magican::edge::kEdgeSettingsUrl),
+                                       /*is_untrusted_launch=*/false);
+                    if (selected && self->_startupComplete) {
+                      OpenStartupTabsInBrowserWithProfile(setup, selected);
+                    } else {
+                      [self openStartupTabsReplacingNTP:std::move(setup)];
+                    }
+                    return;
+                  }
+                  NSURLComponents* link =
+                      [NSURLComponents componentsWithURL:url
+                                resolvingAgainstBaseURL:NO];
+                  link.scheme = @"magican-desktop";
+                  if (NSURL* desktop_url = link.URL) {
+                    [NSWorkspace.sharedWorkspace
+                                  openURL:desktop_url
+                            configuration:[NSWorkspaceOpenConfiguration configuration]
+                        completionHandler:^(NSRunningApplication*, NSError* error) {
+                          if (error) {
+                            LOG(WARNING) << "Could not open the Desktop Edge handler";
+                          }
+                        }];
+                  } else {
+                    LOG(WARNING) << "Could not open the Desktop Edge handler";
+                  }
+                }))) {
+      continue;
+    }
+
     // Handle the google-chrome:// scheme (and chromium://).
     // We convert every URL to string here to reuse the shared
     // StripGoogleChromeScheme logic. While we could check [url scheme] first

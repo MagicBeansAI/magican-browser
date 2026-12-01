@@ -245,6 +245,7 @@
 #endif
 
 #if BUILDFLAG(IS_MAC)
+#include "chrome/browser/magican/edge/edge_browser.h"
 #include "chrome/browser/magican/host/host_gateway_service.h"
 #include "chrome/browser/magican/settings/settings_service.h"
 #endif
@@ -1754,6 +1755,9 @@ void ChromeBrowserMainParts::PostBrowserStart() {
   // behind --magican-native-automation, and Tauri dials this one on every run.
   magican::settings::MaybeStartSettingsBridge();
   magican::host::MaybeStartHostGateway();
+  if (auto* profiles = browser_process_->profile_manager()) {
+    magican::edge::MaybeStartEdgeBrowser(*profiles);
+  }
 #endif
 
 #if BUILDFLAG(ENABLE_PROCESS_SINGLETON)

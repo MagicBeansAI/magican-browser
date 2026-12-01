@@ -5,6 +5,8 @@
 source_set("edge") {
   assert(is_mac)
   sources = [
+    "edge_browser.cc",
+    "edge_browser.h",
     "edge_enrollment.cc",
     "edge_enrollment.h",
     "edge_host.cc",
@@ -14,6 +16,8 @@ source_set("edge") {
     "edge_protocol.h",
     "edge_service.cc",
     "edge_service.h",
+    "edge_settings_ui.cc",
+    "edge_settings_ui.h",
   ]
   public_deps = [
     "//base",
@@ -21,11 +25,15 @@ source_set("edge") {
     "//services/network/public/cpp",
   ]
   deps = [
+    "//chrome/browser/lifetime:termination_notification",
+    "//chrome/browser/magican/host",
     "//chrome/browser/profiles:profile",
+    "//chrome/browser/profiles:profile_manager",
     "//components/version_info",
     "//content/public/browser",
     "//net",
     "//services/network/public/mojom",
+    "//ui/base",
     "//url",
   ]
 }
@@ -33,10 +41,14 @@ source_set("edge") {
 source_set("unit_tests") {
   assert(is_mac)
   testonly = true
-  sources = [ "edge_protocol_unittest.cc" ]
+  sources = [
+    "edge_enrollment_unittest.cc",
+    "edge_protocol_unittest.cc",
+  ]
   deps = [
     ":edge",
     "//base",
     "//testing/gtest",
+    "//url",
   ]
 }

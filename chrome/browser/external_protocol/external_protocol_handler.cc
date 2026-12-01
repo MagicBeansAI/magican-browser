@@ -29,6 +29,10 @@
 #include "chrome/browser/external_protocol/constants.h"
 #include "chrome/browser/external_protocol/features.h"
 #include "chrome/browser/platform_util.h"
+#if BUILDFLAG(IS_MAC)
+#include "chrome/browser/magican/edge/edge_browser.h"
+#include "content/public/browser/page_navigator.h"
+#endif
 #include "chrome/browser/profiles/profile.h"
 #include "chrome/common/pref_names.h"
 #include "components/prefs/pref_registry_simple.h"
@@ -99,6 +103,13 @@ constexpr auto kDeniedSchemes = base::MakeFixedFlatSet<std::string_view>({
     "vnd.ms.radio",
 });
 
+std::string ExternalProtocolUrlForDiagnostics(const GURL& url) {
+  if (url.SchemeIs("magican") || url.SchemeIs("magican-desktop")) {
+    return url.scheme() + ":";
+  }
+  return url.possibly_invalid_spec();
+}
+
 void AddMessageToConsole(const content::WeakDocumentPtr& document,
                          blink::mojom::ConsoleMessageLevel level,
                          const std::string& message) {
@@ -155,7 +166,7 @@ void RunExternalProtocolDialogWithDelegate(
   if (program_name.empty()) {
     AddMessageToConsole(
         initiator_document, blink::mojom::ConsoleMessageLevel::kError,
-        "Failed to launch '" + url.possibly_invalid_spec() +
+        "Failed to launch '" + ExternalProtocolUrlForDiagnostics(url) +
             "' because the scheme does not have a registered handler.");
     return;
   }
@@ -185,7 +196,7 @@ void LaunchUrlWithoutSecurityCheckWithDelegate(
 
   AddMessageToConsole(
       initiator_document, blink::mojom::ConsoleMessageLevel::kInfo,
-      "Launched external handler for '" + url.possibly_invalid_spec() + "'.");
+      "Launched external handler for '" + ExternalProtocolUrlForDiagnostics(url) + "'.");
 
   platform_util::OpenExternal(
 #if BUILDFLAG(IS_CHROMEOS)
@@ -268,7 +279,7 @@ void OnDefaultSchemeClientWorkerFinished(
       if (GlobalBrowserCollection::GetInstance()->FindBrowserWithTab(
               web_contents)) {
         LOG(ERROR) << "Skipping ExternalProtocolDialog"
-                   << ", escaped_url=" << escaped_url.possibly_invalid_spec()
+                   << ", escaped_url=" << ExternalProtocolUrlForDiagnostics(escaped_url)
                    << ", initiating_origin="
                    << url_formatter::FormatOriginForSecurityDisplay(
                           initiating_origin.value_or(url::Origin()))
@@ -552,7 +563,7 @@ void ExternalProtocolHandler::LaunchUrl(
   if (block_state == BLOCK) {
     AddMessageToConsole(
         initiator_document, blink::mojom::ConsoleMessageLevel::kError,
-        "Not allowed to launch '" + url.possibly_invalid_spec() + "'" +
+        "Not allowed to launch '" + ExternalProtocolUrlForDiagnostics(url) + "'" +
             (g_accept_requests ? "." : " because a user gesture is required."));
 
     if (g_external_protocol_handler_delegate)
@@ -561,6 +572,29 @@ void ExternalProtocolHandler::LaunchUrl(
   }
 
   g_accept_requests = false;
+
+#if BUILDFLAG(IS_MAC)
+  if (profile && web_contents && !g_external_protocol_handler_delegate) {
+    const auto* initiator = initiator_document.AsRenderFrameHostIfValid();
+    const bool trusted_view = has_user_gesture && !is_in_fenced_frame_tree &&
+                              initiator &&
+                              initiator == web_contents->GetPrimaryMainFrame();
+    const auto route = magican::edge::RouteEdgeEnrollmentFromPage(
+        *profile, url, trusted_view ? base::OptionalToPtr(initiating_origin)
+                                    : nullptr);
+    if (route == magican::edge::PageEnrollmentRoute::kShowSetup) {
+      web_contents->OpenURL(
+          content::OpenURLParams(
+              GURL(magican::edge::kEdgeSettingsUrl), content::Referrer(),
+              WindowOpenDisposition::NEW_FOREGROUND_TAB,
+              ui::PAGE_TRANSITION_AUTO_TOPLEVEL, false),
+          {});
+    }
+    if (route != magican::edge::PageEnrollmentRoute::kPassThrough) {
+      return;
+    }
+  }
+#endif
 
   // Shell integration code below doesn't work on Android - default handler
   // checks are instead handled through the InterceptNavigationDelegate. See

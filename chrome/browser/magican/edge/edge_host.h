@@ -29,6 +29,7 @@ namespace magican::edge {
 // Blocking. A missing or unreadable operator marker leaves Tauri as owner.
 // This function never writes the marker. The returned lease is held for the
 // life of the Edge client.
+bool BrowserEdgeSelected(const base::FilePath& runtime_root);
 base::ScopedFD AcquireEdgeOwnership(const base::FilePath& runtime_root);
 
 struct Invocation;

@@ -48,13 +48,12 @@ class EdgeCredentialReader {
   virtual void StoreEdgeProfile(GURL origin,
                                 std::string profile_json,
                                 MutationCallback reply) = 0;
-  // Send the authenticated same-origin device DELETE using the engine
-  // session. If the server succeeds, delete this origin's matching item.
-  // Implementations never expose either credential to a renderer.
-  virtual void RevokeEdgeProfile(GURL origin,
+  // Only used for an explicit Settings revocation. The provider validates
+  // the account and origin as a current engine session.
+  virtual void ReadAuthorizedEngineBearer(GURL origin, Callback reply) = 0;
+  // Remove the legacy item only if its stored device matches device_id.
+  virtual void DeleteEdgeProfile(GURL origin,
                                  std::string device_id,
-                                 std::string access_id,
-                                 std::string access_secret,
                                  MutationCallback reply) = 0;
 };
 
@@ -127,9 +126,15 @@ class EdgeService final
                           scoped_refptr<OwnershipLease> lease,
                           std::string encoded,
                           bool stored);
-  void OnRevocation(uint64_t revision,
-                    scoped_refptr<OwnershipLease> lease,
-                    bool revoked);
+  void OnRevocationBearer(uint64_t revision,
+                          scoped_refptr<OwnershipLease> lease,
+                          std::optional<std::string> bearer);
+  void OnRevocationReply(uint64_t revision,
+                         std::optional<std::string> response);
+  void OnRevokedProfileRemoved(uint64_t revision,
+                               scoped_refptr<OwnershipLease> lease,
+                               bool removed);
+  void StoreEnrollment(std::string encoded);
 
   void AcquireOwnership();
   void OnOwnership(uint64_t revision, base::ScopedFD lease);
@@ -166,6 +171,8 @@ class EdgeService final
   scoped_refptr<OwnershipLease> ownership_;
   std::optional<EnrollmentTicket> pending_enrollment_;
   std::unique_ptr<network::SimpleURLLoader> enrollment_exchange_;
+  std::unique_ptr<network::SimpleURLLoader> revocation_request_;
+  std::optional<std::string> enrollment_to_save_;
   bool credential_operation_pending_ = false;
   std::string_view status_message_;
 

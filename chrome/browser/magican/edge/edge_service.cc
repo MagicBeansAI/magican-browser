@@ -18,7 +18,6 @@
 #include "chrome/browser/profiles/profile.h"
 #include "components/version_info/version_info.h"
 #include "content/public/browser/storage_partition.h"
-#include "net/base/url_util.h"
 #include "net/http/http_util.h"
 #include "net/traffic_annotation/network_traffic_annotation.h"
 #include "services/network/public/cpp/simple_url_loader.h"
@@ -94,6 +93,8 @@ void EdgeService::Configure(std::optional<EdgeConfiguration> configuration) {
   ++settings_revision_;
   pending_enrollment_.reset();
   enrollment_exchange_.reset();
+  revocation_request_.reset();
+  enrollment_to_save_.reset();
   credential_operation_pending_ = false;
   status_message_ = {};
   reconnect_.Stop();

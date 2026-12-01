@@ -8,15 +8,20 @@
 #include <utility>
 
 #include "base/functional/bind.h"
+#include "base/strings/escape.h"
 #include "base/strings/strcat.h"
 #include "base/uuid.h"
 #include "chrome/browser/magican/edge/edge_enrollment.h"
 #include "chrome/browser/magican/edge/edge_service.h"
 #include "net/base/load_flags.h"
+#include "net/base/net_errors.h"
+#include "net/http/http_response_headers.h"
+#include "net/http/http_util.h"
 #include "net/traffic_annotation/network_traffic_annotation.h"
 #include "services/network/public/cpp/resource_request.h"
 #include "services/network/public/cpp/simple_url_loader.h"
 #include "services/network/public/mojom/fetch_api.mojom-shared.h"
+#include "services/network/public/mojom/url_response_head.mojom.h"
 
 namespace magican::edge {
 namespace {
@@ -40,6 +45,22 @@ constexpr net::NetworkTrafficAnnotationTag kExchangeTraffic =
         policy_exception_justification: "User-managed private server."
       })");
 
+constexpr net::NetworkTrafficAnnotationTag kRevokeTraffic =
+    net::DefineNetworkTrafficAnnotation("magican_edge_revocation", R"(
+      semantics {
+        sender: "Magican Edge"
+        description: "Revokes the current browser's device pairing."
+        trigger: "The user selects Revoke this device in native Edge Settings."
+        data: "Device identifier, engine session credential and optional Access headers."
+        destination: OTHER
+        destination_other: "The selected remote Magician server."
+      }
+      policy {
+        cookies_allowed: NO
+        setting: "Only available for an enrolled browser Edge device."
+        policy_exception_justification: "User-managed private server."
+      })");
+
 }  // namespace
 
 EdgeService::Status EdgeService::GetStatus() const {
@@ -58,7 +79,8 @@ EdgeService::Status EdgeService::GetStatus() const {
 bool EdgeService::StageEnrollment(EnrollmentTicket ticket) {
   if (!configuration_ || !ownership_ ||
       ticket.origin != configuration_->origin || profile_ ||
-      enrollment_exchange_ || credential_operation_pending_) {
+      pending_enrollment_ || enrollment_exchange_ || enrollment_to_save_ ||
+      credential_operation_pending_) {
     return false;
   }
   pending_enrollment_ = std::move(ticket);
@@ -67,7 +89,7 @@ bool EdgeService::StageEnrollment(EnrollmentTicket ticket) {
 }
 
 GURL EdgeService::GetEnrollmentSettingsUrl() const {
-  if (!configuration_ || !ownership_) {
+  if (!configuration_ || !ownership_ || enrollment_to_save_) {
     return {};
   }
   GURL::Replacements replacements;
@@ -139,13 +161,17 @@ void EdgeService::OnEnrollmentExchange(uint64_t revision,
     status_message_ = "Enrollment failed. Request a new link from the server.";
     return;
   }
+  StoreEnrollment(std::move(*encoded));
+}
+
+void EdgeService::StoreEnrollment(std::string encoded) {
   credential_operation_pending_ = true;
-  std::string profile = *encoded;
+  std::string profile = encoded;
   credentials_->StoreEdgeProfile(
       configuration_->origin, std::move(profile),
       base::BindOnce(&EdgeService::OnEnrollmentStored,
-                     weak_factory_.GetWeakPtr(), revision, ownership_,
-                     std::move(*encoded)));
+                     weak_factory_.GetWeakPtr(), settings_revision_, ownership_,
+                     std::move(encoded)));
 }
 
 void EdgeService::OnEnrollmentStored(uint64_t revision,
@@ -157,15 +183,29 @@ void EdgeService::OnEnrollmentStored(uint64_t revision,
   }
   credential_operation_pending_ = false;
   if (!stored) {
-    status_message_ = "Could not save enrollment in Keychain.";
+    enrollment_to_save_ = std::move(encoded);
+    status_message_ = "Could not save enrollment in Keychain. Select Retry.";
     return;
   }
   OnProfile(revision, std::move(encoded));
 }
 
 void EdgeService::RetryCredentials() {
-  if (!configuration_ || !ownership_ || profile_ ||
-      credential_operation_pending_ || enrollment_exchange_) {
+  if (!configuration_ || !ownership_ || credential_operation_pending_ ||
+      enrollment_exchange_) {
+    return;
+  }
+  if (enrollment_to_save_) {
+    std::string encoded = std::move(*enrollment_to_save_);
+    enrollment_to_save_.reset();
+    StoreEnrollment(std::move(encoded));
+    return;
+  }
+  if (profile_) {
+    if (!session_ && !socket_) {
+      reconnect_.Stop();
+      Connect();
+    }
     return;
   }
   credential_operation_pending_ = true;
@@ -197,28 +237,91 @@ void EdgeService::RevokeEnrollment() {
   }
   credential_operation_pending_ = true;
   status_message_ = "Revoking this device.";
-  credentials_->RevokeEdgeProfile(
-      configuration_->origin, profile_->device_id, profile_->access_id,
-      profile_->access_secret,
-      base::BindOnce(&EdgeService::OnRevocation, weak_factory_.GetWeakPtr(),
-                     settings_revision_, ownership_));
+  credentials_->ReadAuthorizedEngineBearer(
+      configuration_->origin, base::BindOnce(&EdgeService::OnRevocationBearer,
+                                             weak_factory_.GetWeakPtr(),
+                                             settings_revision_, ownership_));
 }
 
-void EdgeService::OnRevocation(uint64_t revision,
-                               scoped_refptr<OwnershipLease>,
-                               bool revoked) {
+void EdgeService::OnRevocationBearer(uint64_t revision,
+                                     scoped_refptr<OwnershipLease>,
+                                     std::optional<std::string> bearer) {
+  if (revision != settings_revision_ || !configuration_ || !profile_ ||
+      !ownership_) {
+    return;
+  }
+  if (!bearer || bearer->empty() || bearer->size() > 32768 ||
+      !net::HttpUtil::IsValidHeaderValue(*bearer) ||
+      profile_->device_id == "." || profile_->device_id == "..") {
+    credential_operation_pending_ = false;
+    status_message_ = "Authorize the selected server session before revoking.";
+    return;
+  }
+  const std::string path =
+      base::StrCat({"/api/magician/v2/devices/",
+                    base::EscapeQueryParamValue(profile_->device_id, false)});
+  GURL::Replacements replacements;
+  replacements.SetPathStr(path);
+  auto request = std::make_unique<network::ResourceRequest>();
+  request->url = configuration_->origin.ReplaceComponents(replacements);
+  request->method = "DELETE";
+  request->credentials_mode = network::mojom::CredentialsMode::kOmit;
+  request->redirect_mode = network::mojom::RedirectMode::kError;
+  request->load_flags = net::LOAD_DISABLE_CACHE;
+  request->headers.SetHeader("Authorization",
+                             base::StrCat({"Bearer ", *bearer}));
+  if (!profile_->access_id.empty()) {
+    request->headers.SetHeader("CF-Access-Client-Id", profile_->access_id);
+    request->headers.SetHeader("CF-Access-Client-Secret",
+                               profile_->access_secret);
+  }
+  revocation_request_ =
+      network::SimpleURLLoader::Create(std::move(request), kRevokeTraffic);
+  revocation_request_->SetTimeoutDuration(kEnrollmentTimeout);
+  revocation_request_->DownloadToString(
+      host_factory_.get(),
+      base::BindOnce(&EdgeService::OnRevocationReply,
+                     weak_factory_.GetWeakPtr(), revision),
+      kMaxEnrollmentReply);
+}
+
+void EdgeService::OnRevocationReply(uint64_t revision,
+                                    std::optional<std::string>) {
+  const auto* response = revocation_request_->ResponseInfo();
+  const int code =
+      response && response->headers ? response->headers->response_code() : 0;
+  const bool revoked =
+      revocation_request_->NetError() == net::OK && code >= 200 && code < 300;
+  revocation_request_.reset();
+  if (revision != settings_revision_ || !configuration_ || !profile_ ||
+      !ownership_) {
+    return;
+  }
+  if (!revoked) {
+    credential_operation_pending_ = false;
+    status_message_ = "Could not revoke this device. Retry from Settings.";
+    return;
+  }
+  std::string device = profile_->device_id;
+  reconnect_.Stop();
+  ResetConnection();
+  profile_.reset();
+  credentials_->DeleteEdgeProfile(
+      configuration_->origin, std::move(device),
+      base::BindOnce(&EdgeService::OnRevokedProfileRemoved,
+                     weak_factory_.GetWeakPtr(), revision, ownership_));
+}
+
+void EdgeService::OnRevokedProfileRemoved(uint64_t revision,
+                                          scoped_refptr<OwnershipLease>,
+                                          bool removed) {
   if (revision != settings_revision_) {
     return;
   }
   credential_operation_pending_ = false;
-  if (!revoked) {
-    status_message_ = "Could not revoke this device. Retry from Settings.";
-    return;
-  }
-  reconnect_.Stop();
-  ResetConnection();
-  profile_.reset();
-  status_message_ = "Device revoked.";
+  status_message_ =
+      removed ? "Device revoked."
+              : "Device revoked. The old Keychain item could not be removed.";
 }
 
 }  // namespace magican::edge

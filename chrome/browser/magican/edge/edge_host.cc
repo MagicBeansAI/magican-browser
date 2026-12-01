@@ -86,6 +86,12 @@ constexpr net::NetworkTrafficAnnotationTag kHostTraffic =
 
 }  // namespace
 
+bool BrowserEdgeSelected(const base::FilePath& runtime_root) {
+  return runtime_root.IsAbsolute() &&
+         ReadOwnedSmallFile(runtime_root.AppendASCII("run/edge-client.owner"),
+                            false) == "browser";
+}
+
 base::ScopedFD AcquireEdgeOwnership(const base::FilePath& runtime_root) {
   if (!runtime_root.IsAbsolute()) {
     return {};
