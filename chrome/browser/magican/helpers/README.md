@@ -26,3 +26,70 @@ event. Periodic `ping` requests detect a stuck or disconnected helper. Launch
 and I/O have deadlines. Failure retries between one and thirty seconds, with
 the initial delay restored after a stable session. Browser shutdown cancels
 the session. The helper also exits if it stops receiving heartbeats.
+
+## Desktop window checkpoint
+
+Tauri still owns the desktop duties and the gateway continues forwarding to
+Tauri. Launch alone leaves the helper without windows. For a signed checkpoint,
+close the corresponding Tauri window and explicitly select the helper window
+with `--magican-desktop-helper --magican-desktop-helper-window=<label>`.
+
+| Label | Signed document | Native window |
+|---|---|---|
+| `overlay` | `/hud` | Floating HUD, with an in-place expanded mode |
+| `draw-overlay` | `/draw-overlay` | Level 102, click-through unless the Tutor lease has a blackboard |
+| `contextual-assist` | `/contextual-assist` | Floating chip or expanded menu anchored near the cursor |
+| `notify-overlay` | `/notify-overlay` | Level 103, bottom-right, transparent and click-through when hidden |
+| `screen-region-picker` | `/screen-region-picker` | Floating selector over one display |
+| `magician-notch-orb` | `/orb` | Nonactivating status panel at the right bezel |
+| `notch-attention` | `/attention?native_attention=1&notch_attention=1` | Nonactivating status panel next to the orb |
+
+The helper loads each selected page from `magican://desktop-helpers`. Bundle
+the existing unified UI with `VITE_MAGICAN_HELPER_BUILD=true npm run build`
+and the existing desktop Vite application with `pnpm build` in `desktop`.
+Stage the full outputs in a fresh directory, with unified UI
+`build-desktop-helper/` under `ui/` and desktop `dist/` under `orb/`.
+Set GN's `magican_helper_assets_dir` to the staged directory's absolute path.
+The directory is copied into the helper's signed resources. Leave the GN
+argument empty for a transport-only build. Replace the staging directory by
+using a new path for each UI revision so the bundle copy is regenerated.
+
+For the Attention checkpoint also provide
+`--magican-desktop-helper-server-origin=<selected Magician origin>` and
+`--magican-desktop-helper-attention-url=<origin>/attention?native_attention=1&notch_attention=1`
+as separate, quoted launch arguments. They must have the same scheme, host
+and port. Plain HTTP must be loopback. The admitted URL identifies the
+selected app. The webview mounts the signed local Attention document.
+
+The custom scheme serves the label's document and its matching asset tree.
+Navigation and invoke both check the main frame and exact route. The bridge
+accepts the window's local lifecycle commands and event subscriptions.
+The package blocks network requests, child frames, media capture and file
+panels. Backend data, session hydration, speech, capture and protected
+desktop operations retain their existing owners.
+
+### Window messages
+
+These are requests on the authenticated browser-to-helper channel. Each
+uses a `label` and a browser-issued `lease`. A live lease is exclusive per
+label. The helper releases all windows on session loss.
+
+- `surface.acquire` reserves and opens the label. An optional `display` is a
+  CoreGraphics display ID. Draw requires an `owner` of `stage` or `tutor`.
+  Notch Attention also requires `server_origin` and `attention_url`.
+- `surface.present`, `surface.hide` and `surface.release` affect only the
+  matching lease. Releasing destroys the webview and subscriptions.
+- `surface.status` returns visibility, the display ID, AppKit frame in
+  desktop points, backing scale, and any completed region rectangle. The
+  rectangle uses display-local pixels from the top-left. It contains
+  geometry only.
+- `surface.blackboard` takes `enabled` for a visible Tutor draw lease.
+  The capture of input expires after 15 seconds unless renewed. Closing,
+  losing key focus or changing the selected display releases it.
+- `surface.event` takes an allowlisted event name and payload. Draw shapes
+  use the existing Svelte model coordinates. The producing lane retains
+  normalization from screen and capture coordinates.
+
+The signed checkpoint covers loaded pages, wrong-label and wrong-origin
+rejection, native levels and focus, stale leases, mixed-scale displays,
+region cancellation, and shutdown with a blackboard open.

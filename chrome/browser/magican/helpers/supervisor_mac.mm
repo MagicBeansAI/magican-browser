@@ -57,6 +57,7 @@ bool ResultFor(const std::optional<Message>& reply, int id) {
 
 bool RunAttempt(
     base::ScopedFD control,
+    base::DictValue checkpoint_surface,
     base::OnceCallback<void(base::FilePath, base::TimeTicks)> launch) {
   base::ScopedBlockingCall blocking(FROM_HERE, base::BlockingType::WILL_BLOCK);
   auto listener = CreateListener();
@@ -92,6 +93,27 @@ bool RunAttempt(
   VLOG(1) << "Magican desktop helper is ready";
   const auto started = base::TimeTicks::Now();
   int id = 2;
+  if (!checkpoint_surface.empty()) {
+    deadline = base::TimeTicks::Now() + kPingTimeout;
+    if (!channel.Send({Message::Kind::kRequest, id, "surface.acquire",
+                       std::move(checkpoint_surface)},
+                      deadline)) {
+      return false;
+    }
+    auto result = channel.Receive(deadline);
+    if (!result || result->id != id ||
+        (result->kind != Message::Kind::kResult &&
+         result->kind != Message::Kind::kError)) {
+      return false;
+    }
+    if (result->kind == Message::Kind::kError) {
+      const std::string* code = result->payload.FindString("code");
+      LOG(WARNING) << "Magican desktop checkpoint window refused: "
+                   << (code ? *code : "invalid_reply");
+    }
+    ++id;
+  }
+
   while (channel.IdleFor(kPingInterval)) {
     deadline = base::TimeTicks::Now() + kPingTimeout;
     if (!channel.Send({Message::Kind::kRequest, id, "ping", {}}, deadline) ||
@@ -105,8 +127,9 @@ bool RunAttempt(
 
 class SupervisorMac final : public Supervisor {
  public:
-  explicit SupervisorMac(base::FilePath bundle_path)
-      : bundle_path_(std::move(bundle_path)) {
+  SupervisorMac(base::FilePath bundle_path, base::DictValue checkpoint_surface)
+      : bundle_path_(std::move(bundle_path)),
+        checkpoint_surface_(std::move(checkpoint_surface)) {
     Start();
   }
 
@@ -142,7 +165,7 @@ class SupervisorMac final : public Supervisor {
             {base::MayBlock(),
              base::TaskShutdownBehavior::CONTINUE_ON_SHUTDOWN},
             base::BindOnce(&RunAttempt, std::move(worker_control),
-                           std::move(launch)),
+                           checkpoint_surface_.Clone(), std::move(launch)),
             base::BindOnce(&SupervisorMac::Retry,
                            weak_factory_.GetWeakPtr()))) {
       StopAttempt();
@@ -222,6 +245,7 @@ class SupervisorMac final : public Supervisor {
   }
 
   const base::FilePath bundle_path_;
+  const base::DictValue checkpoint_surface_;
   NSRunningApplication* __strong app_ = nil;
   uint64_t attempt_ = 0;
   base::ScopedFD control_;
@@ -233,14 +257,32 @@ class SupervisorMac final : public Supervisor {
 }  // namespace
 
 std::unique_ptr<Supervisor> Supervisor::MaybeStart() {
-  if (!base::CommandLine::ForCurrentProcess()->HasSwitch(kEnableHelperSwitch) ||
+  const auto& command_line = *base::CommandLine::ForCurrentProcess();
+  if (!command_line.HasSwitch(kEnableHelperSwitch) ||
       !base::apple::AmIBundled()) {
     return nullptr;
+  }
+
+  base::DictValue checkpoint_surface;
+  const auto label = command_line.GetSwitchValueASCII(kSurfaceSwitch);
+  if (!label.empty()) {
+    checkpoint_surface.Set("label", label);
+    checkpoint_surface.Set("lease", "checkpoint");
+    if (label == "draw-overlay") {
+      checkpoint_surface.Set("owner", "tutor");
+    }
+    if (label == "notch-attention") {
+      checkpoint_surface.Set("server_origin", command_line.GetSwitchValueASCII(
+                                                  kHelperServerOriginSwitch));
+      checkpoint_surface.Set("attention_url", command_line.GetSwitchValueASCII(
+                                                  kHelperAttentionURLSwitch));
+    }
   }
   return std::make_unique<SupervisorMac>(base::apple::OuterBundlePath()
                                              .Append("Contents")
                                              .Append("Helpers")
-                                             .Append(kHelperBundleName));
+                                             .Append(kHelperBundleName),
+                                         std::move(checkpoint_surface));
 }
 
 }  // namespace magican::helpers

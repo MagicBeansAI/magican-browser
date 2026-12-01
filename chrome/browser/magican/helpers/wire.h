@@ -21,6 +21,11 @@ inline constexpr char kHelperSigningId[] =
 inline constexpr char kBrowserSigningId[] = "ai.magicbeans.magican";
 inline constexpr char kHelperBundleName[] = "Magican Helper.app";
 inline constexpr char kEnableHelperSwitch[] = "magican-desktop-helper";
+inline constexpr char kSurfaceSwitch[] = "magican-desktop-helper-window";
+inline constexpr char kHelperServerOriginSwitch[] =
+    "magican-desktop-helper-server-origin";
+inline constexpr char kHelperAttentionURLSwitch[] =
+    "magican-desktop-helper-attention-url";
 inline constexpr char kSocketSwitch[] = "magican-helper-socket";
 inline constexpr char kBrowserPidSwitch[] = "magican-helper-browser-pid";
 

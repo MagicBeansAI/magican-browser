@@ -13,6 +13,7 @@
 #include "base/strings/string_number_conversions.h"
 #include "base/time/time.h"
 #include "chrome/browser/magican/helpers/socket.h"
+#include "chrome/browser/magican/helpers/surfaces_mac.h"
 #include "chrome/browser/magican/helpers/wire.h"
 
 namespace magican::helpers {
@@ -38,25 +39,33 @@ void Serve(const base::FilePath& path, int pid) {
   // The browser pings every ten seconds. Exit if its worker stops
   // supervising us even when the browser process still holds its socket.
   constexpr auto kBrowserIdleTimeout = base::Seconds(20);
-  while (auto request =
-             channel.Receive(base::TimeTicks::Now() + kBrowserIdleTimeout)) {
-    if (request->kind != Message::Kind::kRequest) {
-      return;
-    }
-
-    constexpr auto kReplyTimeout = base::Seconds(3);
-    deadline = base::TimeTicks::Now() + kReplyTimeout;
-    if (request->name == "ping" && request->payload.empty()) {
-      if (!channel.Send({Message::Kind::kResult, request->id, {}, {}},
-                        deadline)) {
+  for (;;) {
+    @autoreleasepool {
+      auto request =
+          channel.Receive(base::TimeTicks::Now() + kBrowserIdleTimeout);
+      if (!request) {
         return;
       }
-    } else {
-      base::DictValue error;
-      error.Set("code", "unsupported_method");
-      if (!channel.Send(
-              {Message::Kind::kError, request->id, {}, std::move(error)},
-              deadline)) {
+      if (request->kind != Message::Kind::kRequest) {
+        return;
+      }
+
+      constexpr auto kReplyTimeout = base::Seconds(3);
+      deadline = base::TimeTicks::Now() + kReplyTimeout;
+      Message reply{Message::Kind::kResult, request->id, {}, {}};
+      if (request->name.starts_with("surface.")) {
+        // All window and WebKit state belongs to the AppKit thread. If it
+        // stops responding, the browser's I/O deadline still ends the peer.
+        auto* response = &reply;
+        const auto* command = &*request;
+        dispatch_sync(dispatch_get_main_queue(), ^{
+          *response = HandleSurfaceRequest(*command);
+        });
+      } else if (request->name != "ping" || !request->payload.empty()) {
+        reply.kind = Message::Kind::kError;
+        reply.payload.Set("code", "unsupported_method");
+      }
+      if (!channel.Send(reply, deadline)) {
         return;
       }
     }
@@ -89,6 +98,7 @@ int main(int argc, const char** argv) {
         magican::helpers::Serve(path, pid);
       }
       dispatch_async(dispatch_get_main_queue(), ^{
+        magican::helpers::CloseSurfaces();
         [NSApp terminate:nil];
       });
     });
