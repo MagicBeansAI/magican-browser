@@ -71,8 +71,16 @@ base::FilePath SocketPath(const base::CommandLine& command_line) {
     return command_line.GetSwitchValuePath(kAutomationSocketSwitch);
   }
   std::unique_ptr<base::Environment> env = base::Environment::Create();
+  // $HOME first, as the daemon reads it (default_magician_notes_root,
+  // workspace.rs:429); on macOS DIR_HOME is NSHomeDirectory(), which
+  // ignores an overridden HOME.
   base::FilePath home;
-  base::PathService::Get(base::DIR_HOME, &home);
+  if (std::optional<std::string> home_var = env->GetVar("HOME");
+      home_var && !home_var->empty()) {
+    home = base::FilePath(*home_var);
+  } else {
+    base::PathService::Get(base::DIR_HOME, &home);
+  }
   base::FilePath root =
       DefaultDataRoot(env->GetVar("MAGICIAN_ROOT_DIR"),
                       env->GetVar("MAGICIAN_STORAGE_PATH"), home);
