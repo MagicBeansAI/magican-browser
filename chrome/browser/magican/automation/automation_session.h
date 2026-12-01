@@ -79,6 +79,11 @@ enum class BindRefusal {
   kMagicianPage,
   // Another lane owns it.
   kOwnedByAnotherLane,
+  // It is not the active tab of its window. The side panel's #tab= can lag
+  // behind a fast tab switch, so an id that is no longer the window's active
+  // tab is refused rather than bound (contract v1 §4.6;
+  // swap-X3-p1panel-fixes I1).
+  kNotActive,
 };
 
 // Browser services the session needs. The real implementation is
