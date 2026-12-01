@@ -735,13 +735,13 @@ index 7bc44d45..a0318b56 100644
    void SetResourceNamePrefix(v8::Local<v8::String> prefix);
 diff --git a/test/inspector/runtime/magican-protected-worlds-expected.txt b/test/inspector/runtime/magican-protected-worlds-expected.txt
 new file mode 100644
-index 00000000..2e36f845
+index 00000000..6c20ecdb
 --- /dev/null
 +++ b/test/inspector/runtime/magican-protected-worlds-expected.txt
 @@ -0,0 +1,8 @@
 +Protected worlds are private to trusted inspector sessions.
-+(default), MagicanAutomationOverlay, extension, page
-+extension, MagicanAutomationOverlay, page
++(default), MagicanAutomationOverlay, MagicanPageSignals, extension, page
++extension, MagicanAutomationOverlay, MagicanPageSignals, page
 +(default), page
 +page
 +(default), page
@@ -749,10 +749,10 @@ index 00000000..2e36f845
 +42
 diff --git a/test/inspector/runtime/magican-protected-worlds.js b/test/inspector/runtime/magican-protected-worlds.js
 new file mode 100644
-index 00000000..7a223a47
+index 00000000..eb15c8d7
 --- /dev/null
 +++ b/test/inspector/runtime/magican-protected-worlds.js
-@@ -0,0 +1,54 @@
+@@ -0,0 +1,58 @@
 +// Copyright 2026 The V8 project authors. All rights reserved.
 +// Use of this source code is governed by a BSD-style license that can be
 +// found in the LICENSE file.
@@ -782,13 +782,17 @@ index 00000000..7a223a47
 +  await untrusted.Runtime.enable();
 +  utils.createContext(contextGroup.id, 'extension', 'chrome-extension://test');
 +  contextGroup.createContext('MagicanAutomationOverlay');
++  utils.createContext(contextGroup.id, 'MagicanPageSignals',
++                      'chrome-untrusted://magican-page-signals');
 +  contextGroup.createContext('page');
 +
 +  // Context notifications are posted to the frontend task runner.
 +  await Promise.all([trusted, untrusted].map(
 +      protocol => protocol.Runtime.evaluate({expression: 'void 0'})));
 +
-+  for (const name of ['extension', 'MagicanAutomationOverlay', 'page']) {
++  for (const name of [
++         'extension', 'MagicanAutomationOverlay', 'MagicanPageSignals', 'page'
++       ]) {
 +    await trusted.Runtime.evaluate({
 +      contextId: watched[0].contexts.get(name).id,
 +      expression: `console.log(${JSON.stringify(name)})`,
