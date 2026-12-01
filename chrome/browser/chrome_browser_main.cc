@@ -1758,8 +1758,11 @@ void ChromeBrowserMainParts::PostBrowserStart() {
   // branch has it, starts after this call.
   magican::credential::MaybeStartCredentialBridge();
   // The managed container's host relay. It stays idle unless the
-  // runtime-lifecycle owner marker names the browser.
-  magican::runtime::MaybeStartHostRelay();
+  // runtime-lifecycle owner marker names the browser and this process holds
+  // the per-user relay lock. A test browser (--test-type) never relays.
+  if (!base::CommandLine::ForCurrentProcess()->HasSwitch(switches::kTestType)) {
+    magican::runtime::MaybeStartHostRelay();
+  }
 #endif
 
 #if BUILDFLAG(ENABLE_PROCESS_SINGLETON)

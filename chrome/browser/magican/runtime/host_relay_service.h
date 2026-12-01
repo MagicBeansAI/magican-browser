@@ -18,7 +18,8 @@ namespace magican::runtime {
 // <support>/run/host-relay.lock, taken on the relay thread before the first
 // session and released at stop (self r1 m3). A second browser instance of
 // the same user, with another --user-data-dir, finds the lock held and
-// never relays.
+// never relays. Neither does a test browser: browser_tests run with
+// --test-type, and chrome_browser_main.cc does not start the relay then.
 void MaybeStartHostRelay();
 
 }  // namespace magican::runtime
