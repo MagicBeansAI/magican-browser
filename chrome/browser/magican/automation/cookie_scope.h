@@ -1,0 +1,61 @@
+// Copyright 2026 The Chromium Authors
+// Use of this source code is governed by a BSD-style license that can be
+// found in the LICENSE file.
+
+#ifndef CHROME_BROWSER_MAGICAN_AUTOMATION_COOKIE_SCOPE_H_
+#define CHROME_BROWSER_MAGICAN_AUTOMATION_COOKIE_SCOPE_H_
+
+#include <optional>
+#include <set>
+#include <string>
+#include <string_view>
+
+#include "base/values.h"
+
+class GURL;
+
+// Cookie scope B2 (plans/work/out/proposal-C2-cookie-scope.md, approved by
+// the user): a scoped session's cookie methods reach only the sites its
+// lane's tabs committed while owned. Content's Network and Storage handlers
+// otherwise read and write the whole storage partition.
+namespace magican::automation {
+
+// The site of a host or cookie domain: its registrable domain (eTLD+1,
+// private registries included), or the host itself for IP addresses and
+// hosts without one. Lowercase, without a cookie domain's leading dot.
+std::string SiteForHost(std::string_view host);
+
+// The site of a committed document URL; std::nullopt for anything but
+// http(s), which has no cookies of its own.
+std::optional<std::string> SiteForUrl(const GURL& url);
+
+enum class CookieMethodAction {
+  // Not a cookie or storage-clearing method: forwarded as usual.
+  kNotCookie,
+  // A whole-partition read: forwarded, and the reply's cookies outside the
+  // lane's sites are dropped (FilterCookies).
+  kFilterResult,
+  // A write, delete or clear that targets only the lane's sites: forwarded.
+  kForward,
+  // Targets a site outside the lane, or no site at all: refused.
+  kRefuse,
+};
+
+struct CookieMethodDecision {
+  CookieMethodAction action = CookieMethodAction::kNotCookie;
+  // Why, for kRefuse.
+  std::string reason;
+};
+
+// `sites` are the lane's committed sites (LaneRegistry::SitesOf).
+CookieMethodDecision ClassifyCookieMethod(std::string_view method,
+                                          const base::DictValue& params,
+                                          const std::set<std::string>& sites);
+
+// Drops the entries of `result`'s "cookies" list whose domain is outside
+// `sites`.
+void FilterCookies(base::DictValue& result, const std::set<std::string>& sites);
+
+}  // namespace magican::automation
+
+#endif  // CHROME_BROWSER_MAGICAN_AUTOMATION_COOKIE_SCOPE_H_

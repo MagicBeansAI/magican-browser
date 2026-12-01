@@ -116,6 +116,9 @@ class AutomationSession : public TabChannelClient {
     std::set<std::string> child_session_ids;
     // (sessionId, id) of Runtime.evaluate calls awaiting a reply (DM8).
     std::set<std::pair<std::string, int>> pending_evaluates;
+    // (sessionId, id) of whole-partition cookie reads whose replies are
+    // filtered to the lane's sites (cookie scope B2).
+    std::set<std::pair<std::string, int>> pending_cookie_reads;
   };
 
   void HandleHello(int id, const base::DictValue& params);

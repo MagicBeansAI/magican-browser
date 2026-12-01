@@ -173,6 +173,20 @@ void LaneRegistry::SetControl(TabKey tab, Control control) {
   }
 }
 
+void LaneRegistry::AddSite(TabKey tab, std::string site) {
+  for (auto& [name, lane] : lanes_) {
+    if (lane.owned.contains(tab)) {
+      lane.sites.insert(std::move(site));
+      return;
+    }
+  }
+}
+
+std::set<std::string> LaneRegistry::SitesOf(const std::string& lane) const {
+  const Lane* state = FindLane(lane);
+  return state ? state->sites : std::set<std::string>();
+}
+
 LaneRegistry::CloseResult LaneRegistry::CloseLane(const std::string& lane,
                                                   bool keep_tabs) {
   CloseResult result;
@@ -204,6 +218,7 @@ LaneRegistry::CloseResult LaneRegistry::CloseLane(const std::string& lane,
   }
   state->owned = std::move(closing);
   state->bound.reset();
+  state->sites.clear();
   if (state->live_connections == 0 && state->owned.empty()) {
     lanes_.erase(lane);
   }

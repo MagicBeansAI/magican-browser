@@ -1,0 +1,163 @@
+// Copyright 2026 The Chromium Authors
+// Use of this source code is governed by a BSD-style license that can be
+// found in the LICENSE file.
+
+#include "chrome/browser/magican/automation/cookie_scope.h"
+
+#include <vector>
+
+#include "base/containers/fixed_flat_set.h"
+#include "base/strings/strcat.h"
+#include "base/strings/string_util.h"
+#include "net/base/registry_controlled_domains/registry_controlled_domain.h"
+#include "url/gurl.h"
+
+namespace magican::automation {
+
+namespace {
+
+// Whole-partition reads (network_handler.cc:2359-2413,
+// storage_handler.cc:435-462).
+constexpr auto kCookieReads = base::MakeFixedFlatSet<std::string_view>({
+    "Network.getAllCookies",
+    "Network.getCookies",
+    "Storage.getCookies",
+});
+
+CookieMethodDecision Refuse(std::string reason) {
+  return {CookieMethodAction::kRefuse, std::move(reason)};
+}
+
+// The sites a cookie parameter (Network.CookieParam, or deleteCookies'
+// params) targets: its domain and its url's host. Empty if it names neither.
+// Content refuses that only when both are absent
+// (network_handler.cc:2577-2579); an empty domain string passes its check,
+// so an empty string counts as absent here.
+std::optional<std::vector<std::string>> TargetSites(
+    const base::DictValue& cookie) {
+  std::vector<std::string> targets;
+  if (const std::string* domain = cookie.FindString("domain");
+      domain && !domain->empty()) {
+    targets.push_back(SiteForHost(*domain));
+  }
+  if (const std::string* url = cookie.FindString("url"); url && !url->empty()) {
+    const GURL gurl(*url);
+    if (!gurl.is_valid() || !gurl.has_host()) {
+      return std::nullopt;
+    }
+    targets.push_back(SiteForHost(gurl.host()));
+  }
+  return targets;
+}
+
+// kForward if `cookie` targets only sites in `sites`.
+CookieMethodDecision CheckCookieTarget(const base::DictValue& cookie,
+                                       std::string_view method,
+                                       const std::set<std::string>& sites) {
+  std::optional<std::vector<std::string>> targets = TargetSites(cookie);
+  if (!targets) {
+    return Refuse(base::StrCat({method, ": invalid cookie url"}));
+  }
+  if (targets->empty()) {
+    return Refuse(base::StrCat(
+        {method, ": a scoped session must name the cookie's url or domain"}));
+  }
+  for (const std::string& site : *targets) {
+    if (!sites.contains(site)) {
+      return Refuse(base::StrCat(
+          {method, ": ", site, " is outside this execution's sites"}));
+    }
+  }
+  return {CookieMethodAction::kForward, {}};
+}
+
+// Storage.clearDataForOrigin / clearDataForStorageKey: the origin whose data
+// would be cleared. A serialized storage key starts with its origin; any
+// top-level-site part follows a '^' (blink::StorageKey::Serialize).
+CookieMethodDecision CheckOrigin(std::string_view method,
+                                 std::string_view origin_or_key,
+                                 const std::set<std::string>& sites) {
+  const size_t caret = origin_or_key.find('^');
+  const GURL origin(origin_or_key.substr(0, caret));
+  if (!origin.is_valid() || !origin.has_host()) {
+    return Refuse(base::StrCat({method, ": invalid origin"}));
+  }
+  const std::string site = SiteForHost(origin.host());
+  if (!sites.contains(site)) {
+    return Refuse(base::StrCat(
+        {method, ": ", site, " is outside this execution's sites"}));
+  }
+  return {CookieMethodAction::kForward, {}};
+}
+
+}  // namespace
+
+std::string SiteForHost(std::string_view host) {
+  if (base::StartsWith(host, ".")) {
+    host.remove_prefix(1);
+  }
+  const std::string lower = base::ToLowerASCII(host);
+  std::string site = net::registry_controlled_domains::GetDomainAndRegistry(
+      lower, net::registry_controlled_domains::INCLUDE_PRIVATE_REGISTRIES);
+  return site.empty() ? lower : site;
+}
+
+std::optional<std::string> SiteForUrl(const GURL& url) {
+  if (!url.is_valid() || !url.SchemeIsHTTPOrHTTPS() || !url.has_host()) {
+    return std::nullopt;
+  }
+  return SiteForHost(url.host());
+}
+
+CookieMethodDecision ClassifyCookieMethod(std::string_view method,
+                                          const base::DictValue& params,
+                                          const std::set<std::string>& sites) {
+  if (kCookieReads.contains(method)) {
+    return {CookieMethodAction::kFilterResult, {}};
+  }
+  if (method == "Network.setCookie" || method == "Network.deleteCookies") {
+    return CheckCookieTarget(params, method, sites);
+  }
+  if (method == "Network.setCookies" || method == "Storage.setCookies") {
+    const base::ListValue* cookies = params.FindList("cookies");
+    if (!cookies) {
+      // Content refuses it too; nothing to scope.
+      return {CookieMethodAction::kForward, {}};
+    }
+    for (const base::Value& cookie : *cookies) {
+      if (!cookie.is_dict()) {
+        return Refuse(base::StrCat({method, ": invalid cookie"}));
+      }
+      CookieMethodDecision decision =
+          CheckCookieTarget(cookie.GetDict(), method, sites);
+      if (decision.action == CookieMethodAction::kRefuse) {
+        return decision;
+      }
+    }
+    return {CookieMethodAction::kForward, {}};
+  }
+  if (method == "Storage.clearDataForOrigin") {
+    const std::string* origin = params.FindString("origin");
+    return CheckOrigin(method, origin ? *origin : std::string_view(), sites);
+  }
+  if (method == "Storage.clearDataForStorageKey") {
+    const std::string* key = params.FindString("storageKey");
+    return CheckOrigin(method, key ? *key : std::string_view(), sites);
+  }
+  return {};
+}
+
+void FilterCookies(base::DictValue& result,
+                   const std::set<std::string>& sites) {
+  base::ListValue* cookies = result.FindList("cookies");
+  if (!cookies) {
+    return;
+  }
+  cookies->EraseIf([&sites](const base::Value& cookie) {
+    const std::string* domain =
+        cookie.is_dict() ? cookie.GetDict().FindString("domain") : nullptr;
+    return !domain || !sites.contains(SiteForHost(*domain));
+  });
+}
+
+}  // namespace magican::automation

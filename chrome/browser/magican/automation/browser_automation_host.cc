@@ -13,6 +13,7 @@
 #include "base/task/single_thread_task_runner.h"
 #include "base/version_info/version_info.h"
 #include "chrome/browser/browser_process.h"
+#include "chrome/browser/magican/automation/cookie_scope.h"
 #include "chrome/browser/magican/automation/tab_attachment.h"
 #include "chrome/browser/magican/automation/url_policy.h"
 #include "chrome/browser/profiles/profile.h"
@@ -22,6 +23,7 @@
 #include "components/tabs/public/tab_interface.h"
 #include "content/public/browser/devtools_agent_host.h"
 #include "content/public/browser/navigation_handle.h"
+#include "content/public/browser/render_frame_host.h"
 #include "content/public/browser/web_contents.h"
 #include "content/public/browser/web_contents_observer.h"
 #include "ui/base/page_transition_types.h"
@@ -57,6 +59,15 @@ class BrowserAutomationHost::TabWatcher : public content::WebContentsObserver {
       return;
     }
     owner_->OnPopupOpened(tab_, new_contents);
+  }
+
+  // Cookie scope B2: every document a frame of the tab commits, main frame
+  // and iframes alike, as content's own Network.getCookies counts every
+  // frame's URL.
+  void DidFinishNavigation(content::NavigationHandle* handle) override {
+    if (handle->HasCommitted() && !handle->IsErrorPage()) {
+      owner_->OnNavigationCommitted(tab_, handle->GetURL());
+    }
   }
 
   void WebContentsDestroyed() override {
@@ -290,6 +301,7 @@ void BrowserAutomationHost::OnPopupOpened(TabKey opener,
   const TabKey popup_key = popup_tab->GetHandle().raw_value();
   if (registry_.ClaimPopup(opener, popup_key)) {
     Watch(popup_key, popup);
+    RecordCurrentSites(popup_key, popup);
   }
 }
 
@@ -309,6 +321,7 @@ void BrowserAutomationHost::TryClaimPendingPopup(
   const TabKey popup_key = popup_tab->GetHandle().raw_value();
   if (registry_.ClaimPopup(opener, popup_key)) {
     Watch(popup_key, popup);
+    RecordCurrentSites(popup_key, popup);
   }
 }
 
@@ -327,6 +340,20 @@ std::vector<std::unique_ptr<BrowserAutomationHost::PendingPopupWatcher>>::
       [popup](const std::unique_ptr<PendingPopupWatcher>& watcher) {
         return watcher->web_contents() == popup;
       });
+}
+
+void BrowserAutomationHost::OnNavigationCommitted(TabKey tab,
+                                                  const GURL& url) {
+  if (std::optional<std::string> site = SiteForUrl(url)) {
+    registry_.AddSite(tab, std::move(*site));
+  }
+}
+
+void BrowserAutomationHost::RecordCurrentSites(TabKey tab,
+                                               content::WebContents* contents) {
+  contents->ForEachRenderFrameHost([this, tab](content::RenderFrameHost* rfh) {
+    OnNavigationCommitted(tab, rfh->GetLastCommittedURL());
+  });
 }
 
 void BrowserAutomationHost::OnContentsDestroyed(TabKey tab) {

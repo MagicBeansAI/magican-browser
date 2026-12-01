@@ -4,6 +4,7 @@
 
 #include "chrome/browser/magican/automation/lane_registry.h"
 
+#include <set>
 #include <string>
 #include <vector>
 
@@ -250,6 +251,31 @@ TEST(MagicanLaneRegistryTest, UnusedUnscopedGrantsAreBounded) {
     registry.GrantUnscoped(now);
   }
   EXPECT_FALSE(registry.ConsumeUnscoped(first, now));
+}
+
+// Cookie scope B2: sites committed while owned stay with the lane.
+TEST(MagicanLaneRegistryTest, SitesAreRecordedForOwnedTabsOnly) {
+  LaneRegistry registry;
+  registry.AddSite(1, "early.com");  // Not owned yet: ignored.
+  registry.Own("a", 1);
+  registry.AddSite(1, "example.com");
+  registry.AddSite(1, "login.com");
+  registry.AddSite(2, "stranger.com");  // No lane owns tab 2.
+  EXPECT_EQ(std::set<std::string>({"example.com", "login.com"}),
+            registry.SitesOf("a"));
+  EXPECT_TRUE(registry.SitesOf("b").empty());
+}
+
+TEST(MagicanLaneRegistryTest, SitesOutliveNavigationButNotTheRun) {
+  LaneRegistry registry;
+  registry.AddConnection("a");
+  registry.Own("a", 1);
+  registry.AddSite(1, "example.com");
+  // The tab goes; what it committed while owned still counts.
+  registry.DropTab(1);
+  EXPECT_EQ(std::set<std::string>({"example.com"}), registry.SitesOf("a"));
+  registry.CloseLane("a", false);
+  EXPECT_TRUE(registry.SitesOf("a").empty());
 }
 
 }  // namespace

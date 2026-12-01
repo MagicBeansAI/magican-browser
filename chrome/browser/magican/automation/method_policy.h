@@ -16,6 +16,9 @@ inline constexpr int kErrorGeneric = -32000;          // CDP's own server error.
 inline constexpr int kErrorHelloRequired = -32001;    // Contract §Handshake.
 inline constexpr int kErrorUnderUserControl = -32002;  // Spec G4.
 inline constexpr int kErrorResponseTooLarge = -32003;  // Spec §4.4.
+// Cookie scope B2: a cookie or storage method aimed outside the lane's
+// sites (contract v1 draft).
+inline constexpr int kErrorOutsideLaneSites = -32004;
 inline constexpr int kErrorMethodNotAllowed = -32601;  // Contract §Scope.
 
 inline constexpr char kHelloMethod[] = "Magican.hello";

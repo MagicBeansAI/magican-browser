@@ -15,6 +15,7 @@
 #include "base/task/single_thread_task_runner.h"
 #include "base/time/time.h"
 #include "base/uuid.h"
+#include "chrome/browser/magican/automation/cookie_scope.h"
 #include "chrome/browser/magican/automation/evaluate_params.h"
 #include "chrome/browser/magican/automation/method_policy.h"
 #include "chrome/browser/magican/automation/nul_framing.h"
@@ -370,6 +371,24 @@ void AutomationSession::HandleSessionMessage(int id,
     SendError(id, kErrorUnderUserControl, "tab is under user control",
               &session_id);
     return;
+  }
+
+  // Cookie scope B2: a lane's cookie methods reach only the sites its tabs
+  // committed. MagicVault's unscoped connection is not scoped (SD1).
+  if (lane_) {
+    CookieMethodDecision cookies = ClassifyCookieMethod(
+        method, params, host_->registry().SitesOf(*lane_));
+    switch (cookies.action) {
+      case CookieMethodAction::kRefuse:
+        SendError(id, kErrorOutsideLaneSites, cookies.reason, &session_id);
+        return;
+      case CookieMethodAction::kFilterResult:
+        attachment->pending_cookie_reads.emplace(session_id, id);
+        break;
+      case CookieMethodAction::kForward:
+      case CookieMethodAction::kNotCookie:
+        break;
+    }
   }
 
   if (method == "Runtime.evaluate") {
@@ -807,6 +826,14 @@ void AutomationSession::OnTabMessage(TabChannel* channel,
     // Replies to the session's own bootstrap are not the client's.
     if (*id <= kFirstInternalId && *id > next_internal_id_) {
       return;
+    }
+    // Cookie scope B2: drop cookies outside the lane's sites, as they stand
+    // when the reply arrives.
+    if (attachment->pending_cookie_reads.erase({session_id, *id}) > 0 &&
+        lane_) {
+      if (base::DictValue* result = parsed->FindDict("result")) {
+        FilterCookies(*result, host_->registry().SitesOf(*lane_));
+      }
     }
     // DM8: an evaluate that threw becomes an error, as the extension did.
     if (attachment->pending_evaluates.erase({session_id, *id}) > 0) {

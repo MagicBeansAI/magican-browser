@@ -88,6 +88,12 @@ class LaneRegistry {
   std::optional<Control> GetControl(TabKey tab) const;
   void SetControl(TabKey tab, Control control);
 
+  // Cookie scope B2: the sites (cookie_scope.h SiteForHost) the lane's tabs
+  // committed while it owned them. Fed by the host's navigation observer;
+  // ignored for tabs no lane owns. Cleared by CloseLane: the run is over.
+  void AddSite(TabKey tab, std::string site);
+  std::set<std::string> SitesOf(const std::string& lane) const;
+
   struct CloseResult {
     CloseResult();
     CloseResult(const CloseResult&);
@@ -147,6 +153,7 @@ class LaneRegistry {
     std::set<TabKey> owned;
     std::optional<TabKey> bound;
     int live_connections = 0;
+    std::set<std::string> sites;
   };
 
   Lane* FindLane(const std::string& lane);

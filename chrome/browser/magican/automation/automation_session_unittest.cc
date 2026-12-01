@@ -585,6 +585,75 @@ TEST_F(MagicanAutomationSessionTest, SessionCommandsReachTheTab) {
   EXPECT_EQ(1, received_[0].FindIntByDottedPath("result.result.value"));
 }
 
+// Cookie scope B2.
+TEST_F(MagicanAutomationSessionTest, CookieReadsAreFilteredToTheLanesSites) {
+  host_.AddTab(1, "https://www.example.com/");
+  host_.registry().Own("thread-1", 1);
+  host_.registry().AddSite(1, "example.com");
+  Hello("agent-browser", R"("thread-1")");
+  const std::string session_id = AttachTo("T1");
+  ChannelRecord& record = *host_.channels[0];
+  record.sent.clear();
+
+  Send(R"({"id":9,"sessionId":")" + session_id +
+       R"(","method":"Network.getAllCookies"})");
+  ASSERT_EQ(1u, record.sent.size());
+  received_.clear();
+  record.client->OnTabMessage(
+      record.channel,
+      R"({"id":9,"result":{"cookies":[)"
+      R"({"name":"mine","domain":".example.com","httpOnly":true},)"
+      R"({"name":"bank","domain":"bank.com","httpOnly":true}]}})");
+  ASSERT_EQ(1u, received_.size());
+  const base::ListValue* cookies =
+      received_[0].FindListByDottedPath("result.cookies");
+  ASSERT_TRUE(cookies);
+  ASSERT_EQ(1u, cookies->size());
+  EXPECT_EQ("mine", *(*cookies)[0].GetDict().FindString("name"));
+}
+
+TEST_F(MagicanAutomationSessionTest, CookieWritesOutsideTheLaneAreRefused) {
+  host_.AddTab(1, "https://www.example.com/");
+  host_.registry().Own("thread-1", 1);
+  host_.registry().AddSite(1, "example.com");
+  Hello("agent-browser", R"("thread-1")");
+  const std::string session_id = AttachTo("T1");
+  ChannelRecord& record = *host_.channels[0];
+  record.sent.clear();
+
+  base::DictValue reply =
+      Call(R"({"id":10,"sessionId":")" + session_id +
+           R"(","method":"Network.setCookie","params":{"name":"s",)"
+           R"("value":"1","url":"https://bank.com/"}})");
+  EXPECT_EQ(kErrorOutsideLaneSites, ErrorCode(reply));
+  EXPECT_EQ(session_id, *reply.FindString("sessionId"));
+  EXPECT_TRUE(record.sent.empty());
+
+  Send(R"({"id":11,"sessionId":")" + session_id +
+       R"(","method":"Network.setCookie","params":{"name":"s",)"
+       R"("value":"1","url":"https://login.example.com/"}})");
+  EXPECT_EQ(1u, record.sent.size());
+
+  reply = Call(R"({"id":12,"sessionId":")" + session_id +
+               R"(","method":"Network.clearBrowserCookies"})");
+  EXPECT_EQ(kErrorMethodNotAllowed, ErrorCode(reply));
+}
+
+TEST_F(MagicanAutomationSessionTest, UnscopedCookieReadsAreNotFiltered) {
+  host_.AddTab(1, "https://www.example.com/");
+  Hello("magicvault", "null");
+  const std::string session_id = AttachTo("T1");
+  ChannelRecord& record = *host_.channels[0];
+  Send(R"({"id":9,"sessionId":")" + session_id +
+       R"(","method":"Network.getAllCookies"})");
+  received_.clear();
+  record.client->OnTabMessage(
+      record.channel,
+      R"({"id":9,"result":{"cookies":[{"name":"bank","domain":"bank.com"}]}})");
+  ASSERT_EQ(1u, received_.size());
+  EXPECT_EQ(1u, received_[0].FindListByDottedPath("result.cookies")->size());
+}
+
 // DM8.
 TEST_F(MagicanAutomationSessionTest, EvaluateExceptionBecomesError) {
   host_.AddTab(1, "https://a.example/");

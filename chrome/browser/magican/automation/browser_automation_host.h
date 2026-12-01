@@ -21,6 +21,8 @@
 #include "chrome/browser/profiles/profile.h"
 #include "chrome/browser/profiles/profile_observer.h"
 
+class GURL;
+
 namespace content {
 class WebContents;
 }  // namespace content
@@ -80,6 +82,12 @@ class BrowserAutomationHost : public AutomationHost,
   void ForgetPendingPopup(content::WebContents* popup);
   std::vector<std::unique_ptr<PendingPopupWatcher>>::iterator FindPendingPopup(
       content::WebContents* popup);
+  // Cookie scope B2: a frame of `tab` committed `url`; an owned tab adds its
+  // site to the lane.
+  void OnNavigationCommitted(TabKey tab, const GURL& url);
+  // Adds the sites every frame of `contents` shows now, for a tab that joins
+  // a lane after its first commits (a claimed popup).
+  void RecordCurrentSites(TabKey tab, content::WebContents* contents);
   void OnContentsDestroyed(TabKey tab);
   void CheckTabAfterContentsDestroyed(TabKey tab);
 
