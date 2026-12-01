@@ -100,11 +100,12 @@ class WhatsAppCallController {
   bool watching() const { return watching_; }
   bool polling() const { return polling_; }
   const std::optional<std::string>& applied() const { return applied_; }
-  // Which call the state is about. It changes when an offer starts with
-  // none before it, when the call is cancelled, ends or is cleared, and on
-  // a dormancy change; a new ring kind, the caller's name, a choice or a
-  // dismissal keep it. A decision kept for a page that is still loading
-  // goes only to the call it was made for.
+  // Which call the state is about. It changes when a page reports the call
+  // ended or cleared, when a ring is noted after that, and on a dormancy
+  // change. A new ring kind, the caller's name, a choice (Cancel too: the
+  // call stays up until the page reports it gone) or a dismissal keep it.
+  // A decision kept for a page that is still loading goes only to the call
+  // it was made for.
   uint64_t call_id() const { return call_id_; }
 
  private:
@@ -128,6 +129,8 @@ class WhatsAppCallController {
   bool dormant_ = false;
   std::optional<std::string> applied_;
   uint64_t call_id_ = 0;
+  // A ring was noted and the call has not been reported ended or cleared.
+  bool call_open_ = false;
 };
 
 }  // namespace magican::signals

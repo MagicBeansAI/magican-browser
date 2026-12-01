@@ -21,9 +21,10 @@ namespace {
 //   globalThis.magicanWhatsAppApply(decision), which keeps the
 //   whatsapp_call_apply branch (:201-211); the snapshot and browser-bar
 //   messages have no native counterpart (design-P1signals §2, §7);
-// - once that handler is installed, magican.whatsappReady() tells the
-//   browser, which until then keeps a decision made while the page loaded
-//   (the extension re-sent it after re-injecting, background.js:1329-1347).
+// - the first scan that finds a call calls magican.whatsappReady(). Until
+//   then the browser keeps a decision made while the page loaded (the
+//   extension re-sent it after re-injecting, background.js:1329-1347): an
+//   earlier one would meet a clear page, which reduceRing keeps as it is.
 constexpr std::string_view kWhatsAppScript = R"JS(
 (function installWhatsAppCallWatch(globalObject) {
   'use strict';
@@ -306,6 +307,7 @@ constexpr std::string_view kWhatsAppScript = R"JS(
   let timer = 0;
   let surface = { armed: false, seenUp: false };
   let scanned = false;
+  let readySent = false;
 
   function notify(decision, fromStatus) {
     try {
@@ -352,6 +354,17 @@ constexpr std::string_view kWhatsAppScript = R"JS(
     } finally {
       scanned = true;
     }
+    noteReady();
+  }
+
+  // The page shows a call a decision can act on: the browser sends what it
+  // kept while this page loaded, and every decision from now on.
+  function noteReady() {
+    if (readySent || state.status === 'clear') return;
+    readySent = true;
+    try {
+      magican.whatsappReady();
+    } catch (_) {}
   }
 
   function hangupElement() {
@@ -434,10 +447,6 @@ constexpr std::string_view kWhatsAppScript = R"JS(
       apply(decision === 'ended' ? 'leave' : decision);
     }
   };
-  // A decision the browser kept while this page loaded arrives now.
-  try {
-    magican.whatsappReady();
-  } catch (_) {}
 
   start();
 })();

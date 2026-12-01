@@ -195,7 +195,7 @@ void PageSignalsAgent::Start(
   host_.reset_on_disconnect();
   if (started_) {
     // A back/forward cache restore: the new host keeps decisions until it
-    // hears the handler is there, and the script will not say so again.
+    // hears the page is ready, and the script will not say so again.
     if (whatsapp && whatsapp_ready_) {
       host_->WhatsAppReady();
     }

@@ -32,9 +32,10 @@ interface PageSignalsHost {
   WhatsAppRing(mojo_base.mojom.DictionaryValue ring);
   // The page itself ignored the ring (its local:ignore effect).
   WhatsAppIgnore();
-  // The WhatsApp script installed its decision handler. Until then the
-  // browser keeps the last decision for this document instead of sending
-  // ApplyWhatsApp; the agent repeats this when a back/forward cache restore
+  // The WhatsApp script's first scan that found a call: its decision
+  // handler is installed and has a call to act on. Until then the browser
+  // keeps the last decision for this document instead of sending
+  // ApplyWhatsApp. The agent repeats this when a back/forward cache restore
   // rebinds the host.
   WhatsAppReady();
 };

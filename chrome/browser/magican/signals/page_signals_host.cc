@@ -9,6 +9,7 @@
 #include <utility>
 
 #include "base/notreached.h"
+#include "base/time/time.h"
 #include "chrome/browser/magican/signals/ambient_collector.h"
 #include "chrome/browser/magican/signals/ambient_script.h"
 #include "chrome/browser/magican/signals/page_signals_service.h"
@@ -71,8 +72,9 @@ void PageSignalsHost::ApplyWhatsApp(RingApply decision) {
   if (!agent_.is_bound() || !BoundPrimaryDocument()) {
     return;
   }
-  if (std::optional<RingApply> now = duties_.Apply(
-          decision, GetWhatsAppCallController().call_id())) {
+  if (std::optional<RingApply> now =
+          duties_.Apply(decision, GetWhatsAppCallController().call_id(),
+                        base::TimeTicks::Now())) {
     agent_->ApplyWhatsApp(ToMojom(*now));
   }
 }
@@ -129,9 +131,9 @@ void PageSignalsHost::WhatsAppReady() {
     return;
   }
   // A decision made while the page was loading (an infobar choice during a
-  // reload) reaches it now, if it is still about the same call.
+  // reload) reaches it now, if it is still about the same call and recent.
   if (std::optional<RingApply> kept = duties_.OnWhatsAppReady(
-          GetWhatsAppCallController().call_id())) {
+          GetWhatsAppCallController().call_id(), base::TimeTicks::Now())) {
     agent_->ApplyWhatsApp(ToMojom(*kept));
   }
 }

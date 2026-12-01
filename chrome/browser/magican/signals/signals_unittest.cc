@@ -12,6 +12,7 @@
 
 #include "base/functional/bind.h"
 #include "base/test/task_environment.h"
+#include "base/time/time.h"
 #include "base/values.h"
 #include "chrome/browser/magican/signals/ambient_collector.h"
 #include "chrome/browser/magican/signals/page_duties.h"
@@ -441,43 +442,59 @@ TEST(MagicanSignalsTest, WhatsAppOnlyExtensionKeepsTheAmbientDuty) {
   EXPECT_FALSE(ambient_page.any());
 }
 
-// A choice made while the WhatsApp page reloads waits for the new
-// document's script to install its handler, then goes to it once
-// (swap-codex-P1signals-r1, Important 2).
+// A choice made while the WhatsApp page reloads waits until the new
+// document's script has its handler and has seen the call, then goes to it
+// once (swap-codex-P1signals-r1, Important 2).
 TEST(MagicanSignalsTest, WhatsAppDecisionWaitsForThePageScript) {
+  const base::TimeTicks t0 = base::TimeTicks() + base::Seconds(100);
   PageDuties duties(/*ambient=*/true, /*whatsapp=*/true);
-  EXPECT_FALSE(duties.Apply(RingApply::kListen, /*call_id=*/3));
+  EXPECT_FALSE(duties.Apply(RingApply::kListen, /*call_id=*/3, t0));
   // A later decision for the same call replaces the kept one.
-  EXPECT_FALSE(duties.Apply(RingApply::kJoin, 3));
-  EXPECT_EQ(RingApply::kJoin, duties.OnWhatsAppReady(3));
+  EXPECT_FALSE(duties.Apply(RingApply::kJoin, 3, t0 + base::Seconds(1)));
+  EXPECT_EQ(RingApply::kJoin,
+            duties.OnWhatsAppReady(3, t0 + base::Seconds(20)));
   // Delivered once; from now on decisions go out at once.
-  EXPECT_FALSE(duties.OnWhatsAppReady(3));
-  EXPECT_EQ(RingApply::kLeave, duties.Apply(RingApply::kLeave, 3));
+  EXPECT_FALSE(duties.OnWhatsAppReady(3, t0 + base::Seconds(21)));
+  EXPECT_EQ(RingApply::kLeave,
+            duties.Apply(RingApply::kLeave, 3, t0 + base::Seconds(22)));
 
   // A document whose script was ready before any decision has nothing kept.
   PageDuties ready_first(/*ambient=*/true, /*whatsapp=*/true);
-  EXPECT_FALSE(ready_first.OnWhatsAppReady(3));
-  EXPECT_EQ(RingApply::kCancel, ready_first.Apply(RingApply::kCancel, 3));
+  EXPECT_FALSE(ready_first.OnWhatsAppReady(3, t0));
+  EXPECT_EQ(RingApply::kCancel, ready_first.Apply(RingApply::kCancel, 3, t0));
 
   // A page without the WhatsApp duty never keeps or sends one.
   PageDuties ambient_page(/*ambient=*/true, /*whatsapp=*/false);
-  EXPECT_FALSE(ambient_page.Apply(RingApply::kJoin, 3));
-  EXPECT_FALSE(ambient_page.OnWhatsAppReady(3));
-  EXPECT_FALSE(ambient_page.Apply(RingApply::kJoin, 3));
+  EXPECT_FALSE(ambient_page.Apply(RingApply::kJoin, 3, t0));
+  EXPECT_FALSE(ambient_page.OnWhatsAppReady(3, t0));
+  EXPECT_FALSE(ambient_page.Apply(RingApply::kJoin, 3, t0));
 }
 
 TEST(MagicanSignalsTest, KeptWhatsAppDecisionIsDroppedWhenTheCallChanges) {
+  const base::TimeTicks t0 = base::TimeTicks() + base::Seconds(100);
   PageDuties duties(/*ambient=*/true, /*whatsapp=*/true);
-  EXPECT_FALSE(duties.Apply(RingApply::kJoin, /*call_id=*/3));
-  EXPECT_FALSE(duties.OnWhatsAppReady(4));
+  EXPECT_FALSE(duties.Apply(RingApply::kJoin, /*call_id=*/3, t0));
+  EXPECT_FALSE(duties.OnWhatsAppReady(4, t0 + base::Seconds(1)));
   // Ready now, so later decisions still go out.
-  EXPECT_EQ(RingApply::kIgnore, duties.Apply(RingApply::kIgnore, 4));
+  EXPECT_EQ(RingApply::kIgnore,
+            duties.Apply(RingApply::kIgnore, 4, t0 + base::Seconds(2)));
+
+  // A page that died mid-call never reported it ended, so a decision older
+  // than one ring never answers whatever call the page shows next.
+  PageDuties stale(/*ambient=*/true, /*whatsapp=*/true);
+  EXPECT_FALSE(stale.Apply(RingApply::kJoin, 3, t0));
+  EXPECT_FALSE(stale.OnWhatsAppReady(3, t0 + kWhatsAppKeptDecisionLifetime));
+  PageDuties fresh(/*ambient=*/true, /*whatsapp=*/true);
+  EXPECT_FALSE(fresh.Apply(RingApply::kJoin, 3, t0));
+  EXPECT_EQ(RingApply::kJoin,
+            fresh.OnWhatsAppReady(
+                3, t0 + kWhatsAppKeptDecisionLifetime - base::Seconds(1)));
 
   // An extension taking the WhatsApp duty over drops the kept decision.
   PageDuties stood_down(/*ambient=*/true, /*whatsapp=*/true);
-  EXPECT_FALSE(stood_down.Apply(RingApply::kJoin, 3));
+  EXPECT_FALSE(stood_down.Apply(RingApply::kJoin, 3, t0));
   stood_down.StandDown(/*ambient_dormant=*/false, /*whatsapp_dormant=*/true);
-  EXPECT_FALSE(stood_down.OnWhatsAppReady(3));
+  EXPECT_FALSE(stood_down.OnWhatsAppReady(3, t0));
 }
 
 // The call id follows the call, not each report about it.
@@ -505,19 +522,30 @@ TEST(MagicanSignalsTest, CallIdChangesOnlyWithTheCall) {
   const uint64_t next = controller.call_id();
   EXPECT_NE(ended, next);
 
-  // A cancel is noted, which ends the call, before it is applied: a page
-  // that is still loading keeps it under the new id and still gets it.
+  // Cancel drops the offer, but the call is up until the page says it is
+  // gone. A page that reloads meanwhile reports the same ring again before
+  // it is ready, and must still get the kept cancel.
   FakeCallObserver observer;
   controller.AddObserver(&observer);
   controller.OnChoice(RingChoice::kCancel, *controller.offer());
-  EXPECT_NE(next, controller.call_id());
+  EXPECT_FALSE(controller.offer());
+  EXPECT_EQ(next, controller.call_id());
   ASSERT_EQ(1u, observer.applied.size());
   EXPECT_EQ(RingApply::kCancel, observer.applied[0]);
   controller.RemoveObserver(&observer);
+  controller.OnPageRing(PageRing("incoming", "Bo"));
+  EXPECT_EQ(next, controller.call_id());
 
-  const uint64_t cancelled = controller.call_id();
+  // The hang-up clears the call; the next ring is a new one.
+  controller.OnPageRing(PageRing("cleared"));
+  const uint64_t cleared = controller.call_id();
+  EXPECT_NE(next, cleared);
+  controller.OnPageRing(PageRing("incoming", "Cy"));
+  const uint64_t third = controller.call_id();
+  EXPECT_NE(cleared, third);
+
   controller.SetDormant(true);
-  EXPECT_NE(cancelled, controller.call_id());
+  EXPECT_NE(third, controller.call_id());
 }
 
 }  // namespace magican::signals

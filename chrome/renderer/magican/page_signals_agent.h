@@ -83,7 +83,8 @@ class PageSignalsAgent final
   // The scripts ran in this document; a later Start only rebinds the host.
   bool started_ = false;
   bool whatsapp_started_ = false;
-  // The WhatsApp script installed magicanWhatsAppApply in this document.
+  // The WhatsApp script in this document called magican.whatsappReady():
+  // its handler is installed and it has seen a call.
   bool whatsapp_ready_ = false;
   mojo::AssociatedReceiver<mojom::PageSignalsAgent> receiver_{this};
   mojo::AssociatedRemote<mojom::PageSignalsHost> host_;
