@@ -16,11 +16,14 @@
 #include "base/json/json_reader.h"
 #include "base/json/json_writer.h"
 #include "base/no_destructor.h"
+#include "base/posix/eintr_wrapper.h"
 #include "base/strings/string_split.h"
 #include "base/strings/string_util.h"
 #include "base/strings/utf_string_conversions.h"
 #include "base/synchronization/lock.h"
+#include "base/threading/scoped_blocking_call.h"
 #include "base/time/time.h"
+#include "base/types/expected.h"
 #include "base/values.h"
 #include "chrome/browser/magican/host/host_route_process.h"
 
@@ -32,6 +35,9 @@ constexpr char kDriverName[] = "cua-driver";
 constexpr char kDriverApp[] = "/Applications/CuaDriver.app";
 constexpr char kBundledDriver[] =
     "/Applications/CuaDriver.app/Contents/MacOS/cua-driver";
+// A CUA call can spend 25 seconds starting the daemon and 60 in the CLI.
+// Queued calls share this request budget with their eventual execution.
+constexpr auto kAxRequestBudget = base::Seconds(85);
 
 std::optional<base::FilePath> ExecutablePath(base::FilePath path) {
   if (path.empty()) {
@@ -90,17 +96,45 @@ RouteReply DaemonStatus(bool running, bool starter) {
   return RouteReply{.body = base::WriteJson(reply).value_or("{}")};
 }
 
+bool WaitForAxRetry(int wake_fd,
+                    base::TimeTicks deadline,
+                    base::TimeDelta interval) {
+  const auto remaining = deadline - base::TimeTicks::Now();
+  if (!remaining.is_positive()) {
+    return false;
+  }
+  pollfd wake = {wake_fd, POLLIN, 0};
+  const auto delay = std::min(remaining, interval);
+  return HANDLE_EINTR(poll(
+             &wake, 1, static_cast<int>(delay.InMillisecondsRoundedUp()))) == 0;
+}
+
+base::expected<HostCommandResult, std::string> RunAxCommand(
+    const base::CommandLine& command,
+    base::TimeDelta timeout,
+    int wake_fd,
+    base::TimeTicks deadline) {
+  const auto remaining = deadline - base::TimeTicks::Now();
+  if (!remaining.is_positive()) {
+    return base::unexpected("CuaDriver request timed out");
+  }
+  return RunHostCommand(command, std::min(timeout, remaining), wake_fd);
+}
+
 bool DriverRunning(const base::FilePath& binary,
                    base::TimeDelta timeout,
-                   int wake_fd) {
+                   int wake_fd,
+                   base::TimeTicks deadline) {
   base::CommandLine command(binary);
   command.AppendArg("status");
-  const auto result = RunHostCommand(command, timeout, wake_fd);
+  const auto result = RunAxCommand(command, timeout, wake_fd, deadline);
   return result && result->exit_code == 0;
 }
 
-bool EnsureDriverRunning(const base::FilePath& binary, int wake_fd) {
-  if (DriverRunning(binary, base::Seconds(5), wake_fd)) {
+bool EnsureDriverRunning(const base::FilePath& binary,
+                         int wake_fd,
+                         base::TimeTicks deadline) {
+  if (DriverRunning(binary, base::Seconds(5), wake_fd, deadline)) {
     return true;
   }
   // Use Launch Services so the installed app keeps its own TCC identity.
@@ -116,58 +150,36 @@ bool EnsureDriverRunning(const base::FilePath& binary, int wake_fd) {
   launch.AppendArgPath(app);
   launch.AppendArg("--args");
   launch.AppendArg("serve");
-  const auto started = RunHostCommand(launch, base::Seconds(10), wake_fd);
+  const auto started =
+      RunAxCommand(launch, base::Seconds(10), wake_fd, deadline);
   if (!started || started->exit_code != 0) {
     return false;
   }
-  const auto deadline = base::TimeTicks::Now() + base::Seconds(10);
-  for (auto remaining = deadline - base::TimeTicks::Now();
-       remaining.is_positive(); remaining = deadline - base::TimeTicks::Now()) {
-    if (DriverRunning(binary, std::min(remaining, base::Seconds(2)), wake_fd)) {
+  const auto ready_deadline =
+      std::min(deadline, base::TimeTicks::Now() + base::Seconds(10));
+  do {
+    if (DriverRunning(binary, base::Seconds(2), wake_fd, ready_deadline)) {
       return true;
     }
-    remaining = deadline - base::TimeTicks::Now();
-    if (!remaining.is_positive()) {
-      break;
-    }
-    pollfd wake = {wake_fd, POLLIN, 0};
-    const auto delay = std::min(remaining, base::Milliseconds(250));
-    if (poll(&wake, 1, static_cast<int>(delay.InMillisecondsRoundedUp())) !=
-        0) {
-      break;
-    }
-  }
+  } while (WaitForAxRetry(wake_fd, ready_deadline, base::Milliseconds(250)));
   return false;
 }
 
-RouteReply RunLegacyAx(std::string_view action,
-                       std::string_view body,
-                       int wake_fd) {
-  if (!IsLegacyAxActionName(action)) {
-    return Error("Invalid AX action name");
-  }
-  const bool lifecycle = action == "serve" || action == "status" ||
-                         action == "doctor" || action == "stop";
-  const auto trimmed = base::TrimWhitespaceASCII(body, base::TRIM_ALL);
-  const auto args = trimmed.empty() ? std::string_view("{}") : trimmed;
-  if (!lifecycle && !base::JSONReader::ReadDict(args, base::JSON_PARSE_RFC)) {
-    return Error("AX arguments must be a JSON object");
-  }
-  static base::NoDestructor<base::Lock> owner_lock;
-  base::AutoTryLock lock(*owner_lock);
-  if (!lock.is_acquired()) {
-    return Error("CuaDriver is busy");
-  }
+RouteReply RunLegacyAxWithLock(std::string_view action,
+                               std::string_view args,
+                               bool lifecycle,
+                               int wake_fd,
+                               base::TimeTicks deadline) {
   const auto binary = ResolveHostCuaDriver();
   if (!binary) {
     return Error("CuaDriver binary unavailable on the desktop host");
   }
   if (action == "status") {
-    return DaemonStatus(DriverRunning(*binary, base::Seconds(5), wake_fd),
-                        false);
+    return DaemonStatus(
+        DriverRunning(*binary, base::Seconds(5), wake_fd, deadline), false);
   }
   if (action == "serve") {
-    return DaemonStatus(EnsureDriverRunning(*binary, wake_fd), true);
+    return DaemonStatus(EnsureDriverRunning(*binary, wake_fd, deadline), true);
   }
 
   base::CommandLine command(*binary);
@@ -180,14 +192,14 @@ RouteReply RunLegacyAx(std::string_view action,
     command.AppendArg("stop");
     timeout = base::Seconds(10);
   } else {
-    if (!EnsureDriverRunning(*binary, wake_fd)) {
+    if (!EnsureDriverRunning(*binary, wake_fd, deadline)) {
       return Error("CuaDriver is not active in an accessible desktop session");
     }
     command.AppendArg("call");
     command.AppendArg(std::string(action));
     command.AppendArg(std::string(args));
   }
-  auto result = RunHostCommand(command, timeout, wake_fd);
+  auto result = RunAxCommand(command, timeout, wake_fd, deadline);
   if (!result) {
     return Error(result.error());
   }
@@ -209,6 +221,34 @@ RouteReply RunLegacyAx(std::string_view action,
     }
   }
   return AxReply(std::move(*result));
+}
+
+RouteReply RunLegacyAx(std::string_view action,
+                       std::string_view body,
+                       int wake_fd) {
+  if (!IsLegacyAxActionName(action)) {
+    return Error("Invalid AX action name");
+  }
+  const bool lifecycle = action == "serve" || action == "status" ||
+                         action == "doctor" || action == "stop";
+  const auto trimmed = base::TrimWhitespaceASCII(body, base::TRIM_ALL);
+  const auto args = trimmed.empty() ? std::string_view("{}") : trimmed;
+  if (!lifecycle && !base::JSONReader::ReadDict(args, base::JSON_PARSE_RFC)) {
+    return Error("AX arguments must be a JSON object");
+  }
+  base::ScopedBlockingCall blocking(FROM_HERE, base::BlockingType::MAY_BLOCK);
+  const auto deadline = base::TimeTicks::Now() + kAxRequestBudget;
+  static base::NoDestructor<base::Lock> owner_lock;
+  while (base::TimeTicks::Now() < deadline) {
+    base::AutoTryLock lock(*owner_lock);
+    if (lock.is_acquired()) {
+      return RunLegacyAxWithLock(action, args, lifecycle, wake_fd, deadline);
+    }
+    if (!WaitForAxRetry(wake_fd, deadline, base::Milliseconds(50))) {
+      break;
+    }
+  }
+  return Error("CuaDriver wait cancelled or timed out");
 }
 
 }  // namespace

@@ -168,11 +168,6 @@ RouteReply CaptureScreen(std::string_view body, int wake_fd) {
   if (!region.empty() && !ValidRegion(region)) {
     return Fail("Invalid screen capture region");
   }
-  static base::NoDestructor<base::Lock> capture_lock;
-  base::AutoTryLock lock(*capture_lock);
-  if (!lock.is_acquired()) {
-    return Fail("Screen capture is busy");
-  }
   base::ScopedTempDir temporary;
   if (!temporary.CreateUniqueTempDir()) {
     return Fail("Could not prepare screen capture");
@@ -260,20 +255,18 @@ RouteReply CreateReminder(std::string_view body, int wake_fd) {
   }
   const auto trimmed_key = base::TrimWhitespaceASCII(*key, base::TRIM_ALL);
   if (const auto* id = receipts.FindString(trimmed_key)) {
-    const auto opened =
-        RunHostCommand(base::CommandLine(base::CommandLine::StringVector{
-                           "/usr/bin/open", "-a", "Reminders"}),
-                       base::Seconds(10), wake_fd);
+    base::CommandLine open(base::FilePath("/usr/bin/open"));
+    open.AppendArg("-a");
+    open.AppendArg("Reminders");
+    const auto opened = RunHostCommand(open, base::Seconds(10), wake_fd);
     return opened && opened->exit_code == 0 ? ReminderResult(*id, true)
                                             : Fail("Could not open Reminders");
   }
 
-  // All caller data is passed after the fixed script as arguments.
-  const base::CommandLine command(base::CommandLine::StringVector{
-      "/usr/bin/osascript", "-l", "JavaScript", "-e", kRemindersJxa, "--",
-      std::string(base::TrimWhitespaceASCII(*title, base::TRIM_ALL)),
-      std::string(base::TrimWhitespaceASCII(*notes, base::TRIM_ALL)),
-      std::string(base::TrimWhitespaceASCII(*date, base::TRIM_ALL))});
+  const auto command =
+      MakeReminderCommand(base::TrimWhitespaceASCII(*title, base::TRIM_ALL),
+                          base::TrimWhitespaceASCII(*notes, base::TRIM_ALL),
+                          base::TrimWhitespaceASCII(*date, base::TRIM_ALL));
   const auto result = RunHostCommand(command, base::Seconds(20), wake_fd);
   if (!result || result->exit_code != 0 ||
       !base::IsStringUTF8(result->stdout_text)) {
@@ -295,6 +288,23 @@ RouteReply CreateReminder(std::string_view body, int wake_fd) {
 }
 
 }  // namespace
+
+base::CommandLine MakeReminderCommand(std::string_view title,
+                                      std::string_view notes,
+                                      std::string_view date) {
+  // Append arguments in order so each osascript option keeps its operand and
+  // all caller data stays beyond the end of options.
+  base::CommandLine command(base::FilePath("/usr/bin/osascript"));
+  command.AppendArg("-l");
+  command.AppendArg("JavaScript");
+  command.AppendArg("-e");
+  command.AppendArg(kRemindersJxa);
+  command.AppendArg("--");
+  command.AppendArg(title);
+  command.AppendArg(notes);
+  command.AppendArg(date);
+  return command;
+}
 
 std::optional<RouteReply> ReplyForHostGroup3(std::string_view method,
                                              std::string_view path,
