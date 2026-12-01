@@ -11,12 +11,15 @@
 #include <utility>
 
 #include "base/at_exit.h"
+#include "base/base64.h"
 #include "base/command_line.h"
 #include "base/files/file_path.h"
 #include "base/functional/bind.h"
+#include "base/json/json_reader.h"
 #include "base/memory/ref_counted.h"
 #include "base/strings/string_number_conversions.h"
 #include "base/time/time.h"
+#include "chrome/browser/magican/helpers/desktop_duties.h"
 #include "chrome/browser/magican/helpers/socket.h"
 #include "chrome/browser/magican/helpers/surfaces_mac.h"
 #include "chrome/browser/magican/helpers/voice_mac.h"
@@ -118,6 +121,7 @@ void Serve(const base::FilePath& path, int pid) {
   auto voice = VoiceSession::Create(
       base::BindRepeating(&HelperSession::PostEvent, session));
   auto idle_deadline = base::TimeTicks::Now() + kBrowserIdleTimeout;
+  std::string draw_input;
   for (;;) {
     @autoreleasepool {
       auto receive_deadline = idle_deadline;
@@ -161,6 +165,54 @@ void Serve(const base::FilePath& path, int pid) {
       }
       if (request->kind != Message::Kind::kRequest) {
         return;
+      }
+      if (request->name == "desktop.draw.part") {
+        const auto& payload = request->payload;
+        const auto offset = payload.FindInt("offset");
+        const auto* encoded = payload.FindString("base64");
+        const auto final = payload.FindBool("final");
+        std::string part;
+        if (offset == 0) {
+          draw_input.clear();
+        }
+        const bool valid =
+            offset && *offset >= 0 && encoded && final &&
+            static_cast<size_t>(*offset) == draw_input.size() &&
+            base::Base64Decode(*encoded, &part) && !part.empty() &&
+            part.size() <= kCaptureChunkBytes &&
+            part.size() <= kDrawMaxRequestBytes - draw_input.size();
+        if (!valid || !*final) {
+          Message reply{valid ? Message::Kind::kResult : Message::Kind::kError,
+                        request->id,
+                        {},
+                        {}};
+          if (valid) {
+            draw_input.append(part);
+          } else {
+            draw_input.clear();
+            reply.payload.Set("code", "invalid_draw_part");
+          }
+          if (!session->Send(reply, base::TimeTicks::Now() + kReplyTimeout)) {
+            return;
+          }
+          continue;
+        }
+        draw_input.append(part);
+        auto body = base::JSONReader::ReadDict(std::exchange(draw_input, {}),
+                                               base::JSON_PARSE_RFC);
+        if (!body) {
+          if (!session->Send(
+                  {Message::Kind::kError,
+                   request->id,
+                   {},
+                   base::DictValue().Set("code", "invalid_draw_body")},
+                  base::TimeTicks::Now() + kReplyTimeout)) {
+            return;
+          }
+          continue;
+        }
+        request->name = "desktop.draw";
+        request->payload = std::move(*body);
       }
 
       deadline = base::TimeTicks::Now() + kReplyTimeout;

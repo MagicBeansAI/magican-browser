@@ -115,7 +115,13 @@ draw window. Draw and Assist open lazily under a dedicated lease. Assist
 honors the browser's enable and excluded-app settings. Window ownership
 remains exclusive with manual surface checkpoints.
 
-For the HUD, also select the `overlay` window and a browser capture stager.
+For the HUD, also select the `overlay` window. A browser with a registered
+capture stager uses its selected engine. For a standalone signed checkpoint,
+provide `--magican-desktop-helper-server-origin` and
+`--magican-desktop-helper-engine-account` for the selected engine. The account
+is the same nonsecret origin-derived identifier as Desktop's login store.
+The browser sends the fixed screen-capture request only with a valid
+origin-bound engine session.
 The attach button is available when the stager is registered. It hides the
 HUD briefly and uses ScreenCaptureKit to capture one foreground window on
 macOS 14 or later. The helper checks its own Screen Recording grant and

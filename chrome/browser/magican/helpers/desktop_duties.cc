@@ -34,10 +34,15 @@ DesktopDutyQueue::~DesktopDutyQueue() = default;
 
 bool DesktopDutyQueue::Push(DesktopRequest request) {
   base::AutoLock lock(lock_);
-  if (!connected_ || requests_.size() >= 16) {
+  const bool completion = request.reply.is_null();
+  if (!connected_ || requests_.size() >= (completion ? 17u : 16u)) {
     return false;
   }
-  requests_.push_back(std::move(request));
+  if (completion) {
+    requests_.push_front(std::move(request));
+  } else {
+    requests_.push_back(std::move(request));
+  }
   return true;
 }
 
@@ -86,6 +91,12 @@ ScreenCaptureStager GetScreenCaptureStager() {
   auto& registration = GetRegistration();
   base::AutoLock lock(registration.lock);
   return registration.stager;
+}
+
+bool IsDesktopHelperRoute(std::string_view method, std::string_view path) {
+  return method == "POST" &&
+         (path == "/host/overlay/draw" || path == "/host/overlay/status" ||
+          path == "/host/contextual-assist/open");
 }
 
 bool DispatchDesktopHelperRoute(std::string_view method,

@@ -20,6 +20,7 @@ source_set("host") {
   deps = [
     "//base",
     "//chrome/browser/lifetime:termination_notification",
+    "//chrome/browser/magican/helpers:supervisor",
     "//chrome/browser/magican/settings:core",
     "//crypto",
   ]

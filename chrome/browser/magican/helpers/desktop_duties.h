@@ -24,6 +24,7 @@ struct DesktopRouteReply {
   base::DictValue body;
 };
 using DesktopRouteCallback = base::OnceCallback<void(DesktopRouteReply)>;
+bool IsDesktopHelperRoute(std::string_view method, std::string_view path);
 
 // For the authenticated host gateway, after its per-route checkpoint gate.
 // Callbacks run on the helper supervisor worker. False means the gateway
@@ -46,7 +47,10 @@ ScreenCaptureStager GetScreenCaptureStager();
 
 inline constexpr size_t kCaptureMaxBytes = 1'350'000;
 inline constexpr size_t kCaptureChunkBytes = 24 * 1024;
+inline constexpr size_t kDrawMaxRequestBytes = 512 * 1024 + 256;
 inline constexpr char kDutiesSwitch[] = "magican-desktop-helper-duties";
+inline constexpr char kEngineAccountSwitch[] =
+    "magican-desktop-helper-engine-account";
 
 struct DesktopRequest {
   std::string method;

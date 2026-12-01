@@ -389,7 +389,7 @@ id JSONValue(const base::Value& value) {
           });
         });
       });
-  dispatch_after(dispatch_time(DISPATCH_TIME_NOW, 20 * NSEC_PER_SEC),
+  dispatch_after(dispatch_time(DISPATCH_TIME_NOW, 35 * NSEC_PER_SEC),
                  dispatch_get_main_queue(), ^{
                    MagicanDesktopSurface* surface = weakSelf;
                    if (surface) {
@@ -782,7 +782,7 @@ id JSONValue(const base::Value& value) {
       pending = [[NSMutableArray alloc] init];
       _latest[@"draw-shapes"] = pending;
     }
-    if (pending.count < 64) {
+    if (pending.count < 512) {
       [pending addObject:payload];
     }
     return YES;
@@ -1260,7 +1260,7 @@ std::optional<base::DictValue> NormalizeDraw(const base::DictValue& shape,
   if (!input) {
     return std::nullopt;
   }
-  std::vector<uint8_t> output(256 * 1024);
+  std::vector<uint8_t> output(2 * 1024 * 1024);
   size_t size =
       magican_draw_normalize(reinterpret_cast<const uint8_t*>(input->data()),
                              input->size(), output.data(), output.size());
@@ -1336,6 +1336,19 @@ Message HandleSurfaceRequest(
       };
       if (!params.FindBool("enabled").value_or(false)) {
         return refusal("disabled");
+      }
+      for (const auto* key : {"state", "app", "windowTitle", "url", "frameUrl",
+                              "contextText", "source"}) {
+        const auto* value = body->Find(key);
+        if (value && !value->is_none() && !value->is_string()) {
+          return Failure(request, "invalid_assist_payload");
+        }
+      }
+      for (const auto* key : {"editable", "hasSelection"}) {
+        const auto* value = body->Find(key);
+        if (value && !value->is_none() && !value->is_bool()) {
+          return Failure(request, "invalid_assist_payload");
+        }
       }
       const auto app = Text(*body, "app");
       if (const auto* excluded = params.FindList("excluded_apps")) {

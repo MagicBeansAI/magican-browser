@@ -64,6 +64,8 @@ source_set("supervisor") {
   sources = [
     "capture_upload.cc",
     "capture_upload.h",
+    "checkpoint_capture_stage.cc",
+    "checkpoint_capture_stage.h",
     "desktop_duties.cc",
     "desktop_duties.h",
     "helper_permissions.cc",
@@ -77,7 +79,11 @@ source_set("supervisor") {
     "voice_gesture_mac.h",
     "voice_gesture_mac.mm",
   ]
-  deps = [ ":ipc" ]
+  deps = [
+    ":ipc",
+    "//chrome/browser/magican/credential",
+    "//url",
+  ]
   frameworks = [
     "AppKit.framework",
     "ApplicationServices.framework",
@@ -89,10 +95,10 @@ mac_app_bundle("helper_app") {
   output_name = "Magican Helper"
   info_plist = "Info.plist"
   sources = [
+    "desktop_duties.h",
     "helper_main_mac.mm",
     "surface_assets_mac.h",
     "surface_assets_mac.mm",
-    "desktop_duties.h",
     "surfaces_mac.h",
     "surfaces_mac.mm",
     "voice_mac.h",
@@ -110,9 +116,9 @@ mac_app_bundle("helper_app") {
     "AVFoundation.framework",
     "CoreGraphics.framework",
     "ImageIO.framework",
-    "ScreenCaptureKit.framework",
     "WebKit.framework",
   ]
+  weak_frameworks = [ "ScreenCaptureKit.framework" ]  # macOS 12.3
   bundle_deps = [ ":desktop_bridge" ]
   if (magican_helper_assets_dir != "") {
     bundle_deps += [ ":desktop_assets" ]

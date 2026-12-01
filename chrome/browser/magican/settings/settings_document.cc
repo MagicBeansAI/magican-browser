@@ -117,6 +117,14 @@ class Parser {
     return doc;
   }
 
+  std::optional<std::vector<std::string>> ReadStringArray() {
+    std::vector<std::string> values;
+    if (!StartsWith("[") || !ParseArray(&values) || i_ != text_.size()) {
+      return std::nullopt;
+    }
+    return values;
+  }
+
  private:
   bool ParseSection() {
     const size_t begin = i_;
@@ -353,17 +361,20 @@ class Parser {
     return true;
   }
 
-  bool ParseArray() {
+  bool ParseArray(std::vector<std::string>* strings = nullptr) {
     ++i_;
     while (true) {
       SkipWsAndComments();
       if (Consume(']')) {
         return true;
       }
-      bool ignored_string = false;
-      std::string ignored;
-      if (!ParseValue(&ignored_string, &ignored)) {
+      bool is_string = false;
+      std::string decoded;
+      if (!ParseValue(&is_string, &decoded) || (strings && !is_string)) {
         return false;
+      }
+      if (strings) {
+        strings->push_back(std::move(decoded));
       }
       SkipWsAndComments();
       if (Consume(']')) {
@@ -681,6 +692,36 @@ std::string ReadRuntimeRoot(std::string_view on_disk) {
     return {};
   }
   return root->decoded;
+}
+
+std::optional<AssistPolicy> ReadAssistPolicy(std::string_view on_disk) {
+  if (on_disk.size() > kMaxSettingsDocumentBytes) {
+    return std::nullopt;
+  }
+  auto doc = Parser(std::string(on_disk)).Parse();
+  if (!doc || DuplicateFields(*doc) || DisallowedApiKeysShape(*doc)) {
+    return std::nullopt;
+  }
+  if (FindKey(*doc, "", "contextual_assist")) {
+    return std::nullopt;
+  }
+  AssistPolicy policy;
+  if (const auto* enabled = FindField(*doc, "contextual_assist", "enabled")) {
+    const auto value = RawValue(*doc, *enabled);
+    if (value != "true" && value != "false") {
+      return std::nullopt;
+    }
+    policy.enabled = value == "true";
+  }
+  if (const auto* excluded =
+          FindField(*doc, "contextual_assist", "excluded_apps")) {
+    auto apps = Parser(RawValue(*doc, *excluded)).ReadStringArray();
+    if (!apps) {
+      return std::nullopt;
+    }
+    policy.excluded_apps = std::move(*apps);
+  }
+  return policy;
 }
 
 base::expected<DocumentResult, DocumentError> ApplySetSettings(

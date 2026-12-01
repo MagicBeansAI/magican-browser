@@ -21,11 +21,13 @@
 
 #include "base/apple/bundle_locations.h"
 #include "base/apple/foundation_util.h"
+#include "base/base64.h"
 #include "base/command_line.h"
 #include "base/files/file_path.h"
 #include "base/files/scoped_file.h"
 #include "base/functional/bind.h"
 #include "base/functional/callback_helpers.h"
+#include "base/json/json_writer.h"
 #include "base/logging.h"
 #include "base/memory/ref_counted.h"
 #include "base/memory/weak_ptr.h"
@@ -43,6 +45,7 @@
 #include "base/time/time.h"
 #include "base/timer/timer.h"
 #include "chrome/browser/magican/helpers/capture_upload.h"
+#include "chrome/browser/magican/helpers/checkpoint_capture_stage.h"
 #include "chrome/browser/magican/helpers/desktop_duties.h"
 #include "chrome/browser/magican/helpers/helper_permissions.h"
 #include "chrome/browser/magican/helpers/socket.h"
@@ -321,6 +324,46 @@ bool Supervise(Channel& channel,
   }
 
   auto next_ping = base::TimeTicks::Now() + kPingInterval;
+  const auto forward_duty = [&request_voice](DesktopRequest& request) {
+    if (request.method != "desktop.draw" ||
+        Encode({Message::Kind::kRequest, std::numeric_limits<int>::max(),
+                request.method, request.body.Clone()})) {
+      return request_voice.Run(std::move(request.method),
+                               std::move(request.body));
+    }
+    auto raw = base::WriteJsonWithOptions(
+        request.body, base::JSONWriter::OPTIONS_OMIT_DOUBLE_TYPE_PRESERVATION);
+    if (!raw || raw->size() > kDrawMaxRequestBytes) {
+      return std::optional<Message>(
+          Message{Message::Kind::kError,
+                  0,
+                  {},
+                  base::DictValue().Set("code", "desktop_draw_too_large")});
+    }
+    std::optional<Message> result;
+    const std::string_view bytes(*raw);
+    for (size_t offset = 0; offset < bytes.size();
+         offset += kCaptureChunkBytes) {
+      if (base::TimeTicks::Now() >= request.expires) {
+        return std::optional<Message>(
+            Message{Message::Kind::kError,
+                    0,
+                    {},
+                    base::DictValue().Set("code", "desktop_helper_timeout")});
+      }
+      const auto part = bytes.substr(offset, kCaptureChunkBytes);
+      result = request_voice.Run(
+          "desktop.draw.part",
+          base::DictValue()
+              .Set("offset", static_cast<int>(offset))
+              .Set("final", offset + part.size() == bytes.size())
+              .Set("base64", base::Base64Encode(part)));
+      if (!result || result->kind != Message::Kind::kResult) {
+        break;
+      }
+    }
+    return result;
+  };
   while (connected && !ControlClosed(control_fd)) {
     if (duty_queue) {
       if (auto request = duty_queue->Take()) {
@@ -331,8 +374,7 @@ bool Supervise(Channel& channel,
                                                  "desktop_helper_timeout")});
           }
         } else {
-          auto result = request_voice.Run(std::move(request->method),
-                                          std::move(request->body));
+          auto result = forward_duty(*request);
           if (request->reply) {
             const int status = !result                                  ? 503
                                : result->kind == Message::Kind::kResult ? 200
@@ -587,6 +629,12 @@ std::unique_ptr<Supervisor> Supervisor::MaybeStart() {
       !base::apple::AmIBundled()) {
     return nullptr;
   }
+  const bool desktop_duties = command_line.HasSwitch(kDutiesSwitch);
+  if (desktop_duties && !GetScreenCaptureStager()) {
+    RegisterScreenCaptureStager(MakeCheckpointCaptureStager(
+        command_line.GetSwitchValueASCII(kHelperServerOriginSwitch),
+        command_line.GetSwitchValueASCII(kEngineAccountSwitch)));
+  }
 
   base::DictValue checkpoint_surface;
   const auto label = command_line.GetSwitchValueASCII(kSurfaceSwitch);
@@ -611,8 +659,7 @@ std::unique_ptr<Supervisor> Supervisor::MaybeStart() {
       std::move(checkpoint_surface),
       command_line.GetSwitchValueASCII(kVoiceDutySwitch),
       command_line.GetSwitchValueNative(kWakePhraseSwitch),
-      command_line.HasSwitch(kRightOptionSwitch),
-      command_line.HasSwitch(kDutiesSwitch));
+      command_line.HasSwitch(kRightOptionSwitch), desktop_duties);
 }
 
 }  // namespace magican::helpers

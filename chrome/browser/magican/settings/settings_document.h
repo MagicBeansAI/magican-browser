@@ -7,8 +7,10 @@
 
 #include <stddef.h>
 
+#include <optional>
 #include <string>
 #include <string_view>
+#include <vector>
 
 #include "base/files/file_path.h"
 #include "base/types/expected.h"
@@ -67,6 +69,13 @@ base::expected<std::string, DocumentError> SettingsForCaller(
 // The decoded general.runtime_root string, or empty for an absent value or
 // malformed settings. Callers validate the resulting filesystem path.
 std::string ReadRuntimeRoot(std::string_view on_disk);
+
+struct AssistPolicy {
+  bool enabled = true;
+  std::vector<std::string> excluded_apps;
+};
+
+std::optional<AssistPolicy> ReadAssistPolicy(std::string_view on_disk);
 
 enum class FrameStatus {
   kOk,

@@ -37,8 +37,8 @@ CGWindowID FrontWindow(pid_t pid) {
   return kCGNullWindowID;
 }
 
-std::optional<WindowCapture> EncodeWindow(SCWindow* window, CGImageRef image)
-    API_AVAILABLE(macos(12.3)) {
+API_AVAILABLE(macos(12.3))
+std::optional<WindowCapture> EncodeWindow(SCWindow* window, CGImageRef image) {
   if (!image) {
     return std::nullopt;
   }
@@ -55,7 +55,24 @@ std::optional<WindowCapture> EncodeWindow(SCWindow* window, CGImageRef image)
     return std::nullopt;
   }
 
-  const CGRect frame = CGRectIntegral(window.frame);
+  CGRect frame = window.frame;
+  CGDirectDisplayID display = kCGNullDirectDisplay;
+  uint32_t count = 0;
+  if (CGGetDisplaysWithPoint(
+          CGPointMake(CGRectGetMidX(frame), CGRectGetMidY(frame)), 1, &display,
+          &count) == kCGErrorSuccess &&
+      count == 1) {
+    base::apple::ScopedCFTypeRef<CGDisplayModeRef> mode(
+        CGDisplayCopyDisplayMode(display));
+    if (mode && CGDisplayModeGetWidth(mode.get()) > 0) {
+      const double scale =
+          static_cast<double>(CGDisplayModeGetPixelWidth(mode.get())) /
+          CGDisplayModeGetWidth(mode.get());
+      frame = CGRectApplyAffineTransform(
+          frame, CGAffineTransformMakeScale(scale, scale));
+    }
+  }
+  frame = CGRectIntegral(frame);
   auto rect = base::DictValue()
                   .Set("x", static_cast<int>(CGRectGetMinX(frame)))
                   .Set("y", static_cast<int>(CGRectGetMinY(frame)))

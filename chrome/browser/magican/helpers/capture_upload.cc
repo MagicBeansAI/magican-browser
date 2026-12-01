@@ -84,7 +84,8 @@ void CaptureUpload::OnChunk(const base::DictValue& payload) {
   // The engine round trip must not hold up helper heartbeats and voice.
   base::ThreadPool::PostTask(
       FROM_HERE,
-      {base::MayBlock(), base::TaskShutdownBehavior::SKIP_ON_SHUTDOWN},
+      {base::MayBlock(), base::WithBaseSyncPrimitives(),
+       base::TaskShutdownBehavior::SKIP_ON_SHUTDOWN},
       base::BindOnce(&Complete, queue_, std::exchange(id_, {}), stage_,
                      std::exchange(metadata_, {}), std::exchange(base64_, {})));
 }
