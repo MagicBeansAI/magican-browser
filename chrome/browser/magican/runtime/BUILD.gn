@@ -34,17 +34,18 @@ source_set("core") {
     "runtime_paths.h",
     "runtime_status.cc",
     "runtime_status.h",
+    "setup_plan.cc",
+    "setup_plan.h",
     "tool_runner.cc",
     "tool_runner.h",
   ]
+  # setup_plan.h exposes settings::SettingsFieldEdit.
   public_deps = [
     "//base",
+    "//chrome/browser/magican/settings:core",
     "//url",
   ]
-  deps = [
-    "//chrome/browser/magican/settings:core",
-    "//net",
-  ]
+  deps = [ "//net" ]
 }
 
 # The service and the WebUI seam (D1), started from the setup WebUI, and
@@ -86,12 +87,14 @@ source_set("unit_tests") {
     "read_coalescer_unittest.cc",
     "runtime_paths_unittest.cc",
     "runtime_status_unittest.cc",
+    "setup_plan_unittest.cc",
     "tool_runner_unittest.cc",
   ]
   deps = [
     ":core",
     "//base",
     "//base/test:test_support",
+    "//chrome/browser/magican/settings:core",
     "//testing/gtest",
     "//url",
   ]

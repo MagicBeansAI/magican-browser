@@ -35,6 +35,9 @@ struct RuntimeConfig {
   std::string engine_base_url;
   // host_gateway.enabled: the container host relay runs only when true.
   bool host_gateway_enabled = true;
+  // general.runtime_root, trimmed as normalize_config does (config.rs:520-
+  // 528). Empty is None.
+  std::string runtime_root;
 };
 
 // Tauri falls back to every default when the file does not load
@@ -50,6 +53,11 @@ std::string EngineBaseUrl(const RuntimeConfig& config);
 // is_remote_engine() (config.rs:804-809): the host is not 127.0.0.1,
 // localhost or ::1.
 bool IsRemoteEngine(const RuntimeConfig& config);
+
+// validate_engine_base_url (config.rs:821-850): nullopt when the override is
+// empty or an HTTP(S) origin, HTTPS unless it is loopback; else Tauri's
+// error text.
+std::optional<std::string> EngineBaseUrlError(const RuntimeConfig& config);
 
 // MAGICIAN_DESKTOP_MANAGE_RUNTIME (commands.rs:1700-1708): unset is
 // nullopt; 0, false, no and off (trimmed, any case) are false; anything else

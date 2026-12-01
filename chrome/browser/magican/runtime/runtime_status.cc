@@ -73,22 +73,28 @@ bool ReadPort(std::string_view toml,
   return true;
 }
 
-// validate_engine_base_url (config.rs:821-850).
-bool EngineOriginValid(const RuntimeConfig& config) {
+}  // namespace
+
+std::optional<std::string> EngineBaseUrlError(const RuntimeConfig& config) {
   if (config.engine_base_url.empty()) {
-    return true;
+    return std::nullopt;
   }
   const GURL origin(config.engine_base_url);
-  if (!origin.is_valid() || !origin.SchemeIsHTTPOrHTTPS() ||
-      !origin.has_host() || origin.has_username() || origin.has_password() ||
+  if (!origin.is_valid()) {
+    return "Magician engine URL must be a valid HTTP(S) origin";
+  }
+  if (!origin.SchemeIsHTTPOrHTTPS() || !origin.has_host() ||
+      origin.has_username() || origin.has_password() ||
       (!origin.path().empty() && origin.path() != "/") || origin.has_query() ||
       origin.has_ref()) {
-    return false;
+    return "Magician engine URL must contain only an HTTP(S) scheme, host, "
+           "and optional port";
   }
-  return !IsRemoteEngine(config) || origin.SchemeIs(url::kHttpsScheme);
+  if (IsRemoteEngine(config) && !origin.SchemeIs(url::kHttpsScheme)) {
+    return "Remote Magician engines require HTTPS";
+  }
+  return std::nullopt;
 }
-
-}  // namespace
 
 RuntimeConfig::RuntimeConfig() = default;
 RuntimeConfig::RuntimeConfig(const RuntimeConfig&) = default;
@@ -121,9 +127,10 @@ RuntimeConfig ParseRuntimeConfig(std::string_view toml) {
   if (!root.empty() && !root.starts_with('/')) {
     return RuntimeConfig();
   }
+  parsed.runtime_root = std::string(root);
   parsed.engine_base_url =
       std::string(base::TrimWhitespaceASCII(engine_base_url, base::TRIM_ALL));
-  if (!EngineOriginValid(parsed)) {
+  if (EngineBaseUrlError(parsed)) {
     return RuntimeConfig();
   }
   return parsed;

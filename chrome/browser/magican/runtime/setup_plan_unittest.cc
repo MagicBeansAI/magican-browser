@@ -1,0 +1,356 @@
+// Copyright 2026 The Chromium Authors
+// Use of this source code is governed by a BSD-style license that can be
+// found in the LICENSE file.
+
+#include "chrome/browser/magican/runtime/setup_plan.h"
+
+#include <optional>
+#include <string>
+#include <string_view>
+#include <utility>
+#include <vector>
+
+#include "base/check.h"
+#include "base/files/file_path.h"
+#include "base/json/json_reader.h"
+#include "base/values.h"
+#include "chrome/browser/magican/settings/settings_document.h"
+#include "testing/gtest/include/gtest/gtest.h"
+
+namespace magican::runtime {
+namespace {
+
+base::Value Json(std::string_view json) {
+  std::optional<base::Value> value = base::JSONReader::Read(json);
+  CHECK(value);
+  return std::move(*value);
+}
+
+SetupSelection Select(SetupPlacement placement,
+                      std::optional<std::string> engine_url,
+                      std::optional<std::string> data_root) {
+  return SetupSelection{placement, std::move(engine_url), std::move(data_root)};
+}
+
+TEST(MagicanSetupPlan, PlacementIdsAreSerdeSnakeCase) {
+  for (SetupPlacement placement :
+       {SetupPlacement::kManagedContainer, SetupPlacement::kNativeInstall,
+        SetupPlacement::kExistingLocal, SetupPlacement::kRemote}) {
+    EXPECT_EQ(SetupPlacementFromId(SetupPlacementId(placement)), placement);
+  }
+  EXPECT_EQ(SetupPlacementId(SetupPlacement::kNativeInstall), "native_install");
+  EXPECT_FALSE(SetupPlacementFromId("NativeInstall").has_value());
+}
+
+TEST(MagicanSetupPlan, ApplyArgumentsAreTheScreensSelection) {
+  const base::Value args =
+      Json(R"({"selection":{"placement":"remote","engine_url":"https://e.x",)"
+           R"("data_root":null}})");
+  const std::optional<SetupSelection> selection = ParseApplySetupArgs(&args);
+  ASSERT_TRUE(selection.has_value());
+  EXPECT_EQ(selection->placement, SetupPlacement::kRemote);
+  EXPECT_EQ(selection->engine_url, "https://e.x");
+  EXPECT_FALSE(selection->data_root.has_value());
+
+  for (std::string_view refused : {
+           R"({})",
+           R"({"selection":{"engine_url":null}})",
+           R"({"selection":{"placement":"cloud"}})",
+           R"({"selection":{"placement":"remote","engine_url":3}})",
+           R"({"selection":{"placement":"remote","extra":1}})",
+           R"({"selection":{"placement":"remote"},"extra":1})",
+           R"([])",
+       }) {
+    const base::Value value = Json(refused);
+    EXPECT_FALSE(ParseApplySetupArgs(&value).has_value()) << refused;
+  }
+  EXPECT_FALSE(ParseApplySetupArgs(nullptr).has_value());
+}
+
+TEST(MagicanSetupPlan, ApproveAndFinishArguments) {
+  const base::Value approve =
+      Json(R"({"selection":{"placement":"native_install","engine_url":null,)"
+           R"("data_root":"/Users/a/Notes"},"replaceExistingContainer":true})");
+  const std::optional<ApproveSetupArgs> parsed =
+      ParseApproveSetupArgs(&approve);
+  ASSERT_TRUE(parsed.has_value());
+  EXPECT_EQ(parsed->selection.placement, SetupPlacement::kNativeInstall);
+  EXPECT_EQ(parsed->selection.data_root, "/Users/a/Notes");
+  EXPECT_TRUE(parsed->replace_existing_container);
+
+  const base::Value null_replace =
+      Json(R"({"selection":{"placement":"native_install"},)"
+           R"("replaceExistingContainer":null})");
+  ASSERT_TRUE(ParseApproveSetupArgs(&null_replace).has_value());
+  EXPECT_FALSE(
+      ParseApproveSetupArgs(&null_replace)->replace_existing_container);
+  const base::Value bad_replace =
+      Json(R"({"selection":{"placement":"native_install"},)"
+           R"("replaceExistingContainer":"yes"})");
+  EXPECT_FALSE(ParseApproveSetupArgs(&bad_replace).has_value());
+
+  EXPECT_FALSE(ParseFinishSetupArgs(nullptr)->capabilities_completed);
+  const base::Value finish =
+      Json(R"({"capabilitiesCompleted":true,"continueWithAssistant":false})");
+  ASSERT_TRUE(ParseFinishSetupArgs(&finish).has_value());
+  EXPECT_TRUE(ParseFinishSetupArgs(&finish)->capabilities_completed);
+  const base::Value bad_finish = Json(R"({"capabilitiesCompleted":1})");
+  EXPECT_FALSE(ParseFinishSetupArgs(&bad_finish).has_value());
+}
+
+// setup.rs:1399-1419 and the other branches of configured_for_selection.
+TEST(MagicanSetupPlan, ConfiguredForSelection) {
+  const RuntimeConfig current;
+  const auto remote = ConfiguredForSelection(
+      current,
+      Select(SetupPlacement::kRemote, "https://engine.example", std::nullopt));
+  ASSERT_TRUE(remote.has_value());
+  EXPECT_EQ(remote->engine_base_url, "https://engine.example");
+  EXPECT_FALSE(remote->manage_runtime_stack);
+  EXPECT_TRUE(IsRemoteEngine(*remote));
+
+  EXPECT_EQ(ConfiguredForSelection(
+                current, Select(SetupPlacement::kRemote,
+                                "http://engine.example", std::nullopt))
+                .error(),
+            "Remote Magician engines require HTTPS");
+  EXPECT_EQ(ConfiguredForSelection(
+                current, Select(SetupPlacement::kRemote, "  ", std::nullopt))
+                .error(),
+            "Enter the remote backend HTTPS URL");
+  EXPECT_EQ(ConfiguredForSelection(
+                current, Select(SetupPlacement::kRemote,
+                                "http://127.0.0.1:3002", std::nullopt))
+                .error(),
+            "A remote backend must use a non-loopback URL");
+  EXPECT_EQ(ConfiguredForSelection(
+                current, Select(SetupPlacement::kExistingLocal,
+                                "https://engine.example", std::nullopt))
+                .error(),
+            "An existing local backend must use a loopback URL");
+
+  const auto local = ConfiguredForSelection(
+      current,
+      Select(SetupPlacement::kExistingLocal, std::nullopt, std::nullopt));
+  ASSERT_TRUE(local.has_value());
+  EXPECT_TRUE(local->engine_base_url.empty());
+  EXPECT_FALSE(local->manage_runtime_stack);
+
+  RuntimeConfig was_remote;
+  was_remote.engine_base_url = "https://engine.example";
+  was_remote.manage_runtime_stack = false;
+  const auto native = ConfiguredForSelection(
+      was_remote,
+      Select(SetupPlacement::kNativeInstall, std::nullopt, " /Users/a/N "));
+  ASSERT_TRUE(native.has_value());
+  EXPECT_TRUE(native->engine_base_url.empty());
+  EXPECT_FALSE(native->manage_runtime_stack);
+  EXPECT_EQ(native->runtime_root, "/Users/a/N");
+  const auto container = ConfiguredForSelection(
+      was_remote,
+      Select(SetupPlacement::kManagedContainer, std::nullopt, std::nullopt));
+  ASSERT_TRUE(container.has_value());
+  EXPECT_TRUE(container->manage_runtime_stack);
+
+  EXPECT_EQ(
+      ConfiguredForSelection(current, Select(SetupPlacement::kManagedContainer,
+                                             std::nullopt, "relative/notes"))
+          .error(),
+      "Magician data folder must be an absolute path");
+}
+
+TEST(MagicanSetupPlan, CurrentPlacementAndContainerChange) {
+  RuntimeConfig config;
+  EXPECT_EQ(CurrentSetupPlacement(config, false),
+            SetupPlacement::kManagedContainer);
+  EXPECT_EQ(CurrentSetupPlacement(config, true),
+            SetupPlacement::kNativeInstall);
+  config.manage_runtime_stack = false;
+  EXPECT_EQ(CurrentSetupPlacement(config, false),
+            SetupPlacement::kExistingLocal);
+  config.engine_base_url = "https://engine.example";
+  EXPECT_EQ(CurrentSetupPlacement(config, true), SetupPlacement::kRemote);
+
+  const RuntimeConfig managed;
+  RuntimeConfig moved = managed;
+  EXPECT_FALSE(ManagedContainerConfigurationChanged(managed, false, moved));
+  moved.runtime_root = "/Users/a/Other";
+  EXPECT_TRUE(ManagedContainerConfigurationChanged(managed, false, moved));
+  EXPECT_TRUE(ManagedContainerConfigurationChanged(managed, true, managed));
+}
+
+TEST(MagicanSetupPlan, ConfigEditsWriteTheThreeFields) {
+  RuntimeConfig next;
+  next.runtime_root = "/Users/a/Notes";
+  next.manage_runtime_stack = false;
+  next.engine_base_url = "https://engine.example";
+  const std::vector<settings::SettingsFieldEdit> edits = SetupConfigEdits(next);
+  const auto written = settings::EditSettingsFields(
+      "[general]\nmanage_runtime_stack = true\n", edits);
+  ASSERT_TRUE(written.has_value());
+  EXPECT_EQ(*written,
+            "[general]\nmanage_runtime_stack = false\n"
+            "runtime_root = \"/Users/a/Notes\"\n"
+            "[network]\nengine_base_url = \"https://engine.example\"\n");
+  const RuntimeConfig parsed = ParseRuntimeConfig(*written);
+  EXPECT_EQ(parsed.runtime_root, next.runtime_root);
+  EXPECT_EQ(parsed.engine_base_url, next.engine_base_url);
+  EXPECT_FALSE(parsed.manage_runtime_stack);
+
+  const RuntimeConfig defaults;
+  const auto cleared =
+      settings::EditSettingsFields(*written, SetupConfigEdits(defaults));
+  ASSERT_TRUE(cleared.has_value());
+  EXPECT_EQ(*cleared, "[general]\nmanage_runtime_stack = true\n[network]\n");
+}
+
+TEST(MagicanSetupPlan, RuntimeRootPrecedence) {
+  RuntimeConfig config;
+  const base::FilePath home("/Users/a");
+  const base::FilePath support("/Users/a/Library/Application Support/x");
+  std::optional<std::string> root_dir;
+  std::optional<std::string> storage;
+  auto env = [&](std::string_view key) -> std::optional<std::string> {
+    return key == "MAGICIAN_ROOT_DIR" ? root_dir : storage;
+  };
+  EXPECT_EQ(RuntimeRootDir(env, config, home, support).value(),
+            "/Users/a/MagicianNotes");
+  EXPECT_EQ(RuntimeRootDir(env, config, base::FilePath(), support), support);
+  config.runtime_root = "/Volumes/Notes";
+  EXPECT_EQ(RuntimeRootDir(env, config, home, support).value(),
+            "/Volumes/Notes");
+  storage = " /storage ";
+  EXPECT_EQ(RuntimeRootDir(env, config, home, support).value(), "/storage");
+  root_dir = "/root";
+  EXPECT_EQ(RuntimeRootDir(env, config, home, support).value(), "/root");
+
+  EXPECT_EQ(NativeRuntimeRoot(config, base::FilePath("/env")).value(),
+            "/Volumes/Notes");
+  EXPECT_EQ(NativeRuntimeRoot(RuntimeConfig(), base::FilePath("/env")).value(),
+            "/env");
+}
+
+TEST(MagicanSetupPlan, OptionsShape) {
+  RuntimeConfig config;
+  const base::DictValue options =
+      SetupOptionsValue(config, false, base::FilePath("/Users/a/MagicianNotes"),
+                        NativeOption{false, "No native backend package"});
+  EXPECT_EQ(*options.FindString("platform"), "macos");
+  EXPECT_EQ(*options.FindString("current_placement"), "managed_container");
+  EXPECT_EQ(*options.FindString("current_engine_url"), "http://127.0.0.1:3002");
+  EXPECT_EQ(*options.FindString("data_root"), "/Users/a/MagicianNotes");
+  const base::ListValue* placements = options.FindList("placements");
+  ASSERT_TRUE(placements);
+  ASSERT_EQ(placements->size(), 4u);
+  const base::DictValue& native = (*placements)[0].GetDict();
+  EXPECT_EQ(*native.FindString("id"), "native_install");
+  EXPECT_FALSE(*native.FindBool("available"));
+  EXPECT_EQ(*native.FindString("unavailable_reason"),
+            "No native backend package");
+  EXPECT_FALSE(*native.FindBool("recommended"));
+  const base::DictValue& managed = (*placements)[1].GetDict();
+  EXPECT_EQ(*managed.FindString("id"), "managed_container");
+  EXPECT_TRUE(*managed.FindBool("recommended"));
+  EXPECT_TRUE(managed.Find("unavailable_reason")->is_none());
+  EXPECT_EQ(*(*placements)[2].GetDict().FindString("id"), "existing_local");
+  EXPECT_EQ(*(*placements)[3].GetDict().FindString("id"), "remote");
+
+  const base::DictValue available = SetupOptionsValue(
+      config, true, base::FilePath("/n"), NativeOption{true, std::nullopt});
+  EXPECT_EQ(*available.FindString("current_placement"), "native_install");
+  EXPECT_TRUE(*(*available.FindList("placements"))[0].GetDict().FindBool(
+      "recommended"));
+}
+
+TEST(MagicanSetupPlan, ProgressIsSerdesExternallyTaggedStep) {
+  const base::DictValue ready =
+      SetupProgressValue(SetupStep::kReady, 1.0, "Magican is ready!");
+  EXPECT_EQ(*ready.FindString("step"), "Ready");
+  EXPECT_EQ(*ready.FindDouble("progress"), 1.0);
+  EXPECT_EQ(*ready.FindString("message"), "Magican is ready!");
+  const base::DictValue failed = SetupFailedValue("broke");
+  EXPECT_EQ(*failed.FindDict("step")->FindString("Failed"), "broke");
+  EXPECT_EQ(*failed.FindDouble("progress"), 0.0);
+  EXPECT_EQ(*failed.FindString("message"), "broke");
+}
+
+TEST(MagicanSetupPlan, ConsentSummariesAndPlan) {
+  const std::vector<HostPrerequisitePlanItem> missing = {
+      {"homebrew", "Homebrew", false},
+      {"python3", "Python 3", false},
+      {"node", "Node.js and npm", true},
+  };
+  EXPECT_EQ(ContainerConsentSummary(missing, "Docker", true, true, true),
+            (std::vector<std::string>{
+                "Install Homebrew (macOS package manager)",
+                "Install Python 3 on this Mac",
+                "Set up the Docker container runtime",
+                "Download the Magician backend container image",
+                "Recreate the existing backend container with the selected "
+                "data folder and settings",
+                "Create local data directories",
+                "Create private, persistent container credential custody "
+                "outside the data folder",
+                "Start backend services",
+            }));
+  EXPECT_EQ(
+      NativeConsentSummary("1.2.3", "/pkg", true, missing, true,
+                           base::FilePath("/Users/a/Notes")),
+      (std::vector<std::string>{
+          "Install native Magician backend 1.2.3 from /pkg",
+          "Install source prerequisites and shared skill/bot software, then "
+          "build once in debug mode",
+          "Verify and install the locally built package; leave existing "
+          "runtime data unchanged",
+          "Install Homebrew on this Mac",
+          "Install Python 3 on this Mac",
+          "Replace the existing native backend only after the package "
+          "verifies",
+          "Keep notes, chats, tasks, and settings in /Users/a/Notes",
+          "Register the backend with this operating system so it starts "
+          "without a terminal",
+          "Start the Magician backend and Magicutor, then verify their "
+          "health",
+      }));
+
+  InstallPlan plan;
+  plan.needs_homebrew = true;
+  plan.runtime_name = "Native services";
+  plan.needs_runtime_install = true;
+  plan.host_prerequisites = missing;
+  plan.summary = {"a"};
+  const base::DictValue start =
+      SetupStartValue("install", &plan, false, kNativeReviewMessage);
+  EXPECT_EQ(*start.FindString("next_action"), "install");
+  const base::DictValue* value = start.FindDict("install_plan");
+  ASSERT_TRUE(value);
+  EXPECT_TRUE(*value->FindBool("needs_homebrew"));
+  EXPECT_EQ(*value->FindString("runtime_name"), "Native services");
+  EXPECT_EQ(value->FindList("host_prerequisites")->size(), 3u);
+  EXPECT_EQ(*(*value->FindList("host_prerequisites"))[1].GetDict().FindString(
+                "label"),
+            "Python 3");
+  EXPECT_FALSE(*value->FindBool("replaces_existing_container"));
+  EXPECT_EQ(value->FindList("summary")->size(), 1u);
+  const base::DictValue none =
+      SetupStartValue("authenticate", nullptr, false, kLocalConnectedMessage);
+  EXPECT_TRUE(none.Find("install_plan")->is_none());
+}
+
+TEST(MagicanSetupPlan, CloudflareAccessLocation) {
+  EXPECT_TRUE(IsCloudflareAccessLocation(
+      302, "https://team.cloudflareaccess.com/cdn-cgi/access/login"));
+  EXPECT_TRUE(
+      IsCloudflareAccessLocation(307, "https://CloudflareAccess.com/x"));
+  EXPECT_FALSE(
+      IsCloudflareAccessLocation(200, "https://team.cloudflareaccess.com/"));
+  EXPECT_FALSE(
+      IsCloudflareAccessLocation(302, "http://team.cloudflareaccess.com/"));
+  EXPECT_FALSE(
+      IsCloudflareAccessLocation(302, "https://evilcloudflareaccess.com/"));
+  EXPECT_FALSE(IsCloudflareAccessLocation(302, "/cdn-cgi/access/login"));
+  EXPECT_FALSE(IsCloudflareAccessLocation(302, std::nullopt));
+}
+
+}  // namespace
+}  // namespace magican::runtime
