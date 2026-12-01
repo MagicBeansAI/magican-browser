@@ -26,6 +26,8 @@ source_set("core") {
     "method_policy.h",
     "nul_framing.cc",
     "nul_framing.h",
+    "surface_title.cc",
+    "surface_title.h",
     "url_policy.cc",
     "url_policy.h",
     "world_guard.cc",
@@ -54,6 +56,7 @@ source_set("unit_tests") {
     "lane_registry_unittest.cc",
     "method_policy_unittest.cc",
     "nul_framing_unittest.cc",
+    "surface_title_unittest.cc",
     "url_policy_unittest.cc",
     "world_guard_unittest.cc",
   ]
