@@ -225,14 +225,9 @@ struct AcceptState {
   base::ScopedFD listen_fd;
   base::ScopedFD wake_read;
   base::FilePath config_path;
-  // Held across the file read, apply, and write. Not held while the
-  // socket is read.
-  base::Lock lock;
 };
 
-void Serve(base::ScopedFD client,
-           const base::FilePath& config_path,
-           base::Lock* lock) {
+void Serve(base::ScopedFD client, const base::FilePath& config_path) {
   // Uid before any read. A failed check is closed with no reply.
   if (!PeerIsOwner(client.get())) {
     return;
@@ -257,7 +252,7 @@ void Serve(base::ScopedFD client,
 
   std::string json;
   {
-    base::AutoLock guard(*lock);
+    base::AutoLock guard(SettingsWriteLock());
     base::expected<std::string, DocumentError> current =
         ReadConfigFile(config_path);
     if (!current.has_value()) {
@@ -309,7 +304,7 @@ void AcceptLoop(std::unique_ptr<AcceptState> state) {
       base::PlatformThread::Sleep(base::Milliseconds(20));
       continue;
     }
-    Serve(std::move(client), state->config_path, &state->lock);
+    Serve(std::move(client), state->config_path);
   }
 }
 

@@ -219,3 +219,10 @@ Live capture derives its half-duplex mode from the selected voice mode. The
 transport can gate input, clear buffered audio, mute output, interrupt the
 current response or yield playback to Tutor. A failed wake turn attempts to
 rearm the configured detector after cancellation.
+
+The orb panel projects the same pure lifecycle reducer used by Desktop. Its
+actions and voice commands are bound to the acquired surface and voice
+leases respectively. Drag settlement updates the normalized dock placement
+through the browser settings writer. Reset Home removes the placement
+fields. Helper theme calls cache one validated snapshot in the helper and
+broadcast the theme event to its isolated pages.

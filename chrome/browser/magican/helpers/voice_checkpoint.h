@@ -15,6 +15,7 @@
 #include "base/synchronization/lock.h"
 #include "chrome/browser/magican/helpers/voice_broker.h"
 #include "chrome/browser/magican/helpers/wire.h"
+#include "chrome/browser/magican/settings/settings_document.h"
 
 namespace magican::helpers {
 
@@ -45,7 +46,7 @@ class VoiceCheckpoint {
   VoiceCheckpoint(std::string duty,
                   std::string wake_phrase,
                   scoped_refptr<GestureQueue> gestures,
-                  bool show_transcript);
+                  std::string surface_lease);
   ~VoiceCheckpoint();
 
   bool Start(const Request& request);
@@ -62,6 +63,9 @@ class VoiceCheckpoint {
   void BeginTransport(bool require_hold);
   bool FinishTransportStart(const Request& request, const SendEvent& event);
   void ReceiveNoteChunk(const base::DictValue& payload);
+  void OnOrbControl(std::string_view command, const base::DictValue& payload);
+  void OrbAction(std::string_view action);
+  bool PollOrb(const Request& request);
 
   std::string duty_;
   std::string wake_phrase_;
@@ -74,7 +78,17 @@ class VoiceCheckpoint {
   bool microphone_prompt_ = false;
   bool pending_cancel_ = false;
   bool wake_pending_ = false;
-  const bool show_transcript_;
+  const std::string surface_lease_;
+  base::TimeTicks next_orb_tick_;
+  base::TimeTicks pause_deadline_;
+  std::deque<base::DictValue> orb_actions_;
+  bool pending_orb_start_ = false;
+  bool wake_suppressed_ = false;
+  bool pending_disarm_ = false;
+  bool pending_arm_ = false;
+  bool input_muted_ = false;
+  bool output_muted_ = false;
+  std::optional<settings::OrbSettingsPatch> orb_settings_;
   std::optional<std::string> pending_transcript_;
   std::string note_id_;
   std::string note_wav_;

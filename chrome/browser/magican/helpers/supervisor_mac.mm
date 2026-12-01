@@ -24,6 +24,7 @@
 #include "base/base64.h"
 #include "base/command_line.h"
 #include "base/files/file_path.h"
+#include "base/files/file_util.h"
 #include "base/files/scoped_file.h"
 #include "base/functional/bind.h"
 #include "base/functional/callback_helpers.h"
@@ -53,6 +54,7 @@
 #include "chrome/browser/magican/helpers/voice_checkpoint.h"
 #include "chrome/browser/magican/helpers/voice_gesture_mac.h"
 #include "chrome/browser/magican/helpers/wire.h"
+#include "chrome/browser/magican/settings/settings_store.h"
 
 namespace magican::helpers {
 
@@ -225,9 +227,19 @@ bool Supervise(Channel& channel,
   VLOG(1) << "Magican desktop helper is ready";
   const auto started = base::TimeTicks::Now();
   int id = 2;
-  const auto* surface_label = checkpoint_surface.FindString("label");
-  const bool show_transcript =
-      surface_label && *surface_label == "magician-notch-orb";
+  const auto* label = checkpoint_surface.FindString("label");
+  const std::string surface_label = label ? *label : std::string();
+  const auto* lease = checkpoint_surface.FindString("lease");
+  const std::string orb_lease =
+      surface_label == "magician-notch-orb" && lease ? *lease : std::string();
+  if (!orb_lease.empty()) {
+    if (const auto document = settings::ReadConfigFile(
+            settings::ConfigPathForHome(base::GetHomeDir(), "macos"))) {
+      if (const auto dock = settings::ReadOrbDockY(*document)) {
+        checkpoint_surface.Set("dock_y", *dock);
+      }
+    }
+  }
   scoped_refptr<DesktopDutyQueue> duty_queue;
   if (desktop_duties) {
     deadline = base::TimeTicks::Now() + kPingTimeout;
@@ -245,7 +257,7 @@ bool Supervise(Channel& channel,
     ++id;
   }
   auto stage = duty_queue ? GetScreenCaptureStager() : ScreenCaptureStager();
-  if (stage && surface_label && *surface_label == "overlay") {
+  if (stage && surface_label == "overlay") {
     checkpoint_surface.Set("capture", true);
   }
   CaptureUpload capture(duty_queue, std::move(stage));
@@ -267,7 +279,7 @@ bool Supervise(Channel& channel,
   }
 
   VoiceCheckpoint voice(std::move(voice_duty), std::move(wake_phrase),
-                        std::move(gestures), show_transcript);
+                        std::move(gestures), orb_lease);
   const auto request_voice = base::BindRepeating(
       [](Channel* channel, VoiceCheckpoint* voice, CaptureUpload* capture,
          int* id, std::string method,

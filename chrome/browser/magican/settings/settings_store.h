@@ -9,6 +9,7 @@
 #include <string_view>
 
 #include "base/files/file_path.h"
+#include "base/synchronization/lock.h"
 #include "base/types/expected.h"
 #include "chrome/browser/magican/settings/settings_document.h"
 
@@ -33,6 +34,11 @@ base::expected<std::string, DocumentError> ReadConfigFile(
 // not chmod'd. Parent directories are created. False on any IO failure, and
 // the temp file is removed.
 bool WriteConfigFile(const base::FilePath& path, std::string_view document);
+
+// Serialize in-process updates with the settings socket's writer.
+base::Lock& SettingsWriteLock();
+bool SaveOrbSettingsPatch(const base::FilePath& path,
+                          const OrbSettingsPatch& patch);
 
 base::expected<DocumentResult, DocumentError> SetDocument(
     const base::FilePath& path,

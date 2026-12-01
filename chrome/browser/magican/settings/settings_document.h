@@ -84,6 +84,18 @@ struct VoiceSettings {
 
 std::optional<VoiceSettings> ReadVoiceSettings(std::string_view on_disk);
 
+std::optional<double> ReadOrbDockY(std::string_view on_disk);
+
+struct OrbSettingsPatch {
+  std::optional<bool> enabled;
+  std::optional<bool> output_muted;
+  std::optional<double> dock_y;
+  bool reset_placement = false;
+};
+
+std::optional<std::string> ApplyOrbSettingsPatch(std::string_view on_disk,
+                                                 const OrbSettingsPatch& patch);
+
 struct AssistPolicy {
   bool enabled = true;
   std::vector<std::string> excluded_apps;

@@ -7,8 +7,10 @@
 #include <utility>
 
 #include "base/base64.h"
+#include "base/files/file_util.h"
 #include "base/logging.h"
 #include "base/uuid.h"
+#include "chrome/browser/magican/settings/settings_store.h"
 
 namespace magican::helpers {
 namespace {
@@ -71,12 +73,12 @@ bool GestureQueue::Holding() {
 VoiceCheckpoint::VoiceCheckpoint(std::string duty,
                                  std::string wake_phrase,
                                  scoped_refptr<GestureQueue> gestures,
-                                 bool show_transcript)
+                                 std::string surface_lease)
     : duty_(std::move(duty)),
       wake_phrase_(std::move(wake_phrase)),
       lease_(base::Uuid::GenerateRandomV4().AsLowercaseString()),
       gestures_(std::move(gestures)),
-      show_transcript_(show_transcript) {}
+      surface_lease_(std::move(surface_lease)) {}
 
 VoiceCheckpoint::~VoiceCheckpoint() {
   if (transport_) {
@@ -101,6 +103,7 @@ bool VoiceCheckpoint::Start(const Request& request) {
   }
 
   active_ = true;
+  OrbAction("arm");
   gestures_->Clear();
   if (duty_ == "ptt" || duty_ == "wake" || duty_ == "note") {
     auto factory = GetBrowserVoiceTransportFactory();
@@ -141,7 +144,7 @@ bool VoiceCheckpoint::SendGesture(VoiceGesture gesture,
 bool VoiceCheckpoint::HandleGesture(VoiceGesture gesture,
                                     const Request& request,
                                     const SendEvent& event) {
-  if (duty_ == "speech" && !show_transcript_) {
+  if (duty_ == "speech" && surface_lease_.empty()) {
     return true;
   }
   if (duty_ == "speech" && gesture != VoiceGesture::kHoldStart) {
@@ -158,6 +161,7 @@ bool VoiceCheckpoint::HandleGesture(VoiceGesture gesture,
   if (gesture == VoiceGesture::kCancel) {
     starting_hold_.reset();
     capturing_ = false;
+    OrbAction("cancel");
     if (transport_) {
       transport_->Close();
     }
@@ -199,6 +203,7 @@ bool VoiceCheckpoint::HandleGesture(VoiceGesture gesture,
     }
     if (duty_ == "note") {
       capturing_ = false;
+      OrbAction("thinking");
       note_deadline_ = base::TimeTicks::Now() + base::Seconds(10);
       const auto result = request.Run(
           "voice.note.finish",
@@ -257,6 +262,8 @@ void VoiceCheckpoint::BeginTransport(bool require_hold) {
                                      : VoiceStart::kWake;
   if (transport_->Begin(start, base::TimeTicks::Now() + base::Seconds(15))) {
     starting_hold_ = require_hold;
+    OrbAction("hear");
+    OrbAction("starting");
   }
 }
 
@@ -299,19 +306,41 @@ bool VoiceCheckpoint::FinishTransportStart(const Request& request,
 }
 
 bool VoiceCheckpoint::Poll(const Request& request, const SendEvent& event) {
+  if (!PollOrb(request)) {
+    return false;
+  }
   if (!active_ || (duty_ != "ptt" && duty_ != "speech" && duty_ != "wake" &&
                    duty_ != "note")) {
     return true;
   }
-  if (std::exchange(wake_pending_, false) && !capturing_) {
+  if (std::exchange(wake_pending_, false) && !capturing_ && !wake_suppressed_) {
+    OrbAction("arm");
     BeginTransport(/*require_hold=*/false);
+  }
+  if (std::exchange(pending_orb_start_, false) && !capturing_ && transport_) {
+    auto status =
+        request.Run("voice.mic.status", base::DictValue().Set("lease", lease_));
+    if (!status) {
+      return false;
+    }
+    const auto* mic = status->payload.FindString("microphone");
+    if (mic && *mic == "granted") {
+      BeginTransport(/*require_hold=*/false);
+    } else if (mic && *mic == "unknown" && !microphone_prompt_) {
+      const auto result = request.Run("voice.mic.authorize",
+                                      base::DictValue().Set("lease", lease_));
+      microphone_prompt_ = Accepted(result);
+      if (!result) {
+        return false;
+      }
+    }
   }
   if (pending_transcript_) {
     auto text = std::exchange(pending_transcript_, std::nullopt);
     if (!request.Run("surface.event",
                      base::DictValue()
                          .Set("label", "magician-notch-orb")
-                         .Set("lease", "checkpoint")
+                         .Set("lease", surface_lease_)
                          .Set("event", "orb://caption")
                          .Set("payload", base::DictValue()
                                              .Set("role", "user")
@@ -362,6 +391,7 @@ bool VoiceCheckpoint::Poll(const Request& request, const SendEvent& event) {
     params.Set("lease", lease_);
     switch (next->kind) {
       case VoiceOutput::Kind::kBegin:
+        OrbAction("speaking");
         method = "voice.output.begin";
         break;
       case VoiceOutput::Kind::kPcm:
@@ -373,6 +403,7 @@ bool VoiceCheckpoint::Poll(const Request& request, const SendEvent& event) {
         params.Set("pcm", std::move(next->data));
         break;
       case VoiceOutput::Kind::kEnd:
+        OrbAction("park");
         method = "voice.output.end";
         break;
       case VoiceOutput::Kind::kClear:
@@ -381,7 +412,8 @@ bool VoiceCheckpoint::Poll(const Request& request, const SendEvent& event) {
       case VoiceOutput::Kind::kTranscript:
         uploading_note_ = false;
         note_id_.clear();
-        if (show_transcript_) {
+        OrbAction("end");
+        if (!surface_lease_.empty()) {
           pending_transcript_ = std::move(next->data);
         }
         continue;
@@ -396,6 +428,129 @@ bool VoiceCheckpoint::Poll(const Request& request, const SendEvent& event) {
     }
   }
   return true;
+}
+
+void VoiceCheckpoint::OrbAction(std::string_view action) {
+  if (surface_lease_.empty() || orb_actions_.size() >= 12) {
+    return;
+  }
+  auto body = base::DictValue().Set("action", action);
+  if (action == "hear") {
+    body.Set("phrase", wake_phrase_);
+  }
+  orb_actions_.push_back(std::move(body));
+}
+
+bool VoiceCheckpoint::PollOrb(const Request& request) {
+  if (surface_lease_.empty()) {
+    return true;
+  }
+  if (orb_settings_) {
+    const auto patch = *std::exchange(orb_settings_, std::nullopt);
+    if (!settings::SaveOrbSettingsPatch(
+            settings::ConfigPathForHome(base::GetHomeDir(), "macos"), patch)) {
+      LOG(WARNING) << "Magican browser could not store orb settings";
+    }
+  }
+  const auto now = base::TimeTicks::Now();
+  if (now >= next_orb_tick_) {
+    next_orb_tick_ = now + base::Seconds(1);
+    OrbAction("tick");
+  }
+  if (!pause_deadline_.is_null() && now >= pause_deadline_) {
+    pause_deadline_ = {};
+    wake_suppressed_ = false;
+    pending_arm_ = true;
+    OrbAction("resume");
+  }
+  if (std::exchange(pending_disarm_, false) && duty_ == "wake" &&
+      !request.Run("voice.wake.disarm",
+                   base::DictValue().Set("lease", lease_))) {
+    return false;
+  }
+  if (std::exchange(pending_arm_, false) && duty_ == "wake" &&
+      !wake_phrase_.empty() &&
+      !request.Run(
+          "voice.wake.arm",
+          base::DictValue().Set("lease", lease_).Set("phrase", wake_phrase_))) {
+    return false;
+  }
+  for (int i = 0; i < 4 && !orb_actions_.empty(); ++i) {
+    auto action = std::move(orb_actions_.front());
+    orb_actions_.pop_front();
+    auto reply = request.Run("surface.orb.transition",
+                             base::DictValue()
+                                 .Set("label", "magician-notch-orb")
+                                 .Set("lease", surface_lease_)
+                                 .Set("transition", std::move(action)));
+    if (!reply) {
+      return false;
+    }
+  }
+  return true;
+}
+
+void VoiceCheckpoint::OnOrbControl(std::string_view command,
+                                   const base::DictValue& payload) {
+  if (command == "orb_dock_placement" || command == "orb_reset_home") {
+    if (!orb_settings_) {
+      orb_settings_.emplace();
+    }
+    orb_settings_->dock_y = payload.FindDouble("dock_y");
+    orb_settings_->reset_placement = command == "orb_reset_home";
+  } else if (command == "orb_cancel_conversation" ||
+             command == "end_live_ptt") {
+    pending_cancel_ = true;
+  } else if (command == "orb_start_conversation") {
+    pending_orb_start_ = true;
+  } else if (command == "orb_disarm" || command == "orb_pause_one_hour") {
+    pending_orb_start_ = false;
+    const bool pause = command == "orb_pause_one_hour";
+    pending_cancel_ = true;
+    pending_disarm_ = wake_suppressed_ = pause;
+    pause_deadline_ =
+        pause ? base::TimeTicks::Now() + base::Hours(1) : base::TimeTicks();
+    if (!pause) {
+      if (!orb_settings_) {
+        orb_settings_.emplace();
+      }
+      orb_settings_->enabled = false;
+    }
+    OrbAction(pause ? "pause" : "disarm");
+  } else if (command == "orb_rearm" || command == "orb_resume") {
+    pause_deadline_ = {};
+    wake_suppressed_ = false;
+    pending_arm_ = true;
+    if (command == "orb_rearm") {
+      if (!orb_settings_) {
+        orb_settings_.emplace();
+      }
+      orb_settings_->enabled = true;
+    }
+    OrbAction(command == "orb_resume" ? "resume" : "arm");
+  } else if (command == "toggle_live_ptt_mute") {
+    input_muted_ = !input_muted_;
+    Control(input_muted_ ? VoiceControl::kMuteInput
+                         : VoiceControl::kUnmuteInput);
+  } else if (command == "toggle_voice_output_mute") {
+    if (const auto document = settings::ReadConfigFile(
+            settings::ConfigPathForHome(base::GetHomeDir(), "macos"))) {
+      if (const auto config = settings::ReadVoiceSettings(*document)) {
+        output_muted_ = config->output_muted;
+      }
+    }
+    output_muted_ =
+        !(orb_settings_ ? orb_settings_->output_muted.value_or(output_muted_)
+                        : output_muted_);
+    if (!orb_settings_) {
+      orb_settings_.emplace();
+    }
+    orb_settings_->output_muted = output_muted_;
+    Control(output_muted_ ? VoiceControl::kMuteOutput
+                          : VoiceControl::kUnmuteOutput);
+  } else if (command == "interrupt_live_ptt") {
+    Control(VoiceControl::kInterrupt);
+  }
 }
 
 void VoiceCheckpoint::Control(VoiceControl control) {
@@ -433,6 +588,14 @@ void VoiceCheckpoint::ReceiveNoteChunk(const base::DictValue& payload) {
 
 void VoiceCheckpoint::OnEvent(const Message& message) {
   const std::string* lease = message.payload.FindString("lease");
+  if (message.name == "voice.orb.control") {
+    const auto* command = message.payload.FindString("command");
+    if (lease && !surface_lease_.empty() && *lease == surface_lease_ &&
+        command) {
+      OnOrbControl(*command, message.payload);
+    }
+    return;
+  }
   if (!active_ || !lease || *lease != lease_) {
     return;
   }
@@ -449,7 +612,8 @@ void VoiceCheckpoint::OnEvent(const Message& message) {
     ReceiveNoteChunk(message.payload);
   } else if (duty_ == "speech" && message.name == "voice.transcript") {
     const auto* transcript = message.payload.FindString("transcript");
-    if (show_transcript_ && transcript && transcript->size() <= 8 * 1024) {
+    if (!surface_lease_.empty() && transcript &&
+        transcript->size() <= 8 * 1024) {
       pending_transcript_ = *transcript;
     }
   } else if (duty_ == "speech" && message.name == "voice.error") {
@@ -458,7 +622,10 @@ void VoiceCheckpoint::OnEvent(const Message& message) {
     pending_cancel_ = true;
   } else if (message.name == "voice.state" && capturing_ && transport_) {
     const auto* state = message.payload.FindString("state");
-    if (state && *state == "released") {
+    if (state && (*state == "capturing" || *state == "recording")) {
+      OrbAction("listening");
+    } else if (state && *state == "released") {
+      OrbAction("thinking");
       capturing_ = false;
       if (!transport_->Release(base::TimeTicks::Now() + kVoiceIo)) {
         pending_cancel_ = true;

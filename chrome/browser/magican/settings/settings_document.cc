@@ -755,6 +755,91 @@ std::optional<VoiceSettings> ReadVoiceSettings(std::string_view on_disk) {
   return settings;
 }
 
+std::optional<double> ReadOrbDockY(std::string_view on_disk) {
+  if (on_disk.size() > kMaxSettingsDocumentBytes) {
+    return std::nullopt;
+  }
+  auto doc = Parser(std::string(on_disk)).Parse();
+  if (!doc || DuplicateFields(*doc)) {
+    return std::nullopt;
+  }
+  const auto* dock = FindField(*doc, "orb", "dock_y");
+  double fraction = 0;
+  if (!dock || !base::StringToDouble(RawValue(*doc, *dock), &fraction) ||
+      !std::isfinite(fraction) || fraction < 0 || fraction > 1) {
+    return std::nullopt;
+  }
+  return fraction;
+}
+
+std::optional<std::string> ApplyOrbSettingsPatch(
+    std::string_view on_disk,
+    const OrbSettingsPatch& patch) {
+  if (on_disk.size() > kMaxSettingsDocumentBytes ||
+      (patch.dock_y && (!std::isfinite(*patch.dock_y) || *patch.dock_y < 0 ||
+                        *patch.dock_y > 1))) {
+    return std::nullopt;
+  }
+  std::string next(on_disk);
+  const auto apply = [&next](const char* section, const char* key,
+                             const std::optional<std::string>& value) {
+    auto doc = Parser(next).Parse();
+    if (!doc || DuplicateFields(*doc) || DisallowedApiKeysShape(*doc)) {
+      return false;
+    }
+    if (const auto* existing = FindField(*doc, section, key)) {
+      if (value) {
+        next.replace(existing->value_begin,
+                     existing->value_end - existing->value_begin, *value);
+      } else {
+        const size_t previous =
+            existing->value_begin == 0
+                ? std::string::npos
+                : next.rfind('\n', existing->value_begin - 1);
+        const size_t start = previous == std::string::npos ? 0 : previous + 1;
+        const size_t line_end = next.find('\n', existing->value_end);
+        next.erase(start, line_end == std::string::npos ? std::string::npos
+                                                        : line_end + 1 - start);
+      }
+    } else if (value) {
+      const std::string assignment = std::string(key) + " = " + *value + "\n";
+      if (const auto* table = FindSection(*doc, section);
+          table && !table->array_table) {
+        const size_t index = table->end;
+        next.insert(index, index && next[index - 1] != '\n' ? "\n" + assignment
+                                                            : assignment);
+      } else if (!FindKey(*doc, "", section)) {
+        if (!next.empty() && next.back() != '\n') {
+          next.push_back('\n');
+        }
+        next.append("[" + std::string(section) + "]\n" + assignment);
+      } else {
+        return false;
+      }
+    }
+    return true;
+  };
+  if (patch.reset_placement) {
+    for (const auto* field :
+         {"resting_x", "resting_y", "expanded_x", "expanded_y", "dock_y"}) {
+      if (!apply("orb", field, std::nullopt)) {
+        return std::nullopt;
+      }
+    }
+  }
+  if ((patch.enabled &&
+       !apply("orb", "enabled", *patch.enabled ? "true" : "false")) ||
+      (patch.output_muted && !apply("voice", "output_muted",
+                                    *patch.output_muted ? "true" : "false")) ||
+      (patch.dock_y &&
+       !apply("orb", "dock_y", base::NumberToString(*patch.dock_y))) ||
+      next.size() > kMaxSettingsDocumentBytes ||
+      !SettingsForCaller(next).has_value()) {
+    return std::nullopt;
+  }
+  return next;
+}
+
 std::optional<AssistPolicy> ReadAssistPolicy(std::string_view on_disk) {
   if (on_disk.size() > kMaxSettingsDocumentBytes) {
     return std::nullopt;
