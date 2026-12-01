@@ -206,5 +206,18 @@ TEST(MagicanAppPathTest, DecideAttentionDeepLink) {
             AttentionDeepLinkAction::kOpenInTab);
 }
 
+TEST(MagicanAppPathTest, MayRaiseTabOnLeave) {
+  // The user is with the window: any leave may raise a tab.
+  EXPECT_TRUE(MayRaiseTabOnLeave(/*user_with_window=*/true, std::nullopt, 7));
+  EXPECT_TRUE(MayRaiseTabOnLeave(/*user_with_window=*/true, 3, 7));
+  // The request's own load leaving (a server redirect to /login) while its
+  // exception stands, even though the window is not active.
+  EXPECT_TRUE(MayRaiseTabOnLeave(/*user_with_window=*/false, 7, 7));
+  // Any other navigation of a window the user is not with: never.
+  EXPECT_FALSE(MayRaiseTabOnLeave(/*user_with_window=*/false, 3, 7));
+  // No exception: it lapsed, the load committed, or the window closed.
+  EXPECT_FALSE(MayRaiseTabOnLeave(/*user_with_window=*/false, std::nullopt, 7));
+}
+
 }  // namespace
 }  // namespace magican::shell

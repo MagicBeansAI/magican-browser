@@ -5,6 +5,7 @@
 #ifndef CHROME_BROWSER_MAGICAN_SHELL_MAGICAN_APP_PATH_H_
 #define CHROME_BROWSER_MAGICAN_SHELL_MAGICAN_APP_PATH_H_
 
+#include <cstdint>
 #include <optional>
 #include <string>
 #include <string_view>
@@ -83,6 +84,16 @@ enum class AttentionDeepLinkAction {
 // drained its startup links (-applicationDidFinishLaunching:).
 AttentionDeepLinkAction DecideAttentionDeepLink(bool shell_has_profile,
                                                 bool browser_startup_complete);
+
+// Whether the attention page leaving its routes through navigation
+// `leaving_navigation_id` may raise a tab. Only while the user is with the
+// window (`user_with_window`: it is shown and active), or when that
+// navigation is the load an Open() request started and that request's
+// exception still stands (`fresh_open_navigation_id`; macOS may have refused
+// the request's activation). Any later navigation needs the user.
+bool MayRaiseTabOnLeave(bool user_with_window,
+                        std::optional<int64_t> fresh_open_navigation_id,
+                        int64_t leaving_navigation_id);
 
 // The window bounds for the attention window's first show: the page at its
 // default size, shrunk to fit `work_area` but never below the minimum, plus

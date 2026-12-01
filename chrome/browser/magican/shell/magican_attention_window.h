@@ -5,6 +5,7 @@
 #ifndef CHROME_BROWSER_MAGICAN_SHELL_MAGICAN_ATTENTION_WINDOW_H_
 #define CHROME_BROWSER_MAGICAN_SHELL_MAGICAN_ATTENTION_WINDOW_H_
 
+#include <cstdint>
 #include <memory>
 #include <optional>
 #include <string>
@@ -12,6 +13,7 @@
 #include "base/memory/raw_ptr.h"
 #include "base/memory/weak_ptr.h"
 #include "base/scoped_observation.h"
+#include "base/timer/timer.h"
 #include "content/public/browser/web_contents_delegate.h"
 #include "content/public/browser/web_contents_observer.h"
 #include "ui/gfx/geometry/rect.h"
@@ -138,17 +140,21 @@ class MagicanAttentionWindow : public content::WebContentsDelegate,
  private:
   void EnsureWebContents();
   void EnsureWidget();
-  void Load(const GURL& url);
+  // Starts loading `url`; returns the navigation's id, if it started.
+  std::optional<int64_t> Load(const GURL& url);
   // Opens `url` in a regular tab of the window's profile.
   void OpenInBrowser(const GURL& url);
-  // The page left the attention routes: `url` continues in a tab and the
+  // The page left the attention routes through navigation `navigation_id`:
+  // `url` continues in a tab if MayRaiseTabOnLeave() allows it, and the
   // window closes, quiet, until the next request loads it again.
-  void LeaveAttention(const GURL& url);
-  // Whether leaving the attention routes may raise a tab: only while the
-  // user is with the window, meaning it is active or a request just opened
-  // it and the user has not moved away yet. A closed, minimised, hidden or
-  // background window never raises one (self r1 Important; r2 I1, I2).
+  void LeaveAttention(const GURL& url, int64_t navigation_id);
+  // Whether the user is with the window: it is shown and active. A closed,
+  // minimised, hidden or background window never raises a tab (self r1
+  // Important; r2 I1, I2). IsVisible() stays true on another Space or behind
+  // other apps; activation is what says the user is here.
   bool MayHandOff() const;
+  // Drops the foreground exception of the last Open().
+  void ClearFreshOpen();
   void ResetWebContents();
   // True for an http(s) /attention or /approvals URL on the UI origin. False
   // until the origin is known from the window's own load.
@@ -164,9 +170,14 @@ class MagicanAttentionWindow : public content::WebContentsDelegate,
   std::unique_ptr<views::WidgetDelegate> widget_delegate_;
   std::unique_ptr<views::Widget> widget_;
   raw_ptr<views::WebView> web_view_ = nullptr;
-  // Set by Open(), cleared when the window loses activation or goes away:
-  // a request whose activation macOS refused still gets its tab.
-  bool fresh_open_ = false;
+  // The load the last Open() started. While set, that navigation leaving the
+  // attention routes (a server redirect to /login, say) may raise a tab even
+  // though macOS refused the request's activation. Cleared when that load
+  // commits, when the window loses activation, closes or loses its contents,
+  // when a new Open() replaces it, and after kFreshOpenLifespan (X1 swap r1,
+  // I3).
+  std::optional<int64_t> fresh_open_navigation_id_;
+  base::OneShotTimer fresh_open_timer_;
   base::ScopedObservation<views::Widget, views::WidgetObserver>
       widget_observation_{this};
 

@@ -186,6 +186,12 @@ AttentionDeepLinkAction DecideAttentionDeepLink(bool shell_has_profile,
                                   : AttentionDeepLinkAction::kHold;
 }
 
+bool MayRaiseTabOnLeave(bool user_with_window,
+                        std::optional<int64_t> fresh_open_navigation_id,
+                        int64_t leaving_navigation_id) {
+  return user_with_window || fresh_open_navigation_id == leaving_navigation_id;
+}
+
 gfx::Rect ComputeAttentionWindowBounds(const gfx::Rect& work_area,
                                        const gfx::Size& frame) {
   const int page_width = std::max(

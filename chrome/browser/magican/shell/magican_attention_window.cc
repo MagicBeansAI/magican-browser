@@ -10,6 +10,7 @@
 #include "base/location.h"
 #include "base/memory/scoped_refptr.h"
 #include "base/task/sequenced_task_runner.h"
+#include "base/time/time.h"
 #include "build/build_config.h"
 #include "chrome/browser/file_select_helper.h"
 #include "chrome/browser/magican/shell/magican_app_path.h"
@@ -38,6 +39,14 @@ namespace {
 
 // Desktop's ATTENTION_WINDOW_TITLE (tray.rs:1023).
 constexpr char16_t kTitle[] = u"Magican — Needs You";
+
+// How long an Open() request's load may still raise a tab without the user
+// at the window. Blink's transient user activation lasts as long
+// (kActivationLifespan, third_party/blink/public/common/frame/
+// user_activation_state.h): long enough for a slow network round trip (the
+// server's redirect to /login), short enough that a page left alone does not
+// act for the user.
+constexpr base::TimeDelta kFreshOpenLifespan = base::Seconds(5);
 
 // The page, kept between Desktop's minimum and maximum sizes while the user
 // resizes the window. The client view takes its size limits from here.
@@ -112,7 +121,7 @@ MagicanAttentionWindow* MagicanAttentionWindow::FromWebContents(
 void MagicanAttentionWindow::Open(const GURL& url) {
   EnsureWebContents();
   // Every request loads its item, as Desktop navigates its reused window.
-  Load(url);
+  const std::optional<int64_t> navigation_id = Load(url);
   EnsureWidget();
   if (widget_->IsMinimized()) {
     widget_->Restore();
@@ -120,10 +129,18 @@ void MagicanAttentionWindow::Open(const GURL& url) {
   widget_->Show();
   widget_->Activate();
   web_contents_->Focus();
-  fresh_open_ = true;
+  // The user asked for this window, so its load may hand off to a tab even
+  // if macOS refused the activation; this request replaces any earlier one.
+  ClearFreshOpen();
+  if (navigation_id) {
+    fresh_open_navigation_id_ = navigation_id;
+    fresh_open_timer_.Start(FROM_HERE, kFreshOpenLifespan, this,
+                            &MagicanAttentionWindow::ClearFreshOpen);
+  }
 }
 
 void MagicanAttentionWindow::Close() {
+  ClearFreshOpen();
   if (widget_ && !widget_->IsClosed()) {
     widget_->Close();
   }
@@ -156,7 +173,8 @@ bool MagicanAttentionWindow::AllowNavigation(content::NavigationHandle& handle,
   if (handle.IsInPrimaryMainFrame() && url.SchemeIsHTTPOrHTTPS()) {
     base::SequencedTaskRunner::GetCurrentDefault()->PostTask(
         FROM_HERE, base::BindOnce(&MagicanAttentionWindow::LeaveAttention,
-                                  weak_factory_.GetWeakPtr(), url));
+                                  weak_factory_.GetWeakPtr(), url,
+                                  handle.GetNavigationId()));
   }
   return false;
 }
@@ -281,6 +299,11 @@ void MagicanAttentionWindow::DidFinishNavigation(
   }
   // Error pages commit with the URL that failed; the next request retries.
   if (IsAttentionUrl(url) || !url.SchemeIsHTTPOrHTTPS()) {
+    // The request's own load has landed: from here on only the user's
+    // presence lets the page raise a tab (X1 swap r1, I3).
+    if (fresh_open_navigation_id_ == navigation_handle->GetNavigationId()) {
+      ClearFreshOpen();
+    }
     return;
   }
   // A same-document route change (SvelteKit's goto) to /chat, a thread, or
@@ -288,7 +311,8 @@ void MagicanAttentionWindow::DidFinishNavigation(
   // Not from inside the observer call.
   base::SequencedTaskRunner::GetCurrentDefault()->PostTask(
       FROM_HERE, base::BindOnce(&MagicanAttentionWindow::LeaveAttention,
-                                weak_factory_.GetWeakPtr(), url));
+                                weak_factory_.GetWeakPtr(), url,
+                                navigation_handle->GetNavigationId()));
 }
 
 void MagicanAttentionWindow::PrimaryMainFrameRenderProcessGone(
@@ -298,16 +322,19 @@ void MagicanAttentionWindow::PrimaryMainFrameRenderProcessGone(
 }
 
 bool MagicanAttentionWindow::MayHandOff() const {
-  // IsVisible() stays true on another Space or behind other apps; activation
-  // is what says the user is here (self r2 I2).
-  return widget_ && !widget_->IsClosed() &&
-         (widget_->IsActive() || fresh_open_);
+  return widget_ && !widget_->IsClosed() && widget_->IsActive();
+}
+
+void MagicanAttentionWindow::ClearFreshOpen() {
+  fresh_open_navigation_id_.reset();
+  fresh_open_timer_.Stop();
 }
 
 void MagicanAttentionWindow::OnWidgetActivationChanged(views::Widget* widget,
                                                        bool active) {
+  // The user moved away from a window they had: the request is done with.
   if (!active) {
-    fresh_open_ = false;
+    ClearFreshOpen();
   }
 }
 
@@ -316,7 +343,7 @@ void MagicanAttentionWindow::OnWidgetDestroying(views::Widget* widget) {
   // WebView goes with it; the contents survive, and the widget is rebuilt
   // where it was on the next request.
   last_bounds_ = widget->GetRestoredBounds();
-  fresh_open_ = false;
+  ClearFreshOpen();
   widget_observation_.Reset();
   web_view_ = nullptr;
 }
@@ -391,11 +418,16 @@ void MagicanAttentionWindow::EnsureWidget() {
   widget_observation_.Observe(widget_.get());
 }
 
-void MagicanAttentionWindow::Load(const GURL& url) {
+std::optional<int64_t> MagicanAttentionWindow::Load(const GURL& url) {
   // Browser-initiated, so the magican:// alias resolves to the UI origin.
   content::NavigationController::LoadURLParams load_params{url};
   load_params.transition_type = ui::PAGE_TRANSITION_AUTO_TOPLEVEL;
-  web_contents_->GetController().LoadURLWithParams(load_params);
+  base::WeakPtr<content::NavigationHandle> handle =
+      web_contents_->GetController().LoadURLWithParams(load_params);
+  if (!handle) {
+    return std::nullopt;
+  }
+  return handle->GetNavigationId();
 }
 
 void MagicanAttentionWindow::OpenInBrowser(const GURL& url) {
@@ -408,12 +440,15 @@ void MagicanAttentionWindow::OpenInBrowser(const GURL& url) {
   ::Navigate(&params);
 }
 
-void MagicanAttentionWindow::LeaveAttention(const GURL& url) {
-  // Only a window the user is looking at hands its route to a tab. A closed
-  // window's page keeps polling, and a 401 there sends it to /login; that
-  // must not raise a login tab out of nowhere (self r1, Important). The page
-  // just goes blank, and the next request loads the attention route again.
-  if (MayHandOff()) {
+void MagicanAttentionWindow::LeaveAttention(const GURL& url,
+                                            int64_t navigation_id) {
+  // Only a window the user is looking at, or the load a request just started,
+  // hands its route to a tab. A closed or background window's page keeps
+  // polling, and a 401 there sends it to /login; that must not raise a login
+  // tab out of nowhere (self r1, Important; X1 swap r1, I3). The page just
+  // goes blank, and the next request loads the attention route again.
+  if (MayRaiseTabOnLeave(MayHandOff(), fresh_open_navigation_id_,
+                         navigation_id)) {
     OpenInBrowser(url);
   }
   // Close rather than reload: a page that keeps leaving (signed out, say)
@@ -426,6 +461,7 @@ void MagicanAttentionWindow::LeaveAttention(const GURL& url) {
 }
 
 void MagicanAttentionWindow::ResetWebContents() {
+  ClearFreshOpen();
   if (web_view_) {
     web_view_->SetWebContents(nullptr);
   }
