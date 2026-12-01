@@ -1,0 +1,376 @@
+// Copyright 2026 The Chromium Authors
+// Use of this source code is governed by a BSD-style license that can be
+// found in the LICENSE file.
+
+#include <optional>
+#include <string>
+#include <string_view>
+#include <utility>
+#include <vector>
+
+#include "base/functional/bind.h"
+#include "base/test/task_environment.h"
+#include "base/values.h"
+#include "chrome/browser/magican/signals/ambient_collector.h"
+#include "chrome/browser/magican/signals/whatsapp_call_controller.h"
+#include "chrome/browser/magican/signals/whatsapp_ring.h"
+#include "testing/gtest/include/gtest/gtest.h"
+
+namespace magican::signals {
+
+namespace {
+
+// Records what would go out on the control connection.
+struct FakeLink {
+  bool connected = true;
+  std::vector<std::pair<std::string, base::DictValue>> sent;
+
+  bool Send(std::string_view method, const base::DictValue& params) {
+    if (!connected) {
+      return false;
+    }
+    sent.emplace_back(std::string(method), params.Clone());
+    return true;
+  }
+};
+
+base::DictValue Signal(int n) {
+  base::DictValue signal;
+  signal.Set("signal_id", "s" + std::to_string(n));
+  signal.Set("origin", "https://example.com");
+  return signal;
+}
+
+class FakeCallObserver : public WhatsAppCallController::Observer {
+ public:
+  void OnWhatsAppOfferChanged() override { ++offer_changes; }
+  void OnWhatsAppApply(RingApply decision) override {
+    applied.push_back(decision);
+  }
+
+  int offer_changes = 0;
+  std::vector<RingApply> applied;
+};
+
+RingMessage PageRing(std::string decision,
+                     std::string caller = std::string(),
+                     std::string surface = std::string()) {
+  RingMessage message;
+  message.decision = std::move(decision);
+  message.url = "https://web.whatsapp.com/";
+  message.title = "(161) WhatsApp";
+  message.caller = std::move(caller);
+  message.surface = std::move(surface);
+  return message;
+}
+
+void ExpectPlan(const RingPlan& plan,
+                std::optional<std::string> applied,
+                std::optional<RingApply> apply,
+                bool keep_polling) {
+  EXPECT_EQ(applied, plan.applied);
+  EXPECT_EQ(apply, plan.apply);
+  EXPECT_EQ(keep_polling, plan.keep_polling);
+}
+
+}  // namespace
+
+// Vectors from magicutor/extension/whatsapp_call_ring.test.cjs:71-117.
+TEST(MagicanSignalsTest, PlanRingApplyMatchesTheExtension) {
+  ExpectPlan(PlanRingApply(std::nullopt, "approved"), "join", RingApply::kJoin,
+             true);
+  ExpectPlan(PlanRingApply("approved", "approved"), "join", std::nullopt,
+             false);
+  ExpectPlan(PlanRingApply("join", "approved"), "join", std::nullopt, false);
+  ExpectPlan(PlanRingApply(std::nullopt, "listening"), "listen",
+             RingApply::kListen, true);
+  ExpectPlan(PlanRingApply("listen", "listening"), "listen", std::nullopt,
+             false);
+  ExpectPlan(PlanRingApply(std::nullopt, "leaving"), "leave", RingApply::kLeave,
+             true);
+  ExpectPlan(PlanRingApply("leave", "leaving"), "leave", std::nullopt, true);
+  ExpectPlan(PlanRingApply(std::nullopt, "cancelled"), "cancel",
+             RingApply::kCancel, false);
+  ExpectPlan(PlanRingApply(std::nullopt, "ongoing"), std::nullopt,
+             std::nullopt, true);
+  ExpectPlan(PlanRingApply(std::nullopt, "ignored"), "ignored",
+             RingApply::kIgnore, false);
+  ExpectPlan(PlanRingApply("ignored", "incoming"), std::nullopt, std::nullopt,
+             true);
+  ExpectPlan(PlanRingApply("join", "idle"), std::nullopt, std::nullopt, false);
+}
+
+// whatsAppRingPayload (whatsapp_call_ring.test.cjs:4-69).
+TEST(MagicanSignalsTest, RingReportsKeepThePayloadRules) {
+  base::DictValue report;
+  report.Set("decision", "decline");
+  EXPECT_FALSE(RingMessageFromPage(report));
+  report.Set("decision", 7);
+  EXPECT_FALSE(RingMessageFromPage(report));
+
+  report.Set("decision", "approved");
+  report.Set("url", "https://evil.example/");
+  report.Set("title", "  x \n  y  ");
+  report.Set("caller", std::string(200, 'a'));
+  report.Set("surface", "ringing");
+  std::optional<RingMessage> message = RingMessageFromPage(report);
+  ASSERT_TRUE(message);
+  EXPECT_EQ("", message->url);
+  EXPECT_EQ("x y", message->title);
+  EXPECT_EQ(std::string(kRingTextLimit, 'a'), message->caller);
+  EXPECT_EQ("", message->surface);
+
+  base::DictValue params = RingEventParams(*message, "req-1");
+  EXPECT_EQ("req-1", *params.FindString("requestId"));
+  EXPECT_EQ("approved", *params.FindString("decision"));
+  EXPECT_EQ("https://web.whatsapp.com/", *params.FindString("url"));
+  EXPECT_EQ("x y", *params.FindString("title"));
+  EXPECT_FALSE(params.Find("surface"));
+  EXPECT_FALSE(params.Find("profile"));
+
+  RingMessage incoming = PageRing("incoming");
+  params = RingEventParams(incoming, "req-2");
+  EXPECT_FALSE(params.Find("caller"));
+  EXPECT_EQ("(161) WhatsApp", *params.FindString("title"));
+
+  // Only an attendance decision carries surface, for Magician's prelude.
+  EXPECT_FALSE(RingEventParams(PageRing("cancel", "Ada", "ongoing"), "r")
+                   .Find("surface"));
+  EXPECT_EQ("ongoing", *RingEventParams(PageRing("listen", "Ada", "ongoing"),
+                                        "r")
+                            .FindString("surface"));
+  EXPECT_EQ("Ada", *RingEventParams(PageRing("join", "Ada"), "r")
+                        .FindString("caller"));
+}
+
+TEST(MagicanSignalsTest, AmbientQueueDropsTheOldestPastTwoHundred) {
+  base::test::TaskEnvironment task_environment;
+  FakeLink link;
+  AmbientCollector collector(
+      base::BindRepeating(&FakeLink::Send, base::Unretained(&link)));
+  for (int i = 0; i < 205; ++i) {
+    collector.Enqueue(Signal(i));
+  }
+  EXPECT_EQ(AmbientCollector::kMaxQueue, collector.queue_size());
+
+  collector.Flush();
+  ASSERT_EQ(1u, link.sent.size());
+  EXPECT_EQ(kAmbientSignalsBatchEvent, link.sent[0].first);
+  const base::DictValue& params = link.sent[0].second;
+  EXPECT_EQ(200, params.FindInt("client_queue_depth"));
+  const base::ListValue* signals = params.FindList("signals");
+  ASSERT_TRUE(signals);
+  ASSERT_EQ(AmbientCollector::kBatchSize, signals->size());
+  // The five oldest were dropped, so the batch starts at s5.
+  EXPECT_EQ("s5", *(*signals)[0].GetDict().FindString("signal_id"));
+  EXPECT_EQ(160u, collector.queue_size());
+}
+
+TEST(MagicanSignalsTest, AmbientBatchIsKeptWhenNothingTookIt) {
+  base::test::TaskEnvironment task_environment;
+  FakeLink link;
+  link.connected = false;
+  AmbientCollector collector(
+      base::BindRepeating(&FakeLink::Send, base::Unretained(&link)));
+  collector.Enqueue(Signal(1));
+  collector.Flush();
+  EXPECT_EQ(1u, collector.queue_size());
+  EXPECT_TRUE(collector.ticking());
+
+  link.connected = true;
+  collector.Flush();
+  EXPECT_EQ(0u, collector.queue_size());
+  ASSERT_EQ(1u, link.sent.size());
+  EXPECT_EQ(1, link.sent[0].second.FindInt("client_queue_depth"));
+  EXPECT_FALSE(collector.ticking());
+}
+
+TEST(MagicanSignalsTest, AmbientQueueFlushesEveryThirtySeconds) {
+  base::test::TaskEnvironment task_environment(
+      base::test::TaskEnvironment::TimeSource::MOCK_TIME);
+  FakeLink link;
+  AmbientCollector collector(
+      base::BindRepeating(&FakeLink::Send, base::Unretained(&link)));
+  for (int i = 0; i < 50; ++i) {
+    collector.Enqueue(Signal(i));
+  }
+  task_environment.FastForwardBy(base::Seconds(29));
+  EXPECT_TRUE(link.sent.empty());
+  task_environment.FastForwardBy(base::Seconds(1));
+  ASSERT_EQ(1u, link.sent.size());
+  EXPECT_EQ(10u, collector.queue_size());
+  task_environment.FastForwardBy(AmbientCollector::kFlushPeriod);
+  ASSERT_EQ(2u, link.sent.size());
+  EXPECT_EQ(10, link.sent[1].second.FindInt("client_queue_depth"));
+  EXPECT_EQ(0u, collector.queue_size());
+  EXPECT_FALSE(collector.ticking());
+}
+
+TEST(MagicanSignalsTest, InfoBarLayoutFollowsTheBanner) {
+  InfoBarLayout incoming = InfoBarLayoutFor(OfferKind::kIncoming);
+  EXPECT_EQ(RingChoice::kJoin, incoming.ok);
+  EXPECT_EQ(RingChoice::kListen, incoming.extra);
+  EXPECT_EQ(RingChoice::kCancel, incoming.cancel);
+  EXPECT_EQ(RingChoice::kIgnore, incoming.link);
+  InfoBarLayout ongoing = InfoBarLayoutFor(OfferKind::kOngoing);
+  EXPECT_EQ(RingChoice::kListen, ongoing.ok);
+  EXPECT_FALSE(ongoing.extra);
+  EXPECT_EQ(RingChoice::kCancel, ongoing.cancel);
+  EXPECT_EQ(RingChoice::kIgnore, ongoing.link);
+}
+
+TEST(MagicanSignalsTest, IncomingRingOffersAndReports) {
+  FakeLink link;
+  WhatsAppCallController controller(
+      base::BindRepeating(&FakeLink::Send, base::Unretained(&link)));
+  FakeCallObserver observer;
+  controller.AddObserver(&observer);
+
+  controller.OnPageRing(PageRing("incoming", "Ada"));
+  ASSERT_TRUE(controller.offer());
+  EXPECT_EQ(OfferKind::kIncoming, controller.offer()->kind);
+  EXPECT_EQ("Ada", controller.offer()->caller);
+  EXPECT_TRUE(controller.ShouldShowOffer());
+  EXPECT_TRUE(controller.watching());
+  EXPECT_TRUE(controller.polling());
+  EXPECT_EQ(1, observer.offer_changes);
+  ASSERT_EQ(1u, link.sent.size());
+  EXPECT_EQ(kWhatsAppRingEvent, link.sent[0].first);
+  EXPECT_EQ("incoming", *link.sent[0].second.FindString("decision"));
+  EXPECT_TRUE(link.sent[0].second.FindString("requestId"));
+
+  // The offer shows even when the report cannot go out (background.js:1468).
+  link.connected = false;
+  controller.OnPageRing(PageRing("ongoing", "Bo"));
+  EXPECT_EQ(OfferKind::kOngoing, controller.offer()->kind);
+  EXPECT_TRUE(controller.ShouldShowOffer());
+  controller.RemoveObserver(&observer);
+}
+
+TEST(MagicanSignalsTest, JoinChoiceReportsNotesAndApplies) {
+  FakeLink link;
+  WhatsAppCallController controller(
+      base::BindRepeating(&FakeLink::Send, base::Unretained(&link)));
+  FakeCallObserver observer;
+  controller.AddObserver(&observer);
+  controller.OnPageRing(PageRing("incoming", "Ada"));
+  link.sent.clear();
+
+  const Offer shown = *controller.offer();
+  controller.OnChoice(RingChoice::kJoin, shown);
+  ASSERT_EQ(1u, link.sent.size());
+  const base::DictValue& params = link.sent[0].second;
+  EXPECT_EQ("join", *params.FindString("decision"));
+  EXPECT_EQ("Ada", *params.FindString("caller"));
+  EXPECT_FALSE(params.Find("surface"));
+  EXPECT_FALSE(controller.ShouldShowOffer());
+  EXPECT_EQ("join", controller.applied());
+  ASSERT_EQ(1u, observer.applied.size());
+  EXPECT_EQ(RingApply::kJoin, observer.applied[0]);
+
+  // Magician's view says approved: already applied, nothing more.
+  controller.OnRingPushed("approved");
+  EXPECT_EQ(1u, observer.applied.size());
+  // Observe's Leave: the page hangs up.
+  controller.OnRingPushed("leaving");
+  ASSERT_EQ(2u, observer.applied.size());
+  EXPECT_EQ(RingApply::kLeave, observer.applied[1]);
+  controller.RemoveObserver(&observer);
+}
+
+TEST(MagicanSignalsTest, ChoiceWithoutAConnectionIsNotNoted) {
+  FakeLink link;
+  WhatsAppCallController controller(
+      base::BindRepeating(&FakeLink::Send, base::Unretained(&link)));
+  FakeCallObserver observer;
+  controller.AddObserver(&observer);
+  controller.OnPageRing(PageRing("ongoing", "Ada", "ongoing"));
+  link.connected = false;
+
+  controller.OnChoice(RingChoice::kListen, *controller.offer());
+  // As a failed post: no note, so the offer stays; the tab still applies.
+  EXPECT_TRUE(controller.ShouldShowOffer());
+  EXPECT_FALSE(controller.applied());
+  ASSERT_EQ(1u, observer.applied.size());
+  EXPECT_EQ(RingApply::kListen, observer.applied[0]);
+
+  link.connected = true;
+  controller.OnChoice(RingChoice::kListen, *controller.offer());
+  ASSERT_EQ(2u, link.sent.size());
+  // An ongoing offer's listen carries surface for Magician's prelude.
+  EXPECT_EQ("ongoing", *link.sent.back().second.FindString("surface"));
+  EXPECT_EQ("listen", controller.applied());
+  controller.RemoveObserver(&observer);
+}
+
+TEST(MagicanSignalsTest, IgnoreHidesAndAppliesWithoutReporting) {
+  FakeLink link;
+  WhatsAppCallController controller(
+      base::BindRepeating(&FakeLink::Send, base::Unretained(&link)));
+  FakeCallObserver observer;
+  controller.AddObserver(&observer);
+  controller.OnPageRing(PageRing("incoming", "Ada"));
+  link.sent.clear();
+
+  controller.OnChoice(RingChoice::kIgnore, *controller.offer());
+  EXPECT_TRUE(link.sent.empty());
+  EXPECT_TRUE(controller.dismissed());
+  EXPECT_FALSE(controller.ShouldShowOffer());
+  ASSERT_EQ(1u, observer.applied.size());
+  EXPECT_EQ(RingApply::kIgnore, observer.applied[0]);
+
+  // The same ring again stays dismissed; a new kind offers again.
+  controller.OnPageRing(PageRing("incoming", "Ada"));
+  EXPECT_FALSE(controller.ShouldShowOffer());
+  controller.OnPageRing(PageRing("ongoing", "Ada"));
+  EXPECT_TRUE(controller.ShouldShowOffer());
+  controller.RemoveObserver(&observer);
+}
+
+TEST(MagicanSignalsTest, PushesApplyOnlyWhilePolling) {
+  FakeLink link;
+  WhatsAppCallController controller(
+      base::BindRepeating(&FakeLink::Send, base::Unretained(&link)));
+  FakeCallObserver observer;
+  controller.AddObserver(&observer);
+
+  // Nothing noted yet: a push is not applied (no poll was running).
+  controller.OnRingPushed("approved");
+  EXPECT_TRUE(observer.applied.empty());
+
+  controller.OnPageRing(PageRing("incoming", "Ada"));
+  controller.OnChoice(RingChoice::kCancel, *controller.offer());
+  EXPECT_FALSE(controller.offer());
+  EXPECT_FALSE(controller.watching());
+  ASSERT_EQ(1u, observer.applied.size());
+  // Magician confirms the cancel: already applied, and the poll stops.
+  controller.OnRingPushed("cancelled");
+  EXPECT_EQ(1u, observer.applied.size());
+  EXPECT_FALSE(controller.polling());
+  controller.OnRingPushed("approved");
+  EXPECT_EQ(1u, observer.applied.size());
+  controller.RemoveObserver(&observer);
+}
+
+TEST(MagicanSignalsTest, DormancyStartsFromEmptyState) {
+  FakeLink link;
+  WhatsAppCallController controller(
+      base::BindRepeating(&FakeLink::Send, base::Unretained(&link)));
+  controller.OnPageRing(PageRing("incoming", "Ada"));
+  ASSERT_TRUE(controller.ShouldShowOffer());
+
+  controller.SetDormant(true);
+  EXPECT_FALSE(controller.offer());
+  EXPECT_FALSE(controller.ShouldShowOffer());
+  link.sent.clear();
+  controller.OnPageRing(PageRing("incoming", "Ada"));
+  EXPECT_TRUE(link.sent.empty());
+  EXPECT_FALSE(controller.offer());
+
+  controller.SetDormant(false);
+  EXPECT_FALSE(controller.polling());
+  controller.OnPageRing(PageRing("incoming", "Ada"));
+  EXPECT_TRUE(controller.ShouldShowOffer());
+}
+
+}  // namespace magican::signals

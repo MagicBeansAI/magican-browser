@@ -1,0 +1,88 @@
+// Copyright 2026 The Chromium Authors
+// Use of this source code is governed by a BSD-style license that can be
+// found in the LICENSE file.
+
+#ifndef CHROME_BROWSER_MAGICAN_SIGNALS_WHATSAPP_RING_H_
+#define CHROME_BROWSER_MAGICAN_SIGNALS_WHATSAPP_RING_H_
+
+#include <optional>
+#include <string>
+#include <string_view>
+
+#include "base/values.h"
+
+// Ports of magicutor/extension/whatsapp_call_ring.mjs (meetable_bot
+// a61d33085): the ring report's caps and the ring-view apply plan. No
+// //content deps, so unit tests build without a browser.
+namespace magican::signals {
+
+// Contract browser.sock v1 §14 events.
+inline constexpr char kAmbientSignalsBatchEvent[] =
+    "Magican.ambientSignalsBatch";
+inline constexpr char kWhatsAppRingEvent[] = "Magican.whatsappRing";
+
+// The only origin whose page may report a ring (ring.mjs:48-53).
+inline constexpr char kWhatsAppOrigin[] = "https://web.whatsapp.com";
+inline constexpr char kWhatsAppDefaultUrl[] = "https://web.whatsapp.com/";
+// Title and caller are cut to this many UTF-16 units (ring.mjs:63-69).
+inline constexpr size_t kRingTextLimit = 180;
+
+// One ring report from whatsapp_call_page.js (`notify`, :19-32), or one the
+// browser builds for a choice in the call infobar (background.js:1141-1151).
+struct RingMessage {
+  RingMessage();
+  RingMessage(const RingMessage&);
+  RingMessage& operator=(const RingMessage&);
+  ~RingMessage();
+
+  std::string decision;
+  std::string url;
+  std::string title;
+  std::string caller;
+  // "ongoing" when the report came from an ongoing call, else empty.
+  std::string surface;
+};
+
+// RING_DECISIONS (ring.mjs:8-19).
+bool IsRingDecision(std::string_view decision);
+// Join, approved and listen: the decisions that may start Magician's voice
+// side (ring.mjs:146-149, background.js:1470).
+bool IsAttendanceDecision(std::string_view decision);
+
+// The page's report with whatsAppRingPayload's rules (ring.mjs:55-74):
+// nullopt unless `decision` is a RING_DECISIONS string; the URL kept only
+// when it is WhatsApp Web's; title and caller with whitespace runs collapsed,
+// trimmed and cut to 180. `surface` is kept only as "ongoing".
+std::optional<RingMessage> RingMessageFromPage(const base::DictValue& report);
+
+// The Magican.whatsappRing params for `message` (contract §14):
+// {requestId, decision, url, title, caller?, surface?}. `caller` only when
+// non-empty, as the payload did; `surface` only for an attendance decision
+// from an ongoing call, which Magician's Join/Listen prelude reads
+// (ring.mjs:155-157). The browser never sends `profile`: no page or choice
+// carries one.
+base::DictValue RingEventParams(const RingMessage& message,
+                                std::string_view request_id);
+
+// What the WhatsApp page is told to do (its whatsapp_call_apply message).
+enum class RingApply { kJoin, kListen, kIgnore, kCancel, kLeave };
+
+// planRingApply (ring.mjs:171-196). `applied` is the decision already sent
+// to the WhatsApp tab; join and listen are sent once, and a later ring
+// resets the latch.
+struct RingPlan {
+  RingPlan();
+  RingPlan(const RingPlan&);
+  RingPlan& operator=(const RingPlan&);
+  ~RingPlan();
+
+  std::optional<std::string> applied;
+  std::optional<RingApply> apply;
+  bool keep_polling = false;
+};
+RingPlan PlanRingApply(const std::optional<std::string>& applied,
+                       std::string_view phase);
+
+}  // namespace magican::signals
+
+#endif  // CHROME_BROWSER_MAGICAN_SIGNALS_WHATSAPP_RING_H_
