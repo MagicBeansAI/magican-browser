@@ -150,6 +150,7 @@ void AutomationOverlayLaneObserver::SetControlConnectionAvailable(
 
 void AutomationOverlayLaneObserver::OnLaneStatusChanged(
     const automation::LaneStatus& status) {
+  revoked_statuses_.erase(status.lane);
   pending_controls_.erase(status.lane);
   for (automation::TabKey tab : registry_->OwnedTabs(status.lane)) {
     UpdateTab(tab, status);
@@ -158,14 +159,15 @@ void AutomationOverlayLaneObserver::OnLaneStatusChanged(
 
 void AutomationOverlayLaneObserver::OnLaneStatusCleared(
     const std::string& lane) {
-  pending_controls_.erase(lane);
-  for (automation::TabKey tab : registry_->OwnedTabs(lane)) {
-    ClearTab(tab);
-  }
+  revoked_statuses_.erase(lane);
+  ClearLaneDisplay(lane);
 }
 
 void AutomationOverlayLaneObserver::OnLaneRevoked(const std::string& lane) {
-  OnLaneStatusCleared(lane);
+  if (registry_->observers().GetStatus(lane)) {
+    revoked_statuses_.insert(lane);
+  }
+  ClearLaneDisplay(lane);
 }
 
 void AutomationOverlayLaneObserver::OnLaneConnectionsChanged(
@@ -200,6 +202,7 @@ void AutomationOverlayLaneObserver::UpdateTab(
     automation::TabKey tab,
     const automation::LaneStatus& status) {
   if (!registry_->RunIsOpen(status.lane) ||
+      revoked_statuses_.contains(status.lane) ||
       (status.status == automation::LaneRunStatus::kRunning &&
        registry_->LiveConnections(status.lane) == 0)) {
     ClearTab(tab);
@@ -286,7 +289,8 @@ void AutomationOverlayLaneObserver::RequestControl(
     const std::string& execution_id,
     automation::ExecutionControlAction action) {
   if (!control_connection_available_ || pending_controls_.contains(lane) ||
-      !registry_->RunIsOpen(lane) || !registry_->IsOwned(lane, tab)) {
+      revoked_statuses_.contains(lane) || !registry_->RunIsOpen(lane) ||
+      !registry_->IsOwned(lane, tab)) {
     return;
   }
   const auto* status = registry_->observers().GetStatus(lane);
@@ -310,6 +314,13 @@ void AutomationOverlayLaneObserver::ClearPendingControl(
     const std::string& lane) {
   pending_controls_.erase(lane);
   RefreshLaneControls(lane);
+}
+
+void AutomationOverlayLaneObserver::ClearLaneDisplay(const std::string& lane) {
+  pending_controls_.erase(lane);
+  for (automation::TabKey tab : registry_->OwnedTabs(lane)) {
+    ClearTab(tab);
+  }
 }
 
 void AutomationOverlayLaneObserver::ClearTab(automation::TabKey tab) {

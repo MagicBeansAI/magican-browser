@@ -10,6 +10,7 @@
 #include <vector>
 
 #include "base/functional/bind.h"
+#include "base/run_loop.h"
 #include "base/test/run_until.h"
 #include "base/values.h"
 #include "chrome/browser/magican/automation/lane_registry.h"
@@ -247,6 +248,17 @@ IN_PROC_BROWSER_TEST_F(AutomationOverlayControlsInteractiveTest,
       ControlsFor(second_contents)->GetButtonForTesting(Action::kResume));
   EXPECT_EQ(1u, requests_.size());
   EXPECT_TRUE(registry.observers().GetStatus(kLane));
+
+  registry.GrantLane(kLane);
+  const auto second_key = second->GetHandle().raw_value();
+  registry.DropTab(second_key);
+  ASSERT_TRUE(registry.Own(kLane, second_key));
+  base::RunLoop().RunUntilIdle();
+  EXPECT_FALSE(
+      ControlsFor(second_contents)->GetButtonForTesting(Action::kResume));
+  status.execution_id = "new-grant";
+  registry.observers().SetStatus(status);
+  EXPECT_TRUE(WaitForButton(second_contents, Action::kResume, true));
 }
 
 IN_PROC_BROWSER_TEST_F(AutomationOverlayControlsInteractiveTest,

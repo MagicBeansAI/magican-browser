@@ -9,6 +9,7 @@
 #include <map>
 #include <memory>
 #include <optional>
+#include <set>
 #include <string>
 #include <string_view>
 
@@ -77,6 +78,7 @@ class AutomationOverlayLaneObserver final
                       const std::string& execution_id,
                       automation::ExecutionControlAction action);
   void ClearPendingControl(const std::string& lane);
+  void ClearLaneDisplay(const std::string& lane);
   void ClearTab(automation::TabKey tab);
   const raw_ref<automation::LaneRegistry> registry_;
   std::map<automation::TabKey, DisplayedTab> displayed_tabs_;
@@ -84,6 +86,8 @@ class AutomationOverlayLaneObserver final
   // Genuine status pushes acknowledge requests. Other display updates only
   // re-read this state. A lane has at most one request in flight.
   std::map<std::string, std::unique_ptr<base::OneShotTimer>> pending_controls_;
+  // The registry retains status until closeLane, even when authority ends.
+  std::set<std::string> revoked_statuses_;
   ControlRequestHandler request_control_;
   bool control_connection_available_ = false;
   base::WeakPtrFactory<AutomationOverlayLaneObserver> weak_factory_{this};
