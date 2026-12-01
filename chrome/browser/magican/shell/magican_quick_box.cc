@@ -291,9 +291,19 @@ bool MagicanQuickBox::CheckMediaAccessPermission(
 
 void MagicanQuickBox::DidFinishNavigation(
     content::NavigationHandle* navigation_handle) {
-  if (!navigation_handle->IsInPrimaryMainFrame() ||
-      !navigation_handle->HasCommitted() ||
-      navigation_handle->IsErrorPage()) {
+  if (!navigation_handle->IsInPrimaryMainFrame()) {
+    return;
+  }
+  // The box's own load of /hud failed (the UI server was not up yet, a
+  // network error page, or it never committed): try again on the next show
+  // instead of keeping the failure warm.
+  if (navigation_handle->IsErrorPage() ||
+      (!navigation_handle->HasCommitted() &&
+       !navigation_handle->IsRendererInitiated())) {
+    reload_on_show_ = true;
+    return;
+  }
+  if (!navigation_handle->HasCommitted()) {
     return;
   }
   const GURL& url = navigation_handle->GetURL();
