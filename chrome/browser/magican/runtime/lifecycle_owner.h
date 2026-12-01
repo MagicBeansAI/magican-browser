@@ -23,6 +23,10 @@ namespace magican::runtime {
 // <support>/run/runtime-lifecycle.owner, one line `browser`.
 inline constexpr char kLifecycleOwnerMarker[] = "runtime-lifecycle.owner";
 
+// What every state-changing command answers when the marker does not name
+// the browser (D3), from the service and the setup steps alike.
+inline constexpr char kNotOwnerText[] = "Managed by Magican Desktop";
+
 // True for `browser`, optionally followed by one LF or CRLF. Nothing else.
 bool MarkerNamesBrowser(std::string_view contents);
 

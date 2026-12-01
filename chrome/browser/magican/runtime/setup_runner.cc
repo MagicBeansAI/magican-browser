@@ -33,8 +33,6 @@
 namespace magican::runtime {
 namespace {
 
-// The runtime-lifecycle owner refusal, as RunCommand answers it.
-constexpr char kNotOwner[] = "Managed by Magican Desktop";
 constexpr char kNoNativePackage[] =
     "No compatible native Magician backend package is available";
 // docker info's limit in is_available (container/docker.rs:67-78). Apple's
@@ -97,7 +95,7 @@ base::expected<void, std::string> SaveSelectedConfig(
   // Checked again here: the owner may have changed during the health waits
   // since the command was admitted (self r1 m5).
   if (!BrowserOwnsRuntimeLifecycle(context.support)) {
-    return base::unexpected(kNotOwner);
+    return base::unexpected(kNotOwnerText);
   }
   const base::FilePath path =
       settings::ConfigPathForHome(context.facts.home, "macos");
@@ -263,7 +261,7 @@ ApplyStart StartApplySetup(const SetupSelection& selection,
   ApplyStart start;
   const Context context = ReadContext();
   if (!BrowserOwnsRuntimeLifecycle(context.support)) {
-    start.result = base::unexpected(kNotOwner);
+    start.result = base::unexpected(kNotOwnerText);
     return start;
   }
   base::expected<RuntimeConfig, std::string> configured =
@@ -321,7 +319,7 @@ ApproveStart StartApproveSetup(const ApproveSetupArgs& args,
   ApproveStart start;
   const Context context = ReadContext();
   if (!BrowserOwnsRuntimeLifecycle(context.support)) {
-    start.error = kNotOwner;
+    start.error = kNotOwnerText;
     return start;
   }
   base::expected<RuntimeConfig, std::string> configured =
@@ -444,7 +442,7 @@ SetupResult FinishNativeSetup(const NativeInstall& install,
   }
   const base::FilePath home = HomeDirectory();
   if (!BrowserOwnsRuntimeLifecycle(SupportDirectory(home))) {
-    return base::unexpected(Fail(emit, kNotOwner));
+    return base::unexpected(Fail(emit, kNotOwnerText));
   }
   if (auto written = WriteInstallManifest(
           InstallManifestPath(home),

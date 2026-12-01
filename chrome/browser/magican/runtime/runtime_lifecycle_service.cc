@@ -52,7 +52,6 @@ constexpr base::TimeDelta kHealthTimeout = base::Seconds(2);
 constexpr size_t kMaxHealthBodyBytes = 64 * 1024;
 
 constexpr char kBusy[] = "busy";
-constexpr char kNotOwner[] = "Managed by Magican Desktop";
 // Tauri's answer when it has no container runtime (commands.rs:1817,1842,1864).
 constexpr char kNoRuntime[] = "No runtime available";
 constexpr char kNotAvailable[] = "This command is not available here.";
@@ -313,7 +312,7 @@ Reply RunCommand(LifecycleCommand command, PortConflicts to_free) {
   base::ScopedBlockingCall blocking(FROM_HERE, base::BlockingType::MAY_BLOCK);
   const RuntimeFacts facts = ReadRuntimeFacts();
   if (!BrowserOwnsRuntimeLifecycle(SupportDirectory(facts.home))) {
-    return Reply(base::unexpected(kNotOwner));
+    return Reply(base::unexpected(kNotOwnerText));
   }
   if (command == LifecycleCommand::kFreePorts) {
     // free_ports (commands.rs:1634-1653), with the D6 list.
@@ -465,7 +464,8 @@ void RuntimeLifecycleService::OnLeaseTaken(ReplyCallback callback,
       std::move(work).Run(std::move(callback));
       return;
     case MutationAdmission::kNotOwner:
-      OnCommandDone(std::move(callback), Reply(base::unexpected(kNotOwner)));
+      OnCommandDone(std::move(callback),
+                    Reply(base::unexpected(kNotOwnerText)));
       return;
     case MutationAdmission::kBusy:
       // A mutation in another browser process of this user holds it.
