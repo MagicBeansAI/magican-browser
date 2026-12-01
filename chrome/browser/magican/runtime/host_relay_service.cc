@@ -69,6 +69,13 @@ void RelayMain(base::ScopedFD wake_read) {
     const RelayLockResult lock = owner ? TakeHostRelayLock(support, &relay_lock)
                                        : RelayLockResult::kRefused;
     if (!ShouldRelay(owner, lock)) {
+      // Self r2 n3: an owner that cannot take the lock says why, once.
+      if (owner) {
+        VLOG(1) << "magican relay: not relaying, lock "
+                << (lock == RelayLockResult::kHeldElsewhere
+                        ? "held by another browser process"
+                        : "refused");
+      }
       return;
     }
   }

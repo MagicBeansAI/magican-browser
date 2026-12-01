@@ -396,14 +396,16 @@ void RuntimeLifecycleService::Run(
 void RuntimeLifecycleService::OnCommandDone(ReplyCallback callback,
                                             Reply reply) {
   DCHECK_CALLED_ON_VALID_SEQUENCE(sequence_checker_);
-  // Every child is bounded by the watchdog, so this always runs.
+  // Every child is bounded by the watchdog. Only a hung file read on the
+  // sequence would keep this from running (self r2 n4).
   busy_ = false;
   std::move(callback).Run(std::move(reply));
 }
 
 void RuntimeLifecycleService::OnStatusRead(Reply reply) {
   DCHECK_CALLED_ON_VALID_SEQUENCE(sequence_checker_);
-  // Every child and health check is bounded, so this always runs.
+  // Every child and health check is bounded. A hung file read (a stalled
+  // home volume) would hold the coalescer, as it holds busy_ (self r2 n4).
   status_reads_.Finish(reply);
 }
 

@@ -20,6 +20,10 @@ namespace magican::runtime {
 // the same user, with another --user-data-dir, finds the lock held and
 // never relays. Neither does a test browser: browser_tests run with
 // --test-type, and chrome_browser_main.cc does not start the relay then.
+// ChromeDriver also adds --test-type (=webdriver,
+// chrome/test/chromedriver/chrome_launcher.cc:112), so a browser started by
+// ChromeDriver or Selenium never relays either, even when it owns the
+// runtime lifecycle and no other browser runs.
 void MaybeStartHostRelay();
 
 }  // namespace magican::runtime
