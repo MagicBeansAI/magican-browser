@@ -28,6 +28,7 @@ source_set("core") {
   public_deps = [ "//base" ]
   deps = [
     "//content/public/common",
+    "//crypto",
     "//url",
   ]
 }

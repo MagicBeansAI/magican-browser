@@ -10,7 +10,10 @@
 #include <optional>
 #include <set>
 #include <string>
+#include <string_view>
 #include <vector>
+
+#include "base/time/time.h"
 
 namespace magican::automation {
 
@@ -22,6 +25,19 @@ using TabKey = int32_t;
 enum class Control {
   kAgent,
   kUser,
+};
+
+// Lane authority C (contract v1 draft, out/contract-browser-sock-v1-draft.md):
+// whether a hello or a live connection of a lane may act for it.
+enum class LaneAdmission {
+  // Magician never granted the lane: admitted on the hello's word, as in v0.
+  // Transition only, until every client sends tokens.
+  kUngranted,
+  // The lane is granted and the token matches.
+  kTokenValid,
+  // The lane is granted and the token is missing or wrong, or the lane's
+  // grant was revoked.
+  kRefused,
 };
 
 // Browser-wide lane state, the C++ home of magicutor's THREAD_* statics
@@ -93,6 +109,34 @@ class LaneRegistry {
   // live-connection count is kept: a connection may still be open.
   CloseResult CloseLane(const std::string& lane, bool keep_tabs);
 
+  // Lane capability tokens (lane authority C). Magician grants a lane before
+  // the run's clients connect and hands them the token; a hello for a
+  // granted lane must present it.
+  //
+  // Returns the lane's token, minting one if it has none (idempotent, so a
+  // second grant does not cut off clients holding the first). Clears an
+  // earlier revocation.
+  std::string GrantLane(const std::string& lane);
+  // Drops the lane's token. Until the lane is granted again, no hello for it
+  // is admitted and its live connections lose their authority. Returns
+  // whether the lane had a token.
+  bool RevokeLane(const std::string& lane);
+  // `token` may be null (none presented). Compared in constant time.
+  LaneAdmission AdmitLane(const std::string& lane,
+                          const std::string* token) const;
+
+  // A single-use token for one unscoped connection (SD1 under C: MagicVault
+  // asks Magician per fill). Valid for kUnscopedGrantLifetime from `now`.
+  static constexpr base::TimeDelta kUnscopedGrantLifetime = base::Minutes(1);
+  // At most this many unused unscoped tokens are kept; the oldest goes.
+  static constexpr size_t kMaxUnscopedGrants = 16;
+  std::string GrantUnscoped(base::TimeTicks now);
+  // Spends `token` if it is a live unscoped grant.
+  bool ConsumeUnscoped(std::string_view token, base::TimeTicks now);
+  // Transition: once Magician has granted unscoped access at all, an
+  // unscoped hello needs a token.
+  bool unscoped_requires_token() const { return unscoped_granted_; }
+
  private:
   struct Lane {
     Lane();
@@ -108,8 +152,19 @@ class LaneRegistry {
   Lane* FindLane(const std::string& lane);
   const Lane* FindLane(const std::string& lane) const;
 
+  struct UnscopedGrant {
+    std::string token;
+    base::TimeTicks expires;
+  };
+
   std::map<std::string, Lane> lanes_;
   std::map<TabKey, Control> control_;
+  // Kept apart from lanes_: a grant outlives the lane's tabs and
+  // connections, and a revocation must outlive the grant.
+  std::map<std::string, std::string> lane_tokens_;
+  std::set<std::string> revoked_lanes_;
+  std::vector<UnscopedGrant> unscoped_grants_;
+  bool unscoped_granted_ = false;
 };
 
 }  // namespace magican::automation

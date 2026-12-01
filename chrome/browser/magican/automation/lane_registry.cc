@@ -7,8 +7,27 @@
 #include <algorithm>
 
 #include "base/check_op.h"
+#include "base/containers/span.h"
+#include "base/rand_util.h"
+#include "base/strings/string_number_conversions.h"
+#include "crypto/secure_util.h"
 
 namespace magican::automation {
+
+namespace {
+
+constexpr size_t kTokenBytes = 32;
+
+std::string MintToken() {
+  return base::HexEncodeLower(base::RandBytesAsVector(kTokenBytes));
+}
+
+bool TokensEqual(std::string_view a, std::string_view b) {
+  return a.size() == b.size() &&
+         crypto::SecureMemEqual(base::as_byte_span(a), base::as_byte_span(b));
+}
+
+}  // namespace
 
 LaneRegistry::Lane::Lane() = default;
 LaneRegistry::Lane::Lane(const Lane&) = default;
@@ -189,6 +208,57 @@ LaneRegistry::CloseResult LaneRegistry::CloseLane(const std::string& lane,
     lanes_.erase(lane);
   }
   return result;
+}
+
+std::string LaneRegistry::GrantLane(const std::string& lane) {
+  revoked_lanes_.erase(lane);
+  auto [it, inserted] = lane_tokens_.try_emplace(lane);
+  if (inserted) {
+    it->second = MintToken();
+  }
+  return it->second;
+}
+
+bool LaneRegistry::RevokeLane(const std::string& lane) {
+  revoked_lanes_.insert(lane);
+  return lane_tokens_.erase(lane) > 0;
+}
+
+LaneAdmission LaneRegistry::AdmitLane(const std::string& lane,
+                                      const std::string* token) const {
+  if (revoked_lanes_.contains(lane)) {
+    return LaneAdmission::kRefused;
+  }
+  auto it = lane_tokens_.find(lane);
+  if (it == lane_tokens_.end()) {
+    // A token for a lane nobody granted is wrong, not a bonus.
+    return token ? LaneAdmission::kRefused : LaneAdmission::kUngranted;
+  }
+  return token && TokensEqual(*token, it->second) ? LaneAdmission::kTokenValid
+                                                  : LaneAdmission::kRefused;
+}
+
+std::string LaneRegistry::GrantUnscoped(base::TimeTicks now) {
+  std::erase_if(unscoped_grants_, [now](const UnscopedGrant& grant) {
+    return grant.expires <= now;
+  });
+  if (unscoped_grants_.size() >= kMaxUnscopedGrants) {
+    unscoped_grants_.erase(unscoped_grants_.begin());
+  }
+  unscoped_granted_ = true;
+  unscoped_grants_.push_back({MintToken(), now + kUnscopedGrantLifetime});
+  return unscoped_grants_.back().token;
+}
+
+bool LaneRegistry::ConsumeUnscoped(std::string_view token,
+                                   base::TimeTicks now) {
+  for (auto it = unscoped_grants_.begin(); it != unscoped_grants_.end(); ++it) {
+    if (it->expires > now && TokensEqual(token, it->token)) {
+      unscoped_grants_.erase(it);
+      return true;
+    }
+  }
+  return false;
 }
 
 }  // namespace magican::automation

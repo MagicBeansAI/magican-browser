@@ -4,6 +4,7 @@
 
 #include "chrome/browser/magican/automation/lane_registry.h"
 
+#include <string>
 #include <vector>
 
 #include "testing/gtest/include/gtest/gtest.h"
@@ -181,6 +182,74 @@ TEST(MagicanLaneRegistryTest, BindingIsExclusive) {
   EXPECT_FALSE(registry.BoundTab("b"));
   // Rebinding within the same lane is fine.
   EXPECT_TRUE(registry.Bind("a", 7));
+}
+
+// Lane authority C: a granted lane admits only its token.
+TEST(MagicanLaneRegistryTest, GrantedLaneNeedsItsToken) {
+  LaneRegistry registry;
+  EXPECT_EQ(LaneAdmission::kUngranted, registry.AdmitLane("a", nullptr));
+  const std::string token = registry.GrantLane("a");
+  EXPECT_EQ(64u, token.size());
+  // Idempotent: clients holding the first token keep working.
+  EXPECT_EQ(token, registry.GrantLane("a"));
+  EXPECT_EQ(LaneAdmission::kTokenValid, registry.AdmitLane("a", &token));
+  EXPECT_EQ(LaneAdmission::kRefused, registry.AdmitLane("a", nullptr));
+  const std::string wrong(64, '0');
+  EXPECT_EQ(LaneAdmission::kRefused, registry.AdmitLane("a", &wrong));
+  // Another lane's token does not open this one, and a token for a lane
+  // nobody granted is refused rather than ignored.
+  const std::string other = registry.GrantLane("b");
+  EXPECT_NE(token, other);
+  EXPECT_EQ(LaneAdmission::kRefused, registry.AdmitLane("a", &other));
+  EXPECT_EQ(LaneAdmission::kRefused, registry.AdmitLane("c", &token));
+}
+
+TEST(MagicanLaneRegistryTest, RevokedLaneStaysClosedUntilGrantedAgain) {
+  LaneRegistry registry;
+  const std::string token = registry.GrantLane("a");
+  EXPECT_TRUE(registry.RevokeLane("a"));
+  EXPECT_EQ(LaneAdmission::kRefused, registry.AdmitLane("a", &token));
+  // Revocation does not fall back to the ungranted, claim-only state.
+  EXPECT_EQ(LaneAdmission::kRefused, registry.AdmitLane("a", nullptr));
+  EXPECT_FALSE(registry.RevokeLane("a"));
+  const std::string fresh = registry.GrantLane("a");
+  EXPECT_NE(token, fresh);
+  EXPECT_EQ(LaneAdmission::kTokenValid, registry.AdmitLane("a", &fresh));
+  EXPECT_EQ(LaneAdmission::kRefused, registry.AdmitLane("a", &token));
+}
+
+TEST(MagicanLaneRegistryTest, GrantsOutliveTheLanesTabs) {
+  LaneRegistry registry;
+  const std::string token = registry.GrantLane("a");
+  registry.Own("a", 1);
+  registry.DropTab(1);
+  registry.CloseLane("a", false);
+  EXPECT_EQ(LaneAdmission::kTokenValid, registry.AdmitLane("a", &token));
+}
+
+TEST(MagicanLaneRegistryTest, UnscopedGrantsAreSingleUseAndExpire) {
+  LaneRegistry registry;
+  const base::TimeTicks now = base::TimeTicks() + base::Hours(1);
+  EXPECT_FALSE(registry.unscoped_requires_token());
+  const std::string token = registry.GrantUnscoped(now);
+  EXPECT_TRUE(registry.unscoped_requires_token());
+  EXPECT_FALSE(registry.ConsumeUnscoped("nope", now));
+  EXPECT_TRUE(registry.ConsumeUnscoped(token, now));
+  EXPECT_FALSE(registry.ConsumeUnscoped(token, now));
+
+  const std::string late = registry.GrantUnscoped(now);
+  EXPECT_FALSE(registry.ConsumeUnscoped(
+      late, now + LaneRegistry::kUnscopedGrantLifetime));
+}
+
+TEST(MagicanLaneRegistryTest, UnusedUnscopedGrantsAreBounded) {
+  LaneRegistry registry;
+  const base::TimeTicks now = base::TimeTicks() + base::Hours(1);
+  const std::string first = registry.GrantUnscoped(now);
+  for (size_t i = 0; i < LaneRegistry::kMaxUnscopedGrants; ++i) {
+    registry.GrantUnscoped(now);
+  }
+  EXPECT_FALSE(registry.ConsumeUnscoped(first, now));
 }
 
 }  // namespace
