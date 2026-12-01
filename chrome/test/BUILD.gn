@@ -2913,6 +2913,7 @@ test("unit_tests") {
       "//chrome/browser/apps/app_shim:unit_tests",
       "//chrome/browser/enterprise/connectors/device_trust/key_management/core/mac:unit_tests",
       "//chrome/browser/mac:unit_tests",
+      "//chrome/browser/magican/edge:unit_tests",
       "//chrome/browser/renderer_host:unit_tests",
       "//chrome/browser/ui/cocoa:unit_tests",
       "//chrome/browser/ui/cocoa/test:unit_tests",

@@ -28,11 +28,13 @@
 namespace streaming_client {
 
 // Reusable WebSocket client class that maintains a persistent connection
-// with a service to stream binary protobuf messages.
+// with a service to stream messages.
 class StreamingWebSocketClient
     : public network::mojom::WebSocketHandshakeClient,
       public network::mojom::WebSocketClient {
  public:
+  enum class WireFormat { kProtobuf, kJson };
+
   class Delegate {
    public:
     Delegate() = default;
@@ -41,7 +43,7 @@ class StreamingWebSocketClient
 
     virtual ~Delegate() = default;
 
-    // Called when a full binary message is received from the server.
+    // Called when a full message is received from the server.
     // Note: Delegate callbacks are invoked synchronously from Mojo message
     // handlers. Implementations should post a task if invoking a callback that
     // might destroy the client.
@@ -76,7 +78,8 @@ class StreamingWebSocketClient
   StreamingWebSocketClient(const GURL& service_url,
                            network::NetworkContextGetter network_context_getter,
                            net::NetworkTrafficAnnotationTag traffic_annotation,
-                           Delegate* delegate);
+                           Delegate* delegate,
+                           WireFormat format = WireFormat::kProtobuf);
   ~StreamingWebSocketClient() override;
 
   StreamingWebSocketClient(const StreamingWebSocketClient&) = delete;
@@ -86,7 +89,7 @@ class StreamingWebSocketClient
   // Virtual for testing.
   virtual void Connect();
 
-  // Sends a binary request to the server. If not connected, initiates the
+  // Sends a request to the server. If not connected, initiates the
   // connection automatically and queues the request.
   // Virtual for testing.
   virtual void Send(std::vector<uint8_t> request);
@@ -145,12 +148,14 @@ class StreamingWebSocketClient
   const network::NetworkContextGetter network_context_getter_;
   const net::NetworkTrafficAnnotationTag traffic_annotation_;
   const raw_ptr<Delegate> delegate_;
+  const WireFormat format_;
 
   std::vector<uint8_t> pending_read_data_;
   size_t pending_read_data_index_ = 0;
   bool pending_read_finished_ = false;
 
   std::queue<std::vector<uint8_t>> pending_write_data_;
+  size_t queued_json_bytes_ = 0;
   // Number of bytes of `pending_write_data_.front()` already written to
   // `writable_`. Non-zero only while a message is partially written.
   size_t current_write_offset_ = 0;

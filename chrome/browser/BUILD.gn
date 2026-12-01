@@ -1668,6 +1668,9 @@ source_set("core") {
       "//chrome/browser/magican/settings",
     ]
   }
+  if (is_mac) {
+    deps += [ "//chrome/browser/magican/edge" ]
+  }
 
   if (!is_android || is_desktop_android) {
     deps += [

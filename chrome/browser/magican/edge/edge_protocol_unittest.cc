@@ -1,0 +1,87 @@
+// Copyright 2026 The Chromium Authors
+// Use of this source code is governed by a BSD-style license that can be
+// found in the LICENSE file.
+
+#include "chrome/browser/magican/edge/edge_protocol.h"
+
+#include <variant>
+
+#include "base/files/file_util.h"
+#include "base/files/scoped_temp_dir.h"
+#include "base/json/json_reader.h"
+#include "chrome/browser/magican/edge/edge_host.h"
+#include "testing/gtest/include/gtest/gtest.h"
+
+namespace magican::edge {
+namespace {
+
+constexpr char kInvoke[] = R"({
+  "type":"invoke","body":{
+    "session_id":"session","session_generation":3,"request_id":"id",
+    "idempotency_key":"once","deadline_at_ms":1700000001000,"grant":{
+      "grant_id":"grant","workspace_id":"workspace","device_id":"desktop",
+      "execution_id":"execution","execution_epoch":1,"capability":"host.imessage",
+      "capability_generation":2,"operation":"query","issued_at_ms":1700000000000,
+      "expires_at_ms":1700000002000,"max_request_bytes":65536,
+      "max_response_bytes":2097152},
+    "capability":"host.imessage","operation":"query","payload":{}
+  }})";
+
+TEST(EdgeProtocolTest, BindsGrantToSessionDeviceWorkspaceAndManifest) {
+  auto frame = DecodeServerMessage(kInvoke, 1700000000000);
+  ASSERT_TRUE(frame);
+  auto* invoke = std::get_if<Invocation>(&*frame);
+  ASSERT_TRUE(invoke);
+  const Session session{"session", 3, 1000, 5000, 1};
+  Capability messages{"host.imessage", 2, {"query"}, 65536, 2097152, 2};
+  EXPECT_TRUE(CanDispatch(*invoke, session, "desktop", "workspace", messages));
+  EXPECT_FALSE(CanDispatch(*invoke, session, "desktop", "other", messages));
+  ++messages.generation;
+  EXPECT_FALSE(CanDispatch(*invoke, session, "desktop", "workspace", messages));
+  EXPECT_FALSE(DecodeServerMessage(kInvoke, 1700000001000));
+}
+
+TEST(EdgeProtocolTest, HelloKeepsBrowserCapabilityOff) {
+  const std::vector<Capability> capabilities = {
+      {"browser.cdp", 2, {"command"}, 65536, 2097152, 1},
+      {"host.imessage", 2, {"query"}, 65536, 2097152, 2}};
+  const auto hello = base::JSONReader::ReadDict(
+      EncodeHello("desktop", "workspace", "1", "instance", capabilities),
+      base::JSON_PARSE_RFC);
+  ASSERT_TRUE(hello);
+  const auto* body = hello->FindDict("body");
+  ASSERT_TRUE(body);
+  const auto* manifest = body->FindList("capabilities");
+  ASSERT_TRUE(manifest);
+  ASSERT_EQ(1u, manifest->size());
+  EXPECT_EQ("host.imessage",
+            *(*manifest)[0].GetDict().FindString("capability"));
+  EXPECT_EQ(2, (*manifest)[0].GetDict().FindInt("generation"));
+}
+
+TEST(EdgeProtocolTest, HeartbeatEncodesLargeTimestampAsAnInteger) {
+  const Session session{"session", 3, 1000, 5000, 1};
+  const std::string heartbeat = EncodeHeartbeat(session, 1700000000000);
+  EXPECT_NE(std::string::npos, heartbeat.find("\"sent_at_ms\":1700000000000}"));
+  EXPECT_EQ(std::string::npos, heartbeat.find("1700000000000.0"));
+}
+
+TEST(EdgeOwnershipTest, RequiresOperatorMarkerAndAnExclusiveLease) {
+  base::ScopedTempDir root;
+  ASSERT_TRUE(root.CreateUniqueTempDir());
+  const auto run = root.GetPath().AppendASCII("run");
+  ASSERT_TRUE(base::CreateDirectory(run));
+  const auto marker = run.AppendASCII("edge-client.owner");
+  EXPECT_FALSE(AcquireEdgeOwnership(root.GetPath()).is_valid());
+  EXPECT_FALSE(base::PathExists(marker));
+  ASSERT_TRUE(base::WriteFile(marker, "browser\n"));
+  ASSERT_TRUE(base::SetPosixFilePermissions(marker, 0600));
+  auto first = AcquireEdgeOwnership(root.GetPath());
+  ASSERT_TRUE(first.is_valid());
+  EXPECT_FALSE(AcquireEdgeOwnership(root.GetPath()).is_valid());
+  first.reset();
+  EXPECT_TRUE(AcquireEdgeOwnership(root.GetPath()).is_valid());
+}
+
+}  // namespace
+}  // namespace magican::edge

@@ -1,0 +1,137 @@
+// Copyright 2026 The Chromium Authors
+// Use of this source code is governed by a BSD-style license that can be
+// found in the LICENSE file.
+
+#ifndef CHROME_BROWSER_MAGICAN_EDGE_EDGE_SERVICE_H_
+#define CHROME_BROWSER_MAGICAN_EDGE_EDGE_SERVICE_H_
+
+#include <cstdint>
+#include <map>
+#include <memory>
+#include <optional>
+#include <string>
+#include <vector>
+
+#include "base/files/file_path.h"
+#include "base/files/scoped_file.h"
+#include "base/memory/raw_ref.h"
+#include "base/memory/weak_ptr.h"
+#include "base/time/time.h"
+#include "base/timer/timer.h"
+#include "chrome/browser/magican/edge/edge_host.h"
+#include "chrome/browser/magican/edge/edge_protocol.h"
+#include "components/streaming_client/streaming_websocket_client.h"
+
+class Profile;
+
+namespace magican::edge {
+
+// Implemented by P2-host band 3. This is the already-authorized read for the
+// legacy service ai.magicbeans.magican.desktop.edge and its origin-keyed
+// account. Background reads must return absent without prompting.
+class EdgeCredentialReader {
+ public:
+  using Callback = base::OnceCallback<void(std::optional<std::string>)>;
+
+  virtual ~EdgeCredentialReader() = default;
+  virtual void ReadAuthorizedEdgeProfile(GURL origin, Callback reply) = 0;
+};
+
+// Populated by the selected normal automation profile's settings and host
+// services. Capability discovery and Keychain authorization belong to their
+// owners. This service accepts snapshots and never creates either owner file.
+struct EdgeConfiguration {
+  base::FilePath runtime_root;
+  GURL origin;
+  uint64_t credential_revision;
+  bool engine_session_active;
+  std::vector<std::string> cua_operations;
+  bool messages_available;
+};
+
+// The band-3 integration owns one instance per selected normal automation
+// profile. Configure on settings, credential, or host readiness changes.
+// Destruction or Configure(std::nullopt) cancels the socket and local calls.
+class EdgeService final
+    : private streaming_client::StreamingWebSocketClient::Delegate {
+ public:
+  EdgeService(EdgeCredentialReader& credentials,
+              network::NetworkContextGetter context,
+              scoped_refptr<network::SharedURLLoaderFactory> host_factory);
+  ~EdgeService() override;
+
+  void Configure(std::optional<EdgeConfiguration> configuration);
+
+ private:
+  struct Profile {
+    std::string device_id;
+    std::string workspace;
+    std::string bearer;
+    std::string access_id;
+    std::string access_secret;
+  };
+  struct Call {
+    Invocation invocation;
+    std::unique_ptr<HostRequest> request;
+  };
+
+  static std::optional<Profile> ReadProfile(const GURL& origin,
+                                            std::optional<std::string> encoded);
+  void AcquireOwnership();
+  void OnOwnership(uint64_t revision, base::ScopedFD lease);
+  void OnProfile(uint64_t revision, std::optional<std::string> encoded);
+  void Connect();
+  void Send(std::string message);
+  void Disconnect();
+  void OnClosed(uint64_t attempt);
+  void ResetConnection();
+  void UpdateCapabilities();
+  void OnInvoke(Invocation invocation);
+  void OnHostReply(std::string request_id,
+                   std::optional<base::Value> payload,
+                   std::string error_code);
+
+  void OnConnected() override;
+  void OnMessage(std::vector<uint8_t> message) override;
+  void OnConnectionError(const std::string& message,
+                         int net_error,
+                         int response_code) override;
+  void OnDropChannel(bool was_clean,
+                     uint16_t code,
+                     const std::string& reason,
+                     std::optional<base::TimeDelta> elapsed) override;
+  void OnError(const std::string& message) override;
+  void OnClose() override;
+  std::vector<network::mojom::HttpHeaderPtr> GetAdditionalHeaders() override;
+
+  const raw_ref<EdgeCredentialReader> credentials_;
+  const network::NetworkContextGetter context_;
+  const scoped_refptr<network::SharedURLLoaderFactory> host_factory_;
+  std::optional<EdgeConfiguration> configuration_;
+  std::optional<Profile> profile_;
+  base::ScopedFD ownership_;
+  std::vector<Capability> capabilities_;
+  uint64_t capability_generation_ = 1;
+  uint64_t settings_revision_ = 0;
+  uint64_t attempt_ = 0;
+  bool ownership_pending_ = false;
+  bool closing_ = false;
+  std::optional<Session> session_;
+  std::unique_ptr<streaming_client::StreamingWebSocketClient> socket_;
+  std::map<std::string, Call> calls_;
+  base::OneShotTimer reconnect_;
+  base::OneShotTimer handshake_timeout_;
+  base::RepeatingTimer heartbeat_;
+  base::TimeDelta backoff_ = base::Seconds(2);
+  base::WeakPtrFactory<EdgeService> weak_factory_{this};
+};
+
+// The band-3 owner calls this for the selected profile and destroys the
+// service before that profile or the credential reader is shut down.
+std::unique_ptr<EdgeService> CreateEdgeServiceForProfile(
+    Profile& profile,
+    EdgeCredentialReader& credentials);
+
+}  // namespace magican::edge
+
+#endif  // CHROME_BROWSER_MAGICAN_EDGE_EDGE_SERVICE_H_
