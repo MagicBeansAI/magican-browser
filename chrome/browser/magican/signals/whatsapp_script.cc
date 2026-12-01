@@ -450,6 +450,10 @@ constexpr std::string_view kWhatsAppScript = R"JS(
       const caller = state.caller;
       retireCall();
       notify('ended', '', caller);
+      // A ring already on screen was reduced against the joined call above
+      // and kept; scan again so it is seen as the new call it is, even if
+      // the page does not change again.
+      schedule();
     }
   }
 
