@@ -115,6 +115,9 @@
 #include "chrome/browser/language_detection/language_detection_model_service_factory.h"
 #include "chrome/browser/lifetime/browser_shutdown.h"
 #include "chrome/browser/loader/keep_alive_request_tracker.h"
+#if BUILDFLAG(IS_MAC)
+#include "chrome/browser/magican/setup/setup_constants.h"
+#endif
 #include "chrome/browser/magican_url.h"
 #include "chrome/browser/media/audio_service_util.h"
 #include "chrome/browser/media/autoplay_policy_status_observer.h"
@@ -941,7 +944,7 @@ bool IsIsolatedWebAppUrl(const GURL& url) {
 }
 #endif
 
-// Magican: The display alias always resolves to an ordinary loopback origin.
+// Magican: Ordinary UI aliases resolve to the loopback app origin.
 GURL GetMagicanUiOrigin() {
   const GURL origin(base::CommandLine::ForCurrentProcess()->GetSwitchValueASCII(
       switches::kMagicanUiOrigin));
@@ -955,6 +958,13 @@ bool HandleMagicanURLRewrite(GURL* url, content::BrowserContext*) {
       chrome::IsMagicanDesktopLink(*url)) {
     return false;
   }
+
+#if BUILDFLAG(IS_MAC)
+  if (*url == GURL(magican::setup::kSetupAlias)) {
+    *url = GURL(magican::setup::kSetupUrl);
+    return true;
+  }
+#endif
 
   // Mirror Desktop's deep_link_path: prepend the host to the path, and use
   // /home for an empty path or root. Preserve query and fragment components.
@@ -980,6 +990,13 @@ bool HandleMagicanURLRewrite(GURL* url, content::BrowserContext*) {
 
 bool HandleMagicanURLReverseRewrite(GURL* url,
                                     content::BrowserContext* browser_context) {
+#if BUILDFLAG(IS_MAC)
+  if (*url == GURL(magican::setup::kSetupUrl)) {
+    *url = GURL(magican::setup::kSetupAlias);
+    return true;
+  }
+#endif
+
   // Returning true with the URL as-is also clears the old virtual URL on a
   // redirect away from the UI origin.
   if (!url->SchemeIsHTTPOrHTTPS() || url->has_username() ||

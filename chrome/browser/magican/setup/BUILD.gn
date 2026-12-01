@@ -1,0 +1,65 @@
+# Copyright 2026 The Chromium Authors
+# Use of this source code is governed by a BSD-style license that can be
+# found in the LICENSE file.
+
+assert(is_mac)
+
+declare_args() {
+  # Absolute path to unified-ui's build-desktop-setup/ output.
+  magican_setup_assets_dir = ""
+}
+
+source_set("constants") {
+  sources = [ "setup_constants.h" ]
+}
+
+action("setup_resources") {
+  script = "generate_resources.py"
+  outputs = [ "$target_gen_dir/setup_resources.h" ]
+  args = [ "--output", rebase_path(outputs[0], root_build_dir) ]
+  if (magican_setup_assets_dir != "") {
+    inputs = [
+      "$magican_setup_assets_dir/index.html",
+      "$magican_setup_assets_dir/setup.css",
+      "$magican_setup_assets_dir/setup.js",
+    ]
+    args += [ "--assets", rebase_path(magican_setup_assets_dir, root_build_dir) ]
+  }
+}
+
+source_set("setup") {
+  sources = [
+    "setup_ui.h",
+    "setup_ui_mac.mm",
+  ]
+  public_deps = [ ":constants" ]
+  deps = [
+    ":setup_resources",
+    "//base",
+    "//chrome/browser/lifetime",
+    "//chrome/browser/profiles:profile",
+    "//chrome/browser/ui/browser_window",
+    "//chrome/browser/ui/browser_window:create_browser_window",
+    "//chrome/browser/ui/navigator",
+    "//chrome/browser/ui/tabs:tab_strip",
+    "//components/prefs",
+    "//content/public/browser",
+    "//content/public/common",
+    "//services/network/public/mojom:mojom_content_security_policy",
+    "//ui/base",
+    "//ui/gfx/geometry",
+    "//url",
+  ]
+  if (magican_setup_assets_dir != "") {
+    deps += [
+      "//chrome/browser/magican/credential",
+      "//chrome/browser/magican/helpers:supervisor",
+    ]
+    defines = [ "MAGICAN_SETUP_WITH_BAND3" ]
+  }
+  frameworks = [
+    "AppKit.framework",
+    "CoreGraphics.framework",
+    "CoreServices.framework",
+  ]
+}

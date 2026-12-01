@@ -59,6 +59,8 @@
 #include "chrome/browser/lifetime/browser_shutdown.h"
 #include "chrome/browser/mac/auth_session_request.h"
 #include "chrome/browser/mac/key_window_notifier.h"
+#include "chrome/browser/magican/setup/setup_constants.h"
+#include "chrome/browser/magican/setup/setup_ui.h"
 #include "chrome/browser/magican_url.h"
 #include "chrome/browser/policy/chrome_browser_policy_connector.h"
 #include "chrome/browser/prefs/incognito_mode_prefs.h"
@@ -2711,6 +2713,22 @@ void OpenStartupTabsInBrowserWithProfile(const StartupTabs& tabs,
     profile = ProfileManager::MaybeForceOffTheRecordMode(
         profile->GetOriginalProfile());
   }
+  StartupTabs ordinary_tabs;
+  bool setup_requested = false;
+  for (const auto& tab : tabs) {
+    if (tab.url == GURL(magican::setup::kSetupAlias)) {
+      setup_requested = true;
+    } else {
+      ordinary_tabs.push_back(tab);
+    }
+  }
+  if (setup_requested) {
+    magican::setup::ShowSetupWindow(profile);
+  }
+  if (ordinary_tabs.empty()) {
+    return;
+  }
+
   // Use FindTabbedBrowser() to ensure URLs open in a normal tabbed browser
   // window, not in PWA/app windows which cannot accept new tabs.
   BrowserWindowInterface* browser =
@@ -2739,7 +2757,7 @@ void OpenStartupTabsInBrowserWithProfile(const StartupTabs& tabs,
                                     : chrome::startup::IsFirstRun::kNo;
   StartupBrowserCreatorImpl launch(base::FilePath(), dummy, first_run);
   launch.OpenTabsInBrowser(browser, chrome::startup::IsProcessStartup::kNo,
-                           tabs, StartupBrowserCreatorImpl::TabOverWrite::kNo);
+                           ordinary_tabs, StartupBrowserCreatorImpl::TabOverWrite::kNo);
 
   // This NTP check should be replaced once https://crbug.com/41261582 is fixed.
   if (startupIndex != TabStripModel::kNoTab &&

@@ -237,7 +237,10 @@ source_set("configs") {
   }
 
   if (is_mac) {
-    deps += [ "//chrome/browser/ui/webui/unexportable_keys_internals" ]
+    deps += [
+      "//chrome/browser/magican/setup",
+      "//chrome/browser/ui/webui/unexportable_keys_internals",
+    ]
   }
 
   if (is_win || is_linux || is_chromeos || is_android) {
