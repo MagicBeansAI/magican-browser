@@ -17,6 +17,7 @@
 #include "base/strings/string_util.h"
 #include "base/values.h"
 #include "chrome/browser/magican/apps_owner/closed_object_json.h"
+#include "chrome/browser/magican/apps_owner/macos_pairing_crypto.h"
 #include "chrome/browser/magican/credential/credential_policy.h"
 #include "crypto/secure_util.h"
 
@@ -128,18 +129,6 @@ std::optional<std::string> CanonicalTargets(std::string_view body) {
   return json;
 }
 
-bool MatchSignature(std::string_view domain,
-                    std::string_view material,
-                    base::span<const uint8_t, 32> key,
-                    std::string_view signature) {
-  credential::Blake3Hasher mac(key);
-  const auto message = base::StrCat({R"([")", domain, R"(",)", material, "]"});
-  mac.Update(base::as_byte_span(message));
-  const std::string expected = mac.FinalHex();
-  return crypto::SecureMemEqual(base::as_byte_span(expected),
-                                base::as_byte_span(signature));
-}
-
 }  // namespace
 
 std::optional<VerifiedMacosPairingProposal> VerifyMacosPairingProposal(
@@ -226,13 +215,13 @@ std::optional<VerifiedMacosPairingProposal> VerifyMacosPairingProposal(
   if (!base::HexStringToSpan(*key_hex, key)) {
     return std::nullopt;
   }
-  const bool verified = MatchSignature(
+  const bool verified = VerifyMacosPairingMac(
       "magician.app-macos-host-pairing.proposal.v1", material, key, *signature);
   crypto::SecureZeroBuffer(key);
   if (!verified ||
       (predecessor &&
-       !MatchSignature("magician.app-macos-host-pairing.rotation.v1", material,
-                       predecessor->signing_key, *rotation))) {
+       !VerifyMacosPairingMac("magician.app-macos-host-pairing.rotation.v1",
+                              material, predecessor->signing_key, *rotation))) {
     return std::nullopt;
   }
   const std::string rotation_json =

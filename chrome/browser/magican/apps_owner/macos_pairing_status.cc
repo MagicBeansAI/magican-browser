@@ -15,8 +15,7 @@
 #include "base/strings/string_util.h"
 #include "base/values.h"
 #include "chrome/browser/magican/apps_owner/closed_object_json.h"
-#include "chrome/browser/magican/credential/credential_policy.h"
-#include "crypto/secure_util.h"
+#include "chrome/browser/magican/apps_owner/macos_pairing_crypto.h"
 
 namespace magican::apps_owner {
 namespace {
@@ -109,20 +108,16 @@ bool VerifyMacosPairingStatus(std::string_view body,
   // The validated tokens and digests contain no JSON escape characters.
   // Field order and explicit nulls match AppMacosHostPairingStatusMaterial.
   const std::string material = base::StrCat(
-      {R"(["magician.app-macos-host-pairing.status.v1",{"schema":")", kSchema,
-       R"(","setup_id":")", binding.setup_id, R"(","generation":)",
-       base::NumberToString(generation), R"(,"key_id":")", binding.key_id,
-       R"(","proposal_digest":")", binding.proposal_digest,
+      {R"({"schema":")", kSchema, R"(","setup_id":")", binding.setup_id,
+       R"(","generation":)", base::NumberToString(generation), R"(,"key_id":")",
+       binding.key_id, R"(","proposal_digest":")", binding.proposal_digest,
        R"(","approval_digest":)", NullableDigest(binding.approval_digest),
        R"(,"finalization_digest":)",
        NullableDigest(binding.finalization_digest), R"(,"issued_at_ms":)",
        base::NumberToString(issued), R"(,"expires_at_ms":)",
-       base::NumberToString(expires), "}]"});
-  credential::Blake3Hasher mac(key);
-  mac.Update(base::as_byte_span(material));
-  const std::string expected = mac.FinalHex();
-  return crypto::SecureMemEqual(base::as_byte_span(expected),
-                                base::as_byte_span(*signature));
+       base::NumberToString(expires), "}"});
+  return VerifyMacosPairingMac("magician.app-macos-host-pairing.status.v1",
+                               material, key, *signature);
 }
 
 }  // namespace magican::apps_owner
