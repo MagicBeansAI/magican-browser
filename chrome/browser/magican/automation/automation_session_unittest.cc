@@ -135,9 +135,6 @@ class FakeHost : public AutomationHost {
     if (!url.SchemeIsHTTPOrHTTPS()) {
       return base::unexpected(BindRefusal::kNotHttp);
     }
-    if (inactive_tabs.contains(tab_id)) {
-      return base::unexpected(BindRefusal::kNotActive);
-    }
     if (!registry_.Bind(lane, tab_id)) {
       return base::unexpected(BindRefusal::kOwnedByAnotherLane);
     }
@@ -207,8 +204,6 @@ class FakeHost : public AutomationHost {
   std::vector<std::pair<std::string, std::vector<TabKey>>> released;
   std::vector<TabKey> closed_tabs;
   std::set<TabKey> unclosable_tabs;
-  // Session ids of tabs that are not their window's active tab.
-  std::set<int> inactive_tabs;
   std::vector<std::unique_ptr<ChannelRecord>> channels;
   bool assist_available = false;
   // Hold contextual-assist replies until a test runs them.
@@ -895,23 +890,6 @@ TEST_F(MagicanAutomationSessionTest, BindTabRefusals) {
   EXPECT_FALSE(host_.registry().IsOwned("thread-1", 6));
   EXPECT_FALSE(host_.registry().IsOwned("thread-1", 7));
   EXPECT_TRUE(host_.registry().IsOwned("thread-2", 8));
-}
-
-// swap-X3-p1panel-fixes I1: a tab that is no longer its window's active tab
-// (a stale #tab= from the side panel) is refused and not bound.
-TEST_F(MagicanAutomationSessionTest, BindTabRefusesATabThatIsNotActive) {
-  host_.AddTab(5, "https://a.example/");
-  host_.inactive_tabs.insert(5);
-  CreateSession(PeerIdentity::Verified("com.magicbeans.magician"));
-  Hello("magician", "null");
-  host_.registry().GrantLane("thread-1");
-  base::DictValue reply = Call(R"({"id":8,"method":"Magican.bindTab",)"
-                               R"("params":{"lane":"thread-1","tabId":5}})");
-  EXPECT_EQ(-32602, ErrorCode(reply));
-  const std::string* message = reply.FindStringByDottedPath("error.message");
-  ASSERT_TRUE(message);
-  EXPECT_EQ("the tab is not the active tab in its window", *message);
-  EXPECT_FALSE(host_.registry().IsOwned("thread-1", 5));
 }
 
 TEST_F(MagicanAutomationSessionTest, OnlyTheControlConnectionBindsTabs) {
