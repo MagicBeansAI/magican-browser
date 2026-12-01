@@ -12,6 +12,7 @@
 #include "chrome/browser/magican/host/forward_table.h"
 #include "chrome/browser/magican/host/host_gateway_request.h"
 #include "chrome/browser/magican/host/host_group3.h"
+#include "chrome/browser/magican/host/host_group4.h"
 #include "chrome/browser/magican/host/token_files.h"
 #include "chrome/browser/magican/settings/settings_document.h"
 #include "testing/gtest/include/gtest/gtest.h"
@@ -167,6 +168,18 @@ TEST(HostGatewayTest, NativeGroup3ValidationKeepsRoutesForwarded) {
     EXPECT_EQ(500, reply->status);
     EXPECT_FALSE(IsCheckedHostRoute("POST", path));
   }
+}
+
+TEST(HostGatewayTest, LegacyAxStaysForwardedAndRejectsInvalidInput) {
+  EXPECT_FALSE(ReplyForHostGroup4("GET", "/host/ax/status", {}));
+  EXPECT_FALSE(ReplyForHostGroup4("POST", "/host/apps/macos/action", "{}"));
+  EXPECT_FALSE(IsCheckedHostRoute("POST", "/host/ax/status"));
+  const auto invalid_path = ReplyForHostGroup4("POST", "/host/ax/-opt", "{}");
+  ASSERT_TRUE(invalid_path);
+  EXPECT_EQ(500, invalid_path->status);
+  const auto invalid_body = ReplyForHostGroup4("POST", "/host/ax/click", "[]");
+  ASSERT_TRUE(invalid_body);
+  EXPECT_EQ(500, invalid_body->status);
 }
 
 TEST(HostGatewayTest, RuntimeRootComesFromDecodedSettings) {

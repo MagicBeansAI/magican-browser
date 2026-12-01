@@ -16,6 +16,8 @@ source_set("host") {
     "host_gateway_service.h",
     "host_group3.cc",
     "host_group3.h",
+    "host_group4.cc",
+    "host_group4.h",
     "host_imessage_query.cc",
     "host_imessage_query.h",
     "host_route_process.cc",
