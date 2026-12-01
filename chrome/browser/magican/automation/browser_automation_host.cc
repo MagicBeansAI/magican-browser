@@ -5,21 +5,32 @@
 #include "chrome/browser/magican/automation/browser_automation_host.h"
 
 #include <algorithm>
+#include <iterator>
 #include <utility>
 
 #include "base/functional/bind.h"
+#include "base/notreached.h"
 #include "base/strings/strcat.h"
 #include "base/strings/utf_string_conversions.h"
 #include "base/task/single_thread_task_runner.h"
 #include "base/version_info/version_info.h"
 #include "chrome/browser/browser_process.h"
 #include "chrome/browser/magican/automation/cookie_scope.h"
+#include "chrome/browser/magican/automation/surface_title.h"
 #include "chrome/browser/magican/automation/tab_attachment.h"
 #include "chrome/browser/magican/automation/url_policy.h"
 #include "chrome/browser/profiles/profile.h"
 #include "chrome/browser/profiles/profile_manager.h"
+#include "chrome/browser/ui/browser_window/public/browser_window_interface.h"
+#include "chrome/browser/ui/browser_window/public/create_browser_window.h"
+#include "chrome/browser/ui/browser_window/public/global_browser_collection.h"
+#include "chrome/browser/ui/browser_window/public/profile_browser_collection.h"
 #include "chrome/browser/ui/navigator/browser_navigator.h"
 #include "chrome/browser/ui/navigator/browser_navigator_params.h"
+#include "chrome/browser/ui/tabs/tab_group_model.h"
+#include "chrome/browser/ui/tabs/tab_strip_model.h"
+#include "components/tab_groups/tab_group_color.h"
+#include "components/tab_groups/tab_group_visual_data.h"
 #include "components/tabs/public/tab_interface.h"
 #include "content/public/browser/devtools_agent_host.h"
 #include "content/public/browser/navigation_handle.h"
@@ -28,9 +39,65 @@
 #include "content/public/browser/web_contents_observer.h"
 #include "ui/base/page_transition_types.h"
 #include "ui/base/window_open_disposition.h"
+#include "ui/gfx/geometry/rect.h"
 #include "url/gurl.h"
 
 namespace magican::automation {
+
+namespace {
+
+// A window of its own is this size (automation_surface.js:25).
+constexpr int kOwnWindowWidth = 1280;
+constexpr int kOwnWindowHeight = 800;
+
+// kGroupColorNames' order, the extension's (automation_surface.js:23).
+constexpr tab_groups::TabGroupColorId kGroupColors[] = {
+    tab_groups::TabGroupColorId::kBlue,   tab_groups::TabGroupColorId::kRed,
+    tab_groups::TabGroupColorId::kYellow, tab_groups::TabGroupColorId::kGreen,
+    tab_groups::TabGroupColorId::kPink,   tab_groups::TabGroupColorId::kPurple,
+    tab_groups::TabGroupColorId::kCyan,   tab_groups::TabGroupColorId::kOrange,
+    tab_groups::TabGroupColorId::kGrey,
+};
+static_assert(std::size(kGroupColors) == kGroupColorNames.size());
+
+// ⏸ while the run waits for the owner, ✓ when it is done; failure clears the
+// mark (extension_messages.js:392-406).
+GroupMark MarkFor(const LaneStatus* status) {
+  if (!status) {
+    return GroupMark::kNone;
+  }
+  switch (status->status) {
+    case LaneRunStatus::kPaused:
+    case LaneRunStatus::kWaitingUser:
+      return GroupMark::kWaiting;
+    case LaneRunStatus::kSucceeded:
+      return GroupMark::kDone;
+    case LaneRunStatus::kRunning:
+    case LaneRunStatus::kWaitingChildren:
+    case LaneRunStatus::kFailed:
+      return GroupMark::kNone;
+  }
+  NOTREACHED();
+}
+
+// The window `contents` is a tab of, and its index there.
+std::optional<std::pair<BrowserWindowInterface*, int>> PlaceOf(
+    content::WebContents* contents) {
+  tabs::TabInterface* tab =
+      contents ? tabs::TabInterface::MaybeGetFromContents(contents) : nullptr;
+  BrowserWindowInterface* window =
+      tab ? tab->GetBrowserWindowInterface() : nullptr;
+  if (!window) {
+    return std::nullopt;
+  }
+  const int index = window->GetTabStripModel()->GetIndexOfTab(tab);
+  if (index == TabStripModel::kNoTab) {
+    return std::nullopt;
+  }
+  return std::make_pair(window, index);
+}
+
+}  // namespace
 
 // Watches one owned tab's WebContents.
 class BrowserAutomationHost::TabWatcher : public content::WebContentsObserver {
@@ -119,8 +186,12 @@ BrowserAutomationHost::BrowserAutomationHost() {
   // the startup profile is loaded: pin it now, not whenever a client first
   // asks. Explicit selection is a C1 decision (see the status file).
   AutomationProfile();
+  registry_.observers().AddStatusObserver(this);
 }
-BrowserAutomationHost::~BrowserAutomationHost() = default;
+
+BrowserAutomationHost::~BrowserAutomationHost() {
+  registry_.observers().RemoveStatusObserver(this);
+}
 
 Profile* BrowserAutomationHost::AutomationProfile() {
   if (profile_) {
@@ -245,19 +316,188 @@ std::optional<TabTarget> BrowserAutomationHost::FindTarget(
 }
 
 std::optional<TabTarget> BrowserAutomationHost::CreateTab(
+    const std::string& lane,
     const std::string& url,
     bool background) {
   Profile* profile = AutomationProfile();
   if (!profile) {
     return std::nullopt;
   }
-  NavigateParams params(profile, GURL(url), ui::PAGE_TRANSITION_AUTO_TOPLEVEL);
-  // TODO(magican): open in the lane's own window or tab group (spec O9, A5).
-  // Until then a task tab always opens in the background of the last active
-  // window, so it never takes the owner's focus; `background` is moot.
-  params.disposition = WindowOpenDisposition::kNewBackgroundTab;
+  // A task tab never takes the owner's focus, so `background` is moot
+  // (actions_tabs_windows.js:92).
+  content::WebContents* contents = nullptr;
+  if (BrowserWindowInterface* window = LiveSurfaceWindow(lane)) {
+    NavigateParams params(window, GURL(url), ui::PAGE_TRANSITION_AUTO_TOPLEVEL);
+    params.disposition = WindowOpenDisposition::kNewBackgroundTab;
+    params.group = surfaces_[lane].group;
+    Navigate(&params);
+    contents = params.navigated_or_inserted_contents;
+  } else {
+    contents = OpenInNewSurface(lane, profile, GURL(url));
+  }
+  return TargetFor(contents);
+}
+
+BrowserWindowInterface* BrowserAutomationHost::LiveSurfaceWindow(
+    const std::string& lane) {
+  auto it = surfaces_.find(lane);
+  if (it == surfaces_.end()) {
+    return nullptr;
+  }
+  BrowserWindowInterface* window =
+      GlobalBrowserCollection::GetInstance()->FindBrowserWithID(
+          it->second.window);
+  // forget_thread_window: a closed window is made again (cdp_proxy.rs:2498).
+  // So is a group the user ungrouped or closed.
+  if (!window || window->GetProfile() != AutomationProfile() ||
+      (it->second.group &&
+       !window->GetTabStripModel()->group_model()->ContainsTabGroup(
+           *it->second.group))) {
+    surfaces_.erase(it);
+    return nullptr;
+  }
+  return window;
+}
+
+content::WebContents* BrowserAutomationHost::OpenInNewSurface(
+    const std::string& lane,
+    Profile* profile,
+    const GURL& url) {
+  // TODO(magican): the lane's surface kind and focus come from
+  // Magican.grantLane (contract v1 §4.1), once C1 approves it; until then
+  // every lane is `auto` and unfocused.
+  //
+  // auto / in_window: a background tab in the owner's last active normal
+  // window, in a new group (automation_surface.js:158-179).
+  BrowserWindowInterface* owner =
+      ProfileBrowserCollection::GetForProfile(profile)->FindTabbedBrowser();
+  if (owner && owner->GetProfile() == profile &&
+      owner->GetTabStripModel()->SupportsTabGroups()) {
+    NavigateParams params(owner, GURL(url), ui::PAGE_TRANSITION_AUTO_TOPLEVEL);
+    params.disposition = WindowOpenDisposition::kNewBackgroundTab;
+    Navigate(&params);
+    content::WebContents* contents = params.navigated_or_inserted_contents;
+    // The tab may have landed in another window (Navigate() picks one that
+    // can take tabs): the surface is where it is.
+    std::optional<tab_groups::TabGroupId> group = GroupNewTab(lane, contents);
+    std::optional<std::pair<BrowserWindowInterface*, int>> place =
+        PlaceOf(contents);
+    if (group && place) {
+      surfaces_[lane] = {place->first->GetSessionID(), group};
+    }
+    return contents;
+  }
+
+  // own_window_group: a 1280x800 window of its own that does not take focus,
+  // its tabs grouped.
+  if (GetBrowserWindowCreationStatusForProfile(*profile) !=
+      BrowserWindowInterface::CreationStatus::kOk) {
+    return nullptr;
+  }
+  BrowserWindowCreateParams create_params(BrowserWindowInterface::TYPE_NORMAL,
+                                          *profile,
+                                          /*from_user_gesture=*/false);
+  create_params.initial_bounds =
+      gfx::Rect(0, 0, kOwnWindowWidth, kOwnWindowHeight);
+  BrowserWindowInterface* window =
+      CreateBrowserWindow(std::move(create_params));
+  if (!window) {
+    return nullptr;
+  }
+  NavigateParams params(window, GURL(url), ui::PAGE_TRANSITION_AUTO_TOPLEVEL);
+  // The window's first tab; the window shows without taking focus.
+  params.disposition = WindowOpenDisposition::kNewForegroundTab;
+  params.window_action = NavigateParams::WindowAction::kShowWindowInactive;
   Navigate(&params);
-  return TargetFor(params.navigated_or_inserted_contents);
+  content::WebContents* contents = params.navigated_or_inserted_contents;
+  LaneSurface surface;
+  surface.window = window->GetSessionID();
+  if (window->GetTabStripModel()->SupportsTabGroups()) {
+    surface.group = GroupNewTab(lane, contents);
+  }
+  surfaces_[lane] = surface;
+  return contents;
+}
+
+std::optional<tab_groups::TabGroupId> BrowserAutomationHost::GroupNewTab(
+    const std::string& lane,
+    content::WebContents* contents) {
+  std::optional<std::pair<BrowserWindowInterface*, int>> place =
+      PlaceOf(contents);
+  if (!place) {
+    return std::nullopt;
+  }
+  TabStripModel* strip = place->first->GetTabStripModel();
+  if (!strip->SupportsTabGroups()) {
+    return std::nullopt;
+  }
+  const tab_groups::TabGroupId group = strip->AddToNewGroup({place->second});
+  // TODO(magican): the label Magician names in Magican.grantLane (contract
+  // v1 §4.1); until then the default.
+  strip->ChangeTabGroupVisuals(
+      group, tab_groups::TabGroupVisualData(
+                 GroupTitle(DefaultLaneLabel(lane),
+                            MarkFor(registry_.observers().GetStatus(lane))),
+                 kGroupColors[GroupColorIndex(lane)]));
+  return group;
+}
+
+void BrowserAutomationHost::JoinLaneGroup(const std::string& lane,
+                                          tabs::TabInterface* tab) {
+  BrowserWindowInterface* window = LiveSurfaceWindow(lane);
+  if (!window || !surfaces_[lane].group ||
+      tab->GetBrowserWindowInterface() != window) {
+    return;
+  }
+  const int index = window->GetTabStripModel()->GetIndexOfTab(tab);
+  if (index != TabStripModel::kNoTab &&
+      tab->GetGroup() != surfaces_[lane].group) {
+    window->GetTabStripModel()->AddToExistingGroup({index},
+                                                   *surfaces_[lane].group);
+  }
+}
+
+void BrowserAutomationHost::RetitleGroup(const std::string& lane) {
+  BrowserWindowInterface* window = LiveSurfaceWindow(lane);
+  if (!window || !surfaces_[lane].group) {
+    return;
+  }
+  window->GetTabStripModel()->ChangeTabGroupVisuals(
+      *surfaces_[lane].group,
+      tab_groups::TabGroupVisualData(
+          GroupTitle(DefaultLaneLabel(lane),
+                     MarkFor(registry_.observers().GetStatus(lane))),
+          kGroupColors[GroupColorIndex(lane)]));
+}
+
+void BrowserAutomationHost::ReleaseLaneSurface(
+    const std::string& lane,
+    const std::vector<TabKey>& tabs) {
+  BrowserWindowInterface* window = LiveSurfaceWindow(lane);
+  if (window && surfaces_[lane].group) {
+    const tab_groups::TabGroupId group = *surfaces_[lane].group;
+    for (TabKey key : tabs) {
+      tabs::TabInterface* tab = tabs::TabHandle(key).Get();
+      if (!tab || tab->GetBrowserWindowInterface() != window ||
+          tab->GetGroup() != group) {
+        continue;
+      }
+      // Indices move as tabs leave; look each one up afresh.
+      const int index = window->GetTabStripModel()->GetIndexOfTab(tab);
+      if (index != TabStripModel::kNoTab) {
+        window->GetTabStripModel()->RemoveFromGroup({index});
+      }
+    }
+  }
+  surfaces_.erase(lane);
+}
+
+void BrowserAutomationHost::OnLaneStatusChanged(const LaneStatus& status) {
+  RetitleGroup(status.lane);
+}
+
+void BrowserAutomationHost::OnLaneStatusCleared(const std::string& lane) {
+  RetitleGroup(lane);
 }
 
 bool BrowserAutomationHost::CloseTab(TabKey tab) {
@@ -299,9 +539,11 @@ void BrowserAutomationHost::OnPopupOpened(TabKey opener,
     return;
   }
   const TabKey popup_key = popup_tab->GetHandle().raw_value();
-  if (registry_.ClaimPopup(opener, popup_key)) {
+  if (std::optional<std::string> lane =
+          registry_.ClaimPopup(opener, popup_key)) {
     Watch(popup_key, popup);
     RecordCurrentSites(popup_key, popup);
+    JoinLaneGroup(*lane, popup_tab);
   }
 }
 
@@ -319,9 +561,11 @@ void BrowserAutomationHost::TryClaimPendingPopup(
   // Deletes the watcher, which may be the caller.
   pending_popups_.erase(it);
   const TabKey popup_key = popup_tab->GetHandle().raw_value();
-  if (registry_.ClaimPopup(opener, popup_key)) {
+  if (std::optional<std::string> lane =
+          registry_.ClaimPopup(opener, popup_key)) {
     Watch(popup_key, popup);
     RecordCurrentSites(popup_key, popup);
+    JoinLaneGroup(*lane, popup_tab);
   }
 }
 

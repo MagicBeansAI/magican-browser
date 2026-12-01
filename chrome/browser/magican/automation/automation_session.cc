@@ -531,7 +531,7 @@ void AutomationSession::CreateTarget(int id, const base::DictValue& params) {
     return;
   }
   const bool background = params.FindBool("background").value_or(false);
-  std::optional<TabTarget> created = host_->CreateTab(url, background);
+  std::optional<TabTarget> created = host_->CreateTab(*lane_, url, background);
   if (!created) {
     SendError(id, kErrorGeneric, "The task's browser window is unavailable");
     return;
@@ -797,8 +797,9 @@ void AutomationSession::CloseLane(int id, const base::DictValue& params) {
       ++failed_count;
     }
   }
-  // TODO(magican): with keepTabs the extension also ungrouped the tabs
-  // (background.js:1610-1611); there is no lane tab group yet.
+  // Tabs that stay open leave the task group, as the extension ungrouped on
+  // keepTabs (background.js:1610-1611); the run is over either way.
+  host_->ReleaseLaneSurface(*lane, closed.owned);
   base::DictValue result;
   result.Set("cleared", failed_count == 0);
   result.Set("closedTabs", closed_count);

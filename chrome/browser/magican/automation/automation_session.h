@@ -65,9 +65,16 @@ class AutomationHost {
   virtual std::vector<TabTarget> ListTabs() = 0;
   // An attachable tab by DevTools targetId.
   virtual std::optional<TabTarget> FindTarget(std::string_view target_id) = 0;
-  // Opens `url` in a new tab. The URL has already passed url_policy.
-  virtual std::optional<TabTarget> CreateTab(const std::string& url,
+  // Opens `url` in a new tab on `lane`'s task surface (contract v1 §4.1):
+  // a background tab in the lane's group, made on first use. The URL has
+  // already passed url_policy.
+  virtual std::optional<TabTarget> CreateTab(const std::string& lane,
+                                             const std::string& url,
                                              bool background) = 0;
+  // Magican.closeLane: the lane's `tabs` that are still open leave its task
+  // group, and the lane's surface is forgotten (contract v1 §4.4).
+  virtual void ReleaseLaneSurface(const std::string& lane,
+                                  const std::vector<TabKey>& tabs) = 0;
   virtual bool CloseTab(TabKey tab) = 0;
   // Attaches a new restricted client to the tab. Null on failure.
   virtual std::unique_ptr<TabChannel> Attach(const TabTarget& target,

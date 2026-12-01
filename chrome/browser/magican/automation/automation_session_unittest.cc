@@ -90,10 +90,16 @@ class FakeHost : public AutomationHost {
     }
     return std::nullopt;
   }
-  std::optional<TabTarget> CreateTab(const std::string& url,
+  std::optional<TabTarget> CreateTab(const std::string& lane,
+                                     const std::string& url,
                                      bool background) override {
+    created_lanes.push_back(lane);
     created_urls.push_back(url);
     return AddTab(next_tab_++, url);
+  }
+  void ReleaseLaneSurface(const std::string& lane,
+                          const std::vector<TabKey>& tabs) override {
+    released.emplace_back(lane, tabs);
   }
   bool CloseTab(TabKey tab) override {
     if (unclosable_tabs.contains(tab)) {
@@ -124,7 +130,9 @@ class FakeHost : public AutomationHost {
     return target;
   }
 
+  std::vector<std::string> created_lanes;
   std::vector<std::string> created_urls;
+  std::vector<std::pair<std::string, std::vector<TabKey>>> released;
   std::vector<TabKey> closed_tabs;
   std::set<TabKey> unclosable_tabs;
   std::vector<std::unique_ptr<ChannelRecord>> channels;
@@ -500,6 +508,8 @@ TEST_F(MagicanAutomationSessionTest, CreateTargetOwnsTheTab) {
       R"({"id":3,"method":"Target.createTarget","params":{"url":""}})");
   EXPECT_EQ("T100", *reply.FindStringByDottedPath("result.targetId"));
   EXPECT_EQ(std::vector<std::string>({"about:blank"}), host_.created_urls);
+  // Placed on the lane's own surface (contract v1 §4.1).
+  EXPECT_EQ(std::vector<std::string>({"thread-1"}), host_.created_lanes);
   EXPECT_TRUE(host_.registry().IsOwned("thread-1", 100));
 }
 
@@ -1163,6 +1173,10 @@ TEST_F(MagicanAutomationSessionTest, CloseLaneKeepsTheBoundTab) {
       R"({"id":22,"method":"Magican.closeLane","params":{"lane":"thread-1"}})");
   EXPECT_EQ(1, reply.FindIntByDottedPath("result.closedTabs"));
   EXPECT_EQ(std::vector<TabKey>({2}), host_.closed_tabs);
+  // The surface is released with every tab the lane owned (contract v1 §4.4).
+  ASSERT_EQ(1u, host_.released.size());
+  EXPECT_EQ("thread-1", host_.released[0].first);
+  EXPECT_EQ(std::vector<TabKey>({1, 2}), host_.released[0].second);
 }
 
 TEST_F(MagicanAutomationSessionTest, CloseLaneOfAnotherLaneIsDenied) {

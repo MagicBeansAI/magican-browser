@@ -20,7 +20,10 @@
 #include "chrome/browser/magican/automation/lane_registry.h"
 #include "chrome/browser/profiles/profile.h"
 #include "chrome/browser/profiles/profile_observer.h"
+#include "components/sessions/core/session_id.h"
+#include "components/tab_groups/tab_group_id.h"
 
+class BrowserWindowInterface;
 class GURL;
 
 namespace content {
@@ -37,7 +40,8 @@ namespace magican::automation {
 // agent hosts of regular-profile tabs, new tabs open through Navigate(), and
 // owned tabs are watched for popups (O3) and destruction (O7). UI thread.
 class BrowserAutomationHost : public AutomationHost,
-                              public ProfileObserver {
+                              public ProfileObserver,
+                              public LaneStatusObserver {
  public:
   BrowserAutomationHost();
   BrowserAutomationHost(const BrowserAutomationHost&) = delete;
@@ -49,8 +53,11 @@ class BrowserAutomationHost : public AutomationHost,
   std::string BrowserProduct() override;
   std::vector<TabTarget> ListTabs() override;
   std::optional<TabTarget> FindTarget(std::string_view target_id) override;
-  std::optional<TabTarget> CreateTab(const std::string& url,
+  std::optional<TabTarget> CreateTab(const std::string& lane,
+                                     const std::string& url,
                                      bool background) override;
+  void ReleaseLaneSurface(const std::string& lane,
+                          const std::vector<TabKey>& tabs) override;
   bool CloseTab(TabKey tab) override;
   std::unique_ptr<TabChannel> Attach(const TabTarget& target,
                                      TabChannelClient* client) override;
@@ -58,9 +65,39 @@ class BrowserAutomationHost : public AutomationHost,
   // ProfileObserver:
   void OnProfileWillBeDestroyed(Profile* profile) override;
 
+  // LaneStatusObserver: the group title's ⏸/✓ mark follows the run.
+  void OnLaneStatusChanged(const LaneStatus& status) override;
+  void OnLaneStatusCleared(const std::string& lane) override;
+
  private:
   class TabWatcher;
   class PendingPopupWatcher;
+
+  // Where a lane's tabs open (contract v1 §4.1, automation_surface.js:1-17):
+  // a window, and the lane's tab group in it when it has one. Made by the
+  // lane's first new tab, forgotten by closeLane, and made again if its
+  // window or group went away.
+  struct LaneSurface {
+    SessionID window = SessionID::InvalidValue();
+    std::optional<tab_groups::TabGroupId> group;
+  };
+
+  // The lane's surface window if it is still open; forgets a surface whose
+  // window closed or whose group the user removed.
+  BrowserWindowInterface* LiveSurfaceWindow(const std::string& lane);
+  // Opens `url` in a new surface for `lane` and records it.
+  content::WebContents* OpenInNewSurface(const std::string& lane,
+                                         Profile* profile,
+                                         const GURL& url);
+  // Puts `contents`' tab in a new group for `lane`, named and coloured.
+  std::optional<tab_groups::TabGroupId> GroupNewTab(
+      const std::string& lane,
+      content::WebContents* contents);
+  // A popup the lane claimed joins the lane's group when it opened in the
+  // surface window (tabs.js:17-43).
+  void JoinLaneGroup(const std::string& lane, tabs::TabInterface* tab);
+  // Renames the lane's group from its label and pushed status.
+  void RetitleGroup(const std::string& lane);
 
   // The one profile automation works in: the original profile of the
   // startup (last used) profile, chosen once when the host is created, or on
@@ -98,6 +135,7 @@ class BrowserAutomationHost : public AutomationHost,
   std::map<TabKey, std::unique_ptr<TabWatcher>> watchers_;
   // Popups from owned tabs not yet in a tab strip; each knows its opener.
   std::vector<std::unique_ptr<PendingPopupWatcher>> pending_popups_;
+  std::map<std::string, LaneSurface> surfaces_;
   base::WeakPtrFactory<BrowserAutomationHost> weak_factory_{this};
 };
 
