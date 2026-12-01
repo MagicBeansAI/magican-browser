@@ -58,6 +58,7 @@
 #include "chrome/browser/lifetime/browser_shutdown.h"
 #include "chrome/browser/mac/auth_session_request.h"
 #include "chrome/browser/mac/key_window_notifier.h"
+#include "chrome/browser/magican/shell/magican_shell_controller.h"
 #include "chrome/browser/magican_url.h"
 #include "chrome/browser/policy/chrome_browser_policy_connector.h"
 #include "chrome/browser/prefs/incognito_mode_prefs.h"
@@ -2106,6 +2107,12 @@ class AppControllerProfileObserver : public ProfileAttributesStorage::Observer,
           } else {
             LogMagicanDesktopLaunchFailure();
           }
+          continue;
+        }
+        // Attention and approvals links open the attention window while the
+        // menu-bar shell runs, as Desktop's deep links do. Other UI links, or
+        // a shell that is off, take the usual startup tab.
+        if (magican::shell::OpenAttentionDeepLink(gurl)) {
           continue;
         }
       }
