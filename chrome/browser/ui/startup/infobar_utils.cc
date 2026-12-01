@@ -254,8 +254,9 @@ void AddInfoBarsIfNecessary(BrowserWindowInterface* browser,
       infobars::ContentInfoBarManager::FromWebContents(web_contents);
 
   // Magican: An unbranded build is expected to ship without Google API keys.
-  if ((BUILDFLAG(GOOGLE_CHROME_BRANDING) || BUILDFLAG(CHROME_FOR_TESTING)) &&
-      !google_apis::HasAPIKeyConfigured()) {
+  // A preprocessor guard, not a constant condition: -Wunreachable-code.
+#if BUILDFLAG(GOOGLE_CHROME_BRANDING) || BUILDFLAG(CHROME_FOR_TESTING)
+  if (!google_apis::HasAPIKeyConfigured()) {
     if (infobars::IsInfoBarMigrated(
             infobars::InfoBarDelegate::GOOGLE_API_KEYS_INFOBAR_DELEGATE)) {
       if (auto* manager =
@@ -268,6 +269,7 @@ void AddInfoBarsIfNecessary(BrowserWindowInterface* browser,
       GoogleApiKeysInfoBarDelegate::Create(infobar_manager);
     }
   }
+#endif
 
   if (ObsoleteSystem::IsObsoleteNowOrSoon()) {
     PrefService* local_state = g_browser_process->local_state();
