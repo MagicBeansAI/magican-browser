@@ -415,15 +415,23 @@ base::expected<std::optional<std::string>, std::string> CopyGenericPassword(
         std::string("The desktop credential store is unavailable"));
   }
   @autoreleasepool {
-    LAContext* context = AuthenticationContext(allow_ui);
-    NSDictionary* query = @{
+    NSMutableDictionary* query = [@{
       (id)kSecClass : (id)kSecClassGenericPassword,
       (id)kSecAttrService : base::SysUTF8ToNSString(service),
       (id)kSecAttrAccount : base::SysUTF8ToNSString(account),
       (id)kSecReturnData : @YES,
       (id)kSecMatchLimit : (id)kSecMatchLimitOne,
-      (id)kSecUseAuthenticationContext : context,
-    };
+    } mutableCopy];
+    if (allow_ui) {
+      query[(id)kSecUseAuthenticationContext] = AuthenticationContext(true);
+    } else {
+      // The Desktop stores legacy file-based items. LAContext's
+      // interactionNotAllowed alone does not cover that Keychain path.
+#pragma clang diagnostic push
+#pragma clang diagnostic ignored "-Wdeprecated-declarations"
+      query[(id)kSecUseAuthenticationUI] = (id)kSecUseAuthenticationUIFail;
+#pragma clang diagnostic pop
+    }
     CFTypeRef raw = nullptr;
     const OSStatus status =
         SecItemCopyMatching((__bridge CFDictionaryRef)query, &raw);

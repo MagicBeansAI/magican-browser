@@ -27,6 +27,7 @@
 #include "base/functional/bind.h"
 #include "base/json/json_writer.h"
 #include "base/logging.h"
+#include "base/no_destructor.h"
 #include "base/numerics/byte_conversions.h"
 #include "base/path_service.h"
 #include "base/posix/eintr_wrapper.h"
@@ -225,14 +226,9 @@ struct AcceptState {
   base::ScopedFD listen_fd;
   base::ScopedFD wake_read;
   base::FilePath config_path;
-  // Held across the file read, apply, and write. Not held while the
-  // socket is read.
-  base::Lock lock;
 };
 
-void Serve(base::ScopedFD client,
-           const base::FilePath& config_path,
-           base::Lock* lock) {
+void Serve(base::ScopedFD client, const base::FilePath& config_path) {
   // Uid before any read. A failed check is closed with no reply.
   if (!PeerIsOwner(client.get())) {
     return;
@@ -255,27 +251,8 @@ void Serve(base::ScopedFD client,
     return;
   }
 
-  std::string json;
-  {
-    base::AutoLock guard(*lock);
-    base::expected<std::string, DocumentError> current =
-        ReadConfigFile(config_path);
-    if (!current.has_value()) {
-      json = ErrorJson(DocumentErrorText(current.error()));
-    } else {
-      SettingsResponse response = RespondToSettingsRequest(
-          *current, frame.payload, InstalledSpeechHelper());
-      if (response.json.size() > kMaxSettingsFrameBytes) {
-        json = ErrorJson(DocumentErrorText(DocumentError::kTooLarge));
-      } else if (response.write &&
-                 !WriteConfigFile(config_path, response.document)) {
-        json = ErrorJson(DocumentErrorText(DocumentError::kIo));
-      } else {
-        json = std::move(response.json);
-      }
-    }
-  }
-  SendFrame(client.get(), json);
+  SendFrame(client.get(),
+            HandleSettingsServiceRequest(config_path, frame.payload));
 }
 
 void AcceptLoop(std::unique_ptr<AcceptState> state) {
@@ -309,11 +286,37 @@ void AcceptLoop(std::unique_ptr<AcceptState> state) {
       base::PlatformThread::Sleep(base::Milliseconds(20));
       continue;
     }
-    Serve(std::move(client), state->config_path, &state->lock);
+    Serve(std::move(client), state->config_path);
   }
 }
 
 }  // namespace
+
+std::string HandleSettingsServiceRequest(const base::FilePath& config_path,
+                                         std::string_view payload) {
+  if (!config_path.IsAbsolute()) {
+    return ErrorJson(DocumentErrorText(DocumentError::kIo));
+  }
+  if (payload.size() > kMaxSettingsFrameBytes) {
+    return ErrorJson(DocumentErrorText(DocumentError::kTooLarge));
+  }
+  // The in-process WebUI and the existing Unix listener share this writer.
+  static base::NoDestructor<base::Lock> lock;
+  base::AutoLock guard(*lock);
+  const auto current = ReadConfigFile(config_path);
+  if (!current) {
+    return ErrorJson(DocumentErrorText(current.error()));
+  }
+  auto response =
+      RespondToSettingsRequest(*current, payload, InstalledSpeechHelper());
+  if (response.json.size() > kMaxSettingsFrameBytes) {
+    return ErrorJson(DocumentErrorText(DocumentError::kTooLarge));
+  }
+  if (response.write && !WriteConfigFile(config_path, response.document)) {
+    return ErrorJson(DocumentErrorText(DocumentError::kIo));
+  }
+  return std::move(response.json);
+}
 
 SettingsServer::SettingsServer(base::FilePath socket_path,
                                base::FilePath config_path)

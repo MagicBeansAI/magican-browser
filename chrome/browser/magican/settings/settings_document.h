@@ -7,6 +7,7 @@
 
 #include <stddef.h>
 
+#include <optional>
 #include <string>
 #include <string_view>
 
@@ -63,6 +64,10 @@ base::expected<DocumentResult, DocumentError> ApplySetSettings(
 // The document a caller may see. The whole `[api_keys]` section is removed.
 base::expected<std::string, DocumentError> SettingsForCaller(
     std::string_view on_disk);
+
+// Read the effective engine URL for trusted Settings. Missing configuration
+// uses the local daemon default. A malformed configured value is refused.
+std::optional<std::string> ReadSettingsEngineUrl(std::string_view on_disk);
 
 enum class FrameStatus {
   kOk,

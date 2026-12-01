@@ -6,6 +6,7 @@
 
 #include <stdint.h>
 
+#include <algorithm>
 #include <map>
 #include <optional>
 #include <set>
@@ -15,6 +16,8 @@
 
 #include "base/json/json_reader.h"
 #include "base/json/json_writer.h"
+#include "base/strings/strcat.h"
+#include "base/strings/string_number_conversions.h"
 #include "base/strings/string_util.h"
 #include "base/values.h"
 
@@ -666,6 +669,41 @@ base::expected<std::string, DocumentError> SettingsForCaller(
   std::string visible(on_disk);
   visible.erase(section->begin, section->end - section->begin);
   return visible;
+}
+
+std::optional<std::string> ReadSettingsEngineUrl(std::string_view on_disk) {
+  if (on_disk.size() > kMaxSettingsDocumentBytes) {
+    return std::nullopt;
+  }
+  const auto document = Parser(std::string(on_disk)).Parse();
+  if (!document || DuplicateFields(*document) ||
+      FindKey(*document, "", "network") ||
+      std::ranges::any_of(document->sections, [](const Section& table) {
+        return table.array_table && table.name == "network";
+      })) {
+    return std::nullopt;
+  }
+  const auto* engine = FindField(*document, "network", "engine_base_url");
+  if (engine && (!engine->is_string ||
+                 engine->decoded.find(char{0}) != std::string::npos)) {
+    return std::nullopt;
+  }
+  if (engine &&
+      !base::TrimWhitespaceASCII(engine->decoded, base::TRIM_ALL).empty()) {
+    return std::string(base::TrimWhitespaceASCII(
+        std::string_view(engine->decoded), base::TRIM_ALL));
+  }
+  const auto* port = FindField(*document, "network", "magician_port");
+  if (!port) {
+    return "http://127.0.0.1:3002";
+  }
+  int number = 0;
+  if (port->is_string ||
+      !base::StringToInt(RawValue(*document, *port), &number) || number <= 0 ||
+      number > 65535) {
+    return std::nullopt;
+  }
+  return base::StrCat({"http://127.0.0.1:", base::NumberToString(number)});
 }
 
 base::expected<DocumentResult, DocumentError> ApplySetSettings(

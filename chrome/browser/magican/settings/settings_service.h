@@ -5,7 +5,11 @@
 #ifndef CHROME_BROWSER_MAGICAN_SETTINGS_SETTINGS_SERVICE_H_
 #define CHROME_BROWSER_MAGICAN_SETTINGS_SETTINGS_SERVICE_H_
 
+#include "base/files/file_path.h"
+
 namespace magican::settings {
+
+base::FilePath SettingsConfigPath();
 
 // Listens on the settings socket on macOS. Not gated on
 // --magican-native-automation: that switch owns browser.sock only. A missing

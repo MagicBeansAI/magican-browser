@@ -56,6 +56,8 @@ bool IsNamedKeychainService(std::string_view service);
 // `EdgeKeychainAccount` and are not this shape.
 bool IsKeychainAccount(std::string_view account);
 
+struct ApiOrigin;
+
 // One-chunk BLAKE3, lowercase hex. Empty when `input` is longer than one
 // chunk (1024 bytes): the caller treats that as a malformed request rather
 // than a different hash.

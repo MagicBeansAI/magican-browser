@@ -29,6 +29,18 @@ std::string Frame(std::string_view payload) {
   return out;
 }
 
+TEST(MagicanSettingsDocument, ReadsTheSelectedEngineConfiguration) {
+  EXPECT_EQ(ReadSettingsEngineUrl(""), "http://127.0.0.1:3002");
+  EXPECT_EQ(ReadSettingsEngineUrl("[network]\nmagician_port = 5174\n"),
+            "http://127.0.0.1:5174");
+  EXPECT_EQ(ReadSettingsEngineUrl(
+                "[network]\nmagician_port = 5174\n"
+                "engine_base_url = \"https://engine.example:8443\"\n"),
+            "https://engine.example:8443");
+  EXPECT_FALSE(ReadSettingsEngineUrl("[network]\nengine_base_url = 123\n"));
+  EXPECT_FALSE(ReadSettingsEngineUrl("[network]\nmagician_port = 65536\n"));
+}
+
 TEST(MagicanSettingsDocument, StoresTheOrbPlacementItIsGiven) {
   // The Settings command copies live AppState coordinates before it dials.
   // A later orb-drag save sends the new value and this store keeps it.
