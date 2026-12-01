@@ -65,6 +65,44 @@ RunLockResult TakeHostRelayLock(
     base::ScopedFD* lock,
     base::FunctionRef<int(int, struct statfs*)> stat_volume = &fstatfs);
 
+// One runtime mutation at a time per user (X1 r1 I3; D2, design §3): every
+// command that changes the runtime (start, stop and restart, free_ports,
+// apply_setup_selection, approve_setup, and install and uninstall when they
+// come) holds an exclusive flock on <support>/run/runtime-lifecycle.lock
+// for its whole run, health waits included, on top of the service's
+// process-local busy flag. A second browser process of the same user finds
+// it held and answers "busy", so two instances with their own
+// --user-data-dir cannot interleave their launchctl or container commands.
+//
+// The lease and the relay lock are independent: the relay lock is held by
+// one browser process for as long as it relays, the lease by whichever
+// process runs a mutation, for that mutation only. Neither waits for the
+// other, so they cannot deadlock, and a mutation in a browser that does not
+// relay is still serialized against one in the browser that does. Both are
+// taken only when the owner marker names the browser.
+inline constexpr char kRuntimeLifecycleLease[] = "runtime-lifecycle.lock";
+
+// TakeHostRelayLock's checks and flock, for the lease. On kTaken, `*lease`
+// holds it until it is closed. Blocking.
+RunLockResult TakeRuntimeLifecycleLease(
+    const base::FilePath& support_dir,
+    base::ScopedFD* lease,
+    base::FunctionRef<int(int, struct statfs*)> stat_volume = &fstatfs);
+
+enum class MutationAdmission {
+  kRun,
+  // The owner marker does not name the browser.
+  kNotOwner,
+  // Another browser process holds the lease.
+  kBusy,
+  // The lease failed a check, or flock failed. Fails closed.
+  kRefused,
+};
+
+// A mutation runs only in the owner (D3) that holds the lease.
+MutationAdmission DecideMutation(bool browser_owns_lifecycle,
+                                 RunLockResult lease);
+
 // The active host gateway owner's per-launch token (X1 r1 I1), which the
 // container relay presents as x-magician-host-token. The owner writes it to
 // <runtime root>/run/host-gateway.token once its listener has bound: the

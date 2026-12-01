@@ -126,8 +126,13 @@ bool ShouldRelay(bool browser_owns_lifecycle, RunLockResult lock) {
   return browser_owns_lifecycle && lock == RunLockResult::kTaken;
 }
 
-RunLockResult TakeHostRelayLock(
+namespace {
+
+// <support>/run/<name>, opened with the owner marker's checks and held
+// with an exclusive non-blocking flock.
+RunLockResult TakeRunLock(
     const base::FilePath& support_dir,
+    const char* name,
     base::ScopedFD* lock,
     base::FunctionRef<int(int, struct statfs*)> stat_volume) {
   base::ScopedBlockingCall blocking(FROM_HERE, base::BlockingType::MAY_BLOCK);
@@ -137,7 +142,7 @@ RunLockResult TakeHostRelayLock(
   }
   // O_NONBLOCK: a FIFO planted under the lock's name must not hang the open.
   base::ScopedFD file(HANDLE_EINTR(
-      openat(run.get(), kHostRelayLock,
+      openat(run.get(), name,
              O_RDONLY | O_CREAT | O_CLOEXEC | O_NOFOLLOW | O_NONBLOCK, 0600)));
   struct stat info = {};
   if (!file.is_valid() || fstat(file.get(), &info) != 0 ||
@@ -151,6 +156,38 @@ RunLockResult TakeHostRelayLock(
     *lock = std::move(file);
   }
   return result;
+}
+
+}  // namespace
+
+RunLockResult TakeHostRelayLock(
+    const base::FilePath& support_dir,
+    base::ScopedFD* lock,
+    base::FunctionRef<int(int, struct statfs*)> stat_volume) {
+  return TakeRunLock(support_dir, kHostRelayLock, lock, stat_volume);
+}
+
+RunLockResult TakeRuntimeLifecycleLease(
+    const base::FilePath& support_dir,
+    base::ScopedFD* lease,
+    base::FunctionRef<int(int, struct statfs*)> stat_volume) {
+  return TakeRunLock(support_dir, kRuntimeLifecycleLease, lease, stat_volume);
+}
+
+MutationAdmission DecideMutation(bool browser_owns_lifecycle,
+                                 RunLockResult lease) {
+  if (!browser_owns_lifecycle) {
+    return MutationAdmission::kNotOwner;
+  }
+  switch (lease) {
+    case RunLockResult::kTaken:
+      return MutationAdmission::kRun;
+    case RunLockResult::kHeldElsewhere:
+      return MutationAdmission::kBusy;
+    case RunLockResult::kRefused:
+      return MutationAdmission::kRefused;
+  }
+  return MutationAdmission::kRefused;
 }
 
 std::optional<std::string> ReadHostGatewayToken(

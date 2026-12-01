@@ -187,6 +187,90 @@ TEST_F(MagicanLifecycleOwnerTest,
             RunLockResult::kRefused);
 }
 
+// X1 r1 I3: a mutation runs only in the owner holding the lease; a lease
+// held by another browser process is "busy", and a refused one fails
+// closed.
+TEST(MagicanLifecycleOwner, MutationNeedsOwnershipAndTheLease) {
+  EXPECT_EQ(DecideMutation(true, RunLockResult::kTaken),
+            MutationAdmission::kRun);
+  EXPECT_EQ(DecideMutation(true, RunLockResult::kHeldElsewhere),
+            MutationAdmission::kBusy);
+  EXPECT_EQ(DecideMutation(true, RunLockResult::kRefused),
+            MutationAdmission::kRefused);
+  EXPECT_EQ(DecideMutation(false, RunLockResult::kTaken),
+            MutationAdmission::kNotOwner);
+  EXPECT_EQ(DecideMutation(false, RunLockResult::kHeldElsewhere),
+            MutationAdmission::kNotOwner);
+  EXPECT_EQ(DecideMutation(false, RunLockResult::kRefused),
+            MutationAdmission::kNotOwner);
+}
+
+// Two opens of the lease stand in for two browser instances against one
+// support directory, as for the relay lock.
+TEST_F(MagicanLifecycleOwnerTest, LeaseIsHeldByOneMutationAtATime) {
+  base::ScopedFD first;
+  ASSERT_EQ(TakeRuntimeLifecycleLease(temp_.GetPath(), &first),
+            RunLockResult::kTaken);
+  EXPECT_TRUE(first.is_valid());
+  int mode = 0;
+  ASSERT_TRUE(base::GetPosixFilePermissions(
+      run_.AppendASCII(kRuntimeLifecycleLease), &mode));
+  EXPECT_EQ(mode & 0077, 0);
+
+  base::ScopedFD second;
+  EXPECT_EQ(TakeRuntimeLifecycleLease(temp_.GetPath(), &second),
+            RunLockResult::kHeldElsewhere);
+  EXPECT_FALSE(second.is_valid());
+
+  // The finished mutation closes its lease, and the next one gets it.
+  first.reset();
+  EXPECT_EQ(TakeRuntimeLifecycleLease(temp_.GetPath(), &second),
+            RunLockResult::kTaken);
+  EXPECT_TRUE(second.is_valid());
+}
+
+// The lease and the relay lock are independent: a relaying browser does not
+// hold up a mutation, and a mutation does not stop a relay.
+TEST_F(MagicanLifecycleOwnerTest, LeaseAndRelayLockAreIndependent) {
+  base::ScopedFD relay;
+  ASSERT_EQ(TakeHostRelayLock(temp_.GetPath(), &relay), RunLockResult::kTaken);
+  base::ScopedFD lease;
+  EXPECT_EQ(TakeRuntimeLifecycleLease(temp_.GetPath(), &lease),
+            RunLockResult::kTaken);
+  relay.reset();
+  EXPECT_EQ(TakeHostRelayLock(temp_.GetPath(), &relay), RunLockResult::kTaken);
+}
+
+TEST_F(MagicanLifecycleOwnerTest, LeaseHasTheRelayLocksChecks) {
+  base::ScopedFD lease;
+  const base::FilePath path = run_.AppendASCII(kRuntimeLifecycleLease);
+  ASSERT_TRUE(base::WriteFile(path, ""));
+  ASSERT_TRUE(base::SetPosixFilePermissions(path, 0620));
+  EXPECT_EQ(TakeRuntimeLifecycleLease(temp_.GetPath(), &lease),
+            RunLockResult::kRefused);
+  ASSERT_TRUE(base::DeleteFile(path));
+
+  const base::FilePath target = temp_.GetPath().AppendASCII("elsewhere");
+  ASSERT_TRUE(base::WriteFile(target, ""));
+  ASSERT_TRUE(base::SetPosixFilePermissions(target, 0600));
+  ASSERT_TRUE(base::CreateSymbolicLink(target, path));
+  EXPECT_EQ(TakeRuntimeLifecycleLease(temp_.GetPath(), &lease),
+            RunLockResult::kRefused);
+  ASSERT_TRUE(base::DeleteFile(path));
+
+  EXPECT_EQ(TakeRuntimeLifecycleLease(temp_.GetPath(), &lease,
+                                      [](int, struct statfs* volume) {
+                                        volume->f_flags = MNT_IGNORE_OWNERSHIP;
+                                        return 0;
+                                      }),
+            RunLockResult::kRefused);
+
+  ASSERT_TRUE(base::SetPosixFilePermissions(run_, 0770));
+  EXPECT_EQ(TakeRuntimeLifecycleLease(temp_.GetPath(), &lease),
+            RunLockResult::kRefused);
+  EXPECT_FALSE(lease.is_valid());
+}
+
 // X1 r1 I1: the gateway owner's token, read as Desktop's relay reads it.
 class MagicanHostGatewayTokenTest : public MagicanLifecycleOwnerTest {
  protected:
