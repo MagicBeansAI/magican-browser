@@ -6,6 +6,7 @@
 #define CHROME_BROWSER_UI_VIEWS_SIDE_PANEL_MAGICAN_MAGICAN_SIDE_PANEL_COORDINATOR_H_
 
 #include <memory>
+#include <optional>
 #include <string>
 #include <string_view>
 
@@ -71,6 +72,16 @@ class MagicanSidePanelCoordinator : public TabStripModelObserver,
   // True iff `url` stays on `ui_origin` over HTTP(S) without userinfo.
   static bool IsAllowedNavigationUrl(const GURL& ui_origin, const GURL& url);
 
+  // The URL to load so the panel's committed `/side-panel` page carries
+  // `#<fragment>`, or nullopt when nothing should be pushed: the committed
+  // page is not the panel page on the UI origin, or its ref already equals
+  // `fragment`. Compares with what the panel committed only, so a hash the
+  // page lost (a login round trip) or a stale in-flight push is corrected
+  // (contract v1 §4.6, amendment 6).
+  static std::optional<GURL> FragmentPushTarget(const GURL& ui_origin,
+                                                const GURL& committed,
+                                                std::string_view fragment);
+
   // Computes the fragment ref without leading '#' ("tab=<int>" or "tab=").
   // Ineligible tabs (non-HTTP(S), incognito, UI origin, or other Magician
   // loopback URLs) produce "tab=".
@@ -116,7 +127,6 @@ class MagicanSidePanelCoordinator : public TabStripModelObserver,
   void DetachObservedWebContents();
 
   const raw_ptr<BrowserWindowInterface> browser_;
-  std::string last_pushed_fragment_;
   ui::ScopedUnownedUserData<MagicanSidePanelCoordinator>
       scoped_unowned_user_data_;
   base::WeakPtrFactory<MagicanSidePanelCoordinator> weak_factory_{this};

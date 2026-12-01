@@ -221,6 +221,21 @@ bool MagicanSidePanelCoordinator::IsAllowedNavigationUrl(const GURL& ui_origin,
 }
 
 // static
+std::optional<GURL> MagicanSidePanelCoordinator::FragmentPushTarget(
+    const GURL& ui_origin,
+    const GURL& committed,
+    std::string_view fragment) {
+  if (!IsAllowedNavigationUrl(ui_origin, committed) ||
+      (committed.path() != kSidePanelPath &&
+       committed.path() != "/side-panel/") ||
+      committed.ref() == fragment) {
+    return std::nullopt;
+  }
+  GURL::Replacements replacements;
+  replacements.SetRefStr(fragment);
+  return committed.ReplaceComponents(replacements);
+}
+
 std::string MagicanSidePanelCoordinator::FormatTabFragment(
     const GURL& ui_origin,
     const GURL& committed_url,
@@ -343,7 +358,6 @@ void MagicanSidePanelCoordinator::DidFinishNavigation(
 }
 
 void MagicanSidePanelCoordinator::WebContentsDestroyed() {
-  last_pushed_fragment_.clear();
   Observe(nullptr);
 }
 
@@ -351,8 +365,7 @@ std::unique_ptr<views::View>
 MagicanSidePanelCoordinator::CreateMagicanWebView(
     SidePanelEntryScope& scope) {
   DetachObservedWebContents();
-  last_pushed_fragment_ = CurrentTabFragment();
-  const GURL initial_url = BuildSidePanelUrl(last_pushed_fragment_);
+  const GURL initial_url = BuildSidePanelUrl(CurrentTabFragment());
 
   auto web_view = std::make_unique<MagicanSidePanelWebView>(
       browser_->GetProfile(), weak_factory_.GetWeakPtr());
@@ -403,24 +416,16 @@ void MagicanSidePanelCoordinator::UpdateTabFragment() {
   if (!contents) {
     return;
   }
-  const GURL& current_url = contents->GetLastCommittedURL();
-  if (!IsAllowedNavigationUrl(GetUiOrigin(), current_url) ||
-      (current_url.path() != kSidePanelPath &&
-       current_url.path() != "/side-panel/")) {
+  // Only the committed ref counts: each push commits as a same-document
+  // navigation, which runs this again, so the fragment converges on the
+  // active tab even when tab switches outrun the panel's renderer.
+  const std::optional<GURL> next_url = FragmentPushTarget(
+      GetUiOrigin(), contents->GetLastCommittedURL(), CurrentTabFragment());
+  if (!next_url) {
     return;
   }
-  const std::string fragment = CurrentTabFragment();
-  if (current_url.ref() == fragment || fragment == last_pushed_fragment_) {
-    last_pushed_fragment_ = fragment;
-    return;
-  }
-  last_pushed_fragment_ = fragment;
 
-  GURL::Replacements replacements;
-  replacements.SetRefStr(fragment);
-  const GURL next_url = current_url.ReplaceComponents(replacements);
-
-  content::NavigationController::LoadURLParams params(next_url);
+  content::NavigationController::LoadURLParams params(*next_url);
   params.referrer = content::Referrer();
   params.transition_type = ui::PAGE_TRANSITION_AUTO_TOPLEVEL;
   params.should_replace_current_entry = true;
@@ -445,5 +450,4 @@ void MagicanSidePanelCoordinator::DetachObservedWebContents() {
     contents->RemoveUserData(MagicanSidePanelTag::UserDataKey());
     Observe(nullptr);
   }
-  last_pushed_fragment_.clear();
 }
