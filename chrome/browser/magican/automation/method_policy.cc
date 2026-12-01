@@ -59,6 +59,11 @@ constexpr auto kDeniedOnSessions = base::MakeFixedFlatSet<std::string_view>({
     // included, until turned off: a lane could lock the owner out of a tab
     // it holds (C1, 1 Dec 19:55).
     "Input.setIgnoreInputEvents",
+    // The same lockout by another route: in searchForNode mode the inspect
+    // tool swallows every mouse-down, tap and pointer-down from the user,
+    // and stays on (inspect_tools.cc:273-302). No client uses the Overlay
+    // domain.
+    "Overlay.setInspectMode",
     // Cookie scope B2: wipe every cookie the user has, on any session
     // (network_handler.cc, storage_handler.cc:491-505).
     "Network.clearBrowserCookies",

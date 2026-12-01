@@ -203,12 +203,14 @@ bool WorldGuard::ValueAllowed(const SessionContexts* contexts,
   return true;
 }
 
-// Only the selectors present are checked. A command that names no context
-// (Runtime.evaluate with only an expression, say) is allowed on purpose: V8
-// runs it in the target's default context, which Blink resolves to the
-// frame's main world (ensureDefaultContextInGroup), never an extension,
-// overlay or other isolated world. Lanes are meant to script the page, as
-// agent-browser's eval does (C1 disposition of swap r2, 1 Dec 19:45).
+// Only the selectors present are checked. A Runtime.evaluate that names no
+// context is allowed on purpose: V8 runs it in the target's default context
+// (ensureDefaultContextInGroup, v8-runtime-agent-impl.cc:233-240), which
+// Blink resolves to the frame's main world (main_thread_debugger.cc:288-312),
+// never an extension, overlay or other isolated world. Lanes are meant to
+// script the page, as agent-browser's eval does (C1 disposition of swap r2,
+// 1 Dec 19:45). Other selector-less commands keep their own CDP semantics
+// (Runtime.addBinding, for one, applies to every world; accepted earlier).
 bool WorldGuard::Allows(const std::string& session_id,
                         const base::DictValue& params) const {
   auto found = sessions_.find(session_id);
