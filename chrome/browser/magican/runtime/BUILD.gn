@@ -2,21 +2,23 @@
 # Use of this source code is governed by a BSD-style license that can be
 # found in the LICENSE file.
 
-# Magican runtime lifecycle: the browser's port of Tauri's native backend
-# status, start, stop and restart. Design:
-# plans/work/out/design-C2-p2-02.md.
+# Magican runtime lifecycle: the browser's port of Tauri's runtime status,
+# start, stop and restart (native and container), port checks and the
+# container host relay. Design: plans/work/out/design-C2-p2-02.md.
 
 assert(is_mac)
 
-# Paths, the owner marker, launchctl and the status rules. No
-# //chrome/browser or //content deps, so the unit tests build without a
-# browser.
+# Paths, the owner marker, launchctl, the container CLIs, ports, the relay
+# session and the status rules. No //chrome/browser or //content deps, so
+# the unit tests build without a browser.
 source_set("core") {
   sources = [
     "container_runtime.cc",
     "container_runtime.h",
     "host_relay.cc",
     "host_relay.h",
+    "host_relay_session.cc",
+    "host_relay_session.h",
     "launch_agent_mac.cc",
     "launch_agent_mac.h",
     "lifecycle_commands.cc",
@@ -70,6 +72,7 @@ source_set("unit_tests") {
   testonly = true
   sources = [
     "container_runtime_unittest.cc",
+    "host_relay_session_unittest.cc",
     "host_relay_unittest.cc",
     "launch_agent_mac_unittest.cc",
     "lifecycle_commands_unittest.cc",

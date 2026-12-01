@@ -12,6 +12,7 @@
 #include <vector>
 
 #include "base/files/file_path.h"
+#include "base/process/process.h"
 #include "base/time/time.h"
 
 namespace magican::runtime {
@@ -43,6 +44,10 @@ ToolResult RunTool(const base::FilePath& program,
                    const std::vector<std::string>& args,
                    base::TimeDelta timeout,
                    size_t max_output = kMaxToolOutput);
+
+// SIGKILL, as tokio's kill_on_drop does, then reap; base reaps it later if
+// it is not gone within two seconds. Blocking.
+void KillAndReap(base::Process process);
 
 // The first non-empty line of `text`, trimmed. Empty when there is none.
 std::string_view FirstLine(std::string_view text);

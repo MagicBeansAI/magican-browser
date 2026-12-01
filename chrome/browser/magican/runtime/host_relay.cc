@@ -131,8 +131,6 @@ constexpr char kForbiddenBody[] =
 constexpr char kIMessagePath[] = "/host/imessage/query";
 constexpr char kIMessageUnavailable[] =
     "iMessage queries are not available through Magican Browser";
-// Headers the gateway may send before the body.
-constexpr size_t kMaxGatewayHeaderBytes = 64 * 1024;
 
 std::string ErrorBody(std::string_view error) {
   return base::WriteJson(base::DictValue().Set("error", error))

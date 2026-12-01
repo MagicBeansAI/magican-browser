@@ -27,6 +27,9 @@ inline constexpr size_t kRelayResponseLimit = 32 * 1024 * 1024;
 // base64 and JSON overhead (:121-123).
 inline constexpr size_t kRelayMaxFrame = 2 * kRelayRequestLimit;
 
+// Headers the gateway may send before the body.
+inline constexpr size_t kMaxGatewayHeaderBytes = 64 * 1024;
+
 // The only gateway the relay talks to (:88).
 inline constexpr char kRelayGatewayHost[] = "127.0.0.1";
 inline constexpr int kRelayGatewayPort = 3017;

@@ -43,14 +43,6 @@ bool MakePipe(base::ScopedFD& read_end, base::ScopedFD& write_end) {
   return true;
 }
 
-// SIGKILL, as tokio's kill_on_drop does, then reap.
-void KillAndReap(base::Process process) {
-  kill(process.Pid(), SIGKILL);
-  if (!process.WaitForExitWithTimeout(kReapWait, nullptr)) {
-    base::EnsureProcessTerminated(std::move(process));
-  }
-}
-
 int PollTimeout(base::TimeDelta left) {
   return static_cast<int>(std::min<int64_t>(left.InMillisecondsRoundedUp(),
                                             std::numeric_limits<int>::max()));
@@ -148,6 +140,13 @@ ToolResult RunTool(const base::FilePath& program,
   }
   result.exit_code = exit_code;
   return result;
+}
+
+void KillAndReap(base::Process process) {
+  kill(process.Pid(), SIGKILL);
+  if (!process.WaitForExitWithTimeout(kReapWait, nullptr)) {
+    base::EnsureProcessTerminated(std::move(process));
+  }
 }
 
 std::string_view FirstLine(std::string_view text) {
