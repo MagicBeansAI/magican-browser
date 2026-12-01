@@ -437,18 +437,26 @@ bool IsSetupTokenFamily(std::string_view path) {
 
 // `%2f` stays a single segment in GURL. A server that decodes it can
 // still land on the setup-token family, so the page check collapses
-// that spelling before it allows the call.
+// that spelling before it allows the call. `%25` unwraps first, so a
+// nested `%252f` becomes a slash inside the four passes. The outbound
+// URL stays the original spec.
 std::string DecodeEncodedSlashes(std::string path) {
   for (int pass = 0; pass < 4; ++pass) {
     std::string next;
     next.reserve(path.size());
     bool changed = false;
     for (size_t i = 0; i < path.size();) {
-      const bool encoded = i + 2 < path.size() && path[i] == '%' &&
-                           path[i + 1] == '2' &&
-                           (path[i + 2] == 'f' || path[i + 2] == 'F');
-      if (encoded) {
+      const bool marked = i + 2 < path.size() && path[i] == '%' &&
+                          path[i + 1] == '2';
+      const char third = marked ? path[i + 2] : '\0';
+      if (marked && (third == 'f' || third == 'F')) {
         next.push_back('/');
+        changed = true;
+        i += 3;
+        continue;
+      }
+      if (marked && third == '5') {
+        next.push_back('%');
         changed = true;
         i += 3;
         continue;

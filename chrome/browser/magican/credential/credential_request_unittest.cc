@@ -691,6 +691,8 @@ TEST(MagicanCredentialRequest, PageFetchRefusesTheSetupTokenFamily) {
       "/api/magician/v2/media/../secrets/setup-token",
       "/api/magician/v2/secrets/setup-token%2facknowledge",
       "/api/magician/v2/secrets/setup-token%252frotate",
+      "/api/magician/v2/secrets/setup-token%25252facknowledge",
+      "/api/magician/v2/media/%252e%252e/secrets/setup-token",
   };
   for (const char* path : paths) {
     const std::string json = HandlePageBrokerFetch(
@@ -719,6 +721,22 @@ TEST(MagicanCredentialRequest, PageFetchKeepsASameOriginQuery) {
   EXPECT_EQ(
       transport.last.url,
       "http://127.0.0.1:3002/api/magician/v2/chat/sessions/abc?workspace=1");
+}
+
+TEST(MagicanCredentialRequest, PageFetchKeepsAnEncodedSlashInAnId) {
+  const ApiOrigin selected = LoopbackEngine();
+  MapSource sessions;
+  ScriptedTransport transport;
+  transport.reply.status = 200;
+  transport.reply.body = "{}";
+  const std::string json = HandlePageBrokerFetch(
+      PageRequest("/api/magician/v2/chat/sessions/abc%2Fdef"), selected,
+      sessions, transport);
+  EXPECT_TRUE(Parse(json).FindBool("ok").value_or(false));
+  ASSERT_EQ(transport.calls, 1);
+  EXPECT_EQ(
+      transport.last.url,
+      "http://127.0.0.1:3002/api/magician/v2/chat/sessions/abc%2Fdef");
 }
 
 TEST(MagicanCredentialRequest, PageFetchDoesNotFollowARedirect) {
