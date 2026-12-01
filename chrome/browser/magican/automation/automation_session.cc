@@ -375,6 +375,7 @@ void AutomationSession::HandleSessionMessage(int id,
 
   // Cookie scope B2: a lane's cookie methods reach only the sites its tabs
   // committed. MagicVault's unscoped connection is not scoped (SD1).
+  int wire_id = id;
   if (lane_) {
     CookieMethodDecision cookies = ClassifyCookieMethod(
         method, params, host_->registry().SitesOf(*lane_));
@@ -386,7 +387,10 @@ void AutomationSession::HandleSessionMessage(int id,
         SendError(id, kErrorMethodNotAllowed, cookies.reason, &session_id);
         return;
       case CookieMethodAction::kFilterResult:
-        attachment->pending_cookie_reads.emplace(session_id, id);
+        // Sent under an internal id; OnTabMessage filters the reply and
+        // restores the client's id.
+        wire_id = next_internal_id_--;
+        attachment->pending_cookie_reads[wire_id] = {id, session_id};
         break;
       case CookieMethodAction::kForward:
       case CookieMethodAction::kNotCookie:
@@ -400,7 +404,7 @@ void AutomationSession::HandleSessionMessage(int id,
   }
 
   base::DictValue message;
-  message.Set("id", id);
+  message.Set("id", wire_id);
   message.Set("method", method);
   message.Set("params", std::move(params));
   // The main session is the channel itself; child sessions are Chrome's own
@@ -826,17 +830,26 @@ void AutomationSession::OnTabMessage(TabChannel* channel,
   }
 
   if (std::optional<int> id = parsed->FindInt("id")) {
-    // Replies to the session's own bootstrap are not the client's.
-    if (*id <= kFirstInternalId && *id > next_internal_id_) {
-      return;
-    }
-    // Cookie scope B2: drop cookies outside the lane's sites, as they stand
-    // when the reply arrives.
-    if (attachment->pending_cookie_reads.erase({session_id, *id}) > 0 &&
-        lane_) {
-      if (base::DictValue* result = parsed->FindDict("result")) {
+    // Cookie scope B2: a cookie read went out under an internal id. Drop
+    // cookies outside the lane's sites, as they stand when the reply
+    // arrives, and hand the reply back under the client's id.
+    if (auto read = attachment->pending_cookie_reads.find(*id);
+        read != attachment->pending_cookie_reads.end() &&
+        read->second.session_id == session_id) {
+      const int client_id = read->second.client_id;
+      attachment->pending_cookie_reads.erase(read);
+      if (base::DictValue* result = parsed->FindDict("result");
+          result && lane_) {
         FilterCookies(*result, host_->registry().SitesOf(*lane_));
       }
+      parsed->Set("id", client_id);
+      parsed->Set("sessionId", session_id);
+      SendToClient(std::move(*parsed));
+      return;
+    }
+    // Replies to the session's own commands are not the client's.
+    if (*id <= kFirstInternalId && *id > next_internal_id_) {
+      return;
     }
     // DM8: an evaluate that threw becomes an error, as the extension did.
     if (attachment->pending_evaluates.erase({session_id, *id}) > 0) {

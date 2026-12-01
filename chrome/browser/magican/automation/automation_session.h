@@ -116,9 +116,15 @@ class AutomationSession : public TabChannelClient {
     std::set<std::string> child_session_ids;
     // (sessionId, id) of Runtime.evaluate calls awaiting a reply (DM8).
     std::set<std::pair<std::string, int>> pending_evaluates;
-    // (sessionId, id) of whole-partition cookie reads whose replies are
-    // filtered to the lane's sites (cookie scope B2).
-    std::set<std::pair<std::string, int>> pending_cookie_reads;
+    // Whole-partition cookie reads whose replies are filtered to the lane's
+    // sites (cookie scope B2), keyed by the internal id they were sent
+    // under. The client's own id is never sent to content, so a repeated or
+    // colliding client id cannot make an unfiltered reply look like another.
+    struct PendingCookieRead {
+      int client_id = 0;
+      std::string session_id;
+    };
+    std::map<int, PendingCookieRead> pending_cookie_reads;
   };
 
   void HandleHello(int id, const base::DictValue& params);

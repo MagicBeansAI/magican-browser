@@ -598,18 +598,64 @@ TEST_F(MagicanAutomationSessionTest, CookieReadsAreFilteredToTheLanesSites) {
   Send(R"({"id":9,"sessionId":")" + session_id +
        R"(","method":"Network.getAllCookies"})");
   ASSERT_EQ(1u, record.sent.size());
+  // Sent under an internal id, never the client's.
+  const int wire_id = *record.sent[0].FindInt("id");
+  EXPECT_NE(9, wire_id);
   received_.clear();
   record.client->OnTabMessage(
       record.channel,
-      R"({"id":9,"result":{"cookies":[)"
-      R"({"name":"mine","domain":".example.com","httpOnly":true},)"
-      R"({"name":"bank","domain":"bank.com","httpOnly":true}]}})");
+      R"({"id":)" + base::NumberToString(wire_id) +
+          R"(,"result":{"cookies":[)"
+          R"({"name":"mine","domain":".example.com","httpOnly":true},)"
+          R"({"name":"bank","domain":"bank.com","httpOnly":true}]}})");
   ASSERT_EQ(1u, received_.size());
+  EXPECT_EQ(9, received_[0].FindInt("id"));
+  EXPECT_EQ(session_id, *received_[0].FindString("sessionId"));
   const base::ListValue* cookies =
       received_[0].FindListByDottedPath("result.cookies");
   ASSERT_TRUE(cookies);
   ASSERT_EQ(1u, cookies->size());
   EXPECT_EQ("mine", *(*cookies)[0].GetDict().FindString("name"));
+}
+
+// Self round 1 (independent read, C-1): a repeated client id must not let
+// one cookie read through unfiltered.
+TEST_F(MagicanAutomationSessionTest, RepeatedIdsDoNotUnfilterCookieReads) {
+  host_.AddTab(1, "https://www.example.com/");
+  host_.registry().Own("thread-1", 1);
+  host_.registry().AddSite(1, "example.com");
+  Hello("agent-browser", R"("thread-1")");
+  const std::string session_id = AttachTo("T1");
+  ChannelRecord& record = *host_.channels[0];
+  record.sent.clear();
+
+  for (int i = 0; i < 2; ++i) {
+    Send(R"({"id":7,"sessionId":")" + session_id +
+         R"(","method":"Network.getAllCookies"})");
+  }
+  // And a quick command on the same id.
+  Send(R"({"id":7,"sessionId":")" + session_id +
+       R"(","method":"Page.getFrameTree"})");
+  ASSERT_EQ(3u, record.sent.size());
+  const int first = *record.sent[0].FindInt("id");
+  const int second = *record.sent[1].FindInt("id");
+  EXPECT_NE(first, second);
+  EXPECT_EQ(7, record.sent[2].FindInt("id"));
+
+  received_.clear();
+  record.client->OnTabMessage(record.channel,
+                              R"({"id":7,"result":{"frameTree":{}}})");
+  for (int wire_id : {second, first}) {
+    record.client->OnTabMessage(
+        record.channel,
+        R"({"id":)" + base::NumberToString(wire_id) +
+            R"(,"result":{"cookies":[{"name":"bank","domain":"bank.com"}]}})");
+  }
+  ASSERT_EQ(3u, received_.size());
+  for (size_t i = 1; i < 3; ++i) {
+    EXPECT_EQ(7, received_[i].FindInt("id"));
+    EXPECT_TRUE(received_[i].FindListByDottedPath("result.cookies")->empty());
+  }
 }
 
 TEST_F(MagicanAutomationSessionTest, CookieWritesOutsideTheLaneAreRefused) {
