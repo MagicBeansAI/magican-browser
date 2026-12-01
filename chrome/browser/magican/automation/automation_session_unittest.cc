@@ -326,9 +326,15 @@ TEST_F(MagicanAutomationSessionTest, UnscopedAgentBrowserIsRefused) {
 }
 
 TEST_F(MagicanAutomationSessionTest, WrongProtocolOrClientIsRefused) {
-  EXPECT_EQ(kErrorHelloRequired,
-            ErrorCode(Call(R"({"id":0,"method":"Magican.hello","params":)"
-                           R"({"protocol":1,"client":"magicvault"}})")));
+  // Refused for the protocol version, not for the missing unscoped grant
+  // (swap-X3-C2-p1exit-r1, Important 4): the version is checked first.
+  base::DictValue version_reply =
+      Call(R"({"id":0,"method":"Magican.hello","params":)"
+           R"({"protocol":1,"client":"magicvault"}})");
+  EXPECT_EQ(kErrorHelloRequired, ErrorCode(version_reply));
+  EXPECT_EQ("hello refused: unsupported protocol",
+            *version_reply.FindStringByDottedPath("error.message"));
+  EXPECT_TRUE(closed_);
   CreateSession();
   closed_ = false;
   // Refused as an unknown client, not for the missing token (the client is
