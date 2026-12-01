@@ -24,6 +24,7 @@
 #include "base/task/thread_pool.h"
 #include "base/threading/scoped_blocking_call.h"
 #include "base/time/time.h"
+#include "chrome/browser/magican/runtime/activation_restart.h"
 #include "chrome/browser/magican/runtime/container_runtime.h"
 #include "chrome/browser/magican/runtime/launch_agent_mac.h"
 #include "chrome/browser/magican/runtime/lifecycle_owner.h"
@@ -260,6 +261,7 @@ Reply RunNativeCommand(LifecycleCommand command, const base::FilePath& home) {
     case LifecycleCommand::kApplySetupSelection:
     case LifecycleCommand::kApproveSetup:
     case LifecycleCommand::kFinishSetup:
+    case LifecycleCommand::kActivateOnboarding:
       break;
   }
   NOTREACHED();
@@ -290,9 +292,27 @@ Reply RunContainerCommand(LifecycleCommand command,
     case LifecycleCommand::kApplySetupSelection:
     case LifecycleCommand::kApproveSetup:
     case LifecycleCommand::kFinishSetup:
+    case LifecycleCommand::kActivateOnboarding:
       break;
   }
   NOTREACHED();
+}
+
+// activate_onboarding's restart half (onboarding/bootstrap.rs:276-300):
+// the backend managed_backend picks. The engine GET, authority checks and
+// checkpoint before it are not ported (impl-C2-p2-02-s4.md).
+Reply RunActivationRestart(const RuntimeFacts& facts) {
+  SystemLaunchctlRunner launchctl;
+  std::optional<SystemContainerCli> cli;
+  if (HasContainerRuntime(facts.config, facts.config_file_exists,
+                          facts.env_manage)) {
+    const ContainerTool tool = DetectContainerTool();
+    cli.emplace(tool, ResolveToolProgram(tool));
+  }
+  return FromContainer(RestartForActivation(
+      ManagedBackendFor(facts.config, facts.installed_by_desktop), launchctl,
+      geteuid(), LaunchAgentPlistPath(facts.home), cli ? &*cli : nullptr,
+      facts.config.container_name));
 }
 
 // The per-user lease for one mutation (X1 r1 I3), on the lifecycle
@@ -318,6 +338,9 @@ Reply RunCommand(LifecycleCommand command, PortConflicts to_free) {
     // free_ports (commands.rs:1634-1653), with the D6 list.
     SystemPortOps ports;
     return Reply(base::Value(PortsToValue(ports.Free(to_free))));
+  }
+  if (command == LifecycleCommand::kActivateOnboarding) {
+    return RunActivationRestart(facts);
   }
   switch (facts.placement()) {
     case Placement::kNative:
@@ -413,6 +436,7 @@ void RuntimeLifecycleService::Run(
     case LifecycleCommand::kStopContainer:
     case LifecycleCommand::kRestartContainer:
     case LifecycleCommand::kFreePorts:
+    case LifecycleCommand::kActivateOnboarding:
       break;
   }
   if (busy_) {

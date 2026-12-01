@@ -37,7 +37,8 @@ class SharedURLLoaderFactory;
 namespace magican::runtime {
 
 // The browser's port of Tauri's get_status, start/stop/restart_container
-// (native and container placements), check_ports and free_ports. UI thread.
+// (native and container placements), check_ports, free_ports and the restart
+// half of activate_onboarding. UI thread.
 //
 // Commands that change state run on one sequence, one at a time: another
 // answers "busy". Each also holds the per-user runtime-lifecycle lease

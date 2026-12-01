@@ -56,6 +56,8 @@ TEST(MagicanLifecycleCommands, NamesAreTauriInvokeNames) {
             LifecycleCommand::kApproveSetup);
   EXPECT_EQ(LifecycleCommandFromName("finish_setup"),
             LifecycleCommand::kFinishSetup);
+  EXPECT_EQ(LifecycleCommandFromName("activate_onboarding"),
+            LifecycleCommand::kActivateOnboarding);
   EXPECT_FALSE(LifecycleCommandFromName("enroll_edge_client").has_value());
   EXPECT_FALSE(LifecycleCommandFromName("uninstall").has_value());
   EXPECT_FALSE(LifecycleCommandFromName("Get_Status").has_value());
@@ -76,6 +78,7 @@ TEST(MagicanLifecycleCommands, StateChangingCommandsNeedAClick) {
   EXPECT_TRUE(NeedsUserActivation(LifecycleCommand::kRestartContainer));
   EXPECT_FALSE(NeedsUserActivation(LifecycleCommand::kCheckPorts));
   EXPECT_TRUE(NeedsUserActivation(LifecycleCommand::kFreePorts));
+  EXPECT_TRUE(NeedsUserActivation(LifecycleCommand::kActivateOnboarding));
 }
 
 base::Value PidsArgs() {

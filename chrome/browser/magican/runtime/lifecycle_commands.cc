@@ -13,7 +13,7 @@
 namespace magican::runtime {
 namespace {
 
-constexpr std::array<std::pair<std::string_view, LifecycleCommand>, 10>
+constexpr std::array<std::pair<std::string_view, LifecycleCommand>, 11>
     kCommandNames = {{
         {"get_status", LifecycleCommand::kGetStatus},
         {"start_container", LifecycleCommand::kStartContainer},
@@ -25,6 +25,7 @@ constexpr std::array<std::pair<std::string_view, LifecycleCommand>, 10>
         {"apply_setup_selection", LifecycleCommand::kApplySetupSelection},
         {"approve_setup", LifecycleCommand::kApproveSetup},
         {"finish_setup", LifecycleCommand::kFinishSetup},
+        {"activate_onboarding", LifecycleCommand::kActivateOnboarding},
     }};
 
 bool NoArguments(const base::Value* args) {
@@ -47,6 +48,7 @@ bool ArgumentsValid(LifecycleCommand command, const base::Value* args) {
     case LifecycleCommand::kStopContainer:
     case LifecycleCommand::kRestartContainer:
     case LifecycleCommand::kCheckPorts:
+    case LifecycleCommand::kActivateOnboarding:
     case LifecycleCommand::kGetSetupOptions:
       return NoArguments(args);
   }
@@ -77,6 +79,8 @@ bool NeedsUserActivation(LifecycleCommand command) {
     case LifecycleCommand::kStartContainer:
     case LifecycleCommand::kStopContainer:
     case LifecycleCommand::kRestartContainer:
+    // Restarts the backend (its engine-side half is not ported).
+    case LifecycleCommand::kActivateOnboarding:
       return true;
     case LifecycleCommand::kGetStatus:
     case LifecycleCommand::kCheckPorts:

@@ -13,6 +13,8 @@ assert(is_mac)
 # the unit tests build without a browser.
 source_set("core") {
   sources = [
+    "activation_restart.cc",
+    "activation_restart.h",
     "container_runtime.cc",
     "container_runtime.h",
     "host_prerequisites.cc",
@@ -92,6 +94,7 @@ source_set("runtime") {
 source_set("unit_tests") {
   testonly = true
   sources = [
+    "activation_restart_unittest.cc",
     "container_runtime_unittest.cc",
     "host_prerequisites_unittest.cc",
     "host_relay_session_unittest.cc",
