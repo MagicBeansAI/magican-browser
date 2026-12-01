@@ -7,15 +7,20 @@
 #include <cmath>
 #include <utility>
 
+#include "base/numerics/safe_conversions.h"
+
 namespace magican::automation {
 
 namespace {
 
-// A finite number stored under `key`; ints count too.
+// A number stored under `key` that a float holds; ints count too. Client
+// params can carry anything, and converting a double beyond float's range is
+// undefined.
 std::optional<double> FiniteNumber(const base::DictValue& dict,
                                    std::string_view key) {
   std::optional<double> value = dict.FindDouble(key);
-  if (!value || !std::isfinite(*value)) {
+  if (!value || !std::isfinite(*value) ||
+      !base::IsValueInRangeForNumericType<float>(*value)) {
     return std::nullopt;
   }
   return value;

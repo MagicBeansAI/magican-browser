@@ -40,6 +40,8 @@ TEST(MagicanLaneObserversTest, PointFromTopLevelXY) {
 TEST(MagicanLaneObserversTest, PointNeedsBothCoordinates) {
   EXPECT_FALSE(Fill("Input.dispatchMouseEvent", R"({"x":10})").point);
   EXPECT_FALSE(Fill("Input.dispatchMouseEvent", R"({"x":"10","y":2})").point);
+  // Beyond float's range.
+  EXPECT_FALSE(Fill("Input.dispatchMouseEvent", R"({"x":1e300,"y":2})").point);
 }
 
 TEST(MagicanLaneObserversTest, RectFromClipOrRect) {
