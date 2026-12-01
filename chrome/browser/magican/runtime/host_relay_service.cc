@@ -78,13 +78,13 @@ void RelayMain(base::ScopedFD wake_read) {
     // Self r1 m3: the marker is per user, so every browser process of the
     // user would pass it. Only the one that takes the lock relays; the
     // others stay idle until stop, as a browser that is not the owner does.
-    const RelayLockResult lock = owner ? TakeHostRelayLock(support, &relay_lock)
-                                       : RelayLockResult::kRefused;
+    const RunLockResult lock = owner ? TakeHostRelayLock(support, &relay_lock)
+                                     : RunLockResult::kRefused;
     if (!ShouldRelay(owner, lock)) {
       // Self r2 n3: an owner that cannot take the lock says why, once.
       if (owner) {
         VLOG(1) << "magican relay: not relaying, lock "
-                << (lock == RelayLockResult::kHeldElsewhere
+                << (lock == RunLockResult::kHeldElsewhere
                         ? "held by another browser process"
                         : "refused");
       }

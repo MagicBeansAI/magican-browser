@@ -40,7 +40,7 @@ bool BrowserOwnsRuntimeLifecycle(
 // --user-data-dir, or a test browser) finds it held and does not relay.
 inline constexpr char kHostRelayLock[] = "host-relay.lock";
 
-enum class RelayLockResult {
+enum class RunLockResult {
   kTaken,
   // Another process holds the lock.
   kHeldElsewhere,
@@ -49,10 +49,10 @@ enum class RelayLockResult {
 };
 
 // What flock(LOCK_EX | LOCK_NB) answered: its result and errno.
-RelayLockResult RelayLockResultFor(int flock_result, int flock_errno);
+RunLockResult RunLockResultFor(int flock_result, int flock_errno);
 
 // The relay runs only in the owner (D3) that holds the lock.
-bool ShouldRelay(bool browser_owns_lifecycle, RelayLockResult lock);
+bool ShouldRelay(bool browser_owns_lifecycle, RunLockResult lock);
 
 // Opens the lock under `support_dir`, creating it 0600, with the owner
 // marker's checks: `run` and the lock owned by this user without group or
@@ -60,7 +60,7 @@ bool ShouldRelay(bool browser_owns_lifecycle, RelayLockResult lock);
 // ownership, and the lock a regular file. Then takes an exclusive
 // non-blocking flock. On kTaken, `*lock` holds it until it is closed. The fd
 // is close-on-exec, so no child inherits the lock. Blocking.
-RelayLockResult TakeHostRelayLock(
+RunLockResult TakeHostRelayLock(
     const base::FilePath& support_dir,
     base::ScopedFD* lock,
     base::FunctionRef<int(int, struct statfs*)> stat_volume = &fstatfs);

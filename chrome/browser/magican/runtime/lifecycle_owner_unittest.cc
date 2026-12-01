@@ -38,7 +38,7 @@ class MagicanLifecycleOwnerTest : public testing::Test {
 
   bool Owns() { return BrowserOwnsRuntimeLifecycle(temp_.GetPath()); }
 
-  RelayLockResult TakeLock(base::ScopedFD* lock) {
+  RunLockResult TakeLock(base::ScopedFD* lock) {
     return TakeHostRelayLock(temp_.GetPath(), lock);
   }
 
@@ -111,26 +111,25 @@ TEST_F(MagicanLifecycleOwnerTest, OwnershipIgnoredVolumeIsRefused) {
 
 // Self r1 m3: only the owner that holds the per-user lock relays.
 TEST(MagicanLifecycleOwner, RelayNeedsOwnershipAndTheLock) {
-  EXPECT_TRUE(ShouldRelay(true, RelayLockResult::kTaken));
-  EXPECT_FALSE(ShouldRelay(true, RelayLockResult::kHeldElsewhere));
-  EXPECT_FALSE(ShouldRelay(true, RelayLockResult::kRefused));
-  EXPECT_FALSE(ShouldRelay(false, RelayLockResult::kTaken));
-  EXPECT_FALSE(ShouldRelay(false, RelayLockResult::kHeldElsewhere));
+  EXPECT_TRUE(ShouldRelay(true, RunLockResult::kTaken));
+  EXPECT_FALSE(ShouldRelay(true, RunLockResult::kHeldElsewhere));
+  EXPECT_FALSE(ShouldRelay(true, RunLockResult::kRefused));
+  EXPECT_FALSE(ShouldRelay(false, RunLockResult::kTaken));
+  EXPECT_FALSE(ShouldRelay(false, RunLockResult::kHeldElsewhere));
 }
 
 TEST(MagicanLifecycleOwner, FlockAnswersMapToLockResults) {
-  EXPECT_EQ(RelayLockResultFor(0, 0), RelayLockResult::kTaken);
-  EXPECT_EQ(RelayLockResultFor(-1, EWOULDBLOCK),
-            RelayLockResult::kHeldElsewhere);
-  EXPECT_EQ(RelayLockResultFor(-1, EBADF), RelayLockResult::kRefused);
-  EXPECT_EQ(RelayLockResultFor(-1, ENOLCK), RelayLockResult::kRefused);
+  EXPECT_EQ(RunLockResultFor(0, 0), RunLockResult::kTaken);
+  EXPECT_EQ(RunLockResultFor(-1, EWOULDBLOCK), RunLockResult::kHeldElsewhere);
+  EXPECT_EQ(RunLockResultFor(-1, EBADF), RunLockResult::kRefused);
+  EXPECT_EQ(RunLockResultFor(-1, ENOLCK), RunLockResult::kRefused);
 }
 
 // A second open of the lock stands in for a second browser process: flock
 // locks belong to the open file, so they conflict within one process too.
 TEST_F(MagicanLifecycleOwnerTest, RelayLockIsHeldByOneHolderAtATime) {
   base::ScopedFD first;
-  ASSERT_EQ(TakeLock(&first), RelayLockResult::kTaken);
+  ASSERT_EQ(TakeLock(&first), RunLockResult::kTaken);
   EXPECT_TRUE(first.is_valid());
   int mode = 0;
   ASSERT_TRUE(
@@ -138,12 +137,12 @@ TEST_F(MagicanLifecycleOwnerTest, RelayLockIsHeldByOneHolderAtATime) {
   EXPECT_EQ(mode & 0077, 0);
 
   base::ScopedFD second;
-  EXPECT_EQ(TakeLock(&second), RelayLockResult::kHeldElsewhere);
+  EXPECT_EQ(TakeLock(&second), RunLockResult::kHeldElsewhere);
   EXPECT_FALSE(second.is_valid());
 
   // Stopping the relay closes the lock, and the next taker gets it.
   first.reset();
-  EXPECT_EQ(TakeLock(&second), RelayLockResult::kTaken);
+  EXPECT_EQ(TakeLock(&second), RunLockResult::kTaken);
   EXPECT_TRUE(second.is_valid());
 }
 
@@ -152,14 +151,14 @@ TEST_F(MagicanLifecycleOwnerTest, SharedWritableRelayLockIsRefused) {
   ASSERT_TRUE(base::WriteFile(path, ""));
   ASSERT_TRUE(base::SetPosixFilePermissions(path, 0620));
   base::ScopedFD lock;
-  EXPECT_EQ(TakeLock(&lock), RelayLockResult::kRefused);
+  EXPECT_EQ(TakeLock(&lock), RunLockResult::kRefused);
   EXPECT_FALSE(lock.is_valid());
 }
 
 TEST_F(MagicanLifecycleOwnerTest, RelayLockUnderASharedRunDirectoryIsRefused) {
   ASSERT_TRUE(base::SetPosixFilePermissions(run_, 0770));
   base::ScopedFD lock;
-  EXPECT_EQ(TakeLock(&lock), RelayLockResult::kRefused);
+  EXPECT_EQ(TakeLock(&lock), RunLockResult::kRefused);
   EXPECT_FALSE(base::PathExists(run_.AppendASCII(kHostRelayLock)));
 }
 
@@ -170,7 +169,7 @@ TEST_F(MagicanLifecycleOwnerTest, SymlinkedRelayLockIsRefused) {
   ASSERT_TRUE(
       base::CreateSymbolicLink(target, run_.AppendASCII(kHostRelayLock)));
   base::ScopedFD lock;
-  EXPECT_EQ(TakeLock(&lock), RelayLockResult::kRefused);
+  EXPECT_EQ(TakeLock(&lock), RunLockResult::kRefused);
   EXPECT_FALSE(lock.is_valid());
 }
 
@@ -182,10 +181,10 @@ TEST_F(MagicanLifecycleOwnerTest,
                                 volume->f_flags = MNT_IGNORE_OWNERSHIP;
                                 return 0;
                               }),
-            RelayLockResult::kRefused);
+            RunLockResult::kRefused);
   EXPECT_FALSE(lock.is_valid());
   EXPECT_EQ(TakeHostRelayLock(base::FilePath("relative"), &lock),
-            RelayLockResult::kRefused);
+            RunLockResult::kRefused);
 }
 
 // X1 r1 I1: the gateway owner's token, read as Desktop's relay reads it.

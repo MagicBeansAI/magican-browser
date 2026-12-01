@@ -114,26 +114,26 @@ bool BrowserOwnsRuntimeLifecycle(
       base::as_string_view(base::span(buffer).first(static_cast<size_t>(n))));
 }
 
-RelayLockResult RelayLockResultFor(int flock_result, int flock_errno) {
+RunLockResult RunLockResultFor(int flock_result, int flock_errno) {
   if (flock_result == 0) {
-    return RelayLockResult::kTaken;
+    return RunLockResult::kTaken;
   }
-  return flock_errno == EWOULDBLOCK ? RelayLockResult::kHeldElsewhere
-                                    : RelayLockResult::kRefused;
+  return flock_errno == EWOULDBLOCK ? RunLockResult::kHeldElsewhere
+                                    : RunLockResult::kRefused;
 }
 
-bool ShouldRelay(bool browser_owns_lifecycle, RelayLockResult lock) {
-  return browser_owns_lifecycle && lock == RelayLockResult::kTaken;
+bool ShouldRelay(bool browser_owns_lifecycle, RunLockResult lock) {
+  return browser_owns_lifecycle && lock == RunLockResult::kTaken;
 }
 
-RelayLockResult TakeHostRelayLock(
+RunLockResult TakeHostRelayLock(
     const base::FilePath& support_dir,
     base::ScopedFD* lock,
     base::FunctionRef<int(int, struct statfs*)> stat_volume) {
   base::ScopedBlockingCall blocking(FROM_HERE, base::BlockingType::MAY_BLOCK);
   const base::ScopedFD run = OpenRunDirectory(support_dir, stat_volume);
   if (!run.is_valid()) {
-    return RelayLockResult::kRefused;
+    return RunLockResult::kRefused;
   }
   // O_NONBLOCK: a FIFO planted under the lock's name must not hang the open.
   base::ScopedFD file(HANDLE_EINTR(
@@ -143,12 +143,11 @@ RelayLockResult TakeHostRelayLock(
   if (!file.is_valid() || fstat(file.get(), &info) != 0 ||
       !S_ISREG(info.st_mode) || !OwnedAndNotShared(info) ||
       !OwnershipEnforced(file.get(), stat_volume)) {
-    return RelayLockResult::kRefused;
+    return RunLockResult::kRefused;
   }
   const int taken = HANDLE_EINTR(flock(file.get(), LOCK_EX | LOCK_NB));
-  const RelayLockResult result =
-      RelayLockResultFor(taken, taken == 0 ? 0 : errno);
-  if (result == RelayLockResult::kTaken) {
+  const RunLockResult result = RunLockResultFor(taken, taken == 0 ? 0 : errno);
+  if (result == RunLockResult::kTaken) {
     *lock = std::move(file);
   }
   return result;
