@@ -201,16 +201,19 @@ EdgeService* GetEdgeSettingsService(Profile& profile) {
 base::DictValue GetPublicEdgeStatus(Profile& profile) {
   auto* service = GetEdgeSettingsService(profile);
   const auto status = service ? service->GetStatus() : EdgeService::Status{};
+  const bool browser_selected = BrowserState().BrowserSelected();
   return base::DictValue()
       .Set("ok", true)
       .Set("origin", status.origin.spec())
-      .Set("browserSelected", service && BrowserState().BrowserSelected())
+      .Set("browserSelected", browser_selected)
       .Set("owner", status.owner)
       .Set("enrolled", status.enrolled)
       .Set("connected", status.connected)
       .Set("pending", status.confirmation_pending)
       .Set("working", status.working)
-      .Set("message", status.message);
+      .Set("message", browser_selected && !service
+                          ? "Edge is managed by another browser profile."
+                          : status.message);
 }
 
 bool RouteEdgeEnrollmentFromOs(

@@ -174,8 +174,17 @@ class RemoteSettingsTransport final : public credential::FetchTransport {
 
   base::expected<credential::InboundHttp, std::string> Send(
       const credential::OutboundHttp& request) override {
-    if (!session_ ||
-        !url::Origin::Create(origin_).IsSameOriginWith(GURL(request.url))) {
+    const GURL target(request.url);
+    const bool health = request.method == "GET" && target.path() == "/health";
+    const bool has_engine_bearer =
+        std::ranges::any_of(request.headers, [](const auto& header) {
+          return header.first == "authorization" &&
+                 header.second.starts_with("Bearer ") &&
+                 header.second.size() > 7;
+        });
+    if (!session_ || target.has_username() || target.has_password() ||
+        !url::Origin::Create(origin_).IsSameOriginWith(target) ||
+        (!health && !has_engine_bearer)) {
       return base::unexpected(std::string(kRemoteUnavailable));
     }
     auto access = credential::ReadEdgeOuterAccess(origin_);
@@ -197,6 +206,7 @@ class RemoteSettingsTransport final : public credential::FetchTransport {
     for (auto& header : outbound.headers) {
       std::ranges::fill(base::span(header.second), '\0');
     }
+    std::ranges::fill(base::span(outbound.body), '\0');
     return response;
   }
 

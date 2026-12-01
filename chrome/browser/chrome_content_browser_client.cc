@@ -499,6 +499,7 @@
 #include "chrome/browser/browser_process_platform_part_mac.h"
 #include "chrome/browser/enterprise/platform_auth/platform_auth_proxying_url_loader_factory.h"
 #include "chrome/browser/magican/edge/edge_enrollment.h"
+#include "chrome/browser/magican/settings_ui/settings_ui_service.h"
 #include "chrome/common/chrome_version.h"
 #include "components/soda/constants.h"
 #include "sandbox/mac/sandbox_serializer.h"
@@ -942,6 +943,9 @@ bool IsIsolatedWebAppUrl(const GURL& url) {
 
 // Magican: The display alias always resolves to an ordinary loopback origin.
 GURL GetMagicanUiOrigin() {
+#if BUILDFLAG(IS_MAC)
+  return magican::settings_ui::GetMagicanUiOrigin();
+#else
   GURL origin(base::CommandLine::ForCurrentProcess()->GetSwitchValueASCII(
       switches::kMagicanUiOrigin));
   // The web app's local shell accepts these browser hostnames. Other
@@ -953,6 +957,7 @@ GURL GetMagicanUiOrigin() {
     return origin;
   }
   return GURL("http://127.0.0.1:3002");
+#endif
 }
 
 bool HandleMagicanURLRewrite(GURL* url, content::BrowserContext*) {
