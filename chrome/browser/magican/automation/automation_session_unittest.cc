@@ -237,6 +237,13 @@ class MagicanAutomationSessionTest : public testing::Test {
   // and its token presented, as Magician hands it to its clients.
   void Hello(const std::string& client, const std::string& lane_json) {
     std::string params = lane_json;
+    // MagicVault's unscoped hello needs a single-use grant (the unscoped
+    // flip); tests that pass none get one.
+    if (client == "magicvault" && lane_json == "null") {
+      params = base::StrCat(
+          {R"(null,"token":")",
+           host_.registry().GrantUnscoped(base::TimeTicks::Now()), "\""});
+    }
     if (lane_json.size() > 2 && lane_json.front() == '"' &&
         lane_json.find("token") == std::string::npos) {
       const size_t end = lane_json.find('"', 1);
@@ -894,14 +901,16 @@ TEST_F(MagicanAutomationSessionTest, OnlyTheControlConnectionGrants) {
   EXPECT_FALSE(host_.registry().IsGranted("thread-2"));
 }
 
-// Self round 1 (independent read, I-2): the unscoped transition ends for
-// live connections too, as it does for lanes.
-TEST_F(MagicanAutomationSessionTest, ClaimOnlyUnscopedLosesAccessOnceGranted) {
-  Hello("magicvault", "null");
-  EXPECT_EQ(3, Call(R"({"id":3,"method":"Target.getTargets"})").FindInt("id"));
-  host_.registry().GrantUnscoped(base::TimeTicks::Now());
-  EXPECT_EQ(kErrorHelloRequired,
-            ErrorCode(Call(R"({"id":4,"method":"Target.getTargets"})")));
+// The unscoped half of the token flip (C1, 2 Dec 00:40): a token-less
+// MagicVault hello is refused, whether or not Magician ever granted
+// unscoped access.
+TEST_F(MagicanAutomationSessionTest, AnUnscopedHelloNeedsAGrant) {
+  base::DictValue reply =
+      Call(R"({"id":0,"method":"Magican.hello","params":)"
+           R"({"protocol":0,"client":"magicvault","lane":null}})");
+  EXPECT_EQ(kErrorHelloRequired, ErrorCode(reply));
+  EXPECT_EQ("hello refused: unscoped access needs a grant from Magician",
+            *reply.FindStringByDottedPath("error.message"));
   EXPECT_TRUE(closed_);
 }
 
@@ -914,11 +923,7 @@ TEST_F(MagicanAutomationSessionTest, TokenUnscopedKeepsAccess) {
   EXPECT_FALSE(closed_);
 }
 
-TEST_F(MagicanAutomationSessionTest, UnscopedHelloNeedsAGrantOnceGrantsExist) {
-  // Transition: before Magician grants unscoped access at all, SD1's claim
-  // still works.
-  Hello("magicvault", "null");
-
+TEST_F(MagicanAutomationSessionTest, UnscopedGrantsAreSingleUse) {
   const std::string token =
       host_.registry().GrantUnscoped(base::TimeTicks::Now());
   CreateSession();
