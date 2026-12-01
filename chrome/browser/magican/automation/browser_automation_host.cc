@@ -120,12 +120,12 @@ BrowserAutomationHost::BrowserAutomationHost() {
   // the startup profile is loaded: pin it now, not whenever a client first
   // asks. Explicit selection is a C1 decision (see the status file).
   AutomationProfile();
-  magican::menus::SetControlEventSink(this);
+  magican::menus::SetAutomationLink(this);
 }
 
 BrowserAutomationHost::~BrowserAutomationHost() {
-  if (magican::menus::GetControlEventSink() == this) {
-    magican::menus::SetControlEventSink(nullptr);
+  if (magican::menus::GetAutomationLink() == this) {
+    magican::menus::SetAutomationLink(nullptr);
   }
 }
 
@@ -152,6 +152,10 @@ void BrowserAutomationHost::OnControlSessionOpened(
 void BrowserAutomationHost::OnControlSessionClosed(
     AutomationSession* session) {
   std::erase(control_sessions_, session);
+}
+
+Profile* BrowserAutomationHost::GetAutomationProfile() {
+  return AutomationProfile();
 }
 
 bool BrowserAutomationHost::SendControlEvent(std::string_view method,

@@ -39,7 +39,7 @@ namespace magican::automation {
 // owned tabs are watched for popups (O3) and destruction (O7). UI thread.
 class BrowserAutomationHost : public AutomationHost,
                               public ProfileObserver,
-                              public magican::menus::ControlEventSink {
+                              public magican::menus::AutomationLink {
  public:
   BrowserAutomationHost();
   BrowserAutomationHost(const BrowserAutomationHost&) = delete;
@@ -63,9 +63,10 @@ class BrowserAutomationHost : public AutomationHost,
   void OnControlSessionOpened(AutomationSession* session) override;
   void OnControlSessionClosed(AutomationSession* session) override;
 
-  // magican::menus::ControlEventSink:
+  // magican::menus::AutomationLink:
   bool SendControlEvent(std::string_view method,
                         const base::DictValue& params) override;
+  Profile* GetAutomationProfile() override;
 
   // ProfileObserver:
   void OnProfileWillBeDestroyed(Profile* profile) override;
