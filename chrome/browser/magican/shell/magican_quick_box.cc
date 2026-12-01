@@ -20,6 +20,7 @@
 #include "chrome/browser/ui/navigator/browser_navigator.h"
 #include "chrome/browser/ui/navigator/browser_navigator_params.h"
 #include "components/input/native_web_keyboard_event.h"
+#include "components/permissions/permission_request_manager.h"
 #include "content/public/browser/file_select_listener.h"
 #include "content/public/browser/navigation_controller.h"
 #include "content/public/browser/navigation_handle.h"
@@ -438,6 +439,11 @@ void MagicanQuickBox::EnsureWebContents() {
   web_contents_->SetDelegate(this);
   QuickBoxTag::CreateForWebContents(web_contents_.get(),
                                     weak_factory_.GetWeakPtr());
+  // Permission prompts (the composer's first microphone use) take the same
+  // path as in a tab. The prompt anchors to the box when no browser window
+  // hosts it (permission_prompt_base_view.cc).
+  permissions::PermissionRequestManager::CreateForWebContents(
+      web_contents_.get());
   // /hud draws its own rounded panel on a transparent stage.
   views::WebContentsSetBackgroundColor::CreateForWebContentsWithColor(
       web_contents_.get(), SK_ColorTRANSPARENT);
@@ -499,6 +505,14 @@ void MagicanQuickBox::LoadHud() {
 void MagicanQuickBox::HideIfInactive() {
   if (!IsShowing() || widget_->IsActive() || file_chooser_open_) {
     return;
+  }
+  // A bubble owned by the box (a permission prompt) has taken key status;
+  // hiding the box would take the prompt with it.
+  for (views::Widget* child :
+       views::Widget::GetAllChildWidgets(widget_->GetNativeView())) {
+    if (child != widget_.get() && child->IsActive()) {
+      return;
+    }
   }
   last_auto_hide_ = base::TimeTicks::Now();
   Hide();

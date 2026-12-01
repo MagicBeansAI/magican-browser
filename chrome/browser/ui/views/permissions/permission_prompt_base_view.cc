@@ -162,7 +162,19 @@ void PermissionPromptBaseView::AnchorToPageInfoOrChip() {
     }
   }
   if (configuration.anchor.IsNull()) {
-    SetAnchorRect(bubble_anchor_util::GetPageInfoAnchorRect(GetBrowser()));
+    if (BrowserWindowInterface* browser = GetBrowser()) {
+      SetAnchorRect(bubble_anchor_util::GetPageInfoAnchorRect(browser));
+    } else if (views::Widget* host =
+                   GetNativeWindow()
+                       ? views::Widget::GetWidgetForNativeWindow(
+                             GetNativeWindow())
+                       : nullptr) {
+      // Magican: a WebContents that no browser window hosts (the menu-bar
+      // quick box) gets its prompt at the top centre of its own window. The
+      // page-info anchor above needs a browser.
+      SetAnchorRect(
+          gfx::Rect(host->GetWindowBoundsInScreen().top_center(), gfx::Size()));
+    }
   }
   SetArrow(configuration.bubble_arrow);
 }

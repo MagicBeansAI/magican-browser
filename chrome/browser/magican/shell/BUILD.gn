@@ -42,6 +42,7 @@ source_set("shell") {
     "//chrome/browser/profiles/keep_alive",
     "//chrome/browser/ui/navigator",
     "//components/input",
+    "//components/permissions",
     "//components/vector_icons",
     "//skia",
     "//ui/base/accelerators/global_accelerator_listener",
