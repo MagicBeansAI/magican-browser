@@ -56,6 +56,9 @@
 #include "chrome/renderer/browser_exposed_renderer_interfaces.h"
 #include "chrome/renderer/chrome_content_settings_agent_delegate.h"
 #include "chrome/renderer/chrome_render_frame_observer.h"
+#if BUILDFLAG(IS_MAC)
+#include "chrome/renderer/magican_settings_bindings.h"
+#endif
 #include "chrome/renderer/chrome_render_thread_observer.h"
 #include "chrome/renderer/controlled_frame/controlled_frame_extensions_renderer_api_provider.h"
 #include "chrome/renderer/google_accounts_private_api_extension.h"
@@ -655,6 +658,13 @@ void ChromeContentRendererClient::RenderFrameCreated(
   ChromeRenderFrameObserver* render_frame_observer =
       new ChromeRenderFrameObserver(render_frame, web_cache_impl_.get());
   service_manager::BinderRegistry* registry = render_frame_observer->registry();
+
+#if BUILDFLAG(IS_MAC)
+  // Magican: install the JS API only after the browser admits this document.
+  if (render_frame->IsMainFrame()) {
+    new magican::SettingsBindings(render_frame);
+  }
+#endif
 
   new prerender::NoStatePrefetchRenderFrameObserver(render_frame);
 

@@ -258,6 +258,13 @@ static_library("renderer") {
     ]
   }
 
+  if (is_mac) {
+    sources += [
+      "magican_settings_bindings.cc",
+      "magican_settings_bindings.h",
+    ]
+  }
+
   if (enable_plugins) {
     sources += [
       "plugins/chrome_plugin_placeholder.cc",
