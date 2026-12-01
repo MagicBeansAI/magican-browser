@@ -51,7 +51,10 @@ source_set("setup") {
     "//url",
   ]
   if (magican_setup_assets_dir != "") {
-    deps += [ "//chrome/browser/magican/credential" ]
+    deps += [
+      "//chrome/browser/magican/credential",
+      "//chrome/browser/magican/helpers:supervisor",
+    ]
     defines = [ "MAGICAN_SETUP_WITH_BAND3" ]
   }
   frameworks = [

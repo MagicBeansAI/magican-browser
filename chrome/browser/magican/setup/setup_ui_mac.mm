@@ -21,6 +21,7 @@
 #include "chrome/browser/lifetime/application_lifetime.h"
 #if defined(MAGICAN_SETUP_WITH_BAND3)
 #include "chrome/browser/magican/credential/credential_mac.h"
+#include "chrome/browser/magican/helpers/helper_permissions.h"
 #endif
 #include "chrome/browser/magican/setup/setup_constants.h"
 #include "chrome/browser/magican/setup/setup_resources.h"
@@ -115,12 +116,27 @@ base::DictValue ReadBand3Status() {
 #if defined(MAGICAN_SETUP_WITH_BAND3)
   @autoreleasepool {
     const auto statuses = credential::CreateMacTccStatus()->Read();
-    return base::DictValue()
-        .Set("browser_accessibility", StatusWord(statuses.accessibility))
-        .Set("browser_screen_recording", StatusWord(statuses.screen_recording))
-        .Set("browser_full_disk_access", StatusWord(statuses.full_disk_access))
-        .Set("browser_input_monitoring",
-             CGPreflightListenEventAccess() ? "granted" : "missing");
+    auto result =
+        base::DictValue()
+            .Set("browser_accessibility", StatusWord(statuses.accessibility))
+            .Set("browser_screen_recording",
+                 StatusWord(statuses.screen_recording))
+            .Set("browser_full_disk_access",
+                 StatusWord(statuses.full_disk_access))
+            .Set("browser_input_monitoring",
+                 CGPreflightListenEventAccess() ? "granted" : "missing");
+    const auto helper = magican::helpers::ReadHelperPermissions();
+    for (const auto& [row, permission] : {
+             std::pair{"helper_microphone", "microphone"},
+             std::pair{"helper_speech_recognition", "speech_recognition"},
+             std::pair{"helper_accessibility", "accessibility"},
+             std::pair{"helper_screen_recording", "screen_recording"},
+         }) {
+      if (const auto* word = helper.FindString(permission)) {
+        result.Set(row, StatusWord(*word));
+      }
+    }
+    return result;
   }
 #else
   return {};
@@ -275,7 +291,9 @@ void SetupUI::Handle(Action action, const base::ListValue& args) {
       if (row->probe != Probe::kNone) {
         busy_ = true;
         if (!base::ThreadPool::PostTaskAndReplyWithResult(
-                FROM_HERE, {base::MayBlock()},
+                FROM_HERE,
+                {base::MayBlock(),
+                 base::TaskShutdownBehavior::CONTINUE_ON_SHUTDOWN},
                 base::BindOnce(&RunProbe, row->probe),
                 base::BindOnce(&SetupUI::FinishProbe,
                                weak_factory_.GetWeakPtr(),
@@ -299,8 +317,23 @@ void SetupUI::Handle(Action action, const base::ListValue& args) {
         ReadStatus();
       }
       break;
+    case Action::kSkip: {
+      auto* prefs = profile->GetPrefs();
+      auto rows = prefs->GetDict(kSkippedPref).Clone();
+      if (rows.FindBool(row->id).value_or(false)) {
+        rows.Remove(row->id);
+      } else {
+        rows.Set(row->id, true);
+        const auto* verifying = prefs->GetDict(kPendingPref).FindString("row");
+        if (verifying && *verifying == row->id) {
+          prefs->ClearPref(kPendingPref);
+        }
+      }
+      prefs->SetDict(kSkippedPref, std::move(rows));
+      ReadStatus();
+      break;
+    }
     case Action::kStatus:
-    case Action::kSkip:
       break;
   }
 }
@@ -333,17 +366,31 @@ void SetupUI::Reply(base::DictValue status) {
     return;
   }
   status.Set("browser_automation_messages", messages_status_);
-  const auto& pending = profile->GetPrefs()->GetDict(kPendingPref);
-  const std::string* row = pending.FindString("row");
-  const std::string* run = pending.FindString("run");
+  auto* prefs = profile->GetPrefs();
+  const auto& pending = prefs->GetDict(kPendingPref);
+  const auto* row = pending.FindString("row");
+  const auto* run = pending.FindString("run");
+  std::string resumed;
+  if (row && run && FindRow(*row) && *run != BrowserRunId()) {
+    resumed = *row;
+    if (const auto* word = status.FindString(resumed);
+        word && *word == "granted") {
+      prefs->ClearPref(kPendingPref);
+    }
+  }
+  base::ListValue skipped;
+  const auto& saved = prefs->GetDict(kSkippedPref);
+  for (const auto& candidate : kRows) {
+    if (saved.FindBool(candidate.id).value_or(false)) {
+      skipped.Append(candidate.id);
+    }
+  }
   web_ui()->CallJavascriptFunctionUnsafe(
-      "magicanSetupStatus",
-      base::DictValue()
-          .Set("permissions", std::move(status))
-          .Set("error", message_)
-          .Set("resumed", row && run && FindRow(*row) && *run != BrowserRunId()
-                              ? *row
-                              : ""));
+      "magicanSetupStatus", base::DictValue()
+                                .Set("permissions", std::move(status))
+                                .Set("error", message_)
+                                .Set("resumed", std::move(resumed))
+                                .Set("skipped", std::move(skipped)));
 }
 
 void SetupUI::Relaunch() {

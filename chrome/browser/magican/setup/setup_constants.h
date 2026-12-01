@@ -10,6 +10,7 @@ namespace magican::setup {
 inline constexpr char kSetupAlias[] = "magican://settings/setup";
 inline constexpr char kSetupHost[] = "magican-setup";
 inline constexpr char kSetupUrl[] = "chrome://magican-setup/";
+inline constexpr char kSkippedPref[] = "magican.setup.skipped_permissions";
 inline constexpr char kPendingPref[] = "magican.setup.pending_verification";
 
 }  // namespace magican::setup

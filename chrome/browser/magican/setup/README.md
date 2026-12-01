@@ -5,6 +5,9 @@ regular profile. A macOS URL-open event focuses an existing checklist or
 opens a single popup. The popup uses Chromium's session restore for
 Relaunch & Verify. Its profile records the row and browser run ID before
 restart, then reads that permission again in the restored document.
+Only rows that need a relaunch offer the action. Each individual row can
+be skipped and restored from the same browser profile. Verification or
+skipping clears that row’s pending marker.
 
 Build unified-ui's desktop setup entry with `npm run build:desktop-setup`.
 Set the GN argument `magican_setup_assets_dir` to its
@@ -22,8 +25,9 @@ against the running Messages app. The explicit Input Monitoring action
 creates and immediately invalidates a listen-only tap. Both require
 activation on the dedicated setup document. System Settings opens one of
 the fixed privacy panes. A helper or backend row displays Not verified
-until a status read is available from that identity. CuaDriver keeps its
-own grants.
+until a status read is available from that identity. A connected helper
+reports its own status through the signed helper connection. Backend and
+CuaDriver retain their own grants and show Not verified.
 
 For the signed checkpoint, verify startup and Refresh cause zero prompts,
 each explicit probe targets the browser identity, a skipped checklist
