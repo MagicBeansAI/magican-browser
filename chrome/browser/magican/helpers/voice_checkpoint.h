@@ -60,7 +60,8 @@ class VoiceCheckpoint {
   enum class StopReason { kCancel, kEnd, kMicrophoneLost, kSessionFailed };
 
   void RequestStop(StopReason reason);
-  bool Stop(StopReason reason, const Request& request, const SendEvent& event);
+  bool Stop(StopReason reason, const Request& request);
+  void RequestTransportStop();
   bool HandleGesture(VoiceGesture gesture,
                      const Request& request,
                      const SendEvent& event);

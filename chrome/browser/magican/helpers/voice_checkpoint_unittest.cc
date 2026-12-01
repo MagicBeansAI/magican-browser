@@ -47,6 +47,12 @@ class WakeCheckpointTest : public testing::Test {
     if (const auto* transition = params.FindDict("transition")) {
       actions_.push_back(*transition->FindString("action"));
     }
+    if (const auto* gesture = params.FindString("gesture")) {
+      gestures_.push_back(*gesture);
+      if (*gesture == "cancel" && refuse_cancel_) {
+        return Message{Message::Kind::kError, 1, {}, {}};
+      }
+    }
     return Message{Message::Kind::kResult, 1, {}, {}};
   }
 
@@ -70,6 +76,7 @@ class WakeCheckpointTest : public testing::Test {
   std::vector<std::string> methods_;
   std::vector<std::string> actions_;
   std::vector<std::string> gestures_;
+  bool refuse_cancel_ = false;
 };
 
 TEST_F(WakeCheckpointTest, FailedWakeDoesNotLoopOrRearmOnUnchangedGrant) {
@@ -109,6 +116,13 @@ TEST_F(WakeCheckpointTest, CaptureLimitIsANormalEnd) {
   ASSERT_TRUE(Poll());
   EXPECT_EQ(WakeArms(), 2);
   EXPECT_TRUE(std::ranges::contains(actions_, "end"));
+}
+
+TEST_F(WakeCheckpointTest, RefusedCaptureStopRequiresDisconnectBeforeRearm) {
+  refuse_cancel_ = true;
+  VoiceError("capture_ended");
+  EXPECT_FALSE(Poll());
+  EXPECT_EQ(WakeArms(), 1);
 }
 
 }  // namespace

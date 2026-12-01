@@ -54,18 +54,34 @@ class Turn : public base::RefCountedThreadSafe<Turn> {
   void SetHalfDuplex(bool value) { half_duplex_.store(value); }
   bool half_duplex() const { return half_duplex_.load(); }
   bool stopped() const {
-    return state() == VoiceConnectionState::kIdle ||
-           state() == VoiceConnectionState::kFailed;
+    const auto current = state();
+    return current == VoiceConnectionState::kIdle ||
+           current == VoiceConnectionState::kIdleEnded ||
+           current == VoiceConnectionState::kFailed;
   }
-  void Starting() {
-    SetState(VoiceConnectionState::kReady, VoiceConnectionState::kStarting);
+  bool TryStart() {
+    return SetState(VoiceConnectionState::kReady,
+                    VoiceConnectionState::kReengaging);
+  }
+  void Reengaged() {
+    SetState(VoiceConnectionState::kReengaging, VoiceConnectionState::kReady);
+  }
+  bool TryEndIdle() {
+    base::AutoLock lock(lock_);
+    if (!SetState(VoiceConnectionState::kReady,
+                  VoiceConnectionState::kIdleEnded)) {
+      return false;
+    }
+    output_.clear();
+    return true;
   }
   void Ready() {
     SetState(VoiceConnectionState::kStarting, VoiceConnectionState::kReady);
   }
   void Stop(bool failed) {
     base::AutoLock lock(lock_);
-    if (state() != VoiceConnectionState::kIdle) {
+    if (state() != VoiceConnectionState::kIdle &&
+        state() != VoiceConnectionState::kIdleEnded) {
       state_.store(failed ? VoiceConnectionState::kFailed
                           : VoiceConnectionState::kIdle);
     }
@@ -110,8 +126,8 @@ class Turn : public base::RefCountedThreadSafe<Turn> {
   friend class base::RefCountedThreadSafe<Turn>;
   ~Turn() = default;
 
-  void SetState(VoiceConnectionState expected, VoiceConnectionState state) {
-    state_.compare_exchange_strong(expected, state);
+  bool SetState(VoiceConnectionState expected, VoiceConnectionState state) {
+    return state_.compare_exchange_strong(expected, state);
   }
 
   std::atomic<VoiceConnectionState> state_{VoiceConnectionState::kStarting};
@@ -209,6 +225,7 @@ struct PendingFrame {
 using magican::helpers::BrowserVoiceOperation;
 using magican::helpers::GetBrowserVoiceEndpoint;
 using magican::helpers::VoiceControl;
+using magican::helpers::VoiceIdleTimer;
 using magican::helpers::VoiceOutput;
 using magican::helpers::VoiceStart;
 using namespace magican::helpers::voice_detail;
@@ -253,6 +270,8 @@ using namespace magican::helpers::voice_detail;
   NSString* authorization_;
   dispatch_source_t timer_;
   std::optional<Selection> selected_;
+  std::optional<VoiceIdleTimer> idle_;
+  std::string output_response_id_;
   std::string id_;
   std::string mode_;
   std::deque<PendingFrame> outbound_;
@@ -291,6 +310,7 @@ using namespace magican::helpers::voice_detail;
   }
   continuous_ = start == VoiceStart::kWake;
   note_ = start == VoiceStart::kNote;
+  idle_.emplace(start, base::Seconds(selected_->config.orb_follow_up_seconds));
   auto mode = StreamingMode(continuous_ ? selected_->config.orb_mode
                                         : selected_->config.ptt_mode);
   if (!mode && !note_) {
@@ -533,6 +553,10 @@ using namespace magican::helpers::voice_detail;
     [self close:!turn_->stopped()];
     return;
   }
+  if (idle_->Expired(now) && turn_->TryEndIdle()) {
+    [self close:NO];
+    return;
+  }
   std::string token;
   auto current = ReadSelection(token);
   std::ranges::fill(base::span(token), '\0');
@@ -756,10 +780,11 @@ using namespace magican::helpers::voice_detail;
     return;
   }
   deadline_ = deadline;
+  idle_->HoldEngaged();
   turn_->Push({VoiceOutput::Kind::kClear, {}});
   output_open_ = false;
   [self command:"ptt.engage" payload:base::DictValue()];
-  turn_->Ready();
+  turn_->Reengaged();
 }
 
 - (void)audio:(std::string)pcm deadline:(base::TimeTicks)deadline {
@@ -778,6 +803,7 @@ using namespace magican::helpers::voice_detail;
 
 - (void)releaseWithDeadline:(base::TimeTicks)deadline {
   if (!closing_ && !turn_->stopped() && base::TimeTicks::Now() < deadline) {
+    idle_->HoldReleased(base::TimeTicks::Now());
     [self command:"ptt.release" payload:base::DictValue()];
   } else if (!closing_) {
     [self close:YES];
@@ -931,19 +957,37 @@ using namespace magican::helpers::voice_detail;
       [self close:YES];
       return;
     }
+    const auto now = base::TimeTicks::Now();
+    const auto* payload = incoming->FindDict("payload");
+    const auto* response = payload ? payload->FindDict("response") : nullptr;
+    const auto* response_id =
+        payload ? payload->FindString("response_id") : nullptr;
+    if (!response_id && response) {
+      response_id = response->FindString("id");
+    }
     if (*kind == "session.ready") {
+      idle_->Ready(now);
       turn_->Ready();
-    } else if (*kind == "audio.output.started" && !output_muted_ &&
-               !tutor_focus_) {
-      output_open_ = true;
-      if (!turn_->Push({VoiceOutput::Kind::kBegin, {}})) {
+    } else if (*kind == "speech.started" || *kind == "speech.stopped") {
+      idle_->SetSpeechActive(*kind == "speech.started", now);
+    } else if (*kind == "audio.output.started") {
+      idle_->SetOutputActive(true, now);
+      output_response_id_ = response_id ? *response_id : std::string();
+      output_open_ = !output_muted_ && !tutor_focus_;
+      if (output_open_ && !turn_->Push({VoiceOutput::Kind::kBegin, {}})) {
         [self close:YES];
         return;
       }
     } else if (*kind == "audio.output.ended" ||
                *kind == "response.interrupted") {
+      if (response_id && !output_response_id_.empty() &&
+          *response_id != output_response_id_) {
+        [self receive];
+        return;
+      }
+      idle_->SetOutputActive(false, now);
+      output_response_id_.clear();
       output_open_ = false;
-      const auto* payload = incoming->FindDict("payload");
       const bool clear = magican::helpers::ShouldClearVoicePlayback(
           *kind, payload ? payload->FindBool("interrupted") : std::nullopt);
       if (!turn_->Push(
@@ -953,10 +997,9 @@ using namespace magican::helpers::voice_detail;
         return;
       }
     } else if (*kind == "session.ended" ||
-               (*kind == "error" && (!incoming->FindDict("payload") ||
-                                     !incoming->FindDict("payload")
-                                          ->FindBool("recoverable")
-                                          .value_or(false)))) {
+               ((*kind == "error" || *kind == "session.error") &&
+                (!payload ||
+                 !payload->FindBool("recoverable").value_or(false)))) {
       [self close:YES];
       return;
     }
@@ -977,9 +1020,8 @@ class MacBrowserVoiceTransport final : public BrowserVoiceTransport {
   ~MacBrowserVoiceTransport() override { Close(); }
 
   bool Begin(VoiceStart start, base::TimeTicks deadline) override {
-    if (turn_ && turn_->state() == VoiceConnectionState::kReady &&
-        start == start_ && start != VoiceStart::kNote) {
-      turn_->Starting();
+    if (turn_ && start == start_ && start != VoiceStart::kNote &&
+        turn_->TryStart()) {
       auto* connection = connection_;
       dispatch_async(queue_, ^{
         [connection engageWithDeadline:deadline];

@@ -21,5 +21,51 @@ TEST(VoicePlaybackEndTest, ResponseInterruptionDefaultsToClear) {
   EXPECT_FALSE(ShouldClearVoicePlayback("speech.started", true));
 }
 
+TEST(VoiceIdleTimerTest, ContinuousReadyExpiresAfterConfiguredQuiet) {
+  const auto start = base::TimeTicks() + base::Seconds(1);
+  VoiceIdleTimer idle(VoiceStart::kWake, base::Seconds(8));
+  EXPECT_FALSE(idle.Expired(start + base::Minutes(1)));
+  idle.Ready(start);
+  EXPECT_FALSE(idle.Expired(start + base::Seconds(8) - base::Milliseconds(1)));
+  EXPECT_TRUE(idle.Expired(start + base::Seconds(8)));
+}
+
+TEST(VoiceIdleTimerTest, SpeechAndOutputMustBothFinishBeforeQuietStarts) {
+  const auto start = base::TimeTicks() + base::Seconds(1);
+  VoiceIdleTimer idle(VoiceStart::kWake, base::Seconds(12));
+  idle.Ready(start);
+  idle.SetSpeechActive(true, start + base::Seconds(2));
+  EXPECT_FALSE(idle.Expired(start + base::Seconds(20)));
+  idle.SetOutputActive(true, start + base::Seconds(20));
+  idle.SetSpeechActive(false, start + base::Seconds(22));
+  EXPECT_FALSE(idle.Expired(start + base::Seconds(50)));
+  idle.SetOutputActive(false, start + base::Seconds(52));
+  idle.SetOutputActive(false, start + base::Seconds(58));
+  EXPECT_FALSE(idle.Expired(start + base::Seconds(63)));
+  EXPECT_TRUE(idle.Expired(start + base::Seconds(64)));
+}
+
+TEST(VoiceIdleTimerTest, HoldReleaseExpiresAndReengageInvalidatesOldDeadline) {
+  const auto start = base::TimeTicks() + base::Seconds(1);
+  VoiceIdleTimer idle(VoiceStart::kHold, base::Seconds(8));
+  idle.Ready(start);
+  EXPECT_FALSE(idle.Expired(start + base::Minutes(2)));
+  idle.HoldReleased(start + base::Minutes(2));
+  EXPECT_FALSE(idle.Expired(start + base::Seconds(239)));
+  EXPECT_TRUE(idle.Expired(start + base::Minutes(4)));
+  idle.HoldEngaged();
+  EXPECT_FALSE(idle.Expired(start + base::Minutes(6)));
+  idle.HoldReleased(start + base::Minutes(6));
+  EXPECT_TRUE(idle.Expired(start + base::Minutes(8)));
+}
+
+TEST(VoiceIdleTimerTest, RecordedNotesHaveNoStreamingIdleDeadline) {
+  const auto start = base::TimeTicks() + base::Seconds(1);
+  VoiceIdleTimer idle(VoiceStart::kNote, base::Seconds(8));
+  idle.Ready(start);
+  idle.HoldReleased(start);
+  EXPECT_FALSE(idle.Expired(start + base::Minutes(3)));
+}
+
 }  // namespace
 }  // namespace magican::helpers

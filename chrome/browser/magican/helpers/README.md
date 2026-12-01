@@ -219,15 +219,18 @@ setting. The nested helper voice library must include recording ID support.
 Live capture derives its half-duplex mode from the selected voice mode. The
 transport can gate input, clear buffered audio, mute output, interrupt the
 current response or yield playback to Tutor. Realtime interruption drops
-queued browser audio and clears helper playback instead of draining it. A failed wake turn attempts to
-rearm the configured detector after a normal stop. Microphone, detector and
+queued browser audio and clears helper playback. Normal conversation endings
+can rearm the configured detector. Microphone, detector and
 session failures keep wake stopped until explicit rearm or a change to a
 granted microphone status. The orb reports the cause as an ended state.
-Pausing discards pending
-wake hits and keeps the detector disarmed until resume. When the local orb
-settings disallow wake on battery, the supervisor checks the current power
+Pausing discards pending wake hits and keeps the detector disarmed until
+resume. When the local orb settings disallow wake on battery, the supervisor checks the current power
 source before arm and releases the wake capture on battery power. The orb
-reducer reads the existing leash and follow-up duration settings.
+reducer reads the existing leash and follow-up duration settings. A continuous
+voice turn closes after the configured quiet period (8 seconds by default).
+Server speech and output activity suspend that deadline. PCM and heartbeats
+do not extend it. A released Live PTT session closes after 120 seconds
+unless the user starts another hold.
 
 The orb panel projects the same pure lifecycle reducer used by Desktop. Its
 actions and voice commands are bound to the acquired surface and voice

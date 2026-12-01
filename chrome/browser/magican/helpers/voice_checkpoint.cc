@@ -210,14 +210,19 @@ void VoiceCheckpoint::RequestStop(StopReason reason) {
     pending_arm_ = false;
     pending_disarm_ = true;
   }
-  if (!pending_stop_ || failed) {
+  if (!pending_stop_ ||
+      (failed && *pending_stop_ != StopReason::kMicrophoneLost)) {
     pending_stop_ = reason;
   }
 }
 
-bool VoiceCheckpoint::Stop(StopReason reason,
-                           const Request& request,
-                           const SendEvent& event) {
+void VoiceCheckpoint::RequestTransportStop() {
+  RequestStop(transport_->state() == VoiceConnectionState::kIdleEnded
+                  ? StopReason::kEnd
+                  : StopReason::kSessionFailed);
+}
+
+bool VoiceCheckpoint::Stop(StopReason reason, const Request& request) {
   starting_hold_.reset();
   capturing_ = false;
   switch (reason) {
@@ -255,7 +260,11 @@ bool VoiceCheckpoint::Stop(StopReason reason,
                         .Set("note_id", std::exchange(note_id_, {})))
                .has_value();
   }
-  if (!SendGesture(VoiceGesture::kCancel, event)) {
+  // Stop is acknowledged. A saturated helper runtime must not keep holding
+  // the input device after the browser has closed the transport.
+  if (!Accepted(request.Run(
+          "voice.gesture",
+          base::DictValue().Set("lease", lease_).Set("gesture", "cancel")))) {
     return false;
   }
   if (duty_ == "wake" &&
@@ -288,7 +297,7 @@ bool VoiceCheckpoint::HandleGesture(VoiceGesture gesture,
                                     const Request& request,
                                     const SendEvent& event) {
   if (gesture == VoiceGesture::kCancel) {
-    return Stop(StopReason::kCancel, request, event);
+    return Stop(StopReason::kCancel, request);
   }
   if (duty_ == "speech" && surface_lease_.empty()) {
     return true;
@@ -419,6 +428,10 @@ bool VoiceCheckpoint::FinishTransportStart(const Request& request,
     transport_->Close();
     return true;
   }
+  if (transport_->state() != VoiceConnectionState::kReady) {
+    RequestTransportStop();
+    return true;
+  }
   capturing_ = true;
   return SendGesture(VoiceGesture::kHoldStart, event);
 }
@@ -428,15 +441,18 @@ bool VoiceCheckpoint::Poll(const Request& request, const SendEvent& event) {
                    duty_ != "note")) {
     return PollOrb(request);
   }
-  if (!pending_stop_ && transport_ &&
-      transport_->state() == VoiceConnectionState::kFailed) {
-    RequestStop(StopReason::kSessionFailed);
+  if (transport_) {
+    const auto state = transport_->state();
+    if (state == VoiceConnectionState::kIdleEnded ||
+        state == VoiceConnectionState::kFailed) {
+      RequestTransportStop();
+    }
   }
   if (!RefreshWakePower(request)) {
     return false;
   }
   if (auto reason = std::exchange(pending_stop_, std::nullopt);
-      reason && !Stop(*reason, request, event)) {
+      reason && !Stop(*reason, request)) {
     return false;
   }
   if (std::exchange(pending_disarm_, false) && duty_ == "wake" &&
@@ -766,7 +782,7 @@ void VoiceCheckpoint::OnEvent(const Message& message) {
       OrbAction("thinking");
       capturing_ = false;
       if (!transport_->Release(base::TimeTicks::Now() + kVoiceIo)) {
-        RequestStop(StopReason::kSessionFailed);
+        RequestTransportStop();
       }
     }
   } else if (message.name == "voice.audio" && capturing_ && transport_) {
@@ -774,7 +790,7 @@ void VoiceCheckpoint::OnEvent(const Message& message) {
     if (!pcm || pcm->empty() || pcm->size() > 1'280 ||
         !transport_->SendAudio(*pcm, base::TimeTicks::Now() + kVoiceIo)) {
       capturing_ = false;
-      RequestStop(StopReason::kSessionFailed);
+      RequestTransportStop();
     }
   }
 }

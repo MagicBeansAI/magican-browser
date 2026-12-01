@@ -26,7 +26,14 @@ enum class VoiceControl {
   kTutorFocus,
   kTutorBlur
 };
-enum class VoiceConnectionState { kIdle, kStarting, kReady, kFailed };
+enum class VoiceConnectionState {
+  kIdle,
+  kStarting,
+  kReengaging,
+  kReady,
+  kIdleEnded,
+  kFailed
+};
 
 struct VoiceOutput {
   enum class Kind { kBegin, kPcm, kEnd, kClear, kTranscript };
@@ -37,6 +44,29 @@ struct VoiceOutput {
 // Match the control protocol's two playback-ending envelopes.
 bool ShouldClearVoicePlayback(std::string_view kind,
                               std::optional<bool> interrupted);
+
+// Connection-owned deadlines. Only semantic events affect continuous voice;
+// a held PTT session has no deadline until release.
+class VoiceIdleTimer {
+ public:
+  VoiceIdleTimer(VoiceStart start, base::TimeDelta orb_follow_up);
+  void Ready(base::TimeTicks now);
+  void SetSpeechActive(bool active, base::TimeTicks now);
+  void SetOutputActive(bool active, base::TimeTicks now);
+  void HoldEngaged();
+  void HoldReleased(base::TimeTicks now);
+  bool Expired(base::TimeTicks now) const;
+
+ private:
+  void UpdateQuietDeadline(base::TimeTicks now);
+
+  const VoiceStart start_;
+  const base::TimeDelta orb_follow_up_;
+  bool ready_ = false;
+  bool speech_active_ = false;
+  bool output_active_ = false;
+  base::TimeTicks deadline_;
+};
 
 enum class BrowserVoiceOperation {
   kStartSession,
