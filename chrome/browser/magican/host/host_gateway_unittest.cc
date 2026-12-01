@@ -149,10 +149,6 @@ TEST(HostGatewayTest, PreservesExactExemptionsAndBothMessagesHeaders) {
 }
 
 TEST(HostGatewayTest, NativeGroup3ValidationKeepsRoutesForwarded) {
-  const auto status = ReplyForHostGroup3("GET", "/host/imessage/status", {});
-  ASSERT_TRUE(status);
-  EXPECT_EQ(200, status->status);
-  EXPECT_EQ(R"({"readable":null})", status->body);
   EXPECT_FALSE(IsCheckedHostRoute("GET", "/host/imessage/status"));
   EXPECT_FALSE(ReplyForHostGroup3("POST", "/host/imessage/status", {}));
   EXPECT_FALSE(ReplyForHostGroup3("GET", "/health", {}));
@@ -169,6 +165,13 @@ TEST(HostGatewayTest, NativeGroup3ValidationKeepsRoutesForwarded) {
     EXPECT_EQ(500, reply->status);
     EXPECT_FALSE(IsCheckedHostRoute("POST", path));
   }
+}
+
+TEST(HostGatewayTest, MessagesStatusReflectsOnlyTheOwnersGrant) {
+  EXPECT_EQ(200, MessagesStatusReply("granted").status);
+  EXPECT_EQ(R"({"readable":true})", MessagesStatusReply("granted").body);
+  EXPECT_EQ(R"({"readable":false})", MessagesStatusReply("missing").body);
+  EXPECT_EQ(R"({"readable":null})", MessagesStatusReply("unknown").body);
 }
 
 TEST(HostGatewayTest, ReminderCommandKeepsOptionsAndDataInOrder) {

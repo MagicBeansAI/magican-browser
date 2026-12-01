@@ -6,6 +6,7 @@
 #define CHROME_BROWSER_MAGICAN_CREDENTIAL_CREDENTIAL_MAC_H_
 
 #include <memory>
+#include <string>
 #include <string_view>
 
 #include "base/types/expected.h"
@@ -17,6 +18,8 @@ namespace magican::credential {
 // TCCAccessPreflight codes: 0 granted, 1 denied, anything else unknown.
 // The mapper does not open a file. Tests call this instead of FullDiskWord.
 std::string FullDiskWordForPreflight(int code);
+// Check this process's Full Disk Access grant without a file probe or prompt.
+std::string ReadMacFullDiskAccess();
 
 std::unique_ptr<SessionSource> CreateLoginKeychain();
 std::unique_ptr<FetchTransport> CreateUrlSessionTransport();

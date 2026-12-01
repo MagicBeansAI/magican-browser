@@ -26,6 +26,7 @@
 #include "base/synchronization/lock.h"
 #include "base/time/time.h"
 #include "base/values.h"
+#include "chrome/browser/magican/credential/credential_mac.h"
 #include "chrome/browser/magican/host/host_imessage_query.h"
 #include "chrome/browser/magican/host/host_route_process.h"
 
@@ -306,14 +307,23 @@ base::CommandLine MakeReminderCommand(std::string_view title,
   return command;
 }
 
+RouteReply MessagesStatusReply(std::string_view full_disk_access) {
+  if (full_disk_access == "granted") {
+    return RouteReply{.body = R"({"readable":true})"};
+  }
+  if (full_disk_access == "missing") {
+    return RouteReply{.body = R"({"readable":false})"};
+  }
+  return RouteReply{.body = R"({"readable":null})"};
+}
+
 std::optional<RouteReply> ReplyForHostGroup3(std::string_view method,
                                              std::string_view path,
                                              std::string_view body,
                                              int wake_fd) {
   if (method == "GET" && path == "/host/imessage/status") {
-    // macOS has no non-prompting FDA check for this resource. The status
-    // request must never inspect or open a candidate Messages database.
-    return RouteReply{.body = R"({"readable":null})"};
+    // Full Disk Access belongs to the process that will perform the query.
+    return MessagesStatusReply(credential::ReadMacFullDiskAccess());
   }
   if (method != "POST") {
     return std::nullopt;

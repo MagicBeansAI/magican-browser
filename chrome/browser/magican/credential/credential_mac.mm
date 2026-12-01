@@ -343,12 +343,16 @@ class MacTccStatus : public TccStatusSource {
     statuses.accessibility = AXIsProcessTrusted() ? "granted" : "missing";
     statuses.screen_recording =
         CGPreflightScreenCaptureAccess() ? "granted" : "missing";
-    statuses.full_disk_access = FullDiskWord();
+    statuses.full_disk_access = ReadMacFullDiskAccess();
     return statuses;
   }
 };
 
 }  // namespace
+
+std::string ReadMacFullDiskAccess() {
+  return FullDiskWord();
+}
 
 std::string FullDiskWordForPreflight(int code) {
   if (code == 0) {

@@ -20,6 +20,8 @@ base::CommandLine MakeReminderCommand(std::string_view title,
                                       std::string_view notes,
                                       std::string_view date);
 
+RouteReply MessagesStatusReply(std::string_view full_disk_access);
+
 // Called only for a fully framed, admitted, checkpoint-enabled request.
 std::optional<RouteReply> ReplyForHostGroup3(std::string_view method,
                                              std::string_view path,
