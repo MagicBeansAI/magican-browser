@@ -75,9 +75,9 @@ struct AppsOwnerRequest {
   std::string body;
 };
 
-// The transport supplies a live-verified Apps peer and the credential listener's
-// wake descriptor. The owner validates every request and permit, and can
-// receive a cancellation concurrently with the action it targets.
+// The transport supplies a live-verified Apps peer and the credential
+// listener's wake descriptor. The owner validates every request and permit, and
+// can receive a cancellation concurrently with the action it targets.
 using AppsOwnerHandler = base::RepeatingCallback<
     AppsOwnerReply(AppsOwnerOperation, std::string_view, int)>;
 
