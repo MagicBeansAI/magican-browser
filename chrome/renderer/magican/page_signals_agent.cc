@@ -13,6 +13,7 @@
 #include "base/functional/bind.h"
 #include "base/notreached.h"
 #include "base/strings/strcat.h"
+#include "base/strings/string_number_conversions.h"
 #include "base/values.h"
 #include "chrome/common/chrome_isolated_world_ids.h"
 #include "content/public/renderer/render_frame.h"
@@ -54,22 +55,31 @@ constexpr char kRunWhenReadySuffix[] =
     "  }\n"
     "})();\n";
 
-std::string_view ApplyCall(mojom::WhatsAppApply decision) {
-  // Fixed literals only: nothing from the browser is spliced into script.
+std::string_view ApplyVerb(mojom::WhatsAppApply decision) {
   switch (decision) {
     case mojom::WhatsAppApply::kJoin:
-      return "globalThis.magicanWhatsAppApply?.('join');";
+      return "join";
     case mojom::WhatsAppApply::kListen:
-      return "globalThis.magicanWhatsAppApply?.('listen');";
+      return "listen";
     case mojom::WhatsAppApply::kIgnore:
-      return "globalThis.magicanWhatsAppApply?.('ignore');";
+      return "ignore";
     case mojom::WhatsAppApply::kCancel:
-      return "globalThis.magicanWhatsAppApply?.('cancel');";
+      return "cancel";
     case mojom::WhatsAppApply::kLeave:
-      return "globalThis.magicanWhatsAppApply?.('leave');";
+      return "leave";
   }
   NOTREACHED();
 }
+
+// Fixed verb literals and a positive integer formatted here: no string from
+// the browser or the page is spliced into script.
+std::string ApplyCall(mojom::WhatsAppApply decision, int32_t occurrence) {
+  return base::StrCat({"globalThis.magicanWhatsAppApply?.('",
+                       ApplyVerb(decision), "', ",
+                       base::NumberToString(occurrence), ");"});
+}
+
+constexpr char kRestartCall[] = "globalThis.magicanWhatsAppRestart?.();";
 
 // The first argument as a dictionary, or nullopt.
 std::optional<base::DictValue> DictArgument(
@@ -195,9 +205,14 @@ void PageSignalsAgent::Start(
   host_.reset_on_disconnect();
   if (started_) {
     // A back/forward cache restore: the new host keeps decisions until it
-    // hears the page is ready, and the script will not say so again.
+    // hears the page is ready, and the script will not say so again. The
+    // new host has no token for the call the script holds, so the watcher
+    // starts over and reports what is up as a new call.
     if (whatsapp && whatsapp_ready_) {
       host_->WhatsAppReady();
+    }
+    if (whatsapp && whatsapp_started_) {
+      RunInWorld(kRestartCall);
     }
     return;
   }
@@ -222,12 +237,20 @@ void PageSignalsAgent::Start(
   }
 }
 
-void PageSignalsAgent::ApplyWhatsApp(mojom::WhatsAppApply decision) {
-  // The browser sends decisions only after WhatsAppReady.
-  if (!whatsapp_ready_) {
+void PageSignalsAgent::ApplyWhatsApp(mojom::WhatsAppApply decision,
+                                     int32_t occurrence) {
+  // The browser sends decisions only after WhatsAppReady, and only for a
+  // call the page reported (its occurrences count from 1).
+  if (!whatsapp_ready_ || occurrence < 1) {
     return;
   }
-  RunInWorld(ApplyCall(decision));
+  RunInWorld(ApplyCall(decision, occurrence));
+}
+
+void PageSignalsAgent::RestartWhatsApp() {
+  if (whatsapp_started_) {
+    RunInWorld(kRestartCall);
+  }
 }
 
 // static
@@ -271,8 +294,13 @@ void PageSignalsAgent::WhatsAppRingFromScript(
 void PageSignalsAgent::WhatsAppIgnoreFromScript(
     const v8::FunctionCallbackInfo<v8::Value>& args) {
   PageSignalsAgent* agent = FromCallback(args);
-  if (agent && agent->host_.is_bound()) {
-    agent->host_->WhatsAppIgnore();
+  if (!agent || !agent->host_.is_bound() || args.Length() < 1 ||
+      !args[0]->IsInt32()) {
+    return;
+  }
+  const int32_t occurrence = args[0].As<v8::Int32>()->Value();
+  if (occurrence >= 1) {
+    agent->host_->WhatsAppIgnore(occurrence);
   }
 }
 

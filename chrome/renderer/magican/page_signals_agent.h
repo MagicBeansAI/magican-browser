@@ -30,7 +30,7 @@ namespace magican {
 // the main frame's ISOLATED_WORLD_ID_MAGICAN_PAGE_SIGNALS world, with
 // chrome.runtime replaced by a `magican` object in that world only:
 // magican.ambientSignal(signal), magican.whatsappRing(report),
-// magican.whatsappIgnore() and magican.whatsappReady(). The browser decides
+// magican.whatsappIgnore(occurrence) and magican.whatsappReady(). The browser decides
 // what runs (Start) and checks every report. Deletes itself with its frame.
 class PageSignalsAgent final
     : public content::RenderFrameObserver,
@@ -78,7 +78,9 @@ class PageSignalsAgent final
              const std::string& whatsapp_js,
              mojo::PendingAssociatedRemote<mojom::PageSignalsHost> host)
       override;
-  void ApplyWhatsApp(mojom::WhatsAppApply decision) override;
+  void ApplyWhatsApp(mojom::WhatsAppApply decision,
+                     int32_t occurrence) override;
+  void RestartWhatsApp() override;
 
   // The scripts ran in this document; a later Start only rebinds the host.
   bool started_ = false;

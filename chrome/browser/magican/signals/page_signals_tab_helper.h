@@ -10,6 +10,7 @@
 
 #include "base/callback_list.h"
 #include "base/memory/weak_ptr.h"
+#include "base/process/kill.h"
 #include "base/scoped_observation.h"
 #include "chrome/browser/magican/signals/whatsapp_call_controller.h"
 #include "content/public/browser/web_contents_observer.h"
@@ -64,14 +65,17 @@ class PageSignalsTabHelper
   // Shows, replaces or hides the call infobar to match the controller.
   void SyncInfoBar();
   void RemoveInfoBar();
-  // Re-reads the extensions' content scripts; stops on the bound page only
-  // the duties that became dormant (the binding goes once none is left), and
-  // tells the call controller (which resyncs every tab's infobar when that
-  // changes anything).
+  // Re-reads the extensions' content scripts; stops on the bound page the
+  // duties that became dormant and resumes the ones an extension gave back
+  // (the binding stays while the page has any script), and tells the call
+  // controller (which resyncs every tab's infobar when that changes
+  // anything).
   void SyncDormancy();
 
   // content::WebContentsObserver:
   void PrimaryPageChanged(content::Page& page) override;
+  void PrimaryMainFrameRenderProcessGone(
+      base::TerminationStatus status) override;
   void WebContentsDestroyed() override;
 
 #if BUILDFLAG(ENABLE_EXTENSIONS)
@@ -86,7 +90,7 @@ class PageSignalsTabHelper
 
   // WhatsAppCallController::Observer:
   void OnWhatsAppOfferChanged() override;
-  void OnWhatsAppApply(RingApply decision) override;
+  void OnWhatsAppApply(RingApply decision, const CallTarget& target) override;
 
   base::CallbackListSubscription discard_subscription_;
   std::unique_ptr<PageSignalsHost> host_;
@@ -97,6 +101,7 @@ class PageSignalsTabHelper
   base::WeakPtr<infobars::InfoBar> infobar_;
   OfferKind infobar_kind_ = OfferKind::kIncoming;
   std::string infobar_caller_;
+  std::string infobar_token_;
   bool infobar_refused_ = false;
 
 #if BUILDFLAG(ENABLE_EXTENSIONS)

@@ -40,9 +40,10 @@ mojom::WhatsAppApply ToMojom(RingApply decision) {
   NOTREACHED();
 }
 
+// The committed origin, not one derived from the URL: a sandboxed
+// document keeps a WhatsApp URL with an opaque origin.
 bool IsWhatsAppDocument(content::RenderFrameHost* document) {
-  return url::Origin::Create(document->GetLastCommittedURL())
-      .IsSameOriginWith(GURL(kWhatsAppOrigin));
+  return IsWhatsAppOrigin(document->GetLastCommittedOrigin());
 }
 
 }  // namespace
@@ -50,9 +51,16 @@ bool IsWhatsAppDocument(content::RenderFrameHost* document) {
 PageSignalsHost::PageSignalsHost(content::RenderFrameHost* document,
                                  bool ambient,
                                  bool whatsapp)
-    : document_(document->GetWeakDocumentPtr()), duties_(ambient, whatsapp) {}
+    : document_(document->GetWeakDocumentPtr()),
+      document_id_(NewDocumentId()),
+      duties_(ambient, whatsapp) {}
 
-PageSignalsHost::~PageSignalsHost() = default;
+PageSignalsHost::~PageSignalsHost() {
+  // Navigation, reload, discard, tab close or a renderer crash: the call
+  // this document showed is over, and its token with it
+  // (swap-codex-P1signals-r2 #6).
+  GetWhatsAppCallController().OnDocumentGone(document_id_);
+}
 
 void PageSignalsHost::Start() {
   content::RenderFrameHost* document = BoundPrimaryDocument();
@@ -68,19 +76,29 @@ void PageSignalsHost::Start() {
                 receiver_.BindNewEndpointAndPassRemote());
 }
 
-void PageSignalsHost::ApplyWhatsApp(RingApply decision) {
-  if (!agent_.is_bound() || !BoundPrimaryDocument()) {
+void PageSignalsHost::ApplyWhatsApp(RingApply decision, int occurrence) {
+  if (!agent_.is_bound() || !BoundPrimaryDocument() || occurrence < 1 ||
+      occurrence != live_occurrence_) {
     return;
   }
   if (std::optional<RingApply> now =
-          duties_.Apply(decision, GetWhatsAppCallController().call_id(),
-                        base::TimeTicks::Now())) {
-    agent_->ApplyWhatsApp(ToMojom(*now));
+          duties_.Apply(decision, occurrence, base::TimeTicks::Now())) {
+    agent_->ApplyWhatsApp(ToMojom(*now), occurrence);
   }
 }
 
-void PageSignalsHost::StandDown(bool ambient_dormant, bool whatsapp_dormant) {
-  duties_.StandDown(ambient_dormant, whatsapp_dormant);
+void PageSignalsHost::SetDormancy(bool ambient_dormant,
+                                  bool whatsapp_dormant) {
+  if (!duties_.SetDormancy(ambient_dormant, whatsapp_dormant)) {
+    return;
+  }
+  // The extension let go of the call watch. The page's script kept
+  // running, but its reducer may hold a call the browser never saw (or no
+  // longer has a token for), and would not report it again. A restart
+  // scans afresh and reports whatever is up as a new call.
+  if (agent_.is_bound() && BoundPrimaryDocument()) {
+    agent_->RestartWhatsApp();
+  }
 }
 
 content::RenderFrameHost* PageSignalsHost::BoundPrimaryDocument() {
@@ -96,13 +114,12 @@ void PageSignalsHost::AmbientSignal(base::DictValue signal) {
   if (!duties_.ambient() || !document) {
     return;
   }
-  // The script names location.href's origin; the browser's committed URL
-  // for this document must have the same one (same-document navigations
-  // keep it). Opaque and non-http(s) documents never report.
-  const GURL& url = document->GetLastCommittedURL();
+  // The script names location.href's origin; the document's committed
+  // origin must be that same one. An opaque origin (a sandboxed document
+  // with an http(s) URL) and non-http(s) origins never report.
   const std::string* origin = signal.FindString("origin");
-  if (!url.SchemeIsHTTPOrHTTPS() || !origin ||
-      *origin != url::Origin::Create(url).Serialize()) {
+  if (!origin ||
+      !AmbientOriginMatches(document->GetLastCommittedOrigin(), *origin)) {
     return;
   }
   GetAmbientCollector().Enqueue(std::move(signal));
@@ -113,15 +130,25 @@ void PageSignalsHost::WhatsAppRing(base::DictValue ring) {
   if (!duties_.whatsapp() || !document || !IsWhatsAppDocument(document)) {
     return;
   }
-  if (std::optional<RingMessage> message = RingMessageFromPage(ring)) {
-    GetWhatsAppCallController().OnPageRing(*message);
+  std::optional<RingMessage> message = RingMessageFromPage(ring);
+  if (!message) {
+    return;
   }
+  // The script counts its calls up; a report about an older one never
+  // makes it the live call again.
+  if (message->occurrence < live_occurrence_) {
+    return;
+  }
+  if (message->decision == "incoming" || message->decision == "ongoing") {
+    live_occurrence_ = message->occurrence;
+  }
+  GetWhatsAppCallController().OnPageRing(document_id_, *message);
 }
 
-void PageSignalsHost::WhatsAppIgnore() {
+void PageSignalsHost::WhatsAppIgnore(int32_t occurrence) {
   content::RenderFrameHost* document = BoundPrimaryDocument();
   if (duties_.whatsapp() && document && IsWhatsAppDocument(document)) {
-    GetWhatsAppCallController().OnPageIgnore();
+    GetWhatsAppCallController().OnPageIgnore(document_id_, occurrence);
   }
 }
 
@@ -130,11 +157,12 @@ void PageSignalsHost::WhatsAppReady() {
   if (!agent_.is_bound() || !document || !IsWhatsAppDocument(document)) {
     return;
   }
-  // A decision made while the page was loading (an infobar choice during a
-  // reload) reaches it now, if it is still about the same call and recent.
-  if (std::optional<RingApply> kept = duties_.OnWhatsAppReady(
-          GetWhatsAppCallController().call_id(), base::TimeTicks::Now())) {
-    agent_->ApplyWhatsApp(ToMojom(*kept));
+  // A decision that reached this document before its script said it was
+  // ready goes to it now, if it is still for the call the page last
+  // reported and recent.
+  if (std::optional<RingApply> kept =
+          duties_.OnWhatsAppReady(live_occurrence_, base::TimeTicks::Now())) {
+    agent_->ApplyWhatsApp(ToMojom(*kept), live_occurrence_);
   }
 }
 

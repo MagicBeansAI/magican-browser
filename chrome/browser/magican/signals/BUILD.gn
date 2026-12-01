@@ -25,6 +25,7 @@ source_set("core") {
     "whatsapp_ring.h",
   ]
   public_deps = [ "//base" ]
+  deps = [ "//url" ]
 }
 
 # The browser side: the per-tab helper, the per-document host, the infobar,
@@ -82,5 +83,6 @@ source_set("unit_tests") {
     "//base",
     "//base/test:test_support",
     "//testing/gtest",
+    "//url",
   ]
 }

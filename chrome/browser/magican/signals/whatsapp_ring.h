@@ -41,6 +41,11 @@ struct RingMessage {
   std::string caller;
   // "ongoing" when the report came from an ongoing call, else empty.
   std::string surface;
+  // Which call in the reporting document the report is about: the page
+  // script's count of the calls it has seen, from 1. Never sent to
+  // Magician; the browser maps (document, occurrence) to the call token.
+  // 0 on reports the browser builds for an infobar choice.
+  int occurrence = 0;
 };
 
 // RING_DECISIONS (ring.mjs:8-19).
@@ -50,15 +55,16 @@ bool IsRingDecision(std::string_view decision);
 bool IsAttendanceDecision(std::string_view decision);
 
 // The page's report with whatsAppRingPayload's rules (ring.mjs:55-74):
-// nullopt unless `decision` is a RING_DECISIONS string; the URL kept only
-// when it is WhatsApp Web's; title and caller with whitespace runs collapsed,
-// trimmed and cut to 180. `surface` is kept only as "ongoing".
+// nullopt unless `decision` is a RING_DECISIONS string and `occurrence` an
+// integer of at least 1; the URL kept only when it is WhatsApp Web's; title
+// and caller with whitespace runs collapsed, trimmed and cut to 180.
+// `surface` is kept only as "ongoing".
 std::optional<RingMessage> RingMessageFromPage(const base::DictValue& report);
 
 // The Magican.whatsappRing params for `message` (contract §14):
 // {requestId, callId, decision, url, title, caller?, surface?}. `callId` is
-// the browser's id for the call the report is about, which Magician echoes
-// on its setWhatsAppRing pushes. `caller` only when non-empty, as the
+// the call token of the call the report is about, which Magician echoes on
+// its setWhatsAppRing pushes. `occurrence` is never sent. `caller` only when non-empty, as the
 // payload did; `surface` only for an attendance decision from an ongoing
 // call, which Magician's Join/Listen prelude reads (ring.mjs:155-157). The
 // browser never sends `profile`: no page or choice carries one.

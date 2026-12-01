@@ -5,12 +5,15 @@
 #ifndef CHROME_BROWSER_MAGICAN_SIGNALS_PAGE_DUTIES_H_
 #define CHROME_BROWSER_MAGICAN_SIGNALS_PAGE_DUTIES_H_
 
-#include <stdint.h>
-
 #include <optional>
+#include <string_view>
 
 #include "base/time/time.h"
 #include "chrome/browser/magican/signals/whatsapp_ring.h"
+
+namespace url {
+class Origin;
+}  // namespace url
 
 namespace magican::signals {
 
@@ -20,10 +23,30 @@ namespace magican::signals {
 inline constexpr base::TimeDelta kWhatsAppKeptDecisionLifetime =
     base::Seconds(60);
 
+// Which duties a document gets, from its committed origin, never its URL:
+// a sandboxed document (CSP `sandbox` without allow-same-origin) has an
+// opaque origin while its URL still looks like an http(s) or WhatsApp one
+// (swap-codex-P1signals-r2 #4). Opaque origins get nothing. Ambient capture
+// needs an http(s) origin; the call watch needs exactly
+// https://web.whatsapp.com.
+struct DocumentDuties {
+  bool ambient = false;
+  bool whatsapp = false;
+};
+DocumentDuties DutiesForOrigin(const url::Origin& committed);
+// An ambient signal's `origin` field against its document's committed
+// origin: equal serializations, and never an opaque one.
+bool AmbientOriginMatches(const url::Origin& committed,
+                          std::string_view reported);
+// Whether a document with this committed origin may report rings or get
+// WhatsApp decisions.
+bool IsWhatsAppOrigin(const url::Origin& committed);
+
 // The duties one bound document serves, as its PageSignalsHost checks them:
-// the ones its scripts started with, less any that an extension took over
-// since. Also the WhatsApp decision that waits until the page's script
-// can act on it. No //content, so unit tests build it alone. UI thread.
+// the ones its scripts started with (installed), less any an extension
+// takes over for now (dormant). Also the WhatsApp decision that waits until
+// the page's script can act on it. No //content, so unit tests build it
+// alone. UI thread.
 class PageDuties {
  public:
   PageDuties(bool ambient, bool whatsapp);
@@ -31,40 +54,46 @@ class PageDuties {
   PageDuties& operator=(const PageDuties&) = delete;
   ~PageDuties();
 
-  bool ambient() const { return ambient_; }
-  bool whatsapp() const { return whatsapp_; }
-  bool any() const { return ambient_ || whatsapp_; }
+  // An installed duty that no extension has taken over.
+  bool ambient() const { return ambient_installed_ && !ambient_dormant_; }
+  bool whatsapp() const { return whatsapp_installed_ && !whatsapp_dormant_; }
+  // Whether the document has any script at all; the binding stays while it
+  // does, so a duty an extension gave back resumes (no late injection: a
+  // duty never installed here never starts).
+  bool any_installed() const {
+    return ambient_installed_ || whatsapp_installed_;
+  }
 
-  // An enabled extension now declares the content script of each duty
-  // marked dormant. That duty stops for this document: its script keeps
-  // running until the page navigates, but nothing it reports is taken and
-  // nothing is applied to it. The other duty keeps its script and
-  // endpoints. A duty that stopped does not restart on the same document
-  // (no late injection, design-P1signals §2).
-  // Standing down the WhatsApp duty also drops a kept decision.
-  void StandDown(bool ambient_dormant, bool whatsapp_dormant);
+  // Which duties an enabled extension now declares the content script of.
+  // A dormant duty takes nothing from its script and applies nothing to
+  // it; its script keeps running. Standing the WhatsApp duty down drops a
+  // kept decision. Returns true when the installed WhatsApp duty comes back
+  // (the extension was disabled or unloaded), so the caller can restart the
+  // page's watcher with a fresh scan (swap-codex-P1signals-r2 #8).
+  bool SetDormancy(bool ambient_dormant, bool whatsapp_dormant);
 
-  // A decision for the WhatsApp page, made during the controller's call
-  // `call_id`. Returned to send at once when the page's script is ready
-  // (it has its handler and has seen a call). Before that it is kept, a
-  // later decision replacing it, and nullopt is returned. Nothing on a page
-  // without the WhatsApp duty.
+  // A decision for the WhatsApp page's call `occurrence`. Returned to send
+  // at once when the page's script is ready (it has its handler and has
+  // seen a call). Before that it is kept, a later decision replacing it,
+  // and nullopt is returned. Nothing while the WhatsApp duty is off.
   std::optional<RingApply> Apply(RingApply decision,
-                                 uint64_t call_id,
+                                 int occurrence,
                                  base::TimeTicks now);
-  // The page's script is ready. Returns the kept decision to send now if
-  // the call is still `call_id` and it was kept less than
-  // kWhatsAppKeptDecisionLifetime ago; otherwise it is dropped. Nothing on a
-  // page without the WhatsApp duty.
-  std::optional<RingApply> OnWhatsAppReady(uint64_t call_id,
+  // The page's script is ready and its live call is `occurrence`. Returns
+  // the kept decision to send now if it was for that call and kept less
+  // than kWhatsAppKeptDecisionLifetime ago; otherwise it is dropped.
+  // Nothing while the WhatsApp duty is off.
+  std::optional<RingApply> OnWhatsAppReady(int occurrence,
                                            base::TimeTicks now);
 
  private:
-  bool ambient_;
-  bool whatsapp_;
+  const bool ambient_installed_;
+  const bool whatsapp_installed_;
+  bool ambient_dormant_ = false;
+  bool whatsapp_dormant_ = false;
   bool whatsapp_ready_ = false;
   std::optional<RingApply> kept_;
-  uint64_t kept_call_id_ = 0;
+  int kept_occurrence_ = 0;
   base::TimeTicks kept_at_;
 };
 

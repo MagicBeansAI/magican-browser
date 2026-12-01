@@ -41,7 +41,18 @@ bool IsNotedDecision(std::string_view decision) {
   return IsRingDecision(decision) && decision != "profile";
 }
 
+// A report that a call is ringing or up: the only kind that can start one.
+bool IsRingReport(std::string_view decision) {
+  return decision == "incoming" || decision == "ongoing";
+}
+
 }  // namespace
+
+DocumentId NewDocumentId() {
+  // UI thread only, as every caller (PageSignalsHost) is.
+  static DocumentId last = 0;
+  return ++last;
+}
 
 Offer::Offer() = default;
 Offer::Offer(const Offer&) = default;
@@ -62,8 +73,7 @@ InfoBarLayout InfoBarLayoutFor(OfferKind kind) {
 }
 
 WhatsAppCallController::WhatsAppCallController(SendCallback send)
-    : send_(std::move(send)),
-      call_key_(base::Uuid::GenerateRandomV4().AsLowercaseString()) {}
+    : send_(std::move(send)) {}
 
 WhatsAppCallController::~WhatsAppCallController() = default;
 
@@ -76,29 +86,53 @@ void WhatsAppCallController::RemoveObserver(Observer* observer) {
 }
 
 bool WhatsAppCallController::ShouldShowOffer() const {
-  return !dormant_ && offer_.has_value() && !dismissed_;
+  return !dormant_ && call_.has_value() && offer_.has_value() && !dismissed_;
 }
 
-void WhatsAppCallController::OnPageRing(const RingMessage& message) {
+std::optional<CallTarget> WhatsAppCallController::target() const {
+  if (!call_) {
+    return std::nullopt;
+  }
+  return call_->target;
+}
+
+bool WhatsAppCallController::IsLive(DocumentId document,
+                                    int occurrence) const {
+  return call_ && call_->target.document == document &&
+         call_->target.occurrence == occurrence;
+}
+
+void WhatsAppCallController::OnPageRing(DocumentId document,
+                                        const RingMessage& message) {
   if (dormant_) {
     return;
   }
-  // An ended or cleared report is about the call that just went, whose
-  // key Note() replaces with the next one's.
-  const std::string reported_call = call_key_;
-  const bool closing =
-      message.decision == "ended" || message.decision == "cleared";
+  if (!IsLive(document, message.occurrence)) {
+    if (!IsRingReport(message.decision)) {
+      // About a call that is no longer live, or another document's: the
+      // browser has nothing to note or report for it.
+      return;
+    }
+    // A new call, or a call first seen in this document: whatever was live
+    // is over for the browser, and so is anything bound to its token.
+    Reset();
+    call_ = LiveCall{CallTarget{document, message.occurrence},
+                     base::Uuid::GenerateRandomV4().AsLowercaseString()};
+  }
+  // Note() may end the call; the report is still about it.
+  const std::string token = call_->token;
   // The banner shows on other tabs even when the report fails (:1468).
   if (IsNotedDecision(message.decision)) {
     Note(message);
   }
   Report(IsAttendanceDecision(message.decision) ? AttendanceMessage(message)
                                                 : message,
-         closing ? reported_call : call_key_);
+         token);
 }
 
-void WhatsAppCallController::OnPageIgnore() {
-  if (dormant_) {
+void WhatsAppCallController::OnPageIgnore(DocumentId document,
+                                          int occurrence) {
+  if (dormant_ || !IsLive(document, occurrence)) {
     return;
   }
   // :1411-1421: hide everywhere and tell the WhatsApp tab; nothing is
@@ -111,12 +145,32 @@ void WhatsAppCallController::OnPageIgnore() {
   Apply(RingApply::kIgnore);
 }
 
+void WhatsAppCallController::OnDocumentGone(DocumentId document) {
+  if (dormant_ || !call_ || call_->target.document != document) {
+    return;
+  }
+  // The call's page is gone (navigation, reload, tab close, discard or a
+  // renderer crash), and the call with it: WhatsApp Web ran it there.
+  RingMessage gone;
+  const bool answered =
+      (applied_ && (*applied_ == "join" || *applied_ == "listen")) ||
+      (offer_ && offer_->kind == OfferKind::kOngoing);
+  gone.decision = answered ? "ended" : "cleared";
+  const std::string token = call_->token;
+  const RingMessage report = AttendanceMessage(gone);
+  Reset();
+  NotifyOfferChanged();
+  Report(report, token);
+}
+
 void WhatsAppCallController::OnChoice(RingChoice choice, const Offer& shown) {
-  if (dormant_) {
+  // Only a choice made on the live call's own offer: a click queued while
+  // that call ended and another rang must not act on the new one.
+  if (dormant_ || !call_ || shown.token != call_->token) {
     return;
   }
   if (choice == RingChoice::kIgnore) {
-    OnPageIgnore();
+    OnPageIgnore(call_->target.document, call_->target.occurrence);
     return;
   }
   // :1448-1464, with the chosen offer's fields as whatsapp_call_prompt.js
@@ -129,7 +183,7 @@ void WhatsAppCallController::OnChoice(RingChoice choice, const Offer& shown) {
   const RingMessage report = AttendanceMessage(chosen);
   if (choice == RingChoice::kCancel) {
     // Report, note it if Magician took it, and hang up either way.
-    if (Report(report, call_key_)) {
+    if (Report(report, call_->token)) {
       Note(report);
     }
     Apply(RingApply::kCancel);
@@ -139,7 +193,7 @@ void WhatsAppCallController::OnChoice(RingChoice choice, const Offer& shown) {
   // which answered the call on the user's own microphone whenever Magician
   // refused (swap-opus-X1-signals-r1 I-1). Now only Magician's approval
   // answers it (OnRingPushed).
-  if (!Report(report, call_key_)) {
+  if (!Report(report, call_->token)) {
     // No control connection took it, so no approval can come.
     Refuse();
     return;
@@ -152,9 +206,10 @@ void WhatsAppCallController::OnRingPushed(std::string_view phase,
   if (dormant_ || !polling_) {
     return;
   }
-  // Magician's view of another call (one that ended, or one from before a
-  // browser restart), or a push that names no call, never acts on this one.
-  if (call_id != call_key_) {
+  // Magician's view of another call (one that ended, one in a document that
+  // went away, or one from before a browser restart), or a push that names
+  // no call, never acts on the live one.
+  if (!call_ || call_id != call_->token) {
     return;
   }
   if (phase == kRingPhaseRefused) {
@@ -197,10 +252,6 @@ void WhatsAppCallController::Note(const RingMessage& message) {
     const OfferKind kind =
         decision == "ongoing" ? OfferKind::kOngoing : OfferKind::kIncoming;
     const bool first = !offer_ || offer_->kind != kind;
-    if (!call_open_) {
-      NextCall();
-      call_open_ = true;
-    }
     watching_ = true;
     applied_.reset();
     if (first) {
@@ -217,6 +268,7 @@ void WhatsAppCallController::Note(const RingMessage& message) {
                       : (offer_ ? offer_->caller : std::string());
     next.url = !message.url.empty() ? message.url : kWhatsAppDefaultUrl;
     next.title = message.title;
+    next.token = call_ ? call_->token : std::string();
     offer_ = std::move(next);
   } else if (IsAttendanceDecision(decision)) {
     watching_ = true;
@@ -242,8 +294,8 @@ void WhatsAppCallController::Note(const RingMessage& message) {
     applied_.reset();
     dismissed_ = false;
     offer_.reset();
-    NextCall();
-    call_open_ = false;
+    // The token dies with the call; the next ring mints another.
+    call_.reset();
   }
   NotifyOfferChanged();
   // ensureWhatsAppRingPoll (:1315-1321): Magician's pushes apply from now.
@@ -272,15 +324,15 @@ RingMessage WhatsAppCallController::AttendanceMessage(
 }
 
 bool WhatsAppCallController::Report(const RingMessage& message,
-                                    std::string_view call_key) {
+                                    std::string_view token) {
   const std::string request_id =
       base::Uuid::GenerateRandomV4().AsLowercaseString();
   if (send_.Run(kWhatsAppRingEvent,
-                RingEventParams(message, request_id, call_key))) {
+                RingEventParams(message, request_id, token))) {
     return true;
   }
   // A fixed code only: never the caller, title or URL (contract v1 §2).
-  LOG(WARNING) << "whatsapp: event dropped, no control connection";
+  LOG(WARNING) << "whatsapp: event dropped, no control connection took it";
   return false;
 }
 
@@ -315,8 +367,12 @@ void WhatsAppCallController::StopAwaiting() {
 }
 
 void WhatsAppCallController::Apply(RingApply decision) {
+  if (!call_) {
+    return;
+  }
+  const CallTarget target = call_->target;
   for (Observer& observer : observers_) {
-    observer.OnWhatsAppApply(decision);
+    observer.OnWhatsAppApply(decision, target);
   }
 }
 
@@ -332,15 +388,9 @@ void WhatsAppCallController::Reset() {
   watching_ = false;
   polling_ = false;
   applied_.reset();
-  NextCall();
-  call_open_ = false;
+  call_.reset();
   StopAwaiting();
   refused_ = false;
-}
-
-void WhatsAppCallController::NextCall() {
-  ++call_id_;
-  call_key_ = base::Uuid::GenerateRandomV4().AsLowercaseString();
 }
 
 }  // namespace magican::signals

@@ -64,8 +64,15 @@ std::optional<RingMessage> RingMessageFromPage(const base::DictValue& report) {
   if (!decision || !IsRingDecision(*decision)) {
     return std::nullopt;
   }
+  // The script counts from 1; anything else (missing, fractional, or a
+  // number V8 sent as a double) names no call.
+  const std::optional<int> occurrence = report.FindInt("occurrence");
+  if (!occurrence || *occurrence < 1) {
+    return std::nullopt;
+  }
   RingMessage message;
   message.decision = *decision;
+  message.occurrence = *occurrence;
   const std::string* url = report.FindString("url");
   if (url && (base::StartsWith(*url, kWhatsAppDefaultUrl) ||
               *url == kWhatsAppOrigin)) {

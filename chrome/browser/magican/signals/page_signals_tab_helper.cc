@@ -10,6 +10,7 @@
 #include "chrome/browser/infobars/confirm_infobar_creator.h"
 #include "chrome/browser/magican/common/automation_link.h"
 #include "chrome/browser/magican/signals/extension_coexistence.h"
+#include "chrome/browser/magican/signals/page_duties.h"
 #include "chrome/browser/magican/signals/page_signals_host.h"
 #include "chrome/browser/magican/signals/page_signals_service.h"
 #include "chrome/browser/magican/signals/whatsapp_call_infobar.h"
@@ -45,17 +46,22 @@ PageSignalsTabHelper::PageSignalsTabHelper(tabs::TabInterface& tab)
 }
 
 PageSignalsTabHelper::~PageSignalsTabHelper() {
+  // Stop observing first: dropping the host ends its document's call, which
+  // tells every other tab to hide the offer, and this one is going away.
   GetWhatsAppCallController().RemoveObserver(this);
   RemoveInfoBar();
+  host_.reset();
 }
 
 void PageSignalsTabHelper::WillDiscardContents(
     tabs::TabInterface* tab,
     content::WebContents* old_contents,
     content::WebContents* new_contents) {
-  host_.reset();
+  // Off the old contents before the host goes: its call ends, and the
+  // resulting infobar sync must not touch contents being discarded.
   RemoveInfoBar();
   Observe(new_contents);
+  host_.reset();
   SyncInfoBar();
 }
 
@@ -75,13 +81,12 @@ void PageSignalsTabHelper::RebindPrimaryPage() {
   if (document->IsErrorDocument()) {
     return;
   }
-  const GURL& url = document->GetLastCommittedURL();
-  // ambient_browsing.js skipped every non-http(s) page (:28-30, :88); the
-  // WhatsApp scripts ran only on https://web.whatsapp.com/* top frames.
-  const bool ambient = url.SchemeIsHTTPOrHTTPS() && !ambient_dormant_;
-  const bool whatsapp =
-      url::Origin::Create(url).IsSameOriginWith(GURL(kWhatsAppOrigin)) &&
-      !whatsapp_dormant_;
+  // From the committed origin, never the URL: a sandboxed document has an
+  // opaque origin and gets nothing (swap-codex-P1signals-r2 #4).
+  const DocumentDuties duties =
+      DutiesForOrigin(document->GetLastCommittedOrigin());
+  const bool ambient = duties.ambient && !ambient_dormant_;
+  const bool whatsapp = duties.whatsapp && !whatsapp_dormant_;
   if (!ambient && !whatsapp) {
     return;
   }
@@ -104,10 +109,11 @@ void PageSignalsTabHelper::SyncInfoBar() {
   const Offer& offer = *controller.offer();
   const bool refused = controller.refused();
   // The same offer stays up; a new kind or caller replaces it, as the
-  // banner repainted (whatsapp_call_prompt.js:72-84), and so does Magician's
-  // refusal of a Join or Listen, or its end.
+  // banner repainted (whatsapp_call_prompt.js:72-84), and so do another
+  // call (token), Magician's refusal of a Join or Listen, or its end.
   if (infobar_ && infobar_->owner() && infobar_kind_ == offer.kind &&
-      infobar_caller_ == offer.caller && infobar_refused_ == refused) {
+      infobar_caller_ == offer.caller && infobar_token_ == offer.token &&
+      infobar_refused_ == refused) {
     return;
   }
   RemoveInfoBar();
@@ -124,6 +130,7 @@ void PageSignalsTabHelper::SyncInfoBar() {
   infobar_ = infobar->AsWeakPtr();
   infobar_kind_ = offer.kind;
   infobar_caller_ = offer.caller;
+  infobar_token_ = offer.token;
   infobar_refused_ = refused;
 }
 
@@ -143,19 +150,17 @@ void PageSignalsTabHelper::SyncDormancy() {
   content::BrowserContext* context = web_contents()->GetBrowserContext();
   ambient_dormant_ = IsDutyDormant(context, SignalsDuty::kAmbient);
   whatsapp_dormant_ = IsDutyDormant(context, SignalsDuty::kWhatsApp);
-  if (host_) {
-    // Only a duty the extension took over stops: its script keeps running
-    // until the page navigates, but nothing it reports is taken. The other
-    // duty keeps its script and endpoints. With neither left, the binding
-    // goes.
-    host_->StandDown(ambient_dormant_, whatsapp_dormant_);
-    if (!host_->serves_any()) {
-      host_.reset();
-    }
-  }
   // Any change starts the call state from empty and resyncs the infobar on
   // every tab.
   GetWhatsAppCallController().SetDormant(whatsapp_dormant_);
+  if (host_) {
+    // Only a duty the extension took over stops: its script keeps running,
+    // but nothing it reports is taken. The other duty keeps its script and
+    // endpoints. The binding stays while the document has any script, so a
+    // duty the extension gives back resumes on this document; a WhatsApp
+    // watcher restarts with a fresh scan (swap-codex-P1signals-r2 #8).
+    host_->SetDormancy(ambient_dormant_, whatsapp_dormant_);
+  }
 }
 
 void PageSignalsTabHelper::PrimaryPageChanged(content::Page& page) {
@@ -166,9 +171,20 @@ void PageSignalsTabHelper::PrimaryPageChanged(content::Page& page) {
   SyncInfoBar();
 }
 
-void PageSignalsTabHelper::WebContentsDestroyed() {
+void PageSignalsTabHelper::PrimaryMainFrameRenderProcessGone(
+    base::TerminationStatus status) {
+  // The page and any call it ran are gone; so are the call's token and its
+  // infobar on every tab (swap-codex-P1signals-r2 #6). A reload binds anew.
   host_.reset();
+  SyncInfoBar();
+}
+
+void PageSignalsTabHelper::WebContentsDestroyed() {
+  // The infobars go with the contents. Stop observing them first: the host
+  // ending its call resyncs every tab's infobar, and must find none here.
   infobar_.reset();
+  Observe(nullptr);
+  host_.reset();
 }
 
 #if BUILDFLAG(ENABLE_EXTENSIONS)
@@ -197,9 +213,12 @@ void PageSignalsTabHelper::OnWhatsAppOfferChanged() {
   SyncInfoBar();
 }
 
-void PageSignalsTabHelper::OnWhatsAppApply(RingApply decision) {
-  if (host_ && host_->whatsapp()) {
-    host_->ApplyWhatsApp(decision);
+void PageSignalsTabHelper::OnWhatsAppApply(RingApply decision,
+                                           const CallTarget& target) {
+  // Only the document that reported the call; every other tab's page
+  // (another WhatsApp tab, a replacement document) never sees it.
+  if (host_ && host_->document_id() == target.document && host_->whatsapp()) {
+    host_->ApplyWhatsApp(decision, target.occurrence);
   }
 }
 

@@ -24,7 +24,19 @@ namespace {
 // - the first scan that finds a call calls magican.whatsappReady(). Until
 //   then the browser keeps a decision made while the page loaded (the
 //   extension re-sent it after re-injecting, background.js:1329-1347): an
-//   earlier one would meet a clear page, which reduceRing keeps as it is.
+//   earlier one would meet a clear page, which reduceRing keeps as it is;
+// - the page counts the calls it sees (`occurrence`, from 1) and puts the
+//   count on every report and on magican.whatsappIgnore(). A decision names
+//   the call it is for and is dropped unless that is still the call shown,
+//   so a decision for a call that ended never acts on the next one
+//   (swap-codex-P1signals-r2 #1, #2);
+// - a hang-up seen by the surface latch retires the call: the reducer,
+//   controls and latch start over, so a later call in the same document is
+//   offered again (r2 #7). The extension kept `joined`/`listening` and
+//   never reported the next ring;
+// - globalThis.magicanWhatsAppRestart() starts over the same way and scans,
+//   for the browser taking the watch back from an extension (r2 #8) and for
+//   a back/forward cache restore.
 constexpr std::string_view kWhatsAppScript = R"JS(
 (function installWhatsAppCallWatch(globalObject) {
   'use strict';
@@ -308,24 +320,49 @@ constexpr std::string_view kWhatsAppScript = R"JS(
   let surface = { armed: false, seenUp: false };
   let scanned = false;
   let readySent = false;
+  // Which call the page shows: bumped each time a new one starts.
+  let occurrence = 0;
 
-  function notify(decision, fromStatus) {
+  function notify(decision, fromStatus, caller) {
     try {
       magican.whatsappRing({
         decision,
         url: location.href,
         title: document.title || '',
-        caller: state.caller || '',
-        surface: fromStatus === 'ongoing' ? 'ongoing' : ''
+        caller: (caller === undefined ? state.caller : caller) || '',
+        surface: fromStatus === 'ongoing' ? 'ongoing' : '',
+        occurrence
       });
     } catch (_) {
       // The browser may have dropped this page's binding.
     }
   }
 
+  // A new call: a ring where none was ringing (a first ring, or a call
+  // waiting during another), a call found up with nothing before it, or
+  // another caller on the same surface.
+  function startsCall(from, next) {
+    const renotify = next.effects.indexOf('notify:incoming') >= 0
+      || next.effects.indexOf('notify:ongoing') >= 0;
+    if (!renotify) return false;
+    if (next.status === 'prompting' && from.status !== 'prompting') return true;
+    if (from.status === 'clear') return true;
+    return next.status === from.status && (next.caller || '') !== (from.caller || '');
+  }
+
+  // Forget the call: reducer, controls and the hang-up latch.
+  function retireCall() {
+    state = watch.initialRingState();
+    acceptEl = null;
+    declineEl = null;
+    endEl = null;
+    surface = { armed: false, seenUp: false };
+  }
+
   function apply(event, caller) {
     const fromStatus = state.status;
     const next = watch.reduceRing(state, event, caller || state.caller);
+    if (startsCall(state, next)) occurrence += 1;
     if (next.status === 'prompting' && state.status !== 'prompting' && !surface.seenUp) {
       surface = { armed: false, seenUp: false };
     }
@@ -340,7 +377,7 @@ constexpr std::string_view kWhatsAppScript = R"JS(
         clickHangup();
       } else if (effect === 'local:ignore') {
         try {
-          magican.whatsappIgnore();
+          magican.whatsappIgnore(occurrence);
         } catch (_) {}
       } else if (effect.indexOf('notify:') === 0) {
         notify(effect.slice('notify:'.length), fromStatus);
@@ -406,7 +443,14 @@ constexpr std::string_view kWhatsAppScript = R"JS(
     }
     const noted = watch.noteCallSurface(surface, up);
     surface = { armed: noted.armed, seenUp: noted.seenUp };
-    if (noted.ended) notify('ended');
+    if (noted.ended) {
+      // The call that was up is gone (the other side hung up). Report it
+      // for its own occurrence, then start over, so the next ring in this
+      // document is a new call the reducer offers again.
+      const caller = state.caller;
+      retireCall();
+      notify('ended', '', caller);
+    }
   }
 
   function schedule() {
@@ -435,17 +479,28 @@ constexpr std::string_view kWhatsAppScript = R"JS(
   // The browser applies the infobar's choices and the ring view Magician
   // pushes (the whatsapp_call_apply message). The snapshot and browser-bar
   // messages have no native counterpart.
-  globalThis.magicanWhatsAppApply = function (raw) {
+  // `forCall` is the occurrence the browser's decision is for. Anything for
+  // another call, including one this page has since replaced, is dropped
+  // right before the DOM is touched.
+  globalThis.magicanWhatsAppApply = function (raw, forCall) {
     const decision = raw === 'approve' ? 'join' : raw;
     if (
       decision === 'join' || decision === 'listen' || decision === 'ignore'
       || decision === 'cancel' || decision === 'leave' || decision === 'ended'
     ) {
+      if (forCall !== occurrence || occurrence < 1) return;
       // A page that has not scanned yet must find Accept, Decline, or End
       // call before the click, or it is skipped.
       if (state.status === 'clear' && decision !== 'ignore') scanControls();
+      // The scan may have found another call.
+      if (forCall !== occurrence) return;
       apply(decision === 'ended' ? 'leave' : decision);
     }
+  };
+
+  globalThis.magicanWhatsAppRestart = function () {
+    retireCall();
+    schedule();
   };
 
   start();

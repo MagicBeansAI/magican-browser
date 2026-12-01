@@ -6,46 +6,75 @@
 
 #include <utility>
 
+#include "url/gurl.h"
+#include "url/origin.h"
+#include "url/url_constants.h"
+
 namespace magican::signals {
 
+DocumentDuties DutiesForOrigin(const url::Origin& committed) {
+  DocumentDuties duties;
+  if (committed.opaque()) {
+    return duties;
+  }
+  // ambient_browsing.js skipped every non-http(s) page (:28-30, :88); the
+  // WhatsApp scripts ran only on https://web.whatsapp.com/* top frames.
+  duties.ambient = committed.scheme() == url::kHttpScheme ||
+                   committed.scheme() == url::kHttpsScheme;
+  duties.whatsapp = IsWhatsAppOrigin(committed);
+  return duties;
+}
+
+bool AmbientOriginMatches(const url::Origin& committed,
+                          std::string_view reported) {
+  return DutiesForOrigin(committed).ambient &&
+         committed.Serialize() == reported;
+}
+
+bool IsWhatsAppOrigin(const url::Origin& committed) {
+  return !committed.opaque() &&
+         committed.IsSameOriginWith(GURL(kWhatsAppOrigin));
+}
+
 PageDuties::PageDuties(bool ambient, bool whatsapp)
-    : ambient_(ambient), whatsapp_(whatsapp) {}
+    : ambient_installed_(ambient), whatsapp_installed_(whatsapp) {}
 
 PageDuties::~PageDuties() = default;
 
-void PageDuties::StandDown(bool ambient_dormant, bool whatsapp_dormant) {
-  if (ambient_dormant) {
-    ambient_ = false;
-  }
-  if (whatsapp_dormant) {
-    whatsapp_ = false;
+bool PageDuties::SetDormancy(bool ambient_dormant, bool whatsapp_dormant) {
+  ambient_dormant_ = ambient_dormant;
+  const bool resumed =
+      whatsapp_installed_ && whatsapp_dormant_ && !whatsapp_dormant;
+  whatsapp_dormant_ = whatsapp_dormant;
+  if (whatsapp_dormant_) {
     kept_.reset();
   }
+  return resumed;
 }
 
 std::optional<RingApply> PageDuties::Apply(RingApply decision,
-                                           uint64_t call_id,
+                                           int occurrence,
                                            base::TimeTicks now) {
-  if (!whatsapp_) {
+  if (!whatsapp()) {
     return std::nullopt;
   }
   if (whatsapp_ready_) {
     return decision;
   }
   kept_ = decision;
-  kept_call_id_ = call_id;
+  kept_occurrence_ = occurrence;
   kept_at_ = now;
   return std::nullopt;
 }
 
-std::optional<RingApply> PageDuties::OnWhatsAppReady(uint64_t call_id,
+std::optional<RingApply> PageDuties::OnWhatsAppReady(int occurrence,
                                                     base::TimeTicks now) {
-  if (!whatsapp_) {
+  if (!whatsapp()) {
     return std::nullopt;
   }
   whatsapp_ready_ = true;
   std::optional<RingApply> kept = std::exchange(kept_, std::nullopt);
-  if (kept && (kept_call_id_ != call_id ||
+  if (kept && (kept_occurrence_ != occurrence ||
                now - kept_at_ >= kWhatsAppKeptDecisionLifetime)) {
     return std::nullopt;
   }

@@ -21,6 +21,20 @@
 
 namespace magican::signals {
 
+// One bound document: the PageSignalsHost that serves it. Never reused in
+// a browser run, so a document that went away never matches a later one.
+using DocumentId = uint64_t;
+DocumentId NewDocumentId();
+
+// Where a call lives: the document that reported it, and which of that
+// document's calls it is (RingMessage::occurrence). Every apply names it, and
+// only that document's host passes it on, with the occurrence, to a page
+// script that drops it unless that call is still the one it shows.
+struct CallTarget {
+  DocumentId document = 0;
+  int occurrence = 0;
+};
+
 // The call offer the infobar shows (background.js:1162-1167).
 enum class OfferKind { kIncoming, kOngoing };
 struct Offer {
@@ -33,6 +47,9 @@ struct Offer {
   std::string caller;
   std::string url;
   std::string title;
+  // The call token of the call this offer is for. A choice made on an
+  // infobar that showed it acts only while that call is still live.
+  std::string token;
 };
 
 // How long a Join or Listen waits for Magician to take the call before the
@@ -70,6 +87,17 @@ InfoBarLayout InfoBarLayoutFor(OfferKind kind);
 // keeps ringing for the user. Magician's own approval of a call the user
 // made no choice for answers nothing. Cancel and Ignore act at once, as in
 // the extension.
+//
+// The call token (C1 decision on swap-codex-P1signals-r2): the browser mints
+// an opaque v4 UUID for each (document, occurrence) the first time a page
+// reports it ringing or ongoing. It is the `callId` on browser.sock. An
+// infobar choice, a page report, a Magician push and every apply act only on
+// the live call: the exact token, from the exact document that reported it.
+// Anything else is dropped. The token dies when that document reports the
+// call ended or cleared, when the document goes away (navigation, reload,
+// tab close, discard or renderer crash: OnDocumentGone), when another call
+// replaces it, and on a dormancy change. The offer and its infobar go with
+// it.
 class WhatsAppCallController {
  public:
   // Sends one control event; false when no control connection took it.
@@ -81,9 +109,11 @@ class WhatsAppCallController {
     // The offer or its dismissal changed: show, replace or hide the
     // infobar (the extension's offer broadcast).
     virtual void OnWhatsAppOfferChanged() {}
-    // Tell the WhatsApp page to apply `decision` (applyWhatsAppRingDecision,
-    // :1329-1347). Only WhatsApp tabs act on it.
-    virtual void OnWhatsAppApply(RingApply decision) {}
+    // Tell the page that reported `target` to apply `decision` to that call
+    // (applyWhatsAppRingDecision, :1329-1347). Only the tab whose host
+    // serves `target.document` acts on it.
+    virtual void OnWhatsAppApply(RingApply decision, const CallTarget& target) {
+    }
   };
 
   explicit WhatsAppCallController(SendCallback send);
@@ -94,19 +124,28 @@ class WhatsAppCallController {
   void AddObserver(Observer* observer);
   void RemoveObserver(Observer* observer);
 
-  // The page's ring report, after the host's checks (the whatsapp_call_ring
-  // message, :1467-1492): notes the decision, then reports it to Magician.
-  void OnPageRing(const RingMessage& message);
-  // The page ignored the ring itself (its local:ignore effect, the
-  // whatsapp_call_choose {ignore} message).
-  void OnPageIgnore();
-  // A choice in the infobar that showed `shown` (:1409-1465). Cancel and
-  // Ignore apply to the WhatsApp tab at once; Join and Listen wait for
-  // Magician (see the class comment).
+  // `document`'s ring report, after its host's checks (the
+  // whatsapp_call_ring message, :1467-1492): notes the decision, then
+  // reports it to Magician. A ring or ongoing report of a (document,
+  // occurrence) that is not the live call starts a new one with a new
+  // token. Any other report counts only for the live call.
+  void OnPageRing(DocumentId document, const RingMessage& message);
+  // `document` ignored its call `occurrence` itself (its local:ignore
+  // effect, the whatsapp_call_choose {ignore} message).
+  void OnPageIgnore(DocumentId document, int occurrence);
+  // `document` went away: its host was destroyed. If it had the live call,
+  // the call is over for the browser. It is reported to Magician as
+  // `ended` (answered or ongoing) or `cleared` (still ringing), so Magician
+  // stops anything it started for it, and the infobar goes.
+  void OnDocumentGone(DocumentId document);
+  // A choice in the infobar that showed `shown` (:1409-1465), dropped
+  // unless `shown.token` is the live call's. Cancel and Ignore apply to the
+  // WhatsApp tab at once; Join and Listen wait for Magician (see the class
+  // comment).
   void OnChoice(RingChoice choice, const Offer& shown);
   // Magican.setWhatsAppRing: Magician's ring view changed
-  // (pollWhatsAppRingOnce, :1349-1358). `call_id` is the call_key() of the
-  // call Magician's view is about; a push about another call, or about none
+  // (pollWhatsAppRingOnce, :1349-1358). `call_id` is the token of the call
+  // Magician's view is about; a push about another call, or about none
   // (empty), changes nothing.
   void OnRingPushed(std::string_view phase, std::string_view call_id);
 
@@ -127,28 +166,33 @@ class WhatsAppCallController {
   // refusal (with the same choices) until the call or its offer changes, or
   // the user chooses again.
   bool refused() const { return refused_; }
-  // Which call the state is about. It changes when a page reports the call
-  // ended or cleared, when a ring is noted after that, and on a dormancy
-  // change. A new ring kind, the caller's name, a choice (Cancel too: the
-  // call stays up until the page reports it gone) or a dismissal keep it.
-  // A decision kept for a page that is still loading goes only to the call
-  // it was made for.
-  uint64_t call_id() const { return call_id_; }
-  // The same call on browser.sock: a fresh v4 UUID whenever call_id()
-  // changes, sent as `callId` on every Magican.whatsappRing event. Unique
-  // across browser restarts, so a push about a call from before one never
-  // matches.
-  const std::string& call_key() const { return call_key_; }
+  // The live call's token, or empty when there is none. A new kind of
+  // offer for the same occurrence, the caller's name, a choice (Cancel too:
+  // the call stays up until the page reports it gone) or a dismissal keep
+  // it.
+  std::string_view token() const {
+    return call_ ? std::string_view(call_->token) : std::string_view();
+  }
+  // Where the live call is, if there is one.
+  std::optional<CallTarget> target() const;
 
  private:
   // noteWhatsAppRingDecision (:1153-1202).
   void Note(const RingMessage& message);
   // whatsAppAttendanceMessage (:1141-1151).
   RingMessage AttendanceMessage(const RingMessage& message) const;
-  // Sends one Magican.whatsappRing event about the call `call_key`; false
-  // when it was dropped (no control connection), which counts as a failed
-  // post.
-  bool Report(const RingMessage& message, std::string_view call_key);
+  // The live call: where it is and its token.
+  struct LiveCall {
+    CallTarget target;
+    std::string token;
+  };
+
+  // Whether `document`'s call `occurrence` is the live call.
+  bool IsLive(DocumentId document, int occurrence) const;
+  // Sends one Magican.whatsappRing event about the call `token`; false
+  // when no control connection accepted it, which counts as a failed post.
+  bool Report(const RingMessage& message, std::string_view token);
+  // Sends `decision` to the live call's document. Nothing without one.
   void Apply(RingApply decision);
   // Sends Join or Listen to Magician's answer: hides the infobar and
   // starts the approval timer.
@@ -158,9 +202,9 @@ class WhatsAppCallController {
   void Refuse();
   void StopAwaiting();
   void NotifyOfferChanged();
+  // Ends the live call for the browser: no token, no offer, no wait, no
+  // latch. Does not notify.
   void Reset();
-  // The state is now about a new call: bumps call_id_ and call_key_.
-  void NextCall();
 
   SendCallback send_;
   base::ObserverList<Observer> observers_;
@@ -170,10 +214,7 @@ class WhatsAppCallController {
   bool polling_ = false;
   bool dormant_ = false;
   std::optional<std::string> applied_;
-  uint64_t call_id_ = 0;
-  std::string call_key_;
-  // A ring was noted and the call has not been reported ended or cleared.
-  bool call_open_ = false;
+  std::optional<LiveCall> call_;
   // The Join or Listen waiting for Magician's answer, for the current call.
   std::optional<RingChoice> awaiting_;
   base::OneShotTimer approval_timer_;
