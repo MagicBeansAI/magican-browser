@@ -145,6 +145,12 @@ class AutomationSession : public TabChannelClient {
     // Execution contexts scoped clients may name on this tab; extension
     // content-script worlds are never among them.
     WorldGuard world_guard;
+    // Contract v1 §9.2: this attachment's generation, and the commands
+    // reported to LaneCommandObservers awaiting their reply, keyed by
+    // (sessionId, the id the command went out under). Bounded: past the cap
+    // the lowest key goes and that command gets no completion call.
+    int generation = 0;
+    std::map<std::pair<std::string, int>, LaneCommand> observed_commands;
   };
 
   void HandleHello(int id, const base::DictValue& params);
@@ -191,6 +197,18 @@ class AutomationSession : public TabChannelClient {
   // Takes the id by value: callers pass the attachment's own copy, which the
   // detach destroys.
   void DetachAndNotify(std::string main_session_id);
+  // Contract v1 §9.2: reports an accepted command to the LaneCommand-
+  // Observers and remembers it until its reply, which goes out as `wire_id`.
+  void ReportCommand(Attachment& attachment,
+                     const std::string& session_id,
+                     int wire_id,
+                     const std::string& method,
+                     const base::DictValue& params);
+  // Reports the reply to a command ReportCommand remembered, if it is one.
+  void ReportCompletion(Attachment& attachment,
+                        const std::string& session_id,
+                        int wire_id,
+                        const base::DictValue& reply);
   // A scoped lane drives only tabs it still owns: a tab handed to the user
   // by Magican.closeLane or dropped from the lane is detached (spec O5, O10).
   bool LaneStillOwns(const Attachment& attachment) const;

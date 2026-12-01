@@ -62,6 +62,7 @@ bool LaneRegistry::Own(const std::string& lane, TabKey tab) {
   }
   if (lanes_[lane].owned.insert(tab).second) {
     control_.emplace(tab, Control::kAgent);
+    observers_.NotifyTabLaneChanged(tab, lane);
   }
   return true;
 }
@@ -73,8 +74,11 @@ bool LaneRegistry::Bind(const std::string& lane, TabKey tab) {
   }
   Lane& state = lanes_[lane];
   state.bound = tab;
-  state.owned.insert(tab);
+  const bool joined = state.owned.insert(tab).second;
   control_.emplace(tab, Control::kAgent);
+  if (joined) {
+    observers_.NotifyTabLaneChanged(tab, lane);
+  }
   return true;
 }
 
@@ -93,9 +97,15 @@ std::optional<std::string> LaneRegistry::ClaimPopup(TabKey opener,
 }
 
 void LaneRegistry::DropTab(TabKey tab) {
+  // At most one lane owns the tab (Own and Bind are exclusive).
+  std::optional<std::string> left_lane;
+  bool lane_emptied = false;
   for (auto it = lanes_.begin(); it != lanes_.end();) {
     Lane& lane = it->second;
-    lane.owned.erase(tab);
+    if (lane.owned.erase(tab) > 0) {
+      left_lane = it->first;
+      lane_emptied = lane.owned.empty();
+    }
     if (lane.bound == tab) {
       lane.bound.reset();
     }
@@ -107,6 +117,14 @@ void LaneRegistry::DropTab(TabKey tab) {
     }
   }
   control_.erase(tab);
+  // Told once the registry is consistent again.
+  if (left_lane) {
+    observers_.NotifyTabLaneChanged(tab, std::nullopt);
+    if (lane_emptied) {
+      // The lane's last tab closed: its run state goes with it.
+      observers_.ClearStatus(*left_lane);
+    }
+  }
 }
 
 bool LaneRegistry::IsOwned(const std::string& lane, TabKey tab) const {
@@ -137,7 +155,8 @@ std::optional<std::string> LaneRegistry::LaneOf(TabKey tab) const {
 }
 
 void LaneRegistry::AddConnection(const std::string& lane) {
-  ++lanes_[lane].live_connections;
+  const int live = ++lanes_[lane].live_connections;
+  observers_.NotifyConnectionsChanged(lane, live);
 }
 
 int LaneRegistry::RemoveConnection(const std::string& lane) {
@@ -151,6 +170,7 @@ int LaneRegistry::RemoveConnection(const std::string& lane) {
   if (left == 0 && state->owned.empty()) {
     lanes_.erase(lane);
   }
+  observers_.NotifyConnectionsChanged(lane, left);
   return left;
 }
 
@@ -192,6 +212,8 @@ LaneRegistry::CloseResult LaneRegistry::CloseLane(const std::string& lane,
   CloseResult result;
   Lane* state = FindLane(lane);
   if (!state) {
+    // A lane with no tabs or connections may still have a pushed status.
+    observers_.ClearStatus(lane);
     return result;
   }
   result.bound_tab = state->bound;
@@ -211,9 +233,11 @@ LaneRegistry::CloseResult LaneRegistry::CloseLane(const std::string& lane,
   // until the caller drops them, so a close that could not be requested can
   // be retried (spec O10, cdp_proxy.rs:745-817 retains ownership on
   // failure).
+  std::vector<TabKey> leaving;
   for (TabKey tab : state->owned) {
     if (!closing.contains(tab)) {
       control_.erase(tab);
+      leaving.push_back(tab);
     }
   }
   state->owned = std::move(closing);
@@ -222,6 +246,12 @@ LaneRegistry::CloseResult LaneRegistry::CloseLane(const std::string& lane,
   if (state->live_connections == 0 && state->owned.empty()) {
     lanes_.erase(lane);
   }
+  // `state` may be gone from here on. The run is over: its status goes now,
+  // and tabs still to close leave the lane when they are dropped.
+  for (TabKey tab : leaving) {
+    observers_.NotifyTabLaneChanged(tab, std::nullopt);
+  }
+  observers_.ClearStatus(lane);
   return result;
 }
 

@@ -14,12 +14,9 @@
 #include <vector>
 
 #include "base/time/time.h"
+#include "chrome/browser/magican/automation/lane_observers.h"
 
 namespace magican::automation {
-
-// A tab, as the raw value of its tabs::TabHandle. Ownership is keyed on the
-// tab, never on a DevTools targetId (spec §2.3).
-using TabKey = int32_t;
 
 // Who may drive a tab (spec §2.6, G1).
 enum class Control {
@@ -143,6 +140,10 @@ class LaneRegistry {
   // unscoped hello needs a token.
   bool unscoped_requires_token() const { return unscoped_granted_; }
 
+  // Contract v1 §9: told of ownership and connection changes here, and of
+  // commands, events and pushed status by the session.
+  LaneObservers& observers() { return observers_; }
+
  private:
   struct Lane {
     Lane();
@@ -172,6 +173,7 @@ class LaneRegistry {
   std::set<std::string> revoked_lanes_;
   std::vector<UnscopedGrant> unscoped_grants_;
   bool unscoped_granted_ = false;
+  LaneObservers observers_;
 };
 
 }  // namespace magican::automation

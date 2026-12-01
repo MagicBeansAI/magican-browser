@@ -105,9 +105,9 @@ AutomationSession::~AutomationSession() {
   attachments_.clear();
   attachments.clear();
   if (hello_done_ && lane_) {
-    // TODO(magican): when the last connection of a lane closes, end the
-    // lane's automation UI (cdp_proxy.rs:1107-1142, session_ended). That UI
-    // is a non-CDP duty (G1 inventory) and does not exist yet.
+    // When the count reaches 0 the lane's automation UI ends
+    // (cdp_proxy.rs:1107-1142, session_ended): LaneStatusObservers hear of
+    // it from the registry (contract v1 §9.1).
     host_->registry().RemoveConnection(*lane_);
   }
 }
@@ -470,6 +470,7 @@ void AutomationSession::HandleSessionMessage(int id,
     params = PrepareEvaluateParams(params);
     attachment->pending_evaluates.emplace(session_id, id);
   }
+  ReportCommand(*attachment, session_id, wire_id, method, params);
 
   base::DictValue message;
   message.Set("id", wire_id);
@@ -569,6 +570,7 @@ void AutomationSession::AttachToTarget(int id, const base::DictValue& params) {
     return;
   }
   attachment->target = *target;
+  attachment->generation = host_->registry().observers().NextGeneration();
   attachment->main_session_id =
       base::Uuid::GenerateRandomV4().AsLowercaseString();
   const std::string session_id = attachment->main_session_id;
@@ -915,6 +917,7 @@ void AutomationSession::OnTabMessage(TabChannel* channel,
   }
 
   if (std::optional<int> id = parsed->FindInt("id")) {
+    ReportCompletion(*attachment, session_id, *id, *parsed);
     // A command that went out under an internal id: do its reply's work
     // and hand the reply back under the client's id.
     if (auto pending = attachment->pending_replies.find(*id);
@@ -1031,6 +1034,19 @@ void AutomationSession::OnTabMessage(TabChannel* channel,
   // TODO(magican): R1, fetch XHR/fetch response bodies at the source and
   // attach them to Network.loadingFinished for the trace observer (SD5).
 
+  // Contract v1 §9.2: what the lane's client is about to receive.
+  if (lane_ && params) {
+    LaneObservers& observers = host_->registry().observers();
+    if (observers.HasCommandObservers()) {
+      std::optional<std::string> child;
+      if (child_session) {
+        child = *child_session;
+      }
+      observers.NotifyEvent(*lane_, attachment->target.tab,
+                            attachment->generation, child, *method, *params);
+    }
+  }
+
   // F5: a tab's own events go out under its main session, a child's under
   // the child's own id.
   parsed->Set("sessionId", session_id);
@@ -1059,6 +1075,58 @@ void AutomationSession::DetachAndNotify(std::string main_session_id) {
   params.Set("sessionId", main_session_id);
   params.Set("targetId", target_id);
   SendEvent("Target.detachedFromTarget", std::move(params));
+}
+
+void AutomationSession::ReportCommand(Attachment& attachment,
+                                      const std::string& session_id,
+                                      int wire_id,
+                                      const std::string& method,
+                                      const base::DictValue& params) {
+  LaneObservers& observers = host_->registry().observers();
+  if (!lane_ || !observers.HasCommandObservers()) {
+    return;
+  }
+  LaneCommand command;
+  command.lane = *lane_;
+  command.tab = attachment.target.tab;
+  command.generation = attachment.generation;
+  if (session_id != attachment.main_session_id) {
+    command.child_session = session_id;
+  }
+  command.command_id = observers.NextCommandId();
+  command.method = method;
+  FillCommandDetails(params, command);
+  observers.NotifyCommandWillDispatch(command);
+
+  constexpr size_t kMaxObservedCommands = 512;
+  if (attachment.observed_commands.size() >= kMaxObservedCommands) {
+    attachment.observed_commands.erase(attachment.observed_commands.begin());
+  }
+  attachment.observed_commands.insert_or_assign({session_id, wire_id},
+                                                std::move(command));
+}
+
+void AutomationSession::ReportCompletion(Attachment& attachment,
+                                         const std::string& session_id,
+                                         int wire_id,
+                                         const base::DictValue& reply) {
+  auto it = attachment.observed_commands.find({session_id, wire_id});
+  if (it == attachment.observed_commands.end()) {
+    return;
+  }
+  LaneCommand command = std::move(it->second);
+  attachment.observed_commands.erase(it);
+  std::optional<std::string> error;
+  if (const base::DictValue* error_object = reply.FindDict("error")) {
+    const std::string* message = error_object->FindString("message");
+    error = message ? *message : std::string("error");
+  } else if (const base::DictValue* result = reply.FindDict("result")) {
+    // A script that threw, as DM8 reports it to the client.
+    if (const base::DictValue* details = result->FindDict("exceptionDetails")) {
+      error = ExceptionMessage(*details);
+    }
+  }
+  host_->registry().observers().NotifyCommandCompleted(command, error);
 }
 
 bool AutomationSession::LaneStillOwns(const Attachment& attachment) const {

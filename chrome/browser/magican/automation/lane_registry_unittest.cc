@@ -4,10 +4,13 @@
 
 #include "chrome/browser/magican/automation/lane_registry.h"
 
+#include <optional>
 #include <set>
 #include <string>
 #include <vector>
 
+#include "base/strings/strcat.h"
+#include "base/strings/string_number_conversions.h"
 #include "testing/gtest/include/gtest/gtest.h"
 
 // Ports of the ownership tests in magicutor/src/server/cdp_proxy.rs
@@ -276,6 +279,122 @@ TEST(MagicanLaneRegistryTest, SitesOutliveNavigationButNotTheRun) {
   EXPECT_EQ(std::set<std::string>({"example.com"}), registry.SitesOf("a"));
   registry.CloseLane("a", false);
   EXPECT_TRUE(registry.SitesOf("a").empty());
+}
+
+// Contract v1 §9.1: what the registry tells LaneStatusObservers, in order.
+class RecordingStatusObserver : public LaneStatusObserver {
+ public:
+  void OnLaneStatusChanged(const LaneStatus& status) override {
+    log.push_back(
+        base::StrCat({"status ", status.lane, " ", status.execution_id}));
+  }
+  void OnLaneStatusCleared(const std::string& lane) override {
+    log.push_back("cleared " + lane);
+  }
+  void OnLaneConnectionsChanged(const std::string& lane, int live) override {
+    log.push_back(
+        base::StrCat({"live ", lane, " ", base::NumberToString(live)}));
+  }
+  void OnTabLaneChanged(TabKey tab,
+                        const std::optional<std::string>& lane) override {
+    log.push_back(base::StrCat(
+        {"tab ", base::NumberToString(tab), " ", lane.value_or("-")}));
+  }
+
+  std::vector<std::string> log;
+};
+
+LaneStatus StatusOf(const std::string& lane, const std::string& execution) {
+  LaneStatus status;
+  status.lane = lane;
+  status.execution_id = execution;
+  return status;
+}
+
+using Log = std::vector<std::string>;
+
+TEST(MagicanLaneRegistryTest, ObserversHearOwnershipAndConnections) {
+  LaneRegistry registry;
+  RecordingStatusObserver observer;
+  registry.observers().AddStatusObserver(&observer);
+  registry.Own("a", 1);
+  registry.Own("a", 1);  // Already owned: nothing new.
+  EXPECT_FALSE(registry.Own("b", 1));
+  registry.Bind("a", 2);
+  registry.AddConnection("a");
+  registry.RemoveConnection("a");
+  registry.DropTab(1);
+  registry.DropTab(7);  // Nobody's tab.
+  EXPECT_EQ(Log({"tab 1 a", "tab 2 a", "live a 1", "live a 0", "tab 1 -"}),
+            observer.log);
+  registry.observers().RemoveStatusObserver(&observer);
+}
+
+TEST(MagicanLaneRegistryTest, PopupJoiningALaneIsReported) {
+  LaneRegistry registry;
+  registry.Own("a", 1);
+  RecordingStatusObserver observer;
+  registry.observers().AddStatusObserver(&observer);
+  registry.ClaimPopup(1, 5);
+  EXPECT_EQ(Log({"tab 5 a"}), observer.log);
+  registry.observers().RemoveStatusObserver(&observer);
+}
+
+TEST(MagicanLaneRegistryTest, CloseLaneClearsStatusOnce) {
+  LaneRegistry registry;
+  registry.Own("a", 1);
+  registry.Own("a", 2);
+  RecordingStatusObserver observer;
+  registry.observers().AddStatusObserver(&observer);
+  registry.observers().SetStatus(StatusOf("a", "e1"));
+  ASSERT_TRUE(registry.observers().GetStatus("a"));
+  EXPECT_EQ("e1", registry.observers().GetStatus("a")->execution_id);
+
+  // Both tabs are to be closed, so they stay in the lane until dropped.
+  registry.CloseLane("a", /*keep_tabs=*/false);
+  EXPECT_FALSE(registry.observers().GetStatus("a"));
+  registry.DropTab(1);
+  registry.DropTab(2);
+  EXPECT_EQ(Log({"status a e1", "cleared a", "tab 1 -", "tab 2 -"}),
+            observer.log);
+  registry.observers().RemoveStatusObserver(&observer);
+}
+
+TEST(MagicanLaneRegistryTest, CloseLaneKeepingTabsReleasesThemAtOnce) {
+  LaneRegistry registry;
+  registry.Own("a", 1);
+  RecordingStatusObserver observer;
+  registry.observers().AddStatusObserver(&observer);
+  registry.CloseLane("a", /*keep_tabs=*/true);
+  EXPECT_EQ(Log({"tab 1 -"}), observer.log);
+  registry.observers().RemoveStatusObserver(&observer);
+}
+
+TEST(MagicanLaneRegistryTest, LastTabClosingClearsStatus) {
+  LaneRegistry registry;
+  registry.Own("a", 1);
+  registry.Own("a", 2);
+  RecordingStatusObserver observer;
+  registry.observers().AddStatusObserver(&observer);
+  registry.observers().SetStatus(StatusOf("a", "e1"));
+  registry.DropTab(1);
+  EXPECT_TRUE(registry.observers().GetStatus("a"));
+  registry.DropTab(2);
+  EXPECT_FALSE(registry.observers().GetStatus("a"));
+  EXPECT_EQ(Log({"status a e1", "tab 1 -", "tab 2 -", "cleared a"}),
+            observer.log);
+  registry.observers().RemoveStatusObserver(&observer);
+}
+
+TEST(MagicanLaneRegistryTest, CloseLaneWithoutTabsStillClearsStatus) {
+  LaneRegistry registry;
+  RecordingStatusObserver observer;
+  registry.observers().AddStatusObserver(&observer);
+  registry.observers().SetStatus(StatusOf("a", "e1"));
+  registry.CloseLane("a", /*keep_tabs=*/false);
+  registry.CloseLane("a", /*keep_tabs=*/false);  // Nothing left to clear.
+  EXPECT_EQ(Log({"status a e1", "cleared a"}), observer.log);
+  registry.observers().RemoveStatusObserver(&observer);
 }
 
 }  // namespace

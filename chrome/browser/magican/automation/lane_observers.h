@@ -1,0 +1,192 @@
+// Copyright 2026 The Chromium Authors
+// Use of this source code is governed by a BSD-style license that can be
+// found in the LICENSE file.
+
+#ifndef CHROME_BROWSER_MAGICAN_AUTOMATION_LANE_OBSERVERS_H_
+#define CHROME_BROWSER_MAGICAN_AUTOMATION_LANE_OBSERVERS_H_
+
+#include <cstdint>
+#include <map>
+#include <optional>
+#include <string>
+#include <string_view>
+
+#include "base/observer_list.h"
+#include "base/observer_list_types.h"
+#include "base/values.h"
+#include "ui/gfx/geometry/point_f.h"
+#include "ui/gfx/geometry/rect_f.h"
+
+// In-process seams other Phase 1 features consume without editing the
+// automation session: the overlay (X2), trace capture (X1) and the task
+// surface. Contract v1 §9 (plans/work/out/contract-browser-sock-v1.md).
+// Everything here is UI thread only.
+
+namespace magican::automation {
+
+// A tab, as the raw value of its tabs::TabHandle. Ownership is keyed on the
+// tab, never on a DevTools targetId (spec §2.3).
+using TabKey = int32_t;
+
+// A native run's state as Magician pushes it (Magican.setLaneStatus,
+// contract v1 §4.5). The sets are the extension's normalised ones
+// (magicutor/extension/execution_status.js:8-36).
+enum class LaneRunStatus {
+  kRunning,
+  kWaitingUser,
+  kPaused,
+  kWaitingChildren,
+  kSucceeded,
+  kFailed,
+};
+
+struct LaneStatus {
+  LaneStatus();
+  LaneStatus(const LaneStatus&);
+  LaneStatus& operator=(const LaneStatus&);
+  LaneStatus(LaneStatus&&);
+  LaneStatus& operator=(LaneStatus&&);
+  ~LaneStatus();
+
+  std::string lane;
+  std::string execution_id;
+  LaneRunStatus status = LaneRunStatus::kRunning;
+  // The run's escalation_trigger while it is paused on an escalation.
+  std::optional<std::string> escalation;
+  // The pause's input_type while it waits for the user.
+  std::optional<std::string> input_type;
+};
+
+// One command a scoped client sent to a tab it owns, as the overlay and the
+// trace see it.
+struct LaneCommand {
+  LaneCommand();
+  LaneCommand(const LaneCommand&);
+  LaneCommand& operator=(const LaneCommand&);
+  LaneCommand(LaneCommand&&);
+  LaneCommand& operator=(LaneCommand&&);
+  ~LaneCommand();
+
+  std::string lane;
+  TabKey tab = 0;
+  // Changes each time a client attaches to the tab (LaneObservers::
+  // NextGeneration), so late replies of an earlier attachment can be told
+  // apart.
+  int generation = 0;
+  // Set for a command on one of the tab's OOPIF child sessions.
+  std::optional<std::string> child_session;
+  // Unique in the browser; pairs OnLaneCommandWillDispatch with
+  // OnLaneCommandCompleted.
+  int64_t command_id = 0;
+  std::string method;
+  // params.x and params.y, when both are finite numbers.
+  std::optional<gfx::PointF> point;
+  // params.clip or params.rect ({x, y, width, height}), when all four are
+  // finite numbers.
+  std::optional<gfx::RectF> rect;
+  // Page.navigate's url.
+  std::optional<std::string> navigate_url;
+};
+
+// Fills `command`'s point, rect and navigate_url from the command's params.
+void FillCommandDetails(const base::DictValue& params, LaneCommand& command);
+
+// Observers must not change lane ownership or connections, or close tabs,
+// synchronously from these calls: they run inside the registry's and the
+// session's own updates.
+class LaneStatusObserver : public base::CheckedObserver {
+ public:
+  // Magician pushed `status` for a granted lane.
+  virtual void OnLaneStatusChanged(const LaneStatus& status) {}
+  // The lane's status is gone: Magican.closeLane, or its last owned tab
+  // closed. Called once per stored status.
+  virtual void OnLaneStatusCleared(const std::string& lane) {}
+  // The lane's live (scoped) connection count changed. Reaching 0 is the
+  // extension's session_ended (cdp_proxy.rs:1107-1142): the overlay stays
+  // only while the run is paused or waiting (background.js:674-717).
+  virtual void OnLaneConnectionsChanged(const std::string& lane, int live) {}
+  // `tab` joined `lane` (created, bound or a claimed popup), or left its lane
+  // (`lane` empty).
+  virtual void OnTabLaneChanged(TabKey tab,
+                                const std::optional<std::string>& lane) {}
+
+ protected:
+  ~LaneStatusObserver() override = default;
+};
+
+// Only scoped connections' commands and events on owned tabs are reported,
+// after the method policy: a refused command is never reported, and nor are
+// the browser's own commands (bootstrap, internal reads).
+class LaneCommandObserver : public base::CheckedObserver {
+ public:
+  // An accepted command, just before it goes to the tab.
+  virtual void OnLaneCommandWillDispatch(const LaneCommand& command) {}
+  // Its reply arrived. `error` is the reply's error message, or the
+  // exception's for a script that threw. A command whose tab detaches first
+  // gets no call.
+  virtual void OnLaneCommandCompleted(const LaneCommand& command,
+                                      const std::optional<std::string>& error) {
+  }
+  // An event the lane's client receives on `tab`, after the cookie-scope and
+  // world filters. `params` is valid only during the call.
+  virtual void OnLaneEvent(const std::string& lane,
+                           TabKey tab,
+                           int generation,
+                           const std::optional<std::string>& child_session,
+                           std::string_view method,
+                           const base::DictValue& params) {}
+
+ protected:
+  ~LaneCommandObserver() override = default;
+};
+
+// Holds the observers and the lanes' pushed status. Owned by LaneRegistry,
+// which reports ownership and connection changes; the automation session
+// reports commands and events.
+class LaneObservers {
+ public:
+  LaneObservers();
+  LaneObservers(const LaneObservers&) = delete;
+  LaneObservers& operator=(const LaneObservers&) = delete;
+  ~LaneObservers();
+
+  void AddStatusObserver(LaneStatusObserver* observer);
+  void RemoveStatusObserver(LaneStatusObserver* observer);
+  void AddCommandObserver(LaneCommandObserver* observer);
+  void RemoveCommandObserver(LaneCommandObserver* observer);
+  // Lets the session skip building reports nobody reads.
+  bool HasCommandObservers() const;
+
+  // Stores `status` as the lane's current one and tells the observers.
+  void SetStatus(LaneStatus status);
+  // The lane's current status, if Magician pushed one.
+  const LaneStatus* GetStatus(const std::string& lane) const;
+  // Forgets the lane's status; observers hear of it only if there was one.
+  void ClearStatus(const std::string& lane);
+
+  void NotifyConnectionsChanged(const std::string& lane, int live);
+  void NotifyTabLaneChanged(TabKey tab, const std::optional<std::string>& lane);
+
+  int64_t NextCommandId() { return next_command_id_++; }
+  int NextGeneration() { return next_generation_++; }
+  void NotifyCommandWillDispatch(const LaneCommand& command);
+  void NotifyCommandCompleted(const LaneCommand& command,
+                              const std::optional<std::string>& error);
+  void NotifyEvent(const std::string& lane,
+                   TabKey tab,
+                   int generation,
+                   const std::optional<std::string>& child_session,
+                   std::string_view method,
+                   const base::DictValue& params);
+
+ private:
+  base::ObserverList<LaneStatusObserver> status_observers_;
+  base::ObserverList<LaneCommandObserver> command_observers_;
+  std::map<std::string, LaneStatus> statuses_;
+  int64_t next_command_id_ = 1;
+  int next_generation_ = 1;
+};
+
+}  // namespace magican::automation
+
+#endif  // CHROME_BROWSER_MAGICAN_AUTOMATION_LANE_OBSERVERS_H_

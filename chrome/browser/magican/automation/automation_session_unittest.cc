@@ -9,6 +9,8 @@
 #include <optional>
 #include <set>
 #include <string>
+#include <string_view>
+#include <utility>
 #include <vector>
 
 #include "base/functional/bind.h"
@@ -1358,6 +1360,203 @@ TEST_F(MagicanAutomationSessionTest, ATabBeingClosedLeavesTheLaneAtOnce) {
       record.channel, R"({"method":"Page.loadEventFired","params":{}})");
   task_environment_.RunUntilIdle();
   EXPECT_TRUE(record.detached);
+}
+
+// Contract v1 §9.2: what the session reports to LaneCommandObservers.
+class RecordingCommandObserver : public LaneCommandObserver {
+ public:
+  void OnLaneCommandWillDispatch(const LaneCommand& command) override {
+    dispatched.push_back(command);
+  }
+  void OnLaneCommandCompleted(
+      const LaneCommand& command,
+      const std::optional<std::string>& error) override {
+    completed.emplace_back(command, error);
+  }
+  void OnLaneEvent(const std::string& lane,
+                   TabKey tab,
+                   int generation,
+                   const std::optional<std::string>& child_session,
+                   std::string_view method,
+                   const base::DictValue& params) override {
+    events.push_back(
+        base::StrCat({lane, " ", base::NumberToString(tab), " ", method, " ",
+                      child_session.value_or("main")}));
+    event_generations.push_back(generation);
+  }
+
+  std::vector<LaneCommand> dispatched;
+  std::vector<std::pair<LaneCommand, std::optional<std::string>>> completed;
+  std::vector<std::string> events;
+  std::vector<int> event_generations;
+};
+
+TEST_F(MagicanAutomationSessionTest, CommandObserversSeeDispatchAndReply) {
+  host_.AddTab(1, "https://a.example/");
+  host_.registry().Own("thread-1", 1);
+  Hello("agent-browser", R"("thread-1")");
+  RecordingCommandObserver observer;
+  host_.registry().observers().AddCommandObserver(&observer);
+  const std::string session_id = AttachTo("T1");
+  // The bootstrap is the browser's own: not reported.
+  EXPECT_TRUE(observer.dispatched.empty());
+  ChannelRecord& record = *host_.channels[0];
+
+  Send(R"({"id":31,"sessionId":")" + session_id +
+       R"(","method":"Input.dispatchMouseEvent",)"
+       R"("params":{"type":"mousePressed","x":10,"y":20}})");
+  ASSERT_EQ(1u, observer.dispatched.size());
+  const LaneCommand& click = observer.dispatched[0];
+  EXPECT_EQ("thread-1", click.lane);
+  EXPECT_EQ(1, click.tab);
+  EXPECT_GT(click.generation, 0);
+  EXPECT_FALSE(click.child_session);
+  EXPECT_EQ("Input.dispatchMouseEvent", click.method);
+  ASSERT_TRUE(click.point);
+  EXPECT_EQ(gfx::PointF(10, 20), *click.point);
+  EXPECT_TRUE(observer.completed.empty());
+
+  record.client->OnTabMessage(record.channel, R"({"id":31,"result":{}})");
+  ASSERT_EQ(1u, observer.completed.size());
+  EXPECT_EQ(click.command_id, observer.completed[0].first.command_id);
+  EXPECT_FALSE(observer.completed[0].second);
+
+  Send(R"({"id":32,"sessionId":")" + session_id +
+       R"(","method":"Page.navigate","params":{"url":"https://b.example/"}})");
+  ASSERT_EQ(2u, observer.dispatched.size());
+  EXPECT_EQ("https://b.example/",
+            observer.dispatched[1].navigate_url.value_or(""));
+  EXPECT_NE(click.command_id, observer.dispatched[1].command_id);
+  record.client->OnTabMessage(
+      record.channel,
+      R"({"id":32,"error":{"code":-32000,"message":"Cannot navigate"}})");
+  ASSERT_EQ(2u, observer.completed.size());
+  EXPECT_EQ("Cannot navigate", observer.completed[1].second.value_or(""));
+
+  // A reply nobody is waiting for reports nothing.
+  record.client->OnTabMessage(record.channel, R"({"id":32,"result":{}})");
+  EXPECT_EQ(2u, observer.completed.size());
+  host_.registry().observers().RemoveCommandObserver(&observer);
+}
+
+TEST_F(MagicanAutomationSessionTest, ThrownScriptIsReportedAsAnError) {
+  host_.AddTab(1, "https://a.example/");
+  host_.registry().Own("thread-1", 1);
+  Hello("agent-browser", R"("thread-1")");
+  const std::string session_id = AttachTo("T1");
+  RecordingCommandObserver observer;
+  host_.registry().observers().AddCommandObserver(&observer);
+  ChannelRecord& record = *host_.channels[0];
+  Send(R"({"id":11,"sessionId":")" + session_id +
+       R"(","method":"Runtime.evaluate","params":{"expression":"boom.x"}})");
+  record.client->OnTabMessage(
+      record.channel,
+      R"({"id":11,"result":{"result":{"type":"object"},"exceptionDetails":)"
+      R"({"text":"Uncaught",)"
+      R"("exception":{"description":"ReferenceError: boom"}}}})");
+  ASSERT_EQ(1u, observer.completed.size());
+  EXPECT_EQ("ReferenceError: boom", observer.completed[0].second.value_or(""));
+  host_.registry().observers().RemoveCommandObserver(&observer);
+}
+
+TEST_F(MagicanAutomationSessionTest, RefusedCommandsAreNotReported) {
+  host_.AddTab(1, "https://a.example/");
+  host_.registry().Own("thread-1", 1);
+  Hello("agent-browser", R"("thread-1")");
+  const std::string session_id = AttachTo("T1");
+  RecordingCommandObserver observer;
+  host_.registry().observers().AddCommandObserver(&observer);
+  EXPECT_EQ(kErrorMethodNotAllowed,
+            ErrorCode(Call(R"({"id":29,"sessionId":")" + session_id +
+                           R"(","method":"Page.crash"})")));
+  EXPECT_TRUE(observer.dispatched.empty());
+  host_.registry().observers().RemoveCommandObserver(&observer);
+}
+
+// A command sent under an internal id (B2 cookie read) completes under it.
+TEST_F(MagicanAutomationSessionTest, InternalIdCommandsComplete) {
+  host_.AddTab(1, "https://www.example.com/");
+  host_.registry().Own("thread-1", 1);
+  Hello("agent-browser", R"("thread-1")");
+  const std::string session_id = AttachTo("T1");
+  RecordingCommandObserver observer;
+  host_.registry().observers().AddCommandObserver(&observer);
+  ChannelRecord& record = *host_.channels[0];
+  record.sent.clear();
+  Send(R"({"id":9,"sessionId":")" + session_id +
+       R"(","method":"Network.getAllCookies"})");
+  ASSERT_EQ(1u, record.sent.size());
+  ASSERT_EQ(1u, observer.dispatched.size());
+  const int wire_id = *record.sent[0].FindInt("id");
+  record.client->OnTabMessage(record.channel,
+                              R"({"id":)" + base::NumberToString(wire_id) +
+                                  R"(,"result":{"cookies":[]}})");
+  ASSERT_EQ(1u, observer.completed.size());
+  EXPECT_EQ("Network.getAllCookies", observer.completed[0].first.method);
+  host_.registry().observers().RemoveCommandObserver(&observer);
+}
+
+// An unscoped connection is no lane's: nothing is reported.
+TEST_F(MagicanAutomationSessionTest, UnscopedCommandsAreNotReported) {
+  host_.AddTab(1, "https://a.example/");
+  Hello("magicvault", "null");
+  const std::string session_id = AttachTo("T1");
+  RecordingCommandObserver observer;
+  host_.registry().observers().AddCommandObserver(&observer);
+  ChannelRecord& record = *host_.channels[0];
+  Send(R"({"id":31,"sessionId":")" + session_id +
+       R"(","method":"Input.dispatchMouseEvent",)"
+       R"("params":{"type":"mousePressed","x":1,"y":2}})");
+  record.client->OnTabMessage(
+      record.channel, R"({"method":"Page.loadEventFired","params":{}})");
+  EXPECT_TRUE(observer.dispatched.empty());
+  EXPECT_TRUE(observer.events.empty());
+  host_.registry().observers().RemoveCommandObserver(&observer);
+}
+
+TEST_F(MagicanAutomationSessionTest, EventsReachCommandObservers) {
+  host_.AddTab(1, "https://a.example/");
+  host_.registry().Own("thread-1", 1);
+  Hello("agent-browser", R"("thread-1")");
+  const std::string session_id = AttachTo("T1");
+  RecordingCommandObserver observer;
+  host_.registry().observers().AddCommandObserver(&observer);
+  ChannelRecord& record = *host_.channels[0];
+  record.client->OnTabMessage(
+      record.channel,
+      R"({"method":"Page.loadEventFired","params":{"timestamp":1}})");
+  EXPECT_EQ(std::vector<std::string>({"thread-1 1 Page.loadEventFired main"}),
+            observer.events);
+  ASSERT_EQ(1u, observer.event_generations.size());
+  EXPECT_GT(observer.event_generations[0], 0);
+
+  // A second attachment to the tab is a new generation.
+  const std::string second_session = AttachTo("T1");
+  ChannelRecord& second = *host_.channels[1];
+  second.client->OnTabMessage(
+      second.channel,
+      R"({"method":"Page.loadEventFired","params":{"timestamp":2}})");
+  ASSERT_EQ(2u, observer.event_generations.size());
+  EXPECT_NE(observer.event_generations[0], observer.event_generations[1]);
+  EXPECT_NE(session_id, second_session);
+  host_.registry().observers().RemoveCommandObserver(&observer);
+}
+
+// Contract v1 §9.1: the lane's live count, as session_ended used it.
+TEST_F(MagicanAutomationSessionTest, ClosingTheLastConnectionIsReported) {
+  class ConnectionLog : public LaneStatusObserver {
+   public:
+    void OnLaneConnectionsChanged(const std::string& lane, int live) override {
+      seen.push_back(base::StrCat({lane, " ", base::NumberToString(live)}));
+    }
+    std::vector<std::string> seen;
+  };
+  ConnectionLog log;
+  host_.registry().observers().AddStatusObserver(&log);
+  Hello("agent-browser", R"("thread-1")");
+  session_.reset();
+  EXPECT_EQ(std::vector<std::string>({"thread-1 1", "thread-1 0"}), log.seen);
+  host_.registry().observers().RemoveStatusObserver(&log);
 }
 
 }  // namespace
