@@ -12,6 +12,8 @@
 #include "base/types/expected.h"
 #include "base/values.h"
 
+class Profile;
+
 // The two contextual-assist methods Magician calls on its browser.sock
 // control connection (contract v1, out/contract-browser-sock-v1-draft-
 // P1menus.md). They answer what the extension's bridge actions answered, key
@@ -22,14 +24,19 @@ namespace magican::menus {
 using ControlResult = base::expected<base::DictValue, std::string>;
 using ControlResultCallback = base::OnceCallback<void(ControlResult)>;
 
+// Both look only at windows of `profile`, the automation profile: the
+// extension lived in one profile, and tabs.query saw no other. A null
+// profile (unloaded) sees no tab.
+
 // Magican.probeContextualAssist {}: the extension's probe_contextual_assist
 // (contextual_assist_background.js:83-135). UI thread.
-void ProbeContextualAssist(ControlResultCallback callback);
+void ProbeContextualAssist(Profile* profile, ControlResultCallback callback);
 
 // Magican.captureContextualAssistTab {tabId?}: the extension's
 // capture_contextual_assist_tab (contextual_assist_background.js:137-197).
 // As there, the image is of the visible tab in that tab's window. UI thread.
-void CaptureContextualAssistTab(std::optional<int> tab_id,
+void CaptureContextualAssistTab(Profile* profile,
+                                std::optional<int> tab_id,
                                 ControlResultCallback callback);
 
 }  // namespace magican::menus

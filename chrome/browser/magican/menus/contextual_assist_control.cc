@@ -76,21 +76,22 @@ bool IsHttpUrl(const GURL& url) {
   return url.SchemeIsHTTPOrHTTPS();
 }
 
-// The extension saw only regular windows: it was not allowed in incognito.
-bool IsRegularWindow(BrowserWindowInterface* window) {
-  return window && window->GetProfile() &&
-         !window->GetProfile()->IsOffTheRecord();
+// The extension saw only its own profile's windows, and none off the record
+// (it was not allowed in incognito; an incognito window's profile is not
+// `profile`).
+bool IsProfileWindow(BrowserWindowInterface* window, const Profile* profile) {
+  return profile && window && window->GetProfile() == profile;
 }
 
 // tabs.query({active: true, lastFocusedWindow: true})
 // (contextual_assist_background.js:18-24). The last focused window is what
 // the extension asked for, so the first match in activation order is the
 // point here, not an accident of ordering.
-tabs::TabInterface* LastFocusedActiveTab() {
+tabs::TabInterface* LastFocusedActiveTab(const Profile* profile) {
   tabs::TabInterface* found = nullptr;
   ForEachCurrentBrowserWindowInterfaceOrderedByActivation(
-      [&found](BrowserWindowInterface* window) {
-        if (!IsRegularWindow(window)) {
+      [&found, profile](BrowserWindowInterface* window) {
+        if (!IsProfileWindow(window, profile)) {
           return true;
         }
         found = window->GetActiveTabInterface();
@@ -100,9 +101,9 @@ tabs::TabInterface* LastFocusedActiveTab() {
 }
 
 // chrome.tabs.get(tabId) (contextual_assist_background.js:139-145).
-tabs::TabInterface* FindTab(int tab_id) {
+tabs::TabInterface* FindTab(const Profile* profile, int tab_id) {
   for (BrowserWindowInterface* window : GetAllBrowserWindowInterfaces()) {
-    if (!IsRegularWindow(window)) {
+    if (!IsProfileWindow(window, profile)) {
       continue;
     }
     for (tabs::TabInterface* tab : window->GetAllTabInterfaces()) {
@@ -181,8 +182,8 @@ void OnCaptured(ControlResultCallback callback,
 
 }  // namespace
 
-void ProbeContextualAssist(ControlResultCallback callback) {
-  tabs::TabInterface* tab = LastFocusedActiveTab();
+void ProbeContextualAssist(Profile* profile, ControlResultCallback callback) {
+  tabs::TabInterface* tab = LastFocusedActiveTab(profile);
   if (!tab || !tab->GetContents()) {
     base::DictValue result;
     result.Set("ok", true);
@@ -212,11 +213,12 @@ void ProbeContextualAssist(ControlResultCallback callback) {
                                 std::move(snapshot), window_focused));
 }
 
-void CaptureContextualAssistTab(std::optional<int> tab_id,
+void CaptureContextualAssistTab(Profile* profile,
+                                std::optional<int> tab_id,
                                 ControlResultCallback callback) {
-  tabs::TabInterface* tab = tab_id ? FindTab(*tab_id) : nullptr;
+  tabs::TabInterface* tab = tab_id ? FindTab(profile, *tab_id) : nullptr;
   if (!tab) {
-    tab = LastFocusedActiveTab();
+    tab = LastFocusedActiveTab(profile);
   }
   if (!tab || !tab->GetContents()) {
     base::DictValue result;
