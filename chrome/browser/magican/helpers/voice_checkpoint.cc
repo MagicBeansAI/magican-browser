@@ -93,7 +93,8 @@ VoiceCheckpoint::~VoiceCheckpoint() {
   gestures_->Clear();
 }
 
-bool VoiceCheckpoint::Start(const Request& request) {
+bool VoiceCheckpoint::Start(const Request& request,
+                            const settings::VoiceSettings& config) {
   if (duty_.empty()) {
     return true;
   }
@@ -109,11 +110,6 @@ bool VoiceCheckpoint::Start(const Request& request) {
   }
 
   active_ = true;
-  settings::VoiceSettings config;
-  if (const auto document = settings::ReadConfigFile(
-          settings::ConfigPathForHome(base::GetHomeDir(), "macos"))) {
-    config = settings::ReadVoiceSettings(*document).value_or(config);
-  }
   armed_on_battery_ = config.armed_on_battery;
   wake_power_available_ = armed_on_battery_ || !OnBatteryPower();
   if (!surface_lease_.empty()) {
@@ -151,13 +147,23 @@ bool VoiceCheckpoint::Start(const Request& request) {
 
 bool VoiceCheckpoint::ArmWake(const Request& request) {
   if (duty_ != "wake" || wake_phrase_.empty() || wake_suppressed_ ||
-      !wake_power_available_ || (!armed_on_battery_ && OnBatteryPower())) {
+      wake_failed_ || !wake_power_available_ ||
+      (!armed_on_battery_ && OnBatteryPower())) {
     return true;
   }
-  return request
-      .Run("voice.wake.arm",
-           base::DictValue().Set("lease", lease_).Set("phrase", wake_phrase_))
-      .has_value();
+  auto result = request.Run(
+      "voice.wake.arm",
+      base::DictValue().Set("lease", lease_).Set("phrase", wake_phrase_));
+  if (result && !Accepted(result)) {
+    const auto* error = result->payload.FindString("code");
+    if (error && *error == "microphone_not_granted") {
+      microphone_granted_ = false;
+      RequestStop(StopReason::kMicrophoneLost);
+    } else {
+      RequestStop(StopReason::kSessionFailed);
+    }
+  }
+  return result.has_value();
 }
 
 bool VoiceCheckpoint::RefreshWakePower(const Request& request) {
@@ -172,10 +178,11 @@ bool VoiceCheckpoint::RefreshWakePower(const Request& request) {
   }
   wake_power_available_ = allowed;
   if (allowed) {
-    return ArmWake(request);
+    pending_arm_ = true;
+    return true;
   }
   wake_pending_ = false;
-  pending_cancel_ = true;
+  RequestStop(StopReason::kCancel);
   return request
       .Run("voice.wake.disarm", base::DictValue().Set("lease", lease_))
       .has_value();
@@ -193,47 +200,107 @@ bool VoiceCheckpoint::SendGesture(VoiceGesture gesture,
       {Message::Kind::kEvent, 0, "voice.gesture", std::move(params)});
 }
 
+void VoiceCheckpoint::RequestStop(StopReason reason) {
+  const bool failed = reason == StopReason::kMicrophoneLost ||
+                      reason == StopReason::kSessionFailed;
+  if (failed && duty_ == "wake") {
+    wake_failed_ = true;
+    wake_pending_ = false;
+    pending_orb_start_ = false;
+    pending_arm_ = false;
+    pending_disarm_ = true;
+  }
+  if (!pending_stop_ || failed) {
+    pending_stop_ = reason;
+  }
+}
+
+bool VoiceCheckpoint::Stop(StopReason reason,
+                           const Request& request,
+                           const SendEvent& event) {
+  starting_hold_.reset();
+  capturing_ = false;
+  switch (reason) {
+    case StopReason::kCancel:
+      OrbAction("cancel");
+      break;
+    case StopReason::kEnd:
+      OrbAction("end");
+      break;
+    case StopReason::kMicrophoneLost:
+      OrbAction("microphone_lost");
+      break;
+    case StopReason::kSessionFailed:
+      OrbAction("session_failed");
+      break;
+  }
+  if (transport_) {
+    transport_->Close();
+  }
+  if (duty_ == "speech") {
+    return surface_lease_.empty() ||
+           request
+               .Run("voice.speech.cancel",
+                    base::DictValue().Set("lease", lease_))
+               .has_value();
+  }
+  if (duty_ == "note") {
+    uploading_note_ = false;
+    note_wav_.clear();
+    return note_id_.empty() ||
+           request
+               .Run("voice.note.cancel",
+                    base::DictValue()
+                        .Set("lease", lease_)
+                        .Set("note_id", std::exchange(note_id_, {})))
+               .has_value();
+  }
+  if (!SendGesture(VoiceGesture::kCancel, event)) {
+    return false;
+  }
+  if (duty_ == "wake" &&
+      (reason == StopReason::kCancel || reason == StopReason::kEnd)) {
+    pending_arm_ = true;
+  }
+  return true;
+}
+
+void VoiceCheckpoint::OnMicrophoneStatus(std::string_view status) {
+  if (duty_ != "wake" ||
+      (status != "granted" && status != "missing" && status != "unknown")) {
+    return;
+  }
+  const bool granted = status == "granted";
+  const auto previous = std::exchange(microphone_granted_, granted);
+  if (!active_ || !previous || *previous == granted) {
+    return;
+  }
+  if (granted) {
+    wake_failed_ = false;
+    pending_arm_ = true;
+    OrbAction("arm");
+  } else {
+    RequestStop(StopReason::kMicrophoneLost);
+  }
+}
+
 bool VoiceCheckpoint::HandleGesture(VoiceGesture gesture,
                                     const Request& request,
                                     const SendEvent& event) {
+  if (gesture == VoiceGesture::kCancel) {
+    return Stop(StopReason::kCancel, request, event);
+  }
   if (duty_ == "speech" && surface_lease_.empty()) {
     return true;
   }
-  if (duty_ == "speech" && gesture != VoiceGesture::kHoldStart) {
-    if (gesture == VoiceGesture::kHoldRelease && !capturing_) {
+  if (duty_ == "speech" && gesture == VoiceGesture::kHoldRelease) {
+    if (!capturing_) {
       return true;
     }
     capturing_ = false;
     return request
-        .Run(gesture == VoiceGesture::kCancel ? "voice.speech.cancel"
-                                              : "voice.speech.transcribe",
-             base::DictValue().Set("lease", lease_))
+        .Run("voice.speech.transcribe", base::DictValue().Set("lease", lease_))
         .has_value();
-  }
-  if (gesture == VoiceGesture::kCancel) {
-    starting_hold_.reset();
-    capturing_ = false;
-    OrbAction("cancel");
-    if (transport_) {
-      transport_->Close();
-    }
-    if (duty_ == "note") {
-      uploading_note_ = false;
-      note_wav_.clear();
-      if (note_id_.empty()) {
-        return true;
-      }
-      return request
-          .Run("voice.note.cancel",
-               base::DictValue()
-                   .Set("lease", lease_)
-                   .Set("note_id", std::exchange(note_id_, {})))
-          .has_value();
-    }
-    if (!SendGesture(gesture, event)) {
-      return false;
-    }
-    return ArmWake(request);
   }
   if ((duty_ == "ptt" || duty_ == "note") && !transport_) {
     return true;
@@ -256,7 +323,7 @@ bool VoiceCheckpoint::HandleGesture(VoiceGesture gesture,
       if (Accepted(result)) {
         transport_->NoteEvent(/*started=*/false);
       } else {
-        pending_cancel_ = true;
+        RequestStop(StopReason::kSessionFailed);
       }
       return result.has_value();
     }
@@ -331,7 +398,9 @@ bool VoiceCheckpoint::FinishTransportStart(const Request& request,
         "voice.note.start",
         base::DictValue().Set("lease", lease_).Set("note_id", note_id_));
     capturing_ = Accepted(response);
-    pending_cancel_ = !capturing_;
+    if (!capturing_) {
+      RequestStop(StopReason::kSessionFailed);
+    }
     if (capturing_) {
       transport_->NoteEvent(/*started=*/true);
     }
@@ -342,7 +411,11 @@ bool VoiceCheckpoint::FinishTransportStart(const Request& request,
   if (!output) {
     return false;
   }
-  if (!Accepted(output) || (require_hold && !gestures_->Holding())) {
+  if (!Accepted(output)) {
+    RequestStop(StopReason::kSessionFailed);
+    return true;
+  }
+  if (require_hold && !gestures_->Holding()) {
     transport_->Close();
     return true;
   }
@@ -351,22 +424,37 @@ bool VoiceCheckpoint::FinishTransportStart(const Request& request,
 }
 
 bool VoiceCheckpoint::Poll(const Request& request, const SendEvent& event) {
-  if (!PollOrb(request)) {
-    return false;
-  }
   if (!active_ || (duty_ != "ptt" && duty_ != "speech" && duty_ != "wake" &&
                    duty_ != "note")) {
-    return true;
+    return PollOrb(request);
+  }
+  if (!pending_stop_ && transport_ &&
+      transport_->state() == VoiceConnectionState::kFailed) {
+    RequestStop(StopReason::kSessionFailed);
   }
   if (!RefreshWakePower(request)) {
     return false;
   }
-  if (std::exchange(wake_pending_, false) && !capturing_ && !wake_suppressed_ &&
-      wake_power_available_) {
+  if (auto reason = std::exchange(pending_stop_, std::nullopt);
+      reason && !Stop(*reason, request, event)) {
+    return false;
+  }
+  if (std::exchange(pending_disarm_, false) && duty_ == "wake" &&
+      !request.Run("voice.wake.disarm",
+                   base::DictValue().Set("lease", lease_))) {
+    return false;
+  }
+  if (!PollOrb(request) ||
+      (std::exchange(pending_arm_, false) && !ArmWake(request))) {
+    return false;
+  }
+  if (std::exchange(wake_pending_, false) && !pending_stop_ && !capturing_ &&
+      !wake_suppressed_ && !wake_failed_ && wake_power_available_) {
     OrbAction("arm");
     BeginTransport(/*require_hold=*/false);
   }
-  if (std::exchange(pending_orb_start_, false) && !capturing_ && transport_) {
+  if (std::exchange(pending_orb_start_, false) && !pending_stop_ &&
+      !capturing_ && transport_) {
     auto status =
         request.Run("voice.mic.status", base::DictValue().Set("lease", lease_));
     if (!status) {
@@ -405,12 +493,8 @@ bool VoiceCheckpoint::Poll(const Request& request, const SendEvent& event) {
         return false;
       }
     } else {
-      pending_cancel_ = true;
+      RequestStop(StopReason::kSessionFailed);
     }
-  }
-  if (std::exchange(pending_cancel_, false) &&
-      !HandleGesture(VoiceGesture::kCancel, request, event)) {
-    return false;
   }
   for (int count = 0; count < 4; ++count) {
     auto next = gestures_->Take();
@@ -423,9 +507,6 @@ bool VoiceCheckpoint::Poll(const Request& request, const SendEvent& event) {
   }
   if (!transport_) {
     return true;
-  }
-  if (transport_->state() == VoiceConnectionState::kFailed) {
-    return HandleGesture(VoiceGesture::kCancel, request, event);
   }
   if (!FinishTransportStart(request, event)) {
     return false;
@@ -446,7 +527,7 @@ bool VoiceCheckpoint::Poll(const Request& request, const SendEvent& event) {
       case VoiceOutput::Kind::kPcm:
         method = "voice.output.audio";
         if (next->data.empty() || next->data.size() > 28'000) {
-          pending_cancel_ = true;
+          RequestStop(StopReason::kSessionFailed);
           return true;
         }
         params.Set("pcm", std::move(next->data));
@@ -472,7 +553,7 @@ bool VoiceCheckpoint::Poll(const Request& request, const SendEvent& event) {
       return false;
     }
     if (!Accepted(reply)) {
-      pending_cancel_ = true;
+      RequestStop(StopReason::kSessionFailed);
       break;
     }
   }
@@ -512,14 +593,6 @@ bool VoiceCheckpoint::PollOrb(const Request& request) {
     pending_arm_ = true;
     OrbAction("resume");
   }
-  if (std::exchange(pending_disarm_, false) && duty_ == "wake" &&
-      !request.Run("voice.wake.disarm",
-                   base::DictValue().Set("lease", lease_))) {
-    return false;
-  }
-  if (std::exchange(pending_arm_, false) && !ArmWake(request)) {
-    return false;
-  }
   for (int i = 0; i < 4 && !orb_actions_.empty(); ++i) {
     auto action = std::move(orb_actions_.front());
     orb_actions_.pop_front();
@@ -545,13 +618,13 @@ void VoiceCheckpoint::OnOrbControl(std::string_view command,
     orb_settings_->reset_placement = command == "orb_reset_home";
   } else if (command == "orb_cancel_conversation" ||
              command == "end_live_ptt") {
-    pending_cancel_ = true;
+    RequestStop(StopReason::kCancel);
   } else if (command == "orb_start_conversation") {
     pending_orb_start_ = true;
   } else if (command == "orb_disarm" || command == "orb_pause_one_hour") {
     pending_orb_start_ = false;
     const bool pause = command == "orb_pause_one_hour";
-    pending_cancel_ = true;
+    RequestStop(StopReason::kCancel);
     if (pause) {
       wake_pending_ = false;
       pending_arm_ = false;
@@ -569,6 +642,7 @@ void VoiceCheckpoint::OnOrbControl(std::string_view command,
   } else if (command == "orb_rearm" || command == "orb_resume") {
     pause_deadline_ = {};
     wake_suppressed_ = false;
+    wake_failed_ = false;
     pending_arm_ = true;
     if (command == "orb_rearm") {
       if (!orb_settings_) {
@@ -624,14 +698,16 @@ void VoiceCheckpoint::ReceiveNoteChunk(const base::DictValue& payload) {
       !base::Base64Decode(*encoded, &part) || part.empty() ||
       part.size() > kMaxVoiceNoteBytes - note_wav_.size() ||
       !done.has_value()) {
-    pending_cancel_ = true;
+    RequestStop(StopReason::kSessionFailed);
     return;
   }
   note_wav_.append(part);
   if (*done) {
     uploading_note_ = transport_->SubmitNote(std::exchange(note_wav_, {}));
     note_deadline_ = base::TimeTicks::Now() + base::Seconds(122);
-    pending_cancel_ = !uploading_note_;
+    if (!uploading_note_) {
+      RequestStop(StopReason::kSessionFailed);
+    }
   }
 }
 
@@ -652,9 +728,13 @@ void VoiceCheckpoint::OnEvent(const Message& message) {
     const std::string* target = message.payload.FindString("target");
     if (target && *target == "microphone") {
       microphone_prompt_ = false;
+      if (const auto* status = message.payload.FindString("status")) {
+        OnMicrophoneStatus(*status);
+      }
     }
   } else if (duty_ == "wake" && !wake_phrase_.empty() && !wake_suppressed_ &&
-             wake_power_available_ && message.name == "voice.wake") {
+             !wake_failed_ && wake_power_available_ &&
+             message.name == "voice.wake") {
     VLOG(1) << "Magican helper detected the configured wake phrase";
     wake_pending_ = true;
   } else if (duty_ == "note" && message.name == "voice.note.chunk") {
@@ -667,8 +747,17 @@ void VoiceCheckpoint::OnEvent(const Message& message) {
     }
   } else if (duty_ == "speech" && message.name == "voice.error") {
     capturing_ = false;
-  } else if (message.name == "voice.error" && transport_) {
-    pending_cancel_ = true;
+  } else if (message.name == "voice.error" && (transport_ || duty_ == "wake")) {
+    const auto* code = message.payload.FindString("code");
+    if (code && *code == "capture_ended") {
+      RequestStop(StopReason::kEnd);
+    } else if (code &&
+               (*code == "microphone_lost" || *code == "device_unavailable" ||
+                *code == "microphone_not_granted")) {
+      RequestStop(StopReason::kMicrophoneLost);
+    } else {
+      RequestStop(StopReason::kSessionFailed);
+    }
   } else if (message.name == "voice.state" && capturing_ && transport_) {
     const auto* state = message.payload.FindString("state");
     if (state && (*state == "capturing" || *state == "recording")) {
@@ -677,7 +766,7 @@ void VoiceCheckpoint::OnEvent(const Message& message) {
       OrbAction("thinking");
       capturing_ = false;
       if (!transport_->Release(base::TimeTicks::Now() + kVoiceIo)) {
-        pending_cancel_ = true;
+        RequestStop(StopReason::kSessionFailed);
       }
     }
   } else if (message.name == "voice.audio" && capturing_ && transport_) {
@@ -685,7 +774,7 @@ void VoiceCheckpoint::OnEvent(const Message& message) {
     if (!pcm || pcm->empty() || pcm->size() > 1'280 ||
         !transport_->SendAudio(*pcm, base::TimeTicks::Now() + kVoiceIo)) {
       capturing_ = false;
-      pending_cancel_ = true;
+      RequestStop(StopReason::kSessionFailed);
     }
   }
 }

@@ -177,9 +177,13 @@ bundle_data("bundle_data") {
 
 source_set("unit_tests") {
   testonly = true
-  sources = [ "wire_unittest.cc" ]
+  sources = [
+    "voice_checkpoint_unittest.cc",
+    "wire_unittest.cc",
+  ]
   deps = [
     ":ipc",
+    ":supervisor",
     "//testing/gtest",
   ]
 }

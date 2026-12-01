@@ -49,13 +49,18 @@ class VoiceCheckpoint {
                   std::string surface_lease);
   ~VoiceCheckpoint();
 
-  bool Start(const Request& request);
+  bool Start(const Request& request, const settings::VoiceSettings& config);
   bool Poll(const Request& request, const SendEvent& event);
   void OnEvent(const Message& message);
+  void OnMicrophoneStatus(std::string_view status);
   void Control(VoiceControl control);
   bool active() const { return active_; }
 
  private:
+  enum class StopReason { kCancel, kEnd, kMicrophoneLost, kSessionFailed };
+
+  void RequestStop(StopReason reason);
+  bool Stop(StopReason reason, const Request& request, const SendEvent& event);
   bool HandleGesture(VoiceGesture gesture,
                      const Request& request,
                      const SendEvent& event);
@@ -78,7 +83,7 @@ class VoiceCheckpoint {
   std::optional<bool> starting_hold_;
   bool capturing_ = false;
   bool microphone_prompt_ = false;
-  bool pending_cancel_ = false;
+  std::optional<StopReason> pending_stop_;
   bool wake_pending_ = false;
   const std::string surface_lease_;
   base::TimeTicks next_orb_tick_;
@@ -86,6 +91,8 @@ class VoiceCheckpoint {
   std::deque<base::DictValue> orb_actions_;
   bool pending_orb_start_ = false;
   bool wake_suppressed_ = false;
+  bool wake_failed_ = false;
+  std::optional<bool> microphone_granted_;
   bool armed_on_battery_ = true;
   bool wake_power_available_ = true;
   base::TimeTicks next_wake_power_check_;

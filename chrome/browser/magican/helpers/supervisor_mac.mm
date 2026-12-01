@@ -168,6 +168,11 @@ void DispatchEvent(const Message& message,
   }
   if (message.name == "helper.permissions") {
     UpdateHelperPermissions(message.payload);
+    if (voice) {
+      if (const auto* microphone = message.payload.FindString("microphone")) {
+        voice->OnMicrophoneStatus(*microphone);
+      }
+    }
     return;
   }
   if (voice && message.name.starts_with("voice.")) {
@@ -324,6 +329,7 @@ bool Supervise(Channel& channel,
     ++id;
   }
 
+  const bool has_voice_duty = !voice_duty.empty();
   VoiceCheckpoint voice(std::move(voice_duty), std::move(wake_phrase),
                         std::move(gestures), orb_lease);
   const auto request_voice = base::BindRepeating(
@@ -368,18 +374,26 @@ bool Supervise(Channel& channel,
         },
         duty_queue));
   }
-  const auto refresh_permissions = [&request_voice] {
+  const auto refresh_permissions = [&request_voice, &voice] {
     auto reply = request_voice.Run("helper.permissions", {});
     if (reply && reply->kind == Message::Kind::kResult) {
       UpdateHelperPermissions(reply->payload);
+      if (const auto* microphone = reply->payload.FindString("microphone")) {
+        voice.OnMicrophoneStatus(*microphone);
+      }
     }
     return reply.has_value();
   };
   if (connected) {
     connected = refresh_permissions();
   }
-  if (connected) {
-    connected = voice.Start(request_voice);
+  if (connected && has_voice_duty) {
+    settings::VoiceSettings config;
+    if (const auto document = settings::ReadConfigFile(
+            settings::ConfigPathForHome(base::GetHomeDir(), "macos"))) {
+      config = settings::ReadVoiceSettings(*document).value_or(config);
+    }
+    connected = voice.Start(request_voice, config);
   }
   const auto speech_wake = base::MakeRefCounted<HostSpeechWake>();
   if (speech_wake->read_fd() < 0) {
