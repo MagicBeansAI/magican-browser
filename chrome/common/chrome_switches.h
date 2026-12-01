@@ -481,6 +481,11 @@ inline constexpr char kKioskMode[] = "kiosk";
 // Enable automatically pressing the print button in print preview.
 inline constexpr char kKioskModePrinting[] = "kiosk-printing";
 
+// Magican: turns on in-browser automation (the browser.sock client, and the
+// Phase 1 features that replace the Magican extension). Off by default; while
+// it is off the extension path keeps working unchanged.
+inline constexpr char kMagicanNativeAutomation[] = "magican-native-automation";
+
 // Makes Chrome default browser
 inline constexpr char kMakeDefaultBrowser[] = "make-default-browser";
 
