@@ -15,6 +15,8 @@ source_set("core") {
   sources = [
     "container_runtime.cc",
     "container_runtime.h",
+    "host_relay.cc",
+    "host_relay.h",
     "launch_agent_mac.cc",
     "launch_agent_mac.h",
     "lifecycle_commands.cc",
@@ -36,7 +38,10 @@ source_set("core") {
     "//base",
     "//url",
   ]
-  deps = [ "//chrome/browser/magican/settings:core" ]
+  deps = [
+    "//chrome/browser/magican/settings:core",
+    "//net",
+  ]
 }
 
 # The service and the WebUI seam (D1). Started from the setup WebUI.
@@ -65,6 +70,7 @@ source_set("unit_tests") {
   testonly = true
   sources = [
     "container_runtime_unittest.cc",
+    "host_relay_unittest.cc",
     "launch_agent_mac_unittest.cc",
     "lifecycle_commands_unittest.cc",
     "lifecycle_owner_unittest.cc",
