@@ -59,6 +59,8 @@ class VoiceCheckpoint {
   bool HandleGesture(VoiceGesture gesture,
                      const Request& request,
                      const SendEvent& event);
+  bool ArmWake(const Request& request);
+  bool RefreshWakePower(const Request& request);
   bool SendGesture(VoiceGesture gesture, const SendEvent& event);
   void BeginTransport(bool require_hold);
   bool FinishTransportStart(const Request& request, const SendEvent& event);
@@ -84,6 +86,9 @@ class VoiceCheckpoint {
   std::deque<base::DictValue> orb_actions_;
   bool pending_orb_start_ = false;
   bool wake_suppressed_ = false;
+  bool armed_on_battery_ = true;
+  bool wake_power_available_ = true;
+  base::TimeTicks next_wake_power_check_;
   bool pending_disarm_ = false;
   bool pending_arm_ = false;
   bool input_muted_ = false;

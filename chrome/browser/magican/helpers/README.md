@@ -219,7 +219,11 @@ setting. The nested helper voice library must include recording ID support.
 Live capture derives its half-duplex mode from the selected voice mode. The
 transport can gate input, clear buffered audio, mute output, interrupt the
 current response or yield playback to Tutor. A failed wake turn attempts to
-rearm the configured detector after cancellation.
+rearm the configured detector after cancellation. Pausing discards pending
+wake hits and keeps the detector disarmed until resume. When the local orb
+settings disallow wake on battery, the supervisor checks the current power
+source before arm and releases the wake capture on battery power. The orb
+reducer reads the existing leash and follow-up duration settings.
 
 The orb panel projects the same pure lifecycle reducer used by Desktop. Its
 actions and voice commands are bound to the acquired surface and voice

@@ -78,6 +78,10 @@ struct VoiceSettings {
   std::string orb_mode = "hands_free";
   bool retain_audio = false;
   bool output_muted = false;
+  bool orb_enabled = true;
+  bool armed_on_battery = true;
+  int orb_leash_minutes = 120;
+  int orb_follow_up_seconds = 8;
 
   bool operator==(const VoiceSettings&) const = default;
 };

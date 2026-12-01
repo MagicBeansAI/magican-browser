@@ -726,16 +726,42 @@ std::optional<VoiceSettings> ReadVoiceSettings(std::string_view on_disk) {
       !read("orb", "voice_mode", settings.orb_mode)) {
     return std::nullopt;
   }
-  for (const auto& [key, value] :
-       {std::pair{"retain_voice_note_audio", &settings.retain_audio},
-        std::pair{"output_muted", &settings.output_muted}}) {
-    if (const auto* field = FindField(*doc, "voice", key)) {
-      const auto raw = RawValue(*doc, *field);
-      if (raw != "true" && raw != "false") {
-        return std::nullopt;
-      }
-      *value = raw == "true";
+  const auto read_bool = [&doc](const char* section, const char* key,
+                                bool& value) {
+    const auto* field = FindField(*doc, section, key);
+    if (!field) {
+      return true;
     }
+    const auto raw = RawValue(*doc, *field);
+    if (raw != "true" && raw != "false") {
+      return false;
+    }
+    value = raw == "true";
+    return true;
+  };
+  if (!read_bool("voice", "retain_voice_note_audio", settings.retain_audio) ||
+      !read_bool("voice", "output_muted", settings.output_muted) ||
+      !read_bool("orb", "enabled", settings.orb_enabled) ||
+      !read_bool("orb", "armed_on_battery", settings.armed_on_battery)) {
+    return std::nullopt;
+  }
+  const auto read_duration = [&doc](const char* key, int minimum, int maximum,
+                                    int& value) {
+    const auto* field = FindField(*doc, "orb", key);
+    if (!field) {
+      return true;
+    }
+    int parsed = 0;
+    if (!base::StringToInt(RawValue(*doc, *field), &parsed) || parsed < 0) {
+      return false;
+    }
+    value = std::clamp(parsed, minimum, maximum);
+    return true;
+  };
+  if (!read_duration("leash_minutes", 5, 240, settings.orb_leash_minutes) ||
+      !read_duration("follow_up_seconds", 1, 60,
+                     settings.orb_follow_up_seconds)) {
+    return std::nullopt;
   }
   if (settings.engine_origin.empty()) {
     int port = 3002;

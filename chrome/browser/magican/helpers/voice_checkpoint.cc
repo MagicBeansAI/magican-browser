@@ -9,6 +9,7 @@
 #include "base/base64.h"
 #include "base/files/file_util.h"
 #include "base/logging.h"
+#include "base/power_monitor/power_monitor.h"
 #include "base/uuid.h"
 #include "chrome/browser/magican/settings/settings_store.h"
 
@@ -19,6 +20,11 @@ constexpr auto kVoiceIo = base::Milliseconds(500);
 
 bool Accepted(const std::optional<Message>& result) {
   return result && result->kind == Message::Kind::kResult;
+}
+
+bool OnBatteryPower() {
+  const auto* power = base::PowerMonitor::GetInstance();
+  return power->IsInitialized() && power->IsOnBatteryPower();
 }
 
 const char* GestureName(VoiceGesture gesture) {
@@ -103,7 +109,24 @@ bool VoiceCheckpoint::Start(const Request& request) {
   }
 
   active_ = true;
-  OrbAction("arm");
+  settings::VoiceSettings config;
+  if (const auto document = settings::ReadConfigFile(
+          settings::ConfigPathForHome(base::GetHomeDir(), "macos"))) {
+    config = settings::ReadVoiceSettings(*document).value_or(config);
+  }
+  armed_on_battery_ = config.armed_on_battery;
+  wake_power_available_ = armed_on_battery_ || !OnBatteryPower();
+  if (!surface_lease_.empty()) {
+    orb_actions_.push_back(
+        base::DictValue()
+            .Set("action", "configure")
+            .Set("leash_ms", config.orb_leash_minutes * 60'000)
+            .Set("cooldown_ms", config.orb_follow_up_seconds * 1'000)
+            .Set("wake_phrase", wake_phrase_));
+  }
+  if (config.orb_enabled && wake_power_available_) {
+    OrbAction("arm");
+  }
   gestures_->Clear();
   if (duty_ == "ptt" || duty_ == "wake" || duty_ == "note") {
     auto factory = GetBrowserVoiceTransportFactory();
@@ -117,16 +140,45 @@ bool VoiceCheckpoint::Start(const Request& request) {
   if (duty_ == "wake" && !wake_phrase_.empty()) {
     // Restore only an explicit setting. The helper checks existing
     // authorization without requesting it, including after a crash.
-    return request
-        .Run("voice.wake.arm",
-             base::DictValue().Set("lease", lease_).Set("phrase", wake_phrase_))
-        .has_value();
+    return ArmWake(request);
   } else if (duty_ == "speech") {
     return request
         .Run("voice.speech.status", base::DictValue().Set("lease", lease_))
         .has_value();
   }
   return true;
+}
+
+bool VoiceCheckpoint::ArmWake(const Request& request) {
+  if (duty_ != "wake" || wake_phrase_.empty() || wake_suppressed_ ||
+      !wake_power_available_ || (!armed_on_battery_ && OnBatteryPower())) {
+    return true;
+  }
+  return request
+      .Run("voice.wake.arm",
+           base::DictValue().Set("lease", lease_).Set("phrase", wake_phrase_))
+      .has_value();
+}
+
+bool VoiceCheckpoint::RefreshWakePower(const Request& request) {
+  const auto now = base::TimeTicks::Now();
+  if (duty_ != "wake" || armed_on_battery_ || now < next_wake_power_check_) {
+    return true;
+  }
+  next_wake_power_check_ = now + base::Seconds(1);
+  const bool allowed = !OnBatteryPower();
+  if (wake_power_available_ == allowed) {
+    return true;
+  }
+  wake_power_available_ = allowed;
+  if (allowed) {
+    return ArmWake(request);
+  }
+  wake_pending_ = false;
+  pending_cancel_ = true;
+  return request
+      .Run("voice.wake.disarm", base::DictValue().Set("lease", lease_))
+      .has_value();
 }
 
 bool VoiceCheckpoint::SendGesture(VoiceGesture gesture,
@@ -181,14 +233,7 @@ bool VoiceCheckpoint::HandleGesture(VoiceGesture gesture,
     if (!SendGesture(gesture, event)) {
       return false;
     }
-    if (duty_ == "wake" && !wake_phrase_.empty()) {
-      return request
-          .Run("voice.wake.arm", base::DictValue()
-                                     .Set("lease", lease_)
-                                     .Set("phrase", wake_phrase_))
-          .has_value();
-    }
-    return true;
+    return ArmWake(request);
   }
   if ((duty_ == "ptt" || duty_ == "note") && !transport_) {
     return true;
@@ -313,7 +358,11 @@ bool VoiceCheckpoint::Poll(const Request& request, const SendEvent& event) {
                    duty_ != "note")) {
     return true;
   }
-  if (std::exchange(wake_pending_, false) && !capturing_ && !wake_suppressed_) {
+  if (!RefreshWakePower(request)) {
+    return false;
+  }
+  if (std::exchange(wake_pending_, false) && !capturing_ && !wake_suppressed_ &&
+      wake_power_available_) {
     OrbAction("arm");
     BeginTransport(/*require_hold=*/false);
   }
@@ -468,11 +517,7 @@ bool VoiceCheckpoint::PollOrb(const Request& request) {
                    base::DictValue().Set("lease", lease_))) {
     return false;
   }
-  if (std::exchange(pending_arm_, false) && duty_ == "wake" &&
-      !wake_phrase_.empty() &&
-      !request.Run(
-          "voice.wake.arm",
-          base::DictValue().Set("lease", lease_).Set("phrase", wake_phrase_))) {
+  if (std::exchange(pending_arm_, false) && !ArmWake(request)) {
     return false;
   }
   for (int i = 0; i < 4 && !orb_actions_.empty(); ++i) {
@@ -507,7 +552,11 @@ void VoiceCheckpoint::OnOrbControl(std::string_view command,
     pending_orb_start_ = false;
     const bool pause = command == "orb_pause_one_hour";
     pending_cancel_ = true;
-    pending_disarm_ = wake_suppressed_ = pause;
+    if (pause) {
+      wake_pending_ = false;
+      pending_arm_ = false;
+      pending_disarm_ = wake_suppressed_ = true;
+    }
     pause_deadline_ =
         pause ? base::TimeTicks::Now() + base::Hours(1) : base::TimeTicks();
     if (!pause) {
@@ -604,8 +653,8 @@ void VoiceCheckpoint::OnEvent(const Message& message) {
     if (target && *target == "microphone") {
       microphone_prompt_ = false;
     }
-  } else if (duty_ == "wake" && !wake_phrase_.empty() &&
-             message.name == "voice.wake") {
+  } else if (duty_ == "wake" && !wake_phrase_.empty() && !wake_suppressed_ &&
+             wake_power_available_ && message.name == "voice.wake") {
     VLOG(1) << "Magican helper detected the configured wake phrase";
     wake_pending_ = true;
   } else if (duty_ == "note" && message.name == "voice.note.chunk") {
