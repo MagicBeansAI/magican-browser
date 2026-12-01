@@ -98,10 +98,9 @@ local_url = "http://10.0.0.8:3017"
 openai = "present"
 )";
   const auto settings = settings::ReadRouteSettings(kDocument);
-  ASSERT_TRUE(settings);
-  EXPECT_EQ(settings->magician_port, 4102);
-  EXPECT_FALSE(settings->gateway_enabled);
-  EXPECT_EQ(settings->bind_host, "127.0.0.1");
+  EXPECT_EQ(settings.magician_port, 4102);
+  EXPECT_FALSE(settings.gateway_enabled);
+  EXPECT_EQ(settings.bind_host, "127.0.0.1");
   const std::optional<RouteReply> runtime =
       Reply("GET", "/host/runtime/endpoints", settings, {}, true);
   ASSERT_TRUE(runtime);
@@ -156,11 +155,11 @@ TEST(HostRoutesTest, AppUrlStripsOneDefaultSuffix) {
 TEST(HostRoutesTest, BlankAndDefaultGatewayUrlsFollowConfiguredAddress) {
   const auto settings = settings::ReadRouteSettings(R"(
 network = { magician_port = +4_102, magicutor_port = 0o10_007 }
+general = { runtime_root = "/fixture/data" }
 host_gateway = { bind_host = "", port = 0xF_A1, local_url = "   ", runtime_url = "http://127.0.0.1:3017", ui_url = "" }
 )");
-  ASSERT_TRUE(settings);
-  EXPECT_EQ(settings->magician_port, 4102);
-  EXPECT_EQ(settings->magicutor_port, 4103);
+  EXPECT_EQ(settings.magician_port, 4102);
+  EXPECT_EQ(settings.magicutor_port, 4103);
 
   const auto status = Reply("GET", "/host/status", settings, {}, true);
   ASSERT_TRUE(status);
@@ -176,11 +175,10 @@ host_gateway = { bind_host = "", port = 0xF_A1, local_url = "   ", runtime_url =
 
   const auto configured_bind = settings::ReadRouteSettings(
       "[host_gateway]\nbind_host = \"127.0.0.2\"\nport = 0b1111_1010_0001\n");
-  ASSERT_TRUE(configured_bind);
-  EXPECT_EQ(configured_bind->runtime_url, "http://127.0.0.2:4001");
+  EXPECT_EQ(configured_bind.runtime_url, "http://127.0.0.2:4001");
 }
 
-TEST(HostRoutesTest, BadSettingsDoNotPublishDefaultEndpoints) {
+TEST(HostRoutesTest, UnloadableSettingsUseDesktopDefaults) {
   for (const std::string_view document : {
            "=\n",
            "[network]\nmagician_port = 4102\nmagician_port = 4103\n",
@@ -193,24 +191,39 @@ TEST(HostRoutesTest, BadSettingsDoNotPublishDefaultEndpoints) {
            "[network]\nengine_base_url = 123\n",
            "[network]\nengine_base_url = \"\\u0000\"\n",
            "[api_keys.openai]\nsecret = \"x\"\n",
+           "general = { runtime_root = 'relative' }\n"
+           "[network]\nmagician_port = 4102\n",
+           "[network]\nmagician_port = 4102\n"
+           "[general]\nruntime_root = false\n",
+           "[network]\nmagician_port = 4102\n[general]\n"
+           "runtime_root = 'relative'\n",
        }) {
     SCOPED_TRACE(document);
     const auto settings = settings::ReadRouteSettings(document);
-    EXPECT_FALSE(settings);
     const auto reply =
         Reply("GET", "/host/runtime/endpoints", settings, {}, true);
     ASSERT_TRUE(reply);
-    EXPECT_EQ(reply->status, 503);
-    EXPECT_EQ(reply->body.find("magicianApiBase"), std::string::npos);
+    EXPECT_EQ(reply->status, 200);
+    const auto body = ReadObject(reply->body);
+    ASSERT_TRUE(body);
+    EXPECT_EQ(*body->FindString("magicianHealthUrl"),
+              "http://127.0.0.1:3002/health");
+    const auto status = Reply("GET", "/host/status", settings, {}, true);
+    ASSERT_TRUE(status);
+    const auto status_body = ReadObject(status->body);
+    ASSERT_TRUE(status_body);
+    const auto* gateway = status_body->FindDict("gateway");
+    ASSERT_TRUE(gateway);
+    EXPECT_EQ(gateway->FindInt("port").value_or(0), 3017);
   }
   const auto unbound =
       settings::ReadRouteSettings("[network]\nmagician_port = -0\n");
-  ASSERT_TRUE(unbound);
-  EXPECT_EQ(unbound->magician_port, 0);
+  EXPECT_EQ(unbound.magician_port, 0);
   EXPECT_EQ(Reply("GET", "/host/runtime/endpoints", unbound, {}, true)->status,
             503);
-  EXPECT_FALSE(settings::ReadRouteSettings(
-      std::string(settings::kMaxSettingsDocumentBytes + 1, 'a')));
+  const auto oversized = settings::ReadRouteSettings(
+      std::string(settings::kMaxSettingsDocumentBytes + 1, 'a'));
+  EXPECT_EQ(oversized.magician_port, 3002);
   EXPECT_EQ(Reply("GET", "/health", std::nullopt, {}, true)->status, 200);
 }
 
@@ -222,6 +235,7 @@ TEST(HostRoutesTest, RuntimeDiscoveryRequiresACleanEngineOrigin) {
            "https://",
            "http://notes.example",
            "http://127.0.0.2",
+           "http://[::1]:4102",
            "http://127.0.0.1:0",
            "http://127.0.0.1:70000",
            "https://user:private@notes.example",
@@ -241,14 +255,15 @@ TEST(HostRoutesTest, RuntimeDiscoveryRequiresACleanEngineOrigin) {
     EXPECT_FALSE(body->contains("magicianApiBase"));
     EXPECT_EQ(reply->body.find("private"), std::string::npos);
   }
-  settings.engine_base_url = " http://[::1]:4102/ ";
+  settings.engine_base_url = " https://notes.example/// ";
   const auto reply =
       Reply("GET", "/host/runtime/endpoints", settings, {}, true);
   ASSERT_TRUE(reply);
   EXPECT_EQ(reply->status, 200);
   const auto body = ReadObject(reply->body);
   ASSERT_TRUE(body);
-  EXPECT_EQ(*body->FindString("magicianHealthUrl"), "http://[::1]:4102/health");
+  EXPECT_EQ(*body->FindString("magicianHealthUrl"),
+            "https://notes.example/health");
 }
 
 TEST(HostRoutesTest, PermissionSourcesFollowTheCheckedDuty) {
@@ -265,9 +280,8 @@ TEST(HostRoutesTest, PermissionSourcesFollowTheCheckedDuty) {
 
   const auto query_and_speech = BrowserOwnedPermissionRows(
       [](std::string_view method, std::string_view path) {
-        return method == "POST" &&
-               (path == "/host/imessage/query" ||
-                path == "/host/speech/transcribe");
+        return method == "POST" && (path == "/host/imessage/query" ||
+                                    path == "/host/speech/transcribe");
       });
   EXPECT_FALSE(query_and_speech.screen_recording);
   EXPECT_TRUE(query_and_speech.full_disk_access);
@@ -310,14 +324,10 @@ TEST(HostRoutesTest, SplitPermissionRowsUseTheMoreRestrictiveGrant) {
     const char* expected;
   };
   constexpr GrantCase kCases[] = {
-      {"granted", "granted", "granted"},
-      {"granted", "unknown", "unknown"},
-      {"granted", "missing", "missing"},
-      {"unknown", "granted", "unknown"},
-      {"unknown", "unknown", "unknown"},
-      {"unknown", "missing", "missing"},
-      {"missing", "granted", "missing"},
-      {"missing", "unknown", "missing"},
+      {"granted", "granted", "granted"}, {"granted", "unknown", "unknown"},
+      {"granted", "missing", "missing"}, {"unknown", "granted", "unknown"},
+      {"unknown", "unknown", "unknown"}, {"unknown", "missing", "missing"},
+      {"missing", "granted", "missing"}, {"missing", "unknown", "missing"},
       {"missing", "missing", "missing"},
   };
   constexpr BrowserPermissionRows kSplitRows = {

@@ -70,8 +70,9 @@ base::expected<std::string, DocumentError> SettingsForCaller(
 std::string ReadRuntimeRoot(std::string_view on_disk);
 
 // Effective fields the host routes read. An empty document or missing field
-// uses the Desktop defaults. Malformed settings return no snapshot. An empty
-// engine origin uses http://127.0.0.1:{magician_port}. This omits api_keys.
+// uses the Desktop defaults. A document that cannot be loaded uses the full
+// defaults. An empty engine origin uses http://127.0.0.1:{magician_port}.
+// This omits api_keys.
 struct RouteSettings {
   bool gateway_enabled = true;
   std::string bind_host = "127.0.0.1";
@@ -84,7 +85,7 @@ struct RouteSettings {
   std::string engine_base_url;
 };
 
-std::optional<RouteSettings> ReadRouteSettings(std::string_view on_disk);
+RouteSettings ReadRouteSettings(std::string_view on_disk);
 
 enum class FrameStatus {
   kOk,

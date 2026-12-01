@@ -151,7 +151,7 @@ bool SendAll(int fd,
   return bytes.empty();
 }
 
-std::optional<settings::RouteSettings> LoadRouteSettings() {
+settings::RouteSettings LoadRouteSettings() {
   std::unique_ptr<base::Environment> env = base::Environment::Create();
   base::FilePath home;
   if (const auto value = env->GetVar("HOME"); value && !value->empty()) {

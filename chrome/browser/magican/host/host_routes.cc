@@ -37,7 +37,8 @@ std::string Word(std::string_view word) {
   return "unknown";
 }
 
-std::string RestrictiveGrant(std::string_view desktop, std::string_view browser) {
+std::string RestrictiveGrant(std::string_view desktop,
+                             std::string_view browser) {
   if (desktop == "missing" || browser == "missing") {
     return "missing";
   }
@@ -66,7 +67,8 @@ std::string StripTrailingSlashes(std::string value) {
 }
 
 std::optional<std::string> EngineBase(const settings::RouteSettings& settings) {
-  const std::string raw = Trimmed(settings.engine_base_url);
+  const std::string raw =
+      StripTrailingSlashes(Trimmed(settings.engine_base_url));
   const GURL url(raw.empty() ? "http://127.0.0.1:" +
                                    std::to_string(settings.magician_port)
                              : raw);
@@ -76,8 +78,7 @@ std::optional<std::string> EngineBase(const settings::RouteSettings& settings) {
     return std::nullopt;
   }
   const std::string_view host = url.HostNoBracketsPiece();
-  if (url.SchemeIs("http") && host != "127.0.0.1" && host != "localhost" &&
-      host != "::1") {
+  if (url.SchemeIs("http") && host != "127.0.0.1" && host != "localhost") {
     return std::nullopt;
   }
   return url::Origin::Create(url).Serialize();

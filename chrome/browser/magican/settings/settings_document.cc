@@ -13,6 +13,7 @@
 #include <utility>
 #include <vector>
 
+#include "base/files/file_path.h"
 #include "base/json/json_reader.h"
 #include "base/json/json_writer.h"
 #include "base/strings/string_util.h"
@@ -167,7 +168,7 @@ class Parser {
     }
     SkipWsAndComments();
     if (read_route_tables_ && section_.empty() && StartsWith("{") &&
-        (key == "network" || key == "host_gateway")) {
+        (key == "general" || key == "network" || key == "host_gateway")) {
       return section_names_.insert(key).second && seen_.insert(key).second &&
              ParseInlineTable(key) && RestOfLineIsComment();
     }
@@ -802,21 +803,34 @@ std::string ReadRuntimeRoot(std::string_view on_disk) {
   return root->decoded;
 }
 
-std::optional<RouteSettings> ReadRouteSettings(std::string_view on_disk) {
+RouteSettings ReadRouteSettings(std::string_view on_disk) {
   if (on_disk.size() > kMaxSettingsDocumentBytes) {
-    return std::nullopt;
+    return {};
   }
   const std::optional<Doc> doc =
       Parser(std::string(on_disk), /*read_route_tables=*/true).Parse();
   if (!doc || DuplicateFields(*doc) || DisallowedApiKeysShape(*doc) ||
-      FindKey(*doc, "", "network") || FindKey(*doc, "", "host_gateway")) {
-    return std::nullopt;
+      FindKey(*doc, "", "general") || FindKey(*doc, "", "network") ||
+      FindKey(*doc, "", "host_gateway")) {
+    return {};
   }
   for (const Section& section : doc->sections) {
     if (section.array_table &&
-        (section.name == "network" || section.name == "host_gateway")) {
-      return std::nullopt;
+        (section.name == "general" || section.name == "network" ||
+         section.name == "host_gateway")) {
+      return {};
     }
+  }
+
+  std::string runtime_root;
+  if (!ApplyString(*doc, &runtime_root, "general", "runtime_root")) {
+    return {};
+  }
+  const std::string trimmed_root = base::UTF16ToUTF8(
+      base::TrimWhitespace(base::UTF8ToUTF16(runtime_root), base::TRIM_ALL));
+  if (!trimmed_root.empty() &&
+      !base::FilePath::FromUTF8Unsafe(trimmed_root).IsAbsolute()) {
+    return {};
   }
 
   const RouteSettings defaults;
@@ -832,7 +846,7 @@ std::optional<RouteSettings> ReadRouteSettings(std::string_view on_disk) {
       !ApplyPort(*doc, &settings.magicutor_port, "network", "magicutor_port") ||
       !ApplyString(*doc, &settings.engine_base_url, "network",
                    "engine_base_url")) {
-    return std::nullopt;
+    return {};
   }
 
   // This affects the published metadata, not the canonical gateway listener.
