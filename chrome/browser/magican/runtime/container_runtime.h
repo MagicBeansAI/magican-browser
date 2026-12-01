@@ -142,10 +142,20 @@ struct ContainerStartResult {
 inline constexpr char kCreateNotSupported[] =
     "Creating the Magician container is not supported by the browser yet";
 
-// start_container_inner's container branch (commands.rs:1724-1818).
+// start_container_inner's container branch (commands.rs:1724-1818). A
+// missing container is refused with kCreateNotSupported before Tauri's port
+// pre-flight: freeing the app's own port holders gains nothing when no
+// container is created next (self r1 m1).
 ContainerStartResult StartContainer(ContainerCli& cli,
-                                    const RuntimeConfig& config,
-                                    PortOps& ports);
+                                    const RuntimeConfig& config);
+
+// start_container_inner's pre-flight for a missing container
+// (commands.rs:1751-1802): the app's own stale holders of the host ports
+// are freed; a port still blocked, or held by anything else, is an error
+// that carries the whole port check. Its value means the ports are clear.
+// Not run until creation is ported (open point 1). Blocking.
+ContainerStartResult PreflightContainerPorts(const RuntimeConfig& config,
+                                             PortOps& ports);
 
 // stop_container_inner's container branch (commands.rs:1832-1843).
 ContainerResult StopContainer(ContainerCli& cli, std::string_view name);

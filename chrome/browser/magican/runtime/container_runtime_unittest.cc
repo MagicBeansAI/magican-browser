@@ -272,47 +272,52 @@ TEST(MagicanContainerRuntime, FailuresShowTheFirstStderrLineOnly) {
 
 TEST(MagicanContainerRuntime, StartRunningIsANoOp) {
   FakeCli cli(ContainerTool::kDocker, {Exited(0, "running|img|x")});
-  FakePorts ports({}, {});
-  const ContainerStartResult start = StartContainer(cli, {}, ports);
+  const ContainerStartResult start = StartContainer(cli, {});
   EXPECT_TRUE(start.result.has_value());
   EXPECT_FALSE(start.port_conflict.has_value());
   EXPECT_EQ(cli.calls().size(), 1u);
-  EXPECT_EQ(ports.checks, 0);
 }
 
 TEST(MagicanContainerRuntime, StartStoppedStartsTheExistingContainer) {
   FakeCli cli(ContainerTool::kDocker, {Exited(0, "exited|img|x"), Exited(0)});
-  FakePorts ports({}, {});
-  EXPECT_TRUE(StartContainer(cli, {}, ports).result.has_value());
+  EXPECT_TRUE(StartContainer(cli, {}).result.has_value());
   ASSERT_EQ(cli.calls().size(), 2u);
   EXPECT_EQ(cli.calls()[1], (Args{"start", "magician"}));
-  EXPECT_EQ(ports.checks, 0);
 }
 
 TEST(MagicanContainerRuntime, StartRestartingIsRefused) {
   FakeCli cli(ContainerTool::kDocker, {Exited(0, "restarting|img|x")});
-  FakePorts ports({}, {});
-  EXPECT_EQ(StartContainer(cli, {}, ports).result,
+  EXPECT_EQ(StartContainer(cli, {}).result,
             base::unexpected(std::string("Container is already restarting")));
 }
 
-TEST(MagicanContainerRuntime, StartMissingFreesOwnHoldersBeforeCreate) {
+// Self r1 m1: no container is created, so no port holder is signalled
+// first. StartContainer has no PortOps to signal with; the inspect is the
+// only command it runs.
+TEST(MagicanContainerRuntime, StartMissingIsRefusedBeforeAnyPortIsFreed) {
   FakeCli cli(ContainerTool::kDocker, {Exited(1)});
+  const ContainerStartResult start = StartContainer(cli, {});
+  EXPECT_EQ(start.result, base::unexpected(std::string(kCreateNotSupported)));
+  EXPECT_FALSE(start.port_conflict.has_value());
+  ASSERT_EQ(cli.calls().size(), 1u);
+  EXPECT_EQ(cli.calls()[0].front(), "inspect");
+}
+
+TEST(MagicanContainerRuntime, PreflightFreesOwnHoldersOnly) {
   FakePorts ports({{3002, 10, "docker-proxy", true}}, {});
   RuntimeConfig config;
   config.magician_port = 4002;
-  const ContainerStartResult start = StartContainer(cli, config, ports);
+  const ContainerStartResult start = PreflightContainerPorts(config, ports);
   EXPECT_EQ(ports.checked_ports, (std::vector<uint16_t>{4002, 3003}));
   EXPECT_EQ(ports.freed_ports, (std::vector<uint16_t>{3002}));
-  EXPECT_EQ(start.result, base::unexpected(std::string(kCreateNotSupported)));
+  EXPECT_TRUE(start.result.has_value());
   EXPECT_FALSE(start.port_conflict.has_value());
 }
 
-TEST(MagicanContainerRuntime, StartMissingReportsStillBlockedOwnPorts) {
-  FakeCli cli(ContainerTool::kDocker, {Exited(1)});
+TEST(MagicanContainerRuntime, PreflightReportsStillBlockedOwnPorts) {
   FakePorts ports({{3002, 10, "docker-proxy", true}, {3003, 11, "node", false}},
                   {3002});
-  const ContainerStartResult start = StartContainer(cli, {}, ports);
+  const ContainerStartResult start = PreflightContainerPorts({}, ports);
   EXPECT_EQ(ports.freed_ports, (std::vector<uint16_t>{3002}));
   EXPECT_EQ(start.result,
             base::unexpected(StillBlockedError(std::vector<uint16_t>{3002})));
@@ -320,15 +325,21 @@ TEST(MagicanContainerRuntime, StartMissingReportsStillBlockedOwnPorts) {
   EXPECT_EQ(start.port_conflict->size(), 2u);
 }
 
-TEST(MagicanContainerRuntime, StartMissingNeverFreesForeignHolders) {
-  FakeCli cli(ContainerTool::kAppleContainer, {Exited(1)});
+TEST(MagicanContainerRuntime, PreflightNeverFreesForeignHolders) {
   const PortConflicts foreign = {{3003, 11, "node", false}};
   FakePorts ports(foreign, {});
-  const ContainerStartResult start = StartContainer(cli, {}, ports);
+  const ContainerStartResult start = PreflightContainerPorts({}, ports);
   EXPECT_TRUE(ports.freed_ports.empty());
   EXPECT_EQ(start.result, base::unexpected(ForeignConflictError(foreign)));
   ASSERT_TRUE(start.port_conflict.has_value());
   EXPECT_EQ(start.port_conflict->front().port, 3003);
+}
+
+TEST(MagicanContainerRuntime, PreflightWithClearPortsFreesNothing) {
+  FakePorts ports({}, {});
+  EXPECT_TRUE(PreflightContainerPorts({}, ports).result.has_value());
+  EXPECT_EQ(ports.checks, 1);
+  EXPECT_TRUE(ports.freed_ports.empty());
 }
 
 TEST(MagicanContainerRuntime, StopRunsStop) {

@@ -56,6 +56,14 @@ TEST(MagicanPortCheck, OwnHoldersMatchTauri) {
   EXPECT_FALSE(IsOwnHolder(std::nullopt, "magician"));
 }
 
+// Self r1 m1: an empty container name does not match every holder.
+TEST(MagicanPortCheck, EmptyContainerNameMatchesNoHolder) {
+  EXPECT_FALSE(IsOwnHolder("node", ""));
+  EXPECT_FALSE(IsOwnHolder("/Users/me/magician/target/debug/magician", ""));
+  EXPECT_TRUE(IsOwnHolder("com.docker.docker-proxy", ""));
+  EXPECT_TRUE(IsOwnHolder("/usr/libexec/com.apple.container.x", ""));
+}
+
 TEST(MagicanPortCheck, NeverSignalsInitOurselvesOrANonPid) {
   EXPECT_FALSE(MayKill(0, 500));
   EXPECT_FALSE(MayKill(1, 500));

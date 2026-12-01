@@ -14,6 +14,7 @@
 #include "base/json/json_reader.h"
 #include "base/json/string_escape.h"
 #include "base/mac/mac_util.h"
+#include "base/notreached.h"
 #include "base/strings/strcat.h"
 #include "base/strings/string_number_conversions.h"
 #include "base/strings/string_split.h"
@@ -333,8 +334,7 @@ ContainerStartResult& ContainerStartResult::operator=(ContainerStartResult&&) =
 ContainerStartResult::~ContainerStartResult() = default;
 
 ContainerStartResult StartContainer(ContainerCli& cli,
-                                    const RuntimeConfig& config,
-                                    PortOps& ports) {
+                                    const RuntimeConfig& config) {
   ContainerStartResult start;
   const std::string& name = config.container_name;
   const base::expected<ContainerStatus, std::string> status =
@@ -354,35 +354,40 @@ ContainerStartResult StartContainer(ContainerCli& cli,
           base::unexpected(std::string("Container is already restarting"));
       return start;
     case ContainerStatus::kNotFound:
-      break;
+      // rt.start(&container_config) (commands.rs:1813) is not ported, so
+      // nothing is created and no port holder is signalled. Once it is,
+      // PreflightContainerPorts runs here first.
+      start.result = base::unexpected(std::string(kCreateNotSupported));
+      return start;
   }
+  NOTREACHED();
+}
 
-  // Pre-flight port check, then auto-free the app's own stale holders
-  // (commands.rs:1751-1802).
+ContainerStartResult PreflightContainerPorts(const RuntimeConfig& config,
+                                             PortOps& ports) {
+  ContainerStartResult start;
   const std::vector<uint16_t> host_ports = ContainerHostPorts(config);
-  PortConflicts conflicts = ports.Check(host_ports, name);
-  if (!conflicts.empty()) {
-    PortConflicts own;
-    PortConflicts foreign;
-    for (const PortConflict& conflict : conflicts) {
-      (conflict.is_own_container ? own : foreign).push_back(conflict);
-    }
-    if (!own.empty()) {
-      const std::vector<uint16_t> still_blocked = ports.Free(own);
-      if (!still_blocked.empty()) {
-        start.result = base::unexpected(StillBlockedError(still_blocked));
-        start.port_conflict = std::move(conflicts);
-        return start;
-      }
-    }
-    if (!foreign.empty()) {
-      start.result = base::unexpected(ForeignConflictError(foreign));
+  PortConflicts conflicts = ports.Check(host_ports, config.container_name);
+  if (conflicts.empty()) {
+    return start;
+  }
+  PortConflicts own;
+  PortConflicts foreign;
+  for (const PortConflict& conflict : conflicts) {
+    (conflict.is_own_container ? own : foreign).push_back(conflict);
+  }
+  if (!own.empty()) {
+    const std::vector<uint16_t> still_blocked = ports.Free(own);
+    if (!still_blocked.empty()) {
+      start.result = base::unexpected(StillBlockedError(still_blocked));
       start.port_conflict = std::move(conflicts);
       return start;
     }
   }
-  // rt.start(&container_config) (commands.rs:1813) is not ported yet.
-  start.result = base::unexpected(std::string(kCreateNotSupported));
+  if (!foreign.empty()) {
+    start.result = base::unexpected(ForeignConflictError(foreign));
+    start.port_conflict = std::move(conflicts);
+  }
   return start;
 }
 

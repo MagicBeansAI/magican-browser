@@ -144,7 +144,9 @@ bool IsOwnHolder(const std::optional<std::string>& process_name,
     return false;
   }
   const std::string_view name = *process_name;
-  return name.find(container_name) != std::string_view::npos ||
+  // An empty name is in every string; it matches no holder (self r1 m1).
+  return (!container_name.empty() &&
+          name.find(container_name) != std::string_view::npos) ||
          name.find("docker-proxy") != std::string_view::npos ||
          name.find("com.apple.container") != std::string_view::npos;
 }

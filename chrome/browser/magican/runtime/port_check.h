@@ -62,7 +62,8 @@ std::optional<uint32_t> ParseLsofPid(std::string_view out);
 // get_process_name: stdout trimmed, when not empty.
 std::optional<std::string> ParseProcessName(std::string_view out);
 
-// check_ports' is_own test (port_check.rs:42-50).
+// check_ports' is_own test (port_check.rs:42-50). Unlike Tauri, an empty
+// `container_name` matches nothing, so it never makes every holder "own".
 bool IsOwnHolder(const std::optional<std::string>& process_name,
                  std::string_view container_name);
 

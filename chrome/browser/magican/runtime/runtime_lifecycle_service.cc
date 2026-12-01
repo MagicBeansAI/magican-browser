@@ -258,8 +258,7 @@ Reply RunContainerCommand(LifecycleCommand command,
   SystemContainerCli cli(tool, ResolveToolProgram(tool));
   switch (command) {
     case LifecycleCommand::kStartContainer: {
-      SystemPortOps ports;
-      ContainerStartResult start = StartContainer(cli, config, ports);
+      ContainerStartResult start = StartContainer(cli, config);
       Reply reply = FromContainer(std::move(start.result));
       if (start.port_conflict) {
         reply.port_check = std::move(start.port_conflict);
