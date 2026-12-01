@@ -55,6 +55,10 @@ constexpr auto kDeniedOnSessions = base::MakeFixedFlatSet<std::string_view>({
     // client could crash any tab it owns, a bound owner tab included
     // (blink devtools_session.cc:135-145).
     "Page.crash",
+    // Makes the tab ignore every input event, the user's clicks and keys
+    // included, until turned off: a lane could lock the owner out of a tab
+    // it holds (C1, 1 Dec 19:55).
+    "Input.setIgnoreInputEvents",
     // Cookie scope B2: wipe every cookie the user has, on any session
     // (network_handler.cc, storage_handler.cc:491-505).
     "Network.clearBrowserCookies",

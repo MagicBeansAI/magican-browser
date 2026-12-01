@@ -91,6 +91,17 @@ TEST_F(MagicanWorldGuardTest, OverlayWorldIsHidden) {
   EXPECT_FALSE(Allows(R"({"contextId":9})"));
 }
 
+// By design (C1, swap r2 disposition): a command naming no context runs in
+// the page's main world and is forwarded; only named contexts are checked.
+TEST_F(MagicanWorldGuardTest, CommandsNamingNoContextAreAllowed) {
+  EXPECT_TRUE(Allows(R"({"expression":"document.title"})"));
+  EXPECT_TRUE(Allows(R"({"expression":"1","returnByValue":true})"));
+  base::DictValue params = Dict(R"({"expression":"document.title"})");
+  guard_.PinToUniqueContext("main", "Runtime.evaluate", params);
+  EXPECT_FALSE(params.contains("contextId"));
+  EXPECT_FALSE(params.contains("uniqueContextId"));
+}
+
 // Self round 6 (independent read, I-3): an unknown context may be an
 // extension world not reported yet.
 TEST_F(MagicanWorldGuardTest, UnknownContextEventsAreDropped) {
