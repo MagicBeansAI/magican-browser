@@ -11,6 +11,9 @@
 #include "chrome/browser/contextual_tasks/contextual_tasks_ui.h"
 #include "chrome/browser/glic/experimental_opt_in/glic_experimental_opt_in_ui.h"
 #include "chrome/browser/glic/host/glic_ui.h"
+#if BUILDFLAG(IS_MAC)
+#include "chrome/browser/magican/setup/setup_ui.h"
+#endif
 #include "chrome/browser/optimization_guide/optimization_guide_internals_ui.h"
 #include "chrome/browser/ui/webui/about/about_ui.h"
 #include "chrome/browser/ui/webui/accessibility/accessibility_ui.h"
@@ -261,6 +264,11 @@
 #endif
 
 void RegisterChromeWebUIConfigs() {
+#if BUILDFLAG(IS_MAC)
+  content::WebUIConfigMap::GetInstance().AddWebUIConfig(
+      std::make_unique<magican::setup::SetupUIConfig>());
+#endif
+
   // Don't add calls to `AddWebUIConfig()` for Ash-specific WebUIs here. Add
   // them to `AshWebUIConfigManager::RegisterWebUIConfigs()` in
   // ash_web_ui_config_manager.cc.
