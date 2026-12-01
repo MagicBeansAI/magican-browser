@@ -20,6 +20,17 @@ constexpr auto kBrowserLevel =
         {"Magican.grantLane", BrowserLevelAction::kGrantLane},
         {"Magican.revokeLane", BrowserLevelAction::kRevokeLane},
         {"Magican.grantUnscoped", BrowserLevelAction::kGrantUnscoped},
+        // Contract v1 §4.5: the run's state, pushed by Magician.
+        {"Magican.setLaneStatus", BrowserLevelAction::kSetLaneStatus},
+        // Contract v1 §4.6: "use this tab".
+        {"Magican.bindTab", BrowserLevelAction::kBindTab},
+        // Contract v1 §4.8: the trace observer (P1-trace).
+        {"Magican.observeLane", BrowserLevelAction::kObserveLane},
+        // Contextual assist, Magician only (contract v1 §4.7, P1-menus).
+        {"Magican.probeContextualAssist",
+         BrowserLevelAction::kProbeContextualAssist},
+        {"Magican.captureContextualAssistTab",
+         BrowserLevelAction::kCaptureContextualAssistTab},
         // T1: agent-browser branches on the product string, so the answer
         // is static (agent-browser actions.rs:8214-8221).
         {"Browser.getVersion", BrowserLevelAction::kGetVersion},
@@ -44,6 +55,10 @@ constexpr auto kDeniedOnSessions = base::MakeFixedFlatSet<std::string_view>({
     // client could crash any tab it owns, a bound owner tab included
     // (blink devtools_session.cc:135-145).
     "Page.crash",
+    // Makes the tab ignore every input event, the user's clicks and keys
+    // included, until turned off: a lane could lock the owner out of a tab
+    // it holds (C1, 1 Dec 19:55).
+    "Input.setIgnoreInputEvents",
     // Cookie scope B2: wipe every cookie the user has, on any session
     // (network_handler.cc, storage_handler.cc:491-505).
     "Network.clearBrowserCookies",

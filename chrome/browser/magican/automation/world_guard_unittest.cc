@@ -66,6 +66,42 @@ TEST_F(MagicanWorldGuardTest, ExtensionWorldEventsAreHidden) {
   EXPECT_FALSE(Allows(R"({"contextId":1})"));
 }
 
+// Contract v1 §7.2: Magican's overlay world is hidden like an extension
+// world, whatever its origin.
+TEST_F(MagicanWorldGuardTest, OverlayWorldIsHidden) {
+  EXPECT_FALSE(guard_.OnEvent(
+      "main", "Runtime.executionContextCreated",
+      Dict(R"({"context":{"id":8,"uniqueId":"u-overlay",)"
+           R"("origin":"https://example.com",)"
+           R"("name":"MagicanAutomationOverlay",)"
+           R"("auxData":{"isDefault":false,"type":"isolated"}}})")));
+  EXPECT_FALSE(Allows(R"({"contextId":8})"));
+  EXPECT_FALSE(Allows(R"({"uniqueContextId":"u-overlay"})"));
+  EXPECT_FALSE(Allows(R"({"objectId":"0.8.1"})"));
+  EXPECT_FALSE(guard_.OnEvent(
+      "main", "Runtime.consoleAPICalled",
+      Dict(R"({"type":"log","args":[],"executionContextId":8})")));
+  // By its origin alone too.
+  EXPECT_FALSE(guard_.OnEvent(
+      "main", "Runtime.executionContextCreated",
+      Dict(R"({"context":{"id":9,"uniqueId":"u-overlay-2",)"
+           R"("origin":"chrome-untrusted://magican-automation-overlay",)"
+           R"("name":"",)"
+           R"("auxData":{"isDefault":false,"type":"isolated"}}})")));
+  EXPECT_FALSE(Allows(R"({"contextId":9})"));
+}
+
+// By design (C1, swap r2 disposition): a command naming no context runs in
+// the page's main world and is forwarded; only named contexts are checked.
+TEST_F(MagicanWorldGuardTest, CommandsNamingNoContextAreAllowed) {
+  EXPECT_TRUE(Allows(R"({"expression":"document.title"})"));
+  EXPECT_TRUE(Allows(R"({"expression":"1","returnByValue":true})"));
+  base::DictValue params = Dict(R"({"expression":"document.title"})");
+  guard_.PinToUniqueContext("main", "Runtime.evaluate", params);
+  EXPECT_FALSE(params.contains("contextId"));
+  EXPECT_FALSE(params.contains("uniqueContextId"));
+}
+
 // Self round 6 (independent read, I-3): an unknown context may be an
 // extension world not reported yet.
 TEST_F(MagicanWorldGuardTest, UnknownContextEventsAreDropped) {

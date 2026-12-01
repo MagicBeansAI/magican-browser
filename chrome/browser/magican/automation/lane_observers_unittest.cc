@@ -61,6 +61,8 @@ TEST(MagicanLaneObserversTest, PointerAndKeyDisplayCategories) {
 TEST(MagicanLaneObserversTest, PointNeedsBothCoordinates) {
   EXPECT_FALSE(Fill("Input.dispatchMouseEvent", R"({"x":10})").point);
   EXPECT_FALSE(Fill("Input.dispatchMouseEvent", R"({"x":"10","y":2})").point);
+  // Beyond float's range.
+  EXPECT_FALSE(Fill("Input.dispatchMouseEvent", R"({"x":1e300,"y":2})").point);
 }
 
 TEST(MagicanLaneObserversTest, GeometryFitsFloatStorage) {
@@ -127,6 +129,90 @@ TEST(MagicanLaneObserversTest, NewExecutionReplacesStatus) {
   observers.ClearStatus("a");
   EXPECT_EQ(std::vector<std::string>({"e1", "e2", "cleared a"}), log.seen);
   observers.RemoveStatusObserver(&log);
+}
+
+// Contract v1 §5.2.
+TEST(MagicanLaneObserversTest, ExecutionControlParams) {
+  base::DictValue params = ExecutionControlParams(
+      "r-1", "thread-1", "e1", ExecutionControlAction::kKeepTrying);
+  EXPECT_EQ("r-1", *params.FindString("requestId"));
+  EXPECT_EQ("thread-1", *params.FindString("lane"));
+  EXPECT_EQ("e1", *params.FindString("executionId"));
+  EXPECT_EQ("keep_trying", *params.FindString("action"));
+  EXPECT_EQ(4u, params.size());
+  EXPECT_EQ("stop", ExecutionControlActionName(ExecutionControlAction::kStop));
+  EXPECT_EQ("cancel",
+            ExecutionControlActionName(ExecutionControlAction::kCancel));
+  EXPECT_EQ("resume",
+            ExecutionControlActionName(ExecutionControlAction::kResume));
+  EXPECT_EQ("done", ExecutionControlActionName(ExecutionControlAction::kDone));
+  EXPECT_EQ(ExecutionControlAction::kKeepTrying,
+            ParseExecutionControlAction("keep_trying"));
+  EXPECT_EQ(ExecutionControlAction::kStop, ParseExecutionControlAction("stop"));
+  EXPECT_FALSE(ParseExecutionControlAction("Stop"));
+  EXPECT_FALSE(ParseExecutionControlAction("keep-trying"));
+  EXPECT_FALSE(ParseExecutionControlAction(""));
+}
+
+TEST(MagicanLaneObserversTest, StatusNames) {
+  EXPECT_EQ(LaneRunStatus::kRunning, ParseLaneRunStatus("running"));
+  EXPECT_EQ(LaneRunStatus::kWaitingUser, ParseLaneRunStatus("waiting_user"));
+  EXPECT_EQ(LaneRunStatus::kPaused, ParseLaneRunStatus("paused"));
+  EXPECT_EQ(LaneRunStatus::kWaitingChildren,
+            ParseLaneRunStatus("waiting_children"));
+  EXPECT_EQ(LaneRunStatus::kSucceeded, ParseLaneRunStatus("succeeded"));
+  EXPECT_EQ(LaneRunStatus::kFailed, ParseLaneRunStatus("failed"));
+  // Magician normalises; the browser takes only the six names.
+  EXPECT_FALSE(ParseLaneRunStatus("cancelled"));
+  EXPECT_FALSE(ParseLaneRunStatus("Running"));
+  EXPECT_FALSE(ParseLaneRunStatus(""));
+}
+
+// Contract v1 §4.8, §9.2a.
+class RecordingSink : public LaneTraceSink {
+ public:
+  void SendTraceFrame(std::string_view method,
+                      base::DictValue params) override {
+    frames.emplace_back(method);
+  }
+  void EndTrace(const std::string& lane, bool end_marker) override {
+    ends.push_back(end_marker ? "end " + lane : "gap " + lane);
+  }
+
+  std::vector<std::string> frames;
+  std::vector<std::string> ends;
+};
+
+TEST(MagicanLaneObserversTest, TraceFramesReachTheLanesSink) {
+  LaneObservers observers;
+  RecordingSink sink;
+  observers.SendTraceFrame("a", "Magican.traceGap", base::DictValue());
+  observers.SetTraceSink("a", &sink);
+  EXPECT_TRUE(observers.IsObserved("a"));
+  observers.SendTraceFrame("a", "Magican.traceEvent", base::DictValue());
+  observers.SendTraceFrame("b", "Magican.traceEvent", base::DictValue());
+  EXPECT_EQ(std::vector<std::string>({"Magican.traceEvent"}), sink.frames);
+
+  observers.EndTrace("a", /*end_marker=*/true);
+  observers.EndTrace("a", /*end_marker=*/true);  // Already ended.
+  EXPECT_EQ(std::vector<std::string>({"end a"}), sink.ends);
+  EXPECT_FALSE(observers.IsObserved("a"));
+}
+
+TEST(MagicanLaneObserversTest, ANewSinkReplacesTheOld) {
+  LaneObservers observers;
+  RecordingSink first;
+  RecordingSink second;
+  observers.SetTraceSink("a", &first);
+  observers.SetTraceSink("a", &second);
+  EXPECT_EQ(std::vector<std::string>({"gap a"}), first.ends);
+  observers.SendTraceFrame("a", "Magican.traceEvent", base::DictValue());
+  EXPECT_TRUE(first.frames.empty());
+  EXPECT_EQ(1u, second.frames.size());
+
+  observers.RemoveTraceSink(&second);
+  EXPECT_FALSE(observers.IsObserved("a"));
+  EXPECT_TRUE(second.ends.empty());
 }
 
 TEST(MagicanLaneObserversTest, IdsAreUnique) {

@@ -135,6 +135,7 @@ source_set("impl") {
       "//chrome/browser/indigo/resources:indigo_strings",
       "//chrome/browser/language",
       "//chrome/browser/lens/region_search",
+      "//chrome/browser/magican/menus",
       "//chrome/browser/media/router:media_router_feature",
       "//chrome/browser/password_manager",
       "//chrome/browser/pdf",

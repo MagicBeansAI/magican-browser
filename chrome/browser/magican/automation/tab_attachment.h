@@ -9,6 +9,7 @@
 #include <optional>
 #include <string>
 
+#include "base/functional/callback.h"
 #include "base/memory/raw_ptr.h"
 #include "base/memory/scoped_refptr.h"
 #include "chrome/browser/magican/automation/automation_session.h"
@@ -30,9 +31,11 @@ class TabAttachment : public TabChannel,
                       public content::DevToolsAgentHostClient {
  public:
   // Attaches to `agent_host`. Null if the host refused the client.
+  // `on_destroyed`, if any, runs when an attachment that was made goes away.
   static std::unique_ptr<TabAttachment> Create(
       scoped_refptr<content::DevToolsAgentHost> agent_host,
-      TabChannelClient* client);
+      TabChannelClient* client,
+      base::OnceClosure on_destroyed = base::OnceClosure());
 
   TabAttachment(const TabAttachment&) = delete;
   TabAttachment& operator=(const TabAttachment&) = delete;
@@ -62,6 +65,7 @@ class TabAttachment : public TabChannel,
   const raw_ptr<TabChannelClient> client_;
   // Set once detaching starts; content's last messages are not forwarded.
   bool detaching_ = false;
+  base::OnceClosure on_destroyed_;
 };
 
 }  // namespace magican::automation

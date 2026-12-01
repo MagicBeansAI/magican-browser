@@ -11,6 +11,7 @@
 #include <string>
 #include <string_view>
 
+#include "base/memory/raw_ptr.h"
 #include "base/observer_list.h"
 #include "base/observer_list_types.h"
 #include "base/values.h"
@@ -39,6 +40,31 @@ enum class LaneRunStatus {
   kSucceeded,
   kFailed,
 };
+
+// What the user asked of the run from the overlay (contract v1 §5.2).
+enum class ExecutionControlAction {
+  kStop,
+  kCancel,
+  kResume,
+  kDone,
+  kKeepTrying,
+};
+
+// The wire name: stop, cancel, resume, done or keep_trying.
+std::string_view ExecutionControlActionName(ExecutionControlAction action);
+// The action for a wire name; nullopt for anything else.
+std::optional<ExecutionControlAction> ParseExecutionControlAction(
+    std::string_view name);
+
+// Magican.executionControlRequested's params (contract v1 §5.2).
+base::DictValue ExecutionControlParams(std::string_view request_id,
+                                       std::string_view lane,
+                                       std::string_view execution_id,
+                                       ExecutionControlAction action);
+
+// Magican.setLaneStatus's `status` (contract v1 §4.5); nullopt for anything
+// else.
+std::optional<LaneRunStatus> ParseLaneRunStatus(std::string_view status);
 
 struct LaneStatus {
   LaneStatus();
@@ -103,9 +129,11 @@ class LaneStatusObserver : public base::CheckedObserver {
  public:
   // Magician pushed `status` for a granted lane.
   virtual void OnLaneStatusChanged(const LaneStatus& status) {}
-  // The lane closed, was revoked, or lost its last owned tab. Called once
-  // per stored status.
+  // The lane's status is gone: Magician's control connection closed the
+  // lane (contract v1 §4.4). Called once per stored status.
   virtual void OnLaneStatusCleared(const std::string& lane) {}
+  // Authority ended. The last status remains stored until control closeLane.
+  virtual void OnLaneRevoked(const std::string& lane) {}
   // The lane's live (scoped) connection count changed. Reaching 0 is the
   // extension's session_ended (cdp_proxy.rs:1107-1142): the overlay stays
   // only while the run is paused or waiting (background.js:674-717).
@@ -121,14 +149,17 @@ class LaneStatusObserver : public base::CheckedObserver {
 
 // Only scoped connections' commands and events on owned tabs are reported,
 // after the method policy: a refused command is never reported, and nor are
-// the browser's own commands (bootstrap, internal reads).
+// the browser's own commands (the attach bootstrap, Runtime.enable on OOPIF
+// children). A client command sent under an internal id (a filtered cookie
+// read) is reported.
 class LaneCommandObserver : public base::CheckedObserver {
  public:
   // An accepted command, just before it goes to the tab.
   virtual void OnLaneCommandWillDispatch(const LaneCommand& command) {}
   // Its reply arrived. `error` is the reply's error message, or the
-  // exception's for a script that threw. A command whose tab detaches first
-  // gets no call.
+  // exception's for a Runtime.evaluate that threw: what the client sees as
+  // an error. A command whose tab detaches first gets no call, and nor does
+  // one whose id the client reused before its reply.
   virtual void OnLaneCommandCompleted(const LaneCommand& command,
                                       const std::optional<std::string>& error) {
   }
@@ -143,6 +174,23 @@ class LaneCommandObserver : public base::CheckedObserver {
 
  protected:
   ~LaneCommandObserver() override = default;
+};
+
+// Where a lane's trace frames go: its observer connection (contract v1 §4.8,
+// §5.3). X1's trace source sends through LaneObservers::SendTraceFrame.
+class LaneTraceSink {
+ public:
+  // One §5.3 frame (Magican.traceEvent, traceCommand, traceLifecycle,
+  // traceGap).
+  virtual void SendTraceFrame(std::string_view method,
+                              base::DictValue params) = 0;
+  // The observation of `lane` ends. With `end_marker`, Magican.traceEnd
+  // {lane} goes out after every earlier frame; the connection then closes.
+  // Without it, it closes, which Magician records as a gap.
+  virtual void EndTrace(const std::string& lane, bool end_marker) = 0;
+
+ protected:
+  virtual ~LaneTraceSink() = default;
 };
 
 // Holds the observers and the lanes' pushed status. Owned by LaneRegistry,
@@ -169,8 +217,23 @@ class LaneObservers {
   // Forgets the lane's status; observers hear of it only if there was one.
   void ClearStatus(const std::string& lane);
 
+  void NotifyLaneRevoked(const std::string& lane);
   void NotifyConnectionsChanged(const std::string& lane, int live);
   void NotifyTabLaneChanged(TabKey tab, const std::optional<std::string>& lane);
+
+  // Contract v1 §4.8: one observer per lane. `sink` replaces an earlier
+  // one, which ends without traceEnd.
+  void SetTraceSink(const std::string& lane, LaneTraceSink* sink);
+  // `sink` is going away.
+  void RemoveTraceSink(LaneTraceSink* sink);
+  bool IsObserved(const std::string& lane) const;
+  // Sends a frame to the lane's observer, if it has one.
+  void SendTraceFrame(const std::string& lane,
+                      std::string_view method,
+                      base::DictValue params);
+  // Ends the lane's observation (Magician's closeLane with `end_marker`,
+  // revokeLane without).
+  void EndTrace(const std::string& lane, bool end_marker);
 
   int64_t NextCommandId() { return next_command_id_++; }
   int NextGeneration() { return next_generation_++; }
@@ -188,6 +251,7 @@ class LaneObservers {
   base::ObserverList<LaneStatusObserver> status_observers_;
   base::ObserverList<LaneCommandObserver> command_observers_;
   std::map<std::string, LaneStatus> statuses_;
+  std::map<std::string, raw_ptr<LaneTraceSink>> trace_sinks_;
   int64_t next_command_id_ = 1;
   int next_generation_ = 1;
 };

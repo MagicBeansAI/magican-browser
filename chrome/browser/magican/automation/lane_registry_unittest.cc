@@ -340,23 +340,23 @@ TEST(MagicanLaneRegistryTest, PopupJoiningALaneIsReported) {
   registry.observers().RemoveStatusObserver(&observer);
 }
 
-TEST(MagicanLaneRegistryTest, CloseLaneClearsStatusOnce) {
+// Contract v1 §4.5 (amendments 2, 3): the registry never clears a pushed
+// status; Magician's closeLane does, in the session.
+TEST(MagicanLaneRegistryTest, CloseLaneKeepsStatus) {
   LaneRegistry registry;
   registry.Own("a", 1);
   registry.Own("a", 2);
   RecordingStatusObserver observer;
   registry.observers().AddStatusObserver(&observer);
   registry.observers().SetStatus(StatusOf("a", "e1"));
-  ASSERT_TRUE(registry.observers().GetStatus("a"));
-  EXPECT_EQ("e1", registry.observers().GetStatus("a")->execution_id);
 
   // Both tabs are to be closed, so they stay in the lane until dropped.
   registry.CloseLane("a", /*keep_tabs=*/false);
-  EXPECT_FALSE(registry.observers().GetStatus("a"));
   registry.DropTab(1);
   registry.DropTab(2);
-  EXPECT_EQ(Log({"status a e1", "cleared a", "tab 1 -", "tab 2 -"}),
-            observer.log);
+  ASSERT_TRUE(registry.observers().GetStatus("a"));
+  EXPECT_EQ("e1", registry.observers().GetStatus("a")->execution_id);
+  EXPECT_EQ(Log({"status a e1", "tab 1 -", "tab 2 -"}), observer.log);
   registry.observers().RemoveStatusObserver(&observer);
 }
 
@@ -370,31 +370,48 @@ TEST(MagicanLaneRegistryTest, CloseLaneKeepingTabsReleasesThemAtOnce) {
   registry.observers().RemoveStatusObserver(&observer);
 }
 
-TEST(MagicanLaneRegistryTest, LastTabClosingClearsStatus) {
+TEST(MagicanLaneRegistryTest, LastTabClosingKeepsStatus) {
   LaneRegistry registry;
   registry.Own("a", 1);
-  registry.Own("a", 2);
   RecordingStatusObserver observer;
   registry.observers().AddStatusObserver(&observer);
   registry.observers().SetStatus(StatusOf("a", "e1"));
   registry.DropTab(1);
   EXPECT_TRUE(registry.observers().GetStatus("a"));
-  registry.DropTab(2);
-  EXPECT_FALSE(registry.observers().GetStatus("a"));
-  EXPECT_EQ(Log({"status a e1", "tab 1 -", "tab 2 -", "cleared a"}),
-            observer.log);
+  EXPECT_EQ(Log({"status a e1", "tab 1 -"}), observer.log);
   registry.observers().RemoveStatusObserver(&observer);
 }
 
-TEST(MagicanLaneRegistryTest, CloseLaneWithoutTabsStillClearsStatus) {
+// Contract v1 §4.4 (amendment 4): every tab closeLane leaves open leaves the
+// lane; only those it is still closing stay until dropped.
+TEST(MagicanLaneRegistryTest, CloseLaneReleasesTheTabsItLeavesOpen) {
   LaneRegistry registry;
-  RecordingStatusObserver observer;
-  registry.observers().AddStatusObserver(&observer);
-  registry.observers().SetStatus(StatusOf("a", "e1"));
-  registry.CloseLane("a", /*keep_tabs=*/false);
-  registry.CloseLane("a", /*keep_tabs=*/false);  // Nothing left to clear.
-  EXPECT_EQ(Log({"status a e1", "cleared a"}), observer.log);
-  registry.observers().RemoveStatusObserver(&observer);
+  registry.Bind("a", 1);
+  registry.Own("a", 2);
+  registry.Own("a", 3);
+  registry.SetControl(3, Control::kUser);
+  LaneRegistry::CloseResult closed = registry.CloseLane("a", false);
+  EXPECT_EQ(Tabs({2}), closed.to_close);
+  EXPECT_FALSE(registry.IsOwned("a", 1));
+  EXPECT_FALSE(registry.IsOwned("a", 3));
+  EXPECT_TRUE(registry.IsOwned("a", 2));
+
+  registry.Own("b", 4);
+  registry.CloseLane("b", /*keep_tabs=*/true);
+  EXPECT_FALSE(registry.IsOwned("b", 4));
+}
+
+// Wire r3, M-1: a tab bound earlier in the run is the user's too; a second
+// bindTab must not make closeLane close it.
+TEST(MagicanLaneRegistryTest, CloseLaneSparesEveryBoundTab) {
+  LaneRegistry registry;
+  registry.Bind("a", 1);
+  registry.Bind("a", 2);
+  registry.Own("a", 3);
+  LaneRegistry::CloseResult closed = registry.CloseLane("a", false);
+  EXPECT_EQ(Tabs({3}), closed.to_close);
+  EXPECT_FALSE(registry.IsOwned("a", 1));
+  EXPECT_FALSE(registry.IsOwned("a", 2));
 }
 
 }  // namespace

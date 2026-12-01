@@ -406,6 +406,10 @@
 #define IDC_CONTENT_CONTEXT_GLIC_SMART_SUGGESTION 50235
 // Context menu item for Indigo (Try it on)
 #define IDC_CONTENT_CONTEXT_INDIGO 50240
+// Magican context menu items (chrome/browser/magican/menus).
+#define IDC_CONTENT_CONTEXT_MAGICAN_ASK 50250
+#define IDC_CONTENT_CONTEXT_MAGICAN_ASK_PAGE 50251
+#define IDC_CONTENT_CONTEXT_MAGICAN_SAVE_TO_NOTES 50252
 // Context menu items in the bookmark bar
 #define IDC_BOOKMARK_BAR_OPEN_ALL 51000
 #define IDC_BOOKMARK_BAR_OPEN_ALL_NEW_WINDOW 51001

@@ -4,17 +4,26 @@
 
 #include "chrome/browser/magican/automation/automation_service.h"
 
-#include <memory>
+#include <stdlib.h>
 
+#include <memory>
+#include <optional>
+#include <string>
+
+#include "base/base_paths.h"
 #include "base/callback_list.h"
 #include "base/command_line.h"
+#include "base/environment.h"
 #include "base/files/file_path.h"
 #include "base/functional/bind.h"
 #include "base/logging.h"
 #include "base/no_destructor.h"
+#include "base/path_service.h"
 #include "build/build_config.h"
 #include "chrome/browser/lifetime/termination_notification.h"
 #include "chrome/browser/magican/automation/browser_automation_host.h"
+#include "chrome/browser/magican/automation/data_root.h"
+#include "chrome/browser/magican/menus/menus_bridge.h"
 #include "chrome/browser/magican/overlay/automation_overlay_lane_observer.h"
 #include "chrome/common/chrome_paths_internal.h"
 #include "chrome/common/chrome_switches.h"
@@ -42,11 +51,56 @@ std::unique_ptr<Service>& ServiceSlot() {
   return *slot;
 }
 
+#if BUILDFLAG(IS_POSIX)
+// An existing root is resolved to its physical directory, as the daemon
+// pins it (pin_existing_runtime_root, workspace.rs:411); a missing one is
+// left as it is. realpath(3) directly, like the server's other checks of
+// the socket directory (automation_server.cc PrepareDirectory).
+base::FilePath CanonicalIfExists(const base::FilePath& path) {
+  char* resolved = realpath(path.value().c_str(), nullptr);
+  if (!resolved) {
+    return path;
+  }
+  base::FilePath result(resolved);
+  free(resolved);
+  return result;
+}
+#endif
+
+// Contract v1 §1.1-1.2: --magican-automation-socket when given (development
+// and custom data roots), else <data_root>/run/browser.sock.
+base::FilePath SocketPath(const base::CommandLine& command_line) {
+  if (command_line.HasSwitch(kAutomationSocketSwitch)) {
+    return command_line.GetSwitchValuePath(kAutomationSocketSwitch);
+  }
+  std::unique_ptr<base::Environment> env = base::Environment::Create();
+  // $HOME first, as the daemon reads it (default_magician_notes_root,
+  // workspace.rs:429); on macOS DIR_HOME is NSHomeDirectory(), which
+  // ignores an overridden HOME.
+  base::FilePath home;
+  if (std::optional<std::string> home_var = env->GetVar("HOME");
+      home_var && !home_var->empty()) {
+    home = base::FilePath(*home_var);
+  } else {
+    base::PathService::Get(base::DIR_HOME, &home);
+  }
+  base::FilePath root =
+      DefaultDataRoot(env->GetVar("MAGICIAN_ROOT_DIR"),
+                      env->GetVar("MAGICIAN_STORAGE_PATH"), home);
+#if BUILDFLAG(IS_POSIX)
+  if (!root.empty()) {
+    root = CanonicalIfExists(root);
+  }
+#endif
+  return SocketPathIn(root);
+}
+
 void Stop() {
   std::unique_ptr<Service>& service = ServiceSlot();
   if (!service) {
     return;
   }
+  magican::menus::SetRunDirectory(base::FilePath());
 #if BUILDFLAG(IS_POSIX)
   // Connections detach from tabs before the host and its registry go.
   service->server.reset();
@@ -59,14 +113,17 @@ void Stop() {
 void MaybeStartFromCommandLine() {
   const base::CommandLine& command_line =
       *base::CommandLine::ForCurrentProcess();
-  if (!command_line.HasSwitch(kAutomationSocketSwitch) || ServiceSlot()) {
+  // Contract v1 §1.1: no socket without the switch; the extension and :3003
+  // serve every run then.
+  if (!command_line.HasSwitch(switches::kMagicanNativeAutomation) ||
+      ServiceSlot()) {
     return;
   }
-  const base::FilePath socket_path =
-      command_line.GetSwitchValuePath(kAutomationSocketSwitch);
+  const base::FilePath socket_path = SocketPath(command_line);
   if (socket_path.empty() || !socket_path.IsAbsolute()) {
-    LOG(ERROR) << "magican automation: --" << kAutomationSocketSwitch
-               << " needs an absolute path";
+    LOG(ERROR) << "magican automation: the socket path must be absolute; "
+                  "pass --"
+               << kAutomationSocketSwitch << " or set the data root";
     return;
   }
 #if BUILDFLAG(IS_POSIX)
@@ -96,13 +153,14 @@ void MaybeStartFromCommandLine() {
   if (!service->server) {
     return;
   }
-  if (command_line.HasSwitch(switches::kMagicanNativeAutomation)) {
-    service->overlay =
-        std::make_unique<AutomationOverlayLaneObserver>(service->host.registry());
-  }
+  service->overlay = std::make_unique<AutomationOverlayLaneObserver>(
+      service->host.registry());
   service->on_terminating =
       browser_shutdown::AddAppTerminatingCallback(base::BindOnce(&Stop));
   ServiceSlot() = std::move(service);
+  // <data_root>/run: the menus read the desktop's host gateway token there
+  // (P1-menus), from the same directory the socket was bound in.
+  magican::menus::SetRunDirectory(socket_path.DirName());
 #else
   LOG(ERROR) << "magican automation: unix sockets only";
 #endif

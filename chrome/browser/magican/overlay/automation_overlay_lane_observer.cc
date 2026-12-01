@@ -154,6 +154,10 @@ void AutomationOverlayLaneObserver::OnLaneStatusCleared(
   }
 }
 
+void AutomationOverlayLaneObserver::OnLaneRevoked(const std::string& lane) {
+  OnLaneStatusCleared(lane);
+}
+
 void AutomationOverlayLaneObserver::OnLaneConnectionsChanged(
     const std::string& lane,
     int live) {
@@ -185,8 +189,9 @@ void AutomationOverlayLaneObserver::OnTabLaneChanged(
 void AutomationOverlayLaneObserver::UpdateTab(
     automation::TabKey tab,
     const automation::LaneStatus& status) {
-  if (status.status == automation::LaneRunStatus::kRunning &&
-      registry_->LiveConnections(status.lane) == 0) {
+  if (!registry_->RunIsOpen(status.lane) ||
+      (status.status == automation::LaneRunStatus::kRunning &&
+       registry_->LiveConnections(status.lane) == 0)) {
     ClearTab(tab);
     return;
   }

@@ -105,6 +105,7 @@ IN_PROC_BROWSER_TEST_F(AutomationOverlayBrowserTest, DisplayFollowsLane) {
   status.lane = "lane-1";
   status.execution_id = "execution-1";
   status.status = automation::LaneRunStatus::kPaused;
+  registry.GrantLane(status.lane);
   registry.observers().SetStatus(status);
   EXPECT_TRUE(WaitForOverlay(contents, false));
 

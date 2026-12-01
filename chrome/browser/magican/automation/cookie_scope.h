@@ -9,6 +9,7 @@
 #include <set>
 #include <string>
 #include <string_view>
+#include <vector>
 
 #include "base/values.h"
 
@@ -37,6 +38,10 @@ enum class CookieMethodAction {
   kFilterResult,
   // A write, delete or clear that targets only the lane's sites: forwarded.
   kForward,
+  // A well-formed batch write (Network.setCookies, Storage.setCookies):
+  // DropCookiesOutside keeps the lane's sites' cookies, and the reply lists
+  // the dropped sites (contract v1 §7.1, C1 decision on state load).
+  kScopeBatch,
   // Targets a site outside the lane, or no site at all: refused.
   kRefuse,
   // Any other Storage.* method, ServiceWorker.*, BackgroundService.*,
@@ -53,6 +58,11 @@ struct CookieMethodDecision {
   // Why, for kRefuse.
   std::string reason;
 };
+
+// kScopeBatch: removes from `params`' "cookies" every cookie that targets a
+// site outside `sites`, and returns those sites, sorted, without repeats.
+std::vector<std::string> DropCookiesOutside(base::DictValue& params,
+                                            const std::set<std::string>& sites);
 
 // `sites` are the lane's committed sites (LaneRegistry::SitesOf).
 CookieMethodDecision ClassifyCookieMethod(std::string_view method,

@@ -17,6 +17,14 @@ namespace {
 
 constexpr char kExtensionOriginPrefix[] = "chrome-extension://";
 
+// X2's overlay world (ISOLATED_WORLD_ID_MAGICAN_OVERLAY), by the stable name
+// and origin it gives the world (contract v1 §7.2,
+// design-X2-p1-overlay.md:19). It holds the overlay's action binding, so a
+// lane must never name it.
+constexpr char kOverlayWorldName[] = "MagicanAutomationOverlay";
+constexpr char kOverlayWorldOrigin[] =
+    "chrome-untrusted://magican-automation-overlay";
+
 // An integer exactly as V8 writes one: an optional '-', then digits with no
 // leading zero. Anything V8 might also accept (whitespace, '+', leading
 // zeros) is not canonical and is refused.
@@ -72,8 +80,13 @@ bool WorldGuard::OnEvent(const std::string& session_id,
       return true;
     }
     const std::string* origin = context->FindString("origin");
+    const std::string* name = context->FindString("name");
+    // Extension content-script worlds and Magican's overlay world are
+    // hidden alike.
     const bool extension =
-        origin && base::StartsWith(*origin, kExtensionOriginPrefix);
+        (origin && (base::StartsWith(*origin, kExtensionOriginPrefix) ||
+                    base::StartsWith(*origin, kOverlayWorldOrigin))) ||
+        (name && *name == kOverlayWorldName);
     const std::string* unique = context->FindString("uniqueId");
     SessionContexts& contexts = sessions_[session_id];
     if (std::optional<int> id = context->FindInt("id")) {
@@ -190,6 +203,12 @@ bool WorldGuard::ValueAllowed(const SessionContexts* contexts,
   return true;
 }
 
+// Only the selectors present are checked. A command that names no context
+// (Runtime.evaluate with only an expression, say) is allowed on purpose: V8
+// runs it in the target's default context, which Blink resolves to the
+// frame's main world (ensureDefaultContextInGroup), never an extension,
+// overlay or other isolated world. Lanes are meant to script the page, as
+// agent-browser's eval does (C1 disposition of swap r2, 1 Dec 19:45).
 bool WorldGuard::Allows(const std::string& session_id,
                         const base::DictValue& params) const {
   auto found = sessions_.find(session_id);

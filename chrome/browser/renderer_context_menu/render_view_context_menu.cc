@@ -79,6 +79,7 @@
 #include "chrome/browser/indigo/indigo_page_action_controller.h"
 #include "chrome/browser/indigo/resources/grit/indigo_strings.h"
 #include "chrome/browser/language/language_model_manager_factory.h"
+#include "chrome/browser/magican/menus/magican_menu_observer.h"
 #include "chrome/browser/media/router/media_router_feature.h"
 #include "chrome/browser/navigation_predictor/navigation_predictor_features.h"
 #include "chrome/browser/navigation_predictor/navigation_predictor_keyed_service.h"
@@ -686,13 +687,16 @@ int UmaEnumForCommand(int key, UmaEnumIdLookupType type) {
        {IDC_CONTENT_CONTEXT_CONTEXTUAL_TASKS_SUBMENU, 171},
        {IDC_CONTENT_CONTEXT_GLIC_SMART_SUGGESTION, 172},
        {IDC_CONTENT_CONTEXT_INDIGO, 173},
+       {IDC_CONTENT_CONTEXT_MAGICAN_ASK, 174},
+       {IDC_CONTENT_CONTEXT_MAGICAN_ASK_PAGE, 175},
+       {IDC_CONTENT_CONTEXT_MAGICAN_SAVE_TO_NOTES, 176},
        // To add new items:
        //   - Add one more line above this comment block, using the UMA value
        //     from the line below this comment block.
        //   - Increment the UMA value in that latter line.
        //   - Add the new item to the RenderViewContextMenuItem enum in
        //     tools/metrics/histograms/metadata/ui/enums.xml.
-       {kUmaMaxValueKey, 174}});
+       {kUmaMaxValueKey, 177}});
   // LINT.ThenChange(//tools/metrics/histograms/metadata/ui/enums.xml:RenderViewContextMenuItem)
 
   // LINT.IfChange(ContextMenuOptionDesktop)
@@ -1534,6 +1538,10 @@ void RenderViewContextMenu::InitMenu() {
 
   extension_items_.set_smart_text_selection_enabled(
       supports_smart_text_selection);
+
+  // Magican's native port of its extension's items, where extension items
+  // go.
+  AppendMagicanItems();
 
   if (content_type_->SupportsGroup(
           ContextMenuContentType::ITEM_GROUP_ALL_EXTENSION)) {
@@ -2964,6 +2972,22 @@ void RenderViewContextMenu::AppendReadAnythingItem() {
       }
     }
   }
+}
+
+void RenderViewContextMenu::AppendMagicanItems() {
+  // Only where extension items could appear, and only with
+  // --magican-native-automation outside incognito.
+  if (!content_type_->SupportsGroup(
+          ContextMenuContentType::ITEM_GROUP_ALL_EXTENSION) ||
+      !magican::menus::MagicanMenuObserver::ShouldShow(browser_context_)) {
+    return;
+  }
+  if (!magican_menu_observer_) {
+    magican_menu_observer_ =
+        std::make_unique<magican::menus::MagicanMenuObserver>(this);
+  }
+  observers_.AddObserver(magican_menu_observer_.get());
+  magican_menu_observer_->InitMenu(params_);
 }
 
 void RenderViewContextMenu::AppendSaveToMemoryBanksItem() {

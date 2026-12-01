@@ -10,8 +10,9 @@ namespace magican::automation {
 class BrowserAutomationHost;
 
 // --magican-automation-socket=<path>: serve the restricted automation client
-// on the unix socket at <path> (plans/work/contract-browser-sock.md). Without
-// it nothing listens.
+// on the unix socket at <path> instead of <data_root>/run/browser.sock
+// (contract v1 §1.1, plans/work/out/contract-browser-sock-v1.md). Only with
+// --magican-native-automation; without that switch nothing listens.
 inline constexpr char kAutomationSocketSwitch[] = "magican-automation-socket";
 
 // --magican-automation-allow-unverified-peers: developer escape from the peer
@@ -23,8 +24,9 @@ inline constexpr char kAutomationSocketSwitch[] = "magican-automation-socket";
 inline constexpr char kAllowUnverifiedPeersSwitch[] =
     "magican-automation-allow-unverified-peers";
 
-// Starts the automation server when the switch is present. Call once on the
-// UI thread after the browser has started. It stops when the app terminates.
+// Starts the automation server when --magican-native-automation is present.
+// Call once on the UI thread after the browser has started. It stops when the
+// app terminates.
 void MaybeStartFromCommandLine();
 
 // The running host, for in-process consumers of its lane observers (contract

@@ -17,13 +17,17 @@
 #include "base/functional/callback.h"
 #include "base/memory/raw_ptr.h"
 #include "base/memory/weak_ptr.h"
+#include "base/types/expected.h"
 #include "base/values.h"
 #include "chrome/browser/magican/automation/client_identity.h"
 #include "chrome/browser/magican/automation/cookie_scope.h"
 #include "chrome/browser/magican/automation/lane_registry.h"
+#include "chrome/browser/magican/automation/surface_title.h"
 #include "chrome/browser/magican/automation/world_guard.h"
 
 namespace magican::automation {
+
+class AutomationSession;
 
 // One restricted DevTools client on one tab. Destroying it detaches.
 class TabChannel {
@@ -52,6 +56,33 @@ struct TabTarget {
   std::string title;
 };
 
+// How Magician presents a lane (Magican.grantLane, contract v1 §4.1). A
+// repeat grant replaces the fields it sets and keeps the others.
+struct LanePresentation {
+  LanePresentation();
+  LanePresentation(const LanePresentation&);
+  LanePresentation& operator=(const LanePresentation&);
+  ~LanePresentation();
+
+  // Already normalised (NormalizeLaneLabel).
+  std::optional<std::string> label;
+  std::optional<SurfaceKind> surface;
+  std::optional<bool> focus;
+};
+
+// Why Magican.bindTab refused a tab (contract v1 §4.6).
+enum class BindRefusal {
+  // No such tab in the automation profile (incognito and other profiles
+  // count as unknown).
+  kNoSuchTab,
+  // Its page is not http or https.
+  kNotHttp,
+  // Its page is one of Magician's own (url_policy.h IsMagicianUiUrl).
+  kMagicianPage,
+  // Another lane owns it.
+  kOwnedByAnotherLane,
+};
+
 // Browser services the session needs. The real implementation is
 // BrowserAutomationHost; tests use a fake. UI thread.
 class AutomationHost {
@@ -65,13 +96,49 @@ class AutomationHost {
   virtual std::vector<TabTarget> ListTabs() = 0;
   // An attachable tab by DevTools targetId.
   virtual std::optional<TabTarget> FindTarget(std::string_view target_id) = 0;
-  // Opens `url` in a new tab. The URL has already passed url_policy.
-  virtual std::optional<TabTarget> CreateTab(const std::string& url,
+  // Opens `url` in a new tab on `lane`'s task surface (contract v1 §4.1):
+  // a background tab in the lane's group, made on first use. The URL has
+  // already passed url_policy.
+  virtual std::optional<TabTarget> CreateTab(const std::string& lane,
+                                             const std::string& url,
                                              bool background) = 0;
+  // Magican.grantLane's label, surface and focus for `lane`.
+  virtual void SetLanePresentation(const std::string& lane,
+                                   const LanePresentation& presentation) = 0;
+  // The run is over (Magician's closeLane, or revokeLane): forget its
+  // presentation, so a later run of the lane starts from the defaults
+  // (contract v1 §4.1).
+  virtual void EndLanePresentation(const std::string& lane) = 0;
+  // Magican.bindTab: binds the tab whose session id (the id chrome.tabs
+  // used) is `tab_id` to `lane`, and adds the sites it already committed to
+  // the lane's (contract v1 §4.6).
+  virtual base::expected<TabTarget, BindRefusal> BindTab(
+      const std::string& lane,
+      int tab_id) = 0;
+  // Magican.closeLane: the lane's `tabs` that are still open leave its task
+  // group, and the lane's surface is forgotten (contract v1 §4.4).
+  virtual void ReleaseLaneSurface(const std::string& lane,
+                                  const std::vector<TabKey>& tabs) = 0;
   virtual bool CloseTab(TabKey tab) = 0;
   // Attaches a new restricted client to the tab. Null on failure.
   virtual std::unique_ptr<TabChannel> Attach(const TabTarget& target,
                                              TabChannelClient* client) = 0;
+
+  // Contextual assist on Magician's control connection (contract v1
+  // addition, out/contract-browser-sock-v1-draft-P1menus.md): the result
+  // object, or the message of a JSON-RPC error. The defaults offer none, so
+  // the methods are refused with -32601.
+  using ControlReply = base::OnceCallback<void(
+      base::expected<base::DictValue, std::string>)>;
+  virtual bool ContextualAssistAvailable();
+  virtual void ProbeContextualAssist(ControlReply reply);
+  virtual void CaptureContextualAssistTab(std::optional<int> tab_id,
+                                          ControlReply reply);
+
+  // A Magician control connection said hello, or is going away. Browser-to-
+  // Magician events (Magican.saveSelectionToNotes) go to the open ones.
+  virtual void OnControlSessionOpened(AutomationSession* session);
+  virtual void OnControlSessionClosed(AutomationSession* session);
 };
 
 // The protocol side of one browser.sock connection: the Magican.hello
@@ -79,7 +146,7 @@ class AutomationHost {
 // method policy, and routing between the client and its tab channels.
 // Spec: plans/work/out/C2-cdp-policy-spec.md; contract:
 // plans/work/contract-browser-sock.md. UI thread.
-class AutomationSession : public TabChannelClient {
+class AutomationSession : public TabChannelClient, public LaneTraceSink {
  public:
   // Sends one message (JSON, no framing) to the client.
   using SendCallback = base::RepeatingCallback<void(std::string)>;
@@ -101,9 +168,19 @@ class AutomationSession : public TabChannelClient {
   bool hello_done() const { return hello_done_; }
   const std::optional<std::string>& lane() const { return lane_; }
 
+  // Sends a browser-to-Magician event. Only on a Magician control
+  // connection that has said hello; ignored otherwise.
+  void SendControlEvent(std::string_view method,
+                        const base::DictValue& params);
+
   // TabChannelClient:
   void OnTabMessage(TabChannel* channel, std::string_view message) override;
   void OnTabClosed(TabChannel* channel) override;
+
+  // LaneTraceSink (contract v1 §4.8, §5.3), once Magican.observeLane made
+  // this connection the lane's observer:
+  void SendTraceFrame(std::string_view method, base::DictValue params) override;
+  void EndTrace(const std::string& lane, bool end_marker) override;
 
  private:
   // One attached tab: the channel plus its sessions.
@@ -127,6 +204,9 @@ class AutomationSession : public TabChannelClient {
       kFilterCookies,
       // Page.createIsolatedWorld: the new world may be named (WorldGuard).
       kAllowIsolatedWorld,
+      // A batch cookie write that dropped other sites' cookies: the reply
+      // lists them (contract v1 §7.1).
+      kListDroppedSites,
     };
     struct PendingReply {
       int client_id = 0;
@@ -134,6 +214,8 @@ class AutomationSession : public TabChannelClient {
       ReplyWork work = ReplyWork::kFilterCookies;
     };
     std::map<int, PendingReply> pending_replies;
+    // kListDroppedSites: the dropped sites, by the internal id.
+    std::map<int, std::vector<std::string>> dropped_sites;
     // URLs of requests Fetch paused on this tab, by requestId, so a response
     // override can be checked against the lane's sites (cookie scope B2).
     // Bounded: past the cap the lowest key goes, which fails closed (an
@@ -175,6 +257,17 @@ class AutomationSession : public TabChannelClient {
   void GrantLane(int id, const base::DictValue& params);
   void RevokeLane(int id, const base::DictValue& params);
   void GrantUnscoped(int id);
+  // Contract v1 §4.5.
+  void SetLaneStatus(int id, const base::DictValue& params);
+  // Contract v1 §4.6.
+  void BindTab(int id, const base::DictValue& params);
+  // Contract v1 §4.8.
+  void ObserveLane(int id, const base::DictValue& params);
+  // Contextual assist (contract v1 §4.7, P1-menus): Magician only, and
+  // only where the host offers it.
+  void HandleProbeContextualAssist(int id);
+  void HandleCaptureContextualAssistTab(int id, const base::DictValue& params);
+  void ReplyControl(int id, base::expected<base::DictValue, std::string> result);
   // False once the lane's grant no longer covers this connection: the lane
   // was revoked, or granted after this connection said hello without its
   // token; or, unscoped, Magician started granting unscoped access after
@@ -254,6 +347,9 @@ class AutomationSession : public TabChannelClient {
   // Magician's lane-less connection: Magican.* lane management only, no
   // tabs.
   bool control_only_ = false;
+  // Set once Magican.observeLane made this connection the lane's observer:
+  // it then only receives trace frames (contract v1 §4.8).
+  std::optional<std::string> observed_lane_;
 
   // Keyed by main session id.
   std::map<std::string, std::unique_ptr<Attachment>> attachments_;

@@ -52,6 +52,7 @@ class AutomationOverlayLaneObserver final
 
   void OnLaneStatusChanged(const automation::LaneStatus& status) override;
   void OnLaneStatusCleared(const std::string& lane) override;
+  void OnLaneRevoked(const std::string& lane) override;
   void OnLaneConnectionsChanged(const std::string& lane, int live) override;
   void OnTabLaneChanged(automation::TabKey tab,
                         const std::optional<std::string>& lane) override;

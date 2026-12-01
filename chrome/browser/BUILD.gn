@@ -1026,6 +1026,8 @@ source_set("core") {
     "global_features.cc",
     "icon_manager.cc",
     "intranet_redirect_detector.cc",
+    "magican_url.cc",
+    "magican_url.h",
     "memory_details.cc",
     "net_benchmarking.cc",
     "platform_util_internal.cc",

@@ -121,18 +121,24 @@ bool FillAddress(const base::FilePath& path, sockaddr_un& address) {
   return true;
 }
 
-// The socket's directory must be ours and closed to everyone else (contract
-// §Endpoint: 0700). It is created if missing.
+// The socket's directory is created 0700 if missing. An existing one, which
+// Magician's own services create with the default mode
+// (host_imessage.rs:58), must be a real directory (not a symlink) owned by
+// this user that nobody else can write: then nobody else can create,
+// replace or remove the socket, and the 0600 socket keeps other users from
+// connecting (contract v1 §1.1; C1 decision on
+// out/proposal-C2-run-dir-mode.md, option A).
 bool PrepareDirectory(const base::FilePath& dir) {
   if (mkdir(dir.value().c_str(), 0700) != 0 && errno != EEXIST) {
-    PLOG(ERROR) << "magican automation: cannot create " << dir;
+    PLOG(ERROR) << "magican automation: cannot create the socket directory";
     return false;
   }
   struct stat info = {};
   if (lstat(dir.value().c_str(), &info) != 0 || !S_ISDIR(info.st_mode) ||
-      info.st_uid != geteuid() || (info.st_mode & 077) != 0) {
-    LOG(ERROR) << "magican automation: " << dir
-               << " must be a directory owned by this user with mode 0700";
+      info.st_uid != geteuid() || (info.st_mode & (S_IWGRP | S_IWOTH)) != 0) {
+    LOG(ERROR) << "magican automation: the socket directory must be a "
+                  "directory owned by this user that group and others "
+                  "cannot write";
     return false;
   }
   return true;
@@ -181,7 +187,9 @@ base::ScopedFD BindAndListen(const base::FilePath& path) {
     PLOG(ERROR) << "magican automation: bind " << path;
     return base::ScopedFD();
   }
-  // The directory is already 0700, so the moment before chmod is harmless.
+  // The socket is 0600 before listen(): until then nothing can connect,
+  // whatever mode the directory has; and every peer is checked by uid and
+  // signature before a byte is read.
   if (chmod(path.value().c_str(), 0600) != 0 ||
       listen(fd.get(), kListenBacklog) != 0) {
     PLOG(ERROR) << "magican automation: listen " << path;

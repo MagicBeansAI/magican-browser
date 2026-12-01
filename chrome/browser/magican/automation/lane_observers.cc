@@ -5,19 +5,23 @@
 #include "chrome/browser/magican/automation/lane_observers.h"
 
 #include <cmath>
-#include <limits>
 #include <utility>
+
+#include "base/notreached.h"
+#include "base/numerics/safe_conversions.h"
 
 namespace magican::automation {
 
 namespace {
 
-// Geometry is stored as floats, so check the range before narrowing.
+// A number stored under `key` that a float holds; ints count too. Client
+// params can carry anything, and converting a double beyond float's range is
+// undefined.
 std::optional<double> FiniteNumber(const base::DictValue& dict,
                                    std::string_view key) {
   std::optional<double> value = dict.FindDouble(key);
   if (!value || !std::isfinite(*value) ||
-      std::abs(*value) > std::numeric_limits<float>::max()) {
+      !base::IsValueInRangeForNumericType<float>(*value)) {
     return std::nullopt;
   }
   return value;
@@ -53,6 +57,69 @@ LaneCommand& LaneCommand::operator=(const LaneCommand&) = default;
 LaneCommand::LaneCommand(LaneCommand&&) = default;
 LaneCommand& LaneCommand::operator=(LaneCommand&&) = default;
 LaneCommand::~LaneCommand() = default;
+
+std::string_view ExecutionControlActionName(ExecutionControlAction action) {
+  switch (action) {
+    case ExecutionControlAction::kStop:
+      return "stop";
+    case ExecutionControlAction::kCancel:
+      return "cancel";
+    case ExecutionControlAction::kResume:
+      return "resume";
+    case ExecutionControlAction::kDone:
+      return "done";
+    case ExecutionControlAction::kKeepTrying:
+      return "keep_trying";
+  }
+  NOTREACHED();
+}
+
+std::optional<ExecutionControlAction> ParseExecutionControlAction(
+    std::string_view name) {
+  for (ExecutionControlAction action :
+       {ExecutionControlAction::kStop, ExecutionControlAction::kCancel,
+        ExecutionControlAction::kResume, ExecutionControlAction::kDone,
+        ExecutionControlAction::kKeepTrying}) {
+    if (ExecutionControlActionName(action) == name) {
+      return action;
+    }
+  }
+  return std::nullopt;
+}
+
+base::DictValue ExecutionControlParams(std::string_view request_id,
+                                       std::string_view lane,
+                                       std::string_view execution_id,
+                                       ExecutionControlAction action) {
+  base::DictValue params;
+  params.Set("requestId", request_id);
+  params.Set("lane", lane);
+  params.Set("executionId", execution_id);
+  params.Set("action", ExecutionControlActionName(action));
+  return params;
+}
+
+std::optional<LaneRunStatus> ParseLaneRunStatus(std::string_view status) {
+  if (status == "running") {
+    return LaneRunStatus::kRunning;
+  }
+  if (status == "waiting_user") {
+    return LaneRunStatus::kWaitingUser;
+  }
+  if (status == "paused") {
+    return LaneRunStatus::kPaused;
+  }
+  if (status == "waiting_children") {
+    return LaneRunStatus::kWaitingChildren;
+  }
+  if (status == "succeeded") {
+    return LaneRunStatus::kSucceeded;
+  }
+  if (status == "failed") {
+    return LaneRunStatus::kFailed;
+  }
+  return std::nullopt;
+}
 
 void FillCommandDetails(const base::DictValue& params, LaneCommand& command) {
   if (const std::string* type = params.FindString("type")) {
@@ -112,11 +179,11 @@ bool LaneObservers::HasCommandObservers() const {
 }
 
 void LaneObservers::SetStatus(LaneStatus status) {
-  const std::string lane = status.lane;
-  LaneStatus& stored =
-      statuses_.insert_or_assign(lane, std::move(status)).first->second;
+  statuses_.insert_or_assign(status.lane, status);
+  // Observers get their own copy: one may set or clear the stored status
+  // while the others are told.
   for (LaneStatusObserver& observer : status_observers_) {
-    observer.OnLaneStatusChanged(stored);
+    observer.OnLaneStatusChanged(status);
   }
 }
 
@@ -126,11 +193,60 @@ const LaneStatus* LaneObservers::GetStatus(const std::string& lane) const {
 }
 
 void LaneObservers::ClearStatus(const std::string& lane) {
-  if (statuses_.erase(lane) == 0) {
+  // A copy: `lane` may be the stored status's own field.
+  const std::string cleared = lane;
+  if (statuses_.erase(cleared) == 0) {
     return;
   }
   for (LaneStatusObserver& observer : status_observers_) {
-    observer.OnLaneStatusCleared(lane);
+    observer.OnLaneStatusCleared(cleared);
+  }
+}
+
+void LaneObservers::SetTraceSink(const std::string& lane, LaneTraceSink* sink) {
+  LaneTraceSink* earlier = nullptr;
+  if (auto it = trace_sinks_.find(lane); it != trace_sinks_.end()) {
+    earlier = it->second;
+  }
+  trace_sinks_.insert_or_assign(lane, sink);
+  if (earlier && earlier != sink) {
+    earlier->EndTrace(lane, /*end_marker=*/false);
+  }
+}
+
+void LaneObservers::RemoveTraceSink(LaneTraceSink* sink) {
+  std::erase_if(trace_sinks_,
+                [sink](const auto& entry) { return entry.second == sink; });
+}
+
+bool LaneObservers::IsObserved(const std::string& lane) const {
+  return trace_sinks_.contains(lane);
+}
+
+void LaneObservers::SendTraceFrame(const std::string& lane,
+                                   std::string_view method,
+                                   base::DictValue params) {
+  if (auto it = trace_sinks_.find(lane); it != trace_sinks_.end()) {
+    it->second->SendTraceFrame(method, std::move(params));
+  }
+}
+
+void LaneObservers::EndTrace(const std::string& lane, bool end_marker) {
+  auto it = trace_sinks_.find(lane);
+  if (it == trace_sinks_.end()) {
+    return;
+  }
+  // Out of the map first: the sink closes, and a lane is observed at most
+  // once.
+  LaneTraceSink* sink = it->second;
+  const std::string ended = lane;
+  trace_sinks_.erase(it);
+  sink->EndTrace(ended, end_marker);
+}
+
+void LaneObservers::NotifyLaneRevoked(const std::string& lane) {
+  for (auto& observer : status_observers_) {
+    observer.OnLaneRevoked(lane);
   }
 }
 
