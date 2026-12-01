@@ -25,6 +25,14 @@ constexpr char kOverlayWorldName[] = "MagicanAutomationOverlay";
 constexpr char kOverlayWorldOrigin[] =
     "chrome-untrusted://magican-automation-overlay";
 
+// P1-signals' page-signals world (chrome_isolated_world_ids.h:44,
+// page_signals_agent.cc:198). It holds the privileged binding that forwards
+// ring decisions from a WhatsApp page (magican.whatsappRing), so a lane
+// owning such a tab must never name it (C1, 1 Dec 22:15; contract §7.2).
+constexpr char kPageSignalsWorldName[] = "MagicanPageSignals";
+constexpr char kPageSignalsWorldOrigin[] =
+    "chrome-untrusted://magican-page-signals";
+
 // An integer exactly as V8 writes one: an optional '-', then digits with no
 // leading zero. Anything V8 might also accept (whitespace, '+', leading
 // zeros) is not canonical and is refused.
@@ -85,8 +93,10 @@ bool WorldGuard::OnEvent(const std::string& session_id,
     // hidden alike.
     const bool extension =
         (origin && (base::StartsWith(*origin, kExtensionOriginPrefix) ||
-                    base::StartsWith(*origin, kOverlayWorldOrigin))) ||
-        (name && *name == kOverlayWorldName);
+                    base::StartsWith(*origin, kOverlayWorldOrigin) ||
+                    base::StartsWith(*origin, kPageSignalsWorldOrigin))) ||
+        (name &&
+         (*name == kOverlayWorldName || *name == kPageSignalsWorldName));
     const std::string* unique = context->FindString("uniqueId");
     SessionContexts& contexts = sessions_[session_id];
     if (std::optional<int> id = context->FindInt("id")) {
