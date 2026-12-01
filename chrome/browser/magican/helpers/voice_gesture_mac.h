@@ -25,6 +25,9 @@ class VoiceGestureTap {
       base::RepeatingCallback<void(VoiceGesture)> emit);
   ~VoiceGestureTap();
 
+  bool IsActive() const;
+  void SetRecording(bool recording);
+
  private:
   VoiceGestureTap(bool right_option,
                   base::RepeatingCallback<void(VoiceGesture)> emit);
@@ -43,6 +46,7 @@ class VoiceGestureTap {
   base::OneShotTimer hold_;
   bool down_ = false;
   bool engaged_ = false;
+  bool recording_ = false;
 };
 
 }  // namespace magican::helpers

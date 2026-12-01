@@ -555,6 +555,7 @@ class SupervisorMac final : public Supervisor {
         checkpoint_surface_(std::move(checkpoint_surface)),
         voice_duty_(std::move(voice_duty)),
         wake_phrase_(std::move(wake_phrase)),
+        right_option_(right_option),
         desktop_duties_(desktop_duties) {
     if (voice_duty_ == "ptt" || voice_duty_ == "speech" ||
         voice_duty_ == "note") {
@@ -568,6 +569,31 @@ class SupervisorMac final : public Supervisor {
     weak_factory_.InvalidateWeakPtrs();
     retry_.Stop();
     StopAttempt();
+  }
+
+  base::DictValue GetGestureMapping() const override {
+    const bool configured = voice_duty_ == "ptt" || voice_duty_ == "speech" ||
+                            voice_duty_ == "note";
+    auto item = base::DictValue()
+                    .Set("id", "desktop-voice-hold")
+                    .Set("label", "Push to talk")
+                    .Set("description", "Start voice capture while held.")
+                    .Set("source", "macOS event tap")
+                    .Set("active", gesture_tap_ && gesture_tap_->IsActive());
+    if (configured) {
+      item.Set("binding",
+               right_option_ ? "Hold Right Option" : "Hold Left Option");
+      if (!gesture_tap_ || !gesture_tap_->IsActive()) {
+        item.Set("note", "Check Accessibility or finish shortcut recording.");
+      }
+    }
+    return item;
+  }
+
+  void SetShortcutRecording(bool recording) override {
+    if (gesture_tap_) {
+      gesture_tap_->SetRecording(recording);
+    }
   }
 
  private:
@@ -659,6 +685,7 @@ class SupervisorMac final : public Supervisor {
   const base::DictValue checkpoint_surface_;
   const std::string voice_duty_;
   const std::string wake_phrase_;
+  const bool right_option_;
   const bool desktop_duties_;
   const scoped_refptr<GestureQueue> gestures_ =
       base::MakeRefCounted<GestureQueue>();
