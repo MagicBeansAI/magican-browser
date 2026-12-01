@@ -68,8 +68,8 @@ class MagicanShellController : public ProfileManagerObserver,
   void RemoveTrayDuty(TrayMenu::DutyId duty);
 
   // Shows `count` pending approvals next to the menu-bar icon, as Desktop's
-  // set_pending_approval_count (tray.rs:775-791) does; zero clears it. A
-  // count of zero clears it; above kMaxShownPendingApprovals it shows as
+  // set_pending_approval_count (tray.rs:775-791) does; zero clears it.
+  // Above kMaxShownPendingApprovals it shows as
   // "999+". Unsigned, as Desktop's u32, so a large count never wraps
   // negative. The count is kept while the item is down and shown when it
   // comes back. UI thread only.
@@ -135,7 +135,9 @@ class MagicanShellController : public ProfileManagerObserver,
   // The shell's own items (Quick Automate, Open App), added by Start().
   TrayMenu::DutyId shell_duty_;
   int pending_approval_count_ = 0;
-  bool tray_menu_open_ = false;
+  // Opens not yet matched by a close: a reopen can arrive before the last
+  // close's posted notification (self r2 M3).
+  int tray_menu_opens_ = 0;
   bool rebuild_pending_ = false;
   ui::Accelerator hotkey_;
   PrefChangeRegistrar profile_pref_registrar_;

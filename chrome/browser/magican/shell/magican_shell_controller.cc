@@ -123,7 +123,8 @@ class TrayMenuModel : public StatusIconMenuModel {
   }
 
  private:
-  // The controller owns the status icon, which owns this model.
+  // The status icon (owned by the StatusTray) owns this model, and the
+  // controller removes the icon before it goes away.
   const raw_ptr<MagicanShellController> controller_;
 };
 
@@ -377,10 +378,10 @@ void MagicanShellController::RebuildMenu() {
   }
   // Never while the menu is open: an open Cocoa menu keeps its items, and
   // StatusIconMac only swaps its model pointer, so a click there would reach
-  // the destroyed model (self r1, Important). Replacing it from inside
-  // ExecuteCommand() is fine: the menu has closed by then, and ActivatedAt()
-  // does not touch the model after the command runs.
-  if (tray_menu_open_) {
+  // the destroyed model (self r1, Important). A rebuild asked for from
+  // ExecuteCommand() waits too, since the menu's close notification is
+  // posted and arrives after the command; it runs once that lands.
+  if (tray_menu_opens_ > 0) {
     rebuild_pending_ = true;
     return;
   }
@@ -402,12 +403,14 @@ void MagicanShellController::RebuildMenu() {
 }
 
 void MagicanShellController::OnTrayMenuOpened() {
-  tray_menu_open_ = true;
+  ++tray_menu_opens_;
 }
 
 void MagicanShellController::OnTrayMenuClosed() {
-  tray_menu_open_ = false;
-  if (rebuild_pending_) {
+  if (tray_menu_opens_ > 0) {
+    --tray_menu_opens_;
+  }
+  if (tray_menu_opens_ == 0 && rebuild_pending_) {
     rebuild_pending_ = false;
     // Not from inside the closing model's callback, which the rebuild
     // destroys.
@@ -438,6 +441,10 @@ void MagicanShellController::HideStatusIcon() {
     return;
   }
   status_icon_->RemoveObserver(this);
+  // The icon's menu goes with it, and its close notification may never
+  // come; a later Start() must not find the menu "open" (self r2 M1).
+  tray_menu_opens_ = 0;
+  rebuild_pending_ = false;
   // Clear the raw_ptr before the icon is destroyed.
   StatusIcon* status_icon = status_icon_;
   status_icon_ = nullptr;
