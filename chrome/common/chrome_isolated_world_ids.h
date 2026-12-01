@@ -24,10 +24,20 @@ enum ChromeIsolatedWorldIDs {
   ISOLATED_WORLD_ID_APPLESCRIPT,
 #endif  // BUILDFLAG(IS_MAC)
 
+#if !BUILDFLAG(IS_ANDROID)
+  ISOLATED_WORLD_ID_MAGICAN_OVERLAY,
+#endif
+
   // Numbers for isolated worlds for extensions are set in
   // extensions/renderer/script_injection.cc, and are are greater than or equal
   // to this number.
   ISOLATED_WORLD_ID_EXTENSIONS
 };
 // LINT.ThenChange(//chrome/android/java/src/org/chromium/chrome/browser/common/ChromeIsolatedWorldIds.java)
+#if !BUILDFLAG(IS_ANDROID)
+inline constexpr char kMagicanOverlayWorldName[] = "MagicanAutomationOverlay";
+inline constexpr char kMagicanOverlayWorldOrigin[] =
+    "chrome-untrusted://magican-automation-overlay";
+#endif
+
 #endif  // CHROME_COMMON_CHROME_ISOLATED_WORLD_IDS_H_

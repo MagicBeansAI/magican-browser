@@ -30,6 +30,7 @@ grit("resources") {
     "//components/security_interstitials/core/common/resources/interstitial_common.css",
     "//components/security_interstitials/core/common/resources/interstitial_core.css",
     "//ui/webui/resources/images/extension.svg",
+    "resources/magican/automation_overlay.js",
     "resources/plugins/blocked_plugin.html",
     "resources/plugins/disabled_plugin.html",
     "resources/plugins/pdf_plugin.html",
@@ -428,6 +429,12 @@ static_library("renderer") {
       "indigo/indigo_agent.h",
       "indigo/onboarding_agent.cc",
       "indigo/onboarding_agent.h",
+      "magican/automation_overlay_agent.cc",
+      "magican/automation_overlay_agent.h",
+    ]
+    deps += [
+      "//ui/base",
+      "//url",
     ]
   }
 
