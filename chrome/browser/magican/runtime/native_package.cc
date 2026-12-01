@@ -21,7 +21,6 @@
 #include "base/threading/scoped_blocking_call.h"
 #include "build/build_config.h"
 #include "chrome/browser/magican/runtime/tool_runner.h"
-#include "chrome/browser/magican/settings/settings_document.h"
 #include "crypto/hash.h"
 
 namespace magican::runtime {
@@ -113,6 +112,47 @@ base::expected<void, std::string> RunPackageInstaller(
 }
 
 }  // namespace
+
+std::optional<std::string> CargoPackageVersion(std::string_view cargo_toml) {
+  bool in_package = false;
+  for (std::string_view line :
+       base::SplitStringPiece(cargo_toml, "\n", base::TRIM_WHITESPACE,
+                              base::SPLIT_WANT_NONEMPTY)) {
+    if (line.starts_with('#')) {
+      continue;
+    }
+    if (line.starts_with('[')) {
+      in_package = line == "[package]";
+      continue;
+    }
+    if (!in_package || !line.starts_with("version")) {
+      continue;
+    }
+    std::string_view rest = base::TrimWhitespaceASCII(
+        line.substr(std::string_view("version").size()), base::TRIM_LEADING);
+    if (!rest.starts_with('=')) {
+      continue;  // version.workspace = true, version-foo, ...
+    }
+    rest = base::TrimWhitespaceASCII(rest.substr(1), base::TRIM_LEADING);
+    if (!rest.starts_with('"')) {
+      return std::nullopt;
+    }
+    rest.remove_prefix(1);
+    const size_t end = rest.find('"');
+    if (end == std::string_view::npos || end == 0) {
+      return std::nullopt;
+    }
+    const std::string_view version = rest.substr(0, end);
+    // A version has no escapes or control characters; refuse anything else.
+    for (char c : version) {
+      if (c == '\\' || base::IsAsciiControl(c)) {
+        return std::nullopt;
+      }
+    }
+    return std::string(version);
+  }
+  return std::nullopt;
+}
 
 std::optional<PackageManifest> ParsePackageManifest(std::string_view yaml) {
   std::optional<std::string> name, version, target, signing;
@@ -439,12 +479,12 @@ base::expected<std::pair<std::string, bool>, std::string> PackageSummary(
         return base::unexpected(base::StrCat(
             {"Could not inspect source checkout: ", cargo.value()}));
       }
-      const std::optional<settings::SettingsValue> version =
-          settings::ReadSettingsValue(contents, "package", "version");
-      if (!version || !version->is_string) {
+      std::optional<std::string> version = CargoPackageVersion(contents);
+      if (!version) {
         return base::unexpected("Source checkout has no package version");
       }
-      return std::make_pair(version->text, InstallPrefixPreExists(prefix));
+      return std::make_pair(std::move(*version),
+                            InstallPrefixPreExists(prefix));
     }
     case PackageSourceKind::kInstalled: {
       base::expected<PackageManifest, std::string> manifest =

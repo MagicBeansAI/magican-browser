@@ -94,6 +94,11 @@ bool ContainerRuntimeAvailable(ContainerCli& cli) {
 base::expected<void, std::string> SaveSelectedConfig(
     const Context& context,
     const RuntimeConfig& next) {
+  // Checked again here: the owner may have changed during the health waits
+  // since the command was admitted (self r1 m5).
+  if (!BrowserOwnsRuntimeLifecycle(context.support)) {
+    return base::unexpected(kNotOwner);
+  }
   const base::FilePath path =
       settings::ConfigPathForHome(context.facts.home, "macos");
   if (path.empty()) {
@@ -433,6 +438,9 @@ SetupResult FinishNativeSetup(const NativeInstall& install,
     }
   }
   const base::FilePath home = HomeDirectory();
+  if (!BrowserOwnsRuntimeLifecycle(SupportDirectory(home))) {
+    return base::unexpected(Fail(emit, kNotOwner));
+  }
   if (auto written = WriteInstallManifest(
           InstallManifestPath(home),
           NativeInstallManifest(Iso8601(base::Time::Now()), install.prefix,

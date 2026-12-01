@@ -41,6 +41,27 @@ std::string Sha256Hex(std::string_view data) {
   return base::HexEncode(crypto::hash::Sha256(data));
 }
 
+// Self r1 of slice 3, Important: the real magician/Cargo.toml has headers
+// the settings parser cannot read; only [package].version matters.
+TEST(MagicanNativePackage, ReadsTheCargoPackageVersion) {
+  EXPECT_EQ(CargoPackageVersion(
+                "[package]\nname = \"magician\"\nversion = \"0.8.44\"\n"
+                "edition = \"2021\"\n\n"
+                "[target.'cfg(target_os = \"macos\")'.dependencies]\n"
+                "objc2 = \"0.5\"\n"),
+            "0.8.44");
+  // The first [package] version only; other tables' versions are ignored.
+  EXPECT_EQ(CargoPackageVersion("[dependencies]\nversion = \"9\"\n"
+                                "[package]\n  version  =  \"1.2.3\" # c\n"),
+            "1.2.3");
+  EXPECT_FALSE(CargoPackageVersion("[package]\nname = \"x\"\n"));
+  EXPECT_FALSE(CargoPackageVersion("[package]\nversion.workspace = true\n"));
+  EXPECT_FALSE(CargoPackageVersion("[package]\nversion = 3\n"));
+  EXPECT_FALSE(CargoPackageVersion("[package]\nversion = \"\"\n"));
+  EXPECT_FALSE(CargoPackageVersion("[package]\nversion = \"1\\n\"\n"));
+  EXPECT_FALSE(CargoPackageVersion("version = \"1.0\"\n"));
+}
+
 TEST(MagicanNativePackage, ParsesTheReleaseManifest) {
   const std::optional<PackageManifest> manifest =
       ParsePackageManifest(kManifest);

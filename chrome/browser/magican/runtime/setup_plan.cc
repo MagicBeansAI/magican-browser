@@ -137,6 +137,9 @@ std::string_view SetupStepName(SetupStep step) {
   return "CheckingPrerequisites";
 }
 
+constexpr char kContainerSetupUnavailable[] =
+    "Container setup is not available in Magican Browser yet";
+
 base::DictValue PlacementOption(SetupPlacement placement,
                                 std::string_view label,
                                 std::string_view description,
@@ -355,7 +358,9 @@ base::DictValue SetupOptionsValue(const RuntimeConfig& config,
       "Run the Linux backend image and keep its data and credentials on this "
       "computer. macOS can set up its runtime; Linux and Windows require "
       "Docker to be running first.",
-      true, std::nullopt, !native.available));
+      // Container creation is not ported yet (approve refuses it), so the
+      // option is shown but unavailable rather than a dead end (self r1 m1).
+      false, std::string(kContainerSetupUnavailable), false));
   placements.Append(PlacementOption(
       SetupPlacement::kExistingLocal, "Connect to a local container",
       "Connect to a Linux backend container already listening on this "

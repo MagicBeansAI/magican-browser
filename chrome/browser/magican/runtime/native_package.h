@@ -117,6 +117,13 @@ bool InstallPrefixPreExists(const base::FilePath& prefix);
 
 // package_summary (native_runtime.rs:235-265): the version, and whether an
 // existing native backend is replaced. Blocking.
+// The `version` of Cargo.toml's [package] table, as a plain basic string.
+// A narrow line reader, not a TOML parser: magician/Cargo.toml has headers
+// like [target.'cfg(target_os = "macos")'.dependencies] that the settings
+// parser cannot read, which made every source-checkout setup fail (self r1,
+// Important). nullopt when the table or a plain quoted version is missing.
+std::optional<std::string> CargoPackageVersion(std::string_view cargo_toml);
+
 base::expected<std::pair<std::string, bool>, std::string> PackageSummary(
     const PackageSource& source,
     const base::FilePath& prefix);

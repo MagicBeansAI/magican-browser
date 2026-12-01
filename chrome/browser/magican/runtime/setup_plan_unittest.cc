@@ -250,8 +250,11 @@ TEST(MagicanSetupPlan, OptionsShape) {
   EXPECT_FALSE(*native.FindBool("recommended"));
   const base::DictValue& managed = (*placements)[1].GetDict();
   EXPECT_EQ(*managed.FindString("id"), "managed_container");
-  EXPECT_TRUE(*managed.FindBool("recommended"));
-  EXPECT_TRUE(managed.Find("unavailable_reason")->is_none());
+  // Shown but unavailable until container creation is ported (self r1 m1).
+  EXPECT_FALSE(*managed.FindBool("available"));
+  EXPECT_FALSE(*managed.FindBool("recommended"));
+  EXPECT_EQ(*managed.FindString("unavailable_reason"),
+            "Container setup is not available in Magican Browser yet");
   EXPECT_EQ(*(*placements)[2].GetDict().FindString("id"), "existing_local");
   EXPECT_EQ(*(*placements)[3].GetDict().FindString("id"), "remote");
 
