@@ -255,6 +255,7 @@ MagicanSidePanelCoordinator::ParseBindTicketRequest(const GURL& ui_origin,
                                                     const GURL& committed) {
   constexpr std::string_view kPrefix = "bind=";
   constexpr std::string_view kGeneration = "&gen=";
+  constexpr std::string_view kNonce = "&nonce=";
   if (!IsAllowedNavigationUrl(ui_origin, committed) ||
       (committed.path() != kSidePanelPath &&
        committed.path() != "/side-panel/")) {
@@ -270,8 +271,19 @@ MagicanSidePanelCoordinator::ParseBindTicketRequest(const GURL& ui_origin,
     return std::nullopt;
   }
   const std::string_view tab_digits = rest.substr(0, split);
-  const std::string_view generation_digits =
-      rest.substr(split + kGeneration.size());
+  const std::string_view after_tab = rest.substr(split + kGeneration.size());
+  const size_t nonce_split = after_tab.find(kNonce);
+  if (nonce_split == std::string_view::npos) {
+    return std::nullopt;
+  }
+  const std::string_view generation_digits = after_tab.substr(0, nonce_split);
+  const std::string_view nonce = after_tab.substr(nonce_split + kNonce.size());
+  if (nonce.size() < 8 || nonce.size() > 64 ||
+      !std::ranges::all_of(nonce, [](char c) {
+        return base::IsAsciiAlphaNumeric(c) || c == '_' || c == '-';
+      })) {
+    return std::nullopt;
+  }
   auto is_decimal = [](std::string_view digits) {
     return !digits.empty() && (digits == "0" || digits.front() != '0') &&
            std::ranges::all_of(digits, base::IsAsciiDigit<char>);
@@ -282,6 +294,7 @@ MagicanSidePanelCoordinator::ParseBindTicketRequest(const GURL& ui_origin,
       !base::StringToUint64(generation_digits, &request.generation)) {
     return std::nullopt;
   }
+  request.nonce = std::string(nonce);
   return request;
 }
 
@@ -313,21 +326,25 @@ bool MagicanSidePanelCoordinator::PanelHasSubframe() {
     return false;
   }
   bool has_subframe = false;
-  contents->GetPrimaryMainFrame()->ForEachRenderFrameHost(
-      [&](content::RenderFrameHost* each) {
-        if (each->GetParent()) {
-          has_subframe = true;
-        }
-      });
+  content::RenderFrameHost* const main_frame = contents->GetPrimaryMainFrame();
+  main_frame->ForEachRenderFrameHost([&](content::RenderFrameHost* each) {
+    if (each != main_frame) {
+      has_subframe = true;
+    }
+  });
   return has_subframe;
 }
 
 // static
 std::string MagicanSidePanelCoordinator::BindTicketMessage(
     int tab_id,
-    std::string_view ticket) {
+    std::string_view ticket,
+    std::string_view nonce) {
   base::DictValue message;
   message.Set("type", "magican.bindTicket");
+  if (!nonce.empty()) {
+    message.Set("nonce", nonce);
+  }
   if (ticket.empty()) {
     message.Set("tabId", 0);
     message.Set("ticket", base::Value());
@@ -617,14 +634,14 @@ void MagicanSidePanelCoordinator::RenderFrameCreated(
   // A change in the panel's frame tree cancels the armed approval (re-check,
   // Important): a child that took input and then went away must not leave
   // it behind.
-  if (render_frame_host && render_frame_host->GetParent()) {
+  if (render_frame_host && render_frame_host->GetParentOrOuterDocument()) {
     click_.reset();
   }
 }
 
 void MagicanSidePanelCoordinator::RenderFrameDeleted(
     content::RenderFrameHost* render_frame_host) {
-  if (render_frame_host && render_frame_host->GetParent()) {
+  if (render_frame_host && render_frame_host->GetParentOrOuterDocument()) {
     click_.reset();
   }
 }
@@ -640,6 +657,9 @@ void MagicanSidePanelCoordinator::HandleBindTicketRequest(
     return;
   }
   const url::Origin ui_origin = url::Origin::Create(GetUiOrigin());
+  // Parsed first so even a denial echoes the request's nonce.
+  const std::optional<BindTicketRequest> requested =
+      ParseBindTicketRequest(GetUiOrigin(), navigation_handle->GetURL());
   // The activation must be the panel document's own (Important 1): with no
   // subframe in the panel, no other frame can have lent it. The request
   // must also be initiated by the UI origin (self r2 M1).
@@ -664,8 +684,6 @@ void MagicanSidePanelCoordinator::HandleBindTicketRequest(
     // The page names the tab and document generation it displayed. All
     // three must agree: the request, the armed approval and what the tab
     // shows now (self r2 M1; re-check, Critical).
-    const std::optional<BindTicketRequest> requested =
-        ParseBindTicketRequest(GetUiOrigin(), navigation_handle->GetURL());
     if (now && profile && requested && requested->tab_id == click->tab_id &&
         requested->generation == click->generation &&
         now->tab_id == click->tab_id && now->generation == click->generation &&
@@ -680,8 +698,8 @@ void MagicanSidePanelCoordinator::HandleBindTicketRequest(
   // the page no bind was approved.
   content::MessagePortProvider::PostMessageToFrame(
       frame->GetPage(), &ui_origin, &ui_origin,
-      blink::WebMessagePayload(
-          base::UTF8ToUTF16(BindTicketMessage(tab_id, ticket))));
+      blink::WebMessagePayload(base::UTF8ToUTF16(BindTicketMessage(
+          tab_id, ticket, requested ? requested->nonce : std::string()))));
 }
 
 void MagicanSidePanelCoordinator::UpdateTabFragment() {

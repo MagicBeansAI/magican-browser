@@ -80,14 +80,17 @@ class MagicanSidePanelCoordinator : public TabStripModelObserver,
   static bool IsAllowedNavigationUrl(const GURL& ui_origin, const GURL& url);
 
   // A bind request names the tab and the document generation the page
-  // displayed: "bind=<tab>&gen=<generation>" (contract v1 §4.6, amendment 7).
+  // displayed, and a non-secret correlation nonce the reply echoes:
+  // "bind=<tab>&gen=<generation>&nonce=<nonce>" (contract v1 §4.6,
+  // amendment 7; A's request, 2 Dec 02:20).
   struct BindTicketRequest {
     int tab_id = 0;
     uint64_t generation = 0;
+    std::string nonce;
   };
   // The request in `committed` when it is the panel page on the UI origin
-  // with a well-formed "bind=<positive int>&gen=<int>" ref; nullopt
-  // otherwise.
+  // with a well-formed "bind=<positive int>&gen=<int>&nonce=<8-64 of
+  // [0-9A-Za-z_-]>" ref, in that order and nothing else; nullopt otherwise.
   static std::optional<BindTicketRequest> ParseBindTicketRequest(
       const GURL& ui_origin,
       const GURL& committed);
@@ -102,10 +105,14 @@ class MagicanSidePanelCoordinator : public TabStripModelObserver,
 
   // The message the panel page receives for its bind request (contract v1
   // §4.6, amendment 7): {"type":"magican.bindTicket","tabId":<int>,
-  // "ticket":"<32 hex>"}, or "tabId":0,"ticket":null when no ticket was
-  // issued. Delivered only by postMessage to the panel's own document, never
-  // in a URL (swap-X3-C2-bindticket-r1, Critical 2).
-  static std::string BindTicketMessage(int tab_id, std::string_view ticket);
+  // "ticket":"<32 hex>","nonce":"<request's nonce>"}, or "tabId":0,
+  // "ticket":null when no ticket was issued. "nonce" is present whenever
+  // the request carried a valid one. Delivered only by postMessage to the
+  // panel's own document, never in a URL (swap-X3-C2-bindticket-r1,
+  // Critical 2).
+  static std::string BindTicketMessage(int tab_id,
+                                       std::string_view ticket,
+                                       std::string_view nonce);
 
   // The URL to load so the panel's committed `/side-panel` page carries
   // `#<fragment>`, or nullopt when nothing should be pushed: the committed

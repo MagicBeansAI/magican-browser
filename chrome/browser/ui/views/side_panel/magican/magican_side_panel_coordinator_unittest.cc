@@ -157,12 +157,16 @@ TEST(MagicanSidePanelCoordinatorTest, RecognisesTheBindTicketRequest) {
   const GURL ui_origin("http://127.0.0.1:3002");
   const std::optional<MagicanSidePanelCoordinator::BindTicketRequest> request =
       MagicanSidePanelCoordinator::ParseBindTicketRequest(
-          ui_origin, GURL("http://127.0.0.1:3002/side-panel#bind=42&gen=7"));
+          ui_origin,
+          GURL(
+              "http://127.0.0.1:3002/side-panel#bind=42&gen=7&nonce=a1b2c3d4"));
   ASSERT_TRUE(request);
   EXPECT_EQ(42, request->tab_id);
   EXPECT_EQ(7u, request->generation);
+  EXPECT_EQ("a1b2c3d4", request->nonce);
   EXPECT_TRUE(MagicanSidePanelCoordinator::ParseBindTicketRequest(
-      ui_origin, GURL("http://127.0.0.1:3002/side-panel/#bind=7&gen=0")));
+      ui_origin,
+      GURL("http://127.0.0.1:3002/side-panel/#bind=7&gen=0&nonce=A_b-1234Z")));
   for (const char* url : {
            "http://127.0.0.1:3002/side-panel#bind",
            "http://127.0.0.1:3002/side-panel#bind=42",
@@ -173,6 +177,11 @@ TEST(MagicanSidePanelCoordinatorTest, RecognisesTheBindTicketRequest) {
            "http://127.0.0.1:3002/side-panel#bind=042&gen=3",
            "http://127.0.0.1:3002/side-panel#bind=4x&gen=3",
            "http://127.0.0.1:3002/side-panel#bind=99999999999&gen=3",
+           "http://127.0.0.1:3002/side-panel#bind=4&gen=3",
+           "http://127.0.0.1:3002/side-panel#bind=4&gen=3&nonce=short",
+           "http://127.0.0.1:3002/side-panel#bind=4&gen=3&nonce=has.dot1",
+           "http://127.0.0.1:3002/side-panel#bind=4&gen=3&nonce=abcdefgh&x=1",
+           "http://127.0.0.1:3002/side-panel#bind=4&nonce=abcdefgh&gen=3",
            "http://127.0.0.1:3002/side-panel#bind=4&gen=3&x=1",
            "http://127.0.0.1:3002/side-panel#tab=4&gen=3",
            "http://127.0.0.1:3002/login#bind=4&gen=3",
@@ -196,10 +205,15 @@ TEST(MagicanSidePanelCoordinatorTest, AppendsTheDocumentGenerationToATab) {
 // swap-X3-C2-bindticket-r1, Critical 2: the ticket reaches the page in a
 // postMessage, never in a URL.
 TEST(MagicanSidePanelCoordinatorTest, FormatsTheBindTicketMessage) {
-  EXPECT_EQ(R"({"tabId":42,"ticket":"0123456789abcdef0123456789abcdef",)"
+  EXPECT_EQ(R"({"nonce":"a1b2c3d4","tabId":42,)"
+            R"("ticket":"0123456789abcdef0123456789abcdef",)"
             R"("type":"magican.bindTicket"})",
             MagicanSidePanelCoordinator::BindTicketMessage(
-                42, "0123456789abcdef0123456789abcdef"));
+                42, "0123456789abcdef0123456789abcdef", "a1b2c3d4"));
+  // A denial echoes the nonce too.
+  EXPECT_EQ(R"({"nonce":"a1b2c3d4","tabId":0,"ticket":null,)"
+            R"("type":"magican.bindTicket"})",
+            MagicanSidePanelCoordinator::BindTicketMessage(42, "", "a1b2c3d4"));
   EXPECT_EQ(R"({"tabId":0,"ticket":null,"type":"magican.bindTicket"})",
-            MagicanSidePanelCoordinator::BindTicketMessage(42, ""));
+            MagicanSidePanelCoordinator::BindTicketMessage(42, "", ""));
 }
