@@ -61,6 +61,14 @@ class MagicanQuickBox : public content::WebContentsDelegate,
   MagicanQuickBox& operator=(const MagicanQuickBox&) = delete;
   ~MagicanQuickBox() override;
 
+  // The box hosting `web_contents`, or null.
+  static MagicanQuickBox* FromWebContents(content::WebContents* web_contents);
+
+  // Called by the box's navigation throttle for every main-frame document
+  // navigation, at start (`is_start`) and at each redirect. Returns false to
+  // cancel; an http(s) URL that is not /hud then continues in a browser tab.
+  bool AllowNavigation(content::NavigationHandle& handle, bool is_start);
+
   // Shows the box, or hides it if it is showing.
   void Toggle();
   void Show();

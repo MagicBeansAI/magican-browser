@@ -26,6 +26,7 @@
 #include "content/public/browser/page_navigator.h"
 #include "content/public/browser/render_frame_host.h"
 #include "content/public/browser/web_contents.h"
+#include "content/public/browser/web_contents_user_data.h"
 #include "third_party/skia/include/core/SkColor.h"
 #include "ui/base/page_transition_types.h"
 #include "ui/base/ui_base_types.h"
@@ -101,9 +102,68 @@ class QuickBoxFileSelectListener : public content::FileSelectListener {
   bool closed_ = false;
 };
 
+// Marks the box's WebContents so its navigation throttle can find the box.
+class QuickBoxTag : public content::WebContentsUserData<QuickBoxTag> {
+ public:
+  QuickBoxTag(const QuickBoxTag&) = delete;
+  QuickBoxTag& operator=(const QuickBoxTag&) = delete;
+  ~QuickBoxTag() override = default;
+
+  MagicanQuickBox* box() const { return box_.get(); }
+
+ private:
+  friend class content::WebContentsUserData<QuickBoxTag>;
+
+  QuickBoxTag(content::WebContents* contents,
+              base::WeakPtr<MagicanQuickBox> box)
+      : content::WebContentsUserData<QuickBoxTag>(*contents),
+        box_(std::move(box)) {}
+
+  base::WeakPtr<MagicanQuickBox> box_;
+
+  WEB_CONTENTS_USER_DATA_KEY_DECL();
+};
+
+WEB_CONTENTS_USER_DATA_KEY_IMPL(QuickBoxTag);
+
 }  // namespace
 
 MagicanQuickBox::MagicanQuickBox(Profile* profile) : profile_(profile) {}
+
+// static
+MagicanQuickBox* MagicanQuickBox::FromWebContents(
+    content::WebContents* web_contents) {
+  QuickBoxTag* tag =
+      web_contents ? QuickBoxTag::FromWebContents(web_contents) : nullptr;
+  return tag ? tag->box() : nullptr;
+}
+
+bool MagicanQuickBox::AllowNavigation(content::NavigationHandle& handle,
+                                      bool is_start) {
+  const GURL& url = handle.GetURL();
+  if (!handle.IsRendererInitiated()) {
+    // The box's own loads: about:blank to go quiet, and magican://hud, whose
+    // URL here is already the alias's resolution and so fixes the UI origin.
+    if (url.IsAboutBlank()) {
+      return true;
+    }
+    if (is_start && IsHudPath(url)) {
+      hud_origin_ = url::Origin::Create(url);
+      return true;
+    }
+  }
+  if (IsHudUrl(url)) {
+    return true;
+  }
+  // Anything else never commits in the box. An http(s) page continues in a
+  // tab; posted, since this runs inside the navigation.
+  if (handle.IsInPrimaryMainFrame() && url.SchemeIsHTTPOrHTTPS()) {
+    base::SequencedTaskRunner::GetCurrentDefault()->PostTask(
+        FROM_HERE, base::BindOnce(&MagicanQuickBox::OpenInBrowser,
+                                  weak_factory_.GetWeakPtr(), url));
+  }
+  return false;
+}
 
 MagicanQuickBox::~MagicanQuickBox() {
   widget_observation_.Reset();
@@ -376,6 +436,8 @@ void MagicanQuickBox::EnsureWebContents() {
   params.main_frame_name = kFrameName;
   web_contents_ = content::WebContents::Create(params);
   web_contents_->SetDelegate(this);
+  QuickBoxTag::CreateForWebContents(web_contents_.get(),
+                                    weak_factory_.GetWeakPtr());
   // /hud draws its own rounded panel on a transparent stage.
   views::WebContentsSetBackgroundColor::CreateForWebContentsWithColor(
       web_contents_.get(), SK_ColorTRANSPARENT);

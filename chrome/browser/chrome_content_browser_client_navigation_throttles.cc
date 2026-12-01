@@ -171,6 +171,7 @@
 
 #if BUILDFLAG(IS_MAC)
 #include "chrome/browser/mac/auth_session_request.h"
+#include "chrome/browser/magican/shell/magican_quick_box_navigation_throttle.h"
 #endif  // BUILDFLAG(IS_MAC)
 
 #if BUILDFLAG(ENABLE_OFFLINE_PAGES)
@@ -636,6 +637,11 @@ void CreateAndAddChromeThrottlesForNavigation(
   glic::GlicGuestNavigationThrottle::MaybeCreateAndAdd(registry);
 
   pwc::PwcNavigationThrottle::MaybeCreateAndAdd(registry);
+
+#if BUILDFLAG(IS_MAC)
+  // Magican: the menu-bar quick box only ever commits /hud.
+  magican::shell::MaybeAddQuickBoxNavigationThrottle(registry);
+#endif
 }
 
 void CreateAndAddChromeThrottlesForCommitWithoutUrlLoader(
@@ -654,6 +660,10 @@ void CreateAndAddChromeThrottlesForCommitWithoutUrlLoader(
   pwc::PwcNavigationThrottle::MaybeCreateAndAdd(registry);
 
   glic::GlicGuestNavigationThrottle::MaybeCreateAndAdd(registry);
+
+#if BUILDFLAG(IS_MAC)
+  magican::shell::MaybeAddQuickBoxNavigationThrottle(registry);
+#endif
 
 #if !BUILDFLAG(ENABLE_EXTENSIONS_CORE) && BUILDFLAG(ENABLE_GUEST_VIEW)
   guest_view::MaybeCreateAndAddSlimWebViewNavigationThrottle(registry);
