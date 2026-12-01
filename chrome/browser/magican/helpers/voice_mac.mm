@@ -439,43 +439,38 @@ Message VoiceSessionMac::Handle(const Message& request) {
     } else if (*gesture == "cancel") {
       command.Set("method", "cancel");
     }
-  } else {
-    (name == "voice.wake.arm" && params.size() == 2 && *duty_ == Duty::kWake) {
-      const std::string* phrase = params.FindString("phrase");
-      if (!phrase || phrase->empty() || phrase->size() > 128) {
-        return Error(request, "invalid_wake_phrase");
-      }
-      if (MicrophoneStatus() != AVAuthorizationStatusAuthorized) {
-        return Error(request, "microphone_not_granted");
-      }
-      NSURL* model = [NSBundle.mainBundle.resourceURL
-          URLByAppendingPathComponent:@"vosk-model"
-                          isDirectory:YES];
-      command.Set("method", "arm_wake");
-      command.Set("phrase", *phrase);
-      command.Set("model_dir", base::SysNSStringToUTF8(model.path));
+  } else if (name == "voice.wake.arm" && params.size() == 2 &&
+             *duty_ == Duty::kWake) {
+    const std::string* phrase = params.FindString("phrase");
+    if (!phrase || phrase->empty() || phrase->size() > 128) {
+      return Error(request, "invalid_wake_phrase");
     }
-  }
-  else if (name == "voice.wake.disarm" && params.size() == 1 &&
-           *duty_ == Duty::kWake) {
+    if (MicrophoneStatus() != AVAuthorizationStatusAuthorized) {
+      return Error(request, "microphone_not_granted");
+    }
+    NSURL* model = [NSBundle.mainBundle.resourceURL
+        URLByAppendingPathComponent:@"vosk-model"
+                        isDirectory:YES];
+    command.Set("method", "arm_wake");
+    command.Set("phrase", *phrase);
+    command.Set("model_dir", base::SysNSStringToUTF8(model.path));
+  } else if (name == "voice.wake.disarm" && params.size() == 1 &&
+             *duty_ == Duty::kWake) {
     command.Set("method", "disarm_wake");
-  }
-  else if (name == "voice.ptt.engage" && params.size() == 2 &&
-           *duty_ == Duty::kPtt) {
+  } else if (name == "voice.ptt.engage" && params.size() == 2 &&
+             *duty_ == Duty::kPtt) {
     auto half_duplex = params.FindBool("half_duplex");
     if (!half_duplex || MicrophoneStatus() != AVAuthorizationStatusAuthorized) {
       return Error(request, "microphone_not_granted");
     }
     command.Set("method", "engage");
     command.Set("half_duplex", *half_duplex);
-  }
-  else if (name == "voice.ptt.release" && params.size() == 1 &&
-           *duty_ == Duty::kPtt) {
+  } else if (name == "voice.ptt.release" && params.size() == 1 &&
+             *duty_ == Duty::kPtt) {
     command.Set("method", "release");
-  }
-  else if ((*duty_ == Duty::kPtt || *duty_ == Duty::kPlayback ||
-            *duty_ == Duty::kWake) &&
-           base::StartsWith(name, "voice.output.")) {
+  } else if ((*duty_ == Duty::kPtt || *duty_ == Duty::kPlayback ||
+              *duty_ == Duty::kWake) &&
+             base::StartsWith(name, "voice.output.")) {
     if (name == "voice.output.audio" && params.size() == 2) {
       const std::string* pcm = params.FindString("pcm");
       if (!pcm || pcm->empty() || pcm->size() > 28'000) {
