@@ -103,13 +103,17 @@ source_set("automation") {
       "Security.framework",
     ]
   }
-  public_deps = [ ":core" ]
+  public_deps = [
+    ":core",
+
+    # browser_automation_host.h includes menus_bridge.h.
+    "//chrome/browser/magican/menus",
+  ]
   deps = [
     "//base",
     "//base/version_info",
     "//chrome/browser:browser_process",
     "//chrome/browser/lifetime:termination_notification",
-    "//chrome/browser/magican/menus",
     "//chrome/browser/profiles:profile",
     "//chrome/browser/profiles:profile_manager",
     "//chrome/browser/ui/browser_window",
