@@ -1,0 +1,130 @@
+// Copyright 2026 The Chromium Authors
+// Use of this source code is governed by a BSD-style license that can be
+// found in the LICENSE file.
+
+#ifndef CHROME_BROWSER_MAGICAN_RUNTIME_PORT_CHECK_H_
+#define CHROME_BROWSER_MAGICAN_RUNTIME_PORT_CHECK_H_
+
+#include <stdint.h>
+
+#include <optional>
+#include <string>
+#include <string_view>
+#include <utility>
+#include <vector>
+
+#include "base/containers/span.h"
+#include "base/functional/function_ref.h"
+#include "base/values.h"
+#include "chrome/browser/magican/runtime/runtime_status.h"
+
+namespace magican::runtime {
+
+// PortConflict (port_check.rs:12-20). The page sees it as JSON.
+struct PortConflict {
+  PortConflict();
+  PortConflict(uint16_t port,
+               std::optional<uint32_t> pid,
+               std::optional<std::string> process_name,
+               bool is_own_container);
+  PortConflict(const PortConflict&);
+  PortConflict(PortConflict&&);
+  PortConflict& operator=(const PortConflict&);
+  PortConflict& operator=(PortConflict&&);
+  ~PortConflict();
+
+  uint16_t port = 0;
+  std::optional<uint32_t> pid;
+  std::optional<std::string> process_name;
+  // The holder looks like the app's own container (stale or zombie).
+  bool is_own_container = false;
+};
+
+using PortConflicts = std::vector<PortConflict>;
+
+// ContainerConfig's host ports (container/mod.rs:132-135): Magician's,
+// then Magicutor's.
+std::vector<uint16_t> ContainerHostPorts(const RuntimeConfig& config);
+
+// Absolute tools; Tauri finds `lsof`, `ps` and `kill` on PATH.
+inline constexpr char kLsofPath[] = "/usr/sbin/lsof";
+inline constexpr char kPsPath[] = "/bin/ps";
+inline constexpr char kKillPath[] = "/bin/kill";
+
+// argv after the program (port_check.rs:86-87,106-107,124-136).
+std::vector<std::string> LsofArgs(uint16_t port);
+std::vector<std::string> PsArgs(uint32_t pid);
+std::vector<std::string> KillArgs(uint32_t pid, bool force);
+
+// identify_port_holder_unix: the first stdout line, trimmed, as a u32.
+std::optional<uint32_t> ParseLsofPid(std::string_view out);
+
+// get_process_name: stdout trimmed, when not empty.
+std::optional<std::string> ParseProcessName(std::string_view out);
+
+// check_ports' is_own test (port_check.rs:42-50).
+bool IsOwnHolder(const std::optional<std::string>& process_name,
+                 std::string_view container_name);
+
+// Not in Tauri: never signal pid 0 or 1, this process, or a value that is not
+// a pid. lsof only reports real pids; this is a guard on the kill path.
+bool MayKill(uint32_t pid, uint32_t self);
+
+// check_ports (port_check.rs:36-67) over injected probes. `available` binds
+// 127.0.0.1:<port>; `holder` asks lsof and ps.
+using PortHolder = std::pair<uint32_t, std::optional<std::string>>;
+PortConflicts CheckPortsWith(
+    base::span<const uint16_t> ports,
+    std::string_view container_name,
+    base::FunctionRef<bool(uint16_t)> available,
+    base::FunctionRef<std::optional<PortHolder>(uint16_t)> holder);
+
+// free_conflicted_ports (port_check.rs:153-181) over injected probes: the
+// ports still held. `kill` is kill_port_holder. Unlike Tauri, a pid that
+// holds two ports is signalled once; its second port is only rechecked.
+std::vector<uint16_t> FreeConflictsWith(
+    base::span<const PortConflict> conflicts,
+    base::FunctionRef<bool(uint32_t)> kill,
+    base::FunctionRef<bool(uint16_t)> available);
+
+// PortCheckResult as JSON: {"conflicts": [PortConflict...]}.
+base::DictValue PortCheckToValue(base::span<const PortConflict> conflicts);
+base::ListValue PortsToValue(base::span<const uint16_t> ports);
+
+// free_ports' `pids` argument: exactly {"pids": [u32...]}, at most 64.
+std::optional<std::vector<uint32_t>> ParseFreePortsArgs(
+    const base::Value* args);
+
+// D6 = B: the conflicts in this page's last port check whose pid the page
+// asked for. Every other pid is dropped, so it is never signalled.
+PortConflicts ConflictsForPids(base::span<const uint32_t> pids,
+                               base::span<const PortConflict> last_check);
+
+// start_container_inner's errors (commands.rs:1766-1790).
+std::string StillBlockedError(base::span<const uint16_t> ports);
+std::string ForeignConflictError(base::span<const PortConflict> foreign);
+
+// The real probes. Blocking; needs MayBlock and base sync primitives.
+class PortOps {
+ public:
+  virtual ~PortOps() = default;
+  virtual PortConflicts Check(base::span<const uint16_t> ports,
+                              std::string_view container_name) = 0;
+  virtual std::vector<uint16_t> Free(
+      base::span<const PortConflict> conflicts) = 0;
+};
+
+class SystemPortOps : public PortOps {
+ public:
+  PortConflicts Check(base::span<const uint16_t> ports,
+                      std::string_view container_name) override;
+  std::vector<uint16_t> Free(base::span<const PortConflict> conflicts) override;
+};
+
+// is_port_available: binds 127.0.0.1:<port> as std's TcpListener does
+// (SO_REUSEADDR, then listen).
+bool IsPortAvailable(uint16_t port);
+
+}  // namespace magican::runtime
+
+#endif  // CHROME_BROWSER_MAGICAN_RUNTIME_PORT_CHECK_H_
