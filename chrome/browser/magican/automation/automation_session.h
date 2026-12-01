@@ -5,6 +5,8 @@
 #ifndef CHROME_BROWSER_MAGICAN_AUTOMATION_AUTOMATION_SESSION_H_
 #define CHROME_BROWSER_MAGICAN_AUTOMATION_AUTOMATION_SESSION_H_
 
+#include <cstddef>
+#include <cstdint>
 #include <map>
 #include <memory>
 #include <optional>
@@ -210,6 +212,24 @@ class AutomationSession : public TabChannelClient, public LaneTraceSink {
     // the lowest key goes and that command gets no completion call.
     int generation = 0;
     std::map<std::pair<std::string, int>, LaneCommand> observed_commands;
+    // Request ids are scoped to a DevTools session and attachment generation.
+    // The bool marks an XHR/Fetch response whose MIME type is textual.
+    struct TraceRequest {
+      uint64_t trace_epoch = 0;
+      bool body_eligible = false;
+      bool text_response = false;
+    };
+    std::map<std::pair<std::string, std::string>, TraceRequest> trace_requests;
+    struct PendingTraceBody {
+      uint64_t trace_epoch = 0;
+      std::string method;
+      base::DictValue params;
+      int generation = 0;
+      std::string target_id;
+      TabKey tab = 0;
+      std::optional<std::string> child_session;
+    };
+    std::map<std::pair<std::string, int>, PendingTraceBody> trace_bodies;
   };
 
   void HandleHello(int id, const base::DictValue& params);
@@ -274,6 +294,19 @@ class AutomationSession : public TabChannelClient, public LaneTraceSink {
                         const std::string& session_id,
                         int wire_id,
                         const base::DictValue& reply);
+  void EmitTraceEvent(const Attachment& attachment,
+                      const std::string& session_id,
+                      std::string_view method,
+                      const base::DictValue& params);
+  void EmitTraceGap(size_t dropped);
+  void RequestTraceBody(Attachment& attachment,
+                        const std::string& session_id,
+                        const std::string& request_id,
+                        std::string_view method,
+                        const base::DictValue& params);
+  void FinishTraceBody(const std::string& session_id,
+                       int internal_id,
+                       const base::DictValue* reply);
   // A scoped lane drives only tabs it still owns: a tab handed to the user
   // by Magican.closeLane or dropped from the lane is detached (spec O5, O10).
   bool LaneStillOwns(const Attachment& attachment) const;
