@@ -15,6 +15,8 @@
 #include "chrome/browser/magican/automation/lane_registry.h"
 #include "chrome/browser/magican/overlay/automation_overlay_lane_observer.h"
 #include "chrome/browser/tab_list/tab_list_interface.h"
+#include "chrome/browser/ui/browser_window/public/browser_window_interface.h"
+#include "chrome/browser/ui/tabs/tab_strip_model.h"
 #include "chrome/test/base/in_process_browser_test.h"
 #include "chrome/test/base/interactive_test_utils.h"
 #include "components/tabs/public/tab_interface.h"
@@ -245,6 +247,45 @@ IN_PROC_BROWSER_TEST_F(AutomationOverlayControlsInteractiveTest,
       ControlsFor(second_contents)->GetButtonForTesting(Action::kResume));
   EXPECT_EQ(1u, requests_.size());
   EXPECT_TRUE(registry.observers().GetStatus(kLane));
+}
+
+IN_PROC_BROWSER_TEST_F(AutomationOverlayControlsInteractiveTest,
+                       RehydratesAfterWebContentsReplacement) {
+  auto* tab = GetTabListInterface()->GetActiveTab();
+  auto* original = tab->GetContents();
+  ASSERT_NO_FATAL_FAILURE(Navigate(original, "/title1.html"));
+
+  automation::LaneRegistry registry;
+  AutomationOverlayLaneObserver observer(registry, Handler());
+  observer.SetControlConnectionAvailable(true);
+  registry.GrantLane(kLane);
+  ASSERT_TRUE(registry.Own(kLane, tab->GetHandle().raw_value()));
+  automation::LaneStatus status;
+  status.lane = kLane;
+  status.execution_id = "unchanged";
+  status.status = LaneRunStatus::kPaused;
+  registry.observers().SetStatus(status);
+  ASSERT_TRUE(WaitForButton(original, Action::kResume, true));
+
+  auto stale =
+      ControlsFor(original)->GetButtonCallbackForTesting(Action::kResume);
+  auto replacement = content::WebContents::Create(
+      content::WebContents::CreateParams(original->GetBrowserContext()));
+  auto* model = tab->GetBrowserWindowInterface()->GetTabStripModel();
+  auto detached = model->DiscardWebContents(original, std::move(replacement));
+  ASSERT_EQ(original, detached.get());
+  stale.Run();
+  EXPECT_TRUE(requests_.empty());
+
+  auto* current = tab->GetContents();
+  ASSERT_NE(current, original);
+  ASSERT_NO_FATAL_FAILURE(Navigate(current, "/title2.html"));
+  // No additional lane status was needed to paint controls on the new page.
+  auto* resume = WaitForButton(current, Action::kResume, true);
+  ASSERT_NO_FATAL_FAILURE(ClickButton(resume));
+  ASSERT_TRUE(base::test::RunUntil([&] { return !requests_.empty(); }));
+  ASSERT_EQ(1u, requests_.size());
+  EXPECT_EQ("unchanged", requests_[0].execution_id);
 }
 
 }  // namespace

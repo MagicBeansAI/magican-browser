@@ -9,6 +9,7 @@
 #include "base/functional/bind.h"
 #include "base/location.h"
 #include "base/notreached.h"
+#include "base/task/sequenced_task_runner.h"
 #include "base/time/time.h"
 #include "chrome/browser/magican/automation/lane_registry.h"
 #include "chrome/browser/magican/overlay/automation_overlay_controls.h"
@@ -137,11 +138,11 @@ void AutomationOverlayLaneObserver::SetControlConnectionAvailable(
     return;
   }
   control_connection_available_ = available;
-  for (const auto& [tab, contents] : displayed_tabs_) {
+  for (const auto& [tab, displayed] : displayed_tabs_) {
     const std::optional<std::string> lane = registry_->LaneOf(tab);
-    if (lane && contents) {
+    if (lane && displayed.contents) {
       if (const auto* status = registry_->observers().GetStatus(*lane)) {
-        UpdateControls(tab, contents.get(), *status);
+        UpdateControls(tab, displayed.contents.get(), *status);
       }
     }
   }
@@ -204,19 +205,47 @@ void AutomationOverlayLaneObserver::UpdateTab(
     ClearTab(tab);
     return;
   }
-  if (content::WebContents* contents = GetContents(tab);
-      contents && !status.execution_id.empty()) {
-    pending_commands_.erase(tab);
-    auto previous = displayed_tabs_.find(tab);
-    if (previous != displayed_tabs_.end() &&
-        previous->second.get() != contents) {
-      ClearTab(tab);
+  auto* tab_interface = tabs::TabHandle(tab).Get();
+  auto* contents = tab_interface ? tab_interface->GetContents() : nullptr;
+  if (!contents || status.execution_id.empty()) {
+    ClearTab(tab);
+    return;
+  }
+  pending_commands_.erase(tab);
+  auto previous = displayed_tabs_.find(tab);
+  if (previous != displayed_tabs_.end() &&
+      previous->second.contents.get() != contents) {
+    ClearTab(tab);
+  }
+  auto [displayed, inserted] = displayed_tabs_.try_emplace(tab);
+  if (inserted) {
+    displayed->second.contents = contents->GetWeakPtr();
+    displayed->second.will_discard =
+        tab_interface->RegisterWillDiscardContents(base::BindRepeating(
+            [](base::WeakPtr<AutomationOverlayLaneObserver> observer,
+               automation::TabKey tab, tabs::TabInterface*,
+               content::WebContents*, content::WebContents*) {
+              // TabModel publishes before its new WebContents is installed.
+              base::SequencedTaskRunner::GetCurrentDefault()->PostTask(
+                  FROM_HERE,
+                  base::BindOnce(
+                      &AutomationOverlayLaneObserver::RefreshReplacedContents,
+                      observer, tab));
+            },
+            weak_factory_.GetWeakPtr(), tab));
+  }
+  auto* controller =
+      AutomationOverlayController::GetOrCreateForWebContents(contents);
+  controller->Update(ToOverlayState(status));
+  UpdateControls(tab, contents, status);
+}
+
+void AutomationOverlayLaneObserver::RefreshReplacedContents(
+    automation::TabKey tab) {
+  if (const auto lane = registry_->LaneOf(tab)) {
+    if (const auto* status = registry_->observers().GetStatus(*lane)) {
+      UpdateTab(tab, *status);
     }
-    displayed_tabs_.insert_or_assign(tab, contents->GetWeakPtr());
-    auto* controller =
-        AutomationOverlayController::GetOrCreateForWebContents(contents);
-    controller->Update(ToOverlayState(status));
-    UpdateControls(tab, contents, status);
   }
 }
 
@@ -245,8 +274,8 @@ void AutomationOverlayLaneObserver::RefreshLaneControls(
   }
   for (automation::TabKey tab : registry_->OwnedTabs(lane)) {
     auto displayed = displayed_tabs_.find(tab);
-    if (displayed != displayed_tabs_.end() && displayed->second) {
-      UpdateControls(tab, displayed->second.get(), *status);
+    if (displayed != displayed_tabs_.end() && displayed->second.contents) {
+      UpdateControls(tab, displayed->second.contents.get(), *status);
     }
   }
 }
@@ -287,10 +316,10 @@ void AutomationOverlayLaneObserver::ClearTab(automation::TabKey tab) {
   pending_commands_.erase(tab);
   if (auto displayed = displayed_tabs_.find(tab);
       displayed != displayed_tabs_.end()) {
-    if (auto* controller = FindController(displayed->second.get())) {
+    if (auto* controller = FindController(displayed->second.contents.get())) {
       controller->Clear();
     }
-    if (content::WebContents* contents = displayed->second.get()) {
+    if (content::WebContents* contents = displayed->second.contents.get()) {
       if (auto* controls =
               AutomationOverlayControls::FromWebContents(contents)) {
         controls->Clear();
@@ -312,7 +341,7 @@ void AutomationOverlayLaneObserver::OnLaneCommandWillDispatch(
   }
   auto displayed = displayed_tabs_.find(command.tab);
   if (displayed == displayed_tabs_.end() ||
-      displayed->second.get() != contents) {
+      displayed->second.contents.get() != contents) {
     if (const automation::LaneStatus* status =
             registry_->observers().GetStatus(command.lane)) {
       UpdateTab(command.tab, *status);

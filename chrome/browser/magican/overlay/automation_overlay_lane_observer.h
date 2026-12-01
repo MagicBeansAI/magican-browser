@@ -12,6 +12,7 @@
 #include <string>
 #include <string_view>
 
+#include "base/callback_list.h"
 #include "base/functional/callback.h"
 #include "base/memory/raw_ref.h"
 #include "base/memory/weak_ptr.h"
@@ -42,6 +43,11 @@ class AutomationOverlayLaneObserver final
   void SetControlConnectionAvailable(bool available);
 
  private:
+  struct DisplayedTab {
+    base::WeakPtr<content::WebContents> contents;
+    base::CallbackListSubscription will_discard;
+  };
+
   struct PendingCommand {
     int64_t id;
     int generation;
@@ -61,6 +67,7 @@ class AutomationOverlayLaneObserver final
                               const std::optional<std::string>& error) override;
 
   void UpdateTab(automation::TabKey tab, const automation::LaneStatus& status);
+  void RefreshReplacedContents(automation::TabKey tab);
   void UpdateControls(automation::TabKey tab,
                       content::WebContents* contents,
                       const automation::LaneStatus& status);
@@ -72,8 +79,7 @@ class AutomationOverlayLaneObserver final
   void ClearPendingControl(const std::string& lane);
   void ClearTab(automation::TabKey tab);
   const raw_ref<automation::LaneRegistry> registry_;
-  std::map<automation::TabKey, base::WeakPtr<content::WebContents>>
-      displayed_tabs_;
+  std::map<automation::TabKey, DisplayedTab> displayed_tabs_;
   std::map<automation::TabKey, PendingCommand> pending_commands_;
   // Genuine status pushes acknowledge requests. Other display updates only
   // re-read this state. A lane has at most one request in flight.
