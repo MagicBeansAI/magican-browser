@@ -221,7 +221,6 @@ bool MagicanSidePanelCoordinator::IsAllowedNavigationUrl(const GURL& ui_origin,
 }
 
 // static
-// static
 std::optional<GURL> MagicanSidePanelCoordinator::FragmentPushTarget(
     const GURL& ui_origin,
     const GURL& committed,

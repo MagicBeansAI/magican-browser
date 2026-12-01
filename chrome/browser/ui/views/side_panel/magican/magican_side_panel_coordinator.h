@@ -135,8 +135,8 @@ class MagicanSidePanelCoordinator : public TabStripModelObserver,
 
   const raw_ptr<BrowserWindowInterface> browser_;
   // The coordinator's fragment push still in flight: its navigation id and
-  // ref. Cleared when that navigation finishes (committed or not) and when
-  // the panel's WebContents goes away.
+  // ref. Cleared when that navigation finishes (committed or not), when the
+  // panel's WebContents is detached or goes away.
   std::optional<int64_t> pending_push_id_;
   std::string pending_push_ref_;
   ui::ScopedUnownedUserData<MagicanSidePanelCoordinator>
