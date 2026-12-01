@@ -241,7 +241,6 @@ std::optional<GURL> MagicanSidePanelCoordinator::FragmentPushTarget(
 }
 
 // static
-// static
 bool MagicanSidePanelCoordinator::IsBindTicketRequest(const GURL& ui_origin,
                                                       const GURL& committed) {
   return IsAllowedNavigationUrl(ui_origin, committed) &&
@@ -260,6 +259,7 @@ std::string MagicanSidePanelCoordinator::AppendBindTicket(
   return base::StrCat({tab_fragment, "&ticket=", ticket});
 }
 
+// static
 std::string MagicanSidePanelCoordinator::FormatTabFragment(
     const GURL& ui_origin,
     const GURL& committed_url,
@@ -395,14 +395,25 @@ void MagicanSidePanelCoordinator::DidFinishNavigation(
   // commit that still carries the user's transient activation gets one; the
   // activation is consumed so one click mints one ticket. The re-check below
   // then pushes #tab=<id>&ticket=<hex>, or the plain fragment without it.
+  // The request must come from the UI origin itself: activation reaches the
+  // panel's main frame from a click in any of its subframes, and a frame or
+  // an opened window of another origin must not mint (self r2 M1). A
+  // request that mints nothing drops any earlier ticket, so the fragment
+  // goes back to the plain #tab= (M2).
   if (navigation_handle->HasCommitted() &&
       navigation_handle->IsSameDocument() &&
       navigation_handle->IsRendererInitiated() &&
       IsBindTicketRequest(GetUiOrigin(), navigation_handle->GetURL())) {
+    const std::optional<url::Origin>& initiator =
+        navigation_handle->GetInitiatorOrigin();
     content::RenderFrameHost* const frame =
         navigation_handle->GetRenderFrameHost();
-    if (frame && frame->ConsumeTransientUserActivation()) {
+    if (initiator &&
+        initiator->IsSameOriginWith(url::Origin::Create(GetUiOrigin())) &&
+        frame && frame->ConsumeTransientUserActivation()) {
       MintBindTicket();
+    } else {
+      DropBindTicket();
     }
   }
   // Never navigate from inside DidFinishNavigation: a push that is
