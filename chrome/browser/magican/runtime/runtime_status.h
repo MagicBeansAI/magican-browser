@@ -16,15 +16,25 @@
 
 namespace magican::runtime {
 
-// The magician.toml fields get_status reads, with Tauri's defaults
-// (config.rs:206-289,377-468).
+// The magician.toml fields the lifecycle reads, with Tauri's defaults
+// (config.rs:206-295,377-468).
 struct RuntimeConfig {
+  RuntimeConfig();
+  RuntimeConfig(const RuntimeConfig&);
+  RuntimeConfig(RuntimeConfig&&);
+  RuntimeConfig& operator=(const RuntimeConfig&);
+  RuntimeConfig& operator=(RuntimeConfig&&);
+  ~RuntimeConfig();
+
   std::string container_image = "ghcr.io/magicbeanbs100x/magician:latest";
+  std::string container_name = "magician";
   bool manage_runtime_stack = true;
   uint16_t magician_port = 3002;
   uint16_t magicutor_port = 3003;
   // network.engine_base_url, trimmed. Empty derives the loopback origin.
   std::string engine_base_url;
+  // host_gateway.enabled: the container host relay runs only when true.
+  bool host_gateway_enabled = true;
 };
 
 // Tauri falls back to every default when the file does not load

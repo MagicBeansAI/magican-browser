@@ -90,6 +90,13 @@ bool EngineOriginValid(const RuntimeConfig& config) {
 
 }  // namespace
 
+RuntimeConfig::RuntimeConfig() = default;
+RuntimeConfig::RuntimeConfig(const RuntimeConfig&) = default;
+RuntimeConfig::RuntimeConfig(RuntimeConfig&&) = default;
+RuntimeConfig& RuntimeConfig::operator=(const RuntimeConfig&) = default;
+RuntimeConfig& RuntimeConfig::operator=(RuntimeConfig&&) = default;
+RuntimeConfig::~RuntimeConfig() = default;
+
 RuntimeConfig ParseRuntimeConfig(std::string_view toml) {
   RuntimeConfig parsed;
   std::string engine_base_url;
@@ -101,7 +108,10 @@ RuntimeConfig ParseRuntimeConfig(std::string_view toml) {
       !ReadPort(toml, "network", "magician_port", &parsed.magician_port) ||
       !ReadPort(toml, "network", "magicutor_port", &parsed.magicutor_port) ||
       !ReadString(toml, "network", "engine_base_url", &engine_base_url) ||
-      !ReadString(toml, "general", "runtime_root", &runtime_root)) {
+      !ReadString(toml, "general", "runtime_root", &runtime_root) ||
+      !ReadString(toml, "general", "container_name", &parsed.container_name) ||
+      !ReadBool(toml, "host_gateway", "enabled",
+                &parsed.host_gateway_enabled)) {
     return RuntimeConfig();
   }
   // Tauri refuses a relative data folder and falls back to every default

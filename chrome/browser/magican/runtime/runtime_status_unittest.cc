@@ -29,6 +29,8 @@ TEST(MagicanRuntimeStatus, EmptyConfigIsTauriDefaults) {
   EXPECT_TRUE(config.manage_runtime_stack);
   EXPECT_EQ(config.magician_port, 3002);
   EXPECT_EQ(config.magicutor_port, 3003);
+  EXPECT_EQ(config.container_name, "magician");
+  EXPECT_TRUE(config.host_gateway_enabled);
   EXPECT_EQ(EngineBaseUrl(config), "http://127.0.0.1:3002");
   EXPECT_FALSE(IsRemoteEngine(config));
   EXPECT_EQ(MagicianHealthUrl(config), GURL("http://127.0.0.1:3002/health"));
@@ -38,10 +40,14 @@ TEST(MagicanRuntimeStatus, EmptyConfigIsTauriDefaults) {
 TEST(MagicanRuntimeStatus, ReadsTheFieldsGetStatusUses) {
   const RuntimeConfig config = ParseRuntimeConfig(
       "[general]\ncontainer_image = \"img:1\"\n"
+      "container_name = \"box\"\n"
       "manage_runtime_stack = false\n"
       "[network]\nmagician_port = 4002\nmagicutor_port = 4003\n"
-      "engine_base_url = \"  https://engine.example.com/  \"\n");
+      "engine_base_url = \"  https://engine.example.com/  \"\n"
+      "[host_gateway]\nenabled = false\n");
   EXPECT_EQ(config.container_image, "img:1");
+  EXPECT_EQ(config.container_name, "box");
+  EXPECT_FALSE(config.host_gateway_enabled);
   EXPECT_FALSE(config.manage_runtime_stack);
   EXPECT_EQ(config.magician_port, 4002);
   EXPECT_EQ(config.magicutor_port, 4003);
@@ -60,6 +66,9 @@ TEST(MagicanRuntimeStatus, AnyBadFieldFallsBackToEveryDefault) {
            "[general]\nruntime_root = \"relative/dir\"\n",
            "[general]\ncontainer_image = 5\nmanage_runtime_stack = false\n",
            "[general]\nmanage_runtime_stack = \"no\"\n",
+           "[general]\ncontainer_name = 3\nmanage_runtime_stack = false\n",
+           "[host_gateway]\nenabled = \"yes\"\n"
+           "[general]\nmanage_runtime_stack = false\n",
            "[network]\nmagician_port = 70000\n",
            "[network]\nmagician_port = \"3002\"\n",
            // validate_engine_base_url: no path, query or credentials, and a

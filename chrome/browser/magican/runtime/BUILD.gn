@@ -19,6 +19,8 @@ source_set("core") {
     "lifecycle_commands.h",
     "lifecycle_owner.cc",
     "lifecycle_owner.h",
+    "runtime_facts.cc",
+    "runtime_facts.h",
     "runtime_paths.cc",
     "runtime_paths.h",
     "runtime_status.cc",
