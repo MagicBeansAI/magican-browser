@@ -114,6 +114,13 @@ IN_PROC_BROWSER_TEST_F(AutomationOverlayBrowserTest, DisplayFollowsLane) {
 
   registry.DropTab(key);
   EXPECT_TRUE(WaitForOverlay(contents, false));
+
+  registry.GrantLane(status.lane);
+  registry.observers().SetStatus(status);
+  ASSERT_TRUE(registry.Own(status.lane, key));
+  ASSERT_TRUE(WaitForOverlay(contents, true));
+  EXPECT_TRUE(registry.RevokeLane(status.lane));
+  EXPECT_TRUE(WaitForOverlay(contents, false));
 }
 
 }  // namespace

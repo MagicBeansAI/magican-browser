@@ -103,8 +103,8 @@ class LaneStatusObserver : public base::CheckedObserver {
  public:
   // Magician pushed `status` for a granted lane.
   virtual void OnLaneStatusChanged(const LaneStatus& status) {}
-  // The lane's status is gone: Magican.closeLane, or its last owned tab
-  // closed. Called once per stored status.
+  // The lane closed, was revoked, or lost its last owned tab. Called once
+  // per stored status.
   virtual void OnLaneStatusCleared(const std::string& lane) {}
   // The lane's live (scoped) connection count changed. Reaching 0 is the
   // extension's session_ended (cdp_proxy.rs:1107-1142): the overlay stays
