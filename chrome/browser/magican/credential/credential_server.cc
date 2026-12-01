@@ -32,6 +32,7 @@
 #include "base/functional/bind.h"
 #include "base/json/json_writer.h"
 #include "base/logging.h"
+#include "base/no_destructor.h"
 #include "base/numerics/byte_conversions.h"
 #include "base/posix/eintr_wrapper.h"
 #include "base/strings/string_view_util.h"
@@ -121,8 +122,10 @@ struct PeerGate {
 
 // An ad-hoc signed browser has no Team ID. ProcessRequirement then admits
 // every process, so a gate that cannot build a real requirement stays shut.
+// PeerGate's destructor is not trivial. A function-local static of it fails
+// -Wexit-time-destructors, so the cache lives in NoDestructor.
 const PeerGate& CredentialPeerGate() {
-  static const PeerGate gate = [] {
+  static const base::NoDestructor<PeerGate> gate([] {
     PeerGate built;
     built.requirement =
         base::mac::ProcessRequirement::Builder()
@@ -133,8 +136,8 @@ const PeerGate& CredentialPeerGate() {
       built.open = true;
     }
     return built;
-  }();
-  return gate;
+  }());
+  return *gate;
 }
 
 bool SignatureMatches(const base::mac::ProcessRequirement& requirement,
