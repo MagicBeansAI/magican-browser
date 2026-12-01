@@ -37,6 +37,7 @@
 #include "base/task/thread_pool.h"
 #include "base/threading/scoped_blocking_call.h"
 #include "base/time/time.h"
+#include "chrome/browser/magican/host/app_open_bridge.h"
 #include "chrome/browser/magican/host/forward_table.h"
 #include "chrome/browser/magican/host/host_gateway_request.h"
 #include "chrome/browser/magican/host/host_routes.h"
@@ -201,7 +202,17 @@ void SendError(int fd,
   SendAll(fd, reply, wake, base::TimeTicks::Now() + kIoDeadline);
 }
 
-void ServeChecked(int fd, int wake, const GatewayRequestHead& head) {
+void ServeChecked(int fd, int wake, std::string_view request) {
+  const auto parsed = ParseGatewayRequestHead(request);
+  if (!parsed.has_value()) {
+    return;
+  }
+  const GatewayRequestHead& head = *parsed;
+  const size_t header_end = request.find("\r\n\r\n");
+  const std::string_view body =
+      header_end == std::string_view::npos
+          ? std::string_view()
+          : request.substr(header_end + 4);
   const settings::RouteSettings settings = LoadRouteSettings();
   PermissionWords words;
   // The accept loop already dropped a non-loopback peer. Probes run only
@@ -209,8 +220,11 @@ void ServeChecked(int fd, int wake, const GatewayRequestHead& head) {
   if (head.method == "GET" && head.path == "/host/permissions/status") {
     words = ReadPermissionWords(settings);
   }
-  const std::optional<RouteReply> reply =
-      ReplyForRoute(head.method, head.path, true, settings, words);
+  std::optional<RouteReply> reply = ReplyForAppOpen(
+      head.method, head.path, body, &magican::shell::OpenAppPath);
+  if (!reply) {
+    reply = ReplyForRoute(head.method, head.path, true, settings, words);
+  }
   if (!reply) {
     SendError(fd, wake, "502 Bad Gateway", "browser handler unavailable");
     return;
@@ -330,11 +344,7 @@ void ServeConnection(base::ScopedFD fd,
       break;
   }
   if (checked) {
-    const auto head = ParseGatewayRequestHead(request);
-    if (!head.has_value()) {
-      return;
-    }
-    ServeChecked(fd.get(), wake, *head);
+    ServeChecked(fd.get(), wake, request);
     return;
   }
   ForwardRequest(fd.get(), request, wake);

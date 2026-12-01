@@ -241,14 +241,109 @@ TEST(HostRoutesTest, OtherRoutesStayOutOfThisGroup) {
            std::pair{"GET", "/host/presence/stop"},
            std::pair{"GET", "/host/presence/restart"},
            std::pair{"GET", "/health/"},
+           std::pair{"POST", "/host/app/open"},
        }) {
     EXPECT_FALSE(Reply(method, path, {}, {}, true).has_value());
   }
+  EXPECT_FALSE(IsCheckedHostRoute("POST", "/host/app/open"));
   for (const char* path : {"/health", "/host/permissions/status",
                            "/host/runtime/endpoints", "/host/status",
                            "/host/presence/status"}) {
     EXPECT_FALSE(IsCheckedHostRoute("GET", path));
   }
+}
+
+struct AppOpenCapture {
+  int calls = 0;
+  bool accept = true;
+  std::string path;
+};
+
+AppOpenCapture* g_app_open = nullptr;
+
+bool CaptureAppOpen(std::string_view path) {
+  if (!g_app_open) {
+    return false;
+  }
+  ++g_app_open->calls;
+  g_app_open->path.assign(path.data(), path.size());
+  return g_app_open->accept;
+}
+
+class AppOpenGuard {
+ public:
+  AppOpenGuard() { g_app_open = &capture; }
+  ~AppOpenGuard() { g_app_open = nullptr; }
+  AppOpenCapture capture;
+};
+
+TEST(HostRoutesTest, AppOpenPostsTheTrimmedPath) {
+  AppOpenGuard guard;
+  const std::optional<RouteReply> reply = ReplyForAppOpen(
+      "POST", "/host/app/open",
+      R"({"path":"  /attention?attention_item=pause-1  ","extra":1})",
+      &CaptureAppOpen);
+  ASSERT_TRUE(reply);
+  EXPECT_EQ(200, reply->status);
+  EXPECT_EQ("OK", reply->reason);
+  const std::optional<base::DictValue> body = ReadObject(reply->body);
+  ASSERT_TRUE(body);
+  EXPECT_TRUE(body->FindBool("ok").value_or(false));
+  EXPECT_EQ(body->size(), 1u);
+  EXPECT_EQ(guard.capture.calls, 1);
+  EXPECT_EQ(guard.capture.path, "/attention?attention_item=pause-1");
+}
+
+TEST(HostRoutesTest, AppOpenRejectsAnEmptyOrHiddenPath) {
+  AppOpenGuard guard;
+  const std::optional<RouteReply> empty = ReplyForAppOpen(
+      "POST", "/host/app/open", R"({"path":"   "})", &CaptureAppOpen);
+  ASSERT_TRUE(empty);
+  EXPECT_EQ(400, empty->status);
+  EXPECT_EQ(*ReadObject(empty->body)->FindString("error"), "empty path");
+  EXPECT_EQ(guard.capture.calls, 0);
+
+  const std::optional<RouteReply> broken = ReplyForAppOpen(
+      "POST", "/host/app/open", R"({"path":"/home\nbad"})", &CaptureAppOpen);
+  ASSERT_TRUE(broken);
+  EXPECT_EQ(400, broken->status);
+  EXPECT_EQ(*ReadObject(broken->body)->FindString("error"),
+            "invalid app-open payload");
+  EXPECT_EQ(guard.capture.calls, 0);
+
+  const std::optional<RouteReply> missing = ReplyForAppOpen(
+      "POST", "/host/app/open", R"({})", &CaptureAppOpen);
+  ASSERT_TRUE(missing);
+  EXPECT_EQ(400, missing->status);
+  EXPECT_EQ(guard.capture.calls, 0);
+
+  const std::string huge =
+      std::string(R"({"path":")") + std::string(2049, 'a') + "\"}";
+  const std::optional<RouteReply> over = ReplyForAppOpen(
+      "POST", "/host/app/open", huge, &CaptureAppOpen);
+  ASSERT_TRUE(over);
+  EXPECT_EQ(400, over->status);
+  EXPECT_EQ(guard.capture.calls, 0);
+}
+
+TEST(HostRoutesTest, AppOpenDoesNotClaimSuccessWithoutAShell) {
+  AppOpenGuard guard;
+  guard.capture.accept = false;
+  const std::optional<RouteReply> reply = ReplyForAppOpen(
+      "POST", "/host/app/open", R"({"path":"/home"})", &CaptureAppOpen);
+  ASSERT_TRUE(reply);
+  EXPECT_EQ(503, reply->status);
+  EXPECT_EQ("Service Unavailable", reply->reason);
+  EXPECT_EQ(*ReadObject(reply->body)->FindString("error"),
+            "The attention shell is not running");
+  EXPECT_FALSE(ReadObject(reply->body)->FindBool("ok").value_or(true));
+  EXPECT_EQ(guard.capture.calls, 1);
+
+  EXPECT_FALSE(
+      ReplyForAppOpen("GET", "/host/app/open", R"({"path":"/home"})",
+                      &CaptureAppOpen)
+          .has_value());
+  EXPECT_FALSE(IsCheckedHostRoute("POST", "/host/app/open"));
 }
 
 }  // namespace

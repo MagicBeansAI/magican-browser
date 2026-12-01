@@ -6,6 +6,8 @@ assert(is_mac)
 
 source_set("host") {
   sources = [
+    "app_open_bridge.cc",
+    "app_open_bridge.h",
     "forward_table.cc",
     "forward_table.h",
     "host_gateway_request.cc",

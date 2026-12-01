@@ -4,9 +4,11 @@
 
 #include "chrome/browser/magican/host/host_routes.h"
 
+#include <algorithm>
 #include <string>
 #include <utility>
 
+#include "base/json/json_reader.h"
 #include "base/json/json_writer.h"
 #include "base/strings/string_util.h"
 #include "base/values.h"
@@ -127,7 +129,57 @@ RouteReply Ok(std::string body) {
   return reply;
 }
 
+RouteReply Fail(int status,
+                std::string_view reason,
+                std::string_view error) {
+  RouteReply reply;
+  reply.status = status;
+  reply.reason = std::string(reason);
+  base::DictValue body;
+  body.Set("ok", false);
+  body.Set("error", error);
+  reply.body = Json(body);
+  return reply;
+}
+
+bool PathBytesAreVisible(std::string_view path) {
+  return std::ranges::all_of(path, [](unsigned char c) {
+    return c >= 0x20 && c != 0x7f;
+  });
+}
+
 }  // namespace
+
+std::optional<RouteReply> ReplyForAppOpen(std::string_view method,
+                                          std::string_view path,
+                                          std::string_view body,
+                                          OpenAppPathFn open) {
+  if (method != "POST" || path != "/host/app/open") {
+    return std::nullopt;
+  }
+  constexpr size_t kMaxAppOpenPathBytes = 2048;
+  const std::optional<base::DictValue> request =
+      base::JSONReader::ReadDict(body, base::JSON_PARSE_RFC);
+  const std::string* raw = request ? request->FindString("path") : nullptr;
+  if (!request || !raw) {
+    return Fail(400, "Bad Request", "invalid app-open payload");
+  }
+  const std::string opened =
+      std::string(base::TrimWhitespaceASCII(*raw, base::TRIM_ALL));
+  if (opened.empty()) {
+    return Fail(400, "Bad Request", "empty path");
+  }
+  if (opened.size() > kMaxAppOpenPathBytes || !PathBytesAreVisible(opened)) {
+    return Fail(400, "Bad Request", "invalid app-open payload");
+  }
+  if (!open || !open(opened)) {
+    return Fail(503, "Service Unavailable",
+                "The attention shell is not running");
+  }
+  base::DictValue ok;
+  ok.Set("ok", true);
+  return Ok(Json(ok));
+}
 
 std::optional<RouteReply> ReplyForRoute(
     std::string_view method,

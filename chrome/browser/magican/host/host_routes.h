@@ -42,6 +42,15 @@ std::optional<RouteReply> ReplyForRoute(
     const settings::RouteSettings& settings,
     const PermissionWords& permissions);
 
+// POST /host/app/open. nullopt for every other method and path.
+// `open` is C2's `magican::shell::OpenAppPath`. The route stays out of
+// kCheckedRoutes until C1 checks it in.
+using OpenAppPathFn = bool (*)(std::string_view path);
+std::optional<RouteReply> ReplyForAppOpen(std::string_view method,
+                                          std::string_view path,
+                                          std::string_view body,
+                                          OpenAppPathFn open);
+
 // Live macOS reads. None of them open the Messages database, stat a
 // caller-chosen path, or prompt. Call this only from the checked branch,
 // and only for GET /host/permissions/status, so it stays unused while the
