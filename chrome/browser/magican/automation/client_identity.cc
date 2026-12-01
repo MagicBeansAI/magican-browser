@@ -4,9 +4,8 @@
 
 #include "chrome/browser/magican/automation/client_identity.h"
 
+#include <algorithm>
 #include <utility>
-
-#include "base/containers/contains.h"
 
 namespace magican::automation {
 
@@ -51,7 +50,7 @@ std::vector<std::string> AdmittedSigningIdentifiers() {
   std::vector<std::string> identifiers;
   for (const SignedClient& entry : kSignedClients) {
     std::string identifier(entry.signing_identifier);
-    if (!base::Contains(identifiers, identifier)) {
+    if (!std::ranges::contains(identifiers, identifier)) {
       identifiers.push_back(std::move(identifier));
     }
   }
