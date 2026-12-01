@@ -100,6 +100,12 @@ TEST(MagicanCredentialServer, AdmitsTheThreeCredentialPeersOnly) {
   }
 }
 
+TEST(MagicanCredentialServer, AdmitsOnlyDaemonAndDesktopToTypedApps) {
+  EXPECT_EQ(AdmittedAppsPeerIdentifiers(),
+            (std::vector<std::string>{"com.magicbeans.magician",
+                                      "ai.magicbeans.magican.desktop"}));
+}
+
 TEST(MagicanCredentialServer, RefusesAnUnverifiedPeerWithoutAReply) {
   base::test::TaskEnvironment environment(
       base::test::TaskEnvironment::ThreadPoolExecutionMode::QUEUED);

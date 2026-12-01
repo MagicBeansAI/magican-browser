@@ -27,6 +27,10 @@ namespace magican::credential {
 // Signing identifiers admitted on this socket. This is not lane Z's
 // automation list: `agent-browser` is absent.
 std::vector<std::string> AdmittedCredentialPeerIdentifiers();
+
+// Typed Apps operations have their own signed-peer gate. The native daemon
+// and Desktop may call them during coexistence. The helper stays outside it.
+std::vector<std::string> AdmittedAppsPeerIdentifiers();
 //
 // The accept loop waits on poll() of the listen socket and a wake pipe.
 // shutdown() on a listening socket does not unblock accept() on macOS, so

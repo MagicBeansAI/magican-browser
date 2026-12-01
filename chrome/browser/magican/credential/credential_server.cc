@@ -57,6 +57,10 @@ std::vector<std::string> AdmittedCredentialPeerIdentifiers() {
           "ai.magicbeans.magican.desktop-helper"};
 }
 
+std::vector<std::string> AdmittedAppsPeerIdentifiers() {
+  return {"com.magicbeans.magician", "ai.magicbeans.magican.desktop"};
+}
+
 namespace {
 
 constexpr int kListenBacklog = 4;
@@ -148,9 +152,9 @@ const PeerGate& CredentialPeerGate() {
   return *gate;
 }
 
-const PeerGate& AppsDaemonPeerGate() {
+const PeerGate& AppsPeerGate() {
   static const base::NoDestructor<PeerGate> gate(
-      MakePeerGate({"com.magicbeans.magician"}));
+      MakePeerGate(AdmittedAppsPeerIdentifiers()));
   return *gate;
 }
 
@@ -398,7 +402,7 @@ void Serve(base::ScopedFD client, scoped_refptr<RequestWorkers> workers) {
   }
   const auto* op = request->FindString("op");
   if (op && *op == "apps_owner") {
-    if (!PeerIsAdmitted(client.get(), AppsDaemonPeerGate())) {
+    if (!PeerIsAdmitted(client.get(), AppsPeerGate())) {
       return;
     }
     auto typed = ParseAppsOwnerRequest(std::move(*request));
