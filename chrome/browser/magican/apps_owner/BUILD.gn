@@ -31,6 +31,7 @@ source_set("unit_tests") {
   testonly = true
   sources = [
     "android_authority_store_unittest.cc",
+    "cua_artifact_unittest.cc",
     "desktop_identity_unittest.cc",
     "macos_replay_unittest.cc",
   ]

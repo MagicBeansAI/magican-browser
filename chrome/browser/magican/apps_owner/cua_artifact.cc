@@ -138,6 +138,30 @@ void HashField(credential::Blake3Hasher& hasher,
   hasher.Update(bytes);
 }
 
+void HashBoundHeader(credential::Blake3Hasher& hasher,
+                     std::string_view canonical_path,
+                     std::string_view executable,
+                     const internal::CuaExecutableIdentity& identity) {
+  HashField(hasher, "domain", base::as_byte_span(kBoundDomain));
+  HashField(hasher, "canonical_path", base::as_byte_span(canonical_path));
+  HashField(hasher, "device", base::U64ToLittleEndian(identity.device));
+  HashField(hasher, "inode", base::U64ToLittleEndian(identity.inode));
+  HashField(hasher, "mode", base::U32ToLittleEndian(identity.mode));
+  HashField(hasher, "owner", base::U32ToLittleEndian(identity.owner));
+  HashField(hasher, "group", base::U32ToLittleEndian(identity.group));
+  HashField(hasher, "executable", base::as_byte_span(executable));
+}
+
+void HashEntry(credential::Blake3Hasher& hasher,
+               std::string_view relative_path,
+               uint32_t mode) {
+  const std::string_view kind = S_ISDIR(mode)   ? "directory"
+                                : (mode & 0111) ? "executable-file"
+                                                : "file";
+  HashField(hasher, "entry", base::as_byte_span(relative_path));
+  HashField(hasher, "kind", base::as_byte_span(kind));
+}
+
 bool HashFile(credential::Blake3Hasher& hasher,
               const base::FilePath& path,
               const struct stat& observed,
@@ -182,34 +206,22 @@ std::optional<std::string> BoundDigest(const std::vector<Entry>& entries,
   }
 
   credential::Blake3Hasher hash;
-  HashField(hash, "domain", base::as_byte_span(kBoundDomain));
-  HashField(hash, "canonical_path", base::as_byte_span(executable.value()));
-  HashField(hash, "device",
-            base::U64ToLittleEndian(static_cast<uint64_t>(identity.st_dev)));
-  HashField(hash, "inode",
-            base::U64ToLittleEndian(static_cast<uint64_t>(identity.st_ino)));
-  HashField(hash, "mode",
-            base::U32ToLittleEndian(static_cast<uint32_t>(identity.st_mode)));
-  HashField(hash, "owner",
-            base::U32ToLittleEndian(static_cast<uint32_t>(identity.st_uid)));
-  HashField(hash, "group",
-            base::U32ToLittleEndian(static_cast<uint32_t>(identity.st_gid)));
-  HashField(hash, "executable", base::as_byte_span(relative.value()));
+  HashBoundHeader(hash, executable.value(), relative.value(),
+                  {.device = static_cast<uint64_t>(identity.st_dev),
+                   .inode = static_cast<uint64_t>(identity.st_ino),
+                   .mode = static_cast<uint32_t>(identity.st_mode),
+                   .owner = static_cast<uint32_t>(identity.st_uid),
+                   .group = static_cast<uint32_t>(identity.st_gid)});
 
   std::array<uint8_t, 64 * 1024> buffer;
   bool executable_seen = false;
   for (const auto& entry : entries) {
-    const bool directory = S_ISDIR(entry.info.st_mode);
-    const std::string_view kind = directory ? "directory"
-                                  : (entry.info.st_mode & 0111)
-                                      ? "executable-file"
-                                      : "file";
-    HashField(hash, "entry", base::as_byte_span(entry.relative.value()));
-    HashField(hash, "kind", base::as_byte_span(kind));
+    HashEntry(hash, entry.relative.value(),
+              static_cast<uint32_t>(entry.info.st_mode));
     if (entry.relative == relative) {
       executable_seen = SameFile(identity, entry.info);
     }
-    if (!directory &&
+    if (!S_ISDIR(entry.info.st_mode) &&
         !HashFile(hash, stage.Append(entry.relative), entry.info, buffer)) {
       return std::nullopt;
     }
@@ -221,6 +233,23 @@ std::optional<std::string> BoundDigest(const std::vector<Entry>& entries,
 }
 
 }  // namespace
+
+std::string internal::BoundCuaArtifactDigestForTesting(
+    std::string_view canonical_path,
+    std::string_view executable,
+    const CuaExecutableIdentity& identity,
+    base::span<const CuaArtifactFixtureEntry> entries) {
+  credential::Blake3Hasher hash;
+  HashBoundHeader(hash, canonical_path, executable, identity);
+  for (const auto& entry : entries) {
+    HashEntry(hash, entry.relative_path, entry.mode);
+    if (!S_ISDIR(entry.mode)) {
+      hash.Update(base::U64ToLittleEndian(entry.contents.size()));
+      hash.Update(base::as_byte_span(entry.contents));
+    }
+  }
+  return base::StrCat({"blake3:", hash.FinalHex()});
+}
 
 base::expected<VerifiedCuaArtifact, StoreError> VerifyCuaArtifact(
     const OwnerStore& owner,

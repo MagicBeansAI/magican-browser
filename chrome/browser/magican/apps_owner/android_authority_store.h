@@ -37,6 +37,9 @@ struct AndroidAnchor {
 // converting integers through a double.
 std::optional<AndroidAnchor> DecodeAndroidAnchor(std::string_view encoded);
 std::string EncodeAndroidAnchor(const AndroidAnchor& anchor);
+std::string AndroidAuthorityDocumentDigest(std::string_view document);
+std::string AndroidOwnerAnchorAccount(
+    const base::FilePath& canonical_directory);
 
 struct AndroidAuthorityDocument {
   uint64_t generation;

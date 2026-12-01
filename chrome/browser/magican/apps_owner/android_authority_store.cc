@@ -42,10 +42,6 @@ std::string DomainDigest(std::string_view domain, std::string_view bytes) {
   return hasher.FinalHex();
 }
 
-std::string Digest(std::string_view document) {
-  return base::StrCat({"blake3:", DomainDigest(kDocumentDomain, document)});
-}
-
 bool ValidDigest(std::string_view value) {
   return value.size() == 71 && value.starts_with("blake3:") &&
          std::ranges::all_of(value.substr(7), [](char ch) {
@@ -112,7 +108,7 @@ std::string EncodePoint(const std::optional<AndroidAnchorPoint>& point) {
 
 bool Match(const std::optional<std::string>& data,
            const AndroidAnchorPoint& point) {
-  return data && Digest(*data) == point.document_digest;
+  return data && AndroidAuthorityDocumentDigest(*data) == point.document_digest;
 }
 
 bool SaveAnchor(std::string_view account,
@@ -126,6 +122,17 @@ bool SaveAnchor(std::string_view account,
 }
 
 }  // namespace
+
+std::string AndroidAuthorityDocumentDigest(std::string_view document) {
+  return base::StrCat({"blake3:", DomainDigest(kDocumentDomain, document)});
+}
+
+std::string AndroidOwnerAnchorAccount(
+    const base::FilePath& canonical_directory) {
+  return base::StrCat(
+      {"authority-",
+       DomainDigest(kAccountDomain, canonical_directory.value())});
+}
 
 std::optional<AndroidAnchor> DecodeAndroidAnchor(std::string_view encoded) {
   if (encoded.size() > kMaxAnchor || !Consume(encoded, kAnchorPrefix)) {
@@ -181,7 +188,8 @@ base::expected<AndroidAuthorityStore, StoreError> AndroidAuthorityStore::Open(
   if (!lease.is_valid()) {
     return base::unexpected(StoreError::kUnavailable);
   }
-  auto directory = owner.app_data().OpenPrivateChild(kAndroidOwnerDirectory);
+  auto directory = owner.app_data().OpenPrivateChild(kAndroidOwnerDirectory,
+                                                     /*create=*/true);
   if (!directory) {
     return base::unexpected(directory.error());
   }
@@ -189,8 +197,7 @@ base::expected<AndroidAuthorityStore, StoreError> AndroidAuthorityStore::Open(
   if (!canonical) {
     return base::unexpected(canonical.error());
   }
-  auto account = base::StrCat(
-      {"authority-", DomainDigest(kAccountDomain, canonical->value())});
+  auto account = AndroidOwnerAnchorAccount(*canonical);
   return AndroidAuthorityStore(std::move(lease), std::move(*directory),
                                std::move(account),
                                std::string(desktop_identity_digest));
@@ -278,10 +285,13 @@ base::expected<void, StoreError> AndroidAuthorityStore::Commit(
   }
   AndroidAnchor anchor{
       .desktop_identity_digest = desktop_identity_digest_,
-      .committed = *current ? std::optional(AndroidAnchorPoint{
-                                  floor, Digest((**current).json)})
-                            : std::nullopt,
-      .pending = AndroidAnchorPoint{generation, Digest(next)},
+      .committed =
+          *current
+              ? std::optional(AndroidAnchorPoint{
+                    floor, AndroidAuthorityDocumentDigest((**current).json)})
+              : std::nullopt,
+      .pending =
+          AndroidAnchorPoint{generation, AndroidAuthorityDocumentDigest(next)},
   };
   if (!directory_.Replace(kStaged, next, kMaxDocument) ||
       !SaveAnchor(account_, anchor, trusted_settings_confirmation) ||

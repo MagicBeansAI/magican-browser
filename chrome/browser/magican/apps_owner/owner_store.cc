@@ -20,6 +20,7 @@
 
 #include "base/containers/span.h"
 #include "base/files/file.h"
+#include "base/files/file_util.h"
 #include "base/posix/eintr_wrapper.h"
 #include "base/strings/strcat.h"
 #include "base/strings/string_util.h"
@@ -44,6 +45,16 @@ bool OwnershipEnforced(int fd) {
   struct statfs volume = {};
   return HANDLE_EINTR(fstatfs(fd, &volume)) == 0 &&
          !(volume.f_flags & MNT_IGNORE_OWNERSHIP);
+}
+
+bool SyncStable(int fd) {
+  // Match the Desktop durability boundary before advancing a Keychain anchor
+  // or acknowledging a replay write. Only unsupported full-sync operations
+  // may fall back to a normal sync.
+  if (HANDLE_EINTR(fcntl(fd, F_FULLFSYNC)) == 0) {
+    return true;
+  }
+  return (errno == ENOTSUP || errno == EINVAL) && HANDLE_EINTR(fsync(fd)) == 0;
 }
 
 bool StateFile(const struct stat& info) {
@@ -116,7 +127,8 @@ base::expected<StateDirectory, StoreError> StateDirectory::OpenPrivateChild(
   }
   base::ScopedFD directory(
       HANDLE_EINTR(openat(directory_.get(), leaf.c_str(), kDirFlags)));
-  if (!DirectoryAllowed(directory.get(), /*private_directory=*/true)) {
+  if (!DirectoryAllowed(directory.get(), /*private_directory=*/true) ||
+      (create && !Sync())) {
     return base::unexpected(StoreError::kUnavailable);
   }
   return StateDirectory(std::move(directory));
@@ -176,7 +188,7 @@ base::expected<void, StoreError> StateDirectory::Replace(std::string_view name,
   }
   base::File file(std::move(fd));
   if (!file.WriteAtCurrentPosAndCheck(base::as_byte_span(bytes)) ||
-      HANDLE_EINTR(fsync(file.GetPlatformFile())) != 0 ||
+      !SyncStable(file.GetPlatformFile()) ||
       HANDLE_EINTR(renameat(directory_.get(), temporary.c_str(),
                             directory_.get(), leaf.c_str())) != 0) {
     unlinkat(directory_.get(), temporary.c_str(), 0);
@@ -203,11 +215,22 @@ base::expected<base::FilePath, StoreError> StateDirectory::CanonicalPath()
   if (!path.IsAbsolute()) {
     return base::unexpected(StoreError::kInvalid);
   }
-  return path;
+  // Match Desktop's realpath-based canonicalization for the Keychain account
+  // and executable transcript. Confirm the resolved name still names this fd.
+  const auto canonical = base::MakeAbsoluteFilePath(path);
+  struct stat opened = {};
+  struct stat resolved = {};
+  if (canonical.empty() ||
+      HANDLE_EINTR(fstat(directory_.get(), &opened)) != 0 ||
+      HANDLE_EINTR(lstat(canonical.value().c_str(), &resolved)) != 0 ||
+      opened.st_dev != resolved.st_dev || opened.st_ino != resolved.st_ino) {
+    return base::unexpected(StoreError::kUnavailable);
+  }
+  return canonical;
 }
 
 bool StateDirectory::Sync() const {
-  return HANDLE_EINTR(fsync(directory_.get())) == 0;
+  return SyncStable(directory_.get());
 }
 
 OwnerStore::OwnerStore(base::ScopedFD lock,
