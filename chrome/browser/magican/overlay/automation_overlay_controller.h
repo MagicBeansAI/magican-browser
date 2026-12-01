@@ -8,6 +8,8 @@
 #include <stdint.h>
 
 #include <optional>
+#include <string>
+#include <string_view>
 
 #include "base/memory/weak_ptr.h"
 #include "base/timer/timer.h"
@@ -37,7 +39,7 @@ class AutomationOverlayController final
   static void RegisterProfilePrefs(PrefRegistrySimple* registry);
   ~AutomationOverlayController() override;
 
-  void Update(mojom::OverlayState state);
+  void Update(std::string_view execution_id, mojom::OverlayState state);
   void Clear();
 
   // Captured just before an accepted input command is dispatched. Pass the
@@ -71,6 +73,7 @@ class AutomationOverlayController final
   bool EffectsEnabled() const;
   bool IsCurrentCommand(const CommandContext& context) const;
 
+  std::string execution_id_;
   std::optional<mojom::OverlayState> state_;
   std::optional<PendingMove> pending_move_;
   uint64_t revision_ = 0;

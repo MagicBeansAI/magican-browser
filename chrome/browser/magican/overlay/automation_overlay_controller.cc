@@ -53,7 +53,12 @@ AutomationOverlayController::AutomationOverlayController(
 
 AutomationOverlayController::~AutomationOverlayController() = default;
 
-void AutomationOverlayController::Update(mojom::OverlayState state) {
+void AutomationOverlayController::Update(std::string_view execution_id,
+                                         mojom::OverlayState state) {
+  if (execution_id_ != execution_id) {
+    Clear();
+    execution_id_ = execution_id;
+  }
   ++revision_;
   state_ = state;
   terminal_timer_.Stop();
@@ -66,6 +71,7 @@ void AutomationOverlayController::Update(mojom::OverlayState state) {
 
 void AutomationOverlayController::Clear() {
   ++revision_;
+  execution_id_.clear();
   state_.reset();
   terminal_timer_.Stop();
   DisconnectAgent();

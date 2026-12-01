@@ -56,7 +56,7 @@ IN_PROC_BROWSER_TEST_F(AutomationOverlayBrowserTest, DisplayFollowsDocument) {
 
   auto* controller =
       AutomationOverlayController::GetOrCreateForWebContents(contents);
-  controller->Update(mojom::OverlayState::kRunning);
+  controller->Update("execution-1", mojom::OverlayState::kRunning);
   ASSERT_TRUE(WaitForOverlay(contents, true));
   EXPECT_EQ(true, content::EvalJs(contents, R"(
     (() => {
@@ -84,7 +84,7 @@ IN_PROC_BROWSER_TEST_F(AutomationOverlayBrowserTest, LeavesInternalPagesAlone) {
   ASSERT_TRUE(content::NavigateToURL(contents, GURL("about:blank")));
   auto* controller =
       AutomationOverlayController::GetOrCreateForWebContents(contents);
-  controller->Update(mojom::OverlayState::kRunning);
+  controller->Update("execution-1", mojom::OverlayState::kRunning);
   EXPECT_FALSE(controller->BeginCommand());
   EXPECT_TRUE(WaitForOverlay(contents, false));
 }
