@@ -80,6 +80,8 @@ class BrowserAutomationHost : public AutomationHost,
   struct LaneSurface {
     SessionID window = SessionID::InvalidValue();
     std::optional<tab_groups::TabGroupId> group;
+    // `in_window`: the group sits in the owner's own window.
+    bool in_owner_window = false;
   };
 
   // The lane's surface window if it is still open; forgets a surface whose
@@ -96,6 +98,14 @@ class BrowserAutomationHost : public AutomationHost,
   // A popup the lane claimed joins the lane's group when it opened in the
   // surface window (tabs.js:17-43).
   void JoinLaneGroup(const std::string& lane, tabs::TabInterface* tab);
+  // The tab the owner had active in `opener`'s window, unless it is a task
+  // tab.
+  std::optional<TabKey> OwnerActiveTab(TabKey opener);
+  // A task popup that opened in front of the owner's tab in their window
+  // gives the owner their tab back (automation_surface.js:285-295).
+  void ReturnOwnerTab(const std::string& lane,
+                      tabs::TabInterface* popup,
+                      std::optional<TabKey> owner_tab);
   // Renames the lane's group from its label and pushed status.
   void RetitleGroup(const std::string& lane);
 

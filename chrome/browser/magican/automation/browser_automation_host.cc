@@ -162,12 +162,16 @@ class BrowserAutomationHost::PendingPopupWatcher
  public:
   PendingPopupWatcher(BrowserAutomationHost* owner,
                       TabKey opener,
+                      std::optional<TabKey> owner_tab,
                       content::WebContents* contents)
       : content::WebContentsObserver(contents),
         owner_(owner),
-        opener_(opener) {}
+        opener_(opener),
+        owner_tab_(owner_tab) {}
 
   TabKey opener() const { return opener_; }
+  // The owner's active tab when the popup was opened, before it took focus.
+  std::optional<TabKey> owner_tab() const { return owner_tab_; }
 
   void DidStartNavigation(content::NavigationHandle* handle) override {
     // May delete `this`.
@@ -185,6 +189,7 @@ class BrowserAutomationHost::PendingPopupWatcher
  private:
   const raw_ptr<BrowserAutomationHost> owner_;
   const TabKey opener_;
+  const std::optional<TabKey> owner_tab_;
 };
 
 BrowserAutomationHost::BrowserAutomationHost() {
@@ -389,7 +394,8 @@ content::WebContents* BrowserAutomationHost::OpenInNewSurface(
     std::optional<std::pair<BrowserWindowInterface*, int>> place =
         PlaceOf(contents);
     if (group && place) {
-      surfaces_[lane] = {place->first->GetSessionID(), group};
+      surfaces_[lane] = {place->first->GetSessionID(), group,
+                         /*in_owner_window=*/true};
     }
     return contents;
   }
@@ -460,6 +466,42 @@ void BrowserAutomationHost::JoinLaneGroup(const std::string& lane,
       tab->GetGroup() != surfaces_[lane].group) {
     window->GetTabStripModel()->AddToExistingGroup({index},
                                                    *surfaces_[lane].group);
+  }
+}
+
+std::optional<TabKey> BrowserAutomationHost::OwnerActiveTab(TabKey opener) {
+  tabs::TabInterface* opener_tab = tabs::TabHandle(opener).Get();
+  BrowserWindowInterface* window =
+      opener_tab ? opener_tab->GetBrowserWindowInterface() : nullptr;
+  tabs::TabInterface* active =
+      window ? window->GetTabStripModel()->GetActiveTab() : nullptr;
+  if (!active) {
+    return std::nullopt;
+  }
+  const TabKey key = active->GetHandle().raw_value();
+  if (registry_.LaneOf(key)) {
+    return std::nullopt;
+  }
+  return key;
+}
+
+void BrowserAutomationHost::ReturnOwnerTab(const std::string& lane,
+                                           tabs::TabInterface* popup,
+                                           std::optional<TabKey> owner_tab) {
+  auto surface = surfaces_.find(lane);
+  if (!owner_tab || !popup->IsActivated() || surface == surfaces_.end() ||
+      !surface->second.in_owner_window) {
+    return;
+  }
+  tabs::TabInterface* owner = tabs::TabHandle(*owner_tab).Get();
+  BrowserWindowInterface* window =
+      owner ? owner->GetBrowserWindowInterface() : nullptr;
+  if (!window || window != popup->GetBrowserWindowInterface()) {
+    return;
+  }
+  const int index = window->GetTabStripModel()->GetIndexOfTab(owner);
+  if (index != TabStripModel::kNoTab) {
+    window->GetTabStripModel()->ActivateTabAt(index);
   }
 }
 
@@ -539,8 +581,9 @@ void BrowserAutomationHost::OnPopupOpened(TabKey opener,
   if (!popup_tab) {
     // window.open: not in a tab strip yet. Claim it once it is.
     if (FindPendingPopup(popup) == pending_popups_.end()) {
-      pending_popups_.push_back(
-          std::make_unique<PendingPopupWatcher>(this, opener, popup));
+      // Not inserted yet, so the owner's tab is still the active one.
+      pending_popups_.push_back(std::make_unique<PendingPopupWatcher>(
+          this, opener, OwnerActiveTab(opener), popup));
     }
     return;
   }
@@ -564,6 +607,7 @@ void BrowserAutomationHost::TryClaimPendingPopup(
     return;
   }
   const TabKey opener = (*it)->opener();
+  const std::optional<TabKey> owner_tab = (*it)->owner_tab();
   // Deletes the watcher, which may be the caller.
   pending_popups_.erase(it);
   const TabKey popup_key = popup_tab->GetHandle().raw_value();
@@ -572,6 +616,7 @@ void BrowserAutomationHost::TryClaimPendingPopup(
     Watch(popup_key, popup);
     RecordCurrentSites(popup_key, popup);
     JoinLaneGroup(*lane, popup_tab);
+    ReturnOwnerTab(*lane, popup_tab, owner_tab);
   }
 }
 
