@@ -40,6 +40,7 @@ source_set("core") {
     "//ui/gfx/geometry",
   ]
   deps = [
+    "//chrome/common:magican_ui_origin",
     "//content/public/common",
     "//crypto",
     "//net",

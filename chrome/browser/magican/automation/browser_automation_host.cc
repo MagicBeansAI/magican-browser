@@ -8,6 +8,7 @@
 #include <array>
 #include <utility>
 
+#include "base/command_line.h"
 #include "base/functional/bind.h"
 #include "base/logging.h"
 #include "base/notreached.h"
@@ -32,6 +33,7 @@
 #include "chrome/browser/ui/navigator/browser_navigator_params.h"
 #include "chrome/browser/ui/tabs/tab_group_model.h"
 #include "chrome/browser/ui/tabs/tab_strip_model.h"
+#include "chrome/common/chrome_switches.h"
 #include "components/sessions/content/session_tab_helper.h"
 #include "components/tab_groups/tab_group_color.h"
 #include "components/tab_groups/tab_group_visual_data.h"
@@ -621,8 +623,11 @@ base::expected<TabTarget, BindRefusal> BrowserAutomationHost::BindTab(
   // its committed URL is the rewritten loopback one (contract v1 §4.6,
   // amendment 5a).
   const GURL& committed = contents->GetLastCommittedURL();
-  if (IsMagicianUiUrl(committed) ||
-      IsMagicianUiUrl(contents->GetVisibleURL())) {
+  const GURL ui_origin(
+      base::CommandLine::ForCurrentProcess()->GetSwitchValueASCII(
+          switches::kMagicanUiOrigin));
+  if (IsMagicianUiUrl(committed, ui_origin) ||
+      IsMagicianUiUrl(contents->GetVisibleURL(), ui_origin)) {
     return base::unexpected(BindRefusal::kMagicianPage);
   }
   // http(s) only, as the extension's bind (cdp_proxy.rs:529-596).
