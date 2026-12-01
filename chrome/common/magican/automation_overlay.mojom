@@ -17,6 +17,7 @@ enum OverlayState {
 };
 
 enum OverlayAction {
+  kPointer,
   kMove,
   kClick,
   kDrag,

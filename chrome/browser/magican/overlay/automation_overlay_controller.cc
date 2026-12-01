@@ -99,7 +99,8 @@ void AutomationOverlayController::ShowEffect(const CommandContext& context,
     return;
   }
   if (phase == mojom::OverlayEffectPhase::kPreview &&
-      (action == mojom::OverlayAction::kMove ||
+      (action == mojom::OverlayAction::kPointer ||
+       action == mojom::OverlayAction::kMove ||
        action == mojom::OverlayAction::kDrag)) {
     pending_move_ = PendingMove{context, action, std::move(rect)};
     if (!move_timer_.IsRunning()) {

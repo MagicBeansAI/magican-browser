@@ -17,6 +17,7 @@
     cancelled: ['Cancelled', []],
   };
   const actionLabels = {
+    pointer: 'Using the pointer',
     move: 'Moving',
     click: 'Clicking',
     drag: 'Dragging',

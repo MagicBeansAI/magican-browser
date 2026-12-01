@@ -58,6 +58,8 @@ std::string_view GetStateName(mojom::OverlayState state) {
 
 std::string_view GetActionName(mojom::OverlayAction action) {
   switch (action) {
+    case mojom::OverlayAction::kPointer:
+      return "pointer";
     case mojom::OverlayAction::kMove:
       return "move";
     case mojom::OverlayAction::kClick:

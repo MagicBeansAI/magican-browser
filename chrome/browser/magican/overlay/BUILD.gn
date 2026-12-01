@@ -28,6 +28,7 @@ source_set("browser_tests") {
   sources = [ "automation_overlay_browsertest.cc" ]
 
   deps = [
+    ":lane_observer",
     ":overlay",
     "//chrome/browser/tab_list",
     "//chrome/test:test_support",
@@ -35,5 +36,22 @@ source_set("browser_tests") {
     "//content/test:test_support",
     "//net:test_support",
     "//url",
+  ]
+}
+
+source_set("lane_observer") {
+  sources = [
+    "automation_overlay_lane_observer.cc",
+    "automation_overlay_lane_observer.h",
+  ]
+
+  public_deps = [
+    ":overlay",
+    "//chrome/browser/magican/automation:core",
+  ]
+
+  deps = [
+    "//components/tabs:public",
+    "//ui/gfx/geometry",
   ]
 }

@@ -2,7 +2,9 @@
 // Use of this source code is governed by a BSD-style license that can be
 // found in the LICENSE file.
 
+#include "chrome/browser/magican/automation/lane_registry.h"
 #include "chrome/browser/magican/overlay/automation_overlay_controller.h"
+#include "chrome/browser/magican/overlay/automation_overlay_lane_observer.h"
 #include "chrome/browser/tab_list/tab_list_interface.h"
 #include "chrome/test/base/in_process_browser_test.h"
 #include "components/tabs/public/tab_interface.h"
@@ -86,6 +88,31 @@ IN_PROC_BROWSER_TEST_F(AutomationOverlayBrowserTest, LeavesInternalPagesAlone) {
       AutomationOverlayController::GetOrCreateForWebContents(contents);
   controller->Update("execution-1", mojom::OverlayState::kRunning);
   EXPECT_FALSE(controller->BeginCommand());
+  EXPECT_TRUE(WaitForOverlay(contents, false));
+}
+
+IN_PROC_BROWSER_TEST_F(AutomationOverlayBrowserTest, DisplayFollowsLane) {
+  embedded_test_server()->ServeFilesFromSourceDirectory("content/test/data");
+  ASSERT_TRUE(embedded_test_server()->Start());
+  tabs::TabInterface* tab = GetTabListInterface()->GetActiveTab();
+  content::WebContents* contents = tab->GetContents();
+  ASSERT_TRUE(content::NavigateToURL(
+      contents, embedded_test_server()->GetURL("/title1.html")));
+
+  automation::LaneRegistry registry;
+  AutomationOverlayLaneObserver observer(registry);
+  automation::LaneStatus status;
+  status.lane = "lane-1";
+  status.execution_id = "execution-1";
+  status.status = automation::LaneRunStatus::kPaused;
+  registry.observers().SetStatus(status);
+  EXPECT_TRUE(WaitForOverlay(contents, false));
+
+  const automation::TabKey key = tab->GetHandle().raw_value();
+  ASSERT_TRUE(registry.Own(status.lane, key));
+  ASSERT_TRUE(WaitForOverlay(contents, true));
+
+  registry.DropTab(key);
   EXPECT_TRUE(WaitForOverlay(contents, false));
 }
 

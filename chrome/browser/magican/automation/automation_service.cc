@@ -15,7 +15,9 @@
 #include "build/build_config.h"
 #include "chrome/browser/lifetime/termination_notification.h"
 #include "chrome/browser/magican/automation/browser_automation_host.h"
+#include "chrome/browser/magican/overlay/automation_overlay_lane_observer.h"
 #include "chrome/common/chrome_paths_internal.h"
+#include "chrome/common/chrome_switches.h"
 
 #if BUILDFLAG(IS_POSIX)
 #include "chrome/browser/magican/automation/automation_server.h"
@@ -28,6 +30,7 @@ namespace {
 
 struct Service {
   BrowserAutomationHost host;
+  std::unique_ptr<AutomationOverlayLaneObserver> overlay;
 #if BUILDFLAG(IS_POSIX)
   std::unique_ptr<AutomationServer> server;
 #endif
@@ -92,6 +95,10 @@ void MaybeStartFromCommandLine() {
                                             std::move(verifier));
   if (!service->server) {
     return;
+  }
+  if (command_line.HasSwitch(switches::kMagicanNativeAutomation)) {
+    service->overlay =
+        std::make_unique<AutomationOverlayLaneObserver>(service->host.registry());
   }
   service->on_terminating =
       browser_shutdown::AddAppTerminatingCallback(base::BindOnce(&Stop));
