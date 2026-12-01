@@ -38,7 +38,8 @@ class CredentialServer {
       const base::FilePath& socket_path,
       std::unique_ptr<SessionSource> sessions,
       std::unique_ptr<FetchTransport> transport,
-      std::unique_ptr<TccStatusSource> tcc);
+      std::unique_ptr<TccStatusSource> tcc,
+      AppsOwnerHandler apps_owner = {});
 
   CredentialServer(const CredentialServer&) = delete;
   CredentialServer& operator=(const CredentialServer&) = delete;

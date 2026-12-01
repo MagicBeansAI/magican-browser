@@ -9,7 +9,9 @@
 #include <string>
 #include <string_view>
 
+#include "base/functional/callback.h"
 #include "base/types/expected.h"
+#include "base/values.h"
 #include "chrome/browser/magican/credential/credential_policy.h"
 
 namespace magican::credential {
@@ -49,6 +51,47 @@ class TccStatusSource {
   virtual ~TccStatusSource() = default;
   virtual TccStatuses Read() = 0;
 };
+
+enum class AppsOwnerOperation {
+  kMacosPairingPropose,
+  kMacosPairingAttest,
+  kMacosPairingStatus,
+  kMacosPairingRevoke,
+  kMacosPairingFinalize,
+  kAndroidOwnerStatus,
+  kMacosAction,
+  kMacosCancel,
+  kMacosStatus,
+  kMacosStop,
+};
+
+struct AppsOwnerReply {
+  int status;
+  std::string body_json;
+};
+
+struct AppsOwnerRequest {
+  AppsOwnerOperation operation;
+  std::string body;
+};
+
+// The transport supplies a live-verified daemon and the credential listener's
+// wake descriptor. The owner validates every request and permit, and can
+// receive a cancellation concurrently with the action it targets.
+using AppsOwnerHandler = base::RepeatingCallback<
+    AppsOwnerReply(AppsOwnerOperation, std::string_view, int)>;
+
+inline constexpr size_t kMaxAppsOwnerRequestBody = 256 * 1024;
+inline constexpr size_t kMaxAppsOwnerResponseBody = 32 * 1024 * 1024 + 4 * 1024;
+inline constexpr size_t kMaxAppsOwnerResponseFrame =
+    kMaxAppsOwnerResponseBody + 64;
+
+std::optional<AppsOwnerRequest> ParseAppsOwnerRequest(base::DictValue request);
+std::string EncodeAppsOwnerReply(const AppsOwnerReply& reply);
+std::string HandleCredentialRequest(const base::DictValue& request,
+                                    SessionSource& sessions,
+                                    FetchTransport& transport,
+                                    TccStatusSource& tcc);
 
 // One JSON payload, already unframed. The browser reads the engine session
 // and the setup token from the login keychain. The payload must not carry

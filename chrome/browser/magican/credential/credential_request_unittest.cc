@@ -85,6 +85,33 @@ base::DictValue Parse(const std::string& json) {
   return std::move(*dict);
 }
 
+TEST(MagicanCredentialRequest, AppsOwnerHasNamedOperationsAndBodyCeiling) {
+  auto request = Parse(
+      R"({"op":"apps_owner","operation":"macos_cancel","body":"{\"generation\":18446744073709551615}"})");
+  auto parsed = ParseAppsOwnerRequest(request.Clone());
+  ASSERT_TRUE(parsed);
+  EXPECT_EQ(AppsOwnerOperation::kMacosCancel, parsed->operation);
+  EXPECT_EQ(R"({"generation":18446744073709551615})", parsed->body);
+
+  request.Set("operation", "/host/apps/macos/cancel");
+  EXPECT_FALSE(ParseAppsOwnerRequest(request.Clone()));
+  request.Set("operation", "macos_cancel");
+  request.Set("body", std::string(kMaxAppsOwnerRequestBody + 1, 'a'));
+  EXPECT_FALSE(ParseAppsOwnerRequest(request.Clone()));
+  request.Set("body", "{}");
+  request.Set("service", "other");
+  EXPECT_FALSE(ParseAppsOwnerRequest(std::move(request)));
+}
+
+TEST(MagicanCredentialRequest, AppsOwnerReplyKeepsSignedNumbersExact) {
+  EXPECT_EQ(
+      R"({"ok":true,"status":200,"body":{"generation":18446744073709551615}})",
+      EncodeAppsOwnerReply({200, R"({"generation":18446744073709551615})"}));
+  EXPECT_FALSE(Parse(EncodeAppsOwnerReply({200, "null true"}))
+                   .FindBool("ok")
+                   .value_or(true));
+}
+
 std::string SessionBlob() {
   base::DictValue dict;
   dict.Set("version", 1);
