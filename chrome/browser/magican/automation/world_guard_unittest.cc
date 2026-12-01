@@ -81,6 +81,14 @@ TEST_F(MagicanWorldGuardTest, OverlayWorldIsHidden) {
   EXPECT_FALSE(guard_.OnEvent(
       "main", "Runtime.consoleAPICalled",
       Dict(R"({"type":"log","args":[],"executionContextId":8})")));
+  // By its origin alone too.
+  EXPECT_FALSE(guard_.OnEvent(
+      "main", "Runtime.executionContextCreated",
+      Dict(R"({"context":{"id":9,"uniqueId":"u-overlay-2",)"
+           R"("origin":"chrome-untrusted://magican-automation-overlay",)"
+           R"("name":"",)"
+           R"("auxData":{"isDefault":false,"type":"isolated"}}})")));
+  EXPECT_FALSE(Allows(R"({"contextId":9})"));
 }
 
 // Self round 6 (independent read, I-3): an unknown context may be an
