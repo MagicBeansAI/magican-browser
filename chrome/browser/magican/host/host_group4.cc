@@ -143,10 +143,7 @@ bool EnsureDriverRunning(const base::FilePath& binary, int wake_fd) {
 RouteReply RunLegacyAx(std::string_view action,
                        std::string_view body,
                        int wake_fd) {
-  if (action.empty() || action.size() > 128 || !base::IsAsciiAlpha(action[0]) ||
-      !std::ranges::all_of(action, [](char ch) {
-        return base::IsAsciiAlphaNumeric(ch) || ch == '_' || ch == '-';
-      })) {
+  if (!IsLegacyAxActionName(action)) {
     return Error("Invalid AX action name");
   }
   const bool lifecycle = action == "serve" || action == "status" ||
@@ -215,6 +212,14 @@ RouteReply RunLegacyAx(std::string_view action,
 }
 
 }  // namespace
+
+bool IsLegacyAxActionName(std::string_view action) {
+  return !action.empty() && action.size() <= 128 &&
+         base::IsAsciiAlpha(action.front()) &&
+         std::ranges::all_of(action, [](char ch) {
+           return base::IsAsciiAlphaNumeric(ch) || ch == '_' || ch == '-';
+         });
+}
 
 std::optional<base::FilePath> ResolveHostCuaDriver() {
   auto env = base::Environment::Create();

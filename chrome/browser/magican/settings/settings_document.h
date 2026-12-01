@@ -68,6 +68,9 @@ base::expected<std::string, DocumentError> SettingsForCaller(
 // malformed settings. Callers validate the resulting filesystem path.
 std::string ReadRuntimeRoot(std::string_view on_disk);
 
+// Reads only the configured engine URL. Callers validate its scheme and origin.
+std::string ReadEngineBaseUrl(std::string_view on_disk);
+
 enum class FrameStatus {
   kOk,
   kMalformed,

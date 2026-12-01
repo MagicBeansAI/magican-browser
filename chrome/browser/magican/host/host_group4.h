@@ -13,6 +13,8 @@
 
 namespace magican::host {
 
+bool IsLegacyAxActionName(std::string_view action);
+
 // Discovery for the shared legacy CuaDriver daemon and its status probe.
 std::optional<base::FilePath> ResolveHostCuaDriver();
 

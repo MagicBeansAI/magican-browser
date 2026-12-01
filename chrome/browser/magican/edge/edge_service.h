@@ -67,6 +67,8 @@ struct EdgeConfiguration {
   bool engine_session_active;
   std::vector<std::string> cua_operations;
   bool messages_available;
+
+  bool operator==(const EdgeConfiguration&) const = default;
 };
 
 // The band-3 integration owns one instance per selected normal automation

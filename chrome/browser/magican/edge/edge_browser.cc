@@ -136,7 +136,9 @@ class EdgeBrowser final : public ProfileManagerObserver,
     profile_observation_.Reset();
     manager_observation_.Reset();
     profile_ = nullptr;
-    // The provider outlives its outstanding asynchronous callbacks.
+    // Service callbacks use weak pointers. Destroy it first, then stop
+    // profile observations and sampling owned by the platform.
+    platform_.reset();
   }
 
   bool terminating_ = false;

@@ -12,6 +12,8 @@ source_set("edge") {
     "edge_host.cc",
     "edge_host.h",
     "edge_lifecycle.cc",
+    "edge_native_platform.cc",
+    "edge_native_platform.h",
     "edge_protocol.cc",
     "edge_protocol.h",
     "edge_service.cc",
@@ -28,7 +30,9 @@ source_set("edge") {
   ]
   deps = [
     "//chrome/browser/lifetime:termination_notification",
+    "//chrome/browser/magican/credential",
     "//chrome/browser/magican/host",
+    "//chrome/browser/magican/settings:core",
     "//chrome/browser/profiles:profile",
     "//chrome/browser/profiles:profile_manager",
     "//components/version_info",
@@ -44,6 +48,7 @@ source_set("unit_tests") {
   testonly = true
   sources = [
     "edge_enrollment_unittest.cc",
+    "edge_native_platform_unittest.cc",
     "edge_protocol_unittest.cc",
     "edge_service_unittest.cc",
   ]
