@@ -14,6 +14,7 @@
 namespace magican::apps_owner {
 
 class DesktopIdentityKey;
+class OwnerStore;
 
 struct AndroidOwnerStatusChallenge {
   std::string challenge_nonce;
@@ -39,6 +40,11 @@ std::optional<std::string> SignAndroidOwnerStatus(
     const AndroidOwnerHighWater& high_water,
     const DesktopIdentityKey& identity,
     int64_t now_ms);
+
+// Resolve and recover the selected owner's authenticated authority point on
+// its blocking sequence before returning a record-free signed status.
+std::optional<std::string> ReadAndroidOwnerStatus(const OwnerStore& owner,
+                                                  std::string_view body);
 
 namespace internal {
 

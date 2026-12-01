@@ -12,7 +12,10 @@
 #include "base/strings/strcat.h"
 #include "base/strings/string_number_conversions.h"
 #include "base/strings/string_util.h"
+#include "base/time/time.h"
 #include "base/values.h"
+#include "chrome/browser/magican/apps_owner/android_authority_document.h"
+#include "chrome/browser/magican/apps_owner/android_authority_store.h"
 #include "chrome/browser/magican/apps_owner/closed_object_json.h"
 #include "chrome/browser/magican/apps_owner/desktop_identity.h"
 #include "chrome/browser/magican/credential/credential_policy.h"
@@ -160,6 +163,43 @@ std::optional<std::string> SignAndroidOwnerStatus(
   object.remove_suffix(2);
   return base::StrCat(
       {object, R"(,"desktop_identity_signature_hex":")", signature, R"("})"});
+}
+
+std::optional<std::string> ReadAndroidOwnerStatus(const OwnerStore& owner,
+                                                  std::string_view body) {
+  const auto challenge = ParseAndroidOwnerStatusChallenge(body);
+  const int64_t now_ms = base::Time::Now().InMillisecondsSinceUnixEpoch();
+  if (!challenge || challenge->issued_at_ms < 0 ||
+      challenge->issued_at_ms > now_ms || challenge->expires_at_ms <= now_ms ||
+      challenge->expires_at_ms - challenge->issued_at_ms >
+          kMaxChallengeLifetimeMs) {
+    return std::nullopt;
+  }
+  const auto identity =
+      DesktopIdentityKey::Load(owner, /*trusted_settings_confirmation=*/false);
+  if (!identity ||
+      challenge->desktop_identity_digest != identity->metadata().fingerprint) {
+    return std::nullopt;
+  }
+  const auto store =
+      AndroidAuthorityStore::Open(owner, identity->metadata().fingerprint);
+  if (!store) {
+    return std::nullopt;
+  }
+  std::optional<AndroidOwnerHighWater> high_water;
+  const auto recovered = store->Recover(
+      [&](std::string_view document, uint64_t generation) {
+        high_water = VerifyAndroidAuthorityDocument(
+            document, generation, identity->metadata(), now_ms);
+        return high_water.has_value();
+      },
+      /*trusted_settings_confirmation=*/false);
+  if (!recovered || (*recovered && !high_water)) {
+    return std::nullopt;
+  }
+  return SignAndroidOwnerStatus(
+      *challenge, high_water.value_or(AndroidOwnerHighWater{0, std::nullopt}),
+      *identity, base::Time::Now().InMillisecondsSinceUnixEpoch());
 }
 
 }  // namespace magican::apps_owner

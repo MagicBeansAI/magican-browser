@@ -114,11 +114,11 @@ std::optional<std::vector<std::string_view>> ReadObjectArrayTokens(
     size_t maximum) {
   auto input = base::TrimWhitespaceASCII(valid_json, base::TRIM_ALL);
   std::vector<std::string_view> elements;
-  if (input == "[]") {
-    return elements;
-  }
   if (!input.starts_with('[')) {
     return std::nullopt;
+  }
+  if (base::TrimWhitespaceASCII(input.substr(1), base::TRIM_LEADING) == "]") {
+    return elements;
   }
   do {
     input.remove_prefix(1);
