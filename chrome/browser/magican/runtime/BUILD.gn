@@ -31,15 +31,18 @@ source_set("core") {
   deps = [ "//chrome/browser/magican/settings:core" ]
 }
 
-# The service. Every launchctl run and file read is on its one sequence.
+# The service and the WebUI seam (D1). Started from the setup WebUI.
 source_set("runtime") {
   sources = [
+    "lifecycle_message_handler.cc",
+    "lifecycle_message_handler.h",
     "runtime_lifecycle_service.cc",
     "runtime_lifecycle_service.h",
   ]
   public_deps = [
     ":core",
     "//base",
+    "//content/public/browser",
     "//url",
   ]
   deps = [

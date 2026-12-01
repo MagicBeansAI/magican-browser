@@ -1,0 +1,58 @@
+// Copyright 2026 The Chromium Authors
+// Use of this source code is governed by a BSD-style license that can be
+// found in the LICENSE file.
+
+#ifndef CHROME_BROWSER_MAGICAN_RUNTIME_LIFECYCLE_MESSAGE_HANDLER_H_
+#define CHROME_BROWSER_MAGICAN_RUNTIME_LIFECYCLE_MESSAGE_HANDLER_H_
+
+#include <vector>
+
+#include "base/containers/span.h"
+#include "base/memory/weak_ptr.h"
+#include "base/values.h"
+#include "chrome/browser/magican/runtime/lifecycle_commands.h"
+#include "chrome/browser/magican/runtime/runtime_lifecycle_service.h"
+#include "content/public/browser/web_ui_message_handler.h"
+#include "url/origin.h"
+
+class GURL;
+
+namespace content {
+class RenderFrameHost;
+}  // namespace content
+
+namespace magican::runtime {
+
+// The message the page's `invoke` shim sends:
+// chrome.send('magicanInvoke', [callbackId, command, args]).
+inline constexpr char kInvokeMessage[] = "magicanInvoke";
+
+// The D1 seam: Tauri `invoke` calls from a Magican WebUI page, answered with
+// cr.webUIResponse(callbackId, ok, value). Each page passes its own command
+// allowlist. Only the page's own primary main frame is answered.
+class LifecycleMessageHandler : public content::WebUIMessageHandler {
+ public:
+  LifecycleMessageHandler(const GURL& page_url,
+                          base::span<const LifecycleCommand> allowed);
+  LifecycleMessageHandler(const LifecycleMessageHandler&) = delete;
+  LifecycleMessageHandler& operator=(const LifecycleMessageHandler&) = delete;
+  ~LifecycleMessageHandler() override;
+
+  // content::WebUIMessageHandler:
+  void RegisterMessages() override;
+  void OnJavascriptDisallowed() override;
+
+ private:
+  void HandleInvoke(const base::ListValue& args);
+  void OnResult(base::Value callback_id,
+                RuntimeLifecycleService::Result result);
+  content::RenderFrameHost* PageFrame();
+
+  const url::Origin page_origin_;
+  const std::vector<LifecycleCommand> allowed_;
+  base::WeakPtrFactory<LifecycleMessageHandler> weak_factory_{this};
+};
+
+}  // namespace magican::runtime
+
+#endif  // CHROME_BROWSER_MAGICAN_RUNTIME_LIFECYCLE_MESSAGE_HANDLER_H_
