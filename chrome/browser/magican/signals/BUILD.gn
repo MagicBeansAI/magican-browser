@@ -1,0 +1,89 @@
+# Copyright 2026 The Chromium Authors
+# Use of this source code is governed by a BSD-style license that can be
+# found in the LICENSE file.
+
+# Magican page signals: the native port of the extension's ambient browsing
+# capture and WhatsApp call watch, with the call infobar, sent as events on
+# Magician's browser.sock control connection (contract v1 §14). Design:
+# plans/work/out/design-P1signals.md.
+
+import("//extensions/buildflags/buildflags.gni")
+
+assert(!is_android)
+
+# The extension's state machines, without //content: the ring caps and plan,
+# the call state, the ambient queue and what one document serves. Unit tests build against this alone.
+source_set("core") {
+  sources = [
+    "ambient_collector.cc",
+    "ambient_collector.h",
+    "page_duties.cc",
+    "page_duties.h",
+    "whatsapp_call_controller.cc",
+    "whatsapp_call_controller.h",
+    "whatsapp_ring.cc",
+    "whatsapp_ring.h",
+  ]
+  public_deps = [ "//base" ]
+  deps = [ "//url" ]
+}
+
+# The browser side: the per-tab helper, the per-document host, the infobar,
+# the scripts and the extension check.
+source_set("signals") {
+  sources = [
+    "ambient_script.cc",
+    "ambient_script.h",
+    "extension_coexistence.cc",
+    "extension_coexistence.h",
+    "page_signals_host.cc",
+    "page_signals_host.h",
+    "page_signals_service.cc",
+    "page_signals_service.h",
+    "page_signals_tab_helper.cc",
+    "page_signals_tab_helper.h",
+    "whatsapp_call_infobar.cc",
+    "whatsapp_call_infobar.h",
+    "whatsapp_script.cc",
+    "whatsapp_script.h",
+  ]
+
+  public_deps = [
+    ":core",
+    "//base",
+    "//chrome/common:mojo_bindings",
+    "//components/infobars/core",
+    "//content/public/browser",
+    "//extensions/buildflags",
+    "//mojo/public/cpp/bindings",
+  ]
+
+  deps = [
+    "//chrome/app:generated_resources",
+    "//chrome/browser/infobars",
+    "//chrome/browser/magican/common",
+    "//components/infobars/content",
+    "//components/tabs:public",
+    "//content/public/common",
+    "//third_party/blink/public/common",
+    "//ui/base",
+    "//url",
+  ]
+
+  if (enable_extensions) {
+    public_deps += [ "//extensions/browser" ]
+    deps += [ "//extensions/common" ]
+  }
+}
+
+source_set("unit_tests") {
+  testonly = true
+  sources = [ "signals_unittest.cc" ]
+  deps = [
+    ":core",
+    "//base",
+    "//base/test:test_support",
+    "//testing/gtest",
+    "//url",
+  ]
+}

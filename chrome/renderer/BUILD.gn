@@ -428,7 +428,10 @@ static_library("renderer") {
       "indigo/indigo_agent.h",
       "indigo/onboarding_agent.cc",
       "indigo/onboarding_agent.h",
+      "magican/page_signals_agent.cc",
+      "magican/page_signals_agent.h",
     ]
+    deps += [ "//url" ]
   }
 
   if (enable_webui_ntp) {

@@ -1,0 +1,66 @@
+// Copyright 2026 The Chromium Authors
+// Use of this source code is governed by a BSD-style license that can be
+// found in the LICENSE file.
+
+module magican.mojom;
+
+import "mojo/public/mojom/base/values.mojom";
+
+// Magican's page signals: the extension's ambient browsing and WhatsApp call
+// content scripts, run by the browser in the main frame's
+// ISOLATED_WORLD_ID_MAGICAN_PAGE_SIGNALS world when --magican-native-automation
+// is on (plans/work/out/design-P1signals.md).
+
+// What the browser tells the WhatsApp page script to do: a choice in the
+// call infobar, or the ring view Magician pushed (whatsapp_call_page.js's
+// whatsapp_call_apply message).
+enum WhatsAppApply {
+  kJoin,
+  kListen,
+  kIgnore,
+  kCancel,
+  kLeave,
+};
+
+// Renderer -> browser, for one document. The browser checks every call
+// against the document it bound and its committed origin.
+interface PageSignalsHost {
+  // One ambient_browsing.js signal object, key for key.
+  AmbientSignal(mojo_base.mojom.DictionaryValue signal);
+  // One whatsapp_call_page.js ring report: decision, url, title, caller,
+  // surface, and occurrence: which of this document's calls it is about
+  // (the script counts them from 1). Only from a document whose committed
+  // origin is https://web.whatsapp.com. The browser binds each new
+  // (document, occurrence) it sees ringing to a fresh call token.
+  WhatsAppRing(mojo_base.mojom.DictionaryValue ring);
+  // The page itself ignored its call `occurrence` (its local:ignore effect).
+  WhatsAppIgnore(int32 occurrence);
+  // The WhatsApp script's first scan that found a call: its decision
+  // handler is installed and has a call to act on. Until then the browser
+  // keeps the last decision for this document instead of sending
+  // ApplyWhatsApp. The agent repeats this when a back/forward cache restore
+  // rebinds the host.
+  WhatsAppReady();
+};
+
+// Browser -> renderer, main frame only.
+interface PageSignalsAgent {
+  // Runs the given scripts in the page-signals world once per document, at
+  // DOMContentLoaded or at once if that has passed, and (re)binds the host.
+  // A second Start for the same document (a back/forward cache restore) only
+  // rebinds the host.
+  Start(bool ambient,
+        bool whatsapp,
+        string ambient_js,
+        string whatsapp_js,
+        pending_associated_remote<PageSignalsHost> host);
+  // Applies `decision` to this page's call `occurrence`. Sent only after
+  // WhatsAppReady, and only for the call the page last reported ringing;
+  // the script drops it unless the call it shows is still `occurrence`.
+  ApplyWhatsApp(WhatsAppApply decision, int32 occurrence);
+  // The WhatsApp script forgets the call it holds and scans afresh, so it
+  // reports whatever is up as a new call. Sent when the browser takes the
+  // call watch back from an extension, and on a back/forward cache restore,
+  // where the browser has no token for the call the page held.
+  RestartWhatsApp();
+};

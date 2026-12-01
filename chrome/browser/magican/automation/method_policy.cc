@@ -31,6 +31,9 @@ constexpr auto kBrowserLevel =
          BrowserLevelAction::kProbeContextualAssist},
         {"Magican.captureContextualAssistTab",
          BrowserLevelAction::kCaptureContextualAssistTab},
+        // Magician's WhatsApp ring view, Magician only (contract v1.1 §14,
+        // P1-signals).
+        {"Magican.setWhatsAppRing", BrowserLevelAction::kSetWhatsAppRing},
         // T1: agent-browser branches on the product string, so the answer
         // is static (agent-browser actions.rs:8214-8221).
         {"Browser.getVersion", BrowserLevelAction::kGetVersion},

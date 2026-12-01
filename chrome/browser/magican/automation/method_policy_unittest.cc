@@ -48,6 +48,14 @@ TEST(MagicanMethodPolicyTest, ContextualAssistIsBrowserLevel) {
             ClassifySessionMethod("Magican.probeContextualAssist"));
 }
 
+// P1-signals: contract v1.1 §14.
+TEST(MagicanMethodPolicyTest, WhatsAppRingIsBrowserLevel) {
+  EXPECT_EQ(BrowserLevelAction::kSetWhatsAppRing,
+            ClassifyBrowserLevel("Magican.setWhatsAppRing"));
+  EXPECT_EQ(SessionAction::kDenied,
+            ClassifySessionMethod("Magican.setWhatsAppRing"));
+}
+
 TEST(MagicanMethodPolicyTest, LaneGrantsAreBrowserLevel) {
   EXPECT_EQ(BrowserLevelAction::kGrantLane,
             ClassifyBrowserLevel("Magican.grantLane"));

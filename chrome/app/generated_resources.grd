@@ -655,6 +655,36 @@ are declared in tools/grit/grit_args.gni.
         <message name="IDS_CONTENT_CONTEXT_MAGICAN_SAVE_TO_NOTES" desc="Magican: the context menu item that saves the selected text to Magican Notes. Magican Notes is a product name and is not translated.">
           Save selection to Magican Notes
         </message>
+        <message name="IDS_MAGICAN_WHATSAPP_CALL_INCOMING" desc="Magican: the infobar shown on every tab while a WhatsApp Web call is ringing. CALLER is the caller's name or number, or the text of IDS_MAGICAN_WHATSAPP_CALL_SOMEONE.">
+          <ph name="CALLER">$1<ex>Ada</ex></ph> is calling on WhatsApp
+        </message>
+        <message name="IDS_MAGICAN_WHATSAPP_CALL_ONGOING" desc="Magican: the infobar shown on every tab while a WhatsApp Web call is in progress. CALLER is the caller's name or number, or the text of IDS_MAGICAN_WHATSAPP_CALL_SOMEONE.">
+          <ph name="CALLER">$1<ex>Ada</ex></ph> is on a WhatsApp call
+        </message>
+        <message name="IDS_MAGICAN_WHATSAPP_CALL_SOMEONE" desc="Magican: stands for the caller in the WhatsApp call infobar when the caller's name is not known.">
+          Someone
+        </message>
+        <message name="IDS_MAGICAN_WHATSAPP_CALL_JOIN" desc="Magican: button in the WhatsApp call infobar that answers the call and lets the Magican assistant speak on it. Magican is a product name and is not translated.">
+          Join as Magican
+        </message>
+        <message name="IDS_MAGICAN_WHATSAPP_CALL_LISTEN" desc="Magican: button in the WhatsApp call infobar that lets the Magican assistant listen to the call without speaking.">
+          Listen
+        </message>
+        <message name="IDS_MAGICAN_WHATSAPP_CALL_CANCEL" desc="Magican: button in the WhatsApp call infobar that hangs up the WhatsApp call.">
+          Cancel
+        </message>
+        <message name="IDS_MAGICAN_WHATSAPP_CALL_IGNORE" desc="Magican: link in the WhatsApp call infobar that hides the infobar and leaves the call alone.">
+          Ignore
+        </message>
+        <message name="IDS_MAGICAN_WHATSAPP_CALL_REFUSED" desc="Magican: the WhatsApp call infobar's text after the user chose Join as Magican or Listen and the Magician assistant did not take the call, which keeps ringing for the user. The infobar keeps its buttons. Magician is a product name and is not translated.">
+          Magician couldn't take this call. Sign in to Magician to use Join/Listen.
+        </message>
+        <message name="IDS_MAGICAN_WHATSAPP_CALL_USE_OBSERVE" desc="Magican: the WhatsApp call infobar's text after the user chose Join as Magican or Listen and the Magician assistant answered that it can take this call only when the user answers it from Magician's Observe panel. The call keeps ringing. Magician and Observe are product names and are not translated.">
+          Answer from Magician's Observe panel.
+        </message>
+        <message name="IDS_MAGICAN_WHATSAPP_CALL_OPEN_OBSERVE" desc="Magican: button in the WhatsApp call infobar, shown with IDS_MAGICAN_WHATSAPP_CALL_USE_OBSERVE, that opens Magician's Observe panel in a new tab. Observe is a product name and is not translated.">
+          Open Observe
+        </message>
         <message name="IDS_CONTENT_CONTEXT_ACCESSIBILITY_LABELS_DIALOG_TITLE" desc="The title of a dialog that asks whether to integrate the accessibility image labeling service of Google to Chrome.">
           Get image descriptions from Google?
         </message>

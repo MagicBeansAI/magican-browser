@@ -204,6 +204,7 @@
 #else
 #include "chrome/renderer/indigo/indigo_agent.h"
 #include "chrome/renderer/indigo/onboarding_agent.h"
+#include "chrome/renderer/magican/page_signals_agent.h"
 #include "chrome/renderer/password_manager/remote_actor_credential_sharing_extension.h"
 #include "components/record_replay/content/renderer/record_replay_agent.h"
 #include "components/record_replay/core/common/record_replay_features.h"
@@ -769,6 +770,7 @@ void ChromeContentRendererClient::RenderFrameCreated(
   }
   indigo::IndigoAgent::MaybeCreate(render_frame, associated_interfaces);
   indigo::OnboardingAgent::MaybeCreate(render_frame, associated_interfaces);
+  magican::PageSignalsAgent::MaybeCreate(render_frame, associated_interfaces);
 #endif
 
   if (content_capture::features::IsContentCaptureEnabled()) {

@@ -126,6 +126,12 @@ void AutomationHost::CaptureContextualAssistTab(std::optional<int> tab_id,
       base::unexpected(std::string("contextual assist is unavailable")));
 }
 
+bool AutomationHost::SetWhatsAppRing(std::string_view phase,
+                                     std::string_view call_id,
+                                     std::string_view reason) {
+  return false;
+}
+
 void AutomationHost::OnControlSessionOpened(AutomationSession* session) {}
 
 void AutomationHost::OnControlSessionClosed(AutomationSession* session) {}
@@ -335,6 +341,7 @@ void AutomationSession::HandleBrowserLevel(int id,
       case BrowserLevelAction::kObserveLane:
       case BrowserLevelAction::kProbeContextualAssist:
       case BrowserLevelAction::kCaptureContextualAssistTab:
+      case BrowserLevelAction::kSetWhatsAppRing:
         break;
       default:
         SendError(id, kErrorMethodNotAllowed,
@@ -407,6 +414,9 @@ void AutomationSession::HandleBrowserLevel(int id,
       return;
     case BrowserLevelAction::kCaptureContextualAssistTab:
       HandleCaptureContextualAssistTab(id, params);
+      return;
+    case BrowserLevelAction::kSetWhatsAppRing:
+      HandleSetWhatsAppRing(id, params);
       return;
     case BrowserLevelAction::kDenied:
       SendError(id, kErrorMethodNotAllowed,
@@ -1175,6 +1185,46 @@ void AutomationSession::HandleCaptureContextualAssistTab(
   host_->CaptureContextualAssistTab(
       tab_id, base::BindOnce(&AutomationSession::ReplyControl,
                              weak_factory_.GetWeakPtr(), id));
+}
+
+void AutomationSession::HandleSetWhatsAppRing(int id,
+                                              const base::DictValue& params) {
+  // The control connection only, as the other Magician-only methods.
+  if (client_ != kClientMagician || !control_only_) {
+    SendError(id, kErrorMethodNotAllowed,
+              "method not allowed: Magican.setWhatsAppRing");
+    return;
+  }
+  // {phase, callId?, reason?, surface?, profile?}: the fields the
+  // extension's ring poll kept (whatsapp_call_ring.mjs:114-119), the call
+  // the view is about, and why a `refused` push refused. `phase`, `callId`
+  // and `reason` drive the browser; a push without a callId is answered and
+  // changes nothing there.
+  const std::string* phase = params.FindString("phase");
+  const base::Value* call_id = FindOptional(params, "callId");
+  const base::Value* reason = FindOptional(params, "reason");
+  const base::Value* surface = FindOptional(params, "surface");
+  const base::Value* profile = FindOptional(params, "profile");
+  if (!phase || (call_id && !call_id->is_string()) ||
+      (reason && !reason->is_string()) ||
+      (surface && !surface->is_string()) ||
+      (profile && !profile->is_string())) {
+    // Fixed text: error messages never echo params (contract v1 §2).
+    SendError(id, kErrorInvalidParams,
+              "phase is required; callId, reason, surface and profile must "
+              "be strings");
+    return;
+  }
+  const std::string_view call =
+      call_id ? std::string_view(call_id->GetString()) : std::string_view();
+  const std::string_view why =
+      reason ? std::string_view(reason->GetString()) : std::string_view();
+  if (!host_->SetWhatsAppRing(*phase, call, why)) {
+    SendError(id, kErrorMethodNotAllowed,
+              "method not allowed: Magican.setWhatsAppRing");
+    return;
+  }
+  SendResult(id, base::DictValue());
 }
 
 void AutomationSession::ReplyControl(

@@ -584,6 +584,8 @@ if (!is_android) {
       "//chrome/browser/lifetime",
       "//chrome/browser/login_detection",
       "//chrome/browser/lookalikes",
+      "//chrome/browser/magican/common",
+      "//chrome/browser/magican/signals",
       "//chrome/browser/media",
       "//chrome/browser/media/webrtc",
       "//chrome/browser/metrics",
