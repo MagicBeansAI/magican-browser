@@ -64,6 +64,49 @@ TEST(MagicanCredentialPolicy, Ipv6LoopbackHostHasNoBrackets) {
   EXPECT_EQ(origin->scheme, "http");
   EXPECT_EQ(origin->host, "::1");
   EXPECT_EQ(origin->port, 80);
+  EXPECT_EQ(CanonicalEngineOrigin(*origin), "http://[::1]:80");
+  EXPECT_EQ(EngineKeychainAccount(*origin),
+            "b5ec2dbba12c5a47164b7546223aa832c264792bf7b03ebd8b2da25c1bab62f0");
+}
+
+TEST(MagicanCredentialPolicy, Blake3MatchesTheEmptyAndEngineAccounts) {
+  EXPECT_EQ(Blake3Hex(""),
+            "af1349b9f5f9a1a6a0404dea36dcc9499bcb25c9adc112b7cc9a93cae41f3262");
+  EXPECT_EQ(Blake3Hex(std::string_view("\0", 1)),
+            "2d3adedff11b61f14c886e35afa036736dcd87a74d27b5c1510225d0f592e213");
+  EXPECT_TRUE(Blake3Hex(std::string(1025, 'a')).empty());
+  const ApiOrigin origin = HttpsExample();
+  EXPECT_EQ(CanonicalEngineOrigin(origin), "https://notes.example:443");
+  EXPECT_EQ(EngineKeychainAccount(origin),
+            "8f016cdaec80bcbf6973a9d15cf7e77d51c24ab327dcd2a8c778bda89d1b0060");
+  EXPECT_EQ(CanonicalEdgeOrigin(origin), "https://notes.example");
+  EXPECT_EQ(EdgeKeychainAccount(origin),
+            "origin:"
+            "bd027d0b66663412fbc8767b5ffac2d440c6df3651bd8147ebce004ffc868dfa");
+  const std::optional<ApiOrigin> omitted =
+      ParseApiOrigin("https://notes.example");
+  ASSERT_TRUE(omitted);
+  EXPECT_EQ(EngineKeychainAccount(*omitted), EngineKeychainAccount(origin));
+  EXPECT_EQ(SetupKeychainAccount(origin),
+            "bd027d0b66663412fbc8767b5ffac2d440c6df3651bd8147ebce004ffc868dfa");
+  EXPECT_NE(SetupKeychainAccount(origin), EngineKeychainAccount(origin));
+}
+
+TEST(MagicanCredentialPolicy, SetupAccountUsesTheWhatwgOrigin) {
+  const std::optional<ApiOrigin> loopback = ParseApiOrigin("http://[::1]:80");
+  ASSERT_TRUE(loopback);
+  EXPECT_EQ(CanonicalEdgeOrigin(*loopback), "http://[::1]");
+  EXPECT_EQ(SetupKeychainAccount(*loopback),
+            "98667c156cbca899e96f3f25e91a6bb5d074ccd073ade638ddc2bccc0c2d3088");
+  EXPECT_NE(SetupKeychainAccount(*loopback), EngineKeychainAccount(*loopback));
+  const std::optional<ApiOrigin> local = ParseApiOrigin("http://localhost");
+  ASSERT_TRUE(local);
+  EXPECT_EQ(CanonicalEdgeOrigin(*local), "http://localhost");
+  EXPECT_EQ(SetupKeychainAccount(*local),
+            "164478359938ee04024eda043bebd4108998c01425410002eea8ba8b5517adbb");
+  const ApiOrigin custom{"https", "notes.example", 8443};
+  EXPECT_EQ(CanonicalEdgeOrigin(custom), CanonicalEngineOrigin(custom));
+  EXPECT_EQ(SetupKeychainAccount(custom), EngineKeychainAccount(custom));
 }
 
 TEST(MagicanCredentialPolicy, HttpIsLoopbackOnly) {

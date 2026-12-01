@@ -4,6 +4,9 @@
 
 #include "chrome/browser/magican/credential/credential_server.h"
 
+#include <CoreFoundation/CoreFoundation.h>
+#include <Security/Security.h>
+#include <bsm/libbsm.h>
 #include <errno.h>
 #include <fcntl.h>
 #include <poll.h>
@@ -20,12 +23,16 @@
 #include <string>
 #include <string_view>
 #include <utility>
+#include <vector>
 
+#include "base/apple/scoped_cftyperef.h"
 #include "base/containers/span.h"
+#include "base/mac/process_requirement.h"
 #include "base/files/file_util.h"
 #include "base/functional/bind.h"
 #include "base/json/json_writer.h"
 #include "base/logging.h"
+#include "base/no_destructor.h"
 #include "base/numerics/byte_conversions.h"
 #include "base/posix/eintr_wrapper.h"
 #include "base/strings/string_view_util.h"
@@ -37,6 +44,11 @@
 #include "chrome/browser/magican/credential/credential_policy.h"
 
 namespace magican::credential {
+
+std::vector<std::string> AdmittedCredentialPeerIdentifiers() {
+  return {"com.magicbeans.magician", "ai.magicbeans.magican.desktop",
+          "ai.magicbeans.magican.desktop-helper"};
+}
 
 namespace {
 
@@ -103,13 +115,85 @@ bool ClearStaleSocket(const base::FilePath& path, const sockaddr_un& address) {
   return unlink(path.value().c_str()) == 0 || errno == ENOENT;
 }
 
-bool PeerIsOwner(int fd) {
-  uid_t uid = 0;
-  gid_t gid = 0;
-  if (getpeereid(fd, &uid, &gid) != 0) {
+struct PeerGate {
+  std::optional<base::mac::ProcessRequirement> requirement;
+  bool open = false;
+};
+
+// An ad-hoc signed browser has no Team ID. ProcessRequirement then admits
+// every process, so a gate that cannot build a real requirement stays shut.
+// PeerGate's destructor is not trivial. A function-local static of it fails
+// -Wexit-time-destructors, so the cache lives in NoDestructor.
+const PeerGate& CredentialPeerGate() {
+  static const base::NoDestructor<PeerGate> gate([] {
+    PeerGate built;
+    built.requirement =
+        base::mac::ProcessRequirement::Builder()
+            .IdentifierIsOneOf(AdmittedCredentialPeerIdentifiers())
+            .SignedWithSameIdentity()
+            .Build();
+    if (built.requirement && built.requirement->AsSecRequirement()) {
+      built.open = true;
+    }
+    return built;
+  }());
+  return *gate;
+}
+
+bool SignatureMatches(const base::mac::ProcessRequirement& requirement,
+                      audit_token_t token) {
+  base::apple::ScopedCFTypeRef<SecRequirementRef> sec_requirement =
+      requirement.AsSecRequirement();
+  if (!sec_requirement) {
     return false;
   }
-  return uid == geteuid();
+  // A span of the token object. memcpy of the raw bytes fails unsafe-buffers.
+  const auto token_bytes = base::byte_span_from_ref(token);
+  base::apple::ScopedCFTypeRef<CFDataRef> token_data(CFDataCreate(
+      nullptr, token_bytes.data(), static_cast<CFIndex>(token_bytes.size())));
+  if (!token_data) {
+    return false;
+  }
+  base::apple::ScopedCFTypeRef<CFMutableDictionaryRef> attributes(
+      CFDictionaryCreateMutable(nullptr, 1, &kCFTypeDictionaryKeyCallBacks,
+                                &kCFTypeDictionaryValueCallBacks));
+  if (!attributes) {
+    return false;
+  }
+  CFDictionarySetValue(attributes.get(), kSecGuestAttributeAudit,
+                       token_data.get());
+  base::apple::ScopedCFTypeRef<SecCodeRef> code;
+  if (SecCodeCopyGuestWithAttributes(nullptr, attributes.get(),
+                                     kSecCSDefaultFlags,
+                                     code.InitializeInto()) != errSecSuccess) {
+    return false;
+  }
+  return SecCodeCheckValidity(code.get(), kSecCSNoNetworkAccess,
+                              sec_requirement.get()) == errSecSuccess;
+}
+
+// Uid, then the live audit token. A failed check is closed with no reply.
+// The audit token itself is not logged.
+bool PeerIsAdmitted(int fd) {
+  uid_t uid = 0;
+  gid_t gid = 0;
+  if (getpeereid(fd, &uid, &gid) != 0 || uid != geteuid()) {
+    return false;
+  }
+  audit_token_t token = {};
+  socklen_t length = sizeof(token);
+  if (getsockopt(fd, SOL_LOCAL, LOCAL_PEERTOKEN, &token, &length) != 0 ||
+      length != sizeof(token)) {
+    return false;
+  }
+  const PeerGate& gate = CredentialPeerGate();
+  if (!gate.open || !gate.requirement) {
+    return false;
+  }
+  if (!gate.requirement->ValidateProcess(token)) {
+    return false;
+  }
+  return SignatureMatches(*gate.requirement, token);
 }
 
 void ArmSocket(int fd) {
@@ -201,8 +285,8 @@ struct AcceptState {
 };
 
 void Serve(base::ScopedFD client, AcceptState* state) {
-  // Uid before any read. A failed check is closed with no reply.
-  if (!PeerIsOwner(client.get())) {
+  // Identity before any read. A failed check is closed with no reply.
+  if (!PeerIsAdmitted(client.get())) {
     return;
   }
   fcntl(client.get(), F_SETFD, FD_CLOEXEC);
@@ -221,7 +305,7 @@ void Serve(base::ScopedFD client, AcceptState* state) {
     SendFrame(client.get(), ErrorJson(FrameStatusText(frame.status)));
     return;
   }
-  // The payload can carry a handed-off secret. It is not logged.
+  // The payload is a brokered operation. It is not logged.
   std::string json = HandleCredentialPayload(frame.payload, *state->sessions,
                                              *state->transport, *state->tcc);
   if (json.size() > kMaxResponseFrameBytes) {

@@ -6,10 +6,16 @@
 
 #include <stdint.h>
 
+#include <array>
+
+#include "base/containers/span.h"
 #include "base/json/json_reader.h"
+#include "base/numerics/byte_conversions.h"
+#include "base/strings/string_number_conversions.h"
 #include "base/strings/string_util.h"
 #include "base/values.h"
 #include "url/gurl.h"
+#include "url/origin.h"
 
 namespace magican::credential {
 
@@ -45,6 +51,123 @@ bool HasControlByte(std::string_view value) {
     }
   }
   return false;
+}
+
+// One chunk is 1024 bytes. A longer input is refused so this cannot return
+// a parent-node hash the Desktop stores do not use.
+constexpr size_t kBlake3ChunkBytes = 1024;
+constexpr uint32_t kBlake3ChunkStart = 1;
+constexpr uint32_t kBlake3ChunkEnd = 2;
+constexpr uint32_t kBlake3Root = 8;
+
+constexpr std::array<uint32_t, 8> kBlake3Iv = {
+    0x6A09E667, 0xBB67AE85, 0x3C6EF372, 0xA54FF53A,
+    0x510E527F, 0x9B05688C, 0x1F83D9AB, 0x5BE0CD19,
+};
+
+constexpr std::array<int, 16> kBlake3MessagePermutation = {
+    2, 6, 3, 10, 7, 0, 4, 13, 1, 11, 12, 5, 9, 14, 15, 8};
+
+uint32_t Rotr(uint32_t value, int bits) {
+  return (value >> bits) | (value << (32 - bits));
+}
+
+void Blake3Mix(base::span<uint32_t, 16> state,
+               size_t a,
+               size_t b,
+               size_t c,
+               size_t d,
+               uint32_t mx,
+               uint32_t my) {
+  state[a] = state[a] + state[b] + mx;
+  state[d] = Rotr(state[d] ^ state[a], 16);
+  state[c] = state[c] + state[d];
+  state[b] = Rotr(state[b] ^ state[c], 12);
+  state[a] = state[a] + state[b] + my;
+  state[d] = Rotr(state[d] ^ state[a], 8);
+  state[c] = state[c] + state[d];
+  state[b] = Rotr(state[b] ^ state[c], 7);
+}
+
+void Blake3Compress(base::span<uint32_t, 8> chaining,
+                    base::span<const uint8_t, 64> block,
+                    uint32_t block_len,
+                    uint32_t flags) {
+  std::array<uint32_t, 16> words = {};
+  const auto word_span = base::span(words);
+  for (size_t i = 0; i < 16; ++i) {
+    std::array<uint8_t, 4> encoded = {};
+    base::span(encoded).copy_from(block.subspan(i * 4, 4));
+    word_span[i] = base::U32FromLittleEndian(encoded);
+  }
+  std::array<uint32_t, 16> state = {};
+  const auto state_span = base::span(state);
+  const auto iv = base::span(kBlake3Iv);
+  for (size_t i = 0; i < 8; ++i) {
+    state_span[i] = chaining[i];
+    state_span[i + 8] = iv[i];
+  }
+  // Counter is 0 for the single chunk. The high and low words stay 0.
+  state_span[12] = 0;
+  state_span[13] = 0;
+  state_span[14] = block_len;
+  state_span[15] = flags;
+  for (int round = 0; round < 7; ++round) {
+    Blake3Mix(state, 0, 4, 8, 12, word_span[0], word_span[1]);
+    Blake3Mix(state, 1, 5, 9, 13, word_span[2], word_span[3]);
+    Blake3Mix(state, 2, 6, 10, 14, word_span[4], word_span[5]);
+    Blake3Mix(state, 3, 7, 11, 15, word_span[6], word_span[7]);
+    Blake3Mix(state, 0, 5, 10, 15, word_span[8], word_span[9]);
+    Blake3Mix(state, 1, 6, 11, 12, word_span[10], word_span[11]);
+    Blake3Mix(state, 2, 7, 8, 13, word_span[12], word_span[13]);
+    Blake3Mix(state, 3, 4, 9, 14, word_span[14], word_span[15]);
+    std::array<uint32_t, 16> permuted = {};
+    const auto permuted_span = base::span(permuted);
+    const auto permutation = base::span(kBlake3MessagePermutation);
+    for (size_t i = 0; i < 16; ++i) {
+      permuted_span[i] = word_span[static_cast<size_t>(permutation[i])];
+    }
+    words = permuted;
+  }
+  for (size_t i = 0; i < 8; ++i) {
+    state_span[i] ^= state_span[i + 8];
+    chaining[i] = state_span[i];
+  }
+}
+
+std::string Blake3OneChunk(std::string_view input) {
+  if (input.size() > kBlake3ChunkBytes) {
+    return std::string();
+  }
+  std::array<uint32_t, 8> chaining = kBlake3Iv;
+  size_t offset = 0;
+  bool first = true;
+  while (true) {
+    const size_t remaining = input.size() - offset;
+    const size_t take = remaining < 64 ? remaining : 64;
+    std::array<uint8_t, 64> block = {};
+    base::span(block).first(take).copy_from(
+        base::as_bytes(base::span(input).subspan(offset, take)));
+    uint32_t flags = kBlake3Root;
+    if (first) {
+      flags |= kBlake3ChunkStart;
+      first = false;
+    }
+    if (offset + 64 >= input.size()) {
+      flags |= kBlake3ChunkEnd;
+      Blake3Compress(chaining, block, static_cast<uint32_t>(take), flags);
+      break;
+    }
+    Blake3Compress(chaining, block, 64, flags);
+    offset += 64;
+  }
+  std::array<uint8_t, 32> bytes = {};
+  for (size_t i = 0; i < 8; ++i) {
+    const std::array<uint8_t, 4> encoded =
+        base::U32ToLittleEndian(chaining[i]);
+    base::span(bytes).subspan(i * 4, 4).copy_from(encoded);
+  }
+  return base::HexEncodeLower(base::span<const uint8_t>(bytes));
 }
 
 bool OriginMatches(const ApiOrigin& expected, std::string_view stored) {
@@ -97,6 +220,47 @@ bool IsKeychainAccount(std::string_view account) {
     }
   }
   return true;
+}
+
+std::string Blake3Hex(std::string_view input) {
+  return Blake3OneChunk(input);
+}
+
+std::string CanonicalEngineOrigin(const ApiOrigin& origin) {
+  std::string host = origin.host;
+  if (host.find(':') != std::string::npos) {
+    host = "[" + host + "]";
+  }
+  return origin.scheme + "://" + host + ":" + base::NumberToString(origin.port);
+}
+
+std::string EngineKeychainAccount(const ApiOrigin& origin) {
+  return Blake3Hex(CanonicalEngineOrigin(origin));
+}
+
+std::string SetupKeychainAccount(const ApiOrigin& origin) {
+  const std::string serialized = CanonicalEdgeOrigin(origin);
+  if (serialized.empty()) {
+    return std::string();
+  }
+  return Blake3Hex(serialized);
+}
+
+std::string CanonicalEdgeOrigin(const ApiOrigin& origin) {
+  const std::string spec = CanonicalEngineOrigin(origin);
+  const GURL url{std::string_view(spec)};
+  if (!url.is_valid()) {
+    return std::string();
+  }
+  return url::Origin::Create(url).Serialize();
+}
+
+std::string EdgeKeychainAccount(const ApiOrigin& origin) {
+  const std::string digest = Blake3Hex(CanonicalEdgeOrigin(origin));
+  if (digest.empty()) {
+    return std::string();
+  }
+  return "origin:" + digest;
 }
 
 std::optional<ApiOrigin> ParseApiOrigin(std::string_view value) {

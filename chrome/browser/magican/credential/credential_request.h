@@ -20,7 +20,14 @@ namespace magican::credential {
 class SessionSource {
  public:
   virtual ~SessionSource() = default;
+  // Quiet read. Does not prompt. `kAuthorizationRequired` means the item's
+  // ACL does not include this process.
   virtual base::expected<std::optional<std::string>, std::string> Read(
+      std::string_view service,
+      std::string_view account) = 0;
+  // One explicit Settings read. May show one keychain dialog. The caller
+  // wipes the blob and does not put it on the reply.
+  virtual base::expected<std::optional<std::string>, std::string> Authorize(
       std::string_view service,
       std::string_view account) = 0;
 };
@@ -50,9 +57,10 @@ class TccStatusSource {
   virtual TccStatuses Read() = 0;
 };
 
-// One JSON payload, already unframed. The returned JSON is the whole
-// response body. It does not carry the bearer or the setup token unless the
-// upstream body itself does.
+// One JSON payload, already unframed. The browser reads the engine session
+// and the setup token from the login keychain. The payload must not carry
+// either secret or a client-chosen account. The returned JSON does not carry
+// the bearer or the setup token unless the upstream body itself does.
 std::string HandleCredentialPayload(std::string_view payload,
                                     SessionSource& sessions,
                                     FetchTransport& transport,
