@@ -293,14 +293,15 @@ class AutomationServer::Connection {
  public:
   Connection(AutomationServer* server,
              AutomationHost* host,
-             base::ScopedFD fd)
+             base::ScopedFD fd,
+             PeerIdentity peer)
       : server_(server),
         socket_(base::MakeRefCounted<SharedSocket>(std::move(fd))),
         writer_(base::ThreadPool::CreateSequencedTaskRunner(
             {base::MayBlock(), base::TaskPriority::USER_BLOCKING,
              base::TaskShutdownBehavior::CONTINUE_ON_SHUTDOWN})) {
     session_ = std::make_unique<AutomationSession>(
-        host,
+        host, std::move(peer),
         base::BindRepeating(&Connection::SendToClient,
                             weak_factory_.GetWeakPtr()),
         base::BindOnce(&Connection::CloseAfterPendingWrites,
@@ -533,7 +534,9 @@ AutomationServer::~AutomationServer() {
 }
 
 void AutomationServer::OnAccepted(base::ScopedFD fd) {
-  auto connection = std::make_unique<Connection>(this, host_, std::move(fd));
+  // TODO(magican): the peer's code signature is checked in the next change.
+  auto connection = std::make_unique<Connection>(
+      this, host_, std::move(fd), PeerIdentity::Unverified());
   Connection* key = connection.get();
   if (!connection->Start()) {
     return;

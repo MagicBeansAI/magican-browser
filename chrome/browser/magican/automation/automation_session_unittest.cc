@@ -135,9 +135,9 @@ class MagicanAutomationSessionTest : public testing::Test {
  protected:
   void SetUp() override { CreateSession(); }
 
-  void CreateSession() {
+  void CreateSession(PeerIdentity peer = PeerIdentity::Unverified()) {
     session_ = std::make_unique<AutomationSession>(
-        &host_,
+        &host_, std::move(peer),
         base::BindRepeating(&MagicanAutomationSessionTest::OnSend,
                             base::Unretained(this)),
         base::BindOnce(&MagicanAutomationSessionTest::OnClose,
@@ -245,6 +245,36 @@ TEST_F(MagicanAutomationSessionTest, WrongProtocolOrClientIsRefused) {
             ErrorCode(Call(R"({"id":0,"method":"Magican.hello","params":)"
                            R"({"protocol":0,"client":"curl","lane":"x"}})")));
   EXPECT_TRUE(closed_);
+}
+
+// Lane authority B: a verified peer speaks only for its own clients.
+TEST_F(MagicanAutomationSessionTest, VerifiedPeerMayClaimOnlyItsClients) {
+  CreateSession(PeerIdentity::Verified("agent-browser"));
+  base::DictValue reply =
+      Call(R"({"id":0,"method":"Magican.hello","params":{"protocol":0,)"
+           R"("client":"magician","lane":"thread-1"}})");
+  EXPECT_EQ(kErrorHelloRequired, ErrorCode(reply));
+  EXPECT_EQ("hello refused: client does not match the peer's code signature",
+            *reply.FindStringByDottedPath("error.message"));
+  EXPECT_TRUE(closed_);
+  EXPECT_EQ(0, host_.registry().LiveConnections("thread-1"));
+
+  CreateSession(PeerIdentity::Verified("agent-browser"));
+  closed_ = false;
+  Hello("agent-browser", R"("thread-1")");
+  EXPECT_FALSE(closed_);
+}
+
+TEST_F(MagicanAutomationSessionTest, MagicianDaemonMayAlsoSpeakForMagicVault) {
+  CreateSession(PeerIdentity::Verified("com.magicbeans.magician"));
+  Hello("magicvault", "null");
+  CreateSession(PeerIdentity::Verified("com.magicbeans.magician"));
+  Hello("magician", R"("thread-1")");
+  CreateSession(PeerIdentity::Verified("com.magicbeans.magician"));
+  EXPECT_EQ(kErrorHelloRequired,
+            ErrorCode(Call(R"({"id":0,"method":"Magican.hello","params":)"
+                           R"({"protocol":0,"client":"agent-browser",)"
+                           R"("lane":"thread-1"}})")));
 }
 
 // DM1, contract §Scope.

@@ -80,9 +80,11 @@ AutomationSession::Attachment::Attachment() = default;
 AutomationSession::Attachment::~Attachment() = default;
 
 AutomationSession::AutomationSession(AutomationHost* host,
+                                     PeerIdentity peer,
                                      SendCallback send,
                                      base::OnceClosure close)
     : host_(host),
+      peer_(std::move(peer)),
       send_(std::move(send)),
       close_(std::move(close)),
       next_internal_id_(kFirstInternalId) {}
@@ -173,6 +175,12 @@ void AutomationSession::HandleHello(int id, const base::DictValue& params) {
   if (!client || (*client != kClientAgentBrowser &&
                   *client != kClientMagicVault && *client != kClientMagician)) {
     refuse("unknown client");
+    return;
+  }
+  // Lane authority B: a signed peer speaks only for the clients its
+  // signature stands for, so `client` is no longer a bare claim.
+  if (!MayClaimClient(peer_, *client)) {
+    refuse("client does not match the peer's code signature");
     return;
   }
   std::optional<std::string> lane;

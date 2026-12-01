@@ -18,6 +18,7 @@
 #include "base/memory/raw_ptr.h"
 #include "base/memory/weak_ptr.h"
 #include "base/values.h"
+#include "chrome/browser/magican/automation/client_identity.h"
 #include "chrome/browser/magican/automation/lane_registry.h"
 
 namespace magican::automation {
@@ -81,9 +82,11 @@ class AutomationSession : public TabChannelClient {
   // Sends one message (JSON, no framing) to the client.
   using SendCallback = base::RepeatingCallback<void(std::string)>;
 
-  // `close` asks the owner to close the connection. It must not destroy the
-  // session synchronously.
+  // `peer` is what the socket verified about the connected process; the
+  // hello's client must match it. `close` asks the owner to close the
+  // connection. It must not destroy the session synchronously.
   AutomationSession(AutomationHost* host,
+                    PeerIdentity peer,
                     SendCallback send,
                     base::OnceClosure close);
   AutomationSession(const AutomationSession&) = delete;
@@ -167,6 +170,7 @@ class AutomationSession : public TabChannelClient {
   void RequestClose();
 
   const raw_ptr<AutomationHost> host_;
+  const PeerIdentity peer_;
   SendCallback send_;
   base::OnceClosure close_;
   bool closing_ = false;
