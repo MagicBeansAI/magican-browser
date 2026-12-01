@@ -5,10 +5,13 @@
 #ifndef CHROME_BROWSER_MAGICAN_HOST_TOKEN_FILES_H_
 #define CHROME_BROWSER_MAGICAN_HOST_TOKEN_FILES_H_
 
-#include <optional>
+#include <sys/mount.h>
+
 #include <string>
 
 #include "base/files/file_path.h"
+#include "base/functional/function_ref.h"
+#include "base/types/expected.h"
 
 namespace magican::host {
 
@@ -20,8 +23,13 @@ struct GatewayTokens {
 base::FilePath ResolveGatewayRuntimeRoot();
 bool BrowserOwnsHostGateway(const base::FilePath& root);
 
-// Call only once the public listener has bound successfully.
-std::optional<GatewayTokens> PublishGatewayTokens(const base::FilePath& root);
+enum class TokenPublishError { kUnavailable, kOwnershipIgnored };
+
+// Call only once the public listener has bound successfully. The statfs
+// callback is injectable to exercise mount policy without remounting a disk.
+base::expected<GatewayTokens, TokenPublishError> PublishGatewayTokens(
+    const base::FilePath& root,
+    base::FunctionRef<int(int, struct statfs*)> stat_volume = &fstatfs);
 
 }  // namespace magican::host
 

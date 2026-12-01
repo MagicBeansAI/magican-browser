@@ -14,7 +14,6 @@
 #include <atomic>
 #include <climits>
 #include <cstdint>
-#include <optional>
 #include <string>
 #include <string_view>
 #include <utility>
@@ -35,6 +34,8 @@
 #include "base/time/time.h"
 #include "chrome/browser/magican/host/forward_table.h"
 #include "chrome/browser/magican/host/host_gateway_request.h"
+#include "chrome/browser/magican/host/host_group3.h"
+#include "chrome/browser/magican/host/host_group4.h"
 #include "chrome/browser/magican/host/token_files.h"
 
 namespace magican::host {
@@ -44,6 +45,8 @@ constexpr uint16_t kPublicPort = 3017;
 constexpr uint16_t kDesktopPort = 3018;
 constexpr int kConnectionLimit = 32;
 constexpr auto kIoDeadline = base::Seconds(15);
+constexpr auto kInitialTokenRetry = base::Seconds(1);
+constexpr auto kMaxTokenRetry = base::Seconds(30);
 // Tauri's read and write deadlines do not include time spent in its handler.
 constexpr auto kResponseStartDeadline = base::Seconds(130);
 constexpr base::TaskTraits kSocketTaskTraits{
@@ -51,11 +54,9 @@ constexpr base::TaskTraits kSocketTaskTraits{
     base::TaskShutdownBehavior::CONTINUE_ON_SHUTDOWN};
 
 struct ServerState : base::RefCountedThreadSafe<ServerState> {
-  ServerState(base::ScopedFD wake, GatewayTokens tokens)
-      : wake(std::move(wake)), tokens(std::move(tokens)) {}
+  explicit ServerState(base::ScopedFD wake) : wake(std::move(wake)) {}
 
   const base::ScopedFD wake;
-  const GatewayTokens tokens;
   std::atomic<int> active{0};
 
  private:
@@ -144,6 +145,18 @@ bool SendAll(int fd,
   return bytes.empty();
 }
 
+void SendRouteReply(int fd, int wake, const RouteReply& reply) {
+  const auto head = base::StrCat(
+      {"HTTP/1.1 ", base::NumberToString(reply.status), " ", reply.reason,
+       "\r\nContent-Type: application/json\r\nContent-Length: ",
+       base::NumberToString(reply.body.size()),
+       "\r\nConnection: close\r\n\r\n"});
+  const auto deadline = base::TimeTicks::Now() + kIoDeadline;
+  if (SendAll(fd, head, wake, deadline)) {
+    SendAll(fd, reply.body, wake, deadline);
+  }
+}
+
 void SendError(int fd,
                int wake,
                std::string_view status,
@@ -210,6 +223,7 @@ void ForwardRequest(int client, std::string_view request, int wake) {
 
 void ServeConnection(base::ScopedFD fd,
                      scoped_refptr<ServerState> state,
+                     GatewayTokens tokens,
                      base::TimeTicks accepted_at) {
   base::ScopedClosureRunner release(base::BindOnce(
       [](const scoped_refptr<ServerState>& state) {
@@ -245,8 +259,7 @@ void ServeConnection(base::ScopedFD fd,
       }
       frame_size = head->frame_size;
       checked = IsCheckedHostRoute(head->method, head->path);
-      admission = AdmitGatewayRequest(*head, state->tokens.host,
-                                      state->tokens.messages);
+      admission = AdmitGatewayRequest(*head, tokens.host, tokens.messages);
     }
     if (received > frame_size) {
       return;
@@ -271,6 +284,19 @@ void ServeConnection(base::ScopedFD fd,
       break;
   }
   if (checked) {
+    const auto head = ParseGatewayRequestHead(request);
+    const auto end_of_head = request.find("\r\n\r\n");
+    if (head && end_of_head != std::string::npos) {
+      const auto body = std::string_view(request).substr(end_of_head + 4);
+      auto reply = ReplyForHostGroup3(head->method, head->path, body, wake);
+      if (!reply) {
+        reply = ReplyForHostGroup4(head->method, head->path, body, wake);
+      }
+      if (reply) {
+        SendRouteReply(fd.get(), wake, *reply);
+        return;
+      }
+    }
     SendError(fd.get(), wake, "502 Bad Gateway", "browser handler unavailable");
     return;
   }
@@ -294,14 +320,38 @@ void RunHostGateway(base::ScopedFD wake) {
     PLOG(WARNING) << "Magican host gateway could not bind 127.0.0.1:3017";
     return;
   }
-  std::optional<GatewayTokens> tokens = PublishGatewayTokens(root);
-  if (!tokens) {
-    LOG(WARNING) << "Magican host gateway token publication failed";
-    return;
-  }
-  auto state =
-      base::MakeRefCounted<ServerState>(std::move(wake), std::move(*tokens));
-  while (WaitFor(listener.get(), POLLIN, state->wake.get())) {
+  auto state = base::MakeRefCounted<ServerState>(std::move(wake));
+  // An empty pair allows only token-exempt requests. Each accepted connection
+  // receives a snapshot, so an incomplete publish cannot open guarded routes.
+  GatewayTokens tokens;
+  base::TimeTicks next_publish = base::TimeTicks::Now();
+  auto retry_delay = kInitialTokenRetry;
+  bool warned_ownership = false;
+  while (!Stopping(state->wake.get())) {
+    if (!next_publish.is_null() && base::TimeTicks::Now() >= next_publish) {
+      if (auto published = PublishGatewayTokens(root)) {
+        tokens = std::move(*published);
+        next_publish = {};
+      } else {
+        if (published.error() == TokenPublishError::kOwnershipIgnored) {
+          LOG_IF(WARNING, !warned_ownership)
+              << "Magican host gateway refuses tokens on a volume that ignores "
+                 "ownership";
+          warned_ownership = true;
+        } else {
+          LOG_IF(WARNING, retry_delay == kInitialTokenRetry)
+              << "Magican host gateway token publication failed; retrying";
+        }
+        next_publish = base::TimeTicks::Now() + retry_delay;
+        retry_delay = std::min(retry_delay * 2, kMaxTokenRetry);
+      }
+    }
+    if (!WaitFor(listener.get(), POLLIN, state->wake.get(), next_publish)) {
+      if (!next_publish.is_null() && base::TimeTicks::Now() >= next_publish) {
+        continue;
+      }
+      return;
+    }
     sockaddr_in peer = {};
     socklen_t peer_size = sizeof(peer);
     base::ScopedFD client(HANDLE_EINTR(accept(
@@ -322,7 +372,7 @@ void RunHostGateway(base::ScopedFD wake) {
     state->active.fetch_add(1, std::memory_order_relaxed);
     if (!base::ThreadPool::PostTask(
             FROM_HERE, kSocketTaskTraits,
-            base::BindOnce(&ServeConnection, std::move(client), state,
+            base::BindOnce(&ServeConnection, std::move(client), state, tokens,
                            base::TimeTicks::Now()))) {
       state->active.fetch_sub(1, std::memory_order_relaxed);
       return;

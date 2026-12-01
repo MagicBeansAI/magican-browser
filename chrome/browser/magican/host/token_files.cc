@@ -6,6 +6,8 @@
 
 #include <fcntl.h>
 #include <pwd.h>
+#include <stdio.h>
+#include <sys/mount.h>
 #include <sys/stat.h>
 #include <unistd.h>
 
@@ -23,6 +25,7 @@
 #include "base/files/scoped_file.h"
 #include "base/posix/eintr_wrapper.h"
 #include "base/strings/cstring_view.h"
+#include "base/strings/strcat.h"
 #include "base/strings/string_number_conversions.h"
 #include "base/strings/string_util.h"
 #include "base/strings/string_view_util.h"
@@ -62,13 +65,35 @@ std::string TrimRoot(std::string_view raw) {
   return base::UTF16ToUTF8(base::TrimWhitespace(utf16, base::TRIM_ALL));
 }
 
-bool StageToken(const base::FilePath& directory,
-                std::string_view token,
-                base::FilePath* temp) {
-  base::File file = base::CreateAndOpenTemporaryFileInDir(directory, temp);
-  return file.IsValid() &&
-         fchmod(file.GetPlatformFile(), S_IRUSR | S_IWUSR) == 0 &&
-         file.WriteAtCurrentPosAndCheck(base::as_byte_span(token));
+base::expected<void, TokenPublishError> CheckVolume(
+    int dir,
+    base::FunctionRef<int(int, struct statfs*)> stat_volume) {
+  struct statfs volume = {};
+  if (stat_volume(dir, &volume) != 0) {
+    return base::unexpected(TokenPublishError::kUnavailable);
+  }
+  if (volume.f_flags & MNT_IGNORE_OWNERSHIP) {
+    return base::unexpected(TokenPublishError::kOwnershipIgnored);
+  }
+  return {};
+}
+
+std::optional<std::string> StageToken(int directory, std::string_view token) {
+  std::string name = base::StrCat(
+      {".host-token-", base::HexEncodeLower(crypto::RandBytesAsArray<16>())});
+  base::ScopedFD fd(HANDLE_EINTR(
+      openat(directory, name.c_str(),
+             O_WRONLY | O_CREAT | O_EXCL | O_CLOEXEC | O_NOFOLLOW, 0600)));
+  if (!fd.is_valid()) {
+    return std::nullopt;
+  }
+  base::File file(std::move(fd));
+  if (fchmod(file.GetPlatformFile(), S_IRUSR | S_IWUSR) != 0 ||
+      !file.WriteAtCurrentPosAndCheck(base::as_byte_span(token))) {
+    unlinkat(directory, name.c_str(), 0);
+    return std::nullopt;
+  }
+  return name;
 }
 
 }  // namespace
@@ -123,36 +148,51 @@ bool BrowserOwnsHostGateway(const base::FilePath& root) {
   return line == "browser" || line == "browser\n" || line == "browser\r\n";
 }
 
-std::optional<GatewayTokens> PublishGatewayTokens(const base::FilePath& root) {
-  const base::FilePath dir = root.AppendASCII("run");
-  // The owner marker normally leaves an existing run directory. Accept the
-  // desktop's historical directory mode, but require same-user write access.
+base::expected<GatewayTokens, TokenPublishError> PublishGatewayTokens(
+    const base::FilePath& root,
+    base::FunctionRef<int(int, struct statfs*)> stat_volume) {
+  base::ScopedFD root_fd(HANDLE_EINTR(
+      open(root.value().c_str(), O_RDONLY | O_DIRECTORY | O_CLOEXEC)));
+  if (!root_fd.is_valid()) {
+    return base::unexpected(TokenPublishError::kUnavailable);
+  }
+  if (auto result = CheckVolume(root_fd.get(), stat_volume); !result) {
+    return base::unexpected(result.error());
+  }
+  base::ScopedFD dir(HANDLE_EINTR(openat(
+      root_fd.get(), "run", O_RDONLY | O_DIRECTORY | O_CLOEXEC | O_NOFOLLOW)));
+  if (!dir.is_valid()) {
+    return base::unexpected(TokenPublishError::kUnavailable);
+  }
+  if (auto result = CheckVolume(dir.get(), stat_volume); !result) {
+    return base::unexpected(result.error());
+  }
+  // Validate the same directory descriptor used to publish the tokens.
   struct stat info = {};
-  if (lstat(dir.value().c_str(), &info) != 0 || !S_ISDIR(info.st_mode) ||
-      info.st_uid != geteuid() || (info.st_mode & (S_IWGRP | S_IWOTH)) != 0) {
-    return std::nullopt;
+  if (fstat(dir.get(), &info) != 0 || info.st_uid != geteuid() ||
+      (info.st_mode & (S_IWGRP | S_IWOTH)) != 0) {
+    return base::unexpected(TokenPublishError::kUnavailable);
   }
 
   GatewayTokens tokens{base::HexEncodeLower(crypto::RandBytesAsArray<32>()),
                        base::HexEncodeLower(crypto::RandBytesAsArray<32>())};
-  base::FilePath host_temp;
-  base::FilePath messages_temp;
+  auto host_temp = StageToken(dir.get(), tokens.host);
+  auto messages_temp = StageToken(dir.get(), tokens.messages);
   // Stage both values before publishing either. Each rename is atomic.
-  if (StageToken(dir, tokens.host, &host_temp) &&
-      StageToken(dir, tokens.messages, &messages_temp) &&
-      base::ReplaceFile(messages_temp, dir.AppendASCII("host-imessage.token"),
-                        nullptr) &&
-      base::ReplaceFile(host_temp, dir.AppendASCII("host-gateway.token"),
-                        nullptr)) {
+  if (host_temp && messages_temp &&
+      renameat(dir.get(), messages_temp->c_str(), dir.get(),
+               "host-imessage.token") == 0 &&
+      renameat(dir.get(), host_temp->c_str(), dir.get(),
+               "host-gateway.token") == 0) {
     return tokens;
   }
-  if (!host_temp.empty()) {
-    base::DeleteFile(host_temp);
+  if (host_temp) {
+    unlinkat(dir.get(), host_temp->c_str(), 0);
   }
-  if (!messages_temp.empty()) {
-    base::DeleteFile(messages_temp);
+  if (messages_temp) {
+    unlinkat(dir.get(), messages_temp->c_str(), 0);
   }
-  return std::nullopt;
+  return base::unexpected(TokenPublishError::kUnavailable);
 }
 
 }  // namespace magican::host
