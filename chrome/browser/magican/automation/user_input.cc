@@ -6,11 +6,20 @@
 
 namespace magican::automation {
 
-bool OpenedByUser(const std::optional<TabInteraction>& last,
+void RecordInteraction(TabInteraction& record,
+                       bool activating,
+                       bool from_debugger,
+                       base::TimeTicks now) {
+  if (activating && !from_debugger) {
+    record.last_user_input = now;
+  }
+}
+
+bool OpenedByUser(const TabInteraction& record,
                   base::TimeTicks now,
                   base::TimeDelta window) {
-  return last && !last->from_debugger && now >= last->at &&
-         now - last->at <= window;
+  return record.last_user_input && now >= *record.last_user_input &&
+         now - *record.last_user_input <= window;
 }
 
 }  // namespace magican::automation

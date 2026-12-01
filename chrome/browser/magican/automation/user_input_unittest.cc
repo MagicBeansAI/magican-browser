@@ -17,22 +17,45 @@ base::TimeTicks Start() {
 }
 
 TEST(MagicanUserInputTest, TheUsersRecentClickMakesTheOpenTheirs) {
-  const TabInteraction click{/*from_debugger=*/false, Start()};
-  EXPECT_TRUE(OpenedByUser(click, Start(), kWindow));
-  EXPECT_TRUE(OpenedByUser(click, Start() + base::Seconds(5), kWindow));
+  TabInteraction record;
+  RecordInteraction(record, /*activating=*/true, /*from_debugger=*/false,
+                    Start());
+  EXPECT_TRUE(OpenedByUser(record, Start(), kWindow));
+  EXPECT_TRUE(OpenedByUser(record, Start() + base::Seconds(5), kWindow));
 }
 
 TEST(MagicanUserInputTest, TheLanesInjectedClickDoesNot) {
-  const TabInteraction click{/*from_debugger=*/true, Start()};
-  EXPECT_FALSE(OpenedByUser(click, Start(), kWindow));
+  TabInteraction record;
+  RecordInteraction(record, true, /*from_debugger=*/true, Start());
+  EXPECT_FALSE(OpenedByUser(record, Start(), kWindow));
+}
+
+// Self round 1, I-1: a scroll start is not a gesture, and the browser builds
+// it without the debugger marker.
+TEST(MagicanUserInputTest, ScrollsDoNotCount) {
+  TabInteraction record;
+  RecordInteraction(record, /*activating=*/false, /*from_debugger=*/false,
+                    Start());
+  EXPECT_FALSE(OpenedByUser(record, Start(), kWindow));
+}
+
+// Self round 1, I-2: the lane's input inside the user's gesture does not
+// take the user's page.
+TEST(MagicanUserInputTest, InjectedInputDoesNotEraseTheUsers) {
+  TabInteraction record;
+  RecordInteraction(record, true, /*from_debugger=*/false, Start());
+  RecordInteraction(record, true, /*from_debugger=*/true,
+                    Start() + base::Seconds(1));
+  EXPECT_TRUE(OpenedByUser(record, Start() + base::Seconds(2), kWindow));
 }
 
 TEST(MagicanUserInputTest, AnOldOrMissingGestureDoesNot) {
-  const TabInteraction click{/*from_debugger=*/false, Start()};
-  EXPECT_FALSE(OpenedByUser(click, Start() + base::Seconds(6), kWindow));
-  EXPECT_FALSE(OpenedByUser(std::nullopt, Start(), kWindow));
+  TabInteraction record;
+  EXPECT_FALSE(OpenedByUser(record, Start(), kWindow));
+  RecordInteraction(record, true, /*from_debugger=*/false, Start());
+  EXPECT_FALSE(OpenedByUser(record, Start() + base::Seconds(6), kWindow));
   // A clock that went backwards proves nothing.
-  EXPECT_FALSE(OpenedByUser(click, Start() - base::Seconds(1), kWindow));
+  EXPECT_FALSE(OpenedByUser(record, Start() - base::Seconds(1), kWindow));
 }
 
 }  // namespace

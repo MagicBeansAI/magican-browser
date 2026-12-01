@@ -156,19 +156,23 @@ class BrowserAutomationHost::TabWatcher : public content::WebContentsObserver {
     // SD7: so is a page the user's own gesture opened, a middle- or
     // Cmd-click included: their latest input reached the tab without
     // DevTools' kFromDebugger marker, within the activation lifespan.
-    if (OpenedByUser(last_interaction_, base::TimeTicks::Now(),
+    if (OpenedByUser(interaction_, base::TimeTicks::Now(),
                      blink::kActivationLifespan)) {
       return;
     }
     owner_->OnPopupOpened(tab_, new_contents);
   }
 
-  // SD7: the tab's latest user-interaction input, and whether DevTools
-  // injected it (a lane's Input.dispatch*) or the user made it.
+  // SD7: the user's own activating input on the tab. Scroll starts do not
+  // count (see user_input.h); Chrome's own actor clicks
+  // (click_tool_request.cc) carry no debugger marker and count as the
+  // user's, which is right: they are not the lane's.
   void DidGetUserInteraction(const blink::WebInputEvent& event) override {
-    last_interaction_ = TabInteraction{
+    RecordInteraction(
+        interaction_,
+        event.GetType() != blink::WebInputEvent::Type::kGestureScrollBegin,
         (event.GetModifiers() & blink::WebInputEvent::kFromDebugger) != 0,
-        base::TimeTicks::Now()};
+        base::TimeTicks::Now());
   }
 
   // Cookie scope B2: every document a frame of the tab commits, main frame
@@ -188,7 +192,7 @@ class BrowserAutomationHost::TabWatcher : public content::WebContentsObserver {
  private:
   const raw_ptr<BrowserAutomationHost> owner_;
   const TabKey tab_;
-  std::optional<TabInteraction> last_interaction_;
+  TabInteraction interaction_;
 };
 
 // Watches a popup that window.open created before it had a tab:
