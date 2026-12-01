@@ -171,6 +171,11 @@ void AutomationOverlayLaneObserver::OnTabLaneChanged(
 void AutomationOverlayLaneObserver::UpdateTab(
     automation::TabKey tab,
     const automation::LaneStatus& status) {
+  if (status.status == automation::LaneRunStatus::kRunning &&
+      registry_->LiveConnections(status.lane) == 0) {
+    ClearTab(tab);
+    return;
+  }
   if (content::WebContents* contents = GetContents(tab);
       contents && !status.execution_id.empty()) {
     pending_commands_.erase(tab);

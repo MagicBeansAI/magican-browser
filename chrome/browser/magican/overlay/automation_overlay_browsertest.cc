@@ -112,6 +112,17 @@ IN_PROC_BROWSER_TEST_F(AutomationOverlayBrowserTest, DisplayFollowsLane) {
   ASSERT_TRUE(registry.Own(status.lane, key));
   ASSERT_TRUE(WaitForOverlay(contents, true));
 
+  status.status = automation::LaneRunStatus::kRunning;
+  registry.observers().SetStatus(status);
+  EXPECT_TRUE(WaitForOverlay(contents, false));
+  registry.AddConnection(status.lane);
+  ASSERT_TRUE(WaitForOverlay(contents, true));
+  EXPECT_EQ(0, registry.RemoveConnection(status.lane));
+  EXPECT_TRUE(WaitForOverlay(contents, false));
+
+  status.status = automation::LaneRunStatus::kPaused;
+  registry.observers().SetStatus(status);
+  ASSERT_TRUE(WaitForOverlay(contents, true));
   registry.DropTab(key);
   EXPECT_TRUE(WaitForOverlay(contents, false));
 
