@@ -29,7 +29,6 @@ using SetupEmitter =
 
 using SetupResult = base::expected<base::Value, std::string>;
 
-
 // finish_setup with capabilitiesCompleted runs complete_onboarding
 // (setup.rs:247-257, onboarding.rs:1056-1081), which reads the engine's
 // onboarding authority, catalog and bootstrap state through the desktop
@@ -43,8 +42,9 @@ inline constexpr char kOnboardingCompletionNotSupported[] =
 // get_setup_options (setup.rs:271-283).
 base::Value ReadSetupOptions();
 
-// apply_setup_selection's first half (setup.rs:310-433). The managed
-// container and native placements answer here, after setup-consent-needed.
+// apply_setup_selection's first half (setup.rs:310-433). The native
+// placement answers here, after setup-consent-needed; the managed container
+// is refused here before any probe (kContainerSetupUnavailable).
 // The existing local and remote placements answer after a health wait and
 // FinishConnectSetup.
 struct ApplyStart {

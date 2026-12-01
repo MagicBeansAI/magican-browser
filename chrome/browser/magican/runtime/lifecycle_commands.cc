@@ -145,7 +145,8 @@ base::expected<LifecycleCommand, InvokeRefusal> DecideInvoke(
     base::TimeTicks now) {
   const std::optional<LifecycleCommand> command =
       LifecycleCommandFromName(name);
-  // Every invoke, refused or not, spends or clears the continuation.
+  // Every invoke, refused or not, reaches the continuation first: a
+  // read-only one leaves it, any other spends or clears it.
   const bool continued = continuation.Take(command, now);
   if (!command || !std::ranges::contains(allowed, *command)) {
     return base::unexpected(InvokeRefusal::kNotAvailable);
