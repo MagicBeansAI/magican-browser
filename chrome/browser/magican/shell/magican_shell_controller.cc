@@ -8,11 +8,13 @@
 #include <utility>
 
 #include "base/command_line.h"
+#include "base/functional/bind.h"
 #include "base/logging.h"
 #include "build/build_config.h"
 #include "chrome/browser/browser_process.h"
 #include "chrome/browser/magican/shell/magican_quick_box.h"
 #include "chrome/browser/magican/shell/magican_shell_features.h"
+#include "chrome/browser/prefs/incognito_mode_prefs.h"
 #include "chrome/browser/profiles/keep_alive/profile_keep_alive_types.h"
 #include "chrome/browser/profiles/keep_alive/scoped_profile_keep_alive.h"
 #include "chrome/browser/profiles/profile.h"
@@ -21,6 +23,7 @@
 #include "chrome/browser/status_icons/status_tray.h"
 #include "chrome/browser/ui/navigator/browser_navigator.h"
 #include "chrome/browser/ui/navigator/browser_navigator_params.h"
+#include "components/policy/core/common/policy_pref_names.h"
 #include "components/vector_icons/vector_icons.h"
 #include "third_party/skia/include/core/SkColor.h"
 #include "ui/base/accelerators/command.h"
@@ -139,10 +142,25 @@ MagicanShellController::~MagicanShellController() {
 }
 
 void MagicanShellController::OnProfileAdded(Profile* profile) {
-  if (profile_ || !profile || !profile->IsRegularProfile()) {
+  if (profile_ || !IsEligible(profile)) {
     return;
   }
   Start(profile);
+}
+
+// static
+bool MagicanShellController::IsEligible(Profile* profile) {
+  return profile && profile->IsRegularProfile() &&
+         IncognitoModePrefs::GetAvailability(profile) !=
+             policy::IncognitoModeAvailability::kForced;
+}
+
+void MagicanShellController::OnIncognitoAvailabilityChanged() {
+  // Policy now forces Incognito: take the item and the box down. They come
+  // back with the next eligible profile load or browser start.
+  if (profile_ && !IsEligible(profile_)) {
+    Stop();
+  }
 }
 
 void MagicanShellController::OnProfileManagerDestroying() {
@@ -179,6 +197,12 @@ void MagicanShellController::ExecuteCommand(int command_id,
 void MagicanShellController::Start(Profile* profile) {
   profile_ = profile;
   profile_observation_.Observe(profile);
+  profile_pref_registrar_.Init(profile->GetPrefs());
+  profile_pref_registrar_.Add(
+      policy::policy_prefs::kIncognitoModeAvailability,
+      base::BindRepeating(
+          &MagicanShellController::OnIncognitoAvailabilityChanged,
+          base::Unretained(this)));
   // Keep the profile (and the box's page) loaded with every window closed.
   profile_keep_alive_ = ScopedProfileKeepAlive::TryAcquire(
       profile, ProfileKeepAliveOrigin::kMagicanShell);
@@ -195,6 +219,7 @@ void MagicanShellController::Stop() {
   hotkey_registrar_.reset();
   quick_box_.reset();
   profile_keep_alive_.reset();
+  profile_pref_registrar_.Reset();
   profile_observation_.Reset();
   profile_ = nullptr;
 }

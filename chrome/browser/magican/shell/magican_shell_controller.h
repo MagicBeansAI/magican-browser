@@ -13,6 +13,7 @@
 #include "chrome/browser/profiles/profile_observer.h"
 #include "chrome/browser/status_icons/status_icon_menu_model.h"
 #include "chrome/browser/status_icons/status_icon_observer.h"
+#include "components/prefs/pref_change_registrar.h"
 #include "ui/base/accelerators/accelerator.h"
 
 class Profile;
@@ -63,6 +64,11 @@ class MagicanShellController : public ProfileManagerObserver,
   // profile) and brings up the item, the box and the optional hotkey.
   void Start(Profile* profile);
   void Stop();
+  // Whether `profile` may host the shell: a regular profile whose policy does
+  // not force Incognito (the box would otherwise browse with the profile's
+  // persistent storage, which the policy forbids).
+  static bool IsEligible(Profile* profile);
+  void OnIncognitoAvailabilityChanged();
   void ShowStatusIcon();
   void HideStatusIcon();
   void ToggleQuickBox();
@@ -73,6 +79,7 @@ class MagicanShellController : public ProfileManagerObserver,
   std::unique_ptr<MagicanQuickBox> quick_box_;
   raw_ptr<StatusIcon> status_icon_ = nullptr;
   ui::Accelerator hotkey_;
+  PrefChangeRegistrar profile_pref_registrar_;
   std::unique_ptr<HotkeyRegistrar> hotkey_registrar_;
 
   base::ScopedObservation<ProfileManager, ProfileManagerObserver>
