@@ -320,10 +320,13 @@ class AutomationServer::Connection {
         writer_(base::ThreadPool::CreateSequencedTaskRunner(
             {base::MayBlock(), base::TaskPriority::USER_BLOCKING,
              base::TaskShutdownBehavior::CONTINUE_ON_SHUTDOWN})) {
+    // Unretained: the connection owns the session, which holds this
+    // callback, so it never runs after the connection is gone. (A WeakPtr
+    // cannot bind a method that returns a value, and the session needs to
+    // know whether the frame was taken.)
     session_ = std::make_unique<AutomationSession>(
         host, std::move(peer),
-        base::BindRepeating(&Connection::SendToClient,
-                            weak_factory_.GetWeakPtr()),
+        base::BindRepeating(&Connection::SendToClient, base::Unretained(this)),
         base::BindOnce(&Connection::CloseAfterPendingWrites,
                        weak_factory_.GetWeakPtr()));
   }
