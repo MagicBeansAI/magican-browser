@@ -23,6 +23,7 @@
 #include "base/apple/foundation_util.h"
 #include "base/compiler_specific.h"
 #include "base/containers/span.h"
+#include "base/no_destructor.h"
 #include "base/strings/string_util.h"
 #include "base/strings/string_view_util.h"
 #include "base/strings/sys_string_conversions.h"
@@ -404,6 +405,56 @@ std::string KeychainFailure(OSStatus status, bool allow_ui) {
   return std::string("The desktop credential store is unavailable");
 }
 
+// Apple's file-based SecItem path does not read kSecUseAuthenticationUI
+// or kSecUseAuthenticationContext. Password bytes come from
+// SecKeychainItemCopyContent, which prompts unless this process flag is
+// off (FB16959400). The flag is process-global, so every copy holds the
+// lock until SecItemCopyMatching returns.
+base::Lock& KeychainInteractionLock() {
+  static base::NoDestructor<base::Lock> lock;
+  return *lock;
+}
+
+// Restores the previous Keychain UI flag. `active()` is false when the
+// flag could not be changed. A quiet caller must not copy in that case.
+class ScopedKeychainUserInteraction {
+ public:
+  explicit ScopedKeychainUserInteraction(bool allowed) {
+#pragma clang diagnostic push
+#pragma clang diagnostic ignored "-Wdeprecated-declarations"
+    if (SecKeychainGetUserInteractionAllowed(&was_allowed_) !=
+        errSecSuccess) {
+      return;
+    }
+    const Boolean value = static_cast<Boolean>(allowed);
+    if (SecKeychainSetUserInteractionAllowed(value) != errSecSuccess) {
+      return;
+    }
+#pragma clang diagnostic pop
+    active_ = true;
+  }
+
+  ScopedKeychainUserInteraction(const ScopedKeychainUserInteraction&) =
+      delete;
+  ScopedKeychainUserInteraction& operator=(
+      const ScopedKeychainUserInteraction&) = delete;
+
+  ~ScopedKeychainUserInteraction() {
+#pragma clang diagnostic push
+#pragma clang diagnostic ignored "-Wdeprecated-declarations"
+    if (active_) {
+      SecKeychainSetUserInteractionAllowed(was_allowed_);
+    }
+#pragma clang diagnostic pop
+  }
+
+  bool active() const { return active_; }
+
+ private:
+  Boolean was_allowed_ = 0;
+  bool active_ = false;
+};
+
 }  // namespace
 
 base::expected<std::optional<std::string>, std::string> CopyGenericPassword(
@@ -415,18 +466,33 @@ base::expected<std::optional<std::string>, std::string> CopyGenericPassword(
         std::string("The desktop credential store is unavailable"));
   }
   @autoreleasepool {
-    LAContext* context = AuthenticationContext(allow_ui);
-    NSDictionary* query = @{
+    NSMutableDictionary* query = [@{
       (id)kSecClass : (id)kSecClassGenericPassword,
       (id)kSecAttrService : base::SysUTF8ToNSString(service),
       (id)kSecAttrAccount : base::SysUTF8ToNSString(account),
       (id)kSecReturnData : @YES,
       (id)kSecMatchLimit : (id)kSecMatchLimitOne,
-      (id)kSecUseAuthenticationContext : context,
-    };
+    } mutableCopy];
+    if (allow_ui) {
+      query[(id)kSecUseAuthenticationContext] = AuthenticationContext(true);
+    } else {
+      // Data-protection items honor this key. File-based items do not.
+#pragma clang diagnostic push
+#pragma clang diagnostic ignored "-Wdeprecated-declarations"
+      query[(id)kSecUseAuthenticationUI] = (id)kSecUseAuthenticationUIFail;
+#pragma clang diagnostic pop
+    }
     CFTypeRef raw = nullptr;
-    const OSStatus status =
-        SecItemCopyMatching((__bridge CFDictionaryRef)query, &raw);
+    OSStatus status = errSecNotAvailable;
+    {
+      base::AutoLock guard(KeychainInteractionLock());
+      ScopedKeychainUserInteraction interaction(allow_ui);
+      // The legacy copy prompts when this flag stays on. Do not call it.
+      if (!allow_ui && !interaction.active()) {
+        return base::unexpected(std::string(kAuthorizationRequired));
+      }
+      status = SecItemCopyMatching((__bridge CFDictionaryRef)query, &raw);
+    }
     if (status == errSecItemNotFound) {
       return base::ok(std::optional<std::string>());
     }
