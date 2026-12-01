@@ -93,11 +93,11 @@ bool LaneObservers::HasCommandObservers() const {
 }
 
 void LaneObservers::SetStatus(LaneStatus status) {
-  const std::string lane = status.lane;
-  LaneStatus& stored =
-      statuses_.insert_or_assign(lane, std::move(status)).first->second;
+  statuses_.insert_or_assign(status.lane, status);
+  // Observers get their own copy: one may set or clear the stored status
+  // while the others are told.
   for (LaneStatusObserver& observer : status_observers_) {
-    observer.OnLaneStatusChanged(stored);
+    observer.OnLaneStatusChanged(status);
   }
 }
 
@@ -107,11 +107,13 @@ const LaneStatus* LaneObservers::GetStatus(const std::string& lane) const {
 }
 
 void LaneObservers::ClearStatus(const std::string& lane) {
-  if (statuses_.erase(lane) == 0) {
+  // A copy: `lane` may be the stored status's own field.
+  const std::string cleared = lane;
+  if (statuses_.erase(cleared) == 0) {
     return;
   }
   for (LaneStatusObserver& observer : status_observers_) {
-    observer.OnLaneStatusCleared(lane);
+    observer.OnLaneStatusCleared(cleared);
   }
 }
 
