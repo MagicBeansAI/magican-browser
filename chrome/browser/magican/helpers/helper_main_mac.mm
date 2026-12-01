@@ -34,8 +34,9 @@ class HelperSession : public base::RefCountedThreadSafe<HelperSession> {
  public:
   explicit HelperSession(base::ScopedFD peer) : channel_(std::move(peer)) {}
 
-  std::optional<Message> Receive(base::TimeTicks deadline) {
-    return channel_.Receive(deadline);
+  std::optional<Message> Receive(base::TimeTicks deadline,
+                                 bool* timed_out = nullptr) {
+    return channel_.Receive(deadline, timed_out);
   }
 
   bool Send(const Message& message, base::TimeTicks deadline) {
