@@ -116,7 +116,9 @@ class LaneStatusObserver : public base::CheckedObserver {
 
 // Only scoped connections' commands and events on owned tabs are reported,
 // after the method policy: a refused command is never reported, and nor are
-// the browser's own commands (bootstrap, internal reads).
+// the browser's own commands (the attach bootstrap, Runtime.enable on OOPIF
+// children). A client command sent under an internal id (a filtered cookie
+// read) is reported.
 class LaneCommandObserver : public base::CheckedObserver {
  public:
   // An accepted command, just before it goes to the tab.
