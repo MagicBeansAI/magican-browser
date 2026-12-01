@@ -18,6 +18,34 @@
 namespace magican::host {
 namespace {
 
+int OwnershipEnforced(int, struct statfs* volume) {
+  volume->f_flags = 0;
+  return 0;
+}
+
+TEST(HostGatewayTest, RefusesVolumesThatIgnoreOwnership) {
+  base::ScopedTempDir root;
+  ASSERT_TRUE(root.CreateUniqueTempDir());
+  const auto run = root.GetPath().AppendASCII("run");
+  ASSERT_TRUE(base::CreateDirectory(run));
+  ASSERT_TRUE(base::SetPosixFilePermissions(run, 0700));
+  for (int ignored_check : {1, 2}) {
+    int calls = 0;
+    const auto result =
+        PublishGatewayTokens(root.GetPath(), [&](int, struct statfs* volume) {
+          volume->f_flags = ++calls == ignored_check ? MNT_IGNORE_OWNERSHIP : 0;
+          return 0;
+        });
+    ASSERT_FALSE(result.has_value());
+    EXPECT_EQ(TokenPublishError::kOwnershipIgnored, result.error());
+    EXPECT_FALSE(base::PathExists(run.AppendASCII("host-gateway.token")));
+    EXPECT_FALSE(base::PathExists(run.AppendASCII("host-imessage.token")));
+  }
+  EXPECT_FALSE(PublishGatewayTokens(root.GetPath(), [](int, struct statfs*) {
+                 return -1;
+               }).has_value());
+}
+
 TEST(HostGatewayTest, ExactSingleRequestAndPartialBody) {
   constexpr std::string_view prefix =
       "POST /host/applescript HTTP/1.1\r\nContent-Length: 4\r\n\r\n";
@@ -136,7 +164,8 @@ TEST(HostGatewayTest, FailedPublicationLeavesExemptAdmissionOpen) {
   const auto run = root.GetPath().AppendASCII("run");
   ASSERT_TRUE(base::CreateDirectory(run));
   ASSERT_TRUE(base::SetPosixFilePermissions(run, 0770));
-  EXPECT_FALSE(PublishGatewayTokens(root.GetPath()).has_value());
+  EXPECT_FALSE(
+      PublishGatewayTokens(root.GetPath(), &OwnershipEnforced).has_value());
 
   auto health = ParseGatewayRequestHead("GET /health HTTP/1.1\r\n\r\n");
   auto guarded = ParseGatewayRequestHead(
@@ -149,7 +178,8 @@ TEST(HostGatewayTest, FailedPublicationLeavesExemptAdmissionOpen) {
             AdmitGatewayRequest(*guarded, "", ""));
 
   ASSERT_TRUE(base::SetPosixFilePermissions(run, 0700));
-  EXPECT_TRUE(PublishGatewayTokens(root.GetPath()).has_value());
+  EXPECT_TRUE(
+      PublishGatewayTokens(root.GetPath(), &OwnershipEnforced).has_value());
 }
 
 TEST(HostGatewayTest, OperatorMarkerAndPrivateTokenRotation) {
@@ -165,9 +195,9 @@ TEST(HostGatewayTest, OperatorMarkerAndPrivateTokenRotation) {
   ASSERT_TRUE(base::WriteFile(marker, "browser\n"));
   EXPECT_TRUE(BrowserOwnsHostGateway(root.GetPath()));
 
-  const auto first = PublishGatewayTokens(root.GetPath());
+  const auto first = PublishGatewayTokens(root.GetPath(), &OwnershipEnforced);
   ASSERT_TRUE(first.has_value());
-  const auto second = PublishGatewayTokens(root.GetPath());
+  const auto second = PublishGatewayTokens(root.GetPath(), &OwnershipEnforced);
   ASSERT_TRUE(second.has_value());
   EXPECT_EQ(64u, second->host.size());
   EXPECT_EQ(64u, second->messages.size());

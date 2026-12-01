@@ -299,14 +299,22 @@ void RunHostGateway(base::ScopedFD wake) {
   GatewayTokens tokens;
   base::TimeTicks next_publish = base::TimeTicks::Now();
   auto retry_delay = kInitialTokenRetry;
+  bool warned_ownership = false;
   while (!Stopping(state->wake.get())) {
     if (!next_publish.is_null() && base::TimeTicks::Now() >= next_publish) {
       if (auto published = PublishGatewayTokens(root)) {
         tokens = std::move(*published);
         next_publish = {};
       } else {
-        LOG_IF(WARNING, retry_delay == kInitialTokenRetry)
-            << "Magican host gateway token publication failed; retrying";
+        if (published.error() == TokenPublishError::kOwnershipIgnored) {
+          LOG_IF(WARNING, !warned_ownership)
+              << "Magican host gateway refuses tokens on a volume that ignores "
+                 "ownership";
+          warned_ownership = true;
+        } else {
+          LOG_IF(WARNING, retry_delay == kInitialTokenRetry)
+              << "Magican host gateway token publication failed; retrying";
+        }
         next_publish = base::TimeTicks::Now() + retry_delay;
         retry_delay = std::min(retry_delay * 2, kMaxTokenRetry);
       }
