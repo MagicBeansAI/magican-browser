@@ -226,6 +226,7 @@ bool Supervise(Channel& channel,
                std::string voice_duty,
                std::string wake_phrase,
                scoped_refptr<GestureQueue> gestures,
+               scoped_refptr<WakeRecovery> wake_recovery,
                bool desktop_duties) {
   auto deadline = base::TimeTicks::Now() + kHandshakeTimeout;
   if (!channel.Send({Message::Kind::kRequest, 1, "hello", {}}, deadline) ||
@@ -331,7 +332,8 @@ bool Supervise(Channel& channel,
 
   const bool has_voice_duty = !voice_duty.empty();
   VoiceCheckpoint voice(std::move(voice_duty), std::move(wake_phrase),
-                        std::move(gestures), orb_lease);
+                        std::move(gestures), orb_lease,
+                        std::move(wake_recovery));
   const auto request_voice = base::BindRepeating(
       [](Channel* channel, VoiceCheckpoint* voice, CaptureUpload* capture,
          int* id, std::string method,
@@ -577,6 +579,7 @@ bool RunAttempt(base::ScopedFD control,
                 std::string voice_duty,
                 std::string wake_phrase,
                 scoped_refptr<GestureQueue> gestures,
+                scoped_refptr<WakeRecovery> wake_recovery,
                 bool desktop_duties,
                 base::OnceCallback<void(scoped_refptr<LaunchState>,
                                         base::FilePath,
@@ -614,7 +617,8 @@ bool RunAttempt(base::ScopedFD control,
     Channel channel(std::move(peer), control.get());
     return Supervise(channel, control.get(), app, std::move(checkpoint_surface),
                      std::move(voice_duty), std::move(wake_phrase),
-                     std::move(gestures), desktop_duties);
+                     std::move(gestures), std::move(wake_recovery),
+                     desktop_duties);
   }
 }
 
@@ -695,8 +699,8 @@ class SupervisorMac final : public Supervisor {
              base::TaskShutdownBehavior::BLOCK_SHUTDOWN},
             base::BindOnce(&RunAttempt, std::move(worker_control),
                            checkpoint_surface_.Clone(), voice_duty_,
-                           wake_phrase_, gestures_, desktop_duties_,
-                           std::move(launch)),
+                           wake_phrase_, gestures_, wake_recovery_,
+                           desktop_duties_, std::move(launch)),
             base::BindOnce(&SupervisorMac::Retry,
                            weak_factory_.GetWeakPtr()))) {
       StopAttempt();
@@ -756,6 +760,8 @@ class SupervisorMac final : public Supervisor {
     backoff_ = std::min(kMaxBackoff, backoff_ * 2);
   }
 
+  const scoped_refptr<WakeRecovery> wake_recovery_ =
+      base::MakeRefCounted<WakeRecovery>();
   const base::FilePath bundle_path_;
   const base::DictValue checkpoint_surface_;
   const std::string voice_duty_;

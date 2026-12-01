@@ -79,12 +79,14 @@ bool GestureQueue::Holding() {
 VoiceCheckpoint::VoiceCheckpoint(std::string duty,
                                  std::string wake_phrase,
                                  scoped_refptr<GestureQueue> gestures,
-                                 std::string surface_lease)
+                                 std::string surface_lease,
+                                 scoped_refptr<WakeRecovery> wake_recovery)
     : duty_(std::move(duty)),
       wake_phrase_(std::move(wake_phrase)),
       lease_(base::Uuid::GenerateRandomV4().AsLowercaseString()),
       gestures_(std::move(gestures)),
-      surface_lease_(std::move(surface_lease)) {}
+      surface_lease_(std::move(surface_lease)),
+      wake_recovery_(std::move(wake_recovery)) {}
 
 VoiceCheckpoint::~VoiceCheckpoint() {
   if (transport_) {
@@ -120,7 +122,11 @@ bool VoiceCheckpoint::Start(const Request& request,
             .Set("cooldown_ms", config.orb_follow_up_seconds * 1'000)
             .Set("wake_phrase", wake_phrase_));
   }
-  if (config.orb_enabled && wake_power_available_) {
+  if (wake_recovery_->data.failure) {
+    OrbAction(*wake_recovery_->data.failure == StopReason::kMicrophoneLost
+                  ? "microphone_lost"
+                  : "session_failed");
+  } else if (config.orb_enabled && wake_power_available_) {
     OrbAction("arm");
   }
   gestures_->Clear();
@@ -147,7 +153,7 @@ bool VoiceCheckpoint::Start(const Request& request,
 
 bool VoiceCheckpoint::ArmWake(const Request& request) {
   if (duty_ != "wake" || wake_phrase_.empty() || wake_suppressed_ ||
-      wake_failed_ || !wake_power_available_ ||
+      wake_recovery_->data.failure || !wake_power_available_ ||
       (!armed_on_battery_ && OnBatteryPower())) {
     return true;
   }
@@ -157,7 +163,7 @@ bool VoiceCheckpoint::ArmWake(const Request& request) {
   if (result && !Accepted(result)) {
     const auto* error = result->payload.FindString("code");
     if (error && *error == "microphone_not_granted") {
-      microphone_granted_ = false;
+      wake_recovery_->data.microphone_granted = false;
       RequestStop(StopReason::kMicrophoneLost);
     } else {
       RequestStop(StopReason::kSessionFailed);
@@ -183,9 +189,8 @@ bool VoiceCheckpoint::RefreshWakePower(const Request& request) {
   }
   wake_pending_ = false;
   RequestStop(StopReason::kCancel);
-  return request
-      .Run("voice.wake.disarm", base::DictValue().Set("lease", lease_))
-      .has_value();
+  return Accepted(
+      request.Run("voice.wake.disarm", base::DictValue().Set("lease", lease_)));
 }
 
 bool VoiceCheckpoint::SendGesture(VoiceGesture gesture,
@@ -204,7 +209,9 @@ void VoiceCheckpoint::RequestStop(StopReason reason) {
   const bool failed = reason == StopReason::kMicrophoneLost ||
                       reason == StopReason::kSessionFailed;
   if (failed && duty_ == "wake") {
-    wake_failed_ = true;
+    if (wake_recovery_->data.failure != StopReason::kMicrophoneLost) {
+      wake_recovery_->data.failure = reason;
+    }
     wake_pending_ = false;
     pending_orb_start_ = false;
     pending_arm_ = false;
@@ -280,15 +287,18 @@ void VoiceCheckpoint::OnMicrophoneStatus(std::string_view status) {
     return;
   }
   const bool granted = status == "granted";
-  const auto previous = std::exchange(microphone_granted_, granted);
-  if (!active_ || !previous || *previous == granted) {
+  const auto previous =
+      std::exchange(wake_recovery_->data.microphone_granted, granted);
+  if (!previous || *previous == granted) {
     return;
   }
   if (granted) {
-    wake_failed_ = false;
-    pending_arm_ = true;
-    OrbAction("arm");
-  } else {
+    wake_recovery_->data.failure.reset();
+    if (active_) {
+      pending_arm_ = true;
+      OrbAction("arm");
+    }
+  } else if (active_) {
     RequestStop(StopReason::kMicrophoneLost);
   }
 }
@@ -456,8 +466,8 @@ bool VoiceCheckpoint::Poll(const Request& request, const SendEvent& event) {
     return false;
   }
   if (std::exchange(pending_disarm_, false) && duty_ == "wake" &&
-      !request.Run("voice.wake.disarm",
-                   base::DictValue().Set("lease", lease_))) {
+      !Accepted(request.Run("voice.wake.disarm",
+                            base::DictValue().Set("lease", lease_)))) {
     return false;
   }
   if (!PollOrb(request) ||
@@ -465,7 +475,8 @@ bool VoiceCheckpoint::Poll(const Request& request, const SendEvent& event) {
     return false;
   }
   if (std::exchange(wake_pending_, false) && !pending_stop_ && !capturing_ &&
-      !wake_suppressed_ && !wake_failed_ && wake_power_available_) {
+      !wake_suppressed_ && !wake_recovery_->data.failure &&
+      wake_power_available_) {
     OrbAction("arm");
     BeginTransport(/*require_hold=*/false);
   }
@@ -658,7 +669,7 @@ void VoiceCheckpoint::OnOrbControl(std::string_view command,
   } else if (command == "orb_rearm" || command == "orb_resume") {
     pause_deadline_ = {};
     wake_suppressed_ = false;
-    wake_failed_ = false;
+    wake_recovery_->data.failure.reset();
     pending_arm_ = true;
     if (command == "orb_rearm") {
       if (!orb_settings_) {
@@ -749,7 +760,7 @@ void VoiceCheckpoint::OnEvent(const Message& message) {
       }
     }
   } else if (duty_ == "wake" && !wake_phrase_.empty() && !wake_suppressed_ &&
-             !wake_failed_ && wake_power_available_ &&
+             !wake_recovery_->data.failure && wake_power_available_ &&
              message.name == "voice.wake") {
     VLOG(1) << "Magican helper detected the configured wake phrase";
     wake_pending_ = true;

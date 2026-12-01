@@ -65,9 +65,11 @@ class WakeCheckpointTest : public testing::Test {
 
   bool Poll() { return checkpoint_.Poll(request_, send_); }
 
+  const scoped_refptr<WakeRecovery> wake_recovery_ =
+      base::MakeRefCounted<WakeRecovery>();
   VoiceCheckpoint checkpoint_{"wake", "hey assistant",
-                              base::MakeRefCounted<GestureQueue>(),
-                              "orb-lease"};
+                              base::MakeRefCounted<GestureQueue>(), "orb-lease",
+                              wake_recovery_};
   VoiceCheckpoint::Request request_ =
       base::BindRepeating(&WakeCheckpointTest::Request, base::Unretained(this));
   VoiceCheckpoint::SendEvent send_ =
@@ -122,6 +124,19 @@ TEST_F(WakeCheckpointTest, RefusedCaptureStopRequiresDisconnectBeforeRearm) {
   refuse_cancel_ = true;
   VoiceError("capture_ended");
   EXPECT_FALSE(Poll());
+  EXPECT_EQ(WakeArms(), 1);
+}
+
+TEST_F(WakeCheckpointTest, RestartDoesNotResetWakeFailure) {
+  VoiceError("wake_model_failed");
+  ASSERT_TRUE(Poll());
+
+  VoiceCheckpoint replacement("wake", "hey assistant",
+                              base::MakeRefCounted<GestureQueue>(), "orb-lease",
+                              wake_recovery_);
+  replacement.OnMicrophoneStatus("granted");
+  ASSERT_TRUE(replacement.Start(request_, {}));
+  ASSERT_TRUE(replacement.Poll(request_, send_));
   EXPECT_EQ(WakeArms(), 1);
 }
 

@@ -221,8 +221,8 @@ transport can gate input, clear buffered audio, mute output, interrupt the
 current response or yield playback to Tutor. Realtime interruption drops
 queued browser audio and clears helper playback. Normal conversation endings
 can rearm the configured detector. Microphone, detector and
-session failures keep wake stopped until explicit rearm or a change to a
-granted microphone status. The orb reports the cause as an ended state.
+session failures keep wake stopped across helper restarts until explicit
+rearm or a change to a granted microphone status. The orb reports the cause as an ended state.
 Pausing discards pending wake hits and keeps the detector disarmed until
 resume. When the local orb settings disallow wake on battery, the supervisor checks the current power
 source before arm and releases the wake capture on battery power. The orb

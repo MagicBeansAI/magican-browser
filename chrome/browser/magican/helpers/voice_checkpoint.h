@@ -35,6 +35,15 @@ class GestureQueue : public base::RefCountedThreadSafe<GestureQueue> {
   bool holding_ GUARDED_BY(lock_) = false;
 };
 
+// Shared by successive attempts of one supervisor. Only its worker reads or
+// changes the state, so a helper restart cannot clear a wake fault.
+enum class VoiceStopReason { kCancel, kEnd, kMicrophoneLost, kSessionFailed };
+struct WakeRecoveryState {
+  std::optional<bool> microphone_granted;
+  std::optional<VoiceStopReason> failure;
+};
+using WakeRecovery = base::RefCountedData<WakeRecoveryState>;
+
 // Worker-owned state for one opt-in duty and one signed helper connection.
 class VoiceCheckpoint {
  public:
@@ -46,7 +55,8 @@ class VoiceCheckpoint {
   VoiceCheckpoint(std::string duty,
                   std::string wake_phrase,
                   scoped_refptr<GestureQueue> gestures,
-                  std::string surface_lease);
+                  std::string surface_lease,
+                  scoped_refptr<WakeRecovery> wake_recovery);
   ~VoiceCheckpoint();
 
   bool Start(const Request& request, const settings::VoiceSettings& config);
@@ -57,7 +67,7 @@ class VoiceCheckpoint {
   bool active() const { return active_; }
 
  private:
-  enum class StopReason { kCancel, kEnd, kMicrophoneLost, kSessionFailed };
+  using StopReason = VoiceStopReason;
 
   void RequestStop(StopReason reason);
   bool Stop(StopReason reason, const Request& request);
@@ -92,8 +102,7 @@ class VoiceCheckpoint {
   std::deque<base::DictValue> orb_actions_;
   bool pending_orb_start_ = false;
   bool wake_suppressed_ = false;
-  bool wake_failed_ = false;
-  std::optional<bool> microphone_granted_;
+  const scoped_refptr<WakeRecovery> wake_recovery_;
   bool armed_on_battery_ = true;
   bool wake_power_available_ = true;
   base::TimeTicks next_wake_power_check_;
