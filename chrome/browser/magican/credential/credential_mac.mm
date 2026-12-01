@@ -13,6 +13,7 @@
 
 #include <dlfcn.h>
 
+#include <atomic>
 #include <bit>
 #include <memory>
 #include <optional>
@@ -81,7 +82,7 @@ class LoginKeychain : public SessionSource {
       std::string_view account) override {
     // Edge, the macOS identity, and the Android owner anchor are not this
     // dialog. One call reads one broker item and may prompt once. Fetch
-    // does not call this. The dialog blocks this connection only.
+    // does not call this. The broker runs it off the accept thread.
     if (service != kEngineSessionService && service != kSetupAdminService) {
       return base::unexpected(
           std::string("The desktop credential store is unavailable"));
@@ -409,11 +410,42 @@ std::string KeychainFailure(OSStatus status, bool allow_ui) {
 // or kSecUseAuthenticationContext. Password bytes come from
 // SecKeychainItemCopyContent, which prompts unless this process flag is
 // off (FB16959400). The flag is process-global, so every copy holds the
-// lock until SecItemCopyMatching returns.
+// lock until SecItemCopyMatching returns. A prompt sets `PromptInFlight`
+// before it waits, so a quiet read does not block on the dialog.
 base::Lock& KeychainInteractionLock() {
   static base::NoDestructor<base::Lock> lock;
   return *lock;
 }
+
+std::atomic<bool>& PromptInFlight() {
+  static std::atomic<bool> in_flight{false};
+  return in_flight;
+}
+
+bool PromptIsInFlight() {
+  return PromptInFlight().load(std::memory_order_acquire);
+}
+
+// Arms the in-flight flag for a prompting copy. Quiet callers observe it
+// and return without taking the lock.
+class ScopedPromptInFlight {
+ public:
+  explicit ScopedPromptInFlight(bool arm) : armed_(arm) {
+    if (armed_) {
+      PromptInFlight().store(true, std::memory_order_release);
+    }
+  }
+  ScopedPromptInFlight(const ScopedPromptInFlight&) = delete;
+  ScopedPromptInFlight& operator=(const ScopedPromptInFlight&) = delete;
+  ~ScopedPromptInFlight() {
+    if (armed_) {
+      PromptInFlight().store(false, std::memory_order_release);
+    }
+  }
+
+ private:
+  const bool armed_;
+};
 
 // Restores the previous Keychain UI flag. `active()` is false when the
 // flag could not be changed. A quiet caller must not copy in that case.
@@ -482,10 +514,21 @@ base::expected<std::optional<std::string>, std::string> CopyGenericPassword(
       query[(id)kSecUseAuthenticationUI] = (id)kSecUseAuthenticationUIFail;
 #pragma clang diagnostic pop
     }
+    // A dialog is already up. Do not wait for it and do not copy.
+    if (!allow_ui && PromptIsInFlight()) {
+      return base::unexpected(std::string(kAuthorizationRequired));
+    }
+    // Declared outside the lock so the flag stays set until the lock is
+    // released. A quiet caller can then return without enqueueing behind
+    // the dialog.
+    ScopedPromptInFlight prompt(allow_ui);
     CFTypeRef raw = nullptr;
     OSStatus status = errSecNotAvailable;
     {
       base::AutoLock guard(KeychainInteractionLock());
+      if (!allow_ui && PromptIsInFlight()) {
+        return base::unexpected(std::string(kAuthorizationRequired));
+      }
       ScopedKeychainUserInteraction interaction(allow_ui);
       // The legacy copy prompts when this flag stays on. Do not call it.
       if (!allow_ui && !interaction.active()) {

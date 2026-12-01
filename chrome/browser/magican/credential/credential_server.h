@@ -29,9 +29,11 @@ namespace magican::credential {
 std::vector<std::string> AdmittedCredentialPeerIdentifiers();
 //
 // The accept loop waits on poll() of the listen socket and a wake pipe.
-// shutdown() on a listening socket does not unblock accept() on macOS, so
-// the destructor writes the pipe instead. The thread is joined on the pool,
-// not on the UI thread.
+// An authorize frame is handed to one worker so a Keychain dialog does
+// not stall fetch or status. shutdown() on a listening socket does not
+// unblock accept() on macOS, so the destructor writes the pipe instead.
+// The accept thread is joined on the pool, not on the UI thread. It
+// stops the authorize worker before it returns.
 class CredentialServer {
  public:
   static std::unique_ptr<CredentialServer> Start(

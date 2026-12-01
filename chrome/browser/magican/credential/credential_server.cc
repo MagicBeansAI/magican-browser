@@ -30,6 +30,7 @@
 #include "base/mac/process_requirement.h"
 #include "base/files/file_util.h"
 #include "base/functional/bind.h"
+#include "base/json/json_reader.h"
 #include "base/json/json_writer.h"
 #include "base/logging.h"
 #include "base/no_destructor.h"
@@ -284,7 +285,40 @@ struct AcceptState {
   std::unique_ptr<TccStatusSource> tcc;
 };
 
-void Serve(base::ScopedFD client, AcceptState* state) {
+void SendReply(int fd, std::string json) {
+  if (json.size() > kMaxResponseFrameBytes) {
+    json = ErrorJson(
+        "The Magician API response exceeds the Desktop size limit");
+  }
+  SendFrame(fd, json);
+}
+
+// True only for an authorize frame. Malformed and other ops stay inline.
+bool IsAuthorizePayload(std::string_view payload) {
+  if (payload.size() > kMaxRequestFrameBytes) {
+    return false;
+  }
+  const std::optional<base::DictValue> request =
+      base::JSONReader::ReadDict(payload, base::JSON_PARSE_RFC);
+  if (!request) {
+    return false;
+  }
+  const std::string* op = request->FindString("op");
+  return op && *op == "authorize";
+}
+
+void ServeAuthorize(base::ScopedFD client,
+                    std::string payload,
+                    AcceptState* state) {
+  // The payload is a brokered operation. It is not logged.
+  SendReply(client.get(),
+            HandleCredentialPayload(payload, *state->sessions,
+                                    *state->transport, *state->tcc));
+}
+
+void Serve(base::ScopedFD client,
+           AcceptState* state,
+           base::SingleThreadTaskRunner* authorize_runner) {
   // Identity before any read. A failed check is closed with no reply.
   if (!PeerIsAdmitted(client.get())) {
     return;
@@ -305,17 +339,38 @@ void Serve(base::ScopedFD client, AcceptState* state) {
     SendFrame(client.get(), ErrorJson(FrameStatusText(frame.status)));
     return;
   }
-  // The payload is a brokered operation. It is not logged.
-  std::string json = HandleCredentialPayload(frame.payload, *state->sessions,
-                                             *state->transport, *state->tcc);
-  if (json.size() > kMaxResponseFrameBytes) {
-    json = ErrorJson(
-        "The Magician API response exceeds the Desktop size limit");
+  // One Keychain dialog at a time, off this thread. Fetch and status
+  // stay here so an unanswered prompt does not hold the accept loop.
+  if (authorize_runner && IsAuthorizePayload(frame.payload)) {
+    authorize_runner->PostTask(
+        FROM_HERE, base::BindOnce(&ServeAuthorize, std::move(client),
+                                  std::move(frame.payload),
+                                  base::Unretained(state)));
+    return;
   }
-  SendFrame(client.get(), json);
+  // The payload is a brokered operation. It is not logged.
+  SendReply(client.get(),
+            HandleCredentialPayload(frame.payload, *state->sessions,
+                                    *state->transport, *state->tcc));
 }
 
 void AcceptLoop(std::unique_ptr<AcceptState> state) {
+  base::Thread authorize_thread("MagicianCredentialAuthorize");
+  const bool authorize_started = authorize_thread.Start();
+  if (!authorize_started) {
+    LOG(ERROR) << "magican credential: authorize thread";
+  }
+  // Stop() joins the worker, including a dialog, before `state` dies.
+  // The pool joins this accept thread. The UI thread does not.
+  struct StopAuthorize {
+    base::Thread* thread = nullptr;
+    bool started = false;
+    ~StopAuthorize() {
+      if (started) {
+        thread->Stop();
+      }
+    }
+  } stop{&authorize_thread, authorize_started};
   while (true) {
     std::array<pollfd, 2> fds = {{
         {state->listen_fd.get(), POLLIN, 0},
@@ -344,7 +399,8 @@ void AcceptLoop(std::unique_ptr<AcceptState> state) {
       base::PlatformThread::Sleep(base::Milliseconds(20));
       continue;
     }
-    Serve(std::move(client), state.get());
+    Serve(std::move(client), state.get(),
+          authorize_started ? authorize_thread.task_runner().get() : nullptr);
   }
 }
 
