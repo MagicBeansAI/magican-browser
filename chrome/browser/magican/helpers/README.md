@@ -92,6 +92,8 @@ label. The helper releases all windows on session loss.
 - `surface.blackboard` takes `enabled` for a visible Tutor draw lease.
   The capture of input expires after 15 seconds unless renewed. Closing,
   losing key focus or changing the selected display releases it.
+- `surface.state` carries the label, lease and new state on visibility changes
+  and navigation failure, including when the helper dismisses a window itself.
 - `surface.event` takes an allowlisted event name and payload. Draw shapes
   use the existing Svelte model coordinates. The producing lane retains
   normalization from screen and capture coordinates.

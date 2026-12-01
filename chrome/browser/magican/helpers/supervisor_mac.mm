@@ -145,7 +145,7 @@ void DispatchEvent(const Message& message) {
   if (message.name == "surface.state") {
     const std::string* label = message.payload.FindString("label");
     const std::string* state = message.payload.FindString("state");
-    if (label && state) {
+    if (label && state && message.payload.FindString("lease")) {
       VLOG(1) << "Magican desktop helper surface " << *label << ": " << *state;
     }
   }
@@ -327,7 +327,8 @@ class SupervisorMac final : public Supervisor {
         &SupervisorMac::Launch, weak_factory_.GetWeakPtr(), ++attempt_));
     if (!base::ThreadPool::PostTaskAndReplyWithResult(
             FROM_HERE,
-            {base::MayBlock(), base::TaskShutdownBehavior::BLOCK_SHUTDOWN},
+            {base::MayBlock(), base::WithBaseSyncPrimitives(),
+             base::TaskShutdownBehavior::BLOCK_SHUTDOWN},
             base::BindOnce(&RunAttempt, std::move(worker_control),
                            checkpoint_surface_.Clone(), std::move(launch)),
             base::BindOnce(&SupervisorMac::Retry,

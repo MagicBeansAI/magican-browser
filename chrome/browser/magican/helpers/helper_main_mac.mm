@@ -5,12 +5,15 @@
 #import <AppKit/AppKit.h>
 #include <dispatch/dispatch.h>
 
+#include <optional>
 #include <string>
 #include <utility>
 
 #include "base/at_exit.h"
 #include "base/command_line.h"
 #include "base/files/file_path.h"
+#include "base/functional/bind.h"
+#include "base/memory/ref_counted.h"
 #include "base/strings/string_number_conversions.h"
 #include "base/time/time.h"
 #include "chrome/browser/magican/helpers/socket.h"
@@ -20,6 +23,61 @@
 namespace magican::helpers {
 
 namespace {
+
+constexpr auto kReplyTimeout = base::Seconds(3);
+
+// The worker reads requests. The serial queue orders all writes, including
+// state transitions posted by AppKit, without blocking the AppKit thread.
+class HelperSession : public base::RefCountedThreadSafe<HelperSession> {
+ public:
+  explicit HelperSession(base::ScopedFD peer) : channel_(std::move(peer)) {}
+
+  std::optional<Message> Receive(base::TimeTicks deadline) {
+    return channel_.Receive(deadline);
+  }
+
+  bool Send(const Message& message, base::TimeTicks deadline) {
+    const Message* outbound = &message;
+    __block bool sent = false;
+    dispatch_sync(sender_, ^{
+      sent = SendOnQueue(*outbound, deadline);
+    });
+    return sent;
+  }
+
+  void PostSurfaceState(std::string label,
+                        std::string lease,
+                        std::string state) {
+    const auto session = base::WrapRefCounted(this);
+    const auto deadline = base::TimeTicks::Now() + kReplyTimeout;
+    dispatch_async(sender_, ^{
+      session->SendOnQueue({Message::Kind::kEvent, 0, "surface.state",
+                            base::DictValue()
+                                .Set("label", label)
+                                .Set("lease", lease)
+                                .Set("state", state)},
+                           deadline);
+    });
+  }
+
+ private:
+  friend class base::RefCountedThreadSafe<HelperSession>;
+  ~HelperSession() = default;
+
+  bool SendOnQueue(const Message& message, base::TimeTicks deadline) {
+    if (send_failed_) {
+      return false;
+    }
+    send_failed_ = !channel_.Send(message, deadline);
+    return !send_failed_;
+  }
+
+  Channel channel_;
+  const dispatch_queue_t sender_ =
+      dispatch_queue_create("ai.magicbeans.magican.helper.send",
+                            DISPATCH_QUEUE_SERIAL);
+  bool send_failed_ = false;
+};
 
 void Serve(const base::FilePath& path, int pid) {
   auto deadline = base::TimeTicks::Now() + kHandshakeTimeout;
@@ -35,12 +93,14 @@ void Serve(const base::FilePath& path, int pid) {
   // The kernel closes this reference at process exit, after AppKit teardown.
   // The browser may have already lost its reference if it crashed.
   static_cast<void>(owner_lock.release());
-  Channel channel(std::move(peer));
-  auto hello = channel.Receive(deadline);
+  const auto session = base::MakeRefCounted<HelperSession>(std::move(peer));
+  const auto emit_state =
+      base::BindRepeating(&HelperSession::PostSurfaceState, session);
+  auto hello = session->Receive(deadline);
   if (!hello || hello->kind != Message::Kind::kRequest ||
       hello->name != "hello" || !hello->payload.empty() ||
-      !channel.Send({Message::Kind::kResult, hello->id, {}, {}}, deadline) ||
-      !channel.Send({Message::Kind::kEvent, 0, "ready", {}}, deadline)) {
+      !session->Send({Message::Kind::kResult, hello->id, {}, {}}, deadline) ||
+      !session->Send({Message::Kind::kEvent, 0, "ready", {}}, deadline)) {
     return;
   }
 
@@ -50,7 +110,7 @@ void Serve(const base::FilePath& path, int pid) {
   for (;;) {
     @autoreleasepool {
       auto request =
-          channel.Receive(base::TimeTicks::Now() + kBrowserIdleTimeout);
+          session->Receive(base::TimeTicks::Now() + kBrowserIdleTimeout);
       if (!request) {
         return;
       }
@@ -58,14 +118,13 @@ void Serve(const base::FilePath& path, int pid) {
         return;
       }
 
-      constexpr auto kReplyTimeout = base::Seconds(3);
       deadline = base::TimeTicks::Now() + kReplyTimeout;
       Message reply{Message::Kind::kResult, request->id, {}, {}};
       if (request->name == "stop" && request->payload.empty()) {
         dispatch_sync(dispatch_get_main_queue(), ^{
           CloseSurfaces();
         });
-        channel.Send(reply, deadline);
+        session->Send(reply, deadline);
         return;
       }
 
@@ -75,22 +134,13 @@ void Serve(const base::FilePath& path, int pid) {
         auto* response = &reply;
         const auto* command = &*request;
         dispatch_sync(dispatch_get_main_queue(), ^{
-          *response = HandleSurfaceRequest(*command);
+          *response = HandleSurfaceRequest(*command, emit_state);
         });
       } else if (request->name != "ping" || !request->payload.empty()) {
         reply.kind = Message::Kind::kError;
         reply.payload.Set("code", "unsupported_method");
       }
-      if (!channel.Send(reply, deadline)) {
-        return;
-      }
-      const std::string* state = reply.payload.FindString("state");
-      const std::string* label = request->payload.FindString("label");
-      if (reply.kind == Message::Kind::kResult && state && label &&
-          !channel.Send(
-              {Message::Kind::kEvent, 0, "surface.state",
-               base::DictValue().Set("label", *label).Set("state", *state)},
-              deadline)) {
+      if (!session->Send(reply, deadline)) {
         return;
       }
     }

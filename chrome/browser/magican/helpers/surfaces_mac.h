@@ -5,13 +5,20 @@
 #ifndef CHROME_BROWSER_MAGICAN_HELPERS_SURFACES_MAC_H_
 #define CHROME_BROWSER_MAGICAN_HELPERS_SURFACES_MAC_H_
 
+#include <string>
+
+#include "base/functional/callback.h"
 #include "chrome/browser/magican/helpers/wire.h"
 
 namespace magican::helpers {
 
+using SurfaceStateCallback = base::RepeatingCallback<
+    void(std::string label, std::string lease, std::string state)>;
+
 // Called only by the helper, on the AppKit thread, after the browser's
 // handshake. All surfaces and their leases die with that connection.
-Message HandleSurfaceRequest(const Message& request);
+Message HandleSurfaceRequest(const Message& request,
+                             const SurfaceStateCallback& emit_state);
 void CloseSurfaces();
 
 }  // namespace magican::helpers

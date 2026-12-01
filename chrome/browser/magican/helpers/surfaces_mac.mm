@@ -224,6 +224,8 @@ id JSONValue(const base::Value& value) {
 @end
 
 @implementation MagicanSurfacePanel
+@synthesize admitsKey = _admitsKey;
+
 - (BOOL)canBecomeKeyWindow {
   return self.admitsKey;
 }
@@ -245,9 +247,13 @@ id JSONValue(const base::Value& value) {
 @property(nonatomic) BOOL browserPresented;
 - (instancetype)initWithSpec:(const SurfaceSpec&)spec
                       screen:(NSScreen*)screen
-                       lease:(NSString*)lease;
+                       lease:(NSString*)lease
+                   emitState:
+                       (const magican::helpers::SurfaceStateCallback&)emitState;
 - (void)show;
 - (void)hide;
+- (void)hideWithState:(NSString*)state;
+- (void)setSurfaceState:(NSString*)state;
 - (void)restartPicker;
 - (void)stopTakingKeys;
 - (void)failNavigation;
@@ -274,18 +280,29 @@ id JSONValue(const base::Value& value) {
   NSMutableDictionary<NSNumber*, NSString*>* _subscriptions;
   NSMutableDictionary<NSString*, id>* _latest;
   base::DictValue _selection;
+  magican::helpers::SurfaceStateCallback _emitState;
   NSUInteger _blackboardGeneration;
 }
 
+@synthesize lease = _lease;
+@synthesize panel = _panel;
+@synthesize state = _state;
+@synthesize blackboard = _blackboard;
+@synthesize drawOwner = _drawOwner;
+@synthesize browserPresented = _browserPresented;
+
 - (instancetype)initWithSpec:(const SurfaceSpec&)spec
                       screen:(NSScreen*)screen
-                       lease:(NSString*)lease {
+                       lease:(NSString*)lease
+                   emitState:(const magican::helpers::SurfaceStateCallback&)
+                                 emitState {
   if (!(self = [super init])) {
     return nil;
   }
   _spec = &spec;
   _screen = screen;
   _lease = [lease copy];
+  _emitState = emitState;
   _state = @"pending";
   _anchor = NSEvent.mouseLocation;
   _initialScreenFrame = screen.frame;
@@ -399,10 +416,14 @@ id JSONValue(const base::Value& value) {
   } else {
     [_panel orderFrontRegardless];
   }
-  _state = @"visible";
+  [self setSurfaceState:@"visible"];
 }
 
 - (void)hide {
+  [self hideWithState:@"hidden"];
+}
+
+- (void)hideWithState:(NSString*)state {
   _wantsVisible = NO;
   [self setBlackboard:NO];
   if (_spec->kind == Kind::kNotify && _committed && !_disposed) {
@@ -413,7 +434,19 @@ id JSONValue(const base::Value& value) {
   } else {
     [_panel orderOut:nil];
   }
-  _state = @"hidden";
+  [self setSurfaceState:state];
+}
+
+- (void)setSurfaceState:(NSString*)state {
+  if ([_state isEqualToString:state]) {
+    return;
+  }
+  _state = [state copy];
+  if (!_disposed) {
+    _emitState.Run(base::SysNSStringToUTF8(_spec->label),
+                   base::SysNSStringToUTF8(_lease),
+                   base::SysNSStringToUTF8(_state));
+  }
 }
 
 - (void)stopTakingKeys {
@@ -537,8 +570,7 @@ id JSONValue(const base::Value& value) {
 - (void)failNavigation {
   _committed = NO;
   _browserPresented = NO;
-  [self hide];
-  _state = @"failed";
+  [self hideWithState:@"failed"];
 }
 
 - (void)webView:(WKWebView*)view
@@ -959,7 +991,8 @@ bool ValidLease(const std::string& lease) {
 
 }  // namespace
 
-Message HandleSurfaceRequest(const Message& request) {
+Message HandleSurfaceRequest(const Message& request,
+                             const SurfaceStateCallback& emit_state) {
   CHECK(NSThread.isMainThread);
   const auto& params = request.payload;
   const std::string* label = params.FindString("label");
@@ -1011,7 +1044,8 @@ Message HandleSurfaceRequest(const Message& request) {
     }
     surface = [[MagicanDesktopSurface alloc] initWithSpec:*spec
                                                    screen:screen
-                                                    lease:lease];
+                                                    lease:lease
+                                                emitState:emit_state];
     if (!surface) {
       return Failure(request, "surface_unavailable");
     }
