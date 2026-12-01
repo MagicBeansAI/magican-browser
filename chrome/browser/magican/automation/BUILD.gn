@@ -119,6 +119,7 @@ source_set("automation") {
     "//components/tabs:public",
     "//content/public/browser",
     "//ui/base",
+    "//ui/display",
     "//url",
   ]
 }

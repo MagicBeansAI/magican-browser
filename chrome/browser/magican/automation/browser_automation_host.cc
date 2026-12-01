@@ -41,8 +41,11 @@
 #include "content/public/browser/web_contents.h"
 #include "content/public/browser/web_contents_observer.h"
 #include "ui/base/base_window.h"
+#include "ui/base/mojom/window_show_state.mojom.h"
 #include "ui/base/page_transition_types.h"
 #include "ui/base/window_open_disposition.h"
+#include "ui/display/display.h"
+#include "ui/display/screen.h"
 #include "ui/gfx/geometry/rect.h"
 #include "ui/gfx/geometry/size.h"
 #include "url/gurl.h"
@@ -618,20 +621,30 @@ BrowserWindowInterface* BrowserAutomationHost::CreateOwnWindow(
       BrowserWindowInterface::CreationStatus::kOk) {
     return nullptr;
   }
-  BrowserWindowInterface* window = CreateBrowserWindow(
-      BrowserWindowCreateParams(BrowserWindowInterface::TYPE_NORMAL, *profile,
-                                /*from_user_gesture=*/false));
+  BrowserWindowCreateParams create_params(BrowserWindowInterface::TYPE_NORMAL,
+                                          *profile,
+                                          /*from_user_gesture=*/false);
+  // Never maximized: a maximized start would restore the saved bounds on
+  // show and drop the size (widget.cc:1172-1177). windows.create with a
+  // size made a normal window too.
+  create_params.initial_show_state = ui::mojom::WindowShowState::kNormal;
+  BrowserWindowInterface* window =
+      CreateBrowserWindow(std::move(create_params));
   if (!window) {
     return nullptr;
   }
   // Only the size is the extension's (windows.create with width and height,
   // automation_surface.js:25): the browser places the window as usual, as
-  // windows.create asked the window sizer for its default bounds
-  // (windows_api.cc:624-633). Set before the window is shown.
+  // windows.create took the window sizer's default bounds, and the result
+  // is kept on its display (windows_api.cc:624-633, :1007-1013). Set before
+  // the window is shown.
   ui::BaseWindow* base_window = window->GetWindow();
-  base_window->SetBounds(
-      gfx::Rect(base_window->GetBounds().origin(),
-                gfx::Size(kOwnWindowWidth, kOwnWindowHeight)));
+  gfx::Rect bounds(base_window->GetBounds().origin(),
+                   gfx::Size(kOwnWindowWidth, kOwnWindowHeight));
+  if (display::Screen* screen = display::Screen::Get()) {
+    bounds.AdjustToFit(screen->GetDisplayMatching(bounds).work_area());
+  }
+  base_window->SetBounds(bounds);
   return window;
 }
 
