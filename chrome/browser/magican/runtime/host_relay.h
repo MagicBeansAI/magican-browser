@@ -66,7 +66,9 @@ using GatewayCall = base::FunctionRef<GatewayResponse(std::string_view method,
 // forward() (:60-107): 403 for a route off the allowlist, 502 with
 // {"error": ...} for a bad body or a failed call, else the gateway's answer.
 // The iMessage query, which Tauri answers itself from host_imessage.rs, is
-// 501 here: the browser has no port of it.
+// 501 here: the browser has no port of it. So the Messages status is
+// {"readable":false} from the relay itself, never the gateway's, which
+// could say readable:true for a query the relay cannot serve (X1 r1 I2).
 std::pair<int, std::string> ForwardRelayRequest(const RelayRequest& request,
                                                 GatewayCall gateway);
 

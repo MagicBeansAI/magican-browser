@@ -129,8 +129,12 @@ if __name__ == "__main__":
 constexpr char kForbiddenBody[] =
     R"({"error":"route not available through container relay"})";
 constexpr char kIMessagePath[] = "/host/imessage/query";
+constexpr char kIMessageStatusPath[] = "/host/imessage/status";
 constexpr char kIMessageUnavailable[] =
     "iMessage queries are not available through Magican Browser";
+// What the gateway answers for a denied Full Disk Access preflight
+// (host_group3.cc MessagesStatusReply on wt/x1-edge-e2e 997ab34c6d).
+constexpr char kIMessageNotReadable[] = R"({"readable":false})";
 
 std::string ErrorBody(std::string_view error) {
   return base::WriteJson(base::DictValue().Set("error", error))
@@ -218,6 +222,12 @@ std::pair<int, std::string> ForwardRelayRequest(const RelayRequest& request,
   }
   if (request.path == kIMessagePath) {
     return {501, ErrorBody(kIMessageUnavailable)};
+  }
+  // X1 r1 I2: a positive status means the process that answers it can serve
+  // the query (P2-seam3-table.md:477). This relay cannot, so it never asks
+  // the gateway, whose quiet FDA preflight may say readable:true.
+  if (request.path == kIMessageStatusPath) {
+    return {200, kIMessageNotReadable};
   }
   GatewayResponse response = gateway(request.method, request.path, body);
   if (!response.has_value()) {

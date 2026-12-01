@@ -97,6 +97,24 @@ TEST(MagicanHostRelay, ForwardRefusesWithoutCallingTheGateway) {
   EXPECT_EQ(calls, 0);
 }
 
+// X1 r1 I2: the query is 501, so the status never says readable:true, even
+// when the gateway's own Full Disk Access preflight would.
+TEST(MagicanHostRelay, MessagesStatusIsNeverReadable) {
+  int calls = 0;
+  const auto granted = [&calls](std::string_view, std::string_view,
+                                std::string_view) -> GatewayResponse {
+    ++calls;
+    return std::pair<int, std::string>(200, R"({"readable":true})");
+  };
+  EXPECT_EQ(ForwardRelayRequest({"GET", "/host/imessage/status", ""}, granted),
+            std::make_pair(200, std::string(R"({"readable":false})")));
+  EXPECT_EQ(calls, 0);
+  // Only GET reaches it, as before.
+  EXPECT_EQ(ForwardRelayRequest({"POST", "/host/imessage/status", ""}, granted),
+            std::make_pair(403, std::string(kForbidden)));
+  EXPECT_EQ(calls, 0);
+}
+
 TEST(MagicanHostRelay, ForwardPassesTheDecodedBodyAndTheAnswer) {
   std::string seen;
   const auto gateway = [&seen](std::string_view method, std::string_view path,
