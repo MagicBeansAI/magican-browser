@@ -7,9 +7,11 @@
 
 #include <memory>
 #include <string_view>
+#include <vector>
 
 #include "base/memory/raw_ptr.h"
 #include "base/scoped_observation.h"
+#include "chrome/browser/magican/shell/magican_tray.h"
 #include "chrome/browser/profiles/profile_manager_observer.h"
 #include "chrome/browser/profiles/profile_observer.h"
 #include "chrome/browser/status_icons/status_icon_menu_model.h"
@@ -36,8 +38,8 @@ class MagicanQuickBox;
 // plans/work/out/design-P1quick.md, plans/work/out/design-C2-p2-06.md.
 //
 // Primary click on the item toggles the quick box; secondary click opens the
-// menu (Quick Automate, Open App). Desktop's other tray items move here as
-// their duties move in Phase 2.
+// menu (Quick Automate, Open App, Restart Magican, Quit Magican). Desktop's
+// other tray items join it as their duties move in Phase 2 (AddTrayDuty()).
 class MagicanShellController : public ProfileManagerObserver,
                                public ProfileObserver,
                                public StatusIconObserver,
@@ -54,6 +56,21 @@ class MagicanShellController : public ProfileManagerObserver,
   // the UI origin; anything else is refused (see ResolveAppPath()). Returns
   // false when refused or when the shell has no profile. UI thread only.
   bool OpenAppPath(std::string_view path);
+
+  // The menu-bar item's menu (design-C2-p2-06.md §2, "Tray"). A lane adds its
+  // items as a duty and marks it owned while the browser owns that duty; until
+  // then Desktop's tray serves those items and this menu hides them. The
+  // items' actions must stay valid until the duty is removed. UI thread only.
+  TrayMenu::DutyId AddTrayDuty(std::vector<TrayItem> items);
+  void SetTrayDutyOwned(TrayMenu::DutyId duty, bool owned);
+  void RemoveTrayDuty(TrayMenu::DutyId duty);
+
+  // Shows `count` pending approvals next to the menu-bar icon, as Desktop's
+  // set_pending_approval_count (tray.rs:775-791) does; zero clears it. A
+  // negative count counts as zero, and above kMaxShownPendingApprovals it
+  // shows as "999+". The count is kept while the item is down and shown when
+  // it comes back. UI thread only.
+  void SetPendingApprovalCount(int count);
 
   // ProfileManagerObserver:
   void OnProfileAdded(Profile* profile) override;
@@ -87,6 +104,11 @@ class MagicanShellController : public ProfileManagerObserver,
   void OnIncognitoAvailabilityChanged();
   void ShowStatusIcon();
   void HideStatusIcon();
+  // Gives the item a new menu model built from `tray_menu_`.
+  void RebuildMenu();
+  // Shows `pending_approval_count_` as the item's title and in its tooltip.
+  void ApplyPendingApprovalCount();
+  void ShowQuickBox();
   void ToggleQuickBox();
   void OpenApp();
   // Opens `url` in a new foreground tab of the shell's profile,
@@ -99,6 +121,10 @@ class MagicanShellController : public ProfileManagerObserver,
   // Created on the first attention request.
   std::unique_ptr<MagicanAttentionWindow> attention_window_;
   raw_ptr<StatusIcon> status_icon_ = nullptr;
+  TrayMenu tray_menu_;
+  // The shell's own items (Quick Automate, Open App), added by Start().
+  TrayMenu::DutyId shell_duty_;
+  int pending_approval_count_ = 0;
   ui::Accelerator hotkey_;
   PrefChangeRegistrar profile_pref_registrar_;
   std::unique_ptr<HotkeyRegistrar> hotkey_registrar_;
@@ -114,6 +140,11 @@ class MagicanShellController : public ProfileManagerObserver,
 // /host/app/open). False when the shell is off (kMagicanMenuBarItem), not
 // started, or refuses the path, so the caller can fall back. UI thread only.
 bool OpenAppPath(std::string_view path);
+
+// MagicanShellController::SetPendingApprovalCount() on the shell, for X2's
+// helper, which forwards the notify overlay's set_pending_approval_count.
+// False when the shell is off (kMagicanMenuBarItem). UI thread only.
+bool SetPendingApprovalCount(int count);
 
 // Opens a magican:// deep link to /attention or /approvals in the attention
 // window. False for any other link, or when OpenAppPath() returns false, so

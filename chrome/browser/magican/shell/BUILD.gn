@@ -57,6 +57,7 @@ source_set("shell") {
   ]
 
   public_deps = [
+    ":tray",
     "//base",
     "//chrome/browser/profiles:profile",
     "//chrome/browser/status_icons",
@@ -73,6 +74,7 @@ source_set("shell") {
     "//chrome/browser:browser_process",
     "//chrome/browser:file_select_helper",
     "//chrome/browser:global_features",
+    "//chrome/browser/lifetime",
     "//chrome/browser/media/webrtc",
     "//chrome/browser/prefs",
     "//chrome/browser/profiles:profile_manager",
