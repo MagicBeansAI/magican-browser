@@ -20,6 +20,7 @@
 #include "base/values.h"
 #include "chrome/browser/magican/automation/client_identity.h"
 #include "chrome/browser/magican/automation/cookie_scope.h"
+#include "chrome/browser/magican/automation/extension_worlds.h"
 #include "chrome/browser/magican/automation/lane_registry.h"
 
 namespace magican::automation {
@@ -134,6 +135,8 @@ class AutomationSession : public TabChannelClient {
     // Fetch.authRequired challenges on this tab, by requestId, until
     // answered. Bounded like paused_request_urls.
     std::map<std::string, AuthChallenge> auth_challenges;
+    // Extension content-script worlds on this tab, kept from scoped clients.
+    ExtensionWorlds extension_worlds;
   };
 
   void HandleHello(int id, const base::DictValue& params);

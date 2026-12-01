@@ -382,6 +382,14 @@ void AutomationSession::HandleSessionMessage(int id,
   // committed. MagicVault's unscoped connection is not scoped (SD1).
   int wire_id = id;
   if (lane_) {
+    // No running code in an extension's content-script world.
+    if (attachment->extension_worlds.Targets(session_id, params)) {
+      SendError(id, kErrorMethodNotAllowed,
+                base::StrCat({"method not allowed: ", method,
+                              " in an extension's world"}),
+                &session_id);
+      return;
+    }
     const std::set<std::string> sites = host_->registry().SitesOf(*lane_);
     CookieMethodDecision cookies = ClassifyCookieMethod(method, params, sites);
     switch (cookies.action) {
@@ -922,6 +930,11 @@ void AutomationSession::OnTabMessage(TabChannel* channel,
     return;
   }
   base::DictValue* params = parsed->FindDict("params");
+  // Extension content-script worlds stay invisible to scoped clients.
+  if (lane_ && params &&
+      !attachment->extension_worlds.OnEvent(session_id, *method, *params)) {
+    return;
+  }
   if (lane_ && params && *method == "Fetch.requestPaused") {
     const std::string* request_id = params->FindString("requestId");
     const std::string* url = params->FindStringByDottedPath("request.url");
