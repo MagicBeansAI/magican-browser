@@ -20,8 +20,8 @@
 #include "base/values.h"
 #include "chrome/browser/magican/automation/client_identity.h"
 #include "chrome/browser/magican/automation/cookie_scope.h"
-#include "chrome/browser/magican/automation/extension_worlds.h"
 #include "chrome/browser/magican/automation/lane_registry.h"
+#include "chrome/browser/magican/automation/world_guard.h"
 
 namespace magican::automation {
 
@@ -118,15 +118,22 @@ class AutomationSession : public TabChannelClient {
     std::set<std::string> child_session_ids;
     // (sessionId, id) of Runtime.evaluate calls awaiting a reply (DM8).
     std::set<std::pair<std::string, int>> pending_evaluates;
-    // Whole-partition cookie reads whose replies are filtered to the lane's
-    // sites (cookie scope B2), keyed by the internal id they were sent
-    // under. The client's own id is never sent to content, so a repeated or
-    // colliding client id cannot make an unfiltered reply look like another.
-    struct PendingCookieRead {
+    // Client commands sent to content under an internal id because their
+    // replies need work before the client sees them, keyed by that id. The
+    // client's own id is never sent, so a repeated or colliding client id
+    // cannot make one reply pass for another.
+    enum class ReplyWork {
+      // A whole-partition cookie read: filter to the lane's sites (B2).
+      kFilterCookies,
+      // Page.createIsolatedWorld: the new world may be named (WorldGuard).
+      kAllowIsolatedWorld,
+    };
+    struct PendingReply {
       int client_id = 0;
       std::string session_id;
+      ReplyWork work = ReplyWork::kFilterCookies;
     };
-    std::map<int, PendingCookieRead> pending_cookie_reads;
+    std::map<int, PendingReply> pending_replies;
     // URLs of requests Fetch paused on this tab, by requestId, so a response
     // override can be checked against the lane's sites (cookie scope B2).
     // Bounded: past the cap the lowest key goes, which fails closed (an
@@ -135,8 +142,9 @@ class AutomationSession : public TabChannelClient {
     // Fetch.authRequired challenges on this tab, by requestId, until
     // answered. Bounded like paused_request_urls.
     std::map<std::string, AuthChallenge> auth_challenges;
-    // Extension content-script worlds on this tab, kept from scoped clients.
-    ExtensionWorlds extension_worlds;
+    // Execution contexts scoped clients may name on this tab; extension
+    // content-script worlds are never among them.
+    WorldGuard world_guard;
   };
 
   void HandleHello(int id, const base::DictValue& params);
@@ -169,9 +177,15 @@ class AutomationSession : public TabChannelClient {
 
   void SendBootstrap(const std::string& main_session_id);
   // Sends one of the session's own commands on `attachment`'s channel.
+  // `child_session_id` addresses one of the attachment's OOPIF children.
   void SendInternal(Attachment& attachment,
                     std::string_view method,
-                    base::DictValue params);
+                    base::DictValue params,
+                    const std::string* child_session_id = nullptr);
+  // Posted: Runtime.enable on a new OOPIF child, so its contexts are
+  // reported and WorldGuard can allow them.
+  void EnableRuntimeOnChild(const std::string& main_session_id,
+                            const std::string& child_session_id);
   void DetachMainSession(const std::string& main_session_id);
   // Detaches and tells the client, as real Chrome does when a target goes.
   // Takes the id by value: callers pass the attachment's own copy, which the

@@ -812,6 +812,67 @@ TEST_F(MagicanAutomationSessionTest, ProxyAuthPassesServerAuthElsewhereDoesNot) 
       "params.authChallengeResponse.password"));
 }
 
+// Self round 5: WorldGuard in the session.
+TEST_F(MagicanAutomationSessionTest, ScopedLanesCannotNameExtensionWorlds) {
+  host_.AddTab(1, "https://www.example.com/");
+  host_.registry().Own("thread-1", 1);
+  Hello("agent-browser", R"("thread-1")");
+  const std::string session_id = AttachTo("T1");
+  ChannelRecord& record = *host_.channels[0];
+  received_.clear();
+  record.client->OnTabMessage(
+      record.channel,
+      R"({"method":"Runtime.executionContextCreated","params":{"context":)"
+      R"({"id":7,"origin":"chrome-extension://abc","name":"x"}}})");
+  EXPECT_TRUE(received_.empty());
+  record.sent.clear();
+
+  base::DictValue reply =
+      Call(R"({"id":40,"sessionId":")" + session_id +
+           R"(","method":"Runtime.evaluate","params":{"expression":"1",)"
+           R"("contextId":7}})");
+  EXPECT_EQ(kErrorMethodNotAllowed, ErrorCode(reply));
+  EXPECT_TRUE(record.sent.empty());
+
+  // Its own isolated world goes out under an internal id and becomes
+  // nameable once content replies.
+  Send(R"({"id":41,"sessionId":")" + session_id +
+       R"(","method":"Page.createIsolatedWorld","params":{"frameId":"F"}})");
+  ASSERT_EQ(1u, record.sent.size());
+  const int wire_id = *record.sent[0].FindInt("id");
+  EXPECT_NE(41, wire_id);
+  received_.clear();
+  record.client->OnTabMessage(
+      record.channel, R"({"id":)" + base::NumberToString(wire_id) +
+                          R"(,"result":{"executionContextId":12}})");
+  ASSERT_EQ(1u, received_.size());
+  EXPECT_EQ(41, received_[0].FindInt("id"));
+  Send(R"({"id":42,"sessionId":")" + session_id +
+       R"(","method":"Runtime.evaluate","params":{"expression":"1",)"
+       R"("contextId":12}})");
+  EXPECT_EQ(2u, record.sent.size());
+}
+
+TEST_F(MagicanAutomationSessionTest, NewChildGetsRuntimeEnabled) {
+  host_.AddTab(1, "https://www.example.com/");
+  host_.registry().Own("thread-1", 1);
+  Hello("agent-browser", R"("thread-1")");
+  AttachTo("T1");
+  ChannelRecord& record = *host_.channels[0];
+  record.sent.clear();
+  record.client->OnTabMessage(
+      record.channel,
+      R"({"method":"Target.attachedToTarget","params":{"sessionId":"C1",)"
+      R"("targetInfo":{"targetId":"F1","type":"iframe"},)"
+      R"("waitingForDebugger":false}})");
+  // Posted, not sent inside the agent host's dispatch.
+  EXPECT_TRUE(record.sent.empty());
+  task_environment_.RunUntilIdle();
+  ASSERT_EQ(1u, record.sent.size());
+  EXPECT_EQ("Runtime.enable", *record.sent[0].FindString("method"));
+  EXPECT_EQ("C1", *record.sent[0].FindString("sessionId"));
+}
+
 TEST_F(MagicanAutomationSessionTest, UnscopedCookieReadsAreNotFiltered) {
   host_.AddTab(1, "https://www.example.com/");
   Hello("magicvault", "null");

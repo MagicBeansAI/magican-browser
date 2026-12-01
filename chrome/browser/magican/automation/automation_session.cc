@@ -382,13 +382,20 @@ void AutomationSession::HandleSessionMessage(int id,
   // committed. MagicVault's unscoped connection is not scoped (SD1).
   int wire_id = id;
   if (lane_) {
-    // No running code in an extension's content-script world.
-    if (attachment->extension_worlds.Targets(session_id, params)) {
+    // Only contexts known to be outside extensions' content-script worlds
+    // may be named (WorldGuard).
+    if (!attachment->world_guard.Allows(session_id, params)) {
       SendError(id, kErrorMethodNotAllowed,
                 base::StrCat({"method not allowed: ", method,
-                              " in an extension's world"}),
+                              " names an execution context this session may "
+                              "not use"}),
                 &session_id);
       return;
+    }
+    if (method == "Page.createIsolatedWorld") {
+      wire_id = next_internal_id_--;
+      attachment->pending_replies[wire_id] = {
+          id, session_id, Attachment::ReplyWork::kAllowIsolatedWorld};
     }
     const std::set<std::string> sites = host_->registry().SitesOf(*lane_);
     CookieMethodDecision cookies = ClassifyCookieMethod(method, params, sites);
@@ -403,7 +410,8 @@ void AutomationSession::HandleSessionMessage(int id,
         // Sent under an internal id; OnTabMessage filters the reply and
         // restores the client's id.
         wire_id = next_internal_id_--;
-        attachment->pending_cookie_reads[wire_id] = {id, session_id};
+        attachment->pending_replies[wire_id] = {
+            id, session_id, Attachment::ReplyWork::kFilterCookies};
         break;
       case CookieMethodAction::kForward:
       case CookieMethodAction::kNotCookie:
@@ -623,14 +631,30 @@ void AutomationSession::SendBootstrap(const std::string& main_session_id) {
 
 void AutomationSession::SendInternal(Attachment& attachment,
                                      std::string_view method,
-                                     base::DictValue params) {
+                                     base::DictValue params,
+                                     const std::string* child_session_id) {
   base::DictValue message;
   message.Set("id", next_internal_id_--);
   message.Set("method", method);
   message.Set("params", std::move(params));
+  if (child_session_id) {
+    message.Set("sessionId", *child_session_id);
+  }
   if (std::optional<std::string> json = ToJson(message)) {
     attachment.channel->Send(std::move(*json));
   }
+}
+
+void AutomationSession::EnableRuntimeOnChild(
+    const std::string& main_session_id,
+    const std::string& child_session_id) {
+  auto it = attachments_.find(main_session_id);
+  if (it == attachments_.end() ||
+      !it->second->child_session_ids.contains(child_session_id)) {
+    return;
+  }
+  SendInternal(*it->second, "Runtime.enable", base::DictValue(),
+               &child_session_id);
 }
 
 void AutomationSession::DetachFromTarget(
@@ -884,17 +908,28 @@ void AutomationSession::OnTabMessage(TabChannel* channel,
   }
 
   if (std::optional<int> id = parsed->FindInt("id")) {
-    // Cookie scope B2: a cookie read went out under an internal id. Drop
-    // cookies outside the lane's sites, as they stand when the reply
-    // arrives, and hand the reply back under the client's id.
-    if (auto read = attachment->pending_cookie_reads.find(*id);
-        read != attachment->pending_cookie_reads.end() &&
-        read->second.session_id == session_id) {
-      const int client_id = read->second.client_id;
-      attachment->pending_cookie_reads.erase(read);
-      if (base::DictValue* result = parsed->FindDict("result");
-          result && lane_) {
-        FilterCookies(*result, host_->registry().SitesOf(*lane_));
+    // A command that went out under an internal id: do its reply's work
+    // and hand the reply back under the client's id.
+    if (auto pending = attachment->pending_replies.find(*id);
+        pending != attachment->pending_replies.end() &&
+        pending->second.session_id == session_id) {
+      const int client_id = pending->second.client_id;
+      const Attachment::ReplyWork work = pending->second.work;
+      attachment->pending_replies.erase(pending);
+      if (base::DictValue* result = parsed->FindDict("result")) {
+        switch (work) {
+          case Attachment::ReplyWork::kFilterCookies:
+            // Cookie scope B2: as the lane's sites stand when the reply
+            // arrives.
+            if (lane_) {
+              FilterCookies(*result, host_->registry().SitesOf(*lane_));
+            }
+            break;
+          case Attachment::ReplyWork::kAllowIsolatedWorld:
+            attachment->world_guard.OnIsolatedWorldCreated(session_id,
+                                                           *result);
+            break;
+        }
       }
       parsed->Set("id", client_id);
       parsed->Set("sessionId", session_id);
@@ -927,7 +962,7 @@ void AutomationSession::OnTabMessage(TabChannel* channel,
   base::DictValue* params = parsed->FindDict("params");
   // Extension content-script worlds stay invisible to scoped clients.
   if (lane_ && params &&
-      !attachment->extension_worlds.OnEvent(session_id, *method, *params)) {
+      !attachment->world_guard.OnEvent(session_id, *method, *params)) {
     return;
   }
   if (lane_ && params && *method == "Fetch.requestPaused") {
@@ -970,6 +1005,15 @@ void AutomationSession::OnTabMessage(TabChannel* channel,
     if (type && *type == "iframe" && child) {
       attachment->child_session_ids.insert(*child);
       child_to_main_[*child] = attachment->main_session_id;
+      if (lane_) {
+        // The child's contexts must be reported for WorldGuard to allow
+        // them. Posted: this runs inside the agent host's dispatch.
+        base::SingleThreadTaskRunner::GetCurrentDefault()->PostTask(
+            FROM_HERE,
+            base::BindOnce(&AutomationSession::EnableRuntimeOnChild,
+                           weak_factory_.GetWeakPtr(),
+                           attachment->main_session_id, *child));
+      }
     }
   } else if (*method == "Target.detachedFromTarget" && params) {
     if (const std::string* child = params->FindString("sessionId")) {

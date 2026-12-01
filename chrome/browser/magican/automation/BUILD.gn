@@ -18,8 +18,6 @@ source_set("core") {
     "cookie_scope.h",
     "evaluate_params.cc",
     "evaluate_params.h",
-    "extension_worlds.cc",
-    "extension_worlds.h",
     "lane_registry.cc",
     "lane_registry.h",
     "method_policy.cc",
@@ -28,6 +26,8 @@ source_set("core") {
     "nul_framing.h",
     "url_policy.cc",
     "url_policy.h",
+    "world_guard.cc",
+    "world_guard.h",
   ]
   public_deps = [ "//base" ]
   deps = [
@@ -45,11 +45,11 @@ source_set("unit_tests") {
     "client_identity_unittest.cc",
     "cookie_scope_unittest.cc",
     "evaluate_params_unittest.cc",
-    "extension_worlds_unittest.cc",
     "lane_registry_unittest.cc",
     "method_policy_unittest.cc",
     "nul_framing_unittest.cc",
     "url_policy_unittest.cc",
+    "world_guard_unittest.cc",
   ]
   deps = [
     ":core",
