@@ -212,6 +212,15 @@ CookieMethodDecision ClassifyCookieMethod(std::string_view method,
     return {CookieMethodAction::kDeny,
             base::StrCat({"method not allowed: ", method})};
   }
+  // Device-bound sessions of every site: enableDeviceBoundSessions streams
+  // their events, session ids included, and deleteDeviceBoundSession ends
+  // any site's session, logging the user out (network_handler.cc:2135-2139,
+  // 2222-2274).
+  if (method == "Network.enableDeviceBoundSessions" ||
+      method == "Network.deleteDeviceBoundSession") {
+    return {CookieMethodAction::kDeny,
+            base::StrCat({"method not allowed: ", method})};
+  }
   // Every site's service workers and background-service records:
   // ServiceWorker.enable lists all registrations and unregister or
   // deliverPushMessage take any origin (service_worker_handler.cc:285-327).

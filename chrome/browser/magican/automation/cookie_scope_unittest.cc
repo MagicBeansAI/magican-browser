@@ -248,7 +248,8 @@ TEST(MagicanCookieScopeTest, AuthChallengesAndExchangesAreScrubbed) {
 // Self round 2 (independent read, C-2, I-2): other routes to every site.
 TEST(MagicanCookieScopeTest, CrossSiteLoadsAndWorkersAreDenied) {
   for (const char* method :
-       {"Network.loadNetworkResource", "ServiceWorker.enable",
+       {"Network.loadNetworkResource", "Network.enableDeviceBoundSessions",
+        "Network.deleteDeviceBoundSession", "ServiceWorker.enable",
         "ServiceWorker.unregister", "ServiceWorker.deliverPushMessage",
         "BackgroundService.startObserving"}) {
     CookieMethodDecision decision =
