@@ -103,6 +103,26 @@ std::string_view BindRefusalMessage(BindRefusal refusal) {
   NOTREACHED();
 }
 
+bool IsTraceableResource(std::string_view type) {
+  return type == "XHR" || type == "Fetch" || type == "Document" ||
+         type == "Other";
+}
+
+bool IsTextMimeType(std::string_view mime_type) {
+  return mime_type.starts_with("text/") ||
+         mime_type.find("json") != std::string_view::npos ||
+         mime_type.find("xml") != std::string_view::npos ||
+         mime_type.find("javascript") != std::string_view::npos ||
+         mime_type == "application/x-www-form-urlencoded";
+}
+
+std::pair<std::string, std::string> TraceRequestKey(
+    const std::string& session_id,
+    const base::DictValue& params) {
+  const std::string* request_id = params.FindString("requestId");
+  return {session_id, request_id ? *request_id : std::string()};
+}
+
 }  // namespace
 
 LanePresentation::LanePresentation() = default;
@@ -153,6 +173,17 @@ AutomationSession::~AutomationSession() {
   // An observer leaves its lane (contract v1 §4.8).
   host_->registry().observers().RemoveTraceSink(this);
   LeaveControlSessions();
+  // A scoped connection may disappear while an internal body reply is still
+  // pending. Finish those frames without a body before dropping attachments.
+  std::vector<std::pair<std::string, int>> pending_trace_bodies;
+  for (const auto& entry : attachments_) {
+    for (const auto& pending : entry.second->trace_bodies) {
+      pending_trace_bodies.push_back(pending.first);
+    }
+  }
+  for (const auto& [session_id, internal_id] : pending_trace_bodies) {
+    FinishTraceBody(session_id, internal_id, nullptr);
+  }
   // Closing the socket detaches every session this connection opened
   // (contract §Scope). Channels detach in their destructors, and content
   // calls back into this session while they do (DetachClient disposes the
@@ -272,8 +303,7 @@ void AutomationSession::HandleHello(int id, const base::DictValue& params) {
     refuse("token must be a string");
     return;
   }
-  const std::string* token =
-      token_value ? &token_value->GetString() : nullptr;
+  const std::string* token = token_value ? &token_value->GetString() : nullptr;
   LaneRegistry& registry = host_->registry();
   bool control_only = false;
   if (lane) {
@@ -311,6 +341,9 @@ void AutomationSession::HandleHello(int id, const base::DictValue& params) {
     lane_token_ = *token;
   }
   if (lane_) {
+    trace_stopped_subscription_ =
+        registry.observers().RegisterTraceStoppedCallback(base::BindRepeating(
+            &AutomationSession::ClearTraceState, weak_factory_.GetWeakPtr()));
     host_->registry().AddConnection(*lane_);
   }
   base::DictValue result;
@@ -438,8 +471,8 @@ void AutomationSession::HandleSessionMessage(int id,
   }
   if (!LaneStillOwns(*attachment)) {
     DetachAndNotify(attachment->main_session_id);
-    SendError(id, kErrorGeneric,
-              "the tab is no longer owned by this execution", &session_id);
+    SendError(id, kErrorGeneric, "the tab is no longer owned by this execution",
+              &session_id);
     return;
   }
 
@@ -556,11 +589,10 @@ void AutomationSession::HandleSessionMessage(int id,
       }
       // These end the pause; a later pause of the same request (response
       // stage) is recorded again.
-      if (request_id &&
-          (method == "Fetch.fulfillRequest" ||
-           method == "Fetch.continueRequest" ||
-           method == "Fetch.continueResponse" ||
-           method == "Fetch.failRequest")) {
+      if (request_id && (method == "Fetch.fulfillRequest" ||
+                         method == "Fetch.continueRequest" ||
+                         method == "Fetch.continueResponse" ||
+                         method == "Fetch.failRequest")) {
         attachment->paused_request_urls.erase(*request_id);
       }
     }
@@ -817,6 +849,13 @@ void AutomationSession::DetachMainSession(const std::string& main_session_id) {
   for (const std::string& child : it->second->child_session_ids) {
     child_to_main_.erase(child);
   }
+  std::vector<std::pair<std::string, int>> pending_trace_bodies;
+  for (const auto& pending : it->second->trace_bodies) {
+    pending_trace_bodies.push_back(pending.first);
+  }
+  for (const auto& [session_id, internal_id] : pending_trace_bodies) {
+    FinishTraceBody(session_id, internal_id, nullptr);
+  }
   // Destroying the channel detaches the restricted client.
   attachments_.erase(it);
 }
@@ -995,11 +1034,10 @@ void AutomationSession::GrantUnscoped(int id) {
     return;
   }
   base::DictValue result;
-  result.Set("token",
-             host_->registry().GrantUnscoped(base::TimeTicks::Now()));
-  result.Set("expiresInMs",
-             static_cast<int>(
-                 LaneRegistry::kUnscopedGrantLifetime.InMilliseconds()));
+  result.Set("token", host_->registry().GrantUnscoped(base::TimeTicks::Now()));
+  result.Set(
+      "expiresInMs",
+      static_cast<int>(LaneRegistry::kUnscopedGrantLifetime.InMilliseconds()));
   SendResult(id, std::move(result));
 }
 
@@ -1267,8 +1305,8 @@ bool AutomationSession::LaneAuthorityHolds() const {
     // single-use grant at hello.
     return true;
   }
-  return host_->registry().AdmitLane(
-             *lane_, lane_token_ ? &*lane_token_ : nullptr) !=
+  return host_->registry().AdmitLane(*lane_,
+                                     lane_token_ ? &*lane_token_ : nullptr) !=
          LaneAdmission::kRefused;
 }
 
@@ -1296,16 +1334,15 @@ void AutomationSession::OnTabMessage(TabChannel* channel,
     const std::string main_id = attachment->main_session_id;
     if (pending_detaches_.insert(main_id).second) {
       base::SingleThreadTaskRunner::GetCurrentDefault()->PostTask(
-          FROM_HERE,
-          base::BindOnce(
-              [](base::WeakPtr<AutomationSession> session,
-                 const std::string& main_id) {
-                if (session) {
-                  session->pending_detaches_.erase(main_id);
-                  session->DetachAndNotify(main_id);
-                }
-              },
-              weak_factory_.GetWeakPtr(), main_id));
+          FROM_HERE, base::BindOnce(
+                         [](base::WeakPtr<AutomationSession> session,
+                            const std::string& main_id) {
+                           if (session) {
+                             session->pending_detaches_.erase(main_id);
+                             session->DetachAndNotify(main_id);
+                           }
+                         },
+                         weak_factory_.GetWeakPtr(), main_id));
     }
     return;
   }
@@ -1325,6 +1362,10 @@ void AutomationSession::OnTabMessage(TabChannel* channel,
 
   if (std::optional<int> id = parsed->FindInt("id")) {
     ReportCompletion(*attachment, session_id, *id, *parsed);
+    if (attachment->trace_bodies.contains({session_id, *id})) {
+      FinishTraceBody(session_id, *id, &*parsed);
+      return;
+    }
     // A command that went out under an internal id: do its reply's work
     // and hand the reply back under the client's id.
     if (auto pending = attachment->pending_replies.find(*id);
@@ -1349,8 +1390,7 @@ void AutomationSession::OnTabMessage(TabChannel* channel,
             }
             break;
           case Attachment::ReplyWork::kAllowIsolatedWorld:
-            attachment->world_guard.OnIsolatedWorldCreated(session_id,
-                                                           *result);
+            attachment->world_guard.OnIsolatedWorldCreated(session_id, *result);
             break;
           case Attachment::ReplyWork::kListDroppedSites: {
             base::ListValue list;
@@ -1440,20 +1480,94 @@ void AutomationSession::OnTabMessage(TabChannel* channel,
         // The child's contexts must be reported for WorldGuard to allow
         // them. Posted: this runs inside the agent host's dispatch.
         base::SingleThreadTaskRunner::GetCurrentDefault()->PostTask(
-            FROM_HERE,
-            base::BindOnce(&AutomationSession::EnableRuntimeOnChild,
-                           weak_factory_.GetWeakPtr(),
-                           attachment->main_session_id, *child));
+            FROM_HERE, base::BindOnce(&AutomationSession::EnableRuntimeOnChild,
+                                      weak_factory_.GetWeakPtr(),
+                                      attachment->main_session_id, *child));
       }
     }
   } else if (*method == "Target.detachedFromTarget" && params) {
     if (const std::string* child = params->FindString("sessionId")) {
       attachment->child_session_ids.erase(*child);
       child_to_main_.erase(*child);
+      std::erase_if(attachment->trace_requests, [&child](const auto& request) {
+        return request.first.first == *child;
+      });
     }
   }
-  // R1 (response bodies on loadingFinished) is X1's trace source, fed by
-  // OnLaneEvent below (contract v1 §5.3, §9.2).
+  if (lane_ && params && host_->registry().observers().IsObserved(*lane_)) {
+    const bool network_event = *method == "Network.requestWillBeSent" ||
+                               *method == "Network.responseReceived" ||
+                               *method == "Network.loadingFinished" ||
+                               *method == "Network.loadingFailed";
+    if (network_event) {
+      const auto key = TraceRequestKey(session_id, *params);
+      auto request = attachment->trace_requests.find(key);
+      if (*method == "Network.requestWillBeSent") {
+        const std::string* type = params->FindString("type");
+        if (type && IsTraceableResource(*type) && !key.second.empty()) {
+          constexpr size_t kMaxTraceRequestsPerTab = 512;
+          if (attachment->trace_requests.size() >= kMaxTraceRequestsPerTab) {
+            attachment->trace_requests.erase(
+                attachment->trace_requests.begin());
+            EmitTraceGap(1);
+          }
+          attachment->trace_requests.insert_or_assign(
+              key,
+              Attachment::TraceRequest{
+                  .trace_epoch =
+                      host_->registry().observers().CurrentTraceEpoch(*lane_),
+                  .body_eligible = *type == "XHR" || *type == "Fetch"});
+          EmitTraceEvent(*attachment, session_id, *method, *params);
+        }
+      } else if (request != attachment->trace_requests.end()) {
+        if (*method == "Network.responseReceived") {
+          const std::string* mime_type =
+              params->FindStringByDottedPath("response.mimeType");
+          request->second.text_response = request->second.body_eligible &&
+                                          mime_type &&
+                                          IsTextMimeType(*mime_type);
+          if (request->second.trace_epoch ==
+              host_->registry().observers().CurrentTraceEpoch(*lane_)) {
+            EmitTraceEvent(*attachment, session_id, *method, *params);
+          }
+        } else if (*method == "Network.loadingFinished" &&
+                   request->second.text_response &&
+                   request->second.trace_epoch ==
+                       host_->registry().observers().CurrentTraceEpoch(
+                           *lane_)) {
+          const std::string request_id = key.second;
+          attachment->trace_requests.erase(request);
+          RequestTraceBody(*attachment, session_id, request_id, *method,
+                           *params);
+        } else {
+          if (request->second.trace_epoch ==
+              host_->registry().observers().CurrentTraceEpoch(*lane_)) {
+            EmitTraceEvent(*attachment, session_id, *method, *params);
+          }
+          attachment->trace_requests.erase(request);
+        }
+      }
+    } else if (*method == "Page.loadEventFired" ||
+               *method == "Page.frameNavigated" ||
+               *method == "DOM.documentUpdated") {
+      base::DictValue frame;
+      frame.Set("lane", *lane_);
+      frame.Set("tabId", attachment->target.tab);
+      frame.Set("targetId", attachment->target.target_id);
+      if (child_session) {
+        frame.Set("sessionId", session_id);
+      }
+      frame.Set("method", *method);
+      if (*method == "Page.frameNavigated") {
+        if (const std::string* url =
+                params->FindStringByDottedPath("frame.url")) {
+          frame.Set("url", *url);
+        }
+      }
+      host_->registry().observers().SendTraceFrame(
+          *lane_, "Magican.traceLifecycle", std::move(frame));
+    }
+  }
 
   // Contract v1 §9.2: what the lane's client is about to receive.
   if (lane_ && params) {
@@ -1504,7 +1618,8 @@ void AutomationSession::ReportCommand(Attachment& attachment,
                                       const std::string& method,
                                       const base::DictValue& params) {
   LaneObservers& observers = host_->registry().observers();
-  if (!lane_ || !observers.HasCommandObservers()) {
+  if (!lane_ ||
+      (!observers.HasCommandObservers() && !observers.IsObserved(*lane_))) {
     return;
   }
   LaneCommand command;
@@ -1515,13 +1630,19 @@ void AutomationSession::ReportCommand(Attachment& attachment,
     command.child_session = session_id;
   }
   command.command_id = observers.NextCommandId();
+  command.trace_epoch = observers.CurrentTraceEpoch(*lane_);
   command.method = method;
   FillCommandDetails(params, command);
   observers.NotifyCommandWillDispatch(command);
 
   constexpr size_t kMaxObservedCommands = 512;
   if (attachment.observed_commands.size() >= kMaxObservedCommands) {
-    attachment.observed_commands.erase(attachment.observed_commands.begin());
+    auto dropped = attachment.observed_commands.begin();
+    if (dropped->second.trace_epoch != 0 &&
+        dropped->second.trace_epoch == command.trace_epoch) {
+      EmitTraceGap(1);
+    }
+    attachment.observed_commands.erase(dropped);
   }
   attachment.observed_commands.insert_or_assign({session_id, wire_id},
                                                 std::move(command));
@@ -1538,18 +1659,212 @@ void AutomationSession::ReportCompletion(Attachment& attachment,
   LaneCommand command = std::move(it->second);
   attachment.observed_commands.erase(it);
   std::optional<std::string> error;
+  std::optional<std::string_view> trace_error;
   if (const base::DictValue* error_object = reply.FindDict("error")) {
     const std::string* message = error_object->FindString("message");
     error = message ? *message : std::string("error");
+    constexpr size_t kMaxTraceErrorBytes = 256;
+    // An oversized message is withheld as a whole to avoid retaining a
+    // credential prefix that Magician's delivered-value scrub cannot match.
+    trace_error = message && message->size() <= kMaxTraceErrorBytes
+                      ? std::string_view(*message)
+                      : "cdp_error";
   } else if (const base::DictValue* result = reply.FindDict("result");
              result && command.method == "Runtime.evaluate") {
     // An evaluate that threw is an error to the client too (DM8); other
     // Runtime methods return their exception as a result.
     if (const base::DictValue* details = result->FindDict("exceptionDetails")) {
       error = ExceptionMessage(*details);
+      trace_error = "exception";
     }
   }
   host_->registry().observers().NotifyCommandCompleted(command, error);
+  if (command.lane.empty() || command.trace_epoch == 0 ||
+      !host_->registry().observers().IsObserved(command.lane)) {
+    return;
+  }
+  base::DictValue frame;
+  frame.Set("lane", command.lane);
+  frame.Set("tabId", command.tab);
+  frame.Set("targetId", attachment.target.target_id);
+  frame.Set("generation", command.generation);
+  if (command.child_session) {
+    frame.Set("sessionId", *command.child_session);
+  }
+  frame.Set("method", command.method);
+  if (command.navigate_url) {
+    frame.Set("url", *command.navigate_url);
+  }
+  if (trace_error) {
+    frame.Set("error", *trace_error);
+  }
+  host_->registry().observers().SendTraceFrameForEpoch(
+      command.lane, command.trace_epoch, "Magican.traceCommand",
+      std::move(frame));
+}
+
+void AutomationSession::ClearTraceState(const std::string& lane) {
+  if (lane_ != lane) {
+    return;
+  }
+  const bool observe_commands =
+      host_->registry().observers().HasCommandObservers();
+  for (auto& entry : attachments_) {
+    Attachment& attachment = *entry.second;
+    attachment.trace_requests.clear();
+    attachment.trace_bodies.clear();
+    if (observe_commands) {
+      for (auto& command : attachment.observed_commands) {
+        command.second.trace_epoch = 0;
+      }
+    } else {
+      attachment.observed_commands.clear();
+    }
+  }
+}
+
+void AutomationSession::EmitTraceEvent(const Attachment& attachment,
+                                       const std::string& session_id,
+                                       std::string_view method,
+                                       const base::DictValue& params) {
+  if (!lane_) {
+    return;
+  }
+  base::DictValue frame;
+  frame.Set("lane", *lane_);
+  frame.Set("tabId", attachment.target.tab);
+  frame.Set("targetId", attachment.target.target_id);
+  frame.Set("generation", attachment.generation);
+  if (session_id != attachment.main_session_id) {
+    frame.Set("sessionId", session_id);
+  }
+  frame.Set("method", method);
+  frame.Set("params", params.Clone());
+  host_->registry().observers().SendTraceFrame(*lane_, "Magican.traceEvent",
+                                               std::move(frame));
+}
+
+void AutomationSession::EmitTraceGap(size_t dropped) {
+  if (!lane_ || dropped == 0) {
+    return;
+  }
+  base::DictValue params;
+  params.Set("lane", *lane_);
+  params.Set("dropped", static_cast<int>(dropped));
+  host_->registry().observers().SendTraceFrame(*lane_, "Magican.traceGap",
+                                               std::move(params));
+}
+
+void AutomationSession::RequestTraceBody(Attachment& attachment,
+                                         const std::string& session_id,
+                                         const std::string& request_id,
+                                         std::string_view method,
+                                         const base::DictValue& params) {
+  if (!lane_) {
+    return;
+  }
+  if (attachment.trace_bodies.size() >= 512) {
+    EmitTraceGap(1);
+    EmitTraceEvent(attachment, session_id, method, params);
+    return;
+  }
+  const uint64_t trace_epoch =
+      host_->registry().observers().BeginTraceBody(*lane_);
+  if (trace_epoch == 0) {
+    EmitTraceEvent(attachment, session_id, method, params);
+    return;
+  }
+  const int internal_id = next_internal_id_--;
+  Attachment::PendingTraceBody pending;
+  pending.trace_epoch = trace_epoch;
+  pending.method = std::string(method);
+  pending.params = params.Clone();
+  pending.generation = attachment.generation;
+  pending.target_id = attachment.target.target_id;
+  pending.tab = attachment.target.tab;
+  if (session_id != attachment.main_session_id) {
+    pending.child_session = session_id;
+  }
+  attachment.trace_bodies.insert_or_assign({session_id, internal_id},
+                                           std::move(pending));
+
+  base::DictValue request_params;
+  request_params.Set("requestId", request_id);
+  base::DictValue request;
+  request.Set("id", internal_id);
+  request.Set("method", "Network.getResponseBody");
+  request.Set("params", std::move(request_params));
+  if (session_id != attachment.main_session_id) {
+    request.Set("sessionId", session_id);
+  }
+  if (std::optional<std::string> json = ToJson(request)) {
+    attachment.channel->Send(std::move(*json));
+  } else {
+    FinishTraceBody(session_id, internal_id, nullptr);
+    return;
+  }
+  base::SingleThreadTaskRunner::GetCurrentDefault()->PostDelayedTask(
+      FROM_HERE,
+      base::BindOnce(&AutomationSession::FinishTraceBody,
+                     weak_factory_.GetWeakPtr(), session_id, internal_id,
+                     /*reply=*/nullptr),
+      base::Milliseconds(500));
+}
+
+void AutomationSession::FinishTraceBody(const std::string& session_id,
+                                        int internal_id,
+                                        const base::DictValue* reply) {
+  Attachment* attachment = nullptr;
+  for (auto& [main_id, candidate] : attachments_) {
+    if (candidate->trace_bodies.contains({session_id, internal_id})) {
+      attachment = candidate.get();
+      break;
+    }
+  }
+  if (!attachment) {
+    return;
+  }
+  auto pending_it = attachment->trace_bodies.find({session_id, internal_id});
+  Attachment::PendingTraceBody pending = std::move(pending_it->second);
+  attachment->trace_bodies.erase(pending_it);
+  base::DictValue params = std::move(pending.params);
+  if (reply && !reply->FindDict("error")) {
+    const base::DictValue* result = reply->FindDict("result");
+    const std::string* body = result ? result->FindString("body") : nullptr;
+    const bool encoded =
+        result && result->FindBool("base64Encoded").value_or(false);
+    if (body && !encoded) {
+      constexpr size_t kMaxTraceResponseBodyBytes = 256 * 1024;
+      if (body->size() <= kMaxTraceResponseBodyBytes) {
+        params.Set("magicutorResponseBody", *body);
+      } else {
+        params.Set(
+            "magicutorResponseBody",
+            base::TruncateUTF8ToByteSize(*body, kMaxTraceResponseBodyBytes));
+        params.Set("magicutorResponseBodyTruncated", true);
+      }
+    }
+  }
+  if (!lane_ || !host_->registry().observers().IsObserved(*lane_)) {
+    if (lane_) {
+      host_->registry().observers().CompleteTraceBody(*lane_,
+                                                      pending.trace_epoch);
+    }
+    return;
+  }
+  base::DictValue frame;
+  frame.Set("lane", *lane_);
+  frame.Set("tabId", pending.tab);
+  frame.Set("targetId", pending.target_id);
+  frame.Set("generation", pending.generation);
+  if (pending.child_session) {
+    frame.Set("sessionId", *pending.child_session);
+  }
+  frame.Set("method", pending.method);
+  frame.Set("params", std::move(params));
+  host_->registry().observers().SendTraceFrameForEpoch(
+      *lane_, pending.trace_epoch, "Magican.traceEvent", std::move(frame));
+  host_->registry().observers().CompleteTraceBody(*lane_, pending.trace_epoch);
 }
 
 bool AutomationSession::LaneStillOwns(const Attachment& attachment) const {
@@ -1645,7 +1960,7 @@ bool AutomationSession::SendToClient(base::DictValue message) {
     // dropped.
     std::optional<int> id = message.FindInt("id");
     if (!id) {
-      LOG(WARNING) << "magican automation: dropped an oversize event";
+      LOG(WARNING) << "magican automation: method=outbound code=oversize_event";
       return false;
     }
     const std::string* session_id = message.FindString("sessionId");

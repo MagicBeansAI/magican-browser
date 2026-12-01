@@ -1,0 +1,813 @@
+diff --git a/src/inspector/injected-script.cc b/src/inspector/injected-script.cc
+index 5d44cf36..a38bb34c 100644
+--- a/src/inspector/injected-script.cc
++++ b/src/inspector/injected-script.cc
+@@ -1215,6 +1215,18 @@ Response InjectedScript::CallFrameScope::findInjectedScript(
+   std::unique_ptr<RemoteCallFrameId> remoteId;
+   Response response = RemoteCallFrameId::parse(m_remoteCallFrameId, &remoteId);
+   if (!response.IsSuccess()) return response;
++  if (session->clientTrustLevel() != V8Inspector::kFullyTrusted) {
++    // The supplied context ID must describe the actual frame.
++    const int frameOrdinal = remoteId->frameOrdinal();
++    if (frameOrdinal < 0) {
++      return Response::ServerError("Could not find call frame with given id");
++    }
++    auto frame = v8::debug::StackTraceIterator::Create(
++        session->inspector()->isolate(), frameOrdinal);
++    if (frame->Done() || frame->GetContextId() != remoteId->contextId()) {
++      return Response::ServerError("Could not find call frame with given id");
++    }
++  }
+   m_frameOrdinal = static_cast<size_t>(remoteId->frameOrdinal());
+   return session->findInjectedScript(remoteId.get(), m_injectedScript,
+                                      &m_inspectedContext);
+diff --git a/src/inspector/inspected-context.cc b/src/inspector/inspected-context.cc
+index d77db2fc..c32fb1c2 100644
+--- a/src/inspector/inspected-context.cc
++++ b/src/inspector/inspected-context.cc
+@@ -15,6 +15,14 @@
+
+ namespace v8_inspector {
+
++bool InspectedContext::isProtectedWorld() const {
++  // Blink supplies extension and chrome-untrusted origins. The stable overlay
++  // name is retained because it is an embedder world with a custom origin.
++  return m_origin.find("chrome-extension://") == 0 ||
++         m_origin.find("chrome-untrusted://") == 0 ||
++         m_humanReadableName == "MagicanAutomationOverlay";
++}
++
+ // ContextCollected callbacks may invoke JS which cannot run from inside the GC.
+ class InspectedContext::ContextCollectedCallbacks final : public v8::Task {
+  public:
+diff --git a/src/inspector/inspected-context.h b/src/inspector/inspected-context.h
+index e0e96af0..90e4f2e1 100644
+--- a/src/inspector/inspected-context.h
++++ b/src/inspector/inspected-context.h
+@@ -53,6 +53,7 @@ class InspectedContext {
+   internal::V8DebuggerId uniqueId() const { return m_uniqueId; }
+   String16 auxData() const { return m_auxData; }
+
++  bool isProtectedWorld() const;
+   bool isReported(int sessionId) const;
+   void setReported(int sessionId, bool reported);
+
+diff --git a/src/inspector/v8-console-agent-impl.cc b/src/inspector/v8-console-agent-impl.cc
+index f512aa03..76cf0452 100644
+--- a/src/inspector/v8-console-agent-impl.cc
++++ b/src/inspector/v8-console-agent-impl.cc
+@@ -87,8 +87,10 @@ void V8ConsoleAgentImpl::reportAllMessages() {
+ bool V8ConsoleAgentImpl::reportMessage(V8ConsoleMessage* message,
+                                        bool generatePreview) {
+   DCHECK_EQ(V8MessageOrigin::kConsole, message->origin());
+-  message->reportToFrontend(&m_frontend);
+-  m_frontend.flush();
++  if (message->isVisibleTo(*m_session)) {
++    message->reportToFrontend(&m_frontend);
++    m_frontend.flush();
++  }
+   return m_session->inspector()->hasConsoleMessageStorage(
+       m_session->contextGroupId());
+ }
+diff --git a/src/inspector/v8-console-message.cc b/src/inspector/v8-console-message.cc
+index f65c04dd..32b8ecbe 100644
+--- a/src/inspector/v8-console-message.cc
++++ b/src/inspector/v8-console-message.cc
+@@ -464,6 +464,12 @@ V8ConsoleMessage::wrapException(V8InspectorSessionImpl* session,
+
+ V8MessageOrigin V8ConsoleMessage::origin() const { return m_origin; }
+
++bool V8ConsoleMessage::isVisibleTo(
++    const V8InspectorSessionImpl& session) const {
++  return !m_fromProtectedWorld ||
++         session.clientTrustLevel() == V8Inspector::kFullyTrusted;
++}
++
+ ConsoleAPIType V8ConsoleMessage::type() const { return m_type; }
+
+ // static
+@@ -486,6 +492,8 @@ std::unique_ptr<V8ConsoleMessage> V8ConsoleMessage::createForConsoleAPI(
+   message->m_consoleContext = consoleContext;
+   message->m_type = type;
+   message->m_contextId = contextId;
++  auto context = inspector->getContext(groupId, contextId);
++  message->m_fromProtectedWorld = context && context->isProtectedWorld();
+   for (v8::Local<v8::Value> arg : arguments) {
+     auto argument = std::make_shared<v8::Global<v8::Value>>(isolate, arg);
+     argument->AnnotateStrongRetainer(kGlobalConsoleMessageHandleLabel);
+@@ -534,12 +542,14 @@ std::unique_ptr<V8ConsoleMessage> V8ConsoleMessage::createForException(
+     unsigned lineNumber, unsigned columnNumber,
+     std::unique_ptr<V8StackTraceImpl> stackTrace, int scriptId,
+     v8::Isolate* isolate, const String16& message, int contextId,
+-    v8::Local<v8::Value> exception, unsigned exceptionId) {
++    v8::Local<v8::Value> exception, unsigned exceptionId,
++    bool fromProtectedWorld) {
+   std::unique_ptr<V8ConsoleMessage> consoleMessage(
+       new V8ConsoleMessage(V8MessageOrigin::kException, timestamp, message));
+   consoleMessage->setLocation(url, lineNumber, columnNumber,
+                               std::move(stackTrace), scriptId);
+   consoleMessage->m_exceptionId = exceptionId;
++  consoleMessage->m_fromProtectedWorld = fromProtectedWorld;
+   consoleMessage->m_detailedMessage = detailedMessage;
+   if (contextId && !exception.IsEmpty()) {
+     consoleMessage->m_contextId = contextId;
+@@ -553,11 +563,12 @@ std::unique_ptr<V8ConsoleMessage> V8ConsoleMessage::createForException(
+
+ // static
+ std::unique_ptr<V8ConsoleMessage> V8ConsoleMessage::createForRevokedException(
+-    double timestamp, const String16& messageText,
+-    unsigned revokedExceptionId) {
++    double timestamp, const String16& messageText, unsigned revokedExceptionId,
++    bool fromProtectedWorld) {
+   std::unique_ptr<V8ConsoleMessage> message(new V8ConsoleMessage(
+       V8MessageOrigin::kRevokedException, timestamp, messageText));
+   message->m_revokedExceptionId = revokedExceptionId;
++  message->m_fromProtectedWorld = fromProtectedWorld;
+   return message;
+ }
+
+diff --git a/src/inspector/v8-console-message.h b/src/inspector/v8-console-message.h
+index 4f74e8a9..91e2c9b4 100644
+--- a/src/inspector/v8-console-message.h
++++ b/src/inspector/v8-console-message.h
+@@ -61,12 +61,14 @@ class V8ConsoleMessage {
+       unsigned lineNumber, unsigned columnNumber,
+       std::unique_ptr<V8StackTraceImpl>, int scriptId, v8::Isolate*,
+       const String16& message, int contextId, v8::Local<v8::Value> exception,
+-      unsigned exceptionId);
++      unsigned exceptionId, bool fromProtectedWorld);
+
+   static std::unique_ptr<V8ConsoleMessage> createForRevokedException(
+-      double timestamp, const String16& message, unsigned revokedExceptionId);
++      double timestamp, const String16& message, unsigned revokedExceptionId,
++      bool fromProtectedWorld);
+
+   V8MessageOrigin origin() const;
++  bool isVisibleTo(const V8InspectorSessionImpl& session) const;
+   void reportToFrontend(protocol::Console::Frontend*) const;
+   void reportToFrontend(protocol::Runtime::Frontend*, V8InspectorSessionImpl*,
+                         bool generatePreview) const;
+@@ -107,6 +109,8 @@ class V8ConsoleMessage {
+   unsigned m_exceptionId;
+   unsigned m_revokedExceptionId;
+   int m_v8Size = 0;
++  // Kept when contextDestroyed() clears m_contextId for replay.
++  bool m_fromProtectedWorld = false;
+   Arguments m_arguments;
+   String16 m_detailedMessage;
+   String16 m_consoleContext;
+diff --git a/src/inspector/v8-debugger-agent-impl.cc b/src/inspector/v8-debugger-agent-impl.cc
+index 7af4d6f2..f16a65c8 100644
+--- a/src/inspector/v8-debugger-agent-impl.cc
++++ b/src/inspector/v8-debugger-agent-impl.cc
+@@ -1919,6 +1919,11 @@ Response V8DebuggerAgentImpl::currentCallFrames(
+   int frameOrdinal = 0;
+   for (; !iterator->Done(); iterator->Advance(), frameOrdinal++) {
+     int contextId = iterator->GetContextId();
++    if (contextId &&
++        m_session->clientTrustLevel() != V8Inspector::kFullyTrusted &&
++        !m_session->getInspectableContext(contextId)) {
++      continue;
++    }
+     std::shared_ptr<InjectedScript> injectedScript;
+     std::shared_ptr<InspectedContext> inspectedContext;
+     if (contextId) {
+@@ -2017,7 +2022,7 @@ V8DebuggerAgentImpl::currentExternalStackTrace() {
+ }
+
+ bool V8DebuggerAgentImpl::isPaused() const {
+-  return m_debugger->isPausedInContextGroup(m_session->contextGroupId());
++  return m_debugger->isPausedFor(*m_session);
+ }
+
+ static String16 getScriptLanguage(const V8DebuggerScript& script) {
+@@ -2088,6 +2093,15 @@ class DeferredMakeWeakScope {
+ void V8DebuggerAgentImpl::didParseSource(
+     std::unique_ptr<V8DebuggerScript> script) {
+   v8::HandleScope handles(m_isolate);
++  int contextId = script->executionContextId();
++  int contextGroupId = m_inspector->contextGroupId(contextId);
++  std::shared_ptr<InspectedContext> inspected =
++      m_inspector->getContext(contextGroupId, contextId);
++  if (contextId &&
++      m_session->clientTrustLevel() != V8Inspector::kFullyTrusted &&
++      (!inspected || !m_session->canInspect(*inspected))) {
++    return;
++  }
+   if (script->hadCompileError()) {
+     String16 scriptSource = script->source(0);
+     script->setSourceURL(findSourceURL(scriptSource, false));
+@@ -2095,10 +2109,6 @@ void V8DebuggerAgentImpl::didParseSource(
+     script->setBuildId(findDebugId(scriptSource, false));
+   }
+
+-  int contextId = script->executionContextId();
+-  int contextGroupId = m_inspector->contextGroupId(contextId);
+-  std::shared_ptr<InspectedContext> inspected =
+-      m_inspector->getContext(contextGroupId, contextId);
+   std::unique_ptr<protocol::DictionaryValue> executionContextAuxData;
+   if (inspected) {
+     // Script reused between different groups/sessions can have a stale
+diff --git a/src/inspector/v8-debugger.cc b/src/inspector/v8-debugger.cc
+index 8eef4256..f80e0937 100644
+--- a/src/inspector/v8-debugger.cc
++++ b/src/inspector/v8-debugger.cc
+@@ -33,6 +33,11 @@ static const size_t kMaxAsyncTaskStacks = 8 * 1024;
+ static const size_t kMaxExternalParents = 1 * 1024;
+ static const int kNoBreakpointId = 0;
+
++bool canSeePause(const V8InspectorSessionImpl& session, bool inProtectedWorld) {
++  return !inProtectedWorld ||
++         session.clientTrustLevel() == V8Inspector::kFullyTrusted;
++}
++
+ template <typename Map>
+ void cleanupExpiredWeakPointers(Map& map) {
+   for (auto it = map.begin(); it != map.end();) {
+@@ -122,9 +127,11 @@ void V8Debugger::disable() {
+       quitMessageLoopIfAgentsFinishedInstrumentation();
+     } else {
+       m_inspector->forEachSession(
+-          m_pausedContextGroupId, [&scheduledOOMBreak, &hasAgentAcceptsPause](
+-                                      V8InspectorSessionImpl* session) {
+-            if (session->debuggerAgent()->acceptsPause(scheduledOOMBreak)) {
++          m_pausedContextGroupId,
++          [this, scheduledOOMBreak,
++           &hasAgentAcceptsPause](V8InspectorSessionImpl* session) {
++            if (isPausedFor(*session) &&
++                session->debuggerAgent()->acceptsPause(scheduledOOMBreak)) {
+               hasAgentAcceptsPause = true;
+             }
+           });
+@@ -149,8 +156,9 @@ void V8Debugger::disable() {
+   m_originalHeapLimit = 0;
+ }
+
+-bool V8Debugger::isPausedInContextGroup(int contextGroupId) const {
+-  return isPaused() && m_pausedContextGroupId == contextGroupId;
++bool V8Debugger::isPausedFor(const V8InspectorSessionImpl& session) const {
++  return isPaused() && m_pausedContextGroupId == session.contextGroupId() &&
++         canSeePause(session, m_pausedInProtectedWorld);
+ }
+
+ bool V8Debugger::enabled() const { return m_enableCount > 0; }
+@@ -507,16 +515,26 @@ void V8Debugger::handleProgramBreak(
+
+   bool isOOMBreak = breakReasons.contains(v8::debug::BreakReason::kOOM);
+   DCHECK(!isOOMBreak || m_scheduledOOMBreak);
++  const int contextId = InspectedContext::contextId(pausedContext);
++  auto inspected = m_inspector->getContext(contextGroupId, contextId);
++  const bool inProtectedWorld = inspected && inspected->isProtectedWorld();
+   bool hasAgents = false;
+
+   m_inspector->forEachSession(
+-      contextGroupId,
+-      [isOOMBreak, &hasAgents](V8InspectorSessionImpl* session) {
+-        if (session->debuggerAgent()->acceptsPause(isOOMBreak)) {
++      contextGroupId, [isOOMBreak, inProtectedWorld,
++                       &hasAgents](V8InspectorSessionImpl* session) {
++        if (canSeePause(*session, inProtectedWorld) &&
++            session->debuggerAgent()->acceptsPause(isOOMBreak)) {
+           hasAgents = true;
+         }
+       });
+-  if (!hasAgents) return;
++  if (!hasAgents) {
++    if (m_scheduledOOMBreak && inProtectedWorld) {
++      m_isolate->RestoreOriginalHeapLimit();
++      m_scheduledOOMBreak = false;
++    }
++    return;
++  }
+
+   if (breakpointIds.size() == 1 &&
+       breakpointIds[0] == m_continueToLocationBreakpointId) {
+@@ -527,6 +545,7 @@ void V8Debugger::handleProgramBreak(
+
+   DCHECK(contextGroupId);
+   m_pausedContextGroupId = contextGroupId;
++  m_pausedInProtectedWorld = inProtectedWorld;
+
+   // Breaks scheduled through an API interrupt (Debugger.pause, OOM) arrive
+   // here with JavaScript execution disallowed. Like the pause message loop,
+@@ -534,13 +553,14 @@ void V8Debugger::handleProgramBreak(
+   // runs JavaScript.
+   v8::Isolate::AllowJavascriptExecutionScope allow_script(m_isolate);
+   m_inspector->forEachSession(
+-      contextGroupId,
+-      [&pausedContext, &exception, &breakpointIds, &exceptionType, &isUncaught,
+-       isOOMBreak, &breakReasons](V8InspectorSessionImpl* session) {
+-        if (session->debuggerAgent()->acceptsPause(isOOMBreak)) {
+-          session->debuggerAgent()->didPause(
+-              InspectedContext::contextId(pausedContext), exception,
+-              breakpointIds, exceptionType, isUncaught, breakReasons);
++      contextGroupId, [contextId, &exception, &breakpointIds, &exceptionType,
++                       &isUncaught, isOOMBreak, inProtectedWorld,
++                       &breakReasons](V8InspectorSessionImpl* session) {
++        if (canSeePause(*session, inProtectedWorld) &&
++            session->debuggerAgent()->acceptsPause(isOOMBreak)) {
++          session->debuggerAgent()->didPause(contextId, exception,
++                                             breakpointIds, exceptionType,
++                                             isUncaught, breakReasons);
+         }
+       });
+   {
+@@ -555,14 +575,17 @@ void V8Debugger::handleProgramBreak(
+
+     m_inspector->client()->runMessageLoopOnPause(contextGroupId);
+     m_pausedContextGroupId = 0;
++    m_pausedInProtectedWorld = false;
+   }
+-  m_inspector->forEachSession(contextGroupId,
+-                              [](V8InspectorSessionImpl* session) {
+-                                if (session->debuggerAgent()->enabled()) {
+-                                  session->debuggerAgent()->clearBreakDetails();
+-                                  session->debuggerAgent()->didContinue();
+-                                }
+-                              });
++  m_inspector->forEachSession(
++      contextGroupId, [inProtectedWorld](V8InspectorSessionImpl* session) {
++        if (session->debuggerAgent()->enabled()) {
++          session->debuggerAgent()->clearBreakDetails();
++          if (canSeePause(*session, inProtectedWorld)) {
++            session->debuggerAgent()->didContinue();
++          }
++        }
++      });
+
+   if (isOOMBreak) {
+     if (m_scheduledOOMBreak) m_isolate->RestoreOriginalHeapLimit();
+@@ -635,20 +658,28 @@ V8Debugger::ActionAfterInstrumentation V8Debugger::BreakOnInstrumentation(
+   if (isPaused()) return ActionAfterInstrumentation::kPauseIfBreakpointsHit;
+
+   int contextGroupId = m_inspector->contextGroupId(pausedContext);
++  auto inspected = m_inspector->getContext(
++      contextGroupId, InspectedContext::contextId(pausedContext));
++  const bool inProtectedWorld = inspected && inspected->isProtectedWorld();
+   bool hasAgents = false;
+   m_inspector->forEachSession(
+-      contextGroupId, [&hasAgents](V8InspectorSessionImpl* session) {
+-        if (session->debuggerAgent()->acceptsPause(false /* isOOMBreak */)) {
++      contextGroupId,
++      [inProtectedWorld, &hasAgents](V8InspectorSessionImpl* session) {
++        if (canSeePause(*session, inProtectedWorld) &&
++            session->debuggerAgent()->acceptsPause(false /* isOOMBreak */)) {
+           hasAgents = true;
+         }
+       });
+   if (!hasAgents) return ActionAfterInstrumentation::kPauseIfBreakpointsHit;
+
+   m_pausedContextGroupId = contextGroupId;
++  m_pausedInProtectedWorld = inProtectedWorld;
+   m_instrumentationPause = true;
+   m_inspector->forEachSession(
+-      contextGroupId, [instrumentationId](V8InspectorSessionImpl* session) {
+-        if (session->debuggerAgent()->acceptsPause(false /* isOOMBreak */)) {
++      contextGroupId,
++      [instrumentationId, inProtectedWorld](V8InspectorSessionImpl* session) {
++        if (canSeePause(*session, inProtectedWorld) &&
++            session->debuggerAgent()->acceptsPause(false /* isOOMBreak */)) {
+           session->debuggerAgent()->didPauseOnInstrumentation(
+               instrumentationId);
+         }
+@@ -662,11 +693,14 @@ V8Debugger::ActionAfterInstrumentation V8Debugger::BreakOnInstrumentation(
+
+   m_requestedPauseAfterInstrumentation = false;
+   m_pausedContextGroupId = 0;
++  m_pausedInProtectedWorld = false;
+   m_instrumentationPause = false;
+
+   hasAgents = false;
+   m_inspector->forEachSession(
+-      contextGroupId, [&hasAgents](V8InspectorSessionImpl* session) {
++      contextGroupId,
++      [inProtectedWorld, &hasAgents](V8InspectorSessionImpl* session) {
++        if (!canSeePause(*session, inProtectedWorld)) return;
+         if (session->debuggerAgent()->enabled()) {
+           session->debuggerAgent()->didContinue();
+         }
+diff --git a/src/inspector/v8-debugger.h b/src/inspector/v8-debugger.h
+index b4a35c96..4ca47808 100644
+--- a/src/inspector/v8-debugger.h
++++ b/src/inspector/v8-debugger.h
+@@ -28,6 +28,7 @@ class StackFrame;
+ class V8Debugger;
+ class V8DebuggerAgentImpl;
+ class V8InspectorImpl;
++class V8InspectorSessionImpl;
+ class V8RuntimeAgentImpl;
+ class V8StackTraceImpl;
+ struct V8StackTraceId;
+@@ -97,7 +98,7 @@ class V8Debugger : public v8::debug::DebugDelegate,
+   void disable();
+
+   bool isPaused() const { return m_pausedContextGroupId; }
+-  bool isPausedInContextGroup(int contextGroupId) const;
++  bool isPausedFor(const V8InspectorSessionImpl& session) const;
+
+   int maxAsyncCallChainDepth() { return m_maxAsyncCallStackDepth; }
+   void setAsyncCallStackDepth(V8DebuggerAgentImpl*, int);
+@@ -246,6 +247,7 @@ class V8Debugger : public v8::debug::DebugDelegate,
+   bool m_scheduledOOMBreak = false;
+   int m_targetContextGroupId = 0;
+   int m_pausedContextGroupId = 0;
++  bool m_pausedInProtectedWorld = false;
+   bool m_instrumentationPause = false;
+   bool m_requestedPauseAfterInstrumentation = false;
+   int m_continueToLocationBreakpointId;
+diff --git a/src/inspector/v8-inspector-impl.cc b/src/inspector/v8-inspector-impl.cc
+index 5f892667..9b9b895c 100644
+--- a/src/inspector/v8-inspector-impl.cc
++++ b/src/inspector/v8-inspector-impl.cc
+@@ -380,12 +380,14 @@ unsigned V8InspectorImpl::exceptionThrown(
+   std::unique_ptr<V8StackTraceImpl> stackTraceImpl(
+       static_cast<V8StackTraceImpl*>(stackTrace.release()));
+   unsigned exceptionId = nextExceptionId();
++  int contextId = InspectedContext::contextId(context);
++  auto inspected = getContext(groupId, contextId);
+   std::unique_ptr<V8ConsoleMessage> consoleMessage =
+       V8ConsoleMessage::createForException(
+           m_client->currentTimeMS(), toString16(detailedMessage),
+           toString16(url), lineNumber, columnNumber, std::move(stackTraceImpl),
+-          scriptId, m_isolate, toString16(message),
+-          InspectedContext::contextId(context), exception, exceptionId);
++          scriptId, m_isolate, toString16(message), contextId, exception,
++          exceptionId, inspected && inspected->isProtectedWorld());
+   ensureConsoleMessageStorage(groupId)->addMessage(std::move(consoleMessage));
+   return exceptionId;
+ }
+@@ -396,9 +398,11 @@ void V8InspectorImpl::exceptionRevoked(v8::Local<v8::Context> context,
+   int groupId = contextGroupId(context);
+   if (!groupId) return;
+
++  auto inspected = getContext(groupId, InspectedContext::contextId(context));
+   std::unique_ptr<V8ConsoleMessage> consoleMessage =
+       V8ConsoleMessage::createForRevokedException(
+-          m_client->currentTimeMS(), toString16(message), exceptionId);
++          m_client->currentTimeMS(), toString16(message), exceptionId,
++          inspected && inspected->isProtectedWorld());
+   ensureConsoleMessageStorage(groupId)->addMessage(std::move(consoleMessage));
+ }
+
+diff --git a/src/inspector/v8-inspector-session-impl.cc b/src/inspector/v8-inspector-session-impl.cc
+index e6825dd7..28d4b067 100644
+--- a/src/inspector/v8-inspector-session-impl.cc
++++ b/src/inspector/v8-inspector-session-impl.cc
+@@ -224,12 +224,22 @@ void V8InspectorSessionImpl::discardInjectedScripts() {
+   m_inspector->promiseHandlerTracker().makeWeakForSession(sessionId);
+ }
+
++bool V8InspectorSessionImpl::canInspect(const InspectedContext& context) const {
++  return m_clientTrustLevel == V8Inspector::kFullyTrusted ||
++         !context.isProtectedWorld();
++}
++
++std::shared_ptr<InspectedContext> V8InspectorSessionImpl::getInspectableContext(
++    int contextId) const {
++  auto context = m_inspector->getContext(m_contextGroupId, contextId);
++  return context && canInspect(*context) ? context : nullptr;
++}
++
+ Response V8InspectorSessionImpl::findInjectedScript(
+     int contextId, std::shared_ptr<InjectedScript>& injectedScript,
+     std::shared_ptr<InspectedContext>* inspectedContext) {
+   injectedScript = nullptr;
+-  std::shared_ptr<InspectedContext> context =
+-      m_inspector->getContext(m_contextGroupId, contextId);
++  auto context = getInspectableContext(contextId);
+   if (!context) {
+     return Response::ServerError("Cannot find context with specified id");
+   }
+diff --git a/src/inspector/v8-inspector-session-impl.h b/src/inspector/v8-inspector-session-impl.h
+index 3afa6c76..9d721550 100644
+--- a/src/inspector/v8-inspector-session-impl.h
++++ b/src/inspector/v8-inspector-session-impl.h
+@@ -130,6 +130,8 @@ class V8InspectorSessionImpl : public V8InspectorSession,
+   V8Inspector::ClientTrustLevel clientTrustLevel() const {
+     return m_clientTrustLevel;
+   }
++  bool canInspect(const InspectedContext& context) const;
++  std::shared_ptr<InspectedContext> getInspectableContext(int contextId) const;
+   uint64_t isolateId() const;
+
+   void setWeakThis(std::weak_ptr<V8InspectorSessionImpl> weakThis) {
+diff --git a/src/inspector/v8-runtime-agent-impl.cc b/src/inspector/v8-runtime-agent-impl.cc
+index ac4cd7f1..a070c96b 100644
+--- a/src/inspector/v8-runtime-agent-impl.cc
++++ b/src/inspector/v8-runtime-agent-impl.cc
+@@ -213,10 +213,11 @@ void innerCallFunctionOn(
+           std::move(callback)));
+ }
+
+-Response ensureContext(V8InspectorImpl* inspector, int contextGroupId,
++Response ensureContext(V8InspectorSessionImpl* session,
+                        std::optional<int> executionContextId,
+                        std::optional<String16> uniqueContextId,
+                        int* contextId) {
++  V8InspectorImpl* inspector = session->inspector();
+   if (executionContextId.has_value()) {
+     if (uniqueContextId.has_value()) {
+       return Response::InvalidParams(
+@@ -229,12 +230,16 @@ Response ensureContext(V8InspectorImpl* inspector, int contextGroupId,
+       return Response::InvalidParams("invalid uniqueContextId");
+     }
+     int id = inspector->resolveUniqueContextId(uniqueId);
+-    if (!id) return Response::InvalidParams("uniqueContextId not found");
++    if (!id || (session->clientTrustLevel() != V8Inspector::kFullyTrusted &&
++                !session->getInspectableContext(id))) {
++      return Response::InvalidParams("uniqueContextId not found");
++    }
+     *contextId = id;
+   } else {
+     v8::HandleScope handles(inspector->isolate());
+     v8::Local<v8::Context> defaultContext =
+-        inspector->client()->ensureDefaultContextInGroup(contextGroupId);
++        inspector->client()->ensureDefaultContextInGroup(
++            session->contextGroupId());
+     if (defaultContext.IsEmpty()) {
+       return Response::ServerError("Cannot find default execution context");
+     }
+@@ -368,8 +373,7 @@ void V8RuntimeAgentImpl::evaluate(
+     std::unique_ptr<EvaluateCallback> callback) {
+   TRACE_EVENT(TRACE_DISABLED_BY_DEFAULT("devtools.timeline"), "EvaluateScript");
+   int contextId = 0;
+-  Response response = ensureContext(m_inspector, m_session->contextGroupId(),
+-                                    std::move(executionContextId),
++  Response response = ensureContext(m_session, std::move(executionContextId),
+                                     std::move(uniqueContextId), &contextId);
+   if (!response.IsSuccess()) {
+     callback->sendFailure(response);
+@@ -543,8 +547,7 @@ void V8RuntimeAgentImpl::callFunctionOn(
+                         throwOnSideEffect.value_or(false), std::move(callback));
+   } else {
+     int contextId = 0;
+-    Response response = ensureContext(m_inspector, m_session->contextGroupId(),
+-                                      std::move(executionContextId),
++    Response response = ensureContext(m_session, std::move(executionContextId),
+                                       std::move(uniqueContextId), &contextId);
+     if (!response.IsSuccess()) {
+       callback->sendFailure(response);
+@@ -696,8 +699,7 @@ Response V8RuntimeAgentImpl::compileScript(
+   if (!m_enabled) return Response::ServerError("Runtime agent is not enabled");
+
+   int contextId = 0;
+-  Response response = ensureContext(m_inspector, m_session->contextGroupId(),
+-                                    std::move(executionContextId),
++  Response response = ensureContext(m_session, std::move(executionContextId),
+                                     /*uniqueContextId*/ {}, &contextId);
+   if (!response.IsSuccess()) return response;
+   InjectedScript::ContextScope scope(m_session, contextId);
+@@ -751,8 +753,7 @@ void V8RuntimeAgentImpl::runScript(
+   }
+
+   int contextId = 0;
+-  Response response = ensureContext(m_inspector, m_session->contextGroupId(),
+-                                    std::move(executionContextId),
++  Response response = ensureContext(m_session, std::move(executionContextId),
+                                     /*uniqueContextId*/ {}, &contextId);
+   if (!response.IsSuccess()) {
+     callback->sendFailure(response);
+@@ -836,8 +837,7 @@ Response V8RuntimeAgentImpl::globalLexicalScopeNames(
+     std::optional<int> executionContextId,
+     std::unique_ptr<protocol::Array<String16>>* outNames) {
+   int contextId = 0;
+-  Response response = ensureContext(m_inspector, m_session->contextGroupId(),
+-                                    std::move(executionContextId),
++  Response response = ensureContext(m_session, std::move(executionContextId),
+                                     /*uniqueContextId*/ {}, &contextId);
+   if (!response.IsSuccess()) return response;
+
+@@ -923,7 +923,7 @@ Response V8RuntimeAgentImpl::addBinding(
+   if (executionContextId.has_value()) {
+     int contextId = executionContextId.value();
+     std::shared_ptr<InspectedContext> context =
+-        m_inspector->getContext(m_session->contextGroupId(), contextId);
++        m_session->getInspectableContext(contextId);
+     if (!context) {
+       return Response::InvalidParams(
+           "Cannot find execution context with given executionContextId");
+@@ -990,6 +990,7 @@ void V8RuntimeAgentImpl::bindingCallback(
+
+ void V8RuntimeAgentImpl::addBinding(InspectedContext* context,
+                                     const String16& name) {
++  if (!m_session->canInspect(*context)) return;
+   int contextId = context->contextId();
+   auto it = m_activeBindings.find(name);
+   if (it != m_activeBindings.end() && it->second.count(contextId)) {
+@@ -1076,7 +1077,10 @@ Response V8RuntimeAgentImpl::getExceptionDetails(
+ void V8RuntimeAgentImpl::bindingCalled(const String16& name,
+                                        const String16& payload,
+                                        int executionContextId) {
+-  if (!m_activeBindings.count(name)) return;
++  if (!m_activeBindings.count(name) ||
++      !m_session->getInspectableContext(executionContextId)) {
++    return;
++  }
+   m_frontend.bindingCalled(name, payload, executionContextId);
+   m_frontend.flush();
+ }
+@@ -1203,7 +1207,7 @@ void V8RuntimeAgentImpl::reset() {
+
+ void V8RuntimeAgentImpl::reportExecutionContextCreated(
+     InspectedContext* context) {
+-  if (!m_enabled) return;
++  if (!m_enabled || !m_session->canInspect(*context)) return;
+   context->setReported(m_session->sessionId(), true);
+   std::unique_ptr<protocol::Runtime::ExecutionContextDescription> description =
+       protocol::Runtime::ExecutionContextDescription::create()
+@@ -1235,7 +1239,7 @@ void V8RuntimeAgentImpl::reportExecutionContextDestroyed(
+ void V8RuntimeAgentImpl::inspect(
+     std::unique_ptr<protocol::Runtime::RemoteObject> objectToInspect,
+     std::unique_ptr<protocol::DictionaryValue> hints, int executionContextId) {
+-  if (m_enabled) {
++  if (m_enabled && m_session->getInspectableContext(executionContextId)) {
+     m_frontend.inspectRequested(std::move(objectToInspect), std::move(hints),
+                                 executionContextId);
+   }
+@@ -1247,8 +1251,10 @@ void V8RuntimeAgentImpl::messageAdded(V8ConsoleMessage* message) {
+
+ bool V8RuntimeAgentImpl::reportMessage(V8ConsoleMessage* message,
+                                        bool generatePreview) {
+-  message->reportToFrontend(&m_frontend, m_session, generatePreview);
+-  m_frontend.flush();
++  if (message->isVisibleTo(*m_session)) {
++    message->reportToFrontend(&m_frontend, m_session, generatePreview);
++    m_frontend.flush();
++  }
+   return m_inspector->hasConsoleMessageStorage(m_session->contextGroupId());
+ }
+ }  // namespace v8_inspector
+diff --git a/test/inspector/inspector-test.cc b/test/inspector/inspector-test.cc
+index d15cf6eb..929c5976 100644
+--- a/test/inspector/inspector-test.cc
++++ b/test/inspector/inspector-test.cc
+@@ -359,19 +359,23 @@ class UtilsExtension : public InspectorIsolateData::SetupGlobalTask {
+   }
+
+   static void CreateContext(const v8::FunctionCallbackInfo<v8::Value>& info) {
+-    if (info.Length() != 2) {
+-      FATAL("Internal error: createContext(context, name).");
++    if ((info.Length() != 2 && info.Length() != 3) || !info[0]->IsInt32() ||
++        !info[1]->IsString() || (info.Length() == 3 && !info[2]->IsString())) {
++      FATAL("Internal error: createContext(group, name[, origin]).");
+     }
+     int context_group_id = info[0].As<v8::Int32>()->Value();
+     std::vector<uint16_t> name =
+         ToVector(info.GetIsolate(), info[1].As<v8::String>());
+-
+-    RunSyncTask(backend_runner_,
+-                [&context_group_id, name](InspectorIsolateData* data) {
+-                  CHECK(data->CreateContext(
+-                      context_group_id,
+-                      v8_inspector::StringView(name.data(), name.size())));
+-                });
++    std::vector<uint16_t> origin;
++    if (info.Length() == 3) {
++      origin = ToVector(info.GetIsolate(), info[2].As<v8::String>());
++    }
++    RunSyncTask(backend_runner_, [context_group_id, name,
++                                  origin](InspectorIsolateData* data) {
++      CHECK(data->CreateContext(
++          context_group_id, v8_inspector::StringView(name.data(), name.size()),
++          v8_inspector::StringView(origin.data(), origin.size())));
++    });
+   }
+
+   static void ResetContextGroup(
+diff --git a/test/inspector/isolate-data.cc b/test/inspector/isolate-data.cc
+index e2603df0..8bf6731c 100644
+--- a/test/inspector/isolate-data.cc
++++ b/test/inspector/isolate-data.cc
+@@ -117,7 +117,8 @@ int InspectorIsolateData::CreateContextGroup() {
+ }
+
+ bool InspectorIsolateData::CreateContext(int context_group_id,
+-                                         v8_inspector::StringView name) {
++                                         v8_inspector::StringView name,
++                                         v8_inspector::StringView origin) {
+   v8::HandleScope handle_scope(isolate_.get());
+   v8::Local<v8::ObjectTemplate> global_template =
+       v8::ObjectTemplate::New(isolate_.get());
+@@ -135,7 +136,7 @@ bool InspectorIsolateData::CreateContext(int context_group_id,
+       kContextGroupIdIndex, reinterpret_cast<void*>(context_group_id * 2),
+       kContextGroupIdTag);
+   contexts_[context_group_id].emplace_back(isolate_.get(), context);
+-  if (inspector_) FireContextCreated(context, context_group_id, name);
++  if (inspector_) FireContextCreated(context, context_group_id, name, origin);
+   return true;
+ }
+
+@@ -420,8 +421,10 @@ void InspectorIsolateData::PromiseRejectHandler(v8::PromiseRejectMessage data) {
+
+ void InspectorIsolateData::FireContextCreated(v8::Local<v8::Context> context,
+                                               int context_group_id,
+-                                              v8_inspector::StringView name) {
++                                              v8_inspector::StringView name,
++                                              v8_inspector::StringView origin) {
+   v8_inspector::V8ContextInfo info(context, context_group_id, name);
++  info.origin = origin;
+   info.hasMemoryOnConsole = true;
+   v8::SealHandleScope seal_handle_scope(isolate());
+   inspector_->contextCreated(info);
+diff --git a/test/inspector/isolate-data.h b/test/inspector/isolate-data.h
+index 7bc44d45..a0318b56 100644
+--- a/test/inspector/isolate-data.h
++++ b/test/inspector/isolate-data.h
+@@ -58,7 +58,8 @@ class InspectorIsolateData : public v8_inspector::V8InspectorClient {
+   // Setting things up.
+   int CreateContextGroup();
+   V8_NODISCARD bool CreateContext(int context_group_id,
+-                                  v8_inspector::StringView name);
++                                  v8_inspector::StringView name,
++                                  v8_inspector::StringView origin = {});
+   void ResetContextGroup(int context_group_id);
+   v8::Local<v8::Context> GetDefaultContext(int context_group_id);
+   int GetContextGroupId(v8::Local<v8::Context> context);
+@@ -106,7 +107,8 @@ class InspectorIsolateData : public v8_inspector::V8InspectorClient {
+   void SetMaxAsyncTaskStacksForTest(int limit);
+   void DumpAsyncTaskStacksStateForTest();
+   void FireContextCreated(v8::Local<v8::Context> context, int context_group_id,
+-                          v8_inspector::StringView name);
++                          v8_inspector::StringView name,
++                          v8_inspector::StringView origin = {});
+   void FireContextDestroyed(v8::Local<v8::Context> context);
+   void FreeContext(v8::Local<v8::Context> context);
+   void SetResourceNamePrefix(v8::Local<v8::String> prefix);
+diff --git a/test/inspector/runtime/magican-protected-worlds-expected.txt b/test/inspector/runtime/magican-protected-worlds-expected.txt
+new file mode 100644
+index 00000000..6c20ecdb
+--- /dev/null
++++ b/test/inspector/runtime/magican-protected-worlds-expected.txt
+@@ -0,0 +1,8 @@
++Protected worlds are private to trusted inspector sessions.
++(default), MagicanAutomationOverlay, MagicanPageSignals, extension, page
++extension, MagicanAutomationOverlay, MagicanPageSignals, page
++(default), page
++page
++(default), page
++page
++42
+diff --git a/test/inspector/runtime/magican-protected-worlds.js b/test/inspector/runtime/magican-protected-worlds.js
+new file mode 100644
+index 00000000..eb15c8d7
+--- /dev/null
++++ b/test/inspector/runtime/magican-protected-worlds.js
+@@ -0,0 +1,58 @@
++// Copyright 2026 The V8 project authors. All rights reserved.
++// Use of this source code is governed by a BSD-style license that can be
++// found in the LICENSE file.
++
++InspectorTest.log('Protected worlds are private to trusted inspector sessions.');
++
++(async function() {
++  const contextGroup = new InspectorTest.ContextGroup();
++  const trusted = contextGroup.connect().Protocol;
++  const untrusted = contextGroup.connect(false).Protocol;
++  const replay = contextGroup.connect(false).Protocol;
++  const watched = [trusted, untrusted, replay].map(protocol => {
++    const names = [];
++    const logs = [];
++    const contexts = new Map();
++    protocol.Runtime.onExecutionContextCreated(({params: {context}}) => {
++      names.push(context.name || '(default)');
++      contexts.set(context.name, context);
++    });
++    protocol.Runtime.onConsoleAPICalled(({params: {args}}) => {
++      logs.push(args[0].value);
++    });
++    return {names, logs, contexts};
++  });
++
++  await trusted.Runtime.enable();
++  await untrusted.Runtime.enable();
++  utils.createContext(contextGroup.id, 'extension', 'chrome-extension://test');
++  contextGroup.createContext('MagicanAutomationOverlay');
++  utils.createContext(contextGroup.id, 'MagicanPageSignals',
++                      'chrome-untrusted://magican-page-signals');
++  contextGroup.createContext('page');
++
++  // Context notifications are posted to the frontend task runner.
++  await Promise.all([trusted, untrusted].map(
++      protocol => protocol.Runtime.evaluate({expression: 'void 0'})));
++
++  for (const name of [
++         'extension', 'MagicanAutomationOverlay', 'MagicanPageSignals', 'page'
++       ]) {
++    await trusted.Runtime.evaluate({
++      contextId: watched[0].contexts.get(name).id,
++      expression: `console.log(${JSON.stringify(name)})`,
++    });
++  }
++
++  await replay.Runtime.enable();
++  for (const {names, logs} of watched) {
++    InspectorTest.log(names.sort().join(', '));
++    InspectorTest.log(logs.join(', '));
++  }
++  const {result} = await untrusted.Runtime.evaluate({
++    contextId: watched[1].contexts.get('page').id,
++    expression: '42',
++  });
++  InspectorTest.log(result.result.value);
++  InspectorTest.completeTest();
++})();
