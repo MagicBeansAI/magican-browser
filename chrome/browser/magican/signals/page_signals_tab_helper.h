@@ -97,6 +97,7 @@ class PageSignalsTabHelper
   base::WeakPtr<infobars::InfoBar> infobar_;
   OfferKind infobar_kind_ = OfferKind::kIncoming;
   std::string infobar_caller_;
+  bool infobar_refused_ = false;
 
 #if BUILDFLAG(ENABLE_EXTENSIONS)
   base::ScopedObservation<extensions::ExtensionRegistry,

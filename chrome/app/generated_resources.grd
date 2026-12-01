@@ -676,6 +676,9 @@ are declared in tools/grit/grit_args.gni.
         <message name="IDS_MAGICAN_WHATSAPP_CALL_IGNORE" desc="Magican: link in the WhatsApp call infobar that hides the infobar and leaves the call alone.">
           Ignore
         </message>
+        <message name="IDS_MAGICAN_WHATSAPP_CALL_REFUSED" desc="Magican: the WhatsApp call infobar's text after the user chose Join as Magican or Listen and the Magician assistant did not take the call, which keeps ringing for the user. The infobar keeps its buttons. Magician is a product name and is not translated.">
+          Magician couldn't take this call. Sign in to Magician to use Join/Listen.
+        </message>
         <message name="IDS_CONTENT_CONTEXT_ACCESSIBILITY_LABELS_DIALOG_TITLE" desc="The title of a dialog that asks whether to integrate the accessibility image labeling service of Google to Chrome.">
           Get image descriptions from Google?
         </message>

@@ -16,13 +16,16 @@ namespace magican::signals {
 // profile in place of the extension's in-page banner
 // (whatsapp_call_watch.js:264-311): "<caller or Someone> is calling on
 // WhatsApp" with Join as Magican, Listen, Cancel and the Ignore link, or
-// "... is on a WhatsApp call" with Listen, Cancel and Ignore. It survives
-// navigation and has no close button, as the banner had none. A choice goes
-// to the call controller in a posted task, so the controller can close the
-// infobar on every tab without closing this one under its own click.
+// "... is on a WhatsApp call" with Listen, Cancel and Ignore. When Magician
+// did not take the user's Join or Listen, the same choices come back under
+// the refusal text instead (C1 decision on swap-opus-X1-signals-r1 I-1).
+// It survives navigation and has no close button, as the banner had none.
+// A choice goes to the call controller in a posted task, so the controller
+// can close the infobar on every tab without closing this one under its own
+// click.
 class WhatsAppCallInfoBarDelegate : public ConfirmInfoBarDelegate {
  public:
-  explicit WhatsAppCallInfoBarDelegate(const Offer& offer);
+  WhatsAppCallInfoBarDelegate(const Offer& offer, bool refused);
   WhatsAppCallInfoBarDelegate(const WhatsAppCallInfoBarDelegate&) = delete;
   WhatsAppCallInfoBarDelegate& operator=(const WhatsAppCallInfoBarDelegate&) =
       delete;
@@ -47,6 +50,7 @@ class WhatsAppCallInfoBarDelegate : public ConfirmInfoBarDelegate {
   bool Choose(RingChoice choice);
 
   const Offer offer_;
+  const bool refused_;
   const InfoBarLayout layout_;
 };
 

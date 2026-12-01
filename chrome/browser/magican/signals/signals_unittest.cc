@@ -278,7 +278,12 @@ TEST(MagicanSignalsTest, IncomingRingOffersAndReports) {
   controller.RemoveObserver(&observer);
 }
 
-TEST(MagicanSignalsTest, JoinChoiceReportsNotesAndApplies) {
+// C1 decision on swap-opus-X1-signals-r1 I-1: Join and Listen go to
+// Magician; the WhatsApp tab answers only on Magician's approval for the
+// same call.
+TEST(MagicanSignalsTest, JoinChoiceReportsAndWaitsForMagician) {
+  base::test::TaskEnvironment task_environment(
+      base::test::TaskEnvironment::TimeSource::MOCK_TIME);
   FakeLink link;
   WhatsAppCallController controller(
       base::BindRepeating(&FakeLink::Send, base::Unretained(&link)));
@@ -293,23 +298,194 @@ TEST(MagicanSignalsTest, JoinChoiceReportsNotesAndApplies) {
   const base::DictValue& params = link.sent[0].second;
   EXPECT_EQ("join", *params.FindString("decision"));
   EXPECT_EQ("Ada", *params.FindString("caller"));
+  EXPECT_EQ(controller.call_key(), *params.FindString("callId"));
   EXPECT_FALSE(params.Find("surface"));
+  // Hidden while Magician decides; nothing applied, nothing latched.
   EXPECT_FALSE(controller.ShouldShowOffer());
-  EXPECT_EQ("join", controller.applied());
+  EXPECT_TRUE(controller.awaiting());
+  EXPECT_TRUE(controller.polling());
+  EXPECT_FALSE(controller.applied());
+  EXPECT_TRUE(observer.applied.empty());
+  controller.RemoveObserver(&observer);
+}
+
+TEST(MagicanSignalsTest, NoAcceptWithoutApproval) {
+  base::test::TaskEnvironment task_environment(
+      base::test::TaskEnvironment::TimeSource::MOCK_TIME);
+  FakeLink link;
+  WhatsAppCallController controller(
+      base::BindRepeating(&FakeLink::Send, base::Unretained(&link)));
+  FakeCallObserver observer;
+  controller.AddObserver(&observer);
+  controller.OnPageRing(PageRing("incoming", "Ada"));
+
+  // Magician approving a call the user made no choice for answers nothing.
+  controller.OnRingPushed("approved", controller.call_key());
+  controller.OnRingPushed("listening", controller.call_key());
+  EXPECT_TRUE(observer.applied.empty());
+  EXPECT_FALSE(controller.applied());
+
+  // While Join waits, Magician's view saying anything but `approved` (the
+  // ring still incoming, a failed start, Listen) answers nothing.
+  controller.OnChoice(RingChoice::kJoin, *controller.offer());
+  controller.OnRingPushed("incoming", controller.call_key());
+  controller.OnRingPushed("failed", controller.call_key());
+  controller.OnRingPushed("listening", controller.call_key());
+  controller.OnRingPushed("starting", controller.call_key());
+  EXPECT_TRUE(observer.applied.empty());
+  EXPECT_TRUE(controller.awaiting());
+  controller.RemoveObserver(&observer);
+}
+
+TEST(MagicanSignalsTest, AcceptAfterMatchingApproval) {
+  base::test::TaskEnvironment task_environment(
+      base::test::TaskEnvironment::TimeSource::MOCK_TIME);
+  FakeLink link;
+  WhatsAppCallController controller(
+      base::BindRepeating(&FakeLink::Send, base::Unretained(&link)));
+  FakeCallObserver observer;
+  controller.AddObserver(&observer);
+  controller.OnPageRing(PageRing("incoming", "Ada"));
+  controller.OnChoice(RingChoice::kJoin, *controller.offer());
+
+  task_environment.FastForwardBy(kWhatsAppApprovalTimeout - base::Seconds(1));
+  controller.OnRingPushed("approved", controller.call_key());
   ASSERT_EQ(1u, observer.applied.size());
   EXPECT_EQ(RingApply::kJoin, observer.applied[0]);
-
-  // Magician's view says approved: already applied, nothing more.
+  EXPECT_EQ("join", controller.applied());
+  EXPECT_FALSE(controller.awaiting());
+  // Once, and the timer is gone: no refusal later.
   controller.OnRingPushed("approved", controller.call_key());
+  task_environment.FastForwardBy(kWhatsAppApprovalTimeout);
   EXPECT_EQ(1u, observer.applied.size());
+  EXPECT_FALSE(controller.refused());
+  EXPECT_FALSE(controller.ShouldShowOffer());
   // Observe's Leave: the page hangs up.
   controller.OnRingPushed("leaving", controller.call_key());
   ASSERT_EQ(2u, observer.applied.size());
   EXPECT_EQ(RingApply::kLeave, observer.applied[1]);
+
+  // Listen on an ongoing call waits for `listening`, carrying surface for
+  // Magician's prelude.
+  controller.OnPageRing(PageRing("ended"));
+  controller.OnPageRing(PageRing("ongoing", "Bo", "ongoing"));
+  link.sent.clear();
+  controller.OnChoice(RingChoice::kListen, *controller.offer());
+  ASSERT_EQ(1u, link.sent.size());
+  EXPECT_EQ("ongoing", *link.sent[0].second.FindString("surface"));
+  controller.OnRingPushed("approved", controller.call_key());
+  EXPECT_EQ(2u, observer.applied.size());
+  controller.OnRingPushed("listening", controller.call_key());
+  ASSERT_EQ(3u, observer.applied.size());
+  EXPECT_EQ(RingApply::kListen, observer.applied[2]);
   controller.RemoveObserver(&observer);
 }
 
-TEST(MagicanSignalsTest, ChoiceWithoutAConnectionIsNotNoted) {
+TEST(MagicanSignalsTest, ApprovalForAnotherCallIsIgnored) {
+  base::test::TaskEnvironment task_environment(
+      base::test::TaskEnvironment::TimeSource::MOCK_TIME);
+  FakeLink link;
+  WhatsAppCallController controller(
+      base::BindRepeating(&FakeLink::Send, base::Unretained(&link)));
+  FakeCallObserver observer;
+  controller.AddObserver(&observer);
+  controller.OnPageRing(PageRing("incoming", "Ada"));
+  const std::string old_call = controller.call_key();
+  controller.OnPageRing(PageRing("ended"));
+  controller.OnPageRing(PageRing("incoming", "Bo"));
+  controller.OnChoice(RingChoice::kJoin, *controller.offer());
+
+  controller.OnRingPushed("approved", old_call);
+  controller.OnRingPushed("approved", "");
+  controller.OnRingPushed(kRingPhaseRefused, old_call);
+  EXPECT_TRUE(observer.applied.empty());
+  EXPECT_TRUE(controller.awaiting());
+  EXPECT_FALSE(controller.refused());
+
+  // Still unanswered at the deadline: refused, the call left ringing.
+  task_environment.FastForwardBy(kWhatsAppApprovalTimeout);
+  EXPECT_TRUE(controller.refused());
+  EXPECT_TRUE(observer.applied.empty());
+  controller.RemoveObserver(&observer);
+}
+
+TEST(MagicanSignalsTest, TimeoutShowsTheRefusal) {
+  base::test::TaskEnvironment task_environment(
+      base::test::TaskEnvironment::TimeSource::MOCK_TIME);
+  FakeLink link;
+  WhatsAppCallController controller(
+      base::BindRepeating(&FakeLink::Send, base::Unretained(&link)));
+  FakeCallObserver observer;
+  controller.AddObserver(&observer);
+  controller.OnPageRing(PageRing("incoming", "Ada"));
+  controller.OnChoice(RingChoice::kJoin, *controller.offer());
+  const int changes = observer.offer_changes;
+
+  task_environment.FastForwardBy(kWhatsAppApprovalTimeout - base::Seconds(1));
+  EXPECT_TRUE(controller.awaiting());
+  EXPECT_FALSE(controller.ShouldShowOffer());
+  task_environment.FastForwardBy(base::Seconds(1));
+  EXPECT_FALSE(controller.awaiting());
+  EXPECT_TRUE(controller.refused());
+  // The offer is back on every tab, with the refusal and the same choices.
+  EXPECT_TRUE(controller.ShouldShowOffer());
+  EXPECT_EQ(changes + 1, observer.offer_changes);
+  EXPECT_TRUE(observer.applied.empty());
+
+  // A late approval does not answer a call the user was told Magician
+  // could not take.
+  controller.OnRingPushed("approved", controller.call_key());
+  EXPECT_TRUE(observer.applied.empty());
+  EXPECT_FALSE(controller.applied());
+
+  // Choosing again (say, after signing in) waits again; this time
+  // Magician takes it.
+  controller.OnChoice(RingChoice::kListen, *controller.offer());
+  EXPECT_FALSE(controller.refused());
+  EXPECT_FALSE(controller.ShouldShowOffer());
+  controller.OnRingPushed("listening", controller.call_key());
+  ASSERT_EQ(1u, observer.applied.size());
+  EXPECT_EQ(RingApply::kListen, observer.applied[0]);
+  controller.RemoveObserver(&observer);
+}
+
+TEST(MagicanSignalsTest, RefusalPushShowsTheRefusal) {
+  base::test::TaskEnvironment task_environment(
+      base::test::TaskEnvironment::TimeSource::MOCK_TIME);
+  FakeLink link;
+  WhatsAppCallController controller(
+      base::BindRepeating(&FakeLink::Send, base::Unretained(&link)));
+  FakeCallObserver observer;
+  controller.AddObserver(&observer);
+  controller.OnPageRing(PageRing("incoming", "Ada"));
+
+  // A refusal with nothing waiting changes nothing.
+  controller.OnRingPushed(kRingPhaseRefused, controller.call_key());
+  EXPECT_FALSE(controller.refused());
+
+  controller.OnChoice(RingChoice::kJoin, *controller.offer());
+  controller.OnRingPushed(kRingPhaseRefused, controller.call_key());
+  EXPECT_FALSE(controller.awaiting());
+  EXPECT_TRUE(controller.refused());
+  EXPECT_TRUE(controller.ShouldShowOffer());
+  EXPECT_TRUE(observer.applied.empty());
+  // The timer went with the wait.
+  const int changes = observer.offer_changes;
+  task_environment.FastForwardBy(kWhatsAppApprovalTimeout);
+  EXPECT_EQ(changes, observer.offer_changes);
+
+  // Cancel stays local and immediate, and ends the refusal.
+  controller.OnChoice(RingChoice::kCancel, *controller.offer());
+  EXPECT_FALSE(controller.refused());
+  EXPECT_FALSE(controller.offer());
+  ASSERT_EQ(1u, observer.applied.size());
+  EXPECT_EQ(RingApply::kCancel, observer.applied[0]);
+  controller.RemoveObserver(&observer);
+}
+
+TEST(MagicanSignalsTest, ChoiceWithoutAConnectionIsRefused) {
+  base::test::TaskEnvironment task_environment(
+      base::test::TaskEnvironment::TimeSource::MOCK_TIME);
   FakeLink link;
   WhatsAppCallController controller(
       base::BindRepeating(&FakeLink::Send, base::Unretained(&link)));
@@ -318,19 +494,43 @@ TEST(MagicanSignalsTest, ChoiceWithoutAConnectionIsNotNoted) {
   controller.OnPageRing(PageRing("ongoing", "Ada", "ongoing"));
   link.connected = false;
 
+  // As a failed post: not noted. No approval can come, so the refusal
+  // shows at once and the tab is told nothing.
   controller.OnChoice(RingChoice::kListen, *controller.offer());
-  // As a failed post: no note, so the offer stays; the tab still applies.
   EXPECT_TRUE(controller.ShouldShowOffer());
+  EXPECT_TRUE(controller.refused());
+  EXPECT_FALSE(controller.awaiting());
   EXPECT_FALSE(controller.applied());
-  ASSERT_EQ(1u, observer.applied.size());
-  EXPECT_EQ(RingApply::kListen, observer.applied[0]);
+  EXPECT_TRUE(observer.applied.empty());
 
-  link.connected = true;
-  controller.OnChoice(RingChoice::kListen, *controller.offer());
-  ASSERT_EQ(2u, link.sent.size());
-  // An ongoing offer's listen carries surface for Magician's prelude.
-  EXPECT_EQ("ongoing", *link.sent.back().second.FindString("surface"));
-  EXPECT_EQ("listen", controller.applied());
+  // Cancel with no connection still hangs up, as before.
+  controller.OnChoice(RingChoice::kCancel, *controller.offer());
+  ASSERT_EQ(1u, observer.applied.size());
+  EXPECT_EQ(RingApply::kCancel, observer.applied[0]);
+  controller.RemoveObserver(&observer);
+}
+
+// Ignore stays local: it hides the offer and drops a Join still waiting,
+// whose deadline then brings nothing back.
+TEST(MagicanSignalsTest, IgnoreWhileWaitingDropsTheWait) {
+  base::test::TaskEnvironment task_environment(
+      base::test::TaskEnvironment::TimeSource::MOCK_TIME);
+  FakeLink link;
+  WhatsAppCallController controller(
+      base::BindRepeating(&FakeLink::Send, base::Unretained(&link)));
+  FakeCallObserver observer;
+  controller.AddObserver(&observer);
+  controller.OnPageRing(PageRing("incoming", "Ada"));
+  controller.OnChoice(RingChoice::kJoin, *controller.offer());
+
+  controller.OnPageIgnore();
+  EXPECT_FALSE(controller.awaiting());
+  task_environment.FastForwardBy(kWhatsAppApprovalTimeout);
+  EXPECT_FALSE(controller.refused());
+  EXPECT_FALSE(controller.ShouldShowOffer());
+  controller.OnRingPushed("approved", controller.call_key());
+  ASSERT_EQ(1u, observer.applied.size());
+  EXPECT_EQ(RingApply::kIgnore, observer.applied[0]);
   controller.RemoveObserver(&observer);
 }
 
@@ -502,6 +702,8 @@ TEST(MagicanSignalsTest, KeptWhatsAppDecisionIsDroppedWhenTheCallChanges) {
 
 // The call id follows the call, not each report about it.
 TEST(MagicanSignalsTest, CallIdChangesOnlyWithTheCall) {
+  base::test::TaskEnvironment task_environment(
+      base::test::TaskEnvironment::TimeSource::MOCK_TIME);
   FakeLink link;
   WhatsAppCallController controller(
       base::BindRepeating(&FakeLink::Send, base::Unretained(&link)));

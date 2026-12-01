@@ -37,8 +37,11 @@ void RunChoice(RingChoice choice, const Offer& shown) {
 
 }  // namespace
 
-WhatsAppCallInfoBarDelegate::WhatsAppCallInfoBarDelegate(const Offer& offer)
-    : offer_(offer), layout_(InfoBarLayoutFor(offer.kind)) {}
+WhatsAppCallInfoBarDelegate::WhatsAppCallInfoBarDelegate(const Offer& offer,
+                                                         bool refused)
+    : offer_(offer),
+      refused_(refused),
+      layout_(InfoBarLayoutFor(offer.kind)) {}
 
 WhatsAppCallInfoBarDelegate::~WhatsAppCallInfoBarDelegate() = default;
 
@@ -48,6 +51,9 @@ WhatsAppCallInfoBarDelegate::GetIdentifier() const {
 }
 
 std::u16string WhatsAppCallInfoBarDelegate::GetMessageText() const {
+  if (refused_) {
+    return l10n_util::GetStringUTF16(IDS_MAGICAN_WHATSAPP_CALL_REFUSED);
+  }
   const std::u16string who =
       offer_.caller.empty()
           ? l10n_util::GetStringUTF16(IDS_MAGICAN_WHATSAPP_CALL_SOMEONE)

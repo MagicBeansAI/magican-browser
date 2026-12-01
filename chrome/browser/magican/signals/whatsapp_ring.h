@@ -66,6 +66,11 @@ base::DictValue RingEventParams(const RingMessage& message,
                                 std::string_view request_id,
                                 std::string_view call_id);
 
+// The Magican.setWhatsAppRing phase Magician sends once, with the event's
+// callId, when it does not take a Join or Listen (contract §14.2). Not a
+// phase of Magician's ring view; PlanRingApply plans nothing for it.
+inline constexpr char kRingPhaseRefused[] = "refused";
+
 // What the WhatsApp page is told to do (its whatsapp_call_apply message).
 enum class RingApply { kJoin, kListen, kIgnore, kCancel, kLeave };
 
