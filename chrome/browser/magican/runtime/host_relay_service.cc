@@ -1,0 +1,161 @@
+// Copyright 2026 The Chromium Authors
+// Use of this source code is governed by a BSD-style license that can be
+// found in the LICENSE file.
+
+#include "chrome/browser/magican/runtime/host_relay_service.h"
+
+#include <fcntl.h>
+#include <unistd.h>
+
+#include <memory>
+#include <optional>
+#include <utility>
+
+#include "base/callback_list.h"
+#include "base/files/file_path.h"
+#include "base/files/scoped_file.h"
+#include "base/functional/bind.h"
+#include "base/location.h"
+#include "base/logging.h"
+#include "base/no_destructor.h"
+#include "base/posix/eintr_wrapper.h"
+#include "base/task/thread_pool.h"
+#include "base/threading/scoped_blocking_call.h"
+#include "base/threading/thread.h"
+#include "chrome/browser/lifetime/termination_notification.h"
+#include "chrome/browser/magican/runtime/container_runtime.h"
+#include "chrome/browser/magican/runtime/host_relay_session.h"
+#include "chrome/browser/magican/runtime/lifecycle_owner.h"
+#include "chrome/browser/magican/runtime/runtime_facts.h"
+#include "chrome/browser/magican/runtime/runtime_paths.h"
+
+namespace magican::runtime {
+namespace {
+
+// monitor()'s condition (container_host_relay.rs:176-178): the gateway is
+// on, the stack is managed and the engine is local. The browser also needs
+// the owner marker, a container placement (not the native install) and a
+// magician.toml, without which Tauri has no runtime yet. Blocking.
+std::optional<RelayTarget> CurrentRelayTarget() {
+  base::ScopedBlockingCall blocking(FROM_HERE, base::BlockingType::MAY_BLOCK);
+  const RuntimeFacts facts = ReadRuntimeFacts();
+  if (!facts.config_file_exists || facts.placement() != Placement::kContainer ||
+      !facts.config.host_gateway_enabled ||
+      !BrowserOwnsRuntimeLifecycle(SupportDirectory(facts.home))) {
+    return std::nullopt;
+  }
+  const ContainerTool tool = DetectContainerTool();
+  base::FilePath program = ResolveToolProgram(tool);
+  if (program.empty()) {
+    return std::nullopt;
+  }
+  return RelayTarget(std::move(program), facts.config.container_name);
+}
+
+void RelayMain(base::ScopedFD wake_read) {
+  // D3: Tauri skips its relay when it is not the owner, and the browser
+  // runs one only when it is. The marker changes only with both apps
+  // stopped (runbook), so a browser that is not the owner never relays.
+  {
+    base::ScopedBlockingCall blocking(FROM_HERE, base::BlockingType::MAY_BLOCK);
+    if (!BrowserOwnsRuntimeLifecycle(SupportDirectory(HomeDirectory()))) {
+      return;
+    }
+  }
+  RunHostRelayLoop(wake_read.get(), base::BindRepeating(&CurrentRelayTarget));
+}
+
+// Joins the relay thread off the UI thread, which may not join.
+void DeleteThreadSoon(std::unique_ptr<base::Thread> thread) {
+  if (!thread) {
+    return;
+  }
+  base::ThreadPool::CreateSequencedTaskRunner(
+      {base::MayBlock(), base::TaskShutdownBehavior::CONTINUE_ON_SHUTDOWN,
+       base::WithBaseSyncPrimitives(), base::TaskPriority::BEST_EFFORT})
+      ->DeleteSoon(FROM_HERE, std::move(thread));
+}
+
+// The relay thread and its wake pipe, as G2's SettingsServer
+// (settings_server.cc:281-371).
+class HostRelay {
+ public:
+  static std::unique_ptr<HostRelay> Start();
+
+  HostRelay(const HostRelay&) = delete;
+  HostRelay& operator=(const HostRelay&) = delete;
+
+  ~HostRelay() {
+    // A byte in the pipe ends every poll() in the loop. The session then
+    // closes the exec's stdin and kills it, on the relay thread.
+    if (wake_write_.is_valid()) {
+      const char byte = 0;
+      const ssize_t wrote = HANDLE_EINTR(write(wake_write_.get(), &byte, 1));
+      (void)wrote;
+    }
+    // Closing wake_write_ after this is a second wake (POLLHUP).
+    DeleteThreadSoon(std::move(thread_));
+  }
+
+ private:
+  HostRelay() = default;
+
+  std::unique_ptr<base::Thread> thread_;
+  base::ScopedFD wake_write_;
+};
+
+std::unique_ptr<HostRelay> HostRelay::Start() {
+  int pipe_fds[2] = {-1, -1};
+  if (pipe(pipe_fds) != 0) {
+    PLOG(ERROR) << "magican relay: wake pipe";
+    return nullptr;
+  }
+  base::ScopedFD wake_read(pipe_fds[0]);
+  // make_unique cannot call the private constructor.
+  std::unique_ptr<HostRelay> relay(new HostRelay());
+  relay->wake_write_.reset(pipe_fds[1]);
+  fcntl(relay->wake_write_.get(), F_SETFD, FD_CLOEXEC);
+  fcntl(wake_read.get(), F_SETFD, FD_CLOEXEC);
+  relay->thread_ = std::make_unique<base::Thread>("MagicanHostRelay");
+  if (!relay->thread_->Start()) {
+    relay->thread_.reset();
+    relay->wake_write_.reset();
+    return nullptr;
+  }
+  relay->thread_->task_runner()->PostTask(
+      FROM_HERE, base::BindOnce(&RelayMain, std::move(wake_read)));
+  return relay;
+}
+
+struct Service {
+  std::unique_ptr<HostRelay> relay;
+  base::CallbackListSubscription on_terminating;
+};
+
+std::unique_ptr<Service>& Slot() {
+  static base::NoDestructor<std::unique_ptr<Service>> slot;
+  return *slot;
+}
+
+void Stop() {
+  Slot().reset();
+}
+
+}  // namespace
+
+void MaybeStartHostRelay() {
+  if (Slot()) {
+    return;
+  }
+  std::unique_ptr<HostRelay> relay = HostRelay::Start();
+  if (!relay) {
+    return;
+  }
+  auto service = std::make_unique<Service>();
+  service->relay = std::move(relay);
+  service->on_terminating =
+      browser_shutdown::AddAppTerminatingCallback(base::BindOnce(&Stop));
+  Slot() = std::move(service);
+}
+
+}  // namespace magican::runtime

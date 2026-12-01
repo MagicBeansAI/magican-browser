@@ -46,9 +46,12 @@ source_set("core") {
   ]
 }
 
-# The service and the WebUI seam (D1). Started from the setup WebUI.
+# The service and the WebUI seam (D1), started from the setup WebUI, and
+# the container host relay, started by chrome_browser_main.cc.
 source_set("runtime") {
   sources = [
+    "host_relay_service.cc",
+    "host_relay_service.h",
     "lifecycle_message_handler.cc",
     "lifecycle_message_handler.h",
     "runtime_lifecycle_service.cc",
@@ -61,6 +64,7 @@ source_set("runtime") {
     "//url",
   ]
   deps = [
+    "//chrome/browser/lifetime:termination_notification",
     "//chrome/browser/magican/settings:core",
     "//net",
     "//services/network/public/cpp",

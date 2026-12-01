@@ -246,6 +246,7 @@
 
 #if BUILDFLAG(IS_MAC)
 #include "chrome/browser/magican/credential/credential_service.h"
+#include "chrome/browser/magican/runtime/host_relay_service.h"
 #include "chrome/browser/magican/settings/settings_service.h"
 #endif
 
@@ -1756,6 +1757,9 @@ void ChromeBrowserMainParts::PostBrowserStart() {
   // Credentialed fetch and TCC status. The host-gateway listener, when this
   // branch has it, starts after this call.
   magican::credential::MaybeStartCredentialBridge();
+  // The managed container's host relay. It stays idle unless the
+  // runtime-lifecycle owner marker names the browser.
+  magican::runtime::MaybeStartHostRelay();
 #endif
 
 #if BUILDFLAG(ENABLE_PROCESS_SINGLETON)
