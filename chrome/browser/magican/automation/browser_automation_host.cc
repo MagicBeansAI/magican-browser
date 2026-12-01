@@ -9,6 +9,7 @@
 #include <utility>
 
 #include "base/functional/bind.h"
+#include "base/logging.h"
 #include "base/notreached.h"
 #include "base/strings/strcat.h"
 #include "base/strings/utf_string_conversions.h"
@@ -16,6 +17,7 @@
 #include "base/version_info/version_info.h"
 #include "chrome/browser/browser_process.h"
 #include "chrome/browser/magican/automation/cookie_scope.h"
+#include "chrome/browser/magican/automation/rendering_probe.h"
 #include "chrome/browser/magican/automation/surface_title.h"
 #include "chrome/browser/magican/automation/tab_attachment.h"
 #include "chrome/browser/magican/automation/url_policy.h"
@@ -47,6 +49,11 @@
 namespace magican::automation {
 
 namespace {
+
+// The periodic in-window check (background.js:867), and how long the first
+// probe after an attach waits for the session's focus emulation.
+constexpr base::TimeDelta kRecheckInterval = base::Seconds(30);
+constexpr base::TimeDelta kFirstProbeDelay = base::Seconds(1);
 
 // A window of its own is this size (automation_surface.js:25).
 constexpr int kOwnWindowWidth = 1280;
@@ -398,27 +405,21 @@ content::WebContents* BrowserAutomationHost::OpenInNewSurface(
     if (group && place) {
       surfaces_[lane] = {place->first->GetSessionID(), group,
                          /*in_owner_window=*/true};
+      // The extension rechecked in-window tasks every 30 s
+      // (background.js:849, :867).
+      if (!recheck_timer_.IsRunning()) {
+        recheck_timer_.Start(
+            FROM_HERE, kRecheckInterval,
+            base::BindRepeating(&BrowserAutomationHost::RecheckInWindowLanes,
+                                base::Unretained(this)));
+      }
     }
     return contents;
   }
 
-  // own_window_group: a 1280x800 window of its own that does not take focus,
-  // its tabs grouped.
-  if (GetBrowserWindowCreationStatusForProfile(*profile) !=
-      BrowserWindowInterface::CreationStatus::kOk) {
-    return nullptr;
-  }
-  BrowserWindowCreateParams create_params(BrowserWindowInterface::TYPE_NORMAL,
-                                          *profile,
-                                          /*from_user_gesture=*/false);
-  // Only the size is the extension's (windows.create with width and height,
-  // automation_surface.js:25); the browser places the window.
-  create_params.initial_bounds =
-      gfx::Rect(0, 0, kOwnWindowWidth, kOwnWindowHeight);
-  create_params.initial_origin_specified =
-      BrowserWindowCreateParams::ValueSpecified::kUnspecified;
-  BrowserWindowInterface* window =
-      CreateBrowserWindow(std::move(create_params));
+  // own_window_group: a window of its own that does not take focus, its tabs
+  // grouped.
+  BrowserWindowInterface* window = CreateOwnWindow(profile);
   if (!window) {
     return nullptr;
   }
@@ -579,8 +580,116 @@ bool BrowserAutomationHost::CloseTab(TabKey tab) {
 std::unique_ptr<TabChannel> BrowserAutomationHost::Attach(
     const TabTarget& target,
     TabChannelClient* client) {
-  return TabAttachment::Create(
-      content::DevToolsAgentHost::GetForId(target.target_id), client);
+  const TabKey tab = target.tab;
+  std::unique_ptr<TabAttachment> attachment = TabAttachment::Create(
+      content::DevToolsAgentHost::GetForId(target.target_id), client,
+      base::BindOnce(&BrowserAutomationHost::OnDetached,
+                     weak_factory_.GetWeakPtr(), tab));
+  if (!attachment) {
+    return nullptr;
+  }
+  if (++attached_[tab] == 1) {
+    // The extension probed an in-window tab right after attaching to it, its
+    // focus emulation on (background.js:1547-1558). The session sends that
+    // emulation in its bootstrap right after this returns, so the probe
+    // waits a moment for it.
+    if (std::optional<std::string> lane = registry_.LaneOf(tab)) {
+      base::SingleThreadTaskRunner::GetCurrentDefault()->PostDelayedTask(
+          FROM_HERE,
+          base::BindOnce(&BrowserAutomationHost::ProbeLane,
+                         weak_factory_.GetWeakPtr(), *lane),
+          kFirstProbeDelay);
+    }
+  }
+  return attachment;
+}
+
+void BrowserAutomationHost::OnDetached(TabKey tab) {
+  auto it = attached_.find(tab);
+  if (it != attached_.end() && --it->second <= 0) {
+    attached_.erase(it);
+  }
+}
+
+BrowserWindowInterface* BrowserAutomationHost::CreateOwnWindow(
+    Profile* profile) {
+  if (GetBrowserWindowCreationStatusForProfile(*profile) !=
+      BrowserWindowInterface::CreationStatus::kOk) {
+    return nullptr;
+  }
+  BrowserWindowCreateParams create_params(BrowserWindowInterface::TYPE_NORMAL,
+                                          *profile,
+                                          /*from_user_gesture=*/false);
+  // Only the size is the extension's (windows.create with width and height,
+  // automation_surface.js:25); the browser places the window.
+  create_params.initial_bounds =
+      gfx::Rect(0, 0, kOwnWindowWidth, kOwnWindowHeight);
+  create_params.initial_origin_specified =
+      BrowserWindowCreateParams::ValueSpecified::kUnspecified;
+  return CreateBrowserWindow(std::move(create_params));
+}
+
+void BrowserAutomationHost::ProbeLane(const std::string& lane) {
+  BrowserWindowInterface* window = LiveSurfaceWindow(lane);
+  if (!window || !surfaces_[lane].in_owner_window || !surfaces_[lane].group) {
+    return;
+  }
+  // One of the lane's tabs in its group with a client attached, as the
+  // extension probed only attached tabs (automation_surface.js:240-244).
+  const tab_groups::TabGroupId group = *surfaces_[lane].group;
+  for (TabKey key : registry_.OwnedTabs(lane)) {
+    tabs::TabInterface* tab = tabs::TabHandle(key).Get();
+    if (!attached_.contains(key) || !tab ||
+        tab->GetBrowserWindowInterface() != window ||
+        tab->GetGroup() != group) {
+      continue;
+    }
+    ProbeRendering(tab->GetContents(),
+                   base::BindOnce(&BrowserAutomationHost::OnProbed,
+                                  weak_factory_.GetWeakPtr(), lane));
+    return;
+  }
+}
+
+void BrowserAutomationHost::OnProbed(const std::string& lane, bool renders) {
+  if (!renders) {
+    MoveLaneToOwnWindow(lane);
+  }
+}
+
+void BrowserAutomationHost::RecheckInWindowLanes() {
+  std::vector<std::string> lanes;
+  for (const auto& [lane, surface] : surfaces_) {
+    if (surface.in_owner_window) {
+      lanes.push_back(lane);
+    }
+  }
+  for (const std::string& lane : lanes) {
+    ProbeLane(lane);
+  }
+}
+
+void BrowserAutomationHost::MoveLaneToOwnWindow(const std::string& lane) {
+  BrowserWindowInterface* from = LiveSurfaceWindow(lane);
+  Profile* profile = AutomationProfile();
+  if (!from || !profile || !surfaces_[lane].in_owner_window ||
+      !surfaces_[lane].group) {
+    return;
+  }
+  const tab_groups::TabGroupId group = *surfaces_[lane].group;
+  BrowserWindowInterface* to = CreateOwnWindow(profile);
+  if (!to) {
+    return;
+  }
+  // The whole group moves, its name and colour with it, as
+  // moveSessionToOwnWindow regrouped the tabs (automation_surface.js:212-228,
+  // browser_commands.cc:474-475).
+  to->GetTabStripModel()->InsertDetachedTabGroupAt(
+      from->GetTabStripModel()->DetachTabGroupForInsertion(group), 0);
+  to->GetWindow()->ShowInactive();
+  surfaces_[lane] = {to->GetSessionID(), group, /*in_owner_window=*/false};
+  LOG(WARNING) << "magican automation: a task moved to its own window: its "
+                  "page stopped rendering in the background";
 }
 
 void BrowserAutomationHost::Watch(TabKey tab, content::WebContents* contents) {

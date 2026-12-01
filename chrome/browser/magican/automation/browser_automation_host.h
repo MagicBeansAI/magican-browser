@@ -16,6 +16,7 @@
 #include "base/memory/raw_ptr.h"
 #include "base/memory/weak_ptr.h"
 #include "base/scoped_observation.h"
+#include "base/timer/timer.h"
 #include "chrome/browser/magican/automation/automation_session.h"
 #include "chrome/browser/magican/automation/lane_registry.h"
 #include "chrome/browser/profiles/profile.h"
@@ -109,6 +110,18 @@ class BrowserAutomationHost : public AutomationHost,
   // Renames the lane's group from its label and pushed status.
   void RetitleGroup(const std::string& lane);
 
+  // A 1280x800 normal window of the profile, not shown yet.
+  BrowserWindowInterface* CreateOwnWindow(Profile* profile);
+  // An attachment to `tab` went away.
+  void OnDetached(TabKey tab);
+  // The background-rendering check (rendering_probe.h) of an `in_window`
+  // lane, on one of its attached tabs; a lane that fails moves to a window of
+  // its own (automation_surface.js:212-248).
+  void ProbeLane(const std::string& lane);
+  void OnProbed(const std::string& lane, bool renders);
+  void RecheckInWindowLanes();
+  void MoveLaneToOwnWindow(const std::string& lane);
+
   // The one profile automation works in: the original profile of the
   // startup (last used) profile, chosen once when the host is created, or on
   // first use if none was loaded then. It is pinned by path, so when macOS
@@ -146,6 +159,9 @@ class BrowserAutomationHost : public AutomationHost,
   // Popups from owned tabs not yet in a tab strip; each knows its opener.
   std::vector<std::unique_ptr<PendingPopupWatcher>> pending_popups_;
   std::map<std::string, LaneSurface> surfaces_;
+  // Live client attachments per tab.
+  std::map<TabKey, int> attached_;
+  base::RepeatingTimer recheck_timer_;
   base::WeakPtrFactory<BrowserAutomationHost> weak_factory_{this};
 };
 

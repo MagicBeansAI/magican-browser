@@ -43,7 +43,8 @@ bool MayAttachToEmbedder(content::RenderFrameHost* frame) {
 // static
 std::unique_ptr<TabAttachment> TabAttachment::Create(
     scoped_refptr<content::DevToolsAgentHost> agent_host,
-    TabChannelClient* client) {
+    TabChannelClient* client,
+    base::OnceClosure on_destroyed) {
   if (!agent_host) {
     return nullptr;
   }
@@ -53,6 +54,7 @@ std::unique_ptr<TabAttachment> TabAttachment::Create(
     attachment->agent_host_ = nullptr;
     return nullptr;
   }
+  attachment->on_destroyed_ = std::move(on_destroyed);
   return attachment;
 }
 
@@ -66,6 +68,9 @@ TabAttachment::~TabAttachment() {
   if (agent_host_) {
     // Content dispatches child detach events to this client during the call.
     agent_host_->DetachClient(this);
+  }
+  if (on_destroyed_) {
+    std::move(on_destroyed_).Run();
   }
 }
 
