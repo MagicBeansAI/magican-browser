@@ -25,10 +25,10 @@ constexpr SignedClient kSignedClients[] = {
     // so it may say hello as either client.
     {"com.magicbeans.magician", "magician"},
     {"com.magicbeans.magician", "magicvault"},
-    // agent-browser's executable. Unverified: the vendored build's signing
-    // identifier is set where Magician signs it (codesign's default for a
-    // bare executable is its file name). C1 to confirm with G.
-    {"agent-browser", "agent-browser"},
+    // agent-browser's executable, signed with this identifier and our Team
+    // ID (P1 exit G3, C1 decision 2 Dec 00:10; the skillshub Makefile signs
+    // it, X2).
+    {"ai.magicbeans.magican.agent-browser", "agent-browser"},
 };
 
 }  // namespace
