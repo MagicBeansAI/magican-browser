@@ -92,6 +92,8 @@ TEST(MagicanMethodPolicyTest, IgnoringInputIsDenied) {
             ClassifySessionMethod("Input.setIgnoreInputEvents"));
   EXPECT_EQ(SessionAction::kDenied,
             ClassifySessionMethod("Overlay.setInspectMode"));
+  EXPECT_EQ(SessionAction::kDenied,
+            ClassifySessionMethod("Page.waitForDebugger"));
 }
 
 TEST(MagicanMethodPolicyTest, BrowserMethodsAreDeniedOnSessions) {

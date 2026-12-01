@@ -59,6 +59,12 @@ constexpr auto kDeniedOnSessions = base::MakeFixedFlatSet<std::string_view>({
     // and stays on (inspect_tools.cc:273-302). No client uses the Overlay
     // domain.
     "Overlay.setInspectMode",
+    // Runs a nested loop that ignores input and pauses every page of the
+    // renderer process, the user's own tabs included, until
+    // Runtime.runIfWaitingForDebugger; detaching does not release it
+    // (web_dev_tools_agent_impl.cc:197-208, :251-276,
+    // scoped_page_pauser.cc:62-71). No client uses it.
+    "Page.waitForDebugger",
     // Cookie scope B2: wipe every cookie the user has, on any session
     // (network_handler.cc, storage_handler.cc:491-505).
     "Network.clearBrowserCookies",
