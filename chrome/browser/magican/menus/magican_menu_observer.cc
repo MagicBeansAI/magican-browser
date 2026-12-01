@@ -32,6 +32,9 @@ void FillTabFields(content::WebContents* contents, MenuClick& click) {
   if (!contents) {
     return;
   }
+  // A menu inside a guest (the PDF viewer) still belongs to the tab around
+  // it, which is the `tab` the extension got.
+  contents = contents->GetOutermostWebContents();
   click.tab_title = contents->GetTitle();
   click.tab_url = contents->GetLastCommittedURL();
   const SessionID tab_id = sessions::SessionTabHelper::IdForTab(contents);

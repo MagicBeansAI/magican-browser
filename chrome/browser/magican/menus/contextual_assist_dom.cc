@@ -148,12 +148,19 @@ void ProbeAllFrames(content::WebContents* contents,
   // chrome.webNavigation.getAllFrames lists the tab's frames, main frame
   // first (contextual_assist_background.js:26-37). ForEachRenderFrameHost
   // walks the same tree from the main frame down.
+  // Inner WebContents (guest views) are other "tabs" to the extension API,
+  // so their frames are skipped.
+  using Action = content::RenderFrameHost::FrameIterationAction;
   std::vector<content::RenderFrameHost*> frames;
-  contents->GetPrimaryMainFrame()->ForEachRenderFrameHost(
-      [&frames](content::RenderFrameHost* frame) {
+  contents->GetPrimaryMainFrame()->ForEachRenderFrameHostWithAction(
+      [contents, &frames](content::RenderFrameHost* frame) {
+        if (content::WebContents::FromRenderFrameHost(frame) != contents) {
+          return Action::kSkipChildren;
+        }
         if (frame->IsRenderFrameLive() && IsScriptableFrame(*frame)) {
           frames.push_back(frame);
         }
+        return Action::kContinue;
       });
   if (frames.empty()) {
     base::SequencedTaskRunner::GetCurrentDefault()->PostTask(
