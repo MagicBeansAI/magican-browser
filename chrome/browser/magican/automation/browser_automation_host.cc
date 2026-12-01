@@ -5,7 +5,7 @@
 #include "chrome/browser/magican/automation/browser_automation_host.h"
 
 #include <algorithm>
-#include <iterator>
+#include <array>
 #include <utility>
 
 #include "base/functional/bind.h"
@@ -51,14 +51,20 @@ constexpr int kOwnWindowWidth = 1280;
 constexpr int kOwnWindowHeight = 800;
 
 // kGroupColorNames' order, the extension's (automation_surface.js:23).
-constexpr tab_groups::TabGroupColorId kGroupColors[] = {
-    tab_groups::TabGroupColorId::kBlue,   tab_groups::TabGroupColorId::kRed,
-    tab_groups::TabGroupColorId::kYellow, tab_groups::TabGroupColorId::kGreen,
-    tab_groups::TabGroupColorId::kPink,   tab_groups::TabGroupColorId::kPurple,
-    tab_groups::TabGroupColorId::kCyan,   tab_groups::TabGroupColorId::kOrange,
+// A std::array: it is indexed at run time (unsafe-buffers,
+// docs/unsafe_buffers.md).
+constexpr auto kGroupColors = std::to_array<tab_groups::TabGroupColorId>({
+    tab_groups::TabGroupColorId::kBlue,
+    tab_groups::TabGroupColorId::kRed,
+    tab_groups::TabGroupColorId::kYellow,
+    tab_groups::TabGroupColorId::kGreen,
+    tab_groups::TabGroupColorId::kPink,
+    tab_groups::TabGroupColorId::kPurple,
+    tab_groups::TabGroupColorId::kCyan,
+    tab_groups::TabGroupColorId::kOrange,
     tab_groups::TabGroupColorId::kGrey,
-};
-static_assert(std::size(kGroupColors) == kGroupColorNames.size());
+});
+static_assert(kGroupColors.size() == kGroupColorNames.size());
 
 // ⏸ while the run waits for the owner, ✓ when it is done; failure clears the
 // mark (extension_messages.js:392-406).
