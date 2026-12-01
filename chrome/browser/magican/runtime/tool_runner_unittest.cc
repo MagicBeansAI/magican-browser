@@ -4,7 +4,12 @@
 
 #include "chrome/browser/magican/runtime/tool_runner.h"
 
+#include <string>
+
+#include "base/files/file.h"
 #include "base/files/file_path.h"
+#include "base/files/file_util.h"
+#include "base/files/scoped_temp_dir.h"
 #include "base/time/time.h"
 #include "testing/gtest/include/gtest/gtest.h"
 
@@ -65,6 +70,64 @@ TEST(MagicanToolRunner, FirstLineSkipsBlankLines) {
   ToolResult stdout_only;
   stdout_only.out = "\nfrom stdout\n";
   EXPECT_EQ(FirstErrorLine(stdout_only), "from stdout");
+}
+
+TEST(MagicanToolRunner, RunsInTheGivenDirectoryWithAddedEnvironment) {
+  base::ScopedTempDir dir;
+  ASSERT_TRUE(dir.CreateUniqueTempDir());
+  ToolOptions options;
+  options.current_directory = dir.GetPath();
+  options.environment["MAGICAN_TOOL_RUNNER_TEST"] = "set";
+  const ToolResult result =
+      RunToolWith(base::FilePath(kShell),
+                  {"-c", "pwd -P; echo \"$MAGICAN_TOOL_RUNNER_TEST\""},
+                  base::Seconds(30), options);
+  ASSERT_TRUE(result.success());
+  const base::FilePath real = base::MakeAbsoluteFilePath(dir.GetPath());
+  EXPECT_EQ(result.out, real.value() + "\nset\n");
+}
+
+TEST(MagicanToolRunner, LoggedToolAppendsBothStreamsAndBeats) {
+  base::ScopedTempDir dir;
+  ASSERT_TRUE(dir.CreateUniqueTempDir());
+  const base::FilePath log = dir.GetPath().AppendASCII("run.log");
+  ASSERT_TRUE(base::WriteFile(log, "before\n"));
+  base::File file(log, base::File::FLAG_OPEN | base::File::FLAG_APPEND);
+  ASSERT_TRUE(file.IsValid());
+  int beats = 0;
+  const ToolResult result = RunLoggedTool(
+      base::FilePath(kShell), {"-c", "echo out; echo err 1>&2; exit 4"},
+      base::Seconds(30), ToolOptions(), file.GetPlatformFile(),
+      base::Seconds(10), [&beats](base::TimeDelta) { ++beats; });
+  file.Close();
+  EXPECT_TRUE(result.launched);
+  EXPECT_FALSE(result.timed_out);
+  EXPECT_EQ(result.exit_code, 4);
+  EXPECT_TRUE(result.out.empty());
+  // One beat at once, as tokio's first interval tick.
+  EXPECT_EQ(beats, 1);
+  std::string contents;
+  ASSERT_TRUE(base::ReadFileToString(log, &contents));
+  EXPECT_EQ(contents, "before\nout\nerr\n");
+}
+
+TEST(MagicanToolRunner, LoggedToolKillsItsWholeGroupAfterTheTimeout) {
+  base::ScopedTempDir dir;
+  ASSERT_TRUE(dir.CreateUniqueTempDir());
+  const base::FilePath log = dir.GetPath().AppendASCII("run.log");
+  base::File file(log, base::File::FLAG_CREATE | base::File::FLAG_APPEND);
+  ASSERT_TRUE(file.IsValid());
+  const base::TimeTicks start = base::TimeTicks::Now();
+  int beats = 0;
+  // The child shell starts a grandchild in the same group and waits on it.
+  const ToolResult result = RunLoggedTool(
+      base::FilePath(kShell), {"-c", "/bin/sleep 30 & wait"},
+      base::Milliseconds(300), ToolOptions(), file.GetPlatformFile(),
+      base::Milliseconds(100), [&beats](base::TimeDelta) { ++beats; });
+  EXPECT_TRUE(result.launched);
+  EXPECT_TRUE(result.timed_out);
+  EXPECT_GE(beats, 2);
+  EXPECT_LT(base::TimeTicks::Now() - start, base::Seconds(20));
 }
 
 }  // namespace

@@ -64,12 +64,30 @@ bool ReadSome(int fd, std::string& sink, size_t max_output) {
   return true;
 }
 
+// Never CommandLine(argv): that parses `-k`, `-9` and friends as switches.
+base::CommandLine CommandFor(const base::FilePath& program,
+                             const std::vector<std::string>& args) {
+  base::CommandLine command{program};
+  for (const std::string& arg : args) {
+    command.AppendArg(arg);
+  }
+  return command;
+}
+
 }  // namespace
 
 ToolResult RunTool(const base::FilePath& program,
                    const std::vector<std::string>& args,
                    base::TimeDelta timeout,
                    size_t max_output) {
+  return RunToolWith(program, args, timeout, ToolOptions(), max_output);
+}
+
+ToolResult RunToolWith(const base::FilePath& program,
+                       const std::vector<std::string>& args,
+                       base::TimeDelta timeout,
+                       const ToolOptions& tool_options,
+                       size_t max_output) {
   base::ScopedBlockingCall blocking(FROM_HERE, base::BlockingType::MAY_BLOCK);
   ToolResult result;
   if (program.empty() || !program.IsAbsolute()) {
@@ -79,12 +97,10 @@ ToolResult RunTool(const base::FilePath& program,
   if (!MakePipe(out_read, out_write) || !MakePipe(err_read, err_write)) {
     return result;
   }
-  // Never CommandLine(argv): that parses `-k`, `-9` and friends as switches.
-  base::CommandLine command{program};
-  for (const std::string& arg : args) {
-    command.AppendArg(arg);
-  }
+  const base::CommandLine command = CommandFor(program, args);
   base::LaunchOptions options;
+  options.current_directory = tool_options.current_directory;
+  options.environment = tool_options.environment;
   // stdin is /dev/null when it is not remapped (launch_mac.cc).
   options.fds_to_remap.emplace_back(out_write.get(), STDOUT_FILENO);
   options.fds_to_remap.emplace_back(err_write.get(), STDERR_FILENO);
@@ -139,6 +155,55 @@ ToolResult RunTool(const base::FilePath& program,
     return result;
   }
   result.exit_code = exit_code;
+  return result;
+}
+
+ToolResult RunLoggedTool(const base::FilePath& program,
+                         const std::vector<std::string>& args,
+                         base::TimeDelta timeout,
+                         const ToolOptions& tool_options,
+                         int log_fd,
+                         base::TimeDelta heartbeat_every,
+                         base::FunctionRef<void(base::TimeDelta)> heartbeat) {
+  base::ScopedBlockingCall blocking(FROM_HERE, base::BlockingType::MAY_BLOCK);
+  ToolResult result;
+  if (program.empty() || !program.IsAbsolute() || log_fd < 0 ||
+      !heartbeat_every.is_positive()) {
+    return result;
+  }
+  base::LaunchOptions options;
+  options.current_directory = tool_options.current_directory;
+  options.environment = tool_options.environment;
+  options.new_process_group = true;
+  options.fds_to_remap.emplace_back(log_fd, STDOUT_FILENO);
+  options.fds_to_remap.emplace_back(log_fd, STDERR_FILENO);
+  base::Process process =
+      base::LaunchProcess(CommandFor(program, args), options);
+  if (!process.IsValid()) {
+    return result;
+  }
+  result.launched = true;
+  const base::TimeTicks started = base::TimeTicks::Now();
+  const base::TimeTicks deadline = started + timeout;
+  // tokio::time::interval ticks at once, then every period.
+  heartbeat(base::TimeDelta());
+  while (true) {
+    const base::TimeDelta left = deadline - base::TimeTicks::Now();
+    if (!left.is_positive()) {
+      break;
+    }
+    int exit_code = -1;
+    if (process.WaitForExitWithTimeout(std::min(left, heartbeat_every),
+                                       &exit_code)) {
+      result.exit_code = exit_code;
+      return result;
+    }
+    heartbeat(base::TimeTicks::Now() - started);
+  }
+  result.timed_out = true;
+  // The installer leads its own group: its builds go with it.
+  kill(-process.Pid(), SIGKILL);
+  KillAndReap(std::move(process));
   return result;
 }
 

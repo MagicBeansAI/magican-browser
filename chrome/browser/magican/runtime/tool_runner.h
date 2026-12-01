@@ -11,7 +11,9 @@
 #include <string_view>
 #include <vector>
 
+#include "base/environment.h"
 #include "base/files/file_path.h"
+#include "base/functional/function_ref.h"
 #include "base/process/process.h"
 #include "base/time/time.h"
 
@@ -44,6 +46,35 @@ ToolResult RunTool(const base::FilePath& program,
                    const std::vector<std::string>& args,
                    base::TimeDelta timeout,
                    size_t max_output = kMaxToolOutput);
+
+// Where and with what a child runs (P2-02 slice 3: the package installers).
+struct ToolOptions {
+  // Empty keeps the browser's working directory.
+  base::FilePath current_directory;
+  // Set on top of the browser's environment, as tokio's Command::env does.
+  base::EnvironmentMap environment;
+};
+
+// RunTool with `options`.
+ToolResult RunToolWith(const base::FilePath& program,
+                       const std::vector<std::string>& args,
+                       base::TimeDelta timeout,
+                       const ToolOptions& options,
+                       size_t max_output = kMaxToolOutput);
+
+// Runs `program` with stdout and stderr both appended to `log_fd`, stdin from
+// /dev/null, as the leader of a new process group. `heartbeat` runs with the
+// time elapsed every `heartbeat_every` while the child runs. After `timeout`
+// the whole group is killed with SIGKILL and the child is reaped, as
+// SourceProcessGroup's drop does (native_runtime.rs:267-281). `out` and `err`
+// stay empty. Blocking: the caller needs MayBlock and base sync primitives.
+ToolResult RunLoggedTool(const base::FilePath& program,
+                         const std::vector<std::string>& args,
+                         base::TimeDelta timeout,
+                         const ToolOptions& options,
+                         int log_fd,
+                         base::TimeDelta heartbeat_every,
+                         base::FunctionRef<void(base::TimeDelta)> heartbeat);
 
 // SIGKILL, as tokio's kill_on_drop does, then reap; base reaps it later if
 // it is not gone within two seconds. Blocking.
