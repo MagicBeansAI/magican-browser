@@ -18,8 +18,8 @@
 namespace magican::credential {
 namespace {
 
-constexpr char kAccount[] =
-    "0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef";
+constexpr char kDerivedAccount[] =
+    "8f016cdaec80bcbf6973a9d15cf7e77d51c24ab327dcd2a8c778bda89d1b0060";
 constexpr char kBearer[] = "sekret-token";
 constexpr char kSetup[] = "setup-token";
 
@@ -124,8 +124,10 @@ std::string HeaderValue(const OutboundHttp& outbound, std::string_view name) {
   return std::string();
 }
 
-TEST(MagicanCredentialRequest, HandoffBearerIsAttachedAndNotReturned) {
+TEST(MagicanCredentialRequest, KeychainBearerIsAttachedAndNotReturned) {
   MapSource sessions;
+  sessions.items[std::string(kEngineSessionService) + "\n" + kDerivedAccount] =
+      SessionBlob();
   ScriptedTransport transport;
   FixedTcc tcc;
   transport.reply.status = 200;
@@ -134,7 +136,7 @@ TEST(MagicanCredentialRequest, HandoffBearerIsAttachedAndNotReturned) {
                              {"Set-Cookie", "a=b"}};
   transport.reply.body = "pong";
   base::DictValue request = FetchRequest();
-  request.Set("session_encoded", SessionBlob());
+  request.Set("read_session", true);
   base::DictValue headers;
   headers.Set("Accept", "application/json");
   request.Set("headers", std::move(headers));
@@ -153,8 +155,10 @@ TEST(MagicanCredentialRequest, HandoffBearerIsAttachedAndNotReturned) {
   EXPECT_EQ(*response_headers->FindString("content-type"), "application/json");
   EXPECT_EQ(response_headers->FindString("authorization"), nullptr);
   EXPECT_EQ(response_headers->FindString("set-cookie"), nullptr);
-  EXPECT_TRUE(sessions.calls.empty());
   EXPECT_EQ(tcc.calls, 0);
+  ASSERT_EQ(sessions.calls.size(), 1u);
+  EXPECT_EQ(sessions.calls[0].first, kEngineSessionService);
+  EXPECT_EQ(sessions.calls[0].second, kDerivedAccount);
   ASSERT_EQ(transport.calls, 1);
   EXPECT_EQ(transport.last.method, "POST");
   EXPECT_EQ(transport.last.body, "{\"n\":1}");
@@ -166,15 +170,16 @@ TEST(MagicanCredentialRequest, HandoffBearerIsAttachedAndNotReturned) {
 
 TEST(MagicanCredentialRequest, KeychainReadUsesOnlyTheEngineSessionService) {
   MapSource sessions;
-  sessions.items[std::string(kEngineSessionService) + "\n" + kAccount] = SessionBlob();
-  sessions.items[std::string(kEdgeService) + "\n" + kAccount] = "edge-secret";
+  sessions.items[std::string(kEngineSessionService) + "\n" + kDerivedAccount] =
+      SessionBlob();
+  sessions.items[std::string(kEdgeService) + "\n" + kDerivedAccount] =
+      "edge-secret";
   ScriptedTransport transport;
   FixedTcc tcc;
   transport.reply.status = 204;
   transport.reply.body = "";
   base::DictValue request = FetchRequest();
   request.Set("read_session", true);
-  request.Set("account", kAccount);
 
   const std::string json =
       HandleCredentialPayload(Write(std::move(request)), sessions, transport, tcc);
@@ -182,27 +187,35 @@ TEST(MagicanCredentialRequest, KeychainReadUsesOnlyTheEngineSessionService) {
   EXPECT_EQ(json.find("edge-secret"), std::string::npos);
   ASSERT_EQ(sessions.calls.size(), 1u);
   EXPECT_EQ(sessions.calls[0].first, kEngineSessionService);
-  EXPECT_EQ(sessions.calls[0].second, kAccount);
+  EXPECT_EQ(sessions.calls[0].second, kDerivedAccount);
   EXPECT_EQ(HeaderValue(transport.last, "authorization"),
             std::string("Bearer ") + kBearer);
 }
 
-TEST(MagicanCredentialRequest, AdminHandoffAddsTheSetupHeader) {
+TEST(MagicanCredentialRequest, AdminKeychainAddsTheSetupHeader) {
   MapSource sessions;
+  sessions.items[std::string(kEngineSessionService) + "\n" + kDerivedAccount] =
+      SessionBlob();
+  sessions.items[std::string(kSetupAdminService) + "\n" + kDerivedAccount] =
+      SetupBlob();
   ScriptedTransport transport;
   FixedTcc tcc;
   transport.reply.status = 200;
   transport.reply.body = "{\"ok\":true}";
   base::DictValue request = FetchRequest();
   request.Set("admin", true);
-  request.Set("session_encoded", SessionBlob());
-  request.Set("setup_encoded", SetupBlob());
+  request.Set("read_session", true);
+  request.Set("read_setup", true);
 
   const std::string json =
       HandleCredentialPayload(Write(std::move(request)), sessions, transport, tcc);
   EXPECT_EQ(json.find(kBearer), std::string::npos);
   EXPECT_EQ(json.find(kSetup), std::string::npos) << json;
-  EXPECT_TRUE(sessions.calls.empty());
+  ASSERT_EQ(sessions.calls.size(), 2u);
+  EXPECT_EQ(sessions.calls[0].first, kEngineSessionService);
+  EXPECT_EQ(sessions.calls[1].first, kSetupAdminService);
+  EXPECT_EQ(sessions.calls[0].second, kDerivedAccount);
+  EXPECT_EQ(sessions.calls[1].second, kDerivedAccount);
   EXPECT_EQ(HeaderValue(transport.last, kSetupTokenHeader), kSetup);
   EXPECT_EQ(HeaderValue(transport.last, "authorization"),
             std::string("Bearer ") + kBearer);
@@ -217,13 +230,18 @@ TEST(MagicanCredentialRequest, AdminWithoutASetupTokenDoesNotFetch) {
   const base::DictValue dict = Parse(
       HandleCredentialPayload(Write(std::move(request)), sessions, transport, tcc));
   EXPECT_FALSE(dict.FindBool("ok").value_or(true));
+  EXPECT_EQ(*dict.FindString("error"),
+            "This Magician server's setup token is required");
   EXPECT_EQ(transport.calls, 0);
-  EXPECT_TRUE(sessions.calls.empty());
+  ASSERT_EQ(sessions.calls.size(), 1u);
+  EXPECT_EQ(sessions.calls[0].first, kSetupAdminService);
+  EXPECT_EQ(sessions.calls[0].second, kDerivedAccount);
 }
 
 TEST(MagicanCredentialRequest, SetupReadDoesNotTouchEdgeOrIdentity) {
   MapSource sessions;
-  sessions.items[std::string(kSetupAdminService) + "\n" + kAccount] = SetupBlob();
+  sessions.items[std::string(kSetupAdminService) + "\n" + kDerivedAccount] =
+      SetupBlob();
   ScriptedTransport transport;
   FixedTcc tcc;
   transport.reply.status = 200;
@@ -231,10 +249,10 @@ TEST(MagicanCredentialRequest, SetupReadDoesNotTouchEdgeOrIdentity) {
   base::DictValue request = FetchRequest();
   request.Set("admin", true);
   request.Set("read_setup", true);
-  request.Set("account", kAccount);
   HandleCredentialPayload(Write(std::move(request)), sessions, transport, tcc);
   ASSERT_EQ(sessions.calls.size(), 1u);
   EXPECT_EQ(sessions.calls[0].first, kSetupAdminService);
+  EXPECT_EQ(sessions.calls[0].second, kDerivedAccount);
   EXPECT_NE(sessions.calls[0].first, kEdgeService);
   EXPECT_NE(sessions.calls[0].first, kMacosIdentityService);
   EXPECT_NE(sessions.calls[0].first, kAndroidOwnerService);
@@ -263,8 +281,10 @@ TEST(MagicanCredentialRequest, WrongOriginHandoffIsNotSent) {
   blob.Set("version", 1);
   blob.Set("origin", "https://other.example");
   blob.Set("token", kBearer);
+  sessions.items[std::string(kEngineSessionService) + "\n" + kDerivedAccount] =
+      Write(std::move(blob));
   base::DictValue request = FetchRequest();
-  request.Set("session_encoded", Write(std::move(blob)));
+  request.Set("read_session", true);
   const std::string json =
       HandleCredentialPayload(Write(std::move(request)), sessions, transport, tcc);
   EXPECT_EQ(json.find(kBearer), std::string::npos);
@@ -294,23 +314,37 @@ TEST(MagicanCredentialRequest, StoreFailureStillFetchesWithoutABearer) {
   transport.reply.body = "ok";
   base::DictValue request = FetchRequest();
   request.Set("read_session", true);
-  request.Set("account", kAccount);
   HandleCredentialPayload(Write(std::move(request)), sessions, transport, tcc);
   ASSERT_EQ(transport.calls, 1);
   EXPECT_TRUE(HeaderValue(transport.last, "authorization").empty());
   EXPECT_EQ(sessions.calls[0].first, kEngineSessionService);
+  EXPECT_EQ(sessions.calls[0].second, kDerivedAccount);
 }
 
-TEST(MagicanCredentialRequest, NonAdminSetupMaterialIsMalformed) {
+TEST(MagicanCredentialRequest, RawSecretKeysAreMalformed) {
   MapSource sessions;
+  sessions.items[std::string(kEngineSessionService) + "\n" + kDerivedAccount] =
+      SessionBlob();
   ScriptedTransport transport;
   FixedTcc tcc;
-  base::DictValue request = FetchRequest();
-  request.Set("setup_encoded", SetupBlob());
-  const std::string json =
-      HandleCredentialPayload(Write(std::move(request)), sessions, transport, tcc);
-  EXPECT_EQ(json.find(kSetup), std::string::npos);
+  for (const char* key : {"session_encoded", "setup_encoded", "account"}) {
+    base::DictValue request = FetchRequest();
+    request.Set("read_session", true);
+    const std::string secret = std::string(key) == "session_encoded"
+                                   ? SessionBlob()
+                                   : std::string(key) == "account"
+                                         ? std::string(kDerivedAccount)
+                                         : SetupBlob();
+    request.Set(key, secret);
+    const std::string json = HandleCredentialPayload(
+        Write(std::move(request)), sessions, transport, tcc);
+    EXPECT_EQ(json.find(kSetup), std::string::npos) << key;
+    EXPECT_EQ(json.find(kBearer), std::string::npos) << key;
+    EXPECT_EQ(json.find(kDerivedAccount), std::string::npos) << key;
+    EXPECT_FALSE(Parse(json).FindBool("ok").value_or(true)) << key;
+  }
   EXPECT_EQ(transport.calls, 0);
+  EXPECT_TRUE(sessions.calls.empty());
 }
 
 TEST(MagicanCredentialRequest, OversizeBodyDoesNotFetch) {
