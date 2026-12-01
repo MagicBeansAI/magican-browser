@@ -251,6 +251,7 @@ LaneRegistry::CloseResult LaneRegistry::CloseLane(const std::string& lane,
 
 std::string LaneRegistry::GrantLane(const std::string& lane) {
   revoked_lanes_.erase(lane);
+  ended_runs_.erase(lane);
   auto [it, inserted] = lane_tokens_.try_emplace(lane);
   if (inserted) {
     it->second = MintToken();
@@ -260,6 +261,7 @@ std::string LaneRegistry::GrantLane(const std::string& lane) {
 
 bool LaneRegistry::RevokeLane(const std::string& lane) {
   revoked_lanes_.insert(lane);
+  ended_runs_.erase(lane);
   return lane_tokens_.erase(lane) > 0;
 }
 

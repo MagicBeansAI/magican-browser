@@ -867,6 +867,7 @@ void AutomationSession::CloseLane(int id, const base::DictValue& params) {
   // (contract v1 §4.4, §4.5, amendments 2 and 3). A lane closing its own
   // tabs keeps it.
   if (control_only_) {
+    host_->registry().EndRun(*lane);
     host_->registry().observers().ClearStatus(*lane);
     host_->EndLanePresentation(*lane);
     // The observer gets traceEnd after every earlier frame, then closes
@@ -989,9 +990,10 @@ void AutomationSession::SetLaneStatus(int id, const base::DictValue& params) {
               "escalation and inputType must be strings");
     return;
   }
-  // An ungranted lane stores nothing, so a race with closeLane or
-  // revokeLane is harmless.
-  if (host_->registry().IsGranted(*lane)) {
+  // An ungranted lane, or one whose run Magician closed, stores nothing: a
+  // final status that races Magician's closeLane cannot outlive the run
+  // (contract v1 §4.5).
+  if (host_->registry().RunIsOpen(*lane)) {
     LaneStatus lane_status;
     lane_status.lane = *lane;
     lane_status.execution_id = *execution_id;

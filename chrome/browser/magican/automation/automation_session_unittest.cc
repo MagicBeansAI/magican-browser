@@ -1635,6 +1635,33 @@ TEST_F(MagicanAutomationSessionTest, CloseLaneRefusesAWrongKeepTabs) {
   EXPECT_TRUE(host_.registry().IsOwned("thread-1", 2));
 }
 
+// Contract v1 §4.5 (wire r3, I-1): a final status that arrives after
+// Magician's closeLane is not stored; the next grantLane opens a new run.
+TEST_F(MagicanAutomationSessionTest, StatusAfterMagiciansCloseLaneIsDropped) {
+  host_.registry().GrantLane("thread-1");
+  CreateSession(PeerIdentity::Verified("com.magicbeans.magician"));
+  Hello("magician", "null");
+  ASSERT_TRUE(Call(R"({"id":1,"method":"Magican.closeLane",)"
+                   R"("params":{"lane":"thread-1"}})")
+                  .FindDict("result"));
+  ASSERT_TRUE(Call(R"({"id":2,"method":"Magican.setLaneStatus","params":)"
+                   R"({"lane":"thread-1","executionId":"e1",)"
+                   R"("status":"succeeded"}})")
+                  .FindDict("result"));
+  EXPECT_FALSE(host_.registry().observers().GetStatus("thread-1"));
+
+  ASSERT_TRUE(Call(R"({"id":3,"method":"Magican.grantLane",)"
+                   R"("params":{"lane":"thread-1"}})")
+                  .FindDict("result"));
+  ASSERT_TRUE(Call(R"({"id":4,"method":"Magican.setLaneStatus","params":)"
+                   R"({"lane":"thread-1","executionId":"e2",)"
+                   R"("status":"running"}})")
+                  .FindDict("result"));
+  ASSERT_TRUE(host_.registry().observers().GetStatus("thread-1"));
+  EXPECT_EQ("e2",
+            host_.registry().observers().GetStatus("thread-1")->execution_id);
+}
+
 // A Magician connection with a lane is scoped: it closes only its own lane.
 TEST_F(MagicanAutomationSessionTest, ScopedMagicianClosesOnlyItsLane) {
   host_.AddTab(2, "https://b.example/");

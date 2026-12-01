@@ -129,6 +129,13 @@ class LaneRegistry {
   bool IsGranted(const std::string& lane) const {
     return lane_tokens_.contains(lane);
   }
+  // Magician's closeLane ended the lane's run: pushed status is ignored
+  // until the next GrantLane opens a new one (contract v1 §4.5).
+  void EndRun(const std::string& lane) { ended_runs_.insert(lane); }
+  // Granted, and its run not ended.
+  bool RunIsOpen(const std::string& lane) const {
+    return IsGranted(lane) && !ended_runs_.contains(lane);
+  }
   // `token` may be null (none presented). Compared in constant time.
   LaneAdmission AdmitLane(const std::string& lane,
                           const std::string* token) const;
@@ -176,6 +183,9 @@ class LaneRegistry {
   // connections, and a revocation must outlive the grant.
   std::map<std::string, std::string> lane_tokens_;
   std::set<std::string> revoked_lanes_;
+  // Granted lanes whose run Magician closed; cleared by GrantLane and
+  // RevokeLane.
+  std::set<std::string> ended_runs_;
   std::vector<UnscopedGrant> unscoped_grants_;
   bool unscoped_granted_ = false;
   LaneObservers observers_;
