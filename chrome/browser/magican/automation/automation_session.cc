@@ -1189,9 +1189,15 @@ void AutomationSession::ReplyControl(
   SendResult(id, std::move(result).value());
 }
 
+void AutomationSession::OnClientReadEnded() {
+  client_gone_ = true;
+  LeaveControlSessions();
+}
+
 bool AutomationSession::SendControlEvent(std::string_view method,
                                          const base::DictValue& params) {
-  if (closing_ || destroying_ || !hello_done_ || !control_only_) {
+  if (closing_ || destroying_ || client_gone_ || !hello_done_ ||
+      !control_only_) {
     return false;
   }
   SendEvent(method, params.Clone());

@@ -490,6 +490,9 @@ class AutomationServer::Connection {
   // queued on the writer, or still coming back from content), then close.
   void OnReadEnded() {
     hello_timer_.Stop();
+    // A Magician that closed or crashed is no longer a control recipient,
+    // even while its replies drain (Codex fix round 1, I-1).
+    session_->OnClientReadEnded();
     drain_timer_.Start(FROM_HERE, kDrainAfterReadEnd,
                        base::BindOnce(&Connection::CloseAfterPendingWrites,
                                       base::Unretained(this)));

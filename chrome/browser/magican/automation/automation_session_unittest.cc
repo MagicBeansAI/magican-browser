@@ -545,6 +545,25 @@ TEST_F(MagicanAutomationSessionTest, ControlEventsGoToControlConnections) {
   EXPECT_TRUE(host_.control_sessions.empty());
 }
 
+// Codex fix round 1, I-1: a control client that closed its write side is
+// no longer a recipient, even while its replies drain.
+TEST_F(MagicanAutomationSessionTest, AControlClientAtEofLeavesAtOnce) {
+  CreateSession(PeerIdentity::Verified("com.magicbeans.magician"));
+  Hello("magician", "null");
+  ASSERT_EQ(1u, host_.control_sessions.size());
+  session_->OnClientReadEnded();
+  EXPECT_TRUE(host_.control_sessions.empty());
+  received_.clear();
+  EXPECT_FALSE(session_->SendControlEvent("Magican.saveSelectionToNotes",
+                                          base::DictValue()));
+  EXPECT_TRUE(received_.empty());
+  // A message read before the EOF still gets its reply.
+  EXPECT_TRUE(
+      Call(R"({"id":9,"method":"Browser.getVersion"})").FindDict("result"));
+  session_.reset();
+  EXPECT_TRUE(host_.control_sessions.empty());
+}
+
 // Swap r1 (Codex) I2: a probe still pending when the connection becomes an
 // observer is settled first; its late reply is dropped.
 TEST_F(MagicanAutomationSessionTest, PendingAssistIsSettledBeforeObserving) {
