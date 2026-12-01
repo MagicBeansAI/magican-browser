@@ -6,6 +6,24 @@ import("//build/config/mac/rules.gni")
 
 assert(is_mac)
 
+declare_args() {
+  # Directory containing the Magician unified UI and desktop Vite outputs,
+  # staged as ui/ and orb/. An empty value keeps the slice 1 app usable.
+  magican_helper_assets_dir = ""
+}
+
+bundle_data("desktop_bridge") {
+  sources = [ "resources/desktop_bridge.js" ]
+  outputs = [ "{{bundle_resources_dir}}/{{source_file_part}}" ]
+}
+
+if (magican_helper_assets_dir != "") {
+  bundle_data("desktop_assets") {
+    sources = [ magican_helper_assets_dir ]
+    outputs = [ "{{bundle_resources_dir}}/desktop-helpers" ]
+  }
+}
+
 source_set("ipc") {
   sources = [
     "socket.cc",
@@ -33,9 +51,25 @@ source_set("supervisor") {
 mac_app_bundle("helper_app") {
   output_name = "Magican Helper"
   info_plist = "Info.plist"
-  sources = [ "helper_main_mac.mm" ]
-  deps = [ ":ipc" ]
-  frameworks = [ "AppKit.framework" ]
+  sources = [
+    "helper_main_mac.mm",
+    "surface_assets_mac.h",
+    "surface_assets_mac.mm",
+    "surfaces_mac.h",
+    "surfaces_mac.mm",
+  ]
+  deps = [
+    ":ipc",
+    "//url",
+  ]
+  frameworks = [
+    "AppKit.framework",
+    "WebKit.framework",
+  ]
+  bundle_deps = [ ":desktop_bridge" ]
+  if (magican_helper_assets_dir != "") {
+    bundle_deps += [ ":desktop_assets" ]
+  }
 
   if (is_component_build) {
     # Resolve the same component libraries from either the build output
