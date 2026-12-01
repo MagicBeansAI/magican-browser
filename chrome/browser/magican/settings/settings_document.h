@@ -7,6 +7,7 @@
 
 #include <stddef.h>
 
+#include <optional>
 #include <string>
 #include <string_view>
 
@@ -68,9 +69,9 @@ base::expected<std::string, DocumentError> SettingsForCaller(
 // malformed settings. Callers validate the resulting filesystem path.
 std::string ReadRuntimeRoot(std::string_view on_disk);
 
-// Fields the host routes read. Missing file, a malformed document, or a
-// missing field uses the desktop defaults. An empty engine origin means
-// http://127.0.0.1:{magician_port}. This does not return api_keys.
+// Effective fields the host routes read. An empty document or missing field
+// uses the Desktop defaults. Malformed settings return no snapshot. An empty
+// engine origin uses http://127.0.0.1:{magician_port}. This omits api_keys.
 struct RouteSettings {
   bool gateway_enabled = true;
   std::string bind_host = "127.0.0.1";
@@ -84,7 +85,7 @@ struct RouteSettings {
   std::string speech_helper_bin;
 };
 
-RouteSettings ReadRouteSettings(std::string_view on_disk);
+std::optional<RouteSettings> ReadRouteSettings(std::string_view on_disk);
 
 enum class FrameStatus {
   kOk,

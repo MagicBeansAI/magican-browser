@@ -151,7 +151,7 @@ bool SendAll(int fd,
   return bytes.empty();
 }
 
-settings::RouteSettings LoadRouteSettings() {
+std::optional<settings::RouteSettings> LoadRouteSettings() {
   std::unique_ptr<base::Environment> env = base::Environment::Create();
   base::FilePath home;
   if (const auto value = env->GetVar("HOME"); value && !value->empty()) {
@@ -179,11 +179,11 @@ void SendJson(int fd,
               int status,
               std::string_view reason,
               std::string_view body) {
-  const std::string reply = base::StrCat(
-      {"HTTP/1.1 ", base::NumberToString(status), " ", reason,
-       "\r\nContent-Type: application/json\r\nContent-Length: ",
-       base::NumberToString(body.size()), "\r\nConnection: close\r\n\r\n",
-       body});
+  const std::string reply =
+      base::StrCat({"HTTP/1.1 ", base::NumberToString(status), " ", reason,
+                    "\r\nContent-Type: application/json\r\nContent-Length: ",
+                    base::NumberToString(body.size()),
+                    "\r\nConnection: close\r\n\r\n", body});
   SendAll(fd, reply, wake, base::TimeTicks::Now() + kIoDeadline);
 }
 
@@ -209,16 +209,15 @@ void ServeChecked(int fd, int wake, std::string_view request) {
   }
   const GatewayRequestHead& head = *parsed;
   const size_t header_end = request.find("\r\n\r\n");
-  const std::string_view body =
-      header_end == std::string_view::npos
-          ? std::string_view()
-          : request.substr(header_end + 4);
-  const settings::RouteSettings settings = LoadRouteSettings();
+  const std::string_view body = header_end == std::string_view::npos
+                                    ? std::string_view()
+                                    : request.substr(header_end + 4);
+  const auto settings = LoadRouteSettings();
   PermissionWords words;
   // The accept loop already dropped a non-loopback peer. Probes run only
   // for the permissions route, and only once that route is checked in.
   if (head.method == "GET" && head.path == "/host/permissions/status") {
-    words = ReadPermissionWords(settings);
+    words = ReadPermissionWords(settings.value_or(settings::RouteSettings()));
   }
   std::optional<RouteReply> reply = ReplyForAppOpen(
       head.method, head.path, body, &magican::shell::OpenAppPath);

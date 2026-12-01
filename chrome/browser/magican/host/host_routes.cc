@@ -11,7 +11,10 @@
 #include "base/json/json_reader.h"
 #include "base/json/json_writer.h"
 #include "base/strings/string_util.h"
+#include "base/strings/utf_string_conversions.h"
 #include "base/values.h"
+#include "url/gurl.h"
+#include "url/origin.h"
 
 namespace magican::host {
 namespace {
@@ -41,7 +44,8 @@ void AddRow(base::ListValue* rows,
 }
 
 std::string Trimmed(std::string_view value) {
-  return std::string(base::TrimWhitespaceASCII(value, base::TRIM_ALL));
+  return base::UTF16ToUTF8(
+      base::TrimWhitespace(base::UTF8ToUTF16(value), base::TRIM_ALL));
 }
 
 std::string StripTrailingSlashes(std::string value) {
@@ -51,12 +55,22 @@ std::string StripTrailingSlashes(std::string value) {
   return value;
 }
 
-std::string EngineBase(const settings::RouteSettings& settings) {
-  std::string origin = StripTrailingSlashes(Trimmed(settings.engine_base_url));
-  if (!origin.empty()) {
-    return origin;
+std::optional<std::string> EngineBase(const settings::RouteSettings& settings) {
+  const std::string raw = Trimmed(settings.engine_base_url);
+  const GURL url(raw.empty() ? "http://127.0.0.1:" +
+                                   std::to_string(settings.magician_port)
+                             : raw);
+  if (!url.is_valid() || !url.SchemeIsHTTPOrHTTPS() || !url.has_host() ||
+      url.has_username() || url.has_password() || url.path() != "/" ||
+      url.has_query() || url.has_ref() || url.EffectiveIntPort() <= 0) {
+    return std::nullopt;
   }
-  return "http://127.0.0.1:" + std::to_string(settings.magician_port);
+  const std::string_view host = url.HostNoBracketsPiece();
+  if (url.SchemeIs("http") && host != "127.0.0.1" && host != "localhost" &&
+      host != "::1") {
+    return std::nullopt;
+  }
+  return url::Origin::Create(url).Serialize();
 }
 
 std::string AppUrl(const settings::RouteSettings& settings) {
@@ -81,14 +95,14 @@ std::string HealthBody() {
   return Json(body);
 }
 
-std::string RuntimeBody(const settings::RouteSettings& settings) {
-  const std::string engine = EngineBase(settings);
+std::string RuntimeBody(const settings::RouteSettings& settings,
+                        std::string_view engine) {
   const std::string magicutor =
       "http://127.0.0.1:" + std::to_string(settings.magicutor_port);
   base::DictValue body;
   body.Set("schemaVersion", 1);
-  body.Set("magicianApiBase", engine + "/api/magician/v2");
-  body.Set("magicianHealthUrl", engine + "/health");
+  body.Set("magicianApiBase", std::string(engine) + "/api/magician/v2");
+  body.Set("magicianHealthUrl", std::string(engine) + "/health");
   body.Set("magicutorApiBase", magicutor);
   body.Set("magicutorBridgeUrl",
            "ws://127.0.0.1:" + std::to_string(settings.magicutor_port) +
@@ -129,9 +143,7 @@ RouteReply Ok(std::string body) {
   return reply;
 }
 
-RouteReply Fail(int status,
-                std::string_view reason,
-                std::string_view error) {
+RouteReply Fail(int status, std::string_view reason, std::string_view error) {
   RouteReply reply;
   reply.status = status;
   reply.reason = std::string(reason);
@@ -143,9 +155,8 @@ RouteReply Fail(int status,
 }
 
 bool PathBytesAreVisible(std::string_view path) {
-  return std::ranges::all_of(path, [](unsigned char c) {
-    return c >= 0x20 && c != 0x7f;
-  });
+  return std::ranges::all_of(
+      path, [](unsigned char c) { return c >= 0x20 && c != 0x7f; });
 }
 
 }  // namespace
@@ -185,17 +196,24 @@ std::optional<RouteReply> ReplyForRoute(
     std::string_view method,
     std::string_view path,
     bool peer_is_loopback,
-    const settings::RouteSettings& settings,
+    const std::optional<settings::RouteSettings>& settings,
     const PermissionWords& permissions) {
   if (method == "GET" && path == "/health") {
     return Ok(HealthBody());
   }
   if (method == "GET" && path == "/host/runtime/endpoints") {
-    return Ok(RuntimeBody(settings));
+    const auto engine = settings ? EngineBase(*settings) : std::nullopt;
+    if (!engine || settings->magicutor_port == 0) {
+      return Fail(503, "Service Unavailable", "runtime endpoints unavailable");
+    }
+    return Ok(RuntimeBody(*settings, *engine));
   }
   if (method == "GET" &&
       (path == "/host/status" || path == "/host/presence/status")) {
-    return Ok(StatusBody(settings));
+    if (!settings) {
+      return Fail(503, "Service Unavailable", "host settings unavailable");
+    }
+    return Ok(StatusBody(*settings));
   }
   if (method == "GET" && path == "/host/permissions/status") {
     if (!peer_is_loopback) {
@@ -204,8 +222,7 @@ std::optional<RouteReply> ReplyForRoute(
       reply.reason = "Forbidden";
       base::DictValue body;
       body.Set("ok", false);
-      body.Set("error",
-               "Permission status is available to local setup only");
+      body.Set("error", "Permission status is available to local setup only");
       reply.body = Json(body);
       return reply;
     }

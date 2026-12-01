@@ -9,6 +9,7 @@
 #include <string>
 #include <string_view>
 
+#include "chrome/browser/magican/host/native_route_reply.h"
 #include "chrome/browser/magican/settings/settings_document.h"
 
 namespace magican::host {
@@ -26,12 +27,6 @@ struct PermissionWords {
   std::string cua_driver = "unknown";
 };
 
-struct RouteReply {
-  int status = 200;
-  std::string reason = "OK";
-  std::string body;
-};
-
 // Group 1 only. nullopt for every other method and path, including the
 // routes that stay forwarded for the whole lane. The checked set does not
 // call this until C1's end-of-dev test for the path has passed.
@@ -39,7 +34,7 @@ std::optional<RouteReply> ReplyForRoute(
     std::string_view method,
     std::string_view path,
     bool peer_is_loopback,
-    const settings::RouteSettings& settings,
+    const std::optional<settings::RouteSettings>& settings,
     const PermissionWords& permissions);
 
 // POST /host/app/open. nullopt for every other method and path.

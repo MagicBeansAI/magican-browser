@@ -19,6 +19,7 @@ source_set("host") {
     "host_routes.cc",
     "host_routes.h",
     "host_routes_mac.mm",
+    "native_route_reply.h",
     "token_files.cc",
     "token_files.h",
   ]
@@ -28,6 +29,7 @@ source_set("host") {
     "//chrome/browser/magican/credential:credential",
     "//chrome/browser/magican/settings:core",
     "//crypto",
+    "//url",
   ]
   frameworks = [
     "ApplicationServices.framework",
