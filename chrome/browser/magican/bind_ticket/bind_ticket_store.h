@@ -66,7 +66,8 @@ class BindTicketStore {
                const BindTicketDocument& document,
                base::TimeTicks now);
 
-  // Forgets `ticket`, if stored (the active tab changed before it was used).
+  // Forgets `ticket`, if stored. The side panel no longer revokes a ticket
+  // it has handed out (C1, 1 Dec 04:25); kept for a caller that must.
   void Revoke(std::string_view ticket);
 
   size_t outstanding_for_testing() const { return entries_.size(); }
