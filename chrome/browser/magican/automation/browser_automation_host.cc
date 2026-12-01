@@ -926,9 +926,13 @@ void BrowserAutomationHost::OnNavigationCommitted(TabKey tab,
 
 void BrowserAutomationHost::RecordCurrentSites(TabKey tab,
                                                content::WebContents* contents) {
-  contents->ForEachRenderFrameHost([this, tab](content::RenderFrameHost* rfh) {
-    OnNavigationCommitted(tab, rfh->GetLastCommittedURL());
-  });
+  // The page on screen only: WebContents::ForEachRenderFrameHost also visits
+  // back/forward-cached and prerendered pages, which the user is not showing
+  // (contract v1 §4.6).
+  contents->GetPrimaryMainFrame()->ForEachRenderFrameHost(
+      [this, tab](content::RenderFrameHost* rfh) {
+        OnNavigationCommitted(tab, rfh->GetLastCommittedURL());
+      });
 }
 
 void BrowserAutomationHost::OnContentsDestroyed(TabKey tab) {

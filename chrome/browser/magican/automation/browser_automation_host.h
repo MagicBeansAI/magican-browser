@@ -159,8 +159,9 @@ class BrowserAutomationHost : public AutomationHost,
   // Cookie scope B2: a frame of `tab` committed `url`; an owned tab adds its
   // site to the lane.
   void OnNavigationCommitted(TabKey tab, const GURL& url);
-  // Adds the sites every frame of `contents` shows now, for a tab that joins
-  // a lane after its first commits (a claimed popup).
+  // Adds the sites every frame of `contents`' primary page shows now, for a
+  // tab that joins a lane after its first commits (a claimed popup, a bound
+  // tab).
   void RecordCurrentSites(TabKey tab, content::WebContents* contents);
   void OnContentsDestroyed(TabKey tab);
   void CheckTabAfterContentsDestroyed(TabKey tab);
