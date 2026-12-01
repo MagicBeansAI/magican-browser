@@ -44,6 +44,7 @@
 #include "ui/base/page_transition_types.h"
 #include "ui/base/window_open_disposition.h"
 #include "ui/gfx/geometry/rect.h"
+#include "ui/gfx/geometry/size.h"
 #include "url/gurl.h"
 
 namespace magican::automation {
@@ -617,16 +618,21 @@ BrowserWindowInterface* BrowserAutomationHost::CreateOwnWindow(
       BrowserWindowInterface::CreationStatus::kOk) {
     return nullptr;
   }
-  BrowserWindowCreateParams create_params(BrowserWindowInterface::TYPE_NORMAL,
-                                          *profile,
-                                          /*from_user_gesture=*/false);
+  BrowserWindowInterface* window = CreateBrowserWindow(
+      BrowserWindowCreateParams(BrowserWindowInterface::TYPE_NORMAL, *profile,
+                                /*from_user_gesture=*/false));
+  if (!window) {
+    return nullptr;
+  }
   // Only the size is the extension's (windows.create with width and height,
-  // automation_surface.js:25); the browser places the window.
-  create_params.initial_bounds =
-      gfx::Rect(0, 0, kOwnWindowWidth, kOwnWindowHeight);
-  create_params.initial_origin_specified =
-      BrowserWindowCreateParams::ValueSpecified::kUnspecified;
-  return CreateBrowserWindow(std::move(create_params));
+  // automation_surface.js:25): the browser places the window as usual, as
+  // windows.create asked the window sizer for its default bounds
+  // (windows_api.cc:624-633). Set before the window is shown.
+  ui::BaseWindow* base_window = window->GetWindow();
+  base_window->SetBounds(
+      gfx::Rect(base_window->GetBounds().origin(),
+                gfx::Size(kOwnWindowWidth, kOwnWindowHeight)));
+  return window;
 }
 
 void BrowserAutomationHost::ProbeLane(const std::string& lane) {
