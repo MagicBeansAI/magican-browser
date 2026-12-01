@@ -95,30 +95,55 @@ TEST(MagicanSidePanelCoordinatorTest, FormatsStrictTabFragmentByEligibility) {
       "tab=");
 }
 
-// C2 swap r2 (I1, I2): the push compares with what the panel committed only.
+// C2 swap r2 (I1, I2): the push compares with what the panel committed,
+// or with the coordinator's push still in flight.
 TEST(MagicanSidePanelCoordinatorTest, PushesTheFragmentTheCommittedPageLacks) {
   const GURL ui_origin("http://127.0.0.1:3002");
+  const GURL panel("http://127.0.0.1:3002/side-panel");
 
   // After a login round trip the panel page committed without its hash.
   EXPECT_EQ(GURL("http://127.0.0.1:3002/side-panel#tab=42"),
             MagicanSidePanelCoordinator::FragmentPushTarget(
-                ui_origin, GURL("http://127.0.0.1:3002/side-panel"), "tab=42"));
-  // A stale in-flight push committed after the user switched back: the
-  // committed ref is corrected, whatever was pushed before.
-  EXPECT_EQ(
-      GURL("http://127.0.0.1:3002/side-panel#tab=7"),
-      MagicanSidePanelCoordinator::FragmentPushTarget(
-          ui_origin, GURL("http://127.0.0.1:3002/side-panel#tab=9"), "tab=7"));
-  EXPECT_EQ(
-      GURL("http://127.0.0.1:3002/side-panel/#tab="),
-      MagicanSidePanelCoordinator::FragmentPushTarget(
-          ui_origin, GURL("http://127.0.0.1:3002/side-panel/#tab=9"), "tab="));
+                ui_origin, panel, std::nullopt, "tab=42"));
+  // A stale push committed after the user switched back: the committed ref
+  // is corrected.
+  EXPECT_EQ(GURL("http://127.0.0.1:3002/side-panel#tab=7"),
+            MagicanSidePanelCoordinator::FragmentPushTarget(
+                ui_origin, GURL("http://127.0.0.1:3002/side-panel#tab=9"),
+                std::nullopt, "tab=7"));
+  EXPECT_EQ(GURL("http://127.0.0.1:3002/side-panel/#tab="),
+            MagicanSidePanelCoordinator::FragmentPushTarget(
+                ui_origin, GURL("http://127.0.0.1:3002/side-panel/#tab=9"),
+                std::nullopt, "tab="));
   // Already right: nothing to push.
   EXPECT_FALSE(MagicanSidePanelCoordinator::FragmentPushTarget(
-      ui_origin, GURL("http://127.0.0.1:3002/side-panel#tab=42"), "tab=42"));
+      ui_origin, GURL("http://127.0.0.1:3002/side-panel#tab=42"), std::nullopt,
+      "tab=42"));
   // Not the panel page, or not on the UI origin: never pushed.
   EXPECT_FALSE(MagicanSidePanelCoordinator::FragmentPushTarget(
-      ui_origin, GURL("http://127.0.0.1:3002/login"), "tab=42"));
+      ui_origin, GURL("http://127.0.0.1:3002/login"), std::nullopt, "tab=42"));
   EXPECT_FALSE(MagicanSidePanelCoordinator::FragmentPushTarget(
-      ui_origin, GURL("https://example.com/side-panel"), "tab=42"));
+      ui_origin, GURL("https://example.com/side-panel"), std::nullopt,
+      "tab=42"));
+}
+
+// swap-X3-p1panel-fixes I2: an identical push still in flight is not
+// restarted, and a newer fragment overtakes it at once.
+TEST(MagicanSidePanelCoordinatorTest, CoalescesWithThePushInFlight) {
+  const GURL ui_origin("http://127.0.0.1:3002");
+  const GURL panel("http://127.0.0.1:3002/side-panel#tab=9");
+
+  // Same as the push in flight: nothing, even though the committed ref is
+  // still the old one (an error page recovering, a title update).
+  EXPECT_FALSE(MagicanSidePanelCoordinator::FragmentPushTarget(
+      ui_origin, panel, "tab=42", "tab=42"));
+  // A newer active tab: pushed now, not after the stale push lands.
+  EXPECT_EQ(GURL("http://127.0.0.1:3002/side-panel#tab=7"),
+            MagicanSidePanelCoordinator::FragmentPushTarget(ui_origin, panel,
+                                                            "tab=42", "tab=7"));
+  // Switching back to the committed tab while another push is in flight
+  // (A -> B -> A): pushed, so the in-flight B is overtaken.
+  EXPECT_EQ(GURL("http://127.0.0.1:3002/side-panel#tab=9"),
+            MagicanSidePanelCoordinator::FragmentPushTarget(ui_origin, panel,
+                                                            "tab=42", "tab=9"));
 }

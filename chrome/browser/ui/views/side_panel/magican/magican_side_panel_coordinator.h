@@ -5,6 +5,7 @@
 #ifndef CHROME_BROWSER_UI_VIEWS_SIDE_PANEL_MAGICAN_MAGICAN_SIDE_PANEL_COORDINATOR_H_
 #define CHROME_BROWSER_UI_VIEWS_SIDE_PANEL_MAGICAN_MAGICAN_SIDE_PANEL_COORDINATOR_H_
 
+#include <cstdint>
 #include <memory>
 #include <optional>
 #include <string>
@@ -74,13 +75,18 @@ class MagicanSidePanelCoordinator : public TabStripModelObserver,
 
   // The URL to load so the panel's committed `/side-panel` page carries
   // `#<fragment>`, or nullopt when nothing should be pushed: the committed
-  // page is not the panel page on the UI origin, or its ref already equals
-  // `fragment`. Compares with what the panel committed only, so a hash the
-  // page lost (a login round trip) or a stale in-flight push is corrected
-  // (contract v1 §4.6, amendment 6).
-  static std::optional<GURL> FragmentPushTarget(const GURL& ui_origin,
-                                                const GURL& committed,
-                                                std::string_view fragment);
+  // page is not the panel page on the UI origin, or the ref the page will
+  // end up with already equals `fragment`. That ref is `pending_ref`, the
+  // coordinator's own push still in flight (it lands after what is
+  // committed now), or else the committed ref. So a hash the page lost (a
+  // login round trip) is restored, a stale in-flight push is overtaken at
+  // once, and an identical push is never restarted while one is loading
+  // (contract v1 §4.6, amendment 6; swap-X3-p1panel-fixes I2).
+  static std::optional<GURL> FragmentPushTarget(
+      const GURL& ui_origin,
+      const GURL& committed,
+      std::optional<std::string_view> pending_ref,
+      std::string_view fragment);
 
   // Computes the fragment ref without leading '#' ("tab=<int>" or "tab=").
   // Ineligible tabs (non-HTTP(S), incognito, UI origin, or other Magician
@@ -123,10 +129,16 @@ class MagicanSidePanelCoordinator : public TabStripModelObserver,
   GURL BuildSidePanelUrl(std::string_view fragment) const;
   std::string CurrentTabFragment() const;
   void UpdateTabFragment();
+  void ClearPendingPush();
   void OpenInBrowserTab(const GURL& url, bool user_gesture);
   void DetachObservedWebContents();
 
   const raw_ptr<BrowserWindowInterface> browser_;
+  // The coordinator's fragment push still in flight: its navigation id and
+  // ref. Cleared when that navigation finishes (committed or not) and when
+  // the panel's WebContents goes away.
+  std::optional<int64_t> pending_push_id_;
+  std::string pending_push_ref_;
   ui::ScopedUnownedUserData<MagicanSidePanelCoordinator>
       scoped_unowned_user_data_;
   base::WeakPtrFactory<MagicanSidePanelCoordinator> weak_factory_{this};

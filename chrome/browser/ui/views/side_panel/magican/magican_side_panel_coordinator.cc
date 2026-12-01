@@ -225,11 +225,12 @@ bool MagicanSidePanelCoordinator::IsAllowedNavigationUrl(const GURL& ui_origin,
 std::optional<GURL> MagicanSidePanelCoordinator::FragmentPushTarget(
     const GURL& ui_origin,
     const GURL& committed,
+    std::optional<std::string_view> pending_ref,
     std::string_view fragment) {
   if (!IsAllowedNavigationUrl(ui_origin, committed) ||
       (committed.path() != kSidePanelPath &&
        committed.path() != "/side-panel/") ||
-      committed.ref() == fragment) {
+      pending_ref.value_or(committed.ref()) == fragment) {
     return std::nullopt;
   }
   GURL::Replacements replacements;
@@ -354,14 +355,25 @@ void MagicanSidePanelCoordinator::DidFinishNavigation(
   // Same-document commits count too: the panel's own fragment pushes, and
   // the client-side routing that brings the page back to /side-panel after
   // /login, which drops the hash (contract v1 §4.6).
-  if (!navigation_handle || !navigation_handle->IsInPrimaryMainFrame() ||
-      !navigation_handle->HasCommitted()) {
+  if (!navigation_handle || !navigation_handle->IsInPrimaryMainFrame()) {
+    return;
+  }
+  // Our own push finishing, committed or cancelled, ends the coalescing;
+  // the check then runs on whatever the panel now shows.
+  const bool own_push =
+      pending_push_id_ &&
+      *pending_push_id_ == navigation_handle->GetNavigationId();
+  if (own_push) {
+    ClearPendingPush();
+  }
+  if (!navigation_handle->HasCommitted() && !own_push) {
     return;
   }
   UpdateTabFragment();
 }
 
 void MagicanSidePanelCoordinator::WebContentsDestroyed() {
+  ClearPendingPush();
   Observe(nullptr);
 }
 
@@ -424,8 +436,16 @@ void MagicanSidePanelCoordinator::UpdateTabFragment() {
   // reload from an error page), which runs this again, so the fragment
   // converges on the active tab even when tab switches outrun the panel's
   // renderer.
-  const std::optional<GURL> next_url = FragmentPushTarget(
-      GetUiOrigin(), contents->GetLastCommittedURL(), CurrentTabFragment());
+  // While a push is in flight, compare with it instead: unchanged tab
+  // notifications (a title update) must not restart a load that is still
+  // recovering the panel (swap-X3-p1panel-fixes I2).
+  std::optional<std::string_view> pending_ref;
+  if (pending_push_id_) {
+    pending_ref = pending_push_ref_;
+  }
+  const std::optional<GURL> next_url =
+      FragmentPushTarget(GetUiOrigin(), contents->GetLastCommittedURL(),
+                         pending_ref, CurrentTabFragment());
   if (!next_url) {
     return;
   }
@@ -435,7 +455,19 @@ void MagicanSidePanelCoordinator::UpdateTabFragment() {
   params.transition_type = ui::PAGE_TRANSITION_AUTO_TOPLEVEL;
   params.should_replace_current_entry = true;
   params.force_no_https_upgrade = true;
-  contents->GetController().LoadURLWithParams(params);
+  base::WeakPtr<content::NavigationHandle> handle =
+      contents->GetController().LoadURLWithParams(params);
+  if (handle) {
+    pending_push_id_ = handle->GetNavigationId();
+    pending_push_ref_ = std::string(next_url->ref());
+  } else {
+    ClearPendingPush();
+  }
+}
+
+void MagicanSidePanelCoordinator::ClearPendingPush() {
+  pending_push_id_.reset();
+  pending_push_ref_.clear();
 }
 
 void MagicanSidePanelCoordinator::OpenInBrowserTab(const GURL& url,
@@ -455,4 +487,5 @@ void MagicanSidePanelCoordinator::DetachObservedWebContents() {
     contents->RemoveUserData(MagicanSidePanelTag::UserDataKey());
     Observe(nullptr);
   }
+  ClearPendingPush();
 }
