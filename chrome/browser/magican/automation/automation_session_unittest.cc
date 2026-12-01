@@ -1406,7 +1406,8 @@ TEST_F(MagicanAutomationSessionTest, CommandObserversSeeDispatchAndReply) {
        R"(","method":"Input.dispatchMouseEvent",)"
        R"("params":{"type":"mousePressed","x":10,"y":20}})");
   ASSERT_EQ(1u, observer.dispatched.size());
-  const LaneCommand& click = observer.dispatched[0];
+  // A copy: later sends grow the vector.
+  const LaneCommand click = observer.dispatched[0];
   EXPECT_EQ("thread-1", click.lane);
   EXPECT_EQ(1, click.tab);
   EXPECT_GT(click.generation, 0);
