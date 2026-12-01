@@ -203,6 +203,12 @@ bool WorldGuard::ValueAllowed(const SessionContexts* contexts,
   return true;
 }
 
+// Only the selectors present are checked. A command that names no context
+// (Runtime.evaluate with only an expression, say) is allowed on purpose: V8
+// runs it in the target's default context, which Blink resolves to the
+// frame's main world (ensureDefaultContextInGroup), never an extension,
+// overlay or other isolated world. Lanes are meant to script the page, as
+// agent-browser's eval does (C1 disposition of swap r2, 1 Dec 19:45).
 bool WorldGuard::Allows(const std::string& session_id,
                         const base::DictValue& params) const {
   auto found = sessions_.find(session_id);
