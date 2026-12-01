@@ -121,8 +121,10 @@ NSRect FrameFor(const SurfaceSpec& surface,
       return frame;
     case Kind::kAssist: {
       const NSSize size = expanded ? NSMakeSize(456, 520) : NSMakeSize(38, 38);
+      const CGFloat offset = (expanded ? 18 : 8) / screen.backingScaleFactor;
       return FitAt(
-          work, NSMakePoint(cursor.x + 12, cursor.y - size.height - 12), size);
+          work, NSMakePoint(cursor.x + offset, cursor.y - size.height - offset),
+          size);
     }
     case Kind::kNotify:
       return FitAt(NSInsetRect(frame, 12, 12),
@@ -247,6 +249,8 @@ id JSONValue(const base::Value& value) {
 - (void)show;
 - (void)hide;
 - (void)restartPicker;
+- (void)stopTakingKeys;
+- (void)failNavigation;
 - (void)dispose;
 - (void)setBlackboard:(BOOL)blackboard;
 - (void)sendEvent:(NSString*)event payload:(id)payload;
@@ -331,7 +335,7 @@ id JSONValue(const base::Value& value) {
     [_view _setDrawsBackground:NO];
   }
   if (spec.kind == Kind::kNotify) {
-    WKPreferences* prefs = config.preferences;
+    WKPreferences* prefs = _view.configuration.preferences;
     if ([prefs respondsToSelector:@selector
                (_setHiddenPageDOMTimerThrottlingEnabled:)]) {
       [prefs _setHiddenPageDOMTimerThrottlingEnabled:NO];
@@ -402,10 +406,7 @@ id JSONValue(const base::Value& value) {
   _wantsVisible = NO;
   [self setBlackboard:NO];
   if (_spec->kind == Kind::kNotify && _committed && !_disposed) {
-    if (_panel.isKeyWindow) {
-      [_panel resignKeyWindow];
-    }
-    _panel.admitsKey = NO;
+    [self stopTakingKeys];
     _panel.ignoresMouseEvents = YES;
     _panel.alphaValue = 0;
     [_panel orderFrontRegardless];
@@ -413,6 +414,17 @@ id JSONValue(const base::Value& value) {
     [_panel orderOut:nil];
   }
   _state = @"hidden";
+}
+
+- (void)stopTakingKeys {
+  _panel.admitsKey = NO;
+  if (_panel.isKeyWindow) {
+    // Let AppKit release the nonactivating panel's keyboard focus.
+    [_panel orderOut:nil];
+    if (_wantsVisible) {
+      [_panel orderFrontRegardless];
+    }
+  }
 }
 
 - (void)restartPicker {
@@ -458,10 +470,7 @@ id JSONValue(const base::Value& value) {
           }
         });
   } else {
-    if (_panel.isKeyWindow) {
-      [_panel resignKeyWindow];
-    }
-    _panel.admitsKey = NO;
+    [self stopTakingKeys];
   }
 }
 
@@ -814,8 +823,8 @@ id JSONValue(const base::Value& value) {
                  display:YES];
         if (_wantsVisible && _expanded) {
           [_panel makeKeyWindow];
-        } else if (_panel.isKeyWindow) {
-          [_panel resignKeyWindow];
+        } else if (!_expanded) {
+          [self stopTakingKeys];
         }
         return NSNull.null;
       }
@@ -851,9 +860,10 @@ id JSONValue(const base::Value& value) {
         if (!focusable) {
           return nil;
         }
-        _panel.admitsKey = _wantsVisible && focusable.boolValue;
-        if (!_panel.admitsKey && _panel.isKeyWindow) {
-          [_panel resignKeyWindow];
+        if (_wantsVisible && focusable.boolValue) {
+          _panel.admitsKey = YES;
+        } else {
+          [self stopTakingKeys];
         }
         return NSNull.null;
       }
