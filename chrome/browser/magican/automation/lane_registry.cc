@@ -291,7 +291,6 @@ std::string LaneRegistry::GrantUnscoped(base::TimeTicks now) {
   if (unscoped_grants_.size() >= kMaxUnscopedGrants) {
     unscoped_grants_.erase(unscoped_grants_.begin());
   }
-  unscoped_granted_ = true;
   unscoped_grants_.push_back({MintToken(), now + kUnscopedGrantLifetime});
   return unscoped_grants_.back().token;
 }

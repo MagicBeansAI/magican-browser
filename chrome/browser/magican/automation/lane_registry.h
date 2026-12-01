@@ -148,9 +148,6 @@ class LaneRegistry {
   std::string GrantUnscoped(base::TimeTicks now);
   // Spends `token` if it is a live unscoped grant.
   bool ConsumeUnscoped(std::string_view token, base::TimeTicks now);
-  // Transition: once Magician has granted unscoped access at all, an
-  // unscoped hello needs a token.
-  bool unscoped_requires_token() const { return unscoped_granted_; }
 
   // Contract v1 §9: told of ownership and connection changes here, and of
   // commands, events and pushed status by the session.
@@ -190,7 +187,6 @@ class LaneRegistry {
   // RevokeLane.
   std::set<std::string> ended_runs_;
   std::vector<UnscopedGrant> unscoped_grants_;
-  bool unscoped_granted_ = false;
   LaneObservers observers_;
 };
 

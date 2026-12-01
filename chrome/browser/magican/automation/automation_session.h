@@ -375,7 +375,6 @@ class AutomationSession : public TabChannelClient, public LaneTraceSink {
   // grantUnscoped token. It loses its access once Magician grants unscoped
   // access at all, as a token-less lane connection does when its lane is
   // granted.
-  bool unscoped_without_token_ = false;
   // Magician's lane-less connection: Magican.* lane management only, no
   // tabs.
   bool control_only_ = false;

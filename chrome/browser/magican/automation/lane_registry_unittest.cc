@@ -235,9 +235,7 @@ TEST(MagicanLaneRegistryTest, GrantsOutliveTheLanesTabs) {
 TEST(MagicanLaneRegistryTest, UnscopedGrantsAreSingleUseAndExpire) {
   LaneRegistry registry;
   const base::TimeTicks now = base::TimeTicks() + base::Hours(1);
-  EXPECT_FALSE(registry.unscoped_requires_token());
   const std::string token = registry.GrantUnscoped(now);
-  EXPECT_TRUE(registry.unscoped_requires_token());
   EXPECT_FALSE(registry.ConsumeUnscoped("nope", now));
   EXPECT_TRUE(registry.ConsumeUnscoped(token, now));
   EXPECT_FALSE(registry.ConsumeUnscoped(token, now));

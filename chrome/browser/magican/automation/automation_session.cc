@@ -270,7 +270,6 @@ void AutomationSession::HandleHello(int id, const base::DictValue& params) {
       token_value ? &token_value->GetString() : nullptr;
   LaneRegistry& registry = host_->registry();
   bool control_only = false;
-  bool unscoped_without_token = false;
   if (lane) {
     // Lane authority C: a lane Magician granted admits only its token.
     if (registry.AdmitLane(*lane, token) == LaneAdmission::kRefused) {
@@ -280,16 +279,15 @@ void AutomationSession::HandleHello(int id, const base::DictValue& params) {
   } else if (*client == kClientMagicVault) {
     // SD1: an unscoped connection sees every tab, so only MagicVault may
     // open one, and under C only with a single-use grant from Magician.
-    if (token) {
-      if (!registry.ConsumeUnscoped(*token, base::TimeTicks::Now())) {
-        refuse("unscoped token invalid, expired or used");
-        return;
-      }
-    } else if (registry.unscoped_requires_token()) {
+    // The unscoped half of the token flip (C1, 2 Dec 00:40): there is no
+    // token-less transition any more.
+    if (!token) {
       refuse("unscoped access needs a grant from Magician");
       return;
-    } else {
-      unscoped_without_token = true;
+    }
+    if (!registry.ConsumeUnscoped(*token, base::TimeTicks::Now())) {
+      refuse("unscoped token invalid, expired or used");
+      return;
     }
   } else if (*client == kClientMagician) {
     // Magician's control connection manages lanes and sees no tab.
@@ -303,7 +301,6 @@ void AutomationSession::HandleHello(int id, const base::DictValue& params) {
   client_ = *client;
   lane_ = std::move(lane);
   control_only_ = control_only;
-  unscoped_without_token_ = unscoped_without_token;
   if (lane_ && token) {
     lane_token_ = *token;
   }
@@ -1216,8 +1213,9 @@ bool AutomationSession::SendControlEvent(std::string_view method,
 
 bool AutomationSession::LaneAuthorityHolds() const {
   if (!lane_) {
-    return !unscoped_without_token_ ||
-           !host_->registry().unscoped_requires_token();
+    // Control connections need no lane; an unscoped one spent its
+    // single-use grant at hello.
+    return true;
   }
   return host_->registry().AdmitLane(
              *lane_, lane_token_ ? &*lane_token_ : nullptr) !=
