@@ -221,6 +221,7 @@ bool MagicanSidePanelCoordinator::IsAllowedNavigationUrl(const GURL& ui_origin,
 }
 
 // static
+// static
 std::optional<GURL> MagicanSidePanelCoordinator::FragmentPushTarget(
     const GURL& ui_origin,
     const GURL& committed,
@@ -236,6 +237,7 @@ std::optional<GURL> MagicanSidePanelCoordinator::FragmentPushTarget(
   return committed.ReplaceComponents(replacements);
 }
 
+// static
 std::string MagicanSidePanelCoordinator::FormatTabFragment(
     const GURL& ui_origin,
     const GURL& committed_url,
@@ -418,9 +420,10 @@ void MagicanSidePanelCoordinator::UpdateTabFragment() {
   if (!contents) {
     return;
   }
-  // Only the committed ref counts: each push commits as a same-document
-  // navigation, which runs this again, so the fragment converges on the
-  // active tab even when tab switches outrun the panel's renderer.
+  // Only the committed ref counts: each push commits (same-document, or a
+  // reload from an error page), which runs this again, so the fragment
+  // converges on the active tab even when tab switches outrun the panel's
+  // renderer.
   const std::optional<GURL> next_url = FragmentPushTarget(
       GetUiOrigin(), contents->GetLastCommittedURL(), CurrentTabFragment());
   if (!next_url) {
