@@ -784,7 +784,7 @@ TEST_F(MagicanAutomationSessionTest, ProxyAuthPassesServerAuthElsewhereDoesNot) 
       R"("scheme":"basic","realm":""}}})");
   record.sent.clear();
   auto answer = [&](const char* request_id) {
-    return Call(base::StrCat(
+    Send(base::StrCat(
         {R"({"id":30,"sessionId":")", session_id,
          R"(","method":"Fetch.continueWithAuth","params":{"requestId":")",
          request_id,
@@ -798,9 +798,18 @@ TEST_F(MagicanAutomationSessionTest, ProxyAuthPassesServerAuthElsewhereDoesNot) 
        R"("authChallengeResponse":{"response":"ProvideCredentials",)",
        R"("username":"u","password":"p"}}})"}));
   EXPECT_TRUE(received_.empty());
-  EXPECT_EQ(1u, record.sent.size());
-  EXPECT_EQ(kErrorOutsideLaneSites, ErrorCode(answer("s")));
-  EXPECT_EQ(1u, record.sent.size());
+  ASSERT_EQ(1u, record.sent.size());
+  EXPECT_EQ("ProvideCredentials",
+            *record.sent[0].FindStringByDottedPath(
+                "params.authChallengeResponse.response"));
+  // A server outside the lane: sent on as CancelAuth, so the page sees the
+  // 401 instead of hanging; the password never reaches content.
+  answer("s");
+  ASSERT_EQ(2u, record.sent.size());
+  EXPECT_EQ("CancelAuth", *record.sent[1].FindStringByDottedPath(
+                              "params.authChallengeResponse.response"));
+  EXPECT_FALSE(record.sent[1].FindStringByDottedPath(
+      "params.authChallengeResponse.password"));
 }
 
 TEST_F(MagicanAutomationSessionTest, UnscopedCookieReadsAreNotFiltered) {

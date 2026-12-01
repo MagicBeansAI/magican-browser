@@ -433,13 +433,8 @@ void AutomationSession::HandleSessionMessage(int id,
         if (seen != attachment->auth_challenges.end()) {
           challenge = &seen->second;
         }
-        CookieMethodDecision auth_decision =
-            CheckAuthResponse(method, params, challenge, sites);
-        if (auth_decision.action == CookieMethodAction::kRefuse) {
-          SendError(id, kErrorOutsideLaneSites, auth_decision.reason,
-                    &session_id);
-          return;
-        }
+        // Credentials for a server outside the lane become CancelAuth.
+        CheckAuthResponse(method, params, challenge, sites);
         if (seen != attachment->auth_challenges.end()) {
           attachment->auth_challenges.erase(seen);
         }

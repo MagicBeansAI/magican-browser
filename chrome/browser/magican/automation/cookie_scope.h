@@ -97,11 +97,14 @@ struct AuthChallenge {
 // not partitioned by default (http_auth_controller.cc:396), so a lane could
 // plant credentials for any site. ProvideCredentials is allowed for a proxy
 // challenge (agent-browser answers those with its proxy credentials,
-// actions.rs:978-1012) or a server inside `sites`; refused otherwise,
-// including for a challenge the session never saw (`challenge` null).
-// Default and CancelAuth always pass. kNotCookie for every other method.
+// actions.rs:978-1012) or a server inside `sites`. Otherwise, including
+// for a challenge the session never saw (`challenge` null), the answer is
+// rewritten to CancelAuth: refusing it would leave the request paused (the
+// client ignores the reply), while cancelling lets the page see the 401.
+// Default and CancelAuth always pass. kForward for continueWithAuth,
+// kNotCookie for every other method.
 CookieMethodDecision CheckAuthResponse(std::string_view method,
-                                       const base::DictValue& params,
+                                       base::DictValue& params,
                                        const AuthChallenge* challenge,
                                        const std::set<std::string>& sites);
 

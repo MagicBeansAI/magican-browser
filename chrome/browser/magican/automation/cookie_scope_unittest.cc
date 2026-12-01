@@ -57,12 +57,12 @@ TEST(MagicanCookieScopeTest, ReadsAreFiltered) {
 }
 
 TEST(MagicanCookieScopeTest, FilterKeepsOnlyTheLanesSites) {
-  base::DictValue result = Dict(
-      R"({"cookies":[{"name":"a","domain":".example.com"},)"
-      R"({"name":"b","domain":"bank.com"},)"
-      R"({"name":"c","domain":"app.example.com"},)"
-      R"({"name":"d"},)"
-      R"({"name":"e","domain":"127.0.0.1"}]})");
+  base::DictValue result =
+      Dict(R"({"cookies":[{"name":"a","domain":".example.com"},)"
+           R"({"name":"b","domain":"bank.com"},)"
+           R"({"name":"c","domain":"app.example.com"},)"
+           R"({"name":"d"},)"
+           R"({"name":"e","domain":"127.0.0.1"}]})");
   FilterCookies(result, kSites);
   const base::ListValue* cookies = result.FindList("cookies");
   ASSERT_TRUE(cookies);
@@ -78,14 +78,14 @@ TEST(MagicanCookieScopeTest, WritesMustTargetTheLanesSites) {
             Action("Network.setCookie",
                    R"({"name":"a","value":"1","url":"https://x.example.com/"})",
                    kSites));
-  EXPECT_EQ(CookieMethodAction::kForward,
-            Action("Network.setCookie",
-                   R"({"name":"a","value":"1","domain":".example.com"})",
-                   kSites));
-  EXPECT_EQ(CookieMethodAction::kRefuse,
-            Action("Network.setCookie",
-                   R"({"name":"a","value":"1","url":"https://bank.com/"})",
-                   kSites));
+  EXPECT_EQ(
+      CookieMethodAction::kForward,
+      Action("Network.setCookie",
+             R"({"name":"a","value":"1","domain":".example.com"})", kSites));
+  EXPECT_EQ(
+      CookieMethodAction::kRefuse,
+      Action("Network.setCookie",
+             R"({"name":"a","value":"1","url":"https://bank.com/"})", kSites));
   // Both named: both must be in scope.
   EXPECT_EQ(CookieMethodAction::kRefuse,
             Action("Network.setCookie",
@@ -123,9 +123,9 @@ TEST(MagicanCookieScopeTest, DeletesMustNameAScopedSite) {
             Action("Network.deleteCookies",
                    R"({"name":"a","domain":"bank.com"})", kSites));
   // An empty domain would pass content's own check and match widely.
-  EXPECT_EQ(CookieMethodAction::kRefuse,
-            Action("Network.deleteCookies", R"({"name":"a","domain":""})",
-                   kSites));
+  EXPECT_EQ(
+      CookieMethodAction::kRefuse,
+      Action("Network.deleteCookies", R"({"name":"a","domain":""})", kSites));
 }
 
 TEST(MagicanCookieScopeTest, ClearingStorageNeedsAScopedOrigin) {
@@ -134,10 +134,10 @@ TEST(MagicanCookieScopeTest, ClearingStorageNeedsAScopedOrigin) {
                    R"({"origin":"https://www.example.com",)"
                    R"("storageTypes":"cookies"})",
                    kSites));
-  EXPECT_EQ(CookieMethodAction::kRefuse,
-            Action("Storage.clearDataForOrigin",
-                   R"({"origin":"https://bank.com","storageTypes":"all"})",
-                   kSites));
+  EXPECT_EQ(
+      CookieMethodAction::kRefuse,
+      Action("Storage.clearDataForOrigin",
+             R"({"origin":"https://bank.com","storageTypes":"all"})", kSites));
   EXPECT_EQ(CookieMethodAction::kForward,
             Action("Storage.clearDataForStorageKey",
                    R"({"storageKey":"https://example.com/^0https://bank.com",)"
@@ -170,12 +170,11 @@ TEST(MagicanCookieScopeTest, OtherStorageMethodsAreDenied) {
 
 // Self round 1 (independent read, C-2): events carry cookies too.
 TEST(MagicanCookieScopeTest, RawHeaderEventsAreDropped) {
-  for (const char* method :
-       {"Network.requestWillBeSentExtraInfo",
-        "Network.responseReceivedExtraInfo",
-        "Network.responseReceivedEarlyHints",
-        "Network.webSocketWillSendHandshakeRequest",
-        "Network.webSocketHandshakeResponseReceived"}) {
+  for (const char* method : {"Network.requestWillBeSentExtraInfo",
+                             "Network.responseReceivedExtraInfo",
+                             "Network.responseReceivedEarlyHints",
+                             "Network.webSocketWillSendHandshakeRequest",
+                             "Network.webSocketHandshakeResponseReceived"}) {
     base::DictValue params = Dict(R"({"requestId":"1"})");
     EXPECT_FALSE(ScrubCookieEvent(method, params, kSites)) << method;
   }
@@ -184,25 +183,26 @@ TEST(MagicanCookieScopeTest, RawHeaderEventsAreDropped) {
 }
 
 TEST(MagicanCookieScopeTest, OutOfLaneRequestsLoseCookieHeaders) {
-  base::DictValue params = Dict(
-      R"({"request":{"url":"https://bank.com/api",)"
-      R"("headers":{"Cookie":"s=1","Accept":"*/*"}},)"
-      R"("redirectResponse":{"url":"https://bank.com/old",)"
-      R"("headers":{"set-cookie":"s=2","Location":"/api"},)"
-      R"("headersText":"HTTP/1.1 302\r\nSet-Cookie: s=2"}})");
+  base::DictValue params =
+      Dict(R"({"request":{"url":"https://bank.com/api",)"
+           R"("headers":{"Cookie":"s=1","Accept":"*/*"}},)"
+           R"("redirectResponse":{"url":"https://bank.com/old",)"
+           R"("headers":{"set-cookie":"s=2","Location":"/api"},)"
+           R"("headersText":"HTTP/1.1 302\r\nSet-Cookie: s=2"}})");
   EXPECT_TRUE(ScrubCookieEvent("Network.requestWillBeSent", params, kSites));
   EXPECT_FALSE(params.FindStringByDottedPath("request.headers.Cookie"));
   EXPECT_TRUE(params.FindStringByDottedPath("request.headers.Accept"));
   EXPECT_FALSE(
       params.FindStringByDottedPath("redirectResponse.headers.set-cookie"));
-  EXPECT_TRUE(params.FindStringByDottedPath("redirectResponse.headers.Location"));
+  EXPECT_TRUE(
+      params.FindStringByDottedPath("redirectResponse.headers.Location"));
   EXPECT_FALSE(params.FindStringByDottedPath("redirectResponse.headersText"));
 }
 
 TEST(MagicanCookieScopeTest, InLaneRequestsKeepCookieHeaders) {
-  base::DictValue params = Dict(
-      R"({"response":{"url":"https://app.example.com/",)"
-      R"("headers":{"Set-Cookie":"s=1"}}})");
+  base::DictValue params =
+      Dict(R"({"response":{"url":"https://app.example.com/",)"
+           R"("headers":{"Set-Cookie":"s=1"}}})");
   EXPECT_TRUE(ScrubCookieEvent("Network.responseReceived", params, kSites));
   EXPECT_TRUE(params.FindStringByDottedPath("response.headers.Set-Cookie"));
 
@@ -265,10 +265,10 @@ TEST(MagicanCookieScopeTest, CrossSiteLoadsAndWorkersAreDenied) {
 
 // Self round 2 (independent read, I-1): no cookie planting through Fetch.
 TEST(MagicanCookieScopeTest, OutOfLaneResponseOverridesLoseSetCookie) {
-  base::DictValue params = Dict(
-      R"({"requestId":"1","responseCode":200,"responseHeaders":[)"
-      R"({"name":"set-cookie","value":"s=evil; Domain=bank.com"},)"
-      R"({"name":"Content-Type","value":"text/html"}]})");
+  base::DictValue params =
+      Dict(R"({"requestId":"1","responseCode":200,"responseHeaders":[)"
+           R"({"name":"set-cookie","value":"s=evil; Domain=bank.com"},)"
+           R"({"name":"Content-Type","value":"text/html"}]})");
   CookieMethodDecision decision = ScrubResponseOverride(
       "Fetch.fulfillRequest", params, /*request_in_lane=*/false);
   EXPECT_EQ(CookieMethodAction::kForward, decision.action);
@@ -287,43 +287,51 @@ TEST(MagicanCookieScopeTest, OutOfLaneResponseOverridesLoseSetCookie) {
             ScrubResponseOverride("Fetch.fulfillRequest", params,
                                   /*request_in_lane=*/false)
                 .action);
-  EXPECT_EQ(CookieMethodAction::kNotCookie,
-            ScrubResponseOverride("Fetch.continueRequest", params, false)
-                .action);
+  EXPECT_EQ(
+      CookieMethodAction::kNotCookie,
+      ScrubResponseOverride("Fetch.continueRequest", params, false).action);
 }
 
 // Self round 3 (independent sweep, I-2): no planting HTTP-auth credentials
 // for other sites.
 TEST(MagicanCookieScopeTest, AuthCredentialsOnlyForProxiesAndLaneServers) {
-  const base::DictValue provide = Dict(
-      R"({"requestId":"1","authChallengeResponse":{)"
-      R"("response":"ProvideCredentials","username":"u","password":"p"}})");
   const AuthChallenge proxy{"https://bank.com/", /*proxy=*/true};
   const AuthChallenge lane_server{"https://intranet.example.com/", false};
   const AuthChallenge other_server{"https://bank.com/", false};
-  auto action = [&](const base::DictValue& params,
-                    const AuthChallenge* challenge) {
-    return CheckAuthResponse("Fetch.continueWithAuth", params, challenge,
-                             kSites)
-        .action;
+  // The response sent on: credentials kept, or rewritten to CancelAuth.
+  auto sent = [&](const AuthChallenge* challenge) {
+    base::DictValue params = Dict(
+        R"({"requestId":"1","authChallengeResponse":{)"
+        R"("response":"ProvideCredentials","username":"u","password":"p"}})");
+    EXPECT_EQ(
+        CookieMethodAction::kForward,
+        CheckAuthResponse("Fetch.continueWithAuth", params, challenge, kSites)
+            .action);
+    EXPECT_EQ(params.FindStringByDottedPath("authChallengeResponse.response")
+                      ->compare("CancelAuth") == 0,
+              !params.FindStringByDottedPath("authChallengeResponse.password"));
+    return *params.FindStringByDottedPath("authChallengeResponse.response");
   };
-  EXPECT_EQ(CookieMethodAction::kForward, action(provide, &proxy));
-  EXPECT_EQ(CookieMethodAction::kForward, action(provide, &lane_server));
-  EXPECT_EQ(CookieMethodAction::kRefuse, action(provide, &other_server));
-  EXPECT_EQ(CookieMethodAction::kRefuse, action(provide, nullptr));
-  const base::DictValue cancel = Dict(
+  EXPECT_EQ("ProvideCredentials", sent(&proxy));
+  EXPECT_EQ("ProvideCredentials", sent(&lane_server));
+  EXPECT_EQ("CancelAuth", sent(&other_server));
+  EXPECT_EQ("CancelAuth", sent(nullptr));
+
+  base::DictValue cancel = Dict(
       R"({"requestId":"1","authChallengeResponse":{"response":"CancelAuth"}})");
-  EXPECT_EQ(CookieMethodAction::kForward, action(cancel, nullptr));
+  EXPECT_EQ(CookieMethodAction::kForward,
+            CheckAuthResponse("Fetch.continueWithAuth", cancel, nullptr, kSites)
+                .action);
   EXPECT_EQ(CookieMethodAction::kNotCookie,
-            CheckAuthResponse("Fetch.continueRequest", provide, nullptr, kSites)
+            CheckAuthResponse("Fetch.continueRequest", cancel, nullptr, kSites)
                 .action);
 }
 
 TEST(MagicanCookieScopeTest, EmptyLaneReachesNothing) {
-  EXPECT_EQ(CookieMethodAction::kRefuse,
-            Action("Network.setCookie",
-                   R"({"name":"a","value":"1","url":"https://example.com/"})",
-                   {}));
+  EXPECT_EQ(
+      CookieMethodAction::kRefuse,
+      Action("Network.setCookie",
+             R"({"name":"a","value":"1","url":"https://example.com/"})", {}));
   base::DictValue result =
       Dict(R"({"cookies":[{"name":"a","domain":"example.com"}]})");
   FilterCookies(result, {});
