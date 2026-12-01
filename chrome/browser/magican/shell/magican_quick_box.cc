@@ -24,6 +24,7 @@
 #include "content/public/browser/navigation_controller.h"
 #include "content/public/browser/navigation_handle.h"
 #include "content/public/browser/page_navigator.h"
+#include "content/public/browser/render_frame_host.h"
 #include "content/public/browser/web_contents.h"
 #include "third_party/skia/include/core/SkColor.h"
 #include "ui/base/page_transition_types.h"
@@ -276,7 +277,17 @@ void MagicanQuickBox::RequestMediaAccessPermission(
     content::WebContents* web_contents,
     const content::MediaStreamRequest& request,
     content::MediaResponseCallback callback) {
-  // The composer's dictation, under the UI origin's existing permission.
+  // Only the /hud document in the box's main frame may capture (the
+  // composer's dictation); any other frame or page is refused outright.
+  if (!IsHudFrame(content::RenderFrameHost::FromID(request.render_process_id,
+                                                   request.render_frame_id)) ||
+      !hud_origin_ || !hud_origin_->IsSameOriginWith(request.url_origin)) {
+    std::move(callback).Run(
+        blink::mojom::StreamDevicesSet(),
+        blink::mojom::MediaStreamRequestResult::PERMISSION_DENIED,
+        /*ui=*/nullptr);
+    return;
+  }
   MediaCaptureDevicesDispatcher::GetInstance()->ProcessMediaAccessRequest(
       web_contents, request, std::move(callback), /*extension=*/nullptr);
 }
@@ -285,6 +296,10 @@ bool MagicanQuickBox::CheckMediaAccessPermission(
     content::RenderFrameHost* render_frame_host,
     const url::Origin& security_origin,
     blink::mojom::MediaStreamType type) {
+  if (!IsHudFrame(render_frame_host) || !hud_origin_ ||
+      !hud_origin_->IsSameOriginWith(security_origin)) {
+    return false;
+  }
   return MediaCaptureDevicesDispatcher::GetInstance()
       ->CheckMediaAccessPermission(render_frame_host, security_origin, type);
 }
@@ -307,10 +322,13 @@ void MagicanQuickBox::DidFinishNavigation(
     return;
   }
   const GURL& url = navigation_handle->GetURL();
+  // The box's own (browser-initiated) load of magican://hud, resolved by the
+  // alias, fixes the UI origin; renderer-initiated loads never do.
+  if (!hud_origin_ && !navigation_handle->IsRendererInitiated() &&
+      IsHudPath(url)) {
+    hud_origin_ = url::Origin::Create(url);
+  }
   if (IsHudUrl(url)) {
-    if (!hud_origin_) {
-      hud_origin_ = url::Origin::Create(url);
-    }
     return;
   }
   // about:blank (the box going quiet) and other internal pages stay put.
@@ -444,12 +462,23 @@ void MagicanQuickBox::ResetWebContents() {
   reload_on_show_ = false;
 }
 
+bool MagicanQuickBox::IsHudFrame(
+    content::RenderFrameHost* render_frame_host) const {
+  return render_frame_host && web_contents_ &&
+         render_frame_host == web_contents_->GetPrimaryMainFrame() &&
+         IsHudUrl(render_frame_host->GetLastCommittedURL()) &&
+         hud_origin_->IsSameOriginWith(
+             render_frame_host->GetLastCommittedOrigin());
+}
+
+// static
+bool MagicanQuickBox::IsHudPath(const GURL& url) {
+  return url.SchemeIsHTTPOrHTTPS() &&
+         (url.path() == "/hud" || url.path() == "/hud/");
+}
+
 bool MagicanQuickBox::IsHudUrl(const GURL& url) const {
-  if (!url.SchemeIsHTTPOrHTTPS() ||
-      (url.path() != "/hud" && url.path() != "/hud/")) {
-    return false;
-  }
-  return !hud_origin_ || hud_origin_->IsSameOriginWith(url);
+  return IsHudPath(url) && hud_origin_ && hud_origin_->IsSameOriginWith(url);
 }
 
 gfx::Rect MagicanQuickBox::ComputeBounds() const {

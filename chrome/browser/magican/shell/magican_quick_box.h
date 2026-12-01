@@ -139,7 +139,13 @@ class MagicanQuickBox : public content::WebContentsDelegate,
   void HideIfInactive();
   void LeaveHud(const GURL& url);
   void ResetWebContents();
+  // True for any http(s) URL whose path is /hud.
+  static bool IsHudPath(const GURL& url);
+  // True for an http(s) /hud URL on the UI origin. False until the origin is
+  // known from the box's own load.
   bool IsHudUrl(const GURL& url) const;
+  // True when `render_frame_host` is the box's main frame showing /hud.
+  bool IsHudFrame(content::RenderFrameHost* render_frame_host) const;
   gfx::Rect ComputeBounds() const;
 
   const raw_ptr<Profile> profile_;
