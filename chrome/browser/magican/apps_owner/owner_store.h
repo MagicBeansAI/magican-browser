@@ -40,7 +40,8 @@ class StateDirectory {
   static base::expected<StateDirectory, StoreError> OpenAppData(
       const base::FilePath& path);
   base::expected<StateDirectory, StoreError> OpenPrivateChild(
-      std::string_view name) const;
+      std::string_view name,
+      bool create = false) const;
   base::expected<std::optional<std::string>, StoreError> Read(
       std::string_view name,
       size_t limit) const;

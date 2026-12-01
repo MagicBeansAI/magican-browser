@@ -6,12 +6,15 @@
 #define CHROME_BROWSER_MAGICAN_CREDENTIAL_CREDENTIAL_POLICY_H_
 
 #include <stddef.h>
+#include <stdint.h>
 
+#include <array>
 #include <optional>
 #include <string>
 #include <string_view>
 #include <vector>
 
+#include "base/containers/span.h"
 #include "base/files/file_path.h"
 #include "base/types/expected.h"
 
@@ -58,6 +61,25 @@ std::string Blake3Hex(std::string_view input);
 // Full unkeyed BLAKE3 for bounded durable documents and staged artifacts.
 // Callers enforce their respective input byte ceilings before hashing.
 std::string Blake3DocumentHex(std::string_view input);
+
+// Streaming unkeyed BLAKE3. A full pending chunk is retained until the next
+// update so FinalHex can distinguish a final chunk from a completed subtree.
+class Blake3Hasher {
+ public:
+  Blake3Hasher();
+  ~Blake3Hasher();
+
+  void Update(base::span<const uint8_t> bytes);
+  std::string FinalHex() const;
+
+ private:
+  void PushChunk();
+
+  std::array<char, 1024> pending_ = {};
+  size_t pending_bytes_ = 0;
+  uint64_t completed_chunks_ = 0;
+  std::vector<std::array<uint32_t, 8>> parents_;
+};
 
 // Tauri engine-session origin: scheme, bracketed IPv6 host, and the port,
 // including the scheme default. `https://notes.example` is

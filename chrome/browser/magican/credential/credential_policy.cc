@@ -6,6 +6,7 @@
 
 #include <stdint.h>
 
+#include <algorithm>
 #include <array>
 #include <vector>
 
@@ -14,6 +15,7 @@
 #include "base/numerics/byte_conversions.h"
 #include "base/strings/string_number_conversions.h"
 #include "base/strings/string_util.h"
+#include "base/strings/string_view_util.h"
 #include "base/values.h"
 #include "url/gurl.h"
 #include "url/origin.h"
@@ -260,25 +262,48 @@ std::string Blake3Hex(std::string_view input) {
 }
 
 std::string Blake3DocumentHex(std::string_view input) {
-  std::vector<Blake3ChainingValue> parents;
-  uint64_t completed_chunks = 0;
-  while (input.size() > kBlake3ChunkBytes) {
-    auto value =
-        Blake3ChunkOutput(input.substr(0, kBlake3ChunkBytes), completed_chunks)
-            .ChainingValue();
-    input.remove_prefix(kBlake3ChunkBytes);
-    ++completed_chunks;
-    // Merge every complete subtree ending in this chunk before pushing it.
-    for (uint64_t count = completed_chunks; (count & 1) == 0; count >>= 1) {
-      value = Blake3ParentOutput(parents.back(), value).ChainingValue();
-      parents.pop_back();
-    }
-    parents.push_back(value);
+  Blake3Hasher hasher;
+  hasher.Update(base::as_byte_span(input));
+  return hasher.FinalHex();
+}
+
+Blake3Hasher::Blake3Hasher() = default;
+Blake3Hasher::~Blake3Hasher() = default;
+
+void Blake3Hasher::PushChunk() {
+  auto value =
+      Blake3ChunkOutput(base::as_string_view(pending_), completed_chunks_)
+          .ChainingValue();
+  ++completed_chunks_;
+  pending_bytes_ = 0;
+  // Merge every complete subtree ending in this chunk before pushing it.
+  for (uint64_t count = completed_chunks_; (count & 1) == 0; count >>= 1) {
+    value = Blake3ParentOutput(parents_.back(), value).ChainingValue();
+    parents_.pop_back();
   }
-  auto output = Blake3ChunkOutput(input, completed_chunks);
-  while (!parents.empty()) {
-    output = Blake3ParentOutput(parents.back(), output.ChainingValue());
-    parents.pop_back();
+  parents_.push_back(value);
+}
+
+void Blake3Hasher::Update(base::span<const uint8_t> bytes) {
+  while (!bytes.empty()) {
+    if (pending_bytes_ == pending_.size()) {
+      PushChunk();
+    }
+    const auto count = std::min(bytes.size(), pending_.size() - pending_bytes_);
+    base::as_writable_bytes(base::span(pending_))
+        .subspan(pending_bytes_, count)
+        .copy_from(bytes.first(count));
+    bytes = bytes.subspan(count);
+    pending_bytes_ += count;
+  }
+}
+
+std::string Blake3Hasher::FinalHex() const {
+  auto output = Blake3ChunkOutput(
+      base::as_string_view(base::span(pending_).first(pending_bytes_)),
+      completed_chunks_);
+  for (auto parent = parents_.rbegin(); parent != parents_.rend(); ++parent) {
+    output = Blake3ParentOutput(*parent, output.ChainingValue());
   }
   return output.RootHex();
 }

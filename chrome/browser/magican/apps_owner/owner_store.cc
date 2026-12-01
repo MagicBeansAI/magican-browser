@@ -103,11 +103,17 @@ base::expected<StateDirectory, StoreError> StateDirectory::OpenAppData(
 }
 
 base::expected<StateDirectory, StoreError> StateDirectory::OpenPrivateChild(
-    std::string_view name) const {
+    std::string_view name,
+    bool create) const {
   if (!LeafName(name)) {
     return base::unexpected(StoreError::kInvalid);
   }
   const std::string leaf(name);
+  if (create &&
+      HANDLE_EINTR(mkdirat(directory_.get(), leaf.c_str(), 0700)) != 0 &&
+      errno != EEXIST) {
+    return base::unexpected(StoreError::kUnavailable);
+  }
   base::ScopedFD directory(
       HANDLE_EINTR(openat(directory_.get(), leaf.c_str(), kDirFlags)));
   if (!DirectoryAllowed(directory.get(), /*private_directory=*/true)) {

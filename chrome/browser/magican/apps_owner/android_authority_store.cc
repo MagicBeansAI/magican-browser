@@ -12,7 +12,6 @@
 #include "base/numerics/byte_conversions.h"
 #include "base/strings/strcat.h"
 #include "base/strings/string_number_conversions.h"
-#include "base/strings/string_view_util.h"
 #include "chrome/browser/magican/credential/credential_mac.h"
 #include "chrome/browser/magican/credential/credential_policy.h"
 #include "crypto/secure_util.h"
@@ -36,8 +35,11 @@ constexpr auto kAnchorPrefix =
 
 std::string DomainDigest(std::string_view domain, std::string_view bytes) {
   const auto count = base::U64ToLittleEndian(bytes.size());
-  const auto input = base::StrCat({domain, base::as_string_view(count), bytes});
-  return credential::Blake3DocumentHex(input);
+  credential::Blake3Hasher hasher;
+  hasher.Update(base::as_byte_span(domain));
+  hasher.Update(count);
+  hasher.Update(base::as_byte_span(bytes));
+  return hasher.FinalHex();
 }
 
 std::string Digest(std::string_view document) {

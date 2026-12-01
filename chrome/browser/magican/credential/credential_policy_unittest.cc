@@ -105,6 +105,11 @@ TEST(MagicanCredentialPolicy, Blake3MatchesAcrossBlocksAndTreeBoundaries) {
             "e776b6028c7cd22a4d0ba182a8bf62205d2ef576467e838ed6f2529b85fba24a");
   EXPECT_EQ(Blake3DocumentHex(bytes),
             "7124b49501012f81cc7f11ca069ec9226cecb8a2c850cfe644e327d22d3e1cd3");
+  Blake3Hasher streaming;
+  streaming.Update(base::as_byte_span(bytes.substr(0, 1024)));
+  streaming.Update(base::as_byte_span(bytes.substr(1024, 7)));
+  streaming.Update(base::as_byte_span(bytes.substr(1031)));
+  EXPECT_EQ(streaming.FinalHex(), Blake3DocumentHex(bytes));
 }
 
 TEST(MagicanCredentialPolicy, HttpIsLoopbackOnly) {

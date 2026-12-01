@@ -7,18 +7,23 @@ source_set("apps_owner") {
   sources = [
     "android_authority_store.cc",
     "android_authority_store.h",
+    "cua_artifact.cc",
+    "cua_artifact.h",
     "desktop_identity.cc",
     "desktop_identity.h",
     "macos_replay.cc",
     "macos_replay.h",
     "owner_store.cc",
     "owner_store.h",
+    "private_cua_daemon.cc",
+    "private_cua_daemon.h",
   ]
   public_deps = [
     "//base",
     "//crypto",
   ]
   deps = [ "//chrome/browser/magican/credential" ]
+  frameworks = [ "Security.framework" ]
 }
 
 source_set("unit_tests") {
