@@ -151,7 +151,8 @@ class AutomationSession : public TabChannelClient {
   void GrantUnscoped(int id);
   // False once the lane's grant no longer covers this connection: the lane
   // was revoked, or granted after this connection said hello without its
-  // token.
+  // token; or, unscoped, Magician started granting unscoped access after
+  // this connection said hello without a token.
   bool LaneAuthorityHolds() const;
 
   void SendBootstrap(const std::string& main_session_id);
@@ -201,6 +202,11 @@ class AutomationSession : public TabChannelClient {
   std::optional<std::string> lane_;
   // The lane token presented in hello, if any.
   std::optional<std::string> lane_token_;
+  // An unscoped (MagicVault) connection admitted on the v0 claim, without a
+  // grantUnscoped token. It loses its access once Magician grants unscoped
+  // access at all, as a token-less lane connection does when its lane is
+  // granted.
+  bool unscoped_without_token_ = false;
   // Magician's lane-less connection: Magican.* lane management only, no
   // tabs.
   bool control_only_ = false;

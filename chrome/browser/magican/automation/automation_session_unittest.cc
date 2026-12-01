@@ -396,6 +396,26 @@ TEST_F(MagicanAutomationSessionTest, OnlyMagicianGrants) {
             host_.registry().AdmitLane("thread-1", nullptr));
 }
 
+// Self round 1 (independent read, I-2): the unscoped transition ends for
+// live connections too, as it does for lanes.
+TEST_F(MagicanAutomationSessionTest, ClaimOnlyUnscopedLosesAccessOnceGranted) {
+  Hello("magicvault", "null");
+  EXPECT_EQ(3, Call(R"({"id":3,"method":"Target.getTargets"})").FindInt("id"));
+  host_.registry().GrantUnscoped(base::TimeTicks::Now());
+  EXPECT_EQ(kErrorHelloRequired,
+            ErrorCode(Call(R"({"id":4,"method":"Target.getTargets"})")));
+  EXPECT_TRUE(closed_);
+}
+
+TEST_F(MagicanAutomationSessionTest, TokenUnscopedKeepsAccess) {
+  const std::string token =
+      host_.registry().GrantUnscoped(base::TimeTicks::Now());
+  Hello("magicvault", R"(null,"token":")" + token + R"(")");
+  host_.registry().GrantUnscoped(base::TimeTicks::Now());
+  EXPECT_EQ(3, Call(R"({"id":3,"method":"Target.getTargets"})").FindInt("id"));
+  EXPECT_FALSE(closed_);
+}
+
 TEST_F(MagicanAutomationSessionTest, UnscopedHelloNeedsAGrantOnceGrantsExist) {
   // Transition: before Magician grants unscoped access at all, SD1's claim
   // still works.

@@ -209,6 +209,7 @@ void AutomationSession::HandleHello(int id, const base::DictValue& params) {
       token_value ? &token_value->GetString() : nullptr;
   LaneRegistry& registry = host_->registry();
   bool control_only = false;
+  bool unscoped_without_token = false;
   if (lane) {
     // Lane authority C: a lane Magician granted admits only its token.
     if (registry.AdmitLane(*lane, token) == LaneAdmission::kRefused) {
@@ -226,6 +227,8 @@ void AutomationSession::HandleHello(int id, const base::DictValue& params) {
     } else if (registry.unscoped_requires_token()) {
       refuse("unscoped access needs a grant from Magician");
       return;
+    } else {
+      unscoped_without_token = true;
     }
   } else if (*client == kClientMagician) {
     // Magician's control connection manages lanes and sees no tab.
@@ -243,6 +246,7 @@ void AutomationSession::HandleHello(int id, const base::DictValue& params) {
   client_ = *client;
   lane_ = std::move(lane);
   control_only_ = control_only;
+  unscoped_without_token_ = unscoped_without_token;
   if (lane_ && token) {
     lane_token_ = *token;
   }
@@ -771,7 +775,8 @@ void AutomationSession::GrantUnscoped(int id) {
 
 bool AutomationSession::LaneAuthorityHolds() const {
   if (!lane_) {
-    return true;
+    return !unscoped_without_token_ ||
+           !host_->registry().unscoped_requires_token();
   }
   return host_->registry().AdmitLane(
              *lane_, lane_token_ ? &*lane_token_ : nullptr) !=
