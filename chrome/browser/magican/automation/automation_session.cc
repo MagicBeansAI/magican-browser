@@ -109,6 +109,25 @@ LanePresentation& LanePresentation::operator=(const LanePresentation&) =
     default;
 LanePresentation::~LanePresentation() = default;
 
+bool AutomationHost::ContextualAssistAvailable() {
+  return false;
+}
+
+void AutomationHost::ProbeContextualAssist(ControlReply reply) {
+  std::move(reply).Run(
+      base::unexpected(std::string("contextual assist is unavailable")));
+}
+
+void AutomationHost::CaptureContextualAssistTab(std::optional<int> tab_id,
+                                                ControlReply reply) {
+  std::move(reply).Run(
+      base::unexpected(std::string("contextual assist is unavailable")));
+}
+
+void AutomationHost::OnControlSessionOpened(AutomationSession* session) {}
+
+void AutomationHost::OnControlSessionClosed(AutomationSession* session) {}
+
 AutomationSession::Attachment::Attachment() = default;
 AutomationSession::Attachment::~Attachment() = default;
 
@@ -125,6 +144,9 @@ AutomationSession::AutomationSession(AutomationHost* host,
 AutomationSession::~AutomationSession() {
   // An observer leaves its lane (contract v1 §4.8).
   host_->registry().observers().RemoveTraceSink(this);
+  if (hello_done_ && control_only_) {
+    host_->OnControlSessionClosed(this);
+  }
   // Closing the socket detaches every session this connection opened
   // (contract §Scope). Channels detach in their destructors, and content
   // calls back into this session while they do (DetachClient disposes the
@@ -292,6 +314,9 @@ void AutomationSession::HandleHello(int id, const base::DictValue& params) {
   result.Set("protocol", kProtocolVersion);
   result.Set("browser", host_->BrowserProduct());
   SendResult(id, std::move(result));
+  if (control_only_) {
+    host_->OnControlSessionOpened(this);
+  }
 }
 
 void AutomationSession::HandleBrowserLevel(int id,
@@ -309,6 +334,8 @@ void AutomationSession::HandleBrowserLevel(int id,
       case BrowserLevelAction::kSetLaneStatus:
       case BrowserLevelAction::kBindTab:
       case BrowserLevelAction::kObserveLane:
+      case BrowserLevelAction::kProbeContextualAssist:
+      case BrowserLevelAction::kCaptureContextualAssistTab:
         break;
       default:
         SendError(id, kErrorMethodNotAllowed,
@@ -375,6 +402,12 @@ void AutomationSession::HandleBrowserLevel(int id,
       return;
     case BrowserLevelAction::kObserveLane:
       ObserveLane(id, params);
+      return;
+    case BrowserLevelAction::kProbeContextualAssist:
+      HandleProbeContextualAssist(id);
+      return;
+    case BrowserLevelAction::kCaptureContextualAssistTab:
+      HandleCaptureContextualAssistTab(id, params);
       return;
     case BrowserLevelAction::kDenied:
       SendError(id, kErrorMethodNotAllowed,
@@ -1086,6 +1119,67 @@ void AutomationSession::EndTrace(const std::string& lane, bool end_marker) {
     SendEvent("Magican.traceEnd", std::move(params));
   }
   RequestClose();
+}
+
+void AutomationSession::HandleProbeContextualAssist(int id) {
+  // The control connection only: a Magician connection admitted with a lane
+  // is a scoped client and gets nothing more than its lane.
+  if (client_ != kClientMagician || !control_only_ ||
+      !host_->ContextualAssistAvailable()) {
+    SendError(id, kErrorMethodNotAllowed,
+              "method not allowed: Magican.probeContextualAssist");
+    return;
+  }
+  host_->ProbeContextualAssist(base::BindOnce(
+      &AutomationSession::ReplyControl, weak_factory_.GetWeakPtr(), id));
+}
+
+void AutomationSession::HandleCaptureContextualAssistTab(
+    int id,
+    const base::DictValue& params) {
+  if (client_ != kClientMagician || !control_only_ ||
+      !host_->ContextualAssistAvailable()) {
+    SendError(id, kErrorMethodNotAllowed,
+              "method not allowed: Magican.captureContextualAssistTab");
+    return;
+  }
+  // Magicutor sends {"tabId": null} when it has none
+  // (contextual_assist.rs:249-255); the extension took any non-integer as
+  // none (contextual_assist_background.js:139). Anything but an integer or
+  // null is refused here instead.
+  std::optional<int> tab_id;
+  if (const base::Value* value = params.Find("tabId");
+      value && !value->is_none()) {
+    if (!value->is_int()) {
+      SendError(id, kErrorInvalidParams, "tabId must be an integer or null");
+      return;
+    }
+    tab_id = value->GetInt();
+  }
+  host_->CaptureContextualAssistTab(
+      tab_id, base::BindOnce(&AutomationSession::ReplyControl,
+                             weak_factory_.GetWeakPtr(), id));
+}
+
+void AutomationSession::ReplyControl(
+    int id,
+    base::expected<base::DictValue, std::string> result) {
+  if (closing_ || destroying_) {
+    return;
+  }
+  if (!result.has_value()) {
+    SendError(id, kErrorGeneric, result.error());
+    return;
+  }
+  SendResult(id, std::move(result).value());
+}
+
+void AutomationSession::SendControlEvent(std::string_view method,
+                                         const base::DictValue& params) {
+  if (closing_ || destroying_ || !hello_done_ || !control_only_) {
+    return;
+  }
+  SendEvent(method, params.Clone());
 }
 
 bool AutomationSession::LaneAuthorityHolds() const {

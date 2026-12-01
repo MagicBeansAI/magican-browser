@@ -21,6 +21,7 @@
 #include "chrome/browser/magican/automation/surface_title.h"
 #include "chrome/browser/magican/automation/tab_attachment.h"
 #include "chrome/browser/magican/automation/url_policy.h"
+#include "chrome/browser/magican/menus/contextual_assist_control.h"
 #include "chrome/browser/profiles/profile.h"
 #include "chrome/browser/profiles/profile_manager.h"
 #include "chrome/browser/ui/browser_window/public/browser_window_interface.h"
@@ -213,10 +214,54 @@ BrowserAutomationHost::BrowserAutomationHost() {
   // asks. Explicit selection is a C1 decision (see the status file).
   AutomationProfile();
   registry_.observers().AddStatusObserver(this);
+  magican::menus::SetAutomationLink(this);
 }
 
 BrowserAutomationHost::~BrowserAutomationHost() {
   registry_.observers().RemoveStatusObserver(this);
+  if (magican::menus::GetAutomationLink() == this) {
+    magican::menus::SetAutomationLink(nullptr);
+  }
+}
+
+bool BrowserAutomationHost::ContextualAssistAvailable() {
+  return magican::menus::IsNativeAutomationEnabled();
+}
+
+void BrowserAutomationHost::ProbeContextualAssist(ControlReply reply) {
+  magican::menus::ProbeContextualAssist(AutomationProfile(), std::move(reply));
+}
+
+void BrowserAutomationHost::CaptureContextualAssistTab(
+    std::optional<int> tab_id,
+    ControlReply reply) {
+  magican::menus::CaptureContextualAssistTab(AutomationProfile(), tab_id,
+                                             std::move(reply));
+}
+
+void BrowserAutomationHost::OnControlSessionOpened(
+    AutomationSession* session) {
+  control_sessions_.push_back(session);
+}
+
+void BrowserAutomationHost::OnControlSessionClosed(
+    AutomationSession* session) {
+  std::erase(control_sessions_, session);
+}
+
+Profile* BrowserAutomationHost::GetAutomationProfile() {
+  return AutomationProfile();
+}
+
+bool BrowserAutomationHost::SendControlEvent(std::string_view method,
+                                             const base::DictValue& params) {
+  // Every open control connection gets it; Magician dedupes on the payload's
+  // capture_id (notes.rs:2524-2577). Sending never closes a session
+  // synchronously, so the list cannot change under the loop.
+  for (AutomationSession* session : control_sessions_) {
+    session->SendControlEvent(method, params);
+  }
+  return !control_sessions_.empty();
 }
 
 Profile* BrowserAutomationHost::AutomationProfile() {

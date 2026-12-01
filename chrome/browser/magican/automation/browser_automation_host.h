@@ -20,6 +20,7 @@
 #include "chrome/browser/magican/automation/automation_session.h"
 #include "chrome/browser/magican/automation/lane_registry.h"
 #include "chrome/browser/magican/automation/rendering_probe.h"
+#include "chrome/browser/magican/menus/menus_bridge.h"
 #include "chrome/browser/profiles/profile.h"
 #include "chrome/browser/profiles/profile_observer.h"
 #include "components/sessions/core/session_id.h"
@@ -43,7 +44,8 @@ namespace magican::automation {
 // owned tabs are watched for popups (O3) and destruction (O7). UI thread.
 class BrowserAutomationHost : public AutomationHost,
                               public ProfileObserver,
-                              public LaneStatusObserver {
+                              public LaneStatusObserver,
+                              public magican::menus::AutomationLink {
  public:
   BrowserAutomationHost();
   BrowserAutomationHost(const BrowserAutomationHost&) = delete;
@@ -68,6 +70,17 @@ class BrowserAutomationHost : public AutomationHost,
   bool CloseTab(TabKey tab) override;
   std::unique_ptr<TabChannel> Attach(const TabTarget& target,
                                      TabChannelClient* client) override;
+  bool ContextualAssistAvailable() override;
+  void ProbeContextualAssist(ControlReply reply) override;
+  void CaptureContextualAssistTab(std::optional<int> tab_id,
+                                  ControlReply reply) override;
+  void OnControlSessionOpened(AutomationSession* session) override;
+  void OnControlSessionClosed(AutomationSession* session) override;
+
+  // magican::menus::AutomationLink:
+  bool SendControlEvent(std::string_view method,
+                        const base::DictValue& params) override;
+  Profile* GetAutomationProfile() override;
 
   // ProfileObserver:
   void OnProfileWillBeDestroyed(Profile* profile) override;
@@ -180,6 +193,8 @@ class BrowserAutomationHost : public AutomationHost,
   // Live client attachments per tab.
   std::map<TabKey, int> attached_;
   base::RepeatingTimer recheck_timer_;
+  // Magician control connections that said hello, in order.
+  std::vector<raw_ptr<AutomationSession>> control_sessions_;
   base::WeakPtrFactory<BrowserAutomationHost> weak_factory_{this};
 };
 

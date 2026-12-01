@@ -26,6 +26,11 @@ constexpr auto kBrowserLevel =
         {"Magican.bindTab", BrowserLevelAction::kBindTab},
         // Contract v1 §4.8: the trace observer (P1-trace).
         {"Magican.observeLane", BrowserLevelAction::kObserveLane},
+        // Contextual assist, Magician only (contract v1 §4.7, P1-menus).
+        {"Magican.probeContextualAssist",
+         BrowserLevelAction::kProbeContextualAssist},
+        {"Magican.captureContextualAssistTab",
+         BrowserLevelAction::kCaptureContextualAssistTab},
         // T1: agent-browser branches on the product string, so the answer
         // is static (agent-browser actions.rs:8214-8221).
         {"Browser.getVersion", BrowserLevelAction::kGetVersion},

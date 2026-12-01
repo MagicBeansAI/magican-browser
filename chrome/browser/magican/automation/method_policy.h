@@ -34,6 +34,9 @@ enum class BrowserLevelAction {
   kSetLaneStatus,     // Magican.setLaneStatus (contract v1 §4.5).
   kBindTab,           // Magican.bindTab (contract v1 §4.6).
   kObserveLane,       // Magican.observeLane (contract v1 §4.8).
+  // Contract v1 §4.7 (P1-menus): Magician only.
+  kProbeContextualAssist,       // Magican.probeContextualAssist.
+  kCaptureContextualAssistTab,  // Magican.captureContextualAssistTab.
   kGetVersion,        // T1: static answer.
   kNoop,              // T2: answered with {}.
   kGetTargets,        // T3.
