@@ -120,6 +120,7 @@ void MagicanAttentionWindow::Open(const GURL& url) {
   widget_->Show();
   widget_->Activate();
   web_contents_->Focus();
+  fresh_open_ = true;
 }
 
 void MagicanAttentionWindow::Close() {
@@ -150,13 +151,12 @@ bool MagicanAttentionWindow::AllowNavigation(content::NavigationHandle& handle,
   // a tab; posted, since this runs inside the navigation. If it was the
   // window's own load (the server redirected it, say to /login), the window
   // has nothing to show and closes.
+  // Renderer- and browser-initiated alike go through LeaveAttention, which
+  // raises a tab only while the user is with the window (self r2 I1).
   if (handle.IsInPrimaryMainFrame() && url.SchemeIsHTTPOrHTTPS()) {
     base::SequencedTaskRunner::GetCurrentDefault()->PostTask(
-        FROM_HERE, handle.IsRendererInitiated()
-                       ? base::BindOnce(&MagicanAttentionWindow::OpenInBrowser,
-                                        weak_factory_.GetWeakPtr(), url)
-                       : base::BindOnce(&MagicanAttentionWindow::LeaveAttention,
-                                        weak_factory_.GetWeakPtr(), url));
+        FROM_HERE, base::BindOnce(&MagicanAttentionWindow::LeaveAttention,
+                                  weak_factory_.GetWeakPtr(), url));
   }
   return false;
 }
@@ -297,11 +297,26 @@ void MagicanAttentionWindow::PrimaryMainFrameRenderProcessGone(
   Close();
 }
 
+bool MagicanAttentionWindow::MayHandOff() const {
+  // IsVisible() stays true on another Space or behind other apps; activation
+  // is what says the user is here (self r2 I2).
+  return widget_ && !widget_->IsClosed() &&
+         (widget_->IsActive() || fresh_open_);
+}
+
+void MagicanAttentionWindow::OnWidgetActivationChanged(views::Widget* widget,
+                                                       bool active) {
+  if (!active) {
+    fresh_open_ = false;
+  }
+}
+
 void MagicanAttentionWindow::OnWidgetDestroying(views::Widget* widget) {
   // The platform window closed (the red button, Command+W, or Close()). The
   // WebView goes with it; the contents survive, and the widget is rebuilt
   // where it was on the next request.
   last_bounds_ = widget->GetRestoredBounds();
+  fresh_open_ = false;
   widget_observation_.Reset();
   web_view_ = nullptr;
 }
@@ -398,7 +413,7 @@ void MagicanAttentionWindow::LeaveAttention(const GURL& url) {
   // window's page keeps polling, and a 401 there sends it to /login; that
   // must not raise a login tab out of nowhere (self r1, Important). The page
   // just goes blank, and the next request loads the attention route again.
-  if (widget_ && !widget_->IsClosed() && widget_->IsVisible()) {
+  if (MayHandOff()) {
     OpenInBrowser(url);
   }
   // Close rather than reload: a page that keeps leaving (signed out, say)

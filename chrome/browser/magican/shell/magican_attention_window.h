@@ -133,6 +133,7 @@ class MagicanAttentionWindow : public content::WebContentsDelegate,
 
   // views::WidgetObserver:
   void OnWidgetDestroying(views::Widget* widget) override;
+  void OnWidgetActivationChanged(views::Widget* widget, bool active) override;
 
  private:
   void EnsureWebContents();
@@ -143,6 +144,11 @@ class MagicanAttentionWindow : public content::WebContentsDelegate,
   // The page left the attention routes: `url` continues in a tab and the
   // window closes, quiet, until the next request loads it again.
   void LeaveAttention(const GURL& url);
+  // Whether leaving the attention routes may raise a tab: only while the
+  // user is with the window, meaning it is active or a request just opened
+  // it and the user has not moved away yet. A closed, minimised, hidden or
+  // background window never raises one (self r1 Important; r2 I1, I2).
+  bool MayHandOff() const;
   void ResetWebContents();
   // True for an http(s) /attention or /approvals URL on the UI origin. False
   // until the origin is known from the window's own load.
@@ -158,6 +164,9 @@ class MagicanAttentionWindow : public content::WebContentsDelegate,
   std::unique_ptr<views::WidgetDelegate> widget_delegate_;
   std::unique_ptr<views::Widget> widget_;
   raw_ptr<views::WebView> web_view_ = nullptr;
+  // Set by Open(), cleared when the window loses activation or goes away:
+  // a request whose activation macOS refused still gets its tab.
+  bool fresh_open_ = false;
   base::ScopedObservation<views::Widget, views::WidgetObserver>
       widget_observation_{this};
 
