@@ -35,9 +35,12 @@ DesktopRouteReply Unavailable() {
 
 }  // namespace
 
-DesktopDutyQueue::DesktopDutyQueue()
+DesktopDutyQueue::DesktopDutyQueue(std::string orb_lease,
+                                   std::string notify_lease)
     : draw_lease_(base::Uuid::GenerateRandomV4().AsLowercaseString()),
-      assist_lease_(base::Uuid::GenerateRandomV4().AsLowercaseString()) {}
+      assist_lease_(base::Uuid::GenerateRandomV4().AsLowercaseString()),
+      orb_lease_(std::move(orb_lease)),
+      notify_lease_(std::move(notify_lease)) {}
 DesktopDutyQueue::~DesktopDutyQueue() = default;
 
 bool DesktopDutyQueue::Push(DesktopRequest request) {
@@ -85,8 +88,21 @@ void DesktopDutyQueue::Disconnect() {
 
 void PublishDesktopDutyQueue(scoped_refptr<DesktopDutyQueue> queue) {
   auto& registration = GetRegistration();
-  base::AutoLock lock(registration.lock);
-  registration.queue = std::move(queue);
+  scoped_refptr<base::SingleThreadTaskRunner> ui;
+  PublishPendingApprovalCount counter;
+  {
+    base::AutoLock lock(registration.lock);
+    if (!queue && registration.queue &&
+        !registration.queue->ShellLease(/*notify=*/true).empty()) {
+      ui = registration.ui;
+      counter = registration.count;
+    }
+    registration.queue = std::move(queue);
+  }
+  if (ui && counter) {
+    ui->PostTask(FROM_HERE,
+                 base::BindOnce(base::IgnoreResult(std::move(counter)), 0));
+  }
 }
 
 void RegisterScreenCaptureStager(ScreenCaptureStager stager) {
@@ -141,7 +157,7 @@ void DispatchDesktopShellRequest(const base::DictValue& request) {
     opener = registration.open;
     counter = registration.count;
   }
-  if (!queue) {
+  if (!queue || queue->ShellLease(*label == "notify-overlay") != *lease) {
     return;
   }
   auto complete = base::BindOnce(

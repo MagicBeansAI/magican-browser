@@ -5,8 +5,6 @@
 #ifndef CHROME_BROWSER_MAGICAN_HELPERS_DESKTOP_DUTIES_H_
 #define CHROME_BROWSER_MAGICAN_HELPERS_DESKTOP_DUTIES_H_
 
-#include <stdint.h>
-
 #include <deque>
 #include <memory>
 #include <optional>
@@ -41,7 +39,7 @@ bool DispatchDesktopHelperRoute(std::string_view method,
 // Called on the browser UI sequence once the shell owner exists. The
 // supervisor posts authenticated helper requests back to that sequence.
 using OpenDesktopPath = base::RepeatingCallback<bool(std::string_view)>;
-using PublishPendingApprovalCount = base::RepeatingCallback<bool(uint32_t)>;
+using PublishPendingApprovalCount = base::RepeatingCallback<bool(int)>;
 void RegisterDesktopShell(OpenDesktopPath open,
                           PublishPendingApprovalCount count);
 void DispatchDesktopShellRequest(const base::DictValue& request);
@@ -71,12 +69,15 @@ struct DesktopRequest {
 // by one supervisor attempt, with no request replay across disconnect.
 class DesktopDutyQueue : public base::RefCountedThreadSafe<DesktopDutyQueue> {
  public:
-  DesktopDutyQueue();
+  DesktopDutyQueue(std::string orb_lease, std::string notify_lease);
   bool Push(DesktopRequest request);
   std::optional<DesktopRequest> Take();
   bool connected();
   std::string_view SurfaceLease(bool assist) const {
     return assist ? assist_lease_ : draw_lease_;
+  }
+  std::string_view ShellLease(bool notify) const {
+    return notify ? notify_lease_ : orb_lease_;
   }
   void Disconnect();
 
@@ -86,6 +87,8 @@ class DesktopDutyQueue : public base::RefCountedThreadSafe<DesktopDutyQueue> {
 
   const std::string draw_lease_;
   const std::string assist_lease_;
+  const std::string orb_lease_;
+  const std::string notify_lease_;
   base::Lock lock_;
   bool connected_ GUARDED_BY(lock_) = true;
   std::deque<DesktopRequest> requests_ GUARDED_BY(lock_);

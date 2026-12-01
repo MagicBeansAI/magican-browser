@@ -242,6 +242,12 @@ bool Supervise(Channel& channel,
   const std::string lease = lease_value ? *lease_value : std::string();
   const std::string orb_lease =
       surface_label == "magician-notch-orb" ? lease : std::string();
+  std::string notify_lease;
+  if (surface_label == "notify-overlay") {
+    notify_lease = lease;
+  } else if (desktop_duties && !orb_lease.empty()) {
+    notify_lease = base::Uuid::GenerateRandomV4().AsLowercaseString();
+  }
   if (!orb_lease.empty()) {
     if (const auto document = settings::ReadConfigFile(
             settings::ConfigPathForHome(base::GetHomeDir(), "macos"))) {
@@ -262,7 +268,8 @@ bool Supervise(Channel& channel,
       return false;
     }
     if (result->kind == Message::Kind::kResult) {
-      duty_queue = base::MakeRefCounted<DesktopDutyQueue>();
+      duty_queue =
+          base::MakeRefCounted<DesktopDutyQueue>(orb_lease, notify_lease);
     }
     ++id;
   }
@@ -304,15 +311,16 @@ bool Supervise(Channel& channel,
 
   if (connected && duty_queue && surface_label == "magician-notch-orb") {
     deadline = base::TimeTicks::Now() + kPingTimeout;
-    auto notify =
-        base::DictValue()
-            .Set("label", "notify-overlay")
-            .Set("lease", base::Uuid::GenerateRandomV4().AsLowercaseString())
-            .Set("hidden", true);
-    connected = channel.Send({Message::Kind::kRequest, id, "surface.acquire",
-                              std::move(notify)},
-                             deadline) &&
-                ReceiveReply(channel, id, deadline).has_value();
+    auto notify = base::DictValue()
+                      .Set("label", "notify-overlay")
+                      .Set("lease", notify_lease)
+                      .Set("hidden", true);
+    const auto result = channel.Send({Message::Kind::kRequest, id,
+                                      "surface.acquire", std::move(notify)},
+                                     deadline)
+                            ? ReceiveReply(channel, id, deadline)
+                            : std::nullopt;
+    connected = result && result->kind == Message::Kind::kResult;
     ++id;
   }
 
@@ -355,8 +363,8 @@ bool Supervise(Channel& channel,
     PublishDesktopDutyQueue(duty_queue);
     disconnect_duties.ReplaceClosure(base::BindOnce(
         [](scoped_refptr<DesktopDutyQueue> queue) {
-          PublishDesktopDutyQueue(nullptr);
           queue->Disconnect();
+          PublishDesktopDutyQueue(nullptr);
         },
         duty_queue));
   }
@@ -585,6 +593,10 @@ bool RunAttempt(base::ScopedFD control,
       return false;
     }
     listener->socket.reset();
+    if (!checkpoint_surface.empty()) {
+      checkpoint_surface.Set(
+          "lease", base::Uuid::GenerateRandomV4().AsLowercaseString());
+    }
     Channel channel(std::move(peer), control.get());
     return Supervise(channel, control.get(), app, std::move(checkpoint_surface),
                      std::move(voice_duty), std::move(wake_phrase),
@@ -760,8 +772,6 @@ std::unique_ptr<Supervisor> Supervisor::MaybeStart() {
   const auto label = command_line.GetSwitchValueASCII(kSurfaceSwitch);
   if (!label.empty()) {
     checkpoint_surface.Set("label", label);
-    checkpoint_surface.Set("lease",
-                           base::Uuid::GenerateRandomV4().AsLowercaseString());
     if (label == "draw-overlay") {
       checkpoint_surface.Set("owner", "tutor");
     }

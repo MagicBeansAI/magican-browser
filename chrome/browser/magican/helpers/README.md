@@ -236,3 +236,8 @@ An orb checkpoint with desktop duties also starts the signed Notify page. The
 page's canonical work and approval summaries feed the orb's work dots and
 attention badge. The helper publishes those summaries to the orb presentation
 with the same fields the Desktop page already consumes.
+
+Known orb and Notify leases forward Open App and the pending approval count
+to the browser UI sequence. A visible Open App action yields activation to
+the browser on macOS 14 and later. The browser clears the tray count when
+the Notify lease ends and rejects shell actions from a retired lease.
