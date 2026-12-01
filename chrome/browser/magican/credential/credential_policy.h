@@ -61,6 +61,10 @@ bool IsKeychainAccount(std::string_view account);
 // than a different hash.
 std::string Blake3Hex(std::string_view input);
 
+// Full unkeyed BLAKE3 for bounded durable documents and staged artifacts.
+// Callers enforce their respective input byte ceilings before hashing.
+std::string Blake3DocumentHex(std::string_view input);
+
 // Tauri engine-session origin: scheme, bracketed IPv6 host, and the port,
 // including the scheme default. `https://notes.example` is
 // `https://notes.example:443`.

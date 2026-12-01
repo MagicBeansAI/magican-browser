@@ -7,6 +7,7 @@
 #include <stdint.h>
 
 #include <array>
+#include <vector>
 
 #include "base/containers/span.h"
 #include "base/json/json_reader.h"
@@ -53,11 +54,11 @@ bool HasControlByte(std::string_view value) {
   return false;
 }
 
-// One chunk is 1024 bytes. A longer input is refused so this cannot return
-// a parent-node hash the Desktop stores do not use.
 constexpr size_t kBlake3ChunkBytes = 1024;
+constexpr size_t kBlake3BlockBytes = 64;
 constexpr uint32_t kBlake3ChunkStart = 1;
 constexpr uint32_t kBlake3ChunkEnd = 2;
+constexpr uint32_t kBlake3Parent = 4;
 constexpr uint32_t kBlake3Root = 8;
 
 constexpr std::array<uint32_t, 8> kBlake3Iv = {
@@ -92,6 +93,7 @@ void Blake3Mix(base::span<uint32_t, 16> state,
 void Blake3Compress(base::span<uint32_t, 8> chaining,
                     base::span<const uint8_t, 64> block,
                     uint32_t block_len,
+                    uint64_t counter,
                     uint32_t flags) {
   std::array<uint32_t, 16> words = {};
   const auto word_span = base::span(words);
@@ -107,9 +109,8 @@ void Blake3Compress(base::span<uint32_t, 8> chaining,
     state_span[i] = chaining[i];
     state_span[i + 8] = iv[i];
   }
-  // Counter is 0 for the single chunk. The high and low words stay 0.
-  state_span[12] = 0;
-  state_span[13] = 0;
+  state_span[12] = static_cast<uint32_t>(counter);
+  state_span[13] = static_cast<uint32_t>(counter >> 32);
   state_span[14] = block_len;
   state_span[15] = flags;
   for (int round = 0; round < 7; ++round) {
@@ -135,39 +136,68 @@ void Blake3Compress(base::span<uint32_t, 8> chaining,
   }
 }
 
-std::string Blake3OneChunk(std::string_view input) {
-  if (input.size() > kBlake3ChunkBytes) {
-    return std::string();
+using Blake3ChainingValue = std::array<uint32_t, 8>;
+
+struct Blake3Output {
+  Blake3ChainingValue chaining = kBlake3Iv;
+  std::array<uint8_t, kBlake3BlockBytes> block = {};
+  uint64_t counter = 0;
+  uint32_t length = 0;
+  uint32_t flags = 0;
+
+  Blake3ChainingValue ChainingValue() const {
+    auto value = chaining;
+    Blake3Compress(value, block, length, counter, flags);
+    return value;
   }
-  std::array<uint32_t, 8> chaining = kBlake3Iv;
-  size_t offset = 0;
-  bool first = true;
-  while (true) {
-    const size_t remaining = input.size() - offset;
-    const size_t take = remaining < 64 ? remaining : 64;
-    std::array<uint8_t, 64> block = {};
-    base::span(block).first(take).copy_from(
-        base::as_bytes(base::span(input).subspan(offset, take)));
-    uint32_t flags = kBlake3Root;
-    if (first) {
-      flags |= kBlake3ChunkStart;
-      first = false;
+
+  std::string RootHex() const {
+    auto value = chaining;
+    // The first output block uses output counter zero, including for a
+    // multi-chunk tree. ROOT is applied only here.
+    Blake3Compress(value, block, length, 0, flags | kBlake3Root);
+    std::array<uint8_t, 32> bytes = {};
+    for (size_t i = 0; i < value.size(); ++i) {
+      const auto encoded = base::U32ToLittleEndian(base::span(value)[i]);
+      base::span(bytes).subspan(i * 4, 4).copy_from(encoded);
     }
-    if (offset + 64 >= input.size()) {
-      flags |= kBlake3ChunkEnd;
-      Blake3Compress(chaining, block, static_cast<uint32_t>(take), flags);
-      break;
-    }
-    Blake3Compress(chaining, block, 64, flags);
-    offset += 64;
+    return base::HexEncodeLower(bytes);
   }
-  std::array<uint8_t, 32> bytes = {};
-  for (size_t i = 0; i < 8; ++i) {
-    const std::array<uint8_t, 4> encoded =
-        base::U32ToLittleEndian(chaining[i]);
-    base::span(bytes).subspan(i * 4, 4).copy_from(encoded);
+};
+
+Blake3Output Blake3ChunkOutput(std::string_view input, uint64_t chunk) {
+  Blake3Output output;
+  output.counter = chunk;
+  output.flags = kBlake3ChunkStart;
+  while (input.size() > kBlake3BlockBytes) {
+    Blake3Compress(output.chaining,
+                   base::as_bytes(base::span(input).first<kBlake3BlockBytes>()),
+                   kBlake3BlockBytes, chunk, output.flags);
+    input.remove_prefix(kBlake3BlockBytes);
+    output.flags = 0;
   }
-  return base::HexEncodeLower(base::span<const uint8_t>(bytes));
+  output.length = static_cast<uint32_t>(input.size());
+  output.flags |= kBlake3ChunkEnd;
+  base::span(output.block)
+      .first(input.size())
+      .copy_from(base::as_bytes(base::span(input)));
+  return output;
+}
+
+Blake3Output Blake3ParentOutput(const Blake3ChainingValue& left,
+                                const Blake3ChainingValue& right) {
+  Blake3Output output;
+  output.flags = kBlake3Parent;
+  output.length = kBlake3BlockBytes;
+  for (size_t i = 0; i < left.size(); ++i) {
+    base::span(output.block)
+        .subspan(i * 4, 4)
+        .copy_from(base::U32ToLittleEndian(base::span(left)[i]));
+    base::span(output.block)
+        .subspan(32 + i * 4, 4)
+        .copy_from(base::U32ToLittleEndian(base::span(right)[i]));
+  }
+  return output;
 }
 
 bool OriginMatches(const ApiOrigin& expected, std::string_view stored) {
@@ -223,7 +253,34 @@ bool IsKeychainAccount(std::string_view account) {
 }
 
 std::string Blake3Hex(std::string_view input) {
-  return Blake3OneChunk(input);
+  if (input.size() > kBlake3ChunkBytes) {
+    return {};
+  }
+  return Blake3ChunkOutput(input, 0).RootHex();
+}
+
+std::string Blake3DocumentHex(std::string_view input) {
+  std::vector<Blake3ChainingValue> parents;
+  uint64_t completed_chunks = 0;
+  while (input.size() > kBlake3ChunkBytes) {
+    auto value =
+        Blake3ChunkOutput(input.substr(0, kBlake3ChunkBytes), completed_chunks)
+            .ChainingValue();
+    input.remove_prefix(kBlake3ChunkBytes);
+    ++completed_chunks;
+    // Merge every complete subtree ending in this chunk before pushing it.
+    for (uint64_t count = completed_chunks; (count & 1) == 0; count >>= 1) {
+      value = Blake3ParentOutput(parents.back(), value).ChainingValue();
+      parents.pop_back();
+    }
+    parents.push_back(value);
+  }
+  auto output = Blake3ChunkOutput(input, completed_chunks);
+  while (!parents.empty()) {
+    output = Blake3ParentOutput(parents.back(), output.ChainingValue());
+    parents.pop_back();
+  }
+  return output.RootHex();
 }
 
 std::string CanonicalEngineOrigin(const ApiOrigin& origin) {
