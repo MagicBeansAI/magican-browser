@@ -1675,6 +1675,7 @@ source_set("core") {
   if (is_mac) {
     deps += [
       "//chrome/browser/magican/credential",
+      "//chrome/browser/magican/host",
       "//chrome/browser/magican/settings_ui",
     ]
   }

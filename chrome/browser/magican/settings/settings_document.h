@@ -69,6 +69,10 @@ base::expected<std::string, DocumentError> SettingsForCaller(
 // uses the local daemon default. A malformed configured value is refused.
 std::optional<std::string> ReadSettingsEngineUrl(std::string_view on_disk);
 
+// The decoded general.runtime_root string, or empty for an absent value or
+// malformed settings. Callers validate the resulting filesystem path.
+std::string ReadRuntimeRoot(std::string_view on_disk);
+
 enum class FrameStatus {
   kOk,
   kMalformed,
