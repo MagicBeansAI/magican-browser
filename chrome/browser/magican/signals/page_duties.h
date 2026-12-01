@@ -82,7 +82,8 @@ class PageDuties {
   // The page's script is ready and its live call is `occurrence`. Returns
   // the kept decision to send now if it was for that call and kept less
   // than kWhatsAppKeptDecisionLifetime ago; otherwise it is dropped.
-  // Nothing while the WhatsApp duty is off.
+  // Readiness is recorded even while the WhatsApp duty is dormant (the
+  // script announces it once), but nothing is returned then.
   std::optional<RingApply> OnWhatsAppReady(int occurrence,
                                            base::TimeTicks now);
 

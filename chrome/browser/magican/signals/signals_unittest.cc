@@ -955,6 +955,18 @@ TEST(MagicanSignalsTest, DutyAnExtensionGivesBackResumes) {
   EXPECT_FALSE(duties.SetDormancy(false, false));
   EXPECT_TRUE(duties.ambient());
 
+  // Readiness the script announced while an extension had the watch still
+  // counts once the watch comes back: the restarted script does not
+  // announce it again, and decisions must go out (self-P1signals-r7).
+  const base::TimeTicks t0 = base::TimeTicks() + base::Seconds(100);
+  PageDuties ready_while_dormant(/*ambient=*/false, /*whatsapp=*/true);
+  ready_while_dormant.SetDormancy(false, true);
+  EXPECT_FALSE(ready_while_dormant.OnWhatsAppReady(1, t0));
+  EXPECT_FALSE(ready_while_dormant.Apply(RingApply::kJoin, 1, t0));
+  EXPECT_TRUE(ready_while_dormant.SetDormancy(false, false));
+  EXPECT_EQ(RingApply::kJoin,
+            ready_while_dormant.Apply(RingApply::kJoin, 2, t0));
+
   // An ambient-only page never gains the call watch.
   PageDuties ambient_page(/*ambient=*/true, /*whatsapp=*/false);
   EXPECT_FALSE(ambient_page.SetDormancy(false, true));

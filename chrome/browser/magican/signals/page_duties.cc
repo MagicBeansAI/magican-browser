@@ -69,10 +69,17 @@ std::optional<RingApply> PageDuties::Apply(RingApply decision,
 
 std::optional<RingApply> PageDuties::OnWhatsAppReady(int occurrence,
                                                     base::TimeTicks now) {
-  if (!whatsapp()) {
+  if (!whatsapp_installed_) {
     return std::nullopt;
   }
+  // The script says so once per document. Readiness counts even while an
+  // extension has the duty: after it lets go, the restarted watcher does not
+  // say it again (self-P1signals-r7).
   whatsapp_ready_ = true;
+  if (whatsapp_dormant_) {
+    kept_.reset();
+    return std::nullopt;
+  }
   std::optional<RingApply> kept = std::exchange(kept_, std::nullopt);
   if (kept && (kept_occurrence_ != occurrence ||
                now - kept_at_ >= kWhatsAppKeptDecisionLifetime)) {
