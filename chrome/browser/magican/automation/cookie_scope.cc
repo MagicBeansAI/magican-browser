@@ -118,8 +118,10 @@ CookieMethodDecision CheckCookieTarget(const base::DictValue& cookie,
   }
   for (const std::string& site : *targets) {
     if (!sites.contains(site)) {
+      // The site is not named: error messages never echo params (contract
+      // v1 §2).
       return Refuse(base::StrCat(
-          {method, ": ", site, " is outside this execution's sites"}));
+          {method, ": a cookie is outside this execution's sites"}));
     }
   }
   return {CookieMethodAction::kForward, {}};
@@ -139,7 +141,7 @@ CookieMethodDecision CheckOrigin(std::string_view method,
   const std::string site = SiteForHost(origin.host());
   if (!sites.contains(site)) {
     return Refuse(base::StrCat(
-        {method, ": ", site, " is outside this execution's sites"}));
+        {method, ": the origin is outside this execution's sites"}));
   }
   return {CookieMethodAction::kForward, {}};
 }

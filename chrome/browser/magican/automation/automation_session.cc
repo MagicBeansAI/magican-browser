@@ -574,17 +574,17 @@ void AutomationSession::AttachToTarget(int id, const base::DictValue& params) {
   }
   std::optional<TabTarget> target = host_->FindTarget(*target_id);
   if (!target) {
-    SendError(id, kErrorGeneric,
-              base::StrCat({"invalid targetId: ", *target_id}));
+    // Fixed texts from here on: error messages never echo params
+    // (contract v1 §2).
+    SendError(id, kErrorGeneric, "invalid targetId");
     return;
   }
   if (lane_ && !host_->registry().IsOwned(*lane_, target->tab)) {
-    // O5, wording from cdp_proxy.rs:1487.
+    // O5, wording from cdp_proxy.rs:1487 without the id.
     SendError(id, kErrorGeneric,
-              base::StrCat({"tab ", *target_id,
-                            " is not owned by this execution; attach is only "
-                            "allowed on task-created tabs, the bound owner "
-                            "tab, and their popups"}));
+              "the tab is not owned by this execution; attach is only "
+              "allowed on task-created tabs, the bound owner tab, and their "
+              "popups");
     return;
   }
   auto attachment = std::make_unique<Attachment>();
@@ -750,17 +750,14 @@ void AutomationSession::CloseTarget(int id, const base::DictValue& params) {
   std::optional<TabTarget> target =
       target_id ? host_->FindTarget(*target_id) : std::nullopt;
   if (!target) {
-    SendError(id, kErrorGeneric,
-              base::StrCat({"invalid targetId: ",
-                            target_id ? *target_id : std::string()}));
+    SendError(id, kErrorGeneric, "invalid targetId");
     return;
   }
   if (lane_ && !host_->registry().IsOwned(*lane_, target->tab)) {
     SendError(id, kErrorGeneric,
-              base::StrCat({"tab ", *target_id,
-                            " is not owned by this execution; close is only "
-                            "allowed on task-created tabs, the bound owner "
-                            "tab, and their popups"}));
+              "the tab is not owned by this execution; close is only "
+              "allowed on task-created tabs, the bound owner tab, and their "
+              "popups");
     return;
   }
   // G3: closing is a write; refused while the user holds the tab.
