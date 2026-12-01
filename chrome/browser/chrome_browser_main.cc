@@ -244,6 +244,11 @@
 #include "chrome/browser/magican/automation/automation_service.h"
 #endif
 
+#if BUILDFLAG(IS_MAC)
+#include "chrome/browser/magican/credential/credential_service.h"
+#include "chrome/browser/magican/settings/settings_service.h"
+#endif
+
 #if (BUILDFLAG(IS_MAC) && defined(ARCH_CPU_X86_64)) || \
     BUILDFLAG(CHROME_FOR_TESTING)
 #include "base/logging.h"
@@ -1742,6 +1747,15 @@ void ChromeBrowserMainParts::PostBrowserStart() {
   // Magican: the restricted automation client, only with
   // --magican-native-automation.
   magican::automation::MaybeStartFromCommandLine();
+#endif
+
+#if BUILDFLAG(IS_MAC)
+  // Settings document socket. Not the automation client: browser.sock stays
+  // behind --magican-native-automation, and Tauri dials this one on every run.
+  magican::settings::MaybeStartSettingsBridge();
+  // Credentialed fetch and TCC status. The host-gateway listener, when this
+  // branch has it, starts after this call.
+  magican::credential::MaybeStartCredentialBridge();
 #endif
 
 #if BUILDFLAG(ENABLE_PROCESS_SINGLETON)

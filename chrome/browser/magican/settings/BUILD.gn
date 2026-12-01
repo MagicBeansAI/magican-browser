@@ -1,0 +1,55 @@
+# Copyright 2026 The Chromium Authors
+# Use of this source code is governed by a BSD-style license that can be
+# found in the LICENSE file.
+
+# Magican settings document. The browser is the writer of
+# config/magician.toml. The unix socket is not browser.sock and it is not
+# gated on --magican-native-automation.
+
+# Document rules and the atomic file. No //chrome/browser deps, so the unit
+# tests build without a browser.
+source_set("core") {
+  sources = [
+    "settings_document.cc",
+    "settings_document.h",
+    "settings_store.cc",
+    "settings_store.h",
+  ]
+  public_deps = [ "//base" ]
+}
+
+source_set("unit_tests") {
+  testonly = true
+  sources = [
+    "settings_document_unittest.cc",
+    "settings_store_unittest.cc",
+  ]
+  deps = [
+    ":core",
+    "//base",
+    "//base/test:test_support",
+    "//testing/gtest",
+  ]
+  if (is_posix) {
+    sources += [ "settings_server_unittest.cc" ]
+    deps += [ ":settings" ]
+  }
+}
+
+source_set("settings") {
+  sources = [
+    "settings_service.cc",
+    "settings_service.h",
+  ]
+  if (is_posix) {
+    sources += [
+      "settings_server.cc",
+      "settings_server.h",
+    ]
+  }
+  public_deps = [ ":core" ]
+  deps = [
+    "//base",
+    "//chrome/browser/lifetime:termination_notification",
+  ]
+}

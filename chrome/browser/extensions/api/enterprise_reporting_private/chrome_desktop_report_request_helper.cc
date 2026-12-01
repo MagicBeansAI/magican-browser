@@ -174,6 +174,10 @@ OSStatus AddRandomPasswordToKeychain(std::string* secret) {
 int32_t ReadEncryptedSecret(std::string* password, bool force_recreate) {
   password->clear();
 
+  // The interaction flag is process-global. Hold the shared Security
+  // framework lock from the change through the restore, so a quiet broker
+  // read cannot observe the old value put back mid-call.
+  base::AutoLock lock(crypto::apple::GetSecurityFrameworkLock());
   OSStatus status;
   crypto::apple::ScopedKeychainUserInteractionAllowed user_interaction_allowed(
       FALSE, &status);
@@ -181,7 +185,6 @@ int32_t ReadEncryptedSecret(std::string* password, bool force_recreate) {
     return status;
   }
 
-  base::AutoLock lock(crypto::apple::GetSecurityFrameworkLock());
   UInt32 password_length = 0;
   void* password_data = nullptr;
   base::apple::ScopedCFTypeRef<SecKeychainItemRef> item_ref;
