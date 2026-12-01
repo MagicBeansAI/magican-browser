@@ -8,6 +8,8 @@
 #include <sys/mount.h>
 #include <unistd.h>
 
+#include <optional>
+#include <string>
 #include <string_view>
 
 #include "base/files/file_path.h"
@@ -184,6 +186,86 @@ TEST_F(MagicanLifecycleOwnerTest,
   EXPECT_FALSE(lock.is_valid());
   EXPECT_EQ(TakeHostRelayLock(base::FilePath("relative"), &lock),
             RelayLockResult::kRefused);
+}
+
+// X1 r1 I1: the gateway owner's token, read as Desktop's relay reads it.
+class MagicanHostGatewayTokenTest : public MagicanLifecycleOwnerTest {
+ protected:
+  static constexpr char kToken[] =
+      "0123456789abcdef0123456789abcdef0123456789ABCDEF0123456789abcdef";
+
+  void WriteToken(std::string_view contents, int mode = 0600) {
+    const base::FilePath path = run_.AppendASCII(kHostGatewayTokenFile);
+    ASSERT_TRUE(base::WriteFile(path, contents));
+    ASSERT_TRUE(base::SetPosixFilePermissions(path, mode));
+  }
+
+  std::optional<std::string> Read() {
+    return ReadHostGatewayToken(temp_.GetPath());
+  }
+};
+
+TEST(MagicanLifecycleOwner, HostGatewayTokensAre64HexDigits) {
+  EXPECT_TRUE(IsHostGatewayToken(std::string(64, 'a')));
+  EXPECT_TRUE(IsHostGatewayToken(std::string(64, 'F')));
+  EXPECT_FALSE(IsHostGatewayToken(std::string(63, 'a')));
+  EXPECT_FALSE(IsHostGatewayToken(std::string(65, 'a')));
+  EXPECT_FALSE(IsHostGatewayToken(std::string(64, 'g')));
+  EXPECT_FALSE(IsHostGatewayToken(std::string(63, 'a') + "\n"));
+  EXPECT_FALSE(IsHostGatewayToken(""));
+}
+
+TEST_F(MagicanHostGatewayTokenTest, OwnersTokenIsRead) {
+  WriteToken(kToken);
+  EXPECT_EQ(Read(), std::string(kToken));
+}
+
+TEST_F(MagicanHostGatewayTokenTest, MissingOrMalformedTokenIsNone) {
+  EXPECT_EQ(Read(), std::nullopt);
+  WriteToken(std::string(kToken) + "\n");
+  EXPECT_EQ(Read(), std::nullopt);
+  WriteToken(std::string(64, 'z'));
+  EXPECT_EQ(Read(), std::nullopt);
+  WriteToken("");
+  EXPECT_EQ(Read(), std::nullopt);
+  EXPECT_EQ(ReadHostGatewayToken(base::FilePath()), std::nullopt);
+  EXPECT_EQ(ReadHostGatewayToken(base::FilePath("relative")), std::nullopt);
+}
+
+TEST_F(MagicanHostGatewayTokenTest, TokenMustBeMode0600) {
+  WriteToken(kToken, 0640);
+  EXPECT_EQ(Read(), std::nullopt);
+  WriteToken(kToken, 0600);
+  ASSERT_TRUE(base::SetPosixFilePermissions(run_, 0770));
+  EXPECT_EQ(Read(), std::nullopt);
+  ASSERT_TRUE(base::SetPosixFilePermissions(run_, 0700));
+  EXPECT_EQ(Read(), std::string(kToken));
+  // Last: a 0400 file cannot be written again.
+  ASSERT_TRUE(base::SetPosixFilePermissions(
+      run_.AppendASCII(kHostGatewayTokenFile), 0400));
+  EXPECT_EQ(Read(), std::nullopt);
+}
+
+TEST_F(MagicanHostGatewayTokenTest, SymlinkedTokenIsNone) {
+  const base::FilePath target = temp_.GetPath().AppendASCII("elsewhere");
+  ASSERT_TRUE(base::WriteFile(target, kToken));
+  ASSERT_TRUE(base::SetPosixFilePermissions(target, 0600));
+  ASSERT_TRUE(base::CreateSymbolicLink(
+      target, run_.AppendASCII(kHostGatewayTokenFile)));
+  EXPECT_EQ(Read(), std::nullopt);
+}
+
+TEST_F(MagicanHostGatewayTokenTest, OwnershipIgnoredVolumeIsNone) {
+  WriteToken(kToken);
+  EXPECT_EQ(ReadHostGatewayToken(temp_.GetPath(),
+                                 [](int, struct statfs* volume) {
+                                   volume->f_flags = MNT_IGNORE_OWNERSHIP;
+                                   return 0;
+                                 }),
+            std::nullopt);
+  EXPECT_EQ(ReadHostGatewayToken(temp_.GetPath(),
+                                 [](int, struct statfs*) { return -1; }),
+            std::nullopt);
 }
 
 }  // namespace

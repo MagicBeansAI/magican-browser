@@ -12,12 +12,14 @@
 #include <sys/stat.h>
 #include <unistd.h>
 
+#include <algorithm>
 #include <array>
 #include <utility>
 
 #include "base/containers/span.h"
 #include "base/files/scoped_file.h"
 #include "base/posix/eintr_wrapper.h"
+#include "base/strings/string_util.h"
 #include "base/strings/string_view_util.h"
 #include "base/threading/scoped_blocking_call.h"
 
@@ -39,22 +41,23 @@ bool OwnedAndNotShared(const struct stat& info) {
   return info.st_uid == geteuid() && (info.st_mode & (S_IWGRP | S_IWOTH)) == 0;
 }
 
-// <support>/run when it is a directory owned by this user without group or
+// `dir` opened as a directory, when it is absolute. Invalid otherwise.
+base::ScopedFD OpenAbsoluteDirectory(const base::FilePath& dir) {
+  if (dir.empty() || !dir.IsAbsolute()) {
+    return base::ScopedFD();
+  }
+  return base::ScopedFD(HANDLE_EINTR(
+      open(dir.value().c_str(), O_RDONLY | O_DIRECTORY | O_CLOEXEC)));
+}
+
+// <parent>/run when it is a directory owned by this user without group or
 // other write, not reached through a symlink, on a volume that enforces
 // ownership. Invalid otherwise.
-base::ScopedFD OpenRunDirectory(
-    const base::FilePath& support_dir,
+base::ScopedFD OpenRunIn(
+    int parent,
     base::FunctionRef<int(int, struct statfs*)> stat_volume) {
-  if (support_dir.empty() || !support_dir.IsAbsolute()) {
-    return base::ScopedFD();
-  }
-  base::ScopedFD support(HANDLE_EINTR(
-      open(support_dir.value().c_str(), O_RDONLY | O_DIRECTORY | O_CLOEXEC)));
-  if (!support.is_valid()) {
-    return base::ScopedFD();
-  }
-  base::ScopedFD run(HANDLE_EINTR(openat(
-      support.get(), "run", O_RDONLY | O_DIRECTORY | O_CLOEXEC | O_NOFOLLOW)));
+  base::ScopedFD run(HANDLE_EINTR(
+      openat(parent, "run", O_RDONLY | O_DIRECTORY | O_CLOEXEC | O_NOFOLLOW)));
   struct stat run_info = {};
   if (!run.is_valid() || fstat(run.get(), &run_info) != 0 ||
       !S_ISDIR(run_info.st_mode) || !OwnedAndNotShared(run_info) ||
@@ -62,6 +65,17 @@ base::ScopedFD OpenRunDirectory(
     return base::ScopedFD();
   }
   return run;
+}
+
+// <support>/run, checked as OpenRunIn does.
+base::ScopedFD OpenRunDirectory(
+    const base::FilePath& support_dir,
+    base::FunctionRef<int(int, struct statfs*)> stat_volume) {
+  const base::ScopedFD support = OpenAbsoluteDirectory(support_dir);
+  if (!support.is_valid()) {
+    return base::ScopedFD();
+  }
+  return OpenRunIn(support.get(), stat_volume);
 }
 
 }  // namespace
@@ -138,6 +152,49 @@ RelayLockResult TakeHostRelayLock(
     *lock = std::move(file);
   }
   return result;
+}
+
+std::optional<std::string> ReadHostGatewayToken(
+    const base::FilePath& runtime_root,
+    base::FunctionRef<int(int, struct statfs*)> stat_volume) {
+  base::ScopedBlockingCall blocking(FROM_HERE, base::BlockingType::MAY_BLOCK);
+  const base::ScopedFD root = OpenAbsoluteDirectory(runtime_root);
+  if (!root.is_valid() || !OwnershipEnforced(root.get(), stat_volume)) {
+    return std::nullopt;
+  }
+  const base::ScopedFD run = OpenRunIn(root.get(), stat_volume);
+  if (!run.is_valid()) {
+    return std::nullopt;
+  }
+  // O_NONBLOCK: a FIFO planted under the token's name must not hang the read.
+  base::ScopedFD file(
+      HANDLE_EINTR(openat(run.get(), kHostGatewayTokenFile,
+                          O_RDONLY | O_CLOEXEC | O_NOFOLLOW | O_NONBLOCK)));
+  struct stat info = {};
+  if (!file.is_valid() || fstat(file.get(), &info) != 0 ||
+      !S_ISREG(info.st_mode) || info.st_uid != geteuid() ||
+      (info.st_mode & 07777) != 0600 ||
+      info.st_size != static_cast<off_t>(kHostGatewayTokenLength) ||
+      !OwnershipEnforced(file.get(), stat_volume)) {
+    return std::nullopt;
+  }
+  std::array<char, kHostGatewayTokenLength + 1> buffer;
+  const ssize_t n =
+      HANDLE_EINTR(read(file.get(), buffer.data(), buffer.size()));
+  if (n != info.st_size) {
+    return std::nullopt;
+  }
+  std::string token(
+      base::as_string_view(base::span(buffer).first(kHostGatewayTokenLength)));
+  if (!IsHostGatewayToken(token)) {
+    return std::nullopt;
+  }
+  return token;
+}
+
+bool IsHostGatewayToken(std::string_view token) {
+  return token.size() == kHostGatewayTokenLength &&
+         std::ranges::all_of(token, [](char c) { return base::IsHexDigit(c); });
 }
 
 }  // namespace magican::runtime

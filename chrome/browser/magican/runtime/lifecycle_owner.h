@@ -5,8 +5,11 @@
 #ifndef CHROME_BROWSER_MAGICAN_RUNTIME_LIFECYCLE_OWNER_H_
 #define CHROME_BROWSER_MAGICAN_RUNTIME_LIFECYCLE_OWNER_H_
 
+#include <stddef.h>
 #include <sys/mount.h>
 
+#include <optional>
+#include <string>
 #include <string_view>
 
 #include "base/files/file_path.h"
@@ -60,6 +63,29 @@ bool ShouldRelay(bool browser_owns_lifecycle, RelayLockResult lock);
 RelayLockResult TakeHostRelayLock(
     const base::FilePath& support_dir,
     base::ScopedFD* lock,
+    base::FunctionRef<int(int, struct statfs*)> stat_volume = &fstatfs);
+
+// The active host gateway owner's per-launch token (X1 r1 I1), which the
+// container relay presents as x-magician-host-token. The owner writes it to
+// <runtime root>/run/host-gateway.token once its listener has bound: the
+// browser's PublishGatewayTokens (token_files.cc on wt/x1-edge-e2e
+// 997ab34c6d) or Desktop's publish_host_token (host_gateway_auth.rs:225-256
+// at a29635e6b). The runtime root is runtime_root_dir() (RuntimeRootDir).
+inline constexpr char kHostGatewayTokenFile[] = "host-gateway.token";
+inline constexpr size_t kHostGatewayTokenLength = 64;
+
+// 64 hex digits, as both owners write it.
+bool IsHostGatewayToken(std::string_view token);
+
+// Reads the token with Desktop's read_browser_token checks
+// (host_gateway_auth.rs:124-160,197-205): the root and `run` on volumes that
+// enforce ownership, `run` owned by this user without group or other write
+// and not a symlink, the token a regular file owned by this user, mode
+// exactly 0600, not a symlink, and 64 hex digits. Read on every request, as
+// Desktop does, so a restarted owner's new token is used. nullopt
+// otherwise. Never logged. Blocking.
+std::optional<std::string> ReadHostGatewayToken(
+    const base::FilePath& runtime_root,
     base::FunctionRef<int(int, struct statfs*)> stat_volume = &fstatfs);
 
 }  // namespace magican::runtime
