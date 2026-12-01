@@ -22,7 +22,9 @@ source_set("edge") {
   public_deps = [
     "//base",
     "//components/streaming_client",
+    "//content/public/browser",
     "//services/network/public/cpp",
+    "//url",
   ]
   deps = [
     "//chrome/browser/lifetime:termination_notification",
@@ -30,11 +32,10 @@ source_set("edge") {
     "//chrome/browser/profiles:profile",
     "//chrome/browser/profiles:profile_manager",
     "//components/version_info",
-    "//content/public/browser",
+    "//content/public/common",
     "//net",
     "//services/network/public/mojom",
     "//ui/base",
-    "//url",
   ]
 }
 

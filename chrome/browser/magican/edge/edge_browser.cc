@@ -43,6 +43,9 @@ class EdgeBrowser final : public ProfileManagerObserver,
   void Register(std::unique_ptr<EdgeBrowserPlatform> platform) {
     if (!platform_ && !terminating_) {
       platform_ = std::move(platform);
+      if (manager_observation_.IsObserving()) {
+        Select(ProfileManager::GetLastUsedProfileIfLoaded());
+      }
       InstallService();
     }
   }
@@ -200,8 +203,11 @@ PageEnrollmentRoute RouteEdgeEnrollmentFromPage(Profile& profile,
                                                 const GURL& link,
                                                 const url::Origin* origin) {
   auto ticket = ParseEnrollmentLink(link);
+  if (!ticket) {
+    return PageEnrollmentRoute::kPassThrough;
+  }
   EdgeService* service = GetEdgeSettingsService(profile);
-  if (!ticket || !service || !service->GetStatus().owner) {
+  if (!service || !service->GetStatus().owner) {
     return PageEnrollmentRoute::kPassThrough;
   }
   if (!origin || origin->opaque() || origin->GetURL() != ticket->origin ||
