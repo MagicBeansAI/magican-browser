@@ -117,17 +117,18 @@ bool WorldGuard::OnEvent(const std::string& session_id,
   }
   // Events that belong to one context reach the client only for allowed
   // ones: an unknown context may be an extension world not yet reported.
-  // V8 always names the context; an event that names none has nothing to
-  // attribute and passes.
-  auto allowed_or_absent = [&is_allowed](std::optional<int> id) {
-    return !id || is_allowed(id);
-  };
+  // consoleAPICalled and bindingCalled always name one (a stored message of
+  // a destroyed context replays with id 0, never allowed). An exception of
+  // a destroyed context replays with no id at all, keeping its text, URL and
+  // stack (v8-console-message.cc:373, 564-570), so one that names no context
+  // is dropped too.
   if (method == "Runtime.consoleAPICalled" ||
       method == "Runtime.bindingCalled") {
-    return allowed_or_absent(params.FindInt("executionContextId"));
+    std::optional<int> id = params.FindInt("executionContextId");
+    return !id || is_allowed(id);
   }
   if (method == "Runtime.exceptionThrown") {
-    return allowed_or_absent(
+    return is_allowed(
         params.FindIntByDottedPath("exceptionDetails.executionContextId"));
   }
   if (method == "Runtime.inspectRequested") {

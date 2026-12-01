@@ -77,6 +77,22 @@ TEST_F(MagicanWorldGuardTest, UnknownContextEventsAreDropped) {
       Dict(R"({"type":"log","args":[],"executionContextId":1})")));
 }
 
+// Self round 7 (independent read, I-1): an exception replayed from a
+// destroyed context carries no id but keeps an extension's text and stack.
+TEST_F(MagicanWorldGuardTest, ContextlessExceptionsAreDropped) {
+  EXPECT_FALSE(guard_.OnEvent(
+      "main", "Runtime.exceptionThrown",
+      Dict(R"({"timestamp":1,"exceptionDetails":{"exceptionId":1,)"
+           R"("text":"Uncaught","lineNumber":0,"columnNumber":0,)"
+           R"("url":"chrome-extension://abc/content.js"}})")));
+  EXPECT_TRUE(
+      guard_.OnEvent("main", "Runtime.exceptionThrown",
+                     Dict(R"({"exceptionDetails":{"executionContextId":1}})")));
+  EXPECT_FALSE(guard_.OnEvent(
+      "main", "Runtime.consoleAPICalled",
+      Dict(R"({"type":"log","args":[],"executionContextId":0})")));
+}
+
 // Self round 6 (independent read, C-1, I-1): a new renderer numbers its
 // contexts from 1 again.
 TEST_F(MagicanWorldGuardTest, ReusedIdsTakeTheirNewMeaning) {
