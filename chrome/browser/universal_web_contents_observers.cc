@@ -4,9 +4,14 @@
 
 #include "chrome/browser/universal_web_contents_observers.h"
 
+#include "build/build_config.h"
 #include "components/performance_manager/embedder/performance_manager_registry.h"
 #include "content/public/browser/web_contents.h"
 #include "extensions/buildflags/buildflags.h"
+
+#if BUILDFLAG(IS_MAC)
+#include "chrome/browser/magican/settings_ui/server_settings_document.h"
+#endif
 
 #if BUILDFLAG(ENABLE_EXTENSIONS_CORE)
 #include "chrome/browser/extensions/chrome_content_browser_client_extensions_part.h"
@@ -30,6 +35,11 @@ void AttachUniversalWebContentsObservers(content::WebContents* web_contents) {
     extensions::ExtensionsBrowserClient::Get()
         ->CreateExtensionWebContentsObserver(web_contents);
   }
+#endif
+
+#if BUILDFLAG(IS_MAC)
+  // Magican: grant the Settings bridge to an eligible committed document.
+  magican::settings_ui::ObserveSettingsNavigation(web_contents);
 #endif
 
   if (auto* pm_registry =

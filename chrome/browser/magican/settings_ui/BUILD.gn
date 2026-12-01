@@ -1,0 +1,31 @@
+# Copyright 2026 The Chromium Authors
+# Use of this source code is governed by a BSD-style license that can be
+# found in the LICENSE file.
+
+source_set("settings_ui") {
+  assert(is_mac)
+  sources = [
+    "server_settings_document.cc",
+    "server_settings_document.h",
+    "settings_ui.cc",
+    "settings_ui.h",
+    "settings_ui_service.cc",
+    "settings_ui_service.h",
+  ]
+  public_deps = [
+    "//chrome/common:mojo_bindings",
+    "//content/public/browser",
+    "//mojo/public/cpp/bindings",
+  ]
+  deps = [
+    "//base",
+    "//chrome/browser:resources",
+    "//chrome/browser/magican/credential",
+    "//chrome/browser/magican/settings",
+    "//chrome/browser/profiles:profile",
+    "//chrome/common:magican_ui_origin",
+    "//services/network/public/mojom",
+    "//ui/base",
+    "//url",
+  ]
+}
