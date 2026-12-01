@@ -28,6 +28,7 @@
 #include "base/numerics/safe_conversions.h"
 #include "base/posix/eintr_wrapper.h"
 #include "base/posix/unix_domain_socket.h"
+#include "chrome/browser/magican/helpers/host_speech_protocol.h"
 #include "chrome/common/chrome_version.h"
 
 namespace magican::helpers {
@@ -134,6 +135,14 @@ bool OwnerOnly(int fd, mode_t type, mode_t mode) {
   struct stat st = {};
   return fstat(fd, &st) == 0 && (st.st_mode & S_IFMT) == type &&
          st.st_uid == geteuid() && (st.st_mode & 0777) == mode;
+}
+
+bool CheckSpeechFile(int fd, int access, struct stat& info) {
+  const int flags = fcntl(fd, F_GETFL);
+  return flags >= 0 && (flags & O_ACCMODE) == access && fstat(fd, &info) == 0 &&
+         (info.st_mode & S_IFMT) == S_IFREG && info.st_uid == geteuid() &&
+         (info.st_mode & 0777) == 0600 && info.st_nlink == 0 &&
+         fcntl(fd, F_SETFD, FD_CLOEXEC) == 0;
 }
 
 }  // namespace
@@ -315,6 +324,42 @@ std::optional<Message> Channel::Receive(base::TimeTicks deadline,
 
 void Channel::DetachCancellation() {
   cancel_fd_ = -1;
+}
+
+bool Channel::SendSpeechFiles(int request,
+                              int response,
+                              base::TimeTicks deadline) {
+  constexpr std::array<uint8_t, 1> kMarker = {'S'};
+  return Wait(socket_.get(), POLLOUT, cancel_fd_, deadline) ==
+             WaitResult::kReady &&
+         base::UnixDomainSocket::SendMsg(socket_.get(), kMarker,
+                                         {request, response});
+}
+
+std::optional<SpeechFiles> Channel::ReceiveSpeechFiles(
+    base::TimeTicks deadline) {
+  if (!pending_.empty() ||
+      Wait(socket_.get(), POLLIN, cancel_fd_, deadline) != WaitResult::kReady) {
+    return std::nullopt;
+  }
+  std::array<uint8_t, 1> marker;
+  std::vector<base::ScopedFD> files;
+  if (base::UnixDomainSocket::RecvMsg(socket_.get(), marker, &files) != 1 ||
+      marker[0] != 'S' || files.size() != 2) {
+    return std::nullopt;
+  }
+  struct stat request = {};
+  struct stat response = {};
+  if (!CheckSpeechFile(files[0].get(), O_RDONLY, request) ||
+      !CheckSpeechFile(files[1].get(), O_WRONLY, response) ||
+      request.st_size < 0 ||
+      request.st_size > static_cast<off_t>(kMaxHostSpeechRequestBytes) ||
+      response.st_size != 0 ||
+      (request.st_dev == response.st_dev &&
+       request.st_ino == response.st_ino)) {
+    return std::nullopt;
+  }
+  return SpeechFiles{std::move(files[0]), std::move(files[1])};
 }
 
 }  // namespace magican::helpers

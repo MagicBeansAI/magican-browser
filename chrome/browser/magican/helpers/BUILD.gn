@@ -46,6 +46,7 @@ if (magican_helper_voice_dir != "") {
 
 source_set("ipc") {
   sources = [
+    "host_speech_protocol.h",
     "socket.cc",
     "socket.h",
     "wire.cc",

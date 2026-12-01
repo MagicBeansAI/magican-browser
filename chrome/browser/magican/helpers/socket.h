@@ -29,6 +29,11 @@ struct Listener {
   base::ScopedFD socket;
 };
 
+struct SpeechFiles {
+  base::ScopedFD request;
+  base::ScopedFD response;
+};
+
 // One listener per login user's temporary directory. Call on a blocking
 // sequence. The private, per-launch socket path is removed with the listener.
 std::unique_ptr<Listener> CreateListener();
@@ -63,6 +68,9 @@ class Channel {
   bool Send(const Message& message, base::TimeTicks deadline);
   std::optional<Message> Receive(base::TimeTicks deadline,
                                  bool* timed_out = nullptr);
+  // Only between the acknowledged speech.prepare and the next JSON frame.
+  bool SendSpeechFiles(int request, int response, base::TimeTicks deadline);
+  std::optional<SpeechFiles> ReceiveSpeechFiles(base::TimeTicks deadline);
   void DetachCancellation();
 
  private:
