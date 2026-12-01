@@ -13,11 +13,13 @@
 #include "base/json/json_writer.h"
 #include "base/notreached.h"
 #include "base/strings/strcat.h"
+#include "base/strings/string_number_conversions.h"
 #include "base/values.h"
 #include "chrome/common/chrome_isolated_world_ids.h"
 #include "chrome/grit/renderer_resources.h"
 #include "content/public/renderer/render_frame.h"
 #include "third_party/blink/public/common/associated_interfaces/associated_interface_registry.h"
+#include "third_party/blink/public/platform/scheduler/web_agent_group_scheduler.h"
 #include "third_party/blink/public/platform/web_isolated_world_info.h"
 #include "third_party/blink/public/platform/web_security_origin.h"
 #include "third_party/blink/public/platform/web_string.h"
@@ -27,6 +29,7 @@
 #include "ui/base/resource/resource_bundle.h"
 #include "url/gurl.h"
 #include "url/origin.h"
+#include "v8/include/v8.h"
 
 namespace magican {
 
@@ -118,6 +121,7 @@ void AutomationOverlayAgent::Bind(
     mojo::PendingAssociatedReceiver<mojom::AutomationOverlayAgent> receiver) {
   Clear();
   receiver_.reset();
+  host_.reset();
   receiver_.Bind(std::move(receiver));
   receiver_.set_disconnect_handler(base::BindOnce(
       &AutomationOverlayAgent::OnDisconnect, weak_factory_.GetWeakPtr()));
@@ -126,6 +130,7 @@ void AutomationOverlayAgent::Bind(
 void AutomationOverlayAgent::OnDisconnect() {
   Clear();
   receiver_.reset();
+  host_.reset();
 }
 
 void AutomationOverlayAgent::OnDestruct() {
@@ -134,6 +139,7 @@ void AutomationOverlayAgent::OnDestruct() {
 
 void AutomationOverlayAgent::DidCreateNewDocument() {
   receiver_.reset();
+  host_.reset();
   script_installed_ = false;
 }
 
@@ -143,6 +149,33 @@ void AutomationOverlayAgent::WillReleaseScriptContext(
   if (world_id == ISOLATED_WORLD_ID_MAGICAN_OVERLAY) {
     script_installed_ = false;
   }
+}
+
+void AutomationOverlayAgent::DidCreateScriptContext(
+    v8::Local<v8::Context> context,
+    int world_id) {
+  if (world_id != ISOLATED_WORLD_ID_MAGICAN_OVERLAY) {
+    return;
+  }
+  v8::Isolate* isolate = GetIsolate();
+  v8::HandleScope handle_scope(isolate);
+  v8::Context::Scope context_scope(context);
+  v8::Local<v8::Function> callback;
+  if (!v8::Function::New(context,
+                         &AutomationOverlayAgent::RequestActionFromScript,
+                         v8::External::New(isolate, this))
+           .ToLocal(&callback)) {
+    return;
+  }
+  context->Global()->CreateDataProperty(
+      context,
+      v8::String::NewFromUtf8Literal(isolate,
+                                     "magicanAutomationOverlayRequestAction"),
+      callback);
+}
+
+v8::Isolate* AutomationOverlayAgent::GetIsolate() const {
+  return render_frame()->GetWebFrame()->GetAgentGroupScheduler()->Isolate();
 }
 
 bool AutomationOverlayAgent::EnsureScript() {
@@ -178,11 +211,65 @@ void AutomationOverlayAgent::RunScript(std::string_view script) {
 }
 
 void AutomationOverlayAgent::Update(mojom::OverlayState state,
-                                    bool effects_enabled) {
+                                    bool effects_enabled,
+                                    bool controls_enabled,
+                                    bool action_pending,
+                                    uint64_t revision) {
   if (EnsureScript()) {
     RunScript(base::StrCat({"globalThis.magicanAutomationOverlay.update('",
                             GetStateName(state), "', ",
-                            effects_enabled ? "true" : "false", ");"}));
+                            effects_enabled ? "true" : "false", ", ",
+                            controls_enabled ? "true" : "false", ", ",
+                            action_pending ? "true" : "false", ", '",
+                            std::to_string(revision), "');"}));
+  }
+}
+
+void AutomationOverlayAgent::BindHost(
+    mojo::PendingAssociatedRemote<mojom::AutomationOverlayHost> host) {
+  host_.reset();
+  host_.Bind(std::move(host));
+}
+
+void AutomationOverlayAgent::RequestAction(std::string_view action,
+                                           bool is_trusted,
+                                           uint64_t revision) {
+  if (!is_trusted || !host_.is_bound()) {
+    return;
+  }
+  std::optional<mojom::OverlayControlAction> parsed;
+  if (action == "stop") {
+    parsed = mojom::OverlayControlAction::kStop;
+  } else if (action == "cancel") {
+    parsed = mojom::OverlayControlAction::kCancel;
+  } else if (action == "resume") {
+    parsed = mojom::OverlayControlAction::kResume;
+  } else if (action == "done") {
+    parsed = mojom::OverlayControlAction::kDone;
+  } else if (action == "keep_trying") {
+    parsed = mojom::OverlayControlAction::kKeepTrying;
+  }
+  if (parsed) {
+    host_->RequestAction(*parsed, is_trusted, revision);
+  }
+}
+
+// static
+void AutomationOverlayAgent::RequestActionFromScript(
+    const v8::FunctionCallbackInfo<v8::Value>& args) {
+  if (!args.Data()->IsExternal() || args.Length() != 3 ||
+      !args[0]->IsString() || !args[1]->IsBoolean() || !args[2]->IsString()) {
+    return;
+  }
+  auto* agent = static_cast<AutomationOverlayAgent*>(
+      args.Data().As<v8::External>()->Value());
+  v8::String::Utf8Value action(args.GetIsolate(), args[0]);
+  v8::String::Utf8Value revision(args.GetIsolate(), args[2]);
+  uint64_t parsed_revision = 0;
+  if (agent && *action && *revision &&
+      base::StringToUint64(*revision, &parsed_revision)) {
+    agent->RequestAction(*action, args[1]->BooleanValue(args.GetIsolate()),
+                         parsed_revision);
   }
 }
 

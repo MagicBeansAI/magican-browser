@@ -6,12 +6,14 @@
   'use strict';
 
   const states = {
-    running: ['Working…', ['Stop']],
-    paused: ['Execution paused', ['Resume', 'Cancel']],
-    waitingForInput: ['Input needed in Magician', ['Cancel']],
-    waitingForChildren: ['Waiting for delegated work', ['Cancel']],
-    escalated: ['Agent needs help', ['Done', 'Keep Trying', 'Cancel']],
-    loopDetected: ['Agent stuck in a loop', ['Done', 'Keep Trying', 'Cancel']],
+    running: ['Working…', [['Stop', 'stop']]],
+    paused: ['Execution paused', [['Resume', 'resume'], ['Cancel', 'cancel']]],
+    waitingForInput: ['Input needed in Magician', [['Cancel', 'cancel']]],
+    waitingForChildren: ['Waiting for delegated work', [['Cancel', 'cancel']]],
+    escalated: ['Agent needs help', [['Done', 'done'],
+      ['Keep Trying', 'keep_trying'], ['Cancel', 'cancel']]],
+    loopDetected: ['Agent stuck in a loop', [['Done', 'done'],
+      ['Keep Trying', 'keep_trying'], ['Cancel', 'cancel']]],
     succeeded: ['Completed', []],
     failed: ['Execution failed', []],
     cancelled: ['Cancelled', []],
@@ -61,6 +63,7 @@
       bottom: 20px;
       right: 20px;
       display: flex;
+      pointer-events: auto;
       flex-wrap: wrap;
       align-items: center;
       gap: 10px;
@@ -88,6 +91,8 @@
 
   let view;
   let state;
+  let stateControlsEnabled = false;
+  let stateActionPending = false;
   let effectsEnabled = true;
   let clearTimer;
   let effectTimer;
@@ -154,9 +159,12 @@
     view?.host.remove();
     view = undefined;
     state = undefined;
+    stateControlsEnabled = false;
+    stateActionPending = false;
   }
 
-  function update(nextState, showEffects) {
+  function update(nextState, showEffects, controlsAvailable, actionPending,
+                   revision) {
     const presentation = states[nextState];
     if (!document.documentElement || !presentation) {
       return;
@@ -165,17 +173,38 @@
     const previousView = view;
     const layer = mount();
     effectsEnabled = showEffects;
+    controlsAvailable = controlsAvailable && !terminalStates.has(nextState);
     const [label, buttons] = presentation;
-    if (state !== nextState || previousView !== layer) {
+    if (state !== nextState || previousView !== layer ||
+        stateControlsEnabled !== controlsAvailable ||
+        stateActionPending !== actionPending) {
       layer.status.textContent = label;
-      layer.actions.replaceChildren(...buttons.map(text => {
+      layer.actions.replaceChildren(...buttons.map(([text, action]) => {
         const button = document.createElement('button');
+        const buttonRevision = revision;
         button.type = 'button';
         button.textContent = text;
-        button.disabled = true;
+        button.dataset.action = action;
+        button.disabled = !controlsAvailable || actionPending;
+        button.addEventListener('click', event => {
+          if (!event.isTrusted || button.disabled ||
+              typeof globalThis.magicanAutomationOverlayRequestAction !==
+                  'function') {
+            return;
+          }
+          for (const control of layer.actions.querySelectorAll('button')) {
+            control.disabled = true;
+          }
+          stateActionPending = true;
+          globalThis.magicanAutomationOverlayRequestAction(action,
+                                                            event.isTrusted,
+                                                            buttonRevision);
+        });
         return button;
       }));
     }
+    stateControlsEnabled = controlsAvailable;
+    stateActionPending = actionPending;
     state = nextState;
     if (!effectsEnabled || state !== 'running') {
       hideEffects();

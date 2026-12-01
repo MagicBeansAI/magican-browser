@@ -186,7 +186,7 @@ void AutomationOverlayLaneObserver::UpdateTab(
     }
     displayed_tabs_.insert_or_assign(tab, contents->GetWeakPtr());
     AutomationOverlayController::GetOrCreateForWebContents(contents)->Update(
-        status.execution_id, ToOverlayState(status));
+        status.lane, status.execution_id, ToOverlayState(status));
   }
 }
 
