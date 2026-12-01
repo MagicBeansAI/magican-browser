@@ -29,6 +29,7 @@
 #include "chrome/browser/magican/automation/method_policy.h"
 #include "chrome/browser/magican/automation/url_policy.h"
 #include "testing/gtest/include/gtest/gtest.h"
+#include "url/gurl.h"
 
 namespace magican::automation {
 namespace {
