@@ -11,6 +11,7 @@
 #include "base/strings/strcat.h"
 #include "chrome/browser/magican/host/forward_table.h"
 #include "chrome/browser/magican/host/host_gateway_request.h"
+#include "chrome/browser/magican/host/host_group3.h"
 #include "chrome/browser/magican/host/token_files.h"
 #include "chrome/browser/magican/settings/settings_document.h"
 #include "testing/gtest/include/gtest/gtest.h"
@@ -143,6 +144,29 @@ TEST(HostGatewayTest, PreservesExactExemptionsAndBothMessagesHeaders) {
                   "x-magician-imessage-token: messages\r\n\r\n"));
   EXPECT_FALSE(IsCheckedHostRoute("GET", "/health"));
   EXPECT_FALSE(IsCheckedHostRoute("POST", "/host/imessage/query"));
+}
+
+TEST(HostGatewayTest, NativeGroup3ValidationKeepsRoutesForwarded) {
+  const auto status = ReplyForHostGroup3("GET", "/host/imessage/status", {});
+  ASSERT_TRUE(status);
+  EXPECT_EQ(200, status->status);
+  EXPECT_EQ(R"({"readable":null})", status->body);
+  EXPECT_FALSE(IsCheckedHostRoute("GET", "/host/imessage/status"));
+  EXPECT_FALSE(ReplyForHostGroup3("POST", "/host/imessage/status", {}));
+  EXPECT_FALSE(ReplyForHostGroup3("GET", "/health", {}));
+
+  const auto query = ReplyForHostGroup3("POST", "/host/imessage/query",
+                                        R"({"sql":"","timeout_secs":0})");
+  ASSERT_TRUE(query);
+  EXPECT_EQ(400, query->status);
+  for (const char* path : {"/host/reminders/create", "/host/screen/capture",
+                           "/host/applescript"}) {
+    SCOPED_TRACE(path);
+    const auto reply = ReplyForHostGroup3("POST", path, "invalid JSON");
+    ASSERT_TRUE(reply);
+    EXPECT_EQ(500, reply->status);
+    EXPECT_FALSE(IsCheckedHostRoute("POST", path));
+  }
 }
 
 TEST(HostGatewayTest, RuntimeRootComesFromDecodedSettings) {

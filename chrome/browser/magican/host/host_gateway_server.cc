@@ -34,6 +34,7 @@
 #include "base/time/time.h"
 #include "chrome/browser/magican/host/forward_table.h"
 #include "chrome/browser/magican/host/host_gateway_request.h"
+#include "chrome/browser/magican/host/host_group3.h"
 #include "chrome/browser/magican/host/token_files.h"
 
 namespace magican::host {
@@ -141,6 +142,18 @@ bool SendAll(int fd,
     }
   }
   return bytes.empty();
+}
+
+void SendRouteReply(int fd, int wake, const RouteReply& reply) {
+  const auto head = base::StrCat(
+      {"HTTP/1.1 ", base::NumberToString(reply.status), " ", reply.reason,
+       "\r\nContent-Type: application/json\r\nContent-Length: ",
+       base::NumberToString(reply.body.size()),
+       "\r\nConnection: close\r\n\r\n"});
+  const auto deadline = base::TimeTicks::Now() + kIoDeadline;
+  if (SendAll(fd, head, wake, deadline)) {
+    SendAll(fd, reply.body, wake, deadline);
+  }
 }
 
 void SendError(int fd,
@@ -270,6 +283,16 @@ void ServeConnection(base::ScopedFD fd,
       break;
   }
   if (checked) {
+    const auto head = ParseGatewayRequestHead(request);
+    const auto end_of_head = request.find("\r\n\r\n");
+    if (head && end_of_head != std::string::npos) {
+      const auto body = std::string_view(request).substr(end_of_head + 4);
+      if (const auto reply =
+              ReplyForHostGroup3(head->method, head->path, body, wake)) {
+        SendRouteReply(fd.get(), wake, *reply);
+        return;
+      }
+    }
     SendError(fd.get(), wake, "502 Bad Gateway", "browser handler unavailable");
     return;
   }
