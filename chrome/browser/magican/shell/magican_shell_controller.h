@@ -6,6 +6,7 @@
 #define CHROME_BROWSER_MAGICAN_SHELL_MAGICAN_SHELL_CONTROLLER_H_
 
 #include <memory>
+#include <string_view>
 
 #include "base/memory/raw_ptr.h"
 #include "base/scoped_observation.h"
@@ -16,6 +17,7 @@
 #include "components/prefs/pref_change_registrar.h"
 #include "ui/base/accelerators/accelerator.h"
 
+class GURL;
 class Profile;
 class ProfileManager;
 class ScopedProfileKeepAlive;
@@ -23,13 +25,15 @@ class StatusIcon;
 
 namespace magican::shell {
 
+class MagicanAttentionWindow;
 class MagicanQuickBox;
 
 // Magican: the browser-process owner of Magican's desktop surfaces when every
-// window is closed (Study 4, "One app"). Today it owns the menu-bar item and
-// the quick box; the Orb notch and the Left-Option menu attach here when
-// they move from Desktop (P2-helpers). Created by GlobalFeatures only with
-// kMagicanMenuBarItem. Design: plans/work/out/design-P1quick.md.
+// window is closed (Study 4, "One app"). Today it owns the menu-bar item, the
+// quick box and the attention window; the Orb notch and the Left-Option menu
+// attach here when they move from Desktop (P2-helpers). Created by
+// GlobalFeatures only with kMagicanMenuBarItem. Designs:
+// plans/work/out/design-P1quick.md, plans/work/out/design-C2-p2-06.md.
 //
 // Primary click on the item toggles the quick box; secondary click opens the
 // menu (Quick Automate, Open App). Desktop's other tray items move here as
@@ -43,6 +47,13 @@ class MagicanShellController : public ProfileManagerObserver,
   MagicanShellController(const MagicanShellController&) = delete;
   MagicanShellController& operator=(const MagicanShellController&) = delete;
   ~MagicanShellController() override;
+
+  // Opens a web UI path, as Desktop's open_app_at_path does: /attention and
+  // /approvals (with attention_item, approval_id or correlation_id) in the
+  // attention window, any other path in a regular tab. `path` is relative to
+  // the UI origin; anything else is refused (see ResolveAppPath()). Returns
+  // false when refused or when the shell has no profile. UI thread only.
+  bool OpenAppPath(std::string_view path);
 
   // ProfileManagerObserver:
   void OnProfileAdded(Profile* profile) override;
@@ -78,10 +89,15 @@ class MagicanShellController : public ProfileManagerObserver,
   void HideStatusIcon();
   void ToggleQuickBox();
   void OpenApp();
+  // Opens `url` in a new foreground tab of the shell's profile,
+  // browser-initiated so a magican:// alias resolves to the UI origin.
+  void OpenInTab(const GURL& url);
 
   raw_ptr<Profile> profile_ = nullptr;
   std::unique_ptr<ScopedProfileKeepAlive> profile_keep_alive_;
   std::unique_ptr<MagicanQuickBox> quick_box_;
+  // Created on the first attention request.
+  std::unique_ptr<MagicanAttentionWindow> attention_window_;
   raw_ptr<StatusIcon> status_icon_ = nullptr;
   ui::Accelerator hotkey_;
   PrefChangeRegistrar profile_pref_registrar_;
@@ -92,6 +108,17 @@ class MagicanShellController : public ProfileManagerObserver,
   base::ScopedObservation<Profile, ProfileObserver> profile_observation_{
       this};
 };
+
+// MagicanShellController::OpenAppPath() on the running shell, for callers
+// outside it (X2's helper for notify-card and Orb clicks, G2's
+// /host/app/open). False when the shell is off (kMagicanMenuBarItem), not
+// started, or refuses the path, so the caller can fall back. UI thread only.
+bool OpenAppPath(std::string_view path);
+
+// Opens a magican:// deep link to /attention or /approvals in the attention
+// window. False for any other link, or when OpenAppPath() returns false, so
+// the caller opens the link in a tab as before.
+bool OpenAttentionDeepLink(const GURL& url);
 
 }  // namespace magican::shell
 

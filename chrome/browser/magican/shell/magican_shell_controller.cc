@@ -4,14 +4,19 @@
 
 #include "chrome/browser/magican/shell/magican_shell_controller.h"
 
+#include <optional>
 #include <string>
 #include <utility>
 
 #include "base/command_line.h"
 #include "base/functional/bind.h"
 #include "base/logging.h"
+#include "base/notreached.h"
 #include "build/build_config.h"
 #include "chrome/browser/browser_process.h"
+#include "chrome/browser/global_features.h"
+#include "chrome/browser/magican/shell/magican_app_path.h"
+#include "chrome/browser/magican/shell/magican_attention_window.h"
 #include "chrome/browser/magican/shell/magican_quick_box.h"
 #include "chrome/browser/magican/shell/magican_shell_features.h"
 #include "chrome/browser/prefs/incognito_mode_prefs.h"
@@ -240,6 +245,7 @@ void MagicanShellController::Stop() {
   HideStatusIcon();
   hotkey_registrar_.reset();
   quick_box_.reset();
+  attention_window_.reset();
   profile_keep_alive_.reset();
   profile_pref_registrar_.Reset();
   profile_observation_.Reset();
@@ -296,15 +302,60 @@ void MagicanShellController::ToggleQuickBox() {
 }
 
 void MagicanShellController::OpenApp() {
+  OpenInTab(GURL(kHomeUrl));
+}
+
+bool MagicanShellController::OpenAppPath(std::string_view path) {
+  if (!profile_) {
+    return false;
+  }
+  std::optional<AppDestination> destination = ResolveAppPath(path);
+  if (!destination) {
+    // Not logged: the path may name a user's item.
+    LOG(WARNING) << "Magican: refused an app path that is not a UI path";
+    return false;
+  }
+  switch (destination->kind) {
+    case AppDestination::Kind::kAttentionWindow:
+      if (!attention_window_) {
+        attention_window_ = std::make_unique<MagicanAttentionWindow>(profile_);
+      }
+      attention_window_->Open(destination->url);
+      return true;
+    case AppDestination::Kind::kTab:
+      OpenInTab(destination->url);
+      return true;
+  }
+  NOTREACHED();
+}
+
+void MagicanShellController::OpenInTab(const GURL& url) {
   if (!profile_) {
     return;
   }
-  // Browser-initiated, so the magican:// alias resolves to the UI origin.
-  NavigateParams params(profile_.get(), GURL(kHomeUrl),
-                        ui::PAGE_TRANSITION_AUTO_TOPLEVEL);
+  NavigateParams params(profile_.get(), url, ui::PAGE_TRANSITION_AUTO_TOPLEVEL);
   params.disposition = WindowOpenDisposition::kNewForegroundTab;
   params.window_action = NavigateParams::WindowAction::kShowWindow;
   ::Navigate(&params);
+}
+
+bool OpenAppPath(std::string_view path) {
+  GlobalFeatures* features =
+      g_browser_process ? g_browser_process->GetFeatures() : nullptr;
+  MagicanShellController* controller =
+      features ? features->magican_shell_controller() : nullptr;
+  return controller && controller->OpenAppPath(path);
+}
+
+bool OpenAttentionDeepLink(const GURL& url) {
+  const std::optional<std::string> path = AppPathFromDeepLink(url);
+  if (!path) {
+    return false;
+  }
+  const std::optional<AppDestination> destination = ResolveAppPath(*path);
+  return destination &&
+         destination->kind == AppDestination::Kind::kAttentionWindow &&
+         OpenAppPath(*path);
 }
 
 }  // namespace magican::shell
