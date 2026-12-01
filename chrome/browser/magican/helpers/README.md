@@ -70,9 +70,8 @@ selected app. The webview mounts the signed local Attention document.
 The custom scheme serves the label's document and its matching asset tree.
 Navigation and invoke both check the main frame and exact route. The bridge
 accepts the window's local lifecycle commands and event subscriptions.
-The package blocks network requests, child frames, media capture and file
-panels. Backend data, session hydration, speech, capture and protected
-desktop operations retain their existing owners.
+The package blocks network requests, child frames, WebKit media capture and
+file panels. The browser owns backend calls and credentials.
 
 ### Window messages
 
@@ -101,6 +100,29 @@ label. The helper releases all windows on session loss.
 The signed checkpoint covers loaded pages, wrong-label and wrong-origin
 rejection, native levels and focus, stale leases, mixed-scale displays,
 region cancellation, and shutdown with a blackboard open.
+
+## Draw and HUD capture checkpoint
+
+Select `--magican-desktop-helper-duties` with the existing helper switch.
+The helper reports readiness after loading the signed draw and desktop
+payloads. The browser can route draw, draw status and assist-open through
+the signed connection after the host gateway's per-route cutover. Tauri
+serves all three routes before that gate. A disconnected helper resolves
+queued work as unavailable without replaying it against a later lease.
+
+Draw uses the shared Rust geometry and reveal timing and the existing AppKit
+draw window. Draw and Assist open lazily under a dedicated lease. Assist
+honors the browser's enable and excluded-app settings. Window ownership
+remains exclusive with manual surface checkpoints.
+
+For the HUD, also select the `overlay` window and a browser capture stager.
+The attach button is available when the stager is registered. It hides the
+HUD briefly and uses ScreenCaptureKit to capture one foreground window on
+macOS 14 or later. The helper checks its own Screen Recording grant and
+restores the HUD on success, failure or timeout. Setup reports this grant
+under Magican Helper. The image moves in bounded chunks on the signed
+connection. The browser uploads it to the selected engine and returns only
+the staged attachment metadata to the HUD.
 
 ## Voice and capture checkpoint
 

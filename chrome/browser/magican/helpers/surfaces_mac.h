@@ -17,8 +17,10 @@ using SurfaceStateCallback = base::RepeatingCallback<
 
 // Called only by the helper, on the AppKit thread, after the browser's
 // handshake. All surfaces and their leases die with that connection.
-Message HandleSurfaceRequest(const Message& request,
-                             const SurfaceStateCallback& emit_state);
+Message HandleSurfaceRequest(
+    const Message& request,
+    const SurfaceStateCallback& emit_state,
+    const base::RepeatingCallback<void(Message)>& emit_event);
 void CloseSurfaces();
 
 }  // namespace magican::helpers

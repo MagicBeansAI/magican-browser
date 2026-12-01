@@ -6,6 +6,7 @@
 
 #import <AppKit/AppKit.h>
 #import <CoreFoundation/CoreFoundation.h>
+#import <CoreGraphics/CoreGraphics.h>
 #import <WebKit/WebKit.h>
 #include <dispatch/dispatch.h>
 #include <stdint.h>
@@ -13,15 +14,31 @@
 #include <algorithm>
 #include <cmath>
 #include <string>
+#include <utility>
+#include <vector>
 
 #include "base/apple/foundation_util.h"
 #include "base/check.h"
+#include "base/containers/span.h"
+#include "base/json/json_reader.h"
 #include "base/json/json_writer.h"
+#include "base/memory/ref_counted.h"
 #include "base/strings/string_util.h"
+#include "base/strings/string_view_util.h"
 #include "base/strings/sys_string_conversions.h"
+#include "base/uuid.h"
+#include "chrome/browser/magican/helpers/desktop_duties.h"
 #include "chrome/browser/magican/helpers/surface_assets_mac.h"
+#include "chrome/browser/magican/helpers/window_capture_mac.h"
 #include "url/gurl.h"
 #include "url/origin.h"
+
+#if defined(MAGICAN_HELPER_HAS_VOICE)
+extern "C" size_t magican_draw_normalize(const uint8_t*,
+                                         size_t,
+                                         uint8_t*,
+                                         size_t);
+#endif
 
 namespace {
 
@@ -245,6 +262,7 @@ id JSONValue(const base::Value& value) {
 @property(nonatomic, readonly) BOOL blackboard;
 @property(nonatomic, copy) NSString* drawOwner;
 @property(nonatomic) BOOL browserPresented;
+@property(nonatomic) BOOL captureEnabled;
 - (instancetype)initWithSpec:(const SurfaceSpec&)spec
                       screen:(NSScreen*)screen
                        lease:(NSString*)lease
@@ -261,11 +279,21 @@ id JSONValue(const base::Value& value) {
 - (void)setBlackboard:(BOOL)blackboard;
 - (void)sendEvent:(NSString*)event payload:(id)payload;
 - (BOOL)acceptBrowserEvent:(NSString*)event payload:(id)payload;
+- (BOOL)drawBatch:(const base::DictValue&)batch;
+- (void)placeAssist:(const base::DictValue&)body;
+- (void)finishCapture:(const base::DictValue&)payload;
+- (void)startCapture:(NSDictionary*)args reply:(void (^)(id, NSString*))reply;
+- (void)setEventEmitter:
+    (const base::RepeatingCallback<void(magican::helpers::Message)>&)emitEvent;
 - (base::DictValue)status;
 @end
 
 @implementation MagicanDesktopSurface {
   const SurfaceSpec* _spec;
+  base::RepeatingCallback<void(magican::helpers::Message)> _emitEvent;
+  std::string _captureId;
+  void (^_captureReply)(id, NSString*);
+  uint64_t _drawGeneration;
   NSURL* _document;
   WKWebView* _view;
   NSScreen* _screen;
@@ -284,12 +312,116 @@ id JSONValue(const base::Value& value) {
   NSUInteger _blackboardGeneration;
 }
 
+- (void)setEventEmitter:
+    (const base::RepeatingCallback<void(magican::helpers::Message)>&)emitEvent {
+  _emitEvent = emitEvent;
+}
+
+- (void)startCapture:(NSDictionary*)args reply:(void (^)(id, NSString*))reply {
+  using namespace magican::helpers;
+  if (!self.captureEnabled || !_panel.visible || _captureReply ||
+      !CGPreflightScreenCaptureAccess()) {
+    reply(nil, self.captureEnabled
+                   ? @"Check Magican Helper’s Screen Recording grant in setup."
+                   : @"Helper screen capture is unavailable.");
+    return;
+  }
+  pid_t pid =
+      NSWorkspace.sharedWorkspace.frontmostApplication.processIdentifier;
+  if (pid <= 0 || pid == NSProcessInfo.processInfo.processIdentifier) {
+    reply(nil, @"No capturable window was frontmost.");
+    return;
+  }
+  NSString* session = base::apple::ObjCCast<NSString>(args[@"sessionId"]);
+  if (session.length > 128) {
+    reply(nil, @"Invalid capture session.");
+    return;
+  }
+  NSString* captureSession = [session
+      stringByTrimmingCharactersInSet:NSCharacterSet
+                                          .whitespaceAndNewlineCharacterSet];
+  _captureId = base::Uuid::GenerateRandomV4().AsLowercaseString();
+  const auto id = _captureId;
+  _captureReply = [reply copy];
+  [self hide];
+  __weak MagicanDesktopSurface* weakSelf = self;
+  dispatch_after(
+      dispatch_time(DISPATCH_TIME_NOW, 200 * NSEC_PER_MSEC),
+      dispatch_get_main_queue(), ^{
+        MagicanDesktopSurface* surface = weakSelf;
+        if (!surface || surface->_captureId != id) {
+          return;
+        }
+        CaptureFrontWindow(pid, ^(std::optional<WindowCapture> result) {
+          auto frame = base::MakeRefCounted<
+              base::RefCountedData<std::optional<WindowCapture>>>(
+              std::move(result));
+          dispatch_async(dispatch_get_main_queue(), ^{
+            MagicanDesktopSurface* target = weakSelf;
+            if (!target || target->_captureId != id) {
+              return;
+            }
+            if (!frame->data) {
+              [target finishCapture:base::DictValue().Set("capture_id", id)];
+              return;
+            }
+            auto& capture = *frame->data;
+            if (captureSession.length) {
+              capture.metadata.Set("session_id",
+                                   base::SysNSStringToUTF8(captureSession));
+            }
+            const auto& encoded = capture.base64;
+            for (size_t offset = 0; offset < encoded.size();
+                 offset += kCaptureChunkBytes) {
+              auto part = encoded.substr(offset, kCaptureChunkBytes);
+              auto payload =
+                  base::DictValue()
+                      .Set("capture_id", id)
+                      .Set("offset", static_cast<int>(offset))
+                      .Set("done", offset + part.size() == encoded.size())
+                      .Set("base64", std::move(part));
+              if (offset == 0) {
+                payload.Set("metadata", std::move(capture.metadata));
+              }
+              target->_emitEvent.Run({Message::Kind::kEvent, 0,
+                                      "hud.capture.chunk", std::move(payload)});
+            }
+          });
+        });
+      });
+  dispatch_after(dispatch_time(DISPATCH_TIME_NOW, 20 * NSEC_PER_SEC),
+                 dispatch_get_main_queue(), ^{
+                   MagicanDesktopSurface* surface = weakSelf;
+                   if (surface) {
+                     [surface
+                         finishCapture:base::DictValue().Set("capture_id", id)];
+                   }
+                 });
+}
+
+- (void)finishCapture:(const base::DictValue&)payload {
+  const auto* id = payload.FindString("capture_id");
+  if (!_captureReply || !id || *id != _captureId) {
+    return;
+  }
+  auto reply = _captureReply;
+  _captureId.clear();
+  _captureReply = nil;
+  if (!_disposed && _browserPresented) {
+    [self show];
+  }
+  const auto* capture = payload.Find("capture");
+  reply(capture ? JSONValue(*capture) : nil,
+        capture ? nil : @"Could not attach the captured window.");
+}
+
 @synthesize lease = _lease;
 @synthesize panel = _panel;
 @synthesize state = _state;
 @synthesize blackboard = _blackboard;
 @synthesize drawOwner = _drawOwner;
 @synthesize browserPresented = _browserPresented;
+@synthesize captureEnabled = _captureEnabled;
 
 - (instancetype)initWithSpec:(const SurfaceSpec&)spec
                       screen:(NSScreen*)screen
@@ -467,6 +599,7 @@ id JSONValue(const base::Value& value) {
 
 - (void)dispose {
   _disposed = YES;
+  [self finishCapture:base::DictValue().Set("capture_id", _captureId)];
   _browserPresented = NO;
   [NSNotificationCenter.defaultCenter removeObserver:self];
   [self hide];
@@ -570,6 +703,7 @@ id JSONValue(const base::Value& value) {
 - (void)failNavigation {
   _committed = NO;
   _browserPresented = NO;
+  [self finishCapture:base::DictValue().Set("capture_id", _captureId)];
   [self hideWithState:@"failed"];
 }
 
@@ -655,6 +789,109 @@ id JSONValue(const base::Value& value) {
   }
   [self sendEvent:event payload:payload];
   return YES;
+}
+
+- (BOOL)drawBatch:(const base::DictValue&)batch {
+  const auto* shapes = batch.FindList("shapes");
+  const auto display = batch.FindDouble("display");
+  if (!shapes || shapes->empty() || !display) {
+    return NO;
+  }
+  NSScreen* screen = FindScreen(static_cast<CGDirectDisplayID>(*display), true);
+  if (!screen) {
+    return NO;
+  }
+  bool onlyClear = true;
+  std::optional<bool> blackboard;
+  for (const auto& item : *shapes) {
+    const auto* entry = item.GetIfDict();
+    const auto* shape = entry ? entry->FindDict("shape") : nullptr;
+    if (!shape) {
+      return NO;
+    }
+    const auto* type = shape->FindString("type");
+    onlyClear &= type && *type == "clear";
+    const auto* mode = shape->FindString("canvas_mode");
+    if (!mode) {
+      mode = shape->FindString("canvasMode");
+    }
+    if (mode && (*mode == "blackboard" || *mode == "screen_overlay")) {
+      blackboard = *mode == "blackboard";
+    }
+  }
+  if (_screen != screen) {
+    [self setBlackboard:NO];
+    _screen = screen;
+    _initialScreenFrame = screen.frame;
+    _initialScreenScale = screen.backingScaleFactor;
+    [_panel setFrame:screen.frame display:YES];
+  }
+  if (!onlyClear) {
+    _browserPresented = YES;
+    [self show];
+    if (blackboard) {
+      [self setBlackboard:*blackboard];
+    }
+  }
+
+  const auto generation = ++_drawGeneration;
+  [_latest removeObjectForKey:@"draw-shapes"];
+  __weak MagicanDesktopSurface* weakSelf = self;
+  for (const auto& item : *shapes) {
+    const auto& entry = item.GetDict();
+    id shape = JSONValue(*entry.Find("shape"));
+    const int delay = entry.FindInt("delay_ms").value_or(0);
+    if (delay <= 0 || onlyClear) {
+      [self acceptBrowserEvent:@"overlay-draw-shape" payload:shape];
+      continue;
+    }
+    dispatch_after(dispatch_time(DISPATCH_TIME_NOW, delay * NSEC_PER_MSEC),
+                   dispatch_get_main_queue(), ^{
+                     MagicanDesktopSurface* surface = weakSelf;
+                     if (surface && !surface->_disposed &&
+                         generation == surface->_drawGeneration) {
+                       [surface acceptBrowserEvent:@"overlay-draw-shape"
+                                           payload:shape];
+                     }
+                   });
+  }
+  if (onlyClear) {
+    [self hide];
+  }
+  return YES;
+}
+
+- (void)placeAssist:(const base::DictValue&)body {
+  const auto x = body.FindDouble("anchorX");
+  const auto y = body.FindDouble("anchorY");
+  NSScreen* screen = NSScreen.screens.firstObject;
+  NSPoint center = NSMakePoint(NSMidX(screen.frame), NSMidY(screen.frame));
+  if (x && y) {
+    for (NSScreen* candidate in NSScreen.screens) {
+      const auto display = DisplayId(candidate);
+      const CGRect bounds = CGDisplayBounds(display);
+      const CGFloat scale = candidate.backingScaleFactor;
+      const NSPoint point =
+          NSMakePoint(*x / scale, NSMaxY(screen.frame) - *y / scale);
+      if (CGRectContainsPoint(bounds, CGPointMake(*x / scale, *y / scale))) {
+        screen = candidate;
+        center = point;
+        break;
+      }
+    }
+  }
+  _screen = screen;
+  _anchor = center;
+  _expanded = YES;
+  _panel.admitsKey = YES;
+  const NSSize size = NSMakeSize(456, 520);
+  [_panel setFrame:FitAt(screen.visibleFrame,
+                         NSMakePoint(center.x - size.width / 2,
+                                     center.y - size.height / 2),
+                         size)
+           display:YES];
+  _browserPresented = YES;
+  [self show];
 }
 
 - (base::DictValue)status {
@@ -795,6 +1032,9 @@ id JSONValue(const base::Value& value) {
 
   switch (kind) {
     case Kind::kHud:
+      if ([command isEqualToString:@"get_hud_capture_available"]) {
+        return @(_captureEnabled);
+      }
       if ([command isEqualToString:@"hide_overlay"]) {
         [self hide];
         return NSNull.null;
@@ -962,6 +1202,11 @@ id JSONValue(const base::Value& value) {
   NSDictionary* body = base::apple::ObjCCast<NSDictionary>(message.body);
   NSString* command = base::apple::ObjCCast<NSString>(body[@"cmd"]);
   NSDictionary* args = base::apple::ObjCCast<NSDictionary>(body[@"args"]);
+  if (_spec->kind == Kind::kHud && args &&
+      [command isEqualToString:@"hud_attach_screen_context"]) {
+    [self startCapture:args reply:reply];
+    return;
+  }
   id result = command && args ? [self invoke:command args:args] : nil;
   reply(result, result ? nil : @"Desktop surface command unavailable");
 }
@@ -989,12 +1234,232 @@ bool ValidLease(const std::string& lease) {
                                         "MNOPQRSTUVWXYZ0123456789-_");
 }
 
+std::optional<base::DictValue> NormalizeDraw(const base::DictValue& shape,
+                                             NSScreen* current) {
+#if defined(MAGICAN_HELPER_HAS_VOICE)
+  base::ListValue displays;
+  for (NSScreen* screen in NSScreen.screens) {
+    const auto id = DisplayId(screen);
+    const auto bounds = CGDisplayBounds(id);
+    const double scale = screen.backingScaleFactor;
+    displays.Append(
+        base::DictValue()
+            .Set("id", static_cast<double>(id))
+            .Set("x", std::round(bounds.origin.x * scale))
+            .Set("y", std::round(bounds.origin.y * scale))
+            .Set("width", std::round(CGDisplayPixelsWide(id) * scale))
+            .Set("height", std::round(CGDisplayPixelsHigh(id) * scale))
+            .Set("scale", scale));
+  }
+  auto input = base::WriteJsonWithOptions(
+      base::DictValue()
+          .Set("shape", shape.Clone())
+          .Set("displays", std::move(displays))
+          .Set("current_display", static_cast<double>(DisplayId(current))),
+      base::JSONWriter::OPTIONS_OMIT_DOUBLE_TYPE_PRESERVATION);
+  if (!input) {
+    return std::nullopt;
+  }
+  std::vector<uint8_t> output(256 * 1024);
+  size_t size =
+      magican_draw_normalize(reinterpret_cast<const uint8_t*>(input->data()),
+                             input->size(), output.data(), output.size());
+  if (!size || size > output.size()) {
+    return std::nullopt;
+  }
+  return base::JSONReader::ReadDict(
+      base::as_string_view(base::span(output).first(size)),
+      base::JSON_PARSE_RFC);
+#else
+  return std::nullopt;
+#endif
+}
+
+std::string Text(const base::DictValue& body, std::string_view key) {
+  const auto* value = body.FindString(key);
+  return value ? std::string(base::TrimWhitespaceASCII(*value, base::TRIM_ALL))
+               : std::string();
+}
+
+std::string AssistState(const base::DictValue& body) {
+  auto state = Text(body, "state");
+  if (state == "selection" || state == "selection-field" || state == "draft" ||
+      state == "empty-context" || state == "page-context") {
+    return state;
+  }
+  const bool selection = body.FindBool("hasSelection").value_or(false);
+  const bool editable = body.FindBool("editable").value_or(false);
+  if (selection) {
+    return editable ? "selection-field" : "selection";
+  }
+  return editable ? "empty-context" : "";
+}
+
 }  // namespace
 
-Message HandleSurfaceRequest(const Message& request,
-                             const SurfaceStateCallback& emit_state) {
+Message HandleSurfaceRequest(
+    const Message& request,
+    const SurfaceStateCallback& emit_state,
+    const base::RepeatingCallback<void(Message)>& emit_event) {
   CHECK(NSThread.isMainThread);
   const auto& params = request.payload;
+  if (request.name == "desktop.ready") {
+#if defined(MAGICAN_HELPER_HAS_VOICE)
+    if (params.empty() && HasSurfaceAssets(false)) {
+      return {Message::Kind::kResult, request.id, {}, {}};
+    }
+#endif
+    return Failure(request, "desktop_bundle_unavailable");
+  }
+  if (request.name == "hud.capture.complete") {
+    [Surfaces()[@"overlay"] finishCapture:params];
+    return {Message::Kind::kResult, request.id, {}, {}};
+  }
+
+  if (request.name.starts_with("desktop.")) {
+    const auto* body = params.FindDict("body");
+    if (!body || NSScreen.screens.count == 0) {
+      return Failure(request, "desktop_body_or_display_unavailable");
+    }
+    const bool assist = request.name == "desktop.assist_open";
+    NSString* label = assist ? @"contextual-assist" : @"draw-overlay";
+    MagicanDesktopSurface* surface = Surfaces()[label];
+    std::optional<base::DictValue> draw;
+    base::DictValue event;
+    std::string state;
+    if (assist) {
+      auto refusal = [&](const char* reason) -> Message {
+        return {Message::Kind::kResult,
+                request.id,
+                {},
+                base::DictValue().Set("ok", false).Set("reason", reason)};
+      };
+      if (!params.FindBool("enabled").value_or(false)) {
+        return refusal("disabled");
+      }
+      const auto app = Text(*body, "app");
+      if (const auto* excluded = params.FindList("excluded_apps")) {
+        for (const auto& item : *excluded) {
+          if (item.is_string() &&
+              base::EqualsCaseInsensitiveASCII(item.GetString(), app)) {
+            return refusal("excluded_app");
+          }
+        }
+      }
+      state = AssistState(*body);
+      if (state.empty()) {
+        return refusal("ineligible");
+      }
+      event.Set("state", state);
+      for (const auto& [from, to] :
+           {std::pair{"app", "app"}, std::pair{"windowTitle", "window_title"},
+            std::pair{"url", "url"}, std::pair{"frameUrl", "frame_url"},
+            std::pair{"contextText", "context_text"},
+            std::pair{"source", "source"}, std::pair{"tabId", "browser_tab_id"},
+            std::pair{"windowId", "browser_window_id"},
+            std::pair{"windowRect", "window_rect"}}) {
+        if (const auto* value = body->Find(from)) {
+          event.Set(to, value->Clone());
+        }
+      }
+      const auto context = Text(*body, "contextText");
+      if (context.empty()) {
+        event.Remove("context_text");
+      } else {
+        event.Set("context_text", context);
+      }
+    } else if (request.name == "desktop.draw") {
+      draw = NormalizeDraw(
+          *body, surface.panel.screen ?: NSScreen.screens.firstObject);
+      if (!draw) {
+        return Failure(request, "invalid_draw_payload_or_bundle_unavailable");
+      }
+    } else if (request.name == "desktop.draw_status") {
+      state = body->FindString("status")
+                  ? base::ToLowerASCII(Text(*body, "status"))
+                  : "working";
+      if (state.empty()) {
+        state = "idle";
+      }
+      auto canvas = Text(*body, "canvas_mode");
+      auto rail = Text(*body, "rail");
+      if ((state != "idle" && state != "working") ||
+          (!canvas.empty() && canvas != "screen_overlay" &&
+           canvas != "blackboard") ||
+          (!rail.empty() && rail != "tutor" && rail != "copilot" &&
+           rail != "follow")) {
+        return Failure(request, "invalid_draw_status");
+      }
+      event.Set("status", state);
+      for (auto key : {"session_id", "canvas_mode", "rail", "detail"}) {
+        std::string value = Text(*body, key);
+        if (!value.empty()) {
+          if (std::string_view(key) == "detail" && value.size() > 120) {
+            std::string shortened;
+            base::TruncateUTF8ToByteSize(value, 120, &shortened);
+            value = std::move(shortened);
+          }
+          event.Set(key, std::move(value));
+        }
+      }
+    } else {
+      return Failure(request, "unsupported_method");
+    }
+
+    if (!surface) {
+      auto acquire = base::DictValue()
+                         .Set("label", base::SysNSStringToUTF8(label))
+                         .Set("lease", "desktop-duty")
+                         .Set("hidden", true);
+      if (!assist) {
+        acquire.Set("owner", "tutor");
+      }
+      auto result =
+          HandleSurfaceRequest({Message::Kind::kRequest, request.id,
+                                "surface.acquire", std::move(acquire)},
+                               emit_state, emit_event);
+      if (result.kind != Message::Kind::kResult) {
+        return result;
+      }
+      surface = Surfaces()[label];
+    }
+    if (![surface.lease isEqualToString:@"desktop-duty"]) {
+      return Failure(request, "surface_owned");
+    }
+    if (assist) {
+      [surface placeAssist:*body];
+      [surface acceptBrowserEvent:@"contextual-assist-display"
+                          payload:@{@"display" : @"menu"}];
+      const bool has_text = event.contains("context_text");
+      [surface acceptBrowserEvent:@"contextual-assist-target"
+                          payload:JSONValue(base::Value(std::move(event)))];
+      std::string source = Text(*body, "source");
+      return {Message::Kind::kResult,
+              request.id,
+              {},
+              base::DictValue()
+                  .Set("ok", true)
+                  .Set("source", source.empty() ? "host_gateway" : source)
+                  .Set("state", state)
+                  .Set("has_context_text", has_text)};
+    }
+    if (draw) {
+      if (![surface drawBatch:*draw]) {
+        return Failure(request, "invalid_draw_batch");
+      }
+    } else {
+      if (state == "working") {
+        surface.browserPresented = YES;
+        [surface show];
+      }
+      [surface acceptBrowserEvent:@"tutor-overlay-status"
+                          payload:JSONValue(base::Value(std::move(event)))];
+    }
+    return {Message::Kind::kResult,
+            request.id,
+            {},
+            base::DictValue().Set("ok", true)};
+  }
   const std::string* label = params.FindString("label");
   const std::string* lease_id = params.FindString("lease");
   if (!label || !lease_id || !ValidLease(*lease_id)) {
@@ -1053,11 +1518,16 @@ Message HandleSurfaceRequest(const Message& request,
       Surfaces() = [[NSMutableDictionary alloc] init];
     }
     Surfaces()[window_label] = surface;
+    [surface setEventEmitter:emit_event];
+    surface.captureEnabled =
+        spec->kind == Kind::kHud && params.FindBool("capture").value_or(false);
     if (owner) {
       surface.drawOwner = base::SysUTF8ToNSString(*owner);
     }
-    surface.browserPresented = YES;
-    [surface show];
+    if (!params.FindBool("hidden").value_or(false)) {
+      surface.browserPresented = YES;
+      [surface show];
+    }
   } else if (!surface || ![surface.lease isEqualToString:lease]) {
     return Failure(request, "surface_lease_refused");
   } else if (request.name == "surface.release") {

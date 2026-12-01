@@ -177,13 +177,17 @@ void Serve(const base::FilePath& path, int pid) {
       if (request->name.starts_with("voice.") ||
           request->name == "helper.permissions") {
         reply = voice->Handle(*request);
-      } else if (request->name.starts_with("surface.")) {
+      } else if (request->name.starts_with("surface.") ||
+                 request->name.starts_with("desktop.") ||
+                 request->name == "hud.capture.complete") {
         // All window and WebKit state belongs to the AppKit thread. If it
         // stops responding, the browser's I/O deadline still ends the peer.
         auto* response = &reply;
         const auto* command = &*request;
         dispatch_sync(dispatch_get_main_queue(), ^{
-          *response = HandleSurfaceRequest(*command, emit_state);
+          *response = HandleSurfaceRequest(
+              *command, emit_state,
+              base::BindRepeating(&HelperSession::PostEvent, session));
         });
       } else if (request->name != "ping" || !request->payload.empty()) {
         reply.kind = Message::Kind::kError;

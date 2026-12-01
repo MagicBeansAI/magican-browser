@@ -62,6 +62,10 @@ source_set("ipc") {
 
 source_set("supervisor") {
   sources = [
+    "capture_upload.cc",
+    "capture_upload.h",
+    "desktop_duties.cc",
+    "desktop_duties.h",
     "helper_permissions.cc",
     "helper_permissions.h",
     "supervisor.h",
@@ -88,10 +92,13 @@ mac_app_bundle("helper_app") {
     "helper_main_mac.mm",
     "surface_assets_mac.h",
     "surface_assets_mac.mm",
+    "desktop_duties.h",
     "surfaces_mac.h",
     "surfaces_mac.mm",
     "voice_mac.h",
     "voice_mac.mm",
+    "window_capture_mac.h",
+    "window_capture_mac.mm",
   ]
   deps = [
     ":ipc",
@@ -102,6 +109,8 @@ mac_app_bundle("helper_app") {
     "ApplicationServices.framework",
     "AVFoundation.framework",
     "CoreGraphics.framework",
+    "ImageIO.framework",
+    "ScreenCaptureKit.framework",
     "WebKit.framework",
   ]
   bundle_deps = [ ":desktop_bridge" ]
