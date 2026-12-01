@@ -10,7 +10,15 @@
 
 #include "chrome/browser/magican/host/native_route_reply.h"
 
+namespace base {
+class CommandLine;
+}
+
 namespace magican::host {
+
+base::CommandLine MakeReminderCommand(std::string_view title,
+                                      std::string_view notes,
+                                      std::string_view date);
 
 // Called only for a fully framed, admitted, checkpoint-enabled request.
 std::optional<RouteReply> ReplyForHostGroup3(std::string_view method,

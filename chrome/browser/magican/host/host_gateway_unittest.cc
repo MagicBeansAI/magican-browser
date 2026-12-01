@@ -5,6 +5,7 @@
 #include <string>
 #include <string_view>
 
+#include "base/command_line.h"
 #include "base/files/file_path.h"
 #include "base/files/file_util.h"
 #include "base/files/scoped_temp_dir.h"
@@ -170,10 +171,26 @@ TEST(HostGatewayTest, NativeGroup3ValidationKeepsRoutesForwarded) {
   }
 }
 
+TEST(HostGatewayTest, ReminderCommandKeepsOptionsAndDataInOrder) {
+  const auto command = MakeReminderCommand("-meeting", "--notes", "2026-12-02");
+  const auto& args = command.argv();
+  ASSERT_EQ(9u, args.size());
+  EXPECT_EQ("/usr/bin/osascript", args[0]);
+  EXPECT_EQ("-l", args[1]);
+  EXPECT_EQ("JavaScript", args[2]);
+  EXPECT_EQ("-e", args[3]);
+  EXPECT_NE(std::string::npos, args[4].find("function run(argv)"));
+  EXPECT_EQ("--", args[5]);
+  EXPECT_EQ("-meeting", args[6]);
+  EXPECT_EQ("--notes", args[7]);
+  EXPECT_EQ("2026-12-02", args[8]);
+}
+
 TEST(HostGatewayTest, LegacyAxStaysForwardedAndRejectsInvalidInput) {
   EXPECT_FALSE(ReplyForHostGroup4("GET", "/host/ax/status", {}));
   EXPECT_FALSE(ReplyForHostGroup4("POST", "/host/apps/macos/action", "{}"));
   EXPECT_FALSE(IsCheckedHostRoute("POST", "/host/ax/status"));
+  EXPECT_FALSE(IsCheckedHostRoute("POST", "/host/ax/click"));
   const auto invalid_path = ReplyForHostGroup4("POST", "/host/ax/-opt", "{}");
   ASSERT_TRUE(invalid_path);
   EXPECT_EQ(500, invalid_path->status);

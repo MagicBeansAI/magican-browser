@@ -11,6 +11,11 @@
 namespace magican::host {
 
 bool IsCheckedHostRoute(std::string_view method, std::string_view path) {
+  // Legacy AX shares physical desktop I/O with typed actions and Edge in
+  // Tauri. Keep AX there until the owners use the same arbitration mechanism.
+  if (path.starts_with("/host/ax/")) {
+    return false;
+  }
   // Add a method/path pair together with its native handler after its
   // end-of-dev checkpoint passes. Until then Tauri owns all handlers.
   constexpr std::array<std::pair<std::string_view, std::string_view>, 0>
