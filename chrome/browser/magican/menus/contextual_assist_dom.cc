@@ -58,14 +58,17 @@ void OnScriptResult(scoped_refptr<FirstAnswer> first, base::Value result) {
 // order once every frame has answered or timed out.
 class FrameAnswers : public base::RefCounted<FrameAnswers> {
  public:
-  FrameAnswers(size_t count, ProbeFramesCallback callback)
-      : answers_(count), remaining_(count), callback_(std::move(callback)) {}
+  FrameAnswers(std::vector<int> frame_ids, ProbeFramesCallback callback)
+      : frame_ids_(std::move(frame_ids)),
+        answers_(frame_ids_.size()),
+        remaining_(frame_ids_.size()),
+        callback_(std::move(callback)) {}
   FrameAnswers(const FrameAnswers&) = delete;
   FrameAnswers& operator=(const FrameAnswers&) = delete;
 
   void Set(size_t index, std::optional<base::DictValue> answer) {
     if (answer) {
-      answer->Set("frameId", static_cast<int>(index));
+      answer->Set("frameId", frame_ids_[index]);
     }
     answers_[index] = std::move(answer);
     if (--remaining_ > 0) {
@@ -84,6 +87,7 @@ class FrameAnswers : public base::RefCounted<FrameAnswers> {
   friend class base::RefCounted<FrameAnswers>;
   ~FrameAnswers() = default;
 
+  const std::vector<int> frame_ids_;
   std::vector<std::optional<base::DictValue>> answers_;
   size_t remaining_;
   ProbeFramesCallback callback_;
@@ -96,6 +100,14 @@ bool IsState(const base::DictValue& answer, std::string_view state) {
 
 bool IsTrue(const base::DictValue& answer, std::string_view key) {
   return answer.FindBool(key).value_or(false);
+}
+
+// The frame id the extension saw from webNavigation.getAllFrames:
+// ExtensionApiFrameIdMap::GetFrameId (extension_api_frame_id_map.cc:77-85),
+// 0 for the primary main frame, else the frame tree node id.
+int ExtensionFrameId(content::RenderFrameHost* frame) {
+  return frame->IsInPrimaryMainFrame() ? 0
+                                       : frame->GetFrameTreeNodeId().value();
 }
 
 }  // namespace
@@ -168,8 +180,12 @@ void ProbeAllFrames(content::WebContents* contents,
         base::BindOnce(std::move(callback), std::vector<base::DictValue>()));
     return;
   }
-  auto answers =
-      base::MakeRefCounted<FrameAnswers>(frames.size(), std::move(callback));
+  std::vector<int> frame_ids;
+  for (content::RenderFrameHost* frame : frames) {
+    frame_ids.push_back(ExtensionFrameId(frame));
+  }
+  auto answers = base::MakeRefCounted<FrameAnswers>(std::move(frame_ids),
+                                                    std::move(callback));
   for (size_t index = 0; index < frames.size(); ++index) {
     RunAssistScriptInFrame(
         frames[index], AssistScript::kProbe, kFrameAnswerTimeout,

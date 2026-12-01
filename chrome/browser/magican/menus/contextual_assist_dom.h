@@ -59,7 +59,8 @@ using ProbeFramesCallback =
 // Probes every live frame of `contents` the content script would have run
 // in, each within kFrameAnswerTimeout, and answers with the frames that
 // answered, in frame order (the main frame first). Each answer carries
-// `frameId`: 0 for the main frame, then the frame's position in that order.
+// `frameId` as the extension API numbered it: 0 for the main frame, else the
+// frame tree node id.
 void ProbeAllFrames(content::WebContents* contents,
                     ProbeFramesCallback callback);
 
