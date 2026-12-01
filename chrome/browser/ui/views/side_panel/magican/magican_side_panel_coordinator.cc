@@ -516,8 +516,16 @@ void MagicanSidePanelCoordinator::MintBindTicket() {
                         tab_id) == kEmptyTabFragment) {
     return;
   }
-  bind_ticket_ = magican::GetBindTicketStore().Mint(tab_id, profile,
-                                                    base::TimeTicks::Now());
+  // The ticket is for the document the tab shows now (C1, 1 Dec 04:25);
+  // bindTab refuses it once the tab shows another.
+  content::RenderFrameHost* const main_frame =
+      active_contents->GetPrimaryMainFrame();
+  bind_ticket_ = magican::GetBindTicketStore().Mint(
+      tab_id, profile,
+      magican::BindTicketDocument{
+          main_frame->GetNavigationId(),
+          main_frame->GetLastCommittedOrigin().Serialize()},
+      base::TimeTicks::Now());
   bind_ticket_tab_ = tab_id;
 }
 
