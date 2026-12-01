@@ -21,6 +21,7 @@
 #include "base/metrics/histogram_macros.h"
 #include "base/notreached.h"
 #include "base/strings/escape.h"
+#include "base/strings/strcat.h"
 #include "base/strings/string_util.h"
 #include "base/types/optional_util.h"
 #include "build/build_config.h"
@@ -31,6 +32,7 @@
 #include "chrome/browser/platform_util.h"
 #include "chrome/browser/profiles/profile.h"
 #include "chrome/common/pref_names.h"
+#include "chrome/common/url_constants.h"
 #include "components/prefs/pref_registry_simple.h"
 #include "components/prefs/pref_service.h"
 #include "components/prefs/scoped_user_pref_update.h"
@@ -99,6 +101,14 @@ constexpr auto kDeniedSchemes = base::MakeFixedFlatSet<std::string_view>({
     "vnd.ms.radio",
 });
 
+std::string ExternalProtocolUrlForDiagnostics(const GURL& url) {
+  // Magican Desktop links can carry one-time enrollment credentials.
+  if (url.SchemeIs(chrome::kMagicanDesktopScheme)) {
+    return base::StrCat({url.scheme(), ":"});
+  }
+  return url.possibly_invalid_spec();
+}
+
 void AddMessageToConsole(const content::WeakDocumentPtr& document,
                          blink::mojom::ConsoleMessageLevel level,
                          const std::string& message) {
@@ -155,7 +165,7 @@ void RunExternalProtocolDialogWithDelegate(
   if (program_name.empty()) {
     AddMessageToConsole(
         initiator_document, blink::mojom::ConsoleMessageLevel::kError,
-        "Failed to launch '" + url.possibly_invalid_spec() +
+        "Failed to launch '" + ExternalProtocolUrlForDiagnostics(url) +
             "' because the scheme does not have a registered handler.");
     return;
   }
@@ -183,9 +193,10 @@ void LaunchUrlWithoutSecurityCheckWithDelegate(
   if (!web_contents)
     return;
 
-  AddMessageToConsole(
-      initiator_document, blink::mojom::ConsoleMessageLevel::kInfo,
-      "Launched external handler for '" + url.possibly_invalid_spec() + "'.");
+  AddMessageToConsole(initiator_document,
+                      blink::mojom::ConsoleMessageLevel::kInfo,
+                      "Launched external handler for '" +
+                          ExternalProtocolUrlForDiagnostics(url) + "'.");
 
   platform_util::OpenExternal(
 #if BUILDFLAG(IS_CHROMEOS)
@@ -268,7 +279,8 @@ void OnDefaultSchemeClientWorkerFinished(
       if (GlobalBrowserCollection::GetInstance()->FindBrowserWithTab(
               web_contents)) {
         LOG(ERROR) << "Skipping ExternalProtocolDialog"
-                   << ", escaped_url=" << escaped_url.possibly_invalid_spec()
+                   << ", escaped_url="
+                   << ExternalProtocolUrlForDiagnostics(escaped_url)
                    << ", initiating_origin="
                    << url_formatter::FormatOriginForSecurityDisplay(
                           initiating_origin.value_or(url::Origin()))
@@ -552,7 +564,8 @@ void ExternalProtocolHandler::LaunchUrl(
   if (block_state == BLOCK) {
     AddMessageToConsole(
         initiator_document, blink::mojom::ConsoleMessageLevel::kError,
-        "Not allowed to launch '" + url.possibly_invalid_spec() + "'" +
+        "Not allowed to launch '" + ExternalProtocolUrlForDiagnostics(url) +
+            "'" +
             (g_accept_requests ? "." : " because a user gesture is required."));
 
     if (g_external_protocol_handler_delegate)

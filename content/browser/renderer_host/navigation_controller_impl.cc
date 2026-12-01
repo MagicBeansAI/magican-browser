@@ -449,6 +449,7 @@ blink::mojom::NavigationType GetNavigationType(
 // the virtual URL, which may differ.
 void RewriteUrlForNavigation(const GURL& original_url,
                              BrowserContext* browser_context,
+                             bool is_renderer_initiated,
                              GURL* url_to_load,
                              GURL* virtual_url,
                              bool* reverse_on_redirect) {
@@ -457,8 +458,10 @@ void RewriteUrlForNavigation(const GURL& original_url,
   // will actually be loaded. This real URL won't be shown to the user, just
   // used internally.
   *url_to_load = *virtual_url = original_url;
+  // Magican: This helper is called for outermost main frame loads.
   BrowserURLHandlerImpl::GetInstance()->RewriteURLIfNecessary(
-      url_to_load, browser_context, reverse_on_redirect);
+      url_to_load, browser_context, reverse_on_redirect,
+      /*browser_initiated_top_level=*/!is_renderer_initiated);
 }
 
 #if DCHECK_IS_ON()
@@ -699,8 +702,8 @@ NavigationControllerImpl::CreateNavigationEntry(
   GURL virtual_url = url;
   bool reverse_on_redirect = false;
   if (rewrite_virtual_urls) {
-    RewriteUrlForNavigation(url, browser_context, &url_to_load, &virtual_url,
-                            &reverse_on_redirect);
+    RewriteUrlForNavigation(url, browser_context, is_renderer_initiated,
+                            &url_to_load, &virtual_url, &reverse_on_redirect);
   }
   // Let the NTP override the navigation params and pretend that this is a
   // browser-initiated, bookmark-like navigation.
@@ -4654,7 +4657,8 @@ NavigationControllerImpl::CreateNavigationRequestFromLoadParams(
   // that should be shown in the address bar.
   if (node->IsOutermostMainFrame()) {
     bool ignored_reverse_on_redirect = false;
-    RewriteUrlForNavigation(params.url, browser_context_, &url_to_load,
+    RewriteUrlForNavigation(params.url, browser_context_,
+                            params.is_renderer_initiated, &url_to_load,
                             &virtual_url, &ignored_reverse_on_redirect);
 
     // Both LoadDataWithBaseURL and Android PDF navigations are special cases
