@@ -115,6 +115,30 @@ TEST_F(MagicanWorldGuardTest, PageSignalsWorldIsHidden) {
   EXPECT_FALSE(Allows(R"({"contextId":11})"));
 }
 
+// C1, 1 Dec 00:05: every chrome-untrusted:// or chrome:// context is hidden,
+// including Chrome or Magican worlds this file does not name.
+TEST_F(MagicanWorldGuardTest, ChromeSchemeWorldsAreHidden) {
+  EXPECT_FALSE(guard_.OnEvent(
+      "main", "Runtime.executionContextCreated",
+      Dict(R"({"context":{"id":12,"uniqueId":"u-untrusted",)"
+           R"("origin":"chrome-untrusted://some-future-world","name":"",)"
+           R"("auxData":{"isDefault":false,"type":"isolated"}}})")));
+  EXPECT_FALSE(Allows(R"({"contextId":12})"));
+  EXPECT_FALSE(guard_.OnEvent(
+      "main", "Runtime.executionContextCreated",
+      Dict(R"({"context":{"id":13,"uniqueId":"u-chrome",)"
+           R"("origin":"chrome://internal-world","name":"",)"
+           R"("auxData":{"isDefault":false,"type":"isolated"}}})")));
+  EXPECT_FALSE(Allows(R"({"contextId":13})"));
+  // A web origin that merely mentions chrome stays allowed.
+  EXPECT_TRUE(guard_.OnEvent(
+      "main", "Runtime.executionContextCreated",
+      Dict(R"({"context":{"id":14,"uniqueId":"u-web",)"
+           R"("origin":"https://chrome.example","name":"",)"
+           R"("auxData":{"isDefault":false,"type":"isolated"}}})")));
+  EXPECT_TRUE(Allows(R"({"contextId":14})"));
+}
+
 // By design (C1, swap r2 disposition): a Runtime.evaluate naming no context
 // runs in the page's main world and is forwarded unpinned; only named
 // contexts are checked.
