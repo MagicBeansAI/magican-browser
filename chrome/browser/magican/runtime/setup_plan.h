@@ -197,6 +197,12 @@ bool IsCloudflareAccessLocation(int status,
 inline constexpr char kNativeMagicutorHealthUrl[] =
     "http://127.0.0.1:3003/health";
 
+// Managed-container setup (pull, create, keyring) is not ported yet, so the
+// option is shown unavailable and apply and approve refuse it before any
+// change (slice 2 open point 1; slice 3 r1 m1, r2 n1).
+inline constexpr char kContainerSetupUnavailable[] =
+    "Container setup is not available in Magican Browser yet";
+
 }  // namespace magican::runtime
 
 #endif  // CHROME_BROWSER_MAGICAN_RUNTIME_SETUP_PLAN_H_

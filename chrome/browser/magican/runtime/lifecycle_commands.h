@@ -48,9 +48,11 @@ bool NeedsUserActivation(LifecycleCommand command);
 // runs free_ports, which spends it, then start_container after an await,
 // with no click left. A free_ports that spent a click and freed every port
 // grants its page one start_container without a new activation, for
-// kStartContinuationWindow after it answers (X1 r1 I4). Any other invoke
-// clears the grant, and so does one that comes before free_ports answers;
-// the start spends it. One per page handler.
+// kStartContinuationWindow after it answers (X1 r1 I4). Any other
+// state-changing or unknown invoke clears the grant, and so does one that
+// comes before free_ports answers; read-only ones (get_status, check_ports,
+// get_setup_options) leave it alone. The start spends it. One per page
+// handler.
 inline constexpr base::TimeDelta kStartContinuationWindow = base::Seconds(10);
 
 class StartContinuation {
@@ -61,8 +63,8 @@ class StartContinuation {
   ~StartContinuation();
 
   // Every invoke, first, with its command or nullopt for an unknown name.
-  // True, once, for start_container while a grant is open. Every call
-  // clears the grant and any free_ports still to answer.
+  // True, once, for start_container while a grant is open. Every call but a
+  // read-only one clears the grant and any free_ports still to answer.
   bool Take(std::optional<LifecycleCommand> command, base::TimeTicks now);
 
   // A free_ports was admitted, spending a click.

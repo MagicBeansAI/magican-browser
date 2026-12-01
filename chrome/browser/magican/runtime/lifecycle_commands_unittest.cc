@@ -203,8 +203,8 @@ TEST_F(MagicanStartContinuationTest, TheWindowStartsAtTheAnswer) {
 }
 
 TEST_F(MagicanStartContinuationTest, ADifferentCommandClearsTheGrant) {
-  for (const char* other : {"stop_container", "restart_container", "get_status",
-                            "check_ports", "uninstall"}) {
+  for (const char* other :
+       {"stop_container", "restart_container", "uninstall"}) {
     FreePortsWithAClick();
     clicks_.clicks = 0;
     EXPECT_NE(Invoke(other), LifecycleCommand::kStartContainer) << other;
@@ -212,6 +212,21 @@ TEST_F(MagicanStartContinuationTest, ADifferentCommandClearsTheGrant) {
               base::unexpected(InvokeRefusal::kNeedsUserActivation))
         << other;
   }
+}
+
+// X1-fix r1 m1: Settings polls while free_ports runs; a read-only invoke,
+// before or after the answer, neither uses nor clears the grant.
+TEST_F(MagicanStartContinuationTest, ReadOnlyInvokesLeaveTheGrant) {
+  clicks_.clicks = 1;
+  const base::Value args(
+      base::DictValue().Set("pids", base::ListValue().Append(4242)));
+  ASSERT_EQ(Invoke("free_ports", &args), LifecycleCommand::kFreePorts);
+  EXPECT_EQ(Invoke("get_status"), LifecycleCommand::kGetStatus);
+  continuation_.OnFreePortsAnswered(true, now_);
+  EXPECT_EQ(Invoke("check_ports"), LifecycleCommand::kCheckPorts);
+  EXPECT_EQ(Invoke("get_setup_options"), LifecycleCommand::kGetSetupOptions);
+  EXPECT_EQ(Invoke("start_container"), LifecycleCommand::kStartContainer);
+  EXPECT_EQ(clicks_.consumed, 1);
 }
 
 TEST_F(MagicanStartContinuationTest, TheGrantDoesNotCoverStopOrRestart) {
@@ -237,7 +252,7 @@ TEST_F(MagicanStartContinuationTest, AnInvokeBeforeTheAnswerCancelsIt) {
   const base::Value args(
       base::DictValue().Set("pids", base::ListValue().Append(4242)));
   ASSERT_EQ(Invoke("free_ports", &args), LifecycleCommand::kFreePorts);
-  EXPECT_EQ(Invoke("get_status"), LifecycleCommand::kGetStatus);
+  EXPECT_FALSE(Invoke("uninstall").has_value());
   continuation_.OnFreePortsAnswered(true, now_);
   EXPECT_EQ(Invoke("start_container"),
             base::unexpected(InvokeRefusal::kNeedsUserActivation));

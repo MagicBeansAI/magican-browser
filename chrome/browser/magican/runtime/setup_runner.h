@@ -29,11 +29,6 @@ using SetupEmitter =
 
 using SetupResult = base::expected<base::Value, std::string>;
 
-// The browser does not create, recreate or install a managed container yet
-// (slice 2 open point 1), so approval of that placement stops before any
-// change, where Tauri saves the selection and runs execute_setup.
-inline constexpr char kContainerInstallNotSupported[] =
-    "Installing the managed container is not supported by the browser yet";
 
 // finish_setup with capabilitiesCompleted runs complete_onboarding
 // (setup.rs:247-257, onboarding.rs:1056-1081), which reads the engine's

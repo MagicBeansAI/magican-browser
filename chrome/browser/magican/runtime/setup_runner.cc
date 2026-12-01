@@ -126,10 +126,13 @@ base::expected<void, std::string> SaveSelectedConfig(
   return MarkOnboardingIncomplete(context.support, EngineBaseUrl(next));
 }
 
-void ContainerConsent(const Context& context,
-                      const RuntimeConfig& next,
-                      const SetupEmitter& emit,
-                      ApplyStart& start) {
+// Tauri's container consent plan, ported for when container creation lands
+// (slice 4). Unused until then: apply refuses the managed container before
+// it (slice 3 r2 n1).
+[[maybe_unused]] void ContainerConsent(const Context& context,
+                                       const RuntimeConfig& next,
+                                       const SetupEmitter& emit,
+                                       ApplyStart& start) {
   const ContainerTool tool = DetectContainerTool();
   SystemContainerCli cli(tool, ResolveToolProgram(tool));
   bool replace = false;
@@ -278,8 +281,10 @@ ApplyStart StartApplySetup(const SetupSelection& selection,
       start.health_url = MagicianHealthUrl(start.config);
       break;
     case SetupPlacement::kManagedContainer:
-      ContainerConsent(context, start.config, emit, start);
-      break;
+      // Refused before the container probes and consent screen: the page
+      // can preselect this unavailable option on a fresh config (r2 n1).
+      start.result = base::unexpected(kContainerSetupUnavailable);
+      return start;
     case SetupPlacement::kNativeInstall:
       NativeConsent(context, start.config, emit, start);
       break;
@@ -333,7 +338,7 @@ ApproveStart StartApproveSetup(const ApproveSetupArgs& args,
       return start;
     case SetupPlacement::kManagedContainer:
       // Refused before the selection is saved: nothing changes.
-      start.error = kContainerInstallNotSupported;
+      start.error = kContainerSetupUnavailable;
       return start;
     case SetupPlacement::kNativeInstall:
       break;

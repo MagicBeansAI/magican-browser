@@ -137,9 +137,6 @@ std::string_view SetupStepName(SetupStep step) {
   return "CheckingPrerequisites";
 }
 
-constexpr char kContainerSetupUnavailable[] =
-    "Container setup is not available in Magican Browser yet";
-
 base::DictValue PlacementOption(SetupPlacement placement,
                                 std::string_view label,
                                 std::string_view description,

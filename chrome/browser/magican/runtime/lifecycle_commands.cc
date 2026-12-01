@@ -93,6 +93,14 @@ StartContinuation::~StartContinuation() = default;
 
 bool StartContinuation::Take(std::optional<LifecycleCommand> command,
                              base::TimeTicks now) {
+  // Read-only invokes neither use nor clear it: Settings polls while
+  // free_ports runs, and a poll must not cost the user a second click
+  // (X1-fix r1 m1). They cannot change anything.
+  if (command == LifecycleCommand::kGetStatus ||
+      command == LifecycleCommand::kCheckPorts ||
+      command == LifecycleCommand::kGetSetupOptions) {
+    return false;
+  }
   const bool open = granted_at_ && now >= *granted_at_ &&
                     now - *granted_at_ <= kStartContinuationWindow;
   Clear();
