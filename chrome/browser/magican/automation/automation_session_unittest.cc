@@ -491,6 +491,27 @@ TEST_F(MagicanAutomationSessionTest, SetLaneStatusStoresAGrantedLanesState) {
   EXPECT_EQ("external_action", status->input_type.value_or(""));
 }
 
+// Contract v1 §4: null counts as absent for optional params.
+TEST_F(MagicanAutomationSessionTest, NullOptionalParamsAreAbsent) {
+  host_.registry().GrantLane("thread-1");
+  CreateSession(PeerIdentity::Verified("com.magicbeans.magician"));
+  Hello("magician", "null");
+  ASSERT_TRUE(Call(R"({"id":7,"method":"Magican.setLaneStatus","params":)"
+                   R"({"lane":"thread-1","executionId":"e1",)"
+                   R"("status":"running","escalation":null,)"
+                   R"("inputType":null}})")
+                  .FindDict("result"));
+  const LaneStatus* status = host_.registry().observers().GetStatus("thread-1");
+  ASSERT_TRUE(status);
+  EXPECT_FALSE(status->escalation);
+  EXPECT_FALSE(status->input_type);
+  ASSERT_TRUE(Call(R"({"id":8,"method":"Magican.grantLane","params":)"
+                   R"({"lane":"thread-2","label":null,"surface":null,)"
+                   R"("focus":null}})")
+                  .FindDict("result"));
+  EXPECT_FALSE(host_.presentations["thread-2"].label);
+}
+
 TEST_F(MagicanAutomationSessionTest, SetLaneStatusIgnoresAnUngrantedLane) {
   CreateSession(PeerIdentity::Verified("com.magicbeans.magician"));
   Hello("magician", "null");

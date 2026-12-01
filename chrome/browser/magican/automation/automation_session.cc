@@ -78,6 +78,14 @@ std::string ExceptionMessage(const base::DictValue& details) {
   return "JavaScript execution error";
 }
 
+// An optional param: null counts as absent (contract v1 §4), so a client
+// that writes unset optionals as null is not refused.
+const base::Value* FindOptional(const base::DictValue& params,
+                                std::string_view key) {
+  const base::Value* value = params.Find(key);
+  return value && !value->is_none() ? value : nullptr;
+}
+
 // Fixed texts: error messages never echo params (contract v1 §2).
 std::string_view BindRefusalMessage(BindRefusal refusal) {
   switch (refusal) {
@@ -231,7 +239,7 @@ void AutomationSession::HandleHello(int id, const base::DictValue& params) {
     }
     lane = lane_value->GetString();
   }
-  const base::Value* token_value = params.Find("token");
+  const base::Value* token_value = FindOptional(params, "token");
   if (token_value && !token_value->is_string()) {
     refuse("token must be a string");
     return;
@@ -883,9 +891,9 @@ void AutomationSession::GrantLane(int id, const base::DictValue& params) {
     return;
   }
   // Contract v1 §4.1: how the lane's task surface looks.
-  const base::Value* label = params.Find("label");
-  const base::Value* surface = params.Find("surface");
-  const base::Value* focus = params.Find("focus");
+  const base::Value* label = FindOptional(params, "label");
+  const base::Value* surface = FindOptional(params, "surface");
+  const base::Value* focus = FindOptional(params, "focus");
   if ((label && !label->is_string()) || (surface && !surface->is_string()) ||
       (focus && !focus->is_bool())) {
     SendError(id, kErrorInvalidParams,
@@ -968,8 +976,8 @@ void AutomationSession::SetLaneStatus(int id, const base::DictValue& params) {
     SendError(id, kErrorInvalidParams, "unknown status");
     return;
   }
-  const base::Value* escalation = params.Find("escalation");
-  const base::Value* input_type = params.Find("inputType");
+  const base::Value* escalation = FindOptional(params, "escalation");
+  const base::Value* input_type = FindOptional(params, "inputType");
   if ((escalation && !escalation->is_string()) ||
       (input_type && !input_type->is_string())) {
     SendError(id, kErrorInvalidParams,
