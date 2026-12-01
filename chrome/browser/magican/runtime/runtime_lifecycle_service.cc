@@ -15,6 +15,7 @@
 
 #include "base/barrier_callback.h"
 #include "base/files/file_path.h"
+#include "base/files/scoped_file.h"
 #include "base/functional/bind.h"
 #include "base/location.h"
 #include "base/notreached.h"
@@ -55,6 +56,8 @@ constexpr char kNotOwner[] = "Managed by Magican Desktop";
 // Tauri's answer when it has no container runtime (commands.rs:1817,1842,1864).
 constexpr char kNoRuntime[] = "No runtime available";
 constexpr char kNotAvailable[] = "This command is not available here.";
+// The runtime-lifecycle lease failed a check (X1 r1 I3).
+constexpr char kLeaseRefused[] = "The runtime lifecycle lock is unavailable";
 // apply_setup_selection's waits (setup.rs:320,329) and execute_native_setup's
 // (:911,916).
 constexpr base::TimeDelta kConnectHealthTimeout = base::Seconds(12);
@@ -293,6 +296,18 @@ Reply RunContainerCommand(LifecycleCommand command,
   NOTREACHED();
 }
 
+// The per-user lease for one mutation (X1 r1 I3), on the lifecycle
+// sequence. RunCommand and the setup steps still check the marker too.
+std::pair<MutationAdmission, base::ScopedFD> TakeLease() {
+  base::ScopedBlockingCall blocking(FROM_HERE, base::BlockingType::MAY_BLOCK);
+  const base::FilePath support = SupportDirectory(HomeDirectory());
+  const bool owner = BrowserOwnsRuntimeLifecycle(support);
+  base::ScopedFD lease;
+  const RunLockResult lock = owner ? TakeRuntimeLifecycleLease(support, &lease)
+                                   : RunLockResult::kRefused;
+  return {DecideMutation(owner, lock), std::move(lease)};
+}
+
 // Every state-changing command, on the lifecycle sequence.
 Reply RunCommand(LifecycleCommand command, PortConflicts to_free) {
   base::ScopedBlockingCall blocking(FROM_HERE, base::BlockingType::MAY_BLOCK);
@@ -406,12 +421,73 @@ void RuntimeLifecycleService::Run(
     return;
   }
   busy_ = true;
+  RunMutation(
+      std::move(callback),
+      base::BindOnce(&RuntimeLifecycleService::RunCommandLeased,
+                     weak_factory_.GetWeakPtr(), command, std::move(to_free)));
+}
+
+void RuntimeLifecycleService::RunCommandLeased(LifecycleCommand command,
+                                               PortConflicts to_free,
+                                               ReplyCallback callback) {
+  DCHECK_CALLED_ON_VALID_SEQUENCE(sequence_checker_);
   if (!task_runner_->PostTaskAndReplyWithResult(
           FROM_HERE, base::BindOnce(&RunCommand, command, std::move(to_free)),
           base::BindOnce(&RuntimeLifecycleService::OnCommandDone,
                          weak_factory_.GetWeakPtr(), std::move(callback)))) {
     // Only during shutdown. The callback went with the refused task.
+    EndMutation();
+  }
+}
+
+void RuntimeLifecycleService::RunMutation(ReplyCallback callback,
+                                          LeasedWork work) {
+  DCHECK_CALLED_ON_VALID_SEQUENCE(sequence_checker_);
+  DCHECK(busy_);
+  DCHECK(!lease_.is_valid());
+  if (!task_runner_->PostTaskAndReplyWithResult(
+          FROM_HERE, base::BindOnce(&TakeLease),
+          base::BindOnce(&RuntimeLifecycleService::OnLeaseTaken,
+                         weak_factory_.GetWeakPtr(), std::move(callback),
+                         std::move(work)))) {
+    // Only during shutdown.
     busy_ = false;
+  }
+}
+
+void RuntimeLifecycleService::OnLeaseTaken(ReplyCallback callback,
+                                           LeasedWork work,
+                                           LeaseResult lease) {
+  DCHECK_CALLED_ON_VALID_SEQUENCE(sequence_checker_);
+  switch (lease.first) {
+    case MutationAdmission::kRun:
+      lease_ = std::move(lease.second);
+      std::move(work).Run(std::move(callback));
+      return;
+    case MutationAdmission::kNotOwner:
+      OnCommandDone(std::move(callback), Reply(base::unexpected(kNotOwner)));
+      return;
+    case MutationAdmission::kBusy:
+      // A mutation in another browser process of this user holds it.
+      OnCommandDone(std::move(callback), Reply(base::unexpected(kBusy)));
+      return;
+    case MutationAdmission::kRefused:
+      OnCommandDone(std::move(callback),
+                    Reply(base::unexpected(kLeaseRefused)));
+      return;
+  }
+  NOTREACHED();
+}
+
+void RuntimeLifecycleService::EndMutation() {
+  DCHECK_CALLED_ON_VALID_SEQUENCE(sequence_checker_);
+  busy_ = false;
+  if (lease_.is_valid()) {
+    // Closing the fd releases the flock. It closes on the sequence, after
+    // the mutation's last task there and before the next mutation's
+    // TakeLease, which can only be posted after this.
+    task_runner_->PostTask(
+        FROM_HERE, base::BindOnce([](base::ScopedFD) {}, std::move(lease_)));
   }
 }
 
@@ -420,7 +496,7 @@ void RuntimeLifecycleService::OnCommandDone(ReplyCallback callback,
   DCHECK_CALLED_ON_VALID_SEQUENCE(sequence_checker_);
   // Every child is bounded by the watchdog. Only a hung file read on the
   // sequence would keep this from running (self r2 n4).
-  busy_ = false;
+  EndMutation();
   std::move(callback).Run(std::move(reply));
 }
 
@@ -470,6 +546,19 @@ void RuntimeLifecycleService::RunSetup(LifecycleCommand command,
     return;
   }
   busy_ = true;
+  RunMutation(std::move(callback),
+              base::BindOnce(&RuntimeLifecycleService::RunSetupLeased,
+                             weak_factory_.GetWeakPtr(), selection, approval,
+                             std::move(url_loader_factory), std::move(emit)));
+}
+
+void RuntimeLifecycleService::RunSetupLeased(
+    std::optional<SetupSelection> selection,
+    std::optional<ApproveSetupArgs> approval,
+    Factory url_loader_factory,
+    SetupEmitter emit,
+    ReplyCallback callback) {
+  DCHECK_CALLED_ON_VALID_SEQUENCE(sequence_checker_);
   // The sequence's events reach the page on this thread, in order with the
   // reply, which PostTaskAndReplyWithResult posts after them.
   const SetupEmitter posted_emit = base::BindPostTaskToCurrentDefault(emit);
@@ -491,7 +580,7 @@ void RuntimeLifecycleService::RunSetup(LifecycleCommand command,
   }
   if (!posted) {
     // Only during shutdown.
-    busy_ = false;
+    EndMutation();
   }
 }
 
@@ -630,7 +719,7 @@ void RuntimeLifecycleService::PostSetupStep(
           base::BindOnce(&RuntimeLifecycleService::OnSetupStepDone,
                          weak_factory_.GetWeakPtr(), std::move(callback)))) {
     // Only during shutdown.
-    busy_ = false;
+    EndMutation();
   }
 }
 

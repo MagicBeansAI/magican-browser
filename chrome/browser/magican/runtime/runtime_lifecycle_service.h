@@ -8,7 +8,9 @@
 #include <memory>
 #include <optional>
 #include <string>
+#include <utility>
 
+#include "base/files/scoped_file.h"
 #include "base/functional/callback.h"
 #include "base/memory/scoped_refptr.h"
 #include "base/memory/weak_ptr.h"
@@ -18,6 +20,7 @@
 #include "base/types/expected.h"
 #include "base/values.h"
 #include "chrome/browser/magican/runtime/lifecycle_commands.h"
+#include "chrome/browser/magican/runtime/lifecycle_owner.h"
 #include "chrome/browser/magican/runtime/port_check.h"
 #include "chrome/browser/magican/runtime/read_coalescer.h"
 #include "chrome/browser/magican/runtime/runtime_status.h"
@@ -37,8 +40,11 @@ namespace magican::runtime {
 // (native and container placements), check_ports and free_ports. UI thread.
 //
 // Commands that change state run on one sequence, one at a time: another
-// answers "busy". get_status and check_ports only read, and run as their own
-// pool tasks, so a slow launchctl or container CLI never holds them up.
+// answers "busy". Each also holds the per-user runtime-lifecycle lease
+// (lifecycle_owner.h) for its whole run, so a command in another browser
+// process of the same user answers "busy" too (X1 r1 I3). get_status and
+// check_ports only read, and run as their own pool tasks, so a slow
+// launchctl or container CLI never holds them up.
 // Every child process runs under a watchdog (tool_runner.h).
 //
 // At most one get_status and one check_ports are in flight, for every page
@@ -81,7 +87,8 @@ class RuntimeLifecycleService {
   // The caller has already applied DecideInvoke. `url_loader_factory` runs
   // get_status's health checks. `to_free` is free_ports' list, already cut
   // down to the page's last port check. A state-changing command also needs
-  // the runtime-lifecycle owner marker to name the browser.
+  // the runtime-lifecycle owner marker to name the browser, and the per-user
+  // lease, which it holds until it answers.
   void Run(LifecycleCommand command,
            scoped_refptr<network::SharedURLLoaderFactory> url_loader_factory,
            PortConflicts to_free,
@@ -92,8 +99,9 @@ class RuntimeLifecycleService {
   // `emit` tells the invoking page setup-progress and setup-consent-needed,
   // on the UI thread; Tauri broadcasts them to every window. get_setup_options
   // only reads, coalesced like get_status. The other two change state: they
-  // take the busy guard for their whole run, health waits included, and need
-  // the owner marker. `url_loader_factory` runs the health waits.
+  // take the busy guard and the lease for their whole run, health waits
+  // included, and need the owner marker. `url_loader_factory` runs the
+  // health waits.
   void RunSetup(
       LifecycleCommand command,
       const base::Value* args,
@@ -105,10 +113,34 @@ class RuntimeLifecycleService {
   friend class base::NoDestructor<RuntimeLifecycleService>;
   using Factory = scoped_refptr<network::SharedURLLoaderFactory>;
   using HealthResult = base::expected<bool, std::string>;
+  // What the lifecycle sequence found: the admission, and the lease's fd
+  // when it is kRun.
+  using LeaseResult = std::pair<MutationAdmission, base::ScopedFD>;
+  // A mutation's work once it holds busy_ and the lease.
+  using LeasedWork = base::OnceCallback<void(ReplyCallback)>;
 
   RuntimeLifecycleService();
   ~RuntimeLifecycleService();
 
+  // Every mutation (X1 r1 I3): with busy_ already set, takes the per-user
+  // lease on the lifecycle sequence, then runs `work` on this thread while
+  // both are held. A refused lease answers `callback` and ends the mutation.
+  // Install and uninstall, when they are ported, start here too.
+  void RunMutation(ReplyCallback callback, LeasedWork work);
+  void OnLeaseTaken(ReplyCallback callback, LeasedWork work, LeaseResult lease);
+  // Clears busy_ and releases the lease, on the lifecycle sequence after the
+  // mutation's last task and before the next mutation's lease.
+  void EndMutation();
+  void RunCommandLeased(LifecycleCommand command,
+                        PortConflicts to_free,
+                        ReplyCallback callback);
+  void RunSetupLeased(std::optional<SetupSelection> selection,
+                      std::optional<ApproveSetupArgs> approval,
+                      Factory url_loader_factory,
+                      SetupEmitter emit,
+                      ReplyCallback callback);
+
+  // Answers and ends the mutation.
   void OnCommandDone(ReplyCallback callback, Reply reply);
   void OnStatusRead(Reply reply);
   void OnPortCheckRead(Reply reply);
@@ -146,13 +178,16 @@ class RuntimeLifecycleService {
                      SetupHealthWait::Done done);
   // Drops the finished wait later: it is still on the stack.
   void ReleaseHealthWait();
-  // Runs `step` on the lifecycle sequence, then answers and clears busy_.
+  // Runs `step` on the lifecycle sequence, then answers and ends the
+  // mutation.
   void PostSetupStep(base::OnceCallback<SetupResult()> step,
                      ReplyCallback callback);
 
   SEQUENCE_CHECKER(sequence_checker_);
   const scoped_refptr<base::SequencedTaskRunner> task_runner_;
   bool busy_ = false;
+  // The runtime-lifecycle lease, held while a mutation runs.
+  base::ScopedFD lease_;
   ReadCoalescer<Reply> status_reads_;
   ReadCoalescer<Reply> port_check_reads_;
   ReadCoalescer<Reply> setup_option_reads_;
