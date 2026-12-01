@@ -218,7 +218,8 @@ setting. The nested helper voice library must include recording ID support.
 
 Live capture derives its half-duplex mode from the selected voice mode. The
 transport can gate input, clear buffered audio, mute output, interrupt the
-current response or yield playback to Tutor. A failed wake turn attempts to
+current response or yield playback to Tutor. Realtime interruption drops
+queued browser audio and clears helper playback instead of draining it. A failed wake turn attempts to
 rearm the configured detector after a normal stop. Microphone, detector and
 session failures keep wake stopped until explicit rearm or a change to a
 granted microphone status. The orb reports the cause as an ended state.

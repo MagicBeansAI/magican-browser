@@ -26,6 +26,12 @@ Registration& GetRegistration() {
 
 }  // namespace
 
+bool ShouldClearVoicePlayback(std::string_view kind,
+                              std::optional<bool> interrupted) {
+  return (kind == "audio.output.ended" || kind == "response.interrupted") &&
+         interrupted.value_or(kind == "response.interrupted");
+}
+
 std::optional<BrowserVoiceEndpoint> GetBrowserVoiceEndpoint(
     BrowserVoiceOperation operation,
     std::string_view session_id) {

@@ -178,6 +178,7 @@ bundle_data("bundle_data") {
 source_set("unit_tests") {
   testonly = true
   sources = [
+    "voice_broker_unittest.cc",
     "voice_checkpoint_unittest.cc",
     "wire_unittest.cc",
   ]

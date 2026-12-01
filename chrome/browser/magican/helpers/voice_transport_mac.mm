@@ -74,11 +74,14 @@ class Turn : public base::RefCountedThreadSafe<Turn> {
 
   bool Push(VoiceOutput output) {
     base::AutoLock lock(lock_);
-    if (stopped() || output_.size() >= kMaxPendingOutput) {
+    if (stopped()) {
       return false;
     }
     if (output.kind == VoiceOutput::Kind::kClear) {
       output_.clear();
+    }
+    if (output_.size() >= kMaxPendingOutput) {
+      return false;
     }
     output_.push_back(std::move(output));
     return true;
@@ -940,10 +943,12 @@ using namespace magican::helpers::voice_detail;
     } else if (*kind == "audio.output.ended" ||
                *kind == "response.interrupted") {
       output_open_ = false;
-      if (!turn_->Push({*kind == "response.interrupted"
-                            ? VoiceOutput::Kind::kClear
-                            : VoiceOutput::Kind::kEnd,
-                        {}})) {
+      const auto* payload = incoming->FindDict("payload");
+      const bool clear = magican::helpers::ShouldClearVoicePlayback(
+          *kind, payload ? payload->FindBool("interrupted") : std::nullopt);
+      if (!turn_->Push(
+              {clear ? VoiceOutput::Kind::kClear : VoiceOutput::Kind::kEnd,
+               {}})) {
         [self close:YES];
         return;
       }

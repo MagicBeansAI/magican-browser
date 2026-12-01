@@ -34,6 +34,10 @@ struct VoiceOutput {
   std::string data;
 };
 
+// Match the control protocol's two playback-ending envelopes.
+bool ShouldClearVoicePlayback(std::string_view kind,
+                              std::optional<bool> interrupted);
+
 enum class BrowserVoiceOperation {
   kStartSession,
   kSessionEvent,
