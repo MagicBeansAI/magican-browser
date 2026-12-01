@@ -18,7 +18,7 @@
 #include "base/strings/string_number_conversions.h"
 #include "base/strings/string_util.h"
 #include "base/values.h"
-#include "chrome/browser/magican/apps_owner/closed_scalar_json.h"
+#include "chrome/browser/magican/apps_owner/closed_object_json.h"
 #include "chrome/browser/magican/credential/credential_mac.h"
 #include "chrome/browser/magican/credential/credential_policy.h"
 #include "crypto/secure_util.h"
@@ -228,7 +228,7 @@ internal::PrepareDesktopIdentityAttestation(
       base::JSONReader::ReadDict(challenge_json, base::JSON_PARSE_RFC);
   std::array<std::string_view, kChallengeFields.size()> tokens{};
   if (!request ||
-      !ReadClosedScalarTokens(challenge_json, kChallengeFields, tokens)) {
+      !ReadClosedObjectTokens(challenge_json, kChallengeFields, tokens)) {
     return std::nullopt;
   }
   const auto* schema = request->FindString("schema");

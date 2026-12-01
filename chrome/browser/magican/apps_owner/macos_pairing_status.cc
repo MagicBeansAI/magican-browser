@@ -14,7 +14,7 @@
 #include "base/strings/string_number_conversions.h"
 #include "base/strings/string_util.h"
 #include "base/values.h"
-#include "chrome/browser/magican/apps_owner/closed_scalar_json.h"
+#include "chrome/browser/magican/apps_owner/closed_object_json.h"
 #include "chrome/browser/magican/credential/credential_policy.h"
 #include "crypto/secure_util.h"
 
@@ -77,7 +77,7 @@ bool VerifyMacosPairingStatus(std::string_view body,
   }
   const auto request = base::JSONReader::ReadDict(body, base::JSON_PARSE_RFC);
   std::array<std::string_view, kFields.size()> tokens{};
-  if (!request || !ReadClosedScalarTokens(body, kFields, tokens)) {
+  if (!request || !ReadClosedObjectTokens(body, kFields, tokens)) {
     return false;
   }
 

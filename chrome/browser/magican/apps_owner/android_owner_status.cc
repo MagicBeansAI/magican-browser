@@ -13,7 +13,7 @@
 #include "base/strings/string_number_conversions.h"
 #include "base/strings/string_util.h"
 #include "base/values.h"
-#include "chrome/browser/magican/apps_owner/closed_scalar_json.h"
+#include "chrome/browser/magican/apps_owner/closed_object_json.h"
 #include "chrome/browser/magican/apps_owner/desktop_identity.h"
 #include "chrome/browser/magican/credential/credential_policy.h"
 
@@ -94,7 +94,7 @@ std::optional<AndroidOwnerStatusChallenge> ParseAndroidOwnerStatusChallenge(
   if (!schema || *schema != kSchema || !nonce || !Token(*nonce, 192) ||
       !identity || !Digest(*identity) ||
       (latest && !latest->is_none() && !latest->is_string()) ||
-      !ReadClosedScalarTokens(body, kFields, tokens) ||
+      !ReadClosedObjectTokens(body, kFields, tokens) ||
       !base::StringToUint64(tokens[3], &generation) ||
       !base::StringToInt64(tokens[5], &issued) ||
       !base::StringToInt64(tokens[6], &expires)) {
