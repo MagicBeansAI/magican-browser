@@ -245,6 +245,7 @@
 #endif
 
 #if BUILDFLAG(IS_MAC)
+#include "chrome/browser/magican/host/host_gateway_service.h"
 #include "chrome/browser/magican/settings/settings_service.h"
 #endif
 
@@ -1752,6 +1753,7 @@ void ChromeBrowserMainParts::PostBrowserStart() {
   // Settings document socket. Not the automation client: browser.sock stays
   // behind --magican-native-automation, and Tauri dials this one on every run.
   magican::settings::MaybeStartSettingsBridge();
+  magican::host::MaybeStartHostGateway();
 #endif
 
 #if BUILDFLAG(ENABLE_PROCESS_SINGLETON)

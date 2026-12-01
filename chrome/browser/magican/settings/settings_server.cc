@@ -6,6 +6,7 @@
 
 #include <errno.h>
 #include <fcntl.h>
+#include <poll.h>
 #include <stdint.h>
 #include <sys/socket.h>
 #include <sys/stat.h>
@@ -13,6 +14,8 @@
 #include <sys/un.h>
 #include <unistd.h>
 
+#include <array>
+#include <memory>
 #include <optional>
 #include <string>
 #include <string_view>
@@ -21,11 +24,17 @@
 #include "base/base_paths.h"
 #include "base/containers/span.h"
 #include "base/files/file_util.h"
+#include "base/functional/bind.h"
 #include "base/json/json_writer.h"
 #include "base/logging.h"
+#include "base/numerics/byte_conversions.h"
 #include "base/path_service.h"
 #include "base/posix/eintr_wrapper.h"
+#include "base/strings/string_view_util.h"
+#include "base/synchronization/lock.h"
+#include "base/task/thread_pool.h"
 #include "base/threading/platform_thread.h"
+#include "base/threading/thread.h"
 #include "base/time/time.h"
 #include "base/values.h"
 #include "build/build_config.h"
@@ -147,19 +156,19 @@ void ArmSocket(int fd) {
 }
 
 bool SendAll(int fd, std::string_view data) {
-  size_t sent = 0;
-  while (sent < data.size()) {
+  base::span<const char> rest(data);
+  while (!rest.empty()) {
 #if defined(MSG_NOSIGNAL)
     constexpr int kFlags = MSG_NOSIGNAL;
 #else
     constexpr int kFlags = 0;
 #endif
-    const ssize_t n = HANDLE_EINTR(
-        send(fd, data.data() + sent, data.size() - sent, kFlags));
+    const ssize_t n =
+        HANDLE_EINTR(send(fd, rest.data(), rest.size(), kFlags));
     if (n <= 0) {
       return false;
     }
-    sent += static_cast<size_t>(n);
+    rest = rest.subspan(static_cast<size_t>(n));
   }
   return true;
 }
@@ -168,34 +177,140 @@ bool SendFrame(int fd, std::string_view payload) {
   if (payload.size() > kMaxSettingsFrameBytes) {
     return false;
   }
-  const uint32_t length = static_cast<uint32_t>(payload.size());
-  char prefix[sizeof(uint32_t)];
-  prefix[0] = static_cast<char>(length & 0xff);
-  prefix[1] = static_cast<char>((length >> 8) & 0xff);
-  prefix[2] = static_cast<char>((length >> 16) & 0xff);
-  prefix[3] = static_cast<char>((length >> 24) & 0xff);
-  return SendAll(fd, std::string_view(prefix, sizeof(prefix))) &&
+  const std::array<uint8_t, sizeof(uint32_t)> prefix =
+      base::U32ToLittleEndian(static_cast<uint32_t>(payload.size()));
+  // as_string_view() is lifetime-bound to its span, so the span has to
+  // outlive the call. It views `prefix`, which does.
+  const auto prefix_chars = base::as_chars(base::span(prefix));
+  return SendAll(fd, base::as_string_view(prefix_chars)) &&
          SendAll(fd, payload);
 }
 
 // True when the peer closed. False on timeout or a read past the cap.
 // `out` still holds what was read.
 bool ReadToEnd(int fd, std::string* out) {
-  char buf[8192];
+  std::array<char, 8192> storage;
+  const base::span<char> buf(storage);
   while (out->size() <= kMaxSettingsFrameBytes + sizeof(uint32_t)) {
-    const ssize_t n = HANDLE_EINTR(read(fd, buf, sizeof(buf)));
+    const ssize_t n = HANDLE_EINTR(read(fd, buf.data(), buf.size()));
     if (n == 0) {
       return true;
     }
     if (n < 0) {
       return false;
     }
-    out->append(buf, static_cast<size_t>(n));
+    out->append(base::as_string_view(buf.first(static_cast<size_t>(n))));
     if (out->size() > kMaxSettingsFrameBytes + sizeof(uint32_t)) {
       return false;
     }
   }
   return false;
+}
+
+// Joins the accept thread off the UI thread. The UI thread disallows base
+// sync primitives after startup, and PlatformThread::Join uses one.
+void DeleteThreadSoon(std::unique_ptr<base::Thread> thread) {
+  if (!thread) {
+    return;
+  }
+  base::ThreadPool::CreateSequencedTaskRunner(
+      {base::MayBlock(), base::TaskShutdownBehavior::CONTINUE_ON_SHUTDOWN,
+       base::WithBaseSyncPrimitives(), base::TaskPriority::BEST_EFFORT})
+      ->DeleteSoon(FROM_HERE, std::move(thread));
+}
+
+// Owned by the accept thread. The SettingsServer destructor only writes the
+// wake byte and unlinks the path; it does not touch this state.
+struct AcceptState {
+  base::ScopedFD listen_fd;
+  base::ScopedFD wake_read;
+  base::FilePath config_path;
+  // Held across the file read, apply, and write. Not held while the
+  // socket is read.
+  base::Lock lock;
+};
+
+void Serve(base::ScopedFD client,
+           const base::FilePath& config_path,
+           base::Lock* lock) {
+  // Uid before any read. A failed check is closed with no reply.
+  if (!PeerIsOwner(client.get())) {
+    return;
+  }
+  fcntl(client.get(), F_SETFD, FD_CLOEXEC);
+  ArmSocket(client.get());
+  std::string bytes;
+  const bool closed = ReadToEnd(client.get(), &bytes);
+  if (bytes.size() > kMaxSettingsFrameBytes + sizeof(uint32_t)) {
+    SendFrame(client.get(),
+              ErrorJson(DocumentErrorText(DocumentError::kTooLarge)));
+    return;
+  }
+  if (!closed) {
+    return;
+  }
+  const SettingsFrame frame = ParseSettingsFrame(bytes);
+  if (frame.status != FrameStatus::kOk) {
+    SendFrame(client.get(), ErrorJson(FrameStatusText(frame.status)));
+    return;
+  }
+
+  std::string json;
+  {
+    base::AutoLock guard(*lock);
+    base::expected<std::string, DocumentError> current =
+        ReadConfigFile(config_path);
+    if (!current.has_value()) {
+      json = ErrorJson(DocumentErrorText(current.error()));
+    } else {
+      SettingsResponse response = RespondToSettingsRequest(
+          *current, frame.payload, InstalledSpeechHelper());
+      if (response.json.size() > kMaxSettingsFrameBytes) {
+        json = ErrorJson(DocumentErrorText(DocumentError::kTooLarge));
+      } else if (response.write &&
+                 !WriteConfigFile(config_path, response.document)) {
+        json = ErrorJson(DocumentErrorText(DocumentError::kIo));
+      } else {
+        json = std::move(response.json);
+      }
+    }
+  }
+  SendFrame(client.get(), json);
+}
+
+void AcceptLoop(std::unique_ptr<AcceptState> state) {
+  while (true) {
+    std::array<pollfd, 2> fds = {{
+        {state->listen_fd.get(), POLLIN, 0},
+        {state->wake_read.get(), POLLIN, 0},
+    }};
+    if (HANDLE_EINTR(poll(fds.data(), fds.size(), -1)) < 0) {
+      PLOG(ERROR) << "magican settings: poll";
+      return;
+    }
+    if (fds[1].revents) {
+      return;
+    }
+    // POLLIN and POLLHUP are not exclusive. A readable listen socket still
+    // has a client; only a dead socket with nothing to accept should stop
+    // the loop.
+    if (!(fds[0].revents & POLLIN)) {
+      if (fds[0].revents & (POLLERR | POLLHUP | POLLNVAL)) {
+        LOG(ERROR) << "magican settings: listen socket";
+        return;
+      }
+      continue;
+    }
+    base::ScopedFD client(HANDLE_EINTR(
+        accept(state->listen_fd.get(), nullptr, nullptr)));
+    if (!client.is_valid()) {
+      // POLLIN said a client was waiting. A spurious failure should not
+      // spin the core; the old accept loop waited 20ms too.
+      base::PlatformThread::Sleep(base::Milliseconds(20));
+      continue;
+    }
+    Serve(std::move(client), state->config_path, &state->lock);
+  }
 }
 
 }  // namespace
@@ -206,14 +321,17 @@ SettingsServer::SettingsServer(base::FilePath socket_path,
       config_path_(std::move(config_path)) {}
 
 SettingsServer::~SettingsServer() {
-  stop_.store(true);
-  if (listen_fd_.is_valid()) {
-    shutdown(listen_fd_.get(), SHUT_RDWR);
+  // A byte in the pipe unblocks poll(). shutdown() on the listen socket
+  // does not, on macOS. Join runs on the pool: the UI thread cannot join.
+  if (wake_write_.is_valid()) {
+    const char byte = 0;
+    const ssize_t wrote = HANDLE_EINTR(write(wake_write_.get(), &byte, 1));
+    (void)wrote;
   }
-  if (thread_) {
-    thread_->Join();
-    thread_.reset();
-  }
+  // Join is posted, not done here. wake_write_ is closed when this
+  // destructor finishes, and that close is a second wake (POLLHUP) if the
+  // byte was not enough.
+  DeleteThreadSoon(std::move(thread_));
   if (bound_) {
     unlink(socket_path_.value().c_str());
   }
@@ -228,9 +346,29 @@ std::unique_ptr<SettingsServer> SettingsServer::Start(
   if (!server->Listen()) {
     return nullptr;
   }
-  server->thread_ = std::make_unique<base::DelegateSimpleThread>(
-      server.get(), "MagicianSettings");
-  server->thread_->Start();
+  int pipe_fds[2] = {-1, -1};
+  if (pipe(pipe_fds) != 0) {
+    PLOG(ERROR) << "magican settings: wake pipe";
+    return nullptr;
+  }
+  auto state = std::make_unique<AcceptState>();
+  state->listen_fd = std::move(server->listen_fd_);
+  state->wake_read.reset(pipe_fds[0]);
+  state->config_path = server->config_path_;
+  server->wake_write_.reset(pipe_fds[1]);
+  fcntl(server->wake_write_.get(), F_SETFD, FD_CLOEXEC);
+  fcntl(state->wake_read.get(), F_SETFD, FD_CLOEXEC);
+
+  server->thread_ = std::make_unique<base::Thread>("MagicianSettingsAccept");
+  if (!server->thread_->Start()) {
+    // Drop the write end before the read end is destroyed with `state`,
+    // so the destructor does not write to a closed pipe.
+    server->thread_.reset();
+    server->wake_write_.reset();
+    return nullptr;
+  }
+  server->thread_->task_runner()->PostTask(
+      FROM_HERE, base::BindOnce(&AcceptLoop, std::move(state)));
   LOG(INFO) << "magican settings: listening on " << socket_path;
   return server;
 }
@@ -269,67 +407,6 @@ bool SettingsServer::Listen() {
     return false;
   }
   return true;
-}
-
-void SettingsServer::Run() {
-  while (!stop_.load()) {
-    base::ScopedFD client(HANDLE_EINTR(
-        accept(listen_fd_.get(), nullptr, nullptr)));
-    if (!client.is_valid()) {
-      if (stop_.load()) {
-        break;
-      }
-      base::PlatformThread::Sleep(base::Milliseconds(20));
-      continue;
-    }
-    // Uid is checked inside Serve before any read.
-    Serve(std::move(client));
-  }
-}
-
-void SettingsServer::Serve(base::ScopedFD client) {
-  // Uid before any read. A failed check is closed with no reply.
-  if (!PeerIsOwner(client.get())) {
-    return;
-  }
-  fcntl(client.get(), F_SETFD, FD_CLOEXEC);
-  ArmSocket(client.get());
-  std::string bytes;
-  const bool closed = ReadToEnd(client.get(), &bytes);
-  if (bytes.size() > kMaxSettingsFrameBytes + sizeof(uint32_t)) {
-    SendFrame(client.get(), ErrorJson(DocumentErrorText(DocumentError::kTooLarge)));
-    return;
-  }
-  if (!closed) {
-    return;
-  }
-  const SettingsFrame frame = ParseSettingsFrame(bytes);
-  if (frame.status != FrameStatus::kOk) {
-    SendFrame(client.get(), ErrorJson(FrameStatusText(frame.status)));
-    return;
-  }
-
-  std::string json;
-  {
-    base::AutoLock guard(lock_);
-    base::expected<std::string, DocumentError> current =
-        ReadConfigFile(config_path_);
-    if (!current.has_value()) {
-      json = ErrorJson(DocumentErrorText(current.error()));
-    } else {
-      SettingsResponse response = RespondToSettingsRequest(
-          *current, frame.payload, InstalledSpeechHelper());
-      if (response.json.size() > kMaxSettingsFrameBytes) {
-        json = ErrorJson(DocumentErrorText(DocumentError::kTooLarge));
-      } else if (response.write &&
-                 !WriteConfigFile(config_path_, response.document)) {
-        json = ErrorJson(DocumentErrorText(DocumentError::kIo));
-      } else {
-        json = std::move(response.json);
-      }
-    }
-  }
-  SendFrame(client.get(), json);
 }
 
 }  // namespace magican::settings
