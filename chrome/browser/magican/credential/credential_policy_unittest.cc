@@ -58,6 +58,14 @@ TEST(MagicanCredentialPolicy, AccountIsSixtyFourLowerHex) {
   EXPECT_FALSE(IsKeychainAccount(std::string(64, 'g')));
 }
 
+TEST(MagicanCredentialPolicy, Ipv6LoopbackHostHasNoBrackets) {
+  const std::optional<ApiOrigin> origin = ParseApiOrigin("http://[::1]:80");
+  ASSERT_TRUE(origin);
+  EXPECT_EQ(origin->scheme, "http");
+  EXPECT_EQ(origin->host, "::1");
+  EXPECT_EQ(origin->port, 80);
+}
+
 TEST(MagicanCredentialPolicy, HttpIsLoopbackOnly) {
   EXPECT_TRUE(ParseApiOrigin("http://127.0.0.1:9"));
   EXPECT_TRUE(ParseApiOrigin("http://localhost"));

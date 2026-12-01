@@ -4,10 +4,13 @@
 
 #include "chrome/browser/magican/credential/credential_request.h"
 
+#include <algorithm>
 #include <optional>
 #include <string>
 #include <utility>
 #include <vector>
+
+#include "base/containers/span.h"
 
 #include "base/base64.h"
 #include "base/json/json_reader.h"
@@ -52,10 +55,9 @@ void Wipe(std::string* value) {
   if (!value) {
     return;
   }
-  volatile char* data = value->data();
-  for (size_t i = 0; i < value->size(); ++i) {
-    data[i] = '\0';
-  }
+  // `base::span` of an lvalue string is a mutable span of its size. Indexing
+  // a raw `data()` pointer fails the unsafe-buffers check.
+  std::ranges::fill(base::span(*value), '\0');
   value->clear();
 }
 
