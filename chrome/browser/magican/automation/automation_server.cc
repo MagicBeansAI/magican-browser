@@ -17,6 +17,7 @@
 #include <algorithm>
 #include <array>
 #include <atomic>
+#include <optional>
 #include <string>
 #include <utility>
 #include <vector>
@@ -37,6 +38,7 @@
 #include "build/build_config.h"
 #include "chrome/browser/magican/automation/automation_session.h"
 #include "chrome/browser/magican/automation/nul_framing.h"
+#include "chrome/browser/magican/automation/peer_verifier.h"
 
 namespace magican::automation {
 
@@ -221,6 +223,7 @@ class AutomationServer::Acceptor {
   }
 
   bool Start(base::ScopedFD listen_fd,
+             std::unique_ptr<PeerVerifier> verifier,
              base::WeakPtr<AutomationServer> server) {
     int pipe_fds[2];
     if (pipe(pipe_fds) != 0) {
@@ -236,7 +239,7 @@ class AutomationServer::Acceptor {
     thread_->task_runner()->PostTask(
         FROM_HERE,
         base::BindOnce(&Acceptor::AcceptLoop, std::move(listen_fd),
-                       std::move(wake_read),
+                       std::move(wake_read), std::move(verifier),
                        base::SequencedTaskRunner::GetCurrentDefault(),
                        std::move(server)));
     return true;
@@ -245,6 +248,7 @@ class AutomationServer::Acceptor {
  private:
   static void AcceptLoop(base::ScopedFD listen_fd,
                          base::ScopedFD wake_fd,
+                         std::unique_ptr<PeerVerifier> verifier,
                          scoped_refptr<base::SequencedTaskRunner> ui,
                          base::WeakPtr<AutomationServer> server) {
     while (true) {
@@ -269,6 +273,13 @@ class AutomationServer::Acceptor {
         LOG(WARNING) << "magican automation: refused a peer of another uid";
         continue;
       }
+      // Lane authority B: only our own signed clients, unless the developer
+      // escape is on. Checked here, off the UI thread: validation reads the
+      // peer's binary from disk.
+      std::optional<PeerIdentity> peer = verifier->Check(client.get());
+      if (!peer) {
+        continue;
+      }
       fcntl(client.get(), F_SETFD, FD_CLOEXEC);
 #if BUILDFLAG(IS_APPLE)
       const int on = 1;
@@ -277,8 +288,9 @@ class AutomationServer::Acceptor {
       const struct timeval send_timeout = {kSendTimeoutSeconds, 0};
       setsockopt(client.get(), SOL_SOCKET, SO_SNDTIMEO, &send_timeout,
                  sizeof(send_timeout));
-      ui->PostTask(FROM_HERE, base::BindOnce(&AutomationServer::OnAccepted,
-                                             server, std::move(client)));
+      ui->PostTask(FROM_HERE,
+                   base::BindOnce(&AutomationServer::OnAccepted, server,
+                                  std::move(client), std::move(*peer)));
     }
   }
 
@@ -506,7 +518,8 @@ class AutomationServer::Connection {
 // static
 std::unique_ptr<AutomationServer> AutomationServer::Start(
     const base::FilePath& socket_path,
-    AutomationHost* host) {
+    AutomationHost* host,
+    std::unique_ptr<PeerVerifier> verifier) {
   base::ScopedFD listen_fd = BindAndListen(socket_path);
   if (!listen_fd.is_valid()) {
     return nullptr;
@@ -514,7 +527,7 @@ std::unique_ptr<AutomationServer> AutomationServer::Start(
   std::unique_ptr<AutomationServer> server(
       new AutomationServer(socket_path, host));
   server->acceptor_ = std::make_unique<Acceptor>();
-  if (!server->acceptor_->Start(std::move(listen_fd),
+  if (!server->acceptor_->Start(std::move(listen_fd), std::move(verifier),
                                 server->weak_factory_.GetWeakPtr())) {
     LOG(ERROR) << "magican automation: cannot start the accept thread";
     return nullptr;
@@ -533,10 +546,9 @@ AutomationServer::~AutomationServer() {
   unlink(socket_path_.value().c_str());
 }
 
-void AutomationServer::OnAccepted(base::ScopedFD fd) {
-  // TODO(magican): the peer's code signature is checked in the next change.
-  auto connection = std::make_unique<Connection>(
-      this, host_, std::move(fd), PeerIdentity::Unverified());
+void AutomationServer::OnAccepted(base::ScopedFD fd, PeerIdentity peer) {
+  auto connection = std::make_unique<Connection>(this, host_, std::move(fd),
+                                                 std::move(peer));
   Connection* key = connection.get();
   if (!connection->Start()) {
     return;

@@ -18,6 +18,7 @@
 
 #if BUILDFLAG(IS_POSIX)
 #include "chrome/browser/magican/automation/automation_server.h"
+#include "chrome/browser/magican/automation/peer_verifier.h"
 #endif
 
 namespace magican::automation {
@@ -65,8 +66,18 @@ void MaybeStartFromCommandLine() {
     return;
   }
 #if BUILDFLAG(IS_POSIX)
+  bool allow_unverified = false;
+#if !defined(OFFICIAL_BUILD)
+  allow_unverified = command_line.HasSwitch(kAllowUnverifiedPeersSwitch);
+#endif
+  std::unique_ptr<PeerVerifier> verifier =
+      PeerVerifier::Create(allow_unverified);
+  if (!verifier) {
+    return;
+  }
   auto service = std::make_unique<Service>();
-  service->server = AutomationServer::Start(socket_path, &service->host);
+  service->server = AutomationServer::Start(socket_path, &service->host,
+                                            std::move(verifier));
   if (!service->server) {
     return;
   }

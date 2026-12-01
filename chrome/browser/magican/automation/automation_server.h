@@ -12,6 +12,7 @@
 #include "base/files/scoped_file.h"
 #include "base/memory/raw_ptr.h"
 #include "base/memory/weak_ptr.h"
+#include "chrome/browser/magican/automation/client_identity.h"
 
 namespace base {
 class Thread;
@@ -20,6 +21,7 @@ class Thread;
 namespace magican::automation {
 
 class AutomationHost;
+class PeerVerifier;
 
 // Serves browser.sock (plans/work/contract-browser-sock.md): an owner-only
 // unix socket carrying NUL-framed JSON CDP, one AutomationSession per
@@ -28,10 +30,12 @@ class AutomationHost;
 // the UI thread. POSIX only.
 class AutomationServer {
  public:
-  // Binds `socket_path` and starts accepting. Null on failure (logged).
+  // Binds `socket_path` and starts accepting. Each same-uid peer must also
+  // pass `verifier` before its first byte is read. Null on failure (logged).
   static std::unique_ptr<AutomationServer> Start(
       const base::FilePath& socket_path,
-      AutomationHost* host);
+      AutomationHost* host,
+      std::unique_ptr<PeerVerifier> verifier);
 
   AutomationServer(const AutomationServer&) = delete;
   AutomationServer& operator=(const AutomationServer&) = delete;
@@ -44,7 +48,7 @@ class AutomationServer {
 
   AutomationServer(base::FilePath socket_path, AutomationHost* host);
 
-  void OnAccepted(base::ScopedFD fd);
+  void OnAccepted(base::ScopedFD fd, PeerIdentity peer);
   void OnConnectionClosed(Connection* connection);
 
   const base::FilePath socket_path_;

@@ -68,6 +68,15 @@ source_set("automation") {
     sources += [
       "automation_server.cc",
       "automation_server.h",
+      "peer_verifier.cc",
+      "peer_verifier.h",
+    ]
+  }
+  if (is_mac) {
+    sources += [ "peer_verifier_mac.cc" ]
+    frameworks = [
+      "CoreFoundation.framework",
+      "Security.framework",
     ]
   }
   public_deps = [ ":core" ]
