@@ -853,6 +853,20 @@ TEST_F(MagicanAutomationSessionTest, ScopedLanesCannotNameExtensionWorlds) {
   EXPECT_EQ(2u, record.sent.size());
 }
 
+// Self round 6: Runtime stays on, so WorldGuard keeps seeing contexts.
+TEST_F(MagicanAutomationSessionTest, RuntimeDisableIsANoopForLanes) {
+  host_.AddTab(1, "https://www.example.com/");
+  host_.registry().Own("thread-1", 1);
+  Hello("agent-browser", R"("thread-1")");
+  const std::string session_id = AttachTo("T1");
+  ChannelRecord& record = *host_.channels[0];
+  record.sent.clear();
+  base::DictValue reply = Call(R"({"id":43,"sessionId":")" + session_id +
+                               R"(","method":"Runtime.disable"})");
+  EXPECT_TRUE(reply.FindDict("result")) << reply;
+  EXPECT_TRUE(record.sent.empty());
+}
+
 TEST_F(MagicanAutomationSessionTest, NewChildGetsRuntimeEnabled) {
   host_.AddTab(1, "https://www.example.com/");
   host_.registry().Own("thread-1", 1);

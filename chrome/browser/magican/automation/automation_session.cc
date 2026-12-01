@@ -392,6 +392,13 @@ void AutomationSession::HandleSessionMessage(int id,
                 &session_id);
       return;
     }
+    attachment->world_guard.PinToUniqueContext(session_id, method, params);
+    // Runtime stays enabled on scoped sessions, so WorldGuard keeps learning
+    // which contexts are extension worlds.
+    if (method == "Runtime.disable") {
+      SendResult(id, base::DictValue(), &session_id);
+      return;
+    }
     if (method == "Page.createIsolatedWorld") {
       wire_id = next_internal_id_--;
       attachment->pending_replies[wire_id] = {

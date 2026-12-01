@@ -46,10 +46,6 @@ class MagicanWorldGuardTest : public testing::Test {
 };
 
 TEST_F(MagicanWorldGuardTest, ExtensionWorldEventsAreHidden) {
-  EXPECT_FALSE(guard_.OnEvent("main", "Runtime.executionContextDestroyed",
-                              Dict(R"({"executionContextId":7})")));
-  EXPECT_TRUE(guard_.OnEvent("main", "Runtime.executionContextDestroyed",
-                             Dict(R"({"executionContextId":1})")));
   EXPECT_FALSE(guard_.OnEvent(
       "main", "Runtime.consoleAPICalled",
       Dict(R"({"type":"log","args":[],"executionContextId":7})")));
@@ -61,7 +57,81 @@ TEST_F(MagicanWorldGuardTest, ExtensionWorldEventsAreHidden) {
                      Dict(R"({"exceptionDetails":{"executionContextId":7}})")));
   EXPECT_FALSE(
       guard_.OnEvent("main", "Runtime.inspectRequested",
-                     Dict(R"({"object":{"objectId":"123.7.4"},"hints":{}})")));
+                     Dict(R"({"object":{"objectId":"0.7.4"},"hints":{}})")));
+  EXPECT_FALSE(guard_.OnEvent("main", "Runtime.executionContextDestroyed",
+                              Dict(R"({"executionContextId":7})")));
+  EXPECT_TRUE(guard_.OnEvent("main", "Runtime.executionContextDestroyed",
+                             Dict(R"({"executionContextId":1})")));
+  // A destroyed context may no longer be named.
+  EXPECT_FALSE(Allows(R"({"contextId":1})"));
+}
+
+// Self round 6 (independent read, I-3): an unknown context may be an
+// extension world not reported yet.
+TEST_F(MagicanWorldGuardTest, UnknownContextEventsAreDropped) {
+  EXPECT_FALSE(guard_.OnEvent(
+      "main", "Runtime.bindingCalled",
+      Dict(R"({"name":"f","payload":"x","executionContextId":9})")));
+  EXPECT_FALSE(guard_.OnEvent(
+      "child", "Runtime.consoleAPICalled",
+      Dict(R"({"type":"log","args":[],"executionContextId":1})")));
+}
+
+// Self round 6 (independent read, C-1, I-1): a new renderer numbers its
+// contexts from 1 again.
+TEST_F(MagicanWorldGuardTest, ReusedIdsTakeTheirNewMeaning) {
+  // Without a clear: an allowed id re-reported as an extension world.
+  EXPECT_FALSE(guard_.OnEvent(
+      "main", "Runtime.executionContextCreated",
+      Dict(R"({"context":{"id":1,"uniqueId":"u-ext2",)"
+           R"("origin":"chrome-extension://abc","name":"x"}})")));
+  EXPECT_FALSE(Allows(R"({"contextId":1})"));
+  // And an extension id re-reported as a page context.
+  EXPECT_TRUE(
+      guard_.OnEvent("main", "Runtime.executionContextCreated",
+                     Dict(R"({"context":{"id":7,"uniqueId":"u-page2",)"
+                          R"("origin":"https://b.example","name":""}})")));
+  EXPECT_TRUE(Allows(R"({"contextId":7})"));
+  EXPECT_TRUE(guard_.OnEvent(
+      "main", "Runtime.consoleAPICalled",
+      Dict(R"({"type":"log","args":[],"executionContextId":7})")));
+}
+
+TEST_F(MagicanWorldGuardTest, ClearedContextsAreForgotten) {
+  EXPECT_TRUE(
+      guard_.OnEvent("main", "Runtime.executionContextsCleared", Dict("{}")));
+  EXPECT_FALSE(Allows(R"({"contextId":1})"));
+  EXPECT_FALSE(Allows(R"({"objectId":"0.1.3"})"));
+}
+
+// Self round 6 (independent read, I-2).
+TEST_F(MagicanWorldGuardTest, EveryObjectIdKeyIsChecked) {
+  EXPECT_FALSE(Allows(R"({"promiseObjectId":"0.7.1"})"));
+  EXPECT_FALSE(Allows(R"({"prototypeObjectId":"0.7.1"})"));
+  EXPECT_FALSE(Allows(R"({"errorObjectId":"0.7.1"})"));
+  EXPECT_TRUE(Allows(R"({"promiseObjectId":"0.1.1"})"));
+}
+
+TEST_F(MagicanWorldGuardTest, CodeIsPinnedToTheUniqueContext) {
+  base::DictValue params = Dict(R"({"expression":"1","contextId":1})");
+  guard_.PinToUniqueContext("main", "Runtime.evaluate", params);
+  EXPECT_FALSE(params.Find("contextId"));
+  EXPECT_EQ("u-page", *params.FindString("uniqueContextId"));
+
+  params = Dict(R"({"functionDeclaration":"f","executionContextId":1})");
+  guard_.PinToUniqueContext("main", "Runtime.callFunctionOn", params);
+  EXPECT_FALSE(params.Find("executionContextId"));
+  EXPECT_EQ("u-page", *params.FindString("uniqueContextId"));
+
+  // An isolated world known only from its reply has no uniqueId yet.
+  guard_.OnIsolatedWorldCreated("main", Dict(R"({"executionContextId":12})"));
+  params = Dict(R"({"expression":"1","contextId":12})");
+  guard_.PinToUniqueContext("main", "Runtime.evaluate", params);
+  EXPECT_EQ(12, params.FindInt("contextId"));
+
+  params = Dict(R"({"nodeId":1,"executionContextId":1})");
+  guard_.PinToUniqueContext("main", "DOM.resolveNode", params);
+  EXPECT_EQ(1, params.FindInt("executionContextId"));
 }
 
 TEST_F(MagicanWorldGuardTest, OnlyKnownPageContextsMayBeNamed) {

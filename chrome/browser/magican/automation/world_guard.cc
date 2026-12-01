@@ -74,41 +74,66 @@ bool WorldGuard::OnEvent(const std::string& session_id,
     const std::string* origin = context->FindString("origin");
     const bool extension =
         origin && base::StartsWith(*origin, kExtensionOriginPrefix);
+    const std::string* unique = context->FindString("uniqueId");
     SessionContexts& contexts = sessions_[session_id];
     if (std::optional<int> id = context->FindInt("id")) {
-      (extension ? contexts.extension : contexts.allowed).insert(*id);
+      // An id may be reused by a new renderer: it takes its new meaning.
+      if (extension) {
+        contexts.allowed.erase(*id);
+        contexts.extension.insert(*id);
+      } else {
+        contexts.extension.erase(*id);
+        contexts.allowed.insert_or_assign(*id,
+                                          unique ? *unique : std::string());
+      }
     }
-    if (const std::string* unique = context->FindString("uniqueId")) {
+    if (unique) {
       (extension ? extension_unique_ : allowed_unique_).insert(*unique);
     }
     return !extension;
   }
-
-  auto found = sessions_.find(session_id);
-  if (found == sessions_.end()) {
+  if (method == "Runtime.executionContextsCleared") {
+    sessions_.erase(session_id);
     return true;
   }
-  const std::set<int>& extension = found->second.extension;
-  auto is_extension = [&extension](std::optional<int> id) {
-    return id && extension.contains(*id);
+
+  auto found = sessions_.find(session_id);
+  SessionContexts* contexts =
+      found == sessions_.end() ? nullptr : &found->second;
+  auto is_allowed = [contexts](std::optional<int> id) {
+    return id && contexts && contexts->allowed.contains(*id);
   };
   if (method == "Runtime.executionContextDestroyed") {
+    std::optional<int> id = params.FindInt("executionContextId");
     const std::string* unique = params.FindString("executionContextUniqueId");
-    return !is_extension(params.FindInt("executionContextId")) &&
-           !(unique && extension_unique_.contains(*unique));
+    const bool extension =
+        (id && contexts && contexts->extension.contains(*id)) ||
+        (unique && extension_unique_.contains(*unique));
+    if (id && contexts) {
+      contexts->allowed.erase(*id);
+      contexts->extension.erase(*id);
+    }
+    return !extension;
   }
+  // Events that belong to one context reach the client only for allowed
+  // ones: an unknown context may be an extension world not yet reported.
+  // V8 always names the context; an event that names none has nothing to
+  // attribute and passes.
+  auto allowed_or_absent = [&is_allowed](std::optional<int> id) {
+    return !id || is_allowed(id);
+  };
   if (method == "Runtime.consoleAPICalled" ||
       method == "Runtime.bindingCalled") {
-    return !is_extension(params.FindInt("executionContextId"));
+    return allowed_or_absent(params.FindInt("executionContextId"));
   }
   if (method == "Runtime.exceptionThrown") {
-    return !is_extension(
+    return allowed_or_absent(
         params.FindIntByDottedPath("exceptionDetails.executionContextId"));
   }
   if (method == "Runtime.inspectRequested") {
     const std::string* object_id =
         params.FindStringByDottedPath("object.objectId");
-    return !(object_id && is_extension(ContextOfObjectId(*object_id)));
+    return object_id && is_allowed(ContextOfObjectId(*object_id));
   }
   return true;
 }
@@ -118,7 +143,8 @@ void WorldGuard::OnIsolatedWorldCreated(const std::string& session_id,
   if (std::optional<int> id = result.FindInt("executionContextId")) {
     SessionContexts& contexts = sessions_[session_id];
     if (!contexts.extension.contains(*id)) {
-      contexts.allowed.insert(*id);
+      // Keeps a uniqueId its event may already have reported.
+      contexts.allowed.try_emplace(*id);
     }
   }
 }
@@ -151,7 +177,9 @@ bool WorldGuard::ValueAllowed(const SessionContexts* contexts,
   if (key == "uniqueContextId") {
     return value.is_string() && allowed_unique_.contains(value.GetString());
   }
-  if (key == "objectId") {
+  // objectId, and promiseObjectId, prototypeObjectId, errorObjectId and any
+  // other object-id parameter.
+  if (key == "objectId" || base::EndsWith(key, "ObjectId")) {
     if (!value.is_string()) {
       return false;
     }
@@ -172,6 +200,30 @@ bool WorldGuard::Allows(const std::string& session_id,
     }
   }
   return true;
+}
+
+void WorldGuard::PinToUniqueContext(const std::string& session_id,
+                                    std::string_view method,
+                                    base::DictValue& params) const {
+  const char* key = nullptr;
+  if (method == "Runtime.evaluate") {
+    key = "contextId";
+  } else if (method == "Runtime.callFunctionOn") {
+    key = "executionContextId";
+  } else {
+    return;
+  }
+  std::optional<int> id = params.FindInt(key);
+  auto found = sessions_.find(session_id);
+  if (!id || found == sessions_.end()) {
+    return;
+  }
+  auto context = found->second.allowed.find(*id);
+  if (context == found->second.allowed.end() || context->second.empty()) {
+    return;
+  }
+  params.Remove(key);
+  params.Set("uniqueContextId", context->second);
 }
 
 }  // namespace magican::automation
