@@ -227,9 +227,16 @@ CookieMethodDecision ClassifyCookieMethod(std::string_view method,
   // FedCm.* has no trust check: dialogShown reveals every account the
   // identity provider knows, fetched with its cookies, and selectAccount
   // signs the user in without a click (fedcm_handler.cc:92-192).
+  // Debugger.* evaluates on call frames of any world (extension worlds
+  // included), HeapProfiler.* snapshots every world's heap, and
+  // Memory.simulatePressureNotification raises browser-wide memory pressure
+  // (memory_handler.cc:93-108). No scoped client uses them.
   if (base::StartsWith(method, "ServiceWorker.") ||
       base::StartsWith(method, "BackgroundService.") ||
-      base::StartsWith(method, "FedCm.")) {
+      base::StartsWith(method, "FedCm.") ||
+      base::StartsWith(method, "Debugger.") ||
+      base::StartsWith(method, "HeapProfiler.") ||
+      base::StartsWith(method, "Memory.")) {
     return {CookieMethodAction::kDeny,
             base::StrCat({"method not allowed: ", method})};
   }

@@ -252,7 +252,9 @@ TEST(MagicanCookieScopeTest, CrossSiteLoadsAndWorkersAreDenied) {
         "Network.deleteDeviceBoundSession", "ServiceWorker.enable",
         "ServiceWorker.unregister", "ServiceWorker.deliverPushMessage",
         "BackgroundService.startObserving", "FedCm.enable",
-        "FedCm.selectAccount"}) {
+        "FedCm.selectAccount", "Debugger.evaluateOnCallFrame",
+        "HeapProfiler.takeHeapSnapshot",
+        "Memory.simulatePressureNotification"}) {
     CookieMethodDecision decision =
         ClassifyCookieMethod(method, Dict("{}"), kSites);
     EXPECT_EQ(CookieMethodAction::kDeny, decision.action) << method;
