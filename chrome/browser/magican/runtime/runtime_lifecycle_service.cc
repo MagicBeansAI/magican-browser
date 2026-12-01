@@ -82,10 +82,13 @@ constexpr net::NetworkTrafficAnnotationTag kHealthTrafficAnnotation =
             "A status check of the user's own services."
         })");
 
+#if defined(ARCH_CPU_ARM64)
+// Path::is_file(): follows symlinks, then a regular file.
 bool IsRegularFile(const base::FilePath& path) {
   struct stat info = {};
   return stat(path.value().c_str(), &info) == 0 && S_ISREG(info.st_mode);
 }
+#endif
 
 // installed_by_desktop() (native_runtime.rs:229-233).
 bool InstalledByDesktop(const base::FilePath& home) {
