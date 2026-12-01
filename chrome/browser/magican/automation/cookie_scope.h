@@ -39,6 +39,11 @@ enum class CookieMethodAction {
   kForward,
   // Targets a site outside the lane, or no site at all: refused.
   kRefuse,
+  // Any other Storage.* method: not available to a scoped session at all.
+  // Content checks those origins only against the URL policy
+  // (storage_handler.cc:618-653), which allows every web origin, and no
+  // scoped client uses them (agent-browser sends none).
+  kDeny,
 };
 
 struct CookieMethodDecision {

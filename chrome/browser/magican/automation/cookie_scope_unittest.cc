@@ -152,6 +152,22 @@ TEST(MagicanCookieScopeTest, ClearingStorageNeedsAScopedOrigin) {
                    kSites));
 }
 
+// Other Storage.* methods take any origin; a scoped session gets none.
+TEST(MagicanCookieScopeTest, OtherStorageMethodsAreDenied) {
+  for (const char* method :
+       {"Storage.deleteStorageBucket", "Storage.getSharedStorageEntries",
+        "Storage.clearSharedStorageEntries", "Storage.overrideQuotaForOrigin",
+        "Storage.getUsageAndQuota", "Storage.clearTrustTokens"}) {
+    CookieMethodDecision decision = ClassifyCookieMethod(
+        method, Dict(R"({"origin":"https://example.com"})"), kSites);
+    EXPECT_EQ(CookieMethodAction::kDeny, decision.action) << method;
+    EXPECT_EQ(std::string("method not allowed: ") + method, decision.reason);
+  }
+  // The cookie ones keep their own handling.
+  EXPECT_EQ(CookieMethodAction::kFilterResult,
+            Action("Storage.getCookies", "{}", kSites));
+}
+
 TEST(MagicanCookieScopeTest, EmptyLaneReachesNothing) {
   EXPECT_EQ(CookieMethodAction::kRefuse,
             Action("Network.setCookie",

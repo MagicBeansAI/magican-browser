@@ -637,6 +637,13 @@ TEST_F(MagicanAutomationSessionTest, CookieWritesOutsideTheLaneAreRefused) {
   reply = Call(R"({"id":12,"sessionId":")" + session_id +
                R"(","method":"Network.clearBrowserCookies"})");
   EXPECT_EQ(kErrorMethodNotAllowed, ErrorCode(reply));
+
+  record.sent.clear();
+  reply = Call(R"({"id":13,"sessionId":")" + session_id +
+               R"(","method":"Storage.deleteStorageBucket",)"
+               R"("params":{"bucket":{"storageKey":"https://bank.com/"}}})");
+  EXPECT_EQ(kErrorMethodNotAllowed, ErrorCode(reply));
+  EXPECT_TRUE(record.sent.empty());
 }
 
 TEST_F(MagicanAutomationSessionTest, UnscopedCookieReadsAreNotFiltered) {

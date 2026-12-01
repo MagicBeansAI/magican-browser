@@ -382,6 +382,9 @@ void AutomationSession::HandleSessionMessage(int id,
       case CookieMethodAction::kRefuse:
         SendError(id, kErrorOutsideLaneSites, cookies.reason, &session_id);
         return;
+      case CookieMethodAction::kDeny:
+        SendError(id, kErrorMethodNotAllowed, cookies.reason, &session_id);
+        return;
       case CookieMethodAction::kFilterResult:
         attachment->pending_cookie_reads.emplace(session_id, id);
         break;

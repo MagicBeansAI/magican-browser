@@ -144,6 +144,13 @@ CookieMethodDecision ClassifyCookieMethod(std::string_view method,
     const std::string* key = params.FindString("storageKey");
     return CheckOrigin(method, key ? *key : std::string_view(), sites);
   }
+  // Storage buckets, shared storage, quota overrides, trust tokens and
+  // interest groups of any origin: deleteStorageBucket alone would wipe
+  // another site's data.
+  if (base::StartsWith(method, "Storage.")) {
+    return {CookieMethodAction::kDeny,
+            base::StrCat({"method not allowed: ", method})};
+  }
   return {};
 }
 
