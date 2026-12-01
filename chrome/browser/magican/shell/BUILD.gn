@@ -72,6 +72,7 @@ source_set("shell") {
     "//components/policy/core/common:common_constants",
     "//components/vector_icons",
     "//skia",
+    "//third_party/blink/public/common",
     "//ui/base/accelerators/global_accelerator_listener",
     "//ui/display",
     "//ui/events",
