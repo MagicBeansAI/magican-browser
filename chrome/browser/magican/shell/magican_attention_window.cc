@@ -4,25 +4,40 @@
 
 #include "chrome/browser/magican/shell/magican_attention_window.h"
 
+#include <memory>
 #include <utility>
 
+#include "base/command_line.h"
 #include "base/functional/bind.h"
 #include "base/location.h"
 #include "base/memory/scoped_refptr.h"
 #include "base/task/sequenced_task_runner.h"
 #include "base/time/time.h"
 #include "build/build_config.h"
+#include "chrome/browser/content_settings/host_content_settings_map_factory.h"
+#include "chrome/browser/content_settings/page_specific_content_settings_delegate.h"
 #include "chrome/browser/file_select_helper.h"
 #include "chrome/browser/magican/shell/magican_app_path.h"
 #include "chrome/browser/profiles/profile.h"
+#include "chrome/browser/subresource_filter/chrome_content_subresource_filter_web_contents_helper_factory.h"
 #include "chrome/browser/ui/navigator/browser_navigator.h"
 #include "chrome/browser/ui/navigator/browser_navigator_params.h"
+#include "components/blocked_content/popup_blocker.h"
+#include "components/blocked_content/safe_browsing_triggered_popup_blocker.h"
+#include "components/content_settings/browser/page_specific_content_settings.h"
+#include "components/content_settings/core/browser/host_content_settings_map.h"
+#include "components/content_settings/core/common/content_settings.h"
+#include "components/content_settings/core/common/content_settings_types.h"
+#include "components/embedder_support/switches.h"
 #include "content/public/browser/file_select_listener.h"
 #include "content/public/browser/navigation_controller.h"
 #include "content/public/browser/navigation_handle.h"
+#include "content/public/browser/page.h"
 #include "content/public/browser/page_navigator.h"
+#include "content/public/browser/render_frame_host.h"
 #include "content/public/browser/web_contents.h"
 #include "content/public/browser/web_contents_user_data.h"
+#include "third_party/blink/public/mojom/frame/triggering_event_info.mojom-shared.h"
 #include "third_party/blink/public/mojom/mediastream/media_stream.mojom.h"
 #include "ui/base/metadata/metadata_header_macros.h"
 #include "ui/base/metadata/metadata_impl_macros.h"
@@ -44,6 +59,69 @@ void ApplyHandOff(const AttentionHandOff& hand_off, NavigateParams& params) {
                              ? NavigateParams::WindowAction::kShowWindow
                              : NavigateParams::WindowAction::kNoAction;
   params.user_gesture = true;
+}
+
+// Whether Chrome's popup blocker blocks a request from `source` that
+// DecideAttentionHandOff() admitted. Chrome's own gate,
+// blocked_content::MaybeBlockPopup(), lets this window's requests through:
+// it needs a PopupBlockerTabHelper, which lives on a tabs::TabInterface
+// (components/blocked_content/popup_blocker_tab_helper.cc), and this
+// standalone contents is no tab. So the window asks the same questions with
+// the inputs Chrome's gate gets (X1 re-check, Important): no
+// `open_url_params` for window.open(), as ChromeContentBrowserClient::
+// CanCreateWindow() calls it, and the link's for OpenURLFromTab(), as
+// BrowserWebContentsDelegate::OpenURLFromTab() does.
+bool ChromeBlocksPopup(content::WebContents& source,
+                       WindowOpenDisposition disposition,
+                       bool user_gesture,
+                       const content::OpenURLParams* open_url_params) {
+  if (!blocked_content::ConsiderForPopupBlocking(disposition)) {
+    return false;
+  }
+  // The page that asked: Chrome takes the opener's top-level URL, which here
+  // is always the window's committed page.
+  const GURL& opener_url = source.GetLastCommittedURL();
+  HostContentSettingsMap* settings_map =
+      HostContentSettingsMapFactory::GetForProfile(source.GetBrowserContext());
+  ContentSetting popups = CONTENT_SETTING_DEFAULT;
+  if (settings_map) {
+    popups = opener_url.is_valid()
+                 ? settings_map->GetContentSetting(opener_url, opener_url,
+                                                   ContentSettingsType::POPUPS)
+                 : settings_map->GetDefaultContentSetting(
+                       ContentSettingsType::POPUPS);
+  }
+  const bool trusted_event =
+      open_url_params &&
+      open_url_params->triggering_event_info !=
+          blink::mojom::TriggeringEventInfo::kFromUntrustedEvent;
+  switch (DecideAttentionPopupCheck(
+      base::CommandLine::ForCurrentProcess()->HasSwitch(
+          embedder_support::kDisablePopupBlocking),
+      popups == CONTENT_SETTING_ALLOW, user_gesture, trusted_event)) {
+    case AttentionPopupCheck::kAllow:
+      return false;
+    case AttentionPopupCheck::kBlock:
+      return true;
+    case AttentionPopupCheck::kAskAbusiveBlocker:
+      break;
+  }
+  // Attached in EnsureWebContents() whenever Chrome would attach it to a tab.
+  auto* abusive_blocker =
+      blocked_content::SafeBrowsingTriggeredPopupBlocker::FromWebContents(
+          &source);
+  if (!abusive_blocker) {
+    return false;
+  }
+  // The frame that asked, else the primary page (popup_blocker.cc's
+  // GetSourcePageForPopup()).
+  content::RenderFrameHost* source_frame =
+      open_url_params ? content::RenderFrameHost::FromID(
+                            open_url_params->source_render_process_id,
+                            open_url_params->source_render_frame_id)
+                      : nullptr;
+  return abusive_blocker->ShouldApplyAbusivePopupBlocker(
+      source_frame ? source_frame->GetPage() : source.GetPrimaryPage());
 }
 
 // Desktop's ATTENTION_WINDOW_TITLE (tray.rs:1023).
@@ -209,6 +287,12 @@ content::WebContents* MagicanAttentionWindow::OpenURLFromTab(
   if (!hand_off || !params.url.SchemeIsHTTPOrHTTPS()) {
     return nullptr;
   }
+  // Then Chrome's popup policy, as a tab's link meets it. A blocked request
+  // is dropped; there is no omnibox here to offer it back.
+  if (ChromeBlocksPopup(*source, params.disposition, params.user_gesture,
+                        &params)) {
+    return nullptr;
+  }
   NavigateParams nav_params(profile_.get(), params.url,
                             ui::PAGE_TRANSITION_LINK);
   ApplyHandOff(*hand_off, nav_params);
@@ -230,15 +314,20 @@ content::WebContents* MagicanAttentionWindow::AddNewContents(
   // (components/blocked_content/popup_blocker_tab_helper.cc), which a
   // standalone WebContents has none of, and a blocked popup is offered back
   // through the omnibox, which this window lacks. So MaybeBlockPopup() lets
-  // everything through and the window applies its own, stricter rule (X1 swap
-  // r1, I2): only a user gesture at a window the user is with opens anything,
-  // where Chrome's blocker admits any gestured popup and, with the site's
-  // popup setting on, gestureless ones too. What it opens keeps the requested
-  // disposition. A dropped request's contents are destroyed here, and
-  // window.open() sees a closed window.
+  // everything through and the window applies two rules here. First its own,
+  // stricter than Chrome's (X1 swap r1, I2): only a user gesture at a window
+  // the user is with opens anything, even with the site's popup setting on.
+  // Then Chrome's popup policy on what that admits (ChromeBlocksPopup(); X1
+  // re-check, Important): a gestured window.open() from a page Safe Browsing
+  // flags as abusive is blocked unless the site's popup setting is Allow.
+  // What opens keeps the requested disposition. A dropped request's contents
+  // are destroyed here, and window.open() sees a closed window.
   const std::optional<AttentionHandOff> hand_off =
       DecideAttentionHandOff(disposition, user_gesture, MayHandOff());
-  if (!hand_off) {
+  // As in Chrome, a request without a source skips the popup blocker.
+  if (!hand_off ||
+      (source && ChromeBlocksPopup(*source, disposition, user_gesture,
+                                   /*open_url_params=*/nullptr))) {
     if (was_blocked) {
       *was_blocked = true;
     }
@@ -395,6 +484,19 @@ void MagicanAttentionWindow::EnsureWebContents() {
   web_contents_->SetDelegate(this);
   AttentionWindowTag::CreateForWebContents(web_contents_.get(),
                                            weak_factory_.GetWeakPtr());
+  // What ChromeBlocksPopup() asks, attached as on a tab (tab_features.cc,
+  // PopupBlockerTabHelper) and on other standalone contents (prerender, the
+  // presentation receiver window): the subresource filter's Safe Browsing
+  // check marks an abusive page for the abusive-popup blocker, and its
+  // notification records on the page's content settings. Nothing here shows
+  // UI: the window has no location bar for them to update.
+  CreateSubresourceFilterWebContentsHelper(web_contents_.get());
+  content_settings::PageSpecificContentSettings::CreateForWebContents(
+      web_contents_.get(),
+      std::make_unique<PageSpecificContentSettingsDelegate>(
+          web_contents_.get()));
+  blocked_content::SafeBrowsingTriggeredPopupBlocker::MaybeCreate(
+      web_contents_.get());
   Observe(web_contents_.get());
   if (web_view_) {
     web_view_->SetWebContents(web_contents_.get());
