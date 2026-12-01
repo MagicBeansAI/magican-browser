@@ -32,7 +32,7 @@
 namespace magican::runtime {
 namespace {
 
-// monitor()'s condition (container_host_relay.rs:176-178): the gateway is
+// monitor()'s condition (container_host_relay.rs:175-177): the gateway is
 // on, the stack is managed and the engine is local. The browser also needs
 // the owner marker, a container placement (not the native install) and a
 // magician.toml, without which Tauri has no runtime yet. Blocking.

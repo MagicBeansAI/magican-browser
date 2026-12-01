@@ -70,7 +70,7 @@ using GatewayCall = base::FunctionRef<GatewayResponse(std::string_view method,
 std::pair<int, std::string> ForwardRelayRequest(const RelayRequest& request,
                                                 GatewayCall gateway);
 
-// {"status": <status>, "body": <base64>} and a newline (:156-161).
+// {"status": <status>, "body": <base64>} and a newline (:159-162).
 std::string RelayResponseFrame(int status, std::string_view body);
 
 // The HTTP/1.1 request the relay sends, with Connection: close.
