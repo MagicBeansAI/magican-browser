@@ -271,11 +271,23 @@ class MagicanAutomationSessionTest : public testing::Test {
     return received_.empty() ? base::DictValue() : received_[0].Clone();
   }
 
+  // A scoped hello needs its lane's token since the token flip (P1 exit
+  // G2). When `lane_json` names a lane and no token, the lane is granted
+  // and its token presented, as Magician hands it to its clients.
   void Hello(const std::string& client, const std::string& lane_json) {
+    std::string params = lane_json;
+    if (lane_json.size() > 2 && lane_json.front() == '"' &&
+        lane_json.find("token") == std::string::npos) {
+      const size_t end = lane_json.find('"', 1);
+      ASSERT_NE(std::string::npos, end) << lane_json;
+      const std::string token =
+          host_.registry().GrantLane(lane_json.substr(1, end - 1));
+      params = base::StrCat({lane_json, R"(,"token":")", token, "\""});
+    }
     base::DictValue reply =
         Call(R"({"id":0,"method":"Magican.hello","params":{"protocol":0,)"
              R"("client":")" +
-             client + R"(","lane":)" + lane_json + "}}");
+             client + R"(","lane":)" + params + "}}");
     ASSERT_TRUE(reply.FindDict("result")) << reply;
   }
 
@@ -322,9 +334,11 @@ TEST_F(MagicanAutomationSessionTest, GarbageBeforeHelloCloses) {
 }
 
 TEST_F(MagicanAutomationSessionTest, HelloAccepted) {
-  base::DictValue reply = Call(
-      R"({"id":0,"method":"Magican.hello","params":{"protocol":0,)"
-      R"("client":"agent-browser","lane":"thread-1"}})");
+  const std::string token = host_.registry().GrantLane("thread-1");
+  base::DictValue reply = Call(base::StrCat(
+      {R"({"id":0,"method":"Magican.hello","params":{"protocol":0,)",
+       R"("client":"agent-browser","lane":"thread-1","token":")", token,
+       R"("}})"}));
   EXPECT_EQ(0, reply.FindInt("id"));
   EXPECT_EQ(0, reply.FindIntByDottedPath("result.protocol"));
   EXPECT_EQ("Magican/1.0", *reply.FindStringByDottedPath("result.browser"));
@@ -444,15 +458,15 @@ TEST_F(MagicanAutomationSessionTest, RevokedLaneRefusesTheNextCommand) {
   EXPECT_TRUE(closed_);
 }
 
-TEST_F(MagicanAutomationSessionTest, LaneGrantedAfterAClaimOnlyHello) {
-  // Transition: a v0 connection to an ungranted lane loses it once Magician
-  // grants the lane to token holders.
-  Hello("agent-browser", R"("thread-1")");
-  EXPECT_EQ(3, Call(R"({"id":3,"method":"Target.getTargets"})").FindInt("id"));
-  host_.registry().GrantLane("thread-1");
+// The token flip (P1 exit G2; C1, 2 Dec 00:10): a scoped hello without a
+// token is refused, for a lane Magician never granted as for a granted one.
+TEST_F(MagicanAutomationSessionTest, AScopedHelloNeedsAToken) {
   EXPECT_EQ(kErrorHelloRequired,
-            ErrorCode(Call(R"({"id":4,"method":"Target.getTargets"})")));
+            ErrorCode(Call(R"({"id":0,"method":"Magican.hello","params":)"
+                           R"({"protocol":0,"client":"agent-browser",)"
+                           R"("lane":"thread-1"}})")));
   EXPECT_TRUE(closed_);
+  EXPECT_FALSE(host_.registry().IsGranted("thread-1"));
 }
 
 TEST_F(MagicanAutomationSessionTest, MagicianControlConnectionGrantsLanes) {
@@ -692,11 +706,11 @@ TEST_F(MagicanAutomationSessionTest, OnlyMagicianGrants) {
        {"Magican.grantLane", "Magican.revokeLane", "Magican.grantUnscoped"}) {
     base::DictValue reply =
         Call(base::StrCat({R"({"id":5,"method":")", method,
-                           R"(","params":{"lane":"thread-1"}})"}));
+                           R"(","params":{"lane":"thread-2"}})"}));
     EXPECT_EQ(kErrorMethodNotAllowed, ErrorCode(reply)) << method;
   }
-  EXPECT_EQ(LaneAdmission::kUngranted,
-            host_.registry().AdmitLane("thread-1", nullptr));
+  EXPECT_FALSE(host_.registry().IsGranted("thread-2"));
+  EXPECT_TRUE(host_.registry().IsGranted("thread-1"));
 }
 
 // Contract v1 §4.1.
@@ -1102,8 +1116,7 @@ TEST_F(MagicanAutomationSessionTest, OnlyTheControlConnectionGrants) {
                            R"(","params":{"lane":"thread-2"}})"}));
     EXPECT_EQ(kErrorMethodNotAllowed, ErrorCode(reply)) << method;
   }
-  EXPECT_EQ(LaneAdmission::kUngranted,
-            host_.registry().AdmitLane("thread-2", nullptr));
+  EXPECT_FALSE(host_.registry().IsGranted("thread-2"));
 }
 
 // Self round 1 (independent read, I-2): the unscoped transition ends for
@@ -2146,9 +2159,12 @@ TEST_F(MagicanAutomationSessionTest, ATabBeingClosedLeavesTheLaneAtOnce) {
   // A second connection of the lane, attached to the same tab.
   AutomationSession other(&host_, PeerIdentity::Unverified(),
                           base::DoNothing(), base::DoNothing());
-  other.OnClientMessage(
-      R"({"id":0,"method":"Magican.hello","params":{"protocol":0,)"
-      R"("client":"agent-browser","lane":"thread-1"}})");
+  // The lane's token, as Magician hands it to each of its clients (the token
+  // flip, P1 exit G2); the fixture's Hello granted the lane.
+  other.OnClientMessage(base::StrCat(
+      {R"({"id":0,"method":"Magican.hello","params":{"protocol":0,)",
+       R"("client":"agent-browser","lane":"thread-1","token":")",
+       host_.registry().GrantLane("thread-1"), R"("}})"}));
   other.OnClientMessage(
       R"({"id":1,"method":"Target.attachToTarget",)"
       R"("params":{"targetId":"T1"}})");

@@ -280,8 +280,9 @@ LaneAdmission LaneRegistry::AdmitLane(const std::string& lane,
   }
   auto it = lane_tokens_.find(lane);
   if (it == lane_tokens_.end()) {
-    // A token for a lane nobody granted is wrong, not a bonus.
-    return token ? LaneAdmission::kRefused : LaneAdmission::kUngranted;
+    // A lane Magician never granted admits nobody, token or not (the token
+    // flip, P1 exit G2).
+    return LaneAdmission::kRefused;
   }
   return token && TokensEqual(*token, it->second) ? LaneAdmission::kTokenValid
                                                   : LaneAdmission::kRefused;

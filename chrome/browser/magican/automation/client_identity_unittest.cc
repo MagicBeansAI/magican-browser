@@ -26,6 +26,8 @@ TEST(MagicanClientIdentityTest, VerifiedPeerMayClaimOnlyItsClients) {
   EXPECT_TRUE(MayClaimClient(agent, "agent-browser"));
   EXPECT_FALSE(MayClaimClient(agent, "magician"));
   EXPECT_FALSE(MayClaimClient(agent, "magicvault"));
+  // The old guess (a bare executable's default identifier) is no longer
+  // admitted (P1 exit G3).
   EXPECT_FALSE(
       MayClaimClient(PeerIdentity::Verified("agent-browser"), "agent-browser"));
 
