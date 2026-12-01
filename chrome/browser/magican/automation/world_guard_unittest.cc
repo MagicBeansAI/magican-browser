@@ -91,6 +91,30 @@ TEST_F(MagicanWorldGuardTest, OverlayWorldIsHidden) {
   EXPECT_FALSE(Allows(R"({"contextId":9})"));
 }
 
+// C1, 1 Dec 22:15: P1-signals' page-signals world holds the WhatsApp ring
+// binding; it is hidden like the overlay world, by name or by origin.
+TEST_F(MagicanWorldGuardTest, PageSignalsWorldIsHidden) {
+  EXPECT_FALSE(guard_.OnEvent(
+      "main", "Runtime.executionContextCreated",
+      Dict(R"({"context":{"id":10,"uniqueId":"u-signals",)"
+           R"("origin":"https://web.whatsapp.com",)"
+           R"("name":"MagicanPageSignals",)"
+           R"("auxData":{"isDefault":false,"type":"isolated"}}})")));
+  EXPECT_FALSE(Allows(R"({"contextId":10})"));
+  EXPECT_FALSE(Allows(R"({"uniqueContextId":"u-signals"})"));
+  EXPECT_FALSE(Allows(R"({"objectId":"0.10.1"})"));
+  EXPECT_FALSE(guard_.OnEvent(
+      "main", "Runtime.consoleAPICalled",
+      Dict(R"({"type":"log","args":[],"executionContextId":10})")));
+  EXPECT_FALSE(guard_.OnEvent(
+      "main", "Runtime.executionContextCreated",
+      Dict(R"({"context":{"id":11,"uniqueId":"u-signals-2",)"
+           R"("origin":"chrome-untrusted://magican-page-signals",)"
+           R"("name":"",)"
+           R"("auxData":{"isDefault":false,"type":"isolated"}}})")));
+  EXPECT_FALSE(Allows(R"({"contextId":11})"));
+}
+
 // By design (C1, swap r2 disposition): a Runtime.evaluate naming no context
 // runs in the page's main world and is forwarded unpinned; only named
 // contexts are checked.
