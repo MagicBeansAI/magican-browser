@@ -18,6 +18,13 @@ namespace magican::automation {
 // are refused.
 bool MayAttachToURL(const GURL& url, bool is_webui);
 
+// One of Magician's own pages, which "use this tab" may never bind
+// (contract v1 §4.6, amendment 5a): a magican:// page, or one of Magician's
+// loopback services: 3002 the UI and API (shell_box.rs:136), 3003
+// magicutor, 3013 macOS pairing, 3017 the host gateway (desktop_app.rs:443),
+// 3027 presence control (host_gateway.rs:29).
+bool IsMagicianUiUrl(const GURL& url);
+
 }  // namespace magican::automation
 
 #endif  // CHROME_BROWSER_MAGICAN_AUTOMATION_URL_POLICY_H_

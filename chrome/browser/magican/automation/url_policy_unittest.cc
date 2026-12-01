@@ -58,5 +58,19 @@ TEST(MagicanUrlPolicyTest, OrdinaryGoogleHostsAreAllowed) {
                              /*is_webui=*/false));
 }
 
+// Contract v1 §4.6 (amendment 5a).
+TEST(MagicanUrlPolicyTest, MagicianUiUrls) {
+  EXPECT_TRUE(IsMagicianUiUrl(GURL("http://127.0.0.1:3002/side-panel")));
+  EXPECT_TRUE(IsMagicianUiUrl(GURL("http://localhost:3002/")));
+  EXPECT_TRUE(IsMagicianUiUrl(GURL("http://127.0.0.1:3003/health")));
+  EXPECT_TRUE(IsMagicianUiUrl(GURL("http://127.0.0.1:3017/host")));
+  EXPECT_TRUE(IsMagicianUiUrl(GURL("https://127.0.0.1:3013/host")));
+  EXPECT_TRUE(IsMagicianUiUrl(GURL("http://[::1]:3027/")));
+  EXPECT_TRUE(IsMagicianUiUrl(GURL("magican://side-panel")));
+  EXPECT_FALSE(IsMagicianUiUrl(GURL("http://127.0.0.1:8080/")));
+  EXPECT_FALSE(IsMagicianUiUrl(GURL("http://127.0.0.1/")));
+  EXPECT_FALSE(IsMagicianUiUrl(GURL("https://example.com:3002/")));
+}
+
 }  // namespace
 }  // namespace magican::automation

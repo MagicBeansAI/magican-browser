@@ -4,10 +4,13 @@
 
 #include "chrome/browser/magican/automation/url_policy.h"
 
+#include <algorithm>
+#include <array>
 #include <string_view>
 
 #include "base/strings/string_util.h"
 #include "content/public/common/url_constants.h"
+#include "net/base/url_util.h"
 #include "url/gurl.h"
 #include "url/origin.h"
 #include "url/url_constants.h"
@@ -71,6 +74,16 @@ bool MayAttachToURL(const GURL& url, bool is_webui) {
   // chrome://, chrome-untrusted://, devtools://, chrome-extension://,
   // chrome-search://, file:// and every other scheme fall out here.
   return IsAllowedWebUrl(url);
+}
+
+bool IsMagicianUiUrl(const GURL& url) {
+  static constexpr auto kMagicianLoopbackPorts =
+      std::to_array<int>({3002, 3003, 3013, 3017, 3027});
+  if (url.SchemeIs("magican")) {
+    return true;
+  }
+  return url.SchemeIsHTTPOrHTTPS() && net::IsLocalhost(url) &&
+         std::ranges::contains(kMagicianLoopbackPorts, url.EffectiveIntPort());
 }
 
 }  // namespace magican::automation
