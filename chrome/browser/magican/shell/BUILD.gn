@@ -28,6 +28,18 @@ source_set("app_path") {
   ]
 }
 
+# Pure menu-bar item logic: the menu's composition and the count's text.
+source_set("tray") {
+  sources = [
+    "magican_tray.cc",
+    "magican_tray.h",
+  ]
+  public_deps = [
+    "//base",
+    "//ui/base",
+  ]
+}
+
 source_set("shell") {
   sources = [
     "magican_attention_navigation_throttle.cc",
@@ -82,9 +94,16 @@ source_set("shell") {
 
 source_set("unit_tests") {
   testonly = true
-  sources = [ "magican_app_path_unittest.cc" ]
+  sources = [
+    "magican_app_path_unittest.cc",
+    "magican_tray_unittest.cc",
+  ]
   deps = [
     ":app_path",
+    ":tray",
+    "//base",
+    "//base/test:test_support",
+    "//testing/gmock",
     "//testing/gtest",
     "//ui/gfx:test_support",
     "//ui/gfx/geometry",
