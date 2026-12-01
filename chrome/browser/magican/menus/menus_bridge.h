@@ -47,7 +47,8 @@ class AutomationLink {
   virtual ~AutomationLink() = default;
 
   // Sends `method` with `params` to every open Magician control connection.
-  // Returns false when none is open, so nothing was sent.
+  // Returns false when no connection queued it: none is open, or each is
+  // closing or has a full outbound queue.
   virtual bool SendControlEvent(std::string_view method,
                                 const base::DictValue& params) = 0;
 

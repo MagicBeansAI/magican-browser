@@ -81,6 +81,10 @@ enum class BindRefusal {
   kMagicianPage,
   // Another lane owns it.
   kOwnedByAnotherLane,
+  // The lane does not own it yet and no valid bind ticket came with the
+  // request: missing, wrong, used, expired, or minted for another tab or
+  // profile (contract v1 §4.6, amendment 7).
+  kNoTicket,
 };
 
 // Browser services the session needs. The real implementation is
@@ -112,9 +116,12 @@ class AutomationHost {
   // Magican.bindTab: binds the tab whose session id (the id chrome.tabs
   // used) is `tab_id` to `lane`, and adds the sites it already committed to
   // the lane's (contract v1 §4.6).
+  // `bind_ticket` is the one-time ticket the side panel minted on the
+  // user's click (bind_ticket_store.h); empty when none came.
   virtual base::expected<TabTarget, BindRefusal> BindTab(
       const std::string& lane,
-      int tab_id) = 0;
+      int tab_id,
+      std::string_view bind_ticket) = 0;
   // Magican.closeLane: the lane's `tabs` that are still open leave its task
   // group, and the lane's surface is forgotten (contract v1 §4.4).
   virtual void ReleaseLaneSurface(const std::string& lane,
@@ -148,8 +155,9 @@ class AutomationHost {
 // plans/work/contract-browser-sock.md. UI thread.
 class AutomationSession : public TabChannelClient, public LaneTraceSink {
  public:
-  // Sends one message (JSON, no framing) to the client.
-  using SendCallback = base::RepeatingCallback<void(std::string)>;
+  // Sends one message (JSON, no framing) to the client. False when the
+  // transport did not take it (its outbound queue is over its cap).
+  using SendCallback = base::RepeatingCallback<bool(std::string)>;
 
   // `peer` is what the socket verified about the connected process; the
   // hello's client must match it. `close` asks the owner to close the
@@ -166,12 +174,20 @@ class AutomationSession : public TabChannelClient, public LaneTraceSink {
   void OnClientMessage(std::string_view message);
 
   bool hello_done() const { return hello_done_; }
+
+  // The client closed its write side (EOF). Replies to messages already
+  // read still go out while the connection drains, but the client is gone:
+  // it is no longer a recipient of control events (contract v1 §9.3).
+  void OnClientReadEnded();
   const std::optional<std::string>& lane() const { return lane_; }
 
   // Sends a browser-to-Magician event. Only on a Magician control
-  // connection that has said hello; ignored otherwise.
-  void SendControlEvent(std::string_view method,
-                        const base::DictValue& params);
+  // connection that has said hello and is not closing. True only when the
+  // transport took the frame for writing; a closing connection, an
+  // oversize event or a full outbound queue return false, so the caller
+  // keeps what it sent or reports the action as not delivered (contract v1
+  // §9.3; swap-codex-P1signals-r2 #5, swap-X3-C2-followups-r2).
+  bool SendControlEvent(std::string_view method, const base::DictValue& params);
 
   // TabChannelClient:
   void OnTabMessage(TabChannel* channel, std::string_view message) override;
@@ -319,17 +335,33 @@ class AutomationSession : public TabChannelClient, public LaneTraceSink {
                  int code,
                  std::string_view message,
                  const std::string* session_id = nullptr);
-  void SendEvent(std::string_view method,
+  // Both return whether the transport took the message.
+  bool SendEvent(std::string_view method,
                  base::DictValue params,
                  const std::string* session_id = nullptr);
-  void SendToClient(base::DictValue message);
+  bool SendToClient(base::DictValue message);
   void RequestClose();
+  // Leaves the host's control-session list, once.
+  void LeaveControlSessions();
 
   const raw_ptr<AutomationHost> host_;
   const PeerIdentity peer_;
   SendCallback send_;
   base::OnceClosure close_;
   bool closing_ = false;
+  // In the host's control-session list (OnControlSessionOpened): from a
+  // control connection's hello until it closes, observes or goes away.
+  bool control_registered_ = false;
+  // Set by OnClientReadEnded.
+  bool client_gone_ = false;
+  // The transport refused a frame, so the connection is closing (outbound
+  // queue over its cap). No longer a control recipient.
+  bool transport_refused_ = false;
+  // Contextual-assist requests whose reply has not come back, by id. Settled
+  // with an error before this connection becomes an observer.
+  // A multiset: a client that reuses an id while a request is pending gets
+  // both replies.
+  std::multiset<int> pending_control_replies_;
   // Set while the destructor releases channels: content calls back into the
   // client during DetachClient (child Target.detachedFromTarget events).
   bool destroying_ = false;

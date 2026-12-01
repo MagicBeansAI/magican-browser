@@ -97,6 +97,8 @@ std::string_view BindRefusalMessage(BindRefusal refusal) {
       return "the tab is a Magician page";
     case BindRefusal::kOwnedByAnotherLane:
       return "the tab belongs to another lane";
+    case BindRefusal::kNoTicket:
+      return "a valid bind ticket is required";
   }
   NOTREACHED();
 }
@@ -144,9 +146,7 @@ AutomationSession::AutomationSession(AutomationHost* host,
 AutomationSession::~AutomationSession() {
   // An observer leaves its lane (contract v1 §4.8).
   host_->registry().observers().RemoveTraceSink(this);
-  if (hello_done_ && control_only_) {
-    host_->OnControlSessionClosed(this);
-  }
+  LeaveControlSessions();
   // Closing the socket detaches every session this connection opened
   // (contract §Scope). Channels detach in their destructors, and content
   // calls back into this session while they do (DetachClient disposes the
@@ -314,8 +314,10 @@ void AutomationSession::HandleHello(int id, const base::DictValue& params) {
   result.Set("protocol", kProtocolVersion);
   result.Set("browser", host_->BrowserProduct());
   SendResult(id, std::move(result));
-  if (control_only_) {
+  // A refused hello reply means the connection is already closing.
+  if (control_only_ && !transport_refused_) {
     host_->OnControlSessionOpened(this);
+    control_registered_ = true;
   }
 }
 
@@ -1066,7 +1068,11 @@ void AutomationSession::BindTab(int id, const base::DictValue& params) {
     SendError(id, kErrorInvalidParams, "lane not granted");
     return;
   }
-  base::expected<TabTarget, BindRefusal> bound = host_->BindTab(*lane, *tab_id);
+  // The user's consent (C1, 1 Dec 03:50): a one-time ticket the side panel
+  // minted on the click. Never logged or echoed.
+  const std::string* ticket = params.FindString("bindTicket");
+  base::expected<TabTarget, BindRefusal> bound = host_->BindTab(
+      *lane, *tab_id, ticket ? std::string_view(*ticket) : std::string_view());
   if (!bound.has_value()) {
     SendError(id, kErrorInvalidParams, BindRefusalMessage(bound.error()));
     return;
@@ -1098,7 +1104,15 @@ void AutomationSession::ObserveLane(int id, const base::DictValue& params) {
   // connection. It leaves the host's control-session list first, so it gets
   // no control events (§5.1, §5.2) and is not left there once it closes
   // (contract v1 §11, wire r2 I-2).
-  host_->OnControlSessionClosed(this);
+  LeaveControlSessions();
+  // Contextual-assist requests still pending are settled now, before the
+  // acknowledgement: an observer receives trace frames only, so their late
+  // replies are dropped (Codex swap r1, I2).
+  for (int pending : pending_control_replies_) {
+    SendError(pending, kErrorGeneric,
+              "cancelled: the connection became an observer");
+  }
+  pending_control_replies_.clear();
   control_only_ = false;
   observed_lane_ = *lane;
   host_->registry().observers().SetTraceSink(*lane, this);
@@ -1133,6 +1147,7 @@ void AutomationSession::HandleProbeContextualAssist(int id) {
               "method not allowed: Magican.probeContextualAssist");
     return;
   }
+  pending_control_replies_.insert(id);
   host_->ProbeContextualAssist(base::BindOnce(
       &AutomationSession::ReplyControl, weak_factory_.GetWeakPtr(), id));
 }
@@ -1159,6 +1174,7 @@ void AutomationSession::HandleCaptureContextualAssistTab(
     }
     tab_id = value->GetInt();
   }
+  pending_control_replies_.insert(id);
   host_->CaptureContextualAssistTab(
       tab_id, base::BindOnce(&AutomationSession::ReplyControl,
                              weak_factory_.GetWeakPtr(), id));
@@ -1167,7 +1183,14 @@ void AutomationSession::HandleCaptureContextualAssistTab(
 void AutomationSession::ReplyControl(
     int id,
     base::expected<base::DictValue, std::string> result) {
-  if (closing_ || destroying_) {
+  // Only a request still pending: one settled when the connection became an
+  // observer gets nothing more (contract v1 §4.8).
+  auto pending = pending_control_replies_.find(id);
+  if (pending == pending_control_replies_.end()) {
+    return;
+  }
+  pending_control_replies_.erase(pending);
+  if (closing_ || destroying_ || observed_lane_) {
     return;
   }
   if (!result.has_value()) {
@@ -1177,12 +1200,18 @@ void AutomationSession::ReplyControl(
   SendResult(id, std::move(result).value());
 }
 
-void AutomationSession::SendControlEvent(std::string_view method,
+void AutomationSession::OnClientReadEnded() {
+  client_gone_ = true;
+  LeaveControlSessions();
+}
+
+bool AutomationSession::SendControlEvent(std::string_view method,
                                          const base::DictValue& params) {
-  if (closing_ || destroying_ || !hello_done_ || !control_only_) {
-    return;
+  if (closing_ || destroying_ || client_gone_ || transport_refused_ ||
+      !hello_done_ || !control_only_) {
+    return false;
   }
-  SendEvent(method, params.Clone());
+  return SendEvent(method, params.Clone());
 }
 
 bool AutomationSession::LaneAuthorityHolds() const {
@@ -1546,7 +1575,7 @@ void AutomationSession::SendError(int id,
   SendToClient(std::move(response));
 }
 
-void AutomationSession::SendEvent(std::string_view method,
+bool AutomationSession::SendEvent(std::string_view method,
                                   base::DictValue params,
                                   const std::string* session_id) {
   base::DictValue event;
@@ -1555,13 +1584,13 @@ void AutomationSession::SendEvent(std::string_view method,
   if (session_id) {
     event.Set("sessionId", *session_id);
   }
-  SendToClient(std::move(event));
+  return SendToClient(std::move(event));
 }
 
-void AutomationSession::SendToClient(base::DictValue message) {
+bool AutomationSession::SendToClient(base::DictValue message) {
   std::optional<std::string> json = ToJson(message);
   if (!json) {
-    return;
+    return false;
   }
   if (json->size() > kMaxOutboundMessageBytes) {
     // Spec §4.4: an oversize reply becomes an error; an oversize event is
@@ -1569,22 +1598,41 @@ void AutomationSession::SendToClient(base::DictValue message) {
     std::optional<int> id = message.FindInt("id");
     if (!id) {
       LOG(WARNING) << "magican automation: dropped an oversize event";
-      return;
+      return false;
     }
     const std::string* session_id = message.FindString("sessionId");
     std::optional<std::string> session_copy =
         session_id ? std::optional<std::string>(*session_id) : std::nullopt;
     SendError(*id, kErrorResponseTooLarge, "response too large",
               session_copy ? &*session_copy : nullptr);
-    return;
+    // The reply went out as an error, not as itself.
+    return false;
   }
-  send_.Run(std::move(*json));
+  if (send_.Run(std::move(*json))) {
+    return true;
+  }
+  // The transport refused the frame: the connection is over its outbound cap
+  // and already closing (automation_server.cc). It stops being a control
+  // recipient now rather than when it is destroyed (swap-X3-C2-followups-r2).
+  transport_refused_ = true;
+  LeaveControlSessions();
+  return false;
 }
 
 void AutomationSession::RequestClose() {
   closing_ = true;
+  // A closing connection gets no more control events, so it must not count
+  // as an open one (HasControlConnection, RequestExecutionControl).
+  LeaveControlSessions();
   if (close_) {
     std::move(close_).Run();
+  }
+}
+
+void AutomationSession::LeaveControlSessions() {
+  if (control_registered_) {
+    control_registered_ = false;
+    host_->OnControlSessionClosed(this);
   }
 }
 

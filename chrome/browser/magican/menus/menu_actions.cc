@@ -79,8 +79,8 @@ void RunSaveSelectionToNotes(MenuClick click) {
   }
   AutomationLink* link = GetAutomationLink();
   if (!link || !link->SendControlEvent(kSaveSelectionToNotesEvent, *payload)) {
-    LOG(WARNING) << "magican menus: Magician has no control connection open, "
-                    "so the selection was not saved to Notes";
+    LOG(WARNING) << "magican menus: no Magician control connection took the "
+                    "event, so the selection was not saved to Notes";
   }
 }
 

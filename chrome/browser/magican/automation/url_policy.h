@@ -25,9 +25,13 @@ bool MayAttachToURL(const GURL& url, bool is_webui);
 // 3027 presence control (host_gateway.rs:29).
 bool IsMagicianUiUrl(const GURL& url);
 // The same, also refusing `ui_origin`: Magician's UI on another loopback
-// port (--magican-ui-origin, development). Ignored unless it is an http(s)
-// origin on localhost or 127.0.0.1, as the browser itself accepts it
-// (chrome_content_browser_client.cc GetMagicanUiOrigin).
+// port (--magican-ui-origin, development). Only a value the browser itself
+// would use counts, by the same rules as GetMagicanUiOrigin
+// (chrome_content_browser_client.cc:943-954, X1's URL handler, mirrored
+// here because this target cannot depend on it): a valid http(s) URL on
+// 127.0.0.1 or localhost, with no user name or password, path "/", no
+// query and no fragment. Anything else falls back to 3002 there, so it is
+// ignored here.
 bool IsMagicianUiUrl(const GURL& url, const GURL& ui_origin);
 
 }  // namespace magican::automation

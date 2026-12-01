@@ -100,6 +100,14 @@ TEST(MagicanMethodPolicyTest, RendererCrashIsDenied) {
 TEST(MagicanMethodPolicyTest, IgnoringInputIsDenied) {
   EXPECT_EQ(SessionAction::kDenied,
             ClassifySessionMethod("Input.setIgnoreInputEvents"));
+  EXPECT_EQ(SessionAction::kDenied,
+            ClassifySessionMethod("Overlay.setInspectMode"));
+  EXPECT_EQ(SessionAction::kDenied,
+            ClassifySessionMethod("Page.waitForDebugger"));
+  EXPECT_EQ(SessionAction::kDenied,
+            ClassifySessionMethod("Emulation.setCPUThrottlingRate"));
+  EXPECT_EQ(SessionAction::kDenied,
+            ClassifySessionMethod("Input.setInterceptDrags"));
 }
 
 TEST(MagicanMethodPolicyTest, BrowserMethodsAreDeniedOnSessions) {

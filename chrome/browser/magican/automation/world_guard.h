@@ -39,6 +39,17 @@ namespace magican::automation {
 // which cannot be pinned, are denied to scoped sessions (cookie_scope.cc).
 // Runtime events are forwarded only for allowed contexts. One per attached
 // tab.
+//
+// Documented residual (C1 decision, 1 Dec 21:40): extension script URLs
+// (chrome-extension://<id>/...) still reach a lane in stacks and locations
+// of events this class does not filter: Network.requestWillBeSent's
+// initiator.stack, Log.entryAdded, Audits.issueAdded, and main-world
+// Runtime.consoleAPICalled stacks with content-script frames. That tells a
+// lane which extensions are installed, and gives it no capability: the URL
+// policy refuses chrome-extension:// pages, this class and X1's V8 fence
+// keep lanes out of extension worlds, and Profiler.* is refused. Scrubbing
+// would break stacks agents use to debug pages. Revisit if a capability
+// ever follows from an id (out/proposal-C2-extension-url-scrub.md).
 class WorldGuard {
  public:
   WorldGuard();

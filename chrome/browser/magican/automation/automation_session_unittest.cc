@@ -122,8 +122,11 @@ class FakeHost : public AutomationHost {
     presentations.erase(lane);
   }
   // Here a tab's session id is its key.
-  base::expected<TabTarget, BindRefusal> BindTab(const std::string& lane,
-                                                 int tab_id) override {
+  base::expected<TabTarget, BindRefusal> BindTab(
+      const std::string& lane,
+      int tab_id,
+      std::string_view bind_ticket) override {
+    last_bind_ticket = std::string(bind_ticket);
     auto it = tabs_.find(tab_id);
     if (it == tabs_.end()) {
       return base::unexpected(BindRefusal::kNoSuchTab);
@@ -134,6 +137,12 @@ class FakeHost : public AutomationHost {
     }
     if (!url.SchemeIsHTTPOrHTTPS()) {
       return base::unexpected(BindRefusal::kNotHttp);
+    }
+    if (require_ticket && !registry_.IsOwned(lane, tab_id)) {
+      if (bind_ticket.empty() || bind_ticket != valid_ticket) {
+        return base::unexpected(BindRefusal::kNoTicket);
+      }
+      valid_ticket.clear();
     }
     if (!registry_.Bind(lane, tab_id)) {
       return base::unexpected(BindRefusal::kOwnedByAnotherLane);
@@ -164,6 +173,10 @@ class FakeHost : public AutomationHost {
 
   bool ContextualAssistAvailable() override { return assist_available; }
   void ProbeContextualAssist(ControlReply reply) override {
+    if (defer_assist_replies) {
+      deferred_replies.push_back(std::move(reply));
+      return;
+    }
     base::DictValue result;
     result.Set("ok", true);
     result.Set("eligible", false);
@@ -200,8 +213,16 @@ class FakeHost : public AutomationHost {
   std::vector<std::pair<std::string, std::vector<TabKey>>> released;
   std::vector<TabKey> closed_tabs;
   std::set<TabKey> unclosable_tabs;
+  // The host's bind-ticket rule, when on: a first bind needs `valid_ticket`,
+  // once.
+  bool require_ticket = false;
+  std::string valid_ticket;
+  std::string last_bind_ticket;
   std::vector<std::unique_ptr<ChannelRecord>> channels;
   bool assist_available = false;
+  // Hold contextual-assist replies until a test runs them.
+  bool defer_assist_replies = false;
+  std::vector<ControlReply> deferred_replies;
   std::vector<std::optional<int>> captured_tab_ids;
   std::vector<raw_ptr<AutomationSession>> control_sessions;
 
@@ -224,12 +245,19 @@ class MagicanAutomationSessionTest : public testing::Test {
                        base::Unretained(this)));
   }
 
-  void OnSend(std::string message) {
+  bool OnSend(std::string message) {
+    if (transport_full_) {
+      // As the server's connection over its outbound cap: not queued.
+      return false;
+    }
     raw_received_.push_back(message);
     std::optional<base::DictValue> parsed =
         base::JSONReader::ReadDict(message, base::JSON_PARSE_RFC);
-    ASSERT_TRUE(parsed) << message;
-    received_.push_back(std::move(*parsed));
+    EXPECT_TRUE(parsed) << message;
+    if (parsed) {
+      received_.push_back(std::move(*parsed));
+    }
+    return true;
   }
   void OnClose() { closed_ = true; }
 
@@ -272,6 +300,7 @@ class MagicanAutomationSessionTest : public testing::Test {
   std::vector<base::DictValue> received_;
   std::vector<std::string> raw_received_;
   bool closed_ = false;
+  bool transport_full_ = false;
 };
 
 // Contract §Handshake.
@@ -538,6 +567,99 @@ TEST_F(MagicanAutomationSessionTest, ControlEventsGoToControlConnections) {
   EXPECT_TRUE(host_.control_sessions.empty());
 }
 
+// Codex fix round 1, I-1: a control client that closed its write side is
+// no longer a recipient, even while its replies drain.
+TEST_F(MagicanAutomationSessionTest, AControlClientAtEofLeavesAtOnce) {
+  CreateSession(PeerIdentity::Verified("com.magicbeans.magician"));
+  Hello("magician", "null");
+  ASSERT_EQ(1u, host_.control_sessions.size());
+  session_->OnClientReadEnded();
+  EXPECT_TRUE(host_.control_sessions.empty());
+  received_.clear();
+  EXPECT_FALSE(session_->SendControlEvent("Magican.saveSelectionToNotes",
+                                          base::DictValue()));
+  EXPECT_TRUE(received_.empty());
+  // A message read before the EOF still gets its reply.
+  EXPECT_TRUE(
+      Call(R"({"id":9,"method":"Browser.getVersion"})").FindDict("result"));
+  session_.reset();
+  EXPECT_TRUE(host_.control_sessions.empty());
+}
+
+// Swap r1 (Codex) I2: a probe still pending when the connection becomes an
+// observer is settled first; its late reply is dropped.
+TEST_F(MagicanAutomationSessionTest, PendingAssistIsSettledBeforeObserving) {
+  host_.assist_available = true;
+  host_.defer_assist_replies = true;
+  const std::string token = host_.registry().GrantLane("thread-1");
+  CreateSession(PeerIdentity::Verified("com.magicbeans.magician"));
+  Hello("magician", "null");
+  received_.clear();
+  Send(R"({"id":4,"method":"Magican.probeContextualAssist"})");
+  EXPECT_TRUE(received_.empty());
+  ASSERT_EQ(1u, host_.deferred_replies.size());
+
+  Send(base::StrCat({R"({"id":5,"method":"Magican.observeLane","params":)",
+                     R"({"lane":"thread-1","token":")", token, R"("}})"}));
+  ASSERT_EQ(2u, received_.size());
+  EXPECT_EQ(4, received_[0].FindInt("id"));
+  EXPECT_EQ(kErrorGeneric, ErrorCode(received_[0]));
+  EXPECT_EQ(5, received_[1].FindInt("id"));
+  EXPECT_TRUE(received_[1].FindDict("result"));
+
+  base::DictValue late;
+  late.Set("ok", true);
+  std::move(host_.deferred_replies[0]).Run(std::move(late));
+  EXPECT_EQ(2u, received_.size());
+}
+
+// Swap r1 (Codex) I1: a closing control connection leaves the list at once,
+// so the host never counts it as open.
+TEST_F(MagicanAutomationSessionTest, AClosingControlConnectionLeavesAtOnce) {
+  CreateSession(PeerIdentity::Verified("com.magicbeans.magician"));
+  Hello("magician", "null");
+  ASSERT_EQ(1u, host_.control_sessions.size());
+  // A refused observeLane closes the connection; the session lives on until
+  // the socket drains.
+  EXPECT_EQ(kErrorHelloRequired,
+            ErrorCode(Call(R"({"id":1,"method":"Magican.observeLane",)"
+                           R"("params":{"lane":"thread-1","token":"x"}})")));
+  EXPECT_TRUE(closed_);
+  EXPECT_TRUE(host_.control_sessions.empty());
+  received_.clear();
+  EXPECT_FALSE(session_->SendControlEvent("Magican.saveSelectionToNotes",
+                                          base::DictValue()));
+  EXPECT_TRUE(received_.empty());
+  session_.reset();
+  EXPECT_TRUE(host_.control_sessions.empty());
+}
+
+// swap-codex-P1signals-r2 #5 and swap-X3-C2-followups-r2: an event counts
+// as delivered only when the transport took it. A full outbound queue says
+// no, and that connection is closing, so it leaves the control list at once
+// and takes nothing more.
+TEST_F(MagicanAutomationSessionTest, ControlEventReportsWhetherItWasTaken) {
+  CreateSession(PeerIdentity::Verified("com.magicbeans.magician"));
+  Hello("magician", "null");
+  ASSERT_EQ(1u, host_.control_sessions.size());
+  base::DictValue params;
+  params.Set("executionId", "e-1");
+  EXPECT_TRUE(
+      session_->SendControlEvent("Magican.executionControlRequested", params));
+
+  transport_full_ = true;
+  EXPECT_FALSE(
+      session_->SendControlEvent("Magican.executionControlRequested", params));
+  EXPECT_TRUE(host_.control_sessions.empty());
+  transport_full_ = false;
+  received_.clear();
+  EXPECT_FALSE(
+      session_->SendControlEvent("Magican.executionControlRequested", params));
+  EXPECT_TRUE(received_.empty());
+  session_.reset();
+  EXPECT_TRUE(host_.control_sessions.empty());
+}
+
 // Contract v1 §4.8, §11: an observer is no longer a control connection.
 TEST_F(MagicanAutomationSessionTest, AnObserverLeavesTheControlSessions) {
   const std::string token = host_.registry().GrantLane("thread-1");
@@ -782,6 +904,37 @@ TEST_F(MagicanAutomationSessionTest, BindTabRefusals) {
   EXPECT_FALSE(host_.registry().IsOwned("thread-1", 6));
   EXPECT_FALSE(host_.registry().IsOwned("thread-1", 7));
   EXPECT_TRUE(host_.registry().IsOwned("thread-2", 8));
+}
+
+// Contract v1 §4.6, amendment 7: bindTab carries the panel's one-time ticket;
+// a first bind without it is refused, a re-bind of an owned tab is not.
+TEST_F(MagicanAutomationSessionTest, BindTabNeedsTheTicketOnce) {
+  host_.AddTab(5, "https://a.example/");
+  host_.require_ticket = true;
+  host_.valid_ticket = "0123456789abcdef0123456789abcdef";
+  CreateSession(PeerIdentity::Verified("com.magicbeans.magician"));
+  Hello("magician", "null");
+  host_.registry().GrantLane("thread-1");
+
+  base::DictValue reply = Call(R"({"id":8,"method":"Magican.bindTab",)"
+                               R"("params":{"lane":"thread-1","tabId":5}})");
+  EXPECT_EQ(-32602, ErrorCode(reply));
+  const std::string* message = reply.FindStringByDottedPath("error.message");
+  ASSERT_TRUE(message);
+  EXPECT_EQ("a valid bind ticket is required", *message);
+  EXPECT_FALSE(host_.registry().IsOwned("thread-1", 5));
+
+  reply = Call(R"({"id":9,"method":"Magican.bindTab","params":)"
+               R"({"lane":"thread-1","tabId":5,)"
+               R"("bindTicket":"0123456789abcdef0123456789abcdef"}})");
+  EXPECT_TRUE(reply.FindDict("result"));
+  EXPECT_EQ("0123456789abcdef0123456789abcdef", host_.last_bind_ticket);
+  EXPECT_TRUE(host_.registry().IsOwned("thread-1", 5));
+
+  // Reconnect, resume or recovery re-sends the bind without a ticket.
+  reply = Call(R"({"id":10,"method":"Magican.bindTab",)"
+               R"("params":{"lane":"thread-1","tabId":5}})");
+  EXPECT_TRUE(reply.FindDict("result"));
 }
 
 TEST_F(MagicanAutomationSessionTest, OnlyTheControlConnectionBindsTabs) {

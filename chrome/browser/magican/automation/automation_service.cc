@@ -160,9 +160,8 @@ void MaybeStartFromCommandLine() {
       base::BindRepeating(
           [](BrowserAutomationHost* host, std::string_view lane,
              std::string_view execution_id, ExecutionControlAction action) {
-            return host->HasControlConnection() &&
-                   host->RequestExecutionControl(
-                       lane, execution_id, ExecutionControlActionName(action));
+            return host->RequestExecutionControl(
+                lane, execution_id, ExecutionControlActionName(action));
           },
           base::Unretained(&service->host)));
   service->on_control_connection = service->host.AddControlConnectionObserver(
