@@ -7,6 +7,8 @@ source_set("apps_owner") {
   sources = [
     "android_authority_store.cc",
     "android_authority_store.h",
+    "android_owner_status.cc",
+    "android_owner_status.h",
     "cua_artifact.cc",
     "cua_artifact.h",
     "desktop_identity.cc",
@@ -33,6 +35,7 @@ source_set("unit_tests") {
   testonly = true
   sources = [
     "android_authority_store_unittest.cc",
+    "android_owner_status_unittest.cc",
     "cua_artifact_unittest.cc",
     "desktop_identity_unittest.cc",
     "macos_pairing_store_unittest.cc",
@@ -40,6 +43,7 @@ source_set("unit_tests") {
   ]
   deps = [
     ":apps_owner",
+    "//chrome/browser/magican/credential:core",
     "//testing/gtest",
   ]
 }
