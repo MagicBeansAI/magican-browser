@@ -277,10 +277,6 @@ void AutomationSession::HandleHello(int id, const base::DictValue& params) {
     refuse("this client needs a lane");
     return;
   }
-  // TODO(magican): label, surface and focus (spec A4, A5, O9) shape the
-  // lane's window or tab group; the prototype opens tabs in the last active
-  // window instead.
-
   hello_done_ = true;
   client_ = *client;
   lane_ = std::move(lane);
@@ -1274,8 +1270,8 @@ void AutomationSession::OnTabMessage(TabChannel* channel,
       child_to_main_.erase(*child);
     }
   }
-  // TODO(magican): R1, fetch XHR/fetch response bodies at the source and
-  // attach them to Network.loadingFinished for the trace observer (SD5).
+  // R1 (response bodies on loadingFinished) is X1's trace source, fed by
+  // OnLaneEvent below (contract v1 §5.3, §9.2).
 
   // Contract v1 §9.2: what the lane's client is about to receive.
   if (lane_ && params) {

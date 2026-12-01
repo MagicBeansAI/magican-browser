@@ -475,8 +475,8 @@ std::optional<tab_groups::TabGroupId> BrowserAutomationHost::GroupNewTab(
     return std::nullopt;
   }
   const tab_groups::TabGroupId group = strip->AddToNewGroup({place->second});
-  // TODO(magican): the label Magician names in Magican.grantLane (contract
-  // v1 §4.1); until then the default.
+  // The label Magician named in Magican.grantLane, else Chat/Task
+  // (contract v1 §4.1).
   strip->ChangeTabGroupVisuals(
       group, tab_groups::TabGroupVisualData(
                  GroupTitle(LabelOf(lane),
