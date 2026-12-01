@@ -134,13 +134,14 @@ TEST(MagicanSignalsTest, RingReportsKeepThePayloadRules) {
   EXPECT_EQ("(161) WhatsApp", *params.FindString("title"));
 
   // Only an attendance decision carries surface, for Magician's prelude.
-  EXPECT_FALSE(RingEventParams(PageRing("cancel", "Ada", "ongoing"), "r")
-                   .Find("surface"));
-  EXPECT_EQ("ongoing", *RingEventParams(PageRing("listen", "Ada", "ongoing"),
-                                        "r")
-                            .FindString("surface"));
-  EXPECT_EQ("Ada", *RingEventParams(PageRing("join", "Ada"), "r")
-                        .FindString("caller"));
+  const base::DictValue cancel =
+      RingEventParams(PageRing("cancel", "Ada", "ongoing"), "r");
+  EXPECT_FALSE(cancel.Find("surface"));
+  const base::DictValue listen =
+      RingEventParams(PageRing("listen", "Ada", "ongoing"), "r");
+  EXPECT_EQ("ongoing", *listen.FindString("surface"));
+  const base::DictValue join = RingEventParams(PageRing("join", "Ada"), "r");
+  EXPECT_EQ("Ada", *join.FindString("caller"));
 }
 
 TEST(MagicanSignalsTest, AmbientQueueDropsTheOldestPastTwoHundred) {

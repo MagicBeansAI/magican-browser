@@ -70,6 +70,11 @@ void PageSignalsTabHelper::RebindPrimaryPage() {
     return;
   }
   content::RenderFrameHost* document = web_contents()->GetPrimaryMainFrame();
+  // Error pages keep the failed URL, but no content script ever ran in them
+  // (their origin is chrome-error://).
+  if (document->IsErrorDocument()) {
+    return;
+  }
   const GURL& url = document->GetLastCommittedURL();
   // ambient_browsing.js skipped every non-http(s) page (:28-30, :88); the
   // WhatsApp scripts ran only on https://web.whatsapp.com/* top frames.
