@@ -157,11 +157,16 @@ bool MagicanQuickBox::AllowNavigation(content::NavigationHandle& handle,
     return true;
   }
   // Anything else never commits in the box. An http(s) page continues in a
-  // tab; posted, since this runs inside the navigation.
-  if (handle.IsInPrimaryMainFrame() && url.SchemeIsHTTPOrHTTPS()) {
-    base::SequencedTaskRunner::GetCurrentDefault()->PostTask(
-        FROM_HERE, base::BindOnce(&MagicanQuickBox::OpenInBrowser,
-                                  weak_factory_.GetWeakPtr(), url));
+  // tab; posted, since this runs inside the navigation. A cancelled route
+  // change may have left the page's own state behind, so /hud starts fresh
+  // on the next show.
+  if (handle.IsInPrimaryMainFrame()) {
+    reload_on_show_ = true;
+    if (url.SchemeIsHTTPOrHTTPS()) {
+      base::SequencedTaskRunner::GetCurrentDefault()->PostTask(
+          FROM_HERE, base::BindOnce(&MagicanQuickBox::OpenInBrowser,
+                                    weak_factory_.GetWeakPtr(), url));
+    }
   }
   return false;
 }
