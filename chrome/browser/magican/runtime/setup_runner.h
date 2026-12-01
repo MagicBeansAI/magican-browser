@@ -35,6 +35,16 @@ using SetupResult = base::expected<base::Value, std::string>;
 inline constexpr char kContainerInstallNotSupported[] =
     "Installing the managed container is not supported by the browser yet";
 
+// finish_setup with capabilitiesCompleted runs complete_onboarding
+// (setup.rs:247-257, onboarding.rs:1056-1081), which reads the engine's
+// onboarding authority, catalog and bootstrap state through the desktop
+// session. The browser reads none of those yet, so it refuses rather than
+// mark onboarding complete unchecked. Without the flag finish_setup only
+// closes the page.
+inline constexpr char kOnboardingCompletionNotSupported[] =
+    "Finishing onboarding is not available in Magican Browser yet. Finish "
+    "it in Magican Desktop.";
+
 // get_setup_options (setup.rs:271-283).
 base::Value ReadSetupOptions();
 

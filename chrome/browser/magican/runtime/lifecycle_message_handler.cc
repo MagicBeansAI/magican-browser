@@ -10,6 +10,8 @@
 
 #include "base/functional/bind.h"
 #include "base/memory/scoped_refptr.h"
+#include "chrome/browser/magican/runtime/setup_plan.h"
+#include "chrome/browser/magican/runtime/setup_runner.h"
 #include "content/public/browser/browser_context.h"
 #include "content/public/browser/render_frame_host.h"
 #include "content/public/browser/storage_partition.h"
@@ -74,6 +76,34 @@ void LifecycleMessageHandler::HandleInvoke(const base::ListValue& args) {
                              base::Value(InvokeRefusalText(command.error())));
     return;
   }
+  scoped_refptr<network::SharedURLLoaderFactory> factory =
+      web_ui()
+          ->GetWebContents()
+          ->GetBrowserContext()
+          ->GetDefaultStoragePartition()
+          ->GetURLLoaderFactoryForBrowserProcess();
+  switch (*command) {
+    case LifecycleCommand::kFinishSetup:
+      HandleFinishSetup(callback_id, command_args);
+      return;
+    case LifecycleCommand::kGetSetupOptions:
+    case LifecycleCommand::kApplySetupSelection:
+    case LifecycleCommand::kApproveSetup:
+      RuntimeLifecycleService::GetInstance().RunSetup(
+          *command, command_args, std::move(factory),
+          base::BindRepeating(&LifecycleMessageHandler::OnSetupEvent,
+                              weak_factory_.GetWeakPtr()),
+          base::BindOnce(&LifecycleMessageHandler::OnResult,
+                         weak_factory_.GetWeakPtr(), std::move(callback_id)));
+      return;
+    case LifecycleCommand::kGetStatus:
+    case LifecycleCommand::kStartContainer:
+    case LifecycleCommand::kStopContainer:
+    case LifecycleCommand::kRestartContainer:
+    case LifecycleCommand::kCheckPorts:
+    case LifecycleCommand::kFreePorts:
+      break;
+  }
   PortConflicts to_free;
   if (*command == LifecycleCommand::kFreePorts) {
     // DecideInvoke has checked the arguments. D6 = B: only pids from this
@@ -86,13 +116,7 @@ void LifecycleMessageHandler::HandleInvoke(const base::ListValue& args) {
     last_port_check_.clear();
   }
   RuntimeLifecycleService::GetInstance().Run(
-      *command,
-      web_ui()
-          ->GetWebContents()
-          ->GetBrowserContext()
-          ->GetDefaultStoragePartition()
-          ->GetURLLoaderFactoryForBrowserProcess(),
-      std::move(to_free),
+      *command, std::move(factory), std::move(to_free),
       base::BindOnce(&LifecycleMessageHandler::OnResult,
                      weak_factory_.GetWeakPtr(), std::move(callback_id)));
 }
@@ -114,6 +138,29 @@ void LifecycleMessageHandler::OnResult(base::Value callback_id,
   } else {
     RejectJavascriptCallback(callback_id, base::Value(reply.result.error()));
   }
+}
+
+void LifecycleMessageHandler::HandleFinishSetup(const base::Value& callback_id,
+                                                const base::Value* args) {
+  // DecideInvoke has checked the arguments.
+  const std::optional<FinishSetupArgs> finish = ParseFinishSetupArgs(args);
+  if (!finish || finish->capabilities_completed) {
+    RejectJavascriptCallback(callback_id,
+                             base::Value(kOnboardingCompletionNotSupported));
+    return;
+  }
+  // Tauri opens Settings, then closes the setup window (setup.rs:258-267).
+  // The browser has no Settings window yet (P2-01), so it only closes.
+  ResolveJavascriptCallback(callback_id, base::Value());
+  web_ui()->GetWebContents()->ClosePage();
+}
+
+void LifecycleMessageHandler::OnSetupEvent(std::string event,
+                                           base::Value payload) {
+  if (!IsJavascriptAllowed() || !PageFrame()) {
+    return;
+  }
+  FireWebUIListener(event, payload);
 }
 
 }  // namespace magican::runtime

@@ -5,6 +5,7 @@
 #ifndef CHROME_BROWSER_MAGICAN_RUNTIME_RUNTIME_LIFECYCLE_SERVICE_H_
 #define CHROME_BROWSER_MAGICAN_RUNTIME_RUNTIME_LIFECYCLE_SERVICE_H_
 
+#include <memory>
 #include <optional>
 #include <string>
 
@@ -19,6 +20,12 @@
 #include "chrome/browser/magican/runtime/lifecycle_commands.h"
 #include "chrome/browser/magican/runtime/port_check.h"
 #include "chrome/browser/magican/runtime/read_coalescer.h"
+#include "chrome/browser/magican/runtime/runtime_status.h"
+#include "chrome/browser/magican/runtime/setup_health_wait.h"
+#include "chrome/browser/magican/runtime/setup_plan.h"
+#include "chrome/browser/magican/runtime/setup_records.h"
+#include "chrome/browser/magican/runtime/setup_runner.h"
+#include "url/gurl.h"
 
 namespace network {
 class SharedURLLoaderFactory;
@@ -80,8 +87,24 @@ class RuntimeLifecycleService {
            PortConflicts to_free,
            ReplyCallback callback);
 
+  // The setup commands (P2-02 slice 3): get_setup_options,
+  // apply_setup_selection and approve_setup. `args` has passed DecideInvoke.
+  // `emit` tells the invoking page setup-progress and setup-consent-needed,
+  // on the UI thread; Tauri broadcasts them to every window. get_setup_options
+  // only reads, coalesced like get_status. The other two change state: they
+  // take the busy guard for their whole run, health waits included, and need
+  // the owner marker. `url_loader_factory` runs the health waits.
+  void RunSetup(
+      LifecycleCommand command,
+      const base::Value* args,
+      scoped_refptr<network::SharedURLLoaderFactory> url_loader_factory,
+      SetupEmitter emit,
+      ReplyCallback callback);
+
  private:
   friend class base::NoDestructor<RuntimeLifecycleService>;
+  using Factory = scoped_refptr<network::SharedURLLoaderFactory>;
+  using HealthResult = base::expected<bool, std::string>;
 
   RuntimeLifecycleService();
   ~RuntimeLifecycleService();
@@ -90,11 +113,53 @@ class RuntimeLifecycleService {
   void OnStatusRead(Reply reply);
   void OnPortCheckRead(Reply reply);
 
+  void OnSetupOptionsRead(base::Value options);
+  void OnApplyStarted(Factory factory,
+                      SetupEmitter emit,
+                      ReplyCallback callback,
+                      ApplyStart start);
+  void OnConnectHealth(SetupEmitter emit,
+                       ReplyCallback callback,
+                       SetupPlacement placement,
+                       RuntimeConfig config,
+                       HealthResult health);
+  void OnApproveStarted(Factory factory,
+                        SetupEmitter emit,
+                        ReplyCallback callback,
+                        ApproveStart start);
+  void OnNativeEngineHealth(Factory factory,
+                            SetupEmitter emit,
+                            ReplyCallback callback,
+                            NativeInstall install,
+                            HealthResult health);
+  void OnNativeMagicutorHealth(SetupEmitter emit,
+                               ReplyCallback callback,
+                               NativeInstall install,
+                               HealthResult health);
+  void OnSetupStepDone(ReplyCallback callback, SetupResult result);
+
+  // One health wait at a time, owned here; `done` runs on the UI thread.
+  void WaitForHealth(Factory factory,
+                     const GURL& url,
+                     base::TimeDelta timeout,
+                     SetupHealthWait::Mode mode,
+                     SetupHealthWait::Done done);
+  // Drops the finished wait later: it is still on the stack.
+  void ReleaseHealthWait();
+  // Runs `step` on the lifecycle sequence, then answers and clears busy_.
+  void PostSetupStep(base::OnceCallback<SetupResult()> step,
+                     ReplyCallback callback);
+
   SEQUENCE_CHECKER(sequence_checker_);
   const scoped_refptr<base::SequencedTaskRunner> task_runner_;
   bool busy_ = false;
   ReadCoalescer<Reply> status_reads_;
   ReadCoalescer<Reply> port_check_reads_;
+  ReadCoalescer<Reply> setup_option_reads_;
+  std::unique_ptr<SetupHealthWait> health_wait_;
+  // What the last consent step found installed, for approve_setup's
+  // manifest, as Tauri keeps it in AppState (setup.rs:373-377,734-740).
+  std::optional<PreExistingState> pre_existing_;
   base::WeakPtrFactory<RuntimeLifecycleService> weak_factory_{this};
 };
 

@@ -8,11 +8,12 @@
 #include <utility>
 
 #include "chrome/browser/magican/runtime/port_check.h"
+#include "chrome/browser/magican/runtime/setup_plan.h"
 
 namespace magican::runtime {
 namespace {
 
-constexpr std::array<std::pair<std::string_view, LifecycleCommand>, 6>
+constexpr std::array<std::pair<std::string_view, LifecycleCommand>, 10>
     kCommandNames = {{
         {"get_status", LifecycleCommand::kGetStatus},
         {"start_container", LifecycleCommand::kStartContainer},
@@ -20,6 +21,10 @@ constexpr std::array<std::pair<std::string_view, LifecycleCommand>, 6>
         {"restart_container", LifecycleCommand::kRestartContainer},
         {"check_ports", LifecycleCommand::kCheckPorts},
         {"free_ports", LifecycleCommand::kFreePorts},
+        {"get_setup_options", LifecycleCommand::kGetSetupOptions},
+        {"apply_setup_selection", LifecycleCommand::kApplySetupSelection},
+        {"approve_setup", LifecycleCommand::kApproveSetup},
+        {"finish_setup", LifecycleCommand::kFinishSetup},
     }};
 
 bool NoArguments(const base::Value* args) {
@@ -28,10 +33,24 @@ bool NoArguments(const base::Value* args) {
 }
 
 bool ArgumentsValid(LifecycleCommand command, const base::Value* args) {
-  if (command == LifecycleCommand::kFreePorts) {
-    return ParseFreePortsArgs(args).has_value();
+  switch (command) {
+    case LifecycleCommand::kFreePorts:
+      return ParseFreePortsArgs(args).has_value();
+    case LifecycleCommand::kApplySetupSelection:
+      return ParseApplySetupArgs(args).has_value();
+    case LifecycleCommand::kApproveSetup:
+      return ParseApproveSetupArgs(args).has_value();
+    case LifecycleCommand::kFinishSetup:
+      return ParseFinishSetupArgs(args).has_value();
+    case LifecycleCommand::kGetStatus:
+    case LifecycleCommand::kStartContainer:
+    case LifecycleCommand::kStopContainer:
+    case LifecycleCommand::kRestartContainer:
+    case LifecycleCommand::kCheckPorts:
+    case LifecycleCommand::kGetSetupOptions:
+      return NoArguments(args);
   }
-  return NoArguments(args);
+  return false;
 }
 
 }  // namespace
@@ -49,6 +68,10 @@ std::optional<LifecycleCommand> LifecycleCommandFromName(
 bool NeedsUserActivation(LifecycleCommand command) {
   switch (command) {
     case LifecycleCommand::kFreePorts:
+    case LifecycleCommand::kApproveSetup:
+    // It saves the existing local or remote placement, and starts the
+    // install plan of the others.
+    case LifecycleCommand::kApplySetupSelection:
       return true;
     // Q7 lists approve_setup, install, uninstall, free_ports and
     // restart_with_new_config; start/stop/restart are not on it. Gating them
@@ -59,6 +82,9 @@ bool NeedsUserActivation(LifecycleCommand command) {
     case LifecycleCommand::kStopContainer:
     case LifecycleCommand::kRestartContainer:
     case LifecycleCommand::kCheckPorts:
+    case LifecycleCommand::kGetSetupOptions:
+    // Not on Q7. In the browser it only closes the page, or refuses.
+    case LifecycleCommand::kFinishSetup:
       return false;
   }
   return true;

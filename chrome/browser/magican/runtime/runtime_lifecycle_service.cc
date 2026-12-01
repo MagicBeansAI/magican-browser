@@ -18,6 +18,8 @@
 #include "base/functional/bind.h"
 #include "base/location.h"
 #include "base/notreached.h"
+#include "base/task/bind_post_task.h"
+#include "base/task/sequenced_task_runner.h"
 #include "base/task/thread_pool.h"
 #include "base/threading/scoped_blocking_call.h"
 #include "base/time/time.h"
@@ -52,6 +54,11 @@ constexpr char kBusy[] = "busy";
 constexpr char kNotOwner[] = "Managed by Magican Desktop";
 // Tauri's answer when it has no container runtime (commands.rs:1817,1842,1864).
 constexpr char kNoRuntime[] = "No runtime available";
+constexpr char kNotAvailable[] = "This command is not available here.";
+// apply_setup_selection's waits (setup.rs:320,329) and execute_native_setup's
+// (:911,916).
+constexpr base::TimeDelta kConnectHealthTimeout = base::Seconds(12);
+constexpr base::TimeDelta kNativeHealthTimeout = base::Seconds(120);
 
 // Every child runs under the watchdog, which waits on the child.
 constexpr base::TaskTraits kBlockingTraits = {
@@ -247,6 +254,10 @@ Reply RunNativeCommand(LifecycleCommand command, const base::FilePath& home) {
     case LifecycleCommand::kGetStatus:
     case LifecycleCommand::kCheckPorts:
     case LifecycleCommand::kFreePorts:
+    case LifecycleCommand::kGetSetupOptions:
+    case LifecycleCommand::kApplySetupSelection:
+    case LifecycleCommand::kApproveSetup:
+    case LifecycleCommand::kFinishSetup:
       break;
   }
   NOTREACHED();
@@ -273,6 +284,10 @@ Reply RunContainerCommand(LifecycleCommand command,
     case LifecycleCommand::kGetStatus:
     case LifecycleCommand::kCheckPorts:
     case LifecycleCommand::kFreePorts:
+    case LifecycleCommand::kGetSetupOptions:
+    case LifecycleCommand::kApplySetupSelection:
+    case LifecycleCommand::kApproveSetup:
+    case LifecycleCommand::kFinishSetup:
       break;
   }
   NOTREACHED();
@@ -373,6 +388,13 @@ void RuntimeLifecycleService::Run(
         port_check_reads_.Abandon();
       }
       return;
+    case LifecycleCommand::kGetSetupOptions:
+    case LifecycleCommand::kApplySetupSelection:
+    case LifecycleCommand::kApproveSetup:
+    case LifecycleCommand::kFinishSetup:
+      // RunSetup's.
+      std::move(callback).Run(Reply(base::unexpected(kNotAvailable)));
+      return;
     case LifecycleCommand::kStartContainer:
     case LifecycleCommand::kStopContainer:
     case LifecycleCommand::kRestartContainer:
@@ -412,6 +434,204 @@ void RuntimeLifecycleService::OnStatusRead(Reply reply) {
 void RuntimeLifecycleService::OnPortCheckRead(Reply reply) {
   DCHECK_CALLED_ON_VALID_SEQUENCE(sequence_checker_);
   port_check_reads_.Finish(reply);
+}
+
+void RuntimeLifecycleService::RunSetup(LifecycleCommand command,
+                                       const base::Value* args,
+                                       Factory url_loader_factory,
+                                       SetupEmitter emit,
+                                       ReplyCallback callback) {
+  DCHECK_CALLED_ON_VALID_SEQUENCE(sequence_checker_);
+  if (command == LifecycleCommand::kGetSetupOptions) {
+    if (!setup_option_reads_.Join(std::move(callback))) {
+      return;
+    }
+    if (!base::ThreadPool::PostTaskAndReplyWithResult(
+            FROM_HERE, kBlockingTraits, base::BindOnce(&ReadSetupOptions),
+            base::BindOnce(&RuntimeLifecycleService::OnSetupOptionsRead,
+                           weak_factory_.GetWeakPtr()))) {
+      setup_option_reads_.Abandon();
+    }
+    return;
+  }
+  const std::optional<SetupSelection> selection =
+      command == LifecycleCommand::kApplySetupSelection
+          ? ParseApplySetupArgs(args)
+          : std::nullopt;
+  const std::optional<ApproveSetupArgs> approval =
+      command == LifecycleCommand::kApproveSetup ? ParseApproveSetupArgs(args)
+                                                 : std::nullopt;
+  if (!selection && !approval) {
+    std::move(callback).Run(Reply(base::unexpected(kNotAvailable)));
+    return;
+  }
+  if (busy_) {
+    std::move(callback).Run(Reply(base::unexpected(kBusy)));
+    return;
+  }
+  busy_ = true;
+  // The sequence's events reach the page on this thread, in order with the
+  // reply, which PostTaskAndReplyWithResult posts after them.
+  const SetupEmitter posted_emit = base::BindPostTaskToCurrentDefault(emit);
+  bool posted = false;
+  if (selection) {
+    posted = task_runner_->PostTaskAndReplyWithResult(
+        FROM_HERE, base::BindOnce(&StartApplySetup, *selection, posted_emit),
+        base::BindOnce(&RuntimeLifecycleService::OnApplyStarted,
+                       weak_factory_.GetWeakPtr(),
+                       std::move(url_loader_factory), std::move(emit),
+                       std::move(callback)));
+  } else {
+    posted = task_runner_->PostTaskAndReplyWithResult(
+        FROM_HERE, base::BindOnce(&StartApproveSetup, *approval, posted_emit),
+        base::BindOnce(&RuntimeLifecycleService::OnApproveStarted,
+                       weak_factory_.GetWeakPtr(),
+                       std::move(url_loader_factory), std::move(emit),
+                       std::move(callback)));
+  }
+  if (!posted) {
+    // Only during shutdown.
+    busy_ = false;
+  }
+}
+
+void RuntimeLifecycleService::OnSetupOptionsRead(base::Value options) {
+  DCHECK_CALLED_ON_VALID_SEQUENCE(sequence_checker_);
+  setup_option_reads_.Finish(Reply(Result(std::move(options))));
+}
+
+void RuntimeLifecycleService::OnApplyStarted(Factory factory,
+                                             SetupEmitter emit,
+                                             ReplyCallback callback,
+                                             ApplyStart start) {
+  DCHECK_CALLED_ON_VALID_SEQUENCE(sequence_checker_);
+  if (start.pre_existing) {
+    pre_existing_ = *start.pre_existing;
+  }
+  if (start.result) {
+    OnCommandDone(std::move(callback), Reply(std::move(*start.result)));
+    return;
+  }
+  // Verify before the selection is saved (setup.rs:318-330).
+  const SetupHealthWait::Mode mode = start.placement == SetupPlacement::kRemote
+                                         ? SetupHealthWait::Mode::kRemote
+                                         : SetupHealthWait::Mode::kLocal;
+  WaitForHealth(std::move(factory), start.health_url, kConnectHealthTimeout,
+                mode,
+                base::BindOnce(&RuntimeLifecycleService::OnConnectHealth,
+                               weak_factory_.GetWeakPtr(), std::move(emit),
+                               std::move(callback), start.placement,
+                               std::move(start.config)));
+}
+
+void RuntimeLifecycleService::OnConnectHealth(SetupEmitter emit,
+                                              ReplyCallback callback,
+                                              SetupPlacement placement,
+                                              RuntimeConfig config,
+                                              HealthResult health) {
+  DCHECK_CALLED_ON_VALID_SEQUENCE(sequence_checker_);
+  ReleaseHealthWait();
+  if (!health.has_value()) {
+    OnCommandDone(std::move(callback),
+                  Reply(base::unexpected(std::move(health.error()))));
+    return;
+  }
+  PostSetupStep(
+      base::BindOnce(&FinishConnectSetup, placement, std::move(config), *health,
+                     base::BindPostTaskToCurrentDefault(emit)),
+      std::move(callback));
+}
+
+void RuntimeLifecycleService::OnApproveStarted(Factory factory,
+                                               SetupEmitter emit,
+                                               ReplyCallback callback,
+                                               ApproveStart start) {
+  DCHECK_CALLED_ON_VALID_SEQUENCE(sequence_checker_);
+  if (start.error) {
+    OnCommandDone(std::move(callback),
+                  Reply(base::unexpected(std::move(*start.error))));
+    return;
+  }
+  const GURL engine = start.install.engine_health_url;
+  WaitForHealth(
+      factory, engine, kNativeHealthTimeout, SetupHealthWait::Mode::kLocal,
+      base::BindOnce(&RuntimeLifecycleService::OnNativeEngineHealth,
+                     weak_factory_.GetWeakPtr(), factory, std::move(emit),
+                     std::move(callback), std::move(start.install)));
+}
+
+void RuntimeLifecycleService::OnNativeEngineHealth(Factory factory,
+                                                   SetupEmitter emit,
+                                                   ReplyCallback callback,
+                                                   NativeInstall install,
+                                                   HealthResult health) {
+  DCHECK_CALLED_ON_VALID_SEQUENCE(sequence_checker_);
+  ReleaseHealthWait();
+  if (!health.has_value()) {
+    EmitSetupFailed(emit, health.error());
+    OnCommandDone(std::move(callback),
+                  Reply(base::unexpected(std::move(health.error()))));
+    return;
+  }
+  WaitForHealth(
+      std::move(factory), GURL(kNativeMagicutorHealthUrl), kNativeHealthTimeout,
+      SetupHealthWait::Mode::kLocal,
+      base::BindOnce(&RuntimeLifecycleService::OnNativeMagicutorHealth,
+                     weak_factory_.GetWeakPtr(), std::move(emit),
+                     std::move(callback), std::move(install)));
+}
+
+void RuntimeLifecycleService::OnNativeMagicutorHealth(SetupEmitter emit,
+                                                      ReplyCallback callback,
+                                                      NativeInstall install,
+                                                      HealthResult health) {
+  DCHECK_CALLED_ON_VALID_SEQUENCE(sequence_checker_);
+  ReleaseHealthWait();
+  if (!health.has_value()) {
+    EmitSetupFailed(emit, health.error());
+    OnCommandDone(std::move(callback),
+                  Reply(base::unexpected(std::move(health.error()))));
+    return;
+  }
+  PostSetupStep(base::BindOnce(&FinishNativeSetup, std::move(install),
+                               pre_existing_.value_or(PreExistingState()),
+                               base::BindPostTaskToCurrentDefault(emit)),
+                std::move(callback));
+}
+
+void RuntimeLifecycleService::OnSetupStepDone(ReplyCallback callback,
+                                              SetupResult result) {
+  OnCommandDone(std::move(callback), Reply(std::move(result)));
+}
+
+void RuntimeLifecycleService::WaitForHealth(Factory factory,
+                                            const GURL& url,
+                                            base::TimeDelta timeout,
+                                            SetupHealthWait::Mode mode,
+                                            SetupHealthWait::Done done) {
+  DCHECK(!health_wait_);
+  health_wait_ = std::make_unique<SetupHealthWait>(
+      std::move(factory), url, timeout, mode, std::move(done));
+  health_wait_->Start();
+}
+
+void RuntimeLifecycleService::ReleaseHealthWait() {
+  if (health_wait_) {
+    base::SequencedTaskRunner::GetCurrentDefault()->DeleteSoon(
+        FROM_HERE, std::move(health_wait_));
+  }
+}
+
+void RuntimeLifecycleService::PostSetupStep(
+    base::OnceCallback<SetupResult()> step,
+    ReplyCallback callback) {
+  if (!task_runner_->PostTaskAndReplyWithResult(
+          FROM_HERE, std::move(step),
+          base::BindOnce(&RuntimeLifecycleService::OnSetupStepDone,
+                         weak_factory_.GetWeakPtr(), std::move(callback)))) {
+    // Only during shutdown.
+    busy_ = false;
+  }
 }
 
 }  // namespace magican::runtime

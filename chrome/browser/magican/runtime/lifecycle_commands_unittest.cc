@@ -42,15 +42,29 @@ TEST(MagicanLifecycleCommands, NamesAreTauriInvokeNames) {
             LifecycleCommand::kCheckPorts);
   EXPECT_EQ(LifecycleCommandFromName("free_ports"),
             LifecycleCommand::kFreePorts);
+  EXPECT_EQ(LifecycleCommandFromName("get_setup_options"),
+            LifecycleCommand::kGetSetupOptions);
+  EXPECT_EQ(LifecycleCommandFromName("apply_setup_selection"),
+            LifecycleCommand::kApplySetupSelection);
+  EXPECT_EQ(LifecycleCommandFromName("approve_setup"),
+            LifecycleCommand::kApproveSetup);
+  EXPECT_EQ(LifecycleCommandFromName("finish_setup"),
+            LifecycleCommand::kFinishSetup);
+  EXPECT_FALSE(LifecycleCommandFromName("enroll_edge_client").has_value());
   EXPECT_FALSE(LifecycleCommandFromName("uninstall").has_value());
   EXPECT_FALSE(LifecycleCommandFromName("Get_Status").has_value());
   EXPECT_FALSE(LifecycleCommandFromName("").has_value());
 }
 
 // C1's Q7 gate covers approve_setup, install, uninstall, free_ports and
-// restart_with_new_config. Of the ported commands only free_ports is on it;
-// start, stop and restart stay ungated (self r1 M1).
-TEST(MagicanLifecycleCommands, OnlyFreePortsNeedsAClick) {
+// restart_with_new_config. Of the ported commands free_ports, approve_setup
+// and apply_setup_selection are on it; start, stop and restart stay ungated
+// (self r1 M1).
+TEST(MagicanLifecycleCommands, TheQ7CommandsNeedAClick) {
+  EXPECT_TRUE(NeedsUserActivation(LifecycleCommand::kApproveSetup));
+  EXPECT_TRUE(NeedsUserActivation(LifecycleCommand::kApplySetupSelection));
+  EXPECT_FALSE(NeedsUserActivation(LifecycleCommand::kGetSetupOptions));
+  EXPECT_FALSE(NeedsUserActivation(LifecycleCommand::kFinishSetup));
   EXPECT_FALSE(NeedsUserActivation(LifecycleCommand::kGetStatus));
   EXPECT_FALSE(NeedsUserActivation(LifecycleCommand::kStartContainer));
   EXPECT_FALSE(NeedsUserActivation(LifecycleCommand::kStopContainer));
@@ -170,6 +184,34 @@ TEST(MagicanLifecycleCommands, ArgumentsMustBeEmpty) {
   EXPECT_EQ(Decide("get_status", &list, activation),
             base::unexpected(InvokeRefusal::kBadArguments));
   EXPECT_EQ(activation.consumed, 0);
+}
+
+TEST(MagicanLifecycleCommands, SetupCommandsTakeTheScreensArguments) {
+  Activation activation;
+  const base::Value selection(base::DictValue().Set(
+      "selection", base::DictValue().Set("placement", "native_install")));
+  EXPECT_EQ(Decide("apply_setup_selection", &selection, activation),
+            LifecycleCommand::kApplySetupSelection);
+  EXPECT_EQ(activation.consumed, 1);
+  EXPECT_EQ(Decide("approve_setup", &selection, activation),
+            LifecycleCommand::kApproveSetup);
+  EXPECT_EQ(activation.consumed, 2);
+  // Bad arguments spend no click.
+  const base::Value empty(base::Value::Type::DICT);
+  EXPECT_EQ(Decide("apply_setup_selection", &empty, activation),
+            base::unexpected(InvokeRefusal::kBadArguments));
+  EXPECT_EQ(Decide("get_setup_options", &selection, activation),
+            base::unexpected(InvokeRefusal::kBadArguments));
+  EXPECT_EQ(activation.consumed, 2);
+  // Read-only on mount: no click.
+  EXPECT_EQ(Decide("get_setup_options", nullptr, activation),
+            LifecycleCommand::kGetSetupOptions);
+  EXPECT_EQ(Decide("finish_setup", nullptr, activation),
+            LifecycleCommand::kFinishSetup);
+  EXPECT_EQ(activation.consumed, 2);
+  activation.granted = false;
+  EXPECT_EQ(Decide("approve_setup", &selection, activation),
+            base::unexpected(InvokeRefusal::kNeedsUserActivation));
 }
 
 TEST(MagicanLifecycleCommands, RefusalTextNeverEchoes) {

@@ -5,6 +5,7 @@
 #ifndef CHROME_BROWSER_MAGICAN_RUNTIME_LIFECYCLE_MESSAGE_HANDLER_H_
 #define CHROME_BROWSER_MAGICAN_RUNTIME_LIFECYCLE_MESSAGE_HANDLER_H_
 
+#include <string>
 #include <vector>
 
 #include "base/containers/span.h"
@@ -31,6 +32,9 @@ inline constexpr char kInvokeMessage[] = "magicanInvoke";
 // Tauri's event for a start blocked by ports (Settings.svelte:449-450).
 inline constexpr char kPortConflictEvent[] = "port-conflict";
 
+// The setup commands' events (setup-progress, setup-consent-needed) go to the
+// invoking page only. finish_setup closes it (setup.rs:263-267).
+
 // The D1 seam: Tauri `invoke` calls from a Magican WebUI page, answered with
 // cr.webUIResponse(callbackId, ok, value). Each page passes its own command
 // allowlist. Only the page's own primary main frame is answered. Tauri
@@ -53,7 +57,10 @@ class LifecycleMessageHandler : public content::WebUIMessageHandler {
 
  private:
   void HandleInvoke(const base::ListValue& args);
+  void HandleFinishSetup(const base::Value& callback_id,
+                         const base::Value* args);
   void OnResult(base::Value callback_id, RuntimeLifecycleService::Reply reply);
+  void OnSetupEvent(std::string event, base::Value payload);
   content::RenderFrameHost* PageFrame();
 
   const url::Origin page_origin_;

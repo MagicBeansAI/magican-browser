@@ -17,7 +17,7 @@
 namespace magican::runtime {
 
 // The Tauri commands this lane has ported, by their `invoke` names
-// (commands.rs:192,293,298,303,1623,1634).
+// (commands.rs:192,293,298,303,1569,1623,1634; setup.rs:242,272,311).
 enum class LifecycleCommand {
   kGetStatus,
   kStartContainer,
@@ -25,22 +25,32 @@ enum class LifecycleCommand {
   kRestartContainer,
   kCheckPorts,
   kFreePorts,
+  kGetSetupOptions,
+  kApplySetupSelection,
+  kApproveSetup,
+  kFinishSetup,
 };
 
 std::optional<LifecycleCommand> LifecycleCommandFromName(std::string_view name);
 
 // Whether `command` needs a transient user activation in the page: C1's Q7
 // list (approve_setup, install, uninstall, free_ports,
-// restart_with_new_config). Of the ported commands only free_ports is on
-// it. The runtime-lifecycle owner marker (D2, D3) is checked separately, by
-// the service, for every command that changes state.
+// restart_with_new_config). Of the ported commands free_ports, approve_setup
+// and apply_setup_selection, which saves the placement or starts the install
+// plan, are on it. The runtime-lifecycle owner marker (D2, D3) is checked
+// separately, by the service, for every command that changes state.
 bool NeedsUserActivation(LifecycleCommand command);
 
-// What chrome://magican-setup may invoke.
-inline constexpr std::array<LifecycleCommand, 6> kSetupPageCommands = {
-    LifecycleCommand::kGetStatus,     LifecycleCommand::kStartContainer,
-    LifecycleCommand::kStopContainer, LifecycleCommand::kRestartContainer,
-    LifecycleCommand::kCheckPorts,    LifecycleCommand::kFreePorts,
+// What chrome://magican-setup may invoke: the runtime commands, and the
+// setup commands Setup.svelte and App.svelte call (Setup.svelte:137,185,243;
+// App.svelte:95). open_remote_enrollment_page and enroll_edge_client stay
+// Tauri's with Edge enrollment.
+inline constexpr std::array<LifecycleCommand, 10> kSetupPageCommands = {
+    LifecycleCommand::kGetStatus,       LifecycleCommand::kStartContainer,
+    LifecycleCommand::kStopContainer,   LifecycleCommand::kRestartContainer,
+    LifecycleCommand::kCheckPorts,      LifecycleCommand::kFreePorts,
+    LifecycleCommand::kGetSetupOptions, LifecycleCommand::kApplySetupSelection,
+    LifecycleCommand::kApproveSetup,    LifecycleCommand::kFinishSetup,
 };
 
 enum class InvokeRefusal {
@@ -54,8 +64,9 @@ enum class InvokeRefusal {
 std::string_view InvokeRefusalText(InvokeRefusal refusal);
 
 // `args` is the optional third element of the invoke message. free_ports
-// takes exactly {"pids": [...]} (ParseFreePortsArgs); every other command
-// takes none, so only absent, null and an empty dictionary pass.
+// takes exactly {"pids": [...]} (ParseFreePortsArgs), and the setup commands
+// their screens' arguments (setup_plan.h); every other command takes none,
+// so only absent, null and an empty dictionary pass.
 // `consume_activation` runs only for an allowed gated command with valid
 // arguments, so one click cannot be spent on a refused command.
 base::expected<LifecycleCommand, InvokeRefusal> DecideInvoke(
