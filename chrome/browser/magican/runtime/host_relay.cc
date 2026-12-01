@@ -14,6 +14,7 @@
 #include "base/strings/string_number_conversions.h"
 #include "base/strings/string_util.h"
 #include "base/values.h"
+#include "chrome/browser/magican/runtime/lifecycle_owner.h"
 #include "net/http/http_response_headers.h"
 #include "net/http/http_util.h"
 
@@ -135,6 +136,8 @@ constexpr char kIMessageUnavailable[] =
 // What the gateway answers for a denied Full Disk Access preflight
 // (host_group3.cc MessagesStatusReply on wt/x1-edge-e2e 997ab34c6d).
 constexpr char kIMessageNotReadable[] = R"({"readable":false})";
+// A guarded route with no owner token to present (X1 r1 I1).
+constexpr char kNoHostToken[] = "host gateway token unavailable";
 
 std::string ErrorBody(std::string_view error) {
   return base::WriteJson(base::DictValue().Set("error", error))
@@ -208,7 +211,14 @@ std::optional<RelayRequest> ParseRelayRequest(std::string_view line) {
   return RelayRequest{*method, *path, *body};
 }
 
+bool RelayRouteExempt(std::string_view method, std::string_view path) {
+  return (method == "GET" &&
+          (path == "/health" || path == "/host/runtime/endpoints")) ||
+         (method == "POST" && path == "/host/contextual-assist/open");
+}
+
 std::pair<int, std::string> ForwardRelayRequest(const RelayRequest& request,
+                                                HostTokenSource host_token,
                                                 GatewayCall gateway) {
   if (!RelayRouteAllowed(request.method, request.path)) {
     return {403, kForbiddenBody};
@@ -229,7 +239,16 @@ std::pair<int, std::string> ForwardRelayRequest(const RelayRequest& request,
   if (request.path == kIMessageStatusPath) {
     return {200, kIMessageNotReadable};
   }
-  GatewayResponse response = gateway(request.method, request.path, body);
+  // X1 r1 I1: the owner's token, on the Mac only. No token fails closed.
+  std::optional<std::string> token;
+  if (!RelayRouteExempt(request.method, request.path)) {
+    token = host_token();
+    if (!token || !IsHostGatewayToken(*token)) {
+      return {503, ErrorBody(kNoHostToken)};
+    }
+  }
+  GatewayResponse response =
+      gateway(request.method, request.path, body, token.value_or(""));
   if (!response.has_value()) {
     return {502, ErrorBody(response.error())};
   }
@@ -244,13 +263,19 @@ std::string RelayResponseFrame(int status, std::string_view body) {
 
 std::string BuildGatewayRequest(std::string_view method,
                                 std::string_view path,
-                                std::string_view body) {
-  // Never a caller-provided origin, header or redirect (:86-91).
+                                std::string_view body,
+                                std::string_view host_token) {
+  // Never a caller-provided origin, header or redirect (:86-91). The token
+  // is the only header the relay adds (:114-128).
+  std::string token_header;
+  if (!host_token.empty()) {
+    token_header = base::StrCat({"\r\n", kHostTokenHeader, ": ", host_token});
+  }
   return base::StrCat({method, " ", path,
                        " HTTP/1.1\r\nHost: ", kRelayGatewayHost, ":",
                        base::NumberToString(kRelayGatewayPort),
                        "\r\nContent-Type: application/json\r\nContent-Length: ",
-                       base::NumberToString(body.size()),
+                       base::NumberToString(body.size()), token_header,
                        "\r\nConnection: close\r\n\r\n", body});
 }
 

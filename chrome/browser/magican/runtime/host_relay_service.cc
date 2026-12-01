@@ -9,9 +9,12 @@
 
 #include <memory>
 #include <optional>
+#include <string>
+#include <string_view>
 #include <utility>
 
 #include "base/callback_list.h"
+#include "base/environment.h"
 #include "base/files/file_path.h"
 #include "base/files/scoped_file.h"
 #include "base/functional/bind.h"
@@ -28,6 +31,7 @@
 #include "chrome/browser/magican/runtime/lifecycle_owner.h"
 #include "chrome/browser/magican/runtime/runtime_facts.h"
 #include "chrome/browser/magican/runtime/runtime_paths.h"
+#include "chrome/browser/magican/runtime/setup_plan.h"
 
 namespace magican::runtime {
 namespace {
@@ -49,7 +53,15 @@ std::optional<RelayTarget> CurrentRelayTarget() {
   if (program.empty()) {
     return std::nullopt;
   }
-  return RelayTarget(std::move(program), facts.config.container_name);
+  // X1 r1 I1: the gateway owner publishes its host token under
+  // runtime_root_dir(), as Desktop's relay finds it
+  // (host_gateway_auth.rs:45-48,228-230).
+  std::unique_ptr<base::Environment> env = base::Environment::Create();
+  base::FilePath runtime_root = RuntimeRootDir(
+      [&env](std::string_view key) { return env->GetVar(std::string(key)); },
+      facts.config, facts.home, SupportDirectory(facts.home));
+  return RelayTarget(std::move(program), facts.config.container_name,
+                     std::move(runtime_root));
 }
 
 void RelayMain(base::ScopedFD wake_read) {

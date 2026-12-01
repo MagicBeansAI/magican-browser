@@ -30,6 +30,7 @@
 #include "base/time/time.h"
 #include "chrome/browser/magican/runtime/container_runtime.h"
 #include "chrome/browser/magican/runtime/host_relay.h"
+#include "chrome/browser/magican/runtime/lifecycle_owner.h"
 #include "chrome/browser/magican/runtime/tool_runner.h"
 
 namespace magican::runtime {
@@ -74,10 +75,10 @@ bool MakePipe(base::ScopedFD& read_end, base::ScopedFD& write_end) {
 // (Tauri's select! against a 2 s sleep, :184-198).
 class RelayIo {
  public:
-  RelayIo(int wake_fd, RelayTargetCallback target, std::string container)
+  RelayIo(int wake_fd, RelayTargetCallback target, RelayTarget current)
       : wake_fd_(wake_fd),
         target_(std::move(target)),
-        container_(std::move(container)),
+        current_(std::move(current)),
         next_check_(base::TimeTicks::Now() + kRecheck) {}
 
   Wait WaitFor(int fd, short events, base::TimeTicks deadline) {
@@ -88,7 +89,8 @@ class RelayIo {
       }
       if (now >= next_check_) {
         const std::optional<RelayTarget> latest = target_.Run();
-        if (!latest || latest->container_name != container_) {
+        if (!latest || latest->container_name != current_.container_name ||
+            latest->runtime_root != current_.runtime_root) {
           // Dropping the session closes stdin and kills only its exec.
           return Wait::kRetarget;
         }
@@ -117,7 +119,7 @@ class RelayIo {
  private:
   const int wake_fd_;
   const RelayTargetCallback target_;
-  const std::string container_;
+  const RelayTarget current_;
   base::TimeTicks next_check_;
 };
 
@@ -187,11 +189,13 @@ Wait WriteAll(RelayIo& io,
 
 // The reqwest call of forward() (:86-106): 127.0.0.1:3017 only, no proxy,
 // no redirect, 130 s in all. `interrupted` records a wake or a retarget.
+// `token`, when not empty, goes only into this loopback request.
 GatewayResponse CallGateway(RelayIo& io,
                             Wait& interrupted,
                             std::string_view method,
                             std::string_view path,
-                            std::string_view body) {
+                            std::string_view body,
+                            std::string_view token) {
   const base::TimeTicks deadline = base::TimeTicks::Now() + kGatewayTimeout;
   base::ScopedFD fd(socket(AF_INET, SOCK_STREAM, 0));
   if (!fd.is_valid()) {
@@ -227,8 +231,8 @@ GatewayResponse CallGateway(RelayIo& io,
       return base::unexpected(std::string(kUnavailable));
     }
   }
-  const Wait sent =
-      WriteAll(io, fd.get(), BuildGatewayRequest(method, path, body), deadline);
+  const Wait sent = WriteAll(
+      io, fd.get(), BuildGatewayRequest(method, path, body, token), deadline);
   if (sent != Wait::kReady) {
     if (Interrupted(sent)) {
       interrupted = sent;
@@ -305,7 +309,7 @@ Wait RunSession(int wake_fd,
     return Wait::kFailed;
   }
 
-  RelayIo io(wake_fd, target_callback, target.container_name);
+  RelayIo io(wake_fd, target_callback, target);
   std::string pending;
   std::string line;
   Wait wait = ReadFrame(io, stdout_read.get(), pending, line,
@@ -328,11 +332,15 @@ Wait RunSession(int wake_fd,
       break;
     }
     Wait interrupted = Wait::kReady;
+    // X1 r1 I1: read for each guarded request, as Desktop reads the
+    // browser owner's file (host_gateway_auth.rs:197-205), so a restarted
+    // owner's new token is used.
     const std::pair<int, std::string> answer = ForwardRelayRequest(
         *request,
+        [&target] { return ReadHostGatewayToken(target.runtime_root); },
         [&io, &interrupted](std::string_view method, std::string_view path,
-                            std::string_view body) {
-          return CallGateway(io, interrupted, method, path, body);
+                            std::string_view body, std::string_view token) {
+          return CallGateway(io, interrupted, method, path, body, token);
         });
     if (interrupted != Wait::kReady) {
       wait = interrupted;
@@ -352,8 +360,12 @@ Wait RunSession(int wake_fd,
 }  // namespace
 
 RelayTarget::RelayTarget() = default;
-RelayTarget::RelayTarget(base::FilePath program, std::string container_name)
-    : program(std::move(program)), container_name(std::move(container_name)) {}
+RelayTarget::RelayTarget(base::FilePath program,
+                         std::string container_name,
+                         base::FilePath runtime_root)
+    : program(std::move(program)),
+      container_name(std::move(container_name)),
+      runtime_root(std::move(runtime_root)) {}
 RelayTarget::RelayTarget(const RelayTarget&) = default;
 RelayTarget& RelayTarget::operator=(const RelayTarget&) = default;
 RelayTarget::~RelayTarget() = default;
