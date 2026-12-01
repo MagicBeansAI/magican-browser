@@ -14,6 +14,9 @@
 #include "content/public/browser/render_frame_host.h"
 #include "content/public/browser/web_contents.h"
 #include "url/gurl.h"
+#include "url/origin.h"
+#include "url/scheme_host_port.h"
+#include "url/url_constants.h"
 
 namespace magican::menus {
 
@@ -101,6 +104,22 @@ bool IsScriptableUrl(const GURL& url) {
   return url.SchemeIsHTTPOrHTTPS() || url.SchemeIsFile();
 }
 
+bool IsScriptableFrame(const content::RenderFrameHost& frame) {
+  const GURL& url = frame.GetLastCommittedURL();
+  if (IsScriptableUrl(url)) {
+    return true;
+  }
+  if (!url.SchemeIs(url::kAboutScheme) && !url.SchemeIs(url::kDataScheme) &&
+      !url.SchemeIsBlob() && !url.SchemeIsFileSystem()) {
+    return false;
+  }
+  const std::string& scheme = frame.GetLastCommittedOrigin()
+                                  .GetTupleOrPrecursorTupleIfOpaque()
+                                  .scheme();
+  return scheme == url::kHttpScheme || scheme == url::kHttpsScheme ||
+         scheme == url::kFileScheme;
+}
+
 void RunAssistScriptInFrame(content::RenderFrameHost* frame,
                             AssistScript which,
                             base::TimeDelta timeout,
@@ -108,8 +127,7 @@ void RunAssistScriptInFrame(content::RenderFrameHost* frame,
   auto first = base::MakeRefCounted<FirstAnswer>(std::move(callback));
   scoped_refptr<base::SequencedTaskRunner> runner =
       base::SequencedTaskRunner::GetCurrentDefault();
-  if (!frame || !frame->IsRenderFrameLive() ||
-      !IsScriptableUrl(frame->GetLastCommittedURL())) {
+  if (!frame || !frame->IsRenderFrameLive() || !IsScriptableFrame(*frame)) {
     runner->PostTask(FROM_HERE,
                      base::BindOnce(&FirstAnswer::Deliver, first,
                                     std::optional<base::DictValue>()));
@@ -133,8 +151,7 @@ void ProbeAllFrames(content::WebContents* contents,
   std::vector<content::RenderFrameHost*> frames;
   contents->GetPrimaryMainFrame()->ForEachRenderFrameHost(
       [&frames](content::RenderFrameHost* frame) {
-        if (frame->IsRenderFrameLive() &&
-            IsScriptableUrl(frame->GetLastCommittedURL())) {
+        if (frame->IsRenderFrameLive() && IsScriptableFrame(*frame)) {
           frames.push_back(frame);
         }
       });

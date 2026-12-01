@@ -38,9 +38,15 @@ using FrameAnswerCallback =
 // <all_urls> pattern covers http, https and file.
 bool IsScriptableUrl(const GURL& url);
 
+// Whether it ran in `frame`: a scriptable URL, or, through
+// match_origin_as_fallback (manifest.json:60), an about:, data:, blob: or
+// filesystem: document whose origin, or the origin that created it, is
+// http, https or file. An about:blank rich-text editor frame is one.
+bool IsScriptableFrame(const content::RenderFrameHost& frame);
+
 // Runs `which` in `frame`. Answers once, on a later task: the script's
-// object if it has `ok: true`, otherwise std::nullopt (no frame, a document
-// the content script never ran in, a script error, or no answer within
+// object if it has `ok: true`, otherwise std::nullopt (no frame, a frame
+// IsScriptableFrame() refuses, a script error, or no answer within
 // `timeout`), as the extension's sendMessage answered null.
 void RunAssistScriptInFrame(content::RenderFrameHost* frame,
                             AssistScript which,
