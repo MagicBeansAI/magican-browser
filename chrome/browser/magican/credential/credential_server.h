@@ -27,6 +27,10 @@ namespace magican::credential {
 // Signing identifiers admitted on this socket. This is not lane Z's
 // automation list: `agent-browser` is absent.
 std::vector<std::string> AdmittedCredentialPeerIdentifiers();
+
+// Typed Apps operations have their own signed-peer gate. The native daemon
+// and Desktop may call them during coexistence. The helper stays outside it.
+std::vector<std::string> AdmittedAppsPeerIdentifiers();
 //
 // The accept loop waits on poll() of the listen socket and a wake pipe.
 // An authorize frame is handed to one worker so a Keychain dialog does
@@ -40,7 +44,8 @@ class CredentialServer {
       const base::FilePath& socket_path,
       std::unique_ptr<SessionSource> sessions,
       std::unique_ptr<FetchTransport> transport,
-      std::unique_ptr<TccStatusSource> tcc);
+      std::unique_ptr<TccStatusSource> tcc,
+      AppsOwnerHandler apps_owner = {});
 
   CredentialServer(const CredentialServer&) = delete;
   CredentialServer& operator=(const CredentialServer&) = delete;

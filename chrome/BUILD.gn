@@ -526,6 +526,9 @@ if (is_win) {
         "app/app-Info.plist",
         "app/magican-profile-Info.plist",
       ]
+      if (chrome_mac_bundle_id == "ai.magicbeans.magican") {
+        info_plists += [ "app/magican-automation-Info.plist" ]
+      }
     }
     args = [
       "--breakpad=0",
@@ -784,6 +787,9 @@ if (is_win) {
 
   compile_entitlements("entitlements") {
     entitlements_templates = [ "app/app-entitlements.plist" ]
+    if (chrome_mac_bundle_id == "ai.magicbeans.magican") {
+      entitlements_templates += [ "app/magican-automation-entitlements.plist" ]
+    }
     if (is_chrome_branded && include_branded_entitlements) {
       # These entitlements are bound to the official Google Chrome signing
       # certificate and will not necessarily work in any other build.

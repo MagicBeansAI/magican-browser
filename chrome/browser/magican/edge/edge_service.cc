@@ -1,0 +1,446 @@
+// Copyright 2026 The Chromium Authors
+// Use of this source code is governed by a BSD-style license that can be
+// found in the LICENSE file.
+
+#include "chrome/browser/magican/edge/edge_service.h"
+
+#include <algorithm>
+#include <string_view>
+#include <utility>
+
+#include "base/functional/bind.h"
+#include "base/json/json_reader.h"
+#include "base/logging.h"
+#include "base/strings/strcat.h"
+#include "base/task/sequenced_task_runner.h"
+#include "base/task/thread_pool.h"
+#include "base/uuid.h"
+#include "chrome/browser/profiles/profile.h"
+#include "components/version_info/version_info.h"
+#include "content/public/browser/storage_partition.h"
+#include "net/http/http_util.h"
+#include "net/traffic_annotation/network_traffic_annotation.h"
+#include "services/network/public/cpp/simple_url_loader.h"
+#include "url/origin.h"
+#include "url/url_constants.h"
+
+namespace magican::edge {
+namespace {
+
+constexpr size_t kMaxProfileBytes = 32 * 1024;
+constexpr auto kHandshakeTimeout = base::Seconds(20);
+constexpr auto kOwnershipRetryDelay = base::Seconds(10);
+constexpr auto kMaxBackoff = base::Seconds(60);
+
+constexpr net::NetworkTrafficAnnotationTag kEdgeTraffic =
+    net::DefineNetworkTrafficAnnotation("magican_edge_bridge", R"(
+      semantics {
+        sender: "Magican Edge"
+        description: "The outbound, enrolled-device control channel."
+        trigger: "A user enrolled an Edge device with the selected server."
+        data: "A paired-device credential, capability status and scoped local operation results."
+        destination: OTHER
+        destination_other: "The remote Magician server selected by the user."
+      }
+      policy {
+        cookies_allowed: NO
+        setting: "Enabled by enrollment and operator-owned cutover."
+        policy_exception_justification: "User-managed private server."
+      })");
+
+bool ValidHeaderValue(const std::string* value, size_t max_length) {
+  return value && !value->empty() && value->size() <= max_length &&
+         net::HttpUtil::IsValidHeaderValue(*value);
+}
+
+int64_t UnixMillis() {
+  return base::Time::Now().InMillisecondsSinceUnixEpoch();
+}
+
+}  // namespace
+
+EdgeService::EdgeService(
+    EdgeCredentialReader& credentials,
+    network::NetworkContextGetter context,
+    scoped_refptr<network::SharedURLLoaderFactory> host_factory)
+    : credentials_(credentials),
+      context_(std::move(context)),
+      host_factory_(std::move(host_factory)) {}
+
+EdgeService::~EdgeService() = default;
+
+void EdgeService::Configure(std::optional<EdgeConfiguration> configuration) {
+  if (configuration && (!configuration->engine_session_active ||
+                        !IsRemoteEdgeOrigin(configuration->origin) ||
+                        !configuration->runtime_root.IsAbsolute())) {
+    configuration.reset();
+  }
+  const bool same_identity =
+      configuration && configuration_ &&
+      configuration->origin == configuration_->origin &&
+      configuration->runtime_root == configuration_->runtime_root &&
+      configuration->credential_revision == configuration_->credential_revision;
+  if (same_identity &&
+      (ownership_ || ownership_pending_ || ownership_retry_.IsRunning())) {
+    const bool changed =
+        configuration_->cua_operations != configuration->cua_operations ||
+        configuration_->messages_available != configuration->messages_available;
+    configuration_ = std::move(configuration);
+    if (changed && profile_) {
+      UpdateCapabilities();
+    }
+    return;
+  }
+
+  ++settings_revision_;
+  pending_enrollment_.reset();
+  enrollment_exchange_.reset();
+  revocation_request_.reset();
+  enrollment_to_save_.reset();
+  credential_operation_pending_ = false;
+  status_message_ = {};
+  ownership_retry_.Stop();
+  reconnect_.Stop();
+  ResetConnection();
+  ownership_.reset();
+  profile_.reset();
+  configuration_ = std::move(configuration);
+  backoff_ = base::Seconds(2);
+  AcquireOwnership();
+}
+
+void EdgeService::AcquireOwnership() {
+  if (!configuration_ || ownership_ || ownership_pending_) {
+    return;
+  }
+  ownership_pending_ = true;
+  base::ThreadPool::PostTaskAndReplyWithResult(
+      FROM_HERE, {base::MayBlock()},
+      base::BindOnce(&AcquireEdgeOwnership, configuration_->runtime_root),
+      base::BindOnce(&EdgeService::OnOwnership, weak_factory_.GetWeakPtr(),
+                     settings_revision_));
+}
+
+std::optional<EdgeService::Profile> EdgeService::ReadProfile(
+    const GURL& origin,
+    std::optional<std::string> encoded) {
+  if (!encoded || encoded->size() > kMaxProfileBytes) {
+    return std::nullopt;
+  }
+  auto fields = base::JSONReader::ReadDict(*encoded, base::JSON_PARSE_RFC);
+  if (!fields || fields->FindInt("schema_version") != 1) {
+    return std::nullopt;
+  }
+  const std::string* stored_origin = fields->FindString("origin");
+  const std::string* device = fields->FindString("device_id");
+  const std::string* workspace = fields->FindString("workspace");
+  const std::string* bearer = fields->FindString("token");
+  const std::string* principal = fields->FindString("principal");
+  const std::string* label = fields->FindString("label");
+  if (!stored_origin ||
+      *stored_origin != url::Origin::Create(origin).Serialize() ||
+      !ValidHeaderValue(device, 160) || !workspace || workspace->empty() ||
+      workspace->size() > 160 || !ValidHeaderValue(bearer, 4096) ||
+      !principal || principal->empty() || !label || label->empty()) {
+    return std::nullopt;
+  }
+  Profile profile{*device, *workspace, *bearer, {}, {}};
+  if (const auto* outer = fields->Find("cloudflare_access");
+      outer && !outer->is_none()) {
+    const auto* access = outer->GetIfDict();
+    if (!access) {
+      return std::nullopt;
+    }
+    const std::string* id = access->FindString("client_id");
+    const std::string* secret = access->FindString("client_secret");
+    if (!ValidHeaderValue(id, 4096) || !ValidHeaderValue(secret, 4096)) {
+      return std::nullopt;
+    }
+    profile.access_id = *id;
+    profile.access_secret = *secret;
+  }
+  return profile;
+}
+
+void EdgeService::OnOwnership(uint64_t revision, EdgeOwnershipAttempt attempt) {
+  ownership_pending_ = false;
+  if (!configuration_ || revision != settings_revision_) {
+    attempt.lease.reset();
+    AcquireOwnership();
+    return;
+  }
+  if (!attempt.lease.is_valid()) {
+    // A previous credential operation can still be holding our old lease.
+    // Retry only while the marker selects the browser. Acquisition checks
+    // the marker again before any credential read.
+    if (attempt.browser_selected) {
+      ownership_retry_.Start(FROM_HERE, kOwnershipRetryDelay, this,
+                             &EdgeService::AcquireOwnership);
+    }
+    return;
+  }
+  ownership_ = base::MakeRefCounted<OwnershipLease>(std::move(attempt.lease));
+  credential_operation_pending_ = true;
+  credentials_->ReadAuthorizedEdgeProfile(
+      configuration_->origin,
+      base::BindOnce(&EdgeService::OnProfile, weak_factory_.GetWeakPtr(),
+                     revision));
+}
+
+void EdgeService::OnProfile(uint64_t revision,
+                            std::optional<std::string> encoded) {
+  if (revision != settings_revision_ || !configuration_) {
+    return;
+  }
+  credential_operation_pending_ = false;
+  profile_ = ReadProfile(configuration_->origin, std::move(encoded));
+  if (!profile_) {
+    status_message_ = "Authorize Keychain access or enroll this browser.";
+    return;
+  }
+  status_message_ = {};
+  UpdateCapabilities();
+  Connect();
+}
+
+void EdgeService::Connect() {
+  if (!configuration_ || !profile_ || !ownership_ || socket_) {
+    return;
+  }
+  GURL::Replacements replacements;
+  replacements.SetSchemeStr(url::kWssScheme);
+  replacements.SetPathStr("/api/magician/v2/edge/bridge");
+  const GURL url = configuration_->origin.ReplaceComponents(replacements);
+  socket_ = std::make_unique<streaming_client::StreamingWebSocketClient>(
+      url, context_, kEdgeTraffic,
+      static_cast<streaming_client::StreamingWebSocketClient::Delegate*>(this),
+      streaming_client::StreamingWebSocketClient::WireFormat::kJson);
+  handshake_timeout_.Start(FROM_HERE, kHandshakeTimeout, this,
+                           &EdgeService::Disconnect);
+  socket_->Connect();
+}
+
+void EdgeService::Send(std::string message) {
+  if (socket_ && !closing_ && !message.empty()) {
+    socket_->Send(std::vector<uint8_t>(message.begin(), message.end()));
+  }
+}
+
+void EdgeService::OnConnected() {
+  Send(EncodeHello(profile_->device_id, profile_->workspace,
+                   version_info::GetVersionNumber(),
+                   base::Uuid::GenerateRandomV4().AsLowercaseString(),
+                   capabilities_));
+}
+
+void EdgeService::OnMessage(std::vector<uint8_t> frame) {
+  if (closing_) {
+    return;
+  }
+  if (frame.empty()) {
+    Disconnect();
+    return;
+  }
+  std::string_view text(reinterpret_cast<const char*>(frame.data()),
+                        frame.size());
+  auto message = DecodeServerMessage(text, UnixMillis());
+  if (!message ||
+      (session_.has_value() == std::holds_alternative<Session>(*message))) {
+    Disconnect();
+    return;
+  }
+  if (auto* accepted = std::get_if<Session>(&*message)) {
+    session_ = std::move(*accepted);
+    handshake_timeout_.Stop();
+    backoff_ = base::Seconds(2);
+    heartbeat_.Start(
+        FROM_HERE, base::Milliseconds(session_->heartbeat_ms),
+        base::BindRepeating(
+            [](EdgeService* service) {
+              service->Send(EncodeHeartbeat(*service->session_, UnixMillis()));
+            },
+            base::Unretained(this)));
+  } else if (auto* invoke = std::get_if<Invocation>(&*message)) {
+    OnInvoke(std::move(*invoke));
+  } else {
+    const auto& cancel = std::get<Cancellation>(*message);
+    if (cancel.session_id == session_->id &&
+        cancel.session_generation == session_->generation) {
+      calls_.erase(cancel.request_id);
+    } else {
+      Disconnect();
+    }
+  }
+}
+
+void EdgeService::OnInvoke(Invocation invocation) {
+  if (invocation.session_id != session_->id ||
+      invocation.session_generation != session_->generation ||
+      calls_.contains(invocation.request_id)) {
+    Disconnect();
+    return;
+  }
+  const auto capability = std::ranges::find(
+      capabilities_, invocation.capability, &Capability::name);
+  if (capability == capabilities_.end() ||
+      !CanDispatch(invocation, *session_, profile_->device_id,
+                   profile_->workspace, *capability)) {
+    Send(EncodeResult(invocation, std::nullopt, "host_capability_unavailable"));
+    return;
+  }
+  if (calls_.size() >= static_cast<size_t>(session_->max_in_flight) ||
+      std::ranges::count_if(calls_, [&](const auto& entry) {
+        return entry.second.invocation.capability == invocation.capability;
+      }) >= capability->max_in_flight) {
+    Send(EncodeResult(invocation, std::nullopt, "host_capacity_reached"));
+    return;
+  }
+  std::string request_id = invocation.request_id;
+  auto request = std::make_unique<HostRequest>(
+      host_factory_, base::BindOnce(&EdgeService::OnHostReply,
+                                    weak_factory_.GetWeakPtr(), request_id));
+  auto& call = calls_
+                   .emplace(std::move(request_id),
+                            Call{std::move(invocation), std::move(request)})
+                   .first->second;
+  call.request->Start(configuration_->runtime_root, call.invocation);
+}
+
+void EdgeService::OnHostReply(std::string request_id,
+                              std::optional<base::Value> payload,
+                              std::string error_code) {
+  auto it = calls_.find(request_id);
+  if (it == calls_.end()) {
+    return;
+  }
+  auto message =
+      EncodeResult(it->second.invocation, std::move(payload), error_code);
+  calls_.erase(it);
+  Send(std::move(message));
+}
+
+void EdgeService::UpdateCapabilities() {
+  ++capability_generation_;
+  capabilities_.clear();
+  std::vector<std::string> operations;
+  for (const auto& operation : configuration_->cua_operations) {
+    if (IsOperationToken(operation) && operation != "." && operation != ".." &&
+        std::ranges::find(operations, operation) == operations.end()) {
+      operations.push_back(operation);
+      if (operations.size() == 64) {
+        break;
+      }
+    }
+  }
+  if (!operations.empty()) {
+    capabilities_.push_back(
+        Capability{std::string(kCua), capability_generation_,
+                   std::move(operations), 256 * 1024, 8 * 1024 * 1024, 1});
+  }
+  if (configuration_->messages_available) {
+    capabilities_.push_back(Capability{std::string(kMessages),
+                                       capability_generation_,
+                                       {"query"},
+                                       64 * 1024,
+                                       2 * 1024 * 1024,
+                                       2});
+  }
+  calls_.clear();
+  if (session_) {
+    Send(EncodeCapabilityUpdate(*session_, capabilities_));
+  } else if (socket_) {
+    // A hello already queued may name the old manifest.
+    ResetConnection();
+    Connect();
+  }
+}
+
+void EdgeService::Disconnect() {
+  if (closing_) {
+    return;
+  }
+  closing_ = true;
+  calls_.clear();
+  heartbeat_.Stop();
+  handshake_timeout_.Stop();
+  // The transport invokes its delegate synchronously. Dispose of it after
+  // returning from the callback.
+  base::SequencedTaskRunner::GetCurrentDefault()->PostTask(
+      FROM_HERE, base::BindOnce(&EdgeService::OnClosed,
+                                weak_factory_.GetWeakPtr(), attempt_));
+}
+
+void EdgeService::OnClosed(uint64_t attempt) {
+  if (attempt != attempt_ || !socket_) {
+    return;
+  }
+  LOG(WARNING) << "Magican Edge disconnected";
+  ResetConnection();
+  reconnect_.Start(FROM_HERE, backoff_, this, &EdgeService::Connect);
+  backoff_ = std::min(kMaxBackoff, backoff_ * 2);
+}
+
+void EdgeService::ResetConnection() {
+  ++attempt_;
+  handshake_timeout_.Stop();
+  heartbeat_.Stop();
+  calls_.clear();
+  session_.reset();
+  socket_.reset();
+  closing_ = false;
+}
+
+void EdgeService::OnConnectionError(const std::string&, int, int) {
+  Disconnect();
+}
+
+void EdgeService::OnDropChannel(bool,
+                                uint16_t,
+                                const std::string&,
+                                std::optional<base::TimeDelta>) {
+  Disconnect();
+}
+
+void EdgeService::OnError(const std::string&) {
+  Disconnect();
+}
+
+void EdgeService::OnClose() {
+  Disconnect();
+}
+
+std::vector<network::mojom::HttpHeaderPtr> EdgeService::GetAdditionalHeaders() {
+  std::vector<network::mojom::HttpHeaderPtr> headers;
+  headers.push_back(network::mojom::HttpHeader::New(
+      "authorization", base::StrCat({"Bearer ", profile_->bearer})));
+  headers.push_back(network::mojom::HttpHeader::New("x-magician-device-id",
+                                                    profile_->device_id));
+  headers.push_back(network::mojom::HttpHeader::New(
+      "x-magician-app-version", std::string(version_info::GetVersionNumber())));
+  if (!profile_->access_id.empty()) {
+    headers.push_back(network::mojom::HttpHeader::New("cf-access-client-id",
+                                                      profile_->access_id));
+    headers.push_back(network::mojom::HttpHeader::New("cf-access-client-secret",
+                                                      profile_->access_secret));
+  }
+  return headers;
+}
+
+std::unique_ptr<EdgeService> CreateEdgeServiceForProfile(
+    Profile& profile,
+    EdgeCredentialReader& credentials) {
+  if (!profile.IsRegularProfile() || profile.IsOffTheRecord()) {
+    return nullptr;
+  }
+  return std::make_unique<EdgeService>(
+      credentials,
+      base::BindRepeating(
+          [](Profile* current) {
+            return current->GetDefaultStoragePartition()->GetNetworkContext();
+          },
+          base::Unretained(&profile)),
+      profile.GetDefaultStoragePartition()
+          ->GetURLLoaderFactoryForBrowserProcess());
+}
+
+}  // namespace magican::edge

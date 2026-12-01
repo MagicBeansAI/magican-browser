@@ -1,0 +1,300 @@
+// Copyright 2026 The Chromium Authors
+// Use of this source code is governed by a BSD-style license that can be
+// found in the LICENSE file.
+
+#include "chrome/browser/magican/apps_owner/private_cua_daemon.h"
+
+#include <fcntl.h>
+#include <mach/message.h>
+#include <poll.h>
+#include <sys/socket.h>
+#include <sys/stat.h>
+#include <sys/un.h>
+#include <unistd.h>
+
+#include <algorithm>
+#include <array>
+#include <cerrno>
+#include <utility>
+
+#include "base/apple/foundation_util.h"
+#include "base/command_line.h"
+#include "base/containers/span.h"
+#include "base/files/file_util.h"
+#include "base/posix/eintr_wrapper.h"
+#include "base/process/kill.h"
+#include "base/process/launch.h"
+#include "base/threading/scoped_blocking_call.h"
+#include "chrome/browser/magican/apps_owner/cua_artifact.h"
+
+namespace magican::apps_owner {
+namespace {
+
+constexpr char kPrivateRun[] = "cua-run";
+constexpr char kSocket[] = "d.sock";
+constexpr char kPidFile[] = "d.pid";
+constexpr char kHostBundle[] = "ai.magicbeans.magican";
+constexpr auto kMaxStartup = base::Seconds(8);
+constexpr auto kReadyInterval = base::Milliseconds(150);
+
+using base::apple::ScopedCFTypeRef;
+
+ScopedCFTypeRef<CFDataRef> CopyCdhash(SecStaticCodeRef code) {
+  ScopedCFTypeRef<CFDictionaryRef> signature;
+  if (SecCodeCopySigningInformation(code, kSecCSSigningInformation,
+                                    signature.InitializeInto()) !=
+      errSecSuccess) {
+    return {};
+  }
+  CFDataRef hash = base::apple::CFCast<CFDataRef>(
+      CFDictionaryGetValue(signature.get(), kSecCodeInfoUnique));
+  return ScopedCFTypeRef<CFDataRef>(hash, base::scoped_policy::RETAIN);
+}
+
+bool AddressFor(const base::FilePath& path, sockaddr_un& address) {
+  address.sun_family = AF_UNIX;
+  if (path.value().size() >= sizeof(address.sun_path)) {
+    return false;
+  }
+  auto bytes = base::span(address.sun_path);
+  bytes.first(path.value().size()).copy_from(base::span(path.value()));
+  return true;
+}
+
+base::ScopedFD Connect(const base::FilePath& path,
+                       int* connect_error = nullptr) {
+  sockaddr_un address = {};
+  if (!AddressFor(path, address)) {
+    return {};
+  }
+  base::ScopedFD socket(HANDLE_EINTR(::socket(AF_UNIX, SOCK_STREAM, 0)));
+  if (!socket.is_valid() ||
+      HANDLE_EINTR(fcntl(socket.get(), F_SETFD, FD_CLOEXEC)) < 0 ||
+      HANDLE_EINTR(fcntl(socket.get(), F_SETFL, O_NONBLOCK)) < 0) {
+    return {};
+  }
+  const int ignore_sigpipe = 1;
+  if (setsockopt(socket.get(), SOL_SOCKET, SO_NOSIGPIPE, &ignore_sigpipe,
+                 sizeof(ignore_sigpipe)) != 0) {
+    return {};
+  }
+  if (HANDLE_EINTR(connect(socket.get(),
+                           reinterpret_cast<const sockaddr*>(&address),
+                           sizeof(address))) != 0) {
+    if (connect_error) {
+      *connect_error = errno;
+    }
+    return {};
+  }
+  return socket;
+}
+
+bool RemoveStaleSocket(const base::FilePath& path) {
+  struct stat info = {};
+  if (HANDLE_EINTR(lstat(path.value().c_str(), &info)) != 0) {
+    return errno == ENOENT;
+  }
+  // A live peer, including one not owned by this process, is not removed.
+  int connect_error = 0;
+  if (!S_ISSOCK(info.st_mode) || info.st_uid != geteuid() ||
+      Connect(path, &connect_error).is_valid() ||
+      connect_error != ECONNREFUSED) {
+    return false;
+  }
+  return HANDLE_EINTR(unlink(path.value().c_str())) == 0;
+}
+
+}  // namespace
+
+PrivateCuaDaemon::PrivateCuaDaemon(
+    base::ScopedFD lease,
+    base::Process process,
+    base::ScopedFD liveness,
+    base::FilePath socket,
+    ScopedCFTypeRef<SecRequirementRef> requirement,
+    ScopedCFTypeRef<CFDataRef> cdhash)
+    : lease_(std::move(lease)),
+      process_(std::move(process)),
+      liveness_(std::move(liveness)),
+      socket_(std::move(socket)),
+      requirement_(std::move(requirement)),
+      cdhash_(std::move(cdhash)) {}
+
+PrivateCuaDaemon::~PrivateCuaDaemon() {
+  liveness_.reset();
+  if (process_.IsValid() &&
+      !process_.WaitForExitWithTimeout(base::TimeDelta(), nullptr)) {
+    process_.Terminate(/*exit_code=*/1, /*wait=*/false);
+    base::EnsureProcessTerminated(std::move(process_));
+  }
+}
+
+bool PrivateCuaDaemon::PeerMatches(int fd,
+                                   base::ProcessId child,
+                                   SecRequirementRef requirement,
+                                   CFDataRef cdhash) {
+  uid_t uid = 0;
+  gid_t gid = 0;
+  pid_t pid = 0;
+  socklen_t length = sizeof(pid);
+  if (getpeereid(fd, &uid, &gid) != 0 || uid != geteuid() ||
+      getsockopt(fd, SOL_LOCAL, LOCAL_PEERPID, &pid, &length) != 0 ||
+      length != sizeof(pid) || pid != child) {
+    return false;
+  }
+  audit_token_t token = {};
+  length = sizeof(token);
+  if (getsockopt(fd, SOL_LOCAL, LOCAL_PEERTOKEN, &token, &length) != 0 ||
+      length != sizeof(token)) {
+    return false;
+  }
+  const auto token_bytes = base::byte_span_from_ref(token);
+  ScopedCFTypeRef<CFDataRef> token_data(
+      CFDataCreate(nullptr, token_bytes.data(), token_bytes.size()));
+  if (!token_data) {
+    return false;
+  }
+  std::array<const void*, 1> key = {kSecGuestAttributeAudit};
+  std::array<const void*, 1> value = {token_data.get()};
+  ScopedCFTypeRef<CFDictionaryRef> attributes(CFDictionaryCreate(
+      nullptr, key.data(), value.data(), static_cast<CFIndex>(key.size()),
+      &kCFTypeDictionaryKeyCallBacks, &kCFTypeDictionaryValueCallBacks));
+  ScopedCFTypeRef<SecCodeRef> guest;
+  if (!attributes ||
+      SecCodeCopyGuestWithAttributes(nullptr, attributes.get(),
+                                     kSecCSDefaultFlags,
+                                     guest.InitializeInto()) != errSecSuccess ||
+      SecCodeCheckValidity(guest.get(), kSecCSNoNetworkAccess, requirement) !=
+          errSecSuccess) {
+    return false;
+  }
+  ScopedCFTypeRef<SecStaticCodeRef> image;
+  if (SecCodeCopyStaticCode(guest.get(), kSecCSDefaultFlags,
+                            image.InitializeInto()) != errSecSuccess) {
+    return false;
+  }
+  const auto actual = CopyCdhash(image.get());
+  return actual && CFEqual(actual.get(), cdhash);
+}
+
+base::ScopedFD PrivateCuaDaemon::ConnectVerified() const {
+  auto socket = Connect(socket_);
+  if (!socket.is_valid() || !PeerMatches(socket.get(), process_.Pid(),
+                                         requirement_.get(), cdhash_.get())) {
+    return {};
+  }
+  return socket;
+}
+
+base::expected<std::unique_ptr<PrivateCuaDaemon>, StoreError>
+PrivateCuaDaemon::Start(const OwnerStore& owner,
+                        const base::FilePath& staged_executable,
+                        std::string_view approved_digest,
+                        base::TimeTicks permit_deadline,
+                        int wake_fd) {
+  base::ScopedBlockingCall blocking(FROM_HERE, base::BlockingType::MAY_BLOCK);
+  const auto pinned =
+      VerifyCuaArtifact(owner, staged_executable, approved_digest);
+  if (!pinned) {
+    return base::unexpected(pinned.error());
+  }
+  const auto url = base::apple::FilePathToCFURL(pinned->artifact);
+  ScopedCFTypeRef<SecStaticCodeRef> code;
+  ScopedCFTypeRef<SecRequirementRef> requirement;
+  if (!url ||
+      SecStaticCodeCreateWithPath(url.get(), kSecCSDefaultFlags,
+                                  code.InitializeInto()) != errSecSuccess ||
+      SecStaticCodeCheckValidity(code.get(),
+                                 kSecCSStrictValidate | kSecCSNoNetworkAccess,
+                                 nullptr) != errSecSuccess ||
+      SecCodeCopyDesignatedRequirement(code.get(), kSecCSDefaultFlags,
+                                       requirement.InitializeInto()) !=
+          errSecSuccess) {
+    return base::unexpected(StoreError::kInvalid);
+  }
+  auto cdhash = CopyCdhash(code.get());
+  if (!cdhash) {
+    return base::unexpected(StoreError::kInvalid);
+  }
+  auto dir = owner.app_data().OpenPrivateChild(kPrivateRun, /*create=*/true);
+  if (!dir) {
+    return base::unexpected(dir.error());
+  }
+  const auto directory = dir->CanonicalPath();
+  if (!directory) {
+    return base::unexpected(directory.error());
+  }
+  const auto socket_path = directory->AppendASCII(kSocket);
+  const auto pid_file = directory->AppendASCII(kPidFile);
+  sockaddr_un address = {};
+  auto lease = owner.HoldLease();
+  if (!lease.is_valid() || !AddressFor(socket_path, address) ||
+      !RemoveStaleSocket(socket_path)) {
+    return base::unexpected(StoreError::kUnavailable);
+  }
+
+  const auto end =
+      std::min(permit_deadline, base::TimeTicks::Now() + kMaxStartup);
+  pollfd wake = {wake_fd, POLLIN, 0};
+  if (base::TimeTicks::Now() >= end || HANDLE_EINTR(poll(&wake, 1, 0)) != 0) {
+    return base::unexpected(StoreError::kUnavailable);
+  }
+  base::ScopedFD read_end;
+  base::ScopedFD write_end;
+  base::ScopedFD discard(HANDLE_EINTR(open("/dev/null", O_RDWR | O_CLOEXEC)));
+  if (!discard.is_valid() || !base::CreatePipe(&read_end, &write_end)) {
+    return base::unexpected(StoreError::kUnavailable);
+  }
+  base::CommandLine command(pinned->executable);
+  for (const char* argument :
+       {"serve", "--embedded", "--no-overlay", "--socket"}) {
+    command.AppendArg(argument);
+  }
+  command.AppendArgPath(socket_path);
+  command.AppendArg("--pid-file");
+  command.AppendArgPath(pid_file);
+  command.AppendArg("--host-bundle-id");
+  command.AppendArg(kHostBundle);
+  command.AppendArg("--permission-mode");
+  command.AppendArg("standard");
+  base::LaunchOptions launch;
+  launch.clear_environment = true;
+  launch.environment = {
+      {"LANG", "C"},
+      {"LC_ALL", "C"},
+      {"CUA_DRIVER_RS_TELEMETRY_ENABLED", "0"},
+      {"CUA_DRIVER_EMBEDDED", "1"},
+      {"CUA_DRIVER_PARENT_LIVENESS_STDIN", "1"},
+  };
+  launch.fds_to_remap = {{read_end.get(), STDIN_FILENO},
+                         {discard.get(), STDOUT_FILENO},
+                         {discard.get(), STDERR_FILENO}};
+  auto process = base::LaunchProcess(command, launch);
+  if (!process.IsValid()) {
+    return base::unexpected(StoreError::kUnavailable);
+  }
+  read_end.reset();
+  auto daemon = std::unique_ptr<PrivateCuaDaemon>(new PrivateCuaDaemon(
+      std::move(lease), std::move(process), std::move(write_end), socket_path,
+      std::move(requirement), std::move(cdhash)));
+  while (base::TimeTicks::Now() < end) {
+    if (HANDLE_EINTR(poll(&wake, 1, 0)) != 0) {
+      break;
+    }
+    if (daemon->ConnectVerified().is_valid()) {
+      return base::ok(std::move(daemon));
+    }
+    const auto remaining = end - base::TimeTicks::Now();
+    if (!remaining.is_positive()) {
+      break;
+    }
+    if (poll(&wake, 1,
+             static_cast<int>(std::min(remaining, kReadyInterval)
+                                  .InMillisecondsRoundedUp())) != 0) {
+      break;
+    }
+  }
+  return base::unexpected(StoreError::kUnavailable);
+}
+
+}  // namespace magican::apps_owner

@@ -100,7 +100,10 @@ source_set("configs") {
   ]
 
   if (is_mac) {
-    deps += [ "//chrome/browser/magican/settings_ui" ]
+    deps += [
+      "//chrome/browser/magican/edge",
+      "//chrome/browser/magican/settings_ui",
+    ]
   }
 
   if (is_win || is_chromeos) {

@@ -5,12 +5,15 @@
 #include <string>
 #include <string_view>
 
+#include "base/command_line.h"
 #include "base/files/file_path.h"
 #include "base/files/file_util.h"
 #include "base/files/scoped_temp_dir.h"
 #include "base/strings/strcat.h"
 #include "chrome/browser/magican/host/forward_table.h"
 #include "chrome/browser/magican/host/host_gateway_request.h"
+#include "chrome/browser/magican/host/host_group3.h"
+#include "chrome/browser/magican/host/host_group4.h"
 #include "chrome/browser/magican/host/token_files.h"
 #include "chrome/browser/magican/settings/settings_document.h"
 #include "testing/gtest/include/gtest/gtest.h"
@@ -143,6 +146,60 @@ TEST(HostGatewayTest, PreservesExactExemptionsAndBothMessagesHeaders) {
                   "x-magician-imessage-token: messages\r\n\r\n"));
   EXPECT_FALSE(IsCheckedHostRoute("GET", "/health"));
   EXPECT_FALSE(IsCheckedHostRoute("POST", "/host/imessage/query"));
+}
+
+TEST(HostGatewayTest, NativeGroup3ValidationKeepsRoutesForwarded) {
+  EXPECT_FALSE(IsCheckedHostRoute("GET", "/host/imessage/status"));
+  EXPECT_FALSE(ReplyForHostGroup3("POST", "/host/imessage/status", {}));
+  EXPECT_FALSE(ReplyForHostGroup3("GET", "/health", {}));
+
+  const auto query = ReplyForHostGroup3("POST", "/host/imessage/query",
+                                        R"({"sql":"","timeout_secs":0})");
+  ASSERT_TRUE(query);
+  EXPECT_EQ(400, query->status);
+  for (const char* path : {"/host/reminders/create", "/host/screen/capture",
+                           "/host/applescript"}) {
+    SCOPED_TRACE(path);
+    const auto reply = ReplyForHostGroup3("POST", path, "invalid JSON");
+    ASSERT_TRUE(reply);
+    EXPECT_EQ(500, reply->status);
+    EXPECT_FALSE(IsCheckedHostRoute("POST", path));
+  }
+}
+
+TEST(HostGatewayTest, MessagesStatusReflectsOnlyTheOwnersGrant) {
+  EXPECT_EQ(200, MessagesStatusReply("granted").status);
+  EXPECT_EQ(R"({"readable":true})", MessagesStatusReply("granted").body);
+  EXPECT_EQ(R"({"readable":false})", MessagesStatusReply("missing").body);
+  EXPECT_EQ(R"({"readable":null})", MessagesStatusReply("unknown").body);
+}
+
+TEST(HostGatewayTest, ReminderCommandKeepsOptionsAndDataInOrder) {
+  const auto command = MakeReminderCommand("-meeting", "--notes", "2026-12-02");
+  const auto& args = command.argv();
+  ASSERT_EQ(9u, args.size());
+  EXPECT_EQ("/usr/bin/osascript", args[0]);
+  EXPECT_EQ("-l", args[1]);
+  EXPECT_EQ("JavaScript", args[2]);
+  EXPECT_EQ("-e", args[3]);
+  EXPECT_NE(std::string::npos, args[4].find("function run(argv)"));
+  EXPECT_EQ("--", args[5]);
+  EXPECT_EQ("-meeting", args[6]);
+  EXPECT_EQ("--notes", args[7]);
+  EXPECT_EQ("2026-12-02", args[8]);
+}
+
+TEST(HostGatewayTest, LegacyAxStaysForwardedAndRejectsInvalidInput) {
+  EXPECT_FALSE(ReplyForHostGroup4("GET", "/host/ax/status", {}));
+  EXPECT_FALSE(ReplyForHostGroup4("POST", "/host/apps/macos/action", "{}"));
+  EXPECT_FALSE(IsCheckedHostRoute("POST", "/host/ax/status"));
+  EXPECT_FALSE(IsCheckedHostRoute("POST", "/host/ax/click"));
+  const auto invalid_path = ReplyForHostGroup4("POST", "/host/ax/-opt", "{}");
+  ASSERT_TRUE(invalid_path);
+  EXPECT_EQ(500, invalid_path->status);
+  const auto invalid_body = ReplyForHostGroup4("POST", "/host/ax/click", "[]");
+  ASSERT_TRUE(invalid_body);
+  EXPECT_EQ(500, invalid_body->status);
 }
 
 TEST(HostGatewayTest, RuntimeRootComesFromDecodedSettings) {

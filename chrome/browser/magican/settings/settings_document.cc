@@ -706,7 +706,11 @@ std::optional<std::string> ReadSettingsEngineUrl(std::string_view on_disk) {
   return base::StrCat({"http://127.0.0.1:", base::NumberToString(number)});
 }
 
-std::string ReadRuntimeRoot(std::string_view on_disk) {
+namespace {
+
+std::string ReadStringField(std::string_view on_disk,
+                            std::string_view section,
+                            std::string_view key) {
   if (on_disk.size() > kMaxSettingsDocumentBytes) {
     return {};
   }
@@ -714,11 +718,28 @@ std::string ReadRuntimeRoot(std::string_view on_disk) {
   if (!doc || DuplicateFields(*doc) || DisallowedApiKeysShape(*doc)) {
     return {};
   }
-  const Assignment* root = FindField(*doc, "general", "runtime_root");
-  if (!root || !root->is_string || root->decoded.find('\0') != std::string::npos) {
+  if (FindKey(*doc, "", section) ||
+      std::ranges::any_of(doc->sections, [section](const Section& table) {
+        return table.array_table && table.name == section;
+      })) {
     return {};
   }
-  return root->decoded;
+  const Assignment* value = FindField(*doc, section, key);
+  if (!value || !value->is_string ||
+      value->decoded.find('\0') != std::string::npos) {
+    return {};
+  }
+  return value->decoded;
+}
+
+}  // namespace
+
+std::string ReadRuntimeRoot(std::string_view on_disk) {
+  return ReadStringField(on_disk, "general", "runtime_root");
+}
+
+std::string ReadEngineBaseUrl(std::string_view on_disk) {
+  return ReadStringField(on_disk, "network", "engine_base_url");
 }
 
 base::expected<DocumentResult, DocumentError> ApplySetSettings(

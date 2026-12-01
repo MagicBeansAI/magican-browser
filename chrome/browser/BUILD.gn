@@ -1670,6 +1670,9 @@ source_set("core") {
       "//chrome/browser/magican/settings",
     ]
   }
+  if (is_mac) {
+    deps += [ "//chrome/browser/magican/edge" ]
+  }
 
   # Credential socket is macOS only. It is not the :3017 host gateway.
   if (is_mac) {
@@ -5370,6 +5373,7 @@ if (!is_android) {
         ":chrome_browser_application_mac",
         "//chrome/browser/apps/platform_apps:browser_test_support",
         "//chrome/browser/bookmarks:test_support",
+        "//chrome/browser/magican/edge",
         "//chrome/browser/prefs",
         "//chrome/browser/shortcuts",
         "//chrome/browser/ui/startup",

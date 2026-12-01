@@ -30,6 +30,10 @@
 #include "chrome/browser/external_protocol/constants.h"
 #include "chrome/browser/external_protocol/features.h"
 #include "chrome/browser/platform_util.h"
+#if BUILDFLAG(IS_MAC)
+#include "chrome/browser/magican/edge/edge_browser.h"
+#include "content/public/browser/page_navigator.h"
+#endif
 #include "chrome/browser/profiles/profile.h"
 #include "chrome/common/pref_names.h"
 #include "chrome/common/url_constants.h"
@@ -103,7 +107,8 @@ constexpr auto kDeniedSchemes = base::MakeFixedFlatSet<std::string_view>({
 
 std::string ExternalProtocolUrlForDiagnostics(const GURL& url) {
   // Magican Desktop links can carry one-time enrollment credentials.
-  if (url.SchemeIs(chrome::kMagicanDesktopScheme)) {
+  if (url.SchemeIs(chrome::kMagicanScheme) ||
+      url.SchemeIs(chrome::kMagicanDesktopScheme)) {
     return base::StrCat({url.scheme(), ":"});
   }
   return url.possibly_invalid_spec();
@@ -574,6 +579,29 @@ void ExternalProtocolHandler::LaunchUrl(
   }
 
   g_accept_requests = false;
+
+#if BUILDFLAG(IS_MAC)
+  if (profile && web_contents && !g_external_protocol_handler_delegate) {
+    const auto* initiator = initiator_document.AsRenderFrameHostIfValid();
+    const bool trusted_view = has_user_gesture && !is_in_fenced_frame_tree &&
+                              initiator &&
+                              initiator == web_contents->GetPrimaryMainFrame();
+    const auto route = magican::edge::RouteEdgeEnrollmentFromPage(
+        *profile, url, trusted_view ? base::OptionalToPtr(initiating_origin)
+                                    : nullptr);
+    if (route == magican::edge::PageEnrollmentRoute::kShowSetup) {
+      web_contents->OpenURL(
+          content::OpenURLParams(
+              GURL(magican::edge::kEdgeSettingsUrl), content::Referrer(),
+              WindowOpenDisposition::NEW_FOREGROUND_TAB,
+              ui::PAGE_TRANSITION_AUTO_TOPLEVEL, false),
+          {});
+    }
+    if (route != magican::edge::PageEnrollmentRoute::kPassThrough) {
+      return;
+    }
+  }
+#endif
 
   // Shell integration code below doesn't work on Android - default handler
   // checks are instead handled through the InterceptNavigationDelegate. See

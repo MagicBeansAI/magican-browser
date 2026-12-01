@@ -10,11 +10,12 @@
 #include <utility>
 #include <vector>
 
-#include "base/containers/span.h"
-
 #include "base/base64.h"
+#include "base/containers/span.h"
 #include "base/json/json_reader.h"
 #include "base/json/json_writer.h"
+#include "base/strings/strcat.h"
+#include "base/strings/string_number_conversions.h"
 #include "base/strings/string_util.h"
 #include "base/values.h"
 
@@ -354,6 +355,28 @@ std::string HandleFetch(const base::DictValue& request,
   return *json;
 }
 
+std::optional<AppsOwnerOperation> ParseAppsOwnerOperation(
+    std::string_view name) {
+  constexpr std::pair<std::string_view, AppsOwnerOperation> operations[] = {
+      {"macos_pairing_propose", AppsOwnerOperation::kMacosPairingPropose},
+      {"macos_pairing_attest", AppsOwnerOperation::kMacosPairingAttest},
+      {"macos_pairing_status", AppsOwnerOperation::kMacosPairingStatus},
+      {"macos_pairing_revoke", AppsOwnerOperation::kMacosPairingRevoke},
+      {"macos_pairing_finalize", AppsOwnerOperation::kMacosPairingFinalize},
+      {"android_owner_status", AppsOwnerOperation::kAndroidOwnerStatus},
+      {"macos_action", AppsOwnerOperation::kMacosAction},
+      {"macos_cancel", AppsOwnerOperation::kMacosCancel},
+      {"macos_status", AppsOwnerOperation::kMacosStatus},
+      {"macos_stop", AppsOwnerOperation::kMacosStop},
+  };
+  for (const auto& [label, operation] : operations) {
+    if (name == label) {
+      return operation;
+    }
+  }
+  return std::nullopt;
+}
+
 // One Settings action, one item. The read may prompt. The blob is wiped
 // here and is not part of the reply.
 std::string HandleAuthorize(const base::DictValue& request,
@@ -423,23 +446,45 @@ std::string HandleAuthorize(const base::DictValue& request,
 
 }  // namespace
 
-std::string HandleCredentialPayload(std::string_view payload,
+std::optional<AppsOwnerRequest> ParseAppsOwnerRequest(base::DictValue request) {
+  const auto* op = request.FindString("op");
+  const auto* name = request.FindString("operation");
+  auto* body = request.FindString("body");
+  if (request.size() != 3 || !op || *op != "apps_owner" || !name || !body ||
+      body->size() > kMaxAppsOwnerRequestBody) {
+    return std::nullopt;
+  }
+  const auto operation = ParseAppsOwnerOperation(*name);
+  if (!operation ||
+      (body->empty() && *operation != AppsOwnerOperation::kMacosStatus &&
+       *operation != AppsOwnerOperation::kMacosStop)) {
+    return std::nullopt;
+  }
+  return AppsOwnerRequest{*operation, std::move(*body)};
+}
+
+std::string EncodeAppsOwnerReply(const AppsOwnerReply& reply) {
+  if (reply.status < 200 || reply.status > 599 ||
+      reply.body_json.size() > kMaxAppsOwnerResponseBody ||
+      !base::JSONReader::Read(reply.body_json, base::JSON_PARSE_RFC)) {
+    return ErrorJson("Native Apps owner reply invalid");
+  }
+  // Embed the exact typed JSON. This keeps signature-bearing 64-bit numbers
+  // intact and avoids granting the fetch broker a larger response cap.
+  return base::StrCat({R"({"ok":true,"status":)",
+                       base::NumberToString(reply.status), R"(,"body":)",
+                       reply.body_json, "}"});
+}
+
+std::string HandleCredentialRequest(const base::DictValue& request,
                                     SessionSource& sessions,
                                     FetchTransport& transport,
                                     TccStatusSource& tcc) {
-  if (payload.size() > kMaxRequestFrameBytes) {
-    return ErrorJson(kTooLarge);
-  }
-  std::optional<base::DictValue> request =
-      base::JSONReader::ReadDict(payload, base::JSON_PARSE_RFC);
-  if (!request) {
-    return ErrorJson(kMalformed);
-  }
-  const std::string* op = request->FindString("op");
+  const std::string* op = request.FindString("op");
   if (!op || (*op != "fetch" && *op != "status" && *op != "authorize")) {
     return ErrorJson(kMalformed);
   }
-  for (const auto [key, value] : *request) {
+  for (const auto [key, value] : request) {
     (void)value;
     if (*op == "status") {
       if (key != "op") {
@@ -454,15 +499,29 @@ std::string HandleCredentialPayload(std::string_view payload,
     }
   }
   if (*op == "status") {
-    if (request->size() != 1) {
+    if (request.size() != 1) {
       return ErrorJson(kMalformed);
     }
     return HandleStatus(tcc);
   }
   if (*op == "authorize") {
-    return HandleAuthorize(*request, sessions);
+    return HandleAuthorize(request, sessions);
   }
-  return HandleFetch(*request, sessions, transport);
+  return HandleFetch(request, sessions, transport);
+}
+
+std::string HandleCredentialPayload(std::string_view payload,
+                                    SessionSource& sessions,
+                                    FetchTransport& transport,
+                                    TccStatusSource& tcc) {
+  if (payload.size() > kMaxRequestFrameBytes) {
+    return ErrorJson(kTooLarge);
+  }
+  auto request = base::JSONReader::ReadDict(payload, base::JSON_PARSE_RFC);
+  if (!request) {
+    return ErrorJson(kMalformed);
+  }
+  return HandleCredentialRequest(*request, sessions, transport, tcc);
 }
 
 }  // namespace magican::credential
