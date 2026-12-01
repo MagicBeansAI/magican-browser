@@ -9,6 +9,7 @@
 
 #include "base/functional/bind.h"
 #include "base/logging.h"
+#include "base/time/time.h"
 #include "base/uuid.h"
 #include "base/values.h"
 #include "chrome/browser/magican/menus/contextual_assist_dom.h"
@@ -20,9 +21,23 @@ namespace magican::menus {
 
 namespace {
 
+// The extension awaited its content script with no deadline
+// (contextual_assist_menu.js:121). A deadline is still needed here, so it is
+// generous; past it the frame counts as unverified.
+constexpr base::TimeDelta kAskContextTimeout = base::Seconds(2);
+
 void OnAskContext(MenuClick click, std::optional<base::DictValue> context) {
-  std::optional<base::DictValue> payload =
-      BuildAskPayload(click, context ? &*context : nullptr);
+  // Fail closed: the menu's saved selection may come from a password field
+  // or a region the page marked private, and only the page script can tell
+  // (contextual_assist_context.js:50-56, :128-147). Without its affirmative
+  // "not secure" answer (no answer in time, a frame it cannot run in, a
+  // script error), nothing is sent.
+  if (!context || context->FindBool("secure") != false) {
+    LOG(WARNING) << "magican menus: could not confirm the field is not "
+                    "secure, so Ask sent nothing";
+    return;
+  }
+  std::optional<base::DictValue> payload = BuildAskPayload(click, &*context);
   if (!payload) {
     // A secure field, or nothing to assist with: the extension returned
     // without posting (contextual_assist_menu.js:122-124, :129).
@@ -40,7 +55,7 @@ void RunAskFromMenu(MenuClick click, content::GlobalRenderFrameHostId frame) {
   if (!host || !IsAutomationProfile(host->GetBrowserContext())) {
     return;
   }
-  RunAssistScriptInFrame(host, AssistScript::kContext, kFrameAnswerTimeout,
+  RunAssistScriptInFrame(host, AssistScript::kContext, kAskContextTimeout,
                          base::BindOnce(&OnAskContext, std::move(click)));
 }
 
