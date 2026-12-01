@@ -6,6 +6,8 @@ assert(is_mac)
 
 source_set("host") {
   sources = [
+    "app_open_bridge.cc",
+    "app_open_bridge.h",
     "forward_table.cc",
     "forward_table.h",
     "host_gateway_request.cc",
@@ -23,6 +25,9 @@ source_set("host") {
     "host_route_process.cc",
     "host_route_process.h",
     "native_route_reply.h",
+    "host_routes.cc",
+    "host_routes.h",
+    "host_routes_mac.mm",
     "token_files.cc",
     "token_files.h",
   ]
@@ -34,6 +39,11 @@ source_set("host") {
     "//chrome/browser/magican/settings:core",
     "//crypto",
   ]
+  frameworks = [
+    "ApplicationServices.framework",
+    "CoreServices.framework",
+    "IOKit.framework",
+  ]
 
   # The system SQLite exposes the progress callback omitted by Chromium's
   # build. The Messages handler needs it to interrupt a non-yielding query.
@@ -42,7 +52,10 @@ source_set("host") {
 
 source_set("unit_tests") {
   testonly = true
-  sources = [ "host_gateway_unittest.cc" ]
+  sources = [
+    "host_gateway_unittest.cc",
+    "host_routes_unittest.cc",
+  ]
   deps = [
     ":host",
     "//base",

@@ -18,13 +18,17 @@
 #include <string_view>
 #include <utility>
 
+#include "base/base_paths.h"
 #include "base/containers/span.h"
+#include "base/environment.h"
+#include "base/files/file_path.h"
 #include "base/files/file_util.h"
 #include "base/functional/bind.h"
 #include "base/functional/callback_helpers.h"
 #include "base/logging.h"
 #include "base/memory/ref_counted.h"
 #include "base/memory/scoped_refptr.h"
+#include "base/path_service.h"
 #include "base/posix/eintr_wrapper.h"
 #include "base/strings/strcat.h"
 #include "base/strings/string_number_conversions.h"
@@ -32,11 +36,14 @@
 #include "base/task/thread_pool.h"
 #include "base/threading/scoped_blocking_call.h"
 #include "base/time/time.h"
+#include "chrome/browser/magican/host/app_open_bridge.h"
 #include "chrome/browser/magican/host/forward_table.h"
 #include "chrome/browser/magican/host/host_gateway_request.h"
 #include "chrome/browser/magican/host/host_group3.h"
 #include "chrome/browser/magican/host/host_group4.h"
+#include "chrome/browser/magican/host/host_routes.h"
 #include "chrome/browser/magican/host/token_files.h"
+#include "chrome/browser/magican/settings/settings_store.h"
 
 namespace magican::host {
 namespace {
@@ -145,6 +152,29 @@ bool SendAll(int fd,
   return bytes.empty();
 }
 
+settings::RouteSettings LoadRouteSettings() {
+  std::unique_ptr<base::Environment> env = base::Environment::Create();
+  base::FilePath home;
+  if (const auto value = env->GetVar("HOME"); value && !value->empty()) {
+    const base::FilePath from_env(*value);
+    if (from_env.IsAbsolute()) {
+      home = from_env;
+    }
+  }
+  if (home.empty()) {
+    base::PathService::Get(base::DIR_HOME, &home);
+  }
+  if (home.empty() || !home.IsAbsolute()) {
+    return {};
+  }
+  const auto document =
+      settings::ReadConfigFile(settings::ConfigPathForHome(home, "macos"));
+  if (!document.has_value()) {
+    return {};
+  }
+  return settings::ReadRouteSettings(*document);
+}
+
 void SendRouteReply(int fd, int wake, const RouteReply& reply) {
   const auto head = base::StrCat(
       {"HTTP/1.1 ", base::NumberToString(reply.status), " ", reply.reason,
@@ -170,6 +200,42 @@ void SendError(int fd,
                     base::NumberToString(body.size()),
                     "\r\nConnection: close\r\n\r\n", body});
   SendAll(fd, reply, wake, base::TimeTicks::Now() + kIoDeadline);
+}
+
+void ServeChecked(int fd, int wake, std::string_view request) {
+  const auto parsed = ParseGatewayRequestHead(request);
+  if (!parsed.has_value()) {
+    return;
+  }
+  const GatewayRequestHead& head = *parsed;
+  const size_t header_end = request.find("\r\n\r\n");
+  const std::string_view body =
+      header_end == std::string_view::npos
+          ? std::string_view()
+          : request.substr(header_end + 4);
+  const settings::RouteSettings settings = LoadRouteSettings();
+  PermissionWords words;
+  // The accept loop already dropped a non-loopback peer. Probes run only
+  // for the permissions route, and only once that route is checked in.
+  if (head.method == "GET" && head.path == "/host/permissions/status") {
+    words = ReadPermissionWords(settings);
+  }
+  std::optional<RouteReply> reply = ReplyForAppOpen(
+      head.method, head.path, body, &magican::shell::OpenAppPath);
+  if (!reply) {
+    reply = ReplyForRoute(head.method, head.path, true, settings, words);
+  }
+  if (!reply) {
+    reply = ReplyForHostGroup3(head.method, head.path, body, wake);
+  }
+  if (!reply) {
+    reply = ReplyForHostGroup4(head.method, head.path, body, wake);
+  }
+  if (!reply) {
+    SendError(fd, wake, "502 Bad Gateway", "browser handler unavailable");
+    return;
+  }
+  SendRouteReply(fd, wake, *reply);
 }
 
 base::ScopedFD ConnectToDesktop(int wake, base::TimeTicks deadline) {
@@ -284,20 +350,7 @@ void ServeConnection(base::ScopedFD fd,
       break;
   }
   if (checked) {
-    const auto head = ParseGatewayRequestHead(request);
-    const auto end_of_head = request.find("\r\n\r\n");
-    if (head && end_of_head != std::string::npos) {
-      const auto body = std::string_view(request).substr(end_of_head + 4);
-      auto reply = ReplyForHostGroup3(head->method, head->path, body, wake);
-      if (!reply) {
-        reply = ReplyForHostGroup4(head->method, head->path, body, wake);
-      }
-      if (reply) {
-        SendRouteReply(fd.get(), wake, *reply);
-        return;
-      }
-    }
-    SendError(fd.get(), wake, "502 Bad Gateway", "browser handler unavailable");
+    ServeChecked(fd.get(), wake, request);
     return;
   }
   ForwardRequest(fd.get(), request, wake);
