@@ -35,6 +35,7 @@ source_set("shell") {
   deps = [
     "//chrome/browser:browser_process",
     "//chrome/browser:file_select_helper",
+    "//chrome/browser/media/webrtc",
     "//chrome/browser/profiles:profile_manager",
     "//chrome/browser/profiles/keep_alive",
     "//chrome/browser/ui/navigator",

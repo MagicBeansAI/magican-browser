@@ -15,6 +15,7 @@
 #include "base/task/sequenced_task_runner.h"
 #include "build/build_config.h"
 #include "chrome/browser/file_select_helper.h"
+#include "chrome/browser/media/webrtc/media_capture_devices_dispatcher.h"
 #include "chrome/browser/profiles/profile.h"
 #include "chrome/browser/ui/navigator/browser_navigator.h"
 #include "chrome/browser/ui/navigator/browser_navigator_params.h"
@@ -44,7 +45,8 @@ namespace {
 // panel, and capped to 90% of a small screen.
 constexpr int kStageWidth = 1000;
 constexpr int kStageHeight = 760;
-constexpr float kMaxScreenFraction = 0.9f;
+// Percent of the work area the stage may use.
+constexpr int kMaxScreenPercent = 90;
 
 // A click on the menu-bar item can take key status from the box just before
 // the click itself arrives. Within this window that click means "close".
@@ -156,7 +158,7 @@ void MagicanQuickBox::OpenInBrowser(const GURL& url) {
   NavigateParams params(profile_.get(), url, ui::PAGE_TRANSITION_LINK);
   params.disposition = WindowOpenDisposition::kNewForegroundTab;
   params.window_action = NavigateParams::WindowAction::kShowWindow;
-  Navigate(&params);
+  ::Navigate(&params);
 }
 
 void MagicanQuickBox::OnFileChooserOpened() {
@@ -195,7 +197,7 @@ content::WebContents* MagicanQuickBox::AddNewContents(
   params.disposition = WindowOpenDisposition::kNewForegroundTab;
   params.window_action = NavigateParams::WindowAction::kShowWindow;
   params.user_gesture = user_gesture;
-  Navigate(&params);
+  ::Navigate(&params);
   return nullptr;
 }
 
@@ -261,6 +263,23 @@ void MagicanQuickBox::RunFileChooser(
       base::MakeRefCounted<QuickBoxFileSelectListener>(
           weak_factory_.GetWeakPtr(), std::move(listener)),
       params);
+}
+
+void MagicanQuickBox::RequestMediaAccessPermission(
+    content::WebContents* web_contents,
+    const content::MediaStreamRequest& request,
+    content::MediaResponseCallback callback) {
+  // The composer's dictation, under the UI origin's existing permission.
+  MediaCaptureDevicesDispatcher::GetInstance()->ProcessMediaAccessRequest(
+      web_contents, request, std::move(callback), /*extension=*/nullptr);
+}
+
+bool MagicanQuickBox::CheckMediaAccessPermission(
+    content::RenderFrameHost* render_frame_host,
+    const url::Origin& security_origin,
+    blink::mojom::MediaStreamType type) {
+  return MediaCaptureDevicesDispatcher::GetInstance()
+      ->CheckMediaAccessPermission(render_frame_host, security_origin, type);
 }
 
 void MagicanQuickBox::DidFinishNavigation(
@@ -422,10 +441,10 @@ gfx::Rect MagicanQuickBox::ComputeBounds() const {
       screen ? screen->GetDisplayNearestPoint(screen->GetCursorScreenPoint())
                    .work_area()
              : gfx::Rect(kStageWidth, kStageHeight);
-  const int width = std::min(
-      kStageWidth, static_cast<int>(work_area.width() * kMaxScreenFraction));
-  const int height = std::min(
-      kStageHeight, static_cast<int>(work_area.height() * kMaxScreenFraction));
+  const int width =
+      std::min(kStageWidth, work_area.width() * kMaxScreenPercent / 100);
+  const int height =
+      std::min(kStageHeight, work_area.height() * kMaxScreenPercent / 100);
   gfx::Rect bounds(width, height);
   bounds.set_origin(gfx::Point(work_area.x() + (work_area.width() - width) / 2,
                                work_area.y() +

@@ -257,7 +257,7 @@ void MagicanShellController::OpenApp() {
                         ui::PAGE_TRANSITION_AUTO_TOPLEVEL);
   params.disposition = WindowOpenDisposition::kNewForegroundTab;
   params.window_action = NavigateParams::WindowAction::kShowWindow;
-  Navigate(&params);
+  ::Navigate(&params);
 }
 
 }  // namespace magican::shell
