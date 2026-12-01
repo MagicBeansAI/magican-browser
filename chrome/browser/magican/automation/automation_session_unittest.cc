@@ -490,6 +490,59 @@ TEST_F(MagicanAutomationSessionTest, OnlyTheControlConnectionSetsStatus) {
   EXPECT_FALSE(host_.registry().observers().GetStatus("thread-1"));
 }
 
+// Contract v1 §7.1 (C1 decision on state load): a batch write keeps the
+// lane's sites' cookies, and the reply lists what was dropped.
+TEST_F(MagicanAutomationSessionTest, BatchCookieWritesDropOtherSites) {
+  host_.AddTab(1, "https://www.example.com/");
+  host_.registry().Own("thread-1", 1);
+  host_.registry().AddSite(1, "example.com");
+  Hello("agent-browser", R"("thread-1")");
+  const std::string session_id = AttachTo("T1");
+  ChannelRecord& record = *host_.channels[0];
+  record.sent.clear();
+
+  Send(R"({"id":9,"sessionId":")" + session_id +
+       R"(","method":"Network.setCookies","params":{"cookies":[)"
+       R"({"name":"a","value":"1","domain":"example.com"},)"
+       R"({"name":"b","value":"1","domain":"bank.com"}]}})");
+  ASSERT_EQ(1u, record.sent.size());
+  const base::ListValue* sent =
+      record.sent[0].FindListByDottedPath("params.cookies");
+  ASSERT_TRUE(sent);
+  ASSERT_EQ(1u, sent->size());
+  EXPECT_EQ("a", *(*sent)[0].GetDict().FindString("name"));
+  const int wire_id = *record.sent[0].FindInt("id");
+  EXPECT_NE(9, wire_id);
+
+  received_.clear();
+  record.client->OnTabMessage(
+      record.channel,
+      R"({"id":)" + base::NumberToString(wire_id) + R"(,"result":{}})");
+  ASSERT_EQ(1u, received_.size());
+  EXPECT_EQ(9, received_[0].FindInt("id"));
+  const base::ListValue* dropped =
+      received_[0].FindListByDottedPath("result.magicanDroppedDomains");
+  ASSERT_TRUE(dropped);
+  ASSERT_EQ(1u, dropped->size());
+  EXPECT_EQ("bank.com", (*dropped)[0].GetString());
+}
+
+// A batch entirely of the lane's sites goes out under the client's id.
+TEST_F(MagicanAutomationSessionTest, BatchCookieWritesInTheLaneAreUntouched) {
+  host_.AddTab(1, "https://www.example.com/");
+  host_.registry().Own("thread-1", 1);
+  host_.registry().AddSite(1, "example.com");
+  Hello("agent-browser", R"("thread-1")");
+  const std::string session_id = AttachTo("T1");
+  ChannelRecord& record = *host_.channels[0];
+  record.sent.clear();
+  Send(R"({"id":9,"sessionId":")" + session_id +
+       R"(","method":"Network.setCookies","params":{"cookies":[)"
+       R"({"name":"a","value":"1","domain":"example.com"}]}})");
+  ASSERT_EQ(1u, record.sent.size());
+  EXPECT_EQ(9, record.sent[0].FindInt("id"));
+}
+
 // Contract v1 §4.6.
 TEST_F(MagicanAutomationSessionTest, BindTabBindsAndJoinsTheTabsSites) {
   host_.AddTab(5, "https://www.bank.com/account");

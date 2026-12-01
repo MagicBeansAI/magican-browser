@@ -154,6 +154,9 @@ class AutomationSession : public TabChannelClient {
       kFilterCookies,
       // Page.createIsolatedWorld: the new world may be named (WorldGuard).
       kAllowIsolatedWorld,
+      // A batch cookie write that dropped other sites' cookies: the reply
+      // lists them (contract v1 §7.1).
+      kListDroppedSites,
     };
     struct PendingReply {
       int client_id = 0;
@@ -161,6 +164,8 @@ class AutomationSession : public TabChannelClient {
       ReplyWork work = ReplyWork::kFilterCookies;
     };
     std::map<int, PendingReply> pending_replies;
+    // kListDroppedSites: the dropped sites, by the internal id.
+    std::map<int, std::vector<std::string>> dropped_sites;
     // URLs of requests Fetch paused on this tab, by requestId, so a response
     // override can be checked against the lane's sites (cookie scope B2).
     // Bounded: past the cap the lowest key goes, which fails closed (an

@@ -7,6 +7,7 @@
 #include <optional>
 #include <set>
 #include <string>
+#include <vector>
 
 #include "base/json/json_reader.h"
 #include "base/values.h"
@@ -104,13 +105,15 @@ TEST(MagicanCookieScopeTest, WritesMustTargetTheLanesSites) {
                    R"({"name":"a","value":"1","url":"not a url"})", Sites()));
 }
 
-TEST(MagicanCookieScopeTest, BulkWritesRefuseIfAnyCookieIsOutside) {
-  EXPECT_EQ(CookieMethodAction::kForward,
+// Contract v1 §7.1 (C1 decision on state load): a batch keeps the lane's
+// sites' cookies and drops the others; only a malformed batch is refused.
+TEST(MagicanCookieScopeTest, BulkWritesAreScoped) {
+  EXPECT_EQ(CookieMethodAction::kScopeBatch,
             Action("Network.setCookies",
                    R"({"cookies":[{"name":"a","value":"1",)"
                    R"("domain":"example.com"}]})",
                    Sites()));
-  EXPECT_EQ(CookieMethodAction::kRefuse,
+  EXPECT_EQ(CookieMethodAction::kScopeBatch,
             Action("Storage.setCookies",
                    R"({"cookies":[{"name":"a","value":"1",)"
                    R"("domain":"example.com"},{"name":"b","value":"1",)"
@@ -118,6 +121,39 @@ TEST(MagicanCookieScopeTest, BulkWritesRefuseIfAnyCookieIsOutside) {
                    Sites()));
   EXPECT_EQ(CookieMethodAction::kRefuse,
             Action("Network.setCookies", R"({"cookies":[7]})", Sites()));
+  EXPECT_EQ(CookieMethodAction::kRefuse,
+            Action("Network.setCookies",
+                   R"({"cookies":[{"name":"a","value":"1"}]})", Sites()));
+  EXPECT_EQ(CookieMethodAction::kRefuse,
+            Action("Network.setCookies",
+                   R"({"cookies":[{"name":"a","value":"1",)"
+                   R"("url":"not a url"}]})",
+                   Sites()));
+}
+
+TEST(MagicanCookieScopeTest, DropCookiesOutsideListsTheDroppedSites) {
+  std::optional<base::DictValue> params = base::JSONReader::ReadDict(
+      R"({"cookies":[{"name":"a","domain":"www.example.com"},)"
+      R"({"name":"b","domain":"bank.com"},)"
+      R"({"name":"c","url":"https://login.bank.com/"},)"
+      R"({"name":"d","url":"https://shop.com/"}]})",
+      base::JSON_PARSE_RFC);
+  ASSERT_TRUE(params);
+  EXPECT_EQ(std::vector<std::string>({"bank.com", "shop.com"}),
+            DropCookiesOutside(*params, Sites()));
+  const base::ListValue* kept = params->FindList("cookies");
+  ASSERT_TRUE(kept);
+  ASSERT_EQ(1u, kept->size());
+  EXPECT_EQ("a", *(*kept)[0].GetDict().FindString("name"));
+
+  // Nothing of the lane's: an empty batch, still forwarded.
+  std::optional<base::DictValue> none = base::JSONReader::ReadDict(
+      R"({"cookies":[{"name":"b","domain":"bank.com"}]})",
+      base::JSON_PARSE_RFC);
+  ASSERT_TRUE(none);
+  EXPECT_EQ(std::vector<std::string>({"bank.com"}),
+            DropCookiesOutside(*none, Sites()));
+  EXPECT_TRUE(none->FindList("cookies")->empty());
 }
 
 TEST(MagicanCookieScopeTest, DeletesMustNameAScopedSite) {

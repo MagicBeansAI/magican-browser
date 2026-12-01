@@ -165,6 +165,31 @@ std::optional<std::string> SiteForUrl(const GURL& url) {
   return SiteForHost(url.host());
 }
 
+std::vector<std::string> DropCookiesOutside(
+    base::DictValue& params,
+    const std::set<std::string>& sites) {
+  std::set<std::string> dropped;
+  if (base::ListValue* cookies = params.FindList("cookies")) {
+    cookies->EraseIf([&](const base::Value& cookie) {
+      std::optional<std::vector<std::string>> targets =
+          cookie.is_dict() ? TargetSites(cookie.GetDict()) : std::nullopt;
+      // ClassifyCookieMethod refused anything malformed; drop it anyway.
+      if (!targets || targets->empty()) {
+        return true;
+      }
+      bool outside = false;
+      for (const std::string& site : *targets) {
+        if (!sites.contains(site)) {
+          dropped.insert(site);
+          outside = true;
+        }
+      }
+      return outside;
+    });
+  }
+  return std::vector<std::string>(dropped.begin(), dropped.end());
+}
+
 CookieMethodDecision ClassifyCookieMethod(std::string_view method,
                                           const base::DictValue& params,
                                           const std::set<std::string>& sites) {
@@ -180,17 +205,24 @@ CookieMethodDecision ClassifyCookieMethod(std::string_view method,
       // Content refuses it too; nothing to scope.
       return {CookieMethodAction::kForward, {}};
     }
+    // A malformed cookie, or one naming no site, still refuses the batch;
+    // cookies of other sites are dropped (contract v1 §7.1).
     for (const base::Value& cookie : *cookies) {
       if (!cookie.is_dict()) {
         return Refuse(base::StrCat({method, ": invalid cookie"}));
       }
-      CookieMethodDecision decision =
-          CheckCookieTarget(cookie.GetDict(), method, sites);
-      if (decision.action == CookieMethodAction::kRefuse) {
-        return decision;
+      std::optional<std::vector<std::string>> targets =
+          TargetSites(cookie.GetDict());
+      if (!targets) {
+        return Refuse(base::StrCat({method, ": invalid cookie url"}));
+      }
+      if (targets->empty()) {
+        return Refuse(base::StrCat(
+            {method,
+             ": a scoped session must name the cookie's url or domain"}));
       }
     }
-    return {CookieMethodAction::kForward, {}};
+    return {CookieMethodAction::kScopeBatch, {}};
   }
   if (method == "Storage.clearDataForOrigin") {
     const std::string* origin = params.FindString("origin");

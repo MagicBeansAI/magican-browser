@@ -444,6 +444,18 @@ void AutomationSession::HandleSessionMessage(int id,
         attachment->pending_replies[wire_id] = {
             id, session_id, Attachment::ReplyWork::kFilterCookies};
         break;
+      case CookieMethodAction::kScopeBatch: {
+        // Contract v1 §7.1 (C1 decision on state load): the lane's sites'
+        // cookies are written, the others dropped and listed in the reply.
+        std::vector<std::string> dropped = DropCookiesOutside(params, sites);
+        if (!dropped.empty()) {
+          wire_id = next_internal_id_--;
+          attachment->pending_replies[wire_id] = {
+              id, session_id, Attachment::ReplyWork::kListDroppedSites};
+          attachment->dropped_sites[wire_id] = std::move(dropped);
+        }
+        break;
+      }
       case CookieMethodAction::kForward:
       case CookieMethodAction::kNotCookie:
         break;
@@ -1036,6 +1048,12 @@ void AutomationSession::OnTabMessage(TabChannel* channel,
       const int client_id = pending->second.client_id;
       const Attachment::ReplyWork work = pending->second.work;
       attachment->pending_replies.erase(pending);
+      std::vector<std::string> dropped_sites;
+      if (auto dropped = attachment->dropped_sites.find(*id);
+          dropped != attachment->dropped_sites.end()) {
+        dropped_sites = std::move(dropped->second);
+        attachment->dropped_sites.erase(dropped);
+      }
       if (base::DictValue* result = parsed->FindDict("result")) {
         switch (work) {
           case Attachment::ReplyWork::kFilterCookies:
@@ -1049,6 +1067,14 @@ void AutomationSession::OnTabMessage(TabChannel* channel,
             attachment->world_guard.OnIsolatedWorldCreated(session_id,
                                                            *result);
             break;
+          case Attachment::ReplyWork::kListDroppedSites: {
+            base::ListValue list;
+            for (std::string& site : dropped_sites) {
+              list.Append(std::move(site));
+            }
+            result->Set("magicanDroppedDomains", std::move(list));
+            break;
+          }
         }
       }
       parsed->Set("id", client_id);
