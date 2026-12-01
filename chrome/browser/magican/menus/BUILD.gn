@@ -35,6 +35,7 @@ source_set("menus") {
 
   public_deps = [
     "//base",
+    "//chrome/browser/magican/common",
     "//components/renderer_context_menu",
     "//content/public/browser",
     "//url",

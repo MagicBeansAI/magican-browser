@@ -5,16 +5,8 @@
 #ifndef CHROME_BROWSER_MAGICAN_MENUS_MENUS_BRIDGE_H_
 #define CHROME_BROWSER_MAGICAN_MENUS_MENUS_BRIDGE_H_
 
-#include <string_view>
-
 #include "base/files/file_path.h"
-#include "base/values.h"
-
-class Profile;
-
-namespace content {
-class BrowserContext;
-}  // namespace content
+#include "chrome/browser/magican/common/automation_link.h"
 
 // What the menus need from the browser.sock automation service, without
 // depending on it: the automation service depends on this target instead
@@ -29,41 +21,21 @@ namespace magican::menus {
 inline constexpr char kSaveSelectionToNotesEvent[] =
     "Magican.saveSelectionToNotes";
 
-// Whether the browser runs with --magican-native-automation, the switch
-// P1-core lands in chrome/common/chrome_switches.h. Off by default: no
-// native menu items and no native contextual-assist methods.
-bool IsNativeAutomationEnabled();
+// The switch, the automation profile and the control connection moved to
+// //chrome/browser/magican/common, which the page signals (P1-signals) share.
+// The names stay usable here so the menus and the automation host are
+// unchanged.
+using ::magican::AutomationLink;
+using ::magican::GetAutomationLink;
+using ::magican::IsAutomationProfile;
+using ::magican::IsNativeAutomationEnabled;
+using ::magican::SetAutomationLink;
 
 // `<data_root>/run`, the directory that holds browser.sock. The automation
 // service sets it when it starts serving, from the same path it binds the
 // socket on; it stays empty until then. UI thread.
 void SetRunDirectory(const base::FilePath& run_directory);
 base::FilePath GetRunDirectory();
-
-// What the menus need from the running automation service. The automation
-// host implements it. UI thread.
-class AutomationLink {
- public:
-  virtual ~AutomationLink() = default;
-
-  // Sends `method` with `params` to every open Magician control connection.
-  // Returns false when none is open, so nothing was sent.
-  virtual bool SendControlEvent(std::string_view method,
-                                const base::DictValue& params) = 0;
-
-  // The one profile automation works in (C2's pinned startup profile), or
-  // null while it is unloaded. The extension lived in that profile only.
-  virtual Profile* GetAutomationProfile() = 0;
-};
-
-// Registers the link. It must stay alive until it is cleared with nullptr.
-void SetAutomationLink(AutomationLink* link);
-AutomationLink* GetAutomationLink();
-
-// Whether `context` is the automation profile. False when automation is not
-// running or its profile is unloaded, so callers fail closed. Off-the-record
-// profiles are never it.
-bool IsAutomationProfile(content::BrowserContext* context);
 
 }  // namespace magican::menus
 
