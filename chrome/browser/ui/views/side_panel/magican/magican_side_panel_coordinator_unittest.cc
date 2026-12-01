@@ -4,6 +4,8 @@
 
 #include "chrome/browser/ui/views/side_panel/magican/magican_side_panel_coordinator.h"
 
+#include <string>
+
 #include "testing/gtest/include/gtest/gtest.h"
 #include "url/gurl.h"
 
@@ -146,4 +148,30 @@ TEST(MagicanSidePanelCoordinatorTest, CoalescesWithThePushInFlight) {
   EXPECT_EQ(GURL("http://127.0.0.1:3002/side-panel#tab=9"),
             MagicanSidePanelCoordinator::FragmentPushTarget(ui_origin, panel,
                                                             "tab=42", "tab=9"));
+}
+
+// Contract v1 §4.6, amendment 7: the page asks for a bind ticket with #bind
+// on the panel page, and the fragment then carries it.
+TEST(MagicanSidePanelCoordinatorTest, RecognisesTheBindTicketRequest) {
+  const GURL ui_origin("http://127.0.0.1:3002");
+  EXPECT_TRUE(MagicanSidePanelCoordinator::IsBindTicketRequest(
+      ui_origin, GURL("http://127.0.0.1:3002/side-panel#bind")));
+  EXPECT_TRUE(MagicanSidePanelCoordinator::IsBindTicketRequest(
+      ui_origin, GURL("http://127.0.0.1:3002/side-panel/#bind")));
+  EXPECT_FALSE(MagicanSidePanelCoordinator::IsBindTicketRequest(
+      ui_origin, GURL("http://127.0.0.1:3002/side-panel#tab=4")));
+  EXPECT_FALSE(MagicanSidePanelCoordinator::IsBindTicketRequest(
+      ui_origin, GURL("http://127.0.0.1:3002/login#bind")));
+  EXPECT_FALSE(MagicanSidePanelCoordinator::IsBindTicketRequest(
+      ui_origin, GURL("https://example.com/side-panel#bind")));
+}
+
+TEST(MagicanSidePanelCoordinatorTest, AppendsTheTicketOnlyToAnEligibleTab) {
+  const std::string ticket = "0123456789abcdef0123456789abcdef";
+  EXPECT_EQ("tab=42&ticket=0123456789abcdef0123456789abcdef",
+            MagicanSidePanelCoordinator::AppendBindTicket("tab=42", ticket));
+  EXPECT_EQ("tab=",
+            MagicanSidePanelCoordinator::AppendBindTicket("tab=", ticket));
+  EXPECT_EQ("tab=42",
+            MagicanSidePanelCoordinator::AppendBindTicket("tab=42", ""));
 }

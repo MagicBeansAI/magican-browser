@@ -101,6 +101,7 @@ source_set("side_panel") {
     "//chrome/browser/contextual_tasks",
     "//chrome/browser/favicon",
     "//chrome/browser/glic",
+    "//chrome/browser/magican/bind_ticket",
     "//chrome/browser/media/webrtc",
     "//chrome/browser/new_tab_page",
     "//chrome/browser/performance_manager",

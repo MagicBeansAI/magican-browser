@@ -13,7 +13,9 @@
 #include "base/strings/strcat.h"
 #include "base/strings/string_number_conversions.h"
 #include "base/task/sequenced_task_runner.h"
+#include "base/time/time.h"
 #include "chrome/browser/magican/automation/url_policy.h"
+#include "chrome/browser/magican/bind_ticket/bind_ticket_store.h"
 #include "chrome/browser/performance_manager/public/side_panel_loading_policy.h"
 #include "chrome/browser/profiles/profile.h"
 #include "chrome/browser/ui/browser_window/public/browser_window_interface.h"
@@ -31,6 +33,7 @@
 #include "content/public/browser/navigation_handle.h"
 #include "content/public/browser/navigation_throttle.h"
 #include "content/public/browser/navigation_throttle_registry.h"
+#include "content/public/browser/render_frame_host.h"
 #include "content/public/browser/web_contents.h"
 #include "content/public/browser/web_contents_delegate.h"
 #include "content/public/browser/web_contents_user_data.h"
@@ -238,6 +241,25 @@ std::optional<GURL> MagicanSidePanelCoordinator::FragmentPushTarget(
 }
 
 // static
+// static
+bool MagicanSidePanelCoordinator::IsBindTicketRequest(const GURL& ui_origin,
+                                                      const GURL& committed) {
+  return IsAllowedNavigationUrl(ui_origin, committed) &&
+         (committed.path() == kSidePanelPath ||
+          committed.path() == "/side-panel/") &&
+         committed.ref() == "bind";
+}
+
+// static
+std::string MagicanSidePanelCoordinator::AppendBindTicket(
+    std::string_view tab_fragment,
+    std::string_view ticket) {
+  if (ticket.empty() || tab_fragment == kEmptyTabFragment) {
+    return std::string(tab_fragment);
+  }
+  return base::StrCat({tab_fragment, "&ticket=", ticket});
+}
+
 std::string MagicanSidePanelCoordinator::FormatTabFragment(
     const GURL& ui_origin,
     const GURL& committed_url,
@@ -368,6 +390,21 @@ void MagicanSidePanelCoordinator::DidFinishNavigation(
   if (!navigation_handle->HasCommitted() && !own_push) {
     return;
   }
+  // The page asks for a bind ticket by moving to #bind on the user's click
+  // (contract v1 §4.6, amendment 7). Only a renderer-initiated same-document
+  // commit that still carries the user's transient activation gets one; the
+  // activation is consumed so one click mints one ticket. The re-check below
+  // then pushes #tab=<id>&ticket=<hex>, or the plain fragment without it.
+  if (navigation_handle->HasCommitted() &&
+      navigation_handle->IsSameDocument() &&
+      navigation_handle->IsRendererInitiated() &&
+      IsBindTicketRequest(GetUiOrigin(), navigation_handle->GetURL())) {
+    content::RenderFrameHost* const frame =
+        navigation_handle->GetRenderFrameHost();
+    if (frame && frame->ConsumeTransientUserActivation()) {
+      MintBindTicket();
+    }
+  }
   // Never navigate from inside DidFinishNavigation: a push that is
   // cancelled by a newer navigation finishes inside that navigation's start
   // (or inside FrameTree shutdown), and loading again there trips
@@ -381,6 +418,7 @@ void MagicanSidePanelCoordinator::DidFinishNavigation(
 
 void MagicanSidePanelCoordinator::WebContentsDestroyed() {
   ClearPendingPush();
+  DropBindTicket();
   Observe(nullptr);
 }
 
@@ -428,16 +466,66 @@ std::string MagicanSidePanelCoordinator::CurrentTabFragment() const {
   const bool is_off_the_record = !profile || profile->IsOffTheRecord();
   const int tab_id =
       sessions::SessionTabHelper::IdForTab(active_contents).id();
-  return FormatTabFragment(GetUiOrigin(),
-                           active_contents->GetLastCommittedURL(),
-                           active_contents->GetVisibleURL(),
-                           is_off_the_record, tab_id);
+  const std::string fragment = FormatTabFragment(
+      GetUiOrigin(), active_contents->GetLastCommittedURL(),
+      active_contents->GetVisibleURL(), is_off_the_record, tab_id);
+  if (!bind_ticket_.empty() && tab_id == bind_ticket_tab_) {
+    return AppendBindTicket(fragment, bind_ticket_);
+  }
+  return fragment;
+}
+
+int MagicanSidePanelCoordinator::ActiveTabId() const {
+  TabStripModel* const tab_strip_model = browser_->GetTabStripModel();
+  content::WebContents* const active_contents =
+      tab_strip_model ? tab_strip_model->GetActiveWebContents() : nullptr;
+  return active_contents
+             ? sessions::SessionTabHelper::IdForTab(active_contents).id()
+             : 0;
+}
+
+void MagicanSidePanelCoordinator::MintBindTicket() {
+  DropBindTicket();
+  TabStripModel* const tab_strip_model = browser_->GetTabStripModel();
+  content::WebContents* const active_contents =
+      tab_strip_model ? tab_strip_model->GetActiveWebContents() : nullptr;
+  if (!active_contents) {
+    return;
+  }
+  Profile* const profile =
+      Profile::FromBrowserContext(active_contents->GetBrowserContext());
+  if (!profile || profile->IsOffTheRecord()) {
+    return;
+  }
+  const int tab_id = sessions::SessionTabHelper::IdForTab(active_contents).id();
+  // Only an eligible tab gets a ticket: the same rule as the fragment.
+  if (FormatTabFragment(GetUiOrigin(), active_contents->GetLastCommittedURL(),
+                        active_contents->GetVisibleURL(),
+                        /*is_off_the_record=*/false,
+                        tab_id) == kEmptyTabFragment) {
+    return;
+  }
+  bind_ticket_ = magican::GetBindTicketStore().Mint(tab_id, profile,
+                                                    base::TimeTicks::Now());
+  bind_ticket_tab_ = tab_id;
+}
+
+void MagicanSidePanelCoordinator::DropBindTicket() {
+  if (!bind_ticket_.empty()) {
+    magican::GetBindTicketStore().Revoke(bind_ticket_);
+  }
+  bind_ticket_.clear();
+  bind_ticket_tab_ = 0;
 }
 
 void MagicanSidePanelCoordinator::UpdateTabFragment() {
   content::WebContents* const contents = web_contents();
   if (!contents) {
     return;
+  }
+  // A ticket is for the tab that was active at the click only.
+  if (!bind_ticket_.empty() && ActiveTabId() != bind_ticket_tab_) {
+    DropBindTicket();
   }
   // Compares with the committed ref, or with our own push still in flight
   // (FragmentPushTarget). Each push finishing re-runs this, so the fragment
@@ -495,4 +583,5 @@ void MagicanSidePanelCoordinator::DetachObservedWebContents() {
     Observe(nullptr);
   }
   ClearPendingPush();
+  DropBindTicket();
 }

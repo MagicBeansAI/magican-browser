@@ -73,6 +73,17 @@ class MagicanSidePanelCoordinator : public TabStripModelObserver,
   // True iff `url` stays on `ui_origin` over HTTP(S) without userinfo.
   static bool IsAllowedNavigationUrl(const GURL& ui_origin, const GURL& url);
 
+  // True iff `committed` is the panel page on the UI origin with the ref
+  // "bind": the page asking for a bind ticket (contract v1 §4.6,
+  // amendment 7). The coordinator mints one only if that navigation came
+  // with a transient user activation, which it consumes.
+  static bool IsBindTicketRequest(const GURL& ui_origin, const GURL& committed);
+
+  // `tab_fragment` ("tab=<int>") with "&ticket=<ticket>" appended; unchanged
+  // when it names no tab ("tab=") or `ticket` is empty.
+  static std::string AppendBindTicket(std::string_view tab_fragment,
+                                      std::string_view ticket);
+
   // The URL to load so the panel's committed `/side-panel` page carries
   // `#<fragment>`, or nullopt when nothing should be pushed: the committed
   // page is not the panel page on the UI origin, or the ref the page will
@@ -130,6 +141,13 @@ class MagicanSidePanelCoordinator : public TabStripModelObserver,
   std::string CurrentTabFragment() const;
   void UpdateTabFragment();
   void ClearPendingPush();
+  // The window's active tab's session id, or 0.
+  int ActiveTabId() const;
+  // Mints a bind ticket for the active tab if it is eligible, replacing any
+  // earlier one.
+  void MintBindTicket();
+  // Revokes and forgets the current bind ticket, if any.
+  void DropBindTicket();
   void OpenInBrowserTab(const GURL& url, bool user_gesture);
   void DetachObservedWebContents();
 
@@ -139,6 +157,10 @@ class MagicanSidePanelCoordinator : public TabStripModelObserver,
   // panel's WebContents is detached or goes away.
   std::optional<int64_t> pending_push_id_;
   std::string pending_push_ref_;
+  // The bind ticket the fragment carries, for `bind_ticket_tab_` only.
+  // Dropped (and revoked) when the active tab changes or the panel goes.
+  std::string bind_ticket_;
+  int bind_ticket_tab_ = 0;
   ui::ScopedUnownedUserData<MagicanSidePanelCoordinator>
       scoped_unowned_user_data_;
   base::WeakPtrFactory<MagicanSidePanelCoordinator> weak_factory_{this};
