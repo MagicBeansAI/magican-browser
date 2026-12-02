@@ -25,6 +25,10 @@ std::optional<iroh::PipeTarget> ParseEdgePairedReach(
     std::string_view response,
     std::string_view local_peer_key,
     const EdgePairingKey& pairing);
+base::expected<iroh::PipeTarget, iroh::PipeReachError> ParsePinnedEdgeReach(
+    std::string_view response,
+    const iroh::PipeTarget& pinned,
+    const EdgePairingKey& pairing);
 base::DictValue EdgeReachForTarget(const iroh::PipeTarget& target);
 
 // Authenticate the selection with the paired bearer without writing it to

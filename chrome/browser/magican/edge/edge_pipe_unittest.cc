@@ -70,5 +70,42 @@ TEST(EdgePipeTest, PrivateOriginIsExactNumericIpv4LoopbackWithAPort) {
   }
 }
 
+TEST(EdgePipeTest, RefreshUpdatesHintsWithinThePinnedPeer) {
+  const GURL origin("https://engine.example/");
+  const EdgePairingKey pairing{origin, "workspace", "device", "test-bearer"};
+  const auto pinned = FixtureTarget();
+  auto changed = pinned;
+  changed.direct = {"192.168.1.19:49152"};
+  changed.relays = {"https://new-relay.example/"};
+  auto reply_for = [](const iroh::PipeTarget& target) {
+    return base::WriteJson(
+        base::DictValue()
+            .Set("device_id", "device")
+            .Set("workspace", "workspace")
+            .Set("reach", EdgeReachForTarget(target).Set(
+                              "public_origin", "https://engine.example")));
+  };
+  auto reply = reply_for(changed);
+  ASSERT_TRUE(reply);
+  auto refresh = ParsePinnedEdgeReach(*reply, pinned, pairing);
+  ASSERT_TRUE(refresh.has_value());
+  EXPECT_EQ(*refresh, changed);
+
+  changed.server_id = "18e56500-848a-4fb8-b9f0-a3f2b180cf61";
+  reply = reply_for(changed);
+  ASSERT_TRUE(reply);
+  refresh = ParsePinnedEdgeReach(*reply, pinned, pairing);
+  ASSERT_FALSE(refresh.has_value());
+  EXPECT_EQ(refresh.error(), iroh::PipeReachError::kPairingMismatch);
+
+  changed.server_id = pinned.server_id;
+  changed.peer_node_id = "did:key:z" + std::string(47, 'C');
+  reply = reply_for(changed);
+  ASSERT_TRUE(reply);
+  refresh = ParsePinnedEdgeReach(*reply, pinned, pairing);
+  ASSERT_FALSE(refresh.has_value());
+  EXPECT_EQ(refresh.error(), iroh::PipeReachError::kPairingMismatch);
+}
+
 }  // namespace
 }  // namespace magican::edge

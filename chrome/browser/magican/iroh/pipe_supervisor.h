@@ -17,6 +17,10 @@
 #include "base/task/sequenced_task_runner.h"
 #include "url/gurl.h"
 
+namespace magican::edge {
+class EdgePipeBrowserTest;
+}
+
 namespace magican::iroh {
 
 // A trusted native selection from an authenticated reach and its paired key.
@@ -43,6 +47,7 @@ class VerifiedPipeLease : public base::RefCountedThreadSafe<VerifiedPipeLease> {
  private:
   friend class base::RefCountedThreadSafe<VerifiedPipeLease>;
   friend class PipeSupervisor;
+  friend class edge::EdgePipeBrowserTest;
 
   VerifiedPipeLease(base::ScopedFD reservation,
                     GURL effective_origin,

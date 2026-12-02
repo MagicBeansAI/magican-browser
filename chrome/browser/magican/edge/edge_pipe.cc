@@ -49,18 +49,14 @@ std::optional<iroh::PipeTarget> ParseReach(const base::DictValue& reach,
   return std::move(target.value());
 }
 
-}  // namespace
-
-std::optional<iroh::PipeTarget> ParseEdgePairedReach(
-    std::string_view response,
-    std::string_view local_peer_key,
-    const EdgePairingKey& pairing) {
+std::optional<base::DictValue> ReadPairedReach(std::string_view response,
+                                               const EdgePairingKey& pairing) {
   if (response.size() > kMaxSelectionBytes ||
       !IsRemoteEdgeOrigin(pairing.origin)) {
     return std::nullopt;
   }
   auto body = base::JSONReader::ReadDict(response, base::JSON_PARSE_RFC);
-  const auto* reach = body ? body->FindDict("reach") : nullptr;
+  auto* reach = body ? body->FindDict("reach") : nullptr;
   const auto* device = body ? body->FindString("device_id") : nullptr;
   const auto* workspace = body ? body->FindString("workspace") : nullptr;
   if (!reach || !device || *device != pairing.device_id || !workspace ||
@@ -72,7 +68,35 @@ std::optional<iroh::PipeTarget> ParseEdgePairedReach(
       *public_origin != url::Origin::Create(pairing.origin).Serialize()) {
     return std::nullopt;
   }
-  return ParseReach(*reach, local_peer_key);
+  return std::move(*reach);
+}
+
+}  // namespace
+
+std::optional<iroh::PipeTarget> ParseEdgePairedReach(
+    std::string_view response,
+    std::string_view local_peer_key,
+    const EdgePairingKey& pairing) {
+  auto reach = ReadPairedReach(response, pairing);
+  return reach ? ParseReach(*reach, local_peer_key) : std::nullopt;
+}
+
+base::expected<iroh::PipeTarget, iroh::PipeReachError> ParsePinnedEdgeReach(
+    std::string_view response,
+    const iroh::PipeTarget& pinned,
+    const EdgePairingKey& pairing) {
+  auto reach = ReadPairedReach(response, pairing);
+  if (!reach) {
+    return base::unexpected(iroh::PipeReachError::kInvalidReach);
+  }
+  if (const auto* peer = reach->FindDict("peer")) {
+    const auto* node = peer->FindString("node_id");
+    if (!node || !IsPeerKey(*node)) {
+      return base::unexpected(iroh::PipeReachError::kInvalidReach);
+    }
+  }
+  return iroh::TargetForPairedReach(
+      *reach, {pinned.server_id, pinned.peer_node_id, pinned.paired_local_key});
 }
 
 base::DictValue EdgeReachForTarget(const iroh::PipeTarget& target) {

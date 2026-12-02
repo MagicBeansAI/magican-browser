@@ -47,6 +47,7 @@ source_set("edge") {
     "//crypto",
     "//mojo/public/cpp/bindings",
     "//net",
+    "//services/cert_verifier/public/mojom",
     "//services/network/public/mojom",
     "//ui/base",
   ]

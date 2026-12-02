@@ -32,6 +32,9 @@ class Profile;
 
 namespace network {
 class SimpleURLLoader;
+namespace mojom {
+class URLLoaderFactory;
+}
 }
 
 namespace magican::edge {
@@ -82,11 +85,16 @@ struct EdgeConfiguration {
 class EdgeService final
     : private streaming_client::StreamingWebSocketClient::Delegate {
  public:
+  using PipeOpener =
+      base::RepeatingCallback<base::expected<void, iroh::PipeReachError>(
+          const base::DictValue&,
+          const iroh::PipePairingPin&)>;
   EdgeService(EdgeCredentialReader& credentials,
               network::NetworkContextGetter context,
               scoped_refptr<network::SharedURLLoaderFactory> host_factory,
               PrefService* prefs = nullptr,
-              ::Profile* browser_profile = nullptr);
+              ::Profile* browser_profile = nullptr,
+              PipeOpener pipe_opener = {});
   ~EdgeService() override;
 
   void Configure(std::optional<EdgeConfiguration> configuration);
@@ -159,6 +167,12 @@ class EdgeService final
   EdgePairingKey PairingKey() const;
   void RestorePipeSelection();
   void OpenSelectedPipe();
+  void OnHttpsReach(uint64_t revision, std::optional<std::string> response);
+  void RefreshReachOverPipe(network::mojom::URLLoaderFactory* factory);
+  void OnPipeReach(uint64_t revision,
+                   uint64_t generation,
+                   std::optional<std::string> response);
+  bool ApplyReachRefresh(const std::string& response);
   void RetirePipeSelection();
   const iroh::VerifiedPipeLease* CurrentPipeLease() const;
   void OnIrohIdentity(uint64_t revision,
@@ -204,6 +218,7 @@ class EdgeService final
   const scoped_refptr<network::SharedURLLoaderFactory> host_factory_;
   const raw_ptr<PrefService> prefs_;
   const raw_ptr<::Profile> browser_profile_;
+  const PipeOpener pipe_opener_;
   std::optional<EdgeConfiguration> configuration_;
   std::optional<Profile> profile_;
   scoped_refptr<OwnershipLease> ownership_;
@@ -211,6 +226,8 @@ class EdgeService final
   std::unique_ptr<network::SimpleURLLoader> enrollment_exchange_;
   std::unique_ptr<network::SimpleURLLoader> revocation_request_;
   std::unique_ptr<network::SimpleURLLoader> iroh_setup_request_;
+  std::unique_ptr<network::SimpleURLLoader> https_reach_request_;
+  std::unique_ptr<network::SimpleURLLoader> pipe_reach_request_;
   std::optional<std::string> enrollment_to_save_;
   bool credential_operation_pending_ = false;
   std::string_view status_message_;
@@ -222,6 +239,9 @@ class EdgeService final
   bool ownership_pending_ = false;
   bool closing_ = false;
   bool iroh_selected_ = false;
+  bool iroh_pin_changed_ = false;
+  bool pipe_open_pending_ = false;
+  bool refresh_reach_over_pipe_ = false;
   std::optional<iroh::PipeTarget> iroh_target_;
   std::unique_ptr<PipeNetwork> pipe_network_;
   std::optional<Session> session_;
@@ -229,9 +249,11 @@ class EdgeService final
   std::map<std::string, Call> calls_;
   base::OneShotTimer ownership_retry_;
   base::OneShotTimer reconnect_;
+  base::OneShotTimer pipe_retry_;
   base::OneShotTimer handshake_timeout_;
   base::RepeatingTimer heartbeat_;
   base::TimeDelta backoff_ = base::Seconds(2);
+  base::TimeDelta pipe_backoff_ = base::Seconds(2);
   base::WeakPtrFactory<EdgeService> weak_factory_{this};
 };
 

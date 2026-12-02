@@ -2,6 +2,7 @@
 // Use of this source code is governed by a BSD-style license that can be
 // found in the LICENSE file.
 
+#include <algorithm>
 #include <memory>
 #include <string>
 #include <utility>
@@ -27,16 +28,19 @@ namespace magican::edge {
 namespace {
 
 constexpr auto kSetupTimeout = base::Seconds(15);
+constexpr auto kReachTimeout = base::Seconds(5);
+constexpr auto kMaxReopenBackoff = base::Seconds(60);
+constexpr std::string_view kPairedReachPath = "/api/magician/v2/devices/me";
 constexpr size_t kMaxReachReply = 24 * 1024;
 constexpr net::NetworkTrafficAnnotationTag kPipeSetupTraffic =
     net::DefineNetworkTrafficAnnotation("magican_edge_pipe_setup", R"(
       semantics {
         sender: "Magican Edge"
         description: "Reads reach and binds this device's public key."
-        trigger: "The user selects peer-to-peer in native Edge Settings."
+        trigger: "The user selects peer-to-peer or Edge reconnects that route."
         data: "Paired-device credential and a public iroh key."
         destination: OTHER
-        destination_other: "The paired HTTPS Magician server."
+        destination_other: "The paired Magician server over HTTPS or the authenticated iroh pipe."
       }
       policy {
         cookies_allowed: NO
@@ -46,13 +50,15 @@ constexpr net::NetworkTrafficAnnotationTag kPipeSetupTraffic =
 
 std::unique_ptr<network::SimpleURLLoader> MakeSetupRequest(
     const EdgePairingKey& pairing,
+    const GURL& endpoint,
     std::string_view path,
     std::string_view method,
-    const std::vector<std::pair<std::string, std::string>>& outer_headers) {
+    const std::vector<std::pair<std::string, std::string>>& outer_headers,
+    base::TimeDelta timeout = kSetupTimeout) {
   auto request = std::make_unique<network::ResourceRequest>();
   GURL::Replacements url;
   url.SetPathStr(path);
-  request->url = pairing.origin.ReplaceComponents(url);
+  request->url = endpoint.ReplaceComponents(url);
   request->method = std::string(method);
   request->credentials_mode = network::mojom::CredentialsMode::kOmit;
   request->redirect_mode = network::mojom::RedirectMode::kError;
@@ -66,7 +72,7 @@ std::unique_ptr<network::SimpleURLLoader> MakeSetupRequest(
   }
   auto loader =
       network::SimpleURLLoader::Create(std::move(request), kPipeSetupTraffic);
-  loader->SetTimeoutDuration(kSetupTimeout);
+  loader->SetTimeoutDuration(timeout);
   return loader;
 }
 
@@ -101,20 +107,116 @@ void EdgeService::RestorePipeSelection() {
 }
 
 void EdgeService::OpenSelectedPipe() {
-  if (!browser_profile_ || !iroh_selected_ || !iroh_target_ || !profile_ ||
-      !configuration_ || !ownership_) {
+  if (!pipe_opener_ || !iroh_selected_ || !iroh_target_ || !profile_ ||
+      !configuration_ || !ownership_ || iroh_pin_changed_ ||
+      https_reach_request_ || pipe_open_pending_ || CurrentPipeLease()) {
+    return;
+  }
+  pipe_retry_.Stop();
+  status_message_ = "Checking peer-to-peer reach.";
+  https_reach_request_ =
+      MakeSetupRequest(PairingKey(), configuration_->origin, kPairedReachPath,
+                       "GET", profile_->outer_headers, kReachTimeout);
+  https_reach_request_->DownloadToString(
+      host_factory_.get(),
+      base::BindOnce(&EdgeService::OnHttpsReach, weak_factory_.GetWeakPtr(),
+                     settings_revision_),
+      kMaxReachReply);
+}
+
+void EdgeService::OnHttpsReach(uint64_t revision,
+                               std::optional<std::string> response) {
+  if (revision != settings_revision_ || !https_reach_request_) {
+    return;
+  }
+  const bool ok = https_reach_request_->NetError() == net::OK && response;
+  https_reach_request_.reset();
+  if (!iroh_target_ || CurrentPipeLease()) {
+    return;
+  }
+  refresh_reach_over_pipe_ = !ok || !ApplyReachRefresh(*response);
+  if (iroh_pin_changed_) {
     return;
   }
   const auto& target = *iroh_target_;
-  const auto result = RefreshSelectedIrohPipe(
-      *browser_profile_, EdgeReachForTarget(target),
+  pipe_open_pending_ = true;
+  status_message_ = "Connecting peer-to-peer.";
+  const auto result = pipe_opener_.Run(
+      EdgeReachForTarget(target),
       {target.server_id, target.peer_node_id, target.paired_local_key});
   if (!result.has_value()) {
-    status_message_ = "Peer-to-peer is unavailable.";
+    ReportIrohRouteUnavailable();
   }
 }
 
+void EdgeService::RefreshReachOverPipe(
+    network::mojom::URLLoaderFactory* factory) {
+  const auto* lease = CurrentPipeLease();
+  if (!lease || pipe_reach_request_) {
+    return;
+  }
+  pipe_reach_request_ =
+      MakeSetupRequest(PairingKey(), lease->effective_origin(),
+                       kPairedReachPath, "GET", {}, kReachTimeout);
+  pipe_reach_request_->DownloadToString(
+      factory,
+      base::BindOnce(&EdgeService::OnPipeReach, weak_factory_.GetWeakPtr(),
+                     settings_revision_, lease->generation()),
+      kMaxReachReply);
+}
+
+void EdgeService::OnPipeReach(uint64_t revision,
+                              uint64_t generation,
+                              std::optional<std::string> response) {
+  if (revision != settings_revision_ || !pipe_reach_request_) {
+    return;
+  }
+  const bool ok = pipe_reach_request_->NetError() == net::OK && response;
+  pipe_reach_request_.reset();
+  const auto* lease = CurrentPipeLease();
+  if (!lease || lease->generation() != generation) {
+    return;
+  }
+  refresh_reach_over_pipe_ = false;
+  if (ok) {
+    ApplyReachRefresh(*response);
+  }
+}
+
+bool EdgeService::ApplyReachRefresh(const std::string& response) {
+  auto target = ParsePinnedEdgeReach(response, *iroh_target_, PairingKey());
+  if (!target.has_value()) {
+    if (target.error() == iroh::PipeReachError::kPairingMismatch) {
+      iroh_pin_changed_ = true;
+      pipe_retry_.Stop();
+      if (browser_profile_) {
+        StopSelectedIrohPipe(*browser_profile_);
+      }
+      status_message_ = "Peer-to-peer identity changed. Pair again.";
+    }
+    return false;
+  }
+  if (*target == *iroh_target_) {
+    return true;
+  }
+  auto record = SealEdgePipeTarget(*target, PairingKey());
+  if (!record) {
+    return false;
+  }
+  ScopedDictPrefUpdate(prefs_, prefs::kMagicanEdgeIrohSelection)
+      ->Set(configuration_->origin.spec(), std::move(*record));
+  iroh_target_ = std::move(*target);
+  return true;
+}
+
 void EdgeService::RetirePipeSelection() {
+  pipe_retry_.Stop();
+  https_reach_request_.reset();
+  pipe_reach_request_.reset();
+  pipe_backoff_ = base::Seconds(2);
+  pipe_open_pending_ = false;
+  refresh_reach_over_pipe_ = false;
+  iroh_pin_changed_ = false;
   const bool selected = std::exchange(iroh_selected_, false);
   iroh_target_.reset();
   if (selected && browser_profile_) {
@@ -146,8 +248,8 @@ void EdgeService::OnIrohIdentity(uint64_t revision,
     return;
   }
   iroh_setup_request_ =
-      MakeSetupRequest(PairingKey(), "/api/magician/v2/devices/me", "GET",
-                       profile_->outer_headers);
+      MakeSetupRequest(PairingKey(), configuration_->origin, kPairedReachPath,
+                       "GET", profile_->outer_headers);
   iroh_setup_request_->DownloadToString(
       host_factory_.get(),
       base::BindOnce(&EdgeService::OnIrohDiscovery, weak_factory_.GetWeakPtr(),
@@ -172,9 +274,9 @@ void EdgeService::OnIrohDiscovery(uint64_t revision,
     FailIrohSetup();
     return;
   }
-  iroh_setup_request_ =
-      MakeSetupRequest(PairingKey(), "/api/magician/v2/devices/peer-key",
-                       "POST", profile_->outer_headers);
+  iroh_setup_request_ = MakeSetupRequest(PairingKey(), configuration_->origin,
+                                         "/api/magician/v2/devices/peer-key",
+                                         "POST", profile_->outer_headers);
   iroh_setup_request_->AttachStringForUpload(std::move(*request_body),
                                              "application/json");
   iroh_setup_request_->DownloadToString(
@@ -216,9 +318,15 @@ void EdgeService::FailIrohSetup() {
 }
 
 void EdgeService::ReportIrohRouteUnavailable() {
-  if (iroh_selected_ && !CurrentPipeLease()) {
-    status_message_ = "Peer-to-peer is unavailable. Retry or select HTTPS.";
+  pipe_open_pending_ = false;
+  if (!iroh_selected_ || !iroh_target_ || iroh_pin_changed_ ||
+      CurrentPipeLease() || pipe_retry_.IsRunning()) {
+    return;
   }
+  status_message_ = "Peer-to-peer is unavailable. Retrying.";
+  pipe_retry_.Start(FROM_HERE, pipe_backoff_, this,
+                    &EdgeService::OpenSelectedPipe);
+  pipe_backoff_ = std::min(kMaxReopenBackoff, pipe_backoff_ * 2);
 }
 
 void EdgeService::SelectHttpsTransport() {
@@ -236,8 +344,8 @@ void EdgeService::SelectHttpsTransport() {
 }
 
 const iroh::VerifiedPipeLease* EdgeService::CurrentPipeLease() const {
-  if (!iroh_selected_ || !iroh_target_ || !profile_ || !configuration_ ||
-      !configuration_->pipe_lease ||
+  if (!iroh_selected_ || !iroh_target_ || iroh_pin_changed_ || !profile_ ||
+      !configuration_ || !configuration_->pipe_lease ||
       !LeaseMatchesEdgeTarget(*configuration_->pipe_lease, *iroh_target_)) {
     return nullptr;
   }

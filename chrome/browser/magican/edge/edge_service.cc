@@ -16,6 +16,7 @@
 #include "base/task/thread_pool.h"
 #include "base/uuid.h"
 #include "chrome/browser/magican/credential/credential_edge.h"
+#include "chrome/browser/magican/edge/edge_browser.h"
 #include "chrome/browser/profiles/profile.h"
 #include "chrome/common/pref_names.h"
 #include "components/prefs/pref_service.h"
@@ -26,9 +27,12 @@
 #include "mojo/public/cpp/bindings/remote.h"
 #include "net/proxy_resolution/proxy_config_with_annotation.h"
 #include "net/traffic_annotation/network_traffic_annotation.h"
+#include "services/cert_verifier/public/mojom/cert_verifier_service_factory.mojom.h"
+#include "services/network/public/cpp/originating_process_id.h"
 #include "services/network/public/cpp/simple_url_loader.h"
 #include "services/network/public/mojom/network_context.mojom.h"
 #include "services/network/public/mojom/network_service.mojom.h"
+#include "services/network/public/mojom/url_loader_factory.mojom.h"
 #include "url/origin.h"
 #include "url/url_constants.h"
 
@@ -69,8 +73,20 @@ struct EdgeService::PipeNetwork {
     params->enable_referrers = false;
     params->initial_proxy_config =
         net::ProxyConfigWithAnnotation::CreateDirect();
+    params->cert_verifier_params = content::GetCertVerifierParams(
+        cert_verifier::mojom::CertVerifierCreationParams::New());
     content::GetNetworkService()->CreateNetworkContext(
         context.BindNewPipeAndPassReceiver(), std::move(params));
+  }
+
+  network::mojom::URLLoaderFactory* GetLoaderFactory() {
+    if (!loader_factory.is_bound()) {
+      auto params = network::mojom::URLLoaderFactoryParams::New();
+      params->process_id = network::OriginatingProcessId::browser();
+      context->CreateURLLoaderFactory(
+          loader_factory.BindNewPipeAndPassReceiver(), std::move(params));
+    }
+    return loader_factory.get();
   }
 
   static void Drain(std::unique_ptr<PipeNetwork> retired) {
@@ -86,6 +102,7 @@ struct EdgeService::PipeNetwork {
 
   const scoped_refptr<iroh::VerifiedPipeLease> lease;
   mojo::Remote<network::mojom::NetworkContext> context;
+  mojo::Remote<network::mojom::URLLoaderFactory> loader_factory;
 };
 
 EdgeService::EdgeService(
@@ -93,12 +110,23 @@ EdgeService::EdgeService(
     network::NetworkContextGetter context,
     scoped_refptr<network::SharedURLLoaderFactory> host_factory,
     PrefService* prefs,
-    ::Profile* browser_profile)
+    ::Profile* browser_profile,
+    PipeOpener pipe_opener)
     : credentials_(credentials),
       context_(std::move(context)),
       host_factory_(std::move(host_factory)),
       prefs_(prefs),
-      browser_profile_(browser_profile) {}
+      browser_profile_(browser_profile),
+      pipe_opener_(pipe_opener || !browser_profile
+                       ? std::move(pipe_opener)
+                       : base::BindRepeating(
+                             [](::Profile* profile,
+                                const base::DictValue& reach,
+                                const iroh::PipePairingPin& pin) {
+                               return RefreshSelectedIrohPipe(*profile, reach,
+                                                              pin);
+                             },
+                             base::Unretained(browser_profile))) {}
 
 EdgeService::~EdgeService() {
   ResetConnection();
@@ -132,6 +160,11 @@ void EdgeService::Configure(std::optional<EdgeConfiguration> configuration) {
       UpdateCapabilities();
     }
     if (route_changed) {
+      pipe_open_pending_ = false;
+      if (CurrentPipeLease()) {
+        pipe_retry_.Stop();
+        https_reach_request_.reset();
+      }
       status_message_ = CurrentPipeLease() ? "Connecting peer-to-peer."
                                            : "Peer-to-peer is unavailable.";
       Connect();
@@ -242,6 +275,9 @@ void EdgeService::Connect() {
   auto context = context_;
   if (iroh_selected_) {
     pipe_network_ = std::make_unique<PipeNetwork>(configuration_->pipe_lease);
+    if (refresh_reach_over_pipe_) {
+      RefreshReachOverPipe(pipe_network_->GetLoaderFactory());
+    }
     context = base::BindRepeating(
         [](EdgeService* service) -> network::mojom::NetworkContext* {
           return service->pipe_network_ &&
@@ -307,6 +343,7 @@ void EdgeService::OnMessage(std::vector<uint8_t> frame) {
     status_message_ = {};
     handshake_timeout_.Stop();
     backoff_ = base::Seconds(2);
+    pipe_backoff_ = base::Seconds(2);
     heartbeat_.Start(
         FROM_HERE, base::Milliseconds(session_->heartbeat_ms),
         base::BindRepeating(
@@ -495,6 +532,7 @@ void EdgeService::ResetConnection() {
   heartbeat_.Stop();
   calls_.clear();
   session_.reset();
+  pipe_reach_request_.reset();
   socket_.reset();
   PipeNetwork::Drain(std::move(pipe_network_));
   closing_ = false;

@@ -5367,18 +5367,23 @@ if (!is_android) {
         "app_controller_mac_browsertest.mm",
         "app_controller_mac_google_chrome_scheme_browsertest.mm",
         "chrome_browser_application_mac_browsertest.mm",
+        "magican/edge/edge_pipe_browsertest.cc",
         "magican_settings_browsertest.cc",
         "shell_integration_mac_browsertest.mm",
       ]
       deps += [
         ":app_controller_mac",
         ":chrome_browser_application_mac",
+        "//base/test:test_support",
         "//chrome/browser/apps/platform_apps:browser_test_support",
         "//chrome/browser/bookmarks:test_support",
         "//chrome/browser/magican/edge",
         "//chrome/browser/prefs",
         "//chrome/browser/shortcuts",
         "//chrome/browser/ui/startup",
+        "//components/prefs:test_support",
+        "//services/network:test_support",
+        "//services/network/public/cpp",
         "//ui/events:test_support",
       ]
     }
