@@ -787,9 +787,11 @@ mojom("mojo_bindings") {
   }
 
   if (!is_android) {
+    public_deps += [ "//third_party/blink/public/mojom/tokens" ]
     sources += [
       "indigo/indigo.mojom",
       "magican/automation_overlay.mojom",
+      "magican/native_control.mojom",
       "magican/page_signals.mojom",
       "password_manager/remote_actor_credential_sharing.mojom",
     ]

@@ -116,6 +116,23 @@ class FakeHost : public AutomationHost {
         base::Unretained(this));
   }
 
+  bool HasNativeControls() const override { return native_controls_enabled; }
+  void PrepareNativeControl(const std::string&,
+                            TabKey,
+                            const std::string&,
+                            NativeControlAction,
+                            PrepareNativeControlReply reply) override {
+    std::move(reply).Run(base::BindOnce(
+        [](FakeHost* host, std::string text, base::TimeTicks deadline,
+           NativeControlReply reply) {
+          host->control_edits.push_back(std::move(text));
+          std::move(reply).Run(base::ok());
+        },
+        base::Unretained(this)));
+  }
+
+  bool native_controls_enabled = false;
+  std::vector<std::string> control_edits;
   bool native_scroll_enabled = false;
   NativeScrollResult scroll_result = NativeScrollResult::kDispatched;
   std::vector<std::pair<int, int>> scroll_calls;
@@ -469,6 +486,55 @@ TEST_F(MagicanAutomationSessionTest,
   ASSERT_TRUE(ref);
   host_.scroll_result = AutomationHost::NativeScrollResult::kWheelHeld;
   EXPECT_EQ(kErrorWheelHeld, ErrorCode(scroll(*ref, 400)));
+}
+
+TEST_F(MagicanAutomationSessionTest,
+       NativeControlReferenceIsScopedAndSingleUse) {
+  host_.native_controls_enabled = true;
+  host_.AddTab(1, "https://fixture.example/");
+  host_.AddTab(2, "https://elsewhere.example/");
+  ASSERT_TRUE(host_.registry().Own("thread-1", 1));
+  Hello("agent-browser", R"("thread-1")");
+  const auto* inputs =
+      received_[0].FindListByDottedPath("result.nativeAssistant.inputs");
+  ASSERT_TRUE(inputs);
+  EXPECT_EQ(
+      *inputs,
+      base::ListValue().Append("focus").Append("activate").Append("edit"));
+
+  auto prepare = [&](std::string_view target_id) {
+    return Call(
+        base::StrCat({R"({"id":1,"method":"Magican.prepareNativeControl",
+             "params":{"version":1,"selector":"#field","action":"edit","targetId":")",
+                      target_id, R"("}})"}));
+  };
+  auto dispatch = [&](const std::string& ref, std::string_view params) {
+    return Call(base::StrCat({R"({"id":2,"method":"Magican.controlNative",
+             "params":{"version":1,"controlRef":")",
+                              ref, R"(")", params, "}}"}));
+  };
+
+  EXPECT_EQ(kErrorMethodNotAllowed, ErrorCode(prepare("T2")));
+  EXPECT_EQ(-32602, ErrorCode(Call(
+                        R"({"id":1,"method":"Magican.prepareNativeControl",
+          "params":{"version":1,"targetId":"T1","selector":"#field[value]","action":"edit"}})")));
+  auto prepared = prepare("T1");
+  const auto* ref = prepared.FindStringByDottedPath("result.controlRef");
+  ASSERT_TRUE(ref);
+  EXPECT_EQ(-32602, ErrorCode(dispatch(*ref, "")));
+  EXPECT_EQ(true, dispatch(*ref, R"(,"text":"plain")")
+                      .FindBoolByDottedPath("result.dispatched"));
+  EXPECT_EQ(kErrorNativeDocumentChanged,
+            ErrorCode(dispatch(*ref, R"(,"text":"again")")));
+  EXPECT_EQ((std::vector<std::string>{"plain"}), host_.control_edits);
+
+  prepared = prepare("T1");
+  ref = prepared.FindStringByDottedPath("result.controlRef");
+  ASSERT_TRUE(ref);
+  task_environment_.FastForwardBy(base::Seconds(10));
+  EXPECT_EQ(kErrorNativeDocumentChanged,
+            ErrorCode(dispatch(*ref, R"(,"text":"late")")));
+  EXPECT_EQ(1u, host_.control_edits.size());
 }
 
 TEST_F(MagicanAutomationSessionTest, NativeReadReportsReplacedDocument) {

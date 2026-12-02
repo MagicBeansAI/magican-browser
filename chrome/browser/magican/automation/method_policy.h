@@ -22,6 +22,7 @@ inline constexpr int kErrorOutsideLaneSites = -32004;
 inline constexpr int kErrorNativeReadBusy = -32005;
 // -32006 is reserved for Wheel refusal.
 inline constexpr int kErrorNativeDocumentChanged = -32007;
+inline constexpr int kErrorNativeControlUnavailable = -32008;
 inline constexpr int kErrorMethodNotAllowed = -32601;  // Contract §Scope.
 
 // The Wheel refusal uses its own v1.2 code.
@@ -44,6 +45,8 @@ enum class BrowserLevelAction {
   kReadNative,         // Magican.readNative, registered isolated reads.
   kPrepareNativeScroll,
   kScrollNative,
+  kPrepareNativeControl,
+  kControlNative,
   // Contract v1 §4.7 (P1-menus): Magician only.
   kProbeContextualAssist,       // Magican.probeContextualAssist.
   kCaptureContextualAssistTab,  // Magican.captureContextualAssistTab.

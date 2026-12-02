@@ -31,6 +31,9 @@ constexpr auto kBrowserLevel =
         {"Magican.prepareNativeScroll",
          BrowserLevelAction::kPrepareNativeScroll},
         {"Magican.scrollNative", BrowserLevelAction::kScrollNative},
+        {"Magican.prepareNativeControl",
+         BrowserLevelAction::kPrepareNativeControl},
+        {"Magican.controlNative", BrowserLevelAction::kControlNative},
         // Contextual assist, Magician only (contract v1 §4.7, P1-menus).
         {"Magican.probeContextualAssist",
          BrowserLevelAction::kProbeContextualAssist},

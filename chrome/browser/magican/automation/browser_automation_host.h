@@ -111,6 +111,12 @@ class BrowserAutomationHost : public AutomationHost,
   bool HasNativeScroll() const override;
   NativeScroll PrepareNativeScroll(const std::string& lane,
                                    TabKey tab) override;
+  bool HasNativeControls() const override;
+  void PrepareNativeControl(const std::string& lane,
+                            TabKey tab,
+                            const std::string& selector,
+                            NativeControlAction action,
+                            PrepareNativeControlReply reply) override;
   std::string BrowserProduct() override;
   std::vector<TabTarget> ListTabs() override;
   std::optional<TabTarget> FindTarget(std::string_view target_id) override;
