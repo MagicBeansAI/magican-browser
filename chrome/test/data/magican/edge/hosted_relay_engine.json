@@ -1,0 +1,44 @@
+{
+  "enrollment_exchange": {
+    "client_kind": "desktop",
+    "device_id": "desktop-5f0c9a3e-2d41-4b7a-9e60-3c8f1a2b4d75",
+    "label": "Magican Browser",
+    "principal": "owner",
+    "workspace": "default",
+    "token": "fixture-hosted-token",
+    "outer_gateway_headers": {
+      "origin": "https://uvgmhdcagkovedbf.a.test",
+      "revision": "hosted-gateway-1",
+      "headers": []
+    },
+    "reach": {
+      "version": 1,
+      "server_id": "ed90da4c-8b2f-4106-8ab7-d6499fe4cd72",
+      "lan_origin": null,
+      "public_origin": "https://uvgmhdcagkovedbf.a.test",
+      "peer_status": "available",
+      "peer": {
+        "node_id": "did:key:z6MktwupdmLXVVqTzCw4i46r4uGyosGXRnR3XjN4Zq7oMMsw",
+        "direct_addrs": [],
+        "relay_urls": ["https://relay.a.test./"]
+      }
+    }
+  },
+  "devices_me": {
+    "device_id": "desktop-5f0c9a3e-2d41-4b7a-9e60-3c8f1a2b4d75",
+    "workspace": "default",
+    "principal": "owner",
+    "reach": {
+      "version": 1,
+      "server_id": "ed90da4c-8b2f-4106-8ab7-d6499fe4cd72",
+      "lan_origin": null,
+      "public_origin": "https://uvgmhdcagkovedbf.a.test",
+      "peer_status": "available",
+      "peer": {
+        "node_id": "did:key:z6MktwupdmLXVVqTzCw4i46r4uGyosGXRnR3XjN4Zq7oMMsw",
+        "direct_addrs": [],
+        "relay_urls": ["https://relay.a.test./"]
+      }
+    }
+  }
+}
