@@ -76,9 +76,39 @@ TEST(MagicanImageUpdate, ParsesImageReferencesAsTauri) {
   EXPECT_FALSE(ParseOciImageRef("").has_value());
   EXPECT_FALSE(ParseOciImageRef("  ").has_value());
   const base::expected<OciImageRef, std::string> bare =
-      ParseOciImageRef("ghcr.io");
+      ParseOciImageRef("ghcr.io/");
   ASSERT_FALSE(bare.has_value());
-  EXPECT_EQ(bare.error(), "image reference 'ghcr.io' has no repository");
+  EXPECT_EQ(bare.error(), "image reference 'ghcr.io/' has no repository");
+}
+
+// X1 r2 I4: Docker's normalisation (distribution/reference normalize.go).
+// A first component is a registry only when a '/' follows it, so a tagged
+// Docker Hub short name is library/<name> with its tag.
+TEST(MagicanImageUpdate, ParsesTaggedDockerHubShortNames) {
+  ExpectRef("alpine:3", "docker.io", "library/alpine", "3");
+  ExpectRef("redis:7.2.4", "docker.io", "library/redis", "7.2.4");
+  ExpectRef("org/app:1.0", "docker.io", "org/app", "1.0");
+  ExpectRef("alpine:3@sha256:abc", "docker.io", "library/alpine", "sha256:abc");
+  ExpectRef("index.docker.io/alpine:3", "docker.io", "library/alpine", "3");
+  ExpectRef("docker.io/org/app:2", "docker.io", "org/app", "2");
+  // Registries: a dot, a port, localhost or an uppercase letter, then '/'.
+  ExpectRef("registry.example.com:5000/team/app:v2",
+            "registry.example.com:5000", "team/app", "v2");
+  ExpectRef("myregistry:5000/app:3", "myregistry:5000", "app", "3");
+  ExpectRef("localhost/app", "localhost", "app", "latest");
+  ExpectRef("Registry/app:1", "Registry", "app", "1");
+  // Without a '/', even a dotted name or a host and port is a Docker Hub
+  // repository, as docker pull reads it.
+  ExpectRef("ghcr.io", "docker.io", "library/ghcr.io", "latest");
+  ExpectRef("localhost:5000", "docker.io", "library/localhost", "5000");
+}
+
+TEST(MagicanImageUpdate, ATaggedShortNameIsCheckedAtDockerHub) {
+  const base::expected<OciImageRef, std::string> ref =
+      ParseOciImageRef("alpine:3");
+  ASSERT_TRUE(ref.has_value());
+  EXPECT_EQ(RegistryManifestUrl(*ref).spec(),
+            "https://registry-1.docker.io/v2/library/alpine/manifests/3");
 }
 
 TEST(MagicanImageUpdate, ManifestUrlIsHttpsWithDockerHubsHost) {
@@ -134,6 +164,13 @@ TEST(MagicanImageUpdate, DockerLocalDigestsAreTheConfiguredRepositorys) {
             Digests{Digest('3')});
   EXPECT_EQ(DockerLocalDigests(hub, "docker.io/me/app:1"),
             Digests{Digest('4')});
+  // X1 r2 I4: a tagged short name, and an organisation's, match too.
+  EXPECT_EQ(DockerLocalDigests(hub, "me/app:2.1"), Digests{Digest('4')});
+  EXPECT_EQ(DockerLocalDigests(hub, "index.docker.io/library/alpine:3"),
+            Digests{Digest('3')});
+  const std::string full =
+      base::StrCat({R"(["docker.io/library/alpine@)", Digest('5'), R"("])"});
+  EXPECT_EQ(DockerLocalDigests(full, "alpine:3"), Digests{Digest('5')});
   // No entry for the configured repository, or nothing to read.
   EXPECT_TRUE(DockerLocalDigests(out, "ghcr.io/o/other:latest").empty());
   EXPECT_TRUE(DockerLocalDigests(out, "o/app").empty());

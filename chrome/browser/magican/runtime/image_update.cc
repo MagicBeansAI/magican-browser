@@ -10,7 +10,6 @@
 #include <initializer_list>
 #include <utility>
 
-#include "base/containers/span.h"
 #include "base/json/json_reader.h"
 #include "base/strings/strcat.h"
 #include "base/strings/string_number_conversions.h"
@@ -207,25 +206,40 @@ base::expected<OciImageRef, std::string> ParseOciImageRef(
     }
     return parsed;
   }
-  const std::vector<std::string_view> parts = base::SplitStringPiece(
-      image, "/", base::KEEP_WHITESPACE, base::SPLIT_WANT_ALL);
-  const std::string_view first = parts.front();
-  const bool first_is_registry = first.find('.') != std::string_view::npos ||
-                                 first.find(':') != std::string_view::npos ||
-                                 first == "localhost";
+  // splitDockerDomain (distribution/reference normalize.go), which docker
+  // and Apple Container's containerization both follow: the first component
+  // names a registry only when a '/' follows it and it holds '.' or ':', is
+  // "localhost", or has an uppercase letter. So "alpine:3" is Docker Hub's
+  // library/alpine with tag 3, never registry "alpine:3" (X1 r2 I4).
+  // Tauri's parser took any first component with ':' or '.' for a registry
+  // (apple.rs:618-667), so a tagged short name had no repository and no
+  // update check.
+  const size_t slash = image.find('/');
+  const std::string_view first = slash == std::string_view::npos
+                                     ? std::string_view()
+                                     : image.substr(0, slash);
+  const bool first_is_registry =
+      slash != std::string_view::npos &&
+      (first.find('.') != std::string_view::npos ||
+       first.find(':') != std::string_view::npos || first == "localhost" ||
+       base::ToLowerASCII(first) != first);
   OciImageRef ref;
-  base::span<const std::string_view> repository_parts(parts);
+  std::string_view remainder = image;
   if (first_is_registry) {
-    if (parts.size() < 2) {
-      return base::unexpected(
-          base::StrCat({"image reference '", image, "' has no repository"}));
-    }
     ref.registry = std::string(first);
-    repository_parts = repository_parts.subspan(1u);
+    remainder = image.substr(slash + 1);
+    // normalize.go's legacyDefaultDomain.
+    if (ref.registry == "index.docker.io") {
+      ref.registry = "docker.io";
+    }
   } else {
     ref.registry = "docker.io";
   }
-  ref.repository = base::JoinString(repository_parts, "/");
+  if (remainder.empty() || remainder.front() == ':') {
+    return base::unexpected(
+        base::StrCat({"image reference '", image, "' has no repository"}));
+  }
+  ref.repository = std::string(remainder);
   if (ref.registry == "docker.io" &&
       ref.repository.find('/') == std::string::npos) {
     ref.repository = base::StrCat({"library/", ref.repository});
