@@ -665,6 +665,24 @@ ApproveStart StartApproveSetupWith(const ApproveSetupArgs& args,
     case SetupPlacement::kNativeInstall:
       break;
   }
+  // A port of the selection the probe cannot check (C1, 3 Dec 00:05) would
+  // make the container step refuse after the save: it is refused before
+  // magician.toml is saved and onboarding marked incomplete, with the
+  // container step's text and Failed, so a refused selection changes
+  // nothing (X3 r6; C1, 3 Dec 04:30). Whether a create or replace follows
+  // is known only after the container step's inspect, so every managed
+  // approval is checked; a stopped container's start would refuse the same
+  // port in its pre-flight. No settle, and a held port is left to the
+  // pre-flights, as before: the managed container may hold it. The
+  // container step checks again before the key read.
+  if (args.selection.placement == SetupPlacement::kManagedContainer &&
+      !IsRemoteEngine(next)) {
+    if (const std::optional<uint16_t> unknown = system.ports().FirstUnknown(
+            ContainerPublishes(next.magician_port, next.magicutor_port))) {
+      start.error = Fail(emit, CantCheckPortError(*unknown));
+      return start;
+    }
+  }
   // Approval is the point at which the selected local root becomes durable.
   if (auto saved = SaveSelectedConfig(context, next); !saved.has_value()) {
     start.error = std::move(saved.error());
