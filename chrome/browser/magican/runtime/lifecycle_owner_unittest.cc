@@ -205,6 +205,20 @@ TEST(MagicanLifecycleOwner, MutationNeedsOwnershipAndTheLease) {
             MutationAdmission::kNotOwner);
 }
 
+// C1 12:25: a mutation refused because the lease is held elsewhere answers
+// one fixed text; the other refusals keep theirs.
+TEST(MagicanLifecycleOwner, RefusedMutationsAnswerFixedTexts) {
+  EXPECT_EQ(
+      MutationRefusalText(DecideMutation(true, RunLockResult::kHeldElsewhere)),
+      "Magician is busy, try again in a moment");
+  EXPECT_EQ(MutationRefusalText(MutationAdmission::kBusy), kBusyText);
+  EXPECT_EQ(MutationRefusalText(MutationAdmission::kNotOwner),
+            "Managed by Magican Desktop");
+  EXPECT_EQ(MutationRefusalText(MutationAdmission::kRefused),
+            "The runtime lifecycle lock is unavailable");
+  EXPECT_TRUE(MutationRefusalText(MutationAdmission::kRun).empty());
+}
+
 // Two opens of the lease stand in for two browser instances against one
 // support directory, as for the relay lock.
 TEST_F(MagicanLifecycleOwnerTest, LeaseIsHeldByOneMutationAtATime) {

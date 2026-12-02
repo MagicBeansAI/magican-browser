@@ -84,7 +84,7 @@ RunLockResult TakeHostRelayLock(
 // restart_with_new_config and uninstall) holds an exclusive flock on
 // <support>/run/runtime-lifecycle.lock for its whole run, health waits
 // included, on top of the service's process-local busy flag. A second browser
-// process of the same user finds it held and answers "busy", so two
+// process of the same user finds it held and answers kBusyText, so two
 // instances with their own --user-data-dir cannot interleave their launchctl
 // or container commands.
 //
@@ -120,6 +120,21 @@ enum class MutationAdmission {
 // A mutation runs only in the owner (D3) that holds the lease.
 MutationAdmission DecideMutation(bool browser_owns_lifecycle,
                                  RunLockResult lease);
+
+// What a mutation answers when it is refused because the lease is held
+// elsewhere: by a mutation in another browser process of this user, or
+// briefly by the env-file sweep's retry (SweepContainerEnvFilesIfLeaseFree).
+// The service's own busy guard (one mutation at a time in this process)
+// answers it too. Fixed text (C1, 2 Dec 12:25).
+inline constexpr char kBusyText[] = "Magician is busy, try again in a moment";
+
+// What a mutation answers when the lease check failed (kRefused).
+inline constexpr char kLeaseRefusedText[] =
+    "The runtime lifecycle lock is unavailable";
+
+// The page's text for a mutation that is not admitted: kNotOwnerText,
+// kBusyText or kLeaseRefusedText. Empty for kRun.
+std::string_view MutationRefusalText(MutationAdmission admission);
 
 // The active host gateway owner's per-launch token (X1 r1 I1), which the
 // container relay presents as x-magician-host-token. The owner writes it to

@@ -46,9 +46,9 @@ class RegistryDigestFetch;
 // UI thread.
 //
 // Commands that change state run on one sequence, one at a time: another
-// answers "busy". Each also holds the per-user runtime-lifecycle lease
+// answers kBusyText. Each also holds the per-user runtime-lifecycle lease
 // (lifecycle_owner.h) for its whole run, so a command in another browser
-// process of the same user answers "busy" too (X1 r1 I3). get_status,
+// process of the same user answers kBusyText too (X1 r1 I3). get_status,
 // check_ports and check_for_updates only read, and run as their own pool
 // tasks, so a slow launchctl or container CLI never holds them up.
 // Every child process runs under a watchdog (tool_runner.h).

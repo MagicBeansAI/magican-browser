@@ -197,6 +197,20 @@ MutationAdmission DecideMutation(bool browser_owns_lifecycle,
   return MutationAdmission::kRefused;
 }
 
+std::string_view MutationRefusalText(MutationAdmission admission) {
+  switch (admission) {
+    case MutationAdmission::kRun:
+      return std::string_view();
+    case MutationAdmission::kNotOwner:
+      return kNotOwnerText;
+    case MutationAdmission::kBusy:
+      return kBusyText;
+    case MutationAdmission::kRefused:
+      return kLeaseRefusedText;
+  }
+  return kLeaseRefusedText;
+}
+
 std::optional<std::string> ReadHostGatewayToken(
     const base::FilePath& runtime_root,
     base::FunctionRef<int(int, struct statfs*)> stat_volume) {

@@ -63,12 +63,9 @@ using ReplyCallback = RuntimeLifecycleService::ReplyCallback;
 constexpr base::TimeDelta kHealthTimeout = base::Seconds(2);
 constexpr size_t kMaxHealthBodyBytes = 64 * 1024;
 
-constexpr char kBusy[] = "busy";
 // Tauri's answer when it has no container runtime (commands.rs:1817,1842,1864).
 constexpr char kNoRuntime[] = "No runtime available";
 constexpr char kNotAvailable[] = "This command is not available here.";
-// The runtime-lifecycle lease failed a check (X1 r1 I3).
-constexpr char kLeaseRefused[] = "The runtime lifecycle lock is unavailable";
 // apply_setup_selection's waits (setup.rs:320,329) and execute_native_setup's
 // (:911,916).
 constexpr base::TimeDelta kConnectHealthTimeout = base::Seconds(12);
@@ -678,7 +675,7 @@ void RuntimeLifecycleService::Run(
       break;
   }
   if (busy_) {
-    std::move(callback).Run(Reply(base::unexpected(kBusy)));
+    std::move(callback).Run(Reply(base::unexpected(kBusyText)));
     return;
   }
   busy_ = true;
@@ -720,25 +717,17 @@ void RuntimeLifecycleService::OnLeaseTaken(ReplyCallback callback,
                                            LeasedWork work,
                                            LeaseResult lease) {
   DCHECK_CALLED_ON_VALID_SEQUENCE(sequence_checker_);
-  switch (lease.first) {
-    case MutationAdmission::kRun:
-      lease_ = std::move(lease.second);
-      std::move(work).Run(std::move(callback));
-      return;
-    case MutationAdmission::kNotOwner:
-      OnCommandDone(std::move(callback),
-                    Reply(base::unexpected(kNotOwnerText)));
-      return;
-    case MutationAdmission::kBusy:
-      // A mutation in another browser process of this user holds it.
-      OnCommandDone(std::move(callback), Reply(base::unexpected(kBusy)));
-      return;
-    case MutationAdmission::kRefused:
-      OnCommandDone(std::move(callback),
-                    Reply(base::unexpected(kLeaseRefused)));
-      return;
+  if (lease.first == MutationAdmission::kRun) {
+    lease_ = std::move(lease.second);
+    std::move(work).Run(std::move(callback));
+    return;
   }
-  NOTREACHED();
+  // kBusy: a mutation in another browser process of this user, or the
+  // env-file sweep's brief retry, holds the lease. kBusyText then, as for
+  // this process's own busy guard (C1 12:25).
+  OnCommandDone(
+      std::move(callback),
+      Reply(base::unexpected(std::string(MutationRefusalText(lease.first)))));
 }
 
 void RuntimeLifecycleService::EndMutation() {
@@ -778,7 +767,7 @@ void RuntimeLifecycleService::RunRestartWithNewConfig(DesktopConfig config,
                                                       ReplyCallback callback) {
   DCHECK_CALLED_ON_VALID_SEQUENCE(sequence_checker_);
   if (busy_) {
-    std::move(callback).Run(Reply(base::unexpected(kBusy)));
+    std::move(callback).Run(Reply(base::unexpected(kBusyText)));
     return;
   }
   busy_ = true;
@@ -806,7 +795,7 @@ void RuntimeLifecycleService::Uninstall(std::string mode,
                                         ReplyCallback callback) {
   DCHECK_CALLED_ON_VALID_SEQUENCE(sequence_checker_);
   if (busy_) {
-    std::move(callback).Run(Reply(base::unexpected(kBusy)));
+    std::move(callback).Run(Reply(base::unexpected(kBusyText)));
     return;
   }
   busy_ = true;
@@ -897,7 +886,7 @@ void RuntimeLifecycleService::RunSetup(LifecycleCommand command,
     return;
   }
   if (busy_) {
-    std::move(callback).Run(Reply(base::unexpected(kBusy)));
+    std::move(callback).Run(Reply(base::unexpected(kBusyText)));
     return;
   }
   busy_ = true;
