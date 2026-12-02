@@ -7,6 +7,7 @@
 #include <memory>
 #include <optional>
 #include <string>
+#include <string_view>
 #include <utility>
 #include <vector>
 
@@ -27,6 +28,7 @@
 #include "base/test/run_until.h"
 #include "base/test/scoped_run_loop_timeout.h"
 #include "base/threading/thread_restrictions.h"
+#include "base/time/time.h"
 #include "chrome/browser/browser_process.h"
 #include "chrome/browser/magican/edge/edge_browser.h"
 #include "chrome/browser/magican/edge/edge_enrollment.h"
@@ -125,6 +127,7 @@ constexpr char kHostedLocalKey[] =
     "did:key:z6MkjchhfUsD6mV8XFpK8BAgrS5Pn1GHM8iQc6QMdLLDjSuS";
 constexpr char kExchangePath[] = "/api/magician/v2/devices/enrollment/exchange";
 constexpr char kDevicesMePath[] = "/api/magician/v2/devices/me";
+constexpr char kDevicesPagePath[] = "/settings";
 
 // The engine's exchange and devices/me replies, written for the portless
 // origin https://uvgmhdcagkovedbf.a.test.
@@ -162,6 +165,18 @@ std::unique_ptr<net::test_server::HttpResponse> ServeHostedEngine(
     const std::string& origin,
     const net::test_server::HttpRequest& request) {
   const std::string path = request.GetURL().GetPath();
+  if (path == kDevicesPagePath) {
+    // The server's own Devices page with its one-time Desktop link.
+    auto page = std::make_unique<net::test_server::BasicHttpResponse>();
+    page->set_content_type("text/html");
+    page->set_content(base::StrCat(
+        {"<!doctype html><title>Devices</title><a id=\"connect\" ",
+         "href=\"magican://connect?base=",
+         base::EscapeQueryParamValue(origin, /*use_plus=*/false),
+         "&amp;id=", kHostedTicketId, "&amp;secret=", kHostedTicketSecret,
+         "&amp;kind=desktop\">Open Magican Desktop</a>"}));
+    return page;
+  }
   if (path != kExchangePath && path != kDevicesMePath) {
     return nullptr;
   }
@@ -202,6 +217,72 @@ std::unique_ptr<net::test_server::HttpResponse> ServeHostedEngine(
   auto encoded = base::WriteJson(*reply);
   return encoded ? JsonReply(net::HTTP_OK, std::move(*encoded))
                  : JsonReply(net::HTTP_INTERNAL_SERVER_ERROR);
+}
+
+// The engine's Edge bridge over the hosted HTTPS origin. It admits the
+// enrolled device's bearer, then answers its hello with the session frame
+// that EdgeService::OnMessage accepts (edge_protocol.cc DecodeSession).
+class HostedBridge : public net::test_server::WebSocketHandler {
+ public:
+  explicit HostedBridge(
+      scoped_refptr<net::test_server::WebSocketConnection> connection)
+      : WebSocketHandler(std::move(connection)) {}
+
+  void OnHandshake(const net::test_server::HttpRequest& request) override {
+    const auto bearer = request.headers.find("Authorization");
+    const auto device = request.headers.find("X-Magician-Device-Id");
+    authorized_ = bearer != request.headers.end() &&
+                  bearer->second == base::StrCat({"Bearer ", kHostedBearer}) &&
+                  device != request.headers.end() && !device->second.empty();
+    device_id_ = authorized_ ? device->second : std::string();
+  }
+
+  void OnTextMessage(std::string_view message) override {
+    if (!authorized_ || accepted_) {
+      return;
+    }
+    auto hello = base::JSONReader::ReadDict(message, base::JSON_PARSE_RFC);
+    const auto* type = hello ? hello->FindString("type") : nullptr;
+    const auto* device =
+        hello ? hello->FindStringByDottedPath("body.device_id") : nullptr;
+    if (!type || *type != "hello" || !device || *device != device_id_) {
+      return;
+    }
+    accepted_ = true;
+    const auto frame = base::WriteJson(
+        base::DictValue()
+            .Set("type", "session_accepted")
+            .Set("body", base::DictValue()
+                             .Set("session_id", "hosted-session")
+                             .Set("session_generation", 1)
+                             .Set("protocol_version", 1)
+                             .Set("lease_duration_ms", 60000)
+                             .Set("heartbeat_interval_ms", 20000)
+                             .Set("max_in_flight_calls", 8)
+                             .Set("server_time_ms",
+                                  static_cast<double>(
+                                      base::Time::Now()
+                                          .InMillisecondsSinceUnixEpoch()))));
+    if (frame) {
+      connection()->SendTextMessage(*frame);
+    }
+  }
+
+ private:
+  bool authorized_ = false;
+  bool accepted_ = false;
+  std::string device_id_;
+};
+
+void RegisterHostedBridge(net::test_server::EmbeddedTestServer& server) {
+  server.RegisterUpgradeRequestHandler(net::test_server::CreateWebSocketHandler(
+      kBridgePath,
+      base::BindRepeating(
+          [](scoped_refptr<net::test_server::WebSocketConnection> connection)
+              -> std::unique_ptr<net::test_server::WebSocketHandler> {
+            return std::make_unique<HostedBridge>(std::move(connection));
+          }),
+      &server));
 }
 
 // The Keychain stand-in keeps what enrollment stores.
@@ -399,10 +480,12 @@ IN_PROC_BROWSER_TEST_F(EdgePipeBrowserTest,
   service.Configure(std::nullopt);
 }
 
-// The normal Connect flow against a relay-hosted engine: the server's Devices
-// page offers magican://connect, Edge Settings confirms it, and the exchange
-// returns an empty gateway header set. devices/me then advertises HTTPS and
-// peer-to-peer, and no LAN route.
+// The Connect flow against a relay-hosted engine, from the Devices handoff
+// to an authenticated Edge session over HTTPS. The selected origin is
+// injected: in production it comes from the settings document and the
+// Keychain engine session (edge_native_platform.cc ReadSelectedEngine), which
+// a browser test must not read. Edge Settings' Enroll action opens the same
+// GetEnrollmentSettingsUrl handoff as Connect's edgeOpenDevices.
 IN_PROC_BROWSER_TEST_F(EdgePipeBrowserTest,
                        HostedRelayEngineEnrollsThroughConnect) {
   base::ScopedAllowBlockingForTesting allow_blocking;
@@ -420,7 +503,7 @@ IN_PROC_BROWSER_TEST_F(EdgePipeBrowserTest,
   const std::string served_origin = url::Origin::Create(origin).Serialize();
   https_server.RegisterRequestHandler(
       base::BindRepeating(&ServeHostedEngine, fixture, served_origin));
-  https_server.ServeFilesFromSourceDirectory("chrome/test/data");
+  RegisterHostedBridge(https_server);
   https_server.StartAcceptingConnections();
 
   std::optional<std::string> stored_profile;
@@ -444,33 +527,36 @@ IN_PROC_BROWSER_TEST_F(EdgePipeBrowserTest,
   }));
   ASSERT_FALSE(service->GetStatus().enrolled);
 
-  // The one-time link on the hosted server's own Devices page.
-  const std::string link = base::StrCat(
-      {"magican://connect?base=",
-       base::EscapeQueryParamValue(origin.spec(), /*use_plus=*/false), "&id=",
-       kHostedTicketId, "&secret=", kHostedTicketSecret, "&kind=desktop"});
+  // Devices handoff: Edge Settings' Enroll button opens the hosted server's
+  // own Devices page in a normal tab.
+  const GURL settings_url(kEdgeSettingsUrl);
+  ASSERT_TRUE(ui_test_utils::NavigateToURL(browser(), settings_url));
+  content::WebContents* first_settings =
+      browser()->GetTabStripModel()->GetActiveWebContents();
+  GURL::Replacements devices;
+  devices.SetPathStr(kDevicesPagePath);
+  devices.SetRefStr("devices");
+  const GURL devices_url = origin.ReplaceComponents(devices);
+  EXPECT_EQ(devices_url, service->GetEnrollmentSettingsUrl());
+  content::TestNavigationObserver devices_opened(devices_url);
+  devices_opened.StartWatchingNewWebContents();
+  ASSERT_TRUE(content::ExecJs(first_settings, "chrome.send('enroll');"));
+  devices_opened.Wait();
   content::WebContents* devices_page =
       browser()->GetTabStripModel()->GetActiveWebContents();
-  ASSERT_TRUE(ui_test_utils::NavigateToURL(
-      browser(), https_server.GetURL(kHostedHost, "/title1.html")));
-  ASSERT_TRUE(content::ExecJs(devices_page, content::JsReplace(R"(
-      const link = document.createElement('a');
-      link.href = $1;
-      link.id = 'enroll';
-      link.textContent = 'Open Magican Desktop';
-      document.body.appendChild(link);
-    )",
-                                                               link)));
-  const GURL settings_url(kEdgeSettingsUrl);
+  ASSERT_EQ(devices_url, devices_page->GetLastCommittedURL());
+
+  // The page's one-time link stages the ticket and opens Edge Settings.
   content::TestNavigationObserver settings_opened(settings_url);
   settings_opened.StartWatchingNewWebContents();
-  content::SimulateMouseClickOrTapElementWithId(devices_page, "enroll");
+  content::SimulateMouseClickOrTapElementWithId(devices_page, "connect");
   settings_opened.Wait();
   ASSERT_TRUE(service->GetStatus().confirmation_pending);
 
   // Edge Settings' Confirm button sends exactly this message.
   content::WebContents* settings =
       browser()->GetTabStripModel()->GetActiveWebContents();
+  ASSERT_NE(devices_page, settings);
   ASSERT_EQ(settings_url, settings->GetLastCommittedURL());
   ASSERT_TRUE(content::ExecJs(settings, "chrome.send('confirm');"));
   ASSERT_TRUE(base::test::RunUntil([service] {
@@ -497,6 +583,12 @@ IN_PROC_BROWSER_TEST_F(EdgePipeBrowserTest,
   ASSERT_TRUE(gateway_headers);
   EXPECT_TRUE(gateway_headers->empty());
 
+  // Enrollment opens the Edge bridge on the hosted origin. The fixture
+  // bridge admits the stored bearer and accepts the hello.
+  ASSERT_TRUE(base::test::RunUntil(
+      [service] { return service->GetStatus().connected; }));
+  EXPECT_EQ(service->EffectiveEngineBaseUrl(), origin);
+
   ASSERT_TRUE(base::test::RunUntil([service] {
     service->RefreshRouteAdvertisement();
     return service->GetStatus().peer_advertised;
@@ -506,6 +598,7 @@ IN_PROC_BROWSER_TEST_F(EdgePipeBrowserTest,
   EXPECT_FALSE(status.lan_advertised);
   EXPECT_FALSE(status.iroh_selected);
   const auto public_status = GetPublicEdgeStatus(*GetProfile());
+  EXPECT_EQ(public_status.FindBool("connected"), true);
   const auto* routes = public_status.FindList("advertisedRoutes");
   ASSERT_TRUE(routes);
   EXPECT_EQ(*routes, base::ListValue().Append("https").Append("peer"));
