@@ -13,6 +13,7 @@
 #include "base/scoped_environment_variable_override.h"
 #include "base/strings/string_number_conversions.h"
 #include "base/test/scoped_feature_list.h"
+#include "base/test/test_timeouts.h"
 #include "base/threading/thread_restrictions.h"
 #include "chrome/browser/browser_process.h"
 #include "chrome/browser/global_features.h"
@@ -155,21 +156,33 @@ IN_PROC_BROWSER_TEST_F(MagicanViewLogsBrowserTest,
   EXPECT_EQ(this_mac, active->GetLastCommittedURL());
 
   // The engine was down throughout: This Mac sees the selected engine on the
-  // closed port and reports it offline.
-  EXPECT_EQ(true, content::EvalJs(active, R"(
-    new Promise(resolve => {
-      if (window.magicanHost) {
-        resolve(true);
-      } else {
-        addEventListener('magicanhostready', () => resolve(!!window.magicanHost),
-                         {once: true});
+  // closed port and reports it offline. The test imports This Mac's bridge
+  // module itself rather than wait for window.magicanHost: the fallback page
+  // imports it statically, the bundled page only after load, and nothing
+  // announces it. The import and the reply both race a timer, so a missing
+  // module or a dropped reply fails the test instead of hanging it.
+  const std::string engine_state = content::JsReplace(
+      R"(
+    (async () => {
+      let timer;
+      const deadline = new Promise((_, reject) => {
+        timer = setTimeout(() => reject(new Error('This Mac did not answer')),
+                           $1);
+      });
+      try {
+        const {magicanHost} =
+            await Promise.race([import('/host_bridge.js'), deadline]);
+        const state = await Promise.race(
+            [magicanHost.getSelectedEngineState(), deadline]);
+        return state.origin +
+            (state.connected === false ? ' offline' : ' not offline');
+      } finally {
+        clearTimeout(timer);
       }
-    })
-  )"));
-  EXPECT_EQ(EngineOrigin() + " offline", content::EvalJs(active, R"(
-    magicanHost.getSelectedEngineState().then(state =>
-        state.origin + (state.connected ? ' online' : ' offline'))
-  )"));
+    })()
+  )",
+      static_cast<int>(TestTimeouts::action_timeout().InMilliseconds()));
+  EXPECT_EQ(EngineOrigin() + " offline", content::EvalJs(active, engine_state));
 }
 
 }  // namespace magican::shell
