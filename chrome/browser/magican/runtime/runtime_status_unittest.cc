@@ -31,6 +31,8 @@ TEST(MagicanRuntimeStatus, EmptyConfigIsTauriDefaults) {
   EXPECT_EQ(config.magicutor_port, 3003);
   EXPECT_EQ(config.container_name, "magician");
   EXPECT_TRUE(config.host_gateway_enabled);
+  // P4-setup-split: loopback by default, LAN only by an explicit opt-in.
+  EXPECT_FALSE(config.expose_lan);
   EXPECT_EQ(EngineBaseUrl(config), "http://127.0.0.1:3002");
   EXPECT_FALSE(IsRemoteEngine(config));
   EXPECT_EQ(MagicianHealthUrl(config), GURL("http://127.0.0.1:3002/health"));
@@ -58,6 +60,20 @@ TEST(MagicanRuntimeStatus, ReadsTheFieldsGetStatusUses) {
   EXPECT_EQ(MagicutorHealthUrl(config), GURL("http://127.0.0.1:4003/health"));
 }
 
+// network.expose_lan (P4-setup-split): read as a TOML bool, false when
+// absent.
+TEST(MagicanRuntimeStatus, ReadsExposeLan) {
+  EXPECT_FALSE(
+      ParseRuntimeConfig("[network]\nmagician_port = 4002\n").expose_lan);
+  EXPECT_TRUE(ParseRuntimeConfig("[network]\nexpose_lan = true\n").expose_lan);
+  EXPECT_FALSE(
+      ParseRuntimeConfig("[network]\nexpose_lan = false\n").expose_lan);
+  const std::optional<RuntimeConfig> strict =
+      ParseRuntimeConfigStrictly("[network]\nexpose_lan = true\n");
+  ASSERT_TRUE(strict);
+  EXPECT_TRUE(strict->expose_lan);
+}
+
 TEST(MagicanRuntimeStatus, AnyBadFieldFallsBackToEveryDefault) {
   for (const char* toml : {
            // A path after the origin is refused, as Tauri's config.rs:841.
@@ -71,6 +87,10 @@ TEST(MagicanRuntimeStatus, AnyBadFieldFallsBackToEveryDefault) {
            "[general]\nmanage_runtime_stack = false\n",
            "[network]\nmagician_port = 70000\n",
            "[network]\nmagician_port = \"3002\"\n",
+           // A string or a number is not a bool: every default, so never
+           // a LAN publish nobody asked for.
+           "[network]\nexpose_lan = \"true\"\n",
+           "[network]\nexpose_lan = 1\n",
            // validate_engine_base_url: no path, query or credentials, and a
            // remote origin needs TLS.
            "[network]\nengine_base_url = \"http://engine.example.com\"\n",
@@ -240,6 +260,7 @@ TEST(MagicanRuntimeStatus, NativeStatusShape) {
                          .Set("needs_setup", false)
                          .Set("runtime_managed", true)
                          .Set("exposed_on_network", false)
+                         .Set("lan_shared", false)
                          .Set("status_text", base::Value()));
   const base::DictValue partial =
       StatusFor(Placement::kNative, config, false, true);
@@ -261,14 +282,16 @@ TEST(MagicanRuntimeStatus, ExternalStatusShape) {
                       .Set("needs_setup", false)
                       .Set("runtime_managed", false)
                       .Set("exposed_on_network", false)
+                      .Set("lan_shared", false)
                       .Set("status_text", base::Value()));
   const base::DictValue up =
       StatusFor(Placement::kExternal, config, true, false);
   EXPECT_EQ(*up.FindString("container_status"), "ExternallyManaged");
   EXPECT_EQ(*up.FindString("health"), "partial");
   // Self c1-2050 r1 nit: every shape carries the container placement's
-  // two fields.
+  // fields.
   EXPECT_EQ(up.FindBool("exposed_on_network"), false);
+  EXPECT_EQ(up.FindBool("lan_shared"), false);
   ASSERT_TRUE(up.Find("status_text"));
   EXPECT_TRUE(up.Find("status_text")->is_none());
 }

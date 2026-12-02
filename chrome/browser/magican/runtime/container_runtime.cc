@@ -329,16 +329,22 @@ base::DictValue ContainerStatusFor(std::optional<ContainerTool> tool,
         .Set("needs_setup", true)
         .Set("runtime_managed", true)
         .Set("exposed_on_network", false)
+        .Set("lan_shared", false)
         .Set("status_text", base::Value());
   }
   const ContainerStatus status = container.status;
   const bool running = status == ContainerStatus::kRunning;
   const bool exposed = running && container.exposed_on_network;
+  const bool shared = running && container.lan_shared;
   base::Value status_text;
   if (exposed) {
     status_text = base::Value(container.loopback_taken
                                   ? kRunningExposedLoopbackTakenStatusText
                                   : kRunningExposedStatusText);
+  } else if (shared) {
+    status_text = base::Value(container.loopback_taken
+                                  ? kRunningSharedLoopbackTakenStatusText
+                                  : kRunningSharedStatusText);
   }
   return base::DictValue()
       .Set("container_running", running)
@@ -349,6 +355,7 @@ base::DictValue ContainerStatusFor(std::optional<ContainerTool> tool,
       .Set("needs_setup", status == ContainerStatus::kNotFound)
       .Set("runtime_managed", true)
       .Set("exposed_on_network", exposed)
+      .Set("lan_shared", shared)
       .Set("status_text", std::move(status_text));
 }
 
@@ -447,6 +454,11 @@ enum class BindingHost {
   kLoopback,
   kIPv6Loopback,
   kEveryInterface,
+  // "::": every IPv6 interface. Docker records it beside "0.0.0.0" for a
+  // publish without an address. Exposed, but it never serves a publish on
+  // its own (it served none when it was kOther); it only tells an intended
+  // LAN publish (network.expose_lan) apart from other exposure.
+  kIPv6EveryInterface,
   kUnknown,
   kOther,
 };
@@ -464,6 +476,9 @@ BindingHost BindingHostOf(const std::string* host) {
   }
   if (*host == "0.0.0.0") {
     return BindingHost::kEveryInterface;
+  }
+  if (*host == "::") {
+    return BindingHost::kIPv6EveryInterface;
   }
   return BindingHost::kOther;
 }
@@ -520,26 +535,62 @@ PublishedPorts Cover(base::span<const PortBinding> bindings,
   return PublishedPorts::kCovered;
 }
 
+// A binding reachable from other machines: explicitly on every interface,
+// IPv4 or IPv6, or on an address that is not loopback. An unknown address
+// never is.
+bool IsExposedBinding(const PortBinding& binding) {
+  return binding.host == BindingHost::kEveryInterface ||
+         binding.host == BindingHost::kIPv6EveryInterface ||
+         binding.host == BindingHost::kOther;
+}
+
+// An exposed binding that magician.toml asks for: explicitly on every
+// interface, for a publish that is itself on every interface (Magician's
+// port under network.expose_lan, ContainerPublishes). A specific LAN
+// address is never asked for: the browser publishes without one.
+bool IsIntendedExposure(const PortBinding& binding,
+                        base::span<const ContainerPublish> expected) {
+  if (binding.host != BindingHost::kEveryInterface &&
+      binding.host != BindingHost::kIPv6EveryInterface) {
+    return false;
+  }
+  return std::ranges::any_of(
+      expected, [&binding](const ContainerPublish& publish) {
+        return publish.host_port != 0 &&
+               publish.address == PublishAddress::kAllInterfaces &&
+               publish.host_port == binding.host_port &&
+               publish.container_port == binding.container_port;
+      });
+}
+
 PublishedPortsRecord RecordOf(base::span<const PortBinding> bindings,
                               base::span<const ContainerPublish> expected) {
   PublishedPortsRecord record;
   record.state = Cover(bindings, expected);
   // Only an explicit address says the port is exposed: an unknown one
-  // never does.
+  // never does. Exposure magician.toml asks for (network.expose_lan) is
+  // lan_shared, never exposed_on_network, so the page never offers to undo
+  // the opt-in as if it were a legacy container (C2 review of the
+  // setup-split design, C-1).
   record.exposed_on_network =
-      std::ranges::any_of(bindings, [](const PortBinding& binding) {
-        return binding.host == BindingHost::kEveryInterface ||
-               binding.host == BindingHost::kOther;
+      std::ranges::any_of(bindings, [expected](const PortBinding& binding) {
+        return IsExposedBinding(binding) &&
+               !IsIntendedExposure(binding, expected);
       });
   if (record.state != PublishedPorts::kCovered) {
     return record;
   }
+  record.lan_shared =
+      std::ranges::any_of(bindings, [expected](const PortBinding& binding) {
+        return IsIntendedExposure(binding, expected);
+      });
   // Probed only when every binding that serves the publish is explicitly
   // on every interface: one on 127.0.0.1 is the forwarder's own, and one
-  // with an unknown address may be too.
+  // with an unknown address may be too. A publish on every interface by
+  // the opt-in is probed too: a socket bound to exactly 127.0.0.1 beside
+  // it takes the browser's traffic all the same (C2 review, I-5).
   for (const ContainerPublish& publish : expected) {
-    if (publish.host_port == 0 ||
-        publish.address != PublishAddress::kLoopback) {
+    if (publish.host_port == 0) {
       continue;
     }
     if (!std::ranges::any_of(bindings, [&publish](const PortBinding& binding) {
@@ -708,8 +759,7 @@ ManagedContainerStatus ReadManagedContainerStatus(ContainerCli& cli,
   if (read.status != ContainerStatus::kRunning) {
     return read;
   }
-  const std::array<ContainerPublish, 2> publishes =
-      ContainerPublishes(config.magician_port, config.magicutor_port);
+  const std::array<ContainerPublish, 2> publishes = ContainerPublishes(config);
   // Apple container's PublishedPortsArgs is this very inspect: its output
   // is read again instead of a second spawn (self c1-2050 r1 n2).
   const PublishedPortsRecord record =
@@ -717,11 +767,12 @@ ManagedContainerStatus ReadManagedContainerStatus(ContainerCli& cli,
           ? ParsePublishedPortsRecord(tool, inspect.out, publishes)
           : ReadPublishedPorts(cli, name, publishes);
   read.exposed_on_network = record.exposed_on_network;
+  read.lan_shared = record.lan_shared;
   // The probe CheckRunningContainerPorts runs, in process (self c1-2050 r1
   // m1): only the ports the record serves only on an explicit
-  // every-interface address.
+  // every-interface address, legacy or the LAN opt-in's (C2 review I-5).
   read.loopback_taken =
-      read.exposed_on_network &&
+      (read.exposed_on_network || read.lan_shared) &&
       std::ranges::any_of(record.wildcard_only_ports, [&ports](uint16_t port) {
         return ports.HeldOnLoopback(port);
       });
@@ -779,8 +830,7 @@ ContainerStartResult PreflightPorts(ContainerCli& cli,
                                     const RuntimeConfig& config,
                                     PortOps& ports) {
   ContainerStartResult start;
-  const std::array<ContainerPublish, 2> publishes =
-      ContainerPublishes(config.magician_port, config.magicutor_port);
+  const std::array<ContainerPublish, 2> publishes = ContainerPublishes(config);
   // The in-process probe first (C1 12:25): when every port is free, or
   // frees within the settle, nothing is spawned.
   if (!ports.FirstInUse(publishes)) {
@@ -832,19 +882,38 @@ ContainerStartResult PreflightPorts(ContainerCli& cli,
   return start;
 }
 
+namespace {
+
+// Whether the managed container's record covers magician.toml's ports as
+// loopback publishes: what it would be had network.expose_lan not been
+// set. One more read of the record; only on a refusal.
+bool CoveredOnLoopbackOnly(ContainerCli& cli, const RuntimeConfig& config) {
+  const std::array<ContainerPublish, 2> loopback = ContainerPublishes(
+      config.magician_port, config.magicutor_port, /*expose_lan=*/false);
+  return ReadPublishedPorts(cli, config.container_name, loopback).state ==
+         PublishedPorts::kCovered;
+}
+
+}  // namespace
+
 ContainerStartResult CheckRunningContainerPorts(ContainerCli& cli,
                                                 const RuntimeConfig& config,
                                                 PortOps& ports) {
   ContainerStartResult start;
-  const std::array<ContainerPublish, 2> publishes =
-      ContainerPublishes(config.magician_port, config.magicutor_port);
+  const std::array<ContainerPublish, 2> publishes = ContainerPublishes(config);
   const PublishedPortsRecord record =
       ReadPublishedPorts(cli, config.container_name, publishes);
   switch (record.state) {
     case PublishedPorts::kCovered:
       break;
     case PublishedPorts::kNotCovered:
-      start.result = base::unexpected(std::string(kRunningWithOtherPortsError));
+      // The LAN opt-in saved, but the container still on loopback: its
+      // own text, as only a recreate with consent shares it (C2 review C-1,
+      // item 6).
+      start.result = base::unexpected(
+          std::string(config.expose_lan && CoveredOnLoopbackOnly(cli, config)
+                          ? kRunningNotSharedYetError
+                          : kRunningWithOtherPortsError));
       return start;
     case PublishedPorts::kUnreadable:
       start.result =
@@ -874,8 +943,17 @@ ContainerStartResult CheckRunningContainerPorts(ContainerCli& cli,
   // free_ports signals nothing while the managed container runs.
   const PortConflicts conflicts = ports.Check(taken);
   LogPortHolders(conflicts);
-  start.result =
-      base::unexpected(LoopbackTakenWhileExposedError(taken.front().host_port));
+  // A legacy port first: Recreate on this Mac only (loopback) fixes that
+  // one. When every taken port is the LAN opt-in's, the text offers no
+  // recreate (C2 review I-5).
+  const auto legacy =
+      std::ranges::find_if(taken, [](const ContainerPublish& publish) {
+        return publish.address == PublishAddress::kLoopback;
+      });
+  start.result = base::unexpected(
+      legacy != taken.end()
+          ? LoopbackTakenWhileExposedError(legacy->host_port)
+          : LoopbackTakenWhileSharedError(taken.front().host_port));
   return start;
 }
 
@@ -884,6 +962,12 @@ std::string LoopbackTakenWhileExposedError(uint16_t port) {
                        " on this Mac is taken while the container is exposed "
                        "on your network. Use Recreate on this Mac only "
                        "(loopback) to fix it."});
+}
+
+std::string LoopbackTakenWhileSharedError(uint16_t port) {
+  return base::StrCat({"Port ", base::NumberToString(port),
+                       " on this Mac is taken by another app while Magician "
+                       "is shared on your network."});
 }
 
 FreePortsGate FreePortsGateFor(ContainerTool tool,
@@ -1030,8 +1114,7 @@ std::optional<std::string> RecreateLoopbackRefusal(ContainerCli& cli,
     case ContainerStatus::kRestarting:
       return std::string(kRecreateLoopbackNotRunningError);
   }
-  const std::array<ContainerPublish, 2> publishes =
-      ContainerPublishes(config.magician_port, config.magicutor_port);
+  const std::array<ContainerPublish, 2> publishes = ContainerPublishes(config);
   const PublishedPortsRecord record =
       tool == ContainerTool::kAppleContainer
           ? ParsePublishedPortsRecord(tool, inspect.out, publishes)

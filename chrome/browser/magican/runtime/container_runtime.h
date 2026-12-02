@@ -85,14 +85,28 @@ inline constexpr char kRunningExposedStatusText[] =
 inline constexpr char kRunningExposedLoopbackTakenStatusText[] =
     "running (exposed on your network, and a port on this Mac is taken)";
 
+// The status text of a running managed container that is shared on the
+// network as magician.toml asks (network.expose_lan, P4-setup-split), and
+// is exposed no further.
+inline constexpr char kRunningSharedStatusText[] =
+    "running (shared on your network)";
+// The same, when a socket also holds exactly 127.0.0.1 on one of its
+// ports.
+inline constexpr char kRunningSharedLoopbackTakenStatusText[] =
+    "running (shared on your network, and a port on this Mac is taken)";
+
 // What get_status reads of the managed container.
 struct ManagedContainerStatus {
   // An inspect error is NotFound, as get_status maps it
   // (commands.rs:212-220).
   ContainerStatus status = ContainerStatus::kNotFound;
-  // Running, and its record is exposed_on_network.
+  // Running, and its record is exposed_on_network: exposed beyond what
+  // magician.toml asks for.
   bool exposed_on_network = false;
-  // Running and exposed, and a kLoopback publish the record serves only on
+  // Running, and its record is lan_shared: Magician's port is on every
+  // interface because network.expose_lan asks for it.
+  bool lan_shared = false;
+  // Running and exposed or shared, and a publish the record serves only on
   // an explicit every-interface address finds 127.0.0.1:<port> itself held
   // (PortOps::HeldOnLoopback, in process).
   bool loopback_taken = false;
@@ -101,10 +115,15 @@ struct ManagedContainerStatus {
 // get_status's container branch (commands.rs:208-251). `tool` is nullopt
 // when Tauri would have no runtime yet (the first run). Beyond Tauri's
 // fields: "exposed_on_network", true only for a running container whose
-// record is exposed (a container from before the loopback default, which
-// setup's recreate_loopback replaces), and "status_text",
-// kRunningExposedLoopbackTakenStatusText when 127.0.0.1 is also taken,
-// else kRunningExposedStatusText, then; null otherwise.
+// record is exposed beyond what magician.toml asks for (a container from
+// before the loopback default, which setup's recreate_loopback replaces);
+// "lan_shared", true only for a running container shared on the network
+// as network.expose_lan asks (P4-setup-split), so the page never has to
+// infer intent from exposed_on_network; and "status_text":
+// kRunningExposedLoopbackTakenStatusText when exposed and 127.0.0.1 is
+// also taken, else kRunningExposedStatusText; when only shared,
+// kRunningSharedLoopbackTakenStatusText or kRunningSharedStatusText the
+// same way; null otherwise.
 base::DictValue ContainerStatusFor(std::optional<ContainerTool> tool,
                                    const ManagedContainerStatus& container,
                                    const RuntimeConfig& config);
@@ -227,12 +246,23 @@ struct PublishedPortsRecord {
   // 2 Dec 16:40), by Tauri or an earlier build, is. "::1" is not, and
   // neither is a binding with no address: where its forwarder binds is not
   // known (self c1-2050 r1 I1).
+  //
+  // Exposure magician.toml asks for does not count (P4-setup-split; C2
+  // review C-1): a binding explicitly on every interface ("0.0.0.0" or
+  // "::") for a publish the config puts on every interface
+  // (network.expose_lan) is lan_shared instead. So this stays "exposed
+  // beyond what magician.toml asks for", and the page's Recreate on this
+  // Mac only (loopback) never undoes the opt-in.
   bool exposed_on_network = false;
-  // Only when kCovered: the host ports of the kLoopback publishes that the
-  // record serves only on an explicit every-interface address: never on
+  // Only when kCovered: some binding is the exposure magician.toml asks
+  // for (above).
+  bool lan_shared = false;
+  // Only when kCovered: the host ports of the publishes that the record
+  // serves only on an explicit every-interface address: never on
   // 127.0.0.1 itself, nor on an unknown address. A socket bound to exactly
   // 127.0.0.1:<port> beside such a binding takes the browser's traffic
-  // (self c1-1530 r2 m2).
+  // (self c1-1530 r2 m2), whether the publish is a legacy one or the LAN
+  // opt-in's (C2 review I-5).
   std::vector<uint16_t> wildcard_only_ports;
 };
 
@@ -293,6 +323,14 @@ inline constexpr char kRunningWithOtherPortsError[] =
 inline constexpr char kRunningPortsUnreadableError[] =
     "Could not read which ports the running container publishes. Restart "
     "it with the new config.";
+// network.expose_lan asks to share Magician's port on the network, but the
+// running container publishes it on this Mac only (C2 review C-1, item 6):
+// the opt-in was saved without a recreate. Only setup recreates it, with
+// consent; this text says where.
+inline constexpr char kRunningNotSharedYetError[] =
+    "The container is running on this Mac only, but magician.toml asks to "
+    "share it on your network. Use Run Magician on this Mac to recreate "
+    "it.";
 
 // CheckRunningContainerPorts' refusal when 127.0.0.1:<port> is held beside
 // a record that publishes the port only on an explicit every-interface
@@ -306,6 +344,14 @@ inline constexpr char kRunningPortsUnreadableError[] =
 //   "Port <n> on this Mac is taken while the container is exposed on your
 //   network. Use Recreate on this Mac only (loopback) to fix it."
 std::string LoopbackTakenWhileExposedError(uint16_t port);
+
+// The same refusal when the port is published on every interface because
+// network.expose_lan asks for it (C2 review I-5): the remedy is not
+// recreate_loopback, which would refuse (nothing beyond the config is
+// exposed), so the text offers none.
+//   "Port <n> on this Mac is taken by another app while Magician is shared
+//   on your network."
+std::string LoopbackTakenWhileSharedError(uint16_t port);
 
 // start_container_inner's container branch (commands.rs:1724-1818), with
 // C1's strict port rule (2 Dec 12:25 and 15:30; X3 r3 I6; self c1-1530 r1
@@ -349,15 +395,18 @@ ContainerStartResult PreflightPorts(ContainerCli& cli,
 
 // The answer for a managed container an inspect found running (self
 // c1-1530 r1 I1, r2 m2): ReadPublishedPorts against ContainerPublishes.
-// kNotCovered is kRunningWithOtherPortsError and kUnreadable
-// kRunningPortsUnreadableError. kCovered is already_running, with
-// exposed_on_network from the record, unless a loopback publish the record
-// serves only on every interface finds 127.0.0.1:<port> itself held
-// (`ports.HeldOnLoopback`, C1 2 Dec 20:50): then the start is refused
-// with LoopbackTakenWhileExposedError (lsof runs only so the pids reach
-// the local log). A record that binds 127.0.0.1 itself is not probed: its
-// own forwarder holds that address. Nor is one with no host address, whose
-// forwarder may bind 127.0.0.1 too. None of
+// kNotCovered is kRunningWithOtherPortsError, or kRunningNotSharedYetError
+// when network.expose_lan asks for a LAN publish that the record serves on
+// loopback only; kUnreadable is kRunningPortsUnreadableError. kCovered is
+// already_running, with exposed_on_network from the record, unless a
+// publish the record serves only on every interface finds 127.0.0.1:<port>
+// itself held (`ports.HeldOnLoopback`, C1 2 Dec 20:50): then the start is
+// refused with LoopbackTakenWhileExposedError, or
+// LoopbackTakenWhileSharedError when every such port is the LAN opt-in's
+// (lsof runs only so the pids reach the local log). A record that binds
+// 127.0.0.1 itself is not probed: its own forwarder holds that address. Nor
+// is one with no host address, whose forwarder may bind 127.0.0.1 too. None
+// of
 // these sets `port_conflict`: nothing is offered for freeing while the
 // managed container runs, and our forwarder holds the same port. No
 // forwarder name is consulted. Blocking.
@@ -484,10 +533,15 @@ inline constexpr char kRecreateLoopbackNotExposedError[] =
 // - the managed container exists (else kRecreateLoopbackNoContainerError;
 //   an inspect that cannot run is kRecreateLoopbackUnreadableError) and
 //   runs (else kRecreateLoopbackNotRunningError);
-// - its record is exposed on the network (PublishedPortsRecord::
-//   exposed_on_network: an explicit every-interface or LAN address), else
-//   kRecreateLoopbackNotExposedError; an unreadable record is
-//   kRecreateLoopbackUnreadableError.
+// - its record is exposed on the network beyond what magician.toml asks
+//   for (PublishedPortsRecord::exposed_on_network: an explicit
+//   every-interface or LAN address that network.expose_lan does not ask
+//   for), else kRecreateLoopbackNotExposedError; an unreadable record is
+//   kRecreateLoopbackUnreadableError. So a container shared only as the
+//   LAN opt-in asks is refused: turning the opt-in off goes through Run
+//   Magician on this Mac, with consent (C2 review C-1, item 5). The
+//   recreate builds from magician.toml, so with the opt-in on it keeps
+//   Magician's port shared and puts only the rest back on loopback.
 // A stale page, or a second window after the first already recreated, is
 // refused this way. Apple container's record comes from the one inspect,
 // as in ReadManagedContainerStatus. nullopt when the recreate may run.

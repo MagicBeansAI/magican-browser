@@ -19,15 +19,16 @@
 #include "base/functional/function_ref.h"
 #include "base/time/time.h"
 #include "base/values.h"
+#include "chrome/browser/magican/runtime/runtime_status.h"
 
 namespace magican::runtime {
 
 // Where the container CLI binds a published host port.
 enum class PublishAddress {
   // "-p <host>:<container>": every interface. Docker binds 0.0.0.0:<host>,
-  // and [::]:<host> where it publishes on IPv6 too. LAN exposure: only by
-  // an explicit opt-in, which does not exist yet (C1, 2 Dec 16:40), so no
-  // publish uses it today.
+  // and [::]:<host> where it publishes on IPv6 too. LAN exposure: only
+  // Magician's port, and only by the explicit opt-in network.expose_lan
+  // (C1, 2 Dec 16:40; P4-setup-split).
   kAllInterfaces,
   // "-p 127.0.0.1:<host>:<container>": host loopback only.
   kLoopback,
@@ -50,13 +51,20 @@ struct ContainerPublish {
 
 // The managed container's publishes, in order: Magician's port, then
 // Magicutor's, both on host loopback only (C1, 2 Dec 16:40: loopback by
-// default, LAN an explicit opt-in). Tauri published Magician's on every
-// interface (publish_spec, docker.rs:727-733; ContainerConfig's ports,
+// default, LAN an explicit opt-in). With `expose_lan`, Magician's port is
+// published on every interface; Magicutor's always stays on loopback
+// (P4-setup-split). Tauri published Magician's on every interface
+// (publish_spec, docker.rs:727-733; ContainerConfig's ports,
 // container/mod.rs:132-135).
 // The one source of ContainerRunArgs' `-p` (PublishSpec) and of the port
 // pre-flight, so the probe tests each host port where it will be bound.
 std::array<ContainerPublish, 2> ContainerPublishes(uint16_t magician_port,
-                                                   uint16_t magicutor_port);
+                                                   uint16_t magicutor_port,
+                                                   bool expose_lan);
+// The same from magician.toml: its two ports and network.expose_lan. Every
+// caller that has the config uses this one, so none can leave the opt-in
+// out (C2 review of the setup-split design, C-1).
+std::array<ContainerPublish, 2> ContainerPublishes(const RuntimeConfig& config);
 
 // One process listening on a port: a pid lsof lists, and what the kernel
 // says of it. Browser-side only: the page sees at most `app_name`, and

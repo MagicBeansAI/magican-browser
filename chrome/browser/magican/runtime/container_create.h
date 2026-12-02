@@ -55,6 +55,9 @@ struct ContainerCreateConfig {
   base::FilePath data_dir;
   uint16_t magician_port = 3002;
   uint16_t magicutor_port = 3003;
+  // network.expose_lan: Magician's port on every interface
+  // (ContainerPublishes).
+  bool expose_lan = false;
   double cpu_cores = 2.0;
   uint32_t memory_gb = 4;
   bool host_gateway_enabled = true;

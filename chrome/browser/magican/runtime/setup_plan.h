@@ -5,6 +5,7 @@
 #ifndef CHROME_BROWSER_MAGICAN_RUNTIME_SETUP_PLAN_H_
 #define CHROME_BROWSER_MAGICAN_RUNTIME_SETUP_PLAN_H_
 
+#include <array>
 #include <optional>
 #include <string>
 #include <string_view>
@@ -16,6 +17,7 @@
 #include "base/values.h"
 #include "chrome/browser/magican/runtime/runtime_status.h"
 #include "chrome/browser/magican/settings/settings_document.h"
+#include "url/gurl.h"
 
 // The pure half of Tauri's setup commands (setup.rs, commands.rs:1569-1620):
 // arguments, the selected configuration, and the JSON the screens read.
@@ -31,15 +33,28 @@ enum class SetupPlacement {
 std::string_view SetupPlacementId(SetupPlacement placement);
 std::optional<SetupPlacement> SetupPlacementFromId(std::string_view id);
 
-// SetupSelection (setup.rs:48-55).
+// SetupSelection (setup.rs:48-55), and the browser's LAN opt-in.
 struct SetupSelection {
   SetupPlacement placement = SetupPlacement::kManagedContainer;
   std::optional<std::string> engine_url;
   std::optional<std::string> data_root;
+  // "expose_lan" (P4-setup-split): share Magician's port on the network
+  // (network.expose_lan). Absent or null is false. True only for the
+  // managed container; the parsers refuse it for any other placement.
+  bool expose_lan = false;
 };
+
+// The placements each setup page offers (P4-setup-split; C2 review I-1).
+// "Run Magician on this Mac" sets this Mac up as the server; "Connect to a
+// Magician" points this Mac at one.
+inline constexpr std::array<SetupPlacement, 2> kRunPlacements = {
+    SetupPlacement::kManagedContainer, SetupPlacement::kNativeInstall};
+inline constexpr std::array<SetupPlacement, 2> kConnectPlacements = {
+    SetupPlacement::kExistingLocal, SetupPlacement::kRemote};
 
 // The invoke arguments, by Tauri's camelCase keys. Optional values may be
 // absent or null. Unlike serde, any key the screens do not send is refused.
+// The selection also takes "expose_lan" (SetupSelection).
 // apply_setup_selection: {"selection": {...}} (Setup.svelte:185-191).
 std::optional<SetupSelection> ParseApplySetupArgs(const base::Value* args);
 
@@ -70,15 +85,19 @@ base::expected<RuntimeConfig, std::string> ConfiguredForSelection(
     const SetupSelection& selection);
 
 // managed_container_configuration_changed (setup.rs:493-506). The selection
-// changes only the placement fields and the data folder, so the image, name,
-// ports, resources, gateway and keys always compare equal.
+// changes only the placement fields, the data folder and the LAN opt-in, so
+// the image, name, ports, resources, gateway and keys always compare equal.
+// A change of network.expose_lan needs the container recreated, so it
+// counts (config to config, never against the container's record; C2
+// review C-1).
 bool ManagedContainerConfigurationChanged(const RuntimeConfig& current,
                                           bool installed_by_desktop,
                                           const RuntimeConfig& next);
 
 // What save_config would change in magician.toml for `next`: the three
-// fields configured_for_selection sets. A None field is removed, as serde
-// omits it.
+// fields configured_for_selection sets, and network.expose_lan. A None
+// field is removed, as serde omits it; expose_lan is removed when false, so
+// a file that never had it keeps not having it.
 std::vector<settings::SettingsFieldEdit> SetupConfigEdits(
     const RuntimeConfig& next);
 
@@ -155,6 +174,24 @@ struct InstallPlan {
 };
 base::DictValue InstallPlanValue(const InstallPlan& plan);
 
+// The consent summary's line for a change of the LAN opt-in
+// (P4-setup-split), or nullopt when `current` and `next` agree:
+//   "Magician will be reachable from other devices on your network on port
+//   <n>."
+//   "Magician will be reachable from this Mac only."
+std::optional<std::string> LanConsentLine(const RuntimeConfig& current,
+                                          const RuntimeConfig& next);
+
+// The LAN opt-in is offered only to change a managed container that is
+// already installed and running, never on a first install (C2 review I-4):
+// the server's first sign-in creates its owner account, so a container
+// shared before then would let any device on the network claim it. The
+// first install is always on this Mac only; the page offers sharing only
+// after the owner has signed in.
+inline constexpr char kLanNeedsInstalledServerText[] =
+    "Install Magician on this Mac only first, then sign in, then share it "
+    "on your network.";
+
 // check_and_request_consent's summary (setup.rs:773-800).
 std::vector<std::string> ContainerConsentSummary(
     const std::vector<HostPrerequisitePlanItem>& prerequisites,
@@ -195,6 +232,14 @@ inline constexpr char kRemoteVerifiedMessage[] =
 // an https URL on cloudflareaccess.com or one of its subdomains.
 bool IsCloudflareAccessLocation(int status,
                                 std::optional<std::string_view> location);
+
+// Where finish_setup hands off (C1, 3 Dec 00:10, answer 2): the Magician
+// UI's own /setup route on the configured server, which signs in on that
+// server's origin and runs client onboarding from the server's client
+// projection. The browser's setup page never holds the session.
+// engine_url("/setup"): http://127.0.0.1:<port>/setup for this Mac's
+// server, the HTTPS origin's /setup for another.
+GURL SetupHandoffUrl(const RuntimeConfig& config);
 
 // The magicutor health URL execute_native_setup waits on, fixed at :3003
 // whatever the configured port (setup.rs:916).

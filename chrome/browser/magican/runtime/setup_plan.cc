@@ -10,6 +10,7 @@
 #include <utility>
 
 #include "base/strings/strcat.h"
+#include "base/strings/string_number_conversions.h"
 #include "base/strings/string_util.h"
 #include "url/gurl.h"
 #include "url/url_constants.h"
@@ -75,7 +76,7 @@ std::optional<SetupSelection> ParseSelection(const base::Value* value) {
     return std::nullopt;
   }
   const base::DictValue& dict = value->GetDict();
-  if (!OnlyKeys(dict, {"placement", "engine_url", "data_root"})) {
+  if (!OnlyKeys(dict, {"placement", "engine_url", "data_root", "expose_lan"})) {
     return std::nullopt;
   }
   const std::string* id = dict.FindString("placement");
@@ -89,7 +90,15 @@ std::optional<SetupSelection> ParseSelection(const base::Value* value) {
   SetupSelection selection;
   selection.placement = *placement;
   if (!ReadOptionalString(dict, "engine_url", &selection.engine_url) ||
-      !ReadOptionalString(dict, "data_root", &selection.data_root)) {
+      !ReadOptionalString(dict, "data_root", &selection.data_root) ||
+      !ReadOptionalBool(dict, "expose_lan", &selection.expose_lan)) {
+    return std::nullopt;
+  }
+  // Only the managed container publishes ports the browser binds. A native
+  // service's own config decides where it listens, and a connection binds
+  // nothing (C2 review M-3).
+  if (selection.expose_lan &&
+      selection.placement != SetupPlacement::kManagedContainer) {
     return std::nullopt;
   }
   return selection;
@@ -236,6 +245,12 @@ base::expected<RuntimeConfig, std::string> ConfiguredForSelection(
   if (std::optional<std::string> root = TrimmedNonEmpty(selection.data_root)) {
     config.runtime_root = std::move(*root);
   }
+  // The LAN opt-in belongs to the managed container only; any other
+  // placement turns it off, so a later managed container starts on
+  // loopback.
+  config.expose_lan =
+      selection.placement == SetupPlacement::kManagedContainer &&
+      selection.expose_lan;
   switch (selection.placement) {
     case SetupPlacement::kManagedContainer:
       config.manage_runtime_stack = true;
@@ -286,7 +301,8 @@ bool ManagedContainerConfigurationChanged(const RuntimeConfig& current,
                                           const RuntimeConfig& next) {
   return CurrentSetupPlacement(current, installed_by_desktop) !=
              SetupPlacement::kManagedContainer ||
-         current.runtime_root != next.runtime_root;
+         current.runtime_root != next.runtime_root ||
+         current.expose_lan != next.expose_lan;
 }
 
 std::vector<settings::SettingsFieldEdit> SetupConfigEdits(
@@ -311,7 +327,27 @@ std::vector<settings::SettingsFieldEdit> SetupConfigEdits(
     url.toml_value = settings::TomlBasicString(next.engine_base_url);
   }
   edits.push_back(std::move(url));
+  edits.push_back({"network", "expose_lan", !next.expose_lan,
+                   next.expose_lan ? std::string("true") : std::string()});
   return edits;
+}
+
+GURL SetupHandoffUrl(const RuntimeConfig& config) {
+  return GURL(base::StrCat({EngineBaseUrl(config), "/setup"}));
+}
+
+std::optional<std::string> LanConsentLine(const RuntimeConfig& current,
+                                          const RuntimeConfig& next) {
+  if (current.expose_lan == next.expose_lan) {
+    return std::nullopt;
+  }
+  if (next.expose_lan) {
+    return base::StrCat(
+        {"Magician will be reachable from other devices on "
+         "your network on port ",
+         base::NumberToString(next.magician_port), "."});
+  }
+  return std::string("Magician will be reachable from this Mac only.");
 }
 
 base::FilePath RuntimeRootDir(
@@ -376,6 +412,10 @@ base::DictValue SetupOptionsValue(const RuntimeConfig& config,
   options.Set("current_placement", SetupPlacementId(CurrentSetupPlacement(
                                        config, installed_by_desktop)));
   options.Set("current_engine_url", EngineBaseUrl(config));
+  // The saved LAN opt-in, so Run Magician on this Mac sends it back
+  // unchanged unless the user changes it (P4-setup-split).
+  options.Set("expose_lan", config.expose_lan);
+  options.Set("magician_port", static_cast<int>(config.magician_port));
   options.Set("data_root", data_root.value());
   options.Set("placements", std::move(placements));
   return options;

@@ -189,6 +189,7 @@ ContainerCreateConfig ContainerCreateConfigFor(const RuntimeConfig& config,
   create.data_dir = data_dir;
   create.magician_port = config.magician_port;
   create.magicutor_port = config.magicutor_port;
+  create.expose_lan = config.expose_lan;
   create.cpu_cores = config.cpu_cores;
   create.memory_gb = config.memory_gb;
   create.host_gateway_enabled = config.host_gateway_enabled;
@@ -235,8 +236,8 @@ std::vector<std::string> ContainerRunArgs(
     args.push_back("unless-stopped");
   }
   args.insert(args.end(), keyring_args.begin(), keyring_args.end());
-  for (const ContainerPublish& publish :
-       ContainerPublishes(config.magician_port, config.magicutor_port)) {
+  for (const ContainerPublish& publish : ContainerPublishes(
+           config.magician_port, config.magicutor_port, config.expose_lan)) {
     args.push_back("-p");
     args.push_back(PublishSpec(publish));
   }

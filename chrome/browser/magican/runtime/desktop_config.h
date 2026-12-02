@@ -42,8 +42,12 @@ struct ConfigFieldSpec {
 
 // Every field the page may send, in struct order (config.rs:52-370).
 // [api_keys] is not here: the page never has it, and the file's copy is
-// kept (commands.rs:1161-1164).
-inline constexpr std::array<ConfigFieldSpec, 62> kDesktopConfigFields = {{
+// kept (commands.rs:1161-1164). network.expose_lan is the browser's own
+// (P4-setup-split): always kept from the file, so Settings' save neither
+// drops nor changes the LAN opt-in, which only Run Magician on this Mac
+// changes, with consent (C2 review C-1). Tauri's config.rs mirrors it with
+// #[serde(default)].
+inline constexpr std::array<ConfigFieldSpec, 63> kDesktopConfigFields = {{
     {"general", "launch_at_login", ConfigFieldKind::kBool},
     {"general", "notifications_enabled", ConfigFieldKind::kBool},
     {"general", "prevent_sleep", ConfigFieldKind::kBool},
@@ -69,6 +73,7 @@ inline constexpr std::array<ConfigFieldSpec, 62> kDesktopConfigFields = {{
     {"network", "magician_port", ConfigFieldKind::kU16},
     {"network", "magicutor_port", ConfigFieldKind::kU16},
     {"network", "engine_base_url", ConfigFieldKind::kOptionalString},
+    {"network", "expose_lan", ConfigFieldKind::kBool},
     {"host_gateway", "enabled", ConfigFieldKind::kBool},
     {"host_gateway", "bind_host", ConfigFieldKind::kString},
     {"host_gateway", "port", ConfigFieldKind::kU16},
@@ -144,8 +149,9 @@ std::optional<std::string> DesktopConfigError(const DesktopConfig& config);
 // The magician.toml document to save. preserve_runtime_orb_placement and
 // preserve_shared_voice_mode_mirror (commands.rs:942-966): orb.resting_x,
 // resting_y, expanded_x, expanded_y, dock_y and voice.voice_mode come from
-// `current_on_disk`, and are left out when it has none. Only sections with
-// a field are written.
+// `current_on_disk`, and are left out when it has none. So does
+// network.expose_lan, whatever the page sent. Only sections with a field
+// are written.
 std::string DesktopConfigDocument(const DesktopConfig& config,
                                   std::string_view current_on_disk);
 

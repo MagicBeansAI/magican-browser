@@ -149,10 +149,14 @@ const base::Value* PageField(const base::DictValue& page,
 }
 
 // The fields the page must not move (commands.rs:942-966): the orb's window
-// placement and the shared voice mode mirror.
+// placement and the shared voice mode mirror. Also the LAN opt-in, which
+// only setup changes, with consent (P4-setup-split).
 bool IsPreserved(const ConfigFieldSpec& spec) {
   if (spec.section == "voice") {
     return spec.key == "voice_mode";
+  }
+  if (spec.section == "network") {
+    return spec.key == "expose_lan";
   }
   return spec.section == "orb" &&
          (spec.key == "resting_x" || spec.key == "resting_y" ||

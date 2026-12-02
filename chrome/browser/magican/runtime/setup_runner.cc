@@ -130,6 +130,31 @@ base::expected<void, std::string> SaveSelectedConfig(
   return MarkOnboardingIncomplete(context.support, EngineBaseUrl(next));
 }
 
+// The LAN opt-in only for a managed container that is already installed
+// and running (C2 review I-4): a first install is always on this Mac only,
+// so the server's first sign-in, which creates its owner account, is never
+// open to the network. Turning the opt-in off, or keeping it, needs
+// nothing. nullopt when the selection may go ahead.
+std::optional<std::string> LanOptInRefusal(const Context& context,
+                                           const RuntimeConfig& next) {
+  if (!next.expose_lan || context.facts.config.expose_lan) {
+    return std::nullopt;
+  }
+  if (CurrentSetupPlacement(context.facts.config,
+                            context.facts.installed_by_desktop) !=
+      SetupPlacement::kManagedContainer) {
+    return std::string(kLanNeedsInstalledServerText);
+  }
+  const ContainerTool tool = DetectContainerTool();
+  SystemContainerCli cli(tool, ResolveToolProgram(tool));
+  const base::expected<ContainerStatus, std::string> status =
+      InspectContainer(cli, context.facts.config.container_name);
+  if (!status.has_value() || *status != ContainerStatus::kRunning) {
+    return std::string(kLanNeedsInstalledServerText);
+  }
+  return std::nullopt;
+}
+
 // apply_setup_selection's managed container branch (setup.rs:332-359) and
 // check_and_request_consent (:711-815).
 void ContainerConsent(const Context& context,
@@ -174,6 +199,11 @@ void ContainerConsent(const Context& context,
   plan.summary = ContainerConsentSummary(
       plan.host_prerequisites, plan.runtime_name, plan.needs_runtime_install,
       needs_image_pull, replace);
+  // A change of the LAN opt-in is said in so many words (P4-setup-split).
+  if (std::optional<std::string> lan =
+          LanConsentLine(context.facts.config, next)) {
+    plan.summary.push_back(std::move(*lan));
+  }
   Progress(emit, SetupStep::kAwaitingConsent, 0.05, "Waiting for approval...");
   emit.Run(kSetupConsentEvent, base::Value(InstallPlanValue(plan)));
   start.result = base::Value(
@@ -542,6 +572,11 @@ ApplyStart StartApplySetup(const SetupSelection& selection,
       start.health_url = MagicianHealthUrl(start.config);
       break;
     case SetupPlacement::kManagedContainer:
+      if (std::optional<std::string> refusal =
+              LanOptInRefusal(context, start.config)) {
+        start.result = base::unexpected(std::move(*refusal));
+        break;
+      }
       ContainerConsent(context, start.config, emit, start);
       break;
     case SetupPlacement::kNativeInstall:
@@ -598,6 +633,12 @@ ApproveStart StartApproveSetup(const ApproveSetupArgs& args,
     case SetupPlacement::kManagedContainer:
     case SetupPlacement::kNativeInstall:
       break;
+  }
+  // Checked again at approval: the container may have stopped or gone
+  // since the consent step.
+  if (std::optional<std::string> refusal = LanOptInRefusal(context, next)) {
+    start.error = std::move(*refusal);
+    return start;
   }
   // Approval is the point at which the selected local root becomes durable.
   if (auto saved = SaveSelectedConfig(context, next); !saved.has_value()) {

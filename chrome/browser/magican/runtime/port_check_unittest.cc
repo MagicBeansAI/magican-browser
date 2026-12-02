@@ -79,7 +79,7 @@ TEST(MagicanPortCheck, ArgvIsTauris) {
 // published Magician's on every interface); `-p` and the probe both read
 // this.
 TEST(MagicanPortCheck, PublishesSayWhereEachPortIsBound) {
-  EXPECT_EQ(ContainerPublishes(4002, 4003),
+  EXPECT_EQ(ContainerPublishes(4002, 4003, /*expose_lan=*/false),
             (std::array<ContainerPublish, 2>{
                 {{.host_port = 4002,
                   .container_port = 3002,
@@ -87,6 +87,28 @@ TEST(MagicanPortCheck, PublishesSayWhereEachPortIsBound) {
                  {.host_port = 4003,
                   .container_port = 3003,
                   .address = PublishAddress::kLoopback}}}));
+}
+
+// P4-setup-split: the default config publishes both ports on loopback; the
+// LAN opt-in moves Magician's only, never Magicutor's.
+TEST(MagicanPortCheck, ExposeLanMovesOnlyMagiciansPort) {
+  RuntimeConfig config;
+  config.magician_port = 4002;
+  config.magicutor_port = 4003;
+  EXPECT_FALSE(config.expose_lan);
+  EXPECT_EQ(ContainerPublishes(config),
+            ContainerPublishes(4002, 4003, /*expose_lan=*/false));
+
+  config.expose_lan = true;
+  EXPECT_EQ(ContainerPublishes(config),
+            (std::array<ContainerPublish, 2>{
+                {{.host_port = 4002,
+                  .container_port = 3002,
+                  .address = PublishAddress::kAllInterfaces},
+                 {.host_port = 4003,
+                  .container_port = 3003,
+                  .address = PublishAddress::kLoopback}}}));
+  EXPECT_EQ(ContainerPublishes(config)[1].address, PublishAddress::kLoopback);
 }
 
 // X3 r3 I6: every listener lsof lists counts, not only the first.

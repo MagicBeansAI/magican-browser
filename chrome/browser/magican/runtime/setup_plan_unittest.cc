@@ -4,6 +4,7 @@
 
 #include "chrome/browser/magican/runtime/setup_plan.h"
 
+#include <algorithm>
 #include <optional>
 #include <string>
 #include <string_view>
@@ -16,6 +17,7 @@
 #include "base/values.h"
 #include "chrome/browser/magican/settings/settings_document.h"
 #include "testing/gtest/include/gtest/gtest.h"
+#include "url/gurl.h"
 
 namespace magican::runtime {
 namespace {
@@ -204,6 +206,121 @@ TEST(MagicanSetupPlan, ConfigEditsWriteTheThreeFields) {
   EXPECT_EQ(*cleared, "[general]\nmanage_runtime_stack = true\n[network]\n");
 }
 
+// P4-setup-split: the selection's LAN opt-in. Absent or null is off; it is
+// a bool; and only the managed container takes it (C2 review M-3).
+TEST(MagicanSetupPlan, ExposeLanIsTheManagedContainersOnly) {
+  const base::Value absent = Json(
+      R"({"selection":{"placement":"managed_container","data_root":"/d"}})");
+  ASSERT_TRUE(ParseApplySetupArgs(&absent).has_value());
+  EXPECT_FALSE(ParseApplySetupArgs(&absent)->expose_lan);
+
+  const base::Value on =
+      Json(R"({"selection":{"placement":"managed_container",)"
+           R"("data_root":"/d","expose_lan":true}})");
+  ASSERT_TRUE(ParseApplySetupArgs(&on).has_value());
+  EXPECT_TRUE(ParseApplySetupArgs(&on)->expose_lan);
+  const base::Value approve =
+      Json(R"({"selection":{"placement":"managed_container",)"
+           R"("data_root":"/d","expose_lan":true},)"
+           R"("replaceExistingContainer":true})");
+  ASSERT_TRUE(ParseApproveSetupArgs(&approve).has_value());
+  EXPECT_TRUE(ParseApproveSetupArgs(&approve)->selection.expose_lan);
+
+  for (std::string_view refused : {
+           R"({"selection":{"placement":"managed_container",)"
+           R"("expose_lan":"true"}})",
+           R"({"selection":{"placement":"managed_container",)"
+           R"("expose_lan":1}})",
+           R"({"selection":{"placement":"native_install",)"
+           R"("expose_lan":true}})",
+           R"({"selection":{"placement":"existing_local",)"
+           R"("engine_url":"http://127.0.0.1:3002","expose_lan":true}})",
+           R"({"selection":{"placement":"remote",)"
+           R"("engine_url":"https://e.x","expose_lan":true}})",
+       }) {
+    const base::Value value = Json(refused);
+    EXPECT_FALSE(ParseApplySetupArgs(&value).has_value()) << refused;
+  }
+  // Off is fine for any placement.
+  const base::Value remote_off =
+      Json(R"({"selection":{"placement":"remote","engine_url":"https://e.x",)"
+           R"("expose_lan":false}})");
+  EXPECT_TRUE(ParseApplySetupArgs(&remote_off).has_value());
+}
+
+// The opt-in reaches the config only for the managed container; any other
+// placement turns it off. A change of it recreates the container (C2
+// review C-1), and the edits save it.
+TEST(MagicanSetupPlan, ExposeLanIsConfiguredSavedAndCounted) {
+  RuntimeConfig current;
+  SetupSelection share = Select(SetupPlacement::kManagedContainer, std::nullopt,
+                                std::string("/Users/a/Notes"));
+  share.expose_lan = true;
+  base::expected<RuntimeConfig, std::string> shared =
+      ConfiguredForSelection(current, share);
+  ASSERT_TRUE(shared.has_value());
+  EXPECT_TRUE(shared->expose_lan);
+  current.runtime_root = "/Users/a/Notes";
+  EXPECT_TRUE(ManagedContainerConfigurationChanged(current, false, *shared));
+  RuntimeConfig same = current;
+  same.expose_lan = true;
+  EXPECT_FALSE(ManagedContainerConfigurationChanged(same, false, *shared));
+
+  current.expose_lan = true;
+  for (SetupPlacement placement :
+       {SetupPlacement::kNativeInstall, SetupPlacement::kExistingLocal}) {
+    const base::expected<RuntimeConfig, std::string> other =
+        ConfiguredForSelection(current, Select(placement, std::nullopt,
+                                               std::string("/Users/a/Notes")));
+    ASSERT_TRUE(other.has_value());
+    EXPECT_FALSE(other->expose_lan);
+  }
+
+  const auto written = settings::EditSettingsFields(
+      "[network]\nmagician_port = 3002\n", SetupConfigEdits(*shared));
+  ASSERT_TRUE(written.has_value());
+  EXPECT_TRUE(ParseRuntimeConfig(*written).expose_lan);
+  RuntimeConfig off = *shared;
+  off.expose_lan = false;
+  const auto cleared =
+      settings::EditSettingsFields(*written, SetupConfigEdits(off));
+  ASSERT_TRUE(cleared.has_value());
+  EXPECT_EQ(cleared->find("expose_lan"), std::string::npos);
+  EXPECT_FALSE(ParseRuntimeConfig(*cleared).expose_lan);
+}
+
+TEST(MagicanSetupPlan, LanConsentLineSaysTheChange) {
+  RuntimeConfig loopback;
+  loopback.magician_port = 4002;
+  RuntimeConfig shared = loopback;
+  shared.expose_lan = true;
+  EXPECT_EQ(LanConsentLine(loopback, loopback), std::nullopt);
+  EXPECT_EQ(LanConsentLine(shared, shared), std::nullopt);
+  EXPECT_EQ(LanConsentLine(loopback, shared),
+            "Magician will be reachable from other devices on your network "
+            "on port 4002.");
+  EXPECT_EQ(LanConsentLine(shared, loopback),
+            "Magician will be reachable from this Mac only.");
+}
+
+// finish_setup hands off to the configured server's own /setup.
+TEST(MagicanSetupPlan, HandoffIsTheServersSetupRoute) {
+  RuntimeConfig local;
+  local.magician_port = 4002;
+  EXPECT_EQ(SetupHandoffUrl(local), GURL("http://127.0.0.1:4002/setup"));
+  RuntimeConfig remote;
+  remote.engine_base_url = "https://engine.example/";
+  EXPECT_EQ(SetupHandoffUrl(remote), GURL("https://engine.example/setup"));
+}
+
+// The two setup pages' placements do not overlap and cover all four.
+TEST(MagicanSetupPlan, EachPageHasItsPlacements) {
+  for (SetupPlacement placement : kRunPlacements) {
+    EXPECT_FALSE(std::ranges::contains(kConnectPlacements, placement));
+  }
+  EXPECT_EQ(kRunPlacements.size() + kConnectPlacements.size(), 4u);
+}
+
 TEST(MagicanSetupPlan, RuntimeRootPrecedence) {
   RuntimeConfig config;
   const base::FilePath home("/Users/a");
@@ -239,6 +356,8 @@ TEST(MagicanSetupPlan, OptionsShape) {
   EXPECT_EQ(*options.FindString("current_placement"), "managed_container");
   EXPECT_EQ(*options.FindString("current_engine_url"), "http://127.0.0.1:3002");
   EXPECT_EQ(*options.FindString("data_root"), "/Users/a/MagicianNotes");
+  EXPECT_EQ(options.FindBool("expose_lan"), false);
+  EXPECT_EQ(options.FindInt("magician_port"), 3002);
   const base::ListValue* placements = options.FindList("placements");
   ASSERT_TRUE(placements);
   ASSERT_EQ(placements->size(), 4u);

@@ -294,13 +294,22 @@ PortConflict& PortConflict::operator=(PortConflict&&) = default;
 PortConflict::~PortConflict() = default;
 
 std::array<ContainerPublish, 2> ContainerPublishes(uint16_t magician_port,
-                                                   uint16_t magicutor_port) {
+                                                   uint16_t magicutor_port,
+                                                   bool expose_lan) {
   return {{{.host_port = magician_port,
             .container_port = kMagicianContainerPort,
-            .address = PublishAddress::kLoopback},
+            .address = expose_lan ? PublishAddress::kAllInterfaces
+                                  : PublishAddress::kLoopback},
+           // Never on every interface, whatever the opt-in says.
            {.host_port = magicutor_port,
             .container_port = kMagicutorContainerPort,
             .address = PublishAddress::kLoopback}}};
+}
+
+std::array<ContainerPublish, 2> ContainerPublishes(
+    const RuntimeConfig& config) {
+  return ContainerPublishes(config.magician_port, config.magicutor_port,
+                            config.expose_lan);
 }
 
 std::vector<std::string> LsofArgs(uint16_t port) {

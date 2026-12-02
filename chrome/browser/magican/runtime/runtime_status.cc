@@ -165,6 +165,7 @@ std::optional<RuntimeConfig> ParseRuntimeConfigStrictly(std::string_view toml) {
       !ReadPort(toml, "network", "magician_port", &parsed.magician_port) ||
       !ReadPort(toml, "network", "magicutor_port", &parsed.magicutor_port) ||
       !ReadString(toml, "network", "engine_base_url", &engine_base_url) ||
+      !ReadBool(toml, "network", "expose_lan", &parsed.expose_lan) ||
       !ReadString(toml, "general", "runtime_root", &runtime_root) ||
       !ReadString(toml, "general", "container_name", &parsed.container_name) ||
       !ReadBool(toml, "host_gateway", "enabled",
@@ -354,6 +355,7 @@ base::DictValue StatusFor(Placement placement,
       // The container placement's two fields, so every shape carries them
       // (self c1-2050 r1 nit): no managed container here is exposed.
       .Set("exposed_on_network", false)
+      .Set("lan_shared", false)
       .Set("status_text", base::Value());
 }
 

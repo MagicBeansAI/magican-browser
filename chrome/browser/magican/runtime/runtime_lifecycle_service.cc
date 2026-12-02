@@ -231,8 +231,7 @@ void OnStatusFacts(scoped_refptr<network::SharedURLLoaderFactory> factory,
 PortConflicts CheckPortsNow() {
   const RuntimeFacts facts = ReadRuntimeFacts();
   SystemPortOps ports;
-  return ports.Check(ContainerPublishes(facts.config.magician_port,
-                                        facts.config.magicutor_port));
+  return ports.Check(ContainerPublishes(facts.config));
 }
 
 void ReplyWithPortCheck(ReplyCallback callback, PortConflicts conflicts) {

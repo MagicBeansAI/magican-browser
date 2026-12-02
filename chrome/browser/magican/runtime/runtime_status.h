@@ -33,6 +33,13 @@ struct RuntimeConfig {
   uint16_t magicutor_port = 3003;
   // network.engine_base_url, trimmed. Empty derives the loopback origin.
   std::string engine_base_url;
+  // network.expose_lan (P4-setup-split): the managed container publishes
+  // Magician's port on every interface, so other devices on the network
+  // reach it. Off by default (C1, 2 Dec 16:40: loopback by default, LAN an
+  // explicit opt-in). Magicutor's port stays on loopback whatever it says
+  // (ContainerPublishes). Only "Run Magician on this Mac" sets it, with
+  // consent; Settings' save keeps the value on disk (desktop_config.h).
+  bool expose_lan = false;
   // host_gateway.enabled: the container host relay runs only when true.
   bool host_gateway_enabled = true;
   // general.runtime_root, trimmed as normalize_config does (config.rs:520-
@@ -107,7 +114,9 @@ bool IsHealthyResponse(int http_status, const std::optional<std::string>& body);
 // StatusResponse (commands.rs:25-36) for the native (:280-290) and external
 // (:254-278) placements. Only "Healthy" matters to those mappings. Like
 // the container placement's (ContainerStatusFor) it also carries
-// "exposed_on_network", always false here, and "status_text", always null.
+// "exposed_on_network" and "lan_shared", always false here, and
+// "status_text", always null: the browser binds no native or external
+// service, whose own config decides where it listens.
 base::DictValue StatusFor(Placement placement,
                           const RuntimeConfig& config,
                           bool magician_healthy,

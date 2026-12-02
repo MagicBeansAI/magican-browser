@@ -6,6 +6,7 @@
 
 #include <fcntl.h>
 
+#include <algorithm>
 #include <array>
 #include <deque>
 #include <memory>
@@ -202,7 +203,7 @@ void ExpectNoValueOnArgv(const ScriptedCli& cli) {
 // only what an explicit opt-in would ask for.
 TEST(MagicanContainerCreate, BothPortsArePublishedOnLoopback) {
   const std::array<ContainerPublish, 2> publishes =
-      ContainerPublishes(3002, 13003);
+      ContainerPublishes(3002, 13003, /*expose_lan=*/false);
   EXPECT_EQ(PublishSpec(publishes[0]), "127.0.0.1:3002:3002");
   EXPECT_EQ(PublishSpec(publishes[1]), "127.0.0.1:13003:3003");
   EXPECT_EQ(PublishSpec({.host_port = 3002,
@@ -254,6 +255,27 @@ TEST(MagicanContainerCreate, AppleArgvHasNoRestartPolicyAndItsOwnHost) {
                   "8g", "-e", "MAGICIAN_ROOT_DIR=/data", "-e",
                   "MAGICIAN_CONTAINER_HOST=host.container.internal", "-e",
                   "MAGICUTOR_TRUST_GATEWAY=1", "img:2"}));
+}
+
+// P4-setup-split: the LAN opt-in publishes Magician's port on every
+// interface and keeps Magicutor's on loopback; the default stays loopback.
+TEST(MagicanContainerCreate, ExposeLanPublishesOnlyMagicianOnEveryInterface) {
+  EXPECT_FALSE(DefaultCreate().expose_lan);
+  RuntimeConfig config;
+  config.expose_lan = true;
+  const ContainerCreateConfig create =
+      ContainerCreateConfigFor(config, base::FilePath("/d"));
+  EXPECT_TRUE(create.expose_lan);
+  const Args args = ContainerRunArgs(ContainerTool::kDocker, create, {},
+                                     base::FilePath("/run/x/env"));
+  const auto publish = std::ranges::find(args, "-p");
+  ASSERT_NE(publish, args.end());
+  ASSERT_LT(std::distance(args.begin(), publish) + 3,
+            static_cast<std::ptrdiff_t>(args.size()));
+  EXPECT_EQ(*(publish + 1), "3002:3002");
+  EXPECT_EQ(*(publish + 2), "-p");
+  EXPECT_EQ(*(publish + 3), "127.0.0.1:3003:3003");
+  EXPECT_EQ(std::ranges::count(args, "-p"), 2);
 }
 
 TEST(MagicanContainerCreate, KeysGoOnlyInTheEnvFileWhichIsGoneAfterRun) {

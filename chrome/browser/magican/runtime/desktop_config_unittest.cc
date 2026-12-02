@@ -44,7 +44,8 @@ std::optional<std::string> Field(std::string_view document,
 }
 
 TEST(MagicanDesktopConfig, TheSchemaIsTaurisFieldList) {
-  EXPECT_EQ(kDesktopConfigFields.size(), 62u);
+  // Tauri's 62, and network.expose_lan (P4-setup-split).
+  EXPECT_EQ(kDesktopConfigFields.size(), 63u);
   for (const ConfigFieldSpec& spec : kDesktopConfigFields) {
     EXPECT_NE(spec.section, "api_keys");
   }
@@ -138,6 +139,37 @@ TEST(MagicanDesktopConfig, OrbPlacementAndVoiceModeComeFromTheFile) {
   EXPECT_EQ(Field(document, "orb", "resting_y"), std::nullopt);
   EXPECT_EQ(Field(document, "orb", "dock_y"), std::nullopt);
   EXPECT_EQ(Field(document, "orb", "hotkey"), "Alt+Space");
+}
+
+// P4-setup-split (C2 review C-1): Settings' save keeps the LAN opt-in
+// from the file, whatever the page sent, so a restart with a new config
+// never drops it or turns it on.
+TEST(MagicanDesktopConfig, ExposeLanComesFromTheFile) {
+  const std::optional<DesktopConfig> on_page = Parse(R"({
+      "network": {"magician_port": 4002, "expose_lan": true}})");
+  ASSERT_TRUE(on_page.has_value());
+  // Absent from the file: absent here too, so the default (off).
+  const std::string fresh = DesktopConfigDocument(*on_page, "");
+  EXPECT_EQ(Field(fresh, "network", "expose_lan"), std::nullopt);
+  EXPECT_FALSE(ParseRuntimeConfig(fresh).expose_lan);
+
+  // On in the file: kept, though the page left it out.
+  const std::optional<DesktopConfig> without = Parse(R"({
+      "network": {"magician_port": 4002}})");
+  ASSERT_TRUE(without.has_value());
+  const std::string kept = DesktopConfigDocument(
+      *without, "[network]\nmagician_port = 3002\nexpose_lan = true\n");
+  EXPECT_EQ(Field(kept, "network", "expose_lan"), "true");
+  EXPECT_EQ(Field(kept, "network", "magician_port"), "4002");
+  EXPECT_TRUE(ParseRuntimeConfig(kept).expose_lan);
+
+  // Off in the file: the page cannot turn it on.
+  const std::string off =
+      DesktopConfigDocument(*on_page, "[network]\nexpose_lan = false\n");
+  EXPECT_EQ(Field(off, "network", "expose_lan"), "false");
+
+  // A value of the wrong type is refused, as serde refuses it.
+  EXPECT_FALSE(Parse(R"({"network":{"expose_lan":"yes"}})").has_value());
 }
 
 TEST(MagicanDesktopConfig, ValidatesTheEngineThenTheDataFolder) {

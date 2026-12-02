@@ -302,6 +302,7 @@ TEST(MagicanContainerRuntime, StatusShapes) {
                 .Set("needs_setup", false)
                 .Set("runtime_managed", true)
                 .Set("exposed_on_network", false)
+                .Set("lan_shared", false)
                 .Set("status_text", base::Value()));
   EXPECT_EQ(ContainerStatusFor(ContainerTool::kAppleContainer,
                                {.status = ContainerStatus::kNotFound}, config),
@@ -314,6 +315,7 @@ TEST(MagicanContainerRuntime, StatusShapes) {
                 .Set("needs_setup", true)
                 .Set("runtime_managed", true)
                 .Set("exposed_on_network", false)
+                .Set("lan_shared", false)
                 .Set("status_text", base::Value()));
   EXPECT_EQ(ContainerStatusFor(std::nullopt, ManagedContainerStatus(), config),
             base::DictValue()
@@ -325,6 +327,7 @@ TEST(MagicanContainerRuntime, StatusShapes) {
                 .Set("needs_setup", true)
                 .Set("runtime_managed", true)
                 .Set("exposed_on_network", false)
+                .Set("lan_shared", false)
                 .Set("status_text", base::Value()));
 }
 
@@ -398,7 +401,8 @@ TEST(MagicanContainerRuntime, PublishedPortsArgvReadsOnlyThePorts) {
 }
 
 TEST(MagicanContainerRuntime, DockerPublishedPortsMustCoverOurPublishes) {
-  const std::array<ContainerPublish, 2> ours = ContainerPublishes(3002, 3003);
+  const std::array<ContainerPublish, 2> ours =
+      ContainerPublishes(3002, 3003, /*expose_lan=*/false);
   // As `-p 127.0.0.1:3002:3002 -p 127.0.0.1:3003:3003` publishes them.
   EXPECT_EQ(ParseDockerPublishedPorts(
                 R"({"3002/tcp":[{"HostIp":"127.0.0.1","HostPort":"3002"}],)"
@@ -450,7 +454,8 @@ TEST(MagicanContainerRuntime, DockerPublishedPortsMustCoverOurPublishes) {
 }
 
 TEST(MagicanContainerRuntime, ApplePublishedPortsMustCoverOurPublishes) {
-  const std::array<ContainerPublish, 2> ours = ContainerPublishes(3002, 3003);
+  const std::array<ContainerPublish, 2> ours =
+      ContainerPublishes(3002, 3003, /*expose_lan=*/false);
   EXPECT_EQ(
       ParseApplePublishedPorts(
           R"([{"status":{"state":"running"},"configuration":{)"
@@ -488,7 +493,8 @@ TEST(MagicanContainerRuntime, ApplePublishedPortsMustCoverOurPublishes) {
 }
 
 TEST(MagicanContainerRuntime, UnreadablePublishedPorts) {
-  const std::array<ContainerPublish, 2> ours = ContainerPublishes(3002, 3003);
+  const std::array<ContainerPublish, 2> ours =
+      ContainerPublishes(3002, 3003, /*expose_lan=*/false);
   FakeCli unused(ContainerTool::kDocker, {});
   EXPECT_EQ(ReadPublishedPorts(unused, "", ours).state,
             PublishedPorts::kUnreadable);
@@ -635,7 +641,8 @@ constexpr char kExposedDockerPorts[] =
 // other machines reach, and which loopback publishes it serves only on
 // every interface.
 TEST(MagicanContainerRuntime, PublishedPortsRecordSaysWhatIsExposed) {
-  const std::array<ContainerPublish, 2> ours = ContainerPublishes(3002, 3003);
+  const std::array<ContainerPublish, 2> ours =
+      ContainerPublishes(3002, 3003, /*expose_lan=*/false);
   const PublishedPortsRecord loopback =
       ParsePublishedPortsRecord(ContainerTool::kDocker, kOurDockerPorts, ours);
   EXPECT_EQ(loopback.state, PublishedPorts::kCovered);
@@ -913,6 +920,220 @@ TEST(MagicanContainerRuntime, GetStatusProbesLoopbackBesideAnExposedRecord) {
   EXPECT_EQ(apple_ports.loopback_probed, (std::vector<uint16_t>{3002}));
 }
 
+// P4-setup-split (C2 review C-1): with network.expose_lan, Magician's port
+// on every interface is what magician.toml asks for. It is lan_shared, not
+// exposed_on_network, so the page never offers Recreate on this Mac only
+// (loopback) for it. Anything beyond it is still exposed.
+TEST(MagicanContainerRuntime, PublishedPortsRecordTellsTheLanOptInApart) {
+  const std::array<ContainerPublish, 2> lan =
+      ContainerPublishes(3002, 3003, /*expose_lan=*/true);
+  // Docker's record of `-p 3002:3002 -p 127.0.0.1:3003:3003`.
+  const PublishedPortsRecord shared = ParsePublishedPortsRecord(
+      ContainerTool::kDocker, kExposedDockerPorts, lan);
+  EXPECT_EQ(shared.state, PublishedPorts::kCovered);
+  EXPECT_FALSE(shared.exposed_on_network);
+  EXPECT_TRUE(shared.lan_shared);
+  // A socket on exactly 127.0.0.1:3002 beside it would take the browser's
+  // traffic, so the LAN publish is probed too (C2 review I-5).
+  EXPECT_EQ(shared.wildcard_only_ports, (std::vector<uint16_t>{3002}));
+
+  // The same record without the opt-in is a legacy exposed container.
+  const PublishedPortsRecord legacy = ParsePublishedPortsRecord(
+      ContainerTool::kDocker, kExposedDockerPorts,
+      ContainerPublishes(3002, 3003, /*expose_lan=*/false));
+  EXPECT_TRUE(legacy.exposed_on_network);
+  EXPECT_FALSE(legacy.lan_shared);
+
+  // Magicutor on every interface is never asked for.
+  const PublishedPortsRecord magicutor = ParsePublishedPortsRecord(
+      ContainerTool::kDocker,
+      R"({"3002/tcp":[{"HostIp":"0.0.0.0","HostPort":"3002"}],)"
+      R"("3003/tcp":[{"HostIp":"0.0.0.0","HostPort":"3003"}]})",
+      lan);
+  EXPECT_EQ(magicutor.state, PublishedPorts::kCovered);
+  EXPECT_TRUE(magicutor.exposed_on_network);
+  EXPECT_TRUE(magicutor.lan_shared);
+  EXPECT_EQ(magicutor.wildcard_only_ports, (std::vector<uint16_t>{3002, 3003}));
+
+  // Nor is a specific LAN address: the browser publishes without one.
+  const PublishedPortsRecord address = ParsePublishedPortsRecord(
+      ContainerTool::kDocker,
+      R"({"3002/tcp":[{"HostIp":"0.0.0.0","HostPort":"3002"},)"
+      R"({"HostIp":"192.168.1.20","HostPort":"3002"}],)"
+      R"("3003/tcp":[{"HostIp":"127.0.0.1","HostPort":"3003"}]})",
+      lan);
+  EXPECT_TRUE(address.exposed_on_network);
+  EXPECT_TRUE(address.lan_shared);
+
+  // The opt-in saved, but the container still on loopback: not covered,
+  // and neither shared nor exposed.
+  const PublishedPortsRecord pending =
+      ParsePublishedPortsRecord(ContainerTool::kDocker, kOurDockerPorts, lan);
+  EXPECT_EQ(pending.state, PublishedPorts::kNotCovered);
+  EXPECT_FALSE(pending.exposed_on_network);
+  EXPECT_FALSE(pending.lan_shared);
+
+  // An unknown address serves the LAN publish but is never "shared": where
+  // its forwarder binds is not known.
+  const PublishedPortsRecord unknown = ParsePublishedPortsRecord(
+      ContainerTool::kDocker,
+      R"({"3002/tcp":[{"HostIp":"","HostPort":"3002"}],)"
+      R"("3003/tcp":[{"HostIp":"127.0.0.1","HostPort":"3003"}]})",
+      lan);
+  EXPECT_EQ(unknown.state, PublishedPorts::kCovered);
+  EXPECT_FALSE(unknown.exposed_on_network);
+  EXPECT_FALSE(unknown.lan_shared);
+  EXPECT_TRUE(unknown.wildcard_only_ports.empty());
+
+  // Apple container: an explicit 0.0.0.0 is the opt-in too.
+  const PublishedPortsRecord apple = ParsePublishedPortsRecord(
+      ContainerTool::kAppleContainer,
+      R"({"configuration":{"publishedPorts":[)"
+      R"({"hostAddress":"0.0.0.0","hostPort":3002,"containerPort":3002},)"
+      R"({"hostAddress":"127.0.0.1","hostPort":3003,"containerPort":3003}]}})",
+      lan);
+  EXPECT_EQ(apple.state, PublishedPorts::kCovered);
+  EXPECT_FALSE(apple.exposed_on_network);
+  EXPECT_TRUE(apple.lan_shared);
+}
+
+// get_status says a shared container is shared, with its own texts, and
+// still says "exposed" first when there is exposure beyond the opt-in.
+TEST(MagicanContainerRuntime, ASharedRunningContainerSaysSo) {
+  const RuntimeConfig config;
+  const base::DictValue shared = ContainerStatusFor(
+      ContainerTool::kDocker,
+      {.status = ContainerStatus::kRunning, .lan_shared = true}, config);
+  EXPECT_EQ(shared.FindBool("exposed_on_network"), false);
+  EXPECT_EQ(shared.FindBool("lan_shared"), true);
+  ASSERT_TRUE(shared.FindString("status_text"));
+  EXPECT_EQ(*shared.FindString("status_text"),
+            "running (shared on your network)");
+
+  const base::DictValue taken =
+      ContainerStatusFor(ContainerTool::kDocker,
+                         {.status = ContainerStatus::kRunning,
+                          .lan_shared = true,
+                          .loopback_taken = true},
+                         config);
+  ASSERT_TRUE(taken.FindString("status_text"));
+  EXPECT_EQ(*taken.FindString("status_text"),
+            "running (shared on your network, and a port on this Mac is "
+            "taken)");
+
+  const base::DictValue both =
+      ContainerStatusFor(ContainerTool::kDocker,
+                         {.status = ContainerStatus::kRunning,
+                          .exposed_on_network = true,
+                          .lan_shared = true},
+                         config);
+  EXPECT_EQ(both.FindBool("exposed_on_network"), true);
+  EXPECT_EQ(both.FindBool("lan_shared"), true);
+  EXPECT_EQ(*both.FindString("status_text"),
+            "running (exposed on your network)");
+
+  const base::DictValue stopped = ContainerStatusFor(
+      ContainerTool::kDocker,
+      {.status = ContainerStatus::kStopped, .lan_shared = true}, config);
+  EXPECT_EQ(stopped.FindBool("lan_shared"), false);
+  EXPECT_TRUE(stopped.Find("status_text")->is_none());
+}
+
+// With the opt-in, a running shared container is already running and not
+// exposed. A socket on exactly 127.0.0.1 beside it is refused with a text
+// that offers no recreate (C2 review I-5).
+TEST(MagicanContainerRuntime, StartRunningSharedContainer) {
+  RuntimeConfig config;
+  config.expose_lan = true;
+  FakeCli cli(ContainerTool::kDocker,
+              {Exited(0, "running|img|x"), Exited(0, kExposedDockerPorts)});
+  FakePorts ports({}, {});
+  const ContainerStartResult start =
+      StartContainer(cli, config, ports, &NoCreate);
+  EXPECT_TRUE(start.result.has_value());
+  EXPECT_TRUE(start.already_running);
+  EXPECT_FALSE(start.exposed_on_network);
+  EXPECT_EQ(ports.loopback_probed, (std::vector<uint16_t>{3002}));
+
+  constexpr char kShared[] =
+      "Port 3002 on this Mac is taken by another app while Magician is "
+      "shared on your network.";
+  EXPECT_EQ(LoopbackTakenWhileSharedError(3002), kShared);
+  FakeCli held_cli(ContainerTool::kDocker, {Exited(0, "running|img|x"),
+                                            Exited(0, kExposedDockerPorts)});
+  FakePorts held({}, {});
+  held.loopback_held = {3002};
+  const ContainerStartResult refused =
+      StartContainer(held_cli, config, held, &NoCreate);
+  EXPECT_EQ(refused.result, base::unexpected(std::string(kShared)));
+  EXPECT_FALSE(refused.port_conflict.has_value());
+  EXPECT_TRUE(held.freed_ports.empty());
+
+  // get_status reads the same.
+  FakeCli status_cli(ContainerTool::kDocker, {Exited(0, "running|img|x"),
+                                              Exited(0, kExposedDockerPorts)});
+  FakePorts status_ports({}, {});
+  status_ports.loopback_held = {3002};
+  const ManagedContainerStatus status =
+      ReadManagedContainerStatus(status_cli, config, status_ports);
+  EXPECT_FALSE(status.exposed_on_network);
+  EXPECT_TRUE(status.lan_shared);
+  EXPECT_TRUE(status.loopback_taken);
+}
+
+// The opt-in saved while the container still runs on loopback has its own
+// text (C2 review C-1, item 6); other ports keep theirs.
+TEST(MagicanContainerRuntime, StartRunningNotYetSharedSaysWhatToDo) {
+  RuntimeConfig config;
+  config.expose_lan = true;
+  FakeCli cli(ContainerTool::kDocker,
+              {Exited(0, "running|img|x"), Exited(0, kOurDockerPorts),
+               Exited(0, kOurDockerPorts)});
+  FakePorts ports({}, {});
+  const ContainerStartResult start =
+      StartContainer(cli, config, ports, &NoCreate);
+  EXPECT_EQ(start.result,
+            base::unexpected(std::string(kRunningNotSharedYetError)));
+  EXPECT_FALSE(start.already_running);
+  EXPECT_EQ(cli.calls().size(), 3u);
+
+  constexpr char kOtherPorts[] =
+      R"({"3002/tcp":[{"HostIp":"127.0.0.1","HostPort":"4002"}],)"
+      R"("3003/tcp":[{"HostIp":"127.0.0.1","HostPort":"3003"}]})";
+  FakeCli other(ContainerTool::kDocker,
+                {Exited(0, "running|img|x"), Exited(0, kOtherPorts),
+                 Exited(0, kOtherPorts)});
+  FakePorts other_ports({}, {});
+  EXPECT_EQ(StartContainer(other, config, other_ports, &NoCreate).result,
+            base::unexpected(std::string(kRunningWithOtherPortsError)));
+
+  // Without the opt-in a loopback record is simply ours; no second read.
+  FakeCli plain(ContainerTool::kDocker,
+                {Exited(0, "running|img|x"), Exited(0, kOurDockerPorts)});
+  FakePorts plain_ports({}, {});
+  EXPECT_TRUE(StartContainer(plain, RuntimeConfig(), plain_ports, &NoCreate)
+                  .already_running);
+  EXPECT_EQ(plain.calls().size(), 2u);
+}
+
+// recreate_loopback is for legacy exposure only: a container shared only
+// as the opt-in asks is refused, so the button never undoes it (C2 review
+// C-1, item 5).
+TEST(MagicanContainerRuntime, RecreateLoopbackRefusesTheLanOptIn) {
+  RuntimeConfig config;
+  config.expose_lan = true;
+  FakeCli shared(ContainerTool::kDocker,
+                 {Exited(0, "running|img|x"), Exited(0, kExposedDockerPorts)});
+  EXPECT_EQ(RecreateLoopbackRefusal(shared, config, /*config_loads=*/true),
+            std::string(kRecreateLoopbackNotExposedError));
+  // Without it, the same record is a legacy container the recreate fixes.
+  FakeCli legacy(ContainerTool::kDocker,
+                 {Exited(0, "running|img|x"), Exited(0, kExposedDockerPorts)});
+  EXPECT_EQ(RecreateLoopbackRefusal(legacy, RuntimeConfig(),
+                                    /*config_loads=*/true),
+            std::nullopt);
+}
+
 TEST(MagicanContainerRuntime, StartStoppedStartsTheExistingContainer) {
   FakeCli cli(ContainerTool::kDocker, {Exited(0, "exited|img|x"), Exited(0)});
   FakePorts ports({}, {});
@@ -923,8 +1144,8 @@ TEST(MagicanContainerRuntime, StartStoppedStartsTheExistingContainer) {
   // is probed where `-p` publishes it (X3 r1 P1).
   EXPECT_EQ(ports.probes, 1);
   EXPECT_EQ(ports.probed_ports, (std::vector<uint16_t>{3002, 3003}));
-  const std::array<ContainerPublish, 2> published = ContainerPublishes(
-      RuntimeConfig().magician_port, RuntimeConfig().magicutor_port);
+  const std::array<ContainerPublish, 2> published =
+      ContainerPublishes(RuntimeConfig());
   EXPECT_EQ(ports.probed_publishes,
             std::vector<ContainerPublish>(published.begin(), published.end()));
   EXPECT_EQ(ports.checks, 0);
