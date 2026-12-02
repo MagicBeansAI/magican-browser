@@ -13,12 +13,17 @@
 #include <string>
 #include <string_view>
 #include <utility>
+#include <vector>
 
+#include "base/files/file_enumerator.h"
 #include "base/files/file_path.h"
 #include "base/files/file_util.h"
 #include "base/files/scoped_temp_dir.h"
+#include "base/functional/callback.h"
 #include "base/json/json_writer.h"
 #include "base/strings/strcat.h"
+#include "base/test/bind.h"
+#include "base/time/time.h"
 #include "base/types/expected.h"
 #include "base/values.h"
 #include "chrome/browser/magican/runtime/env_file_internal.h"
@@ -1311,6 +1316,125 @@ TEST_F(MagicanEnvFileDiskTest, SaveRefusesAValueTheBackendWouldSkip) {
   ASSERT_TRUE(SaveEnvValue(file_, edit).has_value());
   ASSERT_TRUE(base::ReadFileToString(file_.path, &written));
   EXPECT_EQ(written, "A=1\nMEET_BOT_THREAD=two words\n");
+}
+
+// The names in `folder`, files and folders.
+std::vector<std::string> NamesIn(const base::FilePath& folder) {
+  std::vector<std::string> names;
+  base::FileEnumerator files(
+      folder, /*recursive=*/false,
+      base::FileEnumerator::FILES | base::FileEnumerator::DIRECTORIES);
+  for (base::FilePath path = files.Next(); !path.empty(); path = files.Next()) {
+    names.push_back(path.BaseName().value());
+  }
+  return names;
+}
+
+// X3 s6 r1 I2: a save is a compare-and-swap. Whatever another writer does
+// to the file between the save's read and its rename (Magican Desktop's
+// editor or its key migration, which take no browser lease), the save
+// writes nothing, answers a fixed text, and leaves no temporary file; the
+// other writer's file is kept as it left it.
+TEST_F(MagicanEnvFileDiskTest, SaveRefusesWhenTheFileChangesMeanwhile) {
+  constexpr std::string_view kBefore = "A=1\nB=2\n";
+  constexpr std::string_view kDesktop = "A=1\nB=2\nDESKTOP=x\n";
+  const base::FilePath folder = file_.path.DirName();
+  ASSERT_TRUE(base::CreateDirectory(folder));
+  const base::FilePath moved = dir_.GetPath().Append("desktop.tmp");
+  EnvValueEdit edit;
+  edit.key = "B";
+  edit.value = "3";
+
+  struct Case {
+    const char* what;
+    base::RepeatingClosure change;
+    // What the path holds afterwards; nullopt for nothing.
+    std::optional<std::string_view> left;
+  };
+  const std::vector<Case> cases = {
+      {"written in place", base::BindLambdaForTesting([&] {
+         ASSERT_TRUE(base::WriteFile(file_.path, kDesktop));
+       }),
+       kDesktop},
+      {"replaced by a rename, as Desktop's atomic write does",
+       base::BindLambdaForTesting([&] {
+         ASSERT_TRUE(base::WriteFile(moved, kDesktop));
+         ASSERT_TRUE(base::Move(moved, file_.path));
+       }),
+       kDesktop},
+      {"the same bytes written again, with a new modification time",
+       base::BindLambdaForTesting([&] {
+         ASSERT_TRUE(base::WriteFile(file_.path, kBefore));
+         ASSERT_TRUE(base::TouchFile(file_.path, base::Time::Now(),
+                                     base::Time::Now() + base::Hours(1)));
+       }),
+       kBefore},
+      {"deleted", base::BindLambdaForTesting([&] {
+         ASSERT_TRUE(base::DeleteFile(file_.path));
+       }),
+       std::nullopt},
+  };
+  for (const Case& c : cases) {
+    ASSERT_TRUE(base::WriteFile(file_.path, kBefore));
+    int calls = 0;
+    EXPECT_EQ(ErrorOf(SaveEnvValueForTesting(file_, edit,
+                                             [&] {
+                                               ++calls;
+                                               c.change.Run();
+                                             })),
+              kEnvFileChangedText)
+        << c.what;
+    EXPECT_EQ(calls, 1) << c.what;
+    std::string written;
+    if (c.left) {
+      ASSERT_TRUE(base::ReadFileToString(file_.path, &written)) << c.what;
+      EXPECT_EQ(written, *c.left) << c.what;
+      EXPECT_EQ(NamesIn(folder), std::vector<std::string>{".env"}) << c.what;
+    } else {
+      EXPECT_FALSE(base::PathExists(file_.path)) << c.what;
+      EXPECT_TRUE(NamesIn(folder).empty()) << c.what;
+    }
+  }
+
+  // Nothing at the path when the save read it, and a file there before the
+  // rename: Desktop's new file is kept.
+  ASSERT_TRUE(base::DeleteFile(file_.path));
+  EXPECT_EQ(ErrorOf(SaveEnvValueForTesting(
+                file_, edit,
+                [&] { ASSERT_TRUE(base::WriteFile(file_.path, kDesktop)); })),
+            kEnvFileChangedText);
+  std::string written;
+  ASSERT_TRUE(base::ReadFileToString(file_.path, &written));
+  EXPECT_EQ(written, kDesktop);
+
+  // A link put at the path is a change too, and is not followed.
+  ASSERT_TRUE(base::WriteFile(file_.path, kBefore));
+  const base::FilePath target = dir_.GetPath().Append("target.env");
+  ASSERT_TRUE(base::WriteFile(target, kDesktop));
+  EXPECT_EQ(ErrorOf(SaveEnvValueForTesting(
+                file_, edit,
+                [&] {
+                  ASSERT_TRUE(base::DeleteFile(file_.path));
+                  ASSERT_TRUE(base::CreateSymbolicLink(target, file_.path));
+                })),
+            kEnvFileChangedText);
+  EXPECT_TRUE(base::IsLink(file_.path));
+  ASSERT_TRUE(base::ReadFileToString(target, &written));
+  EXPECT_EQ(written, kDesktop);
+  ASSERT_TRUE(base::DeleteFile(file_.path));
+
+  // Unchanged: the save is written, and the seam ran once.
+  ASSERT_TRUE(base::WriteFile(file_.path, kBefore));
+  int calls = 0;
+  ASSERT_TRUE(
+      SaveEnvValueForTesting(file_, edit, [&] { ++calls; }).has_value());
+  EXPECT_EQ(calls, 1);
+  ASSERT_TRUE(base::ReadFileToString(file_.path, &written));
+  EXPECT_EQ(written, "A=1\nB=3\n");
+  EXPECT_EQ(NamesIn(folder), std::vector<std::string>{".env"});
+  EXPECT_EQ(std::string_view(kEnvFileChangedText),
+            "The environment file changed while saving. Reload and try "
+            "again.");
 }
 
 }  // namespace

@@ -11,6 +11,11 @@
 #include <string>
 #include <string_view>
 
+#include "base/functional/function_ref.h"
+#include "base/types/expected.h"
+#include "base/values.h"
+#include "chrome/browser/magican/runtime/env_file.h"
+
 // The halves of the local env editor that answer raw values: the parser,
 // the editor and the preview (self review r1 m3). A private header of
 // :core: BUILD.gn's `public` list for :core leaves it out, and only
@@ -72,6 +77,15 @@ EnvFileRead ParseEnvFile(std::string_view content);
 std::string UpdateEnvContent(std::string_view content,
                              std::string_view key,
                              std::optional<std::string_view> value);
+
+// SaveEnvValue, with `before_check` run after the new content is written to
+// its temporary file and right before the file is read again for the
+// compare-and-swap: a test changes the file there to stand in for Magican
+// Desktop saving in between.
+base::expected<base::DictValue, std::string> SaveEnvValueForTesting(
+    const ActiveEnvFile& file,
+    const EnvValueEdit& edit,
+    base::FunctionRef<void()> before_check);
 
 // value_preview (env_file.rs:378-397): "Not set", "Empty", the value of a
 // key that is not secret, else four bullets only. Tauri adds a secret's last

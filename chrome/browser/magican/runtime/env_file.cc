@@ -8,6 +8,7 @@
 #include <fcntl.h>
 #include <stdint.h>
 #include <sys/stat.h>
+#include <time.h>
 
 #include <algorithm>
 #include <array>
@@ -21,18 +22,20 @@
 
 #include "base/containers/span.h"
 #include "base/environment.h"
+#include "base/files/file.h"
 #include "base/files/file_util.h"
-#include "base/files/important_file_writer.h"
 #include "base/files/scoped_file.h"
 #include "base/posix/eintr_wrapper.h"
 #include "base/strings/strcat.h"
 #include "base/strings/string_util.h"
 #include "base/strings/utf_string_conversion_utils.h"
 #include "base/threading/scoped_blocking_call.h"
+#include "build/build_config.h"
 #include "chrome/browser/magican/runtime/env_file_internal.h"
 #include "chrome/browser/magican/runtime/runtime_paths.h"
 #include "chrome/browser/magican/runtime/runtime_status.h"
 #include "chrome/browser/magican/runtime/setup_plan.h"
+#include "crypto/hash.h"
 #include "third_party/icu/source/common/unicode/uchar.h"
 
 namespace magican::runtime {
@@ -789,15 +792,44 @@ bool IsSavableEnvValue(std::string_view value) {
          !EndsInOddBackslashRun(value);
 }
 
+// One read of the file: its text, and what identifies the bytes read, so a
+// save can tell whether the file changed before it replaces it (X3 s6 r1
+// I2).
+struct EnvFileState {
+  // nullopt when nothing is at the path.
+  std::optional<std::string> content;
+  // From fstat of the descriptor read, for an existing file.
+  dev_t device = 0;
+  ino_t inode = 0;
+  off_t size = 0;
+  struct timespec modified = {};
+  mode_t mode = 0;
+  // SHA-256 of `content`.
+  std::array<uint8_t, crypto::hash::kSha256Size> sha256 = {};
+};
+
+// Whether `now` is the file `before` read: nothing at the path both times,
+// or the same device, inode, size, modification time and SHA-256.
+bool SameEnvFile(const EnvFileState& before, const EnvFileState& now) {
+  if (!before.content.has_value() || !now.content.has_value()) {
+    return !before.content.has_value() && !now.content.has_value();
+  }
+  return before.device == now.device && before.inode == now.inode &&
+         before.size == now.size &&
+         before.modified.tv_sec == now.modified.tv_sec &&
+         before.modified.tv_nsec == now.modified.tv_nsec &&
+         before.sha256 == now.sha256;
+}
+
 // read_env_file_lossy (env_file.rs:234-240): the file's text, or nullopt
-// when nothing is at `path`. Tauri's read_to_string also refuses text that
-// is not UTF-8. Only a regular file is read, as port_check's ReadInfoPlist
-// does: lstat must find one, and the file opened without following a link
-// or waiting for a FIFO's writer must still be it. Anything else (a link,
-// a FIFO, a folder) is refused with a fixed text, so a pool task or the
-// lifecycle sequence never blocks on it (self review r1 m7). Tauri reads
-// through a link.
-base::expected<std::optional<std::string>, std::string> ReadEnvFileLossy(
+// when nothing is at `path`, with its identity. Tauri's read_to_string also
+// refuses text that is not UTF-8. Only a regular file is read, as
+// port_check's ReadInfoPlist does: lstat must find one, and the file opened
+// without following a link or waiting for a FIFO's writer must still be it.
+// Anything else (a link, a FIFO, a folder) is refused with a fixed text, so
+// a pool task or the lifecycle sequence never blocks on it (self review r1
+// m7). Tauri reads through a link.
+base::expected<EnvFileState, std::string> ReadEnvFileLossy(
     const base::FilePath& path) {
   const std::string failed = base::StrCat({"failed to read ", path.value()});
   const std::string not_regular =
@@ -809,7 +841,7 @@ base::expected<std::optional<std::string>, std::string> ReadEnvFileLossy(
   struct stat checked = {};
   if (lstat(path.value().c_str(), &checked) != 0) {
     if (errno == ENOENT) {
-      return std::optional<std::string>();
+      return EnvFileState();
     }
     return base::unexpected(failed);
   }
@@ -839,42 +871,134 @@ base::expected<std::optional<std::string>, std::string> ReadEnvFileLossy(
     return base::unexpected(
         base::StrCat({failed, ": stream did not contain valid UTF-8"}));
   }
-  return content;
+  EnvFileState state;
+  state.device = opened.st_dev;
+  state.inode = opened.st_ino;
+  state.size = opened.st_size;
+#if BUILDFLAG(IS_APPLE)
+  state.modified = opened.st_mtimespec;
+#else
+  state.modified = opened.st_mtim;
+#endif
+  state.mode = opened.st_mode;
+  state.sha256 = crypto::hash::Sha256(content);
+  state.content = std::move(content);
+  return state;
 }
 
-// write_env_file_atomically (env_file.rs:242-253): the parent made, then a
-// temporary file in it renamed over the file. An existing file's
-// permissions are kept; a new one is 0600.
-base::expected<void, std::string> WriteEnvFileAtomically(
+// write_env_file_atomically (env_file.rs:242-253) with a compare-and-swap
+// (X3 s6 r1 I2): the parent made, then the new content written to a
+// temporary file beside the file, then, right before that file is renamed
+// over the file, the file read again. Unless it is still what `read` found
+// (SameEnvFile), nothing is renamed and the answer is kEnvFileChangedText:
+// Magican Desktop or another browser may have saved it in between, and
+// that edit must not be lost. An existing file's permissions are kept; a
+// new one is the temporary file's 0600. The temporary file never outlives
+// the call. `before_check` runs right before the second read (a test
+// seam). A writer that changes the file after that read, and before the
+// rename, is not seen: nothing short of a lock every writer takes closes
+// that last window.
+base::expected<void, std::string> ReplaceEnvFileIfUnchanged(
     const base::FilePath& path,
-    std::string_view content) {
+    std::string_view content,
+    const EnvFileState& read,
+    base::FunctionRef<void()> before_check) {
   const base::FilePath parent = path.DirName();
   if (!base::CreateDirectory(parent)) {
     return base::unexpected(
         base::StrCat({"failed to create ", parent.value()}));
   }
-  int mode = 0;
-  const bool had_mode = base::GetPosixFilePermissions(path, &mode);
-  if (!base::ImportantFileWriter::WriteFileAtomically(path, content)) {
-    return base::unexpected(base::StrCat({"failed to replace ", path.value()}));
+  const std::string failed = base::StrCat({"failed to replace ", path.value()});
+  base::FilePath temp;
+  base::File file = base::CreateAndOpenTemporaryFileInDir(
+      parent, &temp, /*additional_flags=*/0, path.BaseName().value());
+  if (!file.IsValid()) {
+    return base::unexpected(failed);
   }
-  if (had_mode) {
-    // On failure the file keeps the writer's 0600.
-    base::SetPosixFilePermissions(path, mode & base::FILE_PERMISSION_MASK);
+  const auto refuse = [&temp](std::string error) {
+    base::DeleteFile(temp);
+    return base::unexpected(std::move(error));
+  };
+  const bool written = (content.empty() || file.WriteAtCurrentPosAndCheck(
+                                               base::as_byte_span(content))) &&
+                       file.Flush();
+  file.Close();
+  if (!written) {
+    return refuse(failed);
+  }
+  if (read.content.has_value()) {
+    // On failure the file gets the temporary file's 0600.
+    base::SetPosixFilePermissions(temp, read.mode & base::FILE_PERMISSION_MASK);
+  }
+  before_check();
+  const base::expected<EnvFileState, std::string> now = ReadEnvFileLossy(path);
+  if (!now.has_value() || !SameEnvFile(read, *now)) {
+    return refuse(kEnvFileChangedText);
+  }
+  if (!base::ReplaceFile(temp, path, /*error=*/nullptr)) {
+    return refuse(failed);
   }
   return base::ok();
 }
 
 base::expected<base::DictValue, std::string> SnapshotOf(
     const ActiveEnvFile& file) {
-  base::expected<std::optional<std::string>, std::string> content =
-      ReadEnvFileLossy(file.path);
-  if (!content.has_value()) {
-    return base::unexpected(std::move(content.error()));
+  base::expected<EnvFileState, std::string> state = ReadEnvFileLossy(file.path);
+  if (!state.has_value()) {
+    return base::unexpected(std::move(state.error()));
   }
   // path.is_file(): only a regular file is read.
-  return EnvSnapshotValue(file, content->has_value(),
-                          content->value_or(std::string()));
+  return EnvSnapshotValue(file, state->content.has_value(),
+                          state->content.value_or(std::string()));
+}
+
+// SaveEnvValue, with ReplaceEnvFileIfUnchanged's test seam.
+base::expected<base::DictValue, std::string> SaveEnvValueChecked(
+    const ActiveEnvFile& file,
+    const EnvValueEdit& edit,
+    base::FunctionRef<void()> before_check) {
+  // ParseSaveEnvironmentValueArgs refuses these before the click; an edit
+  // built any other way is refused here, before the file is read.
+  if (!IsValidEnvKey(edit.key) || IsServerSetupEnvKey(edit.key)) {
+    return base::unexpected(kKeyNotEditableText);
+  }
+  if (edit.value && !IsSavableEnvValue(*edit.value)) {
+    return base::unexpected(kValueNotSavableText);
+  }
+  base::ScopedBlockingCall blocking(FROM_HERE, base::BlockingType::MAY_BLOCK);
+  const base::expected<EnvFileState, std::string> read =
+      ReadEnvFileLossy(file.path);
+  if (!read.has_value()) {
+    return base::unexpected(read.error());
+  }
+  const std::optional<std::string_view> value =
+      edit.value ? std::optional<std::string_view>(*edit.value) : std::nullopt;
+  const std::string next =
+      UpdateEnvContent(read->content.value_or(std::string()), edit.key, value);
+  // A file the editor would then refuse to read is not written.
+  if (next.size() > kMaxEnvFileBytes) {
+    return base::unexpected(base::StrCat(
+        {"failed to replace ", file.path.value(), ": over 1 MiB"}));
+  }
+  // Nor is a value the backend would skip (X3 s6 r1 I1). ParseEnvFile reads
+  // the new file as dotenvy does: every entry up to and including the
+  // edited one must load, and the edited key must read back as given, with
+  // nothing expanded. An earlier entry dotenvy fails (a quote left open, an
+  // unquoted space, an unknown escape) stops it before the value.
+  if (value) {
+    const EnvFileRead loaded = ParseEnvFile(next);
+    const auto found = loaded.values.find(edit.key);
+    if (found == loaded.values.end() || found->second != *value ||
+        loaded.expanded.contains(edit.key)) {
+      return base::unexpected(kEnvSaveWontLoadText);
+    }
+  }
+  base::expected<void, std::string> written =
+      ReplaceEnvFileIfUnchanged(file.path, next, *read, before_check);
+  if (!written.has_value()) {
+    return base::unexpected(std::move(written.error()));
+  }
+  return SnapshotOf(file);
 }
 
 }  // namespace
@@ -1172,48 +1296,14 @@ base::expected<base::DictValue, std::string> ReadEnvSnapshot(
 base::expected<base::DictValue, std::string> SaveEnvValue(
     const ActiveEnvFile& file,
     const EnvValueEdit& edit) {
-  // ParseSaveEnvironmentValueArgs refuses these before the click; an edit
-  // built any other way is refused here, before the file is read.
-  if (!IsValidEnvKey(edit.key) || IsServerSetupEnvKey(edit.key)) {
-    return base::unexpected(kKeyNotEditableText);
-  }
-  if (edit.value && !IsSavableEnvValue(*edit.value)) {
-    return base::unexpected(kValueNotSavableText);
-  }
-  base::ScopedBlockingCall blocking(FROM_HERE, base::BlockingType::MAY_BLOCK);
-  base::expected<std::optional<std::string>, std::string> content =
-      ReadEnvFileLossy(file.path);
-  if (!content.has_value()) {
-    return base::unexpected(std::move(content.error()));
-  }
-  const std::optional<std::string_view> value =
-      edit.value ? std::optional<std::string_view>(*edit.value) : std::nullopt;
-  const std::string next =
-      UpdateEnvContent(content->value_or(std::string()), edit.key, value);
-  // A file the editor would then refuse to read is not written.
-  if (next.size() > kMaxEnvFileBytes) {
-    return base::unexpected(base::StrCat(
-        {"failed to replace ", file.path.value(), ": over 1 MiB"}));
-  }
-  // Nor is a value the backend would skip (X3 s6 r1 I1). ParseEnvFile reads
-  // the new file as dotenvy does: every entry up to and including the
-  // edited one must load, and the edited key must read back as given, with
-  // nothing expanded. An earlier entry dotenvy fails (a quote left open, an
-  // unquoted space, an unknown escape) stops it before the value.
-  if (value) {
-    const EnvFileRead read = ParseEnvFile(next);
-    const auto found = read.values.find(edit.key);
-    if (found == read.values.end() || found->second != *value ||
-        read.expanded.contains(edit.key)) {
-      return base::unexpected(kEnvSaveWontLoadText);
-    }
-  }
-  base::expected<void, std::string> written =
-      WriteEnvFileAtomically(file.path, next);
-  if (!written.has_value()) {
-    return base::unexpected(std::move(written.error()));
-  }
-  return SnapshotOf(file);
+  return SaveEnvValueChecked(file, edit, [] {});
+}
+
+base::expected<base::DictValue, std::string> SaveEnvValueForTesting(
+    const ActiveEnvFile& file,
+    const EnvValueEdit& edit,
+    base::FunctionRef<void()> before_check) {
+  return SaveEnvValueChecked(file, edit, before_check);
 }
 
 }  // namespace magican::runtime

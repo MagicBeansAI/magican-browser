@@ -58,6 +58,11 @@ inline constexpr char kEnvSaveWontLoadText[] =
     "Nothing was saved: Magician stops reading the environment file at an "
     "earlier line, so it would skip this value. Fix that line first.";
 
+// A save's refusal when the file changed between its read and its write
+// (X3 s6 r1 I2). Nothing was written.
+inline constexpr char kEnvFileChangedText[] =
+    "The environment file changed while saving. Reload and try again.";
+
 // The file the editor reads and writes (active_env_file, env_file.rs:
 // 208-232).
 struct ActiveEnvFile {
@@ -163,7 +168,13 @@ base::expected<base::DictValue, std::string> ReadEnvSnapshot(
 // would skip (X3 s6 r1 I1): unless the new file, read as dotenvy reads it,
 // loads every entry up to and including the edited key and sets it to the
 // value as given, the answer is kEnvSaveWontLoadText. A removal is not
-// checked: it sets nothing. Blocking.
+// checked: it sets nothing. The write is a compare-and-swap (X3 s6 r1 I2):
+// right before the new file is renamed over the old one, the file is read
+// again, and unless its device, inode, size, modification time and SHA-256
+// are those of the first read (or nothing is at the path both times),
+// nothing is written and the answer is kEnvFileChangedText. So an edit that
+// Magican Desktop or another browser saves in between is never lost to
+// this save. Blocking.
 base::expected<base::DictValue, std::string> SaveEnvValue(
     const ActiveEnvFile& file,
     const EnvValueEdit& edit);
