@@ -67,6 +67,9 @@ constexpr net::NetworkTrafficAnnotationTag kRevokeTraffic =
 }  // namespace
 
 EdgeService::Status EdgeService::GetStatus() const {
+  const bool reach_current =
+      route_advertisement_ &&
+      base::TimeTicks::Now() < route_advertisement_expiry_;
   return {
       .origin = configuration_ ? configuration_->origin : GURL(),
       .owner = !!ownership_,
@@ -77,6 +80,9 @@ EdgeService::Status EdgeService::GetStatus() const {
       .connected =
           session_.has_value() && (!iroh_selected_ || CurrentPipeLease()),
       .iroh_selected = iroh_selected_,
+      .lan_advertised = reach_current && route_advertisement_->lan,
+      .https_advertised = reach_current && route_advertisement_->https,
+      .peer_advertised = reach_current && route_advertisement_->peer,
       .confirmation_pending = pending_enrollment_.has_value(),
       .working = credential_operation_pending_ || ownership_pending_ ||
                  ownership_retry_.IsRunning() || !!enrollment_exchange_,
@@ -320,6 +326,7 @@ void EdgeService::OnRevocationReply(uint64_t revision,
   reconnect_.Stop();
   ResetConnection();
   profile_.reset();
+  ClearRouteAdvertisement();
   if (prefs_) {
     ScopedDictPrefUpdate(prefs_, prefs::kMagicanEdgeIrohSelection)
         ->Remove(configuration_->origin.spec());

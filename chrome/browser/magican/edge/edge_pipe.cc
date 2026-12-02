@@ -13,8 +13,10 @@
 #include "base/json/json_writer.h"
 #include "base/strings/strcat.h"
 #include "base/strings/string_number_conversions.h"
+#include "base/uuid.h"
 #include "chrome/browser/magican/edge/edge_enrollment.h"
 #include "crypto/hmac.h"
+#include "net/base/ip_address.h"
 #include "url/origin.h"
 
 namespace magican::edge {
@@ -49,7 +51,7 @@ std::optional<iroh::PipeTarget> ParseReach(const base::DictValue& reach,
   return std::move(target.value());
 }
 
-std::optional<base::DictValue> ReadPairedReach(std::string_view response,
+std::optional<base::DictValue> ReadDeviceReach(std::string_view response,
                                                const EdgePairingKey& pairing) {
   if (response.size() > kMaxSelectionBytes ||
       !IsRemoteEdgeOrigin(pairing.origin)) {
@@ -63,15 +65,68 @@ std::optional<base::DictValue> ReadPairedReach(std::string_view response,
       *workspace != pairing.workspace) {
     return std::nullopt;
   }
-  const auto* public_origin = reach->FindString("public_origin");
+  return std::move(*reach);
+}
+
+std::optional<base::DictValue> ReadPairedReach(std::string_view response,
+                                               const EdgePairingKey& pairing) {
+  auto reach = ReadDeviceReach(response, pairing);
+  const auto* public_origin =
+      reach ? reach->FindString("public_origin") : nullptr;
   if (!public_origin ||
       *public_origin != url::Origin::Create(pairing.origin).Serialize()) {
     return std::nullopt;
   }
-  return std::move(*reach);
+  return reach;
+}
+
+bool HasLanRoute(const base::DictValue& reach) {
+  const auto* advertised = reach.FindString("lan_origin");
+  if (!advertised || advertised->size() > 256) {
+    return false;
+  }
+  GURL origin(*advertised);
+  net::IPAddress address;
+  return origin.SchemeIs("http") &&
+         origin == url::Origin::Create(origin).GetURL() &&
+         address.AssignFromIPLiteral(origin.HostNoBrackets()) &&
+         !address.IsLoopback() && !address.IsZero() && !address.IsMulticast() &&
+         !address.IsPubliclyRoutable();
 }
 
 }  // namespace
+
+std::optional<EdgeRouteAdvertisement> ParseEdgeRouteAdvertisement(
+    std::string_view response,
+    const EdgePairingKey& pairing,
+    std::string_view pinned_server_id,
+    std::string_view pinned_peer_node) {
+  auto reach = ReadDeviceReach(response, pairing);
+  const auto* server = reach ? reach->FindString("server_id") : nullptr;
+  if (!server || reach->FindInt("version") != 1 ||
+      !base::Uuid::ParseLowercase(*server).is_valid() ||
+      (!pinned_server_id.empty() && *server != pinned_server_id)) {
+    return std::nullopt;
+  }
+  const auto* public_origin = reach->Find("public_origin");
+  const bool https = public_origin && !public_origin->is_none();
+  if (https && (!public_origin->is_string() ||
+                public_origin->GetString() !=
+                    url::Origin::Create(pairing.origin).Serialize())) {
+    return std::nullopt;
+  }
+
+  const auto* peer = reach->FindDict("peer");
+  const auto* node = peer ? peer->FindString("node_id") : nullptr;
+  // Check the reach address shape using the same parser that the actual pipe
+  // uses. This read neither provisions nor binds a local key.
+  const bool peer_available =
+      node && IsPeerKey(*node) &&
+      (pinned_peer_node.empty() || *node == pinned_peer_node) &&
+      iroh::TargetForPairedReach(*reach, {*server, *node, *node}).has_value();
+  return EdgeRouteAdvertisement{*server, HasLanRoute(*reach), https,
+                                peer_available};
+}
 
 std::optional<iroh::PipeTarget> ParseEdgePairedReach(
     std::string_view response,

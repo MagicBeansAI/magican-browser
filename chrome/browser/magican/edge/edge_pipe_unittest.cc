@@ -60,6 +60,54 @@ TEST(EdgePipeTest, DiscoverRequiresTheExactPublicOriginAndDevice) {
       ParseEdgePairedReach(*encoded, target.paired_local_key, pairing));
 }
 
+TEST(EdgePipeTest, AdvertisementUsesPinnedReachAndAllowsUnavailableRoutes) {
+  const GURL origin("https://engine.example/");
+  const EdgePairingKey pairing{origin, "workspace", "device", "test-bearer"};
+  const auto target = FixtureTarget();
+  auto reach = EdgeReachForTarget(target);
+  reach.Set("public_origin", "https://engine.example");
+  reach.Set("lan_origin", "http://192.168.1.9:3002");
+  auto encode = [&] {
+    return base::WriteJson(base::DictValue()
+                               .Set("device_id", "device")
+                               .Set("workspace", "workspace")
+                               .Set("reach", reach.Clone()));
+  };
+  auto reply = encode();
+  ASSERT_TRUE(reply);
+  auto routes = ParseEdgeRouteAdvertisement(*reply, pairing, target.server_id,
+                                            target.peer_node_id);
+  ASSERT_TRUE(routes);
+  EXPECT_TRUE(routes->lan);
+  EXPECT_TRUE(routes->https);
+  EXPECT_TRUE(routes->peer);
+
+  const auto other_node = "did:key:z" + std::string(47, 'C');
+  routes = ParseEdgeRouteAdvertisement(*reply, pairing, target.server_id,
+                                       other_node);
+  ASSERT_TRUE(routes);
+  EXPECT_FALSE(routes->peer);
+  EXPECT_TRUE(routes->https);
+
+  reach.Remove("public_origin");
+  reach.Set("lan_origin", "http://127.0.0.1:3002");
+  reach.Set("peer_status", "disabled");
+  reach.Remove("peer");
+  reply = encode();
+  ASSERT_TRUE(reply);
+  routes = ParseEdgeRouteAdvertisement(*reply, pairing, target.server_id, {});
+  ASSERT_TRUE(routes);
+  EXPECT_FALSE(routes->lan);
+  EXPECT_FALSE(routes->https);
+  EXPECT_FALSE(routes->peer);
+
+  reach.Set("server_id", "18e56500-848a-4fb8-b9f0-a3f2b180cf61");
+  reply = encode();
+  ASSERT_TRUE(reply);
+  EXPECT_FALSE(
+      ParseEdgeRouteAdvertisement(*reply, pairing, target.server_id, {}));
+}
+
 TEST(EdgePipeTest, PrivateOriginIsExactNumericIpv4LoopbackWithAPort) {
   EXPECT_TRUE(IsPrivatePipeOrigin(GURL("http://127.0.0.1:46127/")));
   for (const auto* spec : {"http://127.0.0.1/", "http://127.0.0.2:46127/",

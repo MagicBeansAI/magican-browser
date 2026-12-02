@@ -6,6 +6,7 @@
 #define CHROME_BROWSER_MAGICAN_EDGE_EDGE_PIPE_H_
 
 #include <optional>
+#include <string>
 #include <string_view>
 
 #include "base/values.h"
@@ -20,6 +21,20 @@ struct EdgePairingKey {
   std::string_view device_id;
   std::string_view bearer;
 };
+
+struct EdgeRouteAdvertisement {
+  std::string server_id;
+  bool lan = false;
+  bool https = false;
+  bool peer = false;
+};
+
+// Browser-only parse result. Only the three availability flags leave Edge.
+std::optional<EdgeRouteAdvertisement> ParseEdgeRouteAdvertisement(
+    std::string_view response,
+    const EdgePairingKey& pairing,
+    std::string_view pinned_server_id,
+    std::string_view pinned_peer_node);
 
 std::optional<iroh::PipeTarget> ParseEdgePairedReach(
     std::string_view response,
