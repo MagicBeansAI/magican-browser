@@ -211,8 +211,11 @@ base::expected<OciImageRef, std::string> ParseOciImageRef(
 }
 
 GURL RegistryManifestUrl(const OciImageRef& ref) {
-  const std::string_view host =
-      ref.registry == "docker.io" ? "registry-1.docker.io" : ref.registry;
+  // Both arms are views: a string literal arm would make a temporary
+  // std::string that the view outlives.
+  const std::string_view host = ref.registry == "docker.io"
+                                    ? std::string_view("registry-1.docker.io")
+                                    : std::string_view(ref.registry);
   const GURL url(base::StrCat({"https://", host, "/v2/", ref.repository,
                                "/manifests/", ref.reference}));
   if (!url.is_valid() || !url.SchemeIs(url::kHttpsScheme)) {
