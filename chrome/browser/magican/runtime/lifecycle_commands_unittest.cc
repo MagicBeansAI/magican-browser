@@ -64,6 +64,13 @@ TEST(MagicanLifecycleCommands, NamesAreTauriInvokeNames) {
             LifecycleCommand::kRestartWithNewConfig);
   EXPECT_EQ(LifecycleCommandFromName("uninstall"),
             LifecycleCommand::kUninstall);
+  EXPECT_EQ(LifecycleCommandFromName("get_environment_snapshot"),
+            LifecycleCommand::kGetEnvironmentSnapshot);
+  EXPECT_EQ(LifecycleCommandFromName("save_environment_value"),
+            LifecycleCommand::kSaveEnvironmentValue);
+  // It answers a value whole, so it is not ported (env_file.h).
+  EXPECT_FALSE(
+      LifecycleCommandFromName("reveal_environment_value").has_value());
   EXPECT_FALSE(LifecycleCommandFromName("enroll_edge_client").has_value());
   EXPECT_FALSE(LifecycleCommandFromName("Get_Status").has_value());
   EXPECT_FALSE(LifecycleCommandFromName("").has_value());
@@ -87,6 +94,43 @@ TEST(MagicanLifecycleCommands, StateChangingCommandsNeedAClick) {
   EXPECT_FALSE(NeedsUserActivation(LifecycleCommand::kCheckForUpdates));
   EXPECT_TRUE(NeedsUserActivation(LifecycleCommand::kRestartWithNewConfig));
   EXPECT_TRUE(NeedsUserActivation(LifecycleCommand::kUninstall));
+  EXPECT_FALSE(NeedsUserActivation(LifecycleCommand::kGetEnvironmentSnapshot));
+  EXPECT_TRUE(NeedsUserActivation(LifecycleCommand::kSaveEnvironmentValue));
+}
+
+// Settings' Environment card (Settings.svelte:1069,1171,1190,1217): the
+// snapshot takes no arguments and no click; a save takes the request and a
+// click, and only a valid one spends it.
+TEST(MagicanLifecycleCommands, EnvironmentCommands) {
+  Activation activation{.granted = false};
+  EXPECT_EQ(Decide("get_environment_snapshot", nullptr, activation),
+            LifecycleCommand::kGetEnvironmentSnapshot);
+  const base::Value request(base::DictValue().Set(
+      "request", base::DictValue().Set("key", "FOO").Set("value", "bar")));
+  EXPECT_EQ(Decide("get_environment_snapshot", &request, activation),
+            base::unexpected(InvokeRefusal::kBadArguments));
+  EXPECT_EQ(activation.consumed, 0);
+
+  const base::Value bad_key(base::DictValue().Set(
+      "request", base::DictValue().Set("key", "1FOO").Set("value", "bar")));
+  EXPECT_EQ(Decide("save_environment_value", nullptr, activation),
+            base::unexpected(InvokeRefusal::kBadArguments));
+  EXPECT_EQ(Decide("save_environment_value", &bad_key, activation),
+            base::unexpected(InvokeRefusal::kBadArguments));
+  EXPECT_EQ(activation.consumed, 0);
+  EXPECT_EQ(Decide("save_environment_value", &request, activation),
+            base::unexpected(InvokeRefusal::kNeedsUserActivation));
+  EXPECT_EQ(activation.consumed, 1);
+  activation.granted = true;
+  EXPECT_EQ(Decide("save_environment_value", &request, activation),
+            LifecycleCommand::kSaveEnvironmentValue);
+  EXPECT_EQ(activation.consumed, 2);
+
+  // reveal_environment_value is refused as unknown, before any click.
+  const base::Value key(base::DictValue().Set("key", "FOO"));
+  EXPECT_EQ(Decide("reveal_environment_value", &key, activation),
+            base::unexpected(InvokeRefusal::kNotAvailable));
+  EXPECT_EQ(activation.consumed, 2);
 }
 
 // Q7 names uninstall. Only {"mode": <a Settings mode>} passes, and only a
@@ -272,8 +316,8 @@ TEST_F(MagicanStartContinuationTest, TheWindowStartsAtTheAnswer) {
 }
 
 TEST_F(MagicanStartContinuationTest, ADifferentCommandClearsTheGrant) {
-  for (const char* other :
-       {"stop_container", "restart_container", "uninstall"}) {
+  for (const char* other : {"stop_container", "restart_container", "uninstall",
+                            "save_environment_value"}) {
     FreePortsWithAClick();
     clicks_.clicks = 0;
     EXPECT_NE(Invoke(other), LifecycleCommand::kStartContainer) << other;
@@ -295,6 +339,8 @@ TEST_F(MagicanStartContinuationTest, ReadOnlyInvokesLeaveTheGrant) {
   EXPECT_EQ(Invoke("check_ports"), LifecycleCommand::kCheckPorts);
   EXPECT_EQ(Invoke("get_setup_options"), LifecycleCommand::kGetSetupOptions);
   EXPECT_EQ(Invoke("check_for_updates"), LifecycleCommand::kCheckForUpdates);
+  EXPECT_EQ(Invoke("get_environment_snapshot"),
+            LifecycleCommand::kGetEnvironmentSnapshot);
   EXPECT_EQ(Invoke("start_container"), LifecycleCommand::kStartContainer);
   EXPECT_EQ(clicks_.consumed, 1);
 }

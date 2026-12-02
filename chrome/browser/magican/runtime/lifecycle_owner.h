@@ -81,9 +81,10 @@ RunLockResult TakeHostRelayLock(
 // One runtime mutation at a time per user (X1 r1 I3; D2, design §3): every
 // command that changes the runtime (start, stop and restart, free_ports,
 // apply_setup_selection, approve_setup, activate_onboarding,
-// restart_with_new_config and uninstall) holds an exclusive flock on
-// <support>/run/runtime-lifecycle.lock for its whole run, health waits
-// included, on top of the service's process-local busy flag. A second browser
+// restart_with_new_config, uninstall and save_environment_value) holds an
+// exclusive flock on <support>/run/runtime-lifecycle.lock for its whole run,
+// health waits included, on top of the service's process-local busy flag.
+// A second browser
 // process of the same user finds it held and answers kBusyText, so two
 // instances with their own --user-data-dir cannot interleave their launchctl
 // or container commands.

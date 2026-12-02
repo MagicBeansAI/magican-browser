@@ -21,6 +21,7 @@
 #include "base/types/expected.h"
 #include "base/values.h"
 #include "chrome/browser/magican/runtime/desktop_config.h"
+#include "chrome/browser/magican/runtime/env_file.h"
 #include "chrome/browser/magican/runtime/lifecycle_commands.h"
 #include "chrome/browser/magican/runtime/lifecycle_owner.h"
 #include "chrome/browser/magican/runtime/port_check.h"
@@ -42,21 +43,22 @@ class RegistryDigestFetch;
 
 // The browser's port of Tauri's get_status, start/stop/restart_container
 // (native and container placements), check_ports, free_ports, the restart
-// half of activate_onboarding, check_for_updates' digest check and uninstall.
-// UI thread.
+// half of activate_onboarding, check_for_updates' digest check, uninstall
+// and the local env editor's snapshot and save. UI thread.
 //
 // Commands that change state run on one sequence, one at a time: another
 // answers kBusyText. Each also holds the per-user runtime-lifecycle lease
 // (lifecycle_owner.h) for its whole run, so a command in another browser
 // process of the same user answers kBusyText too (X1 r1 I3). get_status,
-// check_ports and check_for_updates only read, and run as their own pool
-// tasks, so a slow launchctl or container CLI never holds them up.
-// Every child process runs under a watchdog (tool_runner.h).
+// check_ports, check_for_updates and get_environment_snapshot only read, and
+// run as their own pool tasks, so a slow launchctl or container CLI never
+// holds them up. Every child process runs under a watchdog (tool_runner.h).
 //
-// At most one get_status, one check_ports and one check_for_updates are in
-// flight, for every page together: a request that comes while one runs gets
-// that one's answer (self r1 m4), so no page can start lsof, ps, a container
-// CLI or a registry fetch without bound. A get_status or check_for_updates
+// At most one get_status, one check_ports, one check_for_updates and one
+// get_environment_snapshot are in flight, for every page together: a
+// request that comes while one runs gets that one's answer (self r1 m4), so
+// no page can start lsof, ps, a container CLI, a registry fetch or a .env
+// read without bound. A get_status or check_for_updates
 // that joins another uses the first caller's URL loader factory.
 class RuntimeLifecycleService {
  public:
@@ -130,6 +132,17 @@ class RuntimeLifecycleService {
   // (uninstall_runner.h) on the lifecycle sequence and answers its summary.
   void Uninstall(std::string mode, ReplyCallback callback);
 
+  // get_environment_snapshot (env_file.rs:57-61, P2-02 slice 6). It only
+  // reads: no click, owner marker or lease, and coalesced like get_status.
+  // The snapshot's previews mask the values of secret keys.
+  void GetEnvironmentSnapshot(ReplyCallback callback);
+
+  // save_environment_value (env_file.rs:77-86). `edit` has passed
+  // DecideInvoke, click included. It changes state: the busy guard, the
+  // lease and the owner marker, as every mutation. It writes the runtime
+  // .env on the lifecycle sequence and answers the new snapshot.
+  void SaveEnvironmentValue(EnvValueEdit edit, ReplyCallback callback);
+
  private:
   friend class base::NoDestructor<RuntimeLifecycleService>;
   using Factory = scoped_refptr<network::SharedURLLoaderFactory>;
@@ -158,6 +171,7 @@ class RuntimeLifecycleService {
   void RunRestartWithNewConfigLeased(DesktopConfig config,
                                      ReplyCallback callback);
   void UninstallLeased(std::string mode, ReplyCallback callback);
+  void SaveEnvironmentValueLeased(EnvValueEdit edit, ReplyCallback callback);
   void RunSetupLeased(std::optional<SetupSelection> selection,
                       std::optional<ApproveSetupArgs> approval,
                       Factory url_loader_factory,
@@ -168,6 +182,7 @@ class RuntimeLifecycleService {
   void OnCommandDone(ReplyCallback callback, Reply reply);
   void OnStatusRead(Reply reply);
   void OnPortCheckRead(Reply reply);
+  void OnEnvironmentRead(Reply reply);
   // check_for_updates (commands.rs:1502,1930-1942): the remote digest comes
   // from the registry here, for Docker and Apple Container alike (self r1
   // I2). `local` holds every local digest of the image (self r2 m1).
@@ -233,6 +248,7 @@ class RuntimeLifecycleService {
   ReadCoalescer<Reply> port_check_reads_;
   ReadCoalescer<Reply> setup_option_reads_;
   ReadCoalescer<Reply> update_reads_;
+  ReadCoalescer<Reply> environment_reads_;
   // The registry digest, while a check_for_updates runs.
   std::unique_ptr<RegistryDigestFetch> registry_fetch_;
   std::unique_ptr<SetupHealthWait> health_wait_;

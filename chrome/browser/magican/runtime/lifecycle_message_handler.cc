@@ -13,6 +13,7 @@
 #include "base/memory/scoped_refptr.h"
 #include "base/time/time.h"
 #include "chrome/browser/magican/runtime/desktop_config.h"
+#include "chrome/browser/magican/runtime/env_file.h"
 #include "chrome/browser/magican/runtime/setup_plan.h"
 #include "chrome/browser/magican/runtime/setup_runner.h"
 #include "chrome/browser/magican/runtime/uninstall_plan.h"
@@ -123,6 +124,27 @@ void LifecycleMessageHandler::HandleInvoke(const base::ListValue& args) {
       RuntimeLifecycleService::GetInstance().Uninstall(
           std::move(*mode),
           base::BindOnce(&LifecycleMessageHandler::OnUninstallResult,
+                         weak_factory_.GetWeakPtr(), std::move(callback_id)));
+      return;
+    }
+    case LifecycleCommand::kGetEnvironmentSnapshot:
+      RuntimeLifecycleService::GetInstance().GetEnvironmentSnapshot(
+          base::BindOnce(&LifecycleMessageHandler::OnResult,
+                         weak_factory_.GetWeakPtr(), std::move(callback_id)));
+      return;
+    case LifecycleCommand::kSaveEnvironmentValue: {
+      // DecideInvoke has checked the arguments.
+      std::optional<EnvValueEdit> edit =
+          ParseSaveEnvironmentValueArgs(command_args);
+      if (!edit) {
+        RejectJavascriptCallback(
+            callback_id,
+            base::Value(InvokeRefusalText(InvokeRefusal::kBadArguments)));
+        return;
+      }
+      RuntimeLifecycleService::GetInstance().SaveEnvironmentValue(
+          std::move(*edit),
+          base::BindOnce(&LifecycleMessageHandler::OnResult,
                          weak_factory_.GetWeakPtr(), std::move(callback_id)));
       return;
     }

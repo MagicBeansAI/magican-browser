@@ -19,7 +19,9 @@ namespace magican::runtime {
 
 // The Tauri commands this lane has ported, by their `invoke` names
 // (commands.rs:192,293,298,303,1143,1502,1545,1569,1623,1634;
-// setup.rs:242,272,311; onboarding/bootstrap.rs:264).
+// setup.rs:242,272,311; onboarding/bootstrap.rs:264; env_file.rs:58,78).
+// env_file.rs:64's reveal_environment_value is not ported: it answers a
+// value whole, provider keys included (env_file.h).
 enum class LifecycleCommand {
   kGetStatus,
   kStartContainer,
@@ -35,6 +37,8 @@ enum class LifecycleCommand {
   kCheckForUpdates,
   kRestartWithNewConfig,
   kUninstall,
+  kGetEnvironmentSnapshot,
+  kSaveEnvironmentValue,
 };
 
 std::optional<LifecycleCommand> LifecycleCommandFromName(std::string_view name);
@@ -45,9 +49,9 @@ std::optional<LifecycleCommand> LifecycleCommandFromName(std::string_view name);
 // 2 Dec 05:30, on X1 r1 I4). Of the ported commands free_ports,
 // approve_setup, apply_setup_selection, which saves the placement or starts
 // the install plan, start/stop/restart_container, activate_onboarding,
-// restart_with_new_config and uninstall are gated. The runtime-lifecycle
-// owner marker (D2, D3) is checked separately, by the service, for every
-// command that changes state.
+// restart_with_new_config, uninstall and save_environment_value are gated.
+// The runtime-lifecycle owner marker (D2, D3) is checked separately, by the
+// service, for every command that changes state.
 bool NeedsUserActivation(LifecycleCommand command);
 
 // Settings' free-ports-then-start (Settings.svelte:1251-1260): one click
@@ -57,8 +61,8 @@ bool NeedsUserActivation(LifecycleCommand command);
 // kStartContinuationWindow after it answers (X1 r1 I4). Any other
 // state-changing or unknown invoke clears the grant, and so does one that
 // comes before free_ports answers; read-only ones (get_status, check_ports,
-// get_setup_options, check_for_updates) leave it alone. The start spends
-// it. One per page handler.
+// get_setup_options, check_for_updates, get_environment_snapshot) leave it
+// alone. The start spends it. One per page handler.
 inline constexpr base::TimeDelta kStartContinuationWindow = base::Seconds(10);
 
 class StartContinuation {
@@ -91,14 +95,15 @@ class StartContinuation {
 // What chrome://magican-setup may invoke: the runtime commands, and the
 // setup commands Setup.svelte and App.svelte call (Setup.svelte:137,185,243;
 // App.svelte:95), BootstrapSetup.svelte's activate_onboarding (:59), and
-// Settings' check_for_updates, restart_with_new_config and uninstall
-// (Settings.svelte:659,710,1293) until This Mac (P2-01) has its own list.
-// Uninstall's caller is Settings, which P2-01's This Mac page hosts; that
-// page and its allowlist do not exist on this branch yet, so uninstall is
-// here for now and should move to This Mac's list when it lands (P2-02
-// slice 5). open_remote_enrollment_page and enroll_edge_client stay Tauri's
-// with Edge enrollment.
-inline constexpr std::array<LifecycleCommand, 14> kSetupPageCommands = {
+// Settings' check_for_updates, restart_with_new_config, uninstall and its
+// Environment card's get_environment_snapshot and save_environment_value
+// (Settings.svelte:659,710,1069,1171,1190,1217,1293) until This Mac (P2-01)
+// has its own list. Their caller is Settings, which P2-01's This Mac page
+// hosts; that page and its allowlist do not exist on this branch yet, so
+// they are here for now and should move to This Mac's list when it lands
+// (P2-02 slices 5 and 6). open_remote_enrollment_page and enroll_edge_client
+// stay Tauri's with Edge enrollment.
+inline constexpr std::array<LifecycleCommand, 16> kSetupPageCommands = {
     LifecycleCommand::kGetStatus,
     LifecycleCommand::kStartContainer,
     LifecycleCommand::kStopContainer,
@@ -113,6 +118,8 @@ inline constexpr std::array<LifecycleCommand, 14> kSetupPageCommands = {
     LifecycleCommand::kCheckForUpdates,
     LifecycleCommand::kRestartWithNewConfig,
     LifecycleCommand::kUninstall,
+    LifecycleCommand::kGetEnvironmentSnapshot,
+    LifecycleCommand::kSaveEnvironmentValue,
 };
 
 enum class InvokeRefusal {
@@ -128,8 +135,9 @@ std::string_view InvokeRefusalText(InvokeRefusal refusal);
 // `args` is the optional third element of the invoke message. free_ports
 // takes exactly {"ports": [...]} (ParseFreePortsArgs), the setup commands
 // their screens' arguments (setup_plan.h), restart_with_new_config
-// {"config": {...}} (desktop_config.h) and uninstall {"mode": "..."}
-// (uninstall_plan.h); every other command takes none,
+// {"config": {...}} (desktop_config.h), uninstall {"mode": "..."}
+// (uninstall_plan.h) and save_environment_value {"request": {...}}
+// (env_file.h); every other command takes none,
 // so only absent, null and an empty dictionary pass.
 // `consume_activation` runs only for an allowed gated command with valid
 // arguments, so one click cannot be spent on a refused command.

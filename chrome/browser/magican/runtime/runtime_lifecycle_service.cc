@@ -274,6 +274,8 @@ Reply RunNativeCommand(LifecycleCommand command, const base::FilePath& home) {
     case LifecycleCommand::kCheckForUpdates:
     case LifecycleCommand::kRestartWithNewConfig:
     case LifecycleCommand::kUninstall:
+    case LifecycleCommand::kGetEnvironmentSnapshot:
+    case LifecycleCommand::kSaveEnvironmentValue:
       break;
   }
   NOTREACHED();
@@ -328,6 +330,8 @@ Reply RunContainerCommand(LifecycleCommand command,
     case LifecycleCommand::kCheckForUpdates:
     case LifecycleCommand::kRestartWithNewConfig:
     case LifecycleCommand::kUninstall:
+    case LifecycleCommand::kGetEnvironmentSnapshot:
+    case LifecycleCommand::kSaveEnvironmentValue:
       break;
   }
   NOTREACHED();
@@ -594,6 +598,43 @@ Reply UninstallNow(const std::string& mode) {
   return Reply(base::Value(std::move(*summary)));
 }
 
+Reply FromEnvSnapshot(base::expected<base::DictValue, std::string> snapshot) {
+  if (!snapshot.has_value()) {
+    return Reply(base::unexpected(std::move(snapshot.error())));
+  }
+  return Reply(base::Value(std::move(*snapshot)));
+}
+
+// get_environment_snapshot (env_file.rs:57-61), on its own pool task: the
+// remote-engine refusal, then the snapshot. No child process.
+Reply ReadEnvironmentNow() {
+  base::ScopedBlockingCall blocking(FROM_HERE, base::BlockingType::MAY_BLOCK);
+  const RuntimeFacts facts = ReadRuntimeFacts();
+  base::expected<ActiveEnvFile, std::string> file =
+      ResolveSystemEnvFile(facts.config, facts.home);
+  if (!file.has_value()) {
+    return Reply(base::unexpected(std::move(file.error())));
+  }
+  return FromEnvSnapshot(ReadEnvSnapshot(*file));
+}
+
+// save_environment_value (env_file.rs:77-86) after DecideInvoke, on the
+// lifecycle sequence under the lease: the owner marker, the remote-engine
+// refusal, then the edit. No child process; the values are never logged.
+Reply SaveEnvironmentValueNow(const EnvValueEdit& edit) {
+  base::ScopedBlockingCall blocking(FROM_HERE, base::BlockingType::MAY_BLOCK);
+  const RuntimeFacts facts = ReadRuntimeFacts();
+  if (!BrowserOwnsRuntimeLifecycle(SupportDirectory(facts.home))) {
+    return Reply(base::unexpected(kNotOwnerText));
+  }
+  base::expected<ActiveEnvFile, std::string> file =
+      ResolveSystemEnvFile(facts.config, facts.home);
+  if (!file.has_value()) {
+    return Reply(base::unexpected(std::move(file.error())));
+  }
+  return FromEnvSnapshot(SaveEnvValue(*file, edit));
+}
+
 }  // namespace
 
 RuntimeLifecycleService::Reply::Reply() = default;
@@ -681,7 +722,10 @@ void RuntimeLifecycleService::Run(
     case LifecycleCommand::kFinishSetup:
     case LifecycleCommand::kRestartWithNewConfig:
     case LifecycleCommand::kUninstall:
-      // RunSetup's, RunRestartWithNewConfig's and Uninstall's.
+    case LifecycleCommand::kGetEnvironmentSnapshot:
+    case LifecycleCommand::kSaveEnvironmentValue:
+      // RunSetup's, RunRestartWithNewConfig's, Uninstall's,
+      // GetEnvironmentSnapshot's and SaveEnvironmentValue's.
       std::move(callback).Run(Reply(base::unexpected(kNotAvailable)));
       return;
     case LifecycleCommand::kStartContainer:
@@ -826,6 +870,53 @@ void RuntimeLifecycleService::UninstallLeased(std::string mode,
   DCHECK_CALLED_ON_VALID_SEQUENCE(sequence_checker_);
   if (!task_runner_->PostTaskAndReplyWithResult(
           FROM_HERE, base::BindOnce(&UninstallNow, std::move(mode)),
+          base::BindOnce(&RuntimeLifecycleService::OnCommandDone,
+                         weak_factory_.GetWeakPtr(), std::move(callback)))) {
+    // Only during shutdown. The callback went with the refused task.
+    EndMutation();
+  }
+}
+
+void RuntimeLifecycleService::GetEnvironmentSnapshot(ReplyCallback callback) {
+  DCHECK_CALLED_ON_VALID_SEQUENCE(sequence_checker_);
+  if (!environment_reads_.Join(std::move(callback))) {
+    return;
+  }
+  // Off the lifecycle sequence, as get_status: a mutation never holds it up.
+  if (!base::ThreadPool::PostTaskAndReplyWithResult(
+          FROM_HERE, kBlockingTraits, base::BindOnce(&ReadEnvironmentNow),
+          base::BindOnce(&RuntimeLifecycleService::OnEnvironmentRead,
+                         weak_factory_.GetWeakPtr()))) {
+    // Only during shutdown.
+    environment_reads_.Abandon();
+  }
+}
+
+void RuntimeLifecycleService::OnEnvironmentRead(Reply reply) {
+  DCHECK_CALLED_ON_VALID_SEQUENCE(sequence_checker_);
+  environment_reads_.Finish(reply);
+}
+
+void RuntimeLifecycleService::SaveEnvironmentValue(EnvValueEdit edit,
+                                                   ReplyCallback callback) {
+  DCHECK_CALLED_ON_VALID_SEQUENCE(sequence_checker_);
+  if (busy_) {
+    std::move(callback).Run(Reply(base::unexpected(kBusyText)));
+    return;
+  }
+  busy_ = true;
+  RunMutation(
+      std::move(callback),
+      base::BindOnce(&RuntimeLifecycleService::SaveEnvironmentValueLeased,
+                     weak_factory_.GetWeakPtr(), std::move(edit)));
+}
+
+void RuntimeLifecycleService::SaveEnvironmentValueLeased(
+    EnvValueEdit edit,
+    ReplyCallback callback) {
+  DCHECK_CALLED_ON_VALID_SEQUENCE(sequence_checker_);
+  if (!task_runner_->PostTaskAndReplyWithResult(
+          FROM_HERE, base::BindOnce(&SaveEnvironmentValueNow, std::move(edit)),
           base::BindOnce(&RuntimeLifecycleService::OnCommandDone,
                          weak_factory_.GetWeakPtr(), std::move(callback)))) {
     // Only during shutdown. The callback went with the refused task.
