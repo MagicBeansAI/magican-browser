@@ -7,13 +7,14 @@
 #include "net/base/net_errors.h"
 #include "testing/gtest/include/gtest/gtest.h"
 #include "url/gurl.h"
+#include "url/origin.h"
 
 namespace magican::offline {
 
 TEST(OfflineUiTest, SanitizesValidRelativeTargetsOnly) {
   EXPECT_EQ(SanitizeOfflineTargetPath("/feed"), "/feed");
   EXPECT_EQ(SanitizeOfflineTargetPath(" /thread?thread=abc#tab=2 "),
-            "/thread?thread=abc#tab=2");
+            "/thread?thread=abc");
   EXPECT_EQ(SanitizeOfflineTargetPath("/loom?search=ops"), "/loom?search=ops");
 
   EXPECT_FALSE(SanitizeOfflineTargetPath(""));
@@ -55,6 +56,38 @@ TEST(OfflineUiTest, InterceptsOnlyConnectionErrorsOnValidatedUiOrigin) {
       net::ERR_CONNECTION_REFUSED));
   EXPECT_FALSE(ShouldInterceptFailedNavigation(
       ui_origin, GURL("http://127.0.0.1:3002/feed"), net::ERR_ABORTED));
+}
+
+TEST(OfflineUiTest, ServesResourcesWithQueryAndFragment) {
+  EXPECT_NE(ResourceForRequestPath("").find("Start Magician"),
+            std::string_view::npos);
+  EXPECT_NE(ResourceForRequestPath("?target=%2Ffeed").find("Start Magician"),
+            std::string_view::npos);
+  EXPECT_NE(
+      ResourceForRequestPath("offline.js?target=%2Fthread").find("chrome.send"),
+      std::string_view::npos);
+  EXPECT_NE(ResourceForRequestPath("offline.css#v1").find("--bg-base"),
+            std::string_view::npos);
+  EXPECT_TRUE(ResourceForRequestPath("missing.js?target=%2Ffeed").empty());
+}
+
+TEST(OfflineUiTest, RejectsThirdPartyWebInitiatorsForOfflineThrottle) {
+  const GURL ui_origin("http://127.0.0.1:3002");
+  const url::Origin ui = url::Origin::Create(ui_origin);
+  const url::Origin website = url::Origin::Create(GURL("https://evil.example/"));
+  const url::Origin opaque;
+
+  EXPECT_TRUE(IsAllowedOfflineThrottleInitiator(
+      /*is_renderer_initiated=*/false, std::nullopt, ui_origin));
+  EXPECT_TRUE(IsAllowedOfflineThrottleInitiator(
+      /*is_renderer_initiated=*/true, ui, ui_origin));
+
+  EXPECT_FALSE(IsAllowedOfflineThrottleInitiator(
+      /*is_renderer_initiated=*/true, website, ui_origin));
+  EXPECT_FALSE(IsAllowedOfflineThrottleInitiator(
+      /*is_renderer_initiated=*/true, opaque, ui_origin));
+  EXPECT_FALSE(IsAllowedOfflineThrottleInitiator(
+      /*is_renderer_initiated=*/true, std::nullopt, ui_origin));
 }
 
 }  // namespace magican::offline

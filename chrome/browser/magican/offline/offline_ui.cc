@@ -394,7 +394,7 @@ class OfflineMessageHandler final : public content::WebUIMessageHandler {
     return frame;
   }
 
-  std::string CurrentTargetFromUrl() const {
+  std::string CurrentTargetFromUrl() {
     content::WebContents* contents = web_ui()->GetWebContents();
     if (!contents) {
       return kDefaultTargetPath;
@@ -415,7 +415,8 @@ class OfflineMessageHandler final : public content::WebUIMessageHandler {
     std::string target = (!args.empty() && args[0].is_string())
                              ? args[0].GetString()
                              : CurrentTargetFromUrl();
-    ProbeHealth(/*navigate_if_ready=*/false, std::move(target));
+    ProbeHealth(/*navigate_if_ready=*/false, std::move(target),
+                "Magician is not responding on the local port.");
   }
 
   void HandleStart(const base::ListValue& args) {
@@ -432,10 +433,13 @@ class OfflineMessageHandler final : public content::WebUIMessageHandler {
                              : CurrentTargetFromUrl();
     StartMagicianCallback handler = GetStartMagicianHandler();
     if (!handler) {
+      constexpr char kNoHandlerMessage[] =
+          "Start Magician runtime service from Settings or menu bar, "
+          "then click Retry.";
       PushStatus(/*ready=*/false, /*starting=*/false, /*can_start=*/true,
-                 "Start Magician runtime service from Settings or menu bar, "
-                 "then click Retry.");
-      ProbeHealth(/*navigate_if_ready=*/true, std::move(target));
+                 kNoHandlerMessage);
+      ProbeHealth(/*navigate_if_ready=*/true, std::move(target),
+                  kNoHandlerMessage);
       return;
     }
     starting_ = true;
@@ -473,7 +477,9 @@ class OfflineMessageHandler final : public content::WebUIMessageHandler {
     ::Navigate(&params);
   }
 
-  void ProbeHealth(bool navigate_if_ready, std::string target) {
+  void ProbeHealth(bool navigate_if_ready,
+                   std::string target,
+                   std::string offline_message) {
     content::WebContents* contents = web_ui()->GetWebContents();
     Profile* profile =
         contents ? LocalProfile(contents->GetBrowserContext()) : nullptr;
@@ -498,19 +504,22 @@ class OfflineMessageHandler final : public content::WebUIMessageHandler {
         factory.get(),
         base::BindOnce(&OfflineMessageHandler::OnHealthProbeComplete,
                        weak_factory_.GetWeakPtr(), navigate_if_ready,
-                       std::move(target)),
+                       std::move(target), std::move(offline_message)),
         kMaxHealthBodyBytes);
   }
 
   void OnHealthProbeComplete(bool navigate_if_ready,
                              std::string target,
+                             std::string offline_message,
                              std::optional<std::string> body) {
     health_loader_.reset();
     const bool ready = body.has_value() && !body->empty();
     if (ready) {
       starting_ = false;
       PushStatus(/*ready=*/true, /*starting=*/false, /*can_start=*/true,
-                 "Magician is running. Reconnecting…");
+                 navigate_if_ready
+                     ? "Magician is running. Reconnecting…"
+                     : "Magician is running. Click Retry to reconnect.");
       if (navigate_if_ready) {
         NavigateToTarget(target);
       }
@@ -518,7 +527,7 @@ class OfflineMessageHandler final : public content::WebUIMessageHandler {
     }
     if (!starting_) {
       PushStatus(/*ready=*/false, /*starting=*/false, /*can_start=*/true,
-                 "Magician is not responding on the local port.");
+                 offline_message);
     }
   }
 
@@ -531,7 +540,8 @@ class OfflineMessageHandler final : public content::WebUIMessageHandler {
     }
     PushStatus(/*ready=*/true, /*starting=*/false, /*can_start=*/true,
                message.empty() ? "Magician started. Reconnecting…" : message);
-    ProbeHealth(/*navigate_if_ready=*/true, std::move(target));
+    ProbeHealth(/*navigate_if_ready=*/true, std::move(target),
+                "Magician is not responding on the local port.");
   }
 
   void PushStatus(bool ready,
@@ -658,6 +668,27 @@ bool IsOfflineUiUrl(const GURL& url) {
          url.host() == kOfflineHost;
 }
 
+std::string_view ResourceForRequestPath(std::string_view request_path) {
+  std::string_view path =
+      request_path.substr(0, request_path.find_first_of("?#"));
+  if (path.starts_with('/')) {
+    path.remove_prefix(1);
+  }
+  return Resource(path);
+}
+
+bool IsAllowedOfflineThrottleInitiator(
+    bool is_renderer_initiated,
+    const std::optional<url::Origin>& initiator_origin,
+    const GURL& ui_origin) {
+  if (!is_renderer_initiated) {
+    return true;
+  }
+  return chrome::IsValidMagicanUiOrigin(ui_origin) &&
+         initiator_origin.has_value() && !initiator_origin->opaque() &&
+         initiator_origin->IsSameOriginWith(ui_origin);
+}
+
 void MaybeAddNavigationThrottle(content::NavigationThrottleRegistry& registry) {
   if (!base::FeatureList::IsEnabled(chrome::features::kMagicanPhase3)) {
     return;
@@ -670,9 +701,15 @@ void MaybeAddNavigationThrottle(content::NavigationThrottleRegistry& registry) {
   if (!contents || !LocalProfile(contents->GetBrowserContext())) {
     return;
   }
+  const GURL ui_origin = GetUiOrigin();
+  if (!IsAllowedOfflineThrottleInitiator(handle.IsRendererInitiated(),
+                                         handle.GetInitiatorOrigin(),
+                                         ui_origin)) {
+    return;
+  }
   const GURL& url = handle.GetURL();
   if (!url.is_valid() || url.SchemeIs(content::kChromeUIScheme) ||
-      !url::Origin::Create(GetUiOrigin()).IsSameOriginWith(url)) {
+      !url::Origin::Create(ui_origin).IsSameOriginWith(url)) {
     return;
   }
   registry.AddThrottle(std::make_unique<OfflineNavigationThrottle>(registry));
@@ -686,12 +723,13 @@ OfflineUI::OfflineUI(content::WebUI* web_ui)
   }
   auto* source = content::WebUIDataSource::CreateAndAdd(profile, kOfflineHost);
   source->SetRequestFilter(
-      base::BindRepeating(
-          [](const std::string& path) { return !Resource(path).empty(); }),
+      base::BindRepeating([](const std::string& path) {
+        return !ResourceForRequestPath(path).empty();
+      }),
       base::BindRepeating([](const std::string& path,
                              content::WebUIDataSource::GotDataCallback reply) {
         std::move(reply).Run(base::MakeRefCounted<base::RefCountedString>(
-            std::string(Resource(path))));
+            std::string(ResourceForRequestPath(path))));
       }));
   using Directive = network::mojom::CSPDirectiveName;
   source->OverrideContentSecurityPolicy(Directive::ScriptSrc,

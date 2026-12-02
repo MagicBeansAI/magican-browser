@@ -13,6 +13,7 @@
 #include "content/public/browser/web_ui_controller.h"
 #include "content/public/browser/webui_config.h"
 #include "url/gurl.h"
+#include "url/origin.h"
 
 namespace content {
 class BrowserContext;
@@ -59,6 +60,18 @@ bool ShouldInterceptFailedNavigation(const GURL& ui_origin,
 
 // True for chrome://magican-offline URLs.
 bool IsOfflineUiUrl(const GURL& url);
+
+// Resolves a WebUI resource request path (stripping query and fragment) to a
+// bundled resource body, or empty when no asset matches.
+std::string_view ResourceForRequestPath(std::string_view request_path);
+
+// True when `MaybeAddNavigationThrottle` should arm the offline fallback
+// throttle: browser-initiated navigations, or renderer-initiated navigations
+// whose initiator is same-origin with validated `ui_origin`.
+bool IsAllowedOfflineThrottleInitiator(
+    bool is_renderer_initiated,
+    const std::optional<url::Origin>& initiator_origin,
+    const GURL& ui_origin);
 
 // Attaches the navigation throttle that replaces connection-refused/failed loads
 // onto the Magician UI origin with chrome://magican-offline/ when
