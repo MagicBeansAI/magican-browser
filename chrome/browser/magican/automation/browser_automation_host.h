@@ -15,6 +15,7 @@
 #include "base/callback_list.h"
 #include "base/files/file_path.h"
 #include "base/memory/raw_ptr.h"
+#include "base/memory/scoped_refptr.h"
 #include "base/memory/weak_ptr.h"
 #include "base/scoped_observation.h"
 #include "base/timer/timer.h"
@@ -24,6 +25,9 @@
 #include "chrome/browser/magican/menus/menus_bridge.h"
 #include "chrome/browser/profiles/profile.h"
 #include "chrome/browser/profiles/profile_observer.h"
+#include "chrome/browser/ui/browser_tab_strip_tracker.h"
+#include "chrome/browser/ui/browser_tab_strip_tracker_delegate.h"
+#include "chrome/browser/ui/tabs/tab_strip_model_observer.h"
 #include "components/sessions/core/session_id.h"
 #include "components/tab_groups/tab_group_id.h"
 
@@ -31,6 +35,7 @@ class BrowserWindowInterface;
 class GURL;
 
 namespace content {
+class RenderFrameHost;
 class WebContents;
 }  // namespace content
 
@@ -46,6 +51,8 @@ namespace magican::automation {
 class BrowserAutomationHost : public AutomationHost,
                               public ProfileObserver,
                               public LaneStatusObserver,
+                              public TabStripModelObserver,
+                              public BrowserTabStripTrackerDelegate,
                               public magican::menus::AutomationLink {
  public:
   BrowserAutomationHost();
@@ -70,6 +77,9 @@ class BrowserAutomationHost : public AutomationHost,
   void SetLanePresentation(const std::string& lane,
                            const LanePresentation& presentation) override;
   void EndLanePresentation(const std::string& lane) override;
+  void PrepareLatePopupCleanup(const std::string& lane,
+                               base::TimeTicks ended_at,
+                               const std::vector<TabKey>& roots) override;
   bool CloseTab(TabKey tab) override;
   bool CloseTabUnlessUserKeepsIt(TabKey tab) override;
   std::unique_ptr<TabChannel> Attach(const TabTarget& target,
@@ -121,10 +131,20 @@ class BrowserAutomationHost : public AutomationHost,
   // LaneStatusObserver: the group title's ⏸/✓ mark follows the run.
   void OnLaneStatusChanged(const LaneStatus& status) override;
   void OnLaneStatusCleared(const std::string& lane) override;
+  void OnLaneRunOpened(const std::string& lane) override;
 
  private:
+  friend class LatePopupBrowserTest;
+
   class TabWatcher;
   class PendingPopupWatcher;
+  class PopupLineage;
+
+  bool ShouldTrackBrowser(BrowserWindowInterface* browser) override;
+  void OnTabStripModelChanged(
+      TabStripModel* model,
+      const TabStripModelChange& change,
+      const TabStripSelectionChange& selection) override;
 
   // Where a lane's tabs open (contract v1 §4.1, automation_surface.js:1-17):
   // a window, and the lane's tab group in it when it has one. Made by the
@@ -197,7 +217,15 @@ class BrowserAutomationHost : public AutomationHost,
   // The target for `contents` if the restricted client may see it.
   std::optional<TabTarget> TargetFor(content::WebContents* contents);
   void Watch(TabKey tab, content::WebContents* contents);
-  void OnPopupOpened(TabKey opener, content::WebContents* popup);
+  void OnPopupOpened(TabKey opener,
+                     content::RenderFrameHost* source_frame,
+                     content::WebContents* popup);
+  void TrackNestedPopup(const PendingPopupWatcher& opener,
+                        content::WebContents* popup);
+  void ScheduleLatePopupClose(PendingPopupWatcher& watched);
+  void CloseLatePopup(base::WeakPtr<content::WebContents> contents, TabKey tab);
+  void ExpireLatePopups();
+  void VetoPopupCleanup(content::WebContents* contents);
   // Claims a popup that was opened before it had a tab, once it has one.
   void TryClaimPendingPopup(content::WebContents* popup);
   void ForgetPendingPopup(content::WebContents* popup);
@@ -220,6 +248,7 @@ class BrowserAutomationHost : public AutomationHost,
   std::map<TabKey, std::unique_ptr<TabWatcher>> watchers_;
   // Popups from owned tabs not yet in a tab strip; each knows its opener.
   std::vector<std::unique_ptr<PendingPopupWatcher>> pending_popups_;
+  std::optional<BrowserTabStripTracker> popup_tab_tracker_;
   std::map<std::string, LaneSurface> surfaces_;
   // Magican.grantLane's label, surface and focus, by lane.
   std::map<std::string, LanePresentation> presentations_;

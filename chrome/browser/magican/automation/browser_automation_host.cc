@@ -9,8 +9,10 @@
 #include <utility>
 
 #include "base/command_line.h"
+#include "base/feature_list.h"
 #include "base/functional/bind.h"
 #include "base/logging.h"
+#include "base/memory/ref_counted.h"
 #include "base/notreached.h"
 #include "base/strings/strcat.h"
 #include "base/strings/utf_string_conversions.h"
@@ -40,6 +42,7 @@
 #include "chrome/browser/ui/tabs/tab_group_model.h"
 #include "chrome/browser/ui/tabs/tab_strip_model.h"
 #include "chrome/common/chrome_switches.h"
+#include "chrome/common/magican_features.h"
 #include "components/sessions/content/session_tab_helper.h"
 #include "components/tab_groups/tab_group_color.h"
 #include "components/tab_groups/tab_group_visual_data.h"
@@ -48,6 +51,7 @@
 #include "content/public/browser/devtools_agent_host.h"
 #include "content/public/browser/navigation_handle.h"
 #include "content/public/browser/render_frame_host.h"
+#include "content/public/browser/weak_document_ptr.h"
 #include "content/public/browser/web_contents.h"
 #include "content/public/browser/web_contents_observer.h"
 #include "third_party/blink/public/common/frame/user_activation_state.h"
@@ -71,6 +75,17 @@ namespace {
 // probe after an attach waits for the session's focus emulation.
 constexpr base::TimeDelta kRecheckInterval = base::Seconds(30);
 constexpr base::TimeDelta kFirstProbeDelay = base::Seconds(1);
+constexpr base::TimeDelta kLatePopupWindow = base::Seconds(60);
+
+bool LatePopupCleanupEnabled() {
+  return magican::menus::IsNativeAutomationEnabled() &&
+         base::FeatureList::IsEnabled(chrome::features::kMagicanPhase3);
+}
+
+bool FromPrimaryPage(content::WebContents* contents,
+                     content::RenderFrameHost* source) {
+  return source && source->GetMainFrame() == contents->GetPrimaryMainFrame();
+}
 
 // A window of its own is this size (automation_surface.js:25).
 constexpr int kOwnWindowWidth = 1280;
@@ -131,6 +146,28 @@ std::optional<std::pair<BrowserWindowInterface*, int>> PlaceOf(
 
 }  // namespace
 
+// A native opener and its recorded descendants share the original deadline
+// and user veto. This object confers no lane ownership.
+class BrowserAutomationHost::PopupLineage
+    : public base::RefCounted<BrowserAutomationHost::PopupLineage> {
+ public:
+  PopupLineage(const std::string& lane, content::RenderFrameHost& opener)
+      : lane(lane), opener_document(opener.GetWeakDocumentPtr()) {}
+
+  bool OpenForCleanup(base::TimeTicks now) const {
+    return !vetoed && !deadline.is_null() && now < deadline;
+  }
+
+  const std::string lane;
+  const content::WeakDocumentPtr opener_document;
+  base::TimeTicks deadline;
+  bool vetoed = false;
+
+ private:
+  friend class base::RefCounted<PopupLineage>;
+  ~PopupLineage() = default;
+};
+
 // Watches one owned tab's WebContents.
 class BrowserAutomationHost::TabWatcher : public content::WebContentsObserver {
  public:
@@ -164,7 +201,7 @@ class BrowserAutomationHost::TabWatcher : public content::WebContentsObserver {
                      blink::kActivationLifespan)) {
       return;
     }
-    owner_->OnPopupOpened(tab_, new_contents);
+    owner_->OnPopupOpened(tab_, source_render_frame_host, new_contents);
   }
 
   // SD7: the user's own activating input on the tab. Scroll starts do not
@@ -177,6 +214,52 @@ class BrowserAutomationHost::TabWatcher : public content::WebContentsObserver {
         event.GetType() != blink::WebInputEvent::Type::kGestureScrollBegin,
         (event.GetModifiers() & blink::WebInputEvent::kFromDebugger) != 0,
         base::TimeTicks::Now());
+    if (LatePopupCleanupEnabled() &&
+        !(event.GetModifiers() & blink::WebInputEvent::kFromDebugger)) {
+      VetoCleanup();
+    }
+  }
+
+  void BeforeUnloadDialogCancelled() override { VetoCleanup(); }
+
+  void VetoCleanup() {
+    user_touched_ = true;
+    if (lineage_) {
+      lineage_->vetoed = true;
+    }
+  }
+
+  const scoped_refptr<PopupLineage>& lineage() const { return lineage_; }
+
+  scoped_refptr<PopupLineage> LineageFor(const std::string& lane) {
+    auto* frame = web_contents()->GetPrimaryMainFrame();
+    if (!frame || user_touched_) {
+      return nullptr;
+    }
+    if (lineage_ &&
+        (lineage_->lane != lane ||
+         lineage_->opener_document.AsRenderFrameHostIfValid() != frame)) {
+      lineage_->vetoed = true;
+      lineage_.reset();
+    }
+    if (!lineage_) {
+      lineage_ = base::MakeRefCounted<PopupLineage>(lane, *frame);
+    }
+    return lineage_;
+  }
+
+  void ForgetLineage(const std::string& lane) {
+    if (lineage_ && lineage_->lane == lane) {
+      lineage_->vetoed = true;
+      lineage_.reset();
+    }
+  }
+
+  void ExpireLineage(base::TimeTicks now) {
+    if (lineage_ && !lineage_->deadline.is_null() &&
+        now >= lineage_->deadline) {
+      lineage_.reset();
+    }
   }
 
   // Cookie scope B2: every document a frame of the tab commits, main frame
@@ -197,6 +280,8 @@ class BrowserAutomationHost::TabWatcher : public content::WebContentsObserver {
   const raw_ptr<BrowserAutomationHost> owner_;
   const TabKey tab_;
   TabInteraction interaction_;
+  bool user_touched_ = false;
+  scoped_refptr<PopupLineage> lineage_;
 };
 
 // Watches a popup that window.open created before it had a tab:
@@ -209,17 +294,63 @@ class BrowserAutomationHost::PendingPopupWatcher
   PendingPopupWatcher(BrowserAutomationHost* owner,
                       TabKey opener,
                       std::optional<TabKey> owner_tab,
-                      content::WebContents* contents)
+                      content::WebContents* contents,
+                      std::string lane,
+                      scoped_refptr<PopupLineage> lineage,
+                      bool late_only = false)
       : content::WebContentsObserver(contents),
         owner_(owner),
         opener_(opener),
-        owner_tab_(owner_tab) {}
+        owner_tab_(owner_tab),
+        lane_(std::move(lane)),
+        lineage_(std::move(lineage)),
+        late_only_(late_only) {}
 
   TabKey opener() const { return opener_; }
   // The owner's active tab when the popup was opened, before it took focus.
   std::optional<TabKey> owner_tab() const { return owner_tab_; }
+  const std::string& lane() const { return lane_; }
+  const scoped_refptr<PopupLineage>& lineage() const { return lineage_; }
+  bool late_only() const { return late_only_; }
+  bool user_touched() const { return user_touched_; }
+
+  void VetoCleanup() {
+    user_touched_ = true;
+    if (lineage_) {
+      lineage_->vetoed = true;
+    }
+  }
+
+  bool TakeCloseTask() { return !std::exchange(close_task_posted_, true); }
+
+  void DidOpenRequestedURL(content::WebContents* popup,
+                           content::RenderFrameHost* source,
+                           const GURL& url,
+                           const content::Referrer& referrer,
+                           WindowOpenDisposition disposition,
+                           ui::PageTransition transition,
+                           bool started_from_context_menu,
+                           bool renderer_initiated) override {
+    if (lineage_ && !lineage_->vetoed && renderer_initiated &&
+        !started_from_context_menu && FromPrimaryPage(web_contents(), source)) {
+      owner_->TrackNestedPopup(*this, popup);
+    }
+  }
+
+  void DidGetUserInteraction(const blink::WebInputEvent& event) override {
+    if (!lane_.empty() &&
+        !(event.GetModifiers() & blink::WebInputEvent::kFromDebugger)) {
+      VetoCleanup();
+    }
+  }
+
+  void BeforeUnloadDialogCancelled() override { VetoCleanup(); }
 
   void DidStartNavigation(content::NavigationHandle* handle) override {
+    if (lineage_ && handle->IsInPrimaryMainFrame() &&
+        (handle->GetPageTransition() & ui::PAGE_TRANSITION_FROM_ADDRESS_BAR)) {
+      VetoCleanup();
+    }
     // May delete `this`.
     owner_->TryClaimPendingPopup(web_contents());
   }
@@ -236,6 +367,11 @@ class BrowserAutomationHost::PendingPopupWatcher
   const raw_ptr<BrowserAutomationHost> owner_;
   const TabKey opener_;
   const std::optional<TabKey> owner_tab_;
+  const std::string lane_;
+  const scoped_refptr<PopupLineage> lineage_;
+  const bool late_only_;
+  bool close_task_posted_ = false;
+  bool user_touched_ = false;
 };
 
 BrowserAutomationHost::BrowserAutomationHost() {
@@ -245,6 +381,10 @@ BrowserAutomationHost::BrowserAutomationHost() {
   AutomationProfile();
   registry_.observers().AddStatusObserver(this);
   magican::menus::SetAutomationLink(this);
+  if (LatePopupCleanupEnabled()) {
+    popup_tab_tracker_.emplace(this, this);
+    popup_tab_tracker_->Init();
+  }
 }
 
 BrowserAutomationHost::~BrowserAutomationHost() {
@@ -846,6 +986,99 @@ void BrowserAutomationHost::ReleaseLaneSurface(
   surfaces_.erase(lane);
 }
 
+void BrowserAutomationHost::PrepareLatePopupCleanup(
+    const std::string& lane,
+    base::TimeTicks ended_at,
+    const std::vector<TabKey>& roots) {
+  if (!LatePopupCleanupEnabled()) {
+    return;
+  }
+
+  // A teardown callback can synchronously open a popup. It must already
+  // follow the ended-run rules before the first ordinary tab close.
+  registry_.EndRun(lane);
+  const base::TimeTicks deadline = ended_at + kLatePopupWindow;
+  const base::TimeTicks now = base::TimeTicks::Now();
+  for (auto& [key, watcher] : watchers_) {
+    auto* contents = watcher->web_contents();
+    auto* tab = tabs::TabHandle(key).Get();
+    if (std::ranges::contains(roots, key) && now < deadline && tab &&
+        tab->GetContents() == contents) {
+      if (auto lineage = watcher->LineageFor(lane);
+          lineage && lineage->deadline.is_null()) {
+        lineage->deadline = deadline;
+      }
+    } else {
+      watcher->ForgetLineage(lane);
+    }
+  }
+  std::erase_if(pending_popups_, [&](const auto& popup) {
+    return popup->lane() == lane &&
+           (!popup->lineage() || !popup->lineage()->OpenForCleanup(now));
+  });
+  for (const auto& popup : pending_popups_) {
+    if (popup->lane() == lane) {
+      ScheduleLatePopupClose(*popup);
+    }
+  }
+
+  if (!roots.empty() && now < deadline) {
+    base::SingleThreadTaskRunner::GetCurrentDefault()->PostDelayedTask(
+        FROM_HERE,
+        base::BindOnce(&BrowserAutomationHost::ExpireLatePopups,
+                       weak_factory_.GetWeakPtr()),
+        deadline - now);
+  }
+}
+
+void BrowserAutomationHost::OnLaneRunOpened(const std::string& lane) {
+  if (!LatePopupCleanupEnabled()) {
+    return;
+  }
+  for (auto& entry : watchers_) {
+    entry.second->ForgetLineage(lane);
+  }
+  std::erase_if(pending_popups_,
+                [&](const auto& popup) { return popup->lane() == lane; });
+}
+
+bool BrowserAutomationHost::ShouldTrackBrowser(
+    BrowserWindowInterface* browser) {
+  return browser->GetProfile() == AutomationProfile();
+}
+
+void BrowserAutomationHost::OnTabStripModelChanged(
+    TabStripModel* model,
+    const TabStripModelChange& change,
+    const TabStripSelectionChange& selection) {
+  if (selection.reason & TabStripModelObserver::CHANGE_REASON_USER_GESTURE) {
+    VetoPopupCleanup(selection.new_contents);
+  }
+  if (change.type() == TabStripModelChange::kInserted) {
+    for (const auto& entry : change.GetInsert()->contents) {
+      auto it = FindPendingPopup(entry.contents);
+      if (it != pending_popups_.end()) {
+        ScheduleLatePopupClose(**it);
+      }
+    }
+  } else if (change.type() == TabStripModelChange::kRemoved) {
+    for (const auto& entry : change.GetRemove()->contents) {
+      if (entry.tab_detach_reason ==
+          tabs::TabInterface::DetachReason::kInsertIntoOtherWindow) {
+        VetoPopupCleanup(entry.contents);
+      }
+    }
+  } else if (change.type() == TabStripModelChange::kMoved) {
+    auto it = FindPendingPopup(change.GetMove()->contents);
+    if (it != pending_popups_.end() && (*it)->lineage() &&
+        !(*it)->lineage()->deadline.is_null()) {
+      (*it)->VetoCleanup();
+    }
+  } else if (change.type() == TabStripModelChange::kReplaced) {
+    VetoPopupCleanup(change.GetReplace()->old_contents);
+  }
+}
+
 void BrowserAutomationHost::OnLaneStatusChanged(const LaneStatus& status) {
   RetitleGroup(status.lane);
 }
@@ -1037,9 +1270,40 @@ void BrowserAutomationHost::Watch(TabKey tab, content::WebContents* contents) {
   watchers_[tab] = std::make_unique<TabWatcher>(this, tab, contents);
 }
 
-void BrowserAutomationHost::OnPopupOpened(TabKey opener,
-                                          content::WebContents* popup) {
-  if (!registry_.LaneOf(opener)) {
+void BrowserAutomationHost::OnPopupOpened(
+    TabKey opener,
+    content::RenderFrameHost* source_frame,
+    content::WebContents* popup) {
+  const auto lane = registry_.LaneOf(opener);
+  const bool cleanup_enabled = LatePopupCleanupEnabled();
+  scoped_refptr<PopupLineage> lineage;
+  if (cleanup_enabled) {
+    const auto watcher = watchers_.find(opener);
+    if (watcher != watchers_.end()) {
+      auto& watched = *watcher->second;
+      const auto& ended = watched.lineage();
+      const bool primary =
+          FromPrimaryPage(watched.web_contents(), source_frame);
+      if (ended && !ended->deadline.is_null()) {
+        if (primary &&
+            ended->opener_document.AsRenderFrameHostIfValid() ==
+                watched.web_contents()->GetPrimaryMainFrame() &&
+            ended->OpenForCleanup(base::TimeTicks::Now()) &&
+            FindPendingPopup(popup) == pending_popups_.end()) {
+          auto& candidate = pending_popups_.emplace_back(
+              std::make_unique<PendingPopupWatcher>(this, opener, std::nullopt,
+                                                    popup, ended->lane, ended,
+                                                    /*late_only=*/true));
+          ScheduleLatePopupClose(*candidate);
+        }
+        return;
+      }
+      if (primary && lane && registry_.RunIsOpen(*lane)) {
+        lineage = watched.LineageFor(*lane);
+      }
+    }
+  }
+  if (!lane || (cleanup_enabled && !registry_.RunIsOpen(*lane))) {
     return;
   }
   tabs::TabInterface* popup_tab = AutomatableTab(popup);
@@ -1048,7 +1312,8 @@ void BrowserAutomationHost::OnPopupOpened(TabKey opener,
     if (FindPendingPopup(popup) == pending_popups_.end()) {
       // Not inserted yet, so the owner's tab is still the active one.
       pending_popups_.push_back(std::make_unique<PendingPopupWatcher>(
-          this, opener, OwnerActiveTab(opener), popup));
+          this, opener, OwnerActiveTab(opener), popup,
+          cleanup_enabled ? *lane : std::string(), std::move(lineage)));
     }
     return;
   }
@@ -1058,6 +1323,91 @@ void BrowserAutomationHost::OnPopupOpened(TabKey opener,
     Watch(popup_key, popup);
     RecordCurrentSites(popup_key, popup);
     JoinLaneGroup(*lane, popup_tab);
+  }
+}
+
+void BrowserAutomationHost::TrackNestedPopup(const PendingPopupWatcher& opener,
+                                             content::WebContents* popup) {
+  const auto& lineage = opener.lineage();
+  if ((!lineage->deadline.is_null() &&
+       !lineage->OpenForCleanup(base::TimeTicks::Now())) ||
+      FindPendingPopup(popup) != pending_popups_.end()) {
+    return;
+  }
+  auto& candidate =
+      pending_popups_.emplace_back(std::make_unique<PendingPopupWatcher>(
+          this, opener.opener(), std::nullopt, popup, lineage->lane, lineage,
+          /*late_only=*/true));
+  ScheduleLatePopupClose(*candidate);
+}
+
+void BrowserAutomationHost::ScheduleLatePopupClose(
+    PendingPopupWatcher& watched) {
+  auto* contents = watched.web_contents();
+  if (!watched.lineage() ||
+      !watched.lineage()->OpenForCleanup(base::TimeTicks::Now()) ||
+      !PlaceOf(contents)) {
+    return;
+  }
+  auto* tab = AutomatableTab(contents);
+  if (tab && watched.TakeCloseTask()) {
+    base::SingleThreadTaskRunner::GetCurrentDefault()->PostTask(
+        FROM_HERE,
+        base::BindOnce(&BrowserAutomationHost::CloseLatePopup,
+                       weak_factory_.GetWeakPtr(), contents->GetWeakPtr(),
+                       tab->GetHandle().raw_value()));
+  }
+}
+
+void BrowserAutomationHost::CloseLatePopup(
+    base::WeakPtr<content::WebContents> contents,
+    TabKey tab_key) {
+  if (!contents || !LatePopupCleanupEnabled()) {
+    return;
+  }
+  auto it = FindPendingPopup(contents.get());
+  if (it == pending_popups_.end()) {
+    return;
+  }
+  auto* tab = AutomatableTab(contents.get());
+  if (!(*it)->lineage() ||
+      !(*it)->lineage()->OpenForCleanup(base::TimeTicks::Now()) || !tab ||
+      tab->GetHandle().raw_value() != tab_key || !PlaceOf(contents.get()) ||
+      registry_.LaneOf(tab_key) || tab->IsPinned() || tab->GetGroup() ||
+      tab->GetSplit()) {
+    (*it)->VetoCleanup();
+    pending_popups_.erase(it);
+    return;
+  }
+  // UI close honors beforeunload. A posted attempt is never retried.
+  CloseTab(tab_key);
+}
+
+void BrowserAutomationHost::ExpireLatePopups() {
+  const base::TimeTicks now = base::TimeTicks::Now();
+  for (auto& entry : watchers_) {
+    entry.second->ExpireLineage(now);
+  }
+  std::erase_if(pending_popups_, [&](const auto& popup) {
+    const auto& lineage = popup->lineage();
+    return lineage && !lineage->deadline.is_null() && now >= lineage->deadline;
+  });
+}
+
+void BrowserAutomationHost::VetoPopupCleanup(content::WebContents* contents) {
+  if (!contents) {
+    return;
+  }
+  auto it = FindPendingPopup(contents);
+  if (it != pending_popups_.end()) {
+    (*it)->VetoCleanup();
+  }
+  if (auto* tab = tabs::TabInterface::MaybeGetFromContents(contents)) {
+    auto watcher = watchers_.find(tab->GetHandle().raw_value());
+    if (watcher != watchers_.end() &&
+        watcher->second->web_contents() == contents) {
+      watcher->second->VetoCleanup();
+    }
   }
 }
 
@@ -1071,10 +1421,24 @@ void BrowserAutomationHost::TryClaimPendingPopup(
   if (!popup_tab) {
     return;
   }
+  if ((*it)->lineage() && !(*it)->lineage()->deadline.is_null()) {
+    ScheduleLatePopupClose(**it);
+    return;
+  }
+  if ((*it)->late_only()) {
+    return;
+  }
   const TabKey opener = (*it)->opener();
   const std::optional<TabKey> owner_tab = (*it)->owner_tab();
+  const bool can_claim =
+      (*it)->lane().empty() ||
+      (!(*it)->user_touched() && registry_.RunIsOpen((*it)->lane()) &&
+       registry_.IsOwned((*it)->lane(), opener));
   // Deletes the watcher, which may be the caller.
   pending_popups_.erase(it);
+  if (!can_claim) {
+    return;
+  }
   const TabKey popup_key = popup_tab->GetHandle().raw_value();
   if (std::optional<std::string> lane =
           registry_.ClaimPopup(opener, popup_key)) {

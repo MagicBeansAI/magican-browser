@@ -1296,6 +1296,7 @@ if (!is_android) {
       "//chrome/browser/local_network_access:browser_tests",
       "//chrome/browser/login_detection:browser_tests",
       "//chrome/browser/lookalikes:browser_tests",
+      "//chrome/browser/magican/automation:browser_tests",
       "//chrome/browser/magican/overlay:browser_tests",
       "//chrome/browser/media:browser_tests",
       "//chrome/browser/media/webrtc:browser_tests",
