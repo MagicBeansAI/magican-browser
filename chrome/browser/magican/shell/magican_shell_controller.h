@@ -8,6 +8,7 @@
 #include <cstdint>
 #include <memory>
 #include <optional>
+#include <string>
 #include <string_view>
 #include <vector>
 
@@ -110,6 +111,9 @@ class MagicanShellController : public ProfileManagerObserver,
   void ExecuteCommand(int command_id, int event_flags) override;
 
  private:
+  // Runs a posted /host/app/open on the UI thread if `generation` is still
+  // the current registration.
+  void OpenAppPathIfCurrent(uint64_t generation, const std::string& path);
   class HotkeyRegistrar;
 
   // Pins `profile` (the first regular profile, as C2 pins its automation
@@ -161,6 +165,9 @@ class MagicanShellController : public ProfileManagerObserver,
   // Opens not yet matched by a close: a reopen can arrive before the last
   // close's posted notification (self r2 M3).
   int tray_menu_opens_ = 0;
+  // Bumped by every Start() and Stop(): an app-open posted under an earlier
+  // registration is dropped (X1 r2 I6).
+  uint64_t app_open_generation_ = 0;
   bool rebuild_pending_ = false;
   ui::Accelerator hotkey_;
   PrefChangeRegistrar profile_pref_registrar_;

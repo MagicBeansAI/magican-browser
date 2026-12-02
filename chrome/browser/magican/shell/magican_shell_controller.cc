@@ -353,19 +353,36 @@ void MagicanShellController::Start(Profile* profile) {
   // path, post to the UI thread, return whether it was posted, never wait.
   // False means "shell absent" in G2's contract (a 503), so a path the shell
   // will refuse is still posted, and OpenAppPath drops it there.
-  magican::host::SetOpenAppPathHandler(
-      base::BindRepeating([](std::string_view path) {
+  // The post is tied to this registration: it carries the controller's
+  // WeakPtr and the registration generation, and the UI thread drops it if
+  // the shell stopped or restarted (perhaps with another profile) since
+  // (X1 r2 I6). The accept thread only copies the WeakPtr; it is
+  // dereferenced on the UI thread, where the task runs.
+  ++app_open_generation_;
+  magican::host::SetOpenAppPathHandler(base::BindRepeating(
+      [](base::WeakPtr<MagicanShellController> controller, uint64_t generation,
+         std::string_view path) {
         return content::GetUIThreadTaskRunner({})->PostTask(
-            FROM_HERE, base::BindOnce(
-                           [](const std::string& app_path) {
-                             magican::shell::OpenAppPath(app_path);
-                           },
+            FROM_HERE,
+            base::BindOnce(&MagicanShellController::OpenAppPathIfCurrent,
+                           std::move(controller), generation,
                            std::string(path)));
-      }));
+      },
+      weak_factory_.GetWeakPtr(), app_open_generation_));
+}
+
+void MagicanShellController::OpenAppPathIfCurrent(uint64_t generation,
+                                                  const std::string& path) {
+  if (generation != app_open_generation_) {
+    return;
+  }
+  OpenAppPath(path);
 }
 
 void MagicanShellController::Stop() {
-  // The route answers "not posted" again until the next Start().
+  // The route answers "not posted" again until the next Start(), and any
+  // open still in flight from this registration is dropped (X1 r2 I6).
+  ++app_open_generation_;
   magican::host::SetOpenAppPathHandler({});
   HideStatusIcon();
   tray_menu_.RemoveDuty(shell_duty_);
