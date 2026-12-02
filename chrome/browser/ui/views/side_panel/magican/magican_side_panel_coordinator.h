@@ -6,16 +6,21 @@
 #define CHROME_BROWSER_UI_VIEWS_SIDE_PANEL_MAGICAN_MAGICAN_SIDE_PANEL_COORDINATOR_H_
 
 #include <cstdint>
+#include <map>
 #include <memory>
 #include <optional>
 #include <string>
 #include <string_view>
 
+#include "base/callback_list.h"
 #include "base/functional/callback_forward.h"
 #include "base/memory/raw_ptr.h"
 #include "base/memory/weak_ptr.h"
+#include "base/scoped_observation.h"
 #include "base/time/time.h"
+#include "build/build_config.h"
 #include "chrome/browser/magican/bind_ticket/bind_ticket_store.h"
+#include "chrome/browser/ui/side_panel/side_panel_entry_observer.h"
 #include "chrome/browser/ui/tabs/tab_change_type.h"
 #include "chrome/browser/ui/tabs/tab_strip_model_observer.h"
 #include "content/public/browser/web_contents_observer.h"
@@ -23,8 +28,22 @@
 #include "ui/base/window_open_disposition.h"
 #include "url/gurl.h"
 
+#if BUILDFLAG(IS_MAC)
+#include "chrome/common/magican_thread_binding.mojom-forward.h"
+#include "content/public/browser/weak_document_ptr.h"
+#include "mojo/public/cpp/bindings/pending_receiver.h"
+
+namespace magican {
+class ThreadBindingCapture;
+namespace menus {
+class ThreadAskHandler;
+}
+}
+#endif
+
 class BrowserWindowInterface;
 class Profile;
+class SidePanelEntry;
 class SidePanelEntryScope;
 class TabStripModel;
 struct TabStripSelectionChange;
@@ -40,6 +59,7 @@ class WindowFeatures;
 namespace content {
 class NavigationHandle;
 class NavigationThrottleRegistry;
+class RenderFrameHost;
 struct OpenURLParams;
 class WebContents;
 }  // namespace content
@@ -53,6 +73,7 @@ class View;
 // inside an unprivileged views::WebView confined to the UI origin, and syncs
 // the active eligible tab id into the URL fragment (#tab=<int> or #tab=).
 class MagicanSidePanelCoordinator : public TabStripModelObserver,
+                                    public SidePanelEntryObserver,
                                     public content::WebContentsObserver {
  public:
   explicit MagicanSidePanelCoordinator(BrowserWindowInterface* browser);
@@ -157,6 +178,24 @@ class MagicanSidePanelCoordinator : public TabStripModelObserver,
   void OnTabChangedAt(tabs::TabInterface* tab,
                       TabChangeType change_type) override;
 
+#if BUILDFLAG(IS_MAC)
+  static void BindThreadBinding(
+      content::RenderFrameHost* frame,
+      mojo::PendingReceiver<chrome::mojom::MagicanThreadBinding> receiver);
+
+  // Read by the document service, with the same gate at bind and delivery.
+  chrome::mojom::ThreadBindingUpdatePtr ReadThreadBinding(
+      content::RenderFrameHost& frame, bool notify) const;
+  base::CallbackListSubscription ObserveThreadBinding(
+      base::RepeatingClosure callback);
+
+  void OnEntryShown(SidePanelEntry* entry) override;
+  void OnEntryWillHide(SidePanelEntry* entry,
+                       SidePanelEntryHideReason reason) override;
+  void OnEntryHideCancelled(SidePanelEntry* entry) override;
+  void DidStartNavigation(content::NavigationHandle* navigation) override;
+#endif
+
   // content::WebContentsObserver:
   void DidFinishNavigation(
       content::NavigationHandle* navigation_handle) override;
@@ -187,7 +226,7 @@ class MagicanSidePanelCoordinator : public TabStripModelObserver,
   // WithDocumentGeneration); bumps it when that changed.
   uint64_t DocumentGeneration(int tab_id, int64_t navigation_id) const;
   // True when the panel's document has any subframe.
-  bool PanelHasSubframe();
+  bool PanelHasSubframe() const;
   // The eligible active tab now, with its profile in `profile`; nullopt if
   // none or not eligible.
   std::optional<ClickSnapshot> SnapshotActiveTab(Profile** profile) const;
@@ -195,6 +234,20 @@ class MagicanSidePanelCoordinator : public TabStripModelObserver,
   void HandleBindTicketRequest(content::NavigationHandle* navigation_handle);
   void OpenInBrowserTab(const GURL& url, bool user_gesture);
   void DetachObservedWebContents();
+
+#if BUILDFLAG(IS_MAC)
+  bool IsThreadDocument(content::RenderFrameHost& frame) const;
+  bool IsThreadPanelShowing() const;
+  bool MaybeOpenThreadFromAsk(content::WebContents& source,
+                              content::RenderFrameHost* selection_frame,
+                              bool require_selection);
+  void CaptureActiveThreadTab();
+  void AcceptThreadCapture(uint64_t action, bool open_thread,
+                           std::unique_ptr<magican::ThreadBindingCapture> capture);
+  void UpdateThreadDocument(content::NavigationHandle& navigation);
+  void NotifyThreadBindingChanged();
+  void ClearThreadBindings();
+#endif
 
   const raw_ptr<BrowserWindowInterface> browser_;
   // The coordinator's fragment push still in flight: its navigation id and
@@ -213,6 +266,17 @@ class MagicanSidePanelCoordinator : public TabStripModelObserver,
   mutable uint64_t generation_ = 0;
   ui::ScopedUnownedUserData<MagicanSidePanelCoordinator>
       scoped_unowned_user_data_;
+#if BUILDFLAG(IS_MAC)
+  base::ScopedObservation<SidePanelEntry, SidePanelEntryObserver>
+      entry_observation_{this};
+  std::unique_ptr<magican::menus::ThreadAskHandler> thread_ask_handler_;
+  content::WeakDocumentPtr thread_document_;
+  std::map<int, std::unique_ptr<magican::ThreadBindingCapture>> thread_bindings_;
+  base::RepeatingClosureList thread_binding_observers_;
+  bool thread_panel_open_ = false;
+  uint64_t thread_action_ = 0;
+  uint64_t thread_revision_ = 0;
+#endif
   base::WeakPtrFactory<MagicanSidePanelCoordinator> weak_factory_{this};
 };
 

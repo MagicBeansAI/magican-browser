@@ -55,11 +55,35 @@
 #include "ui/views/controls/webview/webview.h"
 #include "url/origin.h"
 
+#if BUILDFLAG(IS_MAC)
+#include "chrome/browser/magican/menus/thread_ask_handler.h"
+#include "chrome/browser/magican/thread_binding/binding_capture.h"
+#include "chrome/browser/ui/side_panel/side_panel_enums.h"
+#include "chrome/common/magican_thread_binding.mojom.h"
+#include "content/public/browser/document_service.h"
+#include "base/memory/self_deleting.h"
+#include "mojo/public/cpp/bindings/remote.h"
+#endif
+
 namespace {
 
 constexpr char kUiOriginSwitch[] = "magican-ui-origin";
 constexpr char kSidePanelPath[] = "/side-panel";
 constexpr char kEmptyTabFragment[] = "tab=";
+constexpr char kThreadPath[] = "/thread";
+
+bool ThreadBindingEnabled() {
+#if BUILDFLAG(IS_MAC)
+  return magican::IsThreadBindingEnabled();
+#else
+  return false;
+#endif
+}
+
+bool IsBindTicketPath(std::string_view path) {
+  return path == kSidePanelPath || path == "/side-panel/" ||
+         (ThreadBindingEnabled() && path == kThreadPath);
+}
 
 class MagicanSidePanelTag
     : public content::WebContentsUserData<MagicanSidePanelTag> {
@@ -232,8 +256,7 @@ std::optional<GURL> MagicanSidePanelCoordinator::FragmentPushTarget(
     std::optional<std::string_view> pending_ref,
     std::string_view fragment) {
   if (!IsAllowedNavigationUrl(ui_origin, committed) ||
-      (committed.path() != kSidePanelPath &&
-       committed.path() != "/side-panel/") ||
+      !IsBindTicketPath(committed.path()) ||
       pending_ref.value_or(committed.ref()) == fragment) {
     return std::nullopt;
   }
@@ -250,8 +273,7 @@ MagicanSidePanelCoordinator::ParseBindTicketRequest(const GURL& ui_origin,
   constexpr std::string_view kGeneration = "&gen=";
   constexpr std::string_view kNonce = "&nonce=";
   if (!IsAllowedNavigationUrl(ui_origin, committed) ||
-      (committed.path() != kSidePanelPath &&
-       committed.path() != "/side-panel/")) {
+      !IsBindTicketPath(committed.path())) {
     return std::nullopt;
   }
   const std::string_view ref = committed.ref();
@@ -313,7 +335,7 @@ uint64_t MagicanSidePanelCoordinator::DocumentGeneration(
   return generation_;
 }
 
-bool MagicanSidePanelCoordinator::PanelHasSubframe() {
+bool MagicanSidePanelCoordinator::PanelHasSubframe() const {
   content::WebContents* const contents = web_contents();
   if (!contents) {
     return false;
@@ -373,15 +395,30 @@ MagicanSidePanelCoordinator::MagicanSidePanelCoordinator(
     BrowserWindowInterface* browser)
     : browser_(browser),
       scoped_unowned_user_data_(browser->GetUnownedUserDataHost(), *this) {
-  SidePanelRegistry::From(browser)->Register(std::make_unique<SidePanelEntry>(
+  auto* registry = SidePanelRegistry::From(browser);
+  registry->Register(std::make_unique<SidePanelEntry>(
       SidePanelEntry::Key(SidePanelEntry::Id::kMagican),
       base::BindRepeating(&MagicanSidePanelCoordinator::CreateMagicanWebView,
                           base::Unretained(this)),
       /*default_content_width_callback=*/base::NullCallback()));
+#if BUILDFLAG(IS_MAC)
+  if (ThreadBindingEnabled()) {
+    entry_observation_.Observe(registry->GetEntryForKey(
+        SidePanelEntry::Key(SidePanelEntry::Id::kMagican)));
+    thread_ask_handler_ = std::make_unique<magican::menus::ThreadAskHandler>(
+        *browser_, base::BindRepeating(
+                       &MagicanSidePanelCoordinator::MaybeOpenThreadFromAsk,
+                       weak_factory_.GetWeakPtr()));
+  }
+#endif
   browser_->GetTabStripModel()->AddObserver(this);
 }
 
 MagicanSidePanelCoordinator::~MagicanSidePanelCoordinator() {
+#if BUILDFLAG(IS_MAC)
+  entry_observation_.Reset();
+  thread_ask_handler_.reset();
+#endif
   if (TabStripModel* tab_strip_model = browser_->GetTabStripModel()) {
     tab_strip_model->RemoveObserver(this);
   }
@@ -409,10 +446,28 @@ void MagicanSidePanelCoordinator::OnTabStripModelChanged(
     TabStripModel* tab_strip_model,
     const TabStripModelChange& change,
     const TabStripSelectionChange& selection) {
-  if (!selection.active_tab_changed()) {
-    return;
+#if BUILDFLAG(IS_MAC)
+  if (ThreadBindingEnabled()) {
+    if (change.type() == TabStripModelChange::kRemoved) {
+      for (const auto& removed : change.GetRemove()->contents) {
+        thread_bindings_.erase(
+            sessions::SessionTabHelper::IdForTab(removed.contents).id());
+      }
+    }
+    if (change.type() == TabStripModelChange::kReplaced) {
+      thread_bindings_.erase(sessions::SessionTabHelper::IdForTab(
+                                  change.GetReplace()->old_contents)
+                                  .id());
+    }
+    if (selection.active_tab_changed()) {
+      ++thread_action_;
+      NotifyThreadBindingChanged();
+    }
   }
-  UpdateTabFragment();
+#endif
+  if (selection.active_tab_changed()) {
+    UpdateTabFragment();
+  }
 }
 
 void MagicanSidePanelCoordinator::OnTabChangedAt(tabs::TabInterface* tab,
@@ -479,6 +534,11 @@ void MagicanSidePanelCoordinator::DidFinishNavigation(
   if (!navigation_handle->HasCommitted() && !own_push) {
     return;
   }
+#if BUILDFLAG(IS_MAC)
+  if (ThreadBindingEnabled() && navigation_handle->HasCommitted()) {
+    UpdateThreadDocument(*navigation_handle);
+  }
+#endif
   // The page asks for a bind ticket by moving to #bind on the user's click
   // (contract v1 §4.6, amendment 7). The answer comes by postMessage, never
   // in a URL; the re-check below then restores the plain #tab=.
@@ -500,6 +560,10 @@ void MagicanSidePanelCoordinator::DidFinishNavigation(
 }
 
 void MagicanSidePanelCoordinator::WebContentsDestroyed() {
+#if BUILDFLAG(IS_MAC)
+  thread_document_ = content::WeakDocumentPtr();
+  ClearThreadBindings();
+#endif
   ClearPendingPush();
   click_.reset();
   Observe(nullptr);
@@ -532,7 +596,7 @@ GURL MagicanSidePanelCoordinator::GetUiOrigin() const {
 GURL MagicanSidePanelCoordinator::BuildSidePanelUrl(
     std::string_view fragment) const {
   GURL::Replacements replacements;
-  replacements.SetPathStr(kSidePanelPath);
+  replacements.SetPathStr(ThreadBindingEnabled() ? kThreadPath : kSidePanelPath);
   replacements.SetRefStr(fragment);
   return GetUiOrigin().ReplaceComponents(replacements);
 }
@@ -629,6 +693,13 @@ void MagicanSidePanelCoordinator::RenderFrameCreated(
   // it behind.
   if (render_frame_host && render_frame_host->GetParentOrOuterDocument()) {
     click_.reset();
+#if BUILDFLAG(IS_MAC)
+    if (ThreadBindingEnabled()) {
+      // A same-origin child could access the parent's JS API. Revoke this
+      // snapshot for the panel before a new child can use it.
+      ClearThreadBindings();
+    }
+#endif
   }
 }
 
@@ -666,7 +737,13 @@ void MagicanSidePanelCoordinator::HandleBindTicketRequest(
       navigation_handle->GetInitiatorOrigin();
   std::string ticket;
   int tab_id = 0;
-  if (click && only_frame && initiator &&
+  bool admitted_path = true;
+#if BUILDFLAG(IS_MAC)
+  if (navigation_handle->GetURL().path() == kThreadPath) {
+    admitted_path = IsThreadPanelShowing() && IsThreadDocument(*frame);
+  }
+#endif
+  if (admitted_path && click && only_frame && initiator &&
       initiator->IsSameOriginWith(ui_origin) &&
       base::TimeTicks::Now() - click->time <= blink::kActivationLifespan &&
       frame->ConsumeTransientUserActivation()) {
@@ -751,6 +828,9 @@ void MagicanSidePanelCoordinator::OpenInBrowserTab(const GURL& url,
 }
 
 void MagicanSidePanelCoordinator::DetachObservedWebContents() {
+#if BUILDFLAG(IS_MAC)
+  thread_document_ = content::WeakDocumentPtr();
+#endif
   if (content::WebContents* contents = web_contents()) {
     contents->RemoveUserData(MagicanSidePanelTag::UserDataKey());
     Observe(nullptr);
@@ -758,3 +838,261 @@ void MagicanSidePanelCoordinator::DetachObservedWebContents() {
   ClearPendingPush();
   click_.reset();
 }
+
+#if BUILDFLAG(IS_MAC)
+
+namespace {
+
+class ThreadBindingDocument final
+    : public content::DocumentService<chrome::mojom::MagicanThreadBinding> {
+ public:
+  ThreadBindingDocument(
+      content::RenderFrameHost& frame,
+      mojo::PendingReceiver<chrome::mojom::MagicanThreadBinding> receiver,
+      base::WeakPtr<MagicanSidePanelCoordinator> coordinator,
+      base::SelfDeletingPassKey key)
+      : DocumentService(frame, std::move(receiver), key),
+        coordinator_(std::move(coordinator)) {}
+
+ private:
+  ~ThreadBindingDocument() override = default;
+
+  void GetBinding(GetBindingCallback reply) override {
+    std::move(reply).Run(coordinator_
+                             ? coordinator_->ReadThreadBinding(render_frame_host(),
+                                                               /*notify=*/false)
+                             : nullptr);
+  }
+
+  void Observe(
+      mojo::PendingRemote<chrome::mojom::ThreadBindingObserver> observer,
+      ObserveCallback reply) override {
+    auto current =
+        coordinator_ ? coordinator_->ReadThreadBinding(render_frame_host(),
+                                                        /*notify=*/false)
+                     : nullptr;
+    if (current && observer.is_valid()) {
+      observer_.reset();
+      observer_.Bind(std::move(observer));
+      subscription_ = coordinator_->ObserveThreadBinding(base::BindRepeating(
+          &ThreadBindingDocument::OnChanged, base::Unretained(this)));
+    }
+    std::move(reply).Run(std::move(current));
+  }
+
+  void OnChanged() {
+    if (coordinator_ && observer_) {
+      observer_->OnBindingChanged(coordinator_->ReadThreadBinding(
+          render_frame_host(), /*notify=*/true));
+    }
+  }
+
+  const base::WeakPtr<MagicanSidePanelCoordinator> coordinator_;
+  mojo::Remote<chrome::mojom::ThreadBindingObserver> observer_;
+  base::CallbackListSubscription subscription_;
+};
+
+}  // namespace
+
+// static
+void MagicanSidePanelCoordinator::BindThreadBinding(
+    content::RenderFrameHost* frame,
+    mojo::PendingReceiver<chrome::mojom::MagicanThreadBinding> receiver) {
+  if (!frame || !ThreadBindingEnabled()) {
+    return;
+  }
+  auto* contents = content::WebContents::FromRenderFrameHost(frame);
+  auto* tag = contents ? MagicanSidePanelTag::FromWebContents(contents) : nullptr;
+  auto* coordinator = tag ? tag->coordinator() : nullptr;
+  if (coordinator && coordinator->IsThreadDocument(*frame)) {
+    base::MakeSelfDeleting<ThreadBindingDocument>(
+        *frame, std::move(receiver), coordinator->weak_factory_.GetWeakPtr());
+  }
+}
+
+bool MagicanSidePanelCoordinator::IsThreadPanelShowing() const {
+  return thread_panel_open_;
+}
+
+bool MagicanSidePanelCoordinator::IsThreadDocument(
+    content::RenderFrameHost& frame) const {
+  const GURL& url = frame.GetLastCommittedURL();
+  return ThreadBindingEnabled() && IsSupported(browser_->GetProfile()) &&
+         frame.IsActive() &&
+         frame.IsInPrimaryMainFrame() && !frame.GetParentOrOuterDocument() &&
+         thread_document_.AsRenderFrameHostIfValid() == &frame &&
+         web_contents() == content::WebContents::FromRenderFrameHost(&frame) &&
+         url.path() == kThreadPath && IsAllowedNavigationUrl(GetUiOrigin(), url) &&
+         frame.GetLastCommittedOrigin() == url::Origin::Create(GetUiOrigin());
+}
+
+chrome::mojom::ThreadBindingUpdatePtr
+MagicanSidePanelCoordinator::ReadThreadBinding(content::RenderFrameHost& frame,
+                                               bool notify) const {
+  if (!IsThreadDocument(frame)) {
+    return notify ? chrome::mojom::ThreadBindingUpdate::New(thread_revision_,
+                                                            nullptr)
+                  : nullptr;
+  }
+  if (!IsThreadPanelShowing() || PanelHasSubframe()) {
+    return chrome::mojom::ThreadBindingUpdate::New(thread_revision_, nullptr);
+  }
+  chrome::mojom::ThreadBindingSnapshotPtr snapshot;
+  auto* source = browser_->GetTabStripModel()->GetActiveWebContents();
+  if (source) {
+    const int id = sessions::SessionTabHelper::IdForTab(source).id();
+    const auto found = thread_bindings_.find(id);
+    if (found != thread_bindings_.end() &&
+        found->second->SourceIfCurrent() == source) {
+      snapshot = found->second->snapshot()->Clone();
+    }
+  }
+  return chrome::mojom::ThreadBindingUpdate::New(thread_revision_,
+                                                 std::move(snapshot));
+}
+
+base::CallbackListSubscription MagicanSidePanelCoordinator::ObserveThreadBinding(
+    base::RepeatingClosure callback) {
+  return thread_binding_observers_.Add(std::move(callback));
+}
+
+void MagicanSidePanelCoordinator::NotifyThreadBindingChanged() {
+  ++thread_revision_;
+  thread_binding_observers_.Notify();
+}
+
+void MagicanSidePanelCoordinator::ClearThreadBindings() {
+  ++thread_action_;
+  thread_bindings_.clear();
+  NotifyThreadBindingChanged();
+}
+
+void MagicanSidePanelCoordinator::OnEntryShown(SidePanelEntry* entry) {
+  thread_panel_open_ = true;
+  switch (entry->last_open_trigger().value_or(SidePanelOpenTrigger::kUnknown)) {
+    case SidePanelOpenTrigger::kToolbarButton:
+    case SidePanelOpenTrigger::kPinnedEntryToolbarButton:
+    case SidePanelOpenTrigger::kComboboxSelected:
+    case SidePanelOpenTrigger::kAppMenu:
+    case SidePanelOpenTrigger::kOverflowMenu:
+      if (!web_contents() || web_contents()->GetLastCommittedURL().path() !=
+                                 "/loom") {
+        CaptureActiveThreadTab();
+      }
+      break;
+    default:
+      break;
+  }
+  NotifyThreadBindingChanged();
+}
+
+void MagicanSidePanelCoordinator::OnEntryWillHide(
+    SidePanelEntry* entry, SidePanelEntryHideReason reason) {
+  thread_panel_open_ = false;
+  ClearThreadBindings();
+}
+
+void MagicanSidePanelCoordinator::OnEntryHideCancelled(SidePanelEntry* entry) {
+  thread_panel_open_ = true;
+  NotifyThreadBindingChanged();
+}
+
+void MagicanSidePanelCoordinator::DidStartNavigation(
+    content::NavigationHandle* navigation) {
+  if (!ThreadBindingEnabled() || !IsThreadPanelShowing() ||
+      !navigation->IsInPrimaryMainFrame() ||
+      !navigation->IsRendererInitiated() ||
+      navigation->GetURL().path() != kThreadPath ||
+      !IsAllowedNavigationUrl(GetUiOrigin(), navigation->GetURL()) ||
+      web_contents()->GetLastCommittedURL().path() != "/loom") {
+    return;
+  }
+
+  const auto click = std::exchange(click_, std::nullopt);
+  const auto& initiator = navigation->GetInitiatorOrigin();
+  const auto active = SnapshotActiveTab(/*profile=*/nullptr);
+  auto* frame = web_contents()->GetPrimaryMainFrame();
+  if (click && active && !PanelHasSubframe() && initiator &&
+      *initiator == url::Origin::Create(GetUiOrigin()) &&
+      base::TimeTicks::Now() - click->time <= blink::kActivationLifespan &&
+      click->generation == active->generation &&
+      click->document == active->document &&
+      frame->ConsumeTransientUserActivation()) {
+    CaptureActiveThreadTab();
+  }
+}
+
+void MagicanSidePanelCoordinator::UpdateThreadDocument(
+    content::NavigationHandle& navigation) {
+  if (!navigation.IsSameDocument()) {
+    thread_document_ = content::WeakDocumentPtr();
+    auto* frame = navigation.GetRenderFrameHost();
+    if (frame && !navigation.IsErrorPage() &&
+        navigation.GetURL().path() == kThreadPath &&
+        IsAllowedNavigationUrl(GetUiOrigin(), navigation.GetURL())) {
+      thread_document_ = frame->GetWeakDocumentPtr();
+    }
+  }
+  NotifyThreadBindingChanged();
+}
+
+void MagicanSidePanelCoordinator::CaptureActiveThreadTab() {
+  const uint64_t action = ++thread_action_;
+  auto* source = browser_->GetTabStripModel()->GetActiveWebContents();
+  if (source) {
+    // Drop a previous selection for this tab while the new action is pending.
+    thread_bindings_.erase(sessions::SessionTabHelper::IdForTab(source).id());
+    magican::CaptureBindingForAction(
+        *source,
+        base::BindOnce(&MagicanSidePanelCoordinator::AcceptThreadCapture,
+                       weak_factory_.GetWeakPtr(), action, /*open_thread=*/false));
+  }
+}
+
+bool MagicanSidePanelCoordinator::MaybeOpenThreadFromAsk(
+    content::WebContents& source,
+    content::RenderFrameHost* selection_frame,
+    bool require_selection) {
+  if (!ThreadBindingEnabled() || !SidePanelUI::From(browser_) ||
+      !magican::CanCaptureThreadBinding(source)) {
+    return false;
+  }
+  const uint64_t action = ++thread_action_;
+  magican::CaptureThreadBinding(
+      source, selection_frame, require_selection,
+      base::BindOnce(&MagicanSidePanelCoordinator::AcceptThreadCapture,
+                     weak_factory_.GetWeakPtr(), action, /*open_thread=*/true));
+  return true;
+}
+
+void MagicanSidePanelCoordinator::AcceptThreadCapture(
+    uint64_t action,
+    bool open_thread,
+    std::unique_ptr<magican::ThreadBindingCapture> capture) {
+  if (action != thread_action_ || !capture || !capture->IsActive()) {
+    return;
+  }
+  capture->SetInvalidatedCallback(base::BindRepeating(
+      &MagicanSidePanelCoordinator::NotifyThreadBindingChanged,
+      weak_factory_.GetWeakPtr()));
+  const int id = capture->snapshot()->tab_id;
+  thread_bindings_.insert_or_assign(id, std::move(capture));
+
+  if (open_thread) {
+    if (auto* panel = SidePanelUI::From(browser_)) {
+      // No user-open trigger. This Ask already supplied the capture.
+      panel->Show(SidePanelEntry::Key(SidePanelEntry::Id::kMagican));
+    }
+    if (auto* contents = web_contents();
+        contents && !contents->GetLastCommittedURL().is_empty() &&
+        contents->GetLastCommittedURL().path() != kThreadPath) {
+      content::NavigationController::LoadURLParams params(
+          BuildSidePanelUrl(CurrentTabFragment()));
+      params.transition_type = ui::PAGE_TRANSITION_AUTO_TOPLEVEL;
+      params.force_no_https_upgrade = true;
+      contents->GetController().LoadURLWithParams(params);
+    }
+  }
+  NotifyThreadBindingChanged();
+}
+#endif  // BUILDFLAG(IS_MAC)

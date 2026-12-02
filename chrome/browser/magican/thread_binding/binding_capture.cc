@@ -9,15 +9,18 @@
 #include <utility>
 
 #include "base/command_line.h"
+#include "base/feature_list.h"
 #include "base/functional/bind.h"
 #include "base/strings/utf_string_conversions.h"
 #include "base/values.h"
 #include "chrome/browser/magican/automation/url_policy.h"
 #include "chrome/browser/magican/common/automation_link.h"
 #include "chrome/browser/magican/menus/contextual_assist_dom.h"
+#include "chrome/browser/magican/purposes/tab_purposes.h"
 #include "chrome/browser/ui/browser_window/public/browser_window_interface.h"
 #include "chrome/browser/ui/tabs/tab_strip_model.h"
 #include "chrome/common/chrome_switches.h"
+#include "chrome/common/magican_features.h"
 #include "chrome/common/magican_ui_origin.h"
 #include "components/sessions/content/session_tab_helper.h"
 #include "components/tabs/public/tab_interface.h"
@@ -41,6 +44,29 @@ bool IsActiveIn(content::WebContents& contents,
                 BrowserWindowInterface& window) {
   auto* strip = window.GetTabStripModel();
   return strip && strip->GetActiveWebContents() == &contents;
+}
+
+chrome::mojom::ThreadTabPurposePtr SnapshotPurpose(tabs::TabInterface& tab) {
+  const auto purpose = purposes::PurposeForTab(tab);
+  if (!purpose) {
+    return nullptr;
+  }
+  using Kind = tab_groups::TabGroupPurposeKind;
+  using MojoKind = chrome::mojom::ThreadTabPurposeKind;
+  switch (purpose->kind) {
+    case Kind::kThread:
+      return chrome::mojom::ThreadTabPurpose::New(MojoKind::kThread,
+                                                  purpose->id);
+    case Kind::kTask:
+      return chrome::mojom::ThreadTabPurpose::New(MojoKind::kTask, purpose->id);
+    case Kind::kLesson:
+      return chrome::mojom::ThreadTabPurpose::New(MojoKind::kLesson,
+                                                  purpose->id);
+    case Kind::kLoose:
+      return chrome::mojom::ThreadTabPurpose::New(MojoKind::kLoose,
+                                                  purpose->id);
+  }
+  return nullptr;
 }
 
 GURL ResolvedUiOrigin() {
@@ -169,9 +195,14 @@ void ThreadBindingCapture::Invalidate() {
   }
 }
 
+bool IsThreadBindingEnabled() {
+  return base::FeatureList::IsEnabled(kMagicanPhase3);
+}
+
 bool CanCaptureThreadBinding(content::WebContents& source) {
   auto* frame = source.GetPrimaryMainFrame();
-  if (!frame || !frame->IsActive() ||
+  if (!IsThreadBindingEnabled() || !frame || !frame->IsActive() ||
+      !frame->IsRenderFrameLive() ||
       !IsAutomationProfile(source.GetBrowserContext())) {
     return false;
   }
@@ -205,6 +236,9 @@ void CaptureThreadBinding(content::WebContents& source,
   snapshot->url = source.GetLastCommittedURL().spec();
   snapshot->window_title = base::UTF16ToUTF8(source.GetTitle());
   snapshot->tab_id = tab_id.id();
+  if (auto* tab = tabs::TabInterface::MaybeGetFromContents(&source)) {
+    snapshot->purpose = SnapshotPurpose(*tab);
+  }
   auto capture = std::unique_ptr<ThreadBindingCapture>(new ThreadBindingCapture(
       *source.GetPrimaryMainFrame(), *window, std::move(snapshot)));
   if (!selection_frame || !selection_frame->IsActive() ||

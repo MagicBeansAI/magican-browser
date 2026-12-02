@@ -184,6 +184,17 @@ source_set("side_panel") {
     "//ui/webui",
   ]
 
+  if (is_mac) {
+    public_deps += [
+      "//chrome/common:mojo_bindings",
+      "//mojo/public/cpp/bindings",
+    ]
+    deps += [
+      "//chrome/browser/magican/menus",
+      "//chrome/browser/magican/thread_binding",
+    ]
+  }
+
   if (enable_extensions_core) {
     public_deps += [
       "//extensions/browser",

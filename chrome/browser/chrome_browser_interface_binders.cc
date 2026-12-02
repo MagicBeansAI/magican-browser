@@ -171,7 +171,9 @@
 
 #if BUILDFLAG(IS_MAC)
 #include "chrome/browser/magican/settings_ui/server_settings_document.h"
+#include "chrome/browser/ui/views/side_panel/magican/magican_side_panel_coordinator.h"
 #include "chrome/common/magican_settings.mojom.h"
+#include "chrome/common/magican_thread_binding.mojom.h"
 #endif
 
 namespace chrome::internal {
@@ -480,6 +482,8 @@ void PopulateChromeFrameBinders(
   // Magican: the binder independently verifies the committed Settings document.
   map->Add<chrome::mojom::MagicanSettings>(
       &magican::settings_ui::BindServerSettings);
+  map->Add<chrome::mojom::MagicanThreadBinding>(
+      &MagicanSidePanelCoordinator::BindThreadBinding);
 #endif
   map->Add<glic::mojom::WebClientHandler>(&glic::BindGlicWebClientHandler);
   // Defense in depth: privileged capability interfaces are not even registered

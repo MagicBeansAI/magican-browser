@@ -45,6 +45,7 @@ class ThreadBindingCapture : public content::WebContentsObserver {
   // Null once the tab, window or captured document changed.
   content::WebContents* SourceIfCurrent() const;
   bool IsActive() const;
+  int64_t source_navigation_id() const { return navigation_id_; }
   void SetInvalidatedCallback(base::RepeatingClosure callback);
 
  private:
@@ -81,6 +82,8 @@ class ThreadBindingCapture : public content::WebContentsObserver {
   base::RepeatingClosure invalidated_callback_;
 };
 
+// Reads the one feature shared by all Phase 3 surfaces.
+bool IsThreadBindingEnabled();
 bool CanCaptureThreadBinding(content::WebContents& source);
 
 // Native Thread and omnibox actions. Call from the action handler, using its

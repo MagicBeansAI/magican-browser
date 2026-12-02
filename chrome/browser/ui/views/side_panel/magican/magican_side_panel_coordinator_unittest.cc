@@ -10,6 +10,11 @@
 #include "testing/gtest/include/gtest/gtest.h"
 #include "url/gurl.h"
 
+#if BUILDFLAG(IS_MAC)
+#include "base/test/scoped_feature_list.h"
+#include "chrome/common/magican_features.h"
+#endif
+
 TEST(MagicanSidePanelCoordinatorTest, ResolveUiOriginAcceptsLoopbackHttpOnly) {
   EXPECT_EQ(
       MagicanSidePanelCoordinator::ResolveUiOrigin(""),
@@ -217,3 +222,37 @@ TEST(MagicanSidePanelCoordinatorTest, FormatsTheBindTicketMessage) {
   EXPECT_EQ(R"({"tabId":0,"ticket":null,"type":"magican.bindTicket"})",
             MagicanSidePanelCoordinator::BindTicketMessage(42, "", ""));
 }
+
+#if BUILDFLAG(IS_MAC)
+TEST(MagicanSidePanelCoordinatorTest, ThreadTicketPathRequiresPhase3) {
+  const GURL origin("http://localhost:5173");
+  const GURL thread("http://localhost:5173/thread?session=existing");
+  const GURL request(
+      "http://localhost:5173/thread?session=existing#bind=42&gen=9&nonce=thread_9");
+  {
+    base::test::ScopedFeatureList phase3;
+    phase3.InitAndDisableFeature(magican::kMagicanPhase3);
+    EXPECT_FALSE(MagicanSidePanelCoordinator::FragmentPushTarget(
+        origin, thread, std::nullopt, "tab=42&gen=9"));
+    EXPECT_FALSE(MagicanSidePanelCoordinator::ParseBindTicketRequest(
+        origin, request));
+  }
+
+  base::test::ScopedFeatureList phase3;
+  phase3.InitAndEnableFeature(magican::kMagicanPhase3);
+  EXPECT_EQ(
+      GURL("http://localhost:5173/thread?session=existing#tab=42&gen=9"),
+      MagicanSidePanelCoordinator::FragmentPushTarget(
+          origin, thread, std::nullopt, "tab=42&gen=9"));
+  const auto ticket =
+      MagicanSidePanelCoordinator::ParseBindTicketRequest(origin, request);
+  ASSERT_TRUE(ticket);
+  EXPECT_EQ(42, ticket->tab_id);
+  EXPECT_EQ(9u, ticket->generation);
+  EXPECT_EQ("thread_9", ticket->nonce);
+  EXPECT_FALSE(MagicanSidePanelCoordinator::ParseBindTicketRequest(
+      GURL("http://127.0.0.1:3002"), request));
+  EXPECT_FALSE(MagicanSidePanelCoordinator::ParseBindTicketRequest(
+      origin, GURL("http://localhost:5173/loom#bind=42&gen=9&nonce=thread_9")));
+}
+#endif
