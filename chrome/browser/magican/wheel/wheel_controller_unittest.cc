@@ -9,6 +9,7 @@
 
 #include "base/functional/bind.h"
 #include "base/test/bind.h"
+#include "base/test/task_environment.h"
 #include "chrome/browser/magican/automation/lane_registry.h"
 #include "testing/gmock/include/gmock/gmock.h"
 #include "testing/gtest/include/gtest/gtest.h"
@@ -70,6 +71,8 @@ class WheelControllerTest : public testing::Test {
     ExecutionControlAction action;
     std::string id;
   };
+  base::test::TaskEnvironment task_environment_{
+      base::test::TaskEnvironment::TimeSource::MOCK_TIME};
   bool connected_ = false;
   std::vector<Request> requests_;
   automation::LaneRegistry registry_;
@@ -392,6 +395,22 @@ TEST_F(WheelControllerTest, NavigationInputAndDisconnectFenceResume) {
   ASSERT_TRUE(controller_.RequestResume(kTab, kLane, "execution"));
   Push("execution", LaneRunStatus::kRunning, kLane, requests_.back().id);
   EXPECT_TRUE(controller_.AgentRevision(kTab));
+}
+
+TEST_F(WheelControllerTest, AnExpiredResumeRequiresAnotherOwnerAction) {
+  OpenLane();
+  connected_ = true;
+  Push("execution", LaneRunStatus::kPaused);
+  ASSERT_TRUE(controller_.RequestResume(kTab, kLane, "execution"));
+  task_environment_.FastForwardBy(base::Seconds(10));
+  Push("execution", LaneRunStatus::kRunning, kLane, requests_.back().id);
+  EXPECT_FALSE(controller_.AgentRevision(kTab));
+  EXPECT_FALSE(controller_.AgentRevision(kOtherTab));
+
+  ASSERT_TRUE(controller_.RequestResume(kTab, kLane, "execution"));
+  Push("execution", LaneRunStatus::kRunning, kLane, requests_.back().id);
+  EXPECT_TRUE(controller_.AgentRevision(kTab));
+  EXPECT_TRUE(controller_.AgentRevision(kOtherTab));
 }
 
 TEST_F(WheelControllerTest, OnlyTheExactLiveHandoffTabNeedsTheUser) {
