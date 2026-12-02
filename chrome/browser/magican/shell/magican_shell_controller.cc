@@ -373,6 +373,7 @@ void MagicanShellController::Start(Profile* profile) {
 
 void MagicanShellController::OpenAppPathIfCurrent(uint64_t generation,
                                                   const std::string& path) {
+  DCHECK_CURRENTLY_ON(content::BrowserThread::UI);
   if (generation != app_open_generation_) {
     return;
   }

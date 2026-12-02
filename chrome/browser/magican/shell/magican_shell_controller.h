@@ -111,15 +111,15 @@ class MagicanShellController : public ProfileManagerObserver,
   void ExecuteCommand(int command_id, int event_flags) override;
 
  private:
-  // Runs a posted /host/app/open on the UI thread if `generation` is still
-  // the current registration.
-  void OpenAppPathIfCurrent(uint64_t generation, const std::string& path);
   class HotkeyRegistrar;
 
   // Pins `profile` (the first regular profile, as C2 pins its automation
   // profile) and brings up the item, the box and the optional hotkey.
   void Start(Profile* profile);
   void Stop();
+  // Runs a posted /host/app/open on the UI thread if `generation` is still
+  // the current registration.
+  void OpenAppPathIfCurrent(uint64_t generation, const std::string& path);
   // Pins the startup profile if it is eligible, else the first eligible
   // loaded profile, if any.
   void PickProfile();
