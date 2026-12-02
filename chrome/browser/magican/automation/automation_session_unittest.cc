@@ -193,9 +193,10 @@ class FakeHost : public AutomationHost {
     result.Set("eligible", false);
     std::move(reply).Run(std::move(result));
   }
-  void CaptureContextualAssistTab(std::optional<int> tab_id,
-                                  ControlReply reply) override {
-    captured_tab_ids.push_back(tab_id);
+  void CaptureContextualAssistTab(
+      std::optional<ContextualAssistCaptureTarget> target,
+      ControlReply reply) override {
+    capture_targets.push_back(std::move(target));
     base::DictValue result;
     result.Set("ok", true);
     result.Set("captured", false);
@@ -234,7 +235,7 @@ class FakeHost : public AutomationHost {
   // Hold contextual-assist replies until a test runs them.
   bool defer_assist_replies = false;
   std::vector<ControlReply> deferred_replies;
-  std::vector<std::optional<int>> captured_tab_ids;
+  std::vector<std::optional<ContextualAssistCaptureTarget>> capture_targets;
   bool ring_available = false;
   std::vector<std::string> ring_phases;
   std::vector<std::string> ring_call_ids;
@@ -561,19 +562,27 @@ TEST_F(MagicanAutomationSessionTest, ContextualAssistOnTheControlConnection) {
   EXPECT_EQ(false, reply.FindBoolByDottedPath("result.eligible")) << reply;
   reply = Call(
       R"({"id":2,"method":"Magican.captureContextualAssistTab",)"
-      R"("params":{"tabId":7}})");
+      R"("params":{"tabId":7,"documentId":"doc","documentOrigin":"https://page.test","browser":"instance"}})");
   EXPECT_EQ(false, reply.FindBoolByDottedPath("result.captured")) << reply;
   reply = Call(
       R"({"id":3,"method":"Magican.captureContextualAssistTab",)"
       R"("params":{"tabId":null}})");
   EXPECT_TRUE(reply.FindDict("result")) << reply;
-  ASSERT_EQ(2u, host_.captured_tab_ids.size());
-  EXPECT_EQ(std::optional<int>(7), host_.captured_tab_ids[0]);
-  EXPECT_FALSE(host_.captured_tab_ids[1].has_value());
-  // -32602: a tabId that is neither an integer nor null.
-  EXPECT_EQ(-32602, ErrorCode(Call(
-                        R"({"id":4,"method":"Magican.captureContextualAssistTab",)"
-                        R"("params":{"tabId":"7"}})")));
+  ASSERT_EQ(2u, host_.capture_targets.size());
+  ASSERT_TRUE(host_.capture_targets[0]);
+  EXPECT_EQ(7, host_.capture_targets[0]->tab_id);
+  EXPECT_EQ("doc", host_.capture_targets[0]->document_id);
+  EXPECT_EQ("https://page.test", host_.capture_targets[0]->document_origin);
+  EXPECT_EQ("instance", host_.capture_targets[0]->browser);
+  EXPECT_FALSE(host_.capture_targets[1]);
+  for (std::string_view invalid : {R"({"tabId":"7"})", R"({"tabId":7})",
+                                   R"({"tabId":null,"browser":"instance"})"}) {
+    const auto request = base::StrCat(
+        {R"({"id":4,"method":"Magican.captureContextualAssistTab","params":)",
+         invalid, "}"});
+    EXPECT_EQ(-32602, ErrorCode(Call(request))) << invalid;
+  }
+  EXPECT_EQ(2u, host_.capture_targets.size());
 }
 
 // Swap r1 (Codex): a Magician connection that said hello with a lane is
@@ -587,7 +596,7 @@ TEST_F(MagicanAutomationSessionTest, ContextualAssistIsControlConnectionOnly) {
         Call(base::StrCat({R"({"id":5,"method":")", method, R"("})"}));
     EXPECT_EQ(kErrorMethodNotAllowed, ErrorCode(reply)) << method;
   }
-  EXPECT_TRUE(host_.captured_tab_ids.empty());
+  EXPECT_TRUE(host_.capture_targets.empty());
   EXPECT_TRUE(host_.control_sessions.empty());
 }
 
@@ -600,7 +609,7 @@ TEST_F(MagicanAutomationSessionTest, ContextualAssistIsMagicianOnly) {
         Call(base::StrCat({R"({"id":5,"method":")", method, R"("})"}));
     EXPECT_EQ(kErrorMethodNotAllowed, ErrorCode(reply)) << method;
   }
-  EXPECT_TRUE(host_.captured_tab_ids.empty());
+  EXPECT_TRUE(host_.capture_targets.empty());
 }
 
 // P1-signals: Magican.setWhatsAppRing (contract v1.1 §14).

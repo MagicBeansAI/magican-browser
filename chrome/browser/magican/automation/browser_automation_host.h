@@ -75,8 +75,9 @@ class BrowserAutomationHost : public AutomationHost,
                                      TabChannelClient* client) override;
   bool ContextualAssistAvailable() override;
   void ProbeContextualAssist(ControlReply reply) override;
-  void CaptureContextualAssistTab(std::optional<int> tab_id,
-                                  ControlReply reply) override;
+  void CaptureContextualAssistTab(
+      std::optional<ContextualAssistCaptureTarget> target,
+      ControlReply reply) override;
   bool SetWhatsAppRing(std::string_view phase,
                        std::string_view call_id,
                        std::string_view reason) override;

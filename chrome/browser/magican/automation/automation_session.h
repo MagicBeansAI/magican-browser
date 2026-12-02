@@ -27,6 +27,7 @@
 #include "chrome/browser/magican/automation/lane_registry.h"
 #include "chrome/browser/magican/automation/surface_title.h"
 #include "chrome/browser/magican/automation/world_guard.h"
+#include "chrome/browser/magican/common/contextual_assist_target.h"
 
 namespace magican::automation {
 
@@ -142,8 +143,9 @@ class AutomationHost {
       base::expected<base::DictValue, std::string>)>;
   virtual bool ContextualAssistAvailable();
   virtual void ProbeContextualAssist(ControlReply reply);
-  virtual void CaptureContextualAssistTab(std::optional<int> tab_id,
-                                          ControlReply reply);
+  virtual void CaptureContextualAssistTab(
+      std::optional<ContextualAssistCaptureTarget> target,
+      ControlReply reply);
 
   // Magican.setWhatsAppRing on Magician's control connection (contract
   // v1.1 §14, P1-signals): Magician's WhatsApp ring view changed to `phase`,

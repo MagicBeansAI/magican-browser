@@ -10,6 +10,10 @@
 
 assert(!is_android)
 
+source_set("contextual_assist_target") {
+  public = [ "contextual_assist_target.h" ]
+}
+
 source_set("common") {
   sources = [
     "automation_link.cc",
