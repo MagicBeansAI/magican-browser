@@ -136,6 +136,7 @@ source_set("automation") {
     "//chrome/browser/ui/browser_window:create_browser_window",
     "//chrome/browser/sessions",
     "//chrome/browser/ui:browser_commands",
+    "//chrome/browser/ui:browser_tab_strip_model_delegate_impl",
     "//chrome/browser/ui/navigator",
     "//chrome/browser/ui/tabs:tab_enums",
     "//chrome/browser/ui/tabs:tab_strip",

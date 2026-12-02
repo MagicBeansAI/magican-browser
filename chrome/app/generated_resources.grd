@@ -672,6 +672,11 @@ are declared in tools/grit/grit_args.gni.
           <ph name="PAGE_TITLE">$3<ex>News</ex></ph>
           <ph name="PAGE_ADDRESS">$4<ex>https://example.com</ex></ph>
         </message>
+        <message name="IDS_MAGICAN_TABS_CLOSE_EXCLUDED" desc="Explains why some selected tabs are excluded from this close action.">
+          {NUM_TABS, plural,
+           =1 {1 selected tab will stay open because Chrome can't restore it.}
+           other {# selected tabs will stay open because Chrome can't restore them.}}
+        </message>
         <message name="IDS_MAGICAN_TABS_CLOSED" desc="Toast shown after Magican closes one or more tabs at the user's request.">
           Tabs closed
         </message>

@@ -33,6 +33,7 @@
 #include "chrome/browser/profiles/profile.h"
 #include "chrome/browser/sessions/tab_restore_service_factory.h"
 #include "chrome/browser/ui/browser_commands.h"
+#include "chrome/browser/ui/browser_tab_strip_model_delegate.h"
 #include "chrome/browser/ui/browser_window/public/browser_window_interface.h"
 #include "chrome/browser/ui/browser_window/public/browser_window_interface_iterator.h"
 #include "chrome/browser/ui/browser_window/public/global_browser_collection.h"
@@ -172,6 +173,9 @@ struct TabManagement::Snapshot : public base::RefCounted<Snapshot> {
                             const std::vector<Selected>& selection,
                             bool require_full_group) const;
   tabs::TabInterface* ResolveForClose(
+      const Selected& item,
+      const std::vector<Selected>& selection) const;
+  tabs::TabInterface* ResolveUndoableClose(
       const Selected& item,
       const std::vector<Selected>& selection) const;
   BrowserWindowInterface* FindUndoWindow(SessionID anchor,
@@ -721,6 +725,16 @@ tabs::TabInterface* TabManagement::Snapshot::ResolveForClose(
   return tab;
 }
 
+tabs::TabInterface* TabManagement::Snapshot::ResolveUndoableClose(
+    const Selected& item,
+    const std::vector<Selected>& selection) const {
+  auto* tab = ResolveForClose(item, selection);
+  return tab && chrome::BrowserTabStripModelDelegate::CanCreateHistoricalTab(
+                    tab->GetBrowserWindowInterface(), tab->GetContents())
+             ? tab
+             : nullptr;
+}
+
 BrowserWindowInterface* TabManagement::Snapshot::FindUndoWindow(
     SessionID anchor,
     const std::vector<Selected>& selection,
@@ -768,29 +782,38 @@ void TabManagement::StartClose(AutomationSession* session,
                                scoped_refptr<Snapshot> snapshot,
                                const base::DictValue& params,
                                AutomationHost::ControlReply reply) {
-  const auto selection =
+  const auto requested =
       snapshot->Select(BrowserLevelAction::kCloseTabs, params);
-  if (pending_close_ || selection.empty() ||
-      selection.size() > kMaximumCloseSelection) {
-    std::move(reply).Run(base::unexpected(kUnavailable));
-    return;
-  }
-  const SessionID anchor_id = selection.front().captured->window;
-  if (!snapshot->FindUndoWindow(anchor_id, selection, /*before_close=*/true)) {
+  if (pending_close_ || requested.empty() ||
+      requested.size() > kMaximumCloseSelection) {
     std::move(reply).Run(base::unexpected(kUnavailable));
     return;
   }
 
+  std::vector<Snapshot::Selected> selection;
   std::vector<TabManagementClose::Row> rows;
+  base::ListValue excluded;
   std::map<SessionID, size_t> window_numbers;
   BrowserWindowInterface* anchor = nullptr;
-  for (const auto& item : selection) {
-    auto* tab = snapshot->ResolveForClose(item, selection);
+  for (const auto& item : requested) {
+    auto* tab = snapshot->ResolveForClose(item, requested);
     if (!tab) {
       std::move(reply).Run(base::unexpected(kUnavailable));
       return;
     }
+
     auto* window = tab->GetBrowserWindowInterface();
+    if (!chrome::BrowserTabStripModelDelegate::CanCreateHistoricalTab(
+            window, tab->GetContents())) {
+      base::DictValue outcome;
+      outcome.Set("tabId", item.id);
+      outcome.Set("status", "unavailable");
+      outcome.Set("reason", "no_restore_entry");
+      excluded.Append(std::move(outcome));
+      continue;
+    }
+
+    selection.push_back(item);
     if (!anchor) {
       anchor = window;
     }
@@ -815,13 +838,26 @@ void TabManagement::StartClose(AutomationSession* session,
                                              title, url)});
   }
 
+  if (!anchor) {
+    auto result = Outcomes(std::move(excluded));
+    result.Set("undoAvailable", false);
+    std::move(reply).Run(std::move(result));
+    return;
+  }
+
+  const SessionID anchor_id = anchor->GetSessionID();
+  if (!snapshot->FindUndoWindow(anchor_id, selection, /*before_close=*/true)) {
+    std::move(reply).Run(base::unexpected(kUnavailable));
+    return;
+  }
+
   close_session_ = session;
   pending_close_ = std::make_unique<TabManagementClose>(
-      std::move(rows),
+      std::move(rows), std::move(excluded),
       base::BindRepeating(
           [](const scoped_refptr<Snapshot>& snapshot,
              const std::vector<Snapshot::Selected>& selection, size_t index) {
-            return snapshot->ResolveForClose(selection[index], selection);
+            return snapshot->ResolveUndoableClose(selection[index], selection);
           },
           snapshot, selection),
       base::BindRepeating(
@@ -850,7 +886,7 @@ void TabManagement::StartClose(AutomationSession* session,
             }
             return std::ranges::all_of(
                 selection, [&](const Snapshot::Selected& item) {
-                  return snapshot->ResolveForClose(item, selection);
+                  return snapshot->ResolveUndoableClose(item, selection);
                 });
           },
           weak_factory_.GetWeakPtr(), snapshot, selection, anchor_id),

@@ -30,6 +30,7 @@
 #include "chrome/browser/ui/toasts/toast_controller.h"
 #include "chrome/browser/ui/toasts/toast_view.h"
 #include "chrome/common/chrome_switches.h"
+#include "chrome/common/webui_url_constants.h"
 #include "chrome/test/base/in_process_browser_test.h"
 #include "chrome/test/base/ui_test_utils.h"
 #include "components/javascript_dialogs/app_modal_dialog_controller.h"
@@ -152,6 +153,10 @@ class TabManagementBrowserTest : public InProcessBrowserTest {
   }
 
   TabManagementClose* PendingClose() { return manager_->pending_close_.get(); }
+
+  std::u16string ConfirmationSubtitle() {
+    return PendingClose()->delegate_->GetSubtitle();
+  }
 
   views::Widget* Bubble() {
     auto* close = PendingClose();
@@ -308,6 +313,63 @@ IN_PROC_BROWSER_TEST_F(TabManagementBrowserTest, RevalidateOnConfirmation) {
   ASSERT_NO_FATAL_FAILURE(Accept());
   EXPECT_EQ("unavailable", Status(close.Take()));
   EXPECT_TRUE(contents);
+}
+
+IN_PROC_BROWSER_TEST_F(TabManagementBrowserTest,
+                       CloseExcludesTabsWithoutRestoreEntries) {
+  const GURL new_tab_url(chrome::kChromeUINewTabURL);
+  const GURL web_url = embedded_test_server()->GetURL("/title1.html");
+  auto* window = PrimaryWindow();
+  ASSERT_TRUE(
+      content::NavigateToURL(window->GetTabStripModel()->GetActiveWebContents(),
+                             embedded_test_server()->GetURL("/title2.html")));
+  auto* ntp = Open(window, new_tab_url);
+  auto new_tab = ntp->GetWeakPtr();
+  auto web_tab = Open(window, web_url)->GetWeakPtr();
+  const auto inventory = Inventory();
+  const auto ntp_id = IdForUrl(inventory, ntp->GetLastCommittedURL());
+  const auto web_id = IdForUrl(inventory, web_url);
+  ASSERT_FALSE(ntp_id.empty());
+  ASSERT_FALSE(web_id.empty());
+
+  auto only_ntp = Intent(inventory, "close-ntp");
+  only_ntp.Set("tabIds", base::ListValue().Append(ntp_id));
+  ReplyFuture declined;
+  Request(BrowserLevelAction::kCloseTabs, std::move(only_ntp), declined);
+  EXPECT_FALSE(Bubble());
+  ASSERT_TRUE(declined.IsReady());
+  const auto unavailable = declined.Take();
+  EXPECT_EQ("unavailable", Status(unavailable));
+  ASSERT_TRUE(new_tab);
+
+  auto params = Intent(inventory, "close-mixed");
+  params.Set("tabIds", base::ListValue().Append(ntp_id).Append(web_id));
+  ReplyFuture close;
+  Request(BrowserLevelAction::kCloseTabs, std::move(params), close);
+  ASSERT_TRUE(Bubble());
+  EXPECT_FALSE(ConfirmationSubtitle().empty());
+  ASSERT_NO_FATAL_FAILURE(Accept());
+
+  const auto reply = close.Take();
+  ASSERT_TRUE(reply.has_value());
+  EXPECT_EQ(true, reply->FindBool("undoAvailable"));
+  const auto* outcomes = reply->FindList("tabs");
+  ASSERT_TRUE(outcomes);
+  ASSERT_EQ(2u, outcomes->size());
+  const auto& excluded = (*outcomes)[0].GetDict();
+  const auto& closed = (*outcomes)[1].GetDict();
+  ASSERT_TRUE(excluded.FindString("tabId"));
+  ASSERT_TRUE(excluded.FindString("reason"));
+  EXPECT_EQ(ntp_id, *excluded.FindString("tabId"));
+  EXPECT_EQ("unavailable", Status(reply));
+  EXPECT_EQ("no_restore_entry", *excluded.FindString("reason"));
+  ASSERT_TRUE(closed.FindString("tabId"));
+  ASSERT_TRUE(closed.FindString("status"));
+  EXPECT_EQ(web_id, *closed.FindString("tabId"));
+  EXPECT_EQ("closed", *closed.FindString("status"));
+  EXPECT_EQ(true, closed.FindBool("undoAvailable"));
+  EXPECT_TRUE(new_tab);
+  EXPECT_TRUE(base::test::RunUntil([&] { return !web_tab; }));
 }
 
 IN_PROC_BROWSER_TEST_F(TabManagementBrowserTest, BeforeUnloadStayKeepsTab) {

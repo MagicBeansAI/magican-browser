@@ -46,6 +46,7 @@ class TabManagementClose : public TabStripModelObserver,
   using Finished = base::OnceCallback<void(base::DictValue)>;
 
   TabManagementClose(std::vector<Row> rows,
+                     base::ListValue excluded,
                      ResolveTab resolve_tab,
                      FindUndoWindow find_undo_window,
                      Revalidate revalidate,
@@ -76,6 +77,7 @@ class TabManagementClose : public TabStripModelObserver,
   void WebContentsDestroyed() override;
 
   const std::vector<Row> rows_;
+  const size_t excluded_count_;
   const ResolveTab resolve_tab_;
   const FindUndoWindow find_undo_window_;
   const Revalidate revalidate_;
