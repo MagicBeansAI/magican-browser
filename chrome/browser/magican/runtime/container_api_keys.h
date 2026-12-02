@@ -24,7 +24,9 @@
 //
 // No value is ever logged, and no error text here or in the create path
 // quotes one. ContainerApiKeys has no stream operator and no string
-// conversion; the only ways to a value are EnvFileContents() and Redact().
+// conversion; the only way to a value is EnvFileContents(). The create path
+// never filters a child's output for values: a step that may have seen them
+// reports a fixed text instead (KeyedContainerFailure, X1 r2 I1).
 //
 // Who can read the keys (self r1 I3), enforced at two levels:
 //  - C++: ReadContainerApiKeys takes a base::PassKey that only
@@ -43,18 +45,6 @@ namespace magican::runtime {
 // The container's environment names (container/mod.rs:129-141).
 inline constexpr char kOpenAiApiKeyEnv[] = "OPENAI_API_KEY";
 inline constexpr char kAnthropicApiKeyEnv[] = "ANTHROPIC_API_KEY";
-
-// What replaces a value in text the create path reports.
-inline constexpr char kRedactedValue[] = "[redacted]";
-
-// A set value shorter than this is a placeholder, not a provider key, and
-// may match ordinary text. Redacting it would mangle that text and show
-// where the value occurs, so a text it occurs in is withheld whole
-// (kRedactionWithheld) instead.
-inline constexpr size_t kMinRedactableApiKeyBytes = 8;
-inline constexpr char kRedactionWithheld[] =
-    "[details withheld: a magician.toml [api_keys] value is too short to "
-    "redact]";
 
 // One value's cap. Docker's env-file scanner stops at 64 KiB a line.
 inline constexpr size_t kMaxContainerApiKeyBytes = 16 * 1024;
@@ -102,15 +92,6 @@ class ContainerApiKeys {
   // only. Tauri put the same values on argv (docker.rs:279-282,
   // apple.rs:310-313).
   base::expected<std::string, std::string> EnvFileContents() const;
-
-  // `text` with every occurrence of a set value replaced by kRedactedValue,
-  // for a CLI error line the create path reports. Every byte any value
-  // covers is found on the original text first, and each run of covered
-  // bytes becomes one kRedactedValue, so a value inside another, or one
-  // overlapping another, never leaves a remainder of either. A value
-  // shorter than kMinRedactableApiKeyBytes that occurs in `text` makes the
-  // answer kRedactionWithheld.
-  std::string Redact(std::string_view text) const;
 
  private:
   friend base::expected<ContainerApiKeys, std::string> ReadContainerApiKeys(

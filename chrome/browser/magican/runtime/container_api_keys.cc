@@ -7,7 +7,6 @@
 #include <stdint.h>
 
 #include <array>
-#include <initializer_list>
 #include <optional>
 #include <set>
 #include <utility>
@@ -538,40 +537,6 @@ base::expected<std::string, std::string> ContainerApiKeys::EnvFileContents()
     base::StrAppend(&contents, {name, "=", value, "\n"});
   }
   return contents;
-}
-
-std::string ContainerApiKeys::Redact(std::string_view text) const {
-  // Marked on the original text, so replacing one value first can never
-  // break up an occurrence of the other (self r1 m1).
-  std::vector<bool> covered(text.size(), false);
-  for (const std::string* value : {&openai_api_key_, &anthropic_api_key_}) {
-    if (value->empty()) {
-      continue;
-    }
-    for (size_t at = text.find(*value); at != std::string_view::npos;
-         at = text.find(*value, at + 1)) {
-      if (value->size() < kMinRedactableApiKeyBytes) {
-        return kRedactionWithheld;
-      }
-      for (size_t i = at; i < at + value->size(); ++i) {
-        covered[i] = true;
-      }
-    }
-  }
-  std::string redacted;
-  size_t i = 0;
-  while (i < text.size()) {
-    if (!covered[i]) {
-      redacted.push_back(text[i]);
-      ++i;
-      continue;
-    }
-    redacted.append(kRedactedValue);
-    while (i < text.size() && covered[i]) {
-      ++i;
-    }
-  }
-  return redacted;
 }
 
 }  // namespace magican::runtime
