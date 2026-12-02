@@ -405,6 +405,14 @@ void ExecuteContainerSetup(const Context& context,
       case ContainerStatus::kRestarting:
         break;
       case ContainerStatus::kStopped: {
+        // The port pre-flight first (C1 12:25): the container is stopped,
+        // so a host port still held after the settle is another app's.
+        SystemPortOps ports;
+        if (ContainerResult preflight = PreflightHostPorts(next, ports);
+            !preflight.has_value()) {
+          start.error = Fail(emit, std::move(preflight.error()));
+          return;
+        }
         // start_existing (docker.rs:57-61, apple.rs:336-340). Its
         // environment holds the keys, so a failure is a fixed text (self
         // x1r2 m1).
@@ -419,20 +427,14 @@ void ExecuteContainerSetup(const Context& context,
         break;
       }
       case ContainerStatus::kNotFound: {
+        // A create, or a replace whose old container this step removed:
+        // the in-process port pre-flight (C1 12:25), no lsof. Tauri's
+        // "Local backend port(s) ... are already in use" text is now the
+        // fixed one. As in Tauri, setup frees no holder.
         SystemPortOps ports;
-        const PortConflicts conflicts =
-            ports.Check(ContainerHostPorts(next), next.container_name);
-        if (!conflicts.empty()) {
-          std::vector<std::string> occupied;
-          for (const PortConflict& conflict : conflicts) {
-            occupied.push_back(base::NumberToString(conflict.port));
-          }
-          start.error = Fail(
-              emit, base::StrCat({"Local backend port(s) ",
-                                  base::JoinString(occupied, ", "),
-                                  " are already in use. Stop the other local "
-                                  "Magician backend or choose it as an "
-                                  "existing local backend, then retry."}));
+        if (ContainerResult preflight = PreflightHostPorts(next, ports);
+            !preflight.has_value()) {
+          start.error = Fail(emit, std::move(preflight.error()));
           return;
         }
         // Staged above: a missing container, or one this step removed.
