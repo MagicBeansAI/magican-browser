@@ -1,0 +1,491 @@
+// Copyright 2026 The Chromium Authors
+// Use of this source code is governed by a BSD-style license that can be
+// found in the LICENSE file.
+
+#include "chrome/browser/magican/runtime/container_create.h"
+
+#include <fcntl.h>
+
+#include <deque>
+#include <memory>
+#include <optional>
+#include <string>
+#include <string_view>
+#include <utility>
+#include <vector>
+
+#include "base/check.h"
+#include "base/files/file_path.h"
+#include "base/files/file_util.h"
+#include "base/files/scoped_file.h"
+#include "base/files/scoped_temp_dir.h"
+#include "base/posix/eintr_wrapper.h"
+#include "testing/gtest/include/gtest/gtest.h"
+
+namespace magican::runtime {
+namespace {
+
+using Args = std::vector<std::string>;
+
+constexpr char kOpenAiValue[] = "sk-open-123";
+constexpr char kAnthropicValue[] = "sk-ant-456";
+constexpr char kImage[] = "ghcr.io/magicbeanbs100x/magician:latest";
+
+ToolResult Exited(int code, std::string out = "", std::string err = "") {
+  ToolResult result;
+  result.launched = true;
+  result.exit_code = code;
+  result.out = std::move(out);
+  result.err = std::move(err);
+  return result;
+}
+
+ContainerApiKeys Keys(std::string_view toml) {
+  base::expected<ContainerApiKeys, std::string> keys =
+      ReadContainerApiKeys(toml);
+  EXPECT_TRUE(keys.has_value());
+  return keys.has_value() ? std::move(*keys) : ContainerApiKeys();
+}
+
+ContainerApiKeys BothKeys() {
+  return Keys(std::string("[api_keys]\nopenai_api_key = \"") + kOpenAiValue +
+              "\"\nanthropic_api_key = \"" + kAnthropicValue + "\"\n");
+}
+
+// Answers from a script, records each argv, and reads the env-file a `run`
+// names while the run is in flight, as the real CLI would.
+class ScriptedCli : public ContainerCli {
+ public:
+  ScriptedCli(ContainerTool tool, std::deque<ToolResult> results);
+  ~ScriptedCli() override;
+
+  ContainerTool tool() const override;
+  ToolResult Run(const Args& args, base::TimeDelta timeout) override;
+
+  const std::vector<Args>& calls() const { return calls_; }
+  const std::optional<std::string>& env_file_contents() const {
+    return env_file_contents_;
+  }
+  const std::optional<base::FilePath>& env_file() const { return env_file_; }
+
+ private:
+  const ContainerTool tool_;
+  std::deque<ToolResult> results_;
+  std::vector<Args> calls_;
+  std::optional<std::string> env_file_contents_;
+  std::optional<base::FilePath> env_file_;
+};
+
+ScriptedCli::ScriptedCli(ContainerTool tool, std::deque<ToolResult> results)
+    : tool_(tool), results_(std::move(results)) {}
+
+ScriptedCli::~ScriptedCli() = default;
+
+ContainerTool ScriptedCli::tool() const {
+  return tool_;
+}
+
+ToolResult ScriptedCli::Run(const Args& args, base::TimeDelta timeout) {
+  calls_.push_back(args);
+  for (size_t i = 0; i + 1 < args.size(); ++i) {
+    if (args[i] == "--env-file") {
+      env_file_ = base::FilePath(args[i + 1]);
+      std::string contents;
+      if (base::ReadFileToString(*env_file_, &contents)) {
+        env_file_contents_ = std::move(contents);
+      }
+    }
+  }
+  if (results_.empty()) {
+    ADD_FAILURE() << "unexpected container CLI call";
+    return {};
+  }
+  ToolResult next = std::move(results_.front());
+  results_.pop_front();
+  return next;
+}
+
+class FakeCreateHost : public ContainerCreateHost {
+ public:
+  FakeCreateHost();
+  ~FakeCreateHost() override;
+
+  base::FilePath ContainerProgram() override { return program; }
+  base::expected<void, std::string> SeedRuntimeRoot(
+      const base::FilePath& data_dir) override {
+    seeded.push_back(data_dir);
+    return base::ok();
+  }
+  base::expected<std::vector<std::string>, std::string> PrepareKeyring(
+      ContainerTool tool,
+      const ContainerCreateConfig& config) override {
+    ++keyring_calls;
+    return keyring;
+  }
+  base::expected<std::unique_ptr<ContainerEnvFile>, std::string> WriteEnvFile(
+      std::string_view contents) override {
+    ++env_file_writes;
+    return ContainerEnvFile::Create(
+        base::ScopedFD(HANDLE_EINTR(open(run_dir.GetPath().value().c_str(),
+                                         O_RDONLY | O_DIRECTORY | O_CLOEXEC))),
+        run_dir.GetPath(), contents);
+  }
+  ToolResult RunAdminScript(const std::string& script) override {
+    admin_scripts.push_back(script);
+    return admin_result;
+  }
+  void Pause(base::TimeDelta delay) override { pauses.push_back(delay); }
+
+  base::ScopedTempDir run_dir;
+  base::FilePath program;
+  base::expected<std::vector<std::string>, std::string> keyring;
+  ToolResult admin_result;
+  std::vector<base::FilePath> seeded;
+  int keyring_calls = 0;
+  int env_file_writes = 0;
+  std::vector<std::string> admin_scripts;
+  std::vector<base::TimeDelta> pauses;
+};
+
+FakeCreateHost::FakeCreateHost()
+    : program("/opt/homebrew/bin/docker"),
+      keyring(
+          Args{"-v", "/d:/data", "-e", "MAGICIAN_KEYRING_STATE_DIR=/keyring"}),
+      admin_result(Exited(0)) {
+  CHECK(run_dir.CreateUniqueTempDir());
+}
+
+FakeCreateHost::~FakeCreateHost() = default;
+
+ContainerCreateConfig DefaultCreate() {
+  return ContainerCreateConfigFor(RuntimeConfig(), base::FilePath("/d"));
+}
+
+// No argv the CLI ever saw holds a key value, whole or in part of an arg.
+void ExpectNoValueOnArgv(const ScriptedCli& cli) {
+  for (const Args& call : cli.calls()) {
+    for (const std::string& arg : call) {
+      EXPECT_EQ(arg.find(kOpenAiValue), std::string::npos) << arg;
+      EXPECT_EQ(arg.find(kAnthropicValue), std::string::npos) << arg;
+    }
+  }
+}
+
+TEST(MagicanContainerCreate, OnlyMagicutorIsPublishedOnLoopback) {
+  EXPECT_EQ(PublishSpec(13003, 3003), "127.0.0.1:13003:3003");
+  EXPECT_EQ(PublishSpec(3002, 3002), "3002:3002");
+  EXPECT_EQ(CpuLimitText(2.0), "2");
+  EXPECT_EQ(CpuLimitText(1.5), "1.5");
+}
+
+TEST(MagicanContainerCreate, DockerArgvIsTaurisWithTheKeysInAFile) {
+  const Args args =
+      ContainerRunArgs(ContainerTool::kDocker, DefaultCreate(),
+                       {"-v", "/d:/data"}, base::FilePath("/run/x/env"));
+  EXPECT_EQ(
+      args,
+      (Args{"run",        "-d",
+            "--name",     "magician",
+            "--restart",  "unless-stopped",
+            "-v",         "/d:/data",
+            "-p",         "3002:3002",
+            "-p",         "127.0.0.1:3003:3003",
+            "--cpus",     "2",
+            "--memory",   "4g",
+            "-e",         "MAGICIAN_ROOT_DIR=/data",
+            "-e",         "MAGICIAN_HOST_GATEWAY_URL=http://127.0.0.1:3017",
+            "-e",         "MAGICIAN_CONTAINER_HOST=host.docker.internal",
+            "-e",         "MAGICUTOR_TRUST_GATEWAY=1",
+            "--env-file", "/run/x/env",
+            kImage}));
+}
+
+TEST(MagicanContainerCreate, AppleArgvHasNoRestartPolicyAndItsOwnHost) {
+  RuntimeConfig config;
+  config.container_name = "box";
+  config.container_image = "img:2";
+  config.magician_port = 4002;
+  config.magicutor_port = 4003;
+  config.cpu_cores = 1.5;
+  config.memory_gb = 8;
+  config.host_gateway_enabled = false;
+  const Args args =
+      ContainerRunArgs(ContainerTool::kAppleContainer,
+                       ContainerCreateConfigFor(config, base::FilePath("/d")),
+                       {}, base::FilePath());
+  EXPECT_EQ(args, (Args{"run", "-d", "--name", "box", "-p", "4002:3002", "-p",
+                        "127.0.0.1:4003:3003", "--cpus", "1.5", "--memory",
+                        "8g", "-e", "MAGICIAN_ROOT_DIR=/data", "-e",
+                        "MAGICIAN_CONTAINER_HOST=host.container.internal", "-e",
+                        "MAGICUTOR_TRUST_GATEWAY=1", "img:2"}));
+}
+
+TEST(MagicanContainerCreate, KeysGoOnlyInTheEnvFileWhichIsGoneAfterRun) {
+  FakeCreateHost host;
+  ScriptedCli cli(ContainerTool::kDocker, {Exited(0)});
+  const ContainerApiKeys keys = BothKeys();
+  EXPECT_TRUE(CreateContainer(cli, host, DefaultCreate(), keys).has_value());
+
+  ASSERT_EQ(cli.calls().size(), 1u);
+  ASSERT_TRUE(cli.env_file().has_value());
+  EXPECT_EQ(cli.calls()[0],
+            ContainerRunArgs(ContainerTool::kDocker, DefaultCreate(),
+                             *host.keyring, *cli.env_file()));
+  // The CLI read the keys from the file...
+  EXPECT_EQ(cli.env_file_contents(),
+            std::string("OPENAI_API_KEY=") + kOpenAiValue +
+                "\nANTHROPIC_API_KEY=" + kAnthropicValue + "\n");
+  // ...never from argv, and the file and its directory are gone.
+  ExpectNoValueOnArgv(cli);
+  EXPECT_FALSE(base::PathExists(*cli.env_file()));
+  EXPECT_TRUE(base::IsDirectoryEmpty(host.run_dir.GetPath()));
+  EXPECT_EQ(host.seeded, (std::vector<base::FilePath>{base::FilePath("/d")}));
+}
+
+TEST(MagicanContainerCreate, AFailedRunRemovesTheFileAndRedactsTheError) {
+  FakeCreateHost host;
+  ScriptedCli cli(ContainerTool::kDocker,
+                  {Exited(125, "",
+                          std::string("docker: bad value ") + kOpenAiValue +
+                              " and " + kAnthropicValue + "\nmore\n")});
+  const ContainerApiKeys keys = BothKeys();
+  const ContainerResult result =
+      CreateContainer(cli, host, DefaultCreate(), keys);
+  ASSERT_FALSE(result.has_value());
+  EXPECT_EQ(result.error().find(kOpenAiValue), std::string::npos);
+  EXPECT_EQ(result.error().find(kAnthropicValue), std::string::npos);
+  EXPECT_NE(result.error().find("(exit 125): docker: bad value [redacted] and "
+                                "[redacted]"),
+            std::string::npos);
+  ExpectNoValueOnArgv(cli);
+  ASSERT_TRUE(cli.env_file().has_value());
+  EXPECT_FALSE(base::PathExists(*cli.env_file()));
+  EXPECT_TRUE(base::IsDirectoryEmpty(host.run_dir.GetPath()));
+}
+
+TEST(MagicanContainerCreate, ATimedOutRunRemovesTheFile) {
+  FakeCreateHost host;
+  ToolResult hung = Exited(-1);
+  hung.timed_out = true;
+  ScriptedCli cli(ContainerTool::kDocker, {hung});
+  const ContainerResult result =
+      CreateContainer(cli, host, DefaultCreate(), BothKeys());
+  ASSERT_FALSE(result.has_value());
+  EXPECT_NE(result.error().find("timed out after 1800 seconds"),
+            std::string::npos);
+  ASSERT_TRUE(cli.env_file().has_value());
+  EXPECT_FALSE(base::PathExists(*cli.env_file()));
+  EXPECT_TRUE(base::IsDirectoryEmpty(host.run_dir.GetPath()));
+}
+
+TEST(MagicanContainerCreate, NoKeysMeansNoEnvFile) {
+  FakeCreateHost host;
+  ScriptedCli cli(ContainerTool::kDocker, {Exited(0)});
+  EXPECT_TRUE(CreateContainer(cli, host, DefaultCreate(), ContainerApiKeys())
+                  .has_value());
+  EXPECT_EQ(host.env_file_writes, 0);
+  ASSERT_EQ(cli.calls().size(), 1u);
+  EXPECT_FALSE(cli.env_file().has_value());
+  EXPECT_EQ(cli.calls()[0],
+            ContainerRunArgs(ContainerTool::kDocker, DefaultCreate(),
+                             *host.keyring, base::FilePath()));
+}
+
+TEST(MagicanContainerCreate,
+     AValueAFileCannotCarryStopsBeforeAnythingIsWritten) {
+  FakeCreateHost host;
+  ScriptedCli cli(ContainerTool::kDocker, {});
+  const ContainerResult result =
+      CreateContainer(cli, host, DefaultCreate(),
+                      Keys("[api_keys]\nopenai_api_key = \"sk-open\\nX=1\"\n"));
+  ASSERT_FALSE(result.has_value());
+  EXPECT_NE(result.error().find("OPENAI_API_KEY"), std::string::npos);
+  EXPECT_EQ(result.error().find("sk-open"), std::string::npos);
+  EXPECT_EQ(host.env_file_writes, 0);
+  EXPECT_TRUE(cli.calls().empty());
+}
+
+TEST(MagicanContainerCreate, AKeyringFailureCreatesNothing) {
+  FakeCreateHost host;
+  host.keyring = base::unexpected(
+      std::string("Container keyring provisioning failed: KeyError"));
+  ScriptedCli cli(ContainerTool::kDocker, {});
+  EXPECT_EQ(CreateContainer(cli, host, DefaultCreate(), BothKeys()),
+            base::unexpected(std::string(
+                "Container keyring provisioning failed: KeyError")));
+  EXPECT_EQ(host.env_file_writes, 0);
+  EXPECT_TRUE(cli.calls().empty());
+}
+
+TEST(MagicanContainerCreate, AppleStartsItsSystemAndChecksDnsFirst) {
+  FakeCreateHost host;
+  host.program = base::FilePath("/opt/homebrew/bin/container");
+  ScriptedCli cli(
+      ContainerTool::kAppleContainer,
+      {Exited(1), Exited(0), Exited(0),
+       Exited(0, "other.example\nhost.container.internal\n"), Exited(0)});
+  EXPECT_TRUE(
+      CreateContainer(cli, host, DefaultCreate(), BothKeys()).has_value());
+  ASSERT_EQ(cli.calls().size(), 5u);
+  EXPECT_EQ(cli.calls()[0], (Args{"system", "status"}));
+  EXPECT_EQ(cli.calls()[1],
+            (Args{"system", "start", "--enable-kernel-install"}));
+  EXPECT_EQ(cli.calls()[2], (Args{"system", "status"}));
+  EXPECT_EQ(cli.calls()[3], (Args{"system", "dns", "list", "--quiet"}));
+  EXPECT_EQ(cli.calls()[4].front(), "run");
+  EXPECT_TRUE(host.admin_scripts.empty());
+  ExpectNoValueOnArgv(cli);
+  EXPECT_TRUE(base::IsDirectoryEmpty(host.run_dir.GetPath()));
+}
+
+TEST(MagicanContainerCreate, AppleAsksTheAdministratorForAMissingDomain) {
+  FakeCreateHost host;
+  host.program = base::FilePath("/opt/homebrew/bin/container");
+  ScriptedCli cli(
+      ContainerTool::kAppleContainer,
+      {Exited(0, "other.example\n"), Exited(0, "host.container.internal\n")});
+  EXPECT_TRUE(EnsureAppleHostDns(cli, host, [](double, std::string_view) {
+              }).has_value());
+  EXPECT_EQ(host.admin_scripts,
+            (std::vector<std::string>{AdminShellScript(
+                "/opt/homebrew/bin/container system dns create "
+                "host.container.internal --localhost 203.0.113.113",
+                kAppleDnsDescription)}));
+}
+
+TEST(MagicanContainerCreate, AppleDnsRefusalsAreTaurisTexts) {
+  FakeCreateHost host;
+  host.program = base::FilePath("/opt/homebrew/bin/container");
+  host.admin_result = Exited(1, "", "execution error: User canceled. (-128)");
+  ScriptedCli cancelled(ContainerTool::kAppleContainer, {Exited(0, "")});
+  EXPECT_EQ(
+      EnsureAppleHostDns(cancelled, host, [](double, std::string_view) {}),
+      base::unexpected(std::string(
+          "Cancelled by user. You can configure Apple Container access "
+          "to Magican host services manually.")));
+
+  host.admin_result = Exited(0);
+  ScriptedCli forgot(ContainerTool::kAppleContainer,
+                     {Exited(0, ""), Exited(0, "")});
+  EXPECT_EQ(EnsureAppleHostDns(forgot, host, [](double, std::string_view) {}),
+            base::unexpected(
+                std::string("Apple Container did not retain the required "
+                            "`host.container.internal` localhost domain")));
+}
+
+TEST(MagicanContainerCreate, AnOddProgramPathNeverReachesTheAdminShell) {
+  FakeCreateHost host;
+  host.program = base::FilePath("/tmp/x; rm -rf ~/container");
+  ScriptedCli cli(ContainerTool::kAppleContainer, {Exited(0, "")});
+  EXPECT_FALSE(EnsureAppleHostDns(cli, host, [](double, std::string_view) {
+               }).has_value());
+  EXPECT_TRUE(host.admin_scripts.empty());
+}
+
+TEST(MagicanContainerCreate, AdminScriptEscapesQuotesAndBackslashes) {
+  EXPECT_EQ(AdminShellScript("a \"b\" \\c", "x\"y"),
+            "do shell script \"a \\\"b\\\" \\\\c\" with administrator "
+            "privileges with prompt \"Magican needs to x\\\"y\"");
+  EXPECT_TRUE(DnsDomainListContains(" host.container.internal \n",
+                                    kAppleContainerHost));
+  EXPECT_FALSE(DnsDomainListContains("host.container.internal.evil\n",
+                                     kAppleContainerHost));
+}
+
+class RecordingPorts : public PortOps {
+ public:
+  explicit RecordingPorts(PortConflicts conflicts);
+  ~RecordingPorts() override;
+
+  PortConflicts Check(base::span<const uint16_t> ports,
+                      std::string_view container_name) override {
+    ++checks;
+    return conflicts_;
+  }
+  std::vector<uint16_t> Free(
+      base::span<const PortConflict> conflicts) override {
+    for (const PortConflict& conflict : conflicts) {
+      freed.push_back(conflict.port);
+    }
+    return {};
+  }
+
+  int checks = 0;
+  std::vector<uint16_t> freed;
+
+ private:
+  const PortConflicts conflicts_;
+};
+
+RecordingPorts::RecordingPorts(PortConflicts conflicts)
+    : conflicts_(std::move(conflicts)) {}
+
+RecordingPorts::~RecordingPorts() = default;
+
+TEST(MagicanContainerCreate, RecreateStopsRemovesWaitsAndCreates) {
+  FakeCreateHost host;
+  RecordingPorts ports({});
+  ScriptedCli cli(ContainerTool::kDocker, {Exited(0, "running|img|x"),
+                                           Exited(0), Exited(0), Exited(0)});
+  const ContainerStartResult recreate = RecreateContainer(
+      cli, host, ports, RuntimeConfig(), DefaultCreate(), BothKeys());
+  EXPECT_TRUE(recreate.result.has_value());
+  EXPECT_FALSE(recreate.port_conflict.has_value());
+  ASSERT_EQ(cli.calls().size(), 4u);
+  EXPECT_EQ(cli.calls()[0].front(), "inspect");
+  EXPECT_EQ(cli.calls()[1], (Args{"stop", "magician"}));
+  EXPECT_EQ(cli.calls()[2], (Args{"rm", "magician"}));
+  EXPECT_EQ(cli.calls()[3].front(), "run");
+  // Checked before the stop, and again by the create (commands.rs:1881,
+  // docker.rs:212).
+  EXPECT_EQ(host.keyring_calls, 2);
+  EXPECT_EQ(host.pauses,
+            (std::vector<base::TimeDelta>{base::Milliseconds(500)}));
+  EXPECT_EQ(ports.checks, 1);
+  ExpectNoValueOnArgv(cli);
+  EXPECT_TRUE(base::IsDirectoryEmpty(host.run_dir.GetPath()));
+}
+
+TEST(MagicanContainerCreate, RecreateTouchesNothingWhenTheKeyringFails) {
+  FakeCreateHost host;
+  host.keyring = base::unexpected(std::string("custody refused"));
+  RecordingPorts ports({});
+  ScriptedCli cli(ContainerTool::kDocker, {});
+  const ContainerStartResult recreate = RecreateContainer(
+      cli, host, ports, RuntimeConfig(), DefaultCreate(), BothKeys());
+  EXPECT_EQ(recreate.result, base::unexpected(std::string("custody refused")));
+  EXPECT_TRUE(cli.calls().empty());
+  EXPECT_EQ(ports.checks, 0);
+}
+
+// Tauri frees every holder here; the browser never signals a foreign one
+// without the page's click (D6).
+TEST(MagicanContainerCreate, RecreateReportsAForeignPortHolder) {
+  FakeCreateHost host;
+  const PortConflicts foreign = {{3003, 11, "node", false}};
+  RecordingPorts ports(foreign);
+  ScriptedCli cli(ContainerTool::kDocker,
+                  {Exited(0, "exited|img|x"), Exited(0)});
+  const ContainerStartResult recreate = RecreateContainer(
+      cli, host, ports, RuntimeConfig(), DefaultCreate(), BothKeys());
+  EXPECT_EQ(recreate.result, base::unexpected(ForeignConflictError(foreign)));
+  ASSERT_TRUE(recreate.port_conflict.has_value());
+  EXPECT_TRUE(ports.freed.empty());
+  ASSERT_EQ(cli.calls().size(), 2u);
+  EXPECT_EQ(cli.calls()[1], (Args{"rm", "magician"}));
+  EXPECT_EQ(host.env_file_writes, 0);
+}
+
+TEST(MagicanContainerCreate, RecreateOfAMissingContainerOnlyCreates) {
+  FakeCreateHost host;
+  RecordingPorts ports({});
+  ScriptedCli cli(ContainerTool::kDocker, {Exited(1), Exited(0)});
+  EXPECT_TRUE(RecreateContainer(cli, host, ports, RuntimeConfig(),
+                                DefaultCreate(), ContainerApiKeys())
+                  .result.has_value());
+  ASSERT_EQ(cli.calls().size(), 2u);
+  EXPECT_EQ(cli.calls()[1].front(), "run");
+}
+
+}  // namespace
+}  // namespace magican::runtime

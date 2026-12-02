@@ -1,0 +1,598 @@
+// Copyright 2026 The Chromium Authors
+// Use of this source code is governed by a BSD-style license that can be
+// found in the LICENSE file.
+
+#include "chrome/browser/magican/runtime/container_create.h"
+
+#include <array>
+#include <initializer_list>
+#include <utility>
+
+#include "base/environment.h"
+#include "base/files/scoped_file.h"
+#include "base/strings/strcat.h"
+#include "base/strings/string_number_conversions.h"
+#include "base/strings/string_split.h"
+#include "base/strings/string_util.h"
+#include "base/synchronization/lock.h"
+#include "base/threading/platform_thread.h"
+#include "base/threading/scoped_blocking_call.h"
+#include "chrome/browser/magican/runtime/container_keyring.h"
+#include "chrome/browser/magican/runtime/lifecycle_owner.h"
+#include "chrome/browser/magican/runtime/native_service.h"
+#include "chrome/browser/magican/runtime/runtime_paths.h"
+#include "chrome/browser/magican/runtime/setup_plan.h"
+#include "chrome/browser/magican/settings/settings_document.h"
+#include "chrome/browser/magican/settings/settings_store.h"
+
+namespace magican::runtime {
+namespace {
+
+// container/mod.rs:59.
+constexpr char kDockerContainerHost[] = "host.docker.internal";
+// container/mod.rs:142-145.
+constexpr char kHostGatewayUrl[] = "http://127.0.0.1:3017";
+// Ports inside the container (container/mod.rs:120-123).
+constexpr uint16_t kMagicianContainerPort = 3002;
+constexpr uint16_t kMagicutorContainerPort = 3003;
+// recreate_container_inner and execute_setup wait this long after a stop
+// (commands.rs:1895, setup.rs:1135).
+constexpr base::TimeDelta kAfterRemovePause = base::Milliseconds(500);
+constexpr char kOsascript[] = "/usr/bin/osascript";
+// colima_program (docker.rs:474-485).
+constexpr std::array<std::string_view, 2> kColimaPaths = {
+    "/opt/homebrew/bin/colima", "/usr/local/bin/colima"};
+
+ContainerResult RunOrFail(ContainerCli& cli,
+                          const std::vector<std::string>& args,
+                          base::TimeDelta timeout) {
+  const ToolResult result = cli.Run(args, timeout);
+  if (!result.success()) {
+    return base::unexpected(
+        ToolCommandFailure(cli.tool(), args, result, timeout));
+  }
+  return base::ok();
+}
+
+void NoProgress(double, std::string_view) {}
+
+// A path the administrator shell command can carry unquoted.
+bool IsPlainPath(const base::FilePath& path) {
+  if (!path.IsAbsolute()) {
+    return false;
+  }
+  for (const char c : path.value()) {
+    if (!base::IsAsciiAlphaNumeric(c) && c != '/' && c != '.' && c != '_' &&
+        c != '-' && c != '+') {
+      return false;
+    }
+  }
+  return true;
+}
+
+// host_service_dns_is_configured (apple.rs:102-118).
+base::expected<bool, std::string> HostDnsConfigured(ContainerCli& cli) {
+  const ToolResult result =
+      cli.Run({"system", "dns", "list", "--quiet"}, kInspectTimeout);
+  if (!result.launched || result.timed_out) {
+    return base::unexpected(std::string(
+        "Failed to inspect Apple Container DNS domains: the program could not "
+        "be started or did not finish"));
+  }
+  if (result.exit_code != 0) {
+    return base::unexpected(
+        base::StrCat({"Failed to inspect Apple Container DNS domains: ",
+                      FirstLine(result.err)}));
+  }
+  return DnsDomainListContains(result.out, kAppleContainerHost);
+}
+
+}  // namespace
+
+ContainerCreateConfig::ContainerCreateConfig() = default;
+ContainerCreateConfig::ContainerCreateConfig(const ContainerCreateConfig&) =
+    default;
+ContainerCreateConfig::ContainerCreateConfig(ContainerCreateConfig&&) = default;
+ContainerCreateConfig& ContainerCreateConfig::operator=(
+    const ContainerCreateConfig&) = default;
+ContainerCreateConfig& ContainerCreateConfig::operator=(
+    ContainerCreateConfig&&) = default;
+ContainerCreateConfig::~ContainerCreateConfig() = default;
+
+ContainerCreateConfig ContainerCreateConfigFor(const RuntimeConfig& config,
+                                               const base::FilePath& data_dir) {
+  ContainerCreateConfig create;
+  create.image = config.container_image;
+  create.name = config.container_name;
+  create.data_dir = data_dir;
+  create.magician_port = config.magician_port;
+  create.magicutor_port = config.magicutor_port;
+  create.cpu_cores = config.cpu_cores;
+  create.memory_gb = config.memory_gb;
+  create.host_gateway_enabled = config.host_gateway_enabled;
+  return create;
+}
+
+std::string PublishSpec(uint16_t host, uint16_t container) {
+  const std::string ports = base::StrCat(
+      {base::NumberToString(host), ":", base::NumberToString(container)});
+  return container == kMagicutorContainerPort
+             ? base::StrCat({"127.0.0.1:", ports})
+             : ports;
+}
+
+std::string CpuLimitText(double cpus) {
+  return base::NumberToString(cpus);
+}
+
+std::vector<std::pair<std::string, std::string>> ContainerPlainEnv(
+    ContainerTool tool,
+    const ContainerCreateConfig& config) {
+  std::vector<std::pair<std::string, std::string>> env = {
+      {"MAGICIAN_ROOT_DIR", "/data"}};
+  if (config.host_gateway_enabled) {
+    env.emplace_back("MAGICIAN_HOST_GATEWAY_URL", kHostGatewayUrl);
+  }
+  env.emplace_back("MAGICIAN_CONTAINER_HOST",
+                   tool == ContainerTool::kAppleContainer
+                       ? kAppleContainerHost
+                       : kDockerContainerHost);
+  env.emplace_back("MAGICUTOR_TRUST_GATEWAY", "1");
+  return env;
+}
+
+std::vector<std::string> ContainerRunArgs(
+    ContainerTool tool,
+    const ContainerCreateConfig& config,
+    const std::vector<std::string>& keyring_args,
+    const base::FilePath& env_file) {
+  std::vector<std::string> args = {"run", "-d", "--name", config.name};
+  if (tool == ContainerTool::kDocker) {
+    args.push_back("--restart");
+    args.push_back("unless-stopped");
+  }
+  args.insert(args.end(), keyring_args.begin(), keyring_args.end());
+  for (const auto& [host, container] :
+       {std::pair<uint16_t, uint16_t>(config.magician_port,
+                                      kMagicianContainerPort),
+        std::pair<uint16_t, uint16_t>(config.magicutor_port,
+                                      kMagicutorContainerPort)}) {
+    args.push_back("-p");
+    args.push_back(PublishSpec(host, container));
+  }
+  args.push_back("--cpus");
+  args.push_back(CpuLimitText(config.cpu_cores));
+  args.push_back("--memory");
+  args.push_back(base::StrCat({base::NumberToString(config.memory_gb), "g"}));
+  for (const auto& [name, value] : ContainerPlainEnv(tool, config)) {
+    args.push_back("-e");
+    args.push_back(base::StrCat({name, "=", value}));
+  }
+  if (!env_file.empty()) {
+    args.push_back("--env-file");
+    args.push_back(env_file.value());
+  }
+  args.push_back(config.image);
+  return args;
+}
+
+bool DnsDomainListContains(std::string_view output, std::string_view expected) {
+  for (std::string_view line : base::SplitStringPiece(
+           output, "\n", base::TRIM_WHITESPACE, base::SPLIT_WANT_ALL)) {
+    if (line == expected) {
+      return true;
+    }
+  }
+  return false;
+}
+
+std::string AdminShellScript(std::string_view command,
+                             std::string_view description) {
+  const auto escape = [](std::string_view text) {
+    std::string escaped(text);
+    base::ReplaceSubstringsAfterOffset(&escaped, 0, "\\", "\\\\");
+    base::ReplaceSubstringsAfterOffset(&escaped, 0, "\"", "\\\"");
+    return escaped;
+  };
+  return base::StrCat({"do shell script \"", escape(command),
+                       "\" with administrator privileges with prompt "
+                       "\"Magican needs to ",
+                       escape(description), "\""});
+}
+
+SystemContainerCreateHost::SystemContainerCreateHost(base::FilePath program,
+                                                     base::FilePath prefix,
+                                                     base::FilePath support_dir)
+    : program_(std::move(program)),
+      prefix_(std::move(prefix)),
+      support_dir_(std::move(support_dir)) {}
+
+SystemContainerCreateHost::~SystemContainerCreateHost() = default;
+
+base::FilePath SystemContainerCreateHost::ContainerProgram() {
+  return program_;
+}
+
+base::expected<void, std::string> SystemContainerCreateHost::SeedRuntimeRoot(
+    const base::FilePath& data_dir) {
+  return SeedContainerRuntimeConfig(prefix_, data_dir);
+}
+
+base::expected<std::vector<std::string>, std::string>
+SystemContainerCreateHost::PrepareKeyring(ContainerTool tool,
+                                          const ContainerCreateConfig& config) {
+  return PrepareContainerKeyring(tool, program_, config.data_dir, config.name,
+                                 config.image);
+}
+
+base::expected<std::unique_ptr<ContainerEnvFile>, std::string>
+SystemContainerCreateHost::WriteEnvFile(std::string_view contents) {
+  base::ScopedFD run = OpenCheckedRunDirectory(support_dir_);
+  if (!run.is_valid()) {
+    return base::unexpected(std::string(
+        "The private run folder for the container's API keys is unavailable"));
+  }
+  const base::FilePath run_path = support_dir_.Append("run");
+  RemoveStaleContainerEnvFiles(run.get(), run_path);
+  return ContainerEnvFile::Create(std::move(run), run_path, contents);
+}
+
+ToolResult SystemContainerCreateHost::RunAdminScript(
+    const std::string& script) {
+  ToolOptions options;
+  options.new_process_group = true;
+  return RunToolWith(base::FilePath(kOsascript), {"-e", script},
+                     kAdminScriptTimeout, options);
+}
+
+void SystemContainerCreateHost::Pause(base::TimeDelta delay) {
+  base::ScopedBlockingCall blocking(FROM_HERE, base::BlockingType::MAY_BLOCK);
+  base::PlatformThread::Sleep(delay);
+}
+
+ContainerResult EnsureAppleSystemStarted(ContainerCli& cli,
+                                         CreateProgress progress) {
+  const std::vector<std::string> status = {"system", "status"};
+  if (cli.Run(status, kInspectTimeout).success()) {
+    return base::ok();
+  }
+  progress(0.8, "Starting Apple Container system service...");
+  if (ContainerResult started =
+          RunOrFail(cli, {"system", "start", "--enable-kernel-install"},
+                    kRuntimeStartTimeout);
+      !started.has_value()) {
+    return started;
+  }
+  if (cli.Run(status, kInspectTimeout).success()) {
+    progress(0.95, "Apple Container system service is running");
+    return base::ok();
+  }
+  return base::unexpected(std::string(
+      "Apple Container CLI is installed, but `container system status` is not "
+      "healthy after `container system start`."));
+}
+
+ContainerResult EnsureAppleHostDns(ContainerCli& cli,
+                                   ContainerCreateHost& host,
+                                   CreateProgress progress) {
+  base::expected<bool, std::string> configured = HostDnsConfigured(cli);
+  if (!configured.has_value()) {
+    return base::unexpected(std::move(configured.error()));
+  }
+  if (*configured) {
+    return base::ok();
+  }
+  progress(0.97, "Authorizing Apple Container access to host services...");
+  const base::FilePath program = host.ContainerProgram();
+  if (!IsPlainPath(program)) {
+    return base::unexpected(
+        base::StrCat({"Failed to ", kAppleDnsDescription,
+                      ": the Apple Container CLI path cannot be passed to the "
+                      "administrator prompt"}));
+  }
+  // run_with_admin (container/mod.rs:349-380).
+  const ToolResult admin = host.RunAdminScript(AdminShellScript(
+      base::StrCat({program.value(), " system dns create ", kAppleContainerHost,
+                    " --localhost ", kAppleHostForwardingAddress}),
+      kAppleDnsDescription));
+  if (!admin.success()) {
+    if (admin.err.find("User canceled") != std::string::npos ||
+        admin.err.find("-128") != std::string::npos) {
+      return base::unexpected(base::StrCat(
+          {"Cancelled by user. You can ", kAppleDnsDescription, " manually."}));
+    }
+    std::string_view detail = FirstLine(admin.err);
+    if (!admin.launched) {
+      detail = "the administrator prompt could not be started";
+    } else if (admin.timed_out) {
+      detail = "the administrator prompt timed out";
+    }
+    return base::unexpected(
+        base::StrCat({"Failed to ", kAppleDnsDescription, ": ", detail}));
+  }
+  configured = HostDnsConfigured(cli);
+  if (!configured.has_value()) {
+    return base::unexpected(std::move(configured.error()));
+  }
+  if (!*configured) {
+    return base::unexpected(
+        base::StrCat({"Apple Container did not retain the required `",
+                      kAppleContainerHost, "` localhost domain"}));
+  }
+  return base::ok();
+}
+
+ContainerResult CreateContainer(ContainerCli& cli,
+                                ContainerCreateHost& host,
+                                const ContainerCreateConfig& config,
+                                const ContainerApiKeys& keys) {
+  const ContainerTool tool = cli.tool();
+  if (tool == ContainerTool::kAppleContainer) {
+    if (ContainerResult started = EnsureAppleSystemStarted(cli, &NoProgress);
+        !started.has_value()) {
+      return started;
+    }
+    if (ContainerResult dns = EnsureAppleHostDns(cli, host, &NoProgress);
+        !dns.has_value()) {
+      return dns;
+    }
+  }
+  if (base::expected<void, std::string> seeded =
+          host.SeedRuntimeRoot(config.data_dir);
+      !seeded.has_value()) {
+    return seeded;
+  }
+  base::expected<std::vector<std::string>, std::string> keyring =
+      host.PrepareKeyring(tool, config);
+  if (!keyring.has_value()) {
+    return base::unexpected(std::move(keyring.error()));
+  }
+  // Checked before anything holds a value on disk.
+  base::expected<std::string, std::string> contents = keys.EnvFileContents();
+  if (!contents.has_value()) {
+    return base::unexpected(std::move(contents.error()));
+  }
+  std::unique_ptr<ContainerEnvFile> env_file;
+  if (!keys.empty()) {
+    base::expected<std::unique_ptr<ContainerEnvFile>, std::string> written =
+        host.WriteEnvFile(*contents);
+    if (!written.has_value()) {
+      return base::unexpected(std::move(written.error()));
+    }
+    env_file = std::move(*written);
+  }
+  const std::vector<std::string> args = ContainerRunArgs(
+      tool, config, *keyring, env_file ? env_file->path() : base::FilePath());
+  const ToolResult result = cli.Run(args, kContainerCreateTimeout);
+  // The CLI has read the file, or never will: it goes now, on every path.
+  if (env_file) {
+    env_file->Remove();
+    env_file.reset();
+  }
+  if (!result.success()) {
+    return base::unexpected(keys.Redact(
+        ToolCommandFailure(tool, args, result, kContainerCreateTimeout)));
+  }
+  return base::ok();
+}
+
+ContainerStartResult RecreateContainer(ContainerCli& cli,
+                                       ContainerCreateHost& host,
+                                       PortOps& ports,
+                                       const RuntimeConfig& config,
+                                       const ContainerCreateConfig& create,
+                                       const ContainerApiKeys& keys) {
+  ContainerStartResult recreate;
+  // Custody, mounts and the image are checked while the old container is
+  // still intact (commands.rs:1881).
+  base::expected<std::vector<std::string>, std::string> keyring =
+      host.PrepareKeyring(cli.tool(), create);
+  if (!keyring.has_value()) {
+    recreate.result = base::unexpected(std::move(keyring.error()));
+    return recreate;
+  }
+  const base::expected<ContainerStatus, std::string> status =
+      InspectContainer(cli, create.name);
+  if (!status.has_value()) {
+    recreate.result = base::unexpected(status.error());
+    return recreate;
+  }
+  if (*status == ContainerStatus::kRunning) {
+    if (ContainerResult stopped = StopContainer(cli, create.name);
+        !stopped.has_value()) {
+      recreate.result = std::move(stopped);
+      return recreate;
+    }
+  }
+  if (*status != ContainerStatus::kNotFound) {
+    if (ContainerResult removed =
+            RunOrFail(cli, {"rm", create.name}, kContainerCommandTimeout);
+        !removed.has_value()) {
+      recreate.result = std::move(removed);
+      return recreate;
+    }
+  }
+  host.Pause(kAfterRemovePause);
+  recreate = PreflightContainerPorts(config, ports);
+  if (!recreate.result.has_value()) {
+    return recreate;
+  }
+  recreate.result = CreateContainer(cli, host, create, keys);
+  return recreate;
+}
+
+base::expected<ContainerApiKeys, std::string> ReadManagedContainerApiKeys(
+    const base::FilePath& home) {
+  base::ScopedBlockingCall blocking(FROM_HERE, base::BlockingType::MAY_BLOCK);
+  const base::FilePath path = settings::ConfigPathForHome(home, "macos");
+  if (path.empty()) {
+    return base::unexpected(std::string("Could not locate magician.toml"));
+  }
+  const base::expected<std::string, settings::DocumentError> toml = [&path] {
+    base::AutoLock lock(settings::ConfigFileLock());
+    return settings::ReadConfigFile(path);
+  }();
+  if (!toml.has_value()) {
+    return base::unexpected(
+        base::StrCat({"Could not read magician.toml for the container's API "
+                      "keys: ",
+                      settings::DocumentErrorText(toml.error())}));
+  }
+  return ReadContainerApiKeys(*toml);
+}
+
+base::FilePath ManagedContainerDataDir(const RuntimeConfig& config,
+                                       const base::FilePath& home) {
+  std::unique_ptr<base::Environment> env = base::Environment::Create();
+  return RuntimeRootDir(
+      [&env](std::string_view key) {
+        // GetVar takes a cstring_view, which needs a NUL-terminated string.
+        return env->GetVar(std::string(key));
+      },
+      config, home, SupportDirectory(home));
+}
+
+ContainerResult CreateManagedContainer(ContainerCli& cli,
+                                       const base::FilePath& program,
+                                       const RuntimeConfig& config,
+                                       const base::FilePath& home) {
+  base::expected<ContainerApiKeys, std::string> keys =
+      ReadManagedContainerApiKeys(home);
+  if (!keys.has_value()) {
+    return base::unexpected(std::move(keys.error()));
+  }
+  SystemContainerCreateHost host(program, InstallPrefix(home),
+                                 SupportDirectory(home));
+  return CreateContainer(
+      cli, host,
+      ContainerCreateConfigFor(config, ManagedContainerDataDir(config, home)),
+      *keys);
+}
+
+ContainerStartResult RecreateManagedContainer(ContainerCli& cli,
+                                              const base::FilePath& program,
+                                              const RuntimeConfig& config,
+                                              const base::FilePath& home) {
+  base::expected<ContainerApiKeys, std::string> keys =
+      ReadManagedContainerApiKeys(home);
+  if (!keys.has_value()) {
+    ContainerStartResult refused;
+    refused.result = base::unexpected(std::move(keys.error()));
+    return refused;
+  }
+  SystemContainerCreateHost host(program, InstallPrefix(home),
+                                 SupportDirectory(home));
+  SystemPortOps ports;
+  return RecreateContainer(
+      cli, host, ports, config,
+      ContainerCreateConfigFor(config, ManagedContainerDataDir(config, home)),
+      *keys);
+}
+
+base::expected<base::FilePath, std::string> InstallContainerRuntime(
+    ContainerTool tool,
+    HostTools& tools,
+    const base::FilePath& support_dir,
+    CreateProgress progress) {
+  base::ScopedBlockingCall blocking(FROM_HERE, base::BlockingType::MAY_BLOCK);
+  const base::FilePath brew = FindBrewPath(tools);
+  ToolOptions group;
+  group.new_process_group = true;
+  if (tool == ContainerTool::kDocker) {
+    // docker.rs:80-160.
+    progress(0.1, "Installing Docker runtime...");
+    if (brew.empty()) {
+      return base::unexpected(std::string(kHomebrewRequired));
+    }
+    progress(0.3, "Installing Colima and Docker CLI via Homebrew...");
+    const ToolResult installed = RunToolWith(
+        brew, {"install", "colima", "docker"}, kFormulaInstallTimeout, group);
+    if (!installed.success()) {
+      return base::unexpected(base::StrCat(
+          {"Failed to install Colima/Docker via Homebrew: ",
+           installed.timed_out ? "timed out" : FirstLine(installed.err)}));
+    }
+    progress(0.7, "Starting Colima VM...");
+    base::FilePath colima;
+    for (std::string_view candidate : kColimaPaths) {
+      if (tools.IsFile(base::FilePath(candidate))) {
+        colima = base::FilePath(candidate);
+        break;
+      }
+    }
+    if (colima.empty()) {
+      colima = FindProgramOnPath(tools, "colima");
+    }
+    const ToolResult started =
+        RunToolWith(colima, {"start", "--cpu", "2", "--memory", "4"},
+                    kRuntimeStartTimeout, group);
+    if (!started.success()) {
+      std::string_view detail = FirstLine(started.err);
+      if (!started.launched) {
+        detail = "colima could not be started";
+      } else if (started.timed_out) {
+        detail = "timed out";
+      }
+      return base::unexpected(
+          base::StrCat({"Failed to start Colima: ", detail}));
+    }
+    progress(1.0, "Docker runtime installed");
+    return ResolveToolProgram(tool);
+  }
+
+  // apple.rs:169-228.
+  progress(0.0, "Preparing to install Apple container CLI...");
+  {
+    SystemContainerCli probe(tool, ResolveToolProgram(tool));
+    if (!probe.Run({"--version"}, kInspectTimeout).success()) {
+      if (brew.empty()) {
+        return base::unexpected(std::string(kHomebrewRequired));
+      }
+      progress(0.4, "Installing Apple Container CLI via Homebrew...");
+      const ToolResult installed = RunToolWith(brew, {"install", "container"},
+                                               kFormulaInstallTimeout, group);
+      if (!installed.success()) {
+        return base::unexpected(base::StrCat(
+            {"Failed to install Apple Container CLI: ",
+             installed.timed_out ? "timed out" : FirstLine(installed.err),
+             ". Try the signed installer package from "
+             "https://github.com/apple/container/releases"}));
+      }
+    }
+  }
+  const base::FilePath program = ResolveToolProgram(tool);
+  SystemContainerCli cli(tool, program);
+  if (ContainerResult started = EnsureAppleSystemStarted(cli, progress);
+      !started.has_value()) {
+    return base::unexpected(std::move(started.error()));
+  }
+  SystemContainerCreateHost host(program, base::FilePath(), support_dir);
+  if (ContainerResult dns = EnsureAppleHostDns(cli, host, progress);
+      !dns.has_value()) {
+    return base::unexpected(std::move(dns.error()));
+  }
+  progress(1.0, "Apple Container CLI installed and system service running");
+  return program;
+}
+
+ContainerResult PullContainerImage(ContainerCli& cli,
+                                   std::string_view image,
+                                   CreateProgress progress) {
+  progress(0.0, base::StrCat({"Pulling image ", image, "..."}));
+  std::vector<std::string> args = {"pull", std::string(image)};
+  if (cli.tool() == ContainerTool::kAppleContainer) {
+    if (ContainerResult started = EnsureAppleSystemStarted(cli, &NoProgress);
+        !started.has_value()) {
+      return started;
+    }
+    args = {"image", "pull", std::string(image)};
+  }
+  if (ContainerResult pulled = RunOrFail(cli, args, kImagePullTimeout);
+      !pulled.has_value()) {
+    return pulled;
+  }
+  progress(1.0, "Image pull complete");
+  return base::ok();
+}
+
+}  // namespace magican::runtime

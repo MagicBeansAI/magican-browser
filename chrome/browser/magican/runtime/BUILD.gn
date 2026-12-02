@@ -33,6 +33,8 @@ source_set("core") {
   sources = [
     "activation_restart.cc",
     "activation_restart.h",
+    "container_create.cc",
+    "container_create.h",
     "container_keyring.cc",
     "container_keyring.h",
     "container_keyring_script.cc",
@@ -125,6 +127,7 @@ source_set("unit_tests") {
   sources = [
     "activation_restart_unittest.cc",
     "container_api_keys_unittest.cc",
+    "container_create_unittest.cc",
     "container_env_file_unittest.cc",
     "container_keyring_unittest.cc",
     "container_runtime_unittest.cc",
