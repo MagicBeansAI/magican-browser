@@ -24,6 +24,7 @@ Magician's `Dockerfile` takes the staged tree as the named build context `magica
 ## Sandbox (never `--no-sandbox`)
 - **In a container:** the user-namespace sandbox. Run with the profile from `make-seccomp-profile.sh`. The host must allow unprivileged user namespaces (Debian: `kernel.unprivileged_userns_clone=1`; Ubuntu 23.10+: an AppArmor rule permitting `userns` for the container, since `kernel.apparmor_restrict_unprivileged_userns=1` blocks it by default).
 - **On a VM or bare metal (systemd service, no container):** the SUID helper `chrome-sandbox` (root, 4755) works when user namespaces are off. Inside a container without `CAP_SYS_ADMIN` it cannot create its namespaces, so it is not the container answer.
+- The sandbox also calls `chroot`, which the default profile allows only with `CAP_SYS_CHROOT`. Docker grants it by default; keep it if you `--cap-drop` others.
 - If neither works, Chrome itself refuses to start ("No usable sandbox!"). The supervisor then reports the engine unavailable and the chain stays on CloakBrowser.
 
 ## Known residual (C1, 3 Dec 17:55)

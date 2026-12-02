@@ -182,7 +182,8 @@ TEST(ChromePaths, DefaultUserDataDir) {
   // TODO(skobes): Test channel suffixes with $CHROME_VERSION_EXTRA.
   expected_branding = "google-chrome";
 #else
-  expected_branding = "chromium";
+  // Magican: its own directory (chrome_paths_linux.cc).
+  expected_branding = "magican-browser";
 #endif
 
   base::FilePath user_data_dir;

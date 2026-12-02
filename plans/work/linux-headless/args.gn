@@ -11,7 +11,8 @@ target_cpu = "x64"
 
 is_official_build = true
 is_debug = false
-symbol_level = 1
+# No symbols: the staged binary is shipped as built (stage.sh does not strip).
+symbol_level = 0
 chrome_pgo_phase = 0
 
 proprietary_codecs = true

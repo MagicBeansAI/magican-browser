@@ -43,8 +43,9 @@
 #include "chrome/browser/magican/automation/linux_peer_rules.h"
 #include "chrome/browser/magican/automation/peer_verifier.h"
 
-// Older kernel and libc headers lack these. The values are the same on every
-// architecture (the syscall numbers are from the unified table).
+// Older kernel and libc headers lack these. The values hold on x86-64 and
+// arm64, the server targets (the syscall numbers are from the unified table;
+// SO_PEERPIDFD differs on a few other architectures).
 #ifndef SO_PEERPIDFD
 #define SO_PEERPIDFD 77
 #endif
@@ -143,13 +144,17 @@ bool StillRunning(int pidfd) {
 // makes a mount namespace) or a user namespace it made itself, could run an
 // admitted binary after connecting, or repoint its /proc/<pid>/exe with
 // PR_SET_MM, and so pass the executable check; it is refused here instead.
-bool SharesNamespace(const std::string& proc_dir, const char* kind) {
+// std::nullopt when either namespace link can't be read (no /proc/<pid>/ns).
+std::optional<bool> SharesNamespace(const std::string& proc_dir,
+                                    const char* kind) {
   struct stat ours = {};
   struct stat theirs = {};
   const std::string name = std::string("/ns/") + kind;
-  return stat(("/proc/self" + name).c_str(), &ours) == 0 &&
-         stat((proc_dir + name).c_str(), &theirs) == 0 &&
-         ours.st_dev == theirs.st_dev && ours.st_ino == theirs.st_ino;
+  if (stat(("/proc/self" + name).c_str(), &ours) != 0 ||
+      stat((proc_dir + name).c_str(), &theirs) != 0) {
+    return std::nullopt;
+  }
+  return ours.st_dev == theirs.st_dev && ours.st_ino == theirs.st_ino;
 }
 
 std::optional<std::string> ReadEnviron(const std::string& proc_dir) {
@@ -218,8 +223,13 @@ class LinuxPeerVerifier : public PeerVerifier {
                       "code=not_admitted";
       return std::nullopt;
     }
-    if (!SharesNamespace(proc_dir, "mnt") ||
-        !SharesNamespace(proc_dir, "user")) {
+    const std::optional<bool> same_mount = SharesNamespace(proc_dir, "mnt");
+    const std::optional<bool> same_user = SharesNamespace(proc_dir, "user");
+    if (!same_mount || !same_user) {
+      LOG(WARNING) << "magican automation: method=peer_check code=no_ns";
+      return std::nullopt;
+    }
+    if (!*same_mount || !*same_user) {
       LOG(WARNING) << "magican automation: method=peer_check "
                       "code=other_namespace";
       return std::nullopt;

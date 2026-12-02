@@ -348,7 +348,13 @@ RemoteDebuggingServer::GetInstance(PrefService* local_state) {
   // the only automation channel. No debug port, pipe or chrome://inspect
   // server bypasses them (P5-headless S3,
   // plans/work/out/design-C2-p5-headless-shell.md §4).
+  // Without a debug switch nothing was asked for, so no admin message is
+  // printed; chrome://inspect's server stays off either way.
   if (command_line.HasSwitch(switches::kMagicanNativeAutomation)) {
+    if (!command_line.HasSwitch(switches::kRemoteDebuggingPipe) &&
+        !command_line.HasSwitch(::switches::kRemoteDebuggingPort)) {
+      return base::unexpected(NotStartedReason::kNotRequested);
+    }
     LOG(WARNING) << "magican automation: remote debugging is off while "
                     "native automation is on";
     return base::unexpected(NotStartedReason::kDisabledByPolicy);
