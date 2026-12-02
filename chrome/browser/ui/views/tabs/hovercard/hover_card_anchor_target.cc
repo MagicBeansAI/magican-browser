@@ -126,13 +126,12 @@ void HoverCardAnchorTarget::SetHoverCardDataFrom(
 
   card_data.thumbnail = tab_data.thumbnail;
   card_data.title_data = GetTabTitleLabel(tab_data);
-  if (tab_data.wheel_driver) {
-    card_data.title_data.text = l10n_util::GetStringFUTF16(
-        IDS_MAGICAN_WHEEL_STATUS_AND_TITLE, card_data.title_data.text,
-        l10n_util::GetStringUTF16(
-            magican::wheel::DriverLabelId(*tab_data.wheel_driver)));
-  }
   card_data.domain_data = {domain, false, gfx::ELIDE_HEAD, is_domain_url};
+  card_data.wheel_status_data.text =
+      tab_data.wheel_driver
+          ? l10n_util::GetStringUTF16(
+                magican::wheel::DriverLabelId(*tab_data.wheel_driver))
+          : std::u16string();
 
   // Now set the collaboration data.
   using collaboration::messaging::CollaborationEvent;

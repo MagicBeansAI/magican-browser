@@ -27,6 +27,7 @@ struct TabCardData {
   ~TabCardData();
   FadeLabelViewData title_data;
   FadeLabelViewData domain_data;
+  FadeLabelViewData wheel_status_data;
   AlertFooterRowData alert_data;
 
   // The `CollaborationMessagingRowData` needs the Widget from the
