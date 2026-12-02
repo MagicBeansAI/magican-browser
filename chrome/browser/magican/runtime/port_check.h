@@ -306,7 +306,9 @@ std::optional<uint16_t> FirstUnknownPortWith(
 // port, in order: the first port `probe` answers kUnknown is answered at
 // once, before any wait and whatever the other ports hold. Then, in order,
 // the first port still kHeld after the settle, or kUnknown during it (the
-// wait stops then); none when every port is free. Port 0 is skipped (no
+// wait stops then); none when every port is free. A first answer is reused
+// only while nothing has waited; after a wait each port is probed again,
+// so one taken during the settle counts. Port 0 is skipped (no
 // fixed port to hold). `wait` sleeps; the settle budget is shared by all
 // ports, so a call waits at most kPortSettleTime.
 std::optional<BlockedPort> FirstBlockedPortWith(

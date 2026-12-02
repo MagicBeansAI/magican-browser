@@ -540,11 +540,17 @@ TEST(MagicanPortCheck, AppNamesComeOnlyFromAppFolders) {
   EXPECT_EQ(AppNameForExecutable(exe(big), roots), "Big");
 }
 
-// Answers held for each port's first `busy_answers` probes (-1: always),
-// then `after_busy` (free when not set).
+// Answers free for each port's first `free_answers` probes, then held for
+// its next `busy_answers` probes (-1: always), then `after_busy` (free when
+// not set).
 struct ScriptedProbe {
   PortProbe Probe(uint16_t port) {
     probed.push_back(port);
+    auto free_first = free_answers.find(port);
+    if (free_first != free_answers.end() && free_first->second > 0) {
+      --free_first->second;
+      return PortProbe::kFree;
+    }
     auto it = busy_answers.find(port);
     if (it != busy_answers.end() && it->second != 0) {
       if (it->second > 0) {
@@ -556,6 +562,7 @@ struct ScriptedProbe {
     return then != after_busy.end() ? then->second : PortProbe::kFree;
   }
 
+  std::map<uint16_t, int> free_answers;
   std::map<uint16_t, int> busy_answers;
   std::map<uint16_t, PortProbe> after_busy;
   std::vector<uint16_t> probed;
@@ -610,9 +617,24 @@ TEST(MagicanPortCheck, APortThatSettlesIsNotInUse) {
   probe.busy_answers[3002] = 3;
   constexpr std::array<uint16_t, 2> kPorts = {3002, 3003};
   EXPECT_EQ(FirstBlocked(probe, kPorts), std::nullopt);
+  // 3003 is probed again after the wait: its first answer is stale then.
   EXPECT_EQ(probe.probed,
-            (std::vector<uint16_t>{3002, 3003, 3002, 3002, 3002}));
+            (std::vector<uint16_t>{3002, 3003, 3002, 3002, 3002, 3003}));
   EXPECT_EQ(probe.waits, std::vector<base::TimeDelta>(3, kPortSettleInterval));
+}
+
+// A later port taken while an earlier one settles counts: its answer from
+// before the wait is not reused.
+TEST(MagicanPortCheck, APortTakenDuringTheSettleIsReported) {
+  ScriptedProbe probe;
+  probe.busy_answers[3002] = 2;
+  probe.free_answers[3003] = 1;
+  probe.busy_answers[3003] = -1;
+  constexpr std::array<uint16_t, 2> kPorts = {3002, 3003};
+  EXPECT_EQ(FirstBlocked(probe, kPorts), Held(3003));
+  const size_t settle_waits = static_cast<size_t>(
+      kPortSettleTime.InMilliseconds() / kPortSettleInterval.InMilliseconds());
+  EXPECT_EQ(probe.waits.size(), settle_waits);
 }
 
 // A port still held after kPortSettleTime is reported; later ports are

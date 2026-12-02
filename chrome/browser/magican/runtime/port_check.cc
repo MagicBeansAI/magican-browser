@@ -610,7 +610,13 @@ std::optional<BlockedPort> FirstBlockedPortWith(
   base::TimeDelta waited;
   for (size_t i = 0; i < publishes.size(); ++i) {
     const ContainerPublish& publish = publishes[i];
-    PortProbe found = first[i];
+    if (publish.host_port == 0) {
+      continue;
+    }
+    // The first answer is used only while nothing has waited: after a
+    // settle it may be seconds old, and a port taken meanwhile must count.
+    PortProbe found =
+        waited.is_zero() ? first[i] : probe(publish.host_port, publish.address);
     // Only a held port settles; one that turns unknown stops the wait.
     while (found == PortProbe::kHeld && waited < kPortSettleTime) {
       wait(kPortSettleInterval);
