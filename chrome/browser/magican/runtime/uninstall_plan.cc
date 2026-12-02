@@ -50,6 +50,12 @@ bool IsAppBundleName(std::string_view name) {
          base::EndsWith(name, ".app", base::CompareCase::INSENSITIVE_ASCII);
 }
 
+// "run" in any case: APFS is case-insensitive by default, so "RUN" may be
+// the same folder (self s5 r1 m1).
+bool IsRunFolderName(std::string_view name) {
+  return base::EqualsCaseInsensitiveASCII(name, kRunFolder);
+}
+
 // lstat; false when it fails.
 bool LinkStat(const base::FilePath& path, struct stat* info) {
   return lstat(path.value().c_str(), info) == 0;
@@ -136,8 +142,8 @@ bool IsNeverDeleted(const base::FilePath& canonical,
       return true;
     }
   }
-  return canonical.BaseName().value() == kRunFolder ||
-         canonical.DirName().BaseName().value() == kRunFolder;
+  return IsRunFolderName(canonical.BaseName().value()) ||
+         IsRunFolderName(canonical.DirName().BaseName().value());
 }
 
 // The location of `path` itself: its canonical parent and its name. Empty
@@ -226,7 +232,7 @@ bool EmptyDirectory(int dir_fd, bool top, int depth, TreeState& state) {
       }
       continue;
     }
-    if ((top && name == kRunFolder) || IsAppBundleName(name) ||
+    if ((top && IsRunFolderName(name)) || IsAppBundleName(name) ||
         info.st_dev != state.device) {
       ++state.kept;
       emptied = false;

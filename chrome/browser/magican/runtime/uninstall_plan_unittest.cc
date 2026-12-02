@@ -463,6 +463,41 @@ TEST_F(MagicanUninstallPathsTest, NeverDeletedPathsAreRefused) {
   EXPECT_TRUE(base::PathExists(support_.Append("run").Append("settings.sock")));
 }
 
+// Self s5 r1 m1: a case alias of a protected run/ folder, or of a runtime
+// root's, is refused too, by name, path or file identity, and a tree that
+// reaches one keeps it. Only a case-insensitive volume has such aliases.
+TEST_F(MagicanUninstallPathsTest, ACaseAliasOfARunFolderStaysProtected) {
+  if (!base::PathExists(support_.Append("RUN"))) {
+    GTEST_SKIP() << "the volume is case-sensitive";
+  }
+  EXPECT_EQ(ResolveFile(support_.Append("RUN").Append("settings.sock"), roots_)
+                .error(),
+            DeletionRefusal::kNeverDeleted);
+  EXPECT_EQ(ResolveDataDir(support_.Append("Run").value(), roots_).error(),
+            DeletionRefusal::kNeverDeleted);
+
+  const base::FilePath root = home_.Append("Root");
+  const base::FilePath socket =
+      root.Append("run").Append("sessions").Append("one").Append("socket");
+  Write(socket, "");
+  ProtectRuntimeRoot(root, &roots_);
+  const base::FilePath alias = home_.Append("ROOT").Append("RUN");
+  EXPECT_EQ(
+      ResolveDataDir(alias.Append("Sessions").Append("one").value(), roots_)
+          .error(),
+      DeletionRefusal::kNeverDeleted);
+  EXPECT_EQ(ResolveFile(alias.Append("sessions").Append("one").Append("socket"),
+                        roots_)
+                .error(),
+            DeletionRefusal::kNeverDeleted);
+  const auto target = ResolveDataDir(home_.Append("ROOT").value(), roots_);
+  ASSERT_TRUE(target.has_value());
+  const DeletionResult result = Delete(*target, roots_);
+  EXPECT_TRUE(result.ok) << result.error;
+  EXPECT_EQ(result.kept, 1);
+  EXPECT_TRUE(base::PathExists(socket));
+}
+
 TEST_F(MagicanUninstallPathsTest, FilesMustBeUnderHomeAndNotProtected) {
   const base::FilePath marker = support_.Append("desktop-app.quit");
   Write(marker, "quit-from=tray-menu");
