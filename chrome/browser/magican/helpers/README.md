@@ -39,7 +39,10 @@ The signed accessory reads its own microphone, Accessibility, and Screen
 Recording grants. The voice bridge reports those reads through
 `helper.permissions`. The speech child reports speech recognition through
 its own status request. The HUD checks Screen Recording before hiding and
-checks again when it captures the previously frontmost process.
+checks again when it captures the previously frontmost process. The voice
+bundle links the microphone request through a helper-only target. The
+authenticated voice handler checks the active lease and duty before it calls
+that target.
 
 ## Desktop window checkpoint
 

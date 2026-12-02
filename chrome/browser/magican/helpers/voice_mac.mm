@@ -4,7 +4,6 @@
 
 #include "chrome/browser/magican/helpers/voice_mac.h"
 
-#import <AVFoundation/AVFoundation.h>
 #import <Foundation/Foundation.h>
 #include <dispatch/dispatch.h>
 #include <stdint.h>
@@ -34,6 +33,8 @@
 #include "chrome/browser/magican/helpers/speech_executable_mac.h"
 
 #if defined(MAGICAN_HELPER_HAS_VOICE)
+#include "chrome/browser/magican/helpers/microphone_request_mac.h"
+
 extern "C" {
 struct VoiceRuntime;
 VoiceRuntime* magican_voice_create();
@@ -412,16 +413,13 @@ Message VoiceSessionMac::Handle(const Message& request) {
       (*duty_ != Duty::kPlayback)) {
     const auto report = emit_;
     const auto request_lease = lease_;
-    [AVCaptureDevice
-        requestAccessForMediaType:AVMediaTypeAudio
-                completionHandler:^(BOOL granted) {
-                  report.Run(
-                      {Message::Kind::kEvent, 0, "voice.permission",
-                       base::DictValue()
-                           .Set("lease", request_lease)
-                           .Set("target", "microphone")
-                           .Set("status", granted ? "granted" : "missing")});
-                }];
+    RequestMicrophoneAccess(^(bool granted) {
+      report.Run({Message::Kind::kEvent, 0, "voice.permission",
+                  base::DictValue()
+                      .Set("lease", request_lease)
+                      .Set("target", "microphone")
+                      .Set("status", granted ? "granted" : "missing")});
+    });
     return Result(request);
   }
   if (*duty_ == Duty::kSpeech && params.size() == 1) {

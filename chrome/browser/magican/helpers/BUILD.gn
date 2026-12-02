@@ -28,6 +28,15 @@ if (magican_helper_assets_dir != "") {
 }
 
 if (magican_helper_voice_dir != "") {
+  source_set("microphone_permission_request") {
+    visibility = [ ":helper_app" ]
+    sources = [
+      "microphone_request_mac.h",
+      "microphone_request_mac.mm",
+    ]
+    frameworks = [ "AVFoundation.framework" ]
+  }
+
   bundle_data("voice_speech") {
     sources = [ "$magican_helper_voice_dir/magician-macos-speech-helper.bin" ]
     outputs = [ "{{bundle_executable_dir}}/{{source_file_part}}" ]
@@ -140,6 +149,7 @@ mac_app_bundle("helper_app") {
 
   ldflags = []
   if (magican_helper_voice_dir != "") {
+    deps += [ ":microphone_permission_request" ]
     defines = [ "MAGICAN_HELPER_HAS_VOICE" ]
     libs = [
       "$magican_helper_voice_dir/libmagican_helper_voice.a",
