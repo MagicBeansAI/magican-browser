@@ -214,6 +214,7 @@ class InfoBarDelegate {
     PASSWORD_SAVED_INFOBAR_DELEGATE_IOS = 139,
     CONTEXTUAL_CUE_INFOBAR_DELEGATE_IOS = 140,
     MAGICAN_WHATSAPP_CALL_INFOBAR_DELEGATE = 141,
+    MAGICAN_LANE_CLOSING_INFOBAR_DELEGATE = 142,
   };
   // LINT.ThenChange(//tools/metrics/histograms/metadata/browser/enums.xml:InfoBarIdentifier)
 
