@@ -181,16 +181,7 @@ class LaneRegistry {
   LaneAdmission AdmitLane(const std::string& lane,
                           const std::string* token) const;
 
-  // A single-use token for one unscoped connection (SD1 under C: MagicVault
-  // asks Magician per fill). Valid for kUnscopedGrantLifetime from `now`.
-  static constexpr base::TimeDelta kUnscopedGrantLifetime = base::Minutes(1);
-  // At most this many unused unscoped tokens are kept; the oldest goes.
-  static constexpr size_t kMaxUnscopedGrants = 16;
-  std::string GrantUnscoped(base::TimeTicks now);
-  // Spends `token` if it is a live unscoped grant.
-  bool ConsumeUnscoped(std::string_view token, base::TimeTicks now);
-
-  // A single-use fill or viewer token. A separate pool from grantUnscoped.
+  // A single-use fill or viewer token.
   // Empty when `lane` is not granted, and a refusal adds nothing.
   static constexpr base::TimeDelta kFillGrantLifetime = base::Seconds(60);
   static constexpr size_t kMaxFillGrants = 16;
@@ -254,11 +245,6 @@ class LaneRegistry {
   const Lane* FindLane(const std::string& lane) const;
   void AdvanceGrantGeneration(const std::string& lane);
 
-  struct UnscopedGrant {
-    std::string token;
-    base::TimeTicks expires;
-  };
-
   struct FillGrant {
     std::string token;
     std::string lane;
@@ -287,7 +273,6 @@ class LaneRegistry {
   // Granted lanes whose run Magician closed, mapped to the first
   // closeLane's keepTabs. Cleared by GrantLane and RevokeLane.
   std::map<std::string, bool> ended_runs_;
-  std::vector<UnscopedGrant> unscoped_grants_;
   std::vector<FillGrant> fill_grants_;
   // popup -> the opener ClaimPopup saw, and the sequence of that claim.
   std::map<TabKey, PopupEdge> popup_openers_;

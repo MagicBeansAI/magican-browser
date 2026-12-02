@@ -265,29 +265,6 @@ TEST(MagicanLaneRegistryTest, GrantsOutliveTheLanesTabs) {
   EXPECT_EQ(LaneAdmission::kTokenValid, registry.AdmitLane("a", &token));
 }
 
-TEST(MagicanLaneRegistryTest, UnscopedGrantsAreSingleUseAndExpire) {
-  LaneRegistry registry;
-  const base::TimeTicks now = base::TimeTicks() + base::Hours(1);
-  const std::string token = registry.GrantUnscoped(now);
-  EXPECT_FALSE(registry.ConsumeUnscoped("nope", now));
-  EXPECT_TRUE(registry.ConsumeUnscoped(token, now));
-  EXPECT_FALSE(registry.ConsumeUnscoped(token, now));
-
-  const std::string late = registry.GrantUnscoped(now);
-  EXPECT_FALSE(registry.ConsumeUnscoped(
-      late, now + LaneRegistry::kUnscopedGrantLifetime));
-}
-
-TEST(MagicanLaneRegistryTest, UnusedUnscopedGrantsAreBounded) {
-  LaneRegistry registry;
-  const base::TimeTicks now = base::TimeTicks() + base::Hours(1);
-  const std::string first = registry.GrantUnscoped(now);
-  for (size_t i = 0; i < LaneRegistry::kMaxUnscopedGrants; ++i) {
-    registry.GrantUnscoped(now);
-  }
-  EXPECT_FALSE(registry.ConsumeUnscoped(first, now));
-}
-
 // Cookie scope B2: sites committed while owned stay with the lane.
 TEST(MagicanLaneRegistryTest, SitesAreRecordedForOwnedTabsOnly) {
   LaneRegistry registry;
@@ -484,7 +461,6 @@ TEST(MagicanLaneRegistryTest, FillGrantPoolIsSeparateSingleUseAndBounded) {
   // cap check starts from an empty fill pool.
   EXPECT_TRUE(registry.ConsumeFill("a", expired, now));
 
-  const std::string unscoped = registry.GrantUnscoped(now);
   const std::string oldest = registry.GrantFill("a", std::nullopt, now);
   std::string second;
   std::string newest;
@@ -495,17 +471,10 @@ TEST(MagicanLaneRegistryTest, FillGrantPoolIsSeparateSingleUseAndBounded) {
     }
   }
   // One past the cap drops only the oldest. The next one, and the newest,
-  // stay. The unscoped pool is a different list.
-  EXPECT_TRUE(registry.ConsumeUnscoped(unscoped, now));
+  // stay.
   EXPECT_FALSE(registry.ConsumeFill("a", oldest, now));
   EXPECT_TRUE(registry.PeekFill("a", second, now));
   EXPECT_TRUE(registry.ConsumeFill("a", newest, now));
-
-  const std::string fill_kept = registry.GrantFill("a", std::nullopt, now);
-  for (size_t i = 0; i < LaneRegistry::kMaxUnscopedGrants; ++i) {
-    registry.GrantUnscoped(now);
-  }
-  EXPECT_TRUE(registry.ConsumeFill("a", fill_kept, now));
 
   const std::string drop_a = registry.GrantFill("a", std::nullopt, now);
   const std::string drop_b = registry.GrantFill("b", std::nullopt, now);

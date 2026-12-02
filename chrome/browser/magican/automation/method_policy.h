@@ -40,7 +40,6 @@ enum class BrowserLevelAction {
   kUnpinClosedTab,    // Magican.unpinClosedTab.
   kGrantLane,         // Magican.grantLane (contract v1 draft).
   kRevokeLane,        // Magican.revokeLane (contract v1 draft).
-  kGrantUnscoped,     // Magican.grantUnscoped (contract v1 draft).
   kGrantFill,         // Magican.grantFill (contract v1 §4.3b).
   kSetLaneStatus,     // Magican.setLaneStatus (contract v1 §4.5).
   kBindTab,           // Magican.bindTab (contract v1 §4.6).

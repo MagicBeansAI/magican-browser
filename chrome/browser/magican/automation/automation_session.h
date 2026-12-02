@@ -429,7 +429,6 @@ class AutomationSession : public TabChannelClient, public LaneTraceSink {
   // Closes or ungroups tabs an ended run still owns. No second EndRun,
   // status clear, traceEnd or late-popup boundary.
   void SweepEndedRun(const std::string& lane, bool keep_tabs);
-  void GrantUnscoped(int id);
   void GrantFill(int id, const base::DictValue& params);
   // Contract v1 §4.5.
   void SetLaneStatus(int id, const base::DictValue& params);
@@ -476,8 +475,7 @@ class AutomationSession : public TabChannelClient, public LaneTraceSink {
   void ReplyControl(int id, base::expected<base::DictValue, std::string> result);
   // False once the lane's grant no longer covers this connection: the lane
   // was revoked, or granted after this connection said hello without its
-  // token; or, unscoped, Magician started granting unscoped access after
-  // this connection said hello without a token.
+  // token.
   bool LaneAuthorityHolds() const;
 
   void SendBootstrap(const std::string& main_session_id);
