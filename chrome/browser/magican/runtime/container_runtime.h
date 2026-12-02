@@ -268,19 +268,51 @@ ContainerStartResult CheckRunningContainerPorts(ContainerCli& cli,
 // free_ports' refusals: fixed texts, and nothing was signalled.
 inline constexpr char kFreePortsWhileRunningError[] =
     "Nothing was freed: the container is running.";
+inline constexpr char kFreePortsNotStoppedError[] =
+    "Nothing was freed: the container is not stopped.";
 inline constexpr char kFreePortsStateUnknownError[] =
     "Nothing was freed: the container's state could not be read.";
 
+// What a fresh inspect of the managed container lets free_ports do (C1,
+// 2 Dec 20:50; self c1-1530 r2 m1). Stricter than InspectContainer, which
+// keeps Tauri's mapping for every other caller (paused is Stopped, and any
+// non-zero exit is NotFound).
+enum class FreePortsGate {
+  // An explicit exited, created or dead state (Apple container's stopped
+  // too), or a not-found the CLI confirmed in words this code knows.
+  kMayFree,
+  // Running or restarting.
+  kRunning,
+  // An explicit state that is neither: paused, removing or stopping. A
+  // paused container's port forward still listens.
+  kNotStopped,
+  // Anything else: the CLI did not start or timed out, a non-zero exit
+  // without a recognised not-found (the daemon is down, say), output that
+  // does not parse, or a state not named above.
+  kUnknown,
+};
+
+// The gate for `inspect`, the result of InspectArgs(tool, name). A
+// confirmed not-found is, for Docker, a first stderr line that is exactly
+// "Error: No such object: <name>", "Error: No such container: <name>" or
+// "Error response from daemon: No such container: <name>"; for Apple
+// container, a reply that is an empty JSON array, or a first stderr line
+// starting "Error: notFound". Only the gate comes back: nothing of the
+// output is kept, logged or returned.
+FreePortsGate FreePortsGateFor(ContainerTool tool,
+                               std::string_view name,
+                               const ToolResult& inspect);
+
 // free_ports (commands.rs:1634-1653) with the managed container `name`
-// re-checked right before anything is signalled (self c1-1530 r1 I1): the
-// page's last port check can be minutes old, and a container running now
-// may be what holds the ports. Running or restarting is
-// kFreePortsWhileRunningError, an inspect that fails is
-// kFreePortsStateUnknownError: nothing is signalled. Only a stopped or
-// missing container lets `ports.Free(conflicts)` run, which keeps its own
-// never-kill rules (FreeConflictsWith, MayKill). `cli` is null when no
+// re-checked right before anything is signalled (self c1-1530 r1 I1, r2
+// m1): the page's last port check can be minutes old, and a container
+// running or paused now may be what holds the ports. Only kMayFree lets
+// `ports.Free(conflicts)` run, which keeps its own never-kill rules
+// (FreeConflictsWith, MayKill). kRunning is kFreePortsWhileRunningError,
+// kNotStopped kFreePortsNotStoppedError and kUnknown
+// kFreePortsStateUnknownError: nothing is signalled. `cli` is null when no
 // container CLI is installed, and an empty `name` names no container: no
-// managed container can run then. Blocking.
+// managed container can exist then, and Free runs. Blocking.
 base::expected<std::vector<uint16_t>, std::string> FreePortsUnlessContainerRuns(
     ContainerCli* cli,
     std::string_view name,

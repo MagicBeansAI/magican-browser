@@ -792,8 +792,10 @@ TEST(MagicanContainerRuntime, FreePortsSignalsNothingWhileOurContainerRuns) {
     ASSERT_EQ(cli.calls().size(), 1u);
     EXPECT_EQ(cli.calls()[0].front(), "inspect");
   }
-  // Stopped or missing: Free runs, with its own never-kill rules.
-  for (const ToolResult& answer : {Exited(0, "exited|img|x"), Exited(1)}) {
+  // Exited, or confirmed missing: Free runs, with its own never-kill rules.
+  for (const ToolResult& answer :
+       {Exited(0, "exited|img|x"),
+        Exited(1, "", "Error: No such object: magician")}) {
     FakeCli cli(ContainerTool::kDocker, {answer});
     FakePorts ports({}, {3003});
     EXPECT_EQ(FreePortsUnlessContainerRuns(&cli, "magician", ports, last_check),
@@ -811,6 +813,113 @@ TEST(MagicanContainerRuntime, FreePortsSignalsNothingWhileOurContainerRuns) {
   EXPECT_TRUE(FreePortsUnlessContainerRuns(&unused, "", no_name, last_check)
                   .has_value());
   EXPECT_TRUE(unused.calls().empty());
+}
+
+// C1, 2 Dec 20:50 (self c1-1530 r2 m1): Free runs only on an explicit
+// exited, created or dead state, or a confirmed not-found. A paused
+// container (its forward still listens), a daemon that does not answer or
+// a state nobody named signals nothing.
+TEST(MagicanContainerRuntime,
+     FreePortsSignalsOnlyForAStoppedOrMissingContainer) {
+  const PortConflicts last_check = {HeldBy(3002, 11)};
+  for (const auto& [answer, error] :
+       std::initializer_list<std::pair<ToolResult, const char*>>{
+           {Exited(0, "paused|img|x"), kFreePortsNotStoppedError},
+           {Exited(0, "removing|img|x"), kFreePortsNotStoppedError},
+           {Exited(1, "",
+                   "Cannot connect to the Docker daemon at "
+                   "unix:///var/run/docker.sock. Is the docker daemon "
+                   "running?"),
+            kFreePortsStateUnknownError},
+           {Exited(1), kFreePortsStateUnknownError},
+           {Exited(0, ""), kFreePortsStateUnknownError},
+       }) {
+    FakeCli cli(ContainerTool::kDocker, {answer});
+    FakePorts ports({}, {});
+    EXPECT_EQ(FreePortsUnlessContainerRuns(&cli, "magician", ports, last_check),
+              base::unexpected(std::string(error)));
+    EXPECT_TRUE(ports.freed_ports.empty());
+  }
+  for (const ToolResult& answer :
+       {Exited(0, "created|img|x"), Exited(0, "dead|img|x"),
+        Exited(1, "",
+               "Error response from daemon: No such container: "
+               "magician")}) {
+    FakeCli cli(ContainerTool::kDocker, {answer});
+    FakePorts ports({}, {});
+    EXPECT_TRUE(
+        FreePortsUnlessContainerRuns(&cli, "magician", ports, last_check)
+            .has_value());
+    EXPECT_EQ(ports.freed_ports, (std::vector<uint16_t>{3002}));
+  }
+}
+
+TEST(MagicanContainerRuntime, FreePortsGateReadsOnlyExplicitAnswers) {
+  struct Case {
+    ContainerTool tool;
+    ToolResult inspect;
+    FreePortsGate gate;
+  };
+  ToolResult unlaunched;
+  ToolResult hung = Exited(-1, "exited|img|x");
+  hung.timed_out = true;
+  constexpr ContainerTool kDocker = ContainerTool::kDocker;
+  constexpr ContainerTool kApple = ContainerTool::kAppleContainer;
+  const std::vector<Case> cases = {
+      {kDocker, Exited(0, "exited|img|x"), FreePortsGate::kMayFree},
+      {kDocker, Exited(0, " created |img"), FreePortsGate::kMayFree},
+      {kDocker, Exited(0, "dead"), FreePortsGate::kMayFree},
+      {kDocker, Exited(0, "running|img|x"), FreePortsGate::kRunning},
+      {kDocker, Exited(0, "restarting|img|x"), FreePortsGate::kRunning},
+      {kDocker, Exited(0, "paused|img|x"), FreePortsGate::kNotStopped},
+      {kDocker, Exited(0, "removing|img|x"), FreePortsGate::kNotStopped},
+      // Docker has no "stopped"; an unknown or empty state is not one.
+      {kDocker, Exited(0, "stopped|img|x"), FreePortsGate::kUnknown},
+      {kDocker, Exited(0, "frozen|img|x"), FreePortsGate::kUnknown},
+      {kDocker, Exited(0, "|img|x"), FreePortsGate::kUnknown},
+      {kDocker, unlaunched, FreePortsGate::kUnknown},
+      {kDocker, hung, FreePortsGate::kUnknown},
+      // Only Docker's own words for this very name confirm a missing one.
+      {kDocker, Exited(1, "", "Error: No such object: magician"),
+       FreePortsGate::kMayFree},
+      {kDocker, Exited(1, "", "Error: No such container: magician"),
+       FreePortsGate::kMayFree},
+      {kDocker, Exited(1, "", "Error: No such object: magician2"),
+       FreePortsGate::kUnknown},
+      {kDocker, Exited(1, "Error: No such object: magician", ""),
+       FreePortsGate::kUnknown},
+      {kDocker,
+       Exited(1, "", "error during connect: Error: No such object: magician"),
+       FreePortsGate::kUnknown},
+      {kDocker, Exited(1), FreePortsGate::kUnknown},
+      // Apple container.
+      {kApple, Exited(0, R"([{"status":"stopped"}])"), FreePortsGate::kMayFree},
+      {kApple, Exited(0, R"({"status":{"state":"exited"}})"),
+       FreePortsGate::kMayFree},
+      {kApple, Exited(0, "[]"), FreePortsGate::kMayFree},
+      {kApple, Exited(0, R"([{"status":"running"}])"), FreePortsGate::kRunning},
+      {kApple, Exited(0, R"([{"status":"stopping"}])"),
+       FreePortsGate::kNotStopped},
+      {kApple, Exited(0, R"([{"status":"unknown"}])"), FreePortsGate::kUnknown},
+      {kApple, Exited(0, "[{}]"), FreePortsGate::kUnknown},
+      {kApple, Exited(0, "{}"), FreePortsGate::kUnknown},
+      {kApple, Exited(0, "not json"), FreePortsGate::kUnknown},
+      {kApple,
+       Exited(1, "", R"(Error: notFound: "container magician not found")"),
+       FreePortsGate::kMayFree},
+      {kApple, Exited(1, "", "Error: interrupted: XPC connection error"),
+       FreePortsGate::kUnknown},
+      {kApple, unlaunched, FreePortsGate::kUnknown},
+  };
+  for (size_t i = 0; i < cases.size(); ++i) {
+    EXPECT_EQ(FreePortsGateFor(cases[i].tool, "magician", cases[i].inspect),
+              cases[i].gate)
+        << i;
+  }
+  // An empty name confirms nothing.
+  EXPECT_EQ(
+      FreePortsGateFor(kDocker, "", Exited(1, "", "Error: No such object: ")),
+      FreePortsGate::kUnknown);
 }
 
 TEST(MagicanContainerRuntime, StopRunsStop) {

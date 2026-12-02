@@ -48,6 +48,60 @@ const std::string* StringAt(const base::Value& value,
   return current->is_string() ? &current->GetString() : nullptr;
 }
 
+// The first `|` field of `docker inspect --format`'s output, trimmed.
+std::string_view DockerStateOf(std::string_view out) {
+  const std::string_view trimmed =
+      base::TrimWhitespaceASCII(out, base::TRIM_ALL);
+  return base::TrimWhitespaceASCII(trimmed.substr(0, trimmed.find('|')),
+                                   base::TRIM_ALL);
+}
+
+// The first status path of an Apple inspect item that is a string
+// (apple.rs:423-440), or null.
+const std::string* AppleStateOf(const base::Value& item) {
+  const std::string* raw = StringAt(item, {"status", "state"});
+  if (!raw) {
+    raw = StringAt(item, {"status"});
+  }
+  if (!raw) {
+    raw = StringAt(item, {"State", "Status"});
+  }
+  if (!raw) {
+    raw = StringAt(item, {"state", "status"});
+  }
+  return raw;
+}
+
+// Docker's own words for a missing container or object, each followed by
+// the name inspected (self c1-1530 r2 m1).
+constexpr auto kDockerNotFoundPrefixes = std::to_array<std::string_view>({
+    "Error: No such object: ",
+    "Error: No such container: ",
+    "Error response from daemon: No such container: ",
+});
+
+// Apple container's error code for a missing container, as its CLI prints
+// a ContainerizationError (unverified on a real machine).
+constexpr char kAppleNotFoundPrefix[] = "Error: notFound";
+
+// The free_ports gate for one state the CLI named. Apple container calls
+// an exited container stopped (ParseAppleInspect); Docker has no such
+// state.
+FreePortsGate FreePortsGateForState(ContainerTool tool,
+                                    std::string_view state) {
+  if (state == "exited" || state == "created" || state == "dead" ||
+      (tool == ContainerTool::kAppleContainer && state == "stopped")) {
+    return FreePortsGate::kMayFree;
+  }
+  if (state == "running" || state == "restarting") {
+    return FreePortsGate::kRunning;
+  }
+  if (state == "paused" || state == "removing" || state == "stopping") {
+    return FreePortsGate::kNotStopped;
+  }
+  return FreePortsGate::kUnknown;
+}
+
 bool StatIs(const base::FilePath& path, bool executable) {
   struct stat info = {};
   if (stat(path.value().c_str(), &info) != 0 || !S_ISREG(info.st_mode)) {
@@ -198,10 +252,7 @@ std::vector<std::string> HostRelayArgs(std::string_view name,
 }
 
 ContainerStatus ParseDockerInspect(std::string_view out) {
-  const std::string_view trimmed =
-      base::TrimWhitespaceASCII(out, base::TRIM_ALL);
-  const std::string_view state = base::TrimWhitespaceASCII(
-      trimmed.substr(0, trimmed.find('|')), base::TRIM_ALL);
+  const std::string_view state = DockerStateOf(out);
   if (state == "running") {
     return ContainerStatus::kRunning;
   }
@@ -224,16 +275,7 @@ base::expected<ContainerStatus, std::string> ParseAppleInspect(
   if (json->is_list() && !json->GetList().empty()) {
     item = &json->GetList().front();
   }
-  const std::string* raw = StringAt(*item, {"status", "state"});
-  if (!raw) {
-    raw = StringAt(*item, {"status"});
-  }
-  if (!raw) {
-    raw = StringAt(*item, {"State", "Status"});
-  }
-  if (!raw) {
-    raw = StringAt(*item, {"state", "status"});
-  }
+  const std::string* raw = AppleStateOf(*item);
   const std::string_view state = raw ? std::string_view(*raw) : "";
   if (state == "running") {
     return ContainerStatus::kRunning;
@@ -661,20 +703,63 @@ ContainerStartResult CheckRunningContainerPorts(ContainerCli& cli,
   NOTREACHED();
 }
 
+FreePortsGate FreePortsGateFor(ContainerTool tool,
+                               std::string_view name,
+                               const ToolResult& inspect) {
+  if (!inspect.launched || inspect.timed_out) {
+    return FreePortsGate::kUnknown;
+  }
+  if (inspect.exit_code != 0) {
+    const std::string_view line = FirstLine(inspect.err);
+    if (tool == ContainerTool::kDocker) {
+      for (std::string_view prefix : kDockerNotFoundPrefixes) {
+        if (!name.empty() && line == base::StrCat({prefix, name})) {
+          return FreePortsGate::kMayFree;
+        }
+      }
+      return FreePortsGate::kUnknown;
+    }
+    return line.starts_with(kAppleNotFoundPrefix) ? FreePortsGate::kMayFree
+                                                  : FreePortsGate::kUnknown;
+  }
+  if (tool == ContainerTool::kDocker) {
+    return FreePortsGateForState(tool, DockerStateOf(inspect.out));
+  }
+  const std::optional<base::Value> json =
+      base::JSONReader::Read(inspect.out, base::JSON_PARSE_RFC);
+  if (!json) {
+    return FreePortsGate::kUnknown;
+  }
+  const base::Value* item = &*json;
+  if (json->is_list()) {
+    // `container inspect` lists the containers it found: none is a
+    // confirmed not-found.
+    if (json->GetList().empty()) {
+      return FreePortsGate::kMayFree;
+    }
+    item = &json->GetList().front();
+  }
+  const std::string* state = AppleStateOf(*item);
+  return state ? FreePortsGateForState(tool, *state) : FreePortsGate::kUnknown;
+}
+
 base::expected<std::vector<uint16_t>, std::string> FreePortsUnlessContainerRuns(
     ContainerCli* cli,
     std::string_view name,
     PortOps& ports,
     base::span<const PortConflict> conflicts) {
   if (cli && !name.empty()) {
-    const base::expected<ContainerStatus, std::string> status =
-        InspectContainer(*cli, name);
-    if (!status.has_value()) {
-      return base::unexpected(std::string(kFreePortsStateUnknownError));
-    }
-    if (*status == ContainerStatus::kRunning ||
-        *status == ContainerStatus::kRestarting) {
-      return base::unexpected(std::string(kFreePortsWhileRunningError));
+    const ToolResult inspect =
+        cli->Run(InspectArgs(cli->tool(), name), kInspectTimeout);
+    switch (FreePortsGateFor(cli->tool(), name, inspect)) {
+      case FreePortsGate::kMayFree:
+        break;
+      case FreePortsGate::kRunning:
+        return base::unexpected(std::string(kFreePortsWhileRunningError));
+      case FreePortsGate::kNotStopped:
+        return base::unexpected(std::string(kFreePortsNotStoppedError));
+      case FreePortsGate::kUnknown:
+        return base::unexpected(std::string(kFreePortsStateUnknownError));
     }
   }
   return ports.Free(conflicts);
