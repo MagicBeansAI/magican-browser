@@ -357,8 +357,11 @@ void ExecuteContainerSetup(const Context& context,
     // A port the probe cannot check (C1, 3 Dec 00:05) would fail the
     // pre-flight after the rm: a replace is refused before anything is
     // staged, stopped or removed, so the old container stays. No settle:
-    // it may hold the ports.
-    if (will_replace) {
+    // it may hold the ports. A create alone is refused here too, before
+    // [api_keys] is read and the create staged, which may run the keyring
+    // and writes an env-file holding the keys (X3 x3fix-eacces r1 m1); its
+    // pre-flight below would refuse the same port.
+    if (will_replace || status == ContainerStatus::kNotFound) {
       SystemPortOps ports;
       if (const std::optional<uint16_t> unknown = ports.FirstUnknown(
               ContainerPublishes(next.magician_port, next.magicutor_port))) {
