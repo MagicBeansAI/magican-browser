@@ -46,6 +46,8 @@ if (magican_helper_voice_dir != "") {
 
 source_set("ipc") {
   sources = [
+    "assist_bridge.cc",
+    "assist_bridge.h",
     "host_speech_protocol.h",
     "socket.cc",
     "socket.h",
@@ -63,6 +65,8 @@ source_set("ipc") {
 
 source_set("supervisor") {
   sources = [
+    "assist_generate.cc",
+    "assist_generate.h",
     "capture_upload.cc",
     "capture_upload.h",
     "checkpoint_capture_stage.cc",
@@ -86,8 +90,13 @@ source_set("supervisor") {
   ]
   deps = [
     ":ipc",
+    "//chrome/browser/magican/common:contextual_assist_target",
     "//chrome/browser/magican/credential",
+    "//chrome/browser/magican/menus",
     "//chrome/browser/magican/settings",
+    "//chrome/browser/profiles:profile",
+    "//chrome/browser/profiles:profile_manager",
+    "//content/public/browser",
     "//crypto",
     "//url",
   ]
@@ -97,6 +106,19 @@ source_set("supervisor") {
     "CoreGraphics.framework",
     "Foundation.framework",
   ]
+}
+
+source_set("surface_panel") {
+  # mac_app_bundle forwards deps to the generated executable.
+  visibility = [
+    ":helper_app_executable",
+    ":unit_tests",
+  ]
+  sources = [
+    "surface_panel_mac.h",
+    "surface_panel_mac.mm",
+  ]
+  frameworks = [ "AppKit.framework" ]
 }
 
 mac_app_bundle("helper_app") {
@@ -122,6 +144,7 @@ mac_app_bundle("helper_app") {
     "//chrome/browser/magican/host:route_process",
     "//url",
   ]
+  deps += [ ":surface_panel" ]
   frameworks = [
     "AppKit.framework",
     "ApplicationServices.framework",
@@ -178,6 +201,7 @@ bundle_data("bundle_data") {
 source_set("unit_tests") {
   testonly = true
   sources = [
+    "assist_bridge_unittest.cc",
     "voice_broker_unittest.cc",
     "voice_checkpoint_unittest.cc",
     "wire_unittest.cc",
@@ -185,6 +209,14 @@ source_set("unit_tests") {
   deps = [
     ":ipc",
     ":supervisor",
+    "//base/test:test_support",
+    "//content/test:test_support",
     "//testing/gtest",
+  ]
+
+  sources += [ "surface_panel_mac_unittest.mm" ]
+  deps += [
+    ":surface_panel",
+    "//ui/base:test_support",
   ]
 }

@@ -99,7 +99,28 @@ label. The helper releases all windows on session loss.
 
 The signed checkpoint covers loaded pages, wrong-label and wrong-origin
 rejection, native levels and focus, stale leases, mixed-scale displays,
-region cancellation, and shutdown with a blackboard open.
+region cancellation, and shutdown with a blackboard open. For Assist, expand
+the chip and open the menu from the browser, then select Generate in the
+expanded menu while the browser stays frontmost and its source window stays
+key. Clicking an editable guidance field gives the non-activating panel
+keyboard focus for text entry. Verify that leaving the field or closing the
+panel returns keyboard focus.
+
+The signed Assist surface sends the selected Generate action over the helper
+channel. The browser's context menu pins the foreground tab and the clicked
+frame before it opens the helper. The host open redeems a one-time browser
+token and attaches the verified menu state and selected or field text to the
+helper presentation. Ask Magican about this page can pin a document without
+selection or a focused field. Generate rechecks the pinned document and uses
+the selected engine's catalog to decide whether to capture a screenshot
+through Gap 7. The browser submits the writing request with the current
+engine session and returns its result to the same presentation. Closing the
+menu or disconnecting the helper invalidates the presentation.
+
+At the signed checkpoint, rewrite a selection in a child frame, shorten text
+in a field, and summarize a page with nothing selected. Confirm that
+navigating the clicked frame or switching to an unrelated app before
+Generate refuses the request.
 
 ## Draw and HUD capture checkpoint
 

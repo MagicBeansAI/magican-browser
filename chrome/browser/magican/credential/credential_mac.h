@@ -26,6 +26,9 @@ std::unique_ptr<FetchTransport> CreateUrlSessionTransport();
 // A direct session for a caller that has verified a literal loopback origin.
 std::unique_ptr<FetchTransport> CreateDirectLoopbackUrlSessionTransport();
 std::unique_ptr<FetchTransport> CreateUrlSessionTransport(bool direct);
+// The contextual-writing service may wait for a model response. Keep the
+// ordinary credential broker budget unchanged.
+std::unique_ptr<FetchTransport> CreateUrlSessionTransportForAssist();
 std::unique_ptr<TccStatusSource> CreateMacTccStatus();
 
 // Login-keychain generic password. `allow_ui` false must not prompt.

@@ -25,6 +25,27 @@
     }
   };
 
+  if (label === 'contextual-assist') {
+    const isTextField = target => target instanceof HTMLTextAreaElement ||
+        (target instanceof HTMLInputElement && target.type === 'text');
+    const setTextInput = editing => {
+      void invoke('set_contextual_assist_text_input', {editing})
+          .catch(() => {});
+    };
+    document.addEventListener('click', event => {
+      if (event.isTrusted) {
+        const target = event.target;
+        setTextInput(
+            isTextField(target) && !target.disabled && !target.readOnly);
+      }
+    }, {capture: true});
+    document.addEventListener('focusout', event => {
+      if (isTextField(event.target) && !isTextField(event.relatedTarget)) {
+        setTextInput(false);
+      }
+    }, {capture: true});
+  }
+
   Object.defineProperties(window, {
     isTauri: {value: true},
     __TAURI_INTERNALS__: {

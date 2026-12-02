@@ -82,6 +82,11 @@ void MagicanMenuObserver::InitMenu(const content::ContextMenuParams& params) {
   if (!ask && !ask_page && !notes) {
     return;
   }
+  if (ask || ask_page) {
+    if (auto* frame = proxy_->GetRenderFrameHost()) {
+      ask_document_ = frame->GetWeakDocumentPtr();
+    }
+  }
   // Extension items start after a separator too.
   proxy_->AddSeparator();
   if (ask) {
@@ -119,6 +124,7 @@ void MagicanMenuObserver::ExecuteCommand(int command_id) {
   }
   MenuClick click;
   click.selection_text = params_->selection_text;
+  click.document = ask_document_;
   click.editable = params_->is_editable;
   click.page_url = params_->page_url;
   click.frame_url = params_->frame_url;

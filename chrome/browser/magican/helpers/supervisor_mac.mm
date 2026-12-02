@@ -47,6 +47,7 @@
 #include "base/time/time.h"
 #include "base/timer/timer.h"
 #include "base/uuid.h"
+#include "chrome/browser/magican/helpers/assist_generate.h"
 #include "chrome/browser/magican/helpers/capture_upload.h"
 #include "chrome/browser/magican/helpers/checkpoint_capture_stage.h"
 #include "chrome/browser/magican/helpers/desktop_duties.h"
@@ -160,6 +161,11 @@ void DispatchEvent(const Message& message,
                    CaptureUpload* capture = nullptr) {
   if (capture && message.name == "hud.capture.chunk") {
     capture->OnChunk(message.payload);
+    return;
+  }
+  if (message.name == kAssistGenerate || message.name == kAssistDismiss) {
+    DispatchDesktopAssistEvent(message,
+                               base::BindOnce(&RunBrowserAssistGenerate));
     return;
   }
   if (message.name == "desktop.shell.request") {

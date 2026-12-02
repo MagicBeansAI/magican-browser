@@ -240,7 +240,8 @@ namespace {
 
 class UrlSessionTransport : public FetchTransport {
  public:
-  explicit UrlSessionTransport(bool direct) : direct_(direct) {}
+  explicit UrlSessionTransport(bool direct, base::TimeDelta budget = kFetchBudget)
+      : direct_(direct), budget_(budget) {}
 
   base::expected<InboundHttp, std::string> Send(
       const OutboundHttp& outbound) override {
@@ -251,7 +252,7 @@ class UrlSessionTransport : public FetchTransport {
       }
       NSMutableURLRequest* request = [NSMutableURLRequest requestWithURL:url];
       request.HTTPMethod = base::SysUTF8ToNSString(outbound.method);
-      request.timeoutInterval = kFetchBudget.InSecondsF();
+      request.timeoutInterval = budget_.InSecondsF();
       request.HTTPShouldHandleCookies = NO;
       request.cachePolicy = NSURLRequestReloadIgnoringLocalCacheData;
       for (const auto& [name, value] : outbound.headers) {
@@ -270,17 +271,8 @@ class UrlSessionTransport : public FetchTransport {
           [[MagicanCredentialFetchDelegate alloc] initWithState:state];
       NSURLSessionConfiguration* config =
           [NSURLSessionConfiguration ephemeralSessionConfiguration];
-      if (direct_) {
-        config.connectionProxyDictionary = @{
-          @"HTTPEnable" : @NO,
-          @"HTTPSEnable" : @NO,
-          @"SOCKSEnable" : @NO,
-          @"ProxyAutoConfigEnable" : @NO,
-          @"ProxyAutoDiscoveryEnable" : @NO,
-        };
-      }
-      config.timeoutIntervalForRequest = kFetchBudget.InSecondsF();
-      config.timeoutIntervalForResource = kFetchBudget.InSecondsF();
+      config.timeoutIntervalForRequest = budget_.InSecondsF();
+      config.timeoutIntervalForResource = budget_.InSecondsF();
       config.HTTPShouldSetCookies = NO;
       config.HTTPCookieAcceptPolicy = NSHTTPCookieAcceptPolicyNever;
       config.URLCache = nil;
@@ -301,8 +293,7 @@ class UrlSessionTransport : public FetchTransport {
                                                        delegateQueue:queue];
       NSURLSessionDataTask* task = [session dataTaskWithRequest:request];
       [task resume];
-      const bool signaled =
-          state->done.TimedWait(kFetchBudget + base::Seconds(5));
+      const bool signaled = state->done.TimedWait(budget_ + base::Seconds(5));
       InboundHttp inbound;
       bool failed = false;
       bool too_large = false;
@@ -332,6 +323,7 @@ class UrlSessionTransport : public FetchTransport {
 
  private:
   const bool direct_;
+  const base::TimeDelta budget_;
 };
 
 std::string MicrophoneWord() {
@@ -599,6 +591,10 @@ std::unique_ptr<FetchTransport> CreateUrlSessionTransport(bool direct) {
 
 std::unique_ptr<FetchTransport> CreateDirectLoopbackUrlSessionTransport() {
   return std::make_unique<UrlSessionTransport>(/*direct=*/true);
+}
+
+std::unique_ptr<FetchTransport> CreateUrlSessionTransportForAssist() {
+  return std::make_unique<UrlSessionTransport>(/*direct=*/false, base::Minutes(3));
 }
 
 std::unique_ptr<TccStatusSource> CreateMacTccStatus() {

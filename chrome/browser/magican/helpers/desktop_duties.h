@@ -15,6 +15,7 @@
 #include "base/memory/ref_counted.h"
 #include "base/synchronization/lock.h"
 #include "base/time/time.h"
+#include "chrome/browser/magican/helpers/assist_bridge.h"
 #include "chrome/browser/magican/helpers/wire.h"
 
 namespace magican::helpers {
@@ -43,6 +44,7 @@ using PublishPendingApprovalCount = base::RepeatingCallback<bool(int)>;
 void RegisterDesktopShell(OpenDesktopPath open,
                           PublishPendingApprovalCount count);
 void DispatchDesktopShellRequest(const base::DictValue& request);
+void DispatchDesktopAssistEvent(const Message& event, AssistRun run);
 
 // Browser-only stage adapter. It takes an already captured PNG and the
 // existing /screen/capture metadata. The selected engine and credentials are
@@ -80,6 +82,13 @@ class DesktopDutyQueue : public base::RefCountedThreadSafe<DesktopDutyQueue> {
     return notify ? notify_lease_ : orb_lease_;
   }
   void Disconnect();
+  std::string BeginAssistPresentation();
+  bool InstallAssistProbe(std::string_view presentation,
+                          std::optional<base::DictValue> probe);
+  bool IsAssistCurrent(std::string_view presentation);
+  std::optional<base::DictValue> TakeAssistRequest(const Message& event);
+  void FinishAssistRequest(std::string_view presentation);
+  void DismissAssist(std::string_view presentation);
 
  private:
   friend class base::RefCountedThreadSafe<DesktopDutyQueue>;
@@ -91,6 +100,9 @@ class DesktopDutyQueue : public base::RefCountedThreadSafe<DesktopDutyQueue> {
   const std::string notify_lease_;
   base::Lock lock_;
   bool connected_ GUARDED_BY(lock_) = true;
+  std::string assist_presentation_ GUARDED_BY(lock_);
+  std::optional<base::DictValue> assist_probe_ GUARDED_BY(lock_);
+  bool assist_busy_ GUARDED_BY(lock_) = false;
   std::deque<DesktopRequest> requests_ GUARDED_BY(lock_);
 };
 
