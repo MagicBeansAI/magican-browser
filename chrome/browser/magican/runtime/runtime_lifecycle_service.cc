@@ -26,8 +26,10 @@
 #include "base/time/time.h"
 #include "chrome/browser/magican/runtime/activation_restart.h"
 #include "chrome/browser/magican/runtime/container_runtime.h"
+#include "chrome/browser/magican/runtime/image_update.h"
 #include "chrome/browser/magican/runtime/launch_agent_mac.h"
 #include "chrome/browser/magican/runtime/lifecycle_owner.h"
+#include "chrome/browser/magican/runtime/registry_digest_fetch.h"
 #include "chrome/browser/magican/runtime/runtime_facts.h"
 #include "chrome/browser/magican/runtime/runtime_paths.h"
 #include "chrome/browser/magican/runtime/runtime_status.h"
@@ -262,6 +264,7 @@ Reply RunNativeCommand(LifecycleCommand command, const base::FilePath& home) {
     case LifecycleCommand::kApproveSetup:
     case LifecycleCommand::kFinishSetup:
     case LifecycleCommand::kActivateOnboarding:
+    case LifecycleCommand::kCheckForUpdates:
       break;
   }
   NOTREACHED();
@@ -293,6 +296,7 @@ Reply RunContainerCommand(LifecycleCommand command,
     case LifecycleCommand::kApproveSetup:
     case LifecycleCommand::kFinishSetup:
     case LifecycleCommand::kActivateOnboarding:
+    case LifecycleCommand::kCheckForUpdates:
       break;
   }
   NOTREACHED();
@@ -313,6 +317,61 @@ Reply RunActivationRestart(const RuntimeFacts& facts) {
       ManagedBackendFor(facts.config, facts.installed_by_desktop), launchctl,
       geteuid(), LaunchAgentPlistPath(facts.home), cli ? &*cli : nullptr,
       facts.config.container_name));
+}
+
+// check_for_updates' blocking half (commands.rs:1930-1942,
+// updater.rs:37-40): whether Tauri would hold a container runtime, the local
+// digest and, for Docker, the remote one. Every failure is "", as Tauri's
+// unwrap_or_default.
+struct UpdateFacts {
+  bool has_runtime = false;
+  std::string image;
+  std::string local_digest;
+  // Set for Docker, whose CLI asks the registry itself.
+  std::optional<std::string> remote_digest;
+};
+
+UpdateFacts ReadUpdateFacts() {
+  base::ScopedBlockingCall blocking(FROM_HERE, base::BlockingType::MAY_BLOCK);
+  UpdateFacts update;
+  const RuntimeFacts facts = ReadRuntimeFacts();
+  update.has_runtime = HasContainerRuntime(
+      facts.config, facts.config_file_exists, facts.env_manage);
+  if (!update.has_runtime) {
+    return update;
+  }
+  update.image = facts.config.container_image;
+  const ContainerTool tool = DetectContainerTool();
+  SystemContainerCli cli(tool, ResolveToolProgram(tool));
+  if (tool == ContainerTool::kDocker) {
+    const ToolResult local =
+        cli.Run(DockerImageDigestArgs(update.image), kInspectTimeout);
+    if (local.success()) {
+      update.local_digest = DockerLocalDigest(local.out);
+    }
+    const ToolResult remote = cli.Run(DockerManifestInspectArgs(update.image),
+                                      kContainerCommandTimeout);
+    update.remote_digest =
+        remote.success()
+            ? DockerManifestDigest(remote.out).value_or(std::string())
+            : std::string();
+    return update;
+  }
+  const ToolResult local =
+      cli.Run(AppleImageInspectArgs(update.image), kInspectTimeout);
+  if (local.success()) {
+    update.local_digest = AppleImageDigest(local.out).value_or(std::string());
+  }
+  return update;
+}
+
+void UnpackUpdateFacts(
+    base::OnceCallback<
+        void(bool, std::string, std::string, std::optional<std::string>)> next,
+    UpdateFacts facts) {
+  std::move(next).Run(facts.has_runtime, std::move(facts.image),
+                      std::move(facts.local_digest),
+                      std::move(facts.remote_digest));
 }
 
 // The per-user lease for one mutation (X1 r1 I3), on the lifecycle
@@ -425,6 +484,20 @@ void RuntimeLifecycleService::Run(
         port_check_reads_.Abandon();
       }
       return;
+    case LifecycleCommand::kCheckForUpdates:
+      if (!update_reads_.Join(std::move(callback))) {
+        return;
+      }
+      if (!base::ThreadPool::PostTaskAndReplyWithResult(
+              FROM_HERE, kBlockingTraits, base::BindOnce(&ReadUpdateFacts),
+              base::BindOnce(
+                  &UnpackUpdateFacts,
+                  base::BindOnce(&RuntimeLifecycleService::OnUpdateFacts,
+                                 weak_factory_.GetWeakPtr(),
+                                 std::move(url_loader_factory))))) {
+        update_reads_.Abandon();
+      }
+      return;
     case LifecycleCommand::kGetSetupOptions:
     case LifecycleCommand::kApplySetupSelection:
     case LifecycleCommand::kApproveSetup:
@@ -534,6 +607,52 @@ void RuntimeLifecycleService::OnStatusRead(Reply reply) {
 void RuntimeLifecycleService::OnPortCheckRead(Reply reply) {
   DCHECK_CALLED_ON_VALID_SEQUENCE(sequence_checker_);
   port_check_reads_.Finish(reply);
+}
+
+void RuntimeLifecycleService::OnUpdateFacts(
+    Factory factory,
+    bool has_runtime,
+    std::string image,
+    std::string local_digest,
+    std::optional<std::string> remote_digest) {
+  DCHECK_CALLED_ON_VALID_SEQUENCE(sequence_checker_);
+  if (!has_runtime) {
+    update_reads_.Finish(Reply(base::unexpected(kNoRuntime)));
+    return;
+  }
+  if (remote_digest) {
+    OnRemoteDigest(std::move(image), std::move(local_digest),
+                   std::move(*remote_digest));
+    return;
+  }
+  // remote_oci_digest (apple.rs:669-674): an image reference that does not
+  // parse has no remote digest, and a pinned digest is its own.
+  base::expected<OciImageRef, std::string> ref = ParseOciImageRef(image);
+  if (!ref.has_value() || ref->reference.starts_with("sha256:")) {
+    std::string pinned = ref.has_value() ? ref->reference : std::string();
+    OnRemoteDigest(std::move(image), std::move(local_digest),
+                   std::move(pinned));
+    return;
+  }
+  DCHECK(!registry_fetch_);
+  registry_fetch_ = std::make_unique<RegistryDigestFetch>(
+      std::move(factory), std::move(*ref),
+      base::BindOnce(&RuntimeLifecycleService::OnRemoteDigest,
+                     weak_factory_.GetWeakPtr(), image, local_digest));
+  registry_fetch_->Start();
+}
+
+void RuntimeLifecycleService::OnRemoteDigest(std::string image,
+                                             std::string local_digest,
+                                             std::string remote_digest) {
+  DCHECK_CALLED_ON_VALID_SEQUENCE(sequence_checker_);
+  if (registry_fetch_) {
+    // It is still on the stack.
+    base::SequencedTaskRunner::GetCurrentDefault()->DeleteSoon(
+        FROM_HERE, std::move(registry_fetch_));
+  }
+  update_reads_.Finish(Reply(base::Value(UpdateStateValue(
+      local_digest, remote_digest, image, base::Time::Now()))));
 }
 
 void RuntimeLifecycleService::RunSetup(LifecycleCommand command,

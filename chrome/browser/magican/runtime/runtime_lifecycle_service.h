@@ -36,23 +36,26 @@ class SharedURLLoaderFactory;
 
 namespace magican::runtime {
 
+class RegistryDigestFetch;
+
 // The browser's port of Tauri's get_status, start/stop/restart_container
-// (native and container placements), check_ports, free_ports and the restart
-// half of activate_onboarding. UI thread.
+// (native and container placements), check_ports, free_ports, the restart
+// half of activate_onboarding and check_for_updates' digest check. UI
+// thread.
 //
 // Commands that change state run on one sequence, one at a time: another
 // answers "busy". Each also holds the per-user runtime-lifecycle lease
 // (lifecycle_owner.h) for its whole run, so a command in another browser
-// process of the same user answers "busy" too (X1 r1 I3). get_status and
-// check_ports only read, and run as their own pool tasks, so a slow
-// launchctl or container CLI never holds them up.
+// process of the same user answers "busy" too (X1 r1 I3). get_status,
+// check_ports and check_for_updates only read, and run as their own pool
+// tasks, so a slow launchctl or container CLI never holds them up.
 // Every child process runs under a watchdog (tool_runner.h).
 //
-// At most one get_status and one check_ports are in flight, for every page
-// together: a request that comes while one runs gets that one's answer
-// (self r1 m4), so no page can start lsof, ps or a container CLI without
-// bound. A get_status that joins another uses the first caller's URL loader
-// factory for its health checks.
+// At most one get_status, one check_ports and one check_for_updates are in
+// flight, for every page together: a request that comes while one runs gets
+// that one's answer (self r1 m4), so no page can start lsof, ps, a container
+// CLI or a registry fetch without bound. A get_status or check_for_updates
+// that joins another uses the first caller's URL loader factory.
 class RuntimeLifecycleService {
  public:
   // A Tauri command's Ok value (null for Ok(())) or its error string.
@@ -145,6 +148,17 @@ class RuntimeLifecycleService {
   void OnCommandDone(ReplyCallback callback, Reply reply);
   void OnStatusRead(Reply reply);
   void OnPortCheckRead(Reply reply);
+  // check_for_updates (commands.rs:1502,1930-1942): Apple Container's
+  // remote digest comes from the registry here; Docker's CLI already asked.
+  void OnUpdateFacts(Factory factory,
+                     bool has_runtime,
+                     std::string image,
+                     std::string local_digest,
+                     std::optional<std::string> remote_digest);
+  // Answers every check_for_updates caller waiting.
+  void OnRemoteDigest(std::string image,
+                      std::string local_digest,
+                      std::string remote_digest);
 
   void OnSetupOptionsRead(base::Value options);
   void OnApplyStarted(Factory factory,
@@ -192,6 +206,9 @@ class RuntimeLifecycleService {
   ReadCoalescer<Reply> status_reads_;
   ReadCoalescer<Reply> port_check_reads_;
   ReadCoalescer<Reply> setup_option_reads_;
+  ReadCoalescer<Reply> update_reads_;
+  // Apple Container's registry digest, while a check_for_updates runs.
+  std::unique_ptr<RegistryDigestFetch> registry_fetch_;
   std::unique_ptr<SetupHealthWait> health_wait_;
   // What the last consent step found installed, for approve_setup's
   // manifest, as Tauri keeps it in AppState (setup.rs:373-377,734-740).

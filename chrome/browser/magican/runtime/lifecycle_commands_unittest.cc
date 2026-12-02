@@ -58,6 +58,8 @@ TEST(MagicanLifecycleCommands, NamesAreTauriInvokeNames) {
             LifecycleCommand::kFinishSetup);
   EXPECT_EQ(LifecycleCommandFromName("activate_onboarding"),
             LifecycleCommand::kActivateOnboarding);
+  EXPECT_EQ(LifecycleCommandFromName("check_for_updates"),
+            LifecycleCommand::kCheckForUpdates);
   EXPECT_FALSE(LifecycleCommandFromName("enroll_edge_client").has_value());
   EXPECT_FALSE(LifecycleCommandFromName("uninstall").has_value());
   EXPECT_FALSE(LifecycleCommandFromName("Get_Status").has_value());
@@ -79,6 +81,7 @@ TEST(MagicanLifecycleCommands, StateChangingCommandsNeedAClick) {
   EXPECT_FALSE(NeedsUserActivation(LifecycleCommand::kCheckPorts));
   EXPECT_TRUE(NeedsUserActivation(LifecycleCommand::kFreePorts));
   EXPECT_TRUE(NeedsUserActivation(LifecycleCommand::kActivateOnboarding));
+  EXPECT_FALSE(NeedsUserActivation(LifecycleCommand::kCheckForUpdates));
 }
 
 base::Value PidsArgs() {
@@ -228,6 +231,7 @@ TEST_F(MagicanStartContinuationTest, ReadOnlyInvokesLeaveTheGrant) {
   continuation_.OnFreePortsAnswered(true, now_);
   EXPECT_EQ(Invoke("check_ports"), LifecycleCommand::kCheckPorts);
   EXPECT_EQ(Invoke("get_setup_options"), LifecycleCommand::kGetSetupOptions);
+  EXPECT_EQ(Invoke("check_for_updates"), LifecycleCommand::kCheckForUpdates);
   EXPECT_EQ(Invoke("start_container"), LifecycleCommand::kStartContainer);
   EXPECT_EQ(clicks_.consumed, 1);
 }
@@ -235,6 +239,9 @@ TEST_F(MagicanStartContinuationTest, ReadOnlyInvokesLeaveTheGrant) {
 TEST_F(MagicanStartContinuationTest, TheGrantDoesNotCoverStopOrRestart) {
   FreePortsWithAClick();
   EXPECT_EQ(Invoke("restart_container"),
+            base::unexpected(InvokeRefusal::kNeedsUserActivation));
+  FreePortsWithAClick();
+  EXPECT_EQ(Invoke("activate_onboarding"),
             base::unexpected(InvokeRefusal::kNeedsUserActivation));
   FreePortsWithAClick();
   EXPECT_EQ(Invoke("stop_container"),

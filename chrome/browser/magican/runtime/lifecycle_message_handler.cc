@@ -109,6 +109,7 @@ void LifecycleMessageHandler::HandleInvoke(const base::ListValue& args) {
     case LifecycleCommand::kCheckPorts:
     case LifecycleCommand::kFreePorts:
     case LifecycleCommand::kActivateOnboarding:
+    case LifecycleCommand::kCheckForUpdates:
       break;
   }
   PortConflicts to_free;

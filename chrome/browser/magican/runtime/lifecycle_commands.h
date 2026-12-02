@@ -18,7 +18,7 @@
 namespace magican::runtime {
 
 // The Tauri commands this lane has ported, by their `invoke` names
-// (commands.rs:192,293,298,303,1569,1623,1634; setup.rs:242,272,311;
+// (commands.rs:192,293,298,303,1502,1569,1623,1634; setup.rs:242,272,311;
 // onboarding/bootstrap.rs:264).
 enum class LifecycleCommand {
   kGetStatus,
@@ -32,6 +32,7 @@ enum class LifecycleCommand {
   kApproveSetup,
   kFinishSetup,
   kActivateOnboarding,
+  kCheckForUpdates,
 };
 
 std::optional<LifecycleCommand> LifecycleCommandFromName(std::string_view name);
@@ -53,8 +54,8 @@ bool NeedsUserActivation(LifecycleCommand command);
 // kStartContinuationWindow after it answers (X1 r1 I4). Any other
 // state-changing or unknown invoke clears the grant, and so does one that
 // comes before free_ports answers; read-only ones (get_status, check_ports,
-// get_setup_options) leave it alone. The start spends it. One per page
-// handler.
+// get_setup_options, check_for_updates) leave it alone. The start spends
+// it. One per page handler.
 inline constexpr base::TimeDelta kStartContinuationWindow = base::Seconds(10);
 
 class StartContinuation {
@@ -86,10 +87,12 @@ class StartContinuation {
 
 // What chrome://magican-setup may invoke: the runtime commands, and the
 // setup commands Setup.svelte and App.svelte call (Setup.svelte:137,185,243;
-// App.svelte:95), and BootstrapSetup.svelte's activate_onboarding (:59).
+// App.svelte:95), BootstrapSetup.svelte's activate_onboarding (:59), and
+// Settings' check_for_updates (Settings.svelte:710) until This Mac (P2-01)
+// has its own list.
 // open_remote_enrollment_page and enroll_edge_client stay Tauri's with Edge
 // enrollment.
-inline constexpr std::array<LifecycleCommand, 11> kSetupPageCommands = {
+inline constexpr std::array<LifecycleCommand, 12> kSetupPageCommands = {
     LifecycleCommand::kGetStatus,
     LifecycleCommand::kStartContainer,
     LifecycleCommand::kStopContainer,
@@ -101,6 +104,7 @@ inline constexpr std::array<LifecycleCommand, 11> kSetupPageCommands = {
     LifecycleCommand::kApproveSetup,
     LifecycleCommand::kFinishSetup,
     LifecycleCommand::kActivateOnboarding,
+    LifecycleCommand::kCheckForUpdates,
 };
 
 enum class InvokeRefusal {

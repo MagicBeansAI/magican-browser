@@ -13,7 +13,7 @@
 namespace magican::runtime {
 namespace {
 
-constexpr std::array<std::pair<std::string_view, LifecycleCommand>, 11>
+constexpr std::array<std::pair<std::string_view, LifecycleCommand>, 12>
     kCommandNames = {{
         {"get_status", LifecycleCommand::kGetStatus},
         {"start_container", LifecycleCommand::kStartContainer},
@@ -26,6 +26,7 @@ constexpr std::array<std::pair<std::string_view, LifecycleCommand>, 11>
         {"approve_setup", LifecycleCommand::kApproveSetup},
         {"finish_setup", LifecycleCommand::kFinishSetup},
         {"activate_onboarding", LifecycleCommand::kActivateOnboarding},
+        {"check_for_updates", LifecycleCommand::kCheckForUpdates},
     }};
 
 bool NoArguments(const base::Value* args) {
@@ -49,6 +50,7 @@ bool ArgumentsValid(LifecycleCommand command, const base::Value* args) {
     case LifecycleCommand::kRestartContainer:
     case LifecycleCommand::kCheckPorts:
     case LifecycleCommand::kActivateOnboarding:
+    case LifecycleCommand::kCheckForUpdates:
     case LifecycleCommand::kGetSetupOptions:
       return NoArguments(args);
   }
@@ -85,6 +87,8 @@ bool NeedsUserActivation(LifecycleCommand command) {
     case LifecycleCommand::kGetStatus:
     case LifecycleCommand::kCheckPorts:
     case LifecycleCommand::kGetSetupOptions:
+    // Reads digests only; it updates nothing.
+    case LifecycleCommand::kCheckForUpdates:
     // Not on Q7. In the browser it only closes the page, or refuses.
     case LifecycleCommand::kFinishSetup:
       return false;
@@ -102,7 +106,8 @@ bool StartContinuation::Take(std::optional<LifecycleCommand> command,
   // (X1-fix r1 m1). They cannot change anything.
   if (command == LifecycleCommand::kGetStatus ||
       command == LifecycleCommand::kCheckPorts ||
-      command == LifecycleCommand::kGetSetupOptions) {
+      command == LifecycleCommand::kGetSetupOptions ||
+      command == LifecycleCommand::kCheckForUpdates) {
     return false;
   }
   const bool open = granted_at_ && now >= *granted_at_ &&

@@ -1,0 +1,316 @@
+// Copyright 2026 The Chromium Authors
+// Use of this source code is governed by a BSD-style license that can be
+// found in the LICENSE file.
+
+#include "chrome/browser/magican/runtime/image_update.h"
+
+#include <stdint.h>
+
+#include <algorithm>
+#include <initializer_list>
+#include <utility>
+
+#include "base/containers/span.h"
+#include "base/json/json_reader.h"
+#include "base/strings/strcat.h"
+#include "base/strings/string_number_conversions.h"
+#include "base/strings/string_split.h"
+#include "base/strings/string_util.h"
+#include "net/base/url_util.h"
+#include "url/url_constants.h"
+
+namespace magican::runtime {
+namespace {
+
+constexpr std::string_view kSha256Prefix = "sha256:";
+
+std::optional<base::Value> ParseJson(std::string_view json) {
+  return base::JSONReader::Read(json, base::JSON_PARSE_RFC);
+}
+
+// find_repo_digest (apple.rs:561-580).
+std::optional<std::string> FindRepoDigest(const base::Value& value) {
+  if (value.is_list()) {
+    for (const base::Value& item : value.GetList()) {
+      if (std::optional<std::string> digest = FindRepoDigest(item)) {
+        return digest;
+      }
+    }
+    return std::nullopt;
+  }
+  if (!value.is_dict()) {
+    return std::nullopt;
+  }
+  const base::DictValue& map = value.GetDict();
+  for (std::string_view key : {"repoDigests", "RepoDigests"}) {
+    const base::ListValue* items = map.FindList(key);
+    if (!items) {
+      continue;
+    }
+    for (const base::Value& item : *items) {
+      if (!item.is_string()) {
+        continue;
+      }
+      const std::string& entry = item.GetString();
+      const size_t at = entry.rfind('@');
+      if (at != std::string::npos) {
+        return entry.substr(at + 1);
+      }
+      if (entry.starts_with(kSha256Prefix)) {
+        return entry;
+      }
+    }
+  }
+  for (const auto [key, child] : map) {
+    if (std::optional<std::string> digest = FindRepoDigest(child)) {
+      return digest;
+    }
+  }
+  return std::nullopt;
+}
+
+// find_digest_field (apple.rs:582-609).
+std::optional<std::string> FindDigestField(const base::Value& value,
+                                           bool allow_id) {
+  if (value.is_list()) {
+    for (const base::Value& item : value.GetList()) {
+      if (std::optional<std::string> digest = FindDigestField(item, allow_id)) {
+        return digest;
+      }
+    }
+    return std::nullopt;
+  }
+  if (!value.is_dict()) {
+    return std::nullopt;
+  }
+  const base::DictValue& map = value.GetDict();
+  for (std::string_view key : {"digest", "Digest"}) {
+    const std::string* digest = map.FindString(key);
+    if (digest && digest->starts_with(kSha256Prefix)) {
+      return *digest;
+    }
+  }
+  if (allow_id) {
+    for (std::string_view key : {"id", "Id", "ID"}) {
+      const std::string* digest = map.FindString(key);
+      if (digest && digest->starts_with(kSha256Prefix)) {
+        return *digest;
+      }
+    }
+  }
+  for (const auto [key, child] : map) {
+    if (std::optional<std::string> digest = FindDigestField(child, allow_id)) {
+      return digest;
+    }
+  }
+  return std::nullopt;
+}
+
+}  // namespace
+
+std::vector<std::string> DockerImageDigestArgs(std::string_view image) {
+  return {"image", "inspect", "--format", "{{index .RepoDigests 0}}",
+          std::string(image)};
+}
+
+std::vector<std::string> DockerManifestInspectArgs(std::string_view image) {
+  return {"manifest", "inspect", std::string(image)};
+}
+
+std::vector<std::string> AppleImageInspectArgs(std::string_view image) {
+  return {"image", "inspect", std::string(image)};
+}
+
+std::string DockerLocalDigest(std::string_view out) {
+  return std::string(base::TrimWhitespaceASCII(out, base::TRIM_ALL));
+}
+
+std::optional<std::string> DockerManifestDigest(std::string_view json) {
+  const std::optional<base::Value> manifest = ParseJson(json);
+  if (!manifest || !manifest->is_dict()) {
+    return std::nullopt;
+  }
+  if (const std::string* digest = manifest->GetDict().FindString("digest")) {
+    return *digest;
+  }
+  const base::ListValue* manifests = manifest->GetDict().FindList("manifests");
+  if (!manifests || manifests->empty() || !manifests->front().is_dict()) {
+    return std::nullopt;
+  }
+  const std::string* digest = manifests->front().GetDict().FindString("digest");
+  if (!digest) {
+    return std::nullopt;
+  }
+  return *digest;
+}
+
+std::optional<std::string> ExtractDigest(const base::Value& value) {
+  if (std::optional<std::string> digest = FindRepoDigest(value)) {
+    return digest;
+  }
+  if (std::optional<std::string> digest = FindDigestField(value, false)) {
+    return digest;
+  }
+  return FindDigestField(value, true);
+}
+
+std::optional<std::string> AppleImageDigest(std::string_view json) {
+  const std::optional<base::Value> inspected = ParseJson(json);
+  if (!inspected) {
+    return std::nullopt;
+  }
+  return ExtractDigest(*inspected);
+}
+
+base::expected<OciImageRef, std::string> ParseOciImageRef(
+    std::string_view image) {
+  image = base::TrimWhitespaceASCII(image, base::TRIM_ALL);
+  if (image.empty()) {
+    return base::unexpected("image reference is empty");
+  }
+  if (const size_t at = image.rfind('@'); at != std::string_view::npos) {
+    base::expected<OciImageRef, std::string> parsed =
+        ParseOciImageRef(image.substr(0, at));
+    if (parsed.has_value()) {
+      parsed->reference = std::string(image.substr(at + 1));
+    }
+    return parsed;
+  }
+  const std::vector<std::string_view> parts = base::SplitStringPiece(
+      image, "/", base::KEEP_WHITESPACE, base::SPLIT_WANT_ALL);
+  const std::string_view first = parts.front();
+  const bool first_is_registry = first.find('.') != std::string_view::npos ||
+                                 first.find(':') != std::string_view::npos ||
+                                 first == "localhost";
+  OciImageRef ref;
+  base::span<const std::string_view> repository_parts(parts);
+  if (first_is_registry) {
+    if (parts.size() < 2) {
+      return base::unexpected(
+          base::StrCat({"image reference '", image, "' has no repository"}));
+    }
+    ref.registry = std::string(first);
+    repository_parts = repository_parts.subspan(1u);
+  } else {
+    ref.registry = "docker.io";
+  }
+  ref.repository = base::JoinString(repository_parts, "/");
+  if (ref.registry == "docker.io" &&
+      ref.repository.find('/') == std::string::npos) {
+    ref.repository = base::StrCat({"library/", ref.repository});
+  }
+  const size_t last_slash = ref.repository.rfind('/');
+  const size_t tag_colon = ref.repository.rfind(':');
+  ref.reference = "latest";
+  if (tag_colon != std::string::npos &&
+      (last_slash == std::string::npos || tag_colon > last_slash)) {
+    ref.reference = ref.repository.substr(tag_colon + 1);
+    ref.repository.resize(tag_colon);
+  }
+  return ref;
+}
+
+GURL RegistryManifestUrl(const OciImageRef& ref) {
+  const std::string_view host =
+      ref.registry == "docker.io" ? "registry-1.docker.io" : ref.registry;
+  const GURL url(base::StrCat({"https://", host, "/v2/", ref.repository,
+                               "/manifests/", ref.reference}));
+  if (!url.is_valid() || !url.SchemeIs(url::kHttpsScheme)) {
+    return GURL();
+  }
+  return url;
+}
+
+std::optional<std::map<std::string, std::string>> ParseBearerChallenge(
+    std::string_view challenge) {
+  challenge = base::TrimWhitespaceASCII(challenge, base::TRIM_ALL);
+  constexpr std::string_view kBearer = "Bearer ";
+  if (!challenge.starts_with(kBearer)) {
+    return std::nullopt;
+  }
+  challenge.remove_prefix(kBearer.size());
+  std::map<std::string, std::string> params;
+  for (std::string_view part : base::SplitStringPiece(
+           challenge, ",", base::TRIM_WHITESPACE, base::SPLIT_WANT_ALL)) {
+    const size_t equals = part.find('=');
+    if (equals == std::string_view::npos) {
+      return std::nullopt;
+    }
+    std::string_view value = part.substr(equals + 1);
+    // trim_matches('"'): every quote at both ends.
+    while (value.starts_with('"')) {
+      value.remove_prefix(1);
+    }
+    while (value.ends_with('"')) {
+      value.remove_suffix(1);
+    }
+    params.insert_or_assign(std::string(part.substr(0, equals)),
+                            std::string(value));
+  }
+  return params;
+}
+
+GURL RegistryTokenUrl(const std::map<std::string, std::string>& challenge,
+                      const OciImageRef& ref) {
+  const auto realm = challenge.find("realm");
+  if (realm == challenge.end()) {
+    return GURL();
+  }
+  GURL url(realm->second);
+  if (!url.is_valid() || !url.SchemeIs(url::kHttpsScheme)) {
+    return GURL();
+  }
+  if (const auto service = challenge.find("service");
+      service != challenge.end()) {
+    url = net::AppendQueryParameter(url, "service", service->second);
+  }
+  const auto scope = challenge.find("scope");
+  url = net::AppendQueryParameter(
+      url, "scope",
+      scope != challenge.end()
+          ? scope->second
+          : base::StrCat({"repository:", ref.repository, ":pull"}));
+  return url;
+}
+
+std::optional<std::string> RegistryTokenFromBody(std::string_view body) {
+  const std::optional<base::Value> parsed = ParseJson(body);
+  if (!parsed || !parsed->is_dict()) {
+    return std::nullopt;
+  }
+  const base::Value* token = parsed->GetDict().Find("token");
+  if (!token) {
+    token = parsed->GetDict().Find("access_token");
+  }
+  if (!token || !token->is_string()) {
+    return std::nullopt;
+  }
+  return token->GetString();
+}
+
+std::string LastCheckedText(base::Time now) {
+  const int64_t seconds =
+      std::max<int64_t>(0, (now - base::Time::UnixEpoch()).InSeconds());
+  return base::StrCat({base::NumberToString(seconds), "Z"});
+}
+
+base::DictValue UpdateStateValue(std::string_view local_digest,
+                                 std::string_view remote_digest,
+                                 std::string_view image,
+                                 base::Time now) {
+  base::Value container_update;
+  if (!local_digest.empty() && !remote_digest.empty() &&
+      local_digest != remote_digest) {
+    container_update = base::Value(base::DictValue()
+                                       .Set("current_digest", local_digest)
+                                       .Set("remote_digest", remote_digest)
+                                       .Set("image", image));
+  }
+  return base::DictValue()
+      .Set("container_update", std::move(container_update))
+      .Set("has_app_update", false)
+      .Set("app_update_version", base::Value())
+      .Set("last_checked", LastCheckedText(now));
+}
+
+}  // namespace magican::runtime
