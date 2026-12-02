@@ -14,7 +14,12 @@
 #include <utility>
 #include <vector>
 
+#include "base/check.h"
 #include "base/files/file_path.h"
+#include "base/files/file_util.h"
+#include "base/files/scoped_temp_dir.h"
+#include "base/json/json_writer.h"
+#include "base/strings/strcat.h"
 #include "base/values.h"
 #include "chrome/browser/magican/runtime/runtime_facts.h"
 #include "testing/gtest/include/gtest/gtest.h"
@@ -2002,6 +2007,248 @@ TEST(MagicanContainerRuntime, RecreateLoopbackNeedsARunningExposedContainer) {
   EXPECT_EQ(
       RecreateLoopbackRefusal(apple_unknown, config, /*config_loads=*/true),
       kRecreateLoopbackNotExposedError);
+}
+
+std::string JsonOf(base::ValueView value) {
+  std::optional<std::string> json = base::WriteJson(value);
+  CHECK(json);
+  return std::move(*json);
+}
+
+// Docker's {{json .Mounts}}: /data from `source`, of `type`, and the
+// managed container's /keyring.
+std::string DockerMounts(std::string_view type, std::string_view source) {
+  return JsonOf(base::ListValue()
+                    .Append(base::DictValue()
+                                .Set("Type", type)
+                                .Set("Source", source)
+                                .Set("Destination", "/data")
+                                .Set("RW", true))
+                    .Append(base::DictValue()
+                                .Set("Type", "bind")
+                                .Set("Source", "/custody/state")
+                                .Set("Destination", "/keyring")
+                                .Set("RW", true)));
+}
+
+// Apple container's inspect of a running container with `mounts`, beside
+// an environment that holds a key.
+std::string AppleRecord(base::ListValue mounts) {
+  return JsonOf(base::ListValue().Append(
+      base::DictValue()
+          .Set("status", "running")
+          .Set("configuration",
+               base::DictValue()
+                   .Set("initProcess",
+                        base::DictValue().Set("environment",
+                                              base::ListValue().Append(
+                                                  "OPENAI_API_KEY=sk-test-0")))
+                   .Set("mounts", std::move(mounts)))));
+}
+
+base::DictValue AppleMount(std::string_view source,
+                           std::string_view destination) {
+  return base::DictValue()
+      .Set("source", source)
+      .Set("destination", destination)
+      .Set("options", base::ListValue());
+}
+
+// C1, 3 Dec 06:10: the running container's /data against the folder a
+// share is for. The create mounts the folder with every symlink resolved
+// (/var is /private/var on macOS), so `real_notes_` is what a record says.
+class MagicanDataMountTest : public testing::Test {
+ protected:
+  void SetUp() override {
+    ASSERT_TRUE(temp_.CreateUniqueTempDir());
+    notes_ = temp_.GetPath().Append("Notes");
+    ASSERT_TRUE(base::CreateDirectory(notes_));
+    ASSERT_TRUE(base::CreateDirectory(temp_.GetPath().Append("Other")));
+    real_notes_ = base::MakeAbsoluteFilePath(notes_);
+    real_other_ = base::MakeAbsoluteFilePath(temp_.GetPath().Append("Other"));
+    ASSERT_FALSE(real_notes_.empty());
+    ASSERT_FALSE(real_other_.empty());
+  }
+
+  // The check of Docker's answer `out` against `expected`.
+  DataMountCheck Docker(std::string out, const base::FilePath& expected) {
+    FakeCli cli(ContainerTool::kDocker, {Exited(0, std::move(out))});
+    return ManagedContainerDataMount(cli, "magician", expected);
+  }
+
+  base::ScopedTempDir temp_;
+  base::FilePath notes_;
+  base::FilePath real_notes_;
+  base::FilePath real_other_;
+};
+
+TEST_F(MagicanDataMountTest, DockerMatchesOnlyTheExpectedBindMount) {
+  FakeCli cli(ContainerTool::kDocker,
+              {Exited(0, DockerMounts("bind", real_notes_.value()))});
+  EXPECT_EQ(ManagedContainerDataMount(cli, "magician", notes_),
+            DataMountCheck::kMatches);
+  ASSERT_EQ(cli.calls().size(), 1u);
+  EXPECT_EQ(cli.calls()[0], (Args{"container", "inspect", "--format",
+                                  "{{json .Mounts}}", "magician"}));
+
+  // `expected` through a symlink, and a source with a trailing separator.
+  const base::FilePath link = temp_.GetPath().Append("Link");
+  ASSERT_TRUE(base::CreateSymbolicLink(notes_, link));
+  EXPECT_EQ(Docker(DockerMounts("bind", real_notes_.value()), link),
+            DataMountCheck::kMatches);
+  EXPECT_EQ(Docker(DockerMounts("bind", real_notes_.value() + "/"), notes_),
+            DataMountCheck::kMatches);
+
+  // Another folder, or a volume, at /data.
+  EXPECT_EQ(Docker(DockerMounts("bind", real_other_.value()), notes_),
+            DataMountCheck::kDiffers);
+  EXPECT_EQ(Docker(DockerMounts("volume", real_notes_.value()), notes_),
+            DataMountCheck::kDiffers);
+  // The source is compared as the record says, never resolved.
+  EXPECT_EQ(Docker(DockerMounts("bind", link.value()), notes_),
+            DataMountCheck::kDiffers);
+}
+
+TEST_F(MagicanDataMountTest, DockerWithoutADataMountDiffers) {
+  EXPECT_EQ(Docker("[]", notes_), DataMountCheck::kDiffers);
+  EXPECT_EQ(Docker(JsonOf(base::ListValue().Append(
+                       base::DictValue()
+                           .Set("Type", "bind")
+                           .Set("Source", real_notes_.value())
+                           .Set("Destination", "/keyring"))),
+                   notes_),
+            DataMountCheck::kDiffers);
+}
+
+TEST_F(MagicanDataMountTest, UnreadableDockerMountsAreUnknown) {
+  const std::string source = real_notes_.value();
+  for (const std::string& out : {
+           std::string("not json"),
+           std::string("{}"),
+           std::string("[1]"),
+           std::string("null"),
+           // An entry without its destination: it may be /data.
+           JsonOf(base::ListValue().Append(
+               base::DictValue().Set("Type", "bind").Set("Source", source))),
+           // /data without its source.
+           JsonOf(base::ListValue().Append(base::DictValue()
+                                               .Set("Type", "bind")
+                                               .Set("Destination", "/data"))),
+           // /data twice.
+           JsonOf(base::ListValue()
+                      .Append(base::DictValue()
+                                  .Set("Type", "bind")
+                                  .Set("Source", source)
+                                  .Set("Destination", "/data"))
+                      .Append(base::DictValue()
+                                  .Set("Type", "bind")
+                                  .Set("Source", real_other_.value())
+                                  .Set("Destination", "/data/"))),
+       }) {
+    EXPECT_EQ(Docker(out, notes_), DataMountCheck::kUnknown) << out;
+  }
+
+  // The CLI fails (no such container), times out or cannot start.
+  ToolResult hung = Exited(-1);
+  hung.timed_out = true;
+  for (const ToolResult& result :
+       {Exited(1, DockerMounts("bind", source)), hung, ToolResult()}) {
+    FakeCli cli(ContainerTool::kDocker, {result});
+    EXPECT_EQ(ManagedContainerDataMount(cli, "magician", notes_),
+              DataMountCheck::kUnknown);
+  }
+}
+
+// A folder that cannot be resolved, or no container name: unknown, and
+// no CLI runs.
+TEST_F(MagicanDataMountTest, AnExpectedFolderThatCannotBeResolvedIsUnknown) {
+  for (const base::FilePath& expected :
+       {temp_.GetPath().Append("Missing"), base::FilePath("Notes"),
+        base::FilePath()}) {
+    FakeCli cli(ContainerTool::kDocker, {});
+    EXPECT_EQ(ManagedContainerDataMount(cli, "magician", expected),
+              DataMountCheck::kUnknown)
+        << expected;
+    EXPECT_TRUE(cli.calls().empty());
+  }
+  FakeCli cli(ContainerTool::kDocker, {});
+  EXPECT_EQ(ManagedContainerDataMount(cli, "", notes_),
+            DataMountCheck::kUnknown);
+  EXPECT_TRUE(cli.calls().empty());
+}
+
+TEST_F(MagicanDataMountTest, AppleReadsConfigurationMounts) {
+  base::ListValue ours;
+  ours.Append(AppleMount(real_notes_.value(), "/data"));
+  ours.Append(AppleMount("/custody/state", "/keyring"));
+  FakeCli cli(ContainerTool::kAppleContainer,
+              {Exited(0, AppleRecord(std::move(ours)))});
+  EXPECT_EQ(ManagedContainerDataMount(cli, "magician", notes_),
+            DataMountCheck::kMatches);
+  ASSERT_EQ(cli.calls().size(), 1u);
+  EXPECT_EQ(cli.calls()[0], (Args{"inspect", "magician"}));
+
+  base::ListValue other;
+  other.Append(AppleMount(real_other_.value(), "/data"));
+  FakeCli moved(ContainerTool::kAppleContainer,
+                {Exited(0, AppleRecord(std::move(other)))});
+  EXPECT_EQ(ManagedContainerDataMount(moved, "magician", notes_),
+            DataMountCheck::kDiffers);
+
+  FakeCli none(ContainerTool::kAppleContainer,
+               {Exited(0, AppleRecord(base::ListValue()))});
+  EXPECT_EQ(ManagedContainerDataMount(none, "magician", notes_),
+            DataMountCheck::kDiffers);
+}
+
+// A record without configuration.mounts, or not one container, is not
+// known: Apple's shape is checked only as far as the keyring's custody
+// check reads it.
+TEST_F(MagicanDataMountTest, AppleWithoutItsMountsIsUnknown) {
+  const std::string one = AppleRecord(base::ListValue());
+  for (const std::string& out : {
+           std::string(R"([{"status":"running","configuration":{)"
+                       R"("publishedPorts":[]}}])"),
+           std::string(R"([{"status":"running"}])"),
+           std::string("[]"),
+           base::StrCat({"[", one.substr(1, one.size() - 2), ",",
+                         one.substr(1, one.size() - 2), "]"}),
+           std::string("not json"),
+       }) {
+    FakeCli cli(ContainerTool::kAppleContainer, {Exited(0, out)});
+    EXPECT_EQ(ManagedContainerDataMount(cli, "magician", notes_),
+              DataMountCheck::kUnknown)
+        << out;
+  }
+}
+
+// C1, 3 Dec 06:10: a share with a mismatched mount is refused, and one
+// whose mount cannot be read too; each with a fixed text that carries
+// nothing of the output.
+TEST_F(MagicanDataMountTest, AShareWithAMismatchedMountIsRefused) {
+  FakeCli same(ContainerTool::kDocker,
+               {Exited(0, DockerMounts("bind", real_notes_.value()))});
+  EXPECT_EQ(ShareDataMountRefusal(same, "magician", notes_), std::nullopt);
+
+  FakeCli moved(ContainerTool::kDocker,
+                {Exited(0, DockerMounts("bind", real_other_.value()))});
+  EXPECT_EQ(ShareDataMountRefusal(moved, "magician", notes_),
+            kShareDataMountDiffersText);
+
+  base::ListValue other;
+  other.Append(AppleMount(real_other_.value(), "/data"));
+  FakeCli apple(ContainerTool::kAppleContainer,
+                {Exited(0, AppleRecord(std::move(other)))});
+  EXPECT_EQ(ShareDataMountRefusal(apple, "magician", notes_),
+            kShareDataMountDiffersText);
+
+  FakeCli unreadable(ContainerTool::kAppleContainer,
+                     {Exited(0, R"([{"status":"running"}])")});
+  EXPECT_EQ(ShareDataMountRefusal(unreadable, "magician", notes_),
+            kShareDataMountUnknownText);
+  FakeCli gone(ContainerTool::kDocker, {Exited(1)});
+  EXPECT_EQ(ShareDataMountRefusal(gone, "magician", notes_),
+            kShareDataMountUnknownText);
 }
 
 }  // namespace

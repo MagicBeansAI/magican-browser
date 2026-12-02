@@ -562,6 +562,61 @@ std::optional<std::string> RecreateLoopbackRefusal(ContainerCli& cli,
                                                    const RuntimeConfig& config,
                                                    bool config_loads);
 
+// What the managed container's own record says of its /data mount, against
+// the data folder a setup expects (C1, 3 Dec 06:10).
+enum class DataMountCheck {
+  // The record mounts exactly `expected`, symlinks resolved, at /data.
+  kMatches,
+  // The record was read, and its /data is not that folder: another folder,
+  // a Docker volume, or no /data mount at all.
+  kDiffers,
+  // Not known: the CLI failed (no such container, say), its output does not
+  // have the expected shape, /data is mounted more than once, or `expected`
+  // is not an absolute path to an existing folder.
+  kUnknown,
+};
+
+// The managed container `name`'s /data mount against `expected`, read in
+// process from the runtime's structured inspect output:
+// - Docker: `inspect --format {{json .Mounts}}`, [{"Type": "bind",
+//   "Source": <host path>, "Destination": "/data", ...}, ...]. Only a bind
+//   mount can match.
+// - Apple container: `inspect`, the one array item or the value itself,
+//   with configuration.mounts: [{"source": <host path>, "destination":
+//   "/data", ...}, ...]. The shape is the one the keyring's provisioning
+//   already checks before a replace (container_keyring_script.cc,
+//   validate_existing). A record without it is kUnknown.
+// `expected` is resolved as that provisioning resolves the runtime root
+// before it mounts it (Path.resolve(strict=True): symlinks resolved, the
+// folder must exist), and the record's source must equal it, trailing
+// separators aside. The source itself is not resolved: a symlink may have
+// been retargeted since the create. Nothing of the output is kept, logged
+// or returned: Apple's describes the container's environment, which holds
+// the API keys. Blocking.
+DataMountCheck ManagedContainerDataMount(ContainerCli& cli,
+                                         std::string_view name,
+                                         const base::FilePath& expected);
+
+// ShareDataMountRefusal's fixed texts.
+inline constexpr char kShareDataMountDiffersText[] =
+    "Magician's container uses a different data folder than this setup. "
+    "Recreate it before sharing on your network.";
+inline constexpr char kShareDataMountUnknownText[] =
+    "Magician could not check which data folder its container uses. "
+    "Recreate it before sharing on your network.";
+
+// The gate before any share on the network (C1, 3 Dec 06:10): the running
+// managed container `name` must mount `expected`, the data folder of the
+// configuration being shared (ManagedContainerDataDir), at /data. Else the
+// owner read would prove the running server's owner and widen another
+// folder's server. kDiffers gives kShareDataMountDiffersText and kUnknown
+// kShareDataMountUnknownText: unknown fails closed. nullopt only for
+// kMatches. Blocking.
+std::optional<std::string> ShareDataMountRefusal(
+    ContainerCli& cli,
+    std::string_view name,
+    const base::FilePath& expected);
+
 }  // namespace magican::runtime
 
 #endif  // CHROME_BROWSER_MAGICAN_RUNTIME_CONTAINER_RUNTIME_H_

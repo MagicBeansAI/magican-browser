@@ -14,6 +14,7 @@
 
 #include "base/check.h"
 #include "base/environment.h"
+#include "base/files/file_util.h"
 #include "base/json/json_reader.h"
 #include "base/logging.h"
 #include "base/mac/mac_util.h"
@@ -1158,6 +1159,145 @@ std::optional<std::string> RecreateLoopbackRefusal(ContainerCli& cli,
     return std::string(kRecreateLoopbackNotExposedError);
   }
   return std::nullopt;
+}
+
+namespace {
+
+// Where the managed container's data folder is mounted (MAGICIAN_ROOT_DIR).
+constexpr char kDataMountPoint[] = "/data";
+
+// argv after the program for the managed container's mounts. Docker:
+// `container inspect`, so no image or volume of that name answers, with a
+// template that prints only the mounts. Apple container: its inspect.
+std::vector<std::string> DataMountArgs(ContainerTool tool,
+                                       std::string_view name) {
+  if (tool == ContainerTool::kDocker) {
+    return {"container", "inspect", "--format", "{{json .Mounts}}",
+            std::string(name)};
+  }
+  return {"inspect", std::string(name)};
+}
+
+// The /data entry of `mounts` against `expected` (resolved, no trailing
+// separator). Each entry must be a dict with a string `destination_key`;
+// the /data entry also a string `source_key`. `docker`: its "Type" must
+// also be "bind" for a match.
+DataMountCheck DataMountIn(const base::ListValue& mounts,
+                           std::string_view destination_key,
+                           std::string_view source_key,
+                           bool docker,
+                           const base::FilePath& expected) {
+  std::optional<DataMountCheck> found;
+  for (const base::Value& mount : mounts) {
+    if (!mount.is_dict()) {
+      return DataMountCheck::kUnknown;
+    }
+    const base::DictValue& entry = mount.GetDict();
+    const std::string* destination = entry.FindString(destination_key);
+    if (!destination) {
+      return DataMountCheck::kUnknown;
+    }
+    if (base::FilePath(*destination).StripTrailingSeparators().value() !=
+        kDataMountPoint) {
+      continue;
+    }
+    // Mounted more than once: which one the container sees is not known.
+    if (found) {
+      return DataMountCheck::kUnknown;
+    }
+    const std::string* source = entry.FindString(source_key);
+    if (!source) {
+      return DataMountCheck::kUnknown;
+    }
+    const std::string* type = docker ? entry.FindString("Type") : nullptr;
+    const bool bind = !docker || (type && *type == "bind");
+    found =
+        bind && base::FilePath(*source).StripTrailingSeparators() == expected
+            ? DataMountCheck::kMatches
+            : DataMountCheck::kDiffers;
+  }
+  // Read, and nothing is mounted at /data.
+  return found.value_or(DataMountCheck::kDiffers);
+}
+
+// Docker's {{json .Mounts}}: a list.
+DataMountCheck DockerDataMount(std::string_view out,
+                               const base::FilePath& expected) {
+  const std::optional<base::Value> json =
+      base::JSONReader::Read(out, base::JSON_PARSE_RFC);
+  if (!json || !json->is_list()) {
+    return DataMountCheck::kUnknown;
+  }
+  return DataMountIn(json->GetList(), "Destination", "Source",
+                     /*docker=*/true, expected);
+}
+
+// Apple container's inspect: the one array item, or the value itself,
+// with configuration.mounts.
+DataMountCheck AppleDataMount(std::string_view out,
+                              const base::FilePath& expected) {
+  const std::optional<base::Value> json =
+      base::JSONReader::Read(out, base::JSON_PARSE_RFC);
+  if (!json) {
+    return DataMountCheck::kUnknown;
+  }
+  const base::Value* item = &*json;
+  if (json->is_list()) {
+    if (json->GetList().size() != 1) {
+      return DataMountCheck::kUnknown;
+    }
+    item = &json->GetList().front();
+  }
+  if (!item->is_dict()) {
+    return DataMountCheck::kUnknown;
+  }
+  const base::DictValue* configuration =
+      item->GetDict().FindDict("configuration");
+  const base::ListValue* mounts =
+      configuration ? configuration->FindList("mounts") : nullptr;
+  if (!mounts) {
+    return DataMountCheck::kUnknown;
+  }
+  return DataMountIn(*mounts, "destination", "source", /*docker=*/false,
+                     expected);
+}
+
+}  // namespace
+
+DataMountCheck ManagedContainerDataMount(ContainerCli& cli,
+                                         std::string_view name,
+                                         const base::FilePath& expected) {
+  if (name.empty() || !expected.IsAbsolute()) {
+    return DataMountCheck::kUnknown;
+  }
+  // As the keyring's provisioning resolves the runtime root it mounts.
+  const base::FilePath resolved = base::MakeAbsoluteFilePath(expected);
+  if (resolved.empty() || !base::DirectoryExists(resolved)) {
+    return DataMountCheck::kUnknown;
+  }
+  const ContainerTool tool = cli.tool();
+  const ToolResult result = cli.Run(DataMountArgs(tool, name), kInspectTimeout);
+  if (!result.success()) {
+    return DataMountCheck::kUnknown;
+  }
+  const base::FilePath want = resolved.StripTrailingSeparators();
+  return tool == ContainerTool::kDocker ? DockerDataMount(result.out, want)
+                                        : AppleDataMount(result.out, want);
+}
+
+std::optional<std::string> ShareDataMountRefusal(
+    ContainerCli& cli,
+    std::string_view name,
+    const base::FilePath& expected) {
+  switch (ManagedContainerDataMount(cli, name, expected)) {
+    case DataMountCheck::kMatches:
+      return std::nullopt;
+    case DataMountCheck::kDiffers:
+      return std::string(kShareDataMountDiffersText);
+    case DataMountCheck::kUnknown:
+      return std::string(kShareDataMountUnknownText);
+  }
+  return std::string(kShareDataMountUnknownText);
 }
 
 }  // namespace magican::runtime
