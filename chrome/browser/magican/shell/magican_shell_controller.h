@@ -181,9 +181,12 @@ class MagicanShellController : public ProfileManagerObserver,
 };
 
 // MagicanShellController::OpenAppPath() on the running shell, for callers
-// outside it (X2's helper for notify-card and Orb clicks, G2's
-// /host/app/open). False when the shell is off (kMagicanMenuBarItem), not
-// started, or refuses the path, so the caller can fall back. UI thread only.
+// outside it (X2's helper for notify-card and Orb clicks; G2's
+// /host/app/open goes through the hook Start() registers instead). False
+// when the shell is off (kMagicanMenuBarItem), not started, or refuses the
+// path, so the caller can fall back. UI thread only, and synchronous: a
+// caller that posts the request first must itself drop it if the shell
+// stopped or restarted in between (see OpenAppPathIfCurrent).
 bool OpenAppPath(std::string_view path);
 
 // MagicanShellController::SetPendingApprovalCount() on the shell, for X2's
