@@ -8,6 +8,24 @@
 
 assert(is_mac)
 
+# The one in-process reader of magician.toml's [api_keys], scoped to the
+# managed container's create and recreate (C1, 2 Dec 07:20), and the env-file
+# that hands the keys to the container CLI. Only the create path in :core
+# and the unit tests may include these headers.
+source_set("container_api_keys") {
+  visibility = [
+    ":core",
+    ":unit_tests",
+  ]
+  sources = [
+    "container_api_keys.cc",
+    "container_api_keys.h",
+    "container_env_file.cc",
+    "container_env_file.h",
+  ]
+  public_deps = [ "//base" ]
+}
+
 # Paths, the owner marker, launchctl, the container CLIs, ports, the relay
 # session and the status rules. No //chrome/browser or //content deps, so
 # the unit tests build without a browser.
@@ -62,6 +80,7 @@ source_set("core") {
     "//url",
   ]
   deps = [
+    ":container_api_keys",
     "//crypto",
     "//net",
   ]
@@ -101,6 +120,8 @@ source_set("unit_tests") {
   testonly = true
   sources = [
     "activation_restart_unittest.cc",
+    "container_api_keys_unittest.cc",
+    "container_env_file_unittest.cc",
     "container_runtime_unittest.cc",
     "desktop_config_unittest.cc",
     "host_prerequisites_unittest.cc",
@@ -121,6 +142,7 @@ source_set("unit_tests") {
     "tool_runner_unittest.cc",
   ]
   deps = [
+    ":container_api_keys",
     ":core",
     "//base",
     "//base/test:test_support",
