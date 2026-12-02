@@ -647,9 +647,11 @@ IN_PROC_BROWSER_TEST_F(TablessLanesBrowserTest, IsolatedLaneOwnWindowOwnJar) {
   EXPECT_EQ(window, WindowOf(second->tab));
   EXPECT_EQ("lane=1",
             content::EvalJs(ContentsFor(second->tab), "document.cookie"));
-  // Not offscreen: promotion does not apply.
+  // Not offscreen: promotion does not apply, and Magician's offscreen list
+  // leaves the lane out.
   EXPECT_FALSE(host_->PromoteTarget(kLane, first->target_id, false)
                    .has_value());
+  EXPECT_TRUE(host_->ListTablessTargets().empty());
 }
 
 // Tab-less and isolated lanes share the pool of four slots.
@@ -754,6 +756,8 @@ IN_PROC_BROWSER_TEST_F(TablessLanesBrowserTest, IsolatedLaneRefusesDownloads) {
       embedded_test_server()->GetURL(
           "/set-header?Content-Disposition: attachment"));
   contents->GetController().LoadURLWithParams(load);
+  // The refused download navigation never commits: the page stays.
+  EXPECT_TRUE(content::WaitForLoadStop(contents));
   ASSERT_TRUE(content::ExecJs(
       contents,
       "const a = document.createElement('a');"

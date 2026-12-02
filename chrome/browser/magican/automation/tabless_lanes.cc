@@ -566,7 +566,11 @@ std::unique_ptr<content::WebContents> TablessLaneStore::TakeForPromotion(
 base::ListValue TablessLaneStore::List() const {
   std::map<std::string, base::ListValue> by_lane;
   for (const auto& [lane, state] : lanes_) {
-    by_lane[lane];
+    // Magician's "working offscreen" list: an isolated lane is visible
+    // (v1.3.1) and has no offscreen targets.
+    if (!state->isolated) {
+      by_lane[lane];
+    }
   }
   for (const auto& [key, entry] : entries_) {
     if (entry.closing) {
