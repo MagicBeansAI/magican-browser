@@ -66,21 +66,27 @@ std::optional<std::string> TargetIdOf(content::WebContents* contents) {
 // visible lane's tab): the slot is wiped only after that tab is gone.
 class TablessLaneStore::SlotTabWatcher : public content::WebContentsObserver {
  public:
-  SlotTabWatcher(TablessLaneStore* store,
+  SlotTabWatcher(base::WeakPtr<TablessLaneStore> store,
                  content::WebContents* contents,
                  int slot)
-      : content::WebContentsObserver(contents), store_(store), slot_(slot) {}
+      : content::WebContentsObserver(contents),
+        store_(std::move(store)),
+        slot_(slot) {}
 
   int slot() const { return slot_; }
 
   void WebContentsDestroyed() override {
     Observe(nullptr);
     // Deletes `this`, after this call returns.
-    store_->OnSlotTabGone(this);
+    if (store_) {
+      store_->OnSlotTabGone(this);
+    }
   }
 
  private:
-  const raw_ptr<TablessLaneStore> store_;
+  // Weak: OnSlotTabGone deletes a watcher on a posted task, which can run
+  // after the store is gone.
+  const base::WeakPtr<TablessLaneStore> store_;
   const int slot_;
 };
 
@@ -408,8 +414,8 @@ std::unique_ptr<content::WebContents> TablessLaneStore::CreateIsolatedContents(
   // the mark holds even before its first frame commits.
   sessions::ExcludeFromSessionPersistence(contents.get());
   ++slot_users_[*slot];
-  slot_tabs_.push_back(
-      std::make_unique<SlotTabWatcher>(this, contents.get(), *slot));
+  slot_tabs_.push_back(std::make_unique<SlotTabWatcher>(
+      weak_factory_.GetWeakPtr(), contents.get(), *slot));
   return contents;
 }
 
@@ -552,8 +558,8 @@ std::unique_ptr<content::WebContents> TablessLaneStore::TakeForPromotion(
   // or open windows from, which the store does not see.
   promoted_slot_[slot] = true;
   // The slot use moves from the entry to the promoted tab.
-  slot_tabs_.push_back(
-      std::make_unique<SlotTabWatcher>(this, contents.get(), slot));
+  slot_tabs_.push_back(std::make_unique<SlotTabWatcher>(
+      weak_factory_.GetWeakPtr(), contents.get(), slot));
   return contents;
 }
 

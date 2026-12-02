@@ -1802,6 +1802,13 @@ TEST_F(MagicanAutomationSessionTest, IsolatedGrantReservesThenMints) {
                                    R"("surface":"tabless"}})")));
   EXPECT_TRUE(host_.IsIsolatedLane("i1"));
   EXPECT_FALSE(host_.IsTablessLane("i1"));
+
+  // Only a verified Magician control connection renews the run.
+  CreateSession();
+  Hello("magician", "null");
+  EXPECT_EQ(-32602, ErrorCode(Call(R"({"id":6,"method":"Magican.grantLane",)"
+                                   R"("params":{"lane":"i1"}})")));
+  EXPECT_TRUE(host_.IsIsolatedLane("i1"));
 }
 
 // The same pool as tab-less lanes: none free is -32009.

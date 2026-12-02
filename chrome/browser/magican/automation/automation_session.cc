@@ -1923,10 +1923,16 @@ void AutomationSession::GrantLane(int id, const base::DictValue& params) {
     is_isolated = false;
   }
   // An isolated run keeps its window and jar: a grant that names another
-  // surface during it is refused; one that names none keeps the run.
+  // surface during it is refused; one that names none keeps the run, and
+  // only a verified Magician control connection may renew it (as a
+  // tab-less run).
   if (is_isolated && !wants_isolated && surface) {
     SendError(id, kErrorInvalidParams,
               "surface cannot change during an isolated run");
+    return;
+  }
+  if (is_isolated && (edge_control_ || !peer_.verified)) {
+    SendError(id, kErrorInvalidParams, "isolated lanes are unavailable");
     return;
   }
   if (wants_tabless || is_tabless) {
