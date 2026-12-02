@@ -743,5 +743,74 @@ TEST(MagicanPortCheck, AClosedListenersPortIsFree) {
   }
 }
 
+// A second listener on exactly 127.0.0.1:<port>, beside one on every
+// interface, as a server that sets SO_REUSEADDR (Go's and Node's do) can
+// bind it. False when a call failed.
+bool ListenOnLoopbackBeside(base::ScopedFD& listener, uint16_t port) {
+  listener.reset(socket(AF_INET, SOCK_STREAM, 0));
+  const int one = 1;
+  sockaddr_in address = {};
+  address.sin_len = sizeof(address);
+  address.sin_family = AF_INET;
+  address.sin_port = htons(port);
+  address.sin_addr.s_addr = htonl(INADDR_LOOPBACK);
+  return listener.is_valid() &&
+         setsockopt(listener.get(), SOL_SOCKET, SO_REUSEADDR, &one,
+                    sizeof(one)) == 0 &&
+         bind(listener.get(), reinterpret_cast<const sockaddr*>(&address),
+              sizeof(address)) == 0 &&
+         listen(listener.get(), 1) == 0;
+}
+
+// Self c1-2050 r1 I1: the kernel behaviour the 127.0.0.1 probe
+// (IsLoopbackAddressHeld, PortOps::HeldOnLoopback) rests on. A listener
+// bound to 127.0.0.1 itself holds that address, alone or beside a
+// listener on every interface (a runtime's forwarder for a container
+// published there).
+TEST(MagicanPortCheck, ALoopbackListenerHoldsTheLoopbackAddress) {
+  base::ScopedFD listener;
+  const uint16_t port = ListenOnIPv4(listener, INADDR_LOOPBACK);
+  ASSERT_NE(port, 0);
+  EXPECT_TRUE(IsLoopbackAddressHeld(port));
+  SystemPortOps ops;
+  EXPECT_TRUE(ops.HeldOnLoopback(port));
+
+  base::ScopedFD wildcard;
+  const uint16_t shared = ListenOnIPv4(wildcard, INADDR_ANY);
+  ASSERT_NE(shared, 0);
+  EXPECT_FALSE(IsLoopbackAddressHeld(shared));
+  base::ScopedFD beside;
+  ASSERT_TRUE(ListenOnLoopbackBeside(beside, shared))
+      << "127.0.0.1 could not be bound beside 0.0.0.0";
+  EXPECT_TRUE(IsLoopbackAddressHeld(shared));
+  EXPECT_TRUE(ops.HeldOnLoopback(shared));
+}
+
+// A listener on 0.0.0.0 does not: the probe's 127.0.0.1 bind with
+// SO_REUSEADDR looks only for that exact address. The pre-flight's probe
+// still finds the port in use.
+TEST(MagicanPortCheck, AWildcardListenerDoesNotHoldTheLoopbackAddress) {
+  base::ScopedFD listener;
+  const uint16_t port = ListenOnIPv4(listener, INADDR_ANY);
+  ASSERT_NE(port, 0);
+  EXPECT_FALSE(IsLoopbackAddressHeld(port));
+  SystemPortOps ops;
+  EXPECT_FALSE(ops.HeldOnLoopback(port));
+  EXPECT_TRUE(IsLocalPortInUse(port, PublishAddress::kLoopback));
+  // The probe's own bind leaves nothing behind.
+  EXPECT_FALSE(IsLoopbackAddressHeld(port));
+}
+
+// Nor does a dual-stack listener on [::], whose IPv4 side is 0.0.0.0.
+TEST(MagicanPortCheck, ADualStackListenerDoesNotHoldTheLoopbackAddress) {
+  base::ScopedFD listener;
+  const uint16_t port = ListenOnIPv6Any(listener, /*v6_only=*/false);
+  ASSERT_NE(port, 0);
+  EXPECT_FALSE(IsLoopbackAddressHeld(port));
+  SystemPortOps ops;
+  EXPECT_FALSE(ops.HeldOnLoopback(port));
+  EXPECT_TRUE(IsLocalPortInUse(port, PublishAddress::kLoopback));
+}
+
 }  // namespace
 }  // namespace magican::runtime
