@@ -1,0 +1,197 @@
+// Copyright 2026 The Chromium Authors
+// Use of this source code is governed by a BSD-style license that can be
+// found in the LICENSE file.
+
+#ifndef CHROME_BROWSER_MAGICAN_RUNTIME_UNINSTALL_PLAN_H_
+#define CHROME_BROWSER_MAGICAN_RUNTIME_UNINSTALL_PLAN_H_
+
+#include <optional>
+#include <string>
+#include <string_view>
+#include <vector>
+
+#include "base/files/file_path.h"
+#include "base/types/expected.h"
+#include "base/values.h"
+
+// Uninstall's plan and the rules for what it may delete (P2-02 slice 5):
+// Tauri's cleanup_plan (cleanup.rs:41-84) verbatim, the paths Tauri
+// resolves, and the browser's containment and never-delete rules. Nothing
+// here runs a child; uninstall_runner.h runs the plan.
+namespace magican::runtime {
+
+// CleanupStep (cleanup.rs:24-39), in the order cleanup_plan returns them.
+enum class UninstallStep {
+  kStopRemoveContainer,
+  kRemoveImage,
+  kRemoveLaunchAgent,
+  // Unregisters the native service and removes its install prefix.
+  kRemoveInstalledTools,
+  // The desktop app's clean-quit marker (magic-supervisor's desktop watch).
+  kRemoveQuitMarker,
+  kStopNativeService,
+  kWarnForeignNativeService,
+  kRemoveDataDirs,
+  kReseedAndStartNative,
+  kRemoveManifest,
+};
+
+// The modes Settings offers (cleanup.rs:5-9, Settings.svelte:2221-2228).
+inline constexpr char kUninstallToolsAndData[] = "tools-and-data";
+inline constexpr char kUninstallOnlyTools[] = "only-tools";
+inline constexpr char kUninstallOnlyData[] = "only-data";
+
+// cleanup_plan (cleanup.rs:41-84), verbatim: the steps for `mode`. A
+// service writing into the data folder is stopped or unregistered before
+// the data goes. `native` is the manifest's runtime being the native
+// install; `native_service_ours` is !pre_existing.native_service. An
+// unknown mode is Tauri's error text.
+base::expected<std::vector<UninstallStep>, std::string>
+UninstallPlan(std::string_view mode, bool native, bool native_service_ours);
+
+// uninstall's arguments (commands.rs:1545, Settings.svelte:1293): exactly
+// {"mode": <one of the three modes>}. Tauri takes any string and refuses an
+// unknown mode after reading the manifest; the browser refuses it before a
+// click is spent.
+std::optional<std::string> ParseUninstallArgs(const base::Value* args);
+
+// root_was_removed (cleanup.rs:86-97): `root`, or its canonical form taken
+// before the deletion, is a removed directory or inside one.
+bool RootWasRemoved(const base::FilePath& root,
+                    const std::optional<base::FilePath>& canonical_root,
+                    const std::vector<base::FilePath>& removed);
+
+// is_strictly_under (cleanup.rs:290-294), by whole path components: inside
+// `base` and not `base` itself.
+bool IsStrictlyUnder(const base::FilePath& path, const base::FilePath& base);
+
+// desktop_quit_marker_path (config.rs:913-928): MAGICIAN_DESKTOP_QUIT_MARKER
+// trimmed when it is not blank, else <support>/desktop-app.quit.
+base::FilePath DesktopQuitMarkerPath(
+    const std::optional<std::string>& env_override,
+    const base::FilePath& support_dir);
+
+// The legacy autostart agent remove_launch_agent removes
+// (cleanup.rs:374-376): <home>/Library/LaunchAgents/dev.magician.desktop.plist.
+base::FilePath LegacyLaunchAgentPlistPath(const base::FilePath& home);
+
+// root_from_macos_plist (native_runtime.rs:1434-1442): MAGICIAN_ROOT_DIR's
+// <string>, XML-unescaped; nullopt when missing or empty.
+std::optional<base::FilePath> RuntimeRootFromPlist(std::string_view plist);
+
+// Where uninstall may delete, and what it never deletes.
+struct UninstallRoots {
+  UninstallRoots();
+  UninstallRoots(const UninstallRoots&);
+  UninstallRoots& operator=(const UninstallRoots&);
+  ~UninstallRoots();
+
+  // The home directory, canonicalised as remove_data_dirs does
+  // (cleanup.rs:306-307). Every data folder, plist, marker and the manifest
+  // must lie strictly under it. Empty when the home is unknown.
+  base::FilePath home;
+  // Never deleted, nor anything in them, nor a folder that holds one:
+  // <support>/run (the runtime-lifecycle owner marker, the run/ locks,
+  // settings.sock, credential.sock), <support>/app-owners (the Apps owner
+  // marker and owner.lock) and the browser's own bundle, each as given and
+  // canonicalised.
+  std::vector<base::FilePath> protected_paths;
+};
+
+// The roots for `home`, `support_dir` and `browser_bundle` (empty to leave
+// it out). Blocking: it resolves symlinks.
+UninstallRoots UninstallRootsFor(const base::FilePath& home,
+                                 const base::FilePath& support_dir,
+                                 const base::FilePath& browser_bundle);
+
+// What one deletion removes.
+enum class DeletionKind {
+  // A directory and what it holds, except what a tree never loses: a `run`
+  // folder directly in it (the runtime root's owner markers, locks, sockets
+  // and token), every *.app bundle at any depth, and anything on another
+  // volume. Symlinks inside are removed, never followed.
+  kTree,
+  // A symlink itself, never what it points to.
+  kLink,
+  // One file.
+  kFile,
+};
+
+struct DeletionTarget {
+  DeletionKind kind = DeletionKind::kFile;
+  // Canonical: the directory or file itself, or the link's own location
+  // (its canonical parent and its name).
+  base::FilePath path;
+};
+
+// Why a path is not deleted.
+enum class DeletionRefusal {
+  // It does not exist or cannot be resolved: skipped quietly, as Tauri's
+  // failed canonicalize() or NotFound is.
+  kNothingThere,
+  // The manifest's text holds "..", Tauri's own refusal (cleanup.rs:331).
+  kDotDot,
+  // Not strictly under the home directory (or, for the install prefix, the
+  // home directory or one of its ancestors).
+  kOutsideRoots,
+  // A protected path, inside one or holding one; an app bundle or inside
+  // one; a `run` folder or something directly in one.
+  kNeverDeleted,
+};
+
+// The words Tauri's REFUSED lines end with, such as "(not under home
+// directory)".
+std::string_view DeletionRefusalReason(DeletionRefusal refusal);
+
+// One manifest data folder (remove_data_dirs, cleanup.rs:317-350): it must
+// exist and be absolute; its text must not hold ".."; what is deleted must
+// lie strictly under the home directory and not be never-deleted. A symlink
+// is a kLink: the link goes, never its target, wherever it points. Anything
+// else is a kTree of its canonical path. Blocking.
+base::expected<DeletionTarget, DeletionRefusal> ResolveDataDir(
+    std::string_view dir,
+    const UninstallRoots& roots);
+
+// A fixed file uninstall removes (the LaunchAgent plists, the quit marker,
+// the manifest): absolute, without "..", located (canonical parent plus
+// name) strictly under the home directory and not never-deleted. A symlink
+// is a kLink, anything else a kFile. Blocking.
+base::expected<DeletionTarget, DeletionRefusal> ResolveFile(
+    const base::FilePath& path,
+    const UninstallRoots& roots);
+
+// The native install prefix, once Tauri's identity check has passed
+// (cleanup.rs:430-439): absolute, without "..", neither the home directory
+// nor one of its ancestors, nor `/`, and not never-deleted. A symlinked
+// prefix is a kLink, as Rust's remove_dir_all removes the link itself.
+// Blocking.
+base::expected<DeletionTarget, DeletionRefusal> ResolveInstallPrefix(
+    const base::FilePath& prefix,
+    const UninstallRoots& roots);
+
+// What a deletion did.
+struct DeletionResult {
+  DeletionResult();
+  DeletionResult(const DeletionResult&);
+  DeletionResult& operator=(const DeletionResult&);
+  ~DeletionResult();
+
+  bool ok = false;
+  // Nothing was there (ENOENT on the path itself).
+  bool not_found = false;
+  // What a kTree kept (see DeletionKind::kTree). The tree's own directory
+  // stays when it kept anything.
+  int kept = 0;
+  // The first failure, one line, when !ok. A tree stops at it, as
+  // remove_dir_all does.
+  std::string error;
+};
+
+// Deletes `target` as resolved. Every step is relative to an open
+// directory with O_NOFOLLOW / AT_SYMLINK_NOFOLLOW, so no symlink is ever
+// followed. Blocking.
+DeletionResult Delete(const DeletionTarget& target);
+
+}  // namespace magican::runtime
+
+#endif  // CHROME_BROWSER_MAGICAN_RUNTIME_UNINSTALL_PLAN_H_

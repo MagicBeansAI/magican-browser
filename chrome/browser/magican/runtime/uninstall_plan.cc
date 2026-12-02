@@ -1,0 +1,539 @@
+// Copyright 2026 The Chromium Authors
+// Use of this source code is governed by a BSD-style license that can be
+// found in the LICENSE file.
+
+#include "chrome/browser/magican/runtime/uninstall_plan.h"
+
+#include <dirent.h>
+#include <errno.h>
+#include <fcntl.h>
+#include <sys/stat.h>
+#include <unistd.h>
+
+#include <memory>
+#include <utility>
+
+#include "base/files/file_util.h"
+#include "base/files/scoped_file.h"
+#include "base/posix/eintr_wrapper.h"
+#include "base/posix/safe_strerror.h"
+#include "base/strings/strcat.h"
+#include "base/strings/string_util.h"
+#include "base/threading/scoped_blocking_call.h"
+#include "chrome/browser/magican/runtime/native_service.h"
+
+namespace magican::runtime {
+namespace {
+
+// config.rs:913,916.
+constexpr char kQuitMarkerFile[] = "desktop-app.quit";
+// A run/ folder holds owner markers, locks and sockets (lifecycle_owner.h,
+// settings_store.h; the runtime root's host-gateway and edge markers).
+constexpr char kRunFolder[] = "run";
+// Deeper than any real data folder; a tree past it stops with an error.
+constexpr int kMaxTreeDepth = 256;
+
+struct DirCloser {
+  void operator()(DIR* dir) const { closedir(dir); }
+};
+
+std::string ErrnoText(int error) {
+  return base::safe_strerror(error);
+}
+
+bool IsAppBundleName(std::string_view name) {
+  return name.size() > 4 &&
+         base::EndsWith(name, ".app", base::CompareCase::INSENSITIVE_ASCII);
+}
+
+// lstat; false when it fails.
+bool LinkStat(const base::FilePath& path, struct stat* info) {
+  return lstat(path.value().c_str(), info) == 0;
+}
+
+// Absolute and free of "." and ".." components.
+bool IsPlainAbsolute(const base::FilePath& path) {
+  if (path.empty() || !path.IsAbsolute() || path.ReferencesParent()) {
+    return false;
+  }
+  for (const std::string& part : path.GetComponents()) {
+    if (part == ".") {
+      return false;
+    }
+  }
+  return true;
+}
+
+// A protected path, inside or holding one; an app bundle or inside one; a
+// run/ folder or something directly in one.
+bool IsNeverDeleted(const base::FilePath& canonical,
+                    const UninstallRoots& roots) {
+  for (const base::FilePath& kept : roots.protected_paths) {
+    if (canonical == kept || canonical.IsParent(kept) ||
+        kept.IsParent(canonical)) {
+      return true;
+    }
+  }
+  for (const std::string& part : canonical.GetComponents()) {
+    if (IsAppBundleName(part)) {
+      return true;
+    }
+  }
+  return canonical.BaseName().value() == kRunFolder ||
+         canonical.DirName().BaseName().value() == kRunFolder;
+}
+
+// The location of `path` itself: its canonical parent and its name. Empty
+// when the parent cannot be resolved.
+base::FilePath LocationOf(const base::FilePath& path) {
+  const base::FilePath parent = base::MakeAbsoluteFilePath(path.DirName());
+  return parent.empty() ? parent : parent.Append(path.BaseName());
+}
+
+// The names in the directory `dir_fd` but "." and "..". nullopt, with
+// errno set, when it cannot be read.
+std::optional<std::vector<std::string>> ListNames(int dir_fd) {
+  const int copy = HANDLE_EINTR(dup(dir_fd));
+  if (copy < 0) {
+    return std::nullopt;
+  }
+  // fdopendir owns `copy` once it succeeds.
+  const std::unique_ptr<DIR, DirCloser> dir(fdopendir(copy));
+  if (!dir) {
+    const int error = errno;
+    IGNORE_EINTR(close(copy));
+    errno = error;
+    return std::nullopt;
+  }
+  std::vector<std::string> names;
+  while (true) {
+    errno = 0;
+    const dirent* const entry = readdir(dir.get());
+    if (!entry) {
+      break;
+    }
+    const std::string_view name = entry->d_name;
+    if (name != "." && name != "..") {
+      names.emplace_back(name);
+    }
+  }
+  if (errno != 0) {
+    return std::nullopt;
+  }
+  return names;
+}
+
+struct TreeState {
+  dev_t device = 0;
+  int kept = 0;
+  std::string error;
+};
+
+// Removes what the directory `dir_fd` holds, but what a tree never loses
+// (DeletionKind::kTree). True when nothing is left in it. Stops at the
+// first failure, recorded in `state`.
+bool EmptyDirectory(int dir_fd, bool top, int depth, TreeState& state) {
+  if (depth > kMaxTreeDepth) {
+    state.error = "the folder is nested too deeply";
+    return false;
+  }
+  const std::optional<std::vector<std::string>> names = ListNames(dir_fd);
+  if (!names) {
+    state.error = ErrnoText(errno);
+    return false;
+  }
+  bool emptied = true;
+  for (const std::string& name : *names) {
+    struct stat info = {};
+    if (fstatat(dir_fd, name.c_str(), &info, AT_SYMLINK_NOFOLLOW) != 0) {
+      if (errno == ENOENT) {
+        continue;
+      }
+      state.error = ErrnoText(errno);
+      return false;
+    }
+    if (!S_ISDIR(info.st_mode)) {
+      // A file, or a symlink, which is unlinked and never followed.
+      if (unlinkat(dir_fd, name.c_str(), 0) != 0 && errno != ENOENT) {
+        state.error = ErrnoText(errno);
+        return false;
+      }
+      continue;
+    }
+    if ((top && name == kRunFolder) || IsAppBundleName(name) ||
+        info.st_dev != state.device) {
+      ++state.kept;
+      emptied = false;
+      continue;
+    }
+    base::ScopedFD child(
+        HANDLE_EINTR(openat(dir_fd, name.c_str(),
+                            O_RDONLY | O_DIRECTORY | O_NOFOLLOW | O_CLOEXEC)));
+    if (!child.is_valid()) {
+      state.error = ErrnoText(errno);
+      return false;
+    }
+    const bool child_emptied =
+        EmptyDirectory(child.get(), /*top=*/false, depth + 1, state);
+    if (!state.error.empty()) {
+      return false;
+    }
+    child.reset();
+    if (!child_emptied) {
+      emptied = false;
+      continue;
+    }
+    if (unlinkat(dir_fd, name.c_str(), AT_REMOVEDIR) != 0 && errno != ENOENT) {
+      state.error = ErrnoText(errno);
+      return false;
+    }
+  }
+  return emptied;
+}
+
+DeletionResult Failure(int error) {
+  DeletionResult result;
+  result.not_found = error == ENOENT;
+  result.error = ErrnoText(error);
+  return result;
+}
+
+DeletionResult DeleteTree(const base::FilePath& path) {
+  const base::ScopedFD parent(HANDLE_EINTR(open(
+      path.DirName().value().c_str(), O_RDONLY | O_DIRECTORY | O_CLOEXEC)));
+  if (!parent.is_valid()) {
+    return Failure(errno);
+  }
+  const std::string name = path.BaseName().value();
+  base::ScopedFD root(
+      HANDLE_EINTR(openat(parent.get(), name.c_str(),
+                          O_RDONLY | O_DIRECTORY | O_NOFOLLOW | O_CLOEXEC)));
+  struct stat info = {};
+  if (!root.is_valid() || fstat(root.get(), &info) != 0) {
+    return Failure(errno);
+  }
+  TreeState state;
+  state.device = info.st_dev;
+  const bool emptied = EmptyDirectory(root.get(), /*top=*/true, 0, state);
+  root.reset();
+  DeletionResult result;
+  result.kept = state.kept;
+  if (!state.error.empty()) {
+    result.error = std::move(state.error);
+    return result;
+  }
+  if (emptied && unlinkat(parent.get(), name.c_str(), AT_REMOVEDIR) != 0 &&
+      errno != ENOENT) {
+    result.error = ErrnoText(errno);
+    return result;
+  }
+  result.ok = true;
+  return result;
+}
+
+// Unlinks `path` itself. A kLink must still be a symlink, and a kFile must
+// not be a directory, when it is unlinked.
+DeletionResult DeleteEntry(const base::FilePath& path, DeletionKind kind) {
+  const base::ScopedFD parent(HANDLE_EINTR(open(
+      path.DirName().value().c_str(), O_RDONLY | O_DIRECTORY | O_CLOEXEC)));
+  if (!parent.is_valid()) {
+    return Failure(errno);
+  }
+  const std::string name = path.BaseName().value();
+  struct stat info = {};
+  if (fstatat(parent.get(), name.c_str(), &info, AT_SYMLINK_NOFOLLOW) != 0) {
+    return Failure(errno);
+  }
+  if (kind == DeletionKind::kLink && !S_ISLNK(info.st_mode)) {
+    DeletionResult result;
+    result.error = "it is no longer a symbolic link";
+    return result;
+  }
+  if (S_ISDIR(info.st_mode)) {
+    return Failure(EISDIR);
+  }
+  if (unlinkat(parent.get(), name.c_str(), 0) != 0) {
+    return Failure(errno);
+  }
+  DeletionResult result;
+  result.ok = true;
+  return result;
+}
+
+}  // namespace
+
+base::expected<std::vector<UninstallStep>, std::string>
+UninstallPlan(std::string_view mode, bool native, bool native_service_ours) {
+  using enum UninstallStep;
+  if (mode == kUninstallToolsAndData) {
+    return std::vector<UninstallStep>{
+        kStopRemoveContainer,  kRemoveImage,      kRemoveLaunchAgent,
+        kRemoveInstalledTools, kRemoveQuitMarker, kRemoveDataDirs,
+        kRemoveManifest};
+  }
+  if (mode == kUninstallOnlyTools) {
+    return std::vector<UninstallStep>{kStopRemoveContainer, kRemoveImage,
+                                      kRemoveLaunchAgent, kRemoveInstalledTools,
+                                      kRemoveQuitMarker};
+  }
+  if (mode == kUninstallOnlyData && native && native_service_ours) {
+    return std::vector<UninstallStep>{kStopRemoveContainer, kStopNativeService,
+                                      kRemoveDataDirs, kReseedAndStartNative};
+  }
+  if (mode == kUninstallOnlyData && native) {
+    return std::vector<UninstallStep>{
+        kStopRemoveContainer, kWarnForeignNativeService, kRemoveDataDirs};
+  }
+  if (mode == kUninstallOnlyData) {
+    return std::vector<UninstallStep>{kStopRemoveContainer, kRemoveDataDirs};
+  }
+  return base::unexpected(
+      base::StrCat({"Unknown cleanup mode \"", mode,
+                    "\". Expected: tools-and-data, only-tools, only-data"}));
+}
+
+std::optional<std::string> ParseUninstallArgs(const base::Value* args) {
+  if (!args || !args->is_dict() || args->GetDict().size() != 1) {
+    return std::nullopt;
+  }
+  const std::string* mode = args->GetDict().FindString("mode");
+  if (!mode || (*mode != kUninstallToolsAndData &&
+                *mode != kUninstallOnlyTools && *mode != kUninstallOnlyData)) {
+    return std::nullopt;
+  }
+  return *mode;
+}
+
+bool RootWasRemoved(const base::FilePath& root,
+                    const std::optional<base::FilePath>& canonical_root,
+                    const std::vector<base::FilePath>& removed) {
+  for (const base::FilePath& dir : removed) {
+    // Path::starts_with: the directory itself or anything inside it.
+    if (root == dir || dir.IsParent(root) ||
+        (canonical_root &&
+         (*canonical_root == dir || dir.IsParent(*canonical_root)))) {
+      return true;
+    }
+  }
+  return false;
+}
+
+bool IsStrictlyUnder(const base::FilePath& path, const base::FilePath& base) {
+  return !base.empty() && base.IsParent(path);
+}
+
+base::FilePath DesktopQuitMarkerPath(
+    const std::optional<std::string>& env_override,
+    const base::FilePath& support_dir) {
+  if (env_override) {
+    const std::string_view value =
+        base::TrimWhitespaceASCII(*env_override, base::TRIM_ALL);
+    if (!value.empty()) {
+      return base::FilePath(value);
+    }
+  }
+  return support_dir.empty() ? support_dir
+                             : support_dir.AppendASCII(kQuitMarkerFile);
+}
+
+base::FilePath LegacyLaunchAgentPlistPath(const base::FilePath& home) {
+  return home.empty() ? home
+                      : home.Append("Library")
+                            .Append("LaunchAgents")
+                            .AppendASCII("dev.magician.desktop.plist");
+}
+
+std::optional<base::FilePath> RuntimeRootFromPlist(std::string_view plist) {
+  constexpr std::string_view kKey = "<key>MAGICIAN_ROOT_DIR</key>";
+  constexpr std::string_view kOpen = "<string>";
+  constexpr std::string_view kClose = "</string>";
+  const size_t key = plist.find(kKey);
+  if (key == std::string_view::npos) {
+    return std::nullopt;
+  }
+  std::string_view rest = base::TrimWhitespaceASCII(
+      plist.substr(key + kKey.size()), base::TRIM_LEADING);
+  if (!rest.starts_with(kOpen)) {
+    return std::nullopt;
+  }
+  rest.remove_prefix(kOpen.size());
+  const size_t close = rest.find(kClose);
+  if (close == std::string_view::npos || close == 0) {
+    return std::nullopt;
+  }
+  return base::FilePath(XmlUnescape(rest.substr(0, close)));
+}
+
+UninstallRoots::UninstallRoots() = default;
+UninstallRoots::UninstallRoots(const UninstallRoots&) = default;
+UninstallRoots& UninstallRoots::operator=(const UninstallRoots&) = default;
+UninstallRoots::~UninstallRoots() = default;
+
+UninstallRoots UninstallRootsFor(const base::FilePath& home,
+                                 const base::FilePath& support_dir,
+                                 const base::FilePath& browser_bundle) {
+  base::ScopedBlockingCall blocking(FROM_HERE, base::BlockingType::MAY_BLOCK);
+  UninstallRoots roots;
+  if (!home.empty() && home.IsAbsolute()) {
+    // h.canonicalize().unwrap_or(h).
+    const base::FilePath canonical = base::MakeAbsoluteFilePath(home);
+    roots.home = canonical.empty() ? home : canonical;
+  }
+  const auto protect = [&roots](const base::FilePath& path) {
+    if (path.empty() || !path.IsAbsolute()) {
+      return;
+    }
+    roots.protected_paths.push_back(path);
+    const base::FilePath canonical = base::MakeAbsoluteFilePath(path);
+    if (!canonical.empty() && canonical != path) {
+      roots.protected_paths.push_back(canonical);
+    }
+  };
+  if (!support_dir.empty()) {
+    protect(support_dir.Append(kRunFolder));
+    protect(support_dir.Append("app-owners"));
+    // The support dir resolved first, for when run/ does not exist yet.
+    const base::FilePath canonical_support =
+        base::MakeAbsoluteFilePath(support_dir);
+    if (!canonical_support.empty()) {
+      protect(canonical_support.Append(kRunFolder));
+      protect(canonical_support.Append("app-owners"));
+    }
+  }
+  protect(browser_bundle);
+  return roots;
+}
+
+std::string_view DeletionRefusalReason(DeletionRefusal refusal) {
+  switch (refusal) {
+    case DeletionRefusal::kNothingThere:
+      return "(it does not exist)";
+    case DeletionRefusal::kDotDot:
+      return "(path contains \"..\")";
+    case DeletionRefusal::kOutsideRoots:
+      return "(not under home directory)";
+    case DeletionRefusal::kNeverDeleted:
+      return "(Magican never deletes owner markers, locks, sockets or app "
+             "bundles)";
+  }
+  return "(it does not exist)";
+}
+
+base::expected<DeletionTarget, DeletionRefusal> ResolveDataDir(
+    std::string_view dir,
+    const UninstallRoots& roots) {
+  base::ScopedBlockingCall blocking(FROM_HERE, base::BlockingType::MAY_BLOCK);
+  const base::FilePath path(dir);
+  struct stat info = {};
+  // Tauri canonicalizes first and skips quietly what does not resolve: a
+  // missing folder, a dangling link, "~/..." (cleanup.rs:322-328).
+  if (!path.IsAbsolute() || !LinkStat(path, &info) ||
+      base::MakeAbsoluteFilePath(path).empty()) {
+    return base::unexpected(DeletionRefusal::kNothingThere);
+  }
+  // Belt-and-braces after canonicalize, by text (cleanup.rs:330-337).
+  if (dir.find("..") != std::string_view::npos) {
+    return base::unexpected(DeletionRefusal::kDotDot);
+  }
+  DeletionTarget target;
+  if (S_ISLNK(info.st_mode)) {
+    // The link goes, never its target.
+    target.kind = DeletionKind::kLink;
+    target.path = LocationOf(path);
+  } else {
+    target.kind = DeletionKind::kTree;
+    target.path = base::MakeAbsoluteFilePath(path);
+  }
+  if (target.path.empty()) {
+    return base::unexpected(DeletionRefusal::kNothingThere);
+  }
+  if (!IsStrictlyUnder(target.path, roots.home)) {
+    return base::unexpected(DeletionRefusal::kOutsideRoots);
+  }
+  if (IsNeverDeleted(target.path, roots)) {
+    return base::unexpected(DeletionRefusal::kNeverDeleted);
+  }
+  return target;
+}
+
+base::expected<DeletionTarget, DeletionRefusal> ResolveFile(
+    const base::FilePath& path,
+    const UninstallRoots& roots) {
+  base::ScopedBlockingCall blocking(FROM_HERE, base::BlockingType::MAY_BLOCK);
+  if (!IsPlainAbsolute(path)) {
+    return base::unexpected(DeletionRefusal::kOutsideRoots);
+  }
+  struct stat info = {};
+  if (!LinkStat(path, &info)) {
+    return base::unexpected(DeletionRefusal::kNothingThere);
+  }
+  DeletionTarget target;
+  target.kind =
+      S_ISLNK(info.st_mode) ? DeletionKind::kLink : DeletionKind::kFile;
+  target.path = LocationOf(path);
+  if (target.path.empty()) {
+    return base::unexpected(DeletionRefusal::kNothingThere);
+  }
+  if (!IsStrictlyUnder(target.path, roots.home)) {
+    return base::unexpected(DeletionRefusal::kOutsideRoots);
+  }
+  if (IsNeverDeleted(target.path, roots)) {
+    return base::unexpected(DeletionRefusal::kNeverDeleted);
+  }
+  return target;
+}
+
+base::expected<DeletionTarget, DeletionRefusal> ResolveInstallPrefix(
+    const base::FilePath& prefix,
+    const UninstallRoots& roots) {
+  base::ScopedBlockingCall blocking(FROM_HERE, base::BlockingType::MAY_BLOCK);
+  if (!IsPlainAbsolute(prefix)) {
+    return base::unexpected(DeletionRefusal::kOutsideRoots);
+  }
+  struct stat info = {};
+  if (!LinkStat(prefix, &info)) {
+    return base::unexpected(DeletionRefusal::kNothingThere);
+  }
+  DeletionTarget target;
+  if (S_ISLNK(info.st_mode)) {
+    target.kind = DeletionKind::kLink;
+    target.path = LocationOf(prefix);
+  } else {
+    target.kind = DeletionKind::kTree;
+    target.path = base::MakeAbsoluteFilePath(prefix);
+  }
+  if (target.path.empty()) {
+    return base::unexpected(DeletionRefusal::kNothingThere);
+  }
+  const base::FilePath root = target.path.DirName();
+  if (target.path == root || roots.home.empty() || target.path == roots.home ||
+      target.path.IsParent(roots.home)) {
+    return base::unexpected(DeletionRefusal::kOutsideRoots);
+  }
+  if (IsNeverDeleted(target.path, roots)) {
+    return base::unexpected(DeletionRefusal::kNeverDeleted);
+  }
+  return target;
+}
+
+DeletionResult::DeletionResult() = default;
+DeletionResult::DeletionResult(const DeletionResult&) = default;
+DeletionResult& DeletionResult::operator=(const DeletionResult&) = default;
+DeletionResult::~DeletionResult() = default;
+
+DeletionResult Delete(const DeletionTarget& target) {
+  base::ScopedBlockingCall blocking(FROM_HERE, base::BlockingType::MAY_BLOCK);
+  if (target.path.empty() || !target.path.IsAbsolute()) {
+    return Failure(ENOENT);
+  }
+  switch (target.kind) {
+    case DeletionKind::kTree:
+      return DeleteTree(target.path);
+    case DeletionKind::kLink:
+    case DeletionKind::kFile:
+      return DeleteEntry(target.path, target.kind);
+  }
+  return Failure(EINVAL);
+}
+
+}  // namespace magican::runtime

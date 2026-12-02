@@ -61,6 +61,7 @@ source_set("core") {
     "setup_records.h",
     "setup_runner.h",
     "tool_runner.h",
+    "uninstall_plan.h",
   ]
   friend = [ ":unit_tests" ]
   sources = [
@@ -88,6 +89,7 @@ source_set("core") {
     "setup_records.cc",
     "setup_runner.cc",
     "tool_runner.cc",
+    "uninstall_plan.cc",
   ]
   # setup_plan.h exposes settings::SettingsFieldEdit.
   public_deps = [
@@ -159,6 +161,7 @@ source_set("unit_tests") {
     "setup_plan_unittest.cc",
     "setup_records_unittest.cc",
     "tool_runner_unittest.cc",
+    "uninstall_plan_unittest.cc",
   ]
   deps = [
     ":container_api_keys",
