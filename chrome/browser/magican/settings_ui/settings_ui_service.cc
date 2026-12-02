@@ -165,6 +165,9 @@ bool ValidArgs(Command command, const base::DictValue& args) {
   if (LocalCommand(command)) {
     return args.FindDict("key") != nullptr;
   }
+  if (command == Command::kSetEdgeBrowserControl) {
+    return args.size() == 1 && args.FindBool("allowed").has_value();
+  }
   if (command == Command::kSettingsSet) {
     const auto* document = args.FindString("document");
     return args.size() == 1 && document &&
