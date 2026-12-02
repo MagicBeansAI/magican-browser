@@ -4,14 +4,25 @@
 
 #include "chrome/browser/magican/shell/magican_shell_controller.h"
 
+#include <algorithm>
+#include <optional>
 #include <string>
 #include <utility>
+#include <vector>
 
+#include "base/check.h"
 #include "base/command_line.h"
 #include "base/functional/bind.h"
+#include "base/location.h"
 #include "base/logging.h"
+#include "base/notreached.h"
+#include "base/task/sequenced_task_runner.h"
 #include "build/build_config.h"
 #include "chrome/browser/browser_process.h"
+#include "chrome/browser/global_features.h"
+#include "chrome/browser/lifetime/application_lifetime.h"
+#include "chrome/browser/magican/shell/magican_app_path.h"
+#include "chrome/browser/magican/shell/magican_attention_window.h"
 #include "chrome/browser/magican/shell/magican_quick_box.h"
 #include "chrome/browser/magican/shell/magican_shell_features.h"
 #include "chrome/browser/prefs/incognito_mode_prefs.h"
@@ -26,11 +37,15 @@
 #include "chrome/browser/ui/navigator/browser_navigator_params.h"
 #include "components/policy/core/common/policy_pref_names.h"
 #include "components/vector_icons/vector_icons.h"
+#include "content/public/browser/browser_thread.h"
 #include "third_party/skia/include/core/SkColor.h"
 #include "ui/base/accelerators/command.h"
 #include "ui/base/accelerators/global_accelerator_listener/global_accelerator_listener.h"
+#include "ui/base/models/menu_separator_types.h"
 #include "ui/base/page_transition_types.h"
 #include "ui/base/window_open_disposition.h"
+#include "ui/events/event_constants.h"
+#include "ui/events/keycodes/keyboard_codes.h"
 #include "ui/gfx/image/image_skia.h"
 #include "ui/gfx/paint_vector_icon.h"
 #include "url/gurl.h"
@@ -39,16 +54,11 @@ namespace magican::shell {
 
 namespace {
 
-// Menu command ids, local to this item's menu model.
-enum MenuCommand {
-  kMenuQuickAutomate = 1,
-  kMenuOpenApp = 2,
-};
-
-// Desktop's tray menu labels (desktop/src-tauri/src/tray.rs:159-216).
+// Desktop's tray menu labels (desktop/src-tauri/src/tray.rs:159-216,375-382).
 constexpr char16_t kQuickAutomateLabel[] = u"Quick Automate…";
 constexpr char16_t kOpenAppLabel[] = u"Open App";
-constexpr char16_t kTooltip[] = u"Magican Browser";
+constexpr char16_t kRestartLabel[] = u"Restart Magican";
+constexpr char16_t kQuitLabel[] = u"Quit Magican";
 
 // Open App lands on Home, as Desktop's open_app (tray.rs:1053) does.
 constexpr char kHomeUrl[] = "magican://home";
@@ -73,6 +83,56 @@ ui::Accelerator HotkeyFromCommandLine() {
     return ui::Accelerator();
   }
   return hotkey;
+}
+
+// Desktop's "restart_app" relaunches the app and leaves the backend services
+// alone (tray.rs:960-968); AttemptRestart() relaunches the browser and
+// restores its session.
+void RestartBrowser() {
+  // Leave the menu's action first, as Desktop spawns its restart.
+  base::SequencedTaskRunner::GetCurrentDefault()->PostTask(
+      FROM_HERE, base::BindOnce(&chrome::AttemptRestart));
+}
+
+// Desktop's "quit" (tray.rs:969-981). Its clean-quit marker, which keeps
+// magic-supervisor from relaunching Desktop, moves with P2-12.
+void QuitBrowser() {
+  base::SequencedTaskRunner::GetCurrentDefault()->PostTask(
+      FROM_HERE, base::BindOnce(&chrome::AttemptExit));
+}
+
+// Tells the controller when its menu opens and closes. StatusIconMenuModel
+// is its own SimpleMenuModel delegate; MenuClosed arrives in a task posted
+// as the menu closes (simple_menu_model.cc MenuWillClose).
+class TrayMenuModel : public StatusIconMenuModel {
+ public:
+  explicit TrayMenuModel(MagicanShellController* controller)
+      : StatusIconMenuModel(controller), controller_(controller) {}
+  TrayMenuModel(const TrayMenuModel&) = delete;
+  TrayMenuModel& operator=(const TrayMenuModel&) = delete;
+  ~TrayMenuModel() override = default;
+
+  // ui::SimpleMenuModel::Delegate:
+  void OnMenuWillShow(ui::SimpleMenuModel* source) override {
+    StatusIconMenuModel::OnMenuWillShow(source);
+    controller_->OnTrayMenuOpened();
+  }
+  void MenuClosed(ui::SimpleMenuModel* source) override {
+    StatusIconMenuModel::MenuClosed(source);
+    controller_->OnTrayMenuClosed();
+  }
+
+ private:
+  // The status icon (owned by the StatusTray) owns this model, and the
+  // controller removes the icon before it goes away.
+  const raw_ptr<MagicanShellController> controller_;
+};
+
+// The running shell, or null when kMagicanMenuBarItem is off.
+MagicanShellController* GetShellController() {
+  GlobalFeatures* features =
+      g_browser_process ? g_browser_process->GetFeatures() : nullptr;
+  return features ? features->magican_shell_controller() : nullptr;
 }
 
 }  // namespace
@@ -123,6 +183,16 @@ class MagicanShellController::HotkeyRegistrar
 };
 
 MagicanShellController::MagicanShellController() {
+  // Restart and Quit are the browser's own: always owned. Desktop shows the
+  // ⌘Q it binds for Quit (tray.rs:379-382).
+  TrayItem quit(TraySlot::kApp, kQuitLabel, base::BindRepeating(&QuitBrowser));
+  quit.accelerator = ui::Accelerator(ui::VKEY_Q, ui::EF_COMMAND_DOWN);
+  tray_menu_.SetOwned(
+      tray_menu_.AddDuty({TrayItem(TraySlot::kApp, kRestartLabel,
+                                   base::BindRepeating(&RestartBrowser)),
+                          std::move(quit)}),
+      true);
+
   ProfileManager* profile_manager = g_browser_process->profile_manager();
   if (!profile_manager) {
     return;
@@ -202,18 +272,40 @@ void MagicanShellController::OnStatusIconClicked() {
 
 void MagicanShellController::ExecuteCommand(int command_id,
                                             int event_flags) {
-  switch (command_id) {
-    case kMenuQuickAutomate:
-      if (quick_box_) {
-        quick_box_->Show();
-      }
-      break;
-    case kMenuOpenApp:
-      OpenApp();
-      break;
-    default:
-      break;
+  tray_menu_.Execute(command_id);
+}
+
+TrayMenu::DutyId MagicanShellController::AddTrayDuty(
+    std::vector<TrayItem> items) {
+  // Not owned yet, so the menu does not change.
+  return tray_menu_.AddDuty(std::move(items));
+}
+
+void MagicanShellController::SetTrayDutyOwned(TrayMenu::DutyId duty,
+                                              bool owned) {
+  if (tray_menu_.SetOwned(duty, owned)) {
+    RebuildMenu();
   }
+}
+
+void MagicanShellController::RemoveTrayDuty(TrayMenu::DutyId duty) {
+  const std::vector<int> layout = tray_menu_.Layout();
+  tray_menu_.RemoveDuty(duty);
+  if (tray_menu_.Layout() != layout) {
+    RebuildMenu();
+  }
+}
+
+void MagicanShellController::SetPendingApprovalCount(uint32_t raw_count) {
+  DCHECK_CURRENTLY_ON(content::BrowserThread::UI);
+  // Anything above the cap reads the same ("999+").
+  const int count = static_cast<int>(std::min<uint32_t>(
+      raw_count, static_cast<uint32_t>(kMaxShownPendingApprovals) + 1));
+  if (count == pending_approval_count_) {
+    return;
+  }
+  pending_approval_count_ = count;
+  ApplyPendingApprovalCount();
 }
 
 void MagicanShellController::Start(Profile* profile) {
@@ -233,13 +325,36 @@ void MagicanShellController::Start(Profile* profile) {
   if (!hotkey_.IsEmpty()) {
     hotkey_registrar_ = std::make_unique<HotkeyRegistrar>(this, hotkey_);
   }
+  TrayItem quick_automate(
+      TraySlot::kQuickAutomate, kQuickAutomateLabel,
+      base::BindRepeating(&MagicanShellController::ShowQuickBox,
+                          base::Unretained(this)));
+  if (hotkey_registrar_ && hotkey_registrar_->registered()) {
+    quick_automate.accelerator = hotkey_;
+  }
+  shell_duty_ = tray_menu_.AddDuty(
+      {std::move(quick_automate),
+       TrayItem(TraySlot::kOpenApp, kOpenAppLabel,
+                base::BindRepeating(&MagicanShellController::OpenApp,
+                                    base::Unretained(this)))});
+  tray_menu_.SetOwned(shell_duty_, true);
   ShowStatusIcon();
+  if (held_attention_link_) {
+    // Not from inside the profile manager's notification.
+    base::SequencedTaskRunner::GetCurrentDefault()->PostTask(
+        FROM_HERE,
+        base::BindOnce(&MagicanShellController::OpenHeldAttentionLink,
+                       weak_factory_.GetWeakPtr()));
+  }
 }
 
 void MagicanShellController::Stop() {
   HideStatusIcon();
+  tray_menu_.RemoveDuty(shell_duty_);
+  shell_duty_ = TrayMenu::DutyId();
   hotkey_registrar_.reset();
   quick_box_.reset();
+  attention_window_.reset();
   profile_keep_alive_.reset();
   profile_pref_registrar_.Reset();
   profile_observation_.Reset();
@@ -256,8 +371,8 @@ void MagicanShellController::ShowStatusIcon() {
   }
   const gfx::ImageSkia icon = gfx::CreateVectorIcon(
       vector_icons::kButtonMagicIcon, kIconDipSize, SK_ColorBLACK);
-  status_icon_ =
-      status_tray->CreateStatusIcon(StatusTray::OTHER_ICON, icon, kTooltip);
+  status_icon_ = status_tray->CreateStatusIcon(
+      StatusTray::OTHER_ICON, icon, TrayToolTip(pending_approval_count_));
   if (!status_icon_) {
     return;
   }
@@ -265,15 +380,74 @@ void MagicanShellController::ShowStatusIcon() {
   // Primary click toggles the box; secondary click opens the menu.
   status_icon_->SetOpenMenuWithSecondaryClick(true);
   status_icon_->SetImageTemplate(true);
-
-  auto menu = std::make_unique<StatusIconMenuModel>(this);
-  menu->AddItem(kMenuQuickAutomate, kQuickAutomateLabel);
-  if (hotkey_registrar_ && hotkey_registrar_->registered()) {
-    menu->SetAcceleratorForCommandId(kMenuQuickAutomate, &hotkey_);
-    menu->SetForceShowAcceleratorForItemAt(0, true);
+  RebuildMenu();
+  if (pending_approval_count_ > 0) {
+    ApplyPendingApprovalCount();
   }
-  menu->AddItem(kMenuOpenApp, kOpenAppLabel);
+}
+
+void MagicanShellController::RebuildMenu() {
+  if (!status_icon_) {
+    return;
+  }
+  // Never while the menu is open: an open Cocoa menu keeps its items, and
+  // StatusIconMac only swaps its model pointer, so a click there would reach
+  // the destroyed model (self r1, Important). A rebuild asked for from
+  // ExecuteCommand() waits too, since the menu's close notification is
+  // posted and arrives after the command; it runs once that lands.
+  if (tray_menu_opens_ > 0) {
+    rebuild_pending_ = true;
+    return;
+  }
+  auto menu = std::make_unique<TrayMenuModel>(this);
+  for (int command_id : tray_menu_.Layout()) {
+    if (command_id == kTraySeparator) {
+      menu->AddSeparator(ui::NORMAL_SEPARATOR);
+      continue;
+    }
+    const TrayItem* item = tray_menu_.FindItem(command_id);
+    CHECK(item);
+    menu->AddItem(command_id, item->label);
+    if (item->accelerator) {
+      menu->SetAcceleratorForCommandId(command_id, &item->accelerator.value());
+      menu->SetForceShowAcceleratorForItemAt(menu->GetItemCount() - 1, true);
+    }
+  }
   status_icon_->SetContextMenu(std::move(menu));
+}
+
+void MagicanShellController::OnTrayMenuOpened() {
+  ++tray_menu_opens_;
+}
+
+void MagicanShellController::OnTrayMenuClosed() {
+  if (tray_menu_opens_ > 0) {
+    --tray_menu_opens_;
+  }
+  if (tray_menu_opens_ == 0 && rebuild_pending_) {
+    rebuild_pending_ = false;
+    // Not from inside the closing model's callback, which the rebuild
+    // destroys.
+    base::SequencedTaskRunner::GetCurrentDefault()->PostTask(
+        FROM_HERE, base::BindOnce(&MagicanShellController::RebuildMenu,
+                                  weak_factory_.GetWeakPtr()));
+  }
+}
+
+void MagicanShellController::ApplyPendingApprovalCount() {
+  if (!status_icon_) {
+    return;
+  }
+  // The title is a bare number; the tooltip, which VoiceOver reads as the
+  // item's help, spells the count out.
+  status_icon_->SetTitle(PendingApprovalTitle(pending_approval_count_));
+  status_icon_->SetToolTip(TrayToolTip(pending_approval_count_));
+}
+
+void MagicanShellController::ShowQuickBox() {
+  if (quick_box_) {
+    quick_box_->Show();
+  }
 }
 
 void MagicanShellController::HideStatusIcon() {
@@ -281,6 +455,10 @@ void MagicanShellController::HideStatusIcon() {
     return;
   }
   status_icon_->RemoveObserver(this);
+  // The icon's menu goes with it, and its close notification may never
+  // come; a later Start() must not find the menu "open" (self r2 M1).
+  tray_menu_opens_ = 0;
+  rebuild_pending_ = false;
   // Clear the raw_ptr before the icon is destroyed.
   StatusIcon* status_icon = status_icon_;
   status_icon_ = nullptr;
@@ -296,15 +474,122 @@ void MagicanShellController::ToggleQuickBox() {
 }
 
 void MagicanShellController::OpenApp() {
+  OpenInTab(GURL(kHomeUrl));
+}
+
+bool MagicanShellController::OpenAppPath(std::string_view path) {
+  if (!profile_) {
+    return false;
+  }
+  std::optional<AppDestination> destination = ResolveAppPath(path);
+  if (!destination) {
+    // Not logged: the path may name a user's item.
+    LOG(WARNING) << "Magican: refused an app path that is not a UI path";
+    return false;
+  }
+  switch (destination->kind) {
+    case AppDestination::Kind::kAttentionWindow:
+      if (!attention_window_) {
+        attention_window_ = std::make_unique<MagicanAttentionWindow>(profile_);
+      }
+      attention_window_->Open(destination->url);
+      return true;
+    case AppDestination::Kind::kTab:
+      OpenInTab(destination->url);
+      return true;
+  }
+  NOTREACHED();
+}
+
+bool MagicanShellController::HandleAttentionDeepLink(const GURL& link,
+                                                     std::string_view path) {
+  DCHECK_CURRENTLY_ON(content::BrowserThread::UI);
+  switch (DecideAttentionDeepLink(/*shell_has_profile=*/profile_ != nullptr,
+                                  browser_startup_complete_)) {
+    case AttentionDeepLinkAction::kOpen:
+      // The newest link wins: a held one whose posted open has not run yet
+      // is superseded (self r1 M1).
+      held_attention_link_.reset();
+      return OpenAppPath(path);
+    case AttentionDeepLinkAction::kHold:
+      held_attention_link_ = link;
+      return true;
+    case AttentionDeepLinkAction::kOpenInTab:
+      return false;
+  }
+  NOTREACHED();
+}
+
+std::optional<GURL> MagicanShellController::OnBrowserStartupComplete() {
+  DCHECK_CURRENTLY_ON(content::BrowserThread::UI);
+  browser_startup_complete_ = true;
+  // With a profile, Start() has already posted OpenHeldAttentionLink().
+  if (profile_) {
+    return std::nullopt;
+  }
+  return std::exchange(held_attention_link_, std::nullopt);
+}
+
+void MagicanShellController::OpenHeldAttentionLink() {
+  // After startup a Stop() since Start() posted this drops the link: a much
+  // later Start() must not open a stale window unprompted (self r1 M2).
+  // Before startup completes it stays held for the next Start().
+  if (!profile_ || !held_attention_link_) {
+    if (browser_startup_complete_) {
+      held_attention_link_.reset();
+    }
+    return;
+  }
+  const GURL link = *std::exchange(held_attention_link_, std::nullopt);
+  if (std::optional<std::string> path = AppPathFromDeepLink(link)) {
+    OpenAppPath(*path);
+  }
+}
+
+void MagicanShellController::OpenInTab(const GURL& url) {
   if (!profile_) {
     return;
   }
-  // Browser-initiated, so the magican:// alias resolves to the UI origin.
-  NavigateParams params(profile_.get(), GURL(kHomeUrl),
-                        ui::PAGE_TRANSITION_AUTO_TOPLEVEL);
+  NavigateParams params(profile_.get(), url, ui::PAGE_TRANSITION_AUTO_TOPLEVEL);
   params.disposition = WindowOpenDisposition::kNewForegroundTab;
   params.window_action = NavigateParams::WindowAction::kShowWindow;
   ::Navigate(&params);
+}
+
+bool OpenAppPath(std::string_view path) {
+  MagicanShellController* controller = GetShellController();
+  return controller && controller->OpenAppPath(path);
+}
+
+bool SetPendingApprovalCount(uint32_t count) {
+  MagicanShellController* controller = GetShellController();
+  if (!controller) {
+    return false;
+  }
+  controller->SetPendingApprovalCount(count);
+  return true;
+}
+
+bool OpenAttentionDeepLink(const GURL& url) {
+  const std::optional<std::string> path = AppPathFromDeepLink(url);
+  if (!path) {
+    return false;
+  }
+  const std::optional<AppDestination> destination = ResolveAppPath(*path);
+  if (!destination ||
+      destination->kind != AppDestination::Kind::kAttentionWindow) {
+    return false;
+  }
+  MagicanShellController* controller = GetShellController();
+  return controller && controller->HandleAttentionDeepLink(url, *path);
+}
+
+std::optional<GURL> OnBrowserStartupComplete() {
+  MagicanShellController* controller = GetShellController();
+  if (!controller) {
+    return std::nullopt;
+  }
+  return controller->OnBrowserStartupComplete();
 }
 
 }  // namespace magican::shell

@@ -3672,6 +3672,12 @@ test("unit_tests") {
     deps += [ "//chrome/browser/chrome_for_testing:unit_tests" ]
   }
 
+  # Magican's menu-bar shell is built on mac only
+  # (//chrome/browser/magican/shell).
+  if (is_mac) {
+    deps += [ "//chrome/browser/magican/shell:unit_tests" ]
+  }
+
   fuzztests = [
     "ActorProtoConversionFuzzTest.CanConvertAnyProto",
     "SearchBoxUtilFuzzTest.ParseFrameTokenAndRestrictedIdDoesNotCrash",

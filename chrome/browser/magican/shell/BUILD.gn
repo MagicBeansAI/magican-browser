@@ -2,17 +2,51 @@
 # Use of this source code is governed by a BSD-style license that can be
 # found in the LICENSE file.
 
-# Magican: the menu-bar item and its quick box (macOS). Off unless
-# --enable-features=MagicanMenuBarItem. Design:
-# plans/work/out/design-P1quick.md.
+# Magican: the menu-bar item, its quick box and the attention window (macOS).
+# Off unless --enable-features=MagicanMenuBarItem. Designs:
+# plans/work/out/design-P1quick.md, plans/work/out/design-C2-p2-06.md.
 
 import("//build/config/ui.gni")
 
 assert(is_mac)
 assert(toolkit_views)
 
+# Pure path, URL and bounds logic, kept apart for unit tests.
+source_set("app_path") {
+  sources = [
+    "magican_app_path.cc",
+    "magican_app_path.h",
+  ]
+  public_deps = [
+    "//ui/base:types",
+    "//ui/gfx/geometry",
+    "//url",
+  ]
+  deps = [
+    "//base",
+    "//chrome/common",
+    "//net",
+  ]
+}
+
+# Pure menu-bar item logic: the menu's composition and the count's text.
+source_set("tray") {
+  sources = [
+    "magican_tray.cc",
+    "magican_tray.h",
+  ]
+  public_deps = [
+    "//base",
+    "//ui/base",
+  ]
+}
+
 source_set("shell") {
   sources = [
+    "magican_attention_navigation_throttle.cc",
+    "magican_attention_navigation_throttle.h",
+    "magican_attention_window.cc",
+    "magican_attention_window.h",
     "magican_quick_box.cc",
     "magican_quick_box.h",
     "magican_quick_box_navigation_throttle.cc",
@@ -24,6 +58,7 @@ source_set("shell") {
   ]
 
   public_deps = [
+    ":tray",
     "//base",
     "//chrome/browser/profiles:profile",
     "//chrome/browser/status_icons",
@@ -36,22 +71,56 @@ source_set("shell") {
   ]
 
   deps = [
+    ":app_path",
     "//chrome/browser:browser_process",
     "//chrome/browser:file_select_helper",
+    "//chrome/browser:global_features",
+    "//chrome/browser/content_settings",
+    "//chrome/browser/content_settings:content_settings_factory",
+    "//chrome/browser/lifetime",
     "//chrome/browser/media/webrtc",
     "//chrome/browser/prefs",
     "//chrome/browser/profiles:profile_manager",
     "//chrome/browser/profiles:profile_util",
     "//chrome/browser/profiles/keep_alive",
+    "//chrome/browser/subresource_filter",
     "//chrome/browser/ui/navigator",
+    "//components/blocked_content",
+    "//components/content_settings/browser",
+    "//components/content_settings/core/browser",
+    "//components/content_settings/core/common",
+    "//components/embedder_support",
     "//components/input",
     "//components/permissions",
     "//components/policy/core/common:common_constants",
+
+    # safe_browsing_triggered_popup_blocker.h pulls in its generated protos.
+    "//components/safe_browsing/core/browser/db:util",
     "//components/vector_icons",
     "//skia",
+    "//third_party/blink/public/common",
     "//ui/base/accelerators/global_accelerator_listener",
     "//ui/display",
     "//ui/events",
     "//ui/views/controls/webview",
+  ]
+}
+
+source_set("unit_tests") {
+  testonly = true
+  sources = [
+    "magican_app_path_unittest.cc",
+    "magican_tray_unittest.cc",
+  ]
+  deps = [
+    ":app_path",
+    ":tray",
+    "//base",
+    "//base/test:test_support",
+    "//testing/gmock",
+    "//testing/gtest",
+    "//ui/gfx:test_support",
+    "//ui/gfx/geometry",
+    "//url",
   ]
 }

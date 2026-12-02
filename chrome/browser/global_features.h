@@ -234,6 +234,13 @@ class GlobalFeatures {
     return global_browser_collection_.get();
   }
 
+#if BUILDFLAG(IS_MAC)
+  // Magican: null unless kMagicanMenuBarItem is on.
+  magican::shell::MagicanShellController* magican_shell_controller() {
+    return magican_shell_controller_.get();
+  }
+#endif
+
   static ui::UserDataFactoryWithOwner<BrowserProcess>&
   GetUserDataFactoryForTesting();
 
