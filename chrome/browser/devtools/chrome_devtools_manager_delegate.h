@@ -10,7 +10,9 @@
 #include <set>
 #include <string>
 
+#include "base/functional/callback_helpers.h"
 #include "base/gtest_prod_util.h"
+#include "base/memory/weak_ptr.h"
 #include "chrome/browser/devtools/device/devtools_device_discovery.h"
 #include "chrome/browser/devtools/global_confirm_info_bar.h"
 #include "chrome/browser/devtools/protocol/protocol.h"
@@ -94,6 +96,8 @@ class ChromeDevToolsManagerDelegate : public content::DevToolsManagerDelegate,
       content::DevToolsAgentHostClientChannel* channel) override;
   void ClientDetached(
       content::DevToolsAgentHostClientChannel* channel) override;
+  void AgentHostWebContentsChanged(
+      content::DevToolsAgentHost* agent_host) override;
   scoped_refptr<content::DevToolsAgentHost> CreateNewTarget(
       const GURL& url,
       TargetType target_type,
@@ -109,10 +113,19 @@ class ChromeDevToolsManagerDelegate : public content::DevToolsManagerDelegate,
   void OnAccept() override;
   void OnDismiss() override;
 
+  struct ForeignAttachment {
+    base::WeakPtr<content::WebContents> contents;
+    base::ScopedClosureRunner lifetime;
+  };
+  void UpdateForeignAttachment(content::DevToolsAgentHost& host,
+                               ForeignAttachment& attachment);
+
   raw_ptr<GlobalConfirmInfoBar> infobar_ = nullptr;
   std::map<content::DevToolsAgentHostClientChannel*,
            std::unique_ptr<ChromeDevToolsSession>>
       sessions_;
+  std::map<content::DevToolsAgentHostClientChannel*, ForeignAttachment>
+      foreign_attachments_;
 
   std::unique_ptr<AndroidDeviceManager> device_manager_;
   std::unique_ptr<DevToolsDeviceDiscovery> device_discovery_;

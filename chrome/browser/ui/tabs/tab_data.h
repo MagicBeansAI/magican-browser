@@ -27,6 +27,10 @@ namespace content {
 class WebContents;
 }
 
+namespace magican::wheel {
+class ForeignDevToolsState;
+}
+
 namespace tab_groups {
 class CollaborationMessagingTabData;
 }  // namespace tab_groups
@@ -67,6 +71,7 @@ struct TabData {
   // Alert properties:
   std::optional<TabAlert> alert_state;
   std::optional<magican::wheel::WheelDriver> wheel_driver;
+  bool has_foreign_devtools = false;
 
   // TabInterface properties:
   bool pinned = false;
@@ -95,6 +100,8 @@ class TabDataObserver {
   void OnTabUIChange();
   void OnAlertsChanged(std::optional<TabAlert> alert_to_show);
   void OnWheelChanged(magican::wheel::WheelSnapshot snapshot);
+  void ObserveForeignDevTools(content::WebContents* contents);
+  void OnForeignDevToolsChanged(magican::wheel::ForeignDevToolsState* state);
   void OnPinnedStateChanged(tabs::TabInterface* tab_interface,
                             bool new_pinned_state);
   void OnBlockedStateChanged(tabs::TabInterface* tab_interface,
@@ -119,6 +126,7 @@ class TabDataObserver {
   base::RepeatingCallbackList<void(TabChangeType, const TabData&)>
       tab_data_changed_callback_list_;
   std::unique_ptr<magican::wheel::WheelStateObservation> wheel_observation_;
+  base::CallbackListSubscription foreign_devtools_subscription_;
 };
 
 }  // namespace tabs

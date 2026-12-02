@@ -14,6 +14,17 @@ source_set("wheel") {
   deps = [ "//chrome/common:magican_features" ]
 }
 
+source_set("foreign_devtools_state") {
+  sources = [
+    "foreign_devtools_state.cc",
+    "foreign_devtools_state.h",
+  ]
+  public_deps = [
+    "//base",
+    "//content/public/browser",
+  ]
+}
+
 source_set("presentation") {
   sources = [
     "wheel_presentation.cc",
