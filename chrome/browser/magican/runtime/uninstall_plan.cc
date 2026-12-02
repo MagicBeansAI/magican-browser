@@ -175,8 +175,8 @@ bool AddRouteLinkIds(const base::FilePath& path, std::vector<FileId>& ids) {
 // `<data>/link`, or a second link `<data>/link` points to, would leave the
 // real run/ (owner markers, locks, settings.sock) where nothing points, and
 // a reseed would make a fresh, empty root in its place. A recorded data
-// folder that is itself such a link keeps the link rule
-// (DeletionKind::kLink). False when a route cannot be followed to its end.
+// folder that is itself such a link is refused (IsOnARuntimeRoute). False
+// when a route cannot be followed to its end.
 bool AddRuntimeRootLinkIds(const UninstallRoots& roots,
                            std::vector<FileId>& ids) {
   bool resolved = true;
@@ -186,6 +186,16 @@ bool AddRuntimeRootLinkIds(const UninstallRoots& roots,
     }
   }
   return resolved;
+}
+
+// Whether the symlink whose lstat is `info` lies on a runtime root's route:
+// the root itself or any hop of its link chain (C1, 2 Dec 15:30). True as
+// well when a route cannot be followed to its end, since it could pass
+// through this link (fail closed). Blocking.
+bool IsOnARuntimeRoute(const struct stat& info, const UninstallRoots& roots) {
+  std::vector<FileId> route_links;
+  return !AddRuntimeRootLinkIds(roots, route_links) ||
+         std::ranges::contains(route_links, FileId{info.st_dev, info.st_ino});
 }
 
 // A protected path, inside or holding one; a runtime root's run/ folder or
@@ -599,6 +609,8 @@ std::string_view DeletionRefusalReason(DeletionRefusal refusal) {
     case DeletionRefusal::kNeverDeleted:
       return "(Magican never deletes owner markers, locks, sockets or app "
              "bundles)";
+    case DeletionRefusal::kLinkOnRuntimeRoute:
+      return "(it is a symbolic link on the path to a runtime folder)";
   }
   return "(it does not exist)";
 }
@@ -643,6 +655,13 @@ base::expected<DeletionTarget, DeletionRefusal> ResolveDataDir(
   }
   if (IsNeverDeleted(target.path, roots)) {
     return base::unexpected(DeletionRefusal::kNeverDeleted);
+  }
+  // Unlinking a link on a runtime root's route would leave that root's
+  // run/ (owner markers, locks, settings.sock) where nothing points, and an
+  // only-data reseed would make a fresh root in its place. Refused, never
+  // unlinked. Other links keep the link rule above.
+  if (target.kind == DeletionKind::kLink && IsOnARuntimeRoute(info, roots)) {
+    return base::unexpected(DeletionRefusal::kLinkOnRuntimeRoute);
   }
   return target;
 }

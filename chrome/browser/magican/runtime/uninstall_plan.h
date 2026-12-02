@@ -157,6 +157,11 @@ enum class DeletionRefusal {
   // an app bundle or inside one; a `run` folder or something directly in
   // one.
   kNeverDeleted,
+  // A data folder that is a symlink on a runtime root's route: the root
+  // itself or any hop of the link chain to its run/ (C1, 2 Dec 15:30).
+  // Unlinking it would leave that run/ where nothing points. Also any
+  // symlinked data folder while such a route cannot be followed to its end.
+  kLinkOnRuntimeRoute,
 };
 
 // The words Tauri's REFUSED lines end with, such as "(not under home
@@ -169,8 +174,9 @@ std::string_view DeletionRefusalReason(DeletionRefusal refusal);
 // never-deleted. Trailing separators are dropped before the final
 // component is looked at without following it, so a symlink, written as
 // "<link>" or "<link>/", is a kLink: the link goes, never its target,
-// wherever it points (self s5 r1 I1). Anything else is a kTree of its
-// canonical path. Blocking.
+// wherever it points (self s5 r1 I1). A symlink on a runtime root's route
+// is refused instead (kLinkOnRuntimeRoute), never unlinked. Anything else
+// is a kTree of its canonical path. Blocking.
 base::expected<DeletionTarget, DeletionRefusal> ResolveDataDir(
     std::string_view dir,
     const UninstallRoots& roots);

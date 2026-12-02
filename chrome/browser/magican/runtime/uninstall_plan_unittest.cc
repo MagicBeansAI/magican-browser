@@ -375,6 +375,81 @@ TEST_F(MagicanUninstallPathsTest, AnUnfollowableRouteToARootCleansNothing) {
   EXPECT_TRUE(base::IsLink(data.Append("y")));
 }
 
+// C1 15:30: a recorded data folder that is a link on a runtime root's
+// route is refused, never unlinked: the root itself, a parent of it, and
+// each hop of a two-hop chain (Data/a -> b relative, Data/b -> Data/real
+// absolute, root Data/a/root; b is met only inside a's target). Every run/
+// stays reachable at its root's path. A link on no route keeps the link
+// rule.
+TEST_F(MagicanUninstallPathsTest, ALinkOnARuntimeRootsRouteIsRefused) {
+  const base::FilePath data = home_.Append("Data");
+  // The root itself is a link.
+  const base::FilePath real_root = outside_.Append("real-root");
+  Write(real_root.Append("run").Append("edge-client.owner"), "browser");
+  ASSERT_TRUE(base::CreateDirectory(data));
+  ASSERT_TRUE(base::CreateSymbolicLink(real_root, data.Append("root")));
+  ProtectRuntimeRoot(data.Append("root"), &roots_);
+  // A parent of the root is a link.
+  const base::FilePath elsewhere = outside_.Append("elsewhere");
+  Write(elsewhere.Append("root").Append("run").Append("host-gateway.owner"),
+        "browser");
+  ASSERT_TRUE(base::CreateSymbolicLink(elsewhere, data.Append("parent")));
+  ProtectRuntimeRoot(data.Append("parent").Append("root"), &roots_);
+  // A two-hop chain.
+  Write(data.Append("real").Append("root").Append("run").Append("a.lock"), "");
+  ASSERT_TRUE(base::CreateSymbolicLink(data.Append("real"), data.Append("b")));
+  ASSERT_TRUE(base::CreateSymbolicLink(base::FilePath("b"), data.Append("a")));
+  ProtectRuntimeRoot(data.Append("a").Append("root"), &roots_);
+  // A link on no root's route.
+  ASSERT_TRUE(base::CreateSymbolicLink(outside_, data.Append("stray")));
+
+  const std::vector<base::FilePath> on_route = {
+      data.Append("root"), data.Append("parent"), data.Append("a"),
+      data.Append("b")};
+  for (const base::FilePath& link : on_route) {
+    for (const std::string& text : {link.value(), link.value() + "/"}) {
+      EXPECT_EQ(ResolveDataDir(text, roots_).error(),
+                DeletionRefusal::kLinkOnRuntimeRoute)
+          << text;
+    }
+    EXPECT_TRUE(base::IsLink(link)) << link;
+  }
+  EXPECT_EQ(DeletionRefusalReason(DeletionRefusal::kLinkOnRuntimeRoute),
+            "(it is a symbolic link on the path to a runtime folder)");
+  EXPECT_TRUE(base::PathExists(
+      data.Append("root").Append("run").Append("edge-client.owner")));
+  EXPECT_TRUE(base::PathExists(
+      data.Append("parent").Append("root").Append("run").Append(
+          "host-gateway.owner")));
+  EXPECT_TRUE(base::PathExists(
+      data.Append("a").Append("root").Append("run").Append("a.lock")));
+
+  const auto stray = ResolveDataDir(data.Append("stray").value(), roots_);
+  ASSERT_TRUE(stray.has_value());
+  EXPECT_EQ(stray->kind, DeletionKind::kLink);
+  EXPECT_TRUE(Delete(*stray, roots_).ok);
+  EXPECT_FALSE(base::IsLink(data.Append("stray")));
+  EXPECT_TRUE(base::DirectoryExists(outside_));
+}
+
+// C1 15:30, fail closed: while a route to a root cannot be followed to its
+// end, it could pass through any link, so no symlinked data folder is
+// unlinked.
+TEST_F(MagicanUninstallPathsTest, NoLinkIsUnlinkedWhileARouteIsUnfollowable) {
+  const base::FilePath data = home_.Append("Data");
+  ASSERT_TRUE(base::CreateDirectory(data));
+  ASSERT_TRUE(base::CreateSymbolicLink(data.Append("y"), data.Append("x")));
+  ASSERT_TRUE(base::CreateSymbolicLink(data.Append("x"), data.Append("y")));
+  ProtectRuntimeRoot(data.Append("x").Append("root"), &roots_);
+  Write(outside_.Append("real").Append("keep.txt"), "keep");
+  const base::FilePath link = home_.Append("Notes");
+  ASSERT_TRUE(base::CreateSymbolicLink(outside_.Append("real"), link));
+
+  EXPECT_EQ(ResolveDataDir(link.value(), roots_).error(),
+            DeletionRefusal::kLinkOnRuntimeRoute);
+  EXPECT_TRUE(base::IsLink(link));
+}
+
 // X1 r2 I5: a runtime root's run/, or anything inside it at any depth, is
 // never a target, while a folder holding it may be.
 TEST_F(MagicanUninstallPathsTest, ARuntimeRootsRunIsNeverATarget) {
