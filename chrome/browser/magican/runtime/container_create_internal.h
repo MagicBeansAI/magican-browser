@@ -8,6 +8,7 @@
 #include <memory>
 #include <string>
 
+#include "base/files/file_path.h"
 #include "base/types/expected.h"
 #include "chrome/browser/magican/runtime/container_api_keys.h"
 #include "chrome/browser/magican/runtime/container_create.h"
@@ -56,6 +57,10 @@ ContainerStartResult RecreateContainer(ContainerCli& cli,
                                        const RuntimeConfig& config,
                                        const ContainerCreateConfig& create,
                                        const ContainerApiKeys& keys);
+
+// The runs ScheduleContainerEnvSweep's chain for `support_dir` has made in
+// this process. For tests. Any thread.
+int ContainerEnvSweepRunsForTesting(const base::FilePath& support_dir);
 
 }  // namespace magican::runtime
 

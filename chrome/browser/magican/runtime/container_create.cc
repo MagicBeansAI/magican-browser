@@ -6,6 +6,7 @@
 
 #include <array>
 #include <initializer_list>
+#include <map>
 #include <memory>
 #include <utility>
 
@@ -14,6 +15,7 @@
 #include "base/files/file_enumerator.h"
 #include "base/files/scoped_file.h"
 #include "base/functional/bind.h"
+#include "base/no_destructor.h"
 #include "base/notreached.h"
 #include "base/strings/strcat.h"
 #include "base/strings/string_number_conversions.h"
@@ -21,6 +23,7 @@
 #include "base/strings/string_util.h"
 #include "base/synchronization/lock.h"
 #include "base/task/thread_pool.h"
+#include "base/thread_annotations.h"
 #include "base/threading/platform_thread.h"
 #include "base/threading/scoped_blocking_call.h"
 #include "base/types/pass_key.h"
@@ -375,22 +378,60 @@ SystemContainerCreateHost::WriteEnvFile(std::string_view contents) {
 
 namespace {
 
-void PostContainerEnvSweep(base::FilePath support_dir, int retries_left);
+// The one retry chain of a support dir (self x1r2 m3). A request while it
+// is pending tops it up instead of starting a second chain, so repeated
+// failures never stack chains that each take the lease once a minute.
+struct EnvSweepChain {
+  bool pending = false;
+  // Set by each request, cleared by each run: a request during a run keeps
+  // the chain going even when that run had nothing left to retry.
+  bool requested = false;
+  // Runs left before the chain stops; each request resets it.
+  int runs_left = 0;
+  // Runs made in this process (ContainerEnvSweepRunsForTesting).
+  int runs = 0;
+};
 
-void SweepAndMaybeRetry(base::FilePath support_dir, int retries_left) {
-  if (SweepContainerEnvFilesIfLeaseFree(support_dir) ==
-          EnvSweepResult::kRetryLater &&
-      retries_left > 0) {
-    PostContainerEnvSweep(std::move(support_dir), retries_left - 1);
-  }
+struct EnvSweepChains {
+  base::Lock lock;
+  std::map<base::FilePath, EnvSweepChain> chains GUARDED_BY(lock);
+};
+
+EnvSweepChains& Chains() {
+  static base::NoDestructor<EnvSweepChains> chains;
+  return *chains;
 }
 
-void PostContainerEnvSweep(base::FilePath support_dir, int retries_left) {
+void PostContainerEnvSweep(base::FilePath support_dir);
+
+void SweepAndMaybeRetry(base::FilePath support_dir) {
+  EnvSweepChains& chains = Chains();
+  {
+    base::AutoLock lock(chains.lock);
+    EnvSweepChain& chain = chains.chains[support_dir];
+    chain.requested = false;
+    --chain.runs_left;
+    ++chain.runs;
+  }
+  const EnvSweepResult result = SweepContainerEnvFilesIfLeaseFree(support_dir);
+  {
+    base::AutoLock lock(chains.lock);
+    EnvSweepChain& chain = chains.chains[support_dir];
+    if (chain.runs_left <= 0 ||
+        (result == EnvSweepResult::kDone && !chain.requested)) {
+      chain.pending = false;
+      return;
+    }
+  }
+  PostContainerEnvSweep(std::move(support_dir));
+}
+
+void PostContainerEnvSweep(base::FilePath support_dir) {
   base::ThreadPool::PostDelayedTask(
       FROM_HERE,
       {base::MayBlock(), base::TaskPriority::BEST_EFFORT,
        base::TaskShutdownBehavior::SKIP_ON_SHUTDOWN},
-      base::BindOnce(&SweepAndMaybeRetry, std::move(support_dir), retries_left),
+      base::BindOnce(&SweepAndMaybeRetry, std::move(support_dir)),
       kEnvSweepRetryDelay);
 }
 
@@ -443,7 +484,25 @@ EnvSweepResult SweepContainerEnvFilesIfLeaseFree(
 }
 
 void ScheduleContainerEnvSweep(const base::FilePath& support_dir) {
-  PostContainerEnvSweep(support_dir, kEnvSweepRetries - 1);
+  {
+    EnvSweepChains& chains = Chains();
+    base::AutoLock lock(chains.lock);
+    EnvSweepChain& chain = chains.chains[support_dir];
+    chain.requested = true;
+    chain.runs_left = kEnvSweepRetries;
+    if (chain.pending) {
+      return;
+    }
+    chain.pending = true;
+  }
+  PostContainerEnvSweep(support_dir);
+}
+
+int ContainerEnvSweepRunsForTesting(const base::FilePath& support_dir) {
+  EnvSweepChains& chains = Chains();
+  base::AutoLock lock(chains.lock);
+  const auto chain = chains.chains.find(support_dir);
+  return chain == chains.chains.end() ? 0 : chain->second.runs;
 }
 
 void SweepStaleContainerEnvFilesAtStartup(const base::FilePath& support_dir) {

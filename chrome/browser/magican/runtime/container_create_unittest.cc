@@ -20,6 +20,7 @@
 #include "base/files/scoped_file.h"
 #include "base/files/scoped_temp_dir.h"
 #include "base/posix/eintr_wrapper.h"
+#include "base/test/task_environment.h"
 #include "base/time/time.h"
 #include "chrome/browser/magican/runtime/container_api_keys.h"
 #include "chrome/browser/magican/runtime/container_api_keys_test_access.h"
@@ -712,7 +713,7 @@ class MagicanContainerEnvSweepTest : public testing::Test {
 
 // The tests call SweepContainerEnvFilesIfLeaseFree, the startup sweep's
 // decision, rather than SweepStaleContainerEnvFilesAtStartup, whose retry
-// needs the thread pool.
+// needs the thread pool; RetryRequestsShareOneChain gives the retry one.
 
 TEST_F(MagicanContainerEnvSweepTest, SweepRemovesLeftoversAndNothingElse) {
   const base::FilePath first = Leftover(run_, "dead");
@@ -809,6 +810,41 @@ TEST_F(MagicanContainerEnvSweepTest, AFailedUnlinkAsksForARetry) {
   EXPECT_EQ(SweepContainerEnvFilesIfLeaseFree(support_.GetPath()),
             EnvSweepResult::kDone);
   EXPECT_FALSE(base::PathExists(stuck));
+}
+
+// Self x1r2 m3: requests while a retry is pending share its one chain,
+// which a request keeps going and which stops once nothing is left.
+TEST_F(MagicanContainerEnvSweepTest, RetryRequestsShareOneChain) {
+  base::test::TaskEnvironment environment(
+      base::test::TaskEnvironment::TimeSource::MOCK_TIME);
+  const base::FilePath support = support_.GetPath();
+  const base::FilePath stuck =
+      run_.Append(std::string(kContainerEnvDirPrefix) + "stuck");
+  ASSERT_TRUE(base::CreateDirectory(stuck.Append(kContainerEnvFileName)));
+  for (int i = 0; i < 3; ++i) {
+    ScheduleContainerEnvSweep(support);
+  }
+  EXPECT_EQ(ContainerEnvSweepRunsForTesting(support), 0);
+  environment.FastForwardBy(kEnvSweepRetryDelay);
+  EXPECT_EQ(ContainerEnvSweepRunsForTesting(support), 1);
+
+  // The leftover still cannot go; a request tops the chain up.
+  ScheduleContainerEnvSweep(support);
+  environment.FastForwardBy(kEnvSweepRetryDelay);
+  EXPECT_EQ(ContainerEnvSweepRunsForTesting(support), 2);
+
+  // The next run removes it, and the chain stops.
+  ASSERT_TRUE(base::DeleteFile(stuck.Append(kContainerEnvFileName)));
+  environment.FastForwardBy(kEnvSweepRetryDelay);
+  EXPECT_EQ(ContainerEnvSweepRunsForTesting(support), 3);
+  EXPECT_FALSE(base::PathExists(stuck));
+  environment.FastForwardBy(kEnvSweepRetryDelay * 5);
+  EXPECT_EQ(ContainerEnvSweepRunsForTesting(support), 3);
+
+  // A later request starts a new chain.
+  ScheduleContainerEnvSweep(support);
+  environment.FastForwardBy(kEnvSweepRetryDelay * 5);
+  EXPECT_EQ(ContainerEnvSweepRunsForTesting(support), 4);
 }
 
 // A browser that never created an env-file does not make the lease file.

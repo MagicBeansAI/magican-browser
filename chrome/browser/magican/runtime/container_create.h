@@ -269,7 +269,9 @@ EnvSweepResult SweepContainerEnvFilesIfLeaseFree(
 // from now, and again after each kRetryLater, kEnvSweepRetries runs at most.
 // For an env-file whose removal failed, a leftover a mutation's sweep could
 // not remove, and a startup sweep that found the lease held (X1 r2 I3).
-// Needs the thread pool. Any thread.
+// One chain per support dir at most (self x1r2 m3): a request while one is
+// pending posts nothing, resets its count to kEnvSweepRetries runs and keeps
+// it going past its next run. Needs the thread pool. Any thread.
 void ScheduleContainerEnvSweep(const base::FilePath& support_dir);
 inline constexpr base::TimeDelta kEnvSweepRetryDelay = base::Minutes(1);
 inline constexpr int kEnvSweepRetries = 120;
