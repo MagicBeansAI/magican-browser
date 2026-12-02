@@ -27,6 +27,7 @@
 #include "chrome/browser/browser_process.h"
 #include "chrome/browser/headless/headless_mode_util.h"
 #include "chrome/browser/magican/automation/cookie_scope.h"
+#include "chrome/browser/magican/automation/lane_partition.h"
 #include "chrome/browser/magican/automation/rendering_probe.h"
 #include "chrome/browser/magican/automation/snapshot_structure.h"
 #include "chrome/browser/magican/automation/surface_title.h"
@@ -1935,6 +1936,17 @@ void BrowserAutomationHost::OnPopupOpened(
                      *popup))) {
     return;
   }
+  // X1 C-2: a lane never takes a window in another jar than its opener's.
+  // A lane-slot page's window in another jar (a suppressed opener gets a
+  // fresh default SiteInstance) would load with the user's own cookies: it
+  // never loads.
+  if (content::WebContents* opener_contents = ContentsFor(opener);
+      opener_contents && PartitionOf(popup) != PartitionOf(opener_contents)) {
+    if (magican::automation::InLanePartition(opener_contents)) {
+      BlockLaneEscapedPopup(popup);
+    }
+    return;
+  }
   const auto lane = registry_.LaneOf(opener);
   const bool cleanup_enabled = LatePopupCleanupEnabled();
   const bool open_run =
@@ -2003,6 +2015,7 @@ void BrowserAutomationHost::OnPopupOpened(
   }
   if (std::optional<std::string> lane =
           registry_.ClaimPopup(opener, popup_key, popup_id, opener_id)) {
+    NoteLanePartitionTab(popup_key, popup);
     TrackOwnedTarget(*lane, popup_key, popup);
     Watch(popup_key, popup);
     RecordCurrentSites(popup_key, popup);
@@ -2248,7 +2261,10 @@ void BrowserAutomationHost::TryClaimPendingPopup(
        registry_.IsOwned((*it)->lane(), opener));
   // Deletes the watcher, which may be the caller.
   pending_popups_.erase(it);
-  if (!can_claim) {
+  // X1 C-2: the opener's jar, checked again at the deferred claim.
+  content::WebContents* opener_contents = ContentsFor(opener);
+  if (!can_claim || !opener_contents ||
+      PartitionOf(popup) != PartitionOf(opener_contents)) {
     return;
   }
   const TabKey popup_key = popup_tab->GetHandle().raw_value();
@@ -2259,6 +2275,7 @@ void BrowserAutomationHost::TryClaimPendingPopup(
   }
   if (std::optional<std::string> lane = registry_.ClaimPopup(
           opener, popup_key, popup_id, opener_id, observed)) {
+    NoteLanePartitionTab(popup_key, popup);
     TrackOwnedTarget(*lane, popup_key, popup);
     Watch(popup_key, popup);
     RecordCurrentSites(popup_key, popup);
@@ -2323,6 +2340,20 @@ void BrowserAutomationHost::OnContentsDestroyed(TabKey tab,
 void BrowserAutomationHost::CheckTabAfterContentsDestroyed(TabKey tab) {
   tabs::TabInterface* tab_interface =
       tabless::IsTablessKey(tab) ? nullptr : tabs::TabHandle(tab).Get();
+  if (tab_interface && tab_interface->GetContents() &&
+      lane_partition_tabs_.contains(tab) &&
+      !magican::automation::InLanePartition(tab_interface->GetContents())) {
+    // X1 C-2: a lane tab's contents was replaced by one in another jar (a
+    // discard reload makes a default-partition contents). The lane must
+    // not keep it: the handle stays the user's, and the lane's id closes.
+    lane_partition_tabs_.erase(tab);
+    closed_tab_log_.NoteHandleClosed(tab, base::TimeTicks::Now());
+    registry_.DropTab(tab);
+    if (wheel_controller_) {
+      wheel_controller_->TabClosed(tab);
+    }
+    return;
+  }
   if (tab_interface && tab_interface->GetContents()) {
     content::WebContents* contents = tab_interface->GetContents();
     // The handle survived and the contents did not. The document that
@@ -2338,6 +2369,7 @@ void BrowserAutomationHost::CheckTabAfterContentsDestroyed(TabKey tab) {
     }
     return;
   }
+  lane_partition_tabs_.erase(tab);
   // The handle is gone. Close every id that was live on it. DropTab is not
   // itself the close record: the lane may already have released the tab.
   closed_tab_log_.NoteHandleClosed(tab, base::TimeTicks::Now());
@@ -2416,6 +2448,15 @@ std::optional<TabKey> BrowserAutomationHost::KeyFor(
     return std::nullopt;
   }
   return tab->GetHandle().raw_value();
+}
+
+void BrowserAutomationHost::NoteLanePartitionTab(
+    TabKey tab,
+    content::WebContents* contents) {
+  if (!tabless::IsTablessKey(tab) &&
+      magican::automation::InLanePartition(contents)) {
+    lane_partition_tabs_.insert(tab);
+  }
 }
 
 content::WebContents* BrowserAutomationHost::ContentsFor(TabKey tab) const {
@@ -2540,6 +2581,7 @@ base::expected<TabTarget, std::string> BrowserAutomationHost::PromoteTarget(
     return base::unexpected(std::string("the browser window is unavailable"));
   }
   promoted_keys_[*from] = to;
+  NoteLanePartitionTab(to, inserted);
   // The Wheel forgets the offscreen key: a reservation pinned to it fails,
   // and the tab starts from its own revision.
   if (wheel_controller_) {
@@ -2557,6 +2599,10 @@ base::expected<TabTarget, std::string> BrowserAutomationHost::PromoteTarget(
   target.url = inserted->GetLastCommittedURL().spec();
   target.title = base::UTF16ToUTF8(inserted->GetTitle());
   return target;
+}
+
+bool BrowserAutomationHost::InLanePartition(TabKey tab) const {
+  return magican::automation::InLanePartition(ContentsFor(tab));
 }
 
 base::ListValue BrowserAutomationHost::ListTablessTargets() {
@@ -2594,20 +2640,11 @@ void BrowserAutomationHost::OnLaneRevoked(const std::string& lane) {
 }
 
 void BrowserAutomationHost::OnLaneRunEnded(const std::string& lane) {
-  // Observers must not close tabs synchronously (lane_observers.h).
-  if (tabless_ && tabless_->IsTablessLane(lane)) {
-    base::SingleThreadTaskRunner::GetCurrentDefault()->PostTask(
-        FROM_HERE,
-        base::BindOnce(
-            [](base::WeakPtr<BrowserAutomationHost> host,
-               const std::string& lane) {
-              // A grant that reopened the run before this task ran keeps
-              // its slot.
-              if (host && host->tabless_ && !host->registry_.RunIsOpen(lane)) {
-                host->tabless_->EndLane(lane);
-              }
-            },
-            weak_factory_.GetWeakPtr(), lane));
+  // X1 I-2: the slot reservation ends with the run, before a fresh grant
+  // of the lane id can see it. The store closes the run's targets on a
+  // task: observers must not close tabs synchronously (lane_observers.h).
+  if (tabless_) {
+    tabless_->OnRunEnded(lane);
   }
 }
 

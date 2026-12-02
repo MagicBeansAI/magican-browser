@@ -3,13 +3,23 @@
 // found in the LICENSE file.
 
 #include <memory>
+#include <set>
 #include <string>
+#include <vector>
 
+#include "base/functional/callback_helpers.h"
+#include "base/json/json_reader.h"
+#include "base/json/json_writer.h"
+#include "base/run_loop.h"
 #include "base/strings/string_number_conversions.h"
+#include "base/synchronization/lock.h"
+#include "base/task/single_thread_task_runner.h"
 #include "base/test/run_until.h"
 #include "base/test/scoped_command_line.h"
 #include "base/test/scoped_feature_list.h"
+#include "chrome/browser/magican/automation/automation_session.h"
 #include "chrome/browser/magican/automation/browser_automation_host.h"
+#include "chrome/browser/magican/automation/client_identity.h"
 #include "chrome/browser/magican/automation/tabless_lanes.h"
 #include "chrome/browser/magican/automation/tabless_policy.h"
 #include "chrome/browser/profiles/profile.h"
@@ -26,11 +36,84 @@
 #include "content/public/test/browser_test.h"
 #include "content/public/test/browser_test_utils.h"
 #include "net/test/embedded_test_server/embedded_test_server.h"
+#include "net/test/embedded_test_server/http_request.h"
 #include "url/gurl.h"
 
 // Contract v1.3 (P5-headless (a)): offscreen lane targets in the running
 // browser. Written for the first build; not run yet (Phase 5 no-build rule).
 namespace magican::automation {
+
+// A scoped browser.sock client driving the real session over the real
+// DevTools attachment, as agent-browser would.
+class ScopedTestClient {
+ public:
+  ScopedTestClient(AutomationHost* host,
+                   const std::string& lane,
+                   const std::string& token) {
+    session_ = std::make_unique<AutomationSession>(
+        host, PeerIdentity::Unverified(),
+        base::BindRepeating(&ScopedTestClient::OnSend, base::Unretained(this)),
+        base::DoNothing());
+    base::DictValue params;
+    params.Set("protocol", 0);
+    params.Set("client", "agent-browser");
+    params.Set("lane", lane);
+    params.Set("token", token);
+    hello_ok_ = Call("Magican.hello", std::move(params)).FindDict("result");
+  }
+
+  bool hello_ok() const { return hello_ok_; }
+
+  // Sends one command and waits for its reply.
+  base::DictValue Call(const std::string& method,
+                       base::DictValue params,
+                       const std::string& session_id = std::string()) {
+    const int id = next_id_++;
+    base::DictValue message;
+    message.Set("id", id);
+    message.Set("method", method);
+    message.Set("params", std::move(params));
+    if (!session_id.empty()) {
+      message.Set("sessionId", session_id);
+    }
+    session_->OnClientMessage(*base::WriteJson(message));
+    base::DictValue reply;
+    EXPECT_TRUE(base::test::RunUntil([&] {
+      for (base::DictValue& received : received_) {
+        if (received.FindInt("id") == id) {
+          reply = std::move(received);
+          return true;
+        }
+      }
+      return false;
+    }));
+    return reply;
+  }
+
+  std::string Attach(const std::string& target_id) {
+    base::DictValue params;
+    params.Set("targetId", target_id);
+    params.Set("flatten", true);
+    base::DictValue reply = Call("Target.attachToTarget", std::move(params));
+    const std::string* session_id =
+        reply.FindStringByDottedPath("result.sessionId");
+    return session_id ? *session_id : std::string();
+  }
+
+ private:
+  bool OnSend(std::string message) {
+    if (std::optional<base::DictValue> parsed =
+            base::JSONReader::ReadDict(message, base::JSON_PARSE_RFC)) {
+      received_.push_back(std::move(*parsed));
+    }
+    return true;
+  }
+
+  std::unique_ptr<AutomationSession> session_;
+  std::vector<base::DictValue> received_;
+  int next_id_ = 0;
+  bool hello_ok_ = false;
+};
 
 class TablessLanesBrowserTest : public InProcessBrowserTest {
  public:
@@ -43,6 +126,8 @@ class TablessLanesBrowserTest : public InProcessBrowserTest {
   static constexpr char kLane[] = "tabless-lane";
 
   void SetUpOnMainThread() override {
+    embedded_test_server()->RegisterRequestMonitor(base::BindRepeating(
+        &TablessLanesBrowserTest::OnRequest, base::Unretained(this)));
     ASSERT_TRUE(embedded_test_server()->Start());
     command_line_ = std::make_unique<base::test::ScopedCommandLine>();
     command_line_->GetProcessCommandLine()->AppendSwitch(
@@ -88,6 +173,35 @@ class TablessLanesBrowserTest : public InProcessBrowserTest {
     host_->tabless_->SetAttached(key, attached);
   }
   size_t FreeSlots() { return host_->tabless_->pool_.FreeCount(); }
+  std::optional<int> SlotOf(const std::string& lane) {
+    return host_->tabless_->pool_.SlotOf(lane);
+  }
+  std::string TokenOf(const std::string& lane) {
+    return host_->registry().GrantLane(lane);
+  }
+  // As a control closeLane does, without the session.
+  void CloseRun(const std::string& lane, bool keep_tabs) {
+    const LaneRegistry::CloseResult closed =
+        host_->registry().CloseLane(lane, keep_tabs);
+    for (TabKey key : closed.to_close) {
+      ASSERT_TRUE(host_->CloseTab(key));
+      host_->registry().DropTab(key);
+    }
+    host_->ReleaseLaneSurface(lane, closed.owned);
+    host_->registry().EndRun(lane, keep_tabs);
+  }
+  bool Requested(const std::string& path) {
+    base::AutoLock lock(requests_lock_);
+    return requested_.contains(path);
+  }
+
+  void OnRequest(const net::test_server::HttpRequest& request) {
+    base::AutoLock lock(requests_lock_);
+    requested_.insert(request.relative_url);
+  }
+
+  base::Lock requests_lock_;
+  std::set<std::string> requested_;
 
   base::test::ScopedFeatureList features_;
   std::unique_ptr<base::test::ScopedCommandLine> command_line_;
@@ -135,7 +249,7 @@ IN_PROC_BROWSER_TEST_F(TablessLanesBrowserTest, VisibleOnlyWhileAttached) {
 // and its cookies do not reach the user's tabs.
 IN_PROC_BROWSER_TEST_F(TablessLanesBrowserTest, OwnPartitionOwnCookies) {
   const GURL url = embedded_test_server()->GetURL("/title1.html");
-  ASSERT_TRUE(content::SetCookie(browser()->profile(), url, "user=1"));
+  ASSERT_TRUE(content::SetCookie(GetProfile(), url, "user=1"));
   const TabTarget target = CreateTarget("/title1.html");
   content::WebContents* contents = ContentsOf(target);
   content::StoragePartition* partition =
@@ -146,7 +260,7 @@ IN_PROC_BROWSER_TEST_F(TablessLanesBrowserTest, OwnPartitionOwnCookies) {
             partition->GetConfig().partition_domain());
   EXPECT_EQ("", content::EvalJs(contents, "document.cookie"));
   ASSERT_TRUE(content::ExecJs(contents, "document.cookie = 'lane=1'"));
-  EXPECT_EQ("user=1", content::GetCookies(browser()->profile(), url));
+  EXPECT_EQ("user=1", content::GetCookies(GetProfile(), url));
 }
 
 IN_PROC_BROWSER_TEST_F(TablessLanesBrowserTest, FifthLaneIsRefused) {
@@ -226,6 +340,126 @@ IN_PROC_BROWSER_TEST_F(TablessLanesBrowserTest, EndedRunWipesTheSlot) {
   // The next lane gets slot 0 again, empty.
   const TabTarget next = CreateTarget("/title1.html", "next-lane");
   EXPECT_EQ("", content::EvalJs(ContentsOf(next), "document.cookie"));
+}
+
+// Review C1 / X1 C-1: over the real session and DevTools attachment, the
+// user's jar is unreachable from a tab-less target. The Storage cookie
+// methods (which content resolves to the default jar) are refused; the
+// Network ones act on the lane's jar. The same site holds a cookie in each.
+IN_PROC_BROWSER_TEST_F(TablessLanesBrowserTest, UserJarIsUnreachable) {
+  const GURL url = embedded_test_server()->GetURL("/title1.html");
+  ASSERT_TRUE(content::SetCookie(GetProfile(), url, "jar=user"));
+  const TabTarget target = CreateTarget("/title1.html");
+  content::WebContents* contents = ContentsOf(target);
+  ASSERT_TRUE(content::ExecJs(contents, "document.cookie = 'jar=lane'"));
+
+  ScopedTestClient client(host_.get(), kLane, TokenOf(kLane));
+  ASSERT_TRUE(client.hello_ok());
+  const std::string session_id = client.Attach(target.target_id);
+  ASSERT_FALSE(session_id.empty());
+
+  for (const char* method : {"Storage.getCookies", "Storage.setCookies"}) {
+    base::DictValue reply = client.Call(
+        method, base::DictValue().Set("cookies", base::ListValue()),
+        session_id);
+    EXPECT_EQ(-32601, reply.FindIntByDottedPath("error.code"))
+        << method << " " << reply;
+  }
+
+  base::DictValue reply =
+      client.Call("Network.getAllCookies", base::DictValue(), session_id);
+  const base::ListValue* cookies = reply.FindListByDottedPath("result.cookies");
+  ASSERT_TRUE(cookies) << reply;
+  ASSERT_EQ(1u, cookies->size());
+  EXPECT_EQ("lane", *(*cookies)[0].GetDict().FindString("value"));
+
+  base::ListValue write;
+  write.Append(base::DictValue()
+                   .Set("name", "written")
+                   .Set("value", "1")
+                   .Set("url", url.spec()));
+  reply = client.Call("Network.setCookies",
+                      base::DictValue().Set("cookies", std::move(write)),
+                      session_id);
+  ASSERT_TRUE(reply.FindDict("result")) << reply;
+  EXPECT_EQ("jar=user", content::GetCookies(GetProfile(), url));
+  EXPECT_NE(std::string::npos, content::EvalJs(contents, "document.cookie")
+                                   .ExtractString()
+                                   .find("written=1"));
+}
+
+// X1 C-2: a promoted lane tab's opener-suppressed window lands in the
+// default jar; it never loads and the lane never takes it.
+IN_PROC_BROWSER_TEST_F(TablessLanesBrowserTest, EscapedPopupNeverLoads) {
+  const TabTarget target = CreateTarget("/title1.html");
+  content::WebContents* contents = ContentsOf(target);
+  ASSERT_TRUE(host_->PromoteTarget(kLane, target.target_id, /*focus=*/false)
+                  .has_value());
+  const int tabs_before = browser()->GetTabStripModel()->count();
+  ASSERT_TRUE(content::ExecJs(
+      contents, content::JsReplace("window.open($1, '_blank', 'noopener')",
+                                   embedded_test_server()->GetURL(
+                                       "/title2.html?escaped"))));
+  // The window opens, then closes without loading.
+  base::RunLoop wait;
+  base::SingleThreadTaskRunner::GetCurrentDefault()->PostDelayedTask(
+      FROM_HERE, wait.QuitClosure(), base::Seconds(3));
+  wait.Run();
+  EXPECT_EQ(tabs_before, browser()->GetTabStripModel()->count());
+  EXPECT_FALSE(Requested("/title2.html?escaped"));
+  EXPECT_EQ(1u, host_->registry().OwnedTabs(kLane).size());
+}
+
+// X1 I-1 / review C2 (C1 ruling): a slot that had a target promoted is
+// retired, never handed to another run, even after every tab in it closed:
+// a duplicate or an opener popup of the promoted tab may share its jar.
+IN_PROC_BROWSER_TEST_F(TablessLanesBrowserTest, PromotedSlotIsRetired) {
+  const TabTarget target = CreateTarget("/title1.html");
+  auto promoted =
+      host_->PromoteTarget(kLane, target.target_id, /*focus=*/false);
+  ASSERT_TRUE(promoted.has_value());
+  content::WebContents* opener = ContentsFor(promoted->tab);
+  // The promoted tab's own window shares the slot's jar.
+  ASSERT_TRUE(content::ExecJs(
+      opener, content::JsReplace("window.open($1)",
+                                 embedded_test_server()->GetURL(
+                                     "/title2.html"))));
+  ASSERT_TRUE(base::test::RunUntil(
+      [&] { return host_->registry().OwnedTabs(kLane).size() == 2u; }));
+  for (TabKey key : host_->registry().OwnedTabs(kLane)) {
+    EXPECT_TRUE(IsMagicanLanePartitionContents(ContentsFor(key)));
+  }
+  // The run ends and closes both tabs.
+  CloseRun(kLane, /*keep_tabs=*/false);
+  EXPECT_TRUE(base::test::RunUntil(
+      [&] { return host_->registry().OwnedTabs(kLane).empty(); }));
+  base::RunLoop wait;
+  base::SingleThreadTaskRunner::GetCurrentDefault()->PostDelayedTask(
+      FROM_HERE, wait.QuitClosure(), base::Seconds(5));
+  wait.Run();
+  EXPECT_EQ(tabless::kMaxLanes - 1, FreeSlots());
+  EXPECT_EQ(std::nullopt, SlotOf(kLane));
+}
+
+// X1 I-2: a fresh tab-less grant right after the control close, before any
+// posted cleanup ran, gets another slot; the ended run's target closes.
+IN_PROC_BROWSER_TEST_F(TablessLanesBrowserTest, RegrantNeverInheritsTheJar) {
+  const TabTarget target = CreateTarget("/title1.html");
+  const std::optional<int> first = SlotOf(kLane);
+  ASSERT_TRUE(first);
+  // The run ends with its target still open (no task has run yet), and the
+  // lane id is granted again at once.
+  host_->registry().CloseLane(kLane, /*keep_tabs=*/true);
+  host_->registry().EndRun(kLane, /*keep_tabs=*/true);
+  ASSERT_EQ(AutomationHost::TablessGrant::kOk, host_->GrantTablessLane(kLane));
+  host_->registry().GrantLane(kLane);
+  const std::optional<int> second = SlotOf(kLane);
+  ASSERT_TRUE(second);
+  EXPECT_NE(*first, *second);
+  // The ended run's target closes; the new run's slot is untouched.
+  EXPECT_TRUE(
+      base::test::RunUntil([&] { return !ContentsFor(target.tab); }));
+  EXPECT_EQ(second, SlotOf(kLane));
 }
 
 }  // namespace magican::automation

@@ -32,12 +32,23 @@
 #include "components/security_interstitials/core/pref_names.h"
 #include "content/public/browser/browser_context.h"
 #include "content/public/browser/storage_partition.h"
+#include "content/public/browser/storage_partition_config.h"
 #include "net/base/hash_value.h"
 #include "net/cert/x509_certificate.h"
 #include "services/network/public/mojom/network_context.mojom.h"
 #include "url/gurl.h"
 
 namespace {
+
+// Magican (P5-headless (a), C1 ruling on review I2): an offscreen lane's
+// in-memory partition (domain "magicanlane", the automation code's
+// tabless::kPartitionDomain) records no certificate or HTTP exception. A
+// slot is reused by the next run, and such a decision would outlive the
+// run that made it. The page fails closed instead.
+bool IsMagicanLanePartition(content::StoragePartition* storage_partition) {
+  return storage_partition &&
+         storage_partition->GetConfig().partition_domain() == "magicanlane";
+}
 
 // Certificate error bypasses are remembered for one week.
 const uint64_t kCertErrorBypassExpirationInSeconds = UINT64_C(604800);
@@ -104,6 +115,9 @@ void StatefulSSLHostStateDelegate::AllowCert(
     const net::X509Certificate& cert,
     net::Error error,
     content::StoragePartition* storage_partition) {
+  if (IsMagicanLanePartition(storage_partition)) {
+    return;
+  }
   if (!storage_partition ||
       storage_partition != browser_context_->GetDefaultStoragePartition()) {
     // Decisions for non-default storage partitions are stored in memory only;
@@ -242,6 +256,9 @@ bool StatefulSSLHostStateDelegate::DidHostRunInsecureContent(
 void StatefulSSLHostStateDelegate::AllowHttpForHost(
     const std::string& host,
     content::StoragePartition* storage_partition) {
+  if (IsMagicanLanePartition(storage_partition)) {
+    return;
+  }
   bool is_nondefault_storage =
       !storage_partition ||
       storage_partition != browser_context_->GetDefaultStoragePartition();

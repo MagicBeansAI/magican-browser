@@ -203,6 +203,7 @@ class BrowserAutomationHost : public AutomationHost,
       std::string_view target_id,
       bool focus) override;
   base::ListValue ListTablessTargets() override;
+  bool InLanePartition(TabKey tab) const override;
 
   // magican::menus::AutomationLink:
   bool SendControlEvent(std::string_view method,
@@ -353,6 +354,9 @@ class BrowserAutomationHost : public AutomationHost,
   std::optional<TabKey> KeyFor(content::WebContents* contents) const;
   // The contents behind a key of either kind; null when it is gone.
   content::WebContents* ContentsFor(TabKey tab) const;
+  // Records a visible tab whose contents lives in a lane slot (a promoted
+  // target or its popup): a later contents swap must stay in that jar.
+  void NoteLanePartitionTab(TabKey tab, content::WebContents* contents);
   // A tab-less target's page opened `key`: the lane claims it, or it closes.
   void OnTablessPopup(TabKey opener,
                       TabKey key,
@@ -423,6 +427,8 @@ class BrowserAutomationHost : public AutomationHost,
   // Promoted tab-less keys and the tab keys they became, for attachments
   // made before the promotion (their detach callback names the old key).
   std::map<TabKey, TabKey> promoted_keys_;
+  // Visible tabs in a lane slot's partition (X1 C-2).
+  std::set<TabKey> lane_partition_tabs_;
   base::WeakPtrFactory<BrowserAutomationHost> weak_factory_{this};
 };
 

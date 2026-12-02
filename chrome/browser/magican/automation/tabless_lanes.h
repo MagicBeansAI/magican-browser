@@ -67,9 +67,13 @@ class TablessLaneStore : public content::WebContentsDelegate,
   void StartOrphanTimer(const std::string& lane);
   void OnControlConnectionChanged(bool connected);
   void OnLaneConnectionsChanged(const std::string& lane, int live);
-  // Magician's closeLane ended the run: the lane's remaining tab-less
-  // targets close and its slot drains, then is wiped.
+  // A grant for a visible run of a lane whose tab-less run was revoked: the
+  // lane's slot drains, then is wiped; that run's targets close.
   void EndLane(const std::string& lane);
+  // Magician's closeLane ended the run (a registry observer call). The
+  // slot reservation goes at once, so a fresh grant gets a fresh jar; the
+  // run's targets close on a posted task (X1 I-2).
+  void OnRunEnded(const std::string& lane);
   // The automation profile is going away: every target is destroyed now.
   void OnProfileWillBeDestroyed();
 
@@ -224,6 +228,11 @@ class TablessLaneStore : public content::WebContentsDelegate,
   // A slot's user (a target or a promoted tab) went away.
   void ReleaseSlotUse(int slot);
   void MaybeWipe(int slot);
+  // A renderer process or a WebContents still uses the slot's partition.
+  bool SlotStillInUse(int slot) const;
+  void RetryDrains();
+  // Closes the live targets of an ended run of `lane` in `slot`.
+  void CloseRunTargets(const std::string& lane, std::optional<int> slot);
   void WipeSlot(int slot);
   void OnSlotDataCleared(int slot);
   void OnPromotedGone(PromotedWatcher* watcher);
@@ -234,6 +243,8 @@ class TablessLaneStore : public content::WebContentsDelegate,
   std::array<int, tabless::kMaxLanes> slot_users_{};
   // A wipe is in flight: the slot is not wiped twice.
   std::array<bool, tabless::kMaxLanes> wiping_{};
+  // The slot had a target promoted: retired at release (review C2).
+  std::array<bool, tabless::kMaxLanes> promoted_slot_{};
   bool shutting_down_ = false;
   bool profile_gone_ = false;
   std::map<TabKey, Entry> entries_;
@@ -242,6 +253,7 @@ class TablessLaneStore : public content::WebContentsDelegate,
   TabKey next_key_ = -1;
   DialogManager dialogs_;
   base::OneShotTimer memory_escalation_;
+  base::RepeatingTimer drain_retry_;
   std::optional<base::MemoryConsumerRegistration> memory_registration_;
   // Wipe completions only: invalidated when the profile goes, so a wipe of
   // the old profile's partition never touches a new one.

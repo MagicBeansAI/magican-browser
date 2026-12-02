@@ -15,11 +15,13 @@
 #include "base/task/single_thread_task_runner.h"
 #include "base/time/time.h"
 #include "chrome/browser/magican/automation/browser_automation_host.h"
+#include "chrome/browser/magican/automation/lane_partition.h"
 #include "chrome/browser/profiles/profile.h"
 #include "content/public/browser/devtools_agent_host.h"
 #include "content/public/browser/navigation_controller.h"
 #include "content/public/browser/navigation_handle.h"
 #include "content/public/browser/render_frame_host.h"
+#include "content/public/browser/render_process_host.h"
 #include "content/public/browser/site_instance.h"
 #include "content/public/browser/storage_partition.h"
 #include "content/public/browser/storage_partition_config.h"
@@ -41,6 +43,9 @@ constexpr base::MemoryConsumerTraits kTablessMemoryTraits(
     base::MemoryConsumerTraits::InProcess::kNo);
 
 constexpr char kReclaimedEvent[] = "Magican.tablessReclaimed";
+
+// How often a draining slot that something still uses is checked again.
+constexpr base::TimeDelta kDrainRetry = base::Seconds(2);
 
 std::optional<std::string> TargetIdOf(content::WebContents* contents) {
   if (!contents) {
@@ -264,13 +269,45 @@ void TablessLaneStore::EndLane(const std::string& lane) {
   if (!FindLane(lane)) {
     return;
   }
+  // X1 I-2: the reservation goes now, so a fresh grant of the same lane id
+  // can never inherit this run's jar. Only this run's targets close.
+  const std::optional<int> slot = pool_.Release(lane);
+  lanes_.erase(lane);
+  CloseRunTargets(lane, slot);
+  if (slot) {
+    MaybeWipe(*slot);
+  }
+}
+
+void TablessLaneStore::OnRunEnded(const std::string& lane) {
+  if (!FindLane(lane)) {
+    return;
+  }
+  // Called from a registry observer: the bookkeeping changes now, before a
+  // fresh grant of the lane id can run; the targets close on a task.
+  const std::optional<int> slot = pool_.Release(lane);
+  lanes_.erase(lane);
+  base::SingleThreadTaskRunner::GetCurrentDefault()->PostTask(
+      FROM_HERE,
+      base::BindOnce(&TablessLaneStore::CloseRunTargets,
+                     weak_factory_.GetWeakPtr(), lane, slot));
+}
+
+void TablessLaneStore::CloseRunTargets(const std::string& lane,
+                                       std::optional<int> slot) {
   for (TabKey key : LiveKeys()) {
-    if (entries_.at(key).lane == lane) {
+    const Entry& entry = entries_.at(key);
+    // A draining slot is not handed out again before its wipe, and the wipe
+    // waits for these targets: the slot names the ended run. A reclaimed
+    // run had released its slot already; then every target of the lane id
+    // outside a fresh grant's slot is the ended run's.
+    const bool ended_run = slot ? entry.slot == *slot
+                                : pool_.SlotOf(lane) != entry.slot;
+    if (entry.lane == lane && ended_run) {
       Close(key);
     }
   }
-  lanes_.erase(lane);
-  if (std::optional<int> slot = pool_.Release(lane)) {
+  if (slot) {
     MaybeWipe(*slot);
   }
 }
@@ -294,6 +331,7 @@ void TablessLaneStore::OnProfileWillBeDestroyed() {
   pool_.Reset();
   slot_users_.fill(0);
   wiping_.fill(false);
+  promoted_slot_.fill(false);
   // A wipe in flight belongs to the old profile's partitions.
   wipe_weak_factory_.InvalidateWeakPtrs();
 }
@@ -432,6 +470,10 @@ std::unique_ptr<content::WebContents> TablessLaneStore::TakeForPromotion(
   dialogs_.CancelDialogs(contents.get(), /*reset_state=*/true);
   // The tab strip installs its own delegate on insertion.
   contents->SetDelegate(nullptr);
+  // Review C2 (C1 ruling): a slot that was ever promoted is retired, never
+  // reused. Its jar is now shared with visible tabs the user can duplicate
+  // or open windows from, which the store does not see.
+  promoted_slot_[slot] = true;
   // The slot use moves from the entry to the promoted tab.
   promoted_.push_back(
       std::make_unique<PromotedWatcher>(this, contents.get(), slot));
@@ -726,10 +768,71 @@ void TablessLaneStore::ReleaseSlotUse(int slot) {
 
 void TablessLaneStore::MaybeWipe(int slot) {
   if (shutting_down_ || profile_gone_ || wiping_[slot] ||
-      slot_users_[slot] > 0 || !pool_.IsDraining(slot)) {
+      !pool_.IsDraining(slot)) {
+    return;
+  }
+  // Review C2: retired at once, and never wiped: the user's tabs may still
+  // live in it.
+  if (promoted_slot_[slot]) {
+    pool_.FinishWipe(slot, /*ok=*/false);
+    return;
+  }
+  if (slot_users_[slot] > 0) {
+    return;
+  }
+  // X1 I-1: the store does not see every user of a slot (a promoted tab's
+  // own popup, a service worker). Any renderer process or contents still
+  // in the partition keeps it draining; the check runs again shortly.
+  if (SlotStillInUse(slot)) {
+    if (!drain_retry_.IsRunning()) {
+      drain_retry_.Start(FROM_HERE, kDrainRetry,
+                         base::BindRepeating(&TablessLaneStore::RetryDrains,
+                                             base::Unretained(this)));
+    }
     return;
   }
   WipeSlot(slot);
+}
+
+bool TablessLaneStore::SlotStillInUse(int slot) const {
+  Profile* profile = GetProfile();
+  content::StoragePartition* partition =
+      profile ? profile->GetStoragePartition(ConfigFor(profile, slot),
+                                             /*can_create=*/false)
+              : nullptr;
+  if (!partition) {
+    return false;
+  }
+  for (content::RenderProcessHost::iterator it =
+           content::RenderProcessHost::AllHostsIterator();
+       !it.IsAtEnd(); it.Advance()) {
+    if (it.GetCurrentValue()->GetStoragePartition() == partition) {
+      return true;
+    }
+  }
+  for (const scoped_refptr<content::DevToolsAgentHost>& agent :
+       content::DevToolsAgentHost::GetOrCreateAll()) {
+    content::WebContents* contents = agent->GetWebContents();
+    if (contents && !contents->IsBeingDestroyed() &&
+        PartitionOf(contents) == partition) {
+      return true;
+    }
+  }
+  return false;
+}
+
+void TablessLaneStore::RetryDrains() {
+  bool pending = false;
+  for (size_t slot = 0; slot < pool_.size(); ++slot) {
+    const int index = static_cast<int>(slot);
+    if (pool_.IsDraining(index) && !wiping_[slot]) {
+      pending = true;
+      MaybeWipe(index);
+    }
+  }
+  if (!pending) {
+    drain_retry_.Stop();
+  }
 }
 
 void TablessLaneStore::WipeSlot(int slot) {
@@ -771,6 +874,12 @@ void TablessLaneStore::OnSlotDataCleared(int slot) {
                                              /*can_create=*/false)
               : nullptr;
   if (!partition) {
+    pool_.FinishWipe(slot, /*ok=*/false);
+    return;
+  }
+  // Review C2: something took the partition up while it was cleared. It is
+  // not reset under a live user; the slot is retired instead.
+  if (SlotStillInUse(slot)) {
     pool_.FinishWipe(slot, /*ok=*/false);
     return;
   }

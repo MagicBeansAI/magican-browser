@@ -335,6 +335,10 @@ base::ListValue AutomationHost::ListTablessTargets() {
   return base::ListValue();
 }
 
+bool AutomationHost::InLanePartition(TabKey) const {
+  return false;
+}
+
 AutomationSession::Attachment::Attachment() = default;
 AutomationSession::Attachment::~Attachment() = default;
 
@@ -896,6 +900,21 @@ void AutomationSession::HandleSessionMessage(int id,
   if (!LaneStillOwns(*attachment)) {
     DetachAndNotify(attachment->main_session_id);
     SendError(id, kErrorGeneric, "the tab is no longer owned by this execution",
+              &session_id);
+    return;
+  }
+
+  // Contract v1.3 (review C1, X1 C-1; C1 ruling): content's
+  // Storage.getCookies and Storage.setCookies resolve the profile's
+  // *default* jar, whatever the target's own partition
+  // (storage_handler.cc FindStoragePartition). On a target in a lane slot
+  // that is the user's jar: refused. Network.getAllCookies and
+  // Network.setCookies act on the target's own partition.
+  if ((method == "Storage.getCookies" || method == "Storage.setCookies") &&
+      host_->InLanePartition(attachment->target.tab)) {
+    SendError(id, kErrorMethodNotAllowed,
+              base::StrCat({"method not allowed on a tab-less lane target: ",
+                            method}),
               &session_id);
     return;
   }

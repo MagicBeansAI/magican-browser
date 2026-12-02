@@ -372,6 +372,9 @@ class FakeHost : public AutomationHost {
     }
     return *promote_result;
   }
+  bool InLanePartition(TabKey tab) const override {
+    return lane_partition_tabs.contains(tab);
+  }
   base::ListValue ListTablessTargets() override {
     base::ListValue lanes;
     for (const std::string& lane : tabless_lanes) {
@@ -388,6 +391,7 @@ class FakeHost : public AutomationHost {
   bool tabless_target_cap_reached = false;
   std::set<std::string> tabless_lanes;
   std::vector<std::string> ended_tabless_lanes;
+  std::set<TabKey> lane_partition_tabs;
   std::vector<gfx::Size> tabless_sizes;
   std::vector<std::pair<std::string, std::string>> promotions;
   std::vector<bool> promote_focus;
@@ -2387,6 +2391,42 @@ TEST_F(MagicanAutomationSessionTest, RepeatedIdsDoNotUnfilterCookieReads) {
     EXPECT_EQ(7, received_[i].FindInt("id"));
     EXPECT_TRUE(received_[i].FindListByDottedPath("result.cookies")->empty());
   }
+}
+
+// Contract v1.3 (review C1, X1 C-1): content's Storage cookie methods
+// resolve the profile's default jar. On a lane-partition target they are
+// refused and never reach the target; on a tab they pass as before.
+TEST_F(MagicanAutomationSessionTest, StorageCookieMethodsRefusedInLaneJar) {
+  host_.AddTab(1, "https://www.example.com/");
+  host_.registry().Own("thread-1", 1);
+  host_.registry().AddSite(1, "example.com");
+  host_.lane_partition_tabs.insert(1);
+  Hello("agent-browser", R"("thread-1")");
+  const std::string session_id = AttachTo("T1");
+  ChannelRecord& record = *host_.channels[0];
+  record.sent.clear();
+
+  for (const char* method : {"Storage.getCookies", "Storage.setCookies"}) {
+    base::DictValue reply =
+        Call(base::StrCat({R"({"id":9,"sessionId":")", session_id,
+                           R"(","method":")", method,
+                           R"(","params":{"cookies":[]}})"}));
+    EXPECT_EQ(-32601, ErrorCode(reply)) << method;
+  }
+  EXPECT_TRUE(record.sent.empty());
+  // The Network twins act on the target's own jar and still pass.
+  Send(R"({"id":10,"sessionId":")" + session_id +
+       R"(","method":"Network.getAllCookies"})");
+  ASSERT_EQ(1u, record.sent.size());
+  EXPECT_EQ("Network.getAllCookies", *record.sent[0].FindString("method"));
+
+  // A tab in the user's jar keeps the Storage methods (B2 still applies).
+  host_.lane_partition_tabs.clear();
+  record.sent.clear();
+  Send(R"({"id":11,"sessionId":")" + session_id +
+       R"(","method":"Storage.getCookies"})");
+  ASSERT_EQ(1u, record.sent.size());
+  EXPECT_EQ("Storage.getCookies", *record.sent[0].FindString("method"));
 }
 
 TEST_F(MagicanAutomationSessionTest, CookieWritesOutsideTheLaneAreRefused) {

@@ -287,6 +287,9 @@ class AutomationHost {
       bool focus);
   // Magican.listTablessTargets' `lanes`.
   virtual base::ListValue ListTablessTargets();
+  // The target behind `tab` lives in a lane slot's partition (a tab-less
+  // target, a promoted one, or a window of theirs). The default: no.
+  virtual bool InLanePartition(TabKey tab) const;
 };
 
 // The protocol side of one browser.sock connection: the Magican.hello
