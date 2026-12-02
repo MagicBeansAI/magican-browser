@@ -14,10 +14,12 @@
 #include "base/environment.h"
 #include "base/files/file.h"
 #include "base/files/file_util.h"
+#include "base/mac/mac_util.h"
 #include "base/strings/strcat.h"
 #include "base/strings/string_number_conversions.h"
 #include "base/strings/string_split.h"
 #include "base/strings/string_util.h"
+#include "base/system/sys_info.h"
 #include "base/threading/scoped_blocking_call.h"
 #include "build/build_config.h"
 #include "chrome/browser/magican/runtime/tool_runner.h"
@@ -388,12 +390,42 @@ base::expected<void, std::string> ValidateInstalledDir(
   return RequireFiles(root, required, "Installed native backend");
 }
 
+HostHardware ReadHostHardware() {
+  HostHardware hardware;
+#if defined(ARCH_CPU_ARM64)
+  hardware.arm64 = true;
+#else
+  hardware.arm64 = false;
+#endif
+  hardware.macos_major = base::mac::MacOSMajorVersion();
+  hardware.memory_bytes =
+      base::SysInfo::AmountOfTotalPhysicalMemory().InBytes();
+  return hardware;
+}
+
+std::optional<std::string> NativeHardwareRefusal(const HostHardware& hardware) {
+  if (!hardware.arm64) {
+    return kNativeNeedsAppleSiliconText;
+  }
+  if (hardware.macos_major < 14) {
+    return kNativeNeedsMacOS14Text;
+  }
+  if (hardware.memory_bytes < kNativeMinimumMemoryBytes) {
+    return kNativeNeedsMemoryText;
+  }
+  return std::nullopt;
+}
+
 NativeAvailability NativeAvailabilityFor(
     const AvailabilityProbe& probe,
     base::FunctionRef<bool(const base::FilePath&)> is_file,
     base::FunctionRef<bool(const base::FilePath&)> is_dir) {
+  if (std::optional<std::string> refusal =
+          NativeHardwareRefusal(probe.hardware)) {
+    return {std::nullopt, std::move(refusal)};
+  }
   const base::expected<std::string, std::string> target =
-      PlatformTarget(probe.arm64);
+      PlatformTarget(probe.hardware.arm64);
   if (!target.has_value()) {
     return {std::nullopt, target.error()};
   }
@@ -437,11 +469,7 @@ NativeAvailability NativeAvailabilityNow(const base::FilePath& prefix) {
   probe.package_env = env->GetVar("MAGICIAN_PACKAGE");
   probe.source_dir_env = env->GetVar("MAGICIAN_SOURCE_DIR");
   probe.prefix = prefix;
-#if defined(ARCH_CPU_ARM64)
-  probe.arm64 = true;
-#else
-  probe.arm64 = false;
-#endif
+  probe.hardware = ReadHostHardware();
   return NativeAvailabilityFor(probe, &IsRegularFile, &IsDirectory);
 }
 
