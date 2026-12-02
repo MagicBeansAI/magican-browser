@@ -141,13 +141,13 @@ TEST(MagicanEnvFile, PreviewsMaskSecrets) {
   EXPECT_EQ(ValuePreview("", true, false), "Not set");
   EXPECT_EQ(ValuePreview("", true, true), "Empty");
   EXPECT_EQ(ValuePreview("3002", false, true), "3002");
-  EXPECT_EQ(ValuePreview("sk-abcdefgh", true, true),
-            std::string(kMask) + "efgh");
-  // Four characters, not four bytes.
-  EXPECT_EQ(ValuePreview("x\xC3\xA9\xC3\xA9\xC3\xA9\xC3\xA9", true, true),
-            std::string(kMask) + "\xC3\xA9\xC3\xA9\xC3\xA9\xC3\xA9");
-  // Tauri's mask shows a value of four characters or fewer whole.
-  EXPECT_EQ(ValuePreview("abc", true, true), std::string(kMask) + "abc");
+  // A secret is the mask alone, whatever its size: no suffix, no length.
+  // Tauri would send "efgh", and a short secret whole.
+  for (std::string_view value :
+       {"sk-abcdefgh", "abc", "x", "x\xC3\xA9\xC3\xA9\xC3\xA9\xC3\xA9",
+        "a-much-longer-secret-value-of-forty-characters"}) {
+    EXPECT_EQ(ValuePreview(value, true, true), kMask) << value;
+  }
 }
 
 TEST(MagicanEnvFile, SnapshotListsKnownKeysThenTheRest) {
@@ -177,7 +177,7 @@ TEST(MagicanEnvFile, SnapshotListsKnownKeysThenTheRest) {
   EXPECT_EQ(openai->FindBool("secret"), true);
   EXPECT_EQ(openai->FindBool("present"), true);
   EXPECT_EQ(openai->FindBool("empty"), false);
-  EXPECT_EQ(*openai->FindString("value_preview"), std::string(kMask) + "6789");
+  EXPECT_EQ(*openai->FindString("value_preview"), kMask);
   EXPECT_EQ(*openai->FindString("config_path"),
             "llm.router.profiles.*.api_key_env");
   EXPECT_EQ(openai->FindBool("requires_restart"), true);
@@ -203,7 +203,7 @@ TEST(MagicanEnvFile, SnapshotListsKnownKeysThenTheRest) {
   EXPECT_EQ(*token->FindString("label"), "ZED_TOKEN");
   EXPECT_EQ(*token->FindString("category"), "Advanced");
   EXPECT_EQ(*token->FindString("description"), "Custom environment variable.");
-  EXPECT_EQ(*token->FindString("value_preview"), std::string(kMask) + "cdef");
+  EXPECT_EQ(*token->FindString("value_preview"), kMask);
   EXPECT_TRUE(token->Find("config_path")->is_none());
 
   const base::DictValue* plain = EntryFor(snapshot, "AAA");
@@ -212,16 +212,20 @@ TEST(MagicanEnvFile, SnapshotListsKnownKeysThenTheRest) {
   EXPECT_EQ(*plain->FindString("value_preview"), "plain");
 }
 
-// No preview anywhere in the snapshot holds a secret value beyond its last
-// four characters.
+// No preview anywhere in the snapshot holds any part of a secret value: a
+// secret that is set and not empty is the mask alone.
 TEST(MagicanEnvFile, SnapshotNeverHoldsASecretWhole) {
   const base::DictValue snapshot = EnvSnapshotValue(
       {"production", base::FilePath("/r/.env")}, true,
-      "OPENAI_API_KEY=sk-SECRETVALUE1\nCLOUDFLARE_API_TOKEN=cf-SECRETVALUE2\n"
+      "OPENAI_API_KEY=sk-SECRETVALUE1\nZED_TOKEN=tok-SECRETVALUE2\n"
       "MAGICIAN_OWNER_TELEGRAM_IDENTITIES=SECRETVALUE3\n");
   for (const base::Value& entry : *snapshot.FindList("entries")) {
     const std::string& preview = *entry.GetDict().FindString("value_preview");
     EXPECT_EQ(preview.find("SECRETVALUE"), std::string::npos) << preview;
+    if (entry.GetDict().FindBool("secret") == true &&
+        entry.GetDict().FindBool("present") == true) {
+      EXPECT_EQ(preview, kMask);
+    }
   }
 }
 
@@ -357,7 +361,7 @@ TEST_F(MagicanEnvFileDiskTest, SaveCreatesTheFileAndAnswersTheSnapshot) {
   EXPECT_EQ(snapshot->FindBool("exists"), true);
   const base::DictValue* entry = EntryFor(*snapshot, "OPENAI_API_KEY");
   ASSERT_TRUE(entry);
-  EXPECT_EQ(*entry->FindString("value_preview"), std::string(kMask) + "alue");
+  EXPECT_EQ(*entry->FindString("value_preview"), kMask);
   std::string written;
   ASSERT_TRUE(base::ReadFileToString(file_.path, &written));
   EXPECT_EQ(written,

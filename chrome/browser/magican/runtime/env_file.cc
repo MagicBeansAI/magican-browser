@@ -30,6 +30,7 @@ namespace {
 constexpr char kAddedByMarker[] = "# Added by Magican Desktop";
 
 // value_preview's mask (env_file.rs:396): four U+2022 BULLETs, in UTF-8.
+// The whole preview of a secret, whatever its size.
 constexpr char kSecretMask[] =
     "\xE2\x80\xA2\xE2\x80\xA2\xE2\x80\xA2\xE2\x80\xA2";
 
@@ -543,16 +544,10 @@ std::string ValuePreview(std::string_view value, bool secret, bool present) {
   if (!secret) {
     return std::string(value);
   }
-  // The last four characters: count UTF-8 lead bytes back from the end.
-  size_t start = value.size();
-  int taken = 0;
-  while (start > 0 && taken < 4) {
-    --start;
-    if ((static_cast<unsigned char>(value[start]) & 0xC0) != 0x80) {
-      ++taken;
-    }
-  }
-  return base::StrCat({kSecretMask, value.substr(start)});
+  // Tauri adds the value's last four characters, and so the whole of a
+  // short value. The browser never sends any part of a secret to a page
+  // (C1), nor its length: the mask alone.
+  return kSecretMask;
 }
 
 base::DictValue EnvSnapshotValue(const ActiveEnvFile& file,

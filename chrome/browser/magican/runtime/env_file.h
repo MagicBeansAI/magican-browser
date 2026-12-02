@@ -81,8 +81,8 @@ std::string UpdateEnvContent(std::string_view content,
                              std::optional<std::string_view> value);
 
 // value_preview (env_file.rs:378-397): "Not set", "Empty", the value of a
-// key that is not secret, else four bullets and the value's last four
-// characters.
+// key that is not secret, else four bullets only. Tauri adds a secret's last
+// four characters; the browser sends no part of a secret and not its length.
 std::string ValuePreview(std::string_view value, bool secret, bool present);
 
 // EnvSnapshot as Tauri serialises it (environment_snapshot,
