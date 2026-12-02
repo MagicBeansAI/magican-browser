@@ -9,6 +9,16 @@ source_set("driver_colors") {
   public_deps = [ "//skia" ]
 }
 
+# Native motion tokens. Header only.
+source_set("motion") {
+  sources = [ "magican_motion.h" ]
+  public_deps = [
+    "//base",
+    "//ui/gfx/animation",
+    "//ui/gfx/geometry",
+  ]
+}
+
 # The baked frame table is platform-independent. The document binding is Mac
 # only, matching the Settings bridge and the thread binding.
 source_set("palette") {

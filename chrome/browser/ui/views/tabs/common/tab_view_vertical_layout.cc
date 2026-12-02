@@ -5,6 +5,7 @@
 #include "chrome/browser/ui/views/tabs/common/tab_view_vertical_layout.h"
 
 #include "chrome/browser/glic/browser_ui/tab_underline_view.h"
+#include "chrome/browser/magican/wheel/wheel_presentation.h"
 #include "chrome/browser/ui/layout_constants.h"
 #include "chrome/browser/ui/tabs/vertical_tab_strip_state.h"
 #include "chrome/browser/ui/views/tabs/common/tab_view.h"
@@ -94,6 +95,10 @@ views::ProposedLayout TabViewVerticalLayout::CalculateProposedLayout(
           gfx::Rect(bounds_remaining.x(), bounds_remaining.y(), 0, 0));
     }
   }
+
+  // Vertical tabs show the wheel driver as the compact dot only.
+  layouts.child_layouts.emplace_back(TabView().wheel_chip_.get(),
+                                     /*visible=*/false, gfx::Rect());
 
   if (TabView().glic_tab_underline_view_) {
     const gfx::Rect glic_bounds =

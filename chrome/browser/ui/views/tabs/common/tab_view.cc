@@ -366,6 +366,10 @@ TabView::TabView(TabCollectionNode* collection_node)
     }
   }
 
+  // Above the title, so the halo can spread over its end.
+  wheel_chip_ =
+      AddChildView(std::make_unique<magican::wheel::WheelChipView>());
+
   title_->SetProperty(views::kElementIdentifierKey, kVerticalTabTitleElementId);
   SetProperty(views::kElementIdentifierKey, kTabElementId);
   // Layout manager must be set after child views are created because the
@@ -840,9 +844,8 @@ void TabView::OnPaint(gfx::Canvas* canvas) {
   }
   if ((tab_data_.wheel_driver || tab_data_.has_foreign_devtools) &&
       GetColorProvider()) {
-    magican::wheel::PaintWheelBadge(
-        *canvas, width(), height(), tab_data_.wheel_driver,
-        tab_data_.has_foreign_devtools,
+    wheel_chip_->PaintCompactBadge(
+        *canvas, width(), tab_data_.has_foreign_devtools,
         tab_styling()->CalculateTargetColors().foreground_color);
   }
 }
@@ -1204,6 +1207,9 @@ void TabView::UpdateTabData(const tabs::TabData& data) {
       old_data.wheel_driver != tab_data_.wheel_driver ||
       old_data.has_foreign_devtools != tab_data_.has_foreign_devtools;
   if (status_changed) {
+    wheel_chip_->SetDriver(tab_data_.wheel_driver);
+    // The chip's width, or whether it fits, changed with the driver.
+    InvalidateLayout();
     SchedulePaint();
   }
 

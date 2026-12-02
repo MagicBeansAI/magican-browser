@@ -7,24 +7,142 @@
 
 #include <optional>
 
+#include "base/time/time.h"
+#include "base/timer/timer.h"
 #include "chrome/browser/magican/wheel/wheel_state.h"
 #include "third_party/skia/include/core/SkColor.h"
+#include "ui/base/metadata/metadata_header_macros.h"
+#include "ui/color/color_id.h"
+#include "ui/gfx/animation/animation_delegate.h"
+#include "ui/gfx/animation/linear_animation.h"
+#include "ui/gfx/geometry/rect.h"
+#include "ui/gfx/geometry/rect_f.h"
+#include "ui/views/view.h"
 
 namespace gfx {
 class Canvas;
-}
+}  // namespace gfx
 
 namespace magican::wheel {
 
+// The status sentence for tooltips, hover cards and accessible names.
 int DriverLabelId(WheelDriver driver);
 
-// The compact mark occupies the tab's top edge, above its alert/close row.
-void PaintWheelBadge(gfx::Canvas& canvas,
-                     int tab_width,
-                     int tab_height,
-                     std::optional<WheelDriver> driver,
-                     bool has_foreign_devtools,
-                     SkColor foreground);
+// The driver chip's label: "You", "Magican" or "Needs you".
+int DriverChipLabelId(WheelDriver driver);
+
+// kColorMagicanDriver*: the hue for marks, and the chip's fill and label.
+ui::ColorId DriverHueColorId(WheelDriver driver);
+ui::ColorId DriverBackgroundColorId(WheelDriver driver);
+ui::ColorId DriverForegroundColorId(WheelDriver driver);
+
+// The tab's driver chip (design-language.html, "Driver chip"). It sits right
+// of the title on a wide tab. A narrow tab hides this view and paints the
+// driver as a coloured dot on its top edge with PaintCompactBadge(). The
+// tab's accessible name and hover card already carry the state, so the chip
+// is ignored by accessibility and does not take events.
+//
+// Motion (motion-and-delight.html): a hand-off cross-fades the old chip into
+// the new one over kDurHandoff. Needs you has a halo that pulses every
+// kDurHalo and slows after kHaloSlowAfter. Under reduced motion the
+// hand-off snaps and the halo is a solid ring. Only opacity and scale
+// animate, and nothing runs while the chip is settled and not Needs you.
+class WheelChipView : public views::View, public gfx::AnimationDelegate {
+  METADATA_HEADER(WheelChipView, views::View)
+
+ public:
+  // The chip shows only on a tab at least this wide, and only when the title
+  // keeps at least kMinTitleWidth after it.
+  static constexpr int kMinTabWidth = 120;
+  static constexpr int kMinTitleWidth = 24;
+  // Space between the title's end and the chip.
+  static constexpr int kTitleGap = 4;
+  // Room on each side of the chip for the halo. The view is this much wider
+  // than the chip on both sides and as tall as the tab.
+  static constexpr int kHaloMargin = 14;
+
+  WheelChipView();
+  WheelChipView(const WheelChipView&) = delete;
+  WheelChipView& operator=(const WheelChipView&) = delete;
+  ~WheelChipView() override;
+
+  // Updates the driver. A change between two drivers starts the hand-off.
+  void SetDriver(std::optional<WheelDriver> driver);
+  const std::optional<WheelDriver>& driver() const { return driver_; }
+
+  // The visible chip's width for the current driver, or 0 without one.
+  int GetChipWidth() const { return chip_width_; }
+
+  // Fits the chip after a title spanning [`title_left`, `title_right`) in a
+  // host `host_width` x `host_height`. On success, moves `title_right` to
+  // leave room and returns this view's bounds. Returns nullopt when there is
+  // no driver or the tab is too narrow; the host then hides this view.
+  std::optional<gfx::Rect> PlaceAfterTitle(int host_width,
+                                           int host_height,
+                                           int title_left,
+                                           int& title_right) const;
+
+  // Paints the narrow-tab form on the host's top edge: the driver dot when
+  // this view is hidden, and the external-debugger marker in `foreground`.
+  // The host calls this from its OnPaint.
+  void PaintCompactBadge(gfx::Canvas& canvas,
+                         int host_width,
+                         bool has_foreign_devtools,
+                         SkColor foreground) const;
+
+  // views::View:
+  void OnPaint(gfx::Canvas* canvas) override;
+  void OnThemeChanged() override;
+  void AddedToWidget() override;
+  void RemovedFromWidget() override;
+
+  // gfx::AnimationDelegate:
+  void AnimationProgressed(const gfx::Animation* animation) override;
+  void AnimationEnded(const gfx::Animation* animation) override;
+
+ private:
+  // The chip's rect in this view's coordinates.
+  gfx::RectF ChipRect(int chip_width) const;
+
+  // The hand-off's eased progress, 1 when settled.
+  float HandoverProgress() const;
+
+  void PaintChip(gfx::Canvas& canvas,
+                 WheelDriver driver,
+                 const gfx::RectF& chip,
+                 float opacity) const;
+  void PaintDot(gfx::Canvas& canvas,
+                WheelDriver driver,
+                const gfx::PointF& center,
+                float opacity) const;
+
+  // Paints the Needs-you ring `inset` outside `shape`, a pill or a circle.
+  // Paints nothing between slowed pulses.
+  void PaintHalo(gfx::Canvas& canvas,
+                 const gfx::RectF& shape,
+                 float inset) const;
+
+  // Starts or stops the halo for the current driver.
+  void UpdateHalo();
+  void StartHaloPulse();
+
+  // Repaints the host, whose OnPaint draws the compact form.
+  void RepaintHost();
+
+  std::optional<WheelDriver> driver_;
+  // Measured once per driver change; layout asks for it often.
+  int chip_width_ = 0;
+  // The driver being cross-faded out during a hand-off, and its chip width.
+  std::optional<WheelDriver> previous_driver_;
+  int previous_chip_width_ = 0;
+  gfx::LinearAnimation handover_{this};
+
+  // One pulse per run. Restarted from AnimationEnded, or after a pause once
+  // the halo has slowed.
+  gfx::LinearAnimation halo_{this};
+  base::TimeTicks needs_you_since_;
+  base::OneShotTimer halo_pause_;
+};
 
 }  // namespace magican::wheel
 

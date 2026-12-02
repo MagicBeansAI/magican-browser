@@ -32,13 +32,21 @@ source_set("presentation") {
   ]
   public_deps = [
     ":wheel",
+    "//base",
     "//skia",
+    "//ui/base",
+    "//ui/color:color_headers",
+    "//ui/gfx",
+    "//ui/gfx/animation",
+    "//ui/gfx/geometry",
+    "//ui/views",
   ]
   deps = [
     "//cc/paint",
     "//chrome/app:generated_resources",
-    "//ui/gfx",
-    "//ui/gfx/geometry",
+    "//chrome/browser/magican/theme:motion",
+    "//chrome/browser/ui/color:color_headers",
+    "//ui/color",
   ]
 }
 
