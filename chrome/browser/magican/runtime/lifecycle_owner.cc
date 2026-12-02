@@ -80,6 +80,13 @@ base::ScopedFD OpenRunDirectory(
 
 }  // namespace
 
+base::ScopedFD OpenCheckedRunDirectory(
+    const base::FilePath& support_dir,
+    base::FunctionRef<int(int, struct statfs*)> stat_volume) {
+  base::ScopedBlockingCall blocking(FROM_HERE, base::BlockingType::MAY_BLOCK);
+  return OpenRunDirectory(support_dir, stat_volume);
+}
+
 bool MarkerNamesBrowser(std::string_view contents) {
   return contents == "browser" || contents == "browser\n" ||
          contents == "browser\r\n";

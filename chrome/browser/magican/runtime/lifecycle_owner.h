@@ -38,6 +38,15 @@ bool BrowserOwnsRuntimeLifecycle(
     const base::FilePath& support_dir,
     base::FunctionRef<int(int, struct statfs*)> stat_volume = &fstatfs);
 
+// <support>/run opened as a directory, with the owner marker's checks: owned
+// by this user without group or other write, not reached through a symlink,
+// on a volume that enforces ownership. Invalid otherwise. The container
+// create path keeps its private env-file directory under it (P2-02 slice
+// 4b). Blocking.
+base::ScopedFD OpenCheckedRunDirectory(
+    const base::FilePath& support_dir,
+    base::FunctionRef<int(int, struct statfs*)> stat_volume = &fstatfs);
+
 // One container host relay per user (self r1 m3): the relaying browser
 // holds an exclusive flock on <support>/run/host-relay.lock. Another
 // browser process of the same user (a second instance with its own
