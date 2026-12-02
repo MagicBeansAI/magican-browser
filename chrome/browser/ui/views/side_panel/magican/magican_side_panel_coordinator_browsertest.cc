@@ -15,6 +15,7 @@
 #include "chrome/browser/ui/browser_window/public/browser_window_interface.h"
 #include "chrome/browser/ui/side_panel/side_panel_entry_id.h"
 #include "chrome/browser/ui/side_panel/side_panel_entry_key.h"
+#include "chrome/browser/ui/side_panel/side_panel_enums.h"
 #include "chrome/browser/ui/side_panel/side_panel_ui.h"
 #include "chrome/browser/ui/tabs/tab_strip_model.h"
 #include "chrome/common/chrome_switches.h"
@@ -121,6 +122,87 @@ IN_PROC_BROWSER_TEST_F(MagicanThreadPanelBrowserTest,
   ASSERT_TRUE(capture->snapshot());
   ASSERT_TRUE(capture->snapshot()->context_text);
   EXPECT_EQ(*capture->snapshot()->context_text, "eforeprivateaft");
+}
+
+IN_PROC_BROWSER_TEST_F(MagicanThreadPanelBrowserTest,
+                       BareToolbarOpenOnlyPublishesTheCapture) {
+  ASSERT_TRUE(ui_test_utils::NavigateToURL(
+      browser(), embedded_test_server()->GetURL("localhost", "/source")));
+  auto* coordinator = MagicanSidePanelCoordinator::From(browser());
+  ASSERT_TRUE(coordinator);
+  SidePanelUI::From(browser())->Show(
+      SidePanelEntryKey(SidePanelEntryId::kMagican),
+      SidePanelOpenTrigger::kToolbarButton);
+  ASSERT_TRUE(base::test::RunUntil(
+      [&] { return coordinator->web_contents() != nullptr; }));
+  auto* panel = coordinator->web_contents();
+  ASSERT_TRUE(content::WaitForLoadStop(panel));
+  auto& frame = *panel->GetPrimaryMainFrame();
+  ASSERT_TRUE(base::test::RunUntil([&] {
+    auto binding = coordinator->ReadThreadBinding(frame, /*notify=*/false);
+    return binding && binding->snapshot;
+  }));
+  EXPECT_FALSE(coordinator->TakeThreadAction(frame));
+  EXPECT_FALSE(coordinator->TakeThreadAction(frame, /*claim_ask=*/true));
+  EXPECT_FALSE(browser()->GetTabStripModel()->GetTabGroupForTab(0));
+}
+
+IN_PROC_BROWSER_TEST_F(MagicanThreadPanelBrowserTest,
+                       PurposeRequiresTheClaimingDocumentAndGeneration) {
+  ASSERT_TRUE(ui_test_utils::NavigateToURL(
+      browser(), embedded_test_server()->GetURL("localhost", "/source")));
+  auto* tabs = browser()->GetTabStripModel();
+  auto* source = tabs->GetActiveWebContents();
+  auto* coordinator = MagicanSidePanelCoordinator::From(browser());
+  ASSERT_TRUE(coordinator);
+  coordinator->BeginOmniboxThreadAction(source,
+                                        chrome::mojom::ThreadActionKind::kDo);
+  ASSERT_TRUE(coordinator->SubmitOmniboxThreadAction("Summarize the page"));
+  ASSERT_TRUE(base::test::RunUntil(
+      [&] { return coordinator->web_contents() != nullptr; }));
+  auto* panel = coordinator->web_contents();
+  ASSERT_TRUE(content::WaitForLoadStop(panel));
+  auto& frame = *panel->GetPrimaryMainFrame();
+  EXPECT_FALSE(coordinator->TakeThreadAction(*source->GetPrimaryMainFrame()));
+  auto action = coordinator->TakeThreadAction(frame);
+  ASSERT_TRUE(action);
+  ASSERT_TRUE(action->binding);
+  EXPECT_EQ(action->prompt, "Summarize the page");
+  EXPECT_FALSE(coordinator->TakeThreadAction(frame));
+
+  coordinator->ReportThreadPurpose(*source->GetPrimaryMainFrame(),
+                                   action->generation, "execution", "owner",
+                                   "desk", /*live=*/false);
+  coordinator->ReportThreadPurpose(frame, action->generation + "0", "execution",
+                                   "owner", "desk",
+                                   /*live=*/false);
+  EXPECT_FALSE(tabs->GetTabGroupForTab(0));
+
+  coordinator->ReportThreadPurpose(frame, action->generation, "execution",
+                                   "owner", "desk", /*live=*/false);
+  EXPECT_TRUE(tabs->GetTabGroupForTab(0));
+}
+
+IN_PROC_BROWSER_TEST_F(MagicanThreadPanelBrowserTest,
+                       SourceNavigationKeepsTheSubmittedPromptUnbound) {
+  ASSERT_TRUE(ui_test_utils::NavigateToURL(
+      browser(), embedded_test_server()->GetURL("localhost", "/source")));
+  auto* source = browser()->GetTabStripModel()->GetActiveWebContents();
+  auto* coordinator = MagicanSidePanelCoordinator::From(browser());
+  ASSERT_TRUE(coordinator);
+  coordinator->BeginOmniboxThreadAction(
+      source, chrome::mojom::ThreadActionKind::kTeach);
+  ASSERT_TRUE(ui_test_utils::NavigateToURL(
+      browser(), embedded_test_server()->GetURL("localhost", "/next")));
+  ASSERT_TRUE(coordinator->SubmitOmniboxThreadAction("Teach this workflow"));
+  ASSERT_TRUE(base::test::RunUntil(
+      [&] { return coordinator->web_contents() != nullptr; }));
+  auto* panel = coordinator->web_contents();
+  ASSERT_TRUE(content::WaitForLoadStop(panel));
+  auto action = coordinator->TakeThreadAction(*panel->GetPrimaryMainFrame());
+  ASSERT_TRUE(action);
+  EXPECT_EQ(action->prompt, "Teach this workflow");
+  EXPECT_FALSE(action->binding);
 }
 
 }  // namespace

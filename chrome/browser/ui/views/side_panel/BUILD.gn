@@ -27,6 +27,7 @@ source_set("side_panel") {
     "history_clusters/history_clusters_tab_helper.h",
     "magican/magican_side_panel_coordinator.cc",
     "magican/magican_side_panel_coordinator.h",
+    "magican/magican_thread_action_state.h",
     "reading_list/read_later_side_panel_web_view.cc",
     "reading_list/read_later_side_panel_web_view.h",
     "reading_list/reading_list_side_panel_coordinator.cc",
@@ -192,6 +193,7 @@ source_set("side_panel") {
     ]
     deps += [
       "//chrome/browser/magican/menus",
+      "//chrome/browser/magican/purposes",
       "//chrome/browser/magican/thread_binding",
     ]
   }

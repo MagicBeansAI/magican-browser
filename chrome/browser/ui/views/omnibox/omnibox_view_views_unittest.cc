@@ -486,6 +486,33 @@ class OmniboxViewViewsTestIsPopupWindowMode : public OmniboxViewViewsTest {
 
 // Checks that a single change of the text in the omnibox invokes
 // only one call to OmniboxViewViews::UpdatePopup().
+TEST(MagicanOmniboxVerbTest, CyclesThroughAllModes) {
+  using Verb = OmniboxViewViews::MagicanVerb;
+  EXPECT_EQ(Verb::kDo, OmniboxViewViews::NextMagicanVerb(Verb::kGo));
+  EXPECT_EQ(Verb::kTeach, OmniboxViewViews::NextMagicanVerb(Verb::kDo));
+  EXPECT_EQ(Verb::kGo, OmniboxViewViews::NextMagicanVerb(Verb::kTeach));
+}
+
+TEST(MagicanOmniboxVerbTest, GivesExistingTabOwnersPrecedence) {
+  const ui::KeyEvent tab(ui::EventType::kKeyPressed, ui::VKEY_TAB, ui::EF_NONE);
+  const auto can_cycle = &OmniboxViewViews::CanCycleMagicanVerb;
+  EXPECT_TRUE(can_cycle(tab, true, false, false, false));
+  EXPECT_FALSE(can_cycle(tab, false, false, false, false));
+  EXPECT_FALSE(can_cycle(tab, true, true, false, false));
+  EXPECT_FALSE(can_cycle(tab, true, false, true, false));
+  EXPECT_FALSE(can_cycle(tab, true, false, false, true));
+  for (const int flags :
+       {ui::EF_SHIFT_DOWN, ui::EF_CONTROL_DOWN, ui::EF_ALT_DOWN,
+        ui::EF_COMMAND_DOWN, ui::EF_ALTGR_DOWN, ui::EF_IS_REPEAT}) {
+    EXPECT_FALSE(
+        can_cycle(ui::KeyEvent(ui::EventType::kKeyPressed, ui::VKEY_TAB, flags),
+                  true, false, false, false));
+  }
+  EXPECT_FALSE(can_cycle(
+      ui::KeyEvent(ui::EventType::kKeyReleased, ui::VKEY_TAB, ui::EF_NONE),
+      true, false, false, false));
+}
+
 TEST_F(OmniboxViewViewsTest, UpdatePopupCall) {
   ui::KeyEvent char_event(ui::EventType::kKeyPressed, ui::VKEY_A,
                           ui::DomCode::US_A, 0, ui::DomKey::FromCharacter('a'),

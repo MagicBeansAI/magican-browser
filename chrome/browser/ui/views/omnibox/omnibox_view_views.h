@@ -234,6 +234,23 @@ class OmniboxViewViews
   virtual bool IsFullWebUIOmniboxReady() const;
 
  private:
+  enum class MagicanVerb { kGo, kDo, kTeach };
+  static MagicanVerb NextMagicanVerb(MagicanVerb verb);
+  static bool CanCycleMagicanVerb(const ui::KeyEvent& event,
+                                  bool text_focused,
+                                  bool ime_owns_input,
+                                  bool keyword_owns_input,
+                                  bool popup_owns_input);
+  FRIEND_TEST_ALL_PREFIXES(MagicanOmniboxVerbTest, CyclesThroughAllModes);
+  FRIEND_TEST_ALL_PREFIXES(MagicanOmniboxVerbTest,
+                           GivesExistingTabOwnersPrecedence);
+
+  bool IsMagicanPrompt() const { return magican_verb_ != MagicanVerb::kGo; }
+  bool ShouldCycleMagicanVerb(const ui::KeyEvent& event) const;
+  void CycleMagicanVerb();
+  void SetMagicanVerb(MagicanVerb verb, bool announce);
+  void ResetMagicanVerb();
+
   friend class TestingOmniboxView;
   FRIEND_TEST_ALL_PREFIXES(OmniboxPopupViewViewsTest, EmitAccessibilityEvents);
   // TODO(tommycli): Remove the rest of these friends after porting these
@@ -548,6 +565,7 @@ class OmniboxViewViews
   // Tracks whether the most recent call to `SetFocus()` was user-initiated.
   // Used during full WebUI omnibox startup handoff to determine whether to
   // query zero-prefix suggestions (ZPS).
+  MagicanVerb magican_verb_ = MagicanVerb::kGo;
   bool is_user_initiated_focus_ = false;
 
   base::ScopedObservation<ui::Compositor, ui::CompositorObserver>

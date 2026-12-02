@@ -300,6 +300,9 @@ class LocationBarView
   // presentation_receiver_window_view is about to be sunsetted in a year or so.
   BrowserWindowInterface* browser() { return browser_; }
 
+  bool CanUseMagicanVerbs() const;
+  void UpdateMagicanVerbChip(int label_id, bool announce);
+
   // LocationIconView::Delegate:
   const LocationBarModel* GetLocationBarModel() const override;
   bool IsEditingOrEmpty() const override;
@@ -595,6 +598,7 @@ class LocationBarView
 
   // Shown if the user has selected a keyword.
   raw_ptr<SelectedKeywordView> selected_keyword_view_ = nullptr;
+  raw_ptr<views::Label> magican_verb_chip_ = nullptr;
 
 
   // The content setting views.
