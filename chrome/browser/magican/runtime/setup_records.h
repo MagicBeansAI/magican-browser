@@ -117,7 +117,21 @@ base::expected<std::string, std::string> MarkIncompleteForEngine(
     std::string_view current_json,
     std::string_view origin);
 
-// The same on the file under `support_dir`, written atomically. Blocking.
+// The same on the file under `support_dir` as it is now: its new text, or
+// the refusal MarkOnboardingIncomplete would give before writing. Nothing
+// is written, so setup can check the file before anything changes, and
+// write it later. Blocking.
+base::expected<std::string, std::string> OnboardingMarkedIncomplete(
+    const base::FilePath& support_dir,
+    std::string_view engine_url);
+
+// `json` as the onboarding state under `support_dir`, written atomically.
+// Blocking.
+base::expected<void, std::string> WriteOnboardingState(
+    const base::FilePath& support_dir,
+    std::string_view json);
+
+// OnboardingMarkedIncomplete, then WriteOnboardingState. Blocking.
 base::expected<void, std::string> MarkOnboardingIncomplete(
     const base::FilePath& support_dir,
     std::string_view engine_url);
