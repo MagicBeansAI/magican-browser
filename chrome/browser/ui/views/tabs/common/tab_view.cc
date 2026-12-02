@@ -1198,7 +1198,8 @@ void TabView::SetSelection(bool selected) {
 void TabView::UpdateTabData(const tabs::TabData& data) {
   tabs::TabData old_data = std::move(tab_data_);
   tab_data_ = data;
-  if (old_data.wheel_driver != tab_data_.wheel_driver) {
+  const bool wheel_changed = old_data.wheel_driver != tab_data_.wheel_driver;
+  if (wheel_changed) {
     SchedulePaint();
   }
 
@@ -1217,6 +1218,15 @@ void TabView::UpdateTabData(const tabs::TabData& data) {
   UpdateTitle(tab_data_.title, tab_data_.should_render_loading_title);
   alert_indicator_->TransitionToAlertState(tab_data_.alert_state);
   SetHoverCardDataFrom(tab_data_);
+  if (wheel_changed && collection_node_ && collection_node_->GetController()) {
+    auto* hover_card =
+        collection_node_->GetController()->GetHoverCardController();
+    if (hover_card && hover_card->IsHoverCardShowingForTab(this) &&
+        IsValidHoverCardTarget()) {
+      hover_card->UpdateHoverCard(
+          this, TabSlotController::HoverCardUpdateType::kTabDataChanged);
+    }
+  }
 }
 
 void TabView::SetDataForTesting(const tabs::TabData& data) {

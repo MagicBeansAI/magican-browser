@@ -22,6 +22,7 @@
 #include "chrome/browser/ui/tabs/alert/tab_alert_controller.h"
 #include "chrome/browser/ui/tabs/split_tab_metrics.h"
 #include "chrome/browser/ui/tabs/tab_change_type.h"
+#include "chrome/browser/ui/tabs/tab_data.h"
 #include "chrome/browser/ui/tabs/tab_enums.h"
 #include "chrome/browser/ui/tabs/tab_group_model.h"
 #include "chrome/browser/ui/tabs/tab_strip_model.h"
@@ -37,6 +38,7 @@
 #include "chrome/browser/ui/views/tabs/common/tab_collection_animating_layout_manager.h"
 #include "chrome/browser/ui/views/tabs/common/tab_collection_node.h"
 #include "chrome/browser/ui/views/tabs/common/tab_view_horizontal_layout.h"
+#include "chrome/browser/ui/views/tabs/hovercard/fade_label_view.h"
 #include "chrome/browser/ui/views/tabs/hovercard/tab_hover_card_bubble_view.h"
 #include "chrome/browser/ui/views/tabs/tab/glow_hover_controller.h"
 #include "chrome/browser/ui/views/tabs/tab/tab_close_button.h"
@@ -835,6 +837,37 @@ IN_PROC_BROWSER_TEST_F(TabViewTest,
   hover_card_controller()->UpdateHoverCard(
       nullptr, TabSlotController::HoverCardUpdateType::kTabRemoved);
   EXPECT_EQ(nullptr, hover_card_controller()->target_tab());
+}
+
+IN_PROC_BROWSER_TEST_F(TabViewTest, OpenHoverCardTracksWheelDriver) {
+  auto* tab_view = GetTabView(0);
+  ASSERT_TRUE(tab_view);
+  auto* hover_card = hover_card_controller();
+  ASSERT_TRUE(hover_card);
+  auto data =
+      tabs::TabData::FromTabInterface(tab_strip_model()->GetTabAtIndex(0));
+  data.wheel_driver = magican::wheel::WheelDriver::kMagican;
+  tab_view->SetDataForTesting(data);
+  hover_card->UpdateHoverCard(tab_view,
+                              TabSlotController::HoverCardUpdateType::kHover);
+  ASSERT_TRUE(base::test::RunUntil(
+      [&] { return hover_card->IsHoverCardShowingForTab(tab_view); }));
+
+  auto* label =
+      hover_card->hover_card_for_testing()->GetWheelStatusViewForTesting();
+  ASSERT_TRUE(label->GetVisible());
+  EXPECT_EQ(label->GetText(),
+            l10n_util::GetStringUTF16(IDS_MAGICAN_WHEEL_MAGICAN));
+
+  data.wheel_driver = magican::wheel::WheelDriver::kNeedsYou;
+  tab_view->SetDataForTesting(data);
+  EXPECT_EQ(label->GetText(),
+            l10n_util::GetStringUTF16(IDS_MAGICAN_WHEEL_NEEDS_YOU));
+
+  data.wheel_driver.reset();
+  tab_view->SetDataForTesting(data);
+  EXPECT_FALSE(label->GetVisible());
+  EXPECT_TRUE(hover_card->IsHoverCardShowingForTab(tab_view));
 }
 
 class TabViewDataSharingEnabledTest : public TabViewTest {

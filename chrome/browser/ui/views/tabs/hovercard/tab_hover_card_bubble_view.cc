@@ -544,6 +544,7 @@ class TabHoverCardBubbleView::TabCardView : public views::View {
   ThumbnailView* thumbnail_view() { return thumbnail_view_; }
   FadeLabelView* title_label() { return title_label_; }
   FadeLabelView* domain_label() { return domain_label_; }
+  FadeLabelView* wheel_status_label() { return wheel_status_label_; }
   FooterView* footer_view() { return footer_view_; }
 
   void SetTextFade(double percent) {
@@ -786,6 +787,10 @@ FadeLabelView* TabHoverCardBubbleView::GetTitleViewForTesting() const {
 }
 FadeLabelView* TabHoverCardBubbleView::GetDomainViewForTesting() const {
   return tab_card_view_->domain_label();
+}
+
+FadeLabelView* TabHoverCardBubbleView::GetWheelStatusViewForTesting() const {
+  return tab_card_view_->wheel_status_label();
 }
 
 views::View* TabHoverCardBubbleView::GetThumbnailViewForTesting() {
