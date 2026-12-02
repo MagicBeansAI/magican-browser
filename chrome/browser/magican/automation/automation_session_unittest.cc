@@ -891,28 +891,58 @@ TEST_F(MagicanAutomationSessionTest, VerifiedPeerMayClaimOnlyItsClients) {
 }
 
 // X3 r1 C1, Opus r1 A: where the supervisor passed its control channel (the
-// Linux headless browser), the control role is reachable only over it.
+// Linux headless browser), the control role is reachable only over it. A
+// public lane-less magician hello may only become a lane observer.
 TEST_F(MagicanAutomationSessionTest, ControlRoleOnlyOverTheSupervisorChannel) {
   host_.registry().SetControlOnlyOverSupervisorChannel();
   CreateSession(PeerIdentity::Verified("com.magicbeans.magician"));
   closed_ = false;
-  base::DictValue reply =
-      Call(R"({"id":0,"method":"Magican.hello","params":{"protocol":0,)"
-           R"("client":"magician","lane":null}})");
-  EXPECT_EQ(kErrorHelloRequired, ErrorCode(reply));
-  EXPECT_EQ("hello refused: the control connection is the supervisor's channel",
-            *reply.FindStringByDottedPath("error.message"));
-  EXPECT_TRUE(closed_);
+  Hello("magician", "null");
   EXPECT_TRUE(host_.control_sessions.empty());
+  for (const char* call :
+       {R"({"id":1,"method":"Magican.grantLane","params":{"lane":"t-1"}})",
+        R"({"id":1,"method":"Magican.grantUnscoped"})",
+        R"({"id":1,"method":"Magican.listTabs"})",
+        R"({"id":1,"method":"Target.getTargets"})"}) {
+    EXPECT_EQ(kErrorMethodNotAllowed, ErrorCode(Call(call))) << call;
+  }
+  EXPECT_FALSE(host_.registry().IsGranted("t-1"));
+  received_.clear();
+  session_->SendControlEvent("Magican.saveSelectionToNotes", base::DictValue());
+  EXPECT_TRUE(received_.empty());
 
   CreateSession(PeerIdentity::SupervisorChannel());
   closed_ = false;
   Hello("magician", "null");
   EXPECT_FALSE(closed_);
   EXPECT_EQ(1u, host_.control_sessions.size());
-  reply = Call(
+  base::DictValue reply = Call(
       R"({"id":1,"method":"Magican.grantLane","params":{"lane":"thread-1"}})");
   EXPECT_TRUE(reply.FindStringByDottedPath("result.token")) << reply;
+}
+
+// The observer Magician opens on browser.sock still works: it needs the
+// lane's token, which only the channel mints.
+TEST_F(MagicanAutomationSessionTest, PublicObserverNeedsTheLaneToken) {
+  host_.registry().SetControlOnlyOverSupervisorChannel();
+  const std::string token = host_.registry().GrantLane("thread-1");
+  CreateSession(PeerIdentity::Verified("com.magicbeans.magician"));
+  closed_ = false;
+  Hello("magician", "null");
+  EXPECT_EQ(kErrorHelloRequired,
+            ErrorCode(Call(R"({"id":1,"method":"Magican.observeLane",)"
+                           R"("params":{"lane":"thread-1","token":"x"}})")));
+  EXPECT_TRUE(closed_);
+
+  CreateSession(PeerIdentity::Verified("com.magicbeans.magician"));
+  closed_ = false;
+  Hello("magician", "null");
+  EXPECT_TRUE(Call(base::StrCat(
+                       {R"({"id":1,"method":"Magican.observeLane","params":)",
+                        R"({"lane":"thread-1","token":")", token, R"("}})"}))
+                  .FindDict("result"));
+  EXPECT_FALSE(closed_);
+  EXPECT_TRUE(host_.control_sessions.empty());
 }
 
 // The supervisor channel speaks only as the lane-less control client.

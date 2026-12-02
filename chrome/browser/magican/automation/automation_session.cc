@@ -414,6 +414,11 @@ void AutomationSession::OnClientMessage(std::string_view message) {
               "method not allowed on an observer connection");
     return;
   }
+  if (observe_only_ && *method != "Magican.observeLane") {
+    SendError(*id, kErrorMethodNotAllowed,
+              "method not allowed: this connection may only observe a lane");
+    return;
+  }
 
   base::DictValue params;
   if (base::DictValue* found = parsed->FindDict("params")) {
@@ -561,11 +566,12 @@ void AutomationSession::HandleHello(int id, const base::DictValue& params) {
     // browser), that channel is the only way in: the public socket's peer
     // check can't bind a connection to Magician (X3 r1 C1, Opus r1 A). The
     // browser's own Edge control endpoint is not a public peer.
+    // Such a public hello may only become a lane observer: Magican.
+    // observeLane, with the lane's token minted over the channel.
     if (registry.ControlOnlyOverSupervisorChannel() &&
         !peer_.supervisor_channel &&
         peer_.internal_role != InternalRole::kEdgeControl) {
-      refuse("the control connection is the supervisor's channel");
-      return;
+      observe_only_ = true;
     }
     control_only = true;
   } else {
@@ -622,7 +628,8 @@ void AutomationSession::HandleHello(int id, const base::DictValue& params) {
   // A refused hello reply means the connection is already closing. The Edge
   // worker's control connection is not Magician's: it receives no control
   // events (contract v1 §5.1, §5.2) and does not count as Magician present.
-  if (control_only_ && !edge_control_ && !transport_refused_) {
+  if (control_only_ && !edge_control_ && !observe_only_ &&
+      !transport_refused_) {
     host_->OnControlSessionOpened(this);
     control_registered_ = true;
   }
@@ -2623,7 +2630,7 @@ void AutomationSession::EndEdgeLanes() {
 bool AutomationSession::SendControlEvent(std::string_view method,
                                          const base::DictValue& params) {
   if (closing_ || destroying_ || client_gone_ || transport_refused_ ||
-      !hello_done_ || !control_only_ || edge_control_) {
+      !hello_done_ || !control_only_ || edge_control_ || observe_only_) {
     return false;
   }
   return SendEvent(method, params.Clone());
