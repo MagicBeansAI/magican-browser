@@ -37,6 +37,7 @@
 #include "chrome/browser/profiles/profile_observer.h"
 #include "chrome/common/chrome_switches.h"
 #include "chrome/common/extensions/extension_constants.h"
+#include "chrome/common/magican_companion_extension.h"
 #include "chrome/common/pref_names.h"
 #include "components/prefs/pref_service.h"
 #include "components/security_interstitials/content/security_interstitial_tab_helper.h"
@@ -566,6 +567,24 @@ bool ExtensionMayAttachToAgentHost(const Extension& extension,
 
 }  // namespace
 
+bool IsTrustedMagicanCompanion(const ExtensionRegistry& registry,
+                               const Extension& extension,
+                               std::string_view companion_id) {
+  if (companion_id.empty() || extension.id() != companion_id) {
+    return false;
+  }
+  switch (extension.location()) {
+    case mojom::ManifestLocation::kInternal:
+    case mojom::ManifestLocation::kExternalPolicy:
+    case mojom::ManifestLocation::kExternalPref:
+    case mojom::ManifestLocation::kComponent:
+      return registry.enabled_extensions().GetByID(extension.id()) ==
+             &extension;
+    default:
+      return false;
+  }
+}
+
 // ExtensionDevToolsClientHost ------------------------------------------------
 
 using AttachedClientHosts = std::set<ExtensionDevToolsClientHost*>;
@@ -593,10 +612,10 @@ class ExtensionDevToolsClientHost : public content::DevToolsAgentHostClient,
 
   std::string GetTypeForMetrics() override { return "Extension"; }
   AttachmentSource GetAttachmentSource() override {
-    const std::string pinned_id =
-        base::CommandLine::ForCurrentProcess()->GetSwitchValueASCII(
-            ::switches::kMagicanCompanionExtensionId);
-    if (!pinned_id.empty() && extension_->id() == pinned_id) {
+    if (const auto* registry = ExtensionRegistry::Get(profile_);
+        registry &&
+        IsTrustedMagicanCompanion(*registry, *extension_,
+                                  chrome::kMagicanCompanionExtensionId)) {
       return AttachmentSource::kEmbedderAutomation;
     }
     return AttachmentSource::kExtensionDebugger;

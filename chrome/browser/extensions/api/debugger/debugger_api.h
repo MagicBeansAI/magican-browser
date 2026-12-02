@@ -31,7 +31,15 @@ struct MessageSubstitution;
 // Base debugger function.
 
 namespace extensions {
+class Extension;
 class ExtensionDevToolsClientHost;
+class ExtensionRegistry;
+
+// The marker exemption applies to the pinned companion's canonical enabled
+// instance in the debugger's profile and only for a trusted install location.
+bool IsTrustedMagicanCompanion(const ExtensionRegistry& registry,
+                               const Extension& extension,
+                               std::string_view companion_id);
 
 // Returns `extension_name` prepared for the warning shown while the extension
 // is debugging the browser: truncated to a maximum length, with any directional

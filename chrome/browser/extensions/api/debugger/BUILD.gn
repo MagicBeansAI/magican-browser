@@ -33,6 +33,7 @@ source_set("debugger") {
     "//chrome/browser/lifetime:termination_notification",
     "//chrome/browser/profiles:profile",
     "//chrome/common:constants",
+    "//chrome/common:magican_companion_extension",
     "//chrome/common:non_code_constants",
     "//chrome/common/extensions",
     "//components/pdf/common:util",

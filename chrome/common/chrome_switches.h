@@ -481,11 +481,6 @@ inline constexpr char kKioskMode[] = "kiosk";
 // Enable automatically pressing the print button in print preview.
 inline constexpr char kKioskModePrinting[] = "kiosk-printing";
 
-// Magican: pins the installed companion extension's exact ID for the Wheel
-// debugger marker during coexistence.
-inline constexpr char kMagicanCompanionExtensionId[] =
-    "magican-companion-extension-id";
-
 // Magican: turns on in-browser automation (the browser.sock client, and the
 // Phase 1 features that replace the Magican extension). Off by default; while
 // it is off the extension path keeps working unchanged.

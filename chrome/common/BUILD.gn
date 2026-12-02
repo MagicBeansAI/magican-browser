@@ -139,6 +139,29 @@ group("common") {
   }
 }
 
+declare_args() {
+  # The public manifest of the installed Magician companion
+  # (magicutor/extension/manifest.json). Chromium builds without the companion
+  # leave this empty and show the foreign-debugger marker for all extensions.
+  magican_companion_extension_manifest = ""
+}
+
+action("magican_companion_extension") {
+  script = "generate_magican_companion_extension.py"
+  outputs = [ "$target_gen_dir/magican_companion_extension.h" ]
+  args = [
+    "--output",
+    rebase_path(outputs[0], root_build_dir),
+  ]
+  if (magican_companion_extension_manifest != "") {
+    inputs = [ magican_companion_extension_manifest ]
+    args += [
+      "--manifest",
+      rebase_path(inputs[0], root_build_dir),
+    ]
+  }
+}
+
 source_set("request_code_constants") {
   sources = [ "chrome_resource_request_blocked_reason.h" ]
   public_deps = [ "//content/public/common" ]
