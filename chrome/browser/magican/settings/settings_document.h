@@ -68,8 +68,12 @@ base::expected<DocumentResult, DocumentError> ApplySetSettings(
 // opt-in belongs to the browser's "Run Magician on this Mac", which changes
 // it only with the user's consent and its gate (P4-setup-split; C2 swap r1
 // I-3), so a settings "set" from the socket or a Settings page never
-// switches it, whatever the document says. kMalformed when either document
-// does not parse or the field cannot be edited in place.
+// switches it, whatever the document says. One exception, toward off: a
+// set that changes general.runtime_root (the data folder, which holds the
+// server's identities) while sharing is on turns sharing off, as the next
+// server is a new, ownerless one (C1, 3 Dec, C2 re-check N-1). kMalformed
+// when either document does not parse or the field cannot be edited in
+// place.
 base::expected<std::string, DocumentError> KeepRunSetupOwnedFields(
     std::string_view current,
     std::string_view proposed);

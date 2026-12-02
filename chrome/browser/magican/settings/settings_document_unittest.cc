@@ -613,6 +613,28 @@ TEST(MagicanSettingsDocument, ASetKeepsTheLanOptInFromTheFile) {
                                      "# note\n[network]\nexpose_lan = false\n"),
             "# note\n[network]\nexpose_lan = false\n");
 
+  // A new data folder while sharing: sharing goes off (C2 re-check N-1).
+  auto moved = KeepRunSetupOwnedFields(
+      "[general]\nruntime_root = \"/Users/a/Notes\"\n"
+      "[network]\nexpose_lan = true\n",
+      "[general]\nruntime_root = \"/Volumes/Disk/N\"\n"
+      "[network]\nexpose_lan = true\n");
+  ASSERT_TRUE(moved.has_value());
+  EXPECT_EQ(moved->find("expose_lan"), std::string::npos);
+  // The same folder keeps it, and turning it on still is not possible.
+  auto same = KeepRunSetupOwnedFields(
+      "[general]\nruntime_root = \"/Users/a/Notes\"\n"
+      "[network]\nexpose_lan = true\n",
+      "[general]\nruntime_root = \"/Users/a/Notes\"\nprevent_sleep = "
+      "true\n");
+  ASSERT_TRUE(same.has_value());
+  EXPECT_NE(same->find("expose_lan = true"), std::string::npos);
+  auto moved_off = KeepRunSetupOwnedFields(
+      "[general]\nruntime_root = \"/a\"\n",
+      "[general]\nruntime_root = \"/b\"\n[network]\nexpose_lan = true\n");
+  ASSERT_TRUE(moved_off.has_value());
+  EXPECT_EQ(moved_off->find("expose_lan"), std::string::npos);
+
   // Through the socket's "set".
   const std::string request =
       R"({"op":"set","document":"[network]\nexpose_lan = true\n"})";

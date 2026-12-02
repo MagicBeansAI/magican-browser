@@ -80,7 +80,10 @@ SetupPlacement CurrentSetupPlacement(const RuntimeConfig& config,
                                      bool installed_by_desktop);
 
 // configured_for_selection (setup.rs:126-186) over the fields the browser
-// reads: the data folder, manage_runtime_stack and the engine origin.
+// reads: the data folder, manage_runtime_stack and the engine origin. The
+// LAN opt-in is kept only for the managed container on the same data
+// folder: a new data folder is a new server identity, so sharing is reset
+// to off and the consent says so (C1, 3 Dec, C2 re-check N-1).
 base::expected<RuntimeConfig, std::string> ConfiguredForSelection(
     const RuntimeConfig& current,
     const SetupSelection& selection);
@@ -191,6 +194,11 @@ std::optional<std::string> LanConsentLine(const RuntimeConfig& current,
 // stored signed-in engine session. Only a 2xx allows the share.
 inline constexpr char kLanNeedsOwnerText[] =
     "Sign in as the owner to share Magician on your network.";
+// The same refusal for a Settings save that would recreate a shared
+// container (restart_with_new_config; C1, 3 Dec 04:05).
+inline constexpr char kLanRestartNeedsOwnerText[] =
+    "Sign in as the owner to keep sharing on your network, or turn off "
+    "sharing to save.";
 
 // One broker round trip: the request payload in, its JSON reply out, or
 // nullopt when the broker could not run. Blocking.
@@ -203,15 +211,32 @@ using CredentialBroker =
 // read by the broker; nothing secret is in the payload.
 std::string LanOwnerReadPayload(const RuntimeConfig& config);
 
-// Whether the broker's reply proves the owner: {"ok":true,"status":2xx}.
-// A refusal, a 401/403, any other status, an unparsable reply or none at
-// all (no stored session, a broker that could not run) is not.
+// Whether the broker's reply proves the installation owner:
+// {"ok":true,"status":2xx,"body":"{...\"device_reach\":{...}...}"}.
+// The server's GET admits any signed-in identity (require_owner, through
+// plane_api::owner_identity), but puts `device_reach` in the body only for
+// the installation owner's login session (server_settings_api.rs
+// server_settings_get_handler: require_signed_in_owner, the first identity;
+// Magician wt/p4-reach-server f79a888bf). So the 2xx alone proves a
+// session, and the `device_reach` object proves the owner (C2 re-check
+// N-3). A refusal, a 401/403, any other status, a body without that object
+// or not JSON, an unparsable reply or none at all (no stored session, a
+// broker that could not run) is not.
 bool LanOwnerReadSucceeded(const std::optional<std::string>& reply);
 
 // nullopt when `config`'s server answers the owner read, else
-// kLanNeedsOwnerText. Runs `broker` once. Blocking.
-std::optional<std::string> LanOwnerRefusal(const RuntimeConfig& config,
-                                           const CredentialBroker& broker);
+// `refusal_text`. Runs `broker` once. Blocking.
+std::optional<std::string> LanOwnerRefusal(
+    const RuntimeConfig& config,
+    const CredentialBroker& broker,
+    std::string_view refusal_text = kLanNeedsOwnerText);
+
+// Whether `next` runs the same server identity as `current`: the same
+// data folder, which holds the server's identities (general.runtime_root;
+// the container mounts it at /data). A change brings up a new, ownerless
+// server, so sharing does not survive it (C1, 3 Dec, C2 re-check N-1).
+bool SameServerIdentity(const RuntimeConfig& current,
+                        const RuntimeConfig& next);
 
 // The LAN opt-in is offered only to change a managed container that is
 // already installed and running, never on a first install (C2 review I-4):

@@ -1348,9 +1348,23 @@ base::expected<std::string, DocumentError> KeepRunSetupOwnedFields(
   }
   const Assignment* had_field = FindField(*had, "network", "expose_lan");
   const Assignment* sent_field = FindField(*sent, "network", "expose_lan");
-  const std::optional<std::string> had_value =
+  std::optional<std::string> had_value =
       had_field ? std::optional<std::string>(RawValue(*had, *had_field))
                 : std::nullopt;
+  // A new data folder is a new server identity: sharing does not survive
+  // it (C2 re-check N-1). Raw text compared, so a respelling also turns it
+  // off, which is the safe side.
+  const auto raw = [](const Doc& doc, std::string_view section,
+                      std::string_view key) -> std::optional<std::string> {
+    const Assignment* field = FindField(doc, section, key);
+    return field ? std::optional<std::string>(RawValue(doc, *field))
+                 : std::nullopt;
+  };
+  if (had_value && *had_value != "false" &&
+      raw(*had, "general", "runtime_root") !=
+          raw(*sent, "general", "runtime_root")) {
+    had_value.reset();
+  }
   const std::optional<std::string> sent_value =
       sent_field ? std::optional<std::string>(RawValue(*sent, *sent_field))
                  : std::nullopt;

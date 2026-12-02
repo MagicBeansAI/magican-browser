@@ -371,8 +371,15 @@ Reply RunContainerCommand(LifecycleCommand command, const RuntimeFacts& facts) {
         return Reply(base::unexpected(std::move(*refusal)));
       }
       // With the LAN opt-in on, the recreate keeps Magician shared: a
-      // recreate to shared needs the owner read too (C1, 3 Dec).
+      // recreate to shared needs the owner read too (C1, 3 Dec), and the
+      // read's bearer goes to 127.0.0.1 only when our container answers
+      // there (C2 re-check N-5).
       if (config.expose_lan) {
+        SystemPortOps ports;
+        if (std::optional<std::string> refusal =
+                OwnerReadLoopbackRefusal(cli, config, ports)) {
+          return Reply(base::unexpected(std::move(*refusal)));
+        }
         if (std::optional<std::string> refusal =
                 LanOwnerRefusal(config, SystemCredentialBroker())) {
           return Reply(base::unexpected(std::move(*refusal)));
@@ -439,14 +446,30 @@ Reply RestartWithNewConfigNow(const DesktopConfig& config) {
   }
   // network.expose_lan is kept from the file (desktop_config.h), so with it
   // on the recreate below makes a container shared on the network: the
-  // owner read first, before anything is saved (C1, 3 Dec).
-  if (facts.config.expose_lan &&
-      HasContainerRuntime(facts.config, facts.config_file_exists,
-                          facts.env_manage)) {
+  // owner read first, before anything is saved, with C1's 04:05 text (C1,
+  // 3 Dec). Not when the data folder changes: a new folder is a new,
+  // ownerless server, so sharing is reset to off below instead (C1, 3 Dec,
+  // C2 re-check N-1). The read runs outside the lock (N-6).
+  const bool recreates = HasContainerRuntime(
+      facts.config, facts.config_file_exists, facts.env_manage);
+  const bool keeps_sharing =
+      facts.config.expose_lan &&
+      config.runtime_root.value_or(std::string()) == facts.config.runtime_root;
+  bool owner_checked = false;
+  if (keeps_sharing && recreates) {
+    const ContainerTool tool = DetectContainerTool();
+    SystemContainerCli cli(tool, ResolveToolProgram(tool));
+    SystemPortOps ports;
     if (std::optional<std::string> refusal =
-            LanOwnerRefusal(facts.config, SystemCredentialBroker())) {
+            OwnerReadLoopbackRefusal(cli, facts.config, ports)) {
       return Reply(base::unexpected(std::move(*refusal)));
     }
+    if (std::optional<std::string> refusal =
+            LanOwnerRefusal(facts.config, SystemCredentialBroker(),
+                            kLanRestartNeedsOwnerText)) {
+      return Reply(base::unexpected(std::move(*refusal)));
+    }
+    owner_checked = true;
   }
   const Placement placement = facts.placement();
   const base::FilePath path = settings::ConfigPathForHome(facts.home, "macos");
@@ -465,7 +488,27 @@ Reply RestartWithNewConfigNow(const DesktopConfig& config) {
     if (!current.has_value()) {
       return SaveFailure(current.error());
     }
-    const std::string document = DesktopConfigDocument(config, *current);
+    std::string document = DesktopConfigDocument(config, *current);
+    // A new data folder starts on this Mac only, whatever the file said
+    // (C2 re-check N-1): the new server has no owner yet.
+    if (ParseRuntimeConfig(document).expose_lan &&
+        !SameServerIdentity(ParseRuntimeConfig(*current),
+                            ParseRuntimeConfig(document))) {
+      const settings::SettingsFieldEdit sharing_off[] = {
+          {"network", "expose_lan", true, ""}};
+      base::expected<std::string, settings::DocumentError> off =
+          settings::EditSettingsFields(document, sharing_off);
+      if (!off.has_value()) {
+        return SaveFailure(off.error());
+      }
+      document = std::move(*off);
+    }
+    // The file turned sharing on after the owner read was skipped (setup,
+    // under this same lock, in between): refused, nothing saved (N-6).
+    if (ParseRuntimeConfig(document).expose_lan && recreates &&
+        !owner_checked) {
+      return Reply(base::unexpected(std::string(kLanRestartNeedsOwnerText)));
+    }
     const base::expected<settings::DocumentResult, settings::DocumentError>
         saved = settings::SetDocumentLocked(path, document,
                                             settings::InstalledSpeechHelper());
@@ -488,8 +531,7 @@ Reply RestartWithNewConfigNow(const DesktopConfig& config) {
   // native install or not: HasContainerRuntime, the rule activation and
   // check_for_updates use (self r1 m1), on the configuration read before
   // the save, as Tauri picked its runtime at launch (main.rs:860-890).
-  if (HasContainerRuntime(facts.config, facts.config_file_exists,
-                          facts.env_manage)) {
+  if (recreates) {
     // recreate_container_inner (:1252, :1871-1928) with the saved
     // configuration, after the save as in Tauri (P2-02 slice 4b): the whole
     // create staged, the keys checked and the env-file written and checked

@@ -576,6 +576,19 @@ inline constexpr char kRecreateLoopbackUnreadableError[] =
 inline constexpr char kRecreateLoopbackNotExposedError[] =
     "Nothing to recreate: the container is not exposed on your network.";
 
+// Before an owner read that carries the stored engine session to
+// 127.0.0.1:<magician_port> (setup_plan.h LanOwnerRefusal): when the
+// running record publishes Magician's port only on an explicit
+// every-interface address, another socket bound to exactly 127.0.0.1 would
+// receive the bearer (C2 re-check N-5). Then the port must probe free on
+// 127.0.0.1: kHeld is LoopbackTakenWhileSharedError, kUnknown
+// CantCheckPortError. A record that binds 127.0.0.1 itself, or one not
+// read as covering the config, sends the read to our own forwarder or the
+// owner read fails anyway: nullopt. Blocking.
+std::optional<std::string> OwnerReadLoopbackRefusal(ContainerCli& cli,
+                                                    const RuntimeConfig& config,
+                                                    PortOps& ports);
+
 // recreate_loopback's precondition, checked under the lease right before
 // the recreate (self c1-2050 r1 m5). The recreate stops and removes the
 // managed container and builds it again from magician.toml, so it runs

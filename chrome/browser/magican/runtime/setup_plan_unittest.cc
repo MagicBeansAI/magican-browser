@@ -254,6 +254,7 @@ TEST(MagicanSetupPlan, ExposeLanIsTheManagedContainersOnly) {
 // review C-1), and the edits save it.
 TEST(MagicanSetupPlan, ExposeLanIsConfiguredSavedAndCounted) {
   RuntimeConfig current;
+  current.runtime_root = "/Users/a/Notes";
   SetupSelection share = Select(SetupPlacement::kManagedContainer, std::nullopt,
                                 std::string("/Users/a/Notes"));
   share.expose_lan = true;
@@ -261,7 +262,6 @@ TEST(MagicanSetupPlan, ExposeLanIsConfiguredSavedAndCounted) {
       ConfiguredForSelection(current, share);
   ASSERT_TRUE(shared.has_value());
   EXPECT_TRUE(shared->expose_lan);
-  current.runtime_root = "/Users/a/Notes";
   EXPECT_TRUE(ManagedContainerConfigurationChanged(current, false, *shared));
   RuntimeConfig same = current;
   same.expose_lan = true;
@@ -351,19 +351,37 @@ TEST(MagicanSetupPlan, LanShareNeedsTheOwnerRead) {
           return reply;
         });
   };
-  // The owner's session answers: allowed.
-  EXPECT_EQ(LanOwnerRefusal(config,
-                            broker(R"({"ok":true,"status":200,"body":"{}"})")),
-            std::nullopt);
+  // The installation owner's session: the body carries device_reach
+  // (server_settings_get_handler shows it only to the owner). Allowed.
+  constexpr char kOwnerReply[] =
+      R"({"ok":true,"status":200,"body":)"
+      R"("{\"device_reach\":{\"lan_enabled\":false}}"})";
+  EXPECT_EQ(LanOwnerRefusal(config, broker(kOwnerReply)), std::nullopt);
   EXPECT_EQ(calls, 1);
   EXPECT_EQ(seen, LanOwnerReadPayload(config));
+  // Another signed-in identity also gets a 2xx, but no device_reach: not
+  // the owner (C2 re-check N-3).
+  EXPECT_EQ(LanOwnerRefusal(config,
+                            broker(R"({"ok":true,"status":200,"body":"{}"})")),
+            "Sign in as the owner to share Magician on your network.");
   EXPECT_EQ(LanOwnerRefusal(config, broker(R"({"ok":true,"status":204})")),
-            std::nullopt);
+            std::string(kLanNeedsOwnerText));
+  // The caller's own text (C1 04:05, restart_with_new_config).
+  EXPECT_EQ(LanOwnerRefusal(config, broker(R"({"ok":true,"status":401})"),
+                            kLanRestartNeedsOwnerText),
+            "Sign in as the owner to keep sharing on your network, or turn "
+            "off sharing to save.");
   // No session (the server says 401), not the owner (403), any other
-  // status, a broker refusal, an unreadable reply, or no broker at all:
-  // refused with the fixed text.
+  // status, an encoded or non-JSON body, a broker refusal, an unreadable
+  // reply, or no broker at all: refused with the fixed text.
   for (const std::optional<std::string>& reply :
        {std::optional<std::string>(R"({"ok":true,"status":401})"),
+        std::optional<std::string>(R"({"ok":true,"status":200,"body":"e30=",)"
+                                   R"("body_encoding":"base64"})"),
+        std::optional<std::string>(
+            R"({"ok":true,"status":200,"body":"not json"})"),
+        std::optional<std::string>(R"({"ok":true,"status":403,"body":)"
+                                   R"("{\"device_reach\":{}}"})"),
         std::optional<std::string>(R"({"ok":true,"status":403})"),
         std::optional<std::string>(R"({"ok":true,"status":500})"),
         std::optional<std::string>(R"({"ok":true})"),
@@ -376,6 +394,38 @@ TEST(MagicanSetupPlan, LanShareNeedsTheOwnerRead) {
   EXPECT_EQ(LanOwnerRefusal(config, CredentialBroker()),
             std::string(kLanNeedsOwnerText));
   EXPECT_FALSE(LanOwnerReadSucceeded(std::nullopt));
+}
+
+// C1, 3 Dec (C2 re-check N-1): a new data folder is a new, ownerless
+// server, so sharing is reset to off and the consent says so. The same
+// folder keeps it.
+TEST(MagicanSetupPlan, ANewDataFolderStartsOnThisMacOnly) {
+  RuntimeConfig current;
+  current.runtime_root = "/Users/a/Notes";
+  current.expose_lan = true;
+  SetupSelection moved = Select(SetupPlacement::kManagedContainer, std::nullopt,
+                                std::string("/Volumes/Disk/N"));
+  moved.expose_lan = true;
+  const base::expected<RuntimeConfig, std::string> next =
+      ConfiguredForSelection(current, moved);
+  ASSERT_TRUE(next.has_value());
+  EXPECT_FALSE(next->expose_lan);
+  EXPECT_FALSE(SameServerIdentity(current, *next));
+  EXPECT_EQ(LanConsentLine(current, *next),
+            "Magician will be reachable from this Mac only.");
+  EXPECT_TRUE(ManagedContainerConfigurationChanged(current, false, *next));
+
+  SetupSelection kept = moved;
+  kept.data_root = "  /Users/a/Notes  ";
+  const base::expected<RuntimeConfig, std::string> same =
+      ConfiguredForSelection(current, kept);
+  ASSERT_TRUE(same.has_value());
+  EXPECT_TRUE(same->expose_lan);
+  EXPECT_TRUE(SameServerIdentity(current, *same));
+  // No data folder in the selection keeps the current one.
+  SetupSelection unset = moved;
+  unset.data_root = std::nullopt;
+  EXPECT_TRUE(ConfiguredForSelection(current, unset)->expose_lan);
 }
 
 // The two setup pages' placements do not overlap and cover all four.

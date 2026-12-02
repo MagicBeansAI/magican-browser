@@ -297,6 +297,11 @@ base::expected<RuntimeConfig, std::string> ConfiguredForSelection(
   if (std::optional<std::string> error = EngineBaseUrlError(config)) {
     return base::unexpected(std::move(*error));
   }
+  // A new data folder is a new, ownerless server: it starts on this Mac
+  // only, whatever the selection asked (C1, 3 Dec, C2 re-check N-1).
+  if (config.expose_lan && !SameServerIdentity(current, config)) {
+    config.expose_lan = false;
+  }
   return config;
 }
 
@@ -358,16 +363,33 @@ bool LanOwnerReadSucceeded(const std::optional<std::string>& reply) {
     return false;
   }
   const std::optional<int> status = answer->FindInt("status");
-  return status && *status >= 200 && *status < 300;
+  if (!status || *status < 200 || *status >= 300) {
+    return false;
+  }
+  // The body as text; the broker base64-encodes only a body that is not
+  // UTF-8, which a JSON settings body never is.
+  const std::string* body = answer->FindString("body");
+  if (!body || answer->Find("body_encoding")) {
+    return false;
+  }
+  const std::optional<base::DictValue> settings =
+      base::JSONReader::ReadDict(*body, base::JSON_PARSE_RFC);
+  return settings && settings->FindDict("device_reach");
 }
 
 std::optional<std::string> LanOwnerRefusal(const RuntimeConfig& config,
-                                           const CredentialBroker& broker) {
+                                           const CredentialBroker& broker,
+                                           std::string_view refusal_text) {
   if (broker &&
       LanOwnerReadSucceeded(broker.Run(LanOwnerReadPayload(config)))) {
     return std::nullopt;
   }
-  return std::string(kLanNeedsOwnerText);
+  return std::string(refusal_text);
+}
+
+bool SameServerIdentity(const RuntimeConfig& current,
+                        const RuntimeConfig& next) {
+  return current.runtime_root == next.runtime_root;
 }
 
 GURL SetupHandoffUrl(const RuntimeConfig& config) {

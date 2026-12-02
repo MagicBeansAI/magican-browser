@@ -994,6 +994,26 @@ std::string LoopbackTakenWhileExposedError(uint16_t port) {
                        "(loopback) to fix it."});
 }
 
+std::optional<std::string> OwnerReadLoopbackRefusal(ContainerCli& cli,
+                                                    const RuntimeConfig& config,
+                                                    PortOps& ports) {
+  const PublishedPortsRecord record = ReadPublishedPorts(
+      cli, config.container_name, ContainerPublishes(config));
+  if (!std::ranges::contains(record.wildcard_only_ports,
+                             config.magician_port)) {
+    return std::nullopt;
+  }
+  switch (ports.ProbeLoopback(config.magician_port)) {
+    case PortProbe::kFree:
+      return std::nullopt;
+    case PortProbe::kHeld:
+      return LoopbackTakenWhileSharedError(config.magician_port);
+    case PortProbe::kUnknown:
+      return CantCheckPortError(config.magician_port);
+  }
+  return CantCheckPortError(config.magician_port);
+}
+
 std::string LoopbackTakenWhileSharedError(uint16_t port) {
   return base::StrCat({"Port ", base::NumberToString(port),
                        " on this Mac is taken by another app while Magician "

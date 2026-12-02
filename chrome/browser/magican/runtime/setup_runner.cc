@@ -165,8 +165,15 @@ std::optional<std::string> LanOptInRefusal(const Context& context,
   if (!status.has_value() || *status != ContainerStatus::kRunning) {
     return std::string(kLanNeedsInstalledServerText);
   }
-  // The running server's own origin: the current config's, as `next` only
-  // changes placement fields and the data folder.
+  // The running server's own origin: the current config's. `next` shares
+  // only on the same data folder (ConfiguredForSelection), so it is this
+  // server's identity the read proves. The bearer goes to 127.0.0.1 only
+  // when our own container answers there (C2 re-check N-5).
+  SystemPortOps ports;
+  if (std::optional<std::string> refusal =
+          OwnerReadLoopbackRefusal(cli, context.facts.config, ports)) {
+    return refusal;
+  }
   return LanOwnerRefusal(context.facts.config, broker);
 }
 
