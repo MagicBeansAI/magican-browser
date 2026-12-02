@@ -284,13 +284,17 @@ bool EdgeService::IsRemoteBrowserControlAllowed() const {
   }
   const auto* server = prefs_->GetDict(prefs::kMagicanEdgeBrowserControl)
                            .FindDict(configuration_->origin.spec());
-  return !server || server->FindBool(profile_->device_id).value_or(true);
+  const auto* workspace =
+      server ? server->FindDict(profile_->workspace) : nullptr;
+  return !workspace || workspace->FindBool(profile_->device_id).value_or(true);
 }
 
 bool EdgeService::SetRemoteBrowserControlAllowed(
+    std::string_view expected_workspace,
     std::string_view expected_device,
     bool allowed) {
   if (!prefs_ || !ownership_ || !configuration_ || !profile_ ||
+      profile_->workspace != expected_workspace ||
       profile_->device_id != expected_device) {
     return false;
   }
@@ -300,6 +304,7 @@ bool EdgeService::SetRemoteBrowserControlAllowed(
   {
     ScopedDictPrefUpdate update(prefs_, prefs::kMagicanEdgeBrowserControl);
     update->EnsureDict(configuration_->origin.spec())
+        ->EnsureDict(profile_->workspace)
         ->Set(profile_->device_id, allowed);
   }
   UpdateCapabilities();

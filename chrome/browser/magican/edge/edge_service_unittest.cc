@@ -130,15 +130,22 @@ TEST_F(EdgeServiceOwnershipTest, BrowserControlPreferencePinsThePairing) {
   tasks_.RunUntilIdle();
   ASSERT_TRUE(service_.GetStatus().enrolled);
   EXPECT_TRUE(service_.GetStatus().remote_browser_control_allowed);
-  EXPECT_FALSE(service_.SetRemoteBrowserControlAllowed("device-two", false));
+  EXPECT_FALSE(
+      service_.SetRemoteBrowserControlAllowed("desk", "device-two", false));
   EXPECT_TRUE(service_.GetStatus().remote_browser_control_allowed);
-  EXPECT_TRUE(service_.SetRemoteBrowserControlAllowed("device-one", false));
+  EXPECT_TRUE(
+      service_.SetRemoteBrowserControlAllowed("desk", "device-one", false));
   EXPECT_FALSE(service_.GetStatus().remote_browser_control_allowed);
   const auto* server = prefs_.GetDict(prefs::kMagicanEdgeBrowserControl)
                            .FindDict("https://engine.example/");
   ASSERT_TRUE(server);
-  EXPECT_EQ(server->FindBool("device-one"), std::optional(false));
-  EXPECT_FALSE(server->FindBool("device-two"));
+  const auto* workspace = server->FindDict("desk");
+  ASSERT_TRUE(workspace);
+  EXPECT_EQ(workspace->FindBool("device-one"), std::optional(false));
+  EXPECT_FALSE(workspace->FindBool("device-two"));
+  EXPECT_FALSE(
+      service_.SetRemoteBrowserControlAllowed("other", "device-one", true));
+  EXPECT_FALSE(service_.GetStatus().remote_browser_control_allowed);
 }
 
 }  // namespace

@@ -68,6 +68,7 @@ EdgeService::Status EdgeService::GetStatus() const {
       .origin = configuration_ ? configuration_->origin : GURL(),
       .owner = !!ownership_,
       .enrolled = profile_.has_value(),
+      .workspace = profile_ ? profile_->workspace : std::string(),
       .device_id = profile_ ? profile_->device_id : std::string(),
       .remote_browser_control_allowed = IsRemoteBrowserControlAllowed(),
       .connected = session_.has_value(),

@@ -87,13 +87,15 @@ class EdgeService final
 
   void Configure(std::optional<EdgeConfiguration> configuration);
   bool IsRemoteBrowserControlAllowed() const;
-  bool SetRemoteBrowserControlAllowed(std::string_view expected_device,
+  bool SetRemoteBrowserControlAllowed(std::string_view expected_workspace,
+                                      std::string_view expected_device,
                                       bool allowed);
 
   struct Status {
     GURL origin;
     bool owner = false;
     bool enrolled = false;
+    std::string workspace;
     std::string device_id;
     bool remote_browser_control_allowed = false;
     bool connected = false;
