@@ -371,8 +371,12 @@ ui::ColorProviderKey::ThemeInitializerSupplier* BrowserWidget::GetCustomTheme()
   }
   auto* theme_service =
       ThemeServiceFactory::GetForProfile(browser->GetProfile());
-  return theme_service->UsingDeviceTheme() ? nullptr
-                                           : theme_service->GetThemeSupplier();
+  // Apps, focus mode, incognito and isolated already returned. A normal
+  // window paints the baked frame while that supplier is active.
+  if (theme_service->UsingDeviceTheme()) {
+    return nullptr;
+  }
+  return theme_service->GetPaintThemeSupplier();
 }
 
 void BrowserWidget::OnNativeWidgetWorkspaceChanged() {
@@ -484,13 +488,6 @@ ui::ColorProviderKey BrowserWidget::GetColorProviderKey() const {
 
   key = theme_service->GetColorProviderKey(key, profile);
   key.custom_theme = GetCustomTheme();
-  // GetCustomTheme() is the installed theme. While the baked frame is active,
-  // put that supplier back so this widget does not paint the installed one.
-  if (!IsIncognitoBrowser() && !IsEnterpriseIsolatedModeBrowser() &&
-      theme_service->GetPaintThemeSupplier() !=
-          theme_service->GetThemeSupplier()) {
-    key.custom_theme = theme_service->GetPaintThemeSupplier();
-  }
 
   // Re-apply Widget overrides because GetColorProviderKey might have
   // overwritten them.

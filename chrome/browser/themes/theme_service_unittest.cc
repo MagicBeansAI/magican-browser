@@ -6,6 +6,7 @@
 
 #include <cmath>
 #include <memory>
+#include <utility>
 
 #include "base/compiler_specific.h"
 #include "base/containers/fixed_flat_map.h"
@@ -37,6 +38,7 @@
 #include "chrome/common/chrome_paths.h"
 #include "chrome/common/magican_features.h"
 #include "chrome/common/pref_names.h"
+#include "chrome/grit/theme_resources.h"
 #include "chrome/test/base/testing_browser_process.h"
 #include "chrome/test/base/testing_profile.h"
 #include "chrome/test/base/testing_profile_manager.h"
@@ -264,6 +266,16 @@ class ThemeServiceTest : public extensions::ExtensionServiceTestBase {
   ui::ColorProviderKey GetColorProviderKey(const ui::ColorProviderKey& base_key,
                                            const Profile* profile) const {
     return theme_service_->GetColorProviderKey(base_key, profile);
+  }
+
+  // `theme_supplier_` is private. Friendship stops at this fixture.
+  void SetInstalledSupplierForTest(
+      scoped_refptr<CustomThemeSupplier> supplier) {
+    theme_service_->theme_supplier_ = std::move(supplier);
+  }
+
+  CustomThemeSupplier* installed_supplier() const {
+    return theme_service_->theme_supplier_.get();
   }
 
  private:
@@ -1275,24 +1287,21 @@ class FrameImageSupplier : public CustomThemeSupplier {
 };
 
 TEST_F(ThemeServiceTest, MagicanThemeKeepsTheUserSchemeAndHidesImages) {
-  theme_service()->theme_supplier_ =
-      base::MakeRefCounted<FrameImageSupplier>();
+  SetInstalledSupplierForTest(base::MakeRefCounted<FrameImageSupplier>());
   const ui::ThemeProvider& provider =
       ThemeService::GetThemeProviderForProfile(profile());
   EXPECT_TRUE(provider.HasCustomImage(IDR_THEME_FRAME));
   EXPECT_FALSE(theme_service()->SetMagicanTheme("sorbet"));
   EXPECT_EQ(theme_service()->GetBrowserColorScheme(),
             ThemeService::BrowserColorScheme::kSystem);
-  EXPECT_EQ(theme_service()->GetThemeSupplier(),
-            theme_service()->theme_supplier_.get());
+  EXPECT_EQ(theme_service()->GetThemeSupplier(), installed_supplier());
 
   base::test::ScopedFeatureList features;
   features.InitAndEnableFeature(chrome::features::kMagicanPhase3);
   ASSERT_TRUE(theme_service()->SetMagicanTheme("sorbet"));
   EXPECT_EQ(theme_service()->GetBrowserColorScheme(),
             ThemeService::BrowserColorScheme::kSystem);
-  EXPECT_EQ(theme_service()->GetThemeSupplier(),
-            theme_service()->theme_supplier_.get());
+  EXPECT_EQ(theme_service()->GetThemeSupplier(), installed_supplier());
   EXPECT_FALSE(provider.HasCustomImage(IDR_THEME_FRAME));
 
   ui::ColorProviderKey dark_base;

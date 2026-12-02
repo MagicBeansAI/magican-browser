@@ -179,6 +179,7 @@ if (!is_android) {
       ":themes",
       "//base",
       "//base/test:test_support",
+      "//chrome/app/theme:theme_resources",
       "//chrome/browser/prefs",
       "//chrome/common:magican_features",
       "//chrome/browser/themes/cross_device:unit_tests",
