@@ -17,7 +17,7 @@ enum class AppOpenResult {
   // The open was posted to the UI thread. 200 {"ok":true}.
   kPosted,
   // The shell is running but would refuse this path. Nothing was posted.
-  // 400 {"error":"refused"}, with no detail of why.
+  // 400 {"error":"refused","ok":false}, with no detail of why.
   kRefused,
   // The shell is absent, or the post failed. Nothing was posted. 503.
   kShellAbsent,

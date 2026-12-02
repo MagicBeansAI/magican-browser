@@ -360,7 +360,7 @@ TEST(HostRoutesTest, AppOpenAnswersARefusedPathWithAFixedBody) {
     EXPECT_EQ(400, reply->status);
     EXPECT_EQ("Bad Request", reply->reason);
     // The same bytes whatever the path, and nothing that echoes it.
-    EXPECT_EQ(R"({"error":"refused"})", reply->body);
+    EXPECT_EQ(R"({"error":"refused","ok":false})", reply->body);
   }
   EXPECT_EQ(guard.capture.calls, 3);
 }
@@ -399,7 +399,7 @@ TEST(HostRoutesTest, AppOpenUsesTheStandInUntilTheShellRegisters) {
       &OpenRegisteredAppPath);
   ASSERT_TRUE(refused);
   EXPECT_EQ(400, refused->status);
-  EXPECT_EQ(R"({"error":"refused"})", refused->body);
+  EXPECT_EQ(R"({"error":"refused","ok":false})", refused->body);
   EXPECT_EQ(guard.capture.calls, 2);
 
   SetOpenAppPathHandler({});
