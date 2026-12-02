@@ -72,6 +72,7 @@ class TabManagementClose : public TabStripModelObserver,
       const TabStripModelChange& change,
       const TabStripSelectionChange& selection) override;
   void OnTabCloseCancelled(const tabs::TabInterface* tab) override;
+  void OnTabCloseHistoryUnavailable(const tabs::TabInterface* tab) override;
   void OnTabStripModelDestroyed(TabStripModel* strip) override;
   void BeforeUnloadDialogCancelled() override;
   void WebContentsDestroyed() override;

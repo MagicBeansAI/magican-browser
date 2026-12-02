@@ -66,6 +66,7 @@ class BrowserTabStripModelDelegate : public TabStripModelDelegate {
   bool CanMoveTabsToWindow(const std::vector<int>& indices) override;
   void MoveTabsToNewWindow(const std::vector<int>& indices) override;
   void MoveGroupToNewWindow(const tab_groups::TabGroupId& group) override;
+  bool CanCreateHistoricalTab(content::WebContents* contents) override;
   std::optional<SessionID> CreateHistoricalTab(
       content::WebContents* contents) override;
   void CreateHistoricalGroup(const tab_groups::TabGroupId& group) override;

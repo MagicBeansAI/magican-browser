@@ -22,6 +22,7 @@
 #include "chrome/browser/magican/automation/browser_automation_host.h"
 #include "chrome/browser/magican/automation/method_policy.h"
 #include "chrome/browser/magican/tabs/tab_management_close.h"
+#include "chrome/browser/profiles/profile.h"
 #include "chrome/browser/tab_list/tab_list_interface.h"
 #include "chrome/browser/ui/browser_window/public/browser_window_interface.h"
 #include "chrome/browser/ui/tabs/tab_enums.h"
@@ -33,8 +34,10 @@
 #include "chrome/common/webui_url_constants.h"
 #include "chrome/test/base/in_process_browser_test.h"
 #include "chrome/test/base/ui_test_utils.h"
+#include "components/history/core/common/pref_names.h"
 #include "components/javascript_dialogs/app_modal_dialog_controller.h"
 #include "components/javascript_dialogs/app_modal_dialog_view.h"
+#include "components/prefs/pref_service.h"
 #include "components/tabs/public/tab_interface.h"
 #include "content/public/browser/web_contents.h"
 #include "content/public/test/browser_test.h"
@@ -387,6 +390,37 @@ IN_PROC_BROWSER_TEST_F(TabManagementBrowserTest, BeforeUnloadStayKeepsTab) {
   EXPECT_EQ("cancelled", Status(close.Take()));
   ASSERT_TRUE(contents);
   EXPECT_TRUE(content::ExecJs(contents.get(), "window.onbeforeunload = null;"));
+}
+
+IN_PROC_BROWSER_TEST_F(TabManagementBrowserTest,
+                       BeforeUnloadProceedRechecksHistoryPolicy) {
+  auto* window = PrimaryWindow();
+  auto* tab = Open(window, embedded_test_server()->GetURL("/title1.html"));
+  ASSERT_TRUE(content::ExecJs(tab, "window.onbeforeunload = () => 'leave';"));
+  content::PrepContentsForBeforeUnloadTest(tab);
+  auto contents = tab->GetWeakPtr();
+  ReplyFuture close;
+  ASSERT_NO_FATAL_FAILURE(RequestClose(*tab, close));
+  ASSERT_NO_FATAL_FAILURE(Accept());
+
+  auto* dialog = ui_test_utils::WaitForAppModalDialog();
+  ASSERT_TRUE(dialog);
+  window->GetProfile()->GetPrefs()->SetBoolean(
+      prefs::kSavingBrowserHistoryDisabled, true);
+  dialog->view()->AcceptAppModalDialog();
+
+  const auto reply = close.Take();
+  ASSERT_TRUE(reply.has_value());
+  EXPECT_EQ("unavailable", Status(reply));
+  EXPECT_EQ(false, reply->FindBool("undoAvailable"));
+  ASSERT_TRUE(contents);
+  EXPECT_FALSE(contents->GetClosedByUserGesture());
+
+  // An ordinary close can still proceed without history.
+  ASSERT_TRUE(content::ExecJs(contents.get(), "window.onbeforeunload = null;"));
+  window->GetTabStripModel()->CloseWebContents(
+      contents.get(), TabCloseTypes::CLOSE_CREATE_HISTORICAL_TAB);
+  EXPECT_TRUE(base::test::RunUntil([&] { return !contents; }));
 }
 
 IN_PROC_BROWSER_TEST_F(TabManagementBrowserTest, UndoUsesAnchorAndExactEntry) {

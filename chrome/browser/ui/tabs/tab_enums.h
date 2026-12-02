@@ -38,6 +38,9 @@ enum TabCloseTypes {
 
   // If true the side panel is expanded when the tab is closed.
   CLOSE_EXPAND_SIDE_PANEL = 1 << 2,
+
+  // Leave the tab open unless a historical tab entry can be created.
+  CLOSE_REQUIRE_HISTORICAL_TAB = 1 << 3,
 };
 
 // Constants used when adding tabs.

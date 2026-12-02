@@ -542,6 +542,9 @@ class TabStripModelObserver {
   // permitted by the `TabStripModel::IsTabClosable` oracle.
   virtual void OnTabCloseCancelled(const tabs::TabInterface* tab);
 
+  // A close that requires a restorable tab was refused.
+  virtual void OnTabCloseHistoryUnavailable(const tabs::TabInterface* tab) {}
+
   // The specified Tab changed in some way. `tab`
   // may be an entirely different object and the old value is no longer
   // available by the time this message is delivered.

@@ -254,6 +254,11 @@ bool BrowserTabStripModelDelegate::CanCreateHistoricalTab(
              index);
 }
 
+bool BrowserTabStripModelDelegate::CanCreateHistoricalTab(
+    content::WebContents* contents) {
+  return CanCreateHistoricalTab(browser_, contents);
+}
+
 std::optional<SessionID> BrowserTabStripModelDelegate::CreateHistoricalTab(
     content::WebContents* contents) {
   if (auto* service = GetHistoricalTabService(browser_)) {

@@ -186,7 +186,7 @@ void TabManagementClose::StartNext() {
     Observe(tab->GetContents());
     strip_->CloseWebContents(web_contents(),
                              TabCloseTypes::CLOSE_USER_GESTURE |
-                                 TabCloseTypes::CLOSE_CREATE_HISTORICAL_TAB);
+                                 TabCloseTypes::CLOSE_REQUIRE_HISTORICAL_TAB);
     return;
   }
   Finish("unavailable");
@@ -213,6 +213,13 @@ void TabManagementClose::OnTabStripModelChanged(
 void TabManagementClose::OnTabCloseCancelled(const tabs::TabInterface* tab) {
   if (tab && tab->GetContents() == web_contents()) {
     CompleteCurrent("cancelled");
+  }
+}
+
+void TabManagementClose::OnTabCloseHistoryUnavailable(
+    const tabs::TabInterface* tab) {
+  if (tab && tab->GetContents() == web_contents()) {
+    CompleteCurrent("unavailable");
   }
 }
 
