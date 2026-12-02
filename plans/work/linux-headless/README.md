@@ -24,7 +24,7 @@ Magician's `Dockerfile` takes the staged tree as the named build context `magica
 ## Host requirements
 - **Linux 6.5 or newer** on the host (the container shares its kernel). browser.sock pins each peer with `SO_PEERPIDFD`; without it the browser keeps the socket off. Debian 12's stock 6.1 kernel is too old (bookworm-backports or Ubuntu 24.04's 6.8 work).
 - **Yama `kernel.yama.ptrace_scope` >= 1** on the host. With 0 (common on RHEL/Fedora-derived hosts), a same-uid process could take Magician's verified connection, so the browser keeps browser.sock off.
-- The supervisor passes `--magican-control-token-fd`; a browser started by hand without it keeps browser.sock off on Linux.
+- The supervisor passes its control channel, `--magican-control-fd` (one end of a socket pair). A browser started by hand without it keeps browser.sock off on Linux; with it, browser.sock admits only token-bound hellos.
 
 ## Sandbox (never `--no-sandbox`)
 - **In a container:** the user-namespace sandbox. Run with the profile from `make-seccomp-profile.sh`. The host must allow unprivileged user namespaces (Debian: `kernel.unprivileged_userns_clone=1`; Ubuntu 23.10+: an AppArmor rule permitting `userns` for the container, since `kernel.apparmor_restrict_unprivileged_userns=1` blocks it by default).

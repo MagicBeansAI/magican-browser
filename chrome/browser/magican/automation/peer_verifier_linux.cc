@@ -18,9 +18,9 @@
 // ptrace_scope 0 any same-uid process could take a verified connection from
 // Magician itself (pidfd_getfd). Hence:
 //  - the socket stays off unless Yama ptrace_scope >= 1;
-//  - what a passing peer gains is bounded by tokens: the control hello needs
-//    the per-launch control token (automation_service.h
-//    kControlTokenFdSwitch), every other hello a token Magician minted;
+//  - what a passing peer gains is bounded by tokens: on Linux the control
+//    role comes only over the supervisor's channel (automation_service.h
+//    kControlFdSwitch), and every hello here needs a token Magician minted;
 //  - any same-uid process in these namespaces can read <data_root>, profile
 //    included, so the residual grants nothing it lacks; Magician keeps
 //    repository code out of them (its headless gate).

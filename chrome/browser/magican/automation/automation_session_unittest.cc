@@ -890,50 +890,58 @@ TEST_F(MagicanAutomationSessionTest, VerifiedPeerMayClaimOnlyItsClients) {
   EXPECT_FALSE(closed_);
 }
 
-// X3 r1 C1: where the launcher set a control token (the Linux headless
-// browser), the control hello needs it, whatever the peer check said.
-TEST_F(MagicanAutomationSessionTest, ControlHelloNeedsTheControlToken) {
-  const std::string token(64, 'a');
-  host_.registry().SetControlToken(token);
+// X3 r1 C1, Opus r1 A: where the supervisor passed its control channel (the
+// Linux headless browser), the control role is reachable only over it.
+TEST_F(MagicanAutomationSessionTest, ControlRoleOnlyOverTheSupervisorChannel) {
+  host_.registry().SetControlOnlyOverSupervisorChannel();
+  CreateSession(PeerIdentity::Verified("com.magicbeans.magician"));
+  closed_ = false;
+  base::DictValue reply =
+      Call(R"({"id":0,"method":"Magican.hello","params":{"protocol":0,)"
+           R"("client":"magician","lane":null}})");
+  EXPECT_EQ(kErrorHelloRequired, ErrorCode(reply));
+  EXPECT_EQ("hello refused: the control connection is the supervisor's channel",
+            *reply.FindStringByDottedPath("error.message"));
+  EXPECT_TRUE(closed_);
+  EXPECT_TRUE(host_.control_sessions.empty());
+
+  CreateSession(PeerIdentity::SupervisorChannel());
+  closed_ = false;
+  Hello("magician", "null");
+  EXPECT_FALSE(closed_);
+  EXPECT_EQ(1u, host_.control_sessions.size());
+  reply = Call(
+      R"({"id":1,"method":"Magican.grantLane","params":{"lane":"thread-1"}})");
+  EXPECT_TRUE(reply.FindStringByDottedPath("result.token")) << reply;
+}
+
+// The supervisor channel speaks only as the lane-less control client.
+TEST_F(MagicanAutomationSessionTest, SupervisorChannelIsControlOnly) {
   for (const char* params :
-       {R"({"protocol":0,"client":"magician","lane":null})",
-        R"({"protocol":0,"client":"magician","lane":null,)"
-        R"("controlToken":null})",
-        R"({"protocol":0,"client":"magician","lane":null,)"
-        R"("controlToken":7})",
-        R"({"protocol":0,"client":"magician","lane":null,"controlToken":")"
-        R"(bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb"})",
-        R"({"protocol":0,"client":"magician","lane":null,)"
-        R"("controlToken":"aaaa"})"}) {
-    CreateSession(PeerIdentity::Verified("com.magicbeans.magician"));
+       {R"({"protocol":0,"client":"agent-browser","lane":"thread-1"})",
+        R"({"protocol":0,"client":"magicvault","lane":null})",
+        R"({"protocol":0,"client":"magician","lane":"thread-1"})"}) {
+    CreateSession(PeerIdentity::SupervisorChannel());
     closed_ = false;
     base::DictValue reply = Call(base::StrCat(
         {R"({"id":0,"method":"Magican.hello","params":)", params, "}"}));
     EXPECT_EQ(kErrorHelloRequired, ErrorCode(reply)) << params;
-    EXPECT_EQ("hello refused: control token missing or wrong",
-              *reply.FindStringByDottedPath("error.message"))
-        << params;
     EXPECT_TRUE(closed_) << params;
-    EXPECT_TRUE(host_.control_sessions.empty()) << params;
   }
-
-  CreateSession(PeerIdentity::Verified("com.magicbeans.magician"));
-  closed_ = false;
-  base::DictValue reply = Call(base::StrCat(
-      {R"({"id":0,"method":"Magican.hello","params":{"protocol":0,)",
-       R"("client":"magician","lane":null,"controlToken":")", token,
-       R"("}})"}));
-  ASSERT_TRUE(reply.FindDict("result")) << reply;
-  EXPECT_FALSE(closed_);
 }
 
-// The control token gates only the control hello: lanes keep their own
-// tokens, and the browser's private Edge control endpoint needs none.
-TEST_F(MagicanAutomationSessionTest, ControlTokenLeavesOtherHellosAlone) {
-  host_.registry().SetControlToken(std::string(64, 'a'));
+// Token-bound hellos stay on the public socket: lanes keep their own
+// tokens, and the browser's private Edge control endpoint is unaffected.
+TEST_F(MagicanAutomationSessionTest, SupervisorChannelLeavesOtherHellosAlone) {
+  host_.registry().SetControlOnlyOverSupervisorChannel();
   CreateSession(PeerIdentity::Verified("ai.magicbeans.magican.agent-browser"));
   closed_ = false;
   Hello("agent-browser", R"("thread-1")");
+  EXPECT_FALSE(closed_);
+
+  CreateSession(PeerIdentity::Verified("com.magicbeans.magician"));
+  closed_ = false;
+  Hello("magicvault", "null");
   EXPECT_FALSE(closed_);
 
   CreateSession(PeerIdentity::Internal(InternalRole::kEdgeControl));

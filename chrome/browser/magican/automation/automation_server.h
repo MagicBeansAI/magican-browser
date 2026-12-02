@@ -51,6 +51,13 @@ class AutomationServer {
   // admission and the peer checks are not involved. UI thread.
   base::ScopedFD OpenPrivateEndpoint(InternalRole role);
 
+  // P5-headless (Opus r1 A): serves `fd`, the browser's end of the socket
+  // pair its supervisor passed at spawn (kControlFdSwitch), as a connection
+  // whose peer is PeerIdentity::SupervisorChannel(). `fd` must already be a
+  // connected unix stream socket. Returns false if the connection can't
+  // start. UI thread.
+  bool AdoptSupervisorChannel(base::ScopedFD fd);
+
  private:
   class Connection;
   class Acceptor;

@@ -602,6 +602,25 @@ base::ScopedFD AutomationServer::OpenPrivateEndpoint(InternalRole role) {
   return client_end;
 }
 
+bool AutomationServer::AdoptSupervisorChannel(base::ScopedFD fd) {
+  fcntl(fd.get(), F_SETFD, FD_CLOEXEC);
+#if BUILDFLAG(IS_APPLE)
+  const int on = 1;
+  setsockopt(fd.get(), SOL_SOCKET, SO_NOSIGPIPE, &on, sizeof(on));
+#endif
+  const struct timeval send_timeout = {kSendTimeoutSeconds, 0};
+  setsockopt(fd.get(), SOL_SOCKET, SO_SNDTIMEO, &send_timeout,
+             sizeof(send_timeout));
+  auto connection = std::make_unique<Connection>(
+      this, host_, std::move(fd), PeerIdentity::SupervisorChannel());
+  Connection* key = connection.get();
+  if (!connection->Start()) {
+    return false;
+  }
+  connections_.emplace(key, std::move(connection));
+  return true;
+}
+
 void AutomationServer::OnAccepted(base::ScopedFD fd, PeerIdentity peer) {
   auto connection = std::make_unique<Connection>(this, host_, std::move(fd),
                                                  std::move(peer));

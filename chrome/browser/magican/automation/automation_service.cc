@@ -33,20 +33,13 @@
 #include "chrome/common/magican_features.h"
 
 #if BUILDFLAG(IS_POSIX)
-#include <errno.h>
 #include <fcntl.h>
+#include <sys/socket.h>
 #include <sys/stat.h>
-#include <unistd.h>
 
-#include <array>
-
-#include "base/containers/span.h"
 #include "base/files/scoped_file.h"
-#include "base/posix/eintr_wrapper.h"
 #include "base/strings/string_number_conversions.h"
-#include "base/strings/string_view_util.h"
 #include "chrome/browser/magican/automation/automation_server.h"
-#include "chrome/browser/magican/automation/lane_registry.h"
 #include "chrome/browser/magican/automation/peer_verifier.h"
 #endif
 
@@ -114,55 +107,33 @@ base::FilePath SocketPath(const base::CommandLine& command_line) {
 }
 
 #if BUILDFLAG(IS_POSIX)
-// The control token from the pipe kControlTokenFdSwitch names, or
-// std::nullopt. The fd is taken (and closed) only when it looks inherited: a
-// pipe without close-on-exec, so a wrong number never closes one of the
-// browser's own descriptors. Non-blocking: the supervisor writes the token
-// before it starts the browser.
-std::optional<std::string> ReadControlToken(const base::CommandLine& line) {
+// The supervisor's control channel kControlFdSwitch names, or an invalid fd.
+// It is taken only when it looks inherited and right: a connected unix
+// stream socket without close-on-exec, so a wrong number never takes one of
+// the browser's own descriptors.
+base::ScopedFD TakeSupervisorChannel(const base::CommandLine& line) {
   int fd = -1;
-  if (!base::StringToInt(line.GetSwitchValueASCII(kControlTokenFdSwitch),
-                         &fd) ||
+  if (!base::StringToInt(line.GetSwitchValueASCII(kControlFdSwitch), &fd) ||
       fd < 3) {
-    return std::nullopt;
+    return base::ScopedFD();
   }
   struct stat info = {};
   const int fd_flags = fcntl(fd, F_GETFD);
-  if (fstat(fd, &info) != 0 || !S_ISFIFO(info.st_mode) || fd_flags < 0 ||
+  if (fstat(fd, &info) != 0 || !S_ISSOCK(info.st_mode) || fd_flags < 0 ||
       (fd_flags & FD_CLOEXEC) != 0) {
-    return std::nullopt;
+    return base::ScopedFD();
   }
-  base::ScopedFD pipe(fd);
-  const int status_flags = fcntl(fd, F_GETFL);
-  if (status_flags < 0 ||
-      fcntl(fd, F_SETFL, status_flags | O_NONBLOCK) != 0) {
-    return std::nullopt;
+  sockaddr_storage peer = {};
+  socklen_t peer_length = sizeof(peer);
+  int type = 0;
+  socklen_t type_length = sizeof(type);
+  if (getsockopt(fd, SOL_SOCKET, SO_TYPE, &type, &type_length) != 0 ||
+      type != SOCK_STREAM ||
+      getpeername(fd, reinterpret_cast<sockaddr*>(&peer), &peer_length) != 0 ||
+      peer.ss_family != AF_UNIX) {
+    return base::ScopedFD();
   }
-  std::string text;
-  std::array<char, 128> buffer;
-  // 64 hex characters and a newline; anything longer is malformed anyway.
-  while (text.size() <= 65) {
-    const ssize_t count =
-        HANDLE_EINTR(read(fd, buffer.data(), buffer.size()));
-    if (count == 0) {
-      break;
-    }
-    if (count < 0) {
-      if (errno == EAGAIN || errno == EWOULDBLOCK) {
-        break;
-      }
-      return std::nullopt;
-    }
-    text.append(base::as_string_view(
-        base::span(buffer).first(static_cast<size_t>(count))));
-  }
-  if (text.ends_with('\n')) {
-    text.pop_back();
-  }
-  if (!LaneRegistry::IsWellFormedControlToken(text)) {
-    return std::nullopt;
-  }
-  return text;
+  return base::ScopedFD(fd);
 }
 #endif
 
@@ -213,23 +184,23 @@ void MaybeStartFromCommandLine() {
     allow_unverified = false;
   }
 #endif
-  std::optional<std::string> control_token;
-  if (command_line.HasSwitch(kControlTokenFdSwitch)) {
-    control_token = ReadControlToken(command_line);
-    if (!control_token) {
-      LOG(ERROR) << "magican automation: --" << kControlTokenFdSwitch
-                 << " did not hold a well-formed control token; "
+  base::ScopedFD supervisor_channel;
+  if (command_line.HasSwitch(kControlFdSwitch)) {
+    supervisor_channel = TakeSupervisorChannel(command_line);
+    if (!supervisor_channel.is_valid()) {
+      LOG(ERROR) << "magican automation: --" << kControlFdSwitch
+                 << " is not an inherited, connected unix stream socket; "
                     "browser.sock stays off";
       return;
     }
   }
 #if BUILDFLAG(IS_LINUX)
   // On Linux the peer check can't bind a connection to the process that
-  // opened it (peer_verifier_linux.cc), so control authority comes from the
-  // per-launch token (X3 r1 C1).
-  if (!allow_unverified && !control_token) {
+  // opened it (peer_verifier_linux.cc), so the control role comes only over
+  // the supervisor's channel (X3 r1 C1, Opus r1 A).
+  if (!allow_unverified && !supervisor_channel.is_valid()) {
     LOG(ERROR) << "magican automation: verified peers on Linux need --"
-               << kControlTokenFdSwitch << "; browser.sock stays off";
+               << kControlFdSwitch << "; browser.sock stays off";
     return;
   }
 #endif
@@ -239,13 +210,20 @@ void MaybeStartFromCommandLine() {
     return;
   }
   auto service = std::make_unique<Service>();
-  // Before the socket listens, so no hello can arrive without it.
-  if (control_token) {
-    service->host.registry().SetControlToken(std::move(*control_token));
+  // Before the socket listens, so no public control hello is ever admitted.
+  if (supervisor_channel.is_valid()) {
+    service->host.registry().SetControlOnlyOverSupervisorChannel();
   }
   service->server = AutomationServer::Start(socket_path, &service->host,
                                             std::move(verifier));
   if (!service->server) {
+    return;
+  }
+  if (supervisor_channel.is_valid() &&
+      !service->server->AdoptSupervisorChannel(
+          std::move(supervisor_channel))) {
+    LOG(ERROR) << "magican automation: the supervisor's control channel "
+                  "did not start; browser.sock stays off";
     return;
   }
   // A headless browser (P5-headless b, the server form) has no window to

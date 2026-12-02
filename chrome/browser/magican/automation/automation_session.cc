@@ -468,6 +468,10 @@ void AutomationSession::HandleHello(int id, const base::DictValue& params) {
   // private control endpoint is lane-less. A public peer naming an Edge lane
   // gets the same answer as a wrong token, so it learns nothing.
   const bool edge_lane = lane && IsEdgeLane(*lane);
+  if (peer_.supervisor_channel && lane) {
+    refuse("this client needs no lane");
+    return;
+  }
   switch (peer_.internal_role) {
     case InternalRole::kEdgeControl:
       if (lane) {
@@ -553,17 +557,15 @@ void AutomationSession::HandleHello(int id, const base::DictValue& params) {
     }
   } else if (*client == kClientMagician) {
     // Magician's control connection manages lanes and sees no tab. Where
-    // the launcher set a control token (the Linux headless browser), the
-    // peer check is not enough: the token is (X3 r1 C1). The browser's own
-    // Edge control endpoint is not a public peer and needs none.
-    if (registry.ControlTokenRequired() &&
+    // the supervisor passed its control channel (the Linux headless
+    // browser), that channel is the only way in: the public socket's peer
+    // check can't bind a connection to Magician (X3 r1 C1, Opus r1 A). The
+    // browser's own Edge control endpoint is not a public peer.
+    if (registry.ControlOnlyOverSupervisorChannel() &&
+        !peer_.supervisor_channel &&
         peer_.internal_role != InternalRole::kEdgeControl) {
-      const base::Value* control_token = FindOptional(params, "controlToken");
-      if (!control_token || !control_token->is_string() ||
-          !registry.ControlTokenMatches(control_token->GetString())) {
-        refuse("control token missing or wrong");
-        return;
-      }
+      refuse("the control connection is the supervisor's channel");
+      return;
     }
     control_only = true;
   } else {

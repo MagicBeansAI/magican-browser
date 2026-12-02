@@ -27,15 +27,15 @@ inline constexpr char kAutomationSocketSwitch[] = "magican-automation-socket";
 inline constexpr char kAllowUnverifiedPeersSwitch[] =
     "magican-automation-allow-unverified-peers";
 
-// --magican-control-token-fd=<N>: an inherited pipe (N >= 3) holding the
-// per-launch control token, 64 lowercase hex characters and an optional
-// newline (P5-headless, X3 r1 C1). Read once at startup without blocking, then
-// closed. The control connection's hello must then present the token as
-// `controlToken` (LaneRegistry::SetControlToken). Required for verified peers
-// on Linux, where the peer check can't bind a connection to the process that
-// opened it; optional elsewhere. A malformed or unreadable token keeps the
-// socket off.
-inline constexpr char kControlTokenFdSwitch[] = "magican-control-token-fd";
+// --magican-control-fd=<N>: an inherited, connected unix stream socket
+// (N >= 3), the browser's end of a socket pair its supervisor made at spawn
+// (P5-headless; X3 r1 C1, Opus r1 mitigation A). It is served as Magician's
+// control connection (PeerIdentity::SupervisorChannel), and the lane-less
+// control role is then refused on browser.sock, which keeps only
+// token-bound hellos. Required for verified peers on Linux, where the peer
+// check can't bind a connection to the process that opened it; optional
+// elsewhere. An fd that isn't such a socket keeps browser.sock off.
+inline constexpr char kControlFdSwitch[] = "magican-control-fd";
 
 // Starts the automation server when --magican-native-automation is present.
 // Call once on the UI thread after the browser has started. It stops when the
