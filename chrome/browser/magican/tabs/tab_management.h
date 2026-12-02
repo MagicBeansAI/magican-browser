@@ -62,17 +62,21 @@ class TabManagement {
   void RememberSnapshot(automation::AutomationSession* session,
                         scoped_refptr<Snapshot> snapshot);
 
+  // `raw_ptr` so this key passes the Chromium raw-pointer field check.
+  // Ordering uses the session address, then the turn id.
   struct SnapshotKey {
-    automation::AutomationSession* session = nullptr;
+    raw_ptr<automation::AutomationSession> session;
     std::string request_id;
   };
   struct SnapshotKeyLess {
     bool operator()(const SnapshotKey& left, const SnapshotKey& right) const {
       const auto less = std::less<automation::AutomationSession*>{};
-      if (less(left.session, right.session)) {
+      automation::AutomationSession* const left_session = left.session.get();
+      automation::AutomationSession* const right_session = right.session.get();
+      if (less(left_session, right_session)) {
         return true;
       }
-      if (less(right.session, left.session)) {
+      if (less(right_session, left_session)) {
         return false;
       }
       return left.request_id < right.request_id;
