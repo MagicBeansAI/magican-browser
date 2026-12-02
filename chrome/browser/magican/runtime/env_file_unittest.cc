@@ -1462,6 +1462,67 @@ std::vector<std::string> NamesIn(const base::FilePath& folder) {
   return names;
 }
 
+// X3 x3fix-eacces r1 m3: a save first removes the temporary files an
+// earlier save of the same file left when the browser died before its
+// rename: regular files named exactly as the atomic writer names them.
+// Every other name stays, as does a link or a folder with such a name, and
+// the link's target.
+TEST_F(MagicanEnvFileDiskTest, SaveRemovesTheTemporaryFilesOfACrashedSave) {
+  const base::FilePath folder = file_.path.DirName();
+  ASSERT_TRUE(base::CreateDirectory(folder));
+  ASSERT_TRUE(base::WriteFile(file_.path, "A=1\n"));
+  const auto temporary = [](std::string_view identifier) {
+    return base::FormatTemporaryFileName(identifier, /*hidden=*/true).value();
+  };
+  const std::string stale = temporary(".env.Ab12Cd");
+  const std::string stale_shared = temporary(".env.zZ09aB");
+  ASSERT_TRUE(base::WriteFile(folder.Append(stale), "OPENAI_API_KEY=old\n"));
+  ASSERT_TRUE(base::SetPosixFilePermissions(folder.Append(stale), 0600));
+  ASSERT_TRUE(base::WriteFile(folder.Append(stale_shared), "B=old\n"));
+  ASSERT_TRUE(base::SetPosixFilePermissions(folder.Append(stale_shared), 0644));
+  const std::set<std::string> kept = {
+      ".env",
+      "notes.txt",
+      // Another file's, or another writer's.
+      temporary(".env.development.Ab12Cd"),
+      temporary("magician.toml.Ab12Cd"),
+      ".env.Ab12Cd",
+      // Not the name, a dot and six letters or digits.
+      temporary(".env.Ab12C"),
+      temporary(".env.Ab12Cde"),
+      temporary(".env.Ab-2Cd"),
+      temporary(".envxAb12Cd"),
+  };
+  for (const std::string& name : kept) {
+    if (name != ".env") {
+      ASSERT_TRUE(base::WriteFile(folder.Append(name), "K=v\n")) << name;
+    }
+  }
+  const base::FilePath target = dir_.GetPath().Append("target.env");
+  ASSERT_TRUE(base::WriteFile(target, "T=1\n"));
+  const std::string link = temporary(".env.Link12");
+  ASSERT_TRUE(base::CreateSymbolicLink(target, folder.Append(link)));
+  const std::string folder_name = temporary(".env.Dir123");
+  ASSERT_TRUE(base::CreateDirectory(folder.Append(folder_name)));
+
+  EnvValueEdit edit;
+  edit.key = "B";
+  edit.value = "2";
+  ASSERT_TRUE(SaveEnvValue(file_, edit).has_value());
+
+  std::set<std::string> expected = kept;
+  expected.insert(link);
+  expected.insert(folder_name);
+  const std::vector<std::string> names = NamesIn(folder);
+  EXPECT_EQ(std::set<std::string>(names.begin(), names.end()), expected);
+  EXPECT_TRUE(base::IsLink(folder.Append(link)));
+  std::string written;
+  ASSERT_TRUE(base::ReadFileToString(target, &written));
+  EXPECT_EQ(written, "T=1\n");
+  ASSERT_TRUE(base::ReadFileToString(file_.path, &written));
+  EXPECT_EQ(written, "A=1\n\n# Added by Magican Desktop\nB=2\n");
+}
+
 // X3 s6 r1 I2: a save is a compare-and-swap. Whatever another writer does
 // to the file between the save's read and its rename (Magican Desktop's
 // editor or its key migration, which take no browser lease), the save

@@ -9,6 +9,7 @@
 #include <stdint.h>
 #include <sys/stat.h>
 #include <time.h>
+#include <unistd.h>
 
 #include <algorithm>
 #include <array>
@@ -23,6 +24,7 @@
 #include "base/containers/span.h"
 #include "base/environment.h"
 #include "base/files/file.h"
+#include "base/files/file_enumerator.h"
 #include "base/files/file_util.h"
 #include "base/files/scoped_file.h"
 #include "base/posix/eintr_wrapper.h"
@@ -923,6 +925,60 @@ base::expected<EnvFileState, std::string> ReadEnvFileLossy(
   return state;
 }
 
+// Whether `name` is one ReplaceEnvFileIfUnchanged's temporary file for
+// `path` can have: CreateAndOpenTemporaryFileInDir's template for a name
+// prefix (GetTempTemplate, file_util_posix.cc), FormatTemporaryFileName of
+// "<base name>.XXXXXX", hidden, with mkstemp's six letters or digits for
+// the Xs. For `/r/.env` that is `.<BaseBundleID>..env.` and six of them.
+bool IsEnvTemporaryFileName(std::string_view name, const base::FilePath& path) {
+  constexpr size_t kRandom = 6;
+  const std::string pattern =
+      base::FormatTemporaryFileName(
+          base::StrCat({path.BaseName().value(), ".XXXXXX"}), /*hidden=*/true)
+          .value();
+  return name.size() == pattern.size() &&
+         name.substr(0, name.size() - kRandom) ==
+             std::string_view(pattern).substr(0, pattern.size() - kRandom) &&
+         std::ranges::all_of(name.substr(name.size() - kRandom), [](char ch) {
+           return base::IsAsciiAlphaNumeric(ch);
+         });
+}
+
+// X3 x3fix-eacces r1 m3: the temporary files a save of `path` left beside
+// it when the browser died between the write and the rename, or when its
+// DeleteFile failed. They hold the keys the file held then, so a key the
+// user later removes or rotates would outlive the edit. A save runs under
+// the per-user lifecycle lease, so no other save is writing one: each is a
+// leftover, whatever its age. Only a regular file of this user with exactly
+// that name goes, unlinked through the folder's descriptor; a link is never
+// followed, and the file itself and every other name are left alone. A
+// failure leaves the file to the next save.
+void RemoveStaleEnvTemporaryFiles(const base::FilePath& path) {
+  const base::FilePath parent = path.DirName();
+  const base::ScopedFD dir(HANDLE_EINTR(
+      open(parent.value().c_str(), O_RDONLY | O_DIRECTORY | O_CLOEXEC)));
+  if (!dir.is_valid()) {
+    return;
+  }
+  // The names only: nothing is stat()ed through a link.
+  base::FileEnumerator entries(parent, /*recursive=*/false,
+                               base::FileEnumerator::NAMES_ONLY);
+  for (base::FilePath entry = entries.Next(); !entry.empty();
+       entry = entries.Next()) {
+    const std::string name = entry.BaseName().value();
+    if (name == path.BaseName().value() ||
+        !IsEnvTemporaryFileName(name, path)) {
+      continue;
+    }
+    struct stat info = {};
+    if (fstatat(dir.get(), name.c_str(), &info, AT_SYMLINK_NOFOLLOW) != 0 ||
+        !S_ISREG(info.st_mode) || info.st_uid != geteuid()) {
+      continue;
+    }
+    std::ignore = unlinkat(dir.get(), name.c_str(), 0);
+  }
+}
+
 // write_env_file_atomically (env_file.rs:242-253) with a compare-and-swap
 // (X3 s6 r1 I2): the parent made, then the new content written to a
 // temporary file beside the file, then, right before that file is renamed
@@ -931,10 +987,11 @@ base::expected<EnvFileState, std::string> ReadEnvFileLossy(
 // Magican Desktop or another browser may have saved it in between, and
 // that edit must not be lost. An existing file's permissions are kept; a
 // new one is the temporary file's 0600. The temporary file never outlives
-// the call. `before_check` runs right before the second read (a test
-// seam). A writer that changes the file after that read, and before the
-// rename, is not seen: nothing short of a lock every writer takes closes
-// that last window.
+// the call, unless the browser dies first; the next save then removes it
+// (RemoveStaleEnvTemporaryFiles). `before_check` runs right before the
+// second read (a test seam). A writer that changes the file after that
+// read, and before the rename, is not seen: nothing short of a lock every
+// writer takes closes that last window.
 base::expected<void, std::string> ReplaceEnvFileIfUnchanged(
     const base::FilePath& path,
     std::string_view content,
@@ -1008,6 +1065,8 @@ base::expected<base::DictValue, std::string> SaveEnvValueChecked(
   if (!read.has_value()) {
     return base::unexpected(read.error());
   }
+  // A path the read accepts: no `..`, and a regular file or nothing.
+  RemoveStaleEnvTemporaryFiles(file.path);
   // The page's snapshot is out of date: the file changed after the page
   // read it, perhaps the very key it saves.
   if (edit.version &&
