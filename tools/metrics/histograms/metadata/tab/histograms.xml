@@ -110,6 +110,7 @@ chromium-metrics-reviews@google.com.
   <variant name="ToggleMuted" summary="the Toggle muted command"/>
   <variant name="TogglePinned" summary="the Toggle Pinned command"/>
   <variant name="ToggleVertical" summary="the Toggle Vertical tabs command"/>
+  <variant name="MagicanGroupLooseTabs" summary="Group loose tabs by purpose"/>
 </variants>
 
 <!-- LINT.ThenChange(//components/tabs/public/tab_context_menu_command.h:TabContextMenuCommand) -->

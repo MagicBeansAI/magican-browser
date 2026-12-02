@@ -124,7 +124,6 @@ source_set("impl") {
 
     deps += [
       "//chrome/browser/devtools",
-      "//chrome/browser/magican/purposes",
       "//chrome/browser/memory",
       "//chrome/browser/permissions",
       "//chrome/browser/sessions",
@@ -138,6 +137,10 @@ source_set("impl") {
       "//components/ukm/content",
       "//ui/message_center",
     ]
+
+    if (is_mac || is_linux) {
+      deps += [ "//chrome/browser/magican/purposes" ]
+    }
   }
 }
 

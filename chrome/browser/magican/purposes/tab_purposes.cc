@@ -20,6 +20,7 @@
 #include "chrome/browser/ui/browser_window/public/browser_window_interface.h"
 #include "chrome/browser/ui/tabs/tab_group_model.h"
 #include "chrome/browser/ui/tabs/tab_strip_model.h"
+#include "chrome/browser/ui/tabs/tab_strip_model_delegate.h"
 #include "chrome/common/chrome_switches.h"
 #include "chrome/common/magican_features.h"
 #include "chrome/grit/generated_resources.h"
@@ -156,42 +157,63 @@ bool IsLooseTabEligible(tabs::TabInterface& tab) {
 bool AssignPurposeToTab(tabs::TabInterface& tab,
                         int64_t navigation_id,
                         const TabGroupPurpose& purpose) {
+  int title_id = IDS_MAGICAN_PURPOSE_TASK;
+  switch (purpose.kind) {
+    case TabGroupPurposeKind::kThread:
+      title_id = IDS_MAGICAN_PURPOSE_THREAD;
+      break;
+    case TabGroupPurposeKind::kTask:
+      break;
+    case TabGroupPurposeKind::kLesson:
+      title_id = IDS_MAGICAN_PURPOSE_LESSON;
+      break;
+    case TabGroupPurposeKind::kLoose:
+      return false;
+  }
+
+  const bool is_task = purpose.kind == TabGroupPurposeKind::kTask;
   auto* strip = PurposeStrip(tab);
   auto* contents = tab.GetContents();
-  if (!strip || !contents || !IsEligiblePage(*contents) ||
-      contents->GetPrimaryMainFrame()->GetNavigationId() != navigation_id ||
-      (purpose.kind != TabGroupPurposeKind::kThread &&
-       purpose.kind != TabGroupPurposeKind::kLesson) ||
-      !purpose.HasValidId() || purpose.storage_scope.empty() ||
-      !CanWritePurposes(*strip->profile())) {
+  auto* frame = contents ? contents->GetPrimaryMainFrame() : nullptr;
+  if (!strip || !frame || !IsEligiblePage(*contents) ||
+      frame->GetNavigationId() != navigation_id || !purpose.HasValidId() ||
+      purpose.storage_scope.empty() || !CanWritePurposes(*strip->profile())) {
     return false;
   }
   if (const auto group = tab.GetGroup()) {
-    return SavedPurposeForGroup(*strip, *group) == purpose;
+    return !is_task && SavedPurposeForGroup(*strip, *group) == purpose;
   }
   const int index = strip->GetIndexOfTab(&tab);
-  if (index == TabStripModel::kNoTab || !IsLooseTabEligible(tab)) {
+  if (index == TabStripModel::kNoTab || !IsLooseTabEligible(tab) ||
+      (is_task && !strip->delegate()->IsTabStripEditable())) {
     return false;
   }
 
   auto* service =
       tab_groups::TabGroupSyncServiceFactory::GetForProfile(strip->profile());
-  for (const auto& group : service->GetAllGroups()) {
-    if (group.magican_purpose() == purpose && group.local_group_id() &&
-        strip->group_model()->ContainsTabGroup(*group.local_group_id())) {
-      strip->AddToExistingGroup({index}, *group.local_group_id());
-      return true;
+  // A Do acknowledgment labels only its source. It may not add that source
+  // to any existing task group, even if the stored purpose matches.
+  if (!is_task) {
+    for (const auto& group : service->GetAllGroups()) {
+      if (group.magican_purpose() == purpose && group.local_group_id() &&
+          strip->group_model()->ContainsTabGroup(*group.local_group_id())) {
+        strip->AddToExistingGroup({index}, *group.local_group_id());
+        return true;
+      }
     }
   }
   const auto group = strip->AddToNewGroup({index});
   if (!service->SetLocalMagicanPurpose(group, purpose)) {
+    if (is_task && tab.GetGroup() == group) {
+      const int current_index = strip->GetIndexOfTab(&tab);
+      if (current_index != TabStripModel::kNoTab) {
+        strip->RemoveFromGroup({current_index});
+      }
+    }
     return false;
   }
   auto visuals = *strip->group_model()->GetTabGroup(group)->visual_data();
-  visuals.SetTitle(
-      l10n_util::GetStringUTF16(purpose.kind == TabGroupPurposeKind::kThread
-                                    ? IDS_MAGICAN_PURPOSE_THREAD
-                                    : IDS_MAGICAN_PURPOSE_LESSON));
+  visuals.SetTitle(l10n_util::GetStringUTF16(title_id));
   strip->ChangeTabGroupVisuals(group, std::move(visuals));
   return true;
 }

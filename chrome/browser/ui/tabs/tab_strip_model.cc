@@ -132,6 +132,10 @@
 using base::UserMetricsAction;
 using content::WebContents;
 
+#if BUILDFLAG(IS_MAC)
+#include "chrome/browser/magican/purposes/cluster_loose_tabs.h"
+#endif
+
 namespace {
 
 TabGroupModelFactory* factory_instance = nullptr;
@@ -2740,6 +2744,12 @@ bool TabStripModel::IsContextMenuCommandEnabled(
     case CommandAddToReadLater:
       return true;
 
+    case CommandMagicanGroupLooseTabs:
+#if BUILDFLAG(IS_MAC)
+      return magican::purposes::CanClusterLooseTabs(*this);
+#else
+      return false;
+#endif
     case CommandAddToNewGroup:
     case CommandAddToNewGroupFromMenuItem:
     case CommandAddToExistingGroup:
@@ -3061,6 +3071,11 @@ void TabStripModel::ExecuteContextMenuCommand(int context_index,
       break;
     }
 
+    case CommandMagicanGroupLooseTabs:
+#if BUILDFLAG(IS_MAC)
+      magican::purposes::ClusterLooseTabs(*this);
+#endif
+      break;
     case CommandAddToNewGroup: {
       base::UmaHistogramCounts1000(
           "Tab.ContextMenu.AddToNewGroup.SelectedTabsCount",
