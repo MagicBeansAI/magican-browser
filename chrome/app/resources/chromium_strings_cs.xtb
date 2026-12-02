@@ -118,7 +118,7 @@ Některé funkce možná nebudou k dispozici a změny nastavení se neuloží.</
 <translation id="2019966053899407863">Ostatní profily Magican</translation>
 <translation id="2020291388629198061">Mějte hesla, záložky a historii dokonale synchronizované mezi zařízeními. Aktualizujte svůj výchozí prohlížeč na Magican. Budete tak mít snadno přístup k funkcím, které znáte a máte rádi.</translation>
 <translation id="202248275053469989">Použít Magican bez účtu</translation>
-<translation id="202684344101151539">Rozšíření jsou doplňky, kterými si můžete Magican přizpůsobit. Můžete si pomocí nich v Chromiu třeba uspořádat věci nebo zjednodušit každodenní úkoly.</translation>
+<translation id="202684344101151539">Rozšíření jsou doplňky, kterými si můžete Magican přizpůsobit. Můžete si pomocí nich v Magicanu třeba uspořádat věci nebo zjednodušit každodenní úkoly.</translation>
 <translation id="2039417478970545937">Nastavení.</translation>
 <translation id="2060311596979880693">Podařilo se! Teď můžete pomocí Vyhledávání Google v Chromu snadno pokládat otázky přímo při prohlížení</translation>
 <translation id="208527077118526298">Pokud chcete používat a ukládat data prohlížeče Magican ve svém účtu <ph name="ACCOUNT_EMAIL" />, ověřte svou totožnost</translation>
@@ -188,7 +188,7 @@ Některé funkce možná nebudou k dispozici a změny nastavení se neuloží.</
 <ph name="USER_DATA_DIRECTORY" /></translation>
 <translation id="2753623023919742414">Kliknutím spustíte hledání</translation>
 <translation id="2755601358158408228">Pokračovat v používání prohlížeče Magican</translation>
-<translation id="2778479470125308843">Snadný přístup k používání Gemini v Chromiu na zařízení, i když je prohlížeč Magican minimalizovaný.</translation>
+<translation id="2778479470125308843">Snadný přístup k používání Gemini v Magicanu na zařízení, i když je prohlížeč Magican minimalizovaný.</translation>
 <translation id="2790289781134827150">Pokud chcete používat a ukládat data prohlížeče Magican ve svém účtu Google, ověřte svou totožnost</translation>
 <translation id="2799223571221894425">Restartovat</translation>
 <translation id="2811315013651308300">Ostatní profily Magican</translation>
@@ -818,7 +818,7 @@ Nové záložky nebude možné do účtu uložit, dokud některé nesmažete. Po
 <translation id="8852026904190808918">Tento jazyk se používá k zobrazení nabídek, nastavení, upozornění a dalšího textu v prohlížeči Chromium</translation>
 <translation id="885375697258267258">Magican je v režimu na pozadí.</translation>
 <translation id="8862326446509486874">Nemáte práva nutná k provádění instalací na úrovni systému. Zkuste spustit instalační program jako správce.</translation>
-<translation id="8868638202341948279">Vyhledávat a ptát se odkudkoli i v případě, že je prohlížeč Magican minimalizovaný. Umožňuje Chromiu běžet na pozadí.</translation>
+<translation id="8868638202341948279">Vyhledávat a ptát se odkudkoli i v případě, že je prohlížeč Magican minimalizovaný. Umožňuje Magicanu běžet na pozadí.</translation>
 <translation id="8888520785100833527">V aplikaci Magican můžete web procházet i na cestách</translation>
 <translation id="8890569919834781711">ChromiumOS nemohl uložit data prohlížeče Chromium do vašeho účtu Google, protože při přihlašování došlo k chybě</translation>
 <translation id="8897637834206928776">Nová ikona, stejná zkratka: Kliknutím můžete pokládat otázky při procházení pomocí Vyhledávání Google na bočním panelu.</translation>

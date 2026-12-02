@@ -401,7 +401,7 @@
 <translation id="4905940202432839300">Khi một trang web yêu cầu tải trước các đường liên kết trên trang ở chế độ riêng tư, Magican sẽ sử dụng các máy chủ của Google. Điều này giúp ẩn danh tính của bạn khỏi trang web được tải trước, nhưng Google sẽ biết những trang web được tải trước.</translation>
 <translation id="4918086044614829423">Chấp nhận</translation>
 <translation id="4918844574251943176">Đã sao chép hình ảnh</translation>
-<translation id="4967865402060513753">Kiểm tra đối chiếu các URL với danh sách trang web không an toàn được lưu trữ trong Magican. Nếu một trang web cố ăn cắp mật khẩu của bạn hoặc nếu bạn tải một tệp gây hại xuống, thì Chrome cũng có thể gửi các URL đến tính năng Duyệt web an toàn, bao gồm cả các đoạn nội dung trên trang.</translation>
+<translation id="4967865402060513753">Kiểm tra đối chiếu các URL với danh sách trang web không an toàn được lưu trữ trong Magican. Nếu một trang web cố ăn cắp mật khẩu của bạn hoặc nếu bạn tải một tệp gây hại xuống, thì Magican cũng có thể gửi các URL đến tính năng Duyệt web an toàn, bao gồm cả các đoạn nội dung trên trang.</translation>
 <translation id="4978471527799541447">Nếu Gemini trong Magican đang mở, thì bảng điều khiển bên sẽ vẫn mở khi bạn tạo thẻ mới</translation>
 <translation id="4998890082361852328">Công cụ đảm bảo an toàn của Magican</translation>
 <translation id="5000497292978544380">Chế độ AI của Google Tìm kiếm</translation>
@@ -737,7 +737,7 @@ Một số tính năng có thể không khả dụng. Hãy chỉ định thư m�
 <translation id="8177472873527554730">Không tìm thấy nội dung trong trang</translation>
 <translation id="8182770657388590145">Thẻ Magican</translation>
 <translation id="8203105157044679380">Bảng điều khiển Google Tìm kiếm</translation>
-<translation id="8204778967304140898">Sử dụng <ph name="BEGIN_LINK" />cụm mật khẩu của riêng bạn<ph name="END_LINK" /> để mã hoá tất cả dữ liệu Chrome trong Tài khoản Google Các địa chỉ và phương thức thanh toán từ Google Pay sẽ không được mã hoá. Nhật ký duyệt web trên Magican sẽ không đồng bộ hoá.</translation>
+<translation id="8204778967304140898">Sử dụng <ph name="BEGIN_LINK" />cụm mật khẩu của riêng bạn<ph name="END_LINK" /> để mã hoá tất cả dữ liệu Magican trong Tài khoản Google Các địa chỉ và phương thức thanh toán từ Google Pay sẽ không được mã hoá. Nhật ký duyệt web trên Magican sẽ không đồng bộ hoá.</translation>
 <translation id="820759916613250543">Tìm kiếm hình ảnh này bằng tính năng Tìm kiếm hình ảnh</translation>
 <translation id="8210148687332556325">Magican sẽ thông báo cho bạn nếu có vấn đề cần bạn xem xét</translation>
 <translation id="8221491193165283816">Bạn thường chặn các thông báo. Để cho phép trang web này thông báo cho bạn, hãy nhấp vào đây.</translation>

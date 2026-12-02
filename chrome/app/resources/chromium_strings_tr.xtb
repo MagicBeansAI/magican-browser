@@ -515,7 +515,7 @@ Magican ayarlarınızı kurtaramıyor.</translation>
 <translation id="611228897408671387">Chromium'daki hesabınız</translation>
 <translation id="6124973272055744941">Magican, incelemeniz gereken bazı güvenlik önerileri tespit etti</translation>
 <translation id="6125071178635877067">Magican, tehlikeli olabileceği için bu dosyanın taranmasını öneriyor.</translation>
-<translation id="6151153923656869221">Magican'ınızu özelleştirin</translation>
+<translation id="6151153923656869221">Magican'ınızı &amp;özelleştirin</translation>
 <translation id="6165046748698181432">Sistem yöneticiniz, Magican'u, <ph name="TARGET_URL_HOSTNAME" /> sitesini alternatif bir tarayıcıda açacak şekilde yapılandırmış.</translation>
 <translation id="6165508094623778733">Daha fazla bilgi</translation>
 <translation id="6170489114942540877">Magican'a istediğiniz zaman hızlıca erişmek için Dock'unuzda tutun</translation>
@@ -734,7 +734,7 @@ Bazı özellikler kullanılamayabilir. Lütfen farklı bir profil dizini belirti
 <translation id="8177472873527554730">Sayfada içerik bulunamadı</translation>
 <translation id="8182770657388590145">Magican Sekmesi</translation>
 <translation id="8203105157044679380">Google Arama paneli</translation>
-<translation id="8204778967304140898">Google Hesabınızdaki tüm Chrome verilerini şifrelemek için <ph name="BEGIN_LINK" />kendi parolanızı<ph name="END_LINK" /> kullanın. Google Pay'deki ödeme yöntemleri ve adresler şifrelenmez. Magican'daki tarama geçmişi senkronize edilmez.</translation>
+<translation id="8204778967304140898">Google Hesabınızdaki tüm Magican verilerini şifrelemek için <ph name="BEGIN_LINK" />kendi parolanızı<ph name="END_LINK" /> kullanın. Google Pay'deki ödeme yöntemleri ve adresler şifrelenmez. Magican'daki tarama geçmişi senkronize edilmez.</translation>
 <translation id="820759916613250543">Bu Resmi Görsel Arama ile Ara</translation>
 <translation id="8210148687332556325">Magican, incelemeniz gereken bir konu varsa sizi bilgilendirir</translation>
 <translation id="8221491193165283816">Genelde bildirimleri engelliyorsunuz. Bu sitenin size bildirim göndermesine izin vermek için burayı tıklayın.</translation>

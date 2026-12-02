@@ -15,7 +15,7 @@
 <translation id="2870823121917267857">यी पेजहरू Magican विकासकर्ताहरूको प्रयोगका लागि बनाइएका हुनाले सक्रिय रूपमा यिनको व्यवस्थापन वा परीक्षण नगरिएको हुन सक्छ। यी पेजहरू अन गर्न <ph name="BEGIN_LINK" />chrome://chrome-urls<ph name="LINK_END" /> मा जानुहोस्, यो बटन क्लिक गरी पेज डिबग गर्ने सुविधा अन गर्नुहोस् र त्यसपछि फेरि यो पेजमा जानुहोस्।</translation>
 <translation id="3255926992597692024">Chromium ले भुक्तानी विधिहरू हाल्नका निम्ति सेटिङ मिलाउन खोज्दै छ।</translation>
 <translation id="4050599136622776556">Chromium ले भुक्तानी विधिहरू सम्पादन गर्ने प्रयास गर्दै छ।</translation>
-<translation id="4737866346270760421">क्रोमियमको कारण सम्भव भएको हो <ph name="BEGIN_LINK_CHROMIUM" /> क्रोमियम <ph name="END_LINK_CHROMIUM" /> खुला स्रोत परियोजना र अन्य <ph name="BEGIN_LINK_OSS" /> खुला स्रोत सफ्टवेयर <ph name="END_LINK_OSS" /> ।</translation>
+<translation id="4737866346270760421">Magicanको कारण सम्भव भएको हो <ph name="BEGIN_LINK_CHROMIUM" /> Chromium <ph name="END_LINK_CHROMIUM" /> खुला स्रोत परियोजना र अन्य <ph name="BEGIN_LINK_OSS" /> खुला स्रोत सफ्टवेयर <ph name="END_LINK_OSS" /> ।</translation>
 <translation id="4949828774841497663">"एपहरू &gt; सिस्टम सेटिङ &gt; नेटवर्क" मा जानुहोस्,
           सक्रिय नेटवर्क चयन गर्नुहोस्, विवरणहरू... बटन थिच्नुहोस् र चयन गरिएका हुन सक्ने सबै
           प्रोक्सीहरूको चयन रद्द गर्नुहोस्।</translation>
