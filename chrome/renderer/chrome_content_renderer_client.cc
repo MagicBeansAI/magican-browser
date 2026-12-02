@@ -40,6 +40,7 @@
 #include "chrome/common/chrome_paths.h"
 #include "chrome/common/chrome_switches.h"
 #include "chrome/common/crash_keys.h"
+#include "chrome/common/magican_features.h"
 #include "chrome/common/profiler/chrome_thread_group_profiler_client.h"
 #include "chrome/common/profiler/chrome_thread_profiler_client.h"
 #include "chrome/common/profiler/core_unwinders.h"
@@ -58,6 +59,7 @@
 #include "chrome/renderer/chrome_render_frame_observer.h"
 #if BUILDFLAG(IS_MAC)
 #include "chrome/renderer/magican_settings_bindings.h"
+#include "chrome/renderer/magican_theme_bindings.h"
 #endif
 #include "chrome/renderer/chrome_render_thread_observer.h"
 #include "chrome/renderer/controlled_frame/controlled_frame_extensions_renderer_api_provider.h"
@@ -665,6 +667,9 @@ void ChromeContentRendererClient::RenderFrameCreated(
   // Magican: install the JS API only after the browser admits this document.
   if (render_frame->IsMainFrame()) {
     new magican::SettingsBindings(render_frame);
+    if (base::FeatureList::IsEnabled(chrome::features::kMagicanPhase3)) {
+      new magican::ThemeBindings(render_frame);
+    }
   }
 #endif
 

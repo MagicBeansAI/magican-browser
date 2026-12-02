@@ -1,0 +1,48 @@
+// Copyright 2026 The Chromium Authors
+// Use of this source code is governed by a BSD-style license that can be
+// found in the LICENSE file.
+
+#ifndef CHROME_RENDERER_MAGICAN_THEME_BINDINGS_H_
+#define CHROME_RENDERER_MAGICAN_THEME_BINDINGS_H_
+
+#include "base/memory/weak_ptr.h"
+#include "chrome/common/magican_theme.mojom.h"
+#include "content/public/renderer/render_frame_observer.h"
+#include "mojo/public/cpp/bindings/remote.h"
+#include "v8/include/v8-forward.h"
+#include "v8/include/v8-persistent-handle.h"
+
+namespace gin {
+class Arguments;
+}
+
+namespace magican {
+
+// Installs window.magican.theme.setTheme after the browser admits the
+// document. Does not replace an existing window.magican object.
+class ThemeBindings final : public content::RenderFrameObserver {
+ public:
+  explicit ThemeBindings(content::RenderFrame* frame);
+  ~ThemeBindings() override;
+
+ private:
+  void DidCreateScriptContext(v8::Local<v8::Context> context,
+                              int32_t world_id) override;
+  void WillReleaseScriptContext(v8::Local<v8::Context> context,
+                                int32_t world_id) override;
+  void DidFinishLoad() override;
+  void OnDestruct() override;
+
+  void Probe();
+  void Install(bool admitted);
+  void SetTheme(gin::Arguments* arguments);
+
+  bool installed_ = false;
+  mojo::Remote<chrome::mojom::MagicanTheme> remote_;
+  v8::Global<v8::Context> context_;
+  base::WeakPtrFactory<ThemeBindings> weak_factory_{this};
+};
+
+}  // namespace magican
+
+#endif  // CHROME_RENDERER_MAGICAN_THEME_BINDINGS_H_

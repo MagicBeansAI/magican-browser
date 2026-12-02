@@ -1680,6 +1680,8 @@ source_set("core") {
       "//chrome/browser/magican/credential",
       "//chrome/browser/magican/host",
       "//chrome/browser/magican/settings_ui",
+      "//chrome/browser/magican/theme",
+      "//chrome/common:magican_features",
     ]
   }
 

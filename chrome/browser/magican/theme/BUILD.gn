@@ -2,8 +2,8 @@
 # Use of this source code is governed by a BSD-style license that can be
 # found in the LICENSE file.
 
-# The baked frame table is platform-independent. Pref registration and the
-# frame supplier use it on every desktop platform.
+# The baked frame table is platform-independent. The document binding is Mac
+# only, matching the Settings bridge and the thread binding.
 source_set("palette") {
   sources = [
     "magican_frame_palette.cc",
@@ -15,6 +15,31 @@ source_set("palette") {
     "//components/prefs",
     "//skia",
   ]
+}
+
+if (is_mac) {
+  source_set("theme") {
+    sources = [
+      "magican_theme_document.cc",
+      "magican_theme_document.h",
+    ]
+    # The public header includes the mojom and the pending receiver.
+    public_deps = [
+      "//chrome/common:mojo_bindings",
+      "//mojo/public/cpp/bindings",
+    ]
+    deps = [
+      ":palette",
+      "//base",
+      "//chrome/browser/profiles:profile",
+      "//chrome/browser/themes",
+      "//chrome/common",
+      "//chrome/common:magican_features",
+      "//chrome/common:magican_ui_origin",
+      "//content/public/browser",
+      "//url",
+    ]
+  }
 }
 
 source_set("unit_tests") {
