@@ -20,6 +20,7 @@ namespace magican::edge {
 inline constexpr std::string_view kDeadlineExceeded = "deadline_exceeded";
 
 inline constexpr size_t kMaxServerMessageBytes = 1024 * 1024;
+inline constexpr std::string_view kBrowserControl = "browser.control";
 inline constexpr std::string_view kCua = "host.cua";
 inline constexpr std::string_view kMessages = "host.imessage";
 

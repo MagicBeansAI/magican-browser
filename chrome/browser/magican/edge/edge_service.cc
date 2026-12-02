@@ -16,6 +16,9 @@
 #include "base/task/thread_pool.h"
 #include "base/uuid.h"
 #include "chrome/browser/profiles/profile.h"
+#include "chrome/common/pref_names.h"
+#include "components/prefs/pref_service.h"
+#include "components/prefs/scoped_user_pref_update.h"
 #include "components/version_info/version_info.h"
 #include "content/public/browser/storage_partition.h"
 #include "net/http/http_util.h"
@@ -62,10 +65,12 @@ int64_t UnixMillis() {
 EdgeService::EdgeService(
     EdgeCredentialReader& credentials,
     network::NetworkContextGetter context,
-    scoped_refptr<network::SharedURLLoaderFactory> host_factory)
+    scoped_refptr<network::SharedURLLoaderFactory> host_factory,
+    PrefService* prefs)
     : credentials_(credentials),
       context_(std::move(context)),
-      host_factory_(std::move(host_factory)) {}
+      host_factory_(std::move(host_factory)),
+      prefs_(prefs) {}
 
 EdgeService::~EdgeService() = default;
 
@@ -273,11 +278,44 @@ void EdgeService::OnMessage(std::vector<uint8_t> frame) {
   }
 }
 
+bool EdgeService::IsRemoteBrowserControlAllowed() const {
+  if (!prefs_ || !configuration_ || !profile_) {
+    return false;
+  }
+  const auto* server = prefs_->GetDict(prefs::kMagicanEdgeBrowserControl)
+                           .FindDict(configuration_->origin.spec());
+  return !server || server->FindBool(profile_->device_id).value_or(true);
+}
+
+bool EdgeService::SetRemoteBrowserControlAllowed(
+    std::string_view expected_device,
+    bool allowed) {
+  if (!prefs_ || !ownership_ || !configuration_ || !profile_ ||
+      profile_->device_id != expected_device) {
+    return false;
+  }
+  if (IsRemoteBrowserControlAllowed() == allowed) {
+    return true;
+  }
+  {
+    ScopedDictPrefUpdate update(prefs_, prefs::kMagicanEdgeBrowserControl);
+    update->EnsureDict(configuration_->origin.spec())
+        ->Set(profile_->device_id, allowed);
+  }
+  UpdateCapabilities();
+  return true;
+}
+
 void EdgeService::OnInvoke(Invocation invocation) {
   if (invocation.session_id != session_->id ||
       invocation.session_generation != session_->generation ||
       calls_.contains(invocation.request_id)) {
     Disconnect();
+    return;
+  }
+  if (invocation.capability == kBrowserControl &&
+      !IsRemoteBrowserControlAllowed()) {
+    Send(EncodeResult(invocation, std::nullopt, "host_capability_unavailable"));
     return;
   }
   const auto capability = std::ranges::find(
@@ -348,6 +386,11 @@ void EdgeService::UpdateCapabilities() {
                                        64 * 1024,
                                        2 * 1024 * 1024,
                                        2});
+  }
+  if (!IsRemoteBrowserControlAllowed()) {
+    std::erase_if(capabilities_, [](const Capability& capability) {
+      return capability.name == kBrowserControl;
+    });
   }
   calls_.clear();
   if (session_) {
@@ -444,7 +487,8 @@ std::unique_ptr<EdgeService> CreateEdgeServiceForProfile(
           },
           base::Unretained(&profile)),
       profile.GetDefaultStoragePartition()
-          ->GetURLLoaderFactoryForBrowserProcess());
+          ->GetURLLoaderFactoryForBrowserProcess(),
+      profile.GetPrefs());
 }
 
 }  // namespace magican::edge

@@ -68,6 +68,8 @@ EdgeService::Status EdgeService::GetStatus() const {
       .origin = configuration_ ? configuration_->origin : GURL(),
       .owner = !!ownership_,
       .enrolled = profile_.has_value(),
+      .device_id = profile_ ? profile_->device_id : std::string(),
+      .remote_browser_control_allowed = IsRemoteBrowserControlAllowed(),
       .connected = session_.has_value(),
       .confirmation_pending = pending_enrollment_.has_value(),
       .working = credential_operation_pending_ || ownership_pending_ ||

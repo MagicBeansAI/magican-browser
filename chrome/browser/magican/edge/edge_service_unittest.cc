@@ -8,7 +8,11 @@
 
 #include "base/files/file_util.h"
 #include "base/files/scoped_temp_dir.h"
+#include "base/functional/bind.h"
 #include "base/test/task_environment.h"
+#include "chrome/common/pref_names.h"
+#include "components/prefs/pref_registry_simple.h"
+#include "components/prefs/testing_pref_service.h"
 #include "testing/gtest/include/gtest/gtest.h"
 
 namespace magican::edge {
@@ -18,7 +22,7 @@ class TestCredentials : public EdgeCredentialReader {
  public:
   void ReadAuthorizedEdgeProfile(GURL, Callback reply) override {
     ++background_reads;
-    std::move(reply).Run(std::nullopt);
+    std::move(reply).Run(profile_json);
   }
   void RetryEdgeProfileAuthorization(GURL, Callback reply) override {
     authorization = std::move(reply);
@@ -33,6 +37,7 @@ class TestCredentials : public EdgeCredentialReader {
     std::move(reply).Run(false);
   }
 
+  std::optional<std::string> profile_json;
   int background_reads = 0;
   Callback authorization;
 };
@@ -46,6 +51,8 @@ class EdgeServiceOwnershipTest : public testing::Test {
     marker_ = run.AppendASCII("edge-client.owner");
     ASSERT_TRUE(base::WriteFile(marker_, "browser\n"));
     ASSERT_TRUE(base::SetPosixFilePermissions(marker_, 0600));
+    prefs_.registry()->RegisterDictionaryPref(
+        prefs::kMagicanEdgeBrowserControl);
   }
 
   EdgeConfiguration Configuration(uint64_t revision) const {
@@ -64,7 +71,12 @@ class EdgeServiceOwnershipTest : public testing::Test {
   base::ScopedTempDir root_;
   base::FilePath marker_;
   TestCredentials credentials_;
-  EdgeService service_{credentials_, {}, nullptr};
+  TestingPrefServiceSimple prefs_;
+  EdgeService service_{
+      credentials_,
+      base::BindRepeating(
+          []() -> network::mojom::NetworkContext* { return nullptr; }),
+      nullptr, &prefs_};
 };
 
 TEST_F(EdgeServiceOwnershipTest,
@@ -106,6 +118,27 @@ TEST_F(EdgeServiceOwnershipTest, StopsRetryingWhenMarkerSelectsDesktop) {
   EXPECT_FALSE(service_.GetStatus().owner);
   EXPECT_FALSE(service_.GetStatus().working);
   EXPECT_EQ(0, credentials_.background_reads);
+}
+
+TEST_F(EdgeServiceOwnershipTest, BrowserControlPreferencePinsThePairing) {
+  credentials_.profile_json = R"({
+    "schema_version": 1, "origin": "https://engine.example",
+    "device_id": "device-one", "workspace": "desk", "token": "credential",
+    "principal": "owner", "label": "Magican"
+  })";
+  service_.Configure(Configuration(1));
+  tasks_.RunUntilIdle();
+  ASSERT_TRUE(service_.GetStatus().enrolled);
+  EXPECT_TRUE(service_.GetStatus().remote_browser_control_allowed);
+  EXPECT_FALSE(service_.SetRemoteBrowserControlAllowed("device-two", false));
+  EXPECT_TRUE(service_.GetStatus().remote_browser_control_allowed);
+  EXPECT_TRUE(service_.SetRemoteBrowserControlAllowed("device-one", false));
+  EXPECT_FALSE(service_.GetStatus().remote_browser_control_allowed);
+  const auto* server = prefs_.GetDict(prefs::kMagicanEdgeBrowserControl)
+                           .FindDict("https://engine.example/");
+  ASSERT_TRUE(server);
+  EXPECT_EQ(server->FindBool("device-one"), std::optional(false));
+  EXPECT_FALSE(server->FindBool("device-two"));
 }
 
 }  // namespace

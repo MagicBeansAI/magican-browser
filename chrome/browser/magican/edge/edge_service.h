@@ -14,6 +14,7 @@
 
 #include "base/files/file_path.h"
 #include "base/files/scoped_file.h"
+#include "base/memory/raw_ptr.h"
 #include "base/memory/raw_ref.h"
 #include "base/memory/ref_counted.h"
 #include "base/memory/weak_ptr.h"
@@ -24,6 +25,7 @@
 #include "chrome/browser/magican/edge/edge_protocol.h"
 #include "components/streaming_client/streaming_websocket_client.h"
 
+class PrefService;
 class Profile;
 
 namespace network {
@@ -79,15 +81,21 @@ class EdgeService final
  public:
   EdgeService(EdgeCredentialReader& credentials,
               network::NetworkContextGetter context,
-              scoped_refptr<network::SharedURLLoaderFactory> host_factory);
+              scoped_refptr<network::SharedURLLoaderFactory> host_factory,
+              PrefService* prefs = nullptr);
   ~EdgeService() override;
 
   void Configure(std::optional<EdgeConfiguration> configuration);
+  bool IsRemoteBrowserControlAllowed() const;
+  bool SetRemoteBrowserControlAllowed(std::string_view expected_device,
+                                      bool allowed);
 
   struct Status {
     GURL origin;
     bool owner = false;
     bool enrolled = false;
+    std::string device_id;
+    bool remote_browser_control_allowed = false;
     bool connected = false;
     bool confirmation_pending = false;
     bool working = false;
@@ -168,6 +176,7 @@ class EdgeService final
   const raw_ref<EdgeCredentialReader> credentials_;
   const network::NetworkContextGetter context_;
   const scoped_refptr<network::SharedURLLoaderFactory> host_factory_;
+  const raw_ptr<PrefService> prefs_;
   std::optional<EdgeConfiguration> configuration_;
   std::optional<Profile> profile_;
   scoped_refptr<OwnershipLease> ownership_;
