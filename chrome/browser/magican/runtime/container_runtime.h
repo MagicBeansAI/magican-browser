@@ -582,9 +582,12 @@ inline constexpr char kRecreateLoopbackNotExposedError[] =
 // every-interface address, another socket bound to exactly 127.0.0.1 would
 // receive the bearer (C2 re-check N-5). Then the port must probe free on
 // 127.0.0.1: kHeld is LoopbackTakenWhileSharedError, kUnknown
-// CantCheckPortError. A record that binds 127.0.0.1 itself, or one not
-// read as covering the config, sends the read to our own forwarder or the
-// owner read fails anyway: nullopt. Blocking.
+// CantCheckPortError. A record that binds 127.0.0.1 itself sends the read
+// to our own forwarder: nullopt. The record is read against the config's
+// publishes, then, for a pending share or stop, against the other form; a
+// record that covers neither is kRunningWithOtherPortsError, and one that
+// cannot be read kRunningPortsUnreadableError, so the probe is never
+// skipped (Opus r2 minor). Blocking.
 std::optional<std::string> OwnerReadLoopbackRefusal(ContainerCli& cli,
                                                     const RuntimeConfig& config,
                                                     PortOps& ports);

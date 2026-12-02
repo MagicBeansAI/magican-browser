@@ -297,11 +297,6 @@ base::expected<RuntimeConfig, std::string> ConfiguredForSelection(
   if (std::optional<std::string> error = EngineBaseUrlError(config)) {
     return base::unexpected(std::move(*error));
   }
-  // A new data folder is a new, ownerless server: it starts on this Mac
-  // only, whatever the selection asked (C1, 3 Dec, C2 re-check N-1).
-  if (config.expose_lan && !SameServerIdentity(current, config)) {
-    config.expose_lan = false;
-  }
   return config;
 }
 
@@ -388,8 +383,19 @@ std::optional<std::string> LanOwnerRefusal(const RuntimeConfig& config,
 }
 
 bool SameServerIdentity(const RuntimeConfig& current,
-                        const RuntimeConfig& next) {
-  return current.runtime_root == next.runtime_root;
+                        const RuntimeConfig& next,
+                        DataFolderOf data_folder) {
+  return data_folder(current).StripTrailingSeparators() ==
+         data_folder(next).StripTrailingSeparators();
+}
+
+std::optional<std::string> LanIdentityRefusal(const RuntimeConfig& current,
+                                              const RuntimeConfig& next,
+                                              DataFolderOf data_folder) {
+  if (!next.expose_lan || SameServerIdentity(current, next, data_folder)) {
+    return std::nullopt;
+  }
+  return std::string(kLanNewDataFolderText);
 }
 
 GURL SetupHandoffUrl(const RuntimeConfig& config) {

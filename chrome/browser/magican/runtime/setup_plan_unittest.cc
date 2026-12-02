@@ -396,36 +396,72 @@ TEST(MagicanSetupPlan, LanShareNeedsTheOwnerRead) {
   EXPECT_FALSE(LanOwnerReadSucceeded(std::nullopt));
 }
 
-// C1, 3 Dec (C2 re-check N-1): a new data folder is a new, ownerless
-// server, so sharing is reset to off and the consent says so. The same
-// folder keeps it.
-TEST(MagicanSetupPlan, ANewDataFolderStartsOnThisMacOnly) {
+// C1, 3 Dec (C2 re-check N-1) and Opus r2 I-2: a share only onto the
+// running server's identity, its effective data folder. A share asked onto
+// a new folder is refused, never dropped; an empty root and the default
+// folder written out are the same server.
+TEST(MagicanSetupPlan, AShareOnlyOntoTheSameDataFolder) {
+  // RuntimeRootDir without an environment override: the root, else the
+  // default.
+  const auto data_folder = [](const RuntimeConfig& config) {
+    return config.runtime_root.empty()
+               ? base::FilePath("/Users/a/MagicianNotes")
+               : base::FilePath(config.runtime_root);
+  };
   RuntimeConfig current;
   current.runtime_root = "/Users/a/Notes";
   current.expose_lan = true;
+
+  // A new folder, sharing asked: refused with the fixed text.
   SetupSelection moved = Select(SetupPlacement::kManagedContainer, std::nullopt,
                                 std::string("/Volumes/Disk/N"));
   moved.expose_lan = true;
   const base::expected<RuntimeConfig, std::string> next =
       ConfiguredForSelection(current, moved);
   ASSERT_TRUE(next.has_value());
-  EXPECT_FALSE(next->expose_lan);
-  EXPECT_FALSE(SameServerIdentity(current, *next));
-  EXPECT_EQ(LanConsentLine(current, *next),
-            "Magician will be reachable from this Mac only.");
-  EXPECT_TRUE(ManagedContainerConfigurationChanged(current, false, *next));
+  // Kept as asked: the runner refuses it (it is not silently turned off).
+  EXPECT_TRUE(next->expose_lan);
+  EXPECT_FALSE(SameServerIdentity(current, *next, data_folder));
+  EXPECT_EQ(LanIdentityRefusal(current, *next, data_folder),
+            "Turn off sharing to move the data folder. Share the new server "
+            "after you sign in to it.");
 
-  SetupSelection kept = moved;
-  kept.data_root = "  /Users/a/Notes  ";
+  // A new folder with sharing off: allowed, and the consent says so.
+  moved.expose_lan = false;
+  const base::expected<RuntimeConfig, std::string> off =
+      ConfiguredForSelection(current, moved);
+  ASSERT_TRUE(off.has_value());
+  EXPECT_EQ(LanIdentityRefusal(current, *off, data_folder), std::nullopt);
+  EXPECT_EQ(LanConsentLine(current, *off),
+            "Magician will be reachable from this Mac only.");
+
+  // The same folder, however spelled: allowed.
+  SetupSelection kept = Select(SetupPlacement::kManagedContainer, std::nullopt,
+                               std::string("  /Users/a/Notes/ "));
+  kept.expose_lan = true;
   const base::expected<RuntimeConfig, std::string> same =
       ConfiguredForSelection(current, kept);
   ASSERT_TRUE(same.has_value());
-  EXPECT_TRUE(same->expose_lan);
-  EXPECT_TRUE(SameServerIdentity(current, *same));
-  // No data folder in the selection keeps the current one.
-  SetupSelection unset = moved;
-  unset.data_root = std::nullopt;
-  EXPECT_TRUE(ConfiguredForSelection(current, unset)->expose_lan);
+  EXPECT_TRUE(SameServerIdentity(current, *same, data_folder));
+  EXPECT_EQ(LanIdentityRefusal(current, *same, data_folder), std::nullopt);
+
+  // Opus r2 I-2: no runtime_root in magician.toml, and the page sends the
+  // default folder it was shown. The same server: the share is allowed and
+  // kept, not reset.
+  RuntimeConfig unset_root;
+  SetupSelection share_default =
+      Select(SetupPlacement::kManagedContainer, std::nullopt,
+             std::string("/Users/a/MagicianNotes"));
+  share_default.expose_lan = true;
+  const base::expected<RuntimeConfig, std::string> shared =
+      ConfiguredForSelection(unset_root, share_default);
+  ASSERT_TRUE(shared.has_value());
+  EXPECT_TRUE(shared->expose_lan);
+  EXPECT_TRUE(SameServerIdentity(unset_root, *shared, data_folder));
+  EXPECT_EQ(LanIdentityRefusal(unset_root, *shared, data_folder), std::nullopt);
+  EXPECT_EQ(LanConsentLine(unset_root, *shared),
+            "Magician will be reachable from other devices on your network "
+            "on port 3002.");
 }
 
 // The two setup pages' placements do not overlap and cover all four.

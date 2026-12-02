@@ -997,8 +997,25 @@ std::string LoopbackTakenWhileExposedError(uint16_t port) {
 std::optional<std::string> OwnerReadLoopbackRefusal(ContainerCli& cli,
                                                     const RuntimeConfig& config,
                                                     PortOps& ports) {
-  const PublishedPortsRecord record = ReadPublishedPorts(
-      cli, config.container_name, ContainerPublishes(config));
+  // The record against the config's publishes; a saved opt-in whose
+  // recreate did not finish is read against the other form, so a pending
+  // share is still checked (Opus r2 minor).
+  PublishedPortsRecord record = ReadPublishedPorts(cli, config.container_name,
+                                                   ContainerPublishes(config));
+  if (record.state == PublishedPorts::kNotCovered) {
+    record = ReadPublishedPorts(
+        cli, config.container_name,
+        ContainerPublishes(config.magician_port, config.magicutor_port,
+                           !config.expose_lan));
+  }
+  switch (record.state) {
+    case PublishedPorts::kCovered:
+      break;
+    case PublishedPorts::kNotCovered:
+      return std::string(kRunningWithOtherPortsError);
+    case PublishedPorts::kUnreadable:
+      return std::string(kRunningPortsUnreadableError);
+  }
   if (!std::ranges::contains(record.wildcard_only_ports,
                              config.magician_port)) {
     return std::nullopt;

@@ -452,9 +452,16 @@ Reply RestartWithNewConfigNow(const DesktopConfig& config) {
   // C2 re-check N-1). The read runs outside the lock (N-6).
   const bool recreates = HasContainerRuntime(
       facts.config, facts.config_file_exists, facts.env_manage);
+  // Effective data folders, not raw roots: an empty root is the default
+  // folder (Opus r2 I-2).
+  const auto data_folder = [&facts](const RuntimeConfig& folder_of) {
+    return ManagedContainerDataDir(folder_of, facts.home);
+  };
+  RuntimeConfig moved_to = facts.config;
+  moved_to.runtime_root = config.runtime_root.value_or(std::string());
   const bool keeps_sharing =
       facts.config.expose_lan &&
-      config.runtime_root.value_or(std::string()) == facts.config.runtime_root;
+      SameServerIdentity(facts.config, moved_to, data_folder);
   bool owner_checked = false;
   if (keeps_sharing && recreates) {
     const ContainerTool tool = DetectContainerTool();
@@ -493,7 +500,7 @@ Reply RestartWithNewConfigNow(const DesktopConfig& config) {
     // (C2 re-check N-1): the new server has no owner yet.
     if (ParseRuntimeConfig(document).expose_lan &&
         !SameServerIdentity(ParseRuntimeConfig(*current),
-                            ParseRuntimeConfig(document))) {
+                            ParseRuntimeConfig(document), data_folder)) {
       const settings::SettingsFieldEdit sharing_off[] = {
           {"network", "expose_lan", true, ""}};
       base::expected<std::string, settings::DocumentError> off =

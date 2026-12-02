@@ -81,9 +81,9 @@ SetupPlacement CurrentSetupPlacement(const RuntimeConfig& config,
 
 // configured_for_selection (setup.rs:126-186) over the fields the browser
 // reads: the data folder, manage_runtime_stack and the engine origin. The
-// LAN opt-in is kept only for the managed container on the same data
-// folder: a new data folder is a new server identity, so sharing is reset
-// to off and the consent says so (C1, 3 Dec, C2 re-check N-1).
+// LAN opt-in is kept only for the managed container; whether it may share
+// that server identity is the runner's check (LanIdentityRefusal), which
+// refuses rather than drops it (Opus r2 I-2).
 base::expected<RuntimeConfig, std::string> ConfiguredForSelection(
     const RuntimeConfig& current,
     const SetupSelection& selection);
@@ -231,12 +231,35 @@ std::optional<std::string> LanOwnerRefusal(
     const CredentialBroker& broker,
     std::string_view refusal_text = kLanNeedsOwnerText);
 
+// The data folder a config's server actually uses (RuntimeRootDir: the
+// environment's override, then general.runtime_root, then the default
+// ~/MagicianNotes), as the managed container mounts it at /data.
+using DataFolderOf =
+    base::FunctionRef<base::FilePath(const RuntimeConfig& config)>;
+
 // Whether `next` runs the same server identity as `current`: the same
-// data folder, which holds the server's identities (general.runtime_root;
-// the container mounts it at /data). A change brings up a new, ownerless
-// server, so sharing does not survive it (C1, 3 Dec, C2 re-check N-1).
+// effective data folder, which holds the server's identities. Effective,
+// not the raw general.runtime_root: an empty root and the default folder
+// written out are the same server (Opus r2 I-2). A change brings up a new,
+// ownerless server, so sharing does not survive it (C1, 3 Dec, C2
+// re-check N-1).
 bool SameServerIdentity(const RuntimeConfig& current,
-                        const RuntimeConfig& next);
+                        const RuntimeConfig& next,
+                        DataFolderOf data_folder);
+
+// A selection that asks to share (expose_lan) onto another server
+// identity than the running one cannot be honored: refused with this text,
+// never dropped silently (Opus r2 I-2). Moving the data folder goes with
+// sharing off; share again on the new server after signing in to it.
+inline constexpr char kLanNewDataFolderText[] =
+    "Turn off sharing to move the data folder. Share the new server after "
+    "you sign in to it.";
+
+// nullopt when `next` does not share, or shares the same server identity
+// as `current`; else kLanNewDataFolderText.
+std::optional<std::string> LanIdentityRefusal(const RuntimeConfig& current,
+                                              const RuntimeConfig& next,
+                                              DataFolderOf data_folder);
 
 // The LAN opt-in is offered only to change a managed container that is
 // already installed and running, never on a first install (C2 review I-4):
