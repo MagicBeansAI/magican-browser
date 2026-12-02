@@ -86,10 +86,13 @@ TEST(MagicanTrayTest, TodaysMenu) {
                 true);
   menu.SetOwned(
       menu.AddDuty({Item(TraySlot::kQuickAutomate, u"Quick Automate…"),
-                    Item(TraySlot::kOpenApp, u"Open App")}),
+                    Item(TraySlot::kOpenApp, u"Open App"),
+                    Item(TraySlot::kLogs, u"View Logs…")}),
       true);
-  EXPECT_THAT(Labels(menu), ElementsAre(u"Quick Automate…", u"Open App", u"-",
-                                        u"Restart Magican", u"Quit Magican"));
+  // View Logs… sits in Desktop's settings-and-logs group, between separators.
+  EXPECT_THAT(Labels(menu),
+              ElementsAre(u"Quick Automate…", u"Open App", u"-", u"View Logs…",
+                          u"-", u"Restart Magican", u"Quit Magican"));
 }
 
 TEST(MagicanTrayTest, OtherLanesSlotIntoDesktopOrder) {

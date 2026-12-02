@@ -56,14 +56,22 @@ namespace magican::shell {
 
 namespace {
 
-// Desktop's tray menu labels (desktop/src-tauri/src/tray.rs:159-216,375-382).
+// Desktop's tray menu labels
+// (desktop/src-tauri/src/tray.rs:159-216,352,375-382).
 constexpr char16_t kQuickAutomateLabel[] = u"Quick Automate…";
 constexpr char16_t kOpenAppLabel[] = u"Open App";
+constexpr char16_t kViewLogsLabel[] = u"View Logs…";
 constexpr char16_t kRestartLabel[] = u"Restart Magican";
 constexpr char16_t kQuitLabel[] = u"Quit Magican";
 
 // Open App lands on Home, as Desktop's open_app (tray.rs:1053) does.
 constexpr char kHomeUrl[] = "magican://home";
+
+// View Logs opens Settings, as Desktop's effectively does: its /logs window
+// renders the This Mac Settings page (C1, 3 Dec 03:30). There is no log
+// viewer. TODO(magican): P2-01, open This Mac (chrome://magican-settings/,
+// X2's settings_ui) once it lands on this branch; until then, web Settings.
+constexpr char kViewLogsUrl[] = "magican://settings";
 
 // A template image: macOS tints it for the menu bar. Placeholder glyph until
 // lane A supplies the Magican menu-bar icon.
@@ -338,6 +346,9 @@ void MagicanShellController::Start(Profile* profile) {
       {std::move(quick_automate),
        TrayItem(TraySlot::kOpenApp, kOpenAppLabel,
                 base::BindRepeating(&MagicanShellController::OpenApp,
+                                    base::Unretained(this))),
+       TrayItem(TraySlot::kLogs, kViewLogsLabel,
+                base::BindRepeating(&MagicanShellController::ViewLogs,
                                     base::Unretained(this)))});
   tray_menu_.SetOwned(shell_duty_, true);
   ShowStatusIcon();
@@ -521,6 +532,10 @@ void MagicanShellController::ToggleQuickBox() {
 
 void MagicanShellController::OpenApp() {
   OpenInTab(GURL(kHomeUrl));
+}
+
+void MagicanShellController::ViewLogs() {
+  OpenInTab(GURL(kViewLogsUrl));
 }
 
 bool MagicanShellController::OpenAppPath(std::string_view path) {
