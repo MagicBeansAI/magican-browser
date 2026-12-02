@@ -83,6 +83,7 @@ source_set("impl") {
     "//chrome/browser/hid",
     "//chrome/browser/lifetime",
     "//chrome/browser/login_detection",
+    "//chrome/browser/magican/theme:palette",
     "//chrome/browser/media",
     "//chrome/browser/media/prefs",
     "//chrome/browser/media/router:media_router_feature",

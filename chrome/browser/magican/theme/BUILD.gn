@@ -1,0 +1,29 @@
+# Copyright 2026 The Chromium Authors
+# Use of this source code is governed by a BSD-style license that can be
+# found in the LICENSE file.
+
+# The baked frame table is platform-independent. Pref registration and the
+# frame supplier use it on every desktop platform.
+source_set("palette") {
+  sources = [
+    "magican_frame_palette.cc",
+    "magican_frame_palette.h",
+  ]
+  public_deps = [
+    "//base",
+    "//components/pref_registry",
+    "//components/prefs",
+    "//skia",
+  ]
+}
+
+source_set("unit_tests") {
+  testonly = true
+  sources = [ "magican_frame_palette_unittest.cc" ]
+  deps = [
+    ":palette",
+    "//base",
+    "//skia",
+    "//testing/gtest",
+  ]
+}

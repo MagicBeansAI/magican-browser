@@ -7,6 +7,7 @@
 
 #include <memory>
 #include <string>
+#include <string_view>
 
 #include "base/memory/raw_ptr.h"
 #include "base/memory/raw_ref.h"
@@ -15,6 +16,7 @@
 #include "base/observer_list.h"
 #include "base/scoped_observation.h"
 #include "base/task/cancelable_task_tracker.h"
+#include "build/build_config.h"
 #include "chrome/browser/search/background/theme_delegate.h"
 #include "chrome/browser/themes/browser_theme_provider_delegate.h"
 #include "chrome/browser/themes/theme_helper.h"
@@ -196,6 +198,13 @@ class ThemeService : public KeyedService,
 
   // Sets the browser color scheme preference.
   virtual void SetBrowserColorScheme(BrowserColorScheme color_scheme);
+
+#if BUILDFLAG(IS_MAC)
+  // Stores a baked Magican frame id and applies its mode. Unknown ids,
+  // incognito, isolated profiles, and policy themes leave the stored id
+  // unchanged. Requires chrome::features::kMagicanPhase3.
+  bool SetMagicanTheme(std::string_view theme_id);
+#endif
 
   // Gets the browser color scheme preference.
   virtual BrowserColorScheme GetBrowserColorScheme() const;
@@ -422,11 +431,24 @@ class ThemeService : public KeyedService,
   bool DisableExtension(const std::string& extension_id);
 #endif  // BUILDFLAG(ENABLE_EXTENSIONS)
 
+#if BUILDFLAG(IS_MAC)
+  // When `write_pref` is set, stores the id. Replaces the cached supplier
+  // when the id changes, then sets the browser color scheme from the row.
+  bool InstallMagicanFrameTheme(std::string_view theme_id, bool write_pref);
+  void ApplyStoredMagicanTheme();
+#endif
+
   raw_ptr<Profile> profile_;
   PrefChangeRegistrar pref_change_registrar_;
 
   const raw_ref<const ThemeHelper> theme_helper_;
   scoped_refptr<CustomThemeSupplier> theme_supplier_;
+
+#if BUILDFLAG(IS_MAC)
+  // Pointer identity is the color-cache key. One instance per applied id.
+  scoped_refptr<CustomThemeSupplier> magican_frame_supplier_;
+  std::string magican_frame_theme_id_;
+#endif
 
   // The id of the theme extension which has just been installed but has not
   // been loaded yet. The theme extension with |installed_pending_load_id_| may
