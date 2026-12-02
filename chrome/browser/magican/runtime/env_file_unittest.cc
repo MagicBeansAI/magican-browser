@@ -666,5 +666,28 @@ TEST_F(MagicanEnvFileDiskTest, SaveKeepsServerSetupLines) {
   EXPECT_EQ(written, expected);
 }
 
+// SaveEnvValue checks the value as the arguments do, for an edit built any
+// other way, and writes nothing for one it refuses.
+TEST_F(MagicanEnvFileDiskTest, SaveRefusesAValueTheArgumentsRefuse) {
+  constexpr std::string_view kContent = "FOO=1\n";
+  ASSERT_TRUE(base::CreateDirectory(file_.path.DirName()));
+  ASSERT_TRUE(base::WriteFile(file_.path, kContent));
+  EnvValueEdit edit;
+  edit.key = "FOO";
+  for (const std::string& value :
+       {std::string(kMaxEnvValueBytes + 1, 'a'), std::string("a\nb"),
+        std::string("a\0b", 3), std::string("a\x7f")}) {
+    edit.value = value;
+    EXPECT_EQ(ErrorOf(SaveEnvValue(file_, edit)),
+              "This value cannot be saved here.")
+        << value.size();
+  }
+  std::string written;
+  ASSERT_TRUE(base::ReadFileToString(file_.path, &written));
+  EXPECT_EQ(written, kContent);
+  edit.value = std::string(kMaxEnvValueBytes, 'a');
+  EXPECT_TRUE(SaveEnvValue(file_, edit).has_value());
+}
+
 }  // namespace
 }  // namespace magican::runtime

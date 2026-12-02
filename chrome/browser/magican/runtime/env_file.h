@@ -130,10 +130,10 @@ base::expected<base::DictValue, std::string> ReadEnvSnapshot(
     const ActiveEnvFile& file);
 
 // save_environment_value's edit (env_file.rs:77-86): read, update, write
-// atomically, then the new snapshot. An invalid or server setup key is
-// refused before the file is read, and an edit that would make the file
-// larger than the editor reads (1 MiB) is refused before it is written.
-// Blocking.
+// atomically, then the new snapshot. An invalid or server setup key, and a
+// value ParseSaveEnvironmentValueArgs would refuse, are refused before the
+// file is read, and an edit that would make the file larger than the editor
+// reads (1 MiB) is refused before it is written. Blocking.
 base::expected<base::DictValue, std::string> SaveEnvValue(
     const ActiveEnvFile& file,
     const EnvValueEdit& edit);

@@ -65,6 +65,9 @@ constexpr auto kServerSetupKeyPrefixes = std::to_array<std::string_view>({
 // SaveEnvValue's answer for a key the editor does not edit.
 constexpr char kKeyNotEditableText[] = "This key cannot be edited here.";
 
+// SaveEnvValue's answer for a value it does not write (IsSavableEnvValue).
+constexpr char kValueNotSavableText[] = "This value cannot be saved here.";
+
 // Tauri reads the whole file; the browser stops at 1 MiB, and so never
 // writes more (SaveEnvValue).
 constexpr size_t kMaxEnvFileBytes = 1024 * 1024;
@@ -418,6 +421,14 @@ bool IsControlByte(char ch) {
   return byte < 0x20 || byte == 0x7F;
 }
 
+// Whether a save may write `value`: at most kMaxEnvValueBytes, and no
+// control byte. ParseSaveEnvironmentValueArgs checks it before the click,
+// and SaveEnvValue again for an edit built any other way.
+bool IsSavableEnvValue(std::string_view value) {
+  return value.size() <= kMaxEnvValueBytes &&
+         std::ranges::none_of(value, IsControlByte);
+}
+
 // read_env_file_lossy (env_file.rs:234-240): the file's text, or nullopt
 // when nothing is at `path`. Tauri's read_to_string also refuses text that
 // is not UTF-8. Only a regular file is read, as port_check's ReadInfoPlist
@@ -722,8 +733,7 @@ std::optional<EnvValueEdit> ParseSaveEnvironmentValueArgs(
   if (const base::Value* value = request->Find("value")) {
     ++fields;
     if (value->is_string()) {
-      if (value->GetString().size() > kMaxEnvValueBytes ||
-          std::ranges::any_of(value->GetString(), IsControlByte)) {
+      if (!IsSavableEnvValue(value->GetString())) {
         return std::nullopt;
       }
       edit.value = value->GetString();
@@ -750,6 +760,9 @@ base::expected<base::DictValue, std::string> SaveEnvValue(
   // built any other way is refused here, before the file is read.
   if (!IsValidEnvKey(edit.key) || IsServerSetupEnvKey(edit.key)) {
     return base::unexpected(kKeyNotEditableText);
+  }
+  if (edit.value && !IsSavableEnvValue(*edit.value)) {
+    return base::unexpected(kValueNotSavableText);
   }
   base::ScopedBlockingCall blocking(FROM_HERE, base::BlockingType::MAY_BLOCK);
   base::expected<std::optional<std::string>, std::string> content =
