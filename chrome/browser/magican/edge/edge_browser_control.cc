@@ -7,6 +7,7 @@
 #include <algorithm>
 #include <deque>
 #include <limits>
+#include <set>
 #include <utility>
 #include <vector>
 
@@ -59,6 +60,25 @@ constexpr bool kHasRunEndFence =
     };
 
 constinit std::optional<bool> g_run_end_fence_override;
+
+// Calls on the same target run one at a time, so one command's attach and
+// detach never interleave with another's on that target; everything not
+// aimed at one target shares the browser key.
+std::string SerialKey(std::string_view operation, const base::Value& payload) {
+  if (operation == "command") {
+    base::expected<TunnelCommand, std::string_view> command =
+        ParseTunnelCommand(payload);
+    if (command.has_value()) {
+      if (command->page) {
+        return base::StrCat({"t:", command->target});
+      }
+      if (const std::string* target = command->params.FindString("targetId")) {
+        return base::StrCat({"t:", *target});
+      }
+    }
+  }
+  return "browser";
+}
 
 bool SameExecution(const EdgeBrowserControl::LaneKey& left,
                    const EdgeBrowserControl::LaneKey& right) {
@@ -201,6 +221,10 @@ struct EdgeBrowserControl::Operation {
   // While running: the deadline, and the replies it may drop.
   base::OneShotTimer deadline;
   std::vector<int> pending_rpcs;
+  // What it is serialized on (C1 19:50): "t:<handle>" for a call on one
+  // target (a page command, or a browser-level one naming a targetId), else
+  // "browser". Calls with different keys run in parallel.
+  std::string serial;
   // A page command: its method and params (real IDs), and the session
   // attached for it.
   std::string method;
@@ -217,7 +241,9 @@ struct EdgeBrowserControl::Lane {
   // The scoped endpoint said hello: operations may run.
   bool ready = false;
   std::deque<std::unique_ptr<Operation>> queue;
-  std::unique_ptr<Operation> running;
+  // By operation id, and the serial keys they hold.
+  std::map<uint64_t, std::unique_ptr<Operation>> running;
+  std::set<std::string> busy;
   // Unix ms. The lane ends then unless a newer grant extends it.
   int64_t expires_at_ms = 0;
   base::OneShotTimer expiry;
@@ -475,7 +501,7 @@ std::unique_ptr<EdgeBrowserControl::CallHandle> EdgeBrowserControl::Start(
     ReplyLater(answer, std::move(replay), {});
     return handle;
   }
-  if (lane->queue.size() + (lane->running ? 1u : 0u) >= kMaxCallsPerLane ||
+  if (lane->queue.size() + lane->running.size() >= kMaxCallsPerLane ||
       !lane->rate.Admit(base::TimeTicks::Now())) {
     ReplyLater(answer, std::nullopt, kCapacity);
     return handle;
@@ -486,18 +512,12 @@ std::unique_ptr<EdgeBrowserControl::CallHandle> EdgeBrowserControl::Start(
   pending->operation = operation;
   pending->payload = invocation.payload.Clone();
   pending->payload_json = std::move(payload_json);
+  pending->serial = SerialKey(operation, invocation.payload);
   pending->deadline_ms = invocation.deadline_ms;
   pending->idempotency_key = invocation.idempotency_key;
   pending->handle = answer;
   Enqueue(*lane, std::move(pending));
   return handle;
-}
-
-void EdgeBrowserControl::OnCancelled(std::string_view engine,
-                                     const Invocation& invocation) {
-  if (Lane* lane = FindLane(KeyFor(engine, invocation))) {
-    TearDown(lane->id, kLaneClosed);
-  }
 }
 
 void EdgeBrowserControl::TearDownAll() {
@@ -626,9 +646,9 @@ void EdgeBrowserControl::TearDown(std::string lane_id,
   std::unique_ptr<Lane> lane = std::move(it->second);
   lanes_.erase(it);
   // Calls still waiting are answered, never with the lane's late replies.
-  if (lane->running) {
-    operation_lanes_.erase(lane->running->id);
-    ReplyLater(lane->running->handle, std::nullopt, error_code);
+  for (const auto& [id, running] : lane->running) {
+    operation_lanes_.erase(id);
+    ReplyLater(running->handle, std::nullopt, error_code);
   }
   for (const std::unique_ptr<Operation>& waiting : lane->queue) {
     operation_lanes_.erase(waiting->id);
@@ -666,21 +686,55 @@ void EdgeBrowserControl::PumpSoon(const std::string& lane_id) {
 }
 
 void EdgeBrowserControl::Pump(std::string lane_id) {
-  // One operation at a time per lane: mutations are serialized.
+  // One operation at a time per serial key, in arrival order for each key;
+  // different keys run in parallel (C1, 2 Dec 19:50).
   Lane* lane = FindLaneById(lane_id);
-  if (!lane || !lane->ready || lane->running || lane->queue.empty()) {
+  if (!lane || !lane->ready) {
     return;
   }
-  lane->running = std::move(lane->queue.front());
-  lane->queue.pop_front();
-  Operation& operation = *lane->running;
-  operation.deadline.Start(
-      FROM_HERE,
-      base::Milliseconds(
-          std::max<int64_t>(0, operation.deadline_ms - UnixMillis())),
-      base::BindOnce(&EdgeBrowserControl::OnOperationDeadline,
-                     weak_factory_.GetWeakPtr(), lane_id, operation.id));
-  Execute(*lane, operation);
+  std::vector<uint64_t> started;
+  std::set<std::string> held = lane->busy;
+  for (auto it = lane->queue.begin(); it != lane->queue.end();) {
+    if (!held.insert((*it)->serial).second) {
+      ++it;
+      continue;
+    }
+    const uint64_t id = (*it)->id;
+    lane->busy.insert((*it)->serial);
+    lane->running.emplace(id, std::move(*it));
+    it = lane->queue.erase(it);
+    started.push_back(id);
+  }
+  for (const uint64_t id : started) {
+    // Execute may finish an earlier one, or end the lane, synchronously:
+    // look both up again.
+    lane = FindLaneById(lane_id);
+    if (!lane) {
+      return;
+    }
+    Operation* operation = Running(*lane, id);
+    if (!operation) {
+      continue;
+    }
+    if (operation->deadline_ms <= UnixMillis()) {
+      // Its deadline passed while it waited: it never starts.
+      Finish(lane_id, id, std::nullopt, kDeadlineExceeded);
+      continue;
+    }
+    operation->deadline.Start(
+        FROM_HERE,
+        base::Milliseconds(
+            std::max<int64_t>(0, operation->deadline_ms - UnixMillis())),
+        base::BindOnce(&EdgeBrowserControl::OnOperationDeadline,
+                       weak_factory_.GetWeakPtr(), lane_id, id));
+    Execute(*lane, *operation);
+  }
+}
+
+EdgeBrowserControl::Operation* EdgeBrowserControl::Running(Lane& lane,
+                                                           uint64_t operation) {
+  auto it = lane.running.find(operation);
+  return it == lane.running.end() ? nullptr : it->second.get();
 }
 
 void EdgeBrowserControl::Execute(Lane& lane, Operation& operation) {
@@ -750,7 +804,7 @@ void EdgeBrowserControl::OnTargets(std::string lane_id,
                                    uint64_t operation,
                                    std::optional<base::DictValue> reply) {
   Lane* lane = FindLaneById(lane_id);
-  if (!reply || !lane || !lane->running || lane->running->id != operation) {
+  if (!reply || !lane || !Running(*lane, operation)) {
     return;
   }
   std::optional<base::Value> targets = ShapeTargets(*reply, lane->handles);
@@ -773,7 +827,7 @@ void EdgeBrowserControl::OnBrowserCommand(
           reply->FindStringByDottedPath("result.sessionId")) {
     DetachSession(*lane, *session);
   }
-  if (!lane->running || lane->running->id != operation) {
+  if (!Running(*lane, operation)) {
     return;
   }
   Finish(lane_id, operation, ShapeCommandReply(std::move(*reply), lane->handles),
@@ -789,7 +843,8 @@ void EdgeBrowserControl::OnAttached(std::string lane_id,
   }
   const std::string* session =
       reply->FindStringByDottedPath("result.sessionId");
-  if (!lane->running || lane->running->id != operation) {
+  Operation* running = Running(*lane, operation);
+  if (!running) {
     // The call ended while the attach was on its way.
     if (session) {
       DetachSession(*lane, *session);
@@ -803,10 +858,9 @@ void EdgeBrowserControl::OnAttached(std::string lane_id,
            ShapeCommandReply(std::move(*reply), lane->handles), {});
     return;
   }
-  Operation& running = *lane->running;
-  running.session = *session;
-  SendOnWorker(*lane, running, running.method, std::move(running.params),
-               &*running.session,
+  running->session = *session;
+  SendOnWorker(*lane, *running, running->method, std::move(running->params),
+               &*running->session,
                base::BindOnce(&EdgeBrowserControl::OnPageCommand,
                               weak_factory_.GetWeakPtr(), lane_id, operation),
                /*forgettable=*/true);
@@ -816,7 +870,7 @@ void EdgeBrowserControl::OnPageCommand(std::string lane_id,
                                        uint64_t operation,
                                        std::optional<base::DictValue> reply) {
   Lane* lane = FindLaneById(lane_id);
-  if (!reply || !lane || !lane->running || lane->running->id != operation) {
+  if (!reply || !lane || !Running(*lane, operation)) {
     return;
   }
   // Finish detaches the command's session.
@@ -867,10 +921,16 @@ void EdgeBrowserControl::Finish(const std::string& lane_id,
                                 std::optional<base::Value> payload,
                                 std::string_view error_code) {
   Lane* lane = FindLaneById(lane_id);
-  if (!lane || !lane->running || lane->running->id != operation) {
+  if (!lane) {
     return;
   }
-  std::unique_ptr<Operation> finished = std::move(lane->running);
+  auto it = lane->running.find(operation);
+  if (it == lane->running.end()) {
+    return;
+  }
+  std::unique_ptr<Operation> finished = std::move(it->second);
+  lane->running.erase(it);
+  lane->busy.erase(finished->serial);
   operation_lanes_.erase(operation);
   ReleaseOperation(*lane, *finished);
   if (payload && error_code.empty()) {
@@ -892,9 +952,12 @@ void EdgeBrowserControl::DropOperation(uint64_t operation) {
   if (!lane) {
     return;
   }
-  if (lane->running && lane->running->id == operation) {
-    ReleaseOperation(*lane, *lane->running);
-    lane->running.reset();
+  if (auto it = lane->running.find(operation); it != lane->running.end()) {
+    // The call was cancelled or erased: it fails alone, its late reply is
+    // dropped and its session detached. The lane stays (C1 19:50).
+    ReleaseOperation(*lane, *it->second);
+    lane->busy.erase(it->second->serial);
+    lane->running.erase(it);
     PumpSoon(lane_id);
     return;
   }

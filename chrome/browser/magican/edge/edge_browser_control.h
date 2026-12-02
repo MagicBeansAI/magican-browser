@@ -105,7 +105,8 @@ class EdgeBrowserControl {
       "browser_operation_not_supported";
 
   // At most this many lanes at once, this many calls waiting or running on
-  // one lane (the legacy browser.cdp in-flight limit), and this many calls
+  // one lane (the legacy browser.cdp in-flight limit; calls on different
+  // targets of a lane run in parallel, C1 19:50), and this many calls
   // admitted to one lane in any second. Frame sizes are the capability's
   // request and response limits, enforced by the Edge protocol.
   static constexpr size_t kMaxLanes = 8;
@@ -113,7 +114,7 @@ class EdgeBrowserControl {
   static constexpr size_t kMaxCallsPerSecond = 30;
 
   // `readiness_changed` runs whenever IsReady() may have changed. It never
-  // runs inside Activate, Deactivate, Start or OnCancelled.
+  // runs inside Activate, Deactivate or Start.
   EdgeBrowserControl(std::unique_ptr<Environment> environment,
                      base::RepeatingClosure readiness_changed);
   EdgeBrowserControl(const EdgeBrowserControl&) = delete;
@@ -151,8 +152,6 @@ class EdgeBrowserControl {
   std::unique_ptr<CallHandle> Start(std::string_view engine,
                                     const Invocation& invocation,
                                     Reply reply);
-  // The server cancelled `invocation`: its lane ends (C1 15:05 teardown).
-  void OnCancelled(std::string_view engine, const Invocation& invocation);
   // Ends every lane, answering their waiting calls with kLaneClosed.
   void TearDownAll();
 
@@ -215,8 +214,13 @@ class EdgeBrowserControl {
   void ReleaseOperation(Lane& lane, Operation& operation);
   static void OnVersion(base::WeakPtr<CallHandle> answer,
                         std::optional<base::DictValue> reply);
+  // A per-call timeout fails only that call (C1 19:50): its late reply is
+  // dropped and its session detached; the lane stays.
   void OnOperationDeadline(std::string lane_id, uint64_t operation);
-  // Answers the running operation of `lane_id` and starts the next one.
+  // The running operation `operation` of `lane`, or null.
+  Operation* Running(Lane& lane, uint64_t operation);
+  // Answers `operation`, one of `lane_id`'s running operations, and starts
+  // what it held back.
   void Finish(const std::string& lane_id,
               uint64_t operation,
               std::optional<base::Value> payload,

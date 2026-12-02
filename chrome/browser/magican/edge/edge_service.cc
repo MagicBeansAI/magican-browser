@@ -284,16 +284,10 @@ void EdgeService::OnMessage(std::vector<uint8_t> frame) {
     const auto& cancel = std::get<Cancellation>(*message);
     if (cancel.session_id == session_->id &&
         cancel.session_generation == session_->generation) {
-      auto call = calls_.find(cancel.request_id);
-      if (call != calls_.end()) {
-        // A cancelled browser call ends its lane (Gap 5 teardown). The
-        // call's own reply is dropped with it.
-        if (call->second.browser && browser_control_) {
-          browser_control_->OnCancelled(configuration_->origin.spec(),
-                                        call->second.invocation);
-        }
-        calls_.erase(call);
-      }
+      // A cancelled call fails alone (C1, 2 Dec 19:50): erasing it drops
+      // its late reply, and for a browser call detaches its session. The
+      // lane stays.
+      calls_.erase(cancel.request_id);
     } else {
       Disconnect();
     }
