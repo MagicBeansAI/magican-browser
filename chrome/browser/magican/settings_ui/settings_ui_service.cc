@@ -618,7 +618,7 @@ base::DictValue OpenSettings(
     content::RenderFrameHost& frame,
     GURL url,
     std::string_view section,
-    WindowOpenDisposition disposition = WindowOpenDisposition::CURRENT_TAB) {
+    WindowOpenDisposition disposition = WindowOpenDisposition::kCurrentTab) {
   if (!section.empty()) {
     GURL::Replacements replace;
     replace.SetRefStr(section);
