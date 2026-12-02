@@ -2850,5 +2850,40 @@ TEST_F(MagicanAutomationSessionTest, RevokeOfAKeptRunReleasesATabStillOwned) {
   EXPECT_EQ((std::vector<std::string>{"note", "cut"}), host_.lane_end_order);
 }
 
+// A retried control closeLane keeps the first keepTabs. Revoke of that
+// ended run still releases a tab the lane came to own afterwards.
+TEST_F(MagicanAutomationSessionTest, RetriedCloseLaneKeepsTheFirstKeepTabs) {
+  host_.registry().GrantLane("thread-1");
+  CreateSession(PeerIdentity::Verified("com.magicbeans.magician"));
+  Hello("magician", "null");
+  ASSERT_TRUE(Call(R"({"id":1,"method":"Magican.closeLane","params":)"
+                   R"({"lane":"thread-1","keepTabs":true}})")
+                  .FindDict("result"));
+  ASSERT_TRUE(Call(R"({"id":2,"method":"Magican.closeLane","params":)"
+                   R"({"lane":"thread-1","keepTabs":false}})")
+                  .FindDict("result"));
+  ASSERT_TRUE(host_.registry().EndedRunKeepTabs("thread-1").has_value());
+  EXPECT_TRUE(*host_.registry().EndedRunKeepTabs("thread-1"));
+  ASSERT_EQ(2u, host_.lane_end_keep_tabs.size());
+  EXPECT_TRUE(host_.lane_end_keep_tabs[0]);
+  EXPECT_FALSE(host_.lane_end_keep_tabs[1]);
+  EXPECT_EQ((std::vector<std::string>{"note", "cut", "note", "cut"}),
+             host_.lane_end_order);
+
+  host_.AddTab(7, "https://a.example/");
+  host_.registry().Own("thread-1", 7);
+  ASSERT_TRUE(Call(R"({"id":3,"method":"Magican.revokeLane",)"
+                   R"("params":{"lane":"thread-1"}})")
+                  .FindDict("result"));
+  EXPECT_TRUE(host_.closed_tabs.empty());
+  EXPECT_TRUE(host_.sweep_closes.empty());
+  EXPECT_FALSE(host_.registry().IsOwned("thread-1", 7));
+  ASSERT_FALSE(host_.released.empty());
+  EXPECT_EQ(std::vector<TabKey>({7}), host_.released.back().second);
+  // The retry noted again. Revoke does not take the boundary.
+  EXPECT_EQ((std::vector<std::string>{"note", "cut", "note", "cut"}),
+             host_.lane_end_order);
+}
+
 }  // namespace
 }  // namespace magican::automation
