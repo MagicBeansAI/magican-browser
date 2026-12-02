@@ -26,28 +26,110 @@ constexpr size_t kMaxTokenBytes = 160;
 // use (automation_session.cc AttachToTarget).
 constexpr int kCdpServerError = -32000;
 
-bool IsLearnedKey(std::string_view key) {
-  return key == "targetId" || key == "openerId" || key == "sessionId";
+// The session-level methods whose `frameId` param names a frame.
+bool HasFrameParam(std::string_view method) {
+  return method == "Page.navigate" || method == "Page.createIsolatedWorld" ||
+         method == "Page.getResourceContent" ||
+         method == "Page.setDocumentContent" ||
+         method == "Page.searchInResource" || method == "DOM.getFrameOwner" ||
+         method == "Accessibility.getFullAXTree" ||
+         method == "Accessibility.getRootAXNode" ||
+         method == "Storage.getStorageKeyForFrame";
 }
 
-void Rewrite(base::Value& value,
-             const std::map<std::string, std::string, std::less<>>& table) {
-  if (value.is_string()) {
-    auto it = table.find(value.GetString());
-    if (it != table.end()) {
-      value = base::Value(it->second);
-    }
+// A routing field that must name a target: a handle of this lane.
+bool MapTarget(base::DictValue& dict,
+               std::string_view key,
+               const HandleTable& handles) {
+  const base::Value* value = dict.Find(key);
+  if (!value) {
+    return true;
+  }
+  const std::string* handle = value->GetIfString();
+  std::optional<std::string> real =
+      handle ? handles.RealFor(*handle) : std::nullopt;
+  if (!real) {
+    return false;
+  }
+  dict.Set(key, std::move(*real));
+  return true;
+}
+
+// A field that may be a handle (a session, or a main frame's alias); left
+// as it is otherwise.
+void MapIfHandle(base::DictValue& dict,
+                 std::string_view key,
+                 const HandleTable& handles) {
+  const std::string* value = dict.FindString(key);
+  if (!value) {
     return;
   }
-  if (base::DictValue* dict = value.GetIfDict()) {
-    for (auto [key, child] : *dict) {
-      Rewrite(child, table);
-    }
+  if (std::optional<std::string> real = handles.RealFor(*value)) {
+    dict.Set(key, std::move(*real));
+  }
+}
+
+// Outbound: a routing ID that becomes a handle, minted.
+void Mint(base::DictValue& dict, std::string_view key, HandleTable& handles) {
+  const std::string* value = dict.FindString(key);
+  if (value && !value->empty()) {
+    dict.Set(key, handles.HandleFor(*value));
+  }
+}
+
+// Outbound: a frame ID that is a known target's (a main frame) becomes that
+// target's handle; any other frame ID stays.
+void Alias(base::DictValue& dict,
+           std::string_view key,
+           const HandleTable& handles) {
+  const std::string* value = dict.FindString(key);
+  if (!value) {
     return;
   }
-  if (base::ListValue* list = value.GetIfList()) {
-    for (base::Value& child : *list) {
-      Rewrite(child, table);
+  if (std::optional<std::string> handle = handles.KnownHandleFor(*value)) {
+    dict.Set(key, std::move(*handle));
+  }
+}
+
+void TranslateTargetInfo(base::DictValue* info, HandleTable& handles) {
+  if (info) {
+    Mint(*info, "targetId", handles);
+    Mint(*info, "openerId", handles);
+  }
+}
+
+// Page.FrameTree / Page.FrameResourceTree: {frame: {id, parentId}, childFrames}.
+void TranslateFrameTree(base::DictValue* tree, const HandleTable& handles) {
+  if (!tree) {
+    return;
+  }
+  if (base::DictValue* frame = tree->FindDict("frame")) {
+    Alias(*frame, "id", handles);
+    Alias(*frame, "parentId", handles);
+  }
+  if (base::ListValue* children = tree->FindList("childFrames")) {
+    for (base::Value& child : *children) {
+      TranslateFrameTree(child.GetIfDict(), handles);
+    }
+  }
+}
+
+// DOM.Node: frameId, and the nodes it nests.
+void TranslateDomNode(base::DictValue* node, const HandleTable& handles) {
+  if (!node) {
+    return;
+  }
+  Alias(*node, "frameId", handles);
+  for (const char* key : {"contentDocument", "templateContent",
+                          "importedDocument"}) {
+    TranslateDomNode(node->FindDict(key), handles);
+  }
+  for (const char* key :
+       {"children", "shadowRoots", "pseudoElements", "distributedNodes"}) {
+    if (base::ListValue* list = node->FindList(key)) {
+      for (base::Value& child : *list) {
+        TranslateDomNode(child.GetIfDict(), handles);
+      }
     }
   }
 }
@@ -101,32 +183,85 @@ std::optional<std::string> HandleTable::RealFor(std::string_view handle) const {
   return it->second;
 }
 
-void HandleTable::Learn(const base::Value& value) {
-  if (const base::DictValue* dict = value.GetIfDict()) {
-    for (const auto [key, child] : *dict) {
-      if (IsLearnedKey(key) && child.is_string() &&
-          !child.GetString().empty()) {
-        HandleFor(child.GetString());
-      } else {
-        Learn(child);
+std::optional<std::string> HandleTable::KnownHandleFor(
+    std::string_view real) const {
+  auto it = to_handle_.find(real);
+  if (it == to_handle_.end()) {
+    return std::nullopt;
+  }
+  return it->second;
+}
+
+bool TranslateParams(std::string_view method,
+                     bool browser_level,
+                     base::DictValue& params,
+                     const HandleTable& handles) {
+  if (browser_level) {
+    if (method == "Target.attachToTarget" || method == "Target.closeTarget" ||
+        method == "Target.activateTarget" ||
+        method == "Target.detachFromTarget") {
+      MapIfHandle(params, "sessionId", handles);
+      return MapTarget(params, "targetId", handles);
+    }
+    return true;
+  }
+  if (method == "Target.getTargetInfo") {
+    return MapTarget(params, "targetId", handles);
+  }
+  if (HasFrameParam(method)) {
+    MapIfHandle(params, "frameId", handles);
+  }
+  return true;
+}
+
+void TranslateResult(std::string_view method,
+                     bool browser_level,
+                     base::DictValue& result,
+                     HandleTable& handles) {
+  if (browser_level) {
+    if (method == "Target.getTargets") {
+      if (base::ListValue* infos = result.FindList("targetInfos")) {
+        for (base::Value& info : *infos) {
+          TranslateTargetInfo(info.GetIfDict(), handles);
+        }
       }
+    } else if (method == "Target.createTarget") {
+      Mint(result, "targetId", handles);
+    } else if (method == "Target.attachToTarget") {
+      Mint(result, "sessionId", handles);
     }
     return;
   }
-  if (const base::ListValue* list = value.GetIfList()) {
-    for (const base::Value& child : *list) {
-      Learn(child);
+  if (method == "Target.getTargetInfo") {
+    TranslateTargetInfo(result.FindDict("targetInfo"), handles);
+  } else if (method == "Page.getFrameTree" ||
+             method == "Page.getResourceTree") {
+    TranslateFrameTree(result.FindDict("frameTree"), handles);
+  } else if (method == "Page.navigate") {
+    Alias(result, "frameId", handles);
+  } else if (method == "DOM.getDocument") {
+    TranslateDomNode(result.FindDict("root"), handles);
+  } else if (method == "DOM.describeNode") {
+    TranslateDomNode(result.FindDict("node"), handles);
+  } else if (method == "DOM.getFlattenedDocument") {
+    if (base::ListValue* nodes = result.FindList("nodes")) {
+      for (base::Value& node : *nodes) {
+        TranslateDomNode(node.GetIfDict(), handles);
+      }
+    }
+  } else if (base::StartsWith(method, "Accessibility.")) {
+    // AXNode.frameId, on every accessibility method that returns nodes.
+    if (base::DictValue* node = result.FindDict("node")) {
+      Alias(*node, "frameId", handles);
+    }
+    if (base::ListValue* nodes = result.FindList("nodes")) {
+      for (base::Value& node : *nodes) {
+        if (base::DictValue* dict = node.GetIfDict()) {
+          Alias(*dict, "frameId", handles);
+        }
+      }
     }
   }
-}
-
-void HandleTable::ToHandles(base::Value& value) {
-  Learn(value);
-  Rewrite(value, to_handle_);
-}
-
-void HandleTable::ToReal(base::Value& value) const {
-  Rewrite(value, to_real_);
 }
 
 TunnelCommand::TunnelCommand() = default;
@@ -190,19 +325,24 @@ base::expected<TunnelCommand, std::string_view> ParseTunnelCommand(
   return command;
 }
 
-base::Value ShapeCommandReply(base::DictValue reply, HandleTable& handles) {
+base::Value ShapeCommandReply(std::string_view method,
+                              bool browser_level,
+                              base::DictValue reply,
+                              HandleTable& handles) {
   base::DictValue shaped;
   shaped.Set("id", 1);
   if (std::optional<base::Value> error = reply.Extract("error")) {
     shaped.Set("error", std::move(*error));
-  } else if (std::optional<base::Value> result = reply.Extract("result")) {
-    shaped.Set("result", std::move(*result));
   } else {
-    shaped.Set("result", base::DictValue());
+    std::optional<base::Value> result = reply.Extract("result");
+    base::DictValue dict;
+    if (result && result->is_dict()) {
+      dict = std::move(*result).TakeDict();
+    }
+    TranslateResult(method, browser_level, dict, handles);
+    shaped.Set("result", std::move(dict));
   }
-  base::Value value(std::move(shaped));
-  handles.ToHandles(value);
-  return value;
+  return base::Value(std::move(shaped));
 }
 
 base::Value UnknownTargetReply() {

@@ -1372,6 +1372,32 @@ void AutomationSession::ReplyControl(
 void AutomationSession::OnClientReadEnded() {
   client_gone_ = true;
   LeaveControlSessions();
+  // Everything the Edge worker sent before its EOF is handled by now, so
+  // lanes still held were not ended in order.
+  EndEdgeLanes();
+}
+
+void AutomationSession::OnConnectionLost() {
+  EndEdgeLanes();
+}
+
+void AutomationSession::EndEdgeLanes() {
+  if (!edge_control_ || edge_lanes_.empty()) {
+    return;
+  }
+  // The client is gone; what CloseLane and RevokeLane answer goes nowhere.
+  send_ = base::BindRepeating([](std::string) { return true; });
+  const std::set<std::string> lanes = std::move(edge_lanes_);
+  edge_lanes_.clear();
+  for (const std::string& lane : lanes) {
+    base::DictValue close;
+    close.Set("lane", lane);
+    close.Set("keepTabs", false);
+    CloseLane(next_internal_id_--, close);
+    base::DictValue revoke;
+    revoke.Set("lane", lane);
+    RevokeLane(next_internal_id_--, revoke);
+  }
 }
 
 bool AutomationSession::SendControlEvent(std::string_view method,

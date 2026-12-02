@@ -192,6 +192,11 @@ class AutomationSession : public TabChannelClient, public LaneTraceSink {
   // read still go out while the connection drains, but the client is gone:
   // it is no longer a recipient of control events (contract v1 §9.3).
   void OnClientReadEnded();
+  // The connection is going away while the browser runs (read error, write
+  // failure, or the end of the drain after EOF); not called at server
+  // shutdown. The Edge worker's private control connection then ends every
+  // Edge lane it still holds, as an orderly teardown would (Gap 5, X3 r1 I5).
+  void OnConnectionLost();
   const std::optional<std::string>& lane() const { return lane_; }
 
   // Sends a browser-to-Magician event. Only on a Magician control
@@ -289,6 +294,11 @@ class AutomationSession : public TabChannelClient, public LaneTraceSink {
   // granted, and has no other control method.
   bool ControlMayAct(BrowserLevelAction action,
                      const base::DictValue& params) const;
+  // For the Edge control connection whose client is gone: a control
+  // closeLane (keepTabs false: close what the lane opened, end the run, and
+  // with Gap 2 cut its scoped sessions), then revokeLane, for each lane it
+  // still holds. Replies go nowhere.
+  void EndEdgeLanes();
   void HandleBrowserLevel(int id,
                           const std::string& method,
                           const base::DictValue& params);

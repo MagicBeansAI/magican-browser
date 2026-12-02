@@ -225,11 +225,21 @@ struct EdgeBrowserControl::Operation {
   // target (a page command, or a browser-level one naming a targetId), else
   // "browser". Calls with different keys run in parallel.
   std::string serial;
-  // A page command: its method and params (real IDs), and the session
-  // attached for it.
+  // A command: its method, whether it goes to a page session, its params
+  // (real IDs, for a page command until its attach comes back), the session
+  // attached for it, and the attach still on its way (0 when none).
   std::string method;
+  bool page = false;
   base::DictValue params;
   std::optional<std::string> session;
+  int attach_rpc = 0;
+};
+
+// A retired operation whose attach is still on its way: it holds its
+// target until the attach resolves or the timer ends the lane.
+struct EdgeBrowserControl::Cleanup {
+  std::string serial;
+  base::OneShotTimer timer;
 };
 
 struct EdgeBrowserControl::Lane {
@@ -251,6 +261,7 @@ struct EdgeBrowserControl::Lane {
   HandleTable handles;
   RateWindow rate{kMaxCallsPerSecond, base::Seconds(1)};
   ReplayCache replays;
+  std::map<uint64_t, std::unique_ptr<Cleanup>> cleanups;
 };
 
 // static
@@ -389,8 +400,10 @@ void EdgeBrowserControl::OnControlHello(std::optional<base::DictValue> reply) {
 void EdgeBrowserControl::OnControlClosed() {
   const bool was_ready = control_ready_;
   control_ready_ = false;
-  // The server's side revoked every lane this endpoint granted when it went
-  // away (AutomationSession's destructor): only local state is left.
+  // The server's side ends every lane this endpoint still held when it went
+  // away: a control closeLane (its tabs close, the run ends, with Gap 2 its
+  // scoped sessions are cut) and a revoke (AutomationSession::EndEdgeLanes,
+  // X3 r1 I5). Only local state is left.
   TearDownAll();
   control_.reset();
   ScheduleControlRetry();
@@ -457,18 +470,18 @@ std::unique_ptr<EdgeBrowserControl::CallHandle> EdgeBrowserControl::Start(
   }
 
   const LaneKey key = KeyFor(engine, invocation);
+  // The epoch fence holds whether or not a lane exists (X3 r1 I1): an
+  // earlier epoch, or a cancelled one, is refused once a later one was
+  // admitted, even through a lane-free `targets`.
+  if (!AdmitEpoch(ExecutionOf(key), key.execution_epoch)) {
+    ReplyLater(answer, std::nullopt, kStaleExecution);
+    return handle;
+  }
   // One lane per execution epoch: a later epoch ends the earlier one's lane
-  // (epoch advance), and an earlier epoch is refused once a later one ran.
+  // (epoch advance).
   std::vector<std::string> superseded;
   for (const auto& [lane_key, lane] : lanes_) {
-    if (!SameExecution(lane_key, key)) {
-      continue;
-    }
-    if (lane_key.execution_epoch > key.execution_epoch) {
-      ReplyLater(answer, std::nullopt, kStaleExecution);
-      return handle;
-    }
-    if (lane_key != key) {
+    if (SameExecution(lane_key, key) && lane_key != key) {
       superseded.push_back(lane->id);
     }
   }
@@ -518,6 +531,69 @@ std::unique_ptr<EdgeBrowserControl::CallHandle> EdgeBrowserControl::Start(
   pending->handle = answer;
   Enqueue(*lane, std::move(pending));
   return handle;
+}
+
+// static
+EdgeBrowserControl::ExecutionKey EdgeBrowserControl::ExecutionOf(
+    const LaneKey& key) {
+  return ExecutionKey{key.engine, key.workspace, key.device, key.execution_id};
+}
+
+void EdgeBrowserControl::TouchEpoch(EpochMark& mark) {
+  mark.touched = ++epoch_touches_;
+  while (epochs_.size() > kMaxExecutions) {
+    auto oldest = std::ranges::min_element(
+        epochs_, {}, [](const auto& entry) { return entry.second.touched; });
+    epochs_.erase(oldest);
+  }
+}
+
+bool EdgeBrowserControl::AdmitEpoch(const ExecutionKey& execution,
+                                    uint64_t epoch) {
+  EpochMark& mark = epochs_[execution];
+  if (epoch < mark.epoch || (epoch == mark.epoch && mark.cancelled)) {
+    return false;
+  }
+  if (epoch > mark.epoch) {
+    mark.epoch = epoch;
+    mark.cancelled = false;
+  }
+  // `mark` stays valid: eviction takes the least recently touched, and this
+  // one was just touched.
+  TouchEpoch(mark);
+  return true;
+}
+
+bool EdgeBrowserControl::EpochCurrent(const LaneKey& key) const {
+  auto it = epochs_.find(ExecutionOf(key));
+  // An evicted mark: the lane still exists, so nothing superseded it.
+  return it == epochs_.end() || (it->second.epoch == key.execution_epoch &&
+                                 !it->second.cancelled);
+}
+
+void EdgeBrowserControl::CancelExecution(std::string_view engine,
+                                         std::string_view workspace,
+                                         std::string_view device,
+                                         std::string_view execution_id,
+                                         uint64_t epoch) {
+  const ExecutionKey execution{std::string(engine), std::string(workspace),
+                               std::string(device), std::string(execution_id)};
+  EpochMark& mark = epochs_[execution];
+  if (epoch >= mark.epoch) {
+    mark.epoch = epoch;
+    mark.cancelled = true;
+  }
+  TouchEpoch(mark);
+  std::vector<std::string> ended;
+  for (const auto& [lane_key, lane] : lanes_) {
+    if (ExecutionOf(lane_key) == execution &&
+        lane_key.execution_epoch <= epoch) {
+      ended.push_back(lane->id);
+    }
+  }
+  for (std::string& lane_id : ended) {
+    TearDown(std::move(lane_id), kLaneClosed);
+  }
 }
 
 void EdgeBrowserControl::TearDownAll() {
@@ -754,16 +830,27 @@ void EdgeBrowserControl::Execute(Lane& lane, Operation& operation) {
     Finish(lane_id, id, std::nullopt, command.error());
     return;
   }
-  // Handles in, real IDs out to the session. A handle of another lane, or a
-  // real ID the remote never had, names nothing this lane owns.
-  base::Value params(std::move(command->params));
-  lane.handles.ToReal(params);
+  // Handles in, real IDs out to the session, in the protocol's routing
+  // fields only. A handle of another lane, or a real ID the remote never
+  // had, names nothing this lane owns.
+  operation.method = command->method;
+  operation.page = command->page;
+  if (!TranslateParams(command->method, !command->page, command->params,
+                       lane.handles)) {
+    Finish(lane_id, id, UnknownTargetReply(), {});
+    return;
+  }
   if (!command->page) {
-    SendOnWorker(lane, operation, command->method,
-                 std::move(params).TakeDict(), nullptr,
-                 base::BindOnce(&EdgeBrowserControl::OnBrowserCommand,
-                                weak_factory_.GetWeakPtr(), lane_id, id),
-                 /*forgettable=*/false);
+    const int rpc = SendOnWorker(
+        lane, operation, command->method, std::move(command->params), nullptr,
+        base::BindOnce(&EdgeBrowserControl::OnBrowserCommand,
+                       weak_factory_.GetWeakPtr(), lane_id, id),
+        /*forgettable=*/false);
+    if (command->method == "Target.attachToTarget") {
+      // Its session is detached when the reply comes; the target is held
+      // until then.
+      operation.attach_rpc = rpc;
+    }
     return;
   }
   std::optional<std::string> target = lane.handles.RealFor(command->target);
@@ -771,25 +858,24 @@ void EdgeBrowserControl::Execute(Lane& lane, Operation& operation) {
     Finish(lane_id, id, UnknownTargetReply(), {});
     return;
   }
-  operation.method = command->method;
-  operation.params = std::move(params).TakeDict();
+  operation.params = std::move(command->params);
   base::DictValue attach;
   attach.Set("targetId", *target);
   attach.Set("flatten", true);
-  SendOnWorker(lane, operation, "Target.attachToTarget", std::move(attach),
-               nullptr,
-               base::BindOnce(&EdgeBrowserControl::OnAttached,
-                              weak_factory_.GetWeakPtr(), lane_id, id),
-               /*forgettable=*/false);
+  operation.attach_rpc = SendOnWorker(
+      lane, operation, "Target.attachToTarget", std::move(attach), nullptr,
+      base::BindOnce(&EdgeBrowserControl::OnAttached,
+                     weak_factory_.GetWeakPtr(), lane_id, id),
+      /*forgettable=*/false);
 }
 
-void EdgeBrowserControl::SendOnWorker(Lane& lane,
-                                      Operation& operation,
-                                      std::string_view method,
-                                      base::DictValue params,
-                                      const std::string* session_id,
-                                      RpcReply reply,
-                                      bool forgettable) {
+int EdgeBrowserControl::SendOnWorker(Lane& lane,
+                                     Operation& operation,
+                                     std::string_view method,
+                                     base::DictValue params,
+                                     const std::string* session_id,
+                                     RpcReply reply,
+                                     bool forgettable) {
   // A send that fails closes the endpoint; OnWorkerClosed then ends the lane
   // and answers the call.
   const int rpc = lane.worker ? lane.worker->Call(method, std::move(params),
@@ -798,6 +884,7 @@ void EdgeBrowserControl::SendOnWorker(Lane& lane,
   if (rpc && forgettable) {
     operation.pending_rpcs.push_back(rpc);
   }
+  return rpc;
 }
 
 void EdgeBrowserControl::OnTargets(std::string lane_id,
@@ -823,14 +910,23 @@ void EdgeBrowserControl::OnBrowserCommand(
   // Target.attachToTarget at the browser level: the session ends with the
   // command, as it did when the legacy per-command connection closed. Done
   // even when the call already ended, so no attachment is left behind.
-  if (const std::string* session =
-          reply->FindStringByDottedPath("result.sessionId")) {
-    DetachSession(*lane, *session);
-  }
-  if (!Running(*lane, operation)) {
+  const std::string* session =
+      reply->FindStringByDottedPath("result.sessionId");
+  if (ResolveCleanup(*lane, operation, session)) {
     return;
   }
-  Finish(lane_id, operation, ShapeCommandReply(std::move(*reply), lane->handles),
+  if (session) {
+    DetachSession(*lane, *session);
+  }
+  Operation* running = Running(*lane, operation);
+  if (!running) {
+    return;
+  }
+  running->attach_rpc = 0;
+  const std::string method = running->method;
+  Finish(lane_id, operation,
+         ShapeCommandReply(method, /*browser_level=*/true, std::move(*reply),
+                           lane->handles),
          {});
 }
 
@@ -843,22 +939,41 @@ void EdgeBrowserControl::OnAttached(std::string lane_id,
   }
   const std::string* session =
       reply->FindStringByDottedPath("result.sessionId");
+  // The call ended while the attach was on its way: its session is detached
+  // before its target is free again.
+  if (ResolveCleanup(*lane, operation, session)) {
+    return;
+  }
   Operation* running = Running(*lane, operation);
   if (!running) {
-    // The call ended while the attach was on its way.
     if (session) {
       DetachSession(*lane, *session);
     }
     return;
   }
+  running->attach_rpc = 0;
   if (!session) {
     // The attach's own refusal, as a local lane would see it (not owned,
     // run ended, under user control, gone).
+    const std::string method = running->method;
     Finish(lane_id, operation,
-           ShapeCommandReply(std::move(*reply), lane->handles), {});
+           ShapeCommandReply(method, /*browser_level=*/false,
+                             std::move(*reply), lane->handles),
+           {});
     return;
   }
   running->session = *session;
+  // Re-checked here, not only when the attach went out (X3 r1 I3): a reply
+  // handled after the call's deadline, or after its epoch was superseded or
+  // cancelled, sends nothing. Finish detaches the session.
+  if (running->deadline_ms <= UnixMillis()) {
+    Finish(lane_id, operation, std::nullopt, kDeadlineExceeded);
+    return;
+  }
+  if (!EpochCurrent(lane->key)) {
+    Finish(lane_id, operation, std::nullopt, kStaleExecution);
+    return;
+  }
   SendOnWorker(*lane, *running, running->method, std::move(running->params),
                &*running->session,
                base::BindOnce(&EdgeBrowserControl::OnPageCommand,
@@ -874,7 +989,10 @@ void EdgeBrowserControl::OnPageCommand(std::string lane_id,
     return;
   }
   // Finish detaches the command's session.
-  Finish(lane_id, operation, ShapeCommandReply(std::move(*reply), lane->handles),
+  const std::string method = Running(*lane, operation)->method;
+  Finish(lane_id, operation,
+         ShapeCommandReply(method, /*browser_level=*/false, std::move(*reply),
+                           lane->handles),
          {});
 }
 
@@ -889,17 +1007,59 @@ void EdgeBrowserControl::DetachSession(Lane& lane,
                     base::DoNothing());
 }
 
-void EdgeBrowserControl::ReleaseOperation(Lane& lane, Operation& operation) {
+void EdgeBrowserControl::Retire(Lane& lane,
+                                std::unique_ptr<Operation> operation) {
   if (lane.worker) {
-    for (int rpc : operation.pending_rpcs) {
+    for (int rpc : operation->pending_rpcs) {
       lane.worker->Forget(rpc);
     }
   }
-  operation.pending_rpcs.clear();
-  if (operation.session) {
-    DetachSession(lane, *operation.session);
-    operation.session.reset();
+  if (operation->session) {
+    DetachSession(lane, *operation->session);
   }
+  if (operation->attach_rpc) {
+    // Its attach may still create a session on the target: hold the target
+    // until that session is detached (X3 r1 I2).
+    auto cleanup = std::make_unique<Cleanup>();
+    cleanup->serial = operation->serial;
+    cleanup->timer.Start(
+        FROM_HERE, kAttachCleanupTimeout,
+        base::BindOnce(&EdgeBrowserControl::OnCleanupTimeout,
+                       weak_factory_.GetWeakPtr(), lane.id, operation->id));
+    lane.cleanups[operation->id] = std::move(cleanup);
+  } else {
+    lane.busy.erase(operation->serial);
+  }
+  PumpSoon(lane.id);
+}
+
+bool EdgeBrowserControl::ResolveCleanup(Lane& lane,
+                                        uint64_t operation,
+                                        const std::string* session) {
+  auto it = lane.cleanups.find(operation);
+  if (it == lane.cleanups.end()) {
+    return false;
+  }
+  // The detach goes out before the target is free, so the next call's
+  // attach follows it on the scoped connection.
+  if (session) {
+    DetachSession(lane, *session);
+  }
+  lane.busy.erase(it->second->serial);
+  lane.cleanups.erase(it);
+  PumpSoon(lane.id);
+  return true;
+}
+
+void EdgeBrowserControl::OnCleanupTimeout(std::string lane_id,
+                                          uint64_t operation) {
+  Lane* lane = FindLaneById(lane_id);
+  if (!lane || !lane->cleanups.contains(operation)) {
+    return;
+  }
+  // The scoped connection never answered the attach: its session cannot be
+  // named, so the lane ends, which closes every session it has.
+  TearDown(std::move(lane_id), kLaneClosed);
 }
 
 // static
@@ -930,15 +1090,13 @@ void EdgeBrowserControl::Finish(const std::string& lane_id,
   }
   std::unique_ptr<Operation> finished = std::move(it->second);
   lane->running.erase(it);
-  lane->busy.erase(finished->serial);
   operation_lanes_.erase(operation);
-  ReleaseOperation(*lane, *finished);
   if (payload && error_code.empty()) {
     lane->replays.Store(finished->idempotency_key, finished->operation,
                         finished->payload_json, *payload);
   }
   ReplyLater(finished->handle, std::move(payload), error_code);
-  PumpSoon(lane_id);
+  Retire(*lane, std::move(finished));
 }
 
 void EdgeBrowserControl::DropOperation(uint64_t operation) {
@@ -955,10 +1113,9 @@ void EdgeBrowserControl::DropOperation(uint64_t operation) {
   if (auto it = lane->running.find(operation); it != lane->running.end()) {
     // The call was cancelled or erased: it fails alone, its late reply is
     // dropped and its session detached. The lane stays (C1 19:50).
-    ReleaseOperation(*lane, *it->second);
-    lane->busy.erase(it->second->serial);
+    std::unique_ptr<Operation> dropped = std::move(it->second);
     lane->running.erase(it);
-    PumpSoon(lane_id);
+    Retire(*lane, std::move(dropped));
     return;
   }
   std::erase_if(lane->queue, [operation](const auto& waiting) {

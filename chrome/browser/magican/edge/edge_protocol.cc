@@ -141,6 +141,23 @@ std::optional<Cancellation> DecodeCancellation(const base::DictValue& body) {
   return Cancellation{*session, static_cast<uint64_t>(*generation), *request};
 }
 
+std::optional<ExecutionCancellation> DecodeExecutionCancellation(
+    const base::DictValue& body) {
+  const std::string* session = Identifier(body, "session_id");
+  auto generation = PositiveInteger(body, "session_generation");
+  const std::string* workspace = Identifier(body, "workspace_id");
+  const std::string* device = Identifier(body, "device_id");
+  const std::string* execution = Identifier(body, "execution_id");
+  auto epoch = PositiveInteger(body, "execution_epoch");
+  if (body.size() != 6 || !session || !generation || !workspace || !device ||
+      !execution || !epoch) {
+    return std::nullopt;
+  }
+  return ExecutionCancellation{*session,   static_cast<uint64_t>(*generation),
+                               *workspace, *device,
+                               *execution, static_cast<uint64_t>(*epoch)};
+}
+
 base::ListValue EncodeCapabilities(
     const std::vector<Capability>& capabilities) {
   base::ListValue list;
@@ -202,6 +219,9 @@ std::optional<ServerMessage> DecodeServerMessage(std::string_view json,
   }
   if (*type == "cancel") {
     return DecodeCancellation(*body);
+  }
+  if (*type == "execution_cancel") {
+    return DecodeExecutionCancellation(*body);
   }
   return std::nullopt;
 }

@@ -25,7 +25,9 @@ namespace magican::edge {
 
 // Lane-relative handles for the real DevTools target and session IDs a lane
 // sees. The remote engine only ever gets handles; a handle means nothing in
-// another lane or after the lane ends.
+// another lane or after the lane ends. IDs enter only from protocol-defined
+// routing fields (TranslateResult, ShapeTargets), never from page data, so
+// page payloads can neither mint nor evict handles (X3 r1 I4).
 class HandleTable {
  public:
   // At most this many IDs per lane; past it the oldest handle is forgotten
@@ -42,21 +44,12 @@ class HandleTable {
   // The real ID behind `handle`, if it is one of this table's.
   std::optional<std::string> RealFor(std::string_view handle) const;
 
-  // Outbound: learns the IDs under the keys "targetId", "openerId" and
-  // "sessionId" at any depth, then replaces every string that is exactly a
-  // known real ID with its handle (so a main frame's frameId, which equals
-  // its target ID, becomes the same handle).
-  void ToHandles(base::Value& value);
-  // Inbound: replaces every string that is exactly one of this table's
-  // handles with its real ID. Other strings, a foreign lane's handles
-  // included, stay as they are and name nothing the lane owns.
-  void ToReal(base::Value& value) const;
+  // The handle already minted for `real`, without minting one.
+  std::optional<std::string> KnownHandleFor(std::string_view real) const;
 
   size_t size() const { return to_handle_.size(); }
 
  private:
-  void Learn(const base::Value& value);
-
   std::map<std::string, std::string, std::less<>> to_handle_;
   std::map<std::string, std::string, std::less<>> to_real_;
   // Real IDs, oldest first, for the cap.
@@ -82,9 +75,35 @@ struct TunnelCommand {
 base::expected<TunnelCommand, std::string_view> ParseTunnelCommand(
     const base::Value& payload);
 
+// Schema-directed translation (X3 r1 I4): only routing fields CDP defines
+// for `method` are touched, never page-authored data (Runtime.evaluate and
+// callFunctionOn results, expressions, arguments).
+//
+// Inbound, the browser-level Target.attachToTarget, closeTarget,
+// activateTarget and detachFromTarget `targetId` must be one of this lane's
+// handles (false otherwise: the call names nothing the lane owns), and their
+// `sessionId` maps back when it is one. On a page session, a `frameId`
+// param of the frame methods that equals a target handle (a main frame's ID
+// is its target's) maps back; other frame IDs pass as they are.
+bool TranslateParams(std::string_view method,
+                     bool browser_level,
+                     base::DictValue& params,
+                     const HandleTable& handles);
+// Outbound: the Target methods' targetId, openerId and sessionId fields
+// become handles (minted); frame ID fields of frame trees, navigation, DOM
+// nodes and accessibility nodes that equal a known target become its handle.
+void TranslateResult(std::string_view method,
+                     bool browser_level,
+                     base::DictValue& result,
+                     HandleTable& handles);
+
 // The legacy `command` result: the CDP reply as {id: 1, result | error},
-// without the session's sessionId, IDs replaced by handles.
-base::Value ShapeCommandReply(base::DictValue reply, HandleTable& handles);
+// without the session's sessionId, its routing fields translated
+// (TranslateResult). An error passes as it is.
+base::Value ShapeCommandReply(std::string_view method,
+                              bool browser_level,
+                              base::DictValue reply,
+                              HandleTable& handles);
 // What a local lane gets for a target it does not own, for a handle that
 // names none of this lane's targets.
 base::Value UnknownTargetReply();

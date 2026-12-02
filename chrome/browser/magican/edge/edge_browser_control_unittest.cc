@@ -429,6 +429,71 @@ TEST_F(MagicanEdgeBrowserControlTest, LateGrantOfAnEndedLaneOpensNothing) {
   EXPECT_EQ(EdgeBrowserControl::kLaneClosed, first.error);
 }
 
+// X3 r1 I1: the epoch fence holds without a lane: a newer epoch seen only
+// through a lane-free `targets` still refuses the older one, and the fence
+// outlives the lanes.
+TEST_F(MagicanEdgeBrowserControlTest, EpochFenceHoldsWithoutALane) {
+  MakeReady();
+  CallResult listed;
+  auto list_handle = Start(MakeInvocation("targets", "run-1", 2), listed);
+  CallResult stale;
+  auto stale_handle = Start(MakeInvocation("command", "run-1", 1), stale);
+  tasks_.RunUntilIdle();
+  EXPECT_TRUE(listed.error.empty());
+  EXPECT_EQ(EdgeBrowserControl::kStaleExecution, stale.error);
+  EXPECT_TRUE(
+      state_.Last(InternalRole::kEdgeControl)->Sent("Magican.grantLane").empty());
+
+  // A lane of epoch 3 that then ends (here, the session resets) leaves the
+  // fence at 3.
+  CallResult third;
+  auto third_handle = Start(MakeInvocation("command", "run-1", 3), third);
+  EXPECT_EQ(1u, control_->lane_count_for_testing());
+  control_->Deactivate();
+  MakeReady();
+  CallResult older;
+  auto older_handle = Start(MakeInvocation("command", "run-1", 2), older);
+  tasks_.RunUntilIdle();
+  EXPECT_EQ(EdgeBrowserControl::kStaleExecution, older.error);
+  EXPECT_EQ(0u, control_->lane_count_for_testing());
+}
+
+// X3 r1 I6: the server's execution_cancel ends that execution's lane and
+// refuses its epoch afterwards; a later epoch is a new run.
+TEST_F(MagicanEdgeBrowserControlTest, ExecutionCancelEndsTheLaneAndFences) {
+  MakeReady();
+  CallResult running;
+  auto running_handle = Start(MakeInvocation("command", "run-1", 1), running);
+  CallResult other;
+  auto other_handle = Start(MakeInvocation("command", "run-2", 1), other);
+  const std::string other_lane = LastGrantedLane();
+  ASSERT_EQ(2u, control_->lane_count_for_testing());
+
+  control_->CancelExecution(kEngine, "desk", "device", "run-1", 1);
+  EXPECT_EQ(1u, control_->lane_count_for_testing());
+  EndpointRecord* control = state_.Last(InternalRole::kEdgeControl);
+  ASSERT_EQ(1u, control->Sent("Magican.revokeLane").size());
+  EXPECT_NE(other_lane, *control->Sent("Magican.revokeLane")[0]
+                             ->FindStringByDottedPath("params.lane"));
+  tasks_.RunUntilIdle();
+  EXPECT_EQ(EdgeBrowserControl::kLaneClosed, running.error);
+  EXPECT_FALSE(other.done);
+
+  CallResult again;
+  auto again_handle = Start(MakeInvocation("command", "run-1", 1), again);
+  tasks_.RunUntilIdle();
+  EXPECT_EQ(EdgeBrowserControl::kStaleExecution, again.error);
+  CallResult next;
+  auto next_handle = Start(MakeInvocation("command", "run-1", 2), next);
+  EXPECT_EQ(2u, control_->lane_count_for_testing());
+
+  // Another device's or engine's cancel touches nothing here.
+  control_->CancelExecution(kEngine, "desk", "device-two", "run-2", 1);
+  control_->CancelExecution("https://other.example/", "desk", "device",
+                            "run-2", 1);
+  EXPECT_EQ(2u, control_->lane_count_for_testing());
+}
+
 TEST_F(MagicanEdgeBrowserControlTest, ExpiryEndsTheLaneAfterOneLease) {
   MakeReady();
   CallResult result;
@@ -863,6 +928,102 @@ TEST_F(MagicanEdgeBrowserTunnelTest, CancelledCallDetachesOnlyItsSession) {
       next);
   tasks_.RunUntilIdle();
   EXPECT_EQ(2u, worker_->Sent("Target.attachToTarget").size());
+}
+
+// X3 r1 I2: a call cancelled while its attach is on its way keeps its target
+// until that attach resolves and its session is detached; only then may the
+// next call on the target attach.
+TEST_F(MagicanEdgeBrowserTunnelTest, CancelledAttachHoldsTheTargetUntilClean) {
+  auto reload = [&](std::string_view key) {
+    return Command(base::StrCat({R"({"target":"page","target_id":")", target_,
+                                 R"(","method":"Page.reload"})"}),
+                   key);
+  };
+  CallResult first;
+  auto first_handle = Start(reload("first"), first);
+  tasks_.RunUntilIdle();
+  ASSERT_EQ(1u, worker_->Sent("Target.attachToTarget").size());
+  first_handle.reset();
+
+  CallResult second;
+  auto second_handle = Start(reload("second"), second);
+  tasks_.RunUntilIdle();
+  EXPECT_EQ(1u, worker_->Sent("Target.attachToTarget").size());
+
+  worker_->AnswerMessage(worker_->Sent("Target.attachToTarget")[0],
+                         Result(R"({"sessionId":"S-LATE"})"));
+  const size_t detach_at = worker_->sent.size() - 1;
+  EXPECT_EQ("Target.detachFromTarget",
+            *worker_->sent[detach_at].FindString("method"));
+  EXPECT_EQ("S-LATE",
+            *worker_->sent[detach_at].FindStringByDottedPath("params.sessionId"));
+  tasks_.RunUntilIdle();
+  // The next attach follows the detach.
+  ASSERT_EQ(2u, worker_->Sent("Target.attachToTarget").size());
+  EXPECT_EQ("Target.attachToTarget",
+            *worker_->sent[detach_at + 1].FindString("method"));
+  EXPECT_TRUE(worker_->Sent("Page.reload").empty());
+  EXPECT_EQ(1u, control_->lane_count_for_testing());
+}
+
+// X3 r1 I2: an attach that never answers cannot hold the target forever: the
+// lane ends, which closes every session it has.
+TEST_F(MagicanEdgeBrowserTunnelTest, UnansweredCancelledAttachEndsTheLane) {
+  CallResult result;
+  auto handle = Start(Command(base::StrCat({R"({"target":"page","target_id":")",
+                                            target_,
+                                            R"(","method":"Page.reload"})"}),
+                              "stuck"),
+                      result);
+  tasks_.RunUntilIdle();
+  handle.reset();
+  tasks_.FastForwardBy(EdgeBrowserControl::kAttachCleanupTimeout -
+                       base::Milliseconds(1));
+  EXPECT_EQ(1u, control_->lane_count_for_testing());
+  tasks_.FastForwardBy(base::Milliseconds(1));
+  EXPECT_EQ(0u, control_->lane_count_for_testing());
+}
+
+// X3 r1 I3: an attach reply handled after the call's deadline, with the
+// deadline timer still pending, sends no command; its session is detached.
+TEST_F(MagicanEdgeBrowserTunnelTest, AttachAfterTheDeadlineSendsNothing) {
+  CallResult result;
+  auto handle = Start(Command(base::StrCat({R"({"target":"page","target_id":")",
+                                            target_,
+                                            R"(","method":"Page.reload"})"}),
+                              "late"),
+                      result);
+  tasks_.RunUntilIdle();
+  // The wall clock passes the deadline; no task runs.
+  tasks_.AdvanceClock(base::Seconds(31));
+  worker_->Answer("Target.attachToTarget", Result(R"({"sessionId":"S-D"})"));
+  EXPECT_TRUE(worker_->Sent("Page.reload").empty());
+  ASSERT_TRUE(worker_->FindSent("Target.detachFromTarget", "params.sessionId",
+                                "S-D"));
+  tasks_.RunUntilIdle();
+  EXPECT_EQ(kDeadlineExceeded, result.error);
+}
+
+// X3 r1 I4: a by-value page result keeps its own targetId and sessionId.
+TEST_F(MagicanEdgeBrowserTunnelTest, PageDataIsNotTranslated) {
+  CallResult result;
+  auto handle = Start(Command(base::StrCat(
+                          {R"({"target":"page","target_id":")", target_,
+                           R"(","method":"Runtime.evaluate","params":)",
+                           R"({"expression":")", target_, R"("}})"}),
+                          "data"),
+                      result);
+  tasks_.RunUntilIdle();
+  worker_->Answer("Target.attachToTarget", Result(R"({"sessionId":"S-V"})"));
+  EXPECT_EQ(target_, *worker_->Sent("Runtime.evaluate")[0]
+                          ->FindStringByDottedPath("params.expression"));
+  worker_->Answer("Runtime.evaluate",
+                  Result(R"({"result":{"type":"object","value":)"
+                         R"({"targetId":"REAL-1","sessionId":"S-V"}}})"));
+  tasks_.RunUntilIdle();
+  ASSERT_TRUE(result.payload);
+  EXPECT_EQ("REAL-1", *result.payload->GetDict().FindStringByDottedPath(
+                          "result.result.value.targetId"));
 }
 
 // Gap 5 readiness: the advertised descriptor keeps the legacy operations and

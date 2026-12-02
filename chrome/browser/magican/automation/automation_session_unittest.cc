@@ -2695,6 +2695,48 @@ TEST_F(MagicanAutomationSessionTest, EdgeControlRevokesItsLanesWhenItCloses) {
   EXPECT_TRUE(host_.registry().IsGranted("thread-1"));
 }
 
+// Gap 5 (X3 r1 I5): losing the Edge worker's control connection while the
+// browser runs ends its lanes as an orderly teardown would: the tabs they
+// opened close, the run ends, and the grant goes. Nothing is answered.
+TEST_F(MagicanAutomationSessionTest, EdgeControlLossClosesAndRevokesItsLanes) {
+  for (const bool eof : {false, true}) {
+    CreateSession(PeerIdentity::Internal(InternalRole::kEdgeControl));
+    Hello("magician", "null");
+    const std::string lane = eof ? "magican-edge:eof" : "magican-edge:lost";
+    ASSERT_TRUE(Call(base::StrCat({R"({"id":1,"method":"Magican.grantLane",)",
+                                   R"("params":{"lane":")", lane, R"("}})"}))
+                    .FindStringByDottedPath("result.token"));
+    const TabKey tab = eof ? 8 : 7;
+    host_.AddTab(tab, "https://example.com/");
+    ASSERT_TRUE(host_.registry().Own(lane, tab));
+    host_.closed_tabs.clear();
+    received_.clear();
+    if (eof) {
+      session_->OnClientReadEnded();
+    } else {
+      session_->OnConnectionLost();
+    }
+    EXPECT_EQ(std::vector<TabKey>{tab}, host_.closed_tabs);
+    EXPECT_FALSE(host_.registry().IsGranted(lane));
+    EXPECT_FALSE(host_.registry().RunIsOpen(lane));
+    EXPECT_TRUE(received_.empty());
+    // Once only.
+    session_->OnConnectionLost();
+    EXPECT_EQ(1u, host_.closed_tabs.size());
+  }
+}
+
+// A public control connection's loss changes nothing for lanes.
+TEST_F(MagicanAutomationSessionTest, MagicianControlLossLeavesLanes) {
+  CreateSession(PeerIdentity::Verified("com.magicbeans.magician"));
+  Hello("magician", "null");
+  ASSERT_TRUE(Call(R"({"id":1,"method":"Magican.grantLane",)"
+                   R"("params":{"lane":"thread-1"}})")
+                  .FindStringByDottedPath("result.token"));
+  session_->OnConnectionLost();
+  EXPECT_TRUE(host_.registry().IsGranted("thread-1"));
+}
+
 // Gap 5: Magician's own control connection never reaches an Edge lane, so
 // an Edge lane's token never leaves the browser.
 TEST_F(MagicanAutomationSessionTest, MagicianControlNeverReachesEdgeLanes) {

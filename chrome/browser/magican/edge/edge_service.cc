@@ -280,6 +280,23 @@ void EdgeService::OnMessage(std::vector<uint8_t> frame) {
     }
   } else if (auto* invoke = std::get_if<Invocation>(&*message)) {
     OnInvoke(std::move(*invoke));
+  } else if (const auto* execution =
+                 std::get_if<ExecutionCancellation>(&*message)) {
+    // Bound to this connection, workspace and device; anything else is a
+    // protocol violation.
+    if (execution->session_id != session_->id ||
+        execution->session_generation != session_->generation ||
+        execution->workspace_id != profile_->workspace ||
+        execution->device_id != profile_->device_id) {
+      Disconnect();
+      return;
+    }
+    if (browser_control_) {
+      browser_control_->CancelExecution(
+          configuration_->origin.spec(), execution->workspace_id,
+          execution->device_id, execution->execution_id,
+          execution->execution_epoch);
+    }
   } else {
     const auto& cancel = std::get<Cancellation>(*message);
     if (cancel.session_id == session_->id &&

@@ -128,6 +128,42 @@ TEST(EdgeProtocolTest, StaleLegacyBrowserInvocationIsNeverDispatched) {
   EXPECT_FALSE(CanDispatch(*invoke, session, "desktop", "workspace", native));
 }
 
+// Gap 5 (X3 r1 I6): the server's execution_cancel.
+TEST(EdgeProtocolTest, DecodesExecutionCancelStrictly) {
+  auto frame = DecodeServerMessage(
+      R"({"type":"execution_cancel","body":{"session_id":"session",
+          "session_generation":3,"workspace_id":"workspace",
+          "device_id":"desktop","execution_id":"execution",
+          "execution_epoch":2}})",
+      1700000000000);
+  ASSERT_TRUE(frame);
+  const auto* cancel = std::get_if<ExecutionCancellation>(&*frame);
+  ASSERT_TRUE(cancel);
+  EXPECT_EQ("session", cancel->session_id);
+  EXPECT_EQ(3u, cancel->session_generation);
+  EXPECT_EQ("workspace", cancel->workspace_id);
+  EXPECT_EQ("desktop", cancel->device_id);
+  EXPECT_EQ("execution", cancel->execution_id);
+  EXPECT_EQ(2u, cancel->execution_epoch);
+
+  for (const char* bad : {
+           // An unknown field.
+           R"({"type":"execution_cancel","body":{"session_id":"s",)"
+           R"("session_generation":3,"workspace_id":"w","device_id":"d",)"
+           R"("execution_id":"e","execution_epoch":2,"reason":"x"}})",
+           // A missing field.
+           R"({"type":"execution_cancel","body":{"session_id":"s",)"
+           R"("session_generation":3,"workspace_id":"w","device_id":"d",)"
+           R"("execution_id":"e"}})",
+           // Epoch zero.
+           R"({"type":"execution_cancel","body":{"session_id":"s",)"
+           R"("session_generation":3,"workspace_id":"w","device_id":"d",)"
+           R"("execution_id":"e","execution_epoch":0}})",
+       }) {
+    EXPECT_FALSE(DecodeServerMessage(bad, 1700000000000)) << bad;
+  }
+}
+
 TEST(EdgeProtocolTest, HeartbeatEncodesLargeTimestampAsAnInteger) {
   const Session session{"session", 3, 1000, 5000, 1};
   const std::string heartbeat = EncodeHeartbeat(session, 1700000000000);

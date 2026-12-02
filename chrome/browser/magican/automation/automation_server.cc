@@ -515,6 +515,10 @@ class AutomationServer::Connection {
   }
 
   void OnClosed() {
+    // A lost connection while the browser runs: the Edge worker's control
+    // connection ends its lanes before it goes (Gap 5). Server shutdown
+    // destroys connections without this.
+    session_->OnConnectionLost();
     // Deletes `this`.
     server_->OnConnectionClosed(this);
   }

@@ -69,7 +69,20 @@ struct Cancellation {
   std::string request_id;
 };
 
-using ServerMessage = std::variant<Session, Invocation, Cancellation>;
+// Gap 5 (C1, X3 r1 I6): the server cancelled an execution. The browser ends
+// that execution's browser.control lanes up to `execution_epoch` and refuses
+// those epochs afterwards. Per-call `cancel` stays as it is.
+struct ExecutionCancellation {
+  std::string session_id;
+  uint64_t session_generation;
+  std::string workspace_id;
+  std::string device_id;
+  std::string execution_id;
+  uint64_t execution_epoch;
+};
+
+using ServerMessage =
+    std::variant<Session, Invocation, Cancellation, ExecutionCancellation>;
 
 // Mirrors runtime-core/src/edge.rs. Credentials and raw frames stay with the
 // transport. The caller logs fixed codes for rejected messages.

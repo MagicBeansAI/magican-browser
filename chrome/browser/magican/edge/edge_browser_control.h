@@ -112,6 +112,11 @@ class EdgeBrowserControl {
   static constexpr size_t kMaxLanes = 8;
   static constexpr size_t kMaxCallsPerLane = 8;
   static constexpr size_t kMaxCallsPerSecond = 30;
+  // Executions whose epoch high-water mark is kept (least recently used
+  // goes first), and how long a cancelled call's pending attach may hold its
+  // target before the lane is ended instead.
+  static constexpr size_t kMaxExecutions = 512;
+  static constexpr base::TimeDelta kAttachCleanupTimeout = base::Seconds(10);
 
   // `readiness_changed` runs whenever IsReady() may have changed. It never
   // runs inside Activate, Deactivate or Start.
@@ -154,12 +159,43 @@ class EdgeBrowserControl {
                                     Reply reply);
   // Ends every lane, answering their waiting calls with kLaneClosed.
   void TearDownAll();
+  // The server's execution_cancel (C1, 2 Dec, X3 r1 I6): ends the lanes of
+  // `execution_id` up to `epoch` on this engine, workspace and device, and
+  // refuses those epochs from now on.
+  void CancelExecution(std::string_view engine,
+                       std::string_view workspace,
+                       std::string_view device,
+                       std::string_view execution_id,
+                       uint64_t epoch);
 
   size_t lane_count_for_testing() const { return lanes_.size(); }
 
  private:
   struct Operation;
   struct Lane;
+  struct Cleanup;
+  // The epoch fence (X3 r1 I1): per execution, independent of lanes.
+  struct ExecutionKey {
+    std::string engine;
+    std::string workspace;
+    std::string device;
+    std::string execution_id;
+    friend auto operator<=>(const ExecutionKey&,
+                            const ExecutionKey&) = default;
+  };
+  struct EpochMark {
+    uint64_t epoch = 0;
+    // The execution was cancelled at `epoch`: that epoch is refused too.
+    bool cancelled = false;
+    uint64_t touched = 0;
+  };
+  static ExecutionKey ExecutionOf(const LaneKey& key);
+  // Admits `epoch` for `execution` and raises its high-water mark. False
+  // for an older epoch, or the cancelled one.
+  bool AdmitEpoch(const ExecutionKey& execution, uint64_t epoch);
+  // Whether `key`'s epoch is still the execution's live one.
+  bool EpochCurrent(const LaneKey& key) const;
+  void TouchEpoch(EpochMark& mark);
   using RpcReply = base::OnceCallback<void(std::optional<base::DictValue>)>;
 
   void OpenControl();
@@ -190,13 +226,14 @@ class EdgeBrowserControl {
   // Sends on the lane's scoped endpoint. A `forgettable` reply is dropped
   // when the operation ends; the others still run, so a session that
   // attached late is detached.
-  void SendOnWorker(Lane& lane,
-                    Operation& operation,
-                    std::string_view method,
-                    base::DictValue params,
-                    const std::string* session_id,
-                    RpcReply reply,
-                    bool forgettable);
+  // Returns the command's id, or 0 when nothing was sent.
+  int SendOnWorker(Lane& lane,
+                   Operation& operation,
+                   std::string_view method,
+                   base::DictValue params,
+                   const std::string* session_id,
+                   RpcReply reply,
+                   bool forgettable);
   void OnTargets(std::string lane_id,
                  uint64_t operation,
                  std::optional<base::DictValue> reply);
@@ -210,8 +247,18 @@ class EdgeBrowserControl {
                      uint64_t operation,
                      std::optional<base::DictValue> reply);
   void DetachSession(Lane& lane, const std::string& session_id);
-  // Drops what `operation` still waits for and detaches its session.
-  void ReleaseOperation(Lane& lane, Operation& operation);
+  // Takes a running operation off `lane`: drops the replies it may drop,
+  // detaches its session, and frees its target. If its attach is still on
+  // its way, the target stays held until the attach resolves (then its
+  // session is detached first) or kAttachCleanupTimeout ends the lane (X3
+  // r1 I2).
+  void Retire(Lane& lane, std::unique_ptr<Operation> operation);
+  // A held attach resolved: detach `session` (if any), then free the target.
+  // False when `operation` holds no cleanup.
+  bool ResolveCleanup(Lane& lane,
+                      uint64_t operation,
+                      const std::string* session);
+  void OnCleanupTimeout(std::string lane_id, uint64_t operation);
   static void OnVersion(base::WeakPtr<CallHandle> answer,
                         std::optional<base::DictValue> reply);
   // A per-call timeout fails only that call (C1 19:50): its late reply is
@@ -242,6 +289,8 @@ class EdgeBrowserControl {
   std::map<LaneKey, std::unique_ptr<Lane>> lanes_;
   // Which lane each waiting or running operation is on.
   std::map<uint64_t, std::string> operation_lanes_;
+  std::map<ExecutionKey, EpochMark> epochs_;
+  uint64_t epoch_touches_ = 0;
   uint64_t next_operation_ = 1;
   base::WeakPtrFactory<EdgeBrowserControl> weak_factory_{this};
 };

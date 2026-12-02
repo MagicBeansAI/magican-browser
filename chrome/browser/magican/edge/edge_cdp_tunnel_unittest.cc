@@ -9,6 +9,7 @@
 
 #include "base/json/json_reader.h"
 #include "base/json/json_writer.h"
+#include "base/strings/strcat.h"
 #include "base/strings/string_number_conversions.h"
 #include "base/strings/string_util.h"
 #include "base/time/time.h"
@@ -46,42 +47,87 @@ TEST(MagicanEdgeCdpTunnelTest, HandlesAreStableOpaqueAndLaneLocal) {
   EXPECT_NE(handle, other.HandleFor("REAL-TARGET-1"));
 }
 
-TEST(MagicanEdgeCdpTunnelTest, OutboundLearnsIdsAndRewritesEveryCopy) {
+TEST(MagicanEdgeCdpTunnelTest, OutboundTranslatesOnlyRoutingFields) {
   HandleTable lane;
-  base::Value reply = Json(R"({"targetInfo":{"targetId":"T1","openerId":"T0"},
-      "sessionId":"S1","frameTree":{"frame":{"id":"T1","parentId":"X"}},
-      "text":"T1 is a prefix, not the whole string"})");
-  lane.ToHandles(reply);
-  const std::string json = ToJson(reply);
-  EXPECT_EQ(std::string::npos, json.find("\"T1\"")) << json;
-  EXPECT_EQ(std::string::npos, json.find("\"T0\"")) << json;
-  EXPECT_EQ(std::string::npos, json.find("\"S1\"")) << json;
-  const std::string target =
-      *reply.GetDict().FindStringByDottedPath("targetInfo.targetId");
-  // The main frame's id is the target id: the same handle.
-  EXPECT_EQ(target,
-            *reply.GetDict().FindStringByDottedPath("frameTree.frame.id"));
-  EXPECT_EQ("X",
-            *reply.GetDict().FindStringByDottedPath("frameTree.frame.parentId"));
-  EXPECT_EQ("T1 is a prefix, not the whole string",
-            *reply.GetDict().FindString("text"));
+  base::DictValue targets = JsonDict(R"({"targetInfos":[
+      {"targetId":"T1","openerId":"T0","type":"page","title":"T1"}]})");
+  TranslateResult("Target.getTargets", /*browser_level=*/true, targets, lane);
+  const std::string target = lane.HandleFor("T1");
+  const base::DictValue& info = targets.FindList("targetInfos")->front().GetDict();
+  EXPECT_EQ(target, *info.FindString("targetId"));
+  EXPECT_EQ(lane.HandleFor("T0"), *info.FindString("openerId"));
+  // A title that happens to equal an ID is page data.
+  EXPECT_EQ("T1", *info.FindString("title"));
+
+  // A main frame's ID is its target's: the same handle. A child frame's ID
+  // is not a target this lane knows, and stays.
+  base::DictValue tree = JsonDict(R"({"frameTree":{"frame":{"id":"T1"},
+      "childFrames":[{"frame":{"id":"F2","parentId":"T1"}}]}})");
+  TranslateResult("Page.getFrameTree", /*browser_level=*/false, tree, lane);
+  EXPECT_EQ(target, *tree.FindStringByDottedPath("frameTree.frame.id"));
+  const base::DictValue& child =
+      tree.FindListByDottedPath("frameTree.childFrames")->front().GetDict();
+  EXPECT_EQ("F2", *child.FindStringByDottedPath("frame.id"));
+  EXPECT_EQ(target, *child.FindStringByDottedPath("frame.parentId"));
 }
 
-TEST(MagicanEdgeCdpTunnelTest, InboundMapsOnlyThisLanesHandles) {
+// X3 r1 I4: page data is never routing data.
+TEST(MagicanEdgeCdpTunnelTest, PageResultsAreNeverRewrittenNorLearned) {
+  HandleTable lane;
+  const std::string target = lane.HandleFor("T1");
+  const size_t before = lane.size();
+  base::Value reply = ShapeCommandReply(
+      "Runtime.evaluate", /*browser_level=*/false,
+      JsonDict(R"({"id":4,"sessionId":"S1","result":{"result":{
+          "type":"object","value":{"targetId":"T1","sessionId":"S9",
+          "openerId":"T7","list":["T1","T1"]}}}})"),
+      lane);
+  EXPECT_EQ(
+      R"({"id":1,"result":{"result":{"type":"object","value":{"list":)"
+      R"(["T1","T1"],"openerId":"T7","sessionId":"S9","targetId":"T1"}}}})",
+      ToJson(reply));
+  EXPECT_EQ(before, lane.size());
+  // Many such records cannot evict the lane's real handles.
+  for (size_t i = 0; i < 2 * HandleTable::kMaxHandles; ++i) {
+    ShapeCommandReply("Runtime.callFunctionOn", /*browser_level=*/false,
+                      JsonDict(base::StrCat(
+                          {R"({"result":{"result":{"value":{"targetId":"X)",
+                           base::NumberToString(i), R"("}}}})"})),
+                      lane);
+  }
+  EXPECT_EQ("T1", lane.RealFor(target));
+}
+
+TEST(MagicanEdgeCdpTunnelTest, InboundMapsOnlyRoutingFieldsToThisLane) {
   HandleTable lane;
   const std::string handle = lane.HandleFor("T1");
   HandleTable other;
   const std::string foreign = other.HandleFor("T9");
-  base::Value params(base::DictValue()
-                         .Set("targetId", handle)
-                         .Set("frameId", handle)
-                         .Set("foreign", foreign)
-                         .Set("expression", "document.title"));
-  lane.ToReal(params);
-  EXPECT_EQ("T1", *params.GetDict().FindString("targetId"));
-  EXPECT_EQ("T1", *params.GetDict().FindString("frameId"));
-  EXPECT_EQ(foreign, *params.GetDict().FindString("foreign"));
-  EXPECT_EQ("document.title", *params.GetDict().FindString("expression"));
+
+  base::DictValue close = base::DictValue().Set("targetId", handle);
+  EXPECT_TRUE(TranslateParams("Target.closeTarget", true, close, lane));
+  EXPECT_EQ("T1", *close.FindString("targetId"));
+  base::DictValue foreign_close = base::DictValue().Set("targetId", foreign);
+  EXPECT_FALSE(
+      TranslateParams("Target.closeTarget", true, foreign_close, lane));
+  base::DictValue real_close = base::DictValue().Set("targetId", "T1");
+  EXPECT_FALSE(TranslateParams("Target.closeTarget", true, real_close, lane));
+
+  base::DictValue navigate =
+      base::DictValue().Set("url", handle).Set("frameId", handle);
+  EXPECT_TRUE(TranslateParams("Page.navigate", false, navigate, lane));
+  EXPECT_EQ("T1", *navigate.FindString("frameId"));
+  EXPECT_EQ(handle, *navigate.FindString("url"));
+
+  // A literal string equal to a handle is page data.
+  base::DictValue evaluate = base::DictValue()
+                                 .Set("expression", handle)
+                                 .Set("frameId", handle)
+                                 .Set("targetId", handle);
+  EXPECT_TRUE(TranslateParams("Runtime.evaluate", false, evaluate, lane));
+  EXPECT_EQ(handle, *evaluate.FindString("expression"));
+  EXPECT_EQ(handle, *evaluate.FindString("frameId"));
+  EXPECT_EQ(handle, *evaluate.FindString("targetId"));
 }
 
 TEST(MagicanEdgeCdpTunnelTest, OldestHandleGoesPastTheCap) {
@@ -150,6 +196,7 @@ TEST(MagicanEdgeCdpTunnelTest, RefusesWhatTheLegacyDispatcherRefused) {
 TEST(MagicanEdgeCdpTunnelTest, ShapesTheCommandReply) {
   HandleTable lane;
   base::Value result = ShapeCommandReply(
+      "Target.createTarget", /*browser_level=*/true,
       JsonDict(R"({"id":42,"sessionId":"S1","result":{"targetId":"T1"}})"),
       lane);
   const base::DictValue& dict = result.GetDict();
@@ -159,6 +206,7 @@ TEST(MagicanEdgeCdpTunnelTest, ShapesTheCommandReply) {
             *dict.FindStringByDottedPath("result.targetId"));
 
   base::Value error = ShapeCommandReply(
+      "Page.crash", /*browser_level=*/false,
       JsonDict(R"({"id":3,"error":{"code":-32601,"message":"method not )"
                R"(allowed: Page.crash"}})"),
       lane);
