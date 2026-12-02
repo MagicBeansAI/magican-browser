@@ -96,7 +96,6 @@ Ezinye izici kungenzeka zingabi khona futhi izinguquko kokuncamelayo ngeke zize 
 <translation id="1862852878885210965">Sesha Ngosesho Lomfanekiso</translation>
 <translation id="187725254325203652">Lesi sandiso sinohlelo olungayilungele ikhompyutha futhi asiphephile. Sisuse ku-Magican ukuze singasakwazi ukubona nokushintsha idatha yakho kumasayithi owavakashelayo, okufaka phakathi ulwazi lwakho lomuntu siqu.</translation>
 <translation id="1880677175115548835">Khetha umbhalo</translation>
-<translation id="1881322772814446296">Ungena ngemvume nge-akhawunti ephethwe futhi unikezele ukuqondiswa kokulawulwa kwayo ngaphezulu kwephrofayela yakho ye-Chromium. Idatha yakho ye-Chromium, efana nezinhlelo zakho zokusebenza, amabhukhimakhi, umlando, amaphasiwedi, nezinye izilungiselelo zizoboshelwa unaphakade ku-<ph name="USER_NAME" />. Uzokwazi ukususa le datha nge-Ideshibhodi yama-Akhawunti we-Google, kodwa ngeke uze ukwazi ukuhlobanisa le datha nenye i-akhawunti. Ungadala ngokukhetha iphrofayela entsha ukuze ugcine idatha yakho ekhona ye-Chromium ihlukile. <ph name="LEARN_MORE" /></translation>
 <translation id="1888162195865980048">I-Magican izovala maduzane futhi isule idatha</translation>
 <translation id="1900969832270057921">Isevisi Yesibuyekezi SeChromium</translation>
 <translation id="1909556262974311462">I-Magican ilayisha kusengaphambili amakhasi okungenzeka uwavakashele, ukuze alayishe ngokushesha lapho uwavakashela</translation>
@@ -104,7 +103,6 @@ Ezinye izici kungenzeka zingabi khona futhi izinguquko kokuncamelayo ngeke zize 
 <translation id="1911573539077611226">Idatha yokuphequlula yalo muntu izosuswa kusukela kule divayisi. Ukuze uphinde uthole idatha, ngena ngemvume ku-Magican njengo-<ph name="USER_EMAIL" />.</translation>
 <translation id="191761646827284370">Enye idatha yakho yeMagican ayikalondolozwa kuGoogle Account. Zama ukulinda imizuzu embalwa ngaphambi kokuphuma ngemvume. Uma uphuma ngemvume manje, le datha izosulwa.</translation>
 <translation id="1929939181775079593">I-Chromium ayiphenduli. Qalisa kabusha manje?</translation>
-<translation id="1933341829955786215">Inhlangano yakho, ebizwa <ph name="MANAGER" />, ifuna ungene ngemvume kuChromium</translation>
 <translation id="193439633299369377">I-ChromiumOS idinga ukuphinda iqaliswe ukuze kusetshenziswe isibuyekezo.</translation>
 <translation id="1953553007165777902">Iyadawuniloda... Kusele imizuzu engu-<ph name="MINUTE" /></translation>
 <translation id="1967121254255860227"><ph name="BEGIN_LINK" />I-Magican ikuxwayisa<ph name="END_LINK" /> mayelana namasayithi angaphephile kanye nokudawunilodiwe</translation>
@@ -115,7 +113,7 @@ Ezinye izici kungenzeka zingabi khona futhi izinguquko kokuncamelayo ngeke zize 
 <translation id="2002366952380740122">Isheshisa amasayithi ngenjini yeMagican V8 kodwa yenza iMagican imelane kancane nokuhlaselwa. Le sethingi livaliwe.</translation>
 <translation id="2012460498425882946">Ungashintsha phakathi kwamaphrofayela we-Magican lapha</translation>
 <translation id="2015148534464240541">Isandiso esithi "<ph name="EXTENSION_NAME" />" sifuna ukuthi ungene ngemvume kuMagican</translation>
-<translation id="2018871115148231588">Uma wabelana ngekhompyutha, abangani nomndeni bangadlulisa amehlo ngokuhlukile baphinde basethe i-Chrome ngendlela abafuna ngayo nje.</translation>
+<translation id="2018871115148231588">Uma wabelana ngekhompyutha, abangani nomndeni bangadlulisa amehlo ngokuhlukile baphinde basethe i-Magican ngendlela abafuna ngayo nje.</translation>
 <translation id="2018879682492276940">Ukufakwa kwehlulekile. Sicela uzame futhi.</translation>
 <translation id="2019966053899407863">Amanye Amaphrofayela e-Magican</translation>
 <translation id="2020291388629198061">Gcina amaphasiwedi akho, amabhukhimakhi, nomlando kuvunyelaniswe ngokuphelele kuwo wonke amadivayisi. Finyelela kalula izakhi ozaziyo nozithandayo ngokubuyekeza ibhrawuza yakho evuleka ngokuzenzakalelayo ibe yiMagican.</translation>
@@ -326,7 +324,6 @@ Ezinye izici kungenzeka zingabi khona futhi izinguquko kokuncamelayo ngeke zize 
 <translation id="4210769814438240775">Lesi sandiso sephula inqubomgomo Yesitolo sewebu se-Chrome, futhi kungenzeka singabi esiphephile. Sisuse ku-Magican ukuze singasakwazi ukubona nokushintsha idatha yakho kumasayithi owavakashelayo, okufaka phakathi ulwazi lwakho lomuntu siqu.</translation>
 <translation id="4222932583846282852">Iyakhansela...</translation>
 <translation id="4224210481850767180">Ukufaka kukhanseliwe.</translation>
-<translation id="4230135487732243613">Xhumanisa idatha yakho ye-Chromium kule akhawunti?</translation>
 <translation id="4242917329356855702">Shintshela kwiphrofayela le-Magican elikhona kakade?</translation>
 <translation id="4263908546473925112">Linka i-Magican namanye amasevisi e-Google ngokwenza ngokomuntu ngamunye nangezinye izinjongo</translation>
 <translation id="4275229485022651840">Phuma Ngemvume ku-Magican</translation>
@@ -360,6 +357,7 @@ Ezinye izici kungenzeka zingabi khona futhi izinguquko kokuncamelayo ngeke zize 
 <translation id="4447409407328223819">Mayelana ne-Chrome Yokuhlola</translation>
 <translation id="4449601474255192624">Ukuze uthole imininingwane oyigcinile nokukumadivayisi akho, ngena ngemvume kuMagican</translation>
 <translation id="4452411302448856297">{0,plural, =1{I-Magican izoqalisa kabusha phakathi kwehora}one{I-Magican izoqalisa kabusha emahoreni angu-#}other{I-Magican izoqalisa kabusha emahoreni angu-#}}</translation>
+<translation id="4471268326612859270">I-Magican ivalwe ngokuzenzekelayo</translation>
 <translation id="4477354830234750612">Ungaqhubeka nokuxoxa Ngemodi ye-AI ngaphandle kokushintsha amathebhu. Ukuze uqalise, ngena ngemvume kuMagican. Uzophinde uthole namaphasiwedi akho nokuningi kuwo wonke amadivayisi akho.</translation>
 <translation id="4480172558381382701">Qhubeka lapho ogcine khona: IMagican ibuyisele amathebhu esikhathi esedlule Ungakuvala lokhu ku-</translation>
 <translation id="449152567931060971">I-Magican ingahlola amaphasiwedi akho lapho uwalondoloza khona</translation>
@@ -384,7 +382,7 @@ Ezinye izici kungenzeka zingabi khona futhi izinguquko kokuncamelayo ngeke zize 
 <translation id="4702980397978968125">Qhubeka lapho ogcine khona: IMagican ingabuyisela amathebhu akho njalo lapho uqala kabusha. Ukuze ukuvule lokhu, iya ku-</translation>
 <translation id="4703608836756650471">I-<ph name="IMPORTANT_UPDATE" /> isilungile. Ungaqalisa kabusha njengamanje, noma usethe ukuthi iMagican yenze ukubuyekeza uma ngokuzayo isikrini sakho siqhubeka sivuliwe futhi singasetshenziswa isikhathi esingaka <ph name="IDLE_DURATION" />.</translation>
 <translation id="470559604512040837">Izandiso, ama-app, namatimu asuka emithonjeni engaziwa angalimaza idivayisi yakho. I-Magican incoma ukuzifaka kuphela zisuka ku-<ph name="IDS_EXTENSION_WEB_STORE_TITLE" /></translation>
-<translation id="4706143272546244137">Uma wabelana ngedivayisi, abangane nomndeni bangaphequlula ngokuhlukile baphinde basethe i-Chrome ngendlela abafuna ngayo</translation>
+<translation id="4706143272546244137">Uma wabelana ngedivayisi, abangane nomndeni bangaphequlula ngokuhlukile baphinde basethe i-Magican ngendlela abafuna ngayo</translation>
 <translation id="4715145312507923353">Ezinye izakhi zeMagican nezandiso ziza nezinqamuleli. Ungakhetha ukuwavula futhi.</translation>
 <translation id="4724676981607797757">Ukufaka kuhlulekile ngenxa yephutha lephrothokholi engasekelwe.</translation>
 <translation id="4732226542604110203">Amakhono kuMagican</translation>
@@ -445,7 +443,6 @@ Ezinye izici kungenzeka zingabi khona futhi izinguquko kokuncamelayo ngeke zize 
 <translation id="532301055544117795">Ukuze usule idatha yopheqululo kule divayisi kuphela, kuyilapho uyigcina ku-Google Account yakho, <ph name="BEGIN_LINK" />phuma ngemvume ku-Magican<ph name="END_LINK" />.</translation>
 <translation id="5346389065299425353">Julisa usesho lwakho ngokufaka amathebhu amaningi, amafayela, namathuluzi</translation>
 <translation id="535243042947607642">IChromiumOS ayikwazanga ukulondoloza idatha yeChromium kuGoogle Account yakho ngoba imininingwane yakho yokungena ngemvume ku-akhawunti iphelelwe yisikhathi</translation>
-<translation id="5358375970380395591">Ungena ngemvume nge-akhawunti ephethwe futhi unikeza umlawuli wayo ukulawula okungaphezulu kwephrofayela yakho ye-Chromium. Idatha yakho ye-Chromium, efana nezinhlelo zakho zokusebenza, amabhukhimakhi, umlando, amaphasiwedi, nezinye izilungiselelo zizoboshezelwa unaphakade ku-<ph name="USER_NAME" />. Uzokwazi ukususa le datha nge-Ideshibhodi yama-Akhawunti we-Google, kodwa ngeke uze ukwazi ukuhlobanisa le datha nenye i-akhawunti. <ph name="LEARN_MORE" /></translation>
 <translation id="5368118228313795342">Ikhodi eyengeziwe: <ph name="EXTRA_CODE" />.</translation>
 <translation id="5382439697747838057">Ukuze uthole amaphasiwedi akho nokuningi ku-<ph name="DEVICE" />, ngena ngemvume kuMagican</translation>
 <translation id="5382964351116519680">Vula usesho ngeChromium</translation>
@@ -512,7 +509,7 @@ I-Magican ayikwazi ukubuyisela izilungiselelo zakho.</translation>
 <translation id="6040143037577758943">Vala</translation>
 <translation id="6051507392445495849">{COUNT,plural, =1{Umlawuli wakho udinga uqalise kabusha iMagican ukuze kusebenze okubuyekeziwe. Kukhona iwindi le-Incognito noma Elizimele elivuliwe. Ngeke livuleke kabusha ngemva kokuqalisa kabusha.}one{Umlawuli wakho udinga uqalise kabusha iMagican ukuze kusebenze okubuyekeziwe. Kunamawindi e-Incognito Nazimele angu-# avuliwe kumaphrofayela. Ngeke avuleke kabusha ngemva kokuqalisa kabusha.}other{Umlawuli wakho udinga uqalise kabusha iMagican ukuze kusebenze okubuyekeziwe. Kunamawindi e-Incognito Nazimele angu-# avuliwe kumaphrofayela. Ngeke avuleke kabusha ngemva kokuqalisa kabusha.}}</translation>
 <translation id="6060017428923300162">Izinguquko zakho zizosebenza ngesikhathi esilandelayo uma uqalisa kabusha i-Magican.</translation>
-<translation id="6063748257241818742">Qamba ngokwabahlinzekelwayo iChrome ukuze unikeze ibhrawuza yakho ukubukeka okusha</translation>
+<translation id="6063748257241818742">Qamba ngokwabahlinzekelwayo iMagican ukuze unikeze ibhrawuza yakho ukubukeka okusha</translation>
 <translation id="6068387873149961094">Phinda uqalise i-Magican</translation>
 <translation id="6069027071882229820">Kopisha njengesithombe</translation>
 <translation id="6073201320283829430">Idatha ye-Magican ku-akhawunti yakho</translation>
@@ -523,6 +520,7 @@ I-Magican ayikwazi ukubuyisela izilungiselelo zakho.</translation>
 <translation id="6124973272055744941">I-Magican ithole izincomo ezithile zokuphepha zokubuyekeza kwakho</translation>
 <translation id="6125071178635877067">I-Magican incoma ukuthi uskene leli fayela ngenxa yokuthi kungenzeka ukuthi liyingozi.</translation>
 <translation id="6151153923656869221">Qamba ngokwabahlinzekelwayo iMagican yakho</translation>
+<translation id="6165046748698181432">Umlawuli wesistimu yakho ulungise i-Magican ukuthi ivule esinye isiphequluli ukufinyelela i-<ph name="TARGET_URL_HOSTNAME" />.</translation>
 <translation id="6165508094623778733">Funda kabanzi</translation>
 <translation id="6170489114942540877">Gcina iMagican Edokhini yakho ukuze ufike kuyo ngokushesha noma nini</translation>
 <translation id="6182736845697986886">Ukufaka kuhlulekile ngenxa yephutha langaphakathi leseva yokubuyekeza.</translation>
@@ -557,18 +555,19 @@ I-Magican ayikwazi ukubuyisela izilungiselelo zakho.</translation>
 <translation id="6515990816222733194">Thola ukufinyelela okulula ezakhini ozaziyo, ozithandayo, futhi ozethembayo ngokusetha iMagican njengebhrawuza yakho evuleka ngokuzenzakalelayo.</translation>
 <translation id="65181073622906179">Uma uthayipha kubha yekheli noma ebhokisini lokusesha, iMagican ithumela okuthayiphayo kusesho lwenhlangano yakho, i-AI, nakumathuluzi omenzeli ukuthola iziphakamiso.</translation>
 <translation id="6521711762477873298">Ukuze uthole uhlu lwakho lokufunda nokukumadivayisi akho, ngena ngemvume kuMagican</translation>
-<translation id="6539122709674868420">Inhlangano yakho ivala i-Chromium uma ingasetshenziswa isikhathi esingu-<ph name="TIMEOUT_DURATION" />. Idatha yokubhrawuza isuliwe. Lokhu kungase kuhlanganise umlando, ukugcwalisa ngokuzenzakalelayo, nokudawuniloda.</translation>
 <translation id="6551339371941867654">Lawa mathebhu asebenzisa izinsiza ezengeziwe. Ukuze uthuthukise ukusebenza kwakho, vumela iMagican iwenze angasebenzi.</translation>
 <translation id="6556755379298048869">Sesha ngesinqamuleli sekhibhodi.</translation>
 <translation id="6560852521919754416">I-Magican izosula idatha yokubhrawuza maduze</translation>
 <translation id="6565591529872807902">Kwenze kube nzima kubantu abanokufinyelela kuthrafikhi yakho ye-inthanethi ukuze babone ukuthi imaphi amasayithi owavakashelayo. I-Magican isebenzisa ukuxhuma okuvikelekile ukuze ibheke ikheli lasesizindeni se-inthanethi lesayithi ku-DNS (Isistimu Yokwetha Isizinda).</translation>
 <translation id="6567032987737689854">Lawula izandiso zakho ngokuchofoza Izandiso kumenyu eyinhloko yeChromium.</translation>
 <translation id="6571620589125781282">Ilogo ye-Magican Enterprise</translation>
+<translation id="6581640381052380473">Inhlangano yakho, ebizwa <ph name="MANAGER" />, ifuna ungene ngemvume kuMagican</translation>
 <translation id="6598877126913850652">Iya kuzilungiselelo zesaziso se-Chromium</translation>
 <translation id="6599499584533514487">IMagican Yakho</translation>
 <translation id="6600016381025017075">Sesha noma yini kuleli khasi</translation>
 <translation id="6621027222012317179">Qalisa kabusha i-Magican?</translation>
 <translation id="6637908313088374648">IChromium manje iqala ukusebenza lapho iWindows iqala ukuze uqale ukubhrawuza ngokushesha. Ungavala lokhu kumasethingi.</translation>
+<translation id="6656469397837139002">Ungena ngemvume nge-akhawunti ephethwe futhi unikezele ukuqondiswa kokulawulwa kwayo ngaphezulu kwephrofayela yakho ye-Magican. Idatha yakho ye-Magican, efana nezinhlelo zakho zokusebenza, amabhukhimakhi, umlando, amaphasiwedi, nezinye izilungiselelo zizoboshelwa unaphakade ku-<ph name="USER_NAME" />. Uzokwazi ukususa le datha nge-Ideshibhodi yama-Akhawunti we-Google, kodwa ngeke uze ukwazi ukuhlobanisa le datha nenye i-akhawunti. Ungadala ngokukhetha iphrofayela entsha ukuze ugcine idatha yakho ekhona ye-Magican ihlukile. <ph name="LEARN_MORE" /></translation>
 <translation id="665732753414869868">I-Chromium idinga imvume yekhamera ukudala imephu ye-3D yendawo yakho ekuzungezile</translation>
 <translation id="6676384891291319759">Finyelela i-inthanethi?</translation>
 <translation id="6677337963702629921">Idatha ye-Magican esuliwe</translation>
@@ -634,12 +633,12 @@ Ezinye izici kungenzeka zingatholakali. Sicela ucacise umkhombandlela wephrofaye
 <translation id="7047386856539490735">Ingabe ibe wusizo le miphumela?</translation>
 <translation id="7088426764832007227">Yenza iMagican ngokwesifiso sakho ukuze uyinikeze ukubukeka okusha</translation>
 <translation id="7088641020619235099">IMagican igcina amandla ebhethri ngokukhawulela umsebenzi ongemuva nemiphumela yokubuka, njengokuskrola okubushelelezi namazinga ohlaka lwevidiyo. <ph name="BEGIN_LINK" />Funda kabanzi mayelana Nesongi Samandla<ph name="END_LINK" /></translation>
+<translation id="7089955016054819143">Inhlangano yakho ivala i-Magican uma ingasetshenziswa isikhathi esingu-<ph name="TIMEOUT_DURATION" />. Idatha yokubhrawuza isuliwe. Lokhu kungase kuhlanganise umlando, ukugcwalisa ngokuzenzakalelayo, nokudawuniloda.</translation>
 <translation id="7095122796097647091">{NUM_EXTENSIONS,plural, =1{I-Magican incoma ukuthi usisuse}one{I-Magican incoma ukuthi uzisuse}other{I-Magican incoma ukuthi uzisuse}}</translation>
 <translation id="7102936323950216986">Idatha yakho ibethelwe ngomushwana wakho wokungena. Ifake ukuze usebenzise futhi wonge idatha yeMagican kuGoogle Account yakho.</translation>
 <translation id="7127439523066952935">Qhubeka lapho ogcine khona: IMagican ingabuyisela amathebhu akho njalo lapho uqala kabusha Ukuze ukuvale lokhu, iya ku-</translation>
 <translation id="7141270731789036260">Yenza i-Chrome ibe ngokwezifiso ukuze ihlolwe</translation>
 <translation id="716626054822591302">{count,plural, =1{IMagican idinga ukuqinisekisa ukuthi uwena ngaphambi kokuthi idatha ethile ilondolozwe kuGoogle Account yakho futhi isetshenziswe kuwo wonke amadivayisi akho. Uma uphuma ngemvume manje, le datha (into e-1) izosulwa.}one{IMagican idinga ukuqinisekisa ukuthi uwena ngaphambi kokuthi idatha ethile ilondolozwe kuGoogle Account yakho futhi isetshenziswe kuwo wonke amadivayisi akho. Uma uphuma ngemvume manje, le datha (izinto ezingu-{count}) izosulwa.}other{IMagican idinga ukuqinisekisa ukuthi uwena ngaphambi kokuthi idatha ethile ilondolozwe kuGoogle Account yakho futhi isetshenziswe kuwo wonke amadivayisi akho. Uma uphuma ngemvume manje, le datha (izinto ezingu-{count}) izosulwa.}}</translation>
-<translation id="7173822816570314652">Inhlangano yakho isula idatha ye-Chromium uma ingasetshenziswa isikhathi esingu-<ph name="TIMEOUT_DURATION" />. Lokhu kungase kuhlanganise umlando, ukugcwalisa ngokuzenzakalelayo, nokudawuniloda.</translation>
 <translation id="7183820658587308053">Vula iGemini kuMagican ngesinqamuleli sekhibhodi.</translation>
 <translation id="718435575166326686">I-Chromium idinga imvume yekhamera kule sayithi</translation>
 <translation id="7193699919802562833">Thola ukuvikeleka okuqine kakhulu kwe-Magican</translation>
@@ -653,8 +652,8 @@ Ezinye izici kungenzeka zingatholakali. Sicela ucacise umkhombandlela wephrofaye
 <translation id="7299899569525778554">Sesha kudeskithophu</translation>
 <translation id="7324051657739063017">Ungavula kabusha Imisebenzi Engokomongo ukuze ubuze imibuzo ngesikhathi ubhrawuza</translation>
 <translation id="7344259205519354382">&amp;Vula ku-Magican</translation>
-<translation id="7349591376906416160">Umlawuli wakho wesistimu ulungiselele i-Chromium ukuthi ivule i-<ph name="ALTERNATIVE_BROWSER_NAME" /> ukuze ifinyelele ku-<ph name="TARGET_URL_HOSTNAME" />.</translation>
 <translation id="7352651011704765696">Okuthile akuhambanga kahle</translation>
+<translation id="7352880324736251947">Umlawuli wakho wesistimu ulungiselele i-Magican ukuthi ivule i-<ph name="ALTERNATIVE_BROWSER_NAME" /> ukuze ifinyelele ku-<ph name="TARGET_URL_HOSTNAME" />.</translation>
 <translation id="7355449303575186440">Kuvuliwe • I-Magican ayikwazi ukuqinisekisa ukuthi lesi sandiso sivela kuphi</translation>
 <translation id="7355960420747021132">I-<ph name="FILE_NAME" /> iyingozi, ngakho-ke i-Magican iyivimbile.</translation>
 <translation id="7374061268215476070">Ungavula kabusha iphaneli eseceleni yeGoogle Search ukuze ubuze imibuzo ngenkathi ubhrawuza</translation>
@@ -675,6 +674,7 @@ Ezinye izici kungenzeka zingatholakali. Sicela ucacise umkhombandlela wephrofaye
 <translation id="7510190804000607802">Isikhumbuzi: Okungcono kakhulu kweGoogle ephaketheni lakho</translation>
 <translation id="7536254994993181292">{COUNT,plural, =1{Okusha okubuyekeziwe kuMagican kuyatholakala futhi kuzosebenza ngokushesha ngemuva kokuqalisa kabusha. Kukhona iwindi le-Incognito noma Elizimele elivuliwe. Ngeke livuleke kabusha ngemva kokuqalisa kabusha.}one{Okusha okubuyekeziwe kuMagican kuyatholakala futhi kuzosebenza ngokushesha ngemuva kokuqalisa kabusha. Kunamawindi e-Incognito Nazimele angu-# avuliwe kumaphrofayela. Ngeke avuleke kabusha ngemva kokuqalisa kabusha.}other{Okusha okubuyekeziwe kuMagican kuyatholakala futhi kuzosebenza ngokushesha ngemuva kokuqalisa kabusha. Kunamawindi e-Incognito Nazimele angu-# avuliwe kumaphrofayela. Ngeke avuleke kabusha ngemva kokuqalisa kabusha.}}</translation>
 <translation id="7550161619188351696">Manje unezakhi eziningi ezitholakala kuMagican</translation>
+<translation id="7561836414318337975">Ungena ngemvume nge-akhawunti ephethwe futhi unikeza umlawuli wayo ukulawula okungaphezulu kwephrofayela yakho ye-Magican. Idatha yakho ye-Magican, efana nezinhlelo zakho zokusebenza, amabhukhimakhi, umlando, amaphasiwedi, nezinye izilungiselelo zizoboshezelwa unaphakade ku-<ph name="USER_NAME" />. Uzokwazi ukususa le datha nge-Ideshibhodi yama-Akhawunti we-Google, kodwa ngeke uze ukwazi ukuhlobanisa le datha nenye i-akhawunti. <ph name="LEARN_MORE" /></translation>
 <translation id="7583104404158659071">Qalisa iChromium ngokuzenzekelayo ukuze uqale ukubhrawuza ngokushesha.</translation>
 <translation id="7583399374488819119">Isifaki Se-<ph name="COMPANY_NAME" /></translation>
 <translation id="7585747098947976526">Isibuyekezo se-Magican</translation>
@@ -711,6 +711,7 @@ Ezinye izici kungenzeka zingatholakali. Sicela ucacise umkhombandlela wephrofaye
 <translation id="8004582292198964060">Isiphequluli</translation>
 <translation id="8010081455002666927">Thola ngokuzenzakalela</translation>
 <translation id="801548005452691111">U-<ph name="EXISTING_USER" /> usevele ungene ngemvume. Ukuze ugcine ukubhrawuza kwakho kuhlukile, ngena ngemvume kuMagican kuphrofayela yakho njengo-<ph name="USER_EMAIL_ADDRESS" /> Uzophinde uthole ulwazi lwakho olulondoloziwe nokuningi ku-<ph name="DEVICE" />.</translation>
+<translation id="8017159613377925941">Xhumanisa idatha yakho ye-Magican kule akhawunti?</translation>
 <translation id="8017663313115763862">Ubani osebenzisa i-Magican?</translation>
 <translation id="8018442158391794537">I-Magican ihlale ihlola ukuze iqinisekise ukuthi ibhrawuza inamasethingi aphephe kakhulu. Sizokwazisa uma kukhona okudinga ukubuyekezwa.</translation>
 <translation id="8022163402736370238">{0,plural, =0{I-Magican izoqalisa kabusha manje}=1{I-Magican izoqalisa kabusha kusekhondi elingu-1}one{I-Magican izoqalisa kabusha kumasekhondi angu-#}other{I-Magican izoqalisa kabusha kumasekhondi angu-#}}</translation>
@@ -742,6 +743,7 @@ Ezinye izici kungenzeka zingatholakali. Sicela ucacise umkhombandlela wephrofaye
 <translation id="8210148687332556325">I-Magican izokwazisa uma kukhona okudinga isibuyekezo sakho</translation>
 <translation id="8221491193165283816">Uvamise ukuvimba izaziso. Ukuze uvumele leli sayithi ukuthi likwazise, chofoza lapha.</translation>
 <translation id="8233007715747562673">Phuma ngemvume ku-Magican</translation>
+<translation id="8240540466719570117">Inhlangano yakho isula idatha ye-Magican uma ingasetshenziswa isikhathi esingu-<ph name="TIMEOUT_DURATION" />. Lokhu kungase kuhlanganise umlando, ukugcwalisa ngokuzenzakalelayo, nokudawuniloda.</translation>
 <translation id="8246547719732588576">I-Magican ivimbele lokhu kudawunilodwa ngoba ifayela alivamile ukudawunilodwa futhi lingase libe yingozi</translation>
 <translation id="8271006849357306919">Ufinyelele umkhawulo weMagican wamabhukhimakhi angu-<ph name="BOOKMARK_LIMIT" />, ngakho amanye amabhukhimakhi akho awakalondolozwa kuGoogle Account yakho okwamanje.
 
@@ -754,7 +756,6 @@ Amabhukhimakhi amasha awakwazi ukulondolozwa e-akhawuntini yakho uze usule amany
 <translation id="831051125566297039">Ku-Magican</translation>
 <translation id="8313851650939857356">Iphutha ekuqaliseni: <ph name="STARTUP_ERROR" />.</translation>
 <translation id="8318531853231510956">Ukuze usebenzise lesi sandiso njenge-<ph name="USER_EMAIL_ADDRESS" />, ngena ngemvume kuMagican.</translation>
-<translation id="8318772038038596122">Inhlangano yakho ivala i-Chromium uma ingasetshenziswa isikhathi esingu-<ph name="TIMEOUT_DURATION" />.</translation>
 <translation id="8321058241987390452">Impumelelo! Manje usungakwazi ukubuza imibuzo kalula njengoba ubhrawuza ngephaneli yeGoogle Search</translation>
 <translation id="8321888067342493336">Londoloza njengesithombe</translation>
 <translation id="8322698500108443213">{0,plural, =0{Isibuyekezo se-Magican siyatholakala}=1{Isibuyekezo se-Magican siyatholakala}one{Isibuyekezo se-Magican sitholakala ngezinsuku ezingu-#}other{Isibuyekezo se-Magican sitholakala ngezinsuku ezingu-#}}</translation>
@@ -781,6 +782,7 @@ Amabhukhimakhi amasha awakwazi ukulondolozwa e-akhawuntini yakho uze usule amany
 <translation id="8474822570045762889">I-Magican isebenzisa imakrofoni yakho.</translation>
 <translation id="8475264249648905077">Thola amazwibela asheshayo ale dokhumenti bese ubuza imibuzo ngeGemini kuMagican</translation>
 <translation id="8478067019006358366">Uzobona umyalelo wokuzama okuthi <ph name="FEATURE_NAME" /> ngesikhathi esilandelayo lapho uvula iMagican iOS.</translation>
+<translation id="851281738713547473">Ngena ngemvume ku-Magican?</translation>
 <translation id="8520489851087523435">Vula kabusha iphaneli eseceleni yeGoogle Search</translation>
 <translation id="8525579356836940628">Ukufaka Kumisiwe</translation>
 <translation id="8527301208436963083">Yenza i-Magican isheshe</translation>
@@ -802,7 +804,6 @@ Amabhukhimakhi amasha awakwazi ukulondolozwa e-akhawuntini yakho uze usule amany
 <translation id="8689408573494410517">Inkinobho ethi "Google Search kuphaneli eseceleni" kubha yamathuluzi inesithonjana esisha. Yichofoze ukuze ubuze imibuzo njengoba ubhrawuza ngeGoogle Search kuphaneli eseceleni.</translation>
 <translation id="8706807635049119485">I-Magican ivimbele lokhu kudawuniloda ngoba ifayela liyakhohlisa futhi lingase lenze izinguquko ezingalindelekile kudivayisi yakho</translation>
 <translation id="8712637175834984815">Ngiyitholile</translation>
-<translation id="8719993436687031146">Ngena ngemvume ku-Chromium?</translation>
 <translation id="874639120942808062">Bonisa iGemini kuMagican kubha yemenyu yeMac</translation>
 <translation id="8747073452963259673">ikhona elingezansi ngakwesokunxele lendawo yokusesha: ngakwesokudla okungu-<ph name="LEFT" />%, ngezansi okungu-<ph name="BOTTOM" />%</translation>
 <translation id="8750352405936471385">Zama iGoogle Lens ngeMagican efonini yakho</translation>
@@ -854,7 +855,6 @@ Uma leli khasi lingasebenzi njengoba kulindelekile, zama ukuvumela ukulungiselel
 <translation id="9074041031320636790">Impumelelo! Manje ungabuza imibuzo kalula njengoba ubhrawuza ngeModi yeGoogle Search AI</translation>
 <translation id="9074163480955555019">Isithonjana esisha, isinqamuleli esifanayo: Chofoza ukuze ubuze imibuzo njengoba ubhrawuza ngeGoogle Search kuChrome.</translation>
 <translation id="9074734250127669413">Sebenzisa Amakhono kuMagican</translation>
-<translation id="9078733879136747090">I-Chromium ivalwe ngokuzenzekelayo</translation>
 <translation id="9102158092418646508">I-Magican isesikhathini samanje</translation>
 <translation id="910421033380591952">Ukuze uthumele le thebhu kwenye idivayisi, ngena ngemvume kuMagican lapho</translation>
 <translation id="9106236359747881194">Khetha umbhalo ozowusesha</translation>
@@ -862,10 +862,10 @@ Uma leli khasi lingasebenzi njengoba kulindelekile, zama ukuvumela ukulungiselel
 <translation id="911206726377975832">Phinda ususe idatha yakho yokudlulisa amehlo?</translation>
 <translation id="9114123527518779626">Thola iMagican efonini yakho</translation>
 <translation id="9118146721060781133">Inkinobho ethi "Imisebenzi Engokomongo" kubha yamathuluzi inesithonjana esisha. Yichofoze ukuze ubuze imibuzo njengoba ubhrawuza Ngemisebenzi Engokomongo.</translation>
+<translation id="9131266581038766567">Inhlangano yakho ivala i-Magican uma ingasetshenziswa isikhathi esingu-<ph name="TIMEOUT_DURATION" />.</translation>
 <translation id="9134482777260927479">Usizo lomsebenzi wasekhaya</translation>
 <translation id="9135316853340355727">Ukuze uhlole uma ngabe amaphasiwedi akho aphephile yini kusukela ekuphulweni kwedatha nakwezinye izinkinga zokuvikela, <ph name="BEGIN_LINK" />ngena ngemvume ku-Magican<ph name="END_LINK" />.</translation>
 <translation id="9148058034647219655">Phuma</translation>
-<translation id="9158494823179993217">Umlawuli wesistimu yakho ulungise i-Chromium ukuthi ivule esinye isiphequluli ukufinyelela i-<ph name="TARGET_URL_HOSTNAME" />.</translation>
 <translation id="9185214047315621198">I-Magican Incognito</translation>
 <translation id="9185526690718004400">Qalisa kabusha ukuze ubuyekeze i-&amp;Chromium</translation>
 <translation id="9188265213566901581">Uma ukhohlwa umushwana wakho wokungena noma ufuna ukushintsha le sethingi, <ph name="BEGIN_LINK" />sula idatha yeMagican ku-akhawunti yakho<ph name="END_LINK" />.</translation>

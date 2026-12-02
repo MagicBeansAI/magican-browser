@@ -96,7 +96,6 @@
 <translation id="1862852878885210965">በምስል ፍለጋ ፈልግ</translation>
 <translation id="187725254325203652">ይህ ቅጥያ ተንኮል አዘል ዌርን ይዟል እና ደህንነቱ የተጠበቀ አይደለም። የግል መረጃዎን ጨምሮ ከእንግዲህ እርስዎ በሚጎበኟቸው ጣቢያዎች ላይ ያለዎን ውሂብ ማየት እና መለወጥ እንዳይችል ከMagican ያስወግዱት።</translation>
 <translation id="1880677175115548835">ጽሁፍ ይምረጡ</translation>
-<translation id="1881322772814446296">በሚተዳደር መለያ እየገቡ ነው፣ እና አስተዳዳሪው በእርስዎ Chromium መገለጫ ላይ ቁጥጥር እየሰጡት ነው። እንደ እርስዎ መተግበሪያዎች፣ ዕልባቶች፣ ታሪክ፣ የይለፍ ቃላት እና ሌሎች ቅንብሮች ያሉ የእርስዎ Chromium ውሂብ እስከ መጨረሻው ከ<ph name="USER_NAME" /> ጋር የተያያዙ ይሆናሉ። ይህን ውሂብ በGoogle የመለያዎች Dashboard አማካኝነት ሊሰርዙት ይችላሉ፣ ነገር ግን ይህን ውሂብ ከሌላ መለያ ጋር ሊያጎዳኙት አይችሉም። ነባሩ የእርስዎ Chromium ውሂብ ለይተው ለማስቀመጥም አዲስ መገለጫ እንደ አማራጭ መፍጠር ይችላሉ። <ph name="LEARN_MORE" /></translation>
 <translation id="1888162195865980048">Magican በቅርቡ ይዘጋል እና ውሂብ ይሰርዛል</translation>
 <translation id="1900969832270057921">የChromium ማዘመኛ አገልግሎት</translation>
 <translation id="1909556262974311462">እርስዎ የመጎብኘት ዕድልዎ ከፍተኛ የሆኑባቸው ገፆች ሲጎበኟቸው ይበልጥ በፍጥነት እንዲጫኑ Magican በቅድሚያ ይጭናቸዋል</translation>
@@ -104,7 +103,6 @@
 <translation id="1911573539077611226">ይህ ሰው የአሰሳ ውሂብ ከዚህ መሣሪያ ይሰረዛል። ውሂቡን መልሶ ለማግኘት እንደ <ph name="USER_EMAIL" /> ሆነው ወደ Magican ይግቡ።</translation>
 <translation id="191761646827284370">አንዳንድ የMagican ውሂብዎ በGoogle መለያዎ ውስጥ ገና አልተቀመጠም። ዘግተው ከመውጣትዎ በፊት ጥቂት ደቂቃዎች ለመጠበቅ ይሞክሩ። አሁን ዘግተው ከወጡ ይህ ውሂብ ይሰረዛል።</translation>
 <translation id="1929939181775079593">Chromium መልስ አይሰጥም። አሁን ዳግም ይጀምር?</translation>
-<translation id="1933341829955786215">ድርጅትዎ፣ <ph name="MANAGER" /> ወደ Chromium እንዲገቡ ይጠይቃል</translation>
 <translation id="193439633299369377">ChromiumOS ዝማኔውን ለመተግበር ዳግም መጀመር አለበት።</translation>
 <translation id="1953553007165777902">በማውረድ ላይ... <ph name="MINUTE" /> ደቂቃ(ዎች) ይቀራል(ሉ)</translation>
 <translation id="1967121254255860227">ደህንነታቸው ስላልተጠበቁ ጣቢያዎች እና ውርዶች <ph name="BEGIN_LINK" />Magican ያስጠነቅቅዎታል<ph name="END_LINK" /></translation>
@@ -326,7 +324,6 @@
 <translation id="4210769814438240775">ይህ ቅጥያ የChrome የድር መደብር መመሪያን ይጥሳል እና ደህንነቱ ያልተጠበቀ ሊሆን ይችላል። የግል መረጃዎን ጨምሮ ከእንግዲህ እርስዎ በሚጎበኟቸው ጣቢያዎች ላይ ያለዎን ውሂብ ማየት እና መለወጥ እንዳይችል ከMagican ያስወግዱት።</translation>
 <translation id="4222932583846282852">በመሰረዝ ላይ...</translation>
 <translation id="4224210481850767180">ጭነቱ ተሰርዟል።</translation>
-<translation id="4230135487732243613">የChromium ውሂዎ ከዚህ መለያ ጋር ይገናኝ?</translation>
 <translation id="4242917329356855702">ወደ ነባር የMagican መገለጫ ይቀየር?</translation>
 <translation id="4263908546473925112">Magicanን እና ሌሎች የGoogle አገልግሎቶችን ግላዊነት ለማላበስ እና ለሌሎች ዓላማዎች ያገናኟቸው</translation>
 <translation id="4275229485022651840">ከMagican ዘግተህ ውጣ</translation>
@@ -361,6 +358,7 @@
 <translation id="4447409407328223819">ስለ Chrome ለሙከራ</translation>
 <translation id="4449601474255192624">በሁሉም መሣሪያዎችዎ ላይ የእርስዎን የተቀመጠ መረጃ እና ሌሎችንም ለማግኘት ወደ Magican ይግቡ</translation>
 <translation id="4452411302448856297">{0,plural, =1{Magican በአንድ ሰዓት ውስጥ ዳግም ይጀምራል}one{Magican በ# ሰዓቶች ውስጥ ዳግም ይጀምራል}other{Magican በ# ሰዓቶች ውስጥ ዳግም ይጀምራል}}</translation>
+<translation id="4471268326612859270">Magican በራስ-ሰር ተዘግቷል</translation>
 <translation id="4477354830234750612">ትሮችን ሳይቀይሩ ከሰው ሠራሽ አስተውሎት ሁነታ ጋር መወያየት መቀጠል ይችላሉ። ለመጀመር ወደ Magican ይግቡ። እንዲሁም የይለፍ ቃላትዎን እና ሌሎችንም በሁሉም መሣሪያዎችዎ ላይ ያገኛሉ።</translation>
 <translation id="4480172558381382701">ካቆሙበት ይቀጥሉ፦ Magican የእርስዎን ትሮች ከመጨረሻው ክፍለ ጊዜዎ ወደነበሩበት ይመልሳል። ይህን የሚከተለው ውስጥ ማጥፋት ይችላሉ</translation>
 <translation id="449152567931060971">እርስዎ የይለፍ ቃላትዎን ሲያስቀምጧቸው Magican መፈተሽ ይችላል</translation>
@@ -446,7 +444,6 @@
 <translation id="532301055544117795">በGoogle መለያዎ ውስጥ እያስቀመጡት የአሰሳ ውሂብን ከዚህ መሣሪያ ብቻ ለመሰረዝ፣ <ph name="BEGIN_LINK" />ከMagican ዘግተው ይውጡ<ph name="END_LINK" />።</translation>
 <translation id="5346389065299425353">ብዙ ትሮች፣ ፋይሎች እና መሣሪያዎችን በማከል ፍለጋዎን ያሳድጉ</translation>
 <translation id="535243042947607642">የመለያ መግቢያ ዝርዝሮችዎ ጊዜ ያለፈባቸው ስለሆኑ ChromiumOS የChromium ውሂብን በGoogle መለያዎ ውስጥ ማስቀመጥ አልቻለም</translation>
-<translation id="5358375970380395591">በሚተዳደር መለያ እየገቡ ነው፣ እና አስተዳዳሪው በእርስዎ Chromium መገለጫ ላይ ቁጥጥር እየሰጡት ነው። እንደ እርስዎ  መተግበሪያዎች፣ ዕልባቶች፣ ታሪክ፣ የይለፍ ቃላት እና ሌሎች ቅንብሮች ያሉ የእርስዎ Chromium ውሂብ እስከ መጨረሻው ከ<ph name="USER_NAME" /> ጋር የተያያዙ ይሆናሉ። ይህን ውሂብ በGoogle የመለያዎች Dashboard አማካኝነት ሊሰርዙት ይችላሉ፣ ነገር ግን ይህን ውሂብ ከሌላ መለያ ጋር ሊያጎዳኙት አይችሉም። <ph name="LEARN_MORE" /></translation>
 <translation id="5368118228313795342">ተጨማሪ ኮድ፦ <ph name="EXTRA_CODE" />።</translation>
 <translation id="5382439697747838057">የእርስዎን የይለፍ ቃላት እና ሌሎችንም ከ<ph name="DEVICE" /> ለማግኘት ወደ Magican ይግቡ</translation>
 <translation id="5382964351116519680">ፍለጋን በChromium ክፈት</translation>
@@ -513,7 +510,7 @@ Magican ቅንብሮችዎን ማስመለስ አልቻለም።</translation>
 <translation id="6040143037577758943">ዝጋ</translation>
 <translation id="6051507392445495849">{COUNT,plural, =1{አንድ ዝማኔ ለመተግበር አስተዳዳሪዎ Magicanን ዳግም እንዲያስጀምሩት ይጠይቅዎታል። የተከፈተ ማንነት የማያሳውቅ ወይም የተለየ መስኮት አለ። ዳግም ካስጀመሩ በኋላ ዳግም አይከፈትም።}one{አንድ ዝማኔ ለመተግበር አስተዳዳሪዎ Magicanን ዳግም እንዲያስጀምሩት ይጠይቅዎታል። በመላው መገለጫዎች ላይ የተከፈተ # ማንነት የማያሳውቅ እና የተለየ መስኮት አለ። ዳግም ካስጀመሩ በኋላ ዳግም አይከፈትም።}other{አንድ ዝማኔ ለመተግበር አስተዳዳሪዎ Magicanን ዳግም እንዲያስጀምሩት ይጠይቅዎታል። በመላው መገለጫዎች ላይ የተከፈተ # ማንነት የማያሳውቅ እና የተለዩ መስኮቶች አሉ። ዳግም ካስጀመሩ በኋላ ዳግም አይከፈቱም።}}</translation>
 <translation id="6060017428923300162">ለውጦችዎ Magican በሚያስጀምሩበት ቀጣዩ ጊዜ ላይ ይተገበራሉ።</translation>
-<translation id="6063748257241818742">ለአሳሸዎ አዲስ መልክ ለመስጠት Chromeን ያብጁ</translation>
+<translation id="6063748257241818742">ለአሳሸዎ አዲስ መልክ ለመስጠት Magicanን ያብጁ</translation>
 <translation id="6068387873149961094">Magicanን ዳግም አስጀምር</translation>
 <translation id="6069027071882229820">እንደ ምስል ቅዳ</translation>
 <translation id="6073201320283829430">በመለያዎ ውስጥ ያለው የMagican ውሂብ</translation>
@@ -524,6 +521,7 @@ Magican ቅንብሮችዎን ማስመለስ አልቻለም።</translation>
 <translation id="6124973272055744941">Magican ለግምገማዎ አንዳንድ የደህንነት ምክሮችን አግኝቷል</translation>
 <translation id="6125071178635877067">Magican ይህ ፋይል አደገኛ ሊሆን ስለሚችል እንዲቃኙት ይመክራል።</translation>
 <translation id="6151153923656869221">የእርስዎን Magican ያብጁ</translation>
+<translation id="6165046748698181432">የእርስዎ የስርዓት አስተዳዳሪ <ph name="TARGET_URL_HOSTNAME" />ን ለመድረስ Magican ተለዋጭ አሳሽን እንዲከፍት አዋቅረውታል።</translation>
 <translation id="6165508094623778733">የበለጠ ለመረዳት</translation>
 <translation id="6170489114942540877">በማንኛውም ጊዜ Magicanን በቀላሉ ማግኘት እንዲችሉ በእርስዎ መትከያ ውስጥ ያቆዩት</translation>
 <translation id="6182736845697986886">በዝማኔ አገልጋይ የውስጥ ስህተት ምክንያት መጫኑ አልተሳካም።</translation>
@@ -558,18 +556,19 @@ Magican ቅንብሮችዎን ማስመለስ አልቻለም።</translation>
 <translation id="6515990816222733194">Magicanን እንደ ነባሪ አሳሽዎ በማቀናበር የሚያውቋቸውን፣ የሚወዷቸውን እና የሚያምኗቸውን ባህሪያት ቀላል መዳረሻ ያግኙ።</translation>
 <translation id="65181073622906179">የአድራሻ አሞሌው ወይም የፍለጋ ሳጥኑ ውስጥ ሲተይቡ ወይም መታ ሲያደርጉ Magican ጥቆማዎችን ለማግኘት ወደ ድርጅትዎ ፍለጋ፣ ሰው ሠራሽ አስተውሎት እና ወኪል መሣሪያዎች ውስጥ የሚተይቡትን ነገር ይልካል።</translation>
 <translation id="6521711762477873298">በሁሉም መሣሪያዎችዎ ላይ የእርስዎን የንባብ ዝርዝር እና ሌሎችንም ለማግኘት ወደ Magican ይግቡ</translation>
-<translation id="6539122709674868420">ድርጅትዎ Chromium ለ<ph name="TIMEOUT_DURATION" /> ያህል ሥራ ላይ ሳይውል ይዘጋዋል። የአሰሳ ውሂብ ተሰርዟል። ይህ ታሪክን፣ ራስ-ሙላን እና ውርዶችን ሊያካትት ይችላል።</translation>
 <translation id="6551339371941867654">እነዚህ ትሮች ተጨማሪ ንብረቶችን እየተጠቀሙ ነው። አፈፃፀምዎን ለማሻሻል Magican እንዲያቦዝናቸው ይፍቀዱ።</translation>
 <translation id="6556755379298048869">በቁልፍ ሰሌዳ አቋራጭ ይፈልጉ።</translation>
 <translation id="6560852521919754416">Magican በቅርቡ የአሰሳ ውሂብን ይሰርዛል</translation>
 <translation id="6565591529872807902">የበይነመረብ ትራፊክዎ መዳረሻ ላላቸው ሰዎች እርስዎ የትኞቹን ጣቢያዎች እንደሚጎበኙ ማየት ያክብዱባቸው። Magican የጣቢያውን አይ ፒ አድራሻ በዲኤንኤስ (የጎራ ስም ሥርዓት) ውስጥ ለመፈለግ የተመሰጠረ ግንኙነትን ይጠቀማል።</translation>
 <translation id="6567032987737689854">በChromium ዋና ምናሌ ውስጥ ቅጥያዎች የሚለውን ጠቅ በማድረግ ቅጥያዎችዎን ያስተዳድሩ።</translation>
 <translation id="6571620589125781282">የMagican Enterprise ዓርማ</translation>
+<translation id="6581640381052380473">ድርጅትዎ፣ <ph name="MANAGER" /> ወደ Magican እንዲገቡ ይጠይቃል</translation>
 <translation id="6598877126913850652">ወደ የChromium ማሳወቂያ ቅንብሮች ይሂዱ</translation>
 <translation id="6599499584533514487">የእርስዎ Magican</translation>
 <translation id="6600016381025017075">በዚህ ገጽ ላይ ማንኛውንም ነገር ይፈልጉ</translation>
 <translation id="6621027222012317179">Magican ዳግም ይጀመር?</translation>
 <translation id="6637908313088374648">አሁን ላይ Windows ሲጀምር Chromium ይጀመራል ስለዚህ እርስዎ በቅጽበት ማሰስ መጀመር ይችላሉ። ይህን በቅንብሮች ውስጥ ማጥፋት ይችላሉ።</translation>
+<translation id="6656469397837139002">በሚተዳደር መለያ እየገቡ ነው፣ እና አስተዳዳሪው በእርስዎ Magican መገለጫ ላይ ቁጥጥር እየሰጡት ነው። እንደ እርስዎ መተግበሪያዎች፣ ዕልባቶች፣ ታሪክ፣ የይለፍ ቃላት እና ሌሎች ቅንብሮች ያሉ የእርስዎ Magican ውሂብ እስከ መጨረሻው ከ<ph name="USER_NAME" /> ጋር የተያያዙ ይሆናሉ። ይህን ውሂብ በGoogle የመለያዎች Dashboard አማካኝነት ሊሰርዙት ይችላሉ፣ ነገር ግን ይህን ውሂብ ከሌላ መለያ ጋር ሊያጎዳኙት አይችሉም። ነባሩ የእርስዎ Magican ውሂብ ለይተው ለማስቀመጥም አዲስ መገለጫ እንደ አማራጭ መፍጠር ይችላሉ። <ph name="LEARN_MORE" /></translation>
 <translation id="665732753414869868">Chromium የዙሪያዎን የ3ል ካርታ ለመፍጠር የካሜራ ፈቃድ ያስፈልገዋል</translation>
 <translation id="6676384891291319759">በይነመረብን ተዳረስ</translation>
 <translation id="6677337963702629921">የMagican ውሂብ ጸድቷል</translation>
@@ -635,12 +634,12 @@ Magican ቅንብሮችዎን ማስመለስ አልቻለም።</translation>
 <translation id="7047386856539490735">እነዚህ ውጤቶች ጠቃሚ ናቸው?</translation>
 <translation id="7088426764832007227">Magicanን አዲስ መልክ ለመስጠት ያብጁት</translation>
 <translation id="7088641020619235099">Magican የዳራ እንቅስቃሴን እና እንደ ለስላሳ ሽብለላ እና የቪድዮ ፍሬም ፍጥነቶች ያሉ ምስላዊ ተጽዕኖዎችን በመገደብ የባትሪ ኃይልን ይቆጥባል። <ph name="BEGIN_LINK" />ስለ ኃይል ቆጣቢ የበለጠ ለመረዳት<ph name="END_LINK" /></translation>
+<translation id="7089955016054819143">ድርጅትዎ Magican ለ<ph name="TIMEOUT_DURATION" /> ያህል ሥራ ላይ ሳይውል ይዘጋዋል። የአሰሳ ውሂብ ተሰርዟል። ይህ ታሪክን፣ ራስ-ሙላን እና ውርዶችን ሊያካትት ይችላል።</translation>
 <translation id="7095122796097647091">{NUM_EXTENSIONS,plural, =1{Magican እንዲያስወግዱት ይመክራል}one{Magican እንዲያስወግዱት ይመክራል}other{Magican እንዲያስወግዷቸው ይመክራል}}</translation>
 <translation id="7102936323950216986">የእርስዎ ውሂብ በእርስዎ የይለፍ ሐረግ የተመሰጠረ ነው። የMagican ውሂብን በGoogle መለያዎ ውስጥ ለመጠቀም እና ለማስቀመጥ እሱን ያስገቡ።</translation>
 <translation id="7127439523066952935">ካቆሙበት ይቀጥሉ፦ Magican እንደገና በጀመሩ ቁጥር የእርስዎን ትሮች ወደነበሩበት ይመልሳል። ይህን ለማጥፋት ወደሚከተለው ይሂዱ</translation>
 <translation id="7141270731789036260">Chromeን ለሙከራ አብጅ</translation>
 <translation id="716626054822591302">{count,plural, =1{የተወሰነ ውሂብ በGoogle መለያዎ ውስጥ መቀመጥ እና በሁሉም መሣሪያዎችዎ ላይ ጥቅም ላይ መዋል ከመቻሉ በፊት Magican እርስዎ መሆንዎን ማረጋገጥ አለበት። አሁን ዘግተው ከወጡ ይህ ውሂብ (1 ንጥል) ይሰረዛል።}one{የተወሰነ ውሂብ በGoogle መለያዎ ውስጥ መቀመጥ እና በሁሉም መሣሪያዎችዎ ላይ ጥቅም ላይ መዋል ከመቻሉ በፊት Magican እርስዎ መሆንዎን ማረጋገጥ አለበት። አሁን ዘግተው ከወጡ ይህ ውሂብ ({count} ንጥል) ይሰረዛል።}other{የተወሰነ ውሂብ በGoogle መለያዎ ውስጥ መቀመጥ እና በሁሉም መሣሪያዎችዎ ላይ ጥቅም ላይ መዋል ከመቻሉ በፊት Magican እርስዎ መሆንዎን ማረጋገጥ አለበት። አሁን ዘግተው ከወጡ ይህ ውሂብ ({count} ንጥሎች) ይሰረዛል።}}</translation>
-<translation id="7173822816570314652">ድርጅትዎ የChromium ውሂብን ለ<ph name="TIMEOUT_DURATION" /> ያህል ሥራ ላይ ሳይውል ይሰርዘዋል። ይህ ታሪክን፣ ራስ-ሙላን እና ውርዶችን ሊያካትት ይችላል።</translation>
 <translation id="7183820658587308053">Gemini በMagican ውስጥ በቁልፍ ሰሌዳ አቋራጭ ይክፈቱ።</translation>
 <translation id="718435575166326686">Chromium ለዚህ ጣቢያ የካሜራ ፈቃድ ያስፈልገዋል</translation>
 <translation id="7193699919802562833">የMagicanን ጠንካራ ደህንነት ያግኙ</translation>
@@ -654,8 +653,8 @@ Magican ቅንብሮችዎን ማስመለስ አልቻለም።</translation>
 <translation id="7299899569525778554">ከዴስክቶፕ ይፈልጉ</translation>
 <translation id="7324051657739063017">በሚያስሱበት ጊዜ ጥያቄዎችን ለመጠየቅ ዓውዳዊ ተግባራትን እንደገና መክፈት ይችላሉ</translation>
 <translation id="7344259205519354382">በMagican ውስጥ &amp;ክፈት</translation>
-<translation id="7349591376906416160">የእርስዎ ስርዓት አስተዳዳሪ Chromium <ph name="TARGET_URL_HOSTNAME" />ን ለመድረስ <ph name="ALTERNATIVE_BROWSER_NAME" />ን እንዲከፍት አዋቅሮታል።</translation>
 <translation id="7352651011704765696">የሆነ ችግር ተፈጥሯል</translation>
+<translation id="7352880324736251947">የእርስዎ ስርዓት አስተዳዳሪ Magican <ph name="TARGET_URL_HOSTNAME" />ን ለመድረስ <ph name="ALTERNATIVE_BROWSER_NAME" />ን እንዲከፍት አዋቅሮታል።</translation>
 <translation id="7355449303575186440">በርቷል • Magican ይህ ቅጥያ ከየት እንደመጣ ማረጋገጥ አይችልም</translation>
 <translation id="7355960420747021132"><ph name="FILE_NAME" /> አደገኛ ነው፣ ስለዚህ Magican አግዶታል።</translation>
 <translation id="7374061268215476070">በሚያስሱበት ጊዜ ጥያቄዎችን ለመጠየቅ የGoogle ፍለጋ የጎን ፓነልን እንደገና መክፈት ይችላሉ</translation>
@@ -676,6 +675,7 @@ Magican ቅንብሮችዎን ማስመለስ አልቻለም።</translation>
 <translation id="7510190804000607802">አስታዋሽ፦ የGoogle ምርጡ በኪስዎ ውስጥ</translation>
 <translation id="7536254994993181292">{COUNT,plural, =1{አዲስ ዝማኔ ለMagican የሚገኝ ሲሆን ልክ ዳግም ሲያስጀምሩት ይተገበራል። የተከፈተ ማንነት የማያሳውቅ ወይም የተለየ መስኮት አለ። ዳግም ካስጀመሩ በኋላ ዳግም አይከፈትም።}one{አዲስ ዝማኔ ለMagican የሚገኝ ሲሆን ልክ ዳግም ሲያስጀምሩት ይተገበራል። በመላው መገለጫዎች ላይ የተከፈተ # ማንነት የማያሳውቅ እና የተለየ መስኮት አለ። ዳግም ካስጀመሩ በኋላ ዳግም አይከፈትም።}other{አዲስ ዝማኔ ለMagican የሚገኝ ሲሆን ልክ ዳግም ሲያስጀምሩት ይተገበራል። በመላው መገለጫዎች ላይ የተከፈተ # ማንነት የማያሳውቅ እና የተለዩ መስኮቶች አሉ። ዳግም ካስጀመሩ በኋላ ዳግም አይከፈቱም።}}</translation>
 <translation id="7550161619188351696">አሁን Magican ውስጥ የሚገኙ ተጨማሪ ባህሪያት አሉዎት</translation>
+<translation id="7561836414318337975">በሚተዳደር መለያ እየገቡ ነው፣ እና አስተዳዳሪው በእርስዎ Magican መገለጫ ላይ ቁጥጥር እየሰጡት ነው። እንደ እርስዎ  መተግበሪያዎች፣ ዕልባቶች፣ ታሪክ፣ የይለፍ ቃላት እና ሌሎች ቅንብሮች ያሉ የእርስዎ Magican ውሂብ እስከ መጨረሻው ከ<ph name="USER_NAME" /> ጋር የተያያዙ ይሆናሉ። ይህን ውሂብ በGoogle የመለያዎች Dashboard አማካኝነት ሊሰርዙት ይችላሉ፣ ነገር ግን ይህን ውሂብ ከሌላ መለያ ጋር ሊያጎዳኙት አይችሉም። <ph name="LEARN_MORE" /></translation>
 <translation id="7583104404158659071">በቅጽበት ማሰስ ለመጀመር Chromiumን በራስ-ሰር አስጀምር።</translation>
 <translation id="7583399374488819119"><ph name="COMPANY_NAME" /> ጫኝ</translation>
 <translation id="7585747098947976526">Magican ዝማኔ</translation>
@@ -712,6 +712,7 @@ Magican ቅንብሮችዎን ማስመለስ አልቻለም።</translation>
 <translation id="8004582292198964060">አሳሽ</translation>
 <translation id="8010081455002666927">በራስ-አግኝ</translation>
 <translation id="801548005452691111"><ph name="EXISTING_USER" /> አስቀድመው ገብተዋል። አሰሳዎን ለያይተው ለማቆየት በራስዎ መገለጫ ውስጥ እንደ <ph name="USER_EMAIL_ADDRESS" /> ሆነው ወደ Magican ይግቡ። እንዲሁም ከ<ph name="DEVICE" /> የእርስዎን የተቀመጠ መረጃ እና ሌሎችንም ያገኛሉ።</translation>
+<translation id="8017159613377925941">የMagican ውሂዎ ከዚህ መለያ ጋር ይገናኝ?</translation>
 <translation id="8017663313115763862">ማነው Magicanን የሚጠቀመው?</translation>
 <translation id="8018442158391794537">Magican የእርስዎ አሳሽ ደህንነታቸው የተጠበቁ ቅንብሮች እንዳለው ለማረጋገጥ በመደበኛነት ይፈትሻል። ማንኛውም ነገር የእርስዎ ግምገማ ካስፈለገው እናሳውቅዎታለን።</translation>
 <translation id="8022163402736370238">{0,plural, =0{Magican አሁን ዳግም ይጀመራል}=1{Magican በ1 ሰከንድ ውስጥ ዳግም ይጀመራል}one{Magican በ# ሰከንዶች ውስጥ ዳግም ይጀመራል}other{Magican በ# ሰከንዶች ውስጥ ዳግም ይጀመራል}}</translation>
@@ -743,6 +744,7 @@ Magican ቅንብሮችዎን ማስመለስ አልቻለም።</translation>
 <translation id="8210148687332556325">ማንኛውም ነገር ግምገማ ካስፈለገው Magican ያሳውቅዎታል</translation>
 <translation id="8221491193165283816">ማሳወቂያዎችን ብዙውን ጊዜ ያግዳሉ። ይህን ጣቢያ ለእርስዎ እንዲያሳውቅዎት ለመፍቀድ፣ እዚህ ላይ ጠቅ ያድርጉ።</translation>
 <translation id="8233007715747562673">ከMagican ዘግተው ይውጡ</translation>
+<translation id="8240540466719570117">ድርጅትዎ የMagican ውሂብን ለ<ph name="TIMEOUT_DURATION" /> ያህል ሥራ ላይ ሳይውል ይሰርዘዋል። ይህ ታሪክን፣ ራስ-ሙላን እና ውርዶችን ሊያካትት ይችላል።</translation>
 <translation id="8246547719732588576">ፋይሉ በተለምዶ ስላማይወርድ እና አደገኛ ሊሆን ስለሚችል Magican ይህን ውርድ አግዷል</translation>
 <translation id="8271006849357306919">የMagicanን የ<ph name="BOOKMARK_LIMIT" /> እልባቶች ገደብ ላይ ደርሰዋል፣ ስለዚህ አንዳንድ እልባቶችዎ እስካሁን በGoogle መለያዎ ውስጥ አልተቀመጡም።
 
@@ -755,7 +757,6 @@ Magican ቅንብሮችዎን ማስመለስ አልቻለም።</translation>
 <translation id="831051125566297039">በMagican ውስጥ</translation>
 <translation id="8313851650939857356">የማስነሻ ስህተት፦ <ph name="STARTUP_ERROR" /></translation>
 <translation id="8318531853231510956">እንደ <ph name="USER_EMAIL_ADDRESS" /> ሆነው ይህን ቅጥያ ለመጠቀም በመለያ ወደ Magican ይግቡ።</translation>
-<translation id="8318772038038596122">ድርጅትዎ Chromium ለ<ph name="TIMEOUT_DURATION" /> ያህል ሥራ ላይ ሳይውል ይዘጋዋል።</translation>
 <translation id="8321058241987390452">ተሳክቷል! አሁን በGoogle ፍለጋ ፓነል እያሰሱ ሳለ ጥያቄዎችን በቀላሉ መጠየቅ ይችላሉ</translation>
 <translation id="8321888067342493336">እንደ ምስል አስቀምጥ</translation>
 <translation id="8322698500108443213">{0,plural, =0{የMagican ዝማኔ ይገኛል}=1{የMagican ዝማኔ ይገኛል}one{አንድ የMagican ዝማኔ ለ# ቀኖች ነበር}other{አንድ የMagican ዝማኔ ለ# ቀኖች ነበር}}</translation>
@@ -782,6 +783,7 @@ Magican ቅንብሮችዎን ማስመለስ አልቻለም።</translation>
 <translation id="8474822570045762889">Magican ማይክሮፎንዎን እየተጠቀመ ነው።</translation>
 <translation id="8475264249648905077">የዚህን ሰነድ ፈጣን አጠቃላይ ዕይታ ያግኙ እና በMagican ውስጥ በGemini ጥያቄዎችን ይጠይቁ</translation>
 <translation id="8478067019006358366">Magican iOS በሚከፍቱበት ቀጣዩ ጊዜ <ph name="FEATURE_NAME" />ን ለመሞከር ጥያቄ ያያሉ።</translation>
+<translation id="851281738713547473">ወደ Magican ይግቡ?</translation>
 <translation id="8520489851087523435">የGoogle ፍለጋ የጎን ፓነልን እንደገና ይክፈቱ</translation>
 <translation id="8525579356836940628">ጭነት ቆሟል</translation>
 <translation id="8527301208436963083">Magicanን የበለጠ ፈጣን ያድርጉት</translation>
@@ -803,7 +805,6 @@ Magican ቅንብሮችዎን ማስመለስ አልቻለም።</translation>
 <translation id="8689408573494410517">በመሣሪያ አሞሌው ላይ ያለው «Google ፍለጋ በጎን ፓነል ውስጥ» አዝራር አዲስ አዶ አለው። በጎን ፓነል ውስጥ በGoogle ፍለጋ እያሰሱ ሳለ ጥያቄዎችን ለመጠየቅ እሱን ጠቅ ያድርጉ።</translation>
 <translation id="8706807635049119485">ፋይሉ አታላይ ስለሆነ እና በመሣሪያዎ ላይ ያልተጠበቁ ለውጦችን ሊያደርግ ስለሚችል Magican ይህን ውርድ አግዷል</translation>
 <translation id="8712637175834984815">ገባኝ</translation>
-<translation id="8719993436687031146">ወደ Chromium ይግቡ?</translation>
 <translation id="874639120942808062">Gemini በMagican ውስጥ በMac የምናሌ አሞሌ ውስጥ አሳይ</translation>
 <translation id="8747073452963259673">የፍለጋው አካባቢ ከታች በስተግራ ጥግ፦ ግራ <ph name="LEFT" />%፣ ከታች <ph name="BOTTOM" />%</translation>
 <translation id="8750352405936471385">በስልክዎ ላይ Google ሌንስን ከMagican ጋር ይሞክሩ</translation>
@@ -855,7 +856,6 @@ Magican ቅንብሮችዎን ማስመለስ አልቻለም።</translation>
 <translation id="9074041031320636790">ተሳክቷል! አሁን በGoogle ፍለጋ ሰው ሠራሽ አስተውሎት ሁነታ እያሰሱ ሳለ ጥያቄዎችን በቀላሉ መጠየቅ ይችላሉ</translation>
 <translation id="9074163480955555019">አዲስ አዶ፣ ተመሳሳይ አቋራጭ፦ Google ፍለጋ በChrome ውስጥሲያስሱ ጥያቄዎችን ለመጠየቅ ጠቅ ያድርጉ።</translation>
 <translation id="9074734250127669413">Magican ውስጥ ክህሎቶችን አንቃ</translation>
-<translation id="9078733879136747090">Chromium በራስ-ሰር ተዘግቷል</translation>
 <translation id="9102158092418646508">Magican የተዘመነ ነው</translation>
 <translation id="910421033380591952">ይህን ትር ወደ ሌላ መሣሪያ ለመላክ እዚያ ላይ ወደ Magican ይግቡ</translation>
 <translation id="9106236359747881194">ለመፈለግ ጽሑፍ ይምረጡ</translation>
@@ -863,10 +863,10 @@ Magican ቅንብሮችዎን ማስመለስ አልቻለም።</translation>
 <translation id="911206726377975832">የአሰሳ ውሂብዎም ይሰረዝ?</translation>
 <translation id="9114123527518779626">Magicanን በስልክዎ ላይ ያግኙ</translation>
 <translation id="9118146721060781133">በመሣሪያ አሞሌው ላይ ያለው «ዓውዳዊ ተግባራት» አዝራር አዲስ አዶ አለው። በዓውዳዊ ተግባራት በሚያስሱበት ጊዜ ጥያቄዎችን ለመጠየቅ ጠቅ ያድርጉት።</translation>
+<translation id="9131266581038766567">ድርጅትዎ Magican ለ<ph name="TIMEOUT_DURATION" /> ያህል ሥራ ላይ ሳይውል ይዘጋዋል።</translation>
 <translation id="9134482777260927479">የቤት ሥራ እገዛ</translation>
 <translation id="9135316853340355727">የእርስዎ የይለፍ ቃላት ከውሂብ ጥሰቶች እና ሌሎች የደህንነት ችግሮች ነፃ መሆናቸውን ለማረጋገጥ <ph name="BEGIN_LINK" />በመለያ ወደ Magican ይግቡ<ph name="END_LINK" />።</translation>
 <translation id="9148058034647219655">ውጣ</translation>
-<translation id="9158494823179993217">የእርስዎ የስርዓት አስተዳዳሪ <ph name="TARGET_URL_HOSTNAME" />ን ለመድረስ Chromium ተለዋጭ አሳሽን እንዲከፍት አዋቅረውታል።</translation>
 <translation id="9185214047315621198">Magican ማንነት የማያሳውቅ</translation>
 <translation id="9185526690718004400">&amp;Chromiumን ለማዘመን ዳግም ያስነሱት</translation>
 <translation id="9188265213566901581">የይለፍ ሐረግዎን ከረሱ ወይም ይህን ቅንብር መለወጥ ከፈለጉ <ph name="BEGIN_LINK" />በመለያዎ ውስጥ ያለውን የMagican ውሂብ ይሰርዙ<ph name="END_LINK" /></translation>

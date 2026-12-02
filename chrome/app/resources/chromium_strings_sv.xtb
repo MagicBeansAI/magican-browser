@@ -96,7 +96,6 @@ Vissa funktioner kanske inte är tillgängliga och ändringar i inställningarna
 <translation id="1862852878885210965">Sök med bildsökning</translation>
 <translation id="187725254325203652">Tillägget innehåller skadlig kod och är osäkert. Ta bort det från Magican så att det inte längre kan se och ändra data, inklusive dina personliga uppgifter, på webbplatser du besöker.</translation>
 <translation id="1880677175115548835">Markera text</translation>
-<translation id="1881322772814446296">Du loggar in med ett hanterat konto och ger dess administratör kontroll över din Chromium-profil. Dina uppgifter i Chromium, t.ex. dina appar, bokmärken, din historik, ditt lösenord och andra inställningar, kopplas då permanent till <ph name="USER_NAME" />. Du kommer att kunna ta bort dessa uppgifter via instrumentpanelen i Google Konton, men du kommer inte att kunna koppla dem till något annat konto. Du kan skapa en ny profil om du vill hålla dina befintliga Chromium-uppgifter separata. <ph name="LEARN_MORE" /></translation>
 <translation id="1888162195865980048">Magican avslutas snart och data raderas</translation>
 <translation id="1900969832270057921">Chromium-uppdateringstjänst</translation>
 <translation id="1909556262974311462">Sidor som du troligen kommer att besöka läses in i förväg i Magican så att de läses in snabbare när du besöker dem</translation>
@@ -104,7 +103,6 @@ Vissa funktioner kanske inte är tillgängliga och ändringar i inställningarna
 <translation id="1911573539077611226">Den här personens webbläsardata tas bort från enheten. Logga in i Magican som <ph name="USER_EMAIL" /> om du vill återställa data.</translation>
 <translation id="191761646827284370">Viss Magican-data har inte sparats i ditt Google-konto ännu. Testa att vänta några minuter innan du loggar ut. Om du loggar ut nu raderas denna data.</translation>
 <translation id="1929939181775079593">Chromium svarar inte. Vill du starta om?</translation>
-<translation id="1933341829955786215">Din organisation, <ph name="MANAGER" />, kräver att du loggar in i Chromium</translation>
 <translation id="193439633299369377">Chromium OS måste startas om för att uppdateringen ska börja gälla.</translation>
 <translation id="1953553007165777902">Laddar ned … <ph name="MINUTE" /> minut/minuter återstår</translation>
 <translation id="1967121254255860227"><ph name="BEGIN_LINK" />Magican visar en varning<ph name="END_LINK" /> om osäkra webbplatser och nedladdningar</translation>
@@ -112,7 +110,7 @@ Vissa funktioner kanske inte är tillgängliga och ändringar i inställningarna
 <translation id="1983393688835290097">Nästa gång du öppnar Magican på din <ph name="DEVICE_TYPE" /> visas en uppmaning om att använda flikgrupper.</translation>
 <translation id="199598103017922761">Magican-genväg</translation>
 <translation id="1999715455684970349">Ser till att Chromium-mjukvaran är uppdaterad. Om denna tjänst inaktiveras eller stoppas uppdateras inte Chromium-mjukvaran. Det innebär att vissa funktioner kanske inte fungerar och att eventuella säkerhetsrisker inte kan åtgärdas. Tjänsten avinstalleras automatiskt om den inte används av Chromium-mjukvara.</translation>
-<translation id="2002366952380740122">Detta gör webbplatser snabbare med Chromiums V8-motor men Magican blir något mindre motståndskraftigt mot attacker. Inställningen är inaktiverad.</translation>
+<translation id="2002366952380740122">Detta gör webbplatser snabbare med Magicans V8-motor men Magican blir något mindre motståndskraftigt mot attacker. Inställningen är inaktiverad.</translation>
 <translation id="2012460498425882946">Du kan byta mellan Magican-profiler här</translation>
 <translation id="2015148534464240541">Tillägget <ph name="EXTENSION_NAME" /> vill att du ska logga in i Magican</translation>
 <translation id="2018871115148231588">Om du delar en dator med vänner och familj kan de konfigurera Magican precis som de vill och surfa separat.</translation>
@@ -326,7 +324,6 @@ Vissa funktioner kanske inte är tillgängliga och ändringar i inställningarna
 <translation id="4210769814438240775">Det här tillägget strider mot policyn för Chrome Web Store och kan vara osäkert. Ta bort det från Magican så att det inte längre kan se och ändra data, inklusive dina personliga uppgifter, på webbplatser du besöker.</translation>
 <translation id="4222932583846282852">Avbryter …</translation>
 <translation id="4224210481850767180">Installationen har avbrutits.</translation>
-<translation id="4230135487732243613">Vill du koppla dina uppgifter i Chromium till det här kontot?</translation>
 <translation id="4242917329356855702">Vill du byta till befintlig Magican-profil?</translation>
 <translation id="4263908546473925112">Länka Magican och andra tjänster från Google för anpassning och andra syften</translation>
 <translation id="4275229485022651840">Logga ut från Magican</translation>
@@ -361,6 +358,7 @@ Vissa funktioner kanske inte är tillgängliga och ändringar i inställningarna
 <translation id="4447409407328223819">Om Chrome for Testing</translation>
 <translation id="4449601474255192624">Logga in i Magican om du vill få tillgång till din sparade information med mera på alla dina enheter</translation>
 <translation id="4452411302448856297">{0,plural, =1{Om en timme startas Magican om}other{Om # timmar startas Magican om}}</translation>
+<translation id="4471268326612859270">Magican avslutades automatiskt</translation>
 <translation id="4477354830234750612">Du kan fortsätta chatta med AI-läget utan att byta flikar. Kom igång genom att logga in i Magican. Du får även dina lösenord med mera på alla dina enheter.</translation>
 <translation id="4480172558381382701">Fortsätt där du slutade: Magican har återställt dina flikar från din senaste session. Du kan inaktivera detta i</translation>
 <translation id="449152567931060971">Magican kan bara kontrollera dina lösenord om du sparar dem</translation>
@@ -446,11 +444,10 @@ Vissa funktioner kanske inte är tillgängliga och ändringar i inställningarna
 <translation id="532301055544117795"><ph name="BEGIN_LINK" />Logga ut från Magican<ph name="END_LINK" /> om du vill radera webbinformation från enheten utan att ta bort den från Google-kontot.</translation>
 <translation id="5346389065299425353">Fördjupa sökningen genom att lägga till flera flikar, filer och verktyg</translation>
 <translation id="535243042947607642">Det gick inte att spara Chromium-data i Google-kontot med ChromiumOS eftersom inloggningsuppgifterna för kontot är inaktuella</translation>
-<translation id="5358375970380395591">Du loggar in med ett hanterat konto och ger dess administratör kontroll över din Chromium-profil. Dina uppgifter i Chromium, t.ex. dina appar, bokmärken, din historik, ditt lösenord och andra inställningar, kopplas då permanent till <ph name="USER_NAME" />. Du kommer att kunna ta bort dessa uppgifter via instrumentpanelen i Google Konton, men du kommer inte att kunna koppla dem till något annat konto. <ph name="LEARN_MORE" /></translation>
 <translation id="5368118228313795342">Extra kod: <ph name="EXTRA_CODE" />.</translation>
 <translation id="5382439697747838057">Logga in i Magican om du vill få tillgång dina lösenord med mera från <ph name="DEVICE" /></translation>
 <translation id="5382964351116519680">Öppna sökning med Chromium</translation>
-<translation id="5389009456584195618">Detta gör webbplatser snabbare med Chromiums V8-motor men Magican blir något mindre motståndskraftigt mot attacker</translation>
+<translation id="5389009456584195618">Detta gör webbplatser snabbare med Magicans V8-motor men Magican blir något mindre motståndskraftigt mot attacker</translation>
 <translation id="5473971139929175403">Chromium kanske inte fungerar ordentligt eftersom det inte längre stöds på den här Linux-distributionen</translation>
 <translation id="5480610698014065442">Anpassa och kontrollera Magican. Ställ in Magican som standardwebbläsare.</translation>
 <translation id="5482575505313585759">Stäng Google Sök-panelen</translation>
@@ -488,7 +485,7 @@ Vissa funktioner kanske inte är tillgängliga och ändringar i inställningarna
 <translation id="5809516625706423866">Det går inte att ansluta till internet. HTTP 401 Åtkomst nekad. Kontrollera proxykonfigurationen.</translation>
 <translation id="5824893331272123205">Det gick inte att läsa in panelen. Försök igen</translation>
 <translation id="5841398761879164461">Organisationen kan se och hantera webbinformation, till exempel bokmärken, historik och lösenord. Den kan inte se webbinformation i andra Magican-profiler</translation>
-<translation id="5868654024882164611">Detta gör webbplatser snabbare med Chromiums V8-motor men Magican blir något mindre motståndskraftigt mot attacker. Inställningen är aktiverad.</translation>
+<translation id="5868654024882164611">Detta gör webbplatser snabbare med Magicans V8-motor men Magican blir något mindre motståndskraftigt mot attacker. Inställningen är aktiverad.</translation>
 <translation id="5871205389137001634">Klicka för att avsluta bildsökningen</translation>
 <translation id="5881650572131010836"><ph name="PAGE_TITLE" /> – Magican Beta</translation>
 <translation id="58838709641247269">Anpassa Magican</translation>
@@ -524,6 +521,7 @@ Magican kan inte återställa dina inställningar.</translation>
 <translation id="6124973272055744941">Magican har hittat säkerhetsrekommendationer som du bör granska</translation>
 <translation id="6125071178635877067">Den här filen bör genomsökas eftersom den kan vara farlig.</translation>
 <translation id="6151153923656869221">Anpassa Magican</translation>
+<translation id="6165046748698181432">Systemadministratören har konfigurerat Magican så att <ph name="TARGET_URL_HOSTNAME" /> öppnas i en annan webbläsare.</translation>
 <translation id="6165508094623778733">Läs mer</translation>
 <translation id="6170489114942540877">Behåll Magican i dockan så att du snabbt kan komma åt den när du vill</translation>
 <translation id="6182736845697986886">Installationen misslyckades på grund av ett internt fel på uppdateringsservern.</translation>
@@ -558,18 +556,19 @@ Magican kan inte återställa dina inställningar.</translation>
 <translation id="6515990816222733194">Få enkel åtkomst till funktionerna du känner till, gillar och litar på genom att ställa in Magican som standardwebbläsare.</translation>
 <translation id="65181073622906179">När du skriver i adressfältet eller sökrutan skickar Magican det du skriver till organisationens sök-, AI- och agentverktyg för att få förslag.</translation>
 <translation id="6521711762477873298">Logga in i Magican om du vill få tillgång till din läslista med mera på alla dina enheter</translation>
-<translation id="6539122709674868420">Organisationen avslutar Chromium när det inte har använts på <ph name="TIMEOUT_DURATION" />. Webbinformation har raderats. Detta kan innefatta historik, autofyll och nedladdningar.</translation>
 <translation id="6551339371941867654">Extra resurser används för dessa flikar. Du kan förbättra prestandan genom att låta Magican inaktivera dem.</translation>
 <translation id="6556755379298048869">Sök med ett kortkommando.</translation>
 <translation id="6560852521919754416">Snart raderas webbinformation från Magican</translation>
 <translation id="6565591529872807902">Gör det svårare för personer som har åtkomst till din internettrafik att se vilka webbplatser du besöker. Magican använder en säker anslutning för att söka efter en webbplats IP-adress i domännamnssystemet (DNS).</translation>
 <translation id="6567032987737689854">Hantera dina tillägg genom att klicka på Tillägg i Chromiums huvudmeny.</translation>
 <translation id="6571620589125781282">Logotypen för Magican Enterprise</translation>
+<translation id="6581640381052380473">Din organisation, <ph name="MANAGER" />, kräver att du loggar in i Magican</translation>
 <translation id="6598877126913850652">Öppna aviseringsinställningarna för Chromium</translation>
 <translation id="6599499584533514487">Ditt Magican</translation>
 <translation id="6600016381025017075">Sök efter vad som helst på den här sidan</translation>
 <translation id="6621027222012317179">Vill du starta om Magican?</translation>
 <translation id="6637908313088374648">Chromium startas nu när Windows startas så att du kan börja surfa direkt. Du kan inaktivera detta i inställningarna.</translation>
+<translation id="6656469397837139002">Du loggar in med ett hanterat konto och ger dess administratör kontroll över din Magican-profil. Dina uppgifter i Magican, t.ex. dina appar, bokmärken, din historik, ditt lösenord och andra inställningar, kopplas då permanent till <ph name="USER_NAME" />. Du kommer att kunna ta bort dessa uppgifter via instrumentpanelen i Google Konton, men du kommer inte att kunna koppla dem till något annat konto. Du kan skapa en ny profil om du vill hålla dina befintliga Magican-uppgifter separata. <ph name="LEARN_MORE" /></translation>
 <translation id="665732753414869868">Du behöver ge Chromium kamerabehörighet om du vill skapa en 3D-karta över dina omgivningar</translation>
 <translation id="6676384891291319759">Gå ut på Internet</translation>
 <translation id="6677337963702629921">Magican-data har rensats</translation>
@@ -635,12 +634,12 @@ Vissa funktioner är kanske inte tillgängliga. Ange en annan profilkatalog elle
 <translation id="7047386856539490735">Är de här resultaten användbara?</translation>
 <translation id="7088426764832007227">Anpassa Magican med ett nytt utseende</translation>
 <translation id="7088641020619235099">Magican sparar batteri genom att begränsa aktivitet i bakgrunden och visuella effekter, till exempel jämnare scrollning och bildfrekvenser för video. <ph name="BEGIN_LINK" />Läs mer om strömsparläget<ph name="END_LINK" /></translation>
+<translation id="7089955016054819143">Organisationen avslutar Magican när det inte har använts på <ph name="TIMEOUT_DURATION" />. Webbinformation har raderats. Detta kan innefatta historik, autofyll och nedladdningar.</translation>
 <translation id="7095122796097647091">{NUM_EXTENSIONS,plural, =1{Vi rekommenderar att du tar bort detta}other{Vi rekommenderar att du tar bort dessa}}</translation>
 <translation id="7102936323950216986">Din data krypteras med lösenfrasen. Ange den om du vill använda och spara Magican-data i ditt Google-konto.</translation>
 <translation id="7127439523066952935">Fortsätt där du slutade: Magican återställer dina flikar varje gång du startar om. Inaktivera detta genom att öppna</translation>
 <translation id="7141270731789036260">Anpassa Chrome för testning</translation>
 <translation id="716626054822591302">{count,plural, =1{Magican måste verifiera din identitet innan viss data kan sparas i Google-kontot och användas på alla dina enheter. Om du loggar ut nu raderas denna data (1 objekt).}other{Magican måste verifiera din identitet innan viss data kan sparas i Google-kontot och användas på alla dina enheter. Om du loggar ut nu raderas denna data ({count} objekt).}}</translation>
-<translation id="7173822816570314652">Organisationen raderar Chromium-data när den inte har använts på <ph name="TIMEOUT_DURATION" />. Detta kan innefatta historik, autofyll och nedladdningar.</translation>
 <translation id="7183820658587308053">Öppna Gemini i Magican med ett kortkommando.</translation>
 <translation id="718435575166326686">Du behöver ge Chromium kamerabehörighet för den här webbplatsen</translation>
 <translation id="7193699919802562833">Få det bästa skyddet i Magican</translation>
@@ -654,8 +653,8 @@ Vissa funktioner är kanske inte tillgängliga. Ange en annan profilkatalog elle
 <translation id="7299899569525778554">Sök från datorn</translation>
 <translation id="7324051657739063017">Du kan öppna Kontextbaserade uppgifter igen för att ställa frågor medan du surfar</translation>
 <translation id="7344259205519354382">&amp;Öppna i Magican</translation>
-<translation id="7349591376906416160">Systemadministratören har konfigurerat Chromium så att <ph name="TARGET_URL_HOSTNAME" /> öppnas i <ph name="ALTERNATIVE_BROWSER_NAME" />.</translation>
 <translation id="7352651011704765696">Något gick fel</translation>
+<translation id="7352880324736251947">Systemadministratören har konfigurerat Magican så att <ph name="TARGET_URL_HOSTNAME" /> öppnas i <ph name="ALTERNATIVE_BROWSER_NAME" />.</translation>
 <translation id="7355449303575186440">På • Magican kan inte verifiera var tillägget kommer från</translation>
 <translation id="7355960420747021132"><ph name="FILE_NAME" /> är skadlig och har blockerats av Magican.</translation>
 <translation id="7374061268215476070">Du kan öppna sidopanelen med Google Sök för att ställa frågor medan du surfar</translation>
@@ -676,6 +675,7 @@ Vissa funktioner är kanske inte tillgängliga. Ange en annan profilkatalog elle
 <translation id="7510190804000607802">Påminnelse: Det bästa från Google i fickan</translation>
 <translation id="7536254994993181292">{COUNT,plural, =1{Det finns en ny Magican-uppdatering som tillämpas så snart du startar om. Det finns ett öppet inkognitofönster eller isolerat fönster. Det öppnas inte på nytt när programmet startas om.}other{Det finns en ny Magican-uppdatering som tillämpas så snart du startar om. Det finns # inkognitofönster eller isolerade fönster öppna i olika profiler. De öppnas inte på nytt när programmet startas om.}}</translation>
 <translation id="7550161619188351696">Nu finns fler funktioner tillgängliga i Magican</translation>
+<translation id="7561836414318337975">Du loggar in med ett hanterat konto och ger dess administratör kontroll över din Magican-profil. Dina uppgifter i Magican, t.ex. dina appar, bokmärken, din historik, ditt lösenord och andra inställningar, kopplas då permanent till <ph name="USER_NAME" />. Du kommer att kunna ta bort dessa uppgifter via instrumentpanelen i Google Konton, men du kommer inte att kunna koppla dem till något annat konto. <ph name="LEARN_MORE" /></translation>
 <translation id="7583104404158659071">Starta Chromium automatiskt och börja surfa direkt.</translation>
 <translation id="7583399374488819119">Installationsprogram för <ph name="COMPANY_NAME" /></translation>
 <translation id="7585747098947976526">Magican-uppdatering</translation>
@@ -712,6 +712,7 @@ Vissa funktioner är kanske inte tillgängliga. Ange en annan profilkatalog elle
 <translation id="8004582292198964060">Webbläsare</translation>
 <translation id="8010081455002666927">Upptäck automatiskt</translation>
 <translation id="801548005452691111"><ph name="EXISTING_USER" /> är redan inloggad. Du kan hålla isär webbinformationen genom att logga in i Magican i din egen profil med <ph name="USER_EMAIL_ADDRESS" />. Du får även dina sparade uppgifter med mera från <ph name="DEVICE" />.</translation>
+<translation id="8017159613377925941">Vill du koppla dina uppgifter i Magican till det här kontot?</translation>
 <translation id="8017663313115763862">Vem ska använda Magican?</translation>
 <translation id="8018442158391794537">Magican kontrollerar regelbundet att webbläsaren har de säkraste inställningarna. Vi meddelar dig om du behöver granska något.</translation>
 <translation id="8022163402736370238">{0,plural, =0{Magican startas om nu}=1{Om en sekund startas Magican om}other{Om # sekunder startas Magican om}}</translation>
@@ -743,6 +744,7 @@ Vissa funktioner är kanske inte tillgängliga. Ange en annan profilkatalog elle
 <translation id="8210148687332556325">Magican meddelar dig om något behöver granskas</translation>
 <translation id="8221491193165283816">Du blockerar aviseringar. Klicka här om du vill tillåta aviseringar från webbplatsen.</translation>
 <translation id="8233007715747562673">Logga ut från Magican</translation>
+<translation id="8240540466719570117">Organisationen raderar Magican-data när den inte har använts på <ph name="TIMEOUT_DURATION" />. Detta kan innefatta historik, autofyll och nedladdningar.</translation>
 <translation id="8246547719732588576">Den här nedladdningen blockerades av Magican eftersom filen inte brukar laddas ned och den kan vara farlig</translation>
 <translation id="8271006849357306919">Du har nått gränsen på <ph name="BOOKMARK_LIMIT" /> bokmärken i Magican, så vissa av dina bokmärken har inte sparats i Google-kontot ännu.
 
@@ -755,7 +757,6 @@ Nya bokmärken kan inte sparas i ditt konto förrän du har raderat några. Om d
 <translation id="831051125566297039">I Magican</translation>
 <translation id="8313851650939857356">Startfel: <ph name="STARTUP_ERROR" />.</translation>
 <translation id="8318531853231510956">Logga in i Magican om du vill använda det här tillägget som <ph name="USER_EMAIL_ADDRESS" />.</translation>
-<translation id="8318772038038596122">Organisationen avslutar Chromium när det inte har använts på <ph name="TIMEOUT_DURATION" />.</translation>
 <translation id="8321058241987390452">Klart! Nu kan du enkelt ställa frågor medan du surfar med Google Sök-panelen</translation>
 <translation id="8321888067342493336">Spara som bild</translation>
 <translation id="8322698500108443213">{0,plural, =0{Det finns en uppdatering för Magican}=1{Det finns en uppdatering för Magican}other{Det finns en uppdatering för Magican sedan # dagar}}</translation>
@@ -782,6 +783,7 @@ Nya bokmärken kan inte sparas i ditt konto förrän du har raderat några. Om d
 <translation id="8474822570045762889">Magican använder din mikrofon.</translation>
 <translation id="8475264249648905077">Få en snabb översikt över det här dokumentet och ställ frågor med Gemini i Magican</translation>
 <translation id="8478067019006358366">Du får en uppmaning om att testa <ph name="FEATURE_NAME" /> nästa gång du öppnar Magican för iOS.</translation>
+<translation id="851281738713547473">Vill du logga in i Magican?</translation>
 <translation id="8520489851087523435">Öppna sidopanelen med Google Sök igen</translation>
 <translation id="8525579356836940628">Installationen avbröts</translation>
 <translation id="8527301208436963083">Gör Magican snabbare</translation>
@@ -803,7 +805,6 @@ Nya bokmärken kan inte sparas i ditt konto förrän du har raderat några. Om d
 <translation id="8689408573494410517">Knappen Google Sök i sidopanelen i verktygsfältet har en ny ikon. Klicka på den för att ställa frågor medan du surfar med Google Sök i sidopanelen.</translation>
 <translation id="8706807635049119485">Den här nedladdningen blockerades av Magican eftersom filen är bedräglig och kan göra oväntade ändringar på enheten</translation>
 <translation id="8712637175834984815">Uppfattat</translation>
-<translation id="8719993436687031146">Vill du logga in i Chromium?</translation>
 <translation id="874639120942808062">Visa Gemini i Magican i menyraden på Mac</translation>
 <translation id="8747073452963259673">nedre vänstra hörnet av sökområdet: <ph name="LEFT" /> % åt vänster, <ph name="BOTTOM" /> % nedåt</translation>
 <translation id="8750352405936471385">Testa Google Lens med Magican på telefonen</translation>
@@ -855,7 +856,6 @@ Om sidan inte fungerar som förväntat kan du testa att tillåta optimering.</tr
 <translation id="9074041031320636790">Klart! Nu kan du enkelt ställa frågor medan du surfar med AI-läget i Google Sök</translation>
 <translation id="9074163480955555019">Ny ikon, samma genväg: Klicka för att ställa frågor medan du surfar med Google Sök i Chrome.</translation>
 <translation id="9074734250127669413">Aktivera färdigheter i Magican</translation>
-<translation id="9078733879136747090">Chromium avslutades automatiskt</translation>
 <translation id="9102158092418646508">Magican är uppdaterat</translation>
 <translation id="910421033380591952">Om du vill skicka den här fliken till en annan enhet loggar du in i Magican på den enheten</translation>
 <translation id="9106236359747881194">Markera text för att söka</translation>
@@ -863,10 +863,10 @@ Om sidan inte fungerar som förväntat kan du testa att tillåta optimering.</tr
 <translation id="911206726377975832">Vill du även ta bort din webbinformation?</translation>
 <translation id="9114123527518779626">Skaffa Magican på telefonen</translation>
 <translation id="9118146721060781133">Knappen Kontextbaserade uppgifter i verktygsfältet har en ny ikon. Klicka på den för att ställa frågor medan du surfar med Kontextbaserade uppgifter.</translation>
+<translation id="9131266581038766567">Organisationen avslutar Magican när det inte har använts på <ph name="TIMEOUT_DURATION" />.</translation>
 <translation id="9134482777260927479">Läxhjälp</translation>
 <translation id="9135316853340355727"><ph name="BEGIN_LINK" />Logga in i Magican<ph name="END_LINK" /> om du vill kontrollera att dina lösenord skyddas från dataintrång och andra säkerhetsproblem.</translation>
 <translation id="9148058034647219655">Avsluta</translation>
-<translation id="9158494823179993217">Systemadministratören har konfigurerat Chromium så att <ph name="TARGET_URL_HOSTNAME" /> öppnas i en annan webbläsare.</translation>
 <translation id="9185214047315621198">Inkognitoläget i Magican</translation>
 <translation id="9185526690718004400">Starta om för att uppdatera &amp;Chromium</translation>
 <translation id="9188265213566901581">Om du har glömt lösenfrasen eller vill ändra den här inställningen måste du <ph name="BEGIN_LINK" />radera Magican-datan i kontot<ph name="END_LINK" />.</translation>

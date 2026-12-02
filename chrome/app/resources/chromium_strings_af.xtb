@@ -96,7 +96,6 @@ Sommige kenmerke kan dalk nie beskikbaar wees nie en veranderings aan voorkeure 
 <translation id="1862852878885210965">Soek met Prentsoektog</translation>
 <translation id="187725254325203652">Hierdie uitbreiding bevat wanware en is onveilig. Verwyder dit uit Magican sodat dit nie meer jou data, insluitend jou persoonlike inligting, op werwe wat jy besoek kan sien en verander nie.</translation>
 <translation id="1880677175115548835">Kies teks</translation>
-<translation id="1881322772814446296">Jy meld tans met 'n bestuurde rekening aan en gee sy administrateur beheer oor jou Chromium-profiel. Jou Chromium-data, soos jou programme, boekmerke, geskiedenis, wagwoorde en ander instellings sal permanent aan <ph name="USER_NAME" /> gekoppel word. Jy sal hierdie data via die Google-rekening se kontroleskerm kan uitvee, maar jy sal nie hierdie data met 'n ander rekening kan assosieer nie. Jy het die opsie om 'n nuwe profiel te skep om jou bestaande Chromium-data apart te hou. <ph name="LEARN_MORE" /></translation>
 <translation id="1888162195865980048">Magican gaan binnekort toemaak en data uitvee</translation>
 <translation id="1900969832270057921">Chromium-opdateerderdiens</translation>
 <translation id="1909556262974311462">Magican laai bladsye wat jy moontlik sal besoek vooraf, sodat hulle vinniger laai wanneer jy hulle wel besoek</translation>
@@ -104,7 +103,6 @@ Sommige kenmerke kan dalk nie beskikbaar wees nie en veranderings aan voorkeure 
 <translation id="1911573539077611226">Hierdie persoon se blaaierdata sal van hierdie toestel af uitgevee word. Meld as <ph name="USER_EMAIL" /> by Magican aan om die data te herwin.</translation>
 <translation id="191761646827284370">Sommige van jou Magican-data is nog nie in jou Google-rekening gestoor nie. Probeer om ’n paar minute te wag voordat jy afmeld. As jy nou afmeld, sal hierdie data uitgevee word.</translation>
 <translation id="1929939181775079593">Chromium reageer nie. Herbegin nou?</translation>
-<translation id="1933341829955786215">Jou organisasie, <ph name="MANAGER" />, vereis dat jy by Chromium aanmeld</translation>
 <translation id="193439633299369377">Chromium-bedryfstelsel moet herbegin word om die opdatering toe te pas.</translation>
 <translation id="1953553007165777902">Laai tans af … <ph name="MINUTE" /> minuut(minute) oor</translation>
 <translation id="1967121254255860227"><ph name="BEGIN_LINK" />Magican waarsku jou<ph name="END_LINK" /> oor onveilige werwe en aflaaie</translation>
@@ -326,7 +324,6 @@ Sommige kenmerke kan dalk nie beskikbaar wees nie en veranderings aan voorkeure 
 <translation id="4210769814438240775">Hierdie uitbreiding oortree Chrome Webwinkel se beleid, en kan onveilig wees. Verwyder dit uit Magican sodat dit nie meer jou data, insluitend jou persoonlike inligting, op werwe wat jy besoek kan sien en verander nie.</translation>
 <translation id="4222932583846282852">Kanselleer tans …</translation>
 <translation id="4224210481850767180">Die installering is gekanselleer.</translation>
-<translation id="4230135487732243613">Koppel jou Chromium-data aan hierdie rekening?</translation>
 <translation id="4242917329356855702">Skakel oor na bestaande Magican-profiel?</translation>
 <translation id="4263908546473925112">Koppel Magican en ander Google-dienste vir personalisering en ander doeleindes</translation>
 <translation id="4275229485022651840">Meld by Magican af</translation>
@@ -361,6 +358,7 @@ Sommige kenmerke kan dalk nie beskikbaar wees nie en veranderings aan voorkeure 
 <translation id="4447409407328223819">Meer oor Chrome-toetsweergawe</translation>
 <translation id="4449601474255192624">Meld aan by Magican om jou gestoorde inligting en meer op al jou toestelle te kry</translation>
 <translation id="4452411302448856297">{0,plural, =1{Magican sal oor 'n uur herbegin}other{Magican sal oor # uur herbegin}}</translation>
+<translation id="4471268326612859270">Magican is outomaties toegemaak</translation>
 <translation id="4477354830234750612">Jy kan aanhou om met KI-modus te klets sonder om oortjies te wissel. Meld aan by Magican om te begin. Jy sal ook jou wagwoorde en meer op al jou toestelle kry.</translation>
 <translation id="4480172558381382701">Gaan voort waar jy opgehou het: Magican het jou oortjies van jou laaste sessie teruggestel. Jy kan dit afskakel in</translation>
 <translation id="449152567931060971">Magican kan jou wagwoorde nagaan wanneer jy hulle stoor</translation>
@@ -446,7 +444,6 @@ Sommige kenmerke kan dalk nie beskikbaar wees nie en veranderings aan voorkeure 
 <translation id="532301055544117795"><ph name="BEGIN_LINK" />Meld by Magican af<ph name="END_LINK" /> om blaaierdata net van hierdie toestel af uit te vee terwyl jy dit in jou Google-rekening hou.</translation>
 <translation id="5346389065299425353">Voeg verskeie oortjies, lêers en nutsgoed by om dieper te soek</translation>
 <translation id="535243042947607642">ChromiumOS kon nie Chromium-data in jou Google-rekening stoor nie omdat jou rekening se aanmeldbesonderhede verouderd is</translation>
-<translation id="5358375970380395591">Jy meld tans met 'n bestuurde rekening aan en gee sy administrateur beheer oor jou Chromium-profiel. Jou Chromium-data, soos jou programme, boekmerke, geskiedenis, wagwoorde en ander instellings, sal permanent aan <ph name="USER_NAME" /> gekoppel word. Jy sal hierdie data via die Google-rekening se kontroleskerm kan uitvee, maar jy sal nie hierdie data met 'n ander rekening kan assosieer nie. <ph name="LEARN_MORE" /></translation>
 <translation id="5368118228313795342">Ekstra kode: <ph name="EXTRA_CODE" />.</translation>
 <translation id="5382439697747838057">Meld aan by Magican om jou wagwoorde en meer van <ph name="DEVICE" /> af te kry</translation>
 <translation id="5382964351116519680">Maak Search met Chromium oop</translation>
@@ -513,7 +510,7 @@ Magican kan nie jou instellings herwin nie.</translation>
 <translation id="6040143037577758943">Maak toe</translation>
 <translation id="6051507392445495849">{COUNT,plural, =1{Jou admin vereis dat jy Magican herbegin om ’n opdatering toe te pas. ’n Incognito- of geïsoleerde venster is oop. Dit sal nie weer oopmaak nadat jy herbegin het nie.}other{Jou admin vereis dat jy Magican herbegin om ’n opdatering toe te pas. # Incognito- en geïsoleerde vensters is in alle profiele oop. Hulle sal nie weer oopmaak nadat jy herbegin het nie.}}</translation>
 <translation id="6060017428923300162">Jou veranderinge sal in werking tree wanneer jy Magican weer herbegin.</translation>
-<translation id="6063748257241818742">Pasmaak Chrome om vir jou blaaier ’n nuwe voorkoms te gee</translation>
+<translation id="6063748257241818742">Pasmaak Magican om vir jou blaaier ’n nuwe voorkoms te gee</translation>
 <translation id="6068387873149961094">Herbegin Magican</translation>
 <translation id="6069027071882229820">Kopieer as prent</translation>
 <translation id="6073201320283829430">Magican-data in jou rekening</translation>
@@ -524,6 +521,7 @@ Magican kan nie jou instellings herwin nie.</translation>
 <translation id="6124973272055744941">Magican het ’n paar veiligheidsaanbevelings vir jou hersiening gekry</translation>
 <translation id="6125071178635877067">Magican beveel aan dat hierdie lêer geskandeer word omdat dit gevaarlik kan wees.</translation>
 <translation id="6151153923656869221">P&amp;asmaak jou Magican</translation>
+<translation id="6165046748698181432">Jou stelseladministrateur het Magican opgestel om 'n alternatiewe blaaier oop te maak om na <ph name="TARGET_URL_HOSTNAME" /> toe te gaan.</translation>
 <translation id="6165508094623778733">Kom meer te wete</translation>
 <translation id="6170489114942540877">Hou Magican in jou dok om enige tyd vinnig daarby uit te kom</translation>
 <translation id="6182736845697986886">Installering het misluk as gevolg van ’n interne opdateringbedienerfout.</translation>
@@ -558,18 +556,19 @@ Magican kan nie jou instellings herwin nie.</translation>
 <translation id="6515990816222733194">Kry maklik toegang tot die kenmerke wat jy ken, van hou en vertrou deur Magican as jou verstekblaaier te stel.</translation>
 <translation id="65181073622906179">Wanneer jy in die adresbalk of soekkassie tik, stuur Magican dit wat jy tik na jou organisasie se soek-, KI- en agentnutsgoed om voorstelle te kry.</translation>
 <translation id="6521711762477873298">Meld aan by Magican om jou leeslys en meer op al jou toestelle te kry</translation>
-<translation id="6539122709674868420">Jou organisasie maak Chromium toe wanneer dit <ph name="TIMEOUT_DURATION" /> lank nie gebruik is nie. Blaaierdata is uitgevee. Dit kan geskiedenis, outovul en aflaaie insluit.</translation>
 <translation id="6551339371941867654">Hierdie oortjies gebruik ekstra hulpbronne. Om jou prestasie te verbeter, laat Magican hulle onaktief maak.</translation>
 <translation id="6556755379298048869">Soek met ’n kortpadsleutel.</translation>
 <translation id="6560852521919754416">Magican gaan blaaierdata binnekort uitvee</translation>
 <translation id="6565591529872807902">Maak dit moeiliker vir mense met toegang tot jou internetverkeer om te sien watter werwe jy besoek. Magican gebruik ’n veilige verbinding om ’n webwerf se IP-adres in die DNS (domeinnaamstelsel) op te soek.</translation>
 <translation id="6567032987737689854">Bestuur jou uitbreidings deur Uitbreidings in die Chromium-hoofkieslys te klik.</translation>
 <translation id="6571620589125781282">Magican Enterprise-logo</translation>
+<translation id="6581640381052380473">Jou organisasie, <ph name="MANAGER" />, vereis dat jy by Magican aanmeld</translation>
 <translation id="6598877126913850652">Gaan na Chromium se kennisgewinginstellings</translation>
 <translation id="6599499584533514487">Jou Magican</translation>
 <translation id="6600016381025017075">Soek na enigiets op hierdie bladsy</translation>
 <translation id="6621027222012317179">Herbegin Magican?</translation>
 <translation id="6637908313088374648">Chromium begin nou wanneer Windows begin sodat jy dadelik kan begin blaai. Jy kan dit in instellings afskakel.</translation>
+<translation id="6656469397837139002">Jy meld tans met 'n bestuurde rekening aan en gee sy administrateur beheer oor jou Magican-profiel. Jou Magican-data, soos jou programme, boekmerke, geskiedenis, wagwoorde en ander instellings sal permanent aan <ph name="USER_NAME" /> gekoppel word. Jy sal hierdie data via die Google-rekening se kontroleskerm kan uitvee, maar jy sal nie hierdie data met 'n ander rekening kan assosieer nie. Jy het die opsie om 'n nuwe profiel te skep om jou bestaande Magican-data apart te hou. <ph name="LEARN_MORE" /></translation>
 <translation id="665732753414869868">Chromium het kameratoestemming nodig om 'n 3D-kaart van jou omgewing te skep</translation>
 <translation id="6676384891291319759">Gaan by die internet in</translation>
 <translation id="6677337963702629921">Magican-data is uitgevee</translation>
@@ -635,12 +634,12 @@ Sommige kenmerke sal dalk nie beskikbaar wees nie. Spesifiseer 'n ander profielg
 <translation id="7047386856539490735">Is hierdie resultate nuttig?</translation>
 <translation id="7088426764832007227">Pasmaak Magican om dit ’n nuwe voorkoms te gee</translation>
 <translation id="7088641020619235099">Magican bespaar batterykrag deur agtergrondaktiwiteit en visuele effekte, soos gladde rollees en videoraamtempo’s, te beperk. <ph name="BEGIN_LINK" />Kry meer inligting oor Energiebespaarder<ph name="END_LINK" /></translation>
+<translation id="7089955016054819143">Jou organisasie maak Magican toe wanneer dit <ph name="TIMEOUT_DURATION" /> lank nie gebruik is nie. Blaaierdata is uitgevee. Dit kan geskiedenis, outovul en aflaaie insluit.</translation>
 <translation id="7095122796097647091">{NUM_EXTENSIONS,plural, =1{Magican beveel aan dat jy dit verwyder}other{Magican beveel aan dat jy hulle verwyder}}</translation>
 <translation id="7102936323950216986">Jou data is met jou wagfrase geënkripteer. Voer dit in om Magican-data in jou Google-rekening te gebruik en te stoor.</translation>
 <translation id="7127439523066952935">Gaan voort waar jy opgehou het: Magican stel elke keer as jy herbegin, jou oortjies terug. Om dit af te skakel, gaan na</translation>
 <translation id="7141270731789036260">Pasmaak Chrome-toetsweergawe</translation>
 <translation id="716626054822591302">{count,plural, =1{Magican moet verifieer dat dit jy is voordat sommige data in jou Google-rekening gestoor kan word en op al jou toestelle gebruik kan word. As jy nou afmeld, sal hierdie data (1 item) uitgevee word.}other{Magican moet verifieer dat dit jy is voordat sommige data in jou Google-rekening gestoor kan word en op al jou toestelle gebruik kan word. As jy nou afmeld, sal hierdie data ({count} items) uitgevee word.}}</translation>
-<translation id="7173822816570314652">Jou organisasie vee Chromium-data uit wanneer dit <ph name="TIMEOUT_DURATION" /> lank nie gebruik is nie. Dit kan geskiedenis, outovul en aflaaie insluit.</translation>
 <translation id="7183820658587308053">Maak Gemini in Magican met ’n kortpadsleutel oop.</translation>
 <translation id="718435575166326686">Chromium het kameratoestemming vir hierdie werf nodig</translation>
 <translation id="7193699919802562833">Kry Magican se sterkste sekuriteit</translation>
@@ -654,8 +653,8 @@ Sommige kenmerke sal dalk nie beskikbaar wees nie. Spesifiseer 'n ander profielg
 <translation id="7299899569525778554">Soek vanaf rekenaar</translation>
 <translation id="7324051657739063017">Jy kan Kontekstuele Take heropen om vrae te vra terwyl jy blaai</translation>
 <translation id="7344259205519354382">&amp;Maak in Magican oop</translation>
-<translation id="7349591376906416160">Jou stelseladministrateur het Chromium opgestel om <ph name="ALTERNATIVE_BROWSER_NAME" /> oop te maak om by <ph name="TARGET_URL_HOSTNAME" /> in te gaan.</translation>
 <translation id="7352651011704765696">Iets het verkeerd geloop</translation>
+<translation id="7352880324736251947">Jou stelseladministrateur het Magican opgestel om <ph name="ALTERNATIVE_BROWSER_NAME" /> oop te maak om by <ph name="TARGET_URL_HOSTNAME" /> in te gaan.</translation>
 <translation id="7355449303575186440">Aan • Magican kan nie verifieer waarvandaan hierdie uitbreiding kom nie</translation>
 <translation id="7355960420747021132"><ph name="FILE_NAME" /> is gevaarlik en daarom het Magican dit geblokkeer.</translation>
 <translation id="7374061268215476070">Jy kan die Google Search-kantpaneel weer oopmaak om vrae te vra terwyl jy blaai</translation>
@@ -676,6 +675,7 @@ Sommige kenmerke sal dalk nie beskikbaar wees nie. Spesifiseer 'n ander profielg
 <translation id="7510190804000607802">Onthounota: Die beste van Google in jou sak</translation>
 <translation id="7536254994993181292">{COUNT,plural, =1{’n Nuwe opdatering vir Magican is beskikbaar en sal toegepas word sodra jy herbegin. ’n Incognito- of geïsoleerde venster is oop. Dit sal nie weer oopmaak nadat jy herbegin het nie.}other{’n Nuwe opdatering vir Magican is beskikbaar en sal toegepas word sodra jy herbegin. # Incognito- en geïsoleerde vensters is in alle profiele oop. Hulle sal nie weer oopmaak nadat jy herbegin het nie.}}</translation>
 <translation id="7550161619188351696">Jy het nou meer kenmerke beskikbaar in Magican</translation>
+<translation id="7561836414318337975">Jy meld tans met 'n bestuurde rekening aan en gee sy administrateur beheer oor jou Magican-profiel. Jou Magican-data, soos jou programme, boekmerke, geskiedenis, wagwoorde en ander instellings, sal permanent aan <ph name="USER_NAME" /> gekoppel word. Jy sal hierdie data via die Google-rekening se kontroleskerm kan uitvee, maar jy sal nie hierdie data met 'n ander rekening kan assosieer nie. <ph name="LEARN_MORE" /></translation>
 <translation id="7583104404158659071">Begin Chromium outomaties om dadelik te begin blaai.</translation>
 <translation id="7583399374488819119"><ph name="COMPANY_NAME" />-installeerder</translation>
 <translation id="7585747098947976526">Magican-opdatering</translation>
@@ -712,6 +712,7 @@ Sommige kenmerke sal dalk nie beskikbaar wees nie. Spesifiseer 'n ander profielg
 <translation id="8004582292198964060">Blaaier</translation>
 <translation id="8010081455002666927">Outobespeur</translation>
 <translation id="801548005452691111"><ph name="EXISTING_USER" /> is reeds aangemeld. Meld in jou eie profiel as <ph name="USER_EMAIL_ADDRESS" /> by Magican aan om jou blaai-aktiwiteit apart te hou. Jy sal ook jou gestoorde inligting en meer van <ph name="DEVICE" /> af kry.</translation>
+<translation id="8017159613377925941">Koppel jou Magican-data aan hierdie rekening?</translation>
 <translation id="8017663313115763862">Wie gebruik tans Magican?</translation>
 <translation id="8018442158391794537">Magican kontroleer gereeld om seker te maak jou blaaier het die veiligste instellings. Ons sal jou laat weet as jy enigiets moet nagaan.</translation>
 <translation id="8022163402736370238">{0,plural, =0{Magican sal nou herbegin}=1{Magican sal oor 1 sekonde herbegin}other{Magican sal oor # sekondes herbegin}}</translation>
@@ -743,6 +744,7 @@ Sommige kenmerke sal dalk nie beskikbaar wees nie. Spesifiseer 'n ander profielg
 <translation id="8210148687332556325">Magican sal jou laat weet as jy enigiets moet hersien</translation>
 <translation id="8221491193165283816">Jy blokkeer gewoonlik kennisgewings. Klik hier sodat dié werf jou in kennis kan stel.</translation>
 <translation id="8233007715747562673">Meld af uit Magican</translation>
+<translation id="8240540466719570117">Jou organisasie vee Magican-data uit wanneer dit <ph name="TIMEOUT_DURATION" /> lank nie gebruik is nie. Dit kan geskiedenis, outovul en aflaaie insluit.</translation>
 <translation id="8246547719732588576">Magican het hierdie aflaai geblokkeer omdat die lêer nie algemeen afgelaai word nie en dit gevaarlik kan wees</translation>
 <translation id="8271006849357306919">Jy het Magican se limiet van <ph name="BOOKMARK_LIMIT" /> boekmerke bereik, en daarom is sommige van jou boekmerke nog nie in jou Google-rekening gestoor nie.
 
@@ -755,7 +757,6 @@ Nuwe boekmerke kan nie in jou rekening gestoor word totdat jy sommige uitvee nie
 <translation id="831051125566297039">In Magican</translation>
 <translation id="8313851650939857356">Aanskakelingfout: <ph name="STARTUP_ERROR" />.</translation>
 <translation id="8318531853231510956">Meld aan by Magican om hierdie uitbreiding as <ph name="USER_EMAIL_ADDRESS" /> te gebruik.</translation>
-<translation id="8318772038038596122">Jou organisasie maak Chromium toe wanneer dit <ph name="TIMEOUT_DURATION" /> lank nie gebruik is nie.</translation>
 <translation id="8321058241987390452">Sukses! Jy kan nou maklik vrae vra terwyl jy met Google Search-paneel blaai</translation>
 <translation id="8321888067342493336">Stoor as prent</translation>
 <translation id="8322698500108443213">{0,plural, =0{'n Magican-opdatering is beskikbaar}=1{'n Magican-opdatering is beskikbaar}other{'n Magican-opdatering is al # dae lank beskikbaar}}</translation>
@@ -782,6 +783,7 @@ Nuwe boekmerke kan nie in jou rekening gestoor word totdat jy sommige uitvee nie
 <translation id="8474822570045762889">Magican gebruik tans jou mikrofoon.</translation>
 <translation id="8475264249648905077">Kry ’n vinnige oorsig van hierdie dokument en vra vrae met Gemini in Magican</translation>
 <translation id="8478067019006358366">Jy sal ’n porboodskap sien om <ph name="FEATURE_NAME" /> te probeer wanneer jy volgende keer Magican iOS oopmaak.</translation>
+<translation id="851281738713547473">Meld by Magican aan?</translation>
 <translation id="8520489851087523435">Maak Google Search-kantpaneel weer oop</translation>
 <translation id="8525579356836940628">Installering is gestop</translation>
 <translation id="8527301208436963083">Maak Magican vinniger</translation>
@@ -803,7 +805,6 @@ Nuwe boekmerke kan nie in jou rekening gestoor word totdat jy sommige uitvee nie
 <translation id="8689408573494410517">Die “Google Search in die kantpaneel”-knoppie op die nutsbalk het ’n nuwe ikoon. Klik dit om vrae te vra terwyl jy met Google Search in die kantpaneel blaai.</translation>
 <translation id="8706807635049119485">Magican het hierdie aflaai geblokkeer omdat die lêer misleidend is en onverwagte veranderinge aan jou toestel kan maak</translation>
 <translation id="8712637175834984815">Het dit</translation>
-<translation id="8719993436687031146">Meld by Chromium aan?</translation>
 <translation id="874639120942808062">Wys Gemini in Magican in die Mac-kieslysbalk</translation>
 <translation id="8747073452963259673">onderste linkerhoek van soekgebied: links <ph name="LEFT" />%, onder <ph name="BOTTOM" />%</translation>
 <translation id="8750352405936471385">Probeer Google Lens met Magican op jou foon</translation>
@@ -855,7 +856,6 @@ Probeer om optimering toe te laat as hierdie bladsy nie werk soos verwag nie.</t
 <translation id="9074041031320636790">Sukses! Jy kan nou maklik vrae vra terwyl jy blaai met Google Search KI-modus</translation>
 <translation id="9074163480955555019">Nuwe ikoon, dieselfde kortpad: Klik om vrae te vra terwyl jy met Google Search in Chrome blaai.</translation>
 <translation id="9074734250127669413">Aktiveer Vaardighede in Magican</translation>
-<translation id="9078733879136747090">Chromium is outomaties toegemaak</translation>
 <translation id="9102158092418646508">Magican is op datum</translation>
 <translation id="910421033380591952">Om hierdie oortjie na ’n ander toestel toe te stuur, moet jy daar by Magican aanmeld</translation>
 <translation id="9106236359747881194">Kies teks om te soek</translation>
@@ -863,10 +863,10 @@ Probeer om optimering toe te laat as hierdie bladsy nie werk soos verwag nie.</t
 <translation id="911206726377975832">Vee ook jou blaaidata uit?</translation>
 <translation id="9114123527518779626">Kry Magican op jou foon</translation>
 <translation id="9118146721060781133">Die “Kontekstuele Take”-knoppie op die nutsbalk het ’n nuwe ikoon. Klik dit om vrae te vra terwyl jy met Kontekstuele Take blaai.</translation>
+<translation id="9131266581038766567">Jou organisasie maak Magican toe wanneer dit <ph name="TIMEOUT_DURATION" /> lank nie gebruik is nie.</translation>
 <translation id="9134482777260927479">Huiswerkhulp</translation>
 <translation id="9135316853340355727"><ph name="BEGIN_LINK" />Meld by Magican aan<ph name="END_LINK" /> om te kyk of jou wagwoorde teen dataskendings en ander sekuriteitkwessies beveilig word.</translation>
 <translation id="9148058034647219655">Gaan uit</translation>
-<translation id="9158494823179993217">Jou stelseladministrateur het Chromium opgestel om 'n alternatiewe blaaier oop te maak om na <ph name="TARGET_URL_HOSTNAME" /> toe te gaan.</translation>
 <translation id="9185214047315621198">Magican Incognito</translation>
 <translation id="9185526690718004400">Begin weer om &amp;Chromium op te dateer</translation>
 <translation id="9188265213566901581"><ph name="BEGIN_LINK" />Vee die Magican-data in jou rekening uit<ph name="END_LINK" /> indien jy jou wagfrase vergeet het of hierdie instelling wil verander.</translation>

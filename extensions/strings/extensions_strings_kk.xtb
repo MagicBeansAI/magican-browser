@@ -96,7 +96,7 @@
 <translation id="5972529113578162692">Бұл машинаның әкімшісі <ph name="EXTENSION_NAME" /> кеңейтімін орнатуды қажет етеді. Оны жою мүмкін емес.</translation>
 <translation id="6027032947578871493"><ph name="VENDOR_NAME" /> ұсынған белгісіз өнім <ph name="PRODUCT_ID" /> (сериялық нөмірі <ph name="SERIAL_NUMBER" />)</translation>
 <translation id="6068932090455285721"><ph name="VENDOR_ID" /> ұсынған <ph name="PRODUCT_NAME" /></translation>
-<translation id="6095301224859078530">Magican-нен жою</translation>
+<translation id="6095301224859078530">Magican-нан жою</translation>
 <translation id="6106207380229131297">Компьютеріңіздегі басқа бір бағдарлама кеңейтім қосты, ол Magican жұмысын өзгертуі мүмкін.
 
 <ph name="EXTENSION_NAME" /></translation>

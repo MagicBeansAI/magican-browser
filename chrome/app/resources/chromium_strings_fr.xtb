@@ -95,7 +95,6 @@ Certaines fonctionnalités ne seront peut-être pas disponibles, et les modifica
 <translation id="1862852878885210965">Rechercher avec la recherche dans des images</translation>
 <translation id="187725254325203652">Cette extension contient un logiciel malveillant et n'est pas sécurisée. Supprimez-la de Magican pour qu'elle ne puisse plus voir ni modifier vos données (y compris vos informations personnelles) sur les sites que vous consultez.</translation>
 <translation id="1880677175115548835">Sélectionner du texte</translation>
-<translation id="1881322772814446296">Vous vous connectez avec un compte géré et donnez le contrôle de votre profil Chromium à son administrateur. Vos données Chromium, telles que les applications, les favoris, l'historique, les mots de passe et les autres paramètres, vont être définitivement associées à <ph name="USER_NAME" />. Vous pouvez supprimer ces données via le tableau de bord des comptes Google, mais vous ne pouvez pas les associer à un autre compte. Vous pouvez éventuellement créer un nouveau profil pour maintenir vos données Chromium séparées. <ph name="LEARN_MORE" /></translation>
 <translation id="1888162195865980048">Magican se fermera bientôt et supprimera les données</translation>
 <translation id="1900969832270057921">Service de mise à jour Chromium</translation>
 <translation id="1909556262974311462">Magican précharge des pages susceptibles de vous intéresser afin qu'elles se chargent plus rapidement lorsque vous les consultez</translation>
@@ -103,7 +102,6 @@ Certaines fonctionnalités ne seront peut-être pas disponibles, et les modifica
 <translation id="1911573539077611226">Les données de navigation de cet utilisateur vont être supprimées de cet appareil. Pour les récupérer, connectez-vous à Magican en tant que <ph name="USER_EMAIL" />.</translation>
 <translation id="191761646827284370">Certaines de vos données Magican n'ont pas encore été enregistrées dans votre compte Google. Patientez quelques minutes avant de vous déconnecter. Si vous vous déconnectez maintenant, ces données seront supprimées.</translation>
 <translation id="1929939181775079593">Chromium ne répond pas. Voulez-vous le relancer maintenant ?</translation>
-<translation id="1933341829955786215">Votre organisation (<ph name="MANAGER" />) exige que vous vous connectiez à Chromium</translation>
 <translation id="193439633299369377">Redémarrez Chromium OS pour appliquer la mise à jour.</translation>
 <translation id="1953553007165777902">Téléchargement… <ph name="MINUTE" /> minute(s) restante(s)</translation>
 <translation id="1967121254255860227"><ph name="BEGIN_LINK" />Magican vous avertit<ph name="END_LINK" /> en cas de sites et de téléchargements dangereux</translation>
@@ -325,7 +323,6 @@ Certaines fonctionnalités ne seront peut-être pas disponibles, et les modifica
 <translation id="4210769814438240775">Cette extension ne respecte pas les règles du Chrome Web Store et peut présenter des risques. Supprimez-la de Magican pour qu'elle ne puisse plus voir ni modifier vos données (y compris vos informations personnelles) sur les sites que vous consultez.</translation>
 <translation id="4222932583846282852">Annulation…</translation>
 <translation id="4224210481850767180">L'installation a été annulée.</translation>
-<translation id="4230135487732243613">Associer vos données Chromium à ce compte ?</translation>
 <translation id="4242917329356855702">Passer au profil Magican existant ?</translation>
 <translation id="4263908546473925112">Associez Magican et d'autres services Google à des fins de personnalisation et autres</translation>
 <translation id="4275229485022651840">Se déconnecter de Magican</translation>
@@ -359,6 +356,7 @@ Certaines fonctionnalités ne seront peut-être pas disponibles, et les modifica
 <translation id="4447409407328223819">À propos de Chrome for Testing</translation>
 <translation id="4449601474255192624">Pour accéder à vos informations enregistrées et plus encore sur tous vos appareils, connectez-vous à Magican</translation>
 <translation id="4452411302448856297">{0,plural, =1{Magican va être relancé dans une heure}one{Magican va être relancé dans # heure}other{Magican va être relancé dans # heures}}</translation>
+<translation id="4471268326612859270">Magican a été fermé automatiquement</translation>
 <translation id="4477354830234750612">Vous pouvez continuer à discuter en Mode IA sans changer d'onglet. Pour commencer, connectez-vous à Magican. Vous pourrez également accéder à vos mots de passe et à d'autres données sur tous vos appareils.</translation>
 <translation id="4480172558381382701">Reprenez là où vous en étiez : Magican a restauré les onglets de votre dernière session. Vous pouvez désactiver cette option dans les</translation>
 <translation id="449152567931060971">Magican ne peut vérifier vos mots de passe que si vous les enregistrez</translation>
@@ -444,7 +442,6 @@ Certaines fonctionnalités ne seront peut-être pas disponibles, et les modifica
 <translation id="532301055544117795">Pour supprimer les données de navigation de cet appareil uniquement, tout en les conservant dans votre compte Google, <ph name="BEGIN_LINK" />déconnectez-vous de Magican<ph name="END_LINK" />.</translation>
 <translation id="5346389065299425353">Approfondissez votre recherche en ajoutant plusieurs onglets, fichiers et outils</translation>
 <translation id="535243042947607642">ChromiumOS n'a pas pu enregistrer les données Chromium dans votre compte Google, car les informations de connexion de votre compte ne sont plus à jour</translation>
-<translation id="5358375970380395591">Vous vous connectez avec un compte géré et donnez le contrôle de votre profil Chromium à son administrateur. Vos données Chromium, telles que les applications, les favoris, l'historique, les mots de passe et les autres paramètres, vont être définitivement associées à <ph name="USER_NAME" />. Vous pouvez supprimer ces données via le tableau de bord des comptes Google, mais vous ne pouvez pas les associer à un autre compte. <ph name="LEARN_MORE" /></translation>
 <translation id="5368118228313795342">Code supplémentaire : <ph name="EXTRA_CODE" />.</translation>
 <translation id="5382439697747838057">Pour accéder à vos mots de passe et plus encore depuis <ph name="DEVICE" />, connectez-vous à Magican</translation>
 <translation id="5382964351116519680">Ouvrir Rechercher avec Chromium</translation>
@@ -522,6 +519,7 @@ Magican ne peut pas récupérer vos paramètres.</translation>
 <translation id="6124973272055744941">Magican a identifié des recommandations de sécurité à examiner</translation>
 <translation id="6125071178635877067">Magican recommande d'analyser ce fichier, car il est peut-être dangereux.</translation>
 <translation id="6151153923656869221">P&amp;ersonnaliser Magican</translation>
+<translation id="6165046748698181432">Votre administrateur système a configuré Magican pour que <ph name="TARGET_URL_HOSTNAME" /> s'ouvre dans un autre navigateur.</translation>
 <translation id="6165508094623778733">En savoir plus</translation>
 <translation id="6170489114942540877">Gardez Magican dans votre Dock pour y accéder rapidement à tout moment</translation>
 <translation id="6182736845697986886">Échec de l'installation en raison d'une erreur interne du serveur de mise à jour.</translation>
@@ -556,18 +554,19 @@ Magican ne peut pas récupérer vos paramètres.</translation>
 <translation id="6515990816222733194">Accédez facilement aux fonctionnalités que vous connaissez, appréciez et auxquelles vous faites confiance en définissant Magican comme navigateur par défaut.</translation>
 <translation id="65181073622906179">Lorsque vous tapez du texte dans la barre d'adresse ou le champ de recherche, Magican l'envoie aux outils de recherche, d'IA et d'agent de votre organisation pour obtenir des suggestions.</translation>
 <translation id="6521711762477873298">Pour accéder à votre liste de lecture et plus encore sur tous vos appareils, connectez-vous à Magican</translation>
-<translation id="6539122709674868420">Votre organisation ferme Chromium lorsqu'il n'est pas utilisé pendant <ph name="TIMEOUT_DURATION" />. Les données de navigation ont été supprimées. Il peut s'agir de l'historique, de la saisie automatique et des téléchargements.</translation>
 <translation id="6551339371941867654">Ces onglets utilisent des ressources supplémentaires. Pour améliorer les performances, autorisez Magican à les désactiver.</translation>
 <translation id="6556755379298048869">Recherchez avec un raccourci clavier.</translation>
 <translation id="6560852521919754416">Magican supprimera bientôt les données de navigation</translation>
 <translation id="6565591529872807902">Faites en sorte qu'il soit plus difficile pour les personnes ayant accès à votre trafic Internet de voir quels sites vous consultez. Magican utilise une connexion sécurisée pour rechercher l'adresse IP d'un site dans le système de noms de domaine (DNS).</translation>
 <translation id="6567032987737689854">Pour gérer vos extensions, cliquez sur "Extensions" dans le menu principal de Chromium.</translation>
 <translation id="6571620589125781282">Logo Magican Enterprise</translation>
+<translation id="6581640381052380473">Votre organisation (<ph name="MANAGER" />) exige que vous vous connectiez à Magican</translation>
 <translation id="6598877126913850652">Accéder aux paramètres de notification Chromium</translation>
 <translation id="6599499584533514487">Votre Magican</translation>
 <translation id="6600016381025017075">Recherchez ce que vous voulez sur cette page</translation>
 <translation id="6621027222012317179">Relancer Magican ?</translation>
 <translation id="6637908313088374648">Chromium se lance désormais au démarrage de Windows pour que vous puissiez commencer à naviguer instantanément. Vous pouvez désactiver cette option dans les paramètres.</translation>
+<translation id="6656469397837139002">Vous vous connectez avec un compte géré et donnez le contrôle de votre profil Magican à son administrateur. Vos données Magican, telles que les applications, les favoris, l'historique, les mots de passe et les autres paramètres, vont être définitivement associées à <ph name="USER_NAME" />. Vous pouvez supprimer ces données via le tableau de bord des comptes Google, mais vous ne pouvez pas les associer à un autre compte. Vous pouvez éventuellement créer un nouveau profil pour maintenir vos données Magican séparées. <ph name="LEARN_MORE" /></translation>
 <translation id="665732753414869868">Pour créer un plan 3D de votre environnement, Chromium a besoin de l'autorisation d'accéder à la caméra</translation>
 <translation id="6676384891291319759">Accéder à Internet</translation>
 <translation id="6677337963702629921">Données de Magican effacées</translation>
@@ -633,12 +632,12 @@ Certaines fonctionnalités seront peut-être indisponibles. Veuillez spécifier 
 <translation id="7047386856539490735">Ces résultats sont-ils utiles ?</translation>
 <translation id="7088426764832007227">Personnalisez Magican pour lui donner une nouvelle apparence</translation>
 <translation id="7088641020619235099">Magican préserve l'autonomie de la batterie en limitant l'activité et les effets visuels en arrière-plan, comme le défilement fluide et la fréquence d'images vidéo. <ph name="BEGIN_LINK" />En savoir plus sur l'économiseur d'énergie<ph name="END_LINK" /></translation>
+<translation id="7089955016054819143">Votre organisation ferme Magican lorsqu'il n'est pas utilisé pendant <ph name="TIMEOUT_DURATION" />. Les données de navigation ont été supprimées. Il peut s'agir de l'historique, de la saisie automatique et des téléchargements.</translation>
 <translation id="7095122796097647091">{NUM_EXTENSIONS,plural, =1{Magican vous recommande de la supprimer}one{Magican vous recommande de la supprimer}other{Magican vous recommande de les supprimer}}</translation>
 <translation id="7102936323950216986">Vos données sont chiffrées avec votre phrase secrète. Saisissez-la pour utiliser et enregistrer les données Magican dans votre compte Google.</translation>
 <translation id="7127439523066952935">Reprenez là où vous en étiez : Magican restaure vos onglets à chaque redémarrage. Pour désactiver cette option, accédez aux</translation>
 <translation id="7141270731789036260">Personnaliser Chrome for Testing</translation>
 <translation id="716626054822591302">{count,plural, =1{Magican doit valider votre identité avant que certaines données puissent être enregistrées dans votre compte Google et utilisées sur tous vos appareils. Si vous vous déconnectez maintenant, ces données (1 élément) seront supprimées.}one{Magican doit valider votre identité avant que certaines données puissent être enregistrées dans votre compte Google et utilisées sur tous vos appareils. Si vous vous déconnectez maintenant, ces données ({count} élément) seront supprimées.}other{Magican doit valider votre identité avant que certaines données puissent être enregistrées dans votre compte Google et utilisées sur tous vos appareils. Si vous vous déconnectez maintenant, ces données ({count} éléments) seront supprimées.}}</translation>
-<translation id="7173822816570314652">Votre organisation supprime les données Chromium lorsqu'elles ne sont pas utilisées pendant <ph name="TIMEOUT_DURATION" />. Il peut s'agir de l'historique, de la saisie automatique et des téléchargements.</translation>
 <translation id="7183820658587308053">Ouvrez Gemini dans Magican avec un raccourci clavier.</translation>
 <translation id="718435575166326686">Chromium a besoin de l'autorisation d'accéder à la caméra pour ce site</translation>
 <translation id="7193699919802562833">Renforcer la sécurité de Magican</translation>
@@ -652,8 +651,8 @@ Certaines fonctionnalités seront peut-être indisponibles. Veuillez spécifier 
 <translation id="7299899569525778554">Rechercher depuis un ordinateur</translation>
 <translation id="7324051657739063017">Vous pouvez rouvrir les tâches contextuelles pour poser des questions pendant que vous naviguez</translation>
 <translation id="7344259205519354382">&amp;Ouvrir dans Magican</translation>
-<translation id="7349591376906416160">Votre administrateur système a configuré Chromium de sorte que <ph name="ALTERNATIVE_BROWSER_NAME" /> s'ouvre pour accéder à <ph name="TARGET_URL_HOSTNAME" />.</translation>
 <translation id="7352651011704765696">Un problème est survenu</translation>
+<translation id="7352880324736251947">Votre administrateur système a configuré Magican de sorte que <ph name="ALTERNATIVE_BROWSER_NAME" /> s'ouvre pour accéder à <ph name="TARGET_URL_HOSTNAME" />.</translation>
 <translation id="7355449303575186440">Activée • Magican ne peut pas vérifier d'où vient cette extension</translation>
 <translation id="7355960420747021132">Magican a bloqué <ph name="FILE_NAME" />, car ce fichier est dangereux.</translation>
 <translation id="7374061268215476070">Vous pouvez rouvrir le panneau latéral de la Recherche Google pour poser des questions pendant que vous naviguez</translation>
@@ -674,6 +673,7 @@ Certaines fonctionnalités seront peut-être indisponibles. Veuillez spécifier 
 <translation id="7510190804000607802">Rappel : Le meilleur de Google dans votre poche</translation>
 <translation id="7536254994993181292">{COUNT,plural, =1{Une nouvelle mise à jour de Magican est disponible et sera appliquée dès que vous relancerez le navigateur. Une fenêtre de navigation privée ou isolée est ouverte. Elle ne sera pas rouverte après le redémarrage.}one{Une nouvelle mise à jour de Magican est disponible et sera appliquée dès que vous relancerez le navigateur. # fenêtre de navigation privée ou isolée est ouverte sur l'ensemble des profils. Elle ne sera pas rouverte après le redémarrage.}other{Une nouvelle mise à jour de Magican est disponible et sera appliquée dès que vous relancerez le navigateur. # fenêtres de navigation privée et isolées sont ouvertes sur l'ensemble des profils. Elles ne seront pas rouvertes après le redémarrage.}}</translation>
 <translation id="7550161619188351696">Vous disposez désormais de plus de fonctionnalités dans Magican</translation>
+<translation id="7561836414318337975">Vous vous connectez avec un compte géré et donnez le contrôle de votre profil Magican à son administrateur. Vos données Magican, telles que les applications, les favoris, l'historique, les mots de passe et les autres paramètres, vont être définitivement associées à <ph name="USER_NAME" />. Vous pouvez supprimer ces données via le tableau de bord des comptes Google, mais vous ne pouvez pas les associer à un autre compte. <ph name="LEARN_MORE" /></translation>
 <translation id="7583104404158659071">Lancez Chromium automatiquement pour commencer à naviguer instantanément.</translation>
 <translation id="7583399374488819119">Programme d'installation de <ph name="COMPANY_NAME" /></translation>
 <translation id="7585747098947976526">Mise à jour de Magican</translation>
@@ -710,6 +710,7 @@ Certaines fonctionnalités seront peut-être indisponibles. Veuillez spécifier 
 <translation id="8004582292198964060">Navigateur</translation>
 <translation id="8010081455002666927">Détection automatique</translation>
 <translation id="801548005452691111"><ph name="EXISTING_USER" /> est déjà connecté. Pour séparer votre navigation, connectez-vous à Magican dans votre propre profil en tant que <ph name="USER_EMAIL_ADDRESS" />. Vous pourrez aussi accéder à vos informations enregistrées et à d'autres données de <ph name="DEVICE" />.</translation>
+<translation id="8017159613377925941">Associer vos données Magican à ce compte ?</translation>
 <translation id="8017663313115763862">Qui utilise Magican ?</translation>
 <translation id="8018442158391794537">Magican vérifie régulièrement que les paramètres de votre navigateur sont les plus sûrs possibles. Si vous devez examiner quoi que ce soit, nous vous le signalerons.</translation>
 <translation id="8022163402736370238">{0,plural, =0{Magican va être relancé maintenant}=1{Magican va être relancé dans 1 seconde}one{Magican va être relancé dans # seconde}other{Magican va être relancé dans # secondes}}</translation>
@@ -741,19 +742,19 @@ Certaines fonctionnalités seront peut-être indisponibles. Veuillez spécifier 
 <translation id="8210148687332556325">Magican vous avertira si quelque chose doit être examiné</translation>
 <translation id="8221491193165283816">Les notifications sont bloquées par défaut. Pour autoriser ce site à vous envoyer des notifications, cliquez ici.</translation>
 <translation id="8233007715747562673">Se déconnecter de Magican</translation>
+<translation id="8240540466719570117">Votre organisation supprime les données Magican lorsqu'elles ne sont pas utilisées pendant <ph name="TIMEOUT_DURATION" />. Il peut s'agir de l'historique, de la saisie automatique et des téléchargements.</translation>
 <translation id="8246547719732588576">Magican a bloqué ce téléchargement, car le fichier n'est pas souvent téléchargé et peut être dangereux</translation>
 <translation id="8271006849357306919">Vous avez atteint la limite de <ph name="BOOKMARK_LIMIT" /> favoris de Magican. Par conséquent, certains de vos favoris n'ont pas encore été enregistrés dans votre compte Google.
 
 Vous ne pourrez pas enregistrer de nouveaux favoris dans votre compte tant que vous n'en aurez pas supprimé. Si vous vous déconnectez maintenant, les favoris non enregistrés seront supprimés.</translation>
 <translation id="8277334259226003205">Afficher Gemini dans Chromium dans la barre d'état système et activer le raccourci clavier</translation>
-<translation id="8277509357846758461">Afin de rendre Chrome plus sûr, nous avons désactivé certaines extensions qui ne sont pas répertoriées sur le <ph name="IDS_EXTENSION_WEB_STORE_TITLE" /> et qui ont pu être ajoutées à votre insu.</translation>
+<translation id="8277509357846758461">Afin de rendre Magican plus sûr, nous avons désactivé certaines extensions qui ne sont pas répertoriées sur le <ph name="IDS_EXTENSION_WEB_STORE_TITLE" /> et qui ont pu être ajoutées à votre insu.</translation>
 <translation id="8279788063687109471">Ce mode vous protège dans Magican et peut servir à renforcer votre sécurité dans d'autres applis Google lorsque vous êtes connecté.</translation>
 <translation id="8281379487653281875">{COUNT,plural, =1{Votre administrateur vous demande de relancer Magican pour installer cette mise à jour. Une fenêtre de navigation privée ou isolée est ouverte. Elle ne sera pas rouverte après le redémarrage.}one{Votre administrateur vous demande de relancer Magican pour installer cette mise à jour. # fenêtre de navigation privée ou isolée est ouverte sur l'ensemble des profils. Elle ne sera pas rouverte après le redémarrage.}other{Votre administrateur vous demande de relancer Magican pour installer cette mise à jour. # fenêtres de navigation privée et isolées sont ouvertes sur l'ensemble des profils. Elles ne seront pas rouvertes après le redémarrage.}}</translation>
 <translation id="8308237176293536686">{COUNT,plural, =1{La Protection Avancée nécessite que vous relanciez Magican pour appliquer une mise à jour. Votre fenêtre isolée ne sera pas rouverte.}one{La Protection Avancée nécessite que vous relanciez Magican pour appliquer une mise à jour. # fenêtre isolée ne sera pas rouverte.}other{La Protection Avancée nécessite que vous relanciez Magican pour appliquer une mise à jour. # fenêtres isolées ne seront pas rouvertes.}}</translation>
 <translation id="831051125566297039">Dans Magican</translation>
 <translation id="8313851650939857356">Erreur au démarrage : <ph name="STARTUP_ERROR" />.</translation>
 <translation id="8318531853231510956">Pour utiliser cette extension en tant que <ph name="USER_EMAIL_ADDRESS" />, connectez-vous à Magican.</translation>
-<translation id="8318772038038596122">Votre organisation ferme Chromium lorsqu'il n'est pas utilisé pendant <ph name="TIMEOUT_DURATION" />.</translation>
 <translation id="8321058241987390452">C'est bon ! Avec le panneau de la Recherche Google, vous pouvez désormais facilement poser des questions tout en naviguant.</translation>
 <translation id="8321888067342493336">Enregistrer en tant qu'image</translation>
 <translation id="8322698500108443213">{0,plural, =0{Une mise à jour de Magican est disponible}=1{Une mise à jour de Magican est disponible}one{Une mise à jour de Magican est disponible depuis # jour}other{Une mise à jour de Magican est disponible depuis # jours}}</translation>
@@ -780,6 +781,7 @@ Vous ne pourrez pas enregistrer de nouveaux favoris dans votre compte tant que v
 <translation id="8474822570045762889">Votre micro est en cours d'utilisation dans Magican.</translation>
 <translation id="8475264249648905077">Consultez un aperçu rapide de ce document et posez des questions avec Gemini dans Magican</translation>
 <translation id="8478067019006358366">La prochaine fois que vous ouvrirez Magican iOS, une invite vous proposera d'essayer <ph name="FEATURE_NAME" />.</translation>
+<translation id="851281738713547473">Se connecter à Magican ?</translation>
 <translation id="8520489851087523435">Rouvrir la Recherche Google dans le panneau latéral</translation>
 <translation id="8525579356836940628">Installation interrompue</translation>
 <translation id="8527301208436963083">Rendre Magican plus rapide</translation>
@@ -801,7 +803,6 @@ Vous ne pourrez pas enregistrer de nouveaux favoris dans votre compte tant que v
 <translation id="8689408573494410517">Le bouton "Recherche Google dans le panneau latéral" situé dans la barre d'outils a une nouvelle icône. Cliquez dessus pour poser des questions pendant que vous naviguez avec la Recherche Google dans le panneau latéral.</translation>
 <translation id="8706807635049119485">Magican a bloqué ce téléchargement, car le fichier est trompeur et risque d'apporter des modifications inattendues à votre appareil</translation>
 <translation id="8712637175834984815">OK</translation>
-<translation id="8719993436687031146">Se connecter à Chromium ?</translation>
 <translation id="874639120942808062">Afficher Gemini dans Magican dans la barre de menu Mac</translation>
 <translation id="8747073452963259673">angle inférieur gauche de la zone de recherche : <ph name="LEFT" /> % gauche, <ph name="BOTTOM" /> % bas</translation>
 <translation id="8750352405936471385">Essayez Google Lens avec Magican sur votre téléphone</translation>
@@ -853,7 +854,6 @@ Si cette page ne fonctionne pas comme prévu, essayez d'autoriser l'optimisation
 <translation id="9074041031320636790">Et voilà ! Vous pouvez désormais facilement poser des questions pendant que vous naviguez grâce au Mode IA de la recherche Google.</translation>
 <translation id="9074163480955555019">Nouvelle icône, même raccourci : cliquez pour poser des questions pendant que vous naviguez avec la Recherche Google dans Chrome.</translation>
 <translation id="9074734250127669413">Activer les compétences dans Magican</translation>
-<translation id="9078733879136747090">Chromium a été fermé automatiquement</translation>
 <translation id="9102158092418646508">Magican est à jour</translation>
 <translation id="910421033380591952">Pour envoyer cet onglet à un autre appareil, connectez-vous à Magican sur celui-ci</translation>
 <translation id="9106236359747881194">Sélectionner le texte à rechercher</translation>
@@ -861,10 +861,10 @@ Si cette page ne fonctionne pas comme prévu, essayez d'autoriser l'optimisation
 <translation id="911206726377975832">Supprimer également vos données de navigation ?</translation>
 <translation id="9114123527518779626">Téléchargez Magican sur votre téléphone</translation>
 <translation id="9118146721060781133">Le bouton "Tâches contextuelles" de la barre d'outils a une nouvelle icône. Cliquez dessus pour poser des questions pendant que vous naviguez avec les tâches contextuelles.</translation>
+<translation id="9131266581038766567">Votre organisation ferme Magican lorsqu'il n'est pas utilisé pendant <ph name="TIMEOUT_DURATION" />.</translation>
 <translation id="9134482777260927479">Aide aux devoirs</translation>
 <translation id="9135316853340355727">Pour vérifier si vos mots de passe sont suffisamment sécurisés afin d'empêcher toute violation de données et autres problèmes de sécurité, <ph name="BEGIN_LINK" />connectez-vous à Magican<ph name="END_LINK" />.</translation>
 <translation id="9148058034647219655">Quitter</translation>
-<translation id="9158494823179993217">Votre administrateur système a configuré Chromium pour que <ph name="TARGET_URL_HOSTNAME" /> s'ouvre dans un autre navigateur.</translation>
 <translation id="9185214047315621198">Navigation privée dans Magican</translation>
 <translation id="9185526690718004400">Relancer et mettre à jour &amp;Chromium</translation>
 <translation id="9188265213566901581">Si vous avez oublié votre phrase secrète ou si vous souhaitez modifier ce paramètre, <ph name="BEGIN_LINK" />supprimez les données Magican de votre compte<ph name="END_LINK" />.</translation>

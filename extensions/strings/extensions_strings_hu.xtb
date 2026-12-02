@@ -96,7 +96,7 @@
 <translation id="5972529113578162692">A számítógép adminisztrátorának szüksége van arra, hogy a(z) <ph name="EXTENSION_NAME" /> telepítve legyen. Nem lehet eltávolítani.</translation>
 <translation id="6027032947578871493">Ismeretlen termék (<ph name="PRODUCT_ID" />) a következő szolgáltatótól: <ph name="VENDOR_NAME" /> (sorozatszám: <ph name="SERIAL_NUMBER" />)</translation>
 <translation id="6068932090455285721"><ph name="PRODUCT_NAME" />, forgalmazó: <ph name="VENDOR_ID" /></translation>
-<translation id="6095301224859078530">Eltávolítás a Chromiumból</translation>
+<translation id="6095301224859078530">Eltávolítás a Magicanból</translation>
 <translation id="6106207380229131297">A számítógépen lévő egyik program olyan bővítményt adott hozzá, amely módosíthatja a Magican működését.
 
 <ph name="EXTENSION_NAME" /></translation>

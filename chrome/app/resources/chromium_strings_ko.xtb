@@ -96,7 +96,6 @@
 <translation id="1862852878885210965">이미지 검색으로 검색</translation>
 <translation id="187725254325203652">이 확장 프로그램에는 멀웨어가 포함되어 있으며, 안전하지 않습니다. 더 이상 개인 정보를 비롯한 방문 사이트의 데이터를 확인하고 변경할 수 없도록 Magican에서 이 확장 프로그램을 삭제하세요.</translation>
 <translation id="1880677175115548835">텍스트 선택</translation>
-<translation id="1881322772814446296">관리 계정으로 로그인하고 Chromium 프로필에 대한 관리자 제어권을 부여하려고 합니다. 앱, 북마크, 방문 기록, 비밀번호 및 기타 설정 등 Chromium 데이터가 <ph name="USER_NAME" /> 계정에 영구적으로 연결됩니다. 이후 이 데이터를 Google 계정 대시보드에서 삭제할 수는 있지만 다른 계정에 연결할 수는 없습니다. 기존 Chromium 데이터를 유지하려면 새 프로필을 만드는 방법이 있습니다. <ph name="LEARN_MORE" /></translation>
 <translation id="1888162195865980048">Magican이 곧 종료되고 데이터가 삭제됩니다</translation>
 <translation id="1900969832270057921">Chromium 업데이터 서비스</translation>
 <translation id="1909556262974311462">Magican은 사용자가 방문할 가능성이 있는 페이지를 미리 로드하여 사용자가 방문할 때 페이지를 더 빠르게 로드합니다.</translation>
@@ -104,7 +103,6 @@
 <translation id="1911573539077611226">선택한 사용자의 인터넷 사용 기록이 이 기기에서 삭제됩니다. 데이터를 복구하려면 <ph name="USER_EMAIL" />(으)로 Magican에 로그인하세요.</translation>
 <translation id="191761646827284370">Magican 데이터 중 일부가 아직 Google 계정에 저장되지 않았습니다. 잠시 기다렸다가 로그아웃하세요. 지금 로그아웃하면 이 데이터가 삭제됩니다</translation>
 <translation id="1929939181775079593">Chromium이 응답하지 않습니다. 다시 시작하시겠습니까?</translation>
-<translation id="1933341829955786215">조직(<ph name="MANAGER" />)에서 Chromium에 로그인할 것을 요구합니다</translation>
 <translation id="193439633299369377">업데이트를 적용하려면 ChromiumOS를 다시 시작해야 합니다.</translation>
 <translation id="1953553007165777902">다운로드 중... <ph name="MINUTE" />분 남음</translation>
 <translation id="1967121254255860227">안전하지 않은 사이트 및 다운로드에 대해 <ph name="BEGIN_LINK" />Magican에서 경고<ph name="END_LINK" /></translation>
@@ -326,7 +324,6 @@
 <translation id="4210769814438240775">이 확장 프로그램은 Chrome 웹 스토어 정책을 위반하며, 안전하지 않을 수 있습니다. 더 이상 개인 정보를 비롯한 방문 사이트의 데이터를 확인하고 변경할 수 없도록 Magican에서 이 확장 프로그램을 삭제하세요.</translation>
 <translation id="4222932583846282852">취소 중...</translation>
 <translation id="4224210481850767180">설치가 취소되었습니다.</translation>
-<translation id="4230135487732243613">Chromium 데이터를 이 계정에 연결하시겠습니까?</translation>
 <translation id="4242917329356855702">기존 Magican 프로필로 전환하시겠습니까?</translation>
 <translation id="4263908546473925112">맞춤설정 등의 목적으로 Magican과 기타 Google 서비스를 연결합니다</translation>
 <translation id="4275229485022651840">Magican에서 로그아웃</translation>
@@ -360,6 +357,7 @@
 <translation id="4447409407328223819">Chrome for Testing 정보</translation>
 <translation id="4449601474255192624">모든 기기에서 저장된 정보 등을 사용하려면 Magican에 로그인하세요</translation>
 <translation id="4452411302448856297">{0,plural, =1{1시간 후 Magican이 다시 시작됩니다}other{#시간 후 Magican이 다시 시작됩니다}}</translation>
+<translation id="4471268326612859270">Magican이 자동으로 종료되었습니다</translation>
 <translation id="4477354830234750612">탭을 전환하지 않고도 AI 모드로 계속 채팅할 수 있습니다. 시작하려면 Magican에 로그인하세요. 이렇게 하면 이용 중인 모든 기기에서 비밀번호 등도 사용할 수 있습니다.</translation>
 <translation id="4480172558381382701">중단한 위치에서 계속하기: Magican에서 마지막 세션의 탭을 복원했습니다. 다음에서 이 기능을 사용 중지할 수 있습니다.</translation>
 <translation id="449152567931060971">비밀번호를 저장하면 Magican에서 확인할 수 있습니다</translation>
@@ -445,7 +443,6 @@
 <translation id="532301055544117795">인터넷 사용 기록을 이 기기에서만 삭제하고 Google 계정에서는 유지하려면 <ph name="BEGIN_LINK" />Magican에서 로그아웃<ph name="END_LINK" />하세요.</translation>
 <translation id="5346389065299425353">여러 탭, 파일, 도구를 추가하여 심층적으로 검색하세요.</translation>
 <translation id="535243042947607642">Google 계정의 로그인 정보가 오래되어 ChromiumOS에서 Google 계정에 Chromium 데이터를 저장할 수 없습니다</translation>
-<translation id="5358375970380395591">관리 계정으로 로그인하고 Chromium 프로필에 대한 관리자 제어권을 부여하려고 합니다. 앱, 북마크, 방문 기록, 비밀번호 및 기타 설정 등 Chromium 데이터가 <ph name="USER_NAME" /> 계정에 영구적으로 연결됩니다. 이후 이 데이터를 Google 계정 대시보드에서 삭제할 수는 있지만 다른 계정에 연결할 수는 없습니다. <ph name="LEARN_MORE" /></translation>
 <translation id="5368118228313795342">추가 코드: <ph name="EXTRA_CODE" />.</translation>
 <translation id="5382439697747838057"><ph name="DEVICE" />에서 비밀번호 등을 사용하려면 Magican에 로그인하세요</translation>
 <translation id="5382964351116519680">Chromium으로 검색 열기</translation>
@@ -523,6 +520,7 @@ Magican에서 설정을 복구할 수 없습니다.</translation>
 <translation id="6124973272055744941">Magican에서 발견한 보안 권장사항을 검토해 주세요</translation>
 <translation id="6125071178635877067">위험할 수 있는 파일이므로 검사하는 것이 좋습니다.</translation>
 <translation id="6151153923656869221">Magican 맞춤설정(&amp;U)</translation>
+<translation id="6165046748698181432">시스템 관리자가 <ph name="TARGET_URL_HOSTNAME" /> 액세스를 위해 대체 브라우저를 열도록 Magican을 구성했습니다.</translation>
 <translation id="6165508094623778733">자세히 알아보기</translation>
 <translation id="6170489114942540877">Magican을 도크에 고정하여 언제든지 빠르게 액세스하세요.</translation>
 <translation id="6182736845697986886">업데이트 서버 내부 오류로 인해 설치할 수 없습니다.</translation>
@@ -557,18 +555,19 @@ Magican에서 설정을 복구할 수 없습니다.</translation>
 <translation id="6515990816222733194">Magican을 기본 브라우저로 설정하여 잘 알고 즐겨 사용하며 신뢰하는 기능에 간편하게 액세스하세요.</translation>
 <translation id="65181073622906179">주소 표시줄이나 검색창에 입력하면 추천을 받을 수 있도록 Magican에서 입력 내용을 조직의 검색, AI, 에이전트 도구로 전송합니다.</translation>
 <translation id="6521711762477873298">모든 기기에서 읽기 목록 등을 사용하려면 Magican에 로그인하세요</translation>
-<translation id="6539122709674868420"><ph name="TIMEOUT_DURATION" /> 동안 사용하지 않으면 조직에서 Chromium을 종료합니다. 인터넷 사용 기록이 삭제되었습니다. 여기에는 방문 기록, 자동 완성, 다운로드가 포함될 수 있습니다.</translation>
 <translation id="6551339371941867654">이러한 탭은 추가 리소스를 사용하고 있습니다. 성능을 개선하려면 Magican에서 이러한 탭을 비활성화하도록 허용하세요.</translation>
 <translation id="6556755379298048869">키보드 단축키로 검색합니다.</translation>
 <translation id="6560852521919754416">Magican에서 곧 인터넷 사용 기록이 삭제됩니다</translation>
 <translation id="6565591529872807902">내 인터넷 트래픽에 액세스할 수 있는 사용자가 내가 방문하는 사이트를 확인하기가 더 어려워집니다. Magican은 DNS(도메인 이름 시스템)에서 사이트의 IP 주소를 조회하는 데 보안 연결을 사용합니다.</translation>
 <translation id="6567032987737689854">Chromium 기본 메뉴에서 확장 프로그램을 클릭하여 확장 프로그램을 관리하세요.</translation>
 <translation id="6571620589125781282">Magican Enterprise 로고</translation>
+<translation id="6581640381052380473">조직(<ph name="MANAGER" />)에서 Magican에 로그인할 것을 요구합니다</translation>
 <translation id="6598877126913850652">Chromium 알림 설정으로 이동</translation>
 <translation id="6599499584533514487">내 Magican</translation>
 <translation id="6600016381025017075">이 페이지에 표시된 모든 항목을 검색하세요</translation>
 <translation id="6621027222012317179">Magican을 다시 시작하시겠습니까?</translation>
 <translation id="6637908313088374648">이제 Windows 시작 시 Chromium이 실행되므로 즉시 탐색을 시작할 수 있습니다. 설정에서 이 기능을 사용 중지할 수 있습니다</translation>
+<translation id="6656469397837139002">관리 계정으로 로그인하고 Magican 프로필에 대한 관리자 제어권을 부여하려고 합니다. 앱, 북마크, 방문 기록, 비밀번호 및 기타 설정 등 Magican 데이터가 <ph name="USER_NAME" /> 계정에 영구적으로 연결됩니다. 이후 이 데이터를 Google 계정 대시보드에서 삭제할 수는 있지만 다른 계정에 연결할 수는 없습니다. 기존 Magican 데이터를 유지하려면 새 프로필을 만드는 방법이 있습니다. <ph name="LEARN_MORE" /></translation>
 <translation id="665732753414869868">Chromium에서 주변의 3D 지도를 만들려면 카메라 권한이 필요합니다.</translation>
 <translation id="6676384891291319759">인터넷 연결</translation>
 <translation id="6677337963702629921">Magican 데이터 삭제 완료</translation>
@@ -634,12 +633,12 @@ Magican에서 설정을 복구할 수 없습니다.</translation>
 <translation id="7047386856539490735">결과가 유용한가요?</translation>
 <translation id="7088426764832007227">Magican을 맞춤설정하여 새로운 디자인으로 변경하세요.</translation>
 <translation id="7088641020619235099">Magican에서 부드러운 스크롤 및 동영상 프레임 속도 같은 시각 효과와 백그라운드 활동을 제한하여 배터리 전원을 절약합니다. <ph name="BEGIN_LINK" />에너지 절약 모드에 관해 자세히 알아보기<ph name="END_LINK" /></translation>
+<translation id="7089955016054819143"><ph name="TIMEOUT_DURATION" /> 동안 사용하지 않으면 조직에서 Magican을 종료합니다. 인터넷 사용 기록이 삭제되었습니다. 여기에는 방문 기록, 자동 완성, 다운로드가 포함될 수 있습니다.</translation>
 <translation id="7095122796097647091">{NUM_EXTENSIONS,plural, =1{Magican에서 삭제할 것을 권장합니다.}other{Magican에서 삭제할 것을 권장합니다.}}</translation>
 <translation id="7102936323950216986">데이터가 암호로 암호화되어 있습니다. Google 계정에서 Magican 데이터를 사용하고 저장하려면 암호를 입력하세요.</translation>
 <translation id="7127439523066952935">중단한 위치에서 계속하기: Magican은 다시 시작할 때마다 탭을 복원합니다. 이 기능을 사용 중지하려면 다음으로 이동하세요.</translation>
 <translation id="7141270731789036260">Chrome for Testing 맞춤설정</translation>
 <translation id="716626054822591302">{count,plural, =1{일부 데이터를 Google 계정에 저장하고 모든 기기에서 사용하려면 Magican에서 본인 인증을 거쳐야 합니다. 지금 로그아웃하면 이 데이터(항목 1개)가 삭제됩니다}other{일부 데이터를 Google 계정에 저장하고 모든 기기에서 사용하려면 Magican에서 본인 인증을 거쳐야 합니다. 지금 로그아웃하면 이 데이터(항목 {count}개)가 삭제됩니다}}</translation>
-<translation id="7173822816570314652"><ph name="TIMEOUT_DURATION" /> 동안 사용하지 않으면 조직에서 Chromium 데이터를 삭제합니다. 여기에는 방문 기록, 자동 완성, 다운로드가 포함될 수 있습니다.</translation>
 <translation id="7183820658587308053">키보드 단축키를 사용하여 Magican의 Gemini를 엽니다.</translation>
 <translation id="718435575166326686">Chromium에서 사이트에 대한 카메라 권한이 필요합니다.</translation>
 <translation id="7193699919802562833">Magican의 가장 강력한 보안 기능을 이용하세요</translation>
@@ -653,8 +652,8 @@ Magican에서 설정을 복구할 수 없습니다.</translation>
 <translation id="7299899569525778554">데스크톱에서 검색하세요</translation>
 <translation id="7324051657739063017">맥락에 맞는 작업을 다시 열어 탐색 중에 질문할 수 있습니다,</translation>
 <translation id="7344259205519354382">&amp;Magican에서 열기</translation>
-<translation id="7349591376906416160">시스템 관리자가 <ph name="TARGET_URL_HOSTNAME" /> 액세스를 위해 <ph name="ALTERNATIVE_BROWSER_NAME" />을(를) 열도록 Chromium을 구성했습니다.</translation>
 <translation id="7352651011704765696">문제가 발생했습니다</translation>
+<translation id="7352880324736251947">시스템 관리자가 <ph name="TARGET_URL_HOSTNAME" /> 액세스를 위해 <ph name="ALTERNATIVE_BROWSER_NAME" />을(를) 열도록 Magican을 구성했습니다.</translation>
 <translation id="7355449303575186440">사용 중 • Magican에서 이 확장 프로그램의 출처를 확인할 수 없습니다.</translation>
 <translation id="7355960420747021132"><ph name="FILE_NAME" />은(는) 위험한 파일이므로 Magican에서 차단했습니다.</translation>
 <translation id="7374061268215476070">Google 검색 측면 패널을 다시 열어 탐색 중에 질문할 수 있습니다.</translation>
@@ -675,6 +674,7 @@ Magican에서 설정을 복구할 수 없습니다.</translation>
 <translation id="7510190804000607802">알림: 주머니에 쏙 들어가는 최고의 Google 기능</translation>
 <translation id="7536254994993181292">{COUNT,plural, =1{새 Magican 업데이트가 있습니다. Magican을 다시 실행하면 업데이트가 바로 적용됩니다. 시크릿 창 또는 보안 시크릿 창이 열려 있습니다. 다시 실행하면 해당 창은 다시 열리지 않습니다.}other{새 Magican 업데이트가 있습니다. Magican을 다시 실행하면 업데이트가 바로 적용됩니다. 프로필 전반에 #개의 시크릿 창 및 보안 시크릿 창이 열려 있습니다. 다시 실행하면 해당 창은 다시 열리지 않습니다.}}</translation>
 <translation id="7550161619188351696">이제 Magican에서 더 많은 기능을 사용할 수 있습니다.</translation>
+<translation id="7561836414318337975">관리 계정으로 로그인하고 Magican 프로필에 대한 관리자 제어권을 부여하려고 합니다. 앱, 북마크, 방문 기록, 비밀번호 및 기타 설정 등 Magican 데이터가 <ph name="USER_NAME" /> 계정에 영구적으로 연결됩니다. 이후 이 데이터를 Google 계정 대시보드에서 삭제할 수는 있지만 다른 계정에 연결할 수는 없습니다. <ph name="LEARN_MORE" /></translation>
 <translation id="7583104404158659071">Chromium을 자동으로 실행하여 즉시 탐색을 시작하세요.</translation>
 <translation id="7583399374488819119"><ph name="COMPANY_NAME" /> 설치 프로그램</translation>
 <translation id="7585747098947976526">Magican 업데이트</translation>
@@ -711,6 +711,7 @@ Magican에서 설정을 복구할 수 없습니다.</translation>
 <translation id="8004582292198964060">브라우저</translation>
 <translation id="8010081455002666927">자동 감지</translation>
 <translation id="801548005452691111"><ph name="EXISTING_USER" /> 계정은 이미 로그인되어 있습니다. 방문 기록을 별도로 보관하려면 내 프로필에서 <ph name="USER_EMAIL_ADDRESS" /> 주소로 Magican에 로그인하세요. 이렇게 하면 <ph name="DEVICE" />에서 저장된 정보 등을 사용할 수 있습니다.</translation>
+<translation id="8017159613377925941">Magican 데이터를 이 계정에 연결하시겠습니까?</translation>
 <translation id="8017663313115763862">Magican 사용자 선택</translation>
 <translation id="8018442158391794537">Magican에서는 브라우저가 가장 안전하게 설정되어 있는지 정기적으로 확인합니다. 검토가 필요한 사항이 있으면 알려 드리겠습니다.</translation>
 <translation id="8022163402736370238">{0,plural, =0{곧 Magican이 다시 시작됩니다}=1{1초 후 Magican이 다시 시작됩니다}other{#초 후 Magican이 다시 시작됩니다}}</translation>
@@ -742,6 +743,7 @@ Magican에서 설정을 복구할 수 없습니다.</translation>
 <translation id="8210148687332556325">검토가 필요한 경우 Magican에서 알려드립니다</translation>
 <translation id="8221491193165283816">기본적으로 알림을 차단하는 중입니다. 이 사이트의 알림을 허용하려면 여기를 클릭하세요.</translation>
 <translation id="8233007715747562673">Magican에서 로그아웃</translation>
+<translation id="8240540466719570117"><ph name="TIMEOUT_DURATION" /> 동안 사용하지 않으면 조직에서 Magican 데이터를 삭제합니다. 여기에는 방문 기록, 자동 완성, 다운로드가 포함될 수 있습니다.</translation>
 <translation id="8246547719732588576">일반적으로 다운로드하지 않는 파일이며 위험할 가능성이 있기 때문에 Magican에서 이 다운로드를 차단했습니다.</translation>
 <translation id="8271006849357306919">Magican의 북마크 한도인 <ph name="BOOKMARK_LIMIT" />개에 도달하여 북마크 중 일부가 아직 Google 계정에 저장되지 않았습니다.
 
@@ -754,7 +756,6 @@ Magican에서 설정을 복구할 수 없습니다.</translation>
 <translation id="831051125566297039">Magican에서</translation>
 <translation id="8313851650939857356">시작 오류: <ph name="STARTUP_ERROR" />.</translation>
 <translation id="8318531853231510956"><ph name="USER_EMAIL_ADDRESS" /> 계정으로 이 확장 프로그램을 사용하려면 Magican에 로그인하세요.</translation>
-<translation id="8318772038038596122"><ph name="TIMEOUT_DURATION" /> 동안 사용하지 않으면 조직에서 Chromium을 종료합니다.</translation>
 <translation id="8321058241987390452">완료되었습니다. 이제 Google 검색 패널을 사용해 탐색 중에도 쉽게 질문할 수 있습니다.</translation>
 <translation id="8321888067342493336">이미지로 저장</translation>
 <translation id="8322698500108443213">{0,plural, =0{Magican 업데이트 출시}=1{Magican 업데이트 출시}other{Magican 업데이트가 출시된 지 #일 지남}}</translation>
@@ -781,6 +782,7 @@ Magican에서 설정을 복구할 수 없습니다.</translation>
 <translation id="8474822570045762889">Magican이 마이크를 사용 중입니다.</translation>
 <translation id="8475264249648905077">Magican의 Gemini를 사용하여 이 문서의 간략한 개요를 확인하고 질문하세요</translation>
 <translation id="8478067019006358366">다음번에 Magican iOS를 열면 <ph name="FEATURE_NAME" /> 기능을 사용해 보라는 메시지가 표시됩니다.</translation>
+<translation id="851281738713547473">Magican에 로그인하시겠습니까?</translation>
 <translation id="8520489851087523435">Google 검색 측면 패널 다시 열기</translation>
 <translation id="8525579356836940628">설치가 중단되었습니다</translation>
 <translation id="8527301208436963083">Magican의 속도를 높여보세요</translation>
@@ -802,7 +804,6 @@ Magican에서 설정을 복구할 수 없습니다.</translation>
 <translation id="8689408573494410517">툴바에 있는 '측면 패널의 Google 검색' 버튼이 새 아이콘으로 단장했습니다. 이 아이콘을 클릭하면 측면 패널에서 Google 검색을 사용해 탐색 중에도 질문할 수 있습니다.</translation>
 <translation id="8706807635049119485">사기성 파일이며 기기에 예기치 않은 변경사항이 적용될 수 있기 때문에 Magican에서 이 다운로드를 차단했습니다.</translation>
 <translation id="8712637175834984815">확인</translation>
-<translation id="8719993436687031146">Chromium에 로그인하시겠습니까?</translation>
 <translation id="874639120942808062">Mac 메뉴 바에 Magican의 Gemini 표시</translation>
 <translation id="8747073452963259673">검색 영역의 왼쪽 하단: 왼쪽 <ph name="LEFT" />%, 하단 <ph name="BOTTOM" />%</translation>
 <translation id="8750352405936471385">휴대전화에서 Magican으로 Google 렌즈를 사용해 보세요</translation>
@@ -854,7 +855,6 @@ Magican에서 설정을 복구할 수 없습니다.</translation>
 <translation id="9074041031320636790">완료되었습니다. 이제 Google 검색 AI 모드를 사용해 탐색 중에도 쉽게 질문할 수 있습니다</translation>
 <translation id="9074163480955555019">새 아이콘, 동일한 바로가기: 클릭하면 Chrome에서 Google 검색을 사용해 탐색 중에도 질문할 수 있습니다.</translation>
 <translation id="9074734250127669413">Magican에서 스킬 사용 설정</translation>
-<translation id="9078733879136747090">Chromium이 자동으로 종료되었습니다</translation>
 <translation id="9102158092418646508">Magican이 최신 버전임</translation>
 <translation id="910421033380591952">이 탭을 다른 기기로 보내려면 해당 기기에서 Magican에 로그인하세요.</translation>
 <translation id="9106236359747881194">검색할 텍스트 선택</translation>
@@ -862,10 +862,10 @@ Magican에서 설정을 복구할 수 없습니다.</translation>
 <translation id="911206726377975832">인터넷 사용 기록도 삭제하시겠습니까?</translation>
 <translation id="9114123527518779626">휴대전화에 Magican을 다운로드하세요</translation>
 <translation id="9118146721060781133">툴바의 '맥락에 맞는 작업' 버튼이 새 아이콘으로 단장했습니다. 이 아이콘을 클릭하면 맥락에 맞는 작업을 사용해 탐색 중에 질문할 수 있습니다.</translation>
+<translation id="9131266581038766567"><ph name="TIMEOUT_DURATION" /> 동안 사용하지 않으면 조직에서 Magican을 종료합니다.</translation>
 <translation id="9134482777260927479">과제 해결 도움 받기</translation>
 <translation id="9135316853340355727">암호가 정보 유출 및 다른 보안 문제로부터 안전한지 확인하려면 <ph name="BEGIN_LINK" />Magican에 로그인<ph name="END_LINK" />하세요.</translation>
 <translation id="9148058034647219655">나가기</translation>
-<translation id="9158494823179993217">시스템 관리자가 <ph name="TARGET_URL_HOSTNAME" /> 액세스를 위해 대체 브라우저를 열도록 Chromium을 구성했습니다.</translation>
 <translation id="9185214047315621198">Magican 시크릿 모드</translation>
 <translation id="9185526690718004400">다시 실행하여 Chromium 업데이트</translation>
 <translation id="9188265213566901581">암호가 기억나지 않거나 이 설정을 변경하려면 <ph name="BEGIN_LINK" />계정에서 Magican 데이터를 삭제<ph name="END_LINK" />하세요</translation>

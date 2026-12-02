@@ -71,7 +71,7 @@
 <translation id="4660476621274971848">Očekivana je verzija "<ph name="EXPECTED_VERSION" />", ali je bila verzija "<ph name="NEW_ID" />"</translation>
 <translation id="471800408830181311">Isporuka privatnog ključa nije uspjela.</translation>
 <translation id="4811956658694082538">Instalacija paketa nije uspjela jer je uslužni proces iznenada prekinut. Pokušajte ponovo pokrenuti Chrome i ponovite radnju.</translation>
-<translation id="4985213337271927527">Partner <ph name="PARTNER_NAME" /> je dodao ekstenziju koja će možda promijeniti funkcioniranje Chromiuma.
+<translation id="4985213337271927527">Partner <ph name="PARTNER_NAME" /> je dodao ekstenziju koja će možda promijeniti funkcioniranje Magicana.
 
 <ph name="EXTENSION_NAME" /></translation>
 <translation id="4988792151665380515">Izvoz javnog ključa nije uspio.</translation>
@@ -84,7 +84,7 @@
 <translation id="5185386675596372454">Najnovija verzija ekstenzije "<ph name="EXTENSION_NAME" />" je onemogućena jer joj je potrebno više odobrenja.</translation>
 <translation id="5242724311594467048">Omogućiti "<ph name="EXTENSION_NAME" />"?</translation>
 <translation id="5356315618422219272">Prikaz aplikacije: <ph name="APPVIEW_TAG_NAME" /></translation>
-<translation id="5401149363498058930">Drugi program na računaru je dodao aplikaciju koja će možda promijeniti rad Chromiuma.
+<translation id="5401149363498058930">Drugi program na računaru je dodao aplikaciju koja će možda promijeniti rad Magicana.
 
 <ph name="EXTENSION_NAME" /></translation>
 <translation id="5456409301717116725">Ova ekstenzija uključuje fajl s ključem "<ph name="KEY_PATH" />". Vjerovatno to ne želite učiniti.</translation>
@@ -96,8 +96,8 @@
 <translation id="5972529113578162692">Administrator ovog uređaja traži instaliranje ekstenzije <ph name="EXTENSION_NAME" />. Nije je moguće deinstalirati.</translation>
 <translation id="6027032947578871493">Nepoznati proizvod <ph name="PRODUCT_ID" /> dobavljača <ph name="VENDOR_NAME" /> (serijski broj <ph name="SERIAL_NUMBER" />)</translation>
 <translation id="6068932090455285721"><ph name="PRODUCT_NAME" /> od dobavljača <ph name="VENDOR_ID" /></translation>
-<translation id="6095301224859078530">Ukloni iz Chromiuma</translation>
-<translation id="6106207380229131297">Drugi program na računaru je dodao ekstenziju koja će možda promijeniti rad Chromiuma.
+<translation id="6095301224859078530">Ukloni iz Magicana</translation>
+<translation id="6106207380229131297">Drugi program na računaru je dodao ekstenziju koja će možda promijeniti rad Magicana.
 
 <ph name="EXTENSION_NAME" /></translation>
 <translation id="6220413761270491930">Greška pri učitavanju ekstenzije</translation>
@@ -118,7 +118,7 @@
 <translation id="7068383018033524534">Fajl deklaracije je nevažeći</translation>
 <translation id="7217838517480956708">Administrator ovog uređaja traži instaliranje ekstenzije <ph name="EXTENSION_NAME" />. Uklanjanje ili izmjena nisu mogući.</translation>
 <translation id="7287143125007575591">Pristup je odbijen.</translation>
-<translation id="7598157480370807322">Drugi program na računaru je dodao temu koja će možda promijeniti rad Chromiuma.
+<translation id="7598157480370807322">Drugi program na računaru je dodao temu koja će možda promijeniti rad Magicana.
 
 <ph name="EXTENSION_NAME" /></translation>
 <translation id="760353356052806707">Drugi program na vašem računalu dodao je aplikaciju koja može promijeniti Chromeov način rada.

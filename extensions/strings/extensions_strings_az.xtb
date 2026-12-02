@@ -67,7 +67,7 @@
 <translation id="4660476621274971848">Gözlənilən versiya "<ph name="EXPECTED_VERSION" />" olsa da, versiya "<ph name="NEW_ID" />" idi.</translation>
 <translation id="471800408830181311">Gizli açar çıxışı uğursuz oldu.</translation>
 <translation id="4811956658694082538">Utilit prosesi qəzaya uğradığı üçün paketi quraşdırmaq olmur.</translation>
-<translation id="4985213337271927527"><ph name="PARTNER_NAME" /> Magican-un iş prinsipini dəyişdirə biləcək artırma əlavə etdi.
+<translation id="4985213337271927527"><ph name="PARTNER_NAME" /> Magican-ın iş prinsipini dəyişdirə biləcək artırma əlavə etdi.
 
 <ph name="EXTENSION_NAME" /></translation>
 <translation id="4988792151665380515">İctimai açarı eksport etmək alınmadı.</translation>
@@ -80,7 +80,7 @@
 <translation id="5185386675596372454">Yeni "<ph name="EXTENSION_NAME" />" versiyası daha çox icazə tələb etdiyi üçün deaktiv edildi.</translation>
 <translation id="5242724311594467048">"<ph name="EXTENSION_NAME" />" aktiv edilsin?</translation>
 <translation id="5356315618422219272">Tətbiqə baxış: <ph name="APPVIEW_TAG_NAME" /></translation>
-<translation id="5401149363498058930">Kompüterinizdə başqa proqram Magican-un fəaliyyət tərzini dəyişən tətbiq əlavə etdi.
+<translation id="5401149363498058930">Kompüterinizdə başqa proqram Magican-ın fəaliyyət tərzini dəyişən tətbiq əlavə etdi.
 
 <ph name="EXTENSION_NAME" /></translation>
 <translation id="5456409301717116725">Bu artırma <ph name="KEY_PATH" /> açar faylını içərir.</translation>
@@ -93,7 +93,7 @@
 <translation id="6027032947578871493"><ph name="VENDOR_NAME" /> vendorundan naməlum <ph name="PRODUCT_ID" /> məhsulu  (seriya nömrəsi <ph name="SERIAL_NUMBER" />)</translation>
 <translation id="6068932090455285721"><ph name="VENDOR_ID" /> vendorundan <ph name="PRODUCT_NAME" /></translation>
 <translation id="6095301224859078530">Magican'dan silin</translation>
-<translation id="6106207380229131297">Kompüterinizdə başqa bir proqram Magican-un fəaliyyət göstərmə formasını dəyişən artırma əlavə etdi.
+<translation id="6106207380229131297">Kompüterinizdə başqa bir proqram Magican-ın fəaliyyət göstərmə formasını dəyişən artırma əlavə etdi.
 
 <ph name="EXTENSION_NAME" /></translation>
 <translation id="6220413761270491930">Artırmanı yükləmə xətası</translation>
@@ -114,7 +114,7 @@
 <translation id="7068383018033524534">Manifest faylı yanlışdır</translation>
 <translation id="7217838517480956708">Bu cihazın administratoru <ph name="EXTENSION_NAME" /> artırmasının quraşdırılmasını tələb edir.</translation>
 <translation id="7287143125007575591">Giriş rədd edildi.</translation>
-<translation id="7598157480370807322">Kompüterinizdə başqa proqram Magican-un fəaliyyət tərzini dəyişən tema əlavə etdi.
+<translation id="7598157480370807322">Kompüterinizdə başqa proqram Magican-ın fəaliyyət tərzini dəyişən tema əlavə etdi.
 
 <ph name="EXTENSION_NAME" /></translation>
 <translation id="760353356052806707">Kompüterinizdə başqa bir proqram Chrome'un necə işlədiyini dəyişdirən tətbiq əlavə etdi. 

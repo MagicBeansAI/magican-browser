@@ -94,7 +94,6 @@
 <translation id="1862852878885210965">Meklēšana, izmantojot funkciju Attēlu meklēšana</translation>
 <translation id="187725254325203652">Šis paplašinājums satur ļaunprātīgu programmatūru un nav drošs. Noņemiet to no pārlūka Magican, lai tas jūsu apmeklētajās vietnēs vairs nevarētu skatīt un mainīt jūsu datus, tostarp jūsu personas informāciju.</translation>
 <translation id="1880677175115548835">Atlasīt tekstu</translation>
-<translation id="1881322772814446296">Jūs pierakstāties ar pārvaldītu kontu, kura administrators var kontrolēt jūsu profilu. Jūsu Chromium dati, piemēram, lietotnes, grāmatzīmes, vēsture, paroles un citi iestatījumi, tiks neatgriezeniski saistīti ar lietotāju <ph name="USER_NAME" />. Varēsiet dzēst šos datus, izmantojot Google kontu informācijas paneli, taču nevarēsiet šos datus saistīt ar citu kontu. Ja vēlaties, varat izveidot jaunu profilu, lai atsevišķi glabātu Chromium datus. <ph name="LEARN_MORE" /></translation>
 <translation id="1888162195865980048">Magican drīz tiks aizvērts, un dati tiks izdzēsti</translation>
 <translation id="1900969832270057921">Chromium atjauninātāja pakalpojums</translation>
 <translation id="1909556262974311462">Pārlūkā Magican tiek iepriekš ielādētas lapas, ko jūs, iespējams, apmeklēsiet. Tādējādi var tās ielādēt ātrāk tad, kad tās tiešām apmeklējat.</translation>
@@ -102,7 +101,6 @@
 <translation id="1911573539077611226">Šī lietotāja pārlūkošanas dati tiks dzēsti no šīs ierīces. Lai atkoptu datus, pierakstieties pārlūkprogrammā Magican kā lietotājs <ph name="USER_EMAIL" />.</translation>
 <translation id="191761646827284370">Noteikti jūsu Magican dati vēl nav saglabāti jūsu Google kontā. Pirms izrakstāties, uzgaidiet dažas minūtes. Ja izrakstīsieties tūlīt, šie dati tiks dzēsti.</translation>
 <translation id="1929939181775079593">Chromium nereaģē. Vai restartēt to tūlīt?</translation>
-<translation id="1933341829955786215">Saskaņā ar jūsu organizācijas (<ph name="MANAGER" />) politiku jums ir jāpierakstās pārlūkā Chromium.</translation>
 <translation id="193439633299369377">Chromium OS ir jārestartē, lai lietotu atjauninājumu.</translation>
 <translation id="1953553007165777902">Notiek lejupielāde... Atlikušais laiks: <ph name="MINUTE" /> minūte(-es).</translation>
 <translation id="1967121254255860227">Pārlūkā <ph name="BEGIN_LINK" />Magican tiek rādīti brīdinājumi<ph name="END_LINK" /> par nedrošām vietnēm un lejupielādēm</translation>
@@ -324,7 +322,6 @@
 <translation id="4210769814438240775">Šis paplašinājums pārkāpj Chrome interneta veikala politiku, un, iespējams, tas nav drošs. Noņemiet to no pārlūka Magican, lai tas jūsu apmeklētajās vietnēs vairs nevarētu skatīt un mainīt jūsu datus, tostarp jūsu personas informāciju.</translation>
 <translation id="4222932583846282852">Notiek atcelšana...</translation>
 <translation id="4224210481850767180">Instalēšana ir atcelta.</translation>
-<translation id="4230135487732243613">Vai saistīt Chromium datus ar šo kontu?</translation>
 <translation id="4242917329356855702">Vai pāriet uz esošo Magican profilu?</translation>
 <translation id="4263908546473925112">Saistiet pārlūku Magican un citus Google pakalpojumus personalizēšanai un citiem mērķiem</translation>
 <translation id="4275229485022651840">Izrakstīties no pārlūka Magican</translation>
@@ -358,6 +355,7 @@
 <translation id="4447409407328223819">Par Chrome for Testing</translation>
 <translation id="4449601474255192624">Lai iegūtu saglabāto informāciju un citus datus visās savās ierīcēs, pierakstieties pārlūkā Magican.</translation>
 <translation id="4452411302448856297">{0,plural, =1{Pārlūks Magican pēc stundas tiks restartēts}zero{Pārlūks Magican pēc # stundām tiks restartēts}one{Pārlūks Magican pēc # stundas tiks restartēts}other{Pārlūks Magican pēc # stundām tiks restartēts}}</translation>
+<translation id="4471268326612859270">Pārlūks Magican tika automātiski aizvērts</translation>
 <translation id="4477354830234750612">Varat turpināt tērzēšanu MI režīmā, nepārslēdzot cilnes. Lai sāktu darbu, pierakstieties pārlūkā Magican. Jūs arī varēsiet piekļūt parolēm un citiem datiem visās savās ierīcēs.</translation>
 <translation id="4480172558381382701">Turpiniet darbu no vietas, kur to pārtraucāt: pārlūkā Magican tika atjaunotas cilnes no jūsu pēdējās sesijas. Varat to izslēgt lapā</translation>
 <translation id="449152567931060971">Pārlūkprogrammā Magican var pārbaudīt jūsu paroles, ja jūs tās saglabājat.</translation>
@@ -425,7 +423,7 @@
 <translation id="5204237895561847067">Atspējot Magican darbību fonā lietotnēm</translation>
 <translation id="5212737135844792688">Fails <ph name="FILE_NAME" /> var būt bīstams, tādēļ Magican to bloķēja.</translation>
 <translation id="5219413085039165971">Lai kopīgotu logu, sistēmas iestatījumos atļaujiet ekrāna ierakstīšanu pārlūkā Magican.</translation>
-<translation id="5230242463929607863">Chrome saitē tiek izmantota kamera.</translation>
+<translation id="5230242463929607863">Magican saitē tiek izmantota kamera.</translation>
 <translation id="5232911392207616035">Lai tiktu lietoti jūsu vecāka izvēlētie iestatījumi un jūs tiešsaistē saņemtu labāku aizsardzību, pierakstieties pārlūkā Magican</translation>
 <translation id="5234764350956374838">Nerādīt</translation>
 <translation id="5235742729919590204">Brīdinājumu saņemšana par cenu izsekošanu, izmantojot pārlūku Magican savā tālrunī</translation>
@@ -443,7 +441,6 @@
 <translation id="532301055544117795">Lai dzēstu pārlūkošanas datus tikai no šīs ierīces un paturētu tos Google kontā, <ph name="BEGIN_LINK" />izrakstieties no Magican<ph name="END_LINK" />.</translation>
 <translation id="5346389065299425353">Padziļiniet meklēšanu, pievienojot vairākas cilnes, failus un rīkus.</translation>
 <translation id="535243042947607642">ChromiumOS nevarēja saglabāt Chromium datus jūsu Google kontā, jo jūsu konta pierakstīšanās informācija ir novecojusi.</translation>
-<translation id="5358375970380395591">Jūs pierakstāties ar pārvaldītu kontu, kura administrators var kontrolēt jūsu profilu. Jūsu Chromium dati, piemēram, lietotnes, grāmatzīmes, vēsture, paroles un citi iestatījumi, tiks neatgriezeniski saistīti ar lietotāju <ph name="USER_NAME" />. Varēsiet dzēst šos datus, izmantojot Google kontu informācijas paneli, taču nevarēsiet šos datus saistīt ar citu kontu. <ph name="LEARN_MORE" /></translation>
 <translation id="5368118228313795342">Papildu kods: <ph name="EXTRA_CODE" />.</translation>
 <translation id="5382439697747838057">Lai iegūtu paroles un citus datus no ierīces <ph name="DEVICE" />, pierakstieties pārlūkā Magican.</translation>
 <translation id="5382964351116519680">Atvērt meklēšanu pārlūkā Chromium</translation>
@@ -519,6 +516,7 @@
 <translation id="6124973272055744941">Pārlūkā Magican tika atrasti daži drošības ieteikumi par jūsu atsauksmi</translation>
 <translation id="6125071178635877067">Magican iesaka pārbaudīt šo failu, jo tas var būt bīstams.</translation>
 <translation id="6151153923656869221">P&amp;ielāgot pārlūku Magican</translation>
+<translation id="6165046748698181432">Sistēmas administrators ir konfigurējis Magican, lai vietne <ph name="TARGET_URL_HOSTNAME" /> tiktu atvērta papildu pārlūkā.</translation>
 <translation id="6165508094623778733">Uzzināt vairāk</translation>
 <translation id="6170489114942540877">Paturiet pārlūku Magican dokā, lai jebkurā laikā varētu tam ātri piekļūt.</translation>
 <translation id="6182736845697986886">Instalēšana neizdevās, jo radās atjauninājumu servera iekšēja kļūda.</translation>
@@ -553,18 +551,19 @@
 <translation id="6515990816222733194">Iegūstiet ērtu piekļuvi zināmajām, iecienītajām un uzticamajām funkcijām, iestatot Magican kā noklusējuma pārlūku.</translation>
 <translation id="65181073622906179">Kad rakstāt adreses joslā vai meklēšanas lodziņā, pārlūks Magican nosūta rakstīto tekstu jūsu organizācijas meklēšanas, MI un starpnieku rīkiem, lai iegūtu ieteikumus.</translation>
 <translation id="6521711762477873298">Lai piekļūtu lasīšanas sarakstam un citiem datiem visās savās ierīcēs, pierakstieties pārlūkā Magican.</translation>
-<translation id="6539122709674868420">Jūsu organizācija aizver pārlūku Chromium, ja tas <ph name="TIMEOUT_DURATION" /> netiek izmantots. Pārlūkošanas dati tika izdzēsti. Tie var ietvert vēsturi, automātiskās aizpildes datus un lejupielādes.</translation>
 <translation id="6551339371941867654">Šīs cilnes izmanto papildu resursus. Lai uzlabotu veiktspēju, ļaujiet pārlūkam Magican padarīt tās neaktīvas.</translation>
 <translation id="6556755379298048869">Veiciet meklēšanu, izmantojot īsinājumtaustiņu.</translation>
 <translation id="6560852521919754416">Pārlūkā Magican drīz tiks dzēsti pārlūkošanas dati</translation>
 <translation id="6565591529872807902">Neļaujiet personām, kurām ir piekļuve jūsu interneta datplūsmai, viegli skatīt jūsu apmeklētās vietnes. Magican izmanto drošu savienojumu, lai meklētu vietnes IP adresi sistēmā DNS (domēnu nosaukumu sistēmā).</translation>
 <translation id="6567032987737689854">Pārvaldiet savus paplašinājumus, Chromium galvenajā izvēlnē noklikšķinot uz Paplašinājumi.</translation>
 <translation id="6571620589125781282">Magican Enterprise logotips</translation>
+<translation id="6581640381052380473">Saskaņā ar jūsu organizācijas (<ph name="MANAGER" />) politiku jums ir jāpierakstās pārlūkā Magican.</translation>
 <translation id="6598877126913850652">Pāriet uz Chromium paziņojumu iestatījumiem</translation>
 <translation id="6599499584533514487">Jūsu Magican</translation>
 <translation id="6600016381025017075">Meklēt informāciju par jebkuru šīs lapas satura daļu</translation>
 <translation id="6621027222012317179">Vai atkārtoti palaist Magican?</translation>
 <translation id="6637908313088374648">Tagad pārlūks Chromium tiek palaists, kad tiek palaista operētājsistēma Windows, lai jūs varētu uzreiz sākt pārlūkošanu. Šo funkciju var izslēgt iestatījumos.</translation>
+<translation id="6656469397837139002">Jūs pierakstāties ar pārvaldītu kontu, kura administrators var kontrolēt jūsu profilu. Jūsu Magican dati, piemēram, lietotnes, grāmatzīmes, vēsture, paroles un citi iestatījumi, tiks neatgriezeniski saistīti ar lietotāju <ph name="USER_NAME" />. Varēsiet dzēst šos datus, izmantojot Google kontu informācijas paneli, taču nevarēsiet šos datus saistīt ar citu kontu. Ja vēlaties, varat izveidot jaunu profilu, lai atsevišķi glabātu Magican datus. <ph name="LEARN_MORE" /></translation>
 <translation id="665732753414869868">Pārlūkam Chromium ir nepieciešama atļauja izmantot kameru, lai varētu izveidot jūsu apkārtnes 3D karti.</translation>
 <translation id="6676384891291319759">Piekļūt internetam</translation>
 <translation id="6677337963702629921">Magican dati dzēsti</translation>
@@ -630,12 +629,12 @@ Dažas funkcijas var nebūt pieejamas. Norādiet citu profila direktoriju vai iz
 <translation id="7047386856539490735">Vai šie rezultāti ir noderīgi?</translation>
 <translation id="7088426764832007227">Pielāgojiet pārlūku Magican, lai piešķirtu tam jaunu izskatu.</translation>
 <translation id="7088641020619235099">Pārlūkā Magican tiek taupīta akumulatora enerģija, ierobežojot darbības fonā un vizuālos efektus, piemēram, vienmērīgu ritināšanu un video kadru nomaiņas ātrumu. Varat <ph name="BEGIN_LINK" />uzzināt vairāk par enerģijas taupīšanas režīmu<ph name="END_LINK" />.</translation>
+<translation id="7089955016054819143">Jūsu organizācija aizver pārlūku Magican, ja tas <ph name="TIMEOUT_DURATION" /> netiek izmantots. Pārlūkošanas dati tika izdzēsti. Tie var ietvert vēsturi, automātiskās aizpildes datus un lejupielādes.</translation>
 <translation id="7095122796097647091">{NUM_EXTENSIONS,plural, =1{Magican iesaka to noņemt.}zero{Magican iesaka tos noņemt.}one{Magican iesaka tos noņemt.}other{Magican iesaka tos noņemt.}}</translation>
 <translation id="7102936323950216986">Jūsu dati ir šifrēti, izmantojot ieejas frāzi. Ievadiet ieejas frāzi, lai izmantotu un saglabātu Magican datus savā Google kontā.</translation>
 <translation id="7127439523066952935">Turpiniet darbu no vietas, kur to pārtraucāt: pārlūkā Magican tiek atjaunotas jūsu cilnes ikreiz, kad to restartējat. Lai to izslēgtu, pārejiet uz lapu</translation>
 <translation id="7141270731789036260">Pielāgot versiju Chrome for Testing</translation>
 <translation id="716626054822591302">{count,plural, =1{Pārlūkā Magican ir jāverificē jūsu identitāte, lai noteiktus datus varētu saglabāt jūsu Google kontā un izmantot visās jūsu ierīcēs. Ja izrakstīsieties tūlīt, šie dati (1 vienums) tiks dzēsti.}zero{Pārlūkā Magican ir jāverificē jūsu identitāte, lai noteiktus datus varētu saglabāt jūsu Google kontā un izmantot visās jūsu ierīcēs. Ja izrakstīsieties tūlīt, šie dati ({count} vienumu) tiks dzēsti.}one{Pārlūkā Magican ir jāverificē jūsu identitāte, lai noteiktus datus varētu saglabāt jūsu Google kontā un izmantot visās jūsu ierīcēs. Ja izrakstīsieties tūlīt, šie dati ({count} vienums) tiks dzēsti.}other{Pārlūkā Magican ir jāverificē jūsu identitāte, lai noteiktus datus varētu saglabāt jūsu Google kontā un izmantot visās jūsu ierīcēs. Ja izrakstīsieties tūlīt, šie dati ({count} vienumi) tiks dzēsti.}}</translation>
-<translation id="7173822816570314652">Jūsu organizācija dzēš Chromium datus, ja šis pārlūks <ph name="TIMEOUT_DURATION" /> netiek izmantots. Tie var ietvert vēsturi, automātiskās aizpildes datus un lejupielādes.</translation>
 <translation id="7183820658587308053">Atveriet pakalpojumu Gemini pārlūkā Magican, izmantojot īsinājumtaustiņu.</translation>
 <translation id="718435575166326686">Pārlūkam Chromium ir nepieciešama atļauja izmantot kameru šajā vietnē.</translation>
 <translation id="7193699919802562833">Visaugstākais Magican drošības līmenis</translation>
@@ -649,8 +648,8 @@ Dažas funkcijas var nebūt pieejamas. Norādiet citu profila direktoriju vai iz
 <translation id="7299899569525778554">Meklēšana no darbvirsmas</translation>
 <translation id="7324051657739063017">Varat atkārtoti atvērt kontekstuālos uzdevumus, lai uzdotu jautājumus pārlūkošanas laikā.</translation>
 <translation id="7344259205519354382">&amp;Atvērt pārlūkā Magican</translation>
-<translation id="7349591376906416160">Jūsu sistēmas administrators ir konfigurējis Chromium atvērt <ph name="ALTERNATIVE_BROWSER_NAME" />, lai piekļūtu <ph name="TARGET_URL_HOSTNAME" />.</translation>
 <translation id="7352651011704765696">Radās problēma</translation>
+<translation id="7352880324736251947">Jūsu sistēmas administrators ir konfigurējis Magican atvērt <ph name="ALTERNATIVE_BROWSER_NAME" />, lai piekļūtu <ph name="TARGET_URL_HOSTNAME" />.</translation>
 <translation id="7355449303575186440">Ieslēgts • Magican nevar pārbaudīt šī paplašinājuma izcelsmi</translation>
 <translation id="7355960420747021132">Fails <ph name="FILE_NAME" /> ir bīstams, tādēļ Magican to bloķēja.</translation>
 <translation id="7374061268215476070">Varat atkārtoti atvērt Google meklēšanas sānu paneli, lai uzdotu jautājumus pārlūkošanas laikā.</translation>
@@ -671,6 +670,7 @@ Dažas funkcijas var nebūt pieejamas. Norādiet citu profila direktoriju vai iz
 <translation id="7510190804000607802">Atgādinājums: vislabākais Google saturs vienmēr par rokai</translation>
 <translation id="7536254994993181292">{COUNT,plural, =1{Pieejams Magican atjauninājums, un tas tiks lietots, tiklīdz atkārtoti palaidīsiet pārlūku. Ir atvērts inkognito vai izolēts logs. Pēc atkārtotas palaišanas tas vairs netiks atvērts.}zero{Pieejams Magican atjauninājums, un tas tiks lietots, tiklīdz atkārtoti palaidīsiet pārlūku. Dažādos profilos ir atvērti # inkognito režīma un izolēti logi. Pēc atkārtotas palaišanas tie vairs netiks atvērti.}one{Pieejams Magican atjauninājums, un tas tiks lietots, tiklīdz atkārtoti palaidīsiet pārlūku. Dažādos profilos ir atvērts # inkognito režīma un izolēts logs. Pēc atkārtotas palaišanas tie vairs netiks atvērti.}other{Pieejams Magican atjauninājums, un tas tiks lietots, tiklīdz atkārtoti palaidīsiet pārlūku. Dažādos profilos ir atvērti # inkognito režīma un izolēti logi. Pēc atkārtotas palaišanas tie vairs netiks atvērti.}}</translation>
 <translation id="7550161619188351696">Tagad pārlūkā Magican ir pieejams vairāk funkciju.</translation>
+<translation id="7561836414318337975">Jūs pierakstāties ar pārvaldītu kontu, kura administrators var kontrolēt jūsu profilu. Jūsu Magican dati, piemēram, lietotnes, grāmatzīmes, vēsture, paroles un citi iestatījumi, tiks neatgriezeniski saistīti ar lietotāju <ph name="USER_NAME" />. Varēsiet dzēst šos datus, izmantojot Google kontu informācijas paneli, taču nevarēsiet šos datus saistīt ar citu kontu. <ph name="LEARN_MORE" /></translation>
 <translation id="7583104404158659071">Automātiski palaidiet pārlūku Chromium, lai uzreiz sāktu pārlūkošanu.</translation>
 <translation id="7583399374488819119"><ph name="COMPANY_NAME" /> instalēšanas programma</translation>
 <translation id="7585747098947976526">Magican atjauninājums</translation>
@@ -707,6 +707,7 @@ Dažas funkcijas var nebūt pieejamas. Norādiet citu profila direktoriju vai iz
 <translation id="8004582292198964060">Pārlūkprogramma</translation>
 <translation id="8010081455002666927">Noteikt automātiski</translation>
 <translation id="801548005452691111">Jau ir pierakstījies lietotājs <ph name="EXISTING_USER" />. Lai atdalītu pārlūkošanu, pierakstieties pārlūkā Magican savā profilā, izmantojot e-pasta adresi <ph name="USER_EMAIL_ADDRESS" />. Varēsiet arī piekļūt saglabātajai informācijai un citiem datiem no <ph name="DEVICE" />.</translation>
+<translation id="8017159613377925941">Vai saistīt Magican datus ar šo kontu?</translation>
 <translation id="8017663313115763862">Kas izmanto pārlūku Magican?</translation>
 <translation id="8018442158391794537">Magican regulāri pārbauda, vai pārlūkā ir atlasīti visdrošākie iestatījumi. Ja kaut kas būs jāpārskata, saņemsiet paziņojumu.</translation>
 <translation id="8022163402736370238">{0,plural, =0{Pārlūks Magican tūlīt tiks restartēts}=1{Pārlūks Magican pēc 1 sekundes tiks restartēts}zero{Pārlūks Magican pēc # sekundēm tiks restartēts}one{Pārlūks Magican pēc # sekundes tiks restartēts}other{Pārlūks Magican pēc # sekundēm tiks restartēts}}</translation>
@@ -738,6 +739,7 @@ Dažas funkcijas var nebūt pieejamas. Norādiet citu profila direktoriju vai iz
 <translation id="8210148687332556325">Ja kaut kas būs jāpārskata, saņemsiet Magican paziņojumu</translation>
 <translation id="8221491193165283816">Parasti jūs bloķējat paziņojumus. Lai ļautu šai vietnei sūtīt jums paziņojumus, noklikšķiniet šeit.</translation>
 <translation id="8233007715747562673">Izrakstīšanās no Magican</translation>
+<translation id="8240540466719570117">Jūsu organizācija dzēš Magican datus, ja šis pārlūks <ph name="TIMEOUT_DURATION" /> netiek izmantots. Tie var ietvert vēsturi, automātiskās aizpildes datus un lejupielādes.</translation>
 <translation id="8246547719732588576">Pārlūkā Magican šī lejupielāde tika bloķēta, jo fails parasti netiek lejupielādēts un var būt bīstams.</translation>
 <translation id="8271006849357306919">Ir sasniegts Magican grāmatzīmju skaita ierobežojums (<ph name="BOOKMARK_LIMIT" />), tāpēc noteiktas jūsu grāmatzīmes vēl nav saglabātas jūsu Google kontā.
 
@@ -750,7 +752,6 @@ Jaunas grāmatzīmes nevar saglabāt jūsu kontā, kamēr neizdzēsīsiet dažas
 <translation id="831051125566297039">Pārlūkā Magican</translation>
 <translation id="8313851650939857356">Palaišanas kļūda: <ph name="STARTUP_ERROR" />.</translation>
 <translation id="8318531853231510956">Lai izmantotu šo paplašinājumu kontā <ph name="USER_EMAIL_ADDRESS" />, pierakstieties pārlūkā Magican.</translation>
-<translation id="8318772038038596122">Jūsu organizācija aizver pārlūku Chromium, ja tas <ph name="TIMEOUT_DURATION" /> netiek izmantots.</translation>
 <translation id="8321058241987390452">Gatavs! Tagad varat ērti uzdot jautājumus pārlūkošanas laikā, izmantojot Google meklēšanas paneli.</translation>
 <translation id="8321888067342493336">Saglabāt kā attēlu</translation>
 <translation id="8322698500108443213">{0,plural, =0{Ir pieejams Magican atjauninājums}=1{Ir pieejams Magican atjauninājums}zero{Magican atjauninājums ir pieejams jau # dienu}one{Magican atjauninājums ir pieejams jau # dienu}other{Magican atjauninājums ir pieejams jau # dienas}}</translation>
@@ -777,6 +778,7 @@ Jaunas grāmatzīmes nevar saglabāt jūsu kontā, kamēr neizdzēsīsiet dažas
 <translation id="8474822570045762889">Pārlūkā Magican tiek izmantots jūsu mikrofons.</translation>
 <translation id="8475264249648905077">Iegūstiet īsu šī dokumenta kopsavilkumu un uzdodiet jautājumus, izmantojot Gemini pārlūkā Magican</translation>
 <translation id="8478067019006358366">Kad nākamreiz iOS ierīcē atvērsiet pārlūku Magican, tiks parādīts aicinājums izmēģināt funkciju <ph name="FEATURE_NAME" />.</translation>
+<translation id="851281738713547473">Vai pierakstīties pārlūkā Magican?</translation>
 <translation id="8520489851087523435">Atkārtoti atvērt Google meklēšanas sānu paneli</translation>
 <translation id="8525579356836940628">Instalēšana apturēta</translation>
 <translation id="8527301208436963083">Pārlūka Magican darbības paātrināšana</translation>
@@ -798,7 +800,6 @@ Jaunas grāmatzīmes nevar saglabāt jūsu kontā, kamēr neizdzēsīsiet dažas
 <translation id="8689408573494410517">Rīkjoslā pieejamajai pogai “Google meklēšana sānu panelī” ir jauna ikona. Noklikšķiniet uz tās, lai uzdotu jautājumus pārlūkošanas laikā, izmantojot Google meklēšanu sānu panelī.</translation>
 <translation id="8706807635049119485">Pārlūkā Magican šī lejupielāde tika bloķēta, jo fails ir maldinošs un var veikt neparedzētas izmaiņas jūsu ierīcē.</translation>
 <translation id="8712637175834984815">Sapratu!</translation>
-<translation id="8719993436687031146">Vai pierakstīties pārlūkā Chromium?</translation>
 <translation id="874639120942808062">Rādīt Gemini pārlūkā Magican Mac izvēļņu joslā</translation>
 <translation id="8747073452963259673">meklēšanas apgabala apakšējais kreisais stūris: <ph name="LEFT" />% pa kreisi, <ph name="BOTTOM" />% apakšdaļā</translation>
 <translation id="8750352405936471385">Izmēģiniet Google Lens pārlūkā Magican savā tālrunī</translation>
@@ -850,7 +851,6 @@ Ja šī lapa nedarbojas, kā paredzēts, mēģiniet atļaut optimizāciju.</tran
 <translation id="9074041031320636790">Gatavs! Tagad varat ērti uzdot jautājumus pārlūkošanas laikā, izmantojot Google meklēšanas MI režīmu.</translation>
 <translation id="9074163480955555019">Jauna ikona, tā pati saīsne: noklikšķiniet, lai uzdotu jautājumus pārlūkošanas laikā, izmantojot Google meklēšanu pārlūkā Chrome.</translation>
 <translation id="9074734250127669413">Iespējot prasmes pārlūkā Magican</translation>
-<translation id="9078733879136747090">Pārlūks Chromium tika automātiski aizvērts</translation>
 <translation id="9102158092418646508">Magican ir atjaunināts</translation>
 <translation id="910421033380591952">Lai nosūtītu šo cilni uz citu ierīci, otrā ierīcē pierakstieties pārlūkā Magican.</translation>
 <translation id="9106236359747881194">Atlasiet tekstu, ko meklēt</translation>
@@ -858,10 +858,10 @@ Ja šī lapa nedarbojas, kā paredzēts, mēģiniet atļaut optimizāciju.</tran
 <translation id="911206726377975832">Vai dzēst arī pārlūkošanas datus?</translation>
 <translation id="9114123527518779626">Iegūstiet pārlūku Magican savā tālrunī</translation>
 <translation id="9118146721060781133">Rīkjoslā pieejamajai pogai “Kontekstuāli uzdevumi” ir jauna ikona. Noklikšķiniet uz tās, lai uzdotu jautājumus pārlūkošanas laikā, izmantojot kontekstuālus uzdevumus.</translation>
+<translation id="9131266581038766567">Jūsu organizācija aizver pārlūku Magican, ja tas <ph name="TIMEOUT_DURATION" /> netiek izmantots.</translation>
 <translation id="9134482777260927479">Palīdzība mājasdarbos</translation>
 <translation id="9135316853340355727">Lai pārbaudītu, vai jūsu paroles ir aizsargātas pret datu pārkāpumiem un citām drošības problēmām, <ph name="BEGIN_LINK" />pierakstieties pārlūkā Magican<ph name="END_LINK" />.</translation>
 <translation id="9148058034647219655">Iziet</translation>
-<translation id="9158494823179993217">Sistēmas administrators ir konfigurējis Chromium, lai vietne <ph name="TARGET_URL_HOSTNAME" /> tiktu atvērta papildu pārlūkā.</translation>
 <translation id="9185214047315621198">Magican inkognito režīms</translation>
 <translation id="9185526690718004400">Atkārtoti palaist, lai atjauninātu &amp;Chromium</translation>
 <translation id="9188265213566901581">Ja aizmirstat ieejas frāzi vai vēlaties mainīt šo iestatījumu, <ph name="BEGIN_LINK" />izdzēsiet Magican datus savā kontā<ph name="END_LINK" />.</translation>

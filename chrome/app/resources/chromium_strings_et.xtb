@@ -1,88 +1,88 @@
 <?xml version="1.0" ?>
 <!DOCTYPE translationbundle>
 <translationbundle lang="et">
-<translation id="1016946520310777731">Valige, mida Chromiumiga jagada</translation>
+<translation id="1016946520310777731">Valige, mida Magicaniga jagada</translation>
 <translation id="1026101648481255140">Jätka installimist</translation>
 <translation id="1029669172902658969">Taaskäivitage &amp;Chromium OS-i värskendamiseks</translation>
-<translation id="1038874854205525774">Kontrollib URL-e Chromiumi talletatud ohtlike saitide loendi alusel.</translation>
+<translation id="1038874854205525774">Kontrollib URL-e Magicani talletatud ohtlike saitide loendi alusel.</translation>
 <translation id="1051793555070215510">Aidake meil inkognito režiimi täiustada, vastates sellele küsitlusele, milleks kulub üks minut.</translation>
 <translation id="1060672208709131330">Te pole hiljuti külastanud. Magican eemaldas load <ph name="PERMISSION_1" />, <ph name="PERMISSION_2" />, <ph name="PERMISSION_3" />.</translation>
 <translation id="1065672644894730302">Teie eelistusi ei saa lugeda. Mõned funktsioonid ei pruugi saadaval olla ja eelistuste muudatusi ei salvestata.</translation>
-<translation id="1079208744735731363">Kasutage Chromiumi telefonirakenduses Google'i parimaid funktsioone</translation>
+<translation id="1079208744735731363">Kasutage Magicani telefonirakenduses Google'i parimaid funktsioone</translation>
 <translation id="109026165963220603">Chromium vajab juurdepääsu teie kohalikule võrgule, et läheduses olevaid seadmeid avastada ja kasutada.</translation>
-<translation id="1096954927325290475">Keegi on varem selles arvutis Chromiumi sisse loginud kasutajana <ph name="ACCOUNT_EMAIL_LAST" />. Looge uus Chromiumi kasutaja, et oma teave eraldi hoida.</translation>
+<translation id="1096954927325290475">Keegi on varem selles arvutis Magicani sisse loginud kasutajana <ph name="ACCOUNT_EMAIL_LAST" />. Looge uus Magicani kasutaja, et oma teave eraldi hoida.</translation>
 <translation id="1098493699368672217">Kuva Chromiumiga otsimine süsteemisalves ja lülita sisse klaviatuuri otsetee</translation>
-<translation id="109882160825492199">Mikrofoni kasutamiseks andke Chromiumile <ph name="BEGIN_LINK" />süsteemiseadetes<ph name="END_LINK" /> juurdepääs</translation>
+<translation id="109882160825492199">Mikrofoni kasutamiseks andke Magicanile <ph name="BEGIN_LINK" />süsteemiseadetes<ph name="END_LINK" /> juurdepääs</translation>
 <translation id="1104942323762546749">Chromium soovib teie paroole eksportida. Selle lubamiseks sisestage oma Windowsi parool.</translation>
 <translation id="112640046208448578">Tuvastage asju ja kohti ning kopeerige või tõlkige teksti. Kui kasutate pildiotsingut, saadetakse lehe ekraanipilt serverisse. <ph name="LEARN_MORE" /></translation>
-<translation id="1145270498314528860">Teie krüpteeritud andmeid saab lugeda ainult isik, kes teab teie parooli. Parooli ei saadeta Google’ile ja Google ei salvesta seda. Kui parooli unustate või soovite seda seadet muuta, peate <ph name="BEGIN_LINK" />kustutama oma kontol Chromiumi andmed<ph name="END_LINK" />.</translation>
+<translation id="1145270498314528860">Teie krüpteeritud andmeid saab lugeda ainult isik, kes teab teie parooli. Parooli ei saadeta Google’ile ja Google ei salvesta seda. Kui parooli unustate või soovite seda seadet muuta, peate <ph name="BEGIN_LINK" />kustutama oma kontol Magicani andmed<ph name="END_LINK" />.</translation>
 <translation id="1146859172113666585">Magican ei ole enam teie vaikebrauser. Kas määrata Magican vaikebrauseriks?</translation>
 <translation id="1149365876329287667">Kui lubate küpsised, võib Magican neid eellaadimise ajal kasutada</translation>
 <translation id="1150418667633096194">Tööriistariba nupul „Google'i otsingu külgpaneel“ on uus ikoon. Klõpsake sellel, et Google'i otsingu külgpaneeli kaudu sirvimise ajal küsimusi esitada.</translation>
 <translation id="1157952955648710254">Google'i otsingu külgpaneeli sulgemine</translation>
 <translation id="1157985233335035034">Hiljutised keeled</translation>
 <translation id="1184145431117212167">Installimine ebaõnnestus, kuna teie Windowsi versiooni ei toetata.</translation>
-<translation id="1192661144176137391">{COUNT,plural, =1{Täiustatud kaitse nõuab, et käivitaksite Chromiumi värskenduse rakendamiseks uuesti. Avatud on inkognito või isoleeritud aken. Taaskäivitamisel ei avata seda uuesti.}other{Täiustatud kaitse nõuab, et käivitaksite Chromiumi värskenduse rakendamiseks uuesti. Eri profiilide peale kokku on avatud # inkognito või isoleeritud akent. Taaskäivitamisel ei avata neid uuesti.}}</translation>
+<translation id="1192661144176137391">{COUNT,plural, =1{Täiustatud kaitse nõuab, et käivitaksite Magicani värskenduse rakendamiseks uuesti. Avatud on inkognito või isoleeritud aken. Taaskäivitamisel ei avata seda uuesti.}other{Täiustatud kaitse nõuab, et käivitaksite Magicani värskenduse rakendamiseks uuesti. Eri profiilide peale kokku on avatud # inkognito või isoleeritud akent. Taaskäivitamisel ei avata neid uuesti.}}</translation>
 <translation id="1203500561924088507">Täname teid installimise eest. Enne brauseri <ph name="BUNDLE_NAME" /> kasutamist peate selle taaskäivitama.</translation>
-<translation id="1223985696884477087">Luba Chromiumisse sisselogimine</translation>
+<translation id="1223985696884477087">Luba Magicanisse sisselogimine</translation>
 <translation id="1232234696885483911">Kui avate pildiotsingu, saadetakse lehe pealkiri, URL ja sisu (sh PDF-id) automaatselt serverisse. <ph name="LEARN_MORE" /></translation>
-<translation id="1238817638917470808">Külastajad saavad kasutada Chromiumi jälgi jätmata.</translation>
-<translation id="1246340596456090003">Kas logida Chromiumist välja?</translation>
+<translation id="1238817638917470808">Külastajad saavad kasutada Magicani jälgi jätmata.</translation>
+<translation id="1246340596456090003">Kas logida Magicanist välja?</translation>
 <translation id="1260495588926402170">See fail võib olla ohtlik<ph name="LINE_BREAK" />Magican võib seda allalaadimist teie eest kontrollida, kui sisestate parooli. Failiga seotud teave saadetakse teenusesse Google'i ohutu sirvimine, aga faili sisu ja parool jäävad teie seadmesse.</translation>
-<translation id="1278614199580048355">Kasutage Chromiumi rakendust, et võtta parimad AI-tööriistad liikvel olles kaasa.</translation>
+<translation id="1278614199580048355">Kasutage Magicani rakendust, et võtta parimad AI-tööriistad liikvel olles kaasa.</translation>
 <translation id="1290835641214921708">Määrake Magican vaikebrauseriks ja kinnitage see tegumiribale</translation>
 <translation id="1290883685122687410">Seadistuse viga: <ph name="METAINSTALLER_EXIT_CODE" />. <ph name="WINDOWS_ERROR" /></translation>
 <translation id="1290973912204553175">Kui sait üritab teie parooli varastada või laadite alla kahjuliku faili, võib Magican saata URL-id ja lehe sisu osad teenusele Google'i ohutu sirvimine.</translation>
-<translation id="1319631907681229016">Hoiatab teid ohtlike saitide eest, isegi nende eest, millest Google varem ei teadnud, analüüsides standardse kaitsega võrreldes rohkem saitidelt pärinevaid andmeid. Soovi korral saate Chromiumi hoiatused vahele jätta.</translation>
-<translation id="1328999954421526450">Nüüd on Chromiumi lihtsam kasutada Google'i kontoga ja jagatud arvutistes.</translation>
+<translation id="1319631907681229016">Hoiatab teid ohtlike saitide eest, isegi nende eest, millest Google varem ei teadnud, analüüsides standardse kaitsega võrreldes rohkem saitidelt pärinevaid andmeid. Soovi korral saate Magicani hoiatused vahele jätta.</translation>
+<translation id="1328999954421526450">Nüüd on Magicani lihtsam kasutada Google'i kontoga ja jagatud arvutistes.</translation>
 <translation id="1330562121671411446">Keele tuvastamine</translation>
-<translation id="1341538493568269485">Halda Chromiumi profiile</translation>
+<translation id="1341538493568269485">Halda Magicani profiile</translation>
 <translation id="1345251407431278948">Kinnitatud! Pääsete pildiotsingule taas juurde tööriistariba uue nupu abil.</translation>
 <translation id="1383876407941801731">Otsi</translation>
-<translation id="1385961632746677781">Chromiumile uue ilme andmiseks klõpsake uuel vahelehel nupul Chromiumi kohandamine</translation>
+<translation id="1385961632746677781">Magicanile uue ilme andmiseks klõpsake uuel vahelehel nupul Magicani kohandamine</translation>
 <translation id="1387590127100888481">Määra Magican vaikebrauseriks</translation>
-<translation id="140175128939239026">Kui olete sisse logitud, siis saate Chromiumis kasutada oma paroole ja oma Google'i konto teisi võimalusi. <ph name="SHORTCUT" /> saab muuta teie Google'i teenuste seadeid.</translation>
+<translation id="140175128939239026">Kui olete sisse logitud, siis saate Magicanis kasutada oma paroole ja oma Google'i konto teisi võimalusi. <ph name="SHORTCUT" /> saab muuta teie Google'i teenuste seadeid.</translation>
 <translation id="141662543203229097">Magican blokeeris selle allalaadimise, kuna lülitasite Google'i ohutu sirvimise välja ja faili ei saa kinnitada</translation>
 <translation id="141901961143729572">Jagage oma mõtteid</translation>
-<translation id="1427850713112883688">Värskendage Magican, et jätkata Chromiumi andmete kasutamist oma Google'i kontol <ph name="ACCOUNT_EMAIL" /></translation>
-<translation id="1430915602979665311">Logige Chromiumi sisse</translation>
-<translation id="1431251019902410766">Kõigis seadmetes oma järjehoidjate ja muu sisu kasutamiseks logige Chromiumisse sisse. See järjehoidja salvestatakse pärast sisselogimist teie Google’i kontole.</translation>
-<translation id="1431958502686605496">Chromiumi turvalisemaks muutmiseks keelasime järgmise laienduse, mida ei leidu veebipoes <ph name="IDS_EXTENSION_WEB_STORE_TITLE" /> ja mis võidi lisada teie teadmata.</translation>
+<translation id="1427850713112883688">Värskendage Magican, et jätkata Magicani andmete kasutamist oma Google'i kontol <ph name="ACCOUNT_EMAIL" /></translation>
+<translation id="1430915602979665311">Logige Magicani sisse</translation>
+<translation id="1431251019902410766">Kõigis seadmetes oma järjehoidjate ja muu sisu kasutamiseks logige Magicanisse sisse. See järjehoidja salvestatakse pärast sisselogimist teie Google’i kontole.</translation>
+<translation id="1431958502686605496">Magicani turvalisemaks muutmiseks keelasime järgmise laienduse, mida ei leidu veebipoes <ph name="IDS_EXTENSION_WEB_STORE_TITLE" /> ja mis võidi lisada teie teadmata.</translation>
 <translation id="1438812738230833934">Saate Google'i otsingu külgpaneelil uuesti avada, et sirvimise ajal küsimusi esitada.</translation>
-<translation id="145529703595315173">Paroolide importimine Chromiumi</translation>
-<translation id="1456023959812353016">Selle dokumendi jagamiseks Chrome'i Geminis klõpsake kokkuvõtte nuppu, et saada kiire ülevaade ja esitada täpsustavaid küsimusi.</translation>
-<translation id="1459409694050395063">Chromiumi telefonirakendusega kaitsevad Google'i parimaid ohutusfunktsioonid teid ka liikvel olles</translation>
-<translation id="1465921237550767390">Võtke oma Google'i AI lemmiktööriistad liikvel olles iOS-i Chromiumiga kaasa.</translation>
+<translation id="145529703595315173">Paroolide importimine Magicani</translation>
+<translation id="1456023959812353016">Selle dokumendi jagamiseks Magican'i Geminis klõpsake kokkuvõtte nuppu, et saada kiire ülevaade ja esitada täpsustavaid küsimusi.</translation>
+<translation id="1459409694050395063">Magicani telefonirakendusega kaitsevad Google'i parimaid ohutusfunktsioonid teid ka liikvel olles</translation>
+<translation id="1465921237550767390">Võtke oma Google'i AI lemmiktööriistad liikvel olles iOS-i Magicaniga kaasa.</translation>
 <translation id="1470136641087909499">Saate Google'i otsingu Chrome'is uuesti avada, et sirvimise ajal küsimusi esitada</translation>
 <translation id="1478370723027452770">Hankige abi seoses brauseriga Chrome for Testing</translation>
 <translation id="1479837364151536108">Magican kasutab kaamerat ja mikrofoni.</translation>
 <translation id="1497802159252041924">Installimisviga: <ph name="INSTALL_ERROR" /></translation>
-<translation id="1505021392996862765">Kohandage oma uut Chromiumi profiili</translation>
+<translation id="1505021392996862765">Kohandage oma uut Magicani profiili</translation>
 <translation id="1518627427551567882">See leht on kaitstud</translation>
-<translation id="1522080835065617765">AI uuendused, nagu oskused, salvestatakse teie Google'i kontole ja neid hallatakse Chromiumi sünkroonimisest eraldi</translation>
+<translation id="1522080835065617765">AI uuendused, nagu oskused, salvestatakse teie Google'i kontole ja neid hallatakse Magicani sünkroonimisest eraldi</translation>
 <translation id="15408169957028265">Google'i otsingu Chrome'is uuesti avamine</translation>
 <translation id="1547469039832541117">Lõpetab esiletõstetud ülesande.</translation>
 <translation id="1562320819937089394">Kinnita Chromium</translation>
-<translation id="1564879073715597577">Chromiumi rakendused</translation>
-<translation id="1566589090113037592">Kasutage Chromiumi iga kord, kui klõpsate sõnumites, dokumentides ja teistes rakendustes linkidel</translation>
-<translation id="1568033530883885199">Saate lülituda, et näha paroole teiselt Chromiumi profiililt</translation>
-<translation id="1578204822351294315">Lisaks juhib see seda, mis leht kuvatakse Chromiumi käivitamisel.</translation>
-<translation id="1581536847995620683">QR-kood Chromiumi brauseri allalaadimiseks mobiilseadmetes</translation>
-<translation id="1592517345116140903">Et kaitsta ennast veebis paremini vanema valikute abil, lülitu Chromiumi profiilile, millele oled kasutajana <ph name="USER_EMAIL_ADDRESS" /> juba sisse logitud</translation>
+<translation id="1564879073715597577">Magicani rakendused</translation>
+<translation id="1566589090113037592">Kasutage Magicani iga kord, kui klõpsate sõnumites, dokumentides ja teistes rakendustes linkidel</translation>
+<translation id="1568033530883885199">Saate lülituda, et näha paroole teiselt Magicani profiililt</translation>
+<translation id="1578204822351294315">Lisaks juhib see seda, mis leht kuvatakse Magicani käivitamisel.</translation>
+<translation id="1581536847995620683">QR-kood Magicani brauseri allalaadimiseks mobiilseadmetes</translation>
+<translation id="1592517345116140903">Et kaitsta ennast veebis paremini vanema valikute abil, lülitu Magicani profiilile, millele oled kasutajana <ph name="USER_EMAIL_ADDRESS" /> juba sisse logitud</translation>
 <translation id="1594928384848033697">Chromium soovib kustutada teie Paroolihalduri andmed. Selle lubamiseks sisestage oma Windowsi parool.</translation>
-<translation id="1595907689730454264">Tõenäoliselt töötavad saidid ootuspäraselt. Kui sulgete kõik Chromiumi aknad, logitakse teid välja enamikust saitidest, v.a Google'i kontost, kui olete Chromiumis sisse logitud.</translation>
+<translation id="1595907689730454264">Tõenäoliselt töötavad saidid ootuspäraselt. Kui sulgete kõik Magicani aknad, logitakse teid välja enamikust saitidest, v.a Google'i kontost, kui olete Magicanis sisse logitud.</translation>
 <translation id="1640672724030957280">Allalaadimine ...</translation>
 <translation id="1648201623125974721">Uus ikoon, sama otsetee: klõpsake, et kontekstipõhiste toimingute funktsiooni kaudu sirvimise ajal küsimusi esitada.</translation>
 <translation id="1648434181429861100">Rakendus on peaaegu ajakohane! Värskenduse lõpuleviimiseks taaskäivitage Magican.</translation>
 <translation id="1665602916345474427">Sisse logitud kasutajana <ph name="USER_NAME" />, <ph name="USER_EMAIL" />, liikmesus. Ava kontomenüü</translation>
-<translation id="1682219652766970867">Teie Google'i kontole salvestatud paroolid, makseviisid ja aadressid eemaldatakse sellest seadmest. Selleks et neid Chromiumis uuesti kasutada, logige taas sisse.</translation>
+<translation id="1682219652766970867">Teie Google'i kontole salvestatud paroolid, makseviisid ja aadressid eemaldatakse sellest seadmest. Selleks et neid Magicanis uuesti kasutada, logige taas sisse.</translation>
 <translation id="1697057542375985238">Magican leidis, et need üksused sisaldavad pahavara:</translation>
-<translation id="1706940237931092073">Lisaks juhib see seda, mis leht kuvatakse Chromiumi käivitamisel või omnikastikeses otsingu tegemisel.</translation>
+<translation id="1706940237931092073">Lisaks juhib see seda, mis leht kuvatakse Magicani käivitamisel või omnikastikeses otsingu tegemisel.</translation>
 <translation id="1709772298389099340">Annab brauserile <ph name="BROWSER_NAME" /> administraatoriõigused.</translation>
 <translation id="1722488837206509557">See võimaldab teil valida saadaolevate seadmete hulgast ja kuvada neis sisu.</translation>
-<translation id="1732256834767591527">Otsige Chromiumiga</translation>
+<translation id="1732256834767591527">Otsige Magicaniga</translation>
 <translation id="1733689244240694624">Muutke Magican omanäoliseks…</translation>
-<translation id="1736418523448733838">Kohandage ja juhtige Chromiumi. Saadaval on värskendus.</translation>
+<translation id="1736418523448733838">Kohandage ja juhtige Magicani. Saadaval on värskendus.</translation>
 <translation id="173972503890266899">1. Klõpsake alloleval nupul <ph name="BUTTON_LABEL" />
 2. Klõpsake Windowsi seadetes nupul <ph name="BUTTON_2" />
 3. Kiireks juurdepääsuks klõpsake Windowsi märguandes nupul <ph name="BUTTON_3" />, et kinnitada Magican tegumiribale</translation>
@@ -92,80 +92,78 @@
 <translation id="1838374766361614909">Otsingu kustutamine</translation>
 <translation id="185970820835152459">Saate oma sisselogitud Google'i kontosid hallata. Teie Google'i kontosid kasutatakse Chromiumi brauseris, Play poes, Gmailis ja mujal. Kui soovite lisada konto kellegi teise (näiteks pereliikme) jaoks, lisage selle asemel oma seadmesse <ph name="DEVICE_TYPE" /> uus inimene. <ph name="LINK_BEGIN" />Lisateave<ph name="LINK_END" /></translation>
 <translation id="1862852878885210965">Otsing pildiotsinguga</translation>
-<translation id="187725254325203652">Laiendus sisaldab pahavara ja see on ebaturvaline. Eemaldage laiendus Chromiumist, et see ei saaks enam teie külastatavatel saitidel näha ja muuta teie andmeid, sealhulgas teie isiklikku teavet.</translation>
+<translation id="187725254325203652">Laiendus sisaldab pahavara ja see on ebaturvaline. Eemaldage laiendus Magicanist, et see ei saaks enam teie külastatavatel saitidel näha ja muuta teie andmeid, sealhulgas teie isiklikku teavet.</translation>
 <translation id="1880677175115548835">Valige tekst</translation>
-<translation id="1881322772814446296">Logite sisse hallatud kontoga ja annate selle administraatorile üle Chromiumi profiili juhtimise. Teie Chromiumi andmed, näiteks rakendused, järjehoidjad, ajalugu, paroolid ja muud seaded seotakse jäädavalt kasutajaga <ph name="USER_NAME" />. Saate need andmed kustutada Google'i kontode juhtpaneeli kaudu, kuid te ei saa neid seostada teise kontoga. Võite olemasolevate Chrome'i andmete eraldi hoidmiseks luua aga uue profiili. <ph name="LEARN_MORE" /></translation>
 <translation id="1888162195865980048">Magican sulgub peagi ja kustutab andmed</translation>
 <translation id="1900969832270057921">Chromium Updater Service</translation>
 <translation id="1909556262974311462">Magican eellaadib lehed, mida tõenäoliselt külastada soovite, et need laaditaks avamisel kiiremini</translation>
-<translation id="1910159981483785756">Kasutage klaviatuuri, et navigeerida Chromiumi Gemini ja avatud vahelehe vahel.</translation>
-<translation id="1911573539077611226">Selle isiku sirvimisandmed kustutatakse seadmest. Andmete taastamiseks logige Chromiumi sisse kasutajana <ph name="USER_EMAIL" />.</translation>
-<translation id="191761646827284370">Teatud Chromiumi andmeid pole veel teie Google’i kontole salvestatud. Oodake enne väljalogimist paar minutit. Kui logite kohe välja, siis need andmed kustutatakse.</translation>
+<translation id="1910159981483785756">Kasutage klaviatuuri, et navigeerida Magicani Gemini ja avatud vahelehe vahel.</translation>
+<translation id="1911573539077611226">Selle isiku sirvimisandmed kustutatakse seadmest. Andmete taastamiseks logige Magicani sisse kasutajana <ph name="USER_EMAIL" />.</translation>
+<translation id="191761646827284370">Teatud Magicani andmeid pole veel teie Google’i kontole salvestatud. Oodake enne väljalogimist paar minutit. Kui logite kohe välja, siis need andmed kustutatakse.</translation>
 <translation id="1929939181775079593">Chromium ei reageeri. Kas soovite kohe taaskäivitada?</translation>
-<translation id="1933341829955786215">Teie organisatsioon (<ph name="MANAGER" />) nõuab, et logiksite Chromiumi sisse</translation>
 <translation id="193439633299369377">Chromium OS tuleb värskenduse rakendamiseks taaskäivitada.</translation>
 <translation id="1953553007165777902">Allalaadimine … <ph name="MINUTE" /> minut(it) jäänud</translation>
 <translation id="1967121254255860227"><ph name="BEGIN_LINK" />Magican hoiatab teid<ph name="END_LINK" /> ebaturvaliste saitide ja allalaadimiste eest</translation>
 <translation id="197326043290947695">Sirvige nutikamalt pildiotsinguga</translation>
-<translation id="1983393688835290097">Järgmine kord, kui avate oma seadmes <ph name="DEVICE_TYPE" /> Chromiumi, kuvatakse teile vahelehegruppide kasutamise viip.</translation>
-<translation id="199598103017922761">Chromiumi otsetee</translation>
+<translation id="1983393688835290097">Järgmine kord, kui avate oma seadmes <ph name="DEVICE_TYPE" /> Magicani, kuvatakse teile vahelehegruppide kasutamise viip.</translation>
+<translation id="199598103017922761">Magicani otsetee</translation>
 <translation id="1999715455684970349">Hoiab teie Chromiumi tarkvara ajakohasena. Kui see teenus keelatakse või peatatakse, ei hoita teie Chromiumi tarkvara ajakohasena, mis tähendab, et tekkida võivaid turvaauke ei saa parandada ja funktsioonid ei pruugi töötada. See teenus desinstallib end ise, kui Chromiumi tarkvara seda ei kasuta.</translation>
-<translation id="2002366952380740122">Kiirendab Chromiumi V8 mootoriga saite, kuid muudab Chromiumi rünnetele veidi vähem vastupidavaks. See seade on välja lülitatud.</translation>
-<translation id="2012460498425882946">Chromiumi profiili saate vahetada siin</translation>
-<translation id="2015148534464240541">Laiendus „<ph name="EXTENSION_NAME" />“ soovib, et logiksite Chromiumisse sisse</translation>
-<translation id="2018871115148231588">Kui jagate arvutit, saavad sõbrad ja pereliikmed eraldi sirvida ning seadistada Chromiumi just nii, nagu neile meeldib.</translation>
+<translation id="2002366952380740122">Kiirendab Magicani V8 mootoriga saite, kuid muudab Magicani rünnetele veidi vähem vastupidavaks. See seade on välja lülitatud.</translation>
+<translation id="2012460498425882946">Magicani profiili saate vahetada siin</translation>
+<translation id="2015148534464240541">Laiendus „<ph name="EXTENSION_NAME" />“ soovib, et logiksite Magicanisse sisse</translation>
+<translation id="2018871115148231588">Kui jagate arvutit, saavad sõbrad ja pereliikmed eraldi sirvida ning seadistada Magicani just nii, nagu neile meeldib.</translation>
 <translation id="2018879682492276940">Installimine ebaõnnestus. Proovige uuesti.</translation>
-<translation id="2019966053899407863">Muud Chromiumi profiilid</translation>
+<translation id="2019966053899407863">Muud Magicani profiilid</translation>
 <translation id="2020291388629198061">Hoidke oma paroolid, järjehoidjad ja ajalugu seadmetes täiuslikult sünkroonituna. Määrake oma vaikebrauseriks Magican, et hõlpsasti juurde pääseda oma lemmikfunktsioonidele.</translation>
-<translation id="202248275053469989">Kasuta Chromiumi ilma kontota</translation>
-<translation id="202684344101151539">Laiendused on pistikprogrammid, mis võimaldavad teil Chromiumi kohandada. Laiendused aitavad teil Chromiumi enda vajaduste järgi kohandada, olgu selleks siis asjade organiseerimine või igapäevaste toimingute lihtsustamine.</translation>
+<translation id="202248275053469989">Kasuta Magicani ilma kontota</translation>
+<translation id="202684344101151539">Laiendused on pistikprogrammid, mis võimaldavad teil Magicani kohandada. Laiendused aitavad teil Magicani enda vajaduste järgi kohandada, olgu selleks siis asjade organiseerimine või igapäevaste toimingute lihtsustamine.</translation>
 <translation id="2039417478970545937">Seaded.</translation>
 <translation id="2060311596979880693">Õnnestus! Nüüd saate Chrome'is Google'i otsingu kaudu sirvimise ajal hõlpsasti küsimusi esitada</translation>
-<translation id="208527077118526298">Kinnitage oma isik, et oma kontol <ph name="ACCOUNT_EMAIL" /> Chromiumi andmeid kasutada ja salvestada</translation>
+<translation id="208527077118526298">Kinnitage oma isik, et oma kontol <ph name="ACCOUNT_EMAIL" /> Magicani andmeid kasutada ja salvestada</translation>
 <translation id="2116419275001324314">{NUM_EXTENSIONS,plural, =1{Magican soovitab selle eemaldada. <ph name="BEGIN_LINK" />Lisateave toetatud laienduste kohta<ph name="END_LINK" />}other{Magican soovitab selle eemaldada. <ph name="BEGIN_LINK" />Lisateave toetatud laienduste kohta<ph name="END_LINK" />}}</translation>
 <translation id="2125838419757773031">Valige otsimiseks ekraani ala.</translation>
 <translation id="2126108037660393668">Allalaaditud faili kinnitamine ebaõnnestus.</translation>
 <translation id="2135919691573380097">Teavitage sellest saidist</translation>
 <translation id="2137162749895930932">Sulgege tõlkeekraan</translation>
 <translation id="2147218225094845757">Peida külgpaneel</translation>
-<translation id="2148295410948981442">Chromiumi tulevaste värskenduste saamiseks on teil vaja operatsioonisüsteemi macOS 13 või uuemat versiooni. See arvuti kasutab operatsioonisüsteemi macOS 12.</translation>
-<translation id="2164759076925941525">Kõigis seadmetes paroolide ja muude võimaluste kasutamiseks logige sisse Chromiumi. See parool salvestatakse pärast sisselogimist teie Google'i kontole.</translation>
+<translation id="2148295410948981442">Magicani tulevaste värskenduste saamiseks on teil vaja operatsioonisüsteemi macOS 13 või uuemat versiooni. See arvuti kasutab operatsioonisüsteemi macOS 12.</translation>
+<translation id="2164759076925941525">Kõigis seadmetes paroolide ja muude võimaluste kasutamiseks logige sisse Magicani. See parool salvestatakse pärast sisselogimist teie Google'i kontole.</translation>
 <translation id="2170098639895543546">Valige lehel mis tahes element.</translation>
 <translation id="2174917724755363426">Installimine ei ole lõpetatud. Kas soovite kindlasti tühistada?</translation>
-<translation id="2177384632517153606">{COUNT,plural, =0{Administraator nõuab, et käivitaksite Chromiumi värskenduse rakendamiseks uuesti}=1{Administraator nõuab, et käivitaksite Chromiumi värskenduse rakendamiseks uuesti. Teie inkognito akent ei avata uuesti.}other{Administraator nõuab, et käivitaksite Chromiumi värskenduse rakendamiseks uuesti. Teie # inkognito akent ei avata uuesti.}}</translation>
+<translation id="2177384632517153606">{COUNT,plural, =0{Administraator nõuab, et käivitaksite Magicani värskenduse rakendamiseks uuesti}=1{Administraator nõuab, et käivitaksite Magicani värskenduse rakendamiseks uuesti. Teie inkognito akent ei avata uuesti.}other{Administraator nõuab, et käivitaksite Magicani värskenduse rakendamiseks uuesti. Teie # inkognito akent ei avata uuesti.}}</translation>
 <translation id="2185166961232948079">Chromium – võrku sisselogimine – <ph name="PAGE_TITLE" /></translation>
 <translation id="2190166659037789668">Värskenduse kontrolli viga: <ph name="UPDATE_CHECK_ERROR" />.</translation>
 <translation id="2199210295479376551">Eemalda konto Chromiumist</translation>
 <translation id="2209877494277346829">Chromiumi isoleerimine muudest rakendustest</translation>
-<translation id="2231715630588033861">Kõikide Chromiumi akende sulgemise korral logitakse teid välja enamikust saitidest, v.a Google’i kontolt, kui olete Chromiumis sisse logitud. Kui soovite lubada saitidel ennast meelde jätta, <ph name="SETTINGS_LINK" />.</translation>
+<translation id="2231715630588033861">Kõikide Magicani akende sulgemise korral logitakse teid välja enamikust saitidest, v.a Google’i kontolt, kui olete Magicanis sisse logitud. Kui soovite lubada saitidel ennast meelde jätta, <ph name="SETTINGS_LINK" />.</translation>
 <translation id="2236949375853147973">Minu tegevused</translation>
-<translation id="2241629871736780351">Kuva Chromiumiga otsing Maci menüüribal ja lülita sisse klaviatuuri otsetee</translation>
+<translation id="2241629871736780351">Kuva Magicaniga otsing Maci menüüribal ja lülita sisse klaviatuuri otsetee</translation>
 <translation id="2283228908180457226">Uus ikoon, sama otsetee: klõpsake, et Google'i otsingu külgpaneeli kaudu sirvimise ajal küsimusi esitada.</translation>
 <translation id="2283803047247799269">Otsi sellelt vahelehelt pildiotsinguga</translation>
-<translation id="2284363242381714572">Kasutage telefonis Chromiumiga paroole</translation>
+<translation id="2284363242381714572">Kasutage telefonis Magicaniga paroole</translation>
 <translation id="2287771843518581140">{NUM_TABS,plural, =1{Chromium soovitab teie brauserit aeglustava vahelehe peatada}other{Chromium soovitab teie brauserit aeglustavad vahelehed peatada}}</translation>
-<translation id="2294608910661210302">Laiendage Chromiumiga telefonis täiustatud ohutut sirvimist</translation>
+<translation id="2294608910661210302">Laiendage Magicaniga telefonis täiustatud ohutut sirvimist</translation>
 <translation id="2307973900865360088">Hoia dokis</translation>
-<translation id="2320208182621107918">Chromiumi sisse ehitatud, et aidata teil luua, salvestada ja automaatselt täita tugevaid paroole. Lisage otsetee, et hõlpsasti juurde pääseda.</translation>
+<translation id="2320208182621107918">Magicani sisse ehitatud, et aidata teil luua, salvestada ja automaatselt täita tugevaid paroole. Lisage otsetee, et hõlpsasti juurde pääseda.</translation>
 <translation id="2356070529366658676">Küsi</translation>
 <translation id="2359808026110333948">Jätka</translation>
-<translation id="2363479716994506766">Kõigis seadmetes aadresside ja muude võimaluste kasutamiseks logige sisse Chromiumi. See aadress salvestatakse pärast sisselogimist teie Google’i kontole.</translation>
+<translation id="2363479716994506766">Kõigis seadmetes aadresside ja muude võimaluste kasutamiseks logige sisse Magicani. See aadress salvestatakse pärast sisselogimist teie Google’i kontole.</translation>
 <translation id="2384373936468275798">Chromium OS ei saanud andmeid sünkroonida, sest teie konto sisselogimisandmed on aegunud.</translation>
 <translation id="2401032172288869980">Chromium vajab selle saidi puhul kaamera ja mikrofoni kasutamise luba</translation>
 <translation id="2403703063067034158">Käivitamisviga: praegu käitatakse seadistuse teist eksemplari, proovige hiljem uuesti.</translation>
-<translation id="2413802633270991279">Chromiumi kohandamine ja haldamine. Miski vajab teie tähelepanu – klõpsake üksikasjade nägemiseks.</translation>
-<translation id="2419832687495053448">Andmete kaitsmiseks laske Chromiumil eemaldada load saitidelt, mida te pole hiljuti külastanud. See ei peata märguandeid.</translation>
-<translation id="2421686117436638711">Eemalda selle rakenduse andmed Chromiumist</translation>
-<translation id="2424659111829296963">Oma akna jagamiseks lubage menüüs System Settings Chromiumi puhul ekraani salvestamine.</translation>
+<translation id="2413802633270991279">Magicani kohandamine ja haldamine. Miski vajab teie tähelepanu – klõpsake üksikasjade nägemiseks.</translation>
+<translation id="2419832687495053448">Andmete kaitsmiseks laske Magicanil eemaldada load saitidelt, mida te pole hiljuti külastanud. See ei peata märguandeid.</translation>
+<translation id="2421686117436638711">Eemalda selle rakenduse andmed Magicanist</translation>
+<translation id="2424659111829296963">Oma akna jagamiseks lubage menüüs System Settings Magicani puhul ekraani salvestamine.</translation>
 <translation id="242926875631457741">Magican blokeeris faili, kuna see on ohtlik.</translation>
-<translation id="243360593652948395">Chromiumiga kõikjalt otsimine</translation>
+<translation id="243360593652948395">Magicaniga kõikjalt otsimine</translation>
 <translation id="2444657071858957467">Laadige oma telefoni alla Magican, et liikvel olles uusi vahelehegruppe avada või luua.</translation>
 <translation id="2451727308784734061">Kasutage oma otseteed, et kiiresti Paroolihalduri juurde pääseda. Saate teisaldada otsetee arvuti avakuvale või rakenduste käivitajale.</translation>
 <translation id="2475827891305870349">Vaadake, miks Magican mõned allalaadimised blokeerib</translation>
-<translation id="2483256835794841350">{NUM_DEVICES,plural, =0{Üks või mitu Chromiumi laiendust kasutasid juurdepääsu ühele HID-seadmele}=1{Üks või mitu Chromiumi laiendust pääsevad juurde ühele HID-seadmele}other{Üks või mitu Chromiumi laiendust pääsevad juurde # HID-seadmele}}</translation>
+<translation id="2483256835794841350">{NUM_DEVICES,plural, =0{Üks või mitu Magicani laiendust kasutasid juurdepääsu ühele HID-seadmele}=1{Üks või mitu Magicani laiendust pääsevad juurde ühele HID-seadmele}other{Üks või mitu Magicani laiendust pääsevad juurde # HID-seadmele}}</translation>
 <translation id="2485422356828889247">Desinstalli</translation>
-<translation id="2497217158381798817">Kuva Gemini Chromiumis Maci menüüribal ja lülita sisse klaviatuuri otseteed</translation>
-<translation id="2501056279022626155">Kõigis oma seadmetes laiendustele ja muule sisule juurdepääsemiseks logige sisse Chromiumi.</translation>
+<translation id="2497217158381798817">Kuva Gemini Magicanis Maci menüüribal ja lülita sisse klaviatuuri otseteed</translation>
+<translation id="2501056279022626155">Kõigis oma seadmetes laiendustele ja muule sisule juurdepääsemiseks logige sisse Magicani.</translation>
 <translation id="2513154137948333830">Vajalik on taaskäivitamine: <ph name="INSTALL_SUCCESS" /></translation>
 <translation id="2521391734665471391">Sule Google'i otsingu AI-režiim</translation>
 <translation id="2542968102051442371">Valige pildiotsinguga tekst</translation>
@@ -173,161 +171,160 @@
 <translation id="2560420686485554789">Chromium vajab failide allalaadimiseks juurdepääsu salvestusruumile</translation>
 <translation id="2575822587468774919">Valige midagi, mida pildiotsinguga otsida</translation>
 <translation id="2578003400612292936">Magican muutus just paremaks</translation>
-<translation id="2580366980725741125">Chromiumi profiilide halda&amp;mine</translation>
+<translation id="2580366980725741125">Magicani profiilide halda&amp;mine</translation>
 <translation id="259935314519650377">Allalaaditud installiprogrammi vahemällu salvestamine ebaõnnestus. Viga: <ph name="UNPACK_CACHING_ERROR_CODE" />.</translation>
 <translation id="2620436844016719705">Süsteem</translation>
-<translation id="2647081765202276169">Olite Chromiumisse sisse logitud kasutajana <ph name="USER_EMAIL_ADDRESS" />. Kasutage uuesti sisselogimiseks sama kontot.</translation>
+<translation id="2647081765202276169">Olite Magicanisse sisse logitud kasutajana <ph name="USER_EMAIL_ADDRESS" />. Kasutage uuesti sisselogimiseks sama kontot.</translation>
 <translation id="2648074677641340862">Installimisel ilmnes operatsioonisüsteemi viga. Laadige Chromium uuesti alla.</translation>
 <translation id="2650672818900845743">Skannige QR-kood telefoniga, et Magican alla laadida ja oma Google'i kontoga sisse logida.</translation>
-<translation id="2662427422792702189">{COUNT,plural, =1{Teie organisatsioon kustutab sirvimisandmed automaatselt, kui Chromiumi ei kasutata 1 minuti jooksul. Need võivad hõlmata ajalugu, automaattäidet ja allalaadimisi. Teie vahelehed jäävad avatuks.}other{Teie organisatsioon kustutab sirvimisandmed automaatselt, kui Chromiumi ei kasutata # minuti jooksul. Need võivad hõlmata ajalugu, automaattäidet ja allalaadimisi. Teie vahelehed jäävad avatuks.}}</translation>
-<translation id="2676501477818955613">Chromiumi ei saa käivitada, kuna teie profiili avamisel läks midagi valesti. Proovige Magican taaskäivitada.</translation>
+<translation id="2662427422792702189">{COUNT,plural, =1{Teie organisatsioon kustutab sirvimisandmed automaatselt, kui Magicani ei kasutata 1 minuti jooksul. Need võivad hõlmata ajalugu, automaattäidet ja allalaadimisi. Teie vahelehed jäävad avatuks.}other{Teie organisatsioon kustutab sirvimisandmed automaatselt, kui Magicani ei kasutata # minuti jooksul. Need võivad hõlmata ajalugu, automaattäidet ja allalaadimisi. Teie vahelehed jäävad avatuks.}}</translation>
+<translation id="2676501477818955613">Magicani ei saa käivitada, kuna teie profiili avamisel läks midagi valesti. Proovige Magican taaskäivitada.</translation>
 <translation id="2697454785163239795">Vaadake, miks Magican blokeerib mõned failid ja avaneb uuel vahelehel</translation>
 <translation id="2738871930057338499">Internetiga ei õnnestu ühendust luua. HTTP 403 on keelatud. Kontrollige puhverserveri seadistust.</translation>
 <translation id="2743436894708684669">Magican ei saa andmekataloogi lugeda ega sellesse kirjutada:
 
 <ph name="USER_DATA_DIRECTORY" /></translation>
 <translation id="2753623023919742414">Klõpsake otsimiseks</translation>
-<translation id="2755601358158408228">Jätkan Chromiumi kasutamist</translation>
-<translation id="2778479470125308843">Pääsete Geminile Chromiumis oma seadmes hõlpsalt juurde, isegi kui Magican on minimeeritud.</translation>
-<translation id="2790289781134827150">Chromiumi andmete kasutamiseks ja salvestamiseks oma Google’i kontole kinnitage, et see olete teie</translation>
+<translation id="2755601358158408228">Jätkan Magicani kasutamist</translation>
+<translation id="2778479470125308843">Pääsete Geminile Magicanis oma seadmes hõlpsalt juurde, isegi kui Magican on minimeeritud.</translation>
+<translation id="2790289781134827150">Magicani andmete kasutamiseks ja salvestamiseks oma Google’i kontole kinnitage, et see olete teie</translation>
 <translation id="2799223571221894425">Taaskäivita</translation>
-<translation id="2811315013651308300">Muud Chromiumi profiilid</translation>
+<translation id="2811315013651308300">Muud Magicani profiilid</translation>
 <translation id="2816462166102338036">Otsige seda videot pildiotsinguga</translation>
 <translation id="2841525013647267359">Tõlke lähtekeel</translation>
 <translation id="2846251086934905009">Installimisviga: installiprogrammi ei viidud lõpule. Installimine katkestati.</translation>
 <translation id="2847479871509788944">Chromiumist eemaldamine ...</translation>
 <translation id="2876152561415416331">Google'i otsingu paneeli uuesti avamine</translation>
 <translation id="2885378588091291677">Tegumihaldur</translation>
-<translation id="2900309987251468371">Klõpsake, et Chromiumi sisselogimise dialoog sulgeda</translation>
+<translation id="2900309987251468371">Klõpsake, et Magicani sisselogimise dialoog sulgeda</translation>
 <translation id="2915996080311180594">Taaskäivita hiljem</translation>
-<translation id="2917981703607507855">Ava otsing Chromiumiga</translation>
+<translation id="2917981703607507855">Ava otsing Magicaniga</translation>
 <translation id="2938953899330501708">Te pole hiljuti külastanud. Magican eemaldas load <ph name="PERMISSION_1" />, <ph name="PERMISSION_2" /> ja veel <ph name="COUNT" />.</translation>
 <translation id="2945997411976714835">Installimisviga: installiprotsessi käivitamine ebaõnnestus.</translation>
-<translation id="2946533104935712342">Kasutage neid koos teiste Gemini funktsioonidega Chromiumis</translation>
-<translation id="2957605397605534185">Kasutage vaikimisi Chromiumit ja laske see kinnitada</translation>
-<translation id="2959290633752091477">See kustutab seadmest <ph name="ITEMS_COUNT" /> üksust. Hiljem oma andmete toomiseks logige Chromiumi sisse kasutajana <ph name="USER_EMAIL" />.</translation>
-<translation id="2981402431584088278">Chromiumi profiil</translation>
+<translation id="2946533104935712342">Kasutage neid koos teiste Gemini funktsioonidega Magicanis</translation>
+<translation id="2957605397605534185">Kasutage vaikimisi Magicanit ja laske see kinnitada</translation>
+<translation id="2959290633752091477">See kustutab seadmest <ph name="ITEMS_COUNT" /> üksust. Hiljem oma andmete toomiseks logige Magicani sisse kasutajana <ph name="USER_EMAIL" />.</translation>
+<translation id="2981402431584088278">Magicani profiil</translation>
 <translation id="2992577225802060159">Kaitseb Chromiumi mälu teie arvutis olevate muude rakenduste eest.</translation>
 <translation id="3003694935412297923">Kõik ülesanded</translation>
-<translation id="3010802407220285620">Järgmine kord, kui avate oma seadmes <ph name="DEVICE_TYPE" /> Chromiumi, kuvatakse teile Google'i paroolihalduri kasutamise viip.</translation>
+<translation id="3010802407220285620">Järgmine kord, kui avate oma seadmes <ph name="DEVICE_TYPE" /> Magicani, kuvatakse teile Google'i paroolihalduri kasutamise viip.</translation>
 <translation id="3013473503895162900">Avage <ph name="URL" /> Chromiumis uuel vahelehel.</translation>
-<translation id="301472744364035309">Chromiumiga saate liikvel olles sujuvalt töötada oma lemmikrakendustega, nagu Google Drive ja YouTube.</translation>
+<translation id="301472744364035309">Magicaniga saate liikvel olles sujuvalt töötada oma lemmikrakendustega, nagu Google Drive ja YouTube.</translation>
 <translation id="3019542097295185974">Vaadake, miks Magican mõned failid blokeerib</translation>
 <translation id="3034219227076811559">Google'i otsing Chrome'is</translation>
 <translation id="3037190258341683404">Saate Google'i otsingu Chrome'is kinnitada, et sirvimise ajal küsimusi esitada</translation>
 <translation id="3038232873781883849">Installimise ootamine …</translation>
 <translation id="3045032126857188731">Tõlgitud keel: <ph name="LANGUAGE" /></translation>
 <translation id="3047590466164881923">Sulge tagasisidedialoog</translation>
-<translation id="3076739171142514861">Ava link Chromiumi inko&amp;gnito aknas</translation>
+<translation id="3076739171142514861">Ava link Magicani inko&amp;gnito aknas</translation>
 <translation id="3078601035137010583">Hoidke oma paroolid, järjehoidjad ja ajalugu seadmetes täiuslikult sünkroonituna. Määrake Magican oma vaikebrauseriks, et oma lemmikfunktsioonidele hõlpsasti juurde pääseda. Kiireks juurdepääsuks kinnitatakse Magican teie tegumiribale.</translation>
 <translation id="3096942996271483884">Kui HTTPS pole saadaval, kasutab Magican ebaturvalist ühendust ilma teid hoiatamata</translation>
 <translation id="3103660991484857065">Installeril ei õnnestunud arhiivi lahti pakkida. Laadige Chromium uuesti alla.</translation>
 <translation id="310459126943037700">Ülesande (ülesannete) lõpetamine ebaõnnestus.</translation>
 <translation id="3104828284009500087">Otsige lehelt midagi</translation>
-<translation id="3106699756747362918">Kui salvestate ka oma järjehoidjad Google'i kontole, saate jälgida Chromiumis toodete hindu ja saada teateid hinnalanguste kohta</translation>
+<translation id="3106699756747362918">Kui salvestate ka oma järjehoidjad Google'i kontole, saate jälgida Magicanis toodete hindu ja saada teateid hinnalanguste kohta</translation>
 <translation id="3130333203120345554">Uus otsing</translation>
 <translation id="3137969841538672700">Lohistage otsimiseks</translation>
-<translation id="3145447375753925956">See kustutab seadmest ühe üksuse. Hiljem oma andmete toomiseks logige Chromiumi sisse kasutajana <ph name="USER_EMAIL" />.</translation>
-<translation id="3149768792407149052">Värskenda Chromiumi</translation>
-<translation id="3153958601224510173">Kohandage oma Chromiumi profiili</translation>
+<translation id="3145447375753925956">See kustutab seadmest ühe üksuse. Hiljem oma andmete toomiseks logige Magicani sisse kasutajana <ph name="USER_EMAIL" />.</translation>
+<translation id="3149768792407149052">Värskenda Magicani</translation>
+<translation id="3153958601224510173">Kohandage oma Magicani profiili</translation>
 <translation id="3161522574479303604">Kõik keeled</translation>
-<translation id="3163849730564120338">Chromiumi profiilidega saate eraldada kogu oma Chromiumi sisu. Looge profiile sõprade või pereliikmete jaoks või eraldage nende abil töö ja lõbu.</translation>
+<translation id="3163849730564120338">Magicani profiilidega saate eraldada kogu oma Magicani sisu. Looge profiile sõprade või pereliikmete jaoks või eraldage nende abil töö ja lõbu.</translation>
 <translation id="319105851586069501">Magican blokeeris selle allalaadimise, kuna fail võib kahjustada teie isiklikke ja sotsiaalvõrgustiku kontosid</translation>
-<translation id="320119339419906532">Andke oma Chromiumi profiilile nimi</translation>
-<translation id="3223552987913318919">Eemalda <ph name="EXTENSION_NAME" /> Chromiumist</translation>
-<translation id="3239321503749625375">Kõigis seadmetes paroolide, järjehoidjate ja muude võimaluste kasutamiseks logige sisse Chromiumi</translation>
-<translation id="3270696035495665025"><ph name="EXTENSION_NAME" /> on Chromiumi lisatud</translation>
+<translation id="320119339419906532">Andke oma Magicani profiilile nimi</translation>
+<translation id="3223552987913318919">Eemalda <ph name="EXTENSION_NAME" /> Magicanist</translation>
+<translation id="3239321503749625375">Kõigis seadmetes paroolide, järjehoidjate ja muude võimaluste kasutamiseks logige sisse Magicani</translation>
+<translation id="3270696035495665025"><ph name="EXTENSION_NAME" /> on Magicani lisatud</translation>
 <translation id="3286538390144397061">Taaskäivitada kohe</translation>
-<translation id="3292595519583329581">Igal profiilil on oma Chromiumi teave, nagu järjehoidjad, ajalugu, paroolid ja muu</translation>
-<translation id="3296901082102935993">Magican ei suuda tuvastada, kust see laiendus pärineb. Laiendus võib olla ebaturvaline. Eemaldage laiendus Chromiumist, et see ei saaks enam teie külastatavatel saitidel näha ja muuta teie andmeid, sealhulgas isiklikku teavet.</translation>
-<translation id="3326378476732427476">Seejärel peate Chromiumi taaskäivitama.</translation>
-<translation id="3328889997124069409">Sisestage pääsukood, et oma kontol <ph name="ACCOUNT_EMAIL" /> Chromiumi andmeid kasutada ja salvestada</translation>
+<translation id="3292595519583329581">Igal profiilil on oma Magicani teave, nagu järjehoidjad, ajalugu, paroolid ja muu</translation>
+<translation id="3296901082102935993">Magican ei suuda tuvastada, kust see laiendus pärineb. Laiendus võib olla ebaturvaline. Eemaldage laiendus Magicanist, et see ei saaks enam teie külastatavatel saitidel näha ja muuta teie andmeid, sealhulgas isiklikku teavet.</translation>
+<translation id="3326378476732427476">Seejärel peate Magicani taaskäivitama.</translation>
+<translation id="3328889997124069409">Sisestage pääsukood, et oma kontol <ph name="ACCOUNT_EMAIL" /> Magicani andmeid kasutada ja salvestada</translation>
 <translation id="3352986031709923790">otsinguala parem ülanurk: <ph name="RIGHT" />% paremal, <ph name="TOP" />% üleval</translation>
-<translation id="3362385686300026883">Võtke Google'i turvalisus liikvel olles kaasa, kasutades oma seadmes <ph name="DEVICE_TYPE" /> Chromiumi rakendust</translation>
+<translation id="3362385686300026883">Võtke Google'i turvalisus liikvel olles kaasa, kasutades oma seadmes <ph name="DEVICE_TYPE" /> Magicani rakendust</translation>
 <translation id="3387527074123400161">Chromium OS</translation>
 <translation id="3412460710772753638">Selle seadme paroolihalduris</translation>
-<translation id="3417874092111522487">Logige Chromiumi sisse</translation>
+<translation id="3417874092111522487">Logige Magicani sisse</translation>
 <translation id="341999169824853729">Vaadake lisateavet, <ph name="BEGIN_LINK" />kuidas Magican teie andmeid privaatsena hoiab<ph name="END_LINK" /></translation>
 <translation id="3436126047250415071">Magican on aegunud</translation>
 <translation id="3438772217992559640">Otsi sellelt vahelehelt pildiotsinguga</translation>
-<translation id="3447812998741126146">Chromiumi andmete kasutamiseks ja salvestamiseks oma Google’i kontole sisestage parool</translation>
-<translation id="3457178363192827640">Selle järjehoidja ja muu saamiseks kõikidesse oma seadmetesse logige Chromiumi sisse</translation>
+<translation id="3447812998741126146">Magicani andmete kasutamiseks ja salvestamiseks oma Google’i kontole sisestage parool</translation>
+<translation id="3457178363192827640">Selle järjehoidja ja muu saamiseks kõikidesse oma seadmetesse logige Magicani sisse</translation>
 <translation id="3457738469637354529">Salvestatud paroolide kasutamiseks skannige QR-kood, laadige alla Magican iOS-ile ja logige sisse oma Google’i kontole.</translation>
 <translation id="3509308970982693815">Sulgege kõik Chromiumi aknad ja proovige uuesti.</translation>
 <translation id="354621070532799440">Meeldetuletus: Google'i parimad ohutusfunktsioonid on teie taskus</translation>
-<translation id="356444194870188901">Kasutage seadmes <ph name="DEVICE_TYPE" /> Chromiumi rakendust, et pääseda juurde Google'i parimatele funktsioonidele</translation>
+<translation id="356444194870188901">Kasutage seadmes <ph name="DEVICE_TYPE" /> Magicani rakendust, et pääseda juurde Google'i parimatele funktsioonidele</translation>
 <translation id="3597003331831379823">Installiprogrammi käitamine administraatoriõigustega ebaõnnestus. <ph name="METAINSTALLER_ERROR" /></translation>
-<translation id="3627705757529719014">Google API võtmed on puudu. Teatud Chromiumi funktsioonid keelatakse.</translation>
+<translation id="3627705757529719014">Google API võtmed on puudu. Teatud Magicani funktsioonid keelatakse.</translation>
 <translation id="3640272642068835654">Kui pildil puudub kasulik kirjeldus, üritab Magican selle ise luua. Kirjelduste loomiseks saadetakse pildid Google'ile.</translation>
 <translation id="3667616615096815454">Ei saa installida, rakendus on serverile tundmatu.</translation>
-<translation id="3672256379457073205">Taasta Chromiumi vaiketeema</translation>
-<translation id="369145273037956259">Seadmes <ph name="DEVICE" /> oma salvestatud teabele ja muule sisule juurdepääsemiseks logige sisse Chromiumi.</translation>
-<translation id="3692580415913212079">Asukoha kasutamiseks andke Chromiumile <ph name="BEGIN_LINK" />süsteemiseadetes<ph name="END_LINK" /> juurdepääs</translation>
+<translation id="3672256379457073205">Taasta Magicani vaiketeema</translation>
+<translation id="369145273037956259">Seadmes <ph name="DEVICE" /> oma salvestatud teabele ja muule sisule juurdepääsemiseks logige sisse Magicani.</translation>
+<translation id="3692580415913212079">Asukoha kasutamiseks andke Magicanile <ph name="BEGIN_LINK" />süsteemiseadetes<ph name="END_LINK" /> juurdepääs</translation>
 <translation id="3713809861844741608">Ava link Chromiumi uuel &amp;vahekaardil</translation>
-<translation id="3719585720196845436">Taaskäivitage &amp;Chromiumi värskendamiseks</translation>
+<translation id="3719585720196845436">Taaskäivitage &amp;Magicani värskendamiseks</translation>
 <translation id="3729187154190517324">Otsingu süvendamiseks lisage mitu vahekaarti, faili ja tööriista, kasutades nuppu „Vahekaardi lisamine ja muu“.</translation>
-<translation id="3748945350305604328">Äsja rakendati Chromiumi spetsiaalne turvavärskendus. Taaskäivitage brauser, misjärel teie vahelehed taastatakse.</translation>
+<translation id="3748945350305604328">Äsja rakendati Magicani spetsiaalne turvavärskendus. Taaskäivitage brauser, misjärel teie vahelehed taastatakse.</translation>
 <translation id="3773798220958426207">Määrake Magican vaikebrauseriks</translation>
 <translation id="3784524184882364164">{0,plural, =1{Magican käivitatakse uuesti 1 minuti pärast}other{Magican käivitatakse uuesti # minuti pärast}}</translation>
-<translation id="37970552797517679"><ph name="BEGIN_LINK" />Chromiumi tööriistadega<ph name="END_LINK" /> saate ohutult sirvida ja kõik kontrolli all hoida</translation>
-<translation id="3798271550349484339">Kõigis oma seadmetes järjehoidjatele ja muule sisule juurdepääsemiseks logige sisse Chromiumi.</translation>
-<translation id="3804122712784467472">Aidake Chromiumi täiustada, saates Google'ile krahhiaruandeid ja lingi <ph name="UMA_LINK" /></translation>
-<translation id="3810108250050071892">Oma ekraani jagamiseks lubage menüüs System Settings Chromiumi puhul ekraani salvestamine.</translation>
-<translation id="3810627341449528664">Chromiumi haldab mitu organisatsiooni</translation>
+<translation id="37970552797517679"><ph name="BEGIN_LINK" />Magicani tööriistadega<ph name="END_LINK" /> saate ohutult sirvida ja kõik kontrolli all hoida</translation>
+<translation id="3798271550349484339">Kõigis oma seadmetes järjehoidjatele ja muule sisule juurdepääsemiseks logige sisse Magicani.</translation>
+<translation id="3804122712784467472">Aidake Magicani täiustada, saates Google'ile krahhiaruandeid ja lingi <ph name="UMA_LINK" /></translation>
+<translation id="3810108250050071892">Oma ekraani jagamiseks lubage menüüs System Settings Magicani puhul ekraani salvestamine.</translation>
+<translation id="3810627341449528664">Magicani haldab mitu organisatsiooni</translation>
 <translation id="3810973564298564668">Halda</translation>
-<translation id="3812496633496088627">Konto eemaldamine Chromiumist</translation>
-<translation id="3818258205898563916">Esitage küsimusi Chromiumi-välise sisu kohta, näiteks muude rakenduste või failide kohta.</translation>
-<translation id="3824016339892087628">Seadmes <ph name="DEVICE" /> oma laiendustele ja muule sisule juurdepääsemiseks logige sisse Chromiumi.</translation>
-<translation id="3830404069857455242">Google'i konto Chromiumist eemaldamiseks logige lehel Seaded Chromiumist välja</translation>
-<translation id="3839623590957458584">Klõpsake Chromiumi menüül</translation>
+<translation id="3812496633496088627">Konto eemaldamine Magicanist</translation>
+<translation id="3818258205898563916">Esitage küsimusi Magicani-välise sisu kohta, näiteks muude rakenduste või failide kohta.</translation>
+<translation id="3824016339892087628">Seadmes <ph name="DEVICE" /> oma laiendustele ja muule sisule juurdepääsemiseks logige sisse Magicani.</translation>
+<translation id="3830404069857455242">Google'i konto Magicanist eemaldamiseks logige lehel Seaded Magicanist välja</translation>
+<translation id="3839623590957458584">Klõpsake Magicani menüül</translation>
 <translation id="3846683726093018685">**Kokkuvõte.** Kirjelda ühes alla 30-sõnalises lauses ekraanipildil oleva sisu põhiteemat ja eesmärki.
 
           **Soovita küsimusi.** Genereeri täpploend 3–5 mõtlemapaneva küsimusega, mille kasutaja võiks ekraanipildi paremaks mõistmiseks esitada. Nende küsimuste hulgas peaks olema vähemalt üks selline, mis käsitleb konkreetselt visuaalset objekti, selle kujundust või paigutust.</translation>
-<translation id="3858005897459026359">Valige, kas Google'i teenustes rohkem isikupärastatud kasutuskogemuse saamiseks kaasata Chromiumi ajalugu</translation>
-<translation id="3860120487227055852">Chromiumi ajalugu</translation>
-<translation id="3860372543399555222">Uue Chromiumi profiili seadistamine</translation>
-<translation id="3879458383788876723">Chromiumi avamiseks ja sirvimise alustamiseks klõpsake oma nimel.</translation>
+<translation id="3858005897459026359">Valige, kas Google'i teenustes rohkem isikupärastatud kasutuskogemuse saamiseks kaasata Magicani ajalugu</translation>
+<translation id="3860120487227055852">Magicani ajalugu</translation>
+<translation id="3860372543399555222">Uue Magicani profiili seadistamine</translation>
+<translation id="3879458383788876723">Magicani avamiseks ja sirvimise alustamiseks klõpsake oma nimel.</translation>
 <translation id="3885770153807205175">Keelevalija</translation>
 <translation id="3892148308691398805">Kopeeri tekst</translation>
-<translation id="389459448606100691">Lisa Chromiumi</translation>
+<translation id="389459448606100691">Lisa Magicani</translation>
 <translation id="3941890832296813527">Installimisviga: installiprogrammi failinimi on sobimatu või seda ei toetata.</translation>
 <translation id="3945058413678539331">Chromium püüab kopeerida paroole. Selle lubamiseks sisestage Windowsi parool.</translation>
-<translation id="3949644607728304555"><ph name="EXISTING_USER" /> on juba sisse logitud. Sirvimise eraldi hoidmiseks logige Chromiumi sisse omaenda profiilil kasutajana <ph name="USER_EMAIL_ADDRESS" />. Lisaks pääsete juurde oma laiendustele ja muule järgmises seadmes: <ph name="DEVICE" />.</translation>
+<translation id="3949644607728304555"><ph name="EXISTING_USER" /> on juba sisse logitud. Sirvimise eraldi hoidmiseks logige Magicani sisse omaenda profiilil kasutajana <ph name="USER_EMAIL_ADDRESS" />. Lisaks pääsete juurde oma laiendustele ja muule järgmises seadmes: <ph name="DEVICE" />.</translation>
 <translation id="395904275706073188">Kaitstud lehti ei saa lugeda. Proovige teist lehte.</translation>
 <translation id="3960607566646200867">Magican soovitab teil selle laienduse üle vaadata.</translation>
 <translation id="3967822245660637423">Allalaadimine on lõpule viidud</translation>
 <translation id="3975724895399328945">&amp;Google Chrome for Testingu teave</translation>
 <translation id="3984557288004650913">Tööriistariba nupu „Google'i otsing Chrome'is“ abil saate Google'i otsingu Chrome'is uuesti avada, et sirvimise ajal küsimusi esitada</translation>
 <translation id="3997429360543082038">Teave &amp;Chromium OS-i kohta</translation>
-<translation id="4000414961097148548">{COUNT,plural, =0{Täiustatud kaitse nõuab, et käivitaksite Chromiumi värskenduse rakendamiseks uuesti.}=1{Täiustatud kaitse nõuab, et käivitaksite Chromiumi värskenduse rakendamiseks uuesti. Teie inkognito akent ei avata uuesti.}other{Täiustatud kaitse nõuab, et käivitaksite Chromiumi värskenduse rakendamiseks uuesti. Teie # inkognito akent ei avata uuesti.}}</translation>
-<translation id="4007006069343204371">Luba Chromiumil taustal töötada</translation>
+<translation id="4000414961097148548">{COUNT,plural, =0{Täiustatud kaitse nõuab, et käivitaksite Magicani värskenduse rakendamiseks uuesti.}=1{Täiustatud kaitse nõuab, et käivitaksite Magicani värskenduse rakendamiseks uuesti. Teie inkognito akent ei avata uuesti.}other{Täiustatud kaitse nõuab, et käivitaksite Magicani värskenduse rakendamiseks uuesti. Teie # inkognito akent ei avata uuesti.}}</translation>
+<translation id="4007006069343204371">Luba Magicanil taustal töötada</translation>
 <translation id="4016217212818346953">Kaitske end paroolihalduriga</translation>
 <translation id="4018776387473535207">Magican sulgub peagi</translation>
 <translation id="4019629340646866719">Chromium OS-i ja ka <ph name="BEGIN_LINK_LINUX_OSS" />Linuxi arenduskeskkonna<ph name="END_LINK_LINUX_OSS" /> aluseks on <ph name="BEGIN_LINK_CROS_OSS" />avatud lähtekoodiga lisatarkvara<ph name="END_LINK_CROS_OSS" />.</translation>
 <translation id="4022972681110646219">Tõlgi kuva</translation>
 <translation id="4023601594785368013">Lähtekeel: <ph name="LANGUAGE" /></translation>
-<translation id="4049074631419245492">Teie otsingumootorit muudeti väljaspool Chromiumi. Magican lähtestas selle teie kaitsmiseks algsele vaikeväärtusele. <ph name="LEARN_MORE_LINK" /></translation>
+<translation id="4049074631419245492">Teie otsingumootorit muudeti väljaspool Magicani. Magican lähtestas selle teie kaitsmiseks algsele vaikeväärtusele. <ph name="LEARN_MORE_LINK" /></translation>
 <translation id="4050175100176540509">Uusimas versioonis on saadaval olulised turvatäiendused ja uued funktsioonid.</translation>
 <translation id="4055805654398742145">Paroolihaldur</translation>
-<translation id="4062565724755665515">{COUNT,plural, =1{Teie organisatsioon sulgeb Chromiumi automaatselt, kui seda ei kasutata 1 minuti jooksul.}other{Teie organisatsioon sulgeb Chromiumi automaatselt, kui seda ei kasutata # minuti jooksul.}}</translation>
+<translation id="4062565724755665515">{COUNT,plural, =1{Teie organisatsioon sulgeb Magicani automaatselt, kui seda ei kasutata 1 minuti jooksul.}other{Teie organisatsioon sulgeb Magicani automaatselt, kui seda ei kasutata # minuti jooksul.}}</translation>
 <translation id="4066022873008177627">Magican blokeeris selle allalaadimise, kuna fail on ohtlik</translation>
-<translation id="406913728370926980">{COUNT,plural, =0{Saadaval on uus Chromiumi värskendus, mis rakendatakse taaskäivitamisel.}=1{Saadaval on uus Chromiumi värskendus, mis rakendatakse taaskäivitamisel. Teie inkognito akent ei avata uuesti.}other{Saadaval on uus Chromiumi värskendus, mis rakendatakse taaskäivitamisel. Teie # inkognito akent ei avata uuesti.}}</translation>
-<translation id="4086781795865773495">Teie organisatsioon haldab Chromiumi</translation>
-<translation id="4107201284042825700">Chromiumi profiilide vahel vahetamiseks vajutage klahve <ph name="SHORTCUT" /></translation>
-<translation id="4107682857670680726">Ostke, tõlkige ja tuvastage, mida näete, kasutades Chromiumi iOS-i rakenduses oma kaamerat.</translation>
-<translation id="4110457820927451664">Selleks et saada see laiendus ja muu kõikidesse oma arvutisse, logige Chromiumisse sisse</translation>
-<translation id="4129365778941251197">Jätkake iOS-i Chromiumiga täpselt sealt, kus pooleli jäite.</translation>
-<translation id="4142651921578421776">Chromiumis töötamise turvalisuse tagamiseks saab teie organisatsioon teatud teavet vaadata või hallata, kui olete Chromiumi sisse logitud.</translation>
+<translation id="406913728370926980">{COUNT,plural, =0{Saadaval on uus Magicani värskendus, mis rakendatakse taaskäivitamisel.}=1{Saadaval on uus Magicani värskendus, mis rakendatakse taaskäivitamisel. Teie inkognito akent ei avata uuesti.}other{Saadaval on uus Magicani värskendus, mis rakendatakse taaskäivitamisel. Teie # inkognito akent ei avata uuesti.}}</translation>
+<translation id="4086781795865773495">Teie organisatsioon haldab Magicani</translation>
+<translation id="4107201284042825700">Magicani profiilide vahel vahetamiseks vajutage klahve <ph name="SHORTCUT" /></translation>
+<translation id="4107682857670680726">Ostke, tõlkige ja tuvastage, mida näete, kasutades Magicani iOS-i rakenduses oma kaamerat.</translation>
+<translation id="4110457820927451664">Selleks et saada see laiendus ja muu kõikidesse oma arvutisse, logige Magicanisse sisse</translation>
+<translation id="4129365778941251197">Jätkake iOS-i Magicaniga täpselt sealt, kus pooleli jäite.</translation>
+<translation id="4142651921578421776">Magicanis töötamise turvalisuse tagamiseks saab teie organisatsioon teatud teavet vaadata või hallata, kui olete Magicani sisse logitud.</translation>
 <translation id="4148957013307229264">Installimine ...</translation>
 <translation id="4180165797442601996">Kui sisestate teksti aadressiribale või otsingukasti, saadab Magican teie sisestatud teksti teie vaikeotsingumootorisse, et saada paremaid soovitusi. See on inkognito režiimis välja lülitatud.</translation>
 <translation id="419998258129752635"><ph name="PAGE_TITLE" /> – võrku sisselogimine – Chromium</translation>
-<translation id="4210769814438240775">Laiendus rikub Chrome'i veebipoe eeskirju ja see võib olla ebaturvaline. Eemaldage laiendus Chromiumist, et see ei saaks enam teie külastatavatel saitidel näha ja muuta teie andmeid, sealhulgas teie isiklikku teavet.</translation>
+<translation id="4210769814438240775">Laiendus rikub Chrome'i veebipoe eeskirju ja see võib olla ebaturvaline. Eemaldage laiendus Magicanist, et see ei saaks enam teie külastatavatel saitidel näha ja muuta teie andmeid, sealhulgas teie isiklikku teavet.</translation>
 <translation id="4222932583846282852">Tühistamine …</translation>
 <translation id="4224210481850767180">Installimine on tühistatud.</translation>
-<translation id="4230135487732243613">Kas soovite linkida Chromiumi andmed selle kontoga?</translation>
-<translation id="4242917329356855702">Kas lülituda olemasolevale Chromiumi profiilile?</translation>
+<translation id="4242917329356855702">Kas lülituda olemasolevale Magicani profiilile?</translation>
 <translation id="4263908546473925112">Linkige Magican ja teised Google’i teenused isikupärastamiseks ja muudel eesmärkidel</translation>
-<translation id="4275229485022651840">Logi Chromiumist välja</translation>
+<translation id="4275229485022651840">Logi Magicanist välja</translation>
 <translation id="4275788652681621337">Sule külgpaneel</translation>
 <translation id="4276206934955457698">Magican annab teile teada, kui teie paroolid ohtu satuvad</translation>
 <translation id="4281844954008187215">Teenusetingimused</translation>
@@ -335,210 +332,211 @@
 <translation id="4300677780851756628">Isikupärastatud kasutuskogemuse saamiseks ja muude funktsioonide kasutamiseks kaasake Magican veebi- ja rakendustegevustesse ning lingitud Google'i teenustesse</translation>
 <translation id="4304713468139749426">Paroolihaldur</translation>
 <translation id="4304913526415803388">Hoiatus. Magican ei saa takistada laiendustel teie sirvimisajalugu salvestada. Kui soovite laienduse inkognito režiimis keelata, siis tühistage see valik.</translation>
-<translation id="4311047421721420523">Teie paroolid ja muud Chromiumi andmed, mille olete oma Google'i kontole salvestanud, eemaldatakse sellest seadmest. Selleks et neid Chromiumis uuesti kasutada, logige taas sisse.</translation>
-<translation id="4311317908242876666">Teave &amp;Chromiumi kohta</translation>
-<translation id="4314796174626084324">See vaheleht kasutab lisaressursse. Laske Chromiumil see toimivuse täiustamiseks interaktiivseks teha.</translation>
-<translation id="4315245089205315373">Kui jagate ka Chromiumi kasutusaruandeid, hõlmavad need teie külastatavaid URL-e</translation>
-<translation id="4326282395444023618">Chromiumi konto vajab uuesti autentimist</translation>
+<translation id="4311047421721420523">Teie paroolid ja muud Magicani andmed, mille olete oma Google'i kontole salvestanud, eemaldatakse sellest seadmest. Selleks et neid Magicanis uuesti kasutada, logige taas sisse.</translation>
+<translation id="4311317908242876666">Teave &amp;Magicani kohta</translation>
+<translation id="4314796174626084324">See vaheleht kasutab lisaressursse. Laske Magicanil see toimivuse täiustamiseks interaktiivseks teha.</translation>
+<translation id="4315245089205315373">Kui jagate ka Magicani kasutusaruandeid, hõlmavad need teie külastatavaid URL-e</translation>
+<translation id="4326282395444023618">Magicani konto vajab uuesti autentimist</translation>
 <translation id="4334241893986177674">Otsige sellelt ekraanipildilt</translation>
-<translation id="4337697974538189875">Chromiumi rakenduse abil saate telefonis hinnalanguse märguandeid toodete kohta, mis teid huvitavad</translation>
+<translation id="4337697974538189875">Magicani rakenduse abil saate telefonis hinnalanguse märguandeid toodete kohta, mis teid huvitavad</translation>
 <translation id="4355173915920459950">Magican vajab Bluetooth-seadmete avastamiseks 
  juurdepääsu Bluetoothile. <ph name="IDS_SERIAL_DEVICE_CHOOSER_AUTHORIZE_BLUETOOTH_LINK" /></translation>
-<translation id="4376969306005034791">Jätkamiseks logige Chromiumisse sisse kasutajana <ph name="EMAIL" />. See tagab teie organisatsiooni eeskirjade järgimise.</translation>
-<translation id="4383472545023022983">Chromiumi abiline</translation>
+<translation id="4376969306005034791">Jätkamiseks logige Magicanisse sisse kasutajana <ph name="EMAIL" />. See tagab teie organisatsiooni eeskirjade järgimise.</translation>
+<translation id="4383472545023022983">Magicani abiline</translation>
 <translation id="4384331407722351213">Käivita Chromium Windowsi käivitamisel</translation>
 <translation id="4400772909124543403">Ühtegi värskendust ei ole saadaval</translation>
 <translation id="4407044323746248786">Kas väljuda Chromiumist ikkagi?</translation>
 <translation id="4407724170659901588">Õigekirjavigade parandamiseks saadab Magican teie tekstiväljadel sisestatud teksti Google'ile</translation>
 <translation id="4413205837991854510">Kuva alati pildiotsingu otsetee</translation>
 <translation id="4427306783828095590">Täiustatud kaitse aitab andmepüüki ja pahavara paremini blokeerida</translation>
-<translation id="4427347687586822640">Kasutage Chromiumi rakendust oma seadmes <ph name="DEVICE_TYPE" /> ja saate juurdepääsu AI-le</translation>
+<translation id="4427347687586822640">Kasutage Magicani rakendust oma seadmes <ph name="DEVICE_TYPE" /> ja saate juurdepääsu AI-le</translation>
 <translation id="4434353761996769206">Installiprogrammi viga: <ph name="INSTALLER_ERROR" /></translation>
-<translation id="443919111303909544">{COUNT,plural, =0{Administraator palub teil Chromiumi selle värskenduse rakendamiseks uuesti käivitada}=1{Administraator palub teil Chromiumi selle värskenduse rakendamiseks uuesti käivitada. Teie inkognito akent ei avata uuesti.}other{Administraator palub teil Chromiumi selle värskenduse rakendamiseks uuesti käivitada. Teie # inkognito akent ei avata uuesti.}}</translation>
+<translation id="443919111303909544">{COUNT,plural, =0{Administraator palub teil Magicani selle värskenduse rakendamiseks uuesti käivitada}=1{Administraator palub teil Magicani selle värskenduse rakendamiseks uuesti käivitada. Teie inkognito akent ei avata uuesti.}other{Administraator palub teil Magicani selle värskenduse rakendamiseks uuesti käivitada. Teie # inkognito akent ei avata uuesti.}}</translation>
 <translation id="444069871276811466">Chromiumi profiili lisamine</translation>
 <translation id="4447409407328223819">Brauseri Chrome for Testing teave</translation>
-<translation id="4449601474255192624">Kõigis oma seadmetes salvestatud teabele ja muule sisule juurdepääsemiseks logige sisse Chromiumi.</translation>
+<translation id="4449601474255192624">Kõigis oma seadmetes salvestatud teabele ja muule sisule juurdepääsemiseks logige sisse Magicani.</translation>
 <translation id="4452411302448856297">{0,plural, =1{Magican käivitatakse uuesti tunni aja pärast}other{Magican käivitatakse uuesti # tunni pärast}}</translation>
-<translation id="4477354830234750612">Saate AI-režiimis vestlemist jätkata vahelehti vahetamata. Alustamiseks logige Chromiumis sisse. Lisaks saate kõigis oma seadmetes oma paroole ja muud kasutada.</translation>
+<translation id="4471268326612859270">Magican suleti automaatselt</translation>
+<translation id="4477354830234750612">Saate AI-režiimis vestlemist jätkata vahelehti vahetamata. Alustamiseks logige Magicanis sisse. Lisaks saate kõigis oma seadmetes oma paroole ja muud kasutada.</translation>
 <translation id="4480172558381382701">Jätkake sealt, kus pooleli jäite: Magican taastas teie eelmise seansi vahelehed. Saate selle välja lülitada menüüs</translation>
 <translation id="449152567931060971">Magican saab teie paroole kontrollida, kui olete need salvestanud</translation>
 <translation id="4493028449971051158">Käivitamisel ilmnes viga: käitage installiprogrammi administraatorina.</translation>
-<translation id="4499207123411308037">Kui selle välja lülitate, saate Google'i saitidele (nt Gmaili) sisse logida ilma Chromiumisse sisse logimata</translation>
+<translation id="4499207123411308037">Kui selle välja lülitate, saate Google'i saitidele (nt Gmaili) sisse logida ilma Magicanisse sisse logimata</translation>
 <translation id="4501471624619070934">Installimine nurjus selle riigi juurdepääsupiirangute tõttu.</translation>
 <translation id="4501839397124711198">Saate Google'i otsingu külgpaneelile kinnitada, et sirvimise ajal küsimusi esitada.</translation>
-<translation id="4515626776172287747">Kasutaja <ph name="USER_EMAIL_ADDRESS" /> kasutas varem Chromiumi</translation>
-<translation id="4521103832202961687"><ph name="EXISTING_USER" /> on juba sisse logitud. Sirvimise eraldi hoidmiseks logige Chromiumi sisse omaenda profiilil kasutajana <ph name="USER_EMAIL_ADDRESS" />. Lisaks pääsete juurde oma järjehoidjatele ja muule järgmises seadmes: <ph name="DEVICE" />.</translation>
+<translation id="4515626776172287747">Kasutaja <ph name="USER_EMAIL_ADDRESS" /> kasutas varem Magicani</translation>
+<translation id="4521103832202961687"><ph name="EXISTING_USER" /> on juba sisse logitud. Sirvimise eraldi hoidmiseks logige Magicani sisse omaenda profiilil kasutajana <ph name="USER_EMAIL_ADDRESS" />. Lisaks pääsete juurde oma järjehoidjatele ja muule järgmises seadmes: <ph name="DEVICE" />.</translation>
 <translation id="452711251841752011">Tere tulemast Chromiumi; avati uus brauseriaken</translation>
 <translation id="4531137820806573936">Chromium vajab teie ümbruse kaardistamiseks ja teie käte jälgimiseks luba</translation>
 <translation id="4546385380997016173">Magican soovitab selle eemaldada. <ph name="BEGIN_LINK" />Lisateave toetatud laienduste kohta<ph name="END_LINK" /></translation>
 <translation id="4549180975214802957">Kui teatate saidist, mis on teie arvates kahjulik, aitate kõigi jaoks veebiturvalisust parandada.</translation>
 <translation id="4594305310729380060">Selle seadme paroolihaldurisse</translation>
-<translation id="4595383694481447656">Kasutage Chromiumi rakendust, et parimaid ostutööriistad liikvel olles kaasa võtta.</translation>
+<translation id="4595383694481447656">Kasutage Magicani rakendust, et parimaid ostutööriistad liikvel olles kaasa võtta.</translation>
 <translation id="4598116752460667024">Otsige loendist mis tahes protsessi.</translation>
 <translation id="4613863813562375431">Chromium OS-i versioon</translation>
-<translation id="4668734873388626769"><ph name="EXISTING_USER" /> on juba sisse logitud. Sirvimise eraldi hoidmiseks logige Chromiumi sisse omaenda profiilil kasutajana <ph name="USER_EMAIL_ADDRESS" />. Lisaks pääsete juurde oma paroolidele ja muule järgmises seadmes: <ph name="DEVICE" />.</translation>
+<translation id="4668734873388626769"><ph name="EXISTING_USER" /> on juba sisse logitud. Sirvimise eraldi hoidmiseks logige Magicani sisse omaenda profiilil kasutajana <ph name="USER_EMAIL_ADDRESS" />. Lisaks pääsete juurde oma paroolidele ja muule järgmises seadmes: <ph name="DEVICE" />.</translation>
 <translation id="4673710618874938871">Sisse logitud kasutajana <ph name="USER_NAME" />, liikmesus. Ava kontomenüü</translation>
 <translation id="4680828127924988555">Tühista installimine</translation>
 <translation id="4685758434508063888">Magican taaskäivitub <ph name="REMAINING_TIME" /> pärast</translation>
 <translation id="4702980397978968125">Jätkake sealt, kus pooleli jäite: Magican saab teie vahelehed taastada iga kord, kui brauseri uuesti käivitate. Selle sisselülitamiseks avage</translation>
-<translation id="4703608836756650471"><ph name="IMPORTANT_UPDATE" /> on valmis. Võite kohe uuesti käivitada või seadistada Chromiumi värskendama järgmine kord, kui teie ekraan jääb sisselülitatuks ja seda ei kasutata <ph name="IDLE_DURATION" />.</translation>
+<translation id="4703608836756650471"><ph name="IMPORTANT_UPDATE" /> on valmis. Võite kohe uuesti käivitada või seadistada Magicani värskendama järgmine kord, kui teie ekraan jääb sisselülitatuks ja seda ei kasutata <ph name="IDLE_DURATION" />.</translation>
 <translation id="470559604512040837">Tundmatutest allikatest pärinevad laiendused, rakendused ja teemad võivad teie seadet kahjustada. Magican soovitab neid ainult järgmisest poest installida: <ph name="IDS_EXTENSION_WEB_STORE_TITLE" /></translation>
-<translation id="4706143272546244137">Kui jagate seadet, saavad sõbrad ja pereliikmed eraldi sirvida ning seadistada Chromiumi just nii, nagu neile meeldib.</translation>
-<translation id="4715145312507923353">Mõned Chromiumi funktsioonid ja laiendused hõlmavad otseteid. Saate need soovi korral uuesti sisse lülitada.</translation>
+<translation id="4706143272546244137">Kui jagate seadet, saavad sõbrad ja pereliikmed eraldi sirvida ning seadistada Magicani just nii, nagu neile meeldib.</translation>
+<translation id="4715145312507923353">Mõned Magicani funktsioonid ja laiendused hõlmavad otseteid. Saate need soovi korral uuesti sisse lülitada.</translation>
 <translation id="4724676981607797757">Installimine ebaõnnestus toetamata protokolli vea tõttu.</translation>
-<translation id="4732226542604110203">Oskused Chromiumis</translation>
-<translation id="4749274128016147316"><ph name="EXISTING_USER" /> on juba sisse logitud. Sirvimise eraldi hoidmiseks logige Chromiumi sisse omaenda profiilil kasutajana <ph name="USER_EMAIL_ADDRESS" />. Lisaks pääsete kõigis seadmetes juurde oma salvestatud teabele ja muule.</translation>
-<translation id="4757278732520260238">Chromiumi sisselogimine teistesse Google'i teenustesse sisselogimisel</translation>
+<translation id="4732226542604110203">Oskused Magicanis</translation>
+<translation id="4749274128016147316"><ph name="EXISTING_USER" /> on juba sisse logitud. Sirvimise eraldi hoidmiseks logige Magicani sisse omaenda profiilil kasutajana <ph name="USER_EMAIL_ADDRESS" />. Lisaks pääsete kõigis seadmetes juurde oma salvestatud teabele ja muule.</translation>
+<translation id="4757278732520260238">Magicani sisselogimine teistesse Google'i teenustesse sisselogimisel</translation>
 <translation id="479167709087336770">See kasutab sama õigekirjakontrolli, mida kasutatakse Google'i otsingus. Brauseris sisestatav tekst saadetakse Google'ile. Seda käitumist saab seadetes alati muuta.</translation>
-<translation id="4798294777101396798">Avage mis tahes rakenduse lingid Chromiumis ja hoidke brauser tegumiribal käepärast.</translation>
+<translation id="4798294777101396798">Avage mis tahes rakenduse lingid Magicanis ja hoidke brauser tegumiribal käepärast.</translation>
 <translation id="4803313124144656665">Sule Google'i otsing Chrome'is</translation>
-<translation id="4807702140328650996">Teie organisatsioon nõuab, et logiksite Chromiumi sisse</translation>
+<translation id="4807702140328650996">Teie organisatsioon nõuab, et logiksite Magicani sisse</translation>
 <translation id="4814736265800133385">Kasuta Chromiumit ilma kontota</translation>
 <translation id="4825776167731189762">Magican püüab teha järgmist: <ph name="AUTHENTICATION_PURPOSE" /></translation>
-<translation id="4829626587181420364">Chromiumi ei saanud uusimale versioonile värskendada, mistõttu jääte ilma uutest funktsioonidest ja turvaparandustest.</translation>
+<translation id="4829626587181420364">Magicani ei saanud uusimale versioonile värskendada, mistõttu jääte ilma uutest funktsioonidest ja turvaparandustest.</translation>
 <translation id="4839733921943823254">Kinnita otsetee</translation>
-<translation id="486001713011217626">Jätka taustarakenduste käitamist pärast Chromiumi sulgemist</translation>
-<translation id="4873570186691060285">Teie töö on Chromiumis kaitstud</translation>
+<translation id="486001713011217626">Jätka taustarakenduste käitamist pärast Magicani sulgemist</translation>
+<translation id="4873570186691060285">Teie töö on Magicanis kaitstud</translation>
 <translation id="4888717733111232871">Sissetuleku reegel Chromiumile mDNS-liikluse lubamiseks.</translation>
 <translation id="4905940202432839300">Kui sait palub lehel olevad lingid privaatselt eellaadida, kasutab Magican Google'i servereid. See peidab teie identiteedi eellaaditud saidi eest, kuid Google saab teada, milliseid saite eellaaditakse.</translation>
 <translation id="4918086044614829423">Nõustu</translation>
 <translation id="4918844574251943176">Pilt kopeeriti</translation>
-<translation id="4967865402060513753">Kontrollib URL-e Chromiumi talletatud ohtlike saitide loendi alusel. Kui sait üritab teie parooli varastada või laadite alla kahjuliku faili, võib Magican saata URL-id ja lehe sisu osad teenusesse Google'i ohutu sirvimine.</translation>
-<translation id="4978471527799541447">Kui Gemini on Chromiumis avatud, jääb külgpaneel uute vahelehtede loomisel avatuks</translation>
-<translation id="4998890082361852328">Chromiumi ohutustööriistad</translation>
+<translation id="4967865402060513753">Kontrollib URL-e Magicani talletatud ohtlike saitide loendi alusel. Kui sait üritab teie parooli varastada või laadite alla kahjuliku faili, võib Magican saata URL-id ja lehe sisu osad teenusesse Google'i ohutu sirvimine.</translation>
+<translation id="4978471527799541447">Kui Gemini on Magicanis avatud, jääb külgpaneel uute vahelehtede loomisel avatuks</translation>
+<translation id="4998890082361852328">Magicani ohutustööriistad</translation>
 <translation id="5000497292978544380">Google'i otsingu AI-režiim</translation>
 <translation id="504699503110800016">Avage ületäitemenüü</translation>
-<translation id="5056405614037440668">Kasutage oma telefonis Chromiumi rakendusega Google'i parimaid AI-tööriistu</translation>
+<translation id="5056405614037440668">Kasutage oma telefonis Magicani rakendusega Google'i parimaid AI-tööriistu</translation>
 <translation id="5059128132628523237">Isikupärastatud kasutuskogemuse saamiseks kaasake Magican veebi- ja rakendustegevustesse</translation>
 <translation id="5090578167136300346">iOS-i Magican pakub täiustatud ohutut sirvimist, mis kaitseb teid liikvel olles paremini</translation>
-<translation id="5105807756426487904">Kui unustasite parooli või soovite seda seadet muuta, <ph name="SETTINGS_LINK" /> oma kontol Chromiumi andmed</translation>
-<translation id="5105849648024943044">{COUNT,plural, =1{Administraator nõuab, et käivitaksite Chromiumi värskenduse rakendamiseks uuesti. Teie isoleeritud akent ei avata uuesti.}other{Administraator nõuab, et käivitaksite Chromiumi värskenduse rakendamiseks uuesti. Teie # isoleeritud akent ei avata uuesti.}}</translation>
-<translation id="5119875129555659485">Chromiumi logo arvutiekraanil.</translation>
+<translation id="5105807756426487904">Kui unustasite parooli või soovite seda seadet muuta, <ph name="SETTINGS_LINK" /> oma kontol Magicani andmed</translation>
+<translation id="5105849648024943044">{COUNT,plural, =1{Administraator nõuab, et käivitaksite Magicani värskenduse rakendamiseks uuesti. Teie isoleeritud akent ei avata uuesti.}other{Administraator nõuab, et käivitaksite Magicani värskenduse rakendamiseks uuesti. Teie # isoleeritud akent ei avata uuesti.}}</translation>
+<translation id="5119875129555659485">Magicani logo arvutiekraanil.</translation>
 <translation id="5121592697493894155">Google'i otsing külgpaneelil</translation>
 <translation id="5123973130450702873">Chromium vajab teie käeliigutuste jälgimiseks luba</translation>
-<translation id="512717144424816711">Jagage seda dokumenti Chromiumi Geminis, et saada kiire ülevaade ja esitada täpsustavaid küsimusi.</translation>
+<translation id="512717144424816711">Jagage seda dokumenti Magicani Geminis, et saada kiire ülevaade ja esitada täpsustavaid küsimusi.</translation>
 <translation id="5145007751651572966">Magican blokeeris selle allalaadimise, kuna arhiivifail sisaldab muid faile, mis võivad peita pahavara</translation>
-<translation id="5147201191991626312">Kas väljuda Chromiumist ikkagi?</translation>
-<translation id="516063156652817263">Saate kasutada Chromiumi sõnumites, dokumentides ja teistes rakendustes olevatel linkidel klõpsates. See kinnitatakse ka teie tegumiribale.</translation>
+<translation id="5147201191991626312">Kas väljuda Magicanist ikkagi?</translation>
+<translation id="516063156652817263">Saate kasutada Magicani sõnumites, dokumentides ja teistes rakendustes olevatel linkidel klõpsates. See kinnitatakse ka teie tegumiribale.</translation>
 <translation id="5171554152000318172"><ph name="PAGE_TITLE" /> – Magican Canary</translation>
 <translation id="5174969993834422967">Tavaliselt blokeerite märguanded. Kui soovite lubada sellel saidil endale märguandeid saata, klõpsake oma asukoha lüliti paremas nurgas märguande ikoonil.</translation>
 <translation id="5174983315706567306">Pole piisavalt kettaruumi.</translation>
-<translation id="5204237895561847067">Keela Chromiumi akendeta taustal käitamine</translation>
+<translation id="5204237895561847067">Keela Magicani akendeta taustal käitamine</translation>
 <translation id="5212737135844792688"><ph name="FILE_NAME" /> võib olla ohtlik, mistõttu Magican blokeeris selle.</translation>
-<translation id="5219413085039165971">Oma akna jagamiseks lubage menüüs System Settings Chromiumi puhul ekraani salvestamine.</translation>
+<translation id="5219413085039165971">Oma akna jagamiseks lubage menüüs System Settings Magicani puhul ekraani salvestamine.</translation>
 <translation id="5230242463929607863">Magican kasutab teie kaamerat.</translation>
-<translation id="5232911392207616035">Selleks et end veebis vanema valikute abil kaitata, logi Chromiumisse sisse</translation>
+<translation id="5232911392207616035">Selleks et end veebis vanema valikute abil kaitata, logi Magicanisse sisse</translation>
 <translation id="5234764350956374838">Loobu</translation>
-<translation id="5235742729919590204">Hinnajälgimise märguanded Chromiumiga telefonis</translation>
+<translation id="5235742729919590204">Hinnajälgimise märguanded Magicaniga telefonis</translation>
 <translation id="5247617065091903691">Saate Google'i otsingu külgpaneeli kinnitada, et sirvimise ajal küsimusi esitada</translation>
 <translation id="5249261924633168472">Ava link Chromiumi inko&amp;gnito aknas</translation>
-<translation id="5253441823439956920">Teave Chromiumi kohta</translation>
-<translation id="527922538455007862">Hankige Chromiumi rakendus</translation>
-<translation id="5280513303442718108">Ava link Chromiumi uuel &amp;vahekaardil</translation>
+<translation id="5253441823439956920">Teave Magicani kohta</translation>
+<translation id="527922538455007862">Hankige Magicani rakendus</translation>
+<translation id="5280513303442718108">Ava link Magicani uuel &amp;vahekaardil</translation>
 <translation id="5286907366254680517">Tuvastatud</translation>
 <translation id="5289287148052354622">Hankige Chromiumi rakendus</translation>
 <translation id="5289306228943598136">Magican on aegunud</translation>
 <translation id="5308492106507609109">Magican eellaadib veelgi rohkem lehti, mida tõenäoliselt külastada soovite, et need laaditaks avamisel kiiremini</translation>
 <translation id="5313228254328109263">Chromium Updater Internal Service</translation>
-<translation id="5316493310913974604">Chromiumi värskendamine (<ph name="PROGRESS_PERCENT" />)</translation>
-<translation id="532301055544117795">Sirvimisandmete kustutamiseks ainult sellest seadmest, kuid jättes need oma Google'i kontole alles, <ph name="BEGIN_LINK" />logige Chromiumist välja<ph name="END_LINK" />.</translation>
+<translation id="5316493310913974604">Magicani värskendamine (<ph name="PROGRESS_PERCENT" />)</translation>
+<translation id="532301055544117795">Sirvimisandmete kustutamiseks ainult sellest seadmest, kuid jättes need oma Google'i kontole alles, <ph name="BEGIN_LINK" />logige Magicanist välja<ph name="END_LINK" />.</translation>
 <translation id="5346389065299425353">Otsingu süvendamine mitme vahelehe, faili ja tööriista lisamisega.</translation>
 <translation id="535243042947607642">Chromium OS ei saanud Chromiumi andmeid teie Google'i kontole salvestada, kuna teie konto sisselogimisandmed on aegunud.</translation>
-<translation id="5358375970380395591">Logite sisse hallatud kontoga ja annate selle administraatorile üle Chromiumi profiili juhtimise. Teie Chromiumi andmed, näiteks rakendused, järjehoidjad, ajalugu, paroolid ja muud seaded seotakse jäädavalt kasutajaga <ph name="USER_NAME" />. Saate need andmed kustutada Google'i kontode juhtpaneeli kaudu, kuid te ei saa neid seostada teise kontoga. <ph name="LEARN_MORE" /></translation>
 <translation id="5368118228313795342">Lisakood: <ph name="EXTRA_CODE" />.</translation>
-<translation id="5382439697747838057">Seadmes <ph name="DEVICE" /> paroolidele ja muule sisule juurdepääsemiseks logige sisse Chromiumi.</translation>
+<translation id="5382439697747838057">Seadmes <ph name="DEVICE" /> paroolidele ja muule sisule juurdepääsemiseks logige sisse Magicani.</translation>
 <translation id="5382964351116519680">Ava otsing Chromiumiga</translation>
-<translation id="5389009456584195618">Kiirendab Chromiumi V8 mootoriga saite, kuid muudab Chromiumi rünnetele veidi vähem vastupidavaks</translation>
+<translation id="5389009456584195618">Kiirendab Magicani V8 mootoriga saite, kuid muudab Magicani rünnetele veidi vähem vastupidavaks</translation>
 <translation id="5473971139929175403">Chromium ei pruugi õigesti töötada, kuna seda ei toetata enam selles Linuxi versioonis</translation>
-<translation id="5480610698014065442">Kohandage ja hallake Chromiumi. Määrake Magican vaikebrauseriks.</translation>
+<translation id="5480610698014065442">Kohandage ja hallake Magicani. Määrake Magican vaikebrauseriks.</translation>
 <translation id="5482575505313585759">Sule Google'i otsingu paneel</translation>
 <translation id="549669000822060376">Oodake, kuni Chromium installib uusimad süsteemivärskendused.</translation>
 <translation id="5496810170689441661">Chromium püüab paroole muuta. Selle lubamiseks sisestage Windowsi parool.</translation>
 <translation id="5517953240063524654">Magican uuendab võimalusel ebaturvalised ühendused automaatselt HTTPS-ile</translation>
 <translation id="5524890928877629608">otsinguala vasak ülanurk: <ph name="LEFT" />% vasakul, <ph name="TOP" />% üleval</translation>
-<translation id="5528655572391902678">Andmete kaitsmiseks laske Chromiumil eemaldada load saitidelt, mida te pole hiljuti külastanud.</translation>
+<translation id="5528655572391902678">Andmete kaitsmiseks laske Magicanil eemaldada load saitidelt, mida te pole hiljuti külastanud.</translation>
 <translation id="5536164441519929134">Küsige<ph name="LINE_BREAK" />selle vahelehe kohta</translation>
 <translation id="5541296466729011478">iOS-i Magican võimaldab paroole salvestada ja saitidel kiiremini sisse logida</translation>
-<translation id="5576548304598099402">Laiendus soovib, et logiksite Chromiumi sisse</translation>
+<translation id="5576548304598099402">Laiendus soovib, et logiksite Magicani sisse</translation>
 <translation id="5579324208890605088">Käivitamisel ilmnes viga: käitage installiprogrammi tavakasutajana, mitte administraatorina.</translation>
 <translation id="5596627076506792578">Rohkem valikuid</translation>
-<translation id="5605056109894074434">Sinu vanem lülitas valiku „Saitide, rakenduste ja laienduste load” Chromiumi puhul välja</translation>
+<translation id="5605056109894074434">Sinu vanem lülitas valiku „Saitide, rakenduste ja laienduste load” Magicani puhul välja</translation>
 <translation id="5605834417512968703">Valige midagi, mida pildiotsinguga otsida, või vajutage pildiotsingust väljumiseks paoklahvi</translation>
 <translation id="5608820026550613160">Hiljem võib Magican teilt küsida, kas soovite salvestatud teavet vormide automaattäitmiseks kasutada</translation>
 <translation id="5618818588972826921">Valige pildiotsinguga otsimiseks mis tahes tekst või pilt või vajutage pildiotsingust väljumiseks paoklahvi</translation>
-<translation id="5632217292270524152">Ava PDF-id Chromiumis</translation>
-<translation id="5638874280969143478">Chromiumit värskendatakse, kui teie ekraani ei kasutata.</translation>
-<translation id="5645859201789456849">Vähendab jõudlust, kuid muudab Chromiumi rünnakutele vastupidavamaks</translation>
+<translation id="5632217292270524152">Ava PDF-id Magicanis</translation>
+<translation id="5638874280969143478">Magicanit värskendatakse, kui teie ekraani ei kasutata.</translation>
+<translation id="5645859201789456849">Vähendab jõudlust, kuid muudab Magicani rünnakutele vastupidavamaks</translation>
 <translation id="565409517765894456">Chromiumi tulevaste värskenduste saamiseks on teil vaja operatsioonisüsteemi Windows 10 versiooni 1809 või uuemat versiooni. See arvuti kasutab Windows 10 vanemat versiooni.</translation>
-<translation id="5654141402109663418">Kasutage Chromiumi rakendust, et Google'i ohutus liikvel olles kaasa võtta.</translation>
-<translation id="5658436232495329498">{count,plural, =1{Teatud Chromiumi andmeid pole veel teie Google'i kontole salvestatud. Oodake enne väljalogimist paar minutit. Kui logite kohe välja, siis need andmed (üks üksus) kustutatakse.}other{Teatud Chromiumi andmeid pole veel teie Google'i kontole salvestatud. Oodake enne väljalogimist paar minutit. Kui logite kohe välja, siis need andmed ({count} üksust) kustutatakse.}}</translation>
-<translation id="5661953420570266704"><ph name="EXISTING_USER" /> on juba sellele Chromiumi profiilile sisse logitud. Teie sirvimise eraldi hoidmiseks saab Magican teile luua oma profiili.</translation>
-<translation id="568097078686539102">Avastage liikvel olles tooteid oma kaameraga, jälgige hinnamuutusi ja tehke muudki Chromiumi iOS-i rakendusega.</translation>
+<translation id="5654141402109663418">Kasutage Magicani rakendust, et Google'i ohutus liikvel olles kaasa võtta.</translation>
+<translation id="5658436232495329498">{count,plural, =1{Teatud Magicani andmeid pole veel teie Google'i kontole salvestatud. Oodake enne väljalogimist paar minutit. Kui logite kohe välja, siis need andmed (üks üksus) kustutatakse.}other{Teatud Magicani andmeid pole veel teie Google'i kontole salvestatud. Oodake enne väljalogimist paar minutit. Kui logite kohe välja, siis need andmed ({count} üksust) kustutatakse.}}</translation>
+<translation id="5661953420570266704"><ph name="EXISTING_USER" /> on juba sellele Magicani profiilile sisse logitud. Teie sirvimise eraldi hoidmiseks saab Magican teile luua oma profiili.</translation>
+<translation id="568097078686539102">Avastage liikvel olles tooteid oma kaameraga, jälgige hinnamuutusi ja tehke muudki Magicani iOS-i rakendusega.</translation>
 <translation id="568656514202614970">Õnnestus! Nüüd saate külgpaneelil oleva Google'i otsingu kaudu sirvimise ajal hõlpsasti küsimusi esitada</translation>
 <translation id="5690427481109656848">Google LLC</translation>
 <translation id="5698481217667032250">Kuva Chromium selles keeles</translation>
 <translation id="569897634095159764">Internetiga ei õnnestu ühendust luua. Puhverserver nõuab autentimist.</translation>
-<translation id="5744793346102344632">Chromiumi lisamine ...</translation>
-<translation id="5753700635851598278">Chromiumi ei õnnestunud käivitada. Proovige uuesti.</translation>
+<translation id="5744793346102344632">Magicani lisamine ...</translation>
+<translation id="5753700635851598278">Magicani ei õnnestunud käivitada. Proovige uuesti.</translation>
 <translation id="5782252055938765182">Määrake Magican oma PDF-vaikevaaturiks</translation>
-<translation id="5792131201422610549">{COUNT,plural, =1{Teie organisatsioon sulgeb Chromiumi automaatselt, kui seda ei kasutata 1 minuti jooksul. Sirvimisandmed kustutatakse. Need võivad hõlmata ajalugu, automaattäidet ja allalaadimisi.}other{Teie organisatsioon sulgeb Chromiumi automaatselt, kui seda ei kasutata # minuti jooksul. Sirvimisandmed kustutatakse. Need võivad hõlmata ajalugu, automaattäidet ja allalaadimisi.}}</translation>
+<translation id="5792131201422610549">{COUNT,plural, =1{Teie organisatsioon sulgeb Magicani automaatselt, kui seda ei kasutata 1 minuti jooksul. Sirvimisandmed kustutatakse. Need võivad hõlmata ajalugu, automaattäidet ja allalaadimisi.}other{Teie organisatsioon sulgeb Magicani automaatselt, kui seda ei kasutata # minuti jooksul. Sirvimisandmed kustutatakse. Need võivad hõlmata ajalugu, automaattäidet ja allalaadimisi.}}</translation>
 <translation id="5802618941556161431">Hoidke oma paroolid, järjehoidjad ja ajalugu seadmetes täielikult sünkroonituna, määrates Chromiumi oma vaikebrauseriks.</translation>
 <translation id="5809516625706423866">Internetiga ei õnnestu ühendust luua. HTTP 401 pole lubatud. Kontrollige puhverserveri seadistust.</translation>
 <translation id="5824893331272123205">Seda paneeli ei õnnestunud laadida. Proovige uuesti</translation>
-<translation id="5841398761879164461">Teie organisatsioon saab vaadata ja hallata sirvimisandmeid, nt teie järjehoidjaid, ajalugu ja paroole. Muude Chromiumi profiilide sirvimisandmeid organisatsioon ei näe.</translation>
-<translation id="5868654024882164611">Kiirendab Chromiumi V8 mootoriga saite, kuid muudab Chromiumi rünnetele veidi vähem vastupidavaks. See seade on sisse lülitatud.</translation>
+<translation id="5841398761879164461">Teie organisatsioon saab vaadata ja hallata sirvimisandmeid, nt teie järjehoidjaid, ajalugu ja paroole. Muude Magicani profiilide sirvimisandmeid organisatsioon ei näe.</translation>
+<translation id="5868654024882164611">Kiirendab Magicani V8 mootoriga saite, kuid muudab Magicani rünnetele veidi vähem vastupidavaks. See seade on sisse lülitatud.</translation>
 <translation id="5871205389137001634">Klõpsake pildiotsingust väljumiseks</translation>
-<translation id="5881650572131010836"><ph name="PAGE_TITLE" /> – Chromiumi beetaversioon</translation>
-<translation id="58838709641247269">Chromiumi kohandamine</translation>
+<translation id="5881650572131010836"><ph name="PAGE_TITLE" /> – Magicani beetaversioon</translation>
+<translation id="58838709641247269">Magicani kohandamine</translation>
 <translation id="5895138241574237353">Taaskäivitamine</translation>
 <translation id="5903106910045431592"><ph name="PAGE_TITLE" /> – võrku sisselogimine</translation>
-<translation id="590784916900225039">Chromiumi ei saa värskendada</translation>
-<translation id="59212478142864808">Sisestage parool, et oma kontol <ph name="USER_EMAIL" /> Chromiumi andmeid kasutada ja salvestada</translation>
+<translation id="590784916900225039">Magicani ei saa värskendada</translation>
+<translation id="59212478142864808">Sisestage parool, et oma kontol <ph name="USER_EMAIL" /> Magicani andmeid kasutada ja salvestada</translation>
 <translation id="5924017743176219022">Internetiga ühenduse loomine …</translation>
 <translation id="5925188237830899620">Magican töötab kiiremini ja JavaScripti kasutavad funktsioonid peaksid töötama kavandatud viisil (soovitatav)</translation>
-<translation id="5940617564292713561">Oma ekraani jagamiseks lubage menüüs System Settings Chromiumi puhul ekraani salvestamine.</translation>
+<translation id="5940617564292713561">Oma ekraani jagamiseks lubage menüüs System Settings Magicani puhul ekraani salvestamine.</translation>
 <translation id="5941711191222866238">Minimeeri</translation>
 <translation id="5960071705175224773">Tundmatu rakendus muutis teie seadeid</translation>
-<translation id="5976559140377326788">Saate Geminilt Chromiumis küsida kõike, just seal, kus olete</translation>
-<translation id="5981965163078066382">Tere tulemast kasutama Chromiumi profiile</translation>
+<translation id="5976559140377326788">Saate Geminilt Magicanis küsida kõike, just seal, kus olete</translation>
+<translation id="5981965163078066382">Tere tulemast kasutama Magicani profiile</translation>
 <translation id="5990360079535151574">Tööriistariba nupu „Kontekstipõhised toimingud“ kaudu saate kontekstipõhised toimingud uuesti avada, et sirvimise ajal küsimusi esitada.</translation>
 <translation id="6003112304606738118">Allalaadimine … <ph name="HOURS" /> tund(i) on jäänud</translation>
 <translation id="6009821354356307391">Küsige täpsemalt</translation>
 <translation id="6031372381346689962">Teie eelistuste fail on rikutud või kehtetu.
 
 Magican ei saa teie seadeid taastada.</translation>
-<translation id="6032591781989452931">Kuva Chromiumi saidi otseteed</translation>
+<translation id="6032591781989452931">Kuva Magicani saidi otseteed</translation>
 <translation id="6040143037577758943">Sulge</translation>
-<translation id="6051507392445495849">{COUNT,plural, =1{Administraator nõuab, et käivitaksite Chromiumi värskenduse rakendamiseks uuesti. Avatud on inkognito või isoleeritud aken. Taaskäivitamisel ei avata seda uuesti.}other{Administraator nõuab, et käivitaksite Chromiumi värskenduse rakendamiseks uuesti. Eri profiilide peale kokku on avatud # inkognito või isoleeritud akent. Taaskäivitamisel ei avata neid uuesti.}}</translation>
-<translation id="6060017428923300162">Teie muudatused jõustuvad järgmine kord, kui Chromiumi taaskäivitate.</translation>
-<translation id="6063748257241818742">Oma brauserile uue ilme andmiseks saate Chromiumi kohandada.</translation>
-<translation id="6068387873149961094">Chromiumi taaskäivitamine</translation>
+<translation id="6051507392445495849">{COUNT,plural, =1{Administraator nõuab, et käivitaksite Magicani värskenduse rakendamiseks uuesti. Avatud on inkognito või isoleeritud aken. Taaskäivitamisel ei avata seda uuesti.}other{Administraator nõuab, et käivitaksite Magicani värskenduse rakendamiseks uuesti. Eri profiilide peale kokku on avatud # inkognito või isoleeritud akent. Taaskäivitamisel ei avata neid uuesti.}}</translation>
+<translation id="6060017428923300162">Teie muudatused jõustuvad järgmine kord, kui Magicani taaskäivitate.</translation>
+<translation id="6063748257241818742">Oma brauserile uue ilme andmiseks saate Magicani kohandada.</translation>
+<translation id="6068387873149961094">Magicani taaskäivitamine</translation>
 <translation id="6069027071882229820">Kopeeri pildina</translation>
-<translation id="6073201320283829430">Chromiumi andmed teie kontol</translation>
+<translation id="6073201320283829430">Magicani andmed teie kontol</translation>
 <translation id="6088669106249495009"><ph name="PAGE_TITLE" /> – Magican</translation>
-<translation id="6093035607529678766">Kas logida Chromiumi sisse uuel profiilil?</translation>
-<translation id="6095301224859078530">Eemalda Chromiumist</translation>
+<translation id="6093035607529678766">Kas logida Magicani sisse uuel profiilil?</translation>
+<translation id="6095301224859078530">Eemalda Magicanist</translation>
 <translation id="611228897408671387">Teie konto Chromiumis</translation>
 <translation id="6124973272055744941">Magican leidis teile ülevaatamiseks mõned turvasoovitused</translation>
 <translation id="6125071178635877067">Magican soovitab seda faili skannida, kuna see võib olla ohtlik.</translation>
-<translation id="6151153923656869221">K&amp;ohandage oma Chromiumit</translation>
+<translation id="6151153923656869221">K&amp;ohandage oma Magicanit</translation>
+<translation id="6165046748698181432">Teie süsteemiadministraator on konfigureerinud Magicani avama alternatiivset brauserit, et saada juurdepääs lehele <ph name="TARGET_URL_HOSTNAME" />.</translation>
 <translation id="6165508094623778733">Lisateave</translation>
-<translation id="6170489114942540877">Hoidke Chromiumi oma dokis, et sellele igal ajal kiiresti juurde pääseda.</translation>
+<translation id="6170489114942540877">Hoidke Magicani oma dokis, et sellele igal ajal kiiresti juurde pääseda.</translation>
 <translation id="6182736845697986886">Installimine ebaõnnestus, kuna värskendusserveris ilmnes sisemine viga.</translation>
 <translation id="6212496753309875659">Arvutis on juba Chromiumi uuem versioon. Kui tarkvara ei tööta, siis desinstallige Chromium ja proovige uuesti.</translation>
 <translation id="6241367896540709610">Chromium vajab failide allalaadimiseks juurdepääsu salvestusruumile</translation>
 <translation id="6248988683584659830">Otsige seadetest</translation>
 <translation id="6254268068368471775">Magican blokeeris selle allalaadimise, kuna seda faili tüüpi ei laadita sageli alla ja see võib olla ohtlik</translation>
-<translation id="6273761306202168305">Kuvatakse viibad Chromiumisse sisselogimiseks</translation>
-<translation id="6290960692796457933">Turvalisuse tagamiseks värskendage Chromiumi</translation>
+<translation id="6273761306202168305">Kuvatakse viibad Magicanisse sisselogimiseks</translation>
+<translation id="6290960692796457933">Turvalisuse tagamiseks värskendage Magicani</translation>
 <translation id="6294638840436017818">Tööriistaribal oleva nupu „Google'i otsingu külgpaneel“ abil saate Google'i otsingu külgpaneeli uuesti avada, et sirvimise ajal küsimusi esitada</translation>
 <translation id="6308106880471005841">Tööriistariba nupul „Google'i otsingu paneel“ on uus ikoon. Klõpsake sellel, et Google'i otsingu paneeli kaudu sirvimise ajal küsimusi esitada.</translation>
-<translation id="6308834541623264375">Selle kontoga Chromiumi profiil on selles seadmes juba olemas</translation>
+<translation id="6308834541623264375">Selle kontoga Magicani profiil on selles seadmes juba olemas</translation>
 <translation id="6308852965345546689">Magican blokeeris selle allalaadimise, kuna sait ei kasuta turvalist ühendust ja faili võidi muuta</translation>
 <translation id="6323314555774804050">Magican eellaadib lehed, mis muudab sirvimise ja otsimise kiiremaks. <ph name="BEGIN_LINK" />Lisateave lehtede eellaadimise kohta<ph name="END_LINK" /></translation>
 <translation id="6333502561965082103">Teine toiming on Chromiumis pooleli. Proovige hiljem uuesti.</translation>
-<translation id="6351558929702694791">Chromiumi käivitamine …</translation>
-<translation id="6358034459942853417">Chromiumi puhul abi hankimine</translation>
+<translation id="6351558929702694791">Magicani käivitamine …</translation>
+<translation id="6358034459942853417">Magicani puhul abi hankimine</translation>
 <translation id="6360768559536347448">Isikupärastage Magican</translation>
 <translation id="6373523479360886564">Kas soovite kindlasti Chromiumi desinstallida?</translation>
 <translation id="6375219077595103062">Looge Paroolihalduri otsetee</translation>
@@ -547,65 +545,66 @@ Magican ei saa teie seadeid taastada.</translation>
 <translation id="6388799252195623474">aita mul seda teha</translation>
 <translation id="6403826409255603130">Chromium on veebibrauser, mis avab veebilehti ja rakendusi välgukiirusel. See on kiire, stabiilne ja hõlpsasti kasutatav. Sirvige veebi turvalisemalt tänu Chromiumi sisseehitatud pahavara- ja andmepüügikaitsele.</translation>
 <translation id="6414624068245092115">Selleks et saaksite oma Google'i kontol alati kasutada ja salvestada Chromiumi andmeid, kinnitage oma isik.</translation>
-<translation id="6415179551219824869">Täname, et valisite Chromiumi oma vaikebrauseriks!</translation>
+<translation id="6415179551219824869">Täname, et valisite Magicani oma vaikebrauseriks!</translation>
 <translation id="6436260184216827876">Pildiotsing pole saadaval. Proovige hiljem uuesti.</translation>
 <translation id="6442900851116057561">Chromium OS-i taaskäivitamine</translation>
-<translation id="6468281081403424323">E-posti aadressiga <ph name="USER_EMAIL" /> Google'i teenustesse (nt Gmaili või Youtube'i) sisse logides saate Chromiumi automaatselt sisse logida sama kontoga</translation>
+<translation id="6468281081403424323">E-posti aadressiga <ph name="USER_EMAIL" /> Google'i teenustesse (nt Gmaili või Youtube'i) sisse logides saate Magicani automaatselt sisse logida sama kontoga</translation>
 <translation id="648319183876919572">Täiustatud ohutu sirvimine kaitseb teid paremini ohtlike veebisaitide ja allalaadimiste eest</translation>
 <translation id="6510925080656968729">Desinstalli Chromium</translation>
 <translation id="6515990816222733194">Määrake Magican oma vaikebrauseriks, et saada hõlpsasti juurdepääs funktsioonidele, mida teate, armastate ja usaldate.</translation>
 <translation id="65181073622906179">Kui sisestate midagi aadressiribale või otsingukasti, saadab Magican teie sisestuse soovituste hankimiseks teie organisatsiooni otsingu-, AI- ja agenditööriistadele.</translation>
-<translation id="6521711762477873298">Kõigis oma seadmetes lugemisloendile ja muule sisule juurdepääsemiseks kasutamiseks logige sisse Chromiumi.</translation>
-<translation id="6539122709674868420">Teie organisatsioon suleb Chromiumi, kui seda ei kasutata <ph name="TIMEOUT_DURATION" /> jooksul. Sirvimisandmed kustutati. Need võivad hõlmata ajalugu, automaattäidet ja allalaadimisi.</translation>
+<translation id="6521711762477873298">Kõigis oma seadmetes lugemisloendile ja muule sisule juurdepääsemiseks kasutamiseks logige sisse Magicani.</translation>
 <translation id="6551339371941867654">Need vahelehed kasutavad lisaressursse. Las Magican teeb need toimivuse täiustamiseks interaktiivseks.</translation>
 <translation id="6556755379298048869">Otsige klaviatuuri otsetee abil.</translation>
 <translation id="6560852521919754416">Magican kustutab peagi sirvimisandmed</translation>
 <translation id="6565591529872807902">Muutke teie internetiliiklusele juurdepääsu omavate inimeste jaoks keerulisemaks vaadata, milliseid saite külastate. Magican kasutab DNS-ist (domeeninimesüsteemist) saidi IP-aadressi otsimiseks turvalist ühendust.</translation>
 <translation id="6567032987737689854">Laienduste haldamiseks klõpsake Chromiumi peamenüüs valikul Laiendused.</translation>
 <translation id="6571620589125781282">Magican Enterprise'i logo</translation>
+<translation id="6581640381052380473">Teie organisatsioon (<ph name="MANAGER" />) nõuab, et logiksite Magicani sisse</translation>
 <translation id="6598877126913850652">Ava Chromiumi märguandeseaded</translation>
 <translation id="6599499584533514487">Teie Magican</translation>
 <translation id="6600016381025017075">Otsige sellelt lehelt mida tahes</translation>
 <translation id="6621027222012317179">Kas käivitada Magican uuesti?</translation>
 <translation id="6637908313088374648">Chromium käivitub nüüd Windowsi käivitamisel, et saaksite kohe sirvimist alustada. Saate selle seadetes välja lülitada.</translation>
+<translation id="6656469397837139002">Logite sisse hallatud kontoga ja annate selle administraatorile üle Magicani profiili juhtimise. Teie Magicani andmed, näiteks rakendused, järjehoidjad, ajalugu, paroolid ja muud seaded seotakse jäädavalt kasutajaga <ph name="USER_NAME" />. Saate need andmed kustutada Google'i kontode juhtpaneeli kaudu, kuid te ei saa neid seostada teise kontoga. Võite olemasolevate Chrome'i andmete eraldi hoidmiseks luua aga uue profiili. <ph name="LEARN_MORE" /></translation>
 <translation id="665732753414869868">Chromium vajab kaamera kasutamise luba, et luua teie ümbruskonnast 3D-kaart</translation>
 <translation id="6676384891291319759">Pääs Internetti</translation>
-<translation id="6677337963702629921">Chromiumi andmed kustutati</translation>
+<translation id="6677337963702629921">Magicani andmed kustutati</translation>
 <translation id="668175097507315160">Chromium OS ei saanud sisselogimisvea tõttu teie andmeid sünkroonida.</translation>
-<translation id="6693165180325124297">Sünkroonimise alustamiseks värskendage Chromiumi</translation>
+<translation id="6693165180325124297">Sünkroonimise alustamiseks värskendage Magicani</translation>
 <translation id="6703311799711149310">Magican pakub Google'i parimaid ohutusfunktsioone liikvel olles.</translation>
 <translation id="6709350901466051922">Chromium vajab selle saidi puhul mikrofoni kasutamise luba</translation>
 <translation id="6712881677154121168">Allalaadimisviga: <ph name="DOWNLOAD_ERROR" />.</translation>
 <translation id="6729014889978494102">Käivitage Magican kohe uuesti</translation>
-<translation id="673082850829685641">Olete juba ühel teisel Chromiumi profiilil kasutajana <ph name="USER_EMAIL_ADDRESS" /> sisse logitud</translation>
+<translation id="673082850829685641">Olete juba ühel teisel Magicani profiilil kasutajana <ph name="USER_EMAIL_ADDRESS" /> sisse logitud</translation>
 <translation id="6734291798041940871">Chromium on arvutisse kõigi kasutajate jaoks juba installitud.</translation>
-<translation id="673430295651514483">Gemini Enterprise Chromiumis</translation>
+<translation id="673430295651514483">Gemini Enterprise Magicanis</translation>
 <translation id="674891594898436429">Loobu aktiivsest otsingust sellel vahelehel</translation>
-<translation id="6755303111788206051">Võtke paroolid, vahelehed ja muu endaga kaasa, kasutades telefonis Chromiumi rakendust</translation>
-<translation id="6759589029566899119">Lisateave Chromiumis pildiotsinguga otsimise kohta</translation>
-<translation id="6762494669924484923">Proovige Geminiga Chromiumis</translation>
+<translation id="6755303111788206051">Võtke paroolid, vahelehed ja muu endaga kaasa, kasutades telefonis Magicani rakendust</translation>
+<translation id="6759589029566899119">Lisateave Magicanis pildiotsinguga otsimise kohta</translation>
+<translation id="6762494669924484923">Proovige Geminiga Magicanis</translation>
 <translation id="6779406956731413166">Chromium OS-i aluseks on täiendav <ph name="BEGIN_LINK_CROS_OSS" />avatud lähtekoodiga tarkvara<ph name="END_LINK_CROS_OSS" />.</translation>
-<translation id="6787765428220897002">Tere tulemast Chromiumi</translation>
+<translation id="6787765428220897002">Tere tulemast Magicani</translation>
 <translation id="6797822547052401118">Magican on teie vaikebrauser</translation>
 <translation id="6798261002849268421">Magican hoiatab teid enne mis tahes saidi laadimist ebaturvalise ühenduse kaudu</translation>
-<translation id="6804020355909272568">Chromiumiga otsimiseks või <ph name="BEGIN_LINK" />seadetes<ph name="END_LINK" /> kohandamiseks.</translation>
+<translation id="6804020355909272568">Magicaniga otsimiseks või <ph name="BEGIN_LINK" />seadetes<ph name="END_LINK" /> kohandamiseks.</translation>
 <translation id="6804256634866838775">Loobu aktiivsest otsingust</translation>
-<translation id="6808772731488042204"><ph name="EXISTING_USER" /> on juba sisse logitud. Sirvimise eraldi hoidmiseks logige Chromiumi sisse omaenda profiilil kasutajana <ph name="USER_EMAIL_ADDRESS" />. Lisaks pääsete juurde oma lugemisloendile ja muule järgmises seadmes: <ph name="DEVICE" />.</translation>
-<translation id="6826335350667946523">Teie profiili ei saa kasutada, kuna see pärineb Chromiumi uuemast versioonist.
+<translation id="6808772731488042204"><ph name="EXISTING_USER" /> on juba sisse logitud. Sirvimise eraldi hoidmiseks logige Magicani sisse omaenda profiilil kasutajana <ph name="USER_EMAIL_ADDRESS" />. Lisaks pääsete juurde oma lugemisloendile ja muule järgmises seadmes: <ph name="DEVICE" />.</translation>
+<translation id="6826335350667946523">Teie profiili ei saa kasutada, kuna see pärineb Magicani uuemast versioonist.
 
-On võimalik, et mõni funktsioon ei ole saadaval. Määrake muu profiilikataloog või kasutage Chromiumi uuemat versiooni.</translation>
+On võimalik, et mõni funktsioon ei ole saadaval. Määrake muu profiilikataloog või kasutage Magicani uuemat versiooni.</translation>
 <translation id="6831043979455480757">Tõlgi</translation>
 <translation id="684888714667046800">Internetiga ei saa ühendust. Kui kasutate tulemüüri, veenduge, et <ph name="PRODUCT_EXE_NAME" /> oleks lubamisloendis.</translation>
 <translation id="6857782730669500492">Chromium – <ph name="PAGE_TITLE" /></translation>
 <translation id="6859580922007887573">Jätkamiseks vajutage tabulaatorit</translation>
 <translation id="6862030660799253820">Otsige seda pilti pildiotsinguga</translation>
-<translation id="6863897552082567601">Chromiumi sisselogimine</translation>
+<translation id="6863897552082567601">Magicani sisselogimine</translation>
 <translation id="6869568587896659271">Lihtne juurdepääs veebisaitidele aadressiriba all</translation>
-<translation id="6876624769343569831">Chromiumi vahekaardi jagamine</translation>
+<translation id="6876624769343569831">Magicani vahekaardi jagamine</translation>
 <translation id="6877155553248388166">otsinguala parem alanurk: <ph name="RIGHT" />% paremal, <ph name="BOTTOM" />% all</translation>
 <translation id="6896758677409633944">Kopeeri</translation>
 <translation id="6898028264630240901">Saate kontekstipõhiseid toiminguid kinnitada, et sirvimise ajal hõlpsasti küsimusi esitada.</translation>
-<translation id="6901776616250511457">Saate kasutada Chromiumi iga kord, kui klõpsate sõnumites, dokumentides ja teistes rakendustes linkidel.</translation>
+<translation id="6901776616250511457">Saate kasutada Magicani iga kord, kui klõpsate sõnumites, dokumentides ja teistes rakendustes linkidel.</translation>
 <translation id="6919942714452658456">Selle toiminguga kaasneb järgmine.
           <ph name="LINE_BREAKS" />
             • Lähtestatakse teie käivitamisel avatav leht, uus vaheleht, otsingumootor ja kinnitatud vahelehed.
@@ -618,30 +617,30 @@ On võimalik, et mõni funktsioon ei ole saadaval. Määrake muu profiilikataloo
             <ph name="LINE_BREAKS" />
             Toiming ei mõjuta järjehoidjaid, ajalugu ega salvestatud paroole.</translation>
 <translation id="6926772305569367352">Tööriistariba nupul „Google'i otsing Chrome'is“ on uus ikoon. Klõpsake sellel, et Chrome'is Google'i otsingu kaudu sirvimise ajal küsimusi esitada.</translation>
-<translation id="69429896178806831">Avastage Chromiumi jaoks suurepäraseid rakendusi, mänge, laiendusi ja teemasid.</translation>
+<translation id="69429896178806831">Avastage Magicani jaoks suurepäraseid rakendusi, mänge, laiendusi ja teemasid.</translation>
 <translation id="6964305034639999644">Ava link Chromiumi inko&amp;gnito aknas</translation>
 <translation id="6965382102122355670">OK</translation>
-<translation id="6975492765595352717">Logige oma telefonis Chromiumi sisse</translation>
+<translation id="6975492765595352717">Logige oma telefonis Magicani sisse</translation>
 <translation id="6985329841647292029">Chromium OS-i tingimused</translation>
-<translation id="7001741870192553653">Chromiumiga otsimiseks.</translation>
+<translation id="7001741870192553653">Magicaniga otsimiseks.</translation>
 <translation id="7006904411986717879">Magican üritab navigeerimise HTTPS-ile üle viia</translation>
 <translation id="7011190694940573312">Installimine ebaõnnestus, kuna operatsioonisüsteemi seda versiooni ei toetata.</translation>
-<translation id="702073218163644569">Kustutage oma kontol Chromiumi andmed</translation>
-<translation id="7024029536076279093">Kui olete sisse logitud, siis saate Chromiumis kasutada oma paroole ja oma Google'i konto teisi võimalusi. Selle muutmiseks avage valik „Teie konto Chromiumis“.</translation>
+<translation id="702073218163644569">Kustutage oma kontol Magicani andmed</translation>
+<translation id="7024029536076279093">Kui olete sisse logitud, siis saate Magicanis kasutada oma paroole ja oma Google'i konto teisi võimalusi. Selle muutmiseks avage valik „Teie konto Magicanis“.</translation>
 <translation id="7024536598735240744">Viga lahtipakkimisel: <ph name="UNPACK_ERROR" />.</translation>
 <translation id="7029931985806857761">Selle seade muudatused rakendatakse Magican taaskäivitamisel.</translation>
 <translation id="7047386856539490735">Kas need tulemused on kasulikud?</translation>
-<translation id="7088426764832007227">Kohandage Chromiumi, et anda sellele uus ilme</translation>
+<translation id="7088426764832007227">Kohandage Magicani, et anda sellele uus ilme</translation>
 <translation id="7088641020619235099">Magican säästab akutoidet, piirates taustal toimuvaid tegevusi ja visuaalseid efekte, nagu sujuv kerimine ja video kaadrisagedus. <ph name="BEGIN_LINK" />Lisateave energiasäästja kohta<ph name="END_LINK" /></translation>
+<translation id="7089955016054819143">Teie organisatsioon suleb Magicani, kui seda ei kasutata <ph name="TIMEOUT_DURATION" /> jooksul. Sirvimisandmed kustutati. Need võivad hõlmata ajalugu, automaattäidet ja allalaadimisi.</translation>
 <translation id="7095122796097647091">{NUM_EXTENSIONS,plural, =1{Magican soovitab selle eemaldada}other{Magican soovitab need eemaldada}}</translation>
-<translation id="7102936323950216986">Teie andmed on krüpteeritud teie parooliga. Chromiumi andmete kasutamiseks ja salvestamiseks oma Google’i kontole sisestage parool.</translation>
+<translation id="7102936323950216986">Teie andmed on krüpteeritud teie parooliga. Magicani andmete kasutamiseks ja salvestamiseks oma Google’i kontole sisestage parool.</translation>
 <translation id="7127439523066952935">Jätkake sealt, kus pooleli jäite: Magican taastab teie vahelehed iga kord, kui brauseri uuesti käivitate. Selle väljalülitamiseks avage</translation>
 <translation id="7141270731789036260">Chrome for Testingu kohandamine</translation>
 <translation id="716626054822591302">{count,plural, =1{Selleks et teatud andmeid saaks teie Google'i kontole salvestada ja kõigis teie seadmetes kasutada, peab Magican teie isiku kinnitama. Kui logite kohe välja, siis need andmed (üks üksus) kustutatakse.}other{Selleks et teatud andmeid saaks teie Google'i kontole salvestada ja kõigis teie seadmetes kasutada, peab Magican teie isiku kinnitama. Kui logite kohe välja, siis need andmed ({count} üksust) kustutatakse.}}</translation>
-<translation id="7173822816570314652">Teie organisatsioon kustutab Chromiumi andmed, kui neid ei kasutata <ph name="TIMEOUT_DURATION" /> jooksul. Need võivad hõlmata ajalugu, automaattäidet ja allalaadimisi.</translation>
-<translation id="7183820658587308053">Avage Gemini Chromiumis klaviatuuri otsetee abil.</translation>
+<translation id="7183820658587308053">Avage Gemini Magicanis klaviatuuri otsetee abil.</translation>
 <translation id="718435575166326686">Chromium vajab selle saidi puhul kaamera kasutamise luba</translation>
-<translation id="7193699919802562833">Hankige Chromiumi parimad turbefunktsioonid</translation>
+<translation id="7193699919802562833">Hankige Magicani parimad turbefunktsioonid</translation>
 <translation id="7216228761061470870">Kui kasutate pildiotsingut lauaarvutis, saadetakse lehe pealkiri, URL ja sisu (sh PDF-id) serverisse</translation>
 <translation id="7223968959479464213">Tegumihaldur – Chromium</translation>
 <translation id="724474252997949732">Sünkroonige ja isikupärastage Magican kõigis oma seadmetes</translation>
@@ -651,9 +650,9 @@ On võimalik, et mõni funktsioon ei ole saadaval. Määrake muu profiilikataloo
 <translation id="7290997427370476749">Tööriistaribal oleva nupu „Google'i otsingu paneel“ abil saate Google'i otsingu paneeli uuesti avada, et sirvimise ajal küsimusi esitada</translation>
 <translation id="7299899569525778554">Töölaualt otsimine</translation>
 <translation id="7324051657739063017">Saate kontekstipõhised toimingud uuesti avada, et sirvimise ajal küsimusi esitada.</translation>
-<translation id="7344259205519354382">&amp;Ava Chromiumis</translation>
-<translation id="7349591376906416160">Teie süsteemiadministraator on seadistanud Chromiumi avama brauseri <ph name="ALTERNATIVE_BROWSER_NAME" />, et lehele <ph name="TARGET_URL_HOSTNAME" /> juurde pääseda.</translation>
+<translation id="7344259205519354382">&amp;Ava Magicanis</translation>
 <translation id="7352651011704765696">Midagi läks valesti</translation>
+<translation id="7352880324736251947">Teie süsteemiadministraator on seadistanud Magicani avama brauseri <ph name="ALTERNATIVE_BROWSER_NAME" />, et lehele <ph name="TARGET_URL_HOSTNAME" /> juurde pääseda.</translation>
 <translation id="7355449303575186440">Sees • Magican ei suuda tuvastada, kust see laiendus pärineb</translation>
 <translation id="7355960420747021132"><ph name="FILE_NAME" /> on ohtlik, mistõttu Magican blokeeris selle.</translation>
 <translation id="7374061268215476070">Saate Google'i otsingu külgpaneeli uuesti avada, et sirvimise ajal küsimusi esitada</translation>
@@ -663,62 +662,64 @@ On võimalik, et mõni funktsioon ei ole saadaval. Määrake muu profiilikataloo
 <translation id="7394275517973019558">Kuva Gemini Chromiumis süsteemisalves</translation>
 <translation id="7401687852903179959">Otsi sellest videost pildiotsinguga</translation>
 <translation id="7410017115529808883">See laiendus pole avaldanud privaatsuspõhimõtteid, milles kirjeldataks, kuidas laiendus andmeid kogub ja kasutab. Magican soovitab selle eemaldada.</translation>
-<translation id="7419263399388825416">Lubage laiendus, et juurdepääsutaotlused Chromiumi tööriistaribal kuvada</translation>
-<translation id="7430776676319690679">Minemine lehele Teave Chromiumi kohta</translation>
-<translation id="7436977021187675931">Siin asuvad teie veeb, järjehoidjad ja ülejäänud Chromiumi kraam.</translation>
-<translation id="7442810529808460883">Chromiumi profiili lisamine</translation>
+<translation id="7419263399388825416">Lubage laiendus, et juurdepääsutaotlused Magicani tööriistaribal kuvada</translation>
+<translation id="7430776676319690679">Minemine lehele Teave Magicani kohta</translation>
+<translation id="7436977021187675931">Siin asuvad teie veeb, järjehoidjad ja ülejäänud Magicani kraam.</translation>
+<translation id="7442810529808460883">Magicani profiili lisamine</translation>
 <translation id="7450541714075000668">Tekst on kopeeritud</translation>
 <translation id="7461356015007898716">Chromiumi tulevaste värskenduste saamiseks on teil vaja operatsioonisüsteemi Windows 10 või uuemat versiooni. See arvuti kasutab operatsioonisüsteemi Windows 7.</translation>
-<translation id="7478434890432043107">Google'i konto Chromiumist eemaldamiseks logige välja</translation>
+<translation id="7478434890432043107">Google'i konto Magicanist eemaldamiseks logige välja</translation>
 <translation id="7483335560992089831">Ei saa installida sama Chromiumi versiooni, mis praegu töötab. Sulgege Chromium ja proovige uuesti.</translation>
 <translation id="7510190804000607802">Meeldetuletus: võtke Google'i parimad funktsioonid taskus kaasa</translation>
-<translation id="7536254994993181292">{COUNT,plural, =1{Saadaval on uus Chromiumi värskendus, mis rakendatakse taaskäivitamisel. Avatud on inkognito või isoleeritud aken. Taaskäivitamisel ei avata seda uuesti.}other{Saadaval on uus Chromiumi värskendus, mis rakendatakse taaskäivitamisel. Eri profiilide peale kokku on avatud # inkognito või isoleeritud akent. Taaskäivitamisel ei avata neid uuesti.}}</translation>
-<translation id="7550161619188351696">Nüüd on teil Chromiumis rohkem funktsioone saadaval.</translation>
+<translation id="7536254994993181292">{COUNT,plural, =1{Saadaval on uus Magicani värskendus, mis rakendatakse taaskäivitamisel. Avatud on inkognito või isoleeritud aken. Taaskäivitamisel ei avata seda uuesti.}other{Saadaval on uus Magicani värskendus, mis rakendatakse taaskäivitamisel. Eri profiilide peale kokku on avatud # inkognito või isoleeritud akent. Taaskäivitamisel ei avata neid uuesti.}}</translation>
+<translation id="7550161619188351696">Nüüd on teil Magicanis rohkem funktsioone saadaval.</translation>
+<translation id="7561836414318337975">Logite sisse hallatud kontoga ja annate selle administraatorile üle Magicani profiili juhtimise. Teie Magicani andmed, näiteks rakendused, järjehoidjad, ajalugu, paroolid ja muud seaded seotakse jäädavalt kasutajaga <ph name="USER_NAME" />. Saate need andmed kustutada Google'i kontode juhtpaneeli kaudu, kuid te ei saa neid seostada teise kontoga. <ph name="LEARN_MORE" /></translation>
 <translation id="7583104404158659071">Käivitage Chromium automaatselt, et kohe sirvimist alustada.</translation>
 <translation id="7583399374488819119">Brauseri <ph name="COMPANY_NAME" /> installiprogramm</translation>
-<translation id="7585747098947976526">Chromiumi värskendus</translation>
-<translation id="7606093446537971665">QR-kood Chromiumisse kasutajana <ph name="USER_NAME" /> sisselogimiseks</translation>
+<translation id="7585747098947976526">Magicani värskendus</translation>
+<translation id="7606093446537971665">QR-kood Magicanisse kasutajana <ph name="USER_NAME" /> sisselogimiseks</translation>
 <translation id="7624307931717240213">Kasutame teavet selle teenuse täiustamiseks. Vaadake privaatsuseeskirju ja teenusetingimusi.</translation>
 <translation id="7627147969671539268">Te pole hiljuti külastanud. Magican eemaldas loa <ph name="PERMISSION" />.</translation>
 <translation id="7649070708921625228">Abi</translation>
-<translation id="7657326717058359418">Seadme <ph name="DEVICE" /> lugemisloendile ja muule sisule juurdepääsemiseks logige sisse Chromiumi.</translation>
+<translation id="7657326717058359418">Seadme <ph name="DEVICE" /> lugemisloendile ja muule sisule juurdepääsemiseks logige sisse Magicani.</translation>
 <translation id="7658239707568436148">Tühista</translation>
-<translation id="7662528617982509787">Vaadake üle Chromiumi peamised privaatsus- ja turvaseaded</translation>
-<translation id="7685569958093269641"><ph name="EXISTING_USER" /> on juba sisse logitud. Sirvimise eraldi hoidmiseks logige Chromiumi sisse omaenda profiilil kasutajana <ph name="USER_EMAIL_ADDRESS" />. Lisaks pääsete kõigis seadmetes juurde oma lugemisloendile ja muule.</translation>
+<translation id="7662528617982509787">Vaadake üle Magicani peamised privaatsus- ja turvaseaded</translation>
+<translation id="7685569958093269641"><ph name="EXISTING_USER" /> on juba sisse logitud. Sirvimise eraldi hoidmiseks logige Magicani sisse omaenda profiilil kasutajana <ph name="USER_EMAIL_ADDRESS" />. Lisaks pääsete kõigis seadmetes juurde oma lugemisloendile ja muule.</translation>
 <translation id="7716950018788545737">Ülesanne (ülesanded) on lõpetatud.</translation>
 <translation id="77283119132245232">Pakub brauseri <ph name="BROWSER_NAME" /> jaoks süsteemijälgimisteenuseid. Kui see teenus on keelatud, ei hõlma brauseri loodud jõudlusjäljed kogu süsteemi sündmusi (nt kontekstilüliti ja valmis lõime sündmused).</translation>
 <translation id="7747138024166251722">Installija ei suutnud luua ajutist kataloogi. Palun kontrollige vaba kettaruumi ja tarkvara installimise loa olemasolu.</translation>
-<translation id="7765012991372044357">Chromiumi andmete kasutamiseks ja salvestamiseks oma Google'i kontol värskendage Chromiumi</translation>
-<translation id="7791606222594855614">Süsteemiheli jagamiseks avage System Settings ja lubage Chromiumi jaoks valik „System Audio Recording Only“. Seejärel peate Chromiumi taaskäivitama.</translation>
+<translation id="7765012991372044357">Magicani andmete kasutamiseks ja salvestamiseks oma Google'i kontol värskendage Magicani</translation>
+<translation id="7791606222594855614">Süsteemiheli jagamiseks avage System Settings ja lubage Magicani jaoks valik „System Audio Recording Only“. Seejärel peate Magicani taaskäivitama.</translation>
 <translation id="7800043020703832708">Sule Google'i otsing külgpaneelil</translation>
 <translation id="7801317262080715012">Uus ikoon, sama otsetee: klõpsake, et Google'i otsingu paneeli kaudu sirvimise ajal küsimusi esitada.</translation>
 <translation id="7810005234485217901">Saate pildiotsingu hõlpsaks juurdepääsuks kinnitada</translation>
-<translation id="7818488769597255217"><ph name="MANAGER" /> haldab Chromiumi</translation>
-<translation id="7823708813189444404">Avage Gemini Chromiumis kiiresti just siis, kui seda vajate</translation>
-<translation id="7833211451229125386">Kõigis seadmetes paroolide ja muude võimaluste kasutamiseks logige sisse Chromiumi</translation>
+<translation id="7818488769597255217"><ph name="MANAGER" /> haldab Magicani</translation>
+<translation id="7823708813189444404">Avage Gemini Magicanis kiiresti just siis, kui seda vajate</translation>
+<translation id="7833211451229125386">Kõigis seadmetes paroolide ja muude võimaluste kasutamiseks logige sisse Magicani</translation>
 <translation id="7845233973568007926">Täname teid installimise eest. Enne brauseri <ph name="BUNDLE_NAME" /> kasutamist peate oma arvuti taaskäivitama.</translation>
 <translation id="785574708921641235">Vaadake, kuidas Magican teid kaitseb</translation>
 <translation id="7872446069773932638">Allalaadimine … <ph name="SECONDS" /> sekund(it) on jäänud</translation>
-<translation id="7881356814659043374">See kustutab sellest seadmest teie sirvimisandmed. Hiljem oma andmete toomiseks logige Chromiumi sisse kasutajana <ph name="USER_EMAIL" />.</translation>
+<translation id="7881356814659043374">See kustutab sellest seadmest teie sirvimisandmed. Hiljem oma andmete toomiseks logige Magicani sisse kasutajana <ph name="USER_EMAIL" />.</translation>
 <translation id="7882254817813324346">Ajal, mil see vaheleht oli inaktiivne, vabastati mälu, et Magican oleks jätkuvalt kiire. Soovi korral võite selle saidi inaktiivseks muutumise alati välistada.</translation>
-<translation id="7884748661015970787">Teie konto Chromiumis</translation>
+<translation id="7884748661015970787">Teie konto Magicanis</translation>
 <translation id="7904213866086517086">Ava Google'i otsing uuesti külgpaneelil</translation>
-<translation id="7940407368819824386">Konkreetse Chromiumi funktsiooni või laienduse otsimiseks sisestage selle otsetee aadressiribale ja lisage enda valitud klaviatuuriklahv.</translation>
+<translation id="7940407368819824386">Konkreetse Magicani funktsiooni või laienduse otsimiseks sisestage selle otsetee aadressiribale ja lisage enda valitud klaviatuuriklahv.</translation>
 <translation id="7960301260129117106">Muutke Magican enda omaks</translation>
-<translation id="7970293548002922831"><ph name="EXISTING_USER" /> on juba sisse logitud. Sirvimise eraldi hoidmiseks logige Chromiumi sisse omaenda profiilil kasutajana <ph name="USER_EMAIL_ADDRESS" />. Lisaks pääsete kõigis seadmetes juurde oma laiendustele ja muule.</translation>
-<translation id="8003366131689759298">Järgmine kord, kui avate oma seadmes <ph name="DEVICE_TYPE" /> Chromiumi, kuvatakse teile hinnajälgimise märguannete lubamise viip.</translation>
+<translation id="7970293548002922831"><ph name="EXISTING_USER" /> on juba sisse logitud. Sirvimise eraldi hoidmiseks logige Magicani sisse omaenda profiilil kasutajana <ph name="USER_EMAIL_ADDRESS" />. Lisaks pääsete kõigis seadmetes juurde oma laiendustele ja muule.</translation>
+<translation id="8003366131689759298">Järgmine kord, kui avate oma seadmes <ph name="DEVICE_TYPE" /> Magicani, kuvatakse teile hinnajälgimise märguannete lubamise viip.</translation>
 <translation id="8004582292198964060">Brauser</translation>
 <translation id="8010081455002666927">Automaatne tuvastus</translation>
-<translation id="801548005452691111"><ph name="EXISTING_USER" /> on juba sisse logitud. Sirvimise eraldi hoidmiseks logige Chromiumi sisse omaenda profiilil kasutajana <ph name="USER_EMAIL_ADDRESS" />. Lisaks pääsete juurde oma salvestatud teabele ja muule järgmises seadmes: <ph name="DEVICE" />.</translation>
-<translation id="8017663313115763862">Kes kasutab Chromiumi?</translation>
+<translation id="801548005452691111"><ph name="EXISTING_USER" /> on juba sisse logitud. Sirvimise eraldi hoidmiseks logige Magicani sisse omaenda profiilil kasutajana <ph name="USER_EMAIL_ADDRESS" />. Lisaks pääsete juurde oma salvestatud teabele ja muule järgmises seadmes: <ph name="DEVICE" />.</translation>
+<translation id="8017159613377925941">Kas soovite linkida Magicani andmed selle kontoga?</translation>
+<translation id="8017663313115763862">Kes kasutab Magicani?</translation>
 <translation id="8018442158391794537">Magican kontrollib regulaarselt, kas teie brauseril on kõige turvalisemad seaded. Anname teile teada, kui midagi tuleb üle vaadata.</translation>
 <translation id="8022163402736370238">{0,plural, =0{Magican käivitatakse kohe uuesti}=1{Magican käivitatakse uuesti 1 sekundi pärast}other{Magican käivitatakse uuesti # sekundi pärast}}</translation>
 <translation id="8031714377769448844">Kinnitage Chromium tegumiribale, et sellele igal ajal kiiresti juurde pääseda.</translation>
-<translation id="8040492437308347605">Magican vabastab inaktiivsete vahelehtede mälu. See annab aktiivsetele vahelehtedele ja muudele rakendustele rohkem arvutiressursse ja tagab Chromiumi kiiruse. Teie inaktiivsed vahelehed muutuvad automaatselt aktiivseks niipea, kui nendele naasete. <ph name="BEGIN_LINK" />Lisateave mälusäästja kohta<ph name="END_LINK" /></translation>
+<translation id="8040492437308347605">Magican vabastab inaktiivsete vahelehtede mälu. See annab aktiivsetele vahelehtedele ja muudele rakendustele rohkem arvutiressursse ja tagab Magicani kiiruse. Teie inaktiivsed vahelehed muutuvad automaatselt aktiivseks niipea, kui nendele naasete. <ph name="BEGIN_LINK" />Lisateave mälusäästja kohta<ph name="END_LINK" /></translation>
 <translation id="80471789339884597">Täname teid installimise eest. Enne brauseri <ph name="BUNDLE_NAME" /> kasutamist peate taaskäivitama kõik brauserid.</translation>
-<translation id="8049091778397836142">Veenduge, et oleksite seadmes <ph name="TARGET_DEVICE_NAME" /> Chromiumi sisse logitud, ja proovige siis uuesti saata.</translation>
+<translation id="8049091778397836142">Veenduge, et oleksite seadmes <ph name="TARGET_DEVICE_NAME" /> Magicani sisse logitud, ja proovige siis uuesti saata.</translation>
 <translation id="8054112667659782652">Kuva alati pildiotsingu otsetee</translation>
-<translation id="805669626464799848">Kas logida Chromiumi sisse?</translation>
+<translation id="805669626464799848">Kas logida Magicani sisse?</translation>
 <translation id="8069447462453318634">Tehke valik „Kinnita tööriistaribale“.</translation>
 <translation id="8077498902115777962">Keela Chromiumi akendeta taustal käitamine</translation>
 <translation id="80790299200510644">Pildiotsing</translation>
@@ -727,59 +728,60 @@ On võimalik, et mõni funktsioon ei ole saadaval. Määrake muu profiilikataloo
 <translation id="8096472344908884505"><ph name="PAGE_TITLE" /> – Google Chrome for Testing</translation>
 <translation id="8105840573057009683">Chromium vajab selle saidi puhul asukohale juurdepääsu luba</translation>
 <translation id="8109051983950634427">Valige Magican vaikebrauseriks ja kinnitage see tegumiribale</translation>
-<translation id="8109369195895205480">Näib, et profiili kasutab Chromiumi muu protsess (<ph name="PROCESS_ID" />) mingis muus arvutis (<ph name="HOST_NAME" />). Magican on profiili lukustanud, et seda ei saaks rikkuda. Kui olete kindel, et ükski muu protsess seda profiili ei kasuta, saate profiili avada ja Chromiumi taaskäivitada.</translation>
+<translation id="8109369195895205480">Näib, et profiili kasutab Magicani muu protsess (<ph name="PROCESS_ID" />) mingis muus arvutis (<ph name="HOST_NAME" />). Magican on profiili lukustanud, et seda ei saaks rikkuda. Kui olete kindel, et ükski muu protsess seda profiili ei kasuta, saate profiili avada ja Magicani taaskäivitada.</translation>
 <translation id="8118331347066725040">Saatke Lensiga otsimise kohta tagasisidet</translation>
 <translation id="8133124826068723441">Chromium OS ei saanud teie andmeid sünkroonida, sest teie domeenil pole sünkroonimine saadaval.</translation>
 <translation id="813913629614996137">Lähtestamine …</translation>
-<translation id="8140101790411369876">Avage mis tahes rakenduse lingid Chromiumis. Lihtsaks juurdepääsuks kinnitatakse see teie tegumiribale.</translation>
+<translation id="8140101790411369876">Avage mis tahes rakenduse lingid Magicanis. Lihtsaks juurdepääsuks kinnitatakse see teie tegumiribale.</translation>
 <translation id="8164014945047474187">Chromiumi täiendavad teenusetingimused</translation>
 <translation id="8177472873527554730">Lehe sisu ei õnnestu leida</translation>
-<translation id="8182770657388590145">Chromiumi vaheleht</translation>
+<translation id="8182770657388590145">Magicani vaheleht</translation>
 <translation id="8203105157044679380">Google'i otsingu paneel</translation>
-<translation id="8204778967304140898">Kasuta kõigi Chromiumi andmete krüpteerimiseks Google'i kontol <ph name="BEGIN_LINK" />minu parooli<ph name="END_LINK" /> Google Payst pärinevaid makseviise ja aadresse ei krüpteerita. Chromiumi sirvimisajalugu ei sünkroonita.</translation>
+<translation id="8204778967304140898">Kasuta kõigi Magicani andmete krüpteerimiseks Google'i kontol <ph name="BEGIN_LINK" />minu parooli<ph name="END_LINK" /> Google Payst pärinevaid makseviise ja aadresse ei krüpteerita. Magicani sirvimisajalugu ei sünkroonita.</translation>
 <translation id="820759916613250543">Otsi sellest pildist pildiotsinguga</translation>
 <translation id="8210148687332556325">Magican annab teile teada, kui midagi tuleb üle vaadata</translation>
 <translation id="8221491193165283816">Tavaliselt blokeerite märguanded. Kui soovite lubada sellel saidil endale märguandeid saata, klõpsake siin.</translation>
-<translation id="8233007715747562673">Chromiumist väljalogimine</translation>
+<translation id="8233007715747562673">Magicanist väljalogimine</translation>
+<translation id="8240540466719570117">Teie organisatsioon kustutab Magicani andmed, kui neid ei kasutata <ph name="TIMEOUT_DURATION" /> jooksul. Need võivad hõlmata ajalugu, automaattäidet ja allalaadimisi.</translation>
 <translation id="8246547719732588576">Magican blokeeris selle allalaadimise, kuna seda faili ei laadita sageli alla ja see võib olla ohtlik</translation>
-<translation id="8271006849357306919">Chromiumi <ph name="BOOKMARK_LIMIT" /> järjehoidja limiit on täis, seega pole mõnda järjehoidjat veel teie Google’i kontole salvestatud.
+<translation id="8271006849357306919">Magicani <ph name="BOOKMARK_LIMIT" /> järjehoidja limiit on täis, seega pole mõnda järjehoidjat veel teie Google’i kontole salvestatud.
 
 Uusi järjehoidjaid ei saa teie kontole salvestada, enne kui mõned kustutate. Kui logite praegu välja, siis salvestamata järjehoidjad kustutatakse.</translation>
 <translation id="8277334259226003205">Kuva Gemini Chromiumis süsteemisalves ja lülita sisse klaviatuuri otseteed</translation>
-<translation id="8277509357846758461">Chromiumi turvalisemaks muutmiseks keelasime mõned laiendused, mida ei leidu veebipoes <ph name="IDS_EXTENSION_WEB_STORE_TITLE" /> ja mille lisamisest te ei pruugi teadlik olla.</translation>
-<translation id="8279788063687109471">Kaitseb teid Chromiumis ja seda võidakse kasutada teie turvalisuse suurendamiseks muudes Google'i rakendustes, kui olete sisse logitud.</translation>
-<translation id="8281379487653281875">{COUNT,plural, =1{Administraator palub teil Chromiumi selle värskenduse rakendamiseks uuesti käivitada. Avatud on inkognito või isoleeritud aken. Taaskäivitamisel ei avata seda uuesti.}other{Administraator palub teil Chromiumi selle värskenduse rakendamiseks uuesti käivitada. Eri profiilide peale kokku on avatud # inkognito või isoleeritud akent. Taaskäivitamisel ei avata neid uuesti.}}</translation>
-<translation id="8308237176293536686">{COUNT,plural, =1{Täiustatud kaitse nõuab, et käivitaksite Chromiumi värskenduse rakendamiseks uuesti. Teie isoleeritud akent ei avata uuesti.}other{Täiustatud kaitse nõuab, et käivitaksite Chromiumi värskenduse rakendamiseks uuesti. Teie # isoleeritud akent ei avata uuesti.}}</translation>
-<translation id="831051125566297039">Chromiumis</translation>
+<translation id="8277509357846758461">Magicani turvalisemaks muutmiseks keelasime mõned laiendused, mida ei leidu veebipoes <ph name="IDS_EXTENSION_WEB_STORE_TITLE" /> ja mille lisamisest te ei pruugi teadlik olla.</translation>
+<translation id="8279788063687109471">Kaitseb teid Magicanis ja seda võidakse kasutada teie turvalisuse suurendamiseks muudes Google'i rakendustes, kui olete sisse logitud.</translation>
+<translation id="8281379487653281875">{COUNT,plural, =1{Administraator palub teil Magicani selle värskenduse rakendamiseks uuesti käivitada. Avatud on inkognito või isoleeritud aken. Taaskäivitamisel ei avata seda uuesti.}other{Administraator palub teil Magicani selle värskenduse rakendamiseks uuesti käivitada. Eri profiilide peale kokku on avatud # inkognito või isoleeritud akent. Taaskäivitamisel ei avata neid uuesti.}}</translation>
+<translation id="8308237176293536686">{COUNT,plural, =1{Täiustatud kaitse nõuab, et käivitaksite Magicani värskenduse rakendamiseks uuesti. Teie isoleeritud akent ei avata uuesti.}other{Täiustatud kaitse nõuab, et käivitaksite Magicani värskenduse rakendamiseks uuesti. Teie # isoleeritud akent ei avata uuesti.}}</translation>
+<translation id="831051125566297039">Magicanis</translation>
 <translation id="8313851650939857356">Käivitamisel ilmnes viga: <ph name="STARTUP_ERROR" />.</translation>
-<translation id="8318531853231510956">Selle laienduse kasutamiseks kasutajana <ph name="USER_EMAIL_ADDRESS" /> logige Chromiumi sisse.</translation>
-<translation id="8318772038038596122">Teie organisatsioon suleb Chromiumi, kui seda ei kasutata <ph name="TIMEOUT_DURATION" /> jooksul.</translation>
+<translation id="8318531853231510956">Selle laienduse kasutamiseks kasutajana <ph name="USER_EMAIL_ADDRESS" /> logige Magicani sisse.</translation>
 <translation id="8321058241987390452">Õnnestus! Nüüd saate Google'i otsingu paneeli kaudu sirvimise ajal hõlpsasti küsimusi esitada</translation>
 <translation id="8321888067342493336">Salvesta pildina</translation>
-<translation id="8322698500108443213">{0,plural, =0{Chromiumi värskendus on saadaval}=1{Chromiumi värskendus on saadaval}other{Chromiumi värskendus on # päeva saadaval olnud}}</translation>
-<translation id="8324162909890238365">Paroolide eksportimine Chromiumist</translation>
-<translation id="8328066070836668734"><ph name="EXISTING_USER" /> on juba sisse logitud.  Sirvimise eraldi hoidmiseks logige Chromiumi sisse omaenda profiilil kasutajana <ph name="USER_EMAIL_ADDRESS" />.</translation>
+<translation id="8322698500108443213">{0,plural, =0{Magicani värskendus on saadaval}=1{Magicani värskendus on saadaval}other{Magicani värskendus on # päeva saadaval olnud}}</translation>
+<translation id="8324162909890238365">Paroolide eksportimine Magicanist</translation>
+<translation id="8328066070836668734"><ph name="EXISTING_USER" /> on juba sisse logitud.  Sirvimise eraldi hoidmiseks logige Magicani sisse omaenda profiilil kasutajana <ph name="USER_EMAIL_ADDRESS" />.</translation>
 <translation id="835136715004941490">Magican ei ole teie vaikebrauser</translation>
 <translation id="8360718212975266891">Chromiumi tulevaste värskenduste saamiseks on teil vaja operatsioonisüsteemi Windows 10 või uuemat versiooni. See arvuti kasutab operatsioonisüsteemi Windows 8.</translation>
 <translation id="8362914115861174987">Tõlke sihtkeel</translation>
-<translation id="8366902173201022713">Võtke paroolid, vahelehed ja muu endaga kaasa, kasutades seadmes <ph name="DEVICE_TYPE" /> Chromiumi rakendust</translation>
+<translation id="8366902173201022713">Võtke paroolid, vahelehed ja muu endaga kaasa, kasutades seadmes <ph name="DEVICE_TYPE" /> Magicani rakendust</translation>
 <translation id="8367705492654390392">Küsige midagi</translation>
 <translation id="8370517070665726704">Autoriõigus <ph name="YEAR" /> Google LLC. Kõik õigused on kaitstud.</translation>
 <translation id="8376752431516546391">Google’i otsingu külgpaneel</translation>
 <translation id="8393723100086088346">Määra Magican vaikebrauseriks ja kinnita tegumiribale</translation>
-<translation id="8400084392095750045">Isikupärastage Chromiumi</translation>
+<translation id="8400084392095750045">Isikupärastage Magicani</translation>
 <translation id="8406687098231754303">Tööriistaribal oleva nupu „Google'i otsing külgpaneelil“ abil saate Google'i otsingu külgpaneelil uuesti avada, et sirvimise ajal küsimusi esitada.</translation>
 <translation id="8416737415463251809">Kui pildil puudub kasulik kirjeldus, üritab Magican selle ise luua. Kirjelduste loomiseks saadetakse pildid Google'ile. Võite selle seadetes igal ajal välja lülitada.</translation>
 <translation id="8438543370129609977">Kui kasutate pildiotsingut, saadetakse lehe pealkiri, URL ja sisu (sh PDF-id) serverisse. <ph name="LEARN_MORE" /></translation>
 <translation id="8453117565092476964">Installeri arhiiv on rikutud või kehtetu. Laadige Chromium uuesti alla.</translation>
-<translation id="8457186607548404239">Ekraanikuva osa valimiseks funktsioonis Gemini Chromiumis kasutage klaviatuuri otseteed.</translation>
+<translation id="8457186607548404239">Ekraanikuva osa valimiseks funktsioonis Gemini Magicanis kasutage klaviatuuri otseteed.</translation>
 <translation id="8463672209299734063">Valikuline. Aidake Chromium OS-i funktsioone ning toimivust täiustada, saates Google'ile automaatselt diagnostika- ja kasutusandmeid.</translation>
-<translation id="8466989948304925583"><ph name="EXISTING_USER" /> on juba sisse logitud. Sirvimise eraldi hoidmiseks logige Chromiumi sisse omaenda profiilil kasutajana <ph name="USER_EMAIL_ADDRESS" />. Lisaks pääsete kõigis seadmetes juurde oma paroolidele ja muule.</translation>
+<translation id="8466989948304925583"><ph name="EXISTING_USER" /> on juba sisse logitud. Sirvimise eraldi hoidmiseks logige Magicani sisse omaenda profiilil kasutajana <ph name="USER_EMAIL_ADDRESS" />. Lisaks pääsete kõigis seadmetes juurde oma paroolidele ja muule.</translation>
 <translation id="8467533780062201321">{0,plural, =1{Käivitage Magican uuesti päeva jooksul}other{Käivitage Magican uuesti # päeva jooksul}}</translation>
-<translation id="8469494011342275416"><ph name="EXISTING_USER" /> on juba sisse logitud. Sirvimise eraldi hoidmiseks logige Chromiumi sisse omaenda profiilil kasutajana <ph name="USER_EMAIL_ADDRESS" />. Lisaks pääsete kõigis seadmetes juurde oma järjehoidjatele ja muule.</translation>
+<translation id="8469494011342275416"><ph name="EXISTING_USER" /> on juba sisse logitud. Sirvimise eraldi hoidmiseks logige Magicani sisse omaenda profiilil kasutajana <ph name="USER_EMAIL_ADDRESS" />. Lisaks pääsete kõigis seadmetes juurde oma järjehoidjatele ja muule.</translation>
 <translation id="8474822570045762889">Magican kasutab teie mikrofoni.</translation>
-<translation id="8475264249648905077">Hankige sellest dokumendist kiire ülevaade ja esitage küsimusi teenuse Gemini Chromiumis abil.</translation>
-<translation id="8478067019006358366">Näete järgmisel korral Chromiumi iOS-i avamisel viipa, et proovida funktsiooni <ph name="FEATURE_NAME" />.</translation>
+<translation id="8475264249648905077">Hankige sellest dokumendist kiire ülevaade ja esitage küsimusi teenuse Gemini Magicanis abil.</translation>
+<translation id="8478067019006358366">Näete järgmisel korral Magicani iOS-i avamisel viipa, et proovida funktsiooni <ph name="FEATURE_NAME" />.</translation>
+<translation id="851281738713547473">Kas logida Magicani sisse?</translation>
 <translation id="8520489851087523435">Google'i otsingu külgpaneeli uuesti avamine</translation>
 <translation id="8525579356836940628">Installimine on peatatud</translation>
 <translation id="8527301208436963083">Muutke Magican kiiremaks</translation>
@@ -789,41 +791,40 @@ Uusi järjehoidjaid ei saa teie kontole salvestada, enne kui mõned kustutate. K
 <translation id="8564408666201523086">Õnnestus! Nüüd saate külgpaneelil oleva Google'i otsingu kaudu sirvimise ajal hõlpsasti küsimusi esitada.</translation>
 <translation id="856656450041460113">Keeleloendi otsing</translation>
 <translation id="8568499811906962479">Saate Google'i otsingu paneeli kinnitada, et sirvimise ajal küsimusi esitada</translation>
-<translation id="8582583078631801808">{NUM_DEVICES,plural, =0{Üks või mitu Chromiumi laiendust kasutasid juurdepääsu ühele USB-seadmele}=1{Üks või mitu Chromiumi laiendust kasutasid juurdepääsu ühele USB-seadmele}other{Üks või mitu Chromiumi laiendust kasutasid juurdepääsu # USB-seadmele}}</translation>
+<translation id="8582583078631801808">{NUM_DEVICES,plural, =0{Üks või mitu Magicani laiendust kasutasid juurdepääsu ühele USB-seadmele}=1{Üks või mitu Magicani laiendust kasutasid juurdepääsu ühele USB-seadmele}other{Üks või mitu Magicani laiendust kasutasid juurdepääsu # USB-seadmele}}</translation>
 <translation id="8586442755830160949">Autoriõigus <ph name="YEAR" /> The Chromium Authors. Kõik õigused on kaitstud.</translation>
 <translation id="8590782867495422699">Google'i otsingu AI-režiimi uuesti avamine</translation>
-<translation id="8621374448968369583">{COUNT,plural, =1{Saadaval on uus Chromiumi värskendus, mis rakendatakse taaskäivitamisel. Teie isoleeritud akent ei avata uuesti.}other{Saadaval on uus Chromiumi värskendus, mis rakendatakse taaskäivitamisel. Teie # isoleeritud akent ei avata uuesti.}}</translation>
+<translation id="8621374448968369583">{COUNT,plural, =1{Saadaval on uus Magicani värskendus, mis rakendatakse taaskäivitamisel. Teie isoleeritud akent ei avata uuesti.}other{Saadaval on uus Magicani värskendus, mis rakendatakse taaskäivitamisel. Teie # isoleeritud akent ei avata uuesti.}}</translation>
 <translation id="8624541899164515475">Seaded, avaneb uuel vahelehel.</translation>
-<translation id="8645572309742214742">Hankige Chromiumi rakendus, et liikvel olles paroole salvestada</translation>
+<translation id="8645572309742214742">Hankige Magicani rakendus, et liikvel olles paroole salvestada</translation>
 <translation id="8648201657708811153">Brauserit Google Chrome for Testing ei saa teie vaikebrauseriks määrata.</translation>
-<translation id="8656507041263758640">Chromiumi kohandamine ja juhtimine</translation>
-<translation id="8670531669296558199">Kustutage ka andmed Chromiumist (<ph name="URL" />)</translation>
+<translation id="8656507041263758640">Magicani kohandamine ja juhtimine</translation>
+<translation id="8670531669296558199">Kustutage ka andmed Magicanist (<ph name="URL" />)</translation>
 <translation id="8689408573494410517">Tööriistariba nupul „Google'i otsing külgpaneelil“ on uus ikoon. Klõpsake sellel, et külgpaneelil oleva Google'i otsingu kaudu sirvimise ajal küsimusi esitada.</translation>
 <translation id="8706807635049119485">Magican blokeeris selle allalaadimise, kuna fail on petlik ja võib teie seadmes ootamatuid muudatusi teha</translation>
 <translation id="8712637175834984815">Selge</translation>
-<translation id="8719993436687031146">Kas logida Chromiumi sisse?</translation>
-<translation id="874639120942808062">Kuva Gemini Chromiumis Maci menüüribal</translation>
+<translation id="874639120942808062">Kuva Gemini Magicanis Maci menüüribal</translation>
 <translation id="8747073452963259673">otsinguala vasak alanurk: <ph name="LEFT" />% vasakul, <ph name="BOTTOM" />% all</translation>
-<translation id="8750352405936471385">Proovige Chromiumiga telefonis Google Lensi</translation>
+<translation id="8750352405936471385">Proovige Magicaniga telefonis Google Lensi</translation>
 <translation id="8777015803161702999">Muudatuste rakendamiseks käivitage Magican uuesti</translation>
 <translation id="878572486461146056">Installimisviga: teie võrguadministraator on kehtestanud rühmareegli, mis takistab installimist: <ph name="INSTALL_ERROR" /></translation>
-<translation id="8808479935078650738">{COUNT,plural, =1{Administraator palub teil Chromiumi selle värskenduse rakendamiseks uuesti käivitada. Teie isoleeritud akent ei avata uuesti.}other{Administraator palub teil Chromiumi selle värskenduse rakendamiseks uuesti käivitada. Teie # isoleeritud akent ei avata uuesti.}}</translation>
+<translation id="8808479935078650738">{COUNT,plural, =1{Administraator palub teil Magicani selle värskenduse rakendamiseks uuesti käivitada. Teie isoleeritud akent ei avata uuesti.}other{Administraator palub teil Magicani selle värskenduse rakendamiseks uuesti käivitada. Teie # isoleeritud akent ei avata uuesti.}}</translation>
 <translation id="8813277370772331957">Tuleta mulle hiljem meelde</translation>
-<translation id="8823267925176280642">Chromiumi värskendamine</translation>
+<translation id="8823267925176280642">Magicani värskendamine</translation>
 <translation id="8826492472752484139">Klõpsake valikul „Paroolihaldur“</translation>
 <translation id="8833697763442816810">Chromium OS-i süsteem</translation>
 <translation id="8841067008572546109">Laadige oma telefoni alla Magican, et jälgida hindu ja saada märguandeid, kui hind mõnel saidil langeb.</translation>
 <translation id="8852026904190808918">Selles keeles kuvatakse Chromiumi menüüd, seaded, hoiatused ja muu tekst</translation>
 <translation id="885375697258267258">Magican on taustarežiimis.</translation>
 <translation id="8862326446509486874">Teil ei ole süsteemi tasemel installimiseks sobivaid õigusi. Proovige installijat administraatorina uuesti käivitada.</translation>
-<translation id="8868638202341948279">Otsige ja esitage küsimusi kõikjal, isegi kui Magican on minimeeritud. Lubab Chromiumil taustal töötada.</translation>
-<translation id="8888520785100833527">Kasutage Chromiumi rakendust, et liikvel olles sirvimist jätkata.</translation>
+<translation id="8868638202341948279">Otsige ja esitage küsimusi kõikjal, isegi kui Magican on minimeeritud. Lubab Magicanil taustal töötada.</translation>
+<translation id="8888520785100833527">Kasutage Magicani rakendust, et liikvel olles sirvimist jätkata.</translation>
 <translation id="8890569919834781711">Chromium OS ei saanud sisselogimisvea tõttu Chromiumi andmeid teie Google'i kontole salvestada.</translation>
 <translation id="8897637834206928776">Uus ikoon, sama otsetee: klõpsake, et külgpaneelil oleva Google'i otsingu kaudu sirvimise ajal küsimusi esitada.</translation>
 <translation id="8902476967303312327"><ph name="PAGE_TITLE" /> – Magican Dev</translation>
 <translation id="8906384069222226849">Chromium vajab operatsioonisüsteemi Windows 10 versiooni 1809 või uuemat versiooni.</translation>
 <translation id="8907580949721785412">Chromium proovib kuvada paroole. Selle lubamiseks sisestage Windowsi parool.</translation>
-<translation id="8917220073045596248">See on Chromiumi sekundaarne install ja seda ei saa määrata vaikebrauseriks.</translation>
+<translation id="8917220073045596248">See on Magicani sekundaarne install ja seda ei saa määrata vaikebrauseriks.</translation>
 <translation id="8930182765112763482">Muutke Magican enda omaks</translation>
 <translation id="8932864620148777033">{NUM_TABS,plural, =1{Magican soovitab teie brauserit aeglustava vahelehe peatada}other{Magican soovitab teie brauserit aeglustavad vahelehed peatada}}</translation>
 <translation id="8944232836376404813">Selle toiminguga kaasneb järgmine.
@@ -838,44 +839,43 @@ Uusi järjehoidjaid ei saa teie kontole salvestada, enne kui mõned kustutate. K
 <translation id="8955624560177085863">Magican on nüüd teie vaikebrauser.</translation>
 <translation id="8966484076334598848">Määra Magican vaikebrauseriks</translation>
 <translation id="8967888923307346087">Väljas • Magican ei suuda tuvastada, kust see laiendus pärineb</translation>
-<translation id="8974094699211647936">Pääsege seadmes <ph name="DEVICE_TYPE" /> kõigile oma Google'i lemmikutele juurde Chromiumiga.</translation>
-<translation id="8985309389943308557">Aidake Chromiumi paremaks muuta, teavitades meid <ph name="BEGIN_LINK" />praegustest seadetest<ph name="END_LINK" /></translation>
+<translation id="8974094699211647936">Pääsege seadmes <ph name="DEVICE_TYPE" /> kõigile oma Google'i lemmikutele juurde Magicaniga.</translation>
+<translation id="8985309389943308557">Aidake Magicani paremaks muuta, teavitades meid <ph name="BEGIN_LINK" />praegustest seadetest<ph name="END_LINK" /></translation>
 <translation id="8988036198400390003">Halda Chromiumi profiile</translation>
-<translation id="8993309674410147291">Seadmes <ph name="DEVICE" /> oma järjehoidjatele ja muule sisule juurdepääsemiseks logige sisse Chromiumi.</translation>
-<translation id="9004762468555657892">Otseteed avanevad Chromiumis</translation>
-<translation id="9013961413856005970">Saidiandmed kustutatakse alati seadmest, kui Chromiumi sulgete</translation>
+<translation id="8993309674410147291">Seadmes <ph name="DEVICE" /> oma järjehoidjatele ja muule sisule juurdepääsemiseks logige sisse Magicani.</translation>
+<translation id="9004762468555657892">Otseteed avanevad Magicanis</translation>
+<translation id="9013961413856005970">Saidiandmed kustutatakse alati seadmest, kui Magicani sulgete</translation>
 <translation id="9018218886431812662">Installimine lõpetati</translation>
 <translation id="9021957542940485451">Turvalisuse huvides lülitab Magican JavaScripti optimeerimise välja, kui külastate saiti esimest korda.
 
 Kui see leht ei tööta ootuspäraselt, proovige optimeerimine lubada.</translation>
-<translation id="9030187660793760455">Logige Chromiumi sisse</translation>
-<translation id="9031059956529951206">Saate veebis ostlemisel rohkem võimalusi, kui kasutate oma seadmes <ph name="DEVICE_TYPE" /> Chromiumi rakendust</translation>
+<translation id="9030187660793760455">Logige Magicani sisse</translation>
+<translation id="9031059956529951206">Saate veebis ostlemisel rohkem võimalusi, kui kasutate oma seadmes <ph name="DEVICE_TYPE" /> Magicani rakendust</translation>
 <translation id="9074041031320636790">Õnnestus! Nüüd saate Google'i otsingu AI-režiimi abil sirvimise ajal hõlpsasti küsimusi esitada</translation>
 <translation id="9074163480955555019">Uus ikoon, sama otsetee: klõpsake, et Chrome'is Google'i otsingu kaudu sirvimise ajal küsimusi esitada.</translation>
-<translation id="9074734250127669413">Oskuste lubamine Chromiumis</translation>
-<translation id="9078733879136747090">Chromium suleti automaatselt</translation>
+<translation id="9074734250127669413">Oskuste lubamine Magicanis</translation>
 <translation id="9102158092418646508">Magican on ajakohane</translation>
-<translation id="910421033380591952">Selle vahelehe saatmiseks teise seadmesse logige teises seadmes Chromiumi sisse.</translation>
+<translation id="910421033380591952">Selle vahelehe saatmiseks teise seadmesse logige teises seadmes Magicani sisse.</translation>
 <translation id="9106236359747881194">Valige otsimiseks tekst</translation>
 <translation id="9106612006984859720">Chromiumi tulevaste värskenduste saamiseks on teil vaja operatsioonisüsteemi Windows 10 või uuemat versiooni. See arvuti kasutab operatsioonisüsteemi Windows 8.1.</translation>
 <translation id="911206726377975832">Kas kustutada ka teie sirvimisandmed?</translation>
 <translation id="9114123527518779626">Hankige Magican oma telefoni</translation>
 <translation id="9118146721060781133">Tööriistariba nupul „Kontekstipõhised toimingud“ on uus ikoon. Klõpsake sellel, et kontekstipõhiste toimingute funktsiooni abil sirvimise ajal küsimusi esitada.</translation>
+<translation id="9131266581038766567">Teie organisatsioon suleb Magicani, kui seda ei kasutata <ph name="TIMEOUT_DURATION" /> jooksul.</translation>
 <translation id="9134482777260927479">Abi koduste ülesannetega</translation>
-<translation id="9135316853340355727">Kui soovite kontrollida, kas teie paroolid on andmetega seotud rikkumiste ja muude turvaprobleemide eest kaitstud, <ph name="BEGIN_LINK" />logige Chromiumi sisse<ph name="END_LINK" />.</translation>
+<translation id="9135316853340355727">Kui soovite kontrollida, kas teie paroolid on andmetega seotud rikkumiste ja muude turvaprobleemide eest kaitstud, <ph name="BEGIN_LINK" />logige Magicani sisse<ph name="END_LINK" />.</translation>
 <translation id="9148058034647219655">Välju</translation>
-<translation id="9158494823179993217">Teie süsteemiadministraator on konfigureerinud Chromiumi avama alternatiivset brauserit, et saada juurdepääs lehele <ph name="TARGET_URL_HOSTNAME" />.</translation>
-<translation id="9185214047315621198">Chromiumi inkognito režiim</translation>
+<translation id="9185214047315621198">Magicani inkognito režiim</translation>
 <translation id="9185526690718004400">Taaskäivitage &amp;Chromiumi värskendamiseks</translation>
-<translation id="9188265213566901581">Kui parooli unustasite või soovite seda seadet muuta, <ph name="BEGIN_LINK" />kustutage oma kontol Chromiumi andmed<ph name="END_LINK" />.</translation>
+<translation id="9188265213566901581">Kui parooli unustasite või soovite seda seadet muuta, <ph name="BEGIN_LINK" />kustutage oma kontol Magicani andmed<ph name="END_LINK" />.</translation>
 <translation id="9190841055450128916">Chromium (mDNS-In)</translation>
-<translation id="9203241929522684214">Kaamera kasutamiseks andke Chromiumile <ph name="BEGIN_LINK" />süsteemiseadetes<ph name="END_LINK" /> juurdepääs</translation>
+<translation id="9203241929522684214">Kaamera kasutamiseks andke Magicanile <ph name="BEGIN_LINK" />süsteemiseadetes<ph name="END_LINK" /> juurdepääs</translation>
 <translation id="9208865770873990642">Kui sirvite inkognito režiimis, hoiatab Magican teid enne saidi laadimist ebaturvalise ühenduse kaudu</translation>
-<translation id="925600035347119814">Kui annate Chromiumile juurdepääsu, saavad veebisaidid küsida teilt juurdepääsuluba.</translation>
+<translation id="925600035347119814">Kui annate Magicanile juurdepääsu, saavad veebisaidid küsida teilt juurdepääsuluba.</translation>
 <translation id="932911517588183734">Te pole hiljuti külastanud. Magican eemaldas load <ph name="PERMISSION_1" />, <ph name="PERMISSION_2" />.</translation>
 <translation id="93478295209880648">Chromium ei pruugi õigesti töötada, kuna seda ei toetata enam Windows XP-s ega Windows Vistas</translation>
 <translation id="945522503751344254">Tagasiside saatmine</translation>
-<translation id="953583479644189799">Arendaja tühistas selle laienduse avaldamise ja see võib olla ebaturvaline. Eemaldage laiendus Chromiumist, et see ei saaks enam teie külastatavatel saitidel näha ja muuta teie andmeid, sealhulgas teie isiklikku teavet.</translation>
+<translation id="953583479644189799">Arendaja tühistas selle laienduse avaldamise ja see võib olla ebaturvaline. Eemaldage laiendus Magicanist, et see ei saaks enam teie külastatavatel saitidel näha ja muuta teie andmeid, sealhulgas teie isiklikku teavet.</translation>
 <translation id="968909689228076584">Installi Magican uuesti</translation>
 <translation id="983803489796659991">Installimine ebaõnnestus, kuna värskendusserveril pole rakenduse kohta räsiandmeid.</translation>
 <translation id="985602178874221306">The Chromium Authors</translation>

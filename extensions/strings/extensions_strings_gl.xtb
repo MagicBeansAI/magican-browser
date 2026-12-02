@@ -97,7 +97,7 @@
 <translation id="6027032947578871493">Produto descoñecido <ph name="PRODUCT_ID" /> de <ph name="VENDOR_NAME" /> (número de serie <ph name="SERIAL_NUMBER" />)</translation>
 <translation id="6068932090455285721"><ph name="PRODUCT_NAME" /> do provedor <ph name="VENDOR_ID" /></translation>
 <translation id="6095301224859078530">Eliminar de Magican</translation>
-<translation id="6106207380229131297">Outro programa do teu ordenador engadiu unha extensión que pode cambiar o funcionamento de Chrome.
+<translation id="6106207380229131297">Outro programa do teu ordenador engadiu unha extensión que pode cambiar o funcionamento de Magican.
 
 <ph name="EXTENSION_NAME" /></translation>
 <translation id="6220413761270491930">Erro ao cargar a extensión</translation>
@@ -118,7 +118,7 @@
 <translation id="7068383018033524534">O ficheiro de manifesto non é válido</translation>
 <translation id="7217838517480956708">O administrador deste equipo require a instalación de <ph name="EXTENSION_NAME" />. Non se pode eliminar nin modificar.</translation>
 <translation id="7287143125007575591">Denegouse o acceso.</translation>
-<translation id="7598157480370807322">Outro programa do teu ordenador engadiu un tema que pode cambiar o funcionamento de Chrome.
+<translation id="7598157480370807322">Outro programa do teu ordenador engadiu un tema que pode cambiar o funcionamento de Magican.
 
 <ph name="EXTENSION_NAME" /></translation>
 <translation id="760353356052806707">Outro programa do teu ordenador engadiu unha aplicación que pode cambiar o funcionamento de Chrome.

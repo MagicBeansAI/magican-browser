@@ -94,7 +94,6 @@
 <translation id="1862852878885210965">Cari menggunakan Carian Imej</translation>
 <translation id="187725254325203652">Sambungan ini mengandungi perisian hasad dan tidak selamat. Alih keluar sambungan ini daripada Magican supaya sambungan ini tidak dapat melihat dan mengubah data anda pada laman yang anda lawati lagi, termasuk maklumat peribadi anda.</translation>
 <translation id="1880677175115548835">Pilih teks</translation>
-<translation id="1881322772814446296">Anda log masuk menggunakan akaun yang terurus dan memberikan pentadbirnya kawalan ke atas profil Chromium anda. Data Chromium anda, seperti apl, penanda halaman, sejarah, kata laluan dan tetapan anda yang lain akan terikat kepada <ph name="USER_NAME" /> secara kekal. Anda akan dapat memadamkan data ini melalui Papan Pemuka Google Account, tetapi anda tidak akan dapat mengaitkan data ini dengan akaun lain. Anda boleh memilih untuk membuat profil baharu untuk mengasingkan data Chromium anda yang sedia ada. <ph name="LEARN_MORE" /></translation>
 <translation id="1888162195865980048">Magican akan ditutup dan data akan dipadamkan sebentar lagi</translation>
 <translation id="1900969832270057921">Perkhidmatan Pengemas Kini Chromium</translation>
 <translation id="1909556262974311462">Magican mempramuat halaman yang mungkin anda lawati supaya halaman tersebut dimuatkan dengan lebih pantas apabila dilawati</translation>
@@ -102,7 +101,6 @@
 <translation id="1911573539077611226">Data semakan imbas orang ini akan dipadamkan daripada peranti ini. Untuk memulihkan data itu, log masuk ke Magican sebagai <ph name="USER_EMAIL" />.</translation>
 <translation id="191761646827284370">Sesetengah data Magican anda belum disimpan dalam Google Account anda. Tunggu beberapa minit sebelum log keluar. Jika anda log keluar sekarang, data ini akan dipadamkan.</translation>
 <translation id="1929939181775079593">Chromium tidak responsif. Lancarkan semula sekarang?</translation>
-<translation id="1933341829955786215">Organisasi anda, <ph name="MANAGER" />, menghendaki anda untuk log masuk ke Chromium</translation>
 <translation id="193439633299369377">Chromium OS perlu dimulakan semula untuk melaksanakan kemas kini.</translation>
 <translation id="1953553007165777902">Memuat turun... <ph name="MINUTE" /> minit lagi</translation>
 <translation id="1967121254255860227"><ph name="BEGIN_LINK" />Magican memberi anda amaran<ph name="END_LINK" /> tentang laman dan muat turun tidak selamat</translation>
@@ -324,7 +322,6 @@
 <translation id="4210769814438240775">Sambungan ini melanggar dasar Gedung Web Chrome dan mungkin tidak selamat. Alih keluar sambungan ini daripada Magican supaya sambungan ini tidak dapat melihat dan mengubah data anda pada laman yang anda lawati lagi, termasuk maklumat peribadi anda.</translation>
 <translation id="4222932583846282852">Membatalkan…</translation>
 <translation id="4224210481850767180">Pemasangan telah dibatalkan.</translation>
-<translation id="4230135487732243613">Paut data Chromium anda ke akaun ini?</translation>
 <translation id="4242917329356855702">Tukar kepada profil Magican yang sedia ada?</translation>
 <translation id="4263908546473925112">Pautkan Magican dengan perkhidmatan Google lain untuk pemeribadian dan tujuan lain</translation>
 <translation id="4275229485022651840">Log Keluar dari Magican</translation>
@@ -359,6 +356,7 @@ peranti Bluetooth. <ph name="IDS_SERIAL_DEVICE_CHOOSER_AUTHORIZE_BLUETOOTH_LINK"
 <translation id="4447409407328223819">Perihal Chrome for Testing</translation>
 <translation id="4449601474255192624">Untuk mendapatkan maklumat anda yang disimpan dan pelbagai lagi pada semua peranti anda, log masuk ke Magican</translation>
 <translation id="4452411302448856297">{0,plural, =1{Magican akan dilancarkan semula dalam masa sejam}other{Magican akan dilancarkan semula dalam masa # jam}}</translation>
+<translation id="4471268326612859270">Magican telah ditutup secara automatik</translation>
 <translation id="4477354830234750612">Anda boleh terus bersembang dengan AI Mode tanpa menukar tab. Untuk bermula, log masuk ke Magican. Anda juga akan mendapat kata laluan anda dan pelbagai lagi pada semua peranti anda.</translation>
 <translation id="4480172558381382701">Teruskan dari tempat anda berhenti: Magican telah memulihkan tab anda daripada sesi terakhir anda. Anda boleh mematikan ciri ini dalam</translation>
 <translation id="449152567931060971">Magican boleh menyemak kata laluan anda yang disimpan</translation>
@@ -382,7 +380,7 @@ peranti Bluetooth. <ph name="IDS_SERIAL_DEVICE_CHOOSER_AUTHORIZE_BLUETOOTH_LINK"
 <translation id="4685758434508063888">Magican akan dimulakan semula dalam masa <ph name="REMAINING_TIME" /></translation>
 <translation id="4702980397978968125">Teruskan dari tempat anda berhenti: Magican boleh memulihkan tab anda setiap kali anda memulakan semula apl. Untuk menghidupkan ciri ini, akses</translation>
 <translation id="4703608836756650471"><ph name="IMPORTANT_UPDATE" /> sudah sedia. Anda boleh melancarkan semula sekarang atau menetapkan Magican untuk dikemaskinikan apabila skrin anda kekal dihidupkan dan tidak digunakan selepas ini selama <ph name="IDLE_DURATION" />.</translation>
-<translation id="470559604512040837">Sambungan, apl dan tema daripada sumber yang tidak diketahui boleh membahayakan peranti anda. Chrome mengesyorkan agar memasang fail daripada <ph name="IDS_EXTENSION_WEB_STORE_TITLE" /> sahaja</translation>
+<translation id="470559604512040837">Sambungan, apl dan tema daripada sumber yang tidak diketahui boleh membahayakan peranti anda. Magican mengesyorkan agar memasang fail daripada <ph name="IDS_EXTENSION_WEB_STORE_TITLE" /> sahaja</translation>
 <translation id="4706143272546244137">Jika anda berkongsi peranti, rakan dan keluarga boleh menyemak imbas secara terpisah dan menyediakan Magican sebagaimana yang mereka ingini</translation>
 <translation id="4715145312507923353">Sesetengah ciri dan sambungan Magican disertakan dengan pintasan. Anda boleh memilih untuk menghidupkan semula tetapan tersebut.</translation>
 <translation id="4724676981607797757">Pemasangan gagal akibat ralat protokol yang tidak disokong.</translation>
@@ -444,7 +442,6 @@ peranti Bluetooth. <ph name="IDS_SERIAL_DEVICE_CHOOSER_AUTHORIZE_BLUETOOTH_LINK"
 <translation id="532301055544117795">Untuk memadamkan data semakan imbas daripada peranti ini dan menyimpan data semakan imbas tersebut dalam Google Account anda, <ph name="BEGIN_LINK" />log keluar dari Magican<ph name="END_LINK" />.</translation>
 <translation id="5346389065299425353">Perincikan carian anda dengan menambahkan berbilang tab, fail dan alatan</translation>
 <translation id="535243042947607642">ChromiumOS tidak dapat menyimpan data Chromium dalam Google Account anda kerana butiran log masuk akaun anda sudah lapuk</translation>
-<translation id="5358375970380395591">Anda log masuk menggunakan akaun yang terurus dan memberikan pentadbirnya kawalan ke atas profil Chromium anda. Data Chromium anda, seperti apl, penanda halaman, sejarah, kata laluan dan tetapan anda yang lain akan terikat kepada <ph name="USER_NAME" /> secara kekal. Anda akan dapat memadamkan data ini melalui Papan Pemuka Google Account, tetapi anda tidak akan dapat mengaitkan data ini dengan akaun lain. <ph name="LEARN_MORE" /></translation>
 <translation id="5368118228313795342">Kod tambahan: <ph name="EXTRA_CODE" />.</translation>
 <translation id="5382439697747838057">Untuk mendapatkan kata laluan anda dan pelbagai lagi daripada <ph name="DEVICE" />, log masuk ke Magican</translation>
 <translation id="5382964351116519680">Buka carian dengan Chromium</translation>
@@ -522,6 +519,7 @@ Magican tidak dapat mengembalikan tetapan anda.</translation>
 <translation id="6124973272055744941">Magican menemukan beberapa syor keselamatan untuk semakan anda</translation>
 <translation id="6125071178635877067">Magican mengesyorkan pengimbasan fail ini kerana fail ini mungkin berbahaya.</translation>
 <translation id="6151153923656869221">Sesuaikan Magican anda</translation>
+<translation id="6165046748698181432">Pentadbir sistem anda telah mengkonfigurasikan Magican agar membuka penyemak imbas alternatif untuk mengakses <ph name="TARGET_URL_HOSTNAME" />.</translation>
 <translation id="6165508094623778733">Ketahui lebih lanjut</translation>
 <translation id="6170489114942540877">Kekalkan Magican dalam Dok anda supaya dapat diakses dengan pantas pada bila-bila masa</translation>
 <translation id="6182736845697986886">Pemasangan gagal akibat ralat dalaman pelayan kemaskinian.</translation>
@@ -556,18 +554,19 @@ Magican tidak dapat mengembalikan tetapan anda.</translation>
 <translation id="6515990816222733194">Dapatkan akses mudah kepada ciri yang anda ketahui, sukai dan percayai dengan menetapkan Magican sebagai penyemak imbas lalai anda.</translation>
 <translation id="65181073622906179">Apabila anda menaip dalam bar alamat atau kotak carian, Magican akan menghantar perkara yang anda taip kepada alatan carian, AI dan ejen organisasi anda untuk mendapatkan cadangan.</translation>
 <translation id="6521711762477873298">Untuk mendapatkan senarai bacaan anda dan pelbagai lagi pada semua peranti anda, log masuk ke Magican</translation>
-<translation id="6539122709674868420">Organisasi anda menutup Chromium apabila apl tersebut tidak digunakan selama <ph name="TIMEOUT_DURATION" />. Data semakan imbas telah dipadamkan. Pemadaman ini termasuk sejarah, autolengkap dan muat turun.</translation>
 <translation id="6551339371941867654">Tab ini menggunakan sumber tambahan. Untuk meningkatkan prestasi anda, benarkan Magican menjadikan tab tersebut tidak aktif.</translation>
 <translation id="6556755379298048869">Buat carian dengan pintasan papan kekunci.</translation>
 <translation id="6560852521919754416">Magican akan memadamkan data semakan imbas sebentar lagi</translation>
 <translation id="6565591529872807902">Jadikan lebih sukar untuk pengguna dengan akses kepada trafik Internet anda untuk melihat laman yang anda lawati. Magican menggunakan sambungan selamat untuk mencari alamat IP laman dalam DNS (Sistem Nama Domain).</translation>
 <translation id="6567032987737689854">Urus sambungan anda dengan mengklik Sambungan dalam menu utama Chromium.</translation>
 <translation id="6571620589125781282">Logo Magican Enterprise</translation>
+<translation id="6581640381052380473">Organisasi anda, <ph name="MANAGER" />, menghendaki anda untuk log masuk ke Magican</translation>
 <translation id="6598877126913850652">Pergi ke tetapan pemberitahuan Chromium</translation>
 <translation id="6599499584533514487">Magican anda</translation>
 <translation id="6600016381025017075">Cari apa-apa item pada halaman ini</translation>
 <translation id="6621027222012317179">Lancarkan Semula Magican?</translation>
 <translation id="6637908313088374648">Kini Chromium dilancarkan apabila Windows dimulakan supaya anda boleh mula menyemak imbas dengan serta-merta. Anda boleh mematikan pilihan ini dalam tetapan.</translation>
+<translation id="6656469397837139002">Anda log masuk menggunakan akaun yang terurus dan memberikan pentadbirnya kawalan ke atas profil Magican anda. Data Magican anda, seperti apl, penanda halaman, sejarah, kata laluan dan tetapan anda yang lain akan terikat kepada <ph name="USER_NAME" /> secara kekal. Anda akan dapat memadamkan data ini melalui Papan Pemuka Google Account, tetapi anda tidak akan dapat mengaitkan data ini dengan akaun lain. Anda boleh memilih untuk membuat profil baharu untuk mengasingkan data Magican anda yang sedia ada. <ph name="LEARN_MORE" /></translation>
 <translation id="665732753414869868">Chromium memerlukan kebenaran kamera untuk membuat peta 3D bagi persekitaran anda</translation>
 <translation id="6676384891291319759">Akses Internet</translation>
 <translation id="6677337963702629921">Data Magican dikosongkan</translation>
@@ -633,12 +632,12 @@ Beberapa ciri mungkin tidak tersedia. Sila nyatakan direktori profil yang berbez
 <translation id="7047386856539490735">Adakah hasil carian ini berguna?</translation>
 <translation id="7088426764832007227">Sesuaikan Magican untuk memberikan rupa baharu</translation>
 <translation id="7088641020619235099">Magican menjimatkan kuasa bateri dengan mengehadkan aktiviti latar dan kesan visual, seperti penatalan lancar dan kadar bingkai video. <ph name="BEGIN_LINK" />Ketahui Penjimat Tenaga dengan lebih lanjut<ph name="END_LINK" /></translation>
+<translation id="7089955016054819143">Organisasi anda menutup Magican apabila apl tersebut tidak digunakan selama <ph name="TIMEOUT_DURATION" />. Data semakan imbas telah dipadamkan. Pemadaman ini termasuk sejarah, autolengkap dan muat turun.</translation>
 <translation id="7095122796097647091">{NUM_EXTENSIONS,plural, =1{Magican mengesyorkan supaya anda mengalih keluar sambungan tersebut}other{Magican mengesyorkan supaya anda mengalih keluar sambungan tersebut}}</translation>
 <translation id="7102936323950216986">Data anda telah disulitkan dengan ungkapan laluan anda. Masukkan ungkapan laluan tersebut untuk menggunakan dan menyimpan data Magican pada Google Account anda.</translation>
 <translation id="7127439523066952935">Teruskan dari tempat anda berhenti: Magican memulihkan tab anda setiap kali anda memulakan semula apl. Untuk mematikan ciri ini, akses</translation>
 <translation id="7141270731789036260">Sesuaikan Chrome for Testing</translation>
 <translation id="716626054822591302">{count,plural, =1{Magican perlu mengesahkan identiti anda sebelum sesetengah data boleh disimpan dalam Google Account anda dan digunakan pada semua peranti anda. Jika anda log keluar sekarang, data ini (1 item) akan dipadamkan.}other{Magican perlu mengesahkan identiti anda sebelum sesetengah data boleh disimpan dalam Google Account anda dan digunakan pada semua peranti anda. Jika anda log keluar sekarang, data ini ({count} item) akan dipadamkan.}}</translation>
-<translation id="7173822816570314652">Organisasi anda memadamkan data Chromium apabila data tersebut tidak digunakan selama <ph name="TIMEOUT_DURATION" />. Pemadaman ini termasuk sejarah, autolengkap dan muat turun.</translation>
 <translation id="7183820658587308053">Buka Gemini dalam Magican dengan pintasan papan kekunci.</translation>
 <translation id="718435575166326686">Chromium memerlukan kebenaran kamera untuk laman ini</translation>
 <translation id="7193699919802562833">Dapatkan keselamatan Magican yang paling kukuh</translation>
@@ -652,8 +651,8 @@ Beberapa ciri mungkin tidak tersedia. Sila nyatakan direktori profil yang berbez
 <translation id="7299899569525778554">Buat carian daripada desktop</translation>
 <translation id="7324051657739063017">Anda boleh membuka semula Tugasan Kontekstual untuk mengemukakan pertanyaan semasa anda menyemak imbas</translation>
 <translation id="7344259205519354382">&amp;Buka dalam Magican</translation>
-<translation id="7349591376906416160">Pentadbir sistem anda telah mengkonfigurasikan Chromium agar membuka <ph name="ALTERNATIVE_BROWSER_NAME" /> untuk mengakses <ph name="TARGET_URL_HOSTNAME" />.</translation>
 <translation id="7352651011704765696">Kesilapan telah berlaku</translation>
+<translation id="7352880324736251947">Pentadbir sistem anda telah mengkonfigurasikan Magican agar membuka <ph name="ALTERNATIVE_BROWSER_NAME" /> untuk mengakses <ph name="TARGET_URL_HOSTNAME" />.</translation>
 <translation id="7355449303575186440">Hidupkan • Magican tidak dapat mengesahkan tempat asal sambungan ini</translation>
 <translation id="7355960420747021132"><ph name="FILE_NAME" /> berbahaya, jadi Magican telah menyekat fail itu.</translation>
 <translation id="7374061268215476070">Anda boleh membuka semula panel sisi Google Search untuk mengemukakan pertanyaan semasa anda menyemak imbas</translation>
@@ -674,6 +673,7 @@ Beberapa ciri mungkin tidak tersedia. Sila nyatakan direktori profil yang berbez
 <translation id="7510190804000607802">Peringatan: Ciri Google yang terbaik dalam poket anda</translation>
 <translation id="7536254994993181292">{COUNT,plural, =1{Kemaskinian baharu tersedia untuk Magican dan akan digunakan sebaik sahaja anda melancarkan semula Magican. Terdapat tetingkap Inkognito atau Terasing yang dibuka. Tetingkap tersebut tidak akan dibuka semula selepas anda melancarkan semula penyemak imbas.}other{Kemaskinian baharu tersedia untuk Magican dan akan digunakan sebaik sahaja anda melancarkan semula Magican. Terdapat # tetingkap Inkognito dan Terasing yang dibuka merentas profil. Tetingkap tersebut tidak akan dibuka semula selepas anda melancarkan semula penyemak imbas.}}</translation>
 <translation id="7550161619188351696">Kini anda mempunyai lebih banyak ciri yang tersedia dalam Magican</translation>
+<translation id="7561836414318337975">Anda log masuk menggunakan akaun yang terurus dan memberikan pentadbirnya kawalan ke atas profil Magican anda. Data Magican anda, seperti apl, penanda halaman, sejarah, kata laluan dan tetapan anda yang lain akan terikat kepada <ph name="USER_NAME" /> secara kekal. Anda akan dapat memadamkan data ini melalui Papan Pemuka Google Account, tetapi anda tidak akan dapat mengaitkan data ini dengan akaun lain. <ph name="LEARN_MORE" /></translation>
 <translation id="7583104404158659071">Lancarkan Chromium secara automatik untuk memulakan penyemakan imbas dengan serta-merta.</translation>
 <translation id="7583399374488819119">Pemasang <ph name="COMPANY_NAME" /></translation>
 <translation id="7585747098947976526">Kemaskinian Magican</translation>
@@ -710,6 +710,7 @@ Beberapa ciri mungkin tidak tersedia. Sila nyatakan direktori profil yang berbez
 <translation id="8004582292198964060">Penyemak Imbas</translation>
 <translation id="8010081455002666927">Autokesan</translation>
 <translation id="801548005452691111"><ph name="EXISTING_USER" /> sudah log masuk. Untuk memastikan penyemakan imbas anda terpisah, log masuk ke Magican dalam profil anda sendiri sebagai <ph name="USER_EMAIL_ADDRESS" />. Anda juga akan mendapat maklumat anda yang disimpan dan pelbagai lagi daripada <ph name="DEVICE" />.</translation>
+<translation id="8017159613377925941">Paut data Magican anda ke akaun ini?</translation>
 <translation id="8017663313115763862">Siapakah yang sedang menggunakan Magican?</translation>
 <translation id="8018442158391794537">Magican sentiasa menyemak untuk memastikan penyemak imbas anda menawarkan tetapan paling selamat. Kami akan memaklumi anda jika ada apa-apa yang memerlukan semakan anda.</translation>
 <translation id="8022163402736370238">{0,plural, =0{Magican akan dilancarkan semula sekarang}=1{Magican akan dilancarkan semula dalam masa sesaat}other{Magican akan dilancarkan semula dalam masa # saat}}</translation>
@@ -741,6 +742,7 @@ Beberapa ciri mungkin tidak tersedia. Sila nyatakan direktori profil yang berbez
 <translation id="8210148687332556325">Magican akan memaklumi anda jika terdapat apa-apa perkara yang memerlukan semakan anda</translation>
 <translation id="8221491193165283816">Anda biasanya menyekat pemberitahuan. Untuk membenarkan tapak ini memberitahu anda, klik di sini.</translation>
 <translation id="8233007715747562673">Log keluar daripada Magican</translation>
+<translation id="8240540466719570117">Organisasi anda memadamkan data Magican apabila data tersebut tidak digunakan selama <ph name="TIMEOUT_DURATION" />. Pemadaman ini termasuk sejarah, autolengkap dan muat turun.</translation>
 <translation id="8246547719732588576">Magican menyekat muat turun ini kerana fail jarang dimuat turun dan mungkin berbahaya</translation>
 <translation id="8271006849357306919">Anda telah mencapai had <ph name="BOOKMARK_LIMIT" /> penanda halaman Magican, maka sesetengah penanda halaman anda belum disimpan dalam Google Account anda.
 
@@ -753,7 +755,6 @@ Penanda halaman baharu tidak boleh disimpan dalam akaun anda sehingga anda memad
 <translation id="831051125566297039">Dalam Magican</translation>
 <translation id="8313851650939857356">Ralat permulaan: <ph name="STARTUP_ERROR" />.</translation>
 <translation id="8318531853231510956">Untuk menggunakan sambungan ini sebagai <ph name="USER_EMAIL_ADDRESS" />, log masuk ke Magican.</translation>
-<translation id="8318772038038596122">Organisasi anda menutup Chromium apabila apl tersebut tidak digunakan selama <ph name="TIMEOUT_DURATION" />.</translation>
 <translation id="8321058241987390452">Berjaya! Kini anda boleh mengemukakan pertanyaan dengan mudah semasa anda menyemak imbas dengan panel Google Search</translation>
 <translation id="8321888067342493336">Simpan sebagai imej</translation>
 <translation id="8322698500108443213">{0,plural, =0{Kemas kini Magican tersedia}=1{Kemas kini Magican tersedia}other{Kemas kini Magican telah tersedia selama # hari}}</translation>
@@ -780,6 +781,7 @@ Penanda halaman baharu tidak boleh disimpan dalam akaun anda sehingga anda memad
 <translation id="8474822570045762889">Magican menggunakan mikrofon anda.</translation>
 <translation id="8475264249648905077">Gunakan Gemini dalam Magican untuk mendapatkan ikhtisar pantas bagi dokumen ini dan mengemukakan pertanyaan</translation>
 <translation id="8478067019006358366">Anda akan melihat gesaan untuk mencuba <ph name="FEATURE_NAME" /> apabila anda membuka Magican iOS selepas ini.</translation>
+<translation id="851281738713547473">Log masuk ke Magican?</translation>
 <translation id="8520489851087523435">Buka semula panel sisi Google Search</translation>
 <translation id="8525579356836940628">Pemasangan Dihentikan</translation>
 <translation id="8527301208436963083">Jadikan Magican lebih pantas</translation>
@@ -801,7 +803,6 @@ Penanda halaman baharu tidak boleh disimpan dalam akaun anda sehingga anda memad
 <translation id="8689408573494410517">Butang "Google Search dalam panel sisi" pada bar alat mengandungi ikon baharu. Klik ikon tersebut untuk mengemukakan pertanyaan semasa anda menyemak imbas dengan Google Search dalam panel sisi.</translation>
 <translation id="8706807635049119485">Magican menyekat muat turun ini kerana fail mengelirukan dan mungkin membuat perubahan tidak dijangka pada peranti anda</translation>
 <translation id="8712637175834984815">Faham</translation>
-<translation id="8719993436687031146">Log masuk ke Chromium?</translation>
 <translation id="874639120942808062">Tunjukkan Gemini dalam Magican dalam bar menu Mac</translation>
 <translation id="8747073452963259673">penjuru bawah sebelah kiri kawasan carian: kiri <ph name="LEFT" />%, bawah <ph name="BOTTOM" />%</translation>
 <translation id="8750352405936471385">Cuba Google Lens dengan Magican pada telefon anda</translation>
@@ -853,7 +854,6 @@ Jika halaman ini tidak berfungsi seperti yang dijangkakan, cuba benarkan pengopt
 <translation id="9074041031320636790">Berjaya! Kini anda boleh mengemukakan pertanyaan dengan mudah semasa anda menyemak imbas dengan AI Mode Google Search</translation>
 <translation id="9074163480955555019">Ikon baharu, pintasan yang sama: Klik untuk mengemukakan pertanyaan semasa anda menyemak imbas dengan Google Search dalam Chrome.</translation>
 <translation id="9074734250127669413">Dayakan Kemahiran dalam Magican</translation>
-<translation id="9078733879136747090">Chromium telah ditutup secara automatik</translation>
 <translation id="9102158092418646508">Magican telah dikemas kini</translation>
 <translation id="910421033380591952">Untuk menghantar tab ini kepada peranti lain, log masuk ke Magican pada peranti tersebut</translation>
 <translation id="9106236359747881194">Pilih teks untuk dicari</translation>
@@ -861,10 +861,10 @@ Jika halaman ini tidak berfungsi seperti yang dijangkakan, cuba benarkan pengopt
 <translation id="911206726377975832">Padamkan juga data menyemak imbas anda?</translation>
 <translation id="9114123527518779626">Dapatkan Magican pada telefon anda</translation>
 <translation id="9118146721060781133">Butang "Tugasan Kontekstual" pada bar alat mengandungi ikon baharu. Klik ikon tersebut untuk mengemukakan pertanyaan semasa anda menyemak imbas dengan Tugasan Kontekstual.</translation>
+<translation id="9131266581038766567">Organisasi anda menutup Magican apabila apl tersebut tidak digunakan selama <ph name="TIMEOUT_DURATION" />.</translation>
 <translation id="9134482777260927479">Bantuan kerja rumah</translation>
 <translation id="9135316853340355727">Untuk menyemak sama ada kata laluan anda selamat daripada pelanggaran data dan isu keselamatan lain, <ph name="BEGIN_LINK" />log masuk ke Magican<ph name="END_LINK" />.</translation>
 <translation id="9148058034647219655">Keluar</translation>
-<translation id="9158494823179993217">Pentadbir sistem anda telah mengkonfigurasikan Chromium agar membuka penyemak imbas alternatif untuk mengakses <ph name="TARGET_URL_HOSTNAME" />.</translation>
 <translation id="9185214047315621198">Inkognito Magican</translation>
 <translation id="9185526690718004400">Lancarkan semula untuk mengemas kini &amp;Chromium</translation>
 <translation id="9188265213566901581">Jika anda terlupa ungkapan laluan anda atau mahu menukar tetapan ini, <ph name="BEGIN_LINK" />padamkan data Magican dalam akaun anda<ph name="END_LINK" /></translation>

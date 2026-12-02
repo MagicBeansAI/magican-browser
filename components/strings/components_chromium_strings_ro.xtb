@@ -2,7 +2,6 @@
 <!DOCTYPE translationbundle>
 <translationbundle lang="ro">
 <translation id="130631256467250065">Modificările dvs. se vor aplica următoarea dată când reporniți dispozitivul.</translation>
-<translation id="1767659375263491632">Magican există mulțumită proiectului open source <ph name="BEGIN_LINK_CHROMIUM" />Magican<ph name="END_LINK_CHROMIUM" /> și a altor <ph name="BEGIN_LINK_OSS" />produse software open source<ph name="END_LINK_OSS" />.</translation>
 <translation id="1801508509979283354">Din setările pentru firewall sau antivirus, permite browserului Magican să acceseze
           rețeaua.</translation>
 <translation id="1961816527929946209">Sigla Magican</translation>
@@ -17,6 +16,7 @@
 <translation id="2870823121917267857">Aceste pagini sunt destinate utilizării de către dezvoltatorii Magican și este posibil să nu fie întreținute sau testate în mod activ. Pentru a le activa, accesează <ph name="BEGIN_LINK" />chrome://chrome-urls<ph name="LINK_END" />, dă clic pe butonul pentru a activa paginile de remediere a erorilor, apoi accesează din nou această pagină.</translation>
 <translation id="3255926992597692024">Chromium încearcă să modifice setările pentru completarea metodelor de plată.</translation>
 <translation id="4050599136622776556">Chromium încearcă să modifice metodele de plată.</translation>
+<translation id="4737866346270760421">Magican există mulțumită proiectului open source <ph name="BEGIN_LINK_CHROMIUM" />Chromium<ph name="END_LINK_CHROMIUM" /> și a altor <ph name="BEGIN_LINK_OSS" />produse software open source<ph name="END_LINK_OSS" />.</translation>
 <translation id="4949828774841497663">Accesează Aplicații &gt; Setări de sistem &gt; Rețea, selectează rețeaua
           activă, dă clic pe butonul Detalii... și debifează orice proxy
           care ar fi fost selectat.</translation>

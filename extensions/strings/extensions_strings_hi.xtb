@@ -96,7 +96,7 @@
 <translation id="5972529113578162692">इस मशीन के व्‍यवस्‍थापक के लिए आवश्‍यक है कि <ph name="EXTENSION_NAME" /> इंस्‍टॉल किया जाए. उसे अनइंस्‍टॉल नहीं किया जा सकता.</translation>
 <translation id="6027032947578871493"><ph name="VENDOR_NAME" /> (क्रमांक <ph name="SERIAL_NUMBER" />) की ओर से अज्ञात <ph name="PRODUCT_ID" /> प्रॉडक्ट</translation>
 <translation id="6068932090455285721"><ph name="VENDOR_ID" /> विक्रेता की ओर से <ph name="PRODUCT_NAME" /></translation>
-<translation id="6095301224859078530">क्रोमियम से निकालें</translation>
+<translation id="6095301224859078530">Magican से निकालें</translation>
 <translation id="6106207380229131297">आपके कंप्यूटर पर किसी अन्य प्रोग्राम ने ऐसा एक्सटेंशन जोड़ा है जो Magican के काम करने के तरीके को बदल सकता है.
 
 <ph name="EXTENSION_NAME" /></translation>
