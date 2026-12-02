@@ -104,10 +104,13 @@ source_set("core") {
     "//chrome/browser/magican/settings:core",
     "//url",
   ]
+  # //third_party/icu: env_file.cc tells letters and numbers as Rust's
+  # char::is_alphanumeric does, for dotenvy's value parser.
   deps = [
     ":container_api_keys",
     "//crypto",
     "//net",
+    "//third_party/icu",
   ]
 
   # port_check.cc reads an app bundle's Info.plist with CoreFoundation.

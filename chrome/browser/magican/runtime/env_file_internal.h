@@ -7,6 +7,7 @@
 
 #include <map>
 #include <optional>
+#include <set>
 #include <string>
 #include <string_view>
 
@@ -18,23 +19,56 @@
 // ReadEnvSnapshot and SaveEnvValue, which answer only the masked snapshot.
 namespace magican::runtime {
 
-// parse_env_values (env_file.rs:255-263): `KEY=value` and `export
-// KEY=value` entries; the last assignment of a key wins. Lines are grouped
-// into entries as dotenvy 0.15.7, the backend's loader, groups them
-// (QuotedLines, iter.rs:84-179), which Tauri does not: a line that begins
-// inside a quote an earlier line left open is part of that entry's value,
-// never a key, and an entry the file ends inside sets nothing.
-std::map<std::string, std::string> ParseEnvValues(std::string_view content);
+// What the backend's loader makes of a file: dotenvy 0.15.7's
+// from_filename, which runs Iter::load (iter.rs:29-40; magician-bin
+// main.rs:5803-5834). It reads entries in order and stops at the first one
+// it fails, so nothing at or after that entry is set.
+struct EnvFileRead {
+  EnvFileRead();
+  EnvFileRead(const EnvFileRead&);
+  EnvFileRead(EnvFileRead&&);
+  EnvFileRead& operator=(const EnvFileRead&);
+  EnvFileRead& operator=(EnvFileRead&&);
+  ~EnvFileRead();
 
-// update_env_content (env_file.rs:265-298), over ParseEnvValues' entries:
+  // Each key dotenvy sets, with its value: the first assignment of the key
+  // (iter.rs:34-36), among the entries before the first failed one.
+  std::map<std::string, std::string> values;
+  // The keys of `values` whose value has a substitution (`$NAME`,
+  // `${NAME}`). Its text is left out of `values`: dotenvy takes it from the
+  // backend's environment.
+  std::set<std::string> expanded;
+  // The keys assigned at or after the first failed entry (its own key too,
+  // once its `=` is read) that are not in `values`: the backend skips them.
+  std::set<std::string> skipped;
+  // Whether an entry fails, so dotenvy stops there.
+  bool stops = false;
+};
+
+// ParseEnvFile reads `content` as dotenvy does. Lines are grouped into
+// entries by dotenvy's line reader (QuotedLines, iter.rs:84-179): a line
+// that begins inside a quote an earlier line left open is part of that
+// entry's value, never a key. Each entry is read by dotenvy's parse_line
+// and parse_value (parse.rs:41-258): keys are [A-Za-z_][A-Za-z0-9_.]*,
+// after an optional `export`; values follow dotenvy's quotes, escapes,
+// comments and substitutions. An entry fails where dotenvy answers
+// Err(LineParse): an entry the file ends inside, a line that is not a
+// `KEY=value` assignment, comment or blank, or a value parse_value refuses
+// (an unquoted space before more text, an unknown escape, a quote left
+// open). A value with a NUL fails too: the backend's set_var panics on it.
+EnvFileRead ParseEnvFile(std::string_view content);
+
+// update_env_content (env_file.rs:265-298), over ParseEnvFile's entries:
 // the first entry of `key` becomes `value`, with all its lines, and later
-// ones go; a new key is appended under Tauri's marker. A nullopt `value`
-// removes every entry of `key`, an entry the file ends inside too. Every
-// other entry keeps its lines byte for byte, as Tauri keeps lines: a CR
-// before a line's LF goes, and the file ends in an LF. A value with a `$`
-// and no `'` is single-quoted, so dotenvy does not expand it; Tauri
-// double-quotes it. A save never passes a value with a `$` and a `'`, or
-// one with a `$` that ends in an odd run of `\` (IsSavableEnvValue).
+// ones go; a new key is appended under Tauri's marker. An entry is `key`'s
+// when parse_line reads `key` and its `=`, whether or not its value parses.
+// A nullopt `value` removes every entry of `key`, an entry the file ends
+// inside too. Every other entry keeps its lines byte for byte, as Tauri
+// keeps lines: a CR before a line's LF goes, and the file ends in an LF.
+// A value with a `$` and no `'` is single-quoted, so dotenvy does not
+// expand it; Tauri double-quotes it. A save never passes a value with a `$`
+// and a `'`, or one with a `$` that ends in an odd run of `\`
+// (IsSavableEnvValue).
 std::string UpdateEnvContent(std::string_view content,
                              std::string_view key,
                              std::optional<std::string_view> value);

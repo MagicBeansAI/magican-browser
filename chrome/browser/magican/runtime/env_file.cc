@@ -27,11 +27,13 @@
 #include "base/posix/eintr_wrapper.h"
 #include "base/strings/strcat.h"
 #include "base/strings/string_util.h"
+#include "base/strings/utf_string_conversion_utils.h"
 #include "base/threading/scoped_blocking_call.h"
 #include "chrome/browser/magican/runtime/env_file_internal.h"
 #include "chrome/browser/magican/runtime/runtime_paths.h"
 #include "chrome/browser/magican/runtime/runtime_status.h"
 #include "chrome/browser/magican/runtime/setup_plan.h"
+#include "third_party/icu/source/common/unicode/uchar.h"
 
 namespace magican::runtime {
 namespace {
@@ -43,8 +45,6 @@ constexpr char kAddedByMarker[] = "# Added by Magican Desktop";
 // The whole preview of a secret, whatever its size.
 constexpr char kSecretMask[] =
     "\xE2\x80\xA2\xE2\x80\xA2\xE2\x80\xA2\xE2\x80\xA2";
-
-constexpr std::string_view kExportPrefix = "export ";
 
 // The server setup's keys (IsServerSetupEnvKey): the Cloudflare API,
 // tunnel connector and Access credentials, and the tunnel and connect-route
@@ -299,8 +299,13 @@ enum class QuoteState {
 // a comment. Inside either quote a `\` escapes the next character, so `\'`
 // and `\"` do not close one. The UTF-8 is read a byte at a time: only ASCII
 // bytes are special, and a character outside ASCII moves the state as each
-// of its bytes would, except White_Space, which is taken whole.
-QuoteState EvalEndState(QuoteState state, std::string_view line) {
+// of its bytes would, except White_Space, which is taken whole. For
+// kComment, `*comment_at` is the offset in `line` of the `#`, where dotenvy
+// cuts the entry (iter.rs:169-171).
+QuoteState EvalEndState(QuoteState state,
+                        std::string_view line,
+                        size_t* comment_at) {
+  const size_t line_size = line.size();
   // The arms kComplete and kWhiteSpace share: `\`, `"`, `'`, and any other
   // character, whitespace again included for kWhiteSpace.
   const auto outside_quotes = [](char ch) {
@@ -321,6 +326,7 @@ QuoteState EvalEndState(QuoteState state, std::string_view line) {
     switch (state) {
       case QuoteState::kWhiteSpace:
         if (ch == '#') {
+          *comment_at = line_size - line.size();
           return QuoteState::kComment;
         }
         state = outside_quotes(ch);
@@ -364,12 +370,42 @@ QuoteState EvalEndState(QuoteState state, std::string_view line) {
   return state;
 }
 
+// The size in bytes of the White_Space character `text` ends with, or 0.
+// UTF-8 is self-synchronising, so a suffix that is a whole White_Space
+// encoding is that character.
+size_t TrailingWhiteSpaceSize(std::string_view text) {
+  if (text.empty()) {
+    return 0;
+  }
+  if (static_cast<unsigned char>(text.back()) < 0x80) {
+    return WhiteSpaceSize(text.substr(text.size() - 1));
+  }
+  for (std::string_view space : kNonAsciiWhiteSpace) {
+    if (text.ends_with(space)) {
+      return space.size();
+    }
+  }
+  return 0;
+}
+
+// str::trim_start and str::trim_end, which take White_Space.
+std::string_view SkipWhiteSpace(std::string_view text) {
+  while (const size_t size = WhiteSpaceSize(text)) {
+    text.remove_prefix(size);
+  }
+  return text;
+}
+
+std::string_view TrimEndWhiteSpace(std::string_view text) {
+  while (const size_t size = TrailingWhiteSpaceSize(text)) {
+    text.remove_suffix(size);
+  }
+  return text;
+}
+
 // Whether `line` is, after White_Space, a `#` (iter.rs:144-148).
 bool IsCommentLine(std::string_view line) {
-  while (const size_t size = WhiteSpaceSize(line)) {
-    line.remove_prefix(size);
-  }
-  return line.starts_with('#');
+  return SkipWhiteSpace(line).starts_with('#');
 }
 
 // One entry of the file as dotenvy's line reader groups lines
@@ -378,8 +414,13 @@ bool IsCommentLine(std::string_view line) {
 struct EnvEntry {
   // Each without its line break, as str::lines gives them: split at LF,
   // dropping a CR right before it; a final LF ends the last line without
-  // starting another.
+  // starting another. The editor writes these.
   std::vector<std::string_view> lines;
+  // What QuotedLines hands parse_line: the entry's physical lines as read,
+  // the line breaks between them included, without the final LF (and a CR
+  // before it), or up to a comment's `#`. Empty for a comment line. Of an
+  // entry the file ends inside, everything to the end of the file.
+  std::string_view text;
   // False when the file ends inside the entry: a quote left open, or a
   // last line without a line break that leaves eval_end_state in Escape
   // or WhiteSpace, as one ending in an odd run of `\` or of whitespace
@@ -396,12 +437,15 @@ std::vector<EnvEntry> EnvEntries(std::string_view content) {
   constexpr std::string_view kByteOrderMark = "\xEF\xBB\xBF";
   std::vector<EnvEntry> entries;
   QuoteState state = QuoteState::kComplete;
-  while (!content.empty()) {
-    const size_t end = content.find('\n');
+  // Where the current entry's text starts in `content`.
+  size_t start = 0;
+  size_t next = 0;
+  while (next < content.size()) {
+    size_t read_start = next;
+    const size_t end = content.find('\n', read_start);
+    next = end == std::string_view::npos ? content.size() : end + 1;
     // The physical line with its line break: what dotenvy reads.
-    std::string_view read = content.substr(
-        0, end == std::string_view::npos ? content.size() : end + 1);
-    content.remove_prefix(read.size());
+    std::string_view read = content.substr(read_start, next - read_start);
     std::string_view line = read;
     if (line.ends_with('\n')) {
       line.remove_suffix(1);
@@ -409,104 +453,229 @@ std::vector<EnvEntry> EnvEntries(std::string_view content) {
         line.remove_suffix(1);
       }
     }
-    if (entries.empty() && read.starts_with(kByteOrderMark)) {
+    if (read_start == 0 && read.starts_with(kByteOrderMark)) {
       read.remove_prefix(kByteOrderMark.size());
+      read_start += kByteOrderMark.size();
     }
     if (state != QuoteState::kComplete) {
       entries.back().lines.push_back(line);
     } else {
       entries.emplace_back();
       entries.back().lines.push_back(line);
+      start = read_start;
       if (IsCommentLine(read)) {
         continue;
       }
     }
-    state = EvalEndState(state, read);
+    size_t comment_at = 0;
+    state = EvalEndState(state, read, &comment_at);
+    EnvEntry& entry = entries.back();
     if (state == QuoteState::kComment) {
+      entry.text = content.substr(start, read_start + comment_at - start);
       state = QuoteState::kComplete;
+    } else {
+      entry.text = content.substr(start, next - start);
+      if (state == QuoteState::kComplete && entry.text.ends_with('\n')) {
+        entry.text.remove_suffix(1);
+        if (entry.text.ends_with('\r')) {
+          entry.text.remove_suffix(1);
+        }
+      }
     }
-    entries.back().complete = state == QuoteState::kComplete;
+    entry.complete = state == QuoteState::kComplete;
   }
   return entries;
 }
 
-// parse_env_assignment (env_file.rs:300-313): the key and the raw value.
-std::optional<std::pair<std::string_view, std::string_view>> ParseEnvAssignment(
-    std::string_view line) {
-  std::string_view trimmed =
-      base::TrimWhitespaceASCII(line, base::TRIM_LEADING);
-  if (trimmed.empty() || trimmed.starts_with('#')) {
-    return std::nullopt;
+// char::is_alphanumeric: the Alphabetic property, or a number (Nd, Nl,
+// No). ICU's Unicode version may differ from the one of Rust's standard
+// library in characters added since.
+bool IsUnicodeAlphanumeric(base_icu::UChar32 code_point) {
+  if (code_point < 0x80) {
+    return base::IsAsciiAlphaNumeric(static_cast<char>(code_point));
   }
-  if (trimmed.starts_with(kExportPrefix)) {
-    trimmed.remove_prefix(kExportPrefix.size());
-  }
-  const size_t equals = trimmed.find('=');
-  if (equals == std::string_view::npos) {
-    return std::nullopt;
-  }
-  const std::string_view key =
-      base::TrimWhitespaceASCII(trimmed.substr(0, equals), base::TRIM_ALL);
-  if (!IsValidEnvKey(key)) {
-    return std::nullopt;
-  }
-  return std::make_pair(key,
-                        base::TrimWhitespaceASCII(trimmed.substr(equals + 1),
-                                                  base::TRIM_LEADING));
+  return u_isUAlphabetic(code_point) ||
+         (U_GET_GC_MASK(code_point) & U_GC_N_MASK) != 0;
 }
 
-// unescape_double_quoted (env_file.rs:329-351).
-std::string UnescapeDoubleQuoted(std::string_view value) {
-  std::string output;
-  for (size_t i = 0; i < value.size(); ++i) {
-    if (value[i] != '\\') {
-      output.push_back(value[i]);
-      continue;
+// The substitution states of parse_value (parse.rs:116-121).
+enum class Substitution { kNone, kBlock, kEscapedBlock };
+
+// A value as parse_value reads it.
+struct EnvParsedValue {
+  // The value, without the text of any substitution.
+  std::string text;
+  // Whether a `$` started a substitution: the value dotenvy sets then
+  // depends on the backend's environment, not on the file alone.
+  bool expanded = false;
+};
+
+// parse_value (dotenvy 0.15.7 parse.rs:123-258), character for character.
+// nullopt where dotenvy answers Err(LineParse). Outside single quotes a `$`
+// starts a substitution, which dotenvy fills from the backend's process
+// environment and the file's earlier entries. The browser knows neither (and
+// its own environment must not reach a page), so the text of a substitution
+// is not computed: the value is `expanded`, and is never shown or compared.
+std::optional<EnvParsedValue> ParseDotenvValue(std::string_view input) {
+  bool strong_quote = false;
+  bool weak_quote = false;
+  bool escaped = false;
+  bool expecting_end = false;
+  Substitution substitution = Substitution::kNone;
+  bool name_empty = true;
+  EnvParsedValue value;
+  size_t index = 0;
+  while (index < input.size()) {
+    const size_t start = index;
+    base_icu::UChar32 c = static_cast<unsigned char>(input[index]);
+    if (c >= 0x80 && !base::ReadUnicodeCharacter(input, &index, &c)) {
+      // Not reached: the editor reads UTF-8 only.
+      return std::nullopt;
     }
-    if (i + 1 == value.size()) {
-      output.push_back('\\');
-      break;
-    }
-    const char next = value[++i];
-    switch (next) {
-      case 'n':
-        output.push_back('\n');
+    ++index;
+    const std::string_view character = input.substr(start, index - start);
+    if (expecting_end) {
+      // k=v #comment, but not k=v w (parse.rs:139-150).
+      if (c == ' ' || c == '\t') {
+        continue;
+      }
+      if (c == '#') {
         break;
-      case 'r':
-        output.push_back('\r');
-        break;
-      case 't':
-        output.push_back('\t');
-        break;
-      case '"':
-        output.push_back('"');
-        break;
-      case '\\':
-        output.push_back('\\');
-        break;
-      default:
-        output.push_back('\\');
-        output.push_back(next);
-        break;
+      }
+      return std::nullopt;
+    } else if (escaped) {
+      switch (c) {
+        case '\\':
+        case '\'':
+        case '"':
+        case '$':
+        case ' ':
+          value.text.append(character);
+          break;
+        case 'n':
+          value.text.push_back('\n');
+          break;
+        default:
+          return std::nullopt;
+      }
+      escaped = false;
+    } else if (strong_quote) {
+      if (c == '\'') {
+        strong_quote = false;
+      } else {
+        value.text.append(character);
+      }
+    } else if (substitution != Substitution::kNone) {
+      if (IsUnicodeAlphanumeric(c)) {
+        name_empty = false;
+      } else if (substitution == Substitution::kBlock) {
+        if (c == '{' && name_empty) {
+          substitution = Substitution::kEscapedBlock;
+        } else {
+          // apply_substitution, then the character that ended the name.
+          name_empty = true;
+          if (c == '$') {
+            substitution = Substitution::kBlock;
+          } else {
+            substitution = Substitution::kNone;
+            value.text.append(character);
+          }
+        }
+      } else if (c == '}') {
+        substitution = Substitution::kNone;
+        name_empty = true;
+      } else {
+        name_empty = false;
+      }
+    } else if (c == '$') {
+      substitution = Substitution::kBlock;
+      value.expanded = true;
+    } else if (weak_quote) {
+      if (c == '"') {
+        weak_quote = false;
+      } else if (c == '\\') {
+        escaped = true;
+      } else {
+        value.text.append(character);
+      }
+    } else if (c == '\'') {
+      strong_quote = true;
+    } else if (c == '"') {
+      weak_quote = true;
+    } else if (c == '\\') {
+      escaped = true;
+    } else if (c == ' ' || c == '\t') {
+      expecting_end = true;
+    } else {
+      value.text.append(character);
     }
   }
-  return output;
+  if (substitution == Substitution::kEscapedBlock || strong_quote ||
+      weak_quote) {
+    return std::nullopt;
+  }
+  return value;
 }
 
-// parse_env_value (env_file.rs:315-327).
-std::string ParseEnvValue(std::string_view raw) {
-  const std::string_view trimmed =
-      base::TrimWhitespaceASCII(raw, base::TRIM_ALL);
-  if (trimmed.size() >= 2) {
-    const std::string_view inner = trimmed.substr(1, trimmed.size() - 2);
-    if (trimmed.front() == '\'' && trimmed.back() == '\'') {
-      return std::string(inner);
-    }
-    if (trimmed.front() == '"' && trimmed.back() == '"') {
-      return UnescapeDoubleQuoted(inner);
-    }
+// parse_key (parse.rs:76-94): [A-Za-z_][A-Za-z0-9_.]*, taken from the
+// front of `rest`.
+std::optional<std::string_view> ParseDotenvKey(std::string_view& rest) {
+  if (rest.empty() ||
+      !(base::IsAsciiAlpha(rest.front()) || rest.front() == '_')) {
+    return std::nullopt;
   }
-  return std::string(trimmed);
+  size_t end = 1;
+  while (end < rest.size() && (base::IsAsciiAlphaNumeric(rest[end]) ||
+                               rest[end] == '_' || rest[end] == '.')) {
+    ++end;
+  }
+  const std::string_view key = rest.substr(0, end);
+  rest.remove_prefix(end);
+  return key;
+}
+
+// What parse_line (parse.rs:41-74) makes of one entry's text.
+struct DotenvLine {
+  // An empty or comment line: Ok(None), nothing set.
+  bool blank = false;
+  // The key, once it and its `=` are read (an `export` prefix skipped).
+  std::optional<std::string_view> key;
+  // The value, when the whole entry parses: Ok(Some).
+  std::optional<EnvParsedValue> value;
+};
+
+DotenvLine ParseDotenvLine(std::string_view text) {
+  DotenvLine line;
+  std::string_view rest = SkipWhiteSpace(TrimEndWhiteSpace(text));
+  if (rest.empty() || rest.starts_with('#')) {
+    line.blank = true;
+    return line;
+  }
+  std::optional<std::string_view> key = ParseDotenvKey(rest);
+  if (!key) {
+    return line;
+  }
+  rest = SkipWhiteSpace(rest);
+  // `export` is a prefix, or a key of its own when an `=` follows it.
+  if (*key == "export" && !rest.starts_with('=')) {
+    key = ParseDotenvKey(rest);
+    if (!key) {
+      return line;
+    }
+    rest = SkipWhiteSpace(rest);
+  }
+  if (!rest.starts_with('=')) {
+    return line;
+  }
+  rest.remove_prefix(1);
+  line.key = key;
+  rest = SkipWhiteSpace(rest);
+  if (rest.empty() || rest.starts_with('#')) {
+    line.value = EnvParsedValue();
+    return line;
+  }
+  line.value = ParseDotenvValue(rest);
+  return line;
 }
 
 // escape_double_quoted (env_file.rs:369-376).
@@ -559,8 +728,9 @@ bool IsPlainValueChar(char ch) {
 // no `'` is single-quoted. dotenvy, the backend's loader, expands `$NAME`
 // in a bare or double-quoted value (dotenvy 0.15.7 parse.rs:212-217), so
 // Tauri's double quotes change such a value, a password say. Inside single
-// quotes dotenvy, Tauri's parser and ParseEnvValue all read every character
-// as it is. A value with both would keep Tauri's double quotes, which
+// quotes dotenvy and Tauri's parser both read every character as it is.
+// SaveEnvValue checks the result with ParseEnvFile, dotenvy's parser. A
+// value with both would keep Tauri's double quotes, which
 // dotenvy cannot load, and so would a single-quoted value ending in an odd
 // run of `\`; a save refuses both (IsSavableEnvValue).
 std::string RenderEnvAssignment(std::string_view key, std::string_view value) {
@@ -773,26 +943,42 @@ bool IsSecretEnvKey(std::string_view key) {
   return !rank || kKnownEnvKeys[*rank].secret;
 }
 
-std::map<std::string, std::string> ParseEnvValues(std::string_view content) {
-  std::map<std::string, std::string> values;
+EnvFileRead::EnvFileRead() = default;
+EnvFileRead::EnvFileRead(const EnvFileRead&) = default;
+EnvFileRead::EnvFileRead(EnvFileRead&&) = default;
+EnvFileRead& EnvFileRead::operator=(const EnvFileRead&) = default;
+EnvFileRead& EnvFileRead::operator=(EnvFileRead&&) = default;
+EnvFileRead::~EnvFileRead() = default;
+
+EnvFileRead ParseEnvFile(std::string_view content) {
+  EnvFileRead read;
   for (const EnvEntry& entry : EnvEntries(content)) {
-    // dotenvy sets nothing of an entry the file ends inside.
-    if (!entry.complete) {
-      continue;
+    const DotenvLine line = ParseDotenvLine(entry.text);
+    if (!read.stops) {
+      if (entry.complete && line.blank) {
+        continue;
+      }
+      // An entry the file ends inside fails (iter.rs:136-141), and so does
+      // one parse_line refuses. A NUL in a value makes the backend's
+      // set_var panic.
+      if (entry.complete && line.key && line.value &&
+          line.value->text.find('\0') == std::string::npos) {
+        // The first assignment of a key is the one set (iter.rs:34-36).
+        const auto [kept, inserted] =
+            read.values.try_emplace(std::string(*line.key), line.value->text);
+        if (inserted && line.value->expanded) {
+          read.expanded.insert(kept->first);
+        }
+        continue;
+      }
+      // Iter::load stops here: `item?` (iter.rs:33).
+      read.stops = true;
     }
-    const auto assignment = ParseEnvAssignment(entry.lines.front());
-    if (!assignment) {
-      continue;
+    if (line.key && !read.values.contains(std::string(*line.key))) {
+      read.skipped.emplace(*line.key);
     }
-    // The value runs on over the entry's other lines.
-    std::string raw(assignment->second);
-    for (std::string_view line : base::span(entry.lines).subspan(1u)) {
-      raw.push_back('\n');
-      raw.append(line);
-    }
-    values.insert_or_assign(std::string(assignment->first), ParseEnvValue(raw));
   }
-  return values;
+  return read;
 }
 
 std::string UpdateEnvContent(std::string_view content,
@@ -801,10 +987,10 @@ std::string UpdateEnvContent(std::string_view content,
   std::vector<std::string> lines;
   bool updated = false;
   for (const EnvEntry& entry : EnvEntries(content)) {
-    // An entry of `key` goes as a whole, every line of it; one the file
-    // ends inside too, as it is that key's (failed) value.
-    const auto assignment = ParseEnvAssignment(entry.lines.front());
-    if (assignment && assignment->first == key) {
+    // An entry of `key` goes as a whole, every line of it, whether or not
+    // dotenvy reads its value; one the file ends inside too, as it is that
+    // key's (failed) value. Its key is the one parse_line reads.
+    if (ParseDotenvLine(entry.text).key == key) {
       if (value && !updated) {
         lines.push_back(RenderEnvAssignment(key, *value));
         updated = true;
@@ -854,7 +1040,8 @@ std::string ValuePreview(std::string_view value, bool secret, bool present) {
 base::DictValue EnvSnapshotValue(const ActiveEnvFile& file,
                                  bool exists,
                                  std::string_view content) {
-  const std::map<std::string, std::string> values = ParseEnvValues(content);
+  const EnvFileRead read = ParseEnvFile(content);
+  const std::map<std::string, std::string>& values = read.values;
   std::set<std::string> keys;
   for (const KnownEnvKey& known : kKnownEnvKeys) {
     keys.emplace(known.key);
@@ -863,6 +1050,11 @@ base::DictValue EnvSnapshotValue(const ActiveEnvFile& file,
     // The server setup's keys get no row at all.
     if (!IsServerSetupEnvKey(assignment.first)) {
       keys.insert(assignment.first);
+    }
+  }
+  for (const std::string& skipped : read.skipped) {
+    if (!IsServerSetupEnvKey(skipped)) {
+      keys.insert(skipped);
     }
   }
 
@@ -886,15 +1078,22 @@ base::DictValue EnvSnapshotValue(const ActiveEnvFile& file,
   base::ListValue entries;
   for (const Row& row : rows) {
     const std::optional<size_t> rank = KnownRank(row.key);
-    const auto found = values.find(std::string(row.key));
-    const bool present = found != values.end();
+    const std::string key(row.key);
+    const auto found = values.find(key);
+    // A key the file assigns where dotenvy no longer reads (X3 s6 r1 I1):
+    // the backend skips it. No part of its value is read or sent.
+    const bool skipped = read.skipped.contains(key);
+    const bool loaded = found != values.end();
     const std::string_view value =
-        present ? std::string_view(found->second) : std::string_view();
+        loaded ? std::string_view(found->second) : std::string_view();
     // A value over several lines, or with another control byte, is masked
     // whatever its key: none of the keys sent whole holds one, and lines
-    // a quote left open by mistake take in may be other keys' secrets.
-    const bool secret =
-        IsSecretEnvKey(row.key) || std::ranges::any_of(value, IsControlByte);
+    // a quote left open by mistake take in may be other keys' secrets. So
+    // is one dotenvy fills from the backend's environment.
+    const bool secret = skipped || IsSecretEnvKey(row.key) ||
+                        std::ranges::any_of(value, IsControlByte) ||
+                        read.expanded.contains(key);
+    const bool present = loaded || skipped;
     base::DictValue entry;
     entry.Set("key", row.key);
     entry.Set("label", rank ? kKnownEnvKeys[*rank].label : row.key);
@@ -904,8 +1103,11 @@ base::DictValue EnvSnapshotValue(const ActiveEnvFile& file,
     entry.Set("known", rank.has_value());
     entry.Set("secret", secret);
     entry.Set("present", present);
-    entry.Set("empty", present && value.empty());
-    entry.Set("value_preview", ValuePreview(value, secret, present));
+    entry.Set("empty", loaded && value.empty());
+    entry.Set("value_preview", skipped ? std::string(kWontLoadPreview)
+                                       : ValuePreview(value, secret, present));
+    // False only for a key the file assigns that the backend skips.
+    entry.Set("loads", !skipped);
     // Every known key, and any other (env_file.rs:171).
     entry.Set("requires_restart", true);
     const std::optional<std::string_view> config_path = ConfigPathFor(row.key);
@@ -920,6 +1122,11 @@ base::DictValue EnvSnapshotValue(const ActiveEnvFile& file,
   snapshot.Set("exists", exists);
   snapshot.Set("entries", std::move(entries));
   snapshot.Set("restart_required", true);
+  // Whether the backend reads the whole file, and if not, a fixed text that
+  // names no line and no value.
+  snapshot.Set("loads", !read.stops);
+  snapshot.Set("load_warning",
+               read.stops ? base::Value(kEnvFileStopsText) : base::Value());
   return snapshot;
 }
 
@@ -988,17 +1195,17 @@ base::expected<base::DictValue, std::string> SaveEnvValue(
     return base::unexpected(base::StrCat(
         {"failed to replace ", file.path.value(), ": over 1 MiB"}));
   }
-  // Nor is a value that would not load. ParseEnvValues groups lines as
-  // dotenvy does, and a saved value always reads back unless a quote an
-  // earlier entry leaves open to the end of the file takes in the appended
-  // line, which dotenvy would then fail with it.
+  // Nor is a value the backend would skip (X3 s6 r1 I1). ParseEnvFile reads
+  // the new file as dotenvy does: every entry up to and including the
+  // edited one must load, and the edited key must read back as given, with
+  // nothing expanded. An earlier entry dotenvy fails (a quote left open, an
+  // unquoted space, an unknown escape) stops it before the value.
   if (value) {
-    const std::map<std::string, std::string> values = ParseEnvValues(next);
-    const auto found = values.find(edit.key);
-    if (found == values.end() || found->second != *value) {
-      return base::unexpected(
-          base::StrCat({"failed to replace ", file.path.value(),
-                        ": an earlier line leaves a quote open"}));
+    const EnvFileRead read = ParseEnvFile(next);
+    const auto found = read.values.find(edit.key);
+    if (found == read.values.end() || found->second != *value ||
+        read.expanded.contains(edit.key)) {
+      return base::unexpected(kEnvSaveWontLoadText);
     }
   }
   base::expected<void, std::string> written =

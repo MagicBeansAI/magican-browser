@@ -45,6 +45,19 @@ inline constexpr char kEngineOwnedEnvFileText[] =
     "Engine is remote; this desktop cannot read or write engine-owned files "
     "at MAGICIAN_ROOT_DIR. Use the engine API.";
 
+// The backend's loader, dotenvy, stops reading the file at the first entry
+// it cannot parse, and skips every entry from there on (X3 s6 r1 I1). The
+// snapshot's file-level warning, the preview of a key it skips, and a
+// save's refusal when the backend would skip the saved value. Fixed texts:
+// no line, key or value is named.
+inline constexpr char kEnvFileStopsText[] =
+    "Magician stops reading this file at a line it can't parse, so the "
+    "values marked as not loading are skipped. Fix that line, then restart.";
+inline constexpr char kWontLoadPreview[] = "Won't load";
+inline constexpr char kEnvSaveWontLoadText[] =
+    "Nothing was saved: Magician stops reading the environment file at an "
+    "earlier line, so it would skip this value. Fix that line first.";
+
 // The file the editor reads and writes (active_env_file, env_file.rs:
 // 208-232).
 struct ActiveEnvFile {
@@ -94,11 +107,19 @@ bool IsSecretEnvKey(std::string_view key);
 bool IsServerSetupEnvKey(std::string_view key);
 
 // EnvSnapshot as Tauri serialises it (environment_snapshot,
-// env_file.rs:131-193): every known key and every key `content` sets, but
-// never a server setup key (IsServerSetupEnvKey). Lines are grouped as
-// dotenvy groups them, so no line inside a multi-line value is ever read as
-// a key. A value over several lines, or with another control byte, is
-// secret and masked whatever its key.
+// env_file.rs:131-193): every known key and every key `content` assigns,
+// but never a server setup key (IsServerSetupEnvKey). The file is read as
+// the backend's loader, dotenvy 0.15.7, reads it (X3 s6 r1 I1): its line
+// grouping, so no line inside a multi-line value is ever read as a key, and
+// its parser for keys and values, which replaces Tauri's. A value over
+// several lines, with another control byte, or with a substitution
+// (`$NAME`, filled from the backend's environment) is secret and masked
+// whatever its key. dotenvy stops at the first entry it fails: then the
+// snapshot's "loads" is false and "load_warning" is kEnvFileStopsText (else
+// true and null), and every key assigned at or after that entry, and not
+// set before it, is "present" with "loads": false, "secret": true, "empty":
+// false and the preview kWontLoadPreview. Every other row has "loads":
+// true.
 base::DictValue EnvSnapshotValue(const ActiveEnvFile& file,
                                  bool exists,
                                  std::string_view content);
@@ -138,9 +159,11 @@ base::expected<base::DictValue, std::string> ReadEnvSnapshot(
 // atomically, then the new snapshot. An invalid or server setup key, and a
 // value ParseSaveEnvironmentValueArgs would refuse, are refused before the
 // file is read. An edit that would make the file larger than the editor
-// reads (1 MiB), or a value that would not read back (a quote an earlier
-// line leaves open would take it in), is refused before it is written.
-// Blocking.
+// reads (1 MiB) is refused before it is written. So is a value the backend
+// would skip (X3 s6 r1 I1): unless the new file, read as dotenvy reads it,
+// loads every entry up to and including the edited key and sets it to the
+// value as given, the answer is kEnvSaveWontLoadText. A removal is not
+// checked: it sets nothing. Blocking.
 base::expected<base::DictValue, std::string> SaveEnvValue(
     const ActiveEnvFile& file,
     const EnvValueEdit& edit);
