@@ -32,10 +32,16 @@ TEST(EdgeProtocolTest, BindsGrantToSessionDeviceWorkspaceAndManifest) {
   ASSERT_TRUE(frame);
   auto* invoke = std::get_if<Invocation>(&*frame);
   ASSERT_TRUE(invoke);
+  EXPECT_EQ("execution", invoke->execution_id);
+  EXPECT_EQ(1u, invoke->execution_epoch);
   const Session session{"session", 3, 1000, 5000, 1};
   Capability messages{"host.imessage", 2, {"query"}, 65536, 2097152, 2};
   EXPECT_TRUE(CanDispatch(*invoke, session, "desktop", "workspace", messages));
   EXPECT_FALSE(CanDispatch(*invoke, session, "desktop", "other", messages));
+  const auto epoch = invoke->execution_epoch;
+  invoke->execution_epoch = 0;
+  EXPECT_FALSE(CanDispatch(*invoke, session, "desktop", "workspace", messages));
+  invoke->execution_epoch = epoch;
   ++messages.generation;
   EXPECT_FALSE(CanDispatch(*invoke, session, "desktop", "workspace", messages));
   EXPECT_FALSE(DecodeServerMessage(kInvoke, 1700000001000));

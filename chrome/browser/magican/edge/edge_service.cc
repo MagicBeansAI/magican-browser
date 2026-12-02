@@ -313,8 +313,12 @@ void EdgeService::OnHostReply(std::string request_id,
   if (it == calls_.end()) {
     return;
   }
-  auto message =
-      EncodeResult(it->second.invocation, std::move(payload), error_code);
+  // A host callback can arrive after its timer deadline. Do not publish its
+  // data after the corresponding execution grant has expired.
+  const bool late = UnixMillis() >= it->second.invocation.deadline_ms;
+  auto message = EncodeResult(it->second.invocation,
+                              late ? std::nullopt : std::move(payload),
+                              late ? kDeadlineExceeded : error_code);
   calls_.erase(it);
   Send(std::move(message));
 }

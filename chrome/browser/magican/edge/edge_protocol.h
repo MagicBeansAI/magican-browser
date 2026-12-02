@@ -49,6 +49,8 @@ struct Invocation {
   std::string workspace_id;
   std::string device_id;
   uint64_t capability_generation;
+  std::string execution_id;
+  uint64_t execution_epoch;
   int64_t deadline_ms;
   size_t max_request_bytes;
   size_t max_response_bytes;

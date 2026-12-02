@@ -88,13 +88,14 @@ std::optional<Invocation> DecodeInvocation(base::DictValue& body,
   const std::string* granted_capability = Identifier(*grant, "capability");
   const std::string* granted_operation = Identifier(*grant, "operation");
   auto generation = PositiveInteger(*grant, "capability_generation");
+  const std::string* execution_id = Identifier(*grant, "execution_id");
+  auto execution_epoch = PositiveInteger(*grant, "execution_epoch");
   auto issued_at = PositiveInteger(*grant, "issued_at_ms");
   auto expires_at = PositiveInteger(*grant, "expires_at_ms");
   auto request_limit = PositiveInteger(*grant, "max_request_bytes");
   auto response_limit = PositiveInteger(*grant, "max_response_bytes");
-  if (!Identifier(*grant, "grant_id") || !Identifier(*grant, "execution_id") ||
-      !PositiveInteger(*grant, "execution_epoch") || !workspace || !device ||
-      !generation || !granted_capability ||
+  if (!Identifier(*grant, "grant_id") || !execution_id || !execution_epoch ||
+      !workspace || !device || !generation || !granted_capability ||
       *capability != *granted_capability || !granted_operation ||
       *operation != *granted_operation || !issued_at || !expires_at ||
       *expires_at <= *issued_at || *deadline > *expires_at || !request_limit ||
@@ -116,6 +117,8 @@ std::optional<Invocation> DecodeInvocation(base::DictValue& body,
                     *workspace,
                     *device,
                     static_cast<uint64_t>(*generation),
+                    *execution_id,
+                    static_cast<uint64_t>(*execution_epoch),
                     *deadline,
                     static_cast<size_t>(*request_limit),
                     static_cast<size_t>(*response_limit),
@@ -213,6 +216,7 @@ bool CanDispatch(const Invocation& invocation,
                  std::string_view workspace_id,
                  const Capability& capability) {
   return (capability.name == kCua || capability.name == kMessages) &&
+         !invocation.execution_id.empty() && invocation.execution_epoch > 0 &&
          invocation.session_id == session.id &&
          invocation.session_generation == session.generation &&
          invocation.device_id == device_id &&
