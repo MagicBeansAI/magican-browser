@@ -86,10 +86,11 @@ bool IsValidEnvKey(std::string_view key);
 bool IsSecretEnvKey(std::string_view key);
 
 // The server setup's keys, which the client never holds (C1, 2 Dec 16:40):
-// names starting CLOUDFLARE_, CLOUDFLARED_, CF_ACCESS_, MAGICIAN_CF_,
-// MAGICIAN_TUNNEL_ or MAGICIAN_CONNECT_, ignoring ASCII case. The snapshot
-// leaves them out, a save of one is refused, and an edit of any other key
-// keeps their lines as they are.
+// names starting CLOUDFLARE_, CLOUDFLARED_, CF_ (CF_ACCESS_CLIENT_ID and the
+// aliases CF_API_TOKEN and CF_ACCOUNT_ID), MAGICIAN_CF_, MAGICIAN_TUNNEL_ or
+// MAGICIAN_CONNECT_, ignoring ASCII case; no key of Tauri's table starts
+// with one. The snapshot leaves them out, a save of one is refused, and an
+// edit of any other key keeps their lines as they are.
 bool IsServerSetupEnvKey(std::string_view key);
 
 // EnvSnapshot as Tauri serialises it (environment_snapshot,

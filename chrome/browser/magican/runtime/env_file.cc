@@ -49,12 +49,14 @@ constexpr std::string_view kExportPrefix = "export ";
 // The server setup's keys (IsServerSetupEnvKey): the Cloudflare API,
 // tunnel connector and Access credentials, and the tunnel and connect-route
 // settings (magician_data_v3/.env.example:64,191-322,569-570). The client
-// never holds Cloudflare API or connector tokens (C1, 2 Dec 16:40). ASCII
+// never holds Cloudflare API or connector tokens (C1, 2 Dec 16:40). CF_
+// covers the Access keys and the short aliases, CF_API_TOKEN (read in place
+// of CLOUDFLARE_API_TOKEN, connect_route.rs:130) and CF_ACCOUNT_ID. ASCII
 // case is ignored, which only ever withholds more.
 constexpr auto kServerSetupKeyPrefixes = std::to_array<std::string_view>({
     "CLOUDFLARE_",
     "CLOUDFLARED_",
-    "CF_ACCESS_",
+    "CF_",
     "MAGICIAN_CF_",
     "MAGICIAN_TUNNEL_",
     "MAGICIAN_CONNECT_",

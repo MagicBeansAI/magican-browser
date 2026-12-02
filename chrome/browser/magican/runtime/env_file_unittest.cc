@@ -179,7 +179,8 @@ TEST(MagicanEnvFile, ServerSetupKeys) {
   for (std::string_view key :
        {"CLOUDFLARE_API_TOKEN", "CLOUDFLARE_ACCOUNT_ID",
         "CLOUDFLARE_PAGES_API_TOKEN", "CLOUDFLARED_TOKEN",
-        "CF_ACCESS_CLIENT_ID", "CF_ACCESS_CLIENT_SECRET",
+        "CF_ACCESS_CLIENT_ID", "CF_ACCESS_CLIENT_SECRET", "CF_ACCESS",
+        "CF_API_TOKEN", "CF_ACCOUNT_ID", "cf_account_id",
         "MAGICIAN_CF_ACCOUNT_ID", "MAGICIAN_CF_ACCESS_AUD",
         "MAGICIAN_TUNNEL_MODE", "MAGICIAN_TUNNEL_ZONE",
         "MAGICIAN_CONNECT_REMOTE_URL", "MAGICIAN_CONNECT_HOST",
@@ -187,8 +188,9 @@ TEST(MagicanEnvFile, ServerSetupKeys) {
     EXPECT_TRUE(IsServerSetupEnvKey(key)) << key;
   }
   for (std::string_view key :
-       {"CLOUDFLARE", "CLOUDFLAREX", "CF_ACCESS", "MY_CLOUDFLARE_TOKEN",
-        "MAGICIAN_CONFIG_PATH", "MAGICIAN_CONNECTOR", "OPENAI_API_KEY"}) {
+       {"CLOUDFLARE", "CLOUDFLAREX", "CF", "CFX_TOKEN", "MY_CF_TOKEN",
+        "MY_CLOUDFLARE_TOKEN", "MAGICIAN_CONFIG_PATH", "MAGICIAN_CONNECTOR",
+        "OPENAI_API_KEY"}) {
     EXPECT_FALSE(IsServerSetupEnvKey(key)) << key;
   }
   const base::DictValue snapshot =
@@ -212,6 +214,8 @@ TEST(MagicanEnvFile, SnapshotLeavesOutServerSetupKeys) {
                        "MAGICIAN_TUNNEL_MODE=cfvalue6\n"
                        "export MAGICIAN_CONNECT_REMOTE_URL=\"cfvalue7\"\n"
                        "cloudflare_api_token=cfvalue8\n"
+                       "CF_API_TOKEN=cfvalue9\n"
+                       "CF_ACCOUNT_ID=cfvalue10\n"
                        "OPENAI_API_KEY=sk-1\n");
   // The 42 known keys only.
   ASSERT_EQ(snapshot.FindList("entries")->size(), 42u);
@@ -407,7 +411,8 @@ TEST(MagicanEnvFile, SaveArgumentsRefuseServerSetupKeys) {
   for (std::string_view key :
        {"CLOUDFLARE_API_TOKEN", "CLOUDFLARED_TOKEN", "CF_ACCESS_CLIENT_SECRET",
         "MAGICIAN_CF_ACCOUNT_ID", "MAGICIAN_TUNNEL_MODE",
-        "MAGICIAN_CONNECT_REMOTE_URL", "cloudflare_api_token"}) {
+        "MAGICIAN_CONNECT_REMOTE_URL", "cloudflare_api_token", "CF_API_TOKEN",
+        "cf_account_id"}) {
     const base::Value set(base::DictValue().Set(
         "request", base::DictValue().Set("key", key).Set("value", "x")));
     EXPECT_FALSE(ParseSaveEnvironmentValueArgs(&set)) << key;
