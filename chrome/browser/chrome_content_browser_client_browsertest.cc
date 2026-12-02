@@ -326,8 +326,37 @@ IN_PROC_BROWSER_TEST_P(MagicanPhase3NewTabBrowserTest, ResolvesNtpAndRoutes) {
   EXPECT_EQ(GURL(GetParam() ? "http://127.0.0.1:3002/feed"
                             : "http://127.0.0.1:3002/home"),
             ntp_entry->GetURL());
+  // Reverse rewriting runs at commit; pre-commit entries keep the input URL.
+  EXPECT_EQ(GURL(chrome::kChromeUINewTabURL), ntp_entry->GetVirtualURL());
+}
+
+IN_PROC_BROWSER_TEST_P(MagicanPhase3NewTabBrowserTest, CommitsNtpDisplayAlias) {
+  embedded_test_server()->RegisterRequestHandler(base::BindRepeating(
+      [](const net::test_server::HttpRequest& request)
+          -> std::unique_ptr<net::test_server::HttpResponse> {
+        auto response =
+            std::make_unique<net::test_server::BasicHttpResponse>();
+        response->set_content_type("text/html");
+        response->set_content("<!doctype html><title>Magican NTP</title>");
+        return response;
+      }));
+  ASSERT_TRUE(embedded_test_server()->Start());
+  base::CommandLine::ForCurrentProcess()->AppendSwitchASCII(
+      switches::kMagicanUiOrigin,
+      url::Origin::Create(embedded_test_server()->base_url()).Serialize());
+
+  ASSERT_TRUE(ui_test_utils::NavigateToURL(browser(),
+                                           GURL(chrome::kChromeUINewTabURL)));
+  content::NavigationEntry* entry = browser()
+                                        ->tab_strip_model()
+                                        ->GetActiveWebContents()
+                                        ->GetController()
+                                        .GetLastCommittedEntry();
+  ASSERT_TRUE(entry != nullptr);
+  EXPECT_EQ(embedded_test_server()->GetURL(GetParam() ? "/feed" : "/home"),
+            entry->GetURL());
   EXPECT_EQ(GURL(GetParam() ? "magican://feed" : "magican://home"),
-            ntp_entry->GetVirtualURL());
+            entry->GetVirtualURL());
 }
 
 INSTANTIATE_TEST_SUITE_P(Magican,
