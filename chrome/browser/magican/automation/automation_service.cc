@@ -1,0 +1,165 @@
+// Copyright 2026 The Chromium Authors
+// Use of this source code is governed by a BSD-style license that can be
+// found in the LICENSE file.
+
+#include "chrome/browser/magican/automation/automation_service.h"
+
+#include <stdlib.h>
+
+#include <memory>
+#include <optional>
+#include <string>
+
+#include "base/base_paths.h"
+#include "base/callback_list.h"
+#include "base/command_line.h"
+#include "base/environment.h"
+#include "base/files/file_path.h"
+#include "base/functional/bind.h"
+#include "base/logging.h"
+#include "base/no_destructor.h"
+#include "base/path_service.h"
+#include "build/build_config.h"
+#include "chrome/browser/lifetime/termination_notification.h"
+#include "chrome/browser/magican/automation/browser_automation_host.h"
+#include "chrome/browser/magican/automation/data_root.h"
+#include "chrome/common/chrome_paths_internal.h"
+#include "chrome/common/chrome_switches.h"
+
+#if BUILDFLAG(IS_POSIX)
+#include "chrome/browser/magican/automation/automation_server.h"
+#include "chrome/browser/magican/automation/peer_verifier.h"
+#endif
+
+namespace magican::automation {
+
+namespace {
+
+struct Service {
+  BrowserAutomationHost host;
+#if BUILDFLAG(IS_POSIX)
+  std::unique_ptr<AutomationServer> server;
+#endif
+  base::CallbackListSubscription on_terminating;
+};
+
+std::unique_ptr<Service>& ServiceSlot() {
+  static base::NoDestructor<std::unique_ptr<Service>> slot;
+  return *slot;
+}
+
+#if BUILDFLAG(IS_POSIX)
+// An existing root is resolved to its physical directory, as the daemon
+// pins it (pin_existing_runtime_root, workspace.rs:411); a missing one is
+// left as it is. realpath(3) directly, like the server's other checks of
+// the socket directory (automation_server.cc PrepareDirectory).
+base::FilePath CanonicalIfExists(const base::FilePath& path) {
+  char* resolved = realpath(path.value().c_str(), nullptr);
+  if (!resolved) {
+    return path;
+  }
+  base::FilePath result(resolved);
+  free(resolved);
+  return result;
+}
+#endif
+
+// Contract v1 §1.1-1.2: --magican-automation-socket when given (development
+// and custom data roots), else <data_root>/run/browser.sock.
+base::FilePath SocketPath(const base::CommandLine& command_line) {
+  if (command_line.HasSwitch(kAutomationSocketSwitch)) {
+    return command_line.GetSwitchValuePath(kAutomationSocketSwitch);
+  }
+  std::unique_ptr<base::Environment> env = base::Environment::Create();
+  // $HOME first, as the daemon reads it (default_magician_notes_root,
+  // workspace.rs:429); on macOS DIR_HOME is NSHomeDirectory(), which
+  // ignores an overridden HOME.
+  base::FilePath home;
+  if (std::optional<std::string> home_var = env->GetVar("HOME");
+      home_var && !home_var->empty()) {
+    home = base::FilePath(*home_var);
+  } else {
+    base::PathService::Get(base::DIR_HOME, &home);
+  }
+  base::FilePath root =
+      DefaultDataRoot(env->GetVar("MAGICIAN_ROOT_DIR"),
+                      env->GetVar("MAGICIAN_STORAGE_PATH"), home);
+#if BUILDFLAG(IS_POSIX)
+  if (!root.empty()) {
+    root = CanonicalIfExists(root);
+  }
+#endif
+  return SocketPathIn(root);
+}
+
+void Stop() {
+  std::unique_ptr<Service>& service = ServiceSlot();
+  if (!service) {
+    return;
+  }
+#if BUILDFLAG(IS_POSIX)
+  // Connections detach from tabs before the host and its registry go.
+  service->server.reset();
+#endif
+  service.reset();
+}
+
+}  // namespace
+
+void MaybeStartFromCommandLine() {
+  const base::CommandLine& command_line =
+      *base::CommandLine::ForCurrentProcess();
+  // Contract v1 §1.1: no socket without the switch; the extension and :3003
+  // serve every run then.
+  if (!command_line.HasSwitch(switches::kMagicanNativeAutomation) ||
+      ServiceSlot()) {
+    return;
+  }
+  const base::FilePath socket_path = SocketPath(command_line);
+  if (socket_path.empty() || !socket_path.IsAbsolute()) {
+    LOG(ERROR) << "magican automation: the socket path must be absolute; "
+                  "pass --"
+               << kAutomationSocketSwitch << " or set the data root";
+    return;
+  }
+#if BUILDFLAG(IS_POSIX)
+  bool allow_unverified = false;
+#if !defined(OFFICIAL_BUILD)
+  allow_unverified = command_line.HasSwitch(kAllowUnverifiedPeersSwitch);
+  // Like upstream's remote debugging (remote_debugging_server.cc:349), the
+  // escape never applies to the user's real profile: otherwise any process
+  // of the user could relaunch a non-official build on it with the escape
+  // and drive every logged-in tab, the escalation option B closes.
+  if (allow_unverified &&
+      chrome::IsUsingDefaultDataDirectory().value_or(true)) {
+    LOG(ERROR) << "magican automation: --" << kAllowUnverifiedPeersSwitch
+               << " is ignored on the default user data directory; pass "
+                  "--user-data-dir";
+    allow_unverified = false;
+  }
+#endif
+  std::unique_ptr<PeerVerifier> verifier =
+      PeerVerifier::Create(allow_unverified);
+  if (!verifier) {
+    return;
+  }
+  auto service = std::make_unique<Service>();
+  service->server = AutomationServer::Start(socket_path, &service->host,
+                                            std::move(verifier));
+  if (!service->server) {
+    return;
+  }
+  service->on_terminating =
+      browser_shutdown::AddAppTerminatingCallback(base::BindOnce(&Stop));
+  ServiceSlot() = std::move(service);
+#else
+  LOG(ERROR) << "magican automation: unix sockets only";
+#endif
+}
+
+BrowserAutomationHost* GetBrowserAutomationHost() {
+  std::unique_ptr<Service>& service = ServiceSlot();
+  return service ? &service->host : nullptr;
+}
+
+}  // namespace magican::automation

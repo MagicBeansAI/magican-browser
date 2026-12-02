@@ -1,0 +1,170 @@
+// Copyright 2026 The Chromium Authors
+// Use of this source code is governed by a BSD-style license that can be
+// found in the LICENSE file.
+
+#include <string>
+#include <string_view>
+
+#include "base/files/file_path.h"
+#include "base/files/file_util.h"
+#include "base/files/scoped_temp_dir.h"
+#include "base/strings/strcat.h"
+#include "chrome/browser/magican/host/forward_table.h"
+#include "chrome/browser/magican/host/host_gateway_request.h"
+#include "chrome/browser/magican/host/token_files.h"
+#include "chrome/browser/magican/settings/settings_document.h"
+#include "testing/gtest/include/gtest/gtest.h"
+
+namespace magican::host {
+namespace {
+
+TEST(HostGatewayTest, ExactSingleRequestAndPartialBody) {
+  constexpr std::string_view prefix =
+      "POST /host/applescript HTTP/1.1\r\nContent-Length: 4\r\n\r\n";
+  const auto header =
+      ParseGatewayRequestHead(prefix.substr(0, prefix.size() - 1));
+  ASSERT_FALSE(header.has_value());
+  EXPECT_EQ(RequestFrameError::kIncompleteHead, header.error());
+  const std::string partial = base::StrCat({prefix, "ab"});
+  const auto parsed = ParseGatewayRequestHead(partial);
+  ASSERT_TRUE(parsed.has_value());
+  EXPECT_EQ(prefix.size() + 4, parsed->frame_size);
+  const std::string complete = base::StrCat({prefix, "abcd"});
+  EXPECT_TRUE(ParseGatewayRequestHead(complete).has_value());
+  EXPECT_FALSE(ParseGatewayRequestHead(
+                   base::StrCat({complete, "GET /health HTTP/1.1\r\n\r\n"}))
+                   .has_value());
+}
+
+TEST(HostGatewayTest, RejectsUnsupportedOrAmbiguousFraming) {
+  for (const char* headers : {
+           "Transfer-Encoding: chunked",
+           "tRaNsFeR-EnCoDiNg: identity\r\nContent-Length: 0",
+           "Content-Length: 1\r\ncontent-length: 1",
+           "Content-Length: 1\r\nContent-Length: 2",
+           "Content-Length: 1, 1",
+           "Content-Length: +1",
+           "Content-Length: 18446744073709551616",
+           "Content-Length : 1",
+           "Malformed",
+       }) {
+    const auto parsed = ParseGatewayRequestHead(base::StrCat(
+        {"POST /host/applescript HTTP/1.1\r\n", headers, "\r\n\r\n"}));
+    ASSERT_FALSE(parsed.has_value());
+    EXPECT_EQ(RequestFrameError::kInvalid, parsed.error());
+  }
+}
+
+TEST(HostGatewayTest, EnforcesEachRouteBudgetBeforeReadingTheBody) {
+  auto fits = [](std::string_view path, std::string_view size) {
+    return ParseGatewayRequestHead(
+               base::StrCat({"POST ", path, " HTTP/1.1\r\nContent-Length: ",
+                             size, "\r\n\r\n"}))
+        .has_value();
+  };
+  EXPECT_TRUE(fits("/host/apps/macos/action/?q=x", "262144"));
+  EXPECT_FALSE(fits("/host/apps/macos/action", "262145"));
+  EXPECT_FALSE(fits("/host/apps/android/action", "262145"));
+  EXPECT_TRUE(fits("/host/speech/transcribe", "41943040"));
+  EXPECT_FALSE(fits("/host/speech/synthesize", "41943041"));
+  EXPECT_TRUE(fits("/host/anything", "524288"));
+  EXPECT_FALSE(fits("/host/anything", "524289"));
+
+  constexpr std::string_view start = "GET /health HTTP/1.1\r\nX-Field: ";
+  const std::string field(64 * 1024 - start.size(), 'x');
+  EXPECT_TRUE(ParseGatewayRequestHead(base::StrCat({start, field, "\r\n\r\n"}))
+                  .has_value());
+  EXPECT_FALSE(
+      ParseGatewayRequestHead(base::StrCat({start, field, "x\r\n\r\n"}))
+          .has_value());
+}
+
+TEST(HostGatewayTest, PreservesExactExemptionsAndBothMessagesHeaders) {
+  auto admit = [](std::string_view request) {
+    auto head = ParseGatewayRequestHead(request);
+    return head ? AdmitGatewayRequest(*head, "host", "messages")
+                : RequestAdmission::kHostToken;
+  };
+  for (const char* request : {
+           "GET /health/?x=y HTTP/1.1\r\n\r\n",
+           "GET /host/runtime/endpoints HTTP/1.1\r\n\r\n",
+           "POST /host/contextual-assist/open HTTP/1.1\r\n\r\n",
+           "POST /host/ui/android-observation HTTP/1.1\r\n\r\n",
+       }) {
+    EXPECT_EQ(RequestAdmission::kAllowed, admit(request));
+  }
+  EXPECT_EQ(RequestAdmission::kHostToken,
+            admit("POST /health HTTP/1.1\r\n\r\n"));
+  EXPECT_EQ(RequestAdmission::kHostToken,
+            admit("OPTIONS /host/ui/android-observation HTTP/1.1\r\n\r\n"));
+  EXPECT_EQ(RequestAdmission::kHostToken,
+            admit("POST /host/imessage/query HTTP/1.1\r\n"
+                  "x-magician-host-token: host\r\n"
+                  "X-MAGICIAN-HOST-TOKEN: host\r\n\r\n"));
+  EXPECT_EQ(RequestAdmission::kMessagesToken,
+            admit("POST /host/imessage/query HTTP/1.1\r\n"
+                  "x-magician-host-token: host\r\n\r\n"));
+  EXPECT_EQ(RequestAdmission::kMessagesToken,
+            admit("POST /host/imessage/query HTTP/1.1\r\n"
+                  "x-magician-host-token: host\r\n"
+                  "x-magician-imessage-token: messages\r\n"
+                  "X-MAGICIAN-IMESSAGE-TOKEN: messages\r\n\r\n"));
+  EXPECT_EQ(RequestAdmission::kAllowed,
+            admit("POST /host/imessage/query HTTP/1.1\r\n"
+                  "x-magician-host-token: host\r\n"
+                  "x-magician-imessage-token: messages\r\n\r\n"));
+  EXPECT_FALSE(IsCheckedHostRoute("GET", "/health"));
+  EXPECT_FALSE(IsCheckedHostRoute("POST", "/host/imessage/query"));
+}
+
+TEST(HostGatewayTest, RuntimeRootComesFromDecodedSettings) {
+  EXPECT_EQ("/Volumes/Data Folder",
+            settings::ReadRuntimeRoot(
+                "[general]\nruntime_root = '/Volumes/Data Folder'\n"));
+  EXPECT_TRUE(
+      settings::ReadRuntimeRoot("[other]\nruntime_root = '/other'\n").empty());
+  EXPECT_TRUE(
+      settings::ReadRuntimeRoot("[general]\nruntime_root = false\n").empty());
+  EXPECT_TRUE(settings::ReadRuntimeRoot(
+                  "[general]\nruntime_root = '/a'\nruntime_root = '/b'\n")
+                  .empty());
+}
+
+TEST(HostGatewayTest, OperatorMarkerAndPrivateTokenRotation) {
+  base::ScopedTempDir root;
+  ASSERT_TRUE(root.CreateUniqueTempDir());
+  const base::FilePath run = root.GetPath().AppendASCII("run");
+  ASSERT_TRUE(base::CreateDirectory(run));
+  const auto marker = run.AppendASCII("host-gateway.owner");
+  EXPECT_FALSE(BrowserOwnsHostGateway(root.GetPath()));
+  EXPECT_FALSE(base::PathExists(marker));
+  ASSERT_TRUE(base::WriteFile(marker, "browser\nextra"));
+  EXPECT_FALSE(BrowserOwnsHostGateway(root.GetPath()));
+  ASSERT_TRUE(base::WriteFile(marker, "browser\n"));
+  EXPECT_TRUE(BrowserOwnsHostGateway(root.GetPath()));
+
+  const auto first = PublishGatewayTokens(root.GetPath());
+  ASSERT_TRUE(first.has_value());
+  const auto second = PublishGatewayTokens(root.GetPath());
+  ASSERT_TRUE(second.has_value());
+  EXPECT_EQ(64u, second->host.size());
+  EXPECT_EQ(64u, second->messages.size());
+  EXPECT_TRUE(first->host != second->host);
+  EXPECT_TRUE(first->messages != second->messages);
+  EXPECT_TRUE(second->host != second->messages);
+  const auto host = run.AppendASCII("host-gateway.token");
+  const auto messages = run.AppendASCII("host-imessage.token");
+  for (const auto& path : {host, messages}) {
+    int mode = 0;
+    EXPECT_TRUE(base::GetPosixFilePermissions(path, &mode));
+    EXPECT_EQ(0600, mode);
+  }
+  std::string token;
+  ASSERT_TRUE(base::ReadFileToString(host, &token));
+  EXPECT_TRUE(second->host == token);
+  ASSERT_TRUE(base::ReadFileToString(messages, &token));
+  EXPECT_TRUE(second->messages == token);
+}
+
+}  // namespace
+}  // namespace magican::host

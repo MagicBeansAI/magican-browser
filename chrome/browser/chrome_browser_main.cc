@@ -240,6 +240,16 @@
 #endif
 #endif  // BUILDFLAG(IS_MAC)
 
+#if BUILDFLAG(IS_MAC) || BUILDFLAG(IS_LINUX)
+#include "chrome/browser/magican/automation/automation_service.h"
+#endif
+
+#if BUILDFLAG(IS_MAC)
+#include "chrome/browser/magican/credential/credential_service.h"
+#include "chrome/browser/magican/host/host_gateway_service.h"
+#include "chrome/browser/magican/settings/settings_service.h"
+#endif
+
 #if (BUILDFLAG(IS_MAC) && defined(ARCH_CPU_X86_64)) || \
     BUILDFLAG(CHROME_FOR_TESTING)
 #include "base/logging.h"
@@ -1733,6 +1743,22 @@ void ChromeBrowserMainParts::PostBrowserStart() {
   }
 
   browser_process_->browser_policy_connector()->OnBrowserStarted();
+
+#if BUILDFLAG(IS_MAC) || BUILDFLAG(IS_LINUX)
+  // Magican: the restricted automation client, only with
+  // --magican-native-automation.
+  magican::automation::MaybeStartFromCommandLine();
+#endif
+
+#if BUILDFLAG(IS_MAC)
+  // Settings document socket. Not the automation client: browser.sock stays
+  // behind --magican-native-automation, and Tauri dials this one on every run.
+  magican::settings::MaybeStartSettingsBridge();
+  // Credentialed fetch and TCC status. The host-gateway listener starts
+  // after this call.
+  magican::credential::MaybeStartCredentialBridge();
+  magican::host::MaybeStartHostGateway();
+#endif
 
 #if BUILDFLAG(ENABLE_PROCESS_SINGLETON)
   // Allow ProcessSingleton to process messages.

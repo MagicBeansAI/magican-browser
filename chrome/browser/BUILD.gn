@@ -1661,6 +1661,24 @@ source_set("core") {
     ]
   }
 
+  # Magican restricted automation client (unix socket; desktop POSIX only)
+  # and the settings-document socket. Settings is not gated on the automation
+  # switch; chrome_browser_main.cc starts it on macOS only.
+  if (is_mac || is_linux) {
+    deps += [
+      "//chrome/browser/magican/automation",
+      "//chrome/browser/magican/settings",
+    ]
+  }
+
+  # Credential socket and the :3017 listener are macOS only.
+  if (is_mac) {
+    deps += [
+      "//chrome/browser/magican/credential",
+      "//chrome/browser/magican/host",
+    ]
+  }
+
   if (!is_android || is_desktop_android) {
     deps += [
       "//chrome/browser/ui/webui/ai_overlay_dialog",

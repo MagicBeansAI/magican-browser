@@ -1,0 +1,84 @@
+// Copyright 2026 The Chromium Authors
+// Use of this source code is governed by a BSD-style license that can be
+// found in the LICENSE file.
+
+#ifndef CHROME_BROWSER_MAGICAN_CREDENTIAL_CREDENTIAL_REQUEST_H_
+#define CHROME_BROWSER_MAGICAN_CREDENTIAL_CREDENTIAL_REQUEST_H_
+
+#include <optional>
+#include <string>
+#include <string_view>
+
+#include "base/types/expected.h"
+#include "base/values.h"
+#include "chrome/browser/magican/credential/credential_policy.h"
+
+namespace magican::credential {
+
+// One named login-keychain item. The blob is the stored JSON, not a token
+// the caller may print. `nullopt` is a missing item. An error string never
+// contains the blob.
+class SessionSource {
+ public:
+  virtual ~SessionSource() = default;
+  // Quiet read. Does not prompt. `kAuthorizationRequired` means the item's
+  // ACL does not include this process.
+  virtual base::expected<std::optional<std::string>, std::string> Read(
+      std::string_view service,
+      std::string_view account) = 0;
+  // One explicit Settings read. May show one keychain dialog. The caller
+  // wipes the blob and does not put it on the reply.
+  virtual base::expected<std::optional<std::string>, std::string> Authorize(
+      std::string_view service,
+      std::string_view account) = 0;
+};
+
+// Performs one HTTP request. Does not follow redirects. Does not log the
+// request or the response.
+class FetchTransport {
+ public:
+  virtual ~FetchTransport() = default;
+  virtual base::expected<InboundHttp, std::string> Send(
+      const OutboundHttp& request) = 0;
+};
+
+// Status words are "granted", "missing", or "unknown". This read does not
+// prompt. Input Monitoring and Automation stay on Tauri because those probes
+// can prompt. Speech stays with the helper.
+struct TccStatuses {
+  std::string microphone = "unknown";
+  std::string accessibility = "unknown";
+  std::string screen_recording = "unknown";
+  std::string full_disk_access = "unknown";
+};
+
+class TccStatusSource {
+ public:
+  virtual ~TccStatusSource() = default;
+  virtual TccStatuses Read() = 0;
+};
+
+// One JSON payload, already unframed. The browser reads the engine session
+// and the setup token from the login keychain. The payload must not carry
+// either secret or a client-chosen account. The returned JSON does not carry
+// the bearer or the setup token unless the upstream body itself does.
+std::string HandleCredentialPayload(std::string_view payload,
+                                    SessionSource& sessions,
+                                    FetchTransport& transport,
+                                    TccStatusSource& tcc);
+
+// In-process page fetch. `selected` is the browser's selected engine.
+// A non-loopback engine is not fetched; the caller keeps the Desktop
+// command until P2-08. The URL must stay on `selected`. The setup-token
+// family is refused, including a percent-encoded slash or a dot segment.
+// A redirect is an error and is not followed. 304 is not a redirect.
+// The signed socket does not use this entry, so native callers still
+// reach those paths.
+std::string HandlePageBrokerFetch(const base::DictValue& request,
+                                  const ApiOrigin& selected,
+                                  SessionSource& sessions,
+                                  FetchTransport& transport);
+
+}  // namespace magican::credential
+
+#endif  // CHROME_BROWSER_MAGICAN_CREDENTIAL_CREDENTIAL_REQUEST_H_

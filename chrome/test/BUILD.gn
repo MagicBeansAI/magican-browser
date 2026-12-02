@@ -3681,6 +3681,20 @@ test("unit_tests") {
     "SearchBoxUtilFuzzTest.ParseFrameTokenAndRestrictedIdDoesNotCrash",
   ]
 
+  # Magican's restricted automation client is built on mac and Linux only
+  # (chrome/browser/BUILD.gn, //chrome/browser/magican/automation).
+  if (is_mac || is_linux) {
+    deps += [
+      "//chrome/browser/magican/automation:unit_tests",
+      "//chrome/browser/magican/credential:unit_tests",
+      "//chrome/browser/magican/settings:unit_tests",
+    ]
+  }
+
+  if (is_mac) {
+    deps += [ "//chrome/browser/magican/host:unit_tests" ]
+  }
+
   # This target intentionally has no sources of its own; it only aggregates
   # test dependencies. Do NOT add sources here -- new tests belong in a
   # dedicated, properly-scoped target. Kept last so an accidental
