@@ -347,13 +347,13 @@ void BrowserAutomationHost::OnControlSessionClosed(
   }
 }
 
+Profile* BrowserAutomationHost::GetAutomationProfile() {
+  return AutomationProfile();
+}
+
 bool BrowserAutomationHost::OwnsTab(content::WebContents& contents) const {
   const auto* tab = tabs::TabInterface::MaybeGetFromContents(&contents);
   return tab && registry_.LaneOf(tab->GetHandle().raw_value()).has_value();
-}
-
-Profile* BrowserAutomationHost::GetAutomationProfile() {
-  return AutomationProfile();
 }
 
 bool BrowserAutomationHost::SendControlEvent(std::string_view method,

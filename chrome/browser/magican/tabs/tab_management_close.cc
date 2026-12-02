@@ -110,6 +110,9 @@ void TabManagementClose::Show(BrowserWindowInterface& anchor,
       l10n_util::GetStringUTF16(IDS_MAGICAN_TABS_CLOSE_CONFIRM));
   delegate_->SetDefaultButton(
       static_cast<int>(ui::mojom::DialogButton::kCancel));
+  // Browser activation can finish asynchronously on macOS. Keep the
+  // confirmation tied to the caller and snapshot through that transition.
+  delegate_->set_close_on_deactivate(false);
   delegate_->set_accept_drag_drop(false);
   delegate_->SetAcceptCallback(base::BindOnce(&TabManagementClose::OnAccepted,
                                               weak_factory_.GetWeakPtr()));

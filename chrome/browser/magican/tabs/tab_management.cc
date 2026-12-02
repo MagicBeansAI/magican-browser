@@ -45,13 +45,16 @@
 #include "components/bookmarks/browser/bookmark_model.h"
 #include "components/bookmarks/browser/bookmark_utils.h"
 #include "components/sessions/core/session_id.h"
+#include "components/sessions/core/tab_restore_service_helper.h"
 #include "components/tab_groups/tab_group_id.h"
 #include "components/tabs/public/tab_group.h"
 #include "components/tabs/public/tab_interface.h"
 #include "content/public/browser/render_frame_host.h"
 #include "content/public/browser/web_contents.h"
+#include "content/public/common/url_constants.h"
 #include "ui/base/base_window.h"
 #include "ui/base/l10n/l10n_util.h"
+#include "ui/gfx/text_elider.h"
 #include "url/gurl.h"
 
 namespace magican::tabs_ui {
@@ -67,6 +70,9 @@ using Result = base::expected<base::DictValue, std::string>;
 
 constexpr char kUnavailable[] = "tab inventory or selection unavailable";
 constexpr size_t kMaximumSelection = 32;
+constexpr size_t kMaximumCloseSelection =
+    sessions::TabRestoreServiceHelper::kMaxEntries;
+constexpr size_t kMaximumPreviewLength = 200;
 constexpr size_t kMaximumConsumedIntents = 65536;
 constexpr base::TimeDelta kSnapshotLifetime = base::Minutes(2);
 
@@ -168,7 +174,8 @@ struct TabManagement::Snapshot : public base::RefCounted<Snapshot> {
   tabs::TabInterface* ResolveForClose(
       const Selected& item,
       const std::vector<Selected>& selection) const;
-  BrowserWindowInterface* FindUndoWindow(const std::vector<Selected>& selection,
+  BrowserWindowInterface* FindUndoWindow(SessionID anchor,
+                                         const std::vector<Selected>& selection,
                                          bool before_close) const;
   Result Apply(BrowserLevelAction action,
                const base::DictValue& params,
@@ -450,8 +457,12 @@ Result TabManagement::Snapshot::Apply(
     }
     for (const Selected& item : selection) {
       auto* tab = ResolveForMutation(*item.captured);
+      const GURL url = UrlWithoutCredentials(item.captured->url);
       if (!tab ||
-          !model->IsUrlSupported(UrlWithoutCredentials(item.captured->url))) {
+          !chrome::CanBookmarkCurrentTab(tab->GetBrowserWindowInterface()) ||
+          !url.is_valid() ||
+          !(url.SchemeIsHTTPOrHTTPS() || url.SchemeIsFile() ||
+            url.SchemeIs(content::kChromeUIScheme))) {
         return base::unexpected(kUnavailable);
       }
     }
@@ -711,31 +722,46 @@ tabs::TabInterface* TabManagement::Snapshot::ResolveForClose(
 }
 
 BrowserWindowInterface* TabManagement::Snapshot::FindUndoWindow(
+    SessionID anchor,
     const std::vector<Selected>& selection,
     bool before_close) const {
   if (!profile || !TabRestoreServiceFactory::GetForProfile(profile.get())) {
     return nullptr;
   }
-  for (auto* window : GetAllBrowserWindowInterfaces()) {
+  auto can_show_undo = [&](BrowserWindowInterface* window) {
     if (!IsEligibleWindow(window, profile.get()) ||
         window->GetTabStripModel()->empty()) {
-      continue;
+      return false;
     }
     if (before_close) {
       // A close must leave a regular window that can display the Undo toast.
-      const auto& window_id = window->GetSessionID();
-      if (std::ranges::count_if(selection, [&window_id](const Selected& item) {
+      const SessionID window_id = window->GetSessionID();
+      if (std::ranges::count_if(selection, [window_id](const Selected& item) {
             return item.captured->window == window_id;
           }) >= window->GetTabStripModel()->count()) {
-        continue;
+        return false;
       }
     }
     auto* toast = ToastController::From(window);
-    if (toast && toast->CanShowToast(ToastId::kMagicanTabsClosed)) {
-      return window;
-    }
+    return toast && toast->CanShowToast(ToastId::kMagicanTabsClosed);
+  };
+  auto* anchor_window =
+      GlobalBrowserCollection::GetInstance()->FindBrowserWithID(anchor);
+  if (can_show_undo(anchor_window)) {
+    return anchor_window;
   }
-  return nullptr;
+  // The anchor is closing or gone. Intentionally prefer activation order
+  // so the user can see Undo in the most recently active surviving window.
+  BrowserWindowInterface* fallback = nullptr;
+  ForEachCurrentBrowserWindowInterfaceOrderedByActivation(
+      [&](BrowserWindowInterface* window) {
+        if (can_show_undo(window)) {
+          fallback = window;
+          return false;
+        }
+        return true;
+      });
+  return fallback;
 }
 
 void TabManagement::StartClose(AutomationSession* session,
@@ -745,14 +771,17 @@ void TabManagement::StartClose(AutomationSession* session,
   const auto selection =
       snapshot->Select(BrowserLevelAction::kCloseTabs, params);
   if (pending_close_ || selection.empty() ||
-      !snapshot->FindUndoWindow(selection, /*before_close=*/true)) {
+      selection.size() > kMaximumCloseSelection) {
+    std::move(reply).Run(base::unexpected(kUnavailable));
+    return;
+  }
+  const SessionID anchor_id = selection.front().captured->window;
+  if (!snapshot->FindUndoWindow(anchor_id, selection, /*before_close=*/true)) {
     std::move(reply).Run(base::unexpected(kUnavailable));
     return;
   }
 
   std::vector<TabManagementClose::Row> rows;
-  std::vector<std::u16string> titles;
-  std::vector<int> indices;
   std::map<SessionID, size_t> window_numbers;
   BrowserWindowInterface* anchor = nullptr;
   for (const auto& item : selection) {
@@ -766,13 +795,14 @@ void TabManagement::StartClose(AutomationSession* session,
       anchor = window;
     }
     const int index = window->GetTabStripModel()->GetIndexOfTab(tab);
-    indices.push_back(index);
-    titles.push_back(tab->GetContents()->GetTitle());
-    std::u16string title = base::CollapseWhitespace(titles.back(), false);
+    std::u16string title = gfx::TruncateString(
+        base::CollapseWhitespace(tab->GetContents()->GetTitle(), false),
+        kMaximumPreviewLength, gfx::CHARACTER_BREAK);
     base::i18n::SanitizeUserSuppliedString(&title);
 
-    std::u16string url =
-        base::UTF8ToUTF16(UrlWithoutCredentials(item.captured->url).spec());
+    std::u16string url = gfx::TruncateString(
+        base::UTF8ToUTF16(UrlWithoutCredentials(item.captured->url).spec()),
+        kMaximumPreviewLength, gfx::CHARACTER_BREAK);
     base::i18n::SanitizeUserSuppliedString(&url);
     const auto number =
         window_numbers
@@ -790,27 +820,23 @@ void TabManagement::StartClose(AutomationSession* session,
       std::move(rows),
       base::BindRepeating(
           [](const scoped_refptr<Snapshot>& snapshot,
-             const std::vector<Snapshot::Selected>& selection,
-             const std::vector<std::u16string>& titles,
-             size_t index) -> tabs::TabInterface* {
-            auto* tab = snapshot->ResolveForClose(selection[index], selection);
-            return tab && tab->GetContents()->GetTitle() == titles[index]
-                       ? tab
-                       : nullptr;
-          },
-          snapshot, selection, titles),
-      base::BindRepeating(
-          [](const scoped_refptr<Snapshot>& snapshot,
-             const std::vector<Snapshot::Selected>& selection) {
-            return snapshot->FindUndoWindow(selection, /*before_close=*/false);
+             const std::vector<Snapshot::Selected>& selection, size_t index) {
+            return snapshot->ResolveForClose(selection[index], selection);
           },
           snapshot, selection),
+      base::BindRepeating(
+          [](const scoped_refptr<Snapshot>& snapshot,
+             const std::vector<Snapshot::Selected>& selection,
+             SessionID anchor) {
+            return snapshot->FindUndoWindow(anchor, selection,
+                                            /*before_close=*/false);
+          },
+          snapshot, selection, anchor_id),
       base::BindRepeating(
           [](base::WeakPtr<TabManagement> management,
              const scoped_refptr<Snapshot>& snapshot,
              const std::vector<Snapshot::Selected>& selection,
-             const std::vector<std::u16string>& titles,
-             const std::vector<int>& indices) {
+             SessionID anchor) {
             if (!management) {
               return false;
             }
@@ -818,22 +844,16 @@ void TabManagement::StartClose(AutomationSession* session,
                 management->snapshots_.find(management->close_session_.get());
             if (it == management->snapshots_.end() || it->second != snapshot ||
                 base::TimeTicks::Now() >= snapshot->expires ||
-                !snapshot->FindUndoWindow(selection, /*before_close=*/true)) {
+                !snapshot->FindUndoWindow(anchor, selection,
+                                          /*before_close=*/true)) {
               return false;
             }
-            for (size_t i = 0; i < selection.size(); ++i) {
-              auto* tab = snapshot->ResolveForClose(selection[i], selection);
-              if (!tab || tab->GetContents()->GetTitle() != titles[i] ||
-                  tab->GetBrowserWindowInterface()
-                          ->GetTabStripModel()
-                          ->GetIndexOfTab(tab) != indices[i]) {
-                return false;
-              }
-            }
-            return true;
+            return std::ranges::all_of(
+                selection, [&](const Snapshot::Selected& item) {
+                  return snapshot->ResolveForClose(item, selection);
+                });
           },
-          weak_factory_.GetWeakPtr(), snapshot, selection, titles,
-          std::move(indices)),
+          weak_factory_.GetWeakPtr(), snapshot, selection, anchor_id),
       base::BindOnce(&TabManagement::OnCloseFinished,
                      weak_factory_.GetWeakPtr(), std::move(reply)));
   pending_close_->Show(*anchor, snapshot->expires - base::TimeTicks::Now());
