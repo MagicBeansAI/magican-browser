@@ -330,10 +330,29 @@ TEST(DesktopRetirePlanTest, DmgReplacedBundleLeavesOnlyAgents) {
   EXPECT_TRUE(plan.Has(Step::kUnloadLoginItem));
   EXPECT_TRUE(plan.Has(Step::kStopSupervisingDesktop));
   EXPECT_TRUE(plan.Has(Step::kWriteOwnerMarkers));
-  const ConsentText text = ConsentTextFor(plan, /*desktop_running=*/false);
-  EXPECT_NE(text.message.find("was replaced"), std::string::npos);
-  EXPECT_NE(text.message.find("restarts once"), std::string::npos);
-  EXPECT_NE(text.message.find("can't be moved"), std::string::npos);
+  const ConsentContent content =
+      ConsentContentFor(plan, /*desktop_running=*/false);
+  EXPECT_EQ(content.lines,
+            (std::vector<ConsentLine>{
+                ConsentLine::kLeftovers, ConsentLine::kLoginItemReplaced,
+                ConsentLine::kServiceRestart, ConsentLine::kBrowserRestart,
+                ConsentLine::kPermissions}));
+  EXPECT_TRUE(content.left_in_place.empty());
+}
+
+TEST(DesktopRetirePlanTest, ConsentForARunningInstalledDesktop) {
+  RetirePlan plan;
+  plan.needs_consent = true;
+  plan.steps = {Step::kQuitDesktop, Step::kTrashBundles};
+  plan.bundles_to_trash = {base::FilePath("/Applications/Magican.app")};
+  EXPECT_EQ(ConsentContentFor(plan, /*desktop_running=*/true).lines,
+            (std::vector<ConsentLine>{ConsentLine::kQuitAndTrash,
+                                      ConsentLine::kPermissions}));
+  EXPECT_EQ(ConsentContentFor(plan, /*desktop_running=*/false).lines.front(),
+            ConsentLine::kTrash);
+  plan.bundles_to_trash.clear();
+  EXPECT_EQ(ConsentContentFor(plan, /*desktop_running=*/true).lines.front(),
+            ConsentLine::kQuit);
 }
 
 TEST(DesktopRetirePlanTest, DisabledLoginItemIsNotCarriedOver) {
@@ -355,8 +374,16 @@ TEST(DesktopRetirePlanTest, CopiesOutsideApplicationsAreReportedOnce) {
   EXPECT_TRUE(plan.needs_consent);
   EXPECT_TRUE(plan.bundles_to_trash.empty());
   EXPECT_EQ(plan.bundles_left_in_place, std::vector<base::FilePath>{build});
-  EXPECT_NE(ConsentTextFor(plan, false).message.find(build.value()),
-            std::string::npos);
+  ConsentContent content = ConsentContentFor(plan, false);
+  EXPECT_EQ(content.lines.back(), ConsentLine::kLeftInPlace);
+  EXPECT_EQ(content.left_in_place, std::vector<base::FilePath>{build});
+  EXPECT_FALSE(content.more_left_in_place);
+  for (int i = 0; i < 4; ++i) {
+    plan.bundles_left_in_place.push_back(build);
+  }
+  content = ConsentContentFor(plan, false);
+  EXPECT_EQ(content.left_in_place.size(), kMaxListedCopies);
+  EXPECT_TRUE(content.more_left_in_place);
 
   RetireRecord record;
   record.state = RetireState::kDone;

@@ -40,7 +40,12 @@ source_set("desktop_retire") {
     "//base",
     "//chrome/browser/magican/runtime:core",
   ]
-  deps = [ "//chrome/browser/magican/host" ]
+  deps = [
+    "//chrome/app:generated_resources",
+    "//chrome/browser/magican/host",
+    "//chrome/common:magican_features",
+    "//ui/base",
+  ]
   frameworks = [
     "AppKit.framework",
     "ServiceManagement.framework",

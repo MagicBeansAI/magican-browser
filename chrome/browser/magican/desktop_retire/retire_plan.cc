@@ -383,10 +383,10 @@ MarkerState::MarkerState(const MarkerState&) = default;
 MarkerState& MarkerState::operator=(const MarkerState&) = default;
 MarkerState::~MarkerState() = default;
 
-ConsentText::ConsentText() = default;
-ConsentText::ConsentText(const ConsentText&) = default;
-ConsentText& ConsentText::operator=(const ConsentText&) = default;
-ConsentText::~ConsentText() = default;
+ConsentContent::ConsentContent() = default;
+ConsentContent::ConsentContent(const ConsentContent&) = default;
+ConsentContent& ConsentContent::operator=(const ConsentContent&) = default;
+ConsentContent::~ConsentContent() = default;
 
 RetireRecord::RetireRecord() = default;
 RetireRecord::RetireRecord(const RetireRecord&) = default;
@@ -644,55 +644,39 @@ PromptDecision ShouldAsk(const std::optional<RetireRecord>& record,
   return PromptDecision::kAsk;
 }
 
-ConsentText ConsentTextFor(const RetirePlan& plan, bool desktop_running) {
-  ConsentText text;
-  text.title = "Finish moving to the new Magican?";
-  std::vector<std::string> lines;
+ConsentContent ConsentContentFor(const RetirePlan& plan, bool desktop_running) {
+  ConsentContent content;
   if (!plan.bundles_to_trash.empty()) {
-    lines.push_back(desktop_running
-                        ? "The old Magican app will quit and move to the Trash."
-                        : "The old Magican app will move to the Trash.");
+    content.lines.push_back(desktop_running ? ConsentLine::kQuitAndTrash
+                                            : ConsentLine::kTrash);
   } else if (desktop_running) {
-    lines.push_back("The old Magican app will quit.");
+    content.lines.push_back(ConsentLine::kQuit);
   } else {
-    lines.push_back(
-        "The old Magican app was replaced, but parts of it are still set up "
-        "on this Mac. They will be turned off.");
+    content.lines.push_back(ConsentLine::kLeftovers);
   }
   if (plan.Has(Step::kUnloadLoginItem) || plan.Has(Step::kRemoveLegacyAgent)) {
-    lines.push_back(plan.Has(Step::kRegisterLoginItem)
-                        ? "Its login item is replaced: Magican opens at login "
-                          "instead, as before."
-                        : "Its login item is removed.");
+    content.lines.push_back(plan.Has(Step::kRegisterLoginItem)
+                                ? ConsentLine::kLoginItemReplaced
+                                : ConsentLine::kLoginItemRemoved);
   }
   if (plan.Has(Step::kStopSupervisingDesktop)) {
-    lines.push_back(
-        "Magican's background service restarts once, for a few seconds.");
+    content.lines.push_back(ConsentLine::kServiceRestart);
   }
   if (plan.Has(Step::kRestartBrowser)) {
-    lines.push_back("Magican restarts to take over from the old app.");
+    content.lines.push_back(ConsentLine::kBrowserRestart);
   }
-  lines.push_back(
-      "Your settings, sign-ins and data stay. macOS permissions such as "
-      "Accessibility, Screen Recording and Microphone belonged to the old "
-      "app and can't be moved: Magican's setup checklist asks for them "
-      "again.");
+  content.lines.push_back(ConsentLine::kPermissions);
   if (!plan.bundles_left_in_place.empty()) {
-    std::string paths;
-    for (size_t i = 0; i < plan.bundles_left_in_place.size() && i < 3; ++i) {
-      base::StrAppend(&paths,
-                      {i ? ", " : "", plan.bundles_left_in_place[i].value()});
+    content.lines.push_back(ConsentLine::kLeftInPlace);
+    for (const base::FilePath& path : plan.bundles_left_in_place) {
+      if (content.left_in_place.size() == kMaxListedCopies) {
+        content.more_left_in_place = true;
+        break;
+      }
+      content.left_in_place.push_back(path);
     }
-    if (plan.bundles_left_in_place.size() > 3) {
-      base::StrAppend(&paths, {" and others"});
-    }
-    lines.push_back(base::StrCat(
-        {"Other copies of the old app stay where they are: ", paths, "."}));
   }
-  text.message = base::JoinString(lines, "\n\n");
-  text.accept = "Replace Old Magican";
-  text.decline = "Not Now";
-  return text;
+  return content;
 }
 
 std::vector<RollbackStep> PlanRollback(const RetireRecord& record) {

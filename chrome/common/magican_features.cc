@@ -10,4 +10,8 @@ BASE_FEATURE(kMagicanPhase3,
              "MagicanPhase3",
              base::FEATURE_DISABLED_BY_DEFAULT);
 
+BASE_FEATURE(kMagicanRetireDesktop,
+             "MagicanRetireDesktop",
+             base::FEATURE_DISABLED_BY_DEFAULT);
+
 }  // namespace chrome::features

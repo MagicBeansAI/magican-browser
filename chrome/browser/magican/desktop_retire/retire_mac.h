@@ -45,8 +45,9 @@ class MacRetireOs : public RetireOs {
   runtime::SystemLaunchctlRunner launchctl_;
 };
 
-// UI thread: the app-modal consent dialog. True for `text.accept`.
-bool ShowConsentDialog(const ConsentText& text);
+// UI thread: the app-modal consent dialog, its strings localized
+// (IDS_MAGICAN_RETIRE_DESKTOP_*). True for Replace; Escape declines.
+bool ShowConsentDialog(const ConsentContent& content);
 
 // UI thread: what did not work, once.
 void ShowRetireNotice(const std::string& title,

@@ -11,9 +11,12 @@
 #include "base/apple/foundation_util.h"
 #include "base/strings/string_util.h"
 #include "base/strings/sys_string_conversions.h"
+#include "base/strings/utf_string_conversions.h"
 #include "base/threading/platform_thread.h"
 #include "base/threading/scoped_blocking_call.h"
 #include "base/time/time.h"
+#include "chrome/grit/generated_resources.h"
+#include "ui/base/l10n/l10n_util.h"
 
 namespace magican::desktop_retire {
 namespace {
@@ -43,6 +46,48 @@ NSArray<NSRunningApplication*>* RunningDesktop() {
     }
   }
   return apps;
+}
+
+std::u16string ConsentLineText(ConsentLine line,
+                               const ConsentContent& content) {
+  switch (line) {
+    case ConsentLine::kQuitAndTrash:
+      return l10n_util::GetStringUTF16(
+          IDS_MAGICAN_RETIRE_DESKTOP_QUIT_AND_TRASH);
+    case ConsentLine::kTrash:
+      return l10n_util::GetStringUTF16(IDS_MAGICAN_RETIRE_DESKTOP_TRASH);
+    case ConsentLine::kQuit:
+      return l10n_util::GetStringUTF16(IDS_MAGICAN_RETIRE_DESKTOP_QUIT);
+    case ConsentLine::kLeftovers:
+      return l10n_util::GetStringUTF16(IDS_MAGICAN_RETIRE_DESKTOP_LEFTOVERS);
+    case ConsentLine::kLoginItemReplaced:
+      return l10n_util::GetStringUTF16(
+          IDS_MAGICAN_RETIRE_DESKTOP_LOGIN_ITEM_REPLACED);
+    case ConsentLine::kLoginItemRemoved:
+      return l10n_util::GetStringUTF16(
+          IDS_MAGICAN_RETIRE_DESKTOP_LOGIN_ITEM_REMOVED);
+    case ConsentLine::kServiceRestart:
+      return l10n_util::GetStringUTF16(
+          IDS_MAGICAN_RETIRE_DESKTOP_SERVICE_RESTART);
+    case ConsentLine::kBrowserRestart:
+      return l10n_util::GetStringUTF16(
+          IDS_MAGICAN_RETIRE_DESKTOP_BROWSER_RESTART);
+    case ConsentLine::kPermissions:
+      return l10n_util::GetStringUTF16(IDS_MAGICAN_RETIRE_DESKTOP_PERMISSIONS);
+    case ConsentLine::kLeftInPlace: {
+      std::vector<std::u16string> paths;
+      for (const base::FilePath& path : content.left_in_place) {
+        paths.push_back(base::UTF8ToUTF16(path.value()));
+      }
+      std::u16string list = base::JoinString(paths, u", ");
+      if (content.more_left_in_place) {
+        list += u", \u2026";
+      }
+      return l10n_util::GetStringFUTF16(
+          IDS_MAGICAN_RETIRE_DESKTOP_LEFT_IN_PLACE, list);
+    }
+  }
+  return std::u16string();
 }
 
 bool WaitForDesktopExit(base::TimeDelta limit) {
@@ -171,14 +216,22 @@ uid_t MacRetireOs::Uid() {
   return geteuid();
 }
 
-bool ShowConsentDialog(const ConsentText& text) {
+bool ShowConsentDialog(const ConsentContent& content) {
+  std::vector<std::u16string> lines;
+  for (ConsentLine line : content.lines) {
+    lines.push_back(ConsentLineText(line, content));
+  }
   NSAlert* alert = [[NSAlert alloc] init];
   alert.alertStyle = NSAlertStyleInformational;
-  alert.messageText = base::SysUTF8ToNSString(text.title);
-  alert.informativeText = base::SysUTF8ToNSString(text.message);
-  [alert addButtonWithTitle:base::SysUTF8ToNSString(text.accept)];
-  NSButton* decline =
-      [alert addButtonWithTitle:base::SysUTF8ToNSString(text.decline)];
+  alert.messageText = base::SysUTF16ToNSString(
+      l10n_util::GetStringUTF16(IDS_MAGICAN_RETIRE_DESKTOP_TITLE));
+  alert.informativeText =
+      base::SysUTF16ToNSString(base::JoinString(lines, u"\n\n"));
+  [alert addButtonWithTitle:base::SysUTF16ToNSString(l10n_util::GetStringUTF16(
+                                IDS_MAGICAN_RETIRE_DESKTOP_REPLACE))];
+  NSButton* decline = [alert
+      addButtonWithTitle:base::SysUTF16ToNSString(l10n_util::GetStringUTF16(
+                             IDS_MAGICAN_RETIRE_DESKTOP_NOT_NOW))];
   // Escape declines: nothing changes without an explicit yes.
   decline.keyEquivalent = @"\033";
   return [alert runModal] == NSAlertFirstButtonReturn;

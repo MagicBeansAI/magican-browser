@@ -12,6 +12,7 @@
 #include "base/apple/bundle_locations.h"
 #include "base/command_line.h"
 #include "base/environment.h"
+#include "base/feature_list.h"
 #include "base/functional/bind.h"
 #include "base/functional/callback.h"
 #include "base/functional/callback_helpers.h"
@@ -26,6 +27,7 @@
 #include "chrome/browser/magican/desktop_retire/retire_runner.h"
 #include "chrome/browser/magican/host/token_files.h"
 #include "chrome/browser/magican/runtime/runtime_paths.h"
+#include "chrome/common/magican_features.h"
 
 namespace magican::desktop_retire {
 namespace {
@@ -117,7 +119,8 @@ void OnConsentedRun(base::RepeatingClosure restart, RunResult result) {
 void AskAndRun(scoped_refptr<base::SequencedTaskRunner> runner,
                base::RepeatingClosure restart,
                FirstPass pass) {
-  if (!ShowConsentDialog(ConsentTextFor(pass.plan, pass.footprint.running))) {
+  if (!ShowConsentDialog(
+          ConsentContentFor(pass.plan, pass.footprint.running))) {
     runner->PostTask(FROM_HERE,
                      base::BindOnce(base::IgnoreResult(&RecordDeclined),
                                     std::move(pass.footprint.record),
@@ -167,7 +170,13 @@ void MaybeStart(base::OnceClosure start_owned_services,
                 base::RepeatingClosure restart) {
   const base::CommandLine& command_line =
       *base::CommandLine::ForCurrentProcess();
-  if (command_line.HasSwitch(kKeepDesktopSwitch)) {
+  const bool rollback = command_line.HasSwitch(kRestoreDesktopSwitch);
+  // Off until the cutover (P2-12 and the signed checkpoint): then nothing of
+  // Desktop is read, changed or asked about, and no owner marker is written.
+  // A rollback is never gated, so a cutover can always be undone.
+  if (command_line.HasSwitch(kKeepDesktopSwitch) ||
+      (!rollback && !base::FeatureList::IsEnabled(
+                        chrome::features::kMagicanRetireDesktop))) {
     std::move(start_owned_services).Run();
     return;
   }
@@ -178,9 +187,7 @@ void MaybeStart(base::OnceClosure start_owned_services,
   scoped_refptr<base::SequencedTaskRunner> runner =
       base::ThreadPool::CreateSequencedTaskRunner(kRetireTraits);
   runner->PostTaskAndReplyWithResult(
-      FROM_HERE,
-      base::BindOnce(&RunFirstPass, ProbeDesktopApps(),
-                     command_line.HasSwitch(kRestoreDesktopSwitch)),
+      FROM_HERE, base::BindOnce(&RunFirstPass, ProbeDesktopApps(), rollback),
       base::BindOnce(&OnFirstPass, std::move(start), runner,
                      std::move(restart)));
 }

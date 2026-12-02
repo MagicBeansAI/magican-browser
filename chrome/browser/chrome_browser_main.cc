@@ -1778,9 +1778,10 @@ void ChromeBrowserMainParts::PostBrowserStart() {
           }
         },
         test_browser);
-    // One Magican.app: retiring the Tauri Desktop may first write those
-    // owner markers, so the services start after its first pass. A test
-    // browser never retires Desktop.
+    // One Magican.app: retiring the Tauri Desktop (behind
+    // kMagicanRetireDesktop, off until the cutover) may first write those
+    // owner markers, so the services start after its first pass. With the
+    // feature off they start at once. A test browser never retires Desktop.
     if (test_browser) {
       std::move(start_owned_services).Run();
     } else {

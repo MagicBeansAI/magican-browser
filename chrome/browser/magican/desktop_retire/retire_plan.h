@@ -325,20 +325,39 @@ RetirePlan PlanRetirement(const Footprint& footprint);
 PromptDecision ShouldAsk(const std::optional<RetireRecord>& record,
                          base::Time now);
 
-// The consent dialog's text for `plan`. Plain English; the dialog is the
-// only place it is shown.
-struct ConsentText {
-  ConsentText();
-  ConsentText(const ConsentText&);
-  ConsentText& operator=(const ConsentText&);
-  ~ConsentText();
-
-  std::string title;
-  std::string message;
-  std::string accept;
-  std::string decline;
+// What the consent dialog says for `plan`, as lines the macOS layer turns
+// into localized strings (IDS_MAGICAN_RETIRE_DESKTOP_*), in order.
+enum class ConsentLine {
+  kQuitAndTrash,
+  kTrash,
+  kQuit,
+  // The bundle is gone (a DMG drag) but its agents remain.
+  kLeftovers,
+  kLoginItemReplaced,
+  kLoginItemRemoved,
+  kServiceRestart,
+  kBrowserRestart,
+  kPermissions,
+  // Followed by `left_in_place`.
+  kLeftInPlace,
 };
-ConsentText ConsentTextFor(const RetirePlan& plan, bool desktop_running);
+
+struct ConsentContent {
+  ConsentContent();
+  ConsentContent(const ConsentContent&);
+  ConsentContent& operator=(const ConsentContent&);
+  ~ConsentContent();
+
+  std::vector<ConsentLine> lines;
+  // At most kMaxListedCopies paths; `more_left_in_place` when there were
+  // more.
+  std::vector<base::FilePath> left_in_place;
+  bool more_left_in_place = false;
+};
+
+inline constexpr size_t kMaxListedCopies = 3;
+
+ConsentContent ConsentContentFor(const RetirePlan& plan, bool desktop_running);
 
 // What rollback does with `record`, in order.
 enum class RollbackStep {
