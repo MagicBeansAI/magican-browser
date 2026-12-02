@@ -7,8 +7,14 @@
 // (automation_server.cc PeerIsOwner) and the 0700 socket directory remain
 // the boundary. On top of them, a peer is admitted only while its running
 // executable is the very file of an admitted binary that only root can
-// change (linux_peer_rules.h), because other processes of the same uid, such
-// as the app jail's, are not Magician's clients.
+// change (linux_peer_rules.h), and while it shares the browser's mount and
+// user namespaces, because other processes of the same uid, such as the app
+// jail's, are not Magician's clients.
+//
+// Residual: Linux has nothing like the macOS audit token's exec generation,
+// so a same-uid process in the browser's own namespaces can still connect,
+// keep the socket in a child, and exec an admitted binary to pass. The
+// server runs nothing unjailed but Magician's own processes under that uid.
 
 #include <errno.h>
 #include <fcntl.h>
@@ -19,6 +25,7 @@
 #include <sys/types.h>
 #include <unistd.h>
 
+#include <array>
 #include <atomic>
 #include <memory>
 #include <optional>
@@ -26,10 +33,12 @@
 #include <string_view>
 #include <vector>
 
+#include "base/containers/span.h"
 #include "base/files/scoped_file.h"
 #include "base/logging.h"
 #include "base/posix/eintr_wrapper.h"
 #include "base/strings/string_number_conversions.h"
+#include "base/strings/string_view_util.h"
 #include "chrome/browser/magican/automation/client_identity.h"
 #include "chrome/browser/magican/automation/linux_peer_rules.h"
 #include "chrome/browser/magican/automation/peer_verifier.h"
@@ -102,9 +111,17 @@ std::optional<linux_peer::FileId> TrustedBinaryId(std::string_view path) {
 base::ScopedFD PeerPidFd(int fd, pid_t pid) {
   int pidfd = -1;
   socklen_t length = sizeof(pidfd);
-  if (getsockopt(fd, SOL_SOCKET, SO_PEERPIDFD, &pidfd, &length) == 0 &&
-      length == sizeof(pidfd) && pidfd >= 0) {
+  if (getsockopt(fd, SOL_SOCKET, SO_PEERPIDFD, &pidfd, &length) == 0) {
+    if (length != sizeof(pidfd) || pidfd < 0) {
+      return base::ScopedFD();
+    }
     return base::ScopedFD(pidfd);
+  }
+  // Only a kernel without the option falls back. Any other failure (EINVAL
+  // once the peer has exited and been reaped) means the peer is gone: its
+  // pid may already name another process.
+  if (errno != ENOPROTOOPT) {
+    return base::ScopedFD();
   }
   static std::atomic<bool> logged{false};
   if (!logged.exchange(true)) {
@@ -121,6 +138,20 @@ bool StillRunning(int pidfd) {
   return syscall(__NR_pidfd_send_signal, pidfd, 0, nullptr, 0) == 0;
 }
 
+// Whether the peer shares this browser's `kind` namespace ("mnt" or
+// "user"). A process in another one, such as the app jail (bubblewrap always
+// makes a mount namespace) or a user namespace it made itself, could run an
+// admitted binary after connecting, or repoint its /proc/<pid>/exe with
+// PR_SET_MM, and so pass the executable check; it is refused here instead.
+bool SharesNamespace(const std::string& proc_dir, const char* kind) {
+  struct stat ours = {};
+  struct stat theirs = {};
+  const std::string name = std::string("/ns/") + kind;
+  return stat(("/proc/self" + name).c_str(), &ours) == 0 &&
+         stat((proc_dir + name).c_str(), &theirs) == 0 &&
+         ours.st_dev == theirs.st_dev && ours.st_ino == theirs.st_ino;
+}
+
 std::optional<std::string> ReadEnviron(const std::string& proc_dir) {
   base::ScopedFD file(HANDLE_EINTR(
       open((proc_dir + "/environ").c_str(), O_RDONLY | O_CLOEXEC)));
@@ -128,17 +159,18 @@ std::optional<std::string> ReadEnviron(const std::string& proc_dir) {
     return std::nullopt;
   }
   std::string block;
-  char buffer[4096];
+  std::array<char, 4096> buffer;
   while (true) {
     const ssize_t count =
-        HANDLE_EINTR(read(file.get(), buffer, sizeof(buffer)));
+        HANDLE_EINTR(read(file.get(), buffer.data(), buffer.size()));
     if (count < 0) {
       return std::nullopt;
     }
     if (count == 0) {
       return block;
     }
-    block.append(buffer, static_cast<size_t>(count));
+    block.append(base::as_string_view(
+        base::span(buffer).first(static_cast<size_t>(count))));
     if (block.size() > kMaxEnvironBytes) {
       return std::nullopt;
     }
@@ -184,6 +216,12 @@ class LinuxPeerVerifier : public PeerVerifier {
     if (!identifier) {
       LOG(WARNING) << "magican automation: method=peer_check "
                       "code=not_admitted";
+      return std::nullopt;
+    }
+    if (!SharesNamespace(proc_dir, "mnt") ||
+        !SharesNamespace(proc_dir, "user")) {
+      LOG(WARNING) << "magican automation: method=peer_check "
+                      "code=other_namespace";
       return std::nullopt;
     }
     std::optional<std::string> environ_block = ReadEnviron(proc_dir);

@@ -5,6 +5,7 @@
 #ifndef CHROME_BROWSER_MAGICAN_AUTOMATION_LINUX_PEER_RULES_H_
 #define CHROME_BROWSER_MAGICAN_AUTOMATION_LINUX_PEER_RULES_H_
 
+#include <array>
 #include <cstdint>
 #include <optional>
 #include <string>
@@ -28,10 +29,10 @@ struct AdmittedBinary {
 
 // Fixed at build time: a launcher's flags or environment cannot widen it.
 // The server image installs both root-owned (Dockerfile, P5-headless S4).
-inline constexpr AdmittedBinary kAdmittedBinaries[] = {
+inline constexpr auto kAdmittedBinaries = std::to_array<AdmittedBinary>({
     {"/opt/magician/bin/magician", "com.magicbeans.magician"},
     {"/opt/magician/bin/agent-browser", "ai.magicbeans.magican.agent-browser"},
-};
+});
 
 // What lstat(2) said about one path component.
 struct NodeInfo {

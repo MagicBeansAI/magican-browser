@@ -6,7 +6,6 @@
 
 #include <algorithm>
 #include <array>
-#include <iterator>
 
 namespace magican::automation::linux_peer {
 
@@ -65,8 +64,7 @@ bool EnvironHasLoaderOverride(std::string_view block) {
 std::optional<std::string_view> MatchAdmitted(
     const FileId& executable,
     const std::vector<std::optional<FileId>>& trusted_ids) {
-  const size_t count =
-      std::min(trusted_ids.size(), std::size(kAdmittedBinaries));
+  const size_t count = std::min(trusted_ids.size(), kAdmittedBinaries.size());
   for (size_t i = 0; i < count; ++i) {
     if (trusted_ids[i] && *trusted_ids[i] == executable) {
       return kAdmittedBinaries[i].signing_identifier;
