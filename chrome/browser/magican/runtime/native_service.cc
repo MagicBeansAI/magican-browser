@@ -458,6 +458,26 @@ base::expected<void, std::string> SeedRuntimeRoot(
   return base::ok();
 }
 
+base::expected<void, std::string> SeedContainerRuntimeConfig(
+    const base::FilePath& prefix,
+    const base::FilePath& runtime_root) {
+  base::ScopedBlockingCall blocking(FROM_HERE, base::BlockingType::MAY_BLOCK);
+  // docker.rs:203-210, apple.rs:268-275.
+  if (!base::CreateDirectory(runtime_root)) {
+    return base::unexpected(
+        base::StrCat({"Failed to create runtime root ", runtime_root.value()}));
+  }
+  const base::FilePath seed = prefix.Append("share").Append("seed");
+  for (std::string_view relative : kConfigSeeds) {
+    if (auto seeded =
+            SeedIfMissing(seed.Append(relative), runtime_root.Append(relative));
+        !seeded.has_value()) {
+      return seeded;
+    }
+  }
+  return base::ok();
+}
+
 bool ScriptSupports(const base::FilePath& script, std::string_view feature) {
   base::ScopedBlockingCall blocking(FROM_HERE, base::BlockingType::MAY_BLOCK);
   std::string text;

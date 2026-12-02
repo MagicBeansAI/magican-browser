@@ -236,6 +236,40 @@ TEST(MagicanNativeService, SeedsMissingFilesOnly) {
   EXPECT_EQ(text, "c");
 }
 
+// P2-02 slice 4b: the container's seed is the six config files only.
+TEST(MagicanNativeService, SeedsTheContainerConfigOnly) {
+  base::ScopedTempDir dir;
+  ASSERT_TRUE(dir.CreateUniqueTempDir());
+  const base::FilePath prefix = dir.GetPath().AppendASCII("prefix");
+  const base::FilePath seed = prefix.AppendASCII("share/seed");
+  const base::FilePath root = dir.GetPath().AppendASCII("Notes");
+  ASSERT_TRUE(base::CreateDirectory(seed));
+  ASSERT_TRUE(base::WriteFile(seed.AppendASCII("magician-config.yaml"), "c"));
+  ASSERT_TRUE(base::WriteFile(seed.AppendASCII("llm-router.yaml"), "r"));
+  ASSERT_TRUE(base::WriteFile(seed.AppendASCII(".env.example"), "KEY=\n"));
+  ASSERT_TRUE(base::WriteFile(seed.AppendASCII("decision-engine.yaml"), "d"));
+
+  ASSERT_TRUE(SeedContainerRuntimeConfig(prefix, root).has_value());
+  std::string text;
+  ASSERT_TRUE(
+      base::ReadFileToString(root.AppendASCII("magician-config.yaml"), &text));
+  EXPECT_EQ(text, "c");
+  ASSERT_TRUE(
+      base::ReadFileToString(root.AppendASCII("llm-router.yaml"), &text));
+  EXPECT_EQ(text, "r");
+  EXPECT_FALSE(base::PathExists(root.AppendASCII(".env")));
+  EXPECT_FALSE(base::PathExists(root.AppendASCII("decision-engine.yaml")));
+  EXPECT_FALSE(base::PathExists(root.AppendASCII("logs")));
+
+  // No package: only the data folder is made.
+  const base::FilePath bare = dir.GetPath().AppendASCII("Bare");
+  ASSERT_TRUE(
+      SeedContainerRuntimeConfig(dir.GetPath().AppendASCII("none"), bare)
+          .has_value());
+  EXPECT_TRUE(base::DirectoryExists(bare));
+  EXPECT_TRUE(base::IsDirectoryEmpty(bare));
+}
+
 #if defined(ARCH_CPU_ARM64)
 // An installed prefix that validate_installed_dir accepts.
 base::FilePath MakeInstalledPrefix(const base::FilePath& dir) {

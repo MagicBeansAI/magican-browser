@@ -87,6 +87,18 @@ base::expected<void, std::string> SeedRuntimeRoot(
     const base::FilePath& prefix,
     const base::FilePath& runtime_root);
 
+// seed_runtime_config_if_missing (container/mod.rs:156-196), which the
+// managed container's create runs before keyring provisioning: create the
+// data folder, then the six files Tauri compiles in, from the installed
+// package's share/seed when one is there. The browser has no compiled copies,
+// so a missing source is skipped, as SeedRuntimeRoot skips it; the image's
+// entrypoint seeds the same files when they are missing
+// (scripts/container-entrypoint.sh:20-80). Never .env and no logs folder:
+// those are the native install's. Blocking.
+base::expected<void, std::string> SeedContainerRuntimeConfig(
+    const base::FilePath& prefix,
+    const base::FilePath& runtime_root);
+
 // script_supports (native_runtime.rs:906-911). Blocking.
 bool ScriptSupports(const base::FilePath& script, std::string_view feature);
 
