@@ -42,9 +42,11 @@ source_set("presentation") {
     "//ui/views",
   ]
   deps = [
+    "//base:i18n",
     "//cc/paint",
     "//chrome/app:generated_resources",
     "//chrome/browser/magican/theme:motion",
+    "//chrome/browser/performance_manager/public/user_tuning",
     "//chrome/browser/ui/color:color_headers",
     "//ui/color",
   ]

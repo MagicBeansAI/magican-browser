@@ -28,6 +28,7 @@
 #include "chrome/browser/magican/automation/cookie_scope.h"
 #include "chrome/browser/magican/automation/rendering_probe.h"
 #include "chrome/browser/magican/automation/snapshot_structure.h"
+#include "chrome/browser/magican/automation/group_color.h"
 #include "chrome/browser/magican/automation/surface_title.h"
 #include "chrome/browser/magican/automation/tab_attachment.h"
 #include "chrome/browser/magican/automation/url_policy.h"
@@ -231,16 +232,6 @@ bool FromPrimaryPage(content::WebContents* contents,
 // A window of its own is this size (automation_surface.js:25).
 constexpr int kOwnWindowWidth = 1280;
 constexpr int kOwnWindowHeight = 800;
-
-// kGroupColorNames' order: only colours clear of the driver hues.
-// A std::array: it is indexed at run time (unsafe-buffers,
-// docs/unsafe_buffers.md).
-constexpr auto kGroupColors = std::to_array<tab_groups::TabGroupColorId>({
-    tab_groups::TabGroupColorId::kGrey,
-    tab_groups::TabGroupColorId::kCyan,
-    tab_groups::TabGroupColorId::kPink,
-});
-static_assert(kGroupColors.size() == kGroupColorNames.size());
 
 // ⏸ while the run waits for the owner, ✓ when it is done; failure clears the
 // mark (extension_messages.js:392-406).
@@ -1423,7 +1414,7 @@ std::optional<tab_groups::TabGroupId> BrowserAutomationHost::GroupNewTab(
       group, tab_groups::TabGroupVisualData(
                  GroupTitle(LabelOf(lane),
                             MarkFor(registry_.observers().GetStatus(lane))),
-                 kGroupColors[GroupColorIndex(lane)]));
+                 GroupColorFor(lane)));
   return group;
 }
 

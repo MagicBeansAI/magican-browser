@@ -8,11 +8,13 @@
 #include <string>
 
 #include "base/functional/bind.h"
+#include "base/i18n/rtl.h"
 #include "base/location.h"
 #include "base/no_destructor.h"
 #include "base/notreached.h"
 #include "cc/paint/paint_flags.h"
 #include "chrome/browser/magican/theme/magican_motion.h"
+#include "chrome/browser/performance_manager/public/user_tuning/battery_saver_mode_manager.h"
 #include "chrome/browser/ui/color/chrome_color_id.h"
 #include "chrome/grit/generated_resources.h"
 #include "ui/views/accessibility/view_accessibility.h"
@@ -62,6 +64,17 @@ int ChipWidthFor(WheelDriver driver) {
       l10n_util::GetStringUTF16(DriverChipLabelId(driver)), ChipFont());
   return static_cast<int>(kDotLeft + 2 * kDotRadius + kDotGap + kLabelRight) +
          label;
+}
+
+// The halo's still state: under reduced motion, and under battery saver
+// (motion-and-delight.html, "Budget"), it is a solid ring with no loop.
+bool HaloIsStill() {
+  if (gfx::Animation::PrefersReducedMotion()) {
+    return true;
+  }
+  using performance_manager::user_tuning::BatterySaverModeManager;
+  return BatterySaverModeManager::HasInstance() &&
+         BatterySaverModeManager::GetInstance()->IsBatterySaverActive();
 }
 
 SkColor WithOpacity(SkColor color, float opacity) {
@@ -193,7 +206,9 @@ void WheelChipView::PaintCompactBadge(gfx::Canvas& canvas,
   const bool show_both =
       show_driver && has_foreign_devtools && host_width >= 14;
   if (show_driver && (show_both || !has_foreign_devtools)) {
-    const gfx::PointF center(show_both ? center_x - 3.5f : center_x,
+    // The dot leads, on the reading side.
+    const float lead = base::i18n::IsRTL() ? 3.5f : -3.5f;
+    const gfx::PointF center(show_both ? center_x + lead : center_x,
                              kCompactY);
     const float t = HandoverProgress();
     if (previous_driver_ && t < 1) {
@@ -209,7 +224,8 @@ void WheelChipView::PaintCompactBadge(gfx::Canvas& canvas,
     }
   }
   if (has_foreign_devtools) {
-    const float foreign_x = show_both ? center_x + 3.5f : center_x;
+    const float trail = base::i18n::IsRTL() ? -3.5f : 3.5f;
+    const float foreign_x = show_both ? center_x + trail : center_x;
     cc::PaintFlags flags;
     flags.setAntiAlias(true);
     flags.setColor(foreground);
@@ -226,9 +242,13 @@ void WheelChipView::OnPaint(gfx::Canvas* canvas) {
   const gfx::RectF chip = ChipRect(GetChipWidth());
   const float t = HandoverProgress();
   if (previous_driver_ && t < 1) {
-    // The old chip keeps its own width, right-aligned with the new one.
+    // The old chip keeps its own width, aligned with the new one on the
+    // side away from the title (the right, or the left in RTL, where this
+    // view is mirrored).
     gfx::RectF previous = ChipRect(previous_chip_width_);
-    previous.set_x(chip.right() - previous_chip_width_);
+    if (!base::i18n::IsRTL()) {
+      previous.set_x(chip.right() - previous_chip_width_);
+    }
     PaintChip(*canvas, *previous_driver_, previous, 1 - t);
   }
   PaintChip(*canvas, *driver_, chip, t);
@@ -253,8 +273,12 @@ void WheelChipView::RemovedFromWidget() {
 }
 
 void WheelChipView::AnimationProgressed(const gfx::Animation* animation) {
-  if (animation == &halo_ && gfx::Animation::PrefersReducedMotion()) {
+  if (animation == &halo_ && HaloIsStill()) {
+    // Reduced motion or battery saver came on mid-pulse: show the still and
+    // look again later.
     halo_.Stop();
+    StartHaloPulse();
+    return;
   }
   // A shown chip and its halo stay inside this view; only the compact dot
   // needs the host repainted.
@@ -272,7 +296,7 @@ void WheelChipView::AnimationEnded(const gfx::Animation* animation) {
     return;
   }
   if (animation != &halo_ || driver_ != WheelDriver::kNeedsYou ||
-      gfx::Animation::PrefersReducedMotion() || !GetWidget()) {
+      !GetWidget()) {
     return;
   }
   if (base::TimeTicks::Now() - needs_you_since_ >= motion::kHaloSlowAfter) {
@@ -315,15 +339,23 @@ void WheelChipView::PaintChip(gfx::Canvas& canvas,
   const SkColor label_color =
       WithOpacity(colors->GetColor(DriverForegroundColorId(driver)), opacity);
   flags.setColor(label_color);
-  canvas.DrawCircle(
-      gfx::PointF(chip.x() + kDotLeft + kDotRadius, chip.CenterPoint().y()),
-      kDotRadius, flags);
-  const float label_x = chip.x() + kDotLeft + 2 * kDotRadius + kDotGap;
+  // The dot leads the label: on the left, or on the right in RTL.
+  const bool rtl = base::i18n::IsRTL();
+  const float dot_x = rtl ? chip.right() - kDotLeft - kDotRadius
+                          : chip.x() + kDotLeft + kDotRadius;
+  canvas.DrawCircle(gfx::PointF(dot_x, chip.CenterPoint().y()), kDotRadius,
+                    flags);
+  const float label_left =
+      rtl ? chip.x() + kLabelRight
+          : chip.x() + kDotLeft + 2 * kDotRadius + kDotGap;
+  const float label_right =
+      rtl ? chip.right() - kDotLeft - 2 * kDotRadius - kDotGap
+          : chip.right() - kLabelRight;
   canvas.DrawStringRectWithFlags(
       l10n_util::GetStringUTF16(DriverChipLabelId(driver)), ChipFont(),
       label_color,
-      gfx::ToEnclosingRect(gfx::RectF(label_x, chip.y(),
-                                      chip.right() - kLabelRight - label_x,
+      gfx::ToEnclosingRect(gfx::RectF(label_left, chip.y(),
+                                      label_right - label_left,
                                       chip.height())),
       gfx::Canvas::NO_SUBPIXEL_RENDERING);
 }
@@ -358,7 +390,7 @@ void WheelChipView::PaintHalo(gfx::Canvas& canvas,
   gfx::RectF ring = shape;
   ring.Inset(-inset);
   float opacity = 1;
-  if (!gfx::Animation::PrefersReducedMotion()) {
+  if (!HaloIsStill()) {
     // Between slowed pulses there is no ring and no frame.
     if (!halo_.is_animating()) {
       return;
@@ -373,7 +405,7 @@ void WheelChipView::PaintHalo(gfx::Canvas& canvas,
                       height);
     opacity = 0.85f * (1 - p);
   }
-  // Reduced motion: the still is a solid ring.
+  // Reduced motion or battery saver: the still is a solid ring.
   cc::PaintFlags flags;
   flags.setAntiAlias(true);
   flags.setStyle(cc::PaintFlags::kStroke_Style);
@@ -393,7 +425,7 @@ void WheelChipView::UpdateHalo() {
   if (needs_you_since_.is_null()) {
     needs_you_since_ = base::TimeTicks::Now();
   }
-  if (gfx::Animation::PrefersReducedMotion() || !GetWidget()) {
+  if (!GetWidget()) {
     halo_.Stop();
     return;
   }
@@ -402,17 +434,20 @@ void WheelChipView::UpdateHalo() {
 
 void WheelChipView::StartHaloPulse() {
   views::Widget* widget = GetWidget();
-  if (driver_ != WheelDriver::kNeedsYou ||
-      gfx::Animation::PrefersReducedMotion() || !widget) {
+  if (driver_ != WheelDriver::kNeedsYou || !widget) {
     return;
   }
-  // Loops pause while the window is hidden or minimized: no frames, only a
-  // timer that looks again a few periods later.
-  if (!widget->IsVisible() || widget->IsMinimized()) {
+  // No loop under reduced motion or battery saver, or while the window is
+  // hidden or minimized: no frames, only a timer that looks again a few
+  // periods later, so the loop comes back when the reason ends.
+  if (HaloIsStill() || !widget->IsVisible() || widget->IsMinimized()) {
+    halo_.Stop();
     halo_pause_.Start(FROM_HERE,
                       motion::kDurHalo * motion::kHaloSlowPeriods,
                       base::BindOnce(&WheelChipView::StartHaloPulse,
                                      base::Unretained(this)));
+    // The still ring, if that is the reason, shows without waiting.
+    RepaintHost();
     return;
   }
   // Start() does nothing while a pulse is running.

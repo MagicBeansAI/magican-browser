@@ -124,6 +124,7 @@ source_set("automation") {
     "automation_service.h",
     "browser_automation_host.cc",
     "browser_automation_host.h",
+    "group_color.h",
     "rendering_probe.cc",
     "rendering_probe.h",
     "tab_attachment.cc",

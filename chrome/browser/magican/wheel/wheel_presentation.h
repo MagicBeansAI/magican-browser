@@ -45,8 +45,9 @@ ui::ColorId DriverForegroundColorId(WheelDriver driver);
 // Motion (motion-and-delight.html): a hand-off cross-fades the old chip into
 // the new one over kDurHandoff. Needs you has a halo that pulses every
 // kDurHalo and slows after kHaloSlowAfter. Under reduced motion the
-// hand-off snaps and the halo is a solid ring. Only opacity and scale
-// animate, and nothing runs while the chip is settled and not Needs you.
+// hand-off snaps; under reduced motion or battery saver the halo is a solid
+// ring. In RTL the dot leads on the right. Only opacity and scale animate,
+// and nothing runs while the chip is settled and not Needs you.
 class WheelChipView : public views::View, public gfx::AnimationDelegate {
   METADATA_HEADER(WheelChipView, views::View)
 
