@@ -484,6 +484,13 @@ ui::ColorProviderKey BrowserWidget::GetColorProviderKey() const {
 
   key = theme_service->GetColorProviderKey(key, profile);
   key.custom_theme = GetCustomTheme();
+  // GetCustomTheme() is the installed theme. While the baked frame is active,
+  // put that supplier back so this widget does not paint the installed one.
+  if (!IsIncognitoBrowser() && !IsEnterpriseIsolatedModeBrowser() &&
+      theme_service->GetPaintThemeSupplier() !=
+          theme_service->GetThemeSupplier()) {
+    key.custom_theme = theme_service->GetPaintThemeSupplier();
+  }
 
   // Re-apply Widget overrides because GetColorProviderKey might have
   // overwritten them.
