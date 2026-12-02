@@ -84,10 +84,6 @@ constexpr auto kDockerNotFoundPrefixes = std::to_array<std::string_view>({
 constexpr char kDockerInspectFormat[] =
     "{{.State.Status}}|{{.Config.Image}}|{{.Created}}";
 
-// Apple container's error code for a missing container, as its CLI prints
-// a ContainerizationError (unverified on a real machine).
-constexpr char kAppleNotFoundPrefix[] = "Error: notFound";
-
 // The free_ports gate for one state the CLI named. Apple container calls
 // an exited container stopped (ParseAppleInspect); Docker has no such
 // state.
@@ -897,17 +893,23 @@ FreePortsGate FreePortsGateFor(ContainerTool tool,
     return FreePortsGate::kUnknown;
   }
   if (inspect.exit_code != 0) {
-    const std::string_view line = FirstLine(inspect.err);
-    if (tool == ContainerTool::kDocker) {
-      for (std::string_view prefix : kDockerNotFoundPrefixes) {
-        if (!name.empty() && line == base::StrCat({prefix, name})) {
-          return FreePortsGate::kMayFree;
-        }
-      }
+    // Apple container: no non-zero exit confirms a missing container (self
+    // c1-2050 r1 m3). Its `inspect` filters its container list by the ids
+    // given and prints the matches, so a missing one is the exit-0 `[]`
+    // below (to be confirmed at the checkpoint). A failure is the CLI's or
+    // its system service's, and a ContainerizationError's notFound code
+    // may be about any object (an image, a kernel, a plugin) without
+    // naming ours: kUnknown.
+    if (tool != ContainerTool::kDocker) {
       return FreePortsGate::kUnknown;
     }
-    return line.starts_with(kAppleNotFoundPrefix) ? FreePortsGate::kMayFree
-                                                  : FreePortsGate::kUnknown;
+    const std::string_view line = FirstLine(inspect.err);
+    for (std::string_view prefix : kDockerNotFoundPrefixes) {
+      if (!name.empty() && line == base::StrCat({prefix, name})) {
+        return FreePortsGate::kMayFree;
+      }
+    }
+    return FreePortsGate::kUnknown;
   }
   if (tool == ContainerTool::kDocker) {
     return FreePortsGateForState(tool, DockerStateOf(inspect.out));

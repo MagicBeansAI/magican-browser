@@ -1270,9 +1270,14 @@ TEST(MagicanContainerRuntime, FreePortsGateReadsOnlyExplicitAnswers) {
       {kApple, Exited(0, "[{}]"), FreePortsGate::kUnknown},
       {kApple, Exited(0, "{}"), FreePortsGate::kUnknown},
       {kApple, Exited(0, "not json"), FreePortsGate::kUnknown},
+      // Self c1-2050 r1 m3: only the exit-0 `[]` confirms a missing Apple
+      // container. A notFound error, about ours or anything else, does not.
       {kApple,
        Exited(1, "", R"(Error: notFound: "container magician not found")"),
-       FreePortsGate::kMayFree},
+       FreePortsGate::kUnknown},
+      {kApple, Exited(1, "", R"(Error: notFound: "kernel not found")"),
+       FreePortsGate::kUnknown},
+      {kApple, Exited(1, "[]"), FreePortsGate::kUnknown},
       {kApple, Exited(1, "", "Error: interrupted: XPC connection error"),
        FreePortsGate::kUnknown},
       {kApple, unlaunched, FreePortsGate::kUnknown},

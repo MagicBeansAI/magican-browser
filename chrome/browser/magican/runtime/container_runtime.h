@@ -406,9 +406,11 @@ std::vector<std::string> GateInspectArgs(ContainerTool tool,
 // confirmed not-found is, for Docker, a first stderr line that is exactly
 // "Error: No such container: <name>" or "Error response from daemon: No
 // such container: <name>" (the newer and the older CLI); for Apple
-// container, a reply that is an empty JSON array, or a first stderr line
-// starting "Error: notFound". Only the gate comes back: nothing of the
-// output is kept, logged or returned.
+// container, only an exit-0 reply that is an empty JSON array (its inspect
+// lists the containers it found). No Apple non-zero exit confirms a
+// missing container: its notFound error code is not tied to our container
+// (self c1-2050 r1 m3). Only the gate comes back: nothing of the output is
+// kept, logged or returned.
 FreePortsGate FreePortsGateFor(ContainerTool tool,
                                std::string_view name,
                                const ToolResult& inspect);
