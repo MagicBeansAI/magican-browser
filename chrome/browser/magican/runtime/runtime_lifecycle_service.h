@@ -9,6 +9,7 @@
 #include <optional>
 #include <string>
 #include <utility>
+#include <vector>
 
 #include "base/files/scoped_file.h"
 #include "base/functional/callback.h"
@@ -161,14 +162,14 @@ class RuntimeLifecycleService {
   void OnPortCheckRead(Reply reply);
   // check_for_updates (commands.rs:1502,1930-1942): the remote digest comes
   // from the registry here, for Docker and Apple Container alike (self r1
-  // I2).
+  // I2). `local` holds every local digest of the image (self r2 m1).
   void OnUpdateFacts(Factory factory,
                      bool has_runtime,
                      std::string image,
-                     std::string local_digest);
+                     std::vector<std::string> local);
   // Answers every check_for_updates caller waiting.
   void OnRemoteDigest(std::string image,
-                      std::string local_digest,
+                      std::vector<std::string> local,
                       std::string remote_digest);
 
   void OnSetupOptionsRead(base::Value options);

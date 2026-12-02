@@ -449,12 +449,14 @@ Reply RestartWithNewConfigNow(const DesktopConfig& config) {
 
 // check_for_updates' blocking half (commands.rs:1930-1942,
 // updater.rs:37-40): whether Tauri would hold a container runtime, and the
-// local digest. The remote one comes from the registry for both runtimes
-// (self r1 I2). Every failure is "", as Tauri's unwrap_or_default.
+// local digests. The remote one comes from the registry for both runtimes
+// (self r1 I2). Every failure is none, as Tauri's unwrap_or_default.
 struct UpdateFacts {
   bool has_runtime = false;
   std::string image;
-  std::string local_digest;
+  // Docker: every RepoDigests digest of the configured repository (self r2
+  // m1). Apple Container: extract_digest's one.
+  std::vector<std::string> local_digests;
 };
 
 UpdateFacts ReadUpdateFacts() {
@@ -470,30 +472,32 @@ UpdateFacts ReadUpdateFacts() {
   const ContainerTool tool = DetectContainerTool();
   SystemContainerCli cli(tool, ResolveToolProgram(tool));
   if (tool == ContainerTool::kDocker) {
-    // The configured repository's RepoDigests entry, without its `repo@`,
-    // so it compares with the registry's index digest. Tauri compared the
-    // whole entry with a platform digest from `docker manifest inspect`
-    // (docker.rs:368-423), which never matched a multi-arch image.
+    // The configured repository's RepoDigests entries, without `repo@`, so
+    // they compare with the registry's index digest. Tauri compared the
+    // first whole entry with a platform digest from `docker manifest
+    // inspect` (docker.rs:368-423), which never matched a multi-arch image.
     const ToolResult local =
         cli.Run(DockerImageDigestArgs(update.image), kInspectTimeout);
     if (local.success()) {
-      update.local_digest = DockerLocalDigest(local.out, update.image);
+      update.local_digests = DockerLocalDigests(local.out, update.image);
     }
     return update;
   }
   const ToolResult local =
       cli.Run(AppleImageInspectArgs(update.image), kInspectTimeout);
   if (local.success()) {
-    update.local_digest = AppleImageDigest(local.out).value_or(std::string());
+    if (std::optional<std::string> digest = AppleImageDigest(local.out)) {
+      update.local_digests.push_back(std::move(*digest));
+    }
   }
   return update;
 }
 
 void UnpackUpdateFacts(
-    base::OnceCallback<void(bool, std::string, std::string)> next,
+    base::OnceCallback<void(bool, std::string, std::vector<std::string>)> next,
     UpdateFacts facts) {
   std::move(next).Run(facts.has_runtime, std::move(facts.image),
-                      std::move(facts.local_digest));
+                      std::move(facts.local_digests));
 }
 
 // The per-user lease for one mutation (X1 r1 I3), on the lifecycle
@@ -770,7 +774,7 @@ void RuntimeLifecycleService::RunRestartWithNewConfigLeased(
 void RuntimeLifecycleService::OnUpdateFacts(Factory factory,
                                             bool has_runtime,
                                             std::string image,
-                                            std::string local_digest) {
+                                            std::vector<std::string> local) {
   DCHECK_CALLED_ON_VALID_SEQUENCE(sequence_checker_);
   if (!has_runtime) {
     update_reads_.Finish(Reply(base::unexpected(kNoRuntime)));
@@ -781,20 +785,19 @@ void RuntimeLifecycleService::OnUpdateFacts(Factory factory,
   base::expected<OciImageRef, std::string> ref = ParseOciImageRef(image);
   if (!ref.has_value() || ref->reference.starts_with("sha256:")) {
     std::string pinned = ref.has_value() ? ref->reference : std::string();
-    OnRemoteDigest(std::move(image), std::move(local_digest),
-                   std::move(pinned));
+    OnRemoteDigest(std::move(image), std::move(local), std::move(pinned));
     return;
   }
   DCHECK(!registry_fetch_);
   registry_fetch_ = std::make_unique<RegistryDigestFetch>(
       std::move(factory), std::move(*ref),
       base::BindOnce(&RuntimeLifecycleService::OnRemoteDigest,
-                     weak_factory_.GetWeakPtr(), image, local_digest));
+                     weak_factory_.GetWeakPtr(), image, std::move(local)));
   registry_fetch_->Start();
 }
 
 void RuntimeLifecycleService::OnRemoteDigest(std::string image,
-                                             std::string local_digest,
+                                             std::vector<std::string> local,
                                              std::string remote_digest) {
   DCHECK_CALLED_ON_VALID_SEQUENCE(sequence_checker_);
   if (registry_fetch_) {
@@ -802,8 +805,10 @@ void RuntimeLifecycleService::OnRemoteDigest(std::string image,
     base::SequencedTaskRunner::GetCurrentDefault()->DeleteSoon(
         FROM_HERE, std::move(registry_fetch_));
   }
-  update_reads_.Finish(Reply(base::Value(UpdateStateValue(
-      local_digest, remote_digest, image, base::Time::Now()))));
+  // An update only when no local digest is the remote one (self r2 m1).
+  update_reads_.Finish(Reply(
+      base::Value(UpdateStateValue(LocalDigestFor(local, remote_digest),
+                                   remote_digest, image, base::Time::Now()))));
 }
 
 void RuntimeLifecycleService::RunSetup(LifecycleCommand command,

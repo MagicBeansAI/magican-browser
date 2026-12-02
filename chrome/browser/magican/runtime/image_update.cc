@@ -117,12 +117,14 @@ std::vector<std::string> AppleImageInspectArgs(std::string_view image) {
   return {"image", "inspect", std::string(image)};
 }
 
-std::string DockerLocalDigest(std::string_view out, std::string_view image) {
+std::vector<std::string> DockerLocalDigests(std::string_view out,
+                                            std::string_view image) {
+  std::vector<std::string> found;
   const base::expected<OciImageRef, std::string> wanted =
       ParseOciImageRef(image);
   const std::optional<base::Value> digests = ParseJson(out);
   if (!wanted.has_value() || !digests || !digests->is_list()) {
-    return std::string();
+    return found;
   }
   for (const base::Value& item : digests->GetList()) {
     if (!item.is_string()) {
@@ -137,10 +139,22 @@ std::string DockerLocalDigest(std::string_view out, std::string_view image) {
         ParseOciImageRef(entry.substr(0, at));
     if (repo.has_value() && repo->registry == wanted->registry &&
         repo->repository == wanted->repository) {
-      return std::string(entry.substr(at + 1));
+      found.emplace_back(entry.substr(at + 1));
     }
   }
-  return std::string();
+  return found;
+}
+
+std::string LocalDigestFor(const std::vector<std::string>& local_digests,
+                           std::string_view remote_digest) {
+  if (!remote_digest.empty()) {
+    for (const std::string& local : local_digests) {
+      if (local == remote_digest) {
+        return local;
+      }
+    }
+  }
+  return local_digests.empty() ? std::string() : local_digests.front();
 }
 
 std::optional<std::string> ExtractDigest(const base::Value& value) {

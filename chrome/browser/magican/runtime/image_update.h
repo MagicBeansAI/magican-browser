@@ -30,18 +30,34 @@ std::vector<std::string> DockerImageDigestArgs(std::string_view image);
 // Apple Container image_digest (container/apple.rs:391-396).
 std::vector<std::string> AppleImageInspectArgs(std::string_view image);
 
-// Docker's local digest from the `{{json .RepoDigests}}` output: the digest
-// after the `@` of the first `repo@sha256:...` entry whose registry and
-// repository are `image`'s, as ParseOciImageRef reads both. That is the
-// digest the registry recorded for the pulled tag: for a multi-arch image,
-// the index digest. "" when there is none or the output does not parse.
+// Docker's local digests from the `{{json .RepoDigests}}` output: the digest
+// after the `@` of every `repo@sha256:...` entry whose registry and
+// repository are `image`'s, as ParseOciImageRef reads both, in output
+// order. Each is a digest the registry recorded for a pull: for a
+// multi-arch image, the index digest. Empty when there is none or the
+// output does not parse.
+//
+// One image can carry several for one repository: the same image re-pushed
+// under a new index digest (buildx provenance changes it on every build),
+// or two tags with different indexes. moby lists them sorted, not newest
+// first, so every one is kept and LocalDigestFor picks (slice 4 self r2
+// m1).
 //
 // A deliberate fix of Tauri (self r1 I2; impl-C2-p2-02-s4.md deviation 12):
 // Tauri compared the whole `repo@sha256:...` text with a platform digest
 // from `docker manifest inspect`, which never matched for a multi-arch
 // image and was empty for a single-arch one. The remote side is now
 // RegistryDigestFetch's index digest, as for Apple Container.
-std::string DockerLocalDigest(std::string_view out, std::string_view image);
+std::vector<std::string> DockerLocalDigests(std::string_view out,
+                                            std::string_view image);
+
+// The local digest to compare with `remote_digest`: `remote_digest` itself
+// when any of `local_digests` is it, so the image is current when the
+// registry's digest is any one it was pulled under; else the first of
+// `local_digests`; else "". An update is reported only when none matches
+// (slice 4 self r2 m1).
+std::string LocalDigestFor(const std::vector<std::string>& local_digests,
+                           std::string_view remote_digest);
 
 // extract_digest (apple.rs:554-609): a RepoDigests entry's digest, else a
 // sha256 "digest" field anywhere, else a sha256 "id" field anywhere.

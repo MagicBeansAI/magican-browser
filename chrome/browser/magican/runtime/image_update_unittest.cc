@@ -110,35 +110,67 @@ TEST(MagicanImageUpdate, ExtractsTheRepoDigestFirst) {
             std::nullopt);
 }
 
-// Self r1 I2: the configured repository's RepoDigests entry, without its
-// `repo@`, so it compares with the registry's digest.
-TEST(MagicanImageUpdate, DockerLocalDigestIsTheConfiguredRepositorysEntry) {
+using Digests = std::vector<std::string>;
+
+// Self r1 I2: the configured repository's RepoDigests entries, without
+// `repo@`, so they compare with the registry's digest.
+TEST(MagicanImageUpdate, DockerLocalDigestsAreTheConfiguredRepositorys) {
   const std::string out =
       base::StrCat({R"(["other.io/x/y@)", Digest('2'), R"(","ghcr.io/o/app@)",
                     Digest('1'), "\"]\n"});
-  EXPECT_EQ(DockerLocalDigest(out, "ghcr.io/o/app:latest"), Digest('1'));
-  EXPECT_EQ(DockerLocalDigest(out, "ghcr.io/o/app"), Digest('1'));
-  EXPECT_EQ(DockerLocalDigest(out, "other.io/x/y:2"), Digest('2'));
+  EXPECT_EQ(DockerLocalDigests(out, "ghcr.io/o/app:latest"),
+            Digests{Digest('1')});
+  EXPECT_EQ(DockerLocalDigests(out, "ghcr.io/o/app"), Digests{Digest('1')});
+  EXPECT_EQ(DockerLocalDigests(out, "other.io/x/y:2"), Digests{Digest('2')});
   // A pinned image matches its repository's entry.
   EXPECT_EQ(
-      DockerLocalDigest(out, base::StrCat({"ghcr.io/o/app@", Digest('1')})),
-      Digest('1'));
+      DockerLocalDigests(out, base::StrCat({"ghcr.io/o/app@", Digest('1')})),
+      Digests{Digest('1')});
   // Docker records a Docker Hub image under its short name.
   const std::string hub = base::StrCat(
       {R"(["alpine@)", Digest('3'), R"(","me/app@)", Digest('4'), R"("])"});
-  EXPECT_EQ(DockerLocalDigest(hub, "alpine:3"), Digest('3'));
-  EXPECT_EQ(DockerLocalDigest(hub, "docker.io/library/alpine"), Digest('3'));
-  EXPECT_EQ(DockerLocalDigest(hub, "docker.io/me/app:1"), Digest('4'));
+  EXPECT_EQ(DockerLocalDigests(hub, "alpine:3"), Digests{Digest('3')});
+  EXPECT_EQ(DockerLocalDigests(hub, "docker.io/library/alpine"),
+            Digests{Digest('3')});
+  EXPECT_EQ(DockerLocalDigests(hub, "docker.io/me/app:1"),
+            Digests{Digest('4')});
   // No entry for the configured repository, or nothing to read.
-  EXPECT_EQ(DockerLocalDigest(out, "ghcr.io/o/other:latest"), "");
-  EXPECT_EQ(DockerLocalDigest(out, "o/app"), "");
+  EXPECT_TRUE(DockerLocalDigests(out, "ghcr.io/o/other:latest").empty());
+  EXPECT_TRUE(DockerLocalDigests(out, "o/app").empty());
   for (const std::string& none :
        {std::string("[]\n"), std::string("null\n"), std::string(""),
         std::string("not json"), base::StrCat({R"([")", Digest('1'), R"("])"}),
         base::StrCat({R"({"r":"ghcr.io/o/app@)", Digest('1'), R"("})"})}) {
-    EXPECT_EQ(DockerLocalDigest(none, "ghcr.io/o/app"), "") << none;
+    EXPECT_TRUE(DockerLocalDigests(none, "ghcr.io/o/app").empty()) << none;
   }
-  EXPECT_EQ(DockerLocalDigest(out, ""), "");
+  EXPECT_TRUE(DockerLocalDigests(out, "").empty());
+}
+
+// Slice 4 self r2 m1: one image can carry several digests for the
+// configured repository, in moby's sorted order rather than newest first.
+// Every one is kept, and the image is current when the registry's digest
+// is any of them.
+TEST(MagicanImageUpdate, EveryRepoDigestOfTheRepositoryCounts) {
+  const std::string image = "ghcr.io/o/app:latest";
+  const std::string out =
+      base::StrCat({R"(["ghcr.io/o/app@)", Digest('1'), R"(","other.io/x/y@)",
+                    Digest('7'), R"(","ghcr.io/o/app@)", Digest('2'), R"("])"});
+  const Digests local = DockerLocalDigests(out, image);
+  EXPECT_EQ(local, (Digests{Digest('1'), Digest('2')}));
+  // The registry's digest is the second entry, not the first: current.
+  EXPECT_EQ(LocalDigestFor(local, Digest('2')), Digest('2'));
+  EXPECT_TRUE(NoUpdate(LocalDigestFor(local, Digest('2')), Digest('2')));
+  EXPECT_TRUE(NoUpdate(LocalDigestFor(local, Digest('1')), Digest('1')));
+  // Another repository's digest never counts.
+  EXPECT_FALSE(NoUpdate(LocalDigestFor(local, Digest('7')), Digest('7')));
+  // None matches: an update, reported against the first entry.
+  EXPECT_EQ(LocalDigestFor(local, Digest('3')), Digest('1'));
+  EXPECT_FALSE(NoUpdate(LocalDigestFor(local, Digest('3')), Digest('3')));
+  // An unknown remote, or no local digest, is never an update.
+  EXPECT_EQ(LocalDigestFor(local, ""), Digest('1'));
+  EXPECT_TRUE(NoUpdate(LocalDigestFor(local, ""), ""));
+  EXPECT_EQ(LocalDigestFor({}, Digest('3')), "");
+  EXPECT_TRUE(NoUpdate(LocalDigestFor({}, Digest('3')), Digest('3')));
 }
 
 // Self r1 I2: Docker compares the RepoDigests entry with the registry's
@@ -149,27 +181,28 @@ TEST(MagicanImageUpdate, DockerUpdateComparesLikeDigests) {
   // Multi-arch: RepoDigests records the index digest, which the registry
   // answers for the tag. Tauri's other side was manifests[0]'s platform
   // digest, so it always reported an update.
-  const std::string multi_arch = DockerLocalDigest(
+  const Digests multi_arch = DockerLocalDigests(
       base::StrCat({R"(["ghcr.io/o/app@)", Digest('1'), R"("])"}), image);
-  EXPECT_EQ(multi_arch, Digest('1'));
-  EXPECT_TRUE(NoUpdate(multi_arch, Digest('1')));
+  EXPECT_EQ(multi_arch, Digests{Digest('1')});
+  EXPECT_TRUE(NoUpdate(LocalDigestFor(multi_arch, Digest('1')), Digest('1')));
   // A newer index on the registry is an update, reported without `repo@`.
-  EXPECT_FALSE(NoUpdate(multi_arch, Digest('2')));
+  EXPECT_FALSE(NoUpdate(LocalDigestFor(multi_arch, Digest('2')), Digest('2')));
   const base::DictValue state =
-      UpdateStateValue(multi_arch, Digest('2'), image, base::Time::UnixEpoch());
+      UpdateStateValue(LocalDigestFor(multi_arch, Digest('2')), Digest('2'),
+                       image, base::Time::UnixEpoch());
   const base::DictValue* update = state.FindDict("container_update");
   ASSERT_TRUE(update);
   EXPECT_EQ(*update->FindString("current_digest"), Digest('1'));
   EXPECT_EQ(*update->FindString("remote_digest"), Digest('2'));
   // Single-arch: both sides are the one manifest's digest.
-  const std::string single_arch = DockerLocalDigest(
+  const Digests single_arch = DockerLocalDigests(
       base::StrCat({R"(["ghcr.io/o/app@)", Digest('5'), R"("])"}), image);
-  EXPECT_TRUE(NoUpdate(single_arch, Digest('5')));
-  EXPECT_FALSE(NoUpdate(single_arch, Digest('6')));
+  EXPECT_TRUE(NoUpdate(LocalDigestFor(single_arch, Digest('5')), Digest('5')));
+  EXPECT_FALSE(NoUpdate(LocalDigestFor(single_arch, Digest('6')), Digest('6')));
   // No local digest (never pulled, or built locally): unknown.
-  const std::string missing = DockerLocalDigest("[]\n", image);
-  EXPECT_EQ(missing, "");
-  EXPECT_TRUE(NoUpdate(missing, Digest('2')));
+  const Digests missing = DockerLocalDigests("[]\n", image);
+  EXPECT_TRUE(missing.empty());
+  EXPECT_TRUE(NoUpdate(LocalDigestFor(missing, Digest('2')), Digest('2')));
 }
 
 // Self r1 m5: anything but sha256 and 64 lowercase hex digits is unknown,
