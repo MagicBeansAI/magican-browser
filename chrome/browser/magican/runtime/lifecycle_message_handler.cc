@@ -11,6 +11,7 @@
 #include "base/functional/bind.h"
 #include "base/memory/scoped_refptr.h"
 #include "base/time/time.h"
+#include "chrome/browser/magican/runtime/desktop_config.h"
 #include "chrome/browser/magican/runtime/setup_plan.h"
 #include "chrome/browser/magican/runtime/setup_runner.h"
 #include "content/public/browser/browser_context.h"
@@ -92,6 +93,22 @@ void LifecycleMessageHandler::HandleInvoke(const base::ListValue& args) {
     case LifecycleCommand::kFinishSetup:
       HandleFinishSetup(callback_id, command_args);
       return;
+    case LifecycleCommand::kRestartWithNewConfig: {
+      // DecideInvoke has checked the arguments.
+      std::optional<DesktopConfig> config =
+          ParseRestartWithNewConfigArgs(command_args);
+      if (!config) {
+        RejectJavascriptCallback(
+            callback_id,
+            base::Value(InvokeRefusalText(InvokeRefusal::kBadArguments)));
+        return;
+      }
+      RuntimeLifecycleService::GetInstance().RunRestartWithNewConfig(
+          std::move(*config),
+          base::BindOnce(&LifecycleMessageHandler::OnResult,
+                         weak_factory_.GetWeakPtr(), std::move(callback_id)));
+      return;
+    }
     case LifecycleCommand::kGetSetupOptions:
     case LifecycleCommand::kApplySetupSelection:
     case LifecycleCommand::kApproveSetup:

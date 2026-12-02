@@ -19,6 +19,7 @@
 #include "base/task/sequenced_task_runner.h"
 #include "base/types/expected.h"
 #include "base/values.h"
+#include "chrome/browser/magican/runtime/desktop_config.h"
 #include "chrome/browser/magican/runtime/lifecycle_commands.h"
 #include "chrome/browser/magican/runtime/lifecycle_owner.h"
 #include "chrome/browser/magican/runtime/port_check.h"
@@ -113,6 +114,14 @@ class RuntimeLifecycleService {
       SetupEmitter emit,
       ReplyCallback callback);
 
+  // restart_with_new_config (P2-02 slice 4). `config` has passed
+  // DecideInvoke. It changes state: the busy guard, the lease and the owner
+  // marker, as every mutation. It validates, refuses the container placement
+  // before anything changes, saves magician.toml under ConfigFileLock, marks
+  // onboarding incomplete when the engine changed, then restarts the native
+  // backend.
+  void RunRestartWithNewConfig(DesktopConfig config, ReplyCallback callback);
+
  private:
   friend class base::NoDestructor<RuntimeLifecycleService>;
   using Factory = scoped_refptr<network::SharedURLLoaderFactory>;
@@ -138,6 +147,8 @@ class RuntimeLifecycleService {
   void RunCommandLeased(LifecycleCommand command,
                         PortConflicts to_free,
                         ReplyCallback callback);
+  void RunRestartWithNewConfigLeased(DesktopConfig config,
+                                     ReplyCallback callback);
   void RunSetupLeased(std::optional<SetupSelection> selection,
                       std::optional<ApproveSetupArgs> approval,
                       Factory url_loader_factory,

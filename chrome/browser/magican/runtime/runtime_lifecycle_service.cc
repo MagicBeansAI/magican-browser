@@ -19,6 +19,8 @@
 #include "base/functional/bind.h"
 #include "base/location.h"
 #include "base/notreached.h"
+#include "base/strings/strcat.h"
+#include "base/synchronization/lock.h"
 #include "base/task/bind_post_task.h"
 #include "base/task/sequenced_task_runner.h"
 #include "base/task/thread_pool.h"
@@ -26,6 +28,7 @@
 #include "base/time/time.h"
 #include "chrome/browser/magican/runtime/activation_restart.h"
 #include "chrome/browser/magican/runtime/container_runtime.h"
+#include "chrome/browser/magican/runtime/desktop_config.h"
 #include "chrome/browser/magican/runtime/image_update.h"
 #include "chrome/browser/magican/runtime/launch_agent_mac.h"
 #include "chrome/browser/magican/runtime/lifecycle_owner.h"
@@ -33,6 +36,10 @@
 #include "chrome/browser/magican/runtime/runtime_facts.h"
 #include "chrome/browser/magican/runtime/runtime_paths.h"
 #include "chrome/browser/magican/runtime/runtime_status.h"
+#include "chrome/browser/magican/runtime/setup_plan.h"
+#include "chrome/browser/magican/runtime/setup_records.h"
+#include "chrome/browser/magican/settings/settings_document.h"
+#include "chrome/browser/magican/settings/settings_store.h"
 #include "net/base/load_flags.h"
 #include "net/base/net_errors.h"
 #include "net/http/http_response_headers.h"
@@ -265,6 +272,7 @@ Reply RunNativeCommand(LifecycleCommand command, const base::FilePath& home) {
     case LifecycleCommand::kFinishSetup:
     case LifecycleCommand::kActivateOnboarding:
     case LifecycleCommand::kCheckForUpdates:
+    case LifecycleCommand::kRestartWithNewConfig:
       break;
   }
   NOTREACHED();
@@ -297,6 +305,7 @@ Reply RunContainerCommand(LifecycleCommand command,
     case LifecycleCommand::kFinishSetup:
     case LifecycleCommand::kActivateOnboarding:
     case LifecycleCommand::kCheckForUpdates:
+    case LifecycleCommand::kRestartWithNewConfig:
       break;
   }
   NOTREACHED();
@@ -317,6 +326,79 @@ Reply RunActivationRestart(const RuntimeFacts& facts) {
       ManagedBackendFor(facts.config, facts.installed_by_desktop), launchctl,
       geteuid(), LaunchAgentPlistPath(facts.home), cli ? &*cli : nullptr,
       facts.config.container_name));
+}
+
+// As SaveSelectedConfig words a failed magician.toml save.
+Reply SaveFailure(settings::DocumentError error) {
+  return Reply(base::unexpected(base::StrCat(
+      {"Could not save magician.toml: ", settings::DocumentErrorText(error)})));
+}
+
+// restart_with_new_config (commands.rs:1142-1253) after DecideInvoke, on
+// the lifecycle sequence. The shortcut, gesture, orb and launch-at-login
+// apply (:1183-1219) is band 5 and Q3, so it is not ported: those fields
+// are saved as sent, and Magican Desktop applies them when it next loads
+// magician.toml.
+Reply RestartWithNewConfigNow(const DesktopConfig& config) {
+  base::ScopedBlockingCall blocking(FROM_HERE, base::BlockingType::MAY_BLOCK);
+  const RuntimeFacts facts = ReadRuntimeFacts();
+  const base::FilePath support = SupportDirectory(facts.home);
+  if (!BrowserOwnsRuntimeLifecycle(support)) {
+    return Reply(base::unexpected(kNotOwnerText));
+  }
+  if (std::optional<std::string> error = DesktopConfigError(config)) {
+    return Reply(base::unexpected(std::move(*error)));
+  }
+  // Tauri recreates the container after the save (:1252, :1871-1928).
+  // Creating one is not ported, so the browser refuses first: nothing is
+  // saved, and nothing half-applies.
+  const Placement placement = facts.placement();
+  if (placement == Placement::kContainer) {
+    return Reply(base::unexpected(kContainerSetupUnavailable));
+  }
+  const base::FilePath path = settings::ConfigPathForHome(facts.home, "macos");
+  if (path.empty()) {
+    return Reply(base::unexpected("Could not locate magician.toml"));
+  }
+  bool engine_changed = false;
+  std::string next_engine;
+  {
+    // G2's band-1 writer, under the lock the settings socket holds. It
+    // keeps the file's [api_keys], as Tauri keeps its own (:1161-1164).
+    base::AutoLock lock(settings::ConfigFileLock());
+    const base::expected<std::string, settings::DocumentError> current =
+        settings::ReadConfigFile(path);
+    if (!current.has_value()) {
+      return SaveFailure(current.error());
+    }
+    const std::string document = DesktopConfigDocument(config, *current);
+    const base::expected<settings::DocumentResult, settings::DocumentError>
+        saved = settings::SetDocument(path, document,
+                                      settings::InstalledSpeechHelper());
+    if (!saved.has_value()) {
+      return SaveFailure(saved.error());
+    }
+    engine_changed = EngineChangedBetween(*current, document);
+    next_engine = EngineBaseUrl(ParseRuntimeConfig(document));
+  }
+  // Only the completion fields of onboarding.json (C1 Q5; :1235-1237).
+  if (engine_changed) {
+    if (base::expected<void, std::string> marked =
+            MarkOnboardingIncomplete(support, next_engine);
+        !marked.has_value()) {
+      return Reply(base::unexpected(std::move(marked.error())));
+    }
+  }
+  if (placement == Placement::kNative) {
+    // The browser's recreate for the native backend: a restart, so it reads
+    // the saved file. Tauri has no runtime here and answers "No runtime
+    // available" after saving (impl-C2-p2-02-s4.md, deviation).
+    SystemLaunchctlRunner launchctl;
+    return FromLaunchAgent(RestartService(launchctl, geteuid()));
+  }
+  // Tauri picks no runtime for an unmanaged stack (main.rs:860-881), so its
+  // recreate answers this after the save (commands.rs:1924-1926).
+  return Reply(base::unexpected(kNoRuntime));
 }
 
 // check_for_updates' blocking half (commands.rs:1930-1942,
@@ -502,7 +584,8 @@ void RuntimeLifecycleService::Run(
     case LifecycleCommand::kApplySetupSelection:
     case LifecycleCommand::kApproveSetup:
     case LifecycleCommand::kFinishSetup:
-      // RunSetup's.
+    case LifecycleCommand::kRestartWithNewConfig:
+      // RunSetup's and RunRestartWithNewConfig's.
       std::move(callback).Run(Reply(base::unexpected(kNotAvailable)));
       return;
     case LifecycleCommand::kStartContainer:
@@ -607,6 +690,34 @@ void RuntimeLifecycleService::OnStatusRead(Reply reply) {
 void RuntimeLifecycleService::OnPortCheckRead(Reply reply) {
   DCHECK_CALLED_ON_VALID_SEQUENCE(sequence_checker_);
   port_check_reads_.Finish(reply);
+}
+
+void RuntimeLifecycleService::RunRestartWithNewConfig(DesktopConfig config,
+                                                      ReplyCallback callback) {
+  DCHECK_CALLED_ON_VALID_SEQUENCE(sequence_checker_);
+  if (busy_) {
+    std::move(callback).Run(Reply(base::unexpected(kBusy)));
+    return;
+  }
+  busy_ = true;
+  RunMutation(
+      std::move(callback),
+      base::BindOnce(&RuntimeLifecycleService::RunRestartWithNewConfigLeased,
+                     weak_factory_.GetWeakPtr(), std::move(config)));
+}
+
+void RuntimeLifecycleService::RunRestartWithNewConfigLeased(
+    DesktopConfig config,
+    ReplyCallback callback) {
+  DCHECK_CALLED_ON_VALID_SEQUENCE(sequence_checker_);
+  if (!task_runner_->PostTaskAndReplyWithResult(
+          FROM_HERE,
+          base::BindOnce(&RestartWithNewConfigNow, std::move(config)),
+          base::BindOnce(&RuntimeLifecycleService::OnCommandDone,
+                         weak_factory_.GetWeakPtr(), std::move(callback)))) {
+    // Only during shutdown. The callback went with the refused task.
+    EndMutation();
+  }
 }
 
 void RuntimeLifecycleService::OnUpdateFacts(

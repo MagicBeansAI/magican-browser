@@ -17,6 +17,8 @@ source_set("core") {
     "activation_restart.h",
     "container_runtime.cc",
     "container_runtime.h",
+    "desktop_config.cc",
+    "desktop_config.h",
     "host_prerequisites.cc",
     "host_prerequisites.h",
     "host_relay.cc",
@@ -100,6 +102,7 @@ source_set("unit_tests") {
   sources = [
     "activation_restart_unittest.cc",
     "container_runtime_unittest.cc",
+    "desktop_config_unittest.cc",
     "host_prerequisites_unittest.cc",
     "host_relay_session_unittest.cc",
     "host_relay_unittest.cc",

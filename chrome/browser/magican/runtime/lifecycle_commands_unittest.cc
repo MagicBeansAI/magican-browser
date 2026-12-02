@@ -60,6 +60,8 @@ TEST(MagicanLifecycleCommands, NamesAreTauriInvokeNames) {
             LifecycleCommand::kActivateOnboarding);
   EXPECT_EQ(LifecycleCommandFromName("check_for_updates"),
             LifecycleCommand::kCheckForUpdates);
+  EXPECT_EQ(LifecycleCommandFromName("restart_with_new_config"),
+            LifecycleCommand::kRestartWithNewConfig);
   EXPECT_FALSE(LifecycleCommandFromName("enroll_edge_client").has_value());
   EXPECT_FALSE(LifecycleCommandFromName("uninstall").has_value());
   EXPECT_FALSE(LifecycleCommandFromName("Get_Status").has_value());
@@ -82,6 +84,7 @@ TEST(MagicanLifecycleCommands, StateChangingCommandsNeedAClick) {
   EXPECT_TRUE(NeedsUserActivation(LifecycleCommand::kFreePorts));
   EXPECT_TRUE(NeedsUserActivation(LifecycleCommand::kActivateOnboarding));
   EXPECT_FALSE(NeedsUserActivation(LifecycleCommand::kCheckForUpdates));
+  EXPECT_TRUE(NeedsUserActivation(LifecycleCommand::kRestartWithNewConfig));
 }
 
 base::Value PidsArgs() {
@@ -119,6 +122,33 @@ TEST(MagicanLifecycleCommands, RefusedFreePortsSpendsNoClick) {
   EXPECT_EQ(Decide("free_ports", &args, activation, kStatusOnly),
             base::unexpected(InvokeRefusal::kNotAvailable));
   EXPECT_EQ(activation.consumed, 0);
+}
+
+// Q7: a config that serde would refuse spends no click; a valid one needs
+// one. The slice 4 commands without arguments refuse any.
+TEST(MagicanLifecycleCommands, RestartWithNewConfigTakesTheConfigAndAClick) {
+  Activation activation;
+  const base::Value wrong_type(base::DictValue().Set(
+      "config",
+      base::DictValue().Set("general",
+                            base::DictValue().Set("launch_at_login", "yes"))));
+  EXPECT_EQ(Decide("restart_with_new_config", &wrong_type, activation),
+            base::unexpected(InvokeRefusal::kBadArguments));
+  EXPECT_EQ(Decide("restart_with_new_config", nullptr, activation),
+            base::unexpected(InvokeRefusal::kBadArguments));
+  EXPECT_EQ(activation.consumed, 0);
+  const base::Value config(base::DictValue().Set("config", base::DictValue()));
+  EXPECT_EQ(Decide("restart_with_new_config", &config, activation),
+            LifecycleCommand::kRestartWithNewConfig);
+  EXPECT_EQ(activation.consumed, 1);
+  activation.granted = false;
+  EXPECT_EQ(Decide("restart_with_new_config", &config, activation),
+            base::unexpected(InvokeRefusal::kNeedsUserActivation));
+  EXPECT_EQ(Decide("check_for_updates", &config, activation),
+            base::unexpected(InvokeRefusal::kBadArguments));
+  EXPECT_EQ(Decide("activate_onboarding", &config, activation),
+            base::unexpected(InvokeRefusal::kBadArguments));
+  EXPECT_EQ(activation.consumed, 2);
 }
 
 // Counts clicks: `clicks` are available, each consumption spends one.
