@@ -10,6 +10,7 @@
 #include <memory>
 #include <optional>
 #include <string>
+#include <utility>
 #include <vector>
 
 #include "base/files/file_path.h"
@@ -123,8 +124,7 @@ class EdgeService final
     std::string device_id;
     std::string workspace;
     std::string bearer;
-    std::string access_id;
-    std::string access_secret;
+    std::vector<std::pair<std::string, std::string>> outer_headers;
   };
   struct Call {
     Invocation invocation;

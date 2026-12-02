@@ -152,6 +152,10 @@ copy("copies") {
     "universalizer.py",
   ]
 
+  if (!is_chrome_branded) {
+    sources += [ "//chrome/browser/magican/iroh/iroh-helper-entitlements.plist" ]
+  }
+
   if (is_chrome_branded) {
     deps += [
       ":copy_widevine_signing",

@@ -11,8 +11,11 @@
 #include "base/callback_list.h"
 #include "base/functional/callback.h"
 #include "base/functional/callback_helpers.h"
+#include "base/memory/scoped_refptr.h"
+#include "base/types/expected.h"
 #include "base/values.h"
 #include "chrome/browser/magican/edge/edge_service.h"
+#include "chrome/browser/magican/iroh/paired_pipe_target.h"
 
 class Profile;
 class ProfileManager;
@@ -45,6 +48,21 @@ base::ScopedClosureRunner OverrideEdgeBrowserForTesting(
     std::unique_ptr<EdgeBrowserPlatform> platform);
 EdgeService* GetEdgeSettingsService(Profile& profile);
 base::DictValue GetPublicEdgeStatus(Profile& profile);
+
+// Only native setup may ask to provision a missing device key.
+void GetIrohDeviceIdentity(Profile& profile,
+                           bool provision,
+                           iroh::PipeSupervisor::IdentityReply reply);
+
+// Called by the native pairing/route owner for an explicit iroh selection.
+// The reach member must come from this pairing's authenticated response.
+base::expected<void, iroh::PipeReachError> RefreshSelectedIrohPipe(
+    Profile& profile,
+    const base::DictValue& authenticated_reach,
+    const iroh::PipePairingPin& pairing);
+void StopSelectedIrohPipe(Profile& profile);
+scoped_refptr<iroh::VerifiedPipeLease> GetSelectedIrohPipeLease(
+    Profile& profile);
 
 // The platform router forwards to the normal Desktop handler while Desktop
 // owns Edge, or opens the fixed local Settings URL after browser handover.

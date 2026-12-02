@@ -31,6 +31,7 @@ source_set("edge") {
     # edge_browser_control.h: InternalRole and the private endpoint client.
     "//chrome/browser/magican/automation:core",
     "//chrome/browser/magican/automation:private_endpoint",
+    "//chrome/browser/magican/iroh:supervisor",
     "//components/streaming_client",
     "//content/public/browser",
     "//services/network/public/cpp",
@@ -59,6 +60,8 @@ source_set("unit_tests") {
   assert(is_mac)
   testonly = true
   sources = [
+    "../iroh/paired_pipe_target_unittest.cc",
+    "../iroh/pipe_supervisor_unittest.cc",
     "edge_browser_control_unittest.cc",
     "edge_cdp_tunnel_unittest.cc",
     "edge_enrollment_unittest.cc",
@@ -72,6 +75,7 @@ source_set("unit_tests") {
     "//base/test:test_support",
     "//chrome/common:constants",
     "//components/prefs:test_support",
+    "//testing/gmock",
     "//testing/gtest",
     "//url",
   ]

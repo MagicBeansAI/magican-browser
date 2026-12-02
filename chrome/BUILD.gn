@@ -585,7 +585,10 @@ if (is_win) {
     ]
 
     if (!is_chrome_branded) {
-      bundle_deps += [ "//chrome/browser/magican/helpers:bundle_data" ]
+      bundle_deps += [
+        "//chrome/browser/magican/helpers:bundle_data",
+        "//chrome/browser/magican/iroh:bundle_data",
+      ]
     }
 
     if (enable_updater) {

@@ -369,6 +369,42 @@ class TestSignChrome(unittest.TestCase):
         )
 
     @mock.patch('signing.parts._sanity_check_version_keys')
+    def test_stage_iroh_entitlements_before_signing(self, *args, **kwargs):
+        kwargs['run_command_all_output_async'].return_value = ('', 0, '', '')
+        config = model.Distribution().to_config(
+            test_config.TestConfigNonChromeBranded()
+        )
+        manager = mock.Mock()
+        manager.attach_mock(kwargs['copy_files'], 'copy_files')
+        manager.attach_mock(kwargs['sign_part'], 'sign_part')
+        helper = 'App Product.app/Contents/Helpers/Magican Iroh Helper.app'
+        with mock.patch(
+            'signing.commands.file_exists',
+            side_effect=lambda path: path == '/$W/' + helper,
+        ):
+            asyncio.run(
+                parts.sign_chrome(self.paths, config, sign_framework=False)
+            )
+
+        plist = 'iroh-helper-entitlements.plist'
+        staged = mock.call.copy_files(
+            '/$I/Product Packaging/' + plist, '/$W/' + plist
+        )
+        helper_index = next(
+            i
+            for i, call in enumerate(manager.mock_calls)
+            if call[0] == 'sign_part' and call.args[2].path == helper
+        )
+        outer_index = next(
+            i
+            for i, call in enumerate(manager.mock_calls)
+            if call[0] == 'sign_part' and call.args[2].path == 'App Product.app'
+        )
+        self.assertLess(manager.mock_calls.index(staged), helper_index)
+        self.assertLess(helper_index, outer_index)
+        self.assertEqual(plist, manager.mock_calls[helper_index].args[2].entitlements)
+
+    @mock.patch('signing.parts._sanity_check_version_keys')
     def test_sign_chrome_no_framework(self, *args, **kwargs):
         kwargs['run_command_all_output_async'].return_value = ('', 0, '', '')
         manager = mock.Mock()
