@@ -1828,14 +1828,23 @@ void TabRestoreServiceImpl::RemoveObserver(
   helper_.RemoveObserver(observer);
 }
 
+bool TabRestoreServiceImpl::CanSaveHistoricalTabs() const {
+  // A history-saving policy applies to both preflight and the actual close.
+  const auto* pref_service = pref_change_registrar_.prefs();
+  return !pref_service ||
+         !pref_service->GetBoolean(prefs::kSavingBrowserHistoryDisabled);
+}
+
+bool TabRestoreServiceImpl::CanCreateHistoricalTab(LiveTab* live_tab,
+                                                   int index) {
+  return CanSaveHistoricalTabs() &&
+         helper_.CanCreateHistoricalTab(live_tab, index);
+}
+
 std::optional<SessionID> TabRestoreServiceImpl::CreateHistoricalTab(
     LiveTab* live_tab,
     int index) {
-  // When history saving is disabled by policy, don't add tabs to the restore
-  // list.
-  if (pref_change_registrar_.prefs() &&
-      pref_change_registrar_.prefs()->GetBoolean(
-          prefs::kSavingBrowserHistoryDisabled)) {
+  if (!CanSaveHistoricalTabs()) {
     return std::nullopt;
   }
   return helper_.CreateHistoricalTab(live_tab, index);

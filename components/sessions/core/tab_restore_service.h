@@ -60,6 +60,12 @@ class SESSIONS_EXPORT TabRestoreService : public KeyedService {
   virtual void AddObserver(TabRestoreServiceObserver* observer) = 0;
   virtual void RemoveObserver(TabRestoreServiceObserver* observer) = 0;
 
+  // Whether an individual close would create a historical tab entry under
+  // the current history policy and restore state. Does not write an entry.
+  virtual bool CanCreateHistoricalTab(LiveTab* live_tab, int index) {
+    return false;
+  }
+
   // Creates a Tab to represent |live_tab| and notifies observers the list of
   // entries has changed.
   //
