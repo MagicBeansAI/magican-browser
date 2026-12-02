@@ -349,14 +349,12 @@ void MagicanShellController::Start(Profile* profile) {
                        weak_factory_.GetWeakPtr()));
   }
   // G2's /host/app/open route (host_routes, app_open_bridge.h) reaches the
-  // shell through this hook. The gateway's accept thread runs it: refuse a
-  // path the shell would refuse (ResolveAppPath is a pure parse), else copy
-  // it, post to the UI thread and return whether it was posted, never wait.
+  // shell through this hook. The gateway's accept thread runs it: copy the
+  // path, post to the UI thread, return whether it was posted, never wait.
+  // False means "shell absent" in G2's contract (a 503), so a path the shell
+  // will refuse is still posted, and OpenAppPath drops it there.
   magican::host::SetOpenAppPathHandler(
       base::BindRepeating([](std::string_view path) {
-        if (!ResolveAppPath(path)) {
-          return false;
-        }
         return content::GetUIThreadTaskRunner({})->PostTask(
             FROM_HERE, base::BindOnce(
                            [](const std::string& app_path) {
