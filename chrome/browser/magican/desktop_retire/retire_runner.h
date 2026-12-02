@@ -1,0 +1,153 @@
+// Copyright 2026 The Chromium Authors
+// Use of this source code is governed by a BSD-style license that can be
+// found in the LICENSE file.
+
+#ifndef CHROME_BROWSER_MAGICAN_DESKTOP_RETIRE_RETIRE_RUNNER_H_
+#define CHROME_BROWSER_MAGICAN_DESKTOP_RETIRE_RETIRE_RUNNER_H_
+
+#include <sys/types.h>
+
+#include <optional>
+#include <string>
+#include <vector>
+
+#include "base/files/file_path.h"
+#include "base/time/time.h"
+#include "chrome/browser/magican/desktop_retire/retire_plan.h"
+
+namespace magican::runtime {
+class LaunchctlRunner;
+}  // namespace magican::runtime
+
+// Detection and execution of Desktop's retirement over an injectable OS
+// seam (RetireOs), so the unit tests run the whole flow on temporary
+// folders with a fake. Every function blocks: call on a MayBlock sequence.
+namespace magican::desktop_retire {
+
+// Where everything is. Empty paths are "unknown" and their steps are
+// skipped.
+struct RetirePaths {
+  RetirePaths();
+  RetirePaths(const RetirePaths&);
+  RetirePaths& operator=(const RetirePaths&);
+  ~RetirePaths();
+
+  base::FilePath home;
+  // runtime::SupportDirectory(home).
+  base::FilePath support;
+  // host::ResolveGatewayRuntimeRoot(); empty when there is none.
+  base::FilePath runtime_root;
+  // DesktopAppDataDirectory(home).
+  base::FilePath app_data;
+  // The browser's own bundle, never Desktop whatever its plist says.
+  base::FilePath own_bundle;
+  // runtime::DesktopQuitMarkerPath(MAGICIAN_DESKTOP_QUIT_MARKER, support).
+  base::FilePath quit_marker;
+  // runtime::LaunchAgentPlistPath(home): the backend LaunchAgent.
+  base::FilePath backend_plist;
+  // LoginItemPlistPath(home) and LegacyAgentPlistPath(home).
+  base::FilePath login_item_plist;
+  base::FilePath legacy_agent_plist;
+};
+
+// RetirePaths for `home`, `runtime_root` and `own_bundle`, with
+// `quit_marker_override` as MAGICIAN_DESKTOP_QUIT_MARKER.
+RetirePaths RetirePathsFor(const base::FilePath& home,
+                           const base::FilePath& runtime_root,
+                           const base::FilePath& own_bundle,
+                           const std::optional<std::string>& quit_marker_override);
+
+// The OS operations retirement needs beyond files.
+class RetireOs {
+ public:
+  virtual ~RetireOs() = default;
+
+  // CFBundleIdentifier from <bundle>/Contents/Info.plist, never cached.
+  virtual std::optional<std::string> BundleIdentifier(
+      const base::FilePath& bundle) = 0;
+  // Running Desktop instances, live.
+  virtual bool DesktopRunning() = 0;
+  // Asks every running Desktop instance to quit, then force-quits what is
+  // left after a grace period. True when none is left.
+  virtual bool QuitDesktop() = 0;
+  // The bundle's new location in the Trash.
+  virtual std::optional<base::FilePath> MoveToTrash(
+      const base::FilePath& bundle) = 0;
+  // Moves `bundle.to` back to `bundle.from`; false when `from` is taken.
+  virtual bool PutBack(const TrashedBundle& bundle) = 0;
+  // The browser as a login item (SMAppService.mainAppService).
+  virtual bool RegisterLoginItem() = 0;
+  virtual bool UnregisterLoginItem() = 0;
+  virtual runtime::LaunchctlRunner& Launchctl() = 0;
+  virtual uid_t Uid() = 0;
+};
+
+// What UI-thread probing found: LaunchServices' registered copies and the
+// bundles of running instances.
+struct BundleProbe {
+  BundleProbe();
+  BundleProbe(const BundleProbe&);
+  BundleProbe& operator=(const BundleProbe&);
+  ~BundleProbe();
+
+  std::vector<base::FilePath> registered;
+  std::vector<base::FilePath> running_bundles;
+  bool running = false;
+};
+
+// Everything PlanRetirement needs. Bundle candidates are the probe's,
+// /Applications/Magican.app, <home>/Applications/Magican.app, the login
+// item's bundle and the backend's recorded --desktop-app; each is kept only
+// when its identifier is kDesktopBundleId, it is not `own_bundle` and its
+// location is not ignored.
+Footprint CollectFootprint(const BundleProbe& probe,
+                           const RetirePaths& paths,
+                           RetireOs& os);
+
+struct RunResult {
+  RunResult();
+  RunResult(const RunResult&);
+  RunResult& operator=(const RunResult&);
+  ~RunResult();
+
+  // User-facing sentences for what did not work. Paths only, no contents.
+  std::vector<std::string> failures;
+  bool restart_browser = false;
+  // Desktop could not be stopped, so nothing after the quit ran.
+  bool aborted = false;
+};
+
+// Runs `plan` (made from `footprint`) and records it. Each step re-checks
+// its precondition first, so a second run, or a run after a crash, does
+// only what is left. With consent, Desktop is quit (live check, whatever
+// the plan saw) before any marker is written; if it does not quit, nothing
+// else runs. The record is written after every step that changed anything.
+RunResult RunRetirement(const RetirePlan& plan,
+                        const Footprint& footprint,
+                        const RetirePaths& paths,
+                        RetireOs& os,
+                        base::Time now);
+
+// The clean-quit marker the backend's supervisor watches: its recorded
+// --desktop-quit-marker, else `paths.quit_marker`.
+base::FilePath SupervisorQuitMarkerPath(const Footprint& footprint,
+                                        const RetirePaths& paths);
+
+// RelaunchGuardNeeded's marker, written without consent: it is the
+// supervisor's own "this quit was deliberate" file and changes nothing
+// else. True when written or not needed.
+bool WriteRelaunchGuard(const Footprint& footprint, const RetirePaths& paths);
+
+// "Not Now": the record says declined, asked at `now`. Nothing else
+// changes.
+bool RecordDeclined(const std::optional<RetireRecord>& record,
+                    const RetirePaths& paths,
+                    base::Time now);
+
+// --magican-restore-desktop. A missing record, or one already rolled back,
+// does nothing.
+RunResult RunRollback(const RetirePaths& paths, RetireOs& os);
+
+}  // namespace magican::desktop_retire
+
+#endif  // CHROME_BROWSER_MAGICAN_DESKTOP_RETIRE_RETIRE_RUNNER_H_

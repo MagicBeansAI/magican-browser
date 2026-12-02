@@ -245,7 +245,11 @@
 #endif
 
 #if BUILDFLAG(IS_MAC)
+#include "base/functional/bind.h"
+#include "base/functional/callback.h"
+#include "chrome/browser/lifetime/application_lifetime.h"
 #include "chrome/browser/magican/credential/credential_service.h"
+#include "chrome/browser/magican/desktop_retire/desktop_retire_service.h"
 #include "chrome/browser/magican/edge/edge_browser.h"
 #include "chrome/browser/magican/edge/edge_native_platform.h"
 #include "chrome/browser/magican/host/host_gateway_service.h"
@@ -1758,12 +1762,32 @@ void ChromeBrowserMainParts::PostBrowserStart() {
   // behind --magican-native-automation, and Tauri dials this one on every run.
   magican::settings::MaybeStartSettingsBridge();
   magican::credential::MaybeStartCredentialBridge();
-  magican::host::MaybeStartHostGateway();
-  // The managed container's host relay. It stays idle unless the
-  // runtime-lifecycle owner marker names the browser and this process holds
-  // the per-user relay lock. A test browser (--test-type) never relays.
-  if (!base::CommandLine::ForCurrentProcess()->HasSwitch(switches::kTestType)) {
-    magican::runtime::MaybeStartHostRelay();
+  {
+    const bool test_browser =
+        base::CommandLine::ForCurrentProcess()->HasSwitch(switches::kTestType);
+    // The services that read their owner marker only when they start.
+    base::OnceClosure start_owned_services = base::BindOnce(
+        [](bool test_browser) {
+          magican::host::MaybeStartHostGateway();
+          // The managed container's host relay. It stays idle unless the
+          // runtime-lifecycle owner marker names the browser and this
+          // process holds the per-user relay lock. A test browser
+          // (--test-type) never relays.
+          if (!test_browser) {
+            magican::runtime::MaybeStartHostRelay();
+          }
+        },
+        test_browser);
+    // One Magican.app: retiring the Tauri Desktop may first write those
+    // owner markers, so the services start after its first pass. A test
+    // browser never retires Desktop.
+    if (test_browser) {
+      std::move(start_owned_services).Run();
+    } else {
+      magican::desktop_retire::MaybeStart(
+          std::move(start_owned_services),
+          base::BindRepeating(&chrome::AttemptRestart));
+    }
   }
   if (auto* profiles = browser_process_->profile_manager()) {
     magican::edge::RegisterEdgeBrowserPlatform(
