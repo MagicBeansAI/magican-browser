@@ -539,6 +539,19 @@ class AutomationServer::Connection {
 // ---------------------------------------------------------------------------
 
 // static
+bool AutomationServer::IsServed(const base::FilePath& socket_path) {
+  sockaddr_un address;
+  if (!FillAddress(socket_path, address)) {
+    return false;
+  }
+  base::ScopedFD probe(socket(AF_UNIX, SOCK_STREAM, 0));
+  return probe.is_valid() &&
+         HANDLE_EINTR(connect(probe.get(),
+                              reinterpret_cast<const sockaddr*>(&address),
+                              sizeof(address))) == 0;
+}
+
+// static
 std::unique_ptr<AutomationServer> AutomationServer::Start(
     const base::FilePath& socket_path,
     AutomationHost* host,

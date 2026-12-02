@@ -7,17 +7,15 @@
 
 #include "base/files/scoped_file.h"
 #include "chrome/browser/magican/automation/client_identity.h"
+#include "chrome/browser/magican/automation/default_socket_policy.h"
 
 namespace magican::automation {
 
 class BrowserAutomationHost;
 
-// --magican-automation-socket=<path>: serve the restricted automation client
-// on the unix socket at <path> instead of <data_root>/run/browser.sock
-// (contract v1 §1.1, plans/work/out/contract-browser-sock-v1.md). Only while
-// chrome::features::kMagicanNativeAutomation is on (the default); with the
-// kill switch nothing listens. Under --test-type it is required.
-inline constexpr char kAutomationSocketSwitch[] = "magican-automation-socket";
+// kAutomationSocketSwitch (--magican-automation-socket) and the rules for the
+// implicit <data_root>/run/browser.sock live in default_socket_policy.h.
+// Nothing listens while chrome::features::kMagicanNativeAutomation is off.
 
 // --magican-automation-allow-unverified-peers: developer escape from the peer
 // code-signing check (lane authority B). Any process of the browser's user
@@ -28,10 +26,12 @@ inline constexpr char kAutomationSocketSwitch[] = "magican-automation-socket";
 inline constexpr char kAllowUnverifiedPeersSwitch[] =
     "magican-automation-allow-unverified-peers";
 
-// Starts the automation server unless kMagicanNativeAutomation is off, or the
-// browser runs with --test-type and no --magican-automation-socket. Call once
-// on the UI thread after the browser has started. It stops when the app
-// terminates.
+// Starts the automation server unless kMagicanNativeAutomation is off or
+// ShouldBindAutomationSocket() refuses this launch (default_socket_policy.h).
+// When another browser already serves the path, retries every 10 seconds
+// until it can bind, so the main browser takes the socket once a stray
+// instance exits. Call once on the UI thread after the browser has started.
+// It stops, and stops retrying, when the app terminates.
 void MaybeStartFromCommandLine();
 
 // The running host, for in-process consumers of its lane observers (contract

@@ -21,6 +21,8 @@
 #include "base/logging.h"
 #include "base/no_destructor.h"
 #include "base/path_service.h"
+#include "base/time/time.h"
+#include "base/timer/timer.h"
 #include "build/build_config.h"
 #include "chrome/browser/lifetime/termination_notification.h"
 #include "chrome/browser/magican/automation/browser_automation_host.h"
@@ -30,7 +32,6 @@
 #include "chrome/common/chrome_paths_internal.h"
 #include "chrome/common/chrome_switches.h"
 #include "chrome/common/magican_features.h"
-#include "content/public/common/content_switches.h"
 
 #if BUILDFLAG(IS_POSIX)
 #include "chrome/browser/magican/automation/automation_server.h"
@@ -115,6 +116,101 @@ void Stop() {
 
 }  // namespace
 
+namespace {
+
+// Pending retry of a socket another browser holds. Idle unless one is due.
+base::OneShotTimer& RetryTimer() {
+  static base::NoDestructor<base::OneShotTimer> timer;
+  return *timer;
+}
+
+}  // namespace
+
+#if BUILDFLAG(IS_POSIX)
+namespace {
+
+// How often the browser retries a socket another browser holds (contract
+// v1 §1.1 as amended 3 Dec): once that instance exits, this one serves.
+constexpr base::TimeDelta kBusyRetryInterval = base::Seconds(10);
+
+enum class StartResult { kStarted, kBusy, kFailed };
+
+StartResult TryStart(const base::FilePath& socket_path, bool allow_unverified) {
+  std::unique_ptr<PeerVerifier> verifier =
+      PeerVerifier::Create(allow_unverified);
+  if (!verifier) {
+    return StartResult::kFailed;
+  }
+  auto service = std::make_unique<Service>();
+  service->server =
+      AutomationServer::Start(socket_path, &service->host, std::move(verifier));
+  if (!service->server) {
+    return AutomationServer::IsServed(socket_path) ? StartResult::kBusy
+                                                   : StartResult::kFailed;
+  }
+  service->overlay = std::make_unique<AutomationOverlayLaneObserver>(
+      service->host.registry(),
+      base::BindRepeating(
+          [](BrowserAutomationHost* host, TabKey tab, std::string_view lane,
+             std::string_view execution_id, ExecutionControlAction action) {
+            return host->RequestExecutionControl(
+                lane, execution_id, ExecutionControlActionName(action), tab);
+          },
+          base::Unretained(&service->host)));
+  service->on_control_connection =
+      service->host.AddControlConnectionObserver(base::BindRepeating(
+          &AutomationOverlayLaneObserver::SetControlConnectionAvailable,
+          base::Unretained(service->overlay.get())));
+  service->overlay->SetControlConnectionAvailable(
+      service->host.HasControlConnection());
+  service->on_terminating =
+      browser_shutdown::AddAppTerminatingCallback(base::BindOnce(&Stop));
+  ServiceSlot() = std::move(service);
+  // <data_root>/run: the menus read the desktop's host gateway token there
+  // (P1-menus), from the same directory the socket was bound in.
+  magican::menus::SetRunDirectory(socket_path.DirName());
+  if (base::FeatureList::IsEnabled(chrome::features::kMagicanPhase3)) {
+    ServiceSlot()->host.StartWheel();
+  }
+  return StartResult::kStarted;
+}
+
+void ScheduleBusyRetry(const base::FilePath& socket_path,
+                       bool allow_unverified);
+
+void RetryBusyStart(const base::FilePath& socket_path, bool allow_unverified) {
+  if (ServiceSlot()) {
+    return;
+  }
+  // Probe first, so a still-held socket costs one connect and no log line
+  // every interval; Start() would log "another browser serves" each time.
+  if (AutomationServer::IsServed(socket_path) ||
+      TryStart(socket_path, allow_unverified) == StartResult::kBusy) {
+    ScheduleBusyRetry(socket_path, allow_unverified);
+    return;
+  }
+  if (ServiceSlot()) {
+    LOG(WARNING) << "magican automation: took over " << socket_path
+                 << " after the other browser exited";
+  }
+}
+
+void ScheduleBusyRetry(const base::FilePath& socket_path,
+                       bool allow_unverified) {
+  static base::NoDestructor<base::CallbackListSubscription> on_terminating;
+  if (!*on_terminating) {
+    // Stop retrying once the app terminates; Stop() handles a live service.
+    *on_terminating = browser_shutdown::AddAppTerminatingCallback(
+        base::BindOnce([] { RetryTimer().Stop(); }));
+  }
+  RetryTimer().Start(
+      FROM_HERE, kBusyRetryInterval,
+      base::BindOnce(&RetryBusyStart, socket_path, allow_unverified));
+}
+
+}  // namespace
+#endif  // BUILDFLAG(IS_POSIX)
+
 void MaybeStartFromCommandLine() {
   const base::CommandLine& command_line =
       *base::CommandLine::ForCurrentProcess();
@@ -123,15 +219,15 @@ void MaybeStartFromCommandLine() {
   // every run then.
   if (!base::FeatureList::IsEnabled(
           chrome::features::kMagicanNativeAutomation) ||
-      ServiceSlot()) {
+      ServiceSlot() || RetryTimer().IsRunning()) {
     return;
   }
-  // On by default now, so test binaries (--test-type) would otherwise bind
-  // the developer's real <data_root>/run/browser.sock, where a running
-  // Magician connects to the test browser. Under --test-type the service
-  // starts only on an explicit, test-owned --magican-automation-socket.
-  if (command_line.HasSwitch(switches::kTestType) &&
-      !command_line.HasSwitch(kAutomationSocketSwitch)) {
+  // The implicit <data_root>/run/browser.sock is per user, not per profile,
+  // and the first binder wins. Test binaries, scratch profiles and
+  // third-party-driven or headless launches must not take it from the
+  // user's browser; they serve only on an explicit --magican-automation-socket
+  // (default_socket_policy.h).
+  if (!ShouldBindAutomationSocket(command_line, UsingDefaultUserDataDir())) {
     return;
   }
   const base::FilePath socket_path = SocketPath(command_line);
@@ -157,40 +253,11 @@ void MaybeStartFromCommandLine() {
     allow_unverified = false;
   }
 #endif
-  std::unique_ptr<PeerVerifier> verifier =
-      PeerVerifier::Create(allow_unverified);
-  if (!verifier) {
-    return;
-  }
-  auto service = std::make_unique<Service>();
-  service->server = AutomationServer::Start(socket_path, &service->host,
-                                            std::move(verifier));
-  if (!service->server) {
-    return;
-  }
-  service->overlay = std::make_unique<AutomationOverlayLaneObserver>(
-      service->host.registry(),
-      base::BindRepeating(
-          [](BrowserAutomationHost* host, TabKey tab, std::string_view lane,
-             std::string_view execution_id, ExecutionControlAction action) {
-            return host->RequestExecutionControl(
-                lane, execution_id, ExecutionControlActionName(action), tab);
-          },
-          base::Unretained(&service->host)));
-  service->on_control_connection = service->host.AddControlConnectionObserver(
-      base::BindRepeating(
-          &AutomationOverlayLaneObserver::SetControlConnectionAvailable,
-          base::Unretained(service->overlay.get())));
-  service->overlay->SetControlConnectionAvailable(
-      service->host.HasControlConnection());
-  service->on_terminating =
-      browser_shutdown::AddAppTerminatingCallback(base::BindOnce(&Stop));
-  ServiceSlot() = std::move(service);
-  // <data_root>/run: the menus read the desktop's host gateway token there
-  // (P1-menus), from the same directory the socket was bound in.
-  magican::menus::SetRunDirectory(socket_path.DirName());
-  if (base::FeatureList::IsEnabled(chrome::features::kMagicanPhase3)) {
-    ServiceSlot()->host.StartWheel();
+  if (TryStart(socket_path, allow_unverified) == StartResult::kBusy) {
+    LOG(WARNING) << "magican automation: " << socket_path
+                 << " is held by another browser; retrying every "
+                 << kBusyRetryInterval.InSeconds() << " s";
+    ScheduleBusyRetry(socket_path, allow_unverified);
   }
 #else
   LOG(ERROR) << "magican automation: unix sockets only";

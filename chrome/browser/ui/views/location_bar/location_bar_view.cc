@@ -226,17 +226,23 @@ constexpr std::array<int, 3> kMagicanVerbTooltipIds = {
     IDS_MAGICAN_OMNIBOX_GO_TOOLTIP, IDS_MAGICAN_OMNIBOX_DO_TOOLTIP,
     IDS_MAGICAN_OMNIBOX_TEACH_TOOLTIP};
 
-// Each segment keeps a 3 DIP gutter: the 2 DIP focus ring paints at the
-// segment's edge, and the selected fill sits 1 DIP inside it, like the
-// design's `outline: 2px; outline-offset` ring.
-constexpr int kMagicanVerbRing = 2;
-constexpr int kMagicanVerbGutter = 3;
+// Each segment's fill sits 2 DIP inside it, so neighbouring fills are 4 DIP
+// apart and 2 DIP from the group's edge, like the design's `.verbs` padding.
+constexpr int kMagicanVerbGutter = 2;
 constexpr float kMagicanVerbFillRadius = 5;
-constexpr gfx::Insets kMagicanVerbPadding = gfx::Insets::VH(2, 7);
+constexpr gfx::Insets kMagicanVerbPadding = gfx::Insets::VH(3, 8);
 
 // One segment of the trio. A toggle button: pressed when it is the current
-// verb. It never takes focus on click, so clicking a verb while typing keeps
-// the omnibox focused (OmniboxViewViews resets the verb on blur).
+// verb. It never takes focus (FocusBehavior::NEVER), by click, Full Keyboard
+// Access or the VoiceOver cursor: OmniboxViewViews resets the verb and drops
+// the typed prompt on blur, so a segment that took focus would lose the
+// user's text. Keyboard users switch verbs with Tab in the omnibox; VoiceOver
+// still reaches each segment (no ancestor is focusable, so it isn't pruned)
+// and AXPress (kDoDefault) still clicks it through
+// View::HandleAccessibleAction.
+// TODO(wt/ui-driver-colours): take the driver colour ids for the fills; if
+// segments ever become focusable again, use the standard FocusRing with the
+// agent colour id rather than a custom border.
 class MagicanVerbButton : public views::LabelButton {
   METADATA_HEADER(MagicanVerbButton, views::LabelButton)
 
@@ -247,16 +253,16 @@ class MagicanVerbButton : public views::LabelButton {
             l10n_util::GetStringUTF16(kMagicanVerbLabelIds[index]),
             CONTEXT_OMNIBOX_PRIMARY),
         index_(index) {
+    SetFocusBehavior(FocusBehavior::NEVER);
     SetRequestFocusOnPress(false);
-    // The design's ring (violet, outside the fill) replaces the stock one.
-    SetInstallFocusRingOnFocus(false);
     SetHorizontalAlignment(gfx::ALIGN_CENTER);
     SetTooltipText(l10n_util::GetStringUTF16(kMagicanVerbTooltipIds[index]));
     GetViewAccessibility().SetRole(ax::mojom::Role::kToggleButton);
     GetViewAccessibility().SetPosInSet(static_cast<int>(index) + 1);
     GetViewAccessibility().SetSetSize(
         static_cast<int>(kMagicanVerbLabelIds.size()));
-    UpdateBorder();
+    SetBorder(views::CreateEmptyBorder(kMagicanVerbPadding +
+                                       gfx::Insets(kMagicanVerbGutter)));
     SetSelected(false);
   }
   MagicanVerbButton(const MagicanVerbButton&) = delete;
@@ -294,32 +300,7 @@ class MagicanVerbButton : public views::LabelButton {
     SchedulePaint();
   }
 
-  // views::View:
-  void OnFocus() override {
-    views::LabelButton::OnFocus();
-    UpdateBorder();
-  }
-  void OnBlur() override {
-    views::LabelButton::OnBlur();
-    UpdateBorder();
-  }
-
  private:
-  void UpdateBorder() {
-    const gfx::Insets padding =
-        kMagicanVerbPadding + gfx::Insets(kMagicanVerbGutter);
-    if (HasFocus()) {
-      SetBorder(views::CreatePaddedBorder(
-          views::CreateRoundedRectBorder(
-              kMagicanVerbRing, kMagicanVerbFillRadius + kMagicanVerbGutter,
-              kMagicanDriverAgent),
-          padding - gfx::Insets(kMagicanVerbRing)));
-    } else {
-      SetBorder(views::CreateEmptyBorder(padding));
-    }
-    SchedulePaint();
-  }
-
   const size_t index_;
 };
 
@@ -2318,10 +2299,10 @@ void LocationBarView::OnMagicanVerbPressed(size_t verb_index) {
   if (!omnibox_view_ || verb_index >= kMagicanVerbLabelIds.size()) {
     return;
   }
-  // Clicking a verb while typing keeps focus where it is (the segments never
-  // take focus on click). From anywhere else, focus the box first so there is
-  // somewhere to type, then pick the verb: the omnibox resets the verb when it
-  // loses focus, so the order matters.
+  // Pressing a verb while typing, by pointer or AXPress, keeps focus where it
+  // is (the segments never take focus). From anywhere else, focus the box
+  // first so there is somewhere to type, then pick the verb: the omnibox
+  // resets the verb when it loses focus, so the order matters.
   if (!omnibox_view_->HasFocus()) {
     FocusLocation(/*is_user_initiated=*/true, /*clear_focus_if_failed=*/false);
   }
