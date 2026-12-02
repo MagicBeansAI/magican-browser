@@ -21,6 +21,8 @@
 
 namespace magican::runtime {
 
+struct RuntimeFacts;
+
 // DetectedRuntime (container/detect.rs:9-15).
 enum class ContainerTool { kAppleContainer, kDocker };
 
@@ -393,6 +395,24 @@ inline constexpr char kFreePortsAppleNotAnsweringError[] =
 // kFreePortsDockerNotAnsweringError or kFreePortsAppleNotAnsweringError.
 std::string_view FreePortsStateUnknownError(ContainerTool tool);
 
+// free_ports' refusals before any inspect (X3 P2-02 r5): the managed
+// container cannot be named or asked, so nothing proves it stopped.
+inline constexpr char kFreePortsConfigUnreadableError[] =
+    "Nothing was freed: magician.toml could not be read, so Magician can't "
+    "tell which container to check. Fix it, then try again.";
+inline constexpr char kFreePortsNoContainerNameError[] =
+    "Nothing was freed: magician.toml names no container, so Magician can't "
+    "confirm its container is stopped.";
+inline constexpr char kFreePortsNoDockerError[] =
+    "Nothing was freed: Magician can't find Docker, so it can't confirm its "
+    "container is stopped. Quit the app holding the port.";
+inline constexpr char kFreePortsNoAppleContainerError[] =
+    "Nothing was freed: Magician can't find Apple Container, so it can't "
+    "confirm its container is stopped. Quit the app holding the port.";
+
+// kFreePortsNoDockerError or kFreePortsNoAppleContainerError.
+std::string_view FreePortsNoCliError(ContainerTool tool);
+
 // What a fresh inspect of the managed container lets free_ports do (C1,
 // 2 Dec 20:50; self c1-1530 r2 m1). Stricter than InspectContainer, which
 // keeps Tauri's mapping for every other caller (paused is Stopped, and any
@@ -445,12 +465,27 @@ FreePortsGate FreePortsGateFor(ContainerTool tool,
 // FreePortsStateUnknownError(tool): nothing is signalled. The gate runs in
 // every placement, the native one included (self c1-2050 r1 m4): a managed
 // container left running after a switch to native still holds its ports.
-// `cli` is null when no container CLI is installed, and an empty `name`
-// names no container: no managed container can exist then, and Free runs.
-// Blocking.
+//
+// RunCommand's free_ports is this call, with `facts` as it read them,
+// `tool` as DetectContainerTool() answers, and `cli` null when
+// ResolveToolProgram(tool) finds no program. Before any inspect (X3 P2-02
+// r5), in this order:
+// - The native and external placements with no CLI: Free runs. Without
+//   the CLI no managed container can be running, since only that CLI can
+//   have started one.
+// - `facts.config_loads` is false: kFreePortsConfigUnreadableError. The
+//   name (and the placement) then come from the defaults, not the file, so
+//   the gate could ask about the wrong container.
+// - No CLI (only the container placement gets here):
+//   FreePortsNoCliError(tool). The placement says a managed container
+//   exists, and nothing can ask it.
+// - `facts.config.container_name` is empty or only ASCII whitespace:
+//   kFreePortsNoContainerNameError. No inspect can name it.
+// Nothing is signalled on any of these refusals. Blocking.
 base::expected<std::vector<uint16_t>, std::string> FreePortsUnlessContainerRuns(
+    const RuntimeFacts& facts,
+    ContainerTool tool,
     ContainerCli* cli,
-    std::string_view name,
     PortOps& ports,
     base::span<const PortConflict> conflicts);
 

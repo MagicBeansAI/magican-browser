@@ -22,6 +22,7 @@
 #include "base/strings/string_split.h"
 #include "base/strings/string_util.h"
 #include "build/build_config.h"
+#include "chrome/browser/magican/runtime/runtime_facts.h"
 
 namespace magican::runtime {
 namespace {
@@ -963,27 +964,51 @@ std::string_view FreePortsStateUnknownError(ContainerTool tool) {
   return kFreePortsDockerNotAnsweringError;
 }
 
+std::string_view FreePortsNoCliError(ContainerTool tool) {
+  switch (tool) {
+    case ContainerTool::kAppleContainer:
+      return kFreePortsNoAppleContainerError;
+    case ContainerTool::kDocker:
+      return kFreePortsNoDockerError;
+  }
+  return kFreePortsNoDockerError;
+}
+
 base::expected<std::vector<uint16_t>, std::string> FreePortsUnlessContainerRuns(
+    const RuntimeFacts& facts,
+    ContainerTool tool,
     ContainerCli* cli,
-    std::string_view name,
     PortOps& ports,
     base::span<const PortConflict> conflicts) {
-  if (cli && !name.empty()) {
-    const ToolResult inspect =
-        cli->Run(GateInspectArgs(cli->tool(), name), kInspectTimeout);
-    switch (FreePortsGateFor(cli->tool(), name, inspect)) {
-      case FreePortsGate::kMayFree:
-        break;
-      case FreePortsGate::kRunning:
-        return base::unexpected(std::string(kFreePortsWhileRunningError));
-      case FreePortsGate::kNotStopped:
-        return base::unexpected(std::string(kFreePortsNotStoppedError));
-      case FreePortsGate::kUnknown:
-        return base::unexpected(
-            std::string(FreePortsStateUnknownError(cli->tool())));
-    }
+  // X3 P2-02 r5: only an inspect that confirms the state lets Free run,
+  // except where no managed container can exist at all.
+  if (!cli && facts.placement() != Placement::kContainer) {
+    return ports.Free(conflicts);
   }
-  return ports.Free(conflicts);
+  if (!facts.config_loads) {
+    return base::unexpected(std::string(kFreePortsConfigUnreadableError));
+  }
+  if (!cli) {
+    return base::unexpected(std::string(FreePortsNoCliError(tool)));
+  }
+  const std::string& name = facts.config.container_name;
+  if (base::TrimWhitespaceASCII(name, base::TRIM_ALL).empty()) {
+    return base::unexpected(std::string(kFreePortsNoContainerNameError));
+  }
+  const ToolResult inspect =
+      cli->Run(GateInspectArgs(cli->tool(), name), kInspectTimeout);
+  switch (FreePortsGateFor(cli->tool(), name, inspect)) {
+    case FreePortsGate::kMayFree:
+      return ports.Free(conflicts);
+    case FreePortsGate::kRunning:
+      return base::unexpected(std::string(kFreePortsWhileRunningError));
+    case FreePortsGate::kNotStopped:
+      return base::unexpected(std::string(kFreePortsNotStoppedError));
+    case FreePortsGate::kUnknown:
+      return base::unexpected(
+          std::string(FreePortsStateUnknownError(cli->tool())));
+  }
+  NOTREACHED();
 }
 
 ContainerResult StopContainer(ContainerCli& cli, std::string_view name) {
