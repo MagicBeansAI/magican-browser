@@ -20,6 +20,7 @@
 #include "base/posix/eintr_wrapper.h"
 #include "base/test/bind.h"
 #include "base/time/time.h"
+#include "chrome/browser/magican/runtime/container_env_file_test_access.h"
 #include "testing/gtest/include/gtest/gtest.h"
 
 namespace magican::runtime {
@@ -273,7 +274,7 @@ TEST(MagicanContainerEnvFile, AFailedWriteWhoseCleanupFailsAsksForARetry) {
     const std::string name = std::string(kContainerEnvDirPrefix) + "failed";
     const base::FilePath dir = run.GetPath().Append(name);
     int retries = 0;
-    const auto file = ContainerEnvFile::CreateWithWriterForTesting(
+    const auto file = ContainerEnvFileTestAccess::CreateWithWriter(
         OpenDir(run.GetPath()), run.GetPath(), name, kContents,
         base::BindLambdaForTesting([&retries] { ++retries; }),
         [&](int fd, std::string_view contents) {
@@ -300,7 +301,7 @@ TEST(MagicanContainerEnvFile, AFailedWriteIsCleanedUpWithoutARetry) {
   base::ScopedTempDir run;
   ASSERT_TRUE(run.CreateUniqueTempDir());
   int retries = 0;
-  const auto file = ContainerEnvFile::CreateWithWriterForTesting(
+  const auto file = ContainerEnvFileTestAccess::CreateWithWriter(
       OpenDir(run.GetPath()), run.GetPath(),
       std::string(kContainerEnvDirPrefix) + "failed", kContents,
       base::BindLambdaForTesting([&retries] { ++retries; }),

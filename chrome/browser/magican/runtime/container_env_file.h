@@ -57,18 +57,6 @@ class ContainerEnvFile {
                            const std::string& dir_name,
                            std::string_view contents);
 
-  // Create with a fixed directory name and `write` in place of the write
-  // and fsync of `contents` to the new file's fd, so a test can fail them
-  // (and make the cleanup's unlink fail too).
-  static base::expected<std::unique_ptr<ContainerEnvFile>, std::string>
-  CreateWithWriterForTesting(
-      base::ScopedFD run_dir,
-      const base::FilePath& run_dir_path,
-      const std::string& dir_name,
-      std::string_view contents,
-      base::OnceClosure on_removal_failure,
-      base::FunctionRef<bool(int, std::string_view)> write);
-
   ContainerEnvFile(const ContainerEnvFile&) = delete;
   ContainerEnvFile& operator=(const ContainerEnvFile&) = delete;
   // Remove().
@@ -90,6 +78,9 @@ class ContainerEnvFile {
   bool Remove();
 
  private:
+  // CreateNamed with an injected writer (container_env_file_test_access.h).
+  friend class ContainerEnvFileTestAccess;
+
   static base::expected<std::unique_ptr<ContainerEnvFile>, std::string>
   CreateNamed(base::ScopedFD run_dir,
               const base::FilePath& run_dir_path,

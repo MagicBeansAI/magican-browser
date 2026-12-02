@@ -119,19 +119,6 @@ ContainerEnvFile::CreateWithNameForTesting(base::ScopedFD run_dir,
 
 // static
 base::expected<std::unique_ptr<ContainerEnvFile>, std::string>
-ContainerEnvFile::CreateWithWriterForTesting(
-    base::ScopedFD run_dir,
-    const base::FilePath& run_dir_path,
-    const std::string& dir_name,
-    std::string_view contents,
-    base::OnceClosure on_removal_failure,
-    base::FunctionRef<bool(int, std::string_view)> write) {
-  return CreateNamed(std::move(run_dir), run_dir_path, dir_name, contents,
-                     std::move(on_removal_failure), write);
-}
-
-// static
-base::expected<std::unique_ptr<ContainerEnvFile>, std::string>
 ContainerEnvFile::CreateNamed(
     base::ScopedFD run_dir,
     const base::FilePath& run_dir_path,

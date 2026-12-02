@@ -143,6 +143,7 @@ source_set("unit_tests") {
     "container_api_keys_test_access.h",
     "container_api_keys_unittest.cc",
     "container_create_unittest.cc",
+    "container_env_file_test_access.h",
     "container_env_file_unittest.cc",
     "container_keyring_unittest.cc",
     "container_runtime_unittest.cc",
