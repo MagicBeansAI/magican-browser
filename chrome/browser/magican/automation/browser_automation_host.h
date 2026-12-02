@@ -108,6 +108,9 @@ class BrowserAutomationHost : public AutomationHost,
   // AutomationHost:
   LaneRegistry& registry() override;
   std::optional<uint64_t> WheelMutationRevision(TabKey tab) const override;
+  bool HasNativeScroll() const override;
+  NativeScroll PrepareNativeScroll(const std::string& lane,
+                                   TabKey tab) override;
   std::string BrowserProduct() override;
   std::vector<TabTarget> ListTabs() override;
   std::optional<TabTarget> FindTarget(std::string_view target_id) override;

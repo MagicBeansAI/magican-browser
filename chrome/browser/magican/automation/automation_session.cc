@@ -32,6 +32,8 @@ namespace magican::automation {
 namespace {
 
 constexpr int kNativeAssistantVersion = 1;
+constexpr auto kNativeScrollRefLifetime = base::Seconds(10);
+constexpr int kMaxNativeScrollDelta = 1200;
 
 constexpr int kProtocolVersion = 0;
 constexpr int kFirstInternalId = -1'000'000'000;
@@ -138,6 +140,16 @@ LanePresentation::~LanePresentation() = default;
 
 void AutomationHost::ReadSnapshotStructure(TabKey tab, SnapshotReply reply) {
   std::move(reply).Run(base::unexpected(SnapshotError::kUnavailable));
+}
+
+bool AutomationHost::HasNativeScroll() const {
+  return false;
+}
+
+AutomationHost::NativeScroll AutomationHost::PrepareNativeScroll(
+    const std::string& lane,
+    TabKey tab) {
+  return {};
 }
 
 bool AutomationHost::ContextualAssistAvailable() {
@@ -366,9 +378,13 @@ void AutomationSession::HandleHello(int id, const base::DictValue& params) {
   if (lane_ && client_ == kClientAgentBrowser) {
     base::ListValue reads;
     reads.Append("structure");
-    result.Set("nativeAssistant", base::DictValue()
-                                      .Set("version", kNativeAssistantVersion)
-                                      .Set("reads", std::move(reads)));
+    base::DictValue native;
+    native.Set("version", kNativeAssistantVersion);
+    native.Set("reads", std::move(reads));
+    if (host_->HasNativeScroll()) {
+      native.Set("inputs", base::ListValue().Append("scroll"));
+    }
+    result.Set("nativeAssistant", std::move(native));
   }
   SendResult(id, std::move(result));
   // A refused hello reply means the connection is already closing.
@@ -469,6 +485,12 @@ void AutomationSession::HandleBrowserLevel(int id,
       return;
     case BrowserLevelAction::kReadNative:
       HandleNativeRead(id, params);
+      return;
+    case BrowserLevelAction::kPrepareNativeScroll:
+      PrepareNativeScroll(id, params);
+      return;
+    case BrowserLevelAction::kScrollNative:
+      ScrollNative(id, params);
       return;
     case BrowserLevelAction::kProbeContextualAssist:
       HandleProbeContextualAssist(id);
@@ -1293,6 +1315,126 @@ bool AutomationSession::MayReadSnapshotStructure(TabKey tab) const {
          host_->registry().RunIsOpen(*lane_) &&
          host_->registry().IsOwned(*lane_, tab) &&
          host_->registry().GetControl(tab) == Control::kAgent;
+}
+
+void AutomationSession::PrepareNativeScroll(int id,
+                                            const base::DictValue& params) {
+  if (!lane_ || client_ != kClientAgentBrowser || !host_->HasNativeScroll()) {
+    SendError(id, kErrorMethodNotAllowed, "native scroll unavailable");
+    return;
+  }
+  const auto* target_id = params.FindString("targetId");
+  if (params.size() != 2 ||
+      params.FindInt("version") != kNativeAssistantVersion || !target_id ||
+      target_id->empty() || target_id->size() > 128) {
+    SendError(id, kErrorInvalidParams,
+              "native scroll requires version and targetId");
+    return;
+  }
+  const auto target = host_->FindTarget(*target_id);
+  auto& registry = host_->registry();
+  if (!target || !registry.RunIsOpen(*lane_) ||
+      !registry.IsOwned(*lane_, target->tab)) {
+    SendError(id, kErrorMethodNotAllowed, "native scroll unavailable");
+    return;
+  }
+  auto run = host_->PrepareNativeScroll(*lane_, target->tab);
+  if (!run) {
+    SendError(id, kErrorWheelHeld, "native scroll is not currently admitted");
+    return;
+  }
+  prepared_scroll_.emplace(PreparedScroll{
+      base::Uuid::GenerateRandomV4().AsLowercaseString(), target->tab,
+      base::TimeTicks::Now() + kNativeScrollRefLifetime, std::move(run)});
+  SendResult(id, base::DictValue()
+                     .Set("version", kNativeAssistantVersion)
+                     .Set("scrollRef", prepared_scroll_->ref));
+}
+
+void AutomationSession::ScrollNative(int id, const base::DictValue& params) {
+  if (!lane_ || client_ != kClientAgentBrowser || !host_->HasNativeScroll()) {
+    SendError(id, kErrorMethodNotAllowed, "native scroll unavailable");
+    return;
+  }
+  const auto* ref = params.FindString("scrollRef");
+  auto dx = params.FindInt("deltaX");
+  auto dy = params.FindInt("deltaY");
+  if (params.size() != 4 ||
+      params.FindInt("version") != kNativeAssistantVersion || !ref || !dx ||
+      !dy || (*dx == 0 && *dy == 0) || *dx < -kMaxNativeScrollDelta ||
+      *dx > kMaxNativeScrollDelta || *dy < -kMaxNativeScrollDelta ||
+      *dy > kMaxNativeScrollDelta) {
+    SendError(id, kErrorInvalidParams, "invalid native scroll request");
+    return;
+  }
+  if (!prepared_scroll_ || *ref != prepared_scroll_->ref) {
+    SendError(id, kErrorMethodNotAllowed,
+              "native scroll reference unavailable");
+    return;
+  }
+  if (native_scroll_timeout_.IsRunning()) {
+    SendError(id, kErrorNativeReadBusy, "native scroll busy");
+    return;
+  }
+  auto prepared = std::move(*prepared_scroll_);
+  prepared_scroll_.reset();
+  auto& registry = host_->registry();
+  if (base::TimeTicks::Now() >= prepared.expiry ||
+      !registry.RunIsOpen(*lane_) || !registry.IsOwned(*lane_, prepared.tab)) {
+    SendError(id, kErrorNativeDocumentChanged,
+              "native scroll reference expired");
+    return;
+  }
+  const uint64_t generation = ++native_scroll_generation_;
+  native_scroll_timeout_.Start(
+      FROM_HERE, base::Seconds(2),
+      base::BindOnce(&AutomationSession::OnNativeScrollTimeout,
+                     weak_factory_.GetWeakPtr(), id, generation));
+  std::move(prepared.run)
+      .Run(*dx, *dy,
+           base::BindOnce(&AutomationSession::OnNativeScroll,
+                          weak_factory_.GetWeakPtr(), id, generation,
+                          prepared.tab));
+}
+
+void AutomationSession::OnNativeScroll(
+    int id,
+    uint64_t generation,
+    TabKey tab,
+    AutomationHost::NativeScrollResult result) {
+  if (!native_scroll_timeout_.IsRunning() ||
+      generation != native_scroll_generation_) {
+    return;
+  }
+  native_scroll_timeout_.Stop();
+  if (closing_ || !LaneAuthorityHolds()) {
+    return;
+  }
+  if (!host_->registry().RunIsOpen(*lane_) ||
+      !host_->registry().IsOwned(*lane_, tab)) {
+    SendError(id, kErrorNativeDocumentChanged,
+              "native scroll target unavailable");
+    return;
+  }
+  switch (result) {
+    case AutomationHost::NativeScrollResult::kDispatched:
+      SendResult(id, base::DictValue().Set("dispatched", true));
+      return;
+    case AutomationHost::NativeScrollResult::kWheelHeld:
+      SendError(id, kErrorWheelHeld, "native scroll is not currently admitted");
+      return;
+    case AutomationHost::NativeScrollResult::kDocumentChanged:
+      SendError(id, kErrorNativeDocumentChanged,
+                "native scroll document changed");
+      return;
+  }
+}
+
+void AutomationSession::OnNativeScrollTimeout(int id, uint64_t generation) {
+  if (generation == native_scroll_generation_ && !closing_ &&
+      LaneAuthorityHolds()) {
+    SendError(id, kErrorGeneric, "native scroll timed out");
+  }
 }
 
 void AutomationSession::HandleNativeRead(int id,

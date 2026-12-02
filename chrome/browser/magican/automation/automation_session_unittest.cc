@@ -105,6 +105,21 @@ class FakeHost : public AutomationHost {
 
   SnapshotReply snapshot_reply;
 
+  bool HasNativeScroll() const override { return native_scroll_enabled; }
+
+  NativeScroll PrepareNativeScroll(const std::string&, TabKey) override {
+    return base::BindOnce(
+        [](FakeHost* host, int delta_x, int delta_y, NativeScrollReply reply) {
+          host->scroll_calls.emplace_back(delta_x, delta_y);
+          std::move(reply).Run(host->scroll_result);
+        },
+        base::Unretained(this));
+  }
+
+  bool native_scroll_enabled = false;
+  NativeScrollResult scroll_result = NativeScrollResult::kDispatched;
+  std::vector<std::pair<int, int>> scroll_calls;
+
   std::optional<TabTarget> CreateTab(const std::string& lane,
                                      const std::string& url,
                                      bool background) override {
@@ -409,6 +424,51 @@ TEST_F(MagicanAutomationSessionTest, ControlHelloOmitsNativeAssistant) {
   Hello("magician", "null");
   ASSERT_EQ(1u, received_.size());
   EXPECT_FALSE(received_[0].FindByDottedPath("result.nativeAssistant"));
+}
+
+TEST_F(MagicanAutomationSessionTest,
+       NativeScrollReferenceIsScopedAndSingleUse) {
+  host_.native_scroll_enabled = true;
+  host_.AddTab(1, "https://fixture.example/");
+  host_.AddTab(2, "https://elsewhere.example/");
+  ASSERT_TRUE(host_.registry().Own("thread-1", 1));
+  Hello("agent-browser", R"("thread-1")");
+  ASSERT_TRUE(
+      received_[0].FindListByDottedPath("result.nativeAssistant.inputs"));
+  const auto foreign = Call(
+      R"({"id":1,"method":"Magican.prepareNativeScroll",
+          "params":{"version":1,"targetId":"T2"}})");
+  EXPECT_EQ(kErrorMethodNotAllowed, ErrorCode(foreign));
+  auto prepare = [&]() {
+    return Call(R"({"id":2,"method":"Magican.prepareNativeScroll",
+                   "params":{"version":1,"targetId":"T1"}})");
+  };
+  auto scroll = [&](const std::string& ref, int dy) {
+    return Call(base::StrCat(
+        {R"({"id":3,"method":"Magican.scrollNative","params":{"version":1,
+             "deltaX":0,"deltaY":)",
+         base::NumberToString(dy), R"(,"scrollRef":")", ref, R"("}})"}));
+  };
+
+  auto reply = prepare();
+  const auto* ref = reply.FindStringByDottedPath("result.scrollRef");
+  ASSERT_TRUE(ref);
+  EXPECT_EQ(-32602, ErrorCode(scroll(*ref, 1201)));
+  EXPECT_EQ(true, scroll(*ref, 400).FindBoolByDottedPath("result.dispatched"));
+  EXPECT_EQ(kErrorMethodNotAllowed, ErrorCode(scroll(*ref, 400)));
+  EXPECT_EQ((std::vector<std::pair<int, int>>{{0, 400}}), host_.scroll_calls);
+
+  reply = prepare();
+  ref = reply.FindStringByDottedPath("result.scrollRef");
+  ASSERT_TRUE(ref);
+  task_environment_.FastForwardBy(base::Seconds(10));
+  EXPECT_EQ(kErrorNativeDocumentChanged, ErrorCode(scroll(*ref, 400)));
+
+  reply = prepare();
+  ref = reply.FindStringByDottedPath("result.scrollRef");
+  ASSERT_TRUE(ref);
+  host_.scroll_result = AutomationHost::NativeScrollResult::kWheelHeld;
+  EXPECT_EQ(kErrorWheelHeld, ErrorCode(scroll(*ref, 400)));
 }
 
 TEST_F(MagicanAutomationSessionTest, NativeReadReportsReplacedDocument) {

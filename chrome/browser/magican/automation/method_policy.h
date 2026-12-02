@@ -42,6 +42,8 @@ enum class BrowserLevelAction {
   kObserveLane,        // Magican.observeLane (contract v1 §4.8).
   kSnapshotStructure,  // Magican.snapshotStructure, native assistant.
   kReadNative,         // Magican.readNative, registered isolated reads.
+  kPrepareNativeScroll,
+  kScrollNative,
   // Contract v1 §4.7 (P1-menus): Magician only.
   kProbeContextualAssist,       // Magican.probeContextualAssist.
   kCaptureContextualAssistTab,  // Magican.captureContextualAssistTab.

@@ -143,6 +143,14 @@ class AutomationHost {
   using SnapshotReply = base::OnceCallback<void(SnapshotResult)>;
   virtual void ReadSnapshotStructure(TabKey tab, SnapshotReply reply);
 
+  // A one-shot browser reservation already pinned to a lane and document.
+  enum class NativeScrollResult { kDispatched, kWheelHeld, kDocumentChanged };
+  using NativeScrollReply = base::OnceCallback<void(NativeScrollResult)>;
+  using NativeScroll =
+      base::OnceCallback<void(int delta_x, int delta_y, NativeScrollReply)>;
+  virtual bool HasNativeScroll() const;
+  virtual NativeScroll PrepareNativeScroll(const std::string& lane, TabKey tab);
+
   // Contextual assist on Magician's control connection (contract v1
   // addition, out/contract-browser-sock-v1-draft-P1menus.md): the result
   // object, or the message of a JSON-RPC error. The defaults offer none, so
@@ -319,6 +327,13 @@ class AutomationSession : public TabChannelClient, public LaneTraceSink {
   // Contract v1 §4.8.
   void ObserveLane(int id, const base::DictValue& params);
   void HandleNativeRead(int id, const base::DictValue& params);
+  void PrepareNativeScroll(int id, const base::DictValue& params);
+  void ScrollNative(int id, const base::DictValue& params);
+  void OnNativeScroll(int id,
+                      uint64_t generation,
+                      TabKey tab,
+                      AutomationHost::NativeScrollResult result);
+  void OnNativeScrollTimeout(int id, uint64_t generation);
   void ReadSnapshotStructure(int id, const std::string* target_id);
   void OnSnapshotTimeout(int id, uint64_t generation);
   void OnSnapshotStructure(int id,
@@ -432,6 +447,15 @@ class AutomationSession : public TabChannelClient, public LaneTraceSink {
   base::OneShotTimer snapshot_timeout_;
   bool snapshot_pending_ = false;
   uint64_t snapshot_generation_ = 0;
+  struct PreparedScroll {
+    std::string ref;
+    TabKey tab;
+    base::TimeTicks expiry;
+    AutomationHost::NativeScroll run;
+  };
+  std::optional<PreparedScroll> prepared_scroll_;
+  base::OneShotTimer native_scroll_timeout_;
+  uint64_t native_scroll_generation_ = 0;
   bool hello_done_ = false;
   std::string client_;
   std::optional<std::string> lane_;

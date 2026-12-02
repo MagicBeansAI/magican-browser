@@ -13,6 +13,7 @@
 #include "base/logging.h"
 #include "base/notreached.h"
 #include "base/strings/strcat.h"
+#include "base/strings/string_number_conversions.h"
 #include "base/strings/utf_string_conversions.h"
 #include "base/task/single_thread_task_runner.h"
 #include "base/time/time.h"
@@ -387,6 +388,57 @@ content::RenderWidgetHost* BrowserAutomationHost::AuthorizeNativeWheelEvent(
                        blink::WebInputEvent::kFromMagican);
   }
   return widget;
+}
+
+bool BrowserAutomationHost::HasNativeScroll() const {
+  return !!wheel_controller_;
+}
+
+AutomationHost::NativeScroll BrowserAutomationHost::PrepareNativeScroll(
+    const std::string& lane,
+    TabKey tab) {
+  auto* tab_interface = tabs::TabHandle(tab).Get();
+  auto* contents = tab_interface ? tab_interface->GetContents() : nullptr;
+  auto* frame = contents ? contents->GetPrimaryMainFrame() : nullptr;
+  auto input = frame ? PinNativeWheelInput(lane, tab, *frame) : std::nullopt;
+  if (!input) {
+    return {};
+  }
+  return base::BindOnce(
+      [](base::WeakPtr<BrowserAutomationHost> host, NativeWheelInput input,
+         content::WeakDocumentPtr document, int64_t navigation_id,
+         const GURL& url, int delta_x, int delta_y, NativeScrollReply reply) {
+        // Scroll the pinned primary document. A hit-tested wheel event could
+        // cross into an iframe or an unrelated scroll container.
+        auto* frame = document.AsRenderFrameHostIfValid();
+        if (!frame || frame->GetNavigationId() != navigation_id ||
+            frame->GetLastCommittedURL() != url) {
+          std::move(reply).Run(NativeScrollResult::kDocumentChanged);
+          return;
+        }
+        auto script = base::ASCIIToUTF16(base::StrCat(
+            {"window.scrollBy({left:", base::NumberToString(delta_x),
+             ",top:", base::NumberToString(delta_y), "});"}));
+        if (!host || host->ResolveNativeWheelInput(input) != frame) {
+          std::move(reply).Run(NativeScrollResult::kWheelHeld);
+          return;
+        }
+        auto done = base::BindOnce(
+            [](content::WeakDocumentPtr document, int64_t navigation_id,
+               GURL url, NativeScrollReply reply, base::Value) {
+              auto* frame = document.AsRenderFrameHostIfValid();
+              std::move(reply).Run(
+                  frame && frame->GetNavigationId() == navigation_id &&
+                          frame->GetLastCommittedURL() == url
+                      ? NativeScrollResult::kDispatched
+                      : NativeScrollResult::kDocumentChanged);
+            },
+            document, navigation_id, url, std::move(reply));
+        frame->ExecuteJavaScriptInIsolatedWorld(
+            script, std::move(done), ISOLATED_WORLD_ID_CHROME_INTERNAL);
+      },
+      weak_factory_.GetWeakPtr(), *input, frame->GetWeakDocumentPtr(),
+      frame->GetNavigationId(), frame->GetLastCommittedURL());
 }
 
 std::optional<uint64_t> BrowserAutomationHost::NativeWheelRevision(

@@ -162,6 +162,7 @@ source_set("wheel_native_browser_tests") {
   deps = [
     ":automation",
     "//base",
+    "//base/test:test_support",
     "//chrome/browser/tab_list",
     "//chrome/test:test_support",
     "//components/tabs:public",
