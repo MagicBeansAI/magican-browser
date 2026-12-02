@@ -1,0 +1,41 @@
+# Copyright 2026 The Chromium Authors
+# Use of this source code is governed by a BSD-style license that can be
+# found in the LICENSE file.
+
+assert(is_mac)
+
+source_set("offline") {
+  sources = [
+    "offline_ui.cc",
+    "offline_ui.h",
+  ]
+  public_deps = [
+    "//base",
+    "//content/public/browser",
+    "//url",
+  ]
+  deps = [
+    "//chrome/browser/profiles:profile",
+    "//chrome/browser/ui/navigator",
+    "//chrome/common:constants",
+    "//chrome/common:magican_features",
+    "//chrome/common:magican_ui_origin",
+    "//content/public/common",
+    "//net",
+    "//services/network/public/cpp",
+    "//services/network/public/mojom",
+    "//ui/base",
+  ]
+}
+
+source_set("unit_tests") {
+  testonly = true
+  sources = [ "offline_ui_unittest.cc" ]
+  deps = [
+    ":offline",
+    "//base",
+    "//net",
+    "//testing/gtest",
+    "//url",
+  ]
+}

@@ -3675,7 +3675,10 @@ test("unit_tests") {
   # Magican's menu-bar shell is built on mac only
   # (//chrome/browser/magican/shell).
   if (is_mac) {
-    deps += [ "//chrome/browser/magican/shell:unit_tests" ]
+    deps += [
+      "//chrome/browser/magican/offline:unit_tests",
+      "//chrome/browser/magican/shell:unit_tests",
+    ]
   }
 
   fuzztests = [

@@ -100,6 +100,12 @@ class MagicanSidePanelCoordinator : public TabStripModelObserver,
   // True iff `url` stays on `ui_origin` over HTTP(S) without userinfo.
   static bool IsAllowedNavigationUrl(const GURL& ui_origin, const GURL& url);
 
+  // True iff `IsAllowedNavigationUrl(ui_origin, url)` holds, or
+  // `allow_offline_ui` is true and `url` is chrome://magican-offline/.
+  static bool IsAllowedPanelNavigationUrl(const GURL& ui_origin,
+                                          const GURL& url,
+                                          bool allow_offline_ui);
+
   // A bind request names the tab and the document generation the page
   // displayed, and a non-secret correlation nonce the reply echoes:
   // "bind=<tab>&gen=<generation>&nonce=<nonce>" (contract v1 §4.6,

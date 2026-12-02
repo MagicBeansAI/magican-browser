@@ -146,6 +146,7 @@ source_set("side_panel") {
     "//chrome/browser/ui/webui_browser:headers",
     "//chrome/common",
     "//chrome/common:constants",
+    "//chrome/common:magican_features",
     "//components/download/content/factory",
     "//components/download/content/public",
     "//components/favicon_base",

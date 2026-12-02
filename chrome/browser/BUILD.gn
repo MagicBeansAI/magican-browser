@@ -1679,6 +1679,7 @@ source_set("core") {
     deps += [
       "//chrome/browser/magican/credential",
       "//chrome/browser/magican/host",
+      "//chrome/browser/magican/offline",
       "//chrome/browser/magican/settings_ui",
     ]
   }

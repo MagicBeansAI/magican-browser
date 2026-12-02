@@ -175,6 +175,7 @@
 
 #if BUILDFLAG(IS_MAC)
 #include "chrome/browser/mac/auth_session_request.h"
+#include "chrome/browser/magican/offline/offline_ui.h"
 #include "chrome/browser/magican/shell/magican_attention_navigation_throttle.h"
 #include "chrome/browser/magican/shell/magican_quick_box_navigation_throttle.h"
 #endif  // BUILDFLAG(IS_MAC)
@@ -653,6 +654,7 @@ void CreateAndAddChromeThrottlesForNavigation(
   // attention window only /attention and /approvals.
   magican::shell::MaybeAddQuickBoxNavigationThrottle(registry);
   magican::shell::MaybeAddAttentionNavigationThrottle(registry);
+  magican::offline::MaybeAddNavigationThrottle(registry);
 #endif
 }
 

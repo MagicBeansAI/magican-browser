@@ -102,6 +102,7 @@ source_set("configs") {
   if (is_mac) {
     deps += [
       "//chrome/browser/magican/edge",
+      "//chrome/browser/magican/offline",
       "//chrome/browser/magican/settings_ui",
     ]
   }
