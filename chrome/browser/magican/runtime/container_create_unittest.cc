@@ -23,6 +23,8 @@
 #include "chrome/browser/magican/runtime/container_api_keys.h"
 #include "chrome/browser/magican/runtime/container_api_keys_test_access.h"
 #include "chrome/browser/magican/runtime/container_create_internal.h"
+#include "chrome/browser/magican/runtime/container_env_file.h"
+#include "chrome/browser/magican/runtime/lifecycle_owner.h"
 #include "testing/gtest/include/gtest/gtest.h"
 
 namespace magican::runtime {
@@ -125,13 +127,14 @@ class FakeCreateHost : public ContainerCreateHost {
     ++keyring_calls;
     return keyring;
   }
+  void RemoveStaleEnvFiles() override {
+    ++stale_sweeps;
+    RemoveStaleContainerEnvFiles(OpenRunDir().get(), run_dir.GetPath());
+  }
   base::expected<std::unique_ptr<ContainerEnvFile>, std::string> WriteEnvFile(
       std::string_view contents) override {
     ++env_file_writes;
-    return ContainerEnvFile::Create(
-        base::ScopedFD(HANDLE_EINTR(open(run_dir.GetPath().value().c_str(),
-                                         O_RDONLY | O_DIRECTORY | O_CLOEXEC))),
-        run_dir.GetPath(), contents);
+    return ContainerEnvFile::Create(OpenRunDir(), run_dir.GetPath(), contents);
   }
   ToolResult RunAdminScript(const std::string& script) override {
     admin_scripts.push_back(script);
@@ -139,12 +142,19 @@ class FakeCreateHost : public ContainerCreateHost {
   }
   void Pause(base::TimeDelta delay) override { pauses.push_back(delay); }
 
+  base::ScopedFD OpenRunDir() const {
+    return base::ScopedFD(
+        HANDLE_EINTR(open(run_dir.GetPath().value().c_str(),
+                          O_RDONLY | O_DIRECTORY | O_CLOEXEC)));
+  }
+
   base::ScopedTempDir run_dir;
   base::FilePath program;
   base::expected<std::vector<std::string>, std::string> keyring;
   ToolResult admin_result;
   std::vector<base::FilePath> seeded;
   int keyring_calls = 0;
+  int stale_sweeps = 0;
   int env_file_writes = 0;
   std::vector<std::string> admin_scripts;
   std::vector<base::TimeDelta> pauses;
@@ -292,6 +302,23 @@ TEST(MagicanContainerCreate, NoKeysMeansNoEnvFile) {
   EXPECT_EQ(cli.calls()[0],
             ContainerRunArgs(ContainerTool::kDocker, DefaultCreate(),
                              *host.keyring, base::FilePath()));
+}
+
+// Self r1 I1: a create without keys still removes what a browser that died
+// during an earlier create left.
+TEST(MagicanContainerCreate, ACreateWithoutKeysRemovesALeftoverEnvFile) {
+  FakeCreateHost host;
+  const base::FilePath leftover = host.run_dir.GetPath().Append(
+      std::string(kContainerEnvDirPrefix) + "dead");
+  ASSERT_TRUE(base::CreateDirectory(leftover));
+  ASSERT_TRUE(base::WriteFile(leftover.Append(kContainerEnvFileName),
+                              "OPENAI_API_KEY=sk-left-behind\n"));
+  ScriptedCli cli(ContainerTool::kDocker, {Exited(0)});
+  EXPECT_TRUE(CreateContainer(cli, host, DefaultCreate(), ContainerApiKeys())
+                  .has_value());
+  EXPECT_EQ(host.stale_sweeps, 1);
+  EXPECT_FALSE(base::PathExists(leftover));
+  EXPECT_EQ(host.env_file_writes, 0);
 }
 
 TEST(MagicanContainerCreate,
@@ -527,6 +554,94 @@ TEST(MagicanContainerCreate, RecreateOfAMissingContainerOnlyCreates) {
                   .result.has_value());
   ASSERT_EQ(cli.calls().size(), 2u);
   EXPECT_EQ(cli.calls()[1].front(), "run");
+}
+
+// The production sweeps (self r1 I1) on <temp>/run, private as the owner
+// marker's checks want it.
+class MagicanContainerEnvSweepTest : public testing::Test {
+ protected:
+  void SetUp() override {
+    ASSERT_TRUE(support_.CreateUniqueTempDir());
+    run_ = support_.GetPath().Append("run");
+    ASSERT_TRUE(base::CreateDirectory(run_));
+    ASSERT_TRUE(base::SetPosixFilePermissions(run_, 0700));
+  }
+
+  // A container-env.<name>/env a browser left behind.
+  base::FilePath Leftover(const base::FilePath& run, const std::string& name) {
+    const base::FilePath dir = run.Append(kContainerEnvDirPrefix + name);
+    EXPECT_TRUE(base::CreateDirectory(dir));
+    EXPECT_TRUE(base::WriteFile(dir.Append(kContainerEnvFileName),
+                                "OPENAI_API_KEY=sk-left-behind\n"));
+    return dir;
+  }
+
+  base::ScopedTempDir support_;
+  base::FilePath run_;
+};
+
+TEST_F(MagicanContainerEnvSweepTest, SweepRemovesLeftoversAndNothingElse) {
+  const base::FilePath first = Leftover(run_, "dead");
+  const base::FilePath second = Leftover(run_, "killed");
+  const base::FilePath relay_lock = run_.Append(kHostRelayLock);
+  ASSERT_TRUE(base::WriteFile(relay_lock, ""));
+  const base::FilePath other = run_.Append("keep");
+  ASSERT_TRUE(base::CreateDirectory(other));
+  SweepStaleContainerEnvFiles(support_.GetPath());
+  EXPECT_FALSE(base::PathExists(first));
+  EXPECT_FALSE(base::PathExists(second));
+  EXPECT_TRUE(base::PathExists(relay_lock));
+  EXPECT_TRUE(base::PathExists(other));
+}
+
+TEST_F(MagicanContainerEnvSweepTest, SweepRefusesASharedRunDirectory) {
+  const base::FilePath leftover = Leftover(run_, "dead");
+  ASSERT_TRUE(base::SetPosixFilePermissions(run_, 0770));
+  SweepStaleContainerEnvFiles(support_.GetPath());
+  SweepStaleContainerEnvFilesAtStartup(support_.GetPath());
+  EXPECT_TRUE(base::PathExists(leftover.Append(kContainerEnvFileName)));
+}
+
+TEST(MagicanContainerEnvSweep, SweepNeverFollowsASymlinkedRunDirectory) {
+  base::ScopedTempDir support;
+  base::ScopedTempDir elsewhere;
+  ASSERT_TRUE(support.CreateUniqueTempDir());
+  ASSERT_TRUE(elsewhere.CreateUniqueTempDir());
+  ASSERT_TRUE(base::SetPosixFilePermissions(elsewhere.GetPath(), 0700));
+  const base::FilePath target =
+      elsewhere.GetPath().Append(std::string(kContainerEnvDirPrefix) + "x");
+  ASSERT_TRUE(base::CreateDirectory(target));
+  ASSERT_TRUE(base::WriteFile(target.Append(kContainerEnvFileName), "keep"));
+  ASSERT_TRUE(base::CreateSymbolicLink(elsewhere.GetPath(),
+                                       support.GetPath().Append("run")));
+  SweepStaleContainerEnvFiles(support.GetPath());
+  SweepStaleContainerEnvFilesAtStartup(support.GetPath());
+  EXPECT_TRUE(base::PathExists(target.Append(kContainerEnvFileName)));
+}
+
+TEST_F(MagicanContainerEnvSweepTest, StartupSweepTakesAndReleasesTheLease) {
+  const base::FilePath leftover = Leftover(run_, "crashed");
+  SweepStaleContainerEnvFilesAtStartup(support_.GetPath());
+  EXPECT_FALSE(base::PathExists(leftover));
+  base::ScopedFD lease;
+  EXPECT_EQ(TakeRuntimeLifecycleLease(support_.GetPath(), &lease),
+            RunLockResult::kTaken);
+}
+
+// Another browser process's create in flight holds the lease and its file.
+TEST_F(MagicanContainerEnvSweepTest, StartupSweepLeavesAHeldLeaseAlone) {
+  const base::FilePath in_flight = Leftover(run_, "in-flight");
+  base::ScopedFD lease;
+  ASSERT_EQ(TakeRuntimeLifecycleLease(support_.GetPath(), &lease),
+            RunLockResult::kTaken);
+  SweepStaleContainerEnvFilesAtStartup(support_.GetPath());
+  EXPECT_TRUE(base::PathExists(in_flight.Append(kContainerEnvFileName)));
+}
+
+// A browser that never created an env-file does not make the lease file.
+TEST_F(MagicanContainerEnvSweepTest, StartupSweepWithNothingLeftDoesNothing) {
+  SweepStaleContainerEnvFilesAtStartup(support_.GetPath());
+  EXPECT_TRUE(base::IsDirectoryEmpty(run_));
 }
 
 }  // namespace

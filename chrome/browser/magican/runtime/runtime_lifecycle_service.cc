@@ -505,7 +505,14 @@ std::pair<MutationAdmission, base::ScopedFD> TakeLease() {
   base::ScopedFD lease;
   const RunLockResult lock = owner ? TakeRuntimeLifecycleLease(support, &lease)
                                    : RunLockResult::kRefused;
-  return {DecideMutation(owner, lock), std::move(lease)};
+  const MutationAdmission admission = DecideMutation(owner, lock);
+  if (admission == MutationAdmission::kRun) {
+    // Self r1 I1: an env-file a browser left when it quit or died during a
+    // create goes as soon as this process holds the lease, for any
+    // mutation, not only before the next create that has keys.
+    SweepStaleContainerEnvFiles(support);
+  }
+  return {admission, std::move(lease)};
 }
 
 // Every state-changing command, on the lifecycle sequence.

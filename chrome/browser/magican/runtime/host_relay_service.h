@@ -24,6 +24,11 @@ namespace magican::runtime {
 // chrome/test/chromedriver/chrome_launcher.cc:112), so a browser started by
 // ChromeDriver or Selenium never relays either, even when it owns the
 // runtime lifecycle and no other browser runs.
+//
+// The relay thread's first task also runs the browser-start sweep of
+// leftover API-key env-files, SweepStaleContainerEnvFilesAtStartup
+// (container_create.h), whatever the marker says (P2-02 slice 4b self r1
+// I1). A test browser skips it; its mutations still sweep under the lease.
 void MaybeStartHostRelay();
 
 }  // namespace magican::runtime

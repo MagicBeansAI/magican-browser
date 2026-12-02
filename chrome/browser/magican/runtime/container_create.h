@@ -120,6 +120,10 @@ class ContainerCreateHost {
   virtual base::expected<std::vector<std::string>, std::string> PrepareKeyring(
       ContainerTool tool,
       const ContainerCreateConfig& config) = 0;
+  // Removes the env-files an earlier browser left, as
+  // SweepStaleContainerEnvFiles does. Every create runs it first, keys or
+  // not.
+  virtual void RemoveStaleEnvFiles() = 0;
   // The env-file holding `contents`.
   virtual base::expected<std::unique_ptr<ContainerEnvFile>, std::string>
   WriteEnvFile(std::string_view contents) = 0;
@@ -130,8 +134,8 @@ class ContainerCreateHost {
 };
 
 // The real host: SeedContainerRuntimeConfig from the installed prefix,
-// PrepareContainerKeyring, and the env-file under <support>/run after the
-// stale ones there are removed.
+// PrepareContainerKeyring, SweepStaleContainerEnvFiles and the env-file
+// under <support>/run.
 class SystemContainerCreateHost : public ContainerCreateHost {
  public:
   SystemContainerCreateHost(base::FilePath program,
@@ -145,6 +149,7 @@ class SystemContainerCreateHost : public ContainerCreateHost {
   base::expected<std::vector<std::string>, std::string> PrepareKeyring(
       ContainerTool tool,
       const ContainerCreateConfig& config) override;
+  void RemoveStaleEnvFiles() override;
   base::expected<std::unique_ptr<ContainerEnvFile>, std::string> WriteEnvFile(
       std::string_view contents) override;
   ToolResult RunAdminScript(const std::string& script) override;
@@ -155,6 +160,29 @@ class SystemContainerCreateHost : public ContainerCreateHost {
   const base::FilePath prefix_;
   const base::FilePath support_dir_;
 };
+
+// Removes the container-env.* directories, and the env file in each, that a
+// browser which quit, crashed or was killed during `run` left under
+// <support>/run (self r1 I1). <support>/run must pass
+// OpenCheckedRunDirectory's checks; then only entries with that prefix
+// directly under it are touched, each opened without following a symlink
+// and skipped unless it is this user's (RemoveStaleContainerEnvFiles). The
+// caller holds the runtime-lifecycle lease, so no create in flight, in this
+// browser process or another, is touched: the service runs it each time it
+// takes the lease, for any mutation, and every create runs it again.
+// Blocking.
+void SweepStaleContainerEnvFiles(const base::FilePath& support_dir);
+
+// The same sweep once at browser start (self r1 I1), from the host relay's
+// thread (host_relay_service.cc), whoever the owner marker names: only this
+// browser ever writes container-env.*, and a leftover holds API keys, so
+// removing it is safe whichever app manages the runtime. Nothing happens
+// unless <support>/run passes its checks and holds a container-env.* entry,
+// so a browser that never created one does not create the lease file.
+// Otherwise it takes the lease without waiting, sweeps and releases it.
+// When another browser process holds the lease, it leaves the files to that
+// process's sweep or the next one here. Blocking.
+void SweepStaleContainerEnvFilesAtStartup(const base::FilePath& support_dir);
 
 // Limits. Tauri waits on every one of these without a limit. `run` may pull
 // the image first, as `docker run` and `container run` do when it is

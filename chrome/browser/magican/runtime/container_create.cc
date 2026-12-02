@@ -11,6 +11,7 @@
 
 #include "base/check.h"
 #include "base/environment.h"
+#include "base/files/file_enumerator.h"
 #include "base/files/scoped_file.h"
 #include "base/strings/strcat.h"
 #include "base/strings/string_number_conversions.h"
@@ -22,6 +23,7 @@
 #include "base/types/pass_key.h"
 #include "chrome/browser/magican/runtime/container_api_keys.h"
 #include "chrome/browser/magican/runtime/container_create_internal.h"
+#include "chrome/browser/magican/runtime/container_env_file.h"
 #include "chrome/browser/magican/runtime/container_keyring.h"
 #include "chrome/browser/magican/runtime/lifecycle_owner.h"
 #include "chrome/browser/magican/runtime/native_service.h"
@@ -302,6 +304,10 @@ SystemContainerCreateHost::PrepareKeyring(ContainerTool tool,
                                  config.image);
 }
 
+void SystemContainerCreateHost::RemoveStaleEnvFiles() {
+  SweepStaleContainerEnvFiles(support_dir_);
+}
+
 base::expected<std::unique_ptr<ContainerEnvFile>, std::string>
 SystemContainerCreateHost::WriteEnvFile(std::string_view contents) {
   base::ScopedFD run = OpenCheckedRunDirectory(support_dir_);
@@ -309,9 +315,40 @@ SystemContainerCreateHost::WriteEnvFile(std::string_view contents) {
     return base::unexpected(std::string(
         "The private run folder for the container's API keys is unavailable"));
   }
-  const base::FilePath run_path = support_dir_.Append("run");
-  RemoveStaleContainerEnvFiles(run.get(), run_path);
-  return ContainerEnvFile::Create(std::move(run), run_path, contents);
+  return ContainerEnvFile::Create(std::move(run), support_dir_.Append("run"),
+                                  contents);
+}
+
+void SweepStaleContainerEnvFiles(const base::FilePath& support_dir) {
+  const base::ScopedFD run = OpenCheckedRunDirectory(support_dir);
+  if (!run.is_valid()) {
+    return;
+  }
+  RemoveStaleContainerEnvFiles(run.get(), support_dir.Append("run"));
+}
+
+void SweepStaleContainerEnvFilesAtStartup(const base::FilePath& support_dir) {
+  base::ScopedBlockingCall blocking(FROM_HERE, base::BlockingType::MAY_BLOCK);
+  {
+    const base::ScopedFD run = OpenCheckedRunDirectory(support_dir);
+    if (!run.is_valid()) {
+      return;
+    }
+    // Names only, to decide whether the lease is worth taking.
+    base::FileEnumerator entries(support_dir.Append("run"),
+                                 /*recursive=*/false,
+                                 base::FileEnumerator::DIRECTORIES,
+                                 base::StrCat({kContainerEnvDirPrefix, "*"}));
+    if (entries.Next().empty()) {
+      return;
+    }
+  }
+  base::ScopedFD lease;
+  if (TakeRuntimeLifecycleLease(support_dir, &lease) != RunLockResult::kTaken) {
+    return;
+  }
+  SweepStaleContainerEnvFiles(support_dir);
+  // Closing `lease` releases it.
 }
 
 ToolResult SystemContainerCreateHost::RunAdminScript(
@@ -403,6 +440,9 @@ ContainerResult CreateContainer(ContainerCli& cli,
                                 ContainerCreateHost& host,
                                 const ContainerCreateConfig& config,
                                 const ContainerApiKeys& keys) {
+  // What an earlier browser left goes first, whether or not this create
+  // writes a file (self r1 I1). The caller holds the lease.
+  host.RemoveStaleEnvFiles();
   // A value the env-file cannot carry stops the create before the
   // administrator prompt, the keyring or anything else (self r1 I2). The
   // contents are built again below, right before the write.

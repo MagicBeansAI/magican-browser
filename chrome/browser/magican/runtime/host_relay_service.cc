@@ -26,6 +26,7 @@
 #include "base/threading/scoped_blocking_call.h"
 #include "base/threading/thread.h"
 #include "chrome/browser/lifetime/termination_notification.h"
+#include "chrome/browser/magican/runtime/container_create.h"
 #include "chrome/browser/magican/runtime/container_runtime.h"
 #include "chrome/browser/magican/runtime/host_relay_session.h"
 #include "chrome/browser/magican/runtime/lifecycle_owner.h"
@@ -74,6 +75,11 @@ void RelayMain(base::ScopedFD wake_read) {
     // runs one only when it is. The marker changes only with both apps
     // stopped (runbook), so a browser that is not the owner never relays.
     const base::FilePath support = SupportDirectory(HomeDirectory());
+    // P2-02 slice 4b self r1 I1: once per browser start, before the owner
+    // check, the API-key env-files a browser that quit or died during a
+    // container create left. Only this browser writes them, so this runs
+    // whoever the marker names (container_create.h).
+    SweepStaleContainerEnvFilesAtStartup(support);
     const bool owner = BrowserOwnsRuntimeLifecycle(support);
     // Self r1 m3: the marker is per user, so every browser process of the
     // user would pass it. Only the one that takes the lock relays; the
