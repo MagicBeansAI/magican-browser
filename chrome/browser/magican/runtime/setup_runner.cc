@@ -521,6 +521,13 @@ void ExecuteContainerSetup(const Context& context,
         start.error = Fail(emit, CantCheckPortError(*unknown));
         return;
       }
+      // The owner, again right before the stop and removal: the pull and
+      // the stage take time, and another owner's container must not be
+      // replaced (self txn r1 m2). The old container stays.
+      if (!BrowserOwnsRuntimeLifecycle(context.support)) {
+        start.error = Fail(emit, kNotOwnerText);
+        return;
+      }
       // The old container's environment holds its keys, so its stop and
       // removal report fixed texts (X1 r2 I1).
       if (ContainerResult removed =
@@ -592,6 +599,11 @@ void ExecuteContainerSetup(const Context& context,
         }
         // Staged above: a missing container, or one this step removed.
         CHECK(stage);
+        // And right before `run` (self txn r1 m2).
+        if (!BrowserOwnsRuntimeLifecycle(context.support)) {
+          start.error = Fail(emit, kNotOwnerText);
+          return;
+        }
         if (ContainerResult created = stage->Run(cli); !created.has_value()) {
           start.error = FailWith(emit, std::move(created.error()),
                                  "Failed to start container: ");
@@ -848,6 +860,12 @@ ApproveStart StartApproveSetupWith(const ApproveSetupArgs& args,
     return start;
   }
 
+  // The owner, again right before the service is registered and started:
+  // the package install takes time (self txn r1 m2).
+  if (!BrowserOwnsRuntimeLifecycle(context.support)) {
+    start.error = Fail(emit, kNotOwnerText);
+    return start;
+  }
   Progress(emit, SetupStep::kRegisteringService, 0.7,
            "Registering and starting the backend service…");
   SystemNativeServiceTools tools;

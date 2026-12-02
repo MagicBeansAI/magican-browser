@@ -774,6 +774,47 @@ TEST_F(MagicanSetupRunnerTest, AnOwnerLostDuringTheInstallSavesNothing) {
   EXPECT_EQ(OnDisk(), before);
 }
 
+// The owner changes after the container's inspect, during the key read and
+// the stage (self txn r1 m2): a replace is refused right before the stop
+// and removal, so the old container stays; an install right before `run`.
+// Both with Failed and the owner text, and both files as they were.
+TEST_F(MagicanSetupRunnerTest, AnOwnerLostBeforeTheReplaceTouchesNothing) {
+  for (bool replace : {true, false}) {
+    SCOPED_TRACE(replace ? "replace" : "install");
+    events_.clear();
+    WriteSelectionBefore();
+    const Files before = OnDisk();
+    const base::FilePath marker =
+        support_.Append("run").AppendASCII(kLifecycleOwnerMarker);
+    ASSERT_TRUE(base::WriteFile(marker, "browser\n"));
+    ASSERT_TRUE(base::SetPosixFilePermissions(marker, 0600));
+    FakeSetupHost host;
+    if (replace) {
+      host.docker.inspected = Running();
+    }
+    host.docker.on_call = base::BindLambdaForTesting([&host, &marker] {
+      if (host.docker.calls.back().front() == "inspect") {
+        ASSERT_TRUE(base::DeleteFile(marker));
+      }
+    });
+
+    const ApproveStart start = Approve(host, replace);
+
+    EXPECT_EQ(start.error, kNotOwnerText);
+    EXPECT_FALSE(start.container);
+    ExpectFailedWith(kNotOwnerText);
+    EXPECT_EQ(OnDisk(), before);
+    EXPECT_EQ(host.reads, 1);
+    EXPECT_EQ(host.stages, 1);
+    EXPECT_FALSE(host.docker.Ran("stop"));
+    EXPECT_FALSE(host.docker.Ran("rm"));
+    EXPECT_FALSE(host.docker.Ran("run"));
+    EXPECT_TRUE(host.pauses.empty());
+    // An install reaches its pre-flight; a replace stops before it.
+    EXPECT_EQ(host.port_ops.preflights, replace ? 0 : 1);
+  }
+}
+
 // magician.toml turns into one the writer refuses while `run` runs (another
 // writer, say): the save at the end fails with the same fixed text, with
 // nothing of the save's own error, and onboarding.json stays as it was.
