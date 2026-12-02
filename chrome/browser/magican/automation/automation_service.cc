@@ -23,6 +23,7 @@
 #include "base/path_service.h"
 #include "build/build_config.h"
 #include "chrome/browser/headless/headless_mode_util.h"
+#include "chrome/browser/lifetime/application_lifetime.h"
 #include "chrome/browser/lifetime/termination_notification.h"
 #include "chrome/browser/magican/automation/browser_automation_host.h"
 #include "chrome/browser/magican/automation/data_root.h"
@@ -124,6 +125,9 @@ base::ScopedFD TakeSupervisorChannel(const base::CommandLine& line) {
       (fd_flags & FD_CLOEXEC) != 0) {
     return base::ScopedFD();
   }
+  // From here the fd is the supervisor's and is closed on every refusal, so
+  // the supervisor sees EOF instead of waiting out its hello deadline.
+  base::ScopedFD channel(fd);
   sockaddr_storage peer = {};
   socklen_t peer_length = sizeof(peer);
   int type = 0;
@@ -134,7 +138,7 @@ base::ScopedFD TakeSupervisorChannel(const base::CommandLine& line) {
       peer.ss_family != AF_UNIX) {
     return base::ScopedFD();
   }
-  return base::ScopedFD(fd);
+  return channel;
 }
 #endif  // BUILDFLAG(IS_LINUX)
 #endif
@@ -229,9 +233,16 @@ void MaybeStartFromCommandLine() {
   if (!service->server) {
     return;
   }
+  // No control connection can follow the supervisor's channel, so a browser
+  // whose channel closed exits and the supervisor starts a fresh one (Opus
+  // r2), rather than idling on the profile with no control.
   if (supervisor_channel.is_valid() &&
       !service->server->AdoptSupervisorChannel(
-          std::move(supervisor_channel))) {
+          std::move(supervisor_channel), base::BindOnce([] {
+            LOG(ERROR) << "magican automation: the supervisor's control "
+                          "channel closed; exiting";
+            chrome::AttemptExit();
+          }))) {
     LOG(ERROR) << "magican automation: the supervisor's control channel "
                   "did not start; browser.sock stays off";
     return;
