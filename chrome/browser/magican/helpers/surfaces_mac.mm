@@ -24,6 +24,7 @@
 #include "base/apple/foundation_util.h"
 #include "base/check.h"
 #include "base/containers/span.h"
+#include "base/functional/bind.h"
 #include "base/json/json_reader.h"
 #include "base/json/json_writer.h"
 #include "base/memory/ref_counted.h"
@@ -33,9 +34,11 @@
 #include "base/uuid.h"
 #include "chrome/browser/magican/helpers/assist_bridge.h"
 #include "chrome/browser/magican/helpers/desktop_duties.h"
+#include "chrome/browser/magican/helpers/permission_preflight_mac.h"
 #include "chrome/browser/magican/helpers/surface_assets_mac.h"
 #import "chrome/browser/magican/helpers/surface_panel_mac.h"
 #include "chrome/browser/magican/helpers/window_capture_mac.h"
+#include "chrome/browser/magican/os/notifications.h"
 #include "url/gurl.h"
 #include "url/origin.h"
 
@@ -281,6 +284,31 @@ id JSONValue(const base::Value& value) {
 
 namespace magican::helpers {
 namespace {
+
+class HelperNotifications final : public os::Notifications {
+ public:
+  explicit HelperNotifications(NSPanel* panel) : panel_(panel) {}
+
+  os::OsAvailability Availability() const override {
+    return os::OsAvailability::kSupported;
+  }
+
+  os::OsResult<void> SetVisible(bool visible) override {
+    if (visible) {
+      panel_.alphaValue = 1;
+      panel_.ignoresMouseEvents = NO;
+    } else {
+      panel_.ignoresMouseEvents = YES;
+      panel_.alphaValue = 0;
+    }
+    [panel_ orderFrontRegardless];
+    return {};
+  }
+
+ private:
+  NSPanel* const panel_;
+};
+
 bool PublishNotchSummary(NSString* command, NSDictionary* args);
 }  // namespace
 }  // namespace magican::helpers
@@ -381,15 +409,14 @@ bool PublishNotchSummary(NSString* command, NSDictionary* args);
 - (void)startCapture:(NSDictionary*)args reply:(void (^)(id, NSString*))reply {
   using namespace magican::helpers;
   if (!self.captureEnabled || !_panel.visible || _captureReply ||
-      !CGPreflightScreenCaptureAccess()) {
+      !HasScreenRecordingGrant()) {
     reply(nil, self.captureEnabled
                    ? @"Check Magican Helper’s Screen Recording grant in setup."
                    : @"Helper screen capture is unavailable.");
     return;
   }
-  pid_t pid =
-      NSWorkspace.sharedWorkspace.frontmostApplication.processIdentifier;
-  if (pid <= 0 || pid == NSProcessInfo.processInfo.processIdentifier) {
+  const auto pid = HelperCapture().FrontmostWindowOwner();
+  if (!pid) {
     reply(nil, @"No capturable window was frontmost.");
     return;
   }
@@ -413,43 +440,48 @@ bool PublishNotchSummary(NSString* command, NSDictionary* args);
         if (!surface || surface->_captureId != id) {
           return;
         }
-        CaptureFrontWindow(pid, ^(std::optional<WindowCapture> result) {
-          auto frame = base::MakeRefCounted<
-              base::RefCountedData<std::optional<WindowCapture>>>(
-              std::move(result));
-          dispatch_async(dispatch_get_main_queue(), ^{
-            MagicanDesktopSurface* target = weakSelf;
-            if (!target || target->_captureId != id) {
-              return;
-            }
-            if (!frame->data) {
-              [target finishCapture:base::DictValue().Set("capture_id", id)];
-              return;
-            }
-            auto& capture = *frame->data;
-            if (captureSession.length) {
-              capture.metadata.Set("session_id",
-                                   base::SysNSStringToUTF8(captureSession));
-            }
-            const auto& encoded = capture.base64;
-            for (size_t offset = 0; offset < encoded.size();
-                 offset += kCaptureChunkBytes) {
-              auto part = encoded.substr(offset, kCaptureChunkBytes);
-              auto payload =
-                  base::DictValue()
-                      .Set("capture_id", id)
-                      .Set("lease", base::SysNSStringToUTF8(target.lease))
-                      .Set("offset", static_cast<int>(offset))
-                      .Set("done", offset + part.size() == encoded.size())
-                      .Set("base64", std::move(part));
-              if (offset == 0) {
-                payload.Set("metadata", std::move(capture.metadata));
-              }
-              target->_emitEvent.Run({Message::Kind::kEvent, 0,
-                                      "hud.capture.chunk", std::move(payload)});
-            }
-          });
-        });
+        HelperCapture().CaptureFrontWindow(
+            *pid,
+            base::BindOnce(^(
+                magican::os::OsResult<magican::os::WindowCapture> result) {
+              auto frame = base::MakeRefCounted<base::RefCountedData<
+                  magican::os::OsResult<magican::os::WindowCapture>>>(
+                  std::move(result));
+              dispatch_async(dispatch_get_main_queue(), ^{
+                MagicanDesktopSurface* target = weakSelf;
+                if (!target || target->_captureId != id) {
+                  return;
+                }
+                if (!frame->data) {
+                  [target
+                      finishCapture:base::DictValue().Set("capture_id", id)];
+                  return;
+                }
+                auto& capture = *frame->data;
+                if (captureSession.length) {
+                  capture.metadata.Set("session_id",
+                                       base::SysNSStringToUTF8(captureSession));
+                }
+                const auto& encoded = capture.base64;
+                for (size_t offset = 0; offset < encoded.size();
+                     offset += kCaptureChunkBytes) {
+                  auto part = encoded.substr(offset, kCaptureChunkBytes);
+                  auto payload =
+                      base::DictValue()
+                          .Set("capture_id", id)
+                          .Set("lease", base::SysNSStringToUTF8(target.lease))
+                          .Set("offset", static_cast<int>(offset))
+                          .Set("done", offset + part.size() == encoded.size())
+                          .Set("base64", std::move(part));
+                  if (offset == 0) {
+                    payload.Set("metadata", std::move(capture.metadata));
+                  }
+                  target->_emitEvent.Run({Message::Kind::kEvent, 0,
+                                          "hud.capture.chunk",
+                                          std::move(payload)});
+                }
+              });
+            }));
       });
   dispatch_after(dispatch_time(DISPATCH_TIME_NOW, 35 * NSEC_PER_SEC),
                  dispatch_get_main_queue(), ^{
@@ -715,10 +747,8 @@ bool PublishNotchSummary(NSString* command, NSDictionary* args);
   _panel.level = _spec->kind == Kind::kHud && _expanded ? NSNormalWindowLevel
                                                         : _spec->level;
   if (_spec->kind == Kind::kNotify) {
-    _panel.alphaValue = 1;
-    _panel.ignoresMouseEvents = NO;
-  }
-  if (_spec->kind == Kind::kHud || _spec->kind == Kind::kPicker) {
+    (void)magican::helpers::HelperNotifications(_panel).SetVisible(true);
+  } else if (_spec->kind == Kind::kHud || _spec->kind == Kind::kPicker) {
     [_panel makeKeyAndOrderFront:nil];
   } else {
     [_panel orderFrontRegardless];
@@ -741,9 +771,7 @@ bool PublishNotchSummary(NSString* command, NSDictionary* args);
   }
   if (_spec->kind == Kind::kNotify && _committed && !_disposed) {
     [self stopTakingKeys];
-    _panel.ignoresMouseEvents = YES;
-    _panel.alphaValue = 0;
-    [_panel orderFrontRegardless];
+    (void)magican::helpers::HelperNotifications(_panel).SetVisible(false);
   } else {
     [_panel orderOut:nil];
   }

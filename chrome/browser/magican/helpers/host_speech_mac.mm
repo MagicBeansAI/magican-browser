@@ -29,7 +29,7 @@
 #include "base/strings/string_util.h"
 #include "base/strings/stringprintf.h"
 #include "base/strings/utf_string_conversions.h"
-#include "chrome/browser/magican/helpers/speech_executable_mac.h"
+#include "chrome/browser/magican/helpers/speech_audio_mac.h"
 #include "chrome/browser/magican/host/host_route_process.h"
 
 namespace magican::helpers {
@@ -249,11 +249,12 @@ Reply Synthesize(const base::FilePath& executable,
 }
 
 Reply RunOperation(HostSpeechOperation operation, base::File& input, int wake) {
-  NSURL* binary = SpeechExecutable();
-  const auto executable = base::apple::NSURLToFilePath(binary);
+  const auto executable =
+      HelperSpeechAudio().SpeechExecutable().value_or(base::FilePath());
   const bool exists =
       executable.IsAbsolute() &&
-      [NSFileManager.defaultManager isExecutableFileAtPath:binary.path];
+      [NSFileManager.defaultManager
+          isExecutableFileAtPath:base::apple::FilePathToNSURL(executable).path];
   if (operation == HostSpeechOperation::kStatus) {
     return SpeechStatus(executable, exists, wake);
   }

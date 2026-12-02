@@ -33,6 +33,24 @@ Browser shutdown sends `stop` and allows 750 ms for cleanup and exit before
 force-terminating the tracked application. The helper also exits if it stops
 receiving heartbeats.
 
+## Helper permissions
+
+The signed accessory reads its own microphone, Accessibility, and Screen
+Recording grants. The voice bridge reports those reads through
+`helper.permissions`. The speech child reports speech recognition through
+its own status request. The HUD checks Screen Recording before hiding and
+checks again when it captures the previously frontmost process. The voice
+bundle links the microphone request through a helper-only target. The
+authenticated voice handler checks the active lease and duty before it calls
+that target.
+
+The accessory implements the shared OS permission, capture, notification, and
+speech/audio types using its own macOS APIs. The speech adapter locates the
+bundled Swift child and owns the optional Rust audio handle. The existing
+workers launch jobs, enforce leases, and move replies. The Swift child still
+reads its own speech permission and keeps its own recognition and synthesis
+lifetime. Notification presentation stays in the existing AppKit panel.
+
 ## Desktop window checkpoint
 
 Tauri still owns the desktop duties and the gateway continues forwarding to
