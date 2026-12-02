@@ -9,14 +9,25 @@
   // generated_resources.grd. AutomationOverlayAgent::EnsureScript hands it
   // over through setStrings() right after this script runs; until then
   // update() shows nothing.
-  let strings = {states: {}, actions: {}, stepFailed: ''};
+  let strings = {states: {}, actions: {}, stepFailed: '', cursorTag: ''};
+
+  // Driver colours (plans/designs/design-language.html): violet means an
+  // agent is acting, blue means done. They mean the same thing everywhere,
+  // so no brand accent may use them.
+  // TODO(wt/ui-driver-colours): read these from the driver tokens once they
+  // land, instead of repeating the hex values here.
+  const DRIVER = Object.freeze({
+    agent: '#8f72ff',
+    agentDim: 'rgb(143 114 255 / 16%)',
+    done: '#5aa9ff',
+  });
   const terminalStates = new Set(['succeeded', 'failed', 'cancelled']);
 
   const style = new CSSStyleSheet();
   style.replaceSync(`
     :host {
       all: initial;
-      color-scheme: light;
+      color-scheme: light dark;
       direction: ltr;
       font: 13px system-ui, sans-serif;
     }
@@ -26,23 +37,48 @@
       pointer-events: none !important;
     }
     .cursor {
-      width: 17px;
-      height: 21px;
-      filter: drop-shadow(0 0 1px #111);
-      transition: transform 80ms ease-out;
       left: 0;
       top: 0;
+      transition: transform 80ms ease-out;
     }
+    .cursor svg {
+      display: block;
+      width: 17px;
+      height: 21px;
+      filter: drop-shadow(0 1px 2px rgb(0 0 0 / 35%));
+    }
+    /* Agent cursors always carry a name tag (design: Cursors & marks). */
+    .tag {
+      position: absolute;
+      left: 14px;
+      top: 16px;
+      padding: 4px 7px;
+      border-radius: 999px;
+      background: ${DRIVER.agent};
+      color: #fff;
+      font: 700 10px/1 system-ui, sans-serif;
+      white-space: nowrap;
+      box-shadow: 0 1px 3px rgb(0 0 0 / 25%);
+    }
+    .tag:empty { display: none; }
+    /* Marks the target only: no full-page dim, the page stays readable. */
     .spotlight {
-      border: 2px solid #6558df;
+      border: 2px solid ${DRIVER.agent};
       border-radius: 7px;
-      box-shadow: 0 0 0 4px #6558df3b, 0 0 0 200vmax #0002;
+      box-shadow: 0 0 0 4px ${DRIVER.agentDim};
       box-sizing: border-box;
       min-height: 20px;
       min-width: 20px;
     }
-    .spotlight[data-phase="complete"] { border-color: #138446; }
-    .spotlight[data-phase="failed"] { border-color: #c93636; }
+    .spotlight[data-phase="complete"] {
+      border-color: ${DRIVER.done};
+      box-shadow: 0 0 0 4px rgb(90 169 255 / 15%);
+    }
+    /* Failure is a paper error, not a driver colour. */
+    .spotlight[data-phase="failed"] {
+      border-color: #c93636;
+      box-shadow: none;
+    }
     .panel {
       bottom: 20px;
       right: 20px;
@@ -57,6 +93,14 @@
       border: 1px solid #dcd8f5;
       border-radius: 12px;
       box-shadow: 0 4px 18px #21174933;
+    }
+    @media (prefers-color-scheme: dark) {
+      .panel {
+        background: #1f1c2b;
+        color: #ecebf4;
+        border-color: #3a3550;
+        box-shadow: 0 4px 18px rgb(0 0 0 / 45%);
+      }
     }
     @media (prefers-reduced-motion: reduce) {
       .cursor { transition: none; }
@@ -88,17 +132,24 @@
     const root = host.attachShadow({mode: 'closed'});
     root.adoptedStyleSheets = [style];
 
-    const cursor = document.createElementNS('http://www.w3.org/2000/svg', 'svg');
-    cursor.classList.add('cursor');
-    cursor.setAttribute('viewBox', '0 0 24 24');
+    const cursor = document.createElement('div');
+    cursor.className = 'cursor';
     cursor.setAttribute('aria-hidden', 'true');
+    const arrow = document.createElementNS('http://www.w3.org/2000/svg', 'svg');
+    arrow.setAttribute('viewBox', '0 0 24 24');
     const pointer = document.createElementNS('http://www.w3.org/2000/svg', 'path');
     pointer.setAttribute(
         'd', 'M3.8 5.4 Q3.2 3.2 5.4 3.8 L15.5 5.4 Q17.7 5.8 16 7.4 ' +
             'L11.2 11.3 L8 17 Q6.8 19 6.2 16.8 Z');
-    pointer.setAttribute('fill', '#29233d');
+    pointer.setAttribute('fill', DRIVER.agent);
     pointer.setAttribute('stroke', 'white');
-    cursor.append(pointer);
+    pointer.setAttribute('stroke-width', '1.5');
+    pointer.setAttribute('stroke-linejoin', 'round');
+    arrow.append(pointer);
+    const tag = document.createElement('span');
+    tag.className = 'tag';
+    tag.textContent = strings.cursorTag;
+    cursor.append(arrow, tag);
 
     const spotlight = document.createElement('div');
     spotlight.className = 'spotlight';
@@ -109,7 +160,7 @@
     status.setAttribute('role', 'status');
     panel.append(status);
     root.append(spotlight, cursor, panel);
-    view = {host, cursor, spotlight, status};
+    view = {host, cursor, tag, spotlight, status};
     hideEffects();
     document.documentElement.append(host);
     return view;
@@ -136,7 +187,11 @@
       states: {...next?.states},
       actions: {...next?.actions},
       stepFailed: String(next?.stepFailed ?? ''),
+      cursorTag: String(next?.cursorTag ?? ''),
     };
+    if (view) {
+      view.tag.textContent = strings.cursorTag;
+    }
   }
 
   function update(nextState, showEffects) {

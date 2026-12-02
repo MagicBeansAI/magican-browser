@@ -138,6 +138,8 @@ std::string OverlayStringsJson() {
   strings.Set("actions", std::move(actions));
   strings.Set("stepFailed",
               l10n_util::GetStringUTF8(IDS_MAGICAN_OVERLAY_STEP_FAILED));
+  strings.Set("cursorTag",
+              l10n_util::GetStringUTF8(IDS_MAGICAN_OVERLAY_CURSOR_TAG));
   return base::WriteJson(strings).value_or("{}");
 }
 

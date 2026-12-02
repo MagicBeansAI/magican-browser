@@ -754,6 +754,9 @@ are declared in tools/grit/grit_args.gni.
         <message name="IDS_MAGICAN_OVERLAY_STEP_FAILED" desc="Status in the page overlay when one browser step of a Magican run (a click, typing, scrolling) did not work. Magican is the product name and is not translated.">
           Magican couldn’t do that step
         </message>
+        <message name="IDS_MAGICAN_OVERLAY_CURSOR_TAG" desc="Name tag next to the violet pointer that Magican moves on a web page, so the user can tell it from their own pointer. Magican is the product name and is not translated.">
+          Magican
+        </message>
         <message name="IDS_MAGICAN_OVERLAY_ACTION_POINTER" desc="Status in the page overlay while Magican uses the mouse pointer in the tab. Magican is the product name and is not translated.">
           Magican is using the pointer
         </message>
