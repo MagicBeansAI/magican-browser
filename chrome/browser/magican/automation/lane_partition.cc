@@ -10,6 +10,7 @@
 #include "base/location.h"
 #include "base/memory/weak_ptr.h"
 #include "base/task/single_thread_task_runner.h"
+#include "base/time/time.h"
 #include "chrome/browser/magican/automation/tabless_policy.h"
 #include "components/tabs/public/tab_interface.h"
 #include "content/public/browser/navigation_handle.h"
@@ -41,13 +42,26 @@ class LaneEscapedPopup
 
 WEB_CONTENTS_USER_DATA_KEY_IMPL(LaneEscapedPopup);
 
-void CloseEscapedPopup(base::WeakPtr<content::WebContents> contents) {
+// A blank window whose load was cancelled before its tab existed is closed
+// once it has one; a few short retries cover the insertion.
+constexpr int kCloseAttempts = 10;
+constexpr base::TimeDelta kCloseRetry = base::Milliseconds(100);
+
+void CloseEscapedPopup(base::WeakPtr<content::WebContents> contents,
+                       int attempts_left) {
   if (!contents) {
     return;
   }
   if (tabs::TabInterface* tab =
           tabs::TabInterface::MaybeGetFromContents(contents.get())) {
     tab->Close();
+    return;
+  }
+  if (attempts_left > 0) {
+    base::SingleThreadTaskRunner::GetCurrentDefault()->PostDelayedTask(
+        FROM_HERE,
+        base::BindOnce(&CloseEscapedPopup, contents, attempts_left - 1),
+        kCloseRetry);
   }
 }
 
@@ -78,7 +92,8 @@ class LanePopupNavigationThrottle : public content::NavigationThrottle {
     base::SingleThreadTaskRunner::GetCurrentDefault()->PostTask(
         FROM_HERE,
         base::BindOnce(&CloseEscapedPopup,
-                       navigation_handle()->GetWebContents()->GetWeakPtr()));
+                       navigation_handle()->GetWebContents()->GetWeakPtr(),
+                       kCloseAttempts));
     return CANCEL_AND_IGNORE;
   }
 };
