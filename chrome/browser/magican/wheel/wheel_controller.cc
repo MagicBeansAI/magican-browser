@@ -157,6 +157,8 @@ void WheelController::OnLaneRevoked(const std::string& lane) {
 void WheelController::OnLaneRunOpened(const std::string& lane) {
   Run& run = runs_[lane];
   run.RetireExecution();
+  // Regrant opens a new browser run. The daemon may reuse its execution ID.
+  run.retired_executions.clear();
   run.epoch = ++run_epoch_;
   RefreshLane(lane);
 }
