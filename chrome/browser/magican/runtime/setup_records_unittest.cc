@@ -241,6 +241,34 @@ TEST(MagicanSetupRecords, MarkOnboardingIncompleteOnDisk) {
   EXPECT_FALSE(MarkOnboardingIncomplete(dir.GetPath(), "nope").has_value());
 }
 
+// The check setup runs before anything changes writes nothing; the write
+// that follows stores the text it returned.
+TEST(MagicanSetupRecords, OnboardingMarkedIncompleteWritesNothing) {
+  base::ScopedTempDir dir;
+  ASSERT_TRUE(dir.CreateUniqueTempDir());
+  const base::FilePath path =
+      dir.GetPath().AppendASCII("config/onboarding.json");
+  base::expected<std::string, std::string> next =
+      OnboardingMarkedIncomplete(dir.GetPath(), "http://127.0.0.1:3002/");
+  ASSERT_TRUE(next.has_value()) << next.error();
+  EXPECT_FALSE(base::PathExists(path));
+  EXPECT_EQ(*Dict(*next).FindString("engine_origin"), "http://127.0.0.1:3002");
+
+  ASSERT_TRUE(base::CreateDirectory(path.DirName()));
+  ASSERT_TRUE(base::WriteFile(path, "{not json"));
+  EXPECT_EQ(OnboardingMarkedIncomplete(dir.GetPath(), "http://127.0.0.1:3002/")
+                .error(),
+            "Failed to parse onboarding choices");
+  std::string unchanged;
+  ASSERT_TRUE(base::ReadFileToString(path, &unchanged));
+  EXPECT_EQ(unchanged, "{not json");
+
+  ASSERT_TRUE(WriteOnboardingState(dir.GetPath(), *next).has_value());
+  std::string written;
+  ASSERT_TRUE(base::ReadFileToString(path, &written));
+  EXPECT_EQ(written, *next);
+}
+
 TEST(MagicanSetupRecords, SnapshotOfWhatAlreadyExists) {
   base::ScopedTempDir dir;
   ASSERT_TRUE(dir.CreateUniqueTempDir());
