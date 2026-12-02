@@ -1,0 +1,249 @@
+// Copyright 2026 The Chromium Authors
+// Use of this source code is governed by a BSD-style license that can be
+// found in the LICENSE file.
+
+#ifndef CHROME_BROWSER_MAGICAN_AUTOMATION_TABLESS_LANES_H_
+#define CHROME_BROWSER_MAGICAN_AUTOMATION_TABLESS_LANES_H_
+
+#include <array>
+#include <map>
+#include <memory>
+#include <optional>
+#include <string>
+#include <vector>
+
+#include "base/functional/callback_helpers.h"
+#include "base/memory/raw_ptr.h"
+#include "base/memory/weak_ptr.h"
+#include "base/memory_coordinator/memory_consumer.h"
+#include "base/timer/timer.h"
+#include "base/types/expected.h"
+#include "base/values.h"
+#include "chrome/browser/magican/automation/automation_session.h"
+#include "chrome/browser/magican/automation/tab_key.h"
+#include "chrome/browser/magican/automation/tabless_policy.h"
+#include "content/public/browser/javascript_dialog_manager.h"
+#include "content/public/browser/web_contents_delegate.h"
+#include "ui/gfx/geometry/size.h"
+
+class GURL;
+class Profile;
+
+namespace content {
+class RenderFrameHost;
+class StoragePartitionConfig;
+class WebContents;
+}  // namespace content
+
+namespace magican::automation {
+
+class BrowserAutomationHost;
+
+// Offscreen lane targets (contract v1.3, P5-headless (a),
+// plans/work/out/design-C1impl-p5-tabless.md). Owns each tab-less
+// WebContents under a negative TabKey, its delegate, the lane's in-memory
+// partition slot and the lane's timers. LaneRegistry stays the authority
+// for ownership: the store only knows which lane and slot a contents was
+// made for. Owned by BrowserAutomationHost. UI thread.
+class TablessLaneStore : public content::WebContentsDelegate,
+                         public base::PassiveMemoryConsumer {
+ public:
+  explicit TablessLaneStore(BrowserAutomationHost* host);
+  TablessLaneStore(const TablessLaneStore&) = delete;
+  TablessLaneStore& operator=(const TablessLaneStore&) = delete;
+  ~TablessLaneStore() override;
+
+  // Lanes.
+  // Reserves the lane's slot (idempotent), clears a reclaim, cancels its
+  // orphan timer and arms its idle timer when no scoped connection is up.
+  AutomationHost::TablessGrant GrantLane(const std::string& lane);
+  // From the first tab-less grant until the run ends. A reclaimed lane
+  // stays tab-less (its createTarget is refused) until it ends or is
+  // granted again.
+  bool IsTablessLane(const std::string& lane) const;
+  // Revoke, or no Magician control connection: reclaim after
+  // tabless::kOrphanGrace unless GrantLane or a control connection comes
+  // first.
+  void StartOrphanTimer(const std::string& lane);
+  void OnControlConnectionChanged(bool connected);
+  void OnLaneConnectionsChanged(const std::string& lane, int live);
+  // Magician's closeLane ended the run: the lane's remaining tab-less
+  // targets close and its slot drains, then is wiped.
+  void EndLane(const std::string& lane);
+  // The automation profile is going away: every target is destroyed now.
+  void OnProfileWillBeDestroyed();
+
+  // Targets.
+  base::expected<TabKey, AutomationHost::TablessCreateError> Create(
+      const std::string& lane,
+      const GURL& url,
+      gfx::Size size);
+  // Null for an unknown key or a target that is closing.
+  content::WebContents* Contents(TabKey key) const;
+  std::optional<TabKey> KeyOf(const content::WebContents* contents) const;
+  // The frame's document lives in the slot the key's lane holds.
+  bool InLaneSlot(TabKey key, content::RenderFrameHost* frame) const;
+  // Live (not closing) targets, ascending by key.
+  std::vector<TabKey> LiveKeys() const;
+  // Destroys the target soon. False when it is unknown or already closing.
+  bool Close(TabKey key);
+  // While a client is attached the page renders and reports itself visible
+  // (D1, the same as tab capture); detached it is hidden.
+  void SetAttached(TabKey key, bool attached);
+  // Promotion: hands the contents to a tab strip. Its slot stays pinned
+  // until that tab closes. Null when the key is not a live target.
+  std::unique_ptr<content::WebContents> TakeForPromotion(TabKey key);
+  // Magican.listTablessTargets' `lanes`.
+  base::ListValue List() const;
+
+  // content::WebContentsDelegate:
+  content::WebContents* OpenURLFromTab(
+      content::WebContents* source,
+      const content::OpenURLParams& params,
+      base::OnceCallback<void(content::NavigationHandle&)>
+          navigation_handle_callback) override;
+  content::WebContents* AddNewContents(
+      content::WebContents* source,
+      std::unique_ptr<content::WebContents> new_contents,
+      const GURL& target_url,
+      WindowOpenDisposition disposition,
+      const blink::mojom::WindowFeatures& window_features,
+      bool user_gesture,
+      bool* was_blocked) override;
+  void CloseContents(content::WebContents* source) override;
+  void CanDownload(const GURL& url,
+                   const std::string& request_method,
+                   base::OnceCallback<void(bool)> callback) override;
+  bool CanEnterFullscreenModeForTab(
+      content::RenderFrameHost* requesting_frame) override;
+  content::JavaScriptDialogManager* GetJavaScriptDialogManager(
+      content::WebContents* source) override;
+
+ private:
+  friend class TablessLanesBrowserTest;
+
+  // Dialogs wait for Page.handleJavaScriptDialog; after
+  // tabless::kDialogTimeout they are dismissed (OK for alert, cancel for
+  // confirm and prompt). beforeunload always proceeds: there is no user to
+  // ask.
+  class DialogManager : public content::JavaScriptDialogManager {
+   public:
+    DialogManager();
+    DialogManager(const DialogManager&) = delete;
+    DialogManager& operator=(const DialogManager&) = delete;
+    ~DialogManager() override;
+
+    void RunJavaScriptDialog(content::WebContents* web_contents,
+                             content::RenderFrameHost* render_frame_host,
+                             content::JavaScriptDialogType dialog_type,
+                             const std::u16string& message_text,
+                             const std::u16string& default_prompt_text,
+                             DialogClosedCallback callback,
+                             bool* did_suppress_message) override;
+    void RunBeforeUnloadDialog(content::WebContents* web_contents,
+                               content::RenderFrameHost* render_frame_host,
+                               bool is_reload,
+                               DialogClosedCallback callback) override;
+    bool HandleJavaScriptDialog(content::WebContents* web_contents,
+                                bool accept,
+                                const std::u16string* prompt_override) override;
+    void CancelDialogs(content::WebContents* web_contents,
+                       bool reset_state) override;
+
+   private:
+    struct Pending {
+      Pending();
+      Pending(Pending&&);
+      Pending& operator=(Pending&&);
+      ~Pending();
+
+      DialogClosedCallback callback;
+      bool is_alert = false;
+      std::unique_ptr<base::OneShotTimer> timer;
+    };
+    void Close(content::WebContents* web_contents,
+               bool accept,
+               const std::u16string& input);
+    void Expire(content::WebContents* web_contents);
+
+    std::map<content::WebContents*, Pending> pending_;
+    base::WeakPtrFactory<DialogManager> weak_factory_{this};
+  };
+
+  struct Entry {
+    Entry();
+    Entry(Entry&&);
+    Entry& operator=(Entry&&);
+    ~Entry();
+
+    std::string lane;
+    int slot = 0;
+    std::unique_ptr<content::WebContents> contents;
+    gfx::Size size;
+    // Held while a client is attached (D1).
+    base::ScopedClosureRunner capture;
+    bool closing = false;
+  };
+
+  struct LaneState {
+    LaneState();
+    ~LaneState();
+
+    // The slot went back to the pool: createTarget is refused until the
+    // lane is granted again or its run ends.
+    bool reclaimed = false;
+    base::OneShotTimer orphan;
+    base::OneShotTimer idle;
+  };
+
+  // A promoted target: its tab still uses the slot.
+  class PromotedWatcher;
+
+  // base::PassiveMemoryConsumer:
+  void OnUpdateMemoryLimit() override;
+
+  tabless::Pressure CurrentPressure() const;
+  Profile* GetProfile() const;
+  content::StoragePartitionConfig ConfigFor(Profile* profile, int slot) const;
+  LaneState* FindLane(const std::string& lane);
+  const LaneState* FindLane(const std::string& lane) const;
+  size_t LiveCount(const std::string& lane) const;
+  // Takes a new contents into the store as a target of `lane` in `slot`.
+  TabKey Adopt(const std::string& lane,
+               int slot,
+               std::unique_ptr<content::WebContents> contents,
+               gfx::Size size);
+  void Destroy(TabKey key);
+  // Closes the lane's live targets, hands its slot back to drain, sends
+  // Magican.tablessReclaimed and leaves the lane reclaimed.
+  void Reclaim(const std::string& lane, tabless::ReclaimReason reason);
+  void ReclaimForMemory();
+  void EscalateMemoryReclaim();
+  // A slot's user (a target or a promoted tab) went away.
+  void ReleaseSlotUse(int slot);
+  void MaybeWipe(int slot);
+  void WipeSlot(int slot);
+  void OnSlotDataCleared(int slot);
+  void OnPromotedGone(PromotedWatcher* watcher);
+
+  const raw_ptr<BrowserAutomationHost> host_;
+  tabless::SlotPool pool_;
+  // Targets and promoted tabs still using each slot.
+  std::array<int, tabless::kMaxLanes> slot_users_{};
+  // A wipe is in flight: the slot is not wiped twice.
+  std::array<bool, tabless::kMaxLanes> wiping_{};
+  bool shutting_down_ = false;
+  bool profile_gone_ = false;
+  std::map<TabKey, Entry> entries_;
+  std::map<std::string, std::unique_ptr<LaneState>> lanes_;
+  std::vector<std::unique_ptr<PromotedWatcher>> promoted_;
+  TabKey next_key_ = -1;
+  DialogManager dialogs_;
+  base::OneShotTimer memory_escalation_;
+  std::optional<base::MemoryConsumerRegistration> memory_registration_;
+  base::WeakPtrFactory<TablessLaneStore> weak_factory_{this};
+};
+
+}  // namespace magican::automation
+
+#endif  // CHROME_BROWSER_MAGICAN_AUTOMATION_TABLESS_LANES_H_

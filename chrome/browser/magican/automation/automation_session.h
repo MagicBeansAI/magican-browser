@@ -33,6 +33,7 @@
 #include "chrome/browser/magican/automation/surface_title.h"
 #include "chrome/browser/magican/automation/world_guard.h"
 #include "chrome/browser/magican/common/contextual_assist_target.h"
+#include "ui/gfx/geometry/size.h"
 
 namespace magican::automation {
 
@@ -249,6 +250,40 @@ class AutomationHost {
   virtual void OnScopedSessionOpened(AutomationSession* session);
   virtual void OnScopedSessionClosed(AutomationSession* session);
   virtual bool AcceptsLaneStatus(const LaneStatus& status) const;
+
+  // Tab-less lanes (contract v1.3, P5-headless (a)). The defaults: none.
+  // Whether this browser serves them at all. The session adds the verified
+  // peer and Edge checks before advertising or granting.
+  virtual bool TablessAvailable() const;
+  enum class TablessGrant {
+    kOk,
+    // Every slot is held, or memory pressure refuses new lanes: -32009.
+    kNoCapacity,
+    kUnavailable,
+  };
+  // A grant of a tab-less lane: reserves its partition slot (idempotent)
+  // and cancels a pending orphan reclaim. Called before the token is minted.
+  virtual TablessGrant GrantTablessLane(const std::string& lane);
+  // The lane's run is tab-less: its createTarget opens offscreen targets.
+  virtual bool IsTablessLane(const std::string& lane) const;
+  enum class TablessCreateError {
+    // The lane's target cap or memory pressure: -32009.
+    kCapacity,
+    kUnavailable,
+  };
+  // An offscreen target for `lane`, `url` already past url_policy, `size`
+  // already clamped (tabless_policy.h ClampSize).
+  virtual base::expected<TabTarget, TablessCreateError> CreateTablessTarget(
+      const std::string& lane,
+      const std::string& url,
+      gfx::Size size);
+  // Magican.promoteTarget. The error is a fixed text for -32602.
+  virtual base::expected<TabTarget, std::string> PromoteTarget(
+      const std::string& lane,
+      std::string_view target_id,
+      bool focus);
+  // Magican.listTablessTargets' `lanes`.
+  virtual base::ListValue ListTablessTargets();
 };
 
 // The protocol side of one browser.sock connection: the Magican.hello
@@ -301,6 +336,11 @@ class AutomationSession : public TabChannelClient, public LaneTraceSink {
   // keeps what it sent or reports the action as not delivered (contract v1
   // §9.3; swap-codex-P1signals-r2 #5, swap-X3-C2-followups-r2).
   bool SendControlEvent(std::string_view method, const base::DictValue& params);
+
+  // Contract v1.3: a tab-less target became a tab. The same WebContents
+  // and DevTools target, so attachments stay; only the browser-side key
+  // changes. Prepared native actions on the old key are dropped.
+  void OnTabRekeyed(TabKey from, TabKey to);
 
   // TabChannelClient:
   void OnTabMessage(TabChannel* channel, std::string_view message) override;
@@ -437,6 +477,9 @@ class AutomationSession : public TabChannelClient, public LaneTraceSink {
   void BindTab(int id, const base::DictValue& params);
   // Contract v1 §4.8.
   void ObserveLane(int id, const base::DictValue& params);
+  // Contract v1.3, control only.
+  void PromoteTarget(int id, const base::DictValue& params);
+  void ListTablessTargets(int id);
   void HandleNativeRead(int id, const base::DictValue& params);
   void PrepareNativeScroll(int id, const base::DictValue& params);
   void ScrollNative(int id, const base::DictValue& params);

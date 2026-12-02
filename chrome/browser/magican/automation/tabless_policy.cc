@@ -1,0 +1,124 @@
+// Copyright 2026 The Chromium Authors
+// Use of this source code is governed by a BSD-style license that can be
+// found in the LICENSE file.
+
+#include "chrome/browser/magican/automation/tabless_policy.h"
+
+#include <algorithm>
+
+#include "base/check_op.h"
+#include "base/notreached.h"
+#include "base/strings/string_number_conversions.h"
+
+namespace magican::automation::tabless {
+
+BASE_FEATURE(kMagicanTablessLanes,
+             "MagicanTablessLanes",
+             base::FEATURE_DISABLED_BY_DEFAULT);
+
+namespace {
+
+int ClampOrDefault(std::optional<int> value, int fallback, int lo, int hi) {
+  if (!value || *value <= 0) {
+    return fallback;
+  }
+  return std::clamp(*value, lo, hi);
+}
+
+}  // namespace
+
+gfx::Size ClampSize(std::optional<int> width, std::optional<int> height) {
+  return gfx::Size(
+      ClampOrDefault(width, kDefaultWidth, kMinWidth, kMaxWidth),
+      ClampOrDefault(height, kDefaultHeight, kMinHeight, kMaxHeight));
+}
+
+std::string PartitionName(int slot) {
+  return "slot" + base::NumberToString(slot);
+}
+
+std::string_view ReclaimReasonName(ReclaimReason reason) {
+  switch (reason) {
+    case ReclaimReason::kIdle:
+      return "idle";
+    case ReclaimReason::kOrphaned:
+      return "orphaned";
+    case ReclaimReason::kMemory:
+      return "memory";
+    case ReclaimReason::kLimit:
+      return "limit";
+  }
+  NOTREACHED();
+}
+
+std::optional<std::string> BusiestLane(
+    const std::map<std::string, size_t>& targets) {
+  std::optional<std::string> busiest;
+  size_t most = 0;
+  // std::map iterates in name order, so the first maximum is the smallest
+  // name.
+  for (const auto& [lane, count] : targets) {
+    if (!busiest || count > most) {
+      busiest = lane;
+      most = count;
+    }
+  }
+  return busiest;
+}
+
+SlotPool::SlotPool(size_t size) : states_(size, State::kFree) {}
+
+SlotPool::~SlotPool() = default;
+
+std::optional<int> SlotPool::Reserve(const std::string& lane) {
+  if (std::optional<int> held = SlotOf(lane)) {
+    return held;
+  }
+  for (size_t i = 0; i < states_.size(); ++i) {
+    if (states_[i] == State::kFree) {
+      states_[i] = State::kHeld;
+      lanes_[lane] = static_cast<int>(i);
+      return static_cast<int>(i);
+    }
+  }
+  return std::nullopt;
+}
+
+std::optional<int> SlotPool::SlotOf(const std::string& lane) const {
+  auto it = lanes_.find(lane);
+  if (it == lanes_.end()) {
+    return std::nullopt;
+  }
+  return it->second;
+}
+
+std::optional<int> SlotPool::Release(const std::string& lane) {
+  auto it = lanes_.find(lane);
+  if (it == lanes_.end()) {
+    return std::nullopt;
+  }
+  const int slot = it->second;
+  lanes_.erase(it);
+  DCHECK_EQ(states_[slot], State::kHeld);
+  states_[slot] = State::kDraining;
+  return slot;
+}
+
+void SlotPool::FinishWipe(int slot, bool ok) {
+  if (slot < 0 || static_cast<size_t>(slot) >= states_.size() ||
+      states_[slot] != State::kDraining) {
+    return;
+  }
+  states_[slot] = ok ? State::kFree : State::kRetired;
+}
+
+bool SlotPool::IsDraining(int slot) const {
+  return slot >= 0 && static_cast<size_t>(slot) < states_.size() &&
+         states_[slot] == State::kDraining;
+}
+
+size_t SlotPool::FreeCount() const {
+  return static_cast<size_t>(std::ranges::count(states_, State::kFree));
+}
+
+}  // namespace magican::automation::tabless

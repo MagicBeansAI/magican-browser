@@ -23,6 +23,9 @@ inline constexpr int kErrorNativeReadBusy = -32005;
 // -32006 is reserved for Wheel refusal.
 inline constexpr int kErrorNativeDocumentChanged = -32007;
 inline constexpr int kErrorNativeControlUnavailable = -32008;
+// Contract v1.3 (P5-headless (a)): no tab-less slot or target is left, or
+// memory pressure refuses new tab-less work.
+inline constexpr int kErrorTablessCapacity = -32009;
 inline constexpr int kErrorMethodNotAllowed = -32601;  // Contract §Scope.
 
 // The Wheel refusal uses its own v1.2 code.
@@ -66,6 +69,9 @@ enum class BrowserLevelAction {
   kMoveTabs,
   kSetTabsPinned,
   kBookmarkTabs,
+  // Contract v1.3 (P5-headless (a)): signed Magician control connection only.
+  kPromoteTarget,       // Magican.promoteTarget.
+  kListTablessTargets,  // Magican.listTablessTargets.
   kGetVersion,        // T1: static answer.
   kNoop,              // T2: answered with {}.
   kGetTargets,        // T3.

@@ -38,6 +38,8 @@ source_set("core") {
     "snapshot_structure.h",
     "surface_title.cc",
     "surface_title.h",
+    "tabless_policy.cc",
+    "tabless_policy.h",
     "url_policy.cc",
     "url_policy.h",
     "user_input.cc",
@@ -90,6 +92,7 @@ source_set("unit_tests") {
     "nul_framing_unittest.cc",
     "snapshot_structure_unittest.cc",
     "surface_title_unittest.cc",
+    "tabless_policy_unittest.cc",
     "url_policy_unittest.cc",
     "user_input_unittest.cc",
     "world_guard_unittest.cc",
@@ -128,6 +131,8 @@ source_set("automation") {
     "rendering_probe.h",
     "tab_attachment.cc",
     "tab_attachment.h",
+    "tabless_lanes.cc",
+    "tabless_lanes.h",
   ]
   if (is_posix) {
     sources += [
@@ -159,6 +164,7 @@ source_set("automation") {
     "//chrome/app:generated_resources",
     "//chrome/browser:browser_process",
     "//chrome/browser/bookmarks",
+    "//chrome/browser/headless",
     "//chrome/browser/lifetime:termination_notification",
     "//chrome/browser/magican/bind_ticket",
     "//chrome/browser/magican/overlay:lane_observer",
@@ -191,6 +197,7 @@ source_set("automation") {
     "//content/public/browser",
     "//content/public/common",
     "//mojo/public/cpp/bindings",
+    "//services/network/public/mojom",
     "//third_party/blink/public/common:headers",
     "//ui/base",
     "//ui/base/mojom:ui_base_types",
@@ -205,12 +212,16 @@ source_set("automation") {
 source_set("browser_tests") {
   testonly = true
   defines = [ "HAS_OUT_OF_PROC_TEST_RUNNER" ]
-  sources = [ "late_popup_browsertest.cc" ]
+  sources = [
+    "late_popup_browsertest.cc",
+    "tabless_lanes_browsertest.cc",
+  ]
   deps = [
     ":automation",
     "//base",
     "//base/test:test_support",
     "//chrome/browser/profiles:profile",
+    "//chrome/browser/sessions",
     "//chrome/browser/tab_list",
     "//chrome/browser/ui/browser_window",
     "//chrome/browser/ui/browser_window:create_browser_window",
