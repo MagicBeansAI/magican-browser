@@ -409,11 +409,14 @@ base::expected<ContainerStatus, std::string> InspectContainer(
 namespace {
 
 // Where a published port is bound, as the container's record says.
-enum class BindingHost { kLoopback, kEveryInterface, kOther };
+enum class BindingHost { kLoopback, kIPv6Loopback, kEveryInterface, kOther };
 
 BindingHost BindingHostOf(std::string_view host) {
   if (host == "127.0.0.1") {
     return BindingHost::kLoopback;
+  }
+  if (host == "::1") {
+    return BindingHost::kIPv6Loopback;
   }
   if (host.empty() || host == "0.0.0.0") {
     return BindingHost::kEveryInterface;
@@ -450,7 +453,8 @@ bool Serves(const PortBinding& binding, const ContainerPublish& publish) {
   }
   return publish.address == PublishAddress::kAllInterfaces
              ? binding.host == BindingHost::kEveryInterface
-             : binding.host != BindingHost::kOther;
+             : binding.host == BindingHost::kLoopback ||
+                   binding.host == BindingHost::kEveryInterface;
 }
 
 PublishedPorts Cover(base::span<const PortBinding> bindings,
@@ -468,24 +472,39 @@ PublishedPorts Cover(base::span<const PortBinding> bindings,
   return PublishedPorts::kCovered;
 }
 
-}  // namespace
-
-std::vector<std::string> PublishedPortsArgs(ContainerTool tool,
-                                            std::string_view name) {
-  if (tool == ContainerTool::kDocker) {
-    return {"inspect", "--format", "{{json .NetworkSettings.Ports}}",
-            std::string(name)};
+PublishedPortsRecord RecordOf(base::span<const PortBinding> bindings,
+                              base::span<const ContainerPublish> expected) {
+  PublishedPortsRecord record;
+  record.state = Cover(bindings, expected);
+  record.exposed_on_network =
+      std::ranges::any_of(bindings, [](const PortBinding& binding) {
+        return binding.host == BindingHost::kEveryInterface ||
+               binding.host == BindingHost::kOther;
+      });
+  if (record.state != PublishedPorts::kCovered) {
+    return record;
   }
-  return {"inspect", std::string(name)};
+  for (const ContainerPublish& publish : expected) {
+    if (publish.host_port == 0 ||
+        publish.address != PublishAddress::kLoopback) {
+      continue;
+    }
+    if (!std::ranges::any_of(bindings, [&publish](const PortBinding& binding) {
+          return binding.host == BindingHost::kLoopback &&
+                 Serves(binding, publish);
+        })) {
+      record.wildcard_only_ports.push_back(publish.host_port);
+    }
+  }
+  return record;
 }
 
-PublishedPorts ParseDockerPublishedPorts(
-    std::string_view out,
-    base::span<const ContainerPublish> expected) {
+// Docker's {{json .NetworkSettings.Ports}}, or none when it is not a dict.
+std::optional<std::vector<PortBinding>> DockerBindings(std::string_view out) {
   const std::optional<base::Value> json =
       base::JSONReader::Read(out, base::JSON_PARSE_RFC);
   if (!json || !json->is_dict()) {
-    return PublishedPorts::kUnreadable;
+    return std::nullopt;
   }
   std::vector<PortBinding> bindings;
   for (const auto [key, value] : json->GetDict()) {
@@ -516,30 +535,29 @@ PublishedPorts ParseDockerPublishedPorts(
                           .host = BindingHostOf(*host_ip)});
     }
   }
-  return Cover(bindings, expected);
+  return bindings;
 }
 
-PublishedPorts ParseApplePublishedPorts(
-    std::string_view out,
-    base::span<const ContainerPublish> expected) {
+// Apple container's configuration.publishedPorts, or none without it.
+std::optional<std::vector<PortBinding>> AppleBindings(std::string_view out) {
   const std::optional<base::Value> json =
       base::JSONReader::Read(out, base::JSON_PARSE_RFC);
   if (!json) {
-    return PublishedPorts::kUnreadable;
+    return std::nullopt;
   }
   const base::Value* item = &*json;
   if (json->is_list() && !json->GetList().empty()) {
     item = &json->GetList().front();
   }
   if (!item->is_dict()) {
-    return PublishedPorts::kUnreadable;
+    return std::nullopt;
   }
   const base::DictValue* configuration =
       item->GetDict().FindDict("configuration");
   const base::ListValue* published =
       configuration ? configuration->FindList("publishedPorts") : nullptr;
   if (!published) {
-    return PublishedPorts::kUnreadable;
+    return std::nullopt;
   }
   std::vector<PortBinding> bindings;
   for (const base::Value& entry : *published) {
@@ -560,23 +578,69 @@ PublishedPorts ParseApplePublishedPorts(
                         .host = BindingHostOf(host ? std::string_view(*host)
                                                    : std::string_view())});
   }
-  return Cover(bindings, expected);
+  return bindings;
 }
 
-PublishedPorts ReadPublishedPorts(ContainerCli& cli,
-                                  std::string_view name,
-                                  base::span<const ContainerPublish> expected) {
+}  // namespace
+
+PublishedPortsRecord::PublishedPortsRecord() = default;
+PublishedPortsRecord::PublishedPortsRecord(const PublishedPortsRecord&) =
+    default;
+PublishedPortsRecord::PublishedPortsRecord(PublishedPortsRecord&&) = default;
+PublishedPortsRecord& PublishedPortsRecord::operator=(
+    const PublishedPortsRecord&) = default;
+PublishedPortsRecord& PublishedPortsRecord::operator=(PublishedPortsRecord&&) =
+    default;
+PublishedPortsRecord::~PublishedPortsRecord() = default;
+
+std::vector<std::string> PublishedPortsArgs(ContainerTool tool,
+                                            std::string_view name) {
+  if (tool == ContainerTool::kDocker) {
+    return {"inspect", "--format", "{{json .NetworkSettings.Ports}}",
+            std::string(name)};
+  }
+  return {"inspect", std::string(name)};
+}
+
+PublishedPortsRecord ParsePublishedPortsRecord(
+    ContainerTool tool,
+    std::string_view out,
+    base::span<const ContainerPublish> expected) {
+  const std::optional<std::vector<PortBinding>> bindings =
+      tool == ContainerTool::kDocker ? DockerBindings(out) : AppleBindings(out);
+  if (!bindings) {
+    return PublishedPortsRecord();
+  }
+  return RecordOf(*bindings, expected);
+}
+
+PublishedPorts ParseDockerPublishedPorts(
+    std::string_view out,
+    base::span<const ContainerPublish> expected) {
+  return ParsePublishedPortsRecord(ContainerTool::kDocker, out, expected).state;
+}
+
+PublishedPorts ParseApplePublishedPorts(
+    std::string_view out,
+    base::span<const ContainerPublish> expected) {
+  return ParsePublishedPortsRecord(ContainerTool::kAppleContainer, out,
+                                   expected)
+      .state;
+}
+
+PublishedPortsRecord ReadPublishedPorts(
+    ContainerCli& cli,
+    std::string_view name,
+    base::span<const ContainerPublish> expected) {
   if (name.empty()) {
-    return PublishedPorts::kUnreadable;
+    return PublishedPortsRecord();
   }
   const ToolResult result =
       cli.Run(PublishedPortsArgs(cli.tool(), name), kInspectTimeout);
   if (!result.success()) {
-    return PublishedPorts::kUnreadable;
+    return PublishedPortsRecord();
   }
-  return cli.tool() == ContainerTool::kDocker
-             ? ParseDockerPublishedPorts(result.out, expected)
-             : ParseApplePublishedPorts(result.out, expected);
+  return ParsePublishedPortsRecord(cli.tool(), result.out, expected);
 }
 
 ContainerStartResult::ContainerStartResult() = default;
@@ -601,9 +665,9 @@ ContainerStartResult StartContainer(
   switch (*status) {
     case ContainerStatus::kRunning:
       // Running: no start. Its own record must publish the configured ports
-      // (self c1-1530 r1 I1): already_running, or a fixed text. No holder
-      // is looked at and nothing is offered for freeing.
-      return CheckRunningContainerPorts(cli, config);
+      // (self c1-1530 r1 I1): already_running, or a fixed text. Nothing is
+      // offered for freeing.
+      return CheckRunningContainerPorts(cli, config, ports);
     case ContainerStatus::kStopped:
       start = PreflightPorts(cli, config, ports);
       if (start.result.has_value() && !start.already_running) {
@@ -646,7 +710,7 @@ ContainerStartResult PreflightPorts(ContainerCli& cli,
     const base::expected<ContainerStatus, std::string> status =
         InspectContainer(cli, config.container_name);
     if (status.has_value() && *status == ContainerStatus::kRunning) {
-      return CheckRunningContainerPorts(cli, config);
+      return CheckRunningContainerPorts(cli, config, ports);
     }
   }
   // lsof names every holder, and the kernel each one's executable.
@@ -684,14 +748,16 @@ ContainerStartResult PreflightPorts(ContainerCli& cli,
 }
 
 ContainerStartResult CheckRunningContainerPorts(ContainerCli& cli,
-                                                const RuntimeConfig& config) {
+                                                const RuntimeConfig& config,
+                                                PortOps& ports) {
   ContainerStartResult start;
   const std::array<ContainerPublish, 2> publishes =
       ContainerPublishes(config.magician_port, config.magicutor_port);
-  switch (ReadPublishedPorts(cli, config.container_name, publishes)) {
+  const PublishedPortsRecord record =
+      ReadPublishedPorts(cli, config.container_name, publishes);
+  switch (record.state) {
     case PublishedPorts::kCovered:
-      start.already_running = true;
-      return start;
+      break;
     case PublishedPorts::kNotCovered:
       start.result = base::unexpected(std::string(kRunningWithOtherPortsError));
       return start;
@@ -700,7 +766,35 @@ ContainerStartResult CheckRunningContainerPorts(ContainerCli& cli,
           base::unexpected(std::string(kRunningPortsUnreadableError));
       return start;
   }
-  NOTREACHED();
+  // C1, 2 Dec 20:50 (self c1-1530 r2 m2): a loopback publish the record
+  // serves only on every interface (a container from before the loopback
+  // default) also needs 127.0.0.1:<port> itself free. Another socket bound
+  // there exactly would take the browser's traffic.
+  std::vector<ContainerPublish> taken;
+  for (const ContainerPublish& publish : publishes) {
+    if (std::ranges::contains(record.wildcard_only_ports, publish.host_port) &&
+        ports.HeldOnLoopback(publish.host_port)) {
+      taken.push_back(publish);
+    }
+  }
+  if (taken.empty()) {
+    start.already_running = true;
+    start.exposed_on_network = record.exposed_on_network;
+    return start;
+  }
+  // Refused as any other holder: the fixed text with at most that app's
+  // name, the pids to the local log. Nothing is offered for freeing: our
+  // container's forwarder holds the same port, and free_ports signals
+  // nothing while the managed container runs.
+  const PortConflicts conflicts = ports.Check(taken);
+  LogPortHolders(conflicts);
+  const uint16_t port = taken.front().host_port;
+  const auto named = std::ranges::find_if(
+      conflicts,
+      [port](const PortConflict& conflict) { return conflict.port == port; });
+  start.result = base::unexpected(PortInUseError(
+      port, named != conflicts.end() ? ConflictAppName(*named) : std::nullopt));
+  return start;
 }
 
 FreePortsGate FreePortsGateFor(ContainerTool tool,

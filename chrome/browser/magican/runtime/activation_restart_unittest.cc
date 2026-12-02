@@ -108,6 +108,7 @@ class FakePorts : public PortOps {
   std::vector<uint16_t> Free(base::span<const PortConflict> conflicts) override;
   std::optional<uint16_t> FirstInUse(
       base::span<const ContainerPublish> publishes) override;
+  bool HeldOnLoopback(uint16_t port) override;
 
   std::optional<uint16_t> in_use;
   int probes = 0;
@@ -134,6 +135,11 @@ std::optional<uint16_t> FakePorts::FirstInUse(
     base::span<const ContainerPublish> publishes) {
   ++probes;
   return in_use;
+}
+
+bool FakePorts::HeldOnLoopback(uint16_t port) {
+  ADD_FAILURE() << "unexpected loopback probe";
+  return false;
 }
 
 RuntimeConfig Config(bool manage, std::string engine_base_url = "") {

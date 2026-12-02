@@ -403,9 +403,13 @@ void ExecuteContainerSetup(const Context& context,
     switch (status) {
       case ContainerStatus::kRunning: {
         // Its own record must publish the configured ports (C1 15:30, self
-        // c1-1530 r1 I1); otherwise setup fails with the fixed text. No
-        // holder is looked at.
-        ContainerStartResult held = CheckRunningContainerPorts(cli, next);
+        // c1-1530 r1 I1), and a loopback publish it serves only on every
+        // interface needs 127.0.0.1 itself free (C1 20:50, self c1-1530 r2
+        // m2); otherwise setup fails with the fixed text. Nothing is
+        // offered for freeing.
+        SystemPortOps ports;
+        ContainerStartResult held =
+            CheckRunningContainerPorts(cli, next, ports);
         if (!held.result.has_value()) {
           start.error = Fail(emit, std::move(held.result.error()));
           return;

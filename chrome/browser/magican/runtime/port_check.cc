@@ -614,4 +614,12 @@ bool IsLocalPortInUse(uint16_t port, PublishAddress /*address*/) {
   return PublishedPortBindError(port) == EADDRINUSE;
 }
 
+bool SystemPortOps::HeldOnLoopback(uint16_t port) {
+  return IsLoopbackAddressHeld(port);
+}
+
+bool IsLoopbackAddressHeld(uint16_t port) {
+  return BindIPv4Error(INADDR_LOOPBACK, port) == EADDRINUSE;
+}
+
 }  // namespace magican::runtime

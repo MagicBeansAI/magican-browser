@@ -287,6 +287,8 @@ class PortOps {
   // FirstPortInUseWith over IsLocalPortInUse. In process: no child.
   virtual std::optional<uint16_t> FirstInUse(
       base::span<const ContainerPublish> publishes) = 0;
+  // IsLoopbackAddressHeld. In process: no child, no settle.
+  virtual bool HeldOnLoopback(uint16_t port) = 0;
 };
 
 class SystemPortOps : public PortOps {
@@ -295,6 +297,7 @@ class SystemPortOps : public PortOps {
   std::vector<uint16_t> Free(base::span<const PortConflict> conflicts) override;
   std::optional<uint16_t> FirstInUse(
       base::span<const ContainerPublish> publishes) override;
+  bool HeldOnLoopback(uint16_t port) override;
 };
 
 // The binds that test a host port, wherever it is published (C1, 2 Dec
@@ -342,6 +345,15 @@ bool IsPortAvailable(uint16_t port, PublishAddress address);
 // answers as before. Non-blocking calls only (socket, setsockopt, bind,
 // close).
 bool IsLocalPortInUse(uint16_t port, PublishAddress address);
+
+// Whether a socket holds exactly 127.0.0.1:<port> (self c1-1530 r2 m2):
+// the 127.0.0.1 bind alone, with SO_REUSEADDR as above, fails with
+// EADDRINUSE. Beside a listener on 0.0.0.0 or [::] (a managed container
+// published on every interface) that bind works, because in_pcbbind then
+// looks only for the exact address; only a socket bound to 127.0.0.1
+// itself, or a holder of another uid, makes it fail. Any other failure is
+// not "held". Non-blocking calls only.
+bool IsLoopbackAddressHeld(uint16_t port);
 
 }  // namespace magican::runtime
 

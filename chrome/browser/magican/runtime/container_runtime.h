@@ -182,11 +182,41 @@ PublishedPorts ParseApplePublishedPorts(
     std::string_view out,
     base::span<const ContainerPublish> expected);
 
+// What the container's record says, in full.
+struct PublishedPortsRecord {
+  PublishedPortsRecord();
+  PublishedPortsRecord(const PublishedPortsRecord&);
+  PublishedPortsRecord(PublishedPortsRecord&&);
+  PublishedPortsRecord& operator=(const PublishedPortsRecord&);
+  PublishedPortsRecord& operator=(PublishedPortsRecord&&);
+  ~PublishedPortsRecord();
+
+  PublishedPorts state = PublishedPorts::kUnreadable;
+  // Some tcp binding of the record can be reached from other machines: it
+  // is on every interface ("", "0.0.0.0", "::") or on an address that is
+  // not loopback. A container created before the loopback default (C1,
+  // 2 Dec 16:40), by Tauri or an earlier build, is. "::1" is not.
+  bool exposed_on_network = false;
+  // Only when kCovered: the host ports of the kLoopback publishes that the
+  // record serves on every interface and never on 127.0.0.1 itself. A
+  // socket bound to exactly 127.0.0.1:<port> beside such a binding takes
+  // the browser's traffic (self c1-1530 r2 m2).
+  std::vector<uint16_t> wildcard_only_ports;
+};
+
+// ParseDockerPublishedPorts' or ParseApplePublishedPorts' reading of `out`,
+// for `tool`, with the exposure. Unreadable output is a default record.
+PublishedPortsRecord ParsePublishedPortsRecord(
+    ContainerTool tool,
+    std::string_view out,
+    base::span<const ContainerPublish> expected);
+
 // Runs PublishedPortsArgs on the managed container `name` and parses the
 // output in process. kUnreadable for an empty name. Blocking.
-PublishedPorts ReadPublishedPorts(ContainerCli& cli,
-                                  std::string_view name,
-                                  base::span<const ContainerPublish> expected);
+PublishedPortsRecord ReadPublishedPorts(
+    ContainerCli& cli,
+    std::string_view name,
+    base::span<const ContainerPublish> expected);
 
 using ContainerResult = base::expected<void, std::string>;
 
@@ -206,6 +236,9 @@ struct ContainerStartResult {
   // configured ports (CheckRunningContainerPorts), so nothing was started
   // or created: the answer of a running container.
   bool already_running = false;
+  // With already_running: the record is exposed on the network
+  // (PublishedPortsRecord::exposed_on_network).
+  bool exposed_on_network = false;
 };
 
 // CheckRunningContainerPorts' refusals: fixed texts, with nothing of the
@@ -221,7 +254,7 @@ inline constexpr char kRunningPortsUnreadableError[] =
 // C1's strict port rule (2 Dec 12:25 and 15:30; X3 r3 I6; self c1-1530 r1
 // I1):
 // - running: no `start`. CheckRunningContainerPorts: already_running, or a
-//   fixed text; no holder is looked at and nothing is offered for freeing.
+//   fixed text; nothing is offered for freeing.
 // - stopped: PreflightPorts, then `start`, unless already_running.
 // - missing: PreflightPorts, then `create`, which is rt.start (P2-02 slice
 //   4b, container_create.h), unless already_running.
@@ -237,8 +270,8 @@ ContainerStartResult StartContainer(
 // in-process probe (`ports.FirstInUse`, strict at 127.0.0.1, 0.0.0.0 and
 // [::], with the settle): free ports spawn nothing. For a port still held:
 // - a fresh inspect: when the managed container is running by now, its own
-//   record decides (CheckRunningContainerPorts), and no holder is looked
-//   at. That is the only "our own runtime already serving" (C1, 2 Dec
+//   record decides (CheckRunningContainerPorts), and nothing is offered
+//   for freeing. That is the only "our own runtime already serving" (C1, 2 Dec
 //   15:30): no process name, path or forwarder ever makes a holder ours
 //   (self c1-1530 r1 I1, m1).
 // - otherwise lsof (`ports.Check`) names every holder, and the start is
@@ -258,12 +291,21 @@ ContainerStartResult PreflightPorts(ContainerCli& cli,
                                     PortOps& ports);
 
 // The answer for a managed container an inspect found running (self
-// c1-1530 r1 I1): ReadPublishedPorts against ContainerPublishes. kCovered
-// is already_running. kNotCovered is kRunningWithOtherPortsError and
-// kUnreadable kRunningPortsUnreadableError, both without `port_conflict`.
-// No lsof, no holder and no forwarder name is consulted. Blocking.
+// c1-1530 r1 I1, r2 m2): ReadPublishedPorts against ContainerPublishes.
+// kNotCovered is kRunningWithOtherPortsError and kUnreadable
+// kRunningPortsUnreadableError. kCovered is already_running, with
+// exposed_on_network from the record, unless a loopback publish the record
+// serves only on every interface finds 127.0.0.1:<port> itself held
+// (`ports.HeldOnLoopback`, C1 2 Dec 20:50): then the start is refused as
+// for any other holder, PortInUseError with at most that app's name (lsof
+// names it, the pids go to the local log). A record that binds 127.0.0.1
+// itself is not probed: its own forwarder holds that address. None of
+// these sets `port_conflict`: nothing is offered for freeing while the
+// managed container runs, and our forwarder holds the same port. No
+// forwarder name is consulted. Blocking.
 ContainerStartResult CheckRunningContainerPorts(ContainerCli& cli,
-                                                const RuntimeConfig& config);
+                                                const RuntimeConfig& config,
+                                                PortOps& ports);
 
 // free_ports' refusals: fixed texts, and nothing was signalled.
 inline constexpr char kFreePortsWhileRunningError[] =

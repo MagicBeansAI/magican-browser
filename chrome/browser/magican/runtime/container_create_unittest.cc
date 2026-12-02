@@ -492,10 +492,16 @@ class RecordingPorts : public PortOps {
     }
     return conflicts_.front().port;
   }
+  // No other socket holds 127.0.0.1 exactly.
+  bool HeldOnLoopback(uint16_t port) override {
+    loopback_probed.push_back(port);
+    return false;
+  }
 
   int checks = 0;
   int probes = 0;
   std::vector<uint16_t> freed;
+  std::vector<uint16_t> loopback_probed;
 
  private:
   const PortConflicts conflicts_;

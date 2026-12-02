@@ -4,6 +4,7 @@
 
 #include "chrome/browser/magican/runtime/container_runtime.h"
 
+#include <algorithm>
 #include <array>
 #include <deque>
 #include <initializer_list>
@@ -94,15 +95,19 @@ class FakePorts : public PortOps {
   std::vector<uint16_t> Free(base::span<const PortConflict> conflicts) override;
   std::optional<uint16_t> FirstInUse(
       base::span<const ContainerPublish> publishes) override;
+  bool HeldOnLoopback(uint16_t port) override;
 
   // What FirstInUse answers: by default the first conflict's port, as the
   // in-process probe finds a port that Check then reports.
   std::optional<uint16_t> first_in_use;
+  // The ports another socket holds exactly on 127.0.0.1.
+  std::vector<uint16_t> loopback_held;
   int checks = 0;
   int probes = 0;
   std::vector<uint16_t> checked_ports;
   std::vector<uint16_t> probed_ports;
   std::vector<ContainerPublish> probed_publishes;
+  std::vector<uint16_t> loopback_probed;
   std::vector<uint16_t> freed_ports;
 
  private:
@@ -147,6 +152,11 @@ std::vector<uint16_t> FakePorts::Free(
     freed_ports.push_back(conflict.port);
   }
   return still_blocked_;
+}
+
+bool FakePorts::HeldOnLoopback(uint16_t port) {
+  loopback_probed.push_back(port);
+  return std::ranges::contains(loopback_held, port);
 }
 
 TEST(MagicanContainerRuntime, AppleContainerNeedsAppleSiliconAndMacOS26) {
@@ -425,22 +435,26 @@ TEST(MagicanContainerRuntime, ApplePublishedPortsMustCoverOurPublishes) {
 TEST(MagicanContainerRuntime, UnreadablePublishedPorts) {
   const std::array<ContainerPublish, 2> ours = ContainerPublishes(3002, 3003);
   FakeCli unused(ContainerTool::kDocker, {});
-  EXPECT_EQ(ReadPublishedPorts(unused, "", ours), PublishedPorts::kUnreadable);
+  EXPECT_EQ(ReadPublishedPorts(unused, "", ours).state,
+            PublishedPorts::kUnreadable);
   EXPECT_TRUE(unused.calls().empty());
   FakeCli fails(ContainerTool::kDocker, {Exited(1, "{}")});
-  EXPECT_EQ(ReadPublishedPorts(fails, "magician", ours),
+  EXPECT_EQ(ReadPublishedPorts(fails, "magician", ours).state,
             PublishedPorts::kUnreadable);
   ToolResult hung = Exited(-1);
   hung.timed_out = true;
   FakeCli slow(ContainerTool::kAppleContainer, {hung});
-  EXPECT_EQ(ReadPublishedPorts(slow, "magician", ours),
+  EXPECT_EQ(ReadPublishedPorts(slow, "magician", ours).state,
             PublishedPorts::kUnreadable);
   FakeCli reads(ContainerTool::kDocker,
                 {Exited(0, R"({"3002/tcp":[{"HostIp":"127.0.0.1",)"
                            R"("HostPort":"3002"}],"3003/tcp":[{"HostIp":)"
                            R"("127.0.0.1","HostPort":"3003"}]})")});
-  EXPECT_EQ(ReadPublishedPorts(reads, "magician", ours),
-            PublishedPorts::kCovered);
+  const PublishedPortsRecord record =
+      ReadPublishedPorts(reads, "magician", ours);
+  EXPECT_EQ(record.state, PublishedPorts::kCovered);
+  EXPECT_FALSE(record.exposed_on_network);
+  EXPECT_TRUE(record.wildcard_only_ports.empty());
   ASSERT_EQ(reads.calls().size(), 1u);
   EXPECT_EQ(reads.calls()[0],
             PublishedPortsArgs(ContainerTool::kDocker, "magician"));
@@ -553,6 +567,155 @@ TEST(MagicanContainerRuntime, StartRunningWithOtherPortsAsksForARestart) {
   EXPECT_FALSE(unknown.already_running);
   EXPECT_FALSE(unknown.port_conflict.has_value());
   EXPECT_EQ(unreadable.calls().size(), 2u);
+}
+
+// As Tauri, and builds before the loopback default, published them:
+// Magician's port on every interface, Magicutor's on loopback.
+constexpr char kExposedDockerPorts[] =
+    R"({"3002/tcp":[{"HostIp":"0.0.0.0","HostPort":"3002"},)"
+    R"({"HostIp":"::","HostPort":"3002"}],)"
+    R"("3003/tcp":[{"HostIp":"127.0.0.1","HostPort":"3003"}]})";
+
+// C1, 2 Dec 20:50 (self c1-1530 r2 m2): the record says which bindings
+// other machines reach, and which loopback publishes it serves only on
+// every interface.
+TEST(MagicanContainerRuntime, PublishedPortsRecordSaysWhatIsExposed) {
+  const std::array<ContainerPublish, 2> ours = ContainerPublishes(3002, 3003);
+  const PublishedPortsRecord loopback =
+      ParsePublishedPortsRecord(ContainerTool::kDocker, kOurDockerPorts, ours);
+  EXPECT_EQ(loopback.state, PublishedPorts::kCovered);
+  EXPECT_FALSE(loopback.exposed_on_network);
+  EXPECT_TRUE(loopback.wildcard_only_ports.empty());
+
+  const PublishedPortsRecord tauri = ParsePublishedPortsRecord(
+      ContainerTool::kDocker, kExposedDockerPorts, ours);
+  EXPECT_EQ(tauri.state, PublishedPorts::kCovered);
+  EXPECT_TRUE(tauri.exposed_on_network);
+  EXPECT_EQ(tauri.wildcard_only_ports, (std::vector<uint16_t>{3002}));
+
+  const PublishedPortsRecord both = ParsePublishedPortsRecord(
+      ContainerTool::kDocker,
+      R"({"3002/tcp":[{"HostIp":"","HostPort":"3002"}],)"
+      R"("3003/tcp":[{"HostIp":"0.0.0.0","HostPort":"3003"}]})",
+      ours);
+  EXPECT_TRUE(both.exposed_on_network);
+  EXPECT_EQ(both.wildcard_only_ports, (std::vector<uint16_t>{3002, 3003}));
+
+  // A binding on 127.0.0.1 itself needs no probe; a LAN address is
+  // exposed all the same.
+  const PublishedPortsRecord lan = ParsePublishedPortsRecord(
+      ContainerTool::kDocker,
+      R"({"3002/tcp":[{"HostIp":"127.0.0.1","HostPort":"3002"},)"
+      R"({"HostIp":"0.0.0.0","HostPort":"3002"}],)"
+      R"("3003/tcp":[{"HostIp":"127.0.0.1","HostPort":"3003"},)"
+      R"({"HostIp":"192.168.1.20","HostPort":"3003"}]})",
+      ours);
+  EXPECT_EQ(lan.state, PublishedPorts::kCovered);
+  EXPECT_TRUE(lan.exposed_on_network);
+  EXPECT_TRUE(lan.wildcard_only_ports.empty());
+
+  // [::1] is loopback, but the browser's 127.0.0.1 does not reach it.
+  const PublishedPortsRecord v6 = ParsePublishedPortsRecord(
+      ContainerTool::kDocker,
+      R"({"3002/tcp":[{"HostIp":"::1","HostPort":"3002"}],)"
+      R"("3003/tcp":[{"HostIp":"127.0.0.1","HostPort":"3003"}]})",
+      ours);
+  EXPECT_EQ(v6.state, PublishedPorts::kNotCovered);
+  EXPECT_FALSE(v6.exposed_on_network);
+  EXPECT_TRUE(v6.wildcard_only_ports.empty());
+
+  // Apple: a missing hostAddress is every interface.
+  const PublishedPortsRecord apple = ParsePublishedPortsRecord(
+      ContainerTool::kAppleContainer,
+      R"({"configuration":{"publishedPorts":[)"
+      R"({"hostPort":3002,"containerPort":3002},)"
+      R"({"hostAddress":"127.0.0.1","hostPort":3003,"containerPort":3003}]}})",
+      ours);
+  EXPECT_EQ(apple.state, PublishedPorts::kCovered);
+  EXPECT_TRUE(apple.exposed_on_network);
+  EXPECT_EQ(apple.wildcard_only_ports, (std::vector<uint16_t>{3002}));
+
+  const PublishedPortsRecord unreadable =
+      ParsePublishedPortsRecord(ContainerTool::kDocker, "not json", ours);
+  EXPECT_EQ(unreadable.state, PublishedPorts::kUnreadable);
+  EXPECT_FALSE(unreadable.exposed_on_network);
+  EXPECT_TRUE(unreadable.wildcard_only_ports.empty());
+}
+
+// C1, 2 Dec 20:50: an older container on every interface is running and
+// exposed when nothing else holds 127.0.0.1 on its port. Only that port is
+// probed; the one bound on 127.0.0.1 itself is not.
+TEST(MagicanContainerRuntime, StartRunningOnEveryInterfaceIsRunningExposed) {
+  FakeCli cli(ContainerTool::kDocker,
+              {Exited(0, "running|img|x"), Exited(0, kExposedDockerPorts)});
+  FakePorts ports({}, {});
+  const ContainerStartResult start = StartContainer(cli, {}, ports, &NoCreate);
+  EXPECT_TRUE(start.result.has_value());
+  EXPECT_TRUE(start.already_running);
+  EXPECT_TRUE(start.exposed_on_network);
+  EXPECT_FALSE(start.port_conflict.has_value());
+  EXPECT_EQ(ports.loopback_probed, (std::vector<uint16_t>{3002}));
+  EXPECT_EQ(ports.checks, 0);
+  EXPECT_EQ(ports.probes, 0);
+
+  // A loopback record is not exposed and needs no probe.
+  FakeCli loopback(ContainerTool::kDocker,
+                   {Exited(0, "running|img|x"), Exited(0, kOurDockerPorts)});
+  FakePorts unprobed({}, {});
+  const ContainerStartResult ours =
+      StartContainer(loopback, {}, unprobed, &NoCreate);
+  EXPECT_TRUE(ours.already_running);
+  EXPECT_FALSE(ours.exposed_on_network);
+  EXPECT_TRUE(unprobed.loopback_probed.empty());
+}
+
+// Self c1-1530 r2 m2: another app bound to exactly 127.0.0.1:<port> beside
+// an every-interface record takes the browser's traffic. It is refused as
+// any other holder, with its app name, and nothing is offered for freeing:
+// our forwarder holds the same port.
+TEST(MagicanContainerRuntime, AnAppOnLoopbackBesideAnExposedRecordIsRefused) {
+  PortHolder forwarder(10);
+  forwarder.executable = base::FilePath(kDockerBackend);
+  forwarder.app_name = "Docker";
+  PortHolder other(11);
+  other.executable = base::FilePath("/Applications/Other.app/Contents/MacOS/o");
+  other.app_name = "Other";
+  FakeCli cli(ContainerTool::kDocker,
+              {Exited(0, "running|img|x"), Exited(0, kExposedDockerPorts)});
+  FakePorts ports({PortConflict(3002, {forwarder, other})}, {});
+  ports.loopback_held = {3002};
+  const ContainerStartResult start = StartContainer(cli, {}, ports, &NoCreate);
+  EXPECT_EQ(start.result,
+            base::unexpected(std::string("Port 3002 is in use by Other")));
+  EXPECT_FALSE(start.already_running);
+  EXPECT_FALSE(start.port_conflict.has_value());
+  EXPECT_EQ(ports.checks, 1);
+  EXPECT_EQ(ports.checked_ports, (std::vector<uint16_t>{3002}));
+  EXPECT_TRUE(ports.freed_ports.empty());
+  EXPECT_EQ(cli.calls().size(), 2u);
+
+  // lsof names nobody: the fixed text without a name.
+  FakeCli unnamed_cli(ContainerTool::kDocker, {Exited(0, "running|img|x"),
+                                               Exited(0, kExposedDockerPorts)});
+  FakePorts unnamed({}, {});
+  unnamed.loopback_held = {3002};
+  EXPECT_EQ(StartContainer(unnamed_cli, {}, unnamed, &NoCreate).result,
+            base::unexpected(
+                std::string("Port 3002 is already in use by another app")));
+
+  // The pre-flight's path to a container running by now is the same.
+  FakeCli preflight_cli(
+      ContainerTool::kDocker,
+      {Exited(0, "running|img|x"), Exited(0, kExposedDockerPorts)});
+  FakePorts preflight({PortConflict(3002, {forwarder, other})}, {});
+  preflight.loopback_held = {3002};
+  const ContainerStartResult held =
+      PreflightPorts(preflight_cli, {}, preflight);
+  EXPECT_EQ(held.result,
+            base::unexpected(std::string("Port 3002 is in use by Other")));
+  EXPECT_FALSE(held.already_running);
+  EXPECT_FALSE(held.port_conflict.has_value());
+  EXPECT_TRUE(preflight.freed_ports.empty());
 }
 
 TEST(MagicanContainerRuntime, StartStoppedStartsTheExistingContainer) {
