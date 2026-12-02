@@ -23,11 +23,11 @@ struct RuntimeConfig;
 // Desktop's local env editor, Settings > Environment (env_file.rs, P2-02
 // slice 6): the runtime .env the backend reads. Its values may be provider
 // keys. A page gets only Tauri's snapshot, whose previews mask every value
-// but those of the known keys that are not secret (IsSecretEnvKey,
-// ValuePreview). reveal_environment_value, which answers one value whole, is
-// not ported: it is a question for C1. Nothing here logs. The functions that
-// answer raw values are in env_file_internal.h, which only :core and its
-// unit tests may include.
+// but those of the known keys that are not secret (IsSecretEnvKey).
+// reveal_environment_value, which answers one value whole, is not ported: it
+// is a question for C1. Nothing here logs. The functions that answer raw
+// values, the preview among them, are in env_file_internal.h, which only
+// :core and its unit tests may include.
 
 // env_file.rs:7.
 inline constexpr char kEnvFileOverrideVar[] = "MAGICIAN_DESKTOP_ENV_FILE";
