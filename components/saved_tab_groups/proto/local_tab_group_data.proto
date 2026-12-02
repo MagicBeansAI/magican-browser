@@ -37,4 +37,16 @@ message LocalTabGroupData {
   // set if the tab group is currently archived. Restoring the group from
   // archive will reset this field.
   optional int64 archival_time_windows_epoch_micros = 8;
+
+  message TabPurpose {
+    enum Kind {
+      THREAD = 1;
+      TASK = 2;
+      LESSON = 3;
+      LOOSE = 4;
+    }
+    optional Kind kind = 1;
+    optional string id = 2;
+  }
+  optional TabPurpose magican_purpose = 9;
 }

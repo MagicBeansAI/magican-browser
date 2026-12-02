@@ -109,6 +109,25 @@ class SavedTabGroupConversionTest : public testing::Test {
   base::Time time_;
 };
 
+TEST_F(SavedTabGroupConversionTest, PurposeRoundTripsInLocalDataOnly) {
+  SavedTabGroup group(u"Purpose", TabGroupColorId::kBlue, {});
+  auto before = SavedTabGroupSyncBridge::SavedTabGroupToDataForTest(group);
+  EXPECT_FALSE(before.local_tab_group_data().has_magican_purpose());
+
+  const TabGroupPurpose purpose{TabGroupPurposeKind::kLesson, "lesson-1"};
+  group.SetMagicanPurpose(purpose);
+  auto data = SavedTabGroupSyncBridge::SavedTabGroupToDataForTest(group);
+  EXPECT_EQ(before.specifics().SerializeAsString(),
+            data.specifics().SerializeAsString());
+  auto restored = SavedTabGroupSyncBridge::DataToSavedTabGroupForTest(data);
+  ASSERT_TRUE(restored.magican_purpose());
+  EXPECT_EQ(*restored.magican_purpose(), purpose);
+
+  data.mutable_local_tab_group_data()->mutable_magican_purpose()->clear_kind();
+  EXPECT_FALSE(SavedTabGroupSyncBridge::DataToSavedTabGroupForTest(data)
+                   .magican_purpose());
+}
+
 TEST_F(SavedTabGroupConversionTest, GroupToDataRetainsData) {
   const std::u16string& title = u"Test title";
   const tab_groups::TabGroupColorId& color = tab_groups::TabGroupColorId::kBlue;

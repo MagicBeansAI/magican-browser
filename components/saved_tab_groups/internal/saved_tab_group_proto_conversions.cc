@@ -134,6 +134,44 @@ sync_pb::SavedTabGroup_SavedTabGroupColor TabGroupColorToSyncColor(
   NOTREACHED() << "No known conversion for the supplied color.";
 }
 
+namespace {
+
+using ProtoPurpose = proto::LocalTabGroupData::TabPurpose;
+
+std::optional<TabGroupPurposeKind> ReadPurposeKind(
+    const ProtoPurpose& purpose) {
+  if (!purpose.has_kind()) {
+    return std::nullopt;
+  }
+  switch (purpose.kind()) {
+    case ProtoPurpose::THREAD:
+      return TabGroupPurposeKind::kThread;
+    case ProtoPurpose::TASK:
+      return TabGroupPurposeKind::kTask;
+    case ProtoPurpose::LESSON:
+      return TabGroupPurposeKind::kLesson;
+    case ProtoPurpose::LOOSE:
+      return TabGroupPurposeKind::kLoose;
+  }
+  return std::nullopt;
+}
+
+ProtoPurpose::Kind WritePurposeKind(TabGroupPurposeKind kind) {
+  switch (kind) {
+    case TabGroupPurposeKind::kThread:
+      return ProtoPurpose::THREAD;
+    case TabGroupPurposeKind::kTask:
+      return ProtoPurpose::TASK;
+    case TabGroupPurposeKind::kLesson:
+      return ProtoPurpose::LESSON;
+    case TabGroupPurposeKind::kLoose:
+      return ProtoPurpose::LOOSE;
+  }
+  NOTREACHED();
+}
+
+}  // namespace
+
 SavedTabGroup DataToSavedTabGroup(const proto::SavedTabGroupData& data) {
   const auto& specific = data.specifics();
   CHECK(specific.has_group());
@@ -198,6 +236,10 @@ SavedTabGroup DataToSavedTabGroup(const proto::SavedTabGroupData& data) {
   }
   group.SetIsHidden(is_hidden);
   group.SetArchivalTime(archival_time);
+  const auto& purpose = data.local_tab_group_data().magican_purpose();
+  if (auto kind = ReadPurposeKind(purpose)) {
+    group.SetMagicanPurpose({*kind, purpose.id()});
+  }
 
   if (specific.group().has_bookmark_node_id()) {
     group.SetBookmarkNodeId(
@@ -294,6 +336,11 @@ proto::SavedTabGroupData SavedTabGroupToData(
         group.GetOriginatingTabGroupGuid().value().AsLowercaseString());
   }
   local_data->set_is_group_hidden(group.is_hidden());
+  if (const auto& purpose = group.magican_purpose()) {
+    auto* saved_purpose = local_data->mutable_magican_purpose();
+    saved_purpose->set_kind(WritePurposeKind(purpose->kind));
+    saved_purpose->set_id(*purpose->id);
+  }
   if (group.archival_time().has_value()) {
     local_data->set_archival_time_windows_epoch_micros(
         group.archival_time()

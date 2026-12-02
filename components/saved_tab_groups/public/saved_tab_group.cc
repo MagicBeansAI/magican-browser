@@ -174,6 +174,13 @@ SavedTabGroup& SavedTabGroup::SetColor(tab_groups::TabGroupColorId color) {
   return *this;
 }
 
+void SavedTabGroup::SetMagicanPurpose(TabGroupPurpose purpose) {
+  if (purpose.id && !purpose.id->empty() &&
+      purpose.id->size() <= kMaxTabGroupPurposeIdBytes) {
+    magican_purpose_ = std::move(purpose);
+  }
+}
+
 SavedTabGroup& SavedTabGroup::SetLocalGroupId(
     std::optional<LocalTabGroupID> tab_group_id) {
   local_group_id_ = tab_group_id;
