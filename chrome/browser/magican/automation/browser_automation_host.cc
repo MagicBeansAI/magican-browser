@@ -279,21 +279,20 @@ bool BrowserAutomationHost::RequestExecutionControl(
 }
 
 void BrowserAutomationHost::ReadSnapshotStructure(TabKey tab,
-                                                  ControlReply reply) {
+                                                  SnapshotReply reply) {
   auto* tab_interface = tabs::TabHandle(tab).Get();
   auto* contents = tab_interface ? tab_interface->GetContents() : nullptr;
   auto* frame = contents ? contents->GetPrimaryMainFrame() : nullptr;
   if (!frame || !AutomatableTab(contents) || !frame->IsActive() ||
       !frame->IsRenderFrameLive()) {
-    std::move(reply).Run(
-        base::unexpected(std::string("native snapshot unavailable")));
+    std::move(reply).Run(base::unexpected(SnapshotError::kUnavailable));
     return;
   }
   frame->ExecuteJavaScriptInIsolatedWorld(
       std::u16string(SnapshotStructureScript()),
       base::BindOnce(
           [](content::WeakDocumentPtr document, int64_t navigation_id, GURL url,
-             base::OnceClosure before_validation, ControlReply reply,
+             base::OnceClosure before_validation, SnapshotReply reply,
              base::Value value) {
             if (before_validation) {
               std::move(before_validation).Run();
@@ -307,13 +306,13 @@ void BrowserAutomationHost::ReadSnapshotStructure(TabKey tab,
                 frame->GetNavigationId() != navigation_id ||
                 frame->GetLastCommittedURL() != url) {
               std::move(reply).Run(
-                  base::unexpected(std::string("native snapshot unavailable")));
+                  base::unexpected(SnapshotError::kDocumentChanged));
               return;
             }
             auto snapshot = DecodeSnapshotStructure(std::move(value));
             if (!snapshot) {
               std::move(reply).Run(
-                  base::unexpected(std::string("native snapshot unavailable")));
+                  base::unexpected(SnapshotError::kUnavailable));
               return;
             }
             std::move(reply).Run(std::move(*snapshot));

@@ -94,11 +94,11 @@ class FakeHost : public AutomationHost {
     }
     return std::nullopt;
   }
-  void ReadSnapshotStructure(TabKey tab, ControlReply reply) override {
+  void ReadSnapshotStructure(TabKey tab, SnapshotReply reply) override {
     snapshot_reply = std::move(reply);
   }
 
-  ControlReply snapshot_reply;
+  SnapshotReply snapshot_reply;
 
   std::optional<TabTarget> CreateTab(const std::string& lane,
                                      const std::string& url,
@@ -350,6 +350,14 @@ TEST_F(MagicanAutomationSessionTest, RegisteredNativeReadChecksLaneAtReply) {
   host_.registry().Own("thread-1", 1);
   host_.registry().SetControl(1, Control::kAgent);
   Hello("agent-browser", R"("thread-1")");
+  ASSERT_EQ(1u, received_.size());
+  EXPECT_EQ(1,
+            received_[0].FindIntByDottedPath("result.nativeAssistant.version"));
+  const auto* reads =
+      received_[0].FindListByDottedPath("result.nativeAssistant.reads");
+  ASSERT_TRUE(reads);
+  ASSERT_EQ(1u, reads->size());
+  EXPECT_EQ("structure", (*reads)[0].GetString());
 
   auto foreign = Call(
       R"({"id":1,"method":"Magican.readNative",
@@ -388,6 +396,28 @@ TEST_F(MagicanAutomationSessionTest, RegisteredNativeReadChecksLaneAtReply) {
   EXPECT_EQ(3, received_.front().FindInt("id"));
   EXPECT_EQ(1, received_.front().FindIntByDottedPath("result.version"));
   EXPECT_TRUE(host_.channels.empty());
+}
+
+TEST_F(MagicanAutomationSessionTest, ControlHelloOmitsNativeAssistant) {
+  Hello("magician", "null");
+  ASSERT_EQ(1u, received_.size());
+  EXPECT_FALSE(received_[0].FindByDottedPath("result.nativeAssistant"));
+}
+
+TEST_F(MagicanAutomationSessionTest, NativeReadReportsReplacedDocument) {
+  host_.AddTab(1, "https://fixture.example/");
+  host_.registry().Own("thread-1", 1);
+  host_.registry().SetControl(1, Control::kAgent);
+  Hello("agent-browser", R"("thread-1")");
+  received_.clear();
+  Send(
+      R"({"id":1,"method":"Magican.readNative",
+          "params":{"version":1,"read":"structure","targetId":"T1"}})");
+  ASSERT_TRUE(host_.snapshot_reply);
+  std::move(host_.snapshot_reply)
+      .Run(base::unexpected(AutomationHost::SnapshotError::kDocumentChanged));
+  ASSERT_EQ(1u, received_.size());
+  EXPECT_EQ(kErrorNativeDocumentChanged, ErrorCode(received_.front()));
 }
 
 TEST_F(MagicanAutomationSessionTest, RegisteredNativeReadRejectsUnlistedInput) {

@@ -20,6 +20,8 @@ inline constexpr int kErrorResponseTooLarge = -32003;  // Spec §4.4.
 // sites (contract v1 draft).
 inline constexpr int kErrorOutsideLaneSites = -32004;
 inline constexpr int kErrorNativeReadBusy = -32005;
+// -32006 is reserved for Wheel refusal.
+inline constexpr int kErrorNativeDocumentChanged = -32007;
 inline constexpr int kErrorMethodNotAllowed = -32601;  // Contract §Scope.
 
 inline constexpr char kHelloMethod[] = "Magican.hello";

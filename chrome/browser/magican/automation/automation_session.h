@@ -135,13 +135,17 @@ class AutomationHost {
   virtual std::unique_ptr<TabChannel> Attach(const TabTarget& target,
                                              TabChannelClient* client) = 0;
 
+  enum class SnapshotError { kUnavailable, kDocumentChanged };
+  using SnapshotResult = base::expected<base::DictValue, SnapshotError>;
+  using SnapshotReply = base::OnceCallback<void(SnapshotResult)>;
+  virtual void ReadSnapshotStructure(TabKey tab, SnapshotReply reply);
+
   // Contextual assist on Magician's control connection (contract v1
   // addition, out/contract-browser-sock-v1-draft-P1menus.md): the result
   // object, or the message of a JSON-RPC error. The defaults offer none, so
   // the methods are refused with -32601.
   using ControlReply = base::OnceCallback<void(
       base::expected<base::DictValue, std::string>)>;
-  virtual void ReadSnapshotStructure(TabKey tab, ControlReply reply);
   virtual bool ContextualAssistAvailable();
   virtual void ProbeContextualAssist(ControlReply reply);
   virtual void CaptureContextualAssistTab(std::optional<int> tab_id,
@@ -317,7 +321,7 @@ class AutomationSession : public TabChannelClient, public LaneTraceSink {
   void OnSnapshotStructure(int id,
                            TabKey tab,
                            uint64_t generation,
-                           base::expected<base::DictValue, std::string> result);
+                           AutomationHost::SnapshotResult result);
   bool MayReadSnapshotStructure(TabKey tab) const;
   // Contextual assist (contract v1 §4.7, P1-menus): Magician only, and
   // only where the host offers it.

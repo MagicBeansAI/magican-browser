@@ -31,6 +31,8 @@ namespace magican::automation {
 
 namespace {
 
+constexpr int kNativeAssistantVersion = 1;
+
 constexpr int kProtocolVersion = 0;
 constexpr int kFirstInternalId = -1'000'000'000;
 
@@ -134,9 +136,8 @@ LanePresentation& LanePresentation::operator=(const LanePresentation&) =
     default;
 LanePresentation::~LanePresentation() = default;
 
-void AutomationHost::ReadSnapshotStructure(TabKey tab, ControlReply reply) {
-  std::move(reply).Run(
-      base::unexpected(std::string("native snapshot unavailable")));
+void AutomationHost::ReadSnapshotStructure(TabKey tab, SnapshotReply reply) {
+  std::move(reply).Run(base::unexpected(SnapshotError::kUnavailable));
 }
 
 bool AutomationHost::ContextualAssistAvailable() {
@@ -357,6 +358,13 @@ void AutomationSession::HandleHello(int id, const base::DictValue& params) {
   base::DictValue result;
   result.Set("protocol", kProtocolVersion);
   result.Set("browser", host_->BrowserProduct());
+  if (lane_ && client_ == kClientAgentBrowser) {
+    base::ListValue reads;
+    reads.Append("structure");
+    result.Set("nativeAssistant", base::DictValue()
+                                      .Set("version", kNativeAssistantVersion)
+                                      .Set("reads", std::move(reads)));
+  }
   SendResult(id, std::move(result));
   // A refused hello reply means the connection is already closing.
   if (control_only_ && !transport_refused_) {
@@ -1209,7 +1217,8 @@ void AutomationSession::HandleNativeRead(int id,
                                          const base::DictValue& params) {
   const auto* read = params.FindString("read");
   const auto* target_id = params.FindString("targetId");
-  if (params.size() != 3 || params.FindInt("version") != 1 || !read ||
+  if (params.size() != 3 ||
+      params.FindInt("version") != kNativeAssistantVersion || !read ||
       !target_id) {
     SendError(id, kErrorGeneric,
               "native read requires version 1, read and targetId");
@@ -1253,9 +1262,9 @@ void AutomationSession::ReadSnapshotStructure(int id,
   // Post only the drop path. A normal reply releases the result in the same
   // task in which the browser host validates the pinned document.
   auto on_drop = base::BindPostTaskToCurrentDefault(
-      base::BindOnce([](AutomationHost::ControlReply dropped_reply) {
+      base::BindOnce([](AutomationHost::SnapshotReply dropped_reply) {
         std::move(dropped_reply)
-            .Run(base::unexpected(std::string("native snapshot unavailable")));
+            .Run(base::unexpected(AutomationHost::SnapshotError::kUnavailable));
       }));
   host_->ReadSnapshotStructure(
       target->tab, mojo::WrapCallbackWithDefaultInvokeCallbackIfNotRun(
@@ -1274,14 +1283,23 @@ void AutomationSession::OnSnapshotStructure(
     int id,
     TabKey tab,
     uint64_t generation,
-    base::expected<base::DictValue, std::string> result) {
+    AutomationHost::SnapshotResult result) {
   if (!snapshot_pending_ || generation != snapshot_generation_) {
     return;
   }
   snapshot_timeout_.Stop();
   snapshot_pending_ = false;
-  if (!MayReadSnapshotStructure(tab) || !result) {
+  if (!MayReadSnapshotStructure(tab)) {
     SendError(id, kErrorMethodNotAllowed, "native snapshot unavailable");
+    return;
+  }
+  if (!result) {
+    if (result.error() == AutomationHost::SnapshotError::kDocumentChanged) {
+      SendError(id, kErrorNativeDocumentChanged,
+                "document changed during native snapshot");
+    } else {
+      SendError(id, kErrorMethodNotAllowed, "native snapshot unavailable");
+    }
     return;
   }
   SendResult(id, std::move(result).value());

@@ -56,8 +56,7 @@ IN_PROC_BROWSER_TEST_F(BrowserAutomationHostBrowserTest,
   )"));
 
   BrowserAutomationHost host;
-  using Result = base::expected<base::DictValue, std::string>;
-  base::test::TestFuture<Result> snapshot;
+  base::test::TestFuture<AutomationHost::SnapshotResult> snapshot;
   auto agent_host = content::DevToolsAgentHost::GetOrCreateFor(contents);
   ASSERT_FALSE(agent_host->IsAttached());
   host.ReadSnapshotStructure(tab->GetHandle().raw_value(),
@@ -90,10 +89,12 @@ IN_PROC_BROWSER_TEST_F(BrowserAutomationHostBrowserTest,
                   EXPECT_TRUE(content::NavigateToURL(contents, url));
                 },
                 contents, embedded_test_server()->GetURL("/title2.html")));
-  base::test::TestFuture<base::expected<base::DictValue, std::string>> snapshot;
+  base::test::TestFuture<AutomationHost::SnapshotResult> snapshot;
   host.ReadSnapshotStructure(tab->GetHandle().raw_value(),
                              snapshot.GetCallback());
-  EXPECT_FALSE(snapshot.Get().has_value());
+  ASSERT_FALSE(snapshot.Get().has_value());
+  EXPECT_EQ(AutomationHost::SnapshotError::kDocumentChanged,
+            snapshot.Get().error());
 }
 
 }  // namespace magican::automation

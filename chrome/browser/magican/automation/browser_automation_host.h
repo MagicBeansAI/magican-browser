@@ -73,7 +73,7 @@ class BrowserAutomationHost : public AutomationHost,
   bool CloseTab(TabKey tab) override;
   std::unique_ptr<TabChannel> Attach(const TabTarget& target,
                                      TabChannelClient* client) override;
-  void ReadSnapshotStructure(TabKey tab, ControlReply reply) override;
+  void ReadSnapshotStructure(TabKey tab, SnapshotReply reply) override;
   bool ContextualAssistAvailable() override;
   void ProbeContextualAssist(ControlReply reply) override;
   void CaptureContextualAssistTab(std::optional<int> tab_id,
