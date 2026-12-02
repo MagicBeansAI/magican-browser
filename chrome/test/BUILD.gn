@@ -1761,6 +1761,12 @@ if (!is_android) {
       deps += [ "//chrome/browser/magican/automation:browser_tests" ]
     }
 
+    # Magican's menu-bar shell is built on mac only
+    # (//chrome/browser/magican/shell).
+    if (is_mac) {
+      deps += [ "//chrome/browser/magican/shell:browser_tests" ]
+    }
+
     if (is_win || is_mac || is_linux || is_chromeos) {
       deps +=
           [ "//chrome/browser/ui/views/device_signals_consent:browser_tests" ]

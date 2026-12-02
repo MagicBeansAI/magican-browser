@@ -126,3 +126,28 @@ source_set("unit_tests") {
     "//url",
   ]
 }
+
+# The tray's View Logs… end to end, with the engine down. Joined to
+# browser_tests by //chrome/test (mac only).
+source_set("browser_tests") {
+  testonly = true
+  defines = [ "HAS_OUT_OF_PROC_TEST_RUNNER" ]
+  sources = [ "magican_view_logs_browsertest.cc" ]
+  deps = [
+    ":shell",
+    "//base",
+    "//base/test:test_support",
+    "//chrome/browser:browser_process",
+    "//chrome/browser:global_features",
+    "//chrome/browser/status_icons",
+    "//chrome/browser/ui/browser_window",
+    "//chrome/browser/ui/tabs:tab_strip",
+    "//chrome/common:constants",
+    "//chrome/test:test_support",
+    "//content/public/browser",
+    "//content/test:test_support",
+    "//net",
+    "//ui/base",
+    "//url",
+  ]
+}
