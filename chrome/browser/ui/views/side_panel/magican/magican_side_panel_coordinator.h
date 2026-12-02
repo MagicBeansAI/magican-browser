@@ -243,8 +243,10 @@ class MagicanSidePanelCoordinator : public TabStripModelObserver,
                               content::RenderFrameHost* selection_frame,
                               bool require_selection);
   void CaptureActiveThreadTab();
-  void AcceptThreadCapture(uint64_t action, bool open_thread,
-                           std::unique_ptr<magican::ThreadBindingCapture> capture);
+  void AcceptThreadCapture(
+      uint64_t action,
+      std::optional<uint64_t> ask_navigation,
+      std::unique_ptr<magican::ThreadBindingCapture> capture);
   void UpdateThreadDocument(content::NavigationHandle& navigation);
   void NotifyThreadBindingChanged();
   void ClearThreadBindings();
@@ -276,6 +278,7 @@ class MagicanSidePanelCoordinator : public TabStripModelObserver,
   base::RepeatingClosureList thread_binding_observers_;
   bool thread_panel_open_ = false;
   uint64_t thread_action_ = 0;
+  uint64_t thread_panel_navigation_ = 0;
   uint64_t thread_revision_ = 0;
 #endif
   base::WeakPtrFactory<MagicanSidePanelCoordinator> weak_factory_{this};

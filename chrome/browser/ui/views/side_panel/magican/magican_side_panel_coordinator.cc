@@ -545,6 +545,13 @@ content::WebContents* MagicanSidePanelCoordinator::HandleAddNewContents(
   return nullptr;
 }
 
+void MagicanSidePanelCoordinator::HandleIsolatedPopup(const GURL& target_url) {
+  base::SequencedTaskRunner::GetCurrentDefault()->PostTask(
+      FROM_HERE, base::BindOnce(&MagicanSidePanelCoordinator::OpenInBrowserTab,
+                                weak_factory_.GetWeakPtr(), target_url,
+                                /*user_gesture=*/false));
+}
+
 void MagicanSidePanelCoordinator::HandleCloseContents() {
   SidePanelUI* const side_panel_ui = SidePanelUI::From(browser_);
   if (side_panel_ui && side_panel_ui->IsSidePanelEntryShowing(
@@ -1047,9 +1054,17 @@ void MagicanSidePanelCoordinator::OnEntryHideCancelled(SidePanelEntry* entry) {
 
 void MagicanSidePanelCoordinator::DidStartNavigation(
     content::NavigationHandle* navigation) {
-  if (!ThreadBindingEnabled() || !IsThreadPanelShowing() ||
-      !navigation->IsInPrimaryMainFrame() ||
-      !navigation->IsRendererInitiated() ||
+  if (!ThreadBindingEnabled() || !navigation->IsInPrimaryMainFrame()) {
+    return;
+  }
+  if (!navigation->IsSameDocument() ||
+      !navigation->GetURL().EqualsIgnoringRef(
+          web_contents()->GetLastCommittedURL())) {
+    // A newer navigation supersedes a pending Ask. Fragment-only tab and
+    // ticket updates are still part of the same recipient.
+    ++thread_panel_navigation_;
+  }
+  if (!IsThreadPanelShowing() || !navigation->IsRendererInitiated() ||
       navigation->GetURL().path() != kThreadPath ||
       !IsAllowedNavigationUrl(GetUiOrigin(), navigation->GetURL()) ||
       web_contents()->GetLastCommittedURL().path() != "/loom") {
@@ -1096,7 +1111,8 @@ void MagicanSidePanelCoordinator::CaptureActiveThreadTab() {
     magican::CaptureBindingForAction(
         *source,
         base::BindOnce(&MagicanSidePanelCoordinator::AcceptThreadCapture,
-                       weak_factory_.GetWeakPtr(), action, /*open_thread=*/false));
+                       weak_factory_.GetWeakPtr(), action,
+                       /*ask_navigation=*/std::nullopt));
   }
 }
 
@@ -1112,15 +1128,18 @@ bool MagicanSidePanelCoordinator::MaybeOpenThreadFromAsk(
   magican::CaptureThreadBinding(
       source, selection_frame, require_selection,
       base::BindOnce(&MagicanSidePanelCoordinator::AcceptThreadCapture,
-                     weak_factory_.GetWeakPtr(), action, /*open_thread=*/true));
+                     weak_factory_.GetWeakPtr(), action,
+                     /*ask_navigation=*/thread_panel_navigation_));
   return true;
 }
 
 void MagicanSidePanelCoordinator::AcceptThreadCapture(
     uint64_t action,
-    bool open_thread,
+    std::optional<uint64_t> ask_navigation,
     std::unique_ptr<magican::ThreadBindingCapture> capture) {
-  if (action != thread_action_ || !capture || !capture->IsActive()) {
+  if (action != thread_action_ ||
+      (ask_navigation && *ask_navigation != thread_panel_navigation_) ||
+      !capture || !capture->IsActive()) {
     return;
   }
   capture->SetInvalidatedCallback(base::BindRepeating(
@@ -1129,7 +1148,7 @@ void MagicanSidePanelCoordinator::AcceptThreadCapture(
   const int id = capture->snapshot()->tab_id;
   thread_bindings_.insert_or_assign(id, std::move(capture));
 
-  if (open_thread) {
+  if (ask_navigation) {
     if (auto* panel = SidePanelUI::From(browser_)) {
       // No user-open trigger. This Ask already supplied the capture.
       panel->Show(SidePanelEntry::Key(SidePanelEntry::Id::kMagican));
