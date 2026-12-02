@@ -130,8 +130,8 @@ class AutomationHost {
   virtual void ReleaseLaneSurface(const std::string& lane,
                                   const std::vector<TabKey>& tabs) = 0;
   virtual bool CloseTab(TabKey tab) = 0;
-  // The revoke sweep's close. This landing is today's CloseTab. X2 adds
-  // the user-veto recheck: user input, and a beforeunload stay, are final.
+  // The revoke sweep's close. True lets the caller release lane ownership:
+  // Chrome accepted the close or the user chose to keep the tab.
   virtual bool CloseTabUnlessUserKeepsIt(TabKey tab);
   // Attaches a new restricted client to the tab. Null on failure.
   virtual std::unique_ptr<TabChannel> Attach(const TabTarget& target,

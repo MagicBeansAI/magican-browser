@@ -11,6 +11,8 @@
 #include "base/test/run_until.h"
 #include "base/test/scoped_command_line.h"
 #include "base/test/scoped_feature_list.h"
+#include "base/test/simple_test_tick_clock.h"
+#include "base/time/time.h"
 #include "chrome/browser/magican/automation/browser_automation_host.h"
 #include "chrome/browser/profiles/profile.h"
 #include "chrome/browser/tab_list/tab_list_interface.h"
@@ -23,9 +25,16 @@
 #include "chrome/common/magican_features.h"
 #include "chrome/test/base/in_process_browser_test.h"
 #include "components/tabs/public/tab_interface.h"
+#include "content/public/browser/global_routing_id.h"
+#include "content/public/browser/page_navigator.h"
+#include "content/public/browser/render_frame_host.h"
+#include "content/public/browser/site_instance.h"
 #include "content/public/browser/web_contents.h"
 #include "content/public/test/browser_test.h"
+#include "content/public/test/browser_test_utils.h"
+#include "net/test/embedded_test_server/embedded_test_server.h"
 #include "ui/base/page_transition_types.h"
+#include "ui/base/window_open_disposition.h"
 #include "ui/gfx/geometry/rect.h"
 #include "url/gurl.h"
 
@@ -44,6 +53,8 @@ class LatePopupBrowserTest : public InProcessBrowserTest {
     command_line_->GetProcessCommandLine()->AppendSwitch(
         switches::kMagicanNativeAutomation);
     host_ = std::make_unique<BrowserAutomationHost>();
+    clock_.SetNowTicks(base::TimeTicks() + base::Seconds(1));
+    host_->popup_clock_ = &clock_;
   }
 
   void TearDownOnMainThread() override {
@@ -72,6 +83,20 @@ class LatePopupBrowserTest : public InProcessBrowserTest {
       host_->registry().DropTab(key);
     }
     host_->registry().EndRun(kLane, keep_tabs);
+  }
+
+  void AdvanceClock(base::TimeDelta delta) { clock_.Advance(delta); }
+
+  void RetryHandoffBeforeEndRun(tabs::TabInterface& opener) {
+    auto disposition = host_->registry().CloseLane(kLane, /*keep_tabs=*/true);
+    EXPECT_TRUE(disposition.to_close.empty());
+    host_->NoteLaneEnd(kLane, /*keep_tabs=*/true, disposition.to_close);
+    ASSERT_TRUE(host_->registry().RunIsOpen(kLane));
+    // Model a second control close during teardown, before EndRun can hide
+    // a missing first-call guard.
+    host_->NoteLaneEnd(kLane, /*keep_tabs=*/false,
+                       {opener.GetHandle().raw_value()});
+    host_->registry().EndRun(kLane, /*keep_tabs=*/true);
   }
 
   void SetUpGroupedSurface(tabs::TabInterface& opener, bool in_owner_window) {
@@ -108,6 +133,7 @@ class LatePopupBrowserTest : public InProcessBrowserTest {
   std::unique_ptr<BrowserAutomationHost> host_;
 
  private:
+  base::SimpleTestTickClock clock_;
   base::test::ScopedFeatureList feature_;
   std::unique_ptr<base::test::ScopedCommandLine> command_line_;
 };
@@ -151,15 +177,9 @@ IN_PROC_BROWSER_TEST_F(LatePopupBrowserTest, FirstHandoffIsFinalOnRetry) {
   auto* opener = OpenTab();
   ASSERT_TRUE(opener);
   ASSERT_NO_FATAL_FAILURE(OwnOpener(*opener));
-  EndRun(/*keep_tabs=*/true);
-  const auto handed_off = OpenFrom(*opener);
-
-  // A later control retry cannot turn the original handoff into cleanup.
-  const TabKey opener_key = opener->GetHandle().raw_value();
-  host_->NoteLaneEnd(kLane, /*keep_tabs=*/false, {opener_key});
+  ASSERT_NO_FATAL_FAILURE(RetryHandoffBeforeEndRun(*opener));
   const auto retried = OpenFrom(*opener);
   base::RunLoop().RunUntilIdle();
-  EXPECT_TRUE(handed_off);
   EXPECT_TRUE(retried);
 }
 
@@ -208,6 +228,71 @@ IN_PROC_BROWSER_TEST_F(LatePopupBrowserTest,
 
   EndRun(/*keep_tabs=*/false);
   ReportPopup(*opener, *contents);
+  base::RunLoop().RunUntilIdle();
+  EXPECT_TRUE(contents);
+}
+
+IN_PROC_BROWSER_TEST_F(LatePopupBrowserTest,
+                       LatePopupsStopClosingAtTheOriginalDeadline) {
+  auto* opener = OpenTab();
+  ASSERT_TRUE(opener);
+  ASSERT_NO_FATAL_FAILURE(OwnOpener(*opener));
+  EndRun(/*keep_tabs=*/false);
+  AdvanceClock(base::Seconds(59));
+  const auto before = OpenFrom(*opener);
+  ASSERT_TRUE(base::test::RunUntil([&] { return !before; }));
+
+  const auto queued_before = OpenFrom(*opener);
+  AdvanceClock(base::Seconds(1));
+  const auto at_deadline = OpenFrom(*opener);
+  base::RunLoop().RunUntilIdle();
+  EXPECT_TRUE(queued_before);
+  EXPECT_TRUE(at_deadline);
+}
+
+IN_PROC_BROWSER_TEST_F(LatePopupBrowserTest,
+                       NewRendererLinkTargetIsClaimedAfterNativeInsertion) {
+  ASSERT_TRUE(embedded_test_server()->Start());
+  auto* opener = OpenTab();
+  ASSERT_TRUE(opener);
+  auto* source = opener->GetContents();
+  ASSERT_TRUE(content::NavigateToURL(
+      source, embedded_test_server()->GetURL("/title1.html")));
+  ASSERT_NO_FATAL_FAILURE(OwnOpener(*opener));
+
+  // Simulate a renderer's link request through the real WebContents delegate,
+  // not a manufactured new-tab receipt. This route returns the inserted tab,
+  // unlike the pending WebContents supplied by window.open.
+  auto* frame = source->GetPrimaryMainFrame();
+  const auto frame_id = frame->GetGlobalId();
+  content::OpenURLParams params(
+      embedded_test_server()->GetURL("/title2.html"), content::Referrer(),
+      WindowOpenDisposition::kNewBackgroundTab, ui::PAGE_TRANSITION_LINK,
+      /*is_renderer_initiated=*/true);
+  params.source_render_process_id = frame_id.child_id.GetUnsafeValue();
+  params.source_render_frame_id = frame_id.frame_routing_id;
+  params.initiator_origin = frame->GetLastCommittedOrigin();
+  params.source_site_instance = frame->GetSiteInstance();
+  params.user_gesture = true;
+  auto* popup = source->OpenURL(params, {});
+  ASSERT_TRUE(popup);
+  ASSERT_NE(source, popup);
+  auto* tab = tabs::TabInterface::MaybeGetFromContents(popup);
+  ASSERT_TRUE(tab);
+  EXPECT_TRUE(host_->registry().IsOwned(kLane, tab->GetHandle().raw_value()));
+}
+
+IN_PROC_BROWSER_TEST_F(LatePopupBrowserTest, RevokeSweepKeepsUserTouchedTab) {
+  auto* opener = OpenTab();
+  ASSERT_TRUE(opener);
+  ASSERT_NO_FATAL_FAILURE(OwnOpener(*opener));
+  auto contents = opener->GetContents()->GetWeakPtr();
+  const TabKey key = opener->GetHandle().raw_value();
+  host_->registry().EndRun(kLane, /*keep_tabs=*/false);
+
+  Veto(contents.get());
+  // True means the session may hand the tab back to the user.
+  EXPECT_TRUE(host_->CloseTabUnlessUserKeepsIt(key));
   base::RunLoop().RunUntilIdle();
   EXPECT_TRUE(contents);
 }

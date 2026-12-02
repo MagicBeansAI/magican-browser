@@ -32,6 +32,10 @@
 #include "components/sessions/core/session_id.h"
 #include "components/tab_groups/tab_group_id.h"
 
+namespace base {
+class TickClock;
+}  // namespace base
+
 class BrowserWindowInterface;
 class GURL;
 
@@ -253,6 +257,7 @@ class BrowserAutomationHost : public AutomationHost,
   // Popups from owned tabs not yet in a tab strip; each knows its opener.
   std::vector<std::unique_ptr<PendingPopupWatcher>> pending_popups_;
   std::optional<BrowserTabStripTracker> popup_tab_tracker_;
+  raw_ptr<const base::TickClock> popup_clock_;
   // The first control close per run fixes the cleanup disposition.
   std::set<std::string> noted_lane_ends_;
   bool moving_lane_surface_ = false;

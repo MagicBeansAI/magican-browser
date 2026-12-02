@@ -166,6 +166,7 @@ source_set("browser_tests") {
     "//components/tabs:public",
     "//content/public/browser",
     "//content/test:test_support",
+    "//net:test_support",
     "//ui/base",
     "//ui/gfx/geometry",
     "//url",

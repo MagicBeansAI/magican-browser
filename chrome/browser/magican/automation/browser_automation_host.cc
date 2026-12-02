@@ -18,6 +18,7 @@
 #include "base/strings/strcat.h"
 #include "base/strings/utf_string_conversions.h"
 #include "base/task/single_thread_task_runner.h"
+#include "base/time/default_tick_clock.h"
 #include "base/time/time.h"
 #include "base/uuid.h"
 #include "base/version_info/version_info.h"
@@ -216,8 +217,7 @@ class BrowserAutomationHost::TabWatcher : public content::WebContentsObserver {
         event.GetType() != blink::WebInputEvent::Type::kGestureScrollBegin,
         (event.GetModifiers() & blink::WebInputEvent::kFromDebugger) != 0,
         base::TimeTicks::Now());
-    if (LatePopupCleanupEnabled() &&
-        !(event.GetModifiers() & blink::WebInputEvent::kFromDebugger)) {
+    if (!(event.GetModifiers() & blink::WebInputEvent::kFromDebugger)) {
       VetoCleanup();
     }
   }
@@ -232,6 +232,7 @@ class BrowserAutomationHost::TabWatcher : public content::WebContentsObserver {
   }
 
   const scoped_refptr<PopupLineage>& lineage() const { return lineage_; }
+  bool user_touched() const { return user_touched_; }
 
   scoped_refptr<PopupLineage> LineageFor(const std::string& lane) {
     auto* frame = web_contents()->GetPrimaryMainFrame();
@@ -398,7 +399,8 @@ class BrowserAutomationHost::PendingPopupWatcher
   bool user_touched_ = false;
 };
 
-BrowserAutomationHost::BrowserAutomationHost() {
+BrowserAutomationHost::BrowserAutomationHost()
+    : popup_clock_(base::DefaultTickClock::GetInstance()) {
   // The host is created after the browser starts (PostBrowserStart), when
   // the startup profile is loaded: pin it now, not whenever a client first
   // asks. Explicit selection is a C1 decision (see the status file).
@@ -507,8 +509,15 @@ void BrowserAutomationHost::OnScopedSessionClosed(AutomationSession* session) {
 }
 
 bool BrowserAutomationHost::CloseTabUnlessUserKeepsIt(TabKey tab) {
-  // X2 fills the user-veto recheck. Until then a sweep closes as closeLane
-  // does.
+  auto watcher = watchers_.find(tab);
+  auto* live_tab = tabs::TabHandle(tab).Get();
+  if (live_tab && watcher != watchers_.end() &&
+      watcher->second->web_contents() == live_tab->GetContents() &&
+      watcher->second->user_touched()) {
+    // The revoke sweep can release this tab's lane ownership without closing
+    // it. A native user interaction or a beforeunload refusal keeps it open.
+    return true;
+  }
   return CloseTab(tab);
 }
 
@@ -1224,7 +1233,7 @@ void BrowserAutomationHost::OnPopupOpened(
         if (primary &&
             ended->opener_document.AsRenderFrameHostIfValid() ==
                 watched.web_contents()->GetPrimaryMainFrame() &&
-            ended->OpenForCleanup(base::TimeTicks::Now()) &&
+            ended->OpenForCleanup(popup_clock_->NowTicks()) &&
             FindPendingPopup(popup) == pending_popups_.end()) {
           auto& candidate = pending_popups_.emplace_back(
               std::make_unique<PendingPopupWatcher>(this, opener, std::nullopt,
@@ -1271,7 +1280,7 @@ void BrowserAutomationHost::TrackNestedPopup(const PendingPopupWatcher& opener,
   }
   const auto& lineage = opener.lineage();
   if ((!lineage->deadline.is_null() &&
-       !lineage->OpenForCleanup(base::TimeTicks::Now())) ||
+       !lineage->OpenForCleanup(popup_clock_->NowTicks())) ||
       FindPendingPopup(popup) != pending_popups_.end()) {
     return;
   }
@@ -1286,7 +1295,7 @@ void BrowserAutomationHost::ScheduleLatePopupClose(
     PendingPopupWatcher& watched) {
   auto* contents = watched.web_contents();
   if (!watched.lineage() ||
-      !watched.lineage()->OpenForCleanup(base::TimeTicks::Now()) ||
+      !watched.lineage()->OpenForCleanup(popup_clock_->NowTicks()) ||
       !PlaceOf(contents)) {
     return;
   }
@@ -1315,7 +1324,7 @@ void BrowserAutomationHost::CloseLatePopup(
   }
   auto* tab = AutomatableTab(contents.get());
   if (!(*it)->lineage() ||
-      !(*it)->lineage()->OpenForCleanup(base::TimeTicks::Now()) || !tab ||
+      !(*it)->lineage()->OpenForCleanup(popup_clock_->NowTicks()) || !tab ||
       tab->GetHandle().raw_value() != tab_key || !PlaceOf(contents.get()) ||
       registry_.LaneOf(tab_key) || tab->IsPinned() || tab->GetSplit() ||
       !(*it)->IsStableGroup(tab->GetGroup())) {
@@ -1328,7 +1337,7 @@ void BrowserAutomationHost::CloseLatePopup(
 }
 
 void BrowserAutomationHost::ExpireLatePopups() {
-  const base::TimeTicks now = base::TimeTicks::Now();
+  const base::TimeTicks now = popup_clock_->NowTicks();
   for (auto& entry : watchers_) {
     entry.second->ExpireLineage(now);
   }
@@ -1363,7 +1372,7 @@ void BrowserAutomationHost::NoteLaneEnd(const std::string& lane,
     return;
   }
 
-  const base::TimeTicks now = base::TimeTicks::Now();
+  const base::TimeTicks now = popup_clock_->NowTicks();
   const base::TimeTicks deadline = now + kLatePopupWindow;
   auto surface = surfaces_.find(lane);
   const auto lane_group =
