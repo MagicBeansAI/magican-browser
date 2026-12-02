@@ -18,6 +18,7 @@
 #include "base/process/process_metrics.h"
 #include "build/build_config.h"
 #include "chrome/browser/devtools/devtools_window.h"
+#include "chrome/browser/magican/purposes/tab_purposes.h"
 #include "chrome/browser/media/webrtc/media_capture_devices_dispatcher.h"
 #include "chrome/browser/media/webrtc/media_stream_capture_indicator.h"
 #include "chrome/browser/performance_manager/public/user_tuning/user_performance_tuning_manager.h"
@@ -426,6 +427,10 @@ content::WebContents* TabLifecycleUnitSource::TabLifecycleUnit::GetWebContents()
 bool TabLifecycleUnitSource::TabLifecycleUnit::DiscardTab(
     mojom::LifecycleUnitDiscardReason reason,
     uint64_t memory_footprint_estimate) {
+  if (reason == mojom::LifecycleUnitDiscardReason::PROACTIVE &&
+      magican::purposes::HasLivePurposeWork(*web_contents())) {
+    return false;
+  }
   return Discard(reason, memory_footprint_estimate);
 }
 

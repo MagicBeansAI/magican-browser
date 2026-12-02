@@ -27,6 +27,7 @@
 #include "chrome/browser/magican/automation/user_input.h"
 #include "chrome/browser/magican/bind_ticket/bind_ticket_store.h"
 #include "chrome/browser/magican/menus/contextual_assist_control.h"
+#include "chrome/browser/magican/purposes/tab_purposes.h"
 #include "chrome/browser/magican/signals/page_signals_service.h"
 #include "chrome/browser/profiles/profile.h"
 #include "chrome/browser/profiles/profile_manager.h"
@@ -322,6 +323,11 @@ void BrowserAutomationHost::OnControlSessionClosed(
   }
 }
 
+bool BrowserAutomationHost::OwnsTab(content::WebContents& contents) const {
+  const auto* tab = tabs::TabInterface::MaybeGetFromContents(&contents);
+  return tab && registry_.LaneOf(tab->GetHandle().raw_value()).has_value();
+}
+
 Profile* BrowserAutomationHost::GetAutomationProfile() {
   return AutomationProfile();
 }
@@ -547,6 +553,7 @@ content::WebContents* BrowserAutomationHost::OpenInNewSurface(
     if (group && place) {
       surfaces_[lane] = {place->first->GetSessionID(), group,
                          /*in_owner_window=*/true};
+      TagTaskGroup(lane);
       // The extension rechecked in-window tasks every 30 s
       // (background.js:849, :867).
       if (!recheck_timer_.IsRunning()) {
@@ -586,6 +593,7 @@ content::WebContents* BrowserAutomationHost::OpenInNewSurface(
     surface.group = GroupNewTab(lane, contents);
   }
   surfaces_[lane] = surface;
+  TagTaskGroup(lane);
   return contents;
 }
 
@@ -812,7 +820,20 @@ void BrowserAutomationHost::ReleaseLaneSurface(
   surfaces_.erase(lane);
 }
 
+void BrowserAutomationHost::TagTaskGroup(const std::string& lane) {
+  auto* window = LiveSurfaceWindow(lane);
+  if (!window || !surfaces_[lane].group) {
+    return;
+  }
+  const LaneStatus* status = registry_.observers().GetStatus(lane);
+  if (status) {
+    purposes::TagTaskGroup(*window->GetTabStripModel(), *surfaces_[lane].group,
+                           status->execution_id);
+  }
+}
+
 void BrowserAutomationHost::OnLaneStatusChanged(const LaneStatus& status) {
+  TagTaskGroup(status.lane);
   RetitleGroup(status.lane);
 }
 

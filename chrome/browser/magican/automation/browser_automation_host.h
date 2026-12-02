@@ -87,6 +87,7 @@ class BrowserAutomationHost : public AutomationHost,
   bool SendControlEvent(std::string_view method,
                         const base::DictValue& params) override;
   Profile* GetAutomationProfile() override;
+  bool OwnsTab(content::WebContents& contents) const override;
 
   // ProfileObserver:
   void OnProfileWillBeDestroyed(Profile* profile) override;
@@ -154,6 +155,7 @@ class BrowserAutomationHost : public AutomationHost,
                       std::optional<TabKey> owner_tab);
   // Renames the lane's group from its label and pushed status.
   void RetitleGroup(const std::string& lane);
+  void TagTaskGroup(const std::string& lane);
   // The group label Magician gave the lane, or the Chat/Task default.
   std::string LabelOf(const std::string& lane) const;
 
