@@ -11,6 +11,7 @@
 #include "base/command_line.h"
 #include "base/feature_list.h"
 #include "base/functional/bind.h"
+#include "base/functional/callback_helpers.h"
 #include "base/strings/utf_string_conversions.h"
 #include "base/values.h"
 #include "chrome/browser/magican/automation/url_policy.h"
@@ -127,6 +128,8 @@ void ThreadBindingCapture::FinishSelection(
     bool require_selection,
     ThreadBindingCallback callback,
     std::optional<base::DictValue> result) {
+  capture->pending_deactivation_ = {};
+  capture->pending_detach_ = {};
   auto* frame = document.AsRenderFrameHostIfValid();
   if (!capture->IsActive() || !frame || !frame->IsActive() ||
       frame->GetNavigationId() != frame_navigation_id ||
@@ -226,7 +229,8 @@ void CaptureThreadBinding(content::WebContents& source,
                           content::RenderFrameHost* selection_frame,
                           bool require_selection,
                           ThreadBindingCallback callback) {
-  auto* window = WindowFor(source);
+  auto* tab = tabs::TabInterface::MaybeGetFromContents(&source);
+  auto* window = tab ? tab->GetBrowserWindowInterface() : nullptr;
   const auto tab_id = sessions::SessionTabHelper::IdForTab(&source);
   if (!window || !IsActiveIn(source, *window) || !tab_id.is_valid() ||
       !CanCaptureThreadBinding(source)) {
@@ -237,9 +241,7 @@ void CaptureThreadBinding(content::WebContents& source,
   snapshot->url = source.GetLastCommittedURL().spec();
   snapshot->window_title = base::UTF16ToUTF8(source.GetTitle());
   snapshot->tab_id = tab_id.id();
-  if (auto* tab = tabs::TabInterface::MaybeGetFromContents(&source)) {
-    snapshot->purpose = SnapshotPurpose(*tab);
-  }
+  snapshot->purpose = SnapshotPurpose(*tab);
   auto capture = std::unique_ptr<ThreadBindingCapture>(new ThreadBindingCapture(
       *source.GetPrimaryMainFrame(), *window, std::move(snapshot)));
   if (!selection_frame || !selection_frame->IsActive() ||
@@ -252,6 +254,13 @@ void CaptureThreadBinding(content::WebContents& source,
     std::move(callback).Run(require_selection ? nullptr : std::move(capture));
     return;
   }
+  auto invalidate = base::BindRepeating(&ThreadBindingCapture::Invalidate,
+                                       base::Unretained(capture.get()));
+  capture->pending_deactivation_ = tab->RegisterWillDeactivate(
+      base::IgnoreArgs<tabs::TabInterface*>(invalidate));
+  capture->pending_detach_ = tab->RegisterWillDetach(
+      base::IgnoreArgs<tabs::TabInterface*, tabs::TabInterface::DetachReason>(
+          std::move(invalidate)));
   menus::RunAssistScriptInFrame(
       selection_frame, menus::AssistScript::kSelection,
       menus::kFrameAnswerTimeout,

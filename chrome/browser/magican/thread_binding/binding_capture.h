@@ -9,6 +9,7 @@
 #include <memory>
 #include <optional>
 
+#include "base/callback_list.h"
 #include "base/functional/callback.h"
 #include "base/memory/weak_ptr.h"
 #include "base/values.h"
@@ -79,6 +80,10 @@ class ThreadBindingCapture : public content::WebContentsObserver {
   content::WeakDocumentPtr selection_document_;
   int64_t selection_navigation_id_ = 0;
   GURL selection_url_;
+  // A selection probe belongs to an uninterrupted activation of its source.
+  // Successful captures drop these subscriptions so Thread can cache them.
+  base::CallbackListSubscription pending_deactivation_;
+  base::CallbackListSubscription pending_detach_;
   base::RepeatingClosure invalidated_callback_;
 };
 
