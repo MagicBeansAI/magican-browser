@@ -30,6 +30,8 @@
 #include "chrome/common/chrome_switches.h"
 #include "chrome/common/magican_features.h"
 #include "chrome/test/base/in_process_browser_test.h"
+#include "components/sessions/content/content_live_tab.h"
+#include "components/sessions/content/session_tab_helper.h"
 #include "components/tabs/public/tab_interface.h"
 #include "content/public/browser/devtools_agent_host.h"
 #include "content/public/browser/navigation_controller.h"
@@ -486,10 +488,23 @@ IN_PROC_BROWSER_TEST_F(TablessLanesBrowserTest, DiscardReplacementLeavesLane) {
       host_->PromoteTarget(kLane, target.target_id, /*focus=*/false);
   ASSERT_TRUE(promoted.has_value());
   ASSERT_TRUE(host_->registry().IsOwned(kLane, promoted->tab));
+  // As a discard does: a default-partition contents with the lane tab's
+  // history copied in.
   std::unique_ptr<content::WebContents> replacement =
       content::WebContents::Create(
           content::WebContents::CreateParams(GetProfile()));
+  replacement->GetController().CopyStateFrom(
+      &ContentsFor(promoted->tab)->GetController(), /*needs_reload=*/true);
+  ASSERT_GT(replacement->GetController().GetEntryCount(), 0);
+  EXPECT_FALSE(IsMagicanLanePartitionContents(replacement.get()));
   ReplaceLaneTabContents(promoted->tab, replacement.get());
+  // X1 I-5: the copied lane history is never recorded, for session restore
+  // (navigations and the incremental delegate) or tab restore.
+  EXPECT_TRUE(IsMagicanLanePartitionContents(replacement.get()));
+  EXPECT_TRUE(sessions::IsExcludedFromSessionPersistence(replacement.get()));
+  EXPECT_TRUE(sessions::ContentLiveTab::GetOrCreateForWebContents(
+                  replacement.get())
+                  ->IsInitialBlankNavigation());
   // Synchronous: no task ran in between.
   EXPECT_FALSE(host_->registry().IsOwned(kLane, promoted->tab));
   EXPECT_FALSE(host_->InLanePartition(promoted->tab) &&

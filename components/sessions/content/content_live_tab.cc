@@ -28,6 +28,11 @@ SessionID ContentLiveTab::GetSessionID() const {
 }
 
 bool ContentLiveTab::IsInitialBlankNavigation() {
+  // Magican: a lane tab's history is never a tab-restore entry; tab restore
+  // treats it as a blank tab and records nothing.
+  if (IsExcludedFromSessionPersistence(&GetWebContents())) {
+    return true;
+  }
   return navigation_controller().IsInitialBlankNavigation();
 }
 

@@ -5,9 +5,7 @@
 #include "chrome/browser/sessions/session_service_utils.h"
 
 #include "build/build_config.h"
-#include "content/public/browser/render_frame_host.h"
-#include "content/public/browser/storage_partition.h"
-#include "content/public/browser/storage_partition_config.h"
+#include "components/sessions/content/session_tab_helper.h"
 #include "content/public/browser/web_contents.h"
 
 sessions::SessionWindow::WindowType WindowTypeForBrowserType(
@@ -48,14 +46,7 @@ BrowserWindowInterface::Type BrowserTypeForWindowType(
 }
 
 bool IsMagicanLanePartitionContents(content::WebContents* contents) {
-  if (!contents) {
-    return false;
-  }
-  content::RenderFrameHost* frame = contents->GetPrimaryMainFrame();
-  content::StoragePartition* partition =
-      frame ? frame->GetStoragePartition() : nullptr;
-  // tabless_policy.h kPartitionDomain. Spelled out here: sessions does not
-  // depend on Magican's automation target.
-  return partition &&
-         partition->GetConfig().partition_domain() == "magicanlane";
+  // A lane slot's contents, or a contents marked as carrying lane history
+  // (a discard replacement): components/sessions decides for both restores.
+  return sessions::IsExcludedFromSessionPersistence(contents);
 }

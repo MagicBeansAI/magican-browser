@@ -2499,6 +2499,9 @@ void BrowserAutomationHost::OnLaneTabContentsReplacing(
   // - the lane loses the handle, so discovery, attach and dispatch refuse
   //   it from now on, ahead of any queued client request.
   BlockLaneEscapedPopup(new_contents);
+  // X1 I-5: the replacement carries the lane tab's copied history; neither
+  // session restore nor tab restore may record it.
+  sessions::ExcludeFromSessionPersistence(new_contents);
   lane_partition_tabs_.erase(tab);
   closed_tab_log_.NoteHandleClosed(tab, base::TimeTicks::Now());
   registry_.DropTab(tab);
