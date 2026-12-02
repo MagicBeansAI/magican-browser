@@ -2,6 +2,7 @@
 # Use of this source code is governed by a BSD-style license that can be
 # found in the LICENSE file.
 
+import("//chrome/browser/magican/iroh/args.gni")
 import("//build/config/mac/mac_sdk.gni")
 import("//build/util/branding.gni")
 import("//chrome/browser/buildflags.gni")
@@ -151,6 +152,10 @@ copy("copies") {
     "sign_chrome.py",
     "universalizer.py",
   ]
+
+  if (!is_chrome_branded && magican_iroh_artifacts_dir != "") {
+    sources += [ "$magican_iroh_artifacts_dir/iroh-helper-entitlements.plist" ]
+  }
 
   if (is_chrome_branded) {
     deps += [

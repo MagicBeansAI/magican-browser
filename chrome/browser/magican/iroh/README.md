@@ -1,0 +1,31 @@
+# Mac device-pipe helper
+
+The browser launches the packaged `Magican Iroh Helper.app` as a child
+without activating an app window. Browser and helper authenticate the
+private Unix socket using the peer's audit token, expected process ID,
+same effective user, and code-signing identity. The helper's separate
+owner lock remains held until its route exits. Only an authenticated
+helper receives the reserved loopback descriptor.
+
+The supervisor publishes a live `VerifiedPipeLease` after the helper
+validates the listener and dials the pinned server. Edge holds the lease
+until the last outgoing request for its generation ends. Invalidating
+the lease stops new work. Retaining it while cancelling the old
+requests keeps the loopback port reserved. The browser closes the
+private channel on stop, profile teardown, or a route switch.
+
+## Release inputs
+
+Set `magican_iroh_artifacts_dir` to the architecture's staged directory
+from the matching Magician workspace lock. It contains the
+`magican-iroh-helper` executable built from the `magician-iroh` crate's
+`mac-helper` feature and `iroh-helper-entitlements.plist`. The plist
+must grant `keychain-access-groups` containing only
+`<TeamID>.ai.magicbeans.magican.iroh-helper` to the helper. Use the
+browser's signing team for the nested app. The optional input keeps
+unsigned development builds viable. Without the signed accessory the
+route reports helper unavailable.
+
+The signed checkpoint covers Keychain creation, denial to differently
+signed clients, persistence across the signed update, direct and
+relayed connections, and generation cancellation on child exit.

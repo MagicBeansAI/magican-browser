@@ -326,6 +326,18 @@ async def sign_chrome(paths, config, sign_framework=False):
                     ))
         signing.sign_part(paths, config, helper)
 
+    if not config.is_chrome_branded():
+        iroh_helper = CodeSignedProduct(
+            '{.app_product}.app/Contents/Helpers/Magican Iroh Helper.app'.format(
+                config),
+            'ai.magicbeans.magican.iroh-helper',
+            options=CodeSignOptions.FULL_HARDENED_RUNTIME_OPTIONS,
+            entitlements='iroh-helper-entitlements.plist',
+            verify_options=VerifyOptions.DEEP | VerifyOptions.STRICT,
+        )
+        if commands.file_exists(os.path.join(paths.work, iroh_helper.path)):
+            signing.sign_part(paths, config, iroh_helper)
+
     # Sign the outer app bundle.
     signing.sign_part(paths, config, parts['app'])
 

@@ -1,0 +1,51 @@
+# Copyright 2026 The Chromium Authors
+# Use of this source code is governed by a BSD-style license that can be
+# found in the LICENSE file.
+
+import("args.gni")
+
+assert(is_mac)
+
+source_set("supervisor") {
+  sources = [
+    "pipe_supervisor.cc",
+    "pipe_supervisor.h",
+  ]
+  public_deps = [
+    "//base",
+    "//url",
+  ]
+  deps = [ "//chrome/browser/magican/helpers:ipc" ]
+}
+
+if (magican_iroh_artifacts_dir != "") {
+  bundle_data("executable") {
+    sources = [ "$magican_iroh_artifacts_dir/magican-iroh-helper" ]
+    outputs = [ "{{bundle_executable_dir}}/{{source_file_part}}" ]
+  }
+
+  bundle_data("info_plist") {
+    sources = [ "Info.plist" ]
+    outputs = [ "{{bundle_contents_dir}}/Info.plist" ]
+  }
+
+  create_bundle("helper_app") {
+    bundle_root_dir = "$root_out_dir/Magican Iroh Helper.app"
+    bundle_contents_dir = "$bundle_root_dir/Contents"
+    bundle_executable_dir = "$bundle_contents_dir/MacOS"
+    bundle_resources_dir = "$bundle_contents_dir/Resources"
+    deps = [
+      ":executable",
+      ":info_plist",
+    ]
+  }
+
+  bundle_data("bundle_data") {
+    sources = [ "$root_out_dir/Magican Iroh Helper.app" ]
+    outputs = [ "{{bundle_contents_dir}}/Helpers/{{source_file_part}}" ]
+    public_deps = [ ":helper_app" ]
+  }
+} else {
+  group("bundle_data") {
+  }
+}
