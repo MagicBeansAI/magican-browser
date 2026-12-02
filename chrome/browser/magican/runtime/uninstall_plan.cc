@@ -10,13 +10,13 @@
 #include <sys/stat.h>
 #include <unistd.h>
 
+#include <algorithm>
 #include <initializer_list>
 #include <memory>
 #include <optional>
 #include <utility>
 #include <vector>
 
-#include "base/containers/contains.h"
 #include "base/files/file_util.h"
 #include "base/files/scoped_file.h"
 #include "base/posix/eintr_wrapper.h"
@@ -99,7 +99,7 @@ std::vector<FileId> ProtectedIds(const UninstallRoots& roots) {
        {&roots.protected_paths, &roots.runtime_run_dirs}) {
     for (const base::FilePath& path : *paths) {
       if (const std::optional<FileId> id = IdOf(path);
-          id && !base::Contains(ids, *id)) {
+          id && !std::ranges::contains(ids, *id)) {
         ids.push_back(*id);
       }
     }
@@ -130,7 +130,7 @@ bool IsNeverDeleted(const base::FilePath& canonical,
   const std::vector<FileId> ids = ProtectedIds(roots);
   for (base::FilePath at = canonical;; at = at.DirName()) {
     if (const std::optional<FileId> id = IdOf(at);
-        id && base::Contains(ids, *id)) {
+        id && std::ranges::contains(ids, *id)) {
       return true;
     }
     if (at == at.DirName()) {
@@ -219,7 +219,7 @@ bool EmptyDirectory(int dir_fd, bool top, int depth, TreeState& state) {
     }
     // A runtime root's run/ inside the tree, such as a registered root
     // under a recorded data folder, or any other protected path.
-    if (base::Contains(state.keep, FileId{info.st_dev, info.st_ino})) {
+    if (std::ranges::contains(state.keep, FileId{info.st_dev, info.st_ino})) {
       ++state.kept;
       emptied = false;
       continue;
@@ -485,7 +485,7 @@ void ProtectRuntimeRoot(const base::FilePath& root, UninstallRoots* roots) {
     return;
   }
   const auto add = [roots](const base::FilePath& run) {
-    if (!base::Contains(roots->runtime_run_dirs, run)) {
+    if (!std::ranges::contains(roots->runtime_run_dirs, run)) {
       roots->runtime_run_dirs.push_back(run);
     }
   };
