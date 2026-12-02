@@ -1395,7 +1395,7 @@ TEST(MagicanContainerRuntime, FreePortsSignalsNothingWhileOurContainerRuns) {
     FakePorts ports({}, {3003});
     EXPECT_EQ(
         FreePortsUnlessContainerRuns(ManagedFacts(), ContainerTool::kDocker,
-                                     &cli, ports, last_check),
+                                     {&cli}, ports, last_check),
         base::unexpected(std::string(error)));
     EXPECT_TRUE(ports.freed_ports.empty());
     ASSERT_EQ(cli.calls().size(), 1u);
@@ -1411,7 +1411,7 @@ TEST(MagicanContainerRuntime, FreePortsSignalsNothingWhileOurContainerRuns) {
     FakePorts ports({}, {3003});
     EXPECT_EQ(
         FreePortsUnlessContainerRuns(ManagedFacts(), ContainerTool::kDocker,
-                                     &cli, ports, last_check),
+                                     {&cli}, ports, last_check),
         std::vector<uint16_t>{3003});
     EXPECT_EQ(ports.freed_ports, (std::vector<uint16_t>{3002, 3003}));
   }
@@ -1421,7 +1421,7 @@ TEST(MagicanContainerRuntime, FreePortsSignalsNothingWhileOurContainerRuns) {
 // when the managed container cannot be asked: no CLI, no name, or a
 // magician.toml that did not load (its name would be the default's).
 // These are RunCommand's own inputs: the facts it read, the detected tool
-// and a null CLI for a program ResolveToolProgram did not find.
+// and a CLI for each program ResolveGateProgram found.
 TEST(MagicanContainerRuntime, FreePortsInTheContainerPlacementFailsClosed) {
   EXPECT_EQ(FreePortsNoCliError(ContainerTool::kDocker),
             "Nothing was freed: Magician can't find Docker, so it can't "
@@ -1436,9 +1436,20 @@ TEST(MagicanContainerRuntime, FreePortsInTheContainerPlacementFailsClosed) {
   for (ContainerTool tool :
        {ContainerTool::kDocker, ContainerTool::kAppleContainer}) {
     FakePorts ports({}, {});
-    EXPECT_EQ(FreePortsUnlessContainerRuns(ManagedFacts(), tool, nullptr, ports,
+    EXPECT_EQ(FreePortsUnlessContainerRuns(ManagedFacts(), tool, {}, ports,
                                            last_check),
               base::unexpected(std::string(FreePortsNoCliError(tool))));
+    EXPECT_TRUE(ports.freed_ports.empty());
+    // Only the other runtime's CLI: the detected runtime's container still
+    // cannot be asked, so nothing runs.
+    FakeCli other(tool == ContainerTool::kDocker
+                      ? ContainerTool::kAppleContainer
+                      : ContainerTool::kDocker,
+                  {});
+    EXPECT_EQ(FreePortsUnlessContainerRuns(ManagedFacts(), tool, {&other},
+                                           ports, last_check),
+              base::unexpected(std::string(FreePortsNoCliError(tool))));
+    EXPECT_TRUE(other.calls().empty());
     EXPECT_TRUE(ports.freed_ports.empty());
   }
   struct Case {
@@ -1456,9 +1467,12 @@ TEST(MagicanContainerRuntime, FreePortsInTheContainerPlacementFailsClosed) {
   for (const Case& c : cases) {
     FakeCli cli(ContainerTool::kDocker, {});
     FakePorts ports({}, {});
+    std::vector<ContainerCli*> clis;
+    if (c.has_cli) {
+      clis.push_back(&cli);
+    }
     EXPECT_EQ(FreePortsUnlessContainerRuns(c.facts, ContainerTool::kDocker,
-                                           c.has_cli ? &cli : nullptr, ports,
-                                           last_check),
+                                           clis, ports, last_check),
               base::unexpected(std::string(c.error)));
     EXPECT_TRUE(cli.calls().empty());
     EXPECT_TRUE(ports.freed_ports.empty());
@@ -1480,8 +1494,8 @@ TEST(MagicanContainerRuntime, FreePortsOutsideTheContainerPlacement) {
          {UnmanagedFacts(placement), UnmanagedFacts(placement, ""),
           unreadable}) {
       FakePorts ports({}, {});
-      EXPECT_EQ(FreePortsUnlessContainerRuns(facts, ContainerTool::kDocker,
-                                             nullptr, ports, last_check),
+      EXPECT_EQ(FreePortsUnlessContainerRuns(facts, ContainerTool::kDocker, {},
+                                             ports, last_check),
                 std::vector<uint16_t>{});
       EXPECT_EQ(ports.freed_ports, (std::vector<uint16_t>{3002}));
     }
@@ -1495,7 +1509,7 @@ TEST(MagicanContainerRuntime, FreePortsOutsideTheContainerPlacement) {
       FakeCli cli(ContainerTool::kDocker, {});
       FakePorts ports({}, {});
       EXPECT_EQ(FreePortsUnlessContainerRuns(facts, ContainerTool::kDocker,
-                                             &cli, ports, last_check),
+                                             {&cli}, ports, last_check),
                 base::unexpected(std::string(error)));
       EXPECT_TRUE(cli.calls().empty());
       EXPECT_TRUE(ports.freed_ports.empty());
@@ -1504,14 +1518,14 @@ TEST(MagicanContainerRuntime, FreePortsOutsideTheContainerPlacement) {
     FakeCli running(ContainerTool::kDocker, {Exited(0, "running|img|x")});
     FakePorts held({}, {});
     EXPECT_EQ(FreePortsUnlessContainerRuns(UnmanagedFacts(placement),
-                                           ContainerTool::kDocker, &running,
+                                           ContainerTool::kDocker, {&running},
                                            held, last_check),
               base::unexpected(std::string(kFreePortsWhileRunningError)));
     EXPECT_TRUE(held.freed_ports.empty());
     FakeCli exited(ContainerTool::kDocker, {Exited(0, "exited|img|x")});
     FakePorts freed({}, {});
     EXPECT_TRUE(FreePortsUnlessContainerRuns(UnmanagedFacts(placement),
-                                             ContainerTool::kDocker, &exited,
+                                             ContainerTool::kDocker, {&exited},
                                              freed, last_check)
                     .has_value());
     ASSERT_EQ(exited.calls().size(), 1u);
@@ -1519,6 +1533,122 @@ TEST(MagicanContainerRuntime, FreePortsOutsideTheContainerPlacement) {
                                        kDockerFormat, "magician"}));
     EXPECT_EQ(freed.freed_ports, (std::vector<uint16_t>{3002}));
   }
+}
+
+// C1, 3 Dec 03:30 (self x3fix-eacces r1 m5): free_ports asks every
+// container CLI that resolves, not only the detected runtime's. A Docker
+// CLI that only ~/.orbstack/bin holds, on a Mac whose detected runtime is
+// Apple container, is asked as RunCommand would find it.
+TEST(MagicanContainerRuntime, FreePortsAsksADockerCliInAUserFolder) {
+  const PortConflicts last_check = {HeldBy(3002, 11)};
+  const base::FilePath program = ResolveGateProgram(
+      ContainerTool::kDocker, base::FilePath("/Users/someone"),
+      std::string("/usr/bin:/bin"), [](const base::FilePath&) { return false; },
+      [](const base::FilePath& path) {
+        return path.value() == "/Users/someone/.orbstack/bin/docker";
+      });
+  ASSERT_EQ(program, base::FilePath("/Users/someone/.orbstack/bin/docker"));
+  ASSERT_TRUE(ResolveGateProgram(
+                  ContainerTool::kAppleContainer,
+                  base::FilePath("/Users/someone"),
+                  std::string("/usr/bin:/bin"),
+                  [](const base::FilePath&) { return false; },
+                  [](const base::FilePath&) { return false; })
+                  .empty());
+  for (Placement placement : {Placement::kNative, Placement::kExternal}) {
+    FakeCli docker(ContainerTool::kDocker, {Exited(0, "running|img|x")});
+    FakePorts ports({}, {});
+    EXPECT_EQ(FreePortsUnlessContainerRuns(UnmanagedFacts(placement),
+                                           ContainerTool::kAppleContainer,
+                                           {&docker}, ports, last_check),
+              base::unexpected(std::string(kFreePortsWhileRunningError)));
+    ASSERT_EQ(docker.calls().size(), 1u);
+    EXPECT_EQ(docker.calls()[0], (Args{"container", "inspect", "--format",
+                                       kDockerFormat, "magician"}));
+    EXPECT_TRUE(ports.freed_ports.empty());
+  }
+}
+
+// C1, 3 Dec 03:30: with both CLIs installed, an older Docker container
+// that still runs after an upgrade to macOS 26 refuses, whatever Apple
+// container says. The detected runtime is asked first, and the first
+// refusal ends the gate. Free runs only when both confirm.
+TEST(MagicanContainerRuntime, FreePortsNeedsEveryCliToConfirm) {
+  const PortConflicts last_check = {HeldBy(3002, 11)};
+  const Args apple_inspect = {"inspect", "magician"};
+  const Args docker_inspect = {"container", "inspect", "--format",
+                               kDockerFormat, "magician"};
+  const ToolResult apple_missing = Exited(0, "[]");
+  const ToolResult docker_missing =
+      Exited(1, "", "Error: No such container: magician");
+  for (const RuntimeFacts& facts :
+       {ManagedFacts(), UnmanagedFacts(Placement::kNative),
+        UnmanagedFacts(Placement::kExternal)}) {
+    // Apple container: missing. Docker: running.
+    {
+      FakeCli apple(ContainerTool::kAppleContainer, {apple_missing});
+      FakeCli docker(ContainerTool::kDocker, {Exited(0, "running|img|x")});
+      FakePorts ports({}, {});
+      EXPECT_EQ(
+          FreePortsUnlessContainerRuns(facts, ContainerTool::kAppleContainer,
+                                       {&docker, &apple}, ports, last_check),
+          base::unexpected(std::string(kFreePortsWhileRunningError)));
+      EXPECT_EQ(apple.calls(), (std::vector<Args>{apple_inspect}));
+      EXPECT_EQ(docker.calls(), (std::vector<Args>{docker_inspect}));
+      EXPECT_TRUE(ports.freed_ports.empty());
+    }
+    // Docker does not answer: nothing confirms its container stopped.
+    {
+      FakeCli apple(ContainerTool::kAppleContainer, {apple_missing});
+      FakeCli docker(ContainerTool::kDocker, {Exited(1)});
+      FakePorts ports({}, {});
+      EXPECT_EQ(
+          FreePortsUnlessContainerRuns(facts, ContainerTool::kAppleContainer,
+                                       {&apple, &docker}, ports, last_check),
+          base::unexpected(std::string(kFreePortsDockerNotAnsweringError)));
+      EXPECT_TRUE(ports.freed_ports.empty());
+    }
+    // The detected runtime refuses first; Docker is not asked.
+    {
+      FakeCli apple(ContainerTool::kAppleContainer,
+                    {Exited(0, R"([{"status":"running"}])")});
+      FakeCli docker(ContainerTool::kDocker, {});
+      FakePorts ports({}, {});
+      EXPECT_EQ(
+          FreePortsUnlessContainerRuns(facts, ContainerTool::kAppleContainer,
+                                       {&docker, &apple}, ports, last_check),
+          base::unexpected(std::string(kFreePortsWhileRunningError)));
+      EXPECT_EQ(apple.calls(), (std::vector<Args>{apple_inspect}));
+      EXPECT_TRUE(docker.calls().empty());
+      EXPECT_TRUE(ports.freed_ports.empty());
+    }
+    // Both say missing: Free runs, with its own never-kill rules.
+    {
+      FakeCli apple(ContainerTool::kAppleContainer, {apple_missing});
+      FakeCli docker(ContainerTool::kDocker, {docker_missing});
+      FakePorts ports({}, {});
+      EXPECT_EQ(
+          FreePortsUnlessContainerRuns(facts, ContainerTool::kAppleContainer,
+                                       {&docker, &apple}, ports, last_check),
+          std::vector<uint16_t>{});
+      EXPECT_EQ(apple.calls(), (std::vector<Args>{apple_inspect}));
+      EXPECT_EQ(docker.calls(), (std::vector<Args>{docker_inspect}));
+      EXPECT_EQ(ports.freed_ports, (std::vector<uint16_t>{3002}));
+    }
+  }
+  // magician.toml must load before either is asked.
+  RuntimeFacts unreadable = UnmanagedFacts(Placement::kNative);
+  unreadable.config_loads = false;
+  FakeCli apple(ContainerTool::kAppleContainer, {});
+  FakeCli docker(ContainerTool::kDocker, {});
+  FakePorts ports({}, {});
+  EXPECT_EQ(
+      FreePortsUnlessContainerRuns(unreadable, ContainerTool::kAppleContainer,
+                                   {&apple, &docker}, ports, last_check),
+      base::unexpected(std::string(kFreePortsConfigUnreadableError)));
+  EXPECT_TRUE(apple.calls().empty());
+  EXPECT_TRUE(docker.calls().empty());
+  EXPECT_TRUE(ports.freed_ports.empty());
 }
 
 // C1, 2 Dec 20:50 (self c1-1530 r2 m1): Free runs only on an explicit
@@ -1544,7 +1674,7 @@ TEST(MagicanContainerRuntime,
     FakePorts ports({}, {});
     EXPECT_EQ(
         FreePortsUnlessContainerRuns(ManagedFacts(), ContainerTool::kDocker,
-                                     &cli, ports, last_check),
+                                     {&cli}, ports, last_check),
         base::unexpected(std::string(error)));
     EXPECT_TRUE(ports.freed_ports.empty());
   }
@@ -1556,7 +1686,7 @@ TEST(MagicanContainerRuntime,
     FakeCli cli(ContainerTool::kDocker, {answer});
     FakePorts ports({}, {});
     EXPECT_TRUE(FreePortsUnlessContainerRuns(ManagedFacts(),
-                                             ContainerTool::kDocker, &cli,
+                                             ContainerTool::kDocker, {&cli},
                                              ports, last_check)
                     .has_value());
     EXPECT_EQ(ports.freed_ports, (std::vector<uint16_t>{3002}));
@@ -1579,8 +1709,8 @@ TEST(MagicanContainerRuntime, FreePortsSaysWhatToDoWhenTheRuntimeIsSilent) {
                 {Exited(1, "", "Error: interrupted: XPC connection error")});
   FakePorts ports({}, {});
   EXPECT_EQ(FreePortsUnlessContainerRuns(ManagedFacts(),
-                                         ContainerTool::kAppleContainer, &apple,
-                                         ports, last_check),
+                                         ContainerTool::kAppleContainer,
+                                         {&apple}, ports, last_check),
             base::unexpected(std::string(kFreePortsAppleNotAnsweringError)));
   EXPECT_TRUE(ports.freed_ports.empty());
 }

@@ -12,6 +12,7 @@
 #include <limits>
 #include <utility>
 
+#include "base/check.h"
 #include "base/environment.h"
 #include "base/json/json_reader.h"
 #include "base/logging.h"
@@ -1003,41 +1004,73 @@ std::string_view FreePortsNoCliError(ContainerTool tool) {
   return kFreePortsNoDockerError;
 }
 
+namespace {
+
+// One CLI's free_ports gate on the managed container `name`: nullopt for
+// kMayFree, else the refusal's fixed text. Nothing of the output is kept.
+std::optional<std::string> FreePortsRefusalFrom(ContainerCli& cli,
+                                                std::string_view name) {
+  const ToolResult inspect =
+      cli.Run(GateInspectArgs(cli.tool(), name), kInspectTimeout);
+  switch (FreePortsGateFor(cli.tool(), name, inspect)) {
+    case FreePortsGate::kMayFree:
+      return std::nullopt;
+    case FreePortsGate::kRunning:
+      return std::string(kFreePortsWhileRunningError);
+    case FreePortsGate::kNotStopped:
+      return std::string(kFreePortsNotStoppedError);
+    case FreePortsGate::kUnknown:
+      return std::string(FreePortsStateUnknownError(cli.tool()));
+  }
+  NOTREACHED();
+}
+
+}  // namespace
+
 base::expected<std::vector<uint16_t>, std::string> FreePortsUnlessContainerRuns(
     const RuntimeFacts& facts,
     ContainerTool tool,
-    ContainerCli* cli,
+    base::span<ContainerCli* const> clis,
     PortOps& ports,
     base::span<const PortConflict> conflicts) {
-  // X3 P2-02 r5: only an inspect that confirms the state lets Free run,
-  // except where no managed container can exist at all.
-  if (!cli && facts.placement() != Placement::kContainer) {
+  // X3 P2-02 r5: only inspects that confirm the state let Free run, except
+  // where no managed container can exist at all.
+  if (clis.empty() && facts.placement() != Placement::kContainer) {
     return ports.Free(conflicts);
   }
   if (!facts.config_loads) {
     return base::unexpected(std::string(kFreePortsConfigUnreadableError));
   }
-  if (!cli) {
+  for (const ContainerCli* cli : clis) {
+    CHECK(cli);
+  }
+  if (facts.placement() == Placement::kContainer &&
+      std::ranges::none_of(clis, [tool](const ContainerCli* cli) {
+        return cli->tool() == tool;
+      })) {
     return base::unexpected(std::string(FreePortsNoCliError(tool)));
   }
   const std::string& name = facts.config.container_name;
   if (base::TrimWhitespaceASCII(name, base::TRIM_ALL).empty()) {
     return base::unexpected(std::string(kFreePortsNoContainerNameError));
   }
-  const ToolResult inspect =
-      cli->Run(GateInspectArgs(cli->tool(), name), kInspectTimeout);
-  switch (FreePortsGateFor(cli->tool(), name, inspect)) {
-    case FreePortsGate::kMayFree:
-      return ports.Free(conflicts);
-    case FreePortsGate::kRunning:
-      return base::unexpected(std::string(kFreePortsWhileRunningError));
-    case FreePortsGate::kNotStopped:
-      return base::unexpected(std::string(kFreePortsNotStoppedError));
-    case FreePortsGate::kUnknown:
-      return base::unexpected(
-          std::string(FreePortsStateUnknownError(cli->tool())));
+  // C1, 3 Dec 03:30 (self x3fix-eacces r1 m5): every CLI that resolves is
+  // asked, the detected runtime's first, so a managed container the other
+  // runtime still holds (Docker's, after an upgrade to macOS 26 on Apple
+  // Silicon) keeps its ports. The first answer that is not kMayFree
+  // refuses.
+  for (const bool detected : {true, false}) {
+    for (ContainerCli* cli : clis) {
+      if ((cli->tool() == tool) != detected) {
+        continue;
+      }
+      if (std::optional<std::string> refusal =
+              FreePortsRefusalFrom(*cli, name)) {
+        return base::unexpected(std::move(*refusal));
+      }
+    }
   }
-  NOTREACHED();
+  return ports.Free(conflicts);
 }
 
 ContainerResult StopContainer(ContainerCli& cli, std::string_view name) {

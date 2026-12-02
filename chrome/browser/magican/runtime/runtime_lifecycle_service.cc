@@ -580,13 +580,25 @@ Reply RunCommand(LifecycleCommand command, PortConflicts to_free) {
     // free_ports (commands.rs:1634-1653), with the D6 list. The managed
     // container is asked first: while it runs, or when it cannot be named
     // or asked, nothing is signalled (self c1-1530 r1 I1, X3 P2-02 r5).
-    const ContainerTool tool = DetectContainerTool();
-    const base::FilePath program = ResolveToolProgram(tool);
-    SystemContainerCli cli(tool, program);
+    // Every container CLI that resolves is asked, not only the detected
+    // runtime's (C1, 3 Dec 03:30; self x3fix-eacces r1 m5).
+    const base::FilePath docker_program =
+        ResolveGateProgram(ContainerTool::kDocker, facts.home);
+    const base::FilePath apple_program =
+        ResolveGateProgram(ContainerTool::kAppleContainer, facts.home);
+    SystemContainerCli docker(ContainerTool::kDocker, docker_program);
+    SystemContainerCli apple(ContainerTool::kAppleContainer, apple_program);
+    std::vector<ContainerCli*> clis;
+    if (!docker_program.empty()) {
+      clis.push_back(&docker);
+    }
+    if (!apple_program.empty()) {
+      clis.push_back(&apple);
+    }
     SystemPortOps ports;
     base::expected<std::vector<uint16_t>, std::string> still_blocked =
-        FreePortsUnlessContainerRuns(
-            facts, tool, program.empty() ? nullptr : &cli, ports, to_free);
+        FreePortsUnlessContainerRuns(facts, DetectContainerTool(), clis, ports,
+                                     to_free);
     if (!still_blocked.has_value()) {
       return Reply(base::unexpected(std::move(still_blocked.error())));
     }

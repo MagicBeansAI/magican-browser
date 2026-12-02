@@ -474,34 +474,39 @@ FreePortsGate FreePortsGateFor(ContainerTool tool,
 // free_ports (commands.rs:1634-1653) with the managed container `name`
 // re-checked right before anything is signalled (self c1-1530 r1 I1, r2
 // m1): the page's last port check can be minutes old, and a container
-// running or paused now may be what holds the ports. Only kMayFree lets
-// `ports.Free(conflicts)` run, which keeps its own never-kill rules
-// (FreeConflictsWith, MayKill). kRunning is kFreePortsWhileRunningError,
-// kNotStopped kFreePortsNotStoppedError and kUnknown
-// FreePortsStateUnknownError(tool): nothing is signalled. The gate runs in
+// running or paused now may be what holds the ports. The gate runs in
 // every placement, the native one included (self c1-2050 r1 m4): a managed
 // container left running after a switch to native still holds its ports.
 //
-// RunCommand's free_ports is this call, with `facts` as it read them,
-// `tool` as DetectContainerTool() answers, and `cli` null when
-// ResolveToolProgram(tool) finds no program. Before any inspect (X3 P2-02
-// r5), in this order:
-// - The native and external placements with no CLI: Free runs. Without
-//   the CLI no managed container can be running, since only that CLI can
-//   have started one.
+// `clis` is every container CLI that resolves, at most one per tool, each
+// non-null; `tool` is DetectContainerTool()'s. RunCommand's free_ports is
+// this call, with `facts` as it read them and a CLI for each tool whose
+// ResolveGateProgram(tool, facts.home) is not empty (C1, 3 Dec 03:30; self
+// x3fix-eacces r1 m5). Before any inspect (X3 P2-02 r5), in this order:
+// - The native and external placements with no CLI at all: Free runs.
+//   With no container CLI anywhere, no managed container can be running,
+//   since only such a CLI can have started one.
 // - `facts.config_loads` is false: kFreePortsConfigUnreadableError. The
 //   name (and the placement) then come from the defaults, not the file, so
 //   the gate could ask about the wrong container.
-// - No CLI (only the container placement gets here):
+// - The container placement with no CLI for `tool`:
 //   FreePortsNoCliError(tool). The placement says a managed container
-//   exists, and nothing can ask it.
+//   exists under it, and nothing can ask it.
 // - `facts.config.container_name` is empty or only ASCII whitespace:
 //   kFreePortsNoContainerNameError. No inspect can name it.
-// Nothing is signalled on any of these refusals. Blocking.
+// Then each CLI is asked about the name (GateInspectArgs, FreePortsGateFor),
+// `tool`'s first, so a container the other runtime still runs (Docker's,
+// after an upgrade to macOS 26 on Apple Silicon) is asked too. The first
+// answer that is not kMayFree refuses, and no other CLI runs: kRunning is
+// kFreePortsWhileRunningError, kNotStopped kFreePortsNotStoppedError and
+// kUnknown FreePortsStateUnknownError(that CLI's tool). Only when every
+// CLI answers kMayFree does `ports.Free(conflicts)` run, which keeps its
+// own never-kill rules (FreeConflictsWith, MayKill). Nothing is signalled
+// on any refusal. Blocking.
 base::expected<std::vector<uint16_t>, std::string> FreePortsUnlessContainerRuns(
     const RuntimeFacts& facts,
     ContainerTool tool,
-    ContainerCli* cli,
+    base::span<ContainerCli* const> clis,
     PortOps& ports,
     base::span<const PortConflict> conflicts);
 
