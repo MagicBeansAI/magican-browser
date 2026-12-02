@@ -54,6 +54,7 @@
 #include "chrome/browser/ui/ui_features.h"
 #include "chrome/common/chrome_features.h"
 #include "chrome/common/chrome_switches.h"
+#include "chrome/common/magican_features.h"
 #include "chrome/common/pref_names.h"
 #include "chrome/common/url_constants.h"
 #include "chrome/common/webui_url_constants.h"
@@ -297,6 +298,41 @@ INSTANTIATE_TEST_SUITE_P(
                                         "http://127.0.0.1:5173/home"},
                     MagicanUiOriginCase{"http://[::1]:5173",
                                         "http://127.0.0.1:3002/home"}));
+
+// Magican Phase 3: New Tab resolves to magican://feed when MagicanPhase3 is
+// active, and falls back to magican://home otherwise.
+class MagicanPhase3NewTabBrowserTest
+    : public ChromeContentBrowserClientBrowserTest,
+      public testing::WithParamInterface<bool> {
+ public:
+  MagicanPhase3NewTabBrowserTest() {
+    if (GetParam()) {
+      feature_list_.InitAndEnableFeature(chrome::features::kMagicanPhase3);
+    } else {
+      feature_list_.InitAndDisableFeature(chrome::features::kMagicanPhase3);
+    }
+  }
+
+ private:
+  base::test::ScopedFeatureList feature_list_;
+};
+
+IN_PROC_BROWSER_TEST_P(MagicanPhase3NewTabBrowserTest, ResolvesNtpAndRoutes) {
+  auto ntp_entry = content::NavigationController::CreateNavigationEntry(
+      GURL(chrome::kChromeUINewTabURL), content::Referrer(),
+      /*initiator_origin=*/std::nullopt, /*initiator_base_url=*/std::nullopt,
+      ui::PAGE_TRANSITION_TYPED, /*is_renderer_initiated=*/false, std::string(),
+      browser()->profile(), /*blob_url_loader_factory=*/nullptr);
+  EXPECT_EQ(GURL(GetParam() ? "http://127.0.0.1:3002/feed"
+                            : "http://127.0.0.1:3002/home"),
+            ntp_entry->GetURL());
+  EXPECT_EQ(GURL(GetParam() ? "magican://feed" : "magican://home"),
+            ntp_entry->GetVirtualURL());
+}
+
+INSTANTIATE_TEST_SUITE_P(Magican,
+                         MagicanPhase3NewTabBrowserTest,
+                         testing::Bool());
 
 // Helper class to mark "https://ntp.com/" as an isolated origin.
 class IsolatedOriginNTPBrowserTest : public InProcessBrowserTest,

@@ -8,6 +8,7 @@
 #include <utility>
 
 #include "base/command_line.h"
+#include "base/feature_list.h"
 #include "base/functional/bind.h"
 #include "base/functional/callback_helpers.h"
 #include "base/json/json_writer.h"
@@ -32,6 +33,7 @@
 #include "chrome/browser/ui/side_panel/side_panel_ui.h"
 #include "chrome/browser/ui/tabs/tab_strip_model.h"
 #include "chrome/common/chrome_switches.h"
+#include "chrome/common/magican_features.h"
 #include "components/sessions/content/session_tab_helper.h"
 #include "components/tabs/public/tab_interface.h"
 #include "content/public/browser/message_port_provider.h"
@@ -59,6 +61,7 @@ namespace {
 constexpr char kDefaultUiOrigin[] = "http://127.0.0.1:3002";
 constexpr char kUiOriginSwitch[] = "magican-ui-origin";
 constexpr char kSidePanelPath[] = "/side-panel";
+constexpr char kOfflineUiHost[] = "magican-offline";
 constexpr char kEmptyTabFragment[] = "tab=";
 
 class MagicanSidePanelTag
@@ -233,6 +236,18 @@ bool MagicanSidePanelCoordinator::IsAllowedNavigationUrl(const GURL& ui_origin,
 }
 
 // static
+bool MagicanSidePanelCoordinator::IsAllowedPanelNavigationUrl(
+    const GURL& ui_origin,
+    const GURL& url,
+    bool allow_offline_ui) {
+  if (IsAllowedNavigationUrl(ui_origin, url)) {
+    return true;
+  }
+  return allow_offline_ui && url.is_valid() && url.SchemeIs("chrome") &&
+         url.host() == kOfflineUiHost;
+}
+
+// static
 std::optional<GURL> MagicanSidePanelCoordinator::FragmentPushTarget(
     const GURL& ui_origin,
     const GURL& committed,
@@ -399,7 +414,9 @@ bool MagicanSidePanelCoordinator::AllowNavigation(
     content::NavigationHandle& handle,
     bool is_start) {
   const GURL& url = handle.GetURL();
-  if (IsAllowedNavigationUrl(GetUiOrigin(), url)) {
+  if (IsAllowedPanelNavigationUrl(
+          GetUiOrigin(), url,
+          base::FeatureList::IsEnabled(chrome::features::kMagicanPhase3))) {
     return true;
   }
   if ((handle.IsInPrimaryMainFrame() || handle.IsInPrerenderedMainFrame()) &&
@@ -434,7 +451,9 @@ content::WebContents* MagicanSidePanelCoordinator::HandleOpenURLFromTab(
     content::WebContents* source,
     const content::OpenURLParams& params) {
   if (params.disposition == WindowOpenDisposition::kCurrentTab &&
-      IsAllowedNavigationUrl(GetUiOrigin(), params.url)) {
+      IsAllowedPanelNavigationUrl(
+          GetUiOrigin(), params.url,
+          base::FeatureList::IsEnabled(chrome::features::kMagicanPhase3))) {
     source->GetController().LoadURLWithParams(
         content::NavigationController::LoadURLParams(params));
     return source;

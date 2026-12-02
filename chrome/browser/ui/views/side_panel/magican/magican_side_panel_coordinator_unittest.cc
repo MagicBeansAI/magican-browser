@@ -217,3 +217,15 @@ TEST(MagicanSidePanelCoordinatorTest, FormatsTheBindTicketMessage) {
   EXPECT_EQ(R"({"tabId":0,"ticket":null,"type":"magican.bindTicket"})",
             MagicanSidePanelCoordinator::BindTicketMessage(42, "", ""));
 }
+
+TEST(MagicanSidePanelCoordinatorTest, OfflineUiAllowedOnlyWhenFeatureActive) {
+  const GURL ui_origin("http://127.0.0.1:3002");
+  const GURL offline("chrome://magican-offline/?target=%2Fthread");
+
+  EXPECT_FALSE(MagicanSidePanelCoordinator::IsAllowedPanelNavigationUrl(
+      ui_origin, offline, /*allow_offline_ui=*/false));
+  EXPECT_TRUE(MagicanSidePanelCoordinator::IsAllowedPanelNavigationUrl(
+      ui_origin, offline, /*allow_offline_ui=*/true));
+  EXPECT_FALSE(MagicanSidePanelCoordinator::IsAllowedPanelNavigationUrl(
+      ui_origin, GURL("chrome://settings"), /*allow_offline_ui=*/true));
+}

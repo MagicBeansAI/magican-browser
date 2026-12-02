@@ -242,6 +242,7 @@
 #include "chrome/common/env_vars.h"
 #include "chrome/common/google_url_loader_throttle.h"
 #include "chrome/common/logging_chrome.h"
+#include "chrome/common/magican_features.h"
 #include "chrome/common/magican_ui_origin.h"
 #include "chrome/common/pref_names.h"
 #include "chrome/common/profiler/main_thread_stack_sampling_profiler.h"
@@ -1024,7 +1025,7 @@ bool HandleMagicanURLReverseRewrite(GURL* url,
 }
 
 #if !BUILDFLAG(IS_ANDROID)
-// Magican: Use Home as the default NTP for regular browser profiles.
+// Magican: Use Feed (Phase 3) or Home as the default NTP for regular profiles.
 bool HandleMagicanNewTabURLRewrite(GURL* url,
                                    content::BrowserContext* browser_context) {
   if (!url->SchemeIs(content::kChromeUIScheme) ||
@@ -1033,7 +1034,9 @@ bool HandleMagicanNewTabURLRewrite(GURL* url,
     return false;
   }
 
-  *url = GURL("magican://home");
+  *url = GURL(base::FeatureList::IsEnabled(chrome::features::kMagicanPhase3)
+                  ? "magican://feed"
+                  : "magican://home");
   return HandleMagicanURLRewrite(url, browser_context);
 }
 #endif  // !BUILDFLAG(IS_ANDROID)

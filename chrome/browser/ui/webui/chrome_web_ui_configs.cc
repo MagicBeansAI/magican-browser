@@ -260,6 +260,7 @@
         // BUILDFLAG(IS_CHROMEOS)
 
 #if BUILDFLAG(IS_MAC)
+#include "chrome/browser/magican/offline/offline_ui.h"
 #include "chrome/browser/magican/settings_ui/settings_ui.h"
 #endif
 
@@ -288,6 +289,7 @@ void RegisterChromeWebUIConfigs() {
   auto& map = content::WebUIConfigMap::GetInstance();
 #if BUILDFLAG(IS_MAC)
   map.AddWebUIConfig(std::make_unique<magican::edge::EdgeSettingsUIConfig>());
+  map.AddWebUIConfig(std::make_unique<magican::offline::OfflineUIConfig>());
   // Magican: This Mac stays available when the engine is offline.
   map.AddWebUIConfig(
       std::make_unique<magican::settings_ui::SettingsUIConfig>());
