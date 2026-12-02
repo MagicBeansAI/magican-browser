@@ -11,10 +11,22 @@
 
 namespace magican::host {
 
+// What the opener did with a path. ReplyForAppOpen maps each outcome to
+// one fixed reply.
+enum class AppOpenResult {
+  // The open was posted to the UI thread. 200 {"ok":true}.
+  kPosted,
+  // The shell is running but would refuse this path. Nothing was posted.
+  // 400 {"error":"refused","ok":false}, with no detail of why.
+  kRefused,
+  // The shell is absent, or the post failed. Nothing was posted. 503.
+  kShellAbsent,
+};
+
 // Shell startup installs the opener. The gateway accept thread runs it.
-// Copy `path` before posting: the view dies with this call. Post to the
-// UI thread and return without waiting. True means the open was posted.
-// False means the shell is absent and nothing was posted.
+// Decide kRefused there, without waiting on the UI thread. Otherwise copy
+// `path` before posting (the view dies with this call), post to the UI
+// thread and return without waiting.
 //
 // `path` is trimmed, non-empty, at most 2048 bytes, and free of ASCII
 // controls. `/attention` and `/approvals`, including attention_item,
@@ -22,15 +34,15 @@ namespace magican::host {
 // other path opens a tab.
 //
 // An empty callback clears the hook. The route then uses the stand-in,
-// which returns false and posts nothing. This target does not define
-// magican::shell::OpenAppPath.
+// which returns kShellAbsent and posts nothing. This target does not
+// define magican::shell::OpenAppPath.
 using OpenAppPathHandler =
-    base::RepeatingCallback<bool(std::string_view path)>;
+    base::RepeatingCallback<AppOpenResult(std::string_view path)>;
 
 void SetOpenAppPathHandler(OpenAppPathHandler handler);
 
 // ServeChecked passes this to ReplyForAppOpen.
-bool OpenRegisteredAppPath(std::string_view path);
+AppOpenResult OpenRegisteredAppPath(std::string_view path);
 
 }  // namespace magican::host
 

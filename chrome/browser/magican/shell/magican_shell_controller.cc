@@ -21,6 +21,7 @@
 #include "chrome/browser/browser_process.h"
 #include "chrome/browser/global_features.h"
 #include "chrome/browser/lifetime/application_lifetime.h"
+#include "chrome/browser/magican/host/app_open_bridge.h"
 #include "chrome/browser/magican/shell/magican_app_path.h"
 #include "chrome/browser/magican/shell/magican_attention_window.h"
 #include "chrome/browser/magican/shell/magican_quick_box.h"
@@ -37,6 +38,7 @@
 #include "chrome/browser/ui/navigator/browser_navigator_params.h"
 #include "components/policy/core/common/policy_pref_names.h"
 #include "components/vector_icons/vector_icons.h"
+#include "content/public/browser/browser_task_traits.h"
 #include "content/public/browser/browser_thread.h"
 #include "third_party/skia/include/core/SkColor.h"
 #include "ui/base/accelerators/command.h"
@@ -54,9 +56,11 @@ namespace magican::shell {
 
 namespace {
 
-// Desktop's tray menu labels (desktop/src-tauri/src/tray.rs:159-216,375-382).
+// Desktop's tray menu labels
+// (desktop/src-tauri/src/tray.rs:159-216,352,375-382).
 constexpr char16_t kQuickAutomateLabel[] = u"Quick Automate…";
 constexpr char16_t kOpenAppLabel[] = u"Open App";
+constexpr char16_t kViewLogsLabel[] = u"View Logs…";
 constexpr char16_t kRestartLabel[] = u"Restart Magican";
 constexpr char16_t kQuitLabel[] = u"Quit Magican";
 
@@ -336,6 +340,9 @@ void MagicanShellController::Start(Profile* profile) {
       {std::move(quick_automate),
        TrayItem(TraySlot::kOpenApp, kOpenAppLabel,
                 base::BindRepeating(&MagicanShellController::OpenApp,
+                                    base::Unretained(this))),
+       TrayItem(TraySlot::kLogs, kViewLogsLabel,
+                base::BindRepeating(&MagicanShellController::ViewLogs,
                                     base::Unretained(this)))});
   tray_menu_.SetOwned(shell_duty_, true);
   ShowStatusIcon();
@@ -346,9 +353,53 @@ void MagicanShellController::Start(Profile* profile) {
         base::BindOnce(&MagicanShellController::OpenHeldAttentionLink,
                        weak_factory_.GetWeakPtr()));
   }
+  // G2's /host/app/open route (host_routes, app_open_bridge.h) reaches the
+  // shell through this hook. The gateway's accept thread runs it and never
+  // waits. A path ResolveAppPath refuses (a pure parse, safe on that
+  // thread) is kRefused, a fixed 400, and nothing is posted. Otherwise the
+  // path is copied and posted to the UI thread: kPosted when posted,
+  // kShellAbsent (a 503) when the post fails.
+  // The post is tied to this registration: it carries the controller's
+  // WeakPtr and the registration generation, and the UI thread drops it if
+  // the shell stopped or restarted (perhaps with another profile) since
+  // (X1 r2 I6). The accept thread only copies the WeakPtr; it is
+  // dereferenced on the UI thread, where the task runs.
+  ++app_open_generation_;
+  magican::host::SetOpenAppPathHandler(base::BindRepeating(
+      [](base::WeakPtr<MagicanShellController> controller, uint64_t generation,
+         std::string_view path) {
+        if (!ResolveAppPath(path)) {
+          // Neither the path nor the request body is logged: the path may
+          // name a user's item.
+          LOG(WARNING) << "Magican: /host/app/open refused a path that is "
+                          "not a UI path";
+          return magican::host::AppOpenResult::kRefused;
+        }
+        const bool posted = content::GetUIThreadTaskRunner({})->PostTask(
+            FROM_HERE,
+            base::BindOnce(&MagicanShellController::OpenAppPathIfCurrent,
+                           std::move(controller), generation,
+                           std::string(path)));
+        return posted ? magican::host::AppOpenResult::kPosted
+                      : magican::host::AppOpenResult::kShellAbsent;
+      },
+      weak_factory_.GetWeakPtr(), app_open_generation_));
+}
+
+void MagicanShellController::OpenAppPathIfCurrent(uint64_t generation,
+                                                  const std::string& path) {
+  DCHECK_CURRENTLY_ON(content::BrowserThread::UI);
+  if (generation != app_open_generation_) {
+    return;
+  }
+  OpenAppPath(path);
 }
 
 void MagicanShellController::Stop() {
+  // The route answers "shell absent" again until the next Start(), and any
+  // open still in flight from this registration is dropped (X1 r2 I6).
+  ++app_open_generation_;
+  magican::host::SetOpenAppPathHandler({});
   HideStatusIcon();
   tray_menu_.RemoveDuty(shell_duty_);
   shell_duty_ = TrayMenu::DutyId();
@@ -475,6 +526,11 @@ void MagicanShellController::ToggleQuickBox() {
 
 void MagicanShellController::OpenApp() {
   OpenInTab(GURL(kHomeUrl));
+}
+
+void MagicanShellController::ViewLogs() {
+  // This Mac, which the browser serves with the engine down (ViewLogsUrl()).
+  OpenInTab(ViewLogsUrl());
 }
 
 bool MagicanShellController::OpenAppPath(std::string_view path) {

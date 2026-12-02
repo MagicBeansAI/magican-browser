@@ -12,6 +12,7 @@
 
 #include "base/json/json_reader.h"
 #include "base/json/json_writer.h"
+#include "base/notreached.h"
 #include "base/strings/string_number_conversions.h"
 #include "base/strings/string_util.h"
 #include "base/strings/utf_string_conversions.h"
@@ -281,13 +282,22 @@ std::optional<RouteReply> ReplyForAppOpen(std::string_view method,
   if (opened.size() > kMaxAppOpenPathBytes || !PathBytesAreVisible(opened)) {
     return Fail(400, "Bad Request", "invalid app-open payload");
   }
-  if (!open || !open(opened)) {
-    return Fail(503, "Service Unavailable",
-                "The attention shell is not running");
+  switch (open ? open(opened) : AppOpenResult::kShellAbsent) {
+    case AppOpenResult::kPosted: {
+      base::DictValue ok;
+      ok.Set("ok", true);
+      return Ok(Json(ok));
+    }
+    case AppOpenResult::kRefused: {
+      // The route's usual error envelope with a fixed message: no detail of
+      // why, so the route is not an oracle.
+      return Fail(400, "Bad Request", "refused");
+    }
+    case AppOpenResult::kShellAbsent:
+      return Fail(503, "Service Unavailable",
+                  "The attention shell is not running");
   }
-  base::DictValue ok;
-  ok.Set("ok", true);
-  return Ok(Json(ok));
+  NOTREACHED();
 }
 
 std::optional<RouteReply> ReplyForRoute(

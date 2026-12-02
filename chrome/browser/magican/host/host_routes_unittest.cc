@@ -468,19 +468,19 @@ TEST(HostRoutesTest, OtherRoutesStayOutOfThisGroup) {
 
 struct AppOpenCapture {
   int calls = 0;
-  bool accept = true;
+  AppOpenResult result = AppOpenResult::kPosted;
   std::string path;
 };
 
 AppOpenCapture* g_app_open = nullptr;
 
-bool CaptureAppOpen(std::string_view path) {
+AppOpenResult CaptureAppOpen(std::string_view path) {
   if (!g_app_open) {
-    return false;
+    return AppOpenResult::kShellAbsent;
   }
   ++g_app_open->calls;
   g_app_open->path.assign(path.data(), path.size());
-  return g_app_open->accept;
+  return g_app_open->result;
 }
 
 class AppOpenGuard {
@@ -541,7 +541,7 @@ TEST(HostRoutesTest, AppOpenRejectsAnEmptyOrHiddenPath) {
 
 TEST(HostRoutesTest, AppOpenDoesNotClaimSuccessWithoutAShell) {
   AppOpenGuard guard;
-  guard.capture.accept = false;
+  guard.capture.result = AppOpenResult::kShellAbsent;
   const std::optional<RouteReply> reply = ReplyForAppOpen(
       "POST", "/host/app/open", R"({"path":"/home"})", &CaptureAppOpen);
   ASSERT_TRUE(reply);
@@ -558,6 +558,23 @@ TEST(HostRoutesTest, AppOpenDoesNotClaimSuccessWithoutAShell) {
   EXPECT_FALSE(IsCheckedHostRoute("POST", "/host/app/open"));
 }
 
+TEST(HostRoutesTest, AppOpenAnswersARefusedPathWithAFixedBody) {
+  AppOpenGuard guard;
+  guard.capture.result = AppOpenResult::kRefused;
+  for (const char* request :
+       {R"({"path":"https://example.com/"})", R"({"path":"//evil/x"})",
+        R"({"path":"/attention?attention_item=private-item"})"}) {
+    const std::optional<RouteReply> reply =
+        ReplyForAppOpen("POST", "/host/app/open", request, &CaptureAppOpen);
+    ASSERT_TRUE(reply);
+    EXPECT_EQ(400, reply->status);
+    EXPECT_EQ("Bad Request", reply->reason);
+    // The same bytes whatever the path, and nothing that echoes it.
+    EXPECT_EQ(R"({"error":"refused","ok":false})", reply->body);
+  }
+  EXPECT_EQ(guard.capture.calls, 3);
+}
+
 // Clears a handler a failed assertion would otherwise leave installed.
 class OpenHandlerClear {
  public:
@@ -567,6 +584,7 @@ class OpenHandlerClear {
 
 TEST(HostRoutesTest, AppOpenUsesTheStandInUntilTheShellRegisters) {
   [[maybe_unused]] OpenHandlerClear clear;
+  EXPECT_EQ(AppOpenResult::kShellAbsent, OpenRegisteredAppPath("/home"));
   const std::optional<RouteReply> absent = ReplyForAppOpen(
       "POST", "/host/app/open", R"({"path":"/home"})",
       &OpenRegisteredAppPath);
@@ -585,13 +603,22 @@ TEST(HostRoutesTest, AppOpenUsesTheStandInUntilTheShellRegisters) {
   EXPECT_EQ(guard.capture.calls, 1);
   EXPECT_EQ(guard.capture.path, "/home");
 
+  guard.capture.result = AppOpenResult::kRefused;
+  const std::optional<RouteReply> refused = ReplyForAppOpen(
+      "POST", "/host/app/open", R"({"path":"https://example.com/"})",
+      &OpenRegisteredAppPath);
+  ASSERT_TRUE(refused);
+  EXPECT_EQ(400, refused->status);
+  EXPECT_EQ(R"({"error":"refused","ok":false})", refused->body);
+  EXPECT_EQ(guard.capture.calls, 2);
+
   SetOpenAppPathHandler({});
   const std::optional<RouteReply> cleared = ReplyForAppOpen(
       "POST", "/host/app/open", R"({"path":"/home"})",
       &OpenRegisteredAppPath);
   ASSERT_TRUE(cleared);
   EXPECT_EQ(503, cleared->status);
-  EXPECT_EQ(guard.capture.calls, 1);
+  EXPECT_EQ(guard.capture.calls, 2);
 }
 
 }  // namespace

@@ -8,11 +8,13 @@
 #include <string>
 #include <string_view>
 
+#include "chrome/common/magican_ui_origin.h"
 #include "testing/gtest/include/gtest/gtest.h"
 #include "ui/base/window_open_disposition.h"
 #include "ui/gfx/geometry/rect.h"
 #include "ui/gfx/geometry/size.h"
 #include "url/gurl.h"
+#include "url/origin.h"
 
 namespace magican::shell {
 namespace {
@@ -108,6 +110,32 @@ TEST(MagicanAppPathTest, OtherPathsOpenInATab) {
   // The alias opens Home for the root.
   EXPECT_EQ(TabUrlFor(""), "magican:///");
   EXPECT_EQ(TabUrlFor("/"), "magican:///");
+}
+
+// The tray's View Logs… opens ViewLogsUrl() in a tab (OpenInTab). With the
+// engine down it must still open: This Mac, which the browser serves, not a
+// page on the engine's UI origin as web Settings was (X1 r1 Important).
+TEST(MagicanAppPathTest, ViewLogsOpensThisMacWithTheEngineDown) {
+  const GURL url = ViewLogsUrl();
+  ASSERT_TRUE(url.is_valid());
+  EXPECT_EQ(url.spec(), "chrome://magican-settings/");
+  // The URL settings_ui serves as This Mac (IsLocalSettingsUrl): the bare
+  // root of chrome://magican-settings.
+  EXPECT_TRUE(url.SchemeIs("chrome"));
+  EXPECT_EQ(url.host(), "magican-settings");
+  EXPECT_EQ(url.path(), "/");
+  EXPECT_FALSE(url.has_query());
+  EXPECT_FALSE(url.has_ref());
+  // Nothing the engine serves: not the magican:// alias onto the UI origin,
+  // not web Settings, and not the UI origin itself.
+  EXPECT_FALSE(url.SchemeIs("magican"));
+  EXPECT_FALSE(url.SchemeIsHTTPOrHTTPS());
+  EXPECT_NE(url, GURL("magican://settings"));
+  const std::optional<AppDestination> web_settings =
+      ResolveAppPath("/settings");
+  ASSERT_TRUE(web_settings);
+  EXPECT_NE(url, web_settings->url);
+  EXPECT_FALSE(url::IsSameOriginWith(url, chrome::ResolveMagicanUiOrigin("")));
 }
 
 TEST(MagicanAppPathTest, RefusesAnythingButAUiRelativePath) {
