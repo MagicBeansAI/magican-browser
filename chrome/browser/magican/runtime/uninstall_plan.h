@@ -161,27 +161,32 @@ enum class DeletionRefusal {
 std::string_view DeletionRefusalReason(DeletionRefusal refusal);
 
 // One manifest data folder (remove_data_dirs, cleanup.rs:317-350): it must
-// exist and be absolute; its text must not hold ".."; what is deleted must
-// lie strictly under the home directory and not be never-deleted. A symlink
-// is a kLink: the link goes, never its target, wherever it points. Anything
-// else is a kTree of its canonical path. Blocking.
+// exist and be absolute; its text must not hold ".." or a "." component;
+// what is deleted must lie strictly under the home directory and not be
+// never-deleted. Trailing separators are dropped before the final
+// component is looked at without following it, so a symlink, written as
+// "<link>" or "<link>/", is a kLink: the link goes, never its target,
+// wherever it points (self s5 r1 I1). Anything else is a kTree of its
+// canonical path. Blocking.
 base::expected<DeletionTarget, DeletionRefusal> ResolveDataDir(
     std::string_view dir,
     const UninstallRoots& roots);
 
 // A fixed file uninstall removes (the LaunchAgent plists, the quit marker,
-// the manifest): absolute, without "..", located (canonical parent plus
-// name) strictly under the home directory and not never-deleted. A symlink
-// is a kLink, anything else a kFile. Blocking.
+// the manifest): absolute, without "." or "..", located (canonical parent
+// plus name) strictly under the home directory and not never-deleted.
+// Trailing separators are dropped first. A symlink is a kLink, anything
+// else a kFile. Blocking.
 base::expected<DeletionTarget, DeletionRefusal> ResolveFile(
     const base::FilePath& path,
     const UninstallRoots& roots);
 
 // The native install prefix, once Tauri's identity check has passed
-// (cleanup.rs:430-439): absolute, without "..", neither the home directory
-// nor one of its ancestors, nor `/`, and not never-deleted. A symlinked
-// prefix is a kLink, as Rust's remove_dir_all removes the link itself.
-// Blocking.
+// (cleanup.rs:430-439): absolute, without "." or "..", neither the home
+// directory nor one of its ancestors, nor `/`, and not never-deleted.
+// Trailing separators are dropped first, so a symlinked prefix, with or
+// without a final "/", is a kLink, as Rust's remove_dir_all removes the
+// link itself (self s5 r1 I1). Blocking.
 base::expected<DeletionTarget, DeletionRefusal> ResolveInstallPrefix(
     const base::FilePath& prefix,
     const UninstallRoots& roots);

@@ -510,7 +510,10 @@ base::expected<DeletionTarget, DeletionRefusal> ResolveDataDir(
     std::string_view dir,
     const UninstallRoots& roots) {
   base::ScopedBlockingCall blocking(FROM_HERE, base::BlockingType::MAY_BLOCK);
-  const base::FilePath path(dir);
+  // Without trailing separators: lstat follows a final symlink when the
+  // path ends in "/", so "<link>/" would read as its target's tree (self
+  // s5 r1 I1). A final "." does the same; IsPlainAbsolute refuses it below.
+  const base::FilePath path = base::FilePath(dir).StripTrailingSeparators();
   struct stat info = {};
   // Tauri canonicalizes first and skips quietly what does not resolve: a
   // missing folder, a dangling link, "~/..." (cleanup.rs:322-328).
@@ -521,6 +524,10 @@ base::expected<DeletionTarget, DeletionRefusal> ResolveDataDir(
   // Belt-and-braces after canonicalize, by text (cleanup.rs:330-337).
   if (dir.find("..") != std::string_view::npos) {
     return base::unexpected(DeletionRefusal::kDotDot);
+  }
+  // A "." component, which would also make lstat look through a link.
+  if (!IsPlainAbsolute(path)) {
+    return base::unexpected(DeletionRefusal::kOutsideRoots);
   }
   DeletionTarget target;
   if (S_ISLNK(info.st_mode)) {
@@ -544,12 +551,14 @@ base::expected<DeletionTarget, DeletionRefusal> ResolveDataDir(
 }
 
 base::expected<DeletionTarget, DeletionRefusal> ResolveFile(
-    const base::FilePath& path,
+    const base::FilePath& given,
     const UninstallRoots& roots) {
   base::ScopedBlockingCall blocking(FROM_HERE, base::BlockingType::MAY_BLOCK);
-  if (!IsPlainAbsolute(path)) {
+  if (!IsPlainAbsolute(given)) {
     return base::unexpected(DeletionRefusal::kOutsideRoots);
   }
+  // lstat must look at the final component itself (self s5 r1 I1).
+  const base::FilePath path = given.StripTrailingSeparators();
   struct stat info = {};
   if (!LinkStat(path, &info)) {
     return base::unexpected(DeletionRefusal::kNothingThere);
@@ -571,12 +580,15 @@ base::expected<DeletionTarget, DeletionRefusal> ResolveFile(
 }
 
 base::expected<DeletionTarget, DeletionRefusal> ResolveInstallPrefix(
-    const base::FilePath& prefix,
+    const base::FilePath& given,
     const UninstallRoots& roots) {
   base::ScopedBlockingCall blocking(FROM_HERE, base::BlockingType::MAY_BLOCK);
-  if (!IsPlainAbsolute(prefix)) {
+  if (!IsPlainAbsolute(given)) {
     return base::unexpected(DeletionRefusal::kOutsideRoots);
   }
+  // Without trailing separators, so a symlinked prefix written as
+  // "<link>/" is the link, never its target's tree (self s5 r1 I1).
+  const base::FilePath prefix = given.StripTrailingSeparators();
   struct stat info = {};
   if (!LinkStat(prefix, &info)) {
     return base::unexpected(DeletionRefusal::kNothingThere);

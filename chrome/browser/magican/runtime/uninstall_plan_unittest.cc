@@ -352,6 +352,61 @@ TEST_F(MagicanUninstallPathsTest, DotDotIsRefusedAndMissingIsSkipped) {
   EXPECT_EQ(ResolveDataDir("", roots_).error(), DeletionRefusal::kNothingThere);
 }
 
+// Self s5 r1 I1: lstat follows a final symlink when the path ends in "/" or
+// "/.". "<link>/" is still the link, never a tree of its target, and a "."
+// component is refused, so the target survives either way.
+TEST_F(MagicanUninstallPathsTest, ATrailingSlashOrDotNeverReachesALinksTarget) {
+  Write(home_.Append("Real").Append("keep.txt"), "keep");
+  const base::FilePath link = home_.Append("Notes");
+  ASSERT_TRUE(base::CreateSymbolicLink(home_.Append("Real"), link));
+  for (const std::string& text : {link.value() + "/", link.value() + "//"}) {
+    const auto target = ResolveDataDir(text, roots_);
+    ASSERT_TRUE(target.has_value()) << text;
+    EXPECT_EQ(target->kind, DeletionKind::kLink) << text;
+    EXPECT_EQ(target->path, link) << text;
+  }
+  for (const std::string& text :
+       {link.Append(".").value(), link.value() + "/./",
+        home_.Append(".").Append("Notes").value()}) {
+    EXPECT_EQ(ResolveDataDir(text, roots_).error(),
+              DeletionRefusal::kOutsideRoots)
+        << text;
+  }
+  const auto target = ResolveDataDir(link.value() + "/", roots_);
+  ASSERT_TRUE(target.has_value());
+  EXPECT_TRUE(Delete(*target, roots_).ok);
+  EXPECT_FALSE(base::IsLink(link));
+  EXPECT_TRUE(base::PathExists(home_.Append("Real").Append("keep.txt")));
+}
+
+// Self s5 r1 I1, for the install prefix and the fixed files.
+TEST_F(MagicanUninstallPathsTest, ATrailingSlashKeepsAPrefixOrFileALink) {
+  Write(outside_.Append("pkg").Append("MANIFEST.yaml"), "version: 1");
+  const base::FilePath prefix = home_.Append(".magician");
+  ASSERT_TRUE(base::CreateSymbolicLink(outside_.Append("pkg"), prefix));
+  const auto link =
+      ResolveInstallPrefix(base::FilePath(prefix.value() + "/"), roots_);
+  ASSERT_TRUE(link.has_value());
+  EXPECT_EQ(link->kind, DeletionKind::kLink);
+  EXPECT_EQ(link->path, prefix);
+  EXPECT_EQ(ResolveInstallPrefix(prefix.Append("."), roots_).error(),
+            DeletionRefusal::kOutsideRoots);
+  EXPECT_TRUE(Delete(*link, roots_).ok);
+  EXPECT_FALSE(base::IsLink(prefix));
+  EXPECT_TRUE(base::PathExists(outside_.Append("pkg").Append("MANIFEST.yaml")));
+
+  Write(outside_.Append("plist"), "keep");
+  const base::FilePath plist = home_.Append("Library")
+                                   .Append("LaunchAgents")
+                                   .Append("dev.magician.desktop.plist");
+  ASSERT_TRUE(base::CreateDirectory(plist.DirName()));
+  ASSERT_TRUE(base::CreateSymbolicLink(outside_.Append("plist"), plist));
+  const auto file = ResolveFile(base::FilePath(plist.value() + "/"), roots_);
+  ASSERT_TRUE(file.has_value());
+  EXPECT_EQ(file->kind, DeletionKind::kLink);
+  EXPECT_EQ(file->path, plist);
+}
+
 // The brief's rule: the link goes, never its target, inside home or out.
 TEST_F(MagicanUninstallPathsTest, ASymlinkedDataFolderLosesOnlyTheLink) {
   Write(outside_.Append("real").Append("keep.txt"), "keep");

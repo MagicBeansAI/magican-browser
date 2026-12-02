@@ -481,7 +481,8 @@ class Cleanup {
             {"Warning: could not remove \"", dir, "\"", kDash, deleted.error}));
         continue;
       }
-      removed.push_back(base::FilePath(dir));
+      // As resolved: without trailing separators (self s5 r1 I1).
+      removed.push_back(base::FilePath(dir).StripTrailingSeparators());
       if (target->kind == DeletionKind::kLink) {
         // Only the link went; what it points to is not "removed".
         Add(base::StrCat({"Removed the link \"", dir,
