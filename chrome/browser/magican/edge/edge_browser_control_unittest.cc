@@ -24,6 +24,7 @@
 #include "base/values.h"
 #include "chrome/browser/magican/automation/client_identity.h"
 #include "chrome/browser/magican/automation/private_endpoint.h"
+#include "chrome/browser/magican/edge/edge_cdp_tunnel.h"
 #include "chrome/browser/magican/edge/edge_protocol.h"
 #include "testing/gtest/include/gtest/gtest.h"
 
@@ -1168,6 +1169,25 @@ TEST_F(MagicanEdgeBrowserTunnelTest, InFlightSnapshotKeepsItsAlias) {
                          "result.strings"))[0]
                          .GetString());
   EXPECT_EQ(std::string::npos, Json(*snapshot.payload).find("REAL-1"));
+}
+
+// X3 r4 I1: an offset biased by the session frame's latency (server time
+// seemingly behind) never lets a call run past its grant's own deadline.
+TEST_F(MagicanEdgeBrowserTunnelTest, ClockOffsetNeverExtendsADeadline) {
+  control_->Activate(base::Seconds(5), /*server_clock_offset_ms=*/-2000);
+  CallResult result;
+  auto handle = Start(Command(base::StrCat({R"({"target":"page","target_id":")",
+                                            target_,
+                                            R"(","method":"Page.reload"})"}),
+                              "skewed"),
+                      result);
+  tasks_.RunUntilIdle();
+  // Past the grant's deadline (+30 s), inside the shifted one (+32 s).
+  tasks_.AdvanceClock(base::Seconds(31));
+  worker_->Answer("Target.attachToTarget", Result(R"({"sessionId":"S-K"})"));
+  EXPECT_TRUE(worker_->Sent("Page.reload").empty());
+  tasks_.RunUntilIdle();
+  EXPECT_EQ(kDeadlineExceeded, result.error);
 }
 
 // Gap 5 readiness: the advertised descriptor keeps the legacy operations and

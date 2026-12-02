@@ -541,8 +541,13 @@ std::unique_ptr<EdgeBrowserControl::CallHandle> EdgeBrowserControl::Start(
   pending->payload = invocation.payload.Clone();
   pending->payload_json = std::move(payload_json);
   pending->serial = SerialKey(operation, invocation.payload);
-  // On the browser's clock, as every deadline check here reads it.
-  pending->deadline_ms = invocation.deadline_ms - server_clock_offset_ms_;
+  // On the browser's clock, as every deadline check here reads it. The
+  // offset is measured at the session's receipt, so it can carry that
+  // frame's latency: it may only shorten a call, never extend it past the
+  // grant's own deadline (X3 r4 I1).
+  pending->deadline_ms =
+      std::min(invocation.deadline_ms,
+               invocation.deadline_ms - server_clock_offset_ms_);
   pending->idempotency_key = invocation.idempotency_key;
   pending->handle = answer;
   Enqueue(*lane, std::move(pending));
