@@ -24,7 +24,8 @@ void AddDriver(ui::ColorMixer& mixer,
   mixer[hue] = {swatch.hue};
   mixer[background] = {dark ? swatch.dark_background
                             : swatch.light_background};
-  mixer[foreground] = {dark ? swatch.hue : swatch.light_foreground};
+  mixer[foreground] = {dark ? swatch.dark_foreground
+                            : swatch.light_foreground};
 }
 
 }  // namespace

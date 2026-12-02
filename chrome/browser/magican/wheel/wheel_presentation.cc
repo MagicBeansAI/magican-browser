@@ -18,6 +18,7 @@
 #include "chrome/browser/ui/color/chrome_color_id.h"
 #include "chrome/grit/generated_resources.h"
 #include "ui/views/accessibility/view_accessibility.h"
+#include "third_party/skia/include/core/SkPathBuilder.h"
 #include "ui/views/widget/widget.h"
 #include "ui/base/l10n/l10n_util.h"
 #include "ui/base/metadata/metadata_impl_macros.h"
@@ -51,6 +52,11 @@ constexpr float kHaloStroke = 1.5f;
 constexpr float kCompactY = 5;
 constexpr float kCompactRadius = 2.5f;
 constexpr float kCompactHaloInset = 1.5f;
+// Needs you's compact mark is a diamond, so it differs from Magican's dot by
+// shape as well as colour, whether or not the halo is showing.
+constexpr float kCompactDiamondHalf = 3.25f;
+// A host narrower than this paints no compact form.
+constexpr int kMinCompactHostWidth = 8;
 
 const gfx::FontList& ChipFont() {
   static const base::NoDestructor<gfx::FontList> font(
@@ -184,7 +190,9 @@ std::optional<gfx::Rect> WheelChipView::PlaceAfterTitle(
   if (!driver_ || host_width < kMinTabWidth || host_height < kChipHeight) {
     return std::nullopt;
   }
-  const int chip_width = GetChipWidth();
+  // During a hand-off the view holds the wider of the two chips, so the
+  // outgoing one is not clipped while it fades.
+  const int chip_width = ReservedChipWidth();
   const int chip_left = title_right - chip_width;
   if (chip_left - kTitleGap - title_left < kMinTitleWidth) {
     return std::nullopt;
@@ -199,7 +207,8 @@ void WheelChipView::PaintCompactBadge(gfx::Canvas& canvas,
                                       bool has_foreign_devtools,
                                       SkColor foreground) const {
   const bool show_driver = driver_ && !GetVisible();
-  if ((!show_driver && !has_foreign_devtools) || host_width < 8) {
+  if ((!show_driver && !has_foreign_devtools) ||
+      host_width < kMinCompactHostWidth) {
     return;
   }
   const float center_x = host_width / 2.0f;
@@ -242,14 +251,9 @@ void WheelChipView::OnPaint(gfx::Canvas* canvas) {
   const gfx::RectF chip = ChipRect(GetChipWidth());
   const float t = HandoverProgress();
   if (previous_driver_ && t < 1) {
-    // The old chip keeps its own width, aligned with the new one on the
-    // side away from the title (the right, or the left in RTL, where this
-    // view is mirrored).
-    gfx::RectF previous = ChipRect(previous_chip_width_);
-    if (!base::i18n::IsRTL()) {
-      previous.set_x(chip.right() - previous_chip_width_);
-    }
-    PaintChip(*canvas, *previous_driver_, previous, 1 - t);
+    // The old chip keeps its own width, aligned with the new one.
+    PaintChip(*canvas, *previous_driver_, ChipRect(previous_chip_width_),
+              1 - t);
   }
   PaintChip(*canvas, *driver_, chip, t);
   if (*driver_ == WheelDriver::kNeedsYou) {
@@ -263,19 +267,43 @@ void WheelChipView::OnThemeChanged() {
 }
 
 void WheelChipView::AddedToWidget() {
+  widget_observation_.Reset();
+  widget_observation_.Observe(GetWidget());
   UpdateHalo();
 }
 
 void WheelChipView::RemovedFromWidget() {
   // No frames for a chip nobody can see.
+  widget_observation_.Reset();
   halo_pause_.Stop();
   halo_.Stop();
 }
 
+void WheelChipView::VisibilityChanged(views::View* starting_from,
+                                      bool is_visible) {
+  // The tab, its group or this chip was shown or hidden.
+  StartHaloPulse();
+}
+
+void WheelChipView::OnWidgetVisibilityChanged(views::Widget* widget,
+                                              bool visible) {
+  StartHaloPulse();
+}
+
+void WheelChipView::OnWidgetVisibilityOnScreenChanged(views::Widget* widget,
+                                                      bool visible) {
+  // Occluded, on another Space, or back on screen.
+  StartHaloPulse();
+}
+
+void WheelChipView::OnWidgetDestroying(views::Widget* widget) {
+  widget_observation_.Reset();
+}
+
 void WheelChipView::AnimationProgressed(const gfx::Animation* animation) {
-  if (animation == &halo_ && HaloIsStill()) {
-    // Reduced motion or battery saver came on mid-pulse: show the still and
-    // look again later.
+  if (animation == &halo_ && (HaloIsStill() || !CanAnimateHalo())) {
+    // Reduced motion or battery saver came on, or the halo went out of
+    // sight, mid-pulse: stop now and let the one halo path decide.
     halo_.Stop();
     StartHaloPulse();
     return;
@@ -293,6 +321,10 @@ void WheelChipView::AnimationEnded(const gfx::Animation* animation) {
   RepaintHost();
   if (animation == &handover_) {
     previous_driver_.reset();
+    // Give back the room held for the outgoing chip.
+    if (parent()) {
+      parent()->InvalidateLayout();
+    }
     return;
   }
   if (animation != &halo_ || driver_ != WheelDriver::kNeedsYou ||
@@ -311,8 +343,30 @@ void WheelChipView::AnimationEnded(const gfx::Animation* animation) {
 }
 
 gfx::RectF WheelChipView::ChipRect(int chip_width) const {
-  return gfx::RectF(kHaloMargin, (height() - kChipHeight) / 2.0f, chip_width,
+  // Chips sit on the side away from the title: the right, or the left in
+  // RTL, where this view is mirrored. A view reserved for a wider outgoing
+  // chip leaves its spare room on the title's side.
+  const float x = base::i18n::IsRTL()
+                      ? kHaloMargin
+                      : width() - kHaloMargin - static_cast<float>(chip_width);
+  return gfx::RectF(x, (height() - kChipHeight) / 2.0f, chip_width,
                     kChipHeight);
+}
+
+int WheelChipView::ReservedChipWidth() const {
+  return previous_driver_ ? std::max(chip_width_, previous_chip_width_)
+                          : chip_width_;
+}
+
+bool WheelChipView::CanAnimateHalo() const {
+  // Frames only for a halo someone can see: the tab is drawn and wide
+  // enough, and its window is on screen (macOS reports occlusion, another
+  // Space and minimizing through IsVisibleOnScreen()).
+  const views::Widget* widget = GetWidget();
+  const views::View* host = parent();
+  return widget && host && host->IsDrawn() &&
+         host->width() >= kMinCompactHostWidth && widget->IsVisibleOnScreen() &&
+         !widget->IsMinimized();
 }
 
 float WheelChipView::HandoverProgress() const {
@@ -372,12 +426,28 @@ void WheelChipView::PaintDot(gfx::Canvas& canvas,
   flags.setAntiAlias(true);
   flags.setColor(
       WithOpacity(colors->GetColor(DriverForegroundColorId(driver)), opacity));
-  // You stays a ring, so the dot is not told apart by colour alone.
-  if (driver == WheelDriver::kYou) {
-    flags.setStyle(cc::PaintFlags::kStroke_Style);
-    flags.setStrokeWidth(1.0f);
+  // Each driver has its own shape, so the mark is not told apart by colour
+  // alone: You a ring, Magican a dot, Needs you a diamond.
+  switch (driver) {
+    case WheelDriver::kYou:
+      flags.setStyle(cc::PaintFlags::kStroke_Style);
+      flags.setStrokeWidth(1.0f);
+      canvas.DrawCircle(center, kCompactRadius, flags);
+      break;
+    case WheelDriver::kMagican:
+      canvas.DrawCircle(center, kCompactRadius, flags);
+      break;
+    case WheelDriver::kNeedsYou: {
+      SkPathBuilder diamond;
+      diamond.moveTo(center.x(), center.y() - kCompactDiamondHalf)
+          .lineTo(center.x() + kCompactDiamondHalf, center.y())
+          .lineTo(center.x(), center.y() + kCompactDiamondHalf)
+          .lineTo(center.x() - kCompactDiamondHalf, center.y())
+          .close();
+      canvas.DrawPath(diamond.detach(), flags);
+      break;
+    }
   }
-  canvas.DrawCircle(center, kCompactRadius, flags);
 }
 
 void WheelChipView::PaintHalo(gfx::Canvas& canvas,
@@ -433,14 +503,15 @@ void WheelChipView::UpdateHalo() {
 }
 
 void WheelChipView::StartHaloPulse() {
-  views::Widget* widget = GetWidget();
-  if (driver_ != WheelDriver::kNeedsYou || !widget) {
+  if (driver_ != WheelDriver::kNeedsYou || !GetWidget()) {
     return;
   }
-  // No loop under reduced motion or battery saver, or while the window is
-  // hidden or minimized: no frames, only a timer that looks again a few
-  // periods later, so the loop comes back when the reason ends.
-  if (HaloIsStill() || !widget->IsVisible() || widget->IsMinimized()) {
+  // The one halo path for both modes. No loop under reduced motion or
+  // battery saver, or while the halo is out of sight (hidden tab, occluded
+  // or minimized window): no frames, only a timer that looks again a few
+  // periods later. Visibility and occlusion changes also call back here, so
+  // the loop resumes as soon as it can be seen.
+  if (HaloIsStill() || !CanAnimateHalo()) {
     halo_.Stop();
     halo_pause_.Start(FROM_HERE,
                       motion::kDurHalo * motion::kHaloSlowPeriods,
@@ -451,6 +522,7 @@ void WheelChipView::StartHaloPulse() {
     return;
   }
   // Start() does nothing while a pulse is running.
+  halo_pause_.Stop();
   halo_.Start();
 }
 

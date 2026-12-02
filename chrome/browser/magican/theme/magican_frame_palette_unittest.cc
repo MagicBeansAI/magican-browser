@@ -6,9 +6,11 @@
 
 #include <algorithm>
 #include <cmath>
+#include <ios>
 #include <numbers>
 #include <set>
 #include <tuple>
+#include <vector>
 
 #include "base/strings/string_util.h"
 #include "chrome/browser/magican/theme/magican_driver_colors.h"
@@ -152,6 +154,59 @@ TEST(MagicanFramePalette, DriverHuesMatchTheDesign) {
   EXPECT_EQ(kDriverDone.hue, SkColorSetRGB(0x5a, 0xa9, 0xff));
   EXPECT_EQ(kDriverPeer.hue, SkColorSetRGB(0xff, 0x6b, 0x6b));
   EXPECT_EQ(kDriverRec.hue, SkColorSetRGB(0xff, 0x4d, 0x5e));
+}
+
+double RelativeLuminance(SkColor color) {
+  return 0.2126 * ToLinear(SkColorGetR(color)) +
+         0.7152 * ToLinear(SkColorGetG(color)) +
+         0.0722 * ToLinear(SkColorGetB(color));
+}
+
+// WCAG 2 contrast ratio between two opaque colours.
+double Contrast(SkColor x, SkColor y) {
+  const double lx = RelativeLuminance(x);
+  const double ly = RelativeLuminance(y);
+  return (std::max(lx, ly) + 0.05) / (std::min(lx, ly) + 0.05);
+}
+
+// `top` drawn over the opaque `bottom`, per channel as Skia blends.
+SkColor Over(SkColor top, SkColor bottom) {
+  const double a = SkColorGetA(top) / 255.0;
+  const auto mix = [a](U8CPU t, U8CPU b) {
+    return static_cast<U8CPU>(t * a + b * (1 - a) + 0.5);
+  };
+  return SkColorSetRGB(mix(SkColorGetR(top), SkColorGetR(bottom)),
+                       mix(SkColorGetG(top), SkColorGetG(bottom)),
+                       mix(SkColorGetB(top), SkColorGetB(bottom)));
+}
+
+// The chip's 10px label (and its dot) must reach 4.5:1 on its fill. A
+// light fill is opaque. A dark fill is translucent, so it is checked over
+// every dark frame and toolbar colour a tab can sit on, and over #3c3c3c
+// for a non-Magican dark frame.
+TEST(MagicanFramePalette, DriverChipLabelsReachContrast) {
+  constexpr double kMinContrast = 4.5;
+  std::vector<SkColor> dark_tabs = {SkColorSetRGB(0x1f, 0x1f, 0x1f),
+                                    SkColorSetRGB(0x3c, 0x3c, 0x3c)};
+  for (const FramePalette& row : AllFramePalettes()) {
+    if (row.mode == FrameMode::kDark) {
+      dark_tabs.push_back(row.frame);
+      dark_tabs.push_back(row.surface);
+    }
+  }
+  for (size_t i = 0; i < kDriverSwatches.size(); ++i) {
+    const DriverSwatch& swatch = kDriverSwatches[i];
+    EXPECT_EQ(SkColorGetA(swatch.light_background), SK_AlphaOPAQUE) << i;
+    EXPECT_GE(Contrast(swatch.light_foreground, swatch.light_background),
+              kMinContrast)
+        << "driver " << i << " on a light frame";
+    for (const SkColor tab : dark_tabs) {
+      EXPECT_GE(Contrast(swatch.dark_foreground,
+                         Over(swatch.dark_background, tab)),
+                kMinContrast)
+          << "driver " << i << " on dark tab 0x" << std::hex << tab;
+    }
+  }
 }
 
 TEST(MagicanFramePalette, RejectsUnknownAndRetiredIds) {

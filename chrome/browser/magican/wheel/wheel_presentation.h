@@ -7,6 +7,7 @@
 
 #include <optional>
 
+#include "base/scoped_observation.h"
 #include "base/time/time.h"
 #include "base/timer/timer.h"
 #include "chrome/browser/magican/wheel/wheel_state.h"
@@ -18,6 +19,8 @@
 #include "ui/gfx/geometry/rect.h"
 #include "ui/gfx/geometry/rect_f.h"
 #include "ui/views/view.h"
+#include "ui/views/widget/widget.h"
+#include "ui/views/widget/widget_observer.h"
 
 namespace gfx {
 class Canvas;
@@ -48,7 +51,9 @@ ui::ColorId DriverForegroundColorId(WheelDriver driver);
 // hand-off snaps; under reduced motion or battery saver the halo is a solid
 // ring. In RTL the dot leads on the right. Only opacity and scale animate,
 // and nothing runs while the chip is settled and not Needs you.
-class WheelChipView : public views::View, public gfx::AnimationDelegate {
+class WheelChipView : public views::View,
+                      public gfx::AnimationDelegate,
+                      public views::WidgetObserver {
   METADATA_HEADER(WheelChipView, views::View)
 
  public:
@@ -96,14 +101,28 @@ class WheelChipView : public views::View, public gfx::AnimationDelegate {
   void OnThemeChanged() override;
   void AddedToWidget() override;
   void RemovedFromWidget() override;
+  void VisibilityChanged(views::View* starting_from, bool is_visible) override;
+
+  // views::WidgetObserver:
+  void OnWidgetVisibilityChanged(views::Widget* widget, bool visible) override;
+  void OnWidgetVisibilityOnScreenChanged(views::Widget* widget,
+                                         bool visible) override;
+  void OnWidgetDestroying(views::Widget* widget) override;
 
   // gfx::AnimationDelegate:
   void AnimationProgressed(const gfx::Animation* animation) override;
   void AnimationEnded(const gfx::Animation* animation) override;
 
  private:
-  // The chip's rect in this view's coordinates.
+  // A chip's rect in this view's coordinates, on the side away from the title.
   gfx::RectF ChipRect(int chip_width) const;
+
+  // The width layout reserves: both chips' during a hand-off.
+  int ReservedChipWidth() const;
+
+  // Whether a halo frame could be seen: the host is drawn and its window is
+  // on screen and not occluded.
+  bool CanAnimateHalo() const;
 
   // The hand-off's eased progress, 1 when settled.
   float HandoverProgress() const;
@@ -143,6 +162,9 @@ class WheelChipView : public views::View, public gfx::AnimationDelegate {
   gfx::LinearAnimation halo_{this};
   base::TimeTicks needs_you_since_;
   base::OneShotTimer halo_pause_;
+
+  base::ScopedObservation<views::Widget, views::WidgetObserver>
+      widget_observation_{this};
 };
 
 }  // namespace magican::wheel
