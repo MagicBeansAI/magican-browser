@@ -77,9 +77,10 @@ std::string ReadEngineBaseUrl(std::string_view on_disk);
 // uses the local daemon default. A malformed configured value is refused.
 std::optional<std::string> ReadSettingsEngineUrl(std::string_view on_disk);
 
-// Fields the host routes read. Missing file, a malformed document, or a
-// missing field uses the desktop defaults. An empty engine origin means
-// http://127.0.0.1:{magician_port}. This does not return api_keys.
+// Effective fields the host routes read. An empty document or missing field
+// uses the Desktop defaults. A document that cannot be loaded uses the full
+// defaults. An empty engine origin uses http://127.0.0.1:{magician_port}.
+// This omits api_keys.
 struct RouteSettings {
   bool gateway_enabled = true;
   std::string bind_host = "127.0.0.1";
@@ -90,7 +91,6 @@ struct RouteSettings {
   int magician_port = 3002;
   int magicutor_port = 3003;
   std::string engine_base_url;
-  std::string speech_helper_bin;
 };
 
 RouteSettings ReadRouteSettings(std::string_view on_disk);

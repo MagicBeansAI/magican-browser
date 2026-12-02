@@ -14,11 +14,13 @@
 #include <utility>
 #include <vector>
 
+#include "base/files/file_path.h"
 #include "base/json/json_reader.h"
 #include "base/json/json_writer.h"
 #include "base/strings/strcat.h"
 #include "base/strings/string_number_conversions.h"
 #include "base/strings/string_util.h"
+#include "base/strings/utf_string_conversions.h"
 #include "base/values.h"
 
 namespace magican::settings {
@@ -30,7 +32,8 @@ constexpr char kMalformed[] = "settings document is malformed";
 constexpr char kTooLarge[] = "settings document is too large";
 constexpr char kApiKeysError[] = "api_keys are not accepted";
 constexpr char kPresenceError[] = "presence helper path is not allowed";
-constexpr char kSpeechError[] = "speech helper path is not the installed helper";
+constexpr char kSpeechError[] =
+    "speech helper path is not the installed helper";
 constexpr char kIoError[] = "settings document could not be saved";
 constexpr char kTrailing[] = "trailing bytes after the settings frame";
 
@@ -91,11 +94,11 @@ void AppendUtf8(uint32_t code_point, std::string* out) {
 
 class Parser {
  public:
-  explicit Parser(std::string text) : text_(std::move(text)) {}
+  explicit Parser(std::string text, bool read_route_tables = false)
+      : text_(std::move(text)), read_route_tables_(read_route_tables) {}
 
   std::optional<Doc> Parse() {
-    if (text_.find('\0') != std::string::npos ||
-        !base::IsStringUTF8(text_)) {
+    if (text_.find('\0') != std::string::npos || !base::IsStringUTF8(text_)) {
       return std::nullopt;
     }
     while (true) {
@@ -175,6 +178,11 @@ class Parser {
       return false;
     }
     SkipWsAndComments();
+    if (read_route_tables_ && section_.empty() && StartsWith("{") &&
+        (key == "general" || key == "network" || key == "host_gateway")) {
+      return section_names_.insert(key).second && seen_.insert(key).second &&
+             ParseInlineTable(key) && RestOfLineIsComment();
+    }
     // `host_gateway = { macos_speech_helper_bin = "..." }` is the table this
     // store checks, written as a preamble inline table. Serde would load it.
     // `api_keys = { ... }` is left to parse so the rejection stays kApiKeys.
@@ -357,7 +365,8 @@ class Parser {
         return false;
       }
     }
-    if (code_point > 0x10FFFF || (code_point >= 0xD800 && code_point <= 0xDFFF)) {
+    if (code_point > 0x10FFFF ||
+        (code_point >= 0xD800 && code_point <= 0xDFFF)) {
       return false;
     }
     AppendUtf8(code_point, decoded);
@@ -389,15 +398,15 @@ class Parser {
     }
   }
 
-  bool ParseInlineTable() {
+  bool ParseInlineTable(std::string_view route_section = {}) {
     ++i_;
     while (true) {
       SkipWsAndComments();
       if (Consume('}')) {
         return true;
       }
-      std::string ignored_key;
-      if (!ParseKeyName(&ignored_key)) {
+      std::string key;
+      if (!ParseKeyName(&key)) {
         return false;
       }
       SkipWsAndComments();
@@ -405,10 +414,16 @@ class Parser {
         return false;
       }
       SkipWsAndComments();
-      bool ignored_string = false;
-      std::string ignored;
-      if (!ParseValue(&ignored_string, &ignored)) {
+      const size_t value_begin = i_;
+      bool is_string = false;
+      std::string decoded;
+      if (!ParseValue(&is_string, &decoded)) {
         return false;
+      }
+      if (!route_section.empty()) {
+        assignments_.push_back(
+            Assignment{std::string(route_section), std::move(key), value_begin,
+                       i_, is_string, std::move(decoded), false});
       }
       SkipWsAndComments();
       if (Consume('}')) {
@@ -471,6 +486,7 @@ class Parser {
   }
 
   std::string text_;
+  const bool read_route_tables_;
   size_t i_ = 0;
   std::string section_;
   bool array_table_ = false;
@@ -561,7 +577,8 @@ bool DuplicateFields(const Doc& doc) {
     std::string key = assignment.key;
     if (section.empty()) {
       const size_t dot = key.find('.');
-      if (dot != std::string::npos && key.find('.', dot + 1) == std::string::npos) {
+      if (dot != std::string::npos &&
+          key.find('.', dot + 1) == std::string::npos) {
         section = key.substr(0, dot);
         key = key.substr(dot + 1);
       }
@@ -626,62 +643,104 @@ std::optional<std::string> OkJson(std::string_view document,
 
 std::optional<int> ParsePort(std::string_view raw) {
   raw = base::TrimWhitespaceASCII(raw, base::TRIM_ALL);
-  if (raw.empty() || raw.size() > 5 || (raw.size() > 1 && raw.front() == '0')) {
+  int radix = 10;
+  if (raw.starts_with("0x")) {
+    radix = 16;
+  } else if (raw.starts_with("0o")) {
+    radix = 8;
+  } else if (raw.starts_with("0b")) {
+    radix = 2;
+  }
+  const bool negative = radix == 10 && raw.starts_with('-');
+  if (radix != 10) {
+    raw.remove_prefix(2);
+  } else if (negative || raw.starts_with('+')) {
+    raw.remove_prefix(1);
+  }
+  if (raw.empty() || (radix == 10 && raw.size() > 1 && raw.front() == '0')) {
     return std::nullopt;
   }
   int value = 0;
-  for (unsigned char c : raw) {
-    if (c < '0' || c > '9') {
+  bool after_digit = false;
+  for (const char c : raw) {
+    if (c == '_' && after_digit) {
+      after_digit = false;
+      continue;
+    }
+    int digit = radix;
+    if (c >= '0' && c <= '9') {
+      digit = c - '0';
+    } else if (c >= 'a' && c <= 'f') {
+      digit = c - 'a' + 10;
+    } else if (c >= 'A' && c <= 'F') {
+      digit = c - 'A' + 10;
+    }
+    if (digit >= radix || value > (65535 - digit) / radix) {
       return std::nullopt;
     }
-    value = value * 10 + (c - '0');
+    value = value * radix + digit;
+    after_digit = true;
   }
-  if (value < 1 || value > 65535) {
-    return std::nullopt;
-  }
-  return value;
+  return after_digit && (!negative || value == 0) ? std::optional(value)
+                                                  : std::nullopt;
 }
 
-void ApplyString(const Doc& doc,
+bool ApplyString(const Doc& doc,
                  std::string* dest,
                  std::string_view section,
                  std::string_view key) {
   const Assignment* field = FindField(doc, section, key);
-  if (!field || !field->is_string ||
-      field->decoded.find('\0') != std::string::npos) {
-    return;
+  if (!field) {
+    return true;
+  }
+  if (!field->is_string || field->decoded.find('\0') != std::string::npos) {
+    return false;
   }
   *dest = field->decoded;
+  return true;
 }
 
-void ApplyPort(const Doc& doc,
+bool ApplyPort(const Doc& doc,
                int* dest,
                std::string_view section,
                std::string_view key) {
   const Assignment* field = FindField(doc, section, key);
-  if (!field || field->is_string) {
-    return;
+  if (!field) {
+    return true;
   }
-  if (const std::optional<int> port = ParsePort(RawValue(doc, *field))) {
-    *dest = *port;
+  if (field->is_string) {
+    return false;
   }
+  const std::optional<int> port = ParsePort(RawValue(doc, *field));
+  if (!port) {
+    return false;
+  }
+  *dest = *port;
+  return true;
 }
 
-void ApplyBool(const Doc& doc,
+bool ApplyBool(const Doc& doc,
                bool* dest,
                std::string_view section,
                std::string_view key) {
   const Assignment* field = FindField(doc, section, key);
-  if (!field || field->is_string) {
-    return;
+  if (!field) {
+    return true;
+  }
+  if (field->is_string) {
+    return false;
   }
   const std::string raw =
       base::TrimWhitespaceASCII(RawValue(doc, *field), base::TRIM_ALL);
-  if (raw == "true") {
-    *dest = true;
-  } else if (raw == "false") {
-    *dest = false;
+  if (raw != "true" && raw != "false") {
+    return false;
   }
+  *dest = raw == "true";
+  return true;
+}
+
+bool IsBlank(std::string_view value) {
+  return base::TrimWhitespace(base::UTF8ToUTF16(value), base::TRIM_ALL).empty();
 }
 
 // The copied section always ends in a newline, so the following header cannot
@@ -814,25 +873,67 @@ std::optional<std::string> ReadSettingsEngineUrl(std::string_view on_disk) {
 }
 
 RouteSettings ReadRouteSettings(std::string_view on_disk) {
-  RouteSettings settings;
   if (on_disk.size() > kMaxSettingsDocumentBytes) {
-    return settings;
+    return {};
   }
-  std::optional<Doc> doc = Parser(std::string(on_disk)).Parse();
-  if (!doc || DuplicateFields(*doc) || DisallowedApiKeysShape(*doc)) {
-    return settings;
+  const std::optional<Doc> doc =
+      Parser(std::string(on_disk), /*read_route_tables=*/true).Parse();
+  if (!doc || DuplicateFields(*doc) || DisallowedApiKeysShape(*doc) ||
+      FindKey(*doc, "", "general") || FindKey(*doc, "", "network") ||
+      FindKey(*doc, "", "host_gateway")) {
+    return {};
   }
-  ApplyBool(*doc, &settings.gateway_enabled, "host_gateway", "enabled");
-  ApplyString(*doc, &settings.bind_host, "host_gateway", "bind_host");
-  ApplyPort(*doc, &settings.gateway_port, "host_gateway", "port");
-  ApplyString(*doc, &settings.runtime_url, "host_gateway", "runtime_url");
-  ApplyString(*doc, &settings.local_url, "host_gateway", "local_url");
-  ApplyString(*doc, &settings.ui_url, "host_gateway", "ui_url");
-  ApplyPort(*doc, &settings.magician_port, "network", "magician_port");
-  ApplyPort(*doc, &settings.magicutor_port, "network", "magicutor_port");
-  ApplyString(*doc, &settings.engine_base_url, "network", "engine_base_url");
-  ApplyString(*doc, &settings.speech_helper_bin, "host_gateway",
-              "macos_speech_helper_bin");
+  for (const Section& section : doc->sections) {
+    if (section.array_table &&
+        (section.name == "general" || section.name == "network" ||
+         section.name == "host_gateway")) {
+      return {};
+    }
+  }
+
+  std::string runtime_root;
+  if (!ApplyString(*doc, &runtime_root, "general", "runtime_root")) {
+    return {};
+  }
+  const std::string trimmed_root = base::UTF16ToUTF8(
+      base::TrimWhitespace(base::UTF8ToUTF16(runtime_root), base::TRIM_ALL));
+  if (!trimmed_root.empty() &&
+      !base::FilePath::FromUTF8Unsafe(trimmed_root).IsAbsolute()) {
+    return {};
+  }
+
+  const RouteSettings defaults;
+  RouteSettings settings;
+  if (!ApplyBool(*doc, &settings.gateway_enabled, "host_gateway", "enabled") ||
+      !ApplyString(*doc, &settings.bind_host, "host_gateway", "bind_host") ||
+      !ApplyPort(*doc, &settings.gateway_port, "host_gateway", "port") ||
+      !ApplyString(*doc, &settings.runtime_url, "host_gateway",
+                   "runtime_url") ||
+      !ApplyString(*doc, &settings.local_url, "host_gateway", "local_url") ||
+      !ApplyString(*doc, &settings.ui_url, "host_gateway", "ui_url") ||
+      !ApplyPort(*doc, &settings.magician_port, "network", "magician_port") ||
+      !ApplyPort(*doc, &settings.magicutor_port, "network", "magicutor_port") ||
+      !ApplyString(*doc, &settings.engine_base_url, "network",
+                   "engine_base_url")) {
+    return {};
+  }
+
+  // This affects the published metadata, not the canonical gateway listener.
+  if (IsBlank(settings.bind_host)) {
+    settings.bind_host = defaults.bind_host;
+  }
+  const std::string port_scoped_url = "http://" + settings.bind_host + ":" +
+                                      std::to_string(settings.gateway_port);
+  if (IsBlank(settings.runtime_url) ||
+      settings.runtime_url == defaults.runtime_url) {
+    settings.runtime_url = port_scoped_url;
+  }
+  if (IsBlank(settings.local_url) || settings.local_url == defaults.local_url) {
+    settings.local_url = port_scoped_url;
+  }
+  if (IsBlank(settings.ui_url)) {
+    settings.ui_url = defaults.ui_url;
+  }
   return settings;
 }
 
@@ -1098,7 +1199,8 @@ base::expected<DocumentResult, DocumentError> ApplySetSettings(
     if (!sent || !sent->empty()) {
       return base::unexpected(DocumentError::kApiKeys);
     }
-    output.erase(proposed_keys->begin, proposed_keys->end - proposed_keys->begin);
+    output.erase(proposed_keys->begin,
+                 proposed_keys->end - proposed_keys->begin);
   }
   if (output.size() > kMaxSettingsDocumentBytes) {
     return base::unexpected(DocumentError::kTooLarge);
@@ -1126,9 +1228,10 @@ base::expected<DocumentResult, DocumentError> ApplySetSettings(
 
   DocumentResult result;
   result.document = std::move(output);
-  result.gesture = RawDiffers(*written, *current, "general", "quick_overlay_gesture") ||
-                   RawDiffers(*written, *current, "voice", "voice_note_gesture") ||
-                   RawDiffers(*written, *current, "orb", "wake_enabled");
+  result.gesture =
+      RawDiffers(*written, *current, "general", "quick_overlay_gesture") ||
+      RawDiffers(*written, *current, "voice", "voice_note_gesture") ||
+      RawDiffers(*written, *current, "orb", "wake_enabled");
   result.mic = RawDiffers(*written, *current, "voice", "voice_note_shortcut") ||
                RawDiffers(*written, *current, "voice", "live_ptt_shortcut") ||
                RawDiffers(*written, *current, "orb", "wake_enabled");
@@ -1139,7 +1242,8 @@ base::expected<DocumentResult, DocumentError> ApplySetSettings(
       RawDiffers(*written, *current, "general", "screen_clip_shortcut") ||
       RawDiffers(*written, *current, "general", "screen_region_shortcut") ||
       RawDiffers(*written, *current, "general", "screen_watch_shortcut");
-  result.keep_awake = RawDiffers(*written, *current, "general", "prevent_sleep");
+  result.keep_awake =
+      RawDiffers(*written, *current, "general", "prevent_sleep");
   return result;
 }
 
@@ -1149,10 +1253,11 @@ SettingsFrame ParseSettingsFrame(std::string_view bytes) {
     frame.status = FrameStatus::kMalformed;
     return frame;
   }
-  const uint32_t length = static_cast<uint32_t>(static_cast<unsigned char>(bytes[0])) |
-                          (static_cast<uint32_t>(static_cast<unsigned char>(bytes[1])) << 8) |
-                          (static_cast<uint32_t>(static_cast<unsigned char>(bytes[2])) << 16) |
-                          (static_cast<uint32_t>(static_cast<unsigned char>(bytes[3])) << 24);
+  const uint32_t length =
+      static_cast<uint32_t>(static_cast<unsigned char>(bytes[0])) |
+      (static_cast<uint32_t>(static_cast<unsigned char>(bytes[1])) << 8) |
+      (static_cast<uint32_t>(static_cast<unsigned char>(bytes[2])) << 16) |
+      (static_cast<uint32_t>(static_cast<unsigned char>(bytes[3])) << 24);
   if (length > kMaxSettingsFrameBytes) {
     frame.status = FrameStatus::kTooLarge;
     return frame;

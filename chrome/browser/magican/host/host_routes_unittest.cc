@@ -2,6 +2,8 @@
 // Use of this source code is governed by a BSD-style license that can be
 // found in the LICENSE file.
 
+#include "chrome/browser/magican/host/host_routes.h"
+
 #include <optional>
 #include <string>
 #include <string_view>
@@ -11,7 +13,6 @@
 #include "base/values.h"
 #include "chrome/browser/magican/host/app_open_bridge.h"
 #include "chrome/browser/magican/host/forward_table.h"
-#include "chrome/browser/magican/host/host_routes.h"
 #include "chrome/browser/magican/settings/settings_document.h"
 #include "testing/gtest/include/gtest/gtest.h"
 
@@ -26,17 +27,17 @@ std::optional<base::ListValue> ReadList(std::string_view json) {
   return base::JSONReader::ReadList(json, base::JSON_PARSE_RFC);
 }
 
-std::optional<RouteReply> Reply(std::string_view method,
-                                std::string_view path,
-                                const settings::RouteSettings& settings,
-                                const PermissionWords& words,
-                                bool loopback) {
+std::optional<RouteReply> Reply(
+    std::string_view method,
+    std::string_view path,
+    const std::optional<settings::RouteSettings>& settings,
+    const PermissionWords& words,
+    bool loopback) {
   return ReplyForRoute(method, path, loopback, settings, words);
 }
 
 TEST(HostRoutesTest, HealthIsOneStatusField) {
-  const std::optional<RouteReply> reply =
-      Reply("GET", "/health", {}, {}, true);
+  const std::optional<RouteReply> reply = Reply("GET", "/health", {}, {}, true);
   ASSERT_TRUE(reply);
   EXPECT_EQ(200, reply->status);
   EXPECT_EQ("OK", reply->reason);
@@ -47,8 +48,7 @@ TEST(HostRoutesTest, HealthIsOneStatusField) {
 }
 
 TEST(HostRoutesTest, RuntimeAndStatusUseDesktopDefaults) {
-  const settings::RouteSettings settings =
-      settings::ReadRouteSettings("");
+  const auto settings = settings::ReadRouteSettings("");
   const std::optional<RouteReply> runtime =
       Reply("GET", "/host/runtime/endpoints", settings, {}, true);
   ASSERT_TRUE(runtime);
@@ -87,8 +87,8 @@ TEST(HostRoutesTest, RuntimeAndStatusUseDesktopDefaults) {
 TEST(HostRoutesTest, SettingsOverrideEngineAndAppUrl) {
   constexpr std::string_view kDocument = R"(
 [network]
-magician_port = 4102
-magicutor_port = 4103
+magician_port = +4_102
+magicutor_port = 0x1_007
 engine_base_url = "https://notes.example/"
 [host_gateway]
 enabled = false
@@ -99,11 +99,10 @@ local_url = "http://10.0.0.8:3017"
 [api_keys]
 openai = "present"
 )";
-  const settings::RouteSettings settings =
-      settings::ReadRouteSettings(kDocument);
+  const auto settings = settings::ReadRouteSettings(kDocument);
   EXPECT_EQ(settings.magician_port, 4102);
   EXPECT_FALSE(settings.gateway_enabled);
-  EXPECT_TRUE(settings.bind_host.empty());
+  EXPECT_EQ(settings.bind_host, "127.0.0.1");
   const std::optional<RouteReply> runtime =
       Reply("GET", "/host/runtime/endpoints", settings, {}, true);
   ASSERT_TRUE(runtime);
@@ -125,7 +124,7 @@ openai = "present"
   const base::DictValue* gateway = status->FindDict("gateway");
   ASSERT_TRUE(gateway);
   EXPECT_FALSE(gateway->FindBool("enabled").value_or(true));
-  EXPECT_TRUE(gateway->FindString("bind_host")->empty());
+  EXPECT_EQ(*gateway->FindString("bind_host"), "127.0.0.1");
   EXPECT_EQ(*gateway->FindString("ui_url"), "http://127.0.0.1:5173/home");
   EXPECT_EQ(*gateway->FindString("app_url"), "http://127.0.0.1:5173/home");
   EXPECT_EQ(*gateway->FindString("runtime_url"), "http://10.0.0.8:3017");
@@ -144,42 +143,254 @@ TEST(HostRoutesTest, AppUrlStripsOneDefaultSuffix) {
                  ->FindDict("gateway")
                  ->FindString("app_url"),
             "http://127.0.0.1:5173/home");
-  settings::RouteSettings empty;
-  empty.ui_url = "";
+  const auto empty =
+      settings::ReadRouteSettings("[host_gateway]\nui_url = \" \"\n");
   const std::optional<base::DictValue> status =
       ReadObject(Reply("GET", "/host/status", empty, {}, true)->body);
   ASSERT_TRUE(status);
   const base::DictValue* gateway = status->FindDict("gateway");
   ASSERT_TRUE(gateway);
-  EXPECT_TRUE(gateway->FindString("ui_url")->empty());
+  EXPECT_EQ(*gateway->FindString("ui_url"), "http://127.0.0.1:5173");
   EXPECT_EQ(*gateway->FindString("app_url"), "http://127.0.0.1:5173/home");
 }
 
-TEST(HostRoutesTest, BadSettingsKeepDefaults) {
-  EXPECT_EQ(settings::ReadRouteSettings("=\n").magician_port, 3002);
-  EXPECT_EQ(settings::ReadRouteSettings(
-                "[network]\nmagician_port = 4102\nmagician_port = 4103\n")
-                .magician_port,
-            3002);
-  EXPECT_EQ(settings::ReadRouteSettings(
-                "network = { magician_port = 4102 }\n")
-                .magician_port,
-            3002);
-  EXPECT_EQ(settings::ReadRouteSettings("[network]\nmagician_port = 0\n")
-                .magician_port,
-            3002);
-  EXPECT_EQ(settings::ReadRouteSettings("[network]\nmagician_port = 08080\n")
-                .magician_port,
-            3002);
-  EXPECT_EQ(
-      settings::ReadRouteSettings("[network]\nmagician_port = 65536\n")
-          .magician_port,
-      3002);
-  const std::string huge(settings::kMaxSettingsDocumentBytes + 1, 'a');
-  EXPECT_EQ(settings::ReadRouteSettings(huge).gateway_port, 3017);
-  EXPECT_TRUE(settings::ReadRouteSettings(
-                  "[api_keys.openai]\nsecret = \"x\"\n")
-                  .engine_base_url.empty());
+TEST(HostRoutesTest, BlankAndDefaultGatewayUrlsFollowConfiguredAddress) {
+  const auto settings = settings::ReadRouteSettings(R"(
+network = { magician_port = +4_102, magicutor_port = 0o10_007 }
+general = { runtime_root = "/fixture/data" }
+host_gateway = { bind_host = "", port = 0xF_A1, local_url = "   ", runtime_url = "http://127.0.0.1:3017", ui_url = "" }
+)");
+  EXPECT_EQ(settings.magician_port, 4102);
+  EXPECT_EQ(settings.magicutor_port, 4103);
+
+  const auto status = Reply("GET", "/host/status", settings, {}, true);
+  ASSERT_TRUE(status);
+  const auto body = ReadObject(status->body);
+  ASSERT_TRUE(body);
+  const base::DictValue* gateway = body->FindDict("gateway");
+  ASSERT_TRUE(gateway);
+  EXPECT_EQ(gateway->FindInt("port"), 4001);
+  EXPECT_EQ(*gateway->FindString("bind_host"), "127.0.0.1");
+  EXPECT_EQ(*gateway->FindString("runtime_url"), "http://127.0.0.1:4001");
+  EXPECT_EQ(*gateway->FindString("local_url"), "http://127.0.0.1:4001");
+  EXPECT_EQ(*gateway->FindString("ui_url"), "http://127.0.0.1:5173");
+
+  const auto configured_bind = settings::ReadRouteSettings(
+      "[host_gateway]\nbind_host = \"127.0.0.2\"\nport = 0b1111_1010_0001\n");
+  EXPECT_EQ(configured_bind.runtime_url, "http://127.0.0.2:4001");
+}
+
+TEST(HostRoutesTest, UnloadableSettingsUseDesktopDefaults) {
+  for (const std::string_view document : {
+           "=\n",
+           "[network]\nmagician_port = 4102\nmagician_port = 4103\n",
+           "network = { magician_port = 4001 }\n[network]\n",
+           "[network]\nmagician_port = 4__102\n",
+           "[network]\nmagician_port = 4102_\n",
+           "[network]\nmagician_port = 08080\n",
+           "[network]\nmagician_port = -1\n",
+           "[network]\nmagician_port = 65536\n",
+           "[network]\nengine_base_url = 123\n",
+           "[network]\nengine_base_url = \"\\u0000\"\n",
+           "[api_keys.openai]\nsecret = \"x\"\n",
+           "general = { runtime_root = 'relative' }\n"
+           "[network]\nmagician_port = 4102\n",
+           "[network]\nmagician_port = 4102\n"
+           "[general]\nruntime_root = false\n",
+           "[network]\nmagician_port = 4102\n[general]\n"
+           "runtime_root = 'relative'\n",
+       }) {
+    SCOPED_TRACE(document);
+    const auto settings = settings::ReadRouteSettings(document);
+    const auto reply =
+        Reply("GET", "/host/runtime/endpoints", settings, {}, true);
+    ASSERT_TRUE(reply);
+    EXPECT_EQ(reply->status, 200);
+    const auto body = ReadObject(reply->body);
+    ASSERT_TRUE(body);
+    EXPECT_EQ(*body->FindString("magicianHealthUrl"),
+              "http://127.0.0.1:3002/health");
+    const auto status = Reply("GET", "/host/status", settings, {}, true);
+    ASSERT_TRUE(status);
+    const auto status_body = ReadObject(status->body);
+    ASSERT_TRUE(status_body);
+    const auto* gateway = status_body->FindDict("gateway");
+    ASSERT_TRUE(gateway);
+    EXPECT_EQ(gateway->FindInt("port").value_or(0), 3017);
+  }
+  const auto unbound =
+      settings::ReadRouteSettings("[network]\nmagician_port = -0\n");
+  EXPECT_EQ(unbound.magician_port, 0);
+  EXPECT_EQ(Reply("GET", "/host/runtime/endpoints", unbound, {}, true)->status,
+            503);
+  const auto oversized = settings::ReadRouteSettings(
+      std::string(settings::kMaxSettingsDocumentBytes + 1, 'a'));
+  EXPECT_EQ(oversized.magician_port, 3002);
+  EXPECT_EQ(Reply("GET", "/health", std::nullopt, {}, true)->status, 200);
+}
+
+TEST(HostRoutesTest, RuntimeDiscoveryRequiresACleanEngineOrigin) {
+  settings::RouteSettings settings;
+  for (const std::string_view invalid : {
+           "ws://127.0.0.1:3002",
+           "ftp://127.0.0.1:3002",
+           "https://",
+           "http://notes.example",
+           "http://127.0.0.2",
+           "http://[::1]:4102",
+           "http://127.0.0.1:0",
+           "http://127.0.0.1:70000",
+           "https://user:private@notes.example",
+           "https://notes.example/path",
+           "https://notes.example/?private",
+           "https://notes.example/#private",
+       }) {
+    SCOPED_TRACE(invalid);
+    settings.engine_base_url = invalid;
+    const auto reply =
+        Reply("GET", "/host/runtime/endpoints", settings, {}, true);
+    ASSERT_TRUE(reply);
+    EXPECT_EQ(reply->status, 503);
+    const auto body = ReadObject(reply->body);
+    ASSERT_TRUE(body);
+    EXPECT_EQ(*body->FindString("error"), "runtime endpoints unavailable");
+    EXPECT_FALSE(body->contains("magicianApiBase"));
+    EXPECT_EQ(reply->body.find("private"), std::string::npos);
+  }
+  settings.engine_base_url = " https://notes.example/// ";
+  const auto reply =
+      Reply("GET", "/host/runtime/endpoints", settings, {}, true);
+  ASSERT_TRUE(reply);
+  EXPECT_EQ(reply->status, 200);
+  const auto body = ReadObject(reply->body);
+  ASSERT_TRUE(body);
+  EXPECT_EQ(*body->FindString("magicianHealthUrl"),
+            "https://notes.example/health");
+}
+
+TEST(HostRoutesTest, PermissionSourcesFollowTheCheckedDuty) {
+  const auto forwarded = BrowserOwnedPermissionRows(&IsCheckedHostRoute);
+  EXPECT_FALSE(forwarded.any());
+
+  const auto capture_and_unpaired_status = BrowserOwnedPermissionRows(
+      [](std::string_view method, std::string_view path) {
+        return (method == "POST" && path == "/host/screen/capture") ||
+               (method == "GET" && path == "/host/imessage/status");
+      });
+  EXPECT_TRUE(capture_and_unpaired_status.screen_recording);
+  EXPECT_FALSE(capture_and_unpaired_status.full_disk_access);
+
+  const auto query_and_speech = BrowserOwnedPermissionRows(
+      [](std::string_view method, std::string_view path) {
+        return method == "POST" && (path == "/host/imessage/query" ||
+                                    path == "/host/speech/transcribe");
+      });
+  EXPECT_FALSE(query_and_speech.screen_recording);
+  EXPECT_TRUE(query_and_speech.full_disk_access);
+  EXPECT_TRUE(query_and_speech.speech_recognition);
+
+  PermissionWords desktop;
+  desktop.microphone = "granted";
+  desktop.accessibility = "granted";
+  desktop.speech_recognition = "granted";
+  desktop.full_disk_access = "granted";
+  desktop.screen_recording = "missing";
+  desktop.cua_driver = "granted";
+  PermissionWords browser;
+  browser.microphone = "missing";
+  browser.accessibility = "missing";
+  browser.speech_recognition = "granted";
+  browser.full_disk_access = "missing";
+  browser.screen_recording = "granted";
+  browser.cua_driver = "missing";
+
+  const auto capture =
+      MergePermissionWords(desktop, browser, capture_and_unpaired_status);
+  EXPECT_EQ(capture.screen_recording, "missing");
+  EXPECT_EQ(capture.full_disk_access, "granted");
+  EXPECT_EQ(capture.speech_recognition, "granted");
+
+  const auto query = MergePermissionWords(desktop, browser, query_and_speech);
+  EXPECT_EQ(query.screen_recording, "missing");
+  EXPECT_EQ(query.full_disk_access, "missing");
+  EXPECT_EQ(query.speech_recognition, "unknown");
+  EXPECT_EQ(query.microphone, "granted");
+  EXPECT_EQ(query.accessibility, "granted");
+  EXPECT_EQ(query.cua_driver, "granted");
+}
+
+TEST(HostRoutesTest, SplitPermissionRowsUseTheMoreRestrictiveGrant) {
+  struct GrantCase {
+    const char* desktop;
+    const char* browser;
+    const char* expected;
+  };
+  constexpr GrantCase kCases[] = {
+      {"granted", "granted", "granted"}, {"granted", "unknown", "unknown"},
+      {"granted", "missing", "missing"}, {"unknown", "granted", "unknown"},
+      {"unknown", "unknown", "unknown"}, {"unknown", "missing", "missing"},
+      {"missing", "granted", "missing"}, {"missing", "unknown", "missing"},
+      {"missing", "missing", "missing"},
+  };
+  constexpr BrowserPermissionRows kSplitRows = {
+      .screen_recording = true,
+      .full_disk_access = true,
+      .speech_recognition = true,
+  };
+  for (const auto& test : kCases) {
+    SCOPED_TRACE(testing::Message() << test.desktop << " / " << test.browser);
+    PermissionWords desktop;
+    desktop.screen_recording = test.desktop;
+    desktop.full_disk_access = test.desktop;
+    desktop.speech_recognition = test.desktop;
+    PermissionWords browser;
+    browser.screen_recording = test.browser;
+    browser.full_disk_access = test.browser;
+    const auto merged = MergePermissionWords(desktop, browser, kSplitRows);
+    EXPECT_EQ(merged.screen_recording, test.expected);
+    EXPECT_EQ(merged.full_disk_access, test.expected);
+    EXPECT_EQ(merged.speech_recognition,
+              desktop.speech_recognition == "missing" ? "missing" : "unknown");
+  }
+}
+
+std::string DesktopJsonReply(std::string_view json) {
+  return "HTTP/1.1 200 OK\r\nContent-Type: "
+         "application/json\r\nContent-Length: " +
+         std::to_string(json.size()) + "\r\nConnection: close\r\n\r\n" +
+         std::string(json);
+}
+
+TEST(HostRoutesTest, PermissionOverlayRequiresAnAuthoritativeDesktopReply) {
+  constexpr std::string_view kDesktopBody = R"([
+    {"key":"cua_driver","state":"granted"},
+    {"key":"microphone","state":"granted"},
+    {"key":"input_monitoring","state":"missing"},
+    {"key":"accessibility","state":"missing"},
+    {"key":"speech_recognition","state":"unknown"},
+    {"key":"full_disk_access","state":"granted"},
+    {"key":"automation_messages","state":"unsupported"},
+    {"key":"screen_recording","state":"missing"}
+])";
+  const std::string response = DesktopJsonReply(kDesktopBody);
+  const auto words = ParseDesktopPermissionReply(response);
+  ASSERT_TRUE(words);
+  EXPECT_EQ(words->cua_driver, "granted");
+  EXPECT_EQ(words->microphone, "granted");
+  EXPECT_EQ(words->full_disk_access, "granted");
+  EXPECT_EQ(words->screen_recording, "missing");
+  EXPECT_EQ(words->automation_messages, "unknown");
+
+  EXPECT_FALSE(ParseDesktopPermissionReply(
+      std::string_view(response).substr(0, response.size() - 1)));
+  EXPECT_FALSE(ParseDesktopPermissionReply(response + "extra"));
+  EXPECT_FALSE(ParseDesktopPermissionReply(DesktopJsonReply("[]")));
+  EXPECT_FALSE(
+      ParseDesktopPermissionReply("HTTP/1.1 503 Service Unavailable\r\n\r\n"));
+  std::string duplicate(kDesktopBody);
+  duplicate.replace(duplicate.find("cua_driver"),
+                    std::string_view("cua_driver").size(), "microphone");
+  EXPECT_FALSE(ParseDesktopPermissionReply(DesktopJsonReply(duplicate)));
 }
 
 TEST(HostRoutesTest, PermissionsKeepDesktopOrderAndClampWords) {
@@ -199,13 +410,13 @@ TEST(HostRoutesTest, PermissionsKeepDesktopOrderAndClampWords) {
   const std::optional<base::ListValue> rows = ReadList(reply->body);
   ASSERT_TRUE(rows);
   ASSERT_EQ(rows->size(), 8u);
-  constexpr const char* kKeys[] = {
-      "microphone",        "input_monitoring", "accessibility",
-      "speech_recognition", "full_disk_access", "automation_messages",
-      "screen_recording",  "cua_driver"};
-  constexpr const char* kStates[] = {
-      "granted", "missing", "granted", "unknown",
-      "unknown", "missing", "granted", "unknown"};
+  constexpr const char* kKeys[] = {"microphone",       "input_monitoring",
+                                   "accessibility",    "speech_recognition",
+                                   "full_disk_access", "automation_messages",
+                                   "screen_recording", "cua_driver"};
+  constexpr const char* kStates[] = {"granted", "missing", "granted",
+                                     "unknown", "unknown", "missing",
+                                     "granted", "unknown"};
   for (size_t i = 0; i < 8; ++i) {
     const base::DictValue& row = (*rows)[i].GetDict();
     EXPECT_EQ(*row.FindString("key"), kKeys[i]);
@@ -248,9 +459,9 @@ TEST(HostRoutesTest, OtherRoutesStayOutOfThisGroup) {
     EXPECT_FALSE(Reply(method, path, {}, {}, true).has_value());
   }
   EXPECT_FALSE(IsCheckedHostRoute("POST", "/host/app/open"));
-  for (const char* path : {"/health", "/host/permissions/status",
-                           "/host/runtime/endpoints", "/host/status",
-                           "/host/presence/status"}) {
+  for (const char* path :
+       {"/health", "/host/permissions/status", "/host/runtime/endpoints",
+        "/host/status", "/host/presence/status"}) {
     EXPECT_FALSE(IsCheckedHostRoute("GET", path));
   }
 }
@@ -313,16 +524,16 @@ TEST(HostRoutesTest, AppOpenRejectsAnEmptyOrHiddenPath) {
             "invalid app-open payload");
   EXPECT_EQ(guard.capture.calls, 0);
 
-  const std::optional<RouteReply> missing = ReplyForAppOpen(
-      "POST", "/host/app/open", R"({})", &CaptureAppOpen);
+  const std::optional<RouteReply> missing =
+      ReplyForAppOpen("POST", "/host/app/open", R"({})", &CaptureAppOpen);
   ASSERT_TRUE(missing);
   EXPECT_EQ(400, missing->status);
   EXPECT_EQ(guard.capture.calls, 0);
 
   const std::string huge =
       std::string(R"({"path":")") + std::string(2049, 'a') + "\"}";
-  const std::optional<RouteReply> over = ReplyForAppOpen(
-      "POST", "/host/app/open", huge, &CaptureAppOpen);
+  const std::optional<RouteReply> over =
+      ReplyForAppOpen("POST", "/host/app/open", huge, &CaptureAppOpen);
   ASSERT_TRUE(over);
   EXPECT_EQ(400, over->status);
   EXPECT_EQ(guard.capture.calls, 0);
@@ -341,10 +552,9 @@ TEST(HostRoutesTest, AppOpenDoesNotClaimSuccessWithoutAShell) {
   EXPECT_FALSE(ReadObject(reply->body)->FindBool("ok").value_or(true));
   EXPECT_EQ(guard.capture.calls, 1);
 
-  EXPECT_FALSE(
-      ReplyForAppOpen("GET", "/host/app/open", R"({"path":"/home"})",
-                      &CaptureAppOpen)
-          .has_value());
+  EXPECT_FALSE(ReplyForAppOpen("GET", "/host/app/open", R"({"path":"/home"})",
+                               &CaptureAppOpen)
+                   .has_value());
   EXPECT_FALSE(IsCheckedHostRoute("POST", "/host/app/open"));
 }
 

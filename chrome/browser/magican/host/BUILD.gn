@@ -32,10 +32,10 @@ source_set("host") {
     "host_group4.h",
     "host_imessage_query.cc",
     "host_imessage_query.h",
-    "native_route_reply.h",
     "host_routes.cc",
     "host_routes.h",
     "host_routes_mac.mm",
+    "native_route_reply.h",
     "token_files.cc",
     "token_files.h",
   ]
@@ -49,6 +49,7 @@ source_set("host") {
     "//chrome/browser/magican/helpers:supervisor",
     "//chrome/browser/magican/settings:core",
     "//crypto",
+    "//url",
   ]
   frameworks = [
     "ApplicationServices.framework",
