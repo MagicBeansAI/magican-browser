@@ -600,6 +600,55 @@ TEST_F(MagicanSetupRunnerTest, ARefusalAtAnyStepLeavesTheSelectionUnsaved) {
   }
 }
 
+// C1, 3 Dec 06:10 (Opus r2 I-1): an approval that moves the data folder
+// and whose image pull fails, offline, leaves magician.toml and
+// onboarding.json byte for byte as they were, so magician.toml still names
+// the folder the running container mounts, and nothing of the container
+// is touched.
+TEST_F(MagicanSetupRunnerTest, AnOfflinePullAfterADataFolderMoveSavesNothing) {
+  const std::string old_root = home_.Append("MagicianNotes").value();
+  const std::string config =
+      base::StrCat({"[general]\nruntime_root = \"", old_root,
+                    "\"\nmanage_runtime_stack = true\n"});
+  for (bool replace : {false, true}) {
+    SCOPED_TRACE(replace ? "replace" : "install");
+    events_.clear();
+    files_at_event_.clear();
+    WriteFileAt(config_path_, config);
+    WriteFileAt(onboarding_path_, kOnboardingBefore);
+    const Files before = OnDisk();
+    facts_.config = ParseRuntimeConfig(config);
+    facts_.config.magician_port = kPort;
+    facts_.config.magicutor_port = kMagicutorPort;
+    ASSERT_EQ(facts_.config.runtime_root, old_root);
+    FakeSetupHost host;
+    if (replace) {
+      host.docker.inspected = Running();
+    }
+    host.docker.image_missing = true;
+    host.docker.fail_pull = true;
+
+    // Approve selects <home>/MagicianData: a move.
+    const ApproveStart start = Approve(host, replace);
+
+    ASSERT_TRUE(start.error);
+    EXPECT_FALSE(start.container);
+    ExpectFailedWithError(*start.error);
+    EXPECT_EQ(OnDisk(), before);
+    for (const Files& seen : files_at_event_) {
+      EXPECT_EQ(seen, before);
+    }
+    ASSERT_TRUE(OnDisk().first);
+    EXPECT_EQ(ParseRuntimeConfig(*OnDisk().first).runtime_root, old_root);
+    EXPECT_TRUE(host.docker.Ran("pull"));
+    EXPECT_EQ(host.reads, 0);
+    EXPECT_EQ(host.stages, 0);
+    EXPECT_FALSE(host.docker.Ran("stop"));
+    EXPECT_FALSE(host.docker.Ran("rm"));
+    EXPECT_FALSE(host.docker.Ran("run"));
+  }
+}
+
 // The selection is saved once, after the last step that can refuse: both
 // files are as they were at every container command, `run` included, and
 // at every event but the last. The last, the health wait's progress, comes
