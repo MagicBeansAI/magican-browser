@@ -28,3 +28,27 @@ source_set("common") {
     "//content/public/browser",
   ]
 }
+
+# T5: a --headless browser starts no desktop singleton (headless_gate.h).
+source_set("headless_gate") {
+  sources = [
+    "headless_gate.cc",
+    "headless_gate.h",
+  ]
+
+  public_deps = [ "//base" ]
+
+  deps = [ "//chrome/browser/headless" ]
+}
+
+source_set("unit_tests") {
+  testonly = true
+  sources = [ "headless_gate_unittest.cc" ]
+  deps = [
+    ":headless_gate",
+    "//base",
+    "//base/test:test_support",
+    "//testing/gtest",
+    "//ui/gfx:gfx_switches",
+  ]
+}

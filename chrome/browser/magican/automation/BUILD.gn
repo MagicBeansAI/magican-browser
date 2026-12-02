@@ -105,6 +105,7 @@ source_set("unit_tests") {
     "//base",
     "//base/test:test_support",
     "//chrome/browser/magican/bind_ticket:unit_tests",
+    "//chrome/browser/magican/common:unit_tests",
     "//chrome/browser/magican/wheel:controller_unit_tests",
     "//testing/gmock",
     "//testing/gtest",
