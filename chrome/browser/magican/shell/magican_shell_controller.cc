@@ -21,6 +21,7 @@
 #include "chrome/browser/browser_process.h"
 #include "chrome/browser/global_features.h"
 #include "chrome/browser/lifetime/application_lifetime.h"
+#include "chrome/browser/magican/host/app_open_bridge.h"
 #include "chrome/browser/magican/shell/magican_app_path.h"
 #include "chrome/browser/magican/shell/magican_attention_window.h"
 #include "chrome/browser/magican/shell/magican_quick_box.h"
@@ -37,6 +38,7 @@
 #include "chrome/browser/ui/navigator/browser_navigator_params.h"
 #include "components/policy/core/common/policy_pref_names.h"
 #include "components/vector_icons/vector_icons.h"
+#include "content/public/browser/browser_task_traits.h"
 #include "content/public/browser/browser_thread.h"
 #include "third_party/skia/include/core/SkColor.h"
 #include "ui/base/accelerators/command.h"
@@ -346,9 +348,23 @@ void MagicanShellController::Start(Profile* profile) {
         base::BindOnce(&MagicanShellController::OpenHeldAttentionLink,
                        weak_factory_.GetWeakPtr()));
   }
+  // G2's /host/app/open route (host_routes, 205d1318ed) reaches the shell
+  // through this hook. The gateway's accept thread runs it: copy the path,
+  // post to the UI thread, return whether it was posted, never wait.
+  magican::host::SetOpenAppPathHandler(
+      base::BindRepeating([](std::string_view path) {
+        return content::GetUIThreadTaskRunner({})->PostTask(
+            FROM_HERE, base::BindOnce(
+                           [](const std::string& app_path) {
+                             magican::shell::OpenAppPath(app_path);
+                           },
+                           std::string(path)));
+      }));
 }
 
 void MagicanShellController::Stop() {
+  // The route answers "not posted" again until the next Start().
+  magican::host::SetOpenAppPathHandler({});
   HideStatusIcon();
   tray_menu_.RemoveDuty(shell_duty_);
   shell_duty_ = TrayMenu::DutyId();

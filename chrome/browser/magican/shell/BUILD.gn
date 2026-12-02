@@ -78,6 +78,7 @@ source_set("shell") {
     "//chrome/browser/content_settings",
     "//chrome/browser/content_settings:content_settings_factory",
     "//chrome/browser/lifetime",
+    "//chrome/browser/magican/host",
     "//chrome/browser/media/webrtc",
     "//chrome/browser/prefs",
     "//chrome/browser/profiles:profile_manager",
