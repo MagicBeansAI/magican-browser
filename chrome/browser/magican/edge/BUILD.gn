@@ -43,6 +43,7 @@ source_set("edge") {
   deps = [
     "//chrome/browser/lifetime:termination_notification",
     "//chrome/browser/magican/automation",
+    "//chrome/browser/magican/common:headless_gate",
     "//chrome/browser/magican/credential",
     "//chrome/browser/magican/host",
     "//chrome/browser/magican/host:route_process",

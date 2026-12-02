@@ -20,6 +20,7 @@
 
 #if BUILDFLAG(IS_MAC)
 #include "chrome/browser/lifetime/termination_notification.h"
+#include "chrome/browser/magican/common/headless_gate.h"
 #include "chrome/browser/magican/settings/settings_server.h"
 #include "chrome/browser/magican/settings/settings_store.h"
 #endif
@@ -70,6 +71,10 @@ void MaybeStartSettingsBridge() {
   return;
 #else
   if (Slot()) {
+    return;
+  }
+  // T5: the user's own browser owns the per-user settings socket.
+  if (SkipDesktopSingletonWhenHeadless("settings")) {
     return;
   }
   const base::FilePath home = HomeDir();

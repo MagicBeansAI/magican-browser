@@ -44,6 +44,7 @@ source_set("host") {
     "//base",
     "//chrome/browser/lifetime:termination_notification",
     "//chrome/browser/magican/apps_owner",
+    "//chrome/browser/magican/common:headless_gate",
     "//chrome/browser/magican/credential",
     "//chrome/browser/magican/helpers:ipc",
     "//chrome/browser/magican/helpers:supervisor",

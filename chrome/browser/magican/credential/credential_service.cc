@@ -20,6 +20,7 @@
 
 #if BUILDFLAG(IS_MAC)
 #include "chrome/browser/lifetime/termination_notification.h"
+#include "chrome/browser/magican/common/headless_gate.h"
 #include "chrome/browser/magican/credential/credential_mac.h"
 #include "chrome/browser/magican/credential/credential_policy.h"
 #include "chrome/browser/magican/credential/credential_server.h"
@@ -63,6 +64,10 @@ void MaybeStartCredentialBridge() {
   return;
 #else
   if (Slot()) {
+    return;
+  }
+  // T5: the user's own browser owns the per-user credential socket.
+  if (SkipDesktopSingletonWhenHeadless("credential")) {
     return;
   }
   const base::FilePath home = HomeDir();

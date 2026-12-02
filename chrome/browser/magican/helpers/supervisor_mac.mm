@@ -47,6 +47,7 @@
 #include "base/time/time.h"
 #include "base/timer/timer.h"
 #include "base/uuid.h"
+#include "chrome/browser/magican/common/headless_gate.h"
 #include "chrome/browser/magican/helpers/assist_generate.h"
 #include "chrome/browser/magican/helpers/capture_upload.h"
 #include "chrome/browser/magican/helpers/checkpoint_capture_stage.h"
@@ -790,6 +791,11 @@ std::unique_ptr<Supervisor> Supervisor::MaybeStart() {
   const auto& command_line = *base::CommandLine::ForCurrentProcess();
   if (!command_line.HasSwitch(kEnableHelperSwitch) ||
       !base::apple::AmIBundled()) {
+    return nullptr;
+  }
+  // T5: the helper app, its surfaces, voice and the desktop duties are the
+  // user's own browser's.
+  if (SkipDesktopSingletonWhenHeadless("helpers supervisor")) {
     return nullptr;
   }
   const bool desktop_duties = command_line.HasSwitch(kDutiesSwitch);
