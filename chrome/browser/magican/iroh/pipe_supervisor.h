@@ -84,7 +84,7 @@ class PipeSupervisor {
 
  private:
   bool StartControl(base::ScopedFD& worker);
-  void OnIdentity(IdentityReply reply, std::string peer_key, std::string error);
+  void OnIdentity(std::string peer_key, std::string error);
   void OnRouteEvent(base::ScopedFD reservation,
                     uint16_t port,
                     std::string error);
@@ -96,6 +96,7 @@ class PipeSupervisor {
   base::ScopedFD control_;
   scoped_refptr<VerifiedPipeLease> lease_;
   RouteObserver observer_;
+  IdentityReply pending_identity_;
   base::WeakPtrFactory<PipeSupervisor> weak_factory_{this};
 };
 

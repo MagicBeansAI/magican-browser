@@ -52,6 +52,7 @@ source_set("unit_tests") {
   testonly = true
   sources = [
     "../iroh/paired_pipe_target_unittest.cc",
+    "../iroh/pipe_supervisor_unittest.cc",
     "edge_enrollment_unittest.cc",
     "edge_native_platform_unittest.cc",
     "edge_protocol_unittest.cc",
@@ -63,6 +64,7 @@ source_set("unit_tests") {
     "//base/test:test_support",
     "//chrome/common:constants",
     "//components/prefs:test_support",
+    "//testing/gmock",
     "//testing/gtest",
     "//url",
   ]

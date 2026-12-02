@@ -251,6 +251,7 @@ PipeSupervisor::PipeSupervisor()
            base::TaskShutdownBehavior::BLOCK_SHUTDOWN})) {}
 PipeSupervisor::~PipeSupervisor() {
   ResetRoute();
+  OnIdentity({}, "helper_cancelled");
 }
 
 bool PipeSupervisor::StartControl(base::ScopedFD& worker) {
@@ -278,21 +279,21 @@ void PipeSupervisor::GetIdentity(bool provision, IdentityReply reply) {
     std::move(reply).Run({}, "helper_unavailable");
     return;
   }
-  auto replies = base::SplitOnceCallback(std::move(reply));
+  pending_identity_ = std::move(reply);
   auto completion = base::BindPostTaskToCurrentDefault(
-      base::BindOnce(&PipeSupervisor::OnIdentity, weak_factory_.GetWeakPtr(),
-                     std::move(replies.first)));
+      base::BindOnce(&PipeSupervisor::OnIdentity, weak_factory_.GetWeakPtr()));
   if (!worker_tasks_->PostTask(
           FROM_HERE, base::BindOnce(&RunIdentity, std::move(worker), provision,
                                     std::move(completion)))) {
-    control_.reset();
-    std::move(replies.second).Run({}, "helper_unavailable");
+    OnIdentity({}, "helper_unavailable");
   }
 }
 
-void PipeSupervisor::OnIdentity(IdentityReply reply,
-                                std::string peer_key,
-                                std::string error) {
+void PipeSupervisor::OnIdentity(std::string peer_key, std::string error) {
+  if (!pending_identity_) {
+    return;
+  }
+  auto reply = std::move(pending_identity_);
   control_.reset();
   std::move(reply).Run(std::move(peer_key), std::move(error));
 }
@@ -360,6 +361,10 @@ void PipeSupervisor::Stop() {
   auto retired = lease_;
   auto observer = std::move(observer_);
   ResetRoute();
+  if (pending_identity_) {
+    OnIdentity({}, "helper_cancelled");
+    return;
+  }
   if (retired && observer) {
     observer.Run(nullptr, {});
   }
