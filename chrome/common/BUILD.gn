@@ -120,9 +120,18 @@ source_set("magican_ui_origin") {
   public_deps = [ "//url" ]
 }
 
+source_set("magican_features") {
+  sources = [
+    "magican_features.cc",
+    "magican_features.h",
+  ]
+  public_deps = [ "//base" ]
+}
+
 group("common") {
   public_deps = [
     ":common_lib",
+    ":magican_features",
     ":magican_ui_origin",
   ]
   if (is_win) {
