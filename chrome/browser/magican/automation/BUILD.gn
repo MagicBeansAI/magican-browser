@@ -95,6 +95,7 @@ source_set("unit_tests") {
     "//base",
     "//base/test:test_support",
     "//chrome/browser/magican/bind_ticket:unit_tests",
+    "//chrome/browser/magican/wheel:controller_unit_tests",
     "//testing/gmock",
     "//testing/gtest",
     # gfx::PrintTo for EXPECT_EQ on PointF and RectF.
@@ -159,6 +160,8 @@ source_set("automation") {
     "//chrome/browser/magican/overlay:lane_observer",
     "//chrome/browser/magican/purposes",
     "//chrome/browser/magican/signals",
+    "//chrome/browser/magican/wheel",
+    "//chrome/browser/magican/wheel:controller",
     "//chrome/browser/profiles:profile",
     "//chrome/browser/profiles:profile_manager",
     "//chrome/browser/ui:browser_tab_strip_tracker",
@@ -217,6 +220,24 @@ source_set("browser_tests") {
     "//net:test_support",
     "//ui/base",
     "//ui/gfx/geometry",
+    "//url",
+  ]
+}
+
+source_set("wheel_native_browser_tests") {
+  testonly = true
+  sources = [ "wheel_native_input_browsertest.cc" ]
+  defines = [ "HAS_OUT_OF_PROC_TEST_RUNNER" ]
+  deps = [
+    ":automation",
+    "//base",
+    "//chrome/browser/tab_list",
+    "//chrome/test:test_support",
+    "//components/tabs:public",
+    "//content/public/browser",
+    "//content/test:test_support",
+    "//net:test_support",
+    "//third_party/blink/public/common:headers",
     "//url",
   ]
 }

@@ -33,7 +33,8 @@ class AutomationOverlayLaneObserver final
       public automation::LaneCommandObserver {
  public:
   using ControlRequestHandler =
-      base::RepeatingCallback<bool(std::string_view lane,
+      base::RepeatingCallback<bool(automation::TabKey tab,
+                                   std::string_view lane,
                                    std::string_view execution_id,
                                    automation::ExecutionControlAction action)>;
 

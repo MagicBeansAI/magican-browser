@@ -49,9 +49,10 @@ enum class ExecutionControlAction {
   kResume,
   kDone,
   kKeepTrying,
+  kPause,
 };
 
-// The wire name: stop, cancel, resume, done or keep_trying.
+// The wire name: stop, cancel, resume, done, keep_trying or pause.
 std::string_view ExecutionControlActionName(ExecutionControlAction action);
 // The action for a wire name; nullopt for anything else.
 std::optional<ExecutionControlAction> ParseExecutionControlAction(
@@ -82,6 +83,10 @@ struct LaneStatus {
   std::optional<std::string> escalation;
   // The pause's input_type while it waits for the user.
   std::optional<std::string> input_type;
+  // An accepted Wheel pause or Resume echoes the browser's request ID.
+  std::optional<std::string> control_request_id;
+  // Only the exact browser target of a secure-fill handoff, when available.
+  std::optional<std::string> handoff_target_id;
 };
 
 // Display-only classification of a pointer command's CDP subtype.
@@ -146,13 +151,18 @@ class LaneStatusObserver : public base::CheckedObserver {
   // (`lane` empty).
   virtual void OnTabLaneChanged(TabKey tab,
                                 const std::optional<std::string>& lane) {}
+  // The control connection ended the run, even if it never pushed a status.
+  virtual void OnLaneRunEnded(const std::string& lane) {}
+  // An owned tab's separate user-control restriction changed.
+  virtual void OnTabControlChanged(TabKey tab) {}
 
  protected:
   ~LaneStatusObserver() override = default;
 };
 
 // Only scoped connections' commands and events on owned tabs are reported,
-// after the method policy: a refused command is never reported, and nor are
+// after initial method and authority checks. A command can be cancelled by
+// the final dispatch fence if a callback changes authority. This excludes
 // the browser's own commands (the attach bootstrap, Runtime.enable on OOPIF
 // children). A client command sent under an internal id (a filtered cookie
 // read) is reported.
@@ -225,6 +235,8 @@ class LaneObservers {
   void NotifyLaneRunOpened(const std::string& lane);
   void NotifyConnectionsChanged(const std::string& lane, int live);
   void NotifyTabLaneChanged(TabKey tab, const std::optional<std::string>& lane);
+  void NotifyLaneRunEnded(const std::string& lane);
+  void NotifyTabControlChanged(TabKey tab);
 
   // Contract v1 §4.8: one observer per lane. `sink` replaces an earlier
   // one, which ends without traceEnd.

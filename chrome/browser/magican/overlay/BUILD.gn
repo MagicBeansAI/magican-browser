@@ -56,6 +56,7 @@ source_set("browser_tests") {
   testonly = true
   defines = [ "HAS_OUT_OF_PROC_TEST_RUNNER" ]
   sources = [ "automation_overlay_browsertest.cc" ]
+  defines = [ "HAS_OUT_OF_PROC_TEST_RUNNER" ]
 
   deps = [
     ":lane_observer",
@@ -86,6 +87,7 @@ source_set("lane_observer") {
 
   deps = [
     ":controls",
+    "//chrome/browser/magican/wheel",
     "//components/tabs:public",
     "//ui/gfx/geometry",
   ]
@@ -94,6 +96,7 @@ source_set("lane_observer") {
 source_set("interactive_ui_tests") {
   testonly = true
   sources = [ "automation_overlay_controls_interactive_uitest.cc" ]
+  defines = [ "HAS_OUT_OF_PROC_TEST_RUNNER" ]
 
   deps = [
     ":controls",
@@ -101,7 +104,9 @@ source_set("interactive_ui_tests") {
     "//base",
     "//base/test:test_support",
     "//chrome/app:generated_resources",
+    "//chrome/browser/magican/automation",
     "//chrome/browser/magican/wheel:test_support",
+    "//chrome/browser/profiles:profile",
     "//chrome/browser/tab_list",
     "//chrome/browser/ui/browser_window",
     "//chrome/browser/ui/tabs:tab_strip",
@@ -111,6 +116,7 @@ source_set("interactive_ui_tests") {
     "//components/tabs:public",
     "//content/test:test_support",
     "//net:test_support",
+    "//third_party/blink/public/common:headers",
     "//ui/base",
     "//ui/base:test_support",
     "//ui/events",

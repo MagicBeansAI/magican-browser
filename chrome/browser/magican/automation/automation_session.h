@@ -7,6 +7,7 @@
 
 #include <cstddef>
 #include <cstdint>
+#include <deque>
 #include <map>
 #include <memory>
 #include <optional>
@@ -101,6 +102,11 @@ class AutomationHost {
   virtual ~AutomationHost() = default;
 
   virtual LaneRegistry& registry() = 0;
+  // nullopt refuses a scoped mutation; zero preserves the legacy path when
+  // Wheel is disabled. A changed revision invalidates a reservation.
+  virtual std::optional<uint64_t> WheelMutationRevision(TabKey tab) const;
+  // Closing a run hands tabs actually taken by the user back to them.
+  virtual bool KeepWheelHeldTab(TabKey tab) const;
   // "<product>/<version>" for the hello reply.
   virtual std::string BrowserProduct() = 0;
   // Every tab the restricted client may attach to (url_policy applied).
@@ -199,6 +205,7 @@ class AutomationHost {
   // does: observeLane does not set the connection's lane.
   virtual void OnScopedSessionOpened(AutomationSession* session);
   virtual void OnScopedSessionClosed(AutomationSession* session);
+  virtual bool AcceptsLaneStatus(const LaneStatus& status) const;
 };
 
 // The protocol side of one browser.sock connection: the Magican.hello
@@ -272,6 +279,7 @@ class AutomationSession : public TabChannelClient, public LaneTraceSink {
     std::string main_session_id;
     // Chrome-issued child (OOPIF) session ids on this channel (F4).
     std::set<std::string> child_session_ids;
+    std::deque<std::pair<std::string, base::DictValue>> deferred_bootstrap;
     // (sessionId, id) of Runtime.evaluate calls awaiting a reply (DM8).
     std::set<std::pair<std::string, int>> pending_evaluates;
     // Client commands sent to content under an internal id because their
@@ -400,6 +408,9 @@ class AutomationSession : public TabChannelClient, public LaneTraceSink {
   bool LaneAuthorityHolds() const;
 
   void SendBootstrap(const std::string& main_session_id);
+  void ReplayDeferredBootstrap(const std::string& main_session_id,
+                               int generation,
+                               uint64_t revision);
   // Sends one of the session's own commands on `attachment`'s channel.
   // `child_session_id` addresses one of the attachment's OOPIF children.
   void SendInternal(Attachment& attachment,

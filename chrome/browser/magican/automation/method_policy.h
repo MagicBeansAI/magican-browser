@@ -21,6 +21,9 @@ inline constexpr int kErrorResponseTooLarge = -32003;  // Spec §4.4.
 inline constexpr int kErrorOutsideLaneSites = -32004;
 inline constexpr int kErrorMethodNotAllowed = -32601;  // Contract §Scope.
 
+// The Wheel refusal uses its own v1.2 code.
+inline constexpr int kErrorWheelHeld = -32006;
+
 inline constexpr char kHelloMethod[] = "Magican.hello";
 
 // What the browser-level endpoint does with a message that carries no

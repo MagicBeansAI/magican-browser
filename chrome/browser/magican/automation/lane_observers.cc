@@ -73,6 +73,8 @@ std::string_view ExecutionControlActionName(ExecutionControlAction action) {
       return "done";
     case ExecutionControlAction::kKeepTrying:
       return "keep_trying";
+    case ExecutionControlAction::kPause:
+      return "pause";
   }
   NOTREACHED();
 }
@@ -82,7 +84,7 @@ std::optional<ExecutionControlAction> ParseExecutionControlAction(
   for (ExecutionControlAction action :
        {ExecutionControlAction::kStop, ExecutionControlAction::kCancel,
         ExecutionControlAction::kResume, ExecutionControlAction::kDone,
-        ExecutionControlAction::kKeepTrying}) {
+        ExecutionControlAction::kKeepTrying, ExecutionControlAction::kPause}) {
     if (ExecutionControlActionName(action) == name) {
       return action;
     }
@@ -369,6 +371,18 @@ void LaneObservers::NotifyTabLaneChanged(
     const std::optional<std::string>& lane) {
   for (LaneStatusObserver& observer : status_observers_) {
     observer.OnTabLaneChanged(tab, lane);
+  }
+}
+
+void LaneObservers::NotifyLaneRunEnded(const std::string& lane) {
+  for (auto& observer : status_observers_) {
+    observer.OnLaneRunEnded(lane);
+  }
+}
+
+void LaneObservers::NotifyTabControlChanged(TabKey tab) {
+  for (auto& observer : status_observers_) {
+    observer.OnTabControlChanged(tab);
   }
 }
 

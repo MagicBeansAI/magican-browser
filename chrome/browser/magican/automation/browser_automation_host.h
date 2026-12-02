@@ -5,6 +5,7 @@
 #ifndef CHROME_BROWSER_MAGICAN_AUTOMATION_BROWSER_AUTOMATION_HOST_H_
 #define CHROME_BROWSER_MAGICAN_AUTOMATION_BROWSER_AUTOMATION_HOST_H_
 
+#include <cstdint>
 #include <map>
 #include <memory>
 #include <optional>
@@ -31,6 +32,7 @@
 #include "chrome/browser/ui/tabs/tab_strip_model_observer.h"
 #include "components/sessions/core/session_id.h"
 #include "components/tab_groups/tab_group_id.h"
+#include "content/public/browser/weak_document_ptr.h"
 
 namespace base {
 class TickClock;
@@ -39,9 +41,14 @@ class TickClock;
 class BrowserWindowInterface;
 class GURL;
 
+namespace blink {
+class WebInputEvent;
+}
+
 namespace content {
 class RenderFrameHost;
 class WebContents;
+class RenderWidgetHost;
 }  // namespace content
 
 namespace tabs {
@@ -51,6 +58,10 @@ class TabInterface;
 namespace magican::tabs_ui {
 class TabManagement;
 }  // namespace magican::tabs_ui
+
+namespace magican::wheel {
+class WheelController;
+}  // namespace magican::wheel
 
 namespace magican::automation {
 
@@ -69,8 +80,49 @@ class BrowserAutomationHost : public AutomationHost,
   BrowserAutomationHost& operator=(const BrowserAutomationHost&) = delete;
   ~BrowserAutomationHost() override;
 
+  // Called after the native automation service is listening with Phase 3 on.
+  void StartWheel();
+
+  // Browser-owned reservation for one native action. Keep it across posted
+  // work and recheck it immediately before each event or direct action.
+  class NativeWheelInput {
+   public:
+    NativeWheelInput(const NativeWheelInput&);
+    NativeWheelInput& operator=(const NativeWheelInput&);
+    ~NativeWheelInput();
+
+   private:
+    friend class BrowserAutomationHost;
+    NativeWheelInput(base::WeakPtr<BrowserAutomationHost> host,
+                     std::string lane,
+                     TabKey tab,
+                     content::WeakDocumentPtr document,
+                     uint64_t revision);
+
+    base::WeakPtr<BrowserAutomationHost> host_;
+    std::string lane_;
+    TabKey tab_;
+    content::WeakDocumentPtr document_;
+    uint64_t revision_;
+  };
+
+  std::optional<NativeWheelInput> PinNativeWheelInput(
+      const std::string& lane,
+      TabKey tab,
+      content::RenderFrameHost& frame);
+  // For direct actions that emit no Blink input. Use the result immediately.
+  content::RenderFrameHost* ResolveNativeWheelInput(
+      const NativeWheelInput& input) const;
+  // For Blink input, stamps this event's browser provenance and returns the
+  // current widget to dispatch to immediately. A deferred dispatch must call
+  // this again inside its task. Never dispatch if this returns nullptr.
+  content::RenderWidgetHost* AuthorizeNativeWheelEvent(
+      const NativeWheelInput& input,
+      blink::WebInputEvent& event) const;
+
   // AutomationHost:
   LaneRegistry& registry() override;
+  std::optional<uint64_t> WheelMutationRevision(TabKey tab) const override;
   std::string BrowserProduct() override;
   std::vector<TabTarget> ListTabs() override;
   std::vector<TabTarget> ListUnattachableOwned(
@@ -91,6 +143,8 @@ class BrowserAutomationHost : public AutomationHost,
   void EndLanePresentation(const std::string& lane) override;
   bool CloseTab(TabKey tab) override;
   bool CloseTabUnlessUserKeepsIt(TabKey tab) override;
+
+  bool KeepWheelHeldTab(TabKey tab) const override;
   std::unique_ptr<TabChannel> Attach(const TabTarget& target,
                                      TabChannelClient* client) override;
   bool ContextualAssistAvailable() override;
@@ -117,6 +171,8 @@ class BrowserAutomationHost : public AutomationHost,
   void OnScopedSessionOpened(AutomationSession* session) override;
   void OnScopedSessionClosed(AutomationSession* session) override;
 
+  bool AcceptsLaneStatus(const LaneStatus& status) const override;
+
   // magican::menus::AutomationLink:
   bool SendControlEvent(std::string_view method,
                         const base::DictValue& params) override;
@@ -131,13 +187,13 @@ class BrowserAutomationHost : public AutomationHost,
   // keep_trying. Sends Magican.executionControlRequested, with a fresh v4
   // requestId, to every control connection that said hello. Returns true
   // only when at least one connection queued it for writing; false when
-  // none did (none open, closing, or its outbound queue full), the lane has
-  // no current status, `execution_id` is not its current run, or `action`
-  // is not one of those. Clearing a pending button (on the
-  // lane's next status, or after 10 s) is the caller's. UI thread.
+  // none did or the requested action is stale or unavailable. With Wheel
+  // enabled, Resume binds to the current revision of the clicked tab.
+  // Clearing the overlay's pending button is the caller's. UI thread.
   bool RequestExecutionControl(std::string_view lane,
                                std::string_view execution_id,
-                               std::string_view action);
+                               std::string_view action,
+                               std::optional<TabKey> source_tab = std::nullopt);
   // Whether a Magician control connection is open (else the overlay shows
   // its controls disabled).
   bool HasControlConnection() const { return !control_sessions_.empty(); }
@@ -169,6 +225,16 @@ class BrowserAutomationHost : public AutomationHost,
                               std::optional<tab_groups::TabGroupId> new_group,
                               tabs::TabInterface* tab,
                               int index) override;
+
+  bool SendExecutionControl(std::string_view lane,
+                            std::string_view execution_id,
+                            ExecutionControlAction action,
+                            std::string_view request_id);
+  std::optional<TabKey> FindWheelHandoffTab(std::string_view target_id) const;
+  std::optional<uint64_t> NativeWheelRevision(
+      const std::string& lane,
+      TabKey tab,
+      content::RenderFrameHost& frame) const;
 
   // Where a lane's tabs open (contract v1 §4.1, automation_surface.js:1-17):
   // a window, and the lane's tab group in it when it has one. Made by the
@@ -263,7 +329,7 @@ class BrowserAutomationHost : public AutomationHost,
   // tab that joins a lane after its first commits (a claimed popup, a bound
   // tab).
   void RecordCurrentSites(TabKey tab, content::WebContents* contents);
-  void OnContentsDestroyed(TabKey tab);
+  void OnContentsDestroyed(TabKey tab, bool replacement_pending);
   void CheckTabAfterContentsDestroyed(TabKey tab);
   // Records the DevTools id of a tab the lane just gained.
   void TrackOwnedTarget(const std::string& lane,
@@ -275,6 +341,7 @@ class BrowserAutomationHost : public AutomationHost,
   raw_ptr<Profile> profile_ = nullptr;
   base::FilePath profile_path_;
   base::ScopedObservation<Profile, ProfileObserver> profile_observation_{this};
+  std::unique_ptr<wheel::WheelController> wheel_controller_;
   std::map<TabKey, std::unique_ptr<TabWatcher>> watchers_;
   // Popups from owned tabs not yet in a tab strip; each knows its opener.
   std::vector<std::unique_ptr<PendingPopupWatcher>> pending_popups_;

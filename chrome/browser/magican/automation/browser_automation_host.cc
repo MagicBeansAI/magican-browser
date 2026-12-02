@@ -34,6 +34,8 @@
 #include "chrome/browser/magican/purposes/tab_purposes.h"
 #include "chrome/browser/magican/signals/page_signals_service.h"
 #include "chrome/browser/magican/tabs/tab_management.h"
+#include "chrome/browser/magican/wheel/wheel_controller.h"
+#include "chrome/browser/magican/wheel/wheel_state.h"
 #include "chrome/browser/profiles/profile.h"
 #include "chrome/browser/profiles/profile_manager.h"
 #include "chrome/browser/ui/browser_window/public/browser_window_interface.h"
@@ -75,6 +77,17 @@
 namespace magican::automation {
 
 namespace {
+
+InputSource SourceOfInput(const blink::WebInputEvent& event) {
+  const int modifiers = event.GetModifiers();
+  if (modifiers & blink::WebInputEvent::kFromMagican) {
+    return InputSource::kNativeMagican;
+  }
+  if (modifiers & blink::WebInputEvent::kFromDebugger) {
+    return InputSource::kDebugger;
+  }
+  return InputSource::kUser;
+}
 
 // The periodic in-window check (background.js:867), and how long the first
 // probe after an attach waits for the session's focus emulation.
@@ -180,7 +193,17 @@ class BrowserAutomationHost::TabWatcher : public content::WebContentsObserver {
   TabWatcher(BrowserAutomationHost* owner,
              TabKey tab,
              content::WebContents* contents)
-      : content::WebContentsObserver(contents), owner_(owner), tab_(tab) {}
+      : content::WebContentsObserver(contents), owner_(owner), tab_(tab) {
+    if (owner_->wheel_controller_) {
+      if (tabs::TabInterface* live_tab = tabs::TabHandle(tab_).Get()) {
+        will_discard_ =
+            live_tab->RegisterWillDiscardContents(base::BindRepeating(
+                &TabWatcher::WillDiscardContents, base::Unretained(this)));
+        will_detach_ = live_tab->RegisterWillDetach(base::BindRepeating(
+            &TabWatcher::WillDetach, base::Unretained(this)));
+      }
+    }
+  }
 
   // O3: every tab an owned page opens joins its lane, as the extension's
   // webNavigation.onCreatedNavigationTarget ledger did (tabs.js:49-61),
@@ -215,13 +238,23 @@ class BrowserAutomationHost::TabWatcher : public content::WebContentsObserver {
   // (click_tool_request.cc) carry no debugger marker and count as the
   // user's, which is right: they are not the lane's.
   void DidGetUserInteraction(const blink::WebInputEvent& event) override {
-    RecordInteraction(
+    const bool user_activation = RecordInteraction(
         interaction_,
         event.GetType() != blink::WebInputEvent::Type::kGestureScrollBegin,
-        (event.GetModifiers() & blink::WebInputEvent::kFromDebugger) != 0,
-        base::TimeTicks::Now());
-    if (!(event.GetModifiers() & blink::WebInputEvent::kFromDebugger)) {
+        SourceOfInput(event), base::TimeTicks::Now());
+    if (SourceOfInput(event) == InputSource::kUser) {
       VetoCleanup();
+    }
+    if (!user_activation || !owner_->wheel_controller_ ||
+        replacement_pending_) {
+      return;
+    }
+    tabs::TabInterface* tab = tabs::TabHandle(tab_).Get();
+    BrowserWindowInterface* window =
+        tab ? tab->GetBrowserWindowInterface() : nullptr;
+    if (window && window->IsActive() && tab->IsVisible() &&
+        tab->GetContents() == web_contents()) {
+      owner_->wheel_controller_->TakeWheelOnUserInput(tab_);
     }
   }
 
@@ -277,14 +310,48 @@ class BrowserAutomationHost::TabWatcher : public content::WebContentsObserver {
     }
   }
 
+  void PrimaryPageChanged(content::Page& page) override {
+    if (owner_->wheel_controller_ && !replacement_pending_) {
+      owner_->wheel_controller_->TabDocumentChanged(tab_);
+    }
+  }
+
+  bool replacement_pending() const { return replacement_pending_; }
+
   void WebContentsDestroyed() override {
     // Deletes `this`.
-    owner_->OnContentsDestroyed(tab_);
+    owner_->OnContentsDestroyed(tab_, replacement_pending_);
   }
 
  private:
+  void WillDiscardContents(tabs::TabInterface* tab,
+                           content::WebContents* old_contents,
+                           content::WebContents* new_contents) {
+    // Fence the old page now. Rebind through the existing replacement path
+    // after TabModel installs the new contents, even if the old ones are kept.
+    if (!replacement_pending_) {
+      replacement_pending_ = true;
+      base::SingleThreadTaskRunner::GetCurrentDefault()->PostNonNestableTask(
+          FROM_HERE,
+          base::BindOnce(&BrowserAutomationHost::CheckTabAfterContentsDestroyed,
+                         owner_->weak_factory_.GetWeakPtr(), tab_));
+    }
+    owner_->wheel_controller_->TabDocumentChanged(tab_,
+                                                  /*replaced_contents=*/true);
+  }
+
+  void WillDetach(tabs::TabInterface* tab,
+                  tabs::TabInterface::DetachReason reason) {
+    if (reason == tabs::TabInterface::DetachReason::kDelete) {
+      owner_->wheel_controller_->TabClosed(tab_);
+    }
+  }
+
   const raw_ptr<BrowserAutomationHost> owner_;
   const TabKey tab_;
+  bool replacement_pending_ = false;
+  base::CallbackListSubscription will_discard_;
+  base::CallbackListSubscription will_detach_;
   TabInteraction interaction_;
   bool user_touched_ = false;
   scoped_refptr<PopupLineage> lineage_;
@@ -372,8 +439,7 @@ class BrowserAutomationHost::PendingPopupWatcher
   }
 
   void DidGetUserInteraction(const blink::WebInputEvent& event) override {
-    if (!lane_.empty() &&
-        !(event.GetModifiers() & blink::WebInputEvent::kFromDebugger)) {
+    if (!lane_.empty() && SourceOfInput(event) == InputSource::kUser) {
       VetoCleanup();
     }
   }
@@ -427,29 +493,177 @@ BrowserAutomationHost::BrowserAutomationHost()
 }
 
 BrowserAutomationHost::~BrowserAutomationHost() {
+  if (wheel_controller_) {
+    wheel_controller_->ClearTabs();
+    wheel::SetWheelStateProvider(nullptr);
+  }
   registry_.observers().RemoveStatusObserver(this);
   if (magican::menus::GetAutomationLink() == this) {
     magican::menus::SetAutomationLink(nullptr);
   }
 }
 
+void BrowserAutomationHost::StartWheel() {
+  wheel_controller_ = std::make_unique<wheel::WheelController>(
+      registry_,
+      base::BindRepeating(&BrowserAutomationHost::SendExecutionControl,
+                          base::Unretained(this)),
+      base::BindRepeating(&BrowserAutomationHost::FindWheelHandoffTab,
+                          base::Unretained(this)));
+  wheel::SetWheelStateProvider(wheel_controller_.get());
+}
+
+BrowserAutomationHost::NativeWheelInput::NativeWheelInput(
+    base::WeakPtr<BrowserAutomationHost> host,
+    std::string lane,
+    TabKey tab,
+    content::WeakDocumentPtr document,
+    uint64_t revision)
+    : host_(std::move(host)),
+      lane_(std::move(lane)),
+      tab_(tab),
+      document_(std::move(document)),
+      revision_(revision) {}
+
+BrowserAutomationHost::NativeWheelInput::NativeWheelInput(
+    const NativeWheelInput&) = default;
+BrowserAutomationHost::NativeWheelInput&
+BrowserAutomationHost::NativeWheelInput::operator=(const NativeWheelInput&) =
+    default;
+BrowserAutomationHost::NativeWheelInput::~NativeWheelInput() = default;
+
+std::optional<BrowserAutomationHost::NativeWheelInput>
+BrowserAutomationHost::PinNativeWheelInput(const std::string& lane,
+                                           TabKey tab,
+                                           content::RenderFrameHost& frame) {
+  const auto revision = NativeWheelRevision(lane, tab, frame);
+  if (!revision) {
+    return std::nullopt;
+  }
+  return NativeWheelInput(weak_factory_.GetWeakPtr(), lane, tab,
+                          frame.GetWeakDocumentPtr(), *revision);
+}
+
+content::RenderFrameHost* BrowserAutomationHost::ResolveNativeWheelInput(
+    const NativeWheelInput& input) const {
+  if (input.host_.get() != this) {
+    return nullptr;
+  }
+  auto* frame = input.document_.AsRenderFrameHostIfValid();
+  return frame && NativeWheelRevision(input.lane_, input.tab_, *frame) ==
+                      input.revision_
+             ? frame
+             : nullptr;
+}
+
+content::RenderWidgetHost* BrowserAutomationHost::AuthorizeNativeWheelEvent(
+    const NativeWheelInput& input,
+    blink::WebInputEvent& event) const {
+  auto* frame = ResolveNativeWheelInput(input);
+  auto* widget = frame ? frame->GetRenderWidgetHost() : nullptr;
+  if (widget) {
+    event.SetModifiers(event.GetModifiers() |
+                       blink::WebInputEvent::kFromMagican);
+  }
+  return widget;
+}
+
+std::optional<uint64_t> BrowserAutomationHost::NativeWheelRevision(
+    const std::string& lane,
+    TabKey tab,
+    content::RenderFrameHost& frame) const {
+  if (!wheel_controller_ || !registry_.RunIsOpen(lane) ||
+      !registry_.IsOwned(lane, tab) ||
+      registry_.GetControl(tab) == Control::kUser || !frame.IsActive() ||
+      !frame.IsRenderFrameLive()) {
+    return std::nullopt;
+  }
+  auto watcher = watchers_.find(tab);
+  if (watcher == watchers_.end() || watcher->second->replacement_pending()) {
+    return std::nullopt;
+  }
+  auto* tab_interface = tabs::TabHandle(tab).Get();
+  auto* contents = tab_interface ? tab_interface->GetContents() : nullptr;
+  if (!profile_ || !contents ||
+      contents->GetBrowserContext() != profile_.get() ||
+      contents != watcher->second->web_contents() ||
+      frame.GetMainFrame() != contents->GetPrimaryMainFrame() ||
+      !MayAttachToURL(contents->GetLastCommittedURL(),
+                      contents->GetWebUI() != nullptr) ||
+      !MayAttachToURL(frame.GetLastCommittedURL(),
+                      frame.GetWebUI() != nullptr)) {
+    return std::nullopt;
+  }
+  return wheel_controller_->AgentRevision(tab);
+}
+
+std::optional<uint64_t> BrowserAutomationHost::WheelMutationRevision(
+    TabKey tab) const {
+  if (wheel_controller_) {
+    return wheel_controller_->AgentRevision(tab);
+  }
+  return 0;
+}
+
+bool BrowserAutomationHost::KeepWheelHeldTab(TabKey tab) const {
+  return wheel_controller_ && wheel_controller_->HasUserHold(tab);
+}
+
+bool BrowserAutomationHost::AcceptsLaneStatus(const LaneStatus& status) const {
+  return !wheel_controller_ || wheel_controller_->AcceptsStatus(status);
+}
+
 bool BrowserAutomationHost::RequestExecutionControl(
     std::string_view lane,
     std::string_view execution_id,
-    std::string_view action) {
-  const std::optional<ExecutionControlAction> parsed =
-      ParseExecutionControlAction(action);
+    std::string_view action,
+    std::optional<TabKey> source_tab) {
+  const auto parsed = ParseExecutionControlAction(action);
+  if (!parsed || *parsed == ExecutionControlAction::kPause) {
+    return false;
+  }
+  if (wheel_controller_ && *parsed == ExecutionControlAction::kResume) {
+    if (!source_tab || !HasControlConnection()) {
+      return false;
+    }
+    return wheel_controller_->RequestResume(*source_tab, lane, execution_id);
+  }
+  return SendExecutionControl(
+      lane, execution_id, *parsed,
+      base::Uuid::GenerateRandomV4().AsLowercaseString());
+}
+
+bool BrowserAutomationHost::SendExecutionControl(std::string_view lane,
+                                                 std::string_view execution_id,
+                                                 ExecutionControlAction action,
+                                                 std::string_view request_id) {
   const LaneStatus* status = registry_.observers().GetStatus(std::string(lane));
-  if (control_sessions_.empty() || !parsed || !status ||
+  if (!HasControlConnection() || !status ||
       status->execution_id != execution_id) {
     return false;
   }
-  // Every control connection that said hello; Magician dedupes on requestId.
-  // True only if one of them queued it.
   return SendControlEvent(
       "Magican.executionControlRequested",
-      ExecutionControlParams(base::Uuid::GenerateRandomV4().AsLowercaseString(),
-                             lane, execution_id, *parsed));
+      ExecutionControlParams(request_id, lane, execution_id, action));
+}
+
+std::optional<TabKey> BrowserAutomationHost::FindWheelHandoffTab(
+    std::string_view target_id) const {
+  scoped_refptr<content::DevToolsAgentHost> agent_host =
+      content::DevToolsAgentHost::GetForId(std::string(target_id));
+  auto* contents = agent_host ? agent_host->GetWebContents() : nullptr;
+  if (!profile_ || !contents || contents->IsBeingDestroyed() ||
+      contents->GetBrowserContext() != profile_.get() ||
+      content::DevToolsAgentHost::GetOrCreateFor(contents) != agent_host ||
+      !MayAttachToURL(contents->GetLastCommittedURL(),
+                      contents->GetWebUI() != nullptr)) {
+    return std::nullopt;
+  }
+  auto* tab = tabs::TabInterface::MaybeGetFromContents(contents);
+  if (!tab || tab->GetContents() != contents) {
+    return std::nullopt;
+  }
+  return tab->GetHandle().raw_value();
 }
 
 bool BrowserAutomationHost::ContextualAssistAvailable() {
@@ -509,6 +723,18 @@ void BrowserAutomationHost::OnControlSessionOpened(
   control_sessions_.push_back(session);
   if (!already_connected) {
     control_connection_observers_.Notify(true);
+    if (wheel_controller_) {
+      // The session must finish registering before a failed send can remove it.
+      base::SingleThreadTaskRunner::GetCurrentDefault()->PostTask(
+          FROM_HERE,
+          base::BindOnce(
+              [](base::WeakPtr<BrowserAutomationHost> host) {
+                if (host && host->HasControlConnection()) {
+                  host->wheel_controller_->OnControlConnectionChanged(true);
+                }
+              },
+              weak_factory_.GetWeakPtr()));
+    }
   }
 }
 
@@ -518,6 +744,9 @@ void BrowserAutomationHost::OnControlSessionClosed(
     tab_management_->ForgetSession(session);
   }
   if (std::erase(control_sessions_, session) && !HasControlConnection()) {
+    if (wheel_controller_) {
+      wheel_controller_->OnControlConnectionChanged(false);
+    }
     control_connection_observers_.Notify(false);
   }
 }
@@ -626,6 +855,9 @@ void BrowserAutomationHost::OnProfileWillBeDestroyed(Profile* profile) {
   if (profile == profile_) {
     profile_observation_.Reset();
     profile_ = nullptr;
+    if (wheel_controller_) {
+      wheel_controller_->ClearTabs();
+    }
   }
 }
 
@@ -1286,7 +1518,15 @@ void BrowserAutomationHost::Watch(TabKey tab, content::WebContents* contents) {
   if (it != watchers_.end() && it->second->web_contents() == contents) {
     return;
   }
+  const bool needs_document_fence =
+      it != watchers_.end() && !it->second->replacement_pending();
   watchers_[tab] = std::make_unique<TabWatcher>(this, tab, contents);
+  if (wheel_controller_ && contents->GetBrowserContext() == profile_.get()) {
+    if (needs_document_fence) {
+      wheel_controller_->TabDocumentChanged(tab, /*replaced_contents=*/true);
+    }
+    wheel_controller_->TabAvailable(tab);
+  }
 }
 
 void BrowserAutomationHost::OnPopupOpened(
@@ -1668,8 +1908,15 @@ void BrowserAutomationHost::RecordCurrentSites(TabKey tab,
       });
 }
 
-void BrowserAutomationHost::OnContentsDestroyed(TabKey tab) {
+void BrowserAutomationHost::OnContentsDestroyed(TabKey tab,
+                                                bool replacement_pending) {
   watchers_.erase(tab);
+  if (replacement_pending) {
+    return;
+  }
+  if (wheel_controller_) {
+    wheel_controller_->TabDocumentChanged(tab, /*replaced_contents=*/true);
+  }
   // A discarded or replaced tab keeps its handle with new contents; only a
   // tab that is really gone loses its ownership (O7). Check once the swap
   // has finished.
@@ -1700,6 +1947,9 @@ void BrowserAutomationHost::CheckTabAfterContentsDestroyed(TabKey tab) {
   // itself the close record: the lane may already have released the tab.
   closed_tab_log_.NoteHandleClosed(tab, base::TimeTicks::Now());
   registry_.DropTab(tab);
+  if (wheel_controller_) {
+    wheel_controller_->TabClosed(tab);
+  }
 }
 
 std::vector<TabTarget> BrowserAutomationHost::ListUnattachableOwned(
