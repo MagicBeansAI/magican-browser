@@ -9,6 +9,7 @@
 #include <string>
 
 #include "base/values.h"
+#include "content/public/browser/weak_document_ptr.h"
 #include "url/gurl.h"
 
 namespace content {
@@ -34,6 +35,9 @@ struct MenuClick {
   // info.selectionText, info.editable, info.pageUrl, info.frameUrl.
   std::u16string selection_text;
   bool editable = false;
+  // Native dispatch uses the document from menu creation. Payload builders
+  // only use the menu and tab fields.
+  content::WeakDocumentPtr document;
   GURL page_url;
   GURL frame_url;
   // tab.title, tab.url, tab.id, tab.windowId.

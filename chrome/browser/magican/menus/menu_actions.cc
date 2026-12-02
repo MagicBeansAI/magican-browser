@@ -19,7 +19,6 @@
 #include "chrome/browser/magican/menus/host_gateway_client.h"
 #include "chrome/browser/magican/menus/menus_bridge.h"
 #include "content/public/browser/render_frame_host.h"
-#include "content/public/browser/weak_document_ptr.h"
 
 namespace magican::menus {
 
@@ -41,10 +40,9 @@ void PostMenuOpen(base::DictValue payload,
 }
 
 void OnAskContext(MenuClick click,
-                  content::WeakDocumentPtr document,
                   int64_t navigation_id,
                   std::optional<base::DictValue> context) {
-  auto* frame = document.AsRenderFrameHostIfValid();
+  auto* frame = click.document.AsRenderFrameHostIfValid();
   // Fail closed: the menu's saved selection may come from a password field
   // or a region the page marked private, and only the page script can tell
   // (contextual_assist_context.js:50-56, :128-147). Without its affirmative
@@ -70,22 +68,22 @@ void OnAskContext(MenuClick click,
 }  // namespace
 
 void RunAskFromMenu(MenuClick click, content::GlobalRenderFrameHostId frame) {
-  content::RenderFrameHost* host = content::RenderFrameHost::FromID(frame);
+  auto* host = click.document.AsRenderFrameHostIfValid();
   // Only the automation profile's pages are read, as only its pages had the
   // extension's content script.
-  if (!host || !IsAutomationProfile(host->GetBrowserContext()) ||
+  if (!host || host->GetGlobalId() != frame ||
+      !IsAutomationProfile(host->GetBrowserContext()) ||
       (!click.frame_url.is_empty() &&
        click.frame_url != host->GetLastCommittedURL())) {
     return;
   }
   RunAssistScriptInFrame(
       host, AssistScript::kContext, kAskContextTimeout,
-      base::BindOnce(&OnAskContext, std::move(click),
-                     host->GetWeakDocumentPtr(), host->GetNavigationId()));
+      base::BindOnce(&OnAskContext, std::move(click), host->GetNavigationId()));
 }
 
-void RunAskAboutPage(MenuClick click, content::GlobalRenderFrameHostId id) {
-  auto* frame = content::RenderFrameHost::FromID(id);
+void RunAskAboutPage(MenuClick click) {
+  auto* frame = click.document.AsRenderFrameHostIfValid();
   if (!frame || !IsAutomationProfile(frame->GetBrowserContext()) ||
       click.frame_url != frame->GetLastCommittedURL()) {
     return;

@@ -20,7 +20,7 @@ namespace magican::menus {
 void RunAskFromMenu(MenuClick click, content::GlobalRenderFrameHostId frame);
 
 // "Ask Magican about this page" (contextual_assist_menu.js:163-193).
-void RunAskAboutPage(MenuClick click, content::GlobalRenderFrameHostId frame);
+void RunAskAboutPage(MenuClick click);
 
 // "Save selection to Magican Notes" (notes_capture_menu.js:71-104): sends
 // Magican.saveSelectionToNotes to Magician, which files the note. No

@@ -123,21 +123,23 @@ void MagicanMenuObserver::ExecuteCommand(int command_id) {
   }
   MenuClick click;
   click.selection_text = params_->selection_text;
+  click.document = ask_document_;
   click.editable = params_->is_editable;
   click.page_url = params_->page_url;
   click.frame_url = params_->frame_url;
   FillTabFields(proxy_->GetWebContents(), click);
 
-  // The frame the menu opened in (the extension's info.frameId).
-  auto* frame = ask_document_.AsRenderFrameHostIfValid();
-  const auto frame_id =
-      frame ? frame->GetGlobalId() : content::GlobalRenderFrameHostId();
   switch (command_id) {
-    case IDC_CONTENT_CONTEXT_MAGICAN_ASK:
-      RunAskFromMenu(std::move(click), frame_id);
+    case IDC_CONTENT_CONTEXT_MAGICAN_ASK: {
+      // The frame the menu opened in (the extension's info.frameId).
+      content::RenderFrameHost* frame = proxy_->GetRenderFrameHost();
+      RunAskFromMenu(std::move(click), frame
+                                           ? frame->GetGlobalId()
+                                           : content::GlobalRenderFrameHostId());
       return;
+    }
     case IDC_CONTENT_CONTEXT_MAGICAN_ASK_PAGE:
-      RunAskAboutPage(std::move(click), frame_id);
+      RunAskAboutPage(std::move(click));
       return;
     case IDC_CONTENT_CONTEXT_MAGICAN_SAVE_TO_NOTES:
       RunSaveSelectionToNotes(std::move(click));
