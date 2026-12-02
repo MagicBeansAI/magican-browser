@@ -145,6 +145,16 @@ RuntimeConfig& RuntimeConfig::operator=(RuntimeConfig&&) = default;
 RuntimeConfig::~RuntimeConfig() = default;
 
 RuntimeConfig ParseRuntimeConfig(std::string_view toml) {
+  return ParseRuntimeConfigStrictly(toml).value_or(RuntimeConfig());
+}
+
+std::optional<RuntimeConfig> ParseRuntimeConfigStrictly(std::string_view toml) {
+  // ReadSettingsValue answers "absent" for every field of a document the
+  // settings store does not load; SettingsForCaller refuses it, on the
+  // same checks.
+  if (!settings::SettingsForCaller(toml).has_value()) {
+    return std::nullopt;
+  }
   RuntimeConfig parsed;
   std::string engine_base_url;
   std::string runtime_root;
@@ -161,20 +171,20 @@ RuntimeConfig ParseRuntimeConfig(std::string_view toml) {
                 &parsed.host_gateway_enabled) ||
       !ReadCpu(toml, "container", "cpu_cores", &parsed.cpu_cores) ||
       !ReadU32(toml, "container", "memory_gb", &parsed.memory_gb)) {
-    return RuntimeConfig();
+    return std::nullopt;
   }
   // Tauri refuses a relative data folder and falls back to every default
   // (config.rs:732-746, :1051).
   const std::string_view root =
       base::TrimWhitespaceASCII(runtime_root, base::TRIM_ALL);
   if (!root.empty() && !root.starts_with('/')) {
-    return RuntimeConfig();
+    return std::nullopt;
   }
   parsed.runtime_root = std::string(root);
   parsed.engine_base_url =
       std::string(base::TrimWhitespaceASCII(engine_base_url, base::TRIM_ALL));
   if (EngineBaseUrlError(parsed)) {
-    return RuntimeConfig();
+    return std::nullopt;
   }
   return parsed;
 }

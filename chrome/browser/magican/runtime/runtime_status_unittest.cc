@@ -85,7 +85,41 @@ TEST(MagicanRuntimeStatus, AnyBadFieldFallsBackToEveryDefault) {
     EXPECT_TRUE(config.manage_runtime_stack) << toml;
     EXPECT_EQ(config.magician_port, 3002) << toml;
     EXPECT_TRUE(config.engine_base_url.empty()) << toml;
+    // Self c1-2050 r1 m5: the strict parse says it did not load.
+    EXPECT_FALSE(ParseRuntimeConfigStrictly(toml).has_value()) << toml;
   }
+}
+
+// Self c1-2050 r1 m5: a document that does not load is told apart from
+// one that says every default, so recreate_loopback never rebuilds the
+// container from defaults it did not read.
+TEST(MagicanRuntimeStatus, StrictParseTellsAFileThatDoesNotLoad) {
+  for (const char* toml : {
+           // The settings store's malformed documents.
+           "[general]\ncontainer_name = \"box\"\ncontainer_name = \"x\"\n",
+           "[general]\ncontainer_name = \"box\n",
+           "[general]\ncontainer_name = \"\"\"box\"\"\"\n",
+           // A field ParseRuntimeConfig falls back to every default for.
+           "[general]\ncontainer_name = \"box\"\n"
+           "[container]\nmemory_gb = 2.5\n",
+       }) {
+    EXPECT_FALSE(ParseRuntimeConfigStrictly(toml).has_value()) << toml;
+    // ParseRuntimeConfig still falls back to every default, as Tauri.
+    EXPECT_EQ(ParseRuntimeConfig(toml).container_name, "magician") << toml;
+  }
+  // An empty document, which a missing file reads as, is every default.
+  const std::optional<RuntimeConfig> empty = ParseRuntimeConfigStrictly("");
+  ASSERT_TRUE(empty.has_value());
+  EXPECT_EQ(empty->container_name, "magician");
+  EXPECT_EQ(empty->magician_port, 3002);
+  const std::optional<RuntimeConfig> named = ParseRuntimeConfigStrictly(
+      "[general]\ncontainer_name = \"box\"\ncontainer_image = \"img:1\"\n");
+  ASSERT_TRUE(named.has_value());
+  EXPECT_EQ(named->container_name, "box");
+  EXPECT_EQ(named->container_image, "img:1");
+  EXPECT_EQ(ParseRuntimeConfig("[general]\ncontainer_name = \"box\"\n")
+                .container_name,
+            "box");
 }
 
 // P2-02 slice 4b: the managed container's --cpus and --memory.

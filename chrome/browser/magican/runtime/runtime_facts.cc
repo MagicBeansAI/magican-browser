@@ -6,8 +6,10 @@
 
 #include <sys/stat.h>
 
+#include <optional>
 #include <string>
 #include <string_view>
+#include <utility>
 
 #include "base/environment.h"
 #include "base/files/file_util.h"
@@ -82,7 +84,10 @@ RuntimeFacts ReadRuntimeFacts() {
   // A missing file is an empty document, which is every default.
   const auto toml = settings::ReadConfigFile(config_path);
   if (toml.has_value()) {
-    facts.config = ParseRuntimeConfig(*toml);
+    std::optional<RuntimeConfig> parsed = ParseRuntimeConfigStrictly(*toml);
+    facts.config_loads = parsed.has_value();
+    // ParseRuntimeConfig's fallback to every default.
+    facts.config = std::move(parsed).value_or(RuntimeConfig());
   }
   facts.installed_by_desktop = InstalledByDesktop(facts.home);
   return facts;

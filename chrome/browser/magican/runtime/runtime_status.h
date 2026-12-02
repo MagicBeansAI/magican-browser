@@ -50,6 +50,15 @@ struct RuntimeConfig {
 // this, for a field of the wrong type or out of range too.
 RuntimeConfig ParseRuntimeConfig(std::string_view toml);
 
+// ParseRuntimeConfig without the fallback (self c1-2050 r1 m5): nullopt
+// when the document does not load (malformed, over the cap, a duplicate
+// field, an [api_keys] shape the settings store refuses) or when a field
+// would make ParseRuntimeConfig fall back to every default. An empty
+// document, which a missing file reads as, is every default.
+// ParseRuntimeConfig(toml) is ParseRuntimeConfigStrictly(toml) or the
+// defaults.
+std::optional<RuntimeConfig> ParseRuntimeConfigStrictly(std::string_view toml);
+
 // engine_base_url() (config.rs:762-770): the trimmed override without
 // trailing slashes, else http://127.0.0.1:<magician_port>.
 std::string EngineBaseUrl(const RuntimeConfig& config);

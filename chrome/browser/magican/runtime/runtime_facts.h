@@ -29,6 +29,11 @@ struct RuntimeFacts {
   // first run, which is "no config file" (main.rs:679,823-828,884-890), so
   // without the file get_status answers NoRuntime.
   bool config_file_exists = false;
+  // magician.toml was read and `config` is what it says, not the defaults
+  // ParseRuntimeConfig falls back to (ParseRuntimeConfigStrictly). A
+  // missing file reads as the empty document and loads. Self c1-2050 r1
+  // m5: recreate_loopback refuses a file that does not.
+  bool config_loads = false;
   bool installed_by_desktop = false;
   std::optional<bool> env_manage;
 };
