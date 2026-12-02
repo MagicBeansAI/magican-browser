@@ -15,6 +15,7 @@
 #include "base/json/json_reader.h"
 #include "base/json/json_writer.h"
 #include "base/memory/raw_ptr.h"
+#include "base/strings/strcat.h"
 #include "base/strings/string_number_conversions.h"
 #include "base/strings/string_util.h"
 #include "base/test/bind.h"
@@ -59,6 +60,14 @@ struct EndpointRecord {
     reply.Set("id", *matching.back()->FindInt("id"));
     reply.Set("result", std::move(result));
     Deliver(reply);
+  }
+
+  // Answers the last command sent with `method` with `message` plus its id.
+  void Answer(std::string_view method, base::DictValue message) {
+    std::vector<const base::DictValue*> matching = Sent(method);
+    ASSERT_FALSE(matching.empty()) << method;
+    message.Set("id", *matching.back()->FindInt("id"));
+    Deliver(message);
   }
 
   void Deliver(const base::DictValue& message) {
@@ -493,6 +502,227 @@ TEST_F(MagicanEdgeBrowserControlTest, DestructionClosesAndRevokesEveryLane) {
   EXPECT_EQ(1u, control->Sent("Magican.revokeLane").size());
   EXPECT_TRUE(control->destroyed);
   handle.reset();
+}
+
+
+// Gap 5 tunnel: the remote engine's handles only; the lane's own targets.
+class MagicanEdgeBrowserTunnelTest : public MagicanEdgeBrowserControlTest {
+ protected:
+  // A ready lane for run-1, with one listed target REAL-1.
+  void SetUp() override {
+    MagicanEdgeBrowserControlTest::SetUp();
+    MakeReady();
+    CallResult first;
+    auto handle = Start(Command(R"({"target":"browser",)"
+                                R"("method":"Target.getTargets"})"),
+                        first);
+    worker_ = GrantAndConnect();
+    ASSERT_TRUE(worker_);
+    tasks_.RunUntilIdle();
+    worker_->Answer("Target.getTargets", Result(R"({"targetInfos":[)"
+                                                R"({"targetId":"REAL-1",)"
+                                                R"("type":"page","title":"A",)"
+                                                R"("url":"https://a.test/"}]})"));
+    tasks_.RunUntilIdle();
+    ASSERT_TRUE(first.done);
+    ASSERT_TRUE(first.payload);
+    const base::ListValue* infos =
+        first.payload->GetDict().FindListByDottedPath("result.targetInfos");
+    ASSERT_TRUE(infos && infos->size() == 1u);
+    target_ = *(*infos)[0].GetDict().FindString("targetId");
+    EXPECT_NE("REAL-1", target_);
+  }
+
+  Invocation Command(std::string_view json, std::string_view key = "key") {
+    Invocation invocation =
+        MakeInvocation("command", "run-1", 1, *base::JSONReader::Read(json));
+    invocation.idempotency_key = std::string(key);
+    return invocation;
+  }
+
+  static base::DictValue Result(std::string_view json) {
+    base::DictValue message;
+    message.Set("result", *base::JSONReader::Read(json));
+    return message;
+  }
+
+  static std::string Json(const base::Value& value) {
+    return base::WriteJson(value).value_or("");
+  }
+
+  raw_ptr<EndpointRecord> worker_ = nullptr;
+  std::string target_;
+};
+
+TEST_F(MagicanEdgeBrowserTunnelTest, PageCommandAttachesSendsAndDetaches) {
+  CallResult result;
+  auto handle = Start(Command(base::StrCat(
+                          {R"({"target":"page","target_id":")", target_,
+                           R"(","method":"Runtime.evaluate",)",
+                           R"("params":{"expression":"1"}})"}),
+                          "evaluate"),
+                      result);
+  tasks_.RunUntilIdle();
+  const auto attach = worker_->Sent("Target.attachToTarget");
+  ASSERT_EQ(1u, attach.size());
+  EXPECT_EQ("REAL-1", *attach[0]->FindStringByDottedPath("params.targetId"));
+  EXPECT_EQ(true, attach[0]->FindBoolByDottedPath("params.flatten"));
+  worker_->Answer("Target.attachToTarget", Result(R"({"sessionId":"S-1"})"));
+
+  const auto evaluate = worker_->Sent("Runtime.evaluate");
+  ASSERT_EQ(1u, evaluate.size());
+  EXPECT_EQ("S-1", *evaluate[0]->FindString("sessionId"));
+  EXPECT_EQ("1", *evaluate[0]->FindStringByDottedPath("params.expression"));
+  base::DictValue reply = Result(R"({"result":{"type":"number","value":1}})");
+  reply.Set("sessionId", "S-1");
+  worker_->Answer("Runtime.evaluate", std::move(reply));
+
+  const auto detach = worker_->Sent("Target.detachFromTarget");
+  ASSERT_EQ(1u, detach.size());
+  EXPECT_EQ("S-1", *detach[0]->FindStringByDottedPath("params.sessionId"));
+  tasks_.RunUntilIdle();
+  ASSERT_TRUE(result.done);
+  EXPECT_TRUE(result.error.empty());
+  EXPECT_EQ(R"({"id":1,"result":{"result":{"type":"number","value":1}}})",
+            Json(*result.payload));
+}
+
+TEST_F(MagicanEdgeBrowserTunnelTest, BrowserCommandsTranslateHandles) {
+  CallResult created;
+  auto create = Start(Command(R"({"target":"browser",)"
+                              R"("method":"Target.createTarget",)"
+                              R"("params":{"url":"https://b.test/"}})",
+                              "create"),
+                      created);
+  tasks_.RunUntilIdle();
+  EXPECT_EQ("https://b.test/",
+            *worker_->Sent("Target.createTarget")[0]->FindStringByDottedPath(
+                "params.url"));
+  worker_->Answer("Target.createTarget", Result(R"({"targetId":"REAL-2"})"));
+  tasks_.RunUntilIdle();
+  ASSERT_TRUE(created.payload);
+  const std::string new_target =
+      *created.payload->GetDict().FindStringByDottedPath("result.targetId");
+  EXPECT_NE("REAL-2", new_target);
+
+  CallResult closed;
+  auto close = Start(Command(base::StrCat({R"({"target":"browser",)",
+                                           R"("method":"Target.closeTarget",)",
+                                           R"("params":{"targetId":")",
+                                           new_target, R"("}})"}),
+                             "close"),
+                     closed);
+  tasks_.RunUntilIdle();
+  EXPECT_EQ("REAL-2",
+            *worker_->Sent("Target.closeTarget")[0]->FindStringByDottedPath(
+                "params.targetId"));
+}
+
+TEST_F(MagicanEdgeBrowserTunnelTest, UnknownOrForeignHandleNamesNothing) {
+  CallResult result;
+  auto handle = Start(Command(R"({"target":"page","target_id":"mh-0000",)"
+                              R"("method":"Page.navigate","params":{}})",
+                              "foreign"),
+                      result);
+  tasks_.RunUntilIdle();
+  EXPECT_TRUE(worker_->Sent("Target.attachToTarget").empty());
+  ASSERT_TRUE(result.payload);
+  EXPECT_EQ(R"({"error":{"code":-32000,"message":"invalid targetId"},"id":1})",
+            Json(*result.payload));
+
+  // A real ID the remote never had is not a handle either.
+  CallResult real;
+  auto real_handle = Start(Command(R"({"target":"page","target_id":"REAL-1",)"
+                                   R"("method":"Page.navigate","params":{}})",
+                                   "real"),
+                           real);
+  tasks_.RunUntilIdle();
+  EXPECT_TRUE(worker_->Sent("Target.attachToTarget").empty());
+}
+
+TEST_F(MagicanEdgeBrowserTunnelTest, BrowserLevelAttachIsOneShot) {
+  CallResult result;
+  auto handle = Start(Command(base::StrCat({R"({"target":"browser",)",
+                                            R"("method":"Target.attachToTarget",)",
+                                            R"("params":{"targetId":")",
+                                            target_, R"(","flatten":true}})"}),
+                              "attach"),
+                      result);
+  tasks_.RunUntilIdle();
+  worker_->Answer("Target.attachToTarget", Result(R"({"sessionId":"S-9"})"));
+  const auto detach = worker_->Sent("Target.detachFromTarget");
+  ASSERT_EQ(1u, detach.size());
+  EXPECT_EQ("S-9", *detach[0]->FindStringByDottedPath("params.sessionId"));
+  tasks_.RunUntilIdle();
+  ASSERT_TRUE(result.payload);
+  EXPECT_EQ(std::string::npos, Json(*result.payload).find("S-9"));
+}
+
+TEST_F(MagicanEdgeBrowserTunnelTest, LateAttachIsStillDetached) {
+  CallResult result;
+  auto handle = Start(Command(base::StrCat({R"({"target":"page","target_id":")",
+                                            target_,
+                                            R"(","method":"Page.reload"})"}),
+                              "late"),
+                      result);
+  tasks_.RunUntilIdle();
+  ASSERT_EQ(1u, worker_->Sent("Target.attachToTarget").size());
+  tasks_.FastForwardBy(base::Seconds(31));
+  EXPECT_EQ(kDeadlineExceeded, result.error);
+  worker_->Answer("Target.attachToTarget", Result(R"({"sessionId":"S-2"})"));
+  EXPECT_TRUE(worker_->Sent("Page.reload").empty());
+  const auto detach = worker_->Sent("Target.detachFromTarget");
+  ASSERT_EQ(1u, detach.size());
+  EXPECT_EQ("S-2", *detach[0]->FindStringByDottedPath("params.sessionId"));
+}
+
+TEST_F(MagicanEdgeBrowserTunnelTest, ReplayGetsThePriorOutcome) {
+  const std::string json =
+      R"({"target":"browser","method":"Target.createTarget",)"
+      R"("params":{"url":"https://c.test/"}})";
+  CallResult first;
+  auto first_handle = Start(Command(json, "once"), first);
+  tasks_.RunUntilIdle();
+  worker_->Answer("Target.createTarget", Result(R"({"targetId":"REAL-3"})"));
+  tasks_.RunUntilIdle();
+  ASSERT_TRUE(first.payload);
+
+  CallResult replay;
+  auto replay_handle = Start(Command(json, "once"), replay);
+  tasks_.RunUntilIdle();
+  EXPECT_EQ(1u, worker_->Sent("Target.createTarget").size());
+  ASSERT_TRUE(replay.payload);
+  EXPECT_EQ(*first.payload, *replay.payload);
+}
+
+TEST_F(MagicanEdgeBrowserTunnelTest, BadPayloadIsRefusedWithTheLegacyCode) {
+  CallResult result;
+  auto handle =
+      Start(Command(R"({"target":"page","method":"Page.reload"})", "bad"),
+            result);
+  tasks_.RunUntilIdle();
+  EXPECT_EQ("browser_target_required", result.error);
+}
+
+TEST_F(MagicanEdgeBrowserTunnelTest, VersionAndHealthNeedNoLane) {
+  CallResult version;
+  auto version_handle = Start(MakeInvocation("version", "run-9"), version);
+  EndpointRecord* control = state_.Last(InternalRole::kEdgeControl);
+  control->Answer("Browser.getVersion",
+                  Result(R"({"product":"Chrome/magicutor-bridge",)"
+                         R"("protocolVersion":"1.3",)"
+                         R"("userAgent":"magicutor-cdp-proxy"})"));
+  tasks_.RunUntilIdle();
+  ASSERT_TRUE(version.payload);
+  EXPECT_EQ("1.3", *version.payload->GetDict().FindString("Protocol-Version"));
+  EXPECT_FALSE(version.payload->GetDict().Find("webSocketDebuggerUrl"));
+
+  CallResult health;
+  auto health_handle = Start(MakeInvocation("health", "run-9"), health);
+  tasks_.RunUntilIdle();
+  ASSERT_TRUE(health.payload);
+  EXPECT_EQ("native", *health.payload->GetDict().FindString("transport"));
+  EXPECT_EQ(1u, control_->lane_count_for_testing());
 }
 
 }  // namespace

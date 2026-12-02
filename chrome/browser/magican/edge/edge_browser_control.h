@@ -103,10 +103,13 @@ class EdgeBrowserControl {
   static constexpr std::string_view kUnsupported =
       "browser_operation_not_supported";
 
-  // At most this many lanes at once, and this many calls waiting or running
-  // on one lane (the legacy browser.cdp in-flight limit).
+  // At most this many lanes at once, this many calls waiting or running on
+  // one lane (the legacy browser.cdp in-flight limit), and this many calls
+  // admitted to one lane in any second. Frame sizes are the capability's
+  // request and response limits, enforced by the Edge protocol.
   static constexpr size_t kMaxLanes = 8;
   static constexpr size_t kMaxCallsPerLane = 8;
+  static constexpr size_t kMaxCallsPerSecond = 30;
 
   // `readiness_changed` runs whenever IsReady() may have changed. It never
   // runs inside Activate, Deactivate, Start or OnCancelled.
@@ -144,6 +147,7 @@ class EdgeBrowserControl {
  private:
   struct Operation;
   struct Lane;
+  using RpcReply = base::OnceCallback<void(std::optional<base::DictValue>)>;
 
   void OpenControl();
   void OnControlHello(std::optional<base::DictValue> reply);
@@ -165,7 +169,38 @@ class EdgeBrowserControl {
   void Enqueue(Lane& lane, std::unique_ptr<Operation> operation);
   void PumpSoon(const std::string& lane_id);
   void Pump(std::string lane_id);
+  // The tunnel. `targets` is the lane's own scoped Target.getTargets.
+  // `command` sends one CDP method under exactly the lane's policy: at the
+  // browser level, or on a session attached for this one command and
+  // detached after it, as the legacy per-command connection did.
   void Execute(Lane& lane, Operation& operation);
+  // Sends on the lane's scoped endpoint. A `forgettable` reply is dropped
+  // when the operation ends; the others still run, so a session that
+  // attached late is detached.
+  void SendOnWorker(Lane& lane,
+                    Operation& operation,
+                    std::string_view method,
+                    base::DictValue params,
+                    const std::string* session_id,
+                    RpcReply reply,
+                    bool forgettable);
+  void OnTargets(std::string lane_id,
+                 uint64_t operation,
+                 std::optional<base::DictValue> reply);
+  void OnBrowserCommand(std::string lane_id,
+                        uint64_t operation,
+                        std::optional<base::DictValue> reply);
+  void OnAttached(std::string lane_id,
+                  uint64_t operation,
+                  std::optional<base::DictValue> reply);
+  void OnPageCommand(std::string lane_id,
+                     uint64_t operation,
+                     std::optional<base::DictValue> reply);
+  void DetachSession(Lane& lane, const std::string& session_id);
+  // Drops what `operation` still waits for and detaches its session.
+  void ReleaseOperation(Lane& lane, Operation& operation);
+  static void OnVersion(base::WeakPtr<CallHandle> answer,
+                        std::optional<base::DictValue> reply);
   void OnOperationDeadline(std::string lane_id, uint64_t operation);
   // Answers the running operation of `lane_id` and starts the next one.
   void Finish(const std::string& lane_id,

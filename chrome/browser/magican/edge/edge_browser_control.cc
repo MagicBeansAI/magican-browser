@@ -22,6 +22,7 @@
 #include "chrome/browser/magican/automation/automation_service.h"
 #include "chrome/browser/magican/automation/browser_automation_host.h"
 #include "chrome/browser/magican/automation/method_policy.h"
+#include "chrome/browser/magican/edge/edge_cdp_tunnel.h"
 #include "chrome/browser/profiles/profile.h"
 
 namespace magican::edge {
@@ -70,8 +71,8 @@ class AutomationEnvironment : public EdgeBrowserControl::Environment {
 
 // JSON-RPC over one private endpoint: ids, replies, and nothing else. Events
 // (no id) are dropped: the remote engine's legacy contract has none, and the
-// browser keeps no buffer of them. When the endpoint closes, replies still
-// owed are dropped and `closed` runs; its owner fails what waited on them.
+// browser keeps no buffer of them. When the endpoint closes, every reply
+// still owed runs with nullopt, then `closed` runs.
 class EdgeRpcChannel {
  public:
   using ReplyCallback =
@@ -147,10 +148,15 @@ class EdgeRpcChannel {
       return;
     }
     closed_ = true;
+    // Locals: each callback may destroy `this`.
+    std::map<int, ReplyCallback> pending = std::move(pending_);
     pending_.clear();
-    if (closed_callback_) {
-      // May destroy `this`.
-      std::move(closed_callback_).Run();
+    base::OnceClosure closed = std::move(closed_callback_);
+    for (auto& [id, reply] : pending) {
+      std::move(reply).Run(std::nullopt);
+    }
+    if (closed) {
+      std::move(closed).Run();
     }
   }
 
@@ -166,12 +172,19 @@ struct EdgeBrowserControl::Operation {
   uint64_t id = 0;
   std::string operation;
   base::Value payload;
+  // The payload as JSON: with the key and operation, what a replay matches.
+  std::string payload_json;
   int64_t deadline_ms = 0;
   std::string idempotency_key;
   base::WeakPtr<CallHandle> handle;
-  // While running: the deadline, and the commands awaiting a reply.
+  // While running: the deadline, and the replies it may drop.
   base::OneShotTimer deadline;
   std::vector<int> pending_rpcs;
+  // A page command: its method and params (real IDs), and the session
+  // attached for it.
+  std::string method;
+  base::DictValue params;
+  std::optional<std::string> session;
 };
 
 struct EdgeBrowserControl::Lane {
@@ -187,6 +200,10 @@ struct EdgeBrowserControl::Lane {
   // Unix ms. The lane ends then unless a newer grant extends it.
   int64_t expires_at_ms = 0;
   base::OneShotTimer expiry;
+  // Lane-relative handles: the remote engine never sees a real ID.
+  HandleTable handles;
+  RateWindow rate{kMaxCallsPerSecond, base::Seconds(1)};
+  ReplayCache replays;
 };
 
 // static
@@ -284,7 +301,11 @@ void EdgeBrowserControl::OpenControl() {
 }
 
 void EdgeBrowserControl::OnControlHello(std::optional<base::DictValue> reply) {
-  if (!reply || !reply->FindDict("result")) {
+  if (!reply) {
+    // The endpoint closed; OnControlClosed follows.
+    return;
+  }
+  if (!reply->FindDict("result")) {
     // Refused: close it and try again later.
     control_.reset();
     ScheduleControlRetry();
@@ -349,6 +370,16 @@ std::unique_ptr<EdgeBrowserControl::CallHandle> EdgeBrowserControl::Start(
     ReplyLater(answer, base::Value(std::move(health)), {});
     return handle;
   }
+  if (operation == "version") {
+    // The scoped session's static Browser.getVersion answer, through the
+    // control endpoint: no lane is needed.
+    if (!control_->Call("Browser.getVersion", base::DictValue(), nullptr,
+                        base::BindOnce(&EdgeBrowserControl::OnVersion,
+                                       answer))) {
+      ReplyLater(answer, std::nullopt, kUnavailable);
+    }
+    return handle;
+  }
   if (operation != "targets" && operation != "command") {
     ReplyLater(answer, std::nullopt, kUnsupported);
     return handle;
@@ -391,7 +422,16 @@ std::unique_ptr<EdgeBrowserControl::CallHandle> EdgeBrowserControl::Start(
       return handle;
     }
   }
-  if (lane->queue.size() + (lane->running ? 1u : 0u) >= kMaxCallsPerLane) {
+  std::string payload_json = base::WriteJson(invocation.payload).value_or("");
+  if (std::optional<base::Value> replay = lane->replays.Find(
+          invocation.idempotency_key, operation, payload_json)) {
+    // A replay gets the prior outcome without repeating the action.
+    ExtendLane(*lane, invocation.grant_expires_at_ms);
+    ReplyLater(answer, std::move(replay), {});
+    return handle;
+  }
+  if (lane->queue.size() + (lane->running ? 1u : 0u) >= kMaxCallsPerLane ||
+      !lane->rate.Admit(base::TimeTicks::Now())) {
     ReplyLater(answer, std::nullopt, kCapacity);
     return handle;
   }
@@ -400,6 +440,7 @@ std::unique_ptr<EdgeBrowserControl::CallHandle> EdgeBrowserControl::Start(
   pending->id = operation_id;
   pending->operation = operation;
   pending->payload = invocation.payload.Clone();
+  pending->payload_json = std::move(payload_json);
   pending->deadline_ms = invocation.deadline_ms;
   pending->idempotency_key = invocation.idempotency_key;
   pending->handle = answer;
@@ -448,13 +489,13 @@ EdgeBrowserControl::Lane* EdgeBrowserControl::CreateLane(const LaneKey& key) {
 void EdgeBrowserControl::OnLaneGranted(std::string lane_id,
                                        std::optional<base::DictValue> reply) {
   // A lane torn down meanwhile was closed and revoked on the control
-  // endpoint after this grant, in order.
+  // endpoint after this grant, in order. No reply: the control endpoint
+  // closed, and OnControlClosed ends every lane.
   Lane* lane = FindLaneById(lane_id);
-  if (!lane) {
+  if (!lane || !reply) {
     return;
   }
-  const std::string* token =
-      reply ? reply->FindStringByDottedPath("result.token") : nullptr;
+  const std::string* token = reply->FindStringByDottedPath("result.token");
   std::unique_ptr<automation::PrivateEndpoint> endpoint =
       token ? environment_->OpenEndpoint(automation::InternalRole::kEdgeWorker)
             : nullptr;
@@ -480,10 +521,11 @@ void EdgeBrowserControl::OnLaneGranted(std::string lane_id,
 void EdgeBrowserControl::OnWorkerHello(std::string lane_id,
                                        std::optional<base::DictValue> reply) {
   Lane* lane = FindLaneById(lane_id);
-  if (!lane) {
+  // No reply: the endpoint closed, and OnWorkerClosed ends the lane.
+  if (!lane || !reply) {
     return;
   }
-  if (!reply || !reply->FindDict("result")) {
+  if (!reply->FindDict("result")) {
     TearDown(std::move(lane_id), kUnavailable);
     return;
   }
@@ -597,8 +639,177 @@ void EdgeBrowserControl::Pump(std::string lane_id) {
 }
 
 void EdgeBrowserControl::Execute(Lane& lane, Operation& operation) {
-  // The tunnel comes with the next slice.
-  Finish(lane.id, operation.id, std::nullopt, kUnsupported);
+  const std::string lane_id = lane.id;
+  const uint64_t id = operation.id;
+  if (operation.operation == "targets") {
+    SendOnWorker(lane, operation, "Target.getTargets", base::DictValue(),
+                 nullptr,
+                 base::BindOnce(&EdgeBrowserControl::OnTargets,
+                                weak_factory_.GetWeakPtr(), lane_id, id),
+                 /*forgettable=*/true);
+    return;
+  }
+  base::expected<TunnelCommand, std::string_view> command =
+      ParseTunnelCommand(operation.payload);
+  if (!command.has_value()) {
+    Finish(lane_id, id, std::nullopt, command.error());
+    return;
+  }
+  // Handles in, real IDs out to the session. A handle of another lane, or a
+  // real ID the remote never had, names nothing this lane owns.
+  base::Value params(std::move(command->params));
+  lane.handles.ToReal(params);
+  if (!command->page) {
+    SendOnWorker(lane, operation, command->method,
+                 std::move(params).TakeDict(), nullptr,
+                 base::BindOnce(&EdgeBrowserControl::OnBrowserCommand,
+                                weak_factory_.GetWeakPtr(), lane_id, id),
+                 /*forgettable=*/false);
+    return;
+  }
+  std::optional<std::string> target = lane.handles.RealFor(command->target);
+  if (!target) {
+    Finish(lane_id, id, UnknownTargetReply(), {});
+    return;
+  }
+  operation.method = command->method;
+  operation.params = std::move(params).TakeDict();
+  base::DictValue attach;
+  attach.Set("targetId", *target);
+  attach.Set("flatten", true);
+  SendOnWorker(lane, operation, "Target.attachToTarget", std::move(attach),
+               nullptr,
+               base::BindOnce(&EdgeBrowserControl::OnAttached,
+                              weak_factory_.GetWeakPtr(), lane_id, id),
+               /*forgettable=*/false);
+}
+
+void EdgeBrowserControl::SendOnWorker(Lane& lane,
+                                      Operation& operation,
+                                      std::string_view method,
+                                      base::DictValue params,
+                                      const std::string* session_id,
+                                      RpcReply reply,
+                                      bool forgettable) {
+  // A send that fails closes the endpoint; OnWorkerClosed then ends the lane
+  // and answers the call.
+  const int rpc = lane.worker ? lane.worker->Call(method, std::move(params),
+                                                  session_id, std::move(reply))
+                              : 0;
+  if (rpc && forgettable) {
+    operation.pending_rpcs.push_back(rpc);
+  }
+}
+
+void EdgeBrowserControl::OnTargets(std::string lane_id,
+                                   uint64_t operation,
+                                   std::optional<base::DictValue> reply) {
+  Lane* lane = FindLaneById(lane_id);
+  if (!reply || !lane || !lane->running || lane->running->id != operation) {
+    return;
+  }
+  std::optional<base::Value> targets = ShapeTargets(*reply, lane->handles);
+  const std::string_view error = targets ? std::string_view() : kUnavailable;
+  Finish(lane_id, operation, std::move(targets), error);
+}
+
+void EdgeBrowserControl::OnBrowserCommand(
+    std::string lane_id,
+    uint64_t operation,
+    std::optional<base::DictValue> reply) {
+  Lane* lane = FindLaneById(lane_id);
+  if (!reply || !lane) {
+    return;
+  }
+  // Target.attachToTarget at the browser level: the session ends with the
+  // command, as it did when the legacy per-command connection closed. Done
+  // even when the call already ended, so no attachment is left behind.
+  if (const std::string* session =
+          reply->FindStringByDottedPath("result.sessionId")) {
+    DetachSession(*lane, *session);
+  }
+  if (!lane->running || lane->running->id != operation) {
+    return;
+  }
+  Finish(lane_id, operation, ShapeCommandReply(std::move(*reply), lane->handles),
+         {});
+}
+
+void EdgeBrowserControl::OnAttached(std::string lane_id,
+                                    uint64_t operation,
+                                    std::optional<base::DictValue> reply) {
+  Lane* lane = FindLaneById(lane_id);
+  if (!reply || !lane) {
+    return;
+  }
+  const std::string* session =
+      reply->FindStringByDottedPath("result.sessionId");
+  if (!lane->running || lane->running->id != operation) {
+    // The call ended while the attach was on its way.
+    if (session) {
+      DetachSession(*lane, *session);
+    }
+    return;
+  }
+  if (!session) {
+    // The attach's own refusal, as a local lane would see it (not owned,
+    // run ended, under user control, gone).
+    Finish(lane_id, operation,
+           ShapeCommandReply(std::move(*reply), lane->handles), {});
+    return;
+  }
+  Operation& running = *lane->running;
+  running.session = *session;
+  SendOnWorker(*lane, running, running.method, std::move(running.params),
+               &*running.session,
+               base::BindOnce(&EdgeBrowserControl::OnPageCommand,
+                              weak_factory_.GetWeakPtr(), lane_id, operation),
+               /*forgettable=*/true);
+}
+
+void EdgeBrowserControl::OnPageCommand(std::string lane_id,
+                                       uint64_t operation,
+                                       std::optional<base::DictValue> reply) {
+  Lane* lane = FindLaneById(lane_id);
+  if (!reply || !lane || !lane->running || lane->running->id != operation) {
+    return;
+  }
+  // Finish detaches the command's session.
+  Finish(lane_id, operation, ShapeCommandReply(std::move(*reply), lane->handles),
+         {});
+}
+
+void EdgeBrowserControl::DetachSession(Lane& lane,
+                                       const std::string& session_id) {
+  if (!lane.worker) {
+    return;
+  }
+  base::DictValue params;
+  params.Set("sessionId", session_id);
+  lane.worker->Call("Target.detachFromTarget", std::move(params), nullptr,
+                    base::DoNothing());
+}
+
+void EdgeBrowserControl::ReleaseOperation(Lane& lane, Operation& operation) {
+  if (lane.worker) {
+    for (int rpc : operation.pending_rpcs) {
+      lane.worker->Forget(rpc);
+    }
+  }
+  operation.pending_rpcs.clear();
+  if (operation.session) {
+    DetachSession(lane, *operation.session);
+    operation.session.reset();
+  }
+}
+
+// static
+void EdgeBrowserControl::OnVersion(base::WeakPtr<CallHandle> answer,
+                                   std::optional<base::DictValue> reply) {
+  std::optional<base::Value> version =
+      reply ? ShapeVersion(*reply) : std::nullopt;
+  const std::string_view error = version ? std::string_view() : kUnavailable;
+  ReplyLater(std::move(answer), std::move(version), error);
 }
 
 void EdgeBrowserControl::OnOperationDeadline(std::string lane_id,
@@ -616,10 +827,10 @@ void EdgeBrowserControl::Finish(const std::string& lane_id,
   }
   std::unique_ptr<Operation> finished = std::move(lane->running);
   operation_lanes_.erase(operation);
-  if (lane->worker) {
-    for (int rpc : finished->pending_rpcs) {
-      lane->worker->Forget(rpc);
-    }
+  ReleaseOperation(*lane, *finished);
+  if (payload && error_code.empty()) {
+    lane->replays.Store(finished->idempotency_key, finished->operation,
+                        finished->payload_json, *payload);
   }
   ReplyLater(finished->handle, std::move(payload), error_code);
   PumpSoon(lane_id);
@@ -637,11 +848,7 @@ void EdgeBrowserControl::DropOperation(uint64_t operation) {
     return;
   }
   if (lane->running && lane->running->id == operation) {
-    if (lane->worker) {
-      for (int rpc : lane->running->pending_rpcs) {
-        lane->worker->Forget(rpc);
-      }
-    }
+    ReleaseOperation(*lane, *lane->running);
     lane->running.reset();
     PumpSoon(lane_id);
     return;

@@ -9,6 +9,8 @@ source_set("edge") {
     "edge_browser.h",
     "edge_browser_control.cc",
     "edge_browser_control.h",
+    "edge_cdp_tunnel.cc",
+    "edge_cdp_tunnel.h",
     "edge_enrollment.cc",
     "edge_enrollment.h",
     "edge_host.cc",
@@ -58,6 +60,7 @@ source_set("unit_tests") {
   testonly = true
   sources = [
     "edge_browser_control_unittest.cc",
+    "edge_cdp_tunnel_unittest.cc",
     "edge_enrollment_unittest.cc",
     "edge_native_platform_unittest.cc",
     "edge_protocol_unittest.cc",
