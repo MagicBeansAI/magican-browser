@@ -255,7 +255,13 @@ void WheelChipView::AnimationProgressed(const gfx::Animation* animation) {
   if (animation == &halo_ && gfx::Animation::PrefersReducedMotion()) {
     halo_.Stop();
   }
-  RepaintHost();
+  // A shown chip and its halo stay inside this view; only the compact dot
+  // needs the host repainted.
+  if (GetVisible()) {
+    SchedulePaint();
+  } else {
+    RepaintHost();
+  }
 }
 
 void WheelChipView::AnimationEnded(const gfx::Animation* animation) {
