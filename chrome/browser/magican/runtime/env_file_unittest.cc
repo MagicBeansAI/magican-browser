@@ -450,11 +450,50 @@ TEST(MagicanEnvFile, AnOpenQuoteRunsToTheEnd) {
   EXPECT_EQ(ValuesOf("A=1\nB=2  ").at("B"), "2");
   EXPECT_EQ(ValuesOf("A=1\nB=2\\\n").at("B"), "2");
 
-  // The editor replaces or removes the open entry with all its lines, and
-  // keeps it byte for byte for an edit of another key.
-  EXPECT_EQ(UpdateEnvContent(kOpen, "U", "x"), "A=1\nU=x\n");
-  EXPECT_EQ(UpdateEnvContent(kOpen, "U", std::nullopt), "A=1\n");
+  // The editor replaces or removes only the open entry's first line, and
+  // keeps the lines its quote swallowed. It keeps the entry byte for byte
+  // for an edit of another key.
+  EXPECT_EQ(UpdateEnvContent(kOpen, "U", "x"), "A=1\nU=x\nB=2\n# c\n");
+  EXPECT_EQ(UpdateEnvContent(kOpen, "U", std::nullopt), "A=1\nB=2\n# c\n");
   EXPECT_EQ(UpdateEnvContent(kOpen, "A", "9"), "A=9\nU=\"open\nB=2\n# c\n");
+}
+
+// X3 x3fix-eacces r1 m6: lines an open quote swallowed may hold keys the
+// user typed or pasted. A save or removal of the open entry's key keeps
+// them, and they load again; only that entry's first line changes.
+TEST(MagicanEnvFile, UpdateKeepsTheLinesAnOpenQuoteSwallowed) {
+  constexpr char kOpen[] =
+      "A=1\nU=\"stray\nOPENAI_API_KEY=sk-pasted\n# note\n\nB='two words'\n";
+  constexpr char kSwallowed[] =
+      "OPENAI_API_KEY=sk-pasted\n# note\n\nB='two words'\n";
+  EXPECT_FALSE(ValuesOf(kOpen).contains("OPENAI_API_KEY"));
+
+  std::string next = UpdateEnvContent(kOpen, "U", "x");
+  EXPECT_EQ(next, base::StrCat({"A=1\nU=x\n", kSwallowed}));
+  std::map<std::string, std::string> values = ValuesOf(next);
+  EXPECT_EQ(values.size(), 4u);
+  EXPECT_EQ(values.at("U"), "x");
+  EXPECT_EQ(values.at("OPENAI_API_KEY"), "sk-pasted");
+  EXPECT_EQ(values.at("B"), "two words");
+
+  next = UpdateEnvContent(kOpen, "U", std::nullopt);
+  EXPECT_EQ(next, base::StrCat({"A=1\n", kSwallowed}));
+  values = ValuesOf(next);
+  EXPECT_EQ(values.size(), 3u);
+  EXPECT_FALSE(values.contains("U"));
+  EXPECT_EQ(values.at("OPENAI_API_KEY"), "sk-pasted");
+
+  // A swallowed entry of the same key goes, as a later duplicate does, and
+  // so does the first line of one that leaves a quote open again.
+  EXPECT_EQ(UpdateEnvContent("U=\"a\nU=b\nC=3\n", "U", "x"), "U=x\nC=3\n");
+  EXPECT_EQ(UpdateEnvContent("U=\"a\nU='b\nC=3\n", "U", "x"), "U=x\nC=3\n");
+  EXPECT_EQ(UpdateEnvContent("U=\"a\nU='b\nC=3\n", "U", std::nullopt), "C=3\n");
+  // A swallowed line that opens another key's quote keeps the rest inside
+  // it, as dotenvy reads it.
+  EXPECT_EQ(UpdateEnvContent("U=\"a\nD='b\nC=3\n", "U", "x"),
+            "U=x\nD='b\nC=3\n");
+  // An open entry of one line goes whole.
+  EXPECT_EQ(UpdateEnvContent("A=1\nU=\"a", "U", "x"), "A=1\nU=x\n");
 }
 
 // The editor replaces or removes a multi-line entry as a whole, and keeps
@@ -1290,7 +1329,8 @@ TEST_F(MagicanEnvFileDiskTest, SaveKeepsAMultiLineValueWhole) {
 
 // A key appended after a quote left open to the end of the file would be
 // part of that entry, which dotenvy fails: the save is refused and writes
-// nothing. A save before the open entry, or of its own key, is written.
+// nothing. A save before the open entry, or of its own key, is written; the
+// latter keeps the lines the quote swallowed, which then load.
 TEST_F(MagicanEnvFileDiskTest, SaveRefusesAValueAnOpenQuoteWouldTakeIn) {
   constexpr std::string_view kOpen = "A=1\nU=\"open\nB=2\n";
   ASSERT_TRUE(base::CreateDirectory(file_.path.DirName()));
@@ -1314,12 +1354,44 @@ TEST_F(MagicanEnvFileDiskTest, SaveRefusesAValueAnOpenQuoteWouldTakeIn) {
   edit.value = "x";
   ASSERT_TRUE(SaveEnvValue(file_, edit).has_value());
   ASSERT_TRUE(base::ReadFileToString(file_.path, &written));
-  EXPECT_EQ(written, "A=9\nU=x\n");
+  EXPECT_EQ(written, "A=9\nU=x\nB=2\n");
   edit.key = "B";
   edit.value = "3";
   ASSERT_TRUE(SaveEnvValue(file_, edit).has_value());
   ASSERT_TRUE(base::ReadFileToString(file_.path, &written));
-  EXPECT_EQ(written, "A=9\nU=x\n\n# Added by Magican Desktop\nB=3\n");
+  EXPECT_EQ(written, "A=9\nU=x\nB=3\n");
+}
+
+// X3 x3fix-eacces r1 m6, on disk: a save of the open entry's key keeps a
+// key the quote swallowed, which then loads, and the answer masks it.
+TEST_F(MagicanEnvFileDiskTest, SaveOfAnOpenEntryKeepsTheKeysItSwallowed) {
+  constexpr std::string_view kOpen =
+      "A=1\nMEET_BOT_THREAD=\"stray\nOPENAI_API_KEY=sk-pasted-value\nB=2\n";
+  ASSERT_TRUE(base::CreateDirectory(file_.path.DirName()));
+  ASSERT_TRUE(base::WriteFile(file_.path, kOpen));
+  EnvValueEdit edit;
+  edit.key = "MEET_BOT_THREAD";
+  edit.value = "x";
+  base::expected<base::DictValue, std::string> snapshot =
+      SaveEnvValue(file_, edit);
+  ASSERT_TRUE(snapshot.has_value()) << snapshot.error();
+  std::string written;
+  ASSERT_TRUE(base::ReadFileToString(file_.path, &written));
+  EXPECT_EQ(written,
+            "A=1\nMEET_BOT_THREAD=x\nOPENAI_API_KEY=sk-pasted-value\nB=2\n");
+  EXPECT_EQ(snapshot->FindBool("loads"), true);
+  const base::DictValue* key = EntryFor(*snapshot, "OPENAI_API_KEY");
+  ASSERT_TRUE(key);
+  EXPECT_EQ(key->FindBool("loads"), true);
+  EXPECT_EQ(*key->FindString("value_preview"), kMask);
+  const std::optional<std::string> json = base::WriteJson(*snapshot);
+  ASSERT_TRUE(json);
+  EXPECT_EQ(json->find("sk-pasted"), std::string::npos);
+
+  edit.value = std::nullopt;
+  ASSERT_TRUE(SaveEnvValue(file_, edit).has_value());
+  ASSERT_TRUE(base::ReadFileToString(file_.path, &written));
+  EXPECT_EQ(written, "A=1\nOPENAI_API_KEY=sk-pasted-value\nB=2\n");
 }
 
 // X3 s6 r1 I1: an earlier entry dotenvy fails (here an unquoted space)

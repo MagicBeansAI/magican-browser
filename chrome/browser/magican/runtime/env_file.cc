@@ -433,19 +433,23 @@ struct EnvEntry {
   // does. dotenvy fails such an entry and sets nothing of it
   // (iter.rs:136-141). Only the last entry can be.
   bool complete = true;
+  // Where the entry's second physical line starts in the text read, or 0
+  // for an entry of one line.
+  size_t second_line_at = 0;
 };
 
-// The file's entries, as dotenvy reads it: a leading UTF-8 byte order mark
-// is skipped (iter.rs:58-66), a comment line is one entry whatever quotes it
+// The entries of `content` from offset `from`, which starts a line, as
+// dotenvy reads them: a UTF-8 byte order mark at the start of `content` is
+// skipped (iter.rs:58-66), a comment line is one entry whatever quotes it
 // holds, and a line that begins inside an open quote belongs to the entry
 // before it, so it is never read as a key.
-std::vector<EnvEntry> EnvEntries(std::string_view content) {
+std::vector<EnvEntry> EnvEntriesFrom(std::string_view content, size_t from) {
   constexpr std::string_view kByteOrderMark = "\xEF\xBB\xBF";
   std::vector<EnvEntry> entries;
   QuoteState state = QuoteState::kComplete;
   // Where the current entry's text starts in `content`.
-  size_t start = 0;
-  size_t next = 0;
+  size_t start = from;
+  size_t next = from;
   while (next < content.size()) {
     size_t read_start = next;
     const size_t end = content.find('\n', read_start);
@@ -464,6 +468,9 @@ std::vector<EnvEntry> EnvEntries(std::string_view content) {
       read_start += kByteOrderMark.size();
     }
     if (state != QuoteState::kComplete) {
+      if (entries.back().lines.size() == 1) {
+        entries.back().second_line_at = read_start;
+      }
       entries.back().lines.push_back(line);
     } else {
       entries.emplace_back();
@@ -491,6 +498,11 @@ std::vector<EnvEntry> EnvEntries(std::string_view content) {
     entry.complete = state == QuoteState::kComplete;
   }
   return entries;
+}
+
+// The file's entries.
+std::vector<EnvEntry> EnvEntries(std::string_view content) {
+  return EnvEntriesFrom(content, 0);
 }
 
 // char::is_alphanumeric: the Alphabetic property, or a number (Nd, Nl,
@@ -1142,19 +1154,34 @@ std::string UpdateEnvContent(std::string_view content,
                              std::optional<std::string_view> value) {
   std::vector<std::string> lines;
   bool updated = false;
-  for (const EnvEntry& entry : EnvEntries(content)) {
-    // An entry of `key` goes as a whole, every line of it, whether or not
-    // dotenvy reads its value; one the file ends inside too, as it is that
-    // key's (failed) value. Its key is the one parse_line reads.
-    if (ParseDotenvLine(entry.text).key == key) {
-      if (value && !updated) {
-        lines.push_back(RenderEnvAssignment(key, *value));
-        updated = true;
+  // Where the entries still to edit start in `content`.
+  size_t from = 0;
+  bool reread = true;
+  while (reread) {
+    reread = false;
+    for (const EnvEntry& entry : EnvEntriesFrom(content, from)) {
+      // An entry of `key` goes as a whole, every line of it, whether or not
+      // dotenvy reads its value. Its key is the one parse_line reads.
+      if (ParseDotenvLine(entry.text).key == key) {
+        if (value && !updated) {
+          lines.push_back(RenderEnvAssignment(key, *value));
+          updated = true;
+        }
+        // Of one the file ends inside, only the first line goes (X3
+        // x3fix-eacces r1 m6): the lines its open quote swallowed may hold
+        // other keys the user typed. They are kept as every other line is,
+        // and read again as entries of their own, as dotenvy will read them
+        // once the first line is replaced or gone. Only the last entry can
+        // be open, so nothing follows it here.
+        if (!entry.complete && entry.second_line_at > from) {
+          from = entry.second_line_at;
+          reread = true;
+        }
+        continue;
       }
-      continue;
-    }
-    for (std::string_view line : entry.lines) {
-      lines.emplace_back(line);
+      for (std::string_view line : entry.lines) {
+        lines.emplace_back(line);
+      }
     }
   }
   if (value && !updated) {
