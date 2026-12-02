@@ -105,6 +105,9 @@ class FakePorts : public PortOps {
   // The port no probe can check (C1, 3 Dec 00:05): FirstUnknown answers
   // it, and FirstNotFree answers it kUnknown before any held port.
   std::optional<uint16_t> first_unknown;
+  // A port only FirstNotFree answers kUnknown: one that fails after the
+  // check before a stop or rm.
+  std::optional<uint16_t> preflight_unknown;
   // The ports another socket holds exactly on 127.0.0.1.
   std::vector<uint16_t> loopback_held;
   // The ports whose 127.0.0.1 probe cannot tell.
@@ -142,8 +145,9 @@ std::optional<BlockedPort> FakePorts::FirstNotFree(
   for (const ContainerPublish& publish : publishes) {
     probed_ports.push_back(publish.host_port);
   }
-  if (first_unknown) {
-    return BlockedPort{.port = *first_unknown, .probe = PortProbe::kUnknown};
+  if (std::optional<uint16_t> unknown =
+          first_unknown ? first_unknown : preflight_unknown) {
+    return BlockedPort{.port = *unknown, .probe = PortProbe::kUnknown};
   }
   if (first_in_use) {
     return BlockedPort{.port = *first_in_use, .probe = PortProbe::kHeld};
@@ -935,6 +939,162 @@ TEST(MagicanContainerRuntime, GetStatusProbesLoopbackBesideAnExposedRecord) {
   EXPECT_EQ(InspectArgs(ContainerTool::kAppleContainer, "magician"),
             PublishedPortsArgs(ContainerTool::kAppleContainer, "magician"));
   EXPECT_EQ(apple_ports.loopback_probed, (std::vector<uint16_t>{3002}));
+}
+
+// C1, 3 Dec 00:05: the 127.0.0.1 probe that cannot tell (EACCES below
+// 1024, say) fails closed. A running exposed container is not answered
+// running: the start, setup's running branch and the pre-flight's path to
+// a container running by now refuse with the fixed text. No lsof runs, and
+// nothing is offered for freeing.
+TEST(MagicanContainerRuntime, ALoopbackProbeThatCannotTellRefusesTheStart) {
+  constexpr char kCantCheck[] = "Can't check port 3002";
+  FakeCli cli(ContainerTool::kDocker,
+              {Exited(0, "running|img|x"), Exited(0, kExposedDockerPorts)});
+  FakePorts ports({}, {});
+  ports.loopback_unknown = {3002};
+  const ContainerStartResult start = StartContainer(cli, {}, ports, &NoCreate);
+  EXPECT_EQ(start.result, base::unexpected(std::string(kCantCheck)));
+  EXPECT_FALSE(start.already_running);
+  EXPECT_FALSE(start.port_conflict.has_value());
+  EXPECT_EQ(ports.loopback_probed, (std::vector<uint16_t>{3002}));
+  EXPECT_EQ(ports.checks, 0);
+  EXPECT_EQ(ports.probes, 0);
+  EXPECT_EQ(cli.calls().size(), 2u);
+
+  // One port taken on 127.0.0.1 and the other unknown: the unknown one
+  // wins, so the refusal is the fixed text, never the taken one, and lsof
+  // never runs.
+  FakeCli both_cli(
+      ContainerTool::kDocker,
+      {Exited(0, "running|img|x"),
+       Exited(0, R"({"3002/tcp":[{"HostIp":"0.0.0.0","HostPort":"3002"}],)"
+                 R"("3003/tcp":[{"HostIp":"0.0.0.0","HostPort":"3003"}]})")});
+  FakePorts both({}, {});
+  both.loopback_held = {3002};
+  both.loopback_unknown = {3003};
+  const ContainerStartResult refused =
+      StartContainer(both_cli, {}, both, &NoCreate);
+  EXPECT_EQ(refused.result,
+            base::unexpected(std::string("Can't check port 3003")));
+  EXPECT_FALSE(refused.port_conflict.has_value());
+  EXPECT_EQ(both.loopback_probed, (std::vector<uint16_t>{3002, 3003}));
+  EXPECT_EQ(both.checks, 0);
+
+  // The pre-flight's path to a container running by now is the same.
+  FakeCli preflight_cli(
+      ContainerTool::kDocker,
+      {Exited(0, "running|img|x"), Exited(0, kExposedDockerPorts)});
+  FakePorts preflight({HeldBy(3002, 10, kDockerBackend, "Docker")}, {});
+  preflight.loopback_unknown = {3002};
+  const ContainerStartResult held =
+      PreflightPorts(preflight_cli, {}, preflight);
+  EXPECT_EQ(held.result, base::unexpected(std::string(kCantCheck)));
+  EXPECT_FALSE(held.already_running);
+  EXPECT_FALSE(held.port_conflict.has_value());
+  EXPECT_EQ(preflight.checks, 0);
+  EXPECT_TRUE(preflight.freed_ports.empty());
+
+  // A record that binds 127.0.0.1 itself is not probed, so nothing is
+  // unknown: already running.
+  FakeCli loopback(ContainerTool::kDocker,
+                   {Exited(0, "running|img|x"), Exited(0, kOurDockerPorts)});
+  FakePorts unprobed({}, {});
+  unprobed.loopback_unknown = {3002, 3003};
+  const ContainerStartResult ours =
+      StartContainer(loopback, {}, unprobed, &NoCreate);
+  EXPECT_TRUE(ours.result.has_value());
+  EXPECT_TRUE(ours.already_running);
+  EXPECT_TRUE(unprobed.loopback_probed.empty());
+}
+
+// C1, 3 Dec 00:05: get_status only reports. A 127.0.0.1 probe that cannot
+// tell is not "taken": status_text stays the plain exposed text, and the
+// start's own probe refuses the port.
+TEST(MagicanContainerRuntime, GetStatusReadsAProbeThatCannotTellAsNotTaken) {
+  RuntimeConfig config;
+  FakeCli cli(ContainerTool::kDocker,
+              {Exited(0, "running|img|x"), Exited(0, kExposedDockerPorts)});
+  FakePorts ports({}, {});
+  ports.loopback_unknown = {3002};
+  const ManagedContainerStatus read =
+      ReadManagedContainerStatus(cli, config, ports);
+  EXPECT_EQ(read.status, ContainerStatus::kRunning);
+  EXPECT_TRUE(read.exposed_on_network);
+  EXPECT_FALSE(read.loopback_taken);
+  EXPECT_EQ(ports.loopback_probed, (std::vector<uint16_t>{3002}));
+  EXPECT_EQ(ports.checks, 0);
+  const base::DictValue status =
+      ContainerStatusFor(ContainerTool::kDocker, read, config);
+  EXPECT_EQ(status.FindBool("exposed_on_network"), true);
+  ASSERT_TRUE(status.FindString("status_text"));
+  EXPECT_EQ(*status.FindString("status_text"), kRunningExposedStatusText);
+}
+
+// C1, 3 Dec 00:05: a host port the pre-flight cannot check (EACCES below
+// 1024, say) fails closed. The start of a stopped or missing container is
+// refused at once with the fixed text: no second inspect, no lsof, no
+// `start` or create, and nothing offered for freeing, even beside a port
+// another app holds.
+TEST(MagicanContainerRuntime, APortThePreflightCannotCheckRefusesTheStart) {
+  constexpr char kCantCheck[] = "Can't check port 3002";
+  {
+    FakeCli cli(ContainerTool::kDocker, {Exited(0, "exited|img|x")});
+    FakePorts ports({HeldBy(3003, 11)}, {});
+    ports.first_unknown = 3002;
+    const ContainerStartResult start =
+        StartContainer(cli, {}, ports, &NoCreate);
+    EXPECT_EQ(start.result, base::unexpected(std::string(kCantCheck)));
+    EXPECT_FALSE(start.already_running);
+    EXPECT_FALSE(start.port_conflict.has_value());
+    ASSERT_EQ(cli.calls().size(), 1u);
+    EXPECT_EQ(cli.calls()[0].front(), "inspect");
+    EXPECT_EQ(ports.probes, 1);
+    EXPECT_EQ(ports.checks, 0);
+    EXPECT_TRUE(ports.freed_ports.empty());
+  }
+  {
+    FakeCli cli(ContainerTool::kDocker, {Exited(1)});
+    FakePorts ports({}, {});
+    ports.first_unknown = 3002;
+    int creates = 0;
+    const ContainerStartResult start =
+        StartContainer(cli, {}, ports, [&creates]() -> ContainerResult {
+          ++creates;
+          return base::ok();
+        });
+    EXPECT_EQ(start.result, base::unexpected(std::string(kCantCheck)));
+    EXPECT_FALSE(start.port_conflict.has_value());
+    EXPECT_EQ(creates, 0);
+    EXPECT_EQ(cli.calls().size(), 1u);
+    EXPECT_EQ(ports.checks, 0);
+  }
+  {
+    // The pre-flight alone: nothing is spawned.
+    FakeCli cli(ContainerTool::kDocker, {});
+    FakePorts ports({}, {});
+    ports.first_unknown = 3002;
+    const ContainerStartResult start = PreflightPorts(cli, {}, ports);
+    EXPECT_EQ(start.result, base::unexpected(std::string(kCantCheck)));
+    EXPECT_FALSE(start.already_running);
+    EXPECT_FALSE(start.port_conflict.has_value());
+    EXPECT_TRUE(cli.calls().empty());
+    EXPECT_EQ(ports.checks, 0);
+  }
+  {
+    // A restart whose port fails after the check before the stop: the
+    // pre-flight after the stop refuses, and no `start` runs.
+    FakeCli cli(ContainerTool::kDocker,
+                {Exited(0, "running|img|x"), Exited(0)});
+    FakePorts ports({}, {});
+    ports.preflight_unknown = 3002;
+    EXPECT_EQ(RestartContainer(cli, RuntimeConfig(), ports),
+              base::unexpected(std::string(kCantCheck)));
+    ASSERT_EQ(cli.calls().size(), 2u);
+    EXPECT_EQ(cli.calls()[1], (Args{"stop", "magician"}));
+    EXPECT_EQ(ports.unknown_probes, 1);
+    EXPECT_EQ(ports.probes, 1);
+    EXPECT_EQ(ports.checks, 0);
+  }
 }
 
 TEST(MagicanContainerRuntime, StartStoppedStartsTheExistingContainer) {
