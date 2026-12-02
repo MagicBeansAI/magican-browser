@@ -325,6 +325,11 @@ bool CanFetchFromSettings(const GURL& url,
   if (path == "/api/magician/v2/components/admin-access") {
     return method == "GET" && admin;
   }
+  if (path == "/api/magician/v2/skills") {
+    return method == "GET" && !admin && !args.Find("body") &&
+           args.FindBool("read_session").value_or(true) &&
+           !args.FindBool("read_setup").value_or(false);
+  }
   return !admin &&
          ((method == "GET" && (path == "/api/magician/v2/media/providers" ||
                                path == "/api/magician/v2/media/preferences")) ||

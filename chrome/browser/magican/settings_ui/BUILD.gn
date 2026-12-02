@@ -2,6 +2,29 @@
 # Use of this source code is governed by a BSD-style license that can be
 # found in the LICENSE file.
 
+declare_args() {
+  # Absolute path to unified-ui's build-this-mac-settings/ output.
+  magican_settings_assets_dir = ""
+}
+
+if (magican_settings_assets_dir != "") {
+  action("this_mac_bundle") {
+    script = "generate_this_mac_bundle.py"
+    inputs = [
+      "$magican_settings_assets_dir/index.html",
+      "$magican_settings_assets_dir/this-mac.js",
+      "$magican_settings_assets_dir/this-mac.css",
+    ]
+    outputs = [ "$target_gen_dir/this_mac_bundle.h" ]
+    args = [
+      "--assets",
+      rebase_path(magican_settings_assets_dir, root_build_dir),
+      "--output",
+      rebase_path(outputs[0], root_build_dir),
+    ]
+  }
+}
+
 source_set("settings_ui") {
   assert(is_mac)
   sources = [
@@ -34,4 +57,8 @@ source_set("settings_ui") {
     "//ui/base",
     "//url",
   ]
+  if (magican_settings_assets_dir != "") {
+    deps += [ ":this_mac_bundle" ]
+    defines = [ "MAGICAN_WITH_THIS_MAC_SETTINGS" ]
+  }
 }

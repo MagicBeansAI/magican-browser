@@ -5,9 +5,13 @@
 #include "chrome/browser/magican/settings_ui/settings_ui.h"
 
 #include <memory>
+#include <string>
+#include <string_view>
 #include <utility>
 
+#include "base/containers/span.h"
 #include "base/functional/bind.h"
+#include "base/memory/ref_counted_memory.h"
 #include "base/memory/weak_ptr.h"
 #include "base/values.h"
 #include "chrome/browser/magican/settings_ui/settings_ui_service.h"
@@ -22,8 +26,27 @@
 #include "services/network/public/mojom/content_security_policy.mojom.h"
 #include "url/gurl.h"
 
+#if defined(MAGICAN_WITH_THIS_MAC_SETTINGS)
+#include "chrome/browser/magican/settings_ui/this_mac_bundle.h"
+#endif
+
 namespace magican::settings_ui {
 namespace {
+
+#if defined(MAGICAN_WITH_THIS_MAC_SETTINGS)
+base::span<const uint8_t> ThisMacResource(std::string_view path) {
+  if (path.empty() || path.starts_with('#')) {
+    return kThisMacHtml;
+  }
+  if (path == "this-mac.js") {
+    return kThisMacJs;
+  }
+  if (path == "this-mac.css") {
+    return kThisMacCss;
+  }
+  return {};
+}
+#endif
 
 class SettingsMessageHandler final : public content::WebUIMessageHandler {
  public:
@@ -85,12 +108,29 @@ SettingsUI::SettingsUI(content::WebUI* web_ui) : WebUIController(web_ui) {
                           IDR_MAGICAN_SETTINGS_HOST_BRIDGE_JS);
   source->AddResourcePath("settings.js", IDR_MAGICAN_SETTINGS_JS);
   source->SetDefaultResource(IDR_MAGICAN_SETTINGS_HTML);
+#if defined(MAGICAN_WITH_THIS_MAC_SETTINGS)
+  source->SetRequestFilter(
+      base::BindRepeating([](const std::string& path) {
+        return !ThisMacResource(path).empty();
+      }),
+      base::BindRepeating([](const std::string& path,
+                             content::WebUIDataSource::GotDataCallback reply) {
+        std::move(reply).Run(base::MakeRefCounted<base::RefCountedStaticMemory>(
+            ThisMacResource(path)));
+      }));
+#endif
   // The bundled This Mac Svelte templates use innerHTML, as Setup does.
   // Only the registered bundled scripts and Chromium modules can execute.
   source->DisableTrustedTypesCSP();
   using Directive = network::mojom::CSPDirectiveName;
   source->OverrideContentSecurityPolicy(
       Directive::ScriptSrc, "script-src 'self' chrome://resources;");
+  source->OverrideContentSecurityPolicy(Directive::StyleSrc,
+                                        "style-src 'self' 'unsafe-inline';");
+  source->OverrideContentSecurityPolicy(Directive::FontSrc,
+                                        "font-src 'self';");
+  source->OverrideContentSecurityPolicy(Directive::ImgSrc,
+                                        "img-src 'self' data:;");
   source->OverrideContentSecurityPolicy(Directive::ConnectSrc,
                                         "connect-src 'none';");
   source->OverrideContentSecurityPolicy(Directive::FrameSrc,
