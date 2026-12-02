@@ -94,9 +94,10 @@ RunLockResult TakeHostRelayLock(
 // other, so they cannot deadlock, and a mutation in a browser that does not
 // relay is still serialized against one in the browser that does. The relay
 // lock, and the lease for a mutation, are taken only when the owner marker
-// names the browser. The one exception is the startup env-file sweep
-// (SweepStaleContainerEnvFilesAtStartup), which takes the lease briefly
-// whoever the marker names, only when a leftover exists (self r2 n8).
+// names the browser. The one exception is the env-file sweep without a
+// mutation (SweepContainerEnvFilesIfLeaseFree: at startup and its scheduled
+// retries), which takes the lease briefly whoever the marker names, only
+// when a leftover exists (self r2 n8, X1 r2 I3).
 inline constexpr char kRuntimeLifecycleLease[] = "runtime-lifecycle.lock";
 
 // TakeHostRelayLock's checks and flock, for the lease. On kTaken, `*lease`

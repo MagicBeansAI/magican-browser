@@ -13,11 +13,14 @@
 #include "base/environment.h"
 #include "base/files/file_enumerator.h"
 #include "base/files/scoped_file.h"
+#include "base/functional/bind.h"
+#include "base/notreached.h"
 #include "base/strings/strcat.h"
 #include "base/strings/string_number_conversions.h"
 #include "base/strings/string_split.h"
 #include "base/strings/string_util.h"
 #include "base/synchronization/lock.h"
+#include "base/task/thread_pool.h"
 #include "base/threading/platform_thread.h"
 #include "base/threading/scoped_blocking_call.h"
 #include "base/types/pass_key.h"
@@ -346,7 +349,9 @@ SystemContainerCreateHost::PrepareKeyring(ContainerTool tool,
 }
 
 void SystemContainerCreateHost::RemoveStaleEnvFiles() {
-  SweepStaleContainerEnvFiles(support_dir_);
+  if (!SweepStaleContainerEnvFiles(support_dir_)) {
+    ScheduleContainerEnvSweep(support_dir_);
+  }
 }
 
 base::expected<std::unique_ptr<ContainerEnvFile>, std::string>
@@ -356,34 +361,57 @@ SystemContainerCreateHost::WriteEnvFile(std::string_view contents) {
     return base::unexpected(std::string(
         "The private run folder for the container's API keys is unavailable"));
   }
-  return ContainerEnvFile::Create(std::move(run), support_dir_.Append("run"),
-                                  contents);
+  base::expected<std::unique_ptr<ContainerEnvFile>, std::string> file =
+      ContainerEnvFile::Create(std::move(run), support_dir_.Append("run"),
+                               contents);
+  if (file.has_value()) {
+    // A removal that fails after `run` is retried under the lease once the
+    // create's mutation has let it go (X1 r2 I3).
+    (*file)->SetOnRemovalFailure(
+        base::BindOnce(&ScheduleContainerEnvSweep, support_dir_));
+  }
+  return file;
 }
 
 namespace {
 
-void SweepEnvFilesModifiedBefore(const base::FilePath& support_dir,
-                                 base::Time modified_before) {
-  const base::ScopedFD run = OpenCheckedRunDirectory(support_dir);
-  if (!run.is_valid()) {
-    return;
+void PostContainerEnvSweep(base::FilePath support_dir, int retries_left);
+
+void SweepAndMaybeRetry(base::FilePath support_dir, int retries_left) {
+  if (SweepContainerEnvFilesIfLeaseFree(support_dir) ==
+          EnvSweepResult::kRetryLater &&
+      retries_left > 0) {
+    PostContainerEnvSweep(std::move(support_dir), retries_left - 1);
   }
-  RemoveStaleContainerEnvFiles(run.get(), support_dir.Append("run"),
-                               modified_before);
+}
+
+void PostContainerEnvSweep(base::FilePath support_dir, int retries_left) {
+  base::ThreadPool::PostDelayedTask(
+      FROM_HERE,
+      {base::MayBlock(), base::TaskPriority::BEST_EFFORT,
+       base::TaskShutdownBehavior::SKIP_ON_SHUTDOWN},
+      base::BindOnce(&SweepAndMaybeRetry, std::move(support_dir), retries_left),
+      kEnvSweepRetryDelay);
 }
 
 }  // namespace
 
-void SweepStaleContainerEnvFiles(const base::FilePath& support_dir) {
-  SweepEnvFilesModifiedBefore(support_dir, base::Time::Max());
+bool SweepStaleContainerEnvFiles(const base::FilePath& support_dir) {
+  const base::ScopedFD run = OpenCheckedRunDirectory(support_dir);
+  if (!run.is_valid()) {
+    // Nothing here can be removed safely, now or on a retry.
+    return true;
+  }
+  return RemoveStaleContainerEnvFiles(run.get(), support_dir.Append("run"));
 }
 
-void SweepStaleContainerEnvFilesAtStartup(const base::FilePath& support_dir) {
+EnvSweepResult SweepContainerEnvFilesIfLeaseFree(
+    const base::FilePath& support_dir) {
   base::ScopedBlockingCall blocking(FROM_HERE, base::BlockingType::MAY_BLOCK);
   {
     const base::ScopedFD run = OpenCheckedRunDirectory(support_dir);
     if (!run.is_valid()) {
-      return;
+      return EnvSweepResult::kDone;
     }
     // Names only, to decide whether the lease is worth taking.
     base::FileEnumerator entries(support_dir.Append("run"),
@@ -391,18 +419,38 @@ void SweepStaleContainerEnvFilesAtStartup(const base::FilePath& support_dir) {
                                  base::FileEnumerator::DIRECTORIES,
                                  base::StrCat({kContainerEnvDirPrefix, "*"}));
     if (entries.Next().empty()) {
-      return;
+      return EnvSweepResult::kDone;
     }
   }
+  // Closing `lease` on return releases it.
   base::ScopedFD lease;
-  if (TakeRuntimeLifecycleLease(support_dir, &lease) != RunLockResult::kTaken) {
-    return;
+  switch (TakeRuntimeLifecycleLease(support_dir, &lease)) {
+    case RunLockResult::kTaken:
+      // No live process is inside a create while this one holds the lease,
+      // so every entry is a leftover: all go, whatever their age.
+      return SweepStaleContainerEnvFiles(support_dir)
+                 ? EnvSweepResult::kDone
+                 : EnvSweepResult::kRetryLater;
+    case RunLockResult::kHeldElsewhere:
+      // Each entry may be the env-file of that process's create in flight.
+      return EnvSweepResult::kRetryLater;
+    case RunLockResult::kRefused:
+      // No mutation can take the lease either, so none can write a new
+      // file; what is there cannot be removed safely.
+      return EnvSweepResult::kDone;
   }
-  // Only leftovers old enough that no CLI of a dead browser still needs
-  // them (self r2 n1).
-  SweepEnvFilesModifiedBefore(support_dir,
-                              base::Time::Now() - kStartupEnvSweepMinAge);
-  // Closing `lease` releases it.
+  NOTREACHED();
+}
+
+void ScheduleContainerEnvSweep(const base::FilePath& support_dir) {
+  PostContainerEnvSweep(support_dir, kEnvSweepRetries - 1);
+}
+
+void SweepStaleContainerEnvFilesAtStartup(const base::FilePath& support_dir) {
+  if (SweepContainerEnvFilesIfLeaseFree(support_dir) ==
+      EnvSweepResult::kRetryLater) {
+    ScheduleContainerEnvSweep(support_dir);
+  }
 }
 
 ToolResult SystemContainerCreateHost::RunAdminScript(

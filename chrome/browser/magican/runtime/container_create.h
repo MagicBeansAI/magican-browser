@@ -174,10 +174,11 @@ class ContainerCreateHost {
       ContainerTool tool,
       const ContainerCreateConfig& config) = 0;
   // Removes the env-files an earlier browser left, as
-  // SweepStaleContainerEnvFiles does. Every create runs it first, keys or
-  // not.
+  // SweepStaleContainerEnvFiles does, and arranges a retry when one cannot
+  // go. Every create runs it first, keys or not.
   virtual void RemoveStaleEnvFiles() = 0;
-  // The env-file holding `contents`.
+  // The env-file holding `contents`, which arranges a retry if its removal
+  // fails.
   virtual base::expected<std::unique_ptr<ContainerEnvFile>, std::string>
   WriteEnvFile(std::string_view contents) = 0;
   // `osascript -e <script>`.
@@ -214,38 +215,70 @@ class SystemContainerCreateHost : public ContainerCreateHost {
   const base::FilePath support_dir_;
 };
 
-// Removes the container-env.* directories, and the env file in each, that a
-// browser which quit, crashed or was killed during `run` left under
-// <support>/run (self r1 I1). <support>/run must pass
-// OpenCheckedRunDirectory's checks; then only entries with that prefix
-// directly under it are touched, each opened without following a symlink
-// and skipped unless it is this user's (RemoveStaleContainerEnvFiles). The
-// caller holds the runtime-lifecycle lease, so no create in flight, in this
-// browser process or another, is touched: the service runs it each time it
-// takes the lease, for any mutation, and every create runs it again.
-// Blocking.
-void SweepStaleContainerEnvFiles(const base::FilePath& support_dir);
+// Who owns an env-file (X1 r2 I3). Every create holds the runtime-lifecycle
+// lease from before its env-file is written until after it is removed
+// (RunMutation takes the lease; StageContainerCreate writes the file; the
+// stage removes it before the mutation ends). So:
+//  - While a process holds the lease, no live process is inside a create,
+//    and every container-env.* entry is a leftover of a process that quit,
+//    crashed or was killed, or whose own removal failed. The lease holder
+//    owns all of them and removes all of them, whatever their age.
+//  - While another process holds the lease, each entry may belong to that
+//    process's create in flight, which can last kContainerCreateTimeout and
+//    more, so no age makes one safe to remove without the lease. None is
+//    touched; the sweep is retried under the lease later.
+// A dead browser's CLI may still be running without the lease. Apple
+// Container's `container run` reads --env-file only after it has fetched and
+// unpacked the image (containerConfigFromFlags, then Parser.process), so
+// removing the file under it fails that orphaned create closed: no key
+// leaks and nothing is created. That is the price of never leaving a key
+// file behind a quick restart.
 
-// The same sweep once at browser start (self r1 I1), from the host relay's
-// thread (host_relay_service.cc), whoever the owner marker names: only this
-// browser ever writes container-env.*, and a leftover holds API keys, so
-// removing it is safe whichever app manages the runtime. Nothing happens
-// unless <support>/run passes its checks and holds a container-env.* entry,
-// so a browser that never created one does not create the lease file.
-// Otherwise it takes the lease without waiting, sweeps and releases it.
-// When another browser process holds the lease, it leaves the files to that
-// process's sweep or the next one here.
-//
-// It removes only leftovers last modified kStartupEnvSweepMinAge or more
-// ago (self r2 n1). A browser that died during a create leaves its CLI
-// running without the lease, and Apple Container's `container run` reads
-// --env-file only after it has fetched and unpacked the image
-// (containerConfigFromFlags, then Parser.process). Removing the file under
-// it fails that create closed: no key leaks and nothing is created. Younger
-// leftovers wait for the next lease-time sweep, which takes every one.
-// Blocking.
+// Removes every container-env.* directory, and the env file in each, under
+// <support>/run (self r1 I1), whatever its age: only for a caller that holds
+// the lease (see above). <support>/run must pass OpenCheckedRunDirectory's
+// checks; then only entries with that prefix directly under it are touched,
+// each opened without following a symlink and skipped unless it is this
+// user's (RemoveStaleContainerEnvFiles). The service runs it each time it
+// takes the lease, for any mutation, and every create runs it again. False
+// when an unlink of this user's entry failed (the caller schedules
+// ScheduleContainerEnvSweep). Blocking.
+bool SweepStaleContainerEnvFiles(const base::FilePath& support_dir);
+
+enum class EnvSweepResult {
+  // Nothing of this user's is left, or nothing can be removed safely: the
+  // run folder or the lease failed its checks, so no mutation can write a
+  // new file either.
+  kDone,
+  // Another process holds the lease, or an unlink failed.
+  kRetryLater,
+};
+
+// The sweep for a caller without the lease, whoever the owner marker names:
+// only this browser ever writes container-env.*, and a leftover holds API
+// keys, so removing it is safe whichever app manages the runtime. Nothing
+// happens unless <support>/run passes its checks and holds a container-env.*
+// entry, so a browser that never created one does not create the lease
+// file. Otherwise it takes the lease without waiting and, when it gets it,
+// sweeps everything (SweepStaleContainerEnvFiles) and releases it. When
+// another process holds it, nothing is touched. Blocking.
+EnvSweepResult SweepContainerEnvFilesIfLeaseFree(
+    const base::FilePath& support_dir);
+
+// SweepContainerEnvFilesIfLeaseFree on the thread pool kEnvSweepRetryDelay
+// from now, and again after each kRetryLater, kEnvSweepRetries runs at most.
+// For an env-file whose removal failed, a leftover a mutation's sweep could
+// not remove, and a startup sweep that found the lease held (X1 r2 I3).
+// Needs the thread pool. Any thread.
+void ScheduleContainerEnvSweep(const base::FilePath& support_dir);
+inline constexpr base::TimeDelta kEnvSweepRetryDelay = base::Minutes(1);
+inline constexpr int kEnvSweepRetries = 120;
+
+// Once at browser start (self r1 I1), from the host relay's thread
+// (host_relay_service.cc): SweepContainerEnvFilesIfLeaseFree, so a leftover
+// of a browser that crashed during a create goes now, however young (X1 r2
+// I3), and ScheduleContainerEnvSweep when it answers kRetryLater. Blocking.
 void SweepStaleContainerEnvFilesAtStartup(const base::FilePath& support_dir);
-inline constexpr base::TimeDelta kStartupEnvSweepMinAge = base::Minutes(10);
 
 // Limits. Tauri waits on every one of these without a limit. `run` may pull
 // the image first, as `docker run` and `container run` do when it is

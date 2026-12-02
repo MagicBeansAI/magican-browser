@@ -6,6 +6,7 @@
 
 #include <fcntl.h>
 #include <sys/stat.h>
+#include <unistd.h>
 
 #include <initializer_list>
 #include <memory>
@@ -16,6 +17,7 @@
 #include "base/files/scoped_file.h"
 #include "base/files/scoped_temp_dir.h"
 #include "base/posix/eintr_wrapper.h"
+#include "base/test/bind.h"
 #include "base/time/time.h"
 #include "testing/gtest/include/gtest/gtest.h"
 
@@ -153,7 +155,7 @@ TEST(MagicanContainerEnvFile, RemovesWhatAStoppedBrowserLeft) {
   ASSERT_TRUE(base::CreateDirectory(other_dir));
 
   const base::ScopedFD fd = OpenDir(run.GetPath());
-  RemoveStaleContainerEnvFiles(fd.get(), run.GetPath(), base::Time::Max());
+  EXPECT_TRUE(RemoveStaleContainerEnvFiles(fd.get(), run.GetPath()));
   EXPECT_FALSE(base::PathExists(stale));
   EXPECT_FALSE(base::PathExists(empty_stale));
   EXPECT_TRUE(base::PathExists(other));
@@ -172,15 +174,15 @@ TEST(MagicanContainerEnvFile, StaleRemovalNeverFollowsASymlink) {
       elsewhere.GetPath(),
       run.GetPath().Append(std::string(kContainerEnvDirPrefix) + "link")));
   const base::ScopedFD fd = OpenDir(run.GetPath());
-  RemoveStaleContainerEnvFiles(fd.get(), run.GetPath(), base::Time::Max());
+  // Not this user's directory, so nothing to retry either.
+  EXPECT_TRUE(RemoveStaleContainerEnvFiles(fd.get(), run.GetPath()));
   EXPECT_TRUE(base::PathExists(target));
 }
 
-// Self r2 n1: with a cutoff, only directories last modified before it go.
-TEST(MagicanContainerEnvFile, StaleRemovalKeepsWhatIsNewerThanTheCutoff) {
+// X1 r2 I3: under the lease every leftover goes, however young.
+TEST(MagicanContainerEnvFile, StaleRemovalTakesEveryAge) {
   base::ScopedTempDir run;
   ASSERT_TRUE(run.CreateUniqueTempDir());
-  const base::Time now = base::Time::Now();
   const base::FilePath old_dir =
       run.GetPath().Append(std::string(kContainerEnvDirPrefix) + "old");
   const base::FilePath young_dir =
@@ -189,15 +191,71 @@ TEST(MagicanContainerEnvFile, StaleRemovalKeepsWhatIsNewerThanTheCutoff) {
     ASSERT_TRUE(base::CreateDirectory(dir));
     ASSERT_TRUE(base::WriteFile(dir.Append(kContainerEnvFileName), kContents));
   }
-  const base::Time an_hour_ago = now - base::Hours(1);
+  const base::Time an_hour_ago = base::Time::Now() - base::Hours(1);
   ASSERT_TRUE(base::TouchFile(old_dir, an_hour_ago, an_hour_ago));
   const base::ScopedFD fd = OpenDir(run.GetPath());
-  RemoveStaleContainerEnvFiles(fd.get(), run.GetPath(),
-                               now - base::Minutes(10));
-  EXPECT_FALSE(base::PathExists(old_dir));
-  EXPECT_TRUE(base::PathExists(young_dir.Append(kContainerEnvFileName)));
-  RemoveStaleContainerEnvFiles(fd.get(), run.GetPath(), base::Time::Max());
-  EXPECT_FALSE(base::PathExists(young_dir));
+  EXPECT_TRUE(RemoveStaleContainerEnvFiles(fd.get(), run.GetPath()));
+  EXPECT_TRUE(base::IsDirectoryEmpty(run.GetPath()));
+}
+
+// X1 r2 I3: an entry that cannot be unlinked is reported, so the caller can
+// retry, and goes once it can be.
+TEST(MagicanContainerEnvFile, StaleRemovalReportsAFailedUnlink) {
+  base::ScopedTempDir run;
+  ASSERT_TRUE(run.CreateUniqueTempDir());
+  const base::FilePath stuck =
+      run.GetPath().Append(std::string(kContainerEnvDirPrefix) + "stuck");
+  // unlink() refuses a directory, so an `env` that is one cannot go.
+  ASSERT_TRUE(base::CreateDirectory(stuck.Append(kContainerEnvFileName)));
+  const base::ScopedFD fd = OpenDir(run.GetPath());
+  EXPECT_FALSE(RemoveStaleContainerEnvFiles(fd.get(), run.GetPath()));
+  EXPECT_TRUE(base::PathExists(stuck));
+  ASSERT_TRUE(base::DeleteFile(stuck.Append(kContainerEnvFileName)));
+  EXPECT_TRUE(RemoveStaleContainerEnvFiles(fd.get(), run.GetPath()));
+  EXPECT_FALSE(base::PathExists(stuck));
+}
+
+// X1 r2 I3: a file someone else already removed is not a failure.
+TEST(MagicanContainerEnvFile, AFileAlreadyGoneCountsAsRemoved) {
+  base::ScopedTempDir run;
+  ASSERT_TRUE(run.CreateUniqueTempDir());
+  auto file = ContainerEnvFile::Create(OpenDir(run.GetPath()), run.GetPath(),
+                                       kContents);
+  ASSERT_TRUE(file.has_value());
+  int retries = 0;
+  (*file)->SetOnRemovalFailure(
+      base::BindLambdaForTesting([&retries] { ++retries; }));
+  ASSERT_TRUE(base::DeleteFile((*file)->path()));
+  EXPECT_TRUE((*file)->Remove());
+  EXPECT_EQ(retries, 0);
+  EXPECT_TRUE(base::IsDirectoryEmpty(run.GetPath()));
+}
+
+// X1 r2 I3: a failed unlink keeps the fds for the next try and asks the
+// owner for its retry, once.
+TEST(MagicanContainerEnvFile, AFailedRemovalIsKeptAndReported) {
+  if (geteuid() == 0) {
+    GTEST_SKIP() << "root ignores directory permissions";
+  }
+  base::ScopedTempDir run;
+  ASSERT_TRUE(run.CreateUniqueTempDir());
+  auto file = ContainerEnvFile::Create(OpenDir(run.GetPath()), run.GetPath(),
+                                       kContents);
+  ASSERT_TRUE(file.has_value());
+  int retries = 0;
+  (*file)->SetOnRemovalFailure(
+      base::BindLambdaForTesting([&retries] { ++retries; }));
+  const base::FilePath path = (*file)->path();
+  const base::FilePath dir = path.DirName();
+  ASSERT_TRUE(base::SetPosixFilePermissions(dir, 0500));
+  EXPECT_FALSE((*file)->Remove());
+  EXPECT_FALSE((*file)->Remove());
+  EXPECT_EQ(retries, 1);
+  EXPECT_TRUE(base::PathExists(path));
+  ASSERT_TRUE(base::SetPosixFilePermissions(dir, 0700));
+  EXPECT_TRUE((*file)->Remove());
+  EXPECT_FALSE(base::PathExists(dir));
+  EXPECT_EQ(retries, 1);
 }
 
 }  // namespace

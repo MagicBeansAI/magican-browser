@@ -77,8 +77,10 @@ void RelayMain(base::ScopedFD wake_read) {
     const base::FilePath support = SupportDirectory(HomeDirectory());
     // P2-02 slice 4b self r1 I1: once per browser start, before the owner
     // check, the API-key env-files a browser that quit or died during a
-    // container create left. Only this browser writes them, so this runs
-    // whoever the marker names (container_create.h).
+    // container create left, however young, and a retry on the thread pool
+    // while another process holds the lease (X1 r2 I3). Only this browser
+    // writes them, so this runs whoever the marker names
+    // (container_create.h).
     SweepStaleContainerEnvFilesAtStartup(support);
     const bool owner = BrowserOwnsRuntimeLifecycle(support);
     // Self r1 m3: the marker is per user, so every browser process of the

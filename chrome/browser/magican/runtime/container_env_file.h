@@ -11,7 +11,7 @@
 
 #include "base/files/file_path.h"
 #include "base/files/scoped_file.h"
-#include "base/time/time.h"
+#include "base/functional/callback.h"
 #include "base/types/expected.h"
 
 // The env-file that hands the container's API keys (container_api_keys.h)
@@ -54,9 +54,17 @@ class ContainerEnvFile {
   // For the CLI's --env-file.
   const base::FilePath& path() const { return path_; }
 
+  // Run once, on the first Remove() that cannot unlink the file or its
+  // directory (X1 r2 I3), to arrange a later retry. Optional.
+  void SetOnRemovalFailure(base::OnceClosure retry);
+
   // Unlinks the file, then the directory, through the held directory fds.
-  // Runs once; later calls do nothing. Blocking.
-  void Remove();
+  // A name already gone counts as removed. True once both are gone; later
+  // calls then do nothing. On a failed unlink it keeps the fds, so a later
+  // call (the destructor's at the latest) tries again, runs the
+  // SetOnRemovalFailure closure the first time, and answers false.
+  // Blocking.
+  bool Remove();
 
  private:
   static base::expected<std::unique_ptr<ContainerEnvFile>, std::string>
@@ -74,19 +82,18 @@ class ContainerEnvFile {
   base::ScopedFD dir_;
   const std::string dir_name_;
   const base::FilePath path_;
+  base::OnceClosure on_removal_failure_;
 };
 
-// Removes the container-env.* directories, and the env file in each, that a
-// browser which stopped during a create left under `run_dir` (the fd for
-// `run_dir_path`). Run under the runtime-lifecycle lease before a new one is
-// made, so no create in flight in a live browser is touched. Only a
-// directory last modified before `modified_before` is removed:
-// base::Time::Max() for all of them, or a cutoff for the startup sweep,
-// which spares a dead browser's `run` that may still be fetching the image
-// (self r2 n1). Blocking.
-void RemoveStaleContainerEnvFiles(int run_dir,
-                                  const base::FilePath& run_dir_path,
-                                  base::Time modified_before);
+// Removes every container-env.* directory, and the env file in each, under
+// `run_dir` (the fd for `run_dir_path`), whatever its age. Only for a caller
+// that holds the runtime-lifecycle lease, so no create in flight in a live
+// browser is touched (SweepStaleContainerEnvFiles, container_create.h).
+// An entry that is not this user's directory is never followed or touched.
+// False when an unlink of this user's entry failed, so the caller can retry;
+// a name already gone counts as removed. Blocking.
+bool RemoveStaleContainerEnvFiles(int run_dir,
+                                  const base::FilePath& run_dir_path);
 
 }  // namespace magican::runtime
 

@@ -4,6 +4,7 @@
 
 #include "chrome/browser/magican/runtime/container_env_file.h"
 
+#include <errno.h>
 #include <fcntl.h>
 #include <sys/stat.h>
 #include <unistd.h>
@@ -38,30 +39,42 @@ bool IsPrivate(int fd, bool directory) {
   return kind_ok && info.st_uid == geteuid() && (info.st_mode & 077) == 0;
 }
 
-// Unlinks <dir_name>/env, then <dir_name>, under `run_dir`, when the
-// directory was last modified before `modified_before`.
-void RemoveUnder(int run_dir,
-                 const std::string& dir_name,
-                 base::Time modified_before) {
-  base::ScopedFD dir(
+// unlinkat that counts a name already gone as removed (X1 r2 I3: a missing
+// file is not a failed unlink).
+bool UnlinkAt(int dir, const char* name, int flags) {
+  return unlinkat(dir, name, flags) == 0 || errno == ENOENT;
+}
+
+// Unlinks <dir_name>/env, then <dir_name>, under `run_dir`. True when
+// nothing of this user's is left at that name: both removed or already
+// gone, or what is there is not this user's directory (a symlink, a file or
+// another user's entry, never followed or touched). False when an unlink
+// failed, so the caller can try again.
+bool RemoveUnder(int run_dir, const std::string& dir_name) {
+  const int fd =
       HANDLE_EINTR(openat(run_dir, dir_name.c_str(),
-                          O_RDONLY | O_DIRECTORY | O_NOFOLLOW | O_CLOEXEC)));
-  if (dir.is_valid()) {
-    struct stat info = {};
-    if (fstat(dir.get(), &info) != 0 || info.st_uid != geteuid()) {
-      return;
+                          O_RDONLY | O_DIRECTORY | O_NOFOLLOW | O_CLOEXEC));
+  const int open_errno = errno;
+  base::ScopedFD dir(fd);
+  if (!dir.is_valid()) {
+    if (open_errno == ENOENT || open_errno == ELOOP || open_errno == ENOTDIR) {
+      return true;
     }
-    // Creating `env` modifies the directory, so its time is the create's.
-    if (base::Time::FromTimeT(info.st_mtime) >= modified_before) {
-      return;
-    }
-    unlinkat(dir.get(), kContainerEnvFileName, 0);
-    dir.reset();
-  } else if (!modified_before.is_max()) {
-    // Its age is unknown, so it may be a create's in flight.
-    return;
+    // A directory that cannot be opened can still be removed when empty.
+    return UnlinkAt(run_dir, dir_name.c_str(), AT_REMOVEDIR);
   }
-  unlinkat(run_dir, dir_name.c_str(), AT_REMOVEDIR);
+  struct stat info = {};
+  if (fstat(dir.get(), &info) != 0) {
+    return false;
+  }
+  if (info.st_uid != geteuid()) {
+    return true;
+  }
+  if (!UnlinkAt(dir.get(), kContainerEnvFileName, 0)) {
+    return false;
+  }
+  dir.reset();
+  return UnlinkAt(run_dir, dir_name.c_str(), AT_REMOVEDIR);
 }
 
 }  // namespace
@@ -150,26 +163,41 @@ ContainerEnvFile::~ContainerEnvFile() {
   Remove();
 }
 
-void ContainerEnvFile::Remove() {
-  if (!run_dir_.is_valid()) {
-    return;
-  }
-  base::ScopedBlockingCall blocking(FROM_HERE, base::BlockingType::MAY_BLOCK);
-  if (dir_.is_valid()) {
-    unlinkat(dir_.get(), kContainerEnvFileName, 0);
-    dir_.reset();
-  }
-  unlinkat(run_dir_.get(), dir_name_.c_str(), AT_REMOVEDIR);
-  run_dir_.reset();
+void ContainerEnvFile::SetOnRemovalFailure(base::OnceClosure retry) {
+  on_removal_failure_ = std::move(retry);
 }
 
-void RemoveStaleContainerEnvFiles(int run_dir,
-                                  const base::FilePath& run_dir_path,
-                                  base::Time modified_before) {
+bool ContainerEnvFile::Remove() {
+  if (!run_dir_.is_valid()) {
+    return true;
+  }
+  base::ScopedBlockingCall blocking(FROM_HERE, base::BlockingType::MAY_BLOCK);
+  bool file_gone = true;
+  if (dir_.is_valid()) {
+    file_gone = UnlinkAt(dir_.get(), kContainerEnvFileName, 0);
+    if (file_gone) {
+      dir_.reset();
+    }
+  }
+  if (file_gone && UnlinkAt(run_dir_.get(), dir_name_.c_str(), AT_REMOVEDIR)) {
+    run_dir_.reset();
+    return true;
+  }
+  // Both fds stay, so a later Remove(), the destructor's at the latest,
+  // tries again; the retry the owner set takes what is left after that.
+  if (on_removal_failure_) {
+    std::move(on_removal_failure_).Run();
+  }
+  return false;
+}
+
+bool RemoveStaleContainerEnvFiles(int run_dir,
+                                  const base::FilePath& run_dir_path) {
   base::ScopedBlockingCall blocking(FROM_HERE, base::BlockingType::MAY_BLOCK);
   if (run_dir < 0 || run_dir_path.empty()) {
-    return;
+    return true;
   }
+  bool all_removed = true;
   // The names only: every removal goes through `run_dir` and refuses to
   // follow a symlink.
   base::FileEnumerator stale(run_dir_path, /*recursive=*/false,
@@ -177,8 +205,11 @@ void RemoveStaleContainerEnvFiles(int run_dir,
                              base::StrCat({kContainerEnvDirPrefix, "*"}));
   for (base::FilePath entry = stale.Next(); !entry.empty();
        entry = stale.Next()) {
-    RemoveUnder(run_dir, entry.BaseName().value(), modified_before);
+    if (!RemoveUnder(run_dir, entry.BaseName().value())) {
+      all_removed = false;
+    }
   }
+  return all_removed;
 }
 
 }  // namespace magican::runtime

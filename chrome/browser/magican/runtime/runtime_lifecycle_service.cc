@@ -516,8 +516,12 @@ std::pair<MutationAdmission, base::ScopedFD> TakeLease() {
   if (admission == MutationAdmission::kRun) {
     // Self r1 I1: an env-file a browser left when it quit or died during a
     // create goes as soon as this process holds the lease, for any
-    // mutation, not only before the next create that has keys.
-    SweepStaleContainerEnvFiles(support);
+    // mutation, not only before the next create that has keys. Holding the
+    // lease, it owns every one, whatever its age (X1 r2 I3); one that
+    // cannot be unlinked is retried once the lease is free again.
+    if (!SweepStaleContainerEnvFiles(support)) {
+      ScheduleContainerEnvSweep(support);
+    }
   }
   return {admission, std::move(lease)};
 }
