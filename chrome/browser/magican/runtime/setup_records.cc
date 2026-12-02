@@ -314,7 +314,7 @@ base::expected<std::string, std::string> MarkIncompleteForEngine(
   return std::move(*json);
 }
 
-base::expected<void, std::string> MarkOnboardingIncomplete(
+base::expected<std::string, std::string> OnboardingMarkedIncomplete(
     const base::FilePath& support_dir,
     std::string_view engine_url) {
   base::ScopedBlockingCall blocking(FROM_HERE, base::BlockingType::MAY_BLOCK);
@@ -333,19 +333,36 @@ base::expected<void, std::string> MarkOnboardingIncomplete(
     return base::unexpected(
         base::StrCat({"Failed to read onboarding choices at ", path.value()}));
   }
-  base::expected<std::string, std::string> next =
-      MarkIncompleteForEngine(current, *origin);
-  if (!next.has_value()) {
-    return base::unexpected(std::move(next.error()));
+  return MarkIncompleteForEngine(current, *origin);
+}
+
+base::expected<void, std::string> WriteOnboardingState(
+    const base::FilePath& support_dir,
+    std::string_view json) {
+  base::ScopedBlockingCall blocking(FROM_HERE, base::BlockingType::MAY_BLOCK);
+  const base::FilePath path = OnboardingStatePath(support_dir);
+  if (path.empty()) {
+    return base::unexpected("Onboarding state path has no parent");
   }
   if (!base::CreateDirectory(path.DirName())) {
     return base::unexpected(
         base::StrCat({"Failed to create ", path.DirName().value()}));
   }
-  if (!base::ImportantFileWriter::WriteFileAtomically(path, *next)) {
+  if (!base::ImportantFileWriter::WriteFileAtomically(path, json)) {
     return base::unexpected("Failed to replace onboarding checkpoint");
   }
   return base::ok();
+}
+
+base::expected<void, std::string> MarkOnboardingIncomplete(
+    const base::FilePath& support_dir,
+    std::string_view engine_url) {
+  base::expected<std::string, std::string> next =
+      OnboardingMarkedIncomplete(support_dir, engine_url);
+  if (!next.has_value()) {
+    return base::unexpected(std::move(next.error()));
+  }
+  return WriteOnboardingState(support_dir, *next);
 }
 
 }  // namespace magican::runtime

@@ -40,6 +40,15 @@ inline constexpr char kOnboardingCompletionNotSupported[] =
     "Finishing onboarding is not available in Magican Browser yet. Finish "
     "it in Magican Desktop.";
 
+// approve_setup's Failed text when the selection's one save, at the end,
+// fails after the container or the native service already started with the
+// selection (self txn r1 m1): an I/O error, a magician.toml changed
+// meanwhile into one the writer refuses, or a lost owner. Fixed, with
+// nothing of the save's error, which may name a path.
+inline constexpr char kSetupSaveFailedText[] =
+    "Magician started, but the new settings could not be saved. Setup will "
+    "use the previous settings next time; run setup again to save them.";
+
 // get_setup_options (setup.rs:271-283).
 base::Value ReadSetupOptions();
 
@@ -64,7 +73,9 @@ ApplyStart StartApplySetup(const SetupSelection& selection,
                            const CredentialBroker& broker);
 
 // The existing local and remote placements after their health wait
-// (setup.rs:434-478): save the selection, then Ready.
+// (setup.rs:434-478): save the selection, then Ready. The save is the only
+// write and the last step that can refuse; its refusals come before
+// magician.toml is written.
 SetupResult FinishConnectSetup(SetupPlacement placement,
                                const RuntimeConfig& config,
                                bool access_enrollment_required,
@@ -109,6 +120,9 @@ struct ApproveStart {
   // FinishContainerSetup.
   std::optional<ContainerInstall> container;
 };
+// The selection is saved (magician.toml, then onboarding.json) once, as the
+// last step that can refuse, before the health waits: a refusal or failure
+// before it leaves both files as they were (C1, 3 Dec 05:40).
 // The same LAN gate as StartApplySetup, again at approval.
 ApproveStart StartApproveSetup(const ApproveSetupArgs& args,
                                const SetupEmitter& emit,

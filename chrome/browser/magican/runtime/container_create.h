@@ -367,10 +367,12 @@ ContainerResult CreateManagedContainer(ContainerCli& cli,
                                        const base::FilePath& home,
                                        const ManagedContainerKeys& keys);
 
-// The browser's recreate for restart_with_new_config: the keys read and
-// checked as ReadManagedContainerKeys does, then RecreateContainer, which
-// changes nothing before the whole create is staged, the env-file written
-// and checked included (X1 r2 I2). Blocking.
+// The browser's recreate for restart_with_new_config and recreate_loopback
+// (RecreateContainerReadingKeys): a port the probe cannot check refused
+// first, then the keys read and checked as ReadManagedContainerKeys does,
+// then RecreateContainer's steps, which change nothing before the whole
+// create is staged, the env-file written and checked included (X1 r2 I2).
+// Blocking.
 ContainerStartResult RecreateManagedContainer(ContainerCli& cli,
                                               const base::FilePath& program,
                                               const RuntimeConfig& config,

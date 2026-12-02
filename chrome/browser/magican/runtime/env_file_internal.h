@@ -67,9 +67,12 @@ EnvFileRead ParseEnvFile(std::string_view content);
 // the first entry of `key` becomes `value`, with all its lines, and later
 // ones go; a new key is appended under Tauri's marker. An entry is `key`'s
 // when parse_line reads `key` and its `=`, whether or not its value parses.
-// A nullopt `value` removes every entry of `key`, an entry the file ends
-// inside too. Every other entry keeps its lines byte for byte, as Tauri
-// keeps lines: a CR before a line's LF goes, and the file ends in an LF.
+// A nullopt `value` removes every entry of `key`. Of an entry of `key` the
+// file ends inside (a quote left open), only the first line is replaced or
+// removed: the lines its quote swallowed are kept and read again as
+// entries, so a key among them survives, and one of `key` goes. Every other
+// entry keeps its lines byte for byte, as Tauri keeps lines: a CR before a
+// line's LF goes, and the file ends in an LF.
 // A value with a `$` and no `'` is single-quoted, so dotenvy does not
 // expand it; Tauri double-quotes it. A save never passes a value with a `$`
 // and a `'`, or one with a `$` that ends in an odd run of `\`

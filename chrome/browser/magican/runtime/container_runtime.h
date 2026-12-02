@@ -52,6 +52,22 @@ base::FilePath ResolveToolProgram(
     base::FunctionRef<bool(const base::FilePath&)> is_executable);
 base::FilePath ResolveToolProgram(ContainerTool tool);
 
+// The CLI the free_ports gate asks (C1, 3 Dec 03:30; self x3fix-eacces r1
+// m5): ResolveToolProgram's program, else, for Docker only, the first
+// executable `docker` in UserDockerBinDirectories(home), the per-user
+// folders a GUI app's PATH lacks. Apple container has no per-user folder.
+// Empty when nothing is found. Only the gate looks there: every other
+// caller keeps Tauri's docker_program(), so start, stop, setup and
+// uninstall never run a CLI that Tauri would not have found.
+base::FilePath ResolveGateProgram(
+    ContainerTool tool,
+    const base::FilePath& home,
+    const std::optional<std::string>& path_env,
+    base::FunctionRef<bool(const base::FilePath&)> is_file,
+    base::FunctionRef<bool(const base::FilePath&)> is_executable);
+base::FilePath ResolveGateProgram(ContainerTool tool,
+                                  const base::FilePath& home);
+
 // argv after the program.
 // container_info: docker.rs:309-318, apple.rs:348-352.
 std::vector<std::string> InspectArgs(ContainerTool tool, std::string_view name);
@@ -515,34 +531,39 @@ FreePortsGate FreePortsGateFor(ContainerTool tool,
 // free_ports (commands.rs:1634-1653) with the managed container `name`
 // re-checked right before anything is signalled (self c1-1530 r1 I1, r2
 // m1): the page's last port check can be minutes old, and a container
-// running or paused now may be what holds the ports. Only kMayFree lets
-// `ports.Free(conflicts)` run, which keeps its own never-kill rules
-// (FreeConflictsWith, MayKill). kRunning is kFreePortsWhileRunningError,
-// kNotStopped kFreePortsNotStoppedError and kUnknown
-// FreePortsStateUnknownError(tool): nothing is signalled. The gate runs in
+// running or paused now may be what holds the ports. The gate runs in
 // every placement, the native one included (self c1-2050 r1 m4): a managed
 // container left running after a switch to native still holds its ports.
 //
-// RunCommand's free_ports is this call, with `facts` as it read them,
-// `tool` as DetectContainerTool() answers, and `cli` null when
-// ResolveToolProgram(tool) finds no program. Before any inspect (X3 P2-02
-// r5), in this order:
-// - The native and external placements with no CLI: Free runs. Without
-//   the CLI no managed container can be running, since only that CLI can
-//   have started one.
+// `clis` is every container CLI that resolves, at most one per tool, each
+// non-null; `tool` is DetectContainerTool()'s. RunCommand's free_ports is
+// this call, with `facts` as it read them and a CLI for each tool whose
+// ResolveGateProgram(tool, facts.home) is not empty (C1, 3 Dec 03:30; self
+// x3fix-eacces r1 m5). Before any inspect (X3 P2-02 r5), in this order:
+// - The native and external placements with no CLI at all: Free runs.
+//   With no container CLI anywhere, no managed container can be running,
+//   since only such a CLI can have started one.
 // - `facts.config_loads` is false: kFreePortsConfigUnreadableError. The
 //   name (and the placement) then come from the defaults, not the file, so
 //   the gate could ask about the wrong container.
-// - No CLI (only the container placement gets here):
+// - The container placement with no CLI for `tool`:
 //   FreePortsNoCliError(tool). The placement says a managed container
-//   exists, and nothing can ask it.
+//   exists under it, and nothing can ask it.
 // - `facts.config.container_name` is empty or only ASCII whitespace:
 //   kFreePortsNoContainerNameError. No inspect can name it.
-// Nothing is signalled on any of these refusals. Blocking.
+// Then each CLI is asked about the name (GateInspectArgs, FreePortsGateFor),
+// `tool`'s first, so a container the other runtime still runs (Docker's,
+// after an upgrade to macOS 26 on Apple Silicon) is asked too. The first
+// answer that is not kMayFree refuses, and no other CLI runs: kRunning is
+// kFreePortsWhileRunningError, kNotStopped kFreePortsNotStoppedError and
+// kUnknown FreePortsStateUnknownError(that CLI's tool). Only when every
+// CLI answers kMayFree does `ports.Free(conflicts)` run, which keeps its
+// own never-kill rules (FreeConflictsWith, MayKill). Nothing is signalled
+// on any refusal. Blocking.
 base::expected<std::vector<uint16_t>, std::string> FreePortsUnlessContainerRuns(
     const RuntimeFacts& facts,
     ContainerTool tool,
-    ContainerCli* cli,
+    base::span<ContainerCli* const> clis,
     PortOps& ports,
     base::span<const PortConflict> conflicts);
 
@@ -618,6 +639,61 @@ std::optional<std::string> OwnerReadLoopbackRefusal(ContainerCli& cli,
 std::optional<std::string> RecreateLoopbackRefusal(ContainerCli& cli,
                                                    const RuntimeConfig& config,
                                                    bool config_loads);
+
+// What the managed container's own record says of its /data mount, against
+// the data folder a setup expects (C1, 3 Dec 06:10).
+enum class DataMountCheck {
+  // The record mounts exactly `expected`, symlinks resolved, at /data.
+  kMatches,
+  // The record was read, and its /data is not that folder: another folder,
+  // a Docker volume, or no /data mount at all.
+  kDiffers,
+  // Not known: the CLI failed (no such container, say), its output does not
+  // have the expected shape, /data is mounted more than once, or `expected`
+  // is not an absolute path to an existing folder.
+  kUnknown,
+};
+
+// The managed container `name`'s /data mount against `expected`, read in
+// process from the runtime's structured inspect output:
+// - Docker: `inspect --format {{json .Mounts}}`, [{"Type": "bind",
+//   "Source": <host path>, "Destination": "/data", ...}, ...]. Only a bind
+//   mount can match.
+// - Apple container: `inspect`, the one array item or the value itself,
+//   with configuration.mounts: [{"source": <host path>, "destination":
+//   "/data", ...}, ...]. The shape is the one the keyring's provisioning
+//   already checks before a replace (container_keyring_script.cc,
+//   validate_existing). A record without it is kUnknown.
+// `expected` is resolved as that provisioning resolves the runtime root
+// before it mounts it (Path.resolve(strict=True): symlinks resolved, the
+// folder must exist), and the record's source must equal it, trailing
+// separators aside. The source itself is not resolved: a symlink may have
+// been retargeted since the create. Nothing of the output is kept, logged
+// or returned: Apple's describes the container's environment, which holds
+// the API keys. Blocking.
+DataMountCheck ManagedContainerDataMount(ContainerCli& cli,
+                                         std::string_view name,
+                                         const base::FilePath& expected);
+
+// ShareDataMountRefusal's one fixed text, for a mismatch and for a mount
+// that cannot be checked alike (C1, 3 Dec 07:30). It names the way out that
+// works at every share site: recreating would be circular where the refused
+// action is the recreate itself.
+inline constexpr char kShareDataMountRefusalText[] =
+    "Magician's data folder doesn't match the running server. Turn off "
+    "sharing, then share again after you sign in.";
+
+// The gate before any share on the network (C1, 3 Dec 06:10): the running
+// managed container `name` must mount `expected`, the data folder of the
+// configuration being shared (ManagedContainerDataDir), at /data. Else the
+// owner read would prove the running server's owner and widen another
+// folder's server. kDiffers and kUnknown both give
+// kShareDataMountRefusalText: unknown fails closed. nullopt only for
+// kMatches. Blocking.
+std::optional<std::string> ShareDataMountRefusal(
+    ContainerCli& cli,
+    std::string_view name,
+    const base::FilePath& expected);
 
 }  // namespace magican::runtime
 

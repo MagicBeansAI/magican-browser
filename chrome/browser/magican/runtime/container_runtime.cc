@@ -12,7 +12,9 @@
 #include <limits>
 #include <utility>
 
+#include "base/check.h"
 #include "base/environment.h"
+#include "base/files/file_util.h"
 #include "base/json/json_reader.h"
 #include "base/logging.h"
 #include "base/mac/mac_util.h"
@@ -23,6 +25,7 @@
 #include "base/strings/string_util.h"
 #include "build/build_config.h"
 #include "chrome/browser/magican/runtime/runtime_facts.h"
+#include "chrome/browser/magican/runtime/runtime_paths.h"
 
 namespace magican::runtime {
 namespace {
@@ -224,6 +227,34 @@ base::FilePath ResolveToolProgram(
 
 base::FilePath ResolveToolProgram(ContainerTool tool) {
   return ResolveToolProgram(tool, base::Environment::Create()->GetVar("PATH"),
+                            &IsFile, &IsExecutableFile);
+}
+
+base::FilePath ResolveGateProgram(
+    ContainerTool tool,
+    const base::FilePath& home,
+    const std::optional<std::string>& path_env,
+    base::FunctionRef<bool(const base::FilePath&)> is_file,
+    base::FunctionRef<bool(const base::FilePath&)> is_executable) {
+  base::FilePath program =
+      ResolveToolProgram(tool, path_env, is_file, is_executable);
+  if (!program.empty() || tool != ContainerTool::kDocker) {
+    return program;
+  }
+  for (const base::FilePath& directory : UserDockerBinDirectories(home)) {
+    const base::FilePath path =
+        directory.AppendASCII(ContainerToolCommand(tool));
+    if (is_executable(path)) {
+      return path;
+    }
+  }
+  return base::FilePath();
+}
+
+base::FilePath ResolveGateProgram(ContainerTool tool,
+                                  const base::FilePath& home) {
+  return ResolveGateProgram(tool, home,
+                            base::Environment::Create()->GetVar("PATH"),
                             &IsFile, &IsExecutableFile);
 }
 
@@ -1103,41 +1134,73 @@ std::string_view FreePortsNoCliError(ContainerTool tool) {
   return kFreePortsNoDockerError;
 }
 
+namespace {
+
+// One CLI's free_ports gate on the managed container `name`: nullopt for
+// kMayFree, else the refusal's fixed text. Nothing of the output is kept.
+std::optional<std::string> FreePortsRefusalFrom(ContainerCli& cli,
+                                                std::string_view name) {
+  const ToolResult inspect =
+      cli.Run(GateInspectArgs(cli.tool(), name), kInspectTimeout);
+  switch (FreePortsGateFor(cli.tool(), name, inspect)) {
+    case FreePortsGate::kMayFree:
+      return std::nullopt;
+    case FreePortsGate::kRunning:
+      return std::string(kFreePortsWhileRunningError);
+    case FreePortsGate::kNotStopped:
+      return std::string(kFreePortsNotStoppedError);
+    case FreePortsGate::kUnknown:
+      return std::string(FreePortsStateUnknownError(cli.tool()));
+  }
+  NOTREACHED();
+}
+
+}  // namespace
+
 base::expected<std::vector<uint16_t>, std::string> FreePortsUnlessContainerRuns(
     const RuntimeFacts& facts,
     ContainerTool tool,
-    ContainerCli* cli,
+    base::span<ContainerCli* const> clis,
     PortOps& ports,
     base::span<const PortConflict> conflicts) {
-  // X3 P2-02 r5: only an inspect that confirms the state lets Free run,
-  // except where no managed container can exist at all.
-  if (!cli && facts.placement() != Placement::kContainer) {
+  // X3 P2-02 r5: only inspects that confirm the state let Free run, except
+  // where no managed container can exist at all.
+  if (clis.empty() && facts.placement() != Placement::kContainer) {
     return ports.Free(conflicts);
   }
   if (!facts.config_loads) {
     return base::unexpected(std::string(kFreePortsConfigUnreadableError));
   }
-  if (!cli) {
+  for (const ContainerCli* cli : clis) {
+    CHECK(cli);
+  }
+  if (facts.placement() == Placement::kContainer &&
+      std::ranges::none_of(clis, [tool](const ContainerCli* cli) {
+        return cli->tool() == tool;
+      })) {
     return base::unexpected(std::string(FreePortsNoCliError(tool)));
   }
   const std::string& name = facts.config.container_name;
   if (base::TrimWhitespaceASCII(name, base::TRIM_ALL).empty()) {
     return base::unexpected(std::string(kFreePortsNoContainerNameError));
   }
-  const ToolResult inspect =
-      cli->Run(GateInspectArgs(cli->tool(), name), kInspectTimeout);
-  switch (FreePortsGateFor(cli->tool(), name, inspect)) {
-    case FreePortsGate::kMayFree:
-      return ports.Free(conflicts);
-    case FreePortsGate::kRunning:
-      return base::unexpected(std::string(kFreePortsWhileRunningError));
-    case FreePortsGate::kNotStopped:
-      return base::unexpected(std::string(kFreePortsNotStoppedError));
-    case FreePortsGate::kUnknown:
-      return base::unexpected(
-          std::string(FreePortsStateUnknownError(cli->tool())));
+  // C1, 3 Dec 03:30 (self x3fix-eacces r1 m5): every CLI that resolves is
+  // asked, the detected runtime's first, so a managed container the other
+  // runtime still holds (Docker's, after an upgrade to macOS 26 on Apple
+  // Silicon) keeps its ports. The first answer that is not kMayFree
+  // refuses.
+  for (const bool detected : {true, false}) {
+    for (ContainerCli* cli : clis) {
+      if ((cli->tool() == tool) != detected) {
+        continue;
+      }
+      if (std::optional<std::string> refusal =
+              FreePortsRefusalFrom(*cli, name)) {
+        return base::unexpected(std::move(*refusal));
+      }
+    }
   }
-  NOTREACHED();
+  return ports.Free(conflicts);
 }
 
 ContainerResult StopContainer(ContainerCli& cli, std::string_view name) {
@@ -1224,6 +1287,145 @@ std::optional<std::string> RecreateLoopbackRefusal(ContainerCli& cli,
     return std::string(kRecreateLoopbackNotExposedError);
   }
   return std::nullopt;
+}
+
+namespace {
+
+// Where the managed container's data folder is mounted (MAGICIAN_ROOT_DIR).
+constexpr char kDataMountPoint[] = "/data";
+
+// argv after the program for the managed container's mounts. Docker:
+// `container inspect`, so no image or volume of that name answers, with a
+// template that prints only the mounts. Apple container: its inspect.
+std::vector<std::string> DataMountArgs(ContainerTool tool,
+                                       std::string_view name) {
+  if (tool == ContainerTool::kDocker) {
+    return {"container", "inspect", "--format", "{{json .Mounts}}",
+            std::string(name)};
+  }
+  return {"inspect", std::string(name)};
+}
+
+// The /data entry of `mounts` against `expected` (resolved, no trailing
+// separator). Each entry must be a dict with a string `destination_key`;
+// the /data entry also a string `source_key`. `docker`: its "Type" must
+// also be "bind" for a match.
+DataMountCheck DataMountIn(const base::ListValue& mounts,
+                           std::string_view destination_key,
+                           std::string_view source_key,
+                           bool docker,
+                           const base::FilePath& expected) {
+  std::optional<DataMountCheck> found;
+  for (const base::Value& mount : mounts) {
+    if (!mount.is_dict()) {
+      return DataMountCheck::kUnknown;
+    }
+    const base::DictValue& entry = mount.GetDict();
+    const std::string* destination = entry.FindString(destination_key);
+    if (!destination) {
+      return DataMountCheck::kUnknown;
+    }
+    if (base::FilePath(*destination).StripTrailingSeparators().value() !=
+        kDataMountPoint) {
+      continue;
+    }
+    // Mounted more than once: which one the container sees is not known.
+    if (found) {
+      return DataMountCheck::kUnknown;
+    }
+    const std::string* source = entry.FindString(source_key);
+    if (!source) {
+      return DataMountCheck::kUnknown;
+    }
+    const std::string* type = docker ? entry.FindString("Type") : nullptr;
+    const bool bind = !docker || (type && *type == "bind");
+    found =
+        bind && base::FilePath(*source).StripTrailingSeparators() == expected
+            ? DataMountCheck::kMatches
+            : DataMountCheck::kDiffers;
+  }
+  // Read, and nothing is mounted at /data.
+  return found.value_or(DataMountCheck::kDiffers);
+}
+
+// Docker's {{json .Mounts}}: a list.
+DataMountCheck DockerDataMount(std::string_view out,
+                               const base::FilePath& expected) {
+  const std::optional<base::Value> json =
+      base::JSONReader::Read(out, base::JSON_PARSE_RFC);
+  if (!json || !json->is_list()) {
+    return DataMountCheck::kUnknown;
+  }
+  return DataMountIn(json->GetList(), "Destination", "Source",
+                     /*docker=*/true, expected);
+}
+
+// Apple container's inspect: the one array item, or the value itself,
+// with configuration.mounts.
+DataMountCheck AppleDataMount(std::string_view out,
+                              const base::FilePath& expected) {
+  const std::optional<base::Value> json =
+      base::JSONReader::Read(out, base::JSON_PARSE_RFC);
+  if (!json) {
+    return DataMountCheck::kUnknown;
+  }
+  const base::Value* item = &*json;
+  if (json->is_list()) {
+    if (json->GetList().size() != 1) {
+      return DataMountCheck::kUnknown;
+    }
+    item = &json->GetList().front();
+  }
+  if (!item->is_dict()) {
+    return DataMountCheck::kUnknown;
+  }
+  const base::DictValue* configuration =
+      item->GetDict().FindDict("configuration");
+  const base::ListValue* mounts =
+      configuration ? configuration->FindList("mounts") : nullptr;
+  if (!mounts) {
+    return DataMountCheck::kUnknown;
+  }
+  return DataMountIn(*mounts, "destination", "source", /*docker=*/false,
+                     expected);
+}
+
+}  // namespace
+
+DataMountCheck ManagedContainerDataMount(ContainerCli& cli,
+                                         std::string_view name,
+                                         const base::FilePath& expected) {
+  if (name.empty() || !expected.IsAbsolute()) {
+    return DataMountCheck::kUnknown;
+  }
+  // As the keyring's provisioning resolves the runtime root it mounts.
+  const base::FilePath resolved = base::MakeAbsoluteFilePath(expected);
+  if (resolved.empty() || !base::DirectoryExists(resolved)) {
+    return DataMountCheck::kUnknown;
+  }
+  const ContainerTool tool = cli.tool();
+  const ToolResult result = cli.Run(DataMountArgs(tool, name), kInspectTimeout);
+  if (!result.success()) {
+    return DataMountCheck::kUnknown;
+  }
+  const base::FilePath want = resolved.StripTrailingSeparators();
+  return tool == ContainerTool::kDocker ? DockerDataMount(result.out, want)
+                                        : AppleDataMount(result.out, want);
+}
+
+std::optional<std::string> ShareDataMountRefusal(
+    ContainerCli& cli,
+    std::string_view name,
+    const base::FilePath& expected) {
+  switch (ManagedContainerDataMount(cli, name, expected)) {
+    case DataMountCheck::kMatches:
+      return std::nullopt;
+    case DataMountCheck::kDiffers:
+      return std::string(kShareDataMountRefusalText);
+    case DataMountCheck::kUnknown:
+      return std::string(kShareDataMountRefusalText);
+  }
+  return std::string(kShareDataMountRefusalText);
 }
 
 }  // namespace magican::runtime

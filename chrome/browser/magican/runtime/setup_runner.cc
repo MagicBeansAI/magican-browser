@@ -6,6 +6,7 @@
 
 #include <unistd.h>
 
+#include <array>
 #include <initializer_list>
 #include <memory>
 #include <optional>
@@ -21,6 +22,7 @@
 #include "base/strings/string_number_conversions.h"
 #include "base/strings/string_util.h"
 #include "base/synchronization/lock.h"
+#include "base/threading/platform_thread.h"
 #include "base/threading/scoped_blocking_call.h"
 #include "base/time/time.h"
 #include "chrome/browser/magican/runtime/container_create.h"
@@ -32,6 +34,7 @@
 #include "chrome/browser/magican/runtime/native_service.h"
 #include "chrome/browser/magican/runtime/runtime_facts.h"
 #include "chrome/browser/magican/runtime/runtime_paths.h"
+#include "chrome/browser/magican/runtime/setup_runner_internal.h"
 #include "chrome/browser/magican/runtime/tool_runner.h"
 #include "chrome/browser/magican/settings/settings_document.h"
 #include "chrome/browser/magican/settings/settings_store.h"
@@ -52,12 +55,16 @@ struct Context {
   base::FilePath prefix;
 };
 
-Context ReadContext() {
+Context ContextFor(const RuntimeFacts& facts) {
   Context context;
-  context.facts = ReadRuntimeFacts();
+  context.facts = facts;
   context.support = SupportDirectory(context.facts.home);
   context.prefix = InstallPrefix(context.facts.home);
   return context;
+}
+
+Context ReadContext() {
+  return ContextFor(ReadRuntimeFacts());
 }
 
 base::FilePath RootDirFor(const Context& context, const RuntimeConfig& config) {
@@ -92,8 +99,46 @@ bool ContainerRuntimeAvailable(ContainerCli& cli) {
          cli.Run({"system", "status"}, kProbeTimeout).success();
 }
 
+// The setup fields of `next` (SetupConfigEdits) on magician.toml as it is
+// now, under the lock the settings socket holds, checked as G2's band-1
+// writer checks a document. With `write`, saved through that writer;
+// without, nothing is written and only the save's refusal is returned.
+base::expected<void, std::string> EditSetupFields(const Context& context,
+                                                  const RuntimeConfig& next,
+                                                  bool write) {
+  const base::FilePath path =
+      settings::ConfigPathForHome(context.facts.home, "macos");
+  if (path.empty()) {
+    return base::unexpected("Could not locate magician.toml");
+  }
+  base::AutoLock lock(settings::ConfigFileLock());
+  const base::expected<std::string, settings::DocumentError> current =
+      settings::ReadConfigFile(path);
+  base::expected<settings::DocumentResult, settings::DocumentError> saved =
+      current.and_then(&settings::SettingsForCaller)
+          .and_then([&next](const std::string& caller) {
+            return settings::EditSettingsFields(caller, SetupConfigEdits(next));
+          })
+          .and_then([&path, &current, write](const std::string& edited) {
+            // ConfigFileLock() is SettingsWriteLock(), held from the read
+            // to the write and not recursive: the write arm must be
+            // SetDocumentLocked, never SetDocument (compose plan T-6).
+            return write ? settings::SetDocumentLocked(
+                               path, edited, settings::InstalledSpeechHelper())
+                         : settings::ApplySetSettings(
+                               *current, edited,
+                               settings::InstalledSpeechHelper());
+          });
+  if (!saved.has_value()) {
+    return base::unexpected(
+        base::StrCat({"Could not save magician.toml: ",
+                      settings::DocumentErrorText(saved.error())}));
+  }
+  return base::ok();
+}
+
 // The setup fields of magician.toml (SetupConfigEdits) through G2's band-1
-// writer, under the lock the settings socket holds.
+// writer, for A's ClearSavedLanOptIn (uninstall).
 base::expected<void, std::string> SaveSetupFields(const Context& context,
                                                   const RuntimeConfig& next) {
   // Checked again here: the owner may have changed during the health waits
@@ -101,42 +146,54 @@ base::expected<void, std::string> SaveSetupFields(const Context& context,
   if (!BrowserOwnsRuntimeLifecycle(context.support)) {
     return base::unexpected(kNotOwnerText);
   }
-  const base::FilePath path =
-      settings::ConfigPathForHome(context.facts.home, "macos");
-  if (path.empty()) {
-    return base::unexpected("Could not locate magician.toml");
+  return EditSetupFields(context, next, /*write=*/true);
+}
+
+// Every refusal SaveSelectedConfig can give before it writes, without
+// writing anything: the owner, a magician.toml the writer would refuse, and
+// an onboarding.json that cannot be read or parsed. Setup checks this
+// before anything of the selection runs, so the save at the end refuses
+// only on a write failure or a change made meanwhile (C1, 3 Dec 05:40).
+base::expected<void, std::string> CheckSelectedConfig(
+    const Context& context,
+    const RuntimeConfig& next) {
+  if (!BrowserOwnsRuntimeLifecycle(context.support)) {
+    return base::unexpected(kNotOwnerText);
   }
-  {
-    base::AutoLock lock(settings::ConfigFileLock());
-    base::expected<settings::DocumentResult, settings::DocumentError> saved =
-        settings::ReadConfigFile(path)
-            .and_then(&settings::SettingsForCaller)
-            .and_then([&next](const std::string& caller) {
-              return settings::EditSettingsFields(caller,
-                                                  SetupConfigEdits(next));
-            })
-            .and_then([&path](const std::string& edited) {
-              return settings::SetDocumentLocked(
-                  path, edited, settings::InstalledSpeechHelper());
-            });
-    if (!saved.has_value()) {
-      return base::unexpected(
-          base::StrCat({"Could not save magician.toml: ",
-                        settings::DocumentErrorText(saved.error())}));
-    }
+  if (auto edited = EditSetupFields(context, next, /*write=*/false);
+      !edited.has_value()) {
+    return edited;
+  }
+  base::expected<std::string, std::string> onboarding =
+      OnboardingMarkedIncomplete(context.support, EngineBaseUrl(next));
+  if (!onboarding.has_value()) {
+    return base::unexpected(std::move(onboarding.error()));
   }
   return base::ok();
 }
 
 // save_selected_config (setup.rs:482-491). launch_at_login is Tauri's until
-// P2-12 (C1 Q3).
+// P2-12 (C1 Q3). onboarding.json's new text is read first, so a file it
+// cannot parse refuses before magician.toml is written; after that, only a
+// failed write of onboarding.json leaves magician.toml saved without it.
 base::expected<void, std::string> SaveSelectedConfig(
     const Context& context,
     const RuntimeConfig& next) {
-  if (auto saved = SaveSetupFields(context, next); !saved.has_value()) {
+  // Checked again here: the owner may have changed during the health waits
+  // since the command was admitted (self r1 m5), or during the install.
+  if (!BrowserOwnsRuntimeLifecycle(context.support)) {
+    return base::unexpected(kNotOwnerText);
+  }
+  base::expected<std::string, std::string> onboarding =
+      OnboardingMarkedIncomplete(context.support, EngineBaseUrl(next));
+  if (!onboarding.has_value()) {
+    return base::unexpected(std::move(onboarding.error()));
+  }
+  if (auto saved = EditSetupFields(context, next, /*write=*/true);
+      !saved.has_value()) {
     return saved;
   }
-  return MarkOnboardingIncomplete(context.support, EngineBaseUrl(next));
+  return WriteOnboardingState(context.support, *onboarding);
 }
 
 // The LAN opt-in only for a managed container that is already installed
@@ -149,7 +206,7 @@ base::expected<void, std::string> SaveSelectedConfig(
 // nothing. nullopt when the selection may go ahead.
 std::optional<std::string> LanOptInRefusal(const Context& context,
                                            const RuntimeConfig& next,
-                                           const CredentialBroker& broker) {
+                                           ContainerSetupHost& system) {
   if (!next.expose_lan) {
     return std::nullopt;
   }
@@ -167,23 +224,30 @@ std::optional<std::string> LanOptInRefusal(const Context& context,
       SetupPlacement::kManagedContainer) {
     return std::string(kLanNeedsInstalledServerText);
   }
-  const ContainerTool tool = DetectContainerTool();
-  SystemContainerCli cli(tool, ResolveToolProgram(tool));
+  const ContainerTool tool = system.DetectTool();
+  const std::unique_ptr<ContainerCli> cli =
+      system.MakeCli(tool, system.ToolProgram(tool));
   const base::expected<ContainerStatus, std::string> status =
-      InspectContainer(cli, context.facts.config.container_name);
+      InspectContainer(*cli, context.facts.config.container_name);
   if (!status.has_value() || *status != ContainerStatus::kRunning) {
     return std::string(kLanNeedsInstalledServerText);
+  }
+  // C1, 3 Dec 06:10: the running container must mount the folder being
+  // shared, before any owner read or bearer.
+  if (std::optional<std::string> refusal = ShareDataMountRefusal(
+          *cli, context.facts.config.container_name,
+          ManagedContainerDataDir(next, context.facts.home))) {
+    return refusal;
   }
   // The running server's own origin: the current config's. `next` shares
   // only on the same effective data folder (above), so it is this server's
   // identity the read proves. The bearer goes to 127.0.0.1 only
   // when our own container answers there (C2 re-check N-5).
-  SystemPortOps ports;
-  if (std::optional<std::string> refusal =
-          OwnerReadLoopbackRefusal(cli, context.facts.config, ports)) {
+  if (std::optional<std::string> refusal = OwnerReadLoopbackRefusal(
+          *cli, context.facts.config, system.ports())) {
     return refusal;
   }
-  return LanOwnerRefusal(context.facts.config, broker);
+  return LanOwnerRefusal(context.facts.config, system.broker());
 }
 
 // apply_setup_selection's managed container branch (setup.rs:332-359) and
@@ -318,6 +382,51 @@ class SystemNativeServiceTools : public NativeServiceTools {
 SystemNativeServiceTools::SystemNativeServiceTools() = default;
 SystemNativeServiceTools::~SystemNativeServiceTools() = default;
 
+class SystemContainerSetupHost : public ContainerSetupHost {
+ public:
+  explicit SystemContainerSetupHost(CredentialBroker broker);
+  ~SystemContainerSetupHost() override;
+
+  HostTools& host_tools() override { return host_; }
+  PortOps& ports() override { return ports_; }
+  ContainerTool DetectTool() override { return DetectContainerTool(); }
+  base::FilePath ToolProgram(ContainerTool tool) override {
+    return ResolveToolProgram(tool);
+  }
+  std::unique_ptr<ContainerCli> MakeCli(
+      ContainerTool tool,
+      const base::FilePath& program) override {
+    return std::make_unique<SystemContainerCli>(tool, program);
+  }
+  base::expected<ManagedContainerKeys, std::string> ReadKeys(
+      const base::FilePath& home) override {
+    return ReadManagedContainerKeys(home);
+  }
+  base::expected<std::unique_ptr<ContainerCreateStage>, std::string> Stage(
+      ContainerCli& cli,
+      const base::FilePath& program,
+      const RuntimeConfig& config,
+      const base::FilePath& home,
+      const ManagedContainerKeys& keys) override {
+    return StageManagedContainerCreate(cli, program, config, home, keys);
+  }
+  // SystemContainerCreateHost::Pause's sleep.
+  void Pause(base::TimeDelta delay) override {
+    base::ScopedBlockingCall blocking(FROM_HERE, base::BlockingType::MAY_BLOCK);
+    base::PlatformThread::Sleep(delay);
+  }
+  const CredentialBroker& broker() override { return broker_; }
+
+ private:
+  SystemHostTools host_;
+  SystemPortOps ports_;
+  const CredentialBroker broker_;
+};
+
+SystemContainerSetupHost::SystemContainerSetupHost(CredentialBroker broker)
+    : broker_(std::move(broker)) {}
+SystemContainerSetupHost::~SystemContainerSetupHost() = default;
+
 // Failed, then the same error, as `inspect_err(emit Failed)` does.
 std::string Fail(const SetupEmitter& emit, std::string error) {
   EmitSetupFailed(emit, error);
@@ -346,17 +455,23 @@ base::expected<void, std::string> EnsureDataDirs(
   return base::ok();
 }
 
-// execute_setup (setup.rs:981-1190) after approve_setup's save, up to the
-// health wait: host prerequisites, the runtime install, the image pull, the
-// data folders, then the container: replaced when the page asked and it
-// exists, started when stopped, created when missing (CreateManagedContainer,
-// with [api_keys] in a private env-file only). A failing step emits Failed.
+// execute_setup (setup.rs:981-1190) up to the health wait: host
+// prerequisites, the runtime install, the image pull, the data folders,
+// then the container: replaced when the page asked and it exists, started
+// when stopped, created when missing (CreateManagedContainer, with
+// [api_keys] in a private env-file only). A failing step emits Failed.
+// Every step works from `next`, the selection in memory: magician.toml is
+// not saved yet (approve_setup saves it first; the browser saves it once
+// this has succeeded, C1, 3 Dec 05:40), and nothing here reads it except
+// for [api_keys], which the selection does not change. `start.container`
+// is set only on success.
 void ExecuteContainerSetup(const Context& context,
                            const RuntimeConfig& next,
                            bool replace_existing_container,
+                           ContainerSetupHost& system,
                            const SetupEmitter& emit,
                            ApproveStart& start) {
-  SystemHostTools host;
+  HostTools& host = system.host_tools();
   if (auto installed = InstallHostPrerequisites(
           host, SetupPlacement::kManagedContainer,
           [&emit](double progress, std::string_view message) {
@@ -368,11 +483,10 @@ void ExecuteContainerSetup(const Context& context,
     return;
   }
 
-  const ContainerTool tool = DetectContainerTool();
+  const ContainerTool tool = system.DetectTool();
   const std::string_view runtime_name = ContainerToolName(tool);
-  base::FilePath program = ResolveToolProgram(tool);
-  if (SystemContainerCli probe(tool, program);
-      !ContainerRuntimeAvailable(probe)) {
+  base::FilePath program = system.ToolProgram(tool);
+  if (!ContainerRuntimeAvailable(*system.MakeCli(tool, program))) {
     Progress(emit, SetupStep::kInstallingRuntime, 0.1,
              base::StrCat({"Installing ", runtime_name, " runtime..."}));
     base::expected<base::FilePath, std::string> installed =
@@ -389,7 +503,8 @@ void ExecuteContainerSetup(const Context& context,
     }
     program = std::move(*installed);
   }
-  SystemContainerCli cli(tool, program);
+  const std::unique_ptr<ContainerCli> owned_cli = system.MakeCli(tool, program);
+  ContainerCli& cli = *owned_cli;
 
   // image_exists (docker.rs:180-188, apple.rs:249-261).
   if (!cli.Run({"image", "inspect", next.container_image}, kInspectTimeout)
@@ -432,14 +547,18 @@ void ExecuteContainerSetup(const Context& context,
     ContainerStatus status = *inspected;
     const bool will_replace =
         replace_existing_container && status != ContainerStatus::kNotFound;
+    PortOps& ports = system.ports();
+    const std::array<ContainerPublish, 2> publishes = ContainerPublishes(next);
     // A port the probe cannot check (C1, 3 Dec 00:05) would fail the
     // pre-flight after the rm: a replace is refused before anything is
     // staged, stopped or removed, so the old container stays. No settle:
-    // it may hold the ports.
-    if (will_replace) {
-      SystemPortOps ports;
+    // it may hold the ports. A create alone is refused here too, before
+    // [api_keys] is read and the create staged, which may run the keyring
+    // and writes an env-file holding the keys (X3 x3fix-eacces r1 m1); its
+    // pre-flight below would refuse the same port.
+    if (will_replace || status == ContainerStatus::kNotFound) {
       if (const std::optional<uint16_t> unknown =
-              ports.FirstUnknown(ContainerPublishes(next))) {
+              ports.FirstUnknown(publishes)) {
         start.error = Fail(emit, CantCheckPortError(*unknown));
         return;
       }
@@ -457,15 +576,22 @@ void ExecuteContainerSetup(const Context& context,
     std::unique_ptr<ContainerCreateStage> stage;
     if (will_replace || status == ContainerStatus::kNotFound) {
       base::expected<ManagedContainerKeys, std::string> read =
-          ReadManagedContainerKeys(context.facts.home);
+          system.ReadKeys(context.facts.home);
       if (!read.has_value()) {
         start.error = FailWith(emit, std::move(read.error()),
                                "Failed to start container: ");
         return;
       }
+      // Again right before the stage, as RecreateContainer checks (X3 r6;
+      // C1, 3 Dec 04:30): the read takes time, and a port that cannot be
+      // checked by now is refused before anything is staged or removed.
+      if (const std::optional<uint16_t> unknown =
+              ports.FirstUnknown(publishes)) {
+        start.error = Fail(emit, CantCheckPortError(*unknown));
+        return;
+      }
       base::expected<std::unique_ptr<ContainerCreateStage>, std::string>
-          staged = StageManagedContainerCreate(cli, program, next,
-                                               context.facts.home, *read);
+          staged = system.Stage(cli, program, next, context.facts.home, *read);
       if (!staged.has_value()) {
         // A replace's preflight failure is Failed without the create's
         // prefix, as Tauri's keyring check before the removal.
@@ -477,8 +603,23 @@ void ExecuteContainerSetup(const Context& context,
       stage = std::move(*staged);
     }
     if (will_replace) {
-      SystemContainerCreateHost create_host(program, context.prefix,
-                                            context.support);
+      // And once more right before the stop and removal: the stage may
+      // wait on the keyring, Apple container's system or an administrator
+      // prompt. A refusal here drops the stage, its env-file included, and
+      // the old container stays. The pre-flight below, after the removal,
+      // still refuses a port that turns uncheckable after this check.
+      if (const std::optional<uint16_t> unknown =
+              ports.FirstUnknown(publishes)) {
+        start.error = Fail(emit, CantCheckPortError(*unknown));
+        return;
+      }
+      // The owner, again right before the stop and removal: the pull and
+      // the stage take time, and another owner's container must not be
+      // replaced (self txn r1 m2). The old container stays.
+      if (!BrowserOwnsRuntimeLifecycle(context.support)) {
+        start.error = Fail(emit, kNotOwnerText);
+        return;
+      }
       // The old container's environment holds its keys, so its stop and
       // removal report fixed texts (X1 r2 I1).
       if (ContainerResult removed =
@@ -487,7 +628,7 @@ void ExecuteContainerSetup(const Context& context,
         start.error = Fail(emit, std::move(removed.error()));
         return;
       }
-      create_host.Pause(base::Milliseconds(500));
+      system.Pause(base::Milliseconds(500));
       status = ContainerStatus::kNotFound;
     }
     switch (status) {
@@ -497,7 +638,6 @@ void ExecuteContainerSetup(const Context& context,
         // interface needs 127.0.0.1 itself free (C1 20:50, self c1-1530 r2
         // m2); otherwise setup fails with the fixed text. Nothing is
         // offered for freeing.
-        SystemPortOps ports;
         ContainerStartResult held =
             CheckRunningContainerPorts(cli, next, ports);
         if (!held.result.has_value()) {
@@ -513,7 +653,6 @@ void ExecuteContainerSetup(const Context& context,
         // stopped, so a host port still held after the settle is another
         // app's, unless the managed container runs again by now with the
         // configured ports (already_running): then nothing is started.
-        SystemPortOps ports;
         ContainerStartResult preflight = PreflightPorts(cli, next, ports);
         if (!preflight.result.has_value()) {
           start.error = Fail(emit, std::move(preflight.result.error()));
@@ -542,7 +681,6 @@ void ExecuteContainerSetup(const Context& context,
         // Tauri, setup frees no holder. The managed container running by
         // now with the configured ports (already_running) is not created
         // again; the stage is dropped.
-        SystemPortOps ports;
         ContainerStartResult preflight = PreflightPorts(cli, next, ports);
         if (!preflight.result.has_value()) {
           start.error = Fail(emit, std::move(preflight.result.error()));
@@ -553,6 +691,11 @@ void ExecuteContainerSetup(const Context& context,
         }
         // Staged above: a missing container, or one this step removed.
         CHECK(stage);
+        // And right before `run` (self txn r1 m2).
+        if (!BrowserOwnsRuntimeLifecycle(context.support)) {
+          start.error = Fail(emit, kNotOwnerText);
+          return;
+        }
         if (ContainerResult created = stage->Run(cli); !created.has_value()) {
           start.error = FailWith(emit, std::move(created.error()),
                                  "Failed to start container: ");
@@ -563,8 +706,6 @@ void ExecuteContainerSetup(const Context& context,
     }
   }
 
-  Progress(emit, SetupStep::kWaitingForHealth, 0.85,
-           "Waiting for the backend to become healthy...");
   ContainerInstall& install = start.container.emplace();
   install.runtime_name = std::string(runtime_name);
   install.image = next.container_image;
@@ -643,14 +784,16 @@ ApplyStart StartApplySetup(const SetupSelection& selection,
       // engine_url("/health"), which is also the remote origin's /health.
       start.health_url = MagicianHealthUrl(start.config);
       break;
-    case SetupPlacement::kManagedContainer:
+    case SetupPlacement::kManagedContainer: {
+      SystemContainerSetupHost system(broker);
       if (std::optional<std::string> refusal =
-              LanOptInRefusal(context, start.config, broker)) {
+              LanOptInRefusal(context, start.config, system)) {
         start.result = base::unexpected(std::move(*refusal));
         break;
       }
       ContainerConsent(context, start.config, emit, start);
       break;
+    }
     case SetupPlacement::kNativeInstall:
       NativeConsent(context, start.config, emit, start);
       break;
@@ -684,9 +827,17 @@ SetupResult FinishConnectSetup(SetupPlacement placement,
 ApproveStart StartApproveSetup(const ApproveSetupArgs& args,
                                const SetupEmitter& emit,
                                const CredentialBroker& broker) {
+  SystemContainerSetupHost system(broker);
+  return StartApproveSetupWith(args, emit, ReadRuntimeFacts(), system);
+}
+
+ApproveStart StartApproveSetupWith(const ApproveSetupArgs& args,
+                                   const SetupEmitter& emit,
+                                   const RuntimeFacts& facts,
+                                   ContainerSetupHost& system) {
   base::ScopedBlockingCall blocking(FROM_HERE, base::BlockingType::MAY_BLOCK);
   ApproveStart start;
-  const Context context = ReadContext();
+  const Context context = ContextFor(facts);
   if (!BrowserOwnsRuntimeLifecycle(context.support)) {
     start.error = kNotOwnerText;
     return start;
@@ -707,21 +858,73 @@ ApproveStart StartApproveSetup(const ApproveSetupArgs& args,
     case SetupPlacement::kNativeInstall:
       break;
   }
-  // Checked again at approval: the container may have stopped or gone
-  // since the consent step.
+  // The selection is one transaction (C1, 3 Dec 05:40): every refusal
+  // leaves magician.toml and onboarding.json as they were. Approval runs
+  // in three parts:
+  //   1. The checks that need nothing run, here: the owner, the selection
+  //      and its placement above, the selection's ports, and the save's
+  //      own refusals. Any further check of that kind goes here too.
+  //   2. The install, from `next` in memory: every step that can refuse
+  //      or fail later (the pull, the key read, the stage, a held or
+  //      uncheckable port, `run`, the native service's start) comes
+  //      before the save.
+  //   3. The save, once, as the last step that can refuse. The health
+  //      waits come after it: by then the selection runs, so a timeout
+  //      does not take it back.
+  // So a failure after a replace's removal (its pre-flight or `run`)
+  // leaves the old magician.toml with no container; a later start
+  // creates it again from that configuration.
+  //
+  // A port of the selection the probe cannot check (C1, 3 Dec 00:05) is
+  // refused before anything runs, with the container step's text and
+  // Failed (X3 r6; C1, 3 Dec 04:30). Whether a create or replace follows
+  // is known only after the container step's inspect, so every managed
+  // approval is checked; a stopped container's start would refuse the same
+  // port in its pre-flight. No settle, and a held port is left to the
+  // pre-flights, as before: the managed container may hold it. The
+  // container step checks again before the key read, after it, and before
+  // a removal.
+  //
+  // Part 1. The LAN gate first: a policy refusal, so a refused share
+  // probes no port and saves nothing. Checked again at approval: the
+  // container may have stopped or gone since the consent step. No lock is
+  // held: the owner read is blocking network I/O (N-6).
   if (std::optional<std::string> refusal =
-          LanOptInRefusal(context, next, broker)) {
+          LanOptInRefusal(context, next, system)) {
     start.error = std::move(*refusal);
     return start;
   }
-  // Approval is the point at which the selected local root becomes durable.
-  if (auto saved = SaveSelectedConfig(context, next); !saved.has_value()) {
-    start.error = std::move(saved.error());
+  if (args.selection.placement == SetupPlacement::kManagedContainer &&
+      !IsRemoteEngine(next)) {
+    if (const std::optional<uint16_t> unknown =
+            system.ports().FirstUnknown(ContainerPublishes(next))) {
+      start.error = Fail(emit, CantCheckPortError(*unknown));
+      return start;
+    }
+  }
+  // The save's own refusals, without writing: a magician.toml or
+  // onboarding.json the save would refuse never costs the old container.
+  if (auto savable = CheckSelectedConfig(context, next); !savable.has_value()) {
+    start.error = std::move(savable.error());
     return start;
   }
   if (args.selection.placement == SetupPlacement::kManagedContainer) {
-    ExecuteContainerSetup(context, next, args.replace_existing_container, emit,
-                          start);
+    ExecuteContainerSetup(context, next, args.replace_existing_container,
+                          system, emit, start);
+    if (start.error) {
+      return start;
+    }
+    // Approval is the point at which the selected local root becomes
+    // durable: here, once the container serves the selection. A failure
+    // leaves it running beside the old magician.toml, which the fixed text
+    // says (self txn r1 m1).
+    if (!SaveSelectedConfig(context, next).has_value()) {
+      start.container.reset();
+      start.error = Fail(emit, kSetupSaveFailedText);
+      return start;
+    }
+    Progress(emit, SetupStep::kWaitingForHealth, 0.85,
+             "Waiting for the backend to become healthy...");
     return start;
   }
 
@@ -779,6 +982,12 @@ ApproveStart StartApproveSetup(const ApproveSetupArgs& args,
     return start;
   }
 
+  // The owner, again right before the service is registered and started:
+  // the package install takes time (self txn r1 m2).
+  if (!BrowserOwnsRuntimeLifecycle(context.support)) {
+    start.error = Fail(emit, kNotOwnerText);
+    return start;
+  }
   Progress(emit, SetupStep::kRegisteringService, 0.7,
            "Registering and starting the backend service…");
   SystemNativeServiceTools tools;
@@ -787,6 +996,11 @@ ApproveStart StartApproveSetup(const ApproveSetupArgs& args,
                                  context.facts.home, geteuid());
       !started.has_value()) {
     start.error = Fail(emit, std::move(started.error()));
+    return start;
+  }
+  // The selection's one save, as for the container above.
+  if (!SaveSelectedConfig(context, next).has_value()) {
+    start.error = Fail(emit, kSetupSaveFailedText);
     return start;
   }
 

@@ -14,7 +14,12 @@
 #include <utility>
 #include <vector>
 
+#include "base/check.h"
 #include "base/files/file_path.h"
+#include "base/files/file_util.h"
+#include "base/files/scoped_temp_dir.h"
+#include "base/json/json_writer.h"
+#include "base/strings/strcat.h"
 #include "base/values.h"
 #include "chrome/browser/magican/runtime/runtime_facts.h"
 #include "testing/gtest/include/gtest/gtest.h"
@@ -248,6 +253,48 @@ TEST(MagicanContainerRuntime, ProgramsResolveAsTauriDoes) {
             base::FilePath());
   EXPECT_EQ(ResolveToolProgram(ContainerTool::kAppleContainer, std::nullopt,
                                nothing, nothing),
+            base::FilePath());
+}
+
+// C1, 3 Dec 03:30 (self x3fix-eacces r1 m5): the free_ports gate also
+// finds a docker CLI in the per-user folders a GUI app's PATH lacks. The
+// other callers' resolution is Tauri's and does not.
+TEST(MagicanContainerRuntime, GateProgramsAlsoLiveInUserFolders) {
+  const auto nothing = [](const base::FilePath&) { return false; };
+  const auto only = [](const char* wanted) {
+    return
+        [wanted](const base::FilePath& path) { return path.value() == wanted; };
+  };
+  const base::FilePath home("/Users/someone");
+  const std::optional<std::string> path_env("/usr/bin:/bin");
+  for (const char* user_cli : {"/Users/someone/.docker/bin/docker",
+                               "/Users/someone/.orbstack/bin/docker",
+                               "/Users/someone/.rd/bin/docker"}) {
+    EXPECT_EQ(ResolveGateProgram(ContainerTool::kDocker, home, path_env,
+                                 nothing, only(user_cli)),
+              base::FilePath(user_cli));
+    EXPECT_EQ(ResolveToolProgram(ContainerTool::kDocker, path_env, nothing,
+                                 only(user_cli)),
+              base::FilePath());
+  }
+  // The folders are read only when the usual resolution finds nothing, so
+  // the gate asks the CLI the other callers use.
+  const auto any_file = [](const base::FilePath&) { return true; };
+  EXPECT_EQ(ResolveGateProgram(ContainerTool::kDocker, home, path_env, any_file,
+                               any_file),
+            base::FilePath("/opt/homebrew/bin/docker"));
+  EXPECT_EQ(ResolveGateProgram(ContainerTool::kDocker, home, path_env, nothing,
+                               any_file),
+            base::FilePath("/usr/bin/docker"));
+  EXPECT_EQ(ResolveGateProgram(ContainerTool::kDocker, home, std::nullopt,
+                               nothing, any_file),
+            base::FilePath("/Users/someone/.docker/bin/docker"));
+  // Apple container has no per-user folder; an empty home has none.
+  EXPECT_EQ(ResolveGateProgram(ContainerTool::kAppleContainer, home,
+                               std::nullopt, nothing, any_file),
+            base::FilePath());
+  EXPECT_EQ(ResolveGateProgram(ContainerTool::kDocker, base::FilePath(),
+                               std::nullopt, nothing, any_file),
             base::FilePath());
 }
 
@@ -1652,7 +1699,7 @@ TEST(MagicanContainerRuntime, FreePortsSignalsNothingWhileOurContainerRuns) {
     FakePorts ports({}, {3003});
     EXPECT_EQ(
         FreePortsUnlessContainerRuns(ManagedFacts(), ContainerTool::kDocker,
-                                     &cli, ports, last_check),
+                                     {&cli}, ports, last_check),
         base::unexpected(std::string(error)));
     EXPECT_TRUE(ports.freed_ports.empty());
     ASSERT_EQ(cli.calls().size(), 1u);
@@ -1668,7 +1715,7 @@ TEST(MagicanContainerRuntime, FreePortsSignalsNothingWhileOurContainerRuns) {
     FakePorts ports({}, {3003});
     EXPECT_EQ(
         FreePortsUnlessContainerRuns(ManagedFacts(), ContainerTool::kDocker,
-                                     &cli, ports, last_check),
+                                     {&cli}, ports, last_check),
         std::vector<uint16_t>{3003});
     EXPECT_EQ(ports.freed_ports, (std::vector<uint16_t>{3002, 3003}));
   }
@@ -1678,7 +1725,7 @@ TEST(MagicanContainerRuntime, FreePortsSignalsNothingWhileOurContainerRuns) {
 // when the managed container cannot be asked: no CLI, no name, or a
 // magician.toml that did not load (its name would be the default's).
 // These are RunCommand's own inputs: the facts it read, the detected tool
-// and a null CLI for a program ResolveToolProgram did not find.
+// and a CLI for each program ResolveGateProgram found.
 TEST(MagicanContainerRuntime, FreePortsInTheContainerPlacementFailsClosed) {
   EXPECT_EQ(FreePortsNoCliError(ContainerTool::kDocker),
             "Nothing was freed: Magician can't find Docker, so it can't "
@@ -1693,9 +1740,20 @@ TEST(MagicanContainerRuntime, FreePortsInTheContainerPlacementFailsClosed) {
   for (ContainerTool tool :
        {ContainerTool::kDocker, ContainerTool::kAppleContainer}) {
     FakePorts ports({}, {});
-    EXPECT_EQ(FreePortsUnlessContainerRuns(ManagedFacts(), tool, nullptr, ports,
+    EXPECT_EQ(FreePortsUnlessContainerRuns(ManagedFacts(), tool, {}, ports,
                                            last_check),
               base::unexpected(std::string(FreePortsNoCliError(tool))));
+    EXPECT_TRUE(ports.freed_ports.empty());
+    // Only the other runtime's CLI: the detected runtime's container still
+    // cannot be asked, so nothing runs.
+    FakeCli other(tool == ContainerTool::kDocker
+                      ? ContainerTool::kAppleContainer
+                      : ContainerTool::kDocker,
+                  {});
+    EXPECT_EQ(FreePortsUnlessContainerRuns(ManagedFacts(), tool, {&other},
+                                           ports, last_check),
+              base::unexpected(std::string(FreePortsNoCliError(tool))));
+    EXPECT_TRUE(other.calls().empty());
     EXPECT_TRUE(ports.freed_ports.empty());
   }
   struct Case {
@@ -1713,9 +1771,12 @@ TEST(MagicanContainerRuntime, FreePortsInTheContainerPlacementFailsClosed) {
   for (const Case& c : cases) {
     FakeCli cli(ContainerTool::kDocker, {});
     FakePorts ports({}, {});
+    std::vector<ContainerCli*> clis;
+    if (c.has_cli) {
+      clis.push_back(&cli);
+    }
     EXPECT_EQ(FreePortsUnlessContainerRuns(c.facts, ContainerTool::kDocker,
-                                           c.has_cli ? &cli : nullptr, ports,
-                                           last_check),
+                                           clis, ports, last_check),
               base::unexpected(std::string(c.error)));
     EXPECT_TRUE(cli.calls().empty());
     EXPECT_TRUE(ports.freed_ports.empty());
@@ -1737,8 +1798,8 @@ TEST(MagicanContainerRuntime, FreePortsOutsideTheContainerPlacement) {
          {UnmanagedFacts(placement), UnmanagedFacts(placement, ""),
           unreadable}) {
       FakePorts ports({}, {});
-      EXPECT_EQ(FreePortsUnlessContainerRuns(facts, ContainerTool::kDocker,
-                                             nullptr, ports, last_check),
+      EXPECT_EQ(FreePortsUnlessContainerRuns(facts, ContainerTool::kDocker, {},
+                                             ports, last_check),
                 std::vector<uint16_t>{});
       EXPECT_EQ(ports.freed_ports, (std::vector<uint16_t>{3002}));
     }
@@ -1752,7 +1813,7 @@ TEST(MagicanContainerRuntime, FreePortsOutsideTheContainerPlacement) {
       FakeCli cli(ContainerTool::kDocker, {});
       FakePorts ports({}, {});
       EXPECT_EQ(FreePortsUnlessContainerRuns(facts, ContainerTool::kDocker,
-                                             &cli, ports, last_check),
+                                             {&cli}, ports, last_check),
                 base::unexpected(std::string(error)));
       EXPECT_TRUE(cli.calls().empty());
       EXPECT_TRUE(ports.freed_ports.empty());
@@ -1761,14 +1822,14 @@ TEST(MagicanContainerRuntime, FreePortsOutsideTheContainerPlacement) {
     FakeCli running(ContainerTool::kDocker, {Exited(0, "running|img|x")});
     FakePorts held({}, {});
     EXPECT_EQ(FreePortsUnlessContainerRuns(UnmanagedFacts(placement),
-                                           ContainerTool::kDocker, &running,
+                                           ContainerTool::kDocker, {&running},
                                            held, last_check),
               base::unexpected(std::string(kFreePortsWhileRunningError)));
     EXPECT_TRUE(held.freed_ports.empty());
     FakeCli exited(ContainerTool::kDocker, {Exited(0, "exited|img|x")});
     FakePorts freed({}, {});
     EXPECT_TRUE(FreePortsUnlessContainerRuns(UnmanagedFacts(placement),
-                                             ContainerTool::kDocker, &exited,
+                                             ContainerTool::kDocker, {&exited},
                                              freed, last_check)
                     .has_value());
     ASSERT_EQ(exited.calls().size(), 1u);
@@ -1776,6 +1837,122 @@ TEST(MagicanContainerRuntime, FreePortsOutsideTheContainerPlacement) {
                                        kDockerFormat, "magician"}));
     EXPECT_EQ(freed.freed_ports, (std::vector<uint16_t>{3002}));
   }
+}
+
+// C1, 3 Dec 03:30 (self x3fix-eacces r1 m5): free_ports asks every
+// container CLI that resolves, not only the detected runtime's. A Docker
+// CLI that only ~/.orbstack/bin holds, on a Mac whose detected runtime is
+// Apple container, is asked as RunCommand would find it.
+TEST(MagicanContainerRuntime, FreePortsAsksADockerCliInAUserFolder) {
+  const PortConflicts last_check = {HeldBy(3002, 11)};
+  const base::FilePath program = ResolveGateProgram(
+      ContainerTool::kDocker, base::FilePath("/Users/someone"),
+      std::string("/usr/bin:/bin"), [](const base::FilePath&) { return false; },
+      [](const base::FilePath& path) {
+        return path.value() == "/Users/someone/.orbstack/bin/docker";
+      });
+  ASSERT_EQ(program, base::FilePath("/Users/someone/.orbstack/bin/docker"));
+  ASSERT_TRUE(ResolveGateProgram(
+                  ContainerTool::kAppleContainer,
+                  base::FilePath("/Users/someone"),
+                  std::string("/usr/bin:/bin"),
+                  [](const base::FilePath&) { return false; },
+                  [](const base::FilePath&) { return false; })
+                  .empty());
+  for (Placement placement : {Placement::kNative, Placement::kExternal}) {
+    FakeCli docker(ContainerTool::kDocker, {Exited(0, "running|img|x")});
+    FakePorts ports({}, {});
+    EXPECT_EQ(FreePortsUnlessContainerRuns(UnmanagedFacts(placement),
+                                           ContainerTool::kAppleContainer,
+                                           {&docker}, ports, last_check),
+              base::unexpected(std::string(kFreePortsWhileRunningError)));
+    ASSERT_EQ(docker.calls().size(), 1u);
+    EXPECT_EQ(docker.calls()[0], (Args{"container", "inspect", "--format",
+                                       kDockerFormat, "magician"}));
+    EXPECT_TRUE(ports.freed_ports.empty());
+  }
+}
+
+// C1, 3 Dec 03:30: with both CLIs installed, an older Docker container
+// that still runs after an upgrade to macOS 26 refuses, whatever Apple
+// container says. The detected runtime is asked first, and the first
+// refusal ends the gate. Free runs only when both confirm.
+TEST(MagicanContainerRuntime, FreePortsNeedsEveryCliToConfirm) {
+  const PortConflicts last_check = {HeldBy(3002, 11)};
+  const Args apple_inspect = {"inspect", "magician"};
+  const Args docker_inspect = {"container", "inspect", "--format",
+                               kDockerFormat, "magician"};
+  const ToolResult apple_missing = Exited(0, "[]");
+  const ToolResult docker_missing =
+      Exited(1, "", "Error: No such container: magician");
+  for (const RuntimeFacts& facts :
+       {ManagedFacts(), UnmanagedFacts(Placement::kNative),
+        UnmanagedFacts(Placement::kExternal)}) {
+    // Apple container: missing. Docker: running.
+    {
+      FakeCli apple(ContainerTool::kAppleContainer, {apple_missing});
+      FakeCli docker(ContainerTool::kDocker, {Exited(0, "running|img|x")});
+      FakePorts ports({}, {});
+      EXPECT_EQ(
+          FreePortsUnlessContainerRuns(facts, ContainerTool::kAppleContainer,
+                                       {&docker, &apple}, ports, last_check),
+          base::unexpected(std::string(kFreePortsWhileRunningError)));
+      EXPECT_EQ(apple.calls(), (std::vector<Args>{apple_inspect}));
+      EXPECT_EQ(docker.calls(), (std::vector<Args>{docker_inspect}));
+      EXPECT_TRUE(ports.freed_ports.empty());
+    }
+    // Docker does not answer: nothing confirms its container stopped.
+    {
+      FakeCli apple(ContainerTool::kAppleContainer, {apple_missing});
+      FakeCli docker(ContainerTool::kDocker, {Exited(1)});
+      FakePorts ports({}, {});
+      EXPECT_EQ(
+          FreePortsUnlessContainerRuns(facts, ContainerTool::kAppleContainer,
+                                       {&apple, &docker}, ports, last_check),
+          base::unexpected(std::string(kFreePortsDockerNotAnsweringError)));
+      EXPECT_TRUE(ports.freed_ports.empty());
+    }
+    // The detected runtime refuses first; Docker is not asked.
+    {
+      FakeCli apple(ContainerTool::kAppleContainer,
+                    {Exited(0, R"([{"status":"running"}])")});
+      FakeCli docker(ContainerTool::kDocker, {});
+      FakePorts ports({}, {});
+      EXPECT_EQ(
+          FreePortsUnlessContainerRuns(facts, ContainerTool::kAppleContainer,
+                                       {&docker, &apple}, ports, last_check),
+          base::unexpected(std::string(kFreePortsWhileRunningError)));
+      EXPECT_EQ(apple.calls(), (std::vector<Args>{apple_inspect}));
+      EXPECT_TRUE(docker.calls().empty());
+      EXPECT_TRUE(ports.freed_ports.empty());
+    }
+    // Both say missing: Free runs, with its own never-kill rules.
+    {
+      FakeCli apple(ContainerTool::kAppleContainer, {apple_missing});
+      FakeCli docker(ContainerTool::kDocker, {docker_missing});
+      FakePorts ports({}, {});
+      EXPECT_EQ(
+          FreePortsUnlessContainerRuns(facts, ContainerTool::kAppleContainer,
+                                       {&docker, &apple}, ports, last_check),
+          std::vector<uint16_t>{});
+      EXPECT_EQ(apple.calls(), (std::vector<Args>{apple_inspect}));
+      EXPECT_EQ(docker.calls(), (std::vector<Args>{docker_inspect}));
+      EXPECT_EQ(ports.freed_ports, (std::vector<uint16_t>{3002}));
+    }
+  }
+  // magician.toml must load before either is asked.
+  RuntimeFacts unreadable = UnmanagedFacts(Placement::kNative);
+  unreadable.config_loads = false;
+  FakeCli apple(ContainerTool::kAppleContainer, {});
+  FakeCli docker(ContainerTool::kDocker, {});
+  FakePorts ports({}, {});
+  EXPECT_EQ(
+      FreePortsUnlessContainerRuns(unreadable, ContainerTool::kAppleContainer,
+                                   {&apple, &docker}, ports, last_check),
+      base::unexpected(std::string(kFreePortsConfigUnreadableError)));
+  EXPECT_TRUE(apple.calls().empty());
+  EXPECT_TRUE(docker.calls().empty());
+  EXPECT_TRUE(ports.freed_ports.empty());
 }
 
 // C1, 2 Dec 20:50 (self c1-1530 r2 m1): Free runs only on an explicit
@@ -1801,7 +1978,7 @@ TEST(MagicanContainerRuntime,
     FakePorts ports({}, {});
     EXPECT_EQ(
         FreePortsUnlessContainerRuns(ManagedFacts(), ContainerTool::kDocker,
-                                     &cli, ports, last_check),
+                                     {&cli}, ports, last_check),
         base::unexpected(std::string(error)));
     EXPECT_TRUE(ports.freed_ports.empty());
   }
@@ -1813,7 +1990,7 @@ TEST(MagicanContainerRuntime,
     FakeCli cli(ContainerTool::kDocker, {answer});
     FakePorts ports({}, {});
     EXPECT_TRUE(FreePortsUnlessContainerRuns(ManagedFacts(),
-                                             ContainerTool::kDocker, &cli,
+                                             ContainerTool::kDocker, {&cli},
                                              ports, last_check)
                     .has_value());
     EXPECT_EQ(ports.freed_ports, (std::vector<uint16_t>{3002}));
@@ -1836,8 +2013,8 @@ TEST(MagicanContainerRuntime, FreePortsSaysWhatToDoWhenTheRuntimeIsSilent) {
                 {Exited(1, "", "Error: interrupted: XPC connection error")});
   FakePorts ports({}, {});
   EXPECT_EQ(FreePortsUnlessContainerRuns(ManagedFacts(),
-                                         ContainerTool::kAppleContainer, &apple,
-                                         ports, last_check),
+                                         ContainerTool::kAppleContainer,
+                                         {&apple}, ports, last_check),
             base::unexpected(std::string(kFreePortsAppleNotAnsweringError)));
   EXPECT_TRUE(ports.freed_ports.empty());
 }
@@ -2129,6 +2306,248 @@ TEST(MagicanContainerRuntime, RecreateLoopbackNeedsARunningExposedContainer) {
   EXPECT_EQ(
       RecreateLoopbackRefusal(apple_unknown, config, /*config_loads=*/true),
       kRecreateLoopbackNotExposedError);
+}
+
+std::string JsonOf(base::ValueView value) {
+  std::optional<std::string> json = base::WriteJson(value);
+  CHECK(json);
+  return std::move(*json);
+}
+
+// Docker's {{json .Mounts}}: /data from `source`, of `type`, and the
+// managed container's /keyring.
+std::string DockerMounts(std::string_view type, std::string_view source) {
+  return JsonOf(base::ListValue()
+                    .Append(base::DictValue()
+                                .Set("Type", type)
+                                .Set("Source", source)
+                                .Set("Destination", "/data")
+                                .Set("RW", true))
+                    .Append(base::DictValue()
+                                .Set("Type", "bind")
+                                .Set("Source", "/custody/state")
+                                .Set("Destination", "/keyring")
+                                .Set("RW", true)));
+}
+
+// Apple container's inspect of a running container with `mounts`, beside
+// an environment that holds a key.
+std::string AppleRecord(base::ListValue mounts) {
+  return JsonOf(base::ListValue().Append(
+      base::DictValue()
+          .Set("status", "running")
+          .Set("configuration",
+               base::DictValue()
+                   .Set("initProcess",
+                        base::DictValue().Set("environment",
+                                              base::ListValue().Append(
+                                                  "OPENAI_API_KEY=sk-test-0")))
+                   .Set("mounts", std::move(mounts)))));
+}
+
+base::DictValue AppleMount(std::string_view source,
+                           std::string_view destination) {
+  return base::DictValue()
+      .Set("source", source)
+      .Set("destination", destination)
+      .Set("options", base::ListValue());
+}
+
+// C1, 3 Dec 06:10: the running container's /data against the folder a
+// share is for. The create mounts the folder with every symlink resolved
+// (/var is /private/var on macOS), so `real_notes_` is what a record says.
+class MagicanDataMountTest : public testing::Test {
+ protected:
+  void SetUp() override {
+    ASSERT_TRUE(temp_.CreateUniqueTempDir());
+    notes_ = temp_.GetPath().Append("Notes");
+    ASSERT_TRUE(base::CreateDirectory(notes_));
+    ASSERT_TRUE(base::CreateDirectory(temp_.GetPath().Append("Other")));
+    real_notes_ = base::MakeAbsoluteFilePath(notes_);
+    real_other_ = base::MakeAbsoluteFilePath(temp_.GetPath().Append("Other"));
+    ASSERT_FALSE(real_notes_.empty());
+    ASSERT_FALSE(real_other_.empty());
+  }
+
+  // The check of Docker's answer `out` against `expected`.
+  DataMountCheck Docker(std::string out, const base::FilePath& expected) {
+    FakeCli cli(ContainerTool::kDocker, {Exited(0, std::move(out))});
+    return ManagedContainerDataMount(cli, "magician", expected);
+  }
+
+  base::ScopedTempDir temp_;
+  base::FilePath notes_;
+  base::FilePath real_notes_;
+  base::FilePath real_other_;
+};
+
+TEST_F(MagicanDataMountTest, DockerMatchesOnlyTheExpectedBindMount) {
+  FakeCli cli(ContainerTool::kDocker,
+              {Exited(0, DockerMounts("bind", real_notes_.value()))});
+  EXPECT_EQ(ManagedContainerDataMount(cli, "magician", notes_),
+            DataMountCheck::kMatches);
+  ASSERT_EQ(cli.calls().size(), 1u);
+  EXPECT_EQ(cli.calls()[0], (Args{"container", "inspect", "--format",
+                                  "{{json .Mounts}}", "magician"}));
+
+  // `expected` through a symlink, and a source with a trailing separator.
+  const base::FilePath link = temp_.GetPath().Append("Link");
+  ASSERT_TRUE(base::CreateSymbolicLink(notes_, link));
+  EXPECT_EQ(Docker(DockerMounts("bind", real_notes_.value()), link),
+            DataMountCheck::kMatches);
+  EXPECT_EQ(Docker(DockerMounts("bind", real_notes_.value() + "/"), notes_),
+            DataMountCheck::kMatches);
+
+  // Another folder, or a volume, at /data.
+  EXPECT_EQ(Docker(DockerMounts("bind", real_other_.value()), notes_),
+            DataMountCheck::kDiffers);
+  EXPECT_EQ(Docker(DockerMounts("volume", real_notes_.value()), notes_),
+            DataMountCheck::kDiffers);
+  // The source is compared as the record says, never resolved.
+  EXPECT_EQ(Docker(DockerMounts("bind", link.value()), notes_),
+            DataMountCheck::kDiffers);
+}
+
+TEST_F(MagicanDataMountTest, DockerWithoutADataMountDiffers) {
+  EXPECT_EQ(Docker("[]", notes_), DataMountCheck::kDiffers);
+  EXPECT_EQ(Docker(JsonOf(base::ListValue().Append(
+                       base::DictValue()
+                           .Set("Type", "bind")
+                           .Set("Source", real_notes_.value())
+                           .Set("Destination", "/keyring"))),
+                   notes_),
+            DataMountCheck::kDiffers);
+}
+
+TEST_F(MagicanDataMountTest, UnreadableDockerMountsAreUnknown) {
+  const std::string source = real_notes_.value();
+  for (const std::string& out : {
+           std::string("not json"),
+           std::string("{}"),
+           std::string("[1]"),
+           std::string("null"),
+           // An entry without its destination: it may be /data.
+           JsonOf(base::ListValue().Append(
+               base::DictValue().Set("Type", "bind").Set("Source", source))),
+           // /data without its source.
+           JsonOf(base::ListValue().Append(base::DictValue()
+                                               .Set("Type", "bind")
+                                               .Set("Destination", "/data"))),
+           // /data twice.
+           JsonOf(base::ListValue()
+                      .Append(base::DictValue()
+                                  .Set("Type", "bind")
+                                  .Set("Source", source)
+                                  .Set("Destination", "/data"))
+                      .Append(base::DictValue()
+                                  .Set("Type", "bind")
+                                  .Set("Source", real_other_.value())
+                                  .Set("Destination", "/data/"))),
+       }) {
+    EXPECT_EQ(Docker(out, notes_), DataMountCheck::kUnknown) << out;
+  }
+
+  // The CLI fails (no such container), times out or cannot start.
+  ToolResult hung = Exited(-1);
+  hung.timed_out = true;
+  for (const ToolResult& result :
+       {Exited(1, DockerMounts("bind", source)), hung, ToolResult()}) {
+    FakeCli cli(ContainerTool::kDocker, {result});
+    EXPECT_EQ(ManagedContainerDataMount(cli, "magician", notes_),
+              DataMountCheck::kUnknown);
+  }
+}
+
+// A folder that cannot be resolved, or no container name: unknown, and
+// no CLI runs.
+TEST_F(MagicanDataMountTest, AnExpectedFolderThatCannotBeResolvedIsUnknown) {
+  for (const base::FilePath& expected :
+       {temp_.GetPath().Append("Missing"), base::FilePath("Notes"),
+        base::FilePath()}) {
+    FakeCli cli(ContainerTool::kDocker, {});
+    EXPECT_EQ(ManagedContainerDataMount(cli, "magician", expected),
+              DataMountCheck::kUnknown)
+        << expected;
+    EXPECT_TRUE(cli.calls().empty());
+  }
+  FakeCli cli(ContainerTool::kDocker, {});
+  EXPECT_EQ(ManagedContainerDataMount(cli, "", notes_),
+            DataMountCheck::kUnknown);
+  EXPECT_TRUE(cli.calls().empty());
+}
+
+TEST_F(MagicanDataMountTest, AppleReadsConfigurationMounts) {
+  base::ListValue ours;
+  ours.Append(AppleMount(real_notes_.value(), "/data"));
+  ours.Append(AppleMount("/custody/state", "/keyring"));
+  FakeCli cli(ContainerTool::kAppleContainer,
+              {Exited(0, AppleRecord(std::move(ours)))});
+  EXPECT_EQ(ManagedContainerDataMount(cli, "magician", notes_),
+            DataMountCheck::kMatches);
+  ASSERT_EQ(cli.calls().size(), 1u);
+  EXPECT_EQ(cli.calls()[0], (Args{"inspect", "magician"}));
+
+  base::ListValue other;
+  other.Append(AppleMount(real_other_.value(), "/data"));
+  FakeCli moved(ContainerTool::kAppleContainer,
+                {Exited(0, AppleRecord(std::move(other)))});
+  EXPECT_EQ(ManagedContainerDataMount(moved, "magician", notes_),
+            DataMountCheck::kDiffers);
+
+  FakeCli none(ContainerTool::kAppleContainer,
+               {Exited(0, AppleRecord(base::ListValue()))});
+  EXPECT_EQ(ManagedContainerDataMount(none, "magician", notes_),
+            DataMountCheck::kDiffers);
+}
+
+// A record without configuration.mounts, or not one container, is not
+// known: Apple's shape is checked only as far as the keyring's custody
+// check reads it.
+TEST_F(MagicanDataMountTest, AppleWithoutItsMountsIsUnknown) {
+  const std::string one = AppleRecord(base::ListValue());
+  for (const std::string& out : {
+           std::string(R"([{"status":"running","configuration":{)"
+                       R"("publishedPorts":[]}}])"),
+           std::string(R"([{"status":"running"}])"),
+           std::string("[]"),
+           base::StrCat({"[", one.substr(1, one.size() - 2), ",",
+                         one.substr(1, one.size() - 2), "]"}),
+           std::string("not json"),
+       }) {
+    FakeCli cli(ContainerTool::kAppleContainer, {Exited(0, out)});
+    EXPECT_EQ(ManagedContainerDataMount(cli, "magician", notes_),
+              DataMountCheck::kUnknown)
+        << out;
+  }
+}
+
+// C1, 3 Dec 06:10: a share with a mismatched mount is refused, and one
+// whose mount cannot be read too; each with a fixed text that carries
+// nothing of the output.
+TEST_F(MagicanDataMountTest, AShareWithAMismatchedMountIsRefused) {
+  FakeCli same(ContainerTool::kDocker,
+               {Exited(0, DockerMounts("bind", real_notes_.value()))});
+  EXPECT_EQ(ShareDataMountRefusal(same, "magician", notes_), std::nullopt);
+
+  FakeCli moved(ContainerTool::kDocker,
+                {Exited(0, DockerMounts("bind", real_other_.value()))});
+  EXPECT_EQ(ShareDataMountRefusal(moved, "magician", notes_),
+            kShareDataMountRefusalText);
+
+  base::ListValue other;
+  other.Append(AppleMount(real_other_.value(), "/data"));
+  FakeCli apple(ContainerTool::kAppleContainer,
+                {Exited(0, AppleRecord(std::move(other)))});
+  EXPECT_EQ(ShareDataMountRefusal(apple, "magician", notes_),
+            kShareDataMountRefusalText);
+
+  FakeCli unreadable(ContainerTool::kAppleContainer,
+                     {Exited(0, R"([{"status":"running"}])")});
+  EXPECT_EQ(ShareDataMountRefusal(unreadable, "magician", notes_),
+            kShareDataMountRefusalText);
+  FakeCli gone(ContainerTool::kDocker, {Exited(1)});
+  EXPECT_EQ(ShareDataMountRefusal(gone, "magician", notes_),
+            kShareDataMountRefusalText);
 }
 
 }  // namespace

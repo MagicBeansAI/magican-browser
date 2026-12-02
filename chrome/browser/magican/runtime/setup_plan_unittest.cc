@@ -24,7 +24,8 @@ namespace magican::runtime {
 namespace {
 
 base::Value Json(std::string_view json) {
-  std::optional<base::Value> value = base::JSONReader::Read(json);
+  std::optional<base::Value> value =
+      base::JSONReader::Read(json, base::JSON_PARSE_RFC);
   CHECK(value);
   return std::move(*value);
 }

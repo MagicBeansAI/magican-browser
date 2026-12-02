@@ -9,6 +9,7 @@
 #include <stdint.h>
 #include <sys/stat.h>
 #include <time.h>
+#include <unistd.h>
 
 #include <algorithm>
 #include <array>
@@ -23,6 +24,7 @@
 #include "base/containers/span.h"
 #include "base/environment.h"
 #include "base/files/file.h"
+#include "base/files/file_enumerator.h"
 #include "base/files/file_util.h"
 #include "base/files/scoped_file.h"
 #include "base/posix/eintr_wrapper.h"
@@ -447,19 +449,23 @@ struct EnvEntry {
   // does. dotenvy fails such an entry and sets nothing of it
   // (iter.rs:136-141). Only the last entry can be.
   bool complete = true;
+  // Where the entry's second physical line starts in the text read, or 0
+  // for an entry of one line.
+  size_t second_line_at = 0;
 };
 
-// The file's entries, as dotenvy reads it: a leading UTF-8 byte order mark
-// is skipped (iter.rs:58-66), a comment line is one entry whatever quotes it
+// The entries of `content` from offset `from`, which starts a line, as
+// dotenvy reads them: a UTF-8 byte order mark at the start of `content` is
+// skipped (iter.rs:58-66), a comment line is one entry whatever quotes it
 // holds, and a line that begins inside an open quote belongs to the entry
 // before it, so it is never read as a key.
-std::vector<EnvEntry> EnvEntries(std::string_view content) {
+std::vector<EnvEntry> EnvEntriesFrom(std::string_view content, size_t from) {
   constexpr std::string_view kByteOrderMark = "\xEF\xBB\xBF";
   std::vector<EnvEntry> entries;
   QuoteState state = QuoteState::kComplete;
   // Where the current entry's text starts in `content`.
-  size_t start = 0;
-  size_t next = 0;
+  size_t start = from;
+  size_t next = from;
   while (next < content.size()) {
     size_t read_start = next;
     const size_t end = content.find('\n', read_start);
@@ -478,6 +484,9 @@ std::vector<EnvEntry> EnvEntries(std::string_view content) {
       read_start += kByteOrderMark.size();
     }
     if (state != QuoteState::kComplete) {
+      if (entries.back().lines.size() == 1) {
+        entries.back().second_line_at = read_start;
+      }
       entries.back().lines.push_back(line);
     } else {
       entries.emplace_back();
@@ -505,6 +514,11 @@ std::vector<EnvEntry> EnvEntries(std::string_view content) {
     entry.complete = state == QuoteState::kComplete;
   }
   return entries;
+}
+
+// The file's entries.
+std::vector<EnvEntry> EnvEntries(std::string_view content) {
+  return EnvEntriesFrom(content, 0);
 }
 
 // char::is_alphanumeric: the Alphabetic property, or a number (Nd, Nl,
@@ -925,6 +939,60 @@ base::expected<EnvFileState, std::string> ReadEnvFileLossy(
   return state;
 }
 
+// Whether `name` is one ReplaceEnvFileIfUnchanged's temporary file for
+// `path` can have: CreateAndOpenTemporaryFileInDir's template for a name
+// prefix (GetTempTemplate, file_util_posix.cc), FormatTemporaryFileName of
+// "<base name>.XXXXXX", hidden, with mkstemp's six letters or digits for
+// the Xs. For `/r/.env` that is `.<BaseBundleID>..env.` and six of them.
+bool IsEnvTemporaryFileName(std::string_view name, const base::FilePath& path) {
+  constexpr size_t kRandom = 6;
+  const std::string pattern =
+      base::FormatTemporaryFileName(
+          base::StrCat({path.BaseName().value(), ".XXXXXX"}), /*hidden=*/true)
+          .value();
+  return name.size() == pattern.size() &&
+         name.substr(0, name.size() - kRandom) ==
+             std::string_view(pattern).substr(0, pattern.size() - kRandom) &&
+         std::ranges::all_of(name.substr(name.size() - kRandom), [](char ch) {
+           return base::IsAsciiAlphaNumeric(ch);
+         });
+}
+
+// X3 x3fix-eacces r1 m3: the temporary files a save of `path` left beside
+// it when the browser died between the write and the rename, or when its
+// DeleteFile failed. They hold the keys the file held then, so a key the
+// user later removes or rotates would outlive the edit. A save runs under
+// the per-user lifecycle lease, so no other save is writing one: each is a
+// leftover, whatever its age. Only a regular file of this user with exactly
+// that name goes, unlinked through the folder's descriptor; a link is never
+// followed, and the file itself and every other name are left alone. A
+// failure leaves the file to the next save.
+void RemoveStaleEnvTemporaryFiles(const base::FilePath& path) {
+  const base::FilePath parent = path.DirName();
+  const base::ScopedFD dir(HANDLE_EINTR(
+      open(parent.value().c_str(), O_RDONLY | O_DIRECTORY | O_CLOEXEC)));
+  if (!dir.is_valid()) {
+    return;
+  }
+  // The names only: nothing is stat()ed through a link.
+  base::FileEnumerator entries(parent, /*recursive=*/false,
+                               base::FileEnumerator::NAMES_ONLY);
+  for (base::FilePath entry = entries.Next(); !entry.empty();
+       entry = entries.Next()) {
+    const std::string name = entry.BaseName().value();
+    if (name == path.BaseName().value() ||
+        !IsEnvTemporaryFileName(name, path)) {
+      continue;
+    }
+    struct stat info = {};
+    if (fstatat(dir.get(), name.c_str(), &info, AT_SYMLINK_NOFOLLOW) != 0 ||
+        !S_ISREG(info.st_mode) || info.st_uid != geteuid()) {
+      continue;
+    }
+    std::ignore = unlinkat(dir.get(), name.c_str(), 0);
+  }
+}
+
 // write_env_file_atomically (env_file.rs:242-253) with a compare-and-swap
 // (X3 s6 r1 I2): the parent made, then the new content written to a
 // temporary file beside the file, then, right before that file is renamed
@@ -933,10 +1001,11 @@ base::expected<EnvFileState, std::string> ReadEnvFileLossy(
 // Magican Desktop or another browser may have saved it in between, and
 // that edit must not be lost. An existing file's permissions are kept; a
 // new one is the temporary file's 0600. The temporary file never outlives
-// the call. `before_check` runs right before the second read (a test
-// seam). A writer that changes the file after that read, and before the
-// rename, is not seen: nothing short of a lock every writer takes closes
-// that last window.
+// the call, unless the browser dies first; the next save then removes it
+// (RemoveStaleEnvTemporaryFiles). `before_check` runs right before the
+// second read (a test seam). A writer that changes the file after that
+// read, and before the rename, is not seen: nothing short of a lock every
+// writer takes closes that last window.
 base::expected<void, std::string> ReplaceEnvFileIfUnchanged(
     const base::FilePath& path,
     std::string_view content,
@@ -1010,6 +1079,8 @@ base::expected<base::DictValue, std::string> SaveEnvValueChecked(
   if (!read.has_value()) {
     return base::unexpected(read.error());
   }
+  // A path the read accepts: no `..`, and a regular file or nothing.
+  RemoveStaleEnvTemporaryFiles(file.path);
   // The page's snapshot is out of date: the file changed after the page
   // read it, perhaps the very key it saves.
   if (edit.version &&
@@ -1160,19 +1231,34 @@ std::string UpdateEnvContent(std::string_view content,
                              std::optional<std::string_view> value) {
   std::vector<std::string> lines;
   bool updated = false;
-  for (const EnvEntry& entry : EnvEntries(content)) {
-    // An entry of `key` goes as a whole, every line of it, whether or not
-    // dotenvy reads its value; one the file ends inside too, as it is that
-    // key's (failed) value. Its key is the one parse_line reads.
-    if (ParseDotenvLine(entry.text).key == key) {
-      if (value && !updated) {
-        lines.push_back(RenderEnvAssignment(key, *value));
-        updated = true;
+  // Where the entries still to edit start in `content`.
+  size_t from = 0;
+  bool reread = true;
+  while (reread) {
+    reread = false;
+    for (const EnvEntry& entry : EnvEntriesFrom(content, from)) {
+      // An entry of `key` goes as a whole, every line of it, whether or not
+      // dotenvy reads its value. Its key is the one parse_line reads.
+      if (ParseDotenvLine(entry.text).key == key) {
+        if (value && !updated) {
+          lines.push_back(RenderEnvAssignment(key, *value));
+          updated = true;
+        }
+        // Of one the file ends inside, only the first line goes (X3
+        // x3fix-eacces r1 m6): the lines its open quote swallowed may hold
+        // other keys the user typed. They are kept as every other line is,
+        // and read again as entries of their own, as dotenvy will read them
+        // once the first line is replaced or gone. Only the last entry can
+        // be open, so nothing follows it here.
+        if (!entry.complete && entry.second_line_at > from) {
+          from = entry.second_line_at;
+          reread = true;
+        }
+        continue;
       }
-      continue;
-    }
-    for (std::string_view line : entry.lines) {
-      lines.emplace_back(line);
+      for (std::string_view line : entry.lines) {
+        lines.emplace_back(line);
+      }
     }
   }
   if (value && !updated) {

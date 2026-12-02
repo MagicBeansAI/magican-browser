@@ -758,6 +758,31 @@ ContainerStartResult RecreateContainer(ContainerCli& cli,
   return recreate;
 }
 
+ContainerStartResult RecreateContainerReadingKeys(
+    ContainerCli& cli,
+    ContainerCreateHost& host,
+    PortOps& ports,
+    const RuntimeConfig& config,
+    const ContainerCreateConfig& create,
+    base::FunctionRef<base::expected<ContainerApiKeys, std::string>()>
+        read_keys) {
+  ContainerStartResult refused;
+  // RecreateContainer's check, before the keys are read (X3 x3fix-eacces
+  // r1 m1). RecreateContainer runs it again right before its stage, as
+  // always: the read takes time.
+  if (const std::optional<uint16_t> unknown =
+          ports.FirstUnknown(ContainerPublishes(config))) {
+    refused.result = base::unexpected(CantCheckPortError(*unknown));
+    return refused;
+  }
+  base::expected<ContainerApiKeys, std::string> keys = read_keys();
+  if (!keys.has_value()) {
+    refused.result = base::unexpected(std::move(keys.error()));
+    return refused;
+  }
+  return RecreateContainer(cli, host, ports, config, create, *keys);
+}
+
 base::FilePath ManagedContainerDataDir(const RuntimeConfig& config,
                                        const base::FilePath& home) {
   std::unique_ptr<base::Environment> env = base::Environment::Create();
@@ -801,20 +826,13 @@ ContainerStartResult RecreateManagedContainer(ContainerCli& cli,
                                               const base::FilePath& program,
                                               const RuntimeConfig& config,
                                               const base::FilePath& home) {
-  base::expected<ContainerApiKeys, std::string> keys =
-      ContainerCreateKeyAccess::ReadManaged(home);
-  if (!keys.has_value()) {
-    ContainerStartResult refused;
-    refused.result = base::unexpected(std::move(keys.error()));
-    return refused;
-  }
   SystemContainerCreateHost host(program, InstallPrefix(home),
                                  SupportDirectory(home));
   SystemPortOps ports;
-  return RecreateContainer(
+  return RecreateContainerReadingKeys(
       cli, host, ports, config,
       ContainerCreateConfigFor(config, ManagedContainerDataDir(config, home)),
-      *keys);
+      [&home] { return ContainerCreateKeyAccess::ReadManaged(home); });
 }
 
 base::expected<base::FilePath, std::string> InstallContainerRuntime(

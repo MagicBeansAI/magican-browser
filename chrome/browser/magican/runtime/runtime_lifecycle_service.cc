@@ -375,6 +375,15 @@ Reply RunContainerCommand(LifecycleCommand command, const RuntimeFacts& facts) {
       // read's bearer goes to 127.0.0.1 only when our container answers
       // there (C2 re-check N-5).
       if (config.expose_lan) {
+        // The recreate mounts magician.toml's folder: the running server
+        // must already mount it, before the owner read or any bearer, or a
+        // Tauri Settings move would share the new folder on the old
+        // server's owner read (C1, 3 Dec 06:10, S-10).
+        if (std::optional<std::string> refusal = ShareDataMountRefusal(
+                cli, config.container_name,
+                ManagedContainerDataDir(config, home))) {
+          return Reply(base::unexpected(std::move(*refusal)));
+        }
         SystemPortOps ports;
         if (std::optional<std::string> refusal =
                 OwnerReadLoopbackRefusal(cli, config, ports)) {
@@ -450,6 +459,10 @@ Reply RestartWithNewConfigNow(const DesktopConfig& config) {
   // 3 Dec). Not when the data folder changes: a new folder is a new,
   // ownerless server, so sharing is reset to off below instead (C1, 3 Dec,
   // C2 re-check N-1). The read runs outside the lock (N-6).
+  // Tauri recreates whenever it holds a container runtime (:1871-1928),
+  // native install or not: HasContainerRuntime, the rule activation and
+  // check_for_updates use (self r1 m1), on the configuration read before
+  // the save, as Tauri picked its runtime at launch (main.rs:860-890).
   const bool recreates = HasContainerRuntime(
       facts.config, facts.config_file_exists, facts.env_manage);
   // Effective data folders, not raw roots: an empty root is the default
@@ -466,6 +479,13 @@ Reply RestartWithNewConfigNow(const DesktopConfig& config) {
   if (keeps_sharing && recreates) {
     const ContainerTool tool = DetectContainerTool();
     SystemContainerCli cli(tool, ResolveToolProgram(tool));
+    // The running server must mount the folder that stays shared, before
+    // any owner read or bearer (C1, 3 Dec 06:10, S-10). There is no running
+    // inspect here: a missing container reads as unknown and is refused.
+    if (std::optional<std::string> refusal = ShareDataMountRefusal(
+            cli, facts.config.container_name, data_folder(moved_to))) {
+      return Reply(base::unexpected(std::move(*refusal)));
+    }
     SystemPortOps ports;
     if (std::optional<std::string> refusal =
             OwnerReadLoopbackRefusal(cli, facts.config, ports)) {
@@ -510,11 +530,25 @@ Reply RestartWithNewConfigNow(const DesktopConfig& config) {
       }
       document = std::move(*off);
     }
+    // Parsed after the reset: the probe and the recreate below use the
+    // configuration that is saved.
+    next_config = ParseRuntimeConfig(document);
     // The file turned sharing on after the owner read was skipped (setup,
     // under this same lock, in between): refused, nothing saved (N-6).
-    if (ParseRuntimeConfig(document).expose_lan && recreates &&
-        !owner_checked) {
+    if (next_config.expose_lan && recreates && !owner_checked) {
       return Reply(base::unexpected(std::string(kLanRestartNeedsOwnerText)));
+    }
+    // A port of the new configuration the probe cannot check (C1, 3 Dec
+    // 00:05) would make the recreate below refuse after the save: it is
+    // refused before magician.toml is saved, with the recreate's text, so
+    // nothing changes (X3 x3fix-eacces r1 m1). No settle: the container
+    // may hold the ports.
+    if (recreates) {
+      SystemPortOps ports;
+      if (const std::optional<uint16_t> unknown =
+              ports.FirstUnknown(ContainerPublishes(next_config))) {
+        return Reply(base::unexpected(CantCheckPortError(*unknown)));
+      }
     }
     const base::expected<settings::DocumentResult, settings::DocumentError>
         saved = settings::SetDocumentLocked(path, document,
@@ -523,7 +557,6 @@ Reply RestartWithNewConfigNow(const DesktopConfig& config) {
       return SaveFailure(saved.error());
     }
     engine_changed = EngineChangedBetween(*current, document);
-    next_config = ParseRuntimeConfig(document);
     next_engine = EngineBaseUrl(next_config);
   }
   // Only the completion fields of onboarding.json (C1 Q5; :1235-1237).
@@ -534,10 +567,6 @@ Reply RestartWithNewConfigNow(const DesktopConfig& config) {
       return Reply(base::unexpected(std::move(marked.error())));
     }
   }
-  // Tauri recreates whenever it holds a container runtime (:1871-1928),
-  // native install or not: HasContainerRuntime, the rule activation and
-  // check_for_updates use (self r1 m1), on the configuration read before
-  // the save, as Tauri picked its runtime at launch (main.rs:860-890).
   if (recreates) {
     // recreate_container_inner (:1252, :1871-1928) with the saved
     // configuration, after the save as in Tauri (P2-02 slice 4b): the whole
@@ -664,13 +693,25 @@ Reply RunCommand(LifecycleCommand command, PortConflicts to_free) {
     // free_ports (commands.rs:1634-1653), with the D6 list. The managed
     // container is asked first: while it runs, or when it cannot be named
     // or asked, nothing is signalled (self c1-1530 r1 I1, X3 P2-02 r5).
-    const ContainerTool tool = DetectContainerTool();
-    const base::FilePath program = ResolveToolProgram(tool);
-    SystemContainerCli cli(tool, program);
+    // Every container CLI that resolves is asked, not only the detected
+    // runtime's (C1, 3 Dec 03:30; self x3fix-eacces r1 m5).
+    const base::FilePath docker_program =
+        ResolveGateProgram(ContainerTool::kDocker, facts.home);
+    const base::FilePath apple_program =
+        ResolveGateProgram(ContainerTool::kAppleContainer, facts.home);
+    SystemContainerCli docker(ContainerTool::kDocker, docker_program);
+    SystemContainerCli apple(ContainerTool::kAppleContainer, apple_program);
+    std::vector<ContainerCli*> clis;
+    if (!docker_program.empty()) {
+      clis.push_back(&docker);
+    }
+    if (!apple_program.empty()) {
+      clis.push_back(&apple);
+    }
     SystemPortOps ports;
     base::expected<std::vector<uint16_t>, std::string> still_blocked =
-        FreePortsUnlessContainerRuns(
-            facts, tool, program.empty() ? nullptr : &cli, ports, to_free);
+        FreePortsUnlessContainerRuns(facts, DetectContainerTool(), clis, ports,
+                                     to_free);
     if (!still_blocked.has_value()) {
       return Reply(base::unexpected(std::move(still_blocked.error())));
     }
