@@ -111,8 +111,10 @@ base::FilePath SocketPath(const base::CommandLine& command_line) {
 #if BUILDFLAG(IS_LINUX)
 // The supervisor's control channel kControlFdSwitch names, or an invalid fd.
 // It is taken only when it looks inherited and right: a connected unix
-// stream socket without close-on-exec, so a wrong number never takes one of
-// the browser's own descriptors.
+// stream socket without close-on-exec. That screens out most of the
+// browser's own descriptors, not all (some socket pairs lack close-on-exec);
+// only the supervisor passes the switch, always as fd 3, read before the
+// browser opens much of anything else.
 base::ScopedFD TakeSupervisorChannel(const base::CommandLine& line) {
   int fd = -1;
   if (!base::StringToInt(line.GetSwitchValueASCII(kControlFdSwitch), &fd) ||
@@ -241,6 +243,8 @@ void MaybeStartFromCommandLine() {
           std::move(supervisor_channel), base::BindOnce([] {
             LOG(ERROR) << "magican automation: the supervisor's control "
                           "channel closed; exiting";
+            // A page's beforeunload can stall this on a headless browser;
+            // the supervisor's TERM-then-KILL fallback bounds that.
             chrome::AttemptExit();
           }))) {
     LOG(ERROR) << "magican automation: the supervisor's control channel "

@@ -17,7 +17,7 @@ Design: `plans/work/out/design-C2-p5-headless-shell.md` (approved by C1, 3 Dec 1
 5. `plans/work/linux-headless/stage.sh out/LinuxHeadless /tmp/magican-browser-stage`
 6. Runtime library list for the image: `chrome/installer/linux/debian/calculate_package_deps.py` on the staged binary (not a hand-kept list).
 7. Image smoke, in a container started with the derived profile, from an image built with `--build-context magican_browser=<stage>` and `--build-arg MAGICIAN_BWRAP_SETUID=0`, both as the `magician` user:
-   - **one jail start must succeed:** `bwrap --unshare-all --die-with-parent --ro-bind / / --proc /proc --dev /dev true` exits 0;
+   - **one jail start must succeed:** `bwrap --unshare-all --die-with-parent --ro-bind / / --proc /proc --dev /dev true` exits 0 (with the `docker run` options in "Sandbox");
    - **one browser start must succeed with its sandbox on:** `/opt/magican-browser/magican-browser --headless --dump-dom about:blank` prints a document and the log has no "No usable sandbox".
    Then start Magician with `MAGICIAN_NATIVE_AUTOMATION=1 MAGICIAN_HEADLESS_BROWSER=1` and confirm the supervisor installs (no WARN) and agent-browser's hello advertises Quiet input.
 
@@ -32,6 +32,14 @@ Magician's `Dockerfile` takes the staged tree as the named build context `magica
 
 ## Sandbox (never `--no-sandbox`)
 - **In a container:** the user-namespace sandbox. Run with the profile from `make-seccomp-profile.sh`, and build the image with `--build-arg MAGICIAN_BWRAP_SETUID=0`: Magician's bubblewrap boxes must run **non-setuid, on user namespaces**, because setuid bubblewrap in a container without `CAP_SYS_ADMIN` can't create its mount namespace (Magician's headless gate tests a box at startup and stays off if none starts). The host must allow unprivileged user namespaces (Debian: `kernel.unprivileged_userns_clone=1`; Ubuntu 23.10+: an AppArmor rule permitting `userns` for the container, since `kernel.apparmor_restrict_unprivileged_userns=1` blocks it by default).
+  - Two more Docker defaults stop bubblewrap even with that profile: the default AppArmor profile (`docker-default`, on Debian and Ubuntu hosts) has `deny mount,`, and Docker's masked `/proc` (read-only `/proc/sys`, hidden files) makes the kernel refuse a fresh `/proc` mount from an unprivileged user namespace, so `--proc /proc` fails. Run the container with:
+    ```
+    docker run --security-opt seccomp=magican-seccomp.json \
+      --security-opt apparmor=unconfined \
+      --security-opt systempaths=unconfined ...
+    ```
+    (or an AppArmor profile of your own that allows `mount`, `umount` and `pivot_root`, instead of `unconfined`). Chromium's own sandbox doesn't need these (it only chroots), but Magician's headless gate tests one bubblewrap box at startup and stays off until one starts.
+  - **Accepted exposure:** these settings, and the profile's container-wide `clone`/`unshare`/`mount`, let any process in the container make user namespaces and mount inside them. The host's real mounts and `/proc/sys` stay out of reach (no capability in the initial namespace), but the kernel's user-namespace code is reachable from the container. That is the price of sandboxing without `CAP_SYS_ADMIN`; keep the host kernel patched.
 - **On a VM or bare metal (systemd service, no container):** the SUID helper `chrome-sandbox` (root, 4755) works when user namespaces are off. Inside a container without `CAP_SYS_ADMIN` it cannot create its namespaces, so it is not the container answer.
 - The sandbox also calls `chroot`, which the default profile allows only with `CAP_SYS_CHROOT`. Docker grants it by default; keep it if you `--cap-drop` others.
 - If neither works, Chrome itself refuses to start ("No usable sandbox!"). The supervisor then reports the engine unavailable and the chain stays on CloakBrowser.
