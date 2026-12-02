@@ -1,0 +1,470 @@
+// Copyright 2026 The Chromium Authors
+// Use of this source code is governed by a BSD-style license that can be
+// found in the LICENSE file.
+
+#include "chrome/browser/magican/runtime/uninstall_runner.h"
+
+#include <map>
+#include <optional>
+#include <set>
+#include <string>
+#include <string_view>
+#include <vector>
+
+#include "base/files/file_path.h"
+#include "base/files/file_util.h"
+#include "base/files/scoped_temp_dir.h"
+#include "base/strings/strcat.h"
+#include "base/strings/string_util.h"
+#include "chrome/browser/magican/runtime/native_service.h"
+#include "chrome/browser/magican/runtime/runtime_paths.h"
+#include "chrome/browser/magican/runtime/setup_records.h"
+#include "testing/gtest/include/gtest/gtest.h"
+
+namespace magican::runtime {
+namespace {
+
+using Args = std::vector<std::string>;
+
+constexpr uid_t kUid = 501;
+constexpr char kDash[] = " — ";
+constexpr char kBrew[] = "/opt/homebrew/bin/brew";
+constexpr char kColima[] = "/opt/homebrew/bin/colima";
+
+// Answers every launchctl call with success, unless its verb fails.
+class FakeLaunchctl : public LaunchctlRunner {
+ public:
+  FakeLaunchctl();
+  ~FakeLaunchctl() override;
+
+  LaunchctlResult Run(const Args& args) override {
+    calls.push_back(args);
+    const auto failure = failing.find(args.empty() ? "" : args.front());
+    if (failure != failing.end()) {
+      return {false, failure->second};
+    }
+    return {true, ""};
+  }
+
+  std::vector<Args> calls;
+  std::map<std::string, std::string> failing;
+};
+FakeLaunchctl::FakeLaunchctl() = default;
+FakeLaunchctl::~FakeLaunchctl() = default;
+
+class FakeCli : public ContainerCli {
+ public:
+  FakeCli();
+  ~FakeCli() override;
+
+  ContainerTool tool() const override { return ContainerTool::kDocker; }
+  ToolResult Run(const Args& args, base::TimeDelta timeout) override {
+    calls.push_back(args);
+    ToolResult result;
+    result.launched = true;
+    result.exit_code = succeed ? 0 : 1;
+    return result;
+  }
+
+  std::vector<Args> calls;
+  bool succeed = true;
+};
+FakeCli::FakeCli() = default;
+FakeCli::~FakeCli() = default;
+
+class FakeTools : public HostTools {
+ public:
+  FakeTools();
+  ~FakeTools() override;
+
+  bool IsFile(const base::FilePath& path) override {
+    return files.contains(path.value());
+  }
+  bool IsExecutable(const base::FilePath& path) override {
+    return files.contains(path.value());
+  }
+  std::optional<std::string> PathEnv() override { return std::nullopt; }
+  ToolResult InstallFormula(const base::FilePath& brew,
+                            std::string_view formula) override {
+    ADD_FAILURE() << "uninstall installs nothing";
+    return ToolResult();
+  }
+
+  std::set<std::string> files;
+};
+FakeTools::FakeTools() = default;
+FakeTools::~FakeTools() = default;
+
+ToolResult Exited(int code, std::string err = std::string()) {
+  ToolResult result;
+  result.launched = true;
+  result.exit_code = code;
+  result.err = std::move(err);
+  return result;
+}
+
+class FakeHost : public UninstallHost {
+ public:
+  FakeHost();
+  ~FakeHost() override;
+
+  ContainerCli* ContainerRuntime() override {
+    return has_runtime ? &cli : nullptr;
+  }
+  base::FilePath ToolProgram(ContainerTool tool) override {
+    return base::FilePath(tool == ContainerTool::kDocker
+                              ? "/usr/local/bin/docker"
+                              : "/usr/local/bin/container");
+  }
+  ToolResult Run(const base::FilePath& program,
+                 const Args& args,
+                 base::TimeDelta timeout) override {
+    Args call = {program.value()};
+    call.insert(call.end(), args.begin(), args.end());
+    runs.push_back(call);
+    const auto answer = answers.find(program.value());
+    return answer == answers.end() ? Exited(0) : answer->second;
+  }
+  LaunchctlRunner& Launchctl() override { return launchctl; }
+  HostTools& Tools() override { return tools; }
+  ToolResult RunAdminScript(const std::string& script) override {
+    admin_scripts.push_back(script);
+    return admin;
+  }
+
+  bool has_runtime = true;
+  FakeCli cli;
+  FakeLaunchctl launchctl;
+  FakeTools tools;
+  std::vector<Args> runs;
+  std::map<std::string, ToolResult> answers;
+  std::vector<std::string> admin_scripts;
+  ToolResult admin = Exited(0);
+};
+FakeHost::FakeHost() = default;
+FakeHost::~FakeHost() = default;
+
+// A home on disk with the support folder's protected run/ and a data
+// folder, and the context uninstall would resolve for it.
+class MagicanUninstallRunnerTest : public testing::Test {
+ protected:
+  void SetUp() override {
+    ASSERT_TRUE(home_dir_.CreateUniqueTempDir());
+    ASSERT_TRUE(outside_dir_.CreateUniqueTempDir());
+    home_ = base::MakeAbsoluteFilePath(home_dir_.GetPath());
+    outside_ = base::MakeAbsoluteFilePath(outside_dir_.GetPath());
+    support_ = SupportDirectory(home_);
+    notes_ = home_.Append("MagicianNotes");
+    Write(support_.Append("run").Append("runtime-lifecycle.owner"), "browser");
+    Write(support_.Append("run").Append("settings.sock"), "");
+    Write(notes_.Append("magician-config.yaml"), "config");
+    Write(notes_.Append("run").Append("host-gateway.owner"), "browser");
+    context_.manifest = InstallManifestPath(home_);
+    context_.install_prefix = home_.Append(".magician");
+    context_.service_plist = LaunchAgentPlistPath(home_);
+    context_.legacy_plist = LegacyLaunchAgentPlistPath(home_);
+    context_.quit_marker = support_.Append("desktop-app.quit");
+    context_.roots = UninstallRootsFor(home_, support_, base::FilePath());
+    context_.uid = kUid;
+    host_.tools.files = {kBrew, kColima};
+  }
+
+  void Write(const base::FilePath& path, std::string_view contents) {
+    ASSERT_TRUE(base::CreateDirectory(path.DirName()));
+    ASSERT_TRUE(base::WriteFile(path, contents));
+  }
+
+  void WriteManifest(const InstallManifest& manifest) {
+    ASSERT_TRUE(WriteInstallManifest(context_.manifest, manifest).has_value());
+  }
+
+  InstallManifest ContainerManifest() {
+    InstallManifest manifest = ContainerInstallManifest(
+        "2026-12-02T00:00:00Z", "Docker", "ghcr.io/o/app:latest", "magician",
+        PreExistingState{false, false, false, false},
+        /*homebrew_available=*/true, notes_);
+    manifest.installed_by_us.launch_agent = true;
+    return manifest;
+  }
+
+  InstallManifest NativeManifest(bool service_ours) {
+    return NativeInstallManifest(
+        "2026-12-02T00:00:00Z", context_.install_prefix, "0.1.92",
+        PreExistingState{true, true, false, !service_ours}, notes_);
+  }
+
+  void WriteServicePlist() {
+    Write(context_.service_plist,
+          RenderMacosService(context_.install_prefix, notes_, {},
+                             "/usr/bin:/bin"));
+  }
+
+  std::string Run(std::string_view mode) {
+    const base::expected<std::string, std::string> result =
+        RunUninstall(mode, context_, host_);
+    EXPECT_TRUE(result.has_value()) << result.error();
+    return result.value_or(std::string());
+  }
+
+  bool StillProtected() {
+    return base::PathExists(
+               support_.Append("run").Append("runtime-lifecycle.owner")) &&
+           base::PathExists(support_.Append("run").Append("settings.sock")) &&
+           base::PathExists(notes_.Append("run").Append("host-gateway.owner"));
+  }
+
+  base::ScopedTempDir home_dir_;
+  base::ScopedTempDir outside_dir_;
+  base::FilePath home_;
+  base::FilePath outside_;
+  base::FilePath support_;
+  base::FilePath notes_;
+  UninstallContext context_;
+  FakeHost host_;
+};
+
+TEST_F(MagicanUninstallRunnerTest, NoManifestOrAnUnknownModeIsAnError) {
+  EXPECT_EQ(RunUninstall(kUninstallToolsAndData, context_, host_).error(),
+            base::StrCat(
+                {"No install manifest found", kDash, "nothing to uninstall."}));
+  Write(context_.manifest, "{not json");
+  EXPECT_FALSE(RunUninstall(kUninstallOnlyData, context_, host_).has_value());
+  WriteManifest(ContainerManifest());
+  EXPECT_EQ(RunUninstall("everything", context_, host_).error(),
+            "Unknown cleanup mode \"everything\". Expected: tools-and-data, "
+            "only-tools, only-data");
+  EXPECT_TRUE(host_.cli.calls.empty());
+  EXPECT_TRUE(base::PathExists(notes_.Append("magician-config.yaml")));
+}
+
+// tools-and-data for a container install Desktop made, step for step.
+TEST_F(MagicanUninstallRunnerTest, ToolsAndDataForTheManagedContainer) {
+  WriteManifest(ContainerManifest());
+  Write(context_.legacy_plist, "<plist/>");
+  Write(context_.quit_marker, "quit-from=tray-menu");
+  const std::string summary = Run(kUninstallToolsAndData);
+
+  EXPECT_EQ(host_.cli.calls,
+            (std::vector<Args>{{"stop", "magician"}, {"rm", "magician"}}));
+  EXPECT_EQ(host_.runs, (std::vector<Args>{{"/usr/local/bin/docker", "rmi",
+                                            "ghcr.io/o/app:latest"},
+                                           {kColima, "stop"}}));
+  EXPECT_EQ(host_.launchctl.calls,
+            (std::vector<Args>{{"unload", context_.legacy_plist.value()}}));
+  ASSERT_EQ(host_.admin_scripts.size(), 1u);
+  EXPECT_EQ(host_.admin_scripts[0],
+            "do shell script \"/opt/homebrew/bin/brew uninstall colima "
+            "docker\" with administrator privileges with prompt \"Magican "
+            "needs to uninstall Colima and Docker\"");
+  EXPECT_EQ(
+      summary,
+      base::JoinString(
+          {"Stopped container \"magician\".", "Removed container \"magician\".",
+           "Removed container image \"ghcr.io/o/app:latest\".",
+           "Removed macOS launch agent.",
+           "Uninstalled Colima + Docker CLI via Homebrew.",
+           "Homebrew was installed by Magician but has NOT been removed "
+           "(other apps may depend on it). To remove it manually, run: "
+           "/bin/bash -c \"$(curl -fsSL "
+           "https://raw.githubusercontent.com/Homebrew/install/HEAD/"
+           "uninstall.sh)\"",
+           base::StrCat({"Removed the desktop clean-quit marker ",
+                         context_.quit_marker.value(), "."}),
+           base::StrCat({"Removed data directory \"", notes_.value(),
+                         "\", except 1 protected item."}),
+           "Removed install manifest."},
+          "\n"));
+  EXPECT_FALSE(base::PathExists(context_.legacy_plist));
+  EXPECT_FALSE(base::PathExists(context_.quit_marker));
+  EXPECT_FALSE(base::PathExists(notes_.Append("magician-config.yaml")));
+  EXPECT_FALSE(base::PathExists(context_.manifest));
+  EXPECT_TRUE(StillProtected());
+}
+
+// only-tools keeps the data folder and the manifest (cleanup.rs:59-65).
+TEST_F(MagicanUninstallRunnerTest, OnlyToolsKeepsTheDataAndTheManifest) {
+  InstallManifest manifest = ContainerManifest();
+  manifest.installed_by_us.launch_agent = false;
+  manifest.installed_by_us.homebrew = false;
+  manifest.installed_by_us.container_runtime = "apple-container";
+  WriteManifest(manifest);
+  host_.has_runtime = false;
+  host_.answers["/usr/local/bin/docker"] = Exited(1, "no docker");
+  host_.answers["/usr/local/bin/container"] =
+      Exited(1, "Error: image not found\nmore detail");
+  const std::string summary = Run(kUninstallOnlyTools);
+  EXPECT_EQ(summary, base::JoinString(
+                         {base::StrCat({"No container runtime available", kDash,
+                                        "skipping container removal."}),
+                          base::StrCat({"Warning: could not remove image "
+                                        "\"ghcr.io/o/app:latest\"",
+                                        kDash, "Error: image not found"}),
+                          "Uninstalled Apple Container CLI via Homebrew."},
+                         "\n"));
+  EXPECT_TRUE(base::PathExists(notes_.Append("magician-config.yaml")));
+  EXPECT_TRUE(base::PathExists(context_.manifest));
+  EXPECT_TRUE(StillProtected());
+}
+
+// The administrator prompt never gets a Homebrew path it cannot carry, and
+// a pre-existing runtime is left alone.
+TEST_F(MagicanUninstallRunnerTest, HomebrewUninstallIsRefusedOrSkipped) {
+  host_.tools.files.clear();
+  WriteManifest(ContainerManifest());
+  const std::string summary = Run(kUninstallOnlyTools);
+  EXPECT_TRUE(host_.admin_scripts.empty());
+  EXPECT_NE(summary.find(base::StrCat(
+                {"Warning: could not uninstall Colima/Docker", kDash,
+                 "Failed to uninstall Colima and Docker: the Homebrew path "
+                 "cannot be passed to the administrator prompt"})),
+            std::string::npos)
+      << summary;
+
+  InstallManifest present = ContainerManifest();
+  present.pre_existing.container_runtime = true;
+  WriteManifest(present);
+  EXPECT_NE(Run(kUninstallOnlyTools)
+                .find(base::StrCat({"Container runtime was pre-existing", kDash,
+                                    "left in place."})),
+            std::string::npos);
+  EXPECT_TRUE(host_.admin_scripts.empty());
+}
+
+// only-data with Desktop's own native service: stop, remove, re-seed the
+// root the service uses, start again (cleanup.rs:66-71,153-173).
+TEST_F(MagicanUninstallRunnerTest, OnlyDataReseedsAndRestartsOurService) {
+  WriteManifest(NativeManifest(/*service_ours=*/true));
+  WriteServicePlist();
+  const std::string summary = Run(kUninstallOnlyData);
+  EXPECT_EQ(summary,
+            base::JoinString(
+                {"Stopped the native backend before removing its data.",
+                 base::StrCat({"Removed data directory \"", notes_.value(),
+                               "\", except 1 protected item."}),
+                 base::StrCat({"Re-seeded ", notes_.value(),
+                               " and started the native backend again."})},
+                "\n"));
+  EXPECT_EQ(
+      host_.launchctl.calls,
+      (std::vector<Args>{DisableArgs(kUid), BootoutArgs(kUid), EnableArgs(kUid),
+                         EnableArgs(kUid), KickstartArgs(kUid, false)}));
+  EXPECT_TRUE(host_.cli.calls.empty());
+  EXPECT_FALSE(base::PathExists(notes_.Append("magician-config.yaml")));
+  EXPECT_TRUE(base::DirectoryExists(notes_.Append("logs")));
+  EXPECT_TRUE(base::PathExists(context_.service_plist));
+  EXPECT_TRUE(base::PathExists(context_.manifest));
+  EXPECT_TRUE(StillProtected());
+}
+
+// A service that predates Desktop is never touched.
+TEST_F(MagicanUninstallRunnerTest, OnlyDataLeavesAForeignServiceRunning) {
+  WriteManifest(NativeManifest(/*service_ours=*/false));
+  const std::string summary = Run(kUninstallOnlyData);
+  EXPECT_EQ(summary,
+            base::JoinString(
+                {"Warning: the native backend service existed before Desktop "
+                 "setup and was left running; its data was removed under it.",
+                 base::StrCat({"Removed data directory \"", notes_.value(),
+                               "\", except 1 protected item."})},
+                "\n"));
+  EXPECT_TRUE(host_.launchctl.calls.empty());
+}
+
+// tools-and-data for the native install: unregister, then the prefix only
+// when it is the one this browser would install to.
+TEST_F(MagicanUninstallRunnerTest, ToolsAndDataForTheNativeInstall) {
+  WriteManifest(NativeManifest(/*service_ours=*/true));
+  WriteServicePlist();
+  Write(context_.install_prefix.Append("MANIFEST.yaml"), "version: 1");
+  Write(context_.install_prefix.Append("magician.bin"), "x");
+  const std::string summary = Run(kUninstallToolsAndData);
+  EXPECT_EQ(summary,
+            base::JoinString(
+                {"Removed the native backend startup service.",
+                 base::StrCat({"Removed native backend files from ",
+                               context_.install_prefix.value(), "."}),
+                 base::StrCat({"Removed data directory \"", notes_.value(),
+                               "\", except 1 protected item."}),
+                 "Removed install manifest."},
+                "\n"));
+  EXPECT_EQ(host_.launchctl.calls,
+            (std::vector<Args>{DisableArgs(kUid), BootoutArgs(kUid),
+                               EnableArgs(kUid)}));
+  EXPECT_FALSE(base::PathExists(context_.service_plist));
+  EXPECT_FALSE(base::PathExists(context_.install_prefix));
+  EXPECT_TRUE(host_.cli.calls.empty());
+  EXPECT_TRUE(StillProtected());
+}
+
+TEST_F(MagicanUninstallRunnerTest, ANativePrefixOfAnotherIdentityIsKept) {
+  const base::FilePath other = outside_.Append("prefix");
+  Write(other.Append("MANIFEST.yaml"), "version: 1");
+  InstallManifest manifest = NativeManifest(/*service_ours=*/false);
+  manifest.installed_by_us.native_prefix = other.value();
+  WriteManifest(manifest);
+  const std::string summary = Run(kUninstallOnlyTools);
+  EXPECT_EQ(summary,
+            base::JoinString(
+                {base::StrCat({"Native backend startup service existed before "
+                               "Desktop setup",
+                               kDash, "left in place."}),
+                 base::StrCat({"REFUSED to remove native backend files at ",
+                               other.value(),
+                               " because the installation identity did not "
+                               "match."})},
+                "\n"));
+  EXPECT_TRUE(base::PathExists(other.Append("MANIFEST.yaml")));
+  EXPECT_TRUE(host_.launchctl.calls.empty());
+}
+
+// Refusals are reported, nothing refused is deleted, and the steps after
+// them still run.
+TEST_F(MagicanUninstallRunnerTest, RefusedDataFoldersAreReportedAndKept) {
+  Write(outside_.Append("data").Append("keep.txt"), "keep");
+  InstallManifest manifest = ContainerManifest();
+  manifest.installed_by_us.launch_agent = false;
+  manifest.data_dirs = {outside_.Append("data").value(), home_.value(),
+                        support_.value(), notes_.value()};
+  WriteManifest(manifest);
+  const std::string summary = Run(kUninstallOnlyData);
+  EXPECT_EQ(
+      summary,
+      base::JoinString(
+          {"Stopped container \"magician\".", "Removed container \"magician\".",
+           base::StrCat({"REFUSED to delete \"",
+                         outside_.Append("data").value(),
+                         "\" (not under home directory)."}),
+           base::StrCat({"REFUSED to delete \"", home_.value(),
+                         "\" (not under home directory)."}),
+           base::StrCat({"REFUSED to delete \"", support_.value(),
+                         "\" (Magican never deletes owner markers, locks, "
+                         "sockets or app bundles)."}),
+           base::StrCat({"Removed data directory \"", notes_.value(),
+                         "\", except 1 protected item."})},
+          "\n"));
+  EXPECT_TRUE(base::PathExists(outside_.Append("data").Append("keep.txt")));
+  EXPECT_TRUE(base::PathExists(context_.manifest));
+  EXPECT_TRUE(StillProtected());
+}
+
+// A quit-marker override aimed at an owner marker is refused.
+TEST_F(MagicanUninstallRunnerTest, AQuitMarkerOverrideCannotReachAMarker) {
+  InstallManifest manifest = ContainerManifest();
+  manifest.installed_by_us.launch_agent = false;
+  manifest.installed_by_us.container_runtime = "none";
+  manifest.installed_by_us.homebrew = false;
+  WriteManifest(manifest);
+  context_.quit_marker =
+      support_.Append("run").Append("runtime-lifecycle.owner");
+  const std::string summary = Run(kUninstallOnlyTools);
+  EXPECT_NE(summary.find(base::StrCat(
+                {"REFUSED to remove ", context_.quit_marker.value(),
+                 " (Magican never deletes owner markers, locks, sockets or "
+                 "app bundles)."})),
+            std::string::npos)
+      << summary;
+  EXPECT_TRUE(StillProtected());
+}
+
+}  // namespace
+}  // namespace magican::runtime
