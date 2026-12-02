@@ -630,10 +630,14 @@ bool TabGroupHeader::ShouldShowAttentionIndicator() const {
     return false;
   }
 
-  return is_collapsed_ && (wheel_needs_you_ || (SupportsDataSharing() &&
-                                                tab_group->GetTabGroupFeatures()
-                                                    ->attention_indicator()
-                                                    ->GetHasAttention()));
+  if (!is_collapsed_) {
+    return false;
+  }
+  return wheel_needs_you_ ||
+         (should_show_header_icon_ && SupportsDataSharing() &&
+          tab_group->GetTabGroupFeatures()
+              ->attention_indicator()
+              ->GetHasAttention());
 }
 
 std::u16string_view TabGroupHeader::GetTitleTextForTesting() const {
@@ -822,9 +826,7 @@ void TabGroupHeader::CreateHeaderWithTitle() {
       should_show_header_icon_ ? group_style_->GetSyncIconWidth() : 0;
   const int padding_between_label_sync_icon =
       should_show_header_icon_ ? kSyncIconPaddingFromLabel : 0;
-  const bool should_show_attention_indicator =
-      ShouldShowAttentionIndicator() &&
-      (wheel_needs_you_ || should_show_header_icon_);
+  const bool should_show_attention_indicator = ShouldShowAttentionIndicator();
   const int attention_indicator_width =
       should_show_attention_indicator
           ? group_style_->GetAttentionIndicatorWidth() +
