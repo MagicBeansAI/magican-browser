@@ -47,7 +47,6 @@
 #include "chrome/browser/browser_features.h"
 #include "chrome/browser/browser_process.h"
 #include "chrome/browser/browser_process_platform_part.h"
-#include "chrome/browser/magican/edge/edge_browser.h"
 #include "chrome/browser/command_updater_impl.h"
 #include "chrome/browser/download/download_core_service.h"
 #include "chrome/browser/download/download_core_service_factory.h"
@@ -60,6 +59,8 @@
 #include "chrome/browser/lifetime/browser_shutdown.h"
 #include "chrome/browser/mac/auth_session_request.h"
 #include "chrome/browser/mac/key_window_notifier.h"
+#include "chrome/browser/magican/edge/edge_browser.h"
+#include "chrome/browser/magican/os/url_handler_mac.h"
 #include "chrome/browser/magican/setup/setup_constants.h"
 #include "chrome/browser/magican/setup/setup_ui.h"
 #include "chrome/browser/magican/shell/magican_shell_controller.h"
@@ -173,14 +174,12 @@ void ForwardMagicanDesktopUrl(NSURL* url) {
                                              resolvingAgainstBaseURL:NO];
   components.scheme = base::SysUTF8ToNSString(chrome::kMagicanDesktopScheme);
   if (NSURL* desktop_url = components.URL) {
-    [NSWorkspace.sharedWorkspace
-                  openURL:desktop_url
-            configuration:[NSWorkspaceOpenConfiguration configuration]
-        completionHandler:^(NSRunningApplication*, NSError* error) {
-          if (error) {
+    magican::os::BrowserUrlHandler().OpenAsync(
+        desktop_url, base::BindOnce([](magican::os::OsResult<void> result) {
+          if (!result) {
             LogMagicanDesktopLaunchFailure();
           }
-        }];
+        }));
   } else {
     LogMagicanDesktopLaunchFailure();
   }

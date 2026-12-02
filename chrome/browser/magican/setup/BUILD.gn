@@ -39,6 +39,7 @@ source_set("setup") {
     "//chrome/browser/lifetime",
     "//chrome/browser/magican/os",
     "//chrome/browser/magican/os:permission_request",
+    "//chrome/browser/magican/os:url_handler",
     "//chrome/browser/profiles:profile",
     "//chrome/browser/ui/browser_window",
     "//chrome/browser/ui/browser_window:create_browser_window",
@@ -60,8 +61,8 @@ source_set("setup") {
     defines = [ "MAGICAN_SETUP_WITH_BAND3" ]
   }
   frameworks = [
-    "AppKit.framework",
     "CoreGraphics.framework",
     "CoreServices.framework",
+    "Foundation.framework",
   ]
 }

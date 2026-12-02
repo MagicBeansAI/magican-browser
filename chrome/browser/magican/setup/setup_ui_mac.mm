@@ -4,9 +4,9 @@
 
 #include "chrome/browser/magican/setup/setup_ui.h"
 
-#import <AppKit/AppKit.h>
 #include <CoreGraphics/CoreGraphics.h>
 #include <CoreServices/CoreServices.h>
+#import <Foundation/Foundation.h>
 
 #include <string_view>
 #include <utility>
@@ -16,6 +16,7 @@
 #include "base/functional/bind.h"
 #include "base/memory/ref_counted_memory.h"
 #include "base/no_destructor.h"
+#include "base/strings/sys_string_conversions.h"
 #include "base/task/thread_pool.h"
 #include "base/uuid.h"
 #include "chrome/browser/lifetime/application_lifetime.h"
@@ -25,6 +26,7 @@
 #endif
 #include "chrome/browser/magican/os/input.h"
 #include "chrome/browser/magican/os/permission_request.h"
+#include "chrome/browser/magican/os/url_handler_mac.h"
 #include "chrome/browser/magican/setup/setup_constants.h"
 #include "chrome/browser/magican/setup/setup_resources.h"
 #include "chrome/browser/profiles/profile.h"
@@ -332,11 +334,10 @@ void SetupUI::Handle(Action action, const base::ListValue& args) {
   CHECK(row);
   switch (action) {
     case Action::kOpenSettings: {
-      NSURL* url = [NSURL
-          URLWithString:
-              [@"x-apple.systempreferences:com.apple.preference.security?"
-                  stringByAppendingString:row->pane]];
-      if (![NSWorkspace.sharedWorkspace openURL:url]) {
+      const GURL url(base::SysNSStringToUTF8(
+          [@"x-apple.systempreferences:com.apple.preference.security?"
+              stringByAppendingString:row->pane]));
+      if (!os::BrowserUrlHandler().Open(url)) {
         message_ = "Could not open System Settings.";
       }
       if (row->probe == Probe::kMessages) {

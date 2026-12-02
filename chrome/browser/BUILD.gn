@@ -1847,6 +1847,7 @@ source_set("core") {
       ":global_keyboard_shortcuts_mac",
       ":shutdown_watchdog_mac",
       "//chrome/app_shim",
+      "//chrome/browser/magican/os:url_handler",
       "//chrome/browser/magican/setup",
       "//chrome/browser/apps/app_shim",
       "//chrome/browser/enterprise/connectors/device_trust/key_management/core/mac",

@@ -53,6 +53,13 @@ source_set("url_handler") {
     "url_handler.cc",
     "url_handler.h",
   ]
+  if (is_mac) {
+    sources += [
+      "url_handler_mac.h",
+      "url_handler_mac.mm",
+    ]
+    frameworks = [ "AppKit.framework" ]
+  }
   public_deps = [
     ":os",
     "//url",
