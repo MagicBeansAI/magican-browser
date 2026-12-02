@@ -932,6 +932,16 @@ FreePortsGate FreePortsGateFor(ContainerTool tool,
   return state ? FreePortsGateForState(tool, *state) : FreePortsGate::kUnknown;
 }
 
+std::string_view FreePortsStateUnknownError(ContainerTool tool) {
+  switch (tool) {
+    case ContainerTool::kAppleContainer:
+      return kFreePortsAppleNotAnsweringError;
+    case ContainerTool::kDocker:
+      return kFreePortsDockerNotAnsweringError;
+  }
+  return kFreePortsDockerNotAnsweringError;
+}
+
 base::expected<std::vector<uint16_t>, std::string> FreePortsUnlessContainerRuns(
     ContainerCli* cli,
     std::string_view name,
@@ -948,7 +958,8 @@ base::expected<std::vector<uint16_t>, std::string> FreePortsUnlessContainerRuns(
       case FreePortsGate::kNotStopped:
         return base::unexpected(std::string(kFreePortsNotStoppedError));
       case FreePortsGate::kUnknown:
-        return base::unexpected(std::string(kFreePortsStateUnknownError));
+        return base::unexpected(
+            std::string(FreePortsStateUnknownError(cli->tool())));
     }
   }
   return ports.Free(conflicts);

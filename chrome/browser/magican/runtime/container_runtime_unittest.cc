@@ -1140,7 +1140,7 @@ TEST(MagicanContainerRuntime, FreePortsSignalsNothingWhileOurContainerRuns) {
        std::initializer_list<std::pair<ToolResult, const char*>>{
            {Exited(0, "running|img|x"), kFreePortsWhileRunningError},
            {Exited(0, "restarting|img|x"), kFreePortsWhileRunningError},
-           {unlaunched, kFreePortsStateUnknownError},
+           {unlaunched, kFreePortsDockerNotAnsweringError},
        }) {
     FakeCli cli(ContainerTool::kDocker, {answer});
     FakePorts ports({}, {3003});
@@ -1190,9 +1190,9 @@ TEST(MagicanContainerRuntime,
                    "Cannot connect to the Docker daemon at "
                    "unix:///var/run/docker.sock. Is the docker daemon "
                    "running?"),
-            kFreePortsStateUnknownError},
-           {Exited(1), kFreePortsStateUnknownError},
-           {Exited(0, ""), kFreePortsStateUnknownError},
+            kFreePortsDockerNotAnsweringError},
+           {Exited(1), kFreePortsDockerNotAnsweringError},
+           {Exited(0, ""), kFreePortsDockerNotAnsweringError},
        }) {
     FakeCli cli(ContainerTool::kDocker, {answer});
     FakePorts ports({}, {});
@@ -1212,6 +1212,26 @@ TEST(MagicanContainerRuntime,
             .has_value());
     EXPECT_EQ(ports.freed_ports, (std::vector<uint16_t>{3002}));
   }
+}
+
+// Self c1-2050 r1 m4: a runtime that does not answer refuses with a text
+// that says what to do, for the runtime the gate asked.
+TEST(MagicanContainerRuntime, FreePortsSaysWhatToDoWhenTheRuntimeIsSilent) {
+  EXPECT_EQ(FreePortsStateUnknownError(ContainerTool::kDocker),
+            "Nothing was freed: Docker isn't answering, so Magician can't "
+            "confirm its container is stopped. Start Docker or quit the app "
+            "holding the port.");
+  EXPECT_EQ(FreePortsStateUnknownError(ContainerTool::kAppleContainer),
+            "Nothing was freed: Apple Container isn't answering, so Magician "
+            "can't confirm its container is stopped. Start Apple Container or "
+            "quit the app holding the port.");
+  const PortConflicts last_check = {HeldBy(3002, 11)};
+  FakeCli apple(ContainerTool::kAppleContainer,
+                {Exited(1, "", "Error: interrupted: XPC connection error")});
+  FakePorts ports({}, {});
+  EXPECT_EQ(FreePortsUnlessContainerRuns(&apple, "magician", ports, last_check),
+            base::unexpected(std::string(kFreePortsAppleNotAnsweringError)));
+  EXPECT_TRUE(ports.freed_ports.empty());
 }
 
 TEST(MagicanContainerRuntime, FreePortsGateReadsOnlyExplicitAnswers) {

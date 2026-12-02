@@ -370,8 +370,20 @@ inline constexpr char kFreePortsWhileRunningError[] =
     "Nothing was freed: the container is running.";
 inline constexpr char kFreePortsNotStoppedError[] =
     "Nothing was freed: the container is not stopped.";
-inline constexpr char kFreePortsStateUnknownError[] =
-    "Nothing was freed: the container's state could not be read.";
+// kUnknown's (self c1-2050 r1 m4): what to do about it, per runtime. Most
+// often its daemon or system service is down; whatever the cause, the
+// runtime did not say the container is stopped.
+inline constexpr char kFreePortsDockerNotAnsweringError[] =
+    "Nothing was freed: Docker isn't answering, so Magician can't confirm "
+    "its container is stopped. Start Docker or quit the app holding the "
+    "port.";
+inline constexpr char kFreePortsAppleNotAnsweringError[] =
+    "Nothing was freed: Apple Container isn't answering, so Magician can't "
+    "confirm its container is stopped. Start Apple Container or quit the "
+    "app holding the port.";
+
+// kFreePortsDockerNotAnsweringError or kFreePortsAppleNotAnsweringError.
+std::string_view FreePortsStateUnknownError(ContainerTool tool);
 
 // What a fresh inspect of the managed container lets free_ports do (C1,
 // 2 Dec 20:50; self c1-1530 r2 m1). Stricter than InspectContainer, which
@@ -422,9 +434,12 @@ FreePortsGate FreePortsGateFor(ContainerTool tool,
 // `ports.Free(conflicts)` run, which keeps its own never-kill rules
 // (FreeConflictsWith, MayKill). kRunning is kFreePortsWhileRunningError,
 // kNotStopped kFreePortsNotStoppedError and kUnknown
-// kFreePortsStateUnknownError: nothing is signalled. `cli` is null when no
-// container CLI is installed, and an empty `name` names no container: no
-// managed container can exist then, and Free runs. Blocking.
+// FreePortsStateUnknownError(tool): nothing is signalled. The gate runs in
+// every placement, the native one included (self c1-2050 r1 m4): a managed
+// container left running after a switch to native still holds its ports.
+// `cli` is null when no container CLI is installed, and an empty `name`
+// names no container: no managed container can exist then, and Free runs.
+// Blocking.
 base::expected<std::vector<uint16_t>, std::string> FreePortsUnlessContainerRuns(
     ContainerCli* cli,
     std::string_view name,
