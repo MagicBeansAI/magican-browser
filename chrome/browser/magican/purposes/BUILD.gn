@@ -10,6 +10,13 @@ source_set("purposes") {
     "tab_purposes.h",
   ]
 
+  if (is_mac) {
+    sources += [
+      "cluster_loose_tabs.cc",
+      "cluster_loose_tabs.h",
+    ]
+  }
+
   public_deps = [
     "//base",
     "//components/saved_tab_groups/public",
@@ -33,4 +40,24 @@ source_set("purposes") {
     "//ui/base",
     "//url",
   ]
+
+  if (is_mac) {
+    deps += [
+      "//chrome/browser/magican/credential",
+      "//chrome/browser/magican/edge",
+      "//components/sessions:session_id",
+      "//net",
+    ]
+  }
+}
+
+if (is_mac) {
+  source_set("unit_tests") {
+    testonly = true
+    sources = [ "cluster_loose_tabs_unittest.cc" ]
+    deps = [
+      ":purposes",
+      "//testing/gtest",
+    ]
+  }
 }

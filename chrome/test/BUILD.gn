@@ -3689,6 +3689,7 @@ test("unit_tests") {
     deps += [
       "//chrome/browser/magican/automation:unit_tests",
       "//chrome/browser/magican/credential:unit_tests",
+      "//chrome/browser/magican/purposes:unit_tests",
       "//chrome/browser/magican/settings:unit_tests",
     ]
   }

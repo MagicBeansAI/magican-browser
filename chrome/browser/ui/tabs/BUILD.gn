@@ -200,6 +200,9 @@ if (!is_android) {
       "//components/feed:feature_list",
       "//third_party/omnibox_proto",
     ]
+    if (is_mac) {
+      deps += [ "//chrome/browser/magican/purposes" ]
+    }
   }
 
   source_set("tab_group") {
@@ -433,6 +436,9 @@ if (!is_android) {
       "//components/web_modal",
       "//components/webapps/common",
     ]
+    if (is_mac) {
+      deps += [ "//chrome/browser/magican/purposes" ]
+    }
   }
 
   source_set("tabs") {
