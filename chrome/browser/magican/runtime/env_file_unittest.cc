@@ -76,8 +76,175 @@ TEST(MagicanEnvFile, ParsesLikeTauri) {
   EXPECT_EQ(values.at("C"), "second");
   EXPECT_EQ(values.at("D"), "");
   EXPECT_EQ(values.at("E"), "");
-  // One quote is not a quoted value.
-  EXPECT_EQ(values.at("F"), "\"");
+  // A quote left open runs to the end of the file, as in dotenvy, which
+  // sets nothing of it (AnOpenQuoteRunsToTheEnd). Tauri reads `"`.
+  EXPECT_FALSE(values.contains("F"));
+}
+
+// A PEM key pasted with its line breaks, double-quoted: one value to
+// dotenvy. Its third line has the form NAME=, which Tauri reads as a key.
+constexpr char kPemEntry[] =
+    "GITHUB_APP_PRIVATE_KEY=\"-----BEGIN RSA PRIVATE KEY-----\n"
+    "MIIEowIBAAKCAQEA\n"
+    "Rk9yZXZlcg==\n"
+    "-----END RSA PRIVATE KEY-----\"\n";
+constexpr char kPemValue[] =
+    "-----BEGIN RSA PRIVATE KEY-----\nMIIEowIBAAKCAQEA\nRk9yZXZlcg==\n"
+    "-----END RSA PRIVATE KEY-----";
+
+std::string PemFile() {
+  return base::StrCat({"A=1\n", kPemEntry, "MAGICIAN_PORT=3002\n"});
+}
+
+// The PEM is one entry and one row: no line inside it is a key, and no part
+// of it reaches the snapshot, not even as a key or label.
+TEST(MagicanEnvFile, AMultiLineValueIsOneEntry) {
+  const std::map<std::string, std::string> values = ParseEnvValues(PemFile());
+  EXPECT_EQ(values.size(), 3u);
+  EXPECT_EQ(values.at("A"), "1");
+  EXPECT_EQ(values.at("GITHUB_APP_PRIVATE_KEY"), kPemValue);
+  EXPECT_FALSE(values.contains("Rk9yZXZlcg"));
+  EXPECT_EQ(values.at("MAGICIAN_PORT"), "3002");
+
+  const base::DictValue snapshot = EnvSnapshotValue(
+      {"production", base::FilePath("/r/.env")}, true, PemFile());
+  // The 42 known keys, A and the PEM's key.
+  ASSERT_EQ(snapshot.FindList("entries")->size(), 44u);
+  EXPECT_FALSE(EntryFor(snapshot, "Rk9yZXZlcg"));
+  const base::DictValue* pem = EntryFor(snapshot, "GITHUB_APP_PRIVATE_KEY");
+  ASSERT_TRUE(pem);
+  EXPECT_EQ(*pem->FindString("value_preview"), kMask);
+  const base::DictValue* port = EntryFor(snapshot, "MAGICIAN_PORT");
+  ASSERT_TRUE(port);
+  EXPECT_EQ(*port->FindString("value_preview"), "3002");
+  const std::optional<std::string> json = base::WriteJson(snapshot);
+  ASSERT_TRUE(json);
+  for (std::string_view part : {"BEGIN", "MIIE", "Rk9y", "END RSA"}) {
+    EXPECT_EQ(json->find(part), std::string::npos) << part;
+  }
+}
+
+// A value over several lines is masked even under a key whose value is
+// sent whole: a quote left open by mistake can take in other keys' lines.
+TEST(MagicanEnvFile, AMultiLineValueIsMaskedWhateverItsKey) {
+  const base::DictValue snapshot =
+      EnvSnapshotValue({"production", base::FilePath("/r/.env")}, true,
+                       "MEET_BOT_THREAD=\"general\n"
+                       "OPENAI_API_KEY=sk-SECRETVALUE\n"
+                       "X=\"\n");
+  const base::DictValue* thread = EntryFor(snapshot, "MEET_BOT_THREAD");
+  ASSERT_TRUE(thread);
+  EXPECT_EQ(thread->FindBool("present"), true);
+  EXPECT_EQ(thread->FindBool("secret"), true);
+  EXPECT_EQ(*thread->FindString("value_preview"), kMask);
+  const base::DictValue* openai = EntryFor(snapshot, "OPENAI_API_KEY");
+  ASSERT_TRUE(openai);
+  EXPECT_EQ(openai->FindBool("present"), false);
+  EXPECT_FALSE(EntryFor(snapshot, "X"));
+  const std::optional<std::string> json = base::WriteJson(snapshot);
+  ASSERT_TRUE(json);
+  EXPECT_EQ(json->find("SECRETVALUE"), std::string::npos);
+  EXPECT_EQ(json->find("general"), std::string::npos);
+}
+
+// dotenvy's quote and escape rules (iter.rs:84-123) decide where an entry
+// ends. A `\` escapes the next character inside either quote and outside
+// them; a `#` after whitespace, outside quotes, starts a comment; a line
+// that is a comment opens no quote; a leading byte order mark is skipped.
+TEST(MagicanEnvFile, EntriesEndWhereDotenvySays) {
+  const std::map<std::string, std::string> values = ParseEnvValues(
+      // `\'` does not close a single quote: S has three lines.
+      "S='a\\'\nX1=1\n'\n"
+      // `\"` does not close a double quote either.
+      "D=\"a\\\"\nX2=2\n\"\n"
+      // Outside quotes `\"` opens nothing.
+      "E=a\\\"b\nK1=1\n"
+      // A comment after whitespace holds no quote.
+      "C=1 # it's\nK2=2\n"
+      // A `#` right after a value is not a comment.
+      "H=1#it's\nX3=3\n'\n"
+      // A line of whitespace and a `#` is a comment: its `'` opens nothing.
+      "  # it's\nK3=3\n"
+      // NO-BREAK SPACE is whitespace.
+      "N=1\xC2\xA0# it's\nK4=4\n"
+      // A `\` at the end of a line escapes its line break only.
+      "B=\\\nK5=5\n");
+  for (const char* key :
+       {"S", "D", "E", "C", "H", "N", "B", "K1", "K2", "K3", "K4", "K5"}) {
+    EXPECT_TRUE(values.contains(key)) << key;
+  }
+  for (const char* key : {"X1", "X2", "X3"}) {
+    EXPECT_FALSE(values.contains(key)) << key;
+  }
+  EXPECT_EQ(values.size(), 12u);
+  // dotenvy reads D the same.
+  EXPECT_EQ(values.at("D"), "a\"\nX2=2\n");
+  EXPECT_EQ(ParseEnvValues("\xEF\xBB\xBF# it's\nK=1\n").at("K"), "1");
+}
+
+// A quote left open runs to the end of the file. dotenvy fails that entry
+// (iter.rs:136-141) and sets nothing of it, so neither its key nor a line
+// after it is set. So does a last line without a line break that ends in a
+// `\`, or in one whitespace character.
+TEST(MagicanEnvFile, AnOpenQuoteRunsToTheEnd) {
+  constexpr char kOpen[] = "A=1\nU=\"open\nB=2\n# c\n";
+  std::map<std::string, std::string> values = ParseEnvValues(kOpen);
+  EXPECT_EQ(values.size(), 1u);
+  EXPECT_EQ(values.at("A"), "1");
+  const base::DictValue snapshot =
+      EnvSnapshotValue({"production", base::FilePath("/r/.env")}, true, kOpen);
+  // The 42 known keys and A.
+  EXPECT_EQ(snapshot.FindList("entries")->size(), 43u);
+  EXPECT_FALSE(EntryFor(snapshot, "U"));
+  EXPECT_FALSE(EntryFor(snapshot, "B"));
+  for (std::string_view content :
+       {"A=1\nB='x", "A=1\nB='x\n", "A=1\nB=2\\", "A=1\nB=2 "}) {
+    values = ParseEnvValues(content);
+    EXPECT_EQ(values.size(), 1u) << content;
+    EXPECT_FALSE(values.contains("B")) << content;
+  }
+  // Two spaces, or a line break, end it.
+  EXPECT_EQ(ParseEnvValues("A=1\nB=2  ").at("B"), "2");
+  EXPECT_EQ(ParseEnvValues("A=1\nB=2\\\n").at("B"), "2\\");
+
+  // The editor replaces or removes the open entry with all its lines, and
+  // keeps it byte for byte for an edit of another key.
+  EXPECT_EQ(UpdateEnvContent(kOpen, "U", "x"), "A=1\nU=x\n");
+  EXPECT_EQ(UpdateEnvContent(kOpen, "U", std::nullopt), "A=1\n");
+  EXPECT_EQ(UpdateEnvContent(kOpen, "A", "9"), "A=9\nU=\"open\nB=2\n# c\n");
+}
+
+// The editor replaces or removes a multi-line entry as a whole, and keeps
+// it byte for byte for an edit of any other key; the file still reads.
+TEST(MagicanEnvFile, UpdateKeepsAMultiLineEntryWhole) {
+  EXPECT_EQ(UpdateEnvContent(PemFile(), "GITHUB_APP_PRIVATE_KEY", "new"),
+            "A=1\nGITHUB_APP_PRIVATE_KEY=new\nMAGICIAN_PORT=3002\n");
+  EXPECT_EQ(UpdateEnvContent(PemFile(), "GITHUB_APP_PRIVATE_KEY", std::nullopt),
+            "A=1\nMAGICIAN_PORT=3002\n");
+
+  std::string next = UpdateEnvContent(PemFile(), "MAGICIAN_PORT", "1");
+  EXPECT_EQ(next, base::StrCat({"A=1\n", kPemEntry, "MAGICIAN_PORT=1\n"}));
+  EXPECT_EQ(ParseEnvValues(next).at("GITHUB_APP_PRIVATE_KEY"), kPemValue);
+  next = UpdateEnvContent(PemFile(), "A", std::nullopt);
+  EXPECT_EQ(next, base::StrCat({kPemEntry, "MAGICIAN_PORT=3002\n"}));
+  EXPECT_EQ(ParseEnvValues(next).at("GITHUB_APP_PRIVATE_KEY"), kPemValue);
+  next = UpdateEnvContent(PemFile(), "NEW", "v");
+  EXPECT_EQ(next,
+            base::StrCat({PemFile(), "\n# Added by Magican Desktop\nNEW=v\n"}));
+  std::map<std::string, std::string> values = ParseEnvValues(next);
+  EXPECT_EQ(values.size(), 4u);
+  EXPECT_EQ(values.at("GITHUB_APP_PRIVATE_KEY"), kPemValue);
+  EXPECT_EQ(values.at("NEW"), "v");
+
+  // The line that looks like a key is not one: a save of its name is a new
+  // key, and the PEM stays whole.
+  next = UpdateEnvContent(PemFile(), "Rk9yZXZlcg", "x");
+  EXPECT_EQ(next,
+            base::StrCat(
+                {PemFile(), "\n# Added by Magican Desktop\nRk9yZXZlcg=x\n"}));
+  values = ParseEnvValues(next);
+  EXPECT_EQ(values.at("GITHUB_APP_PRIVATE_KEY"), kPemValue);
+  EXPECT_EQ(values.at("Rk9yZXZlcg"), "x");
 }
 
 // env_file.rs:815-819.
@@ -712,6 +879,32 @@ TEST_F(MagicanEnvFileDiskTest, SaveRefusesAValueTheArgumentsRefuse) {
   EXPECT_EQ(written, kContent);
   edit.value = std::string(kMaxEnvValueBytes, 'a');
   EXPECT_TRUE(SaveEnvValue(file_, edit).has_value());
+}
+
+// On disk: a save of another key keeps the PEM byte for byte, and its answer
+// holds no part of it; a save of the PEM's key takes every line of it.
+TEST_F(MagicanEnvFileDiskTest, SaveKeepsAMultiLineValueWhole) {
+  ASSERT_TRUE(base::CreateDirectory(file_.path.DirName()));
+  ASSERT_TRUE(base::WriteFile(file_.path, PemFile()));
+  EnvValueEdit edit;
+  edit.key = "MAGICIAN_PORT";
+  edit.value = "1";
+  base::expected<base::DictValue, std::string> snapshot =
+      SaveEnvValue(file_, edit);
+  ASSERT_TRUE(snapshot.has_value()) << snapshot.error();
+  EXPECT_EQ(snapshot->FindList("entries")->size(), 44u);
+  const std::optional<std::string> json = base::WriteJson(*snapshot);
+  ASSERT_TRUE(json);
+  EXPECT_EQ(json->find("Rk9y"), std::string::npos);
+  std::string written;
+  ASSERT_TRUE(base::ReadFileToString(file_.path, &written));
+  EXPECT_EQ(written, base::StrCat({"A=1\n", kPemEntry, "MAGICIAN_PORT=1\n"}));
+
+  edit.key = "GITHUB_APP_PRIVATE_KEY";
+  edit.value = std::nullopt;
+  ASSERT_TRUE(SaveEnvValue(file_, edit).has_value());
+  ASSERT_TRUE(base::ReadFileToString(file_.path, &written));
+  EXPECT_EQ(written, "A=1\nMAGICIAN_PORT=1\n");
 }
 
 }  // namespace

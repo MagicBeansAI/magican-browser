@@ -95,7 +95,10 @@ bool IsServerSetupEnvKey(std::string_view key);
 
 // EnvSnapshot as Tauri serialises it (environment_snapshot,
 // env_file.rs:131-193): every known key and every key `content` sets, but
-// never a server setup key (IsServerSetupEnvKey).
+// never a server setup key (IsServerSetupEnvKey). Lines are grouped as
+// dotenvy groups them, so no line inside a multi-line value is ever read as
+// a key. A value over several lines, or with another control byte, is
+// secret and masked whatever its key.
 base::DictValue EnvSnapshotValue(const ActiveEnvFile& file,
                                  bool exists,
                                  std::string_view content);

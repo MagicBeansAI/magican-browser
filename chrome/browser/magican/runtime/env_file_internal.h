@@ -19,13 +19,20 @@
 namespace magican::runtime {
 
 // parse_env_values (env_file.rs:255-263): `KEY=value` and `export
-// KEY=value` lines; the last assignment of a key wins.
+// KEY=value` entries; the last assignment of a key wins. Lines are grouped
+// into entries as dotenvy 0.15.7, the backend's loader, groups them
+// (QuotedLines, iter.rs:84-179), which Tauri does not: a line that begins
+// inside a quote an earlier line left open is part of that entry's value,
+// never a key, and an entry the file ends inside sets nothing.
 std::map<std::string, std::string> ParseEnvValues(std::string_view content);
 
-// update_env_content (env_file.rs:265-298): the first assignment of `key`
-// becomes `value` and later ones go; a new key is appended under Tauri's
-// marker. A nullopt `value` removes every assignment of `key`. A value with
-// a `$` and no `'` is single-quoted, so dotenvy does not expand it; Tauri
+// update_env_content (env_file.rs:265-298), over ParseEnvValues' entries:
+// the first entry of `key` becomes `value`, with all its lines, and later
+// ones go; a new key is appended under Tauri's marker. A nullopt `value`
+// removes every entry of `key`, an entry the file ends inside too. Every
+// other entry keeps its lines byte for byte, as Tauri keeps lines: a CR
+// before a line's LF goes, and the file ends in an LF. A value with a `$`
+// and no `'` is single-quoted, so dotenvy does not expand it; Tauri
 // double-quotes it. A save never passes a value with a `$` and a `'`, or
 // one with a `$` that ends in an odd run of `\` (IsSavableEnvValue).
 std::string UpdateEnvContent(std::string_view content,
