@@ -74,8 +74,11 @@ window.edgeStatus = (state) => {
   byId('confirm').hidden = !state.pending;
   byId('cancel').hidden = !state.pending;
   byId('revoke').hidden = !state.enrolled;
-  byId('iroh').hidden = !state.enrolled || state.irohSelected;
-  byId('https').hidden = !state.enrolled || !state.irohSelected;
+  const routes = state.advertisedRoutes ?? [];
+  byId('iroh').hidden =
+      !state.enrolled || state.irohSelected || !routes.includes('peer');
+  byId('https').hidden =
+      !state.enrolled || !state.irohSelected || !routes.includes('https');
   for (const id of buttons) {
     byId(id).disabled = state.working;
   }
@@ -210,10 +213,14 @@ void EdgeSettingsUI::HandleAction(Action action, const base::ListValue& args) {
       service->RevokeEnrollment();
       break;
     case Action::kIroh:
-      service->SelectIrohTransport();
+      if (service->GetStatus().peer_advertised) {
+        service->SelectIrohTransport();
+      }
       break;
     case Action::kHttps:
-      service->SelectHttpsTransport();
+      if (service->GetStatus().https_advertised) {
+        service->SelectHttpsTransport();
+      }
       break;
   }
   SendStatus(args);
