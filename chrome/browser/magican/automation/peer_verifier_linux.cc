@@ -11,13 +11,20 @@
 // user namespaces, because other processes of the same uid, such as the app
 // jail's, are not Magician's clients.
 //
-// Linux has nothing like the macOS audit token's exec generation, so a
-// same-uid process in the browser's own namespaces could connect, keep the
-// socket in a child, and exec an admitted binary to pass this check. What it
-// gains is bounded by tokens: the control hello needs the per-launch control
-// token (automation_service.h kControlTokenFdSwitch), and every other hello
-// a token Magician minted. Magician keeps repository code out of these
-// namespaces (its headless gate).
+// Linux has nothing like the macOS audit token's exec generation, and
+// admitted clients must stay dumpable for these /proc reads. So a same-uid
+// process in the browser's own namespaces can pass this check (connect, then
+// exec an admitted binary; or trace a child that runs one), and with Yama
+// ptrace_scope 0 any same-uid process could take a verified connection from
+// Magician itself (pidfd_getfd). Hence:
+//  - the socket stays off unless Yama ptrace_scope >= 1;
+//  - what a passing peer gains is bounded by tokens: the control hello needs
+//    the per-launch control token (automation_service.h
+//    kControlTokenFdSwitch), every other hello a token Magician minted;
+//  - any same-uid process in these namespaces can read <data_root>, profile
+//    included, so the residual grants nothing it lacks; Magician keeps
+//    repository code out of them (its headless gate).
+// Opus r1 (out/swap-Opus-p5-linux-peer-r1.md) and X3 r1.
 
 #include <errno.h>
 #include <fcntl.h>
@@ -136,9 +143,9 @@ bool StillRunning(int pidfd) {
 
 // Whether the peer shares this browser's `kind` namespace ("mnt" or
 // "user"). A process in another one, such as the app jail (bubblewrap always
-// makes a mount namespace) or a user namespace it made itself, could run an
-// admitted binary after connecting, or repoint its /proc/<pid>/exe with
-// PR_SET_MM, and so pass the executable check; it is refused here instead.
+// makes a mount namespace), could run an admitted binary after connecting,
+// and one that made its own user namespace could repoint its
+// /proc/<pid>/exe with PR_SET_MM; both are refused here.
 // std::nullopt when either namespace link can't be read (no /proc/<pid>/ns).
 std::optional<bool> SharesNamespace(const std::string& proc_dir,
                                     const char* kind) {
@@ -152,13 +159,16 @@ std::optional<bool> SharesNamespace(const std::string& proc_dir,
   return ours.st_dev == theirs.st_dev && ours.st_ino == theirs.st_ino;
 }
 
-std::optional<std::string> ReadEnviron(const std::string& proc_dir) {
-  base::ScopedFD file(HANDLE_EINTR(
-      open((proc_dir + "/environ").c_str(), O_RDONLY | O_CLOEXEC)));
+// The whole of a small file, or std::nullopt when it can't be read or is
+// larger than `max_bytes`.
+std::optional<std::string> ReadSmallFile(const std::string& path,
+                                         size_t max_bytes) {
+  base::ScopedFD file(
+      HANDLE_EINTR(open(path.c_str(), O_RDONLY | O_CLOEXEC)));
   if (!file.is_valid()) {
     return std::nullopt;
   }
-  std::string block;
+  std::string contents;
   std::array<char, 4096> buffer;
   while (true) {
     const ssize_t count =
@@ -167,11 +177,11 @@ std::optional<std::string> ReadEnviron(const std::string& proc_dir) {
       return std::nullopt;
     }
     if (count == 0) {
-      return block;
+      return contents;
     }
-    block.append(base::as_string_view(
+    contents.append(base::as_string_view(
         base::span(buffer).first(static_cast<size_t>(count))));
-    if (block.size() > kMaxEnvironBytes) {
+    if (contents.size() > max_bytes) {
       return std::nullopt;
     }
   }
@@ -229,7 +239,8 @@ class LinuxPeerVerifier : public PeerVerifier {
                       "code=other_namespace";
       return std::nullopt;
     }
-    std::optional<std::string> environ_block = ReadEnviron(proc_dir);
+    std::optional<std::string> environ_block =
+        ReadSmallFile(proc_dir + "/environ", kMaxEnvironBytes);
     if (!environ_block ||
         linux_peer::EnvironHasLoaderOverride(*environ_block)) {
       LOG(WARNING) << "magican automation: method=peer_check "
@@ -249,6 +260,16 @@ class LinuxPeerVerifier : public PeerVerifier {
 }  // namespace
 
 std::unique_ptr<PeerVerifier> CreateSignedPeerVerifier() {
+  // With Yama off (or scope 0), any same-uid process, a jail sharing the pid
+  // namespace included, may ptrace Magician or take its verified connection
+  // with pidfd_getfd (Opus r1 I1). Fail closed.
+  const std::optional<std::string> ptrace_scope =
+      ReadSmallFile("/proc/sys/kernel/yama/ptrace_scope", 16);
+  if (!ptrace_scope || !linux_peer::PtraceScopeIsRestricted(*ptrace_scope)) {
+    LOG(ERROR) << "magican automation: needs Yama ptrace_scope >= 1 "
+                  "(kernel.yama.ptrace_scope)";
+    return nullptr;
+  }
   if (!KernelHasPeerPidFd()) {
     LOG(ERROR) << "magican automation: this kernel has no SO_PEERPIDFD "
                   "(Linux 6.5+), so a peer can't be pinned to the process "

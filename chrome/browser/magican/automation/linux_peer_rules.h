@@ -70,6 +70,11 @@ std::vector<std::string> PathPrefixes(std::string_view path);
 // uid check plus the 0700 socket directory.
 bool EnvironHasLoaderOverride(std::string_view block);
 
+// Whether /proc/sys/kernel/yama/ptrace_scope's `contents` restrict ptrace:
+// 1 (descendants only), 2 (admin only) or 3 (none), with an optional
+// trailing newline. 0, anything else, or junk is not restricted.
+bool PtraceScopeIsRestricted(std::string_view contents);
+
 // The signing identifier of the admitted binary whose identity is
 // `executable`. `trusted_ids[i]` is kAdmittedBinaries[i]'s identity, or
 // std::nullopt when that binary is missing or fails IsTrustedNode.

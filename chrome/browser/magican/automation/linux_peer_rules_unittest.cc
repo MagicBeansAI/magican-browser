@@ -124,6 +124,18 @@ TEST(MagicanLinuxPeerRulesTest, OrdinaryEnvironmentsPass) {
   EXPECT_FALSE(EnvironHasLoaderOverride("NOTE=LD_PRELOAD=x\0"sv));
 }
 
+TEST(MagicanLinuxPeerRulesTest, PtraceScopeMustRestrict) {
+  EXPECT_TRUE(PtraceScopeIsRestricted("1\n"));
+  EXPECT_TRUE(PtraceScopeIsRestricted("2\n"));
+  EXPECT_TRUE(PtraceScopeIsRestricted("3"));
+  EXPECT_FALSE(PtraceScopeIsRestricted("0\n"));
+  EXPECT_FALSE(PtraceScopeIsRestricted(""));
+  EXPECT_FALSE(PtraceScopeIsRestricted("\n"));
+  EXPECT_FALSE(PtraceScopeIsRestricted("4\n"));
+  EXPECT_FALSE(PtraceScopeIsRestricted("1\n\n"));
+  EXPECT_FALSE(PtraceScopeIsRestricted(" 1"));
+}
+
 TEST(MagicanLinuxPeerRulesTest, MatchAdmittedComparesDeviceAndInode) {
   const FileId magician{1, 100};
   const FileId agent_browser{1, 200};

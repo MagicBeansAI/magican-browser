@@ -61,6 +61,13 @@ bool EnvironHasLoaderOverride(std::string_view block) {
   return false;
 }
 
+bool PtraceScopeIsRestricted(std::string_view contents) {
+  if (contents.ends_with('\n')) {
+    contents.remove_suffix(1);
+  }
+  return contents == "1" || contents == "2" || contents == "3";
+}
+
 std::optional<std::string_view> MatchAdmitted(
     const FileId& executable,
     const std::vector<std::optional<FileId>>& trusted_ids) {
