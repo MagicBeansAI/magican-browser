@@ -3,6 +3,6 @@
 # found in the LICENSE file.
 
 declare_args() {
-  # Staged Magician Rust executable and release-signing entitlements.
+  # Directory containing the staged Magician Rust executable.
   magican_iroh_artifacts_dir = ""
 }

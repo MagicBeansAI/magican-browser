@@ -336,6 +336,12 @@ async def sign_chrome(paths, config, sign_framework=False):
             verify_options=VerifyOptions.DEEP | VerifyOptions.STRICT,
         )
         if commands.file_exists(os.path.join(paths.work, iroh_helper.path)):
+            # This optional part is not included in get_parts(), so stage its
+            # plist here before codesign resolves it relative to paths.work.
+            commands.copy_files(
+                os.path.join(paths.packaging_dir(config),
+                             iroh_helper.entitlements),
+                os.path.join(paths.work, iroh_helper.entitlements))
             signing.sign_part(paths, config, iroh_helper)
 
     # Sign the outer app bundle.

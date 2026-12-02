@@ -29,12 +29,11 @@ read from a renderer or a loopback URL in preferences.
 Set `magican_iroh_artifacts_dir` to the architecture's staged directory
 from the matching Magician workspace lock. It contains the
 `magican-iroh-helper` executable built from the `magician-iroh` crate's
-`mac-helper` feature and `iroh-helper-entitlements.plist`. The plist
-must grant `keychain-access-groups` containing only
-`<TeamID>.ai.magicbeans.magican.iroh-helper` to the helper. Use the
-browser's signing team for the nested app. The optional input keeps
-unsigned development builds viable. Without the signed accessory the
-route reports helper unavailable.
+`mac-helper` feature. The installer stages the checked-in
+`iroh-helper-entitlements.plist` before signing the helper. Its empty
+dictionary leaves the helper's file-based login Keychain access to the
+signed-app ACL. Use the browser's signing team for the nested app.
+Without the signed accessory the route reports helper unavailable.
 
 The signed checkpoint covers Keychain creation, denial to differently
 signed clients, persistence across the signed update, direct and
