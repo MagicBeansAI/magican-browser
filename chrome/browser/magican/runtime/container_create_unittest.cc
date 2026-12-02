@@ -198,11 +198,17 @@ void ExpectNoValueOnArgv(const ScriptedCli& cli) {
   }
 }
 
-TEST(MagicanContainerCreate, OnlyMagicutorIsPublishedOnLoopback) {
+// C1, 2 Dec 16:40: both ports on loopback by default; a LAN publish is
+// only what an explicit opt-in would ask for.
+TEST(MagicanContainerCreate, BothPortsArePublishedOnLoopback) {
   const std::array<ContainerPublish, 2> publishes =
       ContainerPublishes(3002, 13003);
-  EXPECT_EQ(PublishSpec(publishes[0]), "3002:3002");
+  EXPECT_EQ(PublishSpec(publishes[0]), "127.0.0.1:3002:3002");
   EXPECT_EQ(PublishSpec(publishes[1]), "127.0.0.1:13003:3003");
+  EXPECT_EQ(PublishSpec({.host_port = 3002,
+                         .container_port = 3002,
+                         .address = PublishAddress::kAllInterfaces}),
+            "3002:3002");
   EXPECT_EQ(CpuLimitText(2.0), "2");
   EXPECT_EQ(CpuLimitText(1.5), "1.5");
 }
@@ -217,7 +223,7 @@ TEST(MagicanContainerCreate, DockerArgvIsTaurisWithTheKeysInAFile) {
             "--name",     "magician",
             "--restart",  "unless-stopped",
             "-v",         "/d:/data",
-            "-p",         "3002:3002",
+            "-p",         "127.0.0.1:3002:3002",
             "-p",         "127.0.0.1:3003:3003",
             "--cpus",     "2",
             "--memory",   "4g",
@@ -242,11 +248,12 @@ TEST(MagicanContainerCreate, AppleArgvHasNoRestartPolicyAndItsOwnHost) {
       ContainerRunArgs(ContainerTool::kAppleContainer,
                        ContainerCreateConfigFor(config, base::FilePath("/d")),
                        {}, base::FilePath());
-  EXPECT_EQ(args, (Args{"run", "-d", "--name", "box", "-p", "4002:3002", "-p",
-                        "127.0.0.1:4003:3003", "--cpus", "1.5", "--memory",
-                        "8g", "-e", "MAGICIAN_ROOT_DIR=/data", "-e",
-                        "MAGICIAN_CONTAINER_HOST=host.container.internal", "-e",
-                        "MAGICUTOR_TRUST_GATEWAY=1", "img:2"}));
+  EXPECT_EQ(args,
+            (Args{"run", "-d", "--name", "box", "-p", "127.0.0.1:4002:3002",
+                  "-p", "127.0.0.1:4003:3003", "--cpus", "1.5", "--memory",
+                  "8g", "-e", "MAGICIAN_ROOT_DIR=/data", "-e",
+                  "MAGICIAN_CONTAINER_HOST=host.container.internal", "-e",
+                  "MAGICUTOR_TRUST_GATEWAY=1", "img:2"}));
 }
 
 TEST(MagicanContainerCreate, KeysGoOnlyInTheEnvFileWhichIsGoneAfterRun) {

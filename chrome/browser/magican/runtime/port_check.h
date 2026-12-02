@@ -25,7 +25,9 @@ namespace magican::runtime {
 // Where the container CLI binds a published host port.
 enum class PublishAddress {
   // "-p <host>:<container>": every interface. Docker binds 0.0.0.0:<host>,
-  // and [::]:<host> where it publishes on IPv6 too.
+  // and [::]:<host> where it publishes on IPv6 too. LAN exposure: only by
+  // an explicit opt-in, which does not exist yet (C1, 2 Dec 16:40), so no
+  // publish uses it today.
   kAllInterfaces,
   // "-p 127.0.0.1:<host>:<container>": host loopback only.
   kLoopback,
@@ -43,12 +45,14 @@ struct ContainerPublish {
 
   uint16_t host_port = 0;
   uint16_t container_port = 0;
-  PublishAddress address = PublishAddress::kAllInterfaces;
+  PublishAddress address = PublishAddress::kLoopback;
 };
 
-// The managed container's publishes, in order: Magician's port on every
-// interface, then Magicutor's on host loopback only (publish_spec,
-// docker.rs:727-733; ContainerConfig's ports, container/mod.rs:132-135).
+// The managed container's publishes, in order: Magician's port, then
+// Magicutor's, both on host loopback only (C1, 2 Dec 16:40: loopback by
+// default, LAN an explicit opt-in). Tauri published Magician's on every
+// interface (publish_spec, docker.rs:727-733; ContainerConfig's ports,
+// container/mod.rs:132-135).
 // The one source of ContainerRunArgs' `-p` (PublishSpec) and of the port
 // pre-flight, so the probe tests each host port where it will be bound.
 std::array<ContainerPublish, 2> ContainerPublishes(uint16_t magician_port,
@@ -266,12 +270,13 @@ class SystemPortOps : public PortOps {
 // 15:30, X3 r3 I6: strict): 127.0.0.1:<port>, 0.0.0.0:<port> and
 // [::]:<port> with IPV6_V6ONLY, for both kAllInterfaces and kLoopback. Any
 // other holder of the port on any of them refuses the start, whatever
-// docker's own bind would allow: a loopback holder would take the loopback
-// traffic the browser sends to a wildcard publish, and a wildcard holder
-// beside a loopback publish (which Colima's forward makes of every port)
-// is another app on the port all the same. The managed runtime's own
-// listener is told apart afterwards, by its process (container_runtime.h),
-// never by the probe.
+// docker's own bind would allow. Both ports are published on loopback by
+// default (C1, 2 Dec 16:40); a wildcard holder beside a loopback publish
+// (Docker's bind would work) is another app on the port all the same, and
+// for a future LAN opt-in (kAllInterfaces) a loopback holder would take
+// the loopback traffic the browser sends to the container. The managed
+// runtime's own listener is told apart afterwards, by its process
+// (container_runtime.h), never by the probe.
 // Each is a bind without listen, with SO_REUSEADDR as Go's listeners
 // (Docker Desktop's and Lima's port forwards) set it, so XNU's in_pcbbind
 // answers each one as it answers docker's:

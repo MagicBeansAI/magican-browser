@@ -251,7 +251,7 @@ std::array<ContainerPublish, 2> ContainerPublishes(uint16_t magician_port,
                                                    uint16_t magicutor_port) {
   return {{{.host_port = magician_port,
             .container_port = kMagicianContainerPort,
-            .address = PublishAddress::kAllInterfaces},
+            .address = PublishAddress::kLoopback},
            {.host_port = magicutor_port,
             .container_port = kMagicutorContainerPort,
             .address = PublishAddress::kLoopback}}};

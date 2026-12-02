@@ -33,6 +33,16 @@ namespace {
 
 using Args = std::vector<std::string>;
 
+// A wildcard publish, as a LAN opt-in would make it, then a loopback one:
+// the address each probe gets is the publish's.
+constexpr std::array<ContainerPublish, 2> kMixedPublishes = {
+    {{.host_port = 3002,
+      .container_port = 3002,
+      .address = PublishAddress::kAllInterfaces},
+     {.host_port = 3003,
+      .container_port = 3003,
+      .address = PublishAddress::kLoopback}}};
+
 // `ports`, each published on every interface.
 std::vector<ContainerPublish> OnAllInterfaces(
     base::span<const uint16_t> ports) {
@@ -64,14 +74,15 @@ TEST(MagicanPortCheck, ArgvIsTauris) {
   EXPECT_EQ(KillArgs(42, /*force=*/true), (Args{"-9", "42"}));
 }
 
-// X3 r1 P1: Magician's port is published on every interface, Magicutor's
-// on loopback only; `-p` and the probe both read this.
+// C1, 2 Dec 16:40: both ports are published on loopback by default (Tauri
+// published Magician's on every interface); `-p` and the probe both read
+// this.
 TEST(MagicanPortCheck, PublishesSayWhereEachPortIsBound) {
   EXPECT_EQ(ContainerPublishes(4002, 4003),
             (std::array<ContainerPublish, 2>{
                 {{.host_port = 4002,
                   .container_port = 3002,
-                  .address = PublishAddress::kAllInterfaces},
+                  .address = PublishAddress::kLoopback},
                  {.host_port = 4003,
                   .container_port = 3003,
                   .address = PublishAddress::kLoopback}}}));
@@ -194,7 +205,7 @@ TEST(MagicanPortCheck, CheckAndFreeProbeEachPortWhereItIsPublished) {
   using Probe = std::pair<uint16_t, PublishAddress>;
   std::vector<Probe> checked;
   const PortConflicts conflicts = CheckPortsWith(
-      ContainerPublishes(3002, 3003),
+      kMixedPublishes,
       [&checked](uint16_t port, PublishAddress address) {
         checked.emplace_back(port, address);
         return false;
@@ -476,7 +487,7 @@ std::optional<uint16_t> FirstInUse(ScriptedProbe& probe,
 TEST(MagicanPortCheck, ThePreflightProbesEachPortWhereItIsPublished) {
   std::vector<std::pair<uint16_t, PublishAddress>> probed;
   EXPECT_EQ(FirstPortInUseWith(
-                ContainerPublishes(3002, 3003),
+                kMixedPublishes,
                 [&probed](uint16_t port, PublishAddress address) {
                   probed.emplace_back(port, address);
                   return false;
