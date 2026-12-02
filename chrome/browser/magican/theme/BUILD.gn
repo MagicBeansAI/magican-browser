@@ -53,6 +53,7 @@ source_set("unit_tests") {
   testonly = true
   sources = [ "magican_frame_palette_unittest.cc" ]
   deps = [
+    ":driver_colors",
     ":palette",
     "//base",
     "//skia",
