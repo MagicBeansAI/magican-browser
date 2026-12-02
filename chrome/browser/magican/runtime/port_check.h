@@ -260,12 +260,16 @@ class SystemPortOps : public PortOps {
       base::span<const ContainerPublish> publishes) override;
 };
 
-// The binds that test a host port published at `address` (X3 r1 P1):
-// - kLoopback: 127.0.0.1:<port>, which docker binds.
-// - kAllInterfaces: 0.0.0.0:<port>, which docker binds; [::]:<port> with
-//   IPV6_V6ONLY, for docker's IPv6 bind; and 127.0.0.1:<port>. Docker's
-//   wildcard bind does not fail on a loopback holder, but that holder
-//   would take the loopback traffic the browser sends to the container.
+// The binds that test a host port, wherever it is published (C1, 2 Dec
+// 15:30, X3 r3 I6: strict): 127.0.0.1:<port>, 0.0.0.0:<port> and
+// [::]:<port> with IPV6_V6ONLY, for both kAllInterfaces and kLoopback. Any
+// other holder of the port on any of them refuses the start, whatever
+// docker's own bind would allow: a loopback holder would take the loopback
+// traffic the browser sends to a wildcard publish, and a wildcard holder
+// beside a loopback publish (which Colima's forward makes of every port)
+// is another app on the port all the same. The managed runtime's own
+// listener is told apart afterwards, by its process (container_runtime.h),
+// never by the probe.
 // Each is a bind without listen, with SO_REUSEADDR as Go's listeners
 // (Docker Desktop's and Lima's port forwards) set it, so XNU's in_pcbbind
 // answers each one as it answers docker's:
@@ -281,18 +285,16 @@ class SystemPortOps : public PortOps {
 //   would be refused for an app that is not there. A wildcard bind
 //   without it would also count holders of unrelated addresses (a LAN
 //   address, say) that docker's bind does not conflict with.
-// - A same-uid holder of 0.0.0.0 does not make a kLoopback port busy:
-//   docker's 127.0.0.1 bind works, and loopback traffic goes to it, the
-//   more specific bind.
 // IPV6_V6ONLY keeps the [::] bind to IPv6 whatever net.inet6.ip6.v6only
 // says; IPv4 is the explicit binds. No listen: the conflict test is in
 // bind, and a listener on 0.0.0.0 or [::] could make the macOS
 // application firewall ask the user to allow incoming connections.
 //
 // is_port_available, for Check and Free: true when every bind works.
-// Unlike Tauri (127.0.0.1 only, then listen) it tests the publish's
-// address. A [::] bind that fails for any reason but EADDRINUSE (no IPv6)
-// is ignored.
+// Unlike Tauri (127.0.0.1 only, then listen) it tests all three addresses.
+// A [::] bind that fails for any reason but EADDRINUSE (no IPv6) is
+// ignored. `address`, where docker publishes the port, no longer narrows
+// the binds.
 bool IsPortAvailable(uint16_t port, PublishAddress address);
 
 // The pre-flight's probe: true only when one of the binds fails with

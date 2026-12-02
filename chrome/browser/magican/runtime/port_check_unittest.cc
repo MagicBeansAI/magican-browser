@@ -594,13 +594,16 @@ TEST(MagicanPortCheck, ALoopbackListenerIsInUse) {
 }
 
 // X3 r1 P1: a same-uid listener on 0.0.0.0, which a 127.0.0.1 bind with
-// SO_REUSEADDR does not see, holds a port published on every interface.
+// SO_REUSEADDR does not see, holds its port. C1 15:30 (X3 r3 I6): strict,
+// so also a port published on loopback only.
 TEST(MagicanPortCheck, AWildcardListenerIsInUse) {
   base::ScopedFD listener;
   const uint16_t port = ListenOnIPv4(listener, INADDR_ANY);
   ASSERT_NE(port, 0);
-  EXPECT_TRUE(IsLocalPortInUse(port, PublishAddress::kAllInterfaces));
-  EXPECT_FALSE(IsPortAvailable(port, PublishAddress::kAllInterfaces));
+  for (PublishAddress address : kBothAddresses) {
+    EXPECT_TRUE(IsLocalPortInUse(port, address));
+    EXPECT_FALSE(IsPortAvailable(port, address));
+  }
 }
 
 // X3 r1 P1: so does a dual-stack listener on [::].
@@ -608,8 +611,10 @@ TEST(MagicanPortCheck, ADualStackListenerIsInUse) {
   base::ScopedFD listener;
   const uint16_t port = ListenOnIPv6Any(listener, /*v6_only=*/false);
   ASSERT_NE(port, 0);
-  EXPECT_TRUE(IsLocalPortInUse(port, PublishAddress::kAllInterfaces));
-  EXPECT_FALSE(IsPortAvailable(port, PublishAddress::kAllInterfaces));
+  for (PublishAddress address : kBothAddresses) {
+    EXPECT_TRUE(IsLocalPortInUse(port, address));
+    EXPECT_FALSE(IsPortAvailable(port, address));
+  }
 }
 
 // X3 r1 P1: and an IPv6-only one, which only the [::] bind finds.
@@ -617,8 +622,10 @@ TEST(MagicanPortCheck, AnIPv6OnlyListenerIsInUse) {
   base::ScopedFD listener;
   const uint16_t port = ListenOnIPv6Any(listener, /*v6_only=*/true);
   ASSERT_NE(port, 0);
-  EXPECT_TRUE(IsLocalPortInUse(port, PublishAddress::kAllInterfaces));
-  EXPECT_FALSE(IsPortAvailable(port, PublishAddress::kAllInterfaces));
+  for (PublishAddress address : kBothAddresses) {
+    EXPECT_TRUE(IsLocalPortInUse(port, address));
+    EXPECT_FALSE(IsPortAvailable(port, address));
+  }
 }
 
 // A port whose listener has closed is free at either address: the probe's

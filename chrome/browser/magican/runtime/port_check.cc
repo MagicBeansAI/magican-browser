@@ -206,13 +206,13 @@ int BindIPv6AnyError(uint16_t port) {
                    sizeof(address));
 }
 
-// The binds for a host port published at `address` (port_check.h): 0 when
-// every one worked; EADDRINUSE when one found a holder; else the errno of
-// the first IPv4 bind that failed. A [::] bind that fails otherwise (no
-// IPv6) does not count.
-int PublishedPortBindError(uint16_t port, PublishAddress address) {
+// The binds for a host port, wherever it is published (port_check.h; C1
+// 15:30, strict): 127.0.0.1, 0.0.0.0 and [::]. 0 when every one worked;
+// EADDRINUSE when one found a holder; else the errno of the first IPv4 bind
+// that failed. A [::] bind that fails otherwise (no IPv6) does not count.
+int PublishedPortBindError(uint16_t port) {
   const int loopback = BindIPv4Error(INADDR_LOOPBACK, port);
-  if (address == PublishAddress::kLoopback || loopback == EADDRINUSE) {
+  if (loopback == EADDRINUSE) {
     return loopback;
   }
   const int any = BindIPv4Error(INADDR_ANY, port);
@@ -531,12 +531,12 @@ std::optional<uint16_t> SystemPortOps::FirstInUse(
                             &base::PlatformThread::Sleep);
 }
 
-bool IsPortAvailable(uint16_t port, PublishAddress address) {
-  return PublishedPortBindError(port, address) == 0;
+bool IsPortAvailable(uint16_t port, PublishAddress /*address*/) {
+  return PublishedPortBindError(port) == 0;
 }
 
-bool IsLocalPortInUse(uint16_t port, PublishAddress address) {
-  return PublishedPortBindError(port, address) == EADDRINUSE;
+bool IsLocalPortInUse(uint16_t port, PublishAddress /*address*/) {
+  return PublishedPortBindError(port) == EADDRINUSE;
 }
 
 }  // namespace magican::runtime
