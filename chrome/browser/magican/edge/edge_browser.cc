@@ -176,6 +176,9 @@ class EdgeBrowser final : public ProfileManagerObserver,
     pipe_lease_ = std::move(lease);
     if (!terminating_) {
       Configure();
+      if (!pipe_lease_ && service_) {
+        service_->ReportIrohRouteUnavailable();
+      }
     }
   }
 
@@ -197,7 +200,11 @@ class EdgeBrowser final : public ProfileManagerObserver,
     if (!service_) {
       return;
     }
-    service_->Configure(platform_->GetEdgeConfiguration(*profile_));
+    auto config = platform_->GetEdgeConfiguration(*profile_);
+    if (config) {
+      config->pipe_lease = PipeLease(*profile_);
+    }
+    service_->Configure(std::move(config));
     ApplyPendingTicket();
   }
 
@@ -322,6 +329,7 @@ base::DictValue GetPublicEdgeStatus(Profile& profile) {
       .Set("enrolled", status.enrolled)
       .Set("remoteBrowserControlAllowed", status.remote_browser_control_allowed)
       .Set("connected", status.connected)
+      .Set("irohSelected", status.iroh_selected)
       .Set("pending", status.confirmation_pending)
       .Set("working", status.working)
       .Set("message", browser_selected && !service

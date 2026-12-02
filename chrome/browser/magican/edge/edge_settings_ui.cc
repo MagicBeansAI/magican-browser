@@ -43,6 +43,8 @@ constexpr std::string_view kHtml = R"HTML(
     <button id="confirm" hidden>Confirm enrollment</button>
     <button id="cancel" hidden>Cancel</button>
     <button id="revoke" hidden>Revoke this device</button>
+    <button id="iroh" hidden>Use peer-to-peer</button>
+    <button id="https" hidden>Use HTTPS</button>
   </div>
 </main>
 )HTML";
@@ -50,7 +52,7 @@ constexpr std::string_view kHtml = R"HTML(
 constexpr std::string_view kJs = R"JS(
 'use strict';
 const byId = (id) => document.getElementById(id);
-const buttons = ['retry', 'enroll', 'confirm', 'cancel', 'revoke'];
+const buttons = ['retry', 'enroll', 'confirm', 'cancel', 'revoke', 'iroh', 'https'];
 for (const id of buttons) {
   byId(id).addEventListener('click', () => chrome.send(id));
 }
@@ -72,6 +74,8 @@ window.edgeStatus = (state) => {
   byId('confirm').hidden = !state.pending;
   byId('cancel').hidden = !state.pending;
   byId('revoke').hidden = !state.enrolled;
+  byId('iroh').hidden = !state.enrolled || state.irohSelected;
+  byId('https').hidden = !state.enrolled || !state.irohSelected;
   for (const id of buttons) {
     byId(id).disabled = state.working;
   }
@@ -131,11 +135,13 @@ EdgeSettingsUI::EdgeSettingsUI(content::WebUI* web_ui)
   web_ui->RegisterMessageCallback(
       "status",
       base::BindRepeating(&EdgeSettingsUI::SendStatus, base::Unretained(this)));
-  for (const auto& [name, action] : {std::pair{"retry", Action::kRetry},
-                                     std::pair{"enroll", Action::kEnroll},
-                                     std::pair{"confirm", Action::kConfirm},
-                                     std::pair{"cancel", Action::kCancel},
-                                     std::pair{"revoke", Action::kRevoke}}) {
+  for (const auto& [name, action] :
+       {std::pair{"retry", Action::kRetry},
+        std::pair{"enroll", Action::kEnroll},
+        std::pair{"confirm", Action::kConfirm},
+        std::pair{"cancel", Action::kCancel},
+        std::pair{"revoke", Action::kRevoke}, std::pair{"iroh", Action::kIroh},
+        std::pair{"https", Action::kHttps}}) {
     web_ui->RegisterMessageCallback(
         name, base::BindRepeating(&EdgeSettingsUI::HandleAction,
                                   base::Unretained(this), action));
@@ -202,6 +208,12 @@ void EdgeSettingsUI::HandleAction(Action action, const base::ListValue& args) {
       break;
     case Action::kRevoke:
       service->RevokeEnrollment();
+      break;
+    case Action::kIroh:
+      service->SelectIrohTransport();
+      break;
+    case Action::kHttps:
+      service->SelectHttpsTransport();
       break;
   }
   SendStatus(args);

@@ -23,6 +23,7 @@
 #include "base/timer/timer.h"
 #include "chrome/browser/magican/edge/edge_enrollment.h"
 #include "chrome/browser/magican/edge/edge_host.h"
+#include "chrome/browser/magican/edge/edge_pipe.h"
 #include "chrome/browser/magican/edge/edge_protocol.h"
 #include "components/streaming_client/streaming_websocket_client.h"
 
@@ -70,6 +71,7 @@ struct EdgeConfiguration {
   bool engine_session_active;
   std::vector<std::string> cua_operations;
   bool messages_available;
+  scoped_refptr<iroh::VerifiedPipeLease> pipe_lease;
 
   bool operator==(const EdgeConfiguration&) const = default;
 };
@@ -83,7 +85,8 @@ class EdgeService final
   EdgeService(EdgeCredentialReader& credentials,
               network::NetworkContextGetter context,
               scoped_refptr<network::SharedURLLoaderFactory> host_factory,
-              PrefService* prefs = nullptr);
+              PrefService* prefs = nullptr,
+              ::Profile* browser_profile = nullptr);
   ~EdgeService() override;
 
   void Configure(std::optional<EdgeConfiguration> configuration);
@@ -100,6 +103,7 @@ class EdgeService final
     std::string device_id;
     bool remote_browser_control_allowed = false;
     bool connected = false;
+    bool iroh_selected = false;
     bool confirmation_pending = false;
     bool working = false;
     std::string_view message;
@@ -110,10 +114,15 @@ class EdgeService final
   void ConfirmEnrollment();
   void CancelEnrollment();
   void RetryCredentials();
+  void SelectIrohTransport();
+  void SelectHttpsTransport();
+  void ReportIrohRouteUnavailable();
+  std::optional<GURL> EffectiveEngineBaseUrl() const;
   void RevokeEnrollment();
   GURL GetEnrollmentSettingsUrl() const;
 
  private:
+  struct PipeNetwork;
   struct Profile {
     std::string device_id;
     std::string workspace;
@@ -147,6 +156,21 @@ class EdgeService final
                                scoped_refptr<OwnershipLease> lease,
                                bool removed);
   void StoreEnrollment(std::string encoded);
+  EdgePairingKey PairingKey() const;
+  void RestorePipeSelection();
+  void OpenSelectedPipe();
+  void RetirePipeSelection();
+  const iroh::VerifiedPipeLease* CurrentPipeLease() const;
+  void OnIrohIdentity(uint64_t revision,
+                      std::string peer_key,
+                      std::string error);
+  void OnIrohDiscovery(uint64_t revision,
+                       std::string peer_key,
+                       std::optional<std::string> response);
+  void OnIrohBinding(uint64_t revision,
+                     iroh::PipeTarget target,
+                     std::optional<std::string> response);
+  void FailIrohSetup();
 
   void AcquireOwnership();
   void OnOwnership(uint64_t revision, EdgeOwnershipAttempt attempt);
@@ -179,12 +203,14 @@ class EdgeService final
   const network::NetworkContextGetter context_;
   const scoped_refptr<network::SharedURLLoaderFactory> host_factory_;
   const raw_ptr<PrefService> prefs_;
+  const raw_ptr<::Profile> browser_profile_;
   std::optional<EdgeConfiguration> configuration_;
   std::optional<Profile> profile_;
   scoped_refptr<OwnershipLease> ownership_;
   std::optional<EnrollmentTicket> pending_enrollment_;
   std::unique_ptr<network::SimpleURLLoader> enrollment_exchange_;
   std::unique_ptr<network::SimpleURLLoader> revocation_request_;
+  std::unique_ptr<network::SimpleURLLoader> iroh_setup_request_;
   std::optional<std::string> enrollment_to_save_;
   bool credential_operation_pending_ = false;
   std::string_view status_message_;
@@ -195,6 +221,9 @@ class EdgeService final
   uint64_t attempt_ = 0;
   bool ownership_pending_ = false;
   bool closing_ = false;
+  bool iroh_selected_ = false;
+  std::optional<iroh::PipeTarget> iroh_target_;
+  std::unique_ptr<PipeNetwork> pipe_network_;
   std::optional<Session> session_;
   std::unique_ptr<streaming_client::StreamingWebSocketClient> socket_;
   std::map<std::string, Call> calls_;

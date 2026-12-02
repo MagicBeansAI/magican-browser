@@ -13,6 +13,8 @@
 #include "base/uuid.h"
 #include "chrome/browser/magican/edge/edge_enrollment.h"
 #include "chrome/browser/magican/edge/edge_service.h"
+#include "chrome/common/pref_names.h"
+#include "components/prefs/scoped_user_pref_update.h"
 #include "net/base/load_flags.h"
 #include "net/base/net_errors.h"
 #include "net/http/http_response_headers.h"
@@ -71,7 +73,9 @@ EdgeService::Status EdgeService::GetStatus() const {
       .workspace = profile_ ? profile_->workspace : std::string(),
       .device_id = profile_ ? profile_->device_id : std::string(),
       .remote_browser_control_allowed = IsRemoteBrowserControlAllowed(),
-      .connected = session_.has_value(),
+      .connected =
+          session_.has_value() && (!iroh_selected_ || CurrentPipeLease()),
+      .iroh_selected = iroh_selected_,
       .confirmation_pending = pending_enrollment_.has_value(),
       .working = credential_operation_pending_ || ownership_pending_ ||
                  ownership_retry_.IsRunning() || !!enrollment_exchange_,
@@ -207,6 +211,10 @@ void EdgeService::RetryCredentials() {
     return;
   }
   if (profile_) {
+    if (iroh_selected_ && !CurrentPipeLease()) {
+      OpenSelectedPipe();
+      return;
+    }
     if (!session_ && !socket_) {
       reconnect_.Stop();
       Connect();
@@ -311,6 +319,11 @@ void EdgeService::OnRevocationReply(uint64_t revision,
   reconnect_.Stop();
   ResetConnection();
   profile_.reset();
+  if (prefs_) {
+    ScopedDictPrefUpdate(prefs_, prefs::kMagicanEdgeIrohSelection)
+        ->Remove(configuration_->origin.spec());
+  }
+  RetirePipeSelection();
   credentials_->DeleteEdgeProfile(
       configuration_->origin, std::move(device),
       base::BindOnce(&EdgeService::OnRevokedProfileRemoved,

@@ -2053,6 +2053,7 @@ void RegisterProfilePrefs(user_prefs::PrefRegistrySyncable* registry,
   TRACE_EVENT0("browser", "chrome::RegisterProfilePrefs");
 #if BUILDFLAG(IS_MAC)
   registry->RegisterDictionaryPref(prefs::kMagicanEdgeBrowserControl);
+  registry->RegisterDictionaryPref(prefs::kMagicanEdgeIrohSelection);
   registry->RegisterDictionaryPref(magican::setup::kPendingPref);
   registry->RegisterDictionaryPref(magican::setup::kSkippedPref);
 #endif
