@@ -56,8 +56,12 @@ inline constexpr char kKeyringNeedsDesktopMigration[] =
     "retry.";
 
 // One provisioner run as prepare_unix reads it: the plan's launch_args on
-// success, else Tauri's error. A failure is the first stderr line, which the
-// provisioner keeps credential-free (prepare-container-keyring.py:501-504).
+// success, else Tauri's error. A failure is the first stderr line when it is
+// the provisioner's own "Container keyring provisioning failed: " line,
+// which it keeps credential-free (prepare-container-keyring.py:501-504).
+// Any other line, such as an uncaught exception's, may come from a run that
+// inspected the old container's environment, so it becomes the fixed
+// "Container keyring provisioning failed (exit N)" (X1 r2 I1).
 base::expected<std::vector<std::string>, std::string> KeyringPlanFrom(
     const ToolResult& result);
 

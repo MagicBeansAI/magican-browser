@@ -94,6 +94,20 @@ TEST(MagicanContainerKeyring, FailuresAreTaurisTexts) {
       base::unexpected(std::string("Container keyring provisioning failed")));
 }
 
+// X1 r2 I1: a line the provisioner did not write itself may carry what it
+// read from the old container's environment, so it is never passed on.
+TEST(MagicanContainerKeyring, OnlyTheProvisionersOwnLineIsPassedOn) {
+  for (const char* err :
+       {"Traceback (most recent call last):\n  File \"<string>\"\n",
+        "OPENAI_API_KEY=sk-open-123\n", "sk-open-1\n",
+        "container keyring provisioning failed: sk-open-123\n"}) {
+    EXPECT_EQ(KeyringPlanFrom(Exited(1, "sk-open-123", err)),
+              base::unexpected(std::string(
+                  "Container keyring provisioning failed (exit 1)")))
+        << err;
+  }
+}
+
 TEST(MagicanContainerKeyring, AKeychainMigrationSaysToUseMagicanDesktop) {
   for (const char* reason :
        {"Runtime already has system state; restore or explicitly migrate its "

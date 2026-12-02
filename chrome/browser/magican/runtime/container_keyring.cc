@@ -11,6 +11,7 @@
 #include "base/files/file_util.h"
 #include "base/json/json_reader.h"
 #include "base/strings/strcat.h"
+#include "base/strings/string_number_conversions.h"
 #include "base/threading/scoped_blocking_call.h"
 #include "base/values.h"
 #include "chrome/browser/magican/runtime/container_keyring_script.h"
@@ -24,6 +25,12 @@ namespace {
 constexpr std::array<std::string_view, 2> kMigrationRefusals = {
     "explicitly migrate its existing keyring",
     "Runtime keyring migration is incomplete"};
+
+// The one line the provisioner prints on failure: a ProvisionError's fixed
+// text or an exception's type name, never subprocess output
+// (prepare-container-keyring.py:501-504).
+constexpr std::string_view kKeyringFailurePrefix =
+    "Container keyring provisioning failed: ";
 
 }  // namespace
 
@@ -59,9 +66,15 @@ base::expected<std::vector<std::string>, std::string> KeyringPlanFrom(
     return base::unexpected(kKeyringTimedOut);
   }
   if (result.exit_code != 0) {
+    // The provisioner inspects the old container, whose environment holds
+    // the API keys, so only its own credential-free line is passed on (X1
+    // r2 I1). Anything else, such as a Python traceback, is a fixed text.
     std::string error(FirstLine(result.err));
     if (error.empty()) {
       error = "Container keyring provisioning failed";
+    } else if (!error.starts_with(kKeyringFailurePrefix)) {
+      error = base::StrCat({"Container keyring provisioning failed (exit ",
+                            base::NumberToString(result.exit_code), ")"});
     }
     for (std::string_view refusal : kMigrationRefusals) {
       if (error.find(refusal) != std::string::npos) {
