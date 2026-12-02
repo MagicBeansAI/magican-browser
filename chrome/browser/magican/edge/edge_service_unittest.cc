@@ -16,6 +16,31 @@
 #include "testing/gtest/include/gtest/gtest.h"
 
 namespace magican::edge {
+
+struct EdgeServiceTestPeer {
+  static void SeedCalls(EdgeService& service) {
+    service.capabilities_ = {
+        {std::string(kCua), 1, {"click"}, 64, 64, 1},
+        {std::string(kMessages), 1, {"query"}, 64, 64, 1},
+        {std::string(kBrowserControl), 1, {"command"}, 64, 64, 1},
+    };
+    for (const auto& capability : service.capabilities_) {
+      Invocation invocation{};
+      invocation.capability = capability.name;
+      service.calls_.emplace(capability.name,
+                             EdgeService::Call{std::move(invocation), nullptr});
+    }
+  }
+
+  static bool HasCall(EdgeService& service, std::string_view capability) {
+    return service.calls_.contains(std::string(capability));
+  }
+
+  static std::vector<Capability> Advertised(EdgeService& service) {
+    return service.CapabilitiesForAdvertisement();
+  }
+};
+
 namespace {
 
 class TestCredentials : public EdgeCredentialReader {
@@ -130,12 +155,22 @@ TEST_F(EdgeServiceOwnershipTest, BrowserControlPreferencePinsThePairing) {
   tasks_.RunUntilIdle();
   ASSERT_TRUE(service_.GetStatus().enrolled);
   EXPECT_TRUE(service_.GetStatus().remote_browser_control_allowed);
+  EdgeServiceTestPeer::SeedCalls(service_);
   EXPECT_FALSE(
       service_.SetRemoteBrowserControlAllowed("desk", "device-two", false));
   EXPECT_TRUE(service_.GetStatus().remote_browser_control_allowed);
+  EXPECT_TRUE(EdgeServiceTestPeer::HasCall(service_, kBrowserControl));
+
   EXPECT_TRUE(
       service_.SetRemoteBrowserControlAllowed("desk", "device-one", false));
   EXPECT_FALSE(service_.GetStatus().remote_browser_control_allowed);
+  EXPECT_FALSE(EdgeServiceTestPeer::HasCall(service_, kBrowserControl));
+  EXPECT_TRUE(EdgeServiceTestPeer::HasCall(service_, kCua));
+  EXPECT_TRUE(EdgeServiceTestPeer::HasCall(service_, kMessages));
+  const auto advertised = EdgeServiceTestPeer::Advertised(service_);
+  ASSERT_EQ(advertised.size(), 2u);
+  EXPECT_EQ(advertised[0].generation, 1u);
+  EXPECT_EQ(advertised[1].generation, 1u);
   const auto* server = prefs_.GetDict(prefs::kMagicanEdgeBrowserControl)
                            .FindDict("https://engine.example/");
   ASSERT_TRUE(server);
@@ -146,6 +181,15 @@ TEST_F(EdgeServiceOwnershipTest, BrowserControlPreferencePinsThePairing) {
   EXPECT_FALSE(
       service_.SetRemoteBrowserControlAllowed("other", "device-one", true));
   EXPECT_FALSE(service_.GetStatus().remote_browser_control_allowed);
+  EXPECT_TRUE(
+      service_.SetRemoteBrowserControlAllowed("desk", "device-one", true));
+  EXPECT_TRUE(EdgeServiceTestPeer::HasCall(service_, kCua));
+  EXPECT_TRUE(EdgeServiceTestPeer::HasCall(service_, kMessages));
+  const auto reenabled = EdgeServiceTestPeer::Advertised(service_);
+  ASSERT_EQ(reenabled.size(), 3u);
+  EXPECT_EQ(reenabled[0].generation, 1u);
+  EXPECT_EQ(reenabled[1].generation, 1u);
+  EXPECT_GT(reenabled[2].generation, 1u);
 }
 
 }  // namespace

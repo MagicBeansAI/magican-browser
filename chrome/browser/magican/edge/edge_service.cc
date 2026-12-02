@@ -235,7 +235,7 @@ void EdgeService::OnConnected() {
   Send(EncodeHello(profile_->device_id, profile_->workspace,
                    version_info::GetVersionNumber(),
                    base::Uuid::GenerateRandomV4().AsLowercaseString(),
-                   capabilities_));
+                   CapabilitiesForAdvertisement()));
 }
 
 void EdgeService::OnMessage(std::vector<uint8_t> frame) {
@@ -307,7 +307,7 @@ bool EdgeService::SetRemoteBrowserControlAllowed(
         ->EnsureDict(profile_->workspace)
         ->Set(profile_->device_id, allowed);
   }
-  UpdateCapabilities();
+  UpdateBrowserControlPolicy();
   return true;
 }
 
@@ -398,16 +398,41 @@ void EdgeService::UpdateCapabilities() {
                                        2 * 1024 * 1024,
                                        2});
   }
+  calls_.clear();
+  PublishCapabilities();
+}
+
+void EdgeService::UpdateBrowserControlPolicy() {
+  std::erase_if(calls_, [](const auto& entry) {
+    return entry.second.invocation.capability == kBrowserControl;
+  });
+  const auto browser_control =
+      std::ranges::find(capabilities_, kBrowserControl, &Capability::name);
+  if (browser_control == capabilities_.end()) {
+    return;
+  }
+  // Re-enabling control must not make an old browser grant valid again.
+  // Other capability generations and their outstanding calls remain valid.
+  browser_control->generation = ++capability_generation_;
+  PublishCapabilities();
+}
+
+std::vector<Capability> EdgeService::CapabilitiesForAdvertisement() const {
+  auto advertised = capabilities_;
   if (!IsRemoteBrowserControlAllowed()) {
-    std::erase_if(capabilities_, [](const Capability& capability) {
+    std::erase_if(advertised, [](const Capability& capability) {
       return capability.name == kBrowserControl;
     });
   }
-  calls_.clear();
+  return advertised;
+}
+
+void EdgeService::PublishCapabilities() {
   if (session_) {
-    Send(EncodeCapabilityUpdate(*session_, capabilities_));
+    Send(EncodeCapabilityUpdate(*session_, CapabilitiesForAdvertisement()));
   } else if (socket_) {
-    // A hello already queued may name the old manifest.
+    // A hello already queued may name the old manifest. A socket awaiting
+    // hello cannot have admitted any calls.
     ResetConnection();
     Connect();
   }

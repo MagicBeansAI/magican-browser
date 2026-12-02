@@ -113,6 +113,8 @@ class EdgeService final
   GURL GetEnrollmentSettingsUrl() const;
 
  private:
+  friend struct EdgeServiceTestPeer;
+
   struct Profile {
     std::string device_id;
     std::string workspace;
@@ -157,6 +159,9 @@ class EdgeService final
   void OnClosed(uint64_t attempt);
   void ResetConnection();
   void UpdateCapabilities();
+  void UpdateBrowserControlPolicy();
+  std::vector<Capability> CapabilitiesForAdvertisement() const;
+  void PublishCapabilities();
   void OnInvoke(Invocation invocation);
   void OnHostReply(std::string request_id,
                    std::optional<base::Value> payload,

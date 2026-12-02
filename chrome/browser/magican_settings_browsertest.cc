@@ -187,6 +187,31 @@ IN_PROC_BROWSER_TEST_F(MagicanSettingsBrowserTest,
 }
 
 IN_PROC_BROWSER_TEST_F(MagicanSettingsBrowserTest,
+                       EdgeBrowserControlAcceptsOnlyOneBoolean) {
+  ASSERT_TRUE(ui_test_utils::NavigateToURL(browser(),
+                                           GURL("chrome://magican-settings/")));
+  ASSERT_NO_FATAL_FAILURE(WaitForBridge());
+  EXPECT_EQ(true, content::EvalJs(Tab(), R"(
+    (async () => {
+      const {sendWithPromise} = await import('chrome://resources/js/cr.js');
+      const invoke = args =>
+          sendWithPromise('magicanInvoke', 'setEdgeBrowserControl', args);
+      const off = await magicanHost.setEdgeBrowserControl(false);
+      const on = await invoke({allowed: true});
+      const missing = await invoke({});
+      const string = await invoke({allowed: 'false'});
+      const extra = await invoke({allowed: false, device: 'other'});
+      const badArguments = 'Invalid Magican Settings arguments';
+      const ownerGate =
+          'Select an Edge action in Settings while the browser owns Edge';
+      return off.error === ownerGate && on.error === ownerGate &&
+          missing.error === badArguments && string.error === badArguments &&
+          extra.error === badArguments;
+    })()
+  )"));
+}
+
+IN_PROC_BROWSER_TEST_F(MagicanSettingsBrowserTest,
                        SetupOnlyGetsItsLocalStateCommands) {
   ASSERT_TRUE(
       ui_test_utils::NavigateToURL(browser(), GURL("chrome://magican-setup/")));
