@@ -154,6 +154,7 @@ source_set("automation") {
 source_set("wheel_native_browser_tests") {
   testonly = true
   sources = [ "wheel_native_input_browsertest.cc" ]
+  defines = [ "HAS_OUT_OF_PROC_TEST_RUNNER" ]
   deps = [
     ":automation",
     "//base",
