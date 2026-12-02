@@ -12,6 +12,7 @@
 #include "base/command_line.h"
 #include "base/files/file_util.h"
 #include "base/functional/bind.h"
+#include "base/logging.h"
 #include "base/memory/ptr_util.h"
 #include "base/metrics/histogram_functions.h"
 #include "base/path_service.h"
@@ -341,6 +342,18 @@ RemoteDebuggingServer::GetInstance(PrefService* local_state) {
 
   const base::CommandLine& command_line =
       *base::CommandLine::ForCurrentProcess();
+
+#if defined(OFFICIAL_BUILD)
+  // Magican: with native automation on, browser.sock and its lane policy are
+  // the only automation channel. No debug port, pipe or chrome://inspect
+  // server bypasses them (P5-headless S3,
+  // plans/work/out/design-C2-p5-headless-shell.md §4).
+  if (command_line.HasSwitch(switches::kMagicanNativeAutomation)) {
+    LOG(WARNING) << "magican automation: remote debugging is off while "
+                    "native automation is on";
+    return base::unexpected(NotStartedReason::kDisabledByPolicy);
+  }
+#endif
 
   // Track whether debugging was started. This determines whether or not to
   // return an instance of the class.
