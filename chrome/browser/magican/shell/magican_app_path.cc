@@ -22,6 +22,11 @@ namespace {
 // the path, query and fragment of the result are kept.
 constexpr char kPlaceholderOrigin[] = "http://magican-ui.invalid/";
 
+// This Mac. The same URL as settings_ui's kSettingsUrl, which registers the
+// page; spelled out here because settings_ui depends on the shell, so the
+// shell may not depend on it.
+constexpr char kViewLogsUrl[] = "chrome://magican-settings/";
+
 // The query keys that name an attention item, in the order unified-ui reads
 // them (lib/attention/routeLauncher.ts:3-7).
 constexpr std::string_view kAttentionItemKeys[] = {
@@ -142,6 +147,10 @@ GURL AttentionWindowUrl(std::string_view item_id) {
     base::StrAppend(&spec, {"&attention_item=", PercentEncodeComponent(item)});
   }
   return GURL(spec);
+}
+
+GURL ViewLogsUrl() {
+  return GURL(kViewLogsUrl);
 }
 
 bool IsAttentionPath(const GURL& url) {

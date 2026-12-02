@@ -141,7 +141,7 @@ class MagicanShellController : public ProfileManagerObserver,
   void ShowQuickBox();
   void ToggleQuickBox();
   void OpenApp();
-  // Desktop's View Logs…: opens Settings in a tab (see kViewLogsUrl).
+  // Desktop's View Logs…: opens This Mac in a tab (see ViewLogsUrl()).
   void ViewLogs();
   // Opens the link HandleAttentionDeepLink() held, now that the shell has a
   // profile. Posted by Start().

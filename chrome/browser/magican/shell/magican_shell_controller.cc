@@ -67,12 +67,6 @@ constexpr char16_t kQuitLabel[] = u"Quit Magican";
 // Open App lands on Home, as Desktop's open_app (tray.rs:1053) does.
 constexpr char kHomeUrl[] = "magican://home";
 
-// View Logs opens Settings, as Desktop's effectively does: its /logs window
-// renders the This Mac Settings page (C1, 3 Dec 03:30). There is no log
-// viewer. TODO(magican): P2-01, open This Mac (chrome://magican-settings/,
-// X2's settings_ui) once it lands on this branch; until then, web Settings.
-constexpr char kViewLogsUrl[] = "magican://settings";
-
 // A template image: macOS tints it for the menu bar. Placeholder glyph until
 // lane A supplies the Magican menu-bar icon.
 constexpr int kIconDipSize = 16;
@@ -535,7 +529,8 @@ void MagicanShellController::OpenApp() {
 }
 
 void MagicanShellController::ViewLogs() {
-  OpenInTab(GURL(kViewLogsUrl));
+  // This Mac, which the browser serves with the engine down (ViewLogsUrl()).
+  OpenInTab(ViewLogsUrl());
 }
 
 bool MagicanShellController::OpenAppPath(std::string_view path) {
