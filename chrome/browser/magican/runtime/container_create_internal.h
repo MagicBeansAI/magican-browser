@@ -22,16 +22,17 @@ namespace magican::runtime {
 // rt.start: Apple Container's system and DNS first, then the data folder
 // and seed, the keyring, the env-file when a key is set, and `run`. The
 // env-file is removed right after `run`, whether it succeeded, failed or
-// timed out. A failure is ToolCommandFailure's text with every key value
-// redacted.
+// timed out. A failed `run` is KeyedContainerFailure's fixed text: nothing
+// the CLI printed is passed on (X1 r2 I1).
 ContainerResult CreateContainer(ContainerCli& cli,
                                 ContainerCreateHost& host,
                                 const ContainerCreateConfig& config,
                                 const ContainerApiKeys& keys);
 
 // recreate_container_inner after the runtime check: the keys checked for the
-// env-file, then the keyring, before anything changes; stop if running,
-// remove if present, 500 ms, the port pre-flight, then CreateContainer. Tauri
+// env-file, then the keyring, before anything changes; then
+// RemoveContainerForReplace (stop if running or restarting, remove if
+// present), 500 ms, the port pre-flight, then CreateContainer. Tauri
 // frees every port holder after the stop, the app's or not (:1897-1916); this
 // uses PreflightContainerPorts, which frees only the app's own and reports a
 // foreign holder with the port check for `port-conflict` (D6).

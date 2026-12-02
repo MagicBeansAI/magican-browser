@@ -532,8 +532,48 @@ ContainerResult CreateContainer(ContainerCli& cli,
     env_file.reset();
   }
   if (!result.success()) {
-    return base::unexpected(keys.Redact(
-        ToolCommandFailure(tool, args, result, kContainerCreateTimeout)));
+    // The child read the keys: nothing it printed is passed on (X1 r2 I1).
+    return base::unexpected(KeyedContainerFailure("Container create", result,
+                                                  kContainerCreateTimeout));
+  }
+  return base::ok();
+}
+
+std::string KeyedContainerFailure(std::string_view operation,
+                                  const ToolResult& result,
+                                  base::TimeDelta timeout) {
+  if (!result.launched) {
+    return base::StrCat(
+        {operation, " failed: the container CLI could not be started"});
+  }
+  if (result.timed_out) {
+    return base::StrCat({operation, " failed: timed out after ",
+                         base::NumberToString(timeout.InSeconds()),
+                         " seconds"});
+  }
+  return base::StrCat({operation, " failed (exit ",
+                       base::NumberToString(result.exit_code), ")"});
+}
+
+ContainerResult RemoveContainerForReplace(ContainerCli& cli,
+                                          std::string_view name,
+                                          ContainerStatus status) {
+  if (status == ContainerStatus::kRunning ||
+      status == ContainerStatus::kRestarting) {
+    const ToolResult stopped =
+        cli.Run(StopArgs(name), kContainerCommandTimeout);
+    if (!stopped.success()) {
+      return base::unexpected(KeyedContainerFailure(
+          "Stopping the old container", stopped, kContainerCommandTimeout));
+    }
+  }
+  if (status != ContainerStatus::kNotFound) {
+    const ToolResult removed =
+        cli.Run({"rm", std::string(name)}, kContainerCommandTimeout);
+    if (!removed.success()) {
+      return base::unexpected(KeyedContainerFailure(
+          "Removing the old container", removed, kContainerCommandTimeout));
+    }
   }
   return base::ok();
 }
@@ -566,20 +606,11 @@ ContainerStartResult RecreateContainer(ContainerCli& cli,
     recreate.result = base::unexpected(status.error());
     return recreate;
   }
-  if (*status == ContainerStatus::kRunning) {
-    if (ContainerResult stopped = StopContainer(cli, create.name);
-        !stopped.has_value()) {
-      recreate.result = std::move(stopped);
-      return recreate;
-    }
-  }
-  if (*status != ContainerStatus::kNotFound) {
-    if (ContainerResult removed =
-            RunOrFail(cli, {"rm", create.name}, kContainerCommandTimeout);
-        !removed.has_value()) {
-      recreate.result = std::move(removed);
-      return recreate;
-    }
+  if (ContainerResult removed =
+          RemoveContainerForReplace(cli, create.name, *status);
+      !removed.has_value()) {
+    recreate.result = std::move(removed);
+    return recreate;
   }
   host.Pause(kAfterRemovePause);
   recreate = PreflightContainerPorts(config, ports);

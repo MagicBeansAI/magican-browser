@@ -380,19 +380,12 @@ void ExecuteContainerSetup(const Context& context,
         start.error = Fail(emit, std::move(keyring.error()));
         return;
       }
-      if (status == ContainerStatus::kRunning ||
-          status == ContainerStatus::kRestarting) {
-        if (ContainerResult stopped = StopContainer(cli, next.container_name);
-            !stopped.has_value()) {
-          start.error = Fail(emit, std::move(stopped.error()));
-          return;
-        }
-      }
-      const std::vector<std::string> remove_args = {"rm", next.container_name};
-      const ToolResult removed = cli.Run(remove_args, kContainerCommandTimeout);
-      if (!removed.success()) {
-        start.error = Fail(emit, ToolCommandFailure(tool, remove_args, removed,
-                                                    kContainerCommandTimeout));
+      // The old container's environment holds its keys, so its stop and
+      // removal report fixed texts (X1 r2 I1).
+      if (ContainerResult removed =
+              RemoveContainerForReplace(cli, next.container_name, status);
+          !removed.has_value()) {
+        start.error = Fail(emit, std::move(removed.error()));
         return;
       }
       create_host.Pause(base::Milliseconds(500));

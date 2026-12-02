@@ -257,21 +257,24 @@ TEST(MagicanContainerCreate, KeysGoOnlyInTheEnvFileWhichIsGoneAfterRun) {
   EXPECT_EQ(host.seeded, (std::vector<base::FilePath>{base::FilePath("/d")}));
 }
 
-TEST(MagicanContainerCreate, AFailedRunRemovesTheFileAndRedactsTheError) {
+// The parts of a key a CLI might print: whole, cut off, wrapped or quoted.
+std::string KeyBearingOutput() {
+  return std::string("docker: invalid env file line OPENAI_API_KEY=") +
+         kOpenAiValue + " and " + kAnthropicValue + "\nsk-open-1\n'sk-a'\n" +
+         "ANTHROPIC_API_KEY=sk-\nant-456\n";
+}
+
+// X1 r2 I1: the reply is a fixed text, so no part of a key in the child's
+// output can reach it, redactable or not.
+TEST(MagicanContainerCreate, AFailedRunRemovesTheFileAndReportsAFixedText) {
   FakeCreateHost host;
   ScriptedCli cli(ContainerTool::kDocker,
-                  {Exited(125, "",
-                          std::string("docker: bad value ") + kOpenAiValue +
-                              " and " + kAnthropicValue + "\nmore\n")});
+                  {Exited(125, KeyBearingOutput(), KeyBearingOutput())});
   const ContainerApiKeys keys = BothKeys();
   const ContainerResult result =
       CreateContainer(cli, host, DefaultCreate(), keys);
-  ASSERT_FALSE(result.has_value());
-  EXPECT_EQ(result.error().find(kOpenAiValue), std::string::npos);
-  EXPECT_EQ(result.error().find(kAnthropicValue), std::string::npos);
-  EXPECT_NE(result.error().find("(exit 125): docker: bad value [redacted] and "
-                                "[redacted]"),
-            std::string::npos);
+  EXPECT_EQ(result, base::unexpected(
+                        std::string("Container create failed (exit 125)")));
   ExpectNoValueOnArgv(cli);
   ASSERT_TRUE(cli.env_file().has_value());
   EXPECT_FALSE(base::PathExists(*cli.env_file()));
@@ -285,9 +288,9 @@ TEST(MagicanContainerCreate, ATimedOutRunRemovesTheFile) {
   ScriptedCli cli(ContainerTool::kDocker, {hung});
   const ContainerResult result =
       CreateContainer(cli, host, DefaultCreate(), BothKeys());
-  ASSERT_FALSE(result.has_value());
-  EXPECT_NE(result.error().find("timed out after 1800 seconds"),
-            std::string::npos);
+  EXPECT_EQ(result, base::unexpected(std::string(
+                        "Container create failed: timed out after 1800 "
+                        "seconds")));
   ASSERT_TRUE(cli.env_file().has_value());
   EXPECT_FALSE(base::PathExists(*cli.env_file()));
   EXPECT_TRUE(base::IsDirectoryEmpty(host.run_dir.GetPath()));
@@ -556,6 +559,62 @@ TEST(MagicanContainerCreate, RecreateOfAMissingContainerOnlyCreates) {
                   .result.has_value());
   ASSERT_EQ(cli.calls().size(), 2u);
   EXPECT_EQ(cli.calls()[1].front(), "run");
+}
+
+// X1 r2 I1: the old container's environment holds the keys, so what its
+// stop or removal prints is never passed on either.
+TEST(MagicanContainerCreate, RecreateReportsAFixedTextForTheOldContainer) {
+  FakeCreateHost host;
+  RecordingPorts ports({});
+  ScriptedCli stop_fails(ContainerTool::kDocker,
+                         {Exited(0, "running|img|x"),
+                          Exited(1, KeyBearingOutput(), KeyBearingOutput())});
+  EXPECT_EQ(RecreateContainer(stop_fails, host, ports, RuntimeConfig(),
+                              DefaultCreate(), BothKeys())
+                .result,
+            base::unexpected(
+                std::string("Stopping the old container failed (exit 1)")));
+
+  ScriptedCli rm_fails(ContainerTool::kDocker,
+                       {Exited(0, "exited|img|x"),
+                        Exited(2, KeyBearingOutput(), KeyBearingOutput())});
+  EXPECT_EQ(RecreateContainer(rm_fails, host, ports, RuntimeConfig(),
+                              DefaultCreate(), BothKeys())
+                .result,
+            base::unexpected(
+                std::string("Removing the old container failed (exit 2)")));
+  EXPECT_EQ(ports.checks, 0);
+}
+
+TEST(MagicanContainerCreate, KeyedFailuresSayHowTheStepEnded) {
+  EXPECT_EQ(
+      KeyedContainerFailure("Container create", ToolResult(), base::Seconds(5)),
+      "Container create failed: the container CLI could not be started");
+  ToolResult hung = Exited(-1, KeyBearingOutput(), KeyBearingOutput());
+  hung.timed_out = true;
+  EXPECT_EQ(KeyedContainerFailure("Container create", hung, base::Seconds(5)),
+            "Container create failed: timed out after 5 seconds");
+  EXPECT_EQ(KeyedContainerFailure("Container create",
+                                  Exited(125, "", KeyBearingOutput()),
+                                  base::Seconds(5)),
+            "Container create failed (exit 125)");
+}
+
+// Setup's replace rule, which the recreate now shares: a restarting
+// container is stopped before its removal, and a missing one is left.
+TEST(MagicanContainerCreate, ReplaceStopsARestartingContainerFirst) {
+  ScriptedCli restarting(ContainerTool::kDocker, {Exited(0), Exited(0)});
+  EXPECT_TRUE(RemoveContainerForReplace(restarting, "magician",
+                                        ContainerStatus::kRestarting)
+                  .has_value());
+  EXPECT_EQ(restarting.calls(),
+            (std::vector<Args>{{"stop", "magician"}, {"rm", "magician"}}));
+
+  ScriptedCli missing(ContainerTool::kDocker, {});
+  EXPECT_TRUE(
+      RemoveContainerForReplace(missing, "magician", ContainerStatus::kNotFound)
+          .has_value());
+  EXPECT_TRUE(missing.calls().empty());
 }
 
 // The production sweeps (self r1 I1) on <temp>/run, private as the owner
