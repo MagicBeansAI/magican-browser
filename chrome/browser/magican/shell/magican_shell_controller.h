@@ -8,6 +8,7 @@
 #include <cstdint>
 #include <memory>
 #include <optional>
+#include <string>
 #include <string_view>
 #include <vector>
 
@@ -41,8 +42,9 @@ class MagicanQuickBox;
 // plans/work/out/design-P1quick.md, plans/work/out/design-C2-p2-06.md.
 //
 // Primary click on the item toggles the quick box; secondary click opens the
-// menu (Quick Automate, Open App, Restart Magican, Quit Magican). Desktop's
-// other tray items join it as their duties move in Phase 2 (AddTrayDuty()).
+// menu (Quick Automate, Open App, View Logs, Restart Magican, Quit Magican).
+// Desktop's other tray items join it as their duties move in Phase 2
+// (AddTrayDuty()).
 class MagicanShellController : public ProfileManagerObserver,
                                public ProfileObserver,
                                public StatusIconObserver,
@@ -116,6 +118,9 @@ class MagicanShellController : public ProfileManagerObserver,
   // profile) and brings up the item, the box and the optional hotkey.
   void Start(Profile* profile);
   void Stop();
+  // Runs a posted /host/app/open on the UI thread if `generation` is still
+  // the current registration.
+  void OpenAppPathIfCurrent(uint64_t generation, const std::string& path);
   // Pins the startup profile if it is eligible, else the first eligible
   // loaded profile, if any.
   void PickProfile();
@@ -136,6 +141,8 @@ class MagicanShellController : public ProfileManagerObserver,
   void ShowQuickBox();
   void ToggleQuickBox();
   void OpenApp();
+  // Desktop's View Logs…: opens Settings in a tab (see kViewLogsUrl).
+  void ViewLogs();
   // Opens the link HandleAttentionDeepLink() held, now that the shell has a
   // profile. Posted by Start().
   void OpenHeldAttentionLink();
@@ -155,12 +162,16 @@ class MagicanShellController : public ProfileManagerObserver,
   bool browser_startup_complete_ = false;
   raw_ptr<StatusIcon> status_icon_ = nullptr;
   TrayMenu tray_menu_;
-  // The shell's own items (Quick Automate, Open App), added by Start().
+  // The shell's own items (Quick Automate, Open App, View Logs), added by
+  // Start().
   TrayMenu::DutyId shell_duty_;
   int pending_approval_count_ = 0;
   // Opens not yet matched by a close: a reopen can arrive before the last
   // close's posted notification (self r2 M3).
   int tray_menu_opens_ = 0;
+  // Bumped by every Start() and Stop(): an app-open posted under an earlier
+  // registration is dropped (X1 r2 I6).
+  uint64_t app_open_generation_ = 0;
   bool rebuild_pending_ = false;
   ui::Accelerator hotkey_;
   PrefChangeRegistrar profile_pref_registrar_;
@@ -174,9 +185,12 @@ class MagicanShellController : public ProfileManagerObserver,
 };
 
 // MagicanShellController::OpenAppPath() on the running shell, for callers
-// outside it (X2's helper for notify-card and Orb clicks, G2's
-// /host/app/open). False when the shell is off (kMagicanMenuBarItem), not
-// started, or refuses the path, so the caller can fall back. UI thread only.
+// outside it (X2's helper for notify-card and Orb clicks; G2's
+// /host/app/open goes through the hook Start() registers instead). False
+// when the shell is off (kMagicanMenuBarItem), not started, or refuses the
+// path, so the caller can fall back. UI thread only, and synchronous: a
+// caller that posts the request first must itself drop it if the shell
+// stopped or restarted in between (see OpenAppPathIfCurrent).
 bool OpenAppPath(std::string_view path);
 
 // MagicanShellController::SetPendingApprovalCount() on the shell, for X2's
