@@ -664,6 +664,9 @@ are declared in tools/grit/grit_args.gni.
         <message name="IDS_MAGICAN_PURPOSE_THREAD" desc="The title of a tab group associated with a Magican conversation.">
           Thread
         </message>
+        <message name="IDS_MAGICAN_PURPOSE_TASK" desc="The title of a tab group associated with a Magican task.">
+          Task
+        </message>
         <message name="IDS_MAGICAN_PURPOSE_LESSON" desc="The title of a tab group associated with a Magican Tutor lesson.">
           Lesson
         </message>

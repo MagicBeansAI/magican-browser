@@ -76,6 +76,10 @@
 
 using base::UserMetricsAction;
 
+#if BUILDFLAG(IS_MAC)
+#include "chrome/browser/magican/purposes/cluster_loose_tabs.h"
+#endif
+
 namespace {
 constexpr int kTabMenuIconSize = 16;
 }
@@ -453,6 +457,13 @@ void TabMenuModel::Build(int index) {
       }
     }
   }
+
+#if BUILDFLAG(IS_MAC)
+  if (magican::purposes::CanClusterLooseTabs(*tab_strip_)) {
+    AddItemWithStringId(TabStripModel::CommandMagicanGroupLooseTabs,
+                        IDS_MAGICAN_GROUP_LOOSE_TABS);
+  }
+#endif
 
   if (ExistingTabGroupSubMenuModel::ShouldShowSubmenu(
           tab_strip_, index, tab_menu_model_delegate_)) {

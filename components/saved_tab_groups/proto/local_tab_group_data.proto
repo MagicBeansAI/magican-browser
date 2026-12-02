@@ -49,5 +49,6 @@ message LocalTabGroupData {
     optional string id = 2;
     optional string storage_scope = 3;
   }
-  optional TabPurpose magican_purpose = 9;
+  // Fork-owned local fields start at 10000.
+  optional TabPurpose magican_purpose = 10001;
 }

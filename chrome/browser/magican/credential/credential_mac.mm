@@ -6,11 +6,11 @@
 
 #import <AVFoundation/AVFoundation.h>
 #import <ApplicationServices/ApplicationServices.h>
+#import <CFNetwork/CFNetwork.h>
 #import <CoreGraphics/CoreGraphics.h>
 #import <Foundation/Foundation.h>
 #import <LocalAuthentication/LocalAuthentication.h>
 #import <Security/Security.h>
-
 #include <dlfcn.h>
 
 #include <atomic>
@@ -240,6 +240,8 @@ namespace {
 
 class UrlSessionTransport : public FetchTransport {
  public:
+  explicit UrlSessionTransport(bool direct = false) : direct_(direct) {}
+
   base::expected<InboundHttp, std::string> Send(
       const OutboundHttp& outbound) override {
     @autoreleasepool {
@@ -273,6 +275,15 @@ class UrlSessionTransport : public FetchTransport {
       config.HTTPShouldSetCookies = NO;
       config.HTTPCookieAcceptPolicy = NSHTTPCookieAcceptPolicyNever;
       config.URLCache = nil;
+      if (direct_) {
+        config.connectionProxyDictionary = @{
+          (__bridge NSString*)kCFNetworkProxiesHTTPEnable : @NO,
+          (__bridge NSString*)kCFNetworkProxiesHTTPSEnable : @NO,
+          (__bridge NSString*)kCFNetworkProxiesSOCKSEnable : @NO,
+          (__bridge NSString*)kCFNetworkProxiesProxyAutoConfigEnable : @NO,
+          (__bridge NSString*)kCFNetworkProxiesProxyAutoDiscoveryEnable : @NO,
+        };
+      }
       config.requestCachePolicy = NSURLRequestReloadIgnoringLocalCacheData;
       NSOperationQueue* queue = [[NSOperationQueue alloc] init];
       queue.maxConcurrentOperationCount = 1;
@@ -309,6 +320,9 @@ class UrlSessionTransport : public FetchTransport {
       return inbound;
     }
   }
+
+ private:
+  const bool direct_;
 };
 
 std::string MicrophoneWord() {
@@ -561,6 +575,10 @@ std::unique_ptr<SessionSource> CreateLoginKeychain() {
 
 std::unique_ptr<FetchTransport> CreateUrlSessionTransport() {
   return std::make_unique<UrlSessionTransport>();
+}
+
+std::unique_ptr<FetchTransport> CreateDirectLoopbackUrlSessionTransport() {
+  return std::make_unique<UrlSessionTransport>(/*direct=*/true);
 }
 
 std::unique_ptr<TccStatusSource> CreateMacTccStatus() {
