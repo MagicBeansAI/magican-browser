@@ -118,8 +118,8 @@ base::expected<void, std::string> SaveSelectedConfig(
                                                   SetupConfigEdits(next));
             })
             .and_then([&path](const std::string& edited) {
-              return settings::SetDocument(path, edited,
-                                           settings::InstalledSpeechHelper());
+              return settings::SetDocumentLocked(
+                  path, edited, settings::InstalledSpeechHelper());
             });
     if (!saved.has_value()) {
       return base::unexpected(

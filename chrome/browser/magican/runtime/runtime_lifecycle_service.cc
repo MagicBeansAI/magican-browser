@@ -417,8 +417,8 @@ Reply RestartWithNewConfigNow(const DesktopConfig& config) {
     }
     const std::string document = DesktopConfigDocument(config, *current);
     const base::expected<settings::DocumentResult, settings::DocumentError>
-        saved = settings::SetDocument(path, document,
-                                      settings::InstalledSpeechHelper());
+        saved = settings::SetDocumentLocked(path, document,
+                                            settings::InstalledSpeechHelper());
     if (!saved.has_value()) {
       return SaveFailure(saved.error());
     }

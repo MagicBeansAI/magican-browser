@@ -114,6 +114,14 @@ base::expected<DocumentResult, DocumentError> SetDocument(
     std::string_view proposed,
     const base::FilePath& installed_speech_helper) {
   base::AutoLock lock(SettingsWriteLock());
+  return SetDocumentLocked(path, proposed, installed_speech_helper);
+}
+
+base::expected<DocumentResult, DocumentError> SetDocumentLocked(
+    const base::FilePath& path,
+    std::string_view proposed,
+    const base::FilePath& installed_speech_helper) {
+  SettingsWriteLock().AssertAcquired();
   base::expected<std::string, DocumentError> current = ReadConfigFile(path);
   if (!current.has_value()) {
     return base::unexpected(current.error());
@@ -130,8 +138,7 @@ base::expected<DocumentResult, DocumentError> SetDocument(
 }
 
 base::Lock& ConfigFileLock() {
-  static base::NoDestructor<base::Lock> lock;
-  return *lock;
+  return SettingsWriteLock();
 }
 
 base::FilePath InstalledSpeechHelper() {
