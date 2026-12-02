@@ -1430,5 +1430,82 @@ TEST(MagicanContainerRuntime, RestartFindingOurContainerServingStartsNothing) {
   EXPECT_TRUE(ports.freed_ports.empty());
 }
 
+// Self c1-2050 r1 m5: recreate_loopback runs only for a running managed
+// container whose record is exposed, and only with a magician.toml that
+// loads. Each refusal is a fixed text after the inspects alone: no stop,
+// rm or run.
+TEST(MagicanContainerRuntime, RecreateLoopbackNeedsARunningExposedContainer) {
+  const RuntimeConfig config;
+  FakeCli exposed(ContainerTool::kDocker,
+                  {Exited(0, "running|img|x"), Exited(0, kExposedDockerPorts)});
+  EXPECT_EQ(RecreateLoopbackRefusal(exposed, config, /*config_loads=*/true),
+            std::nullopt);
+  ASSERT_EQ(exposed.calls().size(), 2u);
+  EXPECT_EQ(exposed.calls()[0],
+            InspectArgs(ContainerTool::kDocker, "magician"));
+  EXPECT_EQ(exposed.calls()[1],
+            PublishedPortsArgs(ContainerTool::kDocker, "magician"));
+
+  // magician.toml that does not load: nothing runs at all.
+  FakeCli unused(ContainerTool::kDocker, {});
+  EXPECT_EQ(RecreateLoopbackRefusal(unused, config, /*config_loads=*/false),
+            kRecreateLoopbackConfigError);
+  EXPECT_TRUE(unused.calls().empty());
+
+  ToolResult unlaunched;
+  struct Case {
+    std::vector<ToolResult> answers;
+    const char* refusal;
+  };
+  const std::vector<Case> cases = {
+      // Already on this Mac only: a stale page, or a second window.
+      {{Exited(0, "running|img|x"), Exited(0, kOurDockerPorts)},
+       kRecreateLoopbackNotExposedError},
+      // A record with no host address is not known to be exposed (I1).
+      {{Exited(0, "running|img|x"),
+        Exited(0, R"({"3002/tcp":[{"HostIp":"","HostPort":"3002"}],)"
+                  R"("3003/tcp":[{"HostPort":"3003"}]})")},
+       kRecreateLoopbackNotExposedError},
+      {{Exited(0, "running|img|x"), Exited(1)},
+       kRecreateLoopbackUnreadableError},
+      {{Exited(0, "running|img|x"), Exited(0, "not json")},
+       kRecreateLoopbackUnreadableError},
+      {{Exited(0, "exited|img|x")}, kRecreateLoopbackNotRunningError},
+      {{Exited(0, "restarting|img|x")}, kRecreateLoopbackNotRunningError},
+      {{Exited(1, "", "Error: No such object: magician")},
+       kRecreateLoopbackNoContainerError},
+      {{unlaunched}, kRecreateLoopbackUnreadableError},
+  };
+  for (size_t i = 0; i < cases.size(); ++i) {
+    FakeCli cli(ContainerTool::kDocker,
+                std::deque<ToolResult>(cases[i].answers.begin(),
+                                       cases[i].answers.end()));
+    EXPECT_EQ(RecreateLoopbackRefusal(cli, config, /*config_loads=*/true),
+              cases[i].refusal)
+        << i;
+    EXPECT_EQ(cli.calls().size(), cases[i].answers.size()) << i;
+  }
+
+  // Apple container: the one inspect gives the state and the record.
+  FakeCli apple(
+      ContainerTool::kAppleContainer,
+      {Exited(0, R"([{"status":"running","configuration":{"publishedPorts":[)"
+                 R"({"hostAddress":"0.0.0.0","hostPort":3002,)"
+                 R"("containerPort":3002},)"
+                 R"({"hostAddress":"127.0.0.1","hostPort":3003,)"
+                 R"("containerPort":3003}]}}])")});
+  EXPECT_EQ(RecreateLoopbackRefusal(apple, config, /*config_loads=*/true),
+            std::nullopt);
+  EXPECT_EQ(apple.calls().size(), 1u);
+  FakeCli apple_unknown(
+      ContainerTool::kAppleContainer,
+      {Exited(0, R"([{"status":"running","configuration":{"publishedPorts":[)"
+                 R"({"hostPort":3002,"containerPort":3002},)"
+                 R"({"hostPort":3003,"containerPort":3003}]}}])")});
+  EXPECT_EQ(
+      RecreateLoopbackRefusal(apple_unknown, config, /*config_loads=*/true),
+      kRecreateLoopbackNotExposedError);
+}
+
 }  // namespace
 }  // namespace magican::runtime

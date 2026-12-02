@@ -296,9 +296,9 @@ Reply FromContainerStart(ContainerStartResult start) {
   return reply;
 }
 
-Reply RunContainerCommand(LifecycleCommand command,
-                          const RuntimeConfig& config,
-                          const base::FilePath& home) {
+Reply RunContainerCommand(LifecycleCommand command, const RuntimeFacts& facts) {
+  const RuntimeConfig& config = facts.config;
+  const base::FilePath& home = facts.home;
   const ContainerTool tool = DetectContainerTool();
   const base::FilePath program = ResolveToolProgram(tool);
   SystemContainerCli cli(tool, program);
@@ -332,6 +332,14 @@ Reply RunContainerCommand(LifecycleCommand command,
       // removed; then the port pre-flight and `run`, whose `-p` puts both
       // ports on 127.0.0.1 (ContainerPublishes). Keyed failures are fixed
       // texts, and a held port reports `port-conflict` as a start does.
+      // First, under this same lease, the precondition (self c1-2050 r1
+      // m5): magician.toml loads, and the managed container runs with a
+      // record exposed on the network. Otherwise a fixed text, and nothing
+      // is touched.
+      if (std::optional<std::string> refusal =
+              RecreateLoopbackRefusal(cli, config, facts.config_loads)) {
+        return Reply(base::unexpected(std::move(*refusal)));
+      }
       return FromContainerStart(
           RecreateManagedContainer(cli, program, config, home));
     case LifecycleCommand::kGetStatus:
@@ -591,7 +599,7 @@ Reply RunCommand(LifecycleCommand command, PortConflicts to_free) {
       if (!facts.config_file_exists) {
         return Reply(base::unexpected(kNoRuntime));
       }
-      return RunContainerCommand(command, facts.config, facts.home);
+      return RunContainerCommand(command, facts);
   }
   NOTREACHED();
 }

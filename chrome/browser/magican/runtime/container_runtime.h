@@ -459,6 +459,43 @@ ContainerResult RestartContainer(ContainerCli& cli,
                                  const RuntimeConfig& config,
                                  PortOps& ports);
 
+// recreate_loopback's refusals (self c1-2050 r1 m5): fixed texts, and
+// nothing was stopped, removed or created.
+inline constexpr char kRecreateLoopbackConfigError[] =
+    "Nothing was recreated: magician.toml could not be read. Fix it, then "
+    "try again.";
+inline constexpr char kRecreateLoopbackNoContainerError[] =
+    "Nothing to recreate: no Magician container was found.";
+inline constexpr char kRecreateLoopbackNotRunningError[] =
+    "Nothing was recreated: the container is not running. Start it, then "
+    "try again.";
+inline constexpr char kRecreateLoopbackUnreadableError[] =
+    "Nothing was recreated: the container's state could not be read.";
+inline constexpr char kRecreateLoopbackNotExposedError[] =
+    "Nothing to recreate: the container is not exposed on your network.";
+
+// recreate_loopback's precondition, checked under the lease right before
+// the recreate (self c1-2050 r1 m5). The recreate stops and removes the
+// managed container and builds it again from magician.toml, so it runs
+// only for what get_status offers it for:
+// - magician.toml loads (`config_loads`, RuntimeFacts): a file that does
+//   not would rebuild the container from every default (image, data
+//   folder): kRecreateLoopbackConfigError. No CLI runs.
+// - the managed container exists (else kRecreateLoopbackNoContainerError;
+//   an inspect that cannot run is kRecreateLoopbackUnreadableError) and
+//   runs (else kRecreateLoopbackNotRunningError);
+// - its record is exposed on the network (PublishedPortsRecord::
+//   exposed_on_network: an explicit every-interface or LAN address), else
+//   kRecreateLoopbackNotExposedError; an unreadable record is
+//   kRecreateLoopbackUnreadableError.
+// A stale page, or a second window after the first already recreated, is
+// refused this way. Apple container's record comes from the one inspect,
+// as in ReadManagedContainerStatus. nullopt when the recreate may run.
+// Blocking.
+std::optional<std::string> RecreateLoopbackRefusal(ContainerCli& cli,
+                                                   const RuntimeConfig& config,
+                                                   bool config_loads);
+
 }  // namespace magican::runtime
 
 #endif  // CHROME_BROWSER_MAGICAN_RUNTIME_CONTAINER_RUNTIME_H_

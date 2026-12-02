@@ -109,7 +109,8 @@ class StartContinuation {
 // (P2-02 slices 5 and 6). open_remote_enrollment_page and enroll_edge_client
 // stay Tauri's with Edge enrollment. recreate_loopback sits next to
 // restart_with_new_config (C1, 2 Dec 20:50); the page offers it only for
-// a container get_status reports exposed_on_network.
+// a container get_status reports exposed_on_network, and the browser
+// checks that again under the lease (RecreateLoopbackRefusal).
 inline constexpr std::array<LifecycleCommand, 17> kSetupPageCommands = {
     LifecycleCommand::kGetStatus,
     LifecycleCommand::kStartContainer,

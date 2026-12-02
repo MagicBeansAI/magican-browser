@@ -1007,4 +1007,42 @@ ContainerResult RestartContainer(ContainerCli& cli,
                                StartExistingArgs(name));
 }
 
+std::optional<std::string> RecreateLoopbackRefusal(ContainerCli& cli,
+                                                   const RuntimeConfig& config,
+                                                   bool config_loads) {
+  if (!config_loads) {
+    return std::string(kRecreateLoopbackConfigError);
+  }
+  const ContainerTool tool = cli.tool();
+  const std::string& name = config.container_name;
+  const ToolResult inspect = cli.Run(InspectArgs(tool, name), kInspectTimeout);
+  const base::expected<ContainerStatus, std::string> status =
+      InspectedStatus(tool, name, inspect);
+  if (!status.has_value()) {
+    return std::string(kRecreateLoopbackUnreadableError);
+  }
+  switch (*status) {
+    case ContainerStatus::kRunning:
+      break;
+    case ContainerStatus::kNotFound:
+      return std::string(kRecreateLoopbackNoContainerError);
+    case ContainerStatus::kStopped:
+    case ContainerStatus::kRestarting:
+      return std::string(kRecreateLoopbackNotRunningError);
+  }
+  const std::array<ContainerPublish, 2> publishes =
+      ContainerPublishes(config.magician_port, config.magicutor_port);
+  const PublishedPortsRecord record =
+      tool == ContainerTool::kAppleContainer
+          ? ParsePublishedPortsRecord(tool, inspect.out, publishes)
+          : ReadPublishedPorts(cli, name, publishes);
+  if (record.state == PublishedPorts::kUnreadable) {
+    return std::string(kRecreateLoopbackUnreadableError);
+  }
+  if (!record.exposed_on_network) {
+    return std::string(kRecreateLoopbackNotExposedError);
+  }
+  return std::nullopt;
+}
+
 }  // namespace magican::runtime
