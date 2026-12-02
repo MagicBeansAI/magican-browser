@@ -64,8 +64,8 @@ std::optional<RouteReply> ReplyForRoute(
 // POST /host/app/open. nullopt for every other method and path.
 // `open` runs on the gateway accept thread. ServeChecked passes
 // OpenRegisteredAppPath. kPosted answers 200 {"ok":true}, kRefused 400
-// with the fixed body {"error":"refused"}, and kShellAbsent 503. The
-// route stays out of kCheckedRoutes until C1 checks it in.
+// with the fixed body {"error":"refused","ok":false}, and kShellAbsent
+// 503. The route stays out of kCheckedRoutes until C1 checks it in.
 using OpenAppPathFn = AppOpenResult (*)(std::string_view path);
 std::optional<RouteReply> ReplyForAppOpen(std::string_view method,
                                           std::string_view path,
