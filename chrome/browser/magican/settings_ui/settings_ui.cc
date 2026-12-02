@@ -125,6 +125,12 @@ SettingsUI::SettingsUI(content::WebUI* web_ui) : WebUIController(web_ui) {
   using Directive = network::mojom::CSPDirectiveName;
   source->OverrideContentSecurityPolicy(
       Directive::ScriptSrc, "script-src 'self' chrome://resources;");
+  source->OverrideContentSecurityPolicy(Directive::StyleSrc,
+                                        "style-src 'self' 'unsafe-inline';");
+  source->OverrideContentSecurityPolicy(Directive::FontSrc,
+                                        "font-src 'self';");
+  source->OverrideContentSecurityPolicy(Directive::ImgSrc,
+                                        "img-src 'self' data:;");
   source->OverrideContentSecurityPolicy(Directive::ConnectSrc,
                                         "connect-src 'none';");
   source->OverrideContentSecurityPolicy(Directive::FrameSrc,
