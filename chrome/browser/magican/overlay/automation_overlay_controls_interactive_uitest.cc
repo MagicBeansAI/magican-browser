@@ -244,10 +244,31 @@ IN_PROC_BROWSER_TEST_F(AutomationOverlayControlsInteractiveTest,
   click_with_modifier(blink::WebInputEvent::kFromMagican);
   EXPECT_TRUE(host.WheelMutationRevision(key));
 
+  auto* background = GetTabListInterface()->OpenTab(
+      embedded_test_server()->GetURL("/title2.html"), 1, /*foreground=*/false);
+  ASSERT_TRUE(background);
+  ASSERT_FALSE(background->IsVisible());
+  auto* background_contents = background->GetContents();
+  ASSERT_TRUE(content::WaitForLoadStop(background_contents));
+  auto background_devtools =
+      content::DevToolsAgentHost::GetOrCreateFor(background_contents);
+  ASSERT_TRUE(host.FindTarget(background_devtools->GetId()));
+  const auto background_key = background->GetHandle().raw_value();
+  ASSERT_TRUE(host.registry().Own(kLane, background_key));
+  content::SimulateMouseClick(background_contents,
+                              blink::WebInputEvent::kNoModifiers,
+                              blink::WebMouseEvent::Button::kLeft);
+  base::RunLoop().RunUntilIdle();
+  EXPECT_TRUE(host.WheelMutationRevision(background_key));
+
   auto* other =
       CreateBrowser(Profile::FromBrowserContext(contents->GetBrowserContext()));
   ASSERT_TRUE(ui_test_utils::BringBrowserWindowToFront(other));
-  click_with_modifier(blink::WebInputEvent::kNoModifiers);
+  ASSERT_TRUE(base::test::RunUntil(
+      [&] { return !tab->GetBrowserWindowInterface()->IsActive(); }));
+  content::SimulateMouseClick(contents, blink::WebInputEvent::kNoModifiers,
+                              blink::WebMouseEvent::Button::kLeft);
+  base::RunLoop().RunUntilIdle();
   EXPECT_TRUE(host.WheelMutationRevision(key));
 
   ASSERT_TRUE(ui_test_utils::BringBrowserWindowToFront(browser()));

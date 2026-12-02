@@ -108,7 +108,6 @@ class BrowserAutomationHost : public AutomationHost,
   // AutomationHost:
   LaneRegistry& registry() override;
   std::optional<uint64_t> WheelMutationRevision(TabKey tab) const override;
-  bool KeepWheelHeldTab(TabKey tab) const override;
   std::string BrowserProduct() override;
   std::vector<TabTarget> ListTabs() override;
   std::optional<TabTarget> FindTarget(std::string_view target_id) override;
@@ -125,6 +124,7 @@ class BrowserAutomationHost : public AutomationHost,
                            const LanePresentation& presentation) override;
   void EndLanePresentation(const std::string& lane) override;
   bool CloseTab(TabKey tab) override;
+  bool KeepWheelHeldTab(TabKey tab) const override;
   std::unique_ptr<TabChannel> Attach(const TabTarget& target,
                                      TabChannelClient* client) override;
   bool ContextualAssistAvailable() override;
