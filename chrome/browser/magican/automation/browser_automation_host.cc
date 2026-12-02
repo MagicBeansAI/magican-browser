@@ -52,7 +52,6 @@
 #include "content/public/browser/devtools_agent_host.h"
 #include "content/public/browser/navigation_handle.h"
 #include "content/public/browser/render_frame_host.h"
-#include "content/public/browser/visibility.h"
 #include "content/public/browser/weak_document_ptr.h"
 #include "content/public/browser/web_contents.h"
 #include "content/public/browser/web_contents_observer.h"
@@ -284,9 +283,8 @@ void BrowserAutomationHost::ReadSnapshotStructure(TabKey tab,
   auto* tab_interface = tabs::TabHandle(tab).Get();
   auto* contents = tab_interface ? tab_interface->GetContents() : nullptr;
   auto* frame = contents ? contents->GetPrimaryMainFrame() : nullptr;
-  if (!frame || !AutomatableTab(contents) ||
-      contents->GetVisibility() != content::Visibility::VISIBLE ||
-      !frame->IsActive() || !frame->IsRenderFrameLive()) {
+  if (!frame || !AutomatableTab(contents) || !frame->IsActive() ||
+      !frame->IsRenderFrameLive()) {
     std::move(reply).Run(
         base::unexpected(std::string("native snapshot unavailable")));
     return;
@@ -295,13 +293,16 @@ void BrowserAutomationHost::ReadSnapshotStructure(TabKey tab,
       std::u16string(SnapshotStructureScript()),
       base::BindOnce(
           [](content::WeakDocumentPtr document, int64_t navigation_id, GURL url,
-             ControlReply reply, base::Value value) {
+             base::OnceClosure before_validation, ControlReply reply,
+             base::Value value) {
+            if (before_validation) {
+              std::move(before_validation).Run();
+            }
             auto* frame = document.AsRenderFrameHostIfValid();
             auto* contents =
                 frame ? content::WebContents::FromRenderFrameHost(frame)
                       : nullptr;
             if (!contents || contents->GetPrimaryMainFrame() != frame ||
-                contents->GetVisibility() != content::Visibility::VISIBLE ||
                 !frame->IsActive() ||
                 frame->GetNavigationId() != navigation_id ||
                 frame->GetLastCommittedURL() != url) {
@@ -318,7 +319,8 @@ void BrowserAutomationHost::ReadSnapshotStructure(TabKey tab,
             std::move(reply).Run(std::move(*snapshot));
           },
           frame->GetWeakDocumentPtr(), frame->GetNavigationId(),
-          frame->GetLastCommittedURL(), std::move(reply)),
+          frame->GetLastCommittedURL(),
+          std::move(before_snapshot_validation_for_testing_), std::move(reply)),
       ISOLATED_WORLD_ID_CHROME_INTERNAL);
 }
 

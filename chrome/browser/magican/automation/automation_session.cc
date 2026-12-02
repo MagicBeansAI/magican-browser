@@ -15,6 +15,7 @@
 #include "base/notreached.h"
 #include "base/strings/strcat.h"
 #include "base/strings/string_util.h"
+#include "base/task/bind_post_task.h"
 #include "base/task/single_thread_task_runner.h"
 #include "base/time/time.h"
 #include "base/uuid.h"
@@ -23,6 +24,7 @@
 #include "chrome/browser/magican/automation/method_policy.h"
 #include "chrome/browser/magican/automation/nul_framing.h"
 #include "chrome/browser/magican/automation/url_policy.h"
+#include "mojo/public/cpp/bindings/callback_helpers.h"
 #include "url/gurl.h"
 
 namespace magican::automation {
@@ -1222,7 +1224,7 @@ void AutomationSession::HandleNativeRead(int id,
 
 void AutomationSession::ReadSnapshotStructure(int id,
                                               const std::string* target_id) {
-  if (!lane_ || client_ != kClientAgentBrowser || snapshot_pending_) {
+  if (!lane_ || client_ != kClientAgentBrowser) {
     SendError(id, kErrorMethodNotAllowed, "native snapshot unavailable");
     return;
   }
@@ -1235,31 +1237,49 @@ void AutomationSession::ReadSnapshotStructure(int id,
     SendError(id, kErrorMethodNotAllowed, "native snapshot unavailable");
     return;
   }
+  if (snapshot_pending_) {
+    SendError(id, kErrorNativeReadBusy, "native snapshot busy");
+    return;
+  }
   snapshot_pending_ = true;
-  snapshot_timed_out_ = false;
-  snapshot_timeout_.Start(FROM_HERE, base::Seconds(2),
-                          base::BindOnce(&AutomationSession::OnSnapshotTimeout,
-                                         weak_factory_.GetWeakPtr(), id));
+  const uint64_t generation = ++snapshot_generation_;
+  snapshot_timeout_.Start(
+      FROM_HERE, base::Seconds(2),
+      base::BindOnce(&AutomationSession::OnSnapshotTimeout,
+                     weak_factory_.GetWeakPtr(), id, generation));
+  auto reply =
+      base::BindOnce(&AutomationSession::OnSnapshotStructure,
+                     weak_factory_.GetWeakPtr(), id, target->tab, generation);
+  // Post only the drop path. A normal reply releases the result in the same
+  // task in which the browser host validates the pinned document.
+  auto on_drop = base::BindPostTaskToCurrentDefault(
+      base::BindOnce([](AutomationHost::ControlReply dropped_reply) {
+        std::move(dropped_reply)
+            .Run(base::unexpected(std::string("native snapshot unavailable")));
+      }));
   host_->ReadSnapshotStructure(
-      target->tab, base::BindOnce(&AutomationSession::OnSnapshotStructure,
-                                  weak_factory_.GetWeakPtr(), id, target->tab));
+      target->tab, mojo::WrapCallbackWithDefaultInvokeCallbackIfNotRun(
+                       std::move(reply), std::move(on_drop)));
 }
 
-void AutomationSession::OnSnapshotTimeout(int id) {
-  // Keep the renderer slot reserved until its callback unwinds.
-  snapshot_timed_out_ = true;
+void AutomationSession::OnSnapshotTimeout(int id, uint64_t generation) {
+  if (!snapshot_pending_ || generation != snapshot_generation_) {
+    return;
+  }
+  snapshot_pending_ = false;
   SendError(id, kErrorGeneric, "native snapshot timed out");
 }
 
 void AutomationSession::OnSnapshotStructure(
     int id,
     TabKey tab,
+    uint64_t generation,
     base::expected<base::DictValue, std::string> result) {
-  snapshot_timeout_.Stop();
-  snapshot_pending_ = false;
-  if (snapshot_timed_out_) {
+  if (!snapshot_pending_ || generation != snapshot_generation_) {
     return;
   }
+  snapshot_timeout_.Stop();
+  snapshot_pending_ = false;
   if (!MayReadSnapshotStructure(tab) || !result) {
     SendError(id, kErrorMethodNotAllowed, "native snapshot unavailable");
     return;

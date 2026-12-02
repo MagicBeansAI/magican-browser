@@ -5367,6 +5367,7 @@ if (!is_android) {
         "app_controller_mac_browsertest.mm",
         "app_controller_mac_google_chrome_scheme_browsertest.mm",
         "chrome_browser_application_mac_browsertest.mm",
+        "magican/automation/browser_automation_host_browsertest.cc",
         "magican_settings_browsertest.cc",
         "shell_integration_mac_browsertest.mm",
       ]
@@ -5375,6 +5376,7 @@ if (!is_android) {
         ":chrome_browser_application_mac",
         "//chrome/browser/apps/platform_apps:browser_test_support",
         "//chrome/browser/bookmarks:test_support",
+        "//chrome/browser/magican/automation",
         "//chrome/browser/magican/edge",
         "//chrome/browser/prefs",
         "//chrome/browser/shortcuts",

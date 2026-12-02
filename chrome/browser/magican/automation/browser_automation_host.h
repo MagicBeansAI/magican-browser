@@ -118,6 +118,8 @@ class BrowserAutomationHost : public AutomationHost,
   void OnLaneStatusCleared(const std::string& lane) override;
 
  private:
+  friend class BrowserAutomationHostBrowserTest;
+  base::OnceClosure before_snapshot_validation_for_testing_;
   class TabWatcher;
   class PendingPopupWatcher;
 

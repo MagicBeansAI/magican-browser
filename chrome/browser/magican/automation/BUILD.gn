@@ -47,6 +47,7 @@ source_set("core") {
     "//chrome/common:magican_ui_origin",
     "//content/public/common",
     "//crypto",
+    "//mojo/public/cpp/bindings",
     "//net",
     "//url",
   ]

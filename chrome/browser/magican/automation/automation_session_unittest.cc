@@ -334,7 +334,8 @@ class MagicanAutomationSessionTest : public testing::Test {
     return message.FindIntByDottedPath("error.code").value_or(0);
   }
 
-  base::test::SingleThreadTaskEnvironment task_environment_;
+  base::test::SingleThreadTaskEnvironment task_environment_{
+      base::test::TaskEnvironment::TimeSource::MOCK_TIME};
   FakeHost host_;
   std::unique_ptr<AutomationSession> session_;
   std::vector<base::DictValue> received_;
@@ -366,6 +367,7 @@ TEST_F(MagicanAutomationSessionTest, RegisteredNativeReadChecksLaneAtReply) {
 
   host_.registry().SetControl(1, Control::kUser);
   std::move(host_.snapshot_reply).Run(base::DictValue().Set("version", 1));
+  task_environment_.RunUntilIdle();
   ASSERT_EQ(1u, received_.size());
   EXPECT_EQ(kErrorMethodNotAllowed, ErrorCode(received_.front()));
 
@@ -377,10 +379,11 @@ TEST_F(MagicanAutomationSessionTest, RegisteredNativeReadChecksLaneAtReply) {
   ASSERT_TRUE(host_.snapshot_reply);
   auto pending = Call(
       R"({"id":4,"method":"Magican.snapshotStructure","params":{"targetId":"T1"}})");
-  EXPECT_EQ(kErrorMethodNotAllowed, ErrorCode(pending));
+  EXPECT_EQ(kErrorNativeReadBusy, ErrorCode(pending));
 
   received_.clear();
   std::move(host_.snapshot_reply).Run(base::DictValue().Set("version", 1));
+  task_environment_.RunUntilIdle();
   ASSERT_EQ(1u, received_.size());
   EXPECT_EQ(3, received_.front().FindInt("id"));
   EXPECT_EQ(1, received_.front().FindIntByDottedPath("result.version"));
@@ -409,6 +412,47 @@ TEST_F(MagicanAutomationSessionTest, RegisteredNativeReadRejectsUnlistedInput) {
           "params":{"version":1,"read":"structure","targetId":{"id":"T1"}}})")));
   EXPECT_FALSE(host_.snapshot_reply);
   EXPECT_TRUE(host_.channels.empty());
+}
+
+TEST_F(MagicanAutomationSessionTest,
+       SnapshotRecoversAfterDroppedAndLateReplies) {
+  host_.AddTab(1, "https://fixture.example/");
+  host_.registry().Own("thread-1", 1);
+  host_.registry().SetControl(1, Control::kAgent);
+  Hello("agent-browser", R"("thread-1")");
+  received_.clear();
+
+  Send(
+      R"({"id":1,"method":"Magican.snapshotStructure","params":{"targetId":"T1"}})");
+  ASSERT_TRUE(host_.snapshot_reply);
+  host_.snapshot_reply.Reset();
+  EXPECT_TRUE(received_.empty());
+  task_environment_.RunUntilIdle();
+  ASSERT_EQ(1u, received_.size());
+  EXPECT_EQ(kErrorMethodNotAllowed, ErrorCode(received_.front()));
+
+  received_.clear();
+  Send(
+      R"({"id":2,"method":"Magican.snapshotStructure","params":{"targetId":"T1"}})");
+  ASSERT_TRUE(host_.snapshot_reply);
+  auto late = std::move(host_.snapshot_reply);
+  task_environment_.FastForwardBy(base::Seconds(2));
+  ASSERT_EQ(1u, received_.size());
+  EXPECT_EQ(2, received_.front().FindInt("id"));
+  EXPECT_EQ(kErrorGeneric, ErrorCode(received_.front()));
+
+  received_.clear();
+  Send(
+      R"({"id":3,"method":"Magican.snapshotStructure","params":{"targetId":"T1"}})");
+  ASSERT_TRUE(host_.snapshot_reply);
+  std::move(late).Run(base::DictValue().Set("version", 1));
+  task_environment_.RunUntilIdle();
+  EXPECT_TRUE(received_.empty());
+  std::move(host_.snapshot_reply).Run(base::DictValue().Set("version", 1));
+  task_environment_.RunUntilIdle();
+  ASSERT_EQ(1u, received_.size());
+  EXPECT_EQ(3, received_.front().FindInt("id"));
+  EXPECT_EQ(1, received_.front().FindIntByDottedPath("result.version"));
 }
 
 // Contract §Handshake.
