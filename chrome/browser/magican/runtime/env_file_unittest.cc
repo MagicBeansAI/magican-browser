@@ -16,6 +16,7 @@
 #include "base/strings/strcat.h"
 #include "base/types/expected.h"
 #include "base/values.h"
+#include "chrome/browser/magican/runtime/env_file_internal.h"
 #include "chrome/browser/magican/runtime/runtime_status.h"
 #include "testing/gtest/include/gtest/gtest.h"
 

@@ -7,6 +7,7 @@
 #include <algorithm>
 #include <array>
 #include <limits>
+#include <map>
 #include <memory>
 #include <set>
 #include <tuple>
@@ -19,6 +20,7 @@
 #include "base/strings/strcat.h"
 #include "base/strings/string_util.h"
 #include "base/threading/scoped_blocking_call.h"
+#include "chrome/browser/magican/runtime/env_file_internal.h"
 #include "chrome/browser/magican/runtime/runtime_paths.h"
 #include "chrome/browser/magican/runtime/runtime_status.h"
 #include "chrome/browser/magican/runtime/setup_plan.h"

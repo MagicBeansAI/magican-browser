@@ -34,8 +34,10 @@ source_set("container_api_keys") {
 # the unit tests build without a browser.
 source_set("core") {
   # Every header but container_create_internal.h, which declares the create
-  # functions that take the API keys: private to :core and its friend
-  # :unit_tests, so :runtime cannot include it (self r1 I3).
+  # functions that take the API keys, and env_file_internal.h, which
+  # declares the env editor's functions that answer raw values: private to
+  # :core and its friend :unit_tests, so :runtime cannot include them (self
+  # r1 I3; P2-02 slice 6 self r1 m3).
   public = [
     "activation_restart.h",
     "container_create.h",
@@ -75,6 +77,7 @@ source_set("core") {
     "container_runtime.cc",
     "desktop_config.cc",
     "env_file.cc",
+    "env_file_internal.h",
     "host_prerequisites.cc",
     "host_relay.cc",
     "host_relay_session.cc",

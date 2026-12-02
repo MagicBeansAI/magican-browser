@@ -7,7 +7,6 @@
 
 #include <stddef.h>
 
-#include <map>
 #include <optional>
 #include <string>
 #include <string_view>
@@ -26,7 +25,9 @@ struct RuntimeConfig;
 // keys. A page gets only Tauri's snapshot, whose previews mask every value
 // but those of the known keys that are not secret (IsSecretEnvKey,
 // ValuePreview). reveal_environment_value, which answers one value whole, is
-// not ported: it is a question for C1. Nothing here logs.
+// not ported: it is a question for C1. Nothing here logs. The functions that
+// answer raw values are in env_file_internal.h, which only :core and its
+// unit tests may include.
 
 // env_file.rs:7.
 inline constexpr char kEnvFileOverrideVar[] = "MAGICIAN_DESKTOP_ENV_FILE";
@@ -90,24 +91,6 @@ bool IsSecretEnvKey(std::string_view key);
 // leaves them out, a save of one is refused, and an edit of any other key
 // keeps their lines as they are.
 bool IsServerSetupEnvKey(std::string_view key);
-
-// parse_env_values (env_file.rs:255-263): `KEY=value` and `export
-// KEY=value` lines; the last assignment of a key wins.
-std::map<std::string, std::string> ParseEnvValues(std::string_view content);
-
-// update_env_content (env_file.rs:265-298): the first assignment of `key`
-// becomes `value` and later ones go; a new key is appended under Tauri's
-// marker. A nullopt `value` removes every assignment of `key`. A value with
-// a `$` and no `'` is single-quoted, so dotenvy does not expand it; Tauri
-// double-quotes it.
-std::string UpdateEnvContent(std::string_view content,
-                             std::string_view key,
-                             std::optional<std::string_view> value);
-
-// value_preview (env_file.rs:378-397): "Not set", "Empty", the value of a
-// key that is not secret, else four bullets only. Tauri adds a secret's last
-// four characters; the browser sends no part of a secret and not its length.
-std::string ValuePreview(std::string_view value, bool secret, bool present);
 
 // EnvSnapshot as Tauri serialises it (environment_snapshot,
 // env_file.rs:131-193): every known key and every key `content` sets, but
