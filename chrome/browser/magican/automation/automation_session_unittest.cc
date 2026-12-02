@@ -78,6 +78,11 @@ class FakeChannel : public TabChannel {
 class FakeHost : public AutomationHost {
  public:
   LaneRegistry& registry() override { return registry_; }
+  std::optional<uint64_t> WheelMutationRevision(TabKey tab) const override {
+    auto it = wheel_revisions.find(tab);
+    return it == wheel_revisions.end() ? std::optional<uint64_t>(0)
+                                       : it->second;
+  }
   std::string BrowserProduct() override { return "Magican/1.0"; }
   std::vector<TabTarget> ListTabs() override {
     std::vector<TabTarget> tabs;
@@ -176,6 +181,8 @@ class FakeHost : public AutomationHost {
     channels.push_back(std::move(record));
     return channel;
   }
+
+  std::map<TabKey, std::optional<uint64_t>> wheel_revisions;
 
   bool ContextualAssistAvailable() override { return assist_available; }
   bool SetWhatsAppRing(std::string_view phase,
@@ -2563,6 +2570,9 @@ class RecordingCommandObserver : public LaneCommandObserver {
  public:
   void OnLaneCommandWillDispatch(const LaneCommand& command) override {
     dispatched.push_back(command);
+    if (on_dispatch) {
+      on_dispatch.Run();
+    }
   }
   void OnLaneCommandCompleted(
       const LaneCommand& command,
@@ -2581,11 +2591,103 @@ class RecordingCommandObserver : public LaneCommandObserver {
     event_generations.push_back(generation);
   }
 
+  base::RepeatingClosure on_dispatch;
   std::vector<LaneCommand> dispatched;
   std::vector<std::pair<LaneCommand, std::optional<std::string>>> completed;
   std::vector<std::string> events;
   std::vector<int> event_generations;
 };
+
+TEST_F(MagicanAutomationSessionTest, WheelBlocksMainChildAndNestedWrites) {
+  host_.AddTab(1, "https://a.example/");
+  host_.registry().Own("thread-1", 1);
+  Hello("agent-browser", R"("thread-1")");
+  const std::string main = AttachTo("T1");
+  ChannelRecord& record = *host_.channels[0];
+  record.client->OnTabMessage(
+      record.channel,
+      R"({"method":"Target.attachedToTarget","params":{"sessionId":"CHILD",)"
+      R"("targetInfo":{"targetId":"F1","type":"iframe"}}})");
+  host_.wheel_revisions[1] = std::nullopt;
+  record.sent.clear();
+
+  RecordingCommandObserver observer;
+  host_.registry().observers().AddCommandObserver(&observer);
+  for (const std::string& session_id : {main, std::string("CHILD")}) {
+    auto reply =
+        Call(R"({"id":110,"method":"Input.dispatchMouseEvent","sessionId":")" +
+             session_id + R"(","params":{"type":"mousePressed","x":1,"y":1}})");
+    EXPECT_EQ(kErrorWheelHeld, ErrorCode(reply));
+    const auto* returned_session = reply.FindString("sessionId");
+    EXPECT_EQ(session_id, returned_session ? *returned_session : std::string());
+  }
+  auto nested = Call(
+      R"({"id":111,"sessionId":")" + main +
+      R"(","method":"Target.sendMessageToTarget","params":{"sessionId":"CHILD",)"
+      R"("message":"{\"id\":9,\"method\":\"Runtime.evaluate\"}"}})");
+  EXPECT_EQ(kErrorWheelHeld, ErrorCode(nested));
+  EXPECT_TRUE(record.sent.empty());
+  EXPECT_TRUE(observer.dispatched.empty());
+
+  Send(R"({"id":112,"sessionId":"CHILD","method":"DOM.getDocument"})");
+  EXPECT_EQ(1u, record.sent.size());
+  EXPECT_EQ(1u, observer.dispatched.size());
+  host_.registry().SetControl(1, Control::kUser);
+  EXPECT_EQ(
+      kErrorUnderUserControl,
+      ErrorCode(Call(R"({"id":113,"method":"Page.navigate","sessionId":")" +
+                     main + R"(","params":{"url":"https://a.example/"}})")));
+  host_.registry().observers().RemoveCommandObserver(&observer);
+}
+
+TEST_F(MagicanAutomationSessionTest, WheelRechecksAfterDispatchObservers) {
+  host_.AddTab(1, "https://a.example/");
+  host_.registry().Own("thread-1", 1);
+  Hello("agent-browser", R"("thread-1")");
+  const std::string main = AttachTo("T1");
+  ChannelRecord& record = *host_.channels[0];
+  record.sent.clear();
+  host_.wheel_revisions[1] = 10;
+
+  RecordingCommandObserver observer;
+  observer.on_dispatch =
+      base::BindLambdaForTesting([&] { host_.wheel_revisions[1] = 11; });
+  host_.registry().observers().AddCommandObserver(&observer);
+  EXPECT_EQ(kErrorWheelHeld,
+            ErrorCode(Call(R"({"id":116,"method":"Runtime.evaluate",)"
+                           R"("sessionId":")" +
+                           main + R"(","params":{"expression":"1+1"}})")));
+  EXPECT_TRUE(record.sent.empty());
+  EXPECT_TRUE(observer.completed.empty());
+  host_.registry().observers().RemoveCommandObserver(&observer);
+}
+
+TEST_F(MagicanAutomationSessionTest, WheelProtectsBootstrapAndScopedCloses) {
+  host_.AddTab(1, "https://a.example/");
+  host_.AddTab(2, "https://b.example/");
+  host_.registry().Own("thread-1", 1);
+  host_.registry().Own("thread-1", 2);
+  host_.wheel_revisions[1] = std::nullopt;
+  Hello("agent-browser", R"("thread-1")");
+  AttachTo("T1");
+  std::vector<std::string> methods;
+  for (const base::DictValue& sent : host_.channels[0]->sent) {
+    methods.push_back(*sent.FindString("method"));
+  }
+  EXPECT_EQ(std::vector<std::string>({"Network.enable", "Runtime.enable",
+                                      "DOM.enable", "Page.enable"}),
+            methods);
+  EXPECT_EQ(kErrorWheelHeld,
+            ErrorCode(Call(R"({"id":117,"method":"Target.closeTarget",)"
+                           R"("params":{"targetId":"T1"}})")));
+  EXPECT_TRUE(host_.closed_tabs.empty());
+
+  auto reply = Call(R"({"id":118,"method":"Magican.closeLane",)"
+                    R"("params":{"lane":"thread-1"}})");
+  EXPECT_EQ(1, reply.FindIntByDottedPath("result.closedTabs"));
+  EXPECT_EQ(std::vector<TabKey>{2}, host_.closed_tabs);
+  EXPECT_FALSE(host_.registry().IsOwned("thread-1", 1));
+}
 
 TEST_F(MagicanAutomationSessionTest, CommandObserversSeeDispatchAndReply) {
   host_.AddTab(1, "https://a.example/");

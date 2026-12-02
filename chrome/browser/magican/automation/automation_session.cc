@@ -165,6 +165,11 @@ void AutomationHost::OnControlSessionOpened(AutomationSession* session) {}
 
 void AutomationHost::OnControlSessionClosed(AutomationSession* session) {}
 
+std::optional<uint64_t> AutomationHost::WheelMutationRevision(
+    TabKey tab) const {
+  return 0;
+}
+
 AutomationSession::Attachment::Attachment() = default;
 AutomationSession::Attachment::~Attachment() = default;
 
@@ -514,12 +519,21 @@ void AutomationSession::HandleSessionMessage(int id,
       break;
   }
 
-  // G3: while the user holds the tab, only reads go through.
-  if (host_->registry().GetControl(attachment->target.tab) == Control::kUser &&
-      !IsAllowedUnderUserControl(method)) {
+  const TabKey tab = attachment->target.tab;
+  const bool read_only = IsAllowedUnderUserControl(method);
+  // G3 quarantine is independent of Wheel and takes precedence.
+  if (!read_only && host_->registry().GetControl(tab) == Control::kUser) {
     SendError(id, kErrorUnderUserControl, "tab is under user control",
               &session_id);
     return;
+  }
+  std::optional<uint64_t> wheel_revision;
+  if (lane_ && !read_only) {
+    wheel_revision = host_->WheelMutationRevision(tab);
+    if (!wheel_revision) {
+      SendError(id, kErrorWheelHeld, "wheel held by user", &session_id);
+      return;
+    }
   }
 
   // Cookie scope B2: a lane's cookie methods reach only the sites its tabs
@@ -625,7 +639,49 @@ void AutomationSession::HandleSessionMessage(int id,
     params = PrepareEvaluateParams(params);
     attachment->pending_evaluates.emplace(session_id, id);
   }
+  const int generation = attachment->generation;
+  auto weak = weak_factory_.GetWeakPtr();
   ReportCommand(*attachment, session_id, wire_id, method, params);
+  if (!weak) {
+    return;
+  }
+  if (!LaneAuthorityHolds()) {
+    SendError(id, kErrorHelloRequired, "lane authority revoked", &session_id);
+    RequestClose();
+    return;
+  }
+
+  // Observers can run native UI code synchronously. Verify the attachment and
+  // the original admission before sending to either the main or child target.
+  attachment = FindAttachmentBySession(session_id);
+  if (!attachment || attachment->generation != generation) {
+    SendError(id, kErrorGeneric, "no tab attached for this session",
+              &session_id);
+    return;
+  }
+  if (!LaneStillOwns(*attachment)) {
+    DetachAndNotify(attachment->main_session_id);
+    SendError(id, kErrorGeneric, "the tab is no longer owned by this execution",
+              &session_id);
+    return;
+  }
+  if (wheel_revision) {
+    int refusal = 0;
+    if (host_->registry().GetControl(tab) == Control::kUser) {
+      refusal = kErrorUnderUserControl;
+    } else if (host_->WheelMutationRevision(tab) != wheel_revision) {
+      refusal = kErrorWheelHeld;
+    }
+    if (refusal) {
+      attachment->pending_evaluates.erase({session_id, id});
+      attachment->observed_commands.erase({session_id, wire_id});
+      SendError(id, refusal,
+                refusal == kErrorUnderUserControl ? "tab is under user control"
+                                                  : "wheel held by user",
+                &session_id);
+      return;
+    }
+  }
 
   base::DictValue message;
   message.Set("id", wire_id);
@@ -782,13 +838,6 @@ void AutomationSession::SendBootstrap(const std::string& main_session_id) {
     if (it == attachments_.end()) {
       return;
     }
-    // G3 holds for the session's own commands too: on a tab the user holds,
-    // only the read-only ones (the domain enables) are sent.
-    if (host_->registry().GetControl(it->second->target.tab) ==
-            Control::kUser &&
-        !IsAllowedUnderUserControl(method)) {
-      continue;
-    }
     SendInternal(*it->second, method, std::move(params));
   }
 }
@@ -797,6 +846,12 @@ void AutomationSession::SendInternal(Attachment& attachment,
                                      std::string_view method,
                                      base::DictValue params,
                                      const std::string* child_session_id) {
+  if (!IsAllowedUnderUserControl(method) &&
+      (host_->registry().GetControl(attachment.target.tab) == Control::kUser ||
+       (lane_ && (!LaneStillOwns(attachment) ||
+                  !host_->WheelMutationRevision(attachment.target.tab))))) {
+    return;
+  }
   base::DictValue message;
   message.Set("id", next_internal_id_--);
   message.Set("method", method);
@@ -903,6 +958,10 @@ void AutomationSession::CloseTarget(int id, const base::DictValue& params) {
     SendError(id, kErrorUnderUserControl, "tab is under user control");
     return;
   }
+  if (lane_ && !host_->WheelMutationRevision(target->tab)) {
+    SendError(id, kErrorWheelHeld, "wheel held by user");
+    return;
+  }
   if (!host_->CloseTab(target->tab)) {
     SendError(id, kErrorGeneric, "Failed to close the tab");
     return;
@@ -934,8 +993,22 @@ void AutomationSession::CloseLane(int id, const base::DictValue& params) {
     return;
   }
   const bool keep_tabs = keep_tabs_value && keep_tabs_value->GetBool();
+  std::map<TabKey, uint64_t> close_revisions;
+  base::RepeatingCallback<bool(TabKey)> may_close;
+  if (!control_only_) {
+    may_close = base::BindRepeating(
+        [](const AutomationHost* host, std::map<TabKey, uint64_t>* revisions,
+           TabKey tab) {
+          const auto revision = host->WheelMutationRevision(tab);
+          if (revision) {
+            revisions->emplace(tab, *revision);
+          }
+          return revision.has_value();
+        },
+        base::Unretained(host_.get()), &close_revisions);
+  }
   LaneRegistry::CloseResult closed =
-      host_->registry().CloseLane(*lane, keep_tabs);
+      host_->registry().CloseLane(*lane, keep_tabs, std::move(may_close));
   // Handed-off and closed tabs leave this connection now, as the extension
   // detached the debugger from the session's tabs (background.js:1614-1618).
   // Other connections of the lane let go on their next message.
@@ -957,6 +1030,15 @@ void AutomationSession::CloseLane(int id, const base::DictValue& params) {
   int closed_count = 0;
   int failed_count = 0;
   for (TabKey tab : closed.to_close) {
+    // Detach and earlier closes can reenter the browser. Do not close into a
+    // document or run that changed while this scoped batch was in progress.
+    if (!control_only_ &&
+        (!LaneAuthorityHolds() || !host_->registry().IsOwned(*lane, tab) ||
+         host_->registry().GetControl(tab) == Control::kUser ||
+         host_->WheelMutationRevision(tab) != close_revisions.at(tab))) {
+      ++failed_count;
+      continue;
+    }
     if (host_->CloseTab(tab)) {
       host_->registry().DropTab(tab);
       ++closed_count;
@@ -1755,7 +1837,6 @@ void AutomationSession::ReportCommand(Attachment& attachment,
   command.trace_epoch = observers.CurrentTraceEpoch(*lane_);
   command.method = method;
   FillCommandDetails(params, command);
-  observers.NotifyCommandWillDispatch(command);
 
   constexpr size_t kMaxObservedCommands = 512;
   if (attachment.observed_commands.size() >= kMaxObservedCommands) {
@@ -1766,8 +1847,8 @@ void AutomationSession::ReportCommand(Attachment& attachment,
     }
     attachment.observed_commands.erase(dropped);
   }
-  attachment.observed_commands.insert_or_assign({session_id, wire_id},
-                                                std::move(command));
+  attachment.observed_commands.insert_or_assign({session_id, wire_id}, command);
+  observers.NotifyCommandWillDispatch(command);
 }
 
 void AutomationSession::ReportCompletion(Attachment& attachment,

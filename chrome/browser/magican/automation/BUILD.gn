@@ -8,6 +8,10 @@
 # Browser-independent pieces: framing, method and URL policy, lane
 # ownership, the protocol session. No //chrome/browser
 # deps, so unit tests build without a browser.
+source_set("tab_key") {
+  sources = [ "tab_key.h" ]
+}
+
 source_set("core") {
   sources = [
     "automation_session.cc",
@@ -40,6 +44,7 @@ source_set("core") {
     "world_guard.h",
   ]
   public_deps = [
+    ":tab_key",
     "//base",
     "//ui/gfx/geometry",
   ]
@@ -76,6 +81,7 @@ source_set("unit_tests") {
     "//base",
     "//base/test:test_support",
     "//chrome/browser/magican/bind_ticket:unit_tests",
+    "//chrome/browser/magican/wheel:controller_unit_tests",
     "//testing/gmock",
     "//testing/gtest",
     # gfx::PrintTo for EXPECT_EQ on PointF and RectF.
@@ -127,6 +133,8 @@ source_set("automation") {
     "//chrome/browser/magican/overlay:lane_observer",
     "//chrome/browser/magican/purposes",
     "//chrome/browser/magican/signals",
+    "//chrome/browser/magican/wheel",
+    "//chrome/browser/magican/wheel:controller",
     "//chrome/browser/profiles:profile",
     "//chrome/browser/profiles:profile_manager",
     "//chrome/browser/ui/browser_window",
@@ -135,6 +143,7 @@ source_set("automation") {
     "//chrome/browser/ui/tabs:tab_strip",
     "//chrome/common",
     "//chrome/common:constants",
+    "//chrome/common:magican_features",
     "//components/sessions",
     "//components/sessions:session_id",
     "//components/tab_groups",
@@ -143,6 +152,23 @@ source_set("automation") {
     "//third_party/blink/public/common:headers",
     "//ui/base",
     "//ui/display",
+    "//url",
+  ]
+}
+
+source_set("wheel_native_browser_tests") {
+  testonly = true
+  sources = [ "wheel_native_input_browsertest.cc" ]
+  deps = [
+    ":automation",
+    "//base",
+    "//chrome/browser/tab_list",
+    "//chrome/test:test_support",
+    "//components/tabs:public",
+    "//content/public/browser",
+    "//content/test:test_support",
+    "//net:test_support",
+    "//third_party/blink/public/common:headers",
     "//url",
   ]
 }

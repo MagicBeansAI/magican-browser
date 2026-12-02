@@ -98,6 +98,9 @@ class AutomationHost {
   virtual ~AutomationHost() = default;
 
   virtual LaneRegistry& registry() = 0;
+  // nullopt refuses a scoped mutation; zero preserves the legacy path when
+  // Wheel is disabled. A changed revision invalidates a reservation.
+  virtual std::optional<uint64_t> WheelMutationRevision(TabKey tab) const;
   // "<product>/<version>" for the hello reply.
   virtual std::string BrowserProduct() = 0;
   // Every tab the restricted client may attach to (url_policy applied).

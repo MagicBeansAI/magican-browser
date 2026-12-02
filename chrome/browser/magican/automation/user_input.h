@@ -11,6 +11,8 @@
 
 namespace magican::automation {
 
+enum class InputSource { kUser, kDebugger, kNativeMagican };
+
 // The user's own activating input on an owned tab, from
 // WebContentsObserver::DidGetUserInteraction (web_contents_impl.cc:343-352).
 struct TabInteraction {
@@ -20,15 +22,12 @@ struct TabInteraction {
   std::optional<base::TimeTicks> last_user_input;
 };
 
-// Records one user-interaction input event. Only `activating` events count
-// (a mouse-down, touch-start or key-down; not a scroll start, which grants
-// no user activation and which the browser builds itself without DevTools'
-// marker, mouse_wheel_event_queue.cc:142, :350), and only the user's own:
-// DevTools marks every event it injects with
-// blink::WebInputEvent::kFromDebugger (input_handler.cc:92-104).
-void RecordInteraction(TabInteraction& record,
+// Records and returns whether this is the user's own activating input. The
+// browser observer supplies the event provenance. Scroll starts don't grant
+// activation and can be built without the source modifier.
+bool RecordInteraction(TabInteraction& record,
                        bool activating,
-                       bool from_debugger,
+                       InputSource source,
                        base::TimeTicks now);
 
 // SD7 (C1, 1 Dec 21:40): whether a page an owned tab opened belongs to the

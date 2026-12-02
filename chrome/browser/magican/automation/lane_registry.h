@@ -13,6 +13,7 @@
 #include <string_view>
 #include <vector>
 
+#include "base/functional/callback.h"
 #include "base/time/time.h"
 #include "chrome/browser/magican/automation/lane_observers.h"
 
@@ -110,7 +111,10 @@ class LaneRegistry {
   // owned until the caller drops them (DropTab once their close went out),
   // so a close that could not be requested can be retried. The lane's
   // live-connection count is kept: a connection may still be open.
-  CloseResult CloseLane(const std::string& lane, bool keep_tabs);
+  // `may_close` is a synchronous additional restriction for scoped callers.
+  CloseResult CloseLane(const std::string& lane,
+                        bool keep_tabs,
+                        base::RepeatingCallback<bool(TabKey)> may_close = {});
 
   // Lane capability tokens (lane authority C). Magician grants a lane before
   // the run's clients connect and hands them the token; a hello for a
@@ -131,7 +135,7 @@ class LaneRegistry {
   }
   // Magician's closeLane ended the lane's run: pushed status is ignored
   // until the next GrantLane opens a new one (contract v1 §4.5).
-  void EndRun(const std::string& lane) { ended_runs_.insert(lane); }
+  void EndRun(const std::string& lane);
   // Granted, and its run not ended.
   bool RunIsOpen(const std::string& lane) const {
     return IsGranted(lane) && !ended_runs_.contains(lane);
@@ -169,6 +173,7 @@ class LaneRegistry {
     std::set<std::string> sites;
   };
 
+  bool OwnWithControl(const std::string& lane, TabKey tab, Control control);
   Lane* FindLane(const std::string& lane);
   const Lane* FindLane(const std::string& lane) const;
 

@@ -24,6 +24,9 @@ inline constexpr int kErrorNativeReadBusy = -32005;
 inline constexpr int kErrorNativeDocumentChanged = -32007;
 inline constexpr int kErrorMethodNotAllowed = -32601;  // Contract §Scope.
 
+// The Wheel refusal uses its own v1.2 code.
+inline constexpr int kErrorWheelHeld = -32006;
+
 inline constexpr char kHelloMethod[] = "Magican.hello";
 
 // What the browser-level endpoint does with a message that carries no

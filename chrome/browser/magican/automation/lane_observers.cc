@@ -345,6 +345,12 @@ void LaneObservers::OnTraceBodyDeadline(const std::string& lane,
   FinishDeferredTraceEnd(lane, trace_epoch);
 }
 
+void LaneObservers::NotifyLaneRunOpened(const std::string& lane) {
+  for (auto& observer : status_observers_) {
+    observer.OnLaneRunOpened(lane);
+  }
+}
+
 void LaneObservers::NotifyLaneRevoked(const std::string& lane) {
   for (auto& observer : status_observers_) {
     observer.OnLaneRevoked(lane);
@@ -363,6 +369,18 @@ void LaneObservers::NotifyTabLaneChanged(
     const std::optional<std::string>& lane) {
   for (LaneStatusObserver& observer : status_observers_) {
     observer.OnTabLaneChanged(tab, lane);
+  }
+}
+
+void LaneObservers::NotifyLaneRunEnded(const std::string& lane) {
+  for (auto& observer : status_observers_) {
+    observer.OnLaneRunEnded(lane);
+  }
+}
+
+void LaneObservers::NotifyTabControlChanged(TabKey tab) {
+  for (auto& observer : status_observers_) {
+    observer.OnTabControlChanged(tab);
   }
 }
 

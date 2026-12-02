@@ -15,6 +15,7 @@
 #include "base/callback_list.h"
 #include "base/command_line.h"
 #include "base/environment.h"
+#include "base/feature_list.h"
 #include "base/files/file_path.h"
 #include "base/functional/bind.h"
 #include "base/logging.h"
@@ -28,6 +29,7 @@
 #include "chrome/browser/magican/overlay/automation_overlay_lane_observer.h"
 #include "chrome/common/chrome_paths_internal.h"
 #include "chrome/common/chrome_switches.h"
+#include "chrome/common/magican_features.h"
 
 #if BUILDFLAG(IS_POSIX)
 #include "chrome/browser/magican/automation/automation_server.h"
@@ -176,6 +178,9 @@ void MaybeStartFromCommandLine() {
   // <data_root>/run: the menus read the desktop's host gateway token there
   // (P1-menus), from the same directory the socket was bound in.
   magican::menus::SetRunDirectory(socket_path.DirName());
+  if (base::FeatureList::IsEnabled(chrome::features::kMagicanPhase3)) {
+    ServiceSlot()->host.StartWheel();
+  }
 #else
   LOG(ERROR) << "magican automation: unix sockets only";
 #endif

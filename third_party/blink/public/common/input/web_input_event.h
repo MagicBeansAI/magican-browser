@@ -156,6 +156,10 @@ class BLINK_COMMON_EXPORT WebInputEvent {
     // event for the scrollbar can then be made.
     kScrollbarManipulationHandledOnCompositorThread = 1 << 26,
 
+    // Browser-synthesized native Magican input. Set at its browser dispatch
+    // boundary so it cannot be mistaken for a user taking control of the tab.
+    kFromMagican = 1 << 27,
+
     // The set of non-stateful modifiers that specifically change the
     // interpretation of the key being pressed. For example; IsLeft,
     // IsRight, IsComposing don't change the meaning of the key

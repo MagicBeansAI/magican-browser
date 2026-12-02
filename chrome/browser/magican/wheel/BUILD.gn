@@ -1,0 +1,48 @@
+# Copyright 2026 The Chromium Authors
+# Use of this source code is governed by a BSD-style license that can be
+# found in the LICENSE file.
+
+source_set("wheel") {
+  sources = [
+    "wheel_state.cc",
+    "wheel_state.h",
+  ]
+  public_deps = [
+    "//base",
+    "//chrome/browser/magican/automation:tab_key",
+  ]
+  deps = [ "//chrome/common:magican_features" ]
+}
+
+source_set("unit_tests") {
+  testonly = true
+  sources = [ "wheel_state_unittest.cc" ]
+  deps = [
+    ":wheel",
+    "//base/test:test_support",
+    "//chrome/common:magican_features",
+    "//testing/gtest",
+  ]
+}
+
+# Consumes the browser-independent registry. Views only need :wheel.
+source_set("controller") {
+  sources = [
+    "wheel_controller.cc",
+    "wheel_controller.h",
+  ]
+  public_deps = [
+    ":wheel",
+    "//chrome/browser/magican/automation:core",
+  ]
+}
+
+source_set("controller_unit_tests") {
+  testonly = true
+  sources = [ "wheel_controller_unittest.cc" ]
+  deps = [
+    ":controller",
+    "//testing/gmock",
+    "//testing/gtest",
+  ]
+}

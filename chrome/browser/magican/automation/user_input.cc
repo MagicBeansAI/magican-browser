@@ -6,13 +6,15 @@
 
 namespace magican::automation {
 
-void RecordInteraction(TabInteraction& record,
+bool RecordInteraction(TabInteraction& record,
                        bool activating,
-                       bool from_debugger,
+                       InputSource source,
                        base::TimeTicks now) {
-  if (activating && !from_debugger) {
-    record.last_user_input = now;
+  if (!activating || source != InputSource::kUser) {
+    return false;
   }
+  record.last_user_input = now;
+  return true;
 }
 
 bool OpenedByUser(const TabInteraction& record,

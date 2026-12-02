@@ -5,6 +5,7 @@
 #ifndef CHROME_BROWSER_MAGICAN_AUTOMATION_BROWSER_AUTOMATION_HOST_H_
 #define CHROME_BROWSER_MAGICAN_AUTOMATION_BROWSER_AUTOMATION_HOST_H_
 
+#include <cstdint>
 #include <map>
 #include <memory>
 #include <optional>
@@ -26,17 +27,28 @@
 #include "chrome/browser/profiles/profile_observer.h"
 #include "components/sessions/core/session_id.h"
 #include "components/tab_groups/tab_group_id.h"
+#include "content/public/browser/weak_document_ptr.h"
 
 class BrowserWindowInterface;
 class GURL;
 
+namespace blink {
+class WebInputEvent;
+}
+
 namespace content {
+class RenderFrameHost;
 class WebContents;
+class RenderWidgetHost;
 }  // namespace content
 
 namespace tabs {
 class TabInterface;
 }  // namespace tabs
+
+namespace magican::wheel {
+class WheelController;
+}  // namespace magican::wheel
 
 namespace magican::automation {
 
@@ -53,8 +65,49 @@ class BrowserAutomationHost : public AutomationHost,
   BrowserAutomationHost& operator=(const BrowserAutomationHost&) = delete;
   ~BrowserAutomationHost() override;
 
+  // Called after the native automation service is listening with Phase 3 on.
+  void StartWheel();
+
+  // Browser-owned reservation for one native action. Keep it across posted
+  // work and recheck it immediately before each event or direct action.
+  class NativeWheelInput {
+   public:
+    NativeWheelInput(const NativeWheelInput&);
+    NativeWheelInput& operator=(const NativeWheelInput&);
+    ~NativeWheelInput();
+
+   private:
+    friend class BrowserAutomationHost;
+    NativeWheelInput(base::WeakPtr<BrowserAutomationHost> host,
+                     std::string lane,
+                     TabKey tab,
+                     content::WeakDocumentPtr document,
+                     uint64_t revision);
+
+    base::WeakPtr<BrowserAutomationHost> host_;
+    std::string lane_;
+    TabKey tab_;
+    content::WeakDocumentPtr document_;
+    uint64_t revision_;
+  };
+
+  std::optional<NativeWheelInput> PinNativeWheelInput(
+      const std::string& lane,
+      TabKey tab,
+      content::RenderFrameHost& frame);
+  // For direct actions that emit no Blink input. Use the result immediately.
+  content::RenderFrameHost* ResolveNativeWheelInput(
+      const NativeWheelInput& input) const;
+  // For Blink input, stamps this event's browser provenance and returns the
+  // current widget to dispatch to immediately. A deferred dispatch must call
+  // this again inside its task. Never dispatch if this returns nullptr.
+  content::RenderWidgetHost* AuthorizeNativeWheelEvent(
+      const NativeWheelInput& input,
+      blink::WebInputEvent& event) const;
+
   // AutomationHost:
   LaneRegistry& registry() override;
+  std::optional<uint64_t> WheelMutationRevision(TabKey tab) const override;
   std::string BrowserProduct() override;
   std::vector<TabTarget> ListTabs() override;
   std::optional<TabTarget> FindTarget(std::string_view target_id) override;
@@ -122,6 +175,11 @@ class BrowserAutomationHost : public AutomationHost,
   base::OnceClosure before_snapshot_validation_for_testing_;
   class TabWatcher;
   class PendingPopupWatcher;
+
+  std::optional<uint64_t> NativeWheelRevision(
+      const std::string& lane,
+      TabKey tab,
+      content::RenderFrameHost& frame) const;
 
   // Where a lane's tabs open (contract v1 §4.1, automation_surface.js:1-17):
   // a window, and the lane's tab group in it when it has one. Made by the
@@ -208,13 +266,14 @@ class BrowserAutomationHost : public AutomationHost,
   // tab that joins a lane after its first commits (a claimed popup, a bound
   // tab).
   void RecordCurrentSites(TabKey tab, content::WebContents* contents);
-  void OnContentsDestroyed(TabKey tab);
+  void OnContentsDestroyed(TabKey tab, bool replacement_pending);
   void CheckTabAfterContentsDestroyed(TabKey tab);
 
   LaneRegistry registry_;
   raw_ptr<Profile> profile_ = nullptr;
   base::FilePath profile_path_;
   base::ScopedObservation<Profile, ProfileObserver> profile_observation_{this};
+  std::unique_ptr<wheel::WheelController> wheel_controller_;
   std::map<TabKey, std::unique_ptr<TabWatcher>> watchers_;
   // Popups from owned tabs not yet in a tab strip; each knows its opener.
   std::vector<std::unique_ptr<PendingPopupWatcher>> pending_popups_;

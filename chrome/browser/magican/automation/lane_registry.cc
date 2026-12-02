@@ -55,13 +55,19 @@ const LaneRegistry::Lane* LaneRegistry::FindLane(
 }
 
 bool LaneRegistry::Own(const std::string& lane, TabKey tab) {
+  return OwnWithControl(lane, tab, Control::kAgent);
+}
+
+bool LaneRegistry::OwnWithControl(const std::string& lane,
+                                  TabKey tab,
+                                  Control control) {
   // A tab belongs to one lane at most.
   if (std::optional<std::string> current = LaneOf(tab);
       current && *current != lane) {
     return false;
   }
   if (lanes_[lane].owned.insert(tab).second) {
-    control_.emplace(tab, Control::kAgent);
+    control_.emplace(tab, control);
     observers_.NotifyTabLaneChanged(tab, lane);
   }
   return true;
@@ -89,11 +95,9 @@ std::optional<std::string> LaneRegistry::ClaimPopup(TabKey opener,
   if (!lane || LaneOf(popup)) {
     return std::nullopt;
   }
-  Own(*lane, popup);
-  // A tab the user opened from a tab they hold is theirs to drive too.
-  if (std::optional<Control> opener_control = GetControl(opener)) {
-    control_.insert_or_assign(popup, *opener_control);
-  }
+  // Publish the inherited restriction with ownership, before any observer
+  // reads the new tab's driver.
+  OwnWithControl(*lane, popup, GetControl(opener).value_or(Control::kAgent));
   return lane;
 }
 
@@ -186,8 +190,10 @@ std::optional<Control> LaneRegistry::GetControl(TabKey tab) const {
 }
 
 void LaneRegistry::SetControl(TabKey tab, Control control) {
-  if (LaneOf(tab)) {
-    control_.insert_or_assign(tab, control);
+  const auto owned = control_.find(tab);
+  if (owned != control_.end() && owned->second != control) {
+    owned->second = control;
+    observers_.NotifyTabControlChanged(tab);
   }
 }
 
@@ -205,8 +211,10 @@ std::set<std::string> LaneRegistry::SitesOf(const std::string& lane) const {
   return state ? state->sites : std::set<std::string>();
 }
 
-LaneRegistry::CloseResult LaneRegistry::CloseLane(const std::string& lane,
-                                                  bool keep_tabs) {
+LaneRegistry::CloseResult LaneRegistry::CloseLane(
+    const std::string& lane,
+    bool keep_tabs,
+    base::RepeatingCallback<bool(TabKey)> may_close) {
   CloseResult result;
   Lane* state = FindLane(lane);
   if (!state) {
@@ -220,7 +228,8 @@ LaneRegistry::CloseResult LaneRegistry::CloseLane(const std::string& lane,
       // The bound owner tab and any tab the user holds stay open: closing
       // is a write the user-control gate refuses (spec G3).
       if (!state->bound_ever.contains(tab) &&
-          GetControl(tab) != Control::kUser) {
+          GetControl(tab) != Control::kUser &&
+          (!may_close || may_close.Run(tab))) {
         result.to_close.push_back(tab);
         closing.insert(tab);
       }
@@ -255,10 +264,13 @@ LaneRegistry::CloseResult LaneRegistry::CloseLane(const std::string& lane,
 
 std::string LaneRegistry::GrantLane(const std::string& lane) {
   revoked_lanes_.erase(lane);
-  ended_runs_.erase(lane);
+  const bool reopening = ended_runs_.erase(lane) != 0;
   auto [it, inserted] = lane_tokens_.try_emplace(lane);
   if (inserted) {
     it->second = MintToken();
+  }
+  if (inserted || reopening) {
+    observers_.NotifyLaneRunOpened(lane);
   }
   return it->second;
 }
@@ -271,6 +283,12 @@ bool LaneRegistry::RevokeLane(const std::string& lane) {
   }
   observers_.NotifyLaneRevoked(lane);
   return true;
+}
+
+void LaneRegistry::EndRun(const std::string& lane) {
+  if (ended_runs_.insert(lane).second) {
+    observers_.NotifyLaneRunEnded(lane);
+  }
 }
 
 LaneAdmission LaneRegistry::AdmitLane(const std::string& lane,
