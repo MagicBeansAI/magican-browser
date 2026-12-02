@@ -21,9 +21,10 @@ struct RuntimeConfig;
 
 // Desktop's local env editor, Settings > Environment (env_file.rs, P2-02
 // slice 6): the runtime .env the backend reads. Its values may be provider
-// keys. A page gets only Tauri's snapshot, whose previews mask the values of
-// secret keys (ValuePreview). reveal_environment_value, which answers one
-// value whole, is not ported: it is a question for C1. Nothing here logs.
+// keys. A page gets only Tauri's snapshot, whose previews mask every value
+// but those of the known keys that are not secret (IsSecretEnvKey,
+// ValuePreview). reveal_environment_value, which answers one value whole, is
+// not ported: it is a question for C1. Nothing here logs.
 
 // env_file.rs:7.
 inline constexpr char kEnvFileOverrideVar[] = "MAGICIAN_DESKTOP_ENV_FILE";
@@ -66,8 +67,13 @@ base::expected<ActiveEnvFile, std::string> ResolveSystemEnvFile(
 // is_valid_env_key (env_file.rs:407-414): [A-Za-z_][A-Za-z0-9_]*.
 bool IsValidEnvKey(std::string_view key);
 
-// looks_like_secret_key (env_file.rs:416-425), for keys Tauri does not know.
-bool LooksLikeSecretKey(std::string_view key);
+// Whether the snapshot masks `key`'s value. A known key is secret as Tauri's
+// table says (known_env_keys, env_file.rs:458-801). Any other key is secret:
+// Tauri guesses from the name (looks_like_secret_key, :416-425), which lets
+// credentials and personal data such as CF_ACCESS_CLIENT_ID, a webhook URL
+// or an email list through whole. Only the table's non-secret keys are sent
+// whole.
+bool IsSecretEnvKey(std::string_view key);
 
 // parse_env_values (env_file.rs:255-263): `KEY=value` and `export
 // KEY=value` lines; the last assignment of a key wins.

@@ -127,14 +127,25 @@ TEST(MagicanEnvFile, KeysAreTauris) {
   EXPECT_FALSE(IsValidEnvKey("A=B"));
 }
 
+// Only the table's non-secret keys are sent whole. Every other key is
+// secret, whatever its name: Tauri's name guess would send the second group
+// whole.
 TEST(MagicanEnvFile, SecretKeyNames) {
   for (std::string_view key :
-       {"MY_KEY", "api_token", "CLIENT_SECRET", "DB_PASSWORD", "CREDENTIALS",
-        "SESSION_COOKIE", "PRIVATE_PEM", "CLOUDFLARE_API_TOKEN"}) {
-    EXPECT_TRUE(LooksLikeSecretKey(key)) << key;
+       {"OPENAI_API_KEY", "MAGICIAN_OWNER_KAPSO_IDENTITIES", "MY_KEY",
+        "api_token", "CLIENT_SECRET", "DB_PASSWORD", "AAA"}) {
+    EXPECT_TRUE(IsSecretEnvKey(key)) << key;
   }
-  EXPECT_FALSE(LooksLikeSecretKey("MAGICIAN_PORT"));
-  EXPECT_FALSE(LooksLikeSecretKey("CF_ACCESS_CLIENT_ID"));
+  for (std::string_view key :
+       {"CF_ACCESS_CLIENT_ID", "KAPSO_WEBHOOK_URL", "MAGICIAN_UI_ACCESS_EMAILS",
+        "KAPSO_PHONE_NUMBER", "DATABASE_URL", "REDIS_DSN", "magician_port"}) {
+    EXPECT_TRUE(IsSecretEnvKey(key)) << key;
+  }
+  for (std::string_view key : {"MAGICIAN_PORT", "MAGICIAN_MINIMAX_GROUP_ID",
+                               "MAGICIAN_HOST_GATEWAY_URL", "MEET_BOT_STT",
+                               "MAGICIAN_VOSK_MODEL_DIR"}) {
+    EXPECT_FALSE(IsSecretEnvKey(key)) << key;
+  }
 }
 
 TEST(MagicanEnvFile, PreviewsMaskSecrets) {
@@ -206,10 +217,12 @@ TEST(MagicanEnvFile, SnapshotListsKnownKeysThenTheRest) {
   EXPECT_EQ(*token->FindString("value_preview"), kMask);
   EXPECT_TRUE(token->Find("config_path")->is_none());
 
+  // An unknown key is masked, though its name does not look secret.
   const base::DictValue* plain = EntryFor(snapshot, "AAA");
   ASSERT_TRUE(plain);
-  EXPECT_EQ(plain->FindBool("secret"), false);
-  EXPECT_EQ(*plain->FindString("value_preview"), "plain");
+  EXPECT_EQ(plain->FindBool("known"), false);
+  EXPECT_EQ(plain->FindBool("secret"), true);
+  EXPECT_EQ(*plain->FindString("value_preview"), kMask);
 }
 
 // No preview anywhere in the snapshot holds any part of a secret value: a

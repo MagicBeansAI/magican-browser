@@ -476,15 +476,9 @@ bool IsValidEnvKey(std::string_view key) {
   });
 }
 
-bool LooksLikeSecretKey(std::string_view key) {
-  const std::string upper = base::ToUpperASCII(key);
-  for (std::string_view part : {"KEY", "TOKEN", "SECRET", "PASSWORD",
-                                "CREDENTIAL", "COOKIE", "PRIVATE"}) {
-    if (upper.find(part) != std::string::npos) {
-      return true;
-    }
-  }
-  return false;
+bool IsSecretEnvKey(std::string_view key) {
+  const std::optional<size_t> rank = KnownRank(key);
+  return !rank || kKnownEnvKeys[*rank].secret;
 }
 
 std::map<std::string, std::string> ParseEnvValues(std::string_view content) {
@@ -586,8 +580,7 @@ base::DictValue EnvSnapshotValue(const ActiveEnvFile& file,
     const bool present = found != values.end();
     const std::string_view value =
         present ? std::string_view(found->second) : std::string_view();
-    const bool secret =
-        rank ? kKnownEnvKeys[*rank].secret : LooksLikeSecretKey(row.key);
+    const bool secret = IsSecretEnvKey(row.key);
     base::DictValue entry;
     entry.Set("key", row.key);
     entry.Set("label", rank ? kKnownEnvKeys[*rank].label : row.key);
