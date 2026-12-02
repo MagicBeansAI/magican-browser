@@ -116,10 +116,10 @@ class RuntimeLifecycleService {
 
   // restart_with_new_config (P2-02 slice 4). `config` has passed
   // DecideInvoke. It changes state: the busy guard, the lease and the owner
-  // marker, as every mutation. It validates, refuses the container placement
-  // before anything changes, saves magician.toml under ConfigFileLock, marks
-  // onboarding incomplete when the engine changed, then restarts the native
-  // backend.
+  // marker, as every mutation. It validates, saves magician.toml under
+  // ConfigFileLock, marks onboarding incomplete when the engine changed,
+  // then restarts the native backend or recreates the managed container
+  // (slice 4b), whose `port-conflict` it reports as start_container does.
   void RunRestartWithNewConfig(DesktopConfig config, ReplyCallback callback);
 
  private:

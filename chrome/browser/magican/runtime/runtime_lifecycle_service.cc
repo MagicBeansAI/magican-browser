@@ -362,19 +362,14 @@ Reply RestartWithNewConfigNow(const DesktopConfig& config) {
   if (std::optional<std::string> error = DesktopConfigError(config)) {
     return Reply(base::unexpected(std::move(*error)));
   }
-  // Tauri recreates the container after the save (:1252, :1871-1928).
-  // Creating one is not ported, so the browser refuses first: nothing is
-  // saved, and nothing half-applies.
   const Placement placement = facts.placement();
-  if (placement == Placement::kContainer) {
-    return Reply(base::unexpected(kContainerSetupUnavailable));
-  }
   const base::FilePath path = settings::ConfigPathForHome(facts.home, "macos");
   if (path.empty()) {
     return Reply(base::unexpected("Could not locate magician.toml"));
   }
   bool engine_changed = false;
   std::string next_engine;
+  RuntimeConfig next_config;
   {
     // G2's band-1 writer, under the lock the settings socket holds. It
     // keeps the file's [api_keys], as Tauri keeps its own (:1161-1164).
@@ -392,7 +387,8 @@ Reply RestartWithNewConfigNow(const DesktopConfig& config) {
       return SaveFailure(saved.error());
     }
     engine_changed = EngineChangedBetween(*current, document);
-    next_engine = EngineBaseUrl(ParseRuntimeConfig(document));
+    next_config = ParseRuntimeConfig(document);
+    next_engine = EngineBaseUrl(next_config);
   }
   // Only the completion fields of onboarding.json (C1 Q5; :1235-1237).
   if (engine_changed) {
@@ -409,8 +405,21 @@ Reply RestartWithNewConfigNow(const DesktopConfig& config) {
     SystemLaunchctlRunner launchctl;
     return FromLaunchAgent(RestartService(launchctl, geteuid()));
   }
-  // Tauri picks no runtime for an unmanaged stack (main.rs:860-881), so its
-  // recreate answers this after the save (commands.rs:1924-1926).
+  if (placement == Placement::kContainer && facts.config_file_exists) {
+    // recreate_container_inner (:1252, :1871-1928) with the saved
+    // configuration, after the save as in Tauri (P2-02 slice 4b): the
+    // keyring checked before anything changes, then stop, remove, the port
+    // pre-flight and the create, with [api_keys] in a private env-file
+    // only.
+    const ContainerTool tool = DetectContainerTool();
+    const base::FilePath program = ResolveToolProgram(tool);
+    SystemContainerCli cli(tool, program);
+    return FromContainerStart(
+        RecreateManagedContainer(cli, program, next_config, facts.home));
+  }
+  // Tauri picks no runtime for an unmanaged stack (main.rs:860-881), or
+  // before its first run, so its recreate answers this after the save
+  // (commands.rs:1924-1926).
   return Reply(base::unexpected(kNoRuntime));
 }
 
