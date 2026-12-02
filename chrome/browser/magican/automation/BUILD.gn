@@ -30,6 +30,8 @@ source_set("core") {
     "lane_observers.h",
     "lane_registry.cc",
     "lane_registry.h",
+    "linux_peer_rules.cc",
+    "linux_peer_rules.h",
     "method_policy.cc",
     "method_policy.h",
     "nul_framing.cc",
@@ -86,6 +88,7 @@ source_set("unit_tests") {
     "evaluate_params_unittest.cc",
     "lane_observers_unittest.cc",
     "lane_registry_unittest.cc",
+    "linux_peer_rules_unittest.cc",
     "method_policy_unittest.cc",
     "nul_framing_unittest.cc",
     "snapshot_structure_unittest.cc",
@@ -136,6 +139,9 @@ source_set("automation") {
       "peer_verifier.cc",
       "peer_verifier.h",
     ]
+  }
+  if (is_linux) {
+    sources += [ "peer_verifier_linux.cc" ]
   }
   if (is_mac) {
     sources += [ "peer_verifier_mac.cc" ]

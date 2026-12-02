@@ -35,15 +35,21 @@ std::unique_ptr<PeerVerifier> PeerVerifier::Create(bool allow_unverified) {
   }
   std::unique_ptr<PeerVerifier> verifier = CreateSignedPeerVerifier();
   if (!verifier) {
+#if BUILDFLAG(IS_LINUX)
+    LOG(ERROR) << "magican automation: no admitted client binary is "
+                  "installed root-owned and read-only, so no peer could be "
+                  "verified; browser.sock stays off";
+#else
     LOG(ERROR) << "magican automation: this browser is not signed with a "
                   "Team ID, so it cannot verify peers; browser.sock stays off";
+#endif
   }
   return verifier;
 }
 
-#if !BUILDFLAG(IS_MAC)
+#if !BUILDFLAG(IS_MAC) && !BUILDFLAG(IS_LINUX)
 std::unique_ptr<PeerVerifier> CreateSignedPeerVerifier() {
-  // No code signatures to check: only the developer escape opens the socket.
+  // No peer check here: only the developer escape opens the socket.
   return nullptr;
 }
 #endif
