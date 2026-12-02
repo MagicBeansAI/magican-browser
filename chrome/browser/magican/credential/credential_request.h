@@ -121,6 +121,13 @@ std::string HandlePageBrokerFetch(const base::DictValue& request,
                                   SessionSource& sessions,
                                   FetchTransport& transport);
 
+// Posts password login to the pinned loopback engine. The browser reads the
+// origin-bound setup item only after that endpoint asks for first-owner proof.
+std::string HandleLocalEngineSignIn(const ApiOrigin& selected,
+                                    std::string body,
+                                    SessionSource& sessions,
+                                    FetchTransport& transport);
+
 }  // namespace magican::credential
 
 #endif  // CHROME_BROWSER_MAGICAN_CREDENTIAL_CREDENTIAL_REQUEST_H_

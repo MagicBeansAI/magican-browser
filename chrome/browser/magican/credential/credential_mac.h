@@ -22,7 +22,7 @@ std::string FullDiskWordForPreflight(int code);
 std::string ReadMacFullDiskAccess();
 
 std::unique_ptr<SessionSource> CreateLoginKeychain();
-std::unique_ptr<FetchTransport> CreateUrlSessionTransport();
+std::unique_ptr<FetchTransport> CreateUrlSessionTransport(bool direct = false);
 std::unique_ptr<TccStatusSource> CreateMacTccStatus();
 
 // Login-keychain generic password. `allow_ui` false must not prompt.

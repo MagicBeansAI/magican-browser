@@ -194,7 +194,8 @@ base::expected<std::optional<std::string>, std::string> LoadSetup(
 
 std::string HandleFetch(const base::DictValue& request,
                         SessionSource& sessions,
-                        FetchTransport& transport) {
+                        FetchTransport& transport,
+                        bool retry_owner_bootstrap = false) {
   const std::string* method = request.FindString("method");
   const std::string* url = request.FindString("url");
   const std::string* origin_text = request.FindString("origin");
@@ -311,6 +312,28 @@ std::string HandleFetch(const base::DictValue& request,
   }
 
   base::expected<InboundHttp, std::string> inbound = transport.Send(outbound);
+  if (retry_owner_bootstrap && inbound && inbound->status == 403 &&
+      inbound->body.size() <= kMaxResponseBodyBytes) {
+    const auto error =
+        base::JSONReader::ReadDict(inbound->body, base::JSON_PARSE_RFC);
+    const auto* code = error ? error->FindString("error") : nullptr;
+    if (code && *code == "owner_bootstrap_requires_loopback") {
+      auto bootstrap_setup = LoadSetup(*origin, true, setup_account, sessions);
+      if (bootstrap_setup && bootstrap_setup->has_value()) {
+        setup = std::move(bootstrap_setup);
+        outbound.headers.emplace_back(kSetupTokenHeader, **setup);
+        Wipe(&inbound->body);
+        inbound = transport.Send(outbound);
+        if (inbound && inbound->body.find(**setup) != std::string::npos) {
+          Wipe(&inbound->body);
+          inbound = base::unexpected(std::string(kUnreachable));
+        }
+        if (inbound) {
+          inbound->headers.clear();
+        }
+      }
+    }
+  }
   for (auto& header : outbound.headers) {
     Wipe(&header.second);
   }
@@ -686,6 +709,32 @@ std::string HandlePageBrokerFetch(const base::DictValue& request,
     }
   }
   return json;
+}
+
+std::string HandleLocalEngineSignIn(const ApiOrigin& selected,
+                                    std::string body,
+                                    SessionSource& sessions,
+                                    FetchTransport& transport) {
+  if ((selected.scheme != "http" && selected.scheme != "https") ||
+      !IsLoopbackHost(selected.host) || selected.port <= 0 ||
+      selected.port > 65535) {
+    return ErrorJson(kRemote);
+  }
+  const std::string origin = CanonicalEngineOrigin(selected);
+  if (!IsKeychainAccount(SetupKeychainAccount(selected))) {
+    return ErrorJson(kMalformed);
+  }
+  base::DictValue request;
+  request.Set("method", "POST");
+  request.Set("url", origin + "/api/magician/v2/auth/login");
+  request.Set("origin", origin);
+  request.Set("headers",
+              base::DictValue().Set("content-type", "application/json"));
+  request.Set("body", std::move(body));
+  std::string result =
+      HandleFetch(request, sessions, transport, /*retry_owner_bootstrap=*/true);
+  Wipe(request.FindString("body"));
+  return result;
 }
 
 }  // namespace magican::credential

@@ -240,6 +240,8 @@ namespace {
 
 class UrlSessionTransport : public FetchTransport {
  public:
+  explicit UrlSessionTransport(bool direct) : direct_(direct) {}
+
   base::expected<InboundHttp, std::string> Send(
       const OutboundHttp& outbound) override {
     @autoreleasepool {
@@ -268,6 +270,15 @@ class UrlSessionTransport : public FetchTransport {
           [[MagicanCredentialFetchDelegate alloc] initWithState:state];
       NSURLSessionConfiguration* config =
           [NSURLSessionConfiguration ephemeralSessionConfiguration];
+      if (direct_) {
+        config.connectionProxyDictionary = @{
+          @"HTTPEnable" : @NO,
+          @"HTTPSEnable" : @NO,
+          @"SOCKSEnable" : @NO,
+          @"ProxyAutoConfigEnable" : @NO,
+          @"ProxyAutoDiscoveryEnable" : @NO,
+        };
+      }
       config.timeoutIntervalForRequest = kFetchBudget.InSecondsF();
       config.timeoutIntervalForResource = kFetchBudget.InSecondsF();
       config.HTTPShouldSetCookies = NO;
@@ -309,6 +320,9 @@ class UrlSessionTransport : public FetchTransport {
       return inbound;
     }
   }
+
+ private:
+  const bool direct_;
 };
 
 std::string MicrophoneWord() {
@@ -566,8 +580,8 @@ std::unique_ptr<SessionSource> CreateLoginKeychain() {
   return std::make_unique<LoginKeychain>();
 }
 
-std::unique_ptr<FetchTransport> CreateUrlSessionTransport() {
-  return std::make_unique<UrlSessionTransport>();
+std::unique_ptr<FetchTransport> CreateUrlSessionTransport(bool direct) {
+  return std::make_unique<UrlSessionTransport>(direct);
 }
 
 std::unique_ptr<TccStatusSource> CreateMacTccStatus() {

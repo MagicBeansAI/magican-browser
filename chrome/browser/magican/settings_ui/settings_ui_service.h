@@ -26,6 +26,7 @@ inline constexpr char kSettingsInvokeMessage[] = "magicanInvoke";
 enum class SettingsSurface {
   kThisMac,
   kServerSettings,
+  kLocalLogin,
   kSetup,
   kRunSetup,
   kHud

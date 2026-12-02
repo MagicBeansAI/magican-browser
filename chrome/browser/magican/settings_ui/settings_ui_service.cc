@@ -62,6 +62,7 @@ enum class Command {
   kCredentialStatus,
   kCredentialAuthorize,
   kCredentialFetch,
+  kEngineSignIn,
   kGetSelectedEngineState,
   kOpenSharedSettings,
   kOpenThisMacSettings,
@@ -83,6 +84,7 @@ std::optional<Command> ParseCommand(std::string_view command) {
       {"credentialStatus", Command::kCredentialStatus},
       {"credentialAuthorize", Command::kCredentialAuthorize},
       {"credentialFetch", Command::kCredentialFetch},
+      {"engineSignIn", Command::kEngineSignIn},
       {"getSelectedEngineState", Command::kGetSelectedEngineState},
       {"openSharedSettings", Command::kOpenSharedSettings},
       {"openThisMacSettings", Command::kOpenThisMacSettings},
@@ -120,6 +122,12 @@ std::optional<LocalStateCommand> LocalCommand(Command command) {
 }
 
 bool AllowsCommand(SettingsSurface surface, Command command) {
+  if (surface == SettingsSurface::kLocalLogin) {
+    return command == Command::kEngineSignIn;
+  }
+  if (command == Command::kEngineSignIn) {
+    return surface == SettingsSurface::kServerSettings;
+  }
   if (surface == SettingsSurface::kRunSetup) {
     return command == Command::kGetSelectedEngineState ||
            command == Command::kCredentialFetch;
@@ -181,6 +189,15 @@ bool ValidArgs(Command command, const base::DictValue& args) {
     const auto* item = args.FindString("item");
     return args.size() == 1 && item &&
            (*item == "engine_session" || *item == "setup_admin");
+  }
+  if (command == Command::kEngineSignIn) {
+    const auto* username = args.FindString("username");
+    const auto* password = args.FindString("password");
+    const auto* workspace = args.FindString("workspace");
+    return args.size() == (workspace ? 3u : 2u) && username &&
+           !username->empty() && username->size() <= 128 && password &&
+           !password->empty() && password->size() <= 8192 &&
+           (!workspace || workspace->size() <= 128);
   }
   if (command == Command::kCredentialFetch) {
     constexpr std::string_view kFields[] = {
@@ -502,6 +519,21 @@ base::DictValue RunBlocking(Command command,
                             SettingsSurface surface,
                             base::FilePath profile_path) {
   const auto selected = edge::ReadSelectedSettingsEngine();
+  if (command == Command::kEngineSignIn) {
+    if (!selected || !IsLoopback(*selected) ||
+        !url::Origin::Create(*selected).IsSameOriginWith(caller_origin)) {
+      return SettingsUiError(kEngineUnavailable).Set("useWebLogin", true);
+    }
+    const auto origin = credential::ParseApiOrigin(selected->spec());
+    auto body = base::WriteJson(args);
+    if (!origin || !body) {
+      return SettingsUiError(kBadArguments);
+    }
+    auto sessions = credential::CreateLoginKeychain();
+    auto transport = credential::CreateUrlSessionTransport(/*direct=*/true);
+    return DecodeServiceReply(credential::HandleLocalEngineSignIn(
+        *origin, std::move(*body), *sessions, *transport));
+  }
   const bool connected_caller =
       !caller_origin.is_empty() && !IsUiOriginOverride(caller_origin);
   if (connected_caller && !IsConnectedSettingsOrigin(caller_origin, selected,
@@ -769,12 +801,14 @@ void CheckServerSettingsOrigin(content::RenderFrameHost& frame,
     std::move(reply).Run(false);
     return;
   }
-  if (*surface != SettingsSurface::kServerSettings) {
+  if (*surface != SettingsSurface::kServerSettings &&
+      *surface != SettingsSurface::kLocalLogin) {
     std::move(reply).Run(true);
     return;
   }
   const GURL origin = frame.GetLastCommittedOrigin().GetURL();
-  if (IsUiOriginOverride(origin)) {
+  if (*surface == SettingsSurface::kServerSettings &&
+      IsUiOriginOverride(origin)) {
     std::move(reply).Run(true);
     return;
   }
@@ -839,6 +873,11 @@ std::optional<SettingsSurface> GetSettingsSurface(
   if (IsServerSettingsUrl(url)) {
     return SettingsSurface::kServerSettings;
   }
+  if (url.SchemeIsHTTPOrHTTPS() && IsLoopback(url) && !url.has_username() &&
+      !url.has_password() &&
+      (url.path() == "/login" || url.path() == "/login/")) {
+    return SettingsSurface::kLocalLogin;
+  }
   auto* box = shell::MagicanQuickBox::FromWebContents(
       content::WebContents::FromRenderFrameHost(&frame));
   return box && box->IsHudFrame(&frame)
@@ -865,9 +904,15 @@ void RunSettingsUiCommand(content::RenderFrameHost& frame,
     std::move(reply).Run(SettingsUiError(kBadArguments));
     return;
   }
-  const GURL caller_origin = *surface == SettingsSurface::kServerSettings
+  const GURL caller_origin = (*surface == SettingsSurface::kServerSettings ||
+                              *surface == SettingsSurface::kLocalLogin)
                                  ? frame.GetLastCommittedOrigin().GetURL()
                                  : GURL();
+  if (*command == Command::kEngineSignIn &&
+      (!IsLoopback(caller_origin) || !frame.ConsumeTransientUserActivation())) {
+    std::move(reply).Run(SettingsUiError("Select Sign in on this Mac"));
+    return;
+  }
   if (*command == Command::kGetEdgeClientStatus) {
     if (caller_origin.is_empty()) {
       auto& profile = *Profile::FromBrowserContext(frame.GetBrowserContext());

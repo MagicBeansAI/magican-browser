@@ -72,12 +72,18 @@ class ScriptedTransport : public FetchTransport {
   int calls = 0;
   OutboundHttp last;
   InboundHttp reply;
+  std::optional<InboundHttp> first_reply;
+  OutboundHttp first_request;
   bool fail = false;
   base::expected<InboundHttp, std::string> Send(const OutboundHttp& request) override {
     ++calls;
     last = request;
     if (fail) {
       return base::unexpected(std::string("down"));
+    }
+    if (calls == 1 && first_reply) {
+      first_request = request;
+      return *first_reply;
     }
     return reply;
   }
@@ -670,6 +676,65 @@ TEST(MagicanCredentialRequest, PageFetchUsesTheSelectedEngine) {
             std::string("Bearer ") + kBearer);
   EXPECT_TRUE(HeaderValue(transport.last, kSetupTokenHeader).empty());
   EXPECT_TRUE(sessions.authorizations.empty());
+}
+
+TEST(MagicanCredentialRequest, LocalLoginRetriesOnlyForOwnerBootstrap) {
+  const ApiOrigin selected = LoopbackEngine();
+  MapSource sessions;
+  sessions.items[std::string(kSetupAdminService) + "\n" +
+                 SetupKeychainAccount(selected)] = LoopbackBlob(kSetup);
+  ScriptedTransport transport;
+  InboundHttp challenge;
+  challenge.status = 403;
+  challenge.body = R"({"error":"owner_bootstrap_requires_loopback"})";
+  transport.first_reply = challenge;
+  transport.reply.status = 201;
+  transport.reply.body = R"({"token":"mag_fixture_session"})";
+  const std::string json = HandleLocalEngineSignIn(
+      selected, R"({"username":"owner","password":"test"})", sessions,
+      transport);
+  EXPECT_EQ(Parse(json).FindInt("status"), 201);
+  EXPECT_EQ(json.find(kSetup), std::string::npos);
+  ASSERT_EQ(transport.calls, 2);
+  EXPECT_EQ(transport.last.url,
+            "http://127.0.0.1:3002/api/magician/v2/auth/login");
+  EXPECT_EQ(transport.first_request.url, transport.last.url);
+  EXPECT_TRUE(HeaderValue(transport.first_request, kSetupTokenHeader).empty());
+  EXPECT_EQ(HeaderValue(transport.last, kSetupTokenHeader), kSetup);
+  ASSERT_EQ(sessions.calls.size(), 1u);
+  EXPECT_EQ(sessions.calls.front().first, kSetupAdminService);
+}
+
+TEST(MagicanCredentialRequest, OwnerBootstrapRefusesRemoteOrOrdinaryLogin) {
+  MapSource sessions;
+  ScriptedTransport transport;
+  EXPECT_FALSE(
+      Parse(HandleLocalEngineSignIn(*ParseApiOrigin("https://notes.example"),
+                                    "{}", sessions, transport))
+          .FindBool("ok")
+          .value_or(true));
+  EXPECT_EQ(transport.calls, 0);
+  transport.reply.status = 403;
+  transport.reply.body = R"({"error":"owner_required"})";
+  const auto reply = Parse(
+      HandleLocalEngineSignIn(LoopbackEngine(), "{}", sessions, transport));
+  EXPECT_EQ(reply.FindInt("status"), 403);
+  EXPECT_EQ(transport.calls, 1);
+  EXPECT_TRUE(sessions.calls.empty());
+  EXPECT_TRUE(HeaderValue(transport.last, kSetupTokenHeader).empty());
+}
+
+TEST(MagicanCredentialRequest, OwnerBootstrapWithNoSetupItemKeepsRefusal) {
+  MapSource sessions;
+  ScriptedTransport transport;
+  transport.reply.status = 403;
+  transport.reply.body = R"({"error":"owner_bootstrap_requires_loopback"})";
+  const auto reply = Parse(
+      HandleLocalEngineSignIn(LoopbackEngine(), "{}", sessions, transport));
+  EXPECT_EQ(reply.FindInt("status"), 403);
+  EXPECT_EQ(transport.calls, 1);
+  EXPECT_EQ(sessions.calls.size(), 1u);
+  EXPECT_TRUE(HeaderValue(transport.last, kSetupTokenHeader).empty());
 }
 
 TEST(MagicanCredentialRequest, PageAdminFetchInjectsSetupAndHidesIt) {
