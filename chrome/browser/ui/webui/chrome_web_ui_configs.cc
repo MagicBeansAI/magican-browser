@@ -268,6 +268,11 @@ void RegisterChromeWebUIConfigs() {
 #if BUILDFLAG(IS_MAC)
   content::WebUIConfigMap::GetInstance().AddWebUIConfig(
       std::make_unique<magican::setup::SetupUIConfig>());
+  // P4-setup-split: "Run Magician on this Mac" and "Connect to a Magician".
+  content::WebUIConfigMap::GetInstance().AddWebUIConfig(
+      std::make_unique<magican::setup::RunSetupUIConfig>());
+  content::WebUIConfigMap::GetInstance().AddWebUIConfig(
+      std::make_unique<magican::setup::ConnectSetupUIConfig>());
 #endif
 
   // Don't add calls to `AddWebUIConfig()` for Ash-specific WebUIs here. Add

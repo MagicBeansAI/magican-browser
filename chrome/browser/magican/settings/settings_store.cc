@@ -4,9 +4,11 @@
 
 #include "chrome/browser/magican/settings/settings_store.h"
 
+#include "base/base_paths.h"
 #include "base/files/file.h"
 #include "base/files/file_util.h"
 #include "base/no_destructor.h"
+#include "base/path_service.h"
 
 namespace magican::settings {
 
@@ -112,6 +114,14 @@ base::expected<DocumentResult, DocumentError> SetDocument(
     std::string_view proposed,
     const base::FilePath& installed_speech_helper) {
   base::AutoLock lock(SettingsWriteLock());
+  return SetDocumentLocked(path, proposed, installed_speech_helper);
+}
+
+base::expected<DocumentResult, DocumentError> SetDocumentLocked(
+    const base::FilePath& path,
+    std::string_view proposed,
+    const base::FilePath& installed_speech_helper) {
+  SettingsWriteLock().AssertAcquired();
   base::expected<std::string, DocumentError> current = ReadConfigFile(path);
   if (!current.has_value()) {
     return base::unexpected(current.error());
@@ -125,6 +135,22 @@ base::expected<DocumentResult, DocumentError> SetDocument(
     return base::unexpected(DocumentError::kIo);
   }
   return applied;
+}
+
+base::Lock& ConfigFileLock() {
+  return SettingsWriteLock();
+}
+
+base::FilePath InstalledSpeechHelper() {
+  base::FilePath exe_dir;
+  if (!base::PathService::Get(base::DIR_EXE, &exe_dir)) {
+    return base::FilePath();
+  }
+  base::FilePath helper = exe_dir.Append("magician-macos-speech-helper.bin");
+  if (!base::PathExists(helper)) {
+    return base::FilePath();
+  }
+  return helper;
 }
 
 }  // namespace magican::settings

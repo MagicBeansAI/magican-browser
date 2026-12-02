@@ -7,6 +7,7 @@
 #include <stdint.h>
 
 #include <algorithm>
+#include <array>
 #include <map>
 #include <optional>
 #include <set>
@@ -20,6 +21,7 @@
 #include "base/strings/strcat.h"
 #include "base/strings/string_number_conversions.h"
 #include "base/strings/string_util.h"
+#include "base/strings/stringprintf.h"
 #include "base/strings/utf_string_conversions.h"
 #include "base/values.h"
 
@@ -801,6 +803,182 @@ base::expected<std::string, DocumentError> SettingsForCaller(
   return visible;
 }
 
+std::optional<SettingsValue> ReadSettingsValue(std::string_view on_disk,
+                                               std::string_view section,
+                                               std::string_view key) {
+  if (on_disk.size() > kMaxSettingsDocumentBytes || section == kApiKeys) {
+    return std::nullopt;
+  }
+  std::optional<Doc> doc = Parser(std::string(on_disk)).Parse();
+  if (!doc || DuplicateFields(*doc) || DisallowedApiKeysShape(*doc)) {
+    return std::nullopt;
+  }
+  const Assignment* field = FindField(*doc, section, key);
+  if (!field) {
+    return std::nullopt;
+  }
+  if (field->is_string) {
+    return SettingsValue{true, field->decoded};
+  }
+  return SettingsValue{false, RawValue(*doc, *field)};
+}
+
+namespace {
+
+bool IsBareKey(std::string_view key) {
+  return !key.empty() && std::ranges::all_of(key, IsBareChar);
+}
+
+// End of the line that holds `offset`, past its newline when it has one.
+size_t LineEnd(const std::string& text, size_t offset) {
+  const size_t newline = text.find('\n', offset);
+  return newline == std::string::npos ? text.size() : newline + 1;
+}
+
+size_t LineBegin(const std::string& text, size_t offset) {
+  const size_t newline = text.rfind('\n', offset);
+  return newline == std::string::npos ? 0 : newline + 1;
+}
+
+// The field is the only assignment on its line, its value is on that line,
+// and only a comment follows it.
+bool FieldOwnsItsLine(const Doc& doc, const Assignment& field) {
+  const std::string& text = doc.text;
+  const size_t line_end = LineEnd(text, field.value_begin);
+  if (field.value_end > line_end ||
+      text.find('\n', field.value_begin) < field.value_end) {
+    return false;
+  }
+  const size_t line_begin = LineBegin(text, field.value_begin);
+  for (const Assignment& other : doc.assignments) {
+    if (&other != &field && other.value_begin >= line_begin &&
+        other.value_begin < line_end) {
+      return false;
+    }
+  }
+  const std::string_view rest = base::TrimWhitespaceASCII(
+      std::string_view(text).substr(field.value_end,
+                                    line_end - field.value_end),
+      base::TRIM_ALL);
+  return rest.empty() || rest.front() == '#';
+}
+
+// A preamble dotted key `section.x`: a new `[section]` would redefine it.
+bool PreambleDefinesSection(const Doc& doc, std::string_view section) {
+  const std::string prefix = std::string(section) + ".";
+  for (const Assignment& assignment : doc.assignments) {
+    if (assignment.section.empty() && !assignment.array_table &&
+        (assignment.key == section || assignment.key.starts_with(prefix))) {
+      return true;
+    }
+  }
+  return false;
+}
+
+}  // namespace
+
+std::string TomlBasicString(std::string_view value) {
+  std::string out = "\"";
+  for (const char c : value) {
+    switch (c) {
+      case '"':
+        out += "\\\"";
+        break;
+      case '\\':
+        out += "\\\\";
+        break;
+      case '\b':
+        out += "\\b";
+        break;
+      case '\t':
+        out += "\\t";
+        break;
+      case '\n':
+        out += "\\n";
+        break;
+      case '\f':
+        out += "\\f";
+        break;
+      case '\r':
+        out += "\\r";
+        break;
+      default: {
+        const unsigned char byte = static_cast<unsigned char>(c);
+        if (byte < 0x20 || byte == 0x7f) {
+          base::StringAppendF(&out, "\\u%04X", static_cast<unsigned>(byte));
+        } else {
+          out.push_back(c);
+        }
+      }
+    }
+  }
+  out.push_back('"');
+  return out;
+}
+
+base::expected<std::string, DocumentError> EditSettingsFields(
+    std::string_view document,
+    base::span<const SettingsFieldEdit> edits) {
+  if (document.size() > kMaxSettingsDocumentBytes) {
+    return base::unexpected(DocumentError::kTooLarge);
+  }
+  std::string text(document);
+  for (const SettingsFieldEdit& edit : edits) {
+    if (!IsBareKey(edit.section) || edit.section == kApiKeys ||
+        !IsBareKey(edit.key)) {
+      return base::unexpected(DocumentError::kMalformed);
+    }
+    std::optional<Doc> doc = Parser(text).Parse();
+    if (!doc || DuplicateFields(*doc)) {
+      return base::unexpected(DocumentError::kMalformed);
+    }
+    if (DisallowedApiKeysShape(*doc)) {
+      return base::unexpected(DocumentError::kApiKeys);
+    }
+    if (FindKey(*doc, "", edit.section)) {
+      return base::unexpected(DocumentError::kMalformed);
+    }
+    if (const Assignment* field = FindField(*doc, edit.section, edit.key)) {
+      if (!FieldOwnsItsLine(*doc, *field)) {
+        return base::unexpected(DocumentError::kMalformed);
+      }
+      if (edit.remove) {
+        const size_t begin = LineBegin(text, field->value_begin);
+        text.erase(begin, LineEnd(text, field->value_begin) - begin);
+      } else {
+        text.replace(field->value_begin, field->value_end - field->value_begin,
+                     edit.toml_value);
+      }
+      continue;
+    }
+    if (edit.remove) {
+      continue;
+    }
+    const std::string line =
+        std::string(edit.key) + " = " + edit.toml_value + "\n";
+    if (const Section* section = FindSection(*doc, edit.section)) {
+      const size_t at = section->end;
+      text.insert(at, at > 0 && text[at - 1] != '\n' ? "\n" + line : line);
+      continue;
+    }
+    if (PreambleDefinesSection(*doc, edit.section)) {
+      return base::unexpected(DocumentError::kMalformed);
+    }
+    if (!text.empty() && text.back() != '\n') {
+      text.push_back('\n');
+    }
+    text += "[" + std::string(edit.section) + "]\n" + line;
+  }
+  if (text.size() > kMaxSettingsDocumentBytes) {
+    return base::unexpected(DocumentError::kTooLarge);
+  }
+  std::optional<Doc> edited = Parser(text).Parse();
+  if (!edited || DuplicateFields(*edited)) {
+    return base::unexpected(DocumentError::kMalformed);
+  }
+  return text;
+}
+
 namespace {
 
 std::string ReadStringField(std::string_view on_disk,
@@ -1156,6 +1334,50 @@ std::optional<bool> ReadHostGatewayEnabled(std::string_view on_disk) {
                             : std::nullopt;
 }
 
+base::expected<std::string, DocumentError> KeepRunSetupOwnedFields(
+    std::string_view current,
+    std::string_view proposed) {
+  if (current.size() > kMaxSettingsDocumentBytes ||
+      proposed.size() > kMaxSettingsDocumentBytes) {
+    return base::unexpected(DocumentError::kTooLarge);
+  }
+  std::optional<Doc> had = Parser(std::string(current)).Parse();
+  std::optional<Doc> sent = Parser(std::string(proposed)).Parse();
+  if (!had || !sent) {
+    return base::unexpected(DocumentError::kMalformed);
+  }
+  const Assignment* had_field = FindField(*had, "network", "expose_lan");
+  const Assignment* sent_field = FindField(*sent, "network", "expose_lan");
+  std::optional<std::string> had_value =
+      had_field ? std::optional<std::string>(RawValue(*had, *had_field))
+                : std::nullopt;
+  // A new data folder is a new server identity: sharing does not survive
+  // it (C2 re-check N-1). Raw text compared, so a respelling also turns it
+  // off, which is the safe side.
+  const auto raw = [](const Doc& doc, std::string_view section,
+                      std::string_view key) -> std::optional<std::string> {
+    const Assignment* field = FindField(doc, section, key);
+    return field ? std::optional<std::string>(RawValue(doc, *field))
+                 : std::nullopt;
+  };
+  if (had_value && *had_value != "false" &&
+      raw(*had, "general", "runtime_root") !=
+          raw(*sent, "general", "runtime_root")) {
+    had_value.reset();
+  }
+  const std::optional<std::string> sent_value =
+      sent_field ? std::optional<std::string>(RawValue(*sent, *sent_field))
+                 : std::nullopt;
+  if (had_value == sent_value) {
+    return std::string(proposed);
+  }
+  const std::array<SettingsFieldEdit, 1> keep = {{
+      {"network", "expose_lan", !had_value.has_value(),
+       had_value.value_or(std::string())},
+  }};
+  return EditSettingsFields(proposed, keep);
+}
+
 base::expected<DocumentResult, DocumentError> ApplySetSettings(
     std::string_view current_text,
     std::string_view proposed_text,
@@ -1351,6 +1573,14 @@ SettingsResponse RespondToSettingsRequest(
     response.json = ErrorJson(DocumentErrorText(applied.error()));
     return response;
   }
+  // The LAN opt-in is never set through this path (C2 swap r1 I-3).
+  base::expected<std::string, DocumentError> kept =
+      KeepRunSetupOwnedFields(current_on_disk, applied->document);
+  if (!kept.has_value()) {
+    response.json = ErrorJson(DocumentErrorText(kept.error()));
+    return response;
+  }
+  applied->document = std::move(*kept);
   base::expected<std::string, DocumentError> visible =
       SettingsForCaller(applied->document);
   if (!visible.has_value()) {

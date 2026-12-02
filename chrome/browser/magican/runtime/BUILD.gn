@@ -1,0 +1,193 @@
+# Copyright 2026 The Chromium Authors
+# Use of this source code is governed by a BSD-style license that can be
+# found in the LICENSE file.
+
+# Magican runtime lifecycle: the browser's port of Tauri's runtime status,
+# start, stop and restart (native and container), port checks and the
+# container host relay. Design: plans/work/out/design-C2-p2-02.md.
+
+assert(is_mac)
+
+# The one in-process reader of magician.toml's [api_keys], scoped to the
+# managed container's create and recreate (C1, 2 Dec 07:20), and the env-file
+# that hands the keys to the container CLI. Only :core and the unit tests may
+# include these headers. No public header of :core includes either:
+# container_create.h only forward-declares ContainerEnvFile (self r2 n4).
+# Within :core the reader takes a base::PassKey that only container_create.cc
+# holds (self r1 I3, container_api_keys.h).
+source_set("container_api_keys") {
+  visibility = [
+    ":core",
+    ":unit_tests",
+  ]
+  sources = [
+    "container_api_keys.cc",
+    "container_api_keys.h",
+    "container_env_file.cc",
+    "container_env_file.h",
+  ]
+  public_deps = [ "//base" ]
+}
+
+# Paths, the owner marker, launchctl, the container CLIs, ports, the relay
+# session and the status rules. No //chrome/browser or //content deps, so
+# the unit tests build without a browser.
+source_set("core") {
+  # Every header but container_create_internal.h, which declares the create
+  # functions that take the API keys, and env_file_internal.h, which
+  # declares the env editor's functions that answer raw values: private to
+  # :core and its friend :unit_tests, so :runtime cannot include them (self
+  # r1 I3; P2-02 slice 6 self r1 m3).
+  public = [
+    "activation_restart.h",
+    "container_create.h",
+    "container_keyring.h",
+    "container_keyring_script.h",
+    "container_runtime.h",
+    "desktop_config.h",
+    "env_file.h",
+    "host_prerequisites.h",
+    "host_relay.h",
+    "host_relay_session.h",
+    "image_update.h",
+    "launch_agent_mac.h",
+    "lifecycle_commands.h",
+    "lifecycle_owner.h",
+    "native_package.h",
+    "native_service.h",
+    "port_check.h",
+    "read_coalescer.h",
+    "runtime_facts.h",
+    "runtime_paths.h",
+    "runtime_status.h",
+    "setup_plan.h",
+    "setup_records.h",
+    "setup_runner.h",
+    "tool_runner.h",
+    "uninstall_plan.h",
+    "uninstall_runner.h",
+  ]
+  friend = [ ":unit_tests" ]
+  sources = [
+    "activation_restart.cc",
+    "container_create.cc",
+    "container_create_internal.h",
+    "container_keyring.cc",
+    "container_keyring_script.cc",
+    "container_runtime.cc",
+    "desktop_config.cc",
+    "env_file.cc",
+    "env_file_internal.h",
+    "host_prerequisites.cc",
+    "host_relay.cc",
+    "host_relay_session.cc",
+    "image_update.cc",
+    "launch_agent_mac.cc",
+    "lifecycle_commands.cc",
+    "lifecycle_owner.cc",
+    "native_package.cc",
+    "native_service.cc",
+    "port_check.cc",
+    "runtime_facts.cc",
+    "runtime_paths.cc",
+    "runtime_status.cc",
+    "setup_plan.cc",
+    "setup_records.cc",
+    "setup_runner.cc",
+    "tool_runner.cc",
+    "uninstall_plan.cc",
+    "uninstall_runner.cc",
+  ]
+  # setup_plan.h exposes settings::SettingsFieldEdit.
+  public_deps = [
+    "//base",
+    "//chrome/browser/magican/settings:core",
+    "//url",
+  ]
+  # //third_party/icu: env_file.cc tells letters and numbers as Rust's
+  # char::is_alphanumeric does, for dotenvy's value parser.
+  deps = [
+    ":container_api_keys",
+    "//crypto",
+    "//net",
+    "//third_party/icu",
+  ]
+
+  # port_check.cc reads an app bundle's Info.plist with CoreFoundation.
+  frameworks = [ "CoreFoundation.framework" ]
+}
+
+# The service and the WebUI seam (D1), started from the setup WebUI, and
+# the container host relay, started by chrome_browser_main.cc.
+source_set("runtime") {
+  sources = [
+    "host_relay_service.cc",
+    "host_relay_service.h",
+    "lifecycle_message_handler.cc",
+    "lifecycle_message_handler.h",
+    "registry_digest_fetch.cc",
+    "registry_digest_fetch.h",
+    "runtime_lifecycle_service.cc",
+    "runtime_lifecycle_service.h",
+    "setup_health_wait.cc",
+    "setup_health_wait.h",
+  ]
+  public_deps = [
+    ":core",
+    "//base",
+    "//content/public/browser",
+    "//url",
+  ]
+  deps = [
+    "//chrome/browser/lifetime:termination_notification",
+    "//chrome/browser/magican/credential",
+    "//chrome/browser/magican/settings:core",
+    "//net",
+    "//services/network/public/cpp",
+    "//services/network/public/mojom:url_loader_base",
+  ]
+}
+
+source_set("unit_tests") {
+  testonly = true
+  sources = [
+    "activation_restart_unittest.cc",
+    "container_api_keys_test_access.h",
+    "container_api_keys_unittest.cc",
+    "container_create_unittest.cc",
+    "container_env_file_test_access.h",
+    "container_env_file_unittest.cc",
+    "container_keyring_unittest.cc",
+    "container_runtime_unittest.cc",
+    "desktop_config_unittest.cc",
+    "env_file_unittest.cc",
+    "host_prerequisites_unittest.cc",
+    "host_relay_session_unittest.cc",
+    "host_relay_unittest.cc",
+    "image_update_unittest.cc",
+    "launch_agent_mac_unittest.cc",
+    "lifecycle_commands_unittest.cc",
+    "lifecycle_owner_unittest.cc",
+    "native_package_unittest.cc",
+    "native_service_unittest.cc",
+    "port_check_unittest.cc",
+    "read_coalescer_unittest.cc",
+    "runtime_paths_unittest.cc",
+    "runtime_status_unittest.cc",
+    "setup_plan_unittest.cc",
+    "setup_records_unittest.cc",
+    "tool_runner_unittest.cc",
+    "uninstall_plan_unittest.cc",
+    "uninstall_runner_unittest.cc",
+  ]
+  deps = [
+    ":container_api_keys",
+    ":core",
+    "//base",
+    "//base/test:test_support",
+    "//chrome/browser/magican/settings:core",
+    "//crypto",
+    "//testing/gtest",
+    "//url",
+  ]
+}

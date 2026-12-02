@@ -1674,12 +1674,14 @@ source_set("core") {
     deps += [ "//chrome/browser/magican/edge" ]
   }
 
-  # Credential socket is macOS only. It is not the :3017 host gateway.
+  # Credential socket is macOS only. It is not the :3017 host gateway. The
+  # runtime lifecycle's container host relay starts beside it.
   if (is_mac) {
     deps += [
       "//chrome/browser/magican/credential",
       "//chrome/browser/magican/host",
       "//chrome/browser/magican/offline",
+      "//chrome/browser/magican/runtime",
       "//chrome/browser/magican/settings_ui",
       "//chrome/browser/magican/theme",
       "//chrome/common:magican_features",

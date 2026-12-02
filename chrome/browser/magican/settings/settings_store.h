@@ -40,10 +40,32 @@ base::Lock& SettingsWriteLock();
 bool SaveOrbSettingsPatch(const base::FilePath& path,
                           const OrbSettingsPatch& patch);
 
+// Takes SettingsWriteLock() for the read, apply and write.
 base::expected<DocumentResult, DocumentError> SetDocument(
     const base::FilePath& path,
     std::string_view proposed,
     const base::FilePath& installed_speech_helper);
+
+// SetDocument for a caller that already holds SettingsWriteLock() (the
+// same lock as ConfigFileLock()) across its own read and the write, as
+// the runtime lifecycle's setup and restart_with_new_config do. base::Lock
+// is not recursive, so such a caller must not use SetDocument.
+base::expected<DocumentResult, DocumentError> SetDocumentLocked(
+    const base::FilePath& path,
+    std::string_view proposed,
+    const base::FilePath& installed_speech_helper);
+
+// The one lock every in-process writer of magician.toml holds across its
+// read, apply and write, so the file keeps a single writer: the settings
+// socket, the Settings WebUI, the native Orb and the runtime lifecycle's
+// setup (P2-02). It is SettingsWriteLock() under the runtime's name (one
+// transaction lock since the Edge pipe merge). Not held while a socket is
+// read.
+base::Lock& ConfigFileLock();
+
+// <exe dir>/magician-macos-speech-helper.bin when it exists, else empty: the
+// only non-empty `macos_speech_helper_bin` SetDocument accepts. Blocking.
+base::FilePath InstalledSpeechHelper();
 
 }  // namespace magican::settings
 

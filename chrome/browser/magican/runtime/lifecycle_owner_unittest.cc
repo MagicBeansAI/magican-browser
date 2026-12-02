@@ -1,0 +1,369 @@
+// Copyright 2026 The Chromium Authors
+// Use of this source code is governed by a BSD-style license that can be
+// found in the LICENSE file.
+
+#include "chrome/browser/magican/runtime/lifecycle_owner.h"
+
+#include <errno.h>
+#include <sys/mount.h>
+#include <unistd.h>
+
+#include <optional>
+#include <string>
+#include <string_view>
+
+#include "base/files/file_path.h"
+#include "base/files/file_util.h"
+#include "base/files/scoped_file.h"
+#include "base/files/scoped_temp_dir.h"
+#include "testing/gtest/include/gtest/gtest.h"
+
+namespace magican::runtime {
+namespace {
+
+class MagicanLifecycleOwnerTest : public testing::Test {
+ protected:
+  void SetUp() override {
+    ASSERT_TRUE(temp_.CreateUniqueTempDir());
+    run_ = temp_.GetPath().AppendASCII("run");
+    ASSERT_TRUE(base::CreateDirectory(run_));
+    ASSERT_TRUE(base::SetPosixFilePermissions(run_, 0700));
+  }
+
+  void WriteMarker(std::string_view contents, int mode = 0600) {
+    const base::FilePath marker = run_.AppendASCII(kLifecycleOwnerMarker);
+    ASSERT_TRUE(base::WriteFile(marker, contents));
+    ASSERT_TRUE(base::SetPosixFilePermissions(marker, mode));
+  }
+
+  bool Owns() { return BrowserOwnsRuntimeLifecycle(temp_.GetPath()); }
+
+  RunLockResult TakeLock(base::ScopedFD* lock) {
+    return TakeHostRelayLock(temp_.GetPath(), lock);
+  }
+
+  base::ScopedTempDir temp_;
+  base::FilePath run_;
+};
+
+TEST(MagicanLifecycleOwner, MarkerNamesOnlyTheBrowser) {
+  EXPECT_TRUE(MarkerNamesBrowser("browser"));
+  EXPECT_TRUE(MarkerNamesBrowser("browser\n"));
+  EXPECT_TRUE(MarkerNamesBrowser("browser\r\n"));
+  EXPECT_FALSE(MarkerNamesBrowser(""));
+  EXPECT_FALSE(MarkerNamesBrowser("desktop"));
+  EXPECT_FALSE(MarkerNamesBrowser("Browser"));
+  EXPECT_FALSE(MarkerNamesBrowser(" browser"));
+  EXPECT_FALSE(MarkerNamesBrowser("browser\n\n"));
+  EXPECT_FALSE(MarkerNamesBrowser("browser\nbrowser"));
+}
+
+TEST_F(MagicanLifecycleOwnerTest, BrowserMarkerHandsOverTheLifecycle) {
+  WriteMarker("browser\n");
+  EXPECT_TRUE(Owns());
+}
+
+TEST_F(MagicanLifecycleOwnerTest, MissingOrOtherMarkerKeepsTauri) {
+  EXPECT_FALSE(Owns());
+  WriteMarker("desktop\n");
+  EXPECT_FALSE(Owns());
+  EXPECT_FALSE(BrowserOwnsRuntimeLifecycle(base::FilePath()));
+  EXPECT_FALSE(BrowserOwnsRuntimeLifecycle(base::FilePath("relative")));
+}
+
+TEST_F(MagicanLifecycleOwnerTest, SharedWritableMarkerIsIgnored) {
+  WriteMarker("browser\n", 0620);
+  EXPECT_FALSE(Owns());
+  WriteMarker("browser\n", 0602);
+  EXPECT_FALSE(Owns());
+}
+
+TEST_F(MagicanLifecycleOwnerTest, SharedWritableRunDirectoryIsIgnored) {
+  WriteMarker("browser\n");
+  ASSERT_TRUE(base::SetPosixFilePermissions(run_, 0770));
+  EXPECT_FALSE(Owns());
+}
+
+TEST_F(MagicanLifecycleOwnerTest, SymlinkedMarkerIsIgnored) {
+  const base::FilePath target = temp_.GetPath().AppendASCII("elsewhere");
+  ASSERT_TRUE(base::WriteFile(target, "browser\n"));
+  ASSERT_TRUE(base::SetPosixFilePermissions(target, 0600));
+  ASSERT_TRUE(base::CreateSymbolicLink(
+      target, run_.AppendASCII(kLifecycleOwnerMarker)));
+  EXPECT_FALSE(Owns());
+}
+
+TEST_F(MagicanLifecycleOwnerTest, OversizedMarkerIsIgnored) {
+  WriteMarker("browser\n                    ");
+  EXPECT_FALSE(Owns());
+}
+
+TEST_F(MagicanLifecycleOwnerTest, OwnershipIgnoredVolumeIsRefused) {
+  WriteMarker("browser\n");
+  EXPECT_FALSE(BrowserOwnsRuntimeLifecycle(
+      temp_.GetPath(), [](int, struct statfs* volume) {
+        volume->f_flags = MNT_IGNORE_OWNERSHIP;
+        return 0;
+      }));
+  EXPECT_FALSE(BrowserOwnsRuntimeLifecycle(
+      temp_.GetPath(), [](int, struct statfs*) { return -1; }));
+}
+
+// Self r1 m3: only the owner that holds the per-user lock relays.
+TEST(MagicanLifecycleOwner, RelayNeedsOwnershipAndTheLock) {
+  EXPECT_TRUE(ShouldRelay(true, RunLockResult::kTaken));
+  EXPECT_FALSE(ShouldRelay(true, RunLockResult::kHeldElsewhere));
+  EXPECT_FALSE(ShouldRelay(true, RunLockResult::kRefused));
+  EXPECT_FALSE(ShouldRelay(false, RunLockResult::kTaken));
+  EXPECT_FALSE(ShouldRelay(false, RunLockResult::kHeldElsewhere));
+}
+
+TEST(MagicanLifecycleOwner, FlockAnswersMapToLockResults) {
+  EXPECT_EQ(RunLockResultFor(0, 0), RunLockResult::kTaken);
+  EXPECT_EQ(RunLockResultFor(-1, EWOULDBLOCK), RunLockResult::kHeldElsewhere);
+  EXPECT_EQ(RunLockResultFor(-1, EBADF), RunLockResult::kRefused);
+  EXPECT_EQ(RunLockResultFor(-1, ENOLCK), RunLockResult::kRefused);
+}
+
+// A second open of the lock stands in for a second browser process: flock
+// locks belong to the open file, so they conflict within one process too.
+TEST_F(MagicanLifecycleOwnerTest, RelayLockIsHeldByOneHolderAtATime) {
+  base::ScopedFD first;
+  ASSERT_EQ(TakeLock(&first), RunLockResult::kTaken);
+  EXPECT_TRUE(first.is_valid());
+  int mode = 0;
+  ASSERT_TRUE(
+      base::GetPosixFilePermissions(run_.AppendASCII(kHostRelayLock), &mode));
+  EXPECT_EQ(mode & 0077, 0);
+
+  base::ScopedFD second;
+  EXPECT_EQ(TakeLock(&second), RunLockResult::kHeldElsewhere);
+  EXPECT_FALSE(second.is_valid());
+
+  // Stopping the relay closes the lock, and the next taker gets it.
+  first.reset();
+  EXPECT_EQ(TakeLock(&second), RunLockResult::kTaken);
+  EXPECT_TRUE(second.is_valid());
+}
+
+TEST_F(MagicanLifecycleOwnerTest, SharedWritableRelayLockIsRefused) {
+  const base::FilePath path = run_.AppendASCII(kHostRelayLock);
+  ASSERT_TRUE(base::WriteFile(path, ""));
+  ASSERT_TRUE(base::SetPosixFilePermissions(path, 0620));
+  base::ScopedFD lock;
+  EXPECT_EQ(TakeLock(&lock), RunLockResult::kRefused);
+  EXPECT_FALSE(lock.is_valid());
+}
+
+TEST_F(MagicanLifecycleOwnerTest, RelayLockUnderASharedRunDirectoryIsRefused) {
+  ASSERT_TRUE(base::SetPosixFilePermissions(run_, 0770));
+  base::ScopedFD lock;
+  EXPECT_EQ(TakeLock(&lock), RunLockResult::kRefused);
+  EXPECT_FALSE(base::PathExists(run_.AppendASCII(kHostRelayLock)));
+}
+
+TEST_F(MagicanLifecycleOwnerTest, SymlinkedRelayLockIsRefused) {
+  const base::FilePath target = temp_.GetPath().AppendASCII("elsewhere");
+  ASSERT_TRUE(base::WriteFile(target, ""));
+  ASSERT_TRUE(base::SetPosixFilePermissions(target, 0600));
+  ASSERT_TRUE(
+      base::CreateSymbolicLink(target, run_.AppendASCII(kHostRelayLock)));
+  base::ScopedFD lock;
+  EXPECT_EQ(TakeLock(&lock), RunLockResult::kRefused);
+  EXPECT_FALSE(lock.is_valid());
+}
+
+TEST_F(MagicanLifecycleOwnerTest,
+       RelayLockOnAnOwnershipIgnoredVolumeIsRefused) {
+  base::ScopedFD lock;
+  EXPECT_EQ(TakeHostRelayLock(temp_.GetPath(), &lock,
+                              [](int, struct statfs* volume) {
+                                volume->f_flags = MNT_IGNORE_OWNERSHIP;
+                                return 0;
+                              }),
+            RunLockResult::kRefused);
+  EXPECT_FALSE(lock.is_valid());
+  EXPECT_EQ(TakeHostRelayLock(base::FilePath("relative"), &lock),
+            RunLockResult::kRefused);
+}
+
+// X1 r1 I3: a mutation runs only in the owner holding the lease; a lease
+// held by another browser process is "busy", and a refused one fails
+// closed.
+TEST(MagicanLifecycleOwner, MutationNeedsOwnershipAndTheLease) {
+  EXPECT_EQ(DecideMutation(true, RunLockResult::kTaken),
+            MutationAdmission::kRun);
+  EXPECT_EQ(DecideMutation(true, RunLockResult::kHeldElsewhere),
+            MutationAdmission::kBusy);
+  EXPECT_EQ(DecideMutation(true, RunLockResult::kRefused),
+            MutationAdmission::kRefused);
+  EXPECT_EQ(DecideMutation(false, RunLockResult::kTaken),
+            MutationAdmission::kNotOwner);
+  EXPECT_EQ(DecideMutation(false, RunLockResult::kHeldElsewhere),
+            MutationAdmission::kNotOwner);
+  EXPECT_EQ(DecideMutation(false, RunLockResult::kRefused),
+            MutationAdmission::kNotOwner);
+}
+
+// C1 12:25: a mutation refused because the lease is held elsewhere answers
+// one fixed text; the other refusals keep theirs.
+TEST(MagicanLifecycleOwner, RefusedMutationsAnswerFixedTexts) {
+  EXPECT_EQ(
+      MutationRefusalText(DecideMutation(true, RunLockResult::kHeldElsewhere)),
+      "Magician is busy, try again in a moment");
+  EXPECT_EQ(MutationRefusalText(MutationAdmission::kBusy), kBusyText);
+  EXPECT_EQ(MutationRefusalText(MutationAdmission::kNotOwner),
+            "Managed by Magican Desktop");
+  EXPECT_EQ(MutationRefusalText(MutationAdmission::kRefused),
+            "The runtime lifecycle lock is unavailable");
+  EXPECT_TRUE(MutationRefusalText(MutationAdmission::kRun).empty());
+}
+
+// Two opens of the lease stand in for two browser instances against one
+// support directory, as for the relay lock.
+TEST_F(MagicanLifecycleOwnerTest, LeaseIsHeldByOneMutationAtATime) {
+  base::ScopedFD first;
+  ASSERT_EQ(TakeRuntimeLifecycleLease(temp_.GetPath(), &first),
+            RunLockResult::kTaken);
+  EXPECT_TRUE(first.is_valid());
+  int mode = 0;
+  ASSERT_TRUE(base::GetPosixFilePermissions(
+      run_.AppendASCII(kRuntimeLifecycleLease), &mode));
+  EXPECT_EQ(mode & 0077, 0);
+
+  base::ScopedFD second;
+  EXPECT_EQ(TakeRuntimeLifecycleLease(temp_.GetPath(), &second),
+            RunLockResult::kHeldElsewhere);
+  EXPECT_FALSE(second.is_valid());
+
+  // The finished mutation closes its lease, and the next one gets it.
+  first.reset();
+  EXPECT_EQ(TakeRuntimeLifecycleLease(temp_.GetPath(), &second),
+            RunLockResult::kTaken);
+  EXPECT_TRUE(second.is_valid());
+}
+
+// The lease and the relay lock are independent: a relaying browser does not
+// hold up a mutation, and a mutation does not stop a relay.
+TEST_F(MagicanLifecycleOwnerTest, LeaseAndRelayLockAreIndependent) {
+  base::ScopedFD relay;
+  ASSERT_EQ(TakeHostRelayLock(temp_.GetPath(), &relay), RunLockResult::kTaken);
+  base::ScopedFD lease;
+  EXPECT_EQ(TakeRuntimeLifecycleLease(temp_.GetPath(), &lease),
+            RunLockResult::kTaken);
+  relay.reset();
+  EXPECT_EQ(TakeHostRelayLock(temp_.GetPath(), &relay), RunLockResult::kTaken);
+}
+
+TEST_F(MagicanLifecycleOwnerTest, LeaseHasTheRelayLocksChecks) {
+  base::ScopedFD lease;
+  const base::FilePath path = run_.AppendASCII(kRuntimeLifecycleLease);
+  ASSERT_TRUE(base::WriteFile(path, ""));
+  ASSERT_TRUE(base::SetPosixFilePermissions(path, 0620));
+  EXPECT_EQ(TakeRuntimeLifecycleLease(temp_.GetPath(), &lease),
+            RunLockResult::kRefused);
+  ASSERT_TRUE(base::DeleteFile(path));
+
+  const base::FilePath target = temp_.GetPath().AppendASCII("elsewhere");
+  ASSERT_TRUE(base::WriteFile(target, ""));
+  ASSERT_TRUE(base::SetPosixFilePermissions(target, 0600));
+  ASSERT_TRUE(base::CreateSymbolicLink(target, path));
+  EXPECT_EQ(TakeRuntimeLifecycleLease(temp_.GetPath(), &lease),
+            RunLockResult::kRefused);
+  ASSERT_TRUE(base::DeleteFile(path));
+
+  EXPECT_EQ(TakeRuntimeLifecycleLease(temp_.GetPath(), &lease,
+                                      [](int, struct statfs* volume) {
+                                        volume->f_flags = MNT_IGNORE_OWNERSHIP;
+                                        return 0;
+                                      }),
+            RunLockResult::kRefused);
+
+  ASSERT_TRUE(base::SetPosixFilePermissions(run_, 0770));
+  EXPECT_EQ(TakeRuntimeLifecycleLease(temp_.GetPath(), &lease),
+            RunLockResult::kRefused);
+  EXPECT_FALSE(lease.is_valid());
+}
+
+// X1 r1 I1: the gateway owner's token, read as Desktop's relay reads it.
+class MagicanHostGatewayTokenTest : public MagicanLifecycleOwnerTest {
+ protected:
+  static constexpr char kToken[] =
+      "0123456789abcdef0123456789abcdef0123456789ABCDEF0123456789abcdef";
+
+  void WriteToken(std::string_view contents, int mode = 0600) {
+    const base::FilePath path = run_.AppendASCII(kHostGatewayTokenFile);
+    ASSERT_TRUE(base::WriteFile(path, contents));
+    ASSERT_TRUE(base::SetPosixFilePermissions(path, mode));
+  }
+
+  std::optional<std::string> Read() {
+    return ReadHostGatewayToken(temp_.GetPath());
+  }
+};
+
+TEST(MagicanLifecycleOwner, HostGatewayTokensAre64HexDigits) {
+  EXPECT_TRUE(IsHostGatewayToken(std::string(64, 'a')));
+  EXPECT_TRUE(IsHostGatewayToken(std::string(64, 'F')));
+  EXPECT_FALSE(IsHostGatewayToken(std::string(63, 'a')));
+  EXPECT_FALSE(IsHostGatewayToken(std::string(65, 'a')));
+  EXPECT_FALSE(IsHostGatewayToken(std::string(64, 'g')));
+  EXPECT_FALSE(IsHostGatewayToken(std::string(63, 'a') + "\n"));
+  EXPECT_FALSE(IsHostGatewayToken(""));
+}
+
+TEST_F(MagicanHostGatewayTokenTest, OwnersTokenIsRead) {
+  WriteToken(kToken);
+  EXPECT_EQ(Read(), std::string(kToken));
+}
+
+TEST_F(MagicanHostGatewayTokenTest, MissingOrMalformedTokenIsNone) {
+  EXPECT_EQ(Read(), std::nullopt);
+  WriteToken(std::string(kToken) + "\n");
+  EXPECT_EQ(Read(), std::nullopt);
+  WriteToken(std::string(64, 'z'));
+  EXPECT_EQ(Read(), std::nullopt);
+  WriteToken("");
+  EXPECT_EQ(Read(), std::nullopt);
+  EXPECT_EQ(ReadHostGatewayToken(base::FilePath()), std::nullopt);
+  EXPECT_EQ(ReadHostGatewayToken(base::FilePath("relative")), std::nullopt);
+}
+
+TEST_F(MagicanHostGatewayTokenTest, TokenMustBeMode0600) {
+  WriteToken(kToken, 0640);
+  EXPECT_EQ(Read(), std::nullopt);
+  WriteToken(kToken, 0600);
+  ASSERT_TRUE(base::SetPosixFilePermissions(run_, 0770));
+  EXPECT_EQ(Read(), std::nullopt);
+  ASSERT_TRUE(base::SetPosixFilePermissions(run_, 0700));
+  EXPECT_EQ(Read(), std::string(kToken));
+  // Last: a 0400 file cannot be written again.
+  ASSERT_TRUE(base::SetPosixFilePermissions(
+      run_.AppendASCII(kHostGatewayTokenFile), 0400));
+  EXPECT_EQ(Read(), std::nullopt);
+}
+
+TEST_F(MagicanHostGatewayTokenTest, SymlinkedTokenIsNone) {
+  const base::FilePath target = temp_.GetPath().AppendASCII("elsewhere");
+  ASSERT_TRUE(base::WriteFile(target, kToken));
+  ASSERT_TRUE(base::SetPosixFilePermissions(target, 0600));
+  ASSERT_TRUE(base::CreateSymbolicLink(
+      target, run_.AppendASCII(kHostGatewayTokenFile)));
+  EXPECT_EQ(Read(), std::nullopt);
+}
+
+TEST_F(MagicanHostGatewayTokenTest, OwnershipIgnoredVolumeIsNone) {
+  WriteToken(kToken);
+  EXPECT_EQ(ReadHostGatewayToken(temp_.GetPath(),
+                                 [](int, struct statfs* volume) {
+                                   volume->f_flags = MNT_IGNORE_OWNERSHIP;
+                                   return 0;
+                                 }),
+            std::nullopt);
+  EXPECT_EQ(ReadHostGatewayToken(temp_.GetPath(),
+                                 [](int, struct statfs*) { return -1; }),
+            std::nullopt);
+}
+
+}  // namespace
+}  // namespace magican::runtime

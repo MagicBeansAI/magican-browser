@@ -12,6 +12,7 @@
 #include <string_view>
 #include <vector>
 
+#include "base/containers/span.h"
 #include "base/files/file_path.h"
 #include "base/types/expected.h"
 
@@ -62,9 +63,62 @@ base::expected<DocumentResult, DocumentError> ApplySetSettings(
     std::string_view proposed,
     const base::FilePath& installed_speech_helper);
 
+// `proposed` with `network.expose_lan` as it is in `current`: added,
+// replaced or removed to match, everything else byte for byte. The LAN
+// opt-in belongs to the browser's "Run Magician on this Mac", which changes
+// it only with the user's consent and its gate (P4-setup-split; C2 swap r1
+// I-3), so a settings "set" from the socket or a Settings page never
+// switches it, whatever the document says. One exception, toward off: a
+// set that changes general.runtime_root (the data folder, which holds the
+// server's identities) while sharing is on turns sharing off, as the next
+// server is a new, ownerless one (C1, 3 Dec, C2 re-check N-1). kMalformed
+// when either document does not parse or the field cannot be edited in
+// place.
+base::expected<std::string, DocumentError> KeepRunSetupOwnedFields(
+    std::string_view current,
+    std::string_view proposed);
+
 // The document a caller may see. The whole `[api_keys]` section is removed.
 base::expected<std::string, DocumentError> SettingsForCaller(
     std::string_view on_disk);
+
+// One field of the on-disk document, read for the runtime lifecycle. A
+// string is decoded. Any other value is its raw TOML text. nullopt when the
+// field is absent, the document is malformed or over the cap, or `section` is
+// `api_keys`: no key value leaves this store.
+struct SettingsValue {
+  bool is_string = false;
+  std::string text;
+};
+
+std::optional<SettingsValue> ReadSettingsValue(std::string_view on_disk,
+                                               std::string_view section,
+                                               std::string_view key);
+
+// `value` as a quoted TOML basic string, with `"`, `\` and control
+// characters escaped.
+std::string TomlBasicString(std::string_view value);
+
+// One field the runtime lifecycle's setup sets or removes (P2-02 slice 3).
+// `toml_value` is TOML text, such as TomlBasicString(...) or `true`, and is
+// ignored when `remove` is set.
+struct SettingsFieldEdit {
+  std::string_view section;
+  std::string_view key;
+  bool remove = false;
+  std::string toml_value;
+};
+
+// `document` with each edit applied in order, everything else byte for byte.
+// A present field has its value replaced, or its line removed. An absent
+// field is added at the end of its `[section]`, or in a new section at the
+// end. `section` must not be `api_keys` and `key` must be one bare key.
+// kMalformed when the document does not parse, when a field shares its
+// line or spans lines, or when the preamble has a value named like the
+// section (an inline table that cannot be edited in place).
+base::expected<std::string, DocumentError> EditSettingsFields(
+    std::string_view document,
+    base::span<const SettingsFieldEdit> edits);
 
 // The decoded general.runtime_root string, or empty for an absent value or
 // malformed settings. Callers validate the resulting filesystem path.

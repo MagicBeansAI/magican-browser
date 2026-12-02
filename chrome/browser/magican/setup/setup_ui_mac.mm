@@ -8,6 +8,7 @@
 #include <CoreGraphics/CoreGraphics.h>
 #include <CoreServices/CoreServices.h>
 
+#include <memory>
 #include <string_view>
 #include <utility>
 
@@ -19,10 +20,14 @@
 #include "base/task/thread_pool.h"
 #include "base/uuid.h"
 #include "chrome/browser/lifetime/application_lifetime.h"
+#include "chrome/browser/magican/edge/edge_browser.h"
+#include "chrome/browser/magican/edge/edge_service.h"
 #if defined(MAGICAN_SETUP_WITH_BAND3)
 #include "chrome/browser/magican/credential/credential_mac.h"
 #include "chrome/browser/magican/helpers/helper_permissions.h"
 #endif
+#include "chrome/browser/magican/runtime/lifecycle_commands.h"
+#include "chrome/browser/magican/runtime/lifecycle_message_handler.h"
 #include "chrome/browser/magican/setup/setup_constants.h"
 #include "chrome/browser/magican/setup/setup_resources.h"
 #include "chrome/browser/profiles/profile.h"
@@ -33,10 +38,12 @@
 #include "chrome/browser/ui/navigator/browser_navigator_params.h"
 #include "chrome/browser/ui/tabs/tab_strip_model.h"
 #include "components/prefs/pref_service.h"
+#include "content/public/browser/navigation_controller.h"
 #include "content/public/browser/render_frame_host.h"
 #include "content/public/browser/web_contents.h"
 #include "content/public/browser/web_ui.h"
 #include "content/public/browser/web_ui_data_source.h"
+#include "content/public/common/referrer.h"
 #include "content/public/common/url_constants.h"
 #include "services/network/public/mojom/content_security_policy.mojom.h"
 #include "ui/base/base_window.h"
@@ -44,6 +51,7 @@
 #include "ui/base/window_open_disposition.h"
 #include "ui/gfx/geometry/rect.h"
 #include "url/gurl.h"
+#include "url/url_constants.h"
 
 namespace magican::setup {
 namespace {
@@ -193,14 +201,21 @@ content::RenderFrameHost* SetupFrame(content::WebUI* web_ui) {
                                                                   : nullptr;
 }
 
-}  // namespace
+// The checklist's primary main frame on kSetupUrl with any fragment, as
+// the #runtime screen is.
+content::RenderFrameHost* SetupDocumentFrame(content::WebUI* web_ui) {
+  auto* frame = web_ui->GetWebContents()->GetPrimaryMainFrame();
+  return frame && frame == web_ui->GetRenderFrameHost() &&
+                 frame->GetLastCommittedURL().GetWithoutRef() == GURL(kSetupUrl)
+             ? frame
+             : nullptr;
+}
 
-SetupUI::SetupUI(content::WebUI* web_ui) : content::WebUIController(web_ui) {
-  auto* profile = LocalProfile(web_ui->GetWebContents()->GetBrowserContext());
-  if (!profile) {
-    return;
-  }
-  auto* source = content::WebUIDataSource::CreateAndAdd(profile, kSetupHost);
+// The three built-in resources on `host`, with the setup pages' CSP. The
+// runtime pages read nothing over the network themselves: every read goes
+// through the browser (connect-src 'none').
+void AddSetupSource(Profile* profile, const char* host) {
+  auto* source = content::WebUIDataSource::CreateAndAdd(profile, host);
   source->SetRequestFilter(
       base::BindRepeating(
           [](const std::string& path) { return !Resource(path).empty(); }),
@@ -219,6 +234,40 @@ SetupUI::SetupUI(content::WebUI* web_ui) : content::WebUIController(web_ui) {
                                         "connect-src 'none';");
   source->OverrideContentSecurityPolicy(Directive::FrameSrc,
                                         "frame-src 'none';");
+}
+
+// The Connect page's primary main frame, on its own URL.
+content::RenderFrameHost* ConnectFrame(content::WebUI* web_ui) {
+  auto* frame = web_ui->GetWebContents()->GetPrimaryMainFrame();
+  return frame && frame == web_ui->GetRenderFrameHost() &&
+                 frame->GetLastCommittedURL().GetWithoutRef() ==
+                     GURL(kConnectSetupUrl)
+             ? frame
+             : nullptr;
+}
+
+// finish_setup's hand-off (LifecycleMessageHandler::OpenHandoff): the
+// server's /setup in a normal tabbed window of the page's profile, never in
+// the setup popup.
+void OpenHandoffInTabs(content::WebContents* page, const GURL& url) {
+  auto* profile = LocalProfile(page->GetBrowserContext());
+  if (!profile) {
+    return;
+  }
+  NavigateParams params(profile, url, ui::PAGE_TRANSITION_AUTO_TOPLEVEL);
+  params.disposition = WindowOpenDisposition::kNewForegroundTab;
+  params.window_action = NavigateParams::WindowAction::kShowWindow;
+  Navigate(&params);
+}
+
+}  // namespace
+
+SetupUI::SetupUI(content::WebUI* web_ui) : content::WebUIController(web_ui) {
+  auto* profile = LocalProfile(web_ui->GetWebContents()->GetBrowserContext());
+  if (!profile) {
+    return;
+  }
+  AddSetupSource(profile, kSetupHost);
 
   if (kSetupJs.empty()) {
     return;
@@ -234,9 +283,32 @@ SetupUI::SetupUI(content::WebUI* web_ui) : content::WebUIController(web_ui) {
         message,
         base::BindRepeating(&SetupUI::Handle, base::Unretained(this), action));
   }
+  // The #runtime screen's two choices. The checklist itself invokes no
+  // runtime command: each flow has its own page and allowlist (P4-setup-
+  // split; C2 review I-1).
+  web_ui->RegisterMessageCallback(
+      "openRuntimeFlow", base::BindRepeating(&SetupUI::HandleOpenRuntimeFlow,
+                                             base::Unretained(this)));
 }
 
 SetupUI::~SetupUI() = default;
+
+void SetupUI::HandleOpenRuntimeFlow(const base::ListValue& args) {
+  auto* frame = SetupDocumentFrame(web_ui());
+  if (!frame || args.size() != 1 || !args[0].is_string()) {
+    return;
+  }
+  const std::string& flow = args[0].GetString();
+  const char* url = flow == "run"       ? kRunSetupUrl
+                    : flow == "connect" ? kConnectSetupUrl
+                                        : nullptr;
+  if (!url || !frame->ConsumeTransientUserActivation()) {
+    return;
+  }
+  web_ui()->GetWebContents()->GetController().LoadURL(
+      GURL(url), content::Referrer(), ui::PAGE_TRANSITION_AUTO_TOPLEVEL,
+      std::string());
+}
 
 void SetupUI::Handle(Action action, const base::ListValue& args) {
   auto* frame = SetupFrame(web_ui());
@@ -405,6 +477,128 @@ SetupUIConfig::SetupUIConfig()
                                            kSetupHost) {}
 
 bool SetupUIConfig::IsWebUIEnabled(content::BrowserContext* context) {
+  return LocalProfile(context) != nullptr;
+}
+
+RuntimeSetupUI::RuntimeSetupUI(content::WebUI* web_ui, Flow flow)
+    : content::WebUIController(web_ui) {
+  auto* profile = LocalProfile(web_ui->GetWebContents()->GetBrowserContext());
+  if (!profile) {
+    return;
+  }
+  const bool run = flow == Flow::kRun;
+  AddSetupSource(profile, run ? kRunSetupHost : kConnectSetupHost);
+  if (kSetupJs.empty()) {
+    return;
+  }
+  // Tauri `invoke` for the runtime lifecycle (P2-02 D1), this flow's
+  // commands and placements only.
+  if (run) {
+    web_ui->AddMessageHandler(
+        std::make_unique<runtime::LifecycleMessageHandler>(
+            GURL(kRunSetupUrl), runtime::kRunPageCommands,
+            runtime::kRunPlacements, &OpenHandoffInTabs));
+  } else {
+    web_ui->AddMessageHandler(
+        std::make_unique<runtime::LifecycleMessageHandler>(
+            GURL(kConnectSetupUrl), runtime::kConnectPageCommands,
+            runtime::kConnectPlacements, &OpenHandoffInTabs));
+    web_ui->RegisterMessageCallback(
+        "edgeStatus", base::BindRepeating(&RuntimeSetupUI::HandleEdgeStatus,
+                                          base::Unretained(this)));
+    for (const auto& [message, action] : {
+             std::pair{"edgeOpenDevices", EdgeAction::kOpenDevices},
+             std::pair{"edgeConfirm", EdgeAction::kConfirm},
+             std::pair{"edgeCancel", EdgeAction::kCancel},
+             std::pair{"edgeHttps", EdgeAction::kHttps},
+             std::pair{"edgePeer", EdgeAction::kPeer},
+         }) {
+      web_ui->RegisterMessageCallback(
+          message, base::BindRepeating(&RuntimeSetupUI::HandleEdgeAction,
+                                       base::Unretained(this), action));
+    }
+  }
+}
+
+RuntimeSetupUI::~RuntimeSetupUI() = default;
+
+void RuntimeSetupUI::HandleEdgeStatus(const base::ListValue& args) {
+  if (args.empty()) {
+    SendEdgeStatus();
+  }
+}
+
+void RuntimeSetupUI::SendEdgeStatus() {
+  if (!ConnectFrame(web_ui())) {
+    return;
+  }
+  auto* profile = LocalProfile(web_ui()->GetWebContents()->GetBrowserContext());
+  if (profile) {
+    // Origin, flags and a fixed message: no ticket, token or header value.
+    web_ui()->CallJavascriptFunctionUnsafe("magicanEdgeStatus",
+                                           edge::GetPublicEdgeStatus(*profile));
+  }
+}
+
+void RuntimeSetupUI::HandleEdgeAction(EdgeAction action,
+                                      const base::ListValue& args) {
+  auto* frame = ConnectFrame(web_ui());
+  if (!args.empty() || !frame || !frame->ConsumeTransientUserActivation()) {
+    return;
+  }
+  auto* profile = LocalProfile(web_ui()->GetWebContents()->GetBrowserContext());
+  edge::EdgeService* service =
+      profile ? edge::GetEdgeSettingsService(*profile) : nullptr;
+  if (!service) {
+    SendEdgeStatus();
+    return;
+  }
+  switch (action) {
+    case EdgeAction::kOpenDevices:
+      // The server's own Devices page, in a normal tab: the user signs in
+      // there and opens the one-time magican://connect link, which the
+      // browser routes to EdgeService (RouteEdgeEnrollmentFromPage). The
+      // link never passes through this page.
+      if (const GURL url = service->GetEnrollmentSettingsUrl();
+          url.is_valid() && url.SchemeIs(url::kHttpsScheme)) {
+        OpenHandoffInTabs(web_ui()->GetWebContents(), url);
+      }
+      break;
+    case EdgeAction::kConfirm:
+      service->ConfirmEnrollment();
+      break;
+    case EdgeAction::kCancel:
+      service->CancelEnrollment();
+      break;
+    case EdgeAction::kHttps:
+      service->SelectHttpsTransport();
+      break;
+    case EdgeAction::kPeer:
+      service->SelectIrohTransport();
+      break;
+  }
+  SendEdgeStatus();
+}
+
+RunSetupUI::RunSetupUI(content::WebUI* web_ui)
+    : RuntimeSetupUI(web_ui, Flow::kRun) {}
+
+ConnectSetupUI::ConnectSetupUI(content::WebUI* web_ui)
+    : RuntimeSetupUI(web_ui, Flow::kConnect) {}
+
+RunSetupUIConfig::RunSetupUIConfig()
+    : content::DefaultWebUIConfig<RunSetupUI>(content::kChromeUIScheme,
+                                              kRunSetupHost) {}
+
+bool RunSetupUIConfig::IsWebUIEnabled(content::BrowserContext* context) {
+  return LocalProfile(context) != nullptr;
+}
+
+ConnectSetupUIConfig::ConnectSetupUIConfig()
+    : content::DefaultWebUIConfig<ConnectSetupUI>(content::kChromeUIScheme,
+                                                  kConnectSetupHost) {}
+
+bool ConnectSetupUIConfig::IsWebUIEnabled(content::BrowserContext* context) {
   return LocalProfile(context) != nullptr;
 }
 

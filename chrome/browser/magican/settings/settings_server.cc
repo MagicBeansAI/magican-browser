@@ -21,14 +21,12 @@
 #include <string_view>
 #include <utility>
 
-#include "base/base_paths.h"
 #include "base/containers/span.h"
 #include "base/files/file_util.h"
 #include "base/functional/bind.h"
 #include "base/json/json_writer.h"
 #include "base/logging.h"
 #include "base/numerics/byte_conversions.h"
-#include "base/path_service.h"
 #include "base/posix/eintr_wrapper.h"
 #include "base/strings/string_view_util.h"
 #include "base/synchronization/lock.h"
@@ -46,18 +44,6 @@ namespace {
 
 constexpr int kListenBacklog = 4;
 constexpr int kIoTimeoutSeconds = 15;
-
-base::FilePath InstalledSpeechHelper() {
-  base::FilePath exe_dir;
-  if (!base::PathService::Get(base::DIR_EXE, &exe_dir)) {
-    return base::FilePath();
-  }
-  base::FilePath helper = exe_dir.Append("magician-macos-speech-helper.bin");
-  if (!base::PathExists(helper)) {
-    return base::FilePath();
-  }
-  return helper;
-}
 
 std::string ErrorJson(std::string_view error) {
   base::DictValue dict;
