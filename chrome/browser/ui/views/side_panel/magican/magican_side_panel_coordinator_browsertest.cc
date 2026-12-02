@@ -1,0 +1,126 @@
+// Copyright 2026 The Chromium Authors
+// Use of this source code is governed by a BSD-style license that can be
+// found in the LICENSE file.
+
+#include "chrome/browser/ui/views/side_panel/magican/magican_side_panel_coordinator.h"
+
+#include <memory>
+
+#include "base/command_line.h"
+#include "base/functional/bind.h"
+#include "base/test/run_until.h"
+#include "base/test/scoped_feature_list.h"
+#include "base/test/test_future.h"
+#include "chrome/browser/magican/thread_binding/binding_capture.h"
+#include "chrome/browser/ui/browser_window/public/browser_window_interface.h"
+#include "chrome/browser/ui/side_panel/side_panel_entry_id.h"
+#include "chrome/browser/ui/side_panel/side_panel_entry_key.h"
+#include "chrome/browser/ui/side_panel/side_panel_ui.h"
+#include "chrome/browser/ui/tabs/tab_strip_model.h"
+#include "chrome/common/chrome_switches.h"
+#include "chrome/common/magican_features.h"
+#include "chrome/test/base/in_process_browser_test.h"
+#include "chrome/test/base/ui_test_utils.h"
+#include "content/public/browser/render_frame_host.h"
+#include "content/public/browser/site_instance.h"
+#include "content/public/browser/web_contents.h"
+#include "content/public/test/browser_test.h"
+#include "content/public/test/browser_test_utils.h"
+#include "net/test/embedded_test_server/embedded_test_server.h"
+#include "net/test/embedded_test_server/http_request.h"
+#include "net/test/embedded_test_server/http_response.h"
+#include "url/origin.h"
+
+namespace {
+
+class MagicanThreadPanelBrowserTest : public InProcessBrowserTest {
+ public:
+  MagicanThreadPanelBrowserTest() {
+    feature_list_.InitAndEnableFeature(chrome::features::kMagicanPhase3);
+  }
+
+  void SetUpCommandLine(base::CommandLine* command_line) override {
+    command_line->AppendSwitch(switches::kMagicanNativeAutomation);
+  }
+
+  void SetUpOnMainThread() override {
+    embedded_test_server()->RegisterRequestHandler(base::BindRepeating(
+        [](const net::test_server::HttpRequest& request)
+            -> std::unique_ptr<net::test_server::HttpResponse> {
+          auto response =
+              std::make_unique<net::test_server::BasicHttpResponse>();
+          response->set_content_type("text/html");
+          response->set_content("<!doctype html><title>Thread fixture</title>");
+          return response;
+        }));
+    ASSERT_TRUE(embedded_test_server()->Start());
+    base::CommandLine::ForCurrentProcess()->AppendSwitchASCII(
+        "magican-ui-origin",
+        url::Origin::Create(embedded_test_server()->base_url()).Serialize());
+  }
+
+ private:
+  base::test::ScopedFeatureList feature_list_;
+};
+
+IN_PROC_BROWSER_TEST_F(MagicanThreadPanelBrowserTest, PopupHasNoPanelOpener) {
+  auto* coordinator = MagicanSidePanelCoordinator::From(browser());
+  ASSERT_TRUE(coordinator);
+  SidePanelUI::From(browser())->Show(
+      SidePanelEntryKey(SidePanelEntryId::kMagican));
+  ASSERT_TRUE(base::test::RunUntil(
+      [&] { return coordinator->web_contents() != nullptr; }));
+  auto* panel = coordinator->web_contents();
+  ASSERT_TRUE(content::WaitForLoadStop(panel));
+  ASSERT_EQ("/thread", panel->GetLastCommittedURL().path());
+
+  ui_test_utils::TabAddedWaiter popup_waiter(browser());
+  const GURL popup_url = embedded_test_server()->GetURL("/popup");
+  EXPECT_EQ(true, content::EvalJs(panel,
+                                  content::JsReplace(
+                                      "window.open($1, 'panel-popup') === null",
+                                      popup_url)));
+  auto* popup = popup_waiter.Wait();
+  ASSERT_TRUE(content::WaitForLoadStop(popup));
+  EXPECT_EQ(popup_url, popup->GetLastCommittedURL());
+  EXPECT_FALSE(popup->HasOpener());
+  auto* popup_site = popup->GetPrimaryMainFrame()->GetSiteInstance();
+  EXPECT_FALSE(popup_site->IsRelatedSiteInstance(
+      panel->GetPrimaryMainFrame()->GetSiteInstance()));
+  EXPECT_EQ(true, content::EvalJs(popup, "window.opener === null"));
+}
+
+IN_PROC_BROWSER_TEST_F(MagicanThreadPanelBrowserTest,
+                       BindingOmitsSelectionAcrossPrivateRegion) {
+  // A different origin from the Magician UI with the same fixture response.
+  const GURL source_url = embedded_test_server()->GetURL("localhost", "/page");
+  ASSERT_TRUE(ui_test_utils::NavigateToURL(browser(), source_url));
+  auto* source = browser()->GetTabStripModel()->GetActiveWebContents();
+  ASSERT_TRUE(content::ExecJs(source, R"js(
+    document.body.innerHTML = '<span>before</span>' +
+        '<span data-private>private</span><span>after</span>';
+    const [before, , after] = document.querySelectorAll('span');
+    const range = document.createRange();
+    range.setStart(before.firstChild, 1);
+    range.setEnd(after.firstChild, 3);
+    getSelection().addRange(range);
+  )js"));
+  base::test::TestFuture<std::unique_ptr<magican::ThreadBindingCapture>> result;
+  magican::CaptureBindingForAction(*source, result.GetCallback());
+  auto capture = result.Take();
+  ASSERT_TRUE(capture);
+  ASSERT_TRUE(capture->snapshot());
+  EXPECT_FALSE(capture->snapshot()->context_text.has_value());
+
+  ASSERT_TRUE(content::ExecJs(source,
+                              "document.querySelector('[data-private]')."
+                              "removeAttribute('data-private')"));
+  magican::CaptureBindingForAction(*source, result.GetCallback());
+  capture = result.Take();
+  ASSERT_TRUE(capture);
+  ASSERT_TRUE(capture->snapshot());
+  ASSERT_TRUE(capture->snapshot()->context_text);
+  EXPECT_EQ(*capture->snapshot()->context_text, "eforeprivateaft");
+}
+
+}  // namespace

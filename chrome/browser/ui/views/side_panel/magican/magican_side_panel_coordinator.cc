@@ -136,6 +136,36 @@ class MagicanSidePanelWebView : public views::WebView {
                         : nullptr;
   }
 
+  bool IsWebContentsCreationOverridden(
+      content::RenderFrameHost* opener,
+      content::SiteInstance* source_site_instance,
+      content::mojom::WindowContainerType window_container_type,
+      const GURL& opener_url,
+      const std::string& frame_name,
+      const GURL& target_url) override {
+    return ThreadBindingEnabled();
+  }
+
+  content::WebContents* CreateCustomWebContents(
+      content::RenderFrameHost* opener,
+      content::SiteInstance* source_site_instance,
+      bool is_new_browsing_instance,
+      const GURL& opener_url,
+      const std::string& frame_name,
+      const GURL& target_url,
+      WindowOpenDisposition disposition,
+      const blink::mojom::WindowFeatures& window_features,
+      const content::StoragePartitionConfig& partition_config,
+      content::SessionStorageNamespaceHandle* session_storage_namespace)
+      override {
+    // The browser opens an independent tab. Returning no FrameTree here
+    // prevents the renderer from getting a script-related popup to the panel.
+    if (coordinator_) {
+      coordinator_->HandleIsolatedPopup(target_url);
+    }
+    return nullptr;
+  }
+
   content::WebContents* AddNewContents(
       content::WebContents* source,
       std::unique_ptr<content::WebContents> new_contents,
@@ -412,9 +442,9 @@ MagicanSidePanelCoordinator::MagicanSidePanelCoordinator(
                content::WebContents& source,
                content::RenderFrameHost* selection_frame,
                bool require_selection) {
-              return coordinator && coordinator->MaybeOpenThreadFromAsk(
-                                        source, selection_frame,
-                                        require_selection);
+              return coordinator &&
+                     coordinator->MaybeOpenThreadFromAsk(
+                         source, selection_frame, require_selection);
             },
             weak_factory_.GetWeakPtr()));
   }

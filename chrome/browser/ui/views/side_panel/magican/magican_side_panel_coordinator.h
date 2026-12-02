@@ -169,6 +169,7 @@ class MagicanSidePanelCoordinator : public TabStripModelObserver,
       std::unique_ptr<content::WebContents> new_contents,
       const GURL& target_url,
       bool user_gesture);
+  void HandleIsolatedPopup(const GURL& target_url);
   void HandleCloseContents();
 
   // TabStripModelObserver:

@@ -238,6 +238,22 @@ source_set("browser_tests") {
     "//components/contextual_tasks/public:feature_list",
     "//testing/gtest",
   ]
+  if (is_mac) {
+    sources += [ "magican/magican_side_panel_coordinator_browsertest.cc" ]
+    deps += [
+      "//base",
+      "//base/test:test_support",
+      "//chrome/browser/magican/thread_binding",
+      "//chrome/browser/ui/browser_window",
+      "//chrome/browser/ui/tabs:tab_strip",
+      "//chrome/common",
+      "//chrome/common:magican_features",
+      "//content/public/browser",
+      "//content/test:test_support",
+      "//net:test_support",
+      "//url",
+    ]
+  }
 }
 
 source_set("interactive_ui_tests") {
