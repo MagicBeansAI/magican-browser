@@ -26,18 +26,22 @@
 #include "chrome/browser/profiles/profile.h"
 #include "chrome/browser/sessions/session_service_utils.h"
 #include "chrome/browser/ui/browser_window/public/browser_window_interface.h"
+#include "chrome/browser/ui/tabs/tab_strip_model.h"
 #include "chrome/common/chrome_switches.h"
 #include "chrome/common/magican_features.h"
 #include "chrome/test/base/in_process_browser_test.h"
 #include "components/tabs/public/tab_interface.h"
 #include "content/public/browser/devtools_agent_host.h"
+#include "content/public/browser/navigation_controller.h"
 #include "content/public/browser/render_frame_host.h"
 #include "content/public/browser/storage_partition.h"
 #include "content/public/browser/web_contents.h"
 #include "content/public/test/browser_test.h"
+#include "content/public/common/referrer.h"
 #include "content/public/test/browser_test_utils.h"
 #include "net/test/embedded_test_server/embedded_test_server.h"
 #include "net/test/embedded_test_server/http_request.h"
+#include "ui/base/page_transition_types.h"
 #include "url/gurl.h"
 
 // Contract v1.3 (P5-headless (a)): offscreen lane targets in the running
@@ -190,6 +194,10 @@ class TablessLanesBrowserTest : public InProcessBrowserTest {
     }
     host_->ReleaseLaneSurface(lane, closed.owned);
     host_->registry().EndRun(lane, keep_tabs);
+  }
+  // As the tab's WillDiscardContents callback does, for a replacement.
+  void ReplaceLaneTabContents(TabKey tab, content::WebContents* replacement) {
+    host_->OnLaneTabContentsReplacing(tab, replacement);
   }
   bool Requested(const std::string& path) {
     base::AutoLock lock(requests_lock_);
@@ -467,6 +475,34 @@ IN_PROC_BROWSER_TEST_F(TablessLanesBrowserTest, AgentModifiedClickNeverLoads) {
   EXPECT_FALSE(Requested("/title2.html?modified"));
   EXPECT_EQ(tabs_before, browser()->GetTabStripModel()->count());
   EXPECT_EQ(1u, host_->registry().OwnedTabs(kLane).size());
+}
+
+// X1 C-2 R2: a promoted lane tab swapped to a default-partition contents
+// (a discard) loses the lane at the swap, before the posted replacement
+// check, and the replacement never loads.
+IN_PROC_BROWSER_TEST_F(TablessLanesBrowserTest, DiscardReplacementLeavesLane) {
+  const TabTarget target = CreateTarget("/title1.html");
+  auto promoted =
+      host_->PromoteTarget(kLane, target.target_id, /*focus=*/false);
+  ASSERT_TRUE(promoted.has_value());
+  ASSERT_TRUE(host_->registry().IsOwned(kLane, promoted->tab));
+  std::unique_ptr<content::WebContents> replacement =
+      content::WebContents::Create(
+          content::WebContents::CreateParams(GetProfile()));
+  ReplaceLaneTabContents(promoted->tab, replacement.get());
+  // Synchronous: no task ran in between.
+  EXPECT_FALSE(host_->registry().IsOwned(kLane, promoted->tab));
+  EXPECT_FALSE(host_->InLanePartition(promoted->tab) &&
+               host_->registry().LaneOf(promoted->tab));
+  // Every load in the replacement is cancelled.
+  replacement->GetController().LoadURL(
+      embedded_test_server()->GetURL("/title2.html?replaced"),
+      content::Referrer(), ui::PAGE_TRANSITION_RELOAD, std::string());
+  base::RunLoop wait;
+  base::SingleThreadTaskRunner::GetCurrentDefault()->PostDelayedTask(
+      FROM_HERE, wait.QuitClosure(), base::Seconds(2));
+  wait.Run();
+  EXPECT_FALSE(Requested("/title2.html?replaced"));
 }
 
 // X1 I-1 / review C2 (C1 ruling): a slot that had a target promoted is

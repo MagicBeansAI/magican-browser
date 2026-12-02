@@ -330,6 +330,16 @@ class BrowserAutomationHost::TabWatcher : public content::WebContentsObserver {
             &TabWatcher::WillDetach, base::Unretained(this)));
       }
     }
+    // X1 C-2 R2: a lane-slot tab's contents swap is judged at the swap, not
+    // on the posted replacement check, so no request can reach the
+    // replacement under the lane's authority in between.
+    if (owner_->tabless_) {
+      if (tabs::TabInterface* live_tab = tabs::TabHandle(tab_).Get()) {
+        lane_will_discard_ =
+            live_tab->RegisterWillDiscardContents(base::BindRepeating(
+                &TabWatcher::LaneWillDiscardContents, base::Unretained(this)));
+      }
+    }
   }
 
   // O3: every tab an owned page opens joins its lane, as the extension's
@@ -479,6 +489,12 @@ class BrowserAutomationHost::TabWatcher : public content::WebContentsObserver {
                                                   /*replaced_contents=*/true);
   }
 
+  void LaneWillDiscardContents(tabs::TabInterface* tab,
+                               content::WebContents* old_contents,
+                               content::WebContents* new_contents) {
+    owner_->OnLaneTabContentsReplacing(tab_, new_contents);
+  }
+
   void WillDetach(tabs::TabInterface* tab,
                   tabs::TabInterface::DetachReason reason) {
     if (reason == tabs::TabInterface::DetachReason::kDelete) {
@@ -490,6 +506,7 @@ class BrowserAutomationHost::TabWatcher : public content::WebContentsObserver {
   const TabKey tab_;
   bool replacement_pending_ = false;
   base::CallbackListSubscription will_discard_;
+  base::CallbackListSubscription lane_will_discard_;
   base::CallbackListSubscription will_detach_;
   TabInteraction interaction_;
   bool user_touched_ = false;
@@ -2465,6 +2482,29 @@ std::optional<TabKey> BrowserAutomationHost::KeyFor(
     return std::nullopt;
   }
   return tab->GetHandle().raw_value();
+}
+
+void BrowserAutomationHost::OnLaneTabContentsReplacing(
+    TabKey tab,
+    content::WebContents* new_contents) {
+  if (!lane_partition_tabs_.contains(tab) ||
+      magican::automation::InLanePartition(new_contents)) {
+    return;
+  }
+  // X1 C-2 R2: a lane-slot tab is being swapped to contents in another jar
+  // (a discard makes a default-partition replacement that would reload the
+  // lane's URL with the user's cookies). Synchronously, before the swap
+  // completes:
+  // - every load in the replacement is cancelled (the lane throttle);
+  // - the lane loses the handle, so discovery, attach and dispatch refuse
+  //   it from now on, ahead of any queued client request.
+  BlockLaneEscapedPopup(new_contents);
+  lane_partition_tabs_.erase(tab);
+  closed_tab_log_.NoteHandleClosed(tab, base::TimeTicks::Now());
+  registry_.DropTab(tab);
+  if (wheel_controller_) {
+    wheel_controller_->TabClosed(tab);
+  }
 }
 
 void BrowserAutomationHost::NoteLanePartitionTab(

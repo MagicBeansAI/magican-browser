@@ -359,6 +359,10 @@ class BrowserAutomationHost : public AutomationHost,
   // Records a visible tab whose contents lives in a lane slot (a promoted
   // target or its popup): a later contents swap must stay in that jar.
   void NoteLanePartitionTab(TabKey tab, content::WebContents* contents);
+  // A lane-slot tab's contents is about to be replaced by `new_contents`
+  // (TabInterface::RegisterWillDiscardContents). X1 C-2 R2.
+  void OnLaneTabContentsReplacing(TabKey tab,
+                                  content::WebContents* new_contents);
   // A tab-less target's page opened `key`: the lane claims it, or it closes.
   void OnTablessPopup(TabKey opener,
                       TabKey key,
