@@ -38,6 +38,10 @@ namespace tabs {
 class TabInterface;
 }  // namespace tabs
 
+namespace magican::wheel {
+class WheelController;
+}  // namespace magican::wheel
+
 namespace magican::automation {
 
 // AutomationHost backed by the real browser: tabs come from the DevTools
@@ -52,6 +56,9 @@ class BrowserAutomationHost : public AutomationHost,
   BrowserAutomationHost(const BrowserAutomationHost&) = delete;
   BrowserAutomationHost& operator=(const BrowserAutomationHost&) = delete;
   ~BrowserAutomationHost() override;
+
+  // Called after the native automation service is listening.
+  void StartWheel();
 
   // AutomationHost:
   LaneRegistry& registry() override;
@@ -203,10 +210,11 @@ class BrowserAutomationHost : public AutomationHost,
   // tab that joins a lane after its first commits (a claimed popup, a bound
   // tab).
   void RecordCurrentSites(TabKey tab, content::WebContents* contents);
-  void OnContentsDestroyed(TabKey tab);
+  void OnContentsDestroyed(TabKey tab, bool replacement_pending);
   void CheckTabAfterContentsDestroyed(TabKey tab);
 
   LaneRegistry registry_;
+  std::unique_ptr<wheel::WheelController> wheel_controller_;
   raw_ptr<Profile> profile_ = nullptr;
   base::FilePath profile_path_;
   base::ScopedObservation<Profile, ProfileObserver> profile_observation_{this};

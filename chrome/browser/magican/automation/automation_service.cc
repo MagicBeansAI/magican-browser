@@ -176,6 +176,7 @@ void MaybeStartFromCommandLine() {
   // <data_root>/run: the menus read the desktop's host gateway token there
   // (P1-menus), from the same directory the socket was bound in.
   magican::menus::SetRunDirectory(socket_path.DirName());
+  ServiceSlot()->host.StartWheel();
 #else
   LOG(ERROR) << "magican automation: unix sockets only";
 #endif

@@ -24,3 +24,25 @@ source_set("unit_tests") {
     "//testing/gtest",
   ]
 }
+
+# Consumes the browser-independent registry. Views only need :wheel.
+source_set("controller") {
+  sources = [
+    "wheel_controller.cc",
+    "wheel_controller.h",
+  ]
+  public_deps = [
+    ":wheel",
+    "//chrome/browser/magican/automation:core",
+  ]
+}
+
+source_set("controller_unit_tests") {
+  testonly = true
+  sources = [ "wheel_controller_unittest.cc" ]
+  deps = [
+    ":controller",
+    "//testing/gmock",
+    "//testing/gtest",
+  ]
+}
