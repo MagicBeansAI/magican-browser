@@ -5,7 +5,6 @@
 #include "chrome/browser/magican/menus/contextual_assist_control.h"
 
 #include <cstdint>
-#include <memory>
 #include <string>
 #include <string_view>
 #include <utility>
@@ -14,9 +13,9 @@
 #include "base/callback_list.h"
 #include "base/functional/bind.h"
 #include "base/location.h"
+#include "base/memory/ref_counted.h"
 #include "base/memory/weak_ptr.h"
 #include "base/no_destructor.h"
-#include "base/strings/string_number_conversions.h"
 #include "base/strings/utf_string_conversions.h"
 #include "base/task/sequenced_task_runner.h"
 #include "base/time/time.h"
@@ -31,6 +30,7 @@
 #include "components/tabs/public/tab_interface.h"
 #include "content/public/browser/navigation_handle.h"
 #include "content/public/browser/render_frame_host.h"
+#include "content/public/browser/visibility.h"
 #include "content/public/browser/weak_document_ptr.h"
 #include "content/public/browser/web_contents.h"
 #include "content/public/browser/web_contents_observer.h"
@@ -65,7 +65,7 @@ struct TabSnapshot {
 TabSnapshot Snapshot(content::WebContents& contents,
                      content::RenderFrameHost& frame) {
   return {{sessions::SessionTabHelper::IdForTab(&contents).id(),
-           base::NumberToString(frame.GetNavigationId()),
+           base::UnguessableToken::Create().ToString(),
            frame.GetLastCommittedOrigin().Serialize(), BrowserInstanceId()},
           sessions::SessionTabHelper::IdForWindowContainingTab(&contents).id(),
           frame.GetLastCommittedURL(),
@@ -84,11 +84,24 @@ bool HasPlatformCaptureFocus(const BrowserWindowInterface& browser) {
 #endif
 }
 
+bool HasCaptureContinuity(const BrowserWindowInterface& browser) {
+  const auto* window = browser.GetWindow();
+  if (!window || !window->IsVisible() || window->IsMinimized()) {
+    return false;
+  }
+#if BUILDFLAG(IS_MAC)
+  return HasMacCaptureContinuity(window->GetNativeWindow());
+#else
+  return HasPlatformCaptureFocus(browser);
+#endif
+}
+
 // A request owns an uninterrupted foreground activation of one document.
 // Track loss of activation even if the same tab/window returns before the
 // async DOM or compositor response. Only the cancellation flag crosses
 // sequences.
-class ForegroundDocument final : public content::WebContentsObserver {
+class ForegroundDocument final : public base::RefCounted<ForegroundDocument>,
+                                 public content::WebContentsObserver {
  public:
   ForegroundDocument(tabs::TabInterface& tab,
                      BrowserWindowInterface& window,
@@ -113,7 +126,29 @@ class ForegroundDocument final : public content::WebContentsObserver {
         window.GetWindow()->GetNativeWindow(),
         base::BindRepeating(&ForegroundDocument::OnPlatformInactive,
                             weak_factory_.GetWeakPtr()));
+    continuity_subscription_ = ObserveMacCaptureContinuityLoss(
+        window.GetWindow()->GetNativeWindow(),
+        base::BindRepeating(&ForegroundDocument::InvalidateWindow,
+                            weak_factory_.GetWeakPtr()));
 #endif
+  }
+
+  void SealProbe(const ForegroundDocument* previous) {
+    // The caller echoes this opaque ID. A fresh activation of the same
+    // document must not reauthorize a capture from an earlier activation.
+    if (previous && previous->FailureReason().empty() &&
+        previous->document_.AsRenderFrameHostIfValid() ==
+            document_.AsRenderFrameHostIfValid() &&
+        previous->navigation_id_ == navigation_id_ &&
+        previous->window_.get() == window_.get()) {
+      snapshot_.identity.document_id = previous->snapshot_.identity.document_id;
+    }
+    probe_completed_ = true;
+  }
+
+  bool IsForProfile(const Profile* profile) const {
+    return window_ && profile && profile->IsRegularProfile() &&
+           window_->GetProfile() == profile;
   }
 
   const TabSnapshot& snapshot() const { return snapshot_; }
@@ -131,7 +166,9 @@ class ForegroundDocument final : public content::WebContentsObserver {
   }
 
   std::string_view FailureReason() const {
-    if (window_inactive_ || !window_ || !HasPlatformCaptureFocus(*window_)) {
+    if (window_inactive_ || !window_ ||
+        !(probe_completed_ ? HasCaptureContinuity(*window_)
+                           : HasPlatformCaptureFocus(*window_))) {
       return kNoActiveTab;
     }
     auto* frame = document_.AsRenderFrameHostIfValid();
@@ -141,16 +178,31 @@ class ForegroundDocument final : public content::WebContentsObserver {
         web_contents()->GetPrimaryMainFrame() != frame ||
         frame->GetNavigationId() != navigation_id_ ||
         frame->GetLastCommittedURL() != snapshot_.url || !active_tab ||
-        active_tab->GetContents() != web_contents()) {
+        active_tab->GetContents() != web_contents() ||
+        (probe_completed_ &&
+         web_contents()->GetVisibility() != content::Visibility::VISIBLE)) {
       return kTargetChanged;
     }
     return {};
   }
 
  private:
-  void OnPlatformInactive() {
+  friend class base::RefCounted<ForegroundDocument>;
+  ~ForegroundDocument() override = default;
+
+  void InvalidateWindow() {
     window_inactive_ = true;
     cancellation_->data.Set();
+  }
+  void OnPlatformInactive() {
+#if BUILDFLAG(IS_MAC)
+    // AppKit key loss during the probe is final. After a probe, the separate
+    // window/application observer tracks which process actually took focus.
+    if (probe_completed_) {
+      return;
+    }
+#endif
+    InvalidateWindow();
   }
   void OnWindowInactive(BrowserWindowInterface*) { OnPlatformInactive(); }
   void InvalidateTab() {
@@ -174,15 +226,23 @@ class ForegroundDocument final : public content::WebContentsObserver {
 
   void WebContentsDestroyed() override { InvalidateTab(); }
 
+  void OnVisibilityChanged(content::Visibility visibility) override {
+    if (probe_completed_ && visibility != content::Visibility::VISIBLE) {
+      InvalidateTab();
+    }
+  }
+
   const base::WeakPtr<BrowserWindowInterface> window_;
   const content::WeakDocumentPtr document_;
   const int64_t navigation_id_;
-  const TabSnapshot snapshot_;
+  TabSnapshot snapshot_;
   const scoped_refptr<VisibleTabCaptureCancellation> cancellation_ =
       base::MakeRefCounted<VisibleTabCaptureCancellation>();
 #if BUILDFLAG(IS_MAC)
   base::ScopedClosureRunner platform_inactive_subscription_;
+  base::ScopedClosureRunner continuity_subscription_;
 #endif
+  bool probe_completed_ = false;
   bool window_inactive_ = false;
   bool tab_changed_ = false;
   base::CallbackListSubscription window_inactive_subscription_;
@@ -191,7 +251,12 @@ class ForegroundDocument final : public content::WebContentsObserver {
   base::WeakPtrFactory<ForegroundDocument> weak_factory_{this};
 };
 
-base::expected<std::unique_ptr<ForegroundDocument>, std::string_view>
+scoped_refptr<ForegroundDocument>& LastEligibleProbe() {
+  static base::NoDestructor<scoped_refptr<ForegroundDocument>> last_probe;
+  return *last_probe;
+}
+
+base::expected<scoped_refptr<ForegroundDocument>, std::string_view>
 PinForegroundDocument(tabs::TabInterface* tab) {
   auto* window = tab ? tab->GetBrowserWindowInterface() : nullptr;
   if (!window || !HasPlatformCaptureFocus(*window)) {
@@ -203,7 +268,8 @@ PinForegroundDocument(tabs::TabInterface* tab) {
       !frame->IsRenderFrameLive()) {
     return base::unexpected(kTargetChanged);
   }
-  return std::make_unique<ForegroundDocument>(*tab, *window, *contents, *frame);
+  return base::MakeRefCounted<ForegroundDocument>(*tab, *window, *contents,
+                                                  *frame);
 }
 
 bool MatchesTarget(const ContextualAssistCaptureTarget& target,
@@ -276,23 +342,6 @@ tabs::TabInterface* FocusedActiveTab(const Profile* profile) {
   return found;
 }
 
-// chrome.tabs.get(tabId) (contextual_assist_background.js:139-145).
-tabs::TabInterface* FindTab(const Profile* profile, int tab_id) {
-  for (BrowserWindowInterface* window : GetAllBrowserWindowInterfaces()) {
-    if (!IsProfileWindow(window, profile)) {
-      continue;
-    }
-    for (tabs::TabInterface* tab : window->GetAllTabInterfaces()) {
-      if (tab && tab->GetContents() &&
-          sessions::SessionTabHelper::IdForTab(tab->GetContents()).id() ==
-              tab_id) {
-        return tab;
-      }
-    }
-  }
-  return nullptr;
-}
-
 void Answer(ControlResultCallback callback, base::DictValue result) {
   base::SequencedTaskRunner::GetCurrentDefault()->PostTask(
       FROM_HERE,
@@ -308,7 +357,7 @@ base::DictValue Refusal(std::string_view result_key, std::string_view reason) {
 }
 
 void OnFramesProbed(ControlResultCallback callback,
-                    std::unique_ptr<ForegroundDocument> target,
+                    scoped_refptr<ForegroundDocument> target,
                     std::vector<base::DictValue> answers) {
   if (!target->FailureReason().empty()) {
     std::move(callback).Run(Refusal("eligible", kNoActiveTab));
@@ -325,7 +374,9 @@ void OnFramesProbed(ControlResultCallback callback,
     result.Set("tabTitle", StringOrNull(tab.title));
     result.Set("title", FirstNonEmpty(best->FindString("title"), tab.title));
     result.Set("url", FirstNonEmpty(best->FindString("url"), tab.url.spec()));
+    target->SealProbe(LastEligibleProbe().get());
     SetCaptureIdentityFields(result, tab);
+    LastEligibleProbe() = std::move(target);
     std::move(callback).Run(std::move(result));
     return;
   }
@@ -336,7 +387,7 @@ void OnFramesProbed(ControlResultCallback callback,
 }
 
 void OnCaptured(ControlResultCallback callback,
-                std::unique_ptr<ForegroundDocument> target,
+                scoped_refptr<ForegroundDocument> target,
                 base::expected<std::string, std::string> png_base64) {
   const auto reason = target->FailureReason();
   if (!reason.empty()) {
@@ -384,32 +435,27 @@ void CaptureContextualAssistTab(
     Profile* profile,
     std::optional<ContextualAssistCaptureTarget> requested,
     ControlResultCallback callback) {
-  auto* tab = requested ? FindTab(profile, requested->tab_id)
-                        : FocusedActiveTab(profile);
-  if (requested && !tab) {
+  auto target = LastEligibleProbe();
+  if (!target || !target->IsForProfile(profile) || !requested ||
+      !MatchesTarget(*requested, target->snapshot().identity)) {
     Answer(std::move(callback), Refusal("captured", kTargetChanged));
     return;
   }
-  auto target = PinForegroundDocument(tab);
-  if (!target.has_value()) {
-    Answer(std::move(callback), Refusal("captured", target.error()));
+  if (const auto reason = target->FailureReason(); !reason.empty()) {
+    Answer(std::move(callback), Refusal("captured", reason));
     return;
   }
-  const auto& snapshot = (*target)->snapshot();
-  if (requested && !MatchesTarget(*requested, snapshot.identity)) {
-    Answer(std::move(callback), Refusal("captured", kTargetChanged));
-    return;
-  }
+  const auto& snapshot = target->snapshot();
   if (!IsSupportedDocument(snapshot) || IsWebstorePage(snapshot.url)) {
     Answer(std::move(callback), Refusal("captured", "unsupported_tab_url"));
     return;
   }
-  auto* contents = (*target)->web_contents();
-  auto still_valid = (*target)->ValidityCheck();
-  auto cancellation = (*target)->cancellation();
+  auto* contents = target->web_contents();
+  auto still_valid = target->ValidityCheck();
+  auto cancellation = target->cancellation();
   CaptureVisibleTabPng(
       contents, std::move(still_valid), std::move(cancellation),
-      base::BindOnce(&OnCaptured, std::move(callback), std::move(*target)));
+      base::BindOnce(&OnCaptured, std::move(callback), std::move(target)));
 }
 
 }  // namespace magican::menus

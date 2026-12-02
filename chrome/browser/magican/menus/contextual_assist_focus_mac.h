@@ -13,6 +13,10 @@ namespace magican::menus {
 // These functions run on the browser UI sequence. A window hosted in another
 // process may have no local NSWindow. In that case focus cannot be established.
 bool HasMacCaptureFocus(gfx::NativeWindow window);
+bool HasMacCaptureContinuity(gfx::NativeWindow window);
+base::ScopedClosureRunner ObserveMacCaptureContinuityLoss(
+    gfx::NativeWindow window,
+    base::RepeatingClosure on_loss);
 base::ScopedClosureRunner ObserveMacCaptureFocusLoss(
     gfx::NativeWindow window,
     base::RepeatingClosure on_inactive);

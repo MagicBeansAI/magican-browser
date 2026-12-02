@@ -76,5 +76,31 @@ TEST(ContextualAssistFocusMacTest, ObservesKeyWindowAndApplicationLoss) {
   EXPECT_EQ(2, losses);
 }
 
+TEST(ContextualAssistFocusMacTest, CaptureContinuityRejectsOtherKeyWindow) {
+  [NSApplication sharedApplication];
+  ui::test::ScopedFakeNSWindowFocus focus;
+  NSWindow* source = CreateCaptureTestWindow();
+  NSWindow* other = CreateCaptureTestWindow();
+  [source makeKeyWindow];
+
+  int losses = 0;
+  auto subscription = ObserveMacCaptureContinuityLoss(
+      gfx::NativeWindow(source),
+      base::BindRepeating([](int* count) { ++(*count); }, &losses));
+  [other makeKeyWindow];
+  [source makeKeyWindow];
+  EXPECT_EQ(1, losses);
+
+  [NSWorkspace.sharedWorkspace.notificationCenter
+      postNotificationName:NSWorkspaceDidActivateApplicationNotification
+                    object:NSWorkspace.sharedWorkspace];
+  EXPECT_EQ(2, losses);
+
+  subscription.RunAndReset();
+  [source orderOut:nil];
+  [source close];
+  [other close];
+}
+
 }  // namespace
 }  // namespace magican::menus

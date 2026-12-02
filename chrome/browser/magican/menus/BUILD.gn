@@ -70,7 +70,10 @@ source_set("menus") {
       "contextual_assist_focus_mac.h",
       "contextual_assist_focus_mac.mm",
     ]
-    frameworks = [ "AppKit.framework" ]
+    frameworks = [
+      "AppKit.framework",
+      "Security.framework",
+    ]
   }
 
   if (enable_extensions) {
