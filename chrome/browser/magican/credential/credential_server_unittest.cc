@@ -23,7 +23,7 @@
 #include "base/files/scoped_file.h"
 #include "base/posix/eintr_wrapper.h"
 #include "base/test/task_environment.h"
-#include "testing/gtest/include/gtest.h"
+#include "testing/gtest/include/gtest/gtest.h"
 
 namespace magican::credential {
 namespace {
