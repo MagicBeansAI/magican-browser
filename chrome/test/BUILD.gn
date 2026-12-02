@@ -1555,6 +1555,10 @@ if (!is_android) {
       "//ui/webui:buildflags",
     ]
 
+    if (is_mac || is_linux) {
+      deps += [ "//chrome/browser/magican/automation:browser_tests" ]
+    }
+
     # Runtime dependencies
     data_deps = [
       "//chrome:browser_tests_pak",

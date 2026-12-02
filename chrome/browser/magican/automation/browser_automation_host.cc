@@ -69,6 +69,17 @@ namespace magican::automation {
 
 namespace {
 
+InputSource SourceOfInput(const blink::WebInputEvent& event) {
+  const int modifiers = event.GetModifiers();
+  if (modifiers & blink::WebInputEvent::kFromMagican) {
+    return InputSource::kNativeMagican;
+  }
+  if (modifiers & blink::WebInputEvent::kFromDebugger) {
+    return InputSource::kDebugger;
+  }
+  return InputSource::kUser;
+}
+
 // The periodic in-window check (background.js:867), and how long the first
 // probe after an attach waits for the session's focus emulation.
 constexpr base::TimeDelta kRecheckInterval = base::Seconds(30);
@@ -184,11 +195,21 @@ class BrowserAutomationHost::TabWatcher : public content::WebContentsObserver {
   // (click_tool_request.cc) carry no debugger marker and count as the
   // user's, which is right: they are not the lane's.
   void DidGetUserInteraction(const blink::WebInputEvent& event) override {
-    RecordInteraction(
+    const bool user_activation = RecordInteraction(
         interaction_,
         event.GetType() != blink::WebInputEvent::Type::kGestureScrollBegin,
-        (event.GetModifiers() & blink::WebInputEvent::kFromDebugger) != 0,
-        base::TimeTicks::Now());
+        SourceOfInput(event), base::TimeTicks::Now());
+    if (!user_activation || !owner_->wheel_controller_ ||
+        replacement_pending_) {
+      return;
+    }
+    tabs::TabInterface* tab = tabs::TabHandle(tab_).Get();
+    BrowserWindowInterface* window =
+        tab ? tab->GetBrowserWindowInterface() : nullptr;
+    if (window && window->IsActive() && tab->IsVisible() &&
+        tab->GetContents() == web_contents()) {
+      owner_->wheel_controller_->TakeWheelOnUserInput(tab_);
+    }
   }
 
   // Cookie scope B2: every document a frame of the tab commits, main frame
@@ -306,6 +327,98 @@ BrowserAutomationHost::~BrowserAutomationHost() {
 void BrowserAutomationHost::StartWheel() {
   wheel_controller_ = std::make_unique<wheel::WheelController>(registry_);
   wheel::SetWheelStateProvider(wheel_controller_.get());
+}
+
+BrowserAutomationHost::NativeWheelInput::NativeWheelInput(
+    base::WeakPtr<BrowserAutomationHost> host,
+    std::string lane,
+    TabKey tab,
+    content::WeakDocumentPtr document,
+    uint64_t revision)
+    : host_(std::move(host)),
+      lane_(std::move(lane)),
+      tab_(tab),
+      document_(std::move(document)),
+      revision_(revision) {}
+
+BrowserAutomationHost::NativeWheelInput::NativeWheelInput(
+    const NativeWheelInput&) = default;
+BrowserAutomationHost::NativeWheelInput&
+BrowserAutomationHost::NativeWheelInput::operator=(const NativeWheelInput&) =
+    default;
+BrowserAutomationHost::NativeWheelInput::~NativeWheelInput() = default;
+
+std::optional<BrowserAutomationHost::NativeWheelInput>
+BrowserAutomationHost::PinNativeWheelInput(const std::string& lane,
+                                           TabKey tab,
+                                           content::RenderFrameHost& frame) {
+  const auto revision = NativeWheelRevision(lane, tab, frame);
+  if (!revision) {
+    return std::nullopt;
+  }
+  return NativeWheelInput(weak_factory_.GetWeakPtr(), lane, tab,
+                          frame.GetWeakDocumentPtr(), *revision);
+}
+
+content::RenderFrameHost* BrowserAutomationHost::ResolveNativeWheelInput(
+    const NativeWheelInput& input) const {
+  if (input.host_.get() != this) {
+    return nullptr;
+  }
+  auto* frame = input.document_.AsRenderFrameHostIfValid();
+  return frame && NativeWheelRevision(input.lane_, input.tab_, *frame) ==
+                      input.revision_
+             ? frame
+             : nullptr;
+}
+
+content::RenderWidgetHost* BrowserAutomationHost::AuthorizeNativeWheelEvent(
+    const NativeWheelInput& input,
+    blink::WebInputEvent& event) const {
+  auto* frame = ResolveNativeWheelInput(input);
+  auto* widget = frame ? frame->GetRenderWidgetHost() : nullptr;
+  if (widget) {
+    event.SetModifiers(event.GetModifiers() |
+                       blink::WebInputEvent::kFromMagican);
+  }
+  return widget;
+}
+
+std::optional<uint64_t> BrowserAutomationHost::NativeWheelRevision(
+    const std::string& lane,
+    TabKey tab,
+    content::RenderFrameHost& frame) const {
+  if (!wheel_controller_ || !registry_.RunIsOpen(lane) ||
+      !registry_.IsOwned(lane, tab) ||
+      registry_.GetControl(tab) == Control::kUser || !frame.IsActive() ||
+      !frame.IsRenderFrameLive()) {
+    return std::nullopt;
+  }
+  auto watcher = watchers_.find(tab);
+  if (watcher == watchers_.end() || watcher->second->replacement_pending()) {
+    return std::nullopt;
+  }
+  auto* tab_interface = tabs::TabHandle(tab).Get();
+  auto* contents = tab_interface ? tab_interface->GetContents() : nullptr;
+  if (!profile_ || !contents ||
+      contents->GetBrowserContext() != profile_.get() ||
+      contents != watcher->second->web_contents() ||
+      frame.GetMainFrame() != contents->GetPrimaryMainFrame() ||
+      !MayAttachToURL(contents->GetLastCommittedURL(),
+                      contents->GetWebUI() != nullptr) ||
+      !MayAttachToURL(frame.GetLastCommittedURL(),
+                      frame.GetWebUI() != nullptr)) {
+    return std::nullopt;
+  }
+  return wheel_controller_->AgentRevision(tab);
+}
+
+std::optional<uint64_t> BrowserAutomationHost::WheelMutationRevision(
+    TabKey tab) const {
+  if (wheel_controller_) {
+    return wheel_controller_->AgentRevision(tab);
+  }
+  return 0;
 }
 
 bool BrowserAutomationHost::RequestExecutionControl(

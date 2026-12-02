@@ -159,7 +159,8 @@ class LaneStatusObserver : public base::CheckedObserver {
 };
 
 // Only scoped connections' commands and events on owned tabs are reported,
-// after the method policy: a refused command is never reported, and nor are
+// after initial method and authority checks. A command can be cancelled by
+// the final dispatch fence if a callback changes authority. This excludes
 // the browser's own commands (the attach bootstrap, Runtime.enable on OOPIF
 // children). A client command sent under an internal id (a filtered cookie
 // read) is reported.

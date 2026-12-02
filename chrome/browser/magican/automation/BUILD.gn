@@ -150,3 +150,20 @@ source_set("automation") {
     "//url",
   ]
 }
+
+source_set("browser_tests") {
+  testonly = true
+  sources = [ "browser_automation_host_browsertest.cc" ]
+  deps = [
+    ":automation",
+    "//base",
+    "//chrome/browser/tab_list",
+    "//chrome/test:test_support",
+    "//components/tabs:public",
+    "//content/public/browser",
+    "//content/test:test_support",
+    "//net:test_support",
+    "//third_party/blink/public/common:headers",
+    "//url",
+  ]
+}

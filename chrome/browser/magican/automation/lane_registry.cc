@@ -211,8 +211,10 @@ std::set<std::string> LaneRegistry::SitesOf(const std::string& lane) const {
   return state ? state->sites : std::set<std::string>();
 }
 
-LaneRegistry::CloseResult LaneRegistry::CloseLane(const std::string& lane,
-                                                  bool keep_tabs) {
+LaneRegistry::CloseResult LaneRegistry::CloseLane(
+    const std::string& lane,
+    bool keep_tabs,
+    base::RepeatingCallback<bool(TabKey)> may_close) {
   CloseResult result;
   Lane* state = FindLane(lane);
   if (!state) {
@@ -226,7 +228,8 @@ LaneRegistry::CloseResult LaneRegistry::CloseLane(const std::string& lane,
       // The bound owner tab and any tab the user holds stay open: closing
       // is a write the user-control gate refuses (spec G3).
       if (!state->bound_ever.contains(tab) &&
-          GetControl(tab) != Control::kUser) {
+          GetControl(tab) != Control::kUser &&
+          (!may_close || may_close.Run(tab))) {
         result.to_close.push_back(tab);
         closing.insert(tab);
       }
