@@ -44,6 +44,13 @@ bundle links the microphone request through a helper-only target. The
 authenticated voice handler checks the active lease and duty before it calls
 that target.
 
+The accessory implements the shared OS permission, capture, notification, and
+speech/audio types using its own macOS APIs. The speech adapter locates the
+bundled Swift child and owns the optional Rust audio handle. The existing
+workers launch jobs, enforce leases, and move replies. The Swift child still
+reads its own speech permission and keeps its own recognition and synthesis
+lifetime. Notification presentation stays in the existing AppKit panel.
+
 ## Desktop window checkpoint
 
 Tauri still owns the desktop duties and the gateway continues forwarding to

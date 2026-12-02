@@ -36,6 +36,7 @@
 #include "chrome/browser/magican/helpers/permission_preflight_mac.h"
 #include "chrome/browser/magican/helpers/surface_assets_mac.h"
 #include "chrome/browser/magican/helpers/window_capture_mac.h"
+#include "chrome/browser/magican/os/notifications.h"
 #include "url/gurl.h"
 #include "url/origin.h"
 
@@ -296,6 +297,31 @@ id JSONValue(const base::Value& value) {
 
 namespace magican::helpers {
 namespace {
+
+class HelperNotifications final : public os::Notifications {
+ public:
+  explicit HelperNotifications(NSPanel* panel) : panel_(panel) {}
+
+  os::OsAvailability Availability() const override {
+    return os::OsAvailability::kSupported;
+  }
+
+  os::OsResult<void> SetVisible(bool visible) override {
+    if (visible) {
+      panel_.alphaValue = 1;
+      panel_.ignoresMouseEvents = NO;
+    } else {
+      panel_.ignoresMouseEvents = YES;
+      panel_.alphaValue = 0;
+    }
+    [panel_ orderFrontRegardless];
+    return {};
+  }
+
+ private:
+  NSPanel* const panel_;
+};
+
 bool PublishNotchSummary(NSString* command, NSDictionary* args);
 }  // namespace
 }  // namespace magican::helpers
@@ -733,10 +759,8 @@ bool PublishNotchSummary(NSString* command, NSDictionary* args);
   _panel.level = _spec->kind == Kind::kHud && _expanded ? NSNormalWindowLevel
                                                         : _spec->level;
   if (_spec->kind == Kind::kNotify) {
-    _panel.alphaValue = 1;
-    _panel.ignoresMouseEvents = NO;
-  }
-  if (_spec->kind == Kind::kHud || _spec->kind == Kind::kPicker) {
+    (void)magican::helpers::HelperNotifications(_panel).SetVisible(true);
+  } else if (_spec->kind == Kind::kHud || _spec->kind == Kind::kPicker) {
     [_panel makeKeyAndOrderFront:nil];
   } else {
     [_panel orderFrontRegardless];
@@ -753,9 +777,7 @@ bool PublishNotchSummary(NSString* command, NSDictionary* args);
   [self setBlackboard:NO];
   if (_spec->kind == Kind::kNotify && _committed && !_disposed) {
     [self stopTakingKeys];
-    _panel.ignoresMouseEvents = YES;
-    _panel.alphaValue = 0;
-    [_panel orderFrontRegardless];
+    (void)magican::helpers::HelperNotifications(_panel).SetVisible(false);
   } else {
     [_panel orderOut:nil];
   }

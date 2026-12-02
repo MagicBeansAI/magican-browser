@@ -31,18 +31,10 @@
 #include "base/strings/sys_string_conversions.h"
 #include "base/synchronization/lock.h"
 #include "chrome/browser/magican/helpers/permission_preflight_mac.h"
-#include "chrome/browser/magican/helpers/speech_executable_mac.h"
+#include "chrome/browser/magican/helpers/speech_audio_mac.h"
 
 #if defined(MAGICAN_HELPER_HAS_VOICE)
 #include "chrome/browser/magican/helpers/microphone_request_mac.h"
-
-extern "C" {
-struct VoiceRuntime;
-VoiceRuntime* magican_voice_create();
-int magican_voice_submit(VoiceRuntime*, const uint8_t*, size_t);
-size_t magican_voice_take_event(VoiceRuntime*, uint8_t*, size_t);
-void magican_voice_destroy(VoiceRuntime*);
-}
 #endif
 
 namespace magican::helpers {
@@ -202,8 +194,6 @@ class SpeechJob : public base::RefCountedThreadSafe<SpeechJob> {
   bool finished_ GUARDED_BY(lock_) = false;
 };
 
-using Runtime = std::unique_ptr<VoiceRuntime, decltype(&magican_voice_destroy)>;
-
 class VoiceSessionMac final : public VoiceSession {
  public:
   explicit VoiceSessionMac(VoiceEventCallback emit) : emit_(std::move(emit)) {}
@@ -228,13 +218,10 @@ class VoiceSessionMac final : public VoiceSession {
 
   bool Submit(base::DictValue command) {
     auto encoded = base::WriteJson(command);
-    return encoded && magican_voice_submit(
-                          runtime_.get(),
-                          reinterpret_cast<const uint8_t*>(encoded->data()),
-                          encoded->size()) == 0;
+    return encoded && runtime_->Submit(base::as_byte_span(*encoded));
   }
 
-  Runtime runtime_{nullptr, &magican_voice_destroy};
+  std::unique_ptr<os::SpeechAudio::VoiceRuntime> runtime_;
   VoiceEventCallback emit_;
   std::string lease_;
   std::optional<Duty> duty_;
@@ -268,7 +255,8 @@ void VoiceSessionMac::Clear() {
 }
 
 bool VoiceSessionMac::StartSpeech(NSString* operation, NSString* file) {
-  NSURL* executable = SpeechExecutable();
+  const auto path = HelperSpeechAudio().SpeechExecutable();
+  NSURL* executable = path ? base::apple::FilePathToNSURL(*path) : nil;
   if (!executable ||
       ![NSFileManager.defaultManager isExecutableFileAtPath:executable.path] ||
       (speech_ && !speech_->Finished())) {
@@ -357,7 +345,8 @@ std::optional<Message> VoiceSessionMac::ReadNoteChunk() {
 
 Message VoiceSessionMac::Handle(const Message& request) {
   if (request.name == "helper.permissions" && request.payload.empty()) {
-    NSURL* executable = SpeechExecutable();
+    const auto path = HelperSpeechAudio().SpeechExecutable();
+    NSURL* executable = path ? base::apple::FilePathToNSURL(*path) : nil;
     if (executable &&
         [NSFileManager.defaultManager isExecutableFileAtPath:executable.path] &&
         (!permission_job_ || permission_job_->Finished()) &&
@@ -387,10 +376,11 @@ Message VoiceSessionMac::Handle(const Message& request) {
     if (active()) {
       return Error(request, "voice_owned");
     }
-    runtime_.reset(magican_voice_create());
-    if (!runtime_) {
+    auto runtime = HelperSpeechAudio().CreateVoiceRuntime();
+    if (!runtime) {
       return Error(request, "voice_unavailable");
     }
+    runtime_ = std::move(*runtime);
     duty_ = duty;
     lease_ = *lease;
     return Result(request);
@@ -580,8 +570,7 @@ std::optional<Message> VoiceSessionMac::TakeEvent() {
     return note;
   }
   std::array<uint8_t, 32 * 1024> data;
-  const size_t size =
-      magican_voice_take_event(runtime_.get(), data.data(), data.size());
+  const size_t size = runtime_->TakeEvent(data);
   if (!size || size > data.size()) {
     return std::nullopt;
   }
