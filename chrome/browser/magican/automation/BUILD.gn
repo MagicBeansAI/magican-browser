@@ -130,6 +130,7 @@ source_set("automation") {
     "automation_service.h",
     "browser_automation_host.cc",
     "browser_automation_host.h",
+    "group_color.h",
     "lane_partition.cc",
     "lane_partition.h",
     "rendering_probe.cc",

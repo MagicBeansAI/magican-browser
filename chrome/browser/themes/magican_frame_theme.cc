@@ -30,7 +30,9 @@ class MagicanFrameSupplier : public CustomThemeSupplier {
     SetColor(ThemeProperties::COLOR_OMNIBOX_TEXT, palette.text);
     SetColor(ThemeProperties::COLOR_TAB_FOREGROUND_ACTIVE_FRAME_ACTIVE,
              palette.text);
-    SetColor(ThemeProperties::COLOR_TOOLBAR_BUTTON_ICON, palette.accent);
+    // Icons take the frame's text colour. The theme accent is a paper colour
+    // and could sit on a driver hue, so it stays out of the frame.
+    SetColor(ThemeProperties::COLOR_TOOLBAR_BUTTON_ICON, palette.text);
     SetFrameAndToolbarRelatedColors();
   }
 

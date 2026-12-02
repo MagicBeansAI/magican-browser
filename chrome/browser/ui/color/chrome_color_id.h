@@ -289,6 +289,26 @@
   E_CPONLY(kColorLocationBarBorderOpaque) \
   E_CPONLY(kColorLocationBarClearAllButtonIcon) \
   E_CPONLY(kColorLocationBarClearAllButtonIconDisabled) \
+  /* Magican driver colors. The bare id is the driver's hue for marks; */ \
+  /* Background and Foreground are the tab driver chip's fill and label. */ \
+  E_CPONLY(kColorMagicanDriverAgent) \
+  E_CPONLY(kColorMagicanDriverAgentBackground) \
+  E_CPONLY(kColorMagicanDriverAgentForeground) \
+  E_CPONLY(kColorMagicanDriverDone) \
+  E_CPONLY(kColorMagicanDriverDoneBackground) \
+  E_CPONLY(kColorMagicanDriverDoneForeground) \
+  E_CPONLY(kColorMagicanDriverNeedsYou) \
+  E_CPONLY(kColorMagicanDriverNeedsYouBackground) \
+  E_CPONLY(kColorMagicanDriverNeedsYouForeground) \
+  E_CPONLY(kColorMagicanDriverPeer) \
+  E_CPONLY(kColorMagicanDriverPeerBackground) \
+  E_CPONLY(kColorMagicanDriverPeerForeground) \
+  E_CPONLY(kColorMagicanDriverRec) \
+  E_CPONLY(kColorMagicanDriverRecBackground) \
+  E_CPONLY(kColorMagicanDriverRecForeground) \
+  E_CPONLY(kColorMagicanDriverYou) \
+  E_CPONLY(kColorMagicanDriverYouBackground) \
+  E_CPONLY(kColorMagicanDriverYouForeground) \
   /* Media router colors. */ \
   E_CPONLY(kColorMediaRouterIconActive) \
   E_CPONLY(kColorMediaRouterIconWarning) \

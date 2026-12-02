@@ -52,14 +52,15 @@ std::string DefaultLaneLabel(std::string_view lane);
 // pair.
 std::u16string GroupTitle(std::string_view label, GroupMark mark);
 
-// The extension's colour order (:23). Index with GroupColorIndex; it is not
-// TabGroupColorId's order, which starts at grey.
-inline constexpr std::array<std::string_view, 9> kGroupColorNames = {
-    "blue",   "red",  "yellow", "green", "pink",
-    "purple", "cyan", "orange", "grey"};
+// Task group colours. Driver hues are reserved in the frame
+// (design-language.html, theme rule 3), so blue, red, yellow, green, purple
+// and orange (13 degrees from amber) are out. This drops the extension's
+// nine-colour order (:23). Index with GroupColorIndex.
+inline constexpr std::array<std::string_view, 3> kGroupColorNames = {
+    "grey", "cyan", "pink"};
 
-// 32-bit FNV-1a over the lane's code points, modulo the colour count
-// (:45-49).
+// 32-bit FNV-1a over the lane's code points, as the extension hashed them
+// (:45-49), modulo the colour count.
 size_t GroupColorIndex(std::string_view lane);
 
 }  // namespace magican::automation

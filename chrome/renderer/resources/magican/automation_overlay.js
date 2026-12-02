@@ -50,16 +50,19 @@
       left: 0;
       top: 0;
     }
+    /* Driver colours (magican_driver_colors.h): agent violet while acting,
+       done blue when complete. A failure is not a driver state, so it uses
+       the paper error colour (Sorbet --color-error), never a driver red. */
     .spotlight {
-      border: 2px solid #6558df;
+      border: 2px solid #8f72ff;
       border-radius: 7px;
-      box-shadow: 0 0 0 4px #6558df3b, 0 0 0 200vmax #0002;
+      box-shadow: 0 0 0 4px #8f72ff3b, 0 0 0 200vmax #0002;
       box-sizing: border-box;
       min-height: 20px;
       min-width: 20px;
     }
-    .spotlight[data-phase="complete"] { border-color: #138446; }
-    .spotlight[data-phase="failed"] { border-color: #c93636; }
+    .spotlight[data-phase="complete"] { border-color: #5aa9ff; }
+    .spotlight[data-phase="failed"] { border-color: #d9404f; }
     .panel {
       bottom: 20px;
       right: 20px;

@@ -406,6 +406,9 @@ Tab::Tab(tabs::TabHandle handle, TabSlotController* controller)
       base::BindRepeating(&TabSlotController::OnMouseEventInTab,
                           base::Unretained(controller_))));
 
+  // Added last so it paints over the title's end and the halo can spread.
+  wheel_chip_ = AddChildView(std::make_unique<magican::wheel::WheelChipView>());
+
   // This will cause calls to GetContentsBounds to return only the rectangle
   // inside the tab shape, rather than to its extents.
   UpdateInsets();
@@ -445,6 +448,8 @@ Tab::Tab(tabs::TabHandle handle, TabSlotController* controller)
   // TabInterface can be null during unit tests
   tabs::TabInterface* const tab_interface = tab_handle_.Get();
   if (tab_interface) {
+    // The wheel chip's halo pauses while this tab's window is occluded.
+    wheel_chip_->SetTab(tab_interface);
     tab_data_observer_ = std::make_unique<tabs::TabDataObserver>(tab_interface);
     // base::Unretained(this) is safe because the Tab owns the TabDataObserver
     // so it is guaranteed to outlive the data observer.
@@ -606,6 +611,7 @@ void Tab::Layout(PassKey) {
 
   // Size the title to fill the remaining width and use all available height.
   bool show_title = ShouldRenderAsNormalTab();
+  std::optional<gfx::Rect> wheel_chip_bounds;
 
   if (features::IsTabStripDeclutterEnabled() && center_icon_) {
     show_title = false;
@@ -630,6 +636,9 @@ void Tab::Layout(PassKey) {
       // Allow the title to overlay the close button's empty border padding.
       title_right = close_x - after_title_padding;
     }
+    // The wheel chip takes the title's end, or the tab paints a dot instead.
+    wheel_chip_bounds = wheel_chip_->PlaceAfterTitle(
+        width(), height(), title_left, title_right);
     const int title_width = std::max(title_right - title_left, 0);
     // The Label will automatically center the font's cap height within the
     // provided vertical space.
@@ -650,6 +659,12 @@ void Tab::Layout(PassKey) {
     }
   }
   title_->SetVisible(show_title);
+  // A chip only shows beside a visible title.
+  if (!show_title) {
+    wheel_chip_bounds.reset();
+  }
+  wheel_chip_->SetVisible(wheel_chip_bounds.has_value());
+  wheel_chip_->SetBoundsRect(wheel_chip_bounds.value_or(gfx::Rect()));
 
   if (auto* focus_ring = views::FocusRing::Get(this); focus_ring) {
     focus_ring->DeprecatedLayoutImmediately();
@@ -935,9 +950,8 @@ void Tab::OnPaint(gfx::Canvas* canvas) {
   tab_style_views()->PaintTab(canvas);
   if ((data_.wheel_driver || data_.has_foreign_devtools) &&
       GetColorProvider()) {
-    magican::wheel::PaintWheelBadge(
-        *canvas, width(), height(), data_.wheel_driver,
-        data_.has_foreign_devtools,
+    wheel_chip_->PaintCompactBadge(
+        *canvas, width(), data_.has_foreign_devtools,
         tab_style_views()->CalculateTargetColors().foreground_color);
   }
 }
@@ -1590,6 +1604,7 @@ void Tab::OnTabDataChanged(TabChangeType tab_change_type,
 
   tabs::TabData old(std::move(data_));
   data_ = tab_data;
+  wheel_chip_->SetDriver(data_.wheel_driver);
   icon_->SetData(data_);
   icon_->SetCanPaintToLayer(controller_->CanPaintThrobberToLayer());
   UpdateTabIconAttention();

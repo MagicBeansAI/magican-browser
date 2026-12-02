@@ -2,6 +2,23 @@
 # Use of this source code is governed by a BSD-style license that can be
 # found in the LICENSE file.
 
+# The six driver colours. Header only, so the colour mixer can use them
+# without the palette's pref dependencies.
+source_set("driver_colors") {
+  sources = [ "magican_driver_colors.h" ]
+  public_deps = [ "//skia" ]
+}
+
+# Native motion tokens. Header only.
+source_set("motion") {
+  sources = [ "magican_motion.h" ]
+  public_deps = [
+    "//base",
+    "//ui/gfx/animation",
+    "//ui/gfx/geometry",
+  ]
+}
+
 # The baked frame table is platform-independent. The document binding is Mac
 # only, matching the Settings bridge and the thread binding.
 source_set("palette") {
@@ -46,6 +63,7 @@ source_set("unit_tests") {
   testonly = true
   sources = [ "magican_frame_palette_unittest.cc" ]
   deps = [
+    ":driver_colors",
     ":palette",
     "//base",
     "//skia",
