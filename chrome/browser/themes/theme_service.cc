@@ -260,11 +260,11 @@ ThemeService::BrowserThemeProvider::BrowserThemeProvider(
 ThemeService::BrowserThemeProvider::~BrowserThemeProvider() = default;
 
 color_utils::HSL ThemeService::BrowserThemeProvider::GetTint(int id) const {
-  return theme_helper_->GetTint(id, incognito_, GetThemeSupplier());
+  return theme_helper_->GetTint(id, incognito_, GetPaintThemeSupplier());
 }
 
 int ThemeService::BrowserThemeProvider::GetDisplayProperty(int id) const {
-  return theme_helper_->GetDisplayProperty(id, GetThemeSupplier());
+  return theme_helper_->GetDisplayProperty(id, GetPaintThemeSupplier());
 }
 
 // The image-backed half of ui::ThemeProvider is omitted on Android for binary
@@ -272,7 +272,8 @@ int ThemeService::BrowserThemeProvider::GetDisplayProperty(int id) const {
 #if !BUILDFLAG(IS_ANDROID)
 gfx::ImageSkia* ThemeService::BrowserThemeProvider::GetImageSkiaNamed(
     int id) const {
-  return theme_helper_->GetImageSkiaNamed(id, incognito_, GetThemeSupplier());
+  return theme_helper_->GetImageSkiaNamed(id, incognito_,
+                                          GetPaintThemeSupplier());
 }
 
 bool ThemeService::BrowserThemeProvider::ShouldUseNativeFrame() const {
@@ -280,20 +281,25 @@ bool ThemeService::BrowserThemeProvider::ShouldUseNativeFrame() const {
 }
 
 bool ThemeService::BrowserThemeProvider::HasCustomImage(int id) const {
-  return theme_helper_->HasCustomImage(id, GetThemeSupplier());
+  return theme_helper_->HasCustomImage(id, GetPaintThemeSupplier());
 }
 
 scoped_refptr<base::RefCountedMemory>
 ThemeService::BrowserThemeProvider::GetRawData(
     int id,
     ui::ResourceScaleFactor scale_factor) const {
-  return theme_helper_->GetRawData(id, GetThemeSupplier(), scale_factor);
+  return theme_helper_->GetRawData(id, GetPaintThemeSupplier(), scale_factor);
 }
 #endif  // !BUILDFLAG(IS_ANDROID)
 
 CustomThemeSupplier* ThemeService::BrowserThemeProvider::GetThemeSupplier()
     const {
   return incognito_ ? nullptr : delegate_->GetThemeSupplier();
+}
+
+CustomThemeSupplier* ThemeService::BrowserThemeProvider::GetPaintThemeSupplier()
+    const {
+  return incognito_ ? nullptr : delegate_->GetPaintThemeSupplier();
 }
 
 // ThemeService ---------------------------------------------------------------
@@ -431,6 +437,30 @@ void ThemeService::Shutdown() {
 
 CustomThemeSupplier* ThemeService::GetThemeSupplier() const {
   return theme_supplier_.get();
+}
+
+CustomThemeSupplier* ThemeService::GetPaintThemeSupplier() const {
+#if BUILDFLAG(IS_MAC)
+  // Incognito providers pass nullptr before this call. A normal window uses
+  // the baked supplier while it is active.
+  if (UseMagicanFrameTheme(/*is_incognito=*/false, /*is_isolated=*/false)) {
+    return magican_frame_supplier_.get();
+  }
+#endif
+  return GetThemeSupplier();
+}
+
+bool ThemeService::UseMagicanFrameTheme(bool is_incognito,
+                                        bool is_isolated) const {
+#if BUILDFLAG(IS_MAC)
+  return !is_incognito && !is_isolated && !UsingPolicyTheme() &&
+         base::FeatureList::IsEnabled(chrome::features::kMagicanPhase3) &&
+         magican_frame_supplier_ &&
+         magican_frame_theme_id_ ==
+             profile_->GetPrefs()->GetString(magican::theme::kThemeIdPref);
+#else
+  return false;
+#endif
 }
 
 bool ThemeService::ShouldUseCustomFrame() const {
@@ -717,13 +747,13 @@ bool ThemeService::InstallMagicanFrameTheme(
                                     std::string(theme_id));
   }
   // A new id gets a new supplier. The previous instance is left unchanged.
+  // The user's kBrowserColorScheme pref is not written. Browser UI reads the
+  // row's mode from the color key.
   if (!magican_frame_supplier_ || magican_frame_theme_id_ != theme_id) {
     magican_frame_supplier_ = magican::theme::CreateFrameSupplier(*row);
     magican_frame_theme_id_ = std::string(theme_id);
+    NotifyThemeChanged();
   }
-  SetBrowserColorScheme(row->mode == magican::theme::FrameMode::kDark
-                            ? BrowserColorScheme::kDark
-                            : BrowserColorScheme::kLight);
   return true;
 }
 
@@ -843,14 +873,17 @@ ui::ColorProviderKey ThemeService::GetColorProviderKey(
   }
 
 #if BUILDFLAG(IS_MAC)
-  // The installed Chrome theme stays in theme_supplier_ for when the feature
-  // is off. While kMagicanPhase3 is on, the baked supplier replaces it.
-  if (!is_incognito && !is_isolated && !UsingPolicyTheme() &&
-      base::FeatureList::IsEnabled(chrome::features::kMagicanPhase3) &&
-      magican_frame_supplier_ &&
-      magican_frame_theme_id_ ==
-          profile_->GetPrefs()->GetString(magican::theme::kThemeIdPref)) {
+  // The installed Chrome theme stays in theme_supplier_. While the baked
+  // supplier is active, browser UI follows its mode and its colors. Web
+  // content keeps the user's kBrowserColorScheme pref.
+  if (UseMagicanFrameTheme(is_incognito, is_isolated)) {
     key.custom_theme = magican_frame_supplier_;
+    if (const auto* row =
+            magican::theme::FindFramePalette(magican_frame_theme_id_)) {
+      key.color_mode = row->mode == magican::theme::FrameMode::kDark
+                           ? ui::ColorProviderKey::ColorMode::kDark
+                           : ui::ColorProviderKey::ColorMode::kLight;
+    }
   }
 #endif
 

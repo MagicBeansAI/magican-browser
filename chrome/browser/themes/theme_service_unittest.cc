@@ -17,6 +17,7 @@
 #include "base/scoped_observation.h"
 #include "base/strings/strcat.h"
 #include "base/strings/string_util.h"
+#include "base/test/scoped_feature_list.h"
 #include "base/test/metrics/histogram_tester.h"
 #include "base/test/task_environment.h"
 #include "build/build_config.h"
@@ -34,6 +35,7 @@
 #include "chrome/browser/ui/color/chrome_color_mixers.h"
 #include "chrome/common/buildflags.h"
 #include "chrome/common/chrome_paths.h"
+#include "chrome/common/magican_features.h"
 #include "chrome/common/pref_names.h"
 #include "chrome/test/base/testing_browser_process.h"
 #include "chrome/test/base/testing_profile.h"
@@ -1260,6 +1262,53 @@ TEST_F(ThemeServiceTest, IsolatedProfile_GetColorProviderKey) {
   EXPECT_FALSE(key.scheme_variant.has_value());
   EXPECT_EQ(key.custom_theme, nullptr);
 }
+
+#if BUILDFLAG(IS_MAC)
+class FrameImageSupplier : public CustomThemeSupplier {
+ public:
+  FrameImageSupplier() : CustomThemeSupplier(ThemeType::kExtension) {}
+
+  bool HasCustomImage(int id) const override { return id == IDR_THEME_FRAME; }
+
+ private:
+  ~FrameImageSupplier() override = default;
+};
+
+TEST_F(ThemeServiceTest, MagicanThemeKeepsTheUserSchemeAndHidesImages) {
+  theme_service()->theme_supplier_ =
+      base::MakeRefCounted<FrameImageSupplier>();
+  const ui::ThemeProvider& provider =
+      ThemeService::GetThemeProviderForProfile(profile());
+  EXPECT_TRUE(provider.HasCustomImage(IDR_THEME_FRAME));
+  EXPECT_FALSE(theme_service()->SetMagicanTheme("sorbet"));
+  EXPECT_EQ(theme_service()->GetBrowserColorScheme(),
+            ThemeService::BrowserColorScheme::kSystem);
+  EXPECT_EQ(theme_service()->GetThemeSupplier(),
+            theme_service()->theme_supplier_.get());
+
+  base::test::ScopedFeatureList features;
+  features.InitAndEnableFeature(chrome::features::kMagicanPhase3);
+  ASSERT_TRUE(theme_service()->SetMagicanTheme("sorbet"));
+  EXPECT_EQ(theme_service()->GetBrowserColorScheme(),
+            ThemeService::BrowserColorScheme::kSystem);
+  EXPECT_EQ(theme_service()->GetThemeSupplier(),
+            theme_service()->theme_supplier_.get());
+  EXPECT_FALSE(provider.HasCustomImage(IDR_THEME_FRAME));
+
+  ui::ColorProviderKey dark_base;
+  dark_base.color_mode = ui::ColorProviderKey::ColorMode::kDark;
+  ui::ColorProviderKey key = GetColorProviderKey(dark_base, profile());
+  EXPECT_EQ(key.color_mode, ui::ColorProviderKey::ColorMode::kLight);
+  EXPECT_NE(key.custom_theme, theme_service()->GetThemeSupplier());
+
+  ASSERT_TRUE(theme_service()->SetMagicanTheme("jarvis"));
+  key = GetColorProviderKey(ui::ColorProviderKey(), profile());
+  EXPECT_EQ(key.color_mode, ui::ColorProviderKey::ColorMode::kDark);
+  EXPECT_EQ(theme_service()->GetBrowserColorScheme(),
+            ThemeService::BrowserColorScheme::kSystem);
+  EXPECT_FALSE(provider.HasCustomImage(IDR_THEME_FRAME));
+}
+#endif
 
 #if BUILDFLAG(IS_LINUX)
 TEST(LinuxUiFactoryTest, GetDefaultLinuxUiWithoutTaskRunner) {

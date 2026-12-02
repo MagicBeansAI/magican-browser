@@ -111,6 +111,7 @@ class ThemeService : public KeyedService,
 
   // Overridden from BrowserThemeProviderDelegate:
   CustomThemeSupplier* GetThemeSupplier() const override;
+  CustomThemeSupplier* GetPaintThemeSupplier() const override;
   bool ShouldUseCustomFrame() const override;
 
 
@@ -364,6 +365,7 @@ class ThemeService : public KeyedService,
 
    private:
     CustomThemeSupplier* GetThemeSupplier() const;
+    CustomThemeSupplier* GetPaintThemeSupplier() const;
 
     const raw_ref<const ThemeHelper> theme_helper_;
     bool incognito_;
@@ -431,9 +433,13 @@ class ThemeService : public KeyedService,
   bool DisableExtension(const std::string& extension_id);
 #endif  // BUILDFLAG(ENABLE_EXTENSIONS)
 
+  // True when browser UI should paint the baked frame instead of
+  // `theme_supplier_`. The user's theme supplier stays installed.
+  bool UseMagicanFrameTheme(bool is_incognito, bool is_isolated) const;
+
 #if BUILDFLAG(IS_MAC)
   // When `write_pref` is set, stores the id. Replaces the cached supplier
-  // when the id changes, then sets the browser color scheme from the row.
+  // when the id changes. The color-scheme pref is not written.
   bool InstallMagicanFrameTheme(std::string_view theme_id, bool write_pref);
   void ApplyStoredMagicanTheme();
 #endif

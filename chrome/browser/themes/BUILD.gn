@@ -180,6 +180,7 @@ if (!is_android) {
       "//base",
       "//base/test:test_support",
       "//chrome/browser/prefs",
+      "//chrome/common:magican_features",
       "//chrome/browser/themes/cross_device:unit_tests",
       "//chrome/browser/ui/color:color_headers",
       "//chrome/browser/ui/color:mixers",
