@@ -72,5 +72,35 @@ TEST(MagicanUrlPolicyTest, MagicianUiUrls) {
   EXPECT_FALSE(IsMagicianUiUrl(GURL("https://example.com:3002/")));
 }
 
+// Magician's UI moved to another loopback port with --magican-ui-origin.
+TEST(MagicanUrlPolicyTest, MagicianUiOnAnotherPort) {
+  const GURL ui_origin("http://127.0.0.1:4002");
+  EXPECT_TRUE(
+      IsMagicianUiUrl(GURL("http://127.0.0.1:4002/side-panel"), ui_origin));
+  EXPECT_TRUE(IsMagicianUiUrl(GURL("http://127.0.0.1:3002/"), ui_origin));
+  EXPECT_FALSE(IsMagicianUiUrl(GURL("http://127.0.0.1:4003/"), ui_origin));
+  // Only a loopback origin counts, as the browser accepts it.
+  EXPECT_FALSE(IsMagicianUiUrl(GURL("https://example.com/"),
+                               GURL("https://example.com")));
+  EXPECT_FALSE(IsMagicianUiUrl(GURL("http://127.0.0.1:4002/"), GURL()));
+}
+
+// Codex swap r1, I4: an override the browser rejects (and so falls back to
+// 3002 for) does not make its port a Magician page.
+TEST(MagicanUrlPolicyTest, RejectedUiOverridesAreIgnored) {
+  const GURL page("http://localhost:4002/side-panel");
+  for (const char* override_value :
+       {"http://localhost:4002/side-panel", "http://localhost:4002/?x=1",
+        "http://localhost:4002/#frag", "http://user:pw@localhost:4002/",
+        "http://[::1]:4002/", "ftp://localhost:4002/"}) {
+    EXPECT_FALSE(IsMagicianUiUrl(page, GURL(override_value))) << override_value;
+  }
+  // 3002 stays refused whatever the override.
+  EXPECT_TRUE(IsMagicianUiUrl(GURL("http://localhost:3002/"),
+                              GURL("http://localhost:4002/side-panel")));
+  // A valid override still counts.
+  EXPECT_TRUE(IsMagicianUiUrl(page, GURL("http://localhost:4002/")));
+}
+
 }  // namespace
 }  // namespace magican::automation

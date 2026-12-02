@@ -15,7 +15,8 @@ namespace magican::helpers {
 class CaptureUpload {
  public:
   CaptureUpload(scoped_refptr<DesktopDutyQueue> queue,
-                ScreenCaptureStager stage);
+                ScreenCaptureStager stage,
+                std::string lease);
   ~CaptureUpload();
 
   void OnChunk(const base::DictValue& payload);
@@ -23,7 +24,10 @@ class CaptureUpload {
  private:
   scoped_refptr<DesktopDutyQueue> queue_;
   ScreenCaptureStager stage_;
+  const std::string lease_;
+  base::TimeTicks expires_;
   std::string id_;
+  std::string completed_id_;
   std::string base64_;
   base::DictValue metadata_;
 };

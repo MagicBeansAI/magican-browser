@@ -38,6 +38,24 @@ TEST(MagicanMethodPolicyTest, CookieWipesAreDenied) {
             ClassifySessionMethod("Network.getAllCookies"));
 }
 
+// P1-menus: contract v1 addition.
+TEST(MagicanMethodPolicyTest, ContextualAssistIsBrowserLevel) {
+  EXPECT_EQ(BrowserLevelAction::kProbeContextualAssist,
+            ClassifyBrowserLevel("Magican.probeContextualAssist"));
+  EXPECT_EQ(BrowserLevelAction::kCaptureContextualAssistTab,
+            ClassifyBrowserLevel("Magican.captureContextualAssistTab"));
+  EXPECT_EQ(SessionAction::kDenied,
+            ClassifySessionMethod("Magican.probeContextualAssist"));
+}
+
+// P1-signals: contract v1.1 §14.
+TEST(MagicanMethodPolicyTest, WhatsAppRingIsBrowserLevel) {
+  EXPECT_EQ(BrowserLevelAction::kSetWhatsAppRing,
+            ClassifyBrowserLevel("Magican.setWhatsAppRing"));
+  EXPECT_EQ(SessionAction::kDenied,
+            ClassifySessionMethod("Magican.setWhatsAppRing"));
+}
+
 TEST(MagicanMethodPolicyTest, LaneGrantsAreBrowserLevel) {
   EXPECT_EQ(BrowserLevelAction::kGrantLane,
             ClassifyBrowserLevel("Magican.grantLane"));
@@ -84,6 +102,20 @@ TEST(MagicanMethodPolicyTest, AutomationOverrideIsDeniedOnSessions) {
 TEST(MagicanMethodPolicyTest, RendererCrashIsDenied) {
   EXPECT_EQ(SessionAction::kDenied, ClassifySessionMethod("Page.crash"));
   EXPECT_EQ(BrowserLevelAction::kDenied, ClassifyBrowserLevel("Page.crash"));
+}
+
+// A lane must not make a tab ignore the user's input.
+TEST(MagicanMethodPolicyTest, IgnoringInputIsDenied) {
+  EXPECT_EQ(SessionAction::kDenied,
+            ClassifySessionMethod("Input.setIgnoreInputEvents"));
+  EXPECT_EQ(SessionAction::kDenied,
+            ClassifySessionMethod("Overlay.setInspectMode"));
+  EXPECT_EQ(SessionAction::kDenied,
+            ClassifySessionMethod("Page.waitForDebugger"));
+  EXPECT_EQ(SessionAction::kDenied,
+            ClassifySessionMethod("Emulation.setCPUThrottlingRate"));
+  EXPECT_EQ(SessionAction::kDenied,
+            ClassifySessionMethod("Input.setInterceptDrags"));
 }
 
 TEST(MagicanMethodPolicyTest, BrowserMethodsAreDeniedOnSessions) {

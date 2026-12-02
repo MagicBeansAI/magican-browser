@@ -7,6 +7,8 @@
 
 #include <memory>
 
+#include "base/values.h"
+
 namespace magican::helpers {
 
 // Lives on the browser UI sequence and stops before ThreadPool shutdown.
@@ -14,6 +16,10 @@ class Supervisor {
  public:
   static std::unique_ptr<Supervisor> MaybeStart();
   virtual ~Supervisor() = default;
+
+  // UI-sequence surface for the trusted This Mac hotkey settings.
+  virtual base::DictValue GetGestureMapping() const = 0;
+  virtual void SetShortcutRecording(bool recording) = 0;
 
  protected:
   Supervisor() = default;

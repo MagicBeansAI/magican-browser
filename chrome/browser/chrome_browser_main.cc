@@ -246,6 +246,8 @@
 
 #if BUILDFLAG(IS_MAC)
 #include "chrome/browser/magican/credential/credential_service.h"
+#include "chrome/browser/magican/edge/edge_browser.h"
+#include "chrome/browser/magican/edge/edge_native_platform.h"
 #include "chrome/browser/magican/host/host_gateway_service.h"
 #include "chrome/browser/magican/settings/settings_service.h"
 #endif
@@ -1754,10 +1756,13 @@ void ChromeBrowserMainParts::PostBrowserStart() {
   // Settings document socket. Not the automation client: browser.sock stays
   // behind --magican-native-automation, and Tauri dials this one on every run.
   magican::settings::MaybeStartSettingsBridge();
-  // Credentialed fetch and TCC status. The host-gateway listener starts
-  // after this call.
   magican::credential::MaybeStartCredentialBridge();
   magican::host::MaybeStartHostGateway();
+  if (auto* profiles = browser_process_->profile_manager()) {
+    magican::edge::RegisterEdgeBrowserPlatform(
+        magican::edge::CreateNativeEdgeBrowserPlatform());
+    magican::edge::MaybeStartEdgeBrowser(*profiles);
+  }
 #endif
 
 #if BUILDFLAG(ENABLE_PROCESS_SINGLETON)

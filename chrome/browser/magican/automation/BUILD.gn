@@ -6,8 +6,8 @@
 # extension's CDP path. Policy: plans/work/out/C2-cdp-policy-spec.md.
 
 # Browser-independent pieces: framing, method and URL policy, lane
-# ownership, the protocol session. No //chrome/browser
-# deps, so unit tests build without a browser.
+# ownership, the protocol session. No browser implementation dependencies,
+# so unit tests build without a browser.
 source_set("core") {
   sources = [
     "automation_session.cc",
@@ -32,14 +32,18 @@ source_set("core") {
     "surface_title.h",
     "url_policy.cc",
     "url_policy.h",
+    "user_input.cc",
+    "user_input.h",
     "world_guard.cc",
     "world_guard.h",
   ]
   public_deps = [
     "//base",
+    "//chrome/browser/magican/common:contextual_assist_target",
     "//ui/gfx/geometry",
   ]
   deps = [
+    "//chrome/common:magican_ui_origin",
     "//content/public/common",
     "//crypto",
     "//net",
@@ -61,12 +65,14 @@ source_set("unit_tests") {
     "nul_framing_unittest.cc",
     "surface_title_unittest.cc",
     "url_policy_unittest.cc",
+    "user_input_unittest.cc",
     "world_guard_unittest.cc",
   ]
   deps = [
     ":core",
     "//base",
     "//base/test:test_support",
+    "//chrome/browser/magican/bind_ticket:unit_tests",
     "//testing/gmock",
     "//testing/gtest",
     # gfx::PrintTo for EXPECT_EQ on PointF and RectF.
@@ -103,12 +109,20 @@ source_set("automation") {
       "Security.framework",
     ]
   }
-  public_deps = [ ":core" ]
+  public_deps = [
+    ":core",
+
+    # browser_automation_host.h includes menus_bridge.h.
+    "//chrome/browser/magican/menus",
+  ]
   deps = [
     "//base",
     "//base/version_info",
     "//chrome/browser:browser_process",
     "//chrome/browser/lifetime:termination_notification",
+    "//chrome/browser/magican/bind_ticket",
+    "//chrome/browser/magican/overlay:lane_observer",
+    "//chrome/browser/magican/signals",
     "//chrome/browser/profiles:profile",
     "//chrome/browser/profiles:profile_manager",
     "//chrome/browser/ui/browser_window",
@@ -122,6 +136,7 @@ source_set("automation") {
     "//components/tab_groups",
     "//components/tabs:public",
     "//content/public/browser",
+    "//third_party/blink/public/common:headers",
     "//ui/base",
     "//ui/display",
     "//url",

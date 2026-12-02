@@ -278,7 +278,7 @@ class AutomationServer::Acceptor {
         continue;
       }
       if (!PeerIsOwner(client.get())) {
-        LOG(WARNING) << "magican automation: refused a peer of another uid";
+        LOG(WARNING) << "magican automation: method=peer_check code=uid_refused";
         continue;
       }
       // Lane authority B: only our own signed clients, unless the developer
@@ -322,8 +322,13 @@ class AutomationServer::Connection {
              base::TaskShutdownBehavior::CONTINUE_ON_SHUTDOWN})) {
     session_ = std::make_unique<AutomationSession>(
         host, std::move(peer),
-        base::BindRepeating(&Connection::SendToClient,
-                            weak_factory_.GetWeakPtr()),
+        // Not bound to the method itself: a WeakPtr receiver only binds
+        // methods that return void, and the session needs the result.
+        base::BindRepeating(
+            [](base::WeakPtr<Connection> connection, std::string message) {
+              return connection && connection->SendToClient(std::move(message));
+            },
+            weak_factory_.GetWeakPtr()),
         base::BindOnce(&Connection::CloseAfterPendingWrites,
                        weak_factory_.GetWeakPtr()));
   }
@@ -393,7 +398,7 @@ class AutomationServer::Connection {
       }
       if (result == NulFrameReader::Result::kOverflow) {
         // Contract §Framing: an oversize message closes the connection.
-        LOG(WARNING) << "magican automation: oversize message, closing";
+        LOG(WARNING) << "magican automation: method=frame code=oversize";
         break;
       }
     }
@@ -446,25 +451,28 @@ class AutomationServer::Connection {
                  base::BindOnce(&Connection::OnClosed, connection));
   }
 
-  void SendToClient(std::string message) {
+  // False when the frame was not queued for writing: the client stopped
+  // reading and the connection is closing.
+  bool SendToClient(std::string message) {
     std::string framed = FrameMessage(message);
     queued_bytes_ += framed.size();
     if (queued_bytes_ > kMaxQueuedOutboundBytes) {
       if (!overflowed_) {
         overflowed_ = true;
-        LOG(WARNING) << "magican automation: client is not reading, closing";
+        LOG(WARNING) << "magican automation: method=outbound code=queue_limit";
         // Posted: this runs inside the session, which closing destroys.
         base::SequencedTaskRunner::GetCurrentDefault()->PostTask(
             FROM_HERE,
             base::BindOnce(&Connection::OnClosed, weak_factory_.GetWeakPtr()));
       }
-      return;
+      return false;
     }
     writer_->PostTask(
         FROM_HERE,
         base::BindOnce(&Connection::Write, socket_, std::move(framed),
                        base::SequencedTaskRunner::GetCurrentDefault(),
                        weak_factory_.GetWeakPtr()));
+    return true;
   }
 
   void OnWritten(size_t bytes) {
@@ -490,6 +498,9 @@ class AutomationServer::Connection {
   // queued on the writer, or still coming back from content), then close.
   void OnReadEnded() {
     hello_timer_.Stop();
+    // A Magician that closed or crashed is no longer a control recipient,
+    // even while its replies drain (Codex fix round 1, I-1).
+    session_->OnClientReadEnded();
     drain_timer_.Start(FROM_HERE, kDrainAfterReadEnd,
                        base::BindOnce(&Connection::CloseAfterPendingWrites,
                                       base::Unretained(this)));
@@ -497,7 +508,7 @@ class AutomationServer::Connection {
 
   void OnHelloTimeout() {
     if (!session_->hello_done()) {
-      LOG(WARNING) << "magican automation: no hello, closing";
+      LOG(WARNING) << "magican automation: method=Magican.hello code=timeout";
       // Deletes `this`.
       OnClosed();
     }

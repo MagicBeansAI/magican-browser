@@ -191,7 +191,8 @@ TEST(MagicanLaneRegistryTest, BindingIsExclusive) {
 // Lane authority C: a granted lane admits only its token.
 TEST(MagicanLaneRegistryTest, GrantedLaneNeedsItsToken) {
   LaneRegistry registry;
-  EXPECT_EQ(LaneAdmission::kUngranted, registry.AdmitLane("a", nullptr));
+  // The token flip (P1 exit G2): an ungranted lane admits nobody.
+  EXPECT_EQ(LaneAdmission::kRefused, registry.AdmitLane("a", nullptr));
   const std::string token = registry.GrantLane("a");
   EXPECT_EQ(64u, token.size());
   // Idempotent: clients holding the first token keep working.
@@ -234,9 +235,7 @@ TEST(MagicanLaneRegistryTest, GrantsOutliveTheLanesTabs) {
 TEST(MagicanLaneRegistryTest, UnscopedGrantsAreSingleUseAndExpire) {
   LaneRegistry registry;
   const base::TimeTicks now = base::TimeTicks() + base::Hours(1);
-  EXPECT_FALSE(registry.unscoped_requires_token());
   const std::string token = registry.GrantUnscoped(now);
-  EXPECT_TRUE(registry.unscoped_requires_token());
   EXPECT_FALSE(registry.ConsumeUnscoped("nope", now));
   EXPECT_TRUE(registry.ConsumeUnscoped(token, now));
   EXPECT_FALSE(registry.ConsumeUnscoped(token, now));

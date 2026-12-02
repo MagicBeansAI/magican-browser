@@ -1,0 +1,219 @@
+// Copyright 2026 The Chromium Authors
+// Use of this source code is governed by a BSD-style license that can be
+// found in the LICENSE file.
+
+#include "chrome/browser/ui/views/side_panel/magican/magican_side_panel_coordinator.h"
+
+#include <optional>
+#include <string>
+
+#include "testing/gtest/include/gtest/gtest.h"
+#include "url/gurl.h"
+
+TEST(MagicanSidePanelCoordinatorTest, ResolveUiOriginAcceptsLoopbackHttpOnly) {
+  EXPECT_EQ(
+      MagicanSidePanelCoordinator::ResolveUiOrigin(""),
+      GURL("http://127.0.0.1:3002"));
+  EXPECT_EQ(
+      MagicanSidePanelCoordinator::ResolveUiOrigin("http://localhost:5173"),
+      GURL("http://localhost:5173"));
+  EXPECT_EQ(
+      MagicanSidePanelCoordinator::ResolveUiOrigin("https://127.0.0.1:3002"),
+      GURL("https://127.0.0.1:3002"));
+  EXPECT_EQ(
+      MagicanSidePanelCoordinator::ResolveUiOrigin("https://evil.example"),
+      GURL("http://127.0.0.1:3002"));
+  EXPECT_EQ(
+      MagicanSidePanelCoordinator::ResolveUiOrigin("http://user@127.0.0.1:3002"),
+      GURL("http://127.0.0.1:3002"));
+  EXPECT_EQ(
+      MagicanSidePanelCoordinator::ResolveUiOrigin("http://127.0.0.1:3002/path"),
+      GURL("http://127.0.0.1:3002"));
+}
+
+TEST(MagicanSidePanelCoordinatorTest, ConfinesNavigationsToUiOrigin) {
+  const GURL ui_origin("http://127.0.0.1:3002");
+
+  EXPECT_TRUE(MagicanSidePanelCoordinator::IsAllowedNavigationUrl(
+      ui_origin, GURL("http://127.0.0.1:3002/side-panel#tab=42")));
+  EXPECT_TRUE(MagicanSidePanelCoordinator::IsAllowedNavigationUrl(
+      ui_origin, GURL("http://127.0.0.1:3002/login?redirectTo=/side-panel")));
+  EXPECT_FALSE(MagicanSidePanelCoordinator::IsAllowedNavigationUrl(
+      ui_origin, GURL("https://example.com/")));
+  EXPECT_FALSE(MagicanSidePanelCoordinator::IsAllowedNavigationUrl(
+      ui_origin, GURL("http://localhost:3002/side-panel")));
+  EXPECT_FALSE(MagicanSidePanelCoordinator::IsAllowedNavigationUrl(
+      ui_origin, GURL("http://user@127.0.0.1:3002/side-panel")));
+  EXPECT_FALSE(MagicanSidePanelCoordinator::IsAllowedNavigationUrl(
+      ui_origin, GURL("chrome://settings")));
+  EXPECT_FALSE(MagicanSidePanelCoordinator::IsAllowedNavigationUrl(
+      ui_origin, GURL("javascript:alert(1)")));
+}
+
+TEST(MagicanSidePanelCoordinatorTest, FormatsStrictTabFragmentByEligibility) {
+  const GURL ui_origin("http://127.0.0.1:3002");
+
+  EXPECT_EQ(
+      MagicanSidePanelCoordinator::FormatTabFragment(
+          ui_origin, GURL("https://news.ycombinator.com/"),
+          GURL("https://news.ycombinator.com/"),
+          /*is_off_the_record=*/false, 42),
+      "tab=42");
+
+  // Incognito, invalid id, non-HTTP(S), and Magician UI origins yield empty "tab=".
+  EXPECT_EQ(
+      MagicanSidePanelCoordinator::FormatTabFragment(
+          ui_origin, GURL("https://news.ycombinator.com/"),
+          GURL("https://news.ycombinator.com/"),
+          /*is_off_the_record=*/true, 42),
+      "tab=");
+  EXPECT_EQ(
+      MagicanSidePanelCoordinator::FormatTabFragment(
+          ui_origin, GURL("https://news.ycombinator.com/"),
+          GURL("https://news.ycombinator.com/"),
+          /*is_off_the_record=*/false, 0),
+      "tab=");
+  EXPECT_EQ(
+      MagicanSidePanelCoordinator::FormatTabFragment(
+          ui_origin, GURL("chrome://settings"), GURL("chrome://settings"),
+          /*is_off_the_record=*/false, 42),
+      "tab=");
+  EXPECT_EQ(
+      MagicanSidePanelCoordinator::FormatTabFragment(
+          ui_origin, GURL("http://127.0.0.1:3002/chat"),
+          GURL("http://127.0.0.1:3002/chat"),
+          /*is_off_the_record=*/false, 42),
+      "tab=");
+  EXPECT_EQ(
+      MagicanSidePanelCoordinator::FormatTabFragment(
+          GURL("http://localhost:5173"), GURL("http://localhost:5173/work"),
+          GURL("http://localhost:5173/work"),
+          /*is_off_the_record=*/false, 42),
+      "tab=");
+  EXPECT_EQ(
+      MagicanSidePanelCoordinator::FormatTabFragment(
+          ui_origin, GURL("https://example.com/"),
+          GURL("http://127.0.0.1:3002/login"),
+          /*is_off_the_record=*/false, 42),
+      "tab=");
+}
+
+// C2 swap r2 (I1, I2): the push compares with what the panel committed,
+// or with the coordinator's push still in flight.
+TEST(MagicanSidePanelCoordinatorTest, PushesTheFragmentTheCommittedPageLacks) {
+  const GURL ui_origin("http://127.0.0.1:3002");
+  const GURL panel("http://127.0.0.1:3002/side-panel");
+
+  // After a login round trip the panel page committed without its hash.
+  EXPECT_EQ(GURL("http://127.0.0.1:3002/side-panel#tab=42"),
+            MagicanSidePanelCoordinator::FragmentPushTarget(
+                ui_origin, panel, std::nullopt, "tab=42"));
+  // A stale push committed after the user switched back: the committed ref
+  // is corrected.
+  EXPECT_EQ(GURL("http://127.0.0.1:3002/side-panel#tab=7"),
+            MagicanSidePanelCoordinator::FragmentPushTarget(
+                ui_origin, GURL("http://127.0.0.1:3002/side-panel#tab=9"),
+                std::nullopt, "tab=7"));
+  EXPECT_EQ(GURL("http://127.0.0.1:3002/side-panel/#tab="),
+            MagicanSidePanelCoordinator::FragmentPushTarget(
+                ui_origin, GURL("http://127.0.0.1:3002/side-panel/#tab=9"),
+                std::nullopt, "tab="));
+  // Already right: nothing to push.
+  EXPECT_FALSE(MagicanSidePanelCoordinator::FragmentPushTarget(
+      ui_origin, GURL("http://127.0.0.1:3002/side-panel#tab=42"), std::nullopt,
+      "tab=42"));
+  // Not the panel page, or not on the UI origin: never pushed.
+  EXPECT_FALSE(MagicanSidePanelCoordinator::FragmentPushTarget(
+      ui_origin, GURL("http://127.0.0.1:3002/login"), std::nullopt, "tab=42"));
+  EXPECT_FALSE(MagicanSidePanelCoordinator::FragmentPushTarget(
+      ui_origin, GURL("https://example.com/side-panel"), std::nullopt,
+      "tab=42"));
+}
+
+// swap-X3-p1panel-fixes I2: an identical push still in flight is not
+// restarted, and a newer fragment overtakes it at once.
+TEST(MagicanSidePanelCoordinatorTest, CoalescesWithThePushInFlight) {
+  const GURL ui_origin("http://127.0.0.1:3002");
+  const GURL panel("http://127.0.0.1:3002/side-panel#tab=9");
+
+  // Same as the push in flight: nothing, even though the committed ref is
+  // still the old one (an error page recovering, a title update).
+  EXPECT_FALSE(MagicanSidePanelCoordinator::FragmentPushTarget(
+      ui_origin, panel, "tab=42", "tab=42"));
+  // A newer active tab: pushed now, not after the stale push lands.
+  EXPECT_EQ(GURL("http://127.0.0.1:3002/side-panel#tab=7"),
+            MagicanSidePanelCoordinator::FragmentPushTarget(ui_origin, panel,
+                                                            "tab=42", "tab=7"));
+  // Switching back to the committed tab while another push is in flight
+  // (A -> B -> A): pushed, so the in-flight B is overtaken.
+  EXPECT_EQ(GURL("http://127.0.0.1:3002/side-panel#tab=9"),
+            MagicanSidePanelCoordinator::FragmentPushTarget(ui_origin, panel,
+                                                            "tab=42", "tab=9"));
+}
+
+// Contract v1 §4.6, amendment 7: the page asks for a bind ticket with #bind
+// on the panel page, and the fragment then carries it.
+TEST(MagicanSidePanelCoordinatorTest, RecognisesTheBindTicketRequest) {
+  const GURL ui_origin("http://127.0.0.1:3002");
+  const std::optional<MagicanSidePanelCoordinator::BindTicketRequest> request =
+      MagicanSidePanelCoordinator::ParseBindTicketRequest(
+          ui_origin,
+          GURL(
+              "http://127.0.0.1:3002/side-panel#bind=42&gen=7&nonce=a1b2c3d4"));
+  ASSERT_TRUE(request);
+  EXPECT_EQ(42, request->tab_id);
+  EXPECT_EQ(7u, request->generation);
+  EXPECT_EQ("a1b2c3d4", request->nonce);
+  EXPECT_TRUE(MagicanSidePanelCoordinator::ParseBindTicketRequest(
+      ui_origin,
+      GURL("http://127.0.0.1:3002/side-panel/#bind=7&gen=0&nonce=A_b-1234Z")));
+  for (const char* url : {
+           "http://127.0.0.1:3002/side-panel#bind",
+           "http://127.0.0.1:3002/side-panel#bind=42",
+           "http://127.0.0.1:3002/side-panel#bind=42&gen=",
+           "http://127.0.0.1:3002/side-panel#bind=42&gen=07",
+           "http://127.0.0.1:3002/side-panel#bind=42&gen=-1",
+           "http://127.0.0.1:3002/side-panel#bind=0&gen=3",
+           "http://127.0.0.1:3002/side-panel#bind=042&gen=3",
+           "http://127.0.0.1:3002/side-panel#bind=4x&gen=3",
+           "http://127.0.0.1:3002/side-panel#bind=99999999999&gen=3",
+           "http://127.0.0.1:3002/side-panel#bind=4&gen=3",
+           "http://127.0.0.1:3002/side-panel#bind=4&gen=3&nonce=short",
+           "http://127.0.0.1:3002/side-panel#bind=4&gen=3&nonce=has.dot1",
+           "http://127.0.0.1:3002/side-panel#bind=4&gen=3&nonce=abcdefgh&x=1",
+           "http://127.0.0.1:3002/side-panel#bind=4&nonce=abcdefgh&gen=3",
+           "http://127.0.0.1:3002/side-panel#bind=4&gen=3&x=1",
+           "http://127.0.0.1:3002/side-panel#tab=4&gen=3",
+           "http://127.0.0.1:3002/login#bind=4&gen=3",
+           "https://example.com/side-panel#bind=4&gen=3",
+       }) {
+    EXPECT_FALSE(MagicanSidePanelCoordinator::ParseBindTicketRequest(ui_origin,
+                                                                     GURL(url)))
+        << url;
+  }
+}
+
+// swap-X3-C2-bindticket-r1 re-check, Critical: the fragment carries the
+// document generation the page must echo.
+TEST(MagicanSidePanelCoordinatorTest, AppendsTheDocumentGenerationToATab) {
+  EXPECT_EQ("tab=42&gen=7",
+            MagicanSidePanelCoordinator::WithDocumentGeneration("tab=42", 7));
+  EXPECT_EQ("tab=",
+            MagicanSidePanelCoordinator::WithDocumentGeneration("tab=", 7));
+}
+
+// swap-X3-C2-bindticket-r1, Critical 2: the ticket reaches the page in a
+// postMessage, never in a URL.
+TEST(MagicanSidePanelCoordinatorTest, FormatsTheBindTicketMessage) {
+  EXPECT_EQ(R"({"nonce":"a1b2c3d4","tabId":42,)"
+            R"("ticket":"0123456789abcdef0123456789abcdef",)"
+            R"("type":"magican.bindTicket"})",
+            MagicanSidePanelCoordinator::BindTicketMessage(
+                42, "0123456789abcdef0123456789abcdef", "a1b2c3d4"));
+  // A denial echoes the nonce too.
+  EXPECT_EQ(R"({"nonce":"a1b2c3d4","tabId":0,"ticket":null,)"
+            R"("type":"magican.bindTicket"})",
+            MagicanSidePanelCoordinator::BindTicketMessage(42, "", "a1b2c3d4"));
+  EXPECT_EQ(R"({"tabId":0,"ticket":null,"type":"magican.bindTicket"})",
+            MagicanSidePanelCoordinator::BindTicketMessage(42, "", ""));
+}

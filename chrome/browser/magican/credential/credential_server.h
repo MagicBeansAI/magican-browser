@@ -6,6 +6,8 @@
 #define CHROME_BROWSER_MAGICAN_CREDENTIAL_CREDENTIAL_SERVER_H_
 
 #include <memory>
+#include <string>
+#include <vector>
 
 #include "base/files/file_path.h"
 #include "base/files/scoped_file.h"
@@ -15,21 +17,35 @@
 namespace magican::credential {
 
 // Same-uid unix socket. One request per connection: a length-prefixed JSON
-// frame and no trailing bytes. The peer's uid is checked before any byte is
-// read. There is no code-signature check, so Tauri can connect. Not the
-// settings socket and not the host-gateway listener. macOS only.
+// frame and no trailing bytes. Before any byte is read, the peer must be
+// this user and must pass the live audit-token signature check for
+// Magician, Desktop, or the desktop helper. An unsigned browser fails
+// closed. A refused peer is closed with no reply. There is no developer
+// escape. Not the settings socket and not the host-gateway listener.
+// macOS only.
+
+// Signing identifiers admitted on this socket. This is not lane Z's
+// automation list: `agent-browser` is absent.
+std::vector<std::string> AdmittedCredentialPeerIdentifiers();
+
+// Typed Apps operations have their own signed-peer gate. The native daemon
+// and Desktop may call them during coexistence. The helper stays outside it.
+std::vector<std::string> AdmittedAppsPeerIdentifiers();
 //
 // The accept loop waits on poll() of the listen socket and a wake pipe.
-// shutdown() on a listening socket does not unblock accept() on macOS, so
-// the destructor writes the pipe instead. The thread is joined on the pool,
-// not on the UI thread.
+// An authorize frame is handed to one worker so a Keychain dialog does
+// not stall fetch or status. shutdown() on a listening socket does not
+// unblock accept() on macOS, so the destructor writes the pipe instead.
+// The accept thread is joined on the pool, not on the UI thread. It
+// stops the authorize worker before it returns.
 class CredentialServer {
  public:
   static std::unique_ptr<CredentialServer> Start(
       const base::FilePath& socket_path,
       std::unique_ptr<SessionSource> sessions,
       std::unique_ptr<FetchTransport> transport,
-      std::unique_ptr<TccStatusSource> tcc);
+      std::unique_ptr<TccStatusSource> tcc,
+      AppsOwnerHandler apps_owner = {});
 
   CredentialServer(const CredentialServer&) = delete;
   CredentialServer& operator=(const CredentialServer&) = delete;

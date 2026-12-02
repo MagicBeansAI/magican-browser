@@ -13,6 +13,7 @@
 #include "base/strings/string_number_conversions.h"
 #include "base/strings/string_split.h"
 #include "base/strings/string_util.h"
+#include "chrome/browser/magican/helpers/host_speech_protocol.h"
 #include "crypto/secure_util.h"
 
 namespace magican::host {
@@ -26,13 +27,14 @@ bool IsTokenCharacter(char ch) {
          std::string_view("!#$%&'*+-.^`_|~").find(ch) != std::string_view::npos;
 }
 
-size_t BodyCeiling(std::string_view path) {
+size_t BodyCeiling(std::string_view method, std::string_view path) {
   if (path.starts_with("/host/apps/macos/") ||
       path.starts_with("/host/apps/android/")) {
     return 256 * 1024;
   }
-  if (path == "/host/speech/transcribe" || path == "/host/speech/synthesize") {
-    return 40 * 1024 * 1024;
+  if (method == "POST" && (path == "/host/speech/transcribe" ||
+                           path == "/host/speech/synthesize")) {
+    return helpers::kMaxHostSpeechRequestBytes;
   }
   return 512 * 1024;
 }
@@ -114,7 +116,8 @@ base::expected<GatewayRequestHead, RequestFrameError> ParseGatewayRequestHead(
       if (content_length || value.empty() ||
           !std::ranges::all_of(value,
                                [](char c) { return base::IsAsciiDigit(c); }) ||
-          !base::StringToSizeT(value, &parsed) || parsed > BodyCeiling(path)) {
+          !base::StringToSizeT(value, &parsed) ||
+          parsed > BodyCeiling(head.method, path)) {
         return invalid;
       }
       content_length = parsed;

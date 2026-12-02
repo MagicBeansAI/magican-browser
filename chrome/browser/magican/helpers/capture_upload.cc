@@ -17,6 +17,7 @@ namespace {
 
 void Complete(scoped_refptr<DesktopDutyQueue> queue,
               std::string id,
+              std::string lease,
               ScreenCaptureStager stage,
               base::DictValue metadata,
               std::string encoded) {
@@ -31,6 +32,7 @@ void Complete(scoped_refptr<DesktopDutyQueue> queue,
   }
   base::DictValue payload;
   payload.Set("capture_id", std::move(id));
+  payload.Set("lease", std::move(lease));
   if (staged) {
     payload.Set("capture", std::move(*staged));
   }
@@ -43,13 +45,20 @@ void Complete(scoped_refptr<DesktopDutyQueue> queue,
 }  // namespace
 
 CaptureUpload::CaptureUpload(scoped_refptr<DesktopDutyQueue> queue,
-                             ScreenCaptureStager stage)
-    : queue_(std::move(queue)), stage_(std::move(stage)) {}
+                             ScreenCaptureStager stage,
+                             std::string lease)
+    : queue_(std::move(queue)),
+      stage_(std::move(stage)),
+      lease_(std::move(lease)) {}
 
 CaptureUpload::~CaptureUpload() = default;
 
 void CaptureUpload::OnChunk(const base::DictValue& payload) {
   if (!queue_ || !stage_) {
+    return;
+  }
+  const auto* lease = payload.FindString("lease");
+  if (!lease || lease_.empty() || *lease != lease_) {
     return;
   }
   const auto* id = payload.FindString("capture_id");
@@ -62,12 +71,22 @@ void CaptureUpload::OnChunk(const base::DictValue& payload) {
     return;
   }
 
+  const auto now = base::TimeTicks::Now();
+  if (!id_.empty() && now >= expires_) {
+    id_.clear();
+    base64_.clear();
+    metadata_.clear();
+  }
   if (*offset == 0) {
+    if (!id_.empty() || *id == completed_id_) {
+      return;
+    }
     const auto* metadata = payload.FindDict("metadata");
     if (!metadata) {
       return;
     }
     id_ = *id;
+    expires_ = now + base::Seconds(5);
     base64_.clear();
     metadata_ = metadata->Clone();
   }
@@ -81,12 +100,13 @@ void CaptureUpload::OnChunk(const base::DictValue& payload) {
     return;
   }
 
+  completed_id_ = id_;
   // The engine round trip must not hold up helper heartbeats and voice.
   base::ThreadPool::PostTask(
       FROM_HERE,
       {base::MayBlock(), base::WithBaseSyncPrimitives(),
        base::TaskShutdownBehavior::SKIP_ON_SHUTDOWN},
-      base::BindOnce(&Complete, queue_, std::exchange(id_, {}), stage_,
+      base::BindOnce(&Complete, queue_, std::exchange(id_, {}), lease_, stage_,
                      std::exchange(metadata_, {}), std::exchange(base64_, {})));
 }
 

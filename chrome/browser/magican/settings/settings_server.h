@@ -6,12 +6,18 @@
 #define CHROME_BROWSER_MAGICAN_SETTINGS_SETTINGS_SERVER_H_
 
 #include <memory>
+#include <string>
+#include <string_view>
 
 #include "base/files/file_path.h"
 #include "base/files/scoped_file.h"
 #include "base/threading/thread.h"
 
 namespace magican::settings {
+
+// Blocking Band 1 transaction shared by the listener and trusted WebUI.
+std::string HandleSettingsServiceRequest(const base::FilePath& config_path,
+                                         std::string_view payload);
 
 // Same-uid unix socket for the settings document. One request per connection:
 // a length-prefixed JSON frame and no trailing bytes. The peer's uid is

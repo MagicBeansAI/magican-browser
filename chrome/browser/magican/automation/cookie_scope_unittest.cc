@@ -294,7 +294,8 @@ TEST(MagicanCookieScopeTest, CrossSiteLoadsAndWorkersAreDenied) {
         "ServiceWorker.unregister", "ServiceWorker.deliverPushMessage",
         "BackgroundService.startObserving", "FedCm.enable",
         "FedCm.selectAccount", "Debugger.evaluateOnCallFrame",
-        "HeapProfiler.takeHeapSnapshot", "Memory.simulatePressureNotification",
+        "HeapProfiler.takeHeapSnapshot", "Profiler.enable", "Profiler.start",
+        "Profiler.takePreciseCoverage", "Memory.simulatePressureNotification",
         "DOMDebugger.getEventListeners", "Runtime.compileScript",
         "Runtime.runScript", "Runtime.globalLexicalScopeNames"}) {
     CookieMethodDecision decision =

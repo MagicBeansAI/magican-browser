@@ -7,7 +7,11 @@
 #include <cmath>
 #include <utility>
 
+#include "base/functional/bind.h"
+#include "base/notreached.h"
 #include "base/numerics/safe_conversions.h"
+#include "base/task/single_thread_task_runner.h"
+#include "base/time/time.h"
 
 namespace magican::automation {
 
@@ -57,6 +61,47 @@ LaneCommand::LaneCommand(LaneCommand&&) = default;
 LaneCommand& LaneCommand::operator=(LaneCommand&&) = default;
 LaneCommand::~LaneCommand() = default;
 
+std::string_view ExecutionControlActionName(ExecutionControlAction action) {
+  switch (action) {
+    case ExecutionControlAction::kStop:
+      return "stop";
+    case ExecutionControlAction::kCancel:
+      return "cancel";
+    case ExecutionControlAction::kResume:
+      return "resume";
+    case ExecutionControlAction::kDone:
+      return "done";
+    case ExecutionControlAction::kKeepTrying:
+      return "keep_trying";
+  }
+  NOTREACHED();
+}
+
+std::optional<ExecutionControlAction> ParseExecutionControlAction(
+    std::string_view name) {
+  for (ExecutionControlAction action :
+       {ExecutionControlAction::kStop, ExecutionControlAction::kCancel,
+        ExecutionControlAction::kResume, ExecutionControlAction::kDone,
+        ExecutionControlAction::kKeepTrying}) {
+    if (ExecutionControlActionName(action) == name) {
+      return action;
+    }
+  }
+  return std::nullopt;
+}
+
+base::DictValue ExecutionControlParams(std::string_view request_id,
+                                       std::string_view lane,
+                                       std::string_view execution_id,
+                                       ExecutionControlAction action) {
+  base::DictValue params;
+  params.Set("requestId", request_id);
+  params.Set("lane", lane);
+  params.Set("executionId", execution_id);
+  params.Set("action", ExecutionControlActionName(action));
+  return params;
+}
+
 std::optional<LaneRunStatus> ParseLaneRunStatus(std::string_view status) {
   if (status == "running") {
     return LaneRunStatus::kRunning;
@@ -80,6 +125,23 @@ std::optional<LaneRunStatus> ParseLaneRunStatus(std::string_view status) {
 }
 
 void FillCommandDetails(const base::DictValue& params, LaneCommand& command) {
+  if (const std::string* type = params.FindString("type")) {
+    if (command.method == "Input.dispatchMouseEvent") {
+      if (*type == "mouseMoved") {
+        command.pointer_event = params.FindInt("buttons").value_or(0) != 0
+                                    ? LanePointerEvent::kDrag
+                                    : LanePointerEvent::kMove;
+      } else if (*type == "mousePressed") {
+        command.pointer_event = LanePointerEvent::kPress;
+      } else if (*type == "mouseReleased") {
+        command.pointer_event = LanePointerEvent::kRelease;
+      } else if (*type == "mouseWheel") {
+        command.pointer_event = LanePointerEvent::kWheel;
+      }
+    } else if (command.method == "Input.dispatchKeyEvent") {
+      command.key_release = *type == "keyUp";
+    }
+  }
   std::optional<double> x = FiniteNumber(params, "x");
   std::optional<double> y = FiniteNumber(params, "y");
   if (x && y) {
@@ -145,23 +207,43 @@ void LaneObservers::ClearStatus(const std::string& lane) {
 }
 
 void LaneObservers::SetTraceSink(const std::string& lane, LaneTraceSink* sink) {
-  LaneTraceSink* earlier = nullptr;
   if (auto it = trace_sinks_.find(lane); it != trace_sinks_.end()) {
-    earlier = it->second;
+    if (it->second == sink) {
+      return;
+    }
+    EndTrace(lane, /*end_marker=*/false);
   }
+  trace_epochs_.insert_or_assign(lane, next_trace_epoch_++);
   trace_sinks_.insert_or_assign(lane, sink);
-  if (earlier && earlier != sink) {
-    earlier->EndTrace(lane, /*end_marker=*/false);
-  }
 }
 
 void LaneObservers::RemoveTraceSink(LaneTraceSink* sink) {
-  std::erase_if(trace_sinks_,
-                [sink](const auto& entry) { return entry.second == sink; });
+  for (auto it = trace_sinks_.begin(); it != trace_sinks_.end();) {
+    if (it->second == sink) {
+      const std::string lane = it->first;
+      deferred_trace_ends_.erase(lane);
+      pending_trace_bodies_.erase(lane);
+      trace_epochs_.erase(lane);
+      it = trace_sinks_.erase(it);
+      trace_stopped_.Notify(lane);
+    } else {
+      ++it;
+    }
+  }
+}
+
+base::CallbackListSubscription LaneObservers::RegisterTraceStoppedCallback(
+    base::RepeatingCallback<void(const std::string&)> callback) {
+  return trace_stopped_.Add(std::move(callback));
 }
 
 bool LaneObservers::IsObserved(const std::string& lane) const {
   return trace_sinks_.contains(lane);
+}
+
+uint64_t LaneObservers::CurrentTraceEpoch(const std::string& lane) const {
+  auto it = trace_epochs_.find(lane);
+  return it == trace_epochs_.end() ? 0 : it->second;
 }
 
 void LaneObservers::SendTraceFrame(const std::string& lane,
@@ -177,12 +259,96 @@ void LaneObservers::EndTrace(const std::string& lane, bool end_marker) {
   if (it == trace_sinks_.end()) {
     return;
   }
+  const auto body_count = pending_trace_bodies_.find(lane);
+  if (end_marker && body_count != pending_trace_bodies_.end() &&
+      body_count->second > 0) {
+    PendingTraceEnd pending;
+    pending.trace_epoch = trace_epochs_[lane];
+    pending.timer = std::make_unique<base::OneShotTimer>();
+    pending.timer->Start(
+        FROM_HERE, base::Milliseconds(600),
+        base::BindOnce(&LaneObservers::OnTraceBodyDeadline,
+                       weak_factory_.GetWeakPtr(), lane, pending.trace_epoch));
+    deferred_trace_ends_.insert_or_assign(lane, std::move(pending));
+    return;
+  }
+  deferred_trace_ends_.erase(lane);
+  pending_trace_bodies_.erase(lane);
   // Out of the map first: the sink closes, and a lane is observed at most
   // once.
   LaneTraceSink* sink = it->second;
   const std::string ended = lane;
   trace_sinks_.erase(it);
+  trace_epochs_.erase(lane);
+  trace_stopped_.Notify(ended);
   sink->EndTrace(ended, end_marker);
+}
+
+uint64_t LaneObservers::BeginTraceBody(const std::string& lane) {
+  if (trace_sinks_.contains(lane) && !deferred_trace_ends_.contains(lane)) {
+    ++pending_trace_bodies_[lane];
+    return trace_epochs_[lane];
+  }
+  return 0;
+}
+
+void LaneObservers::CompleteTraceBody(const std::string& lane,
+                                      uint64_t trace_epoch) {
+  auto current = trace_epochs_.find(lane);
+  if (trace_epoch == 0 || current == trace_epochs_.end() ||
+      current->second != trace_epoch) {
+    return;
+  }
+  auto it = pending_trace_bodies_.find(lane);
+  if (it == pending_trace_bodies_.end()) {
+    return;
+  }
+  if (it->second > 0) {
+    --it->second;
+  }
+  if (it->second == 0) {
+    pending_trace_bodies_.erase(it);
+    FinishDeferredTraceEnd(lane, trace_epoch);
+  }
+}
+
+void LaneObservers::SendTraceFrameForEpoch(const std::string& lane,
+                                           uint64_t trace_epoch,
+                                           std::string_view method,
+                                           base::DictValue params) {
+  auto current = trace_epochs_.find(lane);
+  if (trace_epoch != 0 && current != trace_epochs_.end() &&
+      current->second == trace_epoch) {
+    SendTraceFrame(lane, method, std::move(params));
+  }
+}
+
+void LaneObservers::FinishDeferredTraceEnd(const std::string& lane,
+                                           uint64_t trace_epoch) {
+  auto pending = deferred_trace_ends_.find(lane);
+  auto current_epoch = trace_epochs_.find(lane);
+  if (pending == deferred_trace_ends_.end() ||
+      pending->second.trace_epoch != trace_epoch ||
+      current_epoch == trace_epochs_.end() ||
+      current_epoch->second != trace_epoch) {
+    return;
+  }
+  if (pending->second.timer) {
+    pending->second.timer->Stop();
+  }
+  pending_trace_bodies_.erase(lane);
+  EndTrace(lane, /*end_marker=*/true);
+}
+
+void LaneObservers::OnTraceBodyDeadline(const std::string& lane,
+                                        uint64_t trace_epoch) {
+  FinishDeferredTraceEnd(lane, trace_epoch);
+}
+
+void LaneObservers::NotifyLaneRevoked(const std::string& lane) {
+  for (auto& observer : status_observers_) {
+    observer.OnLaneRevoked(lane);
+  }
 }
 
 void LaneObservers::NotifyConnectionsChanged(const std::string& lane,

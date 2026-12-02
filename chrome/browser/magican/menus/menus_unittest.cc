@@ -1,0 +1,272 @@
+// Copyright 2026 The Chromium Authors
+// Use of this source code is governed by a BSD-style license that can be
+// found in the LICENSE file.
+
+#include <optional>
+#include <string>
+#include <vector>
+
+#include "base/values.h"
+#include "chrome/browser/magican/menus/assist_payloads.h"
+#include "chrome/browser/magican/menus/contextual_assist_dom.h"
+#include "chrome/browser/magican/menus/host_gateway_client.h"
+#include "content/public/browser/context_menu_params.h"
+#include "extensions/buildflags/buildflags.h"
+#include "testing/gtest/include/gtest/gtest.h"
+#include "third_party/blink/public/mojom/context_menu/context_menu.mojom.h"
+#include "url/gurl.h"
+
+namespace magican::menus {
+namespace {
+
+content::ContextMenuParams PageParams(const char* frame_url) {
+  content::ContextMenuParams params;
+  params.page_url = GURL(frame_url);
+  params.frame_url = GURL(frame_url);
+  params.media_type = blink::mojom::ContextMenuDataMediaType::kNone;
+  params.is_editable = false;
+  return params;
+}
+
+MenuClick Click() {
+  MenuClick click;
+  click.page_url = GURL("https://example.com/a");
+  click.tab_url = GURL("https://example.com/a");
+  click.tab_title = u"Example";
+  click.tab_id = 7;
+  click.window_id = 3;
+  click.anchor_x = 640.5;
+  click.anchor_y = 400.0;
+  return click;
+}
+
+const std::string* Str(const base::DictValue& dict, const char* key) {
+  return dict.FindString(key);
+}
+
+TEST(MagicanMenusTest, AskItemShowsForSelectionOrEditable) {
+  content::ContextMenuParams params = PageParams("https://example.com/");
+  EXPECT_FALSE(ShowsAskItem(params));
+  params.selection_text = u"hi";
+  EXPECT_TRUE(ShowsAskItem(params));
+  params.selection_text.clear();
+  params.is_editable = true;
+  EXPECT_TRUE(ShowsAskItem(params));
+}
+
+TEST(MagicanMenusTest, PageItemOnlyWhenNothingMoreSpecific) {
+  EXPECT_TRUE(ShowsAskPageItem(PageParams("https://example.com/")));
+  EXPECT_TRUE(ShowsAskPageItem(PageParams("file:///tmp/report.html")));
+  EXPECT_FALSE(ShowsAskPageItem(PageParams("chrome://newtab/")));
+
+  content::ContextMenuParams link = PageParams("https://example.com/");
+  link.link_url = GURL("https://example.com/b");
+  EXPECT_FALSE(ShowsAskPageItem(link));
+
+  content::ContextMenuParams image = PageParams("https://example.com/");
+  image.media_type = blink::mojom::ContextMenuDataMediaType::kImage;
+  EXPECT_FALSE(ShowsAskPageItem(image));
+
+  content::ContextMenuParams selection = PageParams("https://example.com/");
+  selection.selection_text = u"x";
+  EXPECT_FALSE(ShowsAskPageItem(selection));
+  EXPECT_TRUE(ShowsNotesItem(selection));
+}
+
+TEST(MagicanMenusTest, AskPayloadFromMenuSelection) {
+  MenuClick click = Click();
+  click.selection_text = u"  hello world \n";
+  std::optional<base::DictValue> payload = BuildAskPayload(click, nullptr);
+  ASSERT_TRUE(payload);
+  EXPECT_EQ(*Str(*payload, "source"), "chrome_context_menu");
+  EXPECT_EQ(*Str(*payload, "state"), "selection");
+  EXPECT_EQ(*Str(*payload, "app"), "Google Chrome");
+  EXPECT_EQ(*Str(*payload, "windowTitle"), "Example");
+  EXPECT_EQ(*Str(*payload, "url"), "https://example.com/a");
+  EXPECT_TRUE(payload->Find("frameUrl")->is_none());
+  EXPECT_EQ(payload->FindBool("editable"), false);
+  EXPECT_EQ(payload->FindBool("hasSelection"), true);
+  EXPECT_EQ(payload->FindInt("selectedTextLength"), 11);
+  EXPECT_EQ(payload->FindInt("tabId"), 7);
+  EXPECT_EQ(payload->FindInt("windowId"), 3);
+  EXPECT_EQ(payload->FindDouble("anchorX"), 640.5);
+  EXPECT_EQ(*Str(*payload, "contextText"), "hello world");
+}
+
+TEST(MagicanMenusTest, AskPayloadDraftFromField) {
+  MenuClick click = Click();
+  click.editable = true;
+  base::DictValue context;
+  context.Set("ok", true);
+  context.Set("contextText", "draft text");
+  context.Set("hasSelection", false);
+  std::optional<base::DictValue> payload = BuildAskPayload(click, &context);
+  ASSERT_TRUE(payload);
+  EXPECT_EQ(*Str(*payload, "state"), "draft");
+  EXPECT_EQ(*Str(*payload, "contextText"), "draft text");
+  EXPECT_EQ(payload->FindBool("hasSelection"), false);
+  EXPECT_EQ(payload->FindInt("selectedTextLength"), 0);
+}
+
+TEST(MagicanMenusTest, AskPayloadEmptyFieldHasNoContextText) {
+  MenuClick click = Click();
+  click.editable = true;
+  std::optional<base::DictValue> payload = BuildAskPayload(click, nullptr);
+  ASSERT_TRUE(payload);
+  EXPECT_EQ(*Str(*payload, "state"), "empty-context");
+  EXPECT_FALSE(payload->Find("contextText"));
+}
+
+TEST(MagicanMenusTest, AskRefusesSecureFieldAndNoState) {
+  MenuClick click = Click();
+  click.editable = true;
+  base::DictValue secure;
+  secure.Set("ok", true);
+  secure.Set("secure", true);
+  EXPECT_FALSE(BuildAskPayload(click, &secure));
+
+  MenuClick nothing = Click();
+  EXPECT_FALSE(BuildAskPayload(nothing, nullptr));
+}
+
+TEST(MagicanMenusTest, AskSelectionInFieldFromPageContext) {
+  MenuClick click = Click();
+  click.editable = true;
+  base::DictValue context;
+  context.Set("ok", true);
+  context.Set("hasSelection", true);
+  context.Set("contextText", "picked");
+  context.Set("selectedTextLength", 6);
+  std::optional<base::DictValue> payload = BuildAskPayload(click, &context);
+  ASSERT_TRUE(payload);
+  EXPECT_EQ(*Str(*payload, "state"), "selection-field");
+  EXPECT_EQ(payload->FindInt("selectedTextLength"), 6);
+}
+
+TEST(MagicanMenusTest, PagePayload) {
+  std::optional<base::DictValue> payload = BuildAskPagePayload(Click());
+  ASSERT_TRUE(payload);
+  EXPECT_EQ(*Str(*payload, "state"), "page-context");
+  EXPECT_EQ(*Str(*payload, "url"), "https://example.com/a");
+  EXPECT_FALSE(payload->Find("frameUrl"));
+  EXPECT_FALSE(payload->Find("contextText"));
+
+  MenuClick internal = Click();
+  internal.page_url = GURL("chrome://settings/");
+  EXPECT_FALSE(BuildAskPagePayload(internal));
+
+  MenuClick no_anchor = Click();
+  no_anchor.anchor_x.reset();
+  std::optional<base::DictValue> without = BuildAskPagePayload(no_anchor);
+  ASSERT_TRUE(without);
+  EXPECT_FALSE(without->Find("anchorX"));
+  EXPECT_FALSE(without->Find("anchorY"));
+}
+
+TEST(MagicanMenusTest, NotesPayloadMatchesTheExtension) {
+  MenuClick click = Click();
+  click.selection_text = u"\tkeep this ";
+  std::optional<base::DictValue> payload =
+      BuildNotesPayload(click, "8a4f3c2e-0000-4000-8000-000000000001");
+  ASSERT_TRUE(payload);
+  EXPECT_EQ(payload->size(), 5u);
+  EXPECT_EQ(*Str(*payload, "text"), "keep this");
+  EXPECT_EQ(*Str(*payload, "source_url"), "https://example.com/a");
+  EXPECT_EQ(*Str(*payload, "source_title"), "Example");
+  EXPECT_EQ(*Str(*payload, "source_app"), "Google Chrome");
+  EXPECT_EQ(*Str(*payload, "capture_id"),
+            "8a4f3c2e-0000-4000-8000-000000000001");
+
+  MenuClick blank = Click();
+  blank.selection_text = u"   ";
+  EXPECT_FALSE(BuildNotesPayload(blank, "id"));
+}
+
+TEST(MagicanMenusTest, TrimsAsJavaScriptDoes) {
+  MenuClick click = Click();
+  // U+FEFF is trimmed by String.prototype.trim(); U+0085 is not.
+  click.selection_text = u"\uFEFF\u3000a b\u2028";
+  std::optional<base::DictValue> notes = BuildNotesPayload(click, "id");
+  ASSERT_TRUE(notes);
+  EXPECT_EQ(*Str(*notes, "text"), "a b");
+
+  click.selection_text = u"\u0085x\u0085";
+  notes = BuildNotesPayload(click, "id");
+  ASSERT_TRUE(notes);
+  EXPECT_EQ(*Str(*notes, "text"), "\u0085x\u0085");
+}
+
+TEST(MagicanMenusTest, ProbeRankingMatchesTheExtension) {
+  base::DictValue ineligible;
+  ineligible.Set("eligible", false);
+  base::DictValue draft;
+  draft.Set("eligible", true);
+  draft.Set("state", "draft");
+  base::DictValue selection;
+  selection.Set("eligible", true);
+  selection.Set("state", "selection");
+  base::DictValue field;
+  field.Set("eligible", true);
+  field.Set("state", "selection-field");
+  EXPECT_EQ(ProbeRank(ineligible), 0);
+  EXPECT_EQ(ProbeRank(draft), 20);
+  EXPECT_EQ(ProbeRank(selection), 35);
+  EXPECT_EQ(ProbeRank(field), 40);
+
+  std::vector<base::DictValue> answers;
+  answers.push_back(draft.Clone());
+  answers.push_back(selection.Clone());
+  answers.push_back(selection.Clone());
+  answers[1].Set("frameId", 1);
+  answers[2].Set("frameId", 2);
+  const base::DictValue* best = BestProbe(answers);
+  ASSERT_TRUE(best);
+  EXPECT_EQ(best->FindInt("frameId"), 1);
+  EXPECT_FALSE(BestProbe({}));
+}
+
+TEST(MagicanMenusTest, IneligibleReasons) {
+  EXPECT_EQ(SummarizeIneligible({}), "content_script_unavailable");
+  std::vector<base::DictValue> answers;
+  base::DictValue none;
+  none.Set("ok", true);
+  none.Set("reason", "none");
+  answers.push_back(none.Clone());
+  EXPECT_EQ(SummarizeIneligible(answers), "no_eligible_dom_context");
+  base::DictValue secure;
+  secure.Set("ok", true);
+  secure.Set("reason", "secure_field");
+  answers.push_back(secure.Clone());
+  EXPECT_EQ(SummarizeIneligible(answers), "secure_field");
+}
+
+TEST(MagicanMenusTest, ScriptableUrls) {
+  EXPECT_TRUE(IsScriptableUrl(GURL("https://example.com/")));
+  EXPECT_TRUE(IsScriptableUrl(GURL("http://127.0.0.1:3002/")));
+  EXPECT_TRUE(IsScriptableUrl(GURL("file:///tmp/a.html")));
+  EXPECT_FALSE(IsScriptableUrl(GURL("chrome://settings/")));
+  EXPECT_FALSE(IsScriptableUrl(GURL("about:blank")));
+}
+
+#if BUILDFLAG(ENABLE_EXTENSIONS)
+TEST(MagicanMenusTest, WebstorePagesAreOffLimits) {
+  EXPECT_TRUE(IsWebstorePage(GURL("https://chromewebstore.google.com/")));
+  EXPECT_TRUE(
+      IsWebstorePage(GURL("https://chromewebstore.google.com/detail/abc")));
+  EXPECT_FALSE(IsWebstorePage(GURL("https://example.com/")));
+}
+#endif
+
+TEST(MagicanMenusTest, HostTokenParsing) {
+  const std::string token(64, 'a');
+  EXPECT_EQ(ParseHostToken(token + "\n"), token);
+  EXPECT_EQ(ParseHostToken("  abc-DEF_123  "), "abc-DEF_123");
+  EXPECT_FALSE(ParseHostToken(""));
+  EXPECT_FALSE(ParseHostToken("   \n"));
+  EXPECT_FALSE(ParseHostToken("abc\r\nx-evil: 1"));
+  EXPECT_FALSE(ParseHostToken("abc def"));
+  EXPECT_FALSE(ParseHostToken(std::string(257, 'a')));
+}
+
+}  // namespace
+}  // namespace magican::menus

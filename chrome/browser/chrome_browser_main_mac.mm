@@ -31,6 +31,8 @@
 #include "chrome/browser/mac/install_from_dmg.h"
 #include "chrome/browser/mac/metrics.h"
 #include "chrome/browser/magican/helpers/supervisor.h"
+#include "chrome/browser/magican/helpers/voice_transport_mac.h"
+#include "chrome/browser/profiles/profile.h"
 #include "chrome/browser/ui/cocoa/main_menu_builder.h"
 #include "chrome/browser/ui/cocoa/renderer_context_menu/chrome_swizzle_services_menu_updater.h"
 #include "chrome/browser/updater/updater.h"
@@ -181,7 +183,8 @@ void ChromeBrowserMainPartsMac::PostProfileInit(Profile* profile,
                                                 bool is_initial_profile) {
   ChromeBrowserMainPartsPosix::PostProfileInit(profile, is_initial_profile);
 #if !BUILDFLAG(GOOGLE_CHROME_BRANDING)
-  if (is_initial_profile) {
+  if (is_initial_profile && profile->IsRegularProfile()) {
+    magican::helpers::RegisterMacBrowserVoiceTransport();
     helper_supervisor_ = magican::helpers::Supervisor::MaybeStart();
   }
 #endif

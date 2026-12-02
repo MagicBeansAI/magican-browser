@@ -18,6 +18,7 @@
 #include "base/files/scoped_temp_dir.h"
 #include "base/functional/bind.h"
 #include "base/functional/callback_helpers.h"
+#include "base/logging.h"
 #include "base/memory/raw_ptr.h"
 #include "base/path_service.h"
 #include "base/run_loop.h"
@@ -28,6 +29,7 @@
 #include "base/task/single_thread_task_runner.h"
 #include "base/task/thread_pool/thread_pool_instance.h"
 #include "base/test/metrics/histogram_tester.h"
+#include "base/test/mock_log.h"
 #include "base/test/run_until.h"
 #include "base/test/scoped_feature_list.h"
 #include "base/threading/thread_restrictions.h"
@@ -99,6 +101,7 @@
 #include "net/base/filename_util.h"
 #include "net/dns/mock_host_resolver.h"
 #include "net/test/embedded_test_server/embedded_test_server.h"
+#include "testing/gmock/include/gmock/gmock.h"
 #include "third_party/blink/public/common/features.h"
 #include "ui/base/page_transition_types.h"
 #include "ui/base/window_open_disposition.h"
@@ -193,6 +196,31 @@ class ProfileDestructionWaiter {
   SendOpenUrlToAppController(g_open_shortcut_url);
 }
 
+@end
+
+// Magican: Exercise a missing Desktop handler without asking Launch Services.
+@interface MagicanDesktopWorkspaceFailure : NSObject
+- (void)openURL:(NSURL*)url
+        configuration:(NSWorkspaceOpenConfiguration*)configuration
+    completionHandler:(void (^)(NSRunningApplication*, NSError*))completion;
+@end
+
+@implementation MagicanDesktopWorkspaceFailure
+- (void)openURL:(NSURL*)url
+        configuration:(NSWorkspaceOpenConfiguration*)configuration
+    completionHandler:(void (^)(NSRunningApplication*, NSError*))completion {
+  EXPECT_EQ("magican-desktop://connect?kind=desktop&id=example&secret=example",
+            base::SysNSStringToUTF8(url.absoluteString));
+  EXPECT_TRUE(configuration);
+  ASSERT_TRUE(completion);
+  completion(nil,
+             [NSError errorWithDomain:NSCocoaErrorDomain
+                                 code:NSFileNoSuchFileError
+                             userInfo:@{
+                               NSURLErrorKey : url,
+                               NSLocalizedDescriptionKey : url.absoluteString
+                             }]);
+}
 @end
 
 @interface AppController (ConfirmQuitPanelTesting)
@@ -298,6 +326,36 @@ size_t CountVisibleWindows() {
 // windows.
 size_t ExpectedWindowCountForBrowserCount(size_t browsers) {
   return browsers;
+}
+
+// Magican: Failed OS-delivered Desktop links leave browser tabs alone.
+IN_PROC_BROWSER_TEST_F(AppControllerBrowserTest, MagicanDesktopLaunchFailure) {
+  const int tab_count = browser()->tab_strip_model()->count();
+  const GURL visible_url =
+      browser()->tab_strip_model()->GetActiveWebContents()->GetVisibleURL();
+  {
+    base::apple::ScopedObjCClassSwizzler swizzler(
+        object_getClass(NSWorkspace.sharedWorkspace),
+        MagicanDesktopWorkspaceFailure.class,
+        @selector(openURL:configuration:completionHandler:));
+    testing::NiceMock<base::test::MockLog> log;
+    EXPECT_CALL(
+        log,
+        Log(logging::LOGGING_WARNING,
+            testing::HasSubstr("app_controller_mac.mm"), testing::_, testing::_,
+            testing::EndsWith("NSWorkspace failed to open Magican Desktop link "
+                              "(magican-desktop:)\n")));
+    log.StartCapturingLogs();
+
+    SendOpenUrlToAppController(
+        GURL("magican://connect?kind=desktop&id=example&secret=example"));
+  }
+
+  base::RunLoop().RunUntilIdle();
+  EXPECT_EQ(tab_count, browser()->tab_strip_model()->count());
+  EXPECT_EQ(
+      visible_url,
+      browser()->tab_strip_model()->GetActiveWebContents()->GetVisibleURL());
 }
 
 // Test browser shutdown with a command in the message queue.

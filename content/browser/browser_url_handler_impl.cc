@@ -7,6 +7,7 @@
 #include <stddef.h>
 
 #include <algorithm>
+#include <utility>
 
 #include "base/check_is_test.h"
 #include "base/strings/string_util.h"
@@ -100,8 +101,9 @@ BrowserURLHandlerImpl::~BrowserURLHandlerImpl() {
 }
 
 void BrowserURLHandlerImpl::AddHandlerPair(URLHandler handler,
-                                           URLHandler reverse_handler) {
-  url_handlers_.push_back(HandlerPair(handler, reverse_handler));
+                                           URLHandler reverse_handler,
+                                           HandlerScope scope) {
+  url_handlers_.push_back({handler, reverse_handler, scope});
 }
 
 void BrowserURLHandlerImpl::RewriteURLIfNecessary(
@@ -117,14 +119,15 @@ std::vector<GURL> BrowserURLHandlerImpl::GetPossibleRewrites(
     const GURL& url,
     BrowserContext* browser_context) {
   std::vector<GURL> rewrites;
-  for (const auto& it : url_handlers_) {
-    const URLHandler& handler = it.first;
-    if (!handler)
+  for (const HandlerPair& pair : url_handlers_) {
+    if (!pair.forward || pair.scope != HandlerScope::kAny) {
       continue;
+    }
 
     GURL mutable_url(url);
-    if (handler(&mutable_url, browser_context))
+    if (pair.forward(&mutable_url, browser_context)) {
       rewrites.push_back(std::move(mutable_url));
+    }
   }
 
   return rewrites;
@@ -133,7 +136,8 @@ std::vector<GURL> BrowserURLHandlerImpl::GetPossibleRewrites(
 void BrowserURLHandlerImpl::RewriteURLIfNecessary(
     GURL* url,
     BrowserContext* browser_context,
-    bool* reverse_on_redirect) {
+    bool* reverse_on_redirect,
+    bool browser_initiated_top_level) {
   CHECK(url, base::NotFatalUntil::M159);
   CHECK(browser_context, base::NotFatalUntil::M159);
   CHECK(reverse_on_redirect, base::NotFatalUntil::M159);
@@ -143,11 +147,14 @@ void BrowserURLHandlerImpl::RewriteURLIfNecessary(
     return;
   }
 
-  for (const auto& it : url_handlers_) {
-    const URLHandler& handler = it.first;
-    bool has_reverse_rewriter = it.second;
-    if (handler && handler(url, browser_context)) {
-      *reverse_on_redirect = has_reverse_rewriter;
+  for (const HandlerPair& pair : url_handlers_) {
+    // Magican: Callers without navigation metadata cannot use scoped aliases.
+    if (pair.scope == HandlerScope::kBrowserInitiatedTopLevel &&
+        !browser_initiated_top_level) {
+      continue;
+    }
+    if (pair.forward && pair.forward(url, browser_context)) {
+      *reverse_on_redirect = pair.reverse != nullptr;
       return;
     }
   }
@@ -155,9 +162,9 @@ void BrowserURLHandlerImpl::RewriteURLIfNecessary(
 
 bool BrowserURLHandlerImpl::ReverseURLRewrite(
     GURL* url, const GURL& original, BrowserContext* browser_context) {
-  for (const auto& it : url_handlers_) {
-    const URLHandler& handler = it.first;
-    const URLHandler& reverse_rewriter = it.second;
+  for (const HandlerPair& pair : url_handlers_) {
+    const URLHandler& handler = pair.forward;
+    const URLHandler& reverse_rewriter = pair.reverse;
     if (reverse_rewriter) {
       GURL test_url(original);
       if (!handler) {
@@ -174,7 +181,7 @@ bool BrowserURLHandlerImpl::ReverseURLRewrite(
 void BrowserURLHandlerImpl::RemoveHandlerForTesting(URLHandler handler) {
   CHECK_IS_TEST();
   const auto it =
-      std::ranges::find(url_handlers_, handler, &HandlerPair::first);
+      std::ranges::find(url_handlers_, handler, &HandlerPair::forward);
   CHECK(url_handlers_.end() != it);
   url_handlers_.erase(it);
 }

@@ -4,19 +4,51 @@
 
 #include <string>
 #include <string_view>
+#include <utility>
 
+#include "base/command_line.h"
 #include "base/files/file_path.h"
 #include "base/files/file_util.h"
 #include "base/files/scoped_temp_dir.h"
 #include "base/strings/strcat.h"
 #include "chrome/browser/magican/host/forward_table.h"
 #include "chrome/browser/magican/host/host_gateway_request.h"
+#include "chrome/browser/magican/host/host_group3.h"
+#include "chrome/browser/magican/host/host_group4.h"
 #include "chrome/browser/magican/host/token_files.h"
 #include "chrome/browser/magican/settings/settings_document.h"
 #include "testing/gtest/include/gtest/gtest.h"
 
 namespace magican::host {
 namespace {
+
+int OwnershipEnforced(int, struct statfs* volume) {
+  volume->f_flags = 0;
+  return 0;
+}
+
+TEST(HostGatewayTest, RefusesVolumesThatIgnoreOwnership) {
+  base::ScopedTempDir root;
+  ASSERT_TRUE(root.CreateUniqueTempDir());
+  const auto run = root.GetPath().AppendASCII("run");
+  ASSERT_TRUE(base::CreateDirectory(run));
+  ASSERT_TRUE(base::SetPosixFilePermissions(run, 0700));
+  for (int ignored_check : {1, 2}) {
+    int calls = 0;
+    const auto result =
+        PublishGatewayTokens(root.GetPath(), [&](int, struct statfs* volume) {
+          volume->f_flags = ++calls == ignored_check ? MNT_IGNORE_OWNERSHIP : 0;
+          return 0;
+        });
+    ASSERT_FALSE(result.has_value());
+    EXPECT_EQ(TokenPublishError::kOwnershipIgnored, result.error());
+    EXPECT_FALSE(base::PathExists(run.AppendASCII("host-gateway.token")));
+    EXPECT_FALSE(base::PathExists(run.AppendASCII("host-imessage.token")));
+  }
+  EXPECT_FALSE(PublishGatewayTokens(root.GetPath(), [](int, struct statfs*) {
+                 return -1;
+               }).has_value());
+}
 
 TEST(HostGatewayTest, ExactSingleRequestAndPartialBody) {
   constexpr std::string_view prefix =
@@ -67,6 +99,10 @@ TEST(HostGatewayTest, EnforcesEachRouteBudgetBeforeReadingTheBody) {
   EXPECT_FALSE(fits("/host/apps/android/action", "262145"));
   EXPECT_TRUE(fits("/host/speech/transcribe", "41943040"));
   EXPECT_FALSE(fits("/host/speech/synthesize", "41943041"));
+  EXPECT_FALSE(
+      ParseGatewayRequestHead("GET /host/speech/transcribe HTTP/1.1\r\n"
+                              "Content-Length: 524289\r\n\r\n")
+          .has_value());
   EXPECT_TRUE(fits("/host/anything", "524288"));
   EXPECT_FALSE(fits("/host/anything", "524289"));
 
@@ -117,6 +153,75 @@ TEST(HostGatewayTest, PreservesExactExemptionsAndBothMessagesHeaders) {
   EXPECT_FALSE(IsCheckedHostRoute("POST", "/host/imessage/query"));
 }
 
+TEST(HostGatewayTest, SpeechRoutesStayForwardedAndTokenGated) {
+  for (const auto& [method, path] :
+       {std::pair{"GET", "/host/speech/status"},
+        std::pair{"POST", "/host/speech/transcribe"},
+        std::pair{"POST", "/host/speech/synthesize"}}) {
+    EXPECT_FALSE(IsCheckedHostRoute(method, path));
+    const std::string request =
+        base::StrCat({method, " ", path, " HTTP/1.1\r\n\r\n"});
+    const auto head = ParseGatewayRequestHead(request);
+    ASSERT_TRUE(head);
+    EXPECT_EQ(AdmitGatewayRequest(*head, "host", "messages"),
+              RequestAdmission::kHostToken);
+  }
+}
+
+TEST(HostGatewayTest, NativeGroup3ValidationKeepsRoutesForwarded) {
+  EXPECT_FALSE(IsCheckedHostRoute("GET", "/host/imessage/status"));
+  EXPECT_FALSE(ReplyForHostGroup3("POST", "/host/imessage/status", {}));
+  EXPECT_FALSE(ReplyForHostGroup3("GET", "/health", {}));
+
+  const auto query = ReplyForHostGroup3("POST", "/host/imessage/query",
+                                        R"({"sql":"","timeout_secs":0})");
+  ASSERT_TRUE(query);
+  EXPECT_EQ(400, query->status);
+  for (const char* path : {"/host/reminders/create", "/host/screen/capture",
+                           "/host/applescript"}) {
+    SCOPED_TRACE(path);
+    const auto reply = ReplyForHostGroup3("POST", path, "invalid JSON");
+    ASSERT_TRUE(reply);
+    EXPECT_EQ(500, reply->status);
+    EXPECT_FALSE(IsCheckedHostRoute("POST", path));
+  }
+}
+
+TEST(HostGatewayTest, MessagesStatusReflectsOnlyTheOwnersGrant) {
+  EXPECT_EQ(200, MessagesStatusReply("granted").status);
+  EXPECT_EQ(R"({"readable":true})", MessagesStatusReply("granted").body);
+  EXPECT_EQ(R"({"readable":false})", MessagesStatusReply("missing").body);
+  EXPECT_EQ(R"({"readable":null})", MessagesStatusReply("unknown").body);
+}
+
+TEST(HostGatewayTest, ReminderCommandKeepsOptionsAndDataInOrder) {
+  const auto command = MakeReminderCommand("-meeting", "--notes", "2026-12-02");
+  const auto& args = command.argv();
+  ASSERT_EQ(9u, args.size());
+  EXPECT_EQ("/usr/bin/osascript", args[0]);
+  EXPECT_EQ("-l", args[1]);
+  EXPECT_EQ("JavaScript", args[2]);
+  EXPECT_EQ("-e", args[3]);
+  EXPECT_NE(std::string::npos, args[4].find("function run(argv)"));
+  EXPECT_EQ("--", args[5]);
+  EXPECT_EQ("-meeting", args[6]);
+  EXPECT_EQ("--notes", args[7]);
+  EXPECT_EQ("2026-12-02", args[8]);
+}
+
+TEST(HostGatewayTest, LegacyAxStaysForwardedAndRejectsInvalidInput) {
+  EXPECT_FALSE(ReplyForHostGroup4("GET", "/host/ax/status", {}));
+  EXPECT_FALSE(ReplyForHostGroup4("POST", "/host/apps/macos/action", "{}"));
+  EXPECT_FALSE(IsCheckedHostRoute("POST", "/host/ax/status"));
+  EXPECT_FALSE(IsCheckedHostRoute("POST", "/host/ax/click"));
+  const auto invalid_path = ReplyForHostGroup4("POST", "/host/ax/-opt", "{}");
+  ASSERT_TRUE(invalid_path);
+  EXPECT_EQ(500, invalid_path->status);
+  const auto invalid_body = ReplyForHostGroup4("POST", "/host/ax/click", "[]");
+  ASSERT_TRUE(invalid_body);
+  EXPECT_EQ(500, invalid_body->status);
+}
+
 TEST(HostGatewayTest, RuntimeRootComesFromDecodedSettings) {
   EXPECT_EQ("/Volumes/Data Folder",
             settings::ReadRuntimeRoot(
@@ -128,6 +233,30 @@ TEST(HostGatewayTest, RuntimeRootComesFromDecodedSettings) {
   EXPECT_TRUE(settings::ReadRuntimeRoot(
                   "[general]\nruntime_root = '/a'\nruntime_root = '/b'\n")
                   .empty());
+}
+
+TEST(HostGatewayTest, FailedPublicationLeavesExemptAdmissionOpen) {
+  base::ScopedTempDir root;
+  ASSERT_TRUE(root.CreateUniqueTempDir());
+  const auto run = root.GetPath().AppendASCII("run");
+  ASSERT_TRUE(base::CreateDirectory(run));
+  ASSERT_TRUE(base::SetPosixFilePermissions(run, 0770));
+  EXPECT_FALSE(
+      PublishGatewayTokens(root.GetPath(), &OwnershipEnforced).has_value());
+
+  auto health = ParseGatewayRequestHead("GET /health HTTP/1.1\r\n\r\n");
+  auto guarded = ParseGatewayRequestHead(
+      "GET /host/imessage/status HTTP/1.1\r\nx-magician-host-token: old"
+      "\r\n\r\n");
+  ASSERT_TRUE(health.has_value());
+  ASSERT_TRUE(guarded.has_value());
+  EXPECT_EQ(RequestAdmission::kAllowed, AdmitGatewayRequest(*health, "", ""));
+  EXPECT_EQ(RequestAdmission::kHostToken,
+            AdmitGatewayRequest(*guarded, "", ""));
+
+  ASSERT_TRUE(base::SetPosixFilePermissions(run, 0700));
+  EXPECT_TRUE(
+      PublishGatewayTokens(root.GetPath(), &OwnershipEnforced).has_value());
 }
 
 TEST(HostGatewayTest, OperatorMarkerAndPrivateTokenRotation) {
@@ -143,9 +272,9 @@ TEST(HostGatewayTest, OperatorMarkerAndPrivateTokenRotation) {
   ASSERT_TRUE(base::WriteFile(marker, "browser\n"));
   EXPECT_TRUE(BrowserOwnsHostGateway(root.GetPath()));
 
-  const auto first = PublishGatewayTokens(root.GetPath());
+  const auto first = PublishGatewayTokens(root.GetPath(), &OwnershipEnforced);
   ASSERT_TRUE(first.has_value());
-  const auto second = PublishGatewayTokens(root.GetPath());
+  const auto second = PublishGatewayTokens(root.GetPath(), &OwnershipEnforced);
   ASSERT_TRUE(second.has_value());
   EXPECT_EQ(64u, second->host.size());
   EXPECT_EQ(64u, second->messages.size());

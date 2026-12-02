@@ -22,6 +22,8 @@
 #include "components/policy/core/common/policy_pref_names.h"
 #include "components/prefs/pref_service.h"
 #include "content/public/browser/browser_context.h"
+#include "content/public/browser/render_frame_host.h"
+#include "content/public/browser/weak_document_ptr.h"
 #include "content/public/test/browser_test.h"
 #include "content/public/test/browser_test_utils.h"
 #include "content/public/test/navigation_handle_observer.h"
@@ -227,6 +229,24 @@ IN_PROC_BROWSER_TEST_F(ExternalProtocolHandlerBrowserTest,
   ASSERT_TRUE(observer.Wait());
   ASSERT_EQ(1u, observer.messages().size());
 #endif
+}
+
+IN_PROC_BROWSER_TEST_F(ExternalProtocolHandlerBrowserTest,
+                       MagicanDesktopLaunchRedactsEnrollmentUrl) {
+  ASSERT_TRUE(embedded_test_server()->Start());
+  ASSERT_TRUE(ui_test_utils::NavigateToURL(
+      browser(), embedded_test_server()->GetURL("/empty.html")));
+  content::WebContentsConsoleObserver observer(web_content());
+  observer.SetPattern("Launched external handler for *");
+
+  ExternalProtocolHandler::LaunchUrlWithoutSecurityCheck(
+      GURL("magican-desktop://connect?kind=desktop&secret=example"),
+      web_content(),
+      web_content()->GetPrimaryMainFrame()->GetWeakDocumentPtr());
+
+  ASSERT_TRUE(observer.Wait());
+  EXPECT_EQ("Launched external handler for 'magican-desktop:'.",
+            observer.GetMessageAt(0u));
 }
 
 // External protocol are allowed when iframe's sandbox contains one of:

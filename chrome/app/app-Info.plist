@@ -201,6 +201,15 @@
 				<string>%DIRECT_LAUNCH_URL_SCHEME%</string>
 			</array>
 		</dict>
+		<!-- Magican: Accept UI and Desktop links from macOS. -->
+		<dict>
+			<key>CFBundleURLName</key>
+			<string>Magican link</string>
+			<key>CFBundleURLSchemes</key>
+			<array>
+				<string>magican</string>
+			</array>
+		</dict>
 	</array>
 	<key>LSEnvironment</key>
 	<dict>

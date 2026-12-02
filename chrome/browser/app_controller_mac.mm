@@ -10,6 +10,7 @@
 
 #include <algorithm>
 #include <memory>
+#include <optional>
 #include <vector>
 
 #include "base/apple/bridging.h"
@@ -24,6 +25,7 @@
 #include "base/feature_list.h"
 #include "base/files/file_path.h"
 #include "base/functional/bind.h"
+#include "base/logging.h"
 #include "base/mac/mac_util.h"
 #include "base/memory/raw_ptr.h"
 #include "base/memory/weak_ptr.h"
@@ -45,6 +47,7 @@
 #include "chrome/browser/browser_features.h"
 #include "chrome/browser/browser_process.h"
 #include "chrome/browser/browser_process_platform_part.h"
+#include "chrome/browser/magican/edge/edge_browser.h"
 #include "chrome/browser/command_updater_impl.h"
 #include "chrome/browser/download/download_core_service.h"
 #include "chrome/browser/download/download_core_service_factory.h"
@@ -57,6 +60,10 @@
 #include "chrome/browser/lifetime/browser_shutdown.h"
 #include "chrome/browser/mac/auth_session_request.h"
 #include "chrome/browser/mac/key_window_notifier.h"
+#include "chrome/browser/magican/setup/setup_constants.h"
+#include "chrome/browser/magican/setup/setup_ui.h"
+#include "chrome/browser/magican/shell/magican_shell_controller.h"
+#include "chrome/browser/magican_url.h"
 #include "chrome/browser/policy/chrome_browser_policy_connector.h"
 #include "chrome/browser/prefs/incognito_mode_prefs.h"
 #include "chrome/browser/profiles/keep_alive/profile_keep_alive_types.h"
@@ -154,6 +161,31 @@
 #include "url/gurl.h"
 
 namespace {
+
+// Magican: Desktop enrollment links can contain one-time credentials.
+void LogMagicanDesktopLaunchFailure() {
+  LOG(WARNING) << "NSWorkspace failed to open Magican Desktop link ("
+               << chrome::kMagicanDesktopScheme << ":)";
+}
+
+void ForwardMagicanDesktopUrl(NSURL* url) {
+  NSURLComponents* components = [NSURLComponents componentsWithURL:url
+                                             resolvingAgainstBaseURL:NO];
+  components.scheme = base::SysUTF8ToNSString(chrome::kMagicanDesktopScheme);
+  if (NSURL* desktop_url = components.URL) {
+    [NSWorkspace.sharedWorkspace
+                  openURL:desktop_url
+            configuration:[NSWorkspaceOpenConfiguration configuration]
+        completionHandler:^(NSRunningApplication*, NSError* error) {
+          if (error) {
+            LogMagicanDesktopLaunchFailure();
+          }
+        }];
+  } else {
+    LogMagicanDesktopLaunchFailure();
+  }
+}
+
 
 // True while AppController is calling chrome::NewEmptyWindow(). We need a
 // global flag here, analogue to StartupBrowserCreator::InProcessStartup()
@@ -1340,6 +1372,13 @@ class AppControllerProfileObserver : public ProfileAttributesStorage::Observer,
     _lastActiveBrowser = browser->GetWeakPtr();
   }
   [self updateHandoffManager:activeWebContents];
+  // Magican: an attention link held during launch for a menu-bar shell that
+  // never found an eligible profile joins the other startup links.
+  if (std::optional<GURL> heldLink =
+          magican::shell::OnBrowserStartupComplete()) {
+    _startupTabs.emplace_back(std::move(*heldLink),
+                              /*is_untrusted_launch=*/true);
+  }
   [self openStartupUrls];
 
   PrefService* localState = g_browser_process->local_state();
@@ -2060,6 +2099,26 @@ class AppControllerProfileObserver : public ProfileAttributesStorage::Observer,
 - (void)application:(NSApplication*)sender openURLs:(NSArray<NSURL*>*)urls {
   StartupTabs startupTabs;
   for (NSURL* url in urls) {
+    const GURL native_url = net::GURLWithNSURL(url);
+    if (magican::edge::RouteEdgeEnrollmentFromOs(
+            native_url, base::BindOnce(
+                ^(bool browser_owned, Profile* selected) {
+                  if (browser_owned) {
+                    StartupTabs setup;
+                    setup.emplace_back(GURL(magican::edge::kEdgeSettingsUrl),
+                                       /*is_untrusted_launch=*/false);
+                    if (selected && self->_startupComplete) {
+                      OpenStartupTabsInBrowserWithProfile(setup, selected);
+                    } else {
+                      [self openStartupTabsReplacingNTP:std::move(setup)];
+                    }
+                    return;
+                  }
+                  ForwardMagicanDesktopUrl(url);
+                }))) {
+      continue;
+    }
+
     // Handle the google-chrome:// scheme (and chromium://).
     // We convert every URL to string here to reuse the shared
     // StripGoogleChromeScheme logic. While we could check [url scheme] first
@@ -2073,8 +2132,28 @@ class AppControllerProfileObserver : public ProfileAttributesStorage::Observer,
         startupTabs.emplace_back(gurl, /*is_untrusted_launch=*/true);
       }
     } else {
-      startupTabs.emplace_back(net::GURLWithNSURL(url),
-                               /*is_untrusted_launch=*/false);
+      GURL gurl = net::GURLWithNSURL(url);
+      // Magican: Forward native links without adding a tab. UI links go
+      // through the browser's usual startup navigation and alias rewrite.
+      const bool is_magican_link = gurl.SchemeIs(chrome::kMagicanScheme);
+      if (is_magican_link) {
+        if (!gurl.is_valid()) {
+          continue;
+        }
+        if (chrome::IsMagicanDesktopLink(gurl)) {
+          ForwardMagicanDesktopUrl(url);
+          continue;
+        }
+        // Attention and approvals links open the attention window while the
+        // menu-bar shell runs, as Desktop's deep links do; during launch the
+        // shell holds them until it has a profile. Other UI links, or a shell
+        // that is off, take the usual startup tab.
+        if (magican::shell::OpenAttentionDeepLink(gurl)) {
+          continue;
+        }
+      }
+      startupTabs.emplace_back(std::move(gurl),
+                               /*is_untrusted_launch=*/is_magican_link);
     }
   }
 
@@ -2650,6 +2729,22 @@ void OpenStartupTabsInBrowserWithProfile(const StartupTabs& tabs,
     profile = ProfileManager::MaybeForceOffTheRecordMode(
         profile->GetOriginalProfile());
   }
+  StartupTabs ordinary_tabs;
+  bool setup_requested = false;
+  for (const auto& tab : tabs) {
+    if (tab.url == GURL(magican::setup::kSetupAlias)) {
+      setup_requested = true;
+    } else {
+      ordinary_tabs.push_back(tab);
+    }
+  }
+  if (setup_requested) {
+    magican::setup::ShowSetupWindow(profile);
+  }
+  if (ordinary_tabs.empty()) {
+    return;
+  }
+
   // Use FindTabbedBrowser() to ensure URLs open in a normal tabbed browser
   // window, not in PWA/app windows which cannot accept new tabs.
   BrowserWindowInterface* browser =
@@ -2678,7 +2773,7 @@ void OpenStartupTabsInBrowserWithProfile(const StartupTabs& tabs,
                                     : chrome::startup::IsFirstRun::kNo;
   StartupBrowserCreatorImpl launch(base::FilePath(), dummy, first_run);
   launch.OpenTabsInBrowser(browser, chrome::startup::IsProcessStartup::kNo,
-                           tabs, StartupBrowserCreatorImpl::TabOverWrite::kNo);
+                           ordinary_tabs, StartupBrowserCreatorImpl::TabOverWrite::kNo);
 
   // This NTP check should be replaced once https://crbug.com/41261582 is fixed.
   if (startupIndex != TabStripModel::kNoTab &&

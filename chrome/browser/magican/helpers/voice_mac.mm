@@ -11,14 +11,18 @@
 #include <dispatch/dispatch.h>
 #include <stdint.h>
 
+#include <algorithm>
 #include <array>
 #include <string>
 #include <string_view>
 #include <utility>
 
 #include "base/apple/foundation_util.h"
+#include "base/base64.h"
 #include "base/containers/span.h"
+#include "base/files/file.h"
 #include "base/files/file_path.h"
+#include "base/files/file_util.h"
 #include "base/files/scoped_temp_dir.h"
 #include "base/json/json_reader.h"
 #include "base/json/json_writer.h"
@@ -28,6 +32,7 @@
 #include "base/strings/string_view_util.h"
 #include "base/strings/sys_string_conversions.h"
 #include "base/synchronization/lock.h"
+#include "chrome/browser/magican/helpers/speech_executable_mac.h"
 
 #if defined(MAGICAN_HELPER_HAS_VOICE)
 extern "C" {
@@ -79,7 +84,7 @@ base::DictValue ReadPermissionStatus() {
 }
 
 #if defined(MAGICAN_HELPER_HAS_VOICE)
-enum class Duty { kWake, kPtt, kPlayback, kSpeech };
+enum class Duty { kWake, kPtt, kPlayback, kSpeech, kNote };
 
 bool ValidLease(std::string_view lease) {
   return !lease.empty() && lease.size() <= 64 &&
@@ -100,12 +105,10 @@ std::optional<Duty> ParseDuty(std::string_view name) {
   if (name == "speech") {
     return Duty::kSpeech;
   }
+  if (name == "note") {
+    return Duty::kNote;
+  }
   return std::nullopt;
-}
-
-NSURL* SpeechExecutable() {
-  return [NSBundle.mainBundle.executableURL.URLByDeletingLastPathComponent
-      URLByAppendingPathComponent:@"magician-macos-speech-helper.bin"];
 }
 
 class SpeechJob : public base::RefCountedThreadSafe<SpeechJob> {
@@ -242,6 +245,9 @@ class VoiceSessionMac final : public VoiceSession {
 
  private:
   bool StartSpeech(NSString* operation, NSString* file);
+  bool BeginRecording(std::string_view note = {});
+  void RemoveNoteFile();
+  std::optional<Message> ReadNoteChunk();
   void Clear();
 
   bool Submit(base::DictValue command) {
@@ -259,6 +265,11 @@ class VoiceSessionMac final : public VoiceSession {
   scoped_refptr<SpeechJob> speech_;
   scoped_refptr<SpeechJob> permission_job_;
   base::ScopedTempDir recording_dir_;
+  base::File note_file_;
+  std::string note_id_;
+  base::FilePath note_path_;
+  size_t note_offset_ = 0;
+  size_t note_bytes_ = 0;
   bool recording_ = false;
   bool recording_ready_ = false;
   bool transcribe_pending_ = false;
@@ -270,6 +281,7 @@ void VoiceSessionMac::Clear() {
     speech_.reset();
   }
   runtime_.reset();
+  RemoveNoteFile();
   if (recording_dir_.IsValid() && !recording_dir_.Delete()) {
     LOG(WARNING)
         << "Could not remove the helper's temporary recording directory";
@@ -294,6 +306,77 @@ bool VoiceSessionMac::StartSpeech(NSString* operation, NSString* file) {
     job->Run(operation, executable, file, request_lease, report);
   });
   return true;
+}
+
+void VoiceSessionMac::RemoveNoteFile() {
+  note_file_.Close();
+  if (!note_path_.empty()) {
+    base::DeleteFile(note_path_);
+    note_path_.clear();
+  }
+  note_id_.clear();
+}
+
+bool VoiceSessionMac::BeginRecording(std::string_view note) {
+  if (recording_ || note_file_.IsValid() || (speech_ && !speech_->Finished()) ||
+      MicrophoneStatus() != AVAuthorizationStatusAuthorized) {
+    return false;
+  }
+  if (!recording_dir_.IsValid() && !recording_dir_.CreateUniqueTempDir()) {
+    return false;
+  }
+  const auto path = recording_dir_.GetPath().Append(
+      note.empty() ? "recording.wav" : std::string(note) + ".wav");
+  // Create with owner-only access. The recording runtime truncates this
+  // fixed file inside the private directory.
+  {
+    base::File file(path,
+                    base::File::FLAG_CREATE_ALWAYS | base::File::FLAG_WRITE);
+    if (!file.IsValid()) {
+      return false;
+    }
+  }
+  auto command =
+      base::DictValue().Set("method", "record").Set("wav_path", path.value());
+  if (!note.empty()) {
+    command.Set("recording_id", note);
+    note_path_ = path;
+  }
+  if (!Submit(std::move(command))) {
+    RemoveNoteFile();
+    return false;
+  }
+  recording_ = true;
+  recording_ready_ = false;
+  return true;
+}
+
+std::optional<Message> VoiceSessionMac::ReadNoteChunk() {
+  if (!note_file_.IsValid()) {
+    return std::nullopt;
+  }
+  std::array<uint8_t, kVoiceNoteChunkBytes> storage;
+  const size_t size = std::min(storage.size(), note_bytes_ - note_offset_);
+  const auto bytes = base::span(storage).first(size);
+  if (!note_file_.ReadAndCheck(note_offset_, bytes)) {
+    RemoveNoteFile();
+    return Message{Message::Kind::kEvent, 0, "voice.error",
+                   base::DictValue()
+                       .Set("lease", lease_)
+                       .Set("code", "recording_unavailable")};
+  }
+  auto payload = base::DictValue()
+                     .Set("lease", lease_)
+                     .Set("note_id", note_id_)
+                     .Set("offset", static_cast<int>(note_offset_))
+                     .Set("wav", base::Base64Encode(bytes))
+                     .Set("done", note_offset_ + size == note_bytes_);
+  note_offset_ += size;
+  if (note_offset_ == note_bytes_) {
+    RemoveNoteFile();
+  }
+  return Message{Message::Kind::kEvent, 0, "voice.note.chunk",
+                 std::move(payload)};
 }
 
 Message VoiceSessionMac::Handle(const Message& request) {
@@ -374,25 +457,8 @@ Message VoiceSessionMac::Handle(const Message& request) {
                                          : Error(request, "speech_unavailable");
     }
     if (name == "voice.speech.record") {
-      if (recording_ || (speech_ && !speech_->Finished())) {
-        return Error(request, "speech_busy");
-      }
-      if (MicrophoneStatus() != AVAuthorizationStatusAuthorized) {
-        return Error(request, "microphone_not_granted");
-      }
-      if (!recording_dir_.IsValid() && !recording_dir_.CreateUniqueTempDir()) {
-        return Error(request, "recording_unavailable");
-      }
-      if (!Submit(base::DictValue()
-                      .Set("method", "record")
-                      .Set("wav_path", recording_dir_.GetPath()
-                                           .Append("recording.wav")
-                                           .value()))) {
-        return Error(request, "voice_busy");
-      }
-      recording_ = true;
-      recording_ready_ = false;
-      return Result(request);
+      return BeginRecording() ? Result(request)
+                              : Error(request, "recording_unavailable");
     }
     if (name == "voice.speech.cancel") {
       if (!Submit(base::DictValue().Set("method", "cancel"))) {
@@ -423,8 +489,35 @@ Message VoiceSessionMac::Handle(const Message& request) {
     }
   }
 
+  if (*duty_ == Duty::kNote && params.size() == 2 &&
+      base::StartsWith(name, "voice.note.")) {
+    const auto* note = params.FindString("note_id");
+    if (!note || !ValidLease(*note)) {
+      return Error(request, "invalid_note_id");
+    }
+    if (name == "voice.note.start" && note_id_.empty() &&
+        BeginRecording(*note)) {
+      note_id_ = *note;
+      return Result(request);
+    }
+    if (note_id_ != *note) {
+      return Error(request, "note_lease_refused");
+    }
+    if (name == "voice.note.finish" && recording_ &&
+        Submit(base::DictValue().Set("method", "stop_recording"))) {
+      return Result(request);
+    }
+    if (name == "voice.note.cancel" &&
+        Submit(base::DictValue().Set("method", "cancel"))) {
+      recording_ = false;
+      RemoveNoteFile();
+      return Result(request);
+    }
+    return Error(request, "recording_unavailable");
+  }
+
   base::DictValue command;
-  if (name == "voice.gesture" && params.size() == 2 &&
+  if (name == "voice.gesture" && (params.size() == 2 || params.size() == 3) &&
       (*duty_ == Duty::kPtt || *duty_ == Duty::kWake)) {
     const std::string* gesture = params.FindString("gesture");
     if (!gesture) {
@@ -435,7 +528,7 @@ Message VoiceSessionMac::Handle(const Message& request) {
         return Error(request, "microphone_not_granted");
       }
       command.Set("method", "engage");
-      command.Set("half_duplex", true);
+      command.Set("half_duplex", params.FindBool("half_duplex").value_or(true));
     } else if (*gesture == "hold_release") {
       command.Set("method", "release");
     } else if (*gesture == "cancel") {
@@ -502,6 +595,9 @@ std::optional<Message> VoiceSessionMac::TakeEvent() {
   if (!active()) {
     return std::nullopt;
   }
+  if (auto note = ReadNoteChunk()) {
+    return note;
+  }
   std::array<uint8_t, 32 * 1024> data;
   const size_t size =
       magican_voice_take_event(runtime_.get(), data.data(), data.size());
@@ -521,6 +617,26 @@ std::optional<Message> VoiceSessionMac::TakeEvent() {
        *name != "voice.recording.ready")) {
     return std::nullopt;
   }
+  if (*name == "voice.recording.ready" && *duty_ == Duty::kNote) {
+    const auto* recorded = params->FindString("recording_id");
+    if (!recorded || note_id_.empty() || *recorded != note_id_) {
+      return std::nullopt;
+    }
+    recording_ = false;
+    note_file_ =
+        base::File(note_path_, base::File::FLAG_OPEN | base::File::FLAG_READ);
+    const int64_t size = note_file_.GetLength();
+    if (size <= 44 || size > static_cast<int64_t>(kMaxVoiceNoteBytes)) {
+      RemoveNoteFile();
+      return Message{Message::Kind::kEvent, 0, "voice.error",
+                     base::DictValue()
+                         .Set("lease", lease_)
+                         .Set("code", "recording_size_invalid")};
+    }
+    note_offset_ = 0;
+    note_bytes_ = size;
+    return ReadNoteChunk();
+  }
   if (*name == "voice.recording.ready" && *duty_ == Duty::kSpeech) {
     recording_ = false;
     recording_ready_ = true;
@@ -533,6 +649,9 @@ std::optional<Message> VoiceSessionMac::TakeEvent() {
                            .Set("code", "speech_unavailable")};
       }
     }
+  } else if (*name == "voice.error" && *duty_ == Duty::kNote) {
+    recording_ = false;
+    RemoveNoteFile();
   } else if (*name == "voice.error" && *duty_ == Duty::kSpeech) {
     recording_ = false;
     recording_ready_ = false;

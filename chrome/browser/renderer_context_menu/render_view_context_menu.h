@@ -82,6 +82,10 @@ namespace indigo {
 class IndigoImageReplacementManager;
 }
 
+namespace magican::menus {
+class MagicanMenuObserver;
+}
+
 namespace blink {
 namespace mojom {
 class MediaPlayerAction;
@@ -362,6 +366,7 @@ class RenderViewContextMenu
   void AppendReadAnythingItem();
   void AppendSaveToMemoryBanksItem();
   bool CanSaveImageToMemoryBanks() const;
+  void AppendMagicanItems();
   void AppendGlicItems();
   void AppendRotationItems();
   void AppendSpellingAndSearchSuggestionItems();
@@ -621,6 +626,9 @@ class RenderViewContextMenu
 #endif
 
   std::unique_ptr<LinkToTextMenuObserver> link_to_text_menu_observer_;
+
+  // Magican's Ask and Notes items.
+  std::unique_ptr<magican::menus::MagicanMenuObserver> magican_menu_observer_;
 
   std::unique_ptr<dictation::DictationMenuObserver> dictation_menu_observer_;
 

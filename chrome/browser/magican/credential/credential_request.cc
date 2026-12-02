@@ -10,13 +10,15 @@
 #include <utility>
 #include <vector>
 
-#include "base/containers/span.h"
-
 #include "base/base64.h"
+#include "base/containers/span.h"
 #include "base/json/json_reader.h"
 #include "base/json/json_writer.h"
+#include "base/strings/strcat.h"
+#include "base/strings/string_number_conversions.h"
 #include "base/strings/string_util.h"
 #include "base/values.h"
+#include "url/gurl.h"
 
 namespace magican::credential {
 
@@ -38,6 +40,8 @@ constexpr char kSetupRequired[] =
     "This Magician server's setup token is required";
 constexpr char kSetupUnreadable[] =
     "The Desktop setup credential could not be read";
+constexpr char kRemote[] = "Remote Magician authentication is unavailable";
+constexpr char kRedirect[] = "The Magician API redirect was not followed";
 
 std::string ErrorJson(std::string_view error) {
   base::DictValue dict;
@@ -62,10 +66,11 @@ void Wipe(std::string* value) {
 }
 
 bool AllowedKey(std::string_view key) {
+  // `session_encoded`, `setup_encoded`, and `account` are the raw-secret and
+  // client-chosen-account paths. They are malformed, not optional fields.
   return key == "op" || key == "method" || key == "url" || key == "origin" ||
          key == "headers" || key == "body" || key == "admin" ||
-         key == "session_encoded" || key == "setup_encoded" ||
-         key == "read_session" || key == "read_setup" || key == "account";
+         key == "read_session" || key == "read_setup";
 }
 
 bool HeaderValueOk(std::string_view value) {
@@ -93,25 +98,6 @@ std::optional<bool> OptionalBool(const base::DictValue& dict,
     return std::nullopt;
   }
   return value->GetBool();
-}
-
-const std::string* OptionalString(const base::DictValue& dict,
-                                  std::string_view key,
-                                  bool* present,
-                                  bool* type_ok) {
-  const base::Value* value = dict.Find(key);
-  if (!value) {
-    *present = false;
-    *type_ok = true;
-    return nullptr;
-  }
-  *present = true;
-  if (!value->is_string()) {
-    *type_ok = false;
-    return nullptr;
-  }
-  *type_ok = true;
-  return &value->GetString();
 }
 
 bool KeepResponseHeader(std::string_view name) {
@@ -146,65 +132,60 @@ std::string HandleStatus(TccStatusSource& tcc) {
 base::expected<std::optional<std::string>, std::string> LoadSession(
     const ApiOrigin& origin,
     bool read_session,
-    const std::string* session_encoded,
     std::string_view account,
     SessionSource& sessions) {
-  if (read_session) {
-    base::expected<std::optional<std::string>, std::string> blob =
-        sessions.Read(kEngineSessionService, account);
-    if (!blob.has_value()) {
-      // authorize() logs and still sends when the store fails.
-      return base::ok(std::optional<std::string>());
-    }
-    if (!blob->has_value()) {
-      return base::ok(std::optional<std::string>());
-    }
-    base::expected<std::optional<std::string>, std::string> token =
-        DecodeEngineSession(origin, **blob);
-    Wipe(&**blob);
-    if (!token.has_value()) {
-      return base::ok(std::optional<std::string>());
-    }
-    return token;
-  }
-  if (!session_encoded) {
+  if (!read_session) {
     return base::ok(std::optional<std::string>());
   }
-  return DecodeEngineSession(origin, *session_encoded);
+  base::expected<std::optional<std::string>, std::string> blob =
+      sessions.Read(kEngineSessionService, account);
+  if (!blob.has_value()) {
+    // An ACL refusal is not a missing session. A prompt already in
+    // progress is not an ACL refusal either. Neither fetch is sent.
+    // Any other store failure still sends without a bearer.
+    if (blob.error() == kAuthorizationRequired ||
+        blob.error() == kKeychainBusy) {
+      return base::unexpected(std::string(blob.error()));
+    }
+    return base::ok(std::optional<std::string>());
+  }
+  if (!blob->has_value()) {
+    return base::ok(std::optional<std::string>());
+  }
+  base::expected<std::optional<std::string>, std::string> token =
+      DecodeEngineSession(origin, **blob);
+  Wipe(&**blob);
+  // A stored blob for another origin is not attached and does not fetch.
+  if (!token.has_value()) {
+    return base::unexpected(token.error());
+  }
+  return token;
 }
 
 base::expected<std::optional<std::string>, std::string> LoadSetup(
     const ApiOrigin& origin,
     bool admin,
-    bool read_setup,
-    const std::string* setup_encoded,
     std::string_view account,
     SessionSource& sessions) {
   if (!admin) {
     return base::ok(std::optional<std::string>());
   }
-  std::string blob;
-  bool owned = false;
-  if (read_setup) {
-    base::expected<std::optional<std::string>, std::string> read =
-        sessions.Read(kSetupAdminService, account);
-    if (!read.has_value()) {
-      return base::unexpected(std::string(kSetupUnreadable));
+  base::expected<std::optional<std::string>, std::string> read =
+      sessions.Read(kSetupAdminService, account);
+  if (!read.has_value()) {
+    if (read.error() == kAuthorizationRequired ||
+        read.error() == kKeychainBusy) {
+      return base::unexpected(std::string(read.error()));
     }
-    if (!read->has_value()) {
-      return base::unexpected(std::string(kSetupRequired));
-    }
-    blob = std::move(**read);
-    owned = true;
-  } else if (setup_encoded) {
-    blob = *setup_encoded;
-  } else {
+    return base::unexpected(std::string(kSetupUnreadable));
+  }
+  if (!read->has_value()) {
     return base::unexpected(std::string(kSetupRequired));
   }
-  base::expected<std::string, std::string> token = DecodeSetupToken(origin, blob);
-  if (owned) {
-    Wipe(&blob);
-  }
+  std::string blob = std::move(**read);
+  base::expected<std::string, std::string> token =
+      DecodeSetupToken(origin, blob);
+  Wipe(&blob);
   if (!token.has_value()) {
     return base::unexpected(token.error());
   }
@@ -232,7 +213,8 @@ std::string HandleFetch(const base::DictValue& request,
   }
 
   bool admin_present = false;
-  const std::optional<bool> admin = OptionalBool(request, "admin", &admin_present);
+  const std::optional<bool> admin =
+      OptionalBool(request, "admin", &admin_present);
   if (!admin) {
     return ErrorJson(kMalformed);
   }
@@ -248,48 +230,22 @@ std::string HandleFetch(const base::DictValue& request,
   if (!read_setup) {
     return ErrorJson(kMalformed);
   }
-
-  bool session_present = false;
-  bool session_type_ok = false;
-  const std::string* session_encoded =
-      OptionalString(request, "session_encoded", &session_present, &session_type_ok);
-  if (!session_type_ok) {
+  // admin with an explicit false, or a setup read without admin, contradicts
+  // the broker. An absent read_setup on an admin fetch still loads setup.
+  if ((*admin && read_setup_present && !*read_setup) ||
+      (!*admin && *read_setup)) {
     return ErrorJson(kMalformed);
   }
-  bool setup_present = false;
-  bool setup_type_ok = false;
-  const std::string* setup_encoded =
-      OptionalString(request, "setup_encoded", &setup_present, &setup_type_ok);
-  if (!setup_type_ok) {
+  const bool load_setup = *admin && (!read_setup_present || *read_setup);
+  // The engine session keeps the port. Setup hashes the WHATWG origin,
+  // which omits a default port, matching Desktop's stored account.
+  const std::string session_account = EngineKeychainAccount(*origin);
+  const std::string setup_account = SetupKeychainAccount(*origin);
+  if (*read_session && !IsKeychainAccount(session_account)) {
     return ErrorJson(kMalformed);
   }
-  bool account_present = false;
-  bool account_type_ok = false;
-  const std::string* account =
-      OptionalString(request, "account", &account_present, &account_type_ok);
-  if (!account_type_ok) {
+  if (load_setup && !IsKeychainAccount(setup_account)) {
     return ErrorJson(kMalformed);
-  }
-
-  if ((*read_session && session_present) || (*read_setup && setup_present)) {
-    return ErrorJson(kMalformed);
-  }
-  if (!*admin && (setup_present || *read_setup)) {
-    return ErrorJson(kMalformed);
-  }
-  const bool needs_account = *read_session || *read_setup;
-  if (needs_account) {
-    if (!account || !IsKeychainAccount(*account)) {
-      return ErrorJson(kMalformed);
-    }
-  } else if (account_present) {
-    return ErrorJson(kMalformed);
-  }
-  if (session_encoded && session_encoded->size() > kMaxStoredSecretBytes) {
-    return ErrorJson("The saved desktop session is invalid");
-  }
-  if (setup_encoded && setup_encoded->size() > kMaxStoredSecretBytes) {
-    return ErrorJson("The saved Desktop setup credential is invalid");
   }
 
   std::string body;
@@ -327,14 +283,13 @@ std::string HandleFetch(const base::DictValue& request,
     return ErrorJson(kMalformed);
   }
 
-  const std::string account_text = account ? *account : std::string();
-  base::expected<std::optional<std::string>, std::string> bearer = LoadSession(
-      *origin, *read_session, session_encoded, account_text, sessions);
+  base::expected<std::optional<std::string>, std::string> bearer =
+      LoadSession(*origin, *read_session, session_account, sessions);
   if (!bearer.has_value()) {
     return ErrorJson(bearer.error());
   }
-  base::expected<std::optional<std::string>, std::string> setup = LoadSetup(
-      *origin, *admin, *read_setup, setup_encoded, account_text, sessions);
+  base::expected<std::optional<std::string>, std::string> setup =
+      LoadSetup(*origin, load_setup, setup_account, sessions);
   if (!setup.has_value()) {
     if (bearer->has_value()) {
       Wipe(&**bearer);
@@ -406,7 +361,233 @@ std::string HandleFetch(const base::DictValue& request,
   return *json;
 }
 
+std::optional<AppsOwnerOperation> ParseAppsOwnerOperation(
+    std::string_view name) {
+  constexpr std::pair<std::string_view, AppsOwnerOperation> operations[] = {
+      {"macos_pairing_propose", AppsOwnerOperation::kMacosPairingPropose},
+      {"macos_pairing_attest", AppsOwnerOperation::kMacosPairingAttest},
+      {"macos_pairing_status", AppsOwnerOperation::kMacosPairingStatus},
+      {"macos_pairing_revoke", AppsOwnerOperation::kMacosPairingRevoke},
+      {"macos_pairing_finalize", AppsOwnerOperation::kMacosPairingFinalize},
+      {"android_owner_status", AppsOwnerOperation::kAndroidOwnerStatus},
+      {"macos_action", AppsOwnerOperation::kMacosAction},
+      {"macos_cancel", AppsOwnerOperation::kMacosCancel},
+      {"macos_status", AppsOwnerOperation::kMacosStatus},
+      {"macos_stop", AppsOwnerOperation::kMacosStop},
+  };
+  for (const auto& [label, operation] : operations) {
+    if (name == label) {
+      return operation;
+    }
+  }
+  return std::nullopt;
+}
+
+// One Settings action, one item. The read may prompt. The blob is wiped
+// here and is not part of the reply.
+std::string HandleAuthorize(const base::DictValue& request,
+                            SessionSource& sessions) {
+  const std::string* origin_text = request.FindString("origin");
+  const std::string* item = request.FindString("item");
+  if (!origin_text || !item) {
+    return ErrorJson(kMalformed);
+  }
+  if (*item != "engine_session" && *item != "setup_admin") {
+    return ErrorJson(kMalformed);
+  }
+  const std::optional<ApiOrigin> origin = ParseApiOrigin(*origin_text);
+  if (!origin) {
+    return ErrorJson(kBadUrl);
+  }
+  const bool setup = *item == "setup_admin";
+  const std::string account = setup ? SetupKeychainAccount(*origin)
+                                    : EngineKeychainAccount(*origin);
+  if (!IsKeychainAccount(account)) {
+    return ErrorJson(kMalformed);
+  }
+  const char* service = setup ? kSetupAdminService : kEngineSessionService;
+  base::expected<std::optional<std::string>, std::string> blob =
+      sessions.Authorize(service, account);
+  if (!blob.has_value()) {
+    return ErrorJson(blob.error());
+  }
+  if (!blob->has_value()) {
+    return ErrorJson(setup ? std::string(kSetupRequired)
+                           : std::string("The desktop session is not in the "
+                                         "login keychain"));
+  }
+  std::string raw = std::move(**blob);
+  std::string error;
+  if (setup) {
+    base::expected<std::string, std::string> decoded =
+        DecodeSetupToken(*origin, raw);
+    if (!decoded.has_value()) {
+      error = decoded.error();
+    } else {
+      Wipe(&*decoded);
+    }
+  } else {
+    base::expected<std::optional<std::string>, std::string> decoded =
+        DecodeEngineSession(*origin, raw);
+    if (!decoded.has_value()) {
+      error = decoded.error();
+    } else if (decoded->has_value()) {
+      Wipe(&**decoded);
+    }
+  }
+  Wipe(&raw);
+  if (!error.empty()) {
+    return ErrorJson(error);
+  }
+  base::DictValue dict;
+  dict.Set("authorized", true);
+  dict.Set("ok", true);
+  std::optional<std::string> json = base::WriteJsonWithOptions(
+      dict, base::JSONWriter::OPTIONS_OMIT_DOUBLE_TYPE_PRESERVATION);
+  if (!json || json->size() > kMaxResponseFrameBytes) {
+    return ErrorJson(kMalformed);
+  }
+  return *json;
+}
+
+bool IsLoopbackHost(std::string_view host) {
+  return host == "127.0.0.1" || host == "localhost" || host == "::1";
+}
+
+bool IsSetupTokenFamily(std::string_view path) {
+  constexpr std::string_view kFamily =
+      "/api/magician/v2/secrets/setup-token";
+  return path == kFamily ||
+         base::StartsWith(path, std::string(kFamily) + "/");
+}
+
+// `%2f` stays a single segment in GURL. A server that decodes it can
+// still land on the setup-token family, so the page check collapses
+// that spelling before it allows the call. `%25` unwraps first, so a
+// nested `%252f` becomes a slash inside the four passes. The outbound
+// URL stays the original spec.
+std::string DecodeEncodedSlashes(std::string path) {
+  for (int pass = 0; pass < 4; ++pass) {
+    std::string next;
+    next.reserve(path.size());
+    bool changed = false;
+    for (size_t i = 0; i < path.size();) {
+      const bool marked = i + 2 < path.size() && path[i] == '%' &&
+                          path[i + 1] == '2';
+      const char third = marked ? path[i + 2] : '\0';
+      if (marked && (third == 'f' || third == 'F')) {
+        next.push_back('/');
+        changed = true;
+        i += 3;
+        continue;
+      }
+      if (marked && third == '5') {
+        next.push_back('%');
+        changed = true;
+        i += 3;
+        continue;
+      }
+      next.push_back(path[i]);
+      ++i;
+    }
+    path = std::move(next);
+    if (!changed) {
+      break;
+    }
+  }
+  return path;
+}
+
+bool EncodedSlashReachesSetupToken(const GURL& url,
+                                   const ApiOrigin& selected) {
+  const std::string decoded = DecodeEncodedSlashes(url.path());
+  if (decoded == url.path()) {
+    return false;
+  }
+  const std::string rebuilt = CanonicalEngineOrigin(selected) + decoded;
+  const GURL collapsed{std::string_view(rebuilt)};
+  return collapsed.is_valid() && IsSetupTokenFamily(collapsed.path());
+}
+
+bool CopyBoolField(const base::DictValue& from,
+                   base::DictValue& to,
+                   std::string_view key) {
+  if (!from.contains(key)) {
+    return true;
+  }
+  const std::optional<bool> value = from.FindBool(key);
+  if (!value) {
+    return false;
+  }
+  to.Set(key, *value);
+  return true;
+}
+
 }  // namespace
+
+std::optional<AppsOwnerRequest> ParseAppsOwnerRequest(base::DictValue request) {
+  const auto* op = request.FindString("op");
+  const auto* name = request.FindString("operation");
+  auto* body = request.FindString("body");
+  if (request.size() != 3 || !op || *op != "apps_owner" || !name || !body ||
+      body->size() > kMaxAppsOwnerRequestBody) {
+    return std::nullopt;
+  }
+  const auto operation = ParseAppsOwnerOperation(*name);
+  if (!operation ||
+      (body->empty() && *operation != AppsOwnerOperation::kMacosStatus &&
+       *operation != AppsOwnerOperation::kMacosStop)) {
+    return std::nullopt;
+  }
+  return AppsOwnerRequest{*operation, std::move(*body)};
+}
+
+std::string EncodeAppsOwnerReply(const AppsOwnerReply& reply) {
+  if (reply.status < 200 || reply.status > 599 ||
+      reply.body_json.size() > kMaxAppsOwnerResponseBody ||
+      !base::JSONReader::Read(reply.body_json, base::JSON_PARSE_RFC)) {
+    return ErrorJson("Native Apps owner reply invalid");
+  }
+  // Embed the exact typed JSON. This keeps signature-bearing 64-bit numbers
+  // intact and avoids granting the fetch broker a larger response cap.
+  return base::StrCat({R"({"ok":true,"status":)",
+                       base::NumberToString(reply.status), R"(,"body":)",
+                       reply.body_json, "}"});
+}
+
+std::string HandleCredentialRequest(const base::DictValue& request,
+                                    SessionSource& sessions,
+                                    FetchTransport& transport,
+                                    TccStatusSource& tcc) {
+  const std::string* op = request.FindString("op");
+  if (!op || (*op != "fetch" && *op != "status" && *op != "authorize")) {
+    return ErrorJson(kMalformed);
+  }
+  for (const auto [key, value] : request) {
+    (void)value;
+    if (*op == "status") {
+      if (key != "op") {
+        return ErrorJson(kMalformed);
+      }
+    } else if (*op == "authorize") {
+      if (key != "op" && key != "origin" && key != "item") {
+        return ErrorJson(kMalformed);
+      }
+    } else if (!AllowedKey(key)) {
+      return ErrorJson(kMalformed);
+    }
+  }
+  if (*op == "status") {
+    if (request.size() != 1) {
+      return ErrorJson(kMalformed);
+    }
+    return HandleStatus(tcc);
+  }
+  if (*op == "authorize") {
+    return HandleAuthorize(request, sessions);
+  }
+  return HandleFetch(request, sessions, transport);
+}
 
 std::string HandleCredentialPayload(std::string_view payload,
                                     SessionSource& sessions,
@@ -415,32 +596,96 @@ std::string HandleCredentialPayload(std::string_view payload,
   if (payload.size() > kMaxRequestFrameBytes) {
     return ErrorJson(kTooLarge);
   }
-  std::optional<base::DictValue> request =
-      base::JSONReader::ReadDict(payload, base::JSON_PARSE_RFC);
+  auto request = base::JSONReader::ReadDict(payload, base::JSON_PARSE_RFC);
   if (!request) {
     return ErrorJson(kMalformed);
   }
-  const std::string* op = request->FindString("op");
-  if (!op || (*op != "fetch" && *op != "status")) {
+  return HandleCredentialRequest(*request, sessions, transport, tcc);
+}
+
+std::string HandlePageBrokerFetch(const base::DictValue& request,
+                                  const ApiOrigin& selected,
+                                  SessionSource& sessions,
+                                  FetchTransport& transport) {
+  if ((selected.scheme != "http" && selected.scheme != "https") ||
+      !IsLoopbackHost(selected.host) || selected.port <= 0 ||
+      selected.port > 65535) {
+    return ErrorJson(kRemote);
+  }
+  const std::string* method = request.FindString("method");
+  const std::string* url_text = request.FindString("url");
+  if (!method || !url_text) {
     return ErrorJson(kMalformed);
   }
-  for (const auto [key, value] : *request) {
+  for (const auto [key, value] : request) {
     (void)value;
-    if (*op == "status") {
-      if (key != "op") {
+    if (!AllowedKey(key)) {
+      return ErrorJson(kMalformed);
+    }
+    if (key == "op") {
+      const std::string* op = request.FindString("op");
+      if (!op || *op != "fetch") {
         return ErrorJson(kMalformed);
       }
-    } else if (!AllowedKey(key)) {
-      return ErrorJson(kMalformed);
     }
   }
-  if (*op == "status") {
-    if (request->size() != 1) {
+  if (request.contains("origin")) {
+    const std::string* hint = request.FindString("origin");
+    const std::optional<ApiOrigin> parsed =
+        hint ? ParseApiOrigin(*hint) : std::nullopt;
+    if (!parsed || *parsed != selected) {
+      return ErrorJson(kOutside);
+    }
+  }
+  const GURL url{std::string_view(*url_text)};
+  if (!url.is_valid() || !url.SchemeIsHTTPOrHTTPS() || url.has_ref() ||
+      !IsTrustedApiUrl(url.spec(), selected) ||
+      IsSetupTokenFamily(url.path()) ||
+      EncodedSlashReachesSetupToken(url, selected)) {
+    return ErrorJson(kOutside);
+  }
+
+  base::DictValue frame;
+  frame.Set("op", "fetch");
+  frame.Set("method", *method);
+  frame.Set("url", url.spec());
+  const std::string origin = CanonicalEngineOrigin(selected);
+  frame.Set("origin", origin);
+  if (!CopyBoolField(request, frame, "admin") ||
+      !CopyBoolField(request, frame, "read_session") ||
+      !CopyBoolField(request, frame, "read_setup")) {
+    return ErrorJson(kMalformed);
+  }
+  if (request.contains("body")) {
+    const std::string* body = request.FindString("body");
+    if (!body) {
       return ErrorJson(kMalformed);
     }
-    return HandleStatus(tcc);
+    frame.Set("body", *body);
   }
-  return HandleFetch(*request, sessions, transport);
+  if (request.contains("headers")) {
+    const base::DictValue* headers = request.FindDict("headers");
+    if (!headers) {
+      return ErrorJson(kMalformed);
+    }
+    frame.Set("headers", headers->Clone());
+  }
+
+  const std::string json = HandleFetch(frame, sessions, transport);
+  const std::optional<base::DictValue> reply =
+      base::JSONReader::ReadDict(json, base::JSON_PARSE_RFC);
+  if (!reply) {
+    return ErrorJson(kMalformed);
+  }
+  if (reply->FindBool("ok").value_or(false)) {
+    const std::optional<int> status = reply->FindInt("status");
+    // 304 is "not modified", not a new URL. Every other 3xx would move
+    // the credentialed call off this response.
+    if (status && *status >= 300 && *status < 400 && *status != 304) {
+      return ErrorJson(kRedirect);
+    }
+  }
+  return json;
 }
 
 }  // namespace magican::credential

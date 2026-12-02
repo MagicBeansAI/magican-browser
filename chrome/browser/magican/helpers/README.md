@@ -114,19 +114,20 @@ payloads. The browser can route draw, draw status and assist-open through
 the signed connection after the host gateway's per-route cutover. Tauri
 serves all three routes before that gate. A disconnected helper resolves
 queued work as unavailable without replaying it against a later lease.
+Periodic checks compare the configured engine and existing login session off
+the supervisor loop. A change closes the signed connection, clears pending
+work and releases its surface leases before a new helper attempt.
 
 Draw uses the shared Rust geometry and reveal timing and the existing AppKit
 draw window. Draw and Assist open lazily under a dedicated lease. Assist
 honors the browser's enable and excluded-app settings. Window ownership
 remains exclusive with manual surface checkpoints.
 
-For the HUD, also select the `overlay` window. A browser with a registered
-capture stager uses its selected engine. For a standalone signed checkpoint,
-provide `--magican-desktop-helper-server-origin` and
-`--magican-desktop-helper-engine-account` for the selected engine. The account
-is the same nonsecret origin-derived identifier as Desktop's login store.
-The browser sends the fixed screen-capture request only with a valid
-origin-bound engine session.
+For the HUD, also select the `overlay` window. The supervisor binds that
+lease to the configured engine and the origin-bound login session. The
+browser rechecks the engine and the credential revision before staging
+pixels. The signed helper adds the acquired HUD lease to each chunk and
+refuses completion for a different lease.
 The attach button is available when the stager is registered. It hides the
 HUD briefly and uses ScreenCaptureKit to capture one foreground window on
 macOS 14 or later. The helper checks its own Screen Recording grant and
@@ -168,3 +169,87 @@ status-only preflights in the helper. An asynchronous `helper.permissions`
 event from the Swift binary's `status` operation supplies Speech Recognition.
 The browser clears the snapshot when the helper connection ends. These
 reads neither acquire a media lease nor call an authorization entry point.
+
+## Host gateway speech
+
+Group 2 exposes `GET /host/speech/status`,
+`POST /host/speech/transcribe`, and `POST /host/speech/synthesize` in the
+browser gateway. The existing host-token check applies to each route. The
+gateway forwards each route to Tauri until its individual checkpoint passes.
+Both POST requests retain the 40 MiB body ceiling.
+
+The browser transfers an anonymous read-only request file and a separate
+write-only response file after the helper acknowledges `speech.prepare`
+on the signed connection. Only the two local descriptors cross that step.
+`speech.poll` and `speech.cancel` use ordinary bounded control frames.
+Status uses its own slot and the Swift binary's quiet status command.
+Transcription and synthesis each have a separate slot with one waiter for
+up to two seconds. The supervisor sleeps until input arrives or a scheduled
+poll is due. Temporary unavailability returns HTTP 503 with `Retry-After: 1`.
+A confirmed disabled gateway or missing installed Swift binary remains a
+completed status result.
+
+Magican Helper launches its installed Swift Speech executable. The HTTP
+caller supplies audio or text and optional speech settings. Input audio or
+text and synthesized WAV output use owner-only files in a private temporary
+directory. The Swift executable watches its immediate helper parent.
+Transcription uses Apple Speech's
+on-device file path. Synthesis returns WAV bytes in the existing JSON
+envelope. Caller disconnect, deadline and browser shutdown cancel work.
+A replacement can start while the prior child is being reaped.
+
+## Browser voice transport
+
+The initial regular browser profile registers the native voice transport.
+The voice checkpoint acquires microphone capture only after the selected
+engine acknowledges its session. Session registration, the control WebSocket
+and heartbeat run off the signed helper loop. The browser derives the fixed
+media paths from the selected local settings and the server-issued session ID.
+It reads the origin-bound engine credential quietly, refuses redirects and
+keeps the credential within the network owner.
+
+Releasing a hold before connection closes the pending turn without opening
+the microphone. Once capture starts, a release commits through the ordered
+control stream. Cancel, transport failure, engine changes and helper loss
+revoke the turn and clear buffered output. The transport closes its socket
+and attempts deletion of the bound session. The supervisor still launches
+under the existing helper checkpoint gate during coexistence.
+
+The `note` checkpoint duty captures a bounded mono WAV after engine and
+microphone admission. Signed events carry ordered chunks tied to the
+browser-generated recording ID. The browser assembles only the active note
+and uploads it as multipart to the bound engine with its thread and retention
+setting. The nested helper voice library must include recording ID support.
+
+Live capture derives its half-duplex mode from the selected voice mode. The
+transport can gate input, clear buffered audio, mute output, interrupt the
+current response or yield playback to Tutor. Realtime interruption drops
+queued browser audio and clears helper playback. Normal conversation endings
+can rearm the configured detector. Microphone, detector and
+session failures keep wake stopped across helper restarts until explicit
+rearm or a change to a granted microphone status. The orb reports the cause as an ended state.
+Pausing discards pending wake hits and keeps the detector disarmed until
+resume. When the local orb settings disallow wake on battery, the supervisor checks the current power
+source before arm and releases the wake capture on battery power. The orb
+reducer reads the existing leash and follow-up duration settings. A continuous
+voice turn closes after the configured quiet period (8 seconds by default).
+Server speech and output activity suspend that deadline. PCM and heartbeats
+do not extend it. A released Live PTT session closes after 120 seconds
+unless the user starts another hold.
+
+The orb panel projects the same pure lifecycle reducer used by Desktop. Its
+actions and voice commands are bound to the acquired surface and voice
+leases respectively. Drag settlement updates the normalized dock placement
+through the browser settings writer. Reset Home removes the placement
+fields. Helper theme calls cache one validated snapshot in the helper and
+broadcast the theme event to its isolated pages.
+
+An orb checkpoint with desktop duties also starts the signed Notify page. The
+page's canonical work and approval summaries feed the orb's work dots and
+attention badge. The helper publishes those summaries to the orb presentation
+with the same fields the Desktop page already consumes.
+
+Known orb and Notify leases forward Open App and the pending approval count
+to the browser UI sequence. A visible Open App action yields activation to
+the browser on macOS 14 and later. The browser clears the tray count when
+the Notify lease ends and rejects shell actions from a retired lease.

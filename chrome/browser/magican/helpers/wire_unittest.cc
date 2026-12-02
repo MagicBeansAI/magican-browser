@@ -113,6 +113,43 @@ TEST(HelperWireTest, DistinguishesIdleTimeoutFromClosedChannel) {
   EXPECT_FALSE(timed_out);
 }
 
+TEST(HelperWireTest, SpeechDescriptorsKeepTheNextJsonFrameIntact) {
+  base::ScopedTempDir dir;
+  ASSERT_TRUE(dir.CreateUniqueTempDir());
+  const auto input_path = dir.GetPath().Append("input");
+  const auto output_path = dir.GetPath().Append("output");
+  base::ScopedFD input_writer(
+      open(input_path.value().c_str(), O_CREAT | O_WRONLY, 0600));
+  ASSERT_TRUE(input_writer.is_valid());
+  ASSERT_EQ(write(input_writer.get(), "voice", 5), 5);
+  input_writer.reset();
+  base::ScopedFD input(open(input_path.value().c_str(), O_RDONLY));
+  base::ScopedFD output(
+      open(output_path.value().c_str(), O_CREAT | O_WRONLY, 0600));
+  ASSERT_TRUE(input.is_valid());
+  ASSERT_TRUE(output.is_valid());
+  ASSERT_EQ(unlink(input_path.value().c_str()), 0);
+  ASSERT_EQ(unlink(output_path.value().c_str()), 0);
+
+  std::array<int, 2> pair;
+  ASSERT_EQ(socketpair(AF_UNIX, SOCK_STREAM, 0, pair.data()), 0);
+  Channel browser{base::ScopedFD(pair[0])};
+  Channel helper{base::ScopedFD(pair[1])};
+  const auto deadline = base::TimeTicks::Now() + base::Seconds(1);
+  ASSERT_TRUE(browser.SendSpeechFiles(input.get(), output.get(), deadline));
+  ASSERT_TRUE(browser.Send({Message::Kind::kRequest, 2, "ping", {}}, deadline));
+  auto files = helper.ReceiveSpeechFiles(deadline);
+  ASSERT_TRUE(files);
+  std::array<char, 5> audio;
+  ASSERT_EQ(read(files->request.get(), audio.data(), audio.size()), 5);
+  EXPECT_EQ(std::string_view(audio.data(), audio.size()), "voice");
+  EXPECT_EQ(write(files->response.get(), "ok", 2), 2);
+  auto ping = helper.Receive(deadline);
+  ASSERT_TRUE(ping);
+  EXPECT_EQ(ping->id, 2);
+  EXPECT_EQ(ping->name, "ping");
+}
+
 TEST(HelperWireTest, ReplyKindIsPreserved) {
   auto result = Decode(R"({"v":1,"id":1,"result":{}})");
   auto error =

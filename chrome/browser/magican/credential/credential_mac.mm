@@ -8,8 +8,13 @@
 #import <ApplicationServices/ApplicationServices.h>
 #import <CoreGraphics/CoreGraphics.h>
 #import <Foundation/Foundation.h>
+#import <LocalAuthentication/LocalAuthentication.h>
 #import <Security/Security.h>
 
+#include <dlfcn.h>
+
+#include <atomic>
+#include <bit>
 #include <memory>
 #include <optional>
 #include <string>
@@ -17,12 +22,8 @@
 #include <vector>
 
 #include "base/apple/foundation_util.h"
-#include "base/base_paths.h"
+#include "base/compiler_specific.h"
 #include "base/containers/span.h"
-#include "base/environment.h"
-#include "base/files/file.h"
-#include "base/files/file_path.h"
-#include "base/path_service.h"
 #include "base/strings/string_util.h"
 #include "base/strings/string_view_util.h"
 #include "base/strings/sys_string_conversions.h"
@@ -54,8 +55,6 @@ std::string Utf8(NSString* text) {
 namespace {
 
 constexpr base::TimeDelta kFetchBudget = base::Seconds(20);
-constexpr char kStoreUnavailable[] =
-    "The desktop credential store is unavailable";
 constexpr char kUnreachable[] = "Desktop could not reach the Magician API";
 
 class LoginKeychain : public SessionSource {
@@ -63,37 +62,35 @@ class LoginKeychain : public SessionSource {
   base::expected<std::optional<std::string>, std::string> Read(
       std::string_view service,
       std::string_view account) override {
-    if (!IsNamedKeychainService(service) || !IsKeychainAccount(account)) {
-      return base::unexpected(std::string(kStoreUnavailable));
+    // Edge, the macOS identity, and the Android owner anchor are not brokered
+    // reads. A 64-hex account is not enough to export those items.
+    if (service != kEngineSessionService && service != kSetupAdminService) {
+      return base::unexpected(
+          std::string("The desktop credential store is unavailable"));
     }
-    @autoreleasepool {
-      NSDictionary* query = @{
-        (id)kSecClass : (id)kSecClassGenericPassword,
-        (id)kSecAttrService : base::SysUTF8ToNSString(service),
-        (id)kSecAttrAccount : base::SysUTF8ToNSString(account),
-        (id)kSecReturnData : @YES,
-        (id)kSecMatchLimit : (id)kSecMatchLimitOne,
-      };
-      CFTypeRef raw = nullptr;
-      const OSStatus status =
-          SecItemCopyMatching((__bridge CFDictionaryRef)query, &raw);
-      if (status == errSecItemNotFound) {
-        return base::ok(std::optional<std::string>());
-      }
-      if (status != errSecSuccess || !raw) {
-        if (raw) {
-          CFRelease(raw);
-        }
-        return base::unexpected(std::string(kStoreUnavailable));
-      }
-      NSData* data = CFBridgingRelease(raw);
-      const base::span<const uint8_t> bytes = base::apple::NSDataToSpan(data);
-      if (bytes.size() > kMaxStoredSecretBytes) {
-        return base::unexpected(std::string(kStoreUnavailable));
-      }
-      return base::ok(std::optional<std::string>(
-          std::string(base::as_string_view(base::as_chars(bytes)))));
+    if (!IsKeychainAccount(account)) {
+      return base::unexpected(
+          std::string("The desktop credential store is unavailable"));
     }
+    // Background brokered reads do not pop a keychain prompt.
+    return CopyGenericPassword(service, account, false);
+  }
+
+  base::expected<std::optional<std::string>, std::string> Authorize(
+      std::string_view service,
+      std::string_view account) override {
+    // Edge, the macOS identity, and the Android owner anchor are not this
+    // dialog. One call reads one broker item and may prompt once. Fetch
+    // does not call this. The broker runs it off the accept thread.
+    if (service != kEngineSessionService && service != kSetupAdminService) {
+      return base::unexpected(
+          std::string("The desktop credential store is unavailable"));
+    }
+    if (!IsKeychainAccount(account)) {
+      return base::unexpected(
+          std::string("The desktop credential store is unavailable"));
+    }
+    return CopyGenericPassword(service, account, true);
   }
 };
 
@@ -327,34 +324,33 @@ std::string MicrophoneWord() {
   }
 }
 
-std::string FullDiskWord() {
-  std::unique_ptr<base::Environment> env = base::Environment::Create();
-  base::FilePath path;
-  if (std::optional<std::string> override_path =
-          env->GetVar("MAGICIAN_IMESSAGE_DB_PATH");
-      override_path && !override_path->empty()) {
-    path = base::FilePath(*override_path);
-  } else {
-    base::FilePath home;
-    if (std::optional<std::string> from_env = env->GetVar("HOME");
-        from_env && !from_env->empty()) {
-      home = base::FilePath(*from_env);
-    } else {
-      base::PathService::Get(base::DIR_HOME, &home);
+// Status only. TCCAccessPreflight does not open or stat a path, so it cannot
+// follow MAGICIAN_IMESSAGE_DB_PATH into a Files and Folders prompt, and it
+// does not open ~/Library/Messages/chat.db. 0 is granted and 1 is denied,
+// matching the other TCC preflight services. Any other code, including a
+// missing symbol, stays unknown. The call is a dlsym result, so indirect-call
+// CFI would abort here instead of reporting unknown.
+DISABLE_CFI_DLSYM std::string FullDiskWord() {
+  using PreflightFn = int (*)(CFStringRef, CFDictionaryRef);
+  static const PreflightFn fn = []() -> PreflightFn {
+    void* handle = dlopen(
+        "/System/Library/PrivateFrameworks/TCC.framework/Versions/A/TCC",
+        RTLD_LAZY | RTLD_LOCAL);
+    if (!handle) {
+      return nullptr;
     }
-    if (home.empty()) {
-      return "unknown";
-    }
-    path = home.Append("Library").Append("Messages").Append("chat.db");
+    // The handle stays open. A later dlclose would unmap the function.
+    void* symbol = dlsym(handle, "TCCAccessPreflight");
+    // bit_cast, not memcpy and not a function-pointer reinterpret_cast.
+    // Those fail the unsafe-buffers check in this target.
+    static_assert(sizeof(PreflightFn) == sizeof(symbol));
+    return std::bit_cast<PreflightFn>(symbol);
+  }();
+  if (!fn) {
+    return "unknown";
   }
-  base::File file(path, base::File::FLAG_OPEN | base::File::FLAG_READ);
-  if (file.IsValid()) {
-    return "granted";
-  }
-  if (file.error_details() == base::File::FILE_ERROR_ACCESS_DENIED) {
-    return "missing";
-  }
-  return "unknown";
+  return FullDiskWordForPreflight(
+      fn(CFSTR("kTCCServiceSystemPolicyAllFiles"), nullptr));
 }
 
 class MacTccStatus : public TccStatusSource {
@@ -365,12 +361,199 @@ class MacTccStatus : public TccStatusSource {
     statuses.accessibility = AXIsProcessTrusted() ? "granted" : "missing";
     statuses.screen_recording =
         CGPreflightScreenCaptureAccess() ? "granted" : "missing";
-    statuses.full_disk_access = FullDiskWord();
+    statuses.full_disk_access = ReadMacFullDiskAccess();
     return statuses;
   }
 };
 
 }  // namespace
+
+std::string ReadMacFullDiskAccess() {
+  return FullDiskWord();
+}
+
+std::string FullDiskWordForPreflight(int code) {
+  if (code == 0) {
+    return "granted";
+  }
+  if (code == 1) {
+    return "missing";
+  }
+  return "unknown";
+}
+
+namespace {
+
+LAContext* AuthenticationContext(bool allow_ui) {
+  LAContext* context = [[LAContext alloc] init];
+  context.interactionNotAllowed = !allow_ui;
+  return context;
+}
+
+// A quiet read that needs the ACL dialog must not become a silent miss.
+// A prompted read that the user cancels is not success.
+std::string KeychainFailure(OSStatus status, bool allow_ui) {
+  const bool needs_user = status == errSecInteractionNotAllowed ||
+                          status == errSecAuthFailed ||
+                          status == errSecUserCanceled;
+  if (!allow_ui && needs_user) {
+    return std::string(kAuthorizationRequired);
+  }
+  if (allow_ui &&
+      (status == errSecUserCanceled || status == errSecAuthFailed)) {
+    return std::string("The keychain authorization was cancelled");
+  }
+  if (status == errSecInteractionNotAllowed) {
+    return std::string(kAuthorizationRequired);
+  }
+  return std::string("The desktop credential store is unavailable");
+}
+
+// Per-call UI attributes travel with the query. The process-global
+// interaction flag stays alone: toggling it needs a lock that client
+// certificate lookup also takes, and a prompt must not hold that lock.
+// A prompt sets `PromptInFlight` before it waits. A quiet read sees
+// that and returns without entering SecItemCopyMatching.
+std::atomic<bool>& PromptInFlight() {
+  static std::atomic<bool> in_flight{false};
+  return in_flight;
+}
+
+bool PromptIsInFlight() {
+  return PromptInFlight().load(std::memory_order_acquire);
+}
+
+// Arms the in-flight flag for a prompting copy. Quiet callers observe it
+// and return without entering SecItemCopyMatching.
+class ScopedPromptInFlight {
+ public:
+  explicit ScopedPromptInFlight(bool arm) : armed_(arm) {
+    if (armed_) {
+      PromptInFlight().store(true, std::memory_order_release);
+    }
+  }
+  ScopedPromptInFlight(const ScopedPromptInFlight&) = delete;
+  ScopedPromptInFlight& operator=(const ScopedPromptInFlight&) = delete;
+  ~ScopedPromptInFlight() {
+    if (armed_) {
+      PromptInFlight().store(false, std::memory_order_release);
+    }
+  }
+
+ private:
+  const bool armed_;
+};
+
+}  // namespace
+
+base::expected<std::optional<std::string>, std::string> CopyGenericPassword(
+    std::string_view service,
+    std::string_view account,
+    bool allow_ui) {
+  if (!IsNamedKeychainService(service) || account.empty()) {
+    return base::unexpected(
+        std::string("The desktop credential store is unavailable"));
+  }
+  @autoreleasepool {
+    NSMutableDictionary* query = [@{
+      (id)kSecClass : (id)kSecClassGenericPassword,
+      (id)kSecAttrService : base::SysUTF8ToNSString(service),
+      (id)kSecAttrAccount : base::SysUTF8ToNSString(account),
+      (id)kSecReturnData : @YES,
+      (id)kSecMatchLimit : (id)kSecMatchLimitOne,
+    } mutableCopy];
+    query[(id)kSecUseAuthenticationContext] =
+        AuthenticationContext(allow_ui);
+#pragma clang diagnostic push
+#pragma clang diagnostic ignored "-Wdeprecated-declarations"
+    query[(id)kSecUseAuthenticationUI] =
+        allow_ui ? (id)kSecUseAuthenticationUIAllow
+                 : (id)kSecUseAuthenticationUIFail;
+#pragma clang diagnostic pop
+    // A dialog is already up. Do not wait for it and do not copy.
+    // Contention is not an ACL refusal.
+    if (!allow_ui && PromptIsInFlight()) {
+      return base::unexpected(std::string(kKeychainBusy));
+    }
+    // The flag is set before the prompting copy and cleared after it.
+    // No Security.framework lock is held across that call.
+    ScopedPromptInFlight prompt(allow_ui);
+    CFTypeRef raw = nullptr;
+    const OSStatus status =
+        SecItemCopyMatching((__bridge CFDictionaryRef)query, &raw);
+    if (status == errSecItemNotFound) {
+      return base::ok(std::optional<std::string>());
+    }
+    if (status != errSecSuccess || !raw) {
+      if (raw) {
+        CFRelease(raw);
+      }
+      return base::unexpected(KeychainFailure(status, allow_ui));
+    }
+    NSData* data = CFBridgingRelease(raw);
+    const base::span<const uint8_t> bytes = base::apple::NSDataToSpan(data);
+    if (bytes.size() > kMaxStoredSecretBytes) {
+      return base::unexpected(
+        std::string("The desktop credential store is unavailable"));
+    }
+    return base::ok(std::optional<std::string>(
+        std::string(base::as_string_view(base::as_chars(bytes)))));
+  }
+}
+
+bool StoreGenericPassword(std::string_view service,
+                          std::string_view account,
+                          std::string_view secret,
+                          bool allow_ui) {
+  if (!IsNamedKeychainService(service) || account.empty() ||
+      secret.size() > kMaxStoredSecretBytes) {
+    return false;
+  }
+  @autoreleasepool {
+    LAContext* context = AuthenticationContext(allow_ui);
+    NSData* data = [NSData dataWithBytes:secret.data() length:secret.size()];
+    NSDictionary* query = @{
+      (id)kSecClass : (id)kSecClassGenericPassword,
+      (id)kSecAttrService : base::SysUTF8ToNSString(service),
+      (id)kSecAttrAccount : base::SysUTF8ToNSString(account),
+      (id)kSecUseAuthenticationContext : context,
+    };
+    NSDictionary* add = @{
+      (id)kSecClass : (id)kSecClassGenericPassword,
+      (id)kSecAttrService : base::SysUTF8ToNSString(service),
+      (id)kSecAttrAccount : base::SysUTF8ToNSString(account),
+      (id)kSecValueData : data,
+      (id)kSecUseAuthenticationContext : context,
+    };
+    OSStatus status = SecItemAdd((__bridge CFDictionaryRef)add, nullptr);
+    if (status == errSecDuplicateItem) {
+      NSDictionary* update = @{
+        (id)kSecValueData : data,
+      };
+      status = SecItemUpdate((__bridge CFDictionaryRef)query,
+                             (__bridge CFDictionaryRef)update);
+    }
+    return status == errSecSuccess;
+  }
+}
+
+bool DeleteGenericPassword(std::string_view service,
+                           std::string_view account,
+                           bool allow_ui) {
+  if (!IsNamedKeychainService(service) || account.empty()) {
+    return false;
+  }
+  @autoreleasepool {
+    LAContext* context = AuthenticationContext(allow_ui);
+    NSDictionary* query = @{
+      (id)kSecClass : (id)kSecClassGenericPassword,
+      (id)kSecAttrService : base::SysUTF8ToNSString(service),
+      (id)kSecAttrAccount : base::SysUTF8ToNSString(account),
+      (id)kSecUseAuthenticationContext : context,
+    };
+    return SecItemDelete((__bridge CFDictionaryRef)query) == errSecSuccess;
+  }
+}
 
 std::unique_ptr<SessionSource> CreateLoginKeychain() {
   return std::make_unique<LoginKeychain>();

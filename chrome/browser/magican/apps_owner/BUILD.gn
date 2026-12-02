@@ -1,0 +1,66 @@
+# Copyright 2026 The Chromium Authors
+# Use of this source code is governed by a BSD-style license that can be
+# found in the LICENSE file.
+
+source_set("apps_owner") {
+  assert(is_mac)
+  sources = [
+    "android_authority_document.cc",
+    "android_authority_document.h",
+    "android_authority_store.cc",
+    "android_authority_store.h",
+    "android_owner_status.cc",
+    "android_owner_status.h",
+    "closed_object_json.cc",
+    "closed_object_json.h",
+    "cua_artifact.cc",
+    "cua_artifact.h",
+    "desktop_identity.cc",
+    "desktop_identity.h",
+    "macos_pairing_crypto.cc",
+    "macos_pairing_crypto.h",
+    "macos_pairing_finalization.cc",
+    "macos_pairing_finalization.h",
+    "macos_pairing_proposal.cc",
+    "macos_pairing_proposal.h",
+    "macos_pairing_status.cc",
+    "macos_pairing_status.h",
+    "macos_pairing_store.cc",
+    "macos_pairing_store.h",
+    "macos_replay.cc",
+    "macos_replay.h",
+    "owner_store.cc",
+    "owner_store.h",
+    "private_cua_daemon.cc",
+    "private_cua_daemon.h",
+  ]
+  public_deps = [
+    "//base",
+    "//crypto",
+  ]
+  deps = [ "//chrome/browser/magican/credential" ]
+  frameworks = [ "Security.framework" ]
+}
+
+source_set("unit_tests") {
+  assert(is_mac)
+  testonly = true
+  sources = [
+    "android_authority_document_unittest.cc",
+    "android_authority_store_unittest.cc",
+    "android_owner_status_unittest.cc",
+    "cua_artifact_unittest.cc",
+    "desktop_identity_unittest.cc",
+    "macos_pairing_finalization_unittest.cc",
+    "macos_pairing_proposal_unittest.cc",
+    "macos_pairing_status_unittest.cc",
+    "macos_pairing_store_unittest.cc",
+    "macos_replay_unittest.cc",
+    "owner_store_unittest.cc",
+  ]
+  deps = [
+    ":apps_owner",
+    "//chrome/browser/magican/credential:core",
+    "//testing/gtest",
+  ]
+}

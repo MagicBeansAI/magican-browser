@@ -88,6 +88,7 @@ class InitialWebUIManager;
 class InitialWebUIWindowMetricsManager;
 class IOSPromoController;
 class LocationBarModel;
+class MagicanSidePanelCoordinator;
 class MemorySaverOptInIPHController;
 class ProfileMenuCoordinator;
 class OrganizerPanelController;
@@ -414,6 +415,8 @@ class BrowserWindowFeatures {
 
   // The model for the toolbar view, exposed via LocationBarModel::From().
   std::unique_ptr<LocationBarModel> location_bar_model_;
+
+  std::unique_ptr<MagicanSidePanelCoordinator> magican_side_panel_coordinator_;
 
   std::unique_ptr<memory_saver::MemorySaverBubbleController>
       memory_saver_bubble_controller_;

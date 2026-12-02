@@ -5,7 +5,6 @@
 #ifndef CONTENT_BROWSER_BROWSER_URL_HANDLER_IMPL_H_
 #define CONTENT_BROWSER_BROWSER_URL_HANDLER_IMPL_H_
 
-#include <utility>
 #include <vector>
 
 #include "base/gtest_prod_util.h"
@@ -32,14 +31,17 @@ class CONTENT_EXPORT BrowserURLHandlerImpl : public BrowserURLHandler {
   std::vector<GURL> GetPossibleRewrites(
       const GURL& url,
       BrowserContext* browser_context) override;
-  void AddHandlerPair(URLHandler handler, URLHandler reverse_handler) override;
+  void AddHandlerPair(URLHandler handler,
+                      URLHandler reverse_handler,
+                      HandlerScope scope = HandlerScope::kAny) override;
 
   // Like the //content-public RewriteURLIfNecessary overload (overridden
   // above), but if the original URL needs to be adjusted if the modified URL is
   // redirected, this method sets |*reverse_on_redirect| to true.
   void RewriteURLIfNecessary(GURL* url,
                              BrowserContext* browser_context,
-                             bool* reverse_on_redirect);
+                             bool* reverse_on_redirect,
+                             bool browser_initiated_top_level = false);
 
   // Reverses the rewriting that was done for |original| using the new |url|.
   bool ReverseURLRewrite(GURL* url, const GURL& original,
@@ -54,10 +56,16 @@ class CONTENT_EXPORT BrowserURLHandlerImpl : public BrowserURLHandler {
   friend struct base::DefaultSingletonTraits<BrowserURLHandlerImpl>;
 
   // The list of known URLHandlers, optionally with reverse-rewriters.
-  typedef std::pair<URLHandler, URLHandler> HandlerPair;
+  struct HandlerPair {
+    URLHandler forward;
+    URLHandler reverse;
+    HandlerScope scope;
+  };
   std::vector<HandlerPair> url_handlers_;
 
   FRIEND_TEST_ALL_PREFIXES(BrowserURLHandlerImplTest, BasicRewriteAndReverse);
+  FRIEND_TEST_ALL_PREFIXES(BrowserURLHandlerImplTest,
+                           BrowserInitiatedTopLevelOnly);
   FRIEND_TEST_ALL_PREFIXES(BrowserURLHandlerImplTest, NullHandlerReverse);
   FRIEND_TEST_ALL_PREFIXES(BrowserURLHandlerImplTest, ViewSourceReverse);
   FRIEND_TEST_ALL_PREFIXES(BrowserURLHandlerImplTest, GetPossibleRewrites);

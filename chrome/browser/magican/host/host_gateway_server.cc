@@ -14,12 +14,14 @@
 #include <atomic>
 #include <climits>
 #include <cstdint>
-#include <optional>
 #include <string>
 #include <string_view>
 #include <utility>
 
+#include "base/base_paths.h"
 #include "base/containers/span.h"
+#include "base/environment.h"
+#include "base/files/file_path.h"
 #include "base/files/file_util.h"
 #include "base/functional/bind.h"
 #include "base/functional/callback_helpers.h"
@@ -28,6 +30,7 @@
 #include "base/logging.h"
 #include "base/memory/ref_counted.h"
 #include "base/memory/scoped_refptr.h"
+#include "base/path_service.h"
 #include "base/posix/eintr_wrapper.h"
 #include "base/strings/strcat.h"
 #include "base/strings/string_number_conversions.h"
@@ -37,8 +40,13 @@
 #include "base/threading/scoped_blocking_call.h"
 #include "base/time/time.h"
 #include "chrome/browser/magican/helpers/desktop_duties.h"
+#include "chrome/browser/magican/host/app_open_bridge.h"
 #include "chrome/browser/magican/host/forward_table.h"
 #include "chrome/browser/magican/host/host_gateway_request.h"
+#include "chrome/browser/magican/host/host_group2.h"
+#include "chrome/browser/magican/host/host_group3.h"
+#include "chrome/browser/magican/host/host_group4.h"
+#include "chrome/browser/magican/host/host_routes.h"
 #include "chrome/browser/magican/host/token_files.h"
 #include "chrome/browser/magican/settings/settings_store.h"
 
@@ -49,6 +57,8 @@ constexpr uint16_t kPublicPort = 3017;
 constexpr uint16_t kDesktopPort = 3018;
 constexpr int kConnectionLimit = 32;
 constexpr auto kIoDeadline = base::Seconds(15);
+constexpr auto kInitialTokenRetry = base::Seconds(1);
+constexpr auto kMaxTokenRetry = base::Seconds(30);
 // Tauri's read and write deadlines do not include time spent in its handler.
 constexpr auto kResponseStartDeadline = base::Seconds(130);
 constexpr base::TaskTraits kSocketTaskTraits{
@@ -57,11 +67,9 @@ constexpr base::TaskTraits kSocketTaskTraits{
     base::TaskShutdownBehavior::CONTINUE_ON_SHUTDOWN};
 
 struct ServerState : base::RefCountedThreadSafe<ServerState> {
-  ServerState(base::ScopedFD wake, GatewayTokens tokens)
-      : wake(std::move(wake)), tokens(std::move(tokens)) {}
+  explicit ServerState(base::ScopedFD wake) : wake(std::move(wake)) {}
 
   const base::ScopedFD wake;
-  const GatewayTokens tokens;
   std::atomic<int> active{0};
 
  private:
@@ -148,6 +156,47 @@ bool SendAll(int fd,
     }
   }
   return bytes.empty();
+}
+
+settings::RouteSettings LoadRouteSettings() {
+  std::unique_ptr<base::Environment> env = base::Environment::Create();
+  base::FilePath home;
+  if (const auto value = env->GetVar("HOME"); value && !value->empty()) {
+    const base::FilePath from_env(*value);
+    if (from_env.IsAbsolute()) {
+      home = from_env;
+    }
+  }
+  if (home.empty()) {
+    base::PathService::Get(base::DIR_HOME, &home);
+  }
+  if (home.empty() || !home.IsAbsolute()) {
+    return {};
+  }
+  const auto document =
+      settings::ReadConfigFile(settings::ConfigPathForHome(home, "macos"));
+  if (!document.has_value()) {
+    return {};
+  }
+  return settings::ReadRouteSettings(*document);
+}
+
+void SendRouteReply(int fd, int wake, const RouteReply& reply) {
+  const auto retry_after =
+      reply.retry_after_seconds
+          ? base::StrCat({"Retry-After: ",
+                          base::NumberToString(*reply.retry_after_seconds),
+                          "\r\n"})
+          : std::string();
+  const auto head = base::StrCat(
+      {"HTTP/1.1 ", base::NumberToString(reply.status), " ", reply.reason,
+       "\r\nContent-Type: application/json\r\nContent-Length: ",
+       base::NumberToString(reply.body.size()), "\r\n", retry_after,
+       "Connection: close\r\n\r\n"});
+  const auto deadline = base::TimeTicks::Now() + kIoDeadline;
+  if (SendAll(fd, head, wake, deadline)) {
+    SendAll(fd, reply.body, wake, deadline);
+  }
 }
 
 void SendError(int fd,
@@ -257,16 +306,23 @@ base::ScopedFD ConnectToDesktop(int wake, base::TimeTicks deadline) {
   return {};
 }
 
-void ForwardRequest(int client, std::string_view request, int wake) {
+base::ScopedFD SendDesktopRequest(std::string_view request, int wake) {
   const auto deadline = base::TimeTicks::Now() + kIoDeadline;
   base::ScopedFD desktop = ConnectToDesktop(wake, deadline);
   if (!desktop.is_valid() || !SendAll(desktop.get(), request, wake, deadline)) {
+    return {};
+  }
+  // The original admitted frame is authoritative. No other bytes can follow.
+  shutdown(desktop.get(), SHUT_WR);
+  return desktop;
+}
+
+void ForwardRequest(int client, std::string_view request, int wake) {
+  base::ScopedFD desktop = SendDesktopRequest(request, wake);
+  if (!desktop.is_valid()) {
     SendError(client, wake, "502 Bad Gateway", "desktop gateway unavailable");
     return;
   }
-  // The original bytes are authoritative. There is only one frame; a
-  // half-close also prevents any further request bytes reaching Tauri.
-  shutdown(desktop.get(), SHUT_WR);
 
   std::array<char, 8192> buffer;
   ssize_t n = Receive(desktop.get(), buffer, wake,
@@ -285,8 +341,97 @@ void ForwardRequest(int client, std::string_view request, int wake) {
   } while (n > 0);
 }
 
+std::optional<PermissionWords> ReadDesktopPermissions(std::string_view request,
+                                                      int wake) {
+  constexpr size_t kMaxPermissionReply = 16 * 1024;
+  base::ScopedFD desktop = SendDesktopRequest(request, wake);
+  if (!desktop.is_valid()) {
+    return std::nullopt;
+  }
+
+  auto deadline = base::TimeTicks::Now() + kResponseStartDeadline;
+  std::array<char, 8192> buffer;
+  std::string response;
+  for (;;) {
+    const ssize_t n = Receive(desktop.get(), buffer, wake, deadline);
+    if (n == 0) {
+      return ParseDesktopPermissionReply(response);
+    }
+    if (n < 0 ||
+        static_cast<size_t>(n) > kMaxPermissionReply - response.size()) {
+      return std::nullopt;
+    }
+    if (response.empty()) {
+      deadline = base::TimeTicks::Now() + kIoDeadline;
+    }
+    response.append(
+        base::as_string_view(base::span(buffer).first(static_cast<size_t>(n))));
+  }
+}
+
+void ServeChecked(int fd, int wake, std::string_view request) {
+  const auto parsed = ParseGatewayRequestHead(request);
+  if (!parsed) {
+    return;
+  }
+  const GatewayRequestHead& head = *parsed;
+  if (helpers::IsDesktopHelperRoute(head.method, head.path)) {
+    ServeHelperRoute(fd, wake, head, request);
+    return;
+  }
+  const size_t header_end = request.find("\r\n\r\n");
+  const std::string_view body = header_end == std::string_view::npos
+                                    ? std::string_view()
+                                    : request.substr(header_end + 4);
+
+  std::optional<settings::RouteSettings> settings;
+  PermissionWords words;
+  if (head.method == "GET" && head.path == "/host/permissions/status") {
+    const BrowserPermissionRows browser_rows =
+        BrowserOwnedPermissionRows(&IsCheckedHostRoute);
+    if (!browser_rows.any()) {
+      ForwardRequest(fd, request, wake);
+      return;
+    }
+    auto desktop = ReadDesktopPermissions(request, wake);
+    if (!desktop) {
+      SendError(fd, wake, "502 Bad Gateway",
+                "desktop permission status unavailable");
+      return;
+    }
+    words = MergePermissionWords(std::move(*desktop),
+                                 ReadBrowserPermissionWords(browser_rows),
+                                 browser_rows);
+  } else if (head.method == "GET" && (head.path == "/host/runtime/endpoints" ||
+                                      head.path == "/host/status" ||
+                                      head.path == "/host/presence/status")) {
+    settings = LoadRouteSettings();
+  }
+
+  std::optional<RouteReply> reply = ReplyForAppOpen(
+      head.method, head.path, body, &OpenRegisteredAppPath);
+  if (!reply) {
+    reply = ReplyForRoute(head.method, head.path, true, settings, words);
+  }
+  if (!reply) {
+    reply = ReplyForHostGroup2(head.method, head.path, body, wake, fd);
+  }
+  if (!reply) {
+    reply = ReplyForHostGroup3(head.method, head.path, body, wake);
+  }
+  if (!reply) {
+    reply = ReplyForHostGroup4(head.method, head.path, body, wake);
+  }
+  if (!reply) {
+    SendError(fd, wake, "502 Bad Gateway", "browser handler unavailable");
+    return;
+  }
+  SendRouteReply(fd, wake, *reply);
+}
+
 void ServeConnection(base::ScopedFD fd,
                      scoped_refptr<ServerState> state,
+                     GatewayTokens tokens,
                      base::TimeTicks accepted_at) {
   base::ScopedClosureRunner release(base::BindOnce(
       [](const scoped_refptr<ServerState>& state) {
@@ -322,8 +467,7 @@ void ServeConnection(base::ScopedFD fd,
       }
       frame_size = head->frame_size;
       checked = IsCheckedHostRoute(head->method, head->path);
-      admission = AdmitGatewayRequest(*head, state->tokens.host,
-                                      state->tokens.messages);
+      admission = AdmitGatewayRequest(*head, tokens.host, tokens.messages);
     }
     if (received > frame_size) {
       return;
@@ -348,13 +492,7 @@ void ServeConnection(base::ScopedFD fd,
       break;
   }
   if (checked) {
-    const auto head = ParseGatewayRequestHead(request);
-    if (head.has_value() &&
-        helpers::IsDesktopHelperRoute(head->method, head->path)) {
-      ServeHelperRoute(fd.get(), wake, *head, request);
-      return;
-    }
-    SendError(fd.get(), wake, "502 Bad Gateway", "browser handler unavailable");
+    ServeChecked(fd.get(), wake, request);
     return;
   }
   ForwardRequest(fd.get(), request, wake);
@@ -377,14 +515,38 @@ void RunHostGateway(base::ScopedFD wake) {
     PLOG(WARNING) << "Magican host gateway could not bind 127.0.0.1:3017";
     return;
   }
-  std::optional<GatewayTokens> tokens = PublishGatewayTokens(root);
-  if (!tokens) {
-    LOG(WARNING) << "Magican host gateway token publication failed";
-    return;
-  }
-  auto state =
-      base::MakeRefCounted<ServerState>(std::move(wake), std::move(*tokens));
-  while (WaitFor(listener.get(), POLLIN, state->wake.get())) {
+  auto state = base::MakeRefCounted<ServerState>(std::move(wake));
+  // An empty pair allows only token-exempt requests. Each accepted connection
+  // receives a snapshot, so an incomplete publish cannot open guarded routes.
+  GatewayTokens tokens;
+  base::TimeTicks next_publish = base::TimeTicks::Now();
+  auto retry_delay = kInitialTokenRetry;
+  bool warned_ownership = false;
+  while (!Stopping(state->wake.get())) {
+    if (!next_publish.is_null() && base::TimeTicks::Now() >= next_publish) {
+      if (auto published = PublishGatewayTokens(root)) {
+        tokens = std::move(*published);
+        next_publish = {};
+      } else {
+        if (published.error() == TokenPublishError::kOwnershipIgnored) {
+          LOG_IF(WARNING, !warned_ownership)
+              << "Magican host gateway refuses tokens on a volume that ignores "
+                 "ownership";
+          warned_ownership = true;
+        } else {
+          LOG_IF(WARNING, retry_delay == kInitialTokenRetry)
+              << "Magican host gateway token publication failed; retrying";
+        }
+        next_publish = base::TimeTicks::Now() + retry_delay;
+        retry_delay = std::min(retry_delay * 2, kMaxTokenRetry);
+      }
+    }
+    if (!WaitFor(listener.get(), POLLIN, state->wake.get(), next_publish)) {
+      if (!next_publish.is_null() && base::TimeTicks::Now() >= next_publish) {
+        continue;
+      }
+      return;
+    }
     sockaddr_in peer = {};
     socklen_t peer_size = sizeof(peer);
     base::ScopedFD client(HANDLE_EINTR(accept(
@@ -405,7 +567,7 @@ void RunHostGateway(base::ScopedFD wake) {
     state->active.fetch_add(1, std::memory_order_relaxed);
     if (!base::ThreadPool::PostTask(
             FROM_HERE, kSocketTaskTraits,
-            base::BindOnce(&ServeConnection, std::move(client), state,
+            base::BindOnce(&ServeConnection, std::move(client), state, tokens,
                            base::TimeTicks::Now()))) {
       state->active.fetch_sub(1, std::memory_order_relaxed);
       return;

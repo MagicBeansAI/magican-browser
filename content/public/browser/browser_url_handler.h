@@ -24,6 +24,9 @@ class BrowserContext;
 // dispatching the URL handling to registered handlers.
 class CONTENT_EXPORT BrowserURLHandler {
  public:
+  // Magican: A scoped handler only runs for browser-initiated top-level loads.
+  enum class HandlerScope { kAny, kBrowserInitiatedTopLevel };
+
   // The type of functions that can process a URL.
   // If a handler handles |url|, it should :
   // - optionally modify |url| to the URL that should be sent to the renderer
@@ -37,7 +40,7 @@ class CONTENT_EXPORT BrowserURLHandler {
   // Returns the singleton instance.
   static BrowserURLHandler* GetInstance();
 
-  // RewriteURLIfNecessary gives all registered URLHandlers a shot at processing
+  // RewriteURLIfNecessary gives unrestricted URLHandlers a shot at processing
   // the given URL, and modifies it in place.
   virtual void RewriteURLIfNecessary(GURL* url,
                                      BrowserContext* browser_context) = 0;
@@ -58,7 +61,8 @@ class CONTENT_EXPORT BrowserURLHandler {
   // register the forward and reverse handlers separately, each with a
   // null_handler() for the opposite direction.
   virtual void AddHandlerPair(URLHandler handler,
-                              URLHandler reverse_handler) = 0;
+                              URLHandler reverse_handler,
+                              HandlerScope scope = HandlerScope::kAny) = 0;
 
   // Removes the first handler pair whose forward handler matches `handler`.
   virtual void RemoveHandlerForTesting(URLHandler handler) = 0;

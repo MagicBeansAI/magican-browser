@@ -28,6 +28,7 @@
 #include "base/numerics/safe_conversions.h"
 #include "base/posix/eintr_wrapper.h"
 #include "base/posix/unix_domain_socket.h"
+#include "chrome/browser/magican/helpers/host_speech_protocol.h"
 #include "chrome/common/chrome_version.h"
 
 namespace magican::helpers {
@@ -55,10 +56,15 @@ bool ConfigureSocket(int fd) {
          setsockopt(fd, SOL_SOCKET, SO_NOSIGPIPE, &on, sizeof(on)) == 0;
 }
 
-enum class WaitResult { kReady, kTimeout, kClosed };
+enum class WaitResult { kReady, kTimeout, kWork, kClosed };
 
-WaitResult Wait(int fd, short events, int cancel_fd, base::TimeTicks deadline) {
-  std::array<pollfd, 2> fds = {{{fd, events, 0}, {cancel_fd, POLLIN, 0}}};
+WaitResult Wait(int fd,
+                short events,
+                int cancel_fd,
+                base::TimeTicks deadline,
+                int work_fd = -1) {
+  std::array<pollfd, 3> fds = {
+      {{fd, events, 0}, {cancel_fd, POLLIN, 0}, {work_fd, POLLIN, 0}}};
   for (;;) {
     int timeout = -1;
     if (!deadline.is_max()) {
@@ -76,9 +82,13 @@ WaitResult Wait(int fd, short events, int cancel_fd, base::TimeTicks deadline) {
     if (result == 0) {
       return WaitResult::kTimeout;
     }
-    return result > 0 && !fds[1].revents && (fds[0].revents & events)
-               ? WaitResult::kReady
-               : WaitResult::kClosed;
+    if (result < 0 || fds[1].revents) {
+      return WaitResult::kClosed;
+    }
+    if (fds[2].revents) {
+      return WaitResult::kWork;
+    }
+    return (fds[0].revents & events) ? WaitResult::kReady : WaitResult::kClosed;
   }
 }
 
@@ -134,6 +144,14 @@ bool OwnerOnly(int fd, mode_t type, mode_t mode) {
   struct stat st = {};
   return fstat(fd, &st) == 0 && (st.st_mode & S_IFMT) == type &&
          st.st_uid == geteuid() && (st.st_mode & 0777) == mode;
+}
+
+bool CheckSpeechFile(int fd, int access, struct stat& info) {
+  const int flags = fcntl(fd, F_GETFL);
+  return flags >= 0 && (flags & O_ACCMODE) == access && fstat(fd, &info) == 0 &&
+         (info.st_mode & S_IFMT) == S_IFREG && info.st_uid == geteuid() &&
+         (info.st_mode & 0777) == 0600 && info.st_nlink == 0 &&
+         fcntl(fd, F_SETFD, FD_CLOEXEC) == 0;
 }
 
 }  // namespace
@@ -280,9 +298,10 @@ bool Channel::Send(const Message& message, base::TimeTicks deadline) {
 }
 
 std::optional<Message> Channel::Receive(base::TimeTicks deadline,
-                                        bool* timed_out) {
-  if (timed_out) {
-    *timed_out = false;
+                                        bool* idle,
+                                        int work_fd) {
+  if (idle) {
+    *idle = false;
   }
   size_t scanned = 0;
   for (;;) {
@@ -295,10 +314,11 @@ std::optional<Message> Channel::Receive(base::TimeTicks deadline,
     if (pending_.size() > kMaxFrameBytes) {
       return std::nullopt;
     }
-    const auto status = Wait(socket_.get(), POLLIN, cancel_fd_, deadline);
+    const auto status =
+        Wait(socket_.get(), POLLIN, cancel_fd_, deadline, work_fd);
     if (status != WaitResult::kReady) {
-      if (timed_out) {
-        *timed_out = status == WaitResult::kTimeout;
+      if (idle) {
+        *idle = status == WaitResult::kTimeout || status == WaitResult::kWork;
       }
       return std::nullopt;
     }
@@ -315,6 +335,42 @@ std::optional<Message> Channel::Receive(base::TimeTicks deadline,
 
 void Channel::DetachCancellation() {
   cancel_fd_ = -1;
+}
+
+bool Channel::SendSpeechFiles(int request,
+                              int response,
+                              base::TimeTicks deadline) {
+  constexpr std::array<uint8_t, 1> kMarker = {'S'};
+  return Wait(socket_.get(), POLLOUT, cancel_fd_, deadline) ==
+             WaitResult::kReady &&
+         base::UnixDomainSocket::SendMsg(socket_.get(), kMarker,
+                                         {request, response});
+}
+
+std::optional<SpeechFiles> Channel::ReceiveSpeechFiles(
+    base::TimeTicks deadline) {
+  if (!pending_.empty() ||
+      Wait(socket_.get(), POLLIN, cancel_fd_, deadline) != WaitResult::kReady) {
+    return std::nullopt;
+  }
+  std::array<uint8_t, 1> marker;
+  std::vector<base::ScopedFD> files;
+  if (base::UnixDomainSocket::RecvMsg(socket_.get(), marker, &files) != 1 ||
+      marker[0] != 'S' || files.size() != 2) {
+    return std::nullopt;
+  }
+  struct stat request = {};
+  struct stat response = {};
+  if (!CheckSpeechFile(files[0].get(), O_RDONLY, request) ||
+      !CheckSpeechFile(files[1].get(), O_WRONLY, response) ||
+      request.st_size < 0 ||
+      request.st_size > static_cast<off_t>(kMaxHostSpeechRequestBytes) ||
+      response.st_size != 0 ||
+      (request.st_dev == response.st_dev &&
+       request.st_ino == response.st_ino)) {
+    return std::nullopt;
+  }
+  return SpeechFiles{std::move(files[0]), std::move(files[1])};
 }
 
 }  // namespace magican::helpers

@@ -7,13 +7,17 @@
 
 #include <cstdint>
 #include <map>
+#include <memory>
 #include <optional>
 #include <string>
 #include <string_view>
 
+#include "base/callback_list.h"
 #include "base/memory/raw_ptr.h"
+#include "base/memory/weak_ptr.h"
 #include "base/observer_list.h"
 #include "base/observer_list_types.h"
+#include "base/timer/timer.h"
 #include "base/values.h"
 #include "ui/gfx/geometry/point_f.h"
 #include "ui/gfx/geometry/rect_f.h"
@@ -41,6 +45,27 @@ enum class LaneRunStatus {
   kFailed,
 };
 
+// What the user asked of the run from the overlay (contract v1 §5.2).
+enum class ExecutionControlAction {
+  kStop,
+  kCancel,
+  kResume,
+  kDone,
+  kKeepTrying,
+};
+
+// The wire name: stop, cancel, resume, done or keep_trying.
+std::string_view ExecutionControlActionName(ExecutionControlAction action);
+// The action for a wire name; nullopt for anything else.
+std::optional<ExecutionControlAction> ParseExecutionControlAction(
+    std::string_view name);
+
+// Magican.executionControlRequested's params (contract v1 §5.2).
+base::DictValue ExecutionControlParams(std::string_view request_id,
+                                       std::string_view lane,
+                                       std::string_view execution_id,
+                                       ExecutionControlAction action);
+
 // Magican.setLaneStatus's `status` (contract v1 §4.5); nullopt for anything
 // else.
 std::optional<LaneRunStatus> ParseLaneRunStatus(std::string_view status);
@@ -62,6 +87,9 @@ struct LaneStatus {
   std::optional<std::string> input_type;
 };
 
+// Display-only classification of a pointer command's CDP subtype.
+enum class LanePointerEvent { kMove, kDrag, kPress, kRelease, kWheel };
+
 // One command a scoped client sent to a tab it owns, as the overlay and the
 // trace see it.
 struct LaneCommand {
@@ -78,12 +106,15 @@ struct LaneCommand {
   // NextGeneration), so late replies of an earlier attachment can be told
   // apart.
   int generation = 0;
+  uint64_t trace_epoch = 0;
   // Set for a command on one of the tab's OOPIF child sessions.
   std::optional<std::string> child_session;
   // Unique in the browser; pairs OnLaneCommandWillDispatch with
   // OnLaneCommandCompleted.
   int64_t command_id = 0;
   std::string method;
+  std::optional<LanePointerEvent> pointer_event;
+  bool key_release = false;
   // params.x and params.y, when both are finite numbers.
   std::optional<gfx::PointF> point;
   // params.clip or params.rect ({x, y, width, height}), when all four are
@@ -93,7 +124,7 @@ struct LaneCommand {
   std::optional<std::string> navigate_url;
 };
 
-// Fills `command`'s point, rect and navigate_url from the command's params.
+// Copies bounded geometry and display categories, plus the navigation URL.
 void FillCommandDetails(const base::DictValue& params, LaneCommand& command);
 
 // Observers must not change lane ownership or connections, or close tabs,
@@ -106,6 +137,8 @@ class LaneStatusObserver : public base::CheckedObserver {
   // The lane's status is gone: Magician's control connection closed the
   // lane (contract v1 §4.4). Called once per stored status.
   virtual void OnLaneStatusCleared(const std::string& lane) {}
+  // Authority ended. The last status remains stored until control closeLane.
+  virtual void OnLaneRevoked(const std::string& lane) {}
   // The lane's live (scoped) connection count changed. Reaching 0 is the
   // extension's session_ended (cdp_proxy.rs:1107-1142): the overlay stays
   // only while the run is paused or waiting (background.js:674-717).
@@ -189,6 +222,7 @@ class LaneObservers {
   // Forgets the lane's status; observers hear of it only if there was one.
   void ClearStatus(const std::string& lane);
 
+  void NotifyLaneRevoked(const std::string& lane);
   void NotifyConnectionsChanged(const std::string& lane, int live);
   void NotifyTabLaneChanged(TabKey tab, const std::optional<std::string>& lane);
 
@@ -197,7 +231,11 @@ class LaneObservers {
   void SetTraceSink(const std::string& lane, LaneTraceSink* sink);
   // `sink` is going away.
   void RemoveTraceSink(LaneTraceSink* sink);
+  // Scoped sources discard capture state as soon as their sink ends.
+  base::CallbackListSubscription RegisterTraceStoppedCallback(
+      base::RepeatingCallback<void(const std::string&)> callback);
   bool IsObserved(const std::string& lane) const;
+  uint64_t CurrentTraceEpoch(const std::string& lane) const;
   // Sends a frame to the lane's observer, if it has one.
   void SendTraceFrame(const std::string& lane,
                       std::string_view method,
@@ -205,6 +243,14 @@ class LaneObservers {
   // Ends the lane's observation (Magician's closeLane with `end_marker`,
   // revokeLane without).
   void EndTrace(const std::string& lane, bool end_marker);
+  // A response-body request is an internal CDP call. A terminal traceEnd
+  // waits for its bounded completion so the body frame remains ordered first.
+  uint64_t BeginTraceBody(const std::string& lane);
+  void CompleteTraceBody(const std::string& lane, uint64_t trace_epoch);
+  void SendTraceFrameForEpoch(const std::string& lane,
+                              uint64_t trace_epoch,
+                              std::string_view method,
+                              base::DictValue params);
 
   int64_t NextCommandId() { return next_command_id_++; }
   int NextGeneration() { return next_generation_++; }
@@ -219,12 +265,25 @@ class LaneObservers {
                    const base::DictValue& params);
 
  private:
+  struct PendingTraceEnd {
+    std::unique_ptr<base::OneShotTimer> timer;
+    uint64_t trace_epoch = 0;
+  };
+  void FinishDeferredTraceEnd(const std::string& lane, uint64_t trace_epoch);
+  void OnTraceBodyDeadline(const std::string& lane, uint64_t trace_epoch);
+
   base::ObserverList<LaneStatusObserver> status_observers_;
   base::ObserverList<LaneCommandObserver> command_observers_;
   std::map<std::string, LaneStatus> statuses_;
   std::map<std::string, raw_ptr<LaneTraceSink>> trace_sinks_;
+  std::map<std::string, size_t> pending_trace_bodies_;
+  std::map<std::string, PendingTraceEnd> deferred_trace_ends_;
+  std::map<std::string, uint64_t> trace_epochs_;
+  base::RepeatingCallbackList<void(const std::string&)> trace_stopped_;
   int64_t next_command_id_ = 1;
   int next_generation_ = 1;
+  uint64_t next_trace_epoch_ = 1;
+  base::WeakPtrFactory<LaneObservers> weak_factory_{this};
 };
 
 }  // namespace magican::automation

@@ -46,6 +46,7 @@ if (magican_helper_voice_dir != "") {
 
 source_set("ipc") {
   sources = [
+    "host_speech_protocol.h",
     "socket.cc",
     "socket.h",
     "wire.cc",
@@ -70,6 +71,8 @@ source_set("supervisor") {
     "desktop_duties.h",
     "helper_permissions.cc",
     "helper_permissions.h",
+    "host_speech_bridge.cc",
+    "host_speech_bridge.h",
     "supervisor.h",
     "supervisor_mac.mm",
     "voice_broker.cc",
@@ -78,16 +81,21 @@ source_set("supervisor") {
     "voice_checkpoint.h",
     "voice_gesture_mac.h",
     "voice_gesture_mac.mm",
+    "voice_transport_mac.h",
+    "voice_transport_mac.mm",
   ]
   deps = [
     ":ipc",
     "//chrome/browser/magican/credential",
+    "//chrome/browser/magican/settings",
+    "//crypto",
     "//url",
   ]
   frameworks = [
     "AppKit.framework",
     "ApplicationServices.framework",
     "CoreGraphics.framework",
+    "Foundation.framework",
   ]
 }
 
@@ -110,6 +118,9 @@ mac_app_bundle("helper_app") {
   sources = [
     "desktop_duties.h",
     "helper_main_mac.mm",
+    "host_speech_mac.h",
+    "host_speech_mac.mm",
+    "speech_executable_mac.h",
     "surface_assets_mac.h",
     "surface_assets_mac.mm",
     "surfaces_mac.h",
@@ -121,6 +132,7 @@ mac_app_bundle("helper_app") {
   ]
   deps = [
     ":ipc",
+    "//chrome/browser/magican/host:route_process",
     "//url",
   ]
   deps += [ ":surface_panel" ]
@@ -179,9 +191,14 @@ bundle_data("bundle_data") {
 
 source_set("unit_tests") {
   testonly = true
-  sources = [ "wire_unittest.cc" ]
+  sources = [
+    "voice_broker_unittest.cc",
+    "voice_checkpoint_unittest.cc",
+    "wire_unittest.cc",
+  ]
   deps = [
     ":ipc",
+    ":supervisor",
     "//testing/gtest",
   ]
 

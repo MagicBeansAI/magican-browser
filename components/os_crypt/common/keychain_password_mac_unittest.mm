@@ -4,6 +4,7 @@
 
 #include "components/os_crypt/common/keychain_password_mac.h"
 
+#include "build/branding_buildflags.h"
 #include "build/build_config.h"
 #include "crypto/apple/fake_keychain_v2.h"
 #include "crypto/apple/scoped_fake_keychain_v2.h"
@@ -13,6 +14,14 @@ namespace {
 
 using crypto::apple::FakeKeychainV2;
 using crypto::apple::ScopedFakeKeychainV2;
+
+#if BUILDFLAG(IS_MAC) && BUILDFLAG(CHROMIUM_BRANDING) && \
+    !BUILDFLAG(GOOGLE_CHROME_FOR_TESTING_BRANDING)
+TEST(KeychainPasswordTest, MagicanSafeStorageIdentity) {
+  EXPECT_EQ("Magican Safe Storage", KeychainPassword::GetServiceName());
+  EXPECT_EQ("Magican", KeychainPassword::GetAccountName());
+}
+#endif
 
 // An environment for KeychainPassword which initializes mock keychain with
 // the given value that is going to be returned when accessing the Keychain.

@@ -15,6 +15,7 @@
 #include "base/rand_util.h"
 #include "base/strings/string_view_util.h"
 #include "build/branding_buildflags.h"
+#include "build/build_config.h"
 #include "crypto/apple/keychain_v2.h"
 #include "third_party/abseil-cpp/absl/cleanup/cleanup.h"
 
@@ -34,6 +35,10 @@ namespace {
 #if BUILDFLAG(GOOGLE_CHROME_BRANDING)
 const char kDefaultServiceName[] = "Chrome Safe Storage";
 const char kDefaultAccountName[] = "Chrome";
+#elif BUILDFLAG(IS_MAC) && !BUILDFLAG(GOOGLE_CHROME_FOR_TESTING_BRANDING)
+// Keep these identifiers stable across product display name changes.
+const char kDefaultServiceName[] = "Magican Safe Storage";
+const char kDefaultAccountName[] = "Magican";
 #else
 const char kDefaultServiceName[] = "Chromium Safe Storage";
 const char kDefaultAccountName[] = "Chromium";

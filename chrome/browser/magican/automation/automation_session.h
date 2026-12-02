@@ -5,6 +5,8 @@
 #ifndef CHROME_BROWSER_MAGICAN_AUTOMATION_AUTOMATION_SESSION_H_
 #define CHROME_BROWSER_MAGICAN_AUTOMATION_AUTOMATION_SESSION_H_
 
+#include <cstddef>
+#include <cstdint>
 #include <map>
 #include <memory>
 #include <optional>
@@ -14,6 +16,7 @@
 #include <utility>
 #include <vector>
 
+#include "base/callback_list.h"
 #include "base/functional/callback.h"
 #include "base/memory/raw_ptr.h"
 #include "base/memory/weak_ptr.h"
@@ -24,8 +27,11 @@
 #include "chrome/browser/magican/automation/lane_registry.h"
 #include "chrome/browser/magican/automation/surface_title.h"
 #include "chrome/browser/magican/automation/world_guard.h"
+#include "chrome/browser/magican/common/contextual_assist_target.h"
 
 namespace magican::automation {
+
+class AutomationSession;
 
 // One restricted DevTools client on one tab. Destroying it detaches.
 class TabChannel {
@@ -79,6 +85,10 @@ enum class BindRefusal {
   kMagicianPage,
   // Another lane owns it.
   kOwnedByAnotherLane,
+  // The lane does not own it yet and no valid bind ticket came with the
+  // request: missing, wrong, used, expired, or minted for another tab or
+  // profile (contract v1 §4.6, amendment 7).
+  kNoTicket,
 };
 
 // Browser services the session needs. The real implementation is
@@ -110,9 +120,12 @@ class AutomationHost {
   // Magican.bindTab: binds the tab whose session id (the id chrome.tabs
   // used) is `tab_id` to `lane`, and adds the sites it already committed to
   // the lane's (contract v1 §4.6).
+  // `bind_ticket` is the one-time ticket the side panel minted on the
+  // user's click (bind_ticket_store.h); empty when none came.
   virtual base::expected<TabTarget, BindRefusal> BindTab(
       const std::string& lane,
-      int tab_id) = 0;
+      int tab_id,
+      std::string_view bind_ticket) = 0;
   // Magican.closeLane: the lane's `tabs` that are still open leave its task
   // group, and the lane's surface is forgotten (contract v1 §4.4).
   virtual void ReleaseLaneSurface(const std::string& lane,
@@ -121,6 +134,32 @@ class AutomationHost {
   // Attaches a new restricted client to the tab. Null on failure.
   virtual std::unique_ptr<TabChannel> Attach(const TabTarget& target,
                                              TabChannelClient* client) = 0;
+
+  // Contextual assist on Magician's control connection (contract v1
+  // addition, out/contract-browser-sock-v1-draft-P1menus.md): the result
+  // object, or the message of a JSON-RPC error. The defaults offer none, so
+  // the methods are refused with -32601.
+  using ControlReply = base::OnceCallback<void(
+      base::expected<base::DictValue, std::string>)>;
+  virtual bool ContextualAssistAvailable();
+  virtual void ProbeContextualAssist(ControlReply reply);
+  virtual void CaptureContextualAssistTab(
+      std::optional<ContextualAssistCaptureTarget> target,
+      ControlReply reply);
+
+  // Magican.setWhatsAppRing on Magician's control connection (contract
+  // v1.1 §14, P1-signals): Magician's WhatsApp ring view changed to `phase`,
+  // for the browser's call `call_id`, with a refusal's `reason` (each empty
+  // when the push named none). False when the host serves no page signals;
+  // the method is then refused with -32601, as the default does.
+  virtual bool SetWhatsAppRing(std::string_view phase,
+                               std::string_view call_id,
+                               std::string_view reason);
+
+  // A Magician control connection said hello, or is going away. Browser-to-
+  // Magician events (Magican.saveSelectionToNotes) go to the open ones.
+  virtual void OnControlSessionOpened(AutomationSession* session);
+  virtual void OnControlSessionClosed(AutomationSession* session);
 };
 
 // The protocol side of one browser.sock connection: the Magican.hello
@@ -130,8 +169,9 @@ class AutomationHost {
 // plans/work/contract-browser-sock.md. UI thread.
 class AutomationSession : public TabChannelClient, public LaneTraceSink {
  public:
-  // Sends one message (JSON, no framing) to the client.
-  using SendCallback = base::RepeatingCallback<void(std::string)>;
+  // Sends one message (JSON, no framing) to the client. False when the
+  // transport did not take it (its outbound queue is over its cap).
+  using SendCallback = base::RepeatingCallback<bool(std::string)>;
 
   // `peer` is what the socket verified about the connected process; the
   // hello's client must match it. `close` asks the owner to close the
@@ -148,7 +188,20 @@ class AutomationSession : public TabChannelClient, public LaneTraceSink {
   void OnClientMessage(std::string_view message);
 
   bool hello_done() const { return hello_done_; }
+
+  // The client closed its write side (EOF). Replies to messages already
+  // read still go out while the connection drains, but the client is gone:
+  // it is no longer a recipient of control events (contract v1 §9.3).
+  void OnClientReadEnded();
   const std::optional<std::string>& lane() const { return lane_; }
+
+  // Sends a browser-to-Magician event. Only on a Magician control
+  // connection that has said hello and is not closing. True only when the
+  // transport took the frame for writing; a closing connection, an
+  // oversize event or a full outbound queue return false, so the caller
+  // keeps what it sent or reports the action as not delivered (contract v1
+  // §9.3; swap-codex-P1signals-r2 #5, swap-X3-C2-followups-r2).
+  bool SendControlEvent(std::string_view method, const base::DictValue& params);
 
   // TabChannelClient:
   void OnTabMessage(TabChannel* channel, std::string_view message) override;
@@ -210,6 +263,24 @@ class AutomationSession : public TabChannelClient, public LaneTraceSink {
     // the lowest key goes and that command gets no completion call.
     int generation = 0;
     std::map<std::pair<std::string, int>, LaneCommand> observed_commands;
+    // Request ids are scoped to a DevTools session and attachment generation.
+    // The bool marks an XHR/Fetch response whose MIME type is textual.
+    struct TraceRequest {
+      uint64_t trace_epoch = 0;
+      bool body_eligible = false;
+      bool text_response = false;
+    };
+    std::map<std::pair<std::string, std::string>, TraceRequest> trace_requests;
+    struct PendingTraceBody {
+      uint64_t trace_epoch = 0;
+      std::string method;
+      base::DictValue params;
+      int generation = 0;
+      std::string target_id;
+      TabKey tab = 0;
+      std::optional<std::string> child_session;
+    };
+    std::map<std::pair<std::string, int>, PendingTraceBody> trace_bodies;
   };
 
   void HandleHello(int id, const base::DictValue& params);
@@ -240,6 +311,13 @@ class AutomationSession : public TabChannelClient, public LaneTraceSink {
   void BindTab(int id, const base::DictValue& params);
   // Contract v1 §4.8.
   void ObserveLane(int id, const base::DictValue& params);
+  // Contextual assist (contract v1 §4.7, P1-menus): Magician only, and
+  // only where the host offers it.
+  void HandleProbeContextualAssist(int id);
+  void HandleCaptureContextualAssistTab(int id, const base::DictValue& params);
+  // Contract v1.1 §14 (P1-signals): Magician only.
+  void HandleSetWhatsAppRing(int id, const base::DictValue& params);
+  void ReplyControl(int id, base::expected<base::DictValue, std::string> result);
   // False once the lane's grant no longer covers this connection: the lane
   // was revoked, or granted after this connection said hello without its
   // token; or, unscoped, Magician started granting unscoped access after
@@ -274,6 +352,20 @@ class AutomationSession : public TabChannelClient, public LaneTraceSink {
                         const std::string& session_id,
                         int wire_id,
                         const base::DictValue& reply);
+  void EmitTraceEvent(const Attachment& attachment,
+                      const std::string& session_id,
+                      std::string_view method,
+                      const base::DictValue& params);
+  void EmitTraceGap(size_t dropped);
+  void RequestTraceBody(Attachment& attachment,
+                        const std::string& session_id,
+                        const std::string& request_id,
+                        std::string_view method,
+                        const base::DictValue& params);
+  void FinishTraceBody(const std::string& session_id,
+                       int internal_id,
+                       const base::DictValue* reply);
+  void ClearTraceState(const std::string& lane);
   // A scoped lane drives only tabs it still owns: a tab handed to the user
   // by Magican.closeLane or dropped from the lane is detached (spec O5, O10).
   bool LaneStillOwns(const Attachment& attachment) const;
@@ -291,17 +383,33 @@ class AutomationSession : public TabChannelClient, public LaneTraceSink {
                  int code,
                  std::string_view message,
                  const std::string* session_id = nullptr);
-  void SendEvent(std::string_view method,
+  // Both return whether the transport took the message.
+  bool SendEvent(std::string_view method,
                  base::DictValue params,
                  const std::string* session_id = nullptr);
-  void SendToClient(base::DictValue message);
+  bool SendToClient(base::DictValue message);
   void RequestClose();
+  // Leaves the host's control-session list, once.
+  void LeaveControlSessions();
 
   const raw_ptr<AutomationHost> host_;
   const PeerIdentity peer_;
   SendCallback send_;
   base::OnceClosure close_;
   bool closing_ = false;
+  // In the host's control-session list (OnControlSessionOpened): from a
+  // control connection's hello until it closes, observes or goes away.
+  bool control_registered_ = false;
+  // Set by OnClientReadEnded.
+  bool client_gone_ = false;
+  // The transport refused a frame, so the connection is closing (outbound
+  // queue over its cap). No longer a control recipient.
+  bool transport_refused_ = false;
+  // Contextual-assist requests whose reply has not come back, by id. Settled
+  // with an error before this connection becomes an observer.
+  // A multiset: a client that reuses an id while a request is pending gets
+  // both replies.
+  std::multiset<int> pending_control_replies_;
   // Set while the destructor releases channels: content calls back into the
   // client during DetachClient (child Target.detachedFromTarget events).
   bool destroying_ = false;
@@ -311,17 +419,13 @@ class AutomationSession : public TabChannelClient, public LaneTraceSink {
   std::optional<std::string> lane_;
   // The lane token presented in hello, if any.
   std::optional<std::string> lane_token_;
-  // An unscoped (MagicVault) connection admitted on the v0 claim, without a
-  // grantUnscoped token. It loses its access once Magician grants unscoped
-  // access at all, as a token-less lane connection does when its lane is
-  // granted.
-  bool unscoped_without_token_ = false;
   // Magician's lane-less connection: Magican.* lane management only, no
   // tabs.
   bool control_only_ = false;
   // Set once Magican.observeLane made this connection the lane's observer:
   // it then only receives trace frames (contract v1 §4.8).
   std::optional<std::string> observed_lane_;
+  base::CallbackListSubscription trace_stopped_subscription_;
 
   // Keyed by main session id.
   std::map<std::string, std::unique_ptr<Attachment>> attachments_;

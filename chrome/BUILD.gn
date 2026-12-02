@@ -519,7 +519,17 @@ if (is_win) {
   }
 
   tweak_info_plist("chrome_app_plist") {
-    info_plist = "app/app-Info.plist"
+    if (is_chrome_branded || is_chrome_for_testing_branded) {
+      info_plist = "app/app-Info.plist"
+    } else {
+      info_plists = [
+        "app/app-Info.plist",
+        "app/magican-profile-Info.plist",
+      ]
+      if (chrome_mac_bundle_id == "ai.magicbeans.magican") {
+        info_plists += [ "app/magican-automation-Info.plist" ]
+      }
+    }
     args = [
       "--breakpad=0",
       "--scm=1",
@@ -541,6 +551,7 @@ if (is_win) {
   }
 
   mac_app_bundle("chrome_app") {
+    # Magican: The full name gives the browser a distinct .app filename.
     output_name = chrome_product_full_name
 
     info_plist_target = ":chrome_app_plist"
@@ -780,6 +791,9 @@ if (is_win) {
 
   compile_entitlements("entitlements") {
     entitlements_templates = [ "app/app-entitlements.plist" ]
+    if (chrome_mac_bundle_id == "ai.magicbeans.magican") {
+      entitlements_templates += [ "app/magican-automation-entitlements.plist" ]
+    }
     if (is_chrome_branded && include_branded_entitlements) {
       # These entitlements are bound to the official Google Chrome signing
       # certificate and will not necessarily work in any other build.

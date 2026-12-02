@@ -4221,6 +4221,14 @@ skip_child_includes = [
 
 
 hooks = [
+  {
+    'name': 'magican_v8_inspector_patch',
+    'pattern': '.',
+    'action': [
+        'python3',
+        'src/patches/v8/apply.py',
+    ],
+  },
   # Download and initialize "vpython" VirtualEnv environment packages for
   # Python3. We do this before running any other hooks so that any other
   # hooks that might use vpython don't trip over unexpected issues and

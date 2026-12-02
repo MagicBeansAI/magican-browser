@@ -71,7 +71,26 @@ CGEventRef VoiceGestureTap::Event(CGEventTapProxy proxy,
   return event;
 }
 
+bool VoiceGestureTap::IsActive() const {
+  return tap_ && !recording_ && AXIsProcessTrusted() &&
+         CGEventTapIsEnabled(tap_.get());
+}
+
+void VoiceGestureTap::SetRecording(bool recording) {
+  if (recording_ == recording) {
+    return;
+  }
+  recording_ = recording;
+  Cancel();
+  if (tap_) {
+    CGEventTapEnable(tap_.get(), !recording && AXIsProcessTrusted());
+  }
+}
+
 void VoiceGestureTap::HandleEvent(CGEventType type, CGEventRef event) {
+  if (recording_) {
+    return;
+  }
   if (type == kCGEventTapDisabledByTimeout ||
       type == kCGEventTapDisabledByUserInput) {
     Cancel();

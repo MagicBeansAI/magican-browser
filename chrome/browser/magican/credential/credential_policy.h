@@ -6,12 +6,15 @@
 #define CHROME_BROWSER_MAGICAN_CREDENTIAL_CREDENTIAL_POLICY_H_
 
 #include <stddef.h>
+#include <stdint.h>
 
+#include <array>
 #include <optional>
 #include <string>
 #include <string_view>
 #include <vector>
 
+#include "base/containers/span.h"
 #include "base/files/file_path.h"
 #include "base/types/expected.h"
 
@@ -42,11 +45,81 @@ inline constexpr char kAndroidOwnerService[] =
 // Setup-admin header from onboarding.rs:25. The caller cannot set it.
 inline constexpr char kSetupTokenHeader[] = "x-magician-setup-token";
 
+// A quiet login-keychain read was refused because this process is not on
+// the item's ACL. The fetch is not sent. Settings performs one prompted
+// read per item; the secret is not returned.
+inline constexpr char kAuthorizationRequired[] = "authorization_required";
+
+// A quiet read arrived while a Settings prompt was already up. This is
+// not an ACL refusal. The fetch is not sent. The caller retries.
+inline constexpr char kKeychainBusy[] =
+    "A keychain prompt is already in progress";
+
 bool IsNamedKeychainService(std::string_view service);
 
-// 64 lowercase hex chars, the blake3 account both session stores use.
-// The browser does not re-hash the origin.
+// 64 lowercase hex characters. The engine-session account is
+// `EngineKeychainAccount`. The setup-admin account is
+// `SetupKeychainAccount`. The browser derives both from the origin.
+// A client-supplied account is rejected. Edge accounts are
+// `EdgeKeychainAccount` and are not this shape.
 bool IsKeychainAccount(std::string_view account);
+
+struct ApiOrigin;
+
+// One-chunk BLAKE3, lowercase hex. Empty when `input` is longer than one
+// chunk (1024 bytes): the caller treats that as a malformed request rather
+// than a different hash.
+std::string Blake3Hex(std::string_view input);
+
+// Full unkeyed BLAKE3 for bounded durable documents and staged artifacts.
+// Callers enforce their respective input byte ceilings before hashing.
+std::string Blake3DocumentHex(std::string_view input);
+
+// Streaming BLAKE3. The default constructor selects unkeyed mode. A full
+// pending chunk is retained until the next update so FinalHex can distinguish a
+// final chunk from a completed subtree.
+class Blake3Hasher {
+ public:
+  Blake3Hasher();
+  explicit Blake3Hasher(base::span<const uint8_t, 32> key);
+  Blake3Hasher(const Blake3Hasher&) = delete;
+  Blake3Hasher& operator=(const Blake3Hasher&) = delete;
+  ~Blake3Hasher();
+
+  void Update(base::span<const uint8_t> bytes);
+  std::string FinalHex() const;
+
+ private:
+  void PushChunk();
+
+  std::array<char, 1024> pending_ = {};
+  std::array<uint32_t, 8> initial_chaining_;
+  uint32_t mode_flags_ = 0;
+  size_t pending_bytes_ = 0;
+  uint64_t completed_chunks_ = 0;
+  std::vector<std::array<uint32_t, 8>> parents_;
+};
+
+// Tauri engine-session origin: scheme, bracketed IPv6 host, and the port,
+// including the scheme default. `https://notes.example` is
+// `https://notes.example:443`.
+std::string CanonicalEngineOrigin(const ApiOrigin& origin);
+
+// 64 lowercase hex, or empty when the origin cannot be hashed.
+std::string EngineKeychainAccount(const ApiOrigin& origin);
+
+// Desktop setup-admin account: blake3 of the WHATWG origin
+// (`CanonicalEdgeOrigin`, no `origin:` prefix). Default ports are omitted,
+// which is `Url::origin().ascii_serialization()`. Empty when that
+// serialization is empty or longer than one BLAKE3 chunk.
+std::string SetupKeychainAccount(const ApiOrigin& origin);
+
+// WHATWG origin serialization. Default ports are omitted.
+// `https://notes.example:443` is `https://notes.example`.
+std::string CanonicalEdgeOrigin(const ApiOrigin& origin);
+
+// `origin:` plus the blake3 of `CanonicalEdgeOrigin`, or empty.
+std::string EdgeKeychainAccount(const ApiOrigin& origin);
 
 // scheme/host/port after ws→http and wss→https. http is only loopback.
 // Compared by components, so a default port may be written or omitted.

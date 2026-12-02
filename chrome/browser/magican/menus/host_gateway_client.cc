@@ -1,0 +1,167 @@
+// Copyright 2026 The Chromium Authors
+// Use of this source code is governed by a BSD-style license that can be
+// found in the LICENSE file.
+
+#include "chrome/browser/magican/menus/host_gateway_client.h"
+
+#include <memory>
+#include <utility>
+
+#include "base/files/file_path.h"
+#include "base/files/file_util.h"
+#include "base/functional/bind.h"
+#include "base/json/json_writer.h"
+#include "base/location.h"
+#include "base/logging.h"
+#include "base/memory/scoped_refptr.h"
+#include "base/strings/string_util.h"
+#include "base/task/thread_pool.h"
+#include "base/time/time.h"
+#include "chrome/browser/browser_process.h"
+#include "chrome/browser/magican/menus/menus_bridge.h"
+#include "net/base/load_flags.h"
+#include "net/base/net_errors.h"
+#include "net/http/http_response_headers.h"
+#include "net/traffic_annotation/network_traffic_annotation.h"
+#include "services/network/public/cpp/resource_request.h"
+#include "services/network/public/cpp/shared_url_loader_factory.h"
+#include "services/network/public/cpp/simple_url_loader.h"
+#include "services/network/public/mojom/fetch_api.mojom-shared.h"
+#include "url/gurl.h"
+
+namespace magican::menus {
+
+namespace {
+
+// The extension's Magician timeout (E/config.js:13).
+constexpr base::TimeDelta kRequestTimeout = base::Seconds(20);
+constexpr size_t kMaxHostTokenFileBytes = 512;
+constexpr size_t kMaxHostTokenLength = 256;
+
+constexpr net::NetworkTrafficAnnotationTag kTrafficAnnotation =
+    net::DefineNetworkTrafficAnnotation("magican_contextual_assist_open", R"(
+        semantics {
+          sender: "Magican context menu"
+          description:
+            "Asks the Magican desktop app, on this computer, to open its "
+            "contextual assist for the page or the selected text, as the "
+            "Magician extension's Ask Magican menu did."
+          trigger:
+            "The user picks 'Magican' or 'Ask Magican about this page' in "
+            "the page context menu."
+          data:
+            "The page URL and title, the frame URL, the tab and window ids, "
+            "the window centre, and for 'Magican' the selected text or the "
+            "focused field's text (never a password or other secure field)."
+          destination: LOCAL
+          internal {
+            contacts {
+              owners: "//chrome/browser/magican/menus/BUILD.gn"
+            }
+          }
+          user_data {
+            type: USER_CONTENT
+            type: WEB_CONTENT
+          }
+          last_reviewed: "2026-12-01"
+        }
+        policy {
+          cookies_allowed: NO
+          setting:
+            "Only sent when the browser runs with "
+            "--magican-native-automation and the user picks the item."
+          policy_exception_justification:
+            "A loopback call to the user's own desktop app; nothing leaves "
+            "the computer."
+        })");
+
+std::optional<std::string> ReadHostToken(const base::FilePath& path) {
+  std::string contents;
+  if (!base::ReadFileToStringWithMaxSize(path, &contents,
+                                         kMaxHostTokenFileBytes)) {
+    return std::nullopt;
+  }
+  return ParseHostToken(contents);
+}
+
+void OnOpenAnswered(std::unique_ptr<network::SimpleURLLoader> loader,
+                    scoped_refptr<net::HttpResponseHeaders> headers) {
+  const int status = headers ? headers->response_code() : 0;
+  if (loader->NetError() != net::OK || status < 200 || status > 299) {
+    LOG(WARNING) << "magican menus: the host gateway rejected the "
+                    "contextual-assist open (net error "
+                 << loader->NetError() << ", HTTP " << status << ")";
+  }
+}
+
+void SendOpen(base::DictValue payload, std::optional<std::string> token) {
+  if (!token) {
+    LOG(WARNING) << "magican menus: no host gateway token in the run "
+                    "directory; is Magican Desktop running?";
+    return;
+  }
+  if (!g_browser_process) {
+    return;
+  }
+  std::optional<std::string> body = base::WriteJsonWithOptions(
+      payload, base::JSONWriter::OPTIONS_OMIT_DOUBLE_TYPE_PRESERVATION);
+  if (!body) {
+    return;
+  }
+  auto request = std::make_unique<network::ResourceRequest>();
+  request->url = GURL(kContextualAssistOpenUrl);
+  request->method = "POST";
+  request->credentials_mode = network::mojom::CredentialsMode::kOmit;
+  // The token must not follow a redirect anywhere else.
+  request->redirect_mode = network::mojom::RedirectMode::kError;
+  // Nor go through a proxy: a manual proxy configuration can remove the
+  // implicit loopback bypass (net/docs/proxy.md, "Overriding the implicit
+  // bypass rules"), which would hand the token and the selected text to the
+  // proxy. LOAD_BYPASS_PROXY forces a direct connection
+  // (http_stream_factory_job_controller.cc:843).
+  request->load_flags = net::LOAD_BYPASS_PROXY;
+  request->headers.SetHeader(kHostTokenHeader, *token);
+  std::unique_ptr<network::SimpleURLLoader> loader =
+      network::SimpleURLLoader::Create(std::move(request), kTrafficAnnotation);
+  loader->AttachStringForUpload(std::move(*body), "application/json");
+  loader->SetTimeoutDuration(kRequestTimeout);
+  loader->SetAllowHttpErrorResults(true);
+  network::SimpleURLLoader* const raw_loader = loader.get();
+  raw_loader->DownloadHeadersOnly(
+      g_browser_process->shared_url_loader_factory().get(),
+      base::BindOnce(&OnOpenAnswered, std::move(loader)));
+}
+
+}  // namespace
+
+std::optional<std::string> ParseHostToken(std::string_view file_contents) {
+  const std::string_view token =
+      base::TrimWhitespaceASCII(file_contents, base::TRIM_ALL);
+  if (token.empty() || token.size() > kMaxHostTokenLength) {
+    return std::nullopt;
+  }
+  for (const char c : token) {
+    if (!base::IsAsciiAlphaNumeric(c) && c != '-' && c != '_') {
+      return std::nullopt;
+    }
+  }
+  return std::string(token);
+}
+
+void PostContextualAssistOpen(base::DictValue payload) {
+  const base::FilePath run_directory = GetRunDirectory();
+  if (run_directory.empty()) {
+    LOG(WARNING) << "magican menus: the browser.sock run directory is not "
+                    "known yet, so the host gateway token cannot be read";
+    return;
+  }
+  base::ThreadPool::PostTaskAndReplyWithResult(
+      FROM_HERE,
+      {base::MayBlock(), base::TaskPriority::USER_VISIBLE,
+       base::TaskShutdownBehavior::SKIP_ON_SHUTDOWN},
+      base::BindOnce(&ReadHostToken,
+                     run_directory.AppendASCII(kHostTokenFileName)),
+      base::BindOnce(&SendOpen, std::move(payload)));
+}
+
+}  // namespace magican::menus

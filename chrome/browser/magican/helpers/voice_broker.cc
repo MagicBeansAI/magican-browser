@@ -26,6 +26,56 @@ Registration& GetRegistration() {
 
 }  // namespace
 
+bool ShouldClearVoicePlayback(std::string_view kind,
+                              std::optional<bool> interrupted) {
+  return (kind == "audio.output.ended" || kind == "response.interrupted") &&
+         interrupted.value_or(kind == "response.interrupted");
+}
+
+VoiceIdleTimer::VoiceIdleTimer(VoiceStart start, base::TimeDelta orb_follow_up)
+    : start_(start), orb_follow_up_(orb_follow_up) {}
+
+void VoiceIdleTimer::Ready(base::TimeTicks now) {
+  if (!std::exchange(ready_, true)) {
+    UpdateQuietDeadline(now);
+  }
+}
+
+void VoiceIdleTimer::SetSpeechActive(bool active, base::TimeTicks now) {
+  if (std::exchange(speech_active_, active) != active) {
+    UpdateQuietDeadline(now);
+  }
+}
+
+void VoiceIdleTimer::SetOutputActive(bool active, base::TimeTicks now) {
+  if (std::exchange(output_active_, active) != active) {
+    UpdateQuietDeadline(now);
+  }
+}
+
+void VoiceIdleTimer::HoldEngaged() {
+  if (start_ == VoiceStart::kHold) {
+    deadline_ = {};
+  }
+}
+
+void VoiceIdleTimer::HoldReleased(base::TimeTicks now) {
+  if (start_ == VoiceStart::kHold) {
+    deadline_ = now + base::Seconds(120);
+  }
+}
+
+bool VoiceIdleTimer::Expired(base::TimeTicks now) const {
+  return !deadline_.is_null() && now >= deadline_;
+}
+
+void VoiceIdleTimer::UpdateQuietDeadline(base::TimeTicks now) {
+  if (start_ == VoiceStart::kWake && ready_) {
+    deadline_ = speech_active_ || output_active_ ? base::TimeTicks()
+                                                 : now + orb_follow_up_;
+  }
+}
+
 std::optional<BrowserVoiceEndpoint> GetBrowserVoiceEndpoint(
     BrowserVoiceOperation operation,
     std::string_view session_id) {
@@ -41,6 +91,11 @@ std::optional<BrowserVoiceEndpoint> GetBrowserVoiceEndpoint(
       case BrowserVoiceOperation::kVoiceNoteEvent:
         return BrowserVoiceEndpoint{
             "POST", base::StrCat({kMedia, "/voice-notes/events"})};
+      case BrowserVoiceOperation::kReadDefaultThread:
+        return BrowserVoiceEndpoint{
+            "GET", "/api/magician/v2/ui-threads/desktop-general"};
+      case BrowserVoiceOperation::kCreateDefaultThread:
+        return BrowserVoiceEndpoint{"POST", "/api/magician/v2/ui-threads"};
       default:
         return std::nullopt;
     }

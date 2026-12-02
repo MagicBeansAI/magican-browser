@@ -36,6 +36,14 @@ bool DispatchDesktopHelperRoute(std::string_view method,
                                 const base::ListValue& excluded_apps,
                                 DesktopRouteCallback reply);
 
+// Called on the browser UI sequence once the shell owner exists. The
+// supervisor posts authenticated helper requests back to that sequence.
+using OpenDesktopPath = base::RepeatingCallback<bool(std::string_view)>;
+using PublishPendingApprovalCount = base::RepeatingCallback<bool(int)>;
+void RegisterDesktopShell(OpenDesktopPath open,
+                          PublishPendingApprovalCount count);
+void DispatchDesktopShellRequest(const base::DictValue& request);
+
 // Browser-only stage adapter. It takes an already captured PNG and the
 // existing /screen/capture metadata. The selected engine and credentials are
 // resolved by the browser. No callback means the HUD capture duty stays off.
@@ -49,8 +57,6 @@ inline constexpr size_t kCaptureMaxBytes = 1'350'000;
 inline constexpr size_t kCaptureChunkBytes = 24 * 1024;
 inline constexpr size_t kDrawMaxRequestBytes = 512 * 1024 + 256;
 inline constexpr char kDutiesSwitch[] = "magican-desktop-helper-duties";
-inline constexpr char kEngineAccountSwitch[] =
-    "magican-desktop-helper-engine-account";
 
 struct DesktopRequest {
   std::string method;
@@ -63,16 +69,26 @@ struct DesktopRequest {
 // by one supervisor attempt, with no request replay across disconnect.
 class DesktopDutyQueue : public base::RefCountedThreadSafe<DesktopDutyQueue> {
  public:
-  DesktopDutyQueue();
+  DesktopDutyQueue(std::string orb_lease, std::string notify_lease);
   bool Push(DesktopRequest request);
   std::optional<DesktopRequest> Take();
   bool connected();
+  std::string_view SurfaceLease(bool assist) const {
+    return assist ? assist_lease_ : draw_lease_;
+  }
+  std::string_view ShellLease(bool notify) const {
+    return notify ? notify_lease_ : orb_lease_;
+  }
   void Disconnect();
 
  private:
   friend class base::RefCountedThreadSafe<DesktopDutyQueue>;
   ~DesktopDutyQueue();
 
+  const std::string draw_lease_;
+  const std::string assist_lease_;
+  const std::string orb_lease_;
+  const std::string notify_lease_;
   base::Lock lock_;
   bool connected_ GUARDED_BY(lock_) = true;
   std::deque<DesktopRequest> requests_ GUARDED_BY(lock_);

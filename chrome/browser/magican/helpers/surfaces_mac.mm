@@ -10,9 +10,13 @@
 #import <WebKit/WebKit.h>
 #include <dispatch/dispatch.h>
 #include <stdint.h>
+#include <sys/types.h>
 
 #include <algorithm>
+#include <array>
 #include <cmath>
+#include <memory>
+#include <optional>
 #include <string>
 #include <utility>
 #include <vector>
@@ -39,6 +43,17 @@ extern "C" size_t magican_draw_normalize(const uint8_t*,
                                          size_t,
                                          uint8_t*,
                                          size_t);
+struct OrbMachine;
+extern "C" OrbMachine* magican_orb_create();
+extern "C" size_t magican_orb_apply(OrbMachine*,
+                                    const uint8_t*,
+                                    size_t,
+                                    uint8_t*,
+                                    size_t);
+extern "C" void magican_orb_destroy(OrbMachine*);
+struct OrbMachineDeleter {
+  void operator()(OrbMachine* value) const { magican_orb_destroy(value); }
+};
 #endif
 
 namespace {
@@ -157,6 +172,26 @@ NSRect FrameFor(const SurfaceSpec& surface,
   }
 }
 
+pid_t g_browser_pid = 0;
+
+void YieldToBrowser() {
+  if (@available(macOS 14.0, *)) {
+    NSRunningApplication* browser = [NSRunningApplication
+        runningApplicationWithProcessIdentifier:g_browser_pid];
+    if (browser && !browser.isTerminated &&
+        [browser.bundleIdentifier isEqualToString:@"ai.magicbeans.magican"]) {
+      [NSApp yieldActivationToApplication:browser];
+    }
+  }
+}
+
+NSString* const kThemeNotification = @"MagicanHelperThemeChanged";
+
+NSDictionary*& HelperTheme() {
+  static NSDictionary* theme;
+  return theme;
+}
+
 NSArray<NSString*>* EventNames(Kind kind) {
   switch (kind) {
     case Kind::kHud:
@@ -186,6 +221,11 @@ NSArray<NSString*>* EventNames(Kind kind) {
     case Kind::kAttention:
       return @[];
   }
+}
+
+bool AllowsEvent(Kind kind, NSString* event) {
+  return [event isEqualToString:@"app-theme-changed"] ||
+         [EventNames(kind) containsObject:event];
 }
 
 bool AdmitAttention(const base::DictValue& params) {
@@ -238,6 +278,12 @@ id JSONValue(const base::Value& value) {
 @end
 
 
+namespace magican::helpers {
+namespace {
+bool PublishNotchSummary(NSString* command, NSDictionary* args);
+}  // namespace
+}  // namespace magican::helpers
+
 @interface MagicanDesktopSurface : NSObject <NSWindowDelegate,
                                              WKNavigationDelegate,
                                              WKScriptMessageHandlerWithReply,
@@ -271,10 +317,31 @@ id JSONValue(const base::Value& value) {
 - (void)startCapture:(NSDictionary*)args reply:(void (^)(id, NSString*))reply;
 - (void)setEventEmitter:
     (const base::RepeatingCallback<void(magican::helpers::Message)>&)emitEvent;
+- (BOOL)applyOrbAction:(const base::DictValue&)action;
+- (void)presentOrb:(NSString*)mode;
+- (void)setOrbDock:(double)dock;
+- (BOOL)sendOrbControl:(NSString*)command;
+- (BOOL)forwardShellCommand:(NSString*)command
+                       args:(NSDictionary*)args
+                      reply:(void (^)(id, NSString*))reply;
+- (void)finishShellCommand:(NSString*)request ok:(BOOL)ok;
+- (void)updateNotchRuns:(NSArray*)runs;
+- (void)updateNotchInbox:(NSArray*)items count:(NSNumber*)count;
 - (base::DictValue)status;
 @end
 
 @implementation MagicanDesktopSurface {
+#if defined(MAGICAN_HELPER_HAS_VOICE)
+  std::unique_ptr<OrbMachine, OrbMachineDeleter> _orb;
+#endif
+  uint64_t _orbRevision;
+  std::optional<double> _orbDock;
+  BOOL _voiceDrawer;
+  BOOL _inboxOpen;
+  BOOL _runsOpen;
+  NSArray* _notchRuns;
+  NSNumber* _notchCount;
+  BOOL _reducedMotion;
   const SurfaceSpec* _spec;
   base::RepeatingCallback<void(magican::helpers::Message)> _emitEvent;
   std::string _captureId;
@@ -293,6 +360,7 @@ id JSONValue(const base::Value& value) {
   BOOL _disposed;
   NSMutableDictionary<NSNumber*, NSString*>* _subscriptions;
   NSMutableDictionary<NSString*, id>* _latest;
+  NSMutableDictionary<NSString*, id>* _shellReplies;
   base::DictValue _selection;
   magican::helpers::SurfaceStateCallback _emitState;
   NSUInteger _blackboardGeneration;
@@ -363,6 +431,7 @@ id JSONValue(const base::Value& value) {
               auto payload =
                   base::DictValue()
                       .Set("capture_id", id)
+                      .Set("lease", base::SysNSStringToUTF8(target.lease))
                       .Set("offset", static_cast<int>(offset))
                       .Set("done", offset + part.size() == encoded.size())
                       .Set("base64", std::move(part));
@@ -418,6 +487,12 @@ id JSONValue(const base::Value& value) {
     return nil;
   }
   _spec = &spec;
+  _shellReplies = [[NSMutableDictionary alloc] init];
+#if defined(MAGICAN_HELPER_HAS_VOICE)
+  if (spec.kind == Kind::kOrb) {
+    _orb.reset(magican_orb_create());
+  }
+#endif
   _screen = screen;
   _lease = [lease copy];
   _emitState = emitState;
@@ -506,8 +581,120 @@ id JSONValue(const base::Value& value) {
          selector:@selector(screenParametersChanged:)
              name:NSApplicationDidChangeScreenParametersNotification
            object:nil];
+  [NSNotificationCenter.defaultCenter addObserver:self
+                                         selector:@selector(helperThemeChanged:)
+                                             name:kThemeNotification
+                                           object:nil];
   [_view loadRequest:[NSURLRequest requestWithURL:_document]];
   return self;
+}
+
+- (BOOL)applyOrbAction:(const base::DictValue&)action {
+#if defined(MAGICAN_HELPER_HAS_VOICE)
+  if (!_orb) {
+    return NO;
+  }
+  const auto input = base::WriteJson(action);
+  if (!input) {
+    return NO;
+  }
+  const auto bytes = base::as_byte_span(*input);
+  std::array<uint8_t, 4096> output;
+  const size_t size = magican_orb_apply(_orb.get(), bytes.data(), bytes.size(),
+                                        output.data(), output.size());
+  if (size == 0 || size > output.size()) {
+    return NO;
+  }
+  auto snapshot = base::JSONReader::ReadDict(
+      base::as_string_view(base::span(output).first(size)),
+      base::JSON_PARSE_RFC);
+  if (!snapshot) {
+    return NO;
+  }
+  NSDictionary* previous = _latest[@"orb://phase"];
+  const auto revision = snapshot->FindInt("revision");
+  if (!previous || !revision ||
+      [previous[@"revision"] unsignedLongLongValue] !=
+          static_cast<uint64_t>(*revision)) {
+    return
+        [self acceptBrowserEvent:@"orb://phase"
+                         payload:JSONValue(base::Value(std::move(*snapshot)))];
+  }
+  return YES;
+#else
+  return NO;
+#endif
+}
+
+- (void)presentOrb:(NSString*)mode {
+  const BOOL expanded = ![mode isEqualToString:@"resting"];
+  NSScreen* screen = _panel.screen ?: _screen;
+  NSRect base = FrameFor(*_spec, screen, false, 0, {});
+  if (_orbDock) {
+    const NSRect work = screen.visibleFrame;
+    base.origin.y = NSMinY(work) +
+                    *_orbDock * std::max(0., NSHeight(work) - NSHeight(base));
+  }
+  NSRect frame = base;
+  if (expanded || _voiceDrawer || _inboxOpen || _runsOpen) {
+    const CGFloat width = expanded ? 360 : 300;
+    const CGFloat height = expanded ? 340 : 270;
+    frame = FitAt((_panel.screen ?: _screen).visibleFrame,
+                  NSMakePoint(NSMaxX(base) - width, NSMaxY(base) - height),
+                  NSMakeSize(width, height));
+  }
+  [_panel setFrame:frame display:YES animate:!_reducedMotion];
+  [self acceptBrowserEvent:@"orb://presentation"
+                   payload:@{
+                     @"revision" : @(++_orbRevision),
+                     @"mode" : mode,
+                     @"duration_ms" : @(_reducedMotion ? 0 : 180),
+                     @"docked" : @(!expanded),
+                     @"notch" : @NO,
+                     @"notch_width_points" : @0,
+                     @"notch_height_points" : @0,
+                     @"voice_visible" : @YES,
+                     @"voice_drawer_open" : @(_voiceDrawer),
+                     @"inbox_open" : @(_inboxOpen || _runsOpen),
+                     @"runs_panel_open" : @(_runsOpen),
+                     @"attention_count" : _notchCount ?: @0,
+                     @"runs" : _notchRuns ?: @[]
+                   }];
+}
+
+- (void)updateNotchRuns:(NSArray*)runs {
+  _notchRuns = [runs copy];
+  if (_notchRuns.count == 0) {
+    _runsOpen = NO;
+  }
+  NSString* mode = _latest[@"orb://presentation"][@"mode"] ?: @"resting";
+  [self presentOrb:mode];
+}
+
+- (void)updateNotchInbox:(NSArray*)items count:(NSNumber*)count {
+  _notchCount = count;
+  [self acceptBrowserEvent:@"notch://inbox" payload:@{@"items" : items}];
+  NSString* mode = _latest[@"orb://presentation"][@"mode"] ?: @"resting";
+  [self presentOrb:mode];
+}
+
+- (void)setOrbDock:(double)dock {
+  if (std::isfinite(dock) && dock >= 0 && dock <= 1) {
+    _orbDock = dock;
+    [self presentOrb:@"resting"];
+  }
+}
+
+- (BOOL)sendOrbControl:(NSString*)command {
+  if (!_emitEvent || !_panel.visible || _disposed) {
+    return NO;
+  }
+  _emitEvent.Run({magican::helpers::Message::Kind::kEvent, 0,
+                  "voice.orb.control",
+                  base::DictValue()
+                      .Set("lease", base::SysNSStringToUTF8(_lease))
+                      .Set("command", base::SysNSStringToUTF8(command))});
+  return YES;
 }
 
 - (void)show {
@@ -578,6 +765,9 @@ id JSONValue(const base::Value& value) {
   _disposed = YES;
   [self finishCapture:base::DictValue().Set("capture_id", _captureId)];
   _browserPresented = NO;
+  for (NSString* key in [_shellReplies.allKeys copy]) {
+    [self finishShellCommand:key ok:NO];
+  }
   [NSNotificationCenter.defaultCenter removeObserver:self];
   [self hide];
   _view.navigationDelegate = nil;
@@ -732,8 +922,12 @@ id JSONValue(const base::Value& value) {
         completionHandler:nil];
 }
 
+- (void)helperThemeChanged:(NSNotification*)notification {
+  [self acceptBrowserEvent:@"app-theme-changed" payload:notification.userInfo];
+}
+
 - (BOOL)acceptBrowserEvent:(NSString*)event payload:(id)payload {
-  if (!event || !payload || ![EventNames(_spec->kind) containsObject:event]) {
+  if (!event || !payload || !AllowsEvent(_spec->kind, event)) {
     return NO;
   }
   // These stores have an initial getter. Retain the newest value across the
@@ -940,6 +1134,38 @@ id JSONValue(const base::Value& value) {
 - (id)invoke:(NSString*)command args:(NSDictionary*)args {
   Kind kind = _spec->kind;
 
+  if ([command isEqualToString:@"get_app_theme"] && args.count == 0) {
+    return HelperTheme() ?: @{@"name" : @"", @"tokens" : @{}};
+  }
+  if ([command isEqualToString:@"set_app_theme"]) {
+    NSString* name = base::apple::ObjCCast<NSString>(args[@"name"]);
+    NSDictionary* tokens = base::apple::ObjCCast<NSDictionary>(args[@"tokens"]);
+    if (args.count != 2 || !name || name.length > 64 || !tokens ||
+        tokens.count > 64) {
+      return nil;
+    }
+    NSMutableDictionary<NSString*, NSString*>* bounded =
+        [[NSMutableDictionary alloc] init];
+    for (id key in tokens) {
+      NSString* word = base::apple::ObjCCast<NSString>(key);
+      NSString* value = base::apple::ObjCCast<NSString>(tokens[key]);
+      if (!word || !value || ![word hasPrefix:@"--"] || word.length > 64 ||
+          value.length > 512) {
+        return nil;
+      }
+      bounded[word] = value;
+    }
+    NSDictionary* updated = @{@"name" : name, @"tokens" : [bounded copy]};
+    if (![updated isEqual:HelperTheme()]) {
+      HelperTheme() = updated;
+      [NSNotificationCenter.defaultCenter
+          postNotificationName:kThemeNotification
+                        object:nil
+                      userInfo:updated];
+    }
+    return NSNull.null;
+  }
+
   if ([command isEqualToString:@"plugin:event|listen"]) {
     NSDictionary* target = base::apple::ObjCCast<NSDictionary>(args[@"target"]);
     NSString* target_kind = base::apple::ObjCCast<NSString>(target[@"kind"]);
@@ -954,7 +1180,7 @@ id JSONValue(const base::Value& value) {
     if (!own_target || !event || !handler ||
         handler.doubleValue != handler.intValue || handler.intValue <= 0 ||
         _subscriptions.count >= 64 || _subscriptions[handler] ||
-        ![EventNames(kind) containsObject:event]) {
+        !AllowsEvent(kind, event)) {
       return nil;
     }
     _subscriptions[handler] = event;
@@ -986,6 +1212,19 @@ id JSONValue(const base::Value& value) {
          NSApp.currentEvent.type == NSEventTypeLeftMouseDown) &&
         NSApp.currentEvent.window == _panel) {
       [_panel performWindowDragWithEvent:NSApp.currentEvent];
+      const NSRect work = (_panel.screen ?: _screen).visibleFrame;
+      const double travel = NSHeight(work) - NSHeight(_panel.frame);
+      if (travel > 0 && _emitEvent) {
+        const double dock =
+            std::clamp((NSMinY(_panel.frame) - NSMinY(work)) / travel, 0., 1.);
+        [self setOrbDock:dock];
+        _emitEvent.Run({magican::helpers::Message::Kind::kEvent, 0,
+                        "voice.orb.control",
+                        base::DictValue()
+                            .Set("lease", base::SysNSStringToUTF8(_lease))
+                            .Set("command", "orb_dock_placement")
+                            .Set("dock_y", dock)});
+      }
       return NSNull.null;
     }
     if (kind == Kind::kHud) {
@@ -1088,8 +1327,12 @@ id JSONValue(const base::Value& value) {
       }
       break;
     case Kind::kNotify:
-      if ([command isEqualToString:@"get_app_theme"]) {
-        return _latest[@"app-theme-changed"] ?: NSNull.null;
+      if ([command isEqualToString:@"publish_notch_inbox"] ||
+          [command isEqualToString:@"publish_notch_runs"] ||
+          [command isEqualToString:@"notch_report"]) {
+        return magican::helpers::PublishNotchSummary(command, args)
+                   ? NSNull.null
+                   : nil;
       }
       if ([command isEqualToString:@"get_notifications_enabled"]) {
         return _latest[@"notifications-enabled-changed"] ?: @YES;
@@ -1137,6 +1380,53 @@ id JSONValue(const base::Value& value) {
       }
       break;
     case Kind::kOrb:
+      if ([command isEqualToString:@"get_orb_intro"]) {
+        return @{@"visible" : @NO, @"hints" : @[]};
+      }
+      if ([command isEqualToString:@"orb_set_reduced_motion"]) {
+        NSNumber* reduced = Boolean(args[@"reduced"]);
+        if (!reduced) {
+          return nil;
+        }
+        _reducedMotion = reduced.boolValue;
+        return NSNull.null;
+      }
+      if ([command isEqualToString:@"orb_toggle_voice_drawer"] ||
+          [command isEqualToString:@"notch_show_runs"] ||
+          [command isEqualToString:@"notch_set_inbox_open"]) {
+        if ([command isEqualToString:@"orb_toggle_voice_drawer"]) {
+          _voiceDrawer = !_voiceDrawer;
+          _inboxOpen = _runsOpen = NO;
+        } else if ([command isEqualToString:@"notch_show_runs"]) {
+          _runsOpen = _notchRuns.count > 0 && !_runsOpen;
+          _inboxOpen = _voiceDrawer = NO;
+        } else {
+          NSNumber* open = Boolean(args[@"open"]);
+          if (!open) {
+            return nil;
+          }
+          _inboxOpen = open.boolValue;
+          _runsOpen = _voiceDrawer = NO;
+        }
+        [self presentOrb:@"resting"];
+        return NSNull.null;
+      }
+      if ([command isEqualToString:@"orb_spotlight"] ||
+          [command isEqualToString:@"orb_collapse"]) {
+        _voiceDrawer = _inboxOpen = _runsOpen = NO;
+        [self presentOrb:[command isEqualToString:@"orb_spotlight"]
+                             ? @"spotlight"
+                             : @"resting"];
+        return NSNull.null;
+      }
+      if (args.count == 0 && [@[
+            @"orb_cancel_conversation", @"orb_start_conversation",
+            @"orb_disarm", @"orb_rearm", @"orb_pause_one_hour", @"orb_resume",
+            @"end_live_ptt", @"toggle_live_ptt_mute", @"interrupt_live_ptt",
+            @"toggle_voice_output_mute"
+          ] containsObject:command]) {
+        return [self sendOrbControl:command] ? NSNull.null : nil;
+      }
       if ([command isEqualToString:@"get_orb_presentation"]) {
         return _latest[@"orb://presentation"] ?: @{
           @"revision" : @0,
@@ -1150,7 +1440,9 @@ id JSONValue(const base::Value& value) {
         };
       }
       if ([command isEqualToString:@"get_orb_snapshot"]) {
-        // Rejection uses OrbSurface's own idle snapshot.
+        if (!_latest[@"orb://phase"]) {
+          [self applyOrbAction:base::DictValue().Set("action", "snapshot")];
+        }
         return _latest[@"orb://phase"];
       }
       if ([command isEqualToString:@"orb_tutor_active"]) {
@@ -1168,6 +1460,71 @@ id JSONValue(const base::Value& value) {
       break;
   }
   return nil;
+}
+
+- (BOOL)forwardShellCommand:(NSString*)command
+                       args:(NSDictionary*)args
+                      reply:(void (^)(id, NSString*))reply {
+  const bool open = (_spec->kind == Kind::kOrb &&
+                     [command isEqualToString:@"orb_open_app"]) ||
+                    (_spec->kind == Kind::kNotify &&
+                     [command isEqualToString:@"open_app_at"]);
+  const bool count = _spec->kind == Kind::kNotify &&
+                     [command isEqualToString:@"set_pending_approval_count"];
+  if (!open && !count) {
+    return NO;
+  }
+  if (!_emitEvent || _shellReplies.count >= 8) {
+    reply(nil, @"Browser shell is unavailable");
+    return YES;
+  }
+  auto payload = base::DictValue()
+                     .Set("label", base::SysNSStringToUTF8(_spec->label))
+                     .Set("lease", base::SysNSStringToUTF8(_lease));
+  if (open) {
+    NSString* path = _spec->kind == Kind::kOrb
+                         ? @"/home"
+                         : base::apple::ObjCCast<NSString>(args[@"path"]);
+    if (!path || path.length > 2048 || !_panel.visible ||
+        args.count != (_spec->kind == Kind::kOrb ? 0u : 1u)) {
+      reply(nil, @"Browser path refused");
+      return YES;
+    }
+    payload.Set("verb", "open").Set("path", base::SysNSStringToUTF8(path));
+    YieldToBrowser();
+  } else {
+    NSNumber* value = FiniteNumber(args[@"count"]);
+    if (args.count != 1 || !value || value.doubleValue != value.intValue ||
+        value.intValue < 0) {
+      reply(nil, @"Invalid approval count");
+      return YES;
+    }
+    payload.Set("verb", "count").Set("count", value.intValue);
+  }
+  const std::string id = base::Uuid::GenerateRandomV4().AsLowercaseString();
+  NSString* key = base::SysUTF8ToNSString(id);
+  _shellReplies[key] = [reply copy];
+  _emitEvent.Run({magican::helpers::Message::Kind::kEvent, 0,
+                  "desktop.shell.request", payload.Set("id", id).Clone()});
+  __weak MagicanDesktopSurface* weak = self;
+  dispatch_after(dispatch_time(DISPATCH_TIME_NOW, 4 * NSEC_PER_SEC),
+                 dispatch_get_main_queue(), ^{
+                   [weak finishShellCommand:key ok:NO];
+                 });
+  return YES;
+}
+
+- (void)finishShellCommand:(NSString*)request ok:(BOOL)ok {
+  id stored = _shellReplies[request];
+  if (!stored) {
+    return;
+  }
+  void (^reply)(id, NSString*) = stored;
+  [_shellReplies removeObjectForKey:request];
+  if (ok && _spec->kind == Kind::kOrb) {
+    [self presentOrb:@"resting"];
+  }
+  reply(ok ? NSNull.null : nil, ok ? nil : @"Browser shell refused the action");
 }
 
 - (void)userContentController:(WKUserContentController*)controller
@@ -1193,6 +1550,10 @@ id JSONValue(const base::Value& value) {
     [self startCapture:args reply:reply];
     return;
   }
+  if (command && args &&
+      [self forwardShellCommand:command args:args reply:reply]) {
+    return;
+  }
   id result = command && args ? [self invoke:command args:args] : nil;
   reply(result, result ? nil : @"Desktop surface command unavailable");
 }
@@ -1205,6 +1566,95 @@ namespace {
 NSMutableDictionary<NSString*, MagicanDesktopSurface*>*& Surfaces() {
   static NSMutableDictionary<NSString*, MagicanDesktopSurface*>* surfaces;
   return surfaces;
+}
+
+bool PublishNotchSummary(NSString* command, NSDictionary* args) {
+  MagicanDesktopSurface* orb = Surfaces()[@"magician-notch-orb"];
+  if (!orb) {
+    return false;
+  }
+  if ([command isEqualToString:@"notch_report"]) {
+    NSString* item = base::apple::ObjCCast<NSString>(args[@"id"]);
+    NSNumber* ok = Boolean(args[@"ok"]);
+    NSString* message = base::apple::ObjCCast<NSString>(args[@"message"]);
+    return item && item.length <= 256 && ok &&
+           (!message || message.length <= 1024) &&
+           [orb acceptBrowserEvent:@"notch://report"
+                           payload:@{
+                             @"id" : item,
+                             @"ok" : ok,
+                             @"message" : message ?: @""
+                           }];
+  }
+  const bool runs = [command isEqualToString:@"publish_notch_runs"];
+  NSArray* rows =
+      base::apple::ObjCCast<NSArray>(args[runs ? @"runs" : @"items"]);
+  if (!rows || rows.count > 128) {
+    return false;
+  }
+  if (runs) {
+    NSMutableArray<NSDictionary*>* bounded = [[NSMutableArray alloc] init];
+    for (id row in rows) {
+      NSDictionary* item = base::apple::ObjCCast<NSDictionary>(row);
+      NSString* id_value = base::apple::ObjCCast<NSString>(item[@"id"]);
+      NSString* state = base::apple::ObjCCast<NSString>(item[@"state"]);
+      NSString* title = base::apple::ObjCCast<NSString>(item[@"title"]);
+      if (!id_value || id_value.length > 256 || !state || !title ||
+          title.length > 512 || ![@[
+            @"needs_you", @"working", @"paused", @"failed", @"stopped", @"done"
+          ] containsObject:state]) {
+        return false;
+      }
+      NSMutableDictionary* selected =
+          [@{@"id" : id_value, @"state" : state, @"title" : title} mutableCopy];
+      if (NSString* avatar = base::apple::ObjCCast<NSString>(item[@"avatar"]);
+          avatar && avatar.length <= 32) {
+        selected[@"avatar"] = avatar;
+      }
+      if (NSNumber* working = Boolean(item[@"working"])) {
+        selected[@"working"] = working;
+      }
+      [bounded addObject:selected];
+      if (bounded.count == 12) {
+        break;
+      }
+    }
+    [orb updateNotchRuns:bounded];
+  } else {
+    NSNumber* count = FiniteNumber(args[@"totalCount"]);
+    if (args[@"totalCount"] && !count) {
+      return false;
+    }
+    count = count ?: @(rows.count);
+    if (count.doubleValue != count.intValue || count.intValue < 0) {
+      return false;
+    }
+    NSMutableArray<NSDictionary*>* bounded = [[NSMutableArray alloc] init];
+    for (id row in rows) {
+      NSDictionary* item = base::apple::ObjCCast<NSDictionary>(row);
+      NSString* id_value = base::apple::ObjCCast<NSString>(item[@"id"]);
+      NSString* prompt = base::apple::ObjCCast<NSString>(item[@"prompt"]);
+      if (!id_value || id_value.length > 256 || !prompt ||
+          prompt.length > 4096) {
+        return false;
+      }
+      NSMutableDictionary* selected = [@{
+        @"id" : id_value,
+        @"prompt" : prompt,
+        @"inline" : @"open",
+        @"options" : @[]
+      } mutableCopy];
+      for (NSString* key in @[ @"correlationId", @"source", @"inputType" ]) {
+        if (NSString* value = base::apple::ObjCCast<NSString>(item[key]);
+            value && value.length <= 256) {
+          selected[key] = value;
+        }
+      }
+      [bounded addObject:selected];
+    }
+    [orb updateNotchInbox:bounded count:count];
+  }
+  return true;
 }
 
 Message Failure(const Message& request, const char* code) {
@@ -1297,14 +1747,38 @@ Message HandleSurfaceRequest(
 #endif
     return Failure(request, "desktop_bundle_unavailable");
   }
+  if (request.name == "desktop.shell.complete") {
+    const auto* label = params.FindString("label");
+    const auto* lease = params.FindString("lease");
+    const auto* id = params.FindString("id");
+    const auto ok = params.FindBool("ok");
+    if (!label || !lease || !id || !ok.has_value()) {
+      return Failure(request, "invalid_shell_reply");
+    }
+    MagicanDesktopSurface* surface =
+        Surfaces()[base::SysUTF8ToNSString(*label)];
+    if (![surface.lease isEqualToString:base::SysUTF8ToNSString(*lease)]) {
+      return Failure(request, "surface_lease_refused");
+    }
+    [surface finishShellCommand:base::SysUTF8ToNSString(*id) ok:*ok];
+    return {Message::Kind::kResult, request.id, {}, {}};
+  }
   if (request.name == "hud.capture.complete") {
-    [Surfaces()[@"overlay"] finishCapture:params];
+    MagicanDesktopSurface* surface = Surfaces()[@"overlay"];
+    const auto* lease = params.FindString("lease");
+    if (!lease ||
+        ![surface.lease isEqualToString:base::SysUTF8ToNSString(*lease)]) {
+      return Failure(request, "surface_lease_refused");
+    }
+    [surface finishCapture:params];
     return {Message::Kind::kResult, request.id, {}, {}};
   }
 
   if (request.name.starts_with("desktop.")) {
     const auto* body = params.FindDict("body");
-    if (!body || NSScreen.screens.count == 0) {
+    const auto* duty_lease = params.FindString("lease");
+    if (!body || !duty_lease || !ValidLease(*duty_lease) ||
+        NSScreen.screens.count == 0) {
       return Failure(request, "desktop_body_or_display_unavailable");
     }
     const bool assist = request.name == "desktop.assist_open";
@@ -1408,7 +1882,7 @@ Message HandleSurfaceRequest(
     if (!surface) {
       auto acquire = base::DictValue()
                          .Set("label", base::SysNSStringToUTF8(label))
-                         .Set("lease", "desktop-duty")
+                         .Set("lease", *duty_lease)
                          .Set("hidden", true);
       if (!assist) {
         acquire.Set("owner", "tutor");
@@ -1422,7 +1896,7 @@ Message HandleSurfaceRequest(
       }
       surface = Surfaces()[label];
     }
-    if (![surface.lease isEqualToString:@"desktop-duty"]) {
+    if (![surface.lease isEqualToString:base::SysUTF8ToNSString(*duty_lease)]) {
       return Failure(request, "surface_owned");
     }
     if (assist) {
@@ -1518,6 +1992,10 @@ Message HandleSurfaceRequest(
     }
     Surfaces()[window_label] = surface;
     [surface setEventEmitter:emit_event];
+    if (const auto dock = params.FindDouble("dock_y");
+        spec->kind == Kind::kOrb && dock) {
+      [surface setOrbDock:*dock];
+    }
     surface.captureEnabled =
         spec->kind == Kind::kHud && params.FindBool("capture").value_or(false);
     if (owner) {
@@ -1552,6 +2030,12 @@ Message HandleSurfaceRequest(
       return Failure(request, "invalid_blackboard");
     }
     [surface setBlackboard:*enabled];
+  } else if (request.name == "surface.orb.transition") {
+    const auto* action = params.FindDict("transition");
+    if (spec->kind != Kind::kOrb || !action ||
+        ![surface applyOrbAction:*action]) {
+      return Failure(request, "orb_transition_unavailable");
+    }
   } else if (request.name == "surface.event") {
     const std::string* event = params.FindString("event");
     const base::Value* payload = params.Find("payload");
@@ -1564,6 +2048,11 @@ Message HandleSurfaceRequest(
     return Failure(request, "unsupported_method");
   }
   return {Message::Kind::kResult, request.id, {}, [surface status]};
+}
+
+void SetSurfaceBrowserPid(pid_t pid) {
+  CHECK(NSThread.isMainThread);
+  g_browser_pid = pid;
 }
 
 void CloseSurfaces() {
