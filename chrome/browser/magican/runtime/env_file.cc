@@ -832,7 +832,9 @@ bool IsEnvFileVersion(std::string_view text) {
 }
 
 // Whether `now` is the file `before` read: nothing at the path both times,
-// or the same device, inode, size, modification time and SHA-256.
+// or the same device, inode, size, modification time and SHA-256. The mode
+// too, since the save gives the new file the mode it read: a chmod made
+// in between (which leaves the modification time) is not undone.
 bool SameEnvFile(const EnvFileState& before, const EnvFileState& now) {
   if (!before.content.has_value() || !now.content.has_value()) {
     return !before.content.has_value() && !now.content.has_value();
@@ -841,7 +843,7 @@ bool SameEnvFile(const EnvFileState& before, const EnvFileState& now) {
          before.size == now.size &&
          before.modified.tv_sec == now.modified.tv_sec &&
          before.modified.tv_nsec == now.modified.tv_nsec &&
-         before.sha256 == now.sha256;
+         before.mode == now.mode && before.sha256 == now.sha256;
 }
 
 // read_env_file_lossy (env_file.rs:234-240): the file's text, or nullopt

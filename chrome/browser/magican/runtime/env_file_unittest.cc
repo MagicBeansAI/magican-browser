@@ -1429,6 +1429,10 @@ TEST_F(MagicanEnvFileDiskTest, SaveRefusesWhenTheFileChangesMeanwhile) {
                                      base::Time::Now() + base::Hours(1)));
        }),
        kBefore},
+      {"its mode changed", base::BindLambdaForTesting([&] {
+         ASSERT_TRUE(base::SetPosixFilePermissions(file_.path, 0600));
+       }),
+       kBefore},
       {"deleted", base::BindLambdaForTesting([&] {
          ASSERT_TRUE(base::DeleteFile(file_.path));
        }),
@@ -1436,6 +1440,7 @@ TEST_F(MagicanEnvFileDiskTest, SaveRefusesWhenTheFileChangesMeanwhile) {
   };
   for (const Case& c : cases) {
     ASSERT_TRUE(base::WriteFile(file_.path, kBefore));
+    ASSERT_TRUE(base::SetPosixFilePermissions(file_.path, 0644));
     int calls = 0;
     EXPECT_EQ(ErrorOf(SaveEnvValueForTesting(file_, edit,
                                              [&] {
