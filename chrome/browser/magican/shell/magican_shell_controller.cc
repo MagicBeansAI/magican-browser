@@ -349,10 +349,11 @@ void MagicanShellController::Start(Profile* profile) {
                        weak_factory_.GetWeakPtr()));
   }
   // G2's /host/app/open route (host_routes, app_open_bridge.h) reaches the
-  // shell through this hook. The gateway's accept thread runs it: copy the
-  // path, post to the UI thread, never wait. kPosted when posted;
-  // kShellAbsent (a 503) when the post fails. A path the shell will refuse
-  // is still posted, and OpenAppPath drops it there.
+  // shell through this hook. The gateway's accept thread runs it and never
+  // waits. A path ResolveAppPath refuses (a pure parse, safe on that
+  // thread) is kRefused, a fixed 400, and nothing is posted. Otherwise the
+  // path is copied and posted to the UI thread: kPosted when posted,
+  // kShellAbsent (a 503) when the post fails.
   // The post is tied to this registration: it carries the controller's
   // WeakPtr and the registration generation, and the UI thread drops it if
   // the shell stopped or restarted (perhaps with another profile) since
@@ -362,6 +363,13 @@ void MagicanShellController::Start(Profile* profile) {
   magican::host::SetOpenAppPathHandler(base::BindRepeating(
       [](base::WeakPtr<MagicanShellController> controller, uint64_t generation,
          std::string_view path) {
+        if (!ResolveAppPath(path)) {
+          // Neither the path nor the request body is logged: the path may
+          // name a user's item.
+          LOG(WARNING) << "Magican: /host/app/open refused a path that is "
+                          "not a UI path";
+          return magican::host::AppOpenResult::kRefused;
+        }
         const bool posted = content::GetUIThreadTaskRunner({})->PostTask(
             FROM_HERE,
             base::BindOnce(&MagicanShellController::OpenAppPathIfCurrent,
