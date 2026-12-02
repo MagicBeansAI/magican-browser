@@ -131,11 +131,6 @@ LanePresentation& LanePresentation::operator=(const LanePresentation&) =
     default;
 LanePresentation::~LanePresentation() = default;
 
-std::optional<uint64_t> AutomationHost::WheelMutationRevision(
-    TabKey tab) const {
-  return 0;
-}
-
 bool AutomationHost::ContextualAssistAvailable() {
   return false;
 }
@@ -160,6 +155,11 @@ bool AutomationHost::SetWhatsAppRing(std::string_view phase,
 void AutomationHost::OnControlSessionOpened(AutomationSession* session) {}
 
 void AutomationHost::OnControlSessionClosed(AutomationSession* session) {}
+
+std::optional<uint64_t> AutomationHost::WheelMutationRevision(
+    TabKey tab) const {
+  return 0;
+}
 
 AutomationSession::Attachment::Attachment() = default;
 AutomationSession::Attachment::~Attachment() = default;

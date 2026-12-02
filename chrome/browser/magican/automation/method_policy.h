@@ -19,9 +19,10 @@ inline constexpr int kErrorResponseTooLarge = -32003;  // Spec §4.4.
 // Cookie scope B2: a cookie or storage method aimed outside the lane's
 // sites (contract v1 draft).
 inline constexpr int kErrorOutsideLaneSites = -32004;
-// -32005 is reserved for a busy native read.
-inline constexpr int kErrorWheelHeld = -32006;
 inline constexpr int kErrorMethodNotAllowed = -32601;  // Contract §Scope.
+
+// The Wheel refusal uses its own v1.2 code.
+inline constexpr int kErrorWheelHeld = -32006;
 
 inline constexpr char kHelloMethod[] = "Magican.hello";
 

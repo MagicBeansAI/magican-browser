@@ -1556,7 +1556,7 @@ if (!is_android) {
     ]
 
     if (is_mac || is_linux) {
-      deps += [ "//chrome/browser/magican/automation:browser_tests" ]
+      deps += [ "//chrome/browser/magican/automation:wheel_native_browser_tests" ]
     }
 
     # Runtime dependencies

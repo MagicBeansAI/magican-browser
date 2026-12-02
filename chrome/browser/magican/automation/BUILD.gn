@@ -151,9 +151,9 @@ source_set("automation") {
   ]
 }
 
-source_set("browser_tests") {
+source_set("wheel_native_browser_tests") {
   testonly = true
-  sources = [ "browser_automation_host_browsertest.cc" ]
+  sources = [ "wheel_native_input_browsertest.cc" ]
   deps = [
     ":automation",
     "//base",

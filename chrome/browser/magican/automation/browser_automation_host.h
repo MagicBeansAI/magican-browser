@@ -38,8 +38,8 @@ class WebInputEvent;
 
 namespace content {
 class RenderFrameHost;
-class RenderWidgetHost;
 class WebContents;
+class RenderWidgetHost;
 }  // namespace content
 
 namespace tabs {
@@ -172,6 +172,11 @@ class BrowserAutomationHost : public AutomationHost,
   class TabWatcher;
   class PendingPopupWatcher;
 
+  std::optional<uint64_t> NativeWheelRevision(
+      const std::string& lane,
+      TabKey tab,
+      content::RenderFrameHost& frame) const;
+
   // Where a lane's tabs open (contract v1 §4.1, automation_surface.js:1-17):
   // a window, and the lane's tab group in it when it has one. Made by the
   // lane's first new tab, forgotten by closeLane, and made again if its
@@ -258,10 +263,6 @@ class BrowserAutomationHost : public AutomationHost,
   void RecordCurrentSites(TabKey tab, content::WebContents* contents);
   void OnContentsDestroyed(TabKey tab, bool replacement_pending);
   void CheckTabAfterContentsDestroyed(TabKey tab);
-  std::optional<uint64_t> NativeWheelRevision(
-      const std::string& lane,
-      TabKey tab,
-      content::RenderFrameHost& frame) const;
 
   LaneRegistry registry_;
   raw_ptr<Profile> profile_ = nullptr;

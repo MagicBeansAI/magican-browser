@@ -176,6 +176,8 @@ class FakeHost : public AutomationHost {
     return channel;
   }
 
+  std::map<TabKey, std::optional<uint64_t>> wheel_revisions;
+
   bool ContextualAssistAvailable() override { return assist_available; }
   bool SetWhatsAppRing(std::string_view phase,
                        std::string_view call_id,
@@ -228,7 +230,6 @@ class FakeHost : public AutomationHost {
   std::vector<std::string> created_urls;
   std::vector<std::pair<std::string, std::vector<TabKey>>> released;
   std::vector<TabKey> closed_tabs;
-  std::map<TabKey, std::optional<uint64_t>> wheel_revisions;
   std::set<TabKey> unclosable_tabs;
   // The host's bind-ticket rule, when on: a first bind needs `valid_ticket`,
   // once.
