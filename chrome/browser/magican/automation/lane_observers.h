@@ -52,9 +52,10 @@ enum class ExecutionControlAction {
   kResume,
   kDone,
   kKeepTrying,
+  kPause,
 };
 
-// The wire name: stop, cancel, resume, done or keep_trying.
+// The wire name: stop, cancel, resume, done, keep_trying or pause.
 std::string_view ExecutionControlActionName(ExecutionControlAction action);
 // The action for a wire name; nullopt for anything else.
 std::optional<ExecutionControlAction> ParseExecutionControlAction(
@@ -85,6 +86,10 @@ struct LaneStatus {
   std::optional<std::string> escalation;
   // The pause's input_type while it waits for the user.
   std::optional<std::string> input_type;
+  // An accepted Wheel pause or Resume echoes the browser's request ID.
+  std::optional<std::string> control_request_id;
+  // Only the exact browser target of a secure-fill handoff, when available.
+  std::optional<std::string> handoff_target_id;
 };
 
 // Display-only classification of a pointer command's CDP subtype.

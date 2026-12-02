@@ -161,6 +161,7 @@ class AutomationHost {
   // Magician events (Magican.saveSelectionToNotes) go to the open ones.
   virtual void OnControlSessionOpened(AutomationSession* session);
   virtual void OnControlSessionClosed(AutomationSession* session);
+  virtual bool AcceptsLaneStatus(const LaneStatus& status) const;
 };
 
 // The protocol side of one browser.sock connection: the Magican.hello

@@ -76,7 +76,8 @@ class AutomationOverlayControlsInteractiveTest : public InProcessBrowserTest {
         base::Unretained(this));
   }
 
-  bool RecordRequest(std::string_view lane,
+  bool RecordRequest(automation::TabKey tab,
+                     std::string_view lane,
                      std::string_view execution_id,
                      Action action) {
     requests_.push_back({std::string(lane), std::string(execution_id), action});

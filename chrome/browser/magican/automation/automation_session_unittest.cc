@@ -881,6 +881,24 @@ TEST_F(MagicanAutomationSessionTest, SetLaneStatusStoresAGrantedLanesState) {
   EXPECT_EQ("external_action", status->input_type.value_or(""));
 }
 
+TEST_F(MagicanAutomationSessionTest, ParsesWheelStatusMetadata) {
+  host_.registry().GrantLane("thread-1");
+  CreateSession(PeerIdentity::Verified("com.magicbeans.magician"));
+  Hello("magician", "null");
+  ASSERT_TRUE(Call(R"({"id":7,"method":"Magican.setLaneStatus","params":)"
+                   R"({"lane":"thread-1","executionId":"e1","status":"paused",)"
+                   R"("controlRequestId":"pause-id","handoffTargetId":"tab"}})")
+                  .FindDict("result"));
+  const LaneStatus* status = host_.registry().observers().GetStatus("thread-1");
+  ASSERT_TRUE(status);
+  EXPECT_EQ(status->control_request_id, "pause-id");
+  EXPECT_EQ(status->handoff_target_id, "tab");
+  EXPECT_TRUE(Call(R"({"id":8,"method":"Magican.setLaneStatus","params":)"
+                   R"({"lane":"thread-1","executionId":"e1","status":"paused",)"
+                   R"("controlRequestId":5}})")
+                  .FindDict("error"));
+}
+
 // Contract v1 §4: null counts as absent for optional params.
 TEST_F(MagicanAutomationSessionTest, NullOptionalParamsAreAbsent) {
   host_.registry().GrantLane("thread-1");

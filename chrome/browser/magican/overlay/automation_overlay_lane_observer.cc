@@ -13,6 +13,7 @@
 #include "base/time/time.h"
 #include "chrome/browser/magican/automation/lane_registry.h"
 #include "chrome/browser/magican/overlay/automation_overlay_controls.h"
+#include "chrome/browser/magican/wheel/wheel_state.h"
 #include "components/tabs/public/tab_interface.h"
 #include "content/public/browser/web_contents.h"
 #include "ui/gfx/geometry/point_f.h"
@@ -178,11 +179,7 @@ void AutomationOverlayLaneObserver::OnLaneConnectionsChanged(
     return;
   }
   for (automation::TabKey tab : registry_->OwnedTabs(lane)) {
-    if (live == 0) {
-      ClearTab(tab);
-    } else if (!displayed_tabs_.contains(tab)) {
-      UpdateTab(tab, *status);
-    }
+    UpdateTab(tab, *status);
   }
 }
 
@@ -202,9 +199,7 @@ void AutomationOverlayLaneObserver::UpdateTab(
     automation::TabKey tab,
     const automation::LaneStatus& status) {
   if (!registry_->RunIsOpen(status.lane) ||
-      revoked_statuses_.contains(status.lane) ||
-      (status.status == automation::LaneRunStatus::kRunning &&
-       registry_->LiveConnections(status.lane) == 0)) {
+      revoked_statuses_.contains(status.lane)) {
     ClearTab(tab);
     return;
   }
@@ -223,6 +218,18 @@ void AutomationOverlayLaneObserver::UpdateTab(
   auto [displayed, inserted] = displayed_tabs_.try_emplace(tab);
   if (inserted) {
     displayed->second.contents = contents->GetWeakPtr();
+    displayed->second.wheel = std::make_unique<wheel::WheelStateObservation>(
+        tab, base::BindRepeating(
+                 [](base::WeakPtr<AutomationOverlayLaneObserver> observer,
+                    automation::TabKey tab, wheel::WheelSnapshot) {
+                   // Status and Wheel observers can run in either order.
+                   base::SequencedTaskRunner::GetCurrentDefault()->PostTask(
+                       FROM_HERE,
+                       base::BindOnce(
+                           &AutomationOverlayLaneObserver::RefreshWheelState,
+                           observer, tab));
+                 },
+                 weak_factory_.GetWeakPtr(), tab));
     displayed->second.will_discard =
         tab_interface->RegisterWillDiscardContents(base::BindRepeating(
             [](base::WeakPtr<AutomationOverlayLaneObserver> observer,
@@ -239,7 +246,14 @@ void AutomationOverlayLaneObserver::UpdateTab(
   }
   auto* controller =
       AutomationOverlayController::GetOrCreateForWebContents(contents);
-  controller->Update(ToOverlayState(status));
+  const auto state = EffectiveState(tab, status);
+  displayed->second.state = state;
+  if (state == mojom::OverlayState::kRunning &&
+      registry_->LiveConnections(status.lane) == 0) {
+    controller->Clear();
+  } else {
+    controller->Update(state);
+  }
   UpdateControls(tab, contents, status);
 }
 
@@ -252,6 +266,32 @@ void AutomationOverlayLaneObserver::RefreshReplacedContents(
   }
 }
 
+void AutomationOverlayLaneObserver::RefreshWheelState(automation::TabKey tab) {
+  auto displayed = displayed_tabs_.find(tab);
+  if (displayed == displayed_tabs_.end()) {
+    return;
+  }
+  if (const auto lane = registry_->LaneOf(tab)) {
+    if (const auto* status = registry_->observers().GetStatus(*lane);
+        status && EffectiveState(tab, *status) != displayed->second.state) {
+      UpdateTab(tab, *status);
+    }
+  }
+}
+
+mojom::OverlayState AutomationOverlayLaneObserver::EffectiveState(
+    automation::TabKey tab,
+    const automation::LaneStatus& status) const {
+  const auto state = ToOverlayState(status);
+  if ((state == mojom::OverlayState::kRunning ||
+       state == mojom::OverlayState::kWaitingForChildren) &&
+      registry_->GetControl(tab) != automation::Control::kUser &&
+      wheel::ReadWheelState(tab).driver == wheel::WheelDriver::kYou) {
+    return mojom::OverlayState::kPaused;
+  }
+  return state;
+}
+
 void AutomationOverlayLaneObserver::UpdateControls(
     automation::TabKey tab,
     content::WebContents* contents,
@@ -261,8 +301,14 @@ void AutomationOverlayLaneObserver::UpdateControls(
   }
   auto* controls =
       AutomationOverlayControls::GetOrCreateForWebContents(contents);
+  const auto state = EffectiveState(tab, status);
+  if (state == mojom::OverlayState::kRunning &&
+      registry_->LiveConnections(status.lane) == 0) {
+    controls->Clear();
+    return;
+  }
   controls->Present(
-      ToOverlayState(status),
+      state,
       control_connection_available_ && !pending_controls_.contains(status.lane),
       base::BindRepeating(&AutomationOverlayLaneObserver::RequestControl,
                           weak_factory_.GetWeakPtr(), tab, status.lane,
@@ -295,9 +341,9 @@ void AutomationOverlayLaneObserver::RequestControl(
   }
   const auto* status = registry_->observers().GetStatus(lane);
   if (!status || status->execution_id != execution_id ||
-      !AutomationOverlayControls::IsActionAllowed(ToOverlayState(*status),
+      !AutomationOverlayControls::IsActionAllowed(EffectiveState(tab, *status),
                                                   action) ||
-      !request_control_.Run(lane, execution_id, action)) {
+      !request_control_.Run(tab, lane, execution_id, action)) {
     return;
   }
 

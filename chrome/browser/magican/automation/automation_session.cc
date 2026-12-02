@@ -156,6 +156,10 @@ void AutomationHost::OnControlSessionOpened(AutomationSession* session) {}
 
 void AutomationHost::OnControlSessionClosed(AutomationSession* session) {}
 
+bool AutomationHost::AcceptsLaneStatus(const LaneStatus& status) const {
+  return true;
+}
+
 std::optional<uint64_t> AutomationHost::WheelMutationRevision(
     TabKey tab) const {
   return 0;
@@ -1146,10 +1150,16 @@ void AutomationSession::SetLaneStatus(int id, const base::DictValue& params) {
   }
   const base::Value* escalation = FindOptional(params, "escalation");
   const base::Value* input_type = FindOptional(params, "inputType");
+  const base::Value* control_request_id =
+      FindOptional(params, "controlRequestId");
+  const base::Value* handoff_target_id =
+      FindOptional(params, "handoffTargetId");
   if ((escalation && !escalation->is_string()) ||
-      (input_type && !input_type->is_string())) {
+      (input_type && !input_type->is_string()) ||
+      (control_request_id && !control_request_id->is_string()) ||
+      (handoff_target_id && !handoff_target_id->is_string())) {
     SendError(id, kErrorInvalidParams,
-              "escalation and inputType must be strings");
+              "optional status fields must be strings");
     return;
   }
   // An ungranted lane, or one whose run Magician closed, stores nothing: a
@@ -1166,7 +1176,15 @@ void AutomationSession::SetLaneStatus(int id, const base::DictValue& params) {
     if (input_type) {
       lane_status.input_type = base::ToLowerASCII(input_type->GetString());
     }
-    host_->registry().observers().SetStatus(std::move(lane_status));
+    if (control_request_id) {
+      lane_status.control_request_id = control_request_id->GetString();
+    }
+    if (handoff_target_id) {
+      lane_status.handoff_target_id = handoff_target_id->GetString();
+    }
+    if (host_->AcceptsLaneStatus(lane_status)) {
+      host_->registry().observers().SetStatus(std::move(lane_status));
+    }
   }
   SendResult(id, base::DictValue());
 }

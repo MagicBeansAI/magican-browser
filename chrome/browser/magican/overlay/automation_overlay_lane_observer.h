@@ -25,6 +25,10 @@ namespace magican::automation {
 class LaneRegistry;
 }
 
+namespace magican::wheel {
+class WheelStateObservation;
+}
+
 namespace magican {
 
 class AutomationOverlayLaneObserver final
@@ -32,7 +36,8 @@ class AutomationOverlayLaneObserver final
       public automation::LaneCommandObserver {
  public:
   using ControlRequestHandler =
-      base::RepeatingCallback<bool(std::string_view lane,
+      base::RepeatingCallback<bool(automation::TabKey tab,
+                                   std::string_view lane,
                                    std::string_view execution_id,
                                    automation::ExecutionControlAction action)>;
 
@@ -47,6 +52,8 @@ class AutomationOverlayLaneObserver final
   struct DisplayedTab {
     base::WeakPtr<content::WebContents> contents;
     base::CallbackListSubscription will_discard;
+    std::unique_ptr<wheel::WheelStateObservation> wheel;
+    std::optional<mojom::OverlayState> state;
   };
 
   struct PendingCommand {
@@ -69,6 +76,10 @@ class AutomationOverlayLaneObserver final
 
   void UpdateTab(automation::TabKey tab, const automation::LaneStatus& status);
   void RefreshReplacedContents(automation::TabKey tab);
+  void RefreshWheelState(automation::TabKey tab);
+  mojom::OverlayState EffectiveState(
+      automation::TabKey tab,
+      const automation::LaneStatus& status) const;
   void UpdateControls(automation::TabKey tab,
                       content::WebContents* contents,
                       const automation::LaneStatus& status);

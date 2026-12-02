@@ -100,6 +100,9 @@ int ButtonLabel(Action action) {
       return IDS_MAGICAN_AUTOMATION_DONE;
     case Action::kKeepTrying:
       return IDS_MAGICAN_AUTOMATION_KEEP_TRYING;
+    case Action::kPause:
+      // Wheel takeover sends this directly. There is no overlay Pause button.
+      NOTREACHED();
   }
   NOTREACHED();
 }

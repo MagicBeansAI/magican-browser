@@ -160,10 +160,10 @@ void MaybeStartFromCommandLine() {
   service->overlay = std::make_unique<AutomationOverlayLaneObserver>(
       service->host.registry(),
       base::BindRepeating(
-          [](BrowserAutomationHost* host, std::string_view lane,
+          [](BrowserAutomationHost* host, TabKey tab, std::string_view lane,
              std::string_view execution_id, ExecutionControlAction action) {
             return host->RequestExecutionControl(
-                lane, execution_id, ExecutionControlActionName(action));
+                lane, execution_id, ExecutionControlActionName(action), tab);
           },
           base::Unretained(&service->host)));
   service->on_control_connection = service->host.AddControlConnectionObserver(
