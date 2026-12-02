@@ -15,6 +15,7 @@
 #include "base/synchronization/lock.h"
 #include "base/task/single_thread_task_runner.h"
 #include "base/test/run_until.h"
+#include "build/build_config.h"
 #include "base/test/scoped_command_line.h"
 #include "base/test/scoped_feature_list.h"
 #include "chrome/browser/magican/automation/automation_session.h"
@@ -407,6 +408,64 @@ IN_PROC_BROWSER_TEST_F(TablessLanesBrowserTest, EscapedPopupNeverLoads) {
   wait.Run();
   EXPECT_EQ(tabs_before, browser()->GetTabStripModel()->count());
   EXPECT_FALSE(Requested("/title2.html?escaped"));
+  EXPECT_EQ(1u, host_->registry().OwnedTabs(kLane).size());
+}
+
+// Review I3: an agent's Cmd/Ctrl-click or middle-click in a promoted lane
+// tab opens the link through OpenURLFromTab and Navigate(), in a new
+// default-partition tab. The throttle is added when that navigation
+// starts, so the server never sees the request and the blank tab closes.
+IN_PROC_BROWSER_TEST_F(TablessLanesBrowserTest, AgentModifiedClickNeverLoads) {
+  const TabTarget target = CreateTarget("/title1.html");
+  content::WebContents* contents = ContentsOf(target);
+  ASSERT_TRUE(content::ExecJs(
+      contents,
+      content::JsReplace(
+          "const a = document.createElement('a');"
+          "a.href = $1; a.textContent = 'x';"
+          "a.style = 'position:fixed;left:0;top:0;width:200px;"
+          "height:200px;display:block';"
+          "document.body.appendChild(a);",
+          embedded_test_server()->GetURL("/title2.html?modified"))));
+  ASSERT_TRUE(host_->PromoteTarget(kLane, target.target_id, /*focus=*/false)
+                  .has_value());
+  ScopedTestClient client(host_.get(), kLane, TokenOf(kLane));
+  ASSERT_TRUE(client.hello_ok());
+  const std::string session_id = client.Attach(target.target_id);
+  ASSERT_FALSE(session_id.empty());
+  const int tabs_before = browser()->GetTabStripModel()->count();
+
+#if BUILDFLAG(IS_MAC)
+  constexpr int kNewTabModifier = 4;  // Meta.
+#else
+  constexpr int kNewTabModifier = 2;  // Ctrl.
+#endif
+  struct Click {
+    const char* button;
+    int modifiers;
+  };
+  for (const Click& click :
+       {Click{"left", kNewTabModifier}, Click{"middle", 0}}) {
+    for (const char* type : {"mousePressed", "mouseReleased"}) {
+      base::DictValue reply = client.Call(
+          "Input.dispatchMouseEvent",
+          base::DictValue()
+              .Set("type", type)
+              .Set("x", 20)
+              .Set("y", 20)
+              .Set("button", click.button)
+              .Set("clickCount", 1)
+              .Set("modifiers", click.modifiers),
+          session_id);
+      ASSERT_TRUE(reply.FindDict("result")) << reply;
+    }
+  }
+  base::RunLoop wait;
+  base::SingleThreadTaskRunner::GetCurrentDefault()->PostDelayedTask(
+      FROM_HERE, wait.QuitClosure(), base::Seconds(3));
+  wait.Run();
+  EXPECT_FALSE(Requested("/title2.html?modified"));
+  EXPECT_EQ(tabs_before, browser()->GetTabStripModel()->count());
   EXPECT_EQ(1u, host_->registry().OwnedTabs(kLane).size());
 }
 

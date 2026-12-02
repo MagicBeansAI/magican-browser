@@ -392,6 +392,13 @@ class BrowserAutomationHost::TabWatcher : public content::WebContentsObserver {
 
   void BeforeUnloadDialogCancelled() override { VetoCleanup(); }
 
+  // SD7: the latest activating input on the tab was the user's, within the
+  // activation lifespan (review I3).
+  bool LatestInputWasUser() const {
+    return OpenedByUser(interaction_, base::TimeTicks::Now(),
+                        blink::kActivationLifespan);
+  }
+
   void VetoCleanup() {
     user_touched_ = true;
     if (lineage_) {
@@ -625,12 +632,22 @@ BrowserAutomationHost::BrowserAutomationHost()
   // Contract v1.3: tab-less lanes, behind their own default-off feature.
   if (base::FeatureList::IsEnabled(tabless::kMagicanTablessLanes)) {
     tabless_ = std::make_unique<TablessLaneStore>(this);
+    // A WeakPtr receiver cannot return a value: the host is an argument.
+    SetLaneUserInputQuery(base::BindRepeating(
+        [](base::WeakPtr<BrowserAutomationHost> host,
+           content::WebContents* initiator) {
+          return host && host->LatestInputWasUser(initiator);
+        },
+        weak_factory_.GetWeakPtr()));
   }
 }
 
 BrowserAutomationHost::~BrowserAutomationHost() {
   // Offscreen contents go first, while everything that watches them is
   // still here.
+  if (tabless_) {
+    SetLaneUserInputQuery(LaneUserInputQuery());
+  }
   tabless_.reset();
   if (wheel_controller_) {
     wheel_controller_->ClearTabs();
@@ -2599,6 +2616,18 @@ base::expected<TabTarget, std::string> BrowserAutomationHost::PromoteTarget(
   target.url = inserted->GetLastCommittedURL().spec();
   target.title = base::UTF16ToUTF8(inserted->GetTitle());
   return target;
+}
+
+bool BrowserAutomationHost::LatestInputWasUser(
+    content::WebContents* initiator) const {
+  const std::optional<TabKey> key = KeyFor(initiator);
+  if (!key) {
+    return false;
+  }
+  auto watcher = watchers_.find(*key);
+  return watcher != watchers_.end() &&
+         watcher->second->web_contents() == initiator &&
+         watcher->second->LatestInputWasUser();
 }
 
 bool BrowserAutomationHost::InLanePartition(TabKey tab) const {

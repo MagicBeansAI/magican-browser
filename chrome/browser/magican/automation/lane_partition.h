@@ -5,6 +5,8 @@
 #ifndef CHROME_BROWSER_MAGICAN_AUTOMATION_LANE_PARTITION_H_
 #define CHROME_BROWSER_MAGICAN_AUTOMATION_LANE_PARTITION_H_
 
+#include "base/functional/callback.h"
+
 namespace content {
 class NavigationThrottleRegistry;
 class StoragePartition;
@@ -30,10 +32,25 @@ bool InLanePartition(content::WebContents* contents);
 // request leaves, and its tab is closed once it has one.
 void BlockLaneEscapedPopup(content::WebContents* popup);
 
-// Adds the throttle for a WebContents BlockLaneEscapedPopup marked. Called
-// from Chrome's throttle registration for every navigation.
+// Adds the throttle for a navigation that would act in another jar on a
+// lane page's behalf. Called from Chrome's throttle registration for every
+// navigation, before any request leaves:
+// - a WebContents BlockLaneEscapedPopup marked;
+// - a renderer-initiated navigation whose initiator frame is in a lane slot
+//   while the navigated contents is not (review I3: an agent's Cmd/Ctrl- or
+//   middle-click goes through OpenURLFromTab and Navigate(), which load a
+//   new default-partition tab before any observer hears of it), unless
+//   SD7 says the initiator tab's latest activating input was the user's.
 void MaybeAddLanePopupNavigationThrottle(
     content::NavigationThrottleRegistry& registry);
+
+// SD7 for the rule above: whether the latest activating input on the tab
+// showing `initiator` was the user's own (not CDP, not native Magican input)
+// and recent. Installed by BrowserAutomationHost; without it every such
+// navigation is cancelled.
+using LaneUserInputQuery =
+    base::RepeatingCallback<bool(content::WebContents* initiator)>;
+void SetLaneUserInputQuery(LaneUserInputQuery query);
 
 }  // namespace magican::automation
 

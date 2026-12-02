@@ -204,6 +204,8 @@ class BrowserAutomationHost : public AutomationHost,
       bool focus) override;
   base::ListValue ListTablessTargets() override;
   bool InLanePartition(TabKey tab) const override;
+  // SD7 for lane_partition.h's escape rule (review I3).
+  bool LatestInputWasUser(content::WebContents* initiator) const;
 
   // magican::menus::AutomationLink:
   bool SendControlEvent(std::string_view method,

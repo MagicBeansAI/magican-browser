@@ -9,14 +9,19 @@
 #include "base/functional/bind.h"
 #include "base/location.h"
 #include "base/memory/weak_ptr.h"
+#include "base/no_destructor.h"
 #include "base/task/single_thread_task_runner.h"
 #include "base/time/time.h"
 #include "chrome/browser/magican/automation/tabless_policy.h"
 #include "components/tabs/public/tab_interface.h"
+#include "content/public/browser/global_routing_id.h"
+#include "content/public/browser/navigation_controller.h"
+#include "content/public/browser/navigation_entry.h"
 #include "content/public/browser/navigation_handle.h"
 #include "content/public/browser/navigation_throttle.h"
 #include "content/public/browser/navigation_throttle_registry.h"
 #include "content/public/browser/render_frame_host.h"
+#include "content/public/browser/render_process_host.h"
 #include "content/public/browser/storage_partition.h"
 #include "content/public/browser/storage_partition_config.h"
 #include "content/public/browser/web_contents.h"
@@ -50,6 +55,13 @@ constexpr base::TimeDelta kCloseRetry = base::Milliseconds(100);
 void CloseEscapedPopup(base::WeakPtr<content::WebContents> contents,
                        int attempts_left) {
   if (!contents) {
+    return;
+  }
+  // Only a fresh window is closed. A navigation of a tab that already shows
+  // a page (a singleton-tab disposition) is only cancelled.
+  content::NavigationEntry* entry =
+      contents->GetController().GetLastCommittedEntry();
+  if (entry && !entry->IsInitialEntry()) {
     return;
   }
   if (tabs::TabInterface* tab =
@@ -98,6 +110,44 @@ class LanePopupNavigationThrottle : public content::NavigationThrottle {
   }
 };
 
+LaneUserInputQuery& UserInputQuery() {
+  static base::NoDestructor<LaneUserInputQuery> query;
+  return *query;
+}
+
+bool IsLaneDomain(content::StoragePartition* partition) {
+  return partition &&
+         partition->GetConfig().partition_domain() == tabless::kPartitionDomain;
+}
+
+// Review I3: a renderer-initiated navigation that a lane-slot frame started
+// in a contents outside the slots.
+bool LaneInitiatedEscape(content::NavigationHandle& handle) {
+  if (!handle.IsRendererInitiated() || !handle.GetInitiatorFrameToken() ||
+      IsLaneDomain(PartitionOf(handle.GetWebContents()))) {
+    return false;
+  }
+  content::RenderProcessHost* initiator_process =
+      content::RenderProcessHost::FromID(handle.GetInitiatorProcessId());
+  if (!initiator_process ||
+      !IsLaneDomain(initiator_process->GetStoragePartition())) {
+    return false;
+  }
+  // The user's own click in a promoted lane tab is theirs (SD7). Unknown
+  // input, CDP input and native Magican input are not.
+  content::RenderFrameHost* initiator_frame =
+      content::RenderFrameHost::FromFrameToken(
+          content::GlobalRenderFrameHostToken(
+              handle.GetInitiatorProcessId(),
+              *handle.GetInitiatorFrameToken()));
+  content::WebContents* initiator =
+      initiator_frame
+          ? content::WebContents::FromRenderFrameHost(initiator_frame)
+          : nullptr;
+  const LaneUserInputQuery& query = UserInputQuery();
+  return !(initiator && query && query.Run(initiator));
+}
+
 }  // namespace
 
 content::StoragePartition* PartitionOf(content::WebContents* contents) {
@@ -107,9 +157,7 @@ content::StoragePartition* PartitionOf(content::WebContents* contents) {
 }
 
 bool InLanePartition(content::WebContents* contents) {
-  content::StoragePartition* partition = PartitionOf(contents);
-  return partition &&
-         partition->GetConfig().partition_domain() == tabless::kPartitionDomain;
+  return IsLaneDomain(PartitionOf(contents));
 }
 
 void BlockLaneEscapedPopup(content::WebContents* popup) {
@@ -120,12 +168,17 @@ void BlockLaneEscapedPopup(content::WebContents* popup) {
 
 void MaybeAddLanePopupNavigationThrottle(
     content::NavigationThrottleRegistry& registry) {
-  if (!LaneEscapedPopup::FromWebContents(
-          registry.GetNavigationHandle().GetWebContents())) {
+  content::NavigationHandle& handle = registry.GetNavigationHandle();
+  if (!LaneEscapedPopup::FromWebContents(handle.GetWebContents()) &&
+      !LaneInitiatedEscape(handle)) {
     return;
   }
   registry.AddThrottle(
       std::make_unique<LanePopupNavigationThrottle>(registry));
+}
+
+void SetLaneUserInputQuery(LaneUserInputQuery query) {
+  UserInputQuery() = std::move(query);
 }
 
 }  // namespace magican::automation
