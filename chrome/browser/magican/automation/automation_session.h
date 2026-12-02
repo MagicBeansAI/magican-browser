@@ -20,6 +20,7 @@
 #include "base/functional/callback.h"
 #include "base/memory/raw_ptr.h"
 #include "base/memory/weak_ptr.h"
+#include "base/timer/timer.h"
 #include "base/types/expected.h"
 #include "base/values.h"
 #include "chrome/browser/magican/automation/client_identity.h"
@@ -140,6 +141,7 @@ class AutomationHost {
   // the methods are refused with -32601.
   using ControlReply = base::OnceCallback<void(
       base::expected<base::DictValue, std::string>)>;
+  virtual void ReadSnapshotStructure(TabKey tab, ControlReply reply);
   virtual bool ContextualAssistAvailable();
   virtual void ProbeContextualAssist(ControlReply reply);
   virtual void CaptureContextualAssistTab(std::optional<int> tab_id,
@@ -311,6 +313,12 @@ class AutomationSession : public TabChannelClient, public LaneTraceSink {
   void ObserveLane(int id, const base::DictValue& params);
   // Contextual assist (contract v1 §4.7, P1-menus): Magician only, and
   // only where the host offers it.
+  void HandleSnapshotStructure(int id, const base::DictValue& params);
+  void OnSnapshotTimeout(int id);
+  void OnSnapshotStructure(int id,
+                           TabKey tab,
+                           base::expected<base::DictValue, std::string> result);
+  bool MayReadSnapshotStructure(TabKey tab) const;
   void HandleProbeContextualAssist(int id);
   void HandleCaptureContextualAssistTab(int id, const base::DictValue& params);
   // Contract v1.1 §14 (P1-signals): Magician only.
@@ -412,6 +420,9 @@ class AutomationSession : public TabChannelClient, public LaneTraceSink {
   // client during DetachClient (child Target.detachedFromTarget events).
   bool destroying_ = false;
 
+  base::OneShotTimer snapshot_timeout_;
+  bool snapshot_pending_ = false;
+  bool snapshot_timed_out_ = false;
   bool hello_done_ = false;
   std::string client_;
   std::optional<std::string> lane_;

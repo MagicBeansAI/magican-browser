@@ -10,6 +10,7 @@
 #include "base/functional/bind.h"
 #include "base/json/json_reader.h"
 #include "base/json/json_writer.h"
+#include "base/location.h"
 #include "base/logging.h"
 #include "base/notreached.h"
 #include "base/strings/strcat.h"
@@ -130,6 +131,11 @@ LanePresentation::LanePresentation(const LanePresentation&) = default;
 LanePresentation& LanePresentation::operator=(const LanePresentation&) =
     default;
 LanePresentation::~LanePresentation() = default;
+
+void AutomationHost::ReadSnapshotStructure(TabKey tab, ControlReply reply) {
+  std::move(reply).Run(
+      base::unexpected(std::string("native snapshot unavailable")));
+}
 
 bool AutomationHost::ContextualAssistAvailable() {
   return false;
@@ -441,6 +447,9 @@ void AutomationSession::HandleBrowserLevel(int id,
       return;
     case BrowserLevelAction::kObserveLane:
       ObserveLane(id, params);
+      return;
+    case BrowserLevelAction::kSnapshotStructure:
+      HandleSnapshotStructure(id, params);
       return;
     case BrowserLevelAction::kProbeContextualAssist:
       HandleProbeContextualAssist(id);
@@ -1181,6 +1190,62 @@ void AutomationSession::EndTrace(const std::string& lane, bool end_marker) {
     SendEvent("Magican.traceEnd", std::move(params));
   }
   RequestClose();
+}
+
+bool AutomationSession::MayReadSnapshotStructure(TabKey tab) const {
+  return lane_ && client_ == kClientAgentBrowser && LaneAuthorityHolds() &&
+         host_->registry().RunIsOpen(*lane_) &&
+         host_->registry().IsOwned(*lane_, tab) &&
+         host_->registry().GetControl(tab) == Control::kAgent;
+}
+
+void AutomationSession::HandleSnapshotStructure(int id,
+                                                const base::DictValue& params) {
+  if (!lane_ || client_ != kClientAgentBrowser || snapshot_pending_) {
+    SendError(id, kErrorMethodNotAllowed, "native snapshot unavailable");
+    return;
+  }
+  const auto* target_id = params.FindString("targetId");
+  if (params.size() != 1 || !target_id || target_id->empty() ||
+      target_id->size() > 128) {
+    SendError(id, kErrorGeneric, "snapshot requires a targetId");
+    return;
+  }
+  const auto target = host_->FindTarget(*target_id);
+  if (!target || !MayReadSnapshotStructure(target->tab)) {
+    SendError(id, kErrorMethodNotAllowed, "native snapshot unavailable");
+    return;
+  }
+  snapshot_pending_ = true;
+  snapshot_timed_out_ = false;
+  snapshot_timeout_.Start(FROM_HERE, base::Seconds(2),
+                          base::BindOnce(&AutomationSession::OnSnapshotTimeout,
+                                         weak_factory_.GetWeakPtr(), id));
+  host_->ReadSnapshotStructure(
+      target->tab, base::BindOnce(&AutomationSession::OnSnapshotStructure,
+                                  weak_factory_.GetWeakPtr(), id, target->tab));
+}
+
+void AutomationSession::OnSnapshotTimeout(int id) {
+  // Keep the renderer slot reserved until its callback unwinds.
+  snapshot_timed_out_ = true;
+  SendError(id, kErrorGeneric, "native snapshot timed out");
+}
+
+void AutomationSession::OnSnapshotStructure(
+    int id,
+    TabKey tab,
+    base::expected<base::DictValue, std::string> result) {
+  snapshot_timeout_.Stop();
+  snapshot_pending_ = false;
+  if (snapshot_timed_out_) {
+    return;
+  }
+  if (!MayReadSnapshotStructure(tab) || !result) {
+    SendError(id, kErrorMethodNotAllowed, "native snapshot unavailable");
+    return;
+  }
+  SendResult(id, std::move(result).value());
 }
 
 void AutomationSession::HandleProbeContextualAssist(int id) {

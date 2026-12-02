@@ -94,6 +94,12 @@ class FakeHost : public AutomationHost {
     }
     return std::nullopt;
   }
+  void ReadSnapshotStructure(TabKey tab, ControlReply reply) override {
+    snapshot_reply = std::move(reply);
+  }
+
+  ControlReply snapshot_reply;
+
   std::optional<TabTarget> CreateTab(const std::string& lane,
                                      const std::string& url,
                                      bool background) override {
@@ -336,6 +342,41 @@ class MagicanAutomationSessionTest : public testing::Test {
   bool closed_ = false;
   bool transport_full_ = false;
 };
+
+TEST_F(MagicanAutomationSessionTest, SnapshotStructureChecksLaneAtReply) {
+  host_.AddTab(1, "https://fixture.example/");
+  host_.AddTab(2, "https://elsewhere.example/");
+  host_.registry().Own("thread-1", 1);
+  host_.registry().SetControl(1, Control::kAgent);
+  Hello("agent-browser", R"("thread-1")");
+
+  auto foreign = Call(
+      R"({"id":1,"method":"Magican.snapshotStructure","params":{"targetId":"T2"}})");
+  EXPECT_EQ(kErrorMethodNotAllowed, ErrorCode(foreign));
+  EXPECT_FALSE(host_.snapshot_reply);
+
+  received_.clear();
+  Send(
+      R"({"id":2,"method":"Magican.snapshotStructure","params":{"targetId":"T1"}})");
+  ASSERT_TRUE(host_.snapshot_reply);
+  EXPECT_TRUE(received_.empty());
+  EXPECT_TRUE(host_.channels.empty());
+
+  host_.registry().SetControl(1, Control::kUser);
+  std::move(host_.snapshot_reply).Run(base::DictValue().Set("version", 1));
+  ASSERT_EQ(1u, received_.size());
+  EXPECT_EQ(kErrorMethodNotAllowed, ErrorCode(received_.front()));
+
+  received_.clear();
+  host_.registry().SetControl(1, Control::kAgent);
+  Send(
+      R"({"id":3,"method":"Magican.snapshotStructure","params":{"targetId":"T1"}})");
+  ASSERT_TRUE(host_.snapshot_reply);
+  std::move(host_.snapshot_reply).Run(base::DictValue().Set("version", 1));
+  ASSERT_EQ(1u, received_.size());
+  EXPECT_EQ(1, received_.front().FindIntByDottedPath("result.version"));
+  EXPECT_TRUE(host_.channels.empty());
+}
 
 // Contract §Handshake.
 TEST_F(MagicanAutomationSessionTest, HelloRequiredFirst) {

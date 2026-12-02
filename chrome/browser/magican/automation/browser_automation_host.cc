@@ -40,6 +40,7 @@
 #include "chrome/browser/ui/navigator/browser_navigator_params.h"
 #include "chrome/browser/ui/tabs/tab_group_model.h"
 #include "chrome/browser/ui/tabs/tab_strip_model.h"
+#include "chrome/common/chrome_isolated_world_ids.h"
 #include "chrome/common/chrome_switches.h"
 #include "chrome/common/magican_ui_origin.h"
 #include "components/sessions/content/session_tab_helper.h"
@@ -50,6 +51,8 @@
 #include "content/public/browser/devtools_agent_host.h"
 #include "content/public/browser/navigation_handle.h"
 #include "content/public/browser/render_frame_host.h"
+#include "content/public/browser/visibility.h"
+#include "content/public/browser/weak_document_ptr.h"
 #include "content/public/browser/web_contents.h"
 #include "content/public/browser/web_contents_observer.h"
 #include "third_party/blink/public/common/frame/user_activation_state.h"
@@ -273,6 +276,105 @@ bool BrowserAutomationHost::RequestExecutionControl(
       "Magican.executionControlRequested",
       ExecutionControlParams(base::Uuid::GenerateRandomV4().AsLowercaseString(),
                              lane, execution_id, *parsed));
+}
+
+void BrowserAutomationHost::ReadSnapshotStructure(TabKey tab,
+                                                  ControlReply reply) {
+  auto* tab_interface = tabs::TabHandle(tab).Get();
+  auto* contents = tab_interface ? tab_interface->GetContents() : nullptr;
+  auto* frame = contents ? contents->GetPrimaryMainFrame() : nullptr;
+  if (!frame || !AutomatableTab(contents) ||
+      contents->GetVisibility() != content::Visibility::VISIBLE ||
+      !frame->IsActive() || !frame->IsRenderFrameLive()) {
+    std::move(reply).Run(
+        base::unexpected(std::string("native snapshot unavailable")));
+    return;
+  }
+  // This fixed, top-frame projection never reads any page text or editable
+  // value. It supplies structure only until native quarantine owns the lens.
+  constexpr char16_t kStructureScript[] =
+      uR"js(
+    (() => {
+      const roles = [];
+      const fixed = {
+        main: 'main', header: 'banner', footer: 'contentinfo',
+        nav: 'navigation', a: 'link', button: 'button',
+        h1: 'heading', h2: 'heading', h3: 'heading', h4: 'heading',
+        h5: 'heading', h6: 'heading', ul: 'list', ol: 'list',
+        article: 'article', table: 'table',
+      };
+      let node = document.documentElement;
+      let depth = 0;
+      let remaining = 1024;
+      let clipped = false;
+      while (node && remaining-- > 0 && roles.length < 128) {
+        const skip = node.matches(
+          '[hidden], [aria-hidden="true"], [data-private], [inert], ' +
+          '[contenteditable], [role="textbox"], input, textarea, select, ' +
+          'script, style, iframe, object, embed');
+        const style = skip ? null : getComputedStyle(node);
+        const visible = style && style.display !== 'none' &&
+          style.visibility === 'visible' && style.contentVisibility !== 'hidden';
+        if (visible && Object.hasOwn(fixed, node.localName))
+          roles.push(fixed[node.localName]);
+        if (visible && node.firstElementChild) {
+          if (depth < 24) {
+            node = node.firstElementChild;
+            ++depth;
+            continue;
+          }
+          clipped = true;
+        }
+        while (node && depth > 0 && !node.nextElementSibling) {
+          node = node.parentElement;
+          --depth;
+        }
+        node = depth > 0 ? node.nextElementSibling : null;
+      }
+      return { roles, truncated: clipped || node !== null };
+    })()
+  )js";
+  frame->ExecuteJavaScriptInIsolatedWorld(
+      kStructureScript,
+      base::BindOnce(
+          [](content::WeakDocumentPtr document, int64_t navigation_id, GURL url,
+             ControlReply reply, base::Value value) {
+            auto* frame = document.AsRenderFrameHostIfValid();
+            auto* contents =
+                frame ? content::WebContents::FromRenderFrameHost(frame)
+                      : nullptr;
+            if (!contents || contents->GetPrimaryMainFrame() != frame ||
+                contents->GetVisibility() != content::Visibility::VISIBLE ||
+                !frame->IsActive() ||
+                frame->GetNavigationId() != navigation_id ||
+                frame->GetLastCommittedURL() != url || !value.is_dict()) {
+              std::move(reply).Run(
+                  base::unexpected(std::string("native snapshot unavailable")));
+              return;
+            }
+            const auto* roles = value.GetDict().FindList("roles");
+            const auto truncated = value.GetDict().FindBool("truncated");
+            constexpr std::string_view kAllowed[] = {
+                "main",   "banner",  "contentinfo", "navigation", "link",
+                "button", "heading", "list",        "article",    "table"};
+            if (!roles || !truncated || roles->size() > 128 ||
+                !std::ranges::all_of(*roles, [&](const base::Value& role) {
+                  return role.is_string() &&
+                         std::ranges::contains(kAllowed, role.GetString());
+                })) {
+              std::move(reply).Run(
+                  base::unexpected(std::string("native snapshot unavailable")));
+              return;
+            }
+            base::DictValue result;
+            result.Set("version", 1);
+            result.Set("roles", roles->Clone());
+            result.Set("truncated", *truncated);
+            std::move(reply).Run(std::move(result));
+          },
+          frame->GetWeakDocumentPtr(), frame->GetNavigationId(),
+          frame->GetLastCommittedURL(), std::move(reply)),
+      ISOLATED_WORLD_ID_CHROME_INTERNAL);
 }
 
 bool BrowserAutomationHost::ContextualAssistAvailable() {

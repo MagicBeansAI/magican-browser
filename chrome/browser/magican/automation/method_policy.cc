@@ -26,6 +26,7 @@ constexpr auto kBrowserLevel =
         {"Magican.bindTab", BrowserLevelAction::kBindTab},
         // Contract v1 §4.8: the trace observer (P1-trace).
         {"Magican.observeLane", BrowserLevelAction::kObserveLane},
+        {"Magican.snapshotStructure", BrowserLevelAction::kSnapshotStructure},
         // Contextual assist, Magician only (contract v1 §4.7, P1-menus).
         {"Magican.probeContextualAssist",
          BrowserLevelAction::kProbeContextualAssist},

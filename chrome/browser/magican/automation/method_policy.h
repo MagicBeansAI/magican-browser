@@ -26,19 +26,20 @@ inline constexpr char kHelloMethod[] = "Magican.hello";
 // What the browser-level endpoint does with a message that carries no
 // sessionId (spec §2.4, §2.5).
 enum class BrowserLevelAction {
-  kHello,             // Magican.hello.
-  kCloseLane,         // Magican.closeLane (spec §4.2).
-  kGrantLane,         // Magican.grantLane (contract v1 draft).
-  kRevokeLane,        // Magican.revokeLane (contract v1 draft).
-  kGrantUnscoped,     // Magican.grantUnscoped (contract v1 draft).
-  kSetLaneStatus,     // Magican.setLaneStatus (contract v1 §4.5).
-  kBindTab,           // Magican.bindTab (contract v1 §4.6).
-  kObserveLane,       // Magican.observeLane (contract v1 §4.8).
+  kHello,              // Magican.hello.
+  kCloseLane,          // Magican.closeLane (spec §4.2).
+  kGrantLane,          // Magican.grantLane (contract v1 draft).
+  kRevokeLane,         // Magican.revokeLane (contract v1 draft).
+  kGrantUnscoped,      // Magican.grantUnscoped (contract v1 draft).
+  kSetLaneStatus,      // Magican.setLaneStatus (contract v1 §4.5).
+  kBindTab,            // Magican.bindTab (contract v1 §4.6).
+  kObserveLane,        // Magican.observeLane (contract v1 §4.8).
+  kSnapshotStructure,  // Magican.snapshotStructure, native assistant.
   // Contract v1 §4.7 (P1-menus): Magician only.
   kProbeContextualAssist,       // Magican.probeContextualAssist.
   kCaptureContextualAssistTab,  // Magican.captureContextualAssistTab.
   // Contract v1.1 §14 (P1-signals): Magician only.
-  kSetWhatsAppRing,             // Magican.setWhatsAppRing.
+  kSetWhatsAppRing,   // Magican.setWhatsAppRing.
   kGetVersion,        // T1: static answer.
   kNoop,              // T2: answered with {}.
   kGetTargets,        // T3.
