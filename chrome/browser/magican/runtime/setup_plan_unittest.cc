@@ -103,6 +103,19 @@ TEST(MagicanSetupPlan, ApproveAndFinishArguments) {
   EXPECT_FALSE(ParseFinishSetupArgs(&bad_finish).has_value());
 }
 
+// A relay-hosted engine is reached at its label host, an ordinary HTTPS
+// origin with no port. Connect needs no other setting for it.
+TEST(MagicanSetupPlan, RemoteAcceptsAHostedLabelOrigin) {
+  const auto hosted = ConfiguredForSelection(
+      RuntimeConfig(), Select(SetupPlacement::kRemote,
+                              "https://uvgmhdcagkovedbf.a.test", std::nullopt));
+  ASSERT_TRUE(hosted.has_value());
+  EXPECT_EQ(hosted->engine_base_url, "https://uvgmhdcagkovedbf.a.test");
+  EXPECT_FALSE(hosted->manage_runtime_stack);
+  EXPECT_FALSE(hosted->expose_lan);
+  EXPECT_TRUE(IsRemoteEngine(*hosted));
+}
+
 // setup.rs:1399-1419 and the other branches of configured_for_selection.
 TEST(MagicanSetupPlan, ConfiguredForSelection) {
   const RuntimeConfig current;

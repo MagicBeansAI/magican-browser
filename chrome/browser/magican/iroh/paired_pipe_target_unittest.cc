@@ -72,5 +72,31 @@ TEST(PairedPipeTargetTest, RefusesChangedPinAndPausedPeer) {
   EXPECT_EQ(PipeReachError::kUnavailable, paused.error());
 }
 
+// A relay-hosted engine advertises no LAN origin and may have no usable
+// direct address. Its relay is the root-anchored name of our relay host.
+TEST(PairedPipeTargetTest, RelayOnlyReachKeepsTheHostedRelay) {
+  const PipePairingPin pairing{kServerId, kServerKey, kLocalKey};
+  auto reach = Reach();
+  reach.Set("lan_origin", base::Value());
+  reach.Set("public_origin", "https://uvgmhdcagkovedbf.a.test");
+  base::DictValue* peer = reach.FindDict("peer");
+  ASSERT_TRUE(peer);
+  peer->Set("direct_addrs", base::ListValue());
+  peer->Set("relay_urls", base::ListValue().Append("https://relay.a.test./"));
+  auto target = TargetForPairedReach(reach, pairing);
+  ASSERT_TRUE(target.has_value());
+  EXPECT_TRUE(target->direct.empty());
+  EXPECT_EQ((std::vector<std::string>{"https://relay.a.test./"}),
+            target->relays);
+
+  // With no direct address, an unusable relay leaves no route at all.
+  peer = reach.FindDict("peer");
+  ASSERT_TRUE(peer);
+  peer->Set("relay_urls", base::ListValue().Append("http://relay.a.test./"));
+  auto unusable = TargetForPairedReach(reach, pairing);
+  ASSERT_FALSE(unusable.has_value());
+  EXPECT_EQ(PipeReachError::kUnavailable, unusable.error());
+}
+
 }  // namespace
 }  // namespace magican::iroh
