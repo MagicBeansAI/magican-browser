@@ -485,7 +485,12 @@ std::optional<std::string> ConflictAppName(const PortConflict& conflict) {
   if (conflict.holders.empty()) {
     return std::nullopt;
   }
-  return conflict.holders.front().app_name;
+  const auto other =
+      std::ranges::find_if(conflict.holders, [](const PortHolder& holder) {
+        return !IsRuntimeForwarder(holder.executable);
+      });
+  return other != conflict.holders.end() ? other->app_name
+                                         : conflict.holders.front().app_name;
 }
 
 std::optional<uint16_t> FirstPortInUseWith(

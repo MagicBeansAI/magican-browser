@@ -401,17 +401,33 @@ void ExecuteContainerSetup(const Context& context,
       status = ContainerStatus::kNotFound;
     }
     switch (status) {
-      case ContainerStatus::kRunning:
+      case ContainerStatus::kRunning: {
+        // Its ports must still be its own (C1 15:30, X3 r3 I6): any other
+        // holder fails setup with the fixed text.
+        SystemPortOps ports;
+        ContainerStartResult held =
+            CheckRunningContainerPorts(cli, next, ports);
+        if (!held.result.has_value()) {
+          start.error = Fail(emit, std::move(held.result.error()));
+          return;
+        }
+        break;
+      }
       case ContainerStatus::kRestarting:
         break;
       case ContainerStatus::kStopped: {
-        // The port pre-flight first (C1 12:25): the container is stopped,
-        // so a host port still held after the settle is another app's.
+        // The port pre-flight first (C1 12:25 and 15:30): the container is
+        // stopped, so a host port still held after the settle is another
+        // app's, unless the managed runtime serves it again by now
+        // (already_running): then nothing is started.
         SystemPortOps ports;
-        if (ContainerResult preflight = PreflightHostPorts(next, ports);
-            !preflight.has_value()) {
-          start.error = Fail(emit, std::move(preflight.error()));
+        ContainerStartResult preflight = PreflightPorts(cli, next, ports);
+        if (!preflight.result.has_value()) {
+          start.error = Fail(emit, std::move(preflight.result.error()));
           return;
+        }
+        if (preflight.already_running) {
+          break;
         }
         // start_existing (docker.rs:57-61, apple.rs:336-340). Its
         // environment holds the keys, so a failure is a fixed text (self
@@ -428,14 +444,18 @@ void ExecuteContainerSetup(const Context& context,
       }
       case ContainerStatus::kNotFound: {
         // A create, or a replace whose old container this step removed:
-        // the in-process port pre-flight (C1 12:25), no lsof. Tauri's
-        // "Local backend port(s) ... are already in use" text is now the
-        // fixed one. As in Tauri, setup frees no holder.
+        // the port pre-flight (C1 12:25 and 15:30). Tauri's "Local backend
+        // port(s) ... are already in use" text is now the fixed one. As in
+        // Tauri, setup frees no holder. The managed runtime serving by now
+        // (already_running) is not created again; the stage is dropped.
         SystemPortOps ports;
-        if (ContainerResult preflight = PreflightHostPorts(next, ports);
-            !preflight.has_value()) {
-          start.error = Fail(emit, std::move(preflight.error()));
+        ContainerStartResult preflight = PreflightPorts(cli, next, ports);
+        if (!preflight.result.has_value()) {
+          start.error = Fail(emit, std::move(preflight.result.error()));
           return;
+        }
+        if (preflight.already_running) {
+          break;
         }
         // Staged above: a missing container, or one this step removed.
         CHECK(stage);

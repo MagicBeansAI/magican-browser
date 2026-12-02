@@ -217,7 +217,9 @@ PortConflicts ConflictsForPorts(base::span<const uint16_t> ports,
 std::string PortInUseError(uint16_t port,
                            const std::optional<std::string>& app_name);
 
-// The app name a refusal of `conflict` shows: its first holder's, if any.
+// The app name a refusal of `conflict` shows: that of its first holder
+// that is not a runtime forwarder (the other app beside one), else of its
+// first holder; none without holders.
 std::optional<std::string> ConflictAppName(const PortConflict& conflict);
 
 // A port found in use is probed again every kPortSettleInterval, for up to

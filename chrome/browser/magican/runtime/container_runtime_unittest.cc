@@ -351,11 +351,47 @@ TEST(MagicanContainerRuntime, StartRunningIsANoOp) {
   FakePorts ports({}, {});
   const ContainerStartResult start = StartContainer(cli, {}, ports, &NoCreate);
   EXPECT_TRUE(start.result.has_value());
+  EXPECT_TRUE(start.already_running);
   EXPECT_FALSE(start.port_conflict.has_value());
   EXPECT_EQ(cli.calls().size(), 1u);
-  EXPECT_EQ(ports.checks, 0);
-  // C1 12:25: the running container holds its own ports; nothing is probed.
+  // X3 r3 I6: its ports are checked with lsof at once, without the
+  // settle's probe.
+  EXPECT_EQ(ports.checks, 1);
   EXPECT_EQ(ports.probes, 0);
+}
+
+// C1 15:30: a running container whose ports its runtime's forwarder holds
+// is already running: no start, no second inspect.
+TEST(MagicanContainerRuntime, StartRunningOnOurForwarderIsAlreadyRunning) {
+  FakeCli cli(ContainerTool::kDocker, {Exited(0, "running|img|x")});
+  FakePorts ports({HeldBy(3002, 10, kDockerBackend, "Docker"),
+                   HeldBy(3003, 10, kDockerBackend, "Docker")},
+                  {});
+  const ContainerStartResult start = StartContainer(cli, {}, ports, &NoCreate);
+  EXPECT_TRUE(start.result.has_value());
+  EXPECT_TRUE(start.already_running);
+  EXPECT_FALSE(start.port_conflict.has_value());
+  EXPECT_EQ(cli.calls().size(), 1u);
+  EXPECT_TRUE(ports.freed_ports.empty());
+}
+
+// X3 r3 I6: the running branch validates its listeners too. Another app on
+// a port (a loopback holder beside docker's wildcard bind, say) refuses the
+// start, with the fixed text and `port-conflict`.
+TEST(MagicanContainerRuntime, StartRunningWithAnotherHolderIsRefused) {
+  FakeCli cli(ContainerTool::kDocker, {Exited(0, "running|img|x")});
+  FakePorts ports(
+      {HeldBy(3002, 10, kDockerBackend, "Docker"),
+       HeldBy(3003, 11, "/Applications/Other.app/Contents/MacOS/o", "Other")},
+      {});
+  const ContainerStartResult start = StartContainer(cli, {}, ports, &NoCreate);
+  EXPECT_EQ(start.result,
+            base::unexpected(std::string("Port 3003 is in use by Other")));
+  EXPECT_FALSE(start.already_running);
+  ASSERT_TRUE(start.port_conflict.has_value());
+  EXPECT_EQ(start.port_conflict->size(), 2u);
+  EXPECT_EQ(cli.calls().size(), 1u);
+  EXPECT_TRUE(ports.freed_ports.empty());
 }
 
 TEST(MagicanContainerRuntime, StartStoppedStartsTheExistingContainer) {
@@ -379,16 +415,96 @@ TEST(MagicanContainerRuntime, StartStoppedStartsTheExistingContainer) {
 // container before the CLI runs, with the fixed text.
 TEST(MagicanContainerRuntime, StartStoppedWithAPortInUseRunsNoStart) {
   FakeCli cli(ContainerTool::kDocker, {Exited(0, "exited|img|x")});
-  FakePorts ports({}, {});
-  ports.first_in_use = 3003;
+  FakePorts ports({HeldBy(3003, 11)}, {});
   const ContainerStartResult start = StartContainer(cli, {}, ports, &NoCreate);
   EXPECT_EQ(start.result, base::unexpected(std::string(
                               "Port 3003 is already in use by another app")));
-  EXPECT_FALSE(start.port_conflict.has_value());
+  ASSERT_TRUE(start.port_conflict.has_value());
   ASSERT_EQ(cli.calls().size(), 1u);
   EXPECT_EQ(cli.calls()[0].front(), "inspect");
-  EXPECT_EQ(ports.checks, 0);
+  EXPECT_EQ(ports.checks, 1);
   EXPECT_TRUE(ports.freed_ports.empty());
+}
+
+// C1 15:30: the probe finds the ports held by the runtime's forwarder and
+// a fresh inspect finds the managed container running (started meanwhile):
+// already running, so no `start`.
+TEST(MagicanContainerRuntime, StartStoppedFindsOurRuntimeServing) {
+  FakeCli cli(ContainerTool::kDocker,
+              {Exited(0, "exited|img|x"), Exited(0, "running|img|x")});
+  FakePorts ports({HeldBy(3002, 10, kDockerBackend, "Docker")}, {});
+  const ContainerStartResult start = StartContainer(cli, {}, ports, &NoCreate);
+  EXPECT_TRUE(start.result.has_value());
+  EXPECT_TRUE(start.already_running);
+  EXPECT_FALSE(start.port_conflict.has_value());
+  ASSERT_EQ(cli.calls().size(), 2u);
+  EXPECT_EQ(cli.calls()[1].front(), "inspect");
+  EXPECT_TRUE(ports.freed_ports.empty());
+}
+
+// Fail closed: a forwarder while the managed container is not running is
+// another container's, and an unverified holder is never ours.
+TEST(MagicanContainerRuntime, OnlyOurRunningContainerMakesAForwarderOurs) {
+  {
+    FakeCli cli(ContainerTool::kDocker,
+                {Exited(0, "exited|img|x"), Exited(0, "exited|img|x")});
+    FakePorts ports({HeldBy(3002, 10, kDockerBackend, "Docker")}, {});
+    const ContainerStartResult start =
+        StartContainer(cli, {}, ports, &NoCreate);
+    EXPECT_EQ(start.result,
+              base::unexpected(std::string("Port 3002 is in use by Docker")));
+    EXPECT_FALSE(start.already_running);
+    EXPECT_EQ(cli.calls().size(), 2u);
+  }
+  {
+    // Missing, and still missing at the second inspect.
+    FakeCli cli(ContainerTool::kDocker, {Exited(1), Exited(1)});
+    FakePorts ports({HeldBy(3002, 10, kDockerBackend, "Docker")}, {});
+    EXPECT_FALSE(StartContainer(cli, {}, ports, &NoCreate).result.has_value());
+  }
+  {
+    // lsof named nobody: no inspect is even asked.
+    FakeCli cli(ContainerTool::kDocker, {Exited(0, "exited|img|x")});
+    FakePorts ports({PortConflict(3002, {})}, {});
+    EXPECT_EQ(StartContainer(cli, {}, ports, &NoCreate).result,
+              base::unexpected(
+                  std::string("Port 3002 is already in use by another app")));
+    EXPECT_EQ(cli.calls().size(), 1u);
+  }
+}
+
+// The identity, holder by holder (C1 15:30).
+TEST(MagicanContainerRuntime, OwnRuntimeServesNeedsEveryHolderAndOurName) {
+  FakeCli unused(ContainerTool::kDocker, {});
+  const PortConflict forwarder = HeldBy(3002, 10, kDockerBackend, "Docker");
+  const PortConflicts ours = {forwarder};
+  EXPECT_TRUE(OwnRuntimeServes(unused, "magician", ours,
+                               /*container_running=*/true));
+  // No configured name.
+  EXPECT_FALSE(OwnRuntimeServes(unused, "", ours, true));
+  // Nothing held.
+  EXPECT_FALSE(OwnRuntimeServes(unused, "magician", {}, true));
+  // A forwarder beside another process on the same port.
+  PortHolder other(11);
+  other.executable = base::FilePath("/usr/local/bin/node");
+  const PortConflicts shared = {
+      PortConflict(3002, {forwarder.holders[0], other})};
+  EXPECT_FALSE(OwnRuntimeServes(unused, "magician", shared, true));
+  // One port ours, the other not.
+  const PortConflicts mixed = {forwarder, HeldBy(3003, 11)};
+  EXPECT_FALSE(OwnRuntimeServes(unused, "magician", mixed, true));
+  // A process merely named like a forwarder somewhere in its path.
+  const PortConflicts lookalike = {
+      HeldBy(3002, 12, "/Users/me/docker-proxy/node")};
+  EXPECT_FALSE(OwnRuntimeServes(unused, "magician", lookalike, true));
+  // Not known running: the inspect decides.
+  FakeCli running(ContainerTool::kDocker, {Exited(0, "running|img|x")});
+  EXPECT_TRUE(OwnRuntimeServes(running, "magician", ours, false));
+  FakeCli restarting(ContainerTool::kDocker, {Exited(0, "restarting|img|x")});
+  EXPECT_FALSE(OwnRuntimeServes(restarting, "magician", ours, false));
+  ToolResult unlaunched;
+  FakeCli broken(ContainerTool::kDocker, {unlaunched});
+  EXPECT_FALSE(OwnRuntimeServes(broken, "magician", ours, false));
 }
 
 TEST(MagicanContainerRuntime, StartRestartingIsRefused) {
@@ -444,7 +560,9 @@ TEST(MagicanContainerRuntime, PreflightFreesNoHolder) {
   FakePorts ports({HeldBy(4002, 10, kDockerBackend, "Docker")}, {});
   RuntimeConfig config;
   config.magician_port = 4002;
-  const ContainerStartResult start = PreflightContainerPorts(config, ports);
+  // The forwarder is not ours: the managed container is missing.
+  FakeCli cli(ContainerTool::kDocker, {Exited(1)});
+  const ContainerStartResult start = PreflightPorts(cli, config, ports);
   EXPECT_EQ(ports.checked_ports, (std::vector<uint16_t>{4002, 3003}));
   EXPECT_TRUE(ports.freed_ports.empty());
   EXPECT_EQ(start.result,
@@ -455,7 +573,8 @@ TEST(MagicanContainerRuntime, PreflightFreesNoHolder) {
 
 TEST(MagicanContainerRuntime, PreflightNeverFreesForeignHolders) {
   FakePorts ports({HeldBy(3003, 11, "/Users/me/secret/bin/node")}, {});
-  const ContainerStartResult start = PreflightContainerPorts({}, ports);
+  FakeCli cli(ContainerTool::kDocker, {});
+  const ContainerStartResult start = PreflightPorts(cli, {}, ports);
   EXPECT_TRUE(ports.freed_ports.empty());
   // C1 15:30: the fixed text; no pid, command or path reaches the reply,
   // and the page's `port-conflict` holds the port without them.
@@ -471,7 +590,8 @@ TEST(MagicanContainerRuntime, PreflightNeverFreesForeignHolders) {
 // never runs.
 TEST(MagicanContainerRuntime, PreflightWithClearPortsFreesNothing) {
   FakePorts ports({}, {});
-  EXPECT_TRUE(PreflightContainerPorts({}, ports).result.has_value());
+  FakeCli cli(ContainerTool::kDocker, {});
+  EXPECT_TRUE(PreflightPorts(cli, {}, ports).result.has_value());
   EXPECT_EQ(ports.probes, 1);
   EXPECT_EQ(ports.checks, 0);
   EXPECT_TRUE(ports.freed_ports.empty());
@@ -482,7 +602,8 @@ TEST(MagicanContainerRuntime, PreflightWithClearPortsFreesNothing) {
 TEST(MagicanContainerRuntime, PreflightPassesAPortReleasedBeforeTheCheck) {
   FakePorts ports({}, {});
   ports.first_in_use = 3002;
-  const ContainerStartResult start = PreflightContainerPorts({}, ports);
+  FakeCli cli(ContainerTool::kDocker, {});
+  const ContainerStartResult start = PreflightPorts(cli, {}, ports);
   EXPECT_TRUE(start.result.has_value());
   EXPECT_FALSE(start.port_conflict.has_value());
   EXPECT_EQ(ports.checks, 1);
@@ -564,8 +685,7 @@ TEST(MagicanContainerRuntime, RestartStopsThenStarts) {
 // still held after the settle is another app's. The start does not run, and
 // the container stays stopped.
 TEST(MagicanContainerRuntime, RestartProbesAfterTheStopAndStartsNothing) {
-  FakePorts ports({}, {});
-  ports.first_in_use = 3002;
+  FakePorts ports({HeldBy(3002, 11)}, {});
   FakeCli running(ContainerTool::kDocker,
                   {Exited(0, "running|img|x"), Exited(0)});
   EXPECT_EQ(RestartContainer(running, RuntimeConfig(), ports),
@@ -574,7 +694,7 @@ TEST(MagicanContainerRuntime, RestartProbesAfterTheStopAndStartsNothing) {
   ASSERT_EQ(running.calls().size(), 2u);
   EXPECT_EQ(running.calls()[1], (Args{"stop", "magician"}));
   EXPECT_EQ(ports.probes, 1);
-  EXPECT_EQ(ports.checks, 0);
+  EXPECT_EQ(ports.checks, 1);
 
   // A failed stop is answered before any probe.
   FakePorts unprobed({}, {});
@@ -583,6 +703,20 @@ TEST(MagicanContainerRuntime, RestartProbesAfterTheStopAndStartsNothing) {
   EXPECT_FALSE(
       RestartContainer(stop_fails, RuntimeConfig(), unprobed).has_value());
   EXPECT_EQ(unprobed.probes, 0);
+}
+
+// C1 15:30: after the stop the container is running again (its restart
+// policy, say) and its runtime's forwarder holds the port: already running,
+// so the restart answers success without a second `start`.
+TEST(MagicanContainerRuntime, RestartFindingOurRuntimeServingStartsNothing) {
+  FakePorts ports({HeldBy(3002, 10, kDockerBackend, "Docker")}, {});
+  FakeCli cli(ContainerTool::kDocker, {Exited(0, "running|img|x"), Exited(0),
+                                       Exited(0, "running|img|x")});
+  EXPECT_TRUE(RestartContainer(cli, RuntimeConfig(), ports).has_value());
+  ASSERT_EQ(cli.calls().size(), 3u);
+  EXPECT_EQ(cli.calls()[1], (Args{"stop", "magician"}));
+  EXPECT_EQ(cli.calls()[2].front(), "inspect");
+  EXPECT_TRUE(ports.freed_ports.empty());
 }
 
 }  // namespace

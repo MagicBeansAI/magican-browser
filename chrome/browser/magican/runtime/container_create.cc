@@ -731,8 +731,10 @@ ContainerStartResult RecreateContainer(ContainerCli& cli,
     return recreate;
   }
   host.Pause(kAfterRemovePause);
-  recreate = PreflightContainerPorts(config, ports);
-  if (!recreate.result.has_value()) {
+  recreate = PreflightPorts(cli, config, ports);
+  // A refusal, or the managed container running again by now (which only
+  // another create under this lease could do): no `run`.
+  if (!recreate.result.has_value() || recreate.already_running) {
     return recreate;
   }
   recreate.result = (*stage)->Run(cli);

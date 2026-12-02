@@ -6,6 +6,7 @@
 
 #include <sys/stat.h>
 
+#include <algorithm>
 #include <array>
 #include <initializer_list>
 #include <utility>
@@ -368,6 +369,71 @@ ContainerStartResult& ContainerStartResult::operator=(ContainerStartResult&&) =
     default;
 ContainerStartResult::~ContainerStartResult() = default;
 
+bool OwnRuntimeServes(ContainerCli& cli,
+                      std::string_view name,
+                      base::span<const PortConflict> conflicts,
+                      bool container_running) {
+  if (name.empty() || conflicts.empty() ||
+      !std::ranges::all_of(conflicts, [](const PortConflict& conflict) {
+        return conflict.is_own_container;
+      })) {
+    return false;
+  }
+  if (container_running) {
+    return true;
+  }
+  const base::expected<ContainerStatus, std::string> status =
+      InspectContainer(cli, name);
+  return status.has_value() && *status == ContainerStatus::kRunning;
+}
+
+namespace {
+
+// PreflightPorts, or, for a container inspect found running, the check of
+// its ports without the settle.
+ContainerStartResult PreflightPortsWith(ContainerCli& cli,
+                                        const RuntimeConfig& config,
+                                        PortOps& ports,
+                                        bool container_running) {
+  ContainerStartResult start;
+  const std::array<ContainerPublish, 2> publishes =
+      ContainerPublishes(config.magician_port, config.magicutor_port);
+  // The in-process probe first (C1 12:25): when every port is free, or
+  // frees within the settle, nothing is spawned. A running container holds
+  // its ports, so the settle would only wait: lsof is asked at once.
+  if (!container_running && !ports.FirstInUse(publishes)) {
+    return start;
+  }
+  // lsof names every holder, and the kernel each one's executable.
+  PortConflicts conflicts = ports.Check(publishes);
+  if (OwnRuntimeServes(cli, config.container_name, conflicts,
+                       container_running) ||
+      (conflicts.empty() && container_running)) {
+    start.already_running = true;
+    return start;
+  }
+  if (conflicts.empty()) {
+    // Released between the probe and lsof.
+    return start;
+  }
+  // Refused: nothing is freed without the page's click (D6). The text
+  // names the first port not held by a runtime forwarder (else the first)
+  // and at most its holder's app name; the page gets the ports in
+  // `port-conflict`, without a pid; the pids go to the local log.
+  LogPortHolders(conflicts);
+  const auto foreign = std::ranges::find_if(
+      conflicts,
+      [](const PortConflict& conflict) { return !conflict.is_own_container; });
+  const PortConflict& named =
+      foreign != conflicts.end() ? *foreign : conflicts.front();
+  start.result =
+      base::unexpected(PortInUseError(named.port, ConflictAppName(named)));
+  start.port_conflict = std::move(conflicts);
+  return start;
+}
+
+}  // namespace
+
 ContainerStartResult StartContainer(
     ContainerCli& cli,
     const RuntimeConfig& config,
@@ -383,11 +449,12 @@ ContainerStartResult StartContainer(
   }
   switch (*status) {
     case ContainerStatus::kRunning:
-      return start;
+      // Running: no start, but its ports must still be its own (X3 r3 I6).
+      // Answers already_running, or the refusal.
+      return CheckRunningContainerPorts(cli, config, ports);
     case ContainerStatus::kStopped:
-      // Stopped, so nothing of the container holds its ports (C1 12:25).
-      start.result = PreflightHostPorts(config, ports);
-      if (start.result.has_value()) {
+      start = PreflightPorts(cli, config, ports);
+      if (start.result.has_value() && !start.already_running) {
         start.result = RunOnManagedContainer(cli, kStartingTheContainer,
                                              StartExistingArgs(name));
       }
@@ -398,8 +465,8 @@ ContainerStartResult StartContainer(
       return start;
     case ContainerStatus::kNotFound:
       // The pre-flight (commands.rs:1751-1802), then rt.start (:1813).
-      start = PreflightContainerPorts(config, ports);
-      if (start.result.has_value()) {
+      start = PreflightPorts(cli, config, ports);
+      if (start.result.has_value() && !start.already_running) {
         start.result = create();
       }
       return start;
@@ -407,41 +474,16 @@ ContainerStartResult StartContainer(
   NOTREACHED();
 }
 
-ContainerResult PreflightHostPorts(const RuntimeConfig& config,
-                                   PortOps& ports) {
-  if (const std::optional<uint16_t> port = ports.FirstInUse(
-          ContainerPublishes(config.magician_port, config.magicutor_port))) {
-    return base::unexpected(PortInUseError(*port, std::nullopt));
-  }
-  return base::ok();
+ContainerStartResult PreflightPorts(ContainerCli& cli,
+                                    const RuntimeConfig& config,
+                                    PortOps& ports) {
+  return PreflightPortsWith(cli, config, ports, /*container_running=*/false);
 }
 
-ContainerStartResult PreflightContainerPorts(const RuntimeConfig& config,
-                                             PortOps& ports) {
-  ContainerStartResult start;
-  const std::array<ContainerPublish, 2> publishes =
-      ContainerPublishes(config.magician_port, config.magicutor_port);
-  // The in-process probe first (C1 12:25): when every port is free, or
-  // frees within the settle, nothing is spawned.
-  if (!ports.FirstInUse(publishes)) {
-    return start;
-  }
-  // A port is still held: lsof names its holders. Tauri freed holders whose
-  // `ps` name looked like the app's own; a name proves nothing, and a
-  // runtime's forwarder serves other containers too (X3 r3 I6), so nothing
-  // is freed without the page's click (D6).
-  PortConflicts conflicts = ports.Check(publishes);
-  if (conflicts.empty()) {
-    return start;
-  }
-  // The fixed text with at most the holder's app name; the page gets the
-  // ports in `port-conflict`, for D6's free_ports, and no pid.
-  LogPortHolders(conflicts);
-  const PortConflict& first = conflicts.front();
-  start.result =
-      base::unexpected(PortInUseError(first.port, ConflictAppName(first)));
-  start.port_conflict = std::move(conflicts);
-  return start;
+ContainerStartResult CheckRunningContainerPorts(ContainerCli& cli,
+                                                const RuntimeConfig& config,
+                                                PortOps& ports) {
+  return PreflightPortsWith(cli, config, ports, /*container_running=*/true);
 }
 
 ContainerResult StopContainer(ContainerCli& cli, std::string_view name) {
@@ -475,10 +517,11 @@ ContainerResult RestartContainer(ContainerCli& cli,
   }
   // Stopped first, so the container's own binding is gone (or settles
   // within kPortSettleTime) before the probe (C1 12:25). A port another app
-  // holds leaves the container stopped.
-  if (ContainerResult preflight = PreflightHostPorts(config, ports);
-      !preflight.has_value()) {
-    return preflight;
+  // holds leaves the container stopped. Our runtime serving again (started
+  // meanwhile) is no conflict: nothing is started.
+  ContainerStartResult preflight = PreflightPorts(cli, config, ports);
+  if (!preflight.result.has_value() || preflight.already_running) {
+    return std::move(preflight.result);
   }
   return RunOnManagedContainer(cli, kStartingTheContainer,
                                StartExistingArgs(name));

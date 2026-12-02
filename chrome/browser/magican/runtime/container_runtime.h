@@ -151,48 +151,87 @@ struct ContainerStartResult {
 
   ContainerResult result;
   // Set when Tauri emits `port-conflict` (commands.rs:1778,1792): the whole
-  // port check.
+  // port check. The page sees it without pids (PortCheckToValue).
   std::optional<PortConflicts> port_conflict;
+  // The managed runtime already serves the ports (OwnRuntimeServes), so
+  // nothing was started or created: the answer of a running container.
+  bool already_running = false;
 };
 
-// start_container_inner's container branch (commands.rs:1724-1818). A
-// running container is left as it is: its own binding of the host ports is
-// no conflict, and nothing is probed. A stopped one is started only after
-// PreflightHostPorts. A missing container gets the port pre-flight
-// (PreflightContainerPorts), then `create`, which is rt.start (P2-02 slice
-// 4b, container_create.h). A port still blocked, or held by anything else,
-// stops it before `start` or `create`: no CLI runs.
+// Whether the holders of the busy ports in `conflicts` are the managed
+// runtime already serving (C1, 2 Dec 15:30), which is "already running",
+// not a conflict. All of these must hold (fail closed):
+// - `name`, the configured container name, is not empty;
+// - every busy port has holders, and every holder lsof lists is a
+//   container runtime's port forwarder by the kernel's executable path
+//   (PortConflict::is_own_container, IsRuntimeForwarder: Docker Desktop's
+//   backend, docker-proxy, Colima and Lima's limactl, Apple container's
+//   helpers). No process name, argv or substring counts;
+// - the managed container `name` is running: `container_running` (the
+//   caller's inspect found it so), else a fresh inspect says Running. A
+//   forwarder alone proves nothing, as it serves every container of its
+//   runtime.
+// An unknown holder (lsof named none), a holder of another kind beside a
+// forwarder, or a forwarder while the container is not running is not
+// ours. The native backend's service is never ours here: this pre-flight
+// runs only for the container placement, and a native backend on the
+// container's port is a leftover of another placement. Blocking.
+bool OwnRuntimeServes(ContainerCli& cli,
+                      std::string_view name,
+                      base::span<const PortConflict> conflicts,
+                      bool container_running);
+
+// start_container_inner's container branch (commands.rs:1724-1818), with
+// C1's strict port rule (2 Dec 12:25 and 15:30; X3 r3 I6):
+// - running: no `start`. Its ports are checked at once with lsof (no
+//   settle): already_running when they are free or OwnRuntimeServes, else
+//   refused like any other conflict.
+// - stopped: PreflightPorts, then `start`, unless already_running.
+// - missing: PreflightPorts, then `create`, which is rt.start (P2-02 slice
+//   4b, container_create.h), unless already_running.
+// A refusal runs no CLI after the inspect.
 ContainerStartResult StartContainer(
     ContainerCli& cli,
     const RuntimeConfig& config,
     PortOps& ports,
     base::FunctionRef<ContainerResult()> create);
 
-// The port pre-flight before `start` of the existing managed container
-// (C1, 2 Dec 12:25), which must not be running: `ports.FirstInUse` on the
-// configured host ports, each where it is published (ContainerPublishes),
-// in process, with the settle. A port still held is PortInUseError's fixed
-// text. Blocking.
-ContainerResult PreflightHostPorts(const RuntimeConfig& config, PortOps& ports);
+// The port pre-flight before every start, restart and create of the
+// managed container (commands.rs:1751-1802; C1 12:25 and 15:30). First the
+// in-process probe (`ports.FirstInUse`, strict at 127.0.0.1, 0.0.0.0 and
+// [::], with the settle): free ports spawn nothing. A port still held gets
+// lsof (`ports.Check`), which names every holder:
+// - OwnRuntimeServes: already_running, and the caller starts nothing;
+// - otherwise refused: PortInUseError's fixed text for the first port not
+//   held by a runtime forwarder (else the first), with at most its
+//   holder's app name, the whole port check for `port-conflict`, and the
+//   pids in the local log only. Unlike Tauri nothing is freed: a `ps`
+//   name never proved a holder was the app's, and a forwarder serves
+//   other containers too (X3 r3 I6). The page's free_ports, after a
+//   click, is the only way to free a port (D6).
+// A value without already_running means the ports are clear. Blocking.
+ContainerStartResult PreflightPorts(ContainerCli& cli,
+                                    const RuntimeConfig& config,
+                                    PortOps& ports);
 
-// start_container_inner's pre-flight for a missing container
-// (commands.rs:1751-1802), run before every create. First the in-process
-// probe (`ports.FirstInUse`, with the settle): free ports spawn nothing. A
-// port still held gets Tauri's check (lsof names every holder) and is
-// PortInUseError's fixed text, with at most the holder's app name, and
-// the whole port check for `port-conflict`. Unlike Tauri nothing is freed
-// here: a `ps` name never proved a holder was the app's (X3 r3 I6). Its
-// value means the ports are clear. Blocking.
-ContainerStartResult PreflightContainerPorts(const RuntimeConfig& config,
-                                             PortOps& ports);
+// The same rule for a managed container an inspect just found running,
+// before its start is answered as done: lsof at once (it holds its ports,
+// so the settle would only wait). Free ports, or OwnRuntimeServes, is
+// already_running; any other holder is refused as PreflightPorts refuses
+// it. Blocking.
+ContainerStartResult CheckRunningContainerPorts(ContainerCli& cli,
+                                                const RuntimeConfig& config,
+                                                PortOps& ports);
 
 // stop_container_inner's container branch (commands.rs:1832-1843).
 ContainerResult StopContainer(ContainerCli& cli, std::string_view name);
 
 // restart_existing (container/mod.rs:440-452) for `config.container_name`,
 // with the pre-flight of its start half: a running container is stopped
-// first, so its own binding is gone, then PreflightHostPorts runs before
-// `start`. A port another app holds leaves the container stopped.
+// first, so its own binding is gone, then PreflightPorts runs before
+// `start`. A port another app holds leaves the container stopped; the
+// runtime serving again (already_running) answers success without a
+// `start`.
 ContainerResult RestartContainer(ContainerCli& cli,
                                  const RuntimeConfig& config,
                                  PortOps& ports);

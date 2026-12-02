@@ -146,6 +146,8 @@ TEST(MagicanPortCheck, CheckReportsBusyPortsWithEveryHolder) {
   EXPECT_EQ(conflicts[2].port, 3005);
   EXPECT_EQ(conflicts[2].holders.size(), 2u);
   EXPECT_FALSE(conflicts[2].is_own_container);
+  // The other app is the one named, not the forwarder beside it.
+  EXPECT_FALSE(ConflictAppName(conflicts[2]).has_value());
 }
 
 TEST(MagicanPortCheck, FreeKillsEachPidOnceAndRechecks) {

@@ -642,6 +642,31 @@ TEST(MagicanContainerCreate, RecreateReportsAForeignPortHolder) {
   EXPECT_TRUE(base::IsDirectoryEmpty(host.run_dir.GetPath()));
 }
 
+// C1 15:30, X3 r3 I6: after the removal a runtime forwarder on the port is
+// another container's (the managed one is gone), so the create is refused
+// and nothing is freed.
+TEST(MagicanContainerCreate, RecreateNeverTakesAForwarderForItsOwn) {
+  FakeCreateHost host;
+  PortHolder forwarder(10);
+  forwarder.executable = base::FilePath(
+      "/Applications/Docker.app/Contents/MacOS/com.docker.backend");
+  forwarder.app_name = "Docker";
+  RecordingPorts ports({PortConflict(3002, {forwarder})});
+  ScriptedCli cli(ContainerTool::kDocker,
+                  {Exited(0, "exited|img|x"), Exited(0), Exited(1)});
+  const ContainerStartResult recreate = RecreateContainer(
+      cli, host, ports, RuntimeConfig(), DefaultCreate(), BothKeys());
+  EXPECT_EQ(recreate.result,
+            base::unexpected(std::string("Port 3002 is in use by Docker")));
+  EXPECT_FALSE(recreate.already_running);
+  ASSERT_TRUE(recreate.port_conflict.has_value());
+  EXPECT_TRUE(ports.freed.empty());
+  ASSERT_EQ(cli.calls().size(), 3u);
+  EXPECT_EQ(cli.calls()[1], (Args{"rm", "magician"}));
+  EXPECT_EQ(cli.calls()[2].front(), "inspect");
+  EXPECT_TRUE(base::IsDirectoryEmpty(host.run_dir.GetPath()));
+}
+
 TEST(MagicanContainerCreate, RecreateOfAMissingContainerOnlyCreates) {
   FakeCreateHost host;
   RecordingPorts ports({});

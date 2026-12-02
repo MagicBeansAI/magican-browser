@@ -96,8 +96,9 @@ ToolResult Exited(int code, std::string out = "") {
   return result;
 }
 
-// The port pre-flight before a restart's start (C1 12:25): `in_use` is what
-// the in-process probe answers. Tauri's lsof check never runs on a restart.
+// The port pre-flight before a restart's start (C1 12:25 and 15:30): `in_use`
+// is what the in-process probe answers; lsof then names one holder of it
+// that is no runtime forwarder. Nothing is ever freed.
 class FakePorts : public PortOps {
  public:
   FakePorts();
@@ -116,8 +117,11 @@ FakePorts::FakePorts() = default;
 FakePorts::~FakePorts() = default;
 
 PortConflicts FakePorts::Check(base::span<const ContainerPublish> publishes) {
-  ADD_FAILURE() << "unexpected port check";
-  return {};
+  if (!in_use) {
+    ADD_FAILURE() << "unexpected port check";
+    return {};
+  }
+  return {PortConflict(*in_use, {PortHolder(11)})};
 }
 
 std::vector<uint16_t> FakePorts::Free(
