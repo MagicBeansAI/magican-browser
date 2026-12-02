@@ -1,0 +1,44 @@
+// Copyright 2026 The Chromium Authors
+// Use of this source code is governed by a BSD-style license that can be
+// found in the LICENSE file.
+
+module chrome.mojom;
+
+enum ThreadTabPurposeKind {
+  kThread,
+  kTask,
+  kLesson,
+  kLoose,
+};
+
+struct ThreadTabPurpose {
+  ThreadTabPurposeKind kind;
+  string? id;
+};
+
+struct ThreadBindingSnapshot {
+  string url;
+  string window_title;
+  int32 tab_id;
+  string? context_text;
+  uint32 selected_text_length;
+  string? frame_url;
+  ThreadTabPurpose? purpose;
+};
+
+struct ThreadBindingUpdate {
+  uint64 revision;
+  ThreadBindingSnapshot? snapshot;
+};
+
+interface ThreadBindingObserver {
+  OnBindingChanged(ThreadBindingUpdate update);
+};
+
+// Read-only, scoped to a browser-owned Thread document. An absent update
+// means the document is not admitted. An update can carry a null snapshot.
+interface MagicanThreadBinding {
+  GetBinding() => (ThreadBindingUpdate? current);
+  Observe(pending_remote<ThreadBindingObserver> observer)
+      => (ThreadBindingUpdate? current);
+};

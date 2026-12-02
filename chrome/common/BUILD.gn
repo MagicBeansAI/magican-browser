@@ -703,7 +703,10 @@ mojom("mojo_bindings") {
   ]
 
   if (is_mac) {
-    sources += [ "magican_settings.mojom" ]
+    sources += [
+      "magican_settings.mojom",
+      "magican_thread_binding.mojom",
+    ]
   }
 
   deps = [

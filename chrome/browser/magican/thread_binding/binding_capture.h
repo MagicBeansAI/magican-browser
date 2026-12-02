@@ -1,0 +1,100 @@
+// Copyright 2026 The Chromium Authors
+// Use of this source code is governed by a BSD-style license that can be
+// found in the LICENSE file.
+
+#ifndef CHROME_BROWSER_MAGICAN_THREAD_BINDING_BINDING_CAPTURE_H_
+#define CHROME_BROWSER_MAGICAN_THREAD_BINDING_BINDING_CAPTURE_H_
+
+#include <cstdint>
+#include <memory>
+#include <optional>
+
+#include "base/functional/callback.h"
+#include "base/memory/weak_ptr.h"
+#include "base/values.h"
+#include "chrome/common/magican_thread_binding.mojom.h"
+#include "content/public/browser/weak_document_ptr.h"
+#include "content/public/browser/web_contents_observer.h"
+#include "url/gurl.h"
+
+class BrowserWindowInterface;
+
+namespace content {
+class RenderFrameHost;
+class WebContents;
+}  // namespace content
+
+namespace magican {
+
+class ThreadBindingCapture;
+using ThreadBindingCallback =
+    base::OnceCallback<void(std::unique_ptr<ThreadBindingCapture>)>;
+
+// The source identity stays in the browser. Only the snapshot may be
+// published. Native callers recheck IsActive() before using it at submit.
+class ThreadBindingCapture : public content::WebContentsObserver {
+ public:
+  ThreadBindingCapture(const ThreadBindingCapture&) = delete;
+  ThreadBindingCapture& operator=(const ThreadBindingCapture&) = delete;
+  ~ThreadBindingCapture() override;
+
+  const chrome::mojom::ThreadBindingSnapshot* snapshot() const {
+    return snapshot_.get();
+  }
+
+  // Null once the tab, window or captured document changed.
+  content::WebContents* SourceIfCurrent() const;
+  bool IsActive() const;
+  void SetInvalidatedCallback(base::RepeatingClosure callback);
+
+ private:
+  friend void CaptureThreadBinding(content::WebContents& source,
+                                   content::RenderFrameHost* selection_frame,
+                                   bool require_selection,
+                                   ThreadBindingCallback callback);
+
+  ThreadBindingCapture(content::RenderFrameHost& main_frame,
+                       BrowserWindowInterface& window,
+                       chrome::mojom::ThreadBindingSnapshotPtr snapshot);
+  static void FinishSelection(std::unique_ptr<ThreadBindingCapture> capture,
+                              content::WeakDocumentPtr frame,
+                              int64_t frame_navigation_id,
+                              GURL frame_url,
+                              bool require_selection,
+                              ThreadBindingCallback callback,
+                              std::optional<base::DictValue> result);
+
+  void DidFinishNavigation(content::NavigationHandle* navigation) override;
+  void RenderFrameDeleted(content::RenderFrameHost* frame) override;
+  void PrimaryMainFrameRenderProcessGone(
+      base::TerminationStatus status) override;
+  void WebContentsDestroyed() override;
+  void Invalidate();
+
+  const content::WeakDocumentPtr document_;
+  const int64_t navigation_id_;
+  const base::WeakPtr<BrowserWindowInterface> window_;
+  chrome::mojom::ThreadBindingSnapshotPtr snapshot_;
+  content::WeakDocumentPtr selection_document_;
+  int64_t selection_navigation_id_ = 0;
+  GURL selection_url_;
+  base::RepeatingClosure invalidated_callback_;
+};
+
+bool CanCaptureThreadBinding(content::WebContents& source);
+
+// Native Thread and omnibox actions. Call from the action handler, using its
+// own active source tab. The optional selection comes from its focused frame.
+void CaptureBindingForAction(content::WebContents& source,
+                             ThreadBindingCallback callback);
+
+// The Ask action optionally names the clicked frame. A null frame and a
+// false require_selection mean an explicit page-context capture.
+void CaptureThreadBinding(content::WebContents& source,
+                          content::RenderFrameHost* selection_frame,
+                          bool require_selection,
+                          ThreadBindingCallback callback);
+
+}  // namespace magican
+
+#endif  // CHROME_BROWSER_MAGICAN_THREAD_BINDING_BINDING_CAPTURE_H_
