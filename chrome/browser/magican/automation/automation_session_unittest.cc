@@ -343,7 +343,7 @@ class MagicanAutomationSessionTest : public testing::Test {
   bool transport_full_ = false;
 };
 
-TEST_F(MagicanAutomationSessionTest, SnapshotStructureChecksLaneAtReply) {
+TEST_F(MagicanAutomationSessionTest, RegisteredNativeReadChecksLaneAtReply) {
   host_.AddTab(1, "https://fixture.example/");
   host_.AddTab(2, "https://elsewhere.example/");
   host_.registry().Own("thread-1", 1);
@@ -351,13 +351,15 @@ TEST_F(MagicanAutomationSessionTest, SnapshotStructureChecksLaneAtReply) {
   Hello("agent-browser", R"("thread-1")");
 
   auto foreign = Call(
-      R"({"id":1,"method":"Magican.snapshotStructure","params":{"targetId":"T2"}})");
+      R"({"id":1,"method":"Magican.readNative",
+          "params":{"version":1,"read":"structure","targetId":"T2"}})");
   EXPECT_EQ(kErrorMethodNotAllowed, ErrorCode(foreign));
   EXPECT_FALSE(host_.snapshot_reply);
 
   received_.clear();
   Send(
-      R"({"id":2,"method":"Magican.snapshotStructure","params":{"targetId":"T1"}})");
+      R"({"id":2,"method":"Magican.readNative",
+          "params":{"version":1,"read":"structure","targetId":"T1"}})");
   ASSERT_TRUE(host_.snapshot_reply);
   EXPECT_TRUE(received_.empty());
   EXPECT_TRUE(host_.channels.empty());
@@ -370,11 +372,42 @@ TEST_F(MagicanAutomationSessionTest, SnapshotStructureChecksLaneAtReply) {
   received_.clear();
   host_.registry().SetControl(1, Control::kAgent);
   Send(
-      R"({"id":3,"method":"Magican.snapshotStructure","params":{"targetId":"T1"}})");
+      R"({"id":3,"method":"Magican.readNative",
+          "params":{"version":1,"read":"structure","targetId":"T1"}})");
   ASSERT_TRUE(host_.snapshot_reply);
+  auto pending = Call(
+      R"({"id":4,"method":"Magican.snapshotStructure","params":{"targetId":"T1"}})");
+  EXPECT_EQ(kErrorMethodNotAllowed, ErrorCode(pending));
+
+  received_.clear();
   std::move(host_.snapshot_reply).Run(base::DictValue().Set("version", 1));
   ASSERT_EQ(1u, received_.size());
+  EXPECT_EQ(3, received_.front().FindInt("id"));
   EXPECT_EQ(1, received_.front().FindIntByDottedPath("result.version"));
+  EXPECT_TRUE(host_.channels.empty());
+}
+
+TEST_F(MagicanAutomationSessionTest, RegisteredNativeReadRejectsUnlistedInput) {
+  host_.AddTab(1, "https://fixture.example/");
+  host_.registry().Own("thread-1", 1);
+  host_.registry().SetControl(1, Control::kAgent);
+  Hello("agent-browser", R"("thread-1")");
+
+  EXPECT_EQ(kErrorMethodNotAllowed,
+            ErrorCode(Call(
+                R"({"id":1,"method":"Magican.readNative",
+          "params":{"version":1,"read":"title","targetId":"T1"}})")));
+  EXPECT_EQ(kErrorGeneric, ErrorCode(Call(
+                               R"({"id":2,"method":"Magican.readNative",
+          "params":{"version":1,"read":"structure","targetId":"T1",
+                    "script":"document.title"}})")));
+  EXPECT_EQ(kErrorGeneric, ErrorCode(Call(
+                               R"({"id":3,"method":"Magican.readNative",
+          "params":{"version":2,"read":"structure","targetId":"T1"}})")));
+  EXPECT_EQ(kErrorGeneric, ErrorCode(Call(
+                               R"({"id":4,"method":"Magican.readNative",
+          "params":{"version":1,"read":"structure","targetId":{"id":"T1"}}})")));
+  EXPECT_FALSE(host_.snapshot_reply);
   EXPECT_TRUE(host_.channels.empty());
 }
 

@@ -311,14 +311,15 @@ class AutomationSession : public TabChannelClient, public LaneTraceSink {
   void BindTab(int id, const base::DictValue& params);
   // Contract v1 §4.8.
   void ObserveLane(int id, const base::DictValue& params);
-  // Contextual assist (contract v1 §4.7, P1-menus): Magician only, and
-  // only where the host offers it.
-  void HandleSnapshotStructure(int id, const base::DictValue& params);
+  void HandleNativeRead(int id, const base::DictValue& params);
+  void ReadSnapshotStructure(int id, const std::string* target_id);
   void OnSnapshotTimeout(int id);
   void OnSnapshotStructure(int id,
                            TabKey tab,
                            base::expected<base::DictValue, std::string> result);
   bool MayReadSnapshotStructure(TabKey tab) const;
+  // Contextual assist (contract v1 §4.7, P1-menus): Magician only, and
+  // only where the host offers it.
   void HandleProbeContextualAssist(int id);
   void HandleCaptureContextualAssistTab(int id, const base::DictValue& params);
   // Contract v1.1 §14 (P1-signals): Magician only.

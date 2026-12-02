@@ -449,7 +449,11 @@ void AutomationSession::HandleBrowserLevel(int id,
       ObserveLane(id, params);
       return;
     case BrowserLevelAction::kSnapshotStructure:
-      HandleSnapshotStructure(id, params);
+      ReadSnapshotStructure(
+          id, params.size() == 1 ? params.FindString("targetId") : nullptr);
+      return;
+    case BrowserLevelAction::kReadNative:
+      HandleNativeRead(id, params);
       return;
     case BrowserLevelAction::kProbeContextualAssist:
       HandleProbeContextualAssist(id);
@@ -1199,15 +1203,30 @@ bool AutomationSession::MayReadSnapshotStructure(TabKey tab) const {
          host_->registry().GetControl(tab) == Control::kAgent;
 }
 
-void AutomationSession::HandleSnapshotStructure(int id,
-                                                const base::DictValue& params) {
+void AutomationSession::HandleNativeRead(int id,
+                                         const base::DictValue& params) {
+  const auto* read = params.FindString("read");
+  const auto* target_id = params.FindString("targetId");
+  if (params.size() != 3 || params.FindInt("version") != 1 || !read ||
+      !target_id) {
+    SendError(id, kErrorGeneric,
+              "native read requires version 1, read and targetId");
+    return;
+  }
+  if (*read == "structure") {
+    ReadSnapshotStructure(id, target_id);
+    return;
+  }
+  SendError(id, kErrorMethodNotAllowed, "native read is not registered");
+}
+
+void AutomationSession::ReadSnapshotStructure(int id,
+                                              const std::string* target_id) {
   if (!lane_ || client_ != kClientAgentBrowser || snapshot_pending_) {
     SendError(id, kErrorMethodNotAllowed, "native snapshot unavailable");
     return;
   }
-  const auto* target_id = params.FindString("targetId");
-  if (params.size() != 1 || !target_id || target_id->empty() ||
-      target_id->size() > 128) {
+  if (!target_id || target_id->empty() || target_id->size() > 128) {
     SendError(id, kErrorGeneric, "snapshot requires a targetId");
     return;
   }
