@@ -24,6 +24,11 @@ using automation::TabKey;
 
 constexpr auto kResumeTimeout = base::Seconds(10);
 
+bool IsActiveExecution(LaneRunStatus status) {
+  return status == LaneRunStatus::kRunning ||
+         status == LaneRunStatus::kWaitingChildren;
+}
+
 }  // namespace
 
 struct WheelController::Entry : base::RefCounted<Entry> {
@@ -271,6 +276,7 @@ bool WheelController::AcceptsStatus(
   }
   switch (status.status) {
     case LaneRunStatus::kRunning:
+    case LaneRunStatus::kWaitingChildren:
       return (run.resume && run.resume->id == *status.control_request_id) ||
              run.abandoned_resumes.contains(*status.control_request_id);
     case LaneRunStatus::kPaused:
@@ -295,7 +301,7 @@ void WheelController::OnLaneStatusChanged(
     run.execution_id = status.execution_id;
   }
   if (status.control_request_id) {
-    if (status.status == LaneRunStatus::kRunning) {
+    if (IsActiveExecution(status.status)) {
       if (IsCurrentResume(status.lane, run, *status.control_request_id)) {
         ReleaseHold(status.lane, run);
       } else if (run.resume && run.resume->id == *status.control_request_id) {
@@ -315,9 +321,9 @@ void WheelController::OnLaneStatusChanged(
     }
   }
 
-  // The daemon can also report running without an echo. Treat the first
-  // such status after an invalidation as a reason to retry an early pause.
-  if (status.status == LaneRunStatus::kRunning && !status.control_request_id &&
+  // An active status without an echo can arrive after an invalidation.
+  // Retry an early pause at most once on that evidence.
+  if (IsActiveExecution(status.status) && !status.control_request_id &&
       !run.resume && !run.abandoned_resumes.empty() &&
       !run.repaused_on_running_hint) {
     run.repaused_on_running_hint = true;

@@ -371,6 +371,39 @@ TEST_F(WheelControllerTest, QueuesPauseOnceAndRequiresMatchingResume) {
   EXPECT_EQ(Read(kTab), resumed);
 }
 
+class WheelControllerActiveResumeTest
+    : public WheelControllerTest,
+      public testing::WithParamInterface<LaneRunStatus> {};
+
+TEST_P(WheelControllerActiveResumeTest,
+       MatchingResumeReleasesAnUnacknowledgedPause) {
+  OpenLane();
+  connected_ = true;
+  Push("execution", GetParam());
+  controller_.TakeWheelOnUserInput(kTab);
+  ASSERT_EQ(requests_.size(), 1u);
+  EXPECT_EQ(requests_.front().action, ExecutionControlAction::kPause);
+  EXPECT_EQ(Read(kTab).driver, WheelDriver::kYou);
+
+  ASSERT_TRUE(controller_.RequestResume(kTab, kLane, "execution"));
+  ASSERT_EQ(requests_.size(), 2u);
+  EXPECT_EQ(requests_.back().action, ExecutionControlAction::kResume);
+  Push("execution", GetParam());
+  Push("execution", GetParam(), kLane, "other-request");
+  EXPECT_EQ(Read(kTab).driver, WheelDriver::kYou);
+
+  Push("execution", GetParam(), kLane, requests_.back().id);
+  EXPECT_EQ(Read(kTab).driver, WheelDriver::kMagican);
+  EXPECT_FALSE(controller_.HasUserHold(kTab));
+  task_environment_.FastForwardBy(base::Seconds(10));
+  EXPECT_EQ(requests_.size(), 2u);
+}
+
+INSTANTIATE_TEST_SUITE_P(ActiveExecution,
+                         WheelControllerActiveResumeTest,
+                         testing::Values(LaneRunStatus::kRunning,
+                                         LaneRunStatus::kWaitingChildren));
+
 TEST_F(WheelControllerTest, RetriesAnUnacknowledgedPauseWithTheSameId) {
   OpenLane();
   connected_ = true;
