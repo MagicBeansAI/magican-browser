@@ -9,6 +9,7 @@
 #include <algorithm>
 #include <array>
 #include <initializer_list>
+#include <limits>
 #include <utility>
 
 #include "base/environment.h"
@@ -361,6 +362,179 @@ base::expected<ContainerStatus, std::string> InspectContainer(
     return ParseDockerInspect(result.out);
   }
   return ParseAppleInspect(name, result.out);
+}
+
+namespace {
+
+// Where a published port is bound, as the container's record says.
+enum class BindingHost { kLoopback, kEveryInterface, kOther };
+
+BindingHost BindingHostOf(std::string_view host) {
+  if (host == "127.0.0.1") {
+    return BindingHost::kLoopback;
+  }
+  if (host.empty() || host == "0.0.0.0") {
+    return BindingHost::kEveryInterface;
+  }
+  return BindingHost::kOther;
+}
+
+// One published port of the container's record.
+struct PortBinding {
+  uint16_t host_port = 0;
+  uint16_t container_port = 0;
+  BindingHost host = BindingHost::kOther;
+};
+
+std::optional<uint16_t> PortFromInt(int value) {
+  if (value < 1 || value > std::numeric_limits<uint16_t>::max()) {
+    return std::nullopt;
+  }
+  return static_cast<uint16_t>(value);
+}
+
+std::optional<uint16_t> PortFromText(std::string_view text) {
+  int value = 0;
+  if (!base::StringToInt(text, &value)) {
+    return std::nullopt;
+  }
+  return PortFromInt(value);
+}
+
+bool Serves(const PortBinding& binding, const ContainerPublish& publish) {
+  if (binding.host_port != publish.host_port ||
+      binding.container_port != publish.container_port) {
+    return false;
+  }
+  return publish.address == PublishAddress::kAllInterfaces
+             ? binding.host == BindingHost::kEveryInterface
+             : binding.host != BindingHost::kOther;
+}
+
+PublishedPorts Cover(base::span<const PortBinding> bindings,
+                     base::span<const ContainerPublish> expected) {
+  for (const ContainerPublish& publish : expected) {
+    if (publish.host_port == 0) {
+      continue;
+    }
+    if (!std::ranges::any_of(bindings, [&publish](const PortBinding& binding) {
+          return Serves(binding, publish);
+        })) {
+      return PublishedPorts::kNotCovered;
+    }
+  }
+  return PublishedPorts::kCovered;
+}
+
+}  // namespace
+
+std::vector<std::string> PublishedPortsArgs(ContainerTool tool,
+                                            std::string_view name) {
+  if (tool == ContainerTool::kDocker) {
+    return {"inspect", "--format", "{{json .NetworkSettings.Ports}}",
+            std::string(name)};
+  }
+  return {"inspect", std::string(name)};
+}
+
+PublishedPorts ParseDockerPublishedPorts(
+    std::string_view out,
+    base::span<const ContainerPublish> expected) {
+  const std::optional<base::Value> json =
+      base::JSONReader::Read(out, base::JSON_PARSE_RFC);
+  if (!json || !json->is_dict()) {
+    return PublishedPorts::kUnreadable;
+  }
+  std::vector<PortBinding> bindings;
+  for (const auto [key, value] : json->GetDict()) {
+    // "<container port>/<protocol>".
+    const std::string_view spec(key);
+    const size_t slash = spec.find('/');
+    if (slash == std::string_view::npos || spec.substr(slash + 1) != "tcp") {
+      continue;
+    }
+    const std::optional<uint16_t> container_port =
+        PortFromText(spec.substr(0, slash));
+    if (!container_port || !value.is_list()) {
+      continue;
+    }
+    for (const base::Value& item : value.GetList()) {
+      if (!item.is_dict()) {
+        continue;
+      }
+      const std::string* host_ip = item.GetDict().FindString("HostIp");
+      const std::string* host_port = item.GetDict().FindString("HostPort");
+      const std::optional<uint16_t> port =
+          host_port ? PortFromText(*host_port) : std::nullopt;
+      if (!host_ip || !port) {
+        continue;
+      }
+      bindings.push_back({.host_port = *port,
+                          .container_port = *container_port,
+                          .host = BindingHostOf(*host_ip)});
+    }
+  }
+  return Cover(bindings, expected);
+}
+
+PublishedPorts ParseApplePublishedPorts(
+    std::string_view out,
+    base::span<const ContainerPublish> expected) {
+  const std::optional<base::Value> json =
+      base::JSONReader::Read(out, base::JSON_PARSE_RFC);
+  if (!json) {
+    return PublishedPorts::kUnreadable;
+  }
+  const base::Value* item = &*json;
+  if (json->is_list() && !json->GetList().empty()) {
+    item = &json->GetList().front();
+  }
+  if (!item->is_dict()) {
+    return PublishedPorts::kUnreadable;
+  }
+  const base::DictValue* configuration =
+      item->GetDict().FindDict("configuration");
+  const base::ListValue* published =
+      configuration ? configuration->FindList("publishedPorts") : nullptr;
+  if (!published) {
+    return PublishedPorts::kUnreadable;
+  }
+  std::vector<PortBinding> bindings;
+  for (const base::Value& entry : *published) {
+    if (!entry.is_dict()) {
+      continue;
+    }
+    const base::DictValue& port = entry.GetDict();
+    const std::optional<int> host_port = port.FindInt("hostPort");
+    const std::optional<int> container_port = port.FindInt("containerPort");
+    const std::string* host = port.FindString("hostAddress");
+    const std::string* proto = port.FindString("proto");
+    if (!host_port || !container_port || (proto && *proto != "tcp") ||
+        !PortFromInt(*host_port) || !PortFromInt(*container_port)) {
+      continue;
+    }
+    bindings.push_back({.host_port = *PortFromInt(*host_port),
+                        .container_port = *PortFromInt(*container_port),
+                        .host = BindingHostOf(host ? std::string_view(*host)
+                                                   : std::string_view())});
+  }
+  return Cover(bindings, expected);
+}
+
+PublishedPorts ReadPublishedPorts(ContainerCli& cli,
+                                  std::string_view name,
+                                  base::span<const ContainerPublish> expected) {
+  if (name.empty()) {
+    return PublishedPorts::kUnreadable;
+  }
+  const ToolResult result =
+      cli.Run(PublishedPortsArgs(cli.tool(), name), kInspectTimeout);
+  if (!result.success()) {
+    return PublishedPorts::kUnreadable;
+  }
+  return cli.tool() == ContainerTool::kDocker
+             ? ParseDockerPublishedPorts(result.out, expected)
+             : ParseApplePublishedPorts(result.out, expected);
 }
 
 ContainerStartResult::ContainerStartResult() = default;

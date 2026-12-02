@@ -141,6 +141,53 @@ base::expected<ContainerStatus, std::string> InspectContainer(
     ContainerCli& cli,
     std::string_view name);
 
+// What a managed container's own record says of its published ports,
+// against `ContainerPublishes` (C1, 2 Dec 15:30: "our own runtime already
+// serving", proven by the container itself, never by a process name).
+enum class PublishedPorts {
+  // Every fixed host port is published to its container port where the
+  // publish puts it: a kLoopback publish on 127.0.0.1 or on every
+  // interface (both reach the browser's 127.0.0.1), a kAllInterfaces one
+  // on every interface. Host port 0 has no fixed port and is skipped.
+  kCovered,
+  // Read, but some fixed host port is not published so: the configured
+  // ports changed since the container was created, say.
+  kNotCovered,
+  // The CLI failed, or its output does not have the expected shape.
+  kUnreadable,
+};
+
+// argv after the program for the published ports. Docker: inspect with a
+// template that prints only them, as JSON
+// ({{json .NetworkSettings.Ports}}, the bindings in effect). Apple
+// container has no template: its inspect, of which only
+// configuration.publishedPorts is read.
+std::vector<std::string> PublishedPortsArgs(ContainerTool tool,
+                                            std::string_view name);
+
+// The CLI's output against `expected`. Nothing of `out` is kept, logged or
+// returned: Apple's describes the container's environment, which holds
+// the API keys.
+// Docker: {"3002/tcp": [{"HostIp": "127.0.0.1", "HostPort": "3002"}], ...},
+// where null is a port exposed but not published. HostIp "" or "0.0.0.0"
+// is every interface.
+PublishedPorts ParseDockerPublishedPorts(
+    std::string_view out,
+    base::span<const ContainerPublish> expected);
+// Apple: the first array item, or the value itself, with
+// configuration.publishedPorts: [{"hostAddress": "127.0.0.1",
+// "hostPort": 3002, "containerPort": 3002, "proto": "tcp"}, ...]. A
+// missing hostAddress or proto is every interface, or tcp.
+PublishedPorts ParseApplePublishedPorts(
+    std::string_view out,
+    base::span<const ContainerPublish> expected);
+
+// Runs PublishedPortsArgs on the managed container `name` and parses the
+// output in process. kUnreadable for an empty name. Blocking.
+PublishedPorts ReadPublishedPorts(ContainerCli& cli,
+                                  std::string_view name,
+                                  base::span<const ContainerPublish> expected);
+
 using ContainerResult = base::expected<void, std::string>;
 
 struct ContainerStartResult {

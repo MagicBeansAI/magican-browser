@@ -322,6 +322,130 @@ TEST(MagicanContainerRuntime, InspectFailuresAndNotFound) {
                 "Failed to inspect container: timed out after 30 seconds")));
 }
 
+// The published ports come from the CLI's structured output: Docker's
+// template prints only them; Apple container's inspect has no template.
+TEST(MagicanContainerRuntime, PublishedPortsArgvReadsOnlyThePorts) {
+  EXPECT_EQ(PublishedPortsArgs(ContainerTool::kDocker, "magician"),
+            (Args{"inspect", "--format", "{{json .NetworkSettings.Ports}}",
+                  "magician"}));
+  EXPECT_EQ(PublishedPortsArgs(ContainerTool::kAppleContainer, "magician"),
+            (Args{"inspect", "magician"}));
+}
+
+TEST(MagicanContainerRuntime, DockerPublishedPortsMustCoverOurPublishes) {
+  const std::array<ContainerPublish, 2> ours = ContainerPublishes(3002, 3003);
+  // As `-p 127.0.0.1:3002:3002 -p 127.0.0.1:3003:3003` publishes them.
+  EXPECT_EQ(ParseDockerPublishedPorts(
+                R"({"3002/tcp":[{"HostIp":"127.0.0.1","HostPort":"3002"}],)"
+                R"("3003/tcp":[{"HostIp":"127.0.0.1","HostPort":"3003"}]})",
+                ours),
+            PublishedPorts::kCovered);
+  // A container created on every interface (Tauri's, or an earlier
+  // build's) still serves 127.0.0.1.
+  EXPECT_EQ(ParseDockerPublishedPorts(
+                R"({"3002/tcp":[{"HostIp":"0.0.0.0","HostPort":"3002"},)"
+                R"({"HostIp":"::","HostPort":"3002"}],)"
+                R"("3003/tcp":[{"HostIp":"127.0.0.1","HostPort":"3003"}],)"
+                R"("8080/tcp":null})",
+                ours),
+            PublishedPorts::kCovered);
+  // The ports changed since the create, a port only exposed, another
+  // protocol, or a host address the browser does not reach.
+  for (const char* out : {
+           R"({"3002/tcp":[{"HostIp":"127.0.0.1","HostPort":"4002"}],)"
+           R"("3003/tcp":[{"HostIp":"127.0.0.1","HostPort":"3003"}]})",
+           R"({"3002/tcp":null,)"
+           R"("3003/tcp":[{"HostIp":"127.0.0.1","HostPort":"3003"}]})",
+           R"({"3002/udp":[{"HostIp":"127.0.0.1","HostPort":"3002"}],)"
+           R"("3003/tcp":[{"HostIp":"127.0.0.1","HostPort":"3003"}]})",
+           R"({"3002/tcp":[{"HostIp":"::1","HostPort":"3002"}],)"
+           R"("3003/tcp":[{"HostIp":"127.0.0.1","HostPort":"3003"}]})",
+           R"({"3003/tcp":[{"HostIp":"127.0.0.1","HostPort":"3002"}]})",
+           "{}",
+       }) {
+    EXPECT_EQ(ParseDockerPublishedPorts(out, ours), PublishedPorts::kNotCovered)
+        << out;
+  }
+  // A LAN publish needs every interface; loopback does not serve it.
+  constexpr std::array<ContainerPublish, 1> kLan = {
+      {{.host_port = 3002,
+        .container_port = 3002,
+        .address = PublishAddress::kAllInterfaces}}};
+  EXPECT_EQ(
+      ParseDockerPublishedPorts(
+          R"({"3002/tcp":[{"HostIp":"127.0.0.1","HostPort":"3002"}]})", kLan),
+      PublishedPorts::kNotCovered);
+  EXPECT_EQ(ParseDockerPublishedPorts(
+                R"({"3002/tcp":[{"HostIp":"","HostPort":"3002"}]})", kLan),
+            PublishedPorts::kCovered);
+  for (const char* out : {"", "null", "[]", "not json"}) {
+    EXPECT_EQ(ParseDockerPublishedPorts(out, ours), PublishedPorts::kUnreadable)
+        << out;
+  }
+}
+
+TEST(MagicanContainerRuntime, ApplePublishedPortsMustCoverOurPublishes) {
+  const std::array<ContainerPublish, 2> ours = ContainerPublishes(3002, 3003);
+  EXPECT_EQ(
+      ParseApplePublishedPorts(
+          R"([{"status":{"state":"running"},"configuration":{)"
+          R"("initProcess":{"environment":["OPENAI_API_KEY=sk-test-0"]},)"
+          R"("publishedPorts":[)"
+          R"({"hostAddress":"127.0.0.1","hostPort":3002,"containerPort":3002,)"
+          R"("proto":"tcp"},)"
+          R"({"hostAddress":"127.0.0.1","hostPort":3003,"containerPort":3003,)"
+          R"("proto":"tcp"}]}}])",
+          ours),
+      PublishedPorts::kCovered);
+  EXPECT_EQ(
+      ParseApplePublishedPorts(R"({"configuration":{"publishedPorts":[)"
+                               R"({"hostPort":3002,"containerPort":3002},)"
+                               R"({"hostPort":3003,"containerPort":3003}]}})",
+                               ours),
+      PublishedPorts::kCovered);
+  EXPECT_EQ(
+      ParseApplePublishedPorts(R"({"configuration":{"publishedPorts":[)"
+                               R"({"hostPort":13002,"containerPort":3002},)"
+                               R"({"hostPort":3003,"containerPort":3003}]}})",
+                               ours),
+      PublishedPorts::kNotCovered);
+  EXPECT_EQ(ParseApplePublishedPorts(
+                R"({"configuration":{"publishedPorts":[)"
+                R"({"hostPort":3002,"containerPort":3002,"proto":"udp"},)"
+                R"({"hostPort":3003,"containerPort":3003}]}})",
+                ours),
+            PublishedPorts::kNotCovered);
+  for (const char* out : {R"({"configuration":{}})", R"({"status":"running"})",
+                          "[]", "[1]", "not json"}) {
+    EXPECT_EQ(ParseApplePublishedPorts(out, ours), PublishedPorts::kUnreadable)
+        << out;
+  }
+}
+
+TEST(MagicanContainerRuntime, UnreadablePublishedPorts) {
+  const std::array<ContainerPublish, 2> ours = ContainerPublishes(3002, 3003);
+  FakeCli unused(ContainerTool::kDocker, {});
+  EXPECT_EQ(ReadPublishedPorts(unused, "", ours), PublishedPorts::kUnreadable);
+  EXPECT_TRUE(unused.calls().empty());
+  FakeCli fails(ContainerTool::kDocker, {Exited(1, "{}")});
+  EXPECT_EQ(ReadPublishedPorts(fails, "magician", ours),
+            PublishedPorts::kUnreadable);
+  ToolResult hung = Exited(-1);
+  hung.timed_out = true;
+  FakeCli slow(ContainerTool::kAppleContainer, {hung});
+  EXPECT_EQ(ReadPublishedPorts(slow, "magician", ours),
+            PublishedPorts::kUnreadable);
+  FakeCli reads(ContainerTool::kDocker,
+                {Exited(0, R"({"3002/tcp":[{"HostIp":"127.0.0.1",)"
+                           R"("HostPort":"3002"}],"3003/tcp":[{"HostIp":)"
+                           R"("127.0.0.1","HostPort":"3003"}]})")});
+  EXPECT_EQ(ReadPublishedPorts(reads, "magician", ours),
+            PublishedPorts::kCovered);
+  ASSERT_EQ(reads.calls().size(), 1u);
+  EXPECT_EQ(reads.calls()[0],
+            PublishedPortsArgs(ContainerTool::kDocker, "magician"));
+}
+
 TEST(MagicanContainerRuntime, FailuresShowTheFirstStderrLineOnly) {
   // Only for steps that never touch the managed container, such as the pull.
   const Args pull = {"pull", "img"};
