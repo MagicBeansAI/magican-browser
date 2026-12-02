@@ -309,7 +309,8 @@ std::string_view ContainerStatusName(ContainerStatus status) {
 
 base::DictValue ContainerStatusFor(std::optional<ContainerTool> tool,
                                    ContainerStatus status,
-                                   const RuntimeConfig& config) {
+                                   const RuntimeConfig& config,
+                                   bool exposed_on_network) {
   // The container placement is the managed one, so runtime_managed is true
   // (runtime_stack_managed, commands.rs:200).
   if (!tool) {
@@ -320,9 +321,12 @@ base::DictValue ContainerStatusFor(std::optional<ContainerTool> tool,
         .Set("image", config.container_image)
         .Set("health", "unknown")
         .Set("needs_setup", true)
-        .Set("runtime_managed", true);
+        .Set("runtime_managed", true)
+        .Set("exposed_on_network", false)
+        .Set("status_text", base::Value());
   }
   const bool running = status == ContainerStatus::kRunning;
+  const bool exposed = running && exposed_on_network;
   return base::DictValue()
       .Set("container_running", running)
       .Set("container_status", ContainerStatusName(status))
@@ -330,7 +334,10 @@ base::DictValue ContainerStatusFor(std::optional<ContainerTool> tool,
       .Set("image", config.container_image)
       .Set("health", running ? "checking" : "stopped")
       .Set("needs_setup", status == ContainerStatus::kNotFound)
-      .Set("runtime_managed", true);
+      .Set("runtime_managed", true)
+      .Set("exposed_on_network", exposed)
+      .Set("status_text",
+           exposed ? base::Value(kRunningExposedStatusText) : base::Value());
 }
 
 SystemContainerCli::SystemContainerCli(ContainerTool tool,

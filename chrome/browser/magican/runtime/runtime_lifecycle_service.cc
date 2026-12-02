@@ -158,6 +158,9 @@ struct StatusFacts {
   // placement, or no magician.toml yet.
   std::optional<ContainerTool> tool;
   ContainerStatus container_status = ContainerStatus::kNotFound;
+  // A running container's record is exposed on the network (self
+  // c1-1530 r2 m2).
+  bool exposed_on_network = false;
 };
 
 StatusFacts ReadStatusFacts() {
@@ -175,6 +178,16 @@ StatusFacts ReadStatusFacts() {
   status.container_status =
       InspectContainer(cli, status.facts.config.container_name)
           .value_or(ContainerStatus::kNotFound);
+  if (status.container_status == ContainerStatus::kRunning) {
+    // C1, 2 Dec 20:50: a container from before the loopback default is
+    // "running (exposed on your network)". Only the exposure is kept.
+    const RuntimeConfig& config = status.facts.config;
+    status.exposed_on_network =
+        ReadPublishedPorts(
+            cli, config.container_name,
+            ContainerPublishes(config.magician_port, config.magicutor_port))
+            .exposed_on_network;
+  }
   return status;
 }
 
@@ -200,8 +213,9 @@ void OnStatusFacts(scoped_refptr<network::SharedURLLoaderFactory> factory,
                    StatusFacts status) {
   const Placement placement = status.facts.placement();
   if (placement == Placement::kContainer) {
-    std::move(callback).Run(Reply(base::Value(ContainerStatusFor(
-        status.tool, status.container_status, status.facts.config))));
+    std::move(callback).Run(Reply(base::Value(
+        ContainerStatusFor(status.tool, status.container_status,
+                           status.facts.config, status.exposed_on_network))));
     return;
   }
   const RuntimeConfig& config = status.facts.config;

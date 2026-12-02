@@ -76,11 +76,21 @@ base::expected<ContainerStatus, std::string> ParseAppleInspect(
 // format!("{:?}", status).
 std::string_view ContainerStatusName(ContainerStatus status);
 
+// The status text of a running managed container whose record is exposed
+// on the network (C1, 2 Dec 20:50; self c1-1530 r2 m2).
+inline constexpr char kRunningExposedStatusText[] =
+    "running (exposed on your network)";
+
 // get_status's container branch (commands.rs:208-251). `tool` is nullopt
-// when Tauri would have no runtime yet (the first run).
+// when Tauri would have no runtime yet (the first run). Beyond Tauri's
+// fields: "exposed_on_network", true only for a running container whose
+// record `exposed_on_network` says so (a container from before the
+// loopback default, which setup's recreate_loopback replaces), and
+// "status_text", kRunningExposedStatusText then and null otherwise.
 base::DictValue ContainerStatusFor(std::optional<ContainerTool> tool,
                                    ContainerStatus status,
-                                   const RuntimeConfig& config);
+                                   const RuntimeConfig& config,
+                                   bool exposed_on_network);
 
 // Runs one container CLI command. Blocking.
 class ContainerCli {

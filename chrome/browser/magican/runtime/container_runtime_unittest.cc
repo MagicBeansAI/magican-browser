@@ -285,7 +285,7 @@ TEST(MagicanContainerRuntime, StatusShapes) {
   RuntimeConfig config;
   config.container_image = "img:2";
   EXPECT_EQ(ContainerStatusFor(ContainerTool::kDocker,
-                               ContainerStatus::kRunning, config),
+                               ContainerStatus::kRunning, config, false),
             base::DictValue()
                 .Set("container_running", true)
                 .Set("container_status", "Running")
@@ -293,9 +293,11 @@ TEST(MagicanContainerRuntime, StatusShapes) {
                 .Set("image", "img:2")
                 .Set("health", "checking")
                 .Set("needs_setup", false)
-                .Set("runtime_managed", true));
+                .Set("runtime_managed", true)
+                .Set("exposed_on_network", false)
+                .Set("status_text", base::Value()));
   EXPECT_EQ(ContainerStatusFor(ContainerTool::kAppleContainer,
-                               ContainerStatus::kNotFound, config),
+                               ContainerStatus::kNotFound, config, false),
             base::DictValue()
                 .Set("container_running", false)
                 .Set("container_status", "NotFound")
@@ -303,17 +305,46 @@ TEST(MagicanContainerRuntime, StatusShapes) {
                 .Set("image", "img:2")
                 .Set("health", "stopped")
                 .Set("needs_setup", true)
-                .Set("runtime_managed", true));
-  EXPECT_EQ(
-      ContainerStatusFor(std::nullopt, ContainerStatus::kNotFound, config),
-      base::DictValue()
-          .Set("container_running", false)
-          .Set("container_status", "NoRuntime")
-          .Set("runtime_name", "none")
-          .Set("image", "img:2")
-          .Set("health", "unknown")
-          .Set("needs_setup", true)
-          .Set("runtime_managed", true));
+                .Set("runtime_managed", true)
+                .Set("exposed_on_network", false)
+                .Set("status_text", base::Value()));
+  EXPECT_EQ(ContainerStatusFor(std::nullopt, ContainerStatus::kNotFound, config,
+                               false),
+            base::DictValue()
+                .Set("container_running", false)
+                .Set("container_status", "NoRuntime")
+                .Set("runtime_name", "none")
+                .Set("image", "img:2")
+                .Set("health", "unknown")
+                .Set("needs_setup", true)
+                .Set("runtime_managed", true)
+                .Set("exposed_on_network", false)
+                .Set("status_text", base::Value()));
+}
+
+// C1, 2 Dec 20:50 (self c1-1530 r2 m2): a running container on every
+// interface is "running (exposed on your network)", with the flag the page
+// shows "Recreate on this Mac only (loopback)" for. Only a running one.
+TEST(MagicanContainerRuntime, AnExposedRunningContainerSaysSo) {
+  RuntimeConfig config;
+  config.container_image = "img:2";
+  const base::DictValue exposed = ContainerStatusFor(
+      ContainerTool::kDocker, ContainerStatus::kRunning, config, true);
+  EXPECT_EQ(exposed.FindBool("container_running"), true);
+  EXPECT_EQ(exposed.FindBool("exposed_on_network"), true);
+  ASSERT_TRUE(exposed.FindString("status_text"));
+  EXPECT_EQ(*exposed.FindString("status_text"),
+            "running (exposed on your network)");
+  EXPECT_EQ(*exposed.FindString("container_status"), "Running");
+  for (ContainerStatus status :
+       {ContainerStatus::kStopped, ContainerStatus::kRestarting,
+        ContainerStatus::kNotFound}) {
+    const base::DictValue other =
+        ContainerStatusFor(ContainerTool::kDocker, status, config, true);
+    EXPECT_EQ(other.FindBool("exposed_on_network"), false);
+    ASSERT_TRUE(other.Find("status_text"));
+    EXPECT_TRUE(other.Find("status_text")->is_none());
+  }
 }
 
 TEST(MagicanContainerRuntime, InspectFailuresAndNotFound) {
