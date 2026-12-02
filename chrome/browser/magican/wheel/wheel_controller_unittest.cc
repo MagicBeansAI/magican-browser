@@ -8,6 +8,7 @@
 #include <vector>
 
 #include "base/functional/bind.h"
+#include "base/test/bind.h"
 #include "chrome/browser/magican/automation/lane_registry.h"
 #include "testing/gmock/include/gmock/gmock.h"
 #include "testing/gtest/include/gtest/gtest.h"
@@ -42,9 +43,11 @@ class WheelControllerTest : public testing::Test {
     return updates.front();
   }
 
-  void Push(const char* execution_id, LaneRunStatus state) {
+  void Push(const char* execution_id,
+            LaneRunStatus state,
+            const char* lane = kLane) {
     LaneStatus status;
-    status.lane = kLane;
+    status.lane = lane;
     status.execution_id = execution_id;
     status.status = state;
     registry_.observers().SetStatus(status);
@@ -154,7 +157,29 @@ TEST_F(WheelControllerTest,
   EXPECT_EQ(reopened.driver, WheelDriver::kMagican);
   EXPECT_GT(reopened.revision, revoked.revision);
   Push("third", LaneRunStatus::kPaused);
-  EXPECT_EQ(Read(kTab), reopened);
+  EXPECT_EQ(Read(kTab).driver, WheelDriver::kYou);
+  EXPECT_GT(Read(kTab).revision, reopened.revision);
+}
+
+TEST_F(WheelControllerTest, AgenticSessionRegrantAcceptsTheSameExecution) {
+  constexpr char kExecution[] = "execution-42";
+  constexpr char kSessionLane[] = "agentic-session-execution-42";
+  registry_.GrantLane(kSessionLane);
+  controller_.TabAvailable(kTab);
+  ASSERT_TRUE(registry_.Own(kSessionLane, kTab));
+  Push(kExecution, LaneRunStatus::kRunning, kSessionLane);
+  EXPECT_TRUE(controller_.AgentRevision(kTab));
+
+  registry_.EndRun(kSessionLane);
+  const auto ended = Read(kTab);
+  EXPECT_FALSE(ended.driver);
+  Push(kExecution, LaneRunStatus::kPaused, kSessionLane);
+  EXPECT_EQ(Read(kTab), ended);
+
+  registry_.GrantLane(kSessionLane);
+  Push(kExecution, LaneRunStatus::kPaused, kSessionLane);
+  EXPECT_EQ(Read(kTab).driver, WheelDriver::kYou);
+  EXPECT_GT(Read(kTab).revision, ended.revision);
 }
 
 TEST_F(WheelControllerTest, UserTakeoverHoldsOnlyThisTabAndRun) {
@@ -224,18 +249,13 @@ TEST_F(WheelControllerTest, ReentryKeepsOrderAndNewWatcherSkipsQueuedPast) {
   std::vector<WheelSnapshot> other;
   base::CallbackListSubscription late_subscription;
   auto trigger = controller_.WatchWheel(
-      kTab, base::BindRepeating(
-                [](WheelControllerTest* self, std::vector<WheelSnapshot>* late,
-                   base::CallbackListSubscription* late_subscription,
-                   WheelSnapshot snapshot) {
-                  if (snapshot.driver == WheelDriver::kYou && late->empty()) {
-                    EXPECT_EQ(self->Read(kOtherTab).driver, WheelDriver::kYou);
-                    self->controller_.TabDocumentChanged(kTab);
-                    *late_subscription =
-                        self->controller_.WatchWheel(kTab, Record(*late));
-                  }
-                },
-                this, &late, &late_subscription));
+      kTab, base::BindLambdaForTesting([&](WheelSnapshot snapshot) {
+        if (snapshot.driver == WheelDriver::kYou && late.empty()) {
+          EXPECT_EQ(Read(kOtherTab).driver, WheelDriver::kYou);
+          controller_.TabDocumentChanged(kTab);
+          late_subscription = controller_.WatchWheel(kTab, Record(late));
+        }
+      }));
   auto early_subscription = controller_.WatchWheel(kTab, Record(early));
   auto other_subscription = controller_.WatchWheel(kOtherTab, Record(other));
 
