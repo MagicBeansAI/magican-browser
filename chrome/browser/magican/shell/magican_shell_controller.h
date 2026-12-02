@@ -97,6 +97,10 @@ class MagicanShellController : public ProfileManagerObserver,
   void OnTrayMenuOpened();
   void OnTrayMenuClosed();
 
+  // The menu-bar item, whose context menu model a click on one of its items
+  // activates; null while the item is down.
+  StatusIcon* status_icon_for_testing() { return status_icon_; }
+
   // ProfileManagerObserver:
   void OnProfileAdded(Profile* profile) override;
   void OnProfileMarkedForPermanentDeletion(Profile* profile) override;
