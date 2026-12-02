@@ -338,6 +338,15 @@ class CONTENT_EXPORT StoragePartition {
   // Resets all URLLoaderFactories bound to this partition's network context.
   virtual void ResetURLLoaderFactories() = 0;
 
+  // Magican (P5-headless (a), tab-less lane slots): replaces this
+  // partition's NetworkContext with a fresh one, as a network service crash
+  // would. Everything the old context held goes with it: sockets, the TLS
+  // session cache, HSTS and other transport state, the host and auth
+  // caches, and for an in-memory partition its cookies and HTTP cache.
+  // Only for a non-default in-memory partition with no live frames. The
+  // default does nothing.
+  virtual void ResetNetworkContextForMagican() {}
+
   // Clears the bluetooth allowed devices map.
   virtual void ClearBluetoothAllowedDevicesMap() = 0;
 
