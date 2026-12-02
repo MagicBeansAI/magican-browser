@@ -4,12 +4,13 @@
 
 #include "chrome/browser/magican/host/app_open_bridge.h"
 
+#include "base/compiler_specific.h"
+
 namespace magican::shell {
 
-bool OpenAppPath(std::string_view path) {
-  // P2-06's attention window is C2's controller. This branch has no
-  // shell, and the route stays forwarded, so this body is not live.
-  // C2 replaces this file. See inbox/C2.md.
+// This branch has no shell target. The definition is weak so C2's
+// strong OpenAppPath is the one that links. Theirs must stay strong.
+WEAK_SYMBOL bool OpenAppPath(std::string_view path) {
   (void)path;
   return false;
 }

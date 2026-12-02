@@ -19,8 +19,8 @@ namespace magican::shell {
 // controller is absent and nothing was posted.
 //
 // `path` is trimmed, non-empty, at most 2048 bytes, and free of ASCII
-// controls. C2 owns the real body (design-C2-p2-06.md). The .cc here
-// is the stand-in until that controller is linked.
+// controls. The .cc definition is weak. C2's strong OpenAppPath in
+// magican_shell_controller.cc overrides it when the shell is linked.
 bool OpenAppPath(std::string_view path);
 
 }  // namespace magican::shell
