@@ -51,8 +51,12 @@ struct EdgeServiceTestPeer {
     return service.CapabilitiesForAdvertisement();
   }
 
-  // As a session_accepted frame does, without a transport.
+  // As a session_accepted frame does, without a transport. The test has no
+  // network context, so the connection attempt already failed: its retry
+  // is stopped so it cannot reset this session.
   static void AcceptSession(EdgeService& service) {
+    service.reconnect_.Stop();
+    service.handshake_timeout_.Stop();
     service.socket_.reset();
     service.session_ = Session{"session", 1, 1000, 5000, 8};
     service.browser_control_->Activate(base::Milliseconds(5000));
