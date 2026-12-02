@@ -597,6 +597,30 @@ inline constexpr char kRecreateLoopbackUnreadableError[] =
 inline constexpr char kRecreateLoopbackNotExposedError[] =
     "Nothing to recreate: the container is not exposed on your network.";
 
+// The share decision that asks OwnerReadLoopbackRefusal. It picks only the
+// wording of a record refusal, never whether to refuse.
+enum class OwnerReadSite {
+  // Run Magician on this Mac: apply_setup_selection and approve_setup
+  // (setup_runner.cc LanOptInRefusal).
+  kRunSetup,
+  // recreate_loopback with the LAN opt-in on.
+  kRecreateLoopback,
+  // restart_with_new_config that keeps Magician shared.
+  kRestartWithNewConfig,
+};
+
+// OwnerReadLoopbackRefusal's record refusals at the two sites that recreate
+// the shared container themselves (kRecreateLoopback,
+// kRestartWithNewConfig). There "Restart it with the new config" names the
+// action just refused, so they give C1's way out instead (C2 swap r1 I-1;
+// C1, 3 Dec 07:30 and 11:05).
+inline constexpr char kSharedWithOtherPortsError[] =
+    "The container is running with other ports than the configured ones. "
+    "Turn off sharing, recreate Magician, sign in, then share again.";
+inline constexpr char kSharedPortsUnreadableError[] =
+    "Could not read which ports the running container publishes. Turn off "
+    "sharing, recreate Magician, sign in, then share again.";
+
 // Before an owner read that carries the stored engine session to
 // 127.0.0.1:<magician_port> (setup_plan.h LanOwnerRefusal): when the
 // running record publishes Magician's port only on an explicit
@@ -606,12 +630,15 @@ inline constexpr char kRecreateLoopbackNotExposedError[] =
 // CantCheckPortError. A record that binds 127.0.0.1 itself sends the read
 // to our own forwarder: nullopt. The record is read against the config's
 // publishes, then, for a pending share or stop, against the other form; a
-// record that covers neither is kRunningWithOtherPortsError, and one that
-// cannot be read kRunningPortsUnreadableError, so the probe is never
-// skipped (Opus r2 minor). Blocking.
+// record that covers neither, or cannot be read, is refused, so the probe
+// is never skipped (Opus r2 minor). At kRunSetup that is
+// kRunningWithOtherPortsError or kRunningPortsUnreadableError; at the
+// other sites kSharedWithOtherPortsError or kSharedPortsUnreadableError.
+// Blocking.
 std::optional<std::string> OwnerReadLoopbackRefusal(ContainerCli& cli,
                                                     const RuntimeConfig& config,
-                                                    PortOps& ports);
+                                                    PortOps& ports,
+                                                    OwnerReadSite site);
 
 // recreate_loopback's precondition, checked under the lease right before
 // the recreate (self c1-2050 r1 m5). The recreate stops and removes the

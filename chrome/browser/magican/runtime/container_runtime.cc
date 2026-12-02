@@ -1025,9 +1025,30 @@ std::string LoopbackTakenWhileExposedError(uint16_t port) {
                        "(loopback) to fix it."});
 }
 
+namespace {
+
+// OwnerReadLoopbackRefusal's text for a record that covers neither form, or
+// (`unreadable`) cannot be read: a refusal at every site. Where the share
+// recreates the container itself, the restart advice is circular (C2 swap
+// r1 I-1), so those sites name C1's way out.
+std::string OwnerReadRecordRefusal(OwnerReadSite site, bool unreadable) {
+  switch (site) {
+    case OwnerReadSite::kRunSetup:
+      return unreadable ? kRunningPortsUnreadableError
+                        : kRunningWithOtherPortsError;
+    case OwnerReadSite::kRecreateLoopback:
+    case OwnerReadSite::kRestartWithNewConfig:
+      break;
+  }
+  return unreadable ? kSharedPortsUnreadableError : kSharedWithOtherPortsError;
+}
+
+}  // namespace
+
 std::optional<std::string> OwnerReadLoopbackRefusal(ContainerCli& cli,
                                                     const RuntimeConfig& config,
-                                                    PortOps& ports) {
+                                                    PortOps& ports,
+                                                    OwnerReadSite site) {
   // The record against the config's publishes; a saved opt-in whose
   // recreate did not finish is read against the other form, so a pending
   // share is still checked (Opus r2 minor).
@@ -1043,9 +1064,9 @@ std::optional<std::string> OwnerReadLoopbackRefusal(ContainerCli& cli,
     case PublishedPorts::kCovered:
       break;
     case PublishedPorts::kNotCovered:
-      return std::string(kRunningWithOtherPortsError);
+      return OwnerReadRecordRefusal(site, /*unreadable=*/false);
     case PublishedPorts::kUnreadable:
-      return std::string(kRunningPortsUnreadableError);
+      return OwnerReadRecordRefusal(site, /*unreadable=*/true);
   }
   if (!std::ranges::contains(record.wildcard_only_ports,
                              config.magician_port)) {

@@ -1411,26 +1411,28 @@ TEST(MagicanContainerRuntime, StartNeverCreatesAMissingSharedContainer) {
 // C2 re-check N-5 and Opus r2's minor: before an owner read carries the
 // stored session to 127.0.0.1, a wildcard-only Magician port must probe
 // free there, and the probe is never skipped for a record that cannot be
-// read or covers neither form.
+// read or covers neither form. Asked by Run setup, whose record refusals
+// keep the restart advice (C1, 3 Dec 11:05).
 TEST(MagicanContainerRuntime, OwnerReadGoesOnlyToOurOwnLoopback) {
+  constexpr OwnerReadSite kRun = OwnerReadSite::kRunSetup;
   RuntimeConfig shared;
   shared.expose_lan = true;
   // Shared as asked, 127.0.0.1 free: the read may go.
   FakeCli free_cli(ContainerTool::kDocker, {Exited(0, kExposedDockerPorts)});
   FakePorts free_ports({}, {});
-  EXPECT_EQ(OwnerReadLoopbackRefusal(free_cli, shared, free_ports),
+  EXPECT_EQ(OwnerReadLoopbackRefusal(free_cli, shared, free_ports, kRun),
             std::nullopt);
   EXPECT_EQ(free_ports.loopback_probed, (std::vector<uint16_t>{3002}));
   // Held, or the probe cannot tell: refused.
   FakeCli held_cli(ContainerTool::kDocker, {Exited(0, kExposedDockerPorts)});
   FakePorts held({}, {});
   held.loopback_held = {3002};
-  EXPECT_EQ(OwnerReadLoopbackRefusal(held_cli, shared, held),
+  EXPECT_EQ(OwnerReadLoopbackRefusal(held_cli, shared, held, kRun),
             LoopbackTakenWhileSharedError(3002));
   FakeCli unknown_cli(ContainerTool::kDocker, {Exited(0, kExposedDockerPorts)});
   FakePorts unknown({}, {});
   unknown.loopback_unknown = {3002};
-  EXPECT_EQ(OwnerReadLoopbackRefusal(unknown_cli, shared, unknown),
+  EXPECT_EQ(OwnerReadLoopbackRefusal(unknown_cli, shared, unknown, kRun),
             CantCheckPortError(3002));
 
   // A pending share (opt-in saved, record on loopback): read again against
@@ -1438,7 +1440,7 @@ TEST(MagicanContainerRuntime, OwnerReadGoesOnlyToOurOwnLoopback) {
   FakeCli pending_cli(ContainerTool::kDocker,
                       {Exited(0, kOurDockerPorts), Exited(0, kOurDockerPorts)});
   FakePorts pending({}, {});
-  EXPECT_EQ(OwnerReadLoopbackRefusal(pending_cli, shared, pending),
+  EXPECT_EQ(OwnerReadLoopbackRefusal(pending_cli, shared, pending, kRun),
             std::nullopt);
   EXPECT_EQ(pending_cli.calls().size(), 2u);
   EXPECT_TRUE(pending.loopback_probed.empty());
@@ -1447,13 +1449,13 @@ TEST(MagicanContainerRuntime, OwnerReadGoesOnlyToOurOwnLoopback) {
   FakeCli legacy_cli(ContainerTool::kDocker, {Exited(0, kExposedDockerPorts)});
   FakePorts legacy({}, {});
   legacy.loopback_held = {3002};
-  EXPECT_EQ(OwnerReadLoopbackRefusal(legacy_cli, RuntimeConfig(), legacy),
+  EXPECT_EQ(OwnerReadLoopbackRefusal(legacy_cli, RuntimeConfig(), legacy, kRun),
             LoopbackTakenWhileSharedError(3002));
 
   // Unreadable, or other ports in both forms: refused, never skipped.
   FakeCli unreadable_cli(ContainerTool::kDocker, {Exited(1, "{}")});
   FakePorts unreadable({}, {});
-  EXPECT_EQ(OwnerReadLoopbackRefusal(unreadable_cli, shared, unreadable),
+  EXPECT_EQ(OwnerReadLoopbackRefusal(unreadable_cli, shared, unreadable, kRun),
             std::string(kRunningPortsUnreadableError));
   constexpr char kOtherPorts[] =
       R"({"3002/tcp":[{"HostIp":"0.0.0.0","HostPort":"4002"}],)"
@@ -1461,9 +1463,73 @@ TEST(MagicanContainerRuntime, OwnerReadGoesOnlyToOurOwnLoopback) {
   FakeCli other_cli(ContainerTool::kDocker,
                     {Exited(0, kOtherPorts), Exited(0, kOtherPorts)});
   FakePorts other({}, {});
-  EXPECT_EQ(OwnerReadLoopbackRefusal(other_cli, shared, other),
+  EXPECT_EQ(OwnerReadLoopbackRefusal(other_cli, shared, other, kRun),
             std::string(kRunningWithOtherPortsError));
   EXPECT_TRUE(other.loopback_probed.empty());
+}
+
+// C2 swap r1 I-1 (C1, 3 Dec 07:30 and 11:05): at recreate_loopback and
+// restart_with_new_config the refused action is the recreate itself, so a
+// record that covers neither form, or cannot be read, names C1's way out
+// instead of "restart with the new config". Run setup keeps its text. The
+// site changes only the wording: each refuses, and never probes, alike.
+TEST(MagicanContainerRuntime, OwnerReadRecordRefusalsAreNeverCircular) {
+  constexpr std::string_view kWayOut =
+      "Turn off sharing, recreate Magician, sign in, then share again.";
+  EXPECT_TRUE(std::string_view(kSharedWithOtherPortsError).ends_with(kWayOut));
+  EXPECT_TRUE(std::string_view(kSharedPortsUnreadableError).ends_with(kWayOut));
+  EXPECT_TRUE(std::string_view(kRunningWithOtherPortsError)
+                  .ends_with("Restart it with the new config to use them."));
+  EXPECT_TRUE(std::string_view(kRunningPortsUnreadableError)
+                  .ends_with("Restart it with the new config."));
+
+  constexpr char kOtherPorts[] =
+      R"({"3002/tcp":[{"HostIp":"0.0.0.0","HostPort":"4002"}],)"
+      R"("3003/tcp":[{"HostIp":"127.0.0.1","HostPort":"3003"}]})";
+  struct Case {
+    OwnerReadSite site;
+    std::string_view other_ports;
+    std::string_view unreadable;
+  };
+  for (const Case& site_case : {
+           Case{OwnerReadSite::kRunSetup, kRunningWithOtherPortsError,
+                kRunningPortsUnreadableError},
+           Case{OwnerReadSite::kRecreateLoopback, kSharedWithOtherPortsError,
+                kSharedPortsUnreadableError},
+           Case{OwnerReadSite::kRestartWithNewConfig,
+                kSharedWithOtherPortsError, kSharedPortsUnreadableError},
+       }) {
+    SCOPED_TRACE(static_cast<int>(site_case.site));
+    RuntimeConfig shared;
+    shared.expose_lan = true;
+    FakeCli other_cli(ContainerTool::kDocker,
+                      {Exited(0, kOtherPorts), Exited(0, kOtherPorts)});
+    FakePorts other({}, {});
+    EXPECT_EQ(
+        OwnerReadLoopbackRefusal(other_cli, shared, other, site_case.site),
+        std::string(site_case.other_ports));
+    EXPECT_EQ(other_cli.calls().size(), 2u);
+    EXPECT_TRUE(other.loopback_probed.empty());
+
+    FakeCli unreadable_cli(ContainerTool::kDocker, {Exited(1, "{}")});
+    FakePorts unreadable({}, {});
+    EXPECT_EQ(OwnerReadLoopbackRefusal(unreadable_cli, shared, unreadable,
+                                       site_case.site),
+              std::string(site_case.unreadable));
+    EXPECT_TRUE(unreadable.loopback_probed.empty());
+
+    // The loopback answers are the same at every site.
+    FakeCli held_cli(ContainerTool::kDocker, {Exited(0, kExposedDockerPorts)});
+    FakePorts held({}, {});
+    held.loopback_held = {3002};
+    EXPECT_EQ(OwnerReadLoopbackRefusal(held_cli, shared, held, site_case.site),
+              LoopbackTakenWhileSharedError(3002));
+    FakeCli free_cli(ContainerTool::kDocker, {Exited(0, kExposedDockerPorts)});
+    FakePorts free_ports({}, {});
+    EXPECT_EQ(
+        OwnerReadLoopbackRefusal(free_cli, shared, free_ports, site_case.site),
+        std::nullopt);
+  }
 }
 
 TEST(MagicanContainerRuntime, StartStoppedStartsTheExistingContainer) {

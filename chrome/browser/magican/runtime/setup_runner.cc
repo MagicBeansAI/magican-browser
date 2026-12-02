@@ -242,9 +242,11 @@ std::optional<std::string> LanOptInRefusal(const Context& context,
   // The running server's own origin: the current config's. `next` shares
   // only on the same effective data folder (above), so it is this server's
   // identity the read proves. The bearer goes to 127.0.0.1 only
-  // when our own container answers there (C2 re-check N-5).
-  if (std::optional<std::string> refusal = OwnerReadLoopbackRefusal(
-          *cli, context.facts.config, system.ports())) {
+  // when our own container answers there (C2 re-check N-5). Its record
+  // refusals keep the restart advice here (C1, 3 Dec 11:05).
+  if (std::optional<std::string> refusal =
+          OwnerReadLoopbackRefusal(*cli, context.facts.config, system.ports(),
+                                   OwnerReadSite::kRunSetup)) {
     return refusal;
   }
   return LanOwnerRefusal(context.facts.config, system.broker());
