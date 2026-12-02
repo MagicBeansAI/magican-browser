@@ -13,6 +13,7 @@
 #include "base/json/json_writer.h"
 #include "base/strings/strcat.h"
 #include "base/strings/string_number_conversions.h"
+#include "base/strings/string_util.h"
 #include "base/strings/stringprintf.h"
 #include "base/threading/scoped_blocking_call.h"
 #include "build/build_config.h"
@@ -109,6 +110,36 @@ InstallManifest NativeInstallManifest(std::string installed_at,
   manifest.installed_by_us.native_package_version = std::move(package_version);
   manifest.pre_existing = pre_existing;
   manifest.data_dirs = {runtime_root.value()};
+  return manifest;
+}
+
+InstallManifest ContainerInstallManifest(std::string installed_at,
+                                         std::string_view runtime_name,
+                                         std::string image,
+                                         std::string name,
+                                         const PreExistingState& pre_existing,
+                                         bool homebrew_available,
+                                         const base::FilePath& data_dir) {
+  InstallManifest manifest;
+  manifest.installed_at = std::move(installed_at);
+  manifest.platform = PlatformString();
+  manifest.runtime = std::string(runtime_name);
+  manifest.installed_by_us.homebrew =
+      !pre_existing.homebrew && homebrew_available;
+  if (pre_existing.container_runtime) {
+    manifest.installed_by_us.container_runtime = "none";
+  } else if (runtime_name == "Apple Container") {
+    manifest.installed_by_us.container_runtime = "apple-container";
+  } else if (runtime_name == "Docker") {
+    manifest.installed_by_us.container_runtime = "colima+docker";
+  } else {
+    manifest.installed_by_us.container_runtime =
+        base::ToLowerASCII(runtime_name);
+  }
+  manifest.installed_by_us.container_image = std::move(image);
+  manifest.installed_by_us.container_name = std::move(name);
+  manifest.pre_existing = pre_existing;
+  manifest.data_dirs = {data_dir.value()};
   return manifest;
 }
 

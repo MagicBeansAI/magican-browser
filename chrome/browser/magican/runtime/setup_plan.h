@@ -134,6 +134,10 @@ base::DictValue SetupProgressValue(SetupStep step,
 // Failed(error), at progress 0 with the error as message, as every
 // `emit_progress(SetupStep::Failed(error.clone()), 0.0, error)` sends it.
 base::DictValue SetupFailedValue(std::string_view error);
+// Failed(error) with another message, as execute_setup's "Pull failed: …"
+// (setup.rs:1073-1080).
+base::DictValue SetupFailedValue(std::string_view error,
+                                 std::string_view message);
 
 // InstallPlan (setup.rs:533-557).
 struct HostPrerequisitePlanItem {
@@ -196,12 +200,6 @@ bool IsCloudflareAccessLocation(int status,
 // whatever the configured port (setup.rs:916).
 inline constexpr char kNativeMagicutorHealthUrl[] =
     "http://127.0.0.1:3003/health";
-
-// Managed-container setup (pull, create, keyring) is not ported yet, so the
-// option is shown unavailable and apply and approve refuse it before any
-// change (slice 2 open point 1; slice 3 r1 m1, r2 n1).
-inline constexpr char kContainerSetupUnavailable[] =
-    "Container setup is not available in Magican Browser yet";
 
 }  // namespace magican::runtime
 

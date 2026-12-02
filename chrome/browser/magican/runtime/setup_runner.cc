@@ -6,8 +6,10 @@
 
 #include <unistd.h>
 
+#include <initializer_list>
 #include <memory>
 #include <string_view>
+#include <tuple>
 #include <utility>
 #include <vector>
 
@@ -15,9 +17,11 @@
 #include "base/files/file_util.h"
 #include "base/strings/strcat.h"
 #include "base/strings/string_number_conversions.h"
+#include "base/strings/string_util.h"
 #include "base/synchronization/lock.h"
 #include "base/threading/scoped_blocking_call.h"
 #include "base/time/time.h"
+#include "chrome/browser/magican/runtime/container_create.h"
 #include "chrome/browser/magican/runtime/container_runtime.h"
 #include "chrome/browser/magican/runtime/host_prerequisites.h"
 #include "chrome/browser/magican/runtime/launch_agent_mac.h"
@@ -124,13 +128,12 @@ base::expected<void, std::string> SaveSelectedConfig(
   return MarkOnboardingIncomplete(context.support, EngineBaseUrl(next));
 }
 
-// Tauri's container consent plan, ported for when container creation lands
-// (slice 4). Unused until then: apply refuses the managed container before
-// it (slice 3 r2 n1).
-[[maybe_unused]] void ContainerConsent(const Context& context,
-                                       const RuntimeConfig& next,
-                                       const SetupEmitter& emit,
-                                       ApplyStart& start) {
+// apply_setup_selection's managed container branch (setup.rs:332-359) and
+// check_and_request_consent (:711-815).
+void ContainerConsent(const Context& context,
+                      const RuntimeConfig& next,
+                      const SetupEmitter& emit,
+                      ApplyStart& start) {
   const ContainerTool tool = DetectContainerTool();
   SystemContainerCli cli(tool, ResolveToolProgram(tool));
   bool replace = false;
@@ -241,11 +244,222 @@ std::string Fail(const SetupEmitter& emit, std::string error) {
   return error;
 }
 
+// Failed(error) with Tauri's longer message for the step, then the error.
+std::string FailWith(const SetupEmitter& emit,
+                     std::string error,
+                     std::string_view prefix) {
+  EmitSetupFailed(emit, error, base::StrCat({prefix, error}));
+  return error;
+}
+
+// ensure_data_dirs (config.rs:1136-1152): the support folder and its
+// config, logs and data folders.
+base::expected<void, std::string> EnsureDataDirs(
+    const base::FilePath& support) {
+  for (const base::FilePath& dir :
+       {support, support.Append("config"), support.Append("logs"),
+        support.Append("data")}) {
+    if (!base::CreateDirectory(dir)) {
+      return base::unexpected(base::StrCat({"Failed to create ", dir.value()}));
+    }
+  }
+  return base::ok();
+}
+
+// execute_setup (setup.rs:981-1190) after approve_setup's save, up to the
+// health wait: host prerequisites, the runtime install, the image pull, the
+// data folders, then the container: replaced when the page asked and it
+// exists, started when stopped, created when missing (CreateManagedContainer,
+// with [api_keys] in a private env-file only). A failing step emits Failed.
+void ExecuteContainerSetup(const Context& context,
+                           const RuntimeConfig& next,
+                           bool replace_existing_container,
+                           const SetupEmitter& emit,
+                           ApproveStart& start) {
+  SystemHostTools host;
+  if (auto installed = InstallHostPrerequisites(
+          host, SetupPlacement::kManagedContainer,
+          [&emit](double progress, std::string_view message) {
+            Progress(emit, SetupStep::kInstallingPrerequisites, progress,
+                     message);
+          });
+      !installed.has_value()) {
+    start.error = Fail(emit, std::move(installed.error()));
+    return;
+  }
+
+  const ContainerTool tool = DetectContainerTool();
+  const std::string_view runtime_name = ContainerToolName(tool);
+  base::FilePath program = ResolveToolProgram(tool);
+  if (SystemContainerCli probe(tool, program);
+      !ContainerRuntimeAvailable(probe)) {
+    Progress(emit, SetupStep::kInstallingRuntime, 0.1,
+             base::StrCat({"Installing ", runtime_name, " runtime..."}));
+    base::expected<base::FilePath, std::string> installed =
+        InstallContainerRuntime(
+            tool, host, context.support,
+            [&emit](double progress, std::string_view message) {
+              Progress(emit, SetupStep::kInstallingRuntime,
+                       0.1 + progress * 0.2, message);
+            });
+    if (!installed.has_value()) {
+      start.error =
+          FailWith(emit, std::move(installed.error()), "Install failed: ");
+      return;
+    }
+    program = std::move(*installed);
+  }
+  SystemContainerCli cli(tool, program);
+
+  // image_exists (docker.rs:180-188, apple.rs:249-261).
+  if (!cli.Run({"image", "inspect", next.container_image}, kInspectTimeout)
+           .success()) {
+    Progress(emit, SetupStep::kPullingImage, 0.35,
+             base::StrCat({"Pulling ", next.container_image, "..."}));
+    if (ContainerResult pulled = PullContainerImage(
+            cli, next.container_image,
+            [&emit](double progress, std::string_view message) {
+              Progress(emit, SetupStep::kPullingImage, 0.35 + progress * 0.25,
+                       message);
+            });
+        !pulled.has_value()) {
+      start.error = FailWith(emit, std::move(pulled.error()), "Pull failed: ");
+      return;
+    }
+  }
+
+  Progress(emit, SetupStep::kCreatingDataDirs, 0.6,
+           "Creating data directories...");
+  if (auto made = EnsureDataDirs(context.support); !made.has_value()) {
+    start.error = FailWith(emit, std::move(made.error()),
+                           "Failed to create directories: ");
+    return;
+  }
+
+  const base::FilePath data_dir =
+      ManagedContainerDataDir(next, context.facts.home);
+  // should_supervise_local_engine (engine_roots/mod.rs:109-111).
+  if (!IsRemoteEngine(next)) {
+    Progress(emit, SetupStep::kStartingContainer, 0.7, "Starting container...");
+    const base::expected<ContainerStatus, std::string> inspected =
+        InspectContainer(cli, next.container_name);
+    if (!inspected.has_value()) {
+      // Tauri returns this without Failed (setup.rs:1106-1110).
+      start.error = base::StrCat(
+          {"Failed to inspect the backend container: ", inspected.error()});
+      return;
+    }
+    ContainerStatus status = *inspected;
+    if (replace_existing_container && status != ContainerStatus::kNotFound) {
+      // Custody, mounts and the candidate image are checked while the old
+      // service is intact (setup.rs:1112-1120).
+      SystemContainerCreateHost create_host(program, context.prefix,
+                                            context.support);
+      if (auto keyring = create_host.PrepareKeyring(
+              tool, ContainerCreateConfigFor(next, data_dir));
+          !keyring.has_value()) {
+        start.error = Fail(emit, std::move(keyring.error()));
+        return;
+      }
+      if (status == ContainerStatus::kRunning ||
+          status == ContainerStatus::kRestarting) {
+        if (ContainerResult stopped = StopContainer(cli, next.container_name);
+            !stopped.has_value()) {
+          start.error = Fail(emit, std::move(stopped.error()));
+          return;
+        }
+      }
+      const std::vector<std::string> remove_args = {"rm", next.container_name};
+      const ToolResult removed = cli.Run(remove_args, kContainerCommandTimeout);
+      if (!removed.success()) {
+        start.error = Fail(emit, ToolCommandFailure(tool, remove_args, removed,
+                                                    kContainerCommandTimeout));
+        return;
+      }
+      create_host.Pause(base::Milliseconds(500));
+      status = ContainerStatus::kNotFound;
+    }
+    switch (status) {
+      case ContainerStatus::kRunning:
+      case ContainerStatus::kRestarting:
+        break;
+      case ContainerStatus::kStopped: {
+        // start_existing (docker.rs:57-61, apple.rs:336-340).
+        const std::vector<std::string> start_args =
+            StartExistingArgs(next.container_name);
+        const ToolResult started =
+            cli.Run(start_args, kContainerCommandTimeout);
+        if (!started.success()) {
+          start.error =
+              Fail(emit, ToolCommandFailure(tool, start_args, started,
+                                            kContainerCommandTimeout));
+          return;
+        }
+        break;
+      }
+      case ContainerStatus::kNotFound: {
+        SystemPortOps ports;
+        const PortConflicts conflicts =
+            ports.Check(ContainerHostPorts(next), next.container_name);
+        if (!conflicts.empty()) {
+          std::vector<std::string> occupied;
+          for (const PortConflict& conflict : conflicts) {
+            occupied.push_back(base::NumberToString(conflict.port));
+          }
+          start.error = Fail(
+              emit, base::StrCat({"Local backend port(s) ",
+                                  base::JoinString(occupied, ", "),
+                                  " are already in use. Stop the other local "
+                                  "Magician backend or choose it as an "
+                                  "existing local backend, then retry."}));
+          return;
+        }
+        if (ContainerResult created =
+                CreateManagedContainer(cli, program, next, context.facts.home);
+            !created.has_value()) {
+          start.error = FailWith(emit, std::move(created.error()),
+                                 "Failed to start container: ");
+          return;
+        }
+        break;
+      }
+    }
+  }
+
+  Progress(emit, SetupStep::kWaitingForHealth, 0.85,
+           "Waiting for the backend to become healthy...");
+  ContainerInstall& install = start.container.emplace();
+  install.runtime_name = std::string(runtime_name);
+  install.image = next.container_image;
+  install.name = next.container_name;
+  install.data_dir = data_dir;
+  install.engine_health_url = MagicianHealthUrl(next);
+}
+
 }  // namespace
 
 void EmitSetupFailed(const SetupEmitter& emit, const std::string& error) {
   emit.Run(kSetupProgressEvent, base::Value(SetupFailedValue(error)));
 }
+
+void EmitSetupFailed(const SetupEmitter& emit,
+                     const std::string& error,
+                     std::string_view message) {
+  emit.Run(kSetupProgressEvent, base::Value(SetupFailedValue(error, message)));
+}
+
+ContainerInstall::ContainerInstall() = default;
+ContainerInstall::ContainerInstall(const ContainerInstall&) = default;
+ContainerInstall::ContainerInstall(ContainerInstall&&) = default;
+ContainerInstall& ContainerInstall::operator=(const ContainerInstall&) =
+    default;
+ContainerInstall& ContainerInstall::operator=(ContainerInstall&&) = default;
+ContainerInstall::~ContainerInstall() = default;
+
+ApproveStart::ApproveStart() = default;
+ApproveStart::ApproveStart(ApproveStart&&) = default;
+ApproveStart& ApproveStart::operator=(ApproveStart&&) = default;
+ApproveStart::~ApproveStart() = default;
 
 base::Value ReadSetupOptions() {
   base::ScopedBlockingCall blocking(FROM_HERE, base::BlockingType::MAY_BLOCK);
@@ -281,10 +495,8 @@ ApplyStart StartApplySetup(const SetupSelection& selection,
       start.health_url = MagicianHealthUrl(start.config);
       break;
     case SetupPlacement::kManagedContainer:
-      // Refused before the container probes and consent screen: the page
-      // can preselect this unavailable option on a fresh config (r2 n1).
-      start.result = base::unexpected(kContainerSetupUnavailable);
-      return start;
+      ContainerConsent(context, start.config, emit, start);
+      break;
     case SetupPlacement::kNativeInstall:
       NativeConsent(context, start.config, emit, start);
       break;
@@ -337,15 +549,17 @@ ApproveStart StartApproveSetup(const ApproveSetupArgs& args,
       start.error = "Setup approval requires an installable local backend";
       return start;
     case SetupPlacement::kManagedContainer:
-      // Refused before the selection is saved: nothing changes.
-      start.error = kContainerSetupUnavailable;
-      return start;
     case SetupPlacement::kNativeInstall:
       break;
   }
   // Approval is the point at which the selected local root becomes durable.
   if (auto saved = SaveSelectedConfig(context, next); !saved.has_value()) {
     start.error = std::move(saved.error());
+    return start;
+  }
+  if (args.selection.placement == SetupPlacement::kManagedContainer) {
+    ExecuteContainerSetup(context, next, args.replace_existing_container, emit,
+                          start);
     return start;
   }
 
@@ -455,6 +669,28 @@ SetupResult FinishNativeSetup(const NativeInstall& install,
       !written.has_value()) {
     return base::unexpected(std::move(written.error()));
   }
+  Progress(emit, SetupStep::kReady, 1.0, "Magican is ready!");
+  return base::Value();
+}
+
+SetupResult FinishContainerSetup(const ContainerInstall& install,
+                                 const PreExistingState& pre_existing,
+                                 const SetupEmitter& emit) {
+  base::ScopedBlockingCall blocking(FROM_HERE, base::BlockingType::MAY_BLOCK);
+  const base::FilePath home = HomeDirectory();
+  if (!BrowserOwnsRuntimeLifecycle(SupportDirectory(home))) {
+    return base::unexpected(Fail(emit, kNotOwnerText));
+  }
+  SystemHostTools host;
+  const base::FilePath brew = FindBrewPath(host);
+  // A failed write is only logged by Tauri (setup.rs:1253-1255); the browser
+  // logs nothing and carries on.
+  std::ignore = WriteInstallManifest(
+      InstallManifestPath(home),
+      ContainerInstallManifest(Iso8601(base::Time::Now()), install.runtime_name,
+                               install.image, install.name, pre_existing,
+                               !brew.empty() && VersionOk(brew),
+                               install.data_dir));
   Progress(emit, SetupStep::kReady, 1.0, "Magican is ready!");
   return base::Value();
 }

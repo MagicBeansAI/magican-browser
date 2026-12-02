@@ -250,11 +250,11 @@ TEST(MagicanSetupPlan, OptionsShape) {
   EXPECT_FALSE(*native.FindBool("recommended"));
   const base::DictValue& managed = (*placements)[1].GetDict();
   EXPECT_EQ(*managed.FindString("id"), "managed_container");
-  // Shown but unavailable until container creation is ported (self r1 m1).
-  EXPECT_FALSE(*managed.FindBool("available"));
-  EXPECT_FALSE(*managed.FindBool("recommended"));
-  EXPECT_EQ(*managed.FindString("unavailable_reason"),
-            "Container setup is not available in Magican Browser yet");
+  // Available since P2-02 slice 4b, and recommended without a native
+  // package, as placement_options (setup.rs:101-108).
+  EXPECT_TRUE(*managed.FindBool("available"));
+  EXPECT_TRUE(*managed.FindBool("recommended"));
+  EXPECT_TRUE(managed.Find("unavailable_reason")->is_none());
   EXPECT_EQ(*(*placements)[2].GetDict().FindString("id"), "existing_local");
   EXPECT_EQ(*(*placements)[3].GetDict().FindString("id"), "remote");
 
@@ -262,6 +262,8 @@ TEST(MagicanSetupPlan, OptionsShape) {
       config, true, base::FilePath("/n"), NativeOption{true, std::nullopt});
   EXPECT_EQ(*available.FindString("current_placement"), "native_install");
   EXPECT_TRUE(*(*available.FindList("placements"))[0].GetDict().FindBool(
+      "recommended"));
+  EXPECT_FALSE(*(*available.FindList("placements"))[1].GetDict().FindBool(
       "recommended"));
 }
 
@@ -275,6 +277,10 @@ TEST(MagicanSetupPlan, ProgressIsSerdesExternallyTaggedStep) {
   EXPECT_EQ(*failed.FindDict("step")->FindString("Failed"), "broke");
   EXPECT_EQ(*failed.FindDouble("progress"), 0.0);
   EXPECT_EQ(*failed.FindString("message"), "broke");
+  // execute_setup's steps say more in the message than in Failed.
+  const base::DictValue pull = SetupFailedValue("boom", "Pull failed: boom");
+  EXPECT_EQ(*pull.FindDict("step")->FindString("Failed"), "boom");
+  EXPECT_EQ(*pull.FindString("message"), "Pull failed: boom");
 }
 
 TEST(MagicanSetupPlan, ConsentSummariesAndPlan) {

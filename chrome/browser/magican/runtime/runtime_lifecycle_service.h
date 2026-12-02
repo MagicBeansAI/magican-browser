@@ -194,6 +194,12 @@ class RuntimeLifecycleService {
                                ReplyCallback callback,
                                NativeInstall install,
                                HealthResult health);
+  // execute_setup's engine health wait for the managed container
+  // (setup.rs:1191-1208), then FinishContainerSetup (P2-02 slice 4b).
+  void OnContainerHealth(SetupEmitter emit,
+                         ReplyCallback callback,
+                         ContainerInstall install,
+                         HealthResult health);
   void OnSetupStepDone(ReplyCallback callback, SetupResult result);
 
   // One health wait at a time, owned here; `done` runs on the UI thread.

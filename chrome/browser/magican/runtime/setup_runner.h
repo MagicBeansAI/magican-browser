@@ -7,6 +7,7 @@
 
 #include <optional>
 #include <string>
+#include <string_view>
 
 #include "base/files/file_path.h"
 #include "base/functional/callback.h"
@@ -42,11 +43,10 @@ inline constexpr char kOnboardingCompletionNotSupported[] =
 // get_setup_options (setup.rs:271-283).
 base::Value ReadSetupOptions();
 
-// apply_setup_selection's first half (setup.rs:310-433). The native
-// placement answers here, after setup-consent-needed; the managed container
-// is refused here before any probe (kContainerSetupUnavailable).
-// The existing local and remote placements answer after a health wait and
-// FinishConnectSetup.
+// apply_setup_selection's first half (setup.rs:310-433). The native and
+// managed container placements answer here, after setup-consent-needed
+// (setup.rs:332-359,711-815). The existing local and remote placements
+// answer after a health wait and FinishConnectSetup.
 struct ApplyStart {
   std::optional<SetupResult> result;
   // For the health wait.
@@ -75,10 +75,35 @@ struct NativeInstall {
   base::FilePath runtime_root;
   GURL engine_health_url;
 };
+// execute_setup (setup.rs:981-1260) for the managed container, up to its
+// health wait (P2-02 slice 4b).
+struct ContainerInstall {
+  ContainerInstall();
+  ContainerInstall(const ContainerInstall&);
+  ContainerInstall(ContainerInstall&&);
+  ContainerInstall& operator=(const ContainerInstall&);
+  ContainerInstall& operator=(ContainerInstall&&);
+  ~ContainerInstall();
+
+  // runtime.name(): "Docker" or "Apple Container".
+  std::string runtime_name;
+  std::string image;
+  std::string name;
+  base::FilePath data_dir;
+  GURL engine_health_url;
+};
 struct ApproveStart {
+  ApproveStart();
+  ApproveStart(ApproveStart&&);
+  ApproveStart& operator=(ApproveStart&&);
+  ~ApproveStart();
+
   // Set when approval ends here.
   std::optional<std::string> error;
   NativeInstall install;
+  // Set for the managed container: the health wait, then
+  // FinishContainerSetup.
+  std::optional<ContainerInstall> container;
 };
 ApproveStart StartApproveSetup(const ApproveSetupArgs& args,
                                const SetupEmitter& emit);
@@ -89,8 +114,18 @@ SetupResult FinishNativeSetup(const NativeInstall& install,
                               const PreExistingState& pre_existing,
                               const SetupEmitter& emit);
 
+// execute_setup after its health wait (setup.rs:1210-1260): the install
+// manifest, whose failure Tauri only logs, then Ready.
+SetupResult FinishContainerSetup(const ContainerInstall& install,
+                                 const PreExistingState& pre_existing,
+                                 const SetupEmitter& emit);
+
 // Tells the page Failed(error), as every failing install step does.
 void EmitSetupFailed(const SetupEmitter& emit, const std::string& error);
+// Failed(error) with Tauri's longer message for that step.
+void EmitSetupFailed(const SetupEmitter& emit,
+                     const std::string& error,
+                     std::string_view message);
 
 }  // namespace magican::runtime
 

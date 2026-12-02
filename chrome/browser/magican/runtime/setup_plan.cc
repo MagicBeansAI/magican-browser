@@ -355,9 +355,9 @@ base::DictValue SetupOptionsValue(const RuntimeConfig& config,
       "Run the Linux backend image and keep its data and credentials on this "
       "computer. macOS can set up its runtime; Linux and Windows require "
       "Docker to be running first.",
-      // Container creation is not ported yet (approve refuses it), so the
-      // option is shown but unavailable rather than a dead end (self r1 m1).
-      false, std::string(kContainerSetupUnavailable), false));
+      // Available since P2-02 slice 4b; recommended when the native
+      // install is not (setup.rs:101-108).
+      true, std::nullopt, !native.available));
   placements.Append(PlacementOption(
       SetupPlacement::kExistingLocal, "Connect to a local container",
       "Connect to a Linux backend container already listening on this "
@@ -392,10 +392,15 @@ base::DictValue SetupProgressValue(SetupStep step,
 }
 
 base::DictValue SetupFailedValue(std::string_view error) {
+  return SetupFailedValue(error, error);
+}
+
+base::DictValue SetupFailedValue(std::string_view error,
+                                 std::string_view message) {
   base::DictValue value;
   value.Set("step", base::DictValue().Set("Failed", error));
   value.Set("progress", 0.0);
-  value.Set("message", error);
+  value.Set("message", message);
   return value;
 }
 

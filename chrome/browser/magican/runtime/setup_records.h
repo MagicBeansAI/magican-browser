@@ -66,6 +66,20 @@ InstallManifest NativeInstallManifest(std::string installed_at,
                                       const PreExistingState& pre_existing,
                                       const base::FilePath& runtime_root);
 
+// The managed container's manifest (setup.rs:1210-1252): the runtime by
+// name, Homebrew as installed by setup when it was missing before and
+// `homebrew_available` now, and the runtime as "none" when it was there
+// before, else "apple-container" or "colima+docker". launch_agent stays
+// false: the browser never applies launch_at_login (C1 Q3), where Tauri
+// records the config's value.
+InstallManifest ContainerInstallManifest(std::string installed_at,
+                                         std::string_view runtime_name,
+                                         std::string image,
+                                         std::string name,
+                                         const PreExistingState& pre_existing,
+                                         bool homebrew_available,
+                                         const base::FilePath& data_dir);
+
 // timestamp_iso8601 (setup.rs:1365-1380): `date -u +%Y-%m-%dT%H:%M:%SZ`.
 std::string Iso8601(base::Time time);
 

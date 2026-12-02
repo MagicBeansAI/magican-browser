@@ -13,6 +13,7 @@
 #include "base/files/file_util.h"
 #include "base/files/scoped_temp_dir.h"
 #include "base/json/json_reader.h"
+#include "base/json/json_writer.h"
 #include "base/time/time.h"
 #include "base/values.h"
 #include "chrome/browser/magican/runtime/runtime_status.h"
@@ -47,6 +48,38 @@ base::DictValue Dict(std::string_view json) {
   std::optional<base::DictValue> dict = base::JSONReader::ReadDict(json);
   EXPECT_TRUE(dict.has_value()) << json;
   return dict ? std::move(*dict) : base::DictValue();
+}
+
+// P2-02 slice 4b (setup.rs:1210-1252).
+TEST(MagicanSetupRecords, ContainerManifestRecordsWhatSetupInstalled) {
+  const InstallManifest docker = ContainerInstallManifest(
+      "2026-12-02T03:04:05Z", "Docker", "img:1", "magician",
+      PreExistingState{false, false, false, false},
+      /*homebrew_available=*/true, base::FilePath("/Users/a/Notes"));
+  const base::DictValue value = InstallManifestValue(docker);
+  EXPECT_EQ(*value.FindString("runtime"), "Docker");
+  EXPECT_TRUE(*value.FindBoolByDottedPath("installed_by_us.homebrew"));
+  EXPECT_EQ(*value.FindStringByDottedPath("installed_by_us.container_runtime"),
+            "colima+docker");
+  EXPECT_EQ(*value.FindStringByDottedPath("installed_by_us.container_image"),
+            "img:1");
+  EXPECT_EQ(*value.FindStringByDottedPath("installed_by_us.container_name"),
+            "magician");
+  EXPECT_FALSE(*value.FindBoolByDottedPath("installed_by_us.launch_agent"));
+  EXPECT_EQ(*value.FindStringByDottedPath("installed_by_us.native_prefix"), "");
+  EXPECT_EQ((*value.FindList("data_dirs"))[0].GetString(), "/Users/a/Notes");
+  // Not the native install, so get_status keeps the container placement.
+  EXPECT_FALSE(ManifestNamesNativeRuntime(
+      base::WriteJson(value).value_or(std::string())));
+
+  const InstallManifest apple = ContainerInstallManifest(
+      "t", "Apple Container", "i", "n",
+      PreExistingState{true, false, true, true}, true, base::FilePath("/d"));
+  EXPECT_FALSE(apple.installed_by_us.homebrew);
+  EXPECT_EQ(apple.installed_by_us.container_runtime, "apple-container");
+  const InstallManifest present = ContainerInstallManifest(
+      "t", "Docker", "i", "n", PreExistingState(), false, base::FilePath("/d"));
+  EXPECT_EQ(present.installed_by_us.container_runtime, "none");
 }
 
 TEST(MagicanSetupRecords, NativeManifestIsWhatInstalledByDesktopReads) {

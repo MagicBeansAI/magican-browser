@@ -917,6 +917,17 @@ void RuntimeLifecycleService::OnApproveStarted(Factory factory,
                   Reply(base::unexpected(std::move(*start.error))));
     return;
   }
+  if (start.container) {
+    // execute_setup waits for the engine only (setup.rs:1191-1208).
+    const GURL container_engine = start.container->engine_health_url;
+    WaitForHealth(
+        std::move(factory), container_engine, kNativeHealthTimeout,
+        SetupHealthWait::Mode::kLocal,
+        base::BindOnce(&RuntimeLifecycleService::OnContainerHealth,
+                       weak_factory_.GetWeakPtr(), std::move(emit),
+                       std::move(callback), std::move(*start.container)));
+    return;
+  }
   const GURL engine = start.install.engine_health_url;
   WaitForHealth(
       factory, engine, kNativeHealthTimeout, SetupHealthWait::Mode::kLocal,
@@ -959,6 +970,25 @@ void RuntimeLifecycleService::OnNativeMagicutorHealth(SetupEmitter emit,
     return;
   }
   PostSetupStep(base::BindOnce(&FinishNativeSetup, std::move(install),
+                               pre_existing_.value_or(PreExistingState()),
+                               base::BindPostTaskToCurrentDefault(emit)),
+                std::move(callback));
+}
+
+void RuntimeLifecycleService::OnContainerHealth(SetupEmitter emit,
+                                                ReplyCallback callback,
+                                                ContainerInstall install,
+                                                HealthResult health) {
+  DCHECK_CALLED_ON_VALID_SEQUENCE(sequence_checker_);
+  ReleaseHealthWait();
+  if (!health.has_value()) {
+    EmitSetupFailed(emit, health.error(),
+                    base::StrCat({"Health check timed out: ", health.error()}));
+    OnCommandDone(std::move(callback),
+                  Reply(base::unexpected(std::move(health.error()))));
+    return;
+  }
+  PostSetupStep(base::BindOnce(&FinishContainerSetup, std::move(install),
                                pre_existing_.value_or(PreExistingState()),
                                base::BindPostTaskToCurrentDefault(emit)),
                 std::move(callback));
