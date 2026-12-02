@@ -30,26 +30,39 @@ TEST(MagicanCredentialEdge, AcceptsASchemaOneProfileForTheOrigin) {
   EXPECT_EQ(EdgeProfileDeviceId(Notes(), kProfile), "device-1");
 }
 
-TEST(MagicanCredentialEdge, OuterAccessIsBoundToTheExactHttpsOrigin) {
-  auto access = DecodeEdgeOuterAccess(Notes(), kProfile);
-  ASSERT_TRUE(access);
-  EXPECT_EQ(access->client_id, "cf-id");
-  EXPECT_EQ(access->client_secret, "cf-secret");
+TEST(MagicanCredentialEdge, OuterHeadersIsBoundToTheExactHttpsOrigin) {
+  auto headers = DecodeEdgeOuterHeaders(Notes(), kProfile);
+  ASSERT_TRUE(headers);
+  const EdgeOuterHeaders expected = {{"cf-access-client-id", "cf-id"},
+                                     {"cf-access-client-secret", "cf-secret"}};
+  EXPECT_EQ(*headers, expected);
   EXPECT_FALSE(
-      DecodeEdgeOuterAccess(GURL("https://notes.example:8443/"), kProfile));
-  EXPECT_FALSE(DecodeEdgeOuterAccess(GURL("https://other.example/"), kProfile));
-  EXPECT_FALSE(DecodeEdgeOuterAccess(GURL("http://notes.example/"), kProfile));
+      DecodeEdgeOuterHeaders(GURL("https://notes.example:8443/"), kProfile));
+  EXPECT_FALSE(
+      DecodeEdgeOuterHeaders(GURL("https://other.example/"), kProfile));
+  EXPECT_FALSE(DecodeEdgeOuterHeaders(GURL("http://notes.example/"), kProfile));
 }
 
-TEST(MagicanCredentialEdge, AbsentOuterAccessIsValidForAnEnrolledOrigin) {
-  auto access = DecodeEdgeOuterAccess(
+TEST(MagicanCredentialEdge, AbsentOuterHeadersIsValidForAnEnrolledOrigin) {
+  auto headers = DecodeEdgeOuterHeaders(
       Notes(),
       R"({"schema_version":1,"origin":"https://notes.example",)"
       R"("device_id":"device-1","label":"Desk","principal":"user@example.com",)"
       R"("workspace":"notes","token":"edge-token","cloudflare_access":null})");
-  ASSERT_TRUE(access);
-  EXPECT_TRUE(access->client_id.empty());
-  EXPECT_TRUE(access->client_secret.empty());
+  ASSERT_TRUE(headers);
+  EXPECT_TRUE(headers->empty());
+}
+
+TEST(MagicanCredentialEdge, NativeProfileSharesExactOuterOriginCheck) {
+  const auto native = DecodeEdgeProfileForTransport(Notes(), kProfile);
+  ASSERT_TRUE(native);
+  EXPECT_EQ(native->device_id, "device-1");
+  EXPECT_EQ(native->workspace, "notes");
+  EXPECT_EQ(native->outer_headers, *DecodeEdgeOuterHeaders(Notes(), kProfile));
+  EXPECT_FALSE(DecodeEdgeProfileForTransport(
+      GURL("https://notes.example/settings"), kProfile));
+  EXPECT_FALSE(
+      DecodeEdgeProfileForTransport(GURL("http://127.0.0.1:8080/"), kProfile));
 }
 
 TEST(MagicanCredentialEdge, RejectsACorruptOrForeignProfile) {

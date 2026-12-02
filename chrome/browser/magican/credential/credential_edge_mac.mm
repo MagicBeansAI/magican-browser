@@ -162,7 +162,7 @@ class KeychainEdgeCredentialProvider : public EdgeCredentialProvider {
 
 }  // namespace
 
-std::optional<EdgeOuterAccess> ReadEdgeOuterAccess(const GURL& origin) {
+std::optional<EdgeOuterHeaders> ReadEdgeOuterHeaders(const GURL& origin) {
   const auto parsed = ParsedOrigin(origin);
   if (!parsed || parsed->scheme != "https") {
     return std::nullopt;
@@ -175,9 +175,9 @@ std::optional<EdgeOuterAccess> ReadEdgeOuterAccess(const GURL& origin) {
   if (!item || !*item) {
     return std::nullopt;
   }
-  auto access = DecodeEdgeOuterAccess(origin, **item);
+  auto headers = DecodeEdgeOuterHeaders(origin, **item);
   Wipe(&**item);
-  return access;
+  return headers;
 }
 
 std::unique_ptr<EdgeCredentialProvider> CreateEdgeCredentialProvider() {

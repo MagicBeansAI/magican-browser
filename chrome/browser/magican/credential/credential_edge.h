@@ -8,6 +8,8 @@
 #include <optional>
 #include <string>
 #include <string_view>
+#include <utility>
+#include <vector>
 
 #include "base/functional/callback.h"
 #include "url/gurl.h"
@@ -47,16 +49,24 @@ std::optional<std::string> AcceptedEdgeProfile(const GURL& origin,
 std::optional<std::string> EdgeProfileDeviceId(const GURL& origin,
                                                std::string_view encoded);
 
-// The two optional Cloudflare access headers from an already-authorized
-// profile. An absent profile or an origin mismatch returns nullopt. An
-// unprotected origin with an enrolled profile yields empty fields.
-struct EdgeOuterAccess {
-  std::string client_id;
-  std::string client_secret;
+// Outer gateway headers are bound to the authenticated HTTPS pairing.
+// Legacy on-disk provider credentials are translated at this boundary.
+using EdgeOuterHeaders = std::vector<std::pair<std::string, std::string>>;
+
+struct EdgeProfileForTransport {
+  std::string device_id;
+  std::string workspace;
+  std::string bearer;
+  EdgeOuterHeaders outer_headers;
 };
-std::optional<EdgeOuterAccess> DecodeEdgeOuterAccess(const GURL& origin,
-                                                     std::string_view encoded);
-std::optional<EdgeOuterAccess> ReadEdgeOuterAccess(const GURL& origin);
+
+std::optional<EdgeProfileForTransport> DecodeEdgeProfileForTransport(
+    const GURL& origin,
+    std::string_view encoded);
+std::optional<EdgeOuterHeaders> DecodeEdgeOuterHeaders(
+    const GURL& origin,
+    std::string_view encoded);
+std::optional<EdgeOuterHeaders> ReadEdgeOuterHeaders(const GURL& origin);
 
 }  // namespace magican::credential
 

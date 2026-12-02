@@ -216,9 +216,10 @@ std::optional<credential::EngineSessionTag> ReadBrowserEngineSession(
   return credential::ReadEngineSessionTag(origin);
 }
 
-void WipeOuterAccess(credential::EdgeOuterAccess& access) {
-  std::ranges::fill(base::span(access.client_id), '\0');
-  std::ranges::fill(base::span(access.client_secret), '\0');
+void WipeOuterHeaders(credential::EdgeOuterHeaders& headers) {
+  for (auto& header : headers) {
+    std::ranges::fill(base::span(header.second), '\0');
+  }
 }
 
 // This wrapper sits below the credential broker's existing method, URL,
@@ -232,11 +233,11 @@ class RemoteSettingsTransport final : public credential::FetchTransport {
     if (!session_) {
       return false;
     }
-    auto access = credential::ReadEdgeOuterAccess(origin_);
-    if (access) {
-      WipeOuterAccess(*access);
+    auto outer_headers = credential::ReadEdgeOuterHeaders(origin_);
+    if (outer_headers) {
+      WipeOuterHeaders(*outer_headers);
     }
-    return access.has_value();
+    return outer_headers.has_value();
   }
 
   base::expected<credential::InboundHttp, std::string> Send(
@@ -254,20 +255,25 @@ class RemoteSettingsTransport final : public credential::FetchTransport {
         (!health && !has_engine_bearer)) {
       return base::unexpected(std::string(kRemoteUnavailable));
     }
-    auto access = credential::ReadEdgeOuterAccess(origin_);
-    if (!access) {
+    auto outer_headers = credential::ReadEdgeOuterHeaders(origin_);
+    if (!outer_headers) {
       return base::unexpected(std::string(kRemoteUnavailable));
     }
     if (ReadBrowserEngineSession(origin_) != session_) {
-      WipeOuterAccess(*access);
+      WipeOuterHeaders(*outer_headers);
       return base::unexpected(std::string(kRemoteUnavailable));
     }
+    for (const auto& outer : *outer_headers) {
+      if (std::ranges::any_of(request.headers, [&outer](const auto& header) {
+            return base::EqualsCaseInsensitiveASCII(outer.first, header.first);
+          })) {
+        WipeOuterHeaders(*outer_headers);
+        return base::unexpected(std::string(kRemoteUnavailable));
+      }
+    }
     credential::OutboundHttp outbound = request;
-    if (!access->client_id.empty()) {
-      outbound.headers.emplace_back("cf-access-client-id",
-                                    std::move(access->client_id));
-      outbound.headers.emplace_back("cf-access-client-secret",
-                                    std::move(access->client_secret));
+    for (auto& header : *outer_headers) {
+      outbound.headers.push_back(std::move(header));
     }
     auto response = transport_->Send(outbound);
     for (auto& header : outbound.headers) {

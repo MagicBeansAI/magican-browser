@@ -94,6 +94,24 @@ std::optional<base::DictValue> ValidatedProfileFields(
   return fields;
 }
 
+// Translate the existing Keychain schema here. The wire schema for new
+// reach credentials is separate from this storage compatibility path.
+EdgeOuterHeaders TakeOuterHeaders(base::DictValue& fields) {
+  EdgeOuterHeaders result;
+  if (auto* access = fields.FindDict("cloudflare_access")) {
+    result.emplace_back("cf-access-client-id",
+                        std::move(*access->FindString("client_id")));
+    result.emplace_back("cf-access-client-secret",
+                        std::move(*access->FindString("client_secret")));
+  }
+  return result;
+}
+
+bool IsCanonicalHttps(const GURL& origin) {
+  return origin.SchemeIs("https") &&
+         origin == url::Origin::Create(origin).GetURL();
+}
+
 }  // namespace
 
 std::optional<std::string> AcceptedEdgeProfile(const GURL& origin,
@@ -116,23 +134,32 @@ std::optional<std::string> EdgeProfileDeviceId(const GURL& origin,
   return *device;
 }
 
-std::optional<EdgeOuterAccess> DecodeEdgeOuterAccess(const GURL& origin,
-                                                     std::string_view encoded) {
-  if (origin != url::Origin::Create(origin).GetURL() ||
-      !origin.SchemeIs("https")) {
+std::optional<EdgeProfileForTransport> DecodeEdgeProfileForTransport(
+    const GURL& origin,
+    std::string_view encoded) {
+  auto fields = IsCanonicalHttps(origin)
+                    ? ValidatedProfileFields(origin, encoded)
+                    : std::nullopt;
+  if (!fields) {
     return std::nullopt;
   }
-  auto fields = ValidatedProfileFields(origin, encoded);
+  return EdgeProfileForTransport{std::move(*fields->FindString("device_id")),
+                                 std::move(*fields->FindString("workspace")),
+                                 std::move(*fields->FindString("token")),
+                                 TakeOuterHeaders(*fields)};
+}
+
+std::optional<EdgeOuterHeaders> DecodeEdgeOuterHeaders(
+    const GURL& origin,
+    std::string_view encoded) {
+  auto fields = IsCanonicalHttps(origin)
+                    ? ValidatedProfileFields(origin, encoded)
+                    : std::nullopt;
   if (!fields) {
     return std::nullopt;
   }
   std::ranges::fill(base::span(*fields->FindString("token")), '\0');
-  EdgeOuterAccess result;
-  if (auto* access = fields->FindDict("cloudflare_access")) {
-    result.client_id = std::move(*access->FindString("client_id"));
-    result.client_secret = std::move(*access->FindString("client_secret"));
-  }
-  return result;
+  return TakeOuterHeaders(*fields);
 }
 
 }  // namespace magican::credential

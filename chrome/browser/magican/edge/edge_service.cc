@@ -8,20 +8,20 @@
 #include <string_view>
 #include <utility>
 
+#include "base/containers/span.h"
 #include "base/functional/bind.h"
-#include "base/json/json_reader.h"
 #include "base/logging.h"
 #include "base/strings/strcat.h"
 #include "base/task/sequenced_task_runner.h"
 #include "base/task/thread_pool.h"
 #include "base/uuid.h"
+#include "chrome/browser/magican/credential/credential_edge.h"
 #include "chrome/browser/profiles/profile.h"
 #include "chrome/common/pref_names.h"
 #include "components/prefs/pref_service.h"
 #include "components/prefs/scoped_user_pref_update.h"
 #include "components/version_info/version_info.h"
 #include "content/public/browser/storage_partition.h"
-#include "net/http/http_util.h"
 #include "net/traffic_annotation/network_traffic_annotation.h"
 #include "services/network/public/cpp/simple_url_loader.h"
 #include "url/origin.h"
@@ -30,7 +30,6 @@
 namespace magican::edge {
 namespace {
 
-constexpr size_t kMaxProfileBytes = 32 * 1024;
 constexpr auto kHandshakeTimeout = base::Seconds(20);
 constexpr auto kOwnershipRetryDelay = base::Seconds(10);
 constexpr auto kMaxBackoff = base::Seconds(60);
@@ -50,11 +49,6 @@ constexpr net::NetworkTrafficAnnotationTag kEdgeTraffic =
         setting: "Enabled by enrollment and operator-owned cutover."
         policy_exception_justification: "User-managed private server."
       })");
-
-bool ValidHeaderValue(const std::string* value, size_t max_length) {
-  return value && !value->empty() && value->size() <= max_length &&
-         net::HttpUtil::IsValidHeaderValue(*value);
-}
 
 int64_t UnixMillis() {
   return base::Time::Now().InMillisecondsSinceUnixEpoch();
@@ -129,42 +123,16 @@ void EdgeService::AcquireOwnership() {
 std::optional<EdgeService::Profile> EdgeService::ReadProfile(
     const GURL& origin,
     std::optional<std::string> encoded) {
-  if (!encoded || encoded->size() > kMaxProfileBytes) {
+  if (!encoded) {
     return std::nullopt;
   }
-  auto fields = base::JSONReader::ReadDict(*encoded, base::JSON_PARSE_RFC);
-  if (!fields || fields->FindInt("schema_version") != 1) {
+  auto profile = credential::DecodeEdgeProfileForTransport(origin, *encoded);
+  std::ranges::fill(base::span(*encoded), '\0');
+  if (!profile) {
     return std::nullopt;
   }
-  const std::string* stored_origin = fields->FindString("origin");
-  const std::string* device = fields->FindString("device_id");
-  const std::string* workspace = fields->FindString("workspace");
-  const std::string* bearer = fields->FindString("token");
-  const std::string* principal = fields->FindString("principal");
-  const std::string* label = fields->FindString("label");
-  if (!stored_origin ||
-      *stored_origin != url::Origin::Create(origin).Serialize() ||
-      !ValidHeaderValue(device, 160) || !workspace || workspace->empty() ||
-      workspace->size() > 160 || !ValidHeaderValue(bearer, 4096) ||
-      !principal || principal->empty() || !label || label->empty()) {
-    return std::nullopt;
-  }
-  Profile profile{*device, *workspace, *bearer, {}, {}};
-  if (const auto* outer = fields->Find("cloudflare_access");
-      outer && !outer->is_none()) {
-    const auto* access = outer->GetIfDict();
-    if (!access) {
-      return std::nullopt;
-    }
-    const std::string* id = access->FindString("client_id");
-    const std::string* secret = access->FindString("client_secret");
-    if (!ValidHeaderValue(id, 4096) || !ValidHeaderValue(secret, 4096)) {
-      return std::nullopt;
-    }
-    profile.access_id = *id;
-    profile.access_secret = *secret;
-  }
-  return profile;
+  return Profile{std::move(profile->device_id), std::move(profile->workspace),
+                 std::move(profile->bearer), std::move(profile->outer_headers)};
 }
 
 void EdgeService::OnOwnership(uint64_t revision, EdgeOwnershipAttempt attempt) {
@@ -475,11 +443,10 @@ std::vector<network::mojom::HttpHeaderPtr> EdgeService::GetAdditionalHeaders() {
                                                     profile_->device_id));
   headers.push_back(network::mojom::HttpHeader::New(
       "x-magician-app-version", std::string(version_info::GetVersionNumber())));
-  if (!profile_->access_id.empty()) {
-    headers.push_back(network::mojom::HttpHeader::New("cf-access-client-id",
-                                                      profile_->access_id));
-    headers.push_back(network::mojom::HttpHeader::New("cf-access-client-secret",
-                                                      profile_->access_secret));
+  if (IsRemoteEdgeOrigin(configuration_->origin)) {
+    for (const auto& [name, value] : profile_->outer_headers) {
+      headers.push_back(network::mojom::HttpHeader::New(name, value));
+    }
   }
   return headers;
 }

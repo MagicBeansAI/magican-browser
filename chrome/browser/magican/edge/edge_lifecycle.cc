@@ -275,10 +275,10 @@ void EdgeService::OnRevocationBearer(uint64_t revision,
   request->load_flags = net::LOAD_DISABLE_CACHE;
   request->headers.SetHeader("Authorization",
                              base::StrCat({"Bearer ", *bearer}));
-  if (!profile_->access_id.empty()) {
-    request->headers.SetHeader("CF-Access-Client-Id", profile_->access_id);
-    request->headers.SetHeader("CF-Access-Client-Secret",
-                               profile_->access_secret);
+  if (IsRemoteEdgeOrigin(configuration_->origin)) {
+    for (const auto& [name, value] : profile_->outer_headers) {
+      request->headers.SetHeader(name, value);
+    }
   }
   revocation_request_ =
       network::SimpleURLLoader::Create(std::move(request), kRevokeTraffic);
