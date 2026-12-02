@@ -986,99 +986,6 @@ void BrowserAutomationHost::ReleaseLaneSurface(
   surfaces_.erase(lane);
 }
 
-void BrowserAutomationHost::PrepareLatePopupCleanup(
-    const std::string& lane,
-    base::TimeTicks ended_at,
-    const std::vector<TabKey>& roots) {
-  if (!LatePopupCleanupEnabled()) {
-    return;
-  }
-
-  // A teardown callback can synchronously open a popup. It must already
-  // follow the ended-run rules before the first ordinary tab close.
-  registry_.EndRun(lane);
-  const base::TimeTicks deadline = ended_at + kLatePopupWindow;
-  const base::TimeTicks now = base::TimeTicks::Now();
-  for (auto& [key, watcher] : watchers_) {
-    auto* contents = watcher->web_contents();
-    auto* tab = tabs::TabHandle(key).Get();
-    if (std::ranges::contains(roots, key) && now < deadline && tab &&
-        tab->GetContents() == contents) {
-      if (auto lineage = watcher->LineageFor(lane);
-          lineage && lineage->deadline.is_null()) {
-        lineage->deadline = deadline;
-      }
-    } else {
-      watcher->ForgetLineage(lane);
-    }
-  }
-  std::erase_if(pending_popups_, [&](const auto& popup) {
-    return popup->lane() == lane &&
-           (!popup->lineage() || !popup->lineage()->OpenForCleanup(now));
-  });
-  for (const auto& popup : pending_popups_) {
-    if (popup->lane() == lane) {
-      ScheduleLatePopupClose(*popup);
-    }
-  }
-
-  if (!roots.empty() && now < deadline) {
-    base::SingleThreadTaskRunner::GetCurrentDefault()->PostDelayedTask(
-        FROM_HERE,
-        base::BindOnce(&BrowserAutomationHost::ExpireLatePopups,
-                       weak_factory_.GetWeakPtr()),
-        deadline - now);
-  }
-}
-
-void BrowserAutomationHost::OnLaneRunOpened(const std::string& lane) {
-  if (!LatePopupCleanupEnabled()) {
-    return;
-  }
-  for (auto& entry : watchers_) {
-    entry.second->ForgetLineage(lane);
-  }
-  std::erase_if(pending_popups_,
-                [&](const auto& popup) { return popup->lane() == lane; });
-}
-
-bool BrowserAutomationHost::ShouldTrackBrowser(
-    BrowserWindowInterface* browser) {
-  return browser->GetProfile() == AutomationProfile();
-}
-
-void BrowserAutomationHost::OnTabStripModelChanged(
-    TabStripModel* model,
-    const TabStripModelChange& change,
-    const TabStripSelectionChange& selection) {
-  if (selection.reason & TabStripModelObserver::CHANGE_REASON_USER_GESTURE) {
-    VetoPopupCleanup(selection.new_contents);
-  }
-  if (change.type() == TabStripModelChange::kInserted) {
-    for (const auto& entry : change.GetInsert()->contents) {
-      auto it = FindPendingPopup(entry.contents);
-      if (it != pending_popups_.end()) {
-        ScheduleLatePopupClose(**it);
-      }
-    }
-  } else if (change.type() == TabStripModelChange::kRemoved) {
-    for (const auto& entry : change.GetRemove()->contents) {
-      if (entry.tab_detach_reason ==
-          tabs::TabInterface::DetachReason::kInsertIntoOtherWindow) {
-        VetoPopupCleanup(entry.contents);
-      }
-    }
-  } else if (change.type() == TabStripModelChange::kMoved) {
-    auto it = FindPendingPopup(change.GetMove()->contents);
-    if (it != pending_popups_.end() && (*it)->lineage() &&
-        !(*it)->lineage()->deadline.is_null()) {
-      (*it)->VetoCleanup();
-    }
-  } else if (change.type() == TabStripModelChange::kReplaced) {
-    VetoPopupCleanup(change.GetReplace()->old_contents);
-  }
-}
-
 void BrowserAutomationHost::OnLaneStatusChanged(const LaneStatus& status) {
   RetitleGroup(status.lane);
 }
@@ -1408,6 +1315,99 @@ void BrowserAutomationHost::VetoPopupCleanup(content::WebContents* contents) {
         watcher->second->web_contents() == contents) {
       watcher->second->VetoCleanup();
     }
+  }
+}
+
+void BrowserAutomationHost::PrepareLatePopupCleanup(
+    const std::string& lane,
+    base::TimeTicks ended_at,
+    const std::vector<TabKey>& roots) {
+  if (!LatePopupCleanupEnabled()) {
+    return;
+  }
+
+  // A teardown callback can synchronously open a popup. It must already
+  // follow the ended-run rules before the first ordinary tab close.
+  registry_.EndRun(lane);
+  const base::TimeTicks deadline = ended_at + kLatePopupWindow;
+  const base::TimeTicks now = base::TimeTicks::Now();
+  for (auto& [key, watcher] : watchers_) {
+    auto* contents = watcher->web_contents();
+    auto* tab = tabs::TabHandle(key).Get();
+    if (std::ranges::contains(roots, key) && now < deadline && tab &&
+        tab->GetContents() == contents) {
+      if (auto lineage = watcher->LineageFor(lane);
+          lineage && lineage->deadline.is_null()) {
+        lineage->deadline = deadline;
+      }
+    } else {
+      watcher->ForgetLineage(lane);
+    }
+  }
+  std::erase_if(pending_popups_, [&](const auto& popup) {
+    return popup->lane() == lane &&
+           (!popup->lineage() || !popup->lineage()->OpenForCleanup(now));
+  });
+  for (const auto& popup : pending_popups_) {
+    if (popup->lane() == lane) {
+      ScheduleLatePopupClose(*popup);
+    }
+  }
+
+  if (!roots.empty() && now < deadline) {
+    base::SingleThreadTaskRunner::GetCurrentDefault()->PostDelayedTask(
+        FROM_HERE,
+        base::BindOnce(&BrowserAutomationHost::ExpireLatePopups,
+                       weak_factory_.GetWeakPtr()),
+        deadline - now);
+  }
+}
+
+void BrowserAutomationHost::OnLaneRunOpened(const std::string& lane) {
+  if (!LatePopupCleanupEnabled()) {
+    return;
+  }
+  for (auto& entry : watchers_) {
+    entry.second->ForgetLineage(lane);
+  }
+  std::erase_if(pending_popups_,
+                [&](const auto& popup) { return popup->lane() == lane; });
+}
+
+bool BrowserAutomationHost::ShouldTrackBrowser(
+    BrowserWindowInterface* browser) {
+  return browser->GetProfile() == AutomationProfile();
+}
+
+void BrowserAutomationHost::OnTabStripModelChanged(
+    TabStripModel* model,
+    const TabStripModelChange& change,
+    const TabStripSelectionChange& selection) {
+  if (selection.reason & TabStripModelObserver::CHANGE_REASON_USER_GESTURE) {
+    VetoPopupCleanup(selection.new_contents);
+  }
+  if (change.type() == TabStripModelChange::kInserted) {
+    for (const auto& entry : change.GetInsert()->contents) {
+      auto it = FindPendingPopup(entry.contents);
+      if (it != pending_popups_.end()) {
+        ScheduleLatePopupClose(**it);
+      }
+    }
+  } else if (change.type() == TabStripModelChange::kRemoved) {
+    for (const auto& entry : change.GetRemove()->contents) {
+      if (entry.tab_detach_reason ==
+          tabs::TabInterface::DetachReason::kInsertIntoOtherWindow) {
+        VetoPopupCleanup(entry.contents);
+      }
+    }
+  } else if (change.type() == TabStripModelChange::kMoved) {
+    auto it = FindPendingPopup(change.GetMove()->contents);
+    if (it != pending_popups_.end() && (*it)->lineage() &&
+        !(*it)->lineage()->deadline.is_null()) {
+      (*it)->VetoCleanup();
+    }
+  } else if (change.type() == TabStripModelChange::kReplaced) {
+    VetoPopupCleanup(change.GetReplace()->old_contents);
   }
 }
 
