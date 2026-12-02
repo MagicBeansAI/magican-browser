@@ -593,7 +593,7 @@ void ExternalProtocolHandler::LaunchUrl(
       web_contents->OpenURL(
           content::OpenURLParams(
               GURL(magican::edge::kEdgeSettingsUrl), content::Referrer(),
-              WindowOpenDisposition::NEW_FOREGROUND_TAB,
+              WindowOpenDisposition::kNewForegroundTab,
               ui::PAGE_TRANSITION_AUTO_TOPLEVEL, false),
           {});
     }

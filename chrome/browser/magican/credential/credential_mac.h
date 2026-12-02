@@ -25,6 +25,7 @@ std::unique_ptr<SessionSource> CreateLoginKeychain();
 std::unique_ptr<FetchTransport> CreateUrlSessionTransport();
 // A direct session for a caller that has verified a literal loopback origin.
 std::unique_ptr<FetchTransport> CreateDirectLoopbackUrlSessionTransport();
+std::unique_ptr<FetchTransport> CreateUrlSessionTransport(bool direct);
 std::unique_ptr<TccStatusSource> CreateMacTccStatus();
 
 // Login-keychain generic password. `allow_ui` false must not prompt.
@@ -45,7 +46,8 @@ bool StoreGenericPassword(std::string_view service,
                           bool allow_ui);
 bool DeleteGenericPassword(std::string_view service,
                            std::string_view account,
-                           bool allow_ui);
+                           bool allow_ui,
+                           bool missing_ok = false);
 
 // Concrete Edge credential provider. X1 calls this when it registers
 // EdgeBrowserPlatform. This process does not register one at startup.

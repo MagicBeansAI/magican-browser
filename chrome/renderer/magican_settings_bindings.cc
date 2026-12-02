@@ -60,6 +60,7 @@ constexpr char kCreateBridge[] = R"js(
       desktopConversationSelect: (key, sessionId, change) =>
           invoke('desktopConversationSelect', {key, sessionId, change}),
       credentialFetch: request => invoke('credentialFetch', request),
+      engineSignIn: credentials => invoke('engineSignIn', credentials),
       getSelectedEngineState: () => invoke('getSelectedEngineState', {}),
       getEdgeClientStatus: () => invoke('getEdgeClientStatus', {}),
       enrollEdgeClient: () => invoke('enrollEdgeClient', {}),
@@ -86,11 +87,13 @@ void SettingsBindings::DidCreateScriptContext(v8::Local<v8::Context> context,
   }
   const GURL url(render_frame()->GetWebFrame()->GetDocument().Url());
   const auto path = url.path();
-  const bool server_candidate = url.SchemeIsHTTPOrHTTPS() &&
-                                (path == "/settings" || path == "/settings/" ||
-                                 path == "/hud" || path == "/hud/");
+  const bool server_candidate =
+      url.SchemeIsHTTPOrHTTPS() &&
+      (path == "/settings" || path == "/settings/" || path == "/hud" ||
+       path == "/hud/" || path == "/login" || path == "/login/");
   const bool setup_candidate =
-      url.SchemeIs("chrome") && url.host() == "magican-setup" && path == "/";
+      url.SchemeIs("chrome") && path == "/" &&
+      (url.host() == "magican-setup" || url.host() == "magican-run");
   if (!server_candidate && !setup_candidate) {
     return;
   }

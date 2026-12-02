@@ -23,7 +23,14 @@ inline constexpr char kSettingsHost[] = "magican-settings";
 inline constexpr char kSettingsUrl[] = "chrome://magican-settings/";
 inline constexpr char kSettingsInvokeMessage[] = "magicanInvoke";
 
-enum class SettingsSurface { kThisMac, kServerSettings, kSetup, kHud };
+enum class SettingsSurface {
+  kThisMac,
+  kServerSettings,
+  kLocalLogin,
+  kSetup,
+  kRunSetup,
+  kHud
+};
 
 std::optional<SettingsSurface> GetSettingsSurface(
     content::RenderFrameHost& frame);

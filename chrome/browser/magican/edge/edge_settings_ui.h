@@ -16,7 +16,15 @@ class EdgeSettingsUI : public content::WebUIController {
   ~EdgeSettingsUI() override;
 
  private:
-  enum class Action { kRetry, kEnroll, kConfirm, kCancel, kRevoke };
+  enum class Action {
+    kRetry,
+    kEnroll,
+    kConfirm,
+    kCancel,
+    kRevoke,
+    kIroh,
+    kHttps
+  };
 
   void SendStatus(const base::ListValue&);
   void HandleAction(Action action, const base::ListValue&);

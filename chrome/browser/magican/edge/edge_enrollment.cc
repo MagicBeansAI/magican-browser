@@ -12,6 +12,7 @@
 #include "base/strings/escape.h"
 #include "base/strings/strcat.h"
 #include "base/values.h"
+#include "chrome/browser/magican/credential/credential_edge.h"
 #include "net/base/url_util.h"
 #include "url/origin.h"
 #include "url/url_constants.h"
@@ -139,6 +140,13 @@ std::optional<std::string> DecodeEnrolledProfile(const GURL& origin,
     outer.Set("client_id", *fields->FindString("client_id"));
     outer.Set("client_secret", *fields->FindString("client_secret"));
     profile.Set("cloudflare_access", std::move(outer));
+  }
+  if (const auto* gateway = body->Find("outer_gateway_headers")) {
+    const auto* fields = gateway->GetIfDict();
+    if (!fields || !credential::DecodeEdgeGateway(origin, *fields)) {
+      return std::nullopt;
+    }
+    profile.Set("outer_gateway_headers", fields->Clone());
   }
   return base::WriteJson(profile);
 }

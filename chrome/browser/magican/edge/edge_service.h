@@ -24,6 +24,7 @@
 #include "chrome/browser/magican/edge/edge_browser_control.h"
 #include "chrome/browser/magican/edge/edge_enrollment.h"
 #include "chrome/browser/magican/edge/edge_host.h"
+#include "chrome/browser/magican/edge/edge_pipe.h"
 #include "chrome/browser/magican/edge/edge_protocol.h"
 #include "components/streaming_client/streaming_websocket_client.h"
 
@@ -32,6 +33,9 @@ class Profile;
 
 namespace network {
 class SimpleURLLoader;
+namespace mojom {
+class URLLoaderFactory;
+}
 }
 
 namespace magican::edge {
@@ -71,6 +75,7 @@ struct EdgeConfiguration {
   bool engine_session_active;
   std::vector<std::string> cua_operations;
   bool messages_available;
+  scoped_refptr<iroh::VerifiedPipeLease> pipe_lease;
 
   bool operator==(const EdgeConfiguration&) const = default;
 };
@@ -81,11 +86,18 @@ struct EdgeConfiguration {
 class EdgeService final
     : private streaming_client::StreamingWebSocketClient::Delegate {
  public:
+  using PipeOpener =
+      base::RepeatingCallback<base::expected<void, iroh::PipeReachError>(
+          const base::DictValue&,
+          const iroh::PipePairingPin&)>;
+
   // Without `browser_environment` the service never offers browser.control.
   EdgeService(EdgeCredentialReader& credentials,
               network::NetworkContextGetter context,
               scoped_refptr<network::SharedURLLoaderFactory> host_factory,
               PrefService* prefs = nullptr,
+              ::Profile* browser_profile = nullptr,
+              PipeOpener pipe_opener = {},
               std::unique_ptr<EdgeBrowserControl::Environment>
                   browser_environment = nullptr);
   ~EdgeService() override;
@@ -104,21 +116,32 @@ class EdgeService final
     std::string device_id;
     bool remote_browser_control_allowed = false;
     bool connected = false;
+    bool iroh_selected = false;
+    bool lan_advertised = false;
+    bool https_advertised = false;
+    bool peer_advertised = false;
     bool confirmation_pending = false;
     bool working = false;
     std::string_view message;
   };
 
   Status GetStatus() const;
+  void RefreshRouteAdvertisement();
   bool StageEnrollment(EnrollmentTicket ticket);
   void ConfirmEnrollment();
   void CancelEnrollment();
   void RetryCredentials();
+  void SelectIrohTransport();
+  void SelectHttpsTransport();
+  void ReportIrohRouteUnavailable();
+  std::optional<GURL> EffectiveEngineBaseUrl() const;
   void RevokeEnrollment();
   GURL GetEnrollmentSettingsUrl() const;
 
  private:
   friend struct EdgeServiceTestPeer;
+
+  struct PipeNetwork;
 
   struct Profile {
     std::string device_id;
@@ -155,6 +178,31 @@ class EdgeService final
                                scoped_refptr<OwnershipLease> lease,
                                bool removed);
   void StoreEnrollment(std::string encoded);
+  EdgePairingKey PairingKey() const;
+  void ClearRouteAdvertisement();
+  void OnRouteAdvertisement(uint64_t revision,
+                            std::optional<std::string> response);
+  void NoteRouteAdvertisement(const std::string& response);
+  void RestorePipeSelection();
+  void OpenSelectedPipe();
+  void OnHttpsReach(uint64_t revision, std::optional<std::string> response);
+  void RefreshReachOverPipe(network::mojom::URLLoaderFactory* factory);
+  void OnPipeReach(uint64_t revision,
+                   uint64_t generation,
+                   std::optional<std::string> response);
+  bool ApplyReachRefresh(const std::string& response);
+  void RetirePipeSelection();
+  const iroh::VerifiedPipeLease* CurrentPipeLease() const;
+  void OnIrohIdentity(uint64_t revision,
+                      std::string peer_key,
+                      std::string error);
+  void OnIrohDiscovery(uint64_t revision,
+                       std::string peer_key,
+                       std::optional<std::string> response);
+  void OnIrohBinding(uint64_t revision,
+                     iroh::PipeTarget target,
+                     std::optional<std::string> response);
+  void FailIrohSetup();
 
   void AcquireOwnership();
   void OnOwnership(uint64_t revision, EdgeOwnershipAttempt attempt);
@@ -197,6 +245,8 @@ class EdgeService final
   const network::NetworkContextGetter context_;
   const scoped_refptr<network::SharedURLLoaderFactory> host_factory_;
   const raw_ptr<PrefService> prefs_;
+  const raw_ptr<::Profile> browser_profile_;
+  const PipeOpener pipe_opener_;
   // Gap 5. Null without a browser environment.
   std::unique_ptr<EdgeBrowserControl> browser_control_;
   std::optional<EdgeConfiguration> configuration_;
@@ -205,6 +255,14 @@ class EdgeService final
   std::optional<EnrollmentTicket> pending_enrollment_;
   std::unique_ptr<network::SimpleURLLoader> enrollment_exchange_;
   std::unique_ptr<network::SimpleURLLoader> revocation_request_;
+  std::unique_ptr<network::SimpleURLLoader> iroh_setup_request_;
+  std::unique_ptr<network::SimpleURLLoader> https_reach_request_;
+  std::unique_ptr<network::SimpleURLLoader> pipe_reach_request_;
+  std::unique_ptr<network::SimpleURLLoader> route_advertisement_request_;
+  std::optional<EdgeRouteAdvertisement> route_advertisement_;
+  std::string route_server_id_;
+  base::TimeTicks next_route_refresh_;
+  base::TimeTicks route_advertisement_expiry_;
   std::optional<std::string> enrollment_to_save_;
   bool credential_operation_pending_ = false;
   std::string_view status_message_;
@@ -215,14 +273,22 @@ class EdgeService final
   uint64_t attempt_ = 0;
   bool ownership_pending_ = false;
   bool closing_ = false;
+  bool iroh_selected_ = false;
+  bool iroh_pin_changed_ = false;
+  bool pipe_open_pending_ = false;
+  bool refresh_reach_over_pipe_ = false;
+  std::optional<iroh::PipeTarget> iroh_target_;
+  std::unique_ptr<PipeNetwork> pipe_network_;
   std::optional<Session> session_;
   std::unique_ptr<streaming_client::StreamingWebSocketClient> socket_;
   std::map<std::string, Call> calls_;
   base::OneShotTimer ownership_retry_;
   base::OneShotTimer reconnect_;
+  base::OneShotTimer pipe_retry_;
   base::OneShotTimer handshake_timeout_;
   base::RepeatingTimer heartbeat_;
   base::TimeDelta backoff_ = base::Seconds(2);
+  base::TimeDelta pipe_backoff_ = base::Seconds(2);
   base::WeakPtrFactory<EdgeService> weak_factory_{this};
 };
 

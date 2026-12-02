@@ -243,8 +243,8 @@ base::expected<base::DictValue, std::string> ParseStored(
 
 bool IsNamedKeychainService(std::string_view service) {
   return service == kEngineSessionService || service == kSetupAdminService ||
-         service == kEdgeService || service == kMacosIdentityService ||
-         service == kAndroidOwnerService;
+         service == kEdgeService || service == kEdgeGatewayService ||
+         service == kMacosIdentityService || service == kAndroidOwnerService;
 }
 
 bool IsKeychainAccount(std::string_view account) {

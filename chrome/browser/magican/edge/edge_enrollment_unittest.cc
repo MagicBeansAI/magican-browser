@@ -68,5 +68,21 @@ TEST(EdgeEnrollmentTest, DoesNotAcceptAnotherDeviceOrMobileCredential) {
       R"({"device_id":"desktop-a","client_kind":"ios","token":"fixture"})"));
 }
 
+TEST(EdgeEnrollmentTest, ImportsOnlyAnOriginBoundGatewayObject) {
+  constexpr char response[] =
+      R"({"device_id":"desktop-a","client_kind":"desktop","token":"fixture",)"
+      R"("label":"Browser","workspace":"default","principal":"owner",)"
+      R"("outer_gateway_headers":{"origin":"https://engine.example",)"
+      R"("revision":"first","headers":[]}})";
+  auto profile = DecodeEnrolledProfile(GURL("https://engine.example/"),
+                                       "desktop-a", response);
+  ASSERT_TRUE(profile);
+  auto fields = base::JSONReader::ReadDict(*profile, base::JSON_PARSE_RFC);
+  ASSERT_TRUE(fields);
+  EXPECT_TRUE(fields->FindDict("outer_gateway_headers"));
+  EXPECT_FALSE(DecodeEnrolledProfile(GURL("https://other.example/"),
+                                     "desktop-a", response));
+}
+
 }  // namespace
 }  // namespace magican::edge

@@ -176,6 +176,9 @@ class EdgeBrowser final : public ProfileManagerObserver,
     pipe_lease_ = std::move(lease);
     if (!terminating_) {
       Configure();
+      if (!pipe_lease_ && service_) {
+        service_->ReportIrohRouteUnavailable();
+      }
     }
   }
 
@@ -197,7 +200,11 @@ class EdgeBrowser final : public ProfileManagerObserver,
     if (!service_) {
       return;
     }
-    service_->Configure(platform_->GetEdgeConfiguration(*profile_));
+    auto config = platform_->GetEdgeConfiguration(*profile_);
+    if (config) {
+      config->pipe_lease = PipeLease(*profile_);
+    }
+    service_->Configure(std::move(config));
     ApplyPendingTicket();
   }
 
@@ -312,7 +319,20 @@ scoped_refptr<iroh::VerifiedPipeLease> GetSelectedIrohPipeLease(
 
 base::DictValue GetPublicEdgeStatus(Profile& profile) {
   auto* service = GetEdgeSettingsService(profile);
+  if (service) {
+    service->RefreshRouteAdvertisement();
+  }
   const auto status = service ? service->GetStatus() : EdgeService::Status{};
+  base::ListValue advertised_routes;
+  if (status.lan_advertised) {
+    advertised_routes.Append("lan");
+  }
+  if (status.https_advertised) {
+    advertised_routes.Append("https");
+  }
+  if (status.peer_advertised) {
+    advertised_routes.Append("peer");
+  }
   const bool browser_selected = BrowserState().BrowserSelected();
   return base::DictValue()
       .Set("ok", true)
@@ -322,6 +342,8 @@ base::DictValue GetPublicEdgeStatus(Profile& profile) {
       .Set("enrolled", status.enrolled)
       .Set("remoteBrowserControlAllowed", status.remote_browser_control_allowed)
       .Set("connected", status.connected)
+      .Set("irohSelected", status.iroh_selected)
+      .Set("advertisedRoutes", std::move(advertised_routes))
       .Set("pending", status.confirmation_pending)
       .Set("working", status.working)
       .Set("message", browser_selected && !service

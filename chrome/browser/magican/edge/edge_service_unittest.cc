@@ -168,6 +168,7 @@ class EdgeServiceOwnershipTest : public testing::Test {
     ASSERT_TRUE(base::SetPosixFilePermissions(marker_, 0600));
     prefs_.registry()->RegisterDictionaryPref(
         prefs::kMagicanEdgeBrowserControl);
+    prefs_.registry()->RegisterDictionaryPref(prefs::kMagicanEdgeIrohSelection);
   }
 
   EdgeConfiguration Configuration(uint64_t revision) const {
@@ -297,7 +298,8 @@ TEST_F(EdgeServiceOwnershipTest, BrowserControlIsOfferedOnlyWhenReadyAndFenced) 
       credentials_,
       base::BindRepeating(
           []() -> network::mojom::NetworkContext* { return nullptr; }),
-      nullptr, &prefs_, std::make_unique<FakeBrowserEnvironment>(&control));
+      nullptr, &prefs_, nullptr, EdgeService::PipeOpener(),
+      std::make_unique<FakeBrowserEnvironment>(&control));
   service.Configure(Configuration(1));
   tasks_.RunUntilIdle();
   ASSERT_TRUE(service.GetStatus().enrolled);
@@ -340,6 +342,30 @@ TEST_F(EdgeServiceOwnershipTest, BrowserControlIsOfferedOnlyWhenReadyAndFenced) 
   const std::optional<uint64_t> third = EdgeServiceTestPeer::Offered(service);
   ASSERT_TRUE(third);
   EXPECT_GT(*third, *second);
+}
+
+TEST_F(EdgeServiceOwnershipTest, PairedIrohSelectionWaitsForLiveLease) {
+  credentials_.profile_json = R"({
+    "schema_version": 1, "origin": "https://engine.example",
+    "device_id": "device-one", "workspace": "desk", "token": "credential",
+    "principal": "owner", "label": "Magican"
+  })";
+  const GURL origin("https://engine.example/");
+  // A stale selection for the correct profile must not fall back to HTTPS.
+  prefs_.SetDict(prefs::kMagicanEdgeIrohSelection,
+                 base::DictValue().Set(origin.spec(), base::DictValue()));
+  service_.Configure(Configuration(1));
+  tasks_.RunUntilIdle();
+  EXPECT_TRUE(service_.GetStatus().enrolled);
+  EXPECT_TRUE(service_.GetStatus().iroh_selected);
+  EXPECT_FALSE(service_.EffectiveEngineBaseUrl());
+  EXPECT_EQ(service_.GetStatus().origin, origin);
+  EXPECT_EQ(1, credentials_.background_reads);
+
+  service_.SelectHttpsTransport();
+  EXPECT_FALSE(service_.GetStatus().iroh_selected);
+  EXPECT_EQ(service_.EffectiveEngineBaseUrl(), origin);
+  EXPECT_EQ(1, credentials_.background_reads);
 }
 
 }  // namespace

@@ -18,14 +18,23 @@
 #include "base/task/thread_pool.h"
 #include "base/uuid.h"
 #include "chrome/browser/magican/credential/credential_edge.h"
+#include "chrome/browser/magican/edge/edge_browser.h"
 #include "chrome/browser/profiles/profile.h"
 #include "chrome/common/pref_names.h"
 #include "components/prefs/pref_service.h"
 #include "components/prefs/scoped_user_pref_update.h"
 #include "components/version_info/version_info.h"
+#include "content/public/browser/network_service_instance.h"
 #include "content/public/browser/storage_partition.h"
+#include "mojo/public/cpp/bindings/remote.h"
+#include "net/proxy_resolution/proxy_config_with_annotation.h"
 #include "net/traffic_annotation/network_traffic_annotation.h"
+#include "services/cert_verifier/public/mojom/cert_verifier_service_factory.mojom.h"
+#include "services/network/public/cpp/originating_process_id.h"
 #include "services/network/public/cpp/simple_url_loader.h"
+#include "services/network/public/mojom/network_context.mojom.h"
+#include "services/network/public/mojom/network_service.mojom.h"
+#include "services/network/public/mojom/url_loader_factory.mojom.h"
 #include "url/origin.h"
 #include "url/url_constants.h"
 
@@ -58,16 +67,69 @@ int64_t UnixMillis() {
 
 }  // namespace
 
+struct EdgeService::PipeNetwork {
+  explicit PipeNetwork(scoped_refptr<iroh::VerifiedPipeLease> live_lease)
+      : lease(std::move(live_lease)) {
+    auto params = network::mojom::NetworkContextParams::New();
+    params->http_cache_enabled = false;
+    params->enable_referrers = false;
+    params->initial_proxy_config =
+        net::ProxyConfigWithAnnotation::CreateDirect();
+    params->cert_verifier_params = content::GetCertVerifierParams(
+        cert_verifier::mojom::CertVerifierCreationParams::New());
+    content::GetNetworkService()->CreateNetworkContext(
+        context.BindNewPipeAndPassReceiver(), std::move(params));
+  }
+
+  network::mojom::URLLoaderFactory* GetLoaderFactory() {
+    if (!loader_factory.is_bound()) {
+      auto params = network::mojom::URLLoaderFactoryParams::New();
+      params->process_id = network::OriginatingProcessId::browser();
+      context->CreateURLLoaderFactory(
+          loader_factory.BindNewPipeAndPassReceiver(), std::move(params));
+    }
+    return loader_factory.get();
+  }
+
+  static void Drain(std::unique_ptr<PipeNetwork> retired) {
+    if (!retired || !retired->context.is_connected()) {
+      return;
+    }
+    // Keep the non-accepting port reservation through network teardown. The
+    // response or a dropped Mojo pipe destroys this callback and its owner.
+    auto* context = retired->context.get();
+    context->CloseAllConnections(base::BindOnce(
+        [](std::unique_ptr<PipeNetwork>) {}, std::move(retired)));
+  }
+
+  const scoped_refptr<iroh::VerifiedPipeLease> lease;
+  mojo::Remote<network::mojom::NetworkContext> context;
+  mojo::Remote<network::mojom::URLLoaderFactory> loader_factory;
+};
+
 EdgeService::EdgeService(
     EdgeCredentialReader& credentials,
     network::NetworkContextGetter context,
     scoped_refptr<network::SharedURLLoaderFactory> host_factory,
     PrefService* prefs,
+    ::Profile* browser_profile,
+    PipeOpener pipe_opener,
     std::unique_ptr<EdgeBrowserControl::Environment> browser_environment)
     : credentials_(credentials),
       context_(std::move(context)),
       host_factory_(std::move(host_factory)),
-      prefs_(prefs) {
+      prefs_(prefs),
+      browser_profile_(browser_profile),
+      pipe_opener_(pipe_opener || !browser_profile
+                       ? std::move(pipe_opener)
+                       : base::BindRepeating(
+                             [](::Profile* profile,
+                                const base::DictValue& reach,
+                                const iroh::PipePairingPin& pin) {
+                               return RefreshSelectedIrohPipe(*profile, reach,
+                                                              pin);
+                             },
+                             base::Unretained(browser_profile))) {
   if (browser_environment) {
     browser_control_ = std::make_unique<EdgeBrowserControl>(
         std::move(browser_environment),
@@ -76,7 +138,9 @@ EdgeService::EdgeService(
   }
 }
 
-EdgeService::~EdgeService() = default;
+EdgeService::~EdgeService() {
+  ResetConnection();
+}
 
 void EdgeService::Configure(std::optional<EdgeConfiguration> configuration) {
   if (configuration && (!configuration->engine_session_active ||
@@ -94,9 +158,26 @@ void EdgeService::Configure(std::optional<EdgeConfiguration> configuration) {
     const bool changed =
         configuration_->cua_operations != configuration->cua_operations ||
         configuration_->messages_available != configuration->messages_available;
+    const bool route_changed = iroh_selected_ && configuration_->pipe_lease !=
+                                                     configuration->pipe_lease;
+    if (route_changed) {
+      reconnect_.Stop();
+      ResetConnection();
+      backoff_ = base::Seconds(2);
+    }
     configuration_ = std::move(configuration);
     if (changed && profile_) {
       UpdateCapabilities();
+    }
+    if (route_changed) {
+      pipe_open_pending_ = false;
+      if (CurrentPipeLease()) {
+        pipe_retry_.Stop();
+        https_reach_request_.reset();
+      }
+      status_message_ = CurrentPipeLease() ? "Connecting peer-to-peer."
+                                           : "Peer-to-peer is unavailable.";
+      Connect();
     }
     return;
   }
@@ -105,6 +186,7 @@ void EdgeService::Configure(std::optional<EdgeConfiguration> configuration) {
   pending_enrollment_.reset();
   enrollment_exchange_.reset();
   revocation_request_.reset();
+  iroh_setup_request_.reset();
   enrollment_to_save_.reset();
   credential_operation_pending_ = false;
   status_message_ = {};
@@ -113,9 +195,11 @@ void EdgeService::Configure(std::optional<EdgeConfiguration> configuration) {
   ResetConnection();
   ownership_.reset();
   profile_.reset();
+  ClearRouteAdvertisement();
   configuration_ = std::move(configuration);
   backoff_ = base::Seconds(2);
   AcquireOwnership();
+  RetirePipeSelection();
 }
 
 void EdgeService::AcquireOwnership() {
@@ -176,12 +260,19 @@ void EdgeService::OnProfile(uint64_t revision,
     return;
   }
   credential_operation_pending_ = false;
-  profile_ = ReadProfile(configuration_->origin, std::move(encoded));
+  auto profile = ReadProfile(configuration_->origin, std::move(encoded));
+  if (!profile || !profile_ || profile->device_id != profile_->device_id ||
+      profile->workspace != profile_->workspace ||
+      profile->bearer != profile_->bearer) {
+    ClearRouteAdvertisement();
+  }
+  profile_ = std::move(profile);
   if (!profile_) {
     status_message_ = "Authorize Keychain access or enroll this browser.";
     return;
   }
   status_message_ = {};
+  RestorePipeSelection();
   UpdateCapabilities();
   Connect();
 }
@@ -190,12 +281,32 @@ void EdgeService::Connect() {
   if (!configuration_ || !profile_ || !ownership_ || socket_) {
     return;
   }
+  const auto effective = EffectiveEngineBaseUrl();
+  if (!effective) {
+    return;
+  }
   GURL::Replacements replacements;
-  replacements.SetSchemeStr(url::kWssScheme);
+  replacements.SetSchemeStr(iroh_selected_ ? url::kWsScheme : url::kWssScheme);
   replacements.SetPathStr("/api/magician/v2/edge/bridge");
-  const GURL url = configuration_->origin.ReplaceComponents(replacements);
+  const GURL url = effective->ReplaceComponents(replacements);
+  auto context = context_;
+  if (iroh_selected_) {
+    pipe_network_ = std::make_unique<PipeNetwork>(configuration_->pipe_lease);
+    if (refresh_reach_over_pipe_) {
+      RefreshReachOverPipe(pipe_network_->GetLoaderFactory());
+    }
+    context = base::BindRepeating(
+        [](EdgeService* service) -> network::mojom::NetworkContext* {
+          return service->pipe_network_ &&
+                         service->CurrentPipeLease() ==
+                             service->pipe_network_->lease.get()
+                     ? service->pipe_network_->context.get()
+                     : nullptr;
+        },
+        base::Unretained(this));
+  }
   socket_ = std::make_unique<streaming_client::StreamingWebSocketClient>(
-      url, context_, kEdgeTraffic,
+      url, std::move(context), kEdgeTraffic,
       static_cast<streaming_client::StreamingWebSocketClient::Delegate*>(this),
       streaming_client::StreamingWebSocketClient::WireFormat::kJson);
   handshake_timeout_.Start(FROM_HERE, kHandshakeTimeout, this,
@@ -204,12 +315,20 @@ void EdgeService::Connect() {
 }
 
 void EdgeService::Send(std::string message) {
+  if (iroh_selected_ && !CurrentPipeLease()) {
+    Disconnect();
+    return;
+  }
   if (socket_ && !closing_ && !message.empty()) {
     socket_->Send(std::vector<uint8_t>(message.begin(), message.end()));
   }
 }
 
 void EdgeService::OnConnected() {
+  if (!profile_ || (iroh_selected_ && !CurrentPipeLease())) {
+    Disconnect();
+    return;
+  }
   Send(EncodeHello(profile_->device_id, profile_->workspace,
                    version_info::GetVersionNumber(),
                    base::Uuid::GenerateRandomV4().AsLowercaseString(),
@@ -218,6 +337,10 @@ void EdgeService::OnConnected() {
 
 void EdgeService::OnMessage(std::vector<uint8_t> frame) {
   if (closing_) {
+    return;
+  }
+  if (iroh_selected_ && !CurrentPipeLease()) {
+    Disconnect();
     return;
   }
   if (frame.empty()) {
@@ -234,8 +357,10 @@ void EdgeService::OnMessage(std::vector<uint8_t> frame) {
   }
   if (auto* accepted = std::get_if<Session>(&*message)) {
     session_ = std::move(*accepted);
+    status_message_ = {};
     handshake_timeout_.Stop();
     backoff_ = base::Seconds(2);
+    pipe_backoff_ = base::Seconds(2);
     heartbeat_.Start(
         FROM_HERE, base::Milliseconds(session_->heartbeat_ms),
         base::BindRepeating(
@@ -522,7 +647,9 @@ void EdgeService::OnClosed(uint64_t attempt) {
   }
   LOG(WARNING) << "Magican Edge disconnected";
   ResetConnection();
-  reconnect_.Start(FROM_HERE, backoff_, this, &EdgeService::Connect);
+  if (EffectiveEngineBaseUrl()) {
+    reconnect_.Start(FROM_HERE, backoff_, this, &EdgeService::Connect);
+  }
   backoff_ = std::min(kMaxBackoff, backoff_ * 2);
 }
 
@@ -542,7 +669,9 @@ void EdgeService::ResetConnection() {
     });
   }
   session_.reset();
+  pipe_reach_request_.reset();
   socket_.reset();
+  PipeNetwork::Drain(std::move(pipe_network_));
   closing_ = false;
 }
 
@@ -567,13 +696,16 @@ void EdgeService::OnClose() {
 
 std::vector<network::mojom::HttpHeaderPtr> EdgeService::GetAdditionalHeaders() {
   std::vector<network::mojom::HttpHeaderPtr> headers;
+  if (!profile_ || (iroh_selected_ && !CurrentPipeLease())) {
+    return headers;
+  }
   headers.push_back(network::mojom::HttpHeader::New(
       "authorization", base::StrCat({"Bearer ", profile_->bearer})));
   headers.push_back(network::mojom::HttpHeader::New("x-magician-device-id",
                                                     profile_->device_id));
   headers.push_back(network::mojom::HttpHeader::New(
       "x-magician-app-version", std::string(version_info::GetVersionNumber())));
-  if (IsRemoteEdgeOrigin(configuration_->origin)) {
+  if (!iroh_selected_ && IsRemoteEdgeOrigin(configuration_->origin)) {
     for (const auto& [name, value] : profile_->outer_headers) {
       headers.push_back(network::mojom::HttpHeader::New(name, value));
     }
@@ -596,7 +728,8 @@ std::unique_ptr<EdgeService> CreateEdgeServiceForProfile(
           base::Unretained(&profile)),
       profile.GetDefaultStoragePartition()
           ->GetURLLoaderFactoryForBrowserProcess(),
-      profile.GetPrefs(), CreateBrowserControlEnvironment(profile));
+      profile.GetPrefs(), &profile, EdgeService::PipeOpener(),
+      CreateBrowserControlEnvironment(profile));
 }
 
 }  // namespace magican::edge
