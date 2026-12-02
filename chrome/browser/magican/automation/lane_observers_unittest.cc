@@ -9,6 +9,9 @@
 #include <vector>
 
 #include "base/json/json_reader.h"
+#include "base/test/bind.h"
+#include "base/test/task_environment.h"
+#include "base/time/time.h"
 #include "base/values.h"
 #include "testing/gtest/include/gtest/gtest.h"
 
@@ -37,11 +40,39 @@ TEST(MagicanLaneObserversTest, PointFromTopLevelXY) {
   EXPECT_FALSE(command.navigate_url);
 }
 
+TEST(MagicanLaneObserversTest, PointerAndKeyDisplayCategories) {
+  EXPECT_EQ(LanePointerEvent::kMove,
+            Fill("Input.dispatchMouseEvent", R"({"type":"mouseMoved"})")
+                .pointer_event);
+  EXPECT_EQ(
+      LanePointerEvent::kDrag,
+      Fill("Input.dispatchMouseEvent", R"({"type":"mouseMoved","buttons":1})")
+          .pointer_event);
+  EXPECT_EQ(LanePointerEvent::kRelease,
+            Fill("Input.dispatchMouseEvent", R"({"type":"mouseReleased"})")
+                .pointer_event);
+  EXPECT_EQ(LanePointerEvent::kWheel,
+            Fill("Input.dispatchMouseEvent", R"({"type":"mouseWheel"})")
+                .pointer_event);
+  EXPECT_FALSE(
+      Fill("Input.dispatchMouseEvent", R"({"type":"other"})").pointer_event);
+  EXPECT_TRUE(
+      Fill("Input.dispatchKeyEvent", R"({"type":"keyUp"})").key_release);
+  EXPECT_FALSE(Fill("Input.insertText", R"({"type":"keyUp"})").key_release);
+}
+
 TEST(MagicanLaneObserversTest, PointNeedsBothCoordinates) {
   EXPECT_FALSE(Fill("Input.dispatchMouseEvent", R"({"x":10})").point);
   EXPECT_FALSE(Fill("Input.dispatchMouseEvent", R"({"x":"10","y":2})").point);
   // Beyond float's range.
   EXPECT_FALSE(Fill("Input.dispatchMouseEvent", R"({"x":1e300,"y":2})").point);
+}
+
+TEST(MagicanLaneObserversTest, GeometryFitsFloatStorage) {
+  EXPECT_FALSE(Fill("Input.dispatchMouseEvent", R"({"x":1e100,"y":2})").point);
+  EXPECT_FALSE(Fill("Page.captureScreenshot",
+                    R"({"clip":{"x":1,"y":2,"width":3,"height":1e100}})")
+                   .rect);
 }
 
 TEST(MagicanLaneObserversTest, RectFromClipOrRect) {
@@ -101,6 +132,29 @@ TEST(MagicanLaneObserversTest, NewExecutionReplacesStatus) {
   observers.ClearStatus("a");
   EXPECT_EQ(std::vector<std::string>({"e1", "e2", "cleared a"}), log.seen);
   observers.RemoveStatusObserver(&log);
+}
+
+// Contract v1 §5.2.
+TEST(MagicanLaneObserversTest, ExecutionControlParams) {
+  base::DictValue params = ExecutionControlParams(
+      "r-1", "thread-1", "e1", ExecutionControlAction::kKeepTrying);
+  EXPECT_EQ("r-1", *params.FindString("requestId"));
+  EXPECT_EQ("thread-1", *params.FindString("lane"));
+  EXPECT_EQ("e1", *params.FindString("executionId"));
+  EXPECT_EQ("keep_trying", *params.FindString("action"));
+  EXPECT_EQ(4u, params.size());
+  EXPECT_EQ("stop", ExecutionControlActionName(ExecutionControlAction::kStop));
+  EXPECT_EQ("cancel",
+            ExecutionControlActionName(ExecutionControlAction::kCancel));
+  EXPECT_EQ("resume",
+            ExecutionControlActionName(ExecutionControlAction::kResume));
+  EXPECT_EQ("done", ExecutionControlActionName(ExecutionControlAction::kDone));
+  EXPECT_EQ(ExecutionControlAction::kKeepTrying,
+            ParseExecutionControlAction("keep_trying"));
+  EXPECT_EQ(ExecutionControlAction::kStop, ParseExecutionControlAction("stop"));
+  EXPECT_FALSE(ParseExecutionControlAction("Stop"));
+  EXPECT_FALSE(ParseExecutionControlAction("keep-trying"));
+  EXPECT_FALSE(ParseExecutionControlAction(""));
 }
 
 TEST(MagicanLaneObserversTest, StatusNames) {
@@ -169,6 +223,31 @@ TEST(MagicanLaneObserversTest, IdsAreUnique) {
   EXPECT_NE(observers.NextCommandId(), observers.NextCommandId());
   EXPECT_NE(observers.NextGeneration(), observers.NextGeneration());
   EXPECT_GT(observers.NextGeneration(), 0);
+}
+
+TEST(MagicanLaneObserversTest, BodyDeadlineClearsSourceBeforeEndingTrace) {
+  base::test::SingleThreadTaskEnvironment task_environment(
+      base::test::TaskEnvironment::TimeSource::MOCK_TIME);
+  LaneObservers observers;
+  RecordingSink sink;
+  observers.SetTraceSink("a", &sink);
+  const uint64_t epoch = observers.BeginTraceBody("a");
+  ASSERT_NE(0u, epoch);
+  int cleared = 0;
+  auto subscription = observers.RegisterTraceStoppedCallback(
+      base::BindLambdaForTesting([&](const std::string& lane) {
+        EXPECT_EQ("a", lane);
+        EXPECT_FALSE(observers.IsObserved(lane));
+        EXPECT_TRUE(sink.ends.empty());
+        ++cleared;
+      }));
+  observers.EndTrace("a", /*end_marker=*/true);
+  EXPECT_TRUE(sink.ends.empty());
+  task_environment.FastForwardBy(base::Milliseconds(600));
+  EXPECT_EQ(1, cleared);
+  EXPECT_EQ(std::vector<std::string>({"end a"}), sink.ends);
+  observers.CompleteTraceBody("a", epoch);
+  EXPECT_EQ(1, cleared);
 }
 
 }  // namespace

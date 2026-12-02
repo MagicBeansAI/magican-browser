@@ -16,6 +16,8 @@ namespace magican::automation {
 namespace {
 
 constexpr char kExtensionOriginPrefix[] = "chrome-extension://";
+constexpr char kChromeUntrustedOriginPrefix[] = "chrome-untrusted://";
+constexpr char kChromeOriginPrefix[] = "chrome://";
 
 // X2's overlay world (ISOLATED_WORLD_ID_MAGICAN_OVERLAY), by the stable name
 // and origin it gives the world (contract v1 §7.2,
@@ -24,6 +26,14 @@ constexpr char kExtensionOriginPrefix[] = "chrome-extension://";
 constexpr char kOverlayWorldName[] = "MagicanAutomationOverlay";
 constexpr char kOverlayWorldOrigin[] =
     "chrome-untrusted://magican-automation-overlay";
+
+// P1-signals' page-signals world (chrome_isolated_world_ids.h:44,
+// page_signals_agent.cc:206-212). It holds the privileged binding that forwards
+// ring decisions from a WhatsApp page (magican.whatsappRing), so a lane
+// owning such a tab must never name it (C1, 1 Dec 22:15; contract §7.2).
+constexpr char kPageSignalsWorldName[] = "MagicanPageSignals";
+constexpr char kPageSignalsWorldOrigin[] =
+    "chrome-untrusted://magican-page-signals";
 
 // An integer exactly as V8 writes one: an optional '-', then digits with no
 // leading zero. Anything V8 might also accept (whitespace, '+', leading
@@ -81,12 +91,23 @@ bool WorldGuard::OnEvent(const std::string& session_id,
     }
     const std::string* origin = context->FindString("origin");
     const std::string* name = context->FindString("name");
-    // Extension content-script worlds and Magican's overlay world are
-    // hidden alike.
+    // Extension content-script worlds, Magican's overlay and page-signals
+    // worlds, and every chrome:// or chrome-untrusted:// context are hidden
+    // alike (C1, 1 Dec 00:05). A lane reaches only web pages (url_policy.cc)
+    // and WebUI frames are refused (tab_attachment.cc), and a world a lane
+    // creates takes the page's origin, so these origins can only be
+    // Chrome's or Magican's own privileged worlds; X1's V8 predicate hides
+    // chrome-untrusted:// the same way. The explicit overlay and
+    // page-signals entries stay: they document the worlds, and their names
+    // also catch a world whose origin was never set.
     const bool extension =
         (origin && (base::StartsWith(*origin, kExtensionOriginPrefix) ||
-                    base::StartsWith(*origin, kOverlayWorldOrigin))) ||
-        (name && *name == kOverlayWorldName);
+                    base::StartsWith(*origin, kChromeUntrustedOriginPrefix) ||
+                    base::StartsWith(*origin, kChromeOriginPrefix) ||
+                    base::StartsWith(*origin, kOverlayWorldOrigin) ||
+                    base::StartsWith(*origin, kPageSignalsWorldOrigin))) ||
+        (name &&
+         (*name == kOverlayWorldName || *name == kPageSignalsWorldName));
     const std::string* unique = context->FindString("uniqueId");
     SessionContexts& contexts = sessions_[session_id];
     if (std::optional<int> id = context->FindInt("id")) {
@@ -203,6 +224,14 @@ bool WorldGuard::ValueAllowed(const SessionContexts* contexts,
   return true;
 }
 
+// Only the selectors present are checked. A Runtime.evaluate that names no
+// context is allowed on purpose: V8 runs it in the target's default context
+// (ensureDefaultContextInGroup, v8-runtime-agent-impl.cc:233-240), which
+// Blink resolves to the frame's main world (main_thread_debugger.cc:288-312),
+// never an extension, overlay or other isolated world. Lanes are meant to
+// script the page, as agent-browser's eval does (C1 disposition of swap r2,
+// 1 Dec 19:45). Other selector-less commands keep their own CDP semantics
+// (Runtime.addBinding, for one, applies to every world; accepted earlier).
 bool WorldGuard::Allows(const std::string& session_id,
                         const base::DictValue& params) const {
   auto found = sessions_.find(session_id);

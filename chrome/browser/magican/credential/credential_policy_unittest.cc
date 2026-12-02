@@ -6,6 +6,7 @@
 
 #include <stdint.h>
 
+#include <array>
 #include <string>
 
 #include "base/files/file_path.h"
@@ -92,6 +93,18 @@ TEST(MagicanCredentialPolicy, Blake3MatchesTheEmptyAndEngineAccounts) {
   EXPECT_NE(SetupKeychainAccount(origin), EngineKeychainAccount(origin));
 }
 
+TEST(MagicanCredentialPolicy, Blake3MatchesAcrossBlocks) {
+  std::string input;
+  for (size_t i = 0; i < 1024; ++i) {
+    input.push_back(static_cast<char>(i % 251));
+  }
+  const std::string_view bytes(input);
+  EXPECT_EQ(Blake3Hex(bytes.substr(0, 65)),
+            "de1e5fa0be70df6d2be8fffd0e99ceaa8eb6e8c93a63f2d8d1c30ecb6b263dee");
+  EXPECT_EQ(Blake3Hex(bytes),
+            "42214739f095a406f3fc83deb889744ac00df831c10daa55189b5d121c855af7");
+}
+
 TEST(MagicanCredentialPolicy, SetupAccountUsesTheWhatwgOrigin) {
   const std::optional<ApiOrigin> loopback = ParseApiOrigin("http://[::1]:80");
   ASSERT_TRUE(loopback);
@@ -107,6 +120,46 @@ TEST(MagicanCredentialPolicy, SetupAccountUsesTheWhatwgOrigin) {
   const ApiOrigin custom{"https", "notes.example", 8443};
   EXPECT_EQ(CanonicalEdgeOrigin(custom), CanonicalEngineOrigin(custom));
   EXPECT_EQ(SetupKeychainAccount(custom), EngineKeychainAccount(custom));
+}
+
+TEST(MagicanCredentialPolicy, Blake3MatchesAcrossBlocksAndTreeBoundaries) {
+  std::string input;
+  for (size_t i = 0; i < 3073; ++i) {
+    input.push_back(static_cast<char>(i % 251));
+  }
+  const std::string_view bytes(input);
+  EXPECT_EQ(Blake3Hex(bytes.substr(0, 65)),
+            "de1e5fa0be70df6d2be8fffd0e99ceaa8eb6e8c93a63f2d8d1c30ecb6b263dee");
+  EXPECT_EQ(Blake3Hex(bytes.substr(0, 1024)),
+            "42214739f095a406f3fc83deb889744ac00df831c10daa55189b5d121c855af7");
+  EXPECT_EQ(Blake3DocumentHex(bytes.substr(0, 1025)),
+            "d00278ae47eb27b34faecf67b4fe263f82d5412916c1ffd97c8cb7fb814b8444");
+  EXPECT_EQ(Blake3DocumentHex(bytes.substr(0, 2048)),
+            "e776b6028c7cd22a4d0ba182a8bf62205d2ef576467e838ed6f2529b85fba24a");
+  EXPECT_EQ(Blake3DocumentHex(bytes),
+            "7124b49501012f81cc7f11ca069ec9226cecb8a2c850cfe644e327d22d3e1cd3");
+  Blake3Hasher streaming;
+  streaming.Update(base::as_byte_span(bytes.substr(0, 1024)));
+  streaming.Update(base::as_byte_span(bytes.substr(1024, 7)));
+  streaming.Update(base::as_byte_span(bytes.substr(1031)));
+  EXPECT_EQ(streaming.FinalHex(), Blake3DocumentHex(bytes));
+}
+
+TEST(MagicanCredentialPolicy, KeyedBlake3MatchesAcrossChunkBoundaries) {
+  std::array<uint8_t, 32> key{};
+  for (size_t index = 0; index < key.size(); ++index) {
+    base::span(key)[index] = static_cast<uint8_t>(index);
+  }
+  std::string input;
+  for (size_t index = 0; index < 3073; ++index) {
+    input.push_back(static_cast<char>(index % 251));
+  }
+  Blake3Hasher mac(key);
+  const auto bytes = base::as_byte_span(input);
+  mac.Update(bytes.first(1024));
+  mac.Update(bytes.subspan(1024));
+  EXPECT_EQ(mac.FinalHex(),
+            "66eabf3a0a1a262221ee9eed633621a5065e4e73d098277c7de4162559edb9b4");
 }
 
 TEST(MagicanCredentialPolicy, HttpIsLoopbackOnly) {

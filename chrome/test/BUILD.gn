@@ -1296,6 +1296,7 @@ if (!is_android) {
       "//chrome/browser/local_network_access:browser_tests",
       "//chrome/browser/login_detection:browser_tests",
       "//chrome/browser/lookalikes:browser_tests",
+      "//chrome/browser/magican/overlay:browser_tests",
       "//chrome/browser/media:browser_tests",
       "//chrome/browser/media/webrtc:browser_tests",
       "//chrome/browser/media/webrtc:webrtc_browser_tests_base",
@@ -2913,6 +2914,7 @@ test("unit_tests") {
       "//chrome/browser/apps/app_shim:unit_tests",
       "//chrome/browser/enterprise/connectors/device_trust/key_management/core/mac:unit_tests",
       "//chrome/browser/mac:unit_tests",
+      "//chrome/browser/magican/edge:unit_tests",
       "//chrome/browser/renderer_host:unit_tests",
       "//chrome/browser/ui/cocoa:unit_tests",
       "//chrome/browser/ui/cocoa/test:unit_tests",
@@ -3670,6 +3672,12 @@ test("unit_tests") {
     deps += [ "//chrome/browser/chrome_for_testing:unit_tests" ]
   }
 
+  # Magican's menu-bar shell is built on mac only
+  # (//chrome/browser/magican/shell).
+  if (is_mac) {
+    deps += [ "//chrome/browser/magican/shell:unit_tests" ]
+  }
+
   fuzztests = [
     "ActorProtoConversionFuzzTest.CanConvertAnyProto",
     "SearchBoxUtilFuzzTest.ParseFrameTokenAndRestrictedIdDoesNotCrash",
@@ -3685,9 +3693,25 @@ test("unit_tests") {
     ]
   }
 
-  # Magican runtime lifecycle (LaunchAgent, owner marker) is macOS only.
+  # Magican's context menus and contextual assist (P1-menus), built wherever
+  # //chrome/browser/renderer_context_menu uses them.
+  if (!is_android) {
+    deps += [ "//chrome/browser/magican/menus:unit_tests" ]
+  }
+
+  # Magican's page signals (P1-signals), built wherever
+  # //chrome/browser/ui/tabs:impl creates their tab helper.
+  if (!is_android) {
+    deps += [ "//chrome/browser/magican/signals:unit_tests" ]
+  }
+
   if (is_mac) {
-    deps += [ "//chrome/browser/magican/runtime:unit_tests" ]
+    deps += [
+      "//chrome/browser/magican/apps_owner:unit_tests",
+      "//chrome/browser/magican/helpers:unit_tests",
+      "//chrome/browser/magican/host:unit_tests",
+      "//chrome/browser/magican/runtime:unit_tests",
+    ]
   }
 
   # This target intentionally has no sources of its own; it only aggregates
@@ -3943,6 +3967,7 @@ if (!is_android && !is_chromeos_device) {
       "//chrome/browser/feedback:interactive_ui_tests",
       "//chrome/browser/glic/browser_ui/activity_list_bubble:interactive_ui_tests",
       "//chrome/browser/headless:interactive_ui_tests",
+      "//chrome/browser/magican/overlay:interactive_ui_tests",
       "//chrome/browser/media/webrtc:interactive_ui_tests",
       "//chrome/browser/metrics/critical_user_journeys:interactive_ui_tests",
       "//chrome/browser/net:interactive_ui_tests",

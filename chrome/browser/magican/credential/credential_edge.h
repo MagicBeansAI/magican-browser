@@ -8,8 +8,11 @@
 #include <optional>
 #include <string>
 #include <string_view>
+#include <utility>
+#include <vector>
 
 #include "base/functional/callback.h"
+#include "base/values.h"
 #include "url/gurl.h"
 
 namespace magican::credential {
@@ -46,6 +49,48 @@ std::optional<std::string> AcceptedEdgeProfile(const GURL& origin,
 // accepted for `origin`.
 std::optional<std::string> EdgeProfileDeviceId(const GURL& origin,
                                                std::string_view encoded);
+
+// Outer gateway headers are bound to the authenticated HTTPS pairing.
+// Legacy on-disk provider credentials are translated at this boundary.
+using EdgeOuterHeaders = std::vector<std::pair<std::string, std::string>>;
+
+// Validates the HTTP envelope reserved for the gateway. Origin and pairing
+// validation remain the responsibility of the profile decoder.
+bool ValidEdgeOuterHeaders(const EdgeOuterHeaders& headers);
+
+std::optional<EdgeOuterHeaders> DecodeEdgeGateway(
+    const GURL& origin,
+    const base::DictValue& fields);
+
+// The legacy item remains readable by Desktop. The separate Keychain account
+// binds its gateway revision and header values to this exact bearer.
+struct EdgeProfileStorage {
+  std::string legacy_json;
+  std::string gateway_account;
+  std::optional<std::string> gateway_json;
+};
+std::optional<EdgeProfileStorage> SplitEdgeProfileForStorage(
+    const GURL& origin,
+    std::string_view encoded);
+std::optional<std::string> ComposeEdgeProfileForTransport(
+    const GURL& origin,
+    std::string_view legacy,
+    std::string_view gateway);
+
+struct EdgeProfileForTransport {
+  std::string device_id;
+  std::string workspace;
+  std::string bearer;
+  EdgeOuterHeaders outer_headers;
+};
+
+std::optional<EdgeProfileForTransport> DecodeEdgeProfileForTransport(
+    const GURL& origin,
+    std::string_view encoded);
+std::optional<EdgeOuterHeaders> DecodeEdgeOuterHeaders(
+    const GURL& origin,
+    std::string_view encoded);
+std::optional<EdgeOuterHeaders> ReadEdgeOuterHeaders(const GURL& origin);
 
 }  // namespace magican::credential
 

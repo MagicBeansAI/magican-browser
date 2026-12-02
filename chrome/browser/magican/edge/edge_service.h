@@ -1,0 +1,268 @@
+// Copyright 2026 The Chromium Authors
+// Use of this source code is governed by a BSD-style license that can be
+// found in the LICENSE file.
+
+#ifndef CHROME_BROWSER_MAGICAN_EDGE_EDGE_SERVICE_H_
+#define CHROME_BROWSER_MAGICAN_EDGE_EDGE_SERVICE_H_
+
+#include <cstdint>
+#include <map>
+#include <memory>
+#include <optional>
+#include <string>
+#include <utility>
+#include <vector>
+
+#include "base/files/file_path.h"
+#include "base/files/scoped_file.h"
+#include "base/memory/raw_ptr.h"
+#include "base/memory/raw_ref.h"
+#include "base/memory/ref_counted.h"
+#include "base/memory/weak_ptr.h"
+#include "base/time/time.h"
+#include "base/timer/timer.h"
+#include "chrome/browser/magican/edge/edge_enrollment.h"
+#include "chrome/browser/magican/edge/edge_host.h"
+#include "chrome/browser/magican/edge/edge_pipe.h"
+#include "chrome/browser/magican/edge/edge_protocol.h"
+#include "components/streaming_client/streaming_websocket_client.h"
+
+class PrefService;
+class Profile;
+
+namespace network {
+class SimpleURLLoader;
+namespace mojom {
+class URLLoaderFactory;
+}
+}
+
+namespace magican::edge {
+
+// Implemented by P2-host band 3. This is the already-authorized read for the
+// legacy service ai.magicbeans.magican.desktop.edge and its origin-keyed
+// account. Background reads must return absent without prompting.
+class EdgeCredentialReader {
+ public:
+  using Callback = base::OnceCallback<void(std::optional<std::string>)>;
+  using MutationCallback = base::OnceCallback<void(bool)>;
+
+  virtual ~EdgeCredentialReader() = default;
+  virtual void ReadAuthorizedEdgeProfile(GURL origin, Callback reply) = 0;
+  // Explicit trusted Settings action. Only this operation (or a confirmed
+  // mutation) may request Keychain authorization.
+  virtual void RetryEdgeProfileAuthorization(GURL origin, Callback reply) = 0;
+  virtual void StoreEdgeProfile(GURL origin,
+                                std::string profile_json,
+                                MutationCallback reply) = 0;
+  // Only used for an explicit Settings revocation. The provider validates
+  // the account and origin as a current engine session.
+  virtual void ReadAuthorizedEngineBearer(GURL origin, Callback reply) = 0;
+  // Remove the legacy item only if its stored device matches device_id.
+  virtual void DeleteEdgeProfile(GURL origin,
+                                 std::string device_id,
+                                 MutationCallback reply) = 0;
+};
+
+// Populated by the selected normal automation profile's settings and host
+// services. Capability discovery and Keychain authorization belong to their
+// owners. This service accepts snapshots and never creates either owner file.
+struct EdgeConfiguration {
+  base::FilePath runtime_root;
+  GURL origin;
+  uint64_t credential_revision;
+  bool engine_session_active;
+  std::vector<std::string> cua_operations;
+  bool messages_available;
+  scoped_refptr<iroh::VerifiedPipeLease> pipe_lease;
+
+  bool operator==(const EdgeConfiguration&) const = default;
+};
+
+// The band-3 integration owns one instance per selected normal automation
+// profile. Configure on settings, credential, or host readiness changes.
+// Destruction or Configure(std::nullopt) cancels the socket and local calls.
+class EdgeService final
+    : private streaming_client::StreamingWebSocketClient::Delegate {
+ public:
+  using PipeOpener =
+      base::RepeatingCallback<base::expected<void, iroh::PipeReachError>(
+          const base::DictValue&,
+          const iroh::PipePairingPin&)>;
+  EdgeService(EdgeCredentialReader& credentials,
+              network::NetworkContextGetter context,
+              scoped_refptr<network::SharedURLLoaderFactory> host_factory,
+              PrefService* prefs = nullptr,
+              ::Profile* browser_profile = nullptr,
+              PipeOpener pipe_opener = {});
+  ~EdgeService() override;
+
+  void Configure(std::optional<EdgeConfiguration> configuration);
+  bool IsRemoteBrowserControlAllowed() const;
+  bool SetRemoteBrowserControlAllowed(std::string_view expected_workspace,
+                                      std::string_view expected_device,
+                                      bool allowed);
+
+  struct Status {
+    GURL origin;
+    bool owner = false;
+    bool enrolled = false;
+    std::string workspace;
+    std::string device_id;
+    bool remote_browser_control_allowed = false;
+    bool connected = false;
+    bool iroh_selected = false;
+    bool confirmation_pending = false;
+    bool working = false;
+    std::string_view message;
+  };
+
+  Status GetStatus() const;
+  bool StageEnrollment(EnrollmentTicket ticket);
+  void ConfirmEnrollment();
+  void CancelEnrollment();
+  void RetryCredentials();
+  void SelectIrohTransport();
+  void SelectHttpsTransport();
+  void ReportIrohRouteUnavailable();
+  std::optional<GURL> EffectiveEngineBaseUrl() const;
+  void RevokeEnrollment();
+  GURL GetEnrollmentSettingsUrl() const;
+
+ private:
+  struct PipeNetwork;
+  struct Profile {
+    std::string device_id;
+    std::string workspace;
+    std::string bearer;
+    std::vector<std::pair<std::string, std::string>> outer_headers;
+  };
+  struct Call {
+    Invocation invocation;
+    std::unique_ptr<HostRequest> request;
+  };
+
+  static std::optional<Profile> ReadProfile(const GURL& origin,
+                                            std::optional<std::string> encoded);
+  using OwnershipLease = base::RefCountedData<base::ScopedFD>;
+  void OnExplicitRead(uint64_t revision,
+                      scoped_refptr<OwnershipLease> lease,
+                      std::optional<std::string> encoded);
+  void OnEnrollmentExchange(uint64_t revision,
+                            std::string device_id,
+                            std::optional<std::string> response);
+  void OnEnrollmentStored(uint64_t revision,
+                          scoped_refptr<OwnershipLease> lease,
+                          std::string encoded,
+                          bool stored);
+  void OnRevocationBearer(uint64_t revision,
+                          scoped_refptr<OwnershipLease> lease,
+                          std::optional<std::string> bearer);
+  void OnRevocationReply(uint64_t revision,
+                         std::optional<std::string> response);
+  void OnRevokedProfileRemoved(uint64_t revision,
+                               scoped_refptr<OwnershipLease> lease,
+                               bool removed);
+  void StoreEnrollment(std::string encoded);
+  EdgePairingKey PairingKey() const;
+  void RestorePipeSelection();
+  void OpenSelectedPipe();
+  void OnHttpsReach(uint64_t revision, std::optional<std::string> response);
+  void RefreshReachOverPipe(network::mojom::URLLoaderFactory* factory);
+  void OnPipeReach(uint64_t revision,
+                   uint64_t generation,
+                   std::optional<std::string> response);
+  bool ApplyReachRefresh(const std::string& response);
+  void RetirePipeSelection();
+  const iroh::VerifiedPipeLease* CurrentPipeLease() const;
+  void OnIrohIdentity(uint64_t revision,
+                      std::string peer_key,
+                      std::string error);
+  void OnIrohDiscovery(uint64_t revision,
+                       std::string peer_key,
+                       std::optional<std::string> response);
+  void OnIrohBinding(uint64_t revision,
+                     iroh::PipeTarget target,
+                     std::optional<std::string> response);
+  void FailIrohSetup();
+
+  void AcquireOwnership();
+  void OnOwnership(uint64_t revision, EdgeOwnershipAttempt attempt);
+  void OnProfile(uint64_t revision, std::optional<std::string> encoded);
+  void Connect();
+  void Send(std::string message);
+  void Disconnect();
+  void OnClosed(uint64_t attempt);
+  void ResetConnection();
+  void UpdateCapabilities();
+  void OnInvoke(Invocation invocation);
+  void OnHostReply(std::string request_id,
+                   std::optional<base::Value> payload,
+                   std::string error_code);
+
+  void OnConnected() override;
+  void OnMessage(std::vector<uint8_t> message) override;
+  void OnConnectionError(const std::string& message,
+                         int net_error,
+                         int response_code) override;
+  void OnDropChannel(bool was_clean,
+                     uint16_t code,
+                     const std::string& reason,
+                     std::optional<base::TimeDelta> elapsed) override;
+  void OnError(const std::string& message) override;
+  void OnClose() override;
+  std::vector<network::mojom::HttpHeaderPtr> GetAdditionalHeaders() override;
+
+  const raw_ref<EdgeCredentialReader> credentials_;
+  const network::NetworkContextGetter context_;
+  const scoped_refptr<network::SharedURLLoaderFactory> host_factory_;
+  const raw_ptr<PrefService> prefs_;
+  const raw_ptr<::Profile> browser_profile_;
+  const PipeOpener pipe_opener_;
+  std::optional<EdgeConfiguration> configuration_;
+  std::optional<Profile> profile_;
+  scoped_refptr<OwnershipLease> ownership_;
+  std::optional<EnrollmentTicket> pending_enrollment_;
+  std::unique_ptr<network::SimpleURLLoader> enrollment_exchange_;
+  std::unique_ptr<network::SimpleURLLoader> revocation_request_;
+  std::unique_ptr<network::SimpleURLLoader> iroh_setup_request_;
+  std::unique_ptr<network::SimpleURLLoader> https_reach_request_;
+  std::unique_ptr<network::SimpleURLLoader> pipe_reach_request_;
+  std::optional<std::string> enrollment_to_save_;
+  bool credential_operation_pending_ = false;
+  std::string_view status_message_;
+
+  std::vector<Capability> capabilities_;
+  uint64_t capability_generation_ = 1;
+  uint64_t settings_revision_ = 0;
+  uint64_t attempt_ = 0;
+  bool ownership_pending_ = false;
+  bool closing_ = false;
+  bool iroh_selected_ = false;
+  bool iroh_pin_changed_ = false;
+  bool pipe_open_pending_ = false;
+  bool refresh_reach_over_pipe_ = false;
+  std::optional<iroh::PipeTarget> iroh_target_;
+  std::unique_ptr<PipeNetwork> pipe_network_;
+  std::optional<Session> session_;
+  std::unique_ptr<streaming_client::StreamingWebSocketClient> socket_;
+  std::map<std::string, Call> calls_;
+  base::OneShotTimer ownership_retry_;
+  base::OneShotTimer reconnect_;
+  base::OneShotTimer pipe_retry_;
+  base::OneShotTimer handshake_timeout_;
+  base::RepeatingTimer heartbeat_;
+  base::TimeDelta backoff_ = base::Seconds(2);
+  base::TimeDelta pipe_backoff_ = base::Seconds(2);
+  base::WeakPtrFactory<EdgeService> weak_factory_{this};
+};
+
+// The band-3 owner calls this for the selected profile and destroys the
+// service before that profile or the credential reader is shut down.
+std::unique_ptr<EdgeService> CreateEdgeServiceForProfile(
+    Profile& profile,
+    EdgeCredentialReader& credentials);
+
+}  // namespace magican::edge
+
+#endif  // CHROME_BROWSER_MAGICAN_EDGE_EDGE_SERVICE_H_

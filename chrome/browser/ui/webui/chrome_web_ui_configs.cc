@@ -246,6 +246,10 @@
 #endif
 
 #if BUILDFLAG(IS_MAC)
+#include "chrome/browser/magican/edge/edge_settings_ui.h"
+#endif
+
+#if BUILDFLAG(IS_MAC)
 #include "chrome/browser/ui/webui/unexportable_keys_internals/unexportable_keys_internals_ui.h"
 #endif  // BUILDFLAG(IS_MAC)
 
@@ -254,6 +258,10 @@
 #include "chrome/browser/ui/webui/skills/skills_ui.h"
 #endif  // BUILDFLAG(IS_WIN) || BUILDFLAG(IS_MAC) || BUILDFLAG(IS_LINUX) || \
         // BUILDFLAG(IS_CHROMEOS)
+
+#if BUILDFLAG(IS_MAC)
+#include "chrome/browser/magican/settings_ui/settings_ui.h"
+#endif
 
 void RegisterChromeWebUIConfigs() {
 #if BUILDFLAG(IS_MAC)
@@ -283,6 +291,12 @@ void RegisterChromeWebUIConfigs() {
 #endif  // BUILDFLAG(IS_CHROMEOS)
 
   auto& map = content::WebUIConfigMap::GetInstance();
+#if BUILDFLAG(IS_MAC)
+  map.AddWebUIConfig(std::make_unique<magican::edge::EdgeSettingsUIConfig>());
+  // Magican: This Mac stays available when the engine is offline.
+  map.AddWebUIConfig(
+      std::make_unique<magican::settings_ui::SettingsUIConfig>());
+#endif
   map.AddWebUIConfig(std::make_unique<AccessibilityUIConfig>());
   map.AddWebUIConfig(std::make_unique<AutofillInternalsUIConfig>());
   map.AddWebUIConfig(std::make_unique<BluetoothInternalsUIConfig>());

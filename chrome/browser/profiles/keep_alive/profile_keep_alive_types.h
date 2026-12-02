@@ -190,7 +190,11 @@ enum class ProfileKeepAliveOrigin {
   // alive.
   kOmniboxEverywhere = 46,
 
-  kMaxValue = kOmniboxEverywhere,
+  // Magican: the menu-bar item and quick box keep their profile loaded with
+  // every window closed.
+  kMagicanShell = 47,
+
+  kMaxValue = kMagicanShell,
 };
 // LINT.ThenChange(/tools/metrics/histograms/metadata/profile/enums.xml)
 

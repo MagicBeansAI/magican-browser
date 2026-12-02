@@ -23,7 +23,7 @@
 #include "base/files/scoped_file.h"
 #include "base/posix/eintr_wrapper.h"
 #include "base/test/task_environment.h"
-#include "testing/gtest/include/gtest.h"
+#include "testing/gtest/include/gtest/gtest.h"
 
 namespace magican::credential {
 namespace {
@@ -103,6 +103,12 @@ TEST(MagicanCredentialServer, AdmitsTheThreeCredentialPeersOnly) {
   for (const std::string& id : ids) {
     EXPECT_NE(id, "agent-browser");
   }
+}
+
+TEST(MagicanCredentialServer, AdmitsOnlyDaemonAndDesktopToTypedApps) {
+  EXPECT_EQ(AdmittedAppsPeerIdentifiers(),
+            (std::vector<std::string>{"com.magicbeans.magician",
+                                      "ai.magicbeans.magican.desktop"}));
 }
 
 TEST(MagicanCredentialServer, RefusesAnUnverifiedPeerWithoutAReply) {

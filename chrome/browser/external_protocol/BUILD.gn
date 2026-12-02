@@ -49,6 +49,10 @@ source_set("impl") {
     "//url",
   ]
 
+  if (is_mac) {
+    deps += [ "//chrome/browser/magican/edge" ]
+  }
+
   if (is_android) {
     deps += [ "//components/navigation_interception" ]
   } else {

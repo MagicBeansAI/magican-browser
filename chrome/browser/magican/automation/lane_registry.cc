@@ -266,7 +266,11 @@ std::string LaneRegistry::GrantLane(const std::string& lane) {
 bool LaneRegistry::RevokeLane(const std::string& lane) {
   revoked_lanes_.insert(lane);
   ended_runs_.erase(lane);
-  return lane_tokens_.erase(lane) > 0;
+  if (lane_tokens_.erase(lane) == 0) {
+    return false;
+  }
+  observers_.NotifyLaneRevoked(lane);
+  return true;
 }
 
 LaneAdmission LaneRegistry::AdmitLane(const std::string& lane,
@@ -276,8 +280,9 @@ LaneAdmission LaneRegistry::AdmitLane(const std::string& lane,
   }
   auto it = lane_tokens_.find(lane);
   if (it == lane_tokens_.end()) {
-    // A token for a lane nobody granted is wrong, not a bonus.
-    return token ? LaneAdmission::kRefused : LaneAdmission::kUngranted;
+    // A lane Magician never granted admits nobody, token or not (the token
+    // flip, P1 exit G2).
+    return LaneAdmission::kRefused;
   }
   return token && TokensEqual(*token, it->second) ? LaneAdmission::kTokenValid
                                                   : LaneAdmission::kRefused;
@@ -290,7 +295,6 @@ std::string LaneRegistry::GrantUnscoped(base::TimeTicks now) {
   if (unscoped_grants_.size() >= kMaxUnscopedGrants) {
     unscoped_grants_.erase(unscoped_grants_.begin());
   }
-  unscoped_granted_ = true;
   unscoped_grants_.push_back({MintToken(), now + kUnscopedGrantLifetime});
   return unscoped_grants_.back().token;
 }

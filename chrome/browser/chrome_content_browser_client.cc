@@ -242,6 +242,7 @@
 #include "chrome/common/env_vars.h"
 #include "chrome/common/google_url_loader_throttle.h"
 #include "chrome/common/logging_chrome.h"
+#include "chrome/common/magican_ui_origin.h"
 #include "chrome/common/pref_names.h"
 #include "chrome/common/profiler/main_thread_stack_sampling_profiler.h"
 #include "chrome/common/profiler/process_type.h"
@@ -501,6 +502,7 @@
 #include "base/apple/foundation_util.h"
 #include "chrome/browser/browser_process_platform_part_mac.h"
 #include "chrome/browser/enterprise/platform_auth/platform_auth_proxying_url_loader_factory.h"
+#include "chrome/browser/magican/edge/edge_enrollment.h"
 #include "chrome/common/chrome_version.h"
 #include "components/soda/constants.h"
 #include "sandbox/mac/sandbox_serializer.h"
@@ -944,21 +946,14 @@ bool IsIsolatedWebAppUrl(const GURL& url) {
 
 // Magican: Ordinary UI aliases resolve to the loopback app origin.
 GURL GetMagicanUiOrigin() {
-  GURL origin(base::CommandLine::ForCurrentProcess()->GetSwitchValueASCII(
+  const GURL origin(base::CommandLine::ForCurrentProcess()->GetSwitchValueASCII(
       switches::kMagicanUiOrigin));
-  // The web app's local shell accepts these browser hostnames. Other
-  // loopback addresses (for example [::1]) redirect Home to the landing page.
-  if (origin.is_valid() && origin.SchemeIsHTTPOrHTTPS() &&
-      (origin.host() == "127.0.0.1" || origin.host() == "localhost") &&
-      !origin.has_username() && !origin.has_password() &&
-      origin.path() == "/" && !origin.has_query() && !origin.has_ref()) {
-    return origin;
-  }
-  return GURL("http://127.0.0.1:3002");
+  return chrome::IsValidMagicanUiOrigin(origin) ? origin
+                                                : GURL("http://127.0.0.1:3002");
 }
 
 bool HandleMagicanURLRewrite(GURL* url, content::BrowserContext*) {
-  // Native actions are dispatched only from macOS URL-open events.
+  // Desktop actions use the native or external protocol route.
   if (!url->SchemeIs(chrome::kMagicanScheme) ||
       chrome::IsMagicanDesktopLink(*url)) {
     return false;
@@ -1465,13 +1460,23 @@ void LaunchURL(
   // If the URL is in allowlist, we launch it without asking the user and
   // without any additional security checks. Since the URL is allowlisted,
   // we assume it can be executed.
-  if (is_allowlisted) {
+  // Server-minted magican: enrollment links must reach the Edge router in
+  // LaunchUrl even when the original URL is allowlisted. Any OS fallback uses
+  // the Desktop registration so the browser cannot relaunch itself.
+  const bool magican_enrollment = url.SchemeIs(chrome::kMagicanScheme);
+  if (is_allowlisted && !magican_enrollment) {
     ExternalProtocolHandler::LaunchUrlWithoutSecurityCheck(
         url, web_contents, std::move(initiator_document));
   } else {
+    GURL launch_url = url;
+    if (magican_enrollment) {
+      GURL::Replacements replacements;
+      replacements.SetSchemeStr(chrome::kMagicanDesktopScheme);
+      launch_url = url.ReplaceComponents(replacements);
+    }
     ExternalProtocolHandler::LaunchUrl(
-        url, std::move(web_contents_getter), page_transition, has_user_gesture,
-        is_in_fenced_frame_tree, initiating_origin,
+        launch_url, std::move(web_contents_getter), page_transition,
+        has_user_gesture, is_in_fenced_frame_tree, initiating_origin,
         std::move(initiator_document)
 #if BUILDFLAG(IS_ANDROID)
             ,
@@ -7652,10 +7657,22 @@ bool ChromeContentBrowserClient::HandleExternalProtocol(
     mojo::PendingRemote<network::mojom::URLLoaderFactory>* out_factory) {
   CHECK(content::BrowserThread::CurrentlyOn(content::BrowserThread::UI));
 
-  // Magican: A web navigation that bypasses the rewrite must not launch this
-  // browser through its own OS registration.
+  // A navigation bypassing the web rewrite may only hand a server-minted
+  // enrollment link off from an active top-level document. LaunchURL handles
+  // the browser route and the Desktop fallback.
   if (url.SchemeIs(chrome::kMagicanScheme)) {
+#if BUILDFLAG(IS_MAC)
+    if (!is_primary_main_frame || is_in_fenced_frame_tree ||
+        !has_user_gesture || !initiator_document ||
+        !initiator_document->IsInPrimaryMainFrame() || !initiating_origin ||
+        initiating_origin->opaque() ||
+        *initiating_origin != initiator_document->GetLastCommittedOrigin() ||
+        !magican::edge::ParseEnrollmentLink(url)) {
+      return false;
+    }
+#else
     return false;
+#endif
   }
 
 #if BUILDFLAG(IS_CHROMEOS) || BUILDFLAG(IS_LINUX) || BUILDFLAG(IS_MAC) || \

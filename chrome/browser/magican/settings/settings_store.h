@@ -35,6 +35,11 @@ base::expected<std::string, DocumentError> ReadConfigFile(
 // the temp file is removed.
 bool WriteConfigFile(const base::FilePath& path, std::string_view document);
 
+// Serialize in-process updates with the settings socket's writer.
+base::Lock& SettingsWriteLock();
+bool SaveOrbSettingsPatch(const base::FilePath& path,
+                          const OrbSettingsPatch& patch);
+
 base::expected<DocumentResult, DocumentError> SetDocument(
     const base::FilePath& path,
     std::string_view proposed,

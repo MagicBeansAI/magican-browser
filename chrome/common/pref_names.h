@@ -30,6 +30,11 @@
 
 namespace prefs {
 
+inline constexpr char kMagicanEdgeBrowserControl[] =
+    "magican.edge.remote_browser_control";
+inline constexpr char kMagicanEdgeIrohSelection[] =
+    "magican.edge.iroh_selection";
+
 // *************** PROFILE PREFS ***************
 // These are attached to the user profile
 

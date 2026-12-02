@@ -1,0 +1,234 @@
+// Copyright 2026 The Chromium Authors
+// Use of this source code is governed by a BSD-style license that can be
+// found in the LICENSE file.
+
+#include "chrome/renderer/magican_settings_bindings.h"
+
+#include <array>
+#include <string>
+#include <utility>
+
+#include "base/functional/bind.h"
+#include "content/public/renderer/render_frame.h"
+#include "gin/arguments.h"
+#include "gin/converter.h"
+#include "gin/function_template.h"
+#include "mojo/public/cpp/bindings/callback_helpers.h"
+#include "third_party/blink/public/platform/browser_interface_broker_proxy.h"
+#include "third_party/blink/public/platform/scheduler/web_agent_group_scheduler.h"
+#include "third_party/blink/public/web/web_document.h"
+#include "third_party/blink/public/web/web_local_frame.h"
+#include "url/gurl.h"
+#include "v8/include/v8.h"
+
+namespace magican {
+namespace {
+
+constexpr char kUnavailable[] =
+    R"({"ok":false,"error":"Magican Settings is unavailable"})";
+constexpr size_t kMaxArguments = 6 * 1024 * 1024;
+
+// The native function is captured by the public methods. The privileged
+// browser checks the document and command independently on every invocation.
+constexpr char kCreateBridge[] = R"js(
+  (invoke) => {
+    async function openSettings(command, section) {
+      const reply = await invoke(
+          command, section === undefined ? {} : {section});
+      if (!reply.ok) throw new Error(reply.error);
+    }
+    async function patchProgress(key, patch) {
+      const scopedKey = {...key};
+      const changes = {...patch};
+      const current = await invoke('onboardingProgressGet', {key: scopedKey});
+      if (!current.ok) {
+        return current;
+      }
+      return invoke('onboardingProgressPatch', {
+        key: scopedKey, patch: changes, expectedRevision: current.revision,
+      });
+    }
+
+    return Object.freeze({
+      settingsGet: () => invoke('settingsGet', {}),
+      settingsSet: document => invoke('settingsSet', {document}),
+      credentialStatus: () => invoke('credentialStatus', {}),
+      credentialAuthorize: item => invoke('credentialAuthorize', {item}),
+      onboardingProgressGet: key => invoke('onboardingProgressGet', {key}),
+      onboardingProgressPatch: patchProgress,
+      desktopConversationGet: key => invoke('desktopConversationGet', {key}),
+      desktopConversationSelect: (key, sessionId, change) =>
+          invoke('desktopConversationSelect', {key, sessionId, change}),
+      credentialFetch: request => invoke('credentialFetch', request),
+      getSelectedEngineState: () => invoke('getSelectedEngineState', {}),
+      getEdgeClientStatus: () => invoke('getEdgeClientStatus', {}),
+      enrollEdgeClient: () => invoke('enrollEdgeClient', {}),
+      revokeEdgeClient: () => invoke('revokeEdgeClient', {}),
+      retryEdgeClient: () => invoke('retryEdgeClient', {}),
+      setEdgeBrowserControl: allowed => invoke('setEdgeBrowserControl', {allowed}),
+      openSharedSettings: section => openSettings('openSharedSettings', section),
+      openThisMacSettings: section => openSettings('openThisMacSettings', section),
+    });
+  }
+)js";
+
+}  // namespace
+
+SettingsBindings::SettingsBindings(content::RenderFrame* frame)
+    : RenderFrameObserver(frame) {}
+
+SettingsBindings::~SettingsBindings() = default;
+
+void SettingsBindings::DidCreateScriptContext(v8::Local<v8::Context> context,
+                                              int32_t world_id) {
+  if (world_id != 0 || !render_frame()->IsMainFrame()) {
+    return;
+  }
+  const GURL url(render_frame()->GetWebFrame()->GetDocument().Url());
+  const auto path = url.path();
+  const bool server_candidate = url.SchemeIsHTTPOrHTTPS() &&
+                                (path == "/settings" || path == "/settings/" ||
+                                 path == "/hud" || path == "/hud/");
+  const bool setup_candidate =
+      url.SchemeIs("chrome") && url.host() == "magican-setup" && path == "/";
+  if (!server_candidate && !setup_candidate) {
+    return;
+  }
+  // This renderer-side candidate filter is only an optimization. The browser
+  // owns the admitted document, path, origin and profile.
+  weak_factory_.InvalidateWeakPtrs();
+  remote_.reset();
+  context_.Reset(context->GetIsolate(), context);
+  installed_ = false;
+  Probe();
+}
+
+void SettingsBindings::DidFinishLoad() {
+  // Recheck once after load if a commit-time probe arrived before admission.
+  if (!installed_ && !context_.IsEmpty()) {
+    Probe();
+  }
+}
+
+void SettingsBindings::Probe() {
+  if (!remote_.is_bound() || !remote_.is_connected()) {
+    remote_.reset();
+    render_frame()->GetBrowserInterfaceBroker().GetInterface(
+        remote_.BindNewPipeAndPassReceiver());
+  }
+  remote_->Probe(mojo::WrapCallbackWithDefaultInvokeIfNotRun(
+      base::BindOnce(&SettingsBindings::Install, weak_factory_.GetWeakPtr()),
+      false));
+}
+
+void SettingsBindings::WillReleaseScriptContext(v8::Local<v8::Context> context,
+                                                int32_t world_id) {
+  if (world_id == 0 && !context_.IsEmpty() &&
+      context_.Get(context->GetIsolate()) == context) {
+    weak_factory_.InvalidateWeakPtrs();
+    remote_.reset();
+    context_.Reset();
+  }
+}
+
+void SettingsBindings::OnDestruct() {
+  delete this;
+}
+
+void SettingsBindings::Install(bool admitted) {
+  if (!admitted || installed_ || context_.IsEmpty()) {
+    return;
+  }
+  v8::Isolate* isolate =
+      render_frame()->GetWebFrame()->GetAgentGroupScheduler()->Isolate();
+  v8::HandleScope handles(isolate);
+  const auto context = context_.Get(isolate);
+  v8::Context::Scope entered(context);
+  v8::TryCatch try_catch(isolate);
+  v8::Local<v8::Function> native;
+  if (!gin::CreateFunctionTemplate(
+           isolate, base::BindRepeating(&SettingsBindings::Invoke,
+                                        weak_factory_.GetWeakPtr()))
+           ->GetFunction(context)
+           .ToLocal(&native)) {
+    return;
+  }
+  v8::Local<v8::Script> script;
+  v8::Local<v8::Value> factory;
+  if (!v8::Script::Compile(context, gin::StringToV8(isolate, kCreateBridge))
+           .ToLocal(&script) ||
+      !script->Run(context).ToLocal(&factory) || !factory->IsFunction()) {
+    return;
+  }
+  std::array<v8::Local<v8::Value>, 1> args = {native};
+  v8::Local<v8::Value> bridge;
+  if (!factory.As<v8::Function>()
+           ->Call(context, v8::Undefined(isolate), args.size(), args.data())
+           .ToLocal(&bridge) ||
+      !context->Global()
+           ->DefineOwnProperty(context, gin::StringToV8(isolate, "magicanHost"),
+                               bridge,
+                               static_cast<v8::PropertyAttribute>(
+                                   v8::ReadOnly | v8::DontDelete))
+           .FromMaybe(false)) {
+    return;
+  }
+  installed_ = true;
+  render_frame()->ExecuteJavaScript(
+      u"window.dispatchEvent(new Event('magicanhostready'));");
+}
+
+void SettingsBindings::Invoke(gin::Arguments* arguments) {
+  v8::Isolate* isolate = arguments->isolate();
+  const auto context = isolate->GetCurrentContext();
+  if (context_.IsEmpty() || context_.Get(isolate) != context) {
+    return;
+  }
+  v8::Local<v8::Promise::Resolver> resolver;
+  if (!v8::Promise::Resolver::New(context).ToLocal(&resolver)) {
+    return;
+  }
+  arguments->Return(resolver->GetPromise());
+  v8::Global<v8::Promise::Resolver> pending(isolate, resolver);
+  std::string command;
+  v8::Local<v8::Value> value;
+  v8::Local<v8::String> json;
+  v8::TryCatch try_catch(isolate);
+  if (!arguments->GetNext(&command) || command.size() > 64 ||
+      !arguments->GetNext(&value) || !remote_.is_connected() ||
+      !v8::JSON::Stringify(context, value).ToLocal(&json) ||
+      static_cast<size_t>(json->Length()) > kMaxArguments) {
+    Reply(std::move(pending), kUnavailable);
+    return;
+  }
+  const std::string serialized = gin::V8ToString(isolate, json);
+  if (serialized.size() > kMaxArguments) {
+    Reply(std::move(pending), kUnavailable);
+    return;
+  }
+  remote_->Invoke(
+      command, serialized,
+      mojo::WrapCallbackWithDefaultInvokeIfNotRun(
+          base::BindOnce(&SettingsBindings::Reply, weak_factory_.GetWeakPtr(),
+                         std::move(pending)),
+          std::string(kUnavailable)));
+}
+
+void SettingsBindings::Reply(v8::Global<v8::Promise::Resolver> resolver,
+                             const std::string& json) {
+  if (context_.IsEmpty()) {
+    return;
+  }
+  v8::Isolate* isolate =
+      render_frame()->GetWebFrame()->GetAgentGroupScheduler()->Isolate();
+  v8::HandleScope handles(isolate);
+  const auto context = context_.Get(isolate);
+  v8::Context::Scope entered(context);
+  v8::Local<v8::Value> response;
+  if (v8::JSON::Parse(context, gin::StringToV8(isolate, json))
+          .ToLocal(&response)) {
+    (void)resolver.Get(isolate)->Resolve(context, response);
+  }
+}
+
+}  // namespace magican

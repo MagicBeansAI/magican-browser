@@ -12,6 +12,7 @@
 #include <string_view>
 #include <vector>
 
+#include "base/callback_list.h"
 #include "base/files/file_path.h"
 #include "base/memory/raw_ptr.h"
 #include "base/memory/weak_ptr.h"
@@ -20,6 +21,7 @@
 #include "chrome/browser/magican/automation/automation_session.h"
 #include "chrome/browser/magican/automation/lane_registry.h"
 #include "chrome/browser/magican/automation/rendering_probe.h"
+#include "chrome/browser/magican/menus/menus_bridge.h"
 #include "chrome/browser/profiles/profile.h"
 #include "chrome/browser/profiles/profile_observer.h"
 #include "components/sessions/core/session_id.h"
@@ -43,7 +45,8 @@ namespace magican::automation {
 // owned tabs are watched for popups (O3) and destruction (O7). UI thread.
 class BrowserAutomationHost : public AutomationHost,
                               public ProfileObserver,
-                              public LaneStatusObserver {
+                              public LaneStatusObserver,
+                              public magican::menus::AutomationLink {
  public:
   BrowserAutomationHost();
   BrowserAutomationHost(const BrowserAutomationHost&) = delete;
@@ -60,17 +63,53 @@ class BrowserAutomationHost : public AutomationHost,
                                      bool background) override;
   void ReleaseLaneSurface(const std::string& lane,
                           const std::vector<TabKey>& tabs) override;
-  base::expected<TabTarget, BindRefusal> BindTab(const std::string& lane,
-                                                 int tab_id) override;
+  base::expected<TabTarget, BindRefusal> BindTab(
+      const std::string& lane,
+      int tab_id,
+      std::string_view bind_ticket) override;
   void SetLanePresentation(const std::string& lane,
                            const LanePresentation& presentation) override;
   void EndLanePresentation(const std::string& lane) override;
   bool CloseTab(TabKey tab) override;
   std::unique_ptr<TabChannel> Attach(const TabTarget& target,
                                      TabChannelClient* client) override;
+  bool ContextualAssistAvailable() override;
+  void ProbeContextualAssist(ControlReply reply) override;
+  void CaptureContextualAssistTab(std::optional<int> tab_id,
+                                  ControlReply reply) override;
+  bool SetWhatsAppRing(std::string_view phase,
+                       std::string_view call_id,
+                       std::string_view reason) override;
+  void OnControlSessionOpened(AutomationSession* session) override;
+  void OnControlSessionClosed(AutomationSession* session) override;
+
+  // magican::menus::AutomationLink:
+  bool SendControlEvent(std::string_view method,
+                        const base::DictValue& params) override;
+  Profile* GetAutomationProfile() override;
 
   // ProfileObserver:
   void OnProfileWillBeDestroyed(Profile* profile) override;
+
+  // Contract v1 §5.2, §9.3: X2's overlay asks for a control action after it
+  // checked the click. `action` is stop, cancel, resume, done or
+  // keep_trying. Sends Magican.executionControlRequested, with a fresh v4
+  // requestId, to every control connection that said hello. Returns true
+  // only when at least one connection queued it for writing; false when
+  // none did (none open, closing, or its outbound queue full), the lane has
+  // no current status, `execution_id` is not its current run, or `action`
+  // is not one of those. Clearing a pending button (on the
+  // lane's next status, or after 10 s) is the caller's. UI thread.
+  bool RequestExecutionControl(std::string_view lane,
+                               std::string_view execution_id,
+                               std::string_view action);
+  // Whether a Magician control connection is open (else the overlay shows
+  // its controls disabled).
+  bool HasControlConnection() const { return !control_sessions_.empty(); }
+
+  // UI thread. Notified on the first control session open and the last close.
+  base::CallbackListSubscription AddControlConnectionObserver(
+      base::RepeatingCallback<void(bool)> callback);
 
   // LaneStatusObserver: the group title's ⏸/✓ mark follows the run.
   void OnLaneStatusChanged(const LaneStatus& status) override;
@@ -180,6 +219,9 @@ class BrowserAutomationHost : public AutomationHost,
   // Live client attachments per tab.
   std::map<TabKey, int> attached_;
   base::RepeatingTimer recheck_timer_;
+  // Magician control connections that said hello, in order.
+  std::vector<raw_ptr<AutomationSession>> control_sessions_;
+  base::RepeatingCallbackList<void(bool)> control_connection_observers_;
   base::WeakPtrFactory<BrowserAutomationHost> weak_factory_{this};
 };
 

@@ -18,6 +18,7 @@
 #include <unistd.h>
 
 #include <array>
+#include <atomic>
 #include <memory>
 #include <optional>
 #include <string>
@@ -27,15 +28,21 @@
 
 #include "base/apple/scoped_cftyperef.h"
 #include "base/containers/span.h"
-#include "base/mac/process_requirement.h"
 #include "base/files/file_util.h"
 #include "base/functional/bind.h"
+#include "base/functional/callback_helpers.h"
+#include "base/json/json_reader.h"
 #include "base/json/json_writer.h"
 #include "base/logging.h"
+#include "base/mac/process_requirement.h"
+#include "base/memory/ref_counted.h"
+#include "base/memory/scoped_refptr.h"
 #include "base/no_destructor.h"
 #include "base/numerics/byte_conversions.h"
 #include "base/posix/eintr_wrapper.h"
 #include "base/strings/string_view_util.h"
+#include "base/task/sequenced_task_runner.h"
+#include "base/task/task_traits.h"
 #include "base/task/thread_pool.h"
 #include "base/threading/platform_thread.h"
 #include "base/threading/thread.h"
@@ -50,10 +57,17 @@ std::vector<std::string> AdmittedCredentialPeerIdentifiers() {
           "ai.magicbeans.magican.desktop-helper"};
 }
 
+std::vector<std::string> AdmittedAppsPeerIdentifiers() {
+  return {"com.magicbeans.magician", "ai.magicbeans.magican.desktop"};
+}
+
 namespace {
 
 constexpr int kListenBacklog = 4;
 constexpr int kIoTimeoutSeconds = 15;
+constexpr base::TaskTraits kReplyTraits{
+    base::MayBlock(), base::TaskPriority::USER_VISIBLE,
+    base::TaskShutdownBehavior::CONTINUE_ON_SHUTDOWN};
 
 std::string ErrorJson(std::string_view error) {
   base::DictValue dict;
@@ -122,21 +136,25 @@ struct PeerGate {
 
 // An ad-hoc signed browser has no Team ID. ProcessRequirement then admits
 // every process, so a gate that cannot build a real requirement stays shut.
-// PeerGate's destructor is not trivial. A function-local static of it fails
-// -Wexit-time-destructors, so the cache lives in NoDestructor.
+PeerGate MakePeerGate(std::vector<std::string> identifiers) {
+  PeerGate gate;
+  gate.requirement = base::mac::ProcessRequirement::Builder()
+                         .IdentifierIsOneOf(std::move(identifiers))
+                         .SignedWithSameIdentity()
+                         .Build();
+  gate.open = gate.requirement && gate.requirement->AsSecRequirement();
+  return gate;
+}
+
 const PeerGate& CredentialPeerGate() {
-  static const base::NoDestructor<PeerGate> gate([] {
-    PeerGate built;
-    built.requirement =
-        base::mac::ProcessRequirement::Builder()
-            .IdentifierIsOneOf(AdmittedCredentialPeerIdentifiers())
-            .SignedWithSameIdentity()
-            .Build();
-    if (built.requirement && built.requirement->AsSecRequirement()) {
-      built.open = true;
-    }
-    return built;
-  }());
+  static const base::NoDestructor<PeerGate> gate(
+      MakePeerGate(AdmittedCredentialPeerIdentifiers()));
+  return *gate;
+}
+
+const PeerGate& AppsPeerGate() {
+  static const base::NoDestructor<PeerGate> gate(
+      MakePeerGate(AdmittedAppsPeerIdentifiers()));
   return *gate;
 }
 
@@ -174,7 +192,7 @@ bool SignatureMatches(const base::mac::ProcessRequirement& requirement,
 
 // Uid, then the live audit token. A failed check is closed with no reply.
 // The audit token itself is not logged.
-bool PeerIsAdmitted(int fd) {
+bool PeerIsAdmitted(int fd, const PeerGate& gate) {
   uid_t uid = 0;
   gid_t gid = 0;
   if (getpeereid(fd, &uid, &gid) != 0 || uid != geteuid()) {
@@ -186,7 +204,6 @@ bool PeerIsAdmitted(int fd) {
       length != sizeof(token)) {
     return false;
   }
-  const PeerGate& gate = CredentialPeerGate();
   if (!gate.open || !gate.requirement) {
     return false;
   }
@@ -228,8 +245,10 @@ bool SendAll(int fd, std::string_view data) {
   return true;
 }
 
-bool SendFrame(int fd, std::string_view payload) {
-  if (payload.size() > kMaxResponseFrameBytes) {
+bool SendFrame(int fd,
+               std::string_view payload,
+               size_t limit = kMaxResponseFrameBytes) {
+  if (payload.size() > limit) {
     return false;
   }
   const std::array<uint8_t, sizeof(uint32_t)> prefix =
@@ -274,19 +293,90 @@ void DeleteThreadSoon(std::unique_ptr<base::Thread> thread) {
       ->DeleteSoon(FROM_HERE, std::move(thread));
 }
 
-// Owned by the accept thread. The CredentialServer destructor only writes
-// the wake byte and unlinks the path; it does not touch this state.
-struct AcceptState {
-  base::ScopedFD listen_fd;
-  base::ScopedFD wake_read;
-  std::unique_ptr<SessionSource> sessions;
-  std::unique_ptr<FetchTransport> transport;
-  std::unique_ptr<TccStatusSource> tcc;
+// Workers hold the wake reader after the accept loop returns. Closing the
+// writer wakes every request without any worker draining a shared byte.
+class RequestWorkers : public base::RefCountedThreadSafe<RequestWorkers> {
+ public:
+  RequestWorkers(base::ScopedFD wake_read,
+                 std::unique_ptr<SessionSource> sessions,
+                 std::unique_ptr<FetchTransport> transport,
+                 std::unique_ptr<TccStatusSource> tcc,
+                 AppsOwnerHandler apps_owner)
+      : wake_read(std::move(wake_read)),
+        sessions(std::move(sessions)),
+        transport(std::move(transport)),
+        tcc(std::move(tcc)),
+        apps_owner(std::move(apps_owner)) {}
+
+  bool Stopping() const {
+    pollfd wake = {wake_read.get(), POLLIN, 0};
+    return HANDLE_EINTR(poll(&wake, 1, 0)) != 0;
+  }
+
+  const base::ScopedFD wake_read;
+  const std::unique_ptr<SessionSource> sessions;
+  const std::unique_ptr<FetchTransport> transport;
+  const std::unique_ptr<TccStatusSource> tcc;
+  const AppsOwnerHandler apps_owner;
+  const scoped_refptr<base::SequencedTaskRunner> broker_runner =
+      base::ThreadPool::CreateSequencedTaskRunner(kReplyTraits);
+  std::atomic<int> broker_pending{0};
+  std::atomic<int> authorize_pending{0};
+  std::atomic<int> apps_pending{0};
+  std::atomic<int> control_pending{0};
+
+ private:
+  friend class base::RefCountedThreadSafe<RequestWorkers>;
+  ~RequestWorkers() = default;
 };
 
-void Serve(base::ScopedFD client, AcceptState* state) {
+struct AcceptState {
+  base::ScopedFD listen_fd;
+  scoped_refptr<RequestWorkers> workers;
+};
+
+base::ScopedClosureRunner ReleaseSlot(scoped_refptr<RequestWorkers> workers,
+                                      std::atomic<int>* pending) {
+  pending->fetch_add(1, std::memory_order_relaxed);
+  return base::ScopedClosureRunner(base::BindOnce(
+      [](scoped_refptr<RequestWorkers> /*workers*/, std::atomic<int>* pending) {
+        pending->fetch_sub(1, std::memory_order_relaxed);
+      },
+      std::move(workers), base::Unretained(pending)));
+}
+
+void ReplyToAppsRequest(base::ScopedFD client,
+                        scoped_refptr<RequestWorkers> workers,
+                        AppsOwnerRequest request,
+                        base::ScopedClosureRunner /*release_slot*/) {
+  if (workers->Stopping()) {
+    return;
+  }
+  const auto reply = workers->apps_owner.Run(request.operation, request.body,
+                                             workers->wake_read.get());
+  SendFrame(client.get(), EncodeAppsOwnerReply(reply),
+            kMaxAppsOwnerResponseFrame);
+}
+
+void ReplyToBrokerRequest(base::ScopedFD client,
+                          scoped_refptr<RequestWorkers> workers,
+                          base::DictValue request,
+                          base::ScopedClosureRunner /*release_slot*/) {
+  if (workers->Stopping()) {
+    return;
+  }
+  std::string json = HandleCredentialRequest(
+      request, *workers->sessions, *workers->transport, *workers->tcc);
+  if (json.size() > kMaxResponseFrameBytes) {
+    json =
+        ErrorJson("The Magician API response exceeds the Desktop size limit");
+  }
+  SendFrame(client.get(), json);
+}
+
+void Serve(base::ScopedFD client, scoped_refptr<RequestWorkers> workers) {
   // Identity before any read. A failed check is closed with no reply.
-  if (!PeerIsAdmitted(client.get())) {
+  if (!PeerIsAdmitted(client.get(), CredentialPeerGate())) {
     return;
   }
   fcntl(client.get(), F_SETFD, FD_CLOEXEC);
@@ -305,21 +395,61 @@ void Serve(base::ScopedFD client, AcceptState* state) {
     SendFrame(client.get(), ErrorJson(FrameStatusText(frame.status)));
     return;
   }
-  // The payload is a brokered operation. It is not logged.
-  std::string json = HandleCredentialPayload(frame.payload, *state->sessions,
-                                             *state->transport, *state->tcc);
-  if (json.size() > kMaxResponseFrameBytes) {
-    json = ErrorJson(
-        "The Magician API response exceeds the Desktop size limit");
+  auto request =
+      base::JSONReader::ReadDict(frame.payload, base::JSON_PARSE_RFC);
+  if (!request) {
+    SendFrame(client.get(), ErrorJson("credential request is malformed"));
+    return;
   }
-  SendFrame(client.get(), json);
+  const auto* op = request->FindString("op");
+  if (op && *op == "apps_owner") {
+    if (!PeerIsAdmitted(client.get(), AppsPeerGate())) {
+      return;
+    }
+    auto typed = ParseAppsOwnerRequest(std::move(*request));
+    if (!typed || !workers->apps_owner) {
+      SendFrame(client.get(), ErrorJson("Native Apps request unavailable"));
+      return;
+    }
+    // Reserve control capacity even while actions are queued in the owner or
+    // the fetch broker is waiting for an upstream response.
+    const bool control = typed->operation == AppsOwnerOperation::kMacosCancel ||
+                         typed->operation == AppsOwnerOperation::kMacosStop;
+    auto& pending = control ? workers->control_pending : workers->apps_pending;
+    if (pending.load(std::memory_order_relaxed) >= (control ? 2 : 4)) {
+      SendFrame(client.get(), ErrorJson("Native Apps request limit reached"));
+      return;
+    }
+    auto release_slot = ReleaseSlot(workers, &pending);
+    base::ThreadPool::PostTask(
+        FROM_HERE, kReplyTraits,
+        base::BindOnce(&ReplyToAppsRequest, std::move(client), workers,
+                       std::move(*typed), std::move(release_slot)));
+    return;
+  }
+  const bool authorize = op && *op == "authorize";
+  auto& pending = authorize ? workers->authorize_pending : workers->broker_pending;
+  if (pending.load(std::memory_order_relaxed) >= (authorize ? 1 : kListenBacklog)) {
+    SendFrame(client.get(), ErrorJson("Desktop API request limit reached"));
+    return;
+  }
+  auto release_slot = ReleaseSlot(workers, &pending);
+  auto reply = base::BindOnce(&ReplyToBrokerRequest, std::move(client),
+                             workers, std::move(*request),
+                             std::move(release_slot));
+  if (authorize) {
+    // An explicit Keychain prompt must not hold up quiet API requests.
+    base::ThreadPool::PostTask(FROM_HERE, kReplyTraits, std::move(reply));
+  } else {
+    workers->broker_runner->PostTask(FROM_HERE, std::move(reply));
+  }
 }
 
 void AcceptLoop(std::unique_ptr<AcceptState> state) {
   while (true) {
     std::array<pollfd, 2> fds = {{
         {state->listen_fd.get(), POLLIN, 0},
-        {state->wake_read.get(), POLLIN, 0},
+        {state->workers->wake_read.get(), POLLIN, 0},
     }};
     if (HANDLE_EINTR(poll(fds.data(), fds.size(), -1)) < 0) {
       PLOG(ERROR) << "magican credential: poll";
@@ -344,7 +474,7 @@ void AcceptLoop(std::unique_ptr<AcceptState> state) {
       base::PlatformThread::Sleep(base::Milliseconds(20));
       continue;
     }
-    Serve(std::move(client), state.get());
+    Serve(std::move(client), state->workers);
   }
 }
 
@@ -354,16 +484,9 @@ CredentialServer::CredentialServer(base::FilePath socket_path)
     : socket_path_(std::move(socket_path)) {}
 
 CredentialServer::~CredentialServer() {
-  // A byte in the pipe unblocks poll(). shutdown() on the listen socket
-  // does not, on macOS. Join runs on the pool: the UI thread cannot join.
-  if (wake_write_.is_valid()) {
-    const char byte = 0;
-    const ssize_t wrote = HANDLE_EINTR(write(wake_write_.get(), &byte, 1));
-    (void)wrote;
-  }
-  // Join is posted, not done here. wake_write_ is closed when this
-  // destructor finishes, and that close is a second wake (POLLHUP) if the
-  // byte was not enough.
+  // Closing the pipe produces persistent POLLHUP for the accept loop and
+  // outstanding typed requests. Join runs off the UI thread.
+  wake_write_.reset();
   DeleteThreadSoon(std::move(thread_));
   if (bound_) {
     unlink(socket_path_.value().c_str());
@@ -374,7 +497,8 @@ std::unique_ptr<CredentialServer> CredentialServer::Start(
     const base::FilePath& socket_path,
     std::unique_ptr<SessionSource> sessions,
     std::unique_ptr<FetchTransport> transport,
-    std::unique_ptr<TccStatusSource> tcc) {
+    std::unique_ptr<TccStatusSource> tcc,
+    AppsOwnerHandler apps_owner) {
   if (!sessions || !transport || !tcc) {
     LOG(ERROR) << "magican credential: missing socket handler";
     return nullptr;
@@ -391,20 +515,17 @@ std::unique_ptr<CredentialServer> CredentialServer::Start(
   }
   auto state = std::make_unique<AcceptState>();
   state->listen_fd = std::move(server->listen_fd_);
-  state->wake_read.reset(pipe_fds[0]);
-  state->sessions = std::move(sessions);
-  state->transport = std::move(transport);
-  state->tcc = std::move(tcc);
+  auto wake_read = base::ScopedFD(pipe_fds[0]);
   server->wake_write_.reset(pipe_fds[1]);
   fcntl(server->wake_write_.get(), F_SETFD, FD_CLOEXEC);
-  fcntl(state->wake_read.get(), F_SETFD, FD_CLOEXEC);
+  fcntl(wake_read.get(), F_SETFD, FD_CLOEXEC);
+  state->workers = base::MakeRefCounted<RequestWorkers>(
+      std::move(wake_read), std::move(sessions), std::move(transport),
+      std::move(tcc), std::move(apps_owner));
 
   server->thread_ = std::make_unique<base::Thread>("MagicianCredentialAccept");
   if (!server->thread_->Start()) {
-    // Drop the write end before the read end is destroyed with `state`,
-    // so the destructor does not write to a closed pipe.
     server->thread_.reset();
-    server->wake_write_.reset();
     return nullptr;
   }
   server->thread_->task_runner()->PostTask(

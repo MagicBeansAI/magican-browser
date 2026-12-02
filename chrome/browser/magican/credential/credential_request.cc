@@ -10,13 +10,15 @@
 #include <utility>
 #include <vector>
 
-#include "base/containers/span.h"
-
 #include "base/base64.h"
+#include "base/containers/span.h"
 #include "base/json/json_reader.h"
 #include "base/json/json_writer.h"
+#include "base/strings/strcat.h"
+#include "base/strings/string_number_conversions.h"
 #include "base/strings/string_util.h"
 #include "base/values.h"
+#include "url/gurl.h"
 
 namespace magican::credential {
 
@@ -38,6 +40,8 @@ constexpr char kSetupRequired[] =
     "This Magician server's setup token is required";
 constexpr char kSetupUnreadable[] =
     "The Desktop setup credential could not be read";
+constexpr char kRemote[] = "Remote Magician authentication is unavailable";
+constexpr char kRedirect[] = "The Magician API redirect was not followed";
 
 std::string ErrorJson(std::string_view error) {
   base::DictValue dict;
@@ -136,10 +140,12 @@ base::expected<std::optional<std::string>, std::string> LoadSession(
   base::expected<std::optional<std::string>, std::string> blob =
       sessions.Read(kEngineSessionService, account);
   if (!blob.has_value()) {
-    // An ACL refusal is not a missing session. The fetch is not sent.
+    // An ACL refusal is not a missing session. A prompt already in
+    // progress is not an ACL refusal either. Neither fetch is sent.
     // Any other store failure still sends without a bearer.
-    if (blob.error() == kAuthorizationRequired) {
-      return base::unexpected(std::string(kAuthorizationRequired));
+    if (blob.error() == kAuthorizationRequired ||
+        blob.error() == kKeychainBusy) {
+      return base::unexpected(std::string(blob.error()));
     }
     return base::ok(std::optional<std::string>());
   }
@@ -167,8 +173,9 @@ base::expected<std::optional<std::string>, std::string> LoadSetup(
   base::expected<std::optional<std::string>, std::string> read =
       sessions.Read(kSetupAdminService, account);
   if (!read.has_value()) {
-    if (read.error() == kAuthorizationRequired) {
-      return base::unexpected(std::string(kAuthorizationRequired));
+    if (read.error() == kAuthorizationRequired ||
+        read.error() == kKeychainBusy) {
+      return base::unexpected(std::string(read.error()));
     }
     return base::unexpected(std::string(kSetupUnreadable));
   }
@@ -354,6 +361,28 @@ std::string HandleFetch(const base::DictValue& request,
   return *json;
 }
 
+std::optional<AppsOwnerOperation> ParseAppsOwnerOperation(
+    std::string_view name) {
+  constexpr std::pair<std::string_view, AppsOwnerOperation> operations[] = {
+      {"macos_pairing_propose", AppsOwnerOperation::kMacosPairingPropose},
+      {"macos_pairing_attest", AppsOwnerOperation::kMacosPairingAttest},
+      {"macos_pairing_status", AppsOwnerOperation::kMacosPairingStatus},
+      {"macos_pairing_revoke", AppsOwnerOperation::kMacosPairingRevoke},
+      {"macos_pairing_finalize", AppsOwnerOperation::kMacosPairingFinalize},
+      {"android_owner_status", AppsOwnerOperation::kAndroidOwnerStatus},
+      {"macos_action", AppsOwnerOperation::kMacosAction},
+      {"macos_cancel", AppsOwnerOperation::kMacosCancel},
+      {"macos_status", AppsOwnerOperation::kMacosStatus},
+      {"macos_stop", AppsOwnerOperation::kMacosStop},
+  };
+  for (const auto& [label, operation] : operations) {
+    if (name == label) {
+      return operation;
+    }
+  }
+  return std::nullopt;
+}
+
 // One Settings action, one item. The read may prompt. The blob is wiped
 // here and is not part of the reply.
 std::string HandleAuthorize(const base::DictValue& request,
@@ -421,25 +450,120 @@ std::string HandleAuthorize(const base::DictValue& request,
   return *json;
 }
 
+bool IsLoopbackHost(std::string_view host) {
+  return host == "127.0.0.1" || host == "localhost" || host == "::1";
+}
+
+bool IsSetupTokenFamily(std::string_view path) {
+  constexpr std::string_view kFamily =
+      "/api/magician/v2/secrets/setup-token";
+  return path == kFamily ||
+         base::StartsWith(path, std::string(kFamily) + "/");
+}
+
+// `%2f` stays a single segment in GURL. A server that decodes it can
+// still land on the setup-token family, so the page check collapses
+// that spelling before it allows the call. `%25` unwraps first, so a
+// nested `%252f` becomes a slash inside the four passes. The outbound
+// URL stays the original spec.
+std::string DecodeEncodedSlashes(std::string path) {
+  for (int pass = 0; pass < 4; ++pass) {
+    std::string next;
+    next.reserve(path.size());
+    bool changed = false;
+    for (size_t i = 0; i < path.size();) {
+      const bool marked = i + 2 < path.size() && path[i] == '%' &&
+                          path[i + 1] == '2';
+      const char third = marked ? path[i + 2] : '\0';
+      if (marked && (third == 'f' || third == 'F')) {
+        next.push_back('/');
+        changed = true;
+        i += 3;
+        continue;
+      }
+      if (marked && third == '5') {
+        next.push_back('%');
+        changed = true;
+        i += 3;
+        continue;
+      }
+      next.push_back(path[i]);
+      ++i;
+    }
+    path = std::move(next);
+    if (!changed) {
+      break;
+    }
+  }
+  return path;
+}
+
+bool EncodedSlashReachesSetupToken(const GURL& url,
+                                   const ApiOrigin& selected) {
+  const std::string decoded = DecodeEncodedSlashes(url.path());
+  if (decoded == url.path()) {
+    return false;
+  }
+  const std::string rebuilt = CanonicalEngineOrigin(selected) + decoded;
+  const GURL collapsed{std::string_view(rebuilt)};
+  return collapsed.is_valid() && IsSetupTokenFamily(collapsed.path());
+}
+
+bool CopyBoolField(const base::DictValue& from,
+                   base::DictValue& to,
+                   std::string_view key) {
+  if (!from.contains(key)) {
+    return true;
+  }
+  const std::optional<bool> value = from.FindBool(key);
+  if (!value) {
+    return false;
+  }
+  to.Set(key, *value);
+  return true;
+}
+
 }  // namespace
 
-std::string HandleCredentialPayload(std::string_view payload,
+std::optional<AppsOwnerRequest> ParseAppsOwnerRequest(base::DictValue request) {
+  const auto* op = request.FindString("op");
+  const auto* name = request.FindString("operation");
+  auto* body = request.FindString("body");
+  if (request.size() != 3 || !op || *op != "apps_owner" || !name || !body ||
+      body->size() > kMaxAppsOwnerRequestBody) {
+    return std::nullopt;
+  }
+  const auto operation = ParseAppsOwnerOperation(*name);
+  if (!operation ||
+      (body->empty() && *operation != AppsOwnerOperation::kMacosStatus &&
+       *operation != AppsOwnerOperation::kMacosStop)) {
+    return std::nullopt;
+  }
+  return AppsOwnerRequest{*operation, std::move(*body)};
+}
+
+std::string EncodeAppsOwnerReply(const AppsOwnerReply& reply) {
+  if (reply.status < 200 || reply.status > 599 ||
+      reply.body_json.size() > kMaxAppsOwnerResponseBody ||
+      !base::JSONReader::Read(reply.body_json, base::JSON_PARSE_RFC)) {
+    return ErrorJson("Native Apps owner reply invalid");
+  }
+  // Embed the exact typed JSON. This keeps signature-bearing 64-bit numbers
+  // intact and avoids granting the fetch broker a larger response cap.
+  return base::StrCat({R"({"ok":true,"status":)",
+                       base::NumberToString(reply.status), R"(,"body":)",
+                       reply.body_json, "}"});
+}
+
+std::string HandleCredentialRequest(const base::DictValue& request,
                                     SessionSource& sessions,
                                     FetchTransport& transport,
                                     TccStatusSource& tcc) {
-  if (payload.size() > kMaxRequestFrameBytes) {
-    return ErrorJson(kTooLarge);
-  }
-  std::optional<base::DictValue> request =
-      base::JSONReader::ReadDict(payload, base::JSON_PARSE_RFC);
-  if (!request) {
-    return ErrorJson(kMalformed);
-  }
-  const std::string* op = request->FindString("op");
+  const std::string* op = request.FindString("op");
   if (!op || (*op != "fetch" && *op != "status" && *op != "authorize")) {
     return ErrorJson(kMalformed);
   }
-  for (const auto [key, value] : *request) {
+  for (const auto [key, value] : request) {
     (void)value;
     if (*op == "status") {
       if (key != "op") {
@@ -454,15 +578,114 @@ std::string HandleCredentialPayload(std::string_view payload,
     }
   }
   if (*op == "status") {
-    if (request->size() != 1) {
+    if (request.size() != 1) {
       return ErrorJson(kMalformed);
     }
     return HandleStatus(tcc);
   }
   if (*op == "authorize") {
-    return HandleAuthorize(*request, sessions);
+    return HandleAuthorize(request, sessions);
   }
-  return HandleFetch(*request, sessions, transport);
+  return HandleFetch(request, sessions, transport);
+}
+
+std::string HandleCredentialPayload(std::string_view payload,
+                                    SessionSource& sessions,
+                                    FetchTransport& transport,
+                                    TccStatusSource& tcc) {
+  if (payload.size() > kMaxRequestFrameBytes) {
+    return ErrorJson(kTooLarge);
+  }
+  auto request = base::JSONReader::ReadDict(payload, base::JSON_PARSE_RFC);
+  if (!request) {
+    return ErrorJson(kMalformed);
+  }
+  return HandleCredentialRequest(*request, sessions, transport, tcc);
+}
+
+std::string HandlePageBrokerFetch(const base::DictValue& request,
+                                  const ApiOrigin& selected,
+                                  SessionSource& sessions,
+                                  FetchTransport& transport) {
+  if ((selected.scheme != "http" && selected.scheme != "https") ||
+      !IsLoopbackHost(selected.host) || selected.port <= 0 ||
+      selected.port > 65535) {
+    return ErrorJson(kRemote);
+  }
+  const std::string* method = request.FindString("method");
+  const std::string* url_text = request.FindString("url");
+  if (!method || !url_text) {
+    return ErrorJson(kMalformed);
+  }
+  for (const auto [key, value] : request) {
+    (void)value;
+    if (!AllowedKey(key)) {
+      return ErrorJson(kMalformed);
+    }
+    if (key == "op") {
+      const std::string* op = request.FindString("op");
+      if (!op || *op != "fetch") {
+        return ErrorJson(kMalformed);
+      }
+    }
+  }
+  if (request.contains("origin")) {
+    const std::string* hint = request.FindString("origin");
+    const std::optional<ApiOrigin> parsed =
+        hint ? ParseApiOrigin(*hint) : std::nullopt;
+    if (!parsed || *parsed != selected) {
+      return ErrorJson(kOutside);
+    }
+  }
+  const GURL url{std::string_view(*url_text)};
+  if (!url.is_valid() || !url.SchemeIsHTTPOrHTTPS() || url.has_ref() ||
+      !IsTrustedApiUrl(url.spec(), selected) ||
+      IsSetupTokenFamily(url.path()) ||
+      EncodedSlashReachesSetupToken(url, selected)) {
+    return ErrorJson(kOutside);
+  }
+
+  base::DictValue frame;
+  frame.Set("op", "fetch");
+  frame.Set("method", *method);
+  frame.Set("url", url.spec());
+  const std::string origin = CanonicalEngineOrigin(selected);
+  frame.Set("origin", origin);
+  if (!CopyBoolField(request, frame, "admin") ||
+      !CopyBoolField(request, frame, "read_session") ||
+      !CopyBoolField(request, frame, "read_setup")) {
+    return ErrorJson(kMalformed);
+  }
+  if (request.contains("body")) {
+    const std::string* body = request.FindString("body");
+    if (!body) {
+      return ErrorJson(kMalformed);
+    }
+    frame.Set("body", *body);
+  }
+  if (request.contains("headers")) {
+    const base::DictValue* headers = request.FindDict("headers");
+    if (!headers) {
+      return ErrorJson(kMalformed);
+    }
+    frame.Set("headers", headers->Clone());
+  }
+
+  const std::string json = HandleFetch(frame, sessions, transport);
+  const std::optional<base::DictValue> reply =
+      base::JSONReader::ReadDict(json, base::JSON_PARSE_RFC);
+  if (!reply) {
+    return ErrorJson(kMalformed);
+  }
+  if (reply->FindBool("ok").value_or(false)) {
+    const std::optional<int> status = reply->FindInt("status");
+    // 304 is "not modified", not a new URL. Every other 3xx would move
+    // the credentialed call off this response.
+    if (status && *status >= 300 && *status < 400 && *status != 304) {
+      return ErrorJson(kRedirect);
+    }
+  }
+  return json;
 }
 
 }  // namespace magican::credential

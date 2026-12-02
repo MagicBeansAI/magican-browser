@@ -1,0 +1,170 @@
+// Copyright 2026 The Chromium Authors
+// Use of this source code is governed by a BSD-style license that can be
+// found in the LICENSE file.
+
+#include "chrome/browser/magican/settings_ui/server_settings_document.h"
+
+#include <utility>
+
+#include "base/functional/bind.h"
+#include "base/json/json_reader.h"
+#include "base/json/json_writer.h"
+#include "base/memory/self_deleting.h"
+#include "base/memory/weak_ptr.h"
+#include "base/values.h"
+#include "chrome/browser/magican/credential/credential_policy.h"
+#include "chrome/browser/magican/settings_ui/settings_ui_service.h"
+#include "chrome/browser/profiles/profile.h"
+#include "chrome/common/magican_settings.mojom.h"
+#include "content/public/browser/document_service.h"
+#include "content/public/browser/document_user_data.h"
+#include "content/public/browser/navigation_handle.h"
+#include "content/public/browser/render_frame_host.h"
+#include "content/public/browser/web_contents.h"
+#include "content/public/browser/web_contents_observer.h"
+#include "content/public/browser/web_contents_user_data.h"
+#include "url/origin.h"
+
+namespace magican::settings_ui {
+namespace {
+
+constexpr char kUnavailable[] =
+    R"({"ok":false,"error":"Magican Settings is unavailable"})";
+constexpr char kBadArguments[] =
+    R"({"ok":false,"error":"Invalid Magican Settings arguments"})";
+
+class AdmittedSettingsDocument final
+    : public content::DocumentUserData<AdmittedSettingsDocument> {
+ public:
+  SettingsSurface surface() const { return surface_; }
+
+ private:
+  friend class content::DocumentUserData<AdmittedSettingsDocument>;
+  AdmittedSettingsDocument(content::RenderFrameHost* frame,
+                           SettingsSurface surface)
+      : DocumentUserData(frame), surface_(surface) {}
+
+  const SettingsSurface surface_;
+  DOCUMENT_USER_DATA_KEY_DECL();
+};
+
+DOCUMENT_USER_DATA_KEY_IMPL(AdmittedSettingsDocument);
+
+bool CanUseServerSettings(content::RenderFrameHost& frame) {
+  const auto surface = GetSettingsSurface(frame);
+  const auto* document =
+      AdmittedSettingsDocument::GetForCurrentDocument(&frame);
+  return surface && document && document->surface() == *surface;
+}
+
+class SettingsNavigationObserver final
+    : public content::WebContentsObserver,
+      public content::WebContentsUserData<SettingsNavigationObserver> {
+ private:
+  friend class content::WebContentsUserData<SettingsNavigationObserver>;
+  explicit SettingsNavigationObserver(content::WebContents* contents)
+      : WebContentsObserver(contents), WebContentsUserData(*contents) {}
+
+  void DidFinishNavigation(content::NavigationHandle* navigation) override {
+    // A same-document path change cannot convert a normal web page into a
+    // privileged Settings document.
+    if (!navigation->HasCommitted() || navigation->IsErrorPage() ||
+        !navigation->IsInPrimaryMainFrame() || navigation->IsSameDocument()) {
+      return;
+    }
+    auto* frame = navigation->GetRenderFrameHost();
+    const auto surface = frame ? GetSettingsSurface(*frame) : std::nullopt;
+    if (surface && *surface != SettingsSurface::kThisMac &&
+        !AdmittedSettingsDocument::GetForCurrentDocument(frame)) {
+      AdmittedSettingsDocument::CreateForCurrentDocument(frame, *surface);
+    }
+  }
+
+  WEB_CONTENTS_USER_DATA_KEY_DECL();
+};
+
+WEB_CONTENTS_USER_DATA_KEY_IMPL(SettingsNavigationObserver);
+
+class ServerSettingsDocument final
+    : public content::DocumentService<chrome::mojom::MagicanSettings> {
+ public:
+  ServerSettingsDocument(
+      content::RenderFrameHost& frame,
+      mojo::PendingReceiver<chrome::mojom::MagicanSettings> receiver,
+      base::SelfDeletingPassKey key)
+      : DocumentService(frame, std::move(receiver), key) {}
+
+ private:
+  ~ServerSettingsDocument() override = default;
+
+  void Probe(ProbeCallback reply) override {
+    if (!CanUseServerSettings(render_frame_host())) {
+      std::move(reply).Run(false);
+      return;
+    }
+    CheckServerSettingsOrigin(
+        render_frame_host(),
+        base::BindOnce(&ServerSettingsDocument::FinishProbe,
+                       weak_factory_.GetWeakPtr(), std::move(reply)));
+  }
+
+  void FinishProbe(ProbeCallback reply, bool allowed) {
+    const bool current = allowed && CanUseServerSettings(render_frame_host());
+    admitted_ |= current;
+    std::move(reply).Run(current);
+  }
+
+  void Invoke(const std::string& command,
+              const std::string& arguments_json,
+              InvokeCallback reply) override {
+    if (!admitted_ || !CanUseServerSettings(render_frame_host())) {
+      std::move(reply).Run(kUnavailable);
+      return;
+    }
+    if (command.size() > 64 ||
+        arguments_json.size() > credential::kMaxRequestFrameBytes) {
+      std::move(reply).Run(kBadArguments);
+      return;
+    }
+    auto args =
+        base::JSONReader::ReadDict(arguments_json, base::JSON_PARSE_RFC);
+    if (!args) {
+      std::move(reply).Run(kBadArguments);
+      return;
+    }
+    RunSettingsUiCommand(
+        render_frame_host(), command, std::move(*args),
+        base::BindOnce(&ServerSettingsDocument::Reply,
+                       weak_factory_.GetWeakPtr(), std::move(reply)));
+  }
+
+  void Reply(InvokeCallback reply, base::DictValue result) {
+    if (!CanUseServerSettings(render_frame_host())) {
+      std::move(reply).Run(kUnavailable);
+      return;
+    }
+    std::move(reply).Run(base::WriteJson(result).value_or(kUnavailable));
+  }
+
+  bool admitted_ = false;
+  base::WeakPtrFactory<ServerSettingsDocument> weak_factory_{this};
+};
+
+}  // namespace
+
+void ObserveSettingsNavigation(content::WebContents* contents) {
+  auto* profile = Profile::FromBrowserContext(contents->GetBrowserContext());
+  if (profile && profile->IsRegularProfile() && !profile->IsOffTheRecord()) {
+    SettingsNavigationObserver::CreateForWebContents(contents);
+  }
+}
+
+void BindServerSettings(
+    content::RenderFrameHost* frame,
+    mojo::PendingReceiver<chrome::mojom::MagicanSettings> receiver) {
+  if (frame && CanUseServerSettings(*frame)) {
+    base::MakeSelfDeleting<ServerSettingsDocument>(*frame, std::move(receiver));
+  }
+}
+
+}  // namespace magican::settings_ui

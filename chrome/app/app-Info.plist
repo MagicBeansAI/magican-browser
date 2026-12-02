@@ -725,8 +725,6 @@
 	<string>banner</string>
 	<key>GPUEjectPolicy</key>
 	<string>wait</string>
-	<key>NSAppleEventsUsageDescription</key>
-	<string>Magican uses Automation to send messages or create reminders when you choose those features.</string>
 	<key>NSAppTransportSecurity</key>
 	<dict>
 		<key>NSAllowsArbitraryLoads</key>

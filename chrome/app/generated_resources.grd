@@ -646,6 +646,81 @@ are declared in tools/grit/grit_args.gni.
         <message name="IDS_CONTENT_CONTEXT_SAVE_TO_MEMORY_BANKS" desc="The name of the Save to Memory Banks command in the context menu">
           Save to Memory
         </message>
+        <message name="IDS_MAGICAN_AUTOMATION_CONTROLS" desc="Title of the native Magican Browser controls for an automation run. Magican is the product name.">
+          Magican run controls
+        </message>
+        <message name="IDS_MAGICAN_AUTOMATION_RUNNING" desc="Status in the native Magican controls while automation is running.">
+          Automation is running
+        </message>
+        <message name="IDS_MAGICAN_AUTOMATION_PAUSED" desc="Status in the native Magican controls while automation is paused.">
+          Automation is paused
+        </message>
+        <message name="IDS_MAGICAN_AUTOMATION_WAITING_FOR_INPUT" desc="Status in the native Magican controls when the user must respond in Magician, the companion app.">
+          Input needed in Magician
+        </message>
+        <message name="IDS_MAGICAN_AUTOMATION_WAITING_FOR_CHILDREN" desc="Status in the native Magican controls while the automation waits for work it delegated.">
+          Waiting for delegated work
+        </message>
+        <message name="IDS_MAGICAN_AUTOMATION_ESCALATED" desc="Status in the native Magican controls when the automation needs the user to intervene.">
+          Automation needs your help
+        </message>
+        <message name="IDS_MAGICAN_AUTOMATION_LOOP_DETECTED" desc="Status in the native Magican controls when the automation is repeating the same actions without progress.">
+          Automation is stuck in a loop
+        </message>
+        <message name="IDS_MAGICAN_AUTOMATION_STOP" desc="Button that stops the running Magican automation and closes its automation tabs.">
+          Stop
+        </message>
+        <message name="IDS_MAGICAN_AUTOMATION_CANCEL" desc="Button that cancels a paused Magican automation.">
+          Cancel
+        </message>
+        <message name="IDS_MAGICAN_AUTOMATION_RESUME" desc="Button that resumes a paused Magican automation.">
+          Resume
+        </message>
+        <message name="IDS_MAGICAN_AUTOMATION_DONE" desc="Button that tells Magican the user completed a requested action.">
+          Done
+        </message>
+        <message name="IDS_MAGICAN_AUTOMATION_KEEP_TRYING" desc="Button that asks Magican to try again when its automation gets stuck.">
+          Keep trying
+        </message>
+        <message name="IDS_CONTENT_CONTEXT_MAGICAN_ASK" desc="Magican: the context menu item, shown for selected text or a text field, that opens the Magican assistant on it. Magican is a product name and is not translated.">
+          Magican
+        </message>
+        <message name="IDS_CONTENT_CONTEXT_MAGICAN_ASK_PAGE" desc="Magican: the context menu item that opens the Magican assistant on the current page. Magican is a product name and is not translated.">
+          Ask Magican about this page
+        </message>
+        <message name="IDS_CONTENT_CONTEXT_MAGICAN_SAVE_TO_NOTES" desc="Magican: the context menu item that saves the selected text to Magican Notes. Magican Notes is a product name and is not translated.">
+          Save selection to Magican Notes
+        </message>
+        <message name="IDS_MAGICAN_WHATSAPP_CALL_INCOMING" desc="Magican: the infobar shown on every tab while a WhatsApp Web call is ringing. CALLER is the caller's name or number, or the text of IDS_MAGICAN_WHATSAPP_CALL_SOMEONE.">
+          <ph name="CALLER">$1<ex>Ada</ex></ph> is calling on WhatsApp
+        </message>
+        <message name="IDS_MAGICAN_WHATSAPP_CALL_ONGOING" desc="Magican: the infobar shown on every tab while a WhatsApp Web call is in progress. CALLER is the caller's name or number, or the text of IDS_MAGICAN_WHATSAPP_CALL_SOMEONE.">
+          <ph name="CALLER">$1<ex>Ada</ex></ph> is on a WhatsApp call
+        </message>
+        <message name="IDS_MAGICAN_WHATSAPP_CALL_SOMEONE" desc="Magican: stands for the caller in the WhatsApp call infobar when the caller's name is not known.">
+          Someone
+        </message>
+        <message name="IDS_MAGICAN_WHATSAPP_CALL_JOIN" desc="Magican: button in the WhatsApp call infobar that answers the call and lets the Magican assistant speak on it. Magican is a product name and is not translated.">
+          Join as Magican
+        </message>
+        <message name="IDS_MAGICAN_WHATSAPP_CALL_LISTEN" desc="Magican: button in the WhatsApp call infobar that lets the Magican assistant listen to the call without speaking.">
+          Listen
+        </message>
+        <message name="IDS_MAGICAN_WHATSAPP_CALL_CANCEL" desc="Magican: button in the WhatsApp call infobar that hangs up the WhatsApp call.">
+          Cancel
+        </message>
+        <message name="IDS_MAGICAN_WHATSAPP_CALL_IGNORE" desc="Magican: link in the WhatsApp call infobar that hides the infobar and leaves the call alone.">
+          Ignore
+        </message>
+        <message name="IDS_MAGICAN_WHATSAPP_CALL_REFUSED" desc="Magican: the WhatsApp call infobar's text after the user chose Join as Magican or Listen and the Magician assistant did not take the call, which keeps ringing for the user. The infobar keeps its buttons. Magician is a product name and is not translated.">
+          Magician couldn't take this call. Sign in to Magician to use Join/Listen.
+        </message>
+        <message name="IDS_MAGICAN_WHATSAPP_CALL_USE_OBSERVE" desc="Magican: the WhatsApp call infobar's text after the user chose Join as Magican or Listen and the Magician assistant answered that it can take this call only when the user answers it from Magician's Observe panel. The call keeps ringing. Magician and Observe are product names and are not translated.">
+          Answer from Magician's Observe panel.
+        </message>
+        <message name="IDS_MAGICAN_WHATSAPP_CALL_OPEN_OBSERVE" desc="Magican: button in the WhatsApp call infobar, shown with IDS_MAGICAN_WHATSAPP_CALL_USE_OBSERVE, that opens Magician's Observe panel in a new tab. Observe is a product name and is not translated.">
+          Open Observe
+        </message>
         <message name="IDS_CONTENT_CONTEXT_ACCESSIBILITY_LABELS_DIALOG_TITLE" desc="The title of a dialog that asks whether to integrate the accessibility image labeling service of Google to Chrome.">
           Get image descriptions from Google?
         </message>

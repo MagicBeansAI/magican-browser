@@ -24,6 +24,11 @@ bool MayAttachToURL(const GURL& url, bool is_webui);
 // magicutor, 3013 macOS pairing, 3017 the host gateway (desktop_app.rs:443),
 // 3027 presence control (host_gateway.rs:29).
 bool IsMagicianUiUrl(const GURL& url);
+// The same, also refusing `ui_origin`: Magician's UI on another loopback
+// port (--magican-ui-origin, development). Ignored unless it is an http(s)
+// origin on localhost or 127.0.0.1, as the browser itself accepts it
+// (chrome_content_browser_client.cc GetMagicanUiOrigin).
+bool IsMagicianUiUrl(const GURL& url, const GURL& ui_origin);
 
 }  // namespace magican::automation
 

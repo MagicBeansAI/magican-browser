@@ -8,12 +8,15 @@
 #include <array>
 #include <utility>
 
+#include "base/command_line.h"
 #include "base/functional/bind.h"
 #include "base/logging.h"
 #include "base/notreached.h"
 #include "base/strings/strcat.h"
 #include "base/strings/utf_string_conversions.h"
 #include "base/task/single_thread_task_runner.h"
+#include "base/time/time.h"
+#include "base/uuid.h"
 #include "base/version_info/version_info.h"
 #include "chrome/browser/browser_process.h"
 #include "chrome/browser/magican/automation/cookie_scope.h"
@@ -21,6 +24,10 @@
 #include "chrome/browser/magican/automation/surface_title.h"
 #include "chrome/browser/magican/automation/tab_attachment.h"
 #include "chrome/browser/magican/automation/url_policy.h"
+#include "chrome/browser/magican/automation/user_input.h"
+#include "chrome/browser/magican/bind_ticket/bind_ticket_store.h"
+#include "chrome/browser/magican/menus/contextual_assist_control.h"
+#include "chrome/browser/magican/signals/page_signals_service.h"
 #include "chrome/browser/profiles/profile.h"
 #include "chrome/browser/profiles/profile_manager.h"
 #include "chrome/browser/ui/browser_window/public/browser_window_interface.h"
@@ -32,6 +39,7 @@
 #include "chrome/browser/ui/navigator/browser_navigator_params.h"
 #include "chrome/browser/ui/tabs/tab_group_model.h"
 #include "chrome/browser/ui/tabs/tab_strip_model.h"
+#include "chrome/common/chrome_switches.h"
 #include "components/sessions/content/session_tab_helper.h"
 #include "components/tab_groups/tab_group_color.h"
 #include "components/tab_groups/tab_group_visual_data.h"
@@ -42,6 +50,8 @@
 #include "content/public/browser/render_frame_host.h"
 #include "content/public/browser/web_contents.h"
 #include "content/public/browser/web_contents_observer.h"
+#include "third_party/blink/public/common/frame/user_activation_state.h"
+#include "third_party/blink/public/common/input/web_input_event.h"
 #include "ui/base/base_window.h"
 #include "ui/base/mojom/window_show_state.mojom.h"
 #include "ui/base/page_transition_types.h"
@@ -51,6 +61,7 @@
 #include "ui/gfx/geometry/rect.h"
 #include "ui/gfx/geometry/size.h"
 #include "url/gurl.h"
+#include "url/origin.h"
 
 namespace magican::automation {
 
@@ -146,7 +157,26 @@ class BrowserAutomationHost::TabWatcher : public content::WebContentsObserver {
     if (started_from_context_menu || !renderer_initiated) {
       return;
     }
+    // SD7: so is a page the user's own gesture opened, a middle- or
+    // Cmd-click included: their latest input reached the tab without
+    // DevTools' kFromDebugger marker, within the activation lifespan.
+    if (OpenedByUser(interaction_, base::TimeTicks::Now(),
+                     blink::kActivationLifespan)) {
+      return;
+    }
     owner_->OnPopupOpened(tab_, new_contents);
+  }
+
+  // SD7: the user's own activating input on the tab. Scroll starts do not
+  // count (see user_input.h); Chrome's own actor clicks
+  // (click_tool_request.cc) carry no debugger marker and count as the
+  // user's, which is right: they are not the lane's.
+  void DidGetUserInteraction(const blink::WebInputEvent& event) override {
+    RecordInteraction(
+        interaction_,
+        event.GetType() != blink::WebInputEvent::Type::kGestureScrollBegin,
+        (event.GetModifiers() & blink::WebInputEvent::kFromDebugger) != 0,
+        base::TimeTicks::Now());
   }
 
   // Cookie scope B2: every document a frame of the tab commits, main frame
@@ -166,6 +196,7 @@ class BrowserAutomationHost::TabWatcher : public content::WebContentsObserver {
  private:
   const raw_ptr<BrowserAutomationHost> owner_;
   const TabKey tab_;
+  TabInteraction interaction_;
 };
 
 // Watches a popup that window.open created before it had a tab:
@@ -213,10 +244,106 @@ BrowserAutomationHost::BrowserAutomationHost() {
   // asks. Explicit selection is a C1 decision (see the status file).
   AutomationProfile();
   registry_.observers().AddStatusObserver(this);
+  magican::menus::SetAutomationLink(this);
 }
 
 BrowserAutomationHost::~BrowserAutomationHost() {
   registry_.observers().RemoveStatusObserver(this);
+  if (magican::menus::GetAutomationLink() == this) {
+    magican::menus::SetAutomationLink(nullptr);
+  }
+}
+
+bool BrowserAutomationHost::RequestExecutionControl(
+    std::string_view lane,
+    std::string_view execution_id,
+    std::string_view action) {
+  const std::optional<ExecutionControlAction> parsed =
+      ParseExecutionControlAction(action);
+  const LaneStatus* status = registry_.observers().GetStatus(std::string(lane));
+  if (control_sessions_.empty() || !parsed || !status ||
+      status->execution_id != execution_id) {
+    return false;
+  }
+  // Every control connection that said hello; Magician dedupes on requestId.
+  // True only if one of them queued it.
+  return SendControlEvent(
+      "Magican.executionControlRequested",
+      ExecutionControlParams(base::Uuid::GenerateRandomV4().AsLowercaseString(),
+                             lane, execution_id, *parsed));
+}
+
+bool BrowserAutomationHost::ContextualAssistAvailable() {
+  return magican::menus::IsNativeAutomationEnabled();
+}
+
+void BrowserAutomationHost::ProbeContextualAssist(ControlReply reply) {
+  magican::menus::ProbeContextualAssist(AutomationProfile(), std::move(reply));
+}
+
+void BrowserAutomationHost::CaptureContextualAssistTab(
+    std::optional<int> tab_id,
+    ControlReply reply) {
+  magican::menus::CaptureContextualAssistTab(AutomationProfile(), tab_id,
+                                             std::move(reply));
+}
+
+bool BrowserAutomationHost::SetWhatsAppRing(std::string_view phase,
+                                            std::string_view call_id,
+                                            std::string_view reason) {
+  // The page signals run only with the switch (P1-signals); the call
+  // controller applies the view only while its poll latch is set, and only
+  // for its current call.
+  if (!magican::menus::IsNativeAutomationEnabled()) {
+    return false;
+  }
+  magican::signals::OnWhatsAppRingPushed(phase, call_id, reason);
+  return true;
+}
+
+base::CallbackListSubscription BrowserAutomationHost::AddControlConnectionObserver(
+    base::RepeatingCallback<void(bool)> callback) {
+  return control_connection_observers_.Add(std::move(callback));
+}
+
+void BrowserAutomationHost::OnControlSessionOpened(
+    AutomationSession* session) {
+  const bool already_connected = HasControlConnection();
+  control_sessions_.push_back(session);
+  if (!already_connected) {
+    control_connection_observers_.Notify(true);
+  }
+}
+
+void BrowserAutomationHost::OnControlSessionClosed(
+    AutomationSession* session) {
+  if (std::erase(control_sessions_, session) && !HasControlConnection()) {
+    control_connection_observers_.Notify(false);
+  }
+}
+
+Profile* BrowserAutomationHost::GetAutomationProfile() {
+  return AutomationProfile();
+}
+
+bool BrowserAutomationHost::SendControlEvent(std::string_view method,
+                                             const base::DictValue& params) {
+  // Every open control connection gets it; Magician dedupes on the payload's
+  // capture_id (notes.rs:2524-2577). Sending never closes a session
+  // synchronously. True only if a connection took it for writing: a session
+  // that is closing, or whose outbound queue is full, does not count
+  // (contract v1 §9.3; swap-codex-P1signals-r2 #5, swap-X3-C2-followups-r2).
+  bool accepted = false;
+  // A copy: a session that closes, or whose transport refuses the frame,
+  // leaves control_sessions_ at once, so the loop must not depend on the
+  // list staying put.
+  const std::vector<raw_ptr<AutomationSession>> recipients = control_sessions_;
+  for (AutomationSession* session : recipients) {
+    if (session->SendControlEvent(method, params)) {
+      accepted = true;
+    }
+  }
+  return accepted;
 }
 
 Profile* BrowserAutomationHost::AutomationProfile() {
@@ -591,7 +718,8 @@ std::string BrowserAutomationHost::LabelOf(const std::string& lane) const {
 
 base::expected<TabTarget, BindRefusal> BrowserAutomationHost::BindTab(
     const std::string& lane,
-    int tab_id) {
+    int tab_id,
+    std::string_view bind_ticket) {
   // The session id chrome.tabs used, as P1-menus resolves it
   // (contextual_assist_control.cc FindTab).
   Profile* profile = AutomationProfile();
@@ -621,8 +749,11 @@ base::expected<TabTarget, BindRefusal> BrowserAutomationHost::BindTab(
   // its committed URL is the rewritten loopback one (contract v1 §4.6,
   // amendment 5a).
   const GURL& committed = contents->GetLastCommittedURL();
-  if (IsMagicianUiUrl(committed) ||
-      IsMagicianUiUrl(contents->GetVisibleURL())) {
+  const GURL ui_origin(
+      base::CommandLine::ForCurrentProcess()->GetSwitchValueASCII(
+          switches::kMagicanUiOrigin));
+  if (IsMagicianUiUrl(committed, ui_origin) ||
+      IsMagicianUiUrl(contents->GetVisibleURL(), ui_origin)) {
     return base::unexpected(BindRefusal::kMagicianPage);
   }
   // http(s) only, as the extension's bind (cdp_proxy.rs:529-596).
@@ -632,6 +763,22 @@ base::expected<TabTarget, BindRefusal> BrowserAutomationHost::BindTab(
   std::optional<TabTarget> target = TargetFor(contents);
   if (!target) {
     return base::unexpected(BindRefusal::kNoSuchTab);
+  }
+  // Consent (contract v1 §4.6, amendment 7): a first bind needs the one-time
+  // ticket the side panel minted for this tab and profile on the user's
+  // click. Re-binding a tab the lane already owns (Magician's reconnect,
+  // resume and recovery) needs none.
+  // The ticket is for the document the tab showed at the click (C1, 1 Dec
+  // 04:25): the same main-frame document, after any same-document
+  // navigations.
+  content::RenderFrameHost* const main_frame = contents->GetPrimaryMainFrame();
+  const BindTicketDocument document{
+      main_frame->GetNavigationId(),
+      main_frame->GetLastCommittedOrigin().Serialize()};
+  if (!registry_.IsOwned(lane, target->tab) &&
+      !GetBindTicketStore().Consume(bind_ticket, tab_id, profile, document,
+                                    base::TimeTicks::Now())) {
+    return base::unexpected(BindRefusal::kNoTicket);
   }
   if (!registry_.Bind(lane, target->tab)) {
     return base::unexpected(BindRefusal::kOwnedByAnotherLane);

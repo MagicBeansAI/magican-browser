@@ -26,14 +26,14 @@ enum class Control {
 
 // Lane authority C (contract v1 draft, out/contract-browser-sock-v1-draft.md):
 // whether a hello or a live connection of a lane may act for it.
+// Since the token flip (P1 exit G2; C1, 2 Dec 00:10) a lane is admitted
+// only on its token: the v0 transition, where an ungranted lane was admitted
+// on the hello's word, is over.
 enum class LaneAdmission {
-  // Magician never granted the lane: admitted on the hello's word, as in v0.
-  // Transition only, until every client sends tokens.
-  kUngranted,
   // The lane is granted and the token matches.
   kTokenValid,
-  // The lane is granted and the token is missing or wrong, or the lane's
-  // grant was revoked.
+  // Anything else: the lane was never granted, its grant was revoked, or the
+  // token is missing or wrong.
   kRefused,
 };
 
@@ -148,9 +148,6 @@ class LaneRegistry {
   std::string GrantUnscoped(base::TimeTicks now);
   // Spends `token` if it is a live unscoped grant.
   bool ConsumeUnscoped(std::string_view token, base::TimeTicks now);
-  // Transition: once Magician has granted unscoped access at all, an
-  // unscoped hello needs a token.
-  bool unscoped_requires_token() const { return unscoped_granted_; }
 
   // Contract v1 §9: told of ownership and connection changes here, and of
   // commands, events and pushed status by the session.
@@ -190,7 +187,6 @@ class LaneRegistry {
   // RevokeLane.
   std::set<std::string> ended_runs_;
   std::vector<UnscopedGrant> unscoped_grants_;
-  bool unscoped_granted_ = false;
   LaneObservers observers_;
 };
 

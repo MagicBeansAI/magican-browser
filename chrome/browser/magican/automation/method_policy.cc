@@ -26,6 +26,14 @@ constexpr auto kBrowserLevel =
         {"Magican.bindTab", BrowserLevelAction::kBindTab},
         // Contract v1 §4.8: the trace observer (P1-trace).
         {"Magican.observeLane", BrowserLevelAction::kObserveLane},
+        // Contextual assist, Magician only (contract v1 §4.7, P1-menus).
+        {"Magican.probeContextualAssist",
+         BrowserLevelAction::kProbeContextualAssist},
+        {"Magican.captureContextualAssistTab",
+         BrowserLevelAction::kCaptureContextualAssistTab},
+        // Magician's WhatsApp ring view, Magician only (contract v1.1 §14,
+        // P1-signals).
+        {"Magican.setWhatsAppRing", BrowserLevelAction::kSetWhatsAppRing},
         // T1: agent-browser branches on the product string, so the answer
         // is static (agent-browser actions.rs:8214-8221).
         {"Browser.getVersion", BrowserLevelAction::kGetVersion},
@@ -50,6 +58,29 @@ constexpr auto kDeniedOnSessions = base::MakeFixedFlatSet<std::string_view>({
     // client could crash any tab it owns, a bound owner tab included
     // (blink devtools_session.cc:135-145).
     "Page.crash",
+    // Makes the tab ignore every input event, the user's clicks and keys
+    // included, until turned off: a lane could lock the owner out of a tab
+    // it holds (C1, 1 Dec 19:55).
+    "Input.setIgnoreInputEvents",
+    // The same lockout by another route: in searchForNode mode the inspect
+    // tool swallows every mouse-down, tap and pointer-down from the user,
+    // and stays on (inspect_tools.cc:273-302). No client uses the Overlay
+    // domain.
+    "Overlay.setInspectMode",
+    // Runs a nested loop that ignores input and pauses every page of the
+    // renderer process, the user's own tabs included, until
+    // Runtime.runIfWaitingForDebugger; detaching does not release it
+    // (web_dev_tools_agent_impl.cc:197-208, :251-276,
+    // scoped_page_pauser.cc:62-71). No client uses it.
+    "Page.waitForDebugger",
+    // No upper bound, and it throttles the whole renderer process: at a high
+    // rate the tab, and the user's tabs sharing its process, freeze until
+    // the lane detaches (inspector_emulation_agent.cc:595-602,
+    // thread_cpu_throttler.cc:91-146). No client uses it.
+    "Emulation.setCPUThrottlingRate",
+    // While on, the user's drag-and-drop in the tab goes to the client
+    // instead of the page. No client uses it.
+    "Input.setInterceptDrags",
     // Cookie scope B2: wipe every cookie the user has, on any session
     // (network_handler.cc, storage_handler.cc:491-505).
     "Network.clearBrowserCookies",

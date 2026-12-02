@@ -1,0 +1,77 @@
+# Copyright 2026 The Chromium Authors
+# Use of this source code is governed by a BSD-style license that can be
+# found in the LICENSE file.
+
+assert(is_mac)
+
+source_set("route_process") {
+  sources = [
+    "host_route_process.cc",
+    "host_route_process.h",
+  ]
+  deps = [ "//base" ]
+}
+
+source_set("host") {
+  sources = [
+    "app_open_bridge.cc",
+    "app_open_bridge.h",
+    "forward_table.cc",
+    "forward_table.h",
+    "host_gateway_request.cc",
+    "host_gateway_request.h",
+    "host_gateway_server.cc",
+    "host_gateway_server.h",
+    "host_gateway_service.cc",
+    "host_gateway_service.h",
+    "host_group2.cc",
+    "host_group2.h",
+    "host_group3.cc",
+    "host_group3.h",
+    "host_group4.cc",
+    "host_group4.h",
+    "host_imessage_query.cc",
+    "host_imessage_query.h",
+    "host_routes.cc",
+    "host_routes.h",
+    "host_routes_mac.mm",
+    "native_route_reply.h",
+    "token_files.cc",
+    "token_files.h",
+  ]
+  deps = [
+    ":route_process",
+    "//base",
+    "//chrome/browser/lifetime:termination_notification",
+    "//chrome/browser/magican/apps_owner",
+    "//chrome/browser/magican/credential",
+    "//chrome/browser/magican/helpers:ipc",
+    "//chrome/browser/magican/helpers:supervisor",
+    "//chrome/browser/magican/settings:core",
+    "//crypto",
+    "//url",
+  ]
+  frameworks = [
+    "ApplicationServices.framework",
+    "CoreServices.framework",
+    "IOKit.framework",
+  ]
+
+  # The system SQLite exposes the progress callback omitted by Chromium's
+  # build. The Messages handler needs it to interrupt a non-yielding query.
+  libs = [ "sqlite3" ]
+}
+
+source_set("unit_tests") {
+  testonly = true
+  sources = [
+    "host_gateway_unittest.cc",
+    "host_routes_unittest.cc",
+  ]
+  deps = [
+    ":host",
+    "//base",
+    "//chrome/browser/magican/settings:core",
+    "//testing/gtest",
+  ]
+}

@@ -1,0 +1,201 @@
+// Copyright 2026 The Chromium Authors
+// Use of this source code is governed by a BSD-style license that can be
+// found in the LICENSE file.
+
+#ifndef CHROME_BROWSER_MAGICAN_SHELL_MAGICAN_SHELL_CONTROLLER_H_
+#define CHROME_BROWSER_MAGICAN_SHELL_MAGICAN_SHELL_CONTROLLER_H_
+
+#include <cstdint>
+#include <memory>
+#include <optional>
+#include <string_view>
+#include <vector>
+
+#include "base/memory/raw_ptr.h"
+#include "base/memory/weak_ptr.h"
+#include "base/scoped_observation.h"
+#include "chrome/browser/magican/shell/magican_tray.h"
+#include "chrome/browser/profiles/profile_manager_observer.h"
+#include "chrome/browser/profiles/profile_observer.h"
+#include "chrome/browser/status_icons/status_icon_menu_model.h"
+#include "chrome/browser/status_icons/status_icon_observer.h"
+#include "components/prefs/pref_change_registrar.h"
+#include "ui/base/accelerators/accelerator.h"
+#include "url/gurl.h"
+
+class Profile;
+class ProfileManager;
+class ScopedProfileKeepAlive;
+class StatusIcon;
+
+namespace magican::shell {
+
+class MagicanAttentionWindow;
+class MagicanQuickBox;
+
+// Magican: the browser-process owner of Magican's desktop surfaces when every
+// window is closed (Study 4, "One app"). Today it owns the menu-bar item, the
+// quick box and the attention window; the Orb notch and the Left-Option menu
+// attach here when they move from Desktop (P2-helpers). Created by
+// GlobalFeatures only with kMagicanMenuBarItem. Designs:
+// plans/work/out/design-P1quick.md, plans/work/out/design-C2-p2-06.md.
+//
+// Primary click on the item toggles the quick box; secondary click opens the
+// menu (Quick Automate, Open App, Restart Magican, Quit Magican). Desktop's
+// other tray items join it as their duties move in Phase 2 (AddTrayDuty()).
+class MagicanShellController : public ProfileManagerObserver,
+                               public ProfileObserver,
+                               public StatusIconObserver,
+                               public StatusIconMenuModel::Delegate {
+ public:
+  MagicanShellController();
+  MagicanShellController(const MagicanShellController&) = delete;
+  MagicanShellController& operator=(const MagicanShellController&) = delete;
+  ~MagicanShellController() override;
+
+  // Opens a web UI path, as Desktop's open_app_at_path does: /attention and
+  // /approvals (with attention_item, approval_id or correlation_id) in the
+  // attention window, any other path in a regular tab. `path` is relative to
+  // the UI origin; anything else is refused (see ResolveAppPath()). Returns
+  // false when refused or when the shell has no profile. UI thread only.
+  bool OpenAppPath(std::string_view path);
+
+  // A magican:// `link` to /attention or /approvals (its UI path `path`) from
+  // Launch Services. Opens it now when the shell has its profile; during
+  // startup, before it has one, holds it (the latest link wins) and opens it
+  // once the shell starts on a profile (X1 swap r1, I1). Returns false when
+  // the caller should open the link in a tab: startup is over and the shell
+  // has no eligible profile, or OpenAppPath() refuses the path. UI thread
+  // only.
+  bool HandleAttentionDeepLink(const GURL& link, std::string_view path);
+
+  // Called once AppController has finished launching. Returns the held link
+  // if the shell still has no profile, for the caller to open as a tab; from
+  // now on a shell without a profile hands its links straight back.
+  std::optional<GURL> OnBrowserStartupComplete();
+
+  // The menu-bar item's menu (design-C2-p2-06.md §2, "Tray"). A lane adds its
+  // items as a duty and marks it owned while the browser owns that duty; until
+  // then Desktop's tray serves those items and this menu hides them. The
+  // items' actions must stay valid until the duty is removed. UI thread only.
+  TrayMenu::DutyId AddTrayDuty(std::vector<TrayItem> items);
+  void SetTrayDutyOwned(TrayMenu::DutyId duty, bool owned);
+  void RemoveTrayDuty(TrayMenu::DutyId duty);
+
+  // Shows `count` pending approvals next to the menu-bar icon, as Desktop's
+  // set_pending_approval_count (tray.rs:775-791) does; zero clears it.
+  // Above kMaxShownPendingApprovals it shows as
+  // "999+". Unsigned, as Desktop's u32, so a large count never wraps
+  // negative. The count is kept while the item is down and shown when it
+  // comes back. UI thread only.
+  void SetPendingApprovalCount(uint32_t count);
+
+  // Called by the tray's menu model as its menu opens and closes. A rebuild
+  // asked for while it is open runs after it closes.
+  void OnTrayMenuOpened();
+  void OnTrayMenuClosed();
+
+  // ProfileManagerObserver:
+  void OnProfileAdded(Profile* profile) override;
+  void OnProfileMarkedForPermanentDeletion(Profile* profile) override;
+  void OnProfileManagerDestroying() override;
+
+  // ProfileObserver:
+  void OnProfileWillBeDestroyed(Profile* profile) override;
+
+  // StatusIconObserver:
+  void OnStatusIconClicked() override;
+
+  // StatusIconMenuModel::Delegate:
+  void ExecuteCommand(int command_id, int event_flags) override;
+
+ private:
+  class HotkeyRegistrar;
+
+  // Pins `profile` (the first regular profile, as C2 pins its automation
+  // profile) and brings up the item, the box and the optional hotkey.
+  void Start(Profile* profile);
+  void Stop();
+  // Pins the startup profile if it is eligible, else the first eligible
+  // loaded profile, if any.
+  void PickProfile();
+  // Whether `profile` may host the shell: a regular profile that is not being
+  // deleted and whose policy does not force Incognito (the box would
+  // otherwise browse with the profile's persistent storage, which the policy
+  // forbids).
+  static bool IsEligible(Profile* profile);
+  void OnIncognitoAvailabilityChanged();
+  void ShowStatusIcon();
+  void HideStatusIcon();
+  // Gives the item a new menu model built from `tray_menu_`. While the menu
+  // is open the rebuild waits until it closes: the open Cocoa menu keeps
+  // its items, and they would reach a destroyed model (self r1, Important).
+  void RebuildMenu();
+  // Shows `pending_approval_count_` as the item's title and in its tooltip.
+  void ApplyPendingApprovalCount();
+  void ShowQuickBox();
+  void ToggleQuickBox();
+  void OpenApp();
+  // Opens the link HandleAttentionDeepLink() held, now that the shell has a
+  // profile. Posted by Start().
+  void OpenHeldAttentionLink();
+  // Opens `url` in a new foreground tab of the shell's profile,
+  // browser-initiated so a magican:// alias resolves to the UI origin.
+  void OpenInTab(const GURL& url);
+
+  raw_ptr<Profile> profile_ = nullptr;
+  std::unique_ptr<ScopedProfileKeepAlive> profile_keep_alive_;
+  std::unique_ptr<MagicanQuickBox> quick_box_;
+  // Created on the first attention request.
+  std::unique_ptr<MagicanAttentionWindow> attention_window_;
+  // An attention deep link delivered during startup before the shell had a
+  // profile; the latest wins.
+  std::optional<GURL> held_attention_link_;
+  // Set by OnBrowserStartupComplete().
+  bool browser_startup_complete_ = false;
+  raw_ptr<StatusIcon> status_icon_ = nullptr;
+  TrayMenu tray_menu_;
+  // The shell's own items (Quick Automate, Open App), added by Start().
+  TrayMenu::DutyId shell_duty_;
+  int pending_approval_count_ = 0;
+  // Opens not yet matched by a close: a reopen can arrive before the last
+  // close's posted notification (self r2 M3).
+  int tray_menu_opens_ = 0;
+  bool rebuild_pending_ = false;
+  ui::Accelerator hotkey_;
+  PrefChangeRegistrar profile_pref_registrar_;
+  std::unique_ptr<HotkeyRegistrar> hotkey_registrar_;
+
+  base::ScopedObservation<ProfileManager, ProfileManagerObserver>
+      profile_manager_observation_{this};
+  base::ScopedObservation<Profile, ProfileObserver> profile_observation_{
+      this};
+  base::WeakPtrFactory<MagicanShellController> weak_factory_{this};
+};
+
+// MagicanShellController::OpenAppPath() on the running shell, for callers
+// outside it (X2's helper for notify-card and Orb clicks, G2's
+// /host/app/open). False when the shell is off (kMagicanMenuBarItem), not
+// started, or refuses the path, so the caller can fall back. UI thread only.
+bool OpenAppPath(std::string_view path);
+
+// MagicanShellController::SetPendingApprovalCount() on the shell, for X2's
+// helper, which forwards the notify overlay's set_pending_approval_count.
+// False when the shell is off (kMagicanMenuBarItem). UI thread only.
+bool SetPendingApprovalCount(uint32_t count);
+
+// Opens a magican:// deep link to /attention or /approvals in the attention
+// window, or holds it while the browser starts (see
+// MagicanShellController::HandleAttentionDeepLink()). False for any other
+// link, when the shell is off (kMagicanMenuBarItem), or when the shell hands
+// it back, so the caller opens the link in a tab as before.
+bool OpenAttentionDeepLink(const GURL& url);
+
+// MagicanShellController::OnBrowserStartupComplete() on the shell, for
+// AppController's -applicationDidFinishLaunching:. Nullopt when the shell is
+// off or holds no link.
+std::optional<GURL> OnBrowserStartupComplete();
+
+}  // namespace magican::shell
+
+#endif  // CHROME_BROWSER_MAGICAN_SHELL_MAGICAN_SHELL_CONTROLLER_H_

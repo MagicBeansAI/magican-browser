@@ -6,6 +6,7 @@
 #define CHROME_BROWSER_MAGICAN_CREDENTIAL_CREDENTIAL_MAC_H_
 
 #include <memory>
+#include <string>
 #include <string_view>
 
 #include "base/types/expected.h"
@@ -17,14 +18,21 @@ namespace magican::credential {
 // TCCAccessPreflight codes: 0 granted, 1 denied, anything else unknown.
 // The mapper does not open a file. Tests call this instead of FullDiskWord.
 std::string FullDiskWordForPreflight(int code);
+// Check this process's Full Disk Access grant without a file probe or prompt.
+std::string ReadMacFullDiskAccess();
 
 std::unique_ptr<SessionSource> CreateLoginKeychain();
 std::unique_ptr<FetchTransport> CreateUrlSessionTransport();
 std::unique_ptr<TccStatusSource> CreateMacTccStatus();
 
-// Login-keychain generic password. `allow_ui` false sets
-// LAContext.interactionNotAllowed so a background read cannot prompt.
-// The socket broker does not call these. The Edge provider does.
+// Login-keychain generic password. `allow_ui` false must not prompt.
+// The query carries kSecUseAuthenticationUI and an LAContext. This
+// function does not toggle SecKeychainSetUserInteractionAllowed and
+// does not take crypto::apple::GetSecurityFrameworkLock, so a Settings
+// prompt does not stall a TLS client-certificate lookup. A quiet call
+// while a prompt is already up returns `kKeychainBusy` and does not
+// copy. An ACL refusal is `authorization_required`. The socket broker
+// does not call these directly. The Edge provider does.
 base::expected<std::optional<std::string>, std::string> CopyGenericPassword(
     std::string_view service,
     std::string_view account,
@@ -35,7 +43,8 @@ bool StoreGenericPassword(std::string_view service,
                           bool allow_ui);
 bool DeleteGenericPassword(std::string_view service,
                            std::string_view account,
-                           bool allow_ui);
+                           bool allow_ui,
+                           bool missing_ok = false);
 
 // Concrete Edge credential provider. X1 calls this when it registers
 // EdgeBrowserPlatform. This process does not register one at startup.

@@ -21,19 +21,25 @@ TEST(MagicanClientIdentityTest, VerifiedPeerMayClaimOnlyItsClients) {
   EXPECT_TRUE(MayClaimClient(daemon, "magicvault"));
   EXPECT_FALSE(MayClaimClient(daemon, "agent-browser"));
 
-  const PeerIdentity agent = PeerIdentity::Verified("agent-browser");
+  const PeerIdentity agent =
+      PeerIdentity::Verified("ai.magicbeans.magican.agent-browser");
   EXPECT_TRUE(MayClaimClient(agent, "agent-browser"));
   EXPECT_FALSE(MayClaimClient(agent, "magician"));
   EXPECT_FALSE(MayClaimClient(agent, "magicvault"));
+  // The old guess (a bare executable's default identifier) is no longer
+  // admitted (P1 exit G3).
+  EXPECT_FALSE(
+      MayClaimClient(PeerIdentity::Verified("agent-browser"), "agent-browser"));
 
   EXPECT_FALSE(
       MayClaimClient(PeerIdentity::Verified("com.example.other"), "magician"));
 }
 
 TEST(MagicanClientIdentityTest, AdmittedIdentifiersAreDistinct) {
-  EXPECT_THAT(AdmittedSigningIdentifiers(),
-              testing::UnorderedElementsAre("com.magicbeans.magician",
-                                            "agent-browser"));
+  EXPECT_THAT(
+      AdmittedSigningIdentifiers(),
+      testing::UnorderedElementsAre("com.magicbeans.magician",
+                                    "ai.magicbeans.magican.agent-browser"));
 }
 
 }  // namespace

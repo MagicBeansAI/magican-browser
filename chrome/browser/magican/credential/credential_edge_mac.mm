@@ -33,7 +33,8 @@ std::optional<ApiOrigin> ParsedOrigin(const GURL& origin) {
   return ParseApiOrigin(origin.spec());
 }
 
-std::optional<std::string> ReadEdgeProfileBlocking(GURL origin, bool allow_ui) {
+std::optional<std::string> ReadLegacyEdgeProfileBlocking(GURL origin,
+                                                         bool allow_ui) {
   const std::optional<ApiOrigin> parsed = ParsedOrigin(origin);
   if (!parsed) {
     return std::nullopt;
@@ -51,6 +52,32 @@ std::optional<std::string> ReadEdgeProfileBlocking(GURL origin, bool allow_ui) {
   std::optional<std::string> accepted = AcceptedEdgeProfile(origin, raw);
   Wipe(&raw);
   return accepted;
+}
+
+std::optional<std::string> ReadEdgeProfileBlocking(GURL origin, bool allow_ui) {
+  auto legacy = ReadLegacyEdgeProfileBlocking(origin, allow_ui);
+  if (!legacy || !origin.SchemeIs("https")) {
+    return legacy;
+  }
+  auto storage = SplitEdgeProfileForStorage(origin, *legacy);
+  if (!storage) {
+    Wipe(&*legacy);
+    return std::nullopt;
+  }
+  Wipe(&storage->legacy_json);
+  auto gateway = CopyGenericPassword(kEdgeGatewayService,
+                                     storage->gateway_account, allow_ui);
+  if (!gateway) {
+    Wipe(&*legacy);
+    return std::nullopt;
+  }
+  if (!*gateway) {
+    return legacy;
+  }
+  auto runtime = ComposeEdgeProfileForTransport(origin, *legacy, **gateway);
+  Wipe(&**gateway);
+  Wipe(&*legacy);
+  return runtime;
 }
 
 std::optional<std::string> ReadEngineBearerBlocking(GURL origin) {
@@ -79,38 +106,60 @@ std::optional<std::string> ReadEngineBearerBlocking(GURL origin) {
 
 bool StoreEdgeProfileBlocking(GURL origin, std::string profile_json) {
   const std::optional<ApiOrigin> parsed = ParsedOrigin(origin);
-  if (!parsed || !AcceptedEdgeProfile(origin, profile_json)) {
-    Wipe(&profile_json);
+  auto storage =
+      parsed ? SplitEdgeProfileForStorage(origin, profile_json) : std::nullopt;
+  Wipe(&profile_json);
+  if (!storage) {
     return false;
   }
   const std::string account = EdgeKeychainAccount(*parsed);
   if (account.empty()) {
-    Wipe(&profile_json);
+    Wipe(&storage->legacy_json);
+    if (storage->gateway_json) {
+      Wipe(&*storage->gateway_json);
+    }
     return false;
   }
+
+  bool stored_gateway = true;
+  if (storage->gateway_json) {
+    stored_gateway =
+        StoreGenericPassword(kEdgeGatewayService, storage->gateway_account,
+                             *storage->gateway_json, true);
+    Wipe(&*storage->gateway_json);
+  }
+  // Publish the rollback-compatible pairing only after its sidecar is ready.
+  // A sidecar left by a retry or interruption requires the exact paired bearer.
   const bool stored =
-      StoreGenericPassword(kEdgeService, account, profile_json, true);
-  Wipe(&profile_json);
+      stored_gateway &&
+      StoreGenericPassword(kEdgeService, account, storage->legacy_json, true);
+  Wipe(&storage->legacy_json);
   return stored;
 }
 
 bool DeleteEdgeProfileBlocking(GURL origin, std::string device_id) {
-  const std::optional<ApiOrigin> parsed = ParsedOrigin(origin);
+  const auto parsed = ParsedOrigin(origin);
   if (!parsed) {
     return false;
   }
   const std::string account = EdgeKeychainAccount(*parsed);
-  std::optional<std::string> stored = ReadEdgeProfileBlocking(origin, false);
+  auto stored = ReadLegacyEdgeProfileBlocking(origin, false);
   if (!stored) {
     return false;
   }
-  const std::optional<std::string> device =
-      EdgeProfileDeviceId(origin, *stored);
+  const auto device = EdgeProfileDeviceId(origin, *stored);
+  auto storage = SplitEdgeProfileForStorage(origin, *stored);
   Wipe(&*stored);
-  if (!device || *device != device_id || account.empty()) {
+  if (!storage) {
     return false;
   }
-  return DeleteGenericPassword(kEdgeService, account, true);
+  Wipe(&storage->legacy_json);
+  if (!device || *device != device_id || account.empty() ||
+      !DeleteGenericPassword(kEdgeService, account, true)) {
+    return false;
+  }
+  return DeleteGenericPassword(kEdgeGatewayService, storage->gateway_account,
+                               /*allow_ui=*/true, /*missing_ok=*/true);
 }
 
 class KeychainEdgeCredentialProvider : public EdgeCredentialProvider {
@@ -161,6 +210,20 @@ class KeychainEdgeCredentialProvider : public EdgeCredentialProvider {
 };
 
 }  // namespace
+
+std::optional<EdgeOuterHeaders> ReadEdgeOuterHeaders(const GURL& origin) {
+  const auto parsed = ParsedOrigin(origin);
+  if (!parsed || parsed->scheme != "https") {
+    return std::nullopt;
+  }
+  auto item = ReadEdgeProfileBlocking(origin, false);
+  if (!item) {
+    return std::nullopt;
+  }
+  auto headers = DecodeEdgeOuterHeaders(origin, *item);
+  Wipe(&*item);
+  return headers;
+}
 
 std::unique_ptr<EdgeCredentialProvider> CreateEdgeCredentialProvider() {
   return std::make_unique<KeychainEdgeCredentialProvider>();

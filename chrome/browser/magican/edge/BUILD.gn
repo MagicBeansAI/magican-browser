@@ -1,0 +1,78 @@
+# Copyright 2026 The Chromium Authors
+# Use of this source code is governed by a BSD-style license that can be
+# found in the LICENSE file.
+
+source_set("edge") {
+  assert(is_mac)
+  sources = [
+    "edge_browser.cc",
+    "edge_browser.h",
+    "edge_enrollment.cc",
+    "edge_enrollment.h",
+    "edge_host.cc",
+    "edge_host.h",
+    "edge_lifecycle.cc",
+    "edge_native_platform.cc",
+    "edge_native_platform.h",
+    "edge_pipe.cc",
+    "edge_pipe.h",
+    "edge_pipe_lifecycle.cc",
+    "edge_protocol.cc",
+    "edge_protocol.h",
+    "edge_service.cc",
+    "edge_service.h",
+    "edge_settings_ui.cc",
+    "edge_settings_ui.h",
+  ]
+  public_deps = [
+    "//base",
+    "//chrome/browser/magican/iroh:supervisor",
+    "//components/streaming_client",
+    "//content/public/browser",
+    "//services/network/public/cpp",
+    "//url",
+  ]
+  deps = [
+    "//chrome/browser/lifetime:termination_notification",
+    "//chrome/browser/magican/credential",
+    "//chrome/browser/magican/host",
+    "//chrome/browser/magican/host:route_process",
+    "//chrome/browser/magican/settings",
+    "//chrome/browser/profiles:profile",
+    "//chrome/browser/profiles:profile_manager",
+    "//chrome/common:constants",
+    "//components/prefs",
+    "//components/version_info",
+    "//content/public/common",
+    "//crypto",
+    "//mojo/public/cpp/bindings",
+    "//net",
+    "//services/cert_verifier/public/mojom",
+    "//services/network/public/mojom",
+    "//ui/base",
+  ]
+}
+
+source_set("unit_tests") {
+  assert(is_mac)
+  testonly = true
+  sources = [
+    "../iroh/paired_pipe_target_unittest.cc",
+    "../iroh/pipe_supervisor_unittest.cc",
+    "edge_enrollment_unittest.cc",
+    "edge_native_platform_unittest.cc",
+    "edge_pipe_unittest.cc",
+    "edge_protocol_unittest.cc",
+    "edge_service_unittest.cc",
+  ]
+  deps = [
+    ":edge",
+    "//base",
+    "//base/test:test_support",
+    "//chrome/common:constants",
+    "//components/prefs:test_support",
+    "//testing/gmock",
+    "//testing/gtest",
+    "//url",
+  ]
+}

@@ -1,0 +1,85 @@
+# Copyright 2026 The Chromium Authors
+# Use of this source code is governed by a BSD-style license that can be
+# found in the LICENSE file.
+
+# Magican context menus and contextual assist: the native port of the
+# extension's Ask Magican, Ask Magican about this page and Save selection to
+# Notes menus, plus the DOM probe and visible-tab capture Magician drives over
+# browser.sock. Design: plans/work/out/design-P1menus.md.
+
+import("//extensions/buildflags/buildflags.gni")
+
+assert(!is_android)
+
+source_set("menus") {
+  sources = [
+    "assist_payloads.cc",
+    "assist_payloads.h",
+    "contextual_assist_control.cc",
+    "contextual_assist_control.h",
+    "contextual_assist_dom.cc",
+    "contextual_assist_dom.h",
+    "contextual_assist_script.cc",
+    "contextual_assist_script.h",
+    "host_gateway_client.cc",
+    "host_gateway_client.h",
+    "magican_menu_observer.cc",
+    "magican_menu_observer.h",
+    "menu_actions.cc",
+    "menu_actions.h",
+    "menus_bridge.cc",
+    "menus_bridge.h",
+    "visible_tab_capture.cc",
+    "visible_tab_capture.h",
+  ]
+
+  public_deps = [
+    "//base",
+    "//chrome/browser/magican/common",
+    "//components/renderer_context_menu",
+    "//content/public/browser",
+    "//url",
+  ]
+
+  deps = [
+    "//chrome/app:command_ids",
+    "//chrome/app:generated_resources",
+    "//chrome/browser:browser_process",
+    "//chrome/browser/profiles:profile",
+    "//chrome/browser/ui/browser_window",
+    "//chrome/common",
+    "//chrome/common:constants",
+    "//components/prefs",
+    "//components/sessions",
+    "//components/tabs:public",
+    "//components/viz/common",
+    "//extensions/buildflags",
+    "//net",
+    "//services/network/public/cpp",
+    "//services/network/public/mojom",
+    "//skia",
+    "//third_party/blink/public:blink_headers",
+    "//ui/base",
+    "//ui/gfx",
+    "//ui/gfx/codec",
+  ]
+
+  if (enable_extensions) {
+    # extension_urls: the Web Store hosts no extension may script or capture.
+    deps += [ "//extensions/common" ]
+  }
+}
+
+source_set("unit_tests") {
+  testonly = true
+  sources = [ "menus_unittest.cc" ]
+  deps = [
+    ":menus",
+    "//base",
+    "//content/public/browser",
+    "//extensions/buildflags",
+    "//testing/gtest",
+    "//third_party/blink/public:blink_headers",
+    "//url",
+  ]
+}

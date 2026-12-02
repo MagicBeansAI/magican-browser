@@ -9,6 +9,7 @@
 #include <string_view>
 
 #include "base/strings/string_util.h"
+#include "chrome/common/magican_ui_origin.h"
 #include "content/public/common/url_constants.h"
 #include "net/base/url_util.h"
 #include "url/gurl.h"
@@ -74,6 +75,17 @@ bool MayAttachToURL(const GURL& url, bool is_webui) {
   // chrome://, chrome-untrusted://, devtools://, chrome-extension://,
   // chrome-search://, file:// and every other scheme fall out here.
   return IsAllowedWebUrl(url);
+}
+
+bool IsMagicianUiUrl(const GURL& url, const GURL& ui_origin) {
+  if (IsMagicianUiUrl(url)) {
+    return true;
+  }
+  if (!chrome::IsValidMagicanUiOrigin(ui_origin)) {
+    return false;
+  }
+  return url.is_valid() && url::Origin::Create(url).IsSameOriginWith(
+                               url::Origin::Create(ui_origin));
 }
 
 bool IsMagicianUiUrl(const GURL& url) {

@@ -1,0 +1,64 @@
+// Copyright 2026 The Chromium Authors
+// Use of this source code is governed by a BSD-style license that can be
+// found in the LICENSE file.
+
+(() => {
+  "use strict";
+  const label = __WINDOW_LABEL__;
+  const native = window.webkit.messageHandlers.desktopSurface;
+  const callbacks = new Map();
+  const listeners = new Map();
+  let nextId = 0;
+
+  const invoke = async (cmd, args = {}) => {
+    if (cmd !== "plugin:event|listen") {
+      return native.postMessage({cmd, args});
+    }
+    const id = args.handler;
+    listeners.set(id, args.event);
+    try {
+      return await native.postMessage({cmd, args});
+    } catch (error) {
+      callbacks.delete(id);
+      listeners.delete(id);
+      throw error;
+    }
+  };
+
+  Object.defineProperties(window, {
+    isTauri: {value: true},
+    __TAURI_INTERNALS__: {
+      value: Object.freeze({
+        metadata: Object.freeze({currentWindow: Object.freeze({label})}),
+        invoke,
+        transformCallback(callback, once = false) {
+          const id = ++nextId;
+          callbacks.set(id, value => {
+            if (once) callbacks.delete(id);
+            callback(value);
+          });
+          return id;
+        },
+      }),
+    },
+    __TAURI_EVENT_PLUGIN_INTERNALS__: {
+      value: Object.freeze({
+        unregisterListener(event, id) {
+          if (listeners.get(id) === event) {
+            callbacks.delete(id);
+            listeners.delete(id);
+          }
+        },
+      }),
+    },
+    __magicanDesktopSurfaceEvent: {
+      value(event, payload) {
+        for (const [id, name] of listeners) {
+          if (name === event) {
+            callbacks.get(id)?.({event, id, payload});
+          }
+        }
+      },
+    },
+  });
+})();

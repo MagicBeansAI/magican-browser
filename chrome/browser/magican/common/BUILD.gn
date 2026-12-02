@@ -1,0 +1,26 @@
+# Copyright 2026 The Chromium Authors
+# Use of this source code is governed by a BSD-style license that can be
+# found in the LICENSE file.
+
+# What Magican's browser features need from the browser.sock automation
+# service without depending on it: the --magican-native-automation switch,
+# the pinned automation profile and the Magician control connection. The
+# automation host implements AutomationLink; the menus (P1-menus) and the
+# page signals (P1-signals) use it.
+
+assert(!is_android)
+
+source_set("common") {
+  sources = [
+    "automation_link.cc",
+    "automation_link.h",
+  ]
+
+  public_deps = [ "//base" ]
+
+  deps = [
+    "//chrome/browser/profiles:profile",
+    "//chrome/common:constants",
+    "//content/public/browser",
+  ]
+}

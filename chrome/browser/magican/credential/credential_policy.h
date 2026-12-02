@@ -6,12 +6,15 @@
 #define CHROME_BROWSER_MAGICAN_CREDENTIAL_CREDENTIAL_POLICY_H_
 
 #include <stddef.h>
+#include <stdint.h>
 
+#include <array>
 #include <optional>
 #include <string>
 #include <string_view>
 #include <vector>
 
+#include "base/containers/span.h"
 #include "base/files/file_path.h"
 #include "base/types/expected.h"
 
@@ -23,6 +26,8 @@ namespace magican::credential {
 inline constexpr size_t kMaxRequestBodyBytes = 2 * 1024 * 1024;
 inline constexpr size_t kMaxResponseBodyBytes = 8 * 1024 * 1024;
 inline constexpr size_t kMaxStoredSecretBytes = 32768;
+// An escaped JSON representation of the bounded 16 KiB gateway header set.
+inline constexpr size_t kMaxEdgeGatewayEncodedBytes = 104 * 1024;
 inline constexpr size_t kMaxRequestFrameBytes = 6 * 1024 * 1024;
 inline constexpr size_t kMaxResponseFrameBytes = 12 * 1024 * 1024;
 
@@ -34,6 +39,8 @@ inline constexpr char kEngineSessionService[] =
 inline constexpr char kSetupAdminService[] =
     "ai.magicbeans.magican.desktop.setup-admin.v1";
 inline constexpr char kEdgeService[] = "ai.magicbeans.magican.desktop.edge";
+inline constexpr char kEdgeGatewayService[] =
+    "ai.magicbeans.magican.browser.edge.gateway.v1";
 inline constexpr char kMacosIdentityService[] =
     "com.magicbeans.magician.app-macos-desktop-identity";
 inline constexpr char kAndroidOwnerService[] =
@@ -47,6 +54,11 @@ inline constexpr char kSetupTokenHeader[] = "x-magician-setup-token";
 // read per item; the secret is not returned.
 inline constexpr char kAuthorizationRequired[] = "authorization_required";
 
+// A quiet read arrived while a Settings prompt was already up. This is
+// not an ACL refusal. The fetch is not sent. The caller retries.
+inline constexpr char kKeychainBusy[] =
+    "A keychain prompt is already in progress";
+
 bool IsNamedKeychainService(std::string_view service);
 
 // 64 lowercase hex characters. The engine-session account is
@@ -56,10 +68,41 @@ bool IsNamedKeychainService(std::string_view service);
 // `EdgeKeychainAccount` and are not this shape.
 bool IsKeychainAccount(std::string_view account);
 
+struct ApiOrigin;
+
 // One-chunk BLAKE3, lowercase hex. Empty when `input` is longer than one
 // chunk (1024 bytes): the caller treats that as a malformed request rather
 // than a different hash.
 std::string Blake3Hex(std::string_view input);
+
+// Full unkeyed BLAKE3 for bounded durable documents and staged artifacts.
+// Callers enforce their respective input byte ceilings before hashing.
+std::string Blake3DocumentHex(std::string_view input);
+
+// Streaming BLAKE3. The default constructor selects unkeyed mode. A full
+// pending chunk is retained until the next update so FinalHex can distinguish a
+// final chunk from a completed subtree.
+class Blake3Hasher {
+ public:
+  Blake3Hasher();
+  explicit Blake3Hasher(base::span<const uint8_t, 32> key);
+  Blake3Hasher(const Blake3Hasher&) = delete;
+  Blake3Hasher& operator=(const Blake3Hasher&) = delete;
+  ~Blake3Hasher();
+
+  void Update(base::span<const uint8_t> bytes);
+  std::string FinalHex() const;
+
+ private:
+  void PushChunk();
+
+  std::array<char, 1024> pending_ = {};
+  std::array<uint32_t, 8> initial_chaining_;
+  uint32_t mode_flags_ = 0;
+  size_t pending_bytes_ = 0;
+  uint64_t completed_chunks_ = 0;
+  std::vector<std::array<uint32_t, 8>> parents_;
+};
 
 // Tauri engine-session origin: scheme, bracketed IPv6 host, and the port,
 // including the scheme default. `https://notes.example` is

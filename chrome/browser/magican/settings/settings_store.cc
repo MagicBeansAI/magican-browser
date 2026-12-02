@@ -95,10 +95,25 @@ bool WriteConfigFile(const base::FilePath& path, std::string_view document) {
   return true;
 }
 
+base::Lock& SettingsWriteLock() {
+  static base::NoDestructor<base::Lock> lock;
+  return *lock;
+}
+
+bool SaveOrbSettingsPatch(const base::FilePath& path,
+                          const OrbSettingsPatch& patch) {
+  base::AutoLock lock(SettingsWriteLock());
+  auto current = ReadConfigFile(path);
+  auto updated =
+      current ? ApplyOrbSettingsPatch(*current, patch) : std::nullopt;
+  return updated && (*current == *updated || WriteConfigFile(path, *updated));
+}
+
 base::expected<DocumentResult, DocumentError> SetDocument(
     const base::FilePath& path,
     std::string_view proposed,
     const base::FilePath& installed_speech_helper) {
+  base::AutoLock lock(SettingsWriteLock());
   base::expected<std::string, DocumentError> current = ReadConfigFile(path);
   if (!current.has_value()) {
     return base::unexpected(current.error());

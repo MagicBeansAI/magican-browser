@@ -1,0 +1,183 @@
+// Copyright 2026 The Chromium Authors
+// Use of this source code is governed by a BSD-style license that can be
+// found in the LICENSE file.
+
+#ifndef CHROME_BROWSER_MAGICAN_SHELL_MAGICAN_QUICK_BOX_H_
+#define CHROME_BROWSER_MAGICAN_SHELL_MAGICAN_QUICK_BOX_H_
+
+#include <memory>
+#include <optional>
+#include <string>
+
+#include "base/memory/raw_ptr.h"
+#include "base/memory/weak_ptr.h"
+#include "base/scoped_observation.h"
+#include "base/time/time.h"
+#include "content/public/browser/web_contents_delegate.h"
+#include "content/public/browser/web_contents_observer.h"
+#include "ui/gfx/geometry/rect.h"
+#include "ui/views/widget/widget.h"
+#include "ui/views/widget/widget_observer.h"
+#include "url/gurl.h"
+#include "url/origin.h"
+
+class Profile;
+
+namespace content {
+class FileSelectListener;
+class NavigationHandle;
+class WebContents;
+}  // namespace content
+
+namespace views {
+class WebView;
+class WidgetDelegate;
+}  // namespace views
+
+namespace magican::shell {
+
+// Magican: the quick box (Quick Automate). A borderless floating panel that
+// hosts the web UI's existing /hud page through the magican:// alias, in the
+// profile's default storage partition, so it uses the same sign-in and API
+// calls as the web UI in a tab. No bindings are exposed to the page.
+//
+// The page asks the box to hide by opening kDismissUrl (see
+// ui/unified-ui/src/lib/shell/hudWindow.ts); it detects the box through the
+// main frame name kFrameName. Any navigation away from /hud (expand to
+// /chat, a thread pick, /login) opens in a regular browser tab instead.
+class MagicanQuickBox : public content::WebContentsDelegate,
+                        public content::WebContentsObserver,
+                        public views::WidgetObserver {
+ public:
+  // window.name of the box's main frame.
+  static constexpr char kFrameName[] = "magican-quickbox";
+  // The URL the page opens to dismiss the box.
+  static constexpr char kDismissUrl[] = "about:blank#magican-quickbox-dismiss";
+  // The page the box hosts.
+  static constexpr char kHudUrl[] = "magican://hud";
+
+  explicit MagicanQuickBox(Profile* profile);
+  MagicanQuickBox(const MagicanQuickBox&) = delete;
+  MagicanQuickBox& operator=(const MagicanQuickBox&) = delete;
+  ~MagicanQuickBox() override;
+
+  // The box hosting `web_contents`, or null.
+  static MagicanQuickBox* FromWebContents(content::WebContents* web_contents);
+
+  // True when `render_frame_host` is the box's main frame showing /hud.
+  bool IsHudFrame(content::RenderFrameHost* render_frame_host) const;
+
+  // Called by the box's navigation throttle for every main-frame document
+  // navigation, at start (`is_start`) and at each redirect. Returns false to
+  // cancel; an http(s) URL that is not /hud then continues in a browser tab.
+  bool AllowNavigation(content::NavigationHandle& handle, bool is_start);
+
+  // Shows the box, or hides it if it is showing.
+  void Toggle();
+  void Show();
+  void Hide();
+  bool IsShowing() const;
+
+  // Hides the box and opens `url` in a regular tab of the box's profile.
+  void OpenInBrowser(const GURL& url);
+
+  // Called by the file chooser wrapper; an open chooser takes key status
+  // from the box, which must not hide it.
+  void OnFileChooserOpened();
+  void OnFileChooserClosed();
+
+  // content::WebContentsDelegate:
+  content::WebContents* OpenURLFromTab(
+      content::WebContents* source,
+      const content::OpenURLParams& params,
+      base::OnceCallback<void(content::NavigationHandle&)>
+          navigation_handle_callback) override;
+  content::WebContents* AddNewContents(
+      content::WebContents* source,
+      std::unique_ptr<content::WebContents> new_contents,
+      const GURL& target_url,
+      WindowOpenDisposition disposition,
+      const blink::mojom::WindowFeatures& window_features,
+      bool user_gesture,
+      bool* was_blocked) override;
+  bool IsWebContentsCreationOverridden(
+      content::RenderFrameHost* opener,
+      content::SiteInstance* source_site_instance,
+      content::mojom::WindowContainerType window_container_type,
+      const GURL& opener_url,
+      const std::string& frame_name,
+      const GURL& target_url) override;
+  content::WebContents* CreateCustomWebContents(
+      content::RenderFrameHost* opener,
+      content::SiteInstance* source_site_instance,
+      bool is_new_browsing_instance,
+      const GURL& opener_url,
+      const std::string& frame_name,
+      const GURL& target_url,
+      WindowOpenDisposition disposition,
+      const blink::mojom::WindowFeatures& window_features,
+      const content::StoragePartitionConfig& partition_config,
+      content::SessionStorageNamespaceHandle* session_storage_namespace)
+      override;
+  void CloseContents(content::WebContents* source) override;
+  bool HandleKeyboardEvent(content::WebContents* source,
+                           const input::NativeWebKeyboardEvent& event) override;
+  void RunFileChooser(content::RenderFrameHost* render_frame_host,
+                      scoped_refptr<content::FileSelectListener> listener,
+                      const blink::mojom::FileChooserParams& params) override;
+  void RequestMediaAccessPermission(
+      content::WebContents* web_contents,
+      const content::MediaStreamRequest& request,
+      content::MediaResponseCallback callback) override;
+  bool CheckMediaAccessPermission(content::RenderFrameHost* render_frame_host,
+                                  const url::Origin& security_origin,
+                                  blink::mojom::MediaStreamType type) override;
+
+  // content::WebContentsObserver:
+  void DidFinishNavigation(
+      content::NavigationHandle* navigation_handle) override;
+  void PrimaryMainFrameRenderProcessGone(
+      base::TerminationStatus status) override;
+
+  // views::WidgetObserver:
+  void OnWidgetActivationChanged(views::Widget* widget, bool active) override;
+  void OnWidgetDestroying(views::Widget* widget) override;
+
+ private:
+  void EnsureWebContents();
+  void EnsureWidget();
+  void LoadHud();
+  void HideIfInactive();
+  void LeaveHud(const GURL& url);
+  void ResetWebContents();
+  // True for any http(s) URL whose path is /hud.
+  static bool IsHudPath(const GURL& url);
+  // True for an http(s) /hud URL on the UI origin. False until the origin is
+  // known from the box's own load.
+  bool IsHudUrl(const GURL& url) const;
+  gfx::Rect ComputeBounds() const;
+
+  const raw_ptr<Profile> profile_;
+
+  // Declared before `widget_` so the widget goes first.
+  std::unique_ptr<content::WebContents> web_contents_;
+  std::unique_ptr<views::WidgetDelegate> widget_delegate_;
+  std::unique_ptr<views::Widget> widget_;
+  raw_ptr<views::WebView> web_view_ = nullptr;
+  base::ScopedObservation<views::Widget, views::WidgetObserver>
+      widget_observation_{this};
+
+  // The UI origin, learned from the first committed /hud page.
+  std::optional<url::Origin> hud_origin_;
+  // The page left /hud or died; load it again on the next show.
+  bool reload_on_show_ = false;
+  bool file_chooser_open_ = false;
+  // When the box last hid itself on losing key status.
+  base::TimeTicks last_auto_hide_;
+
+  base::WeakPtrFactory<MagicanQuickBox> weak_factory_{this};
+};
+
+}  // namespace magican::shell
+
+#endif  // CHROME_BROWSER_MAGICAN_SHELL_MAGICAN_QUICK_BOX_H_

@@ -9,7 +9,9 @@
 #include <string>
 #include <string_view>
 
+#include "base/functional/callback.h"
 #include "base/types/expected.h"
+#include "base/values.h"
 #include "chrome/browser/magican/credential/credential_policy.h"
 
 namespace magican::credential {
@@ -57,6 +59,47 @@ class TccStatusSource {
   virtual TccStatuses Read() = 0;
 };
 
+enum class AppsOwnerOperation {
+  kMacosPairingPropose,
+  kMacosPairingAttest,
+  kMacosPairingStatus,
+  kMacosPairingRevoke,
+  kMacosPairingFinalize,
+  kAndroidOwnerStatus,
+  kMacosAction,
+  kMacosCancel,
+  kMacosStatus,
+  kMacosStop,
+};
+
+struct AppsOwnerReply {
+  int status;
+  std::string body_json;
+};
+
+struct AppsOwnerRequest {
+  AppsOwnerOperation operation;
+  std::string body;
+};
+
+// The transport supplies a live-verified Apps peer and the credential
+// listener's wake descriptor. The owner validates every request and permit, and
+// can receive a cancellation concurrently with the action it targets.
+using AppsOwnerHandler = base::RepeatingCallback<
+    AppsOwnerReply(AppsOwnerOperation, std::string_view, int)>;
+
+inline constexpr size_t kMaxAppsOwnerRequestBody = 256 * 1024;
+inline constexpr size_t kMaxAppsOwnerResponseBody = 32 * 1024 * 1024 + 4 * 1024;
+inline constexpr size_t kMaxAppsOwnerResponseFrame =
+    kMaxAppsOwnerResponseBody + 64;
+
+std::optional<AppsOwnerRequest> ParseAppsOwnerRequest(base::DictValue request);
+std::string EncodeAppsOwnerReply(const AppsOwnerReply& reply);
+std::string HandleCredentialRequest(const base::DictValue& request,
+                                    SessionSource& sessions,
+                                    FetchTransport& transport,
+                                    TccStatusSource& tcc);
+
 // One JSON payload, already unframed. The browser reads the engine session
 // and the setup token from the login keychain. The payload must not carry
 // either secret or a client-chosen account. The returned JSON does not carry
@@ -65,6 +108,18 @@ std::string HandleCredentialPayload(std::string_view payload,
                                     SessionSource& sessions,
                                     FetchTransport& transport,
                                     TccStatusSource& tcc);
+
+// In-process page fetch. `selected` is the browser's selected engine.
+// A non-loopback engine is not fetched; the caller keeps the Desktop
+// command until P2-08. The URL must stay on `selected`. The setup-token
+// family is refused, including a percent-encoded slash or a dot segment.
+// A redirect is an error and is not followed. 304 is not a redirect.
+// The signed socket does not use this entry, so native callers still
+// reach those paths.
+std::string HandlePageBrokerFetch(const base::DictValue& request,
+                                  const ApiOrigin& selected,
+                                  SessionSource& sessions,
+                                  FetchTransport& transport);
 
 }  // namespace magican::credential
 

@@ -1,0 +1,767 @@
+// Copyright 2026 The Chromium Authors
+// Use of this source code is governed by a BSD-style license that can be
+// found in the LICENSE file.
+
+#include "chrome/browser/ui/views/side_panel/magican/magican_side_panel_coordinator.h"
+
+#include <algorithm>
+#include <utility>
+
+#include "base/command_line.h"
+#include "base/functional/bind.h"
+#include "base/functional/callback_helpers.h"
+#include "base/json/json_writer.h"
+#include "base/location.h"
+#include "base/strings/strcat.h"
+#include "base/strings/string_number_conversions.h"
+#include "base/strings/string_util.h"
+#include "base/strings/utf_string_conversions.h"
+#include "base/task/sequenced_task_runner.h"
+#include "base/time/time.h"
+#include "base/values.h"
+#include "chrome/browser/magican/automation/url_policy.h"
+#include "chrome/browser/magican/bind_ticket/bind_ticket_store.h"
+#include "chrome/browser/performance_manager/public/side_panel_loading_policy.h"
+#include "chrome/browser/profiles/profile.h"
+#include "chrome/browser/ui/browser_window/public/browser_window_interface.h"
+#include "chrome/browser/ui/navigator/browser_navigator.h"
+#include "chrome/browser/ui/navigator/browser_navigator_params.h"
+#include "chrome/browser/ui/side_panel/side_panel_entry.h"
+#include "chrome/browser/ui/side_panel/side_panel_entry_id.h"
+#include "chrome/browser/ui/side_panel/side_panel_registry.h"
+#include "chrome/browser/ui/side_panel/side_panel_ui.h"
+#include "chrome/browser/ui/tabs/tab_strip_model.h"
+#include "chrome/common/chrome_switches.h"
+#include "components/sessions/content/session_tab_helper.h"
+#include "components/tabs/public/tab_interface.h"
+#include "content/public/browser/message_port_provider.h"
+#include "content/public/browser/navigation_controller.h"
+#include "content/public/browser/navigation_handle.h"
+#include "content/public/browser/navigation_throttle.h"
+#include "content/public/browser/navigation_throttle_registry.h"
+#include "content/public/browser/render_frame_host.h"
+#include "content/public/browser/web_contents.h"
+#include "content/public/browser/web_contents_delegate.h"
+#include "content/public/browser/web_contents_user_data.h"
+#include "third_party/blink/public/common/frame/user_activation_state.h"
+#include "third_party/blink/public/common/input/web_input_event.h"
+#include "third_party/blink/public/common/messaging/string_message_codec.h"
+#include "third_party/blink/public/mojom/window_features/window_features.mojom.h"
+#include "ui/base/metadata/metadata_header_macros.h"
+#include "ui/base/metadata/metadata_impl_macros.h"
+#include "ui/base/page_transition_types.h"
+#include "ui/base/window_open_disposition.h"
+#include "ui/views/controls/webview/webview.h"
+#include "url/origin.h"
+
+namespace {
+
+constexpr char kDefaultUiOrigin[] = "http://127.0.0.1:3002";
+constexpr char kUiOriginSwitch[] = "magican-ui-origin";
+constexpr char kSidePanelPath[] = "/side-panel";
+constexpr char kEmptyTabFragment[] = "tab=";
+
+class MagicanSidePanelTag
+    : public content::WebContentsUserData<MagicanSidePanelTag> {
+ public:
+  explicit MagicanSidePanelTag(
+      content::WebContents* web_contents,
+      base::WeakPtr<MagicanSidePanelCoordinator> coordinator)
+      : content::WebContentsUserData<MagicanSidePanelTag>(*web_contents),
+        coordinator_(std::move(coordinator)) {}
+
+  ~MagicanSidePanelTag() override = default;
+
+  MagicanSidePanelCoordinator* coordinator() const {
+    return coordinator_.get();
+  }
+
+  WEB_CONTENTS_USER_DATA_KEY_DECL();
+
+ private:
+  base::WeakPtr<MagicanSidePanelCoordinator> coordinator_;
+};
+
+WEB_CONTENTS_USER_DATA_KEY_IMPL(MagicanSidePanelTag);
+
+// Subclasses views::WebView so standard WebView delegate behavior
+// (accelerators, auto-resize, focus) stays intact while confining link opens
+// and popups to normal browser tabs.
+class MagicanSidePanelWebView : public views::WebView {
+  METADATA_HEADER(MagicanSidePanelWebView, views::WebView)
+
+ public:
+  MagicanSidePanelWebView(
+      content::BrowserContext* browser_context,
+      base::WeakPtr<MagicanSidePanelCoordinator> coordinator)
+      : views::WebView(browser_context), coordinator_(std::move(coordinator)) {
+    SetAcceleratorHandling(views::WebContentsAcceleratorHandling::kEnabled);
+  }
+
+  MagicanSidePanelWebView(const MagicanSidePanelWebView&) = delete;
+  MagicanSidePanelWebView& operator=(const MagicanSidePanelWebView&) = delete;
+  ~MagicanSidePanelWebView() override = default;
+
+  // views::WebView (WebContentsDelegateViews):
+  content::WebContents* OpenURLFromTab(
+      content::WebContents* source,
+      const content::OpenURLParams& params,
+      base::OnceCallback<void(content::NavigationHandle&)>
+          navigation_handle_callback) override {
+    return coordinator_ ? coordinator_->HandleOpenURLFromTab(source, params)
+                        : nullptr;
+  }
+
+  content::WebContents* AddNewContents(
+      content::WebContents* source,
+      std::unique_ptr<content::WebContents> new_contents,
+      const GURL& target_url,
+      WindowOpenDisposition disposition,
+      const blink::mojom::WindowFeatures& window_features,
+      bool user_gesture,
+      bool* was_blocked) override {
+    return coordinator_
+               ? coordinator_->HandleAddNewContents(std::move(new_contents),
+                                                    target_url, user_gesture)
+               : nullptr;
+  }
+
+  void CloseContents(content::WebContents* source) override {
+    if (coordinator_) {
+      coordinator_->HandleCloseContents();
+    }
+  }
+
+ private:
+  base::WeakPtr<MagicanSidePanelCoordinator> coordinator_;
+};
+
+BEGIN_METADATA(MagicanSidePanelWebView)
+END_METADATA
+
+class MagicanSidePanelNavigationThrottle : public content::NavigationThrottle {
+ public:
+  explicit MagicanSidePanelNavigationThrottle(
+      content::NavigationThrottleRegistry& registry)
+      : content::NavigationThrottle(registry) {}
+
+  MagicanSidePanelNavigationThrottle(
+      const MagicanSidePanelNavigationThrottle&) = delete;
+  MagicanSidePanelNavigationThrottle& operator=(
+      const MagicanSidePanelNavigationThrottle&) = delete;
+  ~MagicanSidePanelNavigationThrottle() override = default;
+
+  // content::NavigationThrottle:
+  ThrottleCheckResult WillStartRequest() override {
+    return Check(/*is_start=*/true);
+  }
+  ThrottleCheckResult WillRedirectRequest() override {
+    return Check(/*is_start=*/false);
+  }
+  ThrottleCheckResult WillCommitWithoutUrlLoader() override {
+    return Check(/*is_start=*/true);
+  }
+  const char* GetNameForLogging() override {
+    return "MagicanSidePanelNavigationThrottle";
+  }
+
+ private:
+  ThrottleCheckResult Check(bool is_start) {
+    content::NavigationHandle& handle = *navigation_handle();
+    MagicanSidePanelTag* tag =
+        MagicanSidePanelTag::FromWebContents(handle.GetWebContents());
+    MagicanSidePanelCoordinator* coordinator =
+        tag ? tag->coordinator() : nullptr;
+    if (!coordinator || coordinator->AllowNavigation(handle, is_start)) {
+      return PROCEED;
+    }
+    return CANCEL_AND_IGNORE;
+  }
+};
+
+}  // namespace
+
+DEFINE_USER_DATA(MagicanSidePanelCoordinator);
+
+// static
+MagicanSidePanelCoordinator* MagicanSidePanelCoordinator::From(
+    BrowserWindowInterface* browser) {
+  return browser ? Get(browser->GetUnownedUserDataHost()) : nullptr;
+}
+
+// static
+bool MagicanSidePanelCoordinator::IsSupported(Profile* profile) {
+  return profile && profile->IsRegularProfile() &&
+         base::CommandLine::ForCurrentProcess()->HasSwitch(
+             switches::kMagicanNativeAutomation);
+}
+
+// static
+void MagicanSidePanelCoordinator::MaybeAddNavigationThrottle(
+    content::NavigationThrottleRegistry& registry) {
+  content::NavigationHandle& handle = registry.GetNavigationHandle();
+  if (!handle.IsInPrimaryMainFrame() && !handle.IsInPrerenderedMainFrame()) {
+    return;
+  }
+  if (!MagicanSidePanelTag::FromWebContents(handle.GetWebContents())) {
+    return;
+  }
+  registry.AddThrottle(
+      std::make_unique<MagicanSidePanelNavigationThrottle>(registry));
+}
+
+// static
+GURL MagicanSidePanelCoordinator::ResolveUiOrigin(std::string_view raw_origin) {
+  GURL origin(raw_origin);
+  if (origin.is_valid() && origin.SchemeIsHTTPOrHTTPS() &&
+      (origin.host() == "127.0.0.1" || origin.host() == "localhost") &&
+      !origin.has_username() && !origin.has_password() &&
+      origin.path() == "/" && !origin.has_query() && !origin.has_ref()) {
+    return origin;
+  }
+  return GURL(kDefaultUiOrigin);
+}
+
+// static
+bool MagicanSidePanelCoordinator::IsAllowedNavigationUrl(const GURL& ui_origin,
+                                                         const GURL& url) {
+  if (!url.is_valid() || !url.SchemeIsHTTPOrHTTPS() || url.has_username() ||
+      url.has_password()) {
+    return false;
+  }
+  return url::Origin::Create(ui_origin).IsSameOriginWith(url);
+}
+
+// static
+std::optional<GURL> MagicanSidePanelCoordinator::FragmentPushTarget(
+    const GURL& ui_origin,
+    const GURL& committed,
+    std::optional<std::string_view> pending_ref,
+    std::string_view fragment) {
+  if (!IsAllowedNavigationUrl(ui_origin, committed) ||
+      (committed.path() != kSidePanelPath &&
+       committed.path() != "/side-panel/") ||
+      pending_ref.value_or(committed.ref()) == fragment) {
+    return std::nullopt;
+  }
+  GURL::Replacements replacements;
+  replacements.SetRefStr(fragment);
+  return committed.ReplaceComponents(replacements);
+}
+
+// static
+std::optional<MagicanSidePanelCoordinator::BindTicketRequest>
+MagicanSidePanelCoordinator::ParseBindTicketRequest(const GURL& ui_origin,
+                                                    const GURL& committed) {
+  constexpr std::string_view kPrefix = "bind=";
+  constexpr std::string_view kGeneration = "&gen=";
+  constexpr std::string_view kNonce = "&nonce=";
+  if (!IsAllowedNavigationUrl(ui_origin, committed) ||
+      (committed.path() != kSidePanelPath &&
+       committed.path() != "/side-panel/")) {
+    return std::nullopt;
+  }
+  const std::string_view ref = committed.ref();
+  if (!ref.starts_with(kPrefix)) {
+    return std::nullopt;
+  }
+  const std::string_view rest = ref.substr(kPrefix.size());
+  const size_t split = rest.find(kGeneration);
+  if (split == std::string_view::npos) {
+    return std::nullopt;
+  }
+  const std::string_view tab_digits = rest.substr(0, split);
+  const std::string_view after_tab = rest.substr(split + kGeneration.size());
+  const size_t nonce_split = after_tab.find(kNonce);
+  if (nonce_split == std::string_view::npos) {
+    return std::nullopt;
+  }
+  const std::string_view generation_digits = after_tab.substr(0, nonce_split);
+  const std::string_view nonce = after_tab.substr(nonce_split + kNonce.size());
+  if (nonce.size() < 8 || nonce.size() > 64 ||
+      !std::ranges::all_of(nonce, [](char c) {
+        return base::IsAsciiAlphaNumeric(c) || c == '_' || c == '-';
+      })) {
+    return std::nullopt;
+  }
+  auto is_decimal = [](std::string_view digits) {
+    return !digits.empty() && (digits == "0" || digits.front() != '0') &&
+           std::ranges::all_of(digits, base::IsAsciiDigit<char>);
+  };
+  BindTicketRequest request;
+  if (!is_decimal(tab_digits) || !is_decimal(generation_digits) ||
+      !base::StringToInt(tab_digits, &request.tab_id) || request.tab_id <= 0 ||
+      !base::StringToUint64(generation_digits, &request.generation)) {
+    return std::nullopt;
+  }
+  request.nonce = std::string(nonce);
+  return request;
+}
+
+// static
+std::string MagicanSidePanelCoordinator::WithDocumentGeneration(
+    std::string_view tab_fragment,
+    uint64_t generation) {
+  if (tab_fragment == kEmptyTabFragment) {
+    return std::string(tab_fragment);
+  }
+  return base::StrCat(
+      {tab_fragment, "&gen=", base::NumberToString(generation)});
+}
+
+uint64_t MagicanSidePanelCoordinator::DocumentGeneration(
+    int tab_id,
+    int64_t navigation_id) const {
+  if (tab_id != generation_tab_ || navigation_id != generation_navigation_) {
+    generation_tab_ = tab_id;
+    generation_navigation_ = navigation_id;
+    ++generation_;
+  }
+  return generation_;
+}
+
+bool MagicanSidePanelCoordinator::PanelHasSubframe() {
+  content::WebContents* const contents = web_contents();
+  if (!contents) {
+    return false;
+  }
+  bool has_subframe = false;
+  content::RenderFrameHost* const main_frame = contents->GetPrimaryMainFrame();
+  main_frame->ForEachRenderFrameHost([&](content::RenderFrameHost* each) {
+    if (each != main_frame) {
+      has_subframe = true;
+    }
+  });
+  return has_subframe;
+}
+
+// static
+std::string MagicanSidePanelCoordinator::BindTicketMessage(
+    int tab_id,
+    std::string_view ticket,
+    std::string_view nonce) {
+  base::DictValue message;
+  message.Set("type", "magican.bindTicket");
+  if (!nonce.empty()) {
+    message.Set("nonce", nonce);
+  }
+  if (ticket.empty()) {
+    message.Set("tabId", 0);
+    message.Set("ticket", base::Value());
+  } else {
+    message.Set("tabId", tab_id);
+    message.Set("ticket", ticket);
+  }
+  return base::WriteJson(message).value_or(std::string());
+}
+
+// static
+std::string MagicanSidePanelCoordinator::FormatTabFragment(
+    const GURL& ui_origin,
+    const GURL& committed_url,
+    const GURL& visible_url,
+    bool is_off_the_record,
+    int tab_id) {
+  if (is_off_the_record || tab_id <= 0) {
+    return kEmptyTabFragment;
+  }
+  if (!committed_url.is_valid() || !committed_url.SchemeIsHTTPOrHTTPS()) {
+    return kEmptyTabFragment;
+  }
+  if (url::Origin::Create(ui_origin).IsSameOriginWith(committed_url) ||
+      magican::automation::IsMagicianUiUrl(committed_url) ||
+      magican::automation::IsMagicianUiUrl(visible_url)) {
+    return kEmptyTabFragment;
+  }
+  return base::StrCat({"tab=", base::NumberToString(tab_id)});
+}
+
+MagicanSidePanelCoordinator::MagicanSidePanelCoordinator(
+    BrowserWindowInterface* browser)
+    : browser_(browser),
+      scoped_unowned_user_data_(browser->GetUnownedUserDataHost(), *this) {
+  SidePanelRegistry::From(browser)->Register(std::make_unique<SidePanelEntry>(
+      SidePanelEntry::Key(SidePanelEntry::Id::kMagican),
+      base::BindRepeating(&MagicanSidePanelCoordinator::CreateMagicanWebView,
+                          base::Unretained(this)),
+      /*default_content_width_callback=*/base::NullCallback()));
+  browser_->GetTabStripModel()->AddObserver(this);
+}
+
+MagicanSidePanelCoordinator::~MagicanSidePanelCoordinator() {
+  if (TabStripModel* tab_strip_model = browser_->GetTabStripModel()) {
+    tab_strip_model->RemoveObserver(this);
+  }
+  DetachObservedWebContents();
+}
+
+bool MagicanSidePanelCoordinator::AllowNavigation(
+    content::NavigationHandle& handle,
+    bool is_start) {
+  const GURL& url = handle.GetURL();
+  if (IsAllowedNavigationUrl(GetUiOrigin(), url)) {
+    return true;
+  }
+  if ((handle.IsInPrimaryMainFrame() || handle.IsInPrerenderedMainFrame()) &&
+      url.SchemeIsHTTPOrHTTPS()) {
+    base::SequencedTaskRunner::GetCurrentDefault()->PostTask(
+        FROM_HERE, base::BindOnce(&MagicanSidePanelCoordinator::OpenInBrowserTab,
+                                  weak_factory_.GetWeakPtr(), url,
+                                  /*user_gesture=*/true));
+  }
+  return false;
+}
+
+void MagicanSidePanelCoordinator::OnTabStripModelChanged(
+    TabStripModel* tab_strip_model,
+    const TabStripModelChange& change,
+    const TabStripSelectionChange& selection) {
+  if (!selection.active_tab_changed()) {
+    return;
+  }
+  UpdateTabFragment();
+}
+
+void MagicanSidePanelCoordinator::OnTabChangedAt(tabs::TabInterface* tab,
+                                                 TabChangeType change_type) {
+  if (!tab || !tab->IsActivated()) {
+    return;
+  }
+  UpdateTabFragment();
+}
+
+content::WebContents* MagicanSidePanelCoordinator::HandleOpenURLFromTab(
+    content::WebContents* source,
+    const content::OpenURLParams& params) {
+  if (params.disposition == WindowOpenDisposition::kCurrentTab &&
+      IsAllowedNavigationUrl(GetUiOrigin(), params.url)) {
+    source->GetController().LoadURLWithParams(
+        content::NavigationController::LoadURLParams(params));
+    return source;
+  }
+  if (params.url.is_valid() && params.url.SchemeIsHTTPOrHTTPS()) {
+    OpenInBrowserTab(params.url, params.user_gesture);
+  }
+  return nullptr;
+}
+
+content::WebContents* MagicanSidePanelCoordinator::HandleAddNewContents(
+    std::unique_ptr<content::WebContents> new_contents,
+    const GURL& target_url,
+    bool user_gesture) {
+  NavigateParams params(browser_->GetProfile(), target_url,
+                        ui::PAGE_TRANSITION_LINK);
+  params.contents_to_insert = std::move(new_contents);
+  params.disposition = WindowOpenDisposition::kNewForegroundTab;
+  params.window_action = NavigateParams::WindowAction::kShowWindow;
+  params.user_gesture = user_gesture;
+  ::Navigate(&params);
+  return nullptr;
+}
+
+void MagicanSidePanelCoordinator::HandleCloseContents() {
+  SidePanelUI* const side_panel_ui = SidePanelUI::From(browser_);
+  if (side_panel_ui && side_panel_ui->IsSidePanelEntryShowing(
+                           SidePanelEntry::Key(SidePanelEntry::Id::kMagican))) {
+    side_panel_ui->Close();
+  }
+}
+
+void MagicanSidePanelCoordinator::DidFinishNavigation(
+    content::NavigationHandle* navigation_handle) {
+  // Same-document commits count too: the panel's own fragment pushes, and
+  // the client-side routing that brings the page back to /side-panel after
+  // /login, which drops the hash (contract v1 §4.6).
+  if (!navigation_handle || !navigation_handle->IsInPrimaryMainFrame()) {
+    return;
+  }
+  // Our own push finishing, committed or cancelled, ends the coalescing;
+  // the check then runs on whatever the panel now shows.
+  const bool own_push =
+      pending_push_id_ &&
+      *pending_push_id_ == navigation_handle->GetNavigationId();
+  if (own_push) {
+    ClearPendingPush();
+  }
+  if (!navigation_handle->HasCommitted() && !own_push) {
+    return;
+  }
+  // The page asks for a bind ticket by moving to #bind on the user's click
+  // (contract v1 §4.6, amendment 7). The answer comes by postMessage, never
+  // in a URL; the re-check below then restores the plain #tab=.
+  if (navigation_handle->HasCommitted() &&
+      navigation_handle->IsSameDocument() &&
+      navigation_handle->IsRendererInitiated() &&
+      ParseBindTicketRequest(GetUiOrigin(), navigation_handle->GetURL())) {
+    HandleBindTicketRequest(navigation_handle);
+  }
+  // Never navigate from inside DidFinishNavigation: a push that is
+  // cancelled by a newer navigation finishes inside that navigation's start
+  // (or inside FrameTree shutdown), and loading again there trips
+  // NavigationController's re-entrancy CHECK (self-C2-p1panel-x3fix-r2,
+  // Critical). The re-check runs as a task, against what the panel shows
+  // then.
+  base::SequencedTaskRunner::GetCurrentDefault()->PostTask(
+      FROM_HERE, base::BindOnce(&MagicanSidePanelCoordinator::UpdateTabFragment,
+                                weak_factory_.GetWeakPtr()));
+}
+
+void MagicanSidePanelCoordinator::WebContentsDestroyed() {
+  ClearPendingPush();
+  click_.reset();
+  Observe(nullptr);
+}
+
+std::unique_ptr<views::View>
+MagicanSidePanelCoordinator::CreateMagicanWebView(
+    SidePanelEntryScope& scope) {
+  DetachObservedWebContents();
+  const GURL initial_url = BuildSidePanelUrl(CurrentTabFragment());
+
+  auto web_view = std::make_unique<MagicanSidePanelWebView>(
+      browser_->GetProfile(), weak_factory_.GetWeakPtr());
+  content::WebContents* contents = web_view->GetWebContents(initial_url);
+  MagicanSidePanelTag::CreateForWebContents(contents,
+                                            weak_factory_.GetWeakPtr());
+  Observe(contents);
+  performance_manager::priority::MarkAsSidePanel(contents);
+  web_view->LoadInitialURL(initial_url,
+                           views::WebView::HttpsUpgradePolicy::kNoUpgrade);
+  return web_view;
+}
+
+GURL MagicanSidePanelCoordinator::GetUiOrigin() const {
+  return ResolveUiOrigin(
+      base::CommandLine::ForCurrentProcess()->GetSwitchValueASCII(
+          kUiOriginSwitch));
+}
+
+GURL MagicanSidePanelCoordinator::BuildSidePanelUrl(
+    std::string_view fragment) const {
+  GURL::Replacements replacements;
+  replacements.SetPathStr(kSidePanelPath);
+  replacements.SetRefStr(fragment);
+  return GetUiOrigin().ReplaceComponents(replacements);
+}
+
+std::string MagicanSidePanelCoordinator::CurrentTabFragment() const {
+  TabStripModel* const tab_strip_model = browser_->GetTabStripModel();
+  content::WebContents* const active_contents =
+      tab_strip_model ? tab_strip_model->GetActiveWebContents() : nullptr;
+  if (!active_contents) {
+    return kEmptyTabFragment;
+  }
+  Profile* const profile =
+      Profile::FromBrowserContext(active_contents->GetBrowserContext());
+  const bool is_off_the_record = !profile || profile->IsOffTheRecord();
+  const int tab_id =
+      sessions::SessionTabHelper::IdForTab(active_contents).id();
+  return WithDocumentGeneration(
+      FormatTabFragment(GetUiOrigin(), active_contents->GetLastCommittedURL(),
+                        active_contents->GetVisibleURL(), is_off_the_record,
+                        tab_id),
+      DocumentGeneration(
+          tab_id, active_contents->GetPrimaryMainFrame()->GetNavigationId()));
+}
+
+std::optional<MagicanSidePanelCoordinator::ClickSnapshot>
+MagicanSidePanelCoordinator::SnapshotActiveTab(Profile** profile) const {
+  TabStripModel* const tab_strip_model = browser_->GetTabStripModel();
+  content::WebContents* const active_contents =
+      tab_strip_model ? tab_strip_model->GetActiveWebContents() : nullptr;
+  if (!active_contents) {
+    return std::nullopt;
+  }
+  Profile* const tab_profile =
+      Profile::FromBrowserContext(active_contents->GetBrowserContext());
+  if (!tab_profile || tab_profile->IsOffTheRecord()) {
+    return std::nullopt;
+  }
+  const int tab_id = sessions::SessionTabHelper::IdForTab(active_contents).id();
+  // Only an eligible tab: the same rule as the fragment.
+  if (FormatTabFragment(GetUiOrigin(), active_contents->GetLastCommittedURL(),
+                        active_contents->GetVisibleURL(),
+                        /*is_off_the_record=*/false,
+                        tab_id) == kEmptyTabFragment) {
+    return std::nullopt;
+  }
+  content::RenderFrameHost* const main_frame =
+      active_contents->GetPrimaryMainFrame();
+  if (profile) {
+    *profile = tab_profile;
+  }
+  return ClickSnapshot{
+      base::TimeTicks::Now(), tab_id,
+      DocumentGeneration(tab_id, main_frame->GetNavigationId()),
+      magican::BindTicketDocument{
+          main_frame->GetNavigationId(),
+          main_frame->GetLastCommittedOrigin().Serialize()}};
+}
+
+void MagicanSidePanelCoordinator::DidGetUserInteraction(
+    const blink::WebInputEvent& event) {
+  // The user's own activating input only, as SD7 counts it: not a scroll
+  // start, not input a debugger injected.
+  if (event.GetType() == blink::WebInputEvent::Type::kGestureScrollBegin ||
+      (event.GetModifiers() & blink::WebInputEvent::kFromDebugger)) {
+    return;
+  }
+  // Input with a subframe present never arms: the activation must be the
+  // panel document's own (re-check, Important).
+  if (PanelHasSubframe()) {
+    click_.reset();
+    return;
+  }
+  std::optional<ClickSnapshot> now = SnapshotActiveTab(/*profile=*/nullptr);
+  if (click_ && now && now->tab_id == click_->tab_id &&
+      now->generation == click_->generation) {
+    // The same document: the approval stays, with a fresh time.
+    click_->time = now->time;
+    return;
+  }
+  if (click_ &&
+      base::TimeTicks::Now() - click_->time <= blink::kActivationLifespan) {
+    // A live approval is never replaced (C1, 2 Dec 01:50): an input that
+    // sees another tab or document cancels it and arms nothing.
+    click_.reset();
+    return;
+  }
+  click_ = std::move(now);
+}
+
+void MagicanSidePanelCoordinator::RenderFrameCreated(
+    content::RenderFrameHost* render_frame_host) {
+  // A change in the panel's frame tree cancels the armed approval (re-check,
+  // Important): a child that took input and then went away must not leave
+  // it behind.
+  if (render_frame_host && render_frame_host->GetParentOrOuterDocument()) {
+    click_.reset();
+  }
+}
+
+void MagicanSidePanelCoordinator::RenderFrameDeleted(
+    content::RenderFrameHost* render_frame_host) {
+  if (render_frame_host && render_frame_host->GetParentOrOuterDocument()) {
+    click_.reset();
+  }
+}
+
+void MagicanSidePanelCoordinator::HandleBindTicketRequest(
+    content::NavigationHandle* navigation_handle) {
+  // One click, one request: the snapshot is taken whatever happens.
+  const std::optional<ClickSnapshot> click =
+      std::exchange(click_, std::nullopt);
+  content::RenderFrameHost* const frame =
+      navigation_handle->GetRenderFrameHost();
+  if (!frame) {
+    return;
+  }
+  const url::Origin ui_origin = url::Origin::Create(GetUiOrigin());
+  // Parsed first so even a denial echoes the request's nonce.
+  const std::optional<BindTicketRequest> requested =
+      ParseBindTicketRequest(GetUiOrigin(), navigation_handle->GetURL());
+  // The activation must be the panel document's own (Important 1): with no
+  // subframe in the panel, no other frame can have lent it. The request
+  // must also be initiated by the UI origin (self r2 M1).
+  bool only_frame = true;
+  frame->ForEachRenderFrameHost([&](content::RenderFrameHost* each) {
+    if (each != frame) {
+      only_frame = false;
+    }
+  });
+  const std::optional<url::Origin>& initiator =
+      navigation_handle->GetInitiatorOrigin();
+  std::string ticket;
+  int tab_id = 0;
+  if (click && only_frame && initiator &&
+      initiator->IsSameOriginWith(ui_origin) &&
+      base::TimeTicks::Now() - click->time <= blink::kActivationLifespan &&
+      frame->ConsumeTransientUserActivation()) {
+    // The tab and document the user saw at the click, and only if the tab
+    // still shows them now (Critical 1).
+    Profile* profile = nullptr;
+    const std::optional<ClickSnapshot> now = SnapshotActiveTab(&profile);
+    // The page names the tab and document generation it displayed. All
+    // three must agree: the request, the armed approval and what the tab
+    // shows now (self r2 M1; re-check, Critical).
+    if (now && profile && requested && requested->tab_id == click->tab_id &&
+        requested->generation == click->generation &&
+        now->tab_id == click->tab_id && now->generation == click->generation &&
+        now->document == click->document) {
+      ticket = magican::GetBindTicketStore().Mint(
+          click->tab_id, profile, click->document, base::TimeTicks::Now());
+      tab_id = ticket.empty() ? 0 : click->tab_id;
+    }
+  }
+  // Delivered to the panel's own document only, never in a URL, history or
+  // a navigation trace (Critical 2; C1, 2 Dec 00:40). A null ticket tells
+  // the page no bind was approved.
+  content::MessagePortProvider::PostMessageToFrame(
+      frame->GetPage(), &ui_origin, &ui_origin,
+      blink::WebMessagePayload(base::UTF8ToUTF16(BindTicketMessage(
+          tab_id, ticket, requested ? requested->nonce : std::string()))));
+}
+
+void MagicanSidePanelCoordinator::UpdateTabFragment() {
+  content::WebContents* const contents = web_contents();
+  if (!contents) {
+    return;
+  }
+  // Compares with the committed ref, or with our own push still in flight
+  // (FragmentPushTarget). Each push finishing re-runs this, so the fragment
+  // converges on the active tab even when tab switches outrun the panel's
+  // renderer.
+  // While a push is in flight, compare with it instead: unchanged tab
+  // notifications (a title update) must not restart a load that is still
+  // recovering the panel (swap-X3-p1panel-fixes I2).
+  std::optional<std::string_view> pending_ref;
+  if (pending_push_id_) {
+    pending_ref = pending_push_ref_;
+  }
+  const std::optional<GURL> next_url =
+      FragmentPushTarget(GetUiOrigin(), contents->GetLastCommittedURL(),
+                         pending_ref, CurrentTabFragment());
+  if (!next_url) {
+    return;
+  }
+
+  content::NavigationController::LoadURLParams params(*next_url);
+  params.referrer = content::Referrer();
+  params.transition_type = ui::PAGE_TRANSITION_AUTO_TOPLEVEL;
+  params.should_replace_current_entry = true;
+  params.force_no_https_upgrade = true;
+  base::WeakPtr<content::NavigationHandle> handle =
+      contents->GetController().LoadURLWithParams(params);
+  // A null handle means nothing started, so an earlier push still in
+  // flight keeps its marker.
+  if (handle) {
+    pending_push_id_ = handle->GetNavigationId();
+    pending_push_ref_ = std::string(next_url->ref());
+  }
+}
+
+void MagicanSidePanelCoordinator::ClearPendingPush() {
+  pending_push_id_.reset();
+  pending_push_ref_.clear();
+}
+
+void MagicanSidePanelCoordinator::OpenInBrowserTab(const GURL& url,
+                                                   bool user_gesture) {
+  if (!url.is_valid() || !url.SchemeIsHTTPOrHTTPS()) {
+    return;
+  }
+  NavigateParams params(browser_->GetProfile(), url, ui::PAGE_TRANSITION_LINK);
+  params.disposition = WindowOpenDisposition::kNewForegroundTab;
+  params.window_action = NavigateParams::WindowAction::kShowWindow;
+  params.user_gesture = user_gesture;
+  ::Navigate(&params);
+}
+
+void MagicanSidePanelCoordinator::DetachObservedWebContents() {
+  if (content::WebContents* contents = web_contents()) {
+    contents->RemoveUserData(MagicanSidePanelTag::UserDataKey());
+    Observe(nullptr);
+  }
+  ClearPendingPush();
+  click_.reset();
+}

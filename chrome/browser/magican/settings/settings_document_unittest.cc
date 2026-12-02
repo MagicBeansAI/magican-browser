@@ -12,6 +12,23 @@
 #include "testing/gtest/include/gtest/gtest.h"
 
 namespace magican::settings {
+
+TEST(SettingsDocumentTest, SelectsOnlyAnUnambiguousConfiguredEngine) {
+  EXPECT_EQ(
+      "https://engine.example:8443",
+      ReadEngineBaseUrl(
+          "[network]\nengine_base_url = 'https://engine.example:8443'\n"));
+  EXPECT_EQ("https://engine.example",
+            ReadEngineBaseUrl(
+                "network.engine_base_url = "https://engine.example"\n"));
+  EXPECT_TRUE(ReadEngineBaseUrl(
+      "network = {}\n[network]\nengine_base_url = 'https://engine.example'\n")
+                  .empty());
+  EXPECT_TRUE(ReadEngineBaseUrl(
+      "network.engine_base_url = 'https://engine.example'\n"
+      "[network]\nengine_base_url = 'https://other.example'\n")
+                  .empty());
+}
 namespace {
 
 base::FilePath Installed() {
@@ -27,6 +44,18 @@ std::string Frame(std::string_view payload) {
   out[3] = static_cast<char>((length >> 24) & 0xff);
   out.append(payload);
   return out;
+}
+
+TEST(MagicanSettingsDocument, ReadsTheSelectedEngineConfiguration) {
+  EXPECT_EQ(ReadSettingsEngineUrl(""), "http://127.0.0.1:3002");
+  EXPECT_EQ(ReadSettingsEngineUrl("[network]\nmagician_port = 5174\n"),
+            "http://127.0.0.1:5174");
+  EXPECT_EQ(ReadSettingsEngineUrl(
+                "[network]\nmagician_port = 5174\n"
+                "engine_base_url = \"https://engine.example:8443\"\n"),
+            "https://engine.example:8443");
+  EXPECT_FALSE(ReadSettingsEngineUrl("[network]\nengine_base_url = 123\n"));
+  EXPECT_FALSE(ReadSettingsEngineUrl("[network]\nmagician_port = 65536\n"));
 }
 
 TEST(MagicanSettingsDocument, StoresTheOrbPlacementItIsGiven) {

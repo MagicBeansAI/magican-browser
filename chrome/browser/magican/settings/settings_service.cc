@@ -57,6 +57,14 @@ base::FilePath HomeDir() {
 
 }  // namespace
 
+base::FilePath SettingsConfigPath() {
+#if BUILDFLAG(IS_MAC)
+  return ConfigPathForHome(HomeDir(), "macos");
+#else
+  return {};
+#endif
+}
+
 void MaybeStartSettingsBridge() {
 #if !BUILDFLAG(IS_MAC)
   return;
@@ -70,7 +78,7 @@ void MaybeStartSettingsBridge() {
     return;
   }
   const base::FilePath socket_path = SettingsSocketForHome(home, "macos");
-  const base::FilePath config_path = ConfigPathForHome(home, "macos");
+  const base::FilePath config_path = SettingsConfigPath();
   if (socket_path.empty() || !socket_path.IsAbsolute() || config_path.empty() ||
       !config_path.IsAbsolute()) {
     LOG(ERROR) << "magican settings: the socket path must be absolute";

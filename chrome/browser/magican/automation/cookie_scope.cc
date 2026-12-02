@@ -282,6 +282,10 @@ CookieMethodDecision ClassifyCookieMethod(std::string_view method,
       base::StartsWith(method, "FedCm.") ||
       base::StartsWith(method, "Debugger.") ||
       base::StartsWith(method, "HeapProfiler.") ||
+      // Profiler.* reports every script of the page's process, extension
+      // content scripts' URLs included (C1, 1 Dec 21:15). agent-browser's
+      // profiler uses Tracing, not this domain.
+      base::StartsWith(method, "Profiler.") ||
       base::StartsWith(method, "Memory.") ||
       // DOMDebugger.getEventListeners {pierce:true} returns content
       // scripts' listener functions under a main-world object id
