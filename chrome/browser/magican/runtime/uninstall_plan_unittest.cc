@@ -211,7 +211,7 @@ TEST_F(MagicanUninstallPathsTest, ADataFolderKeepsRunBundlesAndLinkTargets) {
   ASSERT_TRUE(target.has_value());
   EXPECT_EQ(target->kind, DeletionKind::kTree);
   EXPECT_EQ(target->path, notes);
-  const DeletionResult result = Delete(*target);
+  const DeletionResult result = Delete(*target, roots_);
   EXPECT_TRUE(result.ok) << result.error;
   EXPECT_EQ(result.kept, 2);
 
@@ -228,12 +228,92 @@ TEST_F(MagicanUninstallPathsTest, ADataFolderKeepsRunBundlesAndLinkTargets) {
   EXPECT_TRUE(base::PathExists(outside_.Append("precious.txt")));
 }
 
+// X1 r2 I5: a runtime root's run/ is kept wherever a tree meets it, not
+// only directly under the tree's top.
+TEST_F(MagicanUninstallPathsTest, ATreeKeepsANestedRuntimeRootsRun) {
+  const base::FilePath data = home_.Append("Data");
+  const base::FilePath root = data.Append("a").Append("b").Append("root");
+  const base::FilePath second = data.Append("second");
+  Write(root.Append("run").Append("host-gateway.owner"), "browser");
+  Write(root.Append("run").Append("browser.sock"), "");
+  Write(root.Append("magician-config.yaml"), "config");
+  Write(second.Append("run").Append("edge-client.owner"), "browser");
+  Write(data.Append("a").Append("note.txt"), "x");
+  // A folder that only looks like a runtime's run/ is no root's.
+  Write(data.Append("c").Append("run").Append("cache.bin"), "x");
+  ProtectRuntimeRoot(root, &roots_);
+  ProtectRuntimeRoot(second, &roots_);
+
+  const auto target = ResolveDataDir(data.value(), roots_);
+  ASSERT_TRUE(target.has_value());
+  EXPECT_EQ(target->kind, DeletionKind::kTree);
+  const DeletionResult result = Delete(*target, roots_);
+  EXPECT_TRUE(result.ok) << result.error;
+  EXPECT_EQ(result.kept, 2);
+  EXPECT_TRUE(
+      base::PathExists(root.Append("run").Append("host-gateway.owner")));
+  EXPECT_TRUE(base::PathExists(root.Append("run").Append("browser.sock")));
+  EXPECT_TRUE(
+      base::PathExists(second.Append("run").Append("edge-client.owner")));
+  EXPECT_FALSE(base::PathExists(root.Append("magician-config.yaml")));
+  EXPECT_FALSE(base::PathExists(data.Append("a").Append("note.txt")));
+  EXPECT_FALSE(base::PathExists(data.Append("c")));
+
+  // Without the root, the nested run/ would have gone.
+  const base::FilePath unprotected = home_.Append("Other");
+  Write(unprotected.Append("x").Append("root").Append("run").Append("a.lock"),
+        "");
+  const auto other = ResolveDataDir(unprotected.value(), roots_);
+  ASSERT_TRUE(other.has_value());
+  EXPECT_TRUE(Delete(*other, roots_).ok);
+  EXPECT_FALSE(base::PathExists(unprotected));
+}
+
+// X1 r2 I5: a runtime root's run/, or anything inside it at any depth, is
+// never a target, while a folder holding it may be.
+TEST_F(MagicanUninstallPathsTest, ARuntimeRootsRunIsNeverATarget) {
+  const base::FilePath root = home_.Append("Roots").Append("root");
+  const base::FilePath deep =
+      root.Append("run").Append("sessions").Append("one");
+  Write(deep.Append("socket"), "");
+  ProtectRuntimeRoot(root, &roots_);
+  for (const base::FilePath& dir :
+       {root.Append("run"), root.Append("run").Append("sessions"), deep}) {
+    EXPECT_EQ(ResolveDataDir(dir.value(), roots_).error(),
+              DeletionRefusal::kNeverDeleted)
+        << dir;
+  }
+  EXPECT_EQ(ResolveFile(deep.Append("socket"), roots_).error(),
+            DeletionRefusal::kNeverDeleted);
+  EXPECT_TRUE(ResolveDataDir(root.value(), roots_).has_value());
+  EXPECT_TRUE(ResolveDataDir(root.DirName().value(), roots_).has_value());
+}
+
+// The run/ of a root reached through a symlinked parent is protected in
+// both spellings.
+TEST_F(MagicanUninstallPathsTest, ARuntimeRootIsProtectedAsGivenAndResolved) {
+  const base::FilePath real = home_.Append("Real");
+  ASSERT_TRUE(base::CreateDirectory(real.Append("root")));
+  ASSERT_TRUE(base::CreateSymbolicLink(real, home_.Append("Via")));
+  ProtectRuntimeRoot(home_.Append("Via").Append("root"), &roots_);
+  EXPECT_TRUE(
+      std::ranges::contains(roots_.runtime_run_dirs,
+                            home_.Append("Via").Append("root").Append("run")));
+  EXPECT_TRUE(std::ranges::contains(roots_.runtime_run_dirs,
+                                    real.Append("root").Append("run")));
+  // Relative or empty roots add nothing.
+  const size_t count = roots_.runtime_run_dirs.size();
+  ProtectRuntimeRoot(base::FilePath("relative"), &roots_);
+  ProtectRuntimeRoot(base::FilePath(), &roots_);
+  EXPECT_EQ(roots_.runtime_run_dirs.size(), count);
+}
+
 TEST_F(MagicanUninstallPathsTest, AnEmptiedDataFolderGoesEntirely) {
   const base::FilePath notes = home_.Append("Notes");
   Write(notes.Append("a").Append("b").Append("c.txt"), "x");
   const auto target = ResolveDataDir(notes.value(), roots_);
   ASSERT_TRUE(target.has_value());
-  const DeletionResult result = Delete(*target);
+  const DeletionResult result = Delete(*target, roots_);
   EXPECT_TRUE(result.ok) << result.error;
   EXPECT_EQ(result.kept, 0);
   EXPECT_FALSE(base::PathExists(notes));
@@ -285,7 +365,7 @@ TEST_F(MagicanUninstallPathsTest, ASymlinkedDataFolderLosesOnlyTheLink) {
     ASSERT_TRUE(target.has_value()) << link;
     EXPECT_EQ(target->kind, DeletionKind::kLink);
     EXPECT_EQ(target->path, link);
-    EXPECT_TRUE(Delete(*target).ok);
+    EXPECT_TRUE(Delete(*target, roots_).ok);
     EXPECT_FALSE(base::IsLink(link));
   }
   EXPECT_TRUE(base::PathExists(outside_.Append("real").Append("keep.txt")));
@@ -334,7 +414,7 @@ TEST_F(MagicanUninstallPathsTest, FilesMustBeUnderHomeAndNotProtected) {
   const auto target = ResolveFile(marker, roots_);
   ASSERT_TRUE(target.has_value());
   EXPECT_EQ(target->kind, DeletionKind::kFile);
-  EXPECT_TRUE(Delete(*target).ok);
+  EXPECT_TRUE(Delete(*target, roots_).ok);
   EXPECT_FALSE(base::PathExists(marker));
 
   // A quit-marker override pointing at an owner marker or settings.sock.
@@ -368,7 +448,7 @@ TEST_F(MagicanUninstallPathsTest, ASymlinkedFileLosesOnlyTheLink) {
   const auto target = ResolveFile(link, roots_);
   ASSERT_TRUE(target.has_value());
   EXPECT_EQ(target->kind, DeletionKind::kLink);
-  EXPECT_TRUE(Delete(*target).ok);
+  EXPECT_TRUE(Delete(*target, roots_).ok);
   EXPECT_FALSE(base::IsLink(link));
   EXPECT_TRUE(base::PathExists(outside_.Append("plist")));
 }
@@ -377,16 +457,16 @@ TEST_F(MagicanUninstallPathsTest, AFileTargetNeverRemovesADirectory) {
   const base::FilePath dir = home_.Append("not-a-file");
   Write(dir.Append("keep.txt"), "keep");
   const DeletionResult result =
-      Delete(DeletionTarget{DeletionKind::kFile, dir});
+      Delete(DeletionTarget{DeletionKind::kFile, dir}, roots_);
   EXPECT_FALSE(result.ok);
   EXPECT_FALSE(result.error.empty());
   EXPECT_TRUE(base::PathExists(dir.Append("keep.txt")));
   // A link target that is no longer a link is not removed either.
-  EXPECT_FALSE(Delete(DeletionTarget{DeletionKind::kLink, dir}).ok);
+  EXPECT_FALSE(Delete(DeletionTarget{DeletionKind::kLink, dir}, roots_).ok);
   EXPECT_TRUE(base::PathExists(dir.Append("keep.txt")));
   // Nothing there.
-  const DeletionResult missing =
-      Delete(DeletionTarget{DeletionKind::kFile, home_.Append("missing")});
+  const DeletionResult missing = Delete(
+      DeletionTarget{DeletionKind::kFile, home_.Append("missing")}, roots_);
   EXPECT_FALSE(missing.ok);
   EXPECT_TRUE(missing.not_found);
 }
@@ -398,7 +478,7 @@ TEST_F(MagicanUninstallPathsTest, TheInstallPrefixIsATreeOrALink) {
   const auto target = ResolveInstallPrefix(prefix, roots_);
   ASSERT_TRUE(target.has_value());
   EXPECT_EQ(target->kind, DeletionKind::kTree);
-  EXPECT_TRUE(Delete(*target).ok);
+  EXPECT_TRUE(Delete(*target, roots_).ok);
   EXPECT_FALSE(base::PathExists(prefix));
 
   // Rust's remove_dir_all removes a symlinked prefix itself.
@@ -407,7 +487,7 @@ TEST_F(MagicanUninstallPathsTest, TheInstallPrefixIsATreeOrALink) {
   const auto link = ResolveInstallPrefix(prefix, roots_);
   ASSERT_TRUE(link.has_value());
   EXPECT_EQ(link->kind, DeletionKind::kLink);
-  EXPECT_TRUE(Delete(*link).ok);
+  EXPECT_TRUE(Delete(*link, roots_).ok);
   EXPECT_TRUE(base::PathExists(outside_.Append("pkg").Append("MANIFEST.yaml")));
 
   EXPECT_EQ(ResolveInstallPrefix(home_, roots_).error(),

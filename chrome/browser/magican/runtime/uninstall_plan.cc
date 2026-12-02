@@ -10,9 +10,13 @@
 #include <sys/stat.h>
 #include <unistd.h>
 
+#include <initializer_list>
 #include <memory>
+#include <optional>
 #include <utility>
+#include <vector>
 
+#include "base/containers/contains.h"
 #include "base/files/file_util.h"
 #include "base/files/scoped_file.h"
 #include "base/posix/eintr_wrapper.h"
@@ -64,14 +68,67 @@ bool IsPlainAbsolute(const base::FilePath& path) {
   return true;
 }
 
-// A protected path, inside or holding one; an app bundle or inside one; a
-// run/ folder or something directly in one.
+// A file's identity, which no spelling of its path changes: not a case
+// alias on a case-insensitive volume, a symlinked parent or a "./".
+struct FileId {
+  dev_t device = 0;
+  ino_t inode = 0;
+  bool operator==(const FileId&) const = default;
+};
+
+// lstat's identity of `path`; nullopt when it cannot be read.
+std::optional<FileId> IdOf(const base::FilePath& path) {
+  struct stat info = {};
+  if (!LinkStat(path, &info)) {
+    return std::nullopt;
+  }
+  return FileId{info.st_dev, info.st_ino};
+}
+
+// The identities, read now, of every protected path and every runtime
+// root's run/ folder that exists (X1 r2 I5).
+std::vector<FileId> ProtectedIds(const UninstallRoots& roots) {
+  std::vector<FileId> ids;
+  for (const std::vector<base::FilePath>* paths :
+       {&roots.protected_paths, &roots.runtime_run_dirs}) {
+    for (const base::FilePath& path : *paths) {
+      if (const std::optional<FileId> id = IdOf(path);
+          id && !base::Contains(ids, *id)) {
+        ids.push_back(*id);
+      }
+    }
+  }
+  return ids;
+}
+
+// A protected path, inside or holding one; a runtime root's run/ folder or
+// inside one; an app bundle or inside one; a run/ folder or something
+// directly in one.
 bool IsNeverDeleted(const base::FilePath& canonical,
                     const UninstallRoots& roots) {
   for (const base::FilePath& kept : roots.protected_paths) {
     if (canonical == kept || canonical.IsParent(kept) ||
         kept.IsParent(canonical)) {
       return true;
+    }
+  }
+  // A folder that holds a runtime's run/ may go: the tree keeps the run/
+  // (EmptyDirectory). The run/ itself and what is in it may not.
+  for (const base::FilePath& run : roots.runtime_run_dirs) {
+    if (canonical == run || run.IsParent(canonical)) {
+      return true;
+    }
+  }
+  // The same by identity, for a spelling the comparisons above miss: the
+  // path or one of its ancestors is a protected path or a runtime's run/.
+  const std::vector<FileId> ids = ProtectedIds(roots);
+  for (base::FilePath at = canonical;; at = at.DirName()) {
+    if (const std::optional<FileId> id = IdOf(at);
+        id && base::Contains(ids, *id)) {
+      return true;
+    }
+    if (at == at.DirName()) {
+      break;
     }
   }
   for (const std::string& part : canonical.GetComponents()) {
@@ -125,6 +182,8 @@ std::optional<std::vector<std::string>> ListNames(int dir_fd) {
 
 struct TreeState {
   dev_t device = 0;
+  // ProtectedIds: kept wherever the tree meets one, at any depth (X1 r2 I5).
+  std::vector<FileId> keep;
   int kept = 0;
   std::string error;
 };
@@ -151,6 +210,13 @@ bool EmptyDirectory(int dir_fd, bool top, int depth, TreeState& state) {
       }
       state.error = ErrnoText(errno);
       return false;
+    }
+    // A runtime root's run/ inside the tree, such as a registered root
+    // under a recorded data folder, or any other protected path.
+    if (base::Contains(state.keep, FileId{info.st_dev, info.st_ino})) {
+      ++state.kept;
+      emptied = false;
+      continue;
     }
     if (!S_ISDIR(info.st_mode)) {
       // A file, or a symlink, which is unlinked and never followed.
@@ -198,7 +264,8 @@ DeletionResult Failure(int error) {
   return result;
 }
 
-DeletionResult DeleteTree(const base::FilePath& path) {
+DeletionResult DeleteTree(const base::FilePath& path,
+                          const UninstallRoots& roots) {
   const base::ScopedFD parent(HANDLE_EINTR(open(
       path.DirName().value().c_str(), O_RDONLY | O_DIRECTORY | O_CLOEXEC)));
   if (!parent.is_valid()) {
@@ -214,6 +281,8 @@ DeletionResult DeleteTree(const base::FilePath& path) {
   }
   TreeState state;
   state.device = info.st_dev;
+  // Read right before the walk.
+  state.keep = ProtectedIds(roots);
   const bool emptied = EmptyDirectory(root.get(), /*top=*/true, 0, state);
   root.reset();
   DeletionResult result;
@@ -404,6 +473,24 @@ UninstallRoots UninstallRootsFor(const base::FilePath& home,
   return roots;
 }
 
+void ProtectRuntimeRoot(const base::FilePath& root, UninstallRoots* roots) {
+  base::ScopedBlockingCall blocking(FROM_HERE, base::BlockingType::MAY_BLOCK);
+  if (root.empty() || !root.IsAbsolute()) {
+    return;
+  }
+  const auto add = [roots](const base::FilePath& run) {
+    if (!base::Contains(roots->runtime_run_dirs, run)) {
+      roots->runtime_run_dirs.push_back(run);
+    }
+  };
+  add(root.Append(kRunFolder));
+  // The root resolved, for when run/ does not exist yet.
+  const base::FilePath canonical = base::MakeAbsoluteFilePath(root);
+  if (!canonical.empty()) {
+    add(canonical.Append(kRunFolder));
+  }
+}
+
 std::string_view DeletionRefusalReason(DeletionRefusal refusal) {
   switch (refusal) {
     case DeletionRefusal::kNothingThere:
@@ -521,14 +608,15 @@ DeletionResult::DeletionResult(const DeletionResult&) = default;
 DeletionResult& DeletionResult::operator=(const DeletionResult&) = default;
 DeletionResult::~DeletionResult() = default;
 
-DeletionResult Delete(const DeletionTarget& target) {
+DeletionResult Delete(const DeletionTarget& target,
+                      const UninstallRoots& roots) {
   base::ScopedBlockingCall blocking(FROM_HERE, base::BlockingType::MAY_BLOCK);
   if (target.path.empty() || !target.path.IsAbsolute()) {
     return Failure(ENOENT);
   }
   switch (target.kind) {
     case DeletionKind::kTree:
-      return DeleteTree(target.path);
+      return DeleteTree(target.path, roots);
     case DeletionKind::kLink:
     case DeletionKind::kFile:
       return DeleteEntry(target.path, target.kind);

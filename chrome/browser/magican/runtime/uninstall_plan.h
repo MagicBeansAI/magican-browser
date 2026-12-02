@@ -96,6 +96,13 @@ struct UninstallRoots {
   // marker and owner.lock) and the browser's own bundle, each as given and
   // canonicalised.
   std::vector<base::FilePath> protected_paths;
+  // Every runtime root's run/ folder (X1 r2 I5), as given and with the root
+  // canonicalised: the configured runtime root, the default
+  // <home>/MagicianNotes and the service's registered root. Each holds
+  // that runtime's host-gateway and Edge owner markers, locks, sockets and
+  // token. Never deleted, nor anything in one. A folder that holds one may
+  // go, but its tree keeps the run/ wherever it meets it, at any depth.
+  std::vector<base::FilePath> runtime_run_dirs;
 };
 
 // The roots for `home`, `support_dir` and `browser_bundle` (empty to leave
@@ -104,12 +111,20 @@ UninstallRoots UninstallRootsFor(const base::FilePath& home,
                                  const base::FilePath& support_dir,
                                  const base::FilePath& browser_bundle);
 
+// Adds `root`'s run/ folder to `roots->runtime_run_dirs`, as given and with
+// `root` canonicalised. Nothing for an empty or relative root. Blocking: it
+// resolves symlinks.
+void ProtectRuntimeRoot(const base::FilePath& root, UninstallRoots* roots);
+
 // What one deletion removes.
 enum class DeletionKind {
   // A directory and what it holds, except what a tree never loses: a `run`
   // folder directly in it (the runtime root's owner markers, locks, sockets
-  // and token), every *.app bundle at any depth, and anything on another
-  // volume. Symlinks inside are removed, never followed.
+  // and token), every runtime root's run/ and every protected path at any
+  // depth (UninstallRoots, matched by file identity, so a nested registered
+  // root keeps its run/; X1 r2 I5), every *.app bundle at any depth, and
+  // anything on another volume. Symlinks inside are removed, never
+  // followed.
   kTree,
   // A symlink itself, never what it points to.
   kLink,
@@ -134,8 +149,10 @@ enum class DeletionRefusal {
   // Not strictly under the home directory (or, for the install prefix, the
   // home directory or one of its ancestors).
   kOutsideRoots,
-  // A protected path, inside one or holding one; an app bundle or inside
-  // one; a `run` folder or something directly in one.
+  // A protected path, inside one or holding one; a runtime root's run/ or
+  // inside one; any of these by file identity, however the path spells it;
+  // an app bundle or inside one; a `run` folder or something directly in
+  // one.
   kNeverDeleted,
 };
 
@@ -187,12 +204,15 @@ struct DeletionResult {
   std::string error;
 };
 
-// Deletes `target` as resolved. Its parent is opened by its canonical path;
-// below that every step is relative to an open directory with O_NOFOLLOW or
-// AT_SYMLINK_NOFOLLOW, so no symlink in the target is ever followed. The
-// caller resolves right before it deletes; a same-user process that swaps
-// a parent folder for a link in between is not defended against. Blocking.
-DeletionResult Delete(const DeletionTarget& target);
+// Deletes `target` as resolved against `roots`, whose protected paths and
+// runtime run/ folders a tree keeps. Its parent is opened by its canonical
+// path; below that every step is relative to an open directory with
+// O_NOFOLLOW or AT_SYMLINK_NOFOLLOW, so no symlink in the target is ever
+// followed. The caller resolves right before it deletes; a same-user
+// process that swaps a parent folder for a link in between is not defended
+// against. Blocking.
+DeletionResult Delete(const DeletionTarget& target,
+                      const UninstallRoots& roots);
 
 }  // namespace magican::runtime
 

@@ -356,6 +356,35 @@ TEST_F(MagicanUninstallRunnerTest, OnlyDataReseedsAndRestartsOurService) {
   EXPECT_TRUE(StillProtected());
 }
 
+// X1 r2 I5: a recorded data folder above the service's registered runtime
+// root loses everything but that root's run/, however deep it is nested.
+TEST_F(MagicanUninstallRunnerTest, ADataFolderAboveTheRegisteredRootKeepsRun) {
+  const base::FilePath data = home_.Append("Data");
+  const base::FilePath root = data.Append("nested").Append("root");
+  Write(root.Append("run").Append("host-gateway.owner"), "browser");
+  Write(root.Append("run").Append("edge-client.lock"), "");
+  Write(root.Append("magician-config.yaml"), "config");
+  Write(data.Append("other.txt"), "x");
+  WriteManifest(ContainerInstallManifest(
+      "2026-12-02T00:00:00Z", "Docker", "ghcr.io/o/app:latest", "magician",
+      PreExistingState{false, false, false, false},
+      /*homebrew_available=*/true, data));
+  Write(context_.service_plist,
+        RenderMacosService(context_.install_prefix, root, {}, "/usr/bin:/bin"));
+  const std::string summary = Run(kUninstallOnlyData);
+  EXPECT_NE(
+      summary.find(base::StrCat({"Removed data directory \"", data.value(),
+                                 "\", except 1 protected item."})),
+      std::string::npos)
+      << summary;
+  EXPECT_TRUE(
+      base::PathExists(root.Append("run").Append("host-gateway.owner")));
+  EXPECT_TRUE(base::PathExists(root.Append("run").Append("edge-client.lock")));
+  EXPECT_FALSE(base::PathExists(root.Append("magician-config.yaml")));
+  EXPECT_FALSE(base::PathExists(data.Append("other.txt")));
+  EXPECT_TRUE(StillProtected());
+}
+
 // A service that predates Desktop is never touched.
 TEST_F(MagicanUninstallRunnerTest, OnlyDataLeavesAForeignServiceRunning) {
   WriteManifest(NativeManifest(/*service_ours=*/false));

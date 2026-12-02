@@ -8,6 +8,9 @@
 #include <sys/stat.h>
 #include <unistd.h>
 
+#include <memory>
+#include <string>
+#include <string_view>
 #include <tuple>
 #include <utility>
 
@@ -22,7 +25,9 @@
 #include "base/threading/scoped_blocking_call.h"
 #include "chrome/browser/magican/runtime/container_create.h"
 #include "chrome/browser/magican/runtime/native_service.h"
+#include "chrome/browser/magican/runtime/runtime_facts.h"
 #include "chrome/browser/magican/runtime/runtime_paths.h"
+#include "chrome/browser/magican/runtime/setup_plan.h"
 #include "chrome/browser/magican/runtime/setup_records.h"
 
 namespace magican::runtime {
@@ -118,11 +123,13 @@ class Cleanup {
       : context_(context),
         host_(host),
         manifest_(manifest),
-        native_(manifest.runtime == kNativeRuntimeName) {}
+        native_(manifest.runtime == kNativeRuntimeName),
+        roots_(context.roots) {}
 
   // Read before the data goes (cleanup.rs:109-114): the root the native
   // service really uses, re-seeded afterwards only when this run actually
-  // removed it.
+  // removed it. Its run/ is protected for every step (X1 r2 I5), so a
+  // recorded data folder that holds this root keeps it.
   void ReadRegisteredRoot() {
     std::string plist;
     if (context_->service_plist.empty() ||
@@ -132,6 +139,7 @@ class Cleanup {
     }
     registered_root_ = RuntimeRootFromPlist(plist);
     if (registered_root_) {
+      ProtectRuntimeRoot(*registered_root_, &roots_);
       const base::FilePath canonical =
           base::MakeAbsoluteFilePath(*registered_root_);
       if (!canonical.empty()) {
@@ -260,7 +268,7 @@ class Cleanup {
       return;
     }
     const base::expected<DeletionTarget, DeletionRefusal> target =
-        ResolveFile(plist, context_->roots);
+        ResolveFile(plist, roots_);
     if (!target.has_value() &&
         target.error() != DeletionRefusal::kNothingThere) {
       Add(base::StrCat({"REFUSED to remove the launch agent ", plist.value(),
@@ -270,7 +278,7 @@ class Cleanup {
     // Unload first; it may already be unloaded.
     host_->Launchctl().Run({"unload", plist.value()});
     const DeletionResult deleted =
-        target.has_value() ? Delete(*target) : DeletionResult();
+        target.has_value() ? Delete(*target, roots_) : DeletionResult();
     if (deleted.ok) {
       Add("Removed macOS launch agent.");
       return;
@@ -289,9 +297,9 @@ class Cleanup {
           std::string("Could not locate the home directory for LaunchAgents"));
     }
     const base::expected<DeletionTarget, DeletionRefusal> target =
-        ResolveFile(plist, context_->roots);
+        ResolveFile(plist, roots_);
     if (target.has_value()) {
-      const DeletionResult deleted = Delete(*target);
+      const DeletionResult deleted = Delete(*target, roots_);
       if (!deleted.ok && !deleted.not_found) {
         return base::unexpected(base::StrCat(
             {"Could not remove ", plist.value(), ": ", deleted.error}));
@@ -404,14 +412,14 @@ class Cleanup {
       return;
     }
     const base::expected<DeletionTarget, DeletionRefusal> target =
-        ResolveInstallPrefix(recorded, context_->roots);
+        ResolveInstallPrefix(recorded, roots_);
     if (!target.has_value()) {
       Add(base::StrCat({"REFUSED to remove native backend files at ",
                         recorded.value(), " ",
                         DeletionRefusalReason(target.error()), "."}));
       return;
     }
-    const DeletionResult deleted = Delete(*target);
+    const DeletionResult deleted = Delete(*target, roots_);
     if (!deleted.ok) {
       Add(base::StrCat({"Warning: could not remove native backend files from ",
                         recorded.value(), kDash, deleted.error}));
@@ -431,7 +439,7 @@ class Cleanup {
       return;
     }
     const base::expected<DeletionTarget, DeletionRefusal> target =
-        ResolveFile(marker, context_->roots);
+        ResolveFile(marker, roots_);
     if (!target.has_value()) {
       if (target.error() != DeletionRefusal::kNothingThere) {
         Add(base::StrCat({"REFUSED to remove ", marker.value(), " ",
@@ -439,7 +447,7 @@ class Cleanup {
       }
       return;
     }
-    const DeletionResult deleted = Delete(*target);
+    const DeletionResult deleted = Delete(*target, roots_);
     if (deleted.ok) {
       Add(base::StrCat(
           {"Removed the desktop clean-quit marker ", marker.value(), "."}));
@@ -452,14 +460,14 @@ class Cleanup {
   // remove_data_dirs (cleanup.rs:296-366): the paths actually removed.
   std::vector<base::FilePath> RemoveDataDirs() {
     std::vector<base::FilePath> removed;
-    if (context_->roots.home.empty()) {
+    if (roots_.home.empty()) {
       Add(base::StrCat({"Warning: cannot determine home directory", kDash,
                         "skipped data dir removal."}));
       return removed;
     }
     for (const std::string& dir : manifest_->data_dirs) {
       const base::expected<DeletionTarget, DeletionRefusal> target =
-          ResolveDataDir(dir, context_->roots);
+          ResolveDataDir(dir, roots_);
       if (!target.has_value()) {
         if (target.error() != DeletionRefusal::kNothingThere) {
           Add(base::StrCat({"REFUSED to delete \"", dir, "\" ",
@@ -467,7 +475,7 @@ class Cleanup {
         }
         continue;
       }
-      const DeletionResult deleted = Delete(*target);
+      const DeletionResult deleted = Delete(*target, roots_);
       if (!deleted.ok) {
         Add(base::StrCat(
             {"Warning: could not remove \"", dir, "\"", kDash, deleted.error}));
@@ -507,8 +515,7 @@ class Cleanup {
     }
     const base::FilePath target =
         link.IsAbsolute() ? link : root.DirName().Append(link);
-    if (target.ReferencesParent() ||
-        !IsStrictlyUnder(target, context_->roots.home)) {
+    if (target.ReferencesParent() || !IsStrictlyUnder(target, roots_.home)) {
       return base::unexpected(
           base::StrCat({"Could not recreate ", target.value(),
                         ": it is not inside the home directory"}));
@@ -581,10 +588,10 @@ class Cleanup {
   // remove_manifest (manifest.rs:167-175): a missing manifest is removed.
   void RemoveManifest() {
     const base::expected<DeletionTarget, DeletionRefusal> target =
-        ResolveFile(context_->manifest, context_->roots);
+        ResolveFile(context_->manifest, roots_);
     std::string error;
     if (target.has_value()) {
-      const DeletionResult deleted = Delete(*target);
+      const DeletionResult deleted = Delete(*target, roots_);
       if (!deleted.ok && !deleted.not_found) {
         error = deleted.error;
       }
@@ -603,6 +610,8 @@ class Cleanup {
   const raw_ref<UninstallHost> host_;
   const raw_ref<const InstallManifest> manifest_;
   const bool native_;
+  // The context's roots and the registered root's run/.
+  UninstallRoots roots_;
   std::optional<base::FilePath> registered_root_;
   std::optional<base::FilePath> canonical_root_;
   std::vector<base::FilePath> removed_;
@@ -631,6 +640,28 @@ UninstallContext SystemUninstallContext() {
       support);
   context.roots =
       UninstallRootsFor(home, support, base::apple::OuterBundlePath());
+  // Every runtime root uninstall may meet keeps its run/ (X1 r2 I5):
+  // runtime_root_dir() (environment, then magician.toml, then the
+  // default), magician.toml's runtime_root when the environment overrides
+  // it, and the default <home>/MagicianNotes. The service's registered
+  // root is added when RunUninstall reads it.
+  const RuntimeFacts facts = ReadRuntimeFacts();
+  std::unique_ptr<base::Environment> env = base::Environment::Create();
+  ProtectRuntimeRoot(RuntimeRootDir(
+                         [&env](std::string_view key) {
+                           // GetVar takes a cstring_view, which needs a
+                           // NUL-terminated string.
+                           return env->GetVar(std::string(key));
+                         },
+                         facts.config, home, support),
+                     &context.roots);
+  if (!facts.config.runtime_root.empty()) {
+    ProtectRuntimeRoot(base::FilePath(facts.config.runtime_root),
+                       &context.roots);
+  }
+  if (!home.empty()) {
+    ProtectRuntimeRoot(home.Append("MagicianNotes"), &context.roots);
+  }
   context.uid = geteuid();
   return context;
 }
