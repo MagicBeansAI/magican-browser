@@ -35,6 +35,32 @@ TEST(MagicanClientIdentityTest, VerifiedPeerMayClaimOnlyItsClients) {
       MayClaimClient(PeerIdentity::Verified("com.example.other"), "magician"));
 }
 
+// Gap 5: an internal role claims only its own client, and is not verified,
+// so it confers no observe authority.
+TEST(MagicanClientIdentityTest, InternalRoleClaimsOnlyItsClient) {
+  const PeerIdentity control = PeerIdentity::Internal(InternalRole::kEdgeControl);
+  EXPECT_FALSE(control.verified);
+  EXPECT_TRUE(MayClaimClient(control, "magician"));
+  EXPECT_FALSE(MayClaimClient(control, "agent-browser"));
+  EXPECT_FALSE(MayClaimClient(control, "magicvault"));
+
+  const PeerIdentity worker = PeerIdentity::Internal(InternalRole::kEdgeWorker);
+  EXPECT_TRUE(MayClaimClient(worker, "agent-browser"));
+  EXPECT_FALSE(MayClaimClient(worker, "magician"));
+  EXPECT_FALSE(MayClaimClient(worker, "magicvault"));
+
+  EXPECT_EQ(InternalRole::kNone, PeerIdentity::Unverified().internal_role);
+  EXPECT_EQ(InternalRole::kNone,
+            PeerIdentity::Verified("com.magicbeans.magician").internal_role);
+}
+
+TEST(MagicanClientIdentityTest, EdgeLanesCarryThePrefix) {
+  EXPECT_TRUE(IsEdgeLane("magican-edge:0f3a"));
+  EXPECT_FALSE(IsEdgeLane("magican-edge:"));
+  EXPECT_FALSE(IsEdgeLane("thread-1"));
+  EXPECT_FALSE(IsEdgeLane("x-magican-edge:1"));
+}
+
 TEST(MagicanClientIdentityTest, AdmittedIdentifiersAreDistinct) {
   EXPECT_THAT(
       AdmittedSigningIdentifiers(),

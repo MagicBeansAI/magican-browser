@@ -186,4 +186,14 @@ BrowserAutomationHost* GetBrowserAutomationHost() {
   return service ? &service->host : nullptr;
 }
 
+base::ScopedFD OpenPrivateEndpoint(InternalRole role) {
+#if BUILDFLAG(IS_POSIX)
+  std::unique_ptr<Service>& service = ServiceSlot();
+  if (service && service->server) {
+    return service->server->OpenPrivateEndpoint(role);
+  }
+#endif
+  return base::ScopedFD();
+}
+
 }  // namespace magican::automation

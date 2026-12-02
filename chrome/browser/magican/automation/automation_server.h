@@ -42,6 +42,15 @@ class AutomationServer {
   // Stops accepting, closes every connection and removes the socket file.
   ~AutomationServer();
 
+  // Gap 5: a connection the browser opens to itself, for the Edge worker in
+  // this process. The server keeps one end of a new unix socket pair as a
+  // connection whose peer is PeerIdentity::Internal(role): the role is
+  // assigned here, never claimed. It then runs the same framing, session
+  // and lane-token rules as a socket connection. Returns the other end, or
+  // an invalid descriptor on failure or for InternalRole::kNone. Public
+  // admission and the peer checks are not involved. UI thread.
+  base::ScopedFD OpenPrivateEndpoint(InternalRole role);
+
  private:
   class Connection;
   class Acceptor;

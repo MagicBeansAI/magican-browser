@@ -15,6 +15,26 @@
 // `client` must match the signed identity.
 namespace magican::automation {
 
+// A connection the browser opens to itself (Gap 5: native remote browser
+// control, plans/work/out/design-X1-gap5-edge-lane.md). The server assigns
+// the role when it creates the socket pair; no peer can claim one, and the
+// public socket's admission and peer checks never produce one.
+enum class InternalRole {
+  kNone,
+  // The Edge worker's private control connection: Magican.grantLane,
+  // closeLane and revokeLane, and only for Edge lanes it granted itself.
+  kEdgeControl,
+  // The Edge worker's private scoped connection: one Edge lane, under
+  // exactly the policy a local lane gets.
+  kEdgeWorker,
+};
+
+// Lanes the Edge worker grants carry this prefix and a random suffix. Only a
+// kEdgeControl connection grants them, and only a kEdgeWorker connection
+// says hello on them.
+inline constexpr std::string_view kEdgeLanePrefix = "magican-edge:";
+bool IsEdgeLane(std::string_view lane);
+
 // What the socket learned about a connected peer before its hello.
 struct PeerIdentity {
   // Unverified: any claim is accepted. Only with the developer escape
@@ -24,17 +44,24 @@ struct PeerIdentity {
   // Verified: the peer's code signature carries the browser's Team ID and
   // `signing_identifier`, one of AdmittedSigningIdentifiers().
   static PeerIdentity Verified(std::string signing_identifier);
+  // Internal: one of the browser's own private endpoints
+  // (AutomationServer::OpenPrivateEndpoint). Not verified in the code
+  // signature sense, so it confers no observe authority.
+  static PeerIdentity Internal(InternalRole role);
 
   bool verified = false;
   std::string signing_identifier;
+  InternalRole internal_role = InternalRole::kNone;
 };
 
 // The signing identifiers browser.sock admits, each required to be signed by
 // the browser's own Team ID.
 std::vector<std::string> AdmittedSigningIdentifiers();
 
-// Whether `peer` may say hello as `client`. An unverified peer may claim any
-// client; a verified one only the clients its signing identifier stands for.
+// Whether `peer` may say hello as `client`. An internal peer may claim only
+// the client its role stands for (kEdgeControl "magician", kEdgeWorker
+// "agent-browser"). An unverified peer may claim any client; a verified one
+// only the clients its signing identifier stands for.
 bool MayClaimClient(const PeerIdentity& peer, std::string_view client);
 
 }  // namespace magican::automation

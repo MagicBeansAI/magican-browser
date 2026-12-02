@@ -25,6 +25,7 @@
 #include "chrome/browser/magican/automation/client_identity.h"
 #include "chrome/browser/magican/automation/cookie_scope.h"
 #include "chrome/browser/magican/automation/lane_registry.h"
+#include "chrome/browser/magican/automation/method_policy.h"
 #include "chrome/browser/magican/automation/surface_title.h"
 #include "chrome/browser/magican/automation/world_guard.h"
 
@@ -282,6 +283,12 @@ class AutomationSession : public TabChannelClient, public LaneTraceSink {
   };
 
   void HandleHello(int id, const base::DictValue& params);
+  // Gap 5: on a control connection, whether `action` with `params` may run.
+  // Magician's control connection never manages an Edge lane; the Edge
+  // worker's private control connection manages only the Edge lanes it
+  // granted, and has no other control method.
+  bool ControlMayAct(BrowserLevelAction action,
+                     const base::DictValue& params) const;
   void HandleBrowserLevel(int id,
                           const std::string& method,
                           const base::DictValue& params);
@@ -420,6 +427,11 @@ class AutomationSession : public TabChannelClient, public LaneTraceSink {
   // Magician's lane-less connection: Magican.* lane management only, no
   // tabs.
   bool control_only_ = false;
+  // Gap 5: the Edge worker's private control connection (a control_only_
+  // connection with InternalRole::kEdgeControl), and the Edge lanes it
+  // granted and has not revoked. They are revoked when it goes away.
+  bool edge_control_ = false;
+  std::set<std::string> edge_lanes_;
   // Set once Magican.observeLane made this connection the lane's observer:
   // it then only receives trace frames (contract v1 §4.8).
   std::optional<std::string> observed_lane_;

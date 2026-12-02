@@ -33,6 +33,11 @@ constexpr SignedClient kSignedClients[] = {
 
 }  // namespace
 
+bool IsEdgeLane(std::string_view lane) {
+  return lane.size() > kEdgeLanePrefix.size() &&
+         lane.starts_with(kEdgeLanePrefix);
+}
+
 // static
 PeerIdentity PeerIdentity::Unverified() {
   return PeerIdentity();
@@ -43,6 +48,13 @@ PeerIdentity PeerIdentity::Verified(std::string signing_identifier) {
   PeerIdentity identity;
   identity.verified = true;
   identity.signing_identifier = std::move(signing_identifier);
+  return identity;
+}
+
+// static
+PeerIdentity PeerIdentity::Internal(InternalRole role) {
+  PeerIdentity identity;
+  identity.internal_role = role;
   return identity;
 }
 
@@ -58,6 +70,14 @@ std::vector<std::string> AdmittedSigningIdentifiers() {
 }
 
 bool MayClaimClient(const PeerIdentity& peer, std::string_view client) {
+  switch (peer.internal_role) {
+    case InternalRole::kEdgeControl:
+      return client == "magician";
+    case InternalRole::kEdgeWorker:
+      return client == "agent-browser";
+    case InternalRole::kNone:
+      break;
+  }
   if (!peer.verified) {
     return true;
   }

@@ -1,0 +1,202 @@
+// Copyright 2026 The Chromium Authors
+// Use of this source code is governed by a BSD-style license that can be
+// found in the LICENSE file.
+
+#ifndef CHROME_BROWSER_MAGICAN_EDGE_EDGE_BROWSER_CONTROL_H_
+#define CHROME_BROWSER_MAGICAN_EDGE_EDGE_BROWSER_CONTROL_H_
+
+#include <compare>
+#include <cstdint>
+#include <map>
+#include <memory>
+#include <optional>
+#include <string>
+#include <string_view>
+
+#include "base/functional/callback.h"
+#include "base/memory/weak_ptr.h"
+#include "base/time/time.h"
+#include "base/timer/timer.h"
+#include "base/values.h"
+#include "chrome/browser/magican/automation/client_identity.h"
+#include "chrome/browser/magican/automation/private_endpoint.h"
+#include "chrome/browser/magican/edge/edge_protocol.h"
+
+class Profile;
+
+namespace magican::edge {
+
+class EdgeRpcChannel;
+
+// Gap 5: native remote browser control for a paired Edge engine, in the
+// browser process behind EdgeService, with no local Magician
+// (plans/work/out/design-X1-gap5-edge-lane.md, C1 approvals 15:05, 15:25 and
+// 17:10). Each (engine, workspace, paired device, connection generation,
+// capability generation, execution ID, epoch) maps to one fresh lane of the
+// regular automation profile. The lane is granted, closed and revoked on a
+// private control endpoint, and driven on a private scoped endpoint that
+// alone holds its token. Both are the automation server's own socket pairs
+// (AutomationServer::OpenPrivateEndpoint), so the lane gets exactly the
+// local lanes' method policy. The token, real target and session IDs, the
+// lane ID and every endpoint stay in the browser. UI thread.
+class EdgeBrowserControl {
+ public:
+  // What the browser provides; tests substitute it.
+  class Environment {
+   public:
+    virtual ~Environment() = default;
+    // The automation host serves the profile this Edge service belongs to
+    // (the pinned startup profile, contract v1 decision C1).
+    virtual bool ProfilePinned() = 0;
+    // A new private endpoint with `role`, or null when automation is off.
+    virtual std::unique_ptr<automation::PrivateEndpoint> OpenEndpoint(
+        automation::InternalRole role) = 0;
+  };
+
+  using Reply = base::OnceCallback<void(std::optional<base::Value> payload,
+                                        std::string error_code)>;
+
+  // The mapping key (C1, 2 Dec 15:05). A lane serves exactly one value.
+  struct LaneKey {
+    std::string engine;
+    std::string workspace;
+    std::string device;
+    std::string session_id;
+    uint64_t session_generation = 0;
+    uint64_t capability_generation = 0;
+    std::string execution_id;
+    uint64_t execution_epoch = 0;
+
+    friend auto operator<=>(const LaneKey&, const LaneKey&) = default;
+  };
+  static LaneKey KeyFor(std::string_view engine, const Invocation& invocation);
+
+  // One admitted call. Destroying it drops the call: its reply never runs,
+  // and a queued operation never starts.
+  class CallHandle {
+   public:
+    CallHandle(const CallHandle&) = delete;
+    CallHandle& operator=(const CallHandle&) = delete;
+    ~CallHandle();
+
+   private:
+    friend class EdgeBrowserControl;
+    CallHandle(base::WeakPtr<EdgeBrowserControl> owner,
+               uint64_t operation,
+               Reply reply);
+    // Runs the reply. May destroy `this`.
+    void Complete(std::optional<base::Value> payload, std::string error_code);
+
+    base::WeakPtr<EdgeBrowserControl> owner_;
+    const uint64_t operation_;
+    Reply reply_;
+    base::WeakPtrFactory<CallHandle> weak_factory_{this};
+  };
+
+  // Error codes in browser.control results. They name no lane, target,
+  // session or endpoint.
+  static constexpr std::string_view kUnavailable = "host_capability_unavailable";
+  static constexpr std::string_view kCapacity = "host_capacity_reached";
+  static constexpr std::string_view kLaneClosed = "browser_lane_closed";
+  static constexpr std::string_view kStaleExecution =
+      "browser_execution_stale";
+  static constexpr std::string_view kUnsupported =
+      "browser_operation_not_supported";
+
+  // At most this many lanes at once, and this many calls waiting or running
+  // on one lane (the legacy browser.cdp in-flight limit).
+  static constexpr size_t kMaxLanes = 8;
+  static constexpr size_t kMaxCallsPerLane = 8;
+
+  // `readiness_changed` runs whenever IsReady() may have changed. It never
+  // runs inside Activate, Deactivate, Start or OnCancelled.
+  EdgeBrowserControl(std::unique_ptr<Environment> environment,
+                     base::RepeatingClosure readiness_changed);
+  EdgeBrowserControl(const EdgeBrowserControl&) = delete;
+  EdgeBrowserControl& operator=(const EdgeBrowserControl&) = delete;
+  // Closes and revokes every lane on the control endpoint, which delivers
+  // what it queued before it closes.
+  ~EdgeBrowserControl();
+
+  // The paired Edge session is up: open the private control endpoint (and
+  // retry while automation is not serving). `lease` is the session's lease,
+  // the idle time a lane outlives its last grant.
+  void Activate(base::TimeDelta lease);
+  // The session is gone: every lane is closed and revoked, and the control
+  // endpoint closes.
+  void Deactivate();
+  // The control endpoint has said hello, so lanes can be granted and
+  // revoked, and the automation host serves this profile.
+  bool IsReady() const;
+
+  // Starts one browser.control call EdgeService admitted. The reply always
+  // runs later, never inside Start, unless the handle is destroyed first.
+  std::unique_ptr<CallHandle> Start(std::string_view engine,
+                                    const Invocation& invocation,
+                                    Reply reply);
+  // The server cancelled `invocation`: its lane ends (C1 15:05 teardown).
+  void OnCancelled(std::string_view engine, const Invocation& invocation);
+  // Ends every lane, answering their waiting calls with kLaneClosed.
+  void TearDownAll();
+
+  size_t lane_count_for_testing() const { return lanes_.size(); }
+
+ private:
+  struct Operation;
+  struct Lane;
+
+  void OpenControl();
+  void OnControlHello(std::optional<base::DictValue> reply);
+  void OnControlClosed();
+  void ScheduleControlRetry();
+
+  Lane* FindLane(const LaneKey& key);
+  Lane* FindLaneById(const std::string& lane_id);
+  Lane* CreateLane(const LaneKey& key);
+  void OnLaneGranted(std::string lane_id, std::optional<base::DictValue> reply);
+  void OnWorkerHello(std::string lane_id, std::optional<base::DictValue> reply);
+  void OnWorkerClosed(std::string lane_id);
+  void ExtendLane(Lane& lane, int64_t grant_expires_at_ms);
+  void OnLaneExpired(std::string lane_id);
+  // Ends `lane_id`'s lane: its waiting calls get `error_code`, its scoped
+  // endpoint closes, and the control endpoint closes and revokes it.
+  void TearDown(const std::string& lane_id, std::string_view error_code);
+
+  void Enqueue(Lane& lane, std::unique_ptr<Operation> operation);
+  void PumpSoon(const std::string& lane_id);
+  void Pump(std::string lane_id);
+  void Execute(Lane& lane, Operation& operation);
+  void OnOperationDeadline(std::string lane_id, uint64_t operation);
+  // Answers the running operation of `lane_id` and starts the next one.
+  void Finish(const std::string& lane_id,
+              uint64_t operation,
+              std::optional<base::Value> payload,
+              std::string_view error_code);
+  void DropOperation(uint64_t operation);
+
+  // Answers `handle` later, unless it is destroyed first.
+  static void ReplyLater(base::WeakPtr<CallHandle> handle,
+                         std::optional<base::Value> payload,
+                         std::string_view error_code);
+
+  const std::unique_ptr<Environment> environment_;
+  const base::RepeatingClosure readiness_changed_;
+  bool active_ = false;
+  base::TimeDelta lease_;
+  std::unique_ptr<EdgeRpcChannel> control_;
+  bool control_ready_ = false;
+  base::OneShotTimer control_retry_;
+  std::map<LaneKey, std::unique_ptr<Lane>> lanes_;
+  // Which lane each waiting or running operation is on.
+  std::map<uint64_t, std::string> operation_lanes_;
+  uint64_t next_operation_ = 1;
+  base::WeakPtrFactory<EdgeBrowserControl> weak_factory_{this};
+};
+
+// The browser's Environment for `profile`: automation's private endpoints.
+std::unique_ptr<EdgeBrowserControl::Environment>
+CreateBrowserControlEnvironment(Profile& profile);
+
+}  // namespace magican::edge
+
+#endif  // CHROME_BROWSER_MAGICAN_EDGE_EDGE_BROWSER_CONTROL_H_

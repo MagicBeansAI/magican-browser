@@ -5,6 +5,9 @@
 #ifndef CHROME_BROWSER_MAGICAN_AUTOMATION_AUTOMATION_SERVICE_H_
 #define CHROME_BROWSER_MAGICAN_AUTOMATION_AUTOMATION_SERVICE_H_
 
+#include "base/files/scoped_file.h"
+#include "chrome/browser/magican/automation/client_identity.h"
+
 namespace magican::automation {
 
 class BrowserAutomationHost;
@@ -34,6 +37,12 @@ void MaybeStartFromCommandLine();
 // terminates; re-fetch it rather than keep it, and skip removing an observer
 // when it is null by then.
 BrowserAutomationHost* GetBrowserAutomationHost();
+
+// Gap 5: one end of a new private endpoint with `role`
+// (AutomationServer::OpenPrivateEndpoint), for the Edge worker in this
+// process. Invalid when automation is off or the endpoint could not be made.
+// UI thread.
+base::ScopedFD OpenPrivateEndpoint(InternalRole role);
 
 }  // namespace magican::automation
 

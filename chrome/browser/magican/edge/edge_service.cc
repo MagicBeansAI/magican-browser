@@ -9,6 +9,7 @@
 #include <utility>
 
 #include "base/functional/bind.h"
+#include "base/functional/callback_helpers.h"
 #include "base/json/json_reader.h"
 #include "base/logging.h"
 #include "base/strings/strcat.h"
@@ -66,11 +67,17 @@ EdgeService::EdgeService(
     EdgeCredentialReader& credentials,
     network::NetworkContextGetter context,
     scoped_refptr<network::SharedURLLoaderFactory> host_factory,
-    PrefService* prefs)
+    PrefService* prefs,
+    std::unique_ptr<EdgeBrowserControl::Environment> browser_environment)
     : credentials_(credentials),
       context_(std::move(context)),
       host_factory_(std::move(host_factory)),
-      prefs_(prefs) {}
+      prefs_(prefs) {
+  if (browser_environment) {
+    browser_control_ = std::make_unique<EdgeBrowserControl>(
+        std::move(browser_environment), base::DoNothing());
+  }
+}
 
 EdgeService::~EdgeService() = default;
 
@@ -265,13 +272,26 @@ void EdgeService::OnMessage(std::vector<uint8_t> frame) {
               service->Send(EncodeHeartbeat(*service->session_, UnixMillis()));
             },
             base::Unretained(this)));
+    if (browser_control_) {
+      // The private control endpoint opens with the paired session.
+      browser_control_->Activate(base::Milliseconds(session_->lease_ms));
+    }
   } else if (auto* invoke = std::get_if<Invocation>(&*message)) {
     OnInvoke(std::move(*invoke));
   } else {
     const auto& cancel = std::get<Cancellation>(*message);
     if (cancel.session_id == session_->id &&
         cancel.session_generation == session_->generation) {
-      calls_.erase(cancel.request_id);
+      auto call = calls_.find(cancel.request_id);
+      if (call != calls_.end()) {
+        // A cancelled browser call ends its lane (Gap 5 teardown). The
+        // call's own reply is dropped with it.
+        if (call->second.browser && browser_control_) {
+          browser_control_->OnCancelled(configuration_->origin.spec(),
+                                        call->second.invocation);
+        }
+        calls_.erase(call);
+      }
     } else {
       Disconnect();
     }
@@ -345,13 +365,31 @@ void EdgeService::OnInvoke(Invocation invocation) {
     return;
   }
   std::string request_id = invocation.request_id;
+  if (invocation.capability == kBrowserControl) {
+    if (!browser_control_) {
+      Send(EncodeResult(invocation, std::nullopt,
+                        "host_capability_unavailable"));
+      return;
+    }
+    auto& call = calls_
+                     .emplace(request_id, Call{std::move(invocation), nullptr,
+                                               nullptr})
+                     .first->second;
+    // Answers later, never inside Start, so the call is in calls_ first.
+    call.browser = browser_control_->Start(
+        configuration_->origin.spec(), call.invocation,
+        base::BindOnce(&EdgeService::OnHostReply, weak_factory_.GetWeakPtr(),
+                       std::move(request_id)));
+    return;
+  }
   auto request = std::make_unique<HostRequest>(
       host_factory_, base::BindOnce(&EdgeService::OnHostReply,
                                     weak_factory_.GetWeakPtr(), request_id));
-  auto& call = calls_
-                   .emplace(std::move(request_id),
-                            Call{std::move(invocation), std::move(request)})
-                   .first->second;
+  auto& call =
+      calls_
+          .emplace(std::move(request_id),
+                   Call{std::move(invocation), std::move(request), nullptr})
+          .first->second;
   call.request->Start(configuration_->runtime_root, call.invocation);
 }
 
@@ -399,6 +437,10 @@ void EdgeService::UpdateCapabilities() {
                                        2});
   }
   calls_.clear();
+  if (browser_control_) {
+    // Every lane belongs to the old capability generation.
+    browser_control_->TearDownAll();
+  }
   PublishCapabilities();
 }
 
@@ -406,6 +448,10 @@ void EdgeService::UpdateBrowserControlPolicy() {
   std::erase_if(calls_, [](const auto& entry) {
     return entry.second.invocation.capability == kBrowserControl;
   });
+  if (browser_control_) {
+    // Turned off, or a new generation: no lane outlives the old grants.
+    browser_control_->TearDownAll();
+  }
   const auto browser_control =
       std::ranges::find(capabilities_, kBrowserControl, &Capability::name);
   if (browser_control == capabilities_.end()) {
@@ -468,6 +514,11 @@ void EdgeService::ResetConnection() {
   handshake_timeout_.Stop();
   heartbeat_.Stop();
   calls_.clear();
+  if (browser_control_) {
+    // Disconnect, reconnect, or another engine, workspace or device: every
+    // lane ends, and fresh authority is needed after reconnect.
+    browser_control_->Deactivate();
+  }
   session_.reset();
   socket_.reset();
   closing_ = false;
@@ -524,7 +575,7 @@ std::unique_ptr<EdgeService> CreateEdgeServiceForProfile(
           base::Unretained(&profile)),
       profile.GetDefaultStoragePartition()
           ->GetURLLoaderFactoryForBrowserProcess(),
-      profile.GetPrefs());
+      profile.GetPrefs(), CreateBrowserControlEnvironment(profile));
 }
 
 }  // namespace magican::edge

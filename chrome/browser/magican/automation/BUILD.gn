@@ -50,6 +50,20 @@ source_set("core") {
   ]
 }
 
+# Gap 5: the client end of the browser's private endpoints
+# (AutomationServer::OpenPrivateEndpoint), for the Edge worker. No
+# //chrome/browser deps.
+if (is_posix) {
+  source_set("private_endpoint") {
+    sources = [
+      "private_endpoint.cc",
+      "private_endpoint.h",
+    ]
+    public_deps = [ "//base" ]
+    deps = [ ":core" ]
+  }
+}
+
 source_set("unit_tests") {
   testonly = true
   sources = [
@@ -78,6 +92,10 @@ source_set("unit_tests") {
     "//ui/gfx:test_support",
     "//url",
   ]
+  if (is_posix) {
+    sources += [ "private_endpoint_unittest.cc" ]
+    deps += [ ":private_endpoint" ]
+  }
 }
 
 # The browser side: per-tab restricted DevTools clients, the tab host, the

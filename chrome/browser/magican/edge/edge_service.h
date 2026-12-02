@@ -20,6 +20,7 @@
 #include "base/memory/weak_ptr.h"
 #include "base/time/time.h"
 #include "base/timer/timer.h"
+#include "chrome/browser/magican/edge/edge_browser_control.h"
 #include "chrome/browser/magican/edge/edge_enrollment.h"
 #include "chrome/browser/magican/edge/edge_host.h"
 #include "chrome/browser/magican/edge/edge_protocol.h"
@@ -79,10 +80,13 @@ struct EdgeConfiguration {
 class EdgeService final
     : private streaming_client::StreamingWebSocketClient::Delegate {
  public:
+  // Without `browser_environment` the service never offers browser.control.
   EdgeService(EdgeCredentialReader& credentials,
               network::NetworkContextGetter context,
               scoped_refptr<network::SharedURLLoaderFactory> host_factory,
-              PrefService* prefs = nullptr);
+              PrefService* prefs = nullptr,
+              std::unique_ptr<EdgeBrowserControl::Environment>
+                  browser_environment = nullptr);
   ~EdgeService() override;
 
   void Configure(std::optional<EdgeConfiguration> configuration);
@@ -125,6 +129,8 @@ class EdgeService final
   struct Call {
     Invocation invocation;
     std::unique_ptr<HostRequest> request;
+    // browser.control calls (Gap 5) go to the browser's own lanes instead.
+    std::unique_ptr<EdgeBrowserControl::CallHandle> browser;
   };
 
   static std::optional<Profile> ReadProfile(const GURL& origin,
@@ -184,6 +190,8 @@ class EdgeService final
   const network::NetworkContextGetter context_;
   const scoped_refptr<network::SharedURLLoaderFactory> host_factory_;
   const raw_ptr<PrefService> prefs_;
+  // Gap 5. Null without a browser environment.
+  std::unique_ptr<EdgeBrowserControl> browser_control_;
   std::optional<EdgeConfiguration> configuration_;
   std::optional<Profile> profile_;
   scoped_refptr<OwnershipLease> ownership_;
