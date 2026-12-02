@@ -345,6 +345,7 @@ class AutomationSession : public TabChannelClient, public LaneTraceSink {
   // status clear, traceEnd or late-popup boundary.
   void SweepEndedRun(const std::string& lane, bool keep_tabs);
   void GrantUnscoped(int id);
+  void GrantFill(int id, const base::DictValue& params);
   // Contract v1 §4.5.
   void SetLaneStatus(int id, const base::DictValue& params);
   // Contract v1 §4.6.
@@ -409,6 +410,9 @@ class AutomationSession : public TabChannelClient, public LaneTraceSink {
   // A scoped lane drives only tabs it still owns: a tab handed to the user
   // by Magican.closeLane or dropped from the lane is detached (spec O5, O10).
   bool LaneStillOwns(const Attachment& attachment) const;
+  // A viewer sees only its target and popups opened while it is up.
+  // Every other connection may see any tab the later checks allow.
+  bool MaySeeTab(TabKey tab) const;
 
   Attachment* FindAttachmentByChannel(TabChannel* channel);
   // Returns the attachment a sessionId belongs to, main or child.
@@ -464,6 +468,13 @@ class AutomationSession : public TabChannelClient, public LaneTraceSink {
   // Magician's lane-less connection: Magican.* lane management only, no
   // tabs.
   bool control_only_ = false;
+  // MagicVault presented a grantFill token with no target (contract v1
+  // §4.3b). Scoped to the lane, and it cannot closeLane.
+  bool fill_ = false;
+  // Magician presented a grantFill token that named a target. It sees
+  // that tab and a popup claimed after hello, and nothing else of the lane.
+  std::optional<TabKey> viewer_root_;
+  uint64_t viewer_after_ = 0;
   // Set once Magican.observeLane made this connection the lane's observer:
   // it then only receives trace frames (contract v1 §4.8).
   std::optional<std::string> observed_lane_;

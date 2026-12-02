@@ -79,6 +79,8 @@ TEST(MagicanMethodPolicyTest, LaneGrantsAreBrowserLevel) {
             ClassifyBrowserLevel("Magican.revokeLane"));
   EXPECT_EQ(BrowserLevelAction::kGrantUnscoped,
             ClassifyBrowserLevel("Magican.grantUnscoped"));
+  EXPECT_EQ(BrowserLevelAction::kGrantFill,
+            ClassifyBrowserLevel("Magican.grantFill"));
   EXPECT_EQ(BrowserLevelAction::kSetLaneStatus,
             ClassifyBrowserLevel("Magican.setLaneStatus"));
   EXPECT_EQ(BrowserLevelAction::kBindTab,

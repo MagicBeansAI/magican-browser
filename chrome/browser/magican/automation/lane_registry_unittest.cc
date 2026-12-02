@@ -413,5 +413,106 @@ TEST(MagicanLaneRegistryTest, CloseLaneSparesEveryBoundTab) {
   EXPECT_FALSE(registry.IsOwned("a", 2));
 }
 
+TEST(MagicanLaneRegistryTest, FillGrantPoolIsSeparateSingleUseAndBounded) {
+  LaneRegistry registry;
+  const base::TimeTicks now = base::TimeTicks() + base::Hours(1);
+  EXPECT_TRUE(registry.GrantFill("missing", std::nullopt, now).empty());
+  registry.GrantLane("a");
+  EXPECT_TRUE(registry.GrantFill("missing", std::nullopt, now).empty());
+  const std::string kept = registry.GrantFill("a", std::nullopt, now);
+  EXPECT_TRUE(registry.ConsumeFill("a", kept, now));
+  EXPECT_FALSE(registry.ConsumeFill("a", kept, now));
+
+  registry.GrantLane("b");
+  const std::string on_b = registry.GrantFill("b", std::nullopt, now);
+  EXPECT_FALSE(registry.PeekFill("a", on_b, now));
+  EXPECT_FALSE(registry.ConsumeFill("a", on_b, now));
+  EXPECT_TRUE(registry.ConsumeFill("b", on_b, now));
+
+  registry.Own("a", 1);
+  const std::string viewer = registry.GrantFill("a", std::string("T1"), now);
+  const std::optional<FillMatch> peeked = registry.PeekFill("a", viewer, now);
+  ASSERT_TRUE(peeked);
+  EXPECT_EQ(FillRole::kViewer, peeked->role);
+  EXPECT_EQ("T1", peeked->target_id);
+  EXPECT_TRUE(registry.PeekFill("a", viewer, now));
+  EXPECT_TRUE(registry.ConsumeFill("a", viewer, now));
+  EXPECT_FALSE(registry.ConsumeFill("a", viewer, now));
+
+  const std::string expiring = registry.GrantFill("a", std::nullopt, now);
+  EXPECT_TRUE(registry.ConsumeFill(
+      "a", expiring,
+      now + LaneRegistry::kFillGrantLifetime - base::Milliseconds(1)));
+  const std::string expired = registry.GrantFill("a", std::nullopt, now);
+  const base::TimeTicks at_expiry = now + LaneRegistry::kFillGrantLifetime;
+  EXPECT_FALSE(registry.PeekFill("a", expired, at_expiry));
+  EXPECT_FALSE(registry.ConsumeFill("a", expired, at_expiry));
+  // Dead at the lifetime, still live a moment earlier. Spend it so the
+  // cap check starts from an empty fill pool.
+  EXPECT_TRUE(registry.ConsumeFill("a", expired, now));
+
+  const std::string unscoped = registry.GrantUnscoped(now);
+  const std::string oldest = registry.GrantFill("a", std::nullopt, now);
+  std::string second;
+  std::string newest;
+  for (size_t i = 0; i < LaneRegistry::kMaxFillGrants; ++i) {
+    newest = registry.GrantFill("a", std::nullopt, now);
+    if (i == 0) {
+      second = newest;
+    }
+  }
+  // One past the cap drops only the oldest. The next one, and the newest,
+  // stay. The unscoped pool is a different list.
+  EXPECT_TRUE(registry.ConsumeUnscoped(unscoped, now));
+  EXPECT_FALSE(registry.ConsumeFill("a", oldest, now));
+  EXPECT_TRUE(registry.PeekFill("a", second, now));
+  EXPECT_TRUE(registry.ConsumeFill("a", newest, now));
+
+  const std::string fill_kept = registry.GrantFill("a", std::nullopt, now);
+  for (size_t i = 0; i < LaneRegistry::kMaxUnscopedGrants; ++i) {
+    registry.GrantUnscoped(now);
+  }
+  EXPECT_TRUE(registry.ConsumeFill("a", fill_kept, now));
+
+  const std::string drop_a = registry.GrantFill("a", std::nullopt, now);
+  const std::string drop_b = registry.GrantFill("b", std::nullopt, now);
+  registry.DropFillGrants("a");
+  EXPECT_FALSE(registry.ConsumeFill("a", drop_a, now));
+  EXPECT_TRUE(registry.ConsumeFill("b", drop_b, now));
+}
+
+TEST(MagicanLaneRegistryTest, ViewerSeesOnlyAPopupOpenedAfterTheWatermark) {
+  LaneRegistry registry;
+  registry.Own("a", 1);
+  EXPECT_EQ(uint64_t{0}, registry.PopupSequence());
+  EXPECT_EQ("a", registry.ClaimPopup(/*opener=*/1, /*popup=*/2));
+  const uint64_t at_hello = registry.PopupSequence();
+  EXPECT_EQ(uint64_t{1}, at_hello);
+  EXPECT_FALSE(registry.OpenedFrom(1, 2, at_hello));
+  EXPECT_TRUE(registry.OpenedFrom(1, 2, uint64_t{0}));
+  EXPECT_EQ("a", registry.ClaimPopup(2, 3));
+  EXPECT_FALSE(registry.OpenedFrom(1, 3, at_hello));
+  EXPECT_EQ("a", registry.ClaimPopup(1, 4));
+  EXPECT_TRUE(registry.OpenedFrom(1, 4, at_hello));
+  registry.Own("a", 9);
+  EXPECT_FALSE(registry.OpenedFrom(1, 9, at_hello));
+  EXPECT_TRUE(registry.OpenedFrom(1, 1, at_hello));
+  EXPECT_FALSE(registry.ClaimPopup(/*opener=*/8, /*popup=*/7));
+  EXPECT_FALSE(registry.OpenedFrom(1, 7, at_hello));
+  registry.DropTab(4);
+  EXPECT_FALSE(registry.OpenedFrom(1, 4, at_hello));
+
+  // Eight edges from the root stay visible. A ninth fails closed.
+  TabKey opener = 1;
+  for (TabKey popup = 10; popup <= 18; ++popup) {
+    EXPECT_EQ("a", registry.ClaimPopup(opener, popup));
+    opener = popup;
+  }
+  EXPECT_TRUE(registry.OpenedFrom(1, 17, at_hello));
+  EXPECT_FALSE(registry.OpenedFrom(1, 18, at_hello));
+  registry.DropTab(10);
+  EXPECT_FALSE(registry.OpenedFrom(1, 11, at_hello));
+}
+
 }  // namespace
-}  // namespace magican::automation
+}  // namespace magician::automation

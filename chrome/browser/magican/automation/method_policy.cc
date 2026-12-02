@@ -20,6 +20,7 @@ constexpr auto kBrowserLevel =
         {"Magican.pinClosedTab", BrowserLevelAction::kPinClosedTab},
         {"Magican.unpinClosedTab", BrowserLevelAction::kUnpinClosedTab},
         // Lane authority C: Magician only (contract v1 draft).
+        {"Magican.grantFill", BrowserLevelAction::kGrantFill},
         {"Magican.grantLane", BrowserLevelAction::kGrantLane},
         {"Magican.revokeLane", BrowserLevelAction::kRevokeLane},
         {"Magican.grantUnscoped", BrowserLevelAction::kGrantUnscoped},

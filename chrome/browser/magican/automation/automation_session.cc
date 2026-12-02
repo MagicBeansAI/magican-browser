@@ -78,6 +78,23 @@ std::string ExceptionMessage(const base::DictValue& details) {
   return "JavaScript execution error";
 }
 
+// grantFill's targetId: non-empty, at most 256 chars, ASCII alphanumeric
+// or '-'. The message that refuses one never includes the text.
+bool FillTargetIdOk(std::string_view id) {
+  if (id.empty() || id.size() > 256) {
+    return false;
+  }
+  for (char c : id) {
+    const bool digit = c >= '0' && c <= '9';
+    const bool upper = c >= 'A' && c <= 'Z';
+    const bool lower = c >= 'a' && c <= 'z';
+    if (!digit && !upper && !lower && c != '-') {
+      return false;
+    }
+  }
+  return true;
+}
+
 // An optional param: null counts as absent (contract v1 §4), so a client
 // that writes unset optionals as null is not refused.
 const base::Value* FindOptional(const base::DictValue& params,
@@ -321,9 +338,46 @@ void AutomationSession::HandleHello(int id, const base::DictValue& params) {
   const std::string* token = token_value ? &token_value->GetString() : nullptr;
   LaneRegistry& registry = host_->registry();
   bool control_only = false;
+  bool fill = false;
+  std::optional<TabKey> viewer_root;
+  uint64_t viewer_after = 0;
   if (lane) {
-    // Lane authority C: a lane Magician granted admits only its token.
-    if (registry.AdmitLane(*lane, token) == LaneAdmission::kRefused) {
+    const base::TimeTicks now = base::TimeTicks::Now();
+    if (*client == kClientMagicVault) {
+      // A fill token only. A grantLane token, a viewer token, or a miss
+      // is refused, and the fill token is not consumed.
+      const std::optional<FillMatch> match =
+          token ? registry.PeekFill(*lane, *token, now) : std::nullopt;
+      if (!token || !match || match->role != FillRole::kFill ||
+          !registry.ConsumeFill(*lane, *token, now)) {
+        refuse("fill token missing, wrong or used");
+        return;
+      }
+      fill = true;
+    } else if (*client == kClientMagician && token) {
+      const std::optional<FillMatch> match =
+          registry.PeekFill(*lane, *token, now);
+      if (match && match->role == FillRole::kViewer) {
+        const std::optional<TabTarget> target =
+            host_->FindTarget(match->target_id);
+        if (!target || !registry.IsOwned(*lane, target->tab)) {
+          // The target is gone. Leave the token for a later hello.
+          refuse("fill token missing, wrong or used");
+          return;
+        }
+        const uint64_t after = registry.PopupSequence();
+        if (!registry.ConsumeFill(*lane, *token, now)) {
+          refuse("fill token missing, wrong or used");
+          return;
+        }
+        viewer_root = target->tab;
+        viewer_after = after;
+      } else if (registry.AdmitLane(*lane, token) ==
+                 LaneAdmission::kRefused) {
+        refuse("lane token missing, wrong or revoked");
+        return;
+      }
+    } else if (registry.AdmitLane(*lane, token) == LaneAdmission::kRefused) {
       refuse("lane token missing, wrong or revoked");
       return;
     }
@@ -352,7 +406,11 @@ void AutomationSession::HandleHello(int id, const base::DictValue& params) {
   client_ = *client;
   lane_ = std::move(lane);
   control_only_ = control_only;
-  if (lane_ && token) {
+  fill_ = fill;
+  viewer_root_ = viewer_root;
+  viewer_after_ = viewer_after;
+  // A fill or viewer token is single-use and is not the lane token.
+  if (lane_ && token && !fill_ && !viewer_root_) {
     lane_token_ = *token;
   }
   if (lane_) {
@@ -388,6 +446,7 @@ void AutomationSession::HandleBrowserLevel(int id,
       case BrowserLevelAction::kGrantLane:
       case BrowserLevelAction::kRevokeLane:
       case BrowserLevelAction::kGrantUnscoped:
+      case BrowserLevelAction::kGrantFill:
       case BrowserLevelAction::kSetLaneStatus:
       case BrowserLevelAction::kBindTab:
       case BrowserLevelAction::kObserveLane:
@@ -460,6 +519,9 @@ void AutomationSession::HandleBrowserLevel(int id,
       return;
     case BrowserLevelAction::kGrantUnscoped:
       GrantUnscoped(id);
+      return;
+    case BrowserLevelAction::kGrantFill:
+      GrantFill(id, params);
       return;
     case BrowserLevelAction::kSetLaneStatus:
       SetLaneStatus(id, params);
@@ -783,13 +845,17 @@ void AutomationSession::GetTargets(int id) {
     if (lane_ && !host_->registry().IsOwned(*lane_, target.tab)) {
       continue;
     }
+    // A viewer sees its target and popups opened while it is up.
+    if (!MaySeeTab(target.tab)) {
+      continue;
+    }
     infos.Append(
         TargetInfo(target, /*attached=*/false, /*attachable=*/true));
   }
   // An owned tab TargetFor hid (chrome://, file:, the other non-web
   // schemes) is still open. A scoped list says so. An unscoped list does
-  // not gain those rows.
-  if (lane_) {
+  // not gain those rows. A viewer does not learn the lane's other tabs.
+  if (lane_ && !viewer_root_) {
     for (const TabTarget& target : host_->ListUnattachableOwned(*lane_)) {
       // The id and the refusal only. The url and the title stay in the
       // browser, so a file path or a chrome:// title never reaches the agent.
@@ -806,6 +872,12 @@ void AutomationSession::GetTargets(int id) {
 }
 
 void AutomationSession::CreateTarget(int id, const base::DictValue& params) {
+  // A sign-in viewer attaches one target. It does not open tabs.
+  if (viewer_root_) {
+    SendError(id, kErrorMethodNotAllowed,
+              "method not allowed: Target.createTarget");
+    return;
+  }
   if (!lane_) {
     SendError(id, kErrorGeneric,
               "Creating a tab requires a scoped browser session");
@@ -874,7 +946,8 @@ void AutomationSession::AttachToTarget(int id, const base::DictValue& params) {
     SendError(id, kErrorGeneric, "invalid targetId");
     return;
   }
-  if (lane_ && !host_->registry().IsOwned(*lane_, target->tab)) {
+  if ((lane_ && !host_->registry().IsOwned(*lane_, target->tab)) ||
+      !MaySeeTab(target->tab)) {
     // O5, wording from cdp_proxy.rs:1487 without the id.
     SendError(id, kErrorGeneric,
               "the tab is not owned by this execution; attach is only "
@@ -1055,7 +1128,8 @@ void AutomationSession::CloseTarget(int id, const base::DictValue& params) {
     SendError(id, kErrorGeneric, "invalid targetId");
     return;
   }
-  if (lane_ && !host_->registry().IsOwned(*lane_, target->tab)) {
+  if ((lane_ && !host_->registry().IsOwned(*lane_, target->tab)) ||
+      !MaySeeTab(target->tab)) {
     SendError(id, kErrorGeneric,
               "the tab is not owned by this execution; close is only "
               "allowed on task-created tabs, the bound owner tab, and their "
@@ -1078,6 +1152,13 @@ void AutomationSession::CloseTarget(int id, const base::DictValue& params) {
 }
 
 void AutomationSession::CloseLane(int id, const base::DictValue& params) {
+  // Fill and viewer are scoped connections, and neither may close the lane.
+  // Checked before the params, so a missing lane is still this refusal.
+  if (fill_ || viewer_root_) {
+    SendError(id, kErrorMethodNotAllowed,
+              "method not allowed: Magican.closeLane for another lane");
+    return;
+  }
   const std::string* lane = params.FindString("lane");
   if (!lane || lane->empty()) {
     SendError(id, kErrorInvalidParams, "lane is required");
@@ -1098,6 +1179,7 @@ void AutomationSession::CloseLane(int id, const base::DictValue& params) {
     return;
   }
   const bool keep_tabs = keep_tabs_value && keep_tabs_value->GetBool();
+  host_->registry().DropFillGrants(*lane);
   LaneRegistry::CloseResult closed =
       host_->registry().CloseLane(*lane, keep_tabs);
   NoteTabsLeftOpen(closed);
@@ -1221,6 +1303,9 @@ void AutomationSession::RevokeLane(int id, const base::DictValue& params) {
     SweepEndedRun(*lane, *ended_keep_tabs);
   }
   // Live connections of the lane notice on their next message or event.
+  // Unused fill tokens go now. A live fill or viewer is a scoped connection:
+  // its next command loses the grant, and a control closeLane already cut it.
+  host_->registry().DropFillGrants(*lane);
   base::DictValue result;
   result.Set("revoked", host_->registry().RevokeLane(*lane));
   // The lane's observer closes without traceEnd (contract v1 §4.8).
@@ -1243,6 +1328,51 @@ void AutomationSession::SweepEndedRun(const std::string& lane,
     }
   }
   host_->ReleaseLaneSurface(lane, closed.owned);
+}
+
+void AutomationSession::GrantFill(int id, const base::DictValue& params) {
+  // Control only, and before the params, so a scoped caller is refused
+  // even when lane is missing (contract v1 §4.3b).
+  if (!control_only_) {
+    SendError(id, kErrorMethodNotAllowed,
+              "method not allowed: Magican.grantFill");
+    return;
+  }
+  const std::string* lane = params.FindString("lane");
+  if (!lane || lane->empty()) {
+    SendError(id, kErrorInvalidParams, "lane is required");
+    return;
+  }
+  if (!host_->registry().IsGranted(*lane)) {
+    SendError(id, kErrorInvalidParams, "lane not granted");
+    return;
+  }
+  std::optional<std::string> target_id;
+  if (const base::Value* target = FindOptional(params, "targetId")) {
+    if (!target->is_string() || !FillTargetIdOk(target->GetString())) {
+      SendError(id, kErrorInvalidParams, "targetId is invalid");
+      return;
+    }
+    const std::string& id = target->GetString();
+    const std::optional<TabTarget> found = host_->FindTarget(id);
+    if (!found || !host_->registry().IsOwned(*lane, found->tab)) {
+      SendError(id, kErrorInvalidParams, "targetId is invalid");
+      return;
+    }
+    target_id = id;
+  }
+  const std::string token = host_->registry().GrantFill(
+      *lane, target_id, base::TimeTicks::Now());
+  if (token.empty()) {
+    SendError(id, kErrorInvalidParams, "lane not granted");
+    return;
+  }
+  base::DictValue result;
+  result.Set("token", token);
+  result.Set(
+      "expiresInMs",
+      static_cast<int>(LaneRegistry::kFillGrantLifetime.InMilliseconds()));
+  SendResult(id, std::move(result));
 }
 
 void AutomationSession::GrantUnscoped(int id) {
@@ -1524,6 +1654,11 @@ bool AutomationSession::LaneAuthorityHolds() const {
     // Control connections need no lane; an unscoped one spent its
     // single-use grant at hello.
     return true;
+  }
+  // Fill and viewer spent a grantFill token, not the lane token. Revoke
+  // drops the grant. A control closeLane cuts the connection itself.
+  if (fill_ || viewer_root_) {
+    return host_->registry().IsGranted(*lane_);
   }
   return host_->registry().AdmitLane(*lane_,
                                      lane_token_ ? &*lane_token_ : nullptr) !=
@@ -2088,7 +2223,17 @@ void AutomationSession::FinishTraceBody(const std::string& session_id,
 }
 
 bool AutomationSession::LaneStillOwns(const Attachment& attachment) const {
+  if (!MaySeeTab(attachment.target.tab)) {
+    return false;
+  }
   return !lane_ || host_->registry().IsOwned(*lane_, attachment.target.tab);
+}
+
+bool AutomationSession::MaySeeTab(TabKey tab) const {
+  if (!viewer_root_) {
+    return true;
+  }
+  return host_->registry().OpenedFrom(*viewer_root_, tab, viewer_after_);
 }
 
 AutomationSession::Attachment* AutomationSession::FindAttachmentByChannel(

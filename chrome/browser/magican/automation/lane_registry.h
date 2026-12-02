@@ -37,6 +37,17 @@ enum class LaneAdmission {
   kRefused,
 };
 
+// One grantFill token (contract v1 §4.3b). A viewer token names a target.
+enum class FillRole {
+  kFill,
+  kViewer,
+};
+
+struct FillMatch {
+  FillRole role = FillRole::kFill;
+  std::string target_id;
+};
+
 // Browser-wide lane state, the C++ home of magicutor's THREAD_* statics
 // (cdp_proxy.rs:44-153). Lanes are magician thread ids. Several connections
 // of one lane share it (spec §4.1). UI thread only.
@@ -161,6 +172,27 @@ class LaneRegistry {
   // Spends `token` if it is a live unscoped grant.
   bool ConsumeUnscoped(std::string_view token, base::TimeTicks now);
 
+  // A single-use fill or viewer token. A separate pool from grantUnscoped.
+  // Empty when `lane` is not granted, and a refusal adds nothing.
+  static constexpr base::TimeDelta kFillGrantLifetime = base::Seconds(60);
+  static constexpr size_t kMaxFillGrants = 16;
+  std::string GrantFill(const std::string& lane,
+                        const std::optional<std::string>& target_id,
+                        base::TimeTicks now);
+  // Does not spend the token. Another lane, or an expired token, is a miss.
+  std::optional<FillMatch> PeekFill(const std::string& lane,
+                                    std::string_view token,
+                                    base::TimeTicks now) const;
+  bool ConsumeFill(const std::string& lane,
+                   std::string_view token,
+                   base::TimeTicks now);
+  void DropFillGrants(const std::string& lane);
+  // The last opener edge ClaimPopup recorded. A viewer hello keeps this.
+  uint64_t PopupSequence() const { return popup_seq_; }
+  // `tab` is `root`, or a popup reached from it by at most 8 edges, each
+  // claimed strictly after `after`. Anything else is not visible.
+  bool OpenedFrom(TabKey root, TabKey tab, uint64_t after) const;
+
   // Contract v1 §9: told of ownership and connection changes here, and of
   // commands, events and pushed status by the session.
   LaneObservers& observers() { return observers_; }
@@ -189,6 +221,18 @@ class LaneRegistry {
     base::TimeTicks expires;
   };
 
+  struct FillGrant {
+    std::string token;
+    std::string lane;
+    std::optional<std::string> target_id;
+    base::TimeTicks expires;
+  };
+
+  struct PopupEdge {
+    TabKey opener = 0;
+    uint64_t sequence = 0;
+  };
+
   std::map<std::string, Lane> lanes_;
   std::map<TabKey, Control> control_;
   // Kept apart from lanes_: a grant outlives the lane's tabs and
@@ -199,6 +243,10 @@ class LaneRegistry {
   // closeLane's keepTabs. Cleared by GrantLane and RevokeLane.
   std::map<std::string, bool> ended_runs_;
   std::vector<UnscopedGrant> unscoped_grants_;
+  std::vector<FillGrant> fill_grants_;
+  // popup -> the opener ClaimPopup saw, and the sequence of that claim.
+  std::map<TabKey, PopupEdge> popup_openers_;
+  uint64_t popup_seq_ = 0;
   LaneObservers observers_;
 };
 
