@@ -652,11 +652,23 @@ are declared in tools/grit/grit_args.gni.
         <message name="IDS_MAGICAN_OMNIBOX_GO" desc="The Go mode in the Magican address bar for browsing and searching.">
           Go
         </message>
-        <message name="IDS_MAGICAN_OMNIBOX_DO" desc="The Do mode in the Magican address bar for sending a task to Magician.">
+        <message name="IDS_MAGICAN_OMNIBOX_DO" desc="The Do mode in the Magican address bar for handing Magican a task. Magican is the product name.">
           Do
         </message>
         <message name="IDS_MAGICAN_OMNIBOX_TEACH" desc="The Teach mode in the Magican address bar for starting Tutor.">
           Teach
+        </message>
+        <message name="IDS_MAGICAN_OMNIBOX_VERBS" desc="Accessible name of the group of Go, Do and Teach buttons at the start of the Magican address bar. Keep the three words as translated in IDS_MAGICAN_OMNIBOX_GO, IDS_MAGICAN_OMNIBOX_DO and IDS_MAGICAN_OMNIBOX_TEACH.">
+          Go, Do or Teach
+        </message>
+        <message name="IDS_MAGICAN_OMNIBOX_GO_TOOLTIP" desc="Tooltip of the Go button in the Magican address bar. Says what typing in Go mode does, and that Tab switches mode.">
+          Browse or search. Tab switches.
+        </message>
+        <message name="IDS_MAGICAN_OMNIBOX_DO_TOOLTIP" desc="Tooltip of the Do button in the Magican address bar. Says what typing in Do mode does, and that Tab switches mode. Magican is the product name and is not translated.">
+          Hand Magican a task. Tab switches.
+        </message>
+        <message name="IDS_MAGICAN_OMNIBOX_TEACH_TOOLTIP" desc="Tooltip of the Teach button in the Magican address bar. Says what typing in Teach mode does, and that Tab switches mode. Tutor is the name of Magican's teaching agent and is not translated.">
+          Learn it with Tutor. Tab switches.
         </message>
         <message name="IDS_MAGICAN_OMNIBOX_ENTER_PROMPT" desc="An accessible announcement when the user tries to send an empty Do or Teach prompt.">
           Enter a prompt to send.
