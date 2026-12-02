@@ -2,6 +2,13 @@
 # Use of this source code is governed by a BSD-style license that can be
 # found in the LICENSE file.
 
+# The six driver colours. Header only, so the colour mixer can use them
+# without the palette's pref dependencies.
+source_set("driver_colors") {
+  sources = [ "magican_driver_colors.h" ]
+  public_deps = [ "//skia" ]
+}
+
 # The baked frame table is platform-independent. The document binding is Mac
 # only, matching the Settings bridge and the thread binding.
 source_set("palette") {
