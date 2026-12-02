@@ -405,15 +405,15 @@ void ExecuteContainerSetup(const Context& context,
       case ContainerStatus::kRestarting:
         break;
       case ContainerStatus::kStopped: {
-        // start_existing (docker.rs:57-61, apple.rs:336-340).
-        const std::vector<std::string> start_args =
-            StartExistingArgs(next.container_name);
-        const ToolResult started =
-            cli.Run(start_args, kContainerCommandTimeout);
+        // start_existing (docker.rs:57-61, apple.rs:336-340). Its
+        // environment holds the keys, so a failure is a fixed text (self
+        // x1r2 m1).
+        const ToolResult started = cli.Run(
+            StartExistingArgs(next.container_name), kContainerCommandTimeout);
         if (!started.success()) {
-          start.error =
-              Fail(emit, ToolCommandFailure(tool, start_args, started,
-                                            kContainerCommandTimeout));
+          start.error = Fail(
+              emit, KeyedContainerFailure("Starting the container", started,
+                                          kContainerCommandTimeout));
           return;
         }
         break;

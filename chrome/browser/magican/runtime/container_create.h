@@ -288,22 +288,6 @@ inline constexpr base::TimeDelta kImagePullTimeout = base::Minutes(30);
 inline constexpr base::TimeDelta kRuntimeStartTimeout = base::Minutes(10);
 inline constexpr base::TimeDelta kAdminScriptTimeout = base::Minutes(10);
 
-// The error of a container CLI step that may have seen the API keys (X1 r2
-// I1): `run` with the env-file, and the stop and removal of the managed
-// container a replace or recreate takes down, whose environment holds the
-// keys of its own create. Fixed text with the operation and how it ended:
-//   "<operation> failed (exit N)"
-//   "<operation> failed: timed out after N seconds"
-//   "<operation> failed: the container CLI could not be started"
-// No byte of the child's stdout or stderr is in it, so no truncated,
-// wrapped or reformatted key can reach the page, a Setup event or a log.
-// Steps that run before the env-file exists and never touch that container
-// (Apple Container's system and DNS, the runtime install, the image pull)
-// keep the first stderr line.
-std::string KeyedContainerFailure(std::string_view operation,
-                                  const ToolResult& result,
-                                  base::TimeDelta timeout);
-
 // The old managed container's stop, when it is running or restarting, then
 // its removal, unless it is missing: the half of a replace (setup's) or a
 // recreate (restart_with_new_config's) that destroys it. A failure is

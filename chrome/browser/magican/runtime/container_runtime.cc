@@ -68,12 +68,18 @@ std::string DisplayCommand(ContainerTool tool,
       {ContainerToolCommand(tool), " ", base::JoinString(args, " ")});
 }
 
-ContainerResult RunOrFail(ContainerCli& cli,
-                          const std::vector<std::string>& args) {
+constexpr char kStartingTheContainer[] = "Starting the container";
+
+// A start or stop of the managed container, whose environment holds the API
+// keys of its create (self x1r2 m1): a failure is KeyedContainerFailure's
+// fixed text, never a line the CLI printed.
+ContainerResult RunOnManagedContainer(ContainerCli& cli,
+                                      std::string_view operation,
+                                      const std::vector<std::string>& args) {
   const ToolResult result = cli.Run(args, kContainerCommandTimeout);
   if (!result.success()) {
     return base::unexpected(
-        ToolCommandFailure(cli.tool(), args, result, kContainerCommandTimeout));
+        KeyedContainerFailure(operation, result, kContainerCommandTimeout));
   }
   return base::ok();
 }
@@ -304,6 +310,22 @@ std::string ToolCommandFailure(ContainerTool tool,
                        "): ", FirstLine(result.err)});
 }
 
+std::string KeyedContainerFailure(std::string_view operation,
+                                  const ToolResult& result,
+                                  base::TimeDelta timeout) {
+  if (!result.launched) {
+    return base::StrCat(
+        {operation, " failed: the container CLI could not be started"});
+  }
+  if (result.timed_out) {
+    return base::StrCat({operation, " failed: timed out after ",
+                         base::NumberToString(timeout.InSeconds()),
+                         " seconds"});
+  }
+  return base::StrCat({operation, " failed (exit ",
+                       base::NumberToString(result.exit_code), ")"});
+}
+
 base::expected<ContainerStatus, std::string> InspectContainer(
     ContainerCli& cli,
     std::string_view name) {
@@ -350,7 +372,8 @@ ContainerStartResult StartContainer(
     case ContainerStatus::kRunning:
       return start;
     case ContainerStatus::kStopped:
-      start.result = RunOrFail(cli, StartExistingArgs(name));
+      start.result = RunOnManagedContainer(cli, kStartingTheContainer,
+                                           StartExistingArgs(name));
       return start;
     case ContainerStatus::kRestarting:
       start.result =
@@ -396,7 +419,7 @@ ContainerStartResult PreflightContainerPorts(const RuntimeConfig& config,
 }
 
 ContainerResult StopContainer(ContainerCli& cli, std::string_view name) {
-  return RunOrFail(cli, StopArgs(name));
+  return RunOnManagedContainer(cli, "Stopping the container", StopArgs(name));
 }
 
 ContainerResult RestartContainer(ContainerCli& cli, std::string_view name) {
@@ -421,7 +444,8 @@ ContainerResult RestartContainer(ContainerCli& cli, std::string_view name) {
           base::StrCat({"Cannot restart existing container '", name,
                         "': ", ContainerStatusName(*status)}));
   }
-  return RunOrFail(cli, StartExistingArgs(name));
+  return RunOnManagedContainer(cli, kStartingTheContainer,
+                               StartExistingArgs(name));
 }
 
 }  // namespace magican::runtime

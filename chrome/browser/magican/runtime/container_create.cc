@@ -626,22 +626,6 @@ ContainerResult CreateContainer(ContainerCli& cli,
   return (*stage)->Run(cli);
 }
 
-std::string KeyedContainerFailure(std::string_view operation,
-                                  const ToolResult& result,
-                                  base::TimeDelta timeout) {
-  if (!result.launched) {
-    return base::StrCat(
-        {operation, " failed: the container CLI could not be started"});
-  }
-  if (result.timed_out) {
-    return base::StrCat({operation, " failed: timed out after ",
-                         base::NumberToString(timeout.InSeconds()),
-                         " seconds"});
-  }
-  return base::StrCat({operation, " failed (exit ",
-                       base::NumberToString(result.exit_code), ")"});
-}
-
 ContainerResult RemoveContainerForReplace(ContainerCli& cli,
                                           std::string_view name,
                                           ContainerStatus status) {

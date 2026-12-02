@@ -109,11 +109,28 @@ inline constexpr base::TimeDelta kInspectTimeout = base::Seconds(30);
 inline constexpr base::TimeDelta kContainerCommandTimeout = base::Seconds(120);
 
 // The CLI wrappers' error (apple.rs:28-46, docker.rs:26-45) with only the
-// first stderr line: "`docker stop magician` failed (exit 1): <line>".
+// first stderr line: "`docker pull <image>` failed (exit 1): <line>".
+// Never for a step on the managed container: KeyedContainerFailure.
 std::string ToolCommandFailure(ContainerTool tool,
                                const std::vector<std::string>& args,
                                const ToolResult& result,
                                base::TimeDelta timeout);
+
+// The error of a container CLI step that may have seen the API keys (X1 r2
+// I1, self x1r2 m1): `run` with the env-file, and every start, stop and
+// removal of the managed container, whose environment holds the keys of its
+// create. Fixed text with the operation and how it ended:
+//   "<operation> failed (exit N)"
+//   "<operation> failed: timed out after N seconds"
+//   "<operation> failed: the container CLI could not be started"
+// No byte of the child's stdout or stderr is in it, so no truncated,
+// wrapped or reformatted key can reach the page, a Setup event or a log.
+// Steps that run before the env-file exists and never touch that container
+// (Apple Container's system and DNS, the runtime install, the image pull)
+// keep the first stderr line (ToolCommandFailure).
+std::string KeyedContainerFailure(std::string_view operation,
+                                  const ToolResult& result,
+                                  base::TimeDelta timeout);
 
 // container_info (docker.rs:309-350, apple.rs:348-375). A failed inspect is
 // NotFound; a CLI that cannot run, or unknown output, is an error. The port

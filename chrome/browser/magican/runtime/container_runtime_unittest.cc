@@ -253,21 +253,21 @@ TEST(MagicanContainerRuntime, InspectFailuresAndNotFound) {
 }
 
 TEST(MagicanContainerRuntime, FailuresShowTheFirstStderrLineOnly) {
-  EXPECT_EQ(ToolCommandFailure(ContainerTool::kDocker, StopArgs("magician"),
+  // Only for steps that never touch the managed container, such as the pull.
+  const Args pull = {"pull", "img"};
+  EXPECT_EQ(ToolCommandFailure(ContainerTool::kDocker, pull,
                                Exited(1, "out", "\nError: boom\nsecret\n"),
                                kContainerCommandTimeout),
-            "`docker stop magician` failed (exit 1): Error: boom");
+            "`docker pull img` failed (exit 1): Error: boom");
   ToolResult hung = Exited(-1);
   hung.timed_out = true;
-  EXPECT_EQ(ToolCommandFailure(ContainerTool::kAppleContainer,
-                               StartExistingArgs("magician"), hung,
+  EXPECT_EQ(ToolCommandFailure(ContainerTool::kAppleContainer, pull, hung,
                                kContainerCommandTimeout),
-            "`container start magician` timed out after 120 seconds");
-  EXPECT_EQ(
-      ToolCommandFailure(ContainerTool::kDocker, StopArgs("magician"),
-                         ToolResult(), kContainerCommandTimeout),
-      "Failed to execute `docker stop magician`: the program could not be "
-      "started");
+            "`container pull img` timed out after 120 seconds");
+  EXPECT_EQ(ToolCommandFailure(ContainerTool::kDocker, pull, ToolResult(),
+                               kContainerCommandTimeout),
+            "Failed to execute `docker pull img`: the program could not be "
+            "started");
 }
 
 // A create a test does not expect.
@@ -382,10 +382,51 @@ TEST(MagicanContainerRuntime, PreflightWithClearPortsFreesNothing) {
 
 TEST(MagicanContainerRuntime, StopRunsStop) {
   FakeCli cli(ContainerTool::kAppleContainer, {Exited(1, "", "not running")});
-  EXPECT_EQ(StopContainer(cli, "box"),
-            base::unexpected(std::string(
-                "`container stop box` failed (exit 1): not running")));
+  EXPECT_EQ(
+      StopContainer(cli, "box"),
+      base::unexpected(std::string("Stopping the container failed (exit 1)")));
   EXPECT_EQ(cli.calls().front(), (Args{"stop", "box"}));
+}
+
+// Self x1r2 m1: the managed container's environment holds the API keys, so
+// what its start or stop prints never reaches the reply.
+constexpr char kKeyLikeOutput[] =
+    "Error: env OPENAI_API_KEY=sk-test-0123456789abcdef "
+    "ANTHROPIC_API_KEY=sk-ant-test-fedcba9876543210";
+
+TEST(MagicanContainerRuntime, ManagedContainerFailuresAreFixedTexts) {
+  FakeCli start_fails(
+      ContainerTool::kDocker,
+      {Exited(0, "exited|img|x"), Exited(1, kKeyLikeOutput, kKeyLikeOutput)});
+  FakePorts ports({}, {});
+  const ContainerStartResult start =
+      StartContainer(start_fails, {}, ports, &NoCreate);
+  ASSERT_FALSE(start.result.has_value());
+  EXPECT_EQ(start.result.error(), "Starting the container failed (exit 1)");
+  EXPECT_EQ(start.result.error().find("sk-"), std::string::npos);
+
+  FakeCli stop_fails(ContainerTool::kAppleContainer,
+                     {Exited(125, kKeyLikeOutput, kKeyLikeOutput)});
+  EXPECT_EQ(StopContainer(stop_fails, "magician"),
+            base::unexpected(
+                std::string("Stopping the container failed (exit 125)")));
+
+  ToolResult unlaunched;
+  unlaunched.err = kKeyLikeOutput;
+  FakeCli restart_stop(ContainerTool::kDocker,
+                       {Exited(0, "running|img|x"), unlaunched});
+  EXPECT_EQ(RestartContainer(restart_stop, "magician"),
+            base::unexpected(
+                std::string("Stopping the container failed: the container CLI "
+                            "could not be started")));
+
+  ToolResult hung = Exited(-1, kKeyLikeOutput, kKeyLikeOutput);
+  hung.timed_out = true;
+  FakeCli restart_start(ContainerTool::kDocker,
+                        {Exited(0, "running|img|x"), Exited(0), hung});
+  EXPECT_EQ(RestartContainer(restart_start, "magician"),
+            base::unexpected(std::string(
+                "Starting the container failed: timed out after 120 seconds")));
 }
 
 TEST(MagicanContainerRuntime, RestartStopsThenStarts) {
