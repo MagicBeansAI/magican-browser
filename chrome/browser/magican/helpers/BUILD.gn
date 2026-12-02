@@ -107,6 +107,8 @@ mac_app_bundle("helper_app") {
     "helper_main_mac.mm",
     "host_speech_mac.h",
     "host_speech_mac.mm",
+    "permission_preflight_mac.h",
+    "permission_preflight_mac.mm",
     "speech_executable_mac.h",
     "surface_assets_mac.h",
     "surface_assets_mac.mm",

@@ -5,8 +5,6 @@
 #include "chrome/browser/magican/helpers/voice_mac.h"
 
 #import <AVFoundation/AVFoundation.h>
-#import <ApplicationServices/ApplicationServices.h>
-#include <CoreGraphics/CoreGraphics.h>
 #import <Foundation/Foundation.h>
 #include <dispatch/dispatch.h>
 #include <stdint.h>
@@ -32,6 +30,7 @@
 #include "base/strings/string_view_util.h"
 #include "base/strings/sys_string_conversions.h"
 #include "base/synchronization/lock.h"
+#include "chrome/browser/magican/helpers/permission_preflight_mac.h"
 #include "chrome/browser/magican/helpers/speech_executable_mac.h"
 
 #if defined(MAGICAN_HELPER_HAS_VOICE)
@@ -56,31 +55,6 @@ Message Error(const Message& request, const char* code) {
 
 Message Result(const Message& request, base::DictValue result = {}) {
   return {Message::Kind::kResult, request.id, {}, std::move(result)};
-}
-
-AVAuthorizationStatus MicrophoneStatus() {
-  return [AVCaptureDevice authorizationStatusForMediaType:AVMediaTypeAudio];
-}
-
-const char* StatusWord(AVAuthorizationStatus status) {
-  switch (status) {
-    case AVAuthorizationStatusAuthorized:
-      return "granted";
-    case AVAuthorizationStatusNotDetermined:
-      return "unknown";
-    case AVAuthorizationStatusRestricted:
-    case AVAuthorizationStatusDenied:
-      return "missing";
-  }
-  return "unknown";
-}
-
-base::DictValue ReadPermissionStatus() {
-  return base::DictValue()
-      .Set("microphone", StatusWord(MicrophoneStatus()))
-      .Set("accessibility", AXIsProcessTrusted() ? "granted" : "missing")
-      .Set("screen_recording",
-           CGPreflightScreenCaptureAccess() ? "granted" : "missing");
 }
 
 #if defined(MAGICAN_HELPER_HAS_VOICE)
@@ -319,7 +293,7 @@ void VoiceSessionMac::RemoveNoteFile() {
 
 bool VoiceSessionMac::BeginRecording(std::string_view note) {
   if (recording_ || note_file_.IsValid() || (speech_ && !speech_->Finished()) ||
-      MicrophoneStatus() != AVAuthorizationStatusAuthorized) {
+      ReadMicrophoneGrant() != MicrophoneGrant::kGranted) {
     return false;
   }
   if (!recording_dir_.IsValid() && !recording_dir_.CreateUniqueTempDir()) {
@@ -393,7 +367,7 @@ Message VoiceSessionMac::Handle(const Message& request) {
         job->Run(@"status", executable, nil, std::string(), report);
       });
     }
-    return Result(request, ReadPermissionStatus());
+    return Result(request, ReadNativePermissionStatus());
   }
   const auto& params = request.payload;
   const std::string* lease = params.FindString("lease");
@@ -430,8 +404,9 @@ Message VoiceSessionMac::Handle(const Message& request) {
   }
   if (name == "voice.mic.status" && params.size() == 1 &&
       (*duty_ != Duty::kPlayback)) {
-    return Result(request, base::DictValue().Set(
-                               "microphone", StatusWord(MicrophoneStatus())));
+    return Result(
+        request, base::DictValue().Set(
+                     "microphone", MicrophoneGrantWord(ReadMicrophoneGrant())));
   }
   if (name == "voice.mic.authorize" && params.size() == 1 &&
       (*duty_ != Duty::kPlayback)) {
@@ -524,7 +499,7 @@ Message VoiceSessionMac::Handle(const Message& request) {
       return Error(request, "invalid_voice_gesture");
     }
     if (*gesture == "hold_start") {
-      if (MicrophoneStatus() != AVAuthorizationStatusAuthorized) {
+      if (ReadMicrophoneGrant() != MicrophoneGrant::kGranted) {
         return Error(request, "microphone_not_granted");
       }
       command.Set("method", "engage");
@@ -540,7 +515,7 @@ Message VoiceSessionMac::Handle(const Message& request) {
     if (!phrase || phrase->empty() || phrase->size() > 128) {
       return Error(request, "invalid_wake_phrase");
     }
-    if (MicrophoneStatus() != AVAuthorizationStatusAuthorized) {
+    if (ReadMicrophoneGrant() != MicrophoneGrant::kGranted) {
       return Error(request, "microphone_not_granted");
     }
     NSURL* model = [NSBundle.mainBundle.resourceURL
@@ -555,7 +530,7 @@ Message VoiceSessionMac::Handle(const Message& request) {
   } else if (name == "voice.ptt.engage" && params.size() == 2 &&
              *duty_ == Duty::kPtt) {
     auto half_duplex = params.FindBool("half_duplex");
-    if (!half_duplex || MicrophoneStatus() != AVAuthorizationStatusAuthorized) {
+    if (!half_duplex || ReadMicrophoneGrant() != MicrophoneGrant::kGranted) {
       return Error(request, "microphone_not_granted");
     }
     command.Set("method", "engage");
@@ -665,7 +640,7 @@ class UnavailableVoiceSession final : public VoiceSession {
  public:
   Message Handle(const Message& request) override {
     if (request.name == "helper.permissions" && request.payload.empty()) {
-      return Result(request, ReadPermissionStatus());
+      return Result(request, ReadNativePermissionStatus());
     }
     return Error(request, "voice_bundle_unavailable");
   }

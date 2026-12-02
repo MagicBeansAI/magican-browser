@@ -33,6 +33,14 @@ Browser shutdown sends `stop` and allows 750 ms for cleanup and exit before
 force-terminating the tracked application. The helper also exits if it stops
 receiving heartbeats.
 
+## Helper permissions
+
+The signed accessory reads its own microphone, Accessibility, and Screen
+Recording grants. The voice bridge reports those reads through
+`helper.permissions`. The speech child reports speech recognition through
+its own status request. The HUD checks Screen Recording before hiding and
+checks again when it captures the previously frontmost process.
+
 ## Desktop window checkpoint
 
 Tauri still owns the desktop duties and the gateway continues forwarding to

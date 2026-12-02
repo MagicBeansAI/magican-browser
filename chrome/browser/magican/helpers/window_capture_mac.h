@@ -21,6 +21,9 @@ struct WindowCapture {
 
 using WindowCaptureReply = void (^)(std::optional<WindowCapture>);
 
+// Sample on the AppKit main thread before hiding or refocusing a surface.
+std::optional<pid_t> FrontmostCapturableProcess();
+
 // Called only for an explicit HUD action with Screen Recording granted.
 // Captures one onscreen window of the previously frontmost process.
 void CaptureFrontWindow(pid_t pid, WindowCaptureReply reply);

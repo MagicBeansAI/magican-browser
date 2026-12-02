@@ -18,6 +18,7 @@
 #include "base/base64.h"
 #include "base/strings/sys_string_conversions.h"
 #include "chrome/browser/magican/helpers/desktop_duties.h"
+#include "chrome/browser/magican/helpers/permission_preflight_mac.h"
 
 namespace magican::helpers {
 namespace {
@@ -101,9 +102,18 @@ std::optional<WindowCapture> EncodeWindow(SCWindow* window, CGImageRef image) {
 
 }  // namespace
 
+std::optional<pid_t> FrontmostCapturableProcess() {
+  const pid_t pid =
+      NSWorkspace.sharedWorkspace.frontmostApplication.processIdentifier;
+  if (pid <= 0 || pid == NSProcessInfo.processInfo.processIdentifier) {
+    return std::nullopt;
+  }
+  return pid;
+}
+
 void CaptureFrontWindow(pid_t pid, WindowCaptureReply reply) {
   if (@available(macOS 14.0, *)) {
-    const CGWindowID id = pid > 0 && CGPreflightScreenCaptureAccess()
+    const CGWindowID id = pid > 0 && HasScreenRecordingGrant()
                               ? FrontWindow(pid)
                               : kCGNullWindowID;
     if (id != kCGNullWindowID) {

@@ -32,6 +32,7 @@
 #include "base/strings/sys_string_conversions.h"
 #include "base/uuid.h"
 #include "chrome/browser/magican/helpers/desktop_duties.h"
+#include "chrome/browser/magican/helpers/permission_preflight_mac.h"
 #include "chrome/browser/magican/helpers/surface_assets_mac.h"
 #include "chrome/browser/magican/helpers/window_capture_mac.h"
 #include "url/gurl.h"
@@ -388,15 +389,14 @@ bool PublishNotchSummary(NSString* command, NSDictionary* args);
 - (void)startCapture:(NSDictionary*)args reply:(void (^)(id, NSString*))reply {
   using namespace magican::helpers;
   if (!self.captureEnabled || !_panel.visible || _captureReply ||
-      !CGPreflightScreenCaptureAccess()) {
+      !HasScreenRecordingGrant()) {
     reply(nil, self.captureEnabled
                    ? @"Check Magican Helper’s Screen Recording grant in setup."
                    : @"Helper screen capture is unavailable.");
     return;
   }
-  pid_t pid =
-      NSWorkspace.sharedWorkspace.frontmostApplication.processIdentifier;
-  if (pid <= 0 || pid == NSProcessInfo.processInfo.processIdentifier) {
+  const auto pid = FrontmostCapturableProcess();
+  if (!pid) {
     reply(nil, @"No capturable window was frontmost.");
     return;
   }
@@ -420,7 +420,7 @@ bool PublishNotchSummary(NSString* command, NSDictionary* args);
         if (!surface || surface->_captureId != id) {
           return;
         }
-        CaptureFrontWindow(pid, ^(std::optional<WindowCapture> result) {
+        CaptureFrontWindow(*pid, ^(std::optional<WindowCapture> result) {
           auto frame = base::MakeRefCounted<
               base::RefCountedData<std::optional<WindowCapture>>>(
               std::move(result));
