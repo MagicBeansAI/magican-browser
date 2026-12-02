@@ -8,6 +8,8 @@
 #include <string>
 
 #include "base/functional/callback.h"
+#include "base/memory/ref_counted.h"
+#include "base/synchronization/atomic_flag.h"
 #include "base/types/expected.h"
 
 namespace content {
@@ -20,6 +22,10 @@ namespace magican::menus {
 using VisibleTabCaptureCallback =
     base::OnceCallback<void(base::expected<std::string, std::string>)>;
 
+// Set on the UI sequence on loss of the pinned document or OS focus. The
+// compositor and PNG worker can read it without using browser objects.
+using VisibleTabCaptureCancellation = base::RefCountedData<base::AtomicFlag>;
+
 // What chrome.tabs.captureVisibleTab(windowId, {format: 'png'}) did for the
 // extension (contextual_assist_background.js:166-168), done natively as
 // tabs_api.cc and web_contents_capture_client.cc:32-97 do it: refused when
@@ -28,8 +34,11 @@ using VisibleTabCaptureCallback =
 // CopyFromSurface, not CopyFromSurfaceSecure: the image leaves the browser
 // (to Magician and on to a model), so it must stay subject to capture
 // prevention. Encodes off the UI thread; answers on the calling sequence.
-void CaptureVisibleTabPng(content::WebContents* contents,
-                          VisibleTabCaptureCallback callback);
+void CaptureVisibleTabPng(
+    content::WebContents* contents,
+    base::RepeatingCallback<bool()> still_valid,
+    scoped_refptr<VisibleTabCaptureCancellation> cancellation,
+    VisibleTabCaptureCallback callback);
 
 }  // namespace magican::menus
 

@@ -31,15 +31,24 @@ namespace {
 // other. UI thread only, so a plain ref count is enough.
 class FirstAnswer : public base::RefCounted<FirstAnswer> {
  public:
-  explicit FirstAnswer(FrameAnswerCallback callback)
-      : callback_(std::move(callback)) {}
+  FirstAnswer(FrameAnswerCallback callback,
+              base::RepeatingCallback<bool()> still_valid)
+      : callback_(std::move(callback)), still_valid_(std::move(still_valid)) {}
   FirstAnswer(const FirstAnswer&) = delete;
   FirstAnswer& operator=(const FirstAnswer&) = delete;
 
+  bool IsCurrent() const {
+    return callback_ && (!still_valid_ || still_valid_.Run());
+  }
+
   void Deliver(std::optional<base::DictValue> answer) {
-    if (callback_) {
-      std::move(callback_).Run(std::move(answer));
+    if (!callback_) {
+      return;
     }
+    if (!IsCurrent()) {
+      answer.reset();
+    }
+    std::move(callback_).Run(std::move(answer));
   }
 
  private:
@@ -47,9 +56,14 @@ class FirstAnswer : public base::RefCounted<FirstAnswer> {
   ~FirstAnswer() = default;
 
   FrameAnswerCallback callback_;
+  const base::RepeatingCallback<bool()> still_valid_;
 };
 
 void OnScriptResult(scoped_refptr<FirstAnswer> first, base::Value result) {
+  if (!first->IsCurrent()) {
+    first->Deliver(std::nullopt);
+    return;
+  }
   // The content script's callers kept only `response?.ok` answers
   // (contextual_assist_background.js:46, contextual_assist_menu.js:204).
   if (!result.is_dict() || result.GetDict().FindBool("ok") != true) {
@@ -63,15 +77,26 @@ void OnScriptResult(scoped_refptr<FirstAnswer> first, base::Value result) {
 // order once every frame has answered or timed out.
 class FrameAnswers : public base::RefCounted<FrameAnswers> {
  public:
-  FrameAnswers(std::vector<int> frame_ids, ProbeFramesCallback callback)
+  FrameAnswers(std::vector<int> frame_ids,
+               ProbeFramesCallback callback,
+               base::RepeatingCallback<bool()> still_valid)
       : frame_ids_(std::move(frame_ids)),
         answers_(frame_ids_.size()),
         remaining_(frame_ids_.size()),
-        callback_(std::move(callback)) {}
+        callback_(std::move(callback)),
+        still_valid_(std::move(still_valid)) {}
   FrameAnswers(const FrameAnswers&) = delete;
   FrameAnswers& operator=(const FrameAnswers&) = delete;
 
   void Set(size_t index, std::optional<base::DictValue> answer) {
+    if (!callback_) {
+      return;
+    }
+    if (!still_valid_.Run()) {
+      answers_.clear();
+      std::move(callback_).Run({});
+      return;
+    }
     if (answer) {
       answer->Set("frameId", frame_ids_[index]);
     }
@@ -96,6 +121,7 @@ class FrameAnswers : public base::RefCounted<FrameAnswers> {
   std::vector<std::optional<base::DictValue>> answers_;
   size_t remaining_;
   ProbeFramesCallback callback_;
+  const base::RepeatingCallback<bool()> still_valid_;
 };
 
 bool IsState(const base::DictValue& answer, std::string_view state) {
@@ -151,11 +177,14 @@ bool IsScriptableFrame(const content::RenderFrameHost& frame) {
 void RunAssistScriptInFrame(content::RenderFrameHost* frame,
                             AssistScript which,
                             base::TimeDelta timeout,
-                            FrameAnswerCallback callback) {
-  auto first = base::MakeRefCounted<FirstAnswer>(std::move(callback));
+                            FrameAnswerCallback callback,
+                            base::RepeatingCallback<bool()> still_valid) {
+  auto first = base::MakeRefCounted<FirstAnswer>(std::move(callback),
+                                                 std::move(still_valid));
   scoped_refptr<base::SequencedTaskRunner> runner =
       base::SequencedTaskRunner::GetCurrentDefault();
-  if (!frame || !frame->IsRenderFrameLive() || !IsScriptableFrame(*frame)) {
+  if (!first->IsCurrent() || !frame || !frame->IsRenderFrameLive() ||
+      !IsScriptableFrame(*frame)) {
     runner->PostTask(FROM_HERE,
                      base::BindOnce(&FirstAnswer::Deliver, first,
                                     std::optional<base::DictValue>()));
@@ -172,6 +201,7 @@ void RunAssistScriptInFrame(content::RenderFrameHost* frame,
 }
 
 void ProbeAllFrames(content::WebContents* contents,
+                    base::RepeatingCallback<bool()> still_valid,
                     ProbeFramesCallback callback) {
   // chrome.webNavigation.getAllFrames lists the tab's frames, main frame
   // first (contextual_assist_background.js:26-37). ForEachRenderFrameHost
@@ -200,12 +230,12 @@ void ProbeAllFrames(content::WebContents* contents,
   for (content::RenderFrameHost* frame : frames) {
     frame_ids.push_back(ExtensionFrameId(frame));
   }
-  auto answers = base::MakeRefCounted<FrameAnswers>(std::move(frame_ids),
-                                                    std::move(callback));
+  auto answers = base::MakeRefCounted<FrameAnswers>(
+      std::move(frame_ids), std::move(callback), still_valid);
   for (size_t index = 0; index < frames.size(); ++index) {
     RunAssistScriptInFrame(
         frames[index], AssistScript::kProbe, kFrameAnswerTimeout,
-        base::BindOnce(&FrameAnswers::Set, answers, index));
+        base::BindOnce(&FrameAnswers::Set, answers, index), still_valid);
   }
 }
 
