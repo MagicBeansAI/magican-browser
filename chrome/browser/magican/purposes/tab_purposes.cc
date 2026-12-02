@@ -1,0 +1,229 @@
+// Copyright 2026 The Chromium Authors
+// Use of this source code is governed by a BSD-style license that can be
+// found in the LICENSE file.
+
+#include "chrome/browser/magican/purposes/tab_purposes.h"
+
+#include <cstddef>
+#include <utility>
+
+#include "base/command_line.h"
+#include "base/feature_list.h"
+#include "base/functional/bind.h"
+#include "base/logging.h"
+#include "base/memory/weak_ptr.h"
+#include "chrome/browser/magican/automation/url_policy.h"
+#include "chrome/browser/magican/common/automation_link.h"
+#include "chrome/browser/profiles/profile.h"
+#include "chrome/browser/sync/sync_service_factory.h"
+#include "chrome/browser/tab_group_sync/tab_group_sync_service_factory.h"
+#include "chrome/browser/ui/browser_window/public/browser_window_interface.h"
+#include "chrome/browser/ui/tabs/tab_group_model.h"
+#include "chrome/browser/ui/tabs/tab_strip_model.h"
+#include "chrome/common/chrome_switches.h"
+#include "chrome/common/magican_features.h"
+#include "chrome/grit/generated_resources.h"
+#include "components/saved_tab_groups/public/tab_group_sync_service.h"
+#include "components/sync/service/sync_service.h"
+#include "components/tab_groups/tab_group_visual_data.h"
+#include "components/tabs/public/tab_group.h"
+#include "components/tabs/public/tab_interface.h"
+#include "content/public/browser/render_frame_host.h"
+#include "content/public/browser/web_contents.h"
+#include "content/public/browser/web_contents_user_data.h"
+#include "ui/base/l10n/l10n_util.h"
+#include "url/gurl.h"
+
+namespace magican::purposes {
+namespace {
+
+using tab_groups::TabGroupPurpose;
+using tab_groups::TabGroupPurposeKind;
+
+bool EnabledForProfile(Profile& profile) {
+  return base::FeatureList::IsEnabled(chrome::features::kMagicanPhase3) &&
+         profile.IsRegularProfile();
+}
+
+bool IsEligiblePage(content::WebContents& contents) {
+  const GURL ui_origin(
+      base::CommandLine::ForCurrentProcess()->GetSwitchValueASCII(
+          switches::kMagicanUiOrigin));
+  return contents.GetLastCommittedURL().SchemeIsHTTPOrHTTPS() &&
+         !automation::IsMagicianUiUrl(contents.GetLastCommittedURL(),
+                                      ui_origin) &&
+         !automation::IsMagicianUiUrl(contents.GetVisibleURL(), ui_origin);
+}
+
+TabStripModel* PurposeStrip(tabs::TabInterface& tab) {
+  BrowserWindowInterface* window = tab.GetBrowserWindowInterface();
+  if (!window || window->GetType() != BrowserWindowInterface::TYPE_NORMAL ||
+      !EnabledForProfile(*window->GetProfile())) {
+    return nullptr;
+  }
+  auto* strip = window->GetTabStripModel();
+  return strip && strip->SupportsTabGroups() ? strip : nullptr;
+}
+
+bool HasLaneOwner(content::WebContents& contents) {
+  auto* link = GetAutomationLink();
+  return link && link->OwnsTab(contents);
+}
+
+class PurposeActivity : public content::WebContentsUserData<PurposeActivity> {
+ public:
+  base::ScopedClosureRunner Acquire() {
+    ++active_;
+    return base::ScopedClosureRunner(
+        base::BindOnce(&PurposeActivity::Release, weak_factory_.GetWeakPtr()));
+  }
+
+  bool active() const { return active_ != 0; }
+
+ private:
+  friend class content::WebContentsUserData<PurposeActivity>;
+
+  explicit PurposeActivity(content::WebContents* contents)
+      : content::WebContentsUserData<PurposeActivity>(*contents) {}
+
+  void Release() { --active_; }
+
+  size_t active_ = 0;
+  base::WeakPtrFactory<PurposeActivity> weak_factory_{this};
+
+  WEB_CONTENTS_USER_DATA_KEY_DECL();
+};
+
+WEB_CONTENTS_USER_DATA_KEY_IMPL(PurposeActivity);
+
+}  // namespace
+
+bool CanWritePurposes(Profile& profile) {
+  if (!EnabledForProfile(profile)) {
+    return false;
+  }
+  auto* sync = SyncServiceFactory::GetForProfile(&profile);
+  if (sync && sync->GetTransportState() ==
+                  syncer::SyncService::TransportState::ACTIVE) {
+    static bool logged = false;
+    if (!logged) {
+      LOG(WARNING)
+          << "Magican tab purposes are unavailable while sync is active";
+      logged = true;
+    }
+    return false;
+  }
+  auto* groups =
+      tab_groups::TabGroupSyncServiceFactory::GetForProfile(&profile);
+  return groups && groups->CanStoreLocalMagicanPurpose();
+}
+
+std::optional<TabGroupPurpose> SavedPurposeForGroup(
+    TabStripModel& strip,
+    const tab_groups::TabGroupId& group) {
+  if (!EnabledForProfile(*strip.profile())) {
+    return std::nullopt;
+  }
+  auto* service =
+      tab_groups::TabGroupSyncServiceFactory::GetForProfile(strip.profile());
+  auto saved = service ? service->GetGroup(group) : std::nullopt;
+  return saved ? saved->magican_purpose() : std::nullopt;
+}
+
+std::optional<TabGroupPurpose> PurposeForTab(tabs::TabInterface& tab) {
+  auto* strip = PurposeStrip(tab);
+  auto* contents = tab.GetContents();
+  if (!strip || !contents || !IsEligiblePage(*contents)) {
+    return std::nullopt;
+  }
+  if (const auto group = tab.GetGroup()) {
+    if (auto purpose = SavedPurposeForGroup(*strip, *group)) {
+      purpose->storage_scope.clear();
+      return purpose;
+    }
+  }
+  return TabGroupPurpose{TabGroupPurposeKind::kLoose, std::nullopt};
+}
+
+bool IsLooseTabEligible(tabs::TabInterface& tab) {
+  auto* strip = PurposeStrip(tab);
+  auto* contents = tab.GetContents();
+  return strip && contents && !tab.IsPinned() && !tab.GetSplit() &&
+         !tab.GetGroup() && IsEligiblePage(*contents) &&
+         !HasLaneOwner(*contents);
+}
+
+bool AssignPurposeToTab(tabs::TabInterface& tab,
+                        int64_t navigation_id,
+                        const TabGroupPurpose& purpose) {
+  auto* strip = PurposeStrip(tab);
+  auto* contents = tab.GetContents();
+  if (!strip || !contents || !IsEligiblePage(*contents) ||
+      contents->GetPrimaryMainFrame()->GetNavigationId() != navigation_id ||
+      (purpose.kind != TabGroupPurposeKind::kThread &&
+       purpose.kind != TabGroupPurposeKind::kLesson) ||
+      !purpose.HasValidId() || purpose.storage_scope.empty() ||
+      !CanWritePurposes(*strip->profile())) {
+    return false;
+  }
+  if (const auto group = tab.GetGroup()) {
+    return SavedPurposeForGroup(*strip, *group) == purpose;
+  }
+  const int index = strip->GetIndexOfTab(&tab);
+  if (index == TabStripModel::kNoTab || !IsLooseTabEligible(tab)) {
+    return false;
+  }
+
+  auto* service =
+      tab_groups::TabGroupSyncServiceFactory::GetForProfile(strip->profile());
+  for (const auto& group : service->GetAllGroups()) {
+    if (group.magican_purpose() == purpose && group.local_group_id() &&
+        strip->group_model()->ContainsTabGroup(*group.local_group_id())) {
+      strip->AddToExistingGroup({index}, *group.local_group_id());
+      return true;
+    }
+  }
+  const auto group = strip->AddToNewGroup({index});
+  if (!service->SetLocalMagicanPurpose(group, purpose)) {
+    return false;
+  }
+  auto visuals = *strip->group_model()->GetTabGroup(group)->visual_data();
+  visuals.SetTitle(
+      l10n_util::GetStringUTF16(purpose.kind == TabGroupPurposeKind::kThread
+                                    ? IDS_MAGICAN_PURPOSE_THREAD
+                                    : IDS_MAGICAN_PURPOSE_LESSON));
+  strip->ChangeTabGroupVisuals(group, std::move(visuals));
+  return true;
+}
+
+void TagTaskGroup(TabStripModel& strip,
+                  const tab_groups::TabGroupId& group,
+                  const std::string& execution_id) {
+  if (execution_id.empty() || !IsNativeAutomationEnabled() ||
+      !CanWritePurposes(*strip.profile())) {
+    return;
+  }
+  auto* service =
+      tab_groups::TabGroupSyncServiceFactory::GetForProfile(strip.profile());
+  service->SetLocalMagicanPurpose(group,
+                                  {TabGroupPurposeKind::kTask, execution_id});
+}
+
+base::ScopedClosureRunner ProtectTabWhilePurposeActive(
+    content::WebContents& contents) {
+  if (!base::FeatureList::IsEnabled(chrome::features::kMagicanPhase3)) {
+    return {};
+  }
+  PurposeActivity::CreateForWebContents(&contents);
+  return PurposeActivity::FromWebContents(&contents)->Acquire();
+}
+
+bool HasLivePurposeWork(content::WebContents& contents) {
+  if (!base::FeatureList::IsEnabled(chrome::features::kMagicanPhase3)) {
+    return false;
+  }
+  const auto* activity = PurposeActivity::FromWebContents(&contents);
+  return (activity && activity->active()) || HasLaneOwner(contents);
+}
+
+}  // namespace magican::purposes

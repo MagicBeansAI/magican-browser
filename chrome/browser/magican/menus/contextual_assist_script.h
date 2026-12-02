@@ -16,6 +16,8 @@ enum class AssistScript {
   // contextualAssistContext(): the selection or the writable field's text,
   // capped at 50 000 characters, never a secure field's.
   kContext,
+  // The action's selection only. Never reads an unselected draft.
+  kSelection,
 };
 
 // The page side of the extension's contextual assist

@@ -1,0 +1,31 @@
+# Copyright 2026 The Chromium Authors
+# Use of this source code is governed by a BSD-style license that can be
+# found in the LICENSE file.
+
+assert(is_mac)
+
+source_set("thread_binding") {
+  sources = [
+    "binding_capture.cc",
+    "binding_capture.h",
+  ]
+  public_deps = [
+    "//base",
+    "//chrome/common:mojo_bindings",
+    "//content/public/browser",
+    "//url",
+  ]
+  deps = [
+    "//chrome/browser/magican/automation:core",
+    "//chrome/browser/magican/common",
+    "//chrome/browser/magican/menus",
+    "//chrome/browser/magican/purposes",
+    "//chrome/browser/ui/browser_window",
+    "//chrome/browser/ui/tabs:tab_strip",
+    "//chrome/common",
+    "//chrome/common:magican_features",
+    "//chrome/common:magican_ui_origin",
+    "//components/sessions",
+    "//components/tabs:public",
+  ]
+}

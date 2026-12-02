@@ -13,6 +13,7 @@ class Profile;
 
 namespace content {
 class BrowserContext;
+class WebContents;
 }  // namespace content
 
 namespace magican {
@@ -36,6 +37,9 @@ class AutomationLink {
   // The one profile automation works in (C2's pinned startup profile), or
   // null while it is unloaded. The extension lived in that profile only.
   virtual Profile* GetAutomationProfile() = 0;
+
+  // Whether a live automation lane owns the exact contents.
+  virtual bool OwnsTab(content::WebContents& contents) const { return false; }
 };
 
 // Registers the link. It must stay alive until it is cleared with nullptr.

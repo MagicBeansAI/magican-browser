@@ -9,6 +9,7 @@
 #include "chrome/app/chrome_command_ids.h"
 #include "chrome/browser/magican/menus/assist_payloads.h"
 #include "chrome/browser/magican/menus/menu_actions.h"
+#include "chrome/browser/magican/menus/thread_ask_handler.h"
 #include "chrome/browser/magican/menus/menus_bridge.h"
 #include "chrome/browser/profiles/profile.h"
 #include "chrome/browser/ui/browser_window/public/browser_window_interface.h"
@@ -127,12 +128,21 @@ void MagicanMenuObserver::ExecuteCommand(int command_id) {
     case IDC_CONTENT_CONTEXT_MAGICAN_ASK: {
       // The frame the menu opened in (the extension's info.frameId).
       content::RenderFrameHost* frame = proxy_->GetRenderFrameHost();
+      if (!click.selection_text.empty() &&
+          ThreadAskHandler::TryOpen(proxy_->GetWebContents(), frame,
+                                    /*require_selection=*/true)) {
+        return;
+      }
       RunAskFromMenu(std::move(click), frame
                                            ? frame->GetGlobalId()
                                            : content::GlobalRenderFrameHostId());
       return;
     }
     case IDC_CONTENT_CONTEXT_MAGICAN_ASK_PAGE:
+      if (ThreadAskHandler::TryOpen(proxy_->GetWebContents(), nullptr,
+                                    /*require_selection=*/false)) {
+        return;
+      }
       RunAskAboutPage(std::move(click));
       return;
     case IDC_CONTENT_CONTEXT_MAGICAN_SAVE_TO_NOTES:

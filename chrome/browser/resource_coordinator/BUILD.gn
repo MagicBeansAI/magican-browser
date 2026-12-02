@@ -124,6 +124,7 @@ source_set("impl") {
 
     deps += [
       "//chrome/browser/devtools",
+      "//chrome/browser/magican/purposes",
       "//chrome/browser/memory",
       "//chrome/browser/permissions",
       "//chrome/browser/sessions",

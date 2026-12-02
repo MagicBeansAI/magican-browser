@@ -5,6 +5,8 @@
 #ifndef CHROME_COMMON_MAGICAN_UI_ORIGIN_H_
 #define CHROME_COMMON_MAGICAN_UI_ORIGIN_H_
 
+#include <string_view>
+
 #include "url/gurl.h"
 
 namespace chrome {
@@ -18,6 +20,11 @@ inline bool IsValidMagicanUiOrigin(const GURL& origin) {
          origin.EffectiveIntPort() > 0 && !origin.has_username() &&
          !origin.has_password() && origin.path() == "/" &&
          !origin.has_query() && !origin.has_ref();
+}
+
+inline GURL ResolveMagicanUiOrigin(std::string_view override_url) {
+  const GURL origin(override_url);
+  return IsValidMagicanUiOrigin(origin) ? origin : GURL("http://127.0.0.1:3002");
 }
 
 }  // namespace chrome

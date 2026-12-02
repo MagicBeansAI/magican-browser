@@ -1,0 +1,36 @@
+# Copyright 2026 The Chromium Authors
+# Use of this source code is governed by a BSD-style license that can be
+# found in the LICENSE file.
+
+assert(!is_android)
+
+source_set("purposes") {
+  sources = [
+    "tab_purposes.cc",
+    "tab_purposes.h",
+  ]
+
+  public_deps = [
+    "//base",
+    "//components/saved_tab_groups/public",
+  ]
+
+  deps = [
+    "//chrome/app:generated_resources",
+    "//chrome/browser/magican/automation:core",
+    "//chrome/browser/magican/common",
+    "//chrome/browser/profiles:profile",
+    "//chrome/browser/sync:factories",
+    "//chrome/browser/tab_group_sync:factories",
+    "//chrome/browser/ui/browser_window",
+    "//chrome/browser/ui/tabs:tab_strip",
+    "//chrome/common:constants",
+    "//chrome/common:magican_features",
+    "//components/sync/service",
+    "//components/tab_groups",
+    "//components/tabs:public",
+    "//content/public/browser",
+    "//ui/base",
+    "//url",
+  ]
+}

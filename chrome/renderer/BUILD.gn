@@ -263,6 +263,8 @@ static_library("renderer") {
     sources += [
       "magican_settings_bindings.cc",
       "magican_settings_bindings.h",
+      "magican_thread_bindings.cc",
+      "magican_thread_bindings.h",
     ]
   }
 

@@ -261,6 +261,60 @@ constexpr std::string_view kHelpers = R"JS(
         };
     }
 
+    function isInPrivateRegion(node) {
+        for (let current = node; current;) {
+            const element = current instanceof Element ? current : current.parentElement;
+            if (element?.closest(SENSITIVE_CONTAINER_SELECTOR)) return true;
+            // Follow composed ancestry too. A slotted control or text node can
+            // be under a private container in the shadow tree.
+            current = current.assignedSlot || current.parentNode
+                || (current instanceof ShadowRoot ? current.host : null);
+        }
+        return false;
+    }
+
+    function rangeIntersectsPrivateRegion(range) {
+        const root = range.commonAncestorContainer;
+        if (isInPrivateRegion(root) || isInPrivateRegion(range.startContainer)
+            || isInPrivateRegion(range.endContainer)) {
+            return true;
+        }
+        const selectedNodes = document.createTreeWalker(
+            root, NodeFilter.SHOW_ELEMENT | NodeFilter.SHOW_TEXT, node =>
+                range.intersectsNode(node) ? NodeFilter.FILTER_ACCEPT : NodeFilter.FILTER_REJECT);
+        for (let node = selectedNodes.nextNode(); node; node = selectedNodes.nextNode()) {
+            if ((node instanceof Element && node.matches(SENSITIVE_CONTAINER_SELECTOR))
+                || (node.assignedSlot && isInPrivateRegion(node.assignedSlot))) {
+                return true;
+            }
+        }
+        return false;
+    }
+
+    function selectionForBinding() {
+        const refused = { ok: true, secure: true, contextText: '' };
+        try {
+            const active = deepActiveElement();
+            if (isSecureElement(active) || isInPrivateRegion(active)) return refused;
+            const selection = window.getSelection();
+            const ranges = [];
+            if (selection && !selection.isCollapsed) {
+                for (let index = 0; index < selection.rangeCount; index += 1) {
+                    const range = selection.getRangeAt(index);
+                    if (rangeIntersectsPrivateRegion(range)) return refused;
+                    ranges.push(range);
+                }
+            }
+            // Read the same DOM ranges that were checked, including when the
+            // page has shadow trees with different rendered text.
+            const text = controlSelectionText(active)
+                || ranges.map(range => range.toString()).join('');
+            return { ok: true, secure: false, contextText: trimContextText(text) };
+        } catch (_) {
+            return refused;
+        }
+    }
+
     function contextualAssistContext() {
         const active = deepActiveElement();
         const secure = isSecureElement(active) || pageSelectionIsSecure();
@@ -346,9 +400,18 @@ constexpr std::string_view kHelpers = R"JS(
 }  // namespace
 
 std::u16string BuildContextualAssistScript(AssistScript which) {
-  const std::string_view call = which == AssistScript::kProbe
-                                    ? "return probeContextualAssist();\n"
-                                    : "return contextualAssistContext();\n";
+  std::string_view call;
+  switch (which) {
+    case AssistScript::kProbe:
+      call = "return probeContextualAssist();\n";
+      break;
+    case AssistScript::kContext:
+      call = "return contextualAssistContext();\n";
+      break;
+    case AssistScript::kSelection:
+      call = "return selectionForBinding();\n";
+      break;
+  }
   return base::UTF8ToUTF16(
       base::StrCat({"(() => {\n'use strict';\n", kHelpers, call, "})()"}));
 }

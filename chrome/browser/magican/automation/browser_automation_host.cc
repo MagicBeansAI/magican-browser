@@ -27,6 +27,7 @@
 #include "chrome/browser/magican/automation/user_input.h"
 #include "chrome/browser/magican/bind_ticket/bind_ticket_store.h"
 #include "chrome/browser/magican/menus/contextual_assist_control.h"
+#include "chrome/browser/magican/purposes/tab_purposes.h"
 #include "chrome/browser/magican/signals/page_signals_service.h"
 #include "chrome/browser/profiles/profile.h"
 #include "chrome/browser/profiles/profile_manager.h"
@@ -40,6 +41,7 @@
 #include "chrome/browser/ui/tabs/tab_group_model.h"
 #include "chrome/browser/ui/tabs/tab_strip_model.h"
 #include "chrome/common/chrome_switches.h"
+#include "chrome/common/magican_ui_origin.h"
 #include "components/sessions/content/session_tab_helper.h"
 #include "components/tab_groups/tab_group_color.h"
 #include "components/tab_groups/tab_group_visual_data.h"
@@ -322,6 +324,11 @@ void BrowserAutomationHost::OnControlSessionClosed(
   }
 }
 
+bool BrowserAutomationHost::OwnsTab(content::WebContents& contents) const {
+  const auto* tab = tabs::TabInterface::MaybeGetFromContents(&contents);
+  return tab && registry_.LaneOf(tab->GetHandle().raw_value()).has_value();
+}
+
 Profile* BrowserAutomationHost::GetAutomationProfile() {
   return AutomationProfile();
 }
@@ -547,6 +554,7 @@ content::WebContents* BrowserAutomationHost::OpenInNewSurface(
     if (group && place) {
       surfaces_[lane] = {place->first->GetSessionID(), group,
                          /*in_owner_window=*/true};
+      TagTaskGroup(lane);
       // The extension rechecked in-window tasks every 30 s
       // (background.js:849, :867).
       if (!recheck_timer_.IsRunning()) {
@@ -586,6 +594,7 @@ content::WebContents* BrowserAutomationHost::OpenInNewSurface(
     surface.group = GroupNewTab(lane, contents);
   }
   surfaces_[lane] = surface;
+  TagTaskGroup(lane);
   return contents;
 }
 
@@ -749,7 +758,7 @@ base::expected<TabTarget, BindRefusal> BrowserAutomationHost::BindTab(
   // its committed URL is the rewritten loopback one (contract v1 §4.6,
   // amendment 5a).
   const GURL& committed = contents->GetLastCommittedURL();
-  const GURL ui_origin(
+  const GURL ui_origin = chrome::ResolveMagicanUiOrigin(
       base::CommandLine::ForCurrentProcess()->GetSwitchValueASCII(
           switches::kMagicanUiOrigin));
   if (IsMagicianUiUrl(committed, ui_origin) ||
@@ -812,7 +821,20 @@ void BrowserAutomationHost::ReleaseLaneSurface(
   surfaces_.erase(lane);
 }
 
+void BrowserAutomationHost::TagTaskGroup(const std::string& lane) {
+  auto* window = LiveSurfaceWindow(lane);
+  if (!window || !surfaces_[lane].group) {
+    return;
+  }
+  const LaneStatus* status = registry_.observers().GetStatus(lane);
+  if (status) {
+    purposes::TagTaskGroup(*window->GetTabStripModel(), *surfaces_[lane].group,
+                           status->execution_id);
+  }
+}
+
 void BrowserAutomationHost::OnLaneStatusChanged(const LaneStatus& status) {
+  TagTaskGroup(status.lane);
   RetitleGroup(status.lane);
 }
 

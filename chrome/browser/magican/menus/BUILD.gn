@@ -29,6 +29,8 @@ source_set("menus") {
     "menu_actions.h",
     "menus_bridge.cc",
     "menus_bridge.h",
+    "thread_ask_handler.cc",
+    "thread_ask_handler.h",
     "visible_tab_capture.cc",
     "visible_tab_capture.h",
   ]
@@ -38,6 +40,7 @@ source_set("menus") {
     "//chrome/browser/magican/common",
     "//components/renderer_context_menu",
     "//content/public/browser",
+    "//ui/base/unowned_user_data",
     "//url",
   ]
 

@@ -10,6 +10,7 @@
 
 #include "base/callback_list.h"
 #include "base/memory/raw_ptr.h"
+#include "base/memory/weak_ptr.h"
 #include "chrome/browser/ui/immersive/immersive_mode_controller.h"
 #include "chrome/browser/ui/tabs/hover_tab_selector.h"
 #include "chrome/browser/ui/tabs/tab_strip_model.h"
@@ -123,6 +124,8 @@ class BrowserTabStripController : public TabStripController,
       TabStripModel* tab_strip_model,
       const TabStripModelChange& change,
       const TabStripSelectionChange& selection) override;
+  void FoldDepartedPurpose(tab_groups::TabGroupId group,
+                           tabs::TabHandle entered_tab);
   void OnTabWillBeAdded() override;
   void OnTabWillBeRemoved(tabs::TabInterface* tab, int index) override;
   void OnTabPinnedStateChanged(tabs::TabInterface* tab, int index) override;
@@ -188,6 +191,8 @@ class BrowserTabStripController : public TabStripController,
   std::unique_ptr<ImmersiveRevealedLock> immersive_reveal_lock_;
 
   base::CallbackListSubscription glass_frame_service_subscription_;
+  bool magican_tab_drag_in_progress_ = false;
+  base::WeakPtrFactory<BrowserTabStripController> weak_factory_{this};
 };
 
 #endif  // CHROME_BROWSER_UI_VIEWS_TABS_BROWSER_TAB_STRIP_CONTROLLER_H_
