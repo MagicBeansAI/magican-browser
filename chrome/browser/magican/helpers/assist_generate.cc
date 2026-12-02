@@ -134,16 +134,6 @@ std::string ValueOr(const base::DictValue& from,
                                               : fallback);
 }
 
-std::string State(const base::DictValue& probe) {
-  const auto kind =
-      ValueOr(probe, "assistState", ValueOr(probe, "contextKind", ""));
-  if (kind == "selection" || kind == "selection-field" || kind == "draft" ||
-      kind == "empty-context" || kind == "empty-no-context") {
-    return kind;
-  }
-  return "page-context";
-}
-
 std::string_view TargetKind(std::string_view state) {
   if (state == "selection" || state == "selection-field") {
     return "selected_text";
@@ -169,20 +159,29 @@ std::string SessionKey(std::string_view source) {
   return "contextual-writing:" + slug;
 }
 
-struct PreparedAction {
-  Engine engine;
-  base::DictValue action;
-};
-
-std::optional<PreparedAction> SelectAction(std::string state,
-                                           std::string action_id) {
+AssistFetch ConnectToEngine() {
   const auto origin = SelectedEngine();
   auto tag = origin ? ReadTag(*origin) : std::nullopt;
   if (!tag) {
+    return {};
+  }
+  return base::BindRepeating(&Fetch, Engine{*origin, *tag});
+}
+
+struct PreparedAction {
+  AssistFetch fetch;
+  base::DictValue action;
+};
+
+std::optional<PreparedAction> SelectAction(
+    base::OnceCallback<AssistFetch()> connect,
+    std::string state,
+    std::string action_id) {
+  auto fetch = std::move(connect).Run();
+  if (!fetch) {
     return std::nullopt;
   }
-  Engine engine{*origin, *tag};
-  auto catalog = Fetch(engine, kCatalog, std::nullopt);
+  auto catalog = fetch.Run(kCatalog, std::nullopt);
   const auto* states = catalog ? catalog->FindList("states") : nullptr;
   if (!states) {
     return std::nullopt;
@@ -201,7 +200,7 @@ std::optional<PreparedAction> SelectAction(std::string state,
       if (action && ValueOr(*action, "id", "") == action_id &&
           action->FindString("label") && action->FindString("intent") &&
           !action->FindBool("opensHud").value_or(true)) {
-        return PreparedAction{std::move(engine), action->Clone()};
+        return PreparedAction{std::move(fetch), action->Clone()};
       }
     }
     break;
@@ -232,7 +231,7 @@ std::optional<base::DictValue> Execute(PreparedAction selected,
   if (!still_current.Run()) {
     return std::nullopt;
   }
-  const std::string state = State(probe);
+  const std::string& state = *probe.FindString("state");
   const bool requires_image =
       selected.action.FindBool("requiresScreenshot").value_or(false);
   const std::string page_url = ValueOr(probe, "tabUrl", "");
@@ -292,7 +291,7 @@ std::optional<base::DictValue> Execute(PreparedAction selected,
                     .Set("degraded", false)
                     .Set("browserTabId", *probe.FindInt("tabId")));
   }
-  auto result = Fetch(selected.engine, kActions, std::move(request));
+  auto result = selected.fetch.Run(kActions, std::move(request));
   if (!result || !result->FindString("status")) {
     return std::nullopt;
   }
@@ -332,54 +331,84 @@ void SubmitForGeneration(PreparedAction action,
 
 }  // namespace
 
-void ProbeAssistForPresentation(AssistReply reply) {
-  menus::ProbeContextualAssist(
-      ProfileManager::GetLastUsedProfileIfLoaded(),
-      base::BindOnce(
-          [](AssistReply reply, menus::ControlResult result) {
-            if (result && result->FindBool("eligible").value_or(false) &&
-                CaptureTarget(*result)) {
-              std::move(reply).Run(std::move(*result));
-              return;
-            }
-            std::move(reply).Run(std::nullopt);
-          },
-          std::move(reply)));
+void TakeAssistProbeForPresentation(std::string token, AssistReply reply) {
+  std::move(reply).Run(menus::TakeContextualAssistMenuProbe(
+      ProfileManager::GetLastUsedProfileIfLoaded(), token));
 }
 
-void RunAssistGenerate(base::DictValue probe,
+void RunBrowserAssistGenerate(base::DictValue probe,
+                              std::string action_id,
+                              std::string personality,
+                              std::string prompt,
+                              AssistValidity still_current,
+                              AssistReply reply) {
+  auto* profile = ProfileManager::GetLastUsedProfileIfLoaded();
+  if (!profile) {
+    std::move(reply).Run(std::nullopt);
+    return;
+  }
+  AssistGenerateServices services{
+      base::BindOnce(&ConnectToEngine),
+      base::BindOnce(
+          [](base::WeakPtr<Profile> profile,
+             const ContextualAssistCaptureTarget& target) {
+            return profile && menus::HasCurrentContextualAssistProbe(
+                                  profile.get(), target);
+          },
+          profile->GetWeakPtr()),
+      base::BindOnce(
+          [](base::WeakPtr<Profile> profile,
+             ContextualAssistCaptureTarget target, AssistReply reply) {
+            menus::CaptureContextualAssistTab(
+                profile.get(), std::move(target),
+                base::BindOnce(
+                    [](AssistReply reply, menus::ControlResult capture) {
+                      std::move(reply).Run(
+                          capture &&
+                                  capture->FindBool("captured").value_or(false)
+                              ? std::optional<base::DictValue>(
+                                    std::move(*capture))
+                              : std::nullopt);
+                    },
+                    std::move(reply)));
+          },
+          profile->GetWeakPtr())};
+  RunAssistGenerate(std::move(services), std::move(probe), std::move(action_id),
+                    std::move(personality), std::move(prompt),
+                    std::move(still_current), std::move(reply));
+}
+
+void RunAssistGenerate(AssistGenerateServices services,
+                       base::DictValue probe,
                        std::string action_id,
                        std::string personality,
                        std::string prompt,
                        AssistValidity still_current,
                        AssistReply reply) {
-  auto* profile = ProfileManager::GetLastUsedProfileIfLoaded();
   auto target = CaptureTarget(probe);
-  if (!profile || !target || !still_current.Run()) {
+  const auto* state = probe.FindString("state");
+  if (!target || !state || !still_current.Run()) {
     std::move(reply).Run(std::nullopt);
     return;
   }
-  std::string state = State(probe);
+  auto select = base::BindOnce(&SelectAction, std::move(services.connect),
+                               *state, std::move(action_id));
   base::ThreadPool::PostTaskAndReplyWithResult(
       FROM_HERE, {base::MayBlock(), base::WithBaseSyncPrimitives()},
-      base::BindOnce(&SelectAction, std::move(state), std::move(action_id)),
+      std::move(select),
       base::BindOnce(
-          [](base::WeakPtr<Profile> profile,
+          [](AssistGenerateServices services,
              ContextualAssistCaptureTarget target, base::DictValue probe,
              std::string personality, std::string prompt,
              AssistValidity current, AssistReply reply,
              std::optional<PreparedAction> prepared) {
-            if (!profile || !prepared || !current.Run()) {
+            if (!prepared || !current.Run() ||
+                !std::move(services.is_current).Run(target)) {
               std::move(reply).Run(std::nullopt);
               return;
             }
             const bool capture =
                 prepared->action.FindBool("requiresScreenshot").value_or(false);
-            if (!capture && !menus::HasCurrentContextualAssistProbe(
-                                profile.get(), target)) {
-              std::move(reply).Run(std::nullopt);
-              return;
-            }
             auto submit = base::BindOnce(
                 &SubmitForGeneration, std::move(*prepared), std::move(probe),
                 std::move(personality), std::move(prompt), std::move(current),
@@ -388,20 +417,10 @@ void RunAssistGenerate(base::DictValue probe,
               std::move(submit).Run(std::nullopt);
               return;
             }
-            menus::CaptureContextualAssistTab(
-                profile.get(), std::move(target),
-                base::BindOnce(
-                    [](decltype(submit) submit, menus::ControlResult capture) {
-                      std::move(submit).Run(
-                          capture &&
-                                  capture->FindBool("captured").value_or(false)
-                              ? std::optional<base::DictValue>(
-                                    std::move(*capture))
-                              : std::nullopt);
-                    },
-                    std::move(submit)));
+            std::move(services.capture)
+                .Run(std::move(target), std::move(submit));
           },
-          profile->GetWeakPtr(), std::move(*target), std::move(probe),
+          std::move(services), std::move(*target), std::move(probe),
           std::move(personality), std::move(prompt), std::move(still_current),
           std::move(reply)));
 }

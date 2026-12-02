@@ -7,6 +7,7 @@
 
 #include <optional>
 #include <string>
+#include <string_view>
 
 #include "base/functional/callback.h"
 #include "base/types/expected.h"
@@ -14,6 +15,10 @@
 #include "chrome/browser/magican/common/contextual_assist_target.h"
 
 class Profile;
+
+namespace content {
+class RenderFrameHost;
+}
 
 // The two contextual-assist methods Magician calls on its browser.sock
 // control connection (contract v1, out/contract-browser-sock-v1-draft-
@@ -33,14 +38,23 @@ using ControlResultCallback = base::OnceCallback<void(ControlResult)>;
 // (contextual_assist_background.js:83-135). UI thread.
 void ProbeContextualAssist(Profile* profile, ControlResultCallback callback);
 
-// Captures the verified foreground document. An absent target requests the
-// current active tab; an explicit target never falls back to a different tab.
-// UI thread.
+// Records the clicked document and the browser-produced menu context while
+// the browser has strict focus. The host open may redeem the token once.
+// Both calls are on the browser UI sequence.
+std::optional<std::string> PrepareContextualAssistMenuProbe(
+    content::RenderFrameHost& frame,
+    const base::DictValue& menu_context);
+std::optional<base::DictValue> TakeContextualAssistMenuProbe(
+    Profile* profile,
+    std::string_view token);
+
 // Recheck the same Gap 7 admission for a writing action that needs only text.
 bool HasCurrentContextualAssistProbe(
     Profile* profile,
     const ContextualAssistCaptureTarget& requested);
 
+// Captures the verified foreground tab. An explicit target never falls back
+// to a different tab. UI thread.
 void CaptureContextualAssistTab(
     Profile* profile,
     std::optional<ContextualAssistCaptureTarget> target,

@@ -28,6 +28,7 @@
 #include "chrome/browser/ui/browser_window/public/browser_window_interface_iterator.h"
 #include "components/sessions/content/session_tab_helper.h"
 #include "components/tabs/public/tab_interface.h"
+#include "content/public/browser/frame_tree_node_id.h"
 #include "content/public/browser/navigation_handle.h"
 #include "content/public/browser/render_frame_host.h"
 #include "content/public/browser/visibility.h"
@@ -106,11 +107,15 @@ class ForegroundDocument final : public base::RefCounted<ForegroundDocument>,
   ForegroundDocument(tabs::TabInterface& tab,
                      BrowserWindowInterface& window,
                      content::WebContents& contents,
-                     content::RenderFrameHost& frame)
+                     content::RenderFrameHost& frame,
+                     content::RenderFrameHost& context_frame)
       : WebContentsObserver(&contents),
         window_(window.GetWeakPtr()),
         document_(frame.GetWeakDocumentPtr()),
         navigation_id_(frame.GetNavigationId()),
+        context_document_(context_frame.GetWeakDocumentPtr()),
+        context_frame_id_(context_frame.GetFrameTreeNodeId()),
+        context_navigation_id_(context_frame.GetNavigationId()),
         snapshot_(Snapshot(contents, frame)),
         window_inactive_subscription_(window.RegisterDidBecomeInactive(
             base::BindRepeating(&ForegroundDocument::OnWindowInactive,
@@ -172,9 +177,12 @@ class ForegroundDocument final : public base::RefCounted<ForegroundDocument>,
       return kNoActiveTab;
     }
     auto* frame = document_.AsRenderFrameHostIfValid();
+    auto* context = context_document_.AsRenderFrameHostIfValid();
     auto* active_tab = window_->GetActiveTabInterface();
     if (tab_changed_ || !frame || !web_contents() || !frame->IsActive() ||
-        !frame->IsRenderFrameLive() ||
+        !frame->IsRenderFrameLive() || !context || !context->IsActive() ||
+        !context->IsRenderFrameLive() ||
+        context->GetNavigationId() != context_navigation_id_ ||
         web_contents()->GetPrimaryMainFrame() != frame ||
         frame->GetNavigationId() != navigation_id_ ||
         frame->GetLastCommittedURL() != snapshot_.url || !active_tab ||
@@ -215,7 +223,9 @@ class ForegroundDocument final : public base::RefCounted<ForegroundDocument>,
   }
 
   void DidFinishNavigation(content::NavigationHandle* navigation) override {
-    if (navigation->IsInPrimaryMainFrame() && navigation->HasCommitted()) {
+    if (navigation->HasCommitted() &&
+        (navigation->IsInPrimaryMainFrame() ||
+         navigation->GetFrameTreeNodeId() == context_frame_id_)) {
       InvalidateTab();
     }
   }
@@ -235,6 +245,9 @@ class ForegroundDocument final : public base::RefCounted<ForegroundDocument>,
   const base::WeakPtr<BrowserWindowInterface> window_;
   const content::WeakDocumentPtr document_;
   const int64_t navigation_id_;
+  const content::WeakDocumentPtr context_document_;
+  const content::FrameTreeNodeId context_frame_id_;
+  const int64_t context_navigation_id_;
   TabSnapshot snapshot_;
   const scoped_refptr<VisibleTabCaptureCancellation> cancellation_ =
       base::MakeRefCounted<VisibleTabCaptureCancellation>();
@@ -257,7 +270,8 @@ scoped_refptr<ForegroundDocument>& LastEligibleProbe() {
 }
 
 base::expected<scoped_refptr<ForegroundDocument>, std::string_view>
-PinForegroundDocument(tabs::TabInterface* tab) {
+PinForegroundDocument(tabs::TabInterface* tab,
+                      content::RenderFrameHost* context_frame = nullptr) {
   auto* window = tab ? tab->GetBrowserWindowInterface() : nullptr;
   if (!window || !HasPlatformCaptureFocus(*window)) {
     return base::unexpected(kNoActiveTab);
@@ -268,8 +282,14 @@ PinForegroundDocument(tabs::TabInterface* tab) {
       !frame->IsRenderFrameLive()) {
     return base::unexpected(kTargetChanged);
   }
-  return base::MakeRefCounted<ForegroundDocument>(*tab, *window, *contents,
-                                                  *frame);
+  if (context_frame &&
+      (content::WebContents::FromRenderFrameHost(context_frame) != contents ||
+       !context_frame->IsActive() || !context_frame->IsRenderFrameLive())) {
+    return base::unexpected(kTargetChanged);
+  }
+  return base::MakeRefCounted<ForegroundDocument>(
+      *tab, *window, *contents, *frame,
+      context_frame ? *context_frame : *frame);
 }
 
 bool MatchesTarget(const ContextualAssistCaptureTarget& target,
@@ -278,6 +298,39 @@ bool MatchesTarget(const ContextualAssistCaptureTarget& target,
          target.document_id == actual.document_id &&
          target.document_origin == actual.document_origin &&
          target.browser == actual.browser;
+}
+
+// Native menu admissions have their own slot. A background browser.sock
+// probe does not replace the document of an open helper presentation.
+struct PendingMenuProbe {
+  scoped_refptr<ForegroundDocument> target;
+  base::DictValue probe;
+  std::string token;
+  base::TimeTicks expires;
+};
+
+std::optional<PendingMenuProbe>& PendingMenuAdmission() {
+  static base::NoDestructor<std::optional<PendingMenuProbe>> pending;
+  return *pending;
+}
+
+scoped_refptr<ForegroundDocument>& LastMenuProbe() {
+  static base::NoDestructor<scoped_refptr<ForegroundDocument>> last_probe;
+  return *last_probe;
+}
+
+scoped_refptr<ForegroundDocument> FindProbe(
+    const Profile* profile,
+    const ContextualAssistCaptureTarget& requested) {
+  auto target = LastMenuProbe();
+  if (!target || !MatchesTarget(requested, target->snapshot().identity)) {
+    target = LastEligibleProbe();
+  }
+  if (!target || !target->IsForProfile(profile) ||
+      !MatchesTarget(requested, target->snapshot().identity)) {
+    return nullptr;
+  }
+  return target;
 }
 
 // `x || null`.
@@ -431,22 +484,87 @@ void ProbeContextualAssist(Profile* profile, ControlResultCallback callback) {
       base::BindOnce(&OnFramesProbed, std::move(callback), std::move(*target)));
 }
 
+std::optional<std::string> PrepareContextualAssistMenuProbe(
+    content::RenderFrameHost& frame,
+    const base::DictValue& menu_context) {
+  auto& pending = PendingMenuAdmission();
+  pending.reset();
+  auto* contents = content::WebContents::FromRenderFrameHost(&frame);
+  if (!contents || !IsScriptableFrame(frame)) {
+    return std::nullopt;
+  }
+  auto target = PinForegroundDocument(
+      tabs::TabInterface::MaybeGetFromContents(contents), &frame);
+  if (!target || !IsSupportedDocument((*target)->snapshot()) ||
+      IsWebstorePage((*target)->snapshot().url)) {
+    return std::nullopt;
+  }
+  const auto& tab = (*target)->snapshot();
+  const auto* state = menu_context.FindString("state");
+  if (!state || menu_context.FindInt("tabId") != tab.identity.tab_id) {
+    return std::nullopt;
+  }
+  base::DictValue probe;
+  probe.Set("tabId", tab.identity.tab_id);
+  probe.Set("tabUrl", tab.url.spec());
+  probe.Set("tabTitle", tab.title);
+  probe.Set("frameUrl", frame.GetLastCommittedURL().spec());
+  probe.Set("state", *state);
+  if (const auto* text = menu_context.FindString("contextText")) {
+    probe.Set("contextText", *text);
+  }
+  std::string token = base::UnguessableToken::Create().ToString();
+  constexpr auto kMenuProbeLifetime = base::Seconds(20);
+  pending.emplace(
+      PendingMenuProbe{std::move(*target), std::move(probe), token,
+                       base::TimeTicks::Now() + kMenuProbeLifetime});
+  base::SequencedTaskRunner::GetCurrentDefault()->PostDelayedTask(
+      FROM_HERE,
+      base::BindOnce(
+          [](std::string token) {
+            auto& pending = PendingMenuAdmission();
+            if (pending && pending->token == token) {
+              pending.reset();
+            }
+          },
+          token),
+      kMenuProbeLifetime);
+  return token;
+}
+
+std::optional<base::DictValue> TakeContextualAssistMenuProbe(
+    Profile* profile,
+    std::string_view token) {
+  auto& pending = PendingMenuAdmission();
+  if (!pending || pending->token != token) {
+    return std::nullopt;
+  }
+  auto request = std::move(*pending);
+  pending.reset();
+  if (base::TimeTicks::Now() >= request.expires ||
+      !request.target->IsForProfile(profile) ||
+      !request.target->FailureReason().empty()) {
+    return std::nullopt;
+  }
+  request.target->SealProbe(nullptr);
+  SetCaptureIdentityFields(request.probe, request.target->snapshot());
+  LastMenuProbe() = std::move(request.target);
+  return std::move(request.probe);
+}
+
 bool HasCurrentContextualAssistProbe(
     Profile* profile,
     const ContextualAssistCaptureTarget& requested) {
-  auto target = LastEligibleProbe();
-  return target && target->IsForProfile(profile) &&
-         MatchesTarget(requested, target->snapshot().identity) &&
-         target->FailureReason().empty();
+  auto target = FindProbe(profile, requested);
+  return target && target->FailureReason().empty();
 }
 
 void CaptureContextualAssistTab(
     Profile* profile,
     std::optional<ContextualAssistCaptureTarget> requested,
     ControlResultCallback callback) {
-  auto target = LastEligibleProbe();
-  if (!target || !target->IsForProfile(profile) || !requested ||
-      !MatchesTarget(*requested, target->snapshot().identity)) {
+  auto target = requested ? FindProbe(profile, *requested) : nullptr;
+  if (!target) {
     Answer(std::move(callback), Refusal("captured", kTargetChanged));
     return;
   }

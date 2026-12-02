@@ -364,6 +364,13 @@ bool DispatchDesktopHelperRoute(std::string_view method,
     return false;
   }
 
+  std::string browser_probe_token;
+  if (command == "desktop.assist_open") {
+    if (const auto* token = body.FindString("browserAssistProbe")) {
+      browser_probe_token = *token;
+    }
+    body.Remove("browserAssistProbe");
+  }
   base::DictValue params;
   params.Set("body", std::move(body));
   params.Set("lease", queue->SurfaceLease(command == "desktop.assist_open"));
@@ -376,29 +383,12 @@ bool DispatchDesktopHelperRoute(std::string_view method,
       return content::GetUIThreadTaskRunner({})->PostTask(
           FROM_HERE,
           base::BindOnce(
-              &ProbeAssistForPresentation,
+              &TakeAssistProbeForPresentation, std::move(browser_probe_token),
               base::BindOnce(
                   [](scoped_refptr<DesktopDutyQueue> queue,
                      std::string presentation, base::DictValue params,
                      DesktopRouteCallback reply, base::TimeTicks deadline,
                      std::optional<base::DictValue> probe) {
-                    const auto* body = params.FindDict("body");
-                    const auto expected_tab =
-                        body ? body->FindInt("tabId") : std::nullopt;
-                    const auto* expected_url =
-                        body ? body->FindString("url") : nullptr;
-                    if (probe &&
-                        (!expected_tab ||
-                         expected_tab != probe->FindInt("tabId") ||
-                         (expected_url &&
-                          (!probe->FindString("tabUrl") ||
-                           *probe->FindString("tabUrl") != *expected_url)))) {
-                      probe.reset();
-                    }
-                    if (probe && body && body->FindString("state") &&
-                        *body->FindString("state") == "page-context") {
-                      probe->Set("assistState", "page-context");
-                    }
                     if (base::TimeTicks::Now() >= deadline ||
                         !queue->InstallAssistProbe(presentation,
                                                    std::move(probe))) {

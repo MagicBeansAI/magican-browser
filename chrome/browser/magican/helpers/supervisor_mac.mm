@@ -164,7 +164,8 @@ void DispatchEvent(const Message& message,
     return;
   }
   if (message.name == kAssistGenerate || message.name == kAssistDismiss) {
-    DispatchDesktopAssistEvent(message, base::BindOnce(&RunAssistGenerate));
+    DispatchDesktopAssistEvent(message,
+                               base::BindOnce(&RunBrowserAssistGenerate));
     return;
   }
   if (message.name == "desktop.shell.request") {

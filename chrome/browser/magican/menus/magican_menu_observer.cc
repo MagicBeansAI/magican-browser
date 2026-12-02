@@ -81,6 +81,11 @@ void MagicanMenuObserver::InitMenu(const content::ContextMenuParams& params) {
   if (!ask && !ask_page && !notes) {
     return;
   }
+  if (ask || ask_page) {
+    if (auto* frame = proxy_->GetRenderFrameHost()) {
+      ask_document_ = frame->GetWeakDocumentPtr();
+    }
+  }
   // Extension items start after a separator too.
   proxy_->AddSeparator();
   if (ask) {
@@ -123,17 +128,16 @@ void MagicanMenuObserver::ExecuteCommand(int command_id) {
   click.frame_url = params_->frame_url;
   FillTabFields(proxy_->GetWebContents(), click);
 
+  // The frame the menu opened in (the extension's info.frameId).
+  auto* frame = ask_document_.AsRenderFrameHostIfValid();
+  const auto frame_id =
+      frame ? frame->GetGlobalId() : content::GlobalRenderFrameHostId();
   switch (command_id) {
-    case IDC_CONTENT_CONTEXT_MAGICAN_ASK: {
-      // The frame the menu opened in (the extension's info.frameId).
-      content::RenderFrameHost* frame = proxy_->GetRenderFrameHost();
-      RunAskFromMenu(std::move(click), frame
-                                           ? frame->GetGlobalId()
-                                           : content::GlobalRenderFrameHostId());
+    case IDC_CONTENT_CONTEXT_MAGICAN_ASK:
+      RunAskFromMenu(std::move(click), frame_id);
       return;
-    }
     case IDC_CONTENT_CONTEXT_MAGICAN_ASK_PAGE:
-      RunAskAboutPage(std::move(click));
+      RunAskAboutPage(std::move(click), frame_id);
       return;
     case IDC_CONTENT_CONTEXT_MAGICAN_SAVE_TO_NOTES:
       RunSaveSelectionToNotes(std::move(click));

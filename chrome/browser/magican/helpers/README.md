@@ -107,13 +107,20 @@ keyboard focus for text entry. Verify that leaving the field or closing the
 panel returns keyboard focus.
 
 The signed Assist surface sends the selected Generate action over the helper
-channel. The browser retains a foreground probe for the menu's tab and
-rechecks it at Generate. The selected engine's contextual-writing catalog
-decides which actions require a screenshot. Those actions capture through Gap
-7 using the retained document identity. The browser uses the current engine
-session to send the writing request and returns its result to the same
-presentation. Closing the menu or disconnecting the helper invalidates the
-presentation.
+channel. The browser's context menu pins the foreground tab and the clicked
+frame before it opens the helper. The host open redeems a one-time browser
+token and attaches the verified menu state and selected or field text to the
+helper presentation. Ask Magican about this page can pin a document without
+selection or a focused field. Generate rechecks the pinned document and uses
+the selected engine's catalog to decide whether to capture a screenshot
+through Gap 7. The browser submits the writing request with the current
+engine session and returns its result to the same presentation. Closing the
+menu or disconnecting the helper invalidates the presentation.
+
+At the signed checkpoint, rewrite a selection in a child frame, shorten text
+in a field, and summarize a page with nothing selected. Confirm that
+navigating the clicked frame or switching to an unrelated app before
+Generate refuses the request.
 
 ## Draw and HUD capture checkpoint
 

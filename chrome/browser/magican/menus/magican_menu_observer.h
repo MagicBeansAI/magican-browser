@@ -10,6 +10,7 @@
 #include "base/memory/raw_ptr.h"
 #include "components/renderer_context_menu/render_view_context_menu_observer.h"
 #include "content/public/browser/context_menu_params.h"
+#include "content/public/browser/weak_document_ptr.h"
 
 class RenderViewContextMenuProxy;
 
@@ -46,6 +47,7 @@ class MagicanMenuObserver : public RenderViewContextMenuObserver {
   // Copied in InitMenu (copy construction only: ContextMenuParams declares
   // no copy assignment).
   std::optional<content::ContextMenuParams> params_;
+  content::WeakDocumentPtr ask_document_;
 };
 
 }  // namespace magican::menus

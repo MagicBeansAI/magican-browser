@@ -51,7 +51,8 @@ constexpr net::NetworkTrafficAnnotationTag kTrafficAnnotation =
             "the page context menu."
           data:
             "The page URL and title, the frame URL, the tab and window ids, "
-            "the window centre, and for 'Magican' the selected text or the "
+            "the window centre, a one-time browser probe token on macOS, and "
+            "for 'Magican' the selected text or the "
             "focused field's text (never a password or other secure field)."
           destination: LOCAL
           internal {

@@ -4,6 +4,7 @@
 
 #include "chrome/browser/magican/menus/menu_actions.h"
 
+#include <cstdint>
 #include <optional>
 #include <utility>
 
@@ -12,10 +13,13 @@
 #include "base/time/time.h"
 #include "base/uuid.h"
 #include "base/values.h"
+#include "build/build_config.h"
+#include "chrome/browser/magican/menus/contextual_assist_control.h"
 #include "chrome/browser/magican/menus/contextual_assist_dom.h"
 #include "chrome/browser/magican/menus/host_gateway_client.h"
 #include "chrome/browser/magican/menus/menus_bridge.h"
 #include "content/public/browser/render_frame_host.h"
+#include "content/public/browser/weak_document_ptr.h"
 
 namespace magican::menus {
 
@@ -26,13 +30,30 @@ namespace {
 // generous; past it the frame counts as unverified.
 constexpr base::TimeDelta kAskContextTimeout = base::Seconds(2);
 
-void OnAskContext(MenuClick click, std::optional<base::DictValue> context) {
+void PostMenuOpen(base::DictValue payload,
+                  [[maybe_unused]] content::RenderFrameHost& frame) {
+#if BUILDFLAG(IS_MAC)
+  if (auto token = PrepareContextualAssistMenuProbe(frame, payload)) {
+    payload.Set("browserAssistProbe", std::move(*token));
+  }
+#endif
+  PostContextualAssistOpen(std::move(payload));
+}
+
+void OnAskContext(MenuClick click,
+                  content::WeakDocumentPtr document,
+                  int64_t navigation_id,
+                  std::optional<base::DictValue> context) {
+  auto* frame = document.AsRenderFrameHostIfValid();
   // Fail closed: the menu's saved selection may come from a password field
   // or a region the page marked private, and only the page script can tell
   // (contextual_assist_context.js:50-56, :128-147). Without its affirmative
   // "not secure" answer (no answer in time, a frame it cannot run in, a
   // script error), nothing is sent.
-  if (!context || context->FindBool("secure") != false) {
+  if (!frame || frame->GetNavigationId() != navigation_id ||
+      (!click.frame_url.is_empty() &&
+       click.frame_url != frame->GetLastCommittedURL()) ||
+      !context || context->FindBool("secure") != false) {
     LOG(WARNING) << "magican menus: could not confirm the field is not "
                     "secure, so Ask sent nothing";
     return;
@@ -43,7 +64,7 @@ void OnAskContext(MenuClick click, std::optional<base::DictValue> context) {
     // without posting (contextual_assist_menu.js:122-124, :129).
     return;
   }
-  PostContextualAssistOpen(std::move(*payload));
+  PostMenuOpen(std::move(*payload), *frame);
 }
 
 }  // namespace
@@ -52,19 +73,28 @@ void RunAskFromMenu(MenuClick click, content::GlobalRenderFrameHostId frame) {
   content::RenderFrameHost* host = content::RenderFrameHost::FromID(frame);
   // Only the automation profile's pages are read, as only its pages had the
   // extension's content script.
-  if (!host || !IsAutomationProfile(host->GetBrowserContext())) {
+  if (!host || !IsAutomationProfile(host->GetBrowserContext()) ||
+      (!click.frame_url.is_empty() &&
+       click.frame_url != host->GetLastCommittedURL())) {
     return;
   }
-  RunAssistScriptInFrame(host, AssistScript::kContext, kAskContextTimeout,
-                         base::BindOnce(&OnAskContext, std::move(click)));
+  RunAssistScriptInFrame(
+      host, AssistScript::kContext, kAskContextTimeout,
+      base::BindOnce(&OnAskContext, std::move(click),
+                     host->GetWeakDocumentPtr(), host->GetNavigationId()));
 }
 
-void RunAskAboutPage(MenuClick click) {
+void RunAskAboutPage(MenuClick click, content::GlobalRenderFrameHostId id) {
+  auto* frame = content::RenderFrameHost::FromID(id);
+  if (!frame || !IsAutomationProfile(frame->GetBrowserContext()) ||
+      click.frame_url != frame->GetLastCommittedURL()) {
+    return;
+  }
   std::optional<base::DictValue> payload = BuildAskPagePayload(click);
   if (!payload) {
     return;
   }
-  PostContextualAssistOpen(std::move(*payload));
+  PostMenuOpen(std::move(*payload), *frame);
 }
 
 void RunSaveSelectionToNotes(MenuClick click) {
