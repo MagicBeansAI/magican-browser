@@ -232,19 +232,13 @@ bool FromPrimaryPage(content::WebContents* contents,
 constexpr int kOwnWindowWidth = 1280;
 constexpr int kOwnWindowHeight = 800;
 
-// kGroupColorNames' order, the extension's (automation_surface.js:23).
+// kGroupColorNames' order: only colours clear of the driver hues.
 // A std::array: it is indexed at run time (unsafe-buffers,
 // docs/unsafe_buffers.md).
 constexpr auto kGroupColors = std::to_array<tab_groups::TabGroupColorId>({
-    tab_groups::TabGroupColorId::kBlue,
-    tab_groups::TabGroupColorId::kRed,
-    tab_groups::TabGroupColorId::kYellow,
-    tab_groups::TabGroupColorId::kGreen,
-    tab_groups::TabGroupColorId::kPink,
-    tab_groups::TabGroupColorId::kPurple,
-    tab_groups::TabGroupColorId::kCyan,
-    tab_groups::TabGroupColorId::kOrange,
     tab_groups::TabGroupColorId::kGrey,
+    tab_groups::TabGroupColorId::kCyan,
+    tab_groups::TabGroupColorId::kPink,
 });
 static_assert(kGroupColors.size() == kGroupColorNames.size());
 

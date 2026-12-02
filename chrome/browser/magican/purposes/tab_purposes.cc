@@ -26,6 +26,7 @@
 #include "chrome/grit/generated_resources.h"
 #include "components/saved_tab_groups/public/tab_group_sync_service.h"
 #include "components/sync/service/sync_service.h"
+#include "components/tab_groups/tab_group_color.h"
 #include "components/tab_groups/tab_group_visual_data.h"
 #include "components/tabs/public/tab_group.h"
 #include "components/tabs/public/tab_interface.h"
@@ -157,15 +158,20 @@ bool IsLooseTabEligible(tabs::TabInterface& tab) {
 bool AssignPurposeToTab(tabs::TabInterface& tab,
                         int64_t navigation_id,
                         const TabGroupPurpose& purpose) {
+  // Purpose groups never take Chromium's next colour: driver hues are
+  // reserved in the frame, so only grey, cyan and pink are used.
   int title_id = IDS_MAGICAN_PURPOSE_TASK;
+  tab_groups::TabGroupColorId color = tab_groups::TabGroupColorId::kGrey;
   switch (purpose.kind) {
     case TabGroupPurposeKind::kThread:
       title_id = IDS_MAGICAN_PURPOSE_THREAD;
+      color = tab_groups::TabGroupColorId::kCyan;
       break;
     case TabGroupPurposeKind::kTask:
       break;
     case TabGroupPurposeKind::kLesson:
       title_id = IDS_MAGICAN_PURPOSE_LESSON;
+      color = tab_groups::TabGroupColorId::kPink;
       break;
     case TabGroupPurposeKind::kLoose:
       return false;
@@ -212,9 +218,11 @@ bool AssignPurposeToTab(tabs::TabInterface& tab,
     }
     return false;
   }
-  auto visuals = *strip->group_model()->GetTabGroup(group)->visual_data();
-  visuals.SetTitle(l10n_util::GetStringUTF16(title_id));
-  strip->ChangeTabGroupVisuals(group, std::move(visuals));
+  const bool collapsed =
+      strip->group_model()->GetTabGroup(group)->visual_data()->is_collapsed();
+  strip->ChangeTabGroupVisuals(
+      group, tab_groups::TabGroupVisualData(
+                 l10n_util::GetStringUTF16(title_id), color, collapsed));
   return true;
 }
 

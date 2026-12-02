@@ -31,6 +31,8 @@
 #include "chrome/grit/generated_resources.h"
 #include "components/saved_tab_groups/public/tab_group_sync_service.h"
 #include "components/sessions/core/session_id.h"
+#include "components/tab_groups/tab_group_color.h"
+#include "components/tab_groups/tab_group_visual_data.h"
 #include "components/tabs/public/tab_group.h"
 #include "components/tabs/public/tab_interface.h"
 #include "content/public/browser/render_frame_host.h"
@@ -144,9 +146,16 @@ void ApplyClusters(SessionID session,
     if (saved && service->SetLocalMagicanPurpose(
                      group, {tab_groups::TabGroupPurposeKind::kLoose,
                              saved->saved_guid().AsLowercaseString()})) {
-      auto visuals = *strip->group_model()->GetTabGroup(group)->visual_data();
-      visuals.SetTitle(l10n_util::GetStringUTF16(IDS_MAGICAN_PURPOSE_LOOSE));
-      strip->ChangeTabGroupVisuals(group, std::move(visuals));
+      // Grey, never Chromium's next colour: driver hues are reserved in the
+      // frame.
+      const bool collapsed = strip->group_model()
+                                 ->GetTabGroup(group)
+                                 ->visual_data()
+                                 ->is_collapsed();
+      strip->ChangeTabGroupVisuals(
+          group, tab_groups::TabGroupVisualData(
+                     l10n_util::GetStringUTF16(IDS_MAGICAN_PURPOSE_LOOSE),
+                     tab_groups::TabGroupColorId::kGrey, collapsed));
     }
   }
 }
