@@ -313,6 +313,15 @@ TEST(MagicanSetupPlan, HandoffIsTheServersSetupRoute) {
   EXPECT_EQ(SetupHandoffUrl(remote), GURL("https://engine.example/setup"));
 }
 
+// C2 review M-6: Connect's texts name no vendor for the outer gate.
+TEST(MagicanSetupPlan, ConnectTextsAreVendorNeutral) {
+  for (std::string_view text : {std::string_view(kRemoteEnrollMessage),
+                                std::string_view(kRemoteVerifiedMessage),
+                                std::string_view(kLocalConnectedMessage)}) {
+    EXPECT_EQ(text.find("Cloudflare"), std::string_view::npos) << text;
+  }
+}
+
 // The two setup pages' placements do not overlap and cover all four.
 TEST(MagicanSetupPlan, EachPageHasItsPlacements) {
   for (SetupPlacement placement : kRunPlacements) {

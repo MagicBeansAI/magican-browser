@@ -54,6 +54,20 @@ class RuntimeSetupUI : public content::WebUIController {
 
   RuntimeSetupUI(content::WebUI* web_ui, Flow flow);
   ~RuntimeSetupUI() override;
+
+ private:
+  // Connect's pairing and route choice go through the profile's
+  // EdgeService, as chrome://magican-edge does (C2 review I-1, I-2): never
+  // the lifecycle allowlist, and the page sees only GetPublicEdgeStatus,
+  // which holds no credential.
+  enum class EdgeAction { kOpenDevices, kConfirm, kCancel, kHttps, kPeer };
+
+  // "edgeStatus", no arguments: answers magicanEdgeStatus(status).
+  void HandleEdgeStatus(const base::ListValue& args);
+  // "edgeOpenDevices", "edgeConfirm", "edgeCancel", "edgeHttps",
+  // "edgePeer", no arguments, each after a click.
+  void HandleEdgeAction(EdgeAction action, const base::ListValue& args);
+  void SendEdgeStatus();
 };
 
 // chrome://magican-run: "Run Magician on this Mac".

@@ -20,6 +20,8 @@
 #include "base/task/thread_pool.h"
 #include "base/uuid.h"
 #include "chrome/browser/lifetime/application_lifetime.h"
+#include "chrome/browser/magican/edge/edge_browser.h"
+#include "chrome/browser/magican/edge/edge_service.h"
 #if defined(MAGICAN_SETUP_WITH_BAND3)
 #include "chrome/browser/magican/credential/credential_mac.h"
 #include "chrome/browser/magican/helpers/helper_permissions.h"
@@ -49,6 +51,7 @@
 #include "ui/base/window_open_disposition.h"
 #include "ui/gfx/geometry/rect.h"
 #include "url/gurl.h"
+#include "url/url_constants.h"
 
 namespace magican::setup {
 namespace {
@@ -231,6 +234,16 @@ void AddSetupSource(Profile* profile, const char* host) {
                                         "connect-src 'none';");
   source->OverrideContentSecurityPolicy(Directive::FrameSrc,
                                         "frame-src 'none';");
+}
+
+// The Connect page's primary main frame, on its own URL.
+content::RenderFrameHost* ConnectFrame(content::WebUI* web_ui) {
+  auto* frame = web_ui->GetWebContents()->GetPrimaryMainFrame();
+  return frame && frame == web_ui->GetRenderFrameHost() &&
+                 frame->GetLastCommittedURL().GetWithoutRef() ==
+                     GURL(kConnectSetupUrl)
+             ? frame
+             : nullptr;
 }
 
 // finish_setup's hand-off (LifecycleMessageHandler::OpenHandoff): the
@@ -490,10 +503,82 @@ RuntimeSetupUI::RuntimeSetupUI(content::WebUI* web_ui, Flow flow)
         std::make_unique<runtime::LifecycleMessageHandler>(
             GURL(kConnectSetupUrl), runtime::kConnectPageCommands,
             runtime::kConnectPlacements, &OpenHandoffInTabs));
+    web_ui->RegisterMessageCallback(
+        "edgeStatus", base::BindRepeating(&RuntimeSetupUI::HandleEdgeStatus,
+                                          base::Unretained(this)));
+    for (const auto& [message, action] : {
+             std::pair{"edgeOpenDevices", EdgeAction::kOpenDevices},
+             std::pair{"edgeConfirm", EdgeAction::kConfirm},
+             std::pair{"edgeCancel", EdgeAction::kCancel},
+             std::pair{"edgeHttps", EdgeAction::kHttps},
+             std::pair{"edgePeer", EdgeAction::kPeer},
+         }) {
+      web_ui->RegisterMessageCallback(
+          message, base::BindRepeating(&RuntimeSetupUI::HandleEdgeAction,
+                                       base::Unretained(this), action));
+    }
   }
 }
 
 RuntimeSetupUI::~RuntimeSetupUI() = default;
+
+void RuntimeSetupUI::HandleEdgeStatus(const base::ListValue& args) {
+  if (args.empty()) {
+    SendEdgeStatus();
+  }
+}
+
+void RuntimeSetupUI::SendEdgeStatus() {
+  if (!ConnectFrame(web_ui())) {
+    return;
+  }
+  auto* profile = LocalProfile(web_ui()->GetWebContents()->GetBrowserContext());
+  if (profile) {
+    // Origin, flags and a fixed message: no ticket, token or header value.
+    web_ui()->CallJavascriptFunctionUnsafe("magicanEdgeStatus",
+                                           edge::GetPublicEdgeStatus(*profile));
+  }
+}
+
+void RuntimeSetupUI::HandleEdgeAction(EdgeAction action,
+                                      const base::ListValue& args) {
+  auto* frame = ConnectFrame(web_ui());
+  if (!args.empty() || !frame || !frame->ConsumeTransientUserActivation()) {
+    return;
+  }
+  auto* profile = LocalProfile(web_ui()->GetWebContents()->GetBrowserContext());
+  edge::EdgeService* service =
+      profile ? edge::GetEdgeSettingsService(*profile) : nullptr;
+  if (!service) {
+    SendEdgeStatus();
+    return;
+  }
+  switch (action) {
+    case EdgeAction::kOpenDevices:
+      // The server's own Devices page, in a normal tab: the user signs in
+      // there and opens the one-time magican://connect link, which the
+      // browser routes to EdgeService (RouteEdgeEnrollmentFromPage). The
+      // link never passes through this page.
+      if (const GURL url = service->GetEnrollmentSettingsUrl();
+          url.is_valid() && url.SchemeIs(url::kHttpsScheme)) {
+        OpenHandoffInTabs(web_ui()->GetWebContents(), url);
+      }
+      break;
+    case EdgeAction::kConfirm:
+      service->ConfirmEnrollment();
+      break;
+    case EdgeAction::kCancel:
+      service->CancelEnrollment();
+      break;
+    case EdgeAction::kHttps:
+      service->SelectHttpsTransport();
+      break;
+    case EdgeAction::kPeer:
+      service->SelectIrohTransport();
+      break;
+  }
+  SendEdgeStatus();
+}
 
 RunSetupUI::RunSetupUI(content::WebUI* web_ui)
     : RuntimeSetupUI(web_ui, Flow::kRun) {}

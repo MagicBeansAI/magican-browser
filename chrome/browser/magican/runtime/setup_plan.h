@@ -222,9 +222,11 @@ inline constexpr char kNativeReviewMessage[] =
     "Review the native backend installation.";
 inline constexpr char kLocalConnectedMessage[] =
     "Connected to the local Magician backend.";
+// Vendor-neutral since P4-setup-split (C2 review M-6): the outer gate may be
+// any access proxy, and pairing goes through EdgeService.
 inline constexpr char kRemoteEnrollMessage[] =
-    "Server reached through Cloudflare Access. Enroll this desktop from the "
-    "authenticated server page, then sign in.";
+    "This server is behind an access gate. Pair this Mac from the server's "
+    "Devices page, then sign in.";
 inline constexpr char kRemoteVerifiedMessage[] =
     "Server verified. Sign in, then enroll Desktop Edge from Devices.";
 
