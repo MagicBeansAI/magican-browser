@@ -19,6 +19,7 @@
 #include "base/path_service.h"
 #include "base/strings/stringprintf.h"
 #include "base/task/single_thread_task_runner.h"
+#include "base/test/scoped_command_line.h"
 #include "base/test/scoped_feature_list.h"
 #include "base/test/scoped_mock_time_message_loop_task_runner.h"
 #include "base/test/simple_test_tick_clock.h"
@@ -90,6 +91,11 @@
 #include "ui/base/base_window.h"
 #include "url/origin.h"
 
+#if !BUILDFLAG(IS_ANDROID)
+#include "chrome/browser/magican/wheel/foreign_devtools_state.h"
+#include "chrome/common/magican_features.h"
+#endif
+
 #if BUILDFLAG(ENABLE_GUEST_VIEW)
 #include "base/memory/ref_counted_memory.h"
 #include "chrome/browser/extensions/tab_helper.h"
@@ -125,6 +131,7 @@
 #endif
 
 #if BUILDFLAG(ENABLE_PDF)
+#include "base/test/scoped_command_line.h"
 #include "base/test/scoped_feature_list.h"
 #include "base/test/with_feature_override.h"
 #include "chrome/browser/pdf/pdf_extension_test_util.h"
@@ -350,6 +357,62 @@ testing::AssertionResult DebuggerApiTest::RunAttachFunctionOnTarget(
   }
   return testing::AssertionSuccess();
 }
+
+#if !BUILDFLAG(IS_ANDROID)
+class MagicanDebuggerApiTest : public DebuggerApiTest {
+ public:
+  MagicanDebuggerApiTest() {
+    feature_.InitAndEnableFeature(chrome::features::kMagicanPhase3);
+  }
+
+ private:
+  base::test::ScopedFeatureList feature_;
+};
+
+IN_PROC_BROWSER_TEST_F(MagicanDebuggerApiTest, OnlyExactPinSkipsForeignMarker) {
+  auto* contents = GetActiveWebContents();
+  ASSERT_TRUE(
+      NavigateToURL(contents, embedded_test_server()->GetURL("/title1.html")));
+  const int tab_id = sessions::SessionTabHelper::IdForTab(contents).id();
+  const std::string attach_params =
+      base::StringPrintf(R"([{"tabId":%d},"1.1"])", tab_id);
+  const std::string detach_params =
+      base::StringPrintf(R"([{"tabId":%d}])", tab_id);
+
+  auto expect_marker = [&](bool expected) {
+    auto attach = base::MakeRefCounted<DebuggerAttachFunction>();
+    attach->set_extension(extension());
+    ASSERT_TRUE(
+        api_test_utils::RunFunction(attach.get(), attach_params, profile()))
+        << attach->GetError();
+    using magican::wheel::ForeignDevToolsState;
+    auto* state = ForeignDevToolsState::FromWebContents(contents);
+    EXPECT_EQ(expected, state && state->attached());
+
+    auto detach = base::MakeRefCounted<DebuggerDetachFunction>();
+    detach->set_extension(extension());
+    ASSERT_TRUE(
+        api_test_utils::RunFunction(detach.get(), detach_params, profile()));
+    EXPECT_FALSE(state && state->attached());
+  };
+
+  base::test::ScopedCommandLine scoped_command_line;
+  auto* command_line = scoped_command_line.GetProcessCommandLine();
+  command_line->RemoveSwitch(::switches::kMagicanCompanionExtensionId);
+  ASSERT_NO_FATAL_FAILURE(expect_marker(true));
+
+  command_line->AppendSwitchASCII(::switches::kMagicanCompanionExtensionId,
+                                  extension()->id());
+  ASSERT_NO_FATAL_FAILURE(expect_marker(false));
+
+  std::string different_id = extension()->id();
+  different_id.back() = different_id.back() == 'a' ? 'b' : 'a';
+  command_line->RemoveSwitch(::switches::kMagicanCompanionExtensionId);
+  command_line->AppendSwitchASCII(::switches::kMagicanCompanionExtensionId,
+                                  different_id);
+  ASSERT_NO_FATAL_FAILURE(expect_marker(true));
+}
+#endif  // !BUILDFLAG(IS_ANDROID)
 
 using PwcDebuggerApiTest = DebuggerApiTest;
 
