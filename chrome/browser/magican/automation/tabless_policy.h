@@ -116,6 +116,9 @@ class SlotPool {
   // The draining slot's wipe finished. `ok` frees it; otherwise it is
   // retired. A slot that is not draining is left alone.
   void FinishWipe(int slot, bool ok);
+  // The profile behind the partitions went away: every slot is free again
+  // (retired ones too: their partitions died with it).
+  void Reset();
 
   bool IsDraining(int slot) const;
   size_t FreeCount() const;

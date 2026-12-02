@@ -266,6 +266,9 @@ class AutomationHost {
   virtual TablessGrant GrantTablessLane(const std::string& lane);
   // The lane's run is tab-less: its createTarget opens offscreen targets.
   virtual bool IsTablessLane(const std::string& lane) const;
+  // A grant for a new visible run of a lane whose tab-less run ended or was
+  // revoked: the tab-less run's targets close and its slot drains now.
+  virtual void EndTablessLane(const std::string& lane);
   enum class TablessCreateError {
     // The lane's target cap or memory pressure: -32009.
     kCapacity,

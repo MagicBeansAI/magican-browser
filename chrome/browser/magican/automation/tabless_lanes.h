@@ -241,6 +241,9 @@ class TablessLaneStore : public content::WebContentsDelegate,
   DialogManager dialogs_;
   base::OneShotTimer memory_escalation_;
   std::optional<base::MemoryConsumerRegistration> memory_registration_;
+  // Wipe completions only: invalidated when the profile goes, so a wipe of
+  // the old profile's partition never touches a new one.
+  base::WeakPtrFactory<TablessLaneStore> wipe_weak_factory_{this};
   base::WeakPtrFactory<TablessLaneStore> weak_factory_{this};
 };
 

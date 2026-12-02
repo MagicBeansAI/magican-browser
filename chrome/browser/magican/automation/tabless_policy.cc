@@ -112,6 +112,11 @@ void SlotPool::FinishWipe(int slot, bool ok) {
   states_[slot] = ok ? State::kFree : State::kRetired;
 }
 
+void SlotPool::Reset() {
+  std::ranges::fill(states_, State::kFree);
+  lanes_.clear();
+}
+
 bool SlotPool::IsDraining(int slot) const {
   return slot >= 0 && static_cast<size_t>(slot) < states_.size() &&
          states_[slot] == State::kDraining;

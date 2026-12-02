@@ -345,6 +345,10 @@ class FakeHost : public AutomationHost {
   bool IsTablessLane(const std::string& lane) const override {
     return tabless_lanes.contains(lane);
   }
+  void EndTablessLane(const std::string& lane) override {
+    tabless_lanes.erase(lane);
+    ended_tabless_lanes.push_back(lane);
+  }
   base::expected<TabTarget, TablessCreateError> CreateTablessTarget(
       const std::string& lane,
       const std::string& url,
@@ -383,6 +387,7 @@ class FakeHost : public AutomationHost {
   bool tabless_no_capacity = false;
   bool tabless_target_cap_reached = false;
   std::set<std::string> tabless_lanes;
+  std::vector<std::string> ended_tabless_lanes;
   std::vector<gfx::Size> tabless_sizes;
   std::vector<std::pair<std::string, std::string>> promotions;
   std::vector<bool> promote_focus;
@@ -1451,6 +1456,25 @@ TEST_F(MagicanAutomationSessionTest, TablessGrantReservesThenMints) {
   EXPECT_EQ(-32602, ErrorCode(Call(R"({"id":3,"method":"Magican.grantLane",)"
                                    R"("params":{"lane":"t1",)"
                                    R"("surface":"own_window"}})")));
+}
+
+// A visible grant after the tab-less run ended starts a visible run.
+TEST_F(MagicanAutomationSessionTest, VisibleGrantAfterATablessRunEndsIt) {
+  host_.tabless_available = true;
+  CreateSession(PeerIdentity::Verified("com.magicbeans.magician"));
+  Hello("magician", "null");
+  ASSERT_TRUE(Call(R"({"id":1,"method":"Magican.grantLane","params":)"
+                   R"({"lane":"t1","surface":"tabless"}})")
+                  .FindDict("result"));
+  ASSERT_TRUE(Call(R"({"id":2,"method":"Magican.closeLane",)"
+                   R"("params":{"lane":"t1"}})")
+                  .FindDict("result"));
+  ASSERT_TRUE(Call(R"({"id":3,"method":"Magican.grantLane","params":)"
+                   R"({"lane":"t1","surface":"in_window"}})")
+                  .FindDict("result"));
+  EXPECT_EQ(std::vector<std::string>({"t1"}), host_.ended_tabless_lanes);
+  EXPECT_FALSE(host_.IsTablessLane("t1"));
+  EXPECT_EQ(SurfaceKind::kInWindow, host_.presentations["t1"].surface);
 }
 
 TEST_F(MagicanAutomationSessionTest, TablessGrantAtCapacityIs32009) {

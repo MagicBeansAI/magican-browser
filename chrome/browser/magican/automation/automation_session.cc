@@ -315,6 +315,8 @@ bool AutomationHost::IsTablessLane(const std::string&) const {
   return false;
 }
 
+void AutomationHost::EndTablessLane(const std::string&) {}
+
 base::expected<TabTarget, AutomationHost::TablessCreateError>
 AutomationHost::CreateTablessTarget(const std::string&,
                                     const std::string&,
@@ -1836,7 +1838,13 @@ void AutomationSession::GrantLane(int id, const base::DictValue& params) {
   // is minted, so a refused grant changes nothing.
   const bool wants_tabless =
       surface && surface->GetString() == tabless::kSurfaceName;
-  const bool is_tabless = host_->IsTablessLane(*lane);
+  bool is_tabless = host_->IsTablessLane(*lane);
+  if (is_tabless && !wants_tabless && !host_->registry().RunIsOpen(*lane)) {
+    // A new run of a lane whose tab-less run ended or was revoked: that run
+    // is over, and this grant does not ask for another.
+    host_->EndTablessLane(*lane);
+    is_tabless = false;
+  }
   if (wants_tabless || is_tabless) {
     if (edge_control_ || !peer_.verified || !host_->TablessAvailable()) {
       SendError(id, kErrorInvalidParams, "tab-less lanes are unavailable");

@@ -94,5 +94,17 @@ TEST(MagicanTablessSlotPoolTest, WipeOfAHeldOrFreeSlotIsIgnored) {
   EXPECT_EQ(std::nullopt, pool.Release("nobody"));
 }
 
+TEST(MagicanTablessSlotPoolTest, ResetFreesEverySlot) {
+  SlotPool pool(2);
+  ASSERT_EQ(0, pool.Reserve("a"));
+  ASSERT_EQ(1, pool.Reserve("b"));
+  pool.Release("b");
+  pool.FinishWipe(1, /*ok=*/false);
+  pool.Reset();
+  EXPECT_EQ(2u, pool.FreeCount());
+  EXPECT_EQ(std::nullopt, pool.SlotOf("a"));
+  EXPECT_EQ(0, pool.Reserve("c"));
+}
+
 }  // namespace
 }  // namespace magican::automation::tabless

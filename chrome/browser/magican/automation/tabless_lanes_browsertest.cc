@@ -81,6 +81,13 @@ class TablessLanesBrowserTest : public InProcessBrowserTest {
   content::WebContents* ContentsOf(const TabTarget& target) {
     return host_->ContentsFor(target.tab);
   }
+  content::WebContents* ContentsFor(TabKey key) {
+    return host_->ContentsFor(key);
+  }
+  void SetAttached(TabKey key, bool attached) {
+    host_->tabless_->SetAttached(key, attached);
+  }
+  size_t FreeSlots() { return host_->tabless_->pool_.FreeCount(); }
 
   base::test::ScopedFeatureList features_;
   std::unique_ptr<base::test::ScopedCommandLine> command_line_;
@@ -108,7 +115,7 @@ IN_PROC_BROWSER_TEST_F(TablessLanesBrowserTest, VisibleOnlyWhileAttached) {
   const TabTarget target = CreateTarget("/title1.html");
   content::WebContents* contents = ContentsOf(target);
   EXPECT_EQ("hidden", content::EvalJs(contents, "document.visibilityState"));
-  host_->tabless_->SetAttached(target.tab, true);
+  SetAttached(target.tab, true);
   EXPECT_TRUE(base::test::RunUntil([&] {
     return content::EvalJs(contents, "document.visibilityState")
                .ExtractString() == "visible";
@@ -117,7 +124,7 @@ IN_PROC_BROWSER_TEST_F(TablessLanesBrowserTest, VisibleOnlyWhileAttached) {
   EXPECT_EQ(true, content::EvalJs(contents,
                                   "new Promise(r => requestAnimationFrame("
                                   "() => r(true)))"));
-  host_->tabless_->SetAttached(target.tab, false);
+  SetAttached(target.tab, false);
   EXPECT_TRUE(base::test::RunUntil([&] {
     return content::EvalJs(contents, "document.visibilityState")
                .ExtractString() == "hidden";
@@ -165,7 +172,7 @@ IN_PROC_BROWSER_TEST_F(TablessLanesBrowserTest, PopupJoinsTheLaneOffscreen) {
       [&] { return host_->registry().OwnedTabs(kLane).size() == 2u; }));
   for (TabKey key : host_->registry().OwnedTabs(kLane)) {
     EXPECT_TRUE(tabless::IsTablessKey(key));
-    content::WebContents* owned = host_->ContentsFor(key);
+    content::WebContents* owned = ContentsFor(key);
     ASSERT_TRUE(owned);
     EXPECT_EQ(contents->GetPrimaryMainFrame()->GetStoragePartition(),
               owned->GetPrimaryMainFrame()->GetStoragePartition());
@@ -189,8 +196,8 @@ IN_PROC_BROWSER_TEST_F(TablessLanesBrowserTest, PromotionKeepsTheTarget) {
   EXPECT_EQ(promoted->tab, tab->GetHandle().raw_value());
   EXPECT_TRUE(host_->registry().IsOwned(kLane, promoted->tab));
   EXPECT_FALSE(host_->registry().IsOwned(kLane, target.tab));
-  EXPECT_EQ(contents, host_->ContentsFor(promoted->tab));
-  EXPECT_FALSE(host_->ContentsFor(target.tab));
+  EXPECT_EQ(contents, ContentsFor(promoted->tab));
+  EXPECT_FALSE(ContentsFor(target.tab));
   // The lane's jar stays; session restore never records it.
   EXPECT_EQ(partition, contents->GetPrimaryMainFrame()->GetStoragePartition());
   EXPECT_TRUE(IsMagicanLanePartitionContents(contents));
@@ -215,7 +222,7 @@ IN_PROC_BROWSER_TEST_F(TablessLanesBrowserTest, EndedRunWipesTheSlot) {
   }
   host_->registry().EndRun(kLane, /*keep_tabs=*/false);
   ASSERT_TRUE(base::test::RunUntil(
-      [&] { return host_->tabless_->pool_.FreeCount() == tabless::kMaxLanes; }));
+      [&] { return FreeSlots() == tabless::kMaxLanes; }));
   // The next lane gets slot 0 again, empty.
   const TabTarget next = CreateTarget("/title1.html", "next-lane");
   EXPECT_EQ("", content::EvalJs(ContentsOf(next), "document.cookie"));

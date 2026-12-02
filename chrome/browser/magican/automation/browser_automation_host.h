@@ -193,6 +193,7 @@ class BrowserAutomationHost : public AutomationHost,
   bool TablessAvailable() const override;
   TablessGrant GrantTablessLane(const std::string& lane) override;
   bool IsTablessLane(const std::string& lane) const override;
+  void EndTablessLane(const std::string& lane) override;
   base::expected<TabTarget, TablessCreateError> CreateTablessTarget(
       const std::string& lane,
       const std::string& url,

@@ -2440,6 +2440,12 @@ bool BrowserAutomationHost::IsTablessLane(const std::string& lane) const {
   return tabless_ && tabless_->IsTablessLane(lane);
 }
 
+void BrowserAutomationHost::EndTablessLane(const std::string& lane) {
+  if (tabless_) {
+    tabless_->EndLane(lane);
+  }
+}
+
 base::expected<TabTarget, AutomationHost::TablessCreateError>
 BrowserAutomationHost::CreateTablessTarget(const std::string& lane,
                                            const std::string& url,
@@ -2593,7 +2599,9 @@ void BrowserAutomationHost::OnLaneRunEnded(const std::string& lane) {
         base::BindOnce(
             [](base::WeakPtr<BrowserAutomationHost> host,
                const std::string& lane) {
-              if (host && host->tabless_) {
+              // A grant that reopened the run before this task ran keeps
+              // its slot.
+              if (host && host->tabless_ && !host->registry_.RunIsOpen(lane)) {
                 host->tabless_->EndLane(lane);
               }
             },

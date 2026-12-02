@@ -277,8 +277,9 @@ void TablessLaneStore::EndLane(const std::string& lane) {
 
 void TablessLaneStore::OnProfileWillBeDestroyed() {
   // A WebContents must not outlive its BrowserContext: destroy every target
-  // now, not on a posted task. The slots cannot be wiped any more; they are
-  // retired with the profile.
+  // now, not on a posted task. The in-memory partitions die with the
+  // profile, so nothing is wiped; a profile loaded again starts with a full
+  // pool of fresh partitions.
   std::vector<TabKey> keys;
   for (const auto& [key, entry] : entries_) {
     keys.push_back(key);
@@ -287,7 +288,14 @@ void TablessLaneStore::OnProfileWillBeDestroyed() {
   for (TabKey key : keys) {
     Destroy(key);
   }
+  profile_gone_ = false;
   lanes_.clear();
+  promoted_.clear();
+  pool_.Reset();
+  slot_users_.fill(0);
+  wiping_.fill(false);
+  // A wipe in flight belongs to the old profile's partitions.
+  wipe_weak_factory_.InvalidateWeakPtrs();
 }
 
 base::expected<TabKey, AutomationHost::TablessCreateError>
@@ -463,7 +471,7 @@ content::WebContents* TablessLaneStore::OpenURLFromTab(
   // window from the browser side is refused: script popups arrive through
   // AddNewContents, where the lane claims them.
   if (!KeyOf(source) ||
-      params.disposition != WindowOpenDisposition::CURRENT_TAB) {
+      params.disposition != WindowOpenDisposition::kCurrentTab) {
     return nullptr;
   }
   content::NavigationController::LoadURLParams load(params);
@@ -571,7 +579,7 @@ tabless::Pressure TablessLaneStore::CurrentPressure() const {
 }
 
 Profile* TablessLaneStore::GetProfile() const {
-  return profile_gone_ ? nullptr : host_->AutomationProfile();
+  return host_->AutomationProfile();
 }
 
 content::StoragePartitionConfig TablessLaneStore::ConfigFor(Profile* profile,
@@ -712,8 +720,8 @@ void TablessLaneStore::ReleaseSlotUse(int slot) {
 }
 
 void TablessLaneStore::MaybeWipe(int slot) {
-  if (shutting_down_ || wiping_[slot] || slot_users_[slot] > 0 ||
-      !pool_.IsDraining(slot)) {
+  if (shutting_down_ || profile_gone_ || wiping_[slot] ||
+      slot_users_[slot] > 0 || !pool_.IsDraining(slot)) {
     return;
   }
   WipeSlot(slot);
@@ -738,7 +746,7 @@ void TablessLaneStore::WipeSlot(int slot) {
   // the in-memory HTTP cache go with the old one).
   base::RepeatingClosure cleared = base::BarrierClosure(
       2, base::BindOnce(&TablessLaneStore::OnSlotDataCleared,
-                        weak_factory_.GetWeakPtr(), slot));
+                        wipe_weak_factory_.GetWeakPtr(), slot));
   partition->ClearData(content::StoragePartition::REMOVE_DATA_MASK_ALL,
                        /*filter_builder=*/nullptr,
                        content::StoragePartition::StorageKeyPolicyMatcherFunction(),
