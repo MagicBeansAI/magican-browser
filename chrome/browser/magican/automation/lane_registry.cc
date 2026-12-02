@@ -174,6 +174,43 @@ void LaneRegistry::DropTab(TabKey tab) {
   }
 }
 
+bool LaneRegistry::Rekey(TabKey from, TabKey to) {
+  if (from == 0 || to == 0 || from == to || LaneOf(to)) {
+    return false;
+  }
+  const std::optional<std::string> lane = LaneOf(from);
+  if (!lane) {
+    return false;
+  }
+  Lane& state = lanes_[*lane];
+  state.owned.erase(from);
+  state.owned.insert(to);
+  if (state.bound_ever.erase(from) > 0) {
+    state.bound_ever.insert(to);
+  }
+  if (state.bound == from) {
+    state.bound = to;
+  }
+  if (auto control = control_.extract(from)) {
+    control.key() = to;
+    control_.insert(std::move(control));
+  }
+  if (auto edge = popup_openers_.extract(from)) {
+    edge.key() = to;
+    popup_openers_.insert(std::move(edge));
+  }
+  for (auto& [popup, edge] : popup_openers_) {
+    if (edge.opener == from) {
+      edge.opener = to;
+    }
+  }
+  // Told once the registry is consistent again, in the order a close and a
+  // claim would tell it.
+  observers_.NotifyTabLaneChanged(from, std::nullopt);
+  observers_.NotifyTabLaneChanged(to, *lane);
+  return true;
+}
+
 bool LaneRegistry::IsOwned(const std::string& lane, TabKey tab) const {
   const Lane* state = FindLane(lane);
   return state && state->owned.contains(tab);

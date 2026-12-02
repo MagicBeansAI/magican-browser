@@ -578,5 +578,48 @@ TEST(MagicanLaneRegistryTest, ReplacedOpenerDropsTheEdgesBeneathIt) {
   EXPECT_TRUE(registry.OpenedFrom(1, 9, at_hello));
 }
 
+// Contract v1.3: a promoted tab-less target keeps its lane under the tab's
+// key, with its control, opener edges and observers told in order.
+TEST(MagicanLaneRegistryTest, RekeyMovesATablessTargetToItsTab) {
+  LaneRegistry registry;
+  registry.GrantLane("a");
+  registry.Own("a", -1);
+  ASSERT_TRUE(registry.ClaimPopup(-1, -2, "popup", "opener"));
+  registry.SetControl(-1, Control::kUser);
+  registry.AddSite(-1, "example.com");
+  RecordingStatusObserver observer;
+  registry.observers().AddStatusObserver(&observer);
+
+  EXPECT_TRUE(registry.Rekey(-1, 5));
+  EXPECT_FALSE(registry.IsOwned("a", -1));
+  EXPECT_TRUE(registry.IsOwned("a", 5));
+  EXPECT_EQ(Control::kUser, registry.GetControl(5));
+  EXPECT_EQ(std::nullopt, registry.GetControl(-1));
+  // The popup's opener edge now names the tab.
+  EXPECT_EQ(5, registry.PopupOpener(-2));
+  EXPECT_TRUE(registry.OpenedFrom(5, -2, 0));
+  // Sites belong to the lane, not the key.
+  EXPECT_EQ(std::set<std::string>({"example.com"}), registry.SitesOf("a"));
+  EXPECT_EQ(Log({"tab -1 -", "tab 5 a"}), observer.log);
+
+  // A popup keeps its own edge under its new key.
+  EXPECT_TRUE(registry.Rekey(-2, 6));
+  EXPECT_EQ(5, registry.PopupOpener(6));
+  EXPECT_TRUE(registry.PopupTargetMatches(6, "popup"));
+  registry.observers().RemoveStatusObserver(&observer);
+}
+
+TEST(MagicanLaneRegistryTest, RekeyRefusesWithoutChangingAnything) {
+  LaneRegistry registry;
+  registry.Own("a", -1);
+  registry.Own("b", 5);
+  EXPECT_FALSE(registry.Rekey(-1, 5));  // `to` is another lane's.
+  EXPECT_FALSE(registry.Rekey(-9, 6));  // Nobody owns `from`.
+  EXPECT_FALSE(registry.Rekey(-1, -1));
+  EXPECT_FALSE(registry.Rekey(-1, 0));
+  EXPECT_TRUE(registry.IsOwned("a", -1));
+  EXPECT_TRUE(registry.IsOwned("b", 5));
+}
+
 }  // namespace
 }  // namespace magician::automation

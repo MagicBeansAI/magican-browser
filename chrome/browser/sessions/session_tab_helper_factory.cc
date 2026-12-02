@@ -14,6 +14,7 @@
 #include "chrome/browser/sessions/session_service.h"
 #include "chrome/browser/sessions/session_service_factory.h"
 #include "chrome/browser/sessions/session_service_lookup.h"
+#include "chrome/browser/sessions/session_service_utils.h"
 #include "content/public/browser/web_contents.h"
 #endif
 
@@ -26,6 +27,10 @@ namespace {
 #if BUILDFLAG(ENABLE_SESSION_SERVICE)
 sessions::SessionTabHelperDelegate* GetSessionTabHelperDelegate(
     content::WebContents* web_contents) {
+  // Magican: a promoted lane tab is never recorded (session_service_utils.h).
+  if (IsMagicanLanePartitionContents(web_contents)) {
+    return nullptr;
+  }
   // With AppSessionService, we now need to know if the WebContents
   // belongs to an AppSessionService or SessionService.
   if (IsRelevantToAppSessionService(web_contents)) {

@@ -88,6 +88,14 @@ class LaneRegistry {
   // O7: the tab is gone. Ownership ends on destruction, not on detach.
   void DropTab(TabKey tab);
 
+  // Contract v1.3: the tab-less target `from` became the tab `to` (the same
+  // WebContents, promoted). Its lane keeps it under `to`: ownership, the
+  // bound mark, control and popup edges (as the popup and as the opener)
+  // move. Observers hear `from` leave, then `to` join. Returns false,
+  // changing nothing, when no lane owns `from`, `to` is already owned, or
+  // either key is 0 or they are equal.
+  bool Rekey(TabKey from, TabKey to);
+
   // O5: an empty owned set fails closed.
   bool IsOwned(const std::string& lane, TabKey tab) const;
 
