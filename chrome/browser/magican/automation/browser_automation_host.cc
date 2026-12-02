@@ -66,6 +66,7 @@
 #include "components/tabs/public/tab_interface.h"
 #include "content/public/browser/devtools_agent_host.h"
 #include "content/public/browser/document_user_data.h"
+#include "content/public/browser/navigation_controller.h"
 #include "content/public/browser/navigation_handle.h"
 #include "content/public/browser/render_frame_host.h"
 #include "content/public/browser/weak_document_ptr.h"
@@ -1364,6 +1365,19 @@ std::optional<TabTarget> BrowserAutomationHost::CreateTab(
   if (!profile) {
     return std::nullopt;
   }
+  // Contract v1.3.1: an isolated visible lane's tab opens in its own window
+  // and slot partition, or not at all.
+  if (tabless_ && tabless_->IsIsolatedLane(lane)) {
+    content::WebContents* isolated =
+        CreateIsolatedTab(lane, profile, GURL(url));
+    std::optional<TabTarget> target = TargetFor(isolated);
+    // A later contents swap of this tab must stay in the lane's jar (X1
+    // C-2): a discard replacement leaves the lane.
+    if (target) {
+      NoteLanePartitionTab(target->tab, isolated);
+    }
+    return target;
+  }
   // A task tab never takes the owner's focus, so `background` is moot
   // (actions_tabs_windows.js:92).
   content::WebContents* contents = nullptr;
@@ -2527,6 +2541,10 @@ content::WebContents* BrowserAutomationHost::ContentsFor(TabKey tab) const {
   return tab_interface ? tab_interface->GetContents() : nullptr;
 }
 
+// The session (core, no browser deps) refuses with the policy's copy.
+static_assert(std::string_view(kHeadlessNoWindowRefusal) ==
+              tabless::kNoWindowRefusal);
+
 bool BrowserAutomationHost::TablessAvailable() const {
   return tabless_ && profile_;
 }
@@ -2705,9 +2723,93 @@ void BrowserAutomationHost::OnTablessPopup(TabKey opener,
 
 void BrowserAutomationHost::OnLaneRevoked(const std::string& lane) {
   // D6: a revoked tab-less lane is reclaimed after the grace unless Magician
-  // grants it again. Visible lanes are unchanged: revoke closes no tab.
+  // grants it again. An isolated visible lane's window closes and its slot
+  // drains now (v1.3.1); the store closes its tabs on a task. Other visible
+  // lanes are unchanged: revoke closes no tab.
   if (tabless_) {
-    tabless_->StartOrphanTimer(lane);
+    tabless_->OnLaneRevoked(lane);
+  }
+}
+
+bool BrowserAutomationHost::IsolatedVisibleAvailable() const {
+  // A headless browser has no window to show the lane in (v1.3.1).
+  return TablessAvailable() && !IsHeadlessBrowser();
+}
+
+bool BrowserAutomationHost::IsHeadless() const {
+  return IsHeadlessBrowser();
+}
+
+AutomationHost::TablessGrant BrowserAutomationHost::GrantIsolatedLane(
+    const std::string& lane) {
+  if (!tabless_ || !AutomationProfile() || IsHeadlessBrowser()) {
+    return TablessGrant::kUnavailable;
+  }
+  return tabless_->GrantIsolatedLane(lane);
+}
+
+bool BrowserAutomationHost::IsIsolatedLane(const std::string& lane) const {
+  return tabless_ && tabless_->IsIsolatedLane(lane);
+}
+
+content::WebContents* BrowserAutomationHost::CreateIsolatedTab(
+    const std::string& lane,
+    Profile* profile,
+    const GURL& url) {
+  std::unique_ptr<content::WebContents> owned =
+      tabless_->CreateIsolatedContents(lane, url);
+  if (!owned) {
+    return nullptr;
+  }
+  content::WebContents* const created = owned.get();
+  // The lane's window is its own, whatever the grant's presentation says.
+  presentations_[lane].surface = SurfaceKind::kOwnWindow;
+  content::WebContents* inserted;
+  if (BrowserWindowInterface* window = LiveSurfaceWindow(lane)) {
+    NavigateParams params(window, std::move(owned));
+    params.disposition = WindowOpenDisposition::kNewBackgroundTab;
+    params.group = surfaces_[lane].group;
+    Navigate(&params);
+    inserted = params.navigated_or_inserted_contents;
+  } else {
+    // The lane's first target, or the user closed its window: a new one.
+    inserted = OpenInNewSurface(lane, profile, GURL(), std::move(owned),
+                                /*focus_tab=*/false);
+  }
+  // A contents that did not reach a tab strip was destroyed with the
+  // params; its slot use went with it.
+  if (!inserted || inserted != created ||
+      !tabs::TabInterface::MaybeGetFromContents(inserted)) {
+    return nullptr;
+  }
+  content::NavigationController::LoadURLParams load(url);
+  load.transition_type = ui::PAGE_TRANSITION_AUTO_TOPLEVEL;
+  inserted->GetController().LoadURLWithParams(load);
+  return inserted;
+}
+
+void BrowserAutomationHost::CloseTabsInPartition(
+    content::StoragePartition* partition) {
+  Profile* profile = AutomationProfile();
+  if (!partition || !profile) {
+    return;
+  }
+  // Collected first: closing a tab changes the strips being walked.
+  std::vector<tabs::TabHandle> to_close;
+  for (BrowserWindowInterface* window : GetAllBrowserWindowInterfaces()) {
+    if (window->GetProfile() != profile) {
+      continue;
+    }
+    for (tabs::TabInterface* tab : window->GetAllTabInterfaces()) {
+      if (tab && PartitionOf(tab->GetContents()) == partition) {
+        to_close.push_back(tab->GetHandle());
+      }
+    }
+  }
+  for (const tabs::TabHandle& handle : to_close) {
+    if (tabs::TabInterface* tab = handle.Get()) {
+      tab->Close();
+    }
   }
 }
 

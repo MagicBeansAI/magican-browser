@@ -266,9 +266,21 @@ class AutomationHost {
   virtual TablessGrant GrantTablessLane(const std::string& lane);
   // The lane's run is tab-less: its createTarget opens offscreen targets.
   virtual bool IsTablessLane(const std::string& lane) const;
-  // A grant for a new visible run of a lane whose tab-less run ended or was
-  // revoked: the tab-less run's targets close and its slot drains now.
+  // A grant for a new run of another kind on a lane whose tab-less or
+  // isolated visible run ended or was revoked: that run's targets close and
+  // its slot drains now.
   virtual void EndTablessLane(const std::string& lane);
+  // Isolated visible lanes (contract v1.3.1, T5 H2): a visible window of
+  // the lane's own on a partition slot from the tab-less pool. Whether this
+  // browser serves them: tab-less lanes are served and it has windows.
+  virtual bool IsolatedVisibleAvailable() const;
+  // A headless browser: no window for any lane (kNoWindowRefusal).
+  virtual bool IsHeadless() const;
+  // Reserves the lane's slot (idempotent) before the token is minted.
+  virtual TablessGrant GrantIsolatedLane(const std::string& lane);
+  // The lane's run is an isolated visible one: its createTarget opens tabs
+  // in the lane's own window and partition, never in the user's jar.
+  virtual bool IsIsolatedLane(const std::string& lane) const;
   enum class TablessCreateError {
     // The lane's target cap or memory pressure: -32009.
     kCapacity,

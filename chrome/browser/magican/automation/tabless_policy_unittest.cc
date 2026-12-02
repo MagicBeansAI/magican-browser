@@ -5,7 +5,9 @@
 #include "chrome/browser/magican/automation/tabless_policy.h"
 
 #include <map>
+#include <optional>
 #include <string>
+#include <string_view>
 
 #include "testing/gtest/include/gtest/gtest.h"
 
@@ -27,8 +29,54 @@ TEST(MagicanTablessPolicyTest, SizeDefaultsAndClamps) {
 }
 
 TEST(MagicanTablessPolicyTest, PartitionNameIsLowercaseSlot) {
-  EXPECT_EQ("slot0", PartitionName(0));
-  EXPECT_EQ("slot3", PartitionName(3));
+  EXPECT_EQ("slot0", PartitionName(0, /*isolated=*/false));
+  EXPECT_EQ("slot3", PartitionName(3, /*isolated=*/false));
+}
+
+// Contract v1.3.1: an isolated visible lane's slot has a partition of its
+// own kind, so a slot that changes kind never reuses the other's jar.
+TEST(MagicanTablessPolicyTest, IsolatedPartitionNameHasItsOwnPrefix) {
+  EXPECT_EQ("isolated0", PartitionName(0, /*isolated=*/true));
+  EXPECT_EQ("isolated3", PartitionName(3, /*isolated=*/true));
+  EXPECT_TRUE(PartitionName(2, /*isolated=*/true)
+                  .starts_with(kIsolatedPartitionPrefix));
+  EXPECT_FALSE(PartitionName(2, /*isolated=*/false)
+                   .starts_with(kIsolatedPartitionPrefix));
+}
+
+TEST(MagicanTablessPolicyTest, IsolatedGrantRefusalsAreFixedAndOrdered) {
+  IsolatedGrantRequest ok;
+  ok.surface = "own_window";
+  ok.partition = "isolated";
+  ok.available = true;
+  EXPECT_EQ(std::nullopt, IsolatedGrantRefusal(ok));
+
+  IsolatedGrantRequest request = ok;
+  request.partition = "shared";
+  request.surface = "tabless";
+  request.headless = true;
+  request.available = false;
+  // An unknown partition first: nothing else about it is read.
+  EXPECT_EQ("unknown partition", IsolatedGrantRefusal(request));
+  request.partition = "";
+  EXPECT_EQ("unknown partition", IsolatedGrantRefusal(request));
+
+  request.partition = "isolated";
+  EXPECT_EQ("partition isolated needs surface own_window",
+            IsolatedGrantRefusal(request));
+  request.surface = "";
+  EXPECT_EQ("partition isolated needs surface own_window",
+            IsolatedGrantRefusal(request));
+  request.surface = "in_window";
+  EXPECT_EQ("partition isolated needs surface own_window",
+            IsolatedGrantRefusal(request));
+
+  request.surface = "own_window";
+  EXPECT_EQ("no window on a headless browser", IsolatedGrantRefusal(request));
+  request.headless = false;
+  EXPECT_EQ("isolated lanes are unavailable", IsolatedGrantRefusal(request));
+  request.available = true;
+  EXPECT_EQ(std::nullopt, IsolatedGrantRefusal(request));
 }
 
 TEST(MagicanTablessPolicyTest, ReasonNames) {
@@ -94,6 +142,42 @@ TEST(MagicanTablessSlotPoolTest, WipeOfAHeldOrFreeSlotIsIgnored) {
   EXPECT_EQ(std::nullopt, pool.Release("nobody"));
 }
 
+// Contract v1.3.1: isolated visible lanes take slots from the same pool, so
+// tab-less and isolated lanes together never exceed it.
+TEST(MagicanTablessSlotPoolTest, IsolatedLanesShareThePool) {
+  SlotPool pool(2);
+  EXPECT_EQ(0, pool.Reserve("tabless"));
+  EXPECT_EQ(1, pool.Reserve("isolated", /*isolated=*/true));
+  EXPECT_EQ(std::nullopt, pool.Reserve("third", /*isolated=*/true));
+  EXPECT_EQ(std::nullopt, pool.Reserve("fourth"));
+  EXPECT_FALSE(pool.IsIsolated(0));
+  EXPECT_TRUE(pool.IsIsolated(1));
+  // A repeat reservation keeps the slot and its kind.
+  EXPECT_EQ(1, pool.Reserve("isolated", /*isolated=*/false));
+  EXPECT_TRUE(pool.IsIsolated(1));
+}
+
+// The kind names the partition the wipe clears, so it outlives the
+// release, and a free slot takes the kind of its next reservation.
+TEST(MagicanTablessSlotPoolTest, SlotKindHoldsUntilTheNextReservation) {
+  SlotPool pool(1);
+  ASSERT_EQ(0, pool.Reserve("a", /*isolated=*/true));
+  EXPECT_EQ(0, pool.Release("a"));
+  EXPECT_TRUE(pool.IsDraining(0));
+  EXPECT_TRUE(pool.IsIsolated(0));
+  // Released once: a second release frees nothing more.
+  EXPECT_EQ(std::nullopt, pool.Release("a"));
+  pool.FinishWipe(0, /*ok=*/true);
+  EXPECT_TRUE(pool.IsIsolated(0));
+  // A second wipe report of a free slot changes nothing.
+  pool.FinishWipe(0, /*ok=*/false);
+  EXPECT_EQ(1u, pool.FreeCount());
+  ASSERT_EQ(0, pool.Reserve("b"));
+  EXPECT_FALSE(pool.IsIsolated(0));
+  EXPECT_FALSE(pool.IsIsolated(-1));
+  EXPECT_FALSE(pool.IsIsolated(9));
+}
+
 TEST(MagicanTablessSlotPoolTest, ResetFreesEverySlot) {
   SlotPool pool(2);
   ASSERT_EQ(0, pool.Reserve("a"));
@@ -102,6 +186,7 @@ TEST(MagicanTablessSlotPoolTest, ResetFreesEverySlot) {
   pool.FinishWipe(1, /*ok=*/false);
   pool.Reset();
   EXPECT_EQ(2u, pool.FreeCount());
+  EXPECT_FALSE(pool.IsIsolated(0));
   EXPECT_EQ(std::nullopt, pool.SlotOf("a"));
   EXPECT_EQ(0, pool.Reserve("c"));
 }

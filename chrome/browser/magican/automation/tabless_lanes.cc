@@ -17,6 +17,7 @@
 #include "chrome/browser/magican/automation/browser_automation_host.h"
 #include "chrome/browser/magican/automation/lane_partition.h"
 #include "chrome/browser/profiles/profile.h"
+#include "components/sessions/content/session_tab_helper.h"
 #include "content/public/browser/devtools_agent_host.h"
 #include "content/public/browser/navigation_controller.h"
 #include "content/public/browser/navigation_handle.h"
@@ -61,13 +62,13 @@ std::optional<std::string> TargetIdOf(content::WebContents* contents) {
 
 }  // namespace
 
-// A promoted target's tab still uses its lane's slot: the slot is wiped
-// only after that tab is gone.
-class TablessLaneStore::PromotedWatcher : public content::WebContentsObserver {
+// A tab still uses its lane's slot (a promoted target's tab, or an isolated
+// visible lane's tab): the slot is wiped only after that tab is gone.
+class TablessLaneStore::SlotTabWatcher : public content::WebContentsObserver {
  public:
-  PromotedWatcher(TablessLaneStore* store,
-                  content::WebContents* contents,
-                  int slot)
+  SlotTabWatcher(TablessLaneStore* store,
+                 content::WebContents* contents,
+                 int slot)
       : content::WebContentsObserver(contents), store_(store), slot_(slot) {}
 
   int slot() const { return slot_; }
@@ -75,7 +76,7 @@ class TablessLaneStore::PromotedWatcher : public content::WebContentsObserver {
   void WebContentsDestroyed() override {
     Observe(nullptr);
     // Deletes `this`, after this call returns.
-    store_->OnPromotedGone(this);
+    store_->OnSlotTabGone(this);
   }
 
  private:
@@ -197,22 +198,40 @@ TablessLaneStore::~TablessLaneStore() {
   for (TabKey key : keys) {
     Destroy(key);
   }
-  promoted_.clear();
+  slot_tabs_.clear();
 }
 
 AutomationHost::TablessGrant TablessLaneStore::GrantLane(
     const std::string& lane) {
+  return Grant(lane, /*isolated=*/false);
+}
+
+AutomationHost::TablessGrant TablessLaneStore::GrantIsolatedLane(
+    const std::string& lane) {
+  return Grant(lane, /*isolated=*/true);
+}
+
+AutomationHost::TablessGrant TablessLaneStore::Grant(const std::string& lane,
+                                                     bool isolated) {
   if (!GetProfile()) {
     return AutomationHost::TablessGrant::kUnavailable;
   }
+  // The session ends a run of the other kind before it grants this one; a
+  // lane never holds a slot of the wrong kind.
+  if (const LaneState* existing = FindLane(lane);
+      existing && existing->isolated != isolated) {
+    return AutomationHost::TablessGrant::kUnavailable;
+  }
   if (!pool_.SlotOf(lane)) {
-    if (!tabless::AcceptsNewWork(CurrentPressure()) || !pool_.Reserve(lane)) {
+    if (!tabless::AcceptsNewWork(CurrentPressure()) ||
+        !pool_.Reserve(lane, isolated)) {
       return AutomationHost::TablessGrant::kNoCapacity;
     }
   }
   auto [it, inserted] = lanes_.try_emplace(lane);
   if (inserted) {
     it->second = std::make_unique<LaneState>();
+    it->second->isolated = isolated;
   }
   LaneState& state = *it->second;
   state.reclaimed = false;
@@ -222,7 +241,28 @@ AutomationHost::TablessGrant TablessLaneStore::GrantLane(
 }
 
 bool TablessLaneStore::IsTablessLane(const std::string& lane) const {
-  return lanes_.contains(lane);
+  const LaneState* state = FindLane(lane);
+  return state && !state->isolated;
+}
+
+bool TablessLaneStore::IsIsolatedLane(const std::string& lane) const {
+  const LaneState* state = FindLane(lane);
+  return state && state->isolated;
+}
+
+void TablessLaneStore::OnLaneRevoked(const std::string& lane) {
+  LaneState* state = FindLane(lane);
+  if (!state) {
+    return;
+  }
+  if (!state->isolated) {
+    StartOrphanTimer(lane);
+    return;
+  }
+  // Contract v1.3.1: revokeLane closes an isolated lane's window and its
+  // slot drains now. The lane stays isolated (and reclaimed), so a late
+  // createTarget is refused rather than opened in the user's jar.
+  Reclaim(lane, tabless::ReclaimReason::kOrphaned);
 }
 
 void TablessLaneStore::StartOrphanTimer(const std::string& lane) {
@@ -253,7 +293,9 @@ void TablessLaneStore::OnLaneConnectionsChanged(const std::string& lane,
   if (!state) {
     return;
   }
-  if (live > 0 || state->reclaimed) {
+  // An isolated lane's window is visible and the user may be at it: no idle
+  // reclaim (v1.3.1). Owner loss still reclaims it.
+  if (live > 0 || state->reclaimed || state->isolated) {
     state->idle.Stop();
     return;
   }
@@ -295,6 +337,9 @@ void TablessLaneStore::OnRunEnded(const std::string& lane) {
 
 void TablessLaneStore::CloseRunTargets(const std::string& lane,
                                        std::optional<int> slot) {
+  if (slot && pool_.IsIsolated(*slot)) {
+    CloseSlotTabs(*slot);
+  }
   for (TabKey key : LiveKeys()) {
     const Entry& entry = entries_.at(key);
     // A draining slot is not handed out again before its wipe, and the wipe
@@ -327,13 +372,45 @@ void TablessLaneStore::OnProfileWillBeDestroyed() {
   }
   profile_gone_ = false;
   lanes_.clear();
-  promoted_.clear();
+  slot_tabs_.clear();
   pool_.Reset();
   slot_users_.fill(0);
   wiping_.fill(false);
   promoted_slot_.fill(false);
   // A wipe in flight belongs to the old profile's partitions.
   wipe_weak_factory_.InvalidateWeakPtrs();
+}
+
+std::unique_ptr<content::WebContents> TablessLaneStore::CreateIsolatedContents(
+    const std::string& lane,
+    const GURL& url) {
+  const LaneState* state = FindLane(lane);
+  const std::optional<int> slot = pool_.SlotOf(lane);
+  Profile* profile = GetProfile();
+  if (!state || !state->isolated || state->reclaimed || !slot || !profile ||
+      !pool_.IsIsolated(*slot)) {
+    return nullptr;
+  }
+  // A fixed partition, as a tab-less target's: every navigation and every
+  // window the page opens stays in the lane's slot (content keeps it across
+  // navigations, site_instance.h). `url` only picks the first site; the
+  // host loads it once the contents is in its tab, so its tab helpers see
+  // the navigation.
+  content::WebContents::CreateParams params(
+      profile, content::SiteInstance::CreateForFixedStoragePartition(
+                   profile, url, ConfigFor(profile, *slot)));
+  std::unique_ptr<content::WebContents> contents =
+      content::WebContents::Create(params);
+  if (!contents) {
+    return nullptr;
+  }
+  // The partition domain already keeps it out of session and tab restore;
+  // the mark holds even before its first frame commits.
+  sessions::ExcludeFromSessionPersistence(contents.get());
+  ++slot_users_[*slot];
+  slot_tabs_.push_back(
+      std::make_unique<SlotTabWatcher>(this, contents.get(), *slot));
+  return contents;
 }
 
 base::expected<TabKey, AutomationHost::TablessCreateError>
@@ -475,8 +552,8 @@ std::unique_ptr<content::WebContents> TablessLaneStore::TakeForPromotion(
   // or open windows from, which the store does not see.
   promoted_slot_[slot] = true;
   // The slot use moves from the entry to the promoted tab.
-  promoted_.push_back(
-      std::make_unique<PromotedWatcher>(this, contents.get(), slot));
+  slot_tabs_.push_back(
+      std::make_unique<SlotTabWatcher>(this, contents.get(), slot));
   return contents;
 }
 
@@ -631,8 +708,11 @@ Profile* TablessLaneStore::GetProfile() const {
 
 content::StoragePartitionConfig TablessLaneStore::ConfigFor(Profile* profile,
                                                            int slot) const {
+  // v1.3.1: the slot's kind picks the partition, so an isolated visible
+  // lane and a tab-less lane never meet in one jar.
   return content::StoragePartitionConfig::Create(
-      profile, tabless::kPartitionDomain, tabless::PartitionName(slot),
+      profile, tabless::kPartitionDomain,
+      tabless::PartitionName(slot, pool_.IsIsolated(slot)),
       /*in_memory=*/true);
 }
 
@@ -712,7 +792,16 @@ void TablessLaneStore::Reclaim(const std::string& lane,
     Close(key);
   }
   if (std::optional<int> slot = pool_.Release(lane)) {
+    // v1.3.1: an isolated lane's tabs (its window) close too.
+    if (state->isolated) {
+      CloseSlotTabs(*slot);
+    }
     MaybeWipe(*slot);
+  }
+  // An isolated lane is visible: Magician revoked it, or is gone; its tabs
+  // close as tabs do, and it reports no offscreen targets.
+  if (state->isolated) {
+    return;
   }
   base::DictValue params;
   params.Set("lane", lane);
@@ -729,7 +818,9 @@ void TablessLaneStore::ReclaimForMemory() {
   }
   std::vector<std::string> idle;
   for (const auto& [lane, state] : lanes_) {
-    if (!state->reclaimed && host_->registry().LiveConnections(lane) == 0) {
+    // An isolated lane's window is visible: memory reclaim leaves it.
+    if (!state->reclaimed && !state->isolated &&
+        host_->registry().LiveConnections(lane) == 0) {
       idle.push_back(lane);
     }
   }
@@ -750,7 +841,7 @@ void TablessLaneStore::EscalateMemoryReclaim() {
   }
   std::map<std::string, size_t> targets;
   for (const auto& [lane, state] : lanes_) {
-    if (!state->reclaimed) {
+    if (!state->reclaimed && !state->isolated) {
       targets[lane] = LiveCount(lane);
     }
   }
@@ -887,19 +978,45 @@ void TablessLaneStore::OnSlotDataCleared(int slot) {
   pool_.FinishWipe(slot, /*ok=*/true);
 }
 
-void TablessLaneStore::OnPromotedGone(PromotedWatcher* watcher) {
+void TablessLaneStore::OnSlotTabGone(SlotTabWatcher* watcher) {
   const int slot = watcher->slot();
-  auto it = std::ranges::find_if(
-      promoted_, [watcher](const auto& item) { return item.get() == watcher; });
-  if (it == promoted_.end()) {
+  auto it = std::ranges::find_if(slot_tabs_, [watcher](const auto& item) {
+    return item.get() == watcher;
+  });
+  if (it == slot_tabs_.end()) {
     return;
   }
   // Called from the watcher's own WebContentsDestroyed: delete it after
   // that call returns.
   base::SingleThreadTaskRunner::GetCurrentDefault()->DeleteSoon(
       FROM_HERE, std::move(*it));
-  promoted_.erase(it);
+  slot_tabs_.erase(it);
   ReleaseSlotUse(slot);
+}
+
+void TablessLaneStore::CloseSlotTabs(int slot) {
+  // Not now: the caller may be a registry observer or a control command,
+  // and closing a tab reenters the tab strip and the host's watchers.
+  base::SingleThreadTaskRunner::GetCurrentDefault()->PostTask(
+      FROM_HERE, base::BindOnce(&TablessLaneStore::DoCloseSlotTabs,
+                                wipe_weak_factory_.GetWeakPtr(), slot));
+}
+
+void TablessLaneStore::DoCloseSlotTabs(int slot) {
+  // Only while the slot still drains: once it is free or held again, its
+  // partition may belong to a later run.
+  if (!pool_.IsDraining(slot) || !pool_.IsIsolated(slot)) {
+    return;
+  }
+  Profile* profile = GetProfile();
+  content::StoragePartition* partition =
+      profile ? profile->GetStoragePartition(ConfigFor(profile, slot),
+                                             /*can_create=*/false)
+              : nullptr;
+  if (partition) {
+    host_->CloseTabsInPartition(partition);
+  }
+  MaybeWipe(slot);
 }
 
 }  // namespace magican::automation

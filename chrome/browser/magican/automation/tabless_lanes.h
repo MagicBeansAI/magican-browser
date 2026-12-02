@@ -57,10 +57,21 @@ class TablessLaneStore : public content::WebContentsDelegate,
   // Reserves the lane's slot (idempotent), clears a reclaim, cancels its
   // orphan timer and arms its idle timer when no scoped connection is up.
   AutomationHost::TablessGrant GrantLane(const std::string& lane);
+  // Contract v1.3.1 (T5 H2): the same for an isolated visible lane, whose
+  // slot partition backs visible tabs in a window of the lane's own. No
+  // idle timer: the user may be looking at the window. kUnavailable when
+  // the lane holds a run of the other kind.
+  AutomationHost::TablessGrant GrantIsolatedLane(const std::string& lane);
   // From the first tab-less grant until the run ends. A reclaimed lane
   // stays tab-less (its createTarget is refused) until it ends or is
   // granted again.
   bool IsTablessLane(const std::string& lane) const;
+  // The same for an isolated visible lane. A reclaimed one stays isolated,
+  // so its createTarget is refused instead of opening in the user's jar.
+  bool IsIsolatedLane(const std::string& lane) const;
+  // revokeLane: a tab-less lane starts its orphan timer (D6); an isolated
+  // lane's window closes and its slot drains now (v1.3.1).
+  void OnLaneRevoked(const std::string& lane);
   // Revoke, or no Magician control connection: reclaim after
   // tabless::kOrphanGrace unless GrantLane or a control connection comes
   // first.
@@ -77,6 +88,13 @@ class TablessLaneStore : public content::WebContentsDelegate,
   // The automation profile is going away: every target is destroyed now.
   void OnProfileWillBeDestroyed();
 
+  // Isolated visible lanes (v1.3.1). A new, not yet loaded contents in the
+  // lane's slot partition, excluded from session persistence, for the host
+  // to put in the lane's window. It counts as a user of the slot until it is
+  // destroyed. Null when the lane is not a live isolated lane.
+  std::unique_ptr<content::WebContents> CreateIsolatedContents(
+      const std::string& lane,
+      const GURL& url);
   // Targets.
   base::expected<TabKey, AutomationHost::TablessCreateError> Create(
       const std::string& lane,
@@ -195,6 +213,8 @@ class TablessLaneStore : public content::WebContentsDelegate,
     LaneState();
     ~LaneState();
 
+    // An isolated visible lane (v1.3.1), fixed for the lane's run.
+    bool isolated = false;
     // The slot went back to the pool: createTarget is refused until the
     // lane is granted again or its run ends.
     bool reclaimed = false;
@@ -202,8 +222,9 @@ class TablessLaneStore : public content::WebContentsDelegate,
     base::OneShotTimer idle;
   };
 
-  // A promoted target: its tab still uses the slot.
-  class PromotedWatcher;
+  // A tab that uses a slot: a promoted target, or a tab of an isolated
+  // visible lane (v1.3.1).
+  class SlotTabWatcher;
 
   // base::PassiveMemoryConsumer:
   void OnUpdateMemoryLimit() override;
@@ -211,6 +232,7 @@ class TablessLaneStore : public content::WebContentsDelegate,
   tabless::Pressure CurrentPressure() const;
   Profile* GetProfile() const;
   content::StoragePartitionConfig ConfigFor(Profile* profile, int slot) const;
+  AutomationHost::TablessGrant Grant(const std::string& lane, bool isolated);
   LaneState* FindLane(const std::string& lane);
   const LaneState* FindLane(const std::string& lane) const;
   size_t LiveCount(const std::string& lane) const;
@@ -231,11 +253,17 @@ class TablessLaneStore : public content::WebContentsDelegate,
   // A renderer process or a WebContents still uses the slot's partition.
   bool SlotStillInUse(int slot) const;
   void RetryDrains();
-  // Closes the live targets of an ended run of `lane` in `slot`.
+  // Closes the live targets of an ended run of `lane` in `slot`, and for an
+  // isolated slot every tab in its partition.
   void CloseRunTargets(const std::string& lane, std::optional<int> slot);
+  // Isolated visible lanes: closes every tab in the slot's partition, in
+  // any window, on a posted task. The lane's window closes with its last
+  // tab; the slot drains until they are gone.
+  void CloseSlotTabs(int slot);
+  void DoCloseSlotTabs(int slot);
   void WipeSlot(int slot);
   void OnSlotDataCleared(int slot);
-  void OnPromotedGone(PromotedWatcher* watcher);
+  void OnSlotTabGone(SlotTabWatcher* watcher);
 
   const raw_ptr<BrowserAutomationHost> host_;
   tabless::SlotPool pool_;
@@ -249,7 +277,7 @@ class TablessLaneStore : public content::WebContentsDelegate,
   bool profile_gone_ = false;
   std::map<TabKey, Entry> entries_;
   std::map<std::string, std::unique_ptr<LaneState>> lanes_;
-  std::vector<std::unique_ptr<PromotedWatcher>> promoted_;
+  std::vector<std::unique_ptr<SlotTabWatcher>> slot_tabs_;
   TabKey next_key_ = -1;
   DialogManager dialogs_;
   base::OneShotTimer memory_escalation_;

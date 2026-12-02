@@ -47,6 +47,7 @@ class WebInputEvent;
 
 namespace content {
 class RenderFrameHost;
+class StoragePartition;
 class WebContents;
 class RenderWidgetHost;
 }  // namespace content
@@ -204,6 +205,11 @@ class BrowserAutomationHost : public AutomationHost,
       bool focus) override;
   base::ListValue ListTablessTargets() override;
   bool InLanePartition(TabKey tab) const override;
+  // Contract v1.3.1, isolated visible lanes (tabless_lanes.h).
+  bool IsolatedVisibleAvailable() const override;
+  bool IsHeadless() const override;
+  TablessGrant GrantIsolatedLane(const std::string& lane) override;
+  bool IsIsolatedLane(const std::string& lane) const override;
   // SD7 for lane_partition.h's escape rule (review I3).
   bool LatestInputWasUser(content::WebContents* initiator) const;
 
@@ -367,6 +373,15 @@ class BrowserAutomationHost : public AutomationHost,
   void OnTablessPopup(TabKey opener,
                       TabKey key,
                       content::WebContents* contents);
+  // Contract v1.3.1: a tab for an isolated visible lane, in its own window
+  // and slot partition. Null when the lane cannot open one; never a tab in
+  // the user's jar.
+  content::WebContents* CreateIsolatedTab(const std::string& lane,
+                                          Profile* profile,
+                                          const GURL& url);
+  // Closes every tab of the automation profile whose contents lives in
+  // `partition`, in any window (an isolated lane's slot at its end).
+  void CloseTabsInPartition(content::StoragePartition* partition);
 
   // The target for `contents` if the restricted client may see it.
   std::optional<TabTarget> TargetFor(content::WebContents* contents);

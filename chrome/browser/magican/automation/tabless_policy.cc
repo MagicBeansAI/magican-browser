@@ -8,6 +8,7 @@
 
 #include "base/check_op.h"
 #include "base/notreached.h"
+#include "base/strings/strcat.h"
 #include "base/strings/string_number_conversions.h"
 
 namespace magican::automation::tabless {
@@ -33,8 +34,26 @@ gfx::Size ClampSize(std::optional<int> width, std::optional<int> height) {
       ClampOrDefault(height, kDefaultHeight, kMinHeight, kMaxHeight));
 }
 
-std::string PartitionName(int slot) {
-  return "slot" + base::NumberToString(slot);
+std::string PartitionName(int slot, bool isolated) {
+  return base::StrCat({isolated ? kIsolatedPartitionPrefix : "slot",
+                       base::NumberToString(slot)});
+}
+
+std::optional<std::string_view> IsolatedGrantRefusal(
+    const IsolatedGrantRequest& request) {
+  if (request.partition != kIsolatedPartitionValue) {
+    return "unknown partition";
+  }
+  if (request.surface != kIsolatedSurface) {
+    return "partition isolated needs surface own_window";
+  }
+  if (request.headless) {
+    return kNoWindowRefusal;
+  }
+  if (!request.available) {
+    return "isolated lanes are unavailable";
+  }
+  return std::nullopt;
 }
 
 std::string_view ReclaimReasonName(ReclaimReason reason) {
@@ -66,17 +85,19 @@ std::optional<std::string> BusiestLane(
   return busiest;
 }
 
-SlotPool::SlotPool(size_t size) : states_(size, State::kFree) {}
+SlotPool::SlotPool(size_t size)
+    : states_(size, State::kFree), isolated_(size, false) {}
 
 SlotPool::~SlotPool() = default;
 
-std::optional<int> SlotPool::Reserve(const std::string& lane) {
+std::optional<int> SlotPool::Reserve(const std::string& lane, bool isolated) {
   if (std::optional<int> held = SlotOf(lane)) {
     return held;
   }
   for (size_t i = 0; i < states_.size(); ++i) {
     if (states_[i] == State::kFree) {
       states_[i] = State::kHeld;
+      isolated_[i] = isolated;
       lanes_[lane] = static_cast<int>(i);
       return static_cast<int>(i);
     }
@@ -114,12 +135,18 @@ void SlotPool::FinishWipe(int slot, bool ok) {
 
 void SlotPool::Reset() {
   std::ranges::fill(states_, State::kFree);
+  isolated_.assign(isolated_.size(), false);
   lanes_.clear();
 }
 
 bool SlotPool::IsDraining(int slot) const {
   return slot >= 0 && static_cast<size_t>(slot) < states_.size() &&
          states_[slot] == State::kDraining;
+}
+
+bool SlotPool::IsIsolated(int slot) const {
+  return slot >= 0 && static_cast<size_t>(slot) < isolated_.size() &&
+         isolated_[slot];
 }
 
 size_t SlotPool::FreeCount() const {
