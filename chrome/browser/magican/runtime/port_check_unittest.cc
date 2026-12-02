@@ -4,13 +4,22 @@
 
 #include "chrome/browser/magican/runtime/port_check.h"
 
+#include <arpa/inet.h>
+#include <netinet/in.h>
+#include <sys/socket.h>
+
+#include <algorithm>
 #include <array>
+#include <map>
 #include <optional>
 #include <string>
 #include <utility>
 #include <vector>
 
+#include "base/containers/span.h"
+#include "base/files/scoped_file.h"
 #include "base/json/json_writer.h"
+#include "base/time/time.h"
 #include "base/values.h"
 #include "testing/gtest/include/gtest/gtest.h"
 
@@ -219,6 +228,111 @@ TEST(MagicanPortCheck, ErrorsAreTauris) {
             "Cannot start: port 3002 used by node (pid 10); port 3003 used "
             "by unknown process. Free the port(s) or change them in "
             "Settings.");
+}
+
+// C1 12:25: one fixed text, with the port and nothing about the holder.
+TEST(MagicanPortCheck, PortInUseErrorIsFixed) {
+  EXPECT_EQ(PortInUseError(3002), "Port 3002 is already in use by another app");
+  EXPECT_EQ(PortInUseError(65535),
+            "Port 65535 is already in use by another app");
+}
+
+// Answers in use for each port's first `busy_answers` probes (-1: always).
+struct ScriptedProbe {
+  bool InUse(uint16_t port) {
+    probed.push_back(port);
+    auto it = busy_answers.find(port);
+    if (it == busy_answers.end() || it->second == 0) {
+      return false;
+    }
+    if (it->second > 0) {
+      --it->second;
+    }
+    return true;
+  }
+
+  std::map<uint16_t, int> busy_answers;
+  std::vector<uint16_t> probed;
+  std::vector<base::TimeDelta> waits;
+};
+
+std::optional<uint16_t> FirstInUse(ScriptedProbe& probe,
+                                   base::span<const uint16_t> ports) {
+  return FirstPortInUseWith(
+      ports, [&probe](uint16_t port) { return probe.InUse(port); },
+      [&probe](base::TimeDelta delay) { probe.waits.push_back(delay); });
+}
+
+TEST(MagicanPortCheck, ClearPortsAreProbedOnceWithoutWaiting) {
+  ScriptedProbe probe;
+  constexpr std::array<uint16_t, 2> kPorts = {3002, 3003};
+  EXPECT_EQ(FirstInUse(probe, kPorts), std::nullopt);
+  EXPECT_EQ(probe.probed, (std::vector<uint16_t>{3002, 3003}));
+  EXPECT_TRUE(probe.waits.empty());
+}
+
+// A port held for a moment (the managed container's own binding, just
+// released) settles and does not count.
+TEST(MagicanPortCheck, APortThatSettlesIsNotInUse) {
+  ScriptedProbe probe;
+  probe.busy_answers[3002] = 3;
+  constexpr std::array<uint16_t, 2> kPorts = {3002, 3003};
+  EXPECT_EQ(FirstInUse(probe, kPorts), std::nullopt);
+  EXPECT_EQ(probe.probed,
+            (std::vector<uint16_t>{3002, 3002, 3002, 3002, 3003}));
+  EXPECT_EQ(probe.waits, std::vector<base::TimeDelta>(3, kPortSettleInterval));
+}
+
+// A port still held after kPortSettleTime is reported; later ports are not
+// probed, and the wait is bounded.
+TEST(MagicanPortCheck, APortStillHeldAfterTheSettleIsReported) {
+  ScriptedProbe probe;
+  probe.busy_answers[3003] = -1;
+  constexpr std::array<uint16_t, 3> kPorts = {3002, 3003, 3004};
+  EXPECT_EQ(FirstInUse(probe, kPorts), 3003);
+  EXPECT_EQ(probe.probed.front(), 3002);
+  EXPECT_FALSE(std::ranges::contains(probe.probed, 3004));
+  const size_t settle_waits = static_cast<size_t>(
+      kPortSettleTime.InMilliseconds() / kPortSettleInterval.InMilliseconds());
+  EXPECT_EQ(probe.waits.size(), settle_waits);
+  // The budget is shared: a second busy port gets no further wait.
+  ScriptedProbe two;
+  two.busy_answers[3002] = static_cast<int>(settle_waits);
+  two.busy_answers[3003] = -1;
+  EXPECT_EQ(FirstInUse(two, kPorts), 3003);
+  EXPECT_EQ(two.waits.size(), settle_waits);
+}
+
+// Port 0 is never a fixed host port, so it is not probed.
+TEST(MagicanPortCheck, PortZeroIsNotProbed) {
+  ScriptedProbe probe;
+  probe.busy_answers[0] = -1;
+  constexpr std::array<uint16_t, 2> kPorts = {0, 3003};
+  EXPECT_EQ(FirstInUse(probe, kPorts), std::nullopt);
+  EXPECT_EQ(probe.probed, (std::vector<uint16_t>{3003}));
+}
+
+// The real probe: a listener on 127.0.0.1 holds its port.
+TEST(MagicanPortCheck, ALoopbackListenerIsInUse) {
+  base::ScopedFD listener(socket(AF_INET, SOCK_STREAM, 0));
+  ASSERT_TRUE(listener.is_valid());
+  sockaddr_in address = {};
+  address.sin_len = sizeof(address);
+  address.sin_family = AF_INET;
+  address.sin_port = 0;
+  address.sin_addr.s_addr = htonl(INADDR_LOOPBACK);
+  ASSERT_EQ(bind(listener.get(), reinterpret_cast<const sockaddr*>(&address),
+                 sizeof(address)),
+            0);
+  ASSERT_EQ(listen(listener.get(), 1), 0);
+  socklen_t length = sizeof(address);
+  ASSERT_EQ(getsockname(listener.get(), reinterpret_cast<sockaddr*>(&address),
+                        &length),
+            0);
+  const uint16_t port = ntohs(address.sin_port);
+  ASSERT_NE(port, 0);
+  EXPECT_TRUE(IsLocalPortInUse(port));
+  EXPECT_FALSE(IsPortAvailable(port));
 }
 
 }  // namespace

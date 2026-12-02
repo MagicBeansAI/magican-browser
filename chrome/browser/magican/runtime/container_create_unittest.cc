@@ -474,8 +474,18 @@ class RecordingPorts : public PortOps {
     }
     return {};
   }
+  // The in-process probe: the first conflict's port, which Check reports.
+  std::optional<uint16_t> FirstInUse(
+      base::span<const uint16_t> ports) override {
+    ++probes;
+    if (conflicts_.empty()) {
+      return std::nullopt;
+    }
+    return conflicts_.front().port;
+  }
 
   int checks = 0;
+  int probes = 0;
   std::vector<uint16_t> freed;
 
  private:

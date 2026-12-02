@@ -76,9 +76,15 @@ class FakePorts : public PortOps {
   PortConflicts Check(base::span<const uint16_t> ports,
                       std::string_view container_name) override;
   std::vector<uint16_t> Free(base::span<const PortConflict> conflicts) override;
+  std::optional<uint16_t> FirstInUse(base::span<const uint16_t> ports) override;
 
+  // What FirstInUse answers: by default the first conflict's port, as the
+  // in-process probe finds a port that Check then reports.
+  std::optional<uint16_t> first_in_use;
   int checks = 0;
+  int probes = 0;
   std::vector<uint16_t> checked_ports;
+  std::vector<uint16_t> probed_ports;
   std::vector<uint16_t> freed_ports;
 
  private:
@@ -89,9 +95,20 @@ class FakePorts : public PortOps {
 FakePorts::FakePorts(PortConflicts conflicts,
                      std::vector<uint16_t> still_blocked)
     : conflicts_(std::move(conflicts)),
-      still_blocked_(std::move(still_blocked)) {}
+      still_blocked_(std::move(still_blocked)) {
+  if (!conflicts_.empty()) {
+    first_in_use = conflicts_.front().port;
+  }
+}
 
 FakePorts::~FakePorts() = default;
+
+std::optional<uint16_t> FakePorts::FirstInUse(
+    base::span<const uint16_t> ports) {
+  ++probes;
+  probed_ports.assign(ports.begin(), ports.end());
+  return first_in_use;
+}
 
 PortConflicts FakePorts::Check(base::span<const uint16_t> ports,
                                std::string_view container_name) {

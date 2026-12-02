@@ -5,6 +5,7 @@
 #include "chrome/browser/magican/runtime/port_check.h"
 
 #include <arpa/inet.h>
+#include <errno.h>
 #include <fcntl.h>
 #include <netinet/in.h>
 #include <sys/socket.h>
@@ -84,6 +85,29 @@ bool KillPortHolder(uint32_t pid) {
   }
   base::PlatformThread::Sleep(kReleaseWait);
   return true;
+}
+
+// is_port_available's bind of 127.0.0.1:<port> (SO_REUSEADDR, then listen):
+// 0 when both worked, else the errno of the call that failed.
+int BindLoopbackError(uint16_t port) {
+  base::ScopedFD fd(socket(AF_INET, SOCK_STREAM, 0));
+  if (!fd.is_valid()) {
+    return errno != 0 ? errno : EINVAL;
+  }
+  fcntl(fd.get(), F_SETFD, FD_CLOEXEC);
+  const int one = 1;
+  setsockopt(fd.get(), SOL_SOCKET, SO_REUSEADDR, &one, sizeof(one));
+  sockaddr_in address = {};
+  address.sin_len = sizeof(address);
+  address.sin_family = AF_INET;
+  address.sin_port = htons(port);
+  address.sin_addr.s_addr = htonl(INADDR_LOOPBACK);
+  if (bind(fd.get(), reinterpret_cast<const sockaddr*>(&address),
+           sizeof(address)) != 0 ||
+      listen(fd.get(), 128) != 0) {
+    return errno != 0 ? errno : EINVAL;
+  }
+  return 0;
 }
 
 base::Value OptionalString(const std::optional<std::string>& value) {
@@ -282,6 +306,11 @@ std::string StillBlockedError(base::span<const uint16_t> ports) {
        "ports in Settings."});
 }
 
+std::string PortInUseError(uint16_t port) {
+  return base::StrCat({"Port ", base::NumberToString(port),
+                       " is already in use by another app"});
+}
+
 std::string ForeignConflictError(base::span<const PortConflict> foreign) {
   std::string detail;
   for (const PortConflict& conflict : foreign) {
@@ -302,6 +331,28 @@ std::string ForeignConflictError(base::span<const PortConflict> foreign) {
                        ". Free the port(s) or change them in Settings."});
 }
 
+std::optional<uint16_t> FirstPortInUseWith(
+    base::span<const uint16_t> ports,
+    base::FunctionRef<bool(uint16_t)> in_use,
+    base::FunctionRef<void(base::TimeDelta)> wait) {
+  base::TimeDelta waited;
+  for (uint16_t port : ports) {
+    if (port == 0) {
+      continue;
+    }
+    bool busy = in_use(port);
+    while (busy && waited < kPortSettleTime) {
+      wait(kPortSettleInterval);
+      waited += kPortSettleInterval;
+      busy = in_use(port);
+    }
+    if (busy) {
+      return port;
+    }
+  }
+  return std::nullopt;
+}
+
 PortConflicts SystemPortOps::Check(base::span<const uint16_t> ports,
                                    std::string_view container_name) {
   base::ScopedBlockingCall blocking(FROM_HERE, base::BlockingType::MAY_BLOCK);
@@ -316,22 +367,19 @@ std::vector<uint16_t> SystemPortOps::Free(
                            &IsPortAvailable);
 }
 
+std::optional<uint16_t> SystemPortOps::FirstInUse(
+    base::span<const uint16_t> ports) {
+  base::ScopedBlockingCall blocking(FROM_HERE, base::BlockingType::MAY_BLOCK);
+  return FirstPortInUseWith(ports, &IsLocalPortInUse,
+                            &base::PlatformThread::Sleep);
+}
+
 bool IsPortAvailable(uint16_t port) {
-  base::ScopedFD fd(socket(AF_INET, SOCK_STREAM, 0));
-  if (!fd.is_valid()) {
-    return false;
-  }
-  fcntl(fd.get(), F_SETFD, FD_CLOEXEC);
-  const int one = 1;
-  setsockopt(fd.get(), SOL_SOCKET, SO_REUSEADDR, &one, sizeof(one));
-  sockaddr_in address = {};
-  address.sin_len = sizeof(address);
-  address.sin_family = AF_INET;
-  address.sin_port = htons(port);
-  address.sin_addr.s_addr = htonl(INADDR_LOOPBACK);
-  return bind(fd.get(), reinterpret_cast<const sockaddr*>(&address),
-              sizeof(address)) == 0 &&
-         listen(fd.get(), 128) == 0;
+  return BindLoopbackError(port) == 0;
+}
+
+bool IsLocalPortInUse(uint16_t port) {
+  return BindLoopbackError(port) == EADDRINUSE;
 }
 
 }  // namespace magican::runtime

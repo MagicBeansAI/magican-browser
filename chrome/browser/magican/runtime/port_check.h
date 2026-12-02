@@ -15,6 +15,7 @@
 
 #include "base/containers/span.h"
 #include "base/functional/function_ref.h"
+#include "base/time/time.h"
 #include "base/values.h"
 #include "chrome/browser/magican/runtime/runtime_status.h"
 
@@ -114,6 +115,29 @@ PortConflicts ConflictsForPids(base::span<const uint32_t> pids,
 std::string StillBlockedError(base::span<const uint16_t> ports);
 std::string ForeignConflictError(base::span<const PortConflict> foreign);
 
+// The port pre-flight before a start or create of the managed container
+// (C1, 2 Dec 12:25): the answer when a host port is already bound on
+// 127.0.0.1 by something else. Fixed text; no docker or container output.
+//   "Port <n> is already in use by another app"
+std::string PortInUseError(uint16_t port);
+
+// A port found in use is probed again every kPortSettleInterval, for up to
+// kPortSettleTime in all, before it counts: a port the managed container
+// held a moment ago (stopped or removed just before, or Colima's port
+// forward, which follows the VM's listeners a few seconds late) is not
+// taken for another app's.
+inline constexpr base::TimeDelta kPortSettleTime = base::Seconds(5);
+inline constexpr base::TimeDelta kPortSettleInterval = base::Milliseconds(250);
+
+// The pre-flight's probe over injected probes: the first of `ports` that
+// `in_use` still reports after the settle, or none. Port 0 is skipped (no
+// fixed port to hold). `wait` sleeps; the settle budget is shared by all
+// ports, so a call waits at most kPortSettleTime.
+std::optional<uint16_t> FirstPortInUseWith(
+    base::span<const uint16_t> ports,
+    base::FunctionRef<bool(uint16_t)> in_use,
+    base::FunctionRef<void(base::TimeDelta)> wait);
+
 // The real probes. Blocking; needs MayBlock and base sync primitives.
 class PortOps {
  public:
@@ -122,6 +146,9 @@ class PortOps {
                               std::string_view container_name) = 0;
   virtual std::vector<uint16_t> Free(
       base::span<const PortConflict> conflicts) = 0;
+  // FirstPortInUseWith over IsLocalPortInUse. In process: no child.
+  virtual std::optional<uint16_t> FirstInUse(
+      base::span<const uint16_t> ports) = 0;
 };
 
 class SystemPortOps : public PortOps {
@@ -129,11 +156,19 @@ class SystemPortOps : public PortOps {
   PortConflicts Check(base::span<const uint16_t> ports,
                       std::string_view container_name) override;
   std::vector<uint16_t> Free(base::span<const PortConflict> conflicts) override;
+  std::optional<uint16_t> FirstInUse(base::span<const uint16_t> ports) override;
 };
 
 // is_port_available: binds 127.0.0.1:<port> as std's TcpListener does
 // (SO_REUSEADDR, then listen).
 bool IsPortAvailable(uint16_t port);
+
+// The same bind test, true only when it fails with EADDRINUSE: something
+// holds 127.0.0.1:<port>, where the container publishes it. Any other
+// failure (no socket, say) is not "in use", so a start is never refused
+// for another app that is not there; the CLI then answers as before.
+// Non-blocking calls only (socket, bind, listen, close).
+bool IsLocalPortInUse(uint16_t port);
 
 }  // namespace magican::runtime
 
