@@ -6,6 +6,7 @@
 
 #include <optional>
 #include <string>
+#include <vector>
 
 #include "base/files/file_path.h"
 #include "testing/gtest/include/gtest/gtest.h"
@@ -43,6 +44,15 @@ TEST(MagicanRuntimePaths, SupportManifestAndPlist) {
   EXPECT_TRUE(SupportDirectory(base::FilePath()).empty());
   EXPECT_TRUE(InstallManifestPath(base::FilePath()).empty());
   EXPECT_TRUE(LaunchAgentPlistPath(base::FilePath()).empty());
+}
+
+TEST(MagicanRuntimePaths, UserDockerBinDirectories) {
+  EXPECT_EQ(UserDockerBinDirectories(base::FilePath(kHomePath)),
+            (std::vector<base::FilePath>{
+                base::FilePath("/Users/someone/.docker/bin"),
+                base::FilePath("/Users/someone/.orbstack/bin"),
+                base::FilePath("/Users/someone/.rd/bin")}));
+  EXPECT_TRUE(UserDockerBinDirectories(base::FilePath()).empty());
 }
 
 }  // namespace

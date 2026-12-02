@@ -251,6 +251,48 @@ TEST(MagicanContainerRuntime, ProgramsResolveAsTauriDoes) {
             base::FilePath());
 }
 
+// C1, 3 Dec 03:30 (self x3fix-eacces r1 m5): the free_ports gate also
+// finds a docker CLI in the per-user folders a GUI app's PATH lacks. The
+// other callers' resolution is Tauri's and does not.
+TEST(MagicanContainerRuntime, GateProgramsAlsoLiveInUserFolders) {
+  const auto nothing = [](const base::FilePath&) { return false; };
+  const auto only = [](const char* wanted) {
+    return
+        [wanted](const base::FilePath& path) { return path.value() == wanted; };
+  };
+  const base::FilePath home("/Users/someone");
+  const std::optional<std::string> path_env("/usr/bin:/bin");
+  for (const char* user_cli : {"/Users/someone/.docker/bin/docker",
+                               "/Users/someone/.orbstack/bin/docker",
+                               "/Users/someone/.rd/bin/docker"}) {
+    EXPECT_EQ(ResolveGateProgram(ContainerTool::kDocker, home, path_env,
+                                 nothing, only(user_cli)),
+              base::FilePath(user_cli));
+    EXPECT_EQ(ResolveToolProgram(ContainerTool::kDocker, path_env, nothing,
+                                 only(user_cli)),
+              base::FilePath());
+  }
+  // The folders are read only when the usual resolution finds nothing, so
+  // the gate asks the CLI the other callers use.
+  const auto any_file = [](const base::FilePath&) { return true; };
+  EXPECT_EQ(ResolveGateProgram(ContainerTool::kDocker, home, path_env, any_file,
+                               any_file),
+            base::FilePath("/opt/homebrew/bin/docker"));
+  EXPECT_EQ(ResolveGateProgram(ContainerTool::kDocker, home, path_env, nothing,
+                               any_file),
+            base::FilePath("/usr/bin/docker"));
+  EXPECT_EQ(ResolveGateProgram(ContainerTool::kDocker, home, std::nullopt,
+                               nothing, any_file),
+            base::FilePath("/Users/someone/.docker/bin/docker"));
+  // Apple container has no per-user folder; an empty home has none.
+  EXPECT_EQ(ResolveGateProgram(ContainerTool::kAppleContainer, home,
+                               std::nullopt, nothing, any_file),
+            base::FilePath());
+  EXPECT_EQ(ResolveGateProgram(ContainerTool::kDocker, base::FilePath(),
+                               std::nullopt, nothing, any_file),
+            base::FilePath());
+}
+
 TEST(MagicanContainerRuntime, ArgvIsTauris) {
   EXPECT_EQ(InspectArgs(ContainerTool::kDocker, "magician"),
             (Args{"inspect", "--format", kDockerFormat, "magician"}));

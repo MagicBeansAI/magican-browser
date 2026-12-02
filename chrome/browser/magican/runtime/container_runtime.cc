@@ -23,6 +23,7 @@
 #include "base/strings/string_util.h"
 #include "build/build_config.h"
 #include "chrome/browser/magican/runtime/runtime_facts.h"
+#include "chrome/browser/magican/runtime/runtime_paths.h"
 
 namespace magican::runtime {
 namespace {
@@ -224,6 +225,34 @@ base::FilePath ResolveToolProgram(
 
 base::FilePath ResolveToolProgram(ContainerTool tool) {
   return ResolveToolProgram(tool, base::Environment::Create()->GetVar("PATH"),
+                            &IsFile, &IsExecutableFile);
+}
+
+base::FilePath ResolveGateProgram(
+    ContainerTool tool,
+    const base::FilePath& home,
+    const std::optional<std::string>& path_env,
+    base::FunctionRef<bool(const base::FilePath&)> is_file,
+    base::FunctionRef<bool(const base::FilePath&)> is_executable) {
+  base::FilePath program =
+      ResolveToolProgram(tool, path_env, is_file, is_executable);
+  if (!program.empty() || tool != ContainerTool::kDocker) {
+    return program;
+  }
+  for (const base::FilePath& directory : UserDockerBinDirectories(home)) {
+    const base::FilePath path =
+        directory.AppendASCII(ContainerToolCommand(tool));
+    if (is_executable(path)) {
+      return path;
+    }
+  }
+  return base::FilePath();
+}
+
+base::FilePath ResolveGateProgram(ContainerTool tool,
+                                  const base::FilePath& home) {
+  return ResolveGateProgram(tool, home,
+                            base::Environment::Create()->GetVar("PATH"),
                             &IsFile, &IsExecutableFile);
 }
 

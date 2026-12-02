@@ -71,4 +71,14 @@ base::FilePath LaunchAgentPlistPath(const base::FilePath& home) {
                    .AppendASCII(base::StrCat({kLaunchAgentLabel, ".plist"}));
 }
 
+std::vector<base::FilePath> UserDockerBinDirectories(
+    const base::FilePath& home) {
+  if (home.empty()) {
+    return {};
+  }
+  return {home.Append(".docker").Append("bin"),
+          home.Append(".orbstack").Append("bin"),
+          home.Append(".rd").Append("bin")};
+}
+
 }  // namespace magican::runtime

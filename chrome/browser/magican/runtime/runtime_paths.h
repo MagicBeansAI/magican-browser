@@ -9,6 +9,7 @@
 #include <optional>
 #include <string>
 #include <string_view>
+#include <vector>
 
 #include "base/files/file_path.h"
 
@@ -42,6 +43,13 @@ base::FilePath InstallManifestPath(const base::FilePath& home);
 
 // <home>/Library/LaunchAgents/<label>.plist (native_runtime.rs:1547-1555).
 base::FilePath LaunchAgentPlistPath(const base::FilePath& home);
+
+// The per-user folders a docker CLI is installed in, which a GUI app's
+// PATH lacks (self x3fix-eacces r1 m5): <home>/.docker/bin (Docker
+// Desktop's "User" CLI location), <home>/.orbstack/bin (OrbStack) and
+// <home>/.rd/bin (Rancher Desktop), in that order. Empty for an empty home.
+std::vector<base::FilePath> UserDockerBinDirectories(
+    const base::FilePath& home);
 
 }  // namespace magican::runtime
 

@@ -52,6 +52,22 @@ base::FilePath ResolveToolProgram(
     base::FunctionRef<bool(const base::FilePath&)> is_executable);
 base::FilePath ResolveToolProgram(ContainerTool tool);
 
+// The CLI the free_ports gate asks (C1, 3 Dec 03:30; self x3fix-eacces r1
+// m5): ResolveToolProgram's program, else, for Docker only, the first
+// executable `docker` in UserDockerBinDirectories(home), the per-user
+// folders a GUI app's PATH lacks. Apple container has no per-user folder.
+// Empty when nothing is found. Only the gate looks there: every other
+// caller keeps Tauri's docker_program(), so start, stop, setup and
+// uninstall never run a CLI that Tauri would not have found.
+base::FilePath ResolveGateProgram(
+    ContainerTool tool,
+    const base::FilePath& home,
+    const std::optional<std::string>& path_env,
+    base::FunctionRef<bool(const base::FilePath&)> is_file,
+    base::FunctionRef<bool(const base::FilePath&)> is_executable);
+base::FilePath ResolveGateProgram(ContainerTool tool,
+                                  const base::FilePath& home);
+
 // argv after the program.
 // container_info: docker.rs:309-318, apple.rs:348-352.
 std::vector<std::string> InspectArgs(ContainerTool tool, std::string_view name);
