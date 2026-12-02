@@ -29,7 +29,8 @@ namespace magican::edge {
 namespace {
 
 constexpr auto kEnrollmentTimeout = base::Seconds(20);
-constexpr size_t kMaxEnrollmentReply = 32 * 1024;
+constexpr size_t kMaxEnrollmentReply = 192 * 1024;
+constexpr size_t kMaxRevocationReply = 32 * 1024;
 
 constexpr net::NetworkTrafficAnnotationTag kExchangeTraffic =
     net::DefineNetworkTrafficAnnotation("magican_edge_enrollment", R"(
@@ -295,7 +296,7 @@ void EdgeService::OnRevocationBearer(uint64_t revision,
       host_factory_.get(),
       base::BindOnce(&EdgeService::OnRevocationReply,
                      weak_factory_.GetWeakPtr(), revision),
-      kMaxEnrollmentReply);
+      kMaxRevocationReply);
 }
 
 void EdgeService::OnRevocationReply(uint64_t revision,

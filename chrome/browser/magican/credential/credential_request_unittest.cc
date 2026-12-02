@@ -459,12 +459,14 @@ TEST(MagicanCredentialRequest, UnknownOpAndForeignServiceKeyAreRejected) {
   EXPECT_FALSE(Parse(HandleCredentialPayload(R"({"op":"prompt"})", sessions, transport, tcc))
                    .FindBool("ok")
                    .value_or(true));
-  base::DictValue request = FetchRequest();
-  request.Set("service", kEdgeService);
-  EXPECT_FALSE(
-      Parse(HandleCredentialPayload(Write(std::move(request)), sessions, transport, tcc))
-          .FindBool("ok")
-          .value_or(true));
+  for (const char* service : {kEdgeService, kEdgeGatewayService}) {
+    base::DictValue request = FetchRequest();
+    request.Set("service", service);
+    EXPECT_FALSE(Parse(HandleCredentialPayload(Write(std::move(request)),
+                                               sessions, transport, tcc))
+                     .FindBool("ok")
+                     .value_or(true));
+  }
   EXPECT_EQ(transport.calls, 0);
   EXPECT_TRUE(sessions.calls.empty());
   EXPECT_EQ(tcc.calls, 0);

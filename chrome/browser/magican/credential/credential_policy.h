@@ -26,6 +26,8 @@ namespace magican::credential {
 inline constexpr size_t kMaxRequestBodyBytes = 2 * 1024 * 1024;
 inline constexpr size_t kMaxResponseBodyBytes = 8 * 1024 * 1024;
 inline constexpr size_t kMaxStoredSecretBytes = 32768;
+// An escaped JSON representation of the bounded 16 KiB gateway header set.
+inline constexpr size_t kMaxEdgeGatewayEncodedBytes = 104 * 1024;
 inline constexpr size_t kMaxRequestFrameBytes = 6 * 1024 * 1024;
 inline constexpr size_t kMaxResponseFrameBytes = 12 * 1024 * 1024;
 
@@ -37,6 +39,8 @@ inline constexpr char kEngineSessionService[] =
 inline constexpr char kSetupAdminService[] =
     "ai.magicbeans.magican.desktop.setup-admin.v1";
 inline constexpr char kEdgeService[] = "ai.magicbeans.magican.desktop.edge";
+inline constexpr char kEdgeGatewayService[] =
+    "ai.magicbeans.magican.browser.edge.gateway.v1";
 inline constexpr char kMacosIdentityService[] =
     "com.magicbeans.magician.app-macos-desktop-identity";
 inline constexpr char kAndroidOwnerService[] =

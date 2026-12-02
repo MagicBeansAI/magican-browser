@@ -43,7 +43,8 @@ bool StoreGenericPassword(std::string_view service,
                           bool allow_ui);
 bool DeleteGenericPassword(std::string_view service,
                            std::string_view account,
-                           bool allow_ui);
+                           bool allow_ui,
+                           bool missing_ok = false);
 
 // Concrete Edge credential provider. X1 calls this when it registers
 // EdgeBrowserPlatform. This process does not register one at startup.

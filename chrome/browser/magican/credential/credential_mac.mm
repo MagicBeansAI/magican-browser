@@ -492,7 +492,9 @@ base::expected<std::optional<std::string>, std::string> CopyGenericPassword(
     }
     NSData* data = CFBridgingRelease(raw);
     const base::span<const uint8_t> bytes = base::apple::NSDataToSpan(data);
-    if (bytes.size() > kMaxStoredSecretBytes) {
+    if (bytes.size() > (service == kEdgeGatewayService
+                            ? kMaxEdgeGatewayEncodedBytes
+                            : kMaxStoredSecretBytes)) {
       return base::unexpected(
         std::string("The desktop credential store is unavailable"));
     }
@@ -506,7 +508,9 @@ bool StoreGenericPassword(std::string_view service,
                           std::string_view secret,
                           bool allow_ui) {
   if (!IsNamedKeychainService(service) || account.empty() ||
-      secret.size() > kMaxStoredSecretBytes) {
+      secret.size() > (service == kEdgeGatewayService
+                           ? kMaxEdgeGatewayEncodedBytes
+                           : kMaxStoredSecretBytes)) {
     return false;
   }
   @autoreleasepool {
@@ -539,7 +543,8 @@ bool StoreGenericPassword(std::string_view service,
 
 bool DeleteGenericPassword(std::string_view service,
                            std::string_view account,
-                           bool allow_ui) {
+                           bool allow_ui,
+                           bool missing_ok) {
   if (!IsNamedKeychainService(service) || account.empty()) {
     return false;
   }
@@ -551,7 +556,9 @@ bool DeleteGenericPassword(std::string_view service,
       (id)kSecAttrAccount : base::SysUTF8ToNSString(account),
       (id)kSecUseAuthenticationContext : context,
     };
-    return SecItemDelete((__bridge CFDictionaryRef)query) == errSecSuccess;
+    const OSStatus deleted = SecItemDelete((__bridge CFDictionaryRef)query);
+    return deleted == errSecSuccess ||
+           (missing_ok && deleted == errSecItemNotFound);
   }
 }
 

@@ -6,6 +6,7 @@
 
 #include <string>
 
+#include "base/strings/string_util.h"
 #include "testing/gtest/include/gtest/gtest.h"
 #include "url/gurl.h"
 
@@ -67,9 +68,10 @@ TEST(MagicanCredentialEdge, NativeProfileSharesExactOuterOriginCheck) {
 
 TEST(MagicanCredentialEdge, GatewayHeadersCannotReplaceProtocolFields) {
   EXPECT_TRUE(ValidEdgeOuterHeaders({{"X-Company-Gateway", "ticket"}}));
-  for (const char* name : {"Authorization", "Cookie", "Host", "Content-Length",
-                           "X-Magician-Device-Id", "X-Forwarded-Host",
-                           "Sec-WebSocket-Protocol", "X-Principal"}) {
+  for (const char* name :
+       {"Authorization", "Cookie", "Host", "Content-Length",
+        "X-Magician-Device-Id", "X-Forwarded-Host", "Sec-WebSocket-Protocol",
+        "X-Principal", "CF-Access-Jwt-Assertion", "X-Magdroid-Device"}) {
     EXPECT_FALSE(ValidEdgeOuterHeaders({{name, "value"}})) << name;
   }
   EXPECT_FALSE(ValidEdgeOuterHeaders(
@@ -78,6 +80,50 @@ TEST(MagicanCredentialEdge, GatewayHeadersCannotReplaceProtocolFields) {
   EXPECT_FALSE(ValidEdgeOuterHeaders({{"X-Gateway", "one\r\ntwo"}}));
   EXPECT_FALSE(
       ValidEdgeOuterHeaders(EdgeOuterHeaders(9, {"X-Gateway", "one"})));
+}
+
+TEST(MagicanCredentialEdge, GenericGatewayRollsBackToTheExistingLegacySchema) {
+  constexpr std::string_view kGateway =
+      R"({"origin":"https://notes.example","revision":"r1",)"
+      R"("headers":[{"name":"Example-Token","value":"fixture-value"}]})";
+  auto runtime = ComposeEdgeProfileForTransport(Notes(), kProfile, kGateway);
+  ASSERT_TRUE(runtime);
+  const EdgeOuterHeaders expected{{"Example-Token", "fixture-value"}};
+  EXPECT_EQ(DecodeEdgeOuterHeaders(Notes(), *runtime), expected);
+  EXPECT_FALSE(
+      DecodeEdgeOuterHeaders(GURL("https://notes.example:444/"), *runtime));
+  EXPECT_FALSE(DecodeEdgeOuterHeaders(GURL("http://127.0.0.1:444/"), *runtime));
+
+  auto storage = SplitEdgeProfileForStorage(Notes(), *runtime);
+  ASSERT_TRUE(storage);
+  ASSERT_TRUE(storage->gateway_json);
+  EXPECT_TRUE(AcceptedEdgeProfile(Notes(), storage->legacy_json));
+  EXPECT_EQ(storage->legacy_json.find("fixture-value"), std::string::npos);
+  auto legacy = SplitEdgeProfileForStorage(Notes(), kProfile);
+  ASSERT_TRUE(legacy);
+  EXPECT_FALSE(legacy->gateway_json);
+  EXPECT_EQ(storage->gateway_account, legacy->gateway_account);
+
+  std::string rotated_profile = kProfile;
+  base::ReplaceSubstringsAfterOffset(&rotated_profile, 0, "edge-token",
+                                     "rotated-token");
+  auto rotated = SplitEdgeProfileForStorage(Notes(), rotated_profile);
+  ASSERT_TRUE(rotated);
+  EXPECT_NE(rotated->gateway_account, storage->gateway_account);
+}
+
+TEST(MagicanCredentialEdge, ExplicitEmptyGatewayClearsLegacyHeaders) {
+  auto runtime = ComposeEdgeProfileForTransport(
+      Notes(), kProfile,
+      R"({"origin":"https://notes.example","revision":"r2","headers":[]})");
+  ASSERT_TRUE(runtime);
+  auto headers = DecodeEdgeOuterHeaders(Notes(), *runtime);
+  ASSERT_TRUE(headers);
+  EXPECT_TRUE(headers->empty());
+  EXPECT_FALSE(ComposeEdgeProfileForTransport(
+      Notes(), kProfile,
+      R"({"origin":"https://other.example","revision":"r2","headers":[]})"));
+  EXPECT_FALSE(ComposeEdgeProfileForTransport(Notes(), kProfile, "{}"));
 }
 
 TEST(MagicanCredentialEdge, RejectsACorruptOrForeignProfile) {
