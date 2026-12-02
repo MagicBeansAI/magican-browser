@@ -122,9 +122,10 @@ enum class DeletionKind {
   // folder directly in it (the runtime root's owner markers, locks, sockets
   // and token), every runtime root's run/ and every protected path at any
   // depth (UninstallRoots, matched by file identity, so a nested registered
-  // root keeps its run/; X1 r2 I5), every *.app bundle at any depth, and
-  // anything on another volume. Symlinks inside are removed, never
-  // followed.
+  // root keeps its run/; X1 r2 I5), every symlink on the given path of a
+  // runtime root's run/ (so the kept run/ stays reachable; self x1r2 m2),
+  // every *.app bundle at any depth, and anything on another volume. Other
+  // symlinks inside are removed, never followed.
   kTree,
   // A symlink itself, never what it points to.
   kLink,

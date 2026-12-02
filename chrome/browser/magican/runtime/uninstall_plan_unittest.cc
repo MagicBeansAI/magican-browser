@@ -269,6 +269,56 @@ TEST_F(MagicanUninstallPathsTest, ATreeKeepsANestedRuntimeRootsRun) {
   EXPECT_FALSE(base::PathExists(unprotected));
 }
 
+// Self x1r2 m2: a symlink on the path to a runtime root inside a deleted
+// tree stays, so the root's real run/ is still found at the root's path.
+TEST_F(MagicanUninstallPathsTest, ASymlinkOnARuntimeRootsPathIsKept) {
+  const base::FilePath data = home_.Append("Data");
+  // A parent of the root is a link out of the tree.
+  const base::FilePath elsewhere = outside_.Append("elsewhere");
+  Write(elsewhere.Append("root").Append("run").Append("host-gateway.owner"),
+        "browser");
+  ASSERT_TRUE(base::CreateDirectory(data));
+  ASSERT_TRUE(base::CreateSymbolicLink(elsewhere, data.Append("link")));
+  const base::FilePath via_link = data.Append("link").Append("root");
+  // The root itself is a link out of the tree.
+  const base::FilePath real_root = outside_.Append("real-root");
+  Write(real_root.Append("run").Append("edge-client.owner"), "browser");
+  ASSERT_TRUE(base::CreateSymbolicLink(real_root, data.Append("root")));
+  // A link to a folder inside the tree.
+  Write(data.Append("real").Append("root").Append("run").Append("a.lock"), "");
+  Write(data.Append("real").Append("root").Append("config.yaml"), "config");
+  ASSERT_TRUE(
+      base::CreateSymbolicLink(data.Append("real"), data.Append("inner")));
+  // A link on no root's path.
+  ASSERT_TRUE(base::CreateSymbolicLink(outside_, data.Append("stray")));
+  Write(data.Append("note.txt"), "x");
+  ProtectRuntimeRoot(via_link, &roots_);
+  ProtectRuntimeRoot(data.Append("root"), &roots_);
+  ProtectRuntimeRoot(data.Append("inner").Append("root"), &roots_);
+
+  const auto target = ResolveDataDir(data.value(), roots_);
+  ASSERT_TRUE(target.has_value());
+  EXPECT_EQ(target->kind, DeletionKind::kTree);
+  const DeletionResult result = Delete(*target, roots_);
+  EXPECT_TRUE(result.ok) << result.error;
+  // The three links and the inner root's run/.
+  EXPECT_EQ(result.kept, 4);
+  EXPECT_TRUE(base::IsLink(data.Append("link")));
+  EXPECT_TRUE(base::IsLink(data.Append("root")));
+  EXPECT_TRUE(base::IsLink(data.Append("inner")));
+  EXPECT_TRUE(
+      base::PathExists(via_link.Append("run").Append("host-gateway.owner")));
+  EXPECT_TRUE(base::PathExists(
+      data.Append("root").Append("run").Append("edge-client.owner")));
+  EXPECT_TRUE(base::PathExists(
+      data.Append("inner").Append("root").Append("run").Append("a.lock")));
+  EXPECT_FALSE(base::PathExists(
+      data.Append("real").Append("root").Append("config.yaml")));
+  EXPECT_FALSE(base::IsLink(data.Append("stray")));
+  EXPECT_FALSE(base::PathExists(data.Append("note.txt")));
+  EXPECT_TRUE(base::DirectoryExists(outside_));
+}
+
 // X1 r2 I5: a runtime root's run/, or anything inside it at any depth, is
 // never a target, while a folder holding it may be.
 TEST_F(MagicanUninstallPathsTest, ARuntimeRootsRunIsNeverATarget) {

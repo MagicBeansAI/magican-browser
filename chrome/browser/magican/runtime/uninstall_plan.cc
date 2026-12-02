@@ -107,6 +107,32 @@ std::vector<FileId> ProtectedIds(const UninstallRoots& roots) {
   return ids;
 }
 
+// Adds to `ids` the identity of every symlink on the given path of each
+// runtime root's run/ folder (self x1r2 m2). A tree keeps them, so the
+// run/ it keeps stays reachable at that path: with the root at
+// `<data>/link/root`, unlinking `<data>/link` would leave the real run/
+// (owner markers, locks, settings.sock) where nothing points, and a reseed
+// would make a fresh, empty root in its place. A recorded data folder that
+// is itself such a link keeps the link rule (DeletionKind::kLink).
+void AddRuntimeRootLinkIds(const UninstallRoots& roots,
+                           std::vector<FileId>& ids) {
+  for (const base::FilePath& run : roots.runtime_run_dirs) {
+    base::FilePath at;
+    for (const std::string& part : run.GetComponents()) {
+      at = at.empty() ? base::FilePath(part) : at.Append(part);
+      struct stat info = {};
+      if (!LinkStat(at, &info)) {
+        // Nothing below a missing component exists either.
+        break;
+      }
+      const FileId id{info.st_dev, info.st_ino};
+      if (S_ISLNK(info.st_mode) && !std::ranges::contains(ids, id)) {
+        ids.push_back(id);
+      }
+    }
+  }
+}
+
 // A protected path, inside or holding one; a runtime root's run/ folder or
 // inside one; an app bundle or inside one; a run/ folder or something
 // directly in one.
@@ -188,7 +214,8 @@ std::optional<std::vector<std::string>> ListNames(int dir_fd) {
 
 struct TreeState {
   dev_t device = 0;
-  // ProtectedIds: kept wherever the tree meets one, at any depth (X1 r2 I5).
+  // ProtectedIds and AddRuntimeRootLinkIds: kept wherever the tree meets
+  // one, at any depth (X1 r2 I5, self x1r2 m2).
   std::vector<FileId> keep;
   int kept = 0;
   std::string error;
@@ -218,7 +245,8 @@ bool EmptyDirectory(int dir_fd, bool top, int depth, TreeState& state) {
       return false;
     }
     // A runtime root's run/ inside the tree, such as a registered root
-    // under a recorded data folder, or any other protected path.
+    // under a recorded data folder, a symlink on a runtime root's path, or
+    // any other protected path.
     if (std::ranges::contains(state.keep, FileId{info.st_dev, info.st_ino})) {
       ++state.kept;
       emptied = false;
@@ -289,6 +317,7 @@ DeletionResult DeleteTree(const base::FilePath& path,
   state.device = info.st_dev;
   // Read right before the walk.
   state.keep = ProtectedIds(roots);
+  AddRuntimeRootLinkIds(roots, state.keep);
   const bool emptied = EmptyDirectory(root.get(), /*top=*/true, 0, state);
   root.reset();
   DeletionResult result;
