@@ -54,6 +54,7 @@
 #include "components/data_sharing/public/features.h"
 #include "components/tabs/public/tab_alert.h"
 #include "content/public/browser/devtools_agent_host.h"
+#include "content/public/browser/unowned_inner_web_contents_client.h"
 #include "content/public/browser/web_contents.h"
 #include "content/public/browser/web_contents_observer.h"
 #include "content/public/test/browser_test.h"
@@ -980,6 +981,50 @@ IN_PROC_BROWSER_TEST_F(ForeignDevToolsTabViewTest,
   remote.DetachProtocolClient();
   ASSERT_TRUE(
       base::test::RunUntil([&] { return !HasForeignStatus(*second_view); }));
+}
+
+IN_PROC_BROWSER_TEST_F(ForeignDevToolsTabViewTest,
+                       InnerContentsMovesWithLiveDebugger) {
+  using Source = content::DevToolsAgentHostClient::AttachmentSource;
+  AppendTab();
+  auto* first = tab_strip_model()->GetWebContentsAt(0);
+  auto* second = tab_strip_model()->GetWebContentsAt(1);
+  ASSERT_TRUE(content::NavigateToURL(first, GURL("about:blank")));
+  for (auto* contents : {first, second}) {
+    ASSERT_TRUE(content::ExecJs(
+        contents,
+        "document.body.appendChild(document.createElement('iframe'))"));
+    ASSERT_TRUE(content::ChildFrameAt(contents->GetPrimaryMainFrame(), 0));
+  }
+  auto* first_view = GetTabView(0);
+  auto* second_view = GetTabView(1);
+  ASSERT_TRUE(first_view);
+  ASSERT_TRUE(second_view);
+
+  auto inner = content::WebContents::Create(
+      content::WebContents::CreateParams(first->GetBrowserContext()));
+  auto key = content::UnownedInnerWebContentsClient::GetPassKeyForTesting();
+  first->AttachUnownedInnerWebContents(
+      key, inner.get(), content::ChildFrameAt(first->GetPrimaryMainFrame(), 0));
+  TaggedDebuggerClient remote(Source::kRemoteDebugger);
+  remote.AttachToTabTarget(inner.get());
+  EXPECT_TRUE(
+      base::test::RunUntil([&] { return HasForeignStatus(*first_view); }));
+
+  first->DetachUnownedInnerWebContents(key, inner.get());
+  EXPECT_TRUE(
+      base::test::RunUntil([&] { return !HasForeignStatus(*first_view); }));
+  second->AttachUnownedInnerWebContents(
+      key, inner.get(),
+      content::ChildFrameAt(second->GetPrimaryMainFrame(), 0));
+  EXPECT_TRUE(
+      base::test::RunUntil([&] { return HasForeignStatus(*second_view); }));
+  EXPECT_FALSE(HasForeignStatus(*first_view));
+
+  remote.DetachProtocolClient();
+  EXPECT_TRUE(
+      base::test::RunUntil([&] { return !HasForeignStatus(*second_view); }));
+  second->DetachUnownedInnerWebContents(key, inner.get());
 }
 
 class TabViewDataSharingEnabledTest : public TabViewTest {
