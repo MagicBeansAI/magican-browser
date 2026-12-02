@@ -214,15 +214,23 @@ class BrowserAutomationHost::PendingPopupWatcher
   PendingPopupWatcher(BrowserAutomationHost* owner,
                       TabKey opener,
                       std::optional<TabKey> owner_tab,
-                      content::WebContents* contents)
+                      content::WebContents* contents,
+                      uint64_t observed_sequence,
+                      std::string opener_target_id)
       : content::WebContentsObserver(contents),
         owner_(owner),
         opener_(opener),
-        owner_tab_(owner_tab) {}
+        owner_tab_(owner_tab),
+        observed_sequence_(observed_sequence),
+        opener_target_id_(std::move(opener_target_id)) {}
 
   TabKey opener() const { return opener_; }
   // The owner's active tab when the popup was opened, before it took focus.
   std::optional<TabKey> owner_tab() const { return owner_tab_; }
+  // The sequence burned when window.open was observed, before the tab
+  // existed. Claim uses it so a later hello cannot adopt this popup.
+  uint64_t observed_sequence() const { return observed_sequence_; }
+  const std::string& opener_target_id() const { return opener_target_id_; }
 
   void DidStartNavigation(content::NavigationHandle* handle) override {
     // May delete `this`.
@@ -241,6 +249,8 @@ class BrowserAutomationHost::PendingPopupWatcher
   const raw_ptr<BrowserAutomationHost> owner_;
   const TabKey opener_;
   const std::optional<TabKey> owner_tab_;
+  const uint64_t observed_sequence_;
+  const std::string opener_target_id_;
 };
 
 BrowserAutomationHost::BrowserAutomationHost() {
@@ -346,6 +356,51 @@ void BrowserAutomationHost::OnControlSessionClosed(
   if (std::erase(control_sessions_, session) && !HasControlConnection()) {
     control_connection_observers_.Notify(false);
   }
+}
+
+void BrowserAutomationHost::NoteLaneEnd(const std::string&,
+                                        bool,
+                                        const std::vector<TabKey>&) {
+  // X2's Gap 4 records the lane-end time, the cleanup mode and the opener
+  // set from this classification. The first call is the boundary. A retry
+  // calls this again; X2 keeps the first. This landing leaves the body empty.
+}
+
+void BrowserAutomationHost::CutScopedSessions(const std::string& lane) {
+  // A copy: CloseFromLaneEnd drops a session from this list once its close
+  // callback destroys it. The callback posts that destroy, as the control
+  // event loop copies its recipients before sending.
+  const std::vector<raw_ptr<AutomationSession>> sessions = lane_sessions_;
+  for (AutomationSession* session : sessions) {
+    if (session->lane() && *session->lane() == lane) {
+      session->CloseFromLaneEnd();
+    }
+  }
+}
+
+void BrowserAutomationHost::CutDelegatedSessions(const std::string& lane) {
+  // Same copy as CutScopedSessions. Only a fill or a viewer. An agent of
+  // the lane stays up; a scoped closeLane does not end its session.
+  const std::vector<raw_ptr<AutomationSession>> sessions = lane_sessions_;
+  for (AutomationSession* session : sessions) {
+    if (session->delegated() && session->lane() && *session->lane() == lane) {
+      session->CloseFromLaneEnd();
+    }
+  }
+}
+
+void BrowserAutomationHost::OnScopedSessionOpened(AutomationSession* session) {
+  lane_sessions_.push_back(session);
+}
+
+void BrowserAutomationHost::OnScopedSessionClosed(AutomationSession* session) {
+  std::erase(lane_sessions_, session);
+}
+
+bool BrowserAutomationHost::CloseTabUnlessUserKeepsIt(TabKey tab) {
+  // X2 fills the user-veto recheck. Until then a sweep closes as closeLane
+  // does.
+  return CloseTab(tab);
 }
 
 Profile* BrowserAutomationHost::GetAutomationProfile() {
@@ -497,6 +552,24 @@ std::optional<TabTarget> BrowserAutomationHost::FindTarget(
     return std::nullopt;
   }
   return TargetFor(contents);
+}
+
+std::optional<std::string> BrowserAutomationHost::TargetIdFor(
+    TabKey tab) const {
+  tabs::TabInterface* tab_interface = tabs::TabHandle(tab).Get();
+  if (!tab_interface) {
+    return std::nullopt;
+  }
+  content::WebContents* contents = tab_interface->GetContents();
+  if (!contents) {
+    return std::nullopt;
+  }
+  scoped_refptr<content::DevToolsAgentHost> agent =
+      content::DevToolsAgentHost::GetOrCreateFor(contents);
+  if (!agent) {
+    return std::nullopt;
+  }
+  return agent->GetId();
 }
 
 std::optional<TabTarget> BrowserAutomationHost::CreateTab(
@@ -816,6 +889,7 @@ base::expected<TabTarget, BindRefusal> BrowserAutomationHost::BindTab(
   if (!registry_.Bind(lane, target->tab)) {
     return base::unexpected(BindRefusal::kOwnedByAnotherLane);
   }
+  TrackOwnedTarget(lane, target->tab, contents);
   Watch(target->tab, contents);
   // Binding is the user's consent: the sites the tab already shows join the
   // lane's (cookie scope B2; contract v1 §4.6, amendment 5b).
@@ -1056,17 +1130,36 @@ void BrowserAutomationHost::OnPopupOpened(TabKey opener,
   }
   tabs::TabInterface* popup_tab = AutomatableTab(popup);
   if (!popup_tab) {
-    // window.open: not in a tab strip yet. Claim it once it is.
+    // window.open: not in a tab strip yet. Claim it once it is. The
+    // sequence and the opener's target id are the ones observed now, so a
+    // claim that waits for the tab does not move past a later hello, and
+    // does not adopt a contents swap of the opener.
     if (FindPendingPopup(popup) == pending_popups_.end()) {
+      const uint64_t observed = registry_.ReservePopupSequence();
+      std::string opener_id;
+      if (std::optional<std::string> id = TargetIdFor(opener)) {
+        opener_id = std::move(*id);
+      }
       // Not inserted yet, so the owner's tab is still the active one.
       pending_popups_.push_back(std::make_unique<PendingPopupWatcher>(
-          this, opener, OwnerActiveTab(opener), popup));
+          this, opener, OwnerActiveTab(opener), popup, observed,
+          std::move(opener_id)));
     }
     return;
   }
   const TabKey popup_key = popup_tab->GetHandle().raw_value();
+  std::string popup_id;
+  if (scoped_refptr<content::DevToolsAgentHost> popup_agent =
+          content::DevToolsAgentHost::GetOrCreateFor(popup)) {
+    popup_id = popup_agent->GetId();
+  }
+  std::string opener_id;
+  if (std::optional<std::string> id = TargetIdFor(opener)) {
+    opener_id = std::move(*id);
+  }
   if (std::optional<std::string> lane =
-          registry_.ClaimPopup(opener, popup_key)) {
+          registry_.ClaimPopup(opener, popup_key, popup_id, opener_id)) {
+    TrackOwnedTarget(*lane, popup_key, popup);
     Watch(popup_key, popup);
     RecordCurrentSites(popup_key, popup);
     JoinLaneGroup(*lane, popup_tab);
@@ -1085,11 +1178,19 @@ void BrowserAutomationHost::TryClaimPendingPopup(
   }
   const TabKey opener = (*it)->opener();
   const std::optional<TabKey> owner_tab = (*it)->owner_tab();
+  const uint64_t observed = (*it)->observed_sequence();
+  const std::string opener_id = (*it)->opener_target_id();
   // Deletes the watcher, which may be the caller.
   pending_popups_.erase(it);
   const TabKey popup_key = popup_tab->GetHandle().raw_value();
-  if (std::optional<std::string> lane =
-          registry_.ClaimPopup(opener, popup_key)) {
+  std::string popup_id;
+  if (scoped_refptr<content::DevToolsAgentHost> popup_agent =
+          content::DevToolsAgentHost::GetOrCreateFor(popup)) {
+    popup_id = popup_agent->GetId();
+  }
+  if (std::optional<std::string> lane = registry_.ClaimPopup(
+          opener, popup_key, popup_id, opener_id, observed)) {
+    TrackOwnedTarget(*lane, popup_key, popup);
     Watch(popup_key, popup);
     RecordCurrentSites(popup_key, popup);
     JoinLaneGroup(*lane, popup_tab);
@@ -1146,10 +1247,77 @@ void BrowserAutomationHost::OnContentsDestroyed(TabKey tab) {
 void BrowserAutomationHost::CheckTabAfterContentsDestroyed(TabKey tab) {
   tabs::TabInterface* tab_interface = tabs::TabHandle(tab).Get();
   if (tab_interface && tab_interface->GetContents()) {
-    Watch(tab, tab_interface->GetContents());
+    content::WebContents* contents = tab_interface->GetContents();
+    // The handle survived and the contents did not. The document that
+    // opened the popups under this handle is gone, so those edges end.
+    // This handle's own edge keeps the target id it was claimed under.
+    registry_.DropPopupEdgesBeneath(tab);
+    Watch(tab, contents);
+    // A contents swap keeps the handle. The new id is tracked and the
+    // previous id is not closed.
+    if (scoped_refptr<content::DevToolsAgentHost> agent =
+            content::DevToolsAgentHost::GetOrCreateFor(contents)) {
+      closed_tab_log_.NoteLiveId(tab, agent->GetId(), base::TimeTicks::Now());
+    }
     return;
   }
+  // The handle is gone. Close every id that was live on it. DropTab is not
+  // itself the close record: the lane may already have released the tab.
+  closed_tab_log_.NoteHandleClosed(tab, base::TimeTicks::Now());
   registry_.DropTab(tab);
+}
+
+std::vector<TabTarget> BrowserAutomationHost::ListUnattachableOwned(
+    const std::string& lane) {
+  std::vector<TabTarget> hidden;
+  for (TabKey key : registry_.OwnedTabs(lane)) {
+    tabs::TabInterface* tab = tabs::TabHandle(key).Get();
+    if (!tab || !tab->GetContents()) {
+      continue;
+    }
+    content::WebContents* contents = tab->GetContents();
+    const GURL url = contents->GetLastCommittedURL();
+    if (MayAttachToURL(url, /*is_webui=*/contents->GetWebUI() != nullptr)) {
+      continue;
+    }
+    scoped_refptr<content::DevToolsAgentHost> agent =
+        content::DevToolsAgentHost::GetOrCreateFor(contents);
+    if (!agent) {
+      continue;
+    }
+    TabTarget target;
+    target.target_id = agent->GetId();
+    target.tab = key;
+    target.url = url.spec();
+    target.title = base::UTF16ToUTF8(contents->GetTitle());
+    hidden.push_back(std::move(target));
+  }
+  return hidden;
+}
+
+ClosedTabLog& BrowserAutomationHost::closed_tab_log() {
+  return closed_tab_log_;
+}
+
+void BrowserAutomationHost::TrackOwnedTarget(const std::string& lane,
+                                             TabKey tab,
+                                             content::WebContents* contents) {
+  if (!contents) {
+    return;
+  }
+  scoped_refptr<content::DevToolsAgentHost> agent =
+      content::DevToolsAgentHost::GetOrCreateFor(contents);
+  if (!agent) {
+    return;
+  }
+  closed_tab_log_.NoteTracked(
+      lane, tab, agent->GetId(), base::TimeTicks::Now(),
+      [this](const std::string& named) {
+        ClosedTabLog::Clock clock;
+        clock.run_is_open = registry_.RunIsOpen(named);
+        clock.live_connections = registry_.LiveConnections(named);
+        return clock;
+      });
 }
 
 }  // namespace magican::automation

@@ -83,8 +83,12 @@ bool LaneRegistry::Bind(const std::string& lane, TabKey tab) {
   return true;
 }
 
-std::optional<std::string> LaneRegistry::ClaimPopup(TabKey opener,
-                                                    TabKey popup) {
+std::optional<std::string> LaneRegistry::ClaimPopup(
+    TabKey opener,
+    TabKey popup,
+    std::string_view target_id,
+    std::string_view opener_target_id,
+    uint64_t observed_sequence) {
   std::optional<std::string> lane = LaneOf(opener);
   if (!lane || LaneOf(popup)) {
     return std::nullopt;
@@ -94,7 +98,47 @@ std::optional<std::string> LaneRegistry::ClaimPopup(TabKey opener,
   if (std::optional<Control> opener_control = GetControl(opener)) {
     control_.insert_or_assign(popup, *opener_control);
   }
+  // The opener edge a sign-in viewer walks. Fail closed past 8 edges.
+  // The target id is the one granted to that viewer; a later contents
+  // swap keeps the handle and must not stay visible. A sequence reserved
+  // when the popup was first seen stays that sequence, so a claim deferred
+  // until after hello does not move in front of the watermark.
+  uint64_t sequence = observed_sequence;
+  if (sequence == 0) {
+    sequence = ++popup_seq_;
+  } else if (sequence > popup_seq_) {
+    popup_seq_ = sequence;
+  }
+  popup_openers_.insert_or_assign(
+      popup, PopupEdge{opener, sequence, std::string(target_id),
+                       std::string(opener_target_id)});
   return lane;
+}
+
+uint64_t LaneRegistry::ReservePopupSequence() {
+  return ++popup_seq_;
+}
+
+void LaneRegistry::DropPopupEdgesBeneath(TabKey opener) {
+  std::vector<TabKey> dropping;
+  for (const auto& entry : popup_openers_) {
+    const TabKey popup = entry.first;
+    TabKey current = popup;
+    for (int hop = 0; hop < 8; ++hop) {
+      const auto it = popup_openers_.find(current);
+      if (it == popup_openers_.end()) {
+        break;
+      }
+      if (it->second.opener == opener) {
+        dropping.push_back(popup);
+        break;
+      }
+      current = it->second.opener;
+    }
+  }
+  for (TabKey popup : dropping) {
+    popup_openers_.erase(popup);
+  }
 }
 
 void LaneRegistry::DropTab(TabKey tab) {
@@ -117,6 +161,7 @@ void LaneRegistry::DropTab(TabKey tab) {
     }
   }
   control_.erase(tab);
+  popup_openers_.erase(tab);
   // Told once the registry is consistent again.
   // The lane's pushed status stays: only Magician's closeLane ends the run
   // (contract v1 §4.5, amendment 3).
@@ -234,6 +279,7 @@ LaneRegistry::CloseResult LaneRegistry::CloseLane(const std::string& lane,
   for (TabKey tab : state->owned) {
     if (!closing.contains(tab)) {
       control_.erase(tab);
+      popup_openers_.erase(tab);
       leaving.push_back(tab);
     }
   }
@@ -259,6 +305,9 @@ std::string LaneRegistry::GrantLane(const std::string& lane) {
   auto [it, inserted] = lane_tokens_.try_emplace(lane);
   if (inserted) {
     it->second = MintToken();
+    // A refresh of a live grant keeps the generation. Only a new token
+    // moves it, so a fill or viewer of the previous grant stays dead.
+    AdvanceGrantGeneration(lane);
   }
   return it->second;
 }
@@ -269,8 +318,21 @@ bool LaneRegistry::RevokeLane(const std::string& lane) {
   if (lane_tokens_.erase(lane) == 0) {
     return false;
   }
+  AdvanceGrantGeneration(lane);
   observers_.NotifyLaneRevoked(lane);
   return true;
+}
+
+uint64_t LaneRegistry::GrantGeneration(const std::string& lane) const {
+  const auto it = grant_generation_.find(lane);
+  if (it == grant_generation_.end()) {
+    return 0;
+  }
+  return it->second;
+}
+
+void LaneRegistry::AdvanceGrantGeneration(const std::string& lane) {
+  ++grant_generation_[lane];
 }
 
 LaneAdmission LaneRegistry::AdmitLane(const std::string& lane,
@@ -308,6 +370,126 @@ bool LaneRegistry::ConsumeUnscoped(std::string_view token,
     }
   }
   return false;
+}
+
+std::string LaneRegistry::GrantFill(
+    const std::string& lane,
+    const std::optional<std::string>& target_id,
+    base::TimeTicks now) {
+  if (!IsGranted(lane)) {
+    return std::string();
+  }
+  std::erase_if(fill_grants_, [now](const FillGrant& grant) {
+    return grant.expires <= now;
+  });
+  if (fill_grants_.size() >= kMaxFillGrants) {
+    fill_grants_.erase(fill_grants_.begin());
+  }
+  FillGrant grant;
+  grant.token = MintToken();
+  grant.lane = lane;
+  grant.target_id = target_id;
+  grant.expires = now + kFillGrantLifetime;
+  fill_grants_.push_back(std::move(grant));
+  return fill_grants_.back().token;
+}
+
+std::optional<FillMatch> LaneRegistry::PeekFill(const std::string& lane,
+                                                std::string_view token,
+                                                base::TimeTicks now) const {
+  for (const FillGrant& grant : fill_grants_) {
+    if (grant.expires <= now || !TokensEqual(token, grant.token)) {
+      continue;
+    }
+    if (grant.lane != lane) {
+      return std::nullopt;
+    }
+    FillMatch match;
+    match.role = grant.target_id ? FillRole::kViewer : FillRole::kFill;
+    if (grant.target_id) {
+      match.target_id = *grant.target_id;
+    }
+    return match;
+  }
+  return std::nullopt;
+}
+
+bool LaneRegistry::ConsumeFill(const std::string& lane,
+                               std::string_view token,
+                               base::TimeTicks now) {
+  for (auto it = fill_grants_.begin(); it != fill_grants_.end(); ++it) {
+    if (it->expires <= now || !TokensEqual(token, it->token)) {
+      continue;
+    }
+    if (it->lane != lane) {
+      return false;
+    }
+    fill_grants_.erase(it);
+    return true;
+  }
+  return false;
+}
+
+void LaneRegistry::DropFillGrants(const std::string& lane) {
+  std::erase_if(fill_grants_, [&lane](const FillGrant& grant) {
+    return grant.lane == lane;
+  });
+}
+
+bool LaneRegistry::OpenedFrom(TabKey root, TabKey tab, uint64_t after) const {
+  if (tab == root) {
+    return true;
+  }
+  constexpr int kMaxPopupEdges = 8;
+  TabKey current = tab;
+  for (int hop = 0; hop < kMaxPopupEdges; ++hop) {
+    const auto it = popup_openers_.find(current);
+    if (it == popup_openers_.end() || it->second.sequence <= after) {
+      return false;
+    }
+    current = it->second.opener;
+    if (current == root) {
+      return true;
+    }
+  }
+  return false;
+}
+
+bool LaneRegistry::PopupTargetMatches(TabKey tab,
+                                      std::string_view target_id) const {
+  const auto it = popup_openers_.find(tab);
+  if (it == popup_openers_.end() || it->second.target_id.empty() ||
+      target_id.empty()) {
+    return false;
+  }
+  return it->second.target_id == target_id;
+}
+
+std::optional<TabKey> LaneRegistry::PopupOpener(TabKey tab) const {
+  const auto it = popup_openers_.find(tab);
+  if (it == popup_openers_.end()) {
+    return std::nullopt;
+  }
+  return it->second.opener;
+}
+
+std::optional<uint64_t> LaneRegistry::PopupClaimSequence(TabKey tab) const {
+  const auto it = popup_openers_.find(tab);
+  if (it == popup_openers_.end() || it->second.sequence == 0) {
+    return std::nullopt;
+  }
+  return it->second.sequence;
+}
+
+bool LaneRegistry::PopupOpenerMatches(
+    TabKey tab,
+    std::string_view opener_target_id) const {
+  const auto it = popup_openers_.find(tab);
+  if (it == popup_openers_.end() || it->second.opener_target_id.empty() ||
+      opener_target_id.empty()) {
+    return false;
+  }
+  return it->second.opener_target_id == opener_target_id;
 }
 
 }  // namespace magican::automation

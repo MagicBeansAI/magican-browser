@@ -78,6 +78,23 @@ std::string ExceptionMessage(const base::DictValue& details) {
   return "JavaScript execution error";
 }
 
+// grantFill's targetId: non-empty, at most 256 chars, ASCII alphanumeric
+// or '-'. The message that refuses one never includes the text.
+bool FillTargetIdOk(std::string_view id) {
+  if (id.empty() || id.size() > 256) {
+    return false;
+  }
+  for (char c : id) {
+    const bool digit = c >= '0' && c <= '9';
+    const bool upper = c >= 'A' && c <= 'Z';
+    const bool lower = c >= 'a' && c <= 'z';
+    if (!digit && !upper && !lower && c != '-') {
+      return false;
+    }
+  }
+  return true;
+}
+
 // An optional param: null counts as absent (contract v1 §4), so a client
 // that writes unset optionals as null is not refused.
 const base::Value* FindOptional(const base::DictValue& params,
@@ -167,6 +184,26 @@ void AutomationHost::HandleTabManagementRequest(AutomationSession* session,
 
 void AutomationHost::OnControlSessionClosed(AutomationSession* session) {}
 
+bool AutomationHost::CloseTabUnlessUserKeepsIt(TabKey tab) {
+  return CloseTab(tab);
+}
+
+void AutomationHost::NoteLaneEnd(const std::string&,
+                                 bool,
+                                 const std::vector<TabKey>&) {}
+
+void AutomationHost::CutScopedSessions(const std::string&) {}
+
+void AutomationHost::CutDelegatedSessions(const std::string&) {}
+
+std::optional<std::string> AutomationHost::TargetIdFor(TabKey) const {
+  return std::nullopt;
+}
+
+void AutomationHost::OnScopedSessionOpened(AutomationSession*) {}
+
+void AutomationHost::OnScopedSessionClosed(AutomationSession*) {}
+
 AutomationSession::Attachment::Attachment() = default;
 AutomationSession::Attachment::~Attachment() = default;
 
@@ -211,6 +248,7 @@ AutomationSession::~AutomationSession() {
     // (cdp_proxy.rs:1107-1142, session_ended): LaneStatusObservers hear of
     // it from the registry (contract v1 §9.1).
     host_->registry().RemoveConnection(*lane_);
+    host_->OnScopedSessionClosed(this);
   }
 }
 
@@ -317,9 +355,51 @@ void AutomationSession::HandleHello(int id, const base::DictValue& params) {
   const std::string* token = token_value ? &token_value->GetString() : nullptr;
   LaneRegistry& registry = host_->registry();
   bool control_only = false;
+  bool fill = false;
+  std::optional<TabKey> viewer_root;
+  uint64_t viewer_after = 0;
+  std::string viewer_target_id;
+  uint64_t delegated_generation = 0;
   if (lane) {
-    // Lane authority C: a lane Magician granted admits only its token.
-    if (registry.AdmitLane(*lane, token) == LaneAdmission::kRefused) {
+    const base::TimeTicks now = base::TimeTicks::Now();
+    if (*client == kClientMagicVault) {
+      // A fill token only. A grantLane token, a viewer token, or a miss
+      // is refused, and the fill token is not consumed.
+      const std::optional<FillMatch> match =
+          token ? registry.PeekFill(*lane, *token, now) : std::nullopt;
+      if (!token || !match || match->role != FillRole::kFill ||
+          !registry.ConsumeFill(*lane, *token, now)) {
+        refuse("fill token missing, wrong or used");
+        return;
+      }
+      fill = true;
+      delegated_generation = registry.GrantGeneration(*lane);
+    } else if (*client == kClientMagician && token) {
+      const std::optional<FillMatch> match =
+          registry.PeekFill(*lane, *token, now);
+      if (match && match->role == FillRole::kViewer) {
+        const std::optional<TabTarget> target =
+            host_->FindTarget(match->target_id);
+        if (!target || !registry.IsOwned(*lane, target->tab)) {
+          // The target is gone. Leave the token for a later hello.
+          refuse("fill token missing, wrong or used");
+          return;
+        }
+        const uint64_t after = registry.PopupSequence();
+        if (!registry.ConsumeFill(*lane, *token, now)) {
+          refuse("fill token missing, wrong or used");
+          return;
+        }
+        viewer_root = target->tab;
+        viewer_after = after;
+        viewer_target_id = match->target_id;
+        delegated_generation = registry.GrantGeneration(*lane);
+      } else if (registry.AdmitLane(*lane, token) ==
+                 LaneAdmission::kRefused) {
+        refuse("lane token missing, wrong or revoked");
+        return;
+      }
+    } else if (registry.AdmitLane(*lane, token) == LaneAdmission::kRefused) {
       refuse("lane token missing, wrong or revoked");
       return;
     }
@@ -348,7 +428,13 @@ void AutomationSession::HandleHello(int id, const base::DictValue& params) {
   client_ = *client;
   lane_ = std::move(lane);
   control_only_ = control_only;
-  if (lane_ && token) {
+  fill_ = fill;
+  viewer_root_ = viewer_root;
+  viewer_after_ = viewer_after;
+  viewer_target_id_ = std::move(viewer_target_id);
+  delegated_generation_ = delegated_generation;
+  // A fill or viewer token is single-use and is not the lane token.
+  if (lane_ && token && !fill_ && !viewer_root_) {
     lane_token_ = *token;
   }
   if (lane_) {
@@ -356,6 +442,7 @@ void AutomationSession::HandleHello(int id, const base::DictValue& params) {
         registry.observers().RegisterTraceStoppedCallback(base::BindRepeating(
             &AutomationSession::ClearTraceState, weak_factory_.GetWeakPtr()));
     host_->registry().AddConnection(*lane_);
+    host_->OnScopedSessionOpened(this);
   }
   base::DictValue result;
   result.Set("protocol", kProtocolVersion);
@@ -377,9 +464,13 @@ void AutomationSession::HandleBrowserLevel(int id,
       case BrowserLevelAction::kHello:
       case BrowserLevelAction::kGetVersion:
       case BrowserLevelAction::kCloseLane:
+      case BrowserLevelAction::kClosedTabs:
+      case BrowserLevelAction::kPinClosedTab:
+      case BrowserLevelAction::kUnpinClosedTab:
       case BrowserLevelAction::kGrantLane:
       case BrowserLevelAction::kRevokeLane:
       case BrowserLevelAction::kGrantUnscoped:
+      case BrowserLevelAction::kGrantFill:
       case BrowserLevelAction::kSetLaneStatus:
       case BrowserLevelAction::kBindTab:
       case BrowserLevelAction::kObserveLane:
@@ -444,6 +535,15 @@ void AutomationSession::HandleBrowserLevel(int id,
     case BrowserLevelAction::kCloseLane:
       CloseLane(id, params);
       return;
+    case BrowserLevelAction::kClosedTabs:
+      ClosedTabs(id, params);
+      return;
+    case BrowserLevelAction::kPinClosedTab:
+      PinClosedTab(id, params);
+      return;
+    case BrowserLevelAction::kUnpinClosedTab:
+      UnpinClosedTab(id, params);
+      return;
     case BrowserLevelAction::kGrantLane:
       GrantLane(id, params);
       return;
@@ -452,6 +552,9 @@ void AutomationSession::HandleBrowserLevel(int id,
       return;
     case BrowserLevelAction::kGrantUnscoped:
       GrantUnscoped(id);
+      return;
+    case BrowserLevelAction::kGrantFill:
+      GrantFill(id, params);
       return;
     case BrowserLevelAction::kSetLaneStatus:
       SetLaneStatus(id, params);
@@ -570,6 +673,13 @@ void AutomationSession::HandleSessionMessage(int id,
     }
     const std::set<std::string> sites = host_->registry().SitesOf(*lane_);
     CookieMethodDecision cookies = ClassifyCookieMethod(method, params, sites);
+    // A viewer is one target. Profile-wide cookie methods are refused,
+    // not filtered down to the lane's sites. A fill keeps the lane filter.
+    if (viewer_root_ && cookies.action != CookieMethodAction::kNotCookie) {
+      SendError(id, kErrorMethodNotAllowed,
+                base::StrCat({"method not allowed: ", method}), &session_id);
+      return;
+    }
     switch (cookies.action) {
       case CookieMethodAction::kRefuse:
         SendError(id, kErrorOutsideLaneSites, cookies.reason, &session_id);
@@ -662,6 +772,153 @@ void AutomationSession::HandleSessionMessage(int id,
   }
 }
 
+bool AutomationSession::ClosedTabLaneAllowed(int id,
+                                             const std::string& lane,
+                                             std::string_view refused) {
+  if (control_only_ || lane_ == lane) {
+    return true;
+  }
+  SendError(id, kErrorMethodNotAllowed, refused);
+  return false;
+}
+
+ClosedTabLog::Clock AutomationSession::ClosedTabClock(
+    const std::string& lane) const {
+  ClosedTabLog::Clock clock;
+  clock.run_is_open = host_->registry().RunIsOpen(lane);
+  clock.live_connections = host_->registry().LiveConnections(lane);
+  return clock;
+}
+
+void AutomationSession::NoteTabsLeftOpen(
+    const LaneRegistry::CloseResult& closed) {
+  for (TabKey tab : closed.owned) {
+    if (std::ranges::find(closed.to_close, tab) == closed.to_close.end()) {
+      host_->closed_tab_log().NoteReleased(tab);
+    }
+  }
+}
+
+void AutomationSession::ClosedTabs(int id, const base::DictValue& params) {
+  // Authorization before the params, so an unscoped caller gets -32601
+  // even when `lane` is missing.
+  if (!control_only_ && !lane_) {
+    SendError(id, kErrorMethodNotAllowed,
+              "method not allowed: Magican.closedTabs for another lane");
+    return;
+  }
+  const std::string* lane = params.FindString("lane");
+  if (!lane || lane->empty()) {
+    SendError(id, kErrorInvalidParams, "lane is required");
+    return;
+  }
+  if (!ClosedTabLaneAllowed(
+      id, *lane,
+      "method not allowed: Magican.closedTabs for another lane")) {
+    return;
+  }
+  // A viewer is one target. The lane's closed-tab log is not that target.
+  if (viewer_root_) {
+    SendError(id, kErrorMethodNotAllowed,
+              "method not allowed: Magican.closedTabs");
+    return;
+  }
+  const std::vector<std::string> closed = host_->closed_tab_log().ClosedTabs(
+      *lane, base::TimeTicks::Now(),
+      [this](const std::string& named) { return ClosedTabClock(named); });
+  base::ListValue tabs;
+  for (const std::string& target_id : closed) {
+    tabs.Append(target_id);
+  }
+  base::DictValue result;
+  result.Set("tabs", std::move(tabs));
+  SendResult(id, std::move(result));
+}
+
+void AutomationSession::PinClosedTab(int id, const base::DictValue& params) {
+  if (!control_only_ && !lane_) {
+    SendError(id, kErrorMethodNotAllowed,
+              "method not allowed: Magican.pinClosedTab for another lane");
+    return;
+  }
+  const std::string* lane = params.FindString("lane");
+  if (!lane || lane->empty()) {
+    SendError(id, kErrorInvalidParams, "lane is required");
+    return;
+  }
+  // A foreign lane is refused before targetId is read, so a missing
+  // targetId is still this refusal and not -32602.
+  if (!ClosedTabLaneAllowed(
+          id, *lane,
+          "method not allowed: Magican.pinClosedTab for another lane")) {
+    return;
+  }
+  if (viewer_root_) {
+    SendError(id, kErrorMethodNotAllowed,
+              "method not allowed: Magican.pinClosedTab");
+    return;
+  }
+  const std::string* target_id = params.FindString("targetId");
+  if (!target_id || target_id->empty()) {
+    SendError(id, kErrorInvalidParams, "targetId is required");
+    return;
+  }
+  const ClosedTabLog::PinResult pinned = host_->closed_tab_log().Pin(
+      *lane, *target_id, base::TimeTicks::Now(),
+      [this](const std::string& named) { return ClosedTabClock(named); });
+  base::DictValue result;
+  result.Set("pinned", pinned.pinned);
+  if (pinned.pinned) {
+    result.Set("generation", pinned.generation);
+  } else {
+    result.Set("reason", pinned.reason);
+  }
+  SendResult(id, std::move(result));
+}
+
+void AutomationSession::UnpinClosedTab(int id, const base::DictValue& params) {
+  if (!control_only_ && !lane_) {
+    SendError(id, kErrorMethodNotAllowed,
+              "method not allowed: Magican.unpinClosedTab for another lane");
+    return;
+  }
+  const std::string* lane = params.FindString("lane");
+  if (!lane || lane->empty()) {
+    SendError(id, kErrorInvalidParams, "lane is required");
+    return;
+  }
+  // A foreign lane is refused before targetId and generation are read.
+  if (!ClosedTabLaneAllowed(
+          id, *lane,
+          "method not allowed: Magican.unpinClosedTab for another lane")) {
+    return;
+  }
+  if (viewer_root_) {
+    SendError(id, kErrorMethodNotAllowed,
+              "method not allowed: Magican.unpinClosedTab");
+    return;
+  }
+  const std::string* target_id = params.FindString("targetId");
+  const std::optional<int> generation = params.FindInt("generation");
+  if (!target_id || target_id->empty()) {
+    SendError(id, kErrorInvalidParams, "targetId is required");
+    return;
+  }
+  if (!generation) {
+    SendError(id, kErrorInvalidParams, "generation is required");
+    return;
+  }
+  const ClosedTabLog::UnpinResult unpinned = host_->closed_tab_log().Unpin(
+      *lane, *target_id, *generation, base::TimeTicks::Now(),
+      [this](const std::string& named) { return ClosedTabClock(named); });
+  base::DictValue result;
+  result.Set("unpinned", unpinned.unpinned);
+  if (!unpinned.unpinned) {
+    result.Set("reason", unpinned.reason);
+  }
+  SendResult(id, std::move(result));
+}
+
 void AutomationSession::GetTargets(int id) {
   base::ListValue infos;
   for (const TabTarget& target : host_->ListTabs()) {
@@ -670,7 +927,39 @@ void AutomationSession::GetTargets(int id) {
     if (lane_ && !host_->registry().IsOwned(*lane_, target.tab)) {
       continue;
     }
-    infos.Append(TargetInfo(target, /*attached=*/false));
+    // A viewer sees its target and popups opened while it is up.
+    if (!MaySeeTab(target.tab)) {
+      continue;
+    }
+    // The sign-in viewer follows an admitted popup by this opener link.
+    // The browser has already checked the ancestry. Other clients omit it.
+    const std::string* opener_field = nullptr;
+    std::string opener_id;
+    if (viewer_root_ && target.tab != *viewer_root_) {
+      if (std::optional<TabKey> opener =
+              host_->registry().PopupOpener(target.tab)) {
+        if (std::optional<std::string> id = host_->TargetIdFor(*opener)) {
+          opener_id = std::move(*id);
+          opener_field = &opener_id;
+        }
+      }
+    }
+    infos.Append(TargetInfo(target, /*attached=*/false, /*attachable=*/true,
+                            opener_field));
+  }
+  // An owned tab TargetFor hid (chrome://, file:, the other non-web
+  // schemes) is still open. A scoped list says so. An unscoped list does
+  // not gain those rows. A viewer does not learn the lane's other tabs.
+  if (lane_ && !viewer_root_) {
+    for (const TabTarget& target : host_->ListUnattachableOwned(*lane_)) {
+      // The id and the refusal only. The url and the title stay in the
+      // browser, so a file path or a chrome:// title never reaches the agent.
+      base::DictValue info;
+      info.Set("targetId", target.target_id);
+      info.Set("type", "page");
+      info.Set("attachable", false);
+      infos.Append(std::move(info));
+    }
   }
   base::DictValue result;
   result.Set("targetInfos", std::move(infos));
@@ -678,9 +967,22 @@ void AutomationSession::GetTargets(int id) {
 }
 
 void AutomationSession::CreateTarget(int id, const base::DictValue& params) {
+  // A fill or a sign-in viewer does not open tabs. Checked before the lane
+  // and the run, so the reply does not depend on the URL.
+  if (fill_ || viewer_root_) {
+    SendError(id, kErrorMethodNotAllowed,
+              "method not allowed: Target.createTarget");
+    return;
+  }
   if (!lane_) {
     SendError(id, kErrorGeneric,
               "Creating a tab requires a scoped browser session");
+    return;
+  }
+  // Checked before the URL, so a closed run does not open a tab and the
+  // reply does not depend on the params. Hello stays admitted until revoke.
+  if (!host_->registry().RunIsOpen(*lane_)) {
+    SendError(id, kErrorGeneric, "the lane's run has ended");
     return;
   }
   if (const std::string* context = params.FindString("browserContextId");
@@ -711,13 +1013,23 @@ void AutomationSession::CreateTarget(int id, const base::DictValue& params) {
     SendError(id, kErrorGeneric, "The task's browser window is unavailable");
     return;
   }
-  host_->registry().Own(*lane_, created->tab);
+  if (host_->registry().Own(*lane_, created->tab)) {
+    host_->closed_tab_log().NoteTracked(
+        *lane_, created->tab, created->target_id, base::TimeTicks::Now(),
+        [this](const std::string& named) { return ClosedTabClock(named); });
+  }
   base::DictValue result;
   result.Set("targetId", created->target_id);
   SendResult(id, std::move(result));
 }
 
 void AutomationSession::AttachToTarget(int id, const base::DictValue& params) {
+  // Before the target lookup, so a closed run does not reveal whether the
+  // id exists. An unscoped connection has no lane and is unchanged.
+  if (lane_ && !host_->registry().RunIsOpen(*lane_)) {
+    SendError(id, kErrorGeneric, "the lane's run has ended");
+    return;
+  }
   const std::string* target_id = params.FindString("targetId");
   if (!target_id) {
     SendError(id, kErrorInvalidParams, "targetId is required");
@@ -730,7 +1042,8 @@ void AutomationSession::AttachToTarget(int id, const base::DictValue& params) {
     SendError(id, kErrorGeneric, "invalid targetId");
     return;
   }
-  if (lane_ && !host_->registry().IsOwned(*lane_, target->tab)) {
+  if ((lane_ && !host_->registry().IsOwned(*lane_, target->tab)) ||
+      !MaySeeTab(target->tab)) {
     // O5, wording from cdp_proxy.rs:1487 without the id.
     SendError(id, kErrorGeneric,
               "the tab is not owned by this execution; attach is only "
@@ -911,7 +1224,8 @@ void AutomationSession::CloseTarget(int id, const base::DictValue& params) {
     SendError(id, kErrorGeneric, "invalid targetId");
     return;
   }
-  if (lane_ && !host_->registry().IsOwned(*lane_, target->tab)) {
+  if ((lane_ && !host_->registry().IsOwned(*lane_, target->tab)) ||
+      !MaySeeTab(target->tab)) {
     SendError(id, kErrorGeneric,
               "the tab is not owned by this execution; close is only "
               "allowed on task-created tabs, the bound owner tab, and their "
@@ -934,6 +1248,13 @@ void AutomationSession::CloseTarget(int id, const base::DictValue& params) {
 }
 
 void AutomationSession::CloseLane(int id, const base::DictValue& params) {
+  // Fill and viewer are scoped connections, and neither may close the lane.
+  // Checked before the params, so a missing lane is still this refusal.
+  if (fill_ || viewer_root_) {
+    SendError(id, kErrorMethodNotAllowed,
+              "method not allowed: Magican.closeLane for another lane");
+    return;
+  }
   const std::string* lane = params.FindString("lane");
   if (!lane || lane->empty()) {
     SendError(id, kErrorInvalidParams, "lane is required");
@@ -954,11 +1275,23 @@ void AutomationSession::CloseLane(int id, const base::DictValue& params) {
     return;
   }
   const bool keep_tabs = keep_tabs_value && keep_tabs_value->GetBool();
+  host_->registry().DropFillGrants(*lane);
   LaneRegistry::CloseResult closed =
       host_->registry().CloseLane(*lane, keep_tabs);
+  NoteTabsLeftOpen(closed);
+  // Gap 4 records this classification before any detach, session teardown
+  // or CloseTab. A scoped closeLane does not end the run and does not cut
+  // the lane's other agent sessions. It does end the lane's fill and
+  // viewer. Those agents let go of a tab they no longer own on their next
+  // message.
+  if (control_only_) {
+    host_->NoteLaneEnd(*lane, keep_tabs, closed.to_close);
+    host_->CutScopedSessions(*lane);
+  } else {
+    host_->CutDelegatedSessions(*lane);
+  }
   // Handed-off and closed tabs leave this connection now, as the extension
   // detached the debugger from the session's tabs (background.js:1614-1618).
-  // Other connections of the lane let go on their next message.
   std::vector<std::string> released;
   for (const auto& [main_id, attachment] : attachments_) {
     if (std::ranges::find(closed.owned, attachment->target.tab) !=
@@ -991,7 +1324,7 @@ void AutomationSession::CloseLane(int id, const base::DictValue& params) {
   // (contract v1 §4.4, §4.5, amendments 2 and 3). A lane closing its own
   // tabs keeps it.
   if (control_only_) {
-    host_->registry().EndRun(*lane);
+    host_->registry().EndRun(*lane, keep_tabs);
     host_->registry().observers().ClearStatus(*lane);
     host_->EndLanePresentation(*lane);
     // The observer gets traceEnd after every earlier frame, then closes
@@ -1059,12 +1392,87 @@ void AutomationSession::RevokeLane(int id, const base::DictValue& params) {
     SendError(id, kErrorInvalidParams, "lane is required");
     return;
   }
-  // Live connections of the lane notice on their next message or event.
+  // Read the ended-run disposition before RevokeLane erases it. A revoke
+  // while the run is open only drops the token. A revoke of a run a control
+  // closeLane already ended sweeps what the lane still owns, with that
+  // closeLane's keepTabs, and does not open the late-popup window.
+  const std::optional<bool> ended_keep_tabs =
+      host_->registry().EndedRunKeepTabs(*lane);
+  if (ended_keep_tabs.has_value() && host_->registry().IsGranted(*lane)) {
+    SweepEndedRun(*lane, *ended_keep_tabs);
+  }
+  // Unused fill tokens go now. A live fill or viewer is bound to this
+  // grant: the generation moves, and the connection closes now. A later
+  // grant does not revive it. An agent stays up and loses authority on
+  // its next command.
+  host_->registry().DropFillGrants(*lane);
   base::DictValue result;
   result.Set("revoked", host_->registry().RevokeLane(*lane));
+  host_->CutDelegatedSessions(*lane);
   // The lane's observer closes without traceEnd (contract v1 §4.8).
   host_->registry().observers().EndTrace(*lane, /*end_marker=*/false);
   host_->EndLanePresentation(*lane);
+  SendResult(id, std::move(result));
+}
+
+void AutomationSession::SweepEndedRun(const std::string& lane,
+                                      bool keep_tabs) {
+  // No EndRun, no status clear, no traceEnd, no NoteLaneEnd. closeLane
+  // already did those. Tabs to close stay owned until this close is
+  // requested, as in closeLane.
+  LaneRegistry::CloseResult closed =
+      host_->registry().CloseLane(lane, keep_tabs);
+  NoteTabsLeftOpen(closed);
+  for (TabKey tab : closed.to_close) {
+    if (host_->CloseTabUnlessUserKeepsIt(tab)) {
+      host_->registry().DropTab(tab);
+    }
+  }
+  host_->ReleaseLaneSurface(lane, closed.owned);
+}
+
+void AutomationSession::GrantFill(int id, const base::DictValue& params) {
+  // Control only, and before the params, so a scoped caller is refused
+  // even when lane is missing (contract v1 §4.3b).
+  if (!control_only_) {
+    SendError(id, kErrorMethodNotAllowed,
+              "method not allowed: Magican.grantFill");
+    return;
+  }
+  const std::string* lane = params.FindString("lane");
+  if (!lane || lane->empty()) {
+    SendError(id, kErrorInvalidParams, "lane is required");
+    return;
+  }
+  if (!host_->registry().IsGranted(*lane)) {
+    SendError(id, kErrorInvalidParams, "lane not granted");
+    return;
+  }
+  std::optional<std::string> target_id;
+  if (const base::Value* target = FindOptional(params, "targetId")) {
+    if (!target->is_string() || !FillTargetIdOk(target->GetString())) {
+      SendError(id, kErrorInvalidParams, "targetId is invalid");
+      return;
+    }
+    const std::string& id = target->GetString();
+    const std::optional<TabTarget> found = host_->FindTarget(id);
+    if (!found || !host_->registry().IsOwned(*lane, found->tab)) {
+      SendError(id, kErrorInvalidParams, "targetId is invalid");
+      return;
+    }
+    target_id = id;
+  }
+  const std::string token = host_->registry().GrantFill(
+      *lane, target_id, base::TimeTicks::Now());
+  if (token.empty()) {
+    SendError(id, kErrorInvalidParams, "lane not granted");
+    return;
+  }
+  base::DictValue result;
+  result.Set("token", token);
+  result.Set(
+      "expiresInMs",
+      static_cast<int>(LaneRegistry::kFillGrantLifetime.InMilliseconds()));
   SendResult(id, std::move(result));
 }
 
@@ -1348,6 +1756,12 @@ bool AutomationSession::LaneAuthorityHolds() const {
     // single-use grant at hello.
     return true;
   }
+  // A fill or viewer is bound to the grant that admitted it. Revoke moves
+  // that generation, so a later grant does not revive it.
+  if (fill_ || viewer_root_) {
+    return host_->registry().IsGranted(*lane_) &&
+           host_->registry().GrantGeneration(*lane_) == delegated_generation_;
+  }
   return host_->registry().AdmitLane(*lane_,
                                      lane_token_ ? &*lane_token_ : nullptr) !=
          LaneAdmission::kRefused;
@@ -1355,7 +1769,10 @@ bool AutomationSession::LaneAuthorityHolds() const {
 
 void AutomationSession::OnTabMessage(TabChannel* channel,
                                      std::string_view message) {
-  if (destroying_) {
+  // A scoped close or a revoke already marked this fill or viewer closed.
+  // The grant may still look current (a scoped close does not move the
+  // generation), and nothing from the tab may still go out.
+  if (destroying_ || closing_) {
     return;
   }
   Attachment* attachment = FindAttachmentByChannel(channel);
@@ -1911,7 +2328,60 @@ void AutomationSession::FinishTraceBody(const std::string& session_id,
 }
 
 bool AutomationSession::LaneStillOwns(const Attachment& attachment) const {
+  if (!MaySeeTab(attachment.target.tab)) {
+    return false;
+  }
   return !lane_ || host_->registry().IsOwned(*lane_, attachment.target.tab);
+}
+
+bool AutomationSession::MaySeeTab(TabKey tab) const {
+  if (!viewer_root_) {
+    return true;
+  }
+  // The granted DevTools id, not the tab handle. A contents swap keeps the
+  // handle and replaces the id, and this viewer must not follow it.
+  const std::optional<std::string> root_id =
+      host_->TargetIdFor(*viewer_root_);
+  if (!root_id || *root_id != viewer_target_id_) {
+    return false;
+  }
+  if (tab == *viewer_root_) {
+    return true;
+  }
+  // Each hop carries the popup's id and the opener's id from the opening.
+  // An intermediate whose contents were replaced keeps its old id, so a
+  // popup that replacement opens is not this viewer's.
+  constexpr int kMaxPopupEdges = 8;
+  TabKey current = tab;
+  const LaneRegistry& registry = host_->registry();
+  for (int hop = 0; hop < kMaxPopupEdges; ++hop) {
+    const std::optional<TabKey> opener = registry.PopupOpener(current);
+    const std::optional<uint64_t> sequence =
+        registry.PopupClaimSequence(current);
+    if (!opener || !sequence || *sequence <= viewer_after_) {
+      return false;
+    }
+    const std::optional<std::string> seen = host_->TargetIdFor(current);
+    const std::optional<std::string> opener_seen =
+        host_->TargetIdFor(*opener);
+    if (!seen || !opener_seen ||
+        !registry.PopupTargetMatches(current, *seen) ||
+        !registry.PopupOpenerMatches(current, *opener_seen)) {
+      return false;
+    }
+    if (*opener != *viewer_root_) {
+      if (!registry.PopupTargetMatches(*opener, *opener_seen)) {
+        return false;
+      }
+      current = *opener;
+      continue;
+    }
+    if (*opener_seen != viewer_target_id_) {
+      return false;
+    }
+    return true;
+  }
+  return false;
 }
 
 AutomationSession::Attachment* AutomationSession::FindAttachmentByChannel(
@@ -1938,17 +2408,24 @@ AutomationSession::Attachment* AutomationSession::FindAttachmentBySession(
   return it == attachments_.end() ? nullptr : it->second.get();
 }
 
-base::DictValue AutomationSession::TargetInfo(const TabTarget& target,
-                                              bool attached) const {
+base::DictValue AutomationSession::TargetInfo(
+    const TabTarget& target,
+    bool attached,
+    bool attachable,
+    const std::string* opener_id) const {
   // F1, cdp_proxy.rs:2782-2801. windowId and automationSessionId stay
-  // internal.
+  // internal. openerId is the viewer's admitted opener, and only then.
   base::DictValue info;
   info.Set("targetId", target.target_id);
   info.Set("type", "page");
   info.Set("title", target.title);
   info.Set("url", target.url.empty() ? "about:blank" : target.url);
   info.Set("attached", attached);
+  info.Set("attachable", attachable);
   info.Set("canAccessOpener", false);
+  if (opener_id && !opener_id->empty()) {
+    info.Set("openerId", *opener_id);
+  }
   info.Set("browserContextId", "default");
   return info;
 }
@@ -2023,6 +2500,13 @@ bool AutomationSession::SendToClient(base::DictValue message) {
   transport_refused_ = true;
   LeaveControlSessions();
   return false;
+}
+
+void AutomationSession::CloseFromLaneEnd() {
+  // The host is cutting this lane's other scoped connections. `close_`
+  // posts the real destroy (CloseAfterPendingWrites). Destroying here
+  // would run this destructor inside the sweep.
+  RequestClose();
 }
 
 void AutomationSession::RequestClose() {

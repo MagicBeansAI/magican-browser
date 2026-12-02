@@ -61,6 +61,9 @@ class BrowserAutomationHost : public AutomationHost,
   LaneRegistry& registry() override;
   std::string BrowserProduct() override;
   std::vector<TabTarget> ListTabs() override;
+  std::vector<TabTarget> ListUnattachableOwned(
+      const std::string& lane) override;
+  ClosedTabLog& closed_tab_log() override;
   std::optional<TabTarget> FindTarget(std::string_view target_id) override;
   std::optional<TabTarget> CreateTab(const std::string& lane,
                                      const std::string& url,
@@ -75,6 +78,7 @@ class BrowserAutomationHost : public AutomationHost,
                            const LanePresentation& presentation) override;
   void EndLanePresentation(const std::string& lane) override;
   bool CloseTab(TabKey tab) override;
+  bool CloseTabUnlessUserKeepsIt(TabKey tab) override;
   std::unique_ptr<TabChannel> Attach(const TabTarget& target,
                                      TabChannelClient* client) override;
   bool ContextualAssistAvailable() override;
@@ -91,6 +95,14 @@ class BrowserAutomationHost : public AutomationHost,
                        std::string_view reason) override;
   void OnControlSessionOpened(AutomationSession* session) override;
   void OnControlSessionClosed(AutomationSession* session) override;
+  void NoteLaneEnd(const std::string& lane,
+                   bool keep_tabs,
+                   const std::vector<TabKey>& to_close) override;
+  void CutScopedSessions(const std::string& lane) override;
+  void CutDelegatedSessions(const std::string& lane) override;
+  std::optional<std::string> TargetIdFor(TabKey tab) const override;
+  void OnScopedSessionOpened(AutomationSession* session) override;
+  void OnScopedSessionClosed(AutomationSession* session) override;
 
   // magican::menus::AutomationLink:
   bool SendControlEvent(std::string_view method,
@@ -216,8 +228,13 @@ class BrowserAutomationHost : public AutomationHost,
   void RecordCurrentSites(TabKey tab, content::WebContents* contents);
   void OnContentsDestroyed(TabKey tab);
   void CheckTabAfterContentsDestroyed(TabKey tab);
+  // Records the DevTools id of a tab the lane just gained.
+  void TrackOwnedTarget(const std::string& lane,
+                        TabKey tab,
+                        content::WebContents* contents);
 
   LaneRegistry registry_;
+  ClosedTabLog closed_tab_log_;
   raw_ptr<Profile> profile_ = nullptr;
   base::FilePath profile_path_;
   base::ScopedObservation<Profile, ProfileObserver> profile_observation_{this};
@@ -232,6 +249,10 @@ class BrowserAutomationHost : public AutomationHost,
   base::RepeatingTimer recheck_timer_;
   // Magician control connections that said hello, in order.
   std::vector<raw_ptr<AutomationSession>> control_sessions_;
+  // Scoped connections that said hello with a lane. The observer is not
+  // here: observeLane never sets the connection's lane, and cutting it
+  // would drop traceEnd.
+  std::vector<raw_ptr<AutomationSession>> lane_sessions_;
   base::RepeatingCallbackList<void(bool)> control_connection_observers_;
   std::unique_ptr<tabs_ui::TabManagement> tab_management_;
   base::WeakPtrFactory<BrowserAutomationHost> weak_factory_{this};

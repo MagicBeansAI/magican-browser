@@ -23,6 +23,7 @@
 #include "base/types/expected.h"
 #include "base/values.h"
 #include "chrome/browser/magican/automation/client_identity.h"
+#include "chrome/browser/magican/automation/closed_tab_log.h"
 #include "chrome/browser/magican/automation/cookie_scope.h"
 #include "chrome/browser/magican/automation/lane_registry.h"
 #include "chrome/browser/magican/automation/surface_title.h"
@@ -102,8 +103,17 @@ class AutomationHost {
   virtual std::string BrowserProduct() = 0;
   // Every tab the restricted client may attach to (url_policy applied).
   virtual std::vector<TabTarget> ListTabs() = 0;
+  // Tabs `lane` owns that ListTabs hides, because MayAttachToURL rejects
+  // the page. Scoped getTargets lists them with attachable false.
+  virtual std::vector<TabTarget> ListUnattachableOwned(
+      const std::string& lane) = 0;
+  virtual ClosedTabLog& closed_tab_log() = 0;
   // An attachable tab by DevTools targetId.
   virtual std::optional<TabTarget> FindTarget(std::string_view target_id) = 0;
+  // The DevTools target id currently on `tab`, or nullopt when the tab is
+  // gone. The default fails closed. A viewer does not follow a contents
+  // swap that keeps the handle and replaces this id.
+  virtual std::optional<std::string> TargetIdFor(TabKey tab) const;
   // Opens `url` in a new tab on `lane`'s task surface (contract v1 §4.1):
   // a background tab in the lane's group, made on first use. The URL has
   // already passed url_policy.
@@ -131,6 +141,9 @@ class AutomationHost {
   virtual void ReleaseLaneSurface(const std::string& lane,
                                   const std::vector<TabKey>& tabs) = 0;
   virtual bool CloseTab(TabKey tab) = 0;
+  // The revoke sweep's close. This landing is today's CloseTab. X2 adds
+  // the user-veto recheck: user input, and a beforeunload stay, are final.
+  virtual bool CloseTabUnlessUserKeepsIt(TabKey tab);
   // Attaches a new restricted client to the tab. Null on failure.
   virtual std::unique_ptr<TabChannel> Attach(const TabTarget& target,
                                              TabChannelClient* client) = 0;
@@ -164,6 +177,25 @@ class AutomationHost {
   // Magician events (Magican.saveSelectionToNotes) go to the open ones.
   virtual void OnControlSessionOpened(AutomationSession* session);
   virtual void OnControlSessionClosed(AutomationSession* session);
+
+  // Gap 4's late-popup boundary. A control closeLane calls this after the
+  // registry classifies tabs and before any detach, session teardown or
+  // CloseTab. The first call is the boundary. Empty until X2 fills it. A
+  // scoped close, a socket drop, a terminal status push and a revoke that
+  // did not follow a control closeLane do not call it.
+  virtual void NoteLaneEnd(const std::string& lane,
+                           bool keep_tabs,
+                           const std::vector<TabKey>& to_close);
+  // Asks the lane's other scoped connections to close. The caller is the
+  // control connection and is not among them.
+  virtual void CutScopedSessions(const std::string& lane);
+  // Asks the lane's fill and viewer connections to close. Other scoped
+  // sessions of the lane stay. A revoke and a scoped closeLane call this.
+  virtual void CutDelegatedSessions(const std::string& lane);
+  // A scoped hello (a connection that named a lane). The observer never
+  // does: observeLane does not set the connection's lane.
+  virtual void OnScopedSessionOpened(AutomationSession* session);
+  virtual void OnScopedSessionClosed(AutomationSession* session);
 };
 
 // The protocol side of one browser.sock connection: the Magican.hello
@@ -198,6 +230,11 @@ class AutomationSession : public TabChannelClient, public LaneTraceSink {
   // it is no longer a recipient of control events (contract v1 §9.3).
   void OnClientReadEnded();
   const std::optional<std::string>& lane() const { return lane_; }
+  // A fill or a viewer. A revoke or a scoped closeLane ends it for good.
+  bool delegated() const { return fill_ || viewer_root_.has_value(); }
+  // A control closeLane ended this connection's lane. The close callback
+  // must not destroy the session synchronously.
+  void CloseFromLaneEnd();
 
   // Sends a browser-to-Magician event. Only on a Magician control
   // connection that has said hello and is not closing. True only when the
@@ -304,11 +341,26 @@ class AutomationSession : public TabChannelClient, public LaneTraceSink {
                         const std::string* message_session_id);
   void CloseTarget(int id, const base::DictValue& params);
   void CloseLane(int id, const base::DictValue& params);
+  void ClosedTabs(int id, const base::DictValue& params);
+  void PinClosedTab(int id, const base::DictValue& params);
+  void UnpinClosedTab(int id, const base::DictValue& params);
+  // Control may name any lane. A scoped connection may name only its own.
+  // `refused` is a fixed sentence, with no param in it.
+  bool ClosedTabLaneAllowed(int id,
+                            const std::string& lane,
+                            std::string_view refused);
+  ClosedTabLog::Clock ClosedTabClock(const std::string& lane) const;
+  // Tabs CloseLane released while the handle still lives. Not a close.
+  void NoteTabsLeftOpen(const LaneRegistry::CloseResult& closed);
   // Lane authority C (contract v1 draft): Magician mints and revokes the
   // tokens clients present in hello.
   void GrantLane(int id, const base::DictValue& params);
   void RevokeLane(int id, const base::DictValue& params);
+  // Closes or ungroups tabs an ended run still owns. No second EndRun,
+  // status clear, traceEnd or late-popup boundary.
+  void SweepEndedRun(const std::string& lane, bool keep_tabs);
   void GrantUnscoped(int id);
+  void GrantFill(int id, const base::DictValue& params);
   // Contract v1 §4.5.
   void SetLaneStatus(int id, const base::DictValue& params);
   // Contract v1 §4.6.
@@ -373,12 +425,22 @@ class AutomationSession : public TabChannelClient, public LaneTraceSink {
   // A scoped lane drives only tabs it still owns: a tab handed to the user
   // by Magican.closeLane or dropped from the lane is detached (spec O5, O10).
   bool LaneStillOwns(const Attachment& attachment) const;
+  // A viewer sees its target and popups opened from it while it is up,
+  // while each opener still has the DevTools id from that opening. A
+  // contents replacement drops the edges under that opener. A navigation
+  // that keeps the contents keeps the id and those popups. Every other
+  // connection may see any tab the later checks allow.
+  bool MaySeeTab(TabKey tab) const;
 
   Attachment* FindAttachmentByChannel(TabChannel* channel);
   // Returns the attachment a sessionId belongs to, main or child.
   Attachment* FindAttachmentBySession(const std::string& session_id);
 
-  base::DictValue TargetInfo(const TabTarget& target, bool attached) const;
+  // `opener_id` is set on a viewer's admitted popup. Other rows omit it.
+  base::DictValue TargetInfo(const TabTarget& target,
+                             bool attached,
+                             bool attachable = true,
+                             const std::string* opener_id = nullptr) const;
 
   void SendResult(int id,
                   base::DictValue result,
@@ -426,6 +488,19 @@ class AutomationSession : public TabChannelClient, public LaneTraceSink {
   // Magician's lane-less connection: Magican.* lane management only, no
   // tabs.
   bool control_only_ = false;
+  // MagicVault presented a grantFill token with no target (contract v1
+  // §4.3b). Scoped to the lane, and it cannot closeLane.
+  bool fill_ = false;
+  // Magician presented a grantFill token that named a target. It sees
+  // that tab and a popup claimed after hello, and nothing else of the lane.
+  std::optional<TabKey> viewer_root_;
+  uint64_t viewer_after_ = 0;
+  // The DevTools target id grantFill named. A contents swap that keeps the
+  // tab handle and changes this id is no longer this viewer's tab.
+  std::string viewer_target_id_;
+  // The lane's grant generation at hello. Revoke moves it, so a later grant
+  // does not revive this connection.
+  uint64_t delegated_generation_ = 0;
   // Set once Magican.observeLane made this connection the lane's observer:
   // it then only receives trace frames (contract v1 §4.8).
   std::optional<std::string> observed_lane_;
