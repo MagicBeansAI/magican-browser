@@ -661,6 +661,28 @@ are declared in tools/grit/grit_args.gni.
         <message name="IDS_MAGICAN_PURPOSE_LESSON" desc="The title of a tab group associated with a Magican Tutor lesson.">
           Lesson
         </message>
+        <message name="IDS_MAGICAN_TABS_CLOSE_TITLE" desc="Title of a browser dialog asking the user to confirm closing the tabs listed below it.">
+          Close these tabs?
+        </message>
+        <message name="IDS_MAGICAN_TABS_CLOSE_CONFIRM" desc="Button confirming the close of the tabs listed in the dialog.">
+          Close tabs
+        </message>
+        <message name="IDS_MAGICAN_TABS_CLOSE_ITEM" desc="One tab in a browser close confirmation. Displays the window number, position in the tab strip, page title, and page address.">
+          Window <ph name="WINDOW_NUMBER">$1<ex>1</ex></ph>, tab <ph name="TAB_NUMBER">$2<ex>3</ex></ph>
+          <ph name="PAGE_TITLE">$3<ex>News</ex></ph>
+          <ph name="PAGE_ADDRESS">$4<ex>https://example.com</ex></ph>
+        </message>
+        <message name="IDS_MAGICAN_TABS_CLOSED" desc="Toast shown after Magican closes one or more tabs at the user's request.">
+          Tabs closed
+        </message>
+        <message name="IDS_MAGICAN_TABS_UNDO" desc="Button reopening the tabs just closed by the user's confirmed Magican request.">
+          Undo
+        </message>
+        <message name="IDS_MAGICAN_TABS_UNDO_UNAVAILABLE" desc="Toast shown when some recently closed tabs could not be restored.">
+          {NUM_TABS, plural,
+           =1 {1 tab couldn’t be restored}
+           other {# tabs couldn’t be restored}}
+        </message>
         <message name="IDS_MAGICAN_AUTOMATION_CONTROLS" desc="Title of the native Magican Browser controls for an automation run. Magican is the product name.">
           Magican run controls
         </message>

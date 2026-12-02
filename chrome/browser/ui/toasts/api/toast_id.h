@@ -85,7 +85,9 @@ enum class ToastId {
   kTtcNoMicrophoneError = 62,
   kTabGroupFocusExited = 63,
   kEnterpriseCopyFailClosed = 64,
-  kMaxValue = kEnterpriseCopyFailClosed,
+  kMagicanTabsClosed = 65,
+  kMagicanTabsUndoUnavailable = 66,
+  kMaxValue = kMagicanTabsUndoUnavailable,
 };
 // LINT.ThenChange(/tools/metrics/histograms/metadata/toasts/enums.xml:ToastId)
 

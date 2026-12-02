@@ -8,6 +8,8 @@
 
 #include "base/feature_list.h"
 #include "base/functional/bind.h"
+#include "base/task/single_thread_task_runner.h"
+#include "base/values.h"
 #include "build/branding_buildflags.h"
 #include "chrome/app/vector_icons/vector_icons.h"
 #include "chrome/browser/autofill/entity_suppression_manager_factory.h"
@@ -17,12 +19,15 @@
 #include "chrome/browser/profiles/profile.h"
 #include "chrome/browser/send_tab_to_self/send_tab_to_self_client_service.h"
 #include "chrome/browser/send_tab_to_self/send_tab_to_self_client_service_factory.h"
+#include "chrome/browser/sessions/tab_restore_service_factory.h"
 #include "chrome/browser/skills/skills_ui_window_controller.h"
 #include "chrome/browser/translate/chrome_translate_client.h"
 #include "chrome/browser/ttc/core/features.h"
 #include "chrome/browser/ui/browser_commands.h"
+#include "chrome/browser/ui/browser_live_tab_context.h"
 #include "chrome/browser/ui/browser_window/public/browser_window_features.h"
 #include "chrome/browser/ui/browser_window/public/browser_window_interface.h"
+#include "chrome/browser/ui/browser_window/public/global_browser_collection.h"
 #include "chrome/browser/ui/chrome_pages.h"
 #include "chrome/browser/ui/commerce/commerce_ui_tab_helper.h"
 #include "chrome/browser/ui/send_tab_to_self/send_tab_to_self_toolbar_icon_controller.h"
@@ -51,6 +56,7 @@
 #include "components/omnibox/browser/vector_icons.h"
 #include "components/safe_browsing/core/common/features.h"
 #include "components/safe_browsing/core/common/safe_browsing_prefs.h"
+#include "components/sessions/core/tab_restore_service.h"
 #include "components/strings/grit/components_strings.h"
 #include "components/tabs/public/tab_interface.h"
 #include "components/translate/core/browser/translate_manager.h"
@@ -63,6 +69,60 @@
 #if BUILDFLAG(ENTERPRISE_CONTENT_ANALYSIS)
 #include "chrome/browser/enterprise/connectors/analysis/copy_warning_delegate_tracker.h"
 #endif  // BUILDFLAG(ENTERPRISE_CONTENT_ANALYSIS)
+
+namespace {
+
+void UndoMagicanTabClose(BrowserWindowInterface* window,
+                         const base::Value& receipt) {
+  const auto* ids = receipt.GetIfList();
+  if (!ids || ids->empty()) {
+    return;
+  }
+  const auto window_id = window->GetSessionID();
+  const auto profile = window->GetProfile()->GetWeakPtr();
+  int unavailable = 0;
+  // Restore in reverse close order using only this toast's native history IDs.
+  for (auto it = ids->rbegin(); it != ids->rend(); ++it) {
+    auto value = it->GetIfInt();
+    auto* live_window =
+        GlobalBrowserCollection::GetInstance()->FindBrowserWithID(window_id);
+    if (!value || !profile || !live_window ||
+        live_window->GetProfile() != profile.get()) {
+      ++unavailable;
+      continue;
+    }
+    auto* service = TabRestoreServiceFactory::GetForProfile(profile.get());
+    auto* context = BrowserLiveTabContext::From(live_window);
+    const SessionID id = SessionID::FromSerializedValue(*value);
+    auto restored = service && context && id.is_valid()
+                        ? service->RestoreEntryById(
+                              context, id, WindowOpenDisposition::kUnknown)
+                        : std::nullopt;
+    if (!restored || restored->empty()) {
+      ++unavailable;
+    }
+  }
+  if (unavailable) {
+    // The action dispatch completes before we modify the current toast.
+    base::SingleThreadTaskRunner::GetCurrentDefault()->PostTask(
+        FROM_HERE,
+        base::BindOnce(
+            [](SessionID window_id, int unavailable) {
+              auto* live =
+                  GlobalBrowserCollection::GetInstance()->FindBrowserWithID(
+                      window_id);
+              auto* toast = live ? ToastController::From(live) : nullptr;
+              if (toast) {
+                ToastParams params(ToastId::kMagicanTabsUndoUnavailable);
+                params.body_string_cardinality_param = unavailable;
+                toast->MaybeShowToast(std::move(params));
+              }
+            },
+            window_id, unavailable));
+  }
+}
+
+}  // namespace
 
 DEFINE_USER_DATA(ToastService);
 
@@ -87,6 +147,25 @@ ToastService::~ToastService() = default;
 void ToastService::RegisterToasts() {
   CHECK(toast_registry_->IsEmpty());
 
+  toast_registry_->RegisterToast(
+      ToastId::kMagicanTabsClosed,
+      ToastSpecification::Builder(
+          features::IsRoundedIconsEnabled() ? kDeleteIcon : kDeleteOldIcon,
+          IDS_MAGICAN_TABS_CLOSED)
+          .AddGlobalScoped()
+          .AddActionButton(IDS_MAGICAN_TABS_UNDO,
+                           base::BindRepeating(&UndoMagicanTabClose))
+          .AddCloseButton()
+          .Build());
+  toast_registry_->RegisterToast(
+      ToastId::kMagicanTabsUndoUnavailable,
+      ToastSpecification::Builder(features::IsRoundedIconsEnabled()
+                                      ? vector_icons::kErrorIcon
+                                      : vector_icons::kErrorOldIcon,
+                                  IDS_MAGICAN_TABS_UNDO_UNAVAILABLE)
+          .AddGlobalScoped()
+          .AddCloseButton()
+          .Build());
   toast_registry_->RegisterToast(
       ToastId::kLinkCopied,
       ToastSpecification::Builder(features::IsRoundedIconsEnabled()
