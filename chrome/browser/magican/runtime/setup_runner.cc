@@ -21,6 +21,7 @@
 #include "base/strings/string_number_conversions.h"
 #include "base/strings/string_util.h"
 #include "base/synchronization/lock.h"
+#include "base/threading/platform_thread.h"
 #include "base/threading/scoped_blocking_call.h"
 #include "base/time/time.h"
 #include "chrome/browser/magican/runtime/container_create.h"
@@ -32,6 +33,7 @@
 #include "chrome/browser/magican/runtime/native_service.h"
 #include "chrome/browser/magican/runtime/runtime_facts.h"
 #include "chrome/browser/magican/runtime/runtime_paths.h"
+#include "chrome/browser/magican/runtime/setup_runner_internal.h"
 #include "chrome/browser/magican/runtime/tool_runner.h"
 #include "chrome/browser/magican/settings/settings_document.h"
 #include "chrome/browser/magican/settings/settings_store.h"
@@ -52,12 +54,16 @@ struct Context {
   base::FilePath prefix;
 };
 
-Context ReadContext() {
+Context ContextFor(const RuntimeFacts& facts) {
   Context context;
-  context.facts = ReadRuntimeFacts();
+  context.facts = facts;
   context.support = SupportDirectory(context.facts.home);
   context.prefix = InstallPrefix(context.facts.home);
   return context;
+}
+
+Context ReadContext() {
+  return ContextFor(ReadRuntimeFacts());
 }
 
 base::FilePath RootDirFor(const Context& context, const RuntimeConfig& config) {
@@ -240,6 +246,48 @@ class SystemNativeServiceTools : public NativeServiceTools {
 SystemNativeServiceTools::SystemNativeServiceTools() = default;
 SystemNativeServiceTools::~SystemNativeServiceTools() = default;
 
+class SystemContainerSetupHost : public ContainerSetupHost {
+ public:
+  SystemContainerSetupHost();
+  ~SystemContainerSetupHost() override;
+
+  HostTools& host_tools() override { return host_; }
+  PortOps& ports() override { return ports_; }
+  ContainerTool DetectTool() override { return DetectContainerTool(); }
+  base::FilePath ToolProgram(ContainerTool tool) override {
+    return ResolveToolProgram(tool);
+  }
+  std::unique_ptr<ContainerCli> MakeCli(
+      ContainerTool tool,
+      const base::FilePath& program) override {
+    return std::make_unique<SystemContainerCli>(tool, program);
+  }
+  base::expected<ManagedContainerKeys, std::string> ReadKeys(
+      const base::FilePath& home) override {
+    return ReadManagedContainerKeys(home);
+  }
+  base::expected<std::unique_ptr<ContainerCreateStage>, std::string> Stage(
+      ContainerCli& cli,
+      const base::FilePath& program,
+      const RuntimeConfig& config,
+      const base::FilePath& home,
+      const ManagedContainerKeys& keys) override {
+    return StageManagedContainerCreate(cli, program, config, home, keys);
+  }
+  // SystemContainerCreateHost::Pause's sleep.
+  void Pause(base::TimeDelta delay) override {
+    base::ScopedBlockingCall blocking(FROM_HERE, base::BlockingType::MAY_BLOCK);
+    base::PlatformThread::Sleep(delay);
+  }
+
+ private:
+  SystemHostTools host_;
+  SystemPortOps ports_;
+};
+
+SystemContainerSetupHost::SystemContainerSetupHost() = default;
+SystemContainerSetupHost::~SystemContainerSetupHost() = default;
+
 // Failed, then the same error, as `inspect_err(emit Failed)` does.
 std::string Fail(const SetupEmitter& emit, std::string error) {
   EmitSetupFailed(emit, error);
@@ -276,9 +324,10 @@ base::expected<void, std::string> EnsureDataDirs(
 void ExecuteContainerSetup(const Context& context,
                            const RuntimeConfig& next,
                            bool replace_existing_container,
+                           ContainerSetupHost& system,
                            const SetupEmitter& emit,
                            ApproveStart& start) {
-  SystemHostTools host;
+  HostTools& host = system.host_tools();
   if (auto installed = InstallHostPrerequisites(
           host, SetupPlacement::kManagedContainer,
           [&emit](double progress, std::string_view message) {
@@ -290,11 +339,10 @@ void ExecuteContainerSetup(const Context& context,
     return;
   }
 
-  const ContainerTool tool = DetectContainerTool();
+  const ContainerTool tool = system.DetectTool();
   const std::string_view runtime_name = ContainerToolName(tool);
-  base::FilePath program = ResolveToolProgram(tool);
-  if (SystemContainerCli probe(tool, program);
-      !ContainerRuntimeAvailable(probe)) {
+  base::FilePath program = system.ToolProgram(tool);
+  if (!ContainerRuntimeAvailable(*system.MakeCli(tool, program))) {
     Progress(emit, SetupStep::kInstallingRuntime, 0.1,
              base::StrCat({"Installing ", runtime_name, " runtime..."}));
     base::expected<base::FilePath, std::string> installed =
@@ -311,7 +359,8 @@ void ExecuteContainerSetup(const Context& context,
     }
     program = std::move(*installed);
   }
-  SystemContainerCli cli(tool, program);
+  const std::unique_ptr<ContainerCli> owned_cli = system.MakeCli(tool, program);
+  ContainerCli& cli = *owned_cli;
 
   // image_exists (docker.rs:180-188, apple.rs:249-261).
   if (!cli.Run({"image", "inspect", next.container_image}, kInspectTimeout)
@@ -354,6 +403,7 @@ void ExecuteContainerSetup(const Context& context,
     ContainerStatus status = *inspected;
     const bool will_replace =
         replace_existing_container && status != ContainerStatus::kNotFound;
+    PortOps& ports = system.ports();
     // A port the probe cannot check (C1, 3 Dec 00:05) would fail the
     // pre-flight after the rm: a replace is refused before anything is
     // staged, stopped or removed, so the old container stays. No settle:
@@ -362,7 +412,6 @@ void ExecuteContainerSetup(const Context& context,
     // and writes an env-file holding the keys (X3 x3fix-eacces r1 m1); its
     // pre-flight below would refuse the same port.
     if (will_replace || status == ContainerStatus::kNotFound) {
-      SystemPortOps ports;
       if (const std::optional<uint16_t> unknown = ports.FirstUnknown(
               ContainerPublishes(next.magician_port, next.magicutor_port))) {
         start.error = Fail(emit, CantCheckPortError(*unknown));
@@ -382,15 +431,14 @@ void ExecuteContainerSetup(const Context& context,
     std::unique_ptr<ContainerCreateStage> stage;
     if (will_replace || status == ContainerStatus::kNotFound) {
       base::expected<ManagedContainerKeys, std::string> read =
-          ReadManagedContainerKeys(context.facts.home);
+          system.ReadKeys(context.facts.home);
       if (!read.has_value()) {
         start.error = FailWith(emit, std::move(read.error()),
                                "Failed to start container: ");
         return;
       }
       base::expected<std::unique_ptr<ContainerCreateStage>, std::string>
-          staged = StageManagedContainerCreate(cli, program, next,
-                                               context.facts.home, *read);
+          staged = system.Stage(cli, program, next, context.facts.home, *read);
       if (!staged.has_value()) {
         // A replace's preflight failure is Failed without the create's
         // prefix, as Tauri's keyring check before the removal.
@@ -402,8 +450,6 @@ void ExecuteContainerSetup(const Context& context,
       stage = std::move(*staged);
     }
     if (will_replace) {
-      SystemContainerCreateHost create_host(program, context.prefix,
-                                            context.support);
       // The old container's environment holds its keys, so its stop and
       // removal report fixed texts (X1 r2 I1).
       if (ContainerResult removed =
@@ -412,7 +458,7 @@ void ExecuteContainerSetup(const Context& context,
         start.error = Fail(emit, std::move(removed.error()));
         return;
       }
-      create_host.Pause(base::Milliseconds(500));
+      system.Pause(base::Milliseconds(500));
       status = ContainerStatus::kNotFound;
     }
     switch (status) {
@@ -422,7 +468,6 @@ void ExecuteContainerSetup(const Context& context,
         // interface needs 127.0.0.1 itself free (C1 20:50, self c1-1530 r2
         // m2); otherwise setup fails with the fixed text. Nothing is
         // offered for freeing.
-        SystemPortOps ports;
         ContainerStartResult held =
             CheckRunningContainerPorts(cli, next, ports);
         if (!held.result.has_value()) {
@@ -438,7 +483,6 @@ void ExecuteContainerSetup(const Context& context,
         // stopped, so a host port still held after the settle is another
         // app's, unless the managed container runs again by now with the
         // configured ports (already_running): then nothing is started.
-        SystemPortOps ports;
         ContainerStartResult preflight = PreflightPorts(cli, next, ports);
         if (!preflight.result.has_value()) {
           start.error = Fail(emit, std::move(preflight.result.error()));
@@ -467,7 +511,6 @@ void ExecuteContainerSetup(const Context& context,
         // Tauri, setup frees no holder. The managed container running by
         // now with the configured ports (already_running) is not created
         // again; the stage is dropped.
-        SystemPortOps ports;
         ContainerStartResult preflight = PreflightPorts(cli, next, ports);
         if (!preflight.result.has_value()) {
           start.error = Fail(emit, std::move(preflight.result.error()));
@@ -591,9 +634,17 @@ SetupResult FinishConnectSetup(SetupPlacement placement,
 
 ApproveStart StartApproveSetup(const ApproveSetupArgs& args,
                                const SetupEmitter& emit) {
+  SystemContainerSetupHost system;
+  return StartApproveSetupWith(args, emit, ReadRuntimeFacts(), system);
+}
+
+ApproveStart StartApproveSetupWith(const ApproveSetupArgs& args,
+                                   const SetupEmitter& emit,
+                                   const RuntimeFacts& facts,
+                                   ContainerSetupHost& system) {
   base::ScopedBlockingCall blocking(FROM_HERE, base::BlockingType::MAY_BLOCK);
   ApproveStart start;
-  const Context context = ReadContext();
+  const Context context = ContextFor(facts);
   if (!BrowserOwnsRuntimeLifecycle(context.support)) {
     start.error = kNotOwnerText;
     return start;
@@ -620,8 +671,8 @@ ApproveStart StartApproveSetup(const ApproveSetupArgs& args,
     return start;
   }
   if (args.selection.placement == SetupPlacement::kManagedContainer) {
-    ExecuteContainerSetup(context, next, args.replace_existing_container, emit,
-                          start);
+    ExecuteContainerSetup(context, next, args.replace_existing_container,
+                          system, emit, start);
     return start;
   }
 
