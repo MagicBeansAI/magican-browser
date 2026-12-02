@@ -483,23 +483,36 @@ class RecordingPorts : public PortOps {
     }
     return {};
   }
-  // The in-process probe: the first conflict's port, which Check reports.
-  std::optional<uint16_t> FirstInUse(
+  // The in-process probe: `unknown` when set, else the first conflict's
+  // port held, which Check reports.
+  std::optional<BlockedPort> FirstNotFree(
       base::span<const ContainerPublish> publishes) override {
     ++probes;
+    if (unknown) {
+      return BlockedPort{.port = *unknown, .probe = PortProbe::kUnknown};
+    }
     if (conflicts_.empty()) {
       return std::nullopt;
     }
-    return conflicts_.front().port;
+    return BlockedPort{.port = conflicts_.front().port,
+                       .probe = PortProbe::kHeld};
+  }
+  std::optional<uint16_t> FirstUnknown(
+      base::span<const ContainerPublish> publishes) override {
+    ++unknown_probes;
+    return unknown;
   }
   // No other socket holds 127.0.0.1 exactly.
-  bool HeldOnLoopback(uint16_t port) override {
+  PortProbe ProbeLoopback(uint16_t port) override {
     loopback_probed.push_back(port);
-    return false;
+    return PortProbe::kFree;
   }
 
+  // A port no probe can check (C1, 3 Dec 00:05).
+  std::optional<uint16_t> unknown;
   int checks = 0;
   int probes = 0;
+  int unknown_probes = 0;
   std::vector<uint16_t> freed;
   std::vector<uint16_t> loopback_probed;
 

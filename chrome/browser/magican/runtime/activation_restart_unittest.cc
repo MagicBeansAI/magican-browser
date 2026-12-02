@@ -97,8 +97,9 @@ ToolResult Exited(int code, std::string out = "") {
 }
 
 // The port pre-flight before a restart's start (C1 12:25 and 15:30): `in_use`
-// is what the in-process probe answers; lsof then names one holder of it
-// that is no runtime forwarder. Nothing is ever freed.
+// is what the in-process probe answers held; lsof then names one holder of
+// it that is no runtime forwarder. `unknown` is a port no probe can check
+// (C1, 3 Dec 00:05). Nothing is ever freed.
 class FakePorts : public PortOps {
  public:
   FakePorts();
@@ -106,12 +107,16 @@ class FakePorts : public PortOps {
 
   PortConflicts Check(base::span<const ContainerPublish> publishes) override;
   std::vector<uint16_t> Free(base::span<const PortConflict> conflicts) override;
-  std::optional<uint16_t> FirstInUse(
+  std::optional<BlockedPort> FirstNotFree(
       base::span<const ContainerPublish> publishes) override;
-  bool HeldOnLoopback(uint16_t port) override;
+  std::optional<uint16_t> FirstUnknown(
+      base::span<const ContainerPublish> publishes) override;
+  PortProbe ProbeLoopback(uint16_t port) override;
 
   std::optional<uint16_t> in_use;
+  std::optional<uint16_t> unknown;
   int probes = 0;
+  int unknown_probes = 0;
 };
 
 FakePorts::FakePorts() = default;
@@ -131,15 +136,27 @@ std::vector<uint16_t> FakePorts::Free(
   return {};
 }
 
-std::optional<uint16_t> FakePorts::FirstInUse(
+std::optional<BlockedPort> FakePorts::FirstNotFree(
     base::span<const ContainerPublish> publishes) {
   ++probes;
-  return in_use;
+  if (unknown) {
+    return BlockedPort{.port = *unknown, .probe = PortProbe::kUnknown};
+  }
+  if (in_use) {
+    return BlockedPort{.port = *in_use, .probe = PortProbe::kHeld};
+  }
+  return std::nullopt;
 }
 
-bool FakePorts::HeldOnLoopback(uint16_t port) {
+std::optional<uint16_t> FakePorts::FirstUnknown(
+    base::span<const ContainerPublish> publishes) {
+  ++unknown_probes;
+  return unknown;
+}
+
+PortProbe FakePorts::ProbeLoopback(uint16_t port) {
   ADD_FAILURE() << "unexpected loopback probe";
-  return false;
+  return PortProbe::kFree;
 }
 
 RuntimeConfig Config(bool manage, std::string engine_base_url = "") {

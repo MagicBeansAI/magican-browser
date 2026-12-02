@@ -540,41 +540,52 @@ TEST(MagicanPortCheck, AppNamesComeOnlyFromAppFolders) {
   EXPECT_EQ(AppNameForExecutable(exe(big), roots), "Big");
 }
 
-// Answers in use for each port's first `busy_answers` probes (-1: always).
+// Answers held for each port's first `busy_answers` probes (-1: always),
+// then `after_busy` (free when not set).
 struct ScriptedProbe {
-  bool InUse(uint16_t port) {
+  PortProbe Probe(uint16_t port) {
     probed.push_back(port);
     auto it = busy_answers.find(port);
-    if (it == busy_answers.end() || it->second == 0) {
-      return false;
+    if (it != busy_answers.end() && it->second != 0) {
+      if (it->second > 0) {
+        --it->second;
+      }
+      return PortProbe::kHeld;
     }
-    if (it->second > 0) {
-      --it->second;
-    }
-    return true;
+    auto then = after_busy.find(port);
+    return then != after_busy.end() ? then->second : PortProbe::kFree;
   }
 
   std::map<uint16_t, int> busy_answers;
+  std::map<uint16_t, PortProbe> after_busy;
   std::vector<uint16_t> probed;
   std::vector<base::TimeDelta> waits;
 };
 
-std::optional<uint16_t> FirstInUse(ScriptedProbe& probe,
-                                   base::span<const uint16_t> ports) {
-  return FirstPortInUseWith(
+std::optional<BlockedPort> FirstBlocked(ScriptedProbe& probe,
+                                        base::span<const uint16_t> ports) {
+  return FirstBlockedPortWith(
       OnAllInterfaces(ports),
-      [&probe](uint16_t port, PublishAddress) { return probe.InUse(port); },
+      [&probe](uint16_t port, PublishAddress) { return probe.Probe(port); },
       [&probe](base::TimeDelta delay) { probe.waits.push_back(delay); });
+}
+
+BlockedPort Held(uint16_t port) {
+  return {.port = port, .probe = PortProbe::kHeld};
+}
+
+BlockedPort Unknown(uint16_t port) {
+  return {.port = port, .probe = PortProbe::kUnknown};
 }
 
 // The pre-flight probes each port at its publish's address.
 TEST(MagicanPortCheck, ThePreflightProbesEachPortWhereItIsPublished) {
   std::vector<std::pair<uint16_t, PublishAddress>> probed;
-  EXPECT_EQ(FirstPortInUseWith(
+  EXPECT_EQ(FirstBlockedPortWith(
                 kMixedPublishes,
                 [&probed](uint16_t port, PublishAddress address) {
                   probed.emplace_back(port, address);
-                  return false;
+                  return PortProbe::kFree;
                 },
                 [](base::TimeDelta) { ADD_FAILURE() << "unexpected wait"; }),
             std::nullopt);
@@ -586,32 +597,34 @@ TEST(MagicanPortCheck, ThePreflightProbesEachPortWhereItIsPublished) {
 TEST(MagicanPortCheck, ClearPortsAreProbedOnceWithoutWaiting) {
   ScriptedProbe probe;
   constexpr std::array<uint16_t, 2> kPorts = {3002, 3003};
-  EXPECT_EQ(FirstInUse(probe, kPorts), std::nullopt);
+  EXPECT_EQ(FirstBlocked(probe, kPorts), std::nullopt);
   EXPECT_EQ(probe.probed, (std::vector<uint16_t>{3002, 3003}));
   EXPECT_TRUE(probe.waits.empty());
 }
 
 // A port held for a moment (the managed container's own binding, just
-// released) settles and does not count.
+// released) settles and does not count. Every port is probed once before
+// any wait.
 TEST(MagicanPortCheck, APortThatSettlesIsNotInUse) {
   ScriptedProbe probe;
   probe.busy_answers[3002] = 3;
   constexpr std::array<uint16_t, 2> kPorts = {3002, 3003};
-  EXPECT_EQ(FirstInUse(probe, kPorts), std::nullopt);
+  EXPECT_EQ(FirstBlocked(probe, kPorts), std::nullopt);
   EXPECT_EQ(probe.probed,
-            (std::vector<uint16_t>{3002, 3002, 3002, 3002, 3003}));
+            (std::vector<uint16_t>{3002, 3003, 3002, 3002, 3002}));
   EXPECT_EQ(probe.waits, std::vector<base::TimeDelta>(3, kPortSettleInterval));
 }
 
-// A port still held after kPortSettleTime is reported; later ports are not
-// probed, and the wait is bounded.
+// A port still held after kPortSettleTime is reported; later ports are
+// probed once (could they be checked?) but not waited for, and the wait is
+// bounded.
 TEST(MagicanPortCheck, APortStillHeldAfterTheSettleIsReported) {
   ScriptedProbe probe;
   probe.busy_answers[3003] = -1;
   constexpr std::array<uint16_t, 3> kPorts = {3002, 3003, 3004};
-  EXPECT_EQ(FirstInUse(probe, kPorts), 3003);
+  EXPECT_EQ(FirstBlocked(probe, kPorts), Held(3003));
   EXPECT_EQ(probe.probed.front(), 3002);
-  EXPECT_FALSE(std::ranges::contains(probe.probed, 3004));
+  EXPECT_EQ(std::ranges::count(probe.probed, 3004), 1);
   const size_t settle_waits = static_cast<size_t>(
       kPortSettleTime.InMilliseconds() / kPortSettleInterval.InMilliseconds());
   EXPECT_EQ(probe.waits.size(), settle_waits);
@@ -619,7 +632,7 @@ TEST(MagicanPortCheck, APortStillHeldAfterTheSettleIsReported) {
   ScriptedProbe two;
   two.busy_answers[3002] = static_cast<int>(settle_waits);
   two.busy_answers[3003] = -1;
-  EXPECT_EQ(FirstInUse(two, kPorts), 3003);
+  EXPECT_EQ(FirstBlocked(two, kPorts), Held(3003));
   EXPECT_EQ(two.waits.size(), settle_waits);
 }
 
@@ -627,9 +640,80 @@ TEST(MagicanPortCheck, APortStillHeldAfterTheSettleIsReported) {
 TEST(MagicanPortCheck, PortZeroIsNotProbed) {
   ScriptedProbe probe;
   probe.busy_answers[0] = -1;
+  probe.after_busy[0] = PortProbe::kUnknown;
   constexpr std::array<uint16_t, 2> kPorts = {0, 3003};
-  EXPECT_EQ(FirstInUse(probe, kPorts), std::nullopt);
+  EXPECT_EQ(FirstBlocked(probe, kPorts), std::nullopt);
   EXPECT_EQ(probe.probed, (std::vector<uint16_t>{3003}));
+  EXPECT_EQ(FirstUnknownPortWith(OnAllInterfaces(kPorts),
+                                 [&probe](uint16_t port, PublishAddress) {
+                                   return probe.Probe(port);
+                                 }),
+            std::nullopt);
+}
+
+// C1, 3 Dec 00:05: a port the probe cannot check (EACCES below 1024, say)
+// fails closed. It is answered at once, unknown, with no wait, even when an
+// earlier port is held: no settle, inspect or lsof runs for that one.
+TEST(MagicanPortCheck, APortThatCannotBeCheckedIsAnsweredAtOnce) {
+  ScriptedProbe later;
+  later.busy_answers[3002] = -1;
+  later.after_busy[3003] = PortProbe::kUnknown;
+  constexpr std::array<uint16_t, 3> kPorts = {3002, 3003, 3004};
+  EXPECT_EQ(FirstBlocked(later, kPorts), Unknown(3003));
+  EXPECT_EQ(later.probed, (std::vector<uint16_t>{3002, 3003}));
+  EXPECT_TRUE(later.waits.empty());
+
+  ScriptedProbe first;
+  first.after_busy[3002] = PortProbe::kUnknown;
+  first.after_busy[3003] = PortProbe::kUnknown;
+  EXPECT_EQ(FirstBlocked(first, kPorts), Unknown(3002));
+  EXPECT_EQ(first.probed, (std::vector<uint16_t>{3002}));
+  EXPECT_TRUE(first.waits.empty());
+}
+
+// A held port that turns unknown while it settles is not waited for any
+// longer: it is answered unknown at once.
+TEST(MagicanPortCheck, APortThatTurnsUnknownStopsTheSettle) {
+  ScriptedProbe probe;
+  probe.busy_answers[3002] = 2;
+  probe.after_busy[3002] = PortProbe::kUnknown;
+  constexpr std::array<uint16_t, 2> kPorts = {3002, 3003};
+  EXPECT_EQ(FirstBlocked(probe, kPorts), Unknown(3002));
+  EXPECT_EQ(probe.probed, (std::vector<uint16_t>{3002, 3003, 3002, 3002}));
+  EXPECT_EQ(probe.waits, std::vector<base::TimeDelta>(2, kPortSettleInterval));
+}
+
+// The check before a stop or rm: each port probed once, in order, at its
+// address, never waited for. A held port is not its business (the managed
+// container may hold it); only one that cannot be checked is answered.
+TEST(MagicanPortCheck, FirstUnknownOnlyLooksForPortsThatCannotBeChecked) {
+  std::vector<std::pair<uint16_t, PublishAddress>> probed;
+  const auto answer = [&probed](uint16_t port, PublishAddress address) {
+    probed.emplace_back(port, address);
+    return port == 3002 ? PortProbe::kHeld : PortProbe::kFree;
+  };
+  EXPECT_EQ(FirstUnknownPortWith(kMixedPublishes, answer), std::nullopt);
+  EXPECT_EQ(probed, (std::vector<std::pair<uint16_t, PublishAddress>>{
+                        {3002, PublishAddress::kAllInterfaces},
+                        {3003, PublishAddress::kLoopback}}));
+
+  ScriptedProbe probe;
+  probe.busy_answers[3002] = -1;
+  probe.after_busy[3003] = PortProbe::kUnknown;
+  probe.after_busy[3004] = PortProbe::kUnknown;
+  constexpr std::array<uint16_t, 3> kPorts = {3002, 3003, 3004};
+  EXPECT_EQ(FirstUnknownPortWith(OnAllInterfaces(kPorts),
+                                 [&probe](uint16_t port, PublishAddress) {
+                                   return probe.Probe(port);
+                                 }),
+            3003);
+  EXPECT_EQ(probe.probed, (std::vector<uint16_t>{3002, 3003}));
+}
+
+// The refusal names the port and nothing else.
+TEST(MagicanPortCheck, CantCheckPortIsAFixedText) {
+  EXPECT_EQ(CantCheckPortError(80), "Can't check port 80");
+  EXPECT_EQ(CantCheckPortError(3002), "Can't check port 3002");
 }
 
 // The real probe, against listeners of this process: the probe's own uid,
@@ -685,7 +769,7 @@ TEST(MagicanPortCheck, ALoopbackListenerIsInUse) {
   const uint16_t port = ListenOnIPv4(listener, INADDR_LOOPBACK);
   ASSERT_NE(port, 0);
   for (PublishAddress address : kBothAddresses) {
-    EXPECT_TRUE(IsLocalPortInUse(port, address));
+    EXPECT_EQ(ProbeHostPort(port, address), PortProbe::kHeld);
     EXPECT_FALSE(IsPortAvailable(port, address));
   }
 }
@@ -698,7 +782,7 @@ TEST(MagicanPortCheck, AWildcardListenerIsInUse) {
   const uint16_t port = ListenOnIPv4(listener, INADDR_ANY);
   ASSERT_NE(port, 0);
   for (PublishAddress address : kBothAddresses) {
-    EXPECT_TRUE(IsLocalPortInUse(port, address));
+    EXPECT_EQ(ProbeHostPort(port, address), PortProbe::kHeld);
     EXPECT_FALSE(IsPortAvailable(port, address));
   }
 }
@@ -709,7 +793,7 @@ TEST(MagicanPortCheck, ADualStackListenerIsInUse) {
   const uint16_t port = ListenOnIPv6Any(listener, /*v6_only=*/false);
   ASSERT_NE(port, 0);
   for (PublishAddress address : kBothAddresses) {
-    EXPECT_TRUE(IsLocalPortInUse(port, address));
+    EXPECT_EQ(ProbeHostPort(port, address), PortProbe::kHeld);
     EXPECT_FALSE(IsPortAvailable(port, address));
   }
 }
@@ -720,7 +804,7 @@ TEST(MagicanPortCheck, AnIPv6OnlyListenerIsInUse) {
   const uint16_t port = ListenOnIPv6Any(listener, /*v6_only=*/true);
   ASSERT_NE(port, 0);
   for (PublishAddress address : kBothAddresses) {
-    EXPECT_TRUE(IsLocalPortInUse(port, address));
+    EXPECT_EQ(ProbeHostPort(port, address), PortProbe::kHeld);
     EXPECT_FALSE(IsPortAvailable(port, address));
   }
 }
@@ -736,10 +820,10 @@ TEST(MagicanPortCheck, AClosedListenersPortIsFree) {
   ASSERT_NE(port, 0);
   listener.reset();
   for (PublishAddress address : kBothAddresses) {
-    EXPECT_FALSE(IsLocalPortInUse(port, address));
+    EXPECT_EQ(ProbeHostPort(port, address), PortProbe::kFree);
     EXPECT_TRUE(IsPortAvailable(port, address));
     // Again, after the probe's own binds.
-    EXPECT_FALSE(IsLocalPortInUse(port, address));
+    EXPECT_EQ(ProbeHostPort(port, address), PortProbe::kFree);
   }
 }
 
@@ -763,7 +847,7 @@ bool ListenOnLoopbackBeside(base::ScopedFD& listener, uint16_t port) {
 }
 
 // Self c1-2050 r1 I1: the kernel behaviour the 127.0.0.1 probe
-// (IsLoopbackAddressHeld, PortOps::HeldOnLoopback) rests on. A listener
+// (ProbeLoopbackAddress, PortOps::ProbeLoopback) rests on. A listener
 // bound to 127.0.0.1 itself holds that address, alone or beside a
 // listener on every interface (a runtime's forwarder for a container
 // published there).
@@ -771,19 +855,19 @@ TEST(MagicanPortCheck, ALoopbackListenerHoldsTheLoopbackAddress) {
   base::ScopedFD listener;
   const uint16_t port = ListenOnIPv4(listener, INADDR_LOOPBACK);
   ASSERT_NE(port, 0);
-  EXPECT_TRUE(IsLoopbackAddressHeld(port));
+  EXPECT_EQ(ProbeLoopbackAddress(port), PortProbe::kHeld);
   SystemPortOps ops;
-  EXPECT_TRUE(ops.HeldOnLoopback(port));
+  EXPECT_EQ(ops.ProbeLoopback(port), PortProbe::kHeld);
 
   base::ScopedFD wildcard;
   const uint16_t shared = ListenOnIPv4(wildcard, INADDR_ANY);
   ASSERT_NE(shared, 0);
-  EXPECT_FALSE(IsLoopbackAddressHeld(shared));
+  EXPECT_EQ(ProbeLoopbackAddress(shared), PortProbe::kFree);
   base::ScopedFD beside;
   ASSERT_TRUE(ListenOnLoopbackBeside(beside, shared))
       << "127.0.0.1 could not be bound beside 0.0.0.0";
-  EXPECT_TRUE(IsLoopbackAddressHeld(shared));
-  EXPECT_TRUE(ops.HeldOnLoopback(shared));
+  EXPECT_EQ(ProbeLoopbackAddress(shared), PortProbe::kHeld);
+  EXPECT_EQ(ops.ProbeLoopback(shared), PortProbe::kHeld);
 }
 
 // A listener on 0.0.0.0 does not: the probe's 127.0.0.1 bind with
@@ -793,12 +877,12 @@ TEST(MagicanPortCheck, AWildcardListenerDoesNotHoldTheLoopbackAddress) {
   base::ScopedFD listener;
   const uint16_t port = ListenOnIPv4(listener, INADDR_ANY);
   ASSERT_NE(port, 0);
-  EXPECT_FALSE(IsLoopbackAddressHeld(port));
+  EXPECT_EQ(ProbeLoopbackAddress(port), PortProbe::kFree);
   SystemPortOps ops;
-  EXPECT_FALSE(ops.HeldOnLoopback(port));
-  EXPECT_TRUE(IsLocalPortInUse(port, PublishAddress::kLoopback));
+  EXPECT_EQ(ops.ProbeLoopback(port), PortProbe::kFree);
+  EXPECT_EQ(ProbeHostPort(port, PublishAddress::kLoopback), PortProbe::kHeld);
   // The probe's own bind leaves nothing behind.
-  EXPECT_FALSE(IsLoopbackAddressHeld(port));
+  EXPECT_EQ(ProbeLoopbackAddress(port), PortProbe::kFree);
 }
 
 // Nor does a dual-stack listener on [::], whose IPv4 side is 0.0.0.0.
@@ -806,10 +890,10 @@ TEST(MagicanPortCheck, ADualStackListenerDoesNotHoldTheLoopbackAddress) {
   base::ScopedFD listener;
   const uint16_t port = ListenOnIPv6Any(listener, /*v6_only=*/false);
   ASSERT_NE(port, 0);
-  EXPECT_FALSE(IsLoopbackAddressHeld(port));
+  EXPECT_EQ(ProbeLoopbackAddress(port), PortProbe::kFree);
   SystemPortOps ops;
-  EXPECT_FALSE(ops.HeldOnLoopback(port));
-  EXPECT_TRUE(IsLocalPortInUse(port, PublishAddress::kLoopback));
+  EXPECT_EQ(ops.ProbeLoopback(port), PortProbe::kFree);
+  EXPECT_EQ(ProbeHostPort(port, PublishAddress::kLoopback), PortProbe::kHeld);
 }
 
 }  // namespace

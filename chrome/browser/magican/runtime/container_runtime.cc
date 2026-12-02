@@ -719,11 +719,13 @@ ManagedContainerStatus ReadManagedContainerStatus(ContainerCli& cli,
   read.exposed_on_network = record.exposed_on_network;
   // The probe CheckRunningContainerPorts runs, in process (self c1-2050 r1
   // m1): only the ports the record serves only on an explicit
-  // every-interface address.
+  // every-interface address. Only kHeld is taken: a port the probe cannot
+  // check leaves the plain exposed text (C1, 3 Dec 00:05), as get_status
+  // only reports and the start refuses it.
   read.loopback_taken =
       read.exposed_on_network &&
       std::ranges::any_of(record.wildcard_only_ports, [&ports](uint16_t port) {
-        return ports.HeldOnLoopback(port);
+        return ports.ProbeLoopback(port) == PortProbe::kHeld;
       });
   return read;
 }
@@ -783,7 +785,15 @@ ContainerStartResult PreflightPorts(ContainerCli& cli,
       ContainerPublishes(config.magician_port, config.magicutor_port);
   // The in-process probe first (C1 12:25): when every port is free, or
   // frees within the settle, nothing is spawned.
-  if (!ports.FirstInUse(publishes)) {
+  const std::optional<BlockedPort> blocked = ports.FirstNotFree(publishes);
+  if (!blocked) {
+    return start;
+  }
+  // A port the probe cannot check fails closed (C1, 3 Dec 00:05): refused
+  // at once with the fixed text. No inspect, no lsof, nothing offered for
+  // freeing, and so no `start`, `run` or kill follows.
+  if (blocked->probe == PortProbe::kUnknown) {
+    start.result = base::unexpected(CantCheckPortError(blocked->port));
     return start;
   }
   // A port is held. It is our own runtime serving only when the managed
@@ -857,9 +867,20 @@ ContainerStartResult CheckRunningContainerPorts(ContainerCli& cli,
   // there exactly would take the browser's traffic.
   std::vector<ContainerPublish> taken;
   for (const ContainerPublish& publish : publishes) {
-    if (std::ranges::contains(record.wildcard_only_ports, publish.host_port) &&
-        ports.HeldOnLoopback(publish.host_port)) {
-      taken.push_back(publish);
+    if (!std::ranges::contains(record.wildcard_only_ports, publish.host_port)) {
+      continue;
+    }
+    switch (ports.ProbeLoopback(publish.host_port)) {
+      case PortProbe::kFree:
+        break;
+      case PortProbe::kHeld:
+        taken.push_back(publish);
+        break;
+      case PortProbe::kUnknown:
+        // Fails closed (C1, 3 Dec 00:05): not "not held". Refused at once
+        // with the fixed text; no lsof, and nothing offered for freeing.
+        start.result = base::unexpected(CantCheckPortError(publish.host_port));
+        return start;
     }
   }
   if (taken.empty()) {

@@ -93,17 +93,25 @@ class FakePorts : public PortOps {
 
   PortConflicts Check(base::span<const ContainerPublish> publishes) override;
   std::vector<uint16_t> Free(base::span<const PortConflict> conflicts) override;
-  std::optional<uint16_t> FirstInUse(
+  std::optional<BlockedPort> FirstNotFree(
       base::span<const ContainerPublish> publishes) override;
-  bool HeldOnLoopback(uint16_t port) override;
+  std::optional<uint16_t> FirstUnknown(
+      base::span<const ContainerPublish> publishes) override;
+  PortProbe ProbeLoopback(uint16_t port) override;
 
-  // What FirstInUse answers: by default the first conflict's port, as the
-  // in-process probe finds a port that Check then reports.
+  // The port FirstNotFree answers held: by default the first conflict's
+  // port, as the in-process probe finds a port that Check then reports.
   std::optional<uint16_t> first_in_use;
+  // The port no probe can check (C1, 3 Dec 00:05): FirstUnknown answers
+  // it, and FirstNotFree answers it kUnknown before any held port.
+  std::optional<uint16_t> first_unknown;
   // The ports another socket holds exactly on 127.0.0.1.
   std::vector<uint16_t> loopback_held;
+  // The ports whose 127.0.0.1 probe cannot tell.
+  std::vector<uint16_t> loopback_unknown;
   int checks = 0;
   int probes = 0;
+  int unknown_probes = 0;
   std::vector<uint16_t> checked_ports;
   std::vector<uint16_t> probed_ports;
   std::vector<ContainerPublish> probed_publishes;
@@ -126,7 +134,7 @@ FakePorts::FakePorts(PortConflicts conflicts,
 
 FakePorts::~FakePorts() = default;
 
-std::optional<uint16_t> FakePorts::FirstInUse(
+std::optional<BlockedPort> FakePorts::FirstNotFree(
     base::span<const ContainerPublish> publishes) {
   ++probes;
   probed_publishes.assign(publishes.begin(), publishes.end());
@@ -134,7 +142,19 @@ std::optional<uint16_t> FakePorts::FirstInUse(
   for (const ContainerPublish& publish : publishes) {
     probed_ports.push_back(publish.host_port);
   }
-  return first_in_use;
+  if (first_unknown) {
+    return BlockedPort{.port = *first_unknown, .probe = PortProbe::kUnknown};
+  }
+  if (first_in_use) {
+    return BlockedPort{.port = *first_in_use, .probe = PortProbe::kHeld};
+  }
+  return std::nullopt;
+}
+
+std::optional<uint16_t> FakePorts::FirstUnknown(
+    base::span<const ContainerPublish> publishes) {
+  ++unknown_probes;
+  return first_unknown;
 }
 
 PortConflicts FakePorts::Check(base::span<const ContainerPublish> publishes) {
@@ -154,9 +174,13 @@ std::vector<uint16_t> FakePorts::Free(
   return still_blocked_;
 }
 
-bool FakePorts::HeldOnLoopback(uint16_t port) {
+PortProbe FakePorts::ProbeLoopback(uint16_t port) {
   loopback_probed.push_back(port);
-  return std::ranges::contains(loopback_held, port);
+  if (std::ranges::contains(loopback_unknown, port)) {
+    return PortProbe::kUnknown;
+  }
+  return std::ranges::contains(loopback_held, port) ? PortProbe::kHeld
+                                                    : PortProbe::kFree;
 }
 
 TEST(MagicanContainerRuntime, AppleContainerNeedsAppleSiliconAndMacOS26) {

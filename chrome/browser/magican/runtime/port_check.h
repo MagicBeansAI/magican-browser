@@ -252,27 +252,66 @@ PortConflicts ConflictsForPorts(base::span<const uint16_t> ports,
 std::string PortInUseError(uint16_t port,
                            const std::optional<std::string>& app_name);
 
+// The refusal when a bind probe could not check a port (PortProbe::kUnknown;
+// C1, 3 Dec 00:05): fixed text with the port only. Nothing is offered for
+// freeing, and nothing names a holder.
+//   "Can't check port <n>"
+std::string CantCheckPortError(uint16_t port);
+
 // The app name a refusal of `conflict` shows: that of its first holder
 // that is not a runtime forwarder (the other app beside one), else of its
 // first holder; none without holders.
 std::optional<std::string> ConflictAppName(const PortConflict& conflict);
 
+// What a bind probe found at a port (C1, 3 Dec 00:05: fail closed).
+enum class PortProbe {
+  // Every bind worked.
+  kFree,
+  // A bind failed with EADDRINUSE: a socket holds the port.
+  kHeld,
+  // A bind, socket or setsockopt call failed otherwise: EACCES for a port
+  // below 1024 (macOS refuses a non-root bind of a specific address there),
+  // EMFILE, ENOBUFS and the like. The port could not be checked, so it is
+  // never read as free, nor as held by someone to name or free: a start is
+  // refused with CantCheckPortError.
+  kUnknown,
+};
+
+// A port the pre-flight's probe did not find free.
+struct BlockedPort {
+  friend bool operator==(const BlockedPort&, const BlockedPort&) = default;
+
+  uint16_t port = 0;
+  // kHeld or kUnknown, never kFree.
+  PortProbe probe = PortProbe::kHeld;
+};
+
 // A port found in use is probed again every kPortSettleInterval, for up to
 // kPortSettleTime in all, before it counts: a port the managed container
 // held a moment ago (stopped or removed just before, or Colima's port
 // forward, which follows the VM's listeners a few seconds late) is not
-// taken for another app's.
+// taken for another app's. A port that cannot be checked is not waited
+// for: kUnknown does not settle.
 inline constexpr base::TimeDelta kPortSettleTime = base::Seconds(5);
 inline constexpr base::TimeDelta kPortSettleInterval = base::Milliseconds(250);
 
-// The pre-flight's probe over injected probes: the host port of the first
-// of `publishes` that `in_use` (IsLocalPortInUse) still reports at its
-// address after the settle, or none. Port 0 is skipped (no fixed port to
-// hold). `wait` sleeps; the settle budget is shared by all ports, so a call
-// waits at most kPortSettleTime.
-std::optional<uint16_t> FirstPortInUseWith(
+// The host port of the first of `publishes` that `probe` (ProbeHostPort)
+// answers kUnknown at its address, probing each once, with no wait; none
+// when every port can be checked. Port 0 is skipped (no fixed port).
+std::optional<uint16_t> FirstUnknownPortWith(
     base::span<const ContainerPublish> publishes,
-    base::FunctionRef<bool(uint16_t, PublishAddress)> in_use,
+    base::FunctionRef<PortProbe(uint16_t, PublishAddress)> probe);
+
+// The pre-flight's probe over injected probes. First one probe of every
+// port, in order: the first port `probe` answers kUnknown is answered at
+// once, before any wait and whatever the other ports hold. Then, in order,
+// the first port still kHeld after the settle, or kUnknown during it (the
+// wait stops then); none when every port is free. Port 0 is skipped (no
+// fixed port to hold). `wait` sleeps; the settle budget is shared by all
+// ports, so a call waits at most kPortSettleTime.
+std::optional<BlockedPort> FirstBlockedPortWith(
+    base::span<const ContainerPublish> publishes,
+    base::FunctionRef<PortProbe(uint16_t, PublishAddress)> probe,
     base::FunctionRef<void(base::TimeDelta)> wait);
 
 // The real probes, over ContainerPublishes. Blocking; needs MayBlock and
@@ -284,27 +323,34 @@ class PortOps {
   virtual PortConflicts Check(base::span<const ContainerPublish> publishes) = 0;
   virtual std::vector<uint16_t> Free(
       base::span<const PortConflict> conflicts) = 0;
-  // FirstPortInUseWith over IsLocalPortInUse. In process: no child.
-  virtual std::optional<uint16_t> FirstInUse(
+  // FirstBlockedPortWith over ProbeHostPort. In process: no child.
+  virtual std::optional<BlockedPort> FirstNotFree(
       base::span<const ContainerPublish> publishes) = 0;
-  // IsLoopbackAddressHeld. In process: no child, no settle.
-  virtual bool HeldOnLoopback(uint16_t port) = 0;
+  // FirstUnknownPortWith over ProbeHostPort: no settle, so it may run while
+  // the managed container still holds its ports, before a stop or rm.
+  virtual std::optional<uint16_t> FirstUnknown(
+      base::span<const ContainerPublish> publishes) = 0;
+  // ProbeLoopbackAddress. In process: no child, no settle.
+  virtual PortProbe ProbeLoopback(uint16_t port) = 0;
 };
 
 class SystemPortOps : public PortOps {
  public:
   PortConflicts Check(base::span<const ContainerPublish> publishes) override;
   std::vector<uint16_t> Free(base::span<const PortConflict> conflicts) override;
-  std::optional<uint16_t> FirstInUse(
+  std::optional<BlockedPort> FirstNotFree(
       base::span<const ContainerPublish> publishes) override;
-  bool HeldOnLoopback(uint16_t port) override;
+  std::optional<uint16_t> FirstUnknown(
+      base::span<const ContainerPublish> publishes) override;
+  PortProbe ProbeLoopback(uint16_t port) override;
 };
 
 // The binds that test a host port, wherever it is published (C1, 2 Dec
 // 15:30, X3 r3 I6: strict): 127.0.0.1:<port>, 0.0.0.0:<port> and
 // [::]:<port> with IPV6_V6ONLY, for both kAllInterfaces and kLoopback. Any
 // other holder of the port on any of them refuses the start, whatever
-// docker's own bind would allow. Both ports are published on loopback by
+// docker's own bind would allow, and so does a bind that cannot tell (C1,
+// 3 Dec 00:05; ProbeHostPort). Both ports are published on loopback by
 // default (C1, 2 Dec 16:40); a wildcard holder beside a loopback publish
 // (Docker's bind would work) is another app on the port all the same, and
 // for a future LAN opt-in (kAllInterfaces) a loopback holder would take
@@ -332,28 +378,34 @@ class SystemPortOps : public PortOps {
 // bind, and a listener on 0.0.0.0 or [::] could make the macOS
 // application firewall ask the user to allow incoming connections.
 //
-// is_port_available, for Check and Free: true when every bind works.
-// Unlike Tauri (127.0.0.1 only, then listen) it tests all three addresses.
-// A [::] bind that fails for any reason but EADDRINUSE (no IPv6) is
-// ignored. `address`, where docker publishes the port, no longer narrows
-// the binds.
+// The pre-flight's probe (C1, 3 Dec 00:05: fail closed). All three binds
+// always run, and the worst answer counts:
+// - kUnknown when any socket, setsockopt or bind call fails other than
+//   with EADDRINUSE (EACCES for a port below 1024, EMFILE, ENOBUFS),
+//   whatever the other binds found. The one exception is a host without
+//   IPv6: the [::] bind failing with EAFNOSUPPORT or EADDRNOTAVAIL is
+//   ignored, as the IPv4 binds still cover the port.
+// - else kHeld when a bind fails with EADDRINUSE;
+// - else kFree.
+// `address`, where docker publishes the port, does not narrow the binds.
+// Non-blocking calls only (socket, setsockopt, bind, close).
+PortProbe ProbeHostPort(uint16_t port, PublishAddress address);
+
+// is_port_available, for Check and Free: ProbeHostPort is kFree. Unlike
+// Tauri (127.0.0.1 only, then listen) it tests all three addresses. A port
+// that cannot be checked is not available: Check lists it, and Free's
+// recheck keeps it blocked.
 bool IsPortAvailable(uint16_t port, PublishAddress address);
 
-// The pre-flight's probe: true only when one of the binds fails with
-// EADDRINUSE. Any other failure (no socket, no IPv6) is not "in use", so a
-// start is never refused for another app that is not there; the CLI then
-// answers as before. Non-blocking calls only (socket, setsockopt, bind,
-// close).
-bool IsLocalPortInUse(uint16_t port, PublishAddress address);
-
 // Whether a socket holds exactly 127.0.0.1:<port> (self c1-1530 r2 m2):
-// the 127.0.0.1 bind alone, with SO_REUSEADDR as above, fails with
-// EADDRINUSE. Beside a listener on 0.0.0.0 or [::] (a managed container
-// published on every interface) that bind works, because in_pcbbind then
-// looks only for the exact address; only a socket bound to 127.0.0.1
-// itself, or a holder of another uid, makes it fail. Any other failure is
-// not "held". Non-blocking calls only.
-bool IsLoopbackAddressHeld(uint16_t port);
+// the 127.0.0.1 bind alone, with SO_REUSEADDR as above. kHeld when it fails
+// with EADDRINUSE. Beside a listener on 0.0.0.0 or [::] (a managed
+// container published on every interface) that bind works, because
+// in_pcbbind then looks only for the exact address; only a socket bound to
+// 127.0.0.1 itself, or a holder of another uid, makes it fail. kUnknown
+// when the socket, setsockopt or bind call fails otherwise (EACCES for a
+// port below 1024; C1, 3 Dec 00:05). Non-blocking calls only.
+PortProbe ProbeLoopbackAddress(uint16_t port);
 
 }  // namespace magican::runtime
 

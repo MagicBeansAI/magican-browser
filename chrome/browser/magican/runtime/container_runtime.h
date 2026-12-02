@@ -94,7 +94,10 @@ struct ManagedContainerStatus {
   bool exposed_on_network = false;
   // Running and exposed, and a kLoopback publish the record serves only on
   // an explicit every-interface address finds 127.0.0.1:<port> itself held
-  // (PortOps::HeldOnLoopback, in process).
+  // (PortOps::ProbeLoopback is kHeld, in process). A probe that cannot
+  // tell (kUnknown) leaves it false, so status_text stays the plain
+  // exposed text: get_status only reports, and the start's own probe
+  // refuses such a port (C1, 3 Dec 00:05).
   bool loopback_taken = false;
 };
 
@@ -324,8 +327,11 @@ ContainerStartResult StartContainer(
 
 // The port pre-flight before every start, restart and create of the
 // managed container (commands.rs:1751-1802; C1 12:25 and 15:30). First the
-// in-process probe (`ports.FirstInUse`, strict at 127.0.0.1, 0.0.0.0 and
-// [::], with the settle): free ports spawn nothing. For a port still held:
+// in-process probe (`ports.FirstNotFree`, strict at 127.0.0.1, 0.0.0.0 and
+// [::], with the settle): free ports spawn nothing. A port it cannot check
+// (PortProbe::kUnknown) is refused at once with CantCheckPortError (C1,
+// 3 Dec 00:05): no inspect, no lsof, no `port_conflict`. For a port still
+// held:
 // - a fresh inspect: when the managed container is running by now, its own
 //   record decides (CheckRunningContainerPorts), and nothing is offered
 //   for freeing. That is the only "our own runtime already serving" (C1, 2 Dec
@@ -353,9 +359,11 @@ ContainerStartResult PreflightPorts(ContainerCli& cli,
 // kRunningPortsUnreadableError. kCovered is already_running, with
 // exposed_on_network from the record, unless a loopback publish the record
 // serves only on every interface finds 127.0.0.1:<port> itself held
-// (`ports.HeldOnLoopback`, C1 2 Dec 20:50): then the start is refused
-// with LoopbackTakenWhileExposedError (lsof runs only so the pids reach
-// the local log). A record that binds 127.0.0.1 itself is not probed: its
+// (`ports.ProbeLoopback` is kHeld, C1 2 Dec 20:50): then the start is
+// refused with LoopbackTakenWhileExposedError (lsof runs only so the pids
+// reach the local log). A probe that cannot tell (kUnknown) refuses with
+// CantCheckPortError, before any lsof (C1, 3 Dec 00:05). A record that
+// binds 127.0.0.1 itself is not probed: its
 // own forwarder holds that address. Nor is one with no host address, whose
 // forwarder may bind 127.0.0.1 too. None of
 // these sets `port_conflict`: nothing is offered for freeing while the
