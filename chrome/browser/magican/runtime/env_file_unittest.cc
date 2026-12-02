@@ -12,6 +12,9 @@
 #include "base/files/file_path.h"
 #include "base/files/file_util.h"
 #include "base/files/scoped_temp_dir.h"
+#include "base/json/json_writer.h"
+#include "base/strings/strcat.h"
+#include "base/types/expected.h"
 #include "base/values.h"
 #include "chrome/browser/magican/runtime/runtime_status.h"
 #include "testing/gtest/include/gtest/gtest.h"
@@ -146,6 +149,59 @@ TEST(MagicanEnvFile, SecretKeyNames) {
                                "MAGICIAN_VOSK_MODEL_DIR"}) {
     EXPECT_FALSE(IsSecretEnvKey(key)) << key;
   }
+}
+
+// The server setup's keys (C1, 2 Dec 16:40), and no key of Tauri's table.
+TEST(MagicanEnvFile, ServerSetupKeys) {
+  for (std::string_view key :
+       {"CLOUDFLARE_API_TOKEN", "CLOUDFLARE_ACCOUNT_ID",
+        "CLOUDFLARE_PAGES_API_TOKEN", "CLOUDFLARED_TOKEN",
+        "CF_ACCESS_CLIENT_ID", "CF_ACCESS_CLIENT_SECRET",
+        "MAGICIAN_CF_ACCOUNT_ID", "MAGICIAN_CF_ACCESS_AUD",
+        "MAGICIAN_TUNNEL_MODE", "MAGICIAN_TUNNEL_ZONE",
+        "MAGICIAN_CONNECT_REMOTE_URL", "MAGICIAN_CONNECT_HOST",
+        "cloudflare_api_token", "Cf_Access_Client_Secret"}) {
+    EXPECT_TRUE(IsServerSetupEnvKey(key)) << key;
+  }
+  for (std::string_view key :
+       {"CLOUDFLARE", "CLOUDFLAREX", "CF_ACCESS", "MY_CLOUDFLARE_TOKEN",
+        "MAGICIAN_CONFIG_PATH", "MAGICIAN_CONNECTOR", "OPENAI_API_KEY"}) {
+    EXPECT_FALSE(IsServerSetupEnvKey(key)) << key;
+  }
+  const base::DictValue snapshot =
+      EnvSnapshotValue({"production", base::FilePath("/r/.env")}, false, "");
+  ASSERT_EQ(snapshot.FindList("entries")->size(), 42u);
+  for (const base::Value& entry : *snapshot.FindList("entries")) {
+    EXPECT_FALSE(IsServerSetupEnvKey(*entry.GetDict().FindString("key")));
+  }
+}
+
+// The snapshot has no row for a server setup key, so neither its name nor
+// any part of its value reaches the page.
+TEST(MagicanEnvFile, SnapshotLeavesOutServerSetupKeys) {
+  const base::DictValue snapshot =
+      EnvSnapshotValue({"production", base::FilePath("/r/.env")}, true,
+                       "CLOUDFLARE_API_TOKEN=cfvalue1\n"
+                       "CLOUDFLARED_TOKEN=cfvalue2\n"
+                       "CF_ACCESS_CLIENT_ID=cfvalue3\n"
+                       "CF_ACCESS_CLIENT_SECRET=cfvalue4\n"
+                       "MAGICIAN_CF_ACCOUNT_ID=cfvalue5\n"
+                       "MAGICIAN_TUNNEL_MODE=cfvalue6\n"
+                       "export MAGICIAN_CONNECT_REMOTE_URL=\"cfvalue7\"\n"
+                       "cloudflare_api_token=cfvalue8\n"
+                       "OPENAI_API_KEY=sk-1\n");
+  // The 42 known keys only.
+  ASSERT_EQ(snapshot.FindList("entries")->size(), 42u);
+  EXPECT_TRUE(EntryFor(snapshot, "OPENAI_API_KEY"));
+  EXPECT_FALSE(EntryFor(snapshot, "CLOUDFLARE_API_TOKEN"));
+  const std::optional<std::string> json = base::WriteJson(snapshot);
+  ASSERT_TRUE(json);
+  EXPECT_EQ(json->find("cfvalue"), std::string::npos);
+  EXPECT_EQ(json->find("CLOUDFLARE"), std::string::npos);
+  EXPECT_EQ(json->find("cloudflare"), std::string::npos);
+  EXPECT_EQ(json->find("CF_"), std::string::npos);
+  EXPECT_EQ(json->find("TUNNEL"), std::string::npos);
+  EXPECT_EQ(json->find("CONNECT"), std::string::npos);
 }
 
 TEST(MagicanEnvFile, PreviewsMaskSecrets) {
@@ -283,6 +339,25 @@ TEST(MagicanEnvFile, SaveArgumentsAreTheRequest) {
   EXPECT_FALSE(ParseSaveEnvironmentValueArgs(&bare));
 }
 
+// A server setup key is neither set nor removed, whatever the case.
+TEST(MagicanEnvFile, SaveArgumentsRefuseServerSetupKeys) {
+  for (std::string_view key :
+       {"CLOUDFLARE_API_TOKEN", "CLOUDFLARED_TOKEN", "CF_ACCESS_CLIENT_SECRET",
+        "MAGICIAN_CF_ACCOUNT_ID", "MAGICIAN_TUNNEL_MODE",
+        "MAGICIAN_CONNECT_REMOTE_URL", "cloudflare_api_token"}) {
+    const base::Value set(base::DictValue().Set(
+        "request", base::DictValue().Set("key", key).Set("value", "x")));
+    EXPECT_FALSE(ParseSaveEnvironmentValueArgs(&set)) << key;
+    const base::Value remove(base::DictValue().Set(
+        "request",
+        base::DictValue().Set("key", key).Set("value", base::Value())));
+    EXPECT_FALSE(ParseSaveEnvironmentValueArgs(&remove)) << key;
+    const base::Value absent(
+        base::DictValue().Set("request", base::DictValue().Set("key", key)));
+    EXPECT_FALSE(ParseSaveEnvironmentValueArgs(&absent)) << key;
+  }
+}
+
 struct FakeEnv {
   std::map<std::string, std::string, std::less<>> vars;
   std::optional<std::string> Get(std::string_view key) const {
@@ -398,6 +473,47 @@ TEST_F(MagicanEnvFileDiskTest, SaveKeepsAnExistingFilesPermissions) {
   int mode = 0;
   ASSERT_TRUE(base::GetPosixFilePermissions(file_.path, &mode));
   EXPECT_EQ(mode, 0644);
+}
+
+// Editing another key keeps every server setup line byte for byte, and the
+// answer leaves them out. An edit of one is refused and changes nothing.
+TEST_F(MagicanEnvFileDiskTest, SaveKeepsServerSetupLines) {
+  constexpr std::string_view kTunnel =
+      "# tunnel\n"
+      "CLOUDFLARE_API_TOKEN=cf-token-value\n"
+      "export  CF_ACCESS_CLIENT_SECRET = \"a b\\\\c\" \n"
+      "MAGICIAN_TUNNEL_MODE='quick $x'\n"
+      "\tCLOUDFLARED_TOKEN=eyJ.x.y\n";
+  ASSERT_TRUE(base::CreateDirectory(file_.path.DirName()));
+  ASSERT_TRUE(base::WriteFile(file_.path, base::StrCat({kTunnel,
+                                                        "OPENAI_API_KEY=old\n"
+                                                        "MAGICIAN_PORT=1\n"})));
+  EnvValueEdit edit;
+  edit.key = "OPENAI_API_KEY";
+  edit.value = "new";
+  base::expected<base::DictValue, std::string> snapshot =
+      SaveEnvValue(file_, edit);
+  ASSERT_TRUE(snapshot.has_value()) << snapshot.error();
+  EXPECT_EQ(snapshot->FindList("entries")->size(), 42u);
+  EXPECT_FALSE(EntryFor(*snapshot, "CLOUDFLARE_API_TOKEN"));
+  edit.key = "MAGICIAN_PORT";
+  edit.value = std::nullopt;
+  ASSERT_TRUE(SaveEnvValue(file_, edit).has_value());
+  std::string written;
+  ASSERT_TRUE(base::ReadFileToString(file_.path, &written));
+  const std::string expected = base::StrCat({kTunnel, "OPENAI_API_KEY=new\n"});
+  EXPECT_EQ(written, expected);
+
+  edit.key = "CLOUDFLARE_API_TOKEN";
+  edit.value = "replaced";
+  base::expected<base::DictValue, std::string> refused =
+      SaveEnvValue(file_, edit);
+  ASSERT_FALSE(refused.has_value());
+  EXPECT_EQ(refused.error(), "This key cannot be edited here.");
+  edit.value = std::nullopt;
+  EXPECT_FALSE(SaveEnvValue(file_, edit).has_value());
+  ASSERT_TRUE(base::ReadFileToString(file_.path, &written));
+  EXPECT_EQ(written, expected);
 }
 
 }  // namespace

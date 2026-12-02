@@ -36,6 +36,23 @@ constexpr char kSecretMask[] =
 
 constexpr std::string_view kExportPrefix = "export ";
 
+// The server setup's keys (IsServerSetupEnvKey): the Cloudflare API,
+// tunnel connector and Access credentials, and the tunnel and connect-route
+// settings (magician_data_v3/.env.example:64,191-322,569-570). The client
+// never holds Cloudflare API or connector tokens (C1, 2 Dec 16:40). ASCII
+// case is ignored, which only ever withholds more.
+constexpr auto kServerSetupKeyPrefixes = std::to_array<std::string_view>({
+    "CLOUDFLARE_",
+    "CLOUDFLARED_",
+    "CF_ACCESS_",
+    "MAGICIAN_CF_",
+    "MAGICIAN_TUNNEL_",
+    "MAGICIAN_CONNECT_",
+});
+
+// SaveEnvValue's answer for a key the editor does not edit.
+constexpr char kKeyNotEditableText[] = "This key cannot be edited here.";
+
 // Tauri reads the whole file; the browser stops at 1 MiB.
 constexpr size_t kMaxEnvFileBytes = 1024 * 1024;
 
@@ -476,6 +493,14 @@ bool IsValidEnvKey(std::string_view key) {
   });
 }
 
+bool IsServerSetupEnvKey(std::string_view key) {
+  return std::ranges::any_of(
+      kServerSetupKeyPrefixes, [key](std::string_view prefix) {
+        return base::StartsWith(key, prefix,
+                                base::CompareCase::INSENSITIVE_ASCII);
+      });
+}
+
 bool IsSecretEnvKey(std::string_view key) {
   const std::optional<size_t> rank = KnownRank(key);
   return !rank || kKnownEnvKeys[*rank].secret;
@@ -553,7 +578,10 @@ base::DictValue EnvSnapshotValue(const ActiveEnvFile& file,
     keys.emplace(known.key);
   }
   for (const auto& assignment : values) {
-    keys.insert(assignment.first);
+    // The server setup's keys get no row at all.
+    if (!IsServerSetupEnvKey(assignment.first)) {
+      keys.insert(assignment.first);
+    }
   }
 
   struct Row {
@@ -619,7 +647,7 @@ std::optional<EnvValueEdit> ParseSaveEnvironmentValueArgs(
     return std::nullopt;
   }
   const std::string* key = request->FindString("key");
-  if (!key || !IsValidEnvKey(*key)) {
+  if (!key || !IsValidEnvKey(*key) || IsServerSetupEnvKey(*key)) {
     return std::nullopt;
   }
   EnvValueEdit edit;
@@ -648,6 +676,11 @@ base::expected<base::DictValue, std::string> ReadEnvSnapshot(
 base::expected<base::DictValue, std::string> SaveEnvValue(
     const ActiveEnvFile& file,
     const EnvValueEdit& edit) {
+  // ParseSaveEnvironmentValueArgs refuses these before the click; an edit
+  // built any other way is refused here, before the file is read.
+  if (!IsValidEnvKey(edit.key) || IsServerSetupEnvKey(edit.key)) {
+    return base::unexpected(kKeyNotEditableText);
+  }
   base::ScopedBlockingCall blocking(FROM_HERE, base::BlockingType::MAY_BLOCK);
   base::expected<std::string, std::string> content =
       ReadEnvFileLossy(file.path);

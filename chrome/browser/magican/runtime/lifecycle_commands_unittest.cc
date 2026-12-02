@@ -117,6 +117,12 @@ TEST(MagicanLifecycleCommands, EnvironmentCommands) {
             base::unexpected(InvokeRefusal::kBadArguments));
   EXPECT_EQ(Decide("save_environment_value", &bad_key, activation),
             base::unexpected(InvokeRefusal::kBadArguments));
+  // The server setup's keys are not the client's (C1, 2 Dec 16:40).
+  const base::Value tunnel(base::DictValue().Set(
+      "request",
+      base::DictValue().Set("key", "CLOUDFLARE_API_TOKEN").Set("value", "x")));
+  EXPECT_EQ(Decide("save_environment_value", &tunnel, activation),
+            base::unexpected(InvokeRefusal::kBadArguments));
   EXPECT_EQ(activation.consumed, 0);
   EXPECT_EQ(Decide("save_environment_value", &request, activation),
             base::unexpected(InvokeRefusal::kNeedsUserActivation));
