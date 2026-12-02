@@ -78,6 +78,9 @@ bool CanDispatch(const Invocation& invocation,
                  std::string_view device_id,
                  std::string_view workspace_id,
                  const Capability& capability);
+// Identifies a repeat of an admitted operation while the original is active.
+// Request IDs are transport correlation IDs and can differ on a retry.
+bool IsSameInFlightOperation(const Invocation& left, const Invocation& right);
 std::string EncodeHello(std::string_view device_id,
                         std::string_view workspace_id,
                         std::string_view client_version,

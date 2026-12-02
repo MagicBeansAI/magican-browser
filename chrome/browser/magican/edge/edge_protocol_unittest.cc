@@ -50,9 +50,26 @@ TEST(EdgeProtocolTest, BindsGrantToSessionDeviceWorkspaceAndManifest) {
   EXPECT_FALSE(DecodeServerMessage(kInvoke, 1700000001000));
 }
 
+TEST(EdgeProtocolTest, ANewRequestIdCannotRepeatAnActiveOperation) {
+  auto first = DecodeServerMessage(kInvoke, 1700000000000);
+  auto retry = DecodeServerMessage(kInvoke, 1700000000000);
+  ASSERT_TRUE(first);
+  ASSERT_TRUE(retry);
+  const auto& original = std::get<Invocation>(*first);
+  auto& repeated = std::get<Invocation>(*retry);
+  repeated.request_id = "new-request";
+  EXPECT_TRUE(IsSameInFlightOperation(original, repeated));
+  ++repeated.execution_epoch;
+  EXPECT_FALSE(IsSameInFlightOperation(original, repeated));
+  --repeated.execution_epoch;
+  ++repeated.capability_generation;
+  EXPECT_FALSE(IsSameInFlightOperation(original, repeated));
+}
+
 TEST(EdgeProtocolTest, HelloKeepsBrowserCapabilityOff) {
   const std::vector<Capability> capabilities = {
       {"browser.cdp", 2, {"command"}, 65536, 2097152, 1},
+      {"browser.control", 2, {"command"}, 65536, 2097152, 1},
       {"host.imessage", 2, {"query"}, 65536, 2097152, 2}};
   const auto hello = base::JSONReader::ReadDict(
       EncodeHello("desktop", "workspace", "1", "instance", capabilities),

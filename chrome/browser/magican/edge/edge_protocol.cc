@@ -232,6 +232,19 @@ bool CanDispatch(const Invocation& invocation,
              capability.operations.end();
 }
 
+bool IsSameInFlightOperation(const Invocation& left, const Invocation& right) {
+  return left.session_id == right.session_id &&
+         left.session_generation == right.session_generation &&
+         left.device_id == right.device_id &&
+         left.workspace_id == right.workspace_id &&
+         left.execution_id == right.execution_id &&
+         left.execution_epoch == right.execution_epoch &&
+         left.capability == right.capability &&
+         left.capability_generation == right.capability_generation &&
+         left.operation == right.operation &&
+         left.idempotency_key == right.idempotency_key;
+}
+
 std::string EncodeHello(std::string_view device_id,
                         std::string_view workspace_id,
                         std::string_view client_version,

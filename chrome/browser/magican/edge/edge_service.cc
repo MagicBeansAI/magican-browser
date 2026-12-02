@@ -331,6 +331,12 @@ void EdgeService::OnInvoke(Invocation invocation) {
     Send(EncodeResult(invocation, std::nullopt, "host_capability_unavailable"));
     return;
   }
+  if (std::ranges::any_of(calls_, [&invocation](const auto& entry) {
+        return IsSameInFlightOperation(entry.second.invocation, invocation);
+      })) {
+    Send(EncodeResult(invocation, std::nullopt, "host_operation_in_flight"));
+    return;
+  }
   if (calls_.size() >= static_cast<size_t>(session_->max_in_flight) ||
       std::ranges::count_if(calls_, [&](const auto& entry) {
         return entry.second.invocation.capability == invocation.capability;
