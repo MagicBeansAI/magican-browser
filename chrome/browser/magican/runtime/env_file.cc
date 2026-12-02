@@ -987,6 +987,19 @@ base::expected<base::DictValue, std::string> SaveEnvValue(
     return base::unexpected(base::StrCat(
         {"failed to replace ", file.path.value(), ": over 1 MiB"}));
   }
+  // Nor is a value that would not load. ParseEnvValues groups lines as
+  // dotenvy does, and a saved value always reads back unless a quote an
+  // earlier entry leaves open to the end of the file takes in the appended
+  // line, which dotenvy would then fail with it.
+  if (value) {
+    const std::map<std::string, std::string> values = ParseEnvValues(next);
+    const auto found = values.find(edit.key);
+    if (found == values.end() || found->second != *value) {
+      return base::unexpected(
+          base::StrCat({"failed to replace ", file.path.value(),
+                        ": an earlier line leaves a quote open"}));
+    }
+  }
   base::expected<void, std::string> written =
       WriteEnvFileAtomically(file.path, next);
   if (!written.has_value()) {

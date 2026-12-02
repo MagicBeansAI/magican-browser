@@ -907,5 +907,41 @@ TEST_F(MagicanEnvFileDiskTest, SaveKeepsAMultiLineValueWhole) {
   EXPECT_EQ(written, "A=1\nMAGICIAN_PORT=1\n");
 }
 
+// A key appended after a quote left open to the end of the file would be
+// part of that entry, which dotenvy fails: the save is refused and writes
+// nothing. A save before the open entry, or of its own key, is written.
+TEST_F(MagicanEnvFileDiskTest, SaveRefusesAValueAnOpenQuoteWouldTakeIn) {
+  constexpr std::string_view kOpen = "A=1\nU=\"open\nB=2\n";
+  ASSERT_TRUE(base::CreateDirectory(file_.path.DirName()));
+  ASSERT_TRUE(base::WriteFile(file_.path, kOpen));
+  EnvValueEdit edit;
+  edit.key = "NEW";
+  edit.value = "v";
+  EXPECT_EQ(ErrorOf(SaveEnvValue(file_, edit)),
+            base::StrCat({"failed to replace ", file_.path.value(),
+                          ": an earlier line leaves a quote open"}));
+  edit.key = "B";
+  EXPECT_FALSE(SaveEnvValue(file_, edit).has_value());
+  std::string written;
+  ASSERT_TRUE(base::ReadFileToString(file_.path, &written));
+  EXPECT_EQ(written, kOpen);
+
+  edit.key = "A";
+  edit.value = "9";
+  ASSERT_TRUE(SaveEnvValue(file_, edit).has_value());
+  ASSERT_TRUE(base::ReadFileToString(file_.path, &written));
+  EXPECT_EQ(written, "A=9\nU=\"open\nB=2\n");
+  edit.key = "U";
+  edit.value = "x";
+  ASSERT_TRUE(SaveEnvValue(file_, edit).has_value());
+  ASSERT_TRUE(base::ReadFileToString(file_.path, &written));
+  EXPECT_EQ(written, "A=9\nU=x\n");
+  edit.key = "B";
+  edit.value = "3";
+  ASSERT_TRUE(SaveEnvValue(file_, edit).has_value());
+  ASSERT_TRUE(base::ReadFileToString(file_.path, &written));
+  EXPECT_EQ(written, "A=9\nU=x\n\n# Added by Magican Desktop\nB=3\n");
+}
+
 }  // namespace
 }  // namespace magican::runtime
