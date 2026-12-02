@@ -350,7 +350,11 @@ base::DictValue StatusFor(Placement placement,
       .Set("image", config.container_image)
       .Set("health", health)
       .Set("needs_setup", false)
-      .Set("runtime_managed", native);
+      .Set("runtime_managed", native)
+      // The container placement's two fields, so every shape carries them
+      // (self c1-2050 r1 nit): no managed container here is exposed.
+      .Set("exposed_on_network", false)
+      .Set("status_text", base::Value());
 }
 
 }  // namespace magican::runtime

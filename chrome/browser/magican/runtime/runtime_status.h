@@ -105,7 +105,9 @@ GURL MagicutorHealthUrl(const RuntimeConfig& config);
 bool IsHealthyResponse(int http_status, const std::optional<std::string>& body);
 
 // StatusResponse (commands.rs:25-36) for the native (:280-290) and external
-// (:254-278) placements. Only "Healthy" matters to those mappings.
+// (:254-278) placements. Only "Healthy" matters to those mappings. Like
+// the container placement's (ContainerStatusFor) it also carries
+// "exposed_on_network", always false here, and "status_text", always null.
 base::DictValue StatusFor(Placement placement,
                           const RuntimeConfig& config,
                           bool magician_healthy,

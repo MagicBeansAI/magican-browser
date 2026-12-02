@@ -238,7 +238,9 @@ TEST(MagicanRuntimeStatus, NativeStatusShape) {
                          .Set("image", kDefaultImage)
                          .Set("health", "healthy")
                          .Set("needs_setup", false)
-                         .Set("runtime_managed", true));
+                         .Set("runtime_managed", true)
+                         .Set("exposed_on_network", false)
+                         .Set("status_text", base::Value()));
   const base::DictValue partial =
       StatusFor(Placement::kNative, config, false, true);
   EXPECT_EQ(*partial.FindString("container_status"), "NativeStopped");
@@ -257,11 +259,18 @@ TEST(MagicanRuntimeStatus, ExternalStatusShape) {
                       .Set("image", kDefaultImage)
                       .Set("health", "unreachable")
                       .Set("needs_setup", false)
-                      .Set("runtime_managed", false));
+                      .Set("runtime_managed", false)
+                      .Set("exposed_on_network", false)
+                      .Set("status_text", base::Value()));
   const base::DictValue up =
       StatusFor(Placement::kExternal, config, true, false);
   EXPECT_EQ(*up.FindString("container_status"), "ExternallyManaged");
   EXPECT_EQ(*up.FindString("health"), "partial");
+  // Self c1-2050 r1 nit: every shape carries the container placement's
+  // two fields.
+  EXPECT_EQ(up.FindBool("exposed_on_network"), false);
+  ASSERT_TRUE(up.Find("status_text"));
+  EXPECT_TRUE(up.Find("status_text")->is_none());
 }
 
 }  // namespace
