@@ -883,6 +883,100 @@ TEST_F(MagicanAutomationSessionTest, VerifiedPeerMayClaimOnlyItsClients) {
   EXPECT_FALSE(closed_);
 }
 
+// X3 r1 C1, Opus r1 A: where the supervisor passed its control channel (the
+// Linux headless browser), the control role is reachable only over it. A
+// public lane-less magician hello may only become a lane observer.
+TEST_F(MagicanAutomationSessionTest, ControlRoleOnlyOverTheSupervisorChannel) {
+  host_.registry().SetControlOnlyOverSupervisorChannel();
+  CreateSession(PeerIdentity::Verified("com.magicbeans.magician"));
+  closed_ = false;
+  Hello("magician", "null");
+  EXPECT_TRUE(host_.control_sessions.empty());
+  for (const char* call :
+       {R"({"id":1,"method":"Magican.grantLane","params":{"lane":"t-1"}})",
+        R"({"id":1,"method":"Magican.listTabs"})",
+        R"({"id":1,"method":"Target.getTargets"})"}) {
+    EXPECT_EQ(kErrorMethodNotAllowed, ErrorCode(Call(call))) << call;
+  }
+  EXPECT_FALSE(host_.registry().IsGranted("t-1"));
+  received_.clear();
+  session_->SendControlEvent("Magican.saveSelectionToNotes", base::DictValue());
+  EXPECT_TRUE(received_.empty());
+
+  CreateSession(PeerIdentity::SupervisorChannel());
+  closed_ = false;
+  Hello("magician", "null");
+  EXPECT_FALSE(closed_);
+  EXPECT_EQ(1u, host_.control_sessions.size());
+  base::DictValue reply = Call(
+      R"({"id":1,"method":"Magican.grantLane","params":{"lane":"thread-1"}})");
+  EXPECT_TRUE(reply.FindStringByDottedPath("result.token")) << reply;
+}
+
+// The observer Magician opens on browser.sock still works: it needs the
+// lane's token, which only the channel mints.
+TEST_F(MagicanAutomationSessionTest, PublicObserverNeedsTheLaneToken) {
+  host_.registry().SetControlOnlyOverSupervisorChannel();
+  const std::string token = host_.registry().GrantLane("thread-1");
+  CreateSession(PeerIdentity::Verified("com.magicbeans.magician"));
+  closed_ = false;
+  Hello("magician", "null");
+  EXPECT_EQ(kErrorHelloRequired,
+            ErrorCode(Call(R"({"id":1,"method":"Magican.observeLane",)"
+                           R"("params":{"lane":"thread-1","token":"x"}})")));
+  EXPECT_TRUE(closed_);
+
+  CreateSession(PeerIdentity::Verified("com.magicbeans.magician"));
+  closed_ = false;
+  Hello("magician", "null");
+  EXPECT_TRUE(Call(base::StrCat(
+                       {R"({"id":1,"method":"Magican.observeLane","params":)",
+                        R"({"lane":"thread-1","token":")", token, R"("}})"}))
+                  .FindDict("result"));
+  EXPECT_FALSE(closed_);
+  EXPECT_TRUE(host_.control_sessions.empty());
+}
+
+// The supervisor channel speaks only as the lane-less control client.
+TEST_F(MagicanAutomationSessionTest, SupervisorChannelIsControlOnly) {
+  for (const char* params :
+       {R"({"protocol":0,"client":"agent-browser","lane":"thread-1"})",
+        R"({"protocol":0,"client":"magicvault","lane":null})",
+        R"({"protocol":0,"client":"magician","lane":"thread-1"})"}) {
+    CreateSession(PeerIdentity::SupervisorChannel());
+    closed_ = false;
+    base::DictValue reply = Call(base::StrCat(
+        {R"({"id":0,"method":"Magican.hello","params":)", params, "}"}));
+    EXPECT_EQ(kErrorHelloRequired, ErrorCode(reply)) << params;
+    EXPECT_TRUE(closed_) << params;
+  }
+}
+
+// Token-bound hellos stay on the public socket: lanes keep their own
+// tokens, and the browser's private Edge control endpoint is unaffected.
+TEST_F(MagicanAutomationSessionTest, SupervisorChannelLeavesOtherHellosAlone) {
+  host_.registry().SetControlOnlyOverSupervisorChannel();
+  CreateSession(PeerIdentity::Verified("ai.magicbeans.magican.agent-browser"));
+  closed_ = false;
+  Hello("agent-browser", R"("thread-1")");
+  EXPECT_FALSE(closed_);
+
+  // MagicVault speaks only with a fill token for a lane (P5-5 retired the
+  // lane-less hello).
+  const std::string fill_token = host_.registry().GrantFill(
+      "thread-1", std::nullopt, base::TimeTicks::Now());
+  ASSERT_FALSE(fill_token.empty());
+  CreateSession(PeerIdentity::Verified("com.magicbeans.magician"));
+  closed_ = false;
+  HelloToken("magicvault", "thread-1", fill_token);
+  EXPECT_FALSE(closed_);
+
+  CreateSession(PeerIdentity::Internal(InternalRole::kEdgeControl));
+  closed_ = false;
+  Hello("magician", "null");
+  EXPECT_FALSE(closed_);
+}
+
 TEST_F(MagicanAutomationSessionTest, MagicianDaemonMayAlsoSpeakForMagicVault) {
   // The signature admits the client; the hello is then refused because
   // unscoped access is retired (P5-5), not for the signature.

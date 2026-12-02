@@ -27,10 +27,35 @@ inline constexpr char kAutomationSocketSwitch[] = "magican-automation-socket";
 inline constexpr char kAllowUnverifiedPeersSwitch[] =
     "magican-automation-allow-unverified-peers";
 
+// --magican-control-fd=<N>: an inherited, connected unix stream socket
+// (N >= 3), the browser's end of a socket pair its supervisor made at spawn
+// (P5-headless; X3 r1 C1, Opus r1 mitigation A). It is served as Magician's
+// control connection (PeerIdentity::SupervisorChannel), and the lane-less
+// control role is then refused on browser.sock, which keeps only
+// token-bound hellos. Linux only, and required there for verified peers: the
+// peer check can't bind a connection to the process that opened it.
+// Elsewhere the switch keeps browser.sock off, since it would hand the
+// control role to whoever launched the browser. An fd that isn't such a
+// socket keeps browser.sock off too.
+inline constexpr char kControlFdSwitch[] = "magican-control-fd";
+
 // Starts the automation server when --magican-native-automation is present.
 // Call once on the UI thread after the browser has started. It stops when the
 // app terminates.
 void MaybeStartFromCommandLine();
+
+// Whether this browser runs headless (--headless; P5-headless b, the server
+// form). It has no window: the lane overlay and the menus stay off, and
+// anything that would show a lane in a window is refused with
+// kHeadlessNoWindowRefusal. The Wheel controller still runs: quiet native
+// input needs it.
+bool IsHeadlessBrowser();
+
+// The fixed refusal for showing a lane in a window on a headless browser,
+// such as promoting a tab-less lane to a tab (P5-headless a and b; C1,
+// 3 Dec 17:55).
+inline constexpr char kHeadlessNoWindowRefusal[] =
+    "no window on a headless browser";
 
 // The running host, for in-process consumers of its lane observers (contract
 // v1 §9): null when automation is off. UI thread. It lives until the app

@@ -547,5 +547,12 @@ TEST(MagicanLaneRegistryTest, ReplacedOpenerDropsTheEdgesBeneathIt) {
   EXPECT_TRUE(registry.OpenedFrom(1, 9, at_hello));
 }
 
+TEST(MagicanLaneRegistryTest, ControlChannelOnlyIsOffByDefault) {
+  LaneRegistry registry;
+  EXPECT_FALSE(registry.ControlOnlyOverSupervisorChannel());
+  registry.SetControlOnlyOverSupervisorChannel();
+  EXPECT_TRUE(registry.ControlOnlyOverSupervisorChannel());
+}
+
 }  // namespace
 }  // namespace magician::automation

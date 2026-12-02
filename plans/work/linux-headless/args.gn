@@ -1,0 +1,31 @@
+# Magican Browser, Linux headless server build (P5-headless S4).
+# Design: plans/work/out/design-C2-p5-headless-shell.md §3.
+# Use: copy to out/LinuxHeadless/args.gn on the Linux x64 builder (U10), then
+#   gn gen out/LinuxHeadless --check
+#   autoninja -C out/LinuxHeadless chrome chrome_sandbox
+# Nothing here has been generated or built yet. The first gn gen confirms that
+# a headless-only Ozone build (no X11, no Wayland, no GTK) links `chrome`.
+
+target_os = "linux"
+target_cpu = "x64"
+
+is_official_build = true
+is_debug = false
+# No symbols: the staged binary is shipped as built (stage.sh does not strip).
+symbol_level = 0
+chrome_pgo_phase = 0
+
+proprietary_codecs = true
+ffmpeg_branding = "Chrome"
+
+# Only the headless Ozone platform: no display server, no toolkit.
+ozone_platform = "headless"
+ozone_platform_headless = true
+ozone_platform_x11 = false
+ozone_platform_wayland = false
+use_gtk = false
+
+# Nothing a server needs.
+use_cups = false
+use_pulseaudio = false
+enable_widevine = false

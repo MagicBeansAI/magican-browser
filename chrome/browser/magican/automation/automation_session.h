@@ -567,6 +567,12 @@ class AutomationSession : public TabChannelClient, public LaneTraceSink {
   // In the host's control-session list (OnControlSessionOpened): from a
   // control connection's hello until it closes, observes or goes away.
   bool control_registered_ = false;
+  // A lane-less `magician` hello on the public socket while the control
+  // role is the supervisor's channel (LaneRegistry::
+  // ControlOnlyOverSupervisorChannel): not a control connection, and its
+  // only allowed method is Magican.observeLane, which needs the lane's
+  // token (P5-headless; the observer stays on browser.sock).
+  bool observe_only_ = false;
   // Set by OnClientReadEnded.
   bool client_gone_ = false;
   // The transport refused a frame, so the connection is closing (outbound
@@ -609,7 +615,8 @@ class AutomationSession : public TabChannelClient, public LaneTraceSink {
   // The lane token presented in hello, if any.
   std::optional<std::string> lane_token_;
   // Magician's lane-less connection: Magican.* lane management only, no
-  // tabs.
+  // tabs. Also set on an observe-only connection (observe_only_), which the
+  // dispatch gate limits to Magican.observeLane before any handler runs.
   bool control_only_ = false;
   // MagicVault presented a grantFill token with no target (contract v1
   // §4.3b). Scoped to the lane, and it cannot closeLane.

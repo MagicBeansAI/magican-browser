@@ -48,8 +48,15 @@ struct PeerIdentity {
   // (AutomationServer::OpenPrivateEndpoint). Not verified in the code
   // signature sense, so it confers no observe authority.
   static PeerIdentity Internal(InternalRole role);
+  // The supervisor's control channel (P5-headless, Opus r1 mitigation A):
+  // one end of a socket pair Magician, the browser's parent, passed at spawn
+  // (kControlFdSwitch). Verified as Magician's daemon, since only the parent
+  // held the other end, and it may claim only the lane-less `magician`
+  // control client.
+  static PeerIdentity SupervisorChannel();
 
   bool verified = false;
+  bool supervisor_channel = false;
   std::string signing_identifier;
   InternalRole internal_role = InternalRole::kNone;
 };

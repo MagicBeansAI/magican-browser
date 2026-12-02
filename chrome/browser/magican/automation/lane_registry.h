@@ -181,6 +181,19 @@ class LaneRegistry {
   LaneAdmission AdmitLane(const std::string& lane,
                           const std::string* token) const;
 
+  // Set when the supervisor passed its control channel (kControlFdSwitch;
+  // P5-headless, Opus r1 mitigation A and X3 r1 C1). The lane-less
+  // `magician` control role is then reachable only over that channel: the
+  // public socket's peer check can't tell Magician from a same-uid process
+  // that execs Magician's binary after connecting. Set once, before the
+  // socket listens.
+  void SetControlOnlyOverSupervisorChannel() {
+    control_only_over_supervisor_channel_ = true;
+  }
+  bool ControlOnlyOverSupervisorChannel() const {
+    return control_only_over_supervisor_channel_;
+  }
+
   // A single-use fill or viewer token.
   // Empty when `lane` is not granted, and a refusal adds nothing.
   static constexpr base::TimeDelta kFillGrantLifetime = base::Seconds(60);
@@ -274,6 +287,7 @@ class LaneRegistry {
   // closeLane's keepTabs. Cleared by GrantLane and RevokeLane.
   std::map<std::string, bool> ended_runs_;
   std::vector<FillGrant> fill_grants_;
+  bool control_only_over_supervisor_channel_ = false;
   // popup -> the opener ClaimPopup saw, and the sequence of that claim.
   std::map<TabKey, PopupEdge> popup_openers_;
   uint64_t popup_seq_ = 0;
