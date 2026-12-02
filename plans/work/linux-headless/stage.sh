@@ -5,7 +5,8 @@
 #   stage.sh <out dir, e.g. out/LinuxHeadless> <staging dir>
 #
 # The staging dir becomes /opt/magican-browser/ in the image (Magician's
-# Dockerfile copies it from the `magican_browser` build context). The browser
+# Dockerfile copies it from the `magican_browser` build context), except
+# policies/, which it installs at /etc/magican-browser/policies. The browser
 # binary is renamed magican-browser; the SUID sandbox helper is named
 # chrome-sandbox, where the browser looks for it (next to its executable).
 # Ownership (root) and the helper's 4755 are set by the Dockerfile, not here:
@@ -63,6 +64,12 @@ for file in "${optional[@]}"; do
   fi
 done
 cp -p "$out"/locales/*.pak "$stage/locales/"
+
+# The managed policy travels with the browser; the Dockerfile installs it at
+# /etc/magican-browser/policies (the Linux policy path, S3).
+here=$(cd "$(dirname "$0")" && pwd)
+mkdir -p "$stage/policies/managed"
+cp -p "$here/policies/managed/magican.json" "$stage/policies/managed/"
 
 # Nothing in the staged tree may be writable by group or others: the browser's
 # own files sit beside the binary Magician's peer check pins (§2.4).

@@ -6,7 +6,7 @@ Design: `plans/work/out/design-C2-p5-headless-shell.md` (approved by C1, 3 Dec 1
 |---|---|
 | `args.gn` | GN args for `out/LinuxHeadless`: official, headless-only Ozone, no GTK/X11/Wayland, no CUPS/Pulse/Widevine. Targets: `chrome chrome_sandbox`. |
 | `stage.sh` | Copies the runtime files of a build into a staging dir that becomes `/opt/magican-browser/` (binary renamed `magican-browser`, helper named `chrome-sandbox`). |
-| `policies/managed/magican.json` | Managed policy installed at `/etc/magican-browser/policies/managed/` (the Linux policy path after S3): `RemoteDebuggingAllowed=false`, so remote debugging is off by policy too, not only by the native-automation check in official builds. |
+| `policies/managed/magican.json` | Managed policy, staged under `policies/` and installed by the Dockerfile at `/etc/magican-browser/policies/managed/` (the Linux policy path after S3): `RemoteDebuggingAllowed=false`, so remote debugging is off by policy too, not only by the native-automation check in official builds. |
 | `make-seccomp-profile.sh` | Derives the container seccomp profile from the Docker engine's own default, adding only what the namespace sandbox needs. Requires `jq`. |
 
 ## First build (on the builder, when builds are allowed)
