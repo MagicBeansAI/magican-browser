@@ -6,6 +6,7 @@
 
 #include <unistd.h>
 
+#include <array>
 #include <initializer_list>
 #include <memory>
 #include <optional>
@@ -404,6 +405,8 @@ void ExecuteContainerSetup(const Context& context,
     const bool will_replace =
         replace_existing_container && status != ContainerStatus::kNotFound;
     PortOps& ports = system.ports();
+    const std::array<ContainerPublish, 2> publishes =
+        ContainerPublishes(next.magician_port, next.magicutor_port);
     // A port the probe cannot check (C1, 3 Dec 00:05) would fail the
     // pre-flight after the rm: a replace is refused before anything is
     // staged, stopped or removed, so the old container stays. No settle:
@@ -412,8 +415,8 @@ void ExecuteContainerSetup(const Context& context,
     // and writes an env-file holding the keys (X3 x3fix-eacces r1 m1); its
     // pre-flight below would refuse the same port.
     if (will_replace || status == ContainerStatus::kNotFound) {
-      if (const std::optional<uint16_t> unknown = ports.FirstUnknown(
-              ContainerPublishes(next.magician_port, next.magicutor_port))) {
+      if (const std::optional<uint16_t> unknown =
+              ports.FirstUnknown(publishes)) {
         start.error = Fail(emit, CantCheckPortError(*unknown));
         return;
       }
@@ -437,6 +440,14 @@ void ExecuteContainerSetup(const Context& context,
                                "Failed to start container: ");
         return;
       }
+      // Again right before the stage, as RecreateContainer checks (X3 r6;
+      // C1, 3 Dec 04:30): the read takes time, and a port that cannot be
+      // checked by now is refused before anything is staged or removed.
+      if (const std::optional<uint16_t> unknown =
+              ports.FirstUnknown(publishes)) {
+        start.error = Fail(emit, CantCheckPortError(*unknown));
+        return;
+      }
       base::expected<std::unique_ptr<ContainerCreateStage>, std::string>
           staged = system.Stage(cli, program, next, context.facts.home, *read);
       if (!staged.has_value()) {
@@ -450,6 +461,16 @@ void ExecuteContainerSetup(const Context& context,
       stage = std::move(*staged);
     }
     if (will_replace) {
+      // And once more right before the stop and removal: the stage may
+      // wait on the keyring, Apple container's system or an administrator
+      // prompt. A refusal here drops the stage, its env-file included, and
+      // the old container stays. The pre-flight below, after the removal,
+      // still refuses a port that turns uncheckable after this check.
+      if (const std::optional<uint16_t> unknown =
+              ports.FirstUnknown(publishes)) {
+        start.error = Fail(emit, CantCheckPortError(*unknown));
+        return;
+      }
       // The old container's environment holds its keys, so its stop and
       // removal report fixed texts (X1 r2 I1).
       if (ContainerResult removed =
@@ -674,7 +695,8 @@ ApproveStart StartApproveSetupWith(const ApproveSetupArgs& args,
   // approval is checked; a stopped container's start would refuse the same
   // port in its pre-flight. No settle, and a held port is left to the
   // pre-flights, as before: the managed container may hold it. The
-  // container step checks again before the key read.
+  // container step checks again before the key read, after it, and before
+  // a removal.
   if (args.selection.placement == SetupPlacement::kManagedContainer &&
       !IsRemoteEngine(next)) {
     if (const std::optional<uint16_t> unknown = system.ports().FirstUnknown(
