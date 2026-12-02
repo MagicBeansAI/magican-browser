@@ -140,6 +140,7 @@ source_set("runtime") {
   ]
   deps = [
     "//chrome/browser/lifetime:termination_notification",
+    "//chrome/browser/magican/credential",
     "//chrome/browser/magican/settings:core",
     "//net",
     "//services/network/public/cpp",

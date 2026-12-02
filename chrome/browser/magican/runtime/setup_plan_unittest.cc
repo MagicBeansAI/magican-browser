@@ -14,6 +14,7 @@
 #include "base/check.h"
 #include "base/files/file_path.h"
 #include "base/json/json_reader.h"
+#include "base/test/bind.h"
 #include "base/values.h"
 #include "chrome/browser/magican/settings/settings_document.h"
 #include "testing/gtest/include/gtest/gtest.h"
@@ -320,6 +321,61 @@ TEST(MagicanSetupPlan, ConnectTextsAreVendorNeutral) {
                                 std::string_view(kLocalConnectedMessage)}) {
     EXPECT_EQ(text.find("Cloudflare"), std::string_view::npos) << text;
   }
+}
+
+// C1, 3 Dec: before any LAN share the runtime asks the credential broker
+// for the owner-only server settings with the stored session. Only a 2xx
+// from it allows the share.
+TEST(MagicanSetupPlan, LanShareNeedsTheOwnerRead) {
+  RuntimeConfig config;
+  config.magician_port = 4002;
+  const std::optional<base::DictValue> payload = base::JSONReader::ReadDict(
+      LanOwnerReadPayload(config), base::JSON_PARSE_RFC);
+  ASSERT_TRUE(payload);
+  EXPECT_EQ(*payload, base::DictValue()
+                          .Set("op", "fetch")
+                          .Set("method", "GET")
+                          .Set("url",
+                               "http://127.0.0.1:4002/api/magician/v2/server/"
+                               "settings")
+                          .Set("origin", "http://127.0.0.1:4002")
+                          .Set("read_session", true));
+
+  int calls = 0;
+  std::string seen;
+  const auto broker = [&calls, &seen](std::optional<std::string> reply) {
+    return base::BindLambdaForTesting(
+        [&calls, &seen, reply](std::string sent) -> std::optional<std::string> {
+          ++calls;
+          seen = std::move(sent);
+          return reply;
+        });
+  };
+  // The owner's session answers: allowed.
+  EXPECT_EQ(LanOwnerRefusal(config,
+                            broker(R"({"ok":true,"status":200,"body":"{}"})")),
+            std::nullopt);
+  EXPECT_EQ(calls, 1);
+  EXPECT_EQ(seen, LanOwnerReadPayload(config));
+  EXPECT_EQ(LanOwnerRefusal(config, broker(R"({"ok":true,"status":204})")),
+            std::nullopt);
+  // No session (the server says 401), not the owner (403), any other
+  // status, a broker refusal, an unreadable reply, or no broker at all:
+  // refused with the fixed text.
+  for (const std::optional<std::string>& reply :
+       {std::optional<std::string>(R"({"ok":true,"status":401})"),
+        std::optional<std::string>(R"({"ok":true,"status":403})"),
+        std::optional<std::string>(R"({"ok":true,"status":500})"),
+        std::optional<std::string>(R"({"ok":true})"),
+        std::optional<std::string>(
+            R"({"ok":false,"error":"authorization_required"})"),
+        std::optional<std::string>("not json"), std::optional<std::string>()}) {
+    EXPECT_EQ(LanOwnerRefusal(config, broker(reply)),
+              "Sign in as the owner to share Magician on your network.");
+  }
+  EXPECT_EQ(LanOwnerRefusal(config, CredentialBroker()),
+            std::string(kLanNeedsOwnerText));
+  EXPECT_FALSE(LanOwnerReadSucceeded(std::nullopt));
 }
 
 // The two setup pages' placements do not overlap and cover all four.

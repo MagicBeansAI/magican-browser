@@ -56,8 +56,12 @@ struct ApplyStart {
   // What the consent step found installed; approve_setup records it.
   std::optional<PreExistingState> pre_existing;
 };
+// A selection that shares Magician on the network (expose_lan) is refused
+// unless the managed container runs and `broker`'s owner read succeeds
+// (LanOwnerRefusal); `broker` runs only for such a selection.
 ApplyStart StartApplySetup(const SetupSelection& selection,
-                           const SetupEmitter& emit);
+                           const SetupEmitter& emit,
+                           const CredentialBroker& broker);
 
 // The existing local and remote placements after their health wait
 // (setup.rs:434-478): save the selection, then Ready.
@@ -105,8 +109,10 @@ struct ApproveStart {
   // FinishContainerSetup.
   std::optional<ContainerInstall> container;
 };
+// The same LAN gate as StartApplySetup, again at approval.
 ApproveStart StartApproveSetup(const ApproveSetupArgs& args,
-                               const SetupEmitter& emit);
+                               const SetupEmitter& emit,
+                               const CredentialBroker& broker);
 
 // execute_native_setup after the health waits (setup.rs:921-977): the
 // source verifier, the install manifest, then Ready.

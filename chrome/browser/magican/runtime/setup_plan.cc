@@ -9,10 +9,13 @@
 #include <initializer_list>
 #include <utility>
 
+#include "base/json/json_reader.h"
+#include "base/json/json_writer.h"
 #include "base/strings/strcat.h"
 #include "base/strings/string_number_conversions.h"
 #include "base/strings/string_util.h"
 #include "url/gurl.h"
+#include "url/origin.h"
 #include "url/url_constants.h"
 
 namespace magican::runtime {
@@ -27,6 +30,7 @@ constexpr std::array<std::pair<SetupPlacement, std::string_view>, 4>
     }};
 
 constexpr char kHomebrewId[] = "homebrew";
+constexpr char kServerSettingsPath[] = "/api/magician/v2/server/settings";
 
 // A string or null/absent; anything else fails.
 bool ReadOptionalString(const base::DictValue& dict,
@@ -330,6 +334,40 @@ std::vector<settings::SettingsFieldEdit> SetupConfigEdits(
   edits.push_back({"network", "expose_lan", !next.expose_lan,
                    next.expose_lan ? std::string("true") : std::string()});
   return edits;
+}
+
+std::string LanOwnerReadPayload(const RuntimeConfig& config) {
+  const GURL engine(EngineBaseUrl(config));
+  base::DictValue payload;
+  payload.Set("op", "fetch");
+  payload.Set("method", "GET");
+  payload.Set("url",
+              base::StrCat({EngineBaseUrl(config), kServerSettingsPath}));
+  payload.Set("origin", url::Origin::Create(engine).Serialize());
+  payload.Set("read_session", true);
+  return base::WriteJson(payload).value_or(std::string());
+}
+
+bool LanOwnerReadSucceeded(const std::optional<std::string>& reply) {
+  if (!reply) {
+    return false;
+  }
+  const std::optional<base::DictValue> answer =
+      base::JSONReader::ReadDict(*reply, base::JSON_PARSE_RFC);
+  if (!answer || !answer->FindBool("ok").value_or(false)) {
+    return false;
+  }
+  const std::optional<int> status = answer->FindInt("status");
+  return status && *status >= 200 && *status < 300;
+}
+
+std::optional<std::string> LanOwnerRefusal(const RuntimeConfig& config,
+                                           const CredentialBroker& broker) {
+  if (broker &&
+      LanOwnerReadSucceeded(broker.Run(LanOwnerReadPayload(config)))) {
+    return std::nullopt;
+  }
+  return std::string(kLanNeedsOwnerText);
 }
 
 GURL SetupHandoffUrl(const RuntimeConfig& config) {

@@ -142,15 +142,14 @@ base::expected<void, std::string> SaveSelectedConfig(
 // The LAN opt-in only for a managed container that is already installed
 // and running (C2 review I-4), whatever magician.toml already says (C2 swap
 // r1 I-2: a value saved before an uninstall or a removed container must
-// not share a fresh install). A first install is always on this Mac only.
-// The owner is not proved here: the server refuses its first-owner
-// bootstrap from anything but direct loopback (Magician 5924b342d), and
-// the Run page shares only after the owner-brokered
-// /api/magician/v2/server/settings read succeeds with the signed-in
-// session (settings_ui_service.cc, SettingsSurface::kRunSetup). Turning
-// the opt-in off needs nothing. nullopt when the selection may go ahead.
+// not share a fresh install), and only while this Mac's server answers the
+// owner-only settings read with the stored signed-in session (C1, 3 Dec:
+// LanOwnerRefusal, beside the Run page's own brokered read). A first
+// install is always on this Mac only. Turning the opt-in off needs
+// nothing. nullopt when the selection may go ahead.
 std::optional<std::string> LanOptInRefusal(const Context& context,
-                                           const RuntimeConfig& next) {
+                                           const RuntimeConfig& next,
+                                           const CredentialBroker& broker) {
   if (!next.expose_lan) {
     return std::nullopt;
   }
@@ -166,7 +165,9 @@ std::optional<std::string> LanOptInRefusal(const Context& context,
   if (!status.has_value() || *status != ContainerStatus::kRunning) {
     return std::string(kLanNeedsInstalledServerText);
   }
-  return std::nullopt;
+  // The running server's own origin: the current config's, as `next` only
+  // changes placement fields and the data folder.
+  return LanOwnerRefusal(context.facts.config, broker);
 }
 
 // apply_setup_selection's managed container branch (setup.rs:332-359) and
@@ -603,7 +604,8 @@ base::Value ReadSetupOptions() {
 }
 
 ApplyStart StartApplySetup(const SetupSelection& selection,
-                           const SetupEmitter& emit) {
+                           const SetupEmitter& emit,
+                           const CredentialBroker& broker) {
   base::ScopedBlockingCall blocking(FROM_HERE, base::BlockingType::MAY_BLOCK);
   ApplyStart start;
   const Context context = ReadContext();
@@ -627,7 +629,7 @@ ApplyStart StartApplySetup(const SetupSelection& selection,
       break;
     case SetupPlacement::kManagedContainer:
       if (std::optional<std::string> refusal =
-              LanOptInRefusal(context, start.config)) {
+              LanOptInRefusal(context, start.config, broker)) {
         start.result = base::unexpected(std::move(*refusal));
         break;
       }
@@ -664,7 +666,8 @@ SetupResult FinishConnectSetup(SetupPlacement placement,
 }
 
 ApproveStart StartApproveSetup(const ApproveSetupArgs& args,
-                               const SetupEmitter& emit) {
+                               const SetupEmitter& emit,
+                               const CredentialBroker& broker) {
   base::ScopedBlockingCall blocking(FROM_HERE, base::BlockingType::MAY_BLOCK);
   ApproveStart start;
   const Context context = ReadContext();
@@ -690,7 +693,8 @@ ApproveStart StartApproveSetup(const ApproveSetupArgs& args,
   }
   // Checked again at approval: the container may have stopped or gone
   // since the consent step.
-  if (std::optional<std::string> refusal = LanOptInRefusal(context, next)) {
+  if (std::optional<std::string> refusal =
+          LanOptInRefusal(context, next, broker)) {
     start.error = std::move(*refusal);
     return start;
   }

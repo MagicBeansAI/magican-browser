@@ -12,6 +12,7 @@
 #include <vector>
 
 #include "base/files/file_path.h"
+#include "base/functional/callback.h"
 #include "base/functional/function_ref.h"
 #include "base/types/expected.h"
 #include "base/values.h"
@@ -181,6 +182,36 @@ base::DictValue InstallPlanValue(const InstallPlan& plan);
 //   "Magician will be reachable from this Mac only."
 std::optional<std::string> LanConsentLine(const RuntimeConfig& current,
                                           const RuntimeConfig& next);
+
+// The owner check before any LAN share (C1, 3 Dec, after C2's swap r1:
+// defense in depth against a compromised setup page). The runtime asks the
+// credential broker (credential_request.h HandleCredentialPayload, the one
+// X1's Run setup surface uses) for the owner-only
+// GET /api/magician/v2/server/settings on this Mac's server, with the
+// stored signed-in engine session. Only a 2xx allows the share.
+inline constexpr char kLanNeedsOwnerText[] =
+    "Sign in as the owner to share Magician on your network.";
+
+// One broker round trip: the request payload in, its JSON reply out, or
+// nullopt when the broker could not run. Blocking.
+using CredentialBroker =
+    base::RepeatingCallback<std::optional<std::string>(std::string payload)>;
+
+// The broker payload for the owner read on `config`'s server:
+// {"op":"fetch","method":"GET","url":"<engine>/api/magician/v2/server/
+// settings","origin":"<engine origin>","read_session":true}. The session is
+// read by the broker; nothing secret is in the payload.
+std::string LanOwnerReadPayload(const RuntimeConfig& config);
+
+// Whether the broker's reply proves the owner: {"ok":true,"status":2xx}.
+// A refusal, a 401/403, any other status, an unparsable reply or none at
+// all (no stored session, a broker that could not run) is not.
+bool LanOwnerReadSucceeded(const std::optional<std::string>& reply);
+
+// nullopt when `config`'s server answers the owner read, else
+// kLanNeedsOwnerText. Runs `broker` once. Blocking.
+std::optional<std::string> LanOwnerRefusal(const RuntimeConfig& config,
+                                           const CredentialBroker& broker);
 
 // The LAN opt-in is offered only to change a managed container that is
 // already installed and running, never on a first install (C2 review I-4):

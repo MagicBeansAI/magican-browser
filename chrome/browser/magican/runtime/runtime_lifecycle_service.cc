@@ -27,6 +27,8 @@
 #include "base/task/thread_pool.h"
 #include "base/threading/scoped_blocking_call.h"
 #include "base/time/time.h"
+#include "chrome/browser/magican/credential/credential_mac.h"
+#include "chrome/browser/magican/credential/credential_request.h"
 #include "chrome/browser/magican/runtime/activation_restart.h"
 #include "chrome/browser/magican/runtime/container_create.h"
 #include "chrome/browser/magican/runtime/container_runtime.h"
@@ -287,6 +289,33 @@ Reply RunNativeCommand(LifecycleCommand command, const base::FilePath& home) {
   NOTREACHED();
 }
 
+// The credential broker the runtime's LAN owner check uses
+// (LanOwnerRefusal): the same in-process HandleCredentialPayload as X1's Run
+// setup surface (settings_ui_service.cc), with the login keychain's stored
+// engine session and the URL session transport. Blocking; only on the
+// lifecycle sequence, and only for a LAN share.
+std::optional<std::string> BrokerCredentialPayload(std::string payload) {
+  base::ScopedBlockingCall blocking(FROM_HERE, base::BlockingType::MAY_BLOCK);
+  if (payload.empty()) {
+    return std::nullopt;
+  }
+  std::unique_ptr<credential::SessionSource> sessions =
+      credential::CreateLoginKeychain();
+  std::unique_ptr<credential::FetchTransport> transport =
+      credential::CreateUrlSessionTransport();
+  std::unique_ptr<credential::TccStatusSource> tcc =
+      credential::CreateMacTccStatus();
+  if (!sessions || !transport || !tcc) {
+    return std::nullopt;
+  }
+  return credential::HandleCredentialPayload(payload, *sessions, *transport,
+                                             *tcc);
+}
+
+CredentialBroker SystemCredentialBroker() {
+  return base::BindRepeating(&BrokerCredentialPayload);
+}
+
 // A start or recreate, with Tauri's `port-conflict` when it carries one.
 Reply FromContainerStart(ContainerStartResult start) {
   Reply reply = FromContainer(std::move(start.result));
@@ -340,6 +369,14 @@ Reply RunContainerCommand(LifecycleCommand command, const RuntimeFacts& facts) {
       if (std::optional<std::string> refusal =
               RecreateLoopbackRefusal(cli, config, facts.config_loads)) {
         return Reply(base::unexpected(std::move(*refusal)));
+      }
+      // With the LAN opt-in on, the recreate keeps Magician shared: a
+      // recreate to shared needs the owner read too (C1, 3 Dec).
+      if (config.expose_lan) {
+        if (std::optional<std::string> refusal =
+                LanOwnerRefusal(config, SystemCredentialBroker())) {
+          return Reply(base::unexpected(std::move(*refusal)));
+        }
       }
       return FromContainerStart(
           RecreateManagedContainer(cli, program, config, home));
@@ -399,6 +436,17 @@ Reply RestartWithNewConfigNow(const DesktopConfig& config) {
   }
   if (std::optional<std::string> error = DesktopConfigError(config)) {
     return Reply(base::unexpected(std::move(*error)));
+  }
+  // network.expose_lan is kept from the file (desktop_config.h), so with it
+  // on the recreate below makes a container shared on the network: the
+  // owner read first, before anything is saved (C1, 3 Dec).
+  if (facts.config.expose_lan &&
+      HasContainerRuntime(facts.config, facts.config_file_exists,
+                          facts.env_manage)) {
+    if (std::optional<std::string> refusal =
+            LanOwnerRefusal(facts.config, SystemCredentialBroker())) {
+      return Reply(base::unexpected(std::move(*refusal)));
+    }
   }
   const Placement placement = facts.placement();
   const base::FilePath path = settings::ConfigPathForHome(facts.home, "macos");
@@ -1055,14 +1103,18 @@ void RuntimeLifecycleService::RunSetupLeased(
   bool posted = false;
   if (selection) {
     posted = task_runner_->PostTaskAndReplyWithResult(
-        FROM_HERE, base::BindOnce(&StartApplySetup, *selection, posted_emit),
+        FROM_HERE,
+        base::BindOnce(&StartApplySetup, *selection, posted_emit,
+                       SystemCredentialBroker()),
         base::BindOnce(&RuntimeLifecycleService::OnApplyStarted,
                        weak_factory_.GetWeakPtr(),
                        std::move(url_loader_factory), std::move(emit),
                        std::move(callback)));
   } else {
     posted = task_runner_->PostTaskAndReplyWithResult(
-        FROM_HERE, base::BindOnce(&StartApproveSetup, *approval, posted_emit),
+        FROM_HERE,
+        base::BindOnce(&StartApproveSetup, *approval, posted_emit,
+                       SystemCredentialBroker()),
         base::BindOnce(&RuntimeLifecycleService::OnApproveStarted,
                        weak_factory_.GetWeakPtr(),
                        std::move(url_loader_factory), std::move(emit),
