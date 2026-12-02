@@ -42,6 +42,7 @@ source_set("controller_unit_tests") {
   sources = [ "wheel_controller_unittest.cc" ]
   deps = [
     ":controller",
+    "//base/test:test_support",
     "//testing/gmock",
     "//testing/gtest",
   ]
