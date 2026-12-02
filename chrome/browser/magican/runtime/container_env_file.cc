@@ -61,13 +61,32 @@ base::expected<std::unique_ptr<ContainerEnvFile>, std::string>
 ContainerEnvFile::Create(base::ScopedFD run_dir,
                          const base::FilePath& run_dir_path,
                          std::string_view contents) {
+  return CreateNamed(
+      std::move(run_dir), run_dir_path,
+      base::StrCat({kContainerEnvDirPrefix,
+                    base::HexEncodeLower(base::RandBytesAsVector(16))}),
+      contents);
+}
+
+// static
+base::expected<std::unique_ptr<ContainerEnvFile>, std::string>
+ContainerEnvFile::CreateWithNameForTesting(base::ScopedFD run_dir,
+                                           const base::FilePath& run_dir_path,
+                                           const std::string& dir_name,
+                                           std::string_view contents) {
+  return CreateNamed(std::move(run_dir), run_dir_path, dir_name, contents);
+}
+
+// static
+base::expected<std::unique_ptr<ContainerEnvFile>, std::string>
+ContainerEnvFile::CreateNamed(base::ScopedFD run_dir,
+                              const base::FilePath& run_dir_path,
+                              const std::string& dir_name,
+                              std::string_view contents) {
   base::ScopedBlockingCall blocking(FROM_HERE, base::BlockingType::MAY_BLOCK);
   if (!run_dir.is_valid() || run_dir_path.empty()) {
     return base::unexpected(kNoPrivateDirectory);
   }
-  const std::string dir_name =
-      base::StrCat({kContainerEnvDirPrefix,
-                    base::HexEncodeLower(base::RandBytesAsVector(16))});
   // mkdirat never follows a symlink at the last component and fails when
   // the name exists.
   if (HANDLE_EINTR(mkdirat(run_dir.get(), dir_name.c_str(), 0700)) != 0) {

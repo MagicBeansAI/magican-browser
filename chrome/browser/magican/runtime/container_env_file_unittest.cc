@@ -7,6 +7,7 @@
 #include <fcntl.h>
 #include <sys/stat.h>
 
+#include <initializer_list>
 #include <memory>
 #include <string>
 
@@ -99,6 +100,40 @@ TEST(MagicanContainerEnvFile, RefusesWithoutARunDirectory) {
   ASSERT_FALSE(file.has_value());
   EXPECT_EQ(file.error().find("sk-test"), std::string::npos);
   EXPECT_TRUE(base::IsDirectoryEmpty(run.GetPath()));
+}
+
+// Self r1 m10: the name is never reused. Whatever is already at it, a
+// directory holding an env file, a regular file or a symlink, makes the
+// create fail, and is left exactly as it was.
+TEST(MagicanContainerEnvFile, NeverReusesOrFollowsAnExistingName) {
+  base::ScopedTempDir run;
+  base::ScopedTempDir elsewhere;
+  ASSERT_TRUE(run.CreateUniqueTempDir());
+  ASSERT_TRUE(elsewhere.CreateUniqueTempDir());
+  const std::string taken_dir = std::string(kContainerEnvDirPrefix) + "dir";
+  ASSERT_TRUE(base::CreateDirectory(run.GetPath().Append(taken_dir)));
+  const base::FilePath taken_env =
+      run.GetPath().Append(taken_dir).Append(kContainerEnvFileName);
+  ASSERT_TRUE(base::WriteFile(taken_env, "keep"));
+  const std::string taken_file = std::string(kContainerEnvDirPrefix) + "file";
+  ASSERT_TRUE(base::WriteFile(run.GetPath().Append(taken_file), "keep"));
+  const std::string taken_link = std::string(kContainerEnvDirPrefix) + "link";
+  ASSERT_TRUE(base::CreateSymbolicLink(elsewhere.GetPath(),
+                                       run.GetPath().Append(taken_link)));
+
+  for (const std::string& name : {taken_dir, taken_file, taken_link}) {
+    const auto file = ContainerEnvFile::CreateWithNameForTesting(
+        OpenDir(run.GetPath()), run.GetPath(), name, kContents);
+    ASSERT_FALSE(file.has_value()) << name;
+    EXPECT_EQ(file.error().find("sk-test"), std::string::npos);
+  }
+  std::string read;
+  ASSERT_TRUE(base::ReadFileToString(taken_env, &read));
+  EXPECT_EQ(read, "keep");
+  ASSERT_TRUE(base::ReadFileToString(run.GetPath().Append(taken_file), &read));
+  EXPECT_EQ(read, "keep");
+  EXPECT_TRUE(base::IsLink(run.GetPath().Append(taken_link)));
+  EXPECT_TRUE(base::IsDirectoryEmpty(elsewhere.GetPath()));
 }
 
 TEST(MagicanContainerEnvFile, RemovesWhatAStoppedBrowserLeft) {

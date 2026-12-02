@@ -644,5 +644,71 @@ TEST_F(MagicanContainerEnvSweepTest, StartupSweepWithNothingLeftDoesNothing) {
   EXPECT_TRUE(base::IsDirectoryEmpty(run_));
 }
 
+constexpr char kSystemHostContents[] = "OPENAI_API_KEY=sk-system-host\n";
+
+int PermissionsOf(const base::FilePath& path) {
+  int mode = -1;
+  return base::GetPosixFilePermissions(path, &mode) ? mode : -1;
+}
+
+// Self r1 m10: the production WriteEnvFile, under the checked <support>/run.
+TEST_F(MagicanContainerEnvSweepTest, SystemHostWritesAPrivateFileAndRemovesIt) {
+  SystemContainerCreateHost host(base::FilePath(), base::FilePath(),
+                                 support_.GetPath());
+  base::expected<std::unique_ptr<ContainerEnvFile>, std::string> file =
+      host.WriteEnvFile(kSystemHostContents);
+  ASSERT_TRUE(file.has_value());
+  const base::FilePath path = (*file)->path();
+  const base::FilePath dir = path.DirName();
+  EXPECT_EQ(dir.DirName(), run_);
+  EXPECT_TRUE(dir.BaseName().value().starts_with(kContainerEnvDirPrefix));
+  EXPECT_EQ(path.BaseName().value(), kContainerEnvFileName);
+  EXPECT_EQ(PermissionsOf(dir), 0700);
+  EXPECT_EQ(PermissionsOf(path), 0600);
+  std::string read;
+  ASSERT_TRUE(base::ReadFileToString(path, &read));
+  EXPECT_EQ(read, kSystemHostContents);
+
+  (*file)->Remove();
+  EXPECT_FALSE(base::PathExists(path));
+  EXPECT_FALSE(base::PathExists(dir));
+  EXPECT_TRUE(base::IsDirectoryEmpty(run_));
+}
+
+TEST_F(MagicanContainerEnvSweepTest, SystemHostRefusesASharedRunDirectory) {
+  ASSERT_TRUE(base::SetPosixFilePermissions(run_, 0777));
+  SystemContainerCreateHost host(base::FilePath(), base::FilePath(),
+                                 support_.GetPath());
+  const auto file = host.WriteEnvFile(kSystemHostContents);
+  ASSERT_FALSE(file.has_value());
+  EXPECT_EQ(file.error().find("sk-system-host"), std::string::npos);
+  EXPECT_TRUE(base::IsDirectoryEmpty(run_));
+}
+
+TEST(MagicanContainerEnvSweep, SystemHostRefusesAMissingRunDirectory) {
+  base::ScopedTempDir support;
+  ASSERT_TRUE(support.CreateUniqueTempDir());
+  SystemContainerCreateHost host(base::FilePath(), base::FilePath(),
+                                 support.GetPath());
+  EXPECT_FALSE(host.WriteEnvFile(kSystemHostContents).has_value());
+  EXPECT_TRUE(base::IsDirectoryEmpty(support.GetPath()));
+}
+
+TEST(MagicanContainerEnvSweep, SystemHostNeverWritesThroughASymlinkedRun) {
+  base::ScopedTempDir support;
+  base::ScopedTempDir elsewhere;
+  ASSERT_TRUE(support.CreateUniqueTempDir());
+  ASSERT_TRUE(elsewhere.CreateUniqueTempDir());
+  ASSERT_TRUE(base::SetPosixFilePermissions(elsewhere.GetPath(), 0700));
+  ASSERT_TRUE(base::CreateSymbolicLink(elsewhere.GetPath(),
+                                       support.GetPath().Append("run")));
+  SystemContainerCreateHost host(base::FilePath(), base::FilePath(),
+                                 support.GetPath());
+  const auto file = host.WriteEnvFile(kSystemHostContents);
+  ASSERT_FALSE(file.has_value());
+  EXPECT_EQ(file.error().find("sk-system-host"), std::string::npos);
+  EXPECT_TRUE(base::IsDirectoryEmpty(elsewhere.GetPath()));
+}
+
 }  // namespace
 }  // namespace magican::runtime

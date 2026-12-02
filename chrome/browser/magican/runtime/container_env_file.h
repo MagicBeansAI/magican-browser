@@ -35,6 +35,15 @@ class ContainerEnvFile {
       const base::FilePath& run_dir_path,
       std::string_view contents);
 
+  // Create with a fixed directory name instead of the random one, so a test
+  // can put something at that name first: mkdirat then fails with EEXIST,
+  // and what is there is left as it was.
+  static base::expected<std::unique_ptr<ContainerEnvFile>, std::string>
+  CreateWithNameForTesting(base::ScopedFD run_dir,
+                           const base::FilePath& run_dir_path,
+                           const std::string& dir_name,
+                           std::string_view contents);
+
   ContainerEnvFile(const ContainerEnvFile&) = delete;
   ContainerEnvFile& operator=(const ContainerEnvFile&) = delete;
   // Remove().
@@ -48,6 +57,12 @@ class ContainerEnvFile {
   void Remove();
 
  private:
+  static base::expected<std::unique_ptr<ContainerEnvFile>, std::string>
+  CreateNamed(base::ScopedFD run_dir,
+              const base::FilePath& run_dir_path,
+              const std::string& dir_name,
+              std::string_view contents);
+
   ContainerEnvFile(base::ScopedFD run_dir,
                    base::ScopedFD dir,
                    std::string dir_name,
