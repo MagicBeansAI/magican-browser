@@ -110,9 +110,10 @@ class FakeHost : public AutomationHost {
 
   bool HasNativeScroll() const override { return native_scroll_enabled; }
 
-  NativeScroll PrepareNativeScroll(const std::string&, TabKey) override {
+  PreparedNativeScroll PrepareNativeScroll(const std::string&,
+                                           TabKey) override {
     return base::BindOnce(
-        [](FakeHost* host, int delta_x, int delta_y, NativeScrollReply reply) {
+        [](FakeHost* host, int delta_x, int delta_y, NativeInputReply reply) {
           host->scroll_calls.emplace_back(delta_x, delta_y);
           std::move(reply).Run(host->scroll_result);
         },
@@ -127,9 +128,9 @@ class FakeHost : public AutomationHost {
                             PrepareNativeControlReply reply) override {
     std::move(reply).Run(base::BindOnce(
         [](FakeHost* host, std::string text, base::TimeTicks deadline,
-           NativeControlReply reply) {
+           NativeInputReply reply) {
           host->control_edits.push_back(std::move(text));
-          std::move(reply).Run(base::ok());
+          std::move(reply).Run(host->control_result);
         },
         base::Unretained(this)));
   }
@@ -137,7 +138,8 @@ class FakeHost : public AutomationHost {
   bool native_controls_enabled = false;
   std::vector<std::string> control_edits;
   bool native_scroll_enabled = false;
-  NativeScrollResult scroll_result = NativeScrollResult::kDispatched;
+  NativeInputResult scroll_result = NativeInputCompletion::kDispatched;
+  NativeInputResult control_result = NativeInputCompletion::kDispatched;
   std::vector<std::pair<int, int>> scroll_calls;
 
   std::optional<TabTarget> CreateTab(const std::string& lane,
@@ -488,8 +490,16 @@ TEST_F(MagicanAutomationSessionTest,
   reply = prepare();
   ref = reply.FindStringByDottedPath("result.scrollRef");
   ASSERT_TRUE(ref);
-  host_.scroll_result = AutomationHost::NativeScrollResult::kWheelHeld;
+  host_.scroll_result =
+      base::unexpected(AutomationHost::NativeInputError::kWheelHeld);
   EXPECT_EQ(kErrorWheelHeld, ErrorCode(scroll(*ref, 400)));
+
+  reply = prepare();
+  ref = reply.FindStringByDottedPath("result.scrollRef");
+  ASSERT_TRUE(ref);
+  host_.registry().SetControl(1, Control::kUser);
+  EXPECT_EQ(kErrorUnderUserControl, ErrorCode(prepare()));
+  EXPECT_EQ(kErrorUnderUserControl, ErrorCode(scroll(*ref, 400)));
 }
 
 TEST_F(MagicanAutomationSessionTest,
@@ -539,6 +549,37 @@ TEST_F(MagicanAutomationSessionTest,
   EXPECT_EQ(kErrorNativeDocumentChanged,
             ErrorCode(dispatch(*ref, R"(,"text":"late")")));
   EXPECT_EQ(1u, host_.control_edits.size());
+}
+
+TEST_F(MagicanAutomationSessionTest,
+       NativeControlReportsCompletedAndUnconfirmedDispatch) {
+  using Completion = AutomationHost::NativeInputCompletion;
+  host_.native_controls_enabled = true;
+  host_.AddTab(1, "https://fixture.example/");
+  ASSERT_TRUE(host_.registry().Own("thread-1", 1));
+  Hello("agent-browser", R"("thread-1")");
+  for (const auto result :
+       {Completion::kDispatchedDocumentChanged, Completion::kUnconfirmed}) {
+    auto prepared = Call(
+        R"({"id":1,"method":"Magican.prepareNativeControl",
+             "params":{"version":1,"targetId":"T1","selector":"#field","action":"focus"}})");
+    const auto* ref = prepared.FindStringByDottedPath("result.controlRef");
+    ASSERT_TRUE(ref);
+    host_.control_result = result;
+    const auto dispatch =
+        Call(base::StrCat({R"({"id":2,"method":"Magican.controlNative",
+             "params":{"version":1,"controlRef":")",
+                           *ref, R"("}})"}));
+    EXPECT_FALSE(dispatch.FindDict("error"));
+    if (result == Completion::kDispatchedDocumentChanged) {
+      EXPECT_EQ(true, dispatch.FindBoolByDottedPath("result.dispatched"));
+      EXPECT_EQ(true, dispatch.FindBoolByDottedPath("result.documentChanged"));
+    } else {
+      EXPECT_EQ(true,
+                dispatch.FindBoolByDottedPath("result.dispatchUnconfirmed"));
+      EXPECT_FALSE(dispatch.FindByDottedPath("result.dispatched"));
+    }
+  }
 }
 
 TEST_F(MagicanAutomationSessionTest, NativeReadReportsReplacedDocument) {

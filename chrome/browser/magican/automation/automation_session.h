@@ -147,23 +147,35 @@ class AutomationHost {
   using SnapshotReply = base::OnceCallback<void(SnapshotResult)>;
   virtual void ReadSnapshotStructure(TabKey tab, SnapshotReply reply);
 
-  // A one-shot browser reservation already pinned to a lane and document.
-  enum class NativeScrollResult { kDispatched, kWheelHeld, kDocumentChanged };
-  using NativeScrollReply = base::OnceCallback<void(NativeScrollResult)>;
+  enum class NativeInputError {
+    kUnderUserControl,
+    kWheelHeld,
+    kTargetChanged,
+    kUnavailable,
+  };
+  enum class NativeInputCompletion {
+    kDispatched,
+    kDispatchedDocumentChanged,
+    kUnconfirmed,
+  };
+  using NativeInputResult =
+      base::expected<NativeInputCompletion, NativeInputError>;
+  using NativeInputReply = base::OnceCallback<void(NativeInputResult)>;
+
+  // One-shot operations already pinned to a lane and document.
   using NativeScroll =
-      base::OnceCallback<void(int delta_x, int delta_y, NativeScrollReply)>;
+      base::OnceCallback<void(int delta_x, int delta_y, NativeInputReply)>;
+  using PreparedNativeScroll = base::expected<NativeScroll, NativeInputError>;
   virtual bool HasNativeScroll() const;
-  virtual NativeScroll PrepareNativeScroll(const std::string& lane, TabKey tab);
+  virtual PreparedNativeScroll PrepareNativeScroll(const std::string& lane,
+                                                   TabKey tab);
 
   enum class NativeControlAction { kFocus, kActivate, kEdit };
-  enum class NativeControlError { kWheelHeld, kTargetChanged, kUnavailable };
   static constexpr auto kNativeControlTimeout = base::Seconds(2);
-  using NativeControlReply =
-      base::OnceCallback<void(base::expected<void, NativeControlError>)>;
-  using NativeControl = base::OnceCallback<
-      void(std::string, base::TimeTicks, NativeControlReply)>;
-  using PrepareNativeControlReply = base::OnceCallback<void(
-      base::expected<NativeControl, NativeControlError>)>;
+  using NativeControl =
+      base::OnceCallback<void(std::string, base::TimeTicks, NativeInputReply)>;
+  using PrepareNativeControlReply =
+      base::OnceCallback<void(base::expected<NativeControl, NativeInputError>)>;
   virtual bool HasNativeControls() const;
   virtual void PrepareNativeControl(const std::string& lane,
                                     TabKey tab,
@@ -353,8 +365,7 @@ class AutomationSession : public TabChannelClient, public LaneTraceSink {
   void ScrollNative(int id, const base::DictValue& params);
   void OnNativeScroll(int id,
                       uint64_t generation,
-                      TabKey tab,
-                      AutomationHost::NativeScrollResult result);
+                      AutomationHost::NativeInputResult result);
   void OnNativeScrollTimeout(int id, uint64_t generation);
   void PrepareNativeControl(int id, const base::DictValue& params);
   void ControlNative(int id, const base::DictValue& params);
@@ -364,15 +375,14 @@ class AutomationSession : public TabChannelClient, public LaneTraceSink {
       TabKey tab,
       AutomationHost::NativeControlAction action,
       base::expected<AutomationHost::NativeControl,
-                     AutomationHost::NativeControlError> result);
-  void OnNativeControlDispatched(
-      int id,
-      uint64_t generation,
-      TabKey tab,
-      base::expected<void, AutomationHost::NativeControlError> result);
-  base::TimeTicks BeginNativeControlRequest(int id);
-  bool FinishNativeControlRequest(int id, uint64_t generation, TabKey tab);
-  void SendNativeControlError(int id, AutomationHost::NativeControlError error);
+                     AutomationHost::NativeInputError> result);
+  void OnNativeControlDispatched(int id,
+                                 uint64_t generation,
+                                 AutomationHost::NativeInputResult result);
+  base::TimeTicks BeginNativeControlRequest(int id, bool dispatch);
+  bool FinishNativeControlRequest(uint64_t generation);
+  void SendNativeInputError(int id, AutomationHost::NativeInputError error);
+  void SendNativeInputResult(int id, AutomationHost::NativeInputResult result);
   void ReadSnapshotStructure(int id, const std::string* target_id);
   void OnSnapshotTimeout(int id, uint64_t generation);
   void OnSnapshotStructure(int id,

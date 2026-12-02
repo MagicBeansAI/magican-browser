@@ -104,17 +104,20 @@ class NativeControlDocument
 
 DOCUMENT_USER_DATA_KEY_IMPL(NativeControlDocument);
 
-struct NativeControlDocumentPin {
+struct NativeInputDocumentPin {
   content::WeakDocumentPtr document;
   int64_t navigation_id;
-  GURL url;
 
   content::RenderFrameHost* Resolve() const {
     auto* frame = document.AsRenderFrameHostIfValid();
-    return frame && frame->GetNavigationId() == navigation_id &&
-                   frame->GetLastCommittedURL() == url
-               ? frame
-               : nullptr;
+    return frame && frame->GetNavigationId() == navigation_id ? frame : nullptr;
+  }
+
+  AutomationHost::NativeInputCompletion Completion() const {
+    using Completion = AutomationHost::NativeInputCompletion;
+    const auto* frame = Resolve();
+    return frame && frame->IsActive() ? Completion::kDispatched
+                                      : Completion::kDispatchedDocumentChanged;
   }
 };
 
@@ -133,15 +136,27 @@ mojom::NativeControlAction ToMojomAction(
 
 void DispatchNativeControl(base::WeakPtr<BrowserAutomationHost> host,
                            BrowserAutomationHost::NativeWheelInput wheel,
-                           NativeControlDocumentPin document,
+                           const std::string& lane,
+                           TabKey tab,
+                           NativeInputDocumentPin document,
                            mojom::NativeControlTargetPtr target,
                            mojom::NativeControlAction action,
                            std::string text,
                            base::TimeTicks deadline,
-                           AutomationHost::NativeControlReply reply) {
-  using Error = AutomationHost::NativeControlError;
+                           AutomationHost::NativeInputReply reply) {
+  using Error = AutomationHost::NativeInputError;
+  using Completion = AutomationHost::NativeInputCompletion;
+  using Dispatch = mojom::NativeControlDispatch;
   auto* frame = document.Resolve();
-  if (!frame || base::TimeTicks::Now() >= deadline) {
+  if (!host) {
+    std::move(reply).Run(base::unexpected(Error::kTargetChanged));
+    return;
+  }
+  if (auto error = host->NativeInputTargetError(lane, tab, frame)) {
+    std::move(reply).Run(base::unexpected(*error));
+    return;
+  }
+  if (base::TimeTicks::Now() >= deadline) {
     std::move(reply).Run(base::unexpected(Error::kTargetChanged));
     return;
   }
@@ -151,26 +166,33 @@ void DispatchNativeControl(base::WeakPtr<BrowserAutomationHost> host,
     return;
   }
   // This is the final browser-side check for the direct renderer operation.
-  if (!host || host->ResolveNativeWheelInput(wheel) != frame) {
+  if (host->ResolveNativeWheelInput(wheel) != frame) {
     std::move(reply).Run(base::unexpected(Error::kWheelHeld));
     return;
   }
   auto on_dispatch = base::BindOnce(
-      [](NativeControlDocumentPin document, mojom::NativeControlAction action,
-         AutomationHost::NativeControlReply reply, bool dispatched) {
+      [](NativeInputDocumentPin document, mojom::NativeControlAction action,
+         AutomationHost::NativeInputReply reply, Dispatch outcome) {
         DVLOG(1) << "Magican native control " << static_cast<int>(action)
-                 << " dispatched: " << dispatched;
-        if (!dispatched || !document.Resolve()) {
-          std::move(reply).Run(base::unexpected(Error::kTargetChanged));
-          return;
+                 << " outcome: " << static_cast<int>(outcome);
+        switch (outcome) {
+          case Dispatch::kRejected:
+            std::move(reply).Run(base::unexpected(Error::kTargetChanged));
+            return;
+          case Dispatch::kDispatched:
+            std::move(reply).Run(document.Completion());
+            return;
+          case Dispatch::kUnconfirmed:
+            std::move(reply).Run(Completion::kUnconfirmed);
+            return;
         }
-        std::move(reply).Run(base::ok());
       },
       std::move(document), action, std::move(reply));
   channel->remote()->Dispatch(
       std::move(target), action, text, deadline,
       mojo::WrapCallbackWithDefaultInvokeIfNotRun(
-          base::BindPostTaskToCurrentDefault(std::move(on_dispatch)), false));
+          base::BindPostTaskToCurrentDefault(std::move(on_dispatch)),
+          Dispatch::kUnconfirmed));
 }
 
 InputSource SourceOfInput(const blink::WebInputEvent& event) {
@@ -498,51 +520,57 @@ bool BrowserAutomationHost::HasNativeScroll() const {
   return !!wheel_controller_;
 }
 
-AutomationHost::NativeScroll BrowserAutomationHost::PrepareNativeScroll(
+AutomationHost::PreparedNativeScroll BrowserAutomationHost::PrepareNativeScroll(
     const std::string& lane,
     TabKey tab) {
+  using Error = NativeInputError;
   auto* tab_interface = tabs::TabHandle(tab).Get();
   auto* contents = tab_interface ? tab_interface->GetContents() : nullptr;
   auto* frame = contents ? contents->GetPrimaryMainFrame() : nullptr;
-  auto input = frame ? PinNativeWheelInput(lane, tab, *frame) : std::nullopt;
+  if (auto error = NativeInputTargetError(lane, tab, frame)) {
+    return base::unexpected(*error);
+  }
+  auto input = PinNativeWheelInput(lane, tab, *frame);
   if (!input) {
-    return {};
+    return base::unexpected(Error::kWheelHeld);
   }
   return base::BindOnce(
       [](base::WeakPtr<BrowserAutomationHost> host, NativeWheelInput input,
-         content::WeakDocumentPtr document, int64_t navigation_id,
-         const GURL& url, int delta_x, int delta_y, NativeScrollReply reply) {
-        // Scroll the pinned primary document. A hit-tested wheel event could
-        // cross into an iframe or an unrelated scroll container.
-        auto* frame = document.AsRenderFrameHostIfValid();
-        if (!frame || frame->GetNavigationId() != navigation_id ||
-            frame->GetLastCommittedURL() != url) {
-          std::move(reply).Run(NativeScrollResult::kDocumentChanged);
+         const std::string& lane, TabKey tab, NativeInputDocumentPin document,
+         int delta_x, int delta_y, NativeInputReply reply) {
+        auto* frame = document.Resolve();
+        if (!host) {
+          std::move(reply).Run(base::unexpected(Error::kTargetChanged));
           return;
         }
+        if (auto error = host->NativeInputTargetError(lane, tab, frame)) {
+          std::move(reply).Run(base::unexpected(*error));
+          return;
+        }
+        // Scroll the pinned primary document. A hit-tested wheel event could
+        // cross into an iframe or an unrelated scroll container.
         auto script = base::ASCIIToUTF16(base::StrCat(
             {"window.scrollBy({left:", base::NumberToString(delta_x),
-             ",top:", base::NumberToString(delta_y), "});"}));
-        if (!host || host->ResolveNativeWheelInput(input) != frame) {
-          std::move(reply).Run(NativeScrollResult::kWheelHeld);
+             ",top:", base::NumberToString(delta_y), "}); true;"}));
+        if (host->ResolveNativeWheelInput(input) != frame) {
+          std::move(reply).Run(base::unexpected(Error::kWheelHeld));
           return;
         }
         auto done = base::BindOnce(
-            [](content::WeakDocumentPtr document, int64_t navigation_id,
-               GURL url, NativeScrollReply reply, base::Value) {
-              auto* frame = document.AsRenderFrameHostIfValid();
-              std::move(reply).Run(
-                  frame && frame->GetNavigationId() == navigation_id &&
-                          frame->GetLastCommittedURL() == url
-                      ? NativeScrollResult::kDispatched
-                      : NativeScrollResult::kDocumentChanged);
+            [](NativeInputDocumentPin document, NativeInputReply reply,
+               base::Value acknowledged) {
+              std::move(reply).Run(acknowledged.is_bool() &&
+                                           acknowledged.GetBool()
+                                       ? document.Completion()
+                                       : NativeInputCompletion::kUnconfirmed);
             },
-            document, navigation_id, url, std::move(reply));
+            std::move(document), std::move(reply));
         frame->ExecuteJavaScriptInIsolatedWorld(
             script, std::move(done), ISOLATED_WORLD_ID_CHROME_INTERNAL);
       },
-      weak_factory_.GetWeakPtr(), *input, frame->GetWeakDocumentPtr(),
-      frame->GetNavigationId(), frame->GetLastCommittedURL());
+      weak_factory_.GetWeakPtr(), *input, lane, tab,
+      NativeInputDocumentPin{frame->GetWeakDocumentPtr(),
+                             frame->GetNavigationId()});
 }
 
 bool BrowserAutomationHost::HasNativeControls() const {
@@ -555,7 +583,7 @@ void BrowserAutomationHost::PrepareNativeControl(
     const std::string& selector,
     NativeControlAction action,
     PrepareNativeControlReply reply) {
-  using Error = NativeControlError;
+  using Error = NativeInputError;
   if (!HasNativeControls()) {
     std::move(reply).Run(base::unexpected(Error::kUnavailable));
     return;
@@ -563,8 +591,8 @@ void BrowserAutomationHost::PrepareNativeControl(
   auto* tab_interface = tabs::TabHandle(tab).Get();
   auto* contents = tab_interface ? tab_interface->GetContents() : nullptr;
   auto* frame = contents ? contents->GetPrimaryMainFrame() : nullptr;
-  if (!frame) {
-    std::move(reply).Run(base::unexpected(Error::kTargetChanged));
+  if (auto error = NativeInputTargetError(lane, tab, frame)) {
+    std::move(reply).Run(base::unexpected(*error));
     return;
   }
   const GURL& url = frame->GetLastCommittedURL();
@@ -591,15 +619,19 @@ void BrowserAutomationHost::PrepareNativeControl(
   const auto mojo_action = ToMojomAction(action);
   auto on_prepare = base::BindOnce(
       [](base::WeakPtr<BrowserAutomationHost> host, NativeWheelInput wheel,
-         NativeControlDocumentPin document, mojom::NativeControlAction action,
-         PrepareNativeControlReply reply,
+         const std::string& lane, TabKey tab, NativeInputDocumentPin document,
+         mojom::NativeControlAction action, PrepareNativeControlReply reply,
          mojom::NativeControlTargetPtr target) {
         auto* frame = document.Resolve();
-        if (!frame) {
+        if (!host) {
           std::move(reply).Run(base::unexpected(Error::kTargetChanged));
           return;
         }
-        if (!host || host->ResolveNativeWheelInput(wheel) != frame) {
+        if (auto error = host->NativeInputTargetError(lane, tab, frame)) {
+          std::move(reply).Run(base::unexpected(*error));
+          return;
+        }
+        if (host->ResolveNativeWheelInput(wheel) != frame) {
           std::move(reply).Run(base::unexpected(Error::kWheelHeld));
           return;
         }
@@ -607,13 +639,13 @@ void BrowserAutomationHost::PrepareNativeControl(
           std::move(reply).Run(base::unexpected(Error::kUnavailable));
           return;
         }
-        std::move(reply).Run(
-            base::BindOnce(&DispatchNativeControl, std::move(host), wheel,
-                           std::move(document), std::move(target), action));
+        std::move(reply).Run(base::BindOnce(
+            &DispatchNativeControl, std::move(host), wheel, lane, tab,
+            std::move(document), std::move(target), action));
       },
-      weak_factory_.GetWeakPtr(), *wheel,
-      NativeControlDocumentPin{frame->GetWeakDocumentPtr(),
-                               frame->GetNavigationId(), url},
+      weak_factory_.GetWeakPtr(), *wheel, lane, tab,
+      NativeInputDocumentPin{frame->GetWeakDocumentPtr(),
+                             frame->GetNavigationId()},
       mojo_action, std::move(reply));
   remote->Prepare(selector, mojo_action,
                   mojo::WrapCallbackWithDefaultInvokeIfNotRun(
@@ -621,30 +653,45 @@ void BrowserAutomationHost::PrepareNativeControl(
                       mojom::NativeControlTargetPtr()));
 }
 
-std::optional<uint64_t> BrowserAutomationHost::NativeWheelRevision(
+std::optional<AutomationHost::NativeInputError>
+BrowserAutomationHost::NativeInputTargetError(
     const std::string& lane,
     TabKey tab,
-    content::RenderFrameHost& frame) const {
-  if (!wheel_controller_ || !registry_.RunIsOpen(lane) ||
-      !registry_.IsOwned(lane, tab) ||
-      registry_.GetControl(tab) == Control::kUser || !frame.IsActive() ||
-      !frame.IsRenderFrameLive()) {
-    return std::nullopt;
+    content::RenderFrameHost* frame) const {
+  if (registry_.GetControl(tab) == Control::kUser) {
+    return NativeInputError::kUnderUserControl;
+  }
+  if (!wheel_controller_) {
+    return NativeInputError::kUnavailable;
+  }
+  if (!frame || !registry_.RunIsOpen(lane) || !registry_.IsOwned(lane, tab) ||
+      !frame->IsActive() || !frame->IsRenderFrameLive()) {
+    return NativeInputError::kTargetChanged;
   }
   auto watcher = watchers_.find(tab);
   if (watcher == watchers_.end() || watcher->second->replacement_pending()) {
-    return std::nullopt;
+    return NativeInputError::kTargetChanged;
   }
   auto* tab_interface = tabs::TabHandle(tab).Get();
   auto* contents = tab_interface ? tab_interface->GetContents() : nullptr;
   if (!profile_ || !contents ||
       contents->GetBrowserContext() != profile_.get() ||
       contents != watcher->second->web_contents() ||
-      frame.GetMainFrame() != contents->GetPrimaryMainFrame() ||
+      frame->GetMainFrame() != contents->GetPrimaryMainFrame() ||
       !MayAttachToURL(contents->GetLastCommittedURL(),
                       contents->GetWebUI() != nullptr) ||
-      !MayAttachToURL(frame.GetLastCommittedURL(),
-                      frame.GetWebUI() != nullptr)) {
+      !MayAttachToURL(frame->GetLastCommittedURL(),
+                      frame->GetWebUI() != nullptr)) {
+    return NativeInputError::kTargetChanged;
+  }
+  return std::nullopt;
+}
+
+std::optional<uint64_t> BrowserAutomationHost::NativeWheelRevision(
+    const std::string& lane,
+    TabKey tab,
+    content::RenderFrameHost& frame) const {
+  if (NativeInputTargetError(lane, tab, &frame)) {
     return std::nullopt;
   }
   return wheel_controller_->AgentRevision(tab);

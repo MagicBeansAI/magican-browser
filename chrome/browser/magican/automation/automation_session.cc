@@ -205,17 +205,17 @@ void AutomationHost::PrepareNativeControl(const std::string& lane,
                                           const std::string& selector,
                                           NativeControlAction action,
                                           PrepareNativeControlReply reply) {
-  std::move(reply).Run(base::unexpected(NativeControlError::kUnavailable));
+  std::move(reply).Run(base::unexpected(NativeInputError::kUnavailable));
 }
 
 bool AutomationHost::HasNativeScroll() const {
   return false;
 }
 
-AutomationHost::NativeScroll AutomationHost::PrepareNativeScroll(
+AutomationHost::PreparedNativeScroll AutomationHost::PrepareNativeScroll(
     const std::string& lane,
     TabKey tab) {
-  return {};
+  return base::unexpected(NativeInputError::kUnavailable);
 }
 
 bool AutomationHost::ContextualAssistAvailable() {
@@ -1535,14 +1535,20 @@ void AutomationSession::PrepareNativeScroll(int id,
     SendError(id, kErrorMethodNotAllowed, "native scroll unavailable");
     return;
   }
+  if (registry.GetControl(target->tab) == Control::kUser) {
+    SendNativeInputError(id,
+                         AutomationHost::NativeInputError::kUnderUserControl);
+    return;
+  }
   auto run = host_->PrepareNativeScroll(*lane_, target->tab);
-  if (!run) {
-    SendError(id, kErrorWheelHeld, "native scroll is not currently admitted");
+  if (!run.has_value()) {
+    SendNativeInputError(id, run.error());
     return;
   }
   prepared_scroll_.emplace(PreparedScroll{
       base::Uuid::GenerateRandomV4().AsLowercaseString(), target->tab,
-      base::TimeTicks::Now() + kNativeInputRefLifetime, std::move(run)});
+      base::TimeTicks::Now() + kNativeInputRefLifetime,
+      std::move(run).value()});
   SendResult(id, base::DictValue()
                      .Set("version", kNativeAssistantVersion)
                      .Set("scrollRef", prepared_scroll_->ref));
@@ -1582,6 +1588,11 @@ void AutomationSession::ScrollNative(int id, const base::DictValue& params) {
               "native scroll reference expired");
     return;
   }
+  if (registry.GetControl(prepared.tab) == Control::kUser) {
+    SendNativeInputError(id,
+                         AutomationHost::NativeInputError::kUnderUserControl);
+    return;
+  }
   const uint64_t generation = ++native_scroll_generation_;
   native_scroll_timeout_.Start(
       FROM_HERE, base::Seconds(2),
@@ -1590,47 +1601,28 @@ void AutomationSession::ScrollNative(int id, const base::DictValue& params) {
   std::move(prepared.run)
       .Run(*dx, *dy,
            base::BindOnce(&AutomationSession::OnNativeScroll,
-                          weak_factory_.GetWeakPtr(), id, generation,
-                          prepared.tab));
+                          weak_factory_.GetWeakPtr(), id, generation));
 }
 
 void AutomationSession::OnNativeScroll(
     int id,
     uint64_t generation,
-    TabKey tab,
-    AutomationHost::NativeScrollResult result) {
+    AutomationHost::NativeInputResult result) {
   if (!native_scroll_timeout_.IsRunning() ||
       generation != native_scroll_generation_) {
     return;
   }
   native_scroll_timeout_.Stop();
-  if (closing_ || !LaneAuthorityHolds()) {
-    return;
-  }
-  if (!host_->registry().RunIsOpen(*lane_) ||
-      !host_->registry().IsOwned(*lane_, tab)) {
-    SendError(id, kErrorNativeDocumentChanged,
-              "native scroll target unavailable");
-    return;
-  }
-  switch (result) {
-    case AutomationHost::NativeScrollResult::kDispatched:
-      SendResult(id, base::DictValue().Set("dispatched", true));
-      return;
-    case AutomationHost::NativeScrollResult::kWheelHeld:
-      SendError(id, kErrorWheelHeld, "native scroll is not currently admitted");
-      return;
-    case AutomationHost::NativeScrollResult::kDocumentChanged:
-      SendError(id, kErrorNativeDocumentChanged,
-                "native scroll document changed");
-      return;
+  if (!closing_ && LaneAuthorityHolds()) {
+    SendNativeInputResult(id, std::move(result));
   }
 }
 
 void AutomationSession::OnNativeScrollTimeout(int id, uint64_t generation) {
   if (generation == native_scroll_generation_ && !closing_ &&
       LaneAuthorityHolds()) {
-    SendError(id, kErrorGeneric, "native scroll timed out");
+    SendNativeInputResult(id,
+                          AutomationHost::NativeInputCompletion::kUnconfirmed);
   }
 }
 
@@ -1662,8 +1654,13 @@ void AutomationSession::PrepareNativeControl(int id,
     SendError(id, kErrorNativeReadBusy, "native control busy");
     return;
   }
+  if (registry.GetControl(target->tab) == Control::kUser) {
+    SendNativeInputError(id,
+                         AutomationHost::NativeInputError::kUnderUserControl);
+    return;
+  }
   prepared_control_.reset();
-  BeginNativeControlRequest(id);
+  BeginNativeControlRequest(id, /*dispatch=*/false);
   host_->PrepareNativeControl(
       *lane_, target->tab, *selector, *action,
       base::BindOnce(&AutomationSession::OnNativeControlPrepared,
@@ -1684,8 +1681,7 @@ void AutomationSession::ControlNative(int id, const base::DictValue& params) {
     return;
   }
   if (!prepared_control_ || *ref != prepared_control_->ref) {
-    SendNativeControlError(id,
-                           AutomationHost::NativeControlError::kTargetChanged);
+    SendNativeInputError(id, AutomationHost::NativeInputError::kTargetChanged);
     return;
   }
   const bool edit =
@@ -1706,19 +1702,24 @@ void AutomationSession::ControlNative(int id, const base::DictValue& params) {
   auto& registry = host_->registry();
   if (base::TimeTicks::Now() >= prepared.expiry ||
       !registry.RunIsOpen(*lane_) || !registry.IsOwned(*lane_, prepared.tab)) {
-    SendNativeControlError(id,
-                           AutomationHost::NativeControlError::kTargetChanged);
+    SendNativeInputError(id, AutomationHost::NativeInputError::kTargetChanged);
     return;
   }
-  const auto deadline = BeginNativeControlRequest(id);
+  if (registry.GetControl(prepared.tab) == Control::kUser) {
+    SendNativeInputError(id,
+                         AutomationHost::NativeInputError::kUnderUserControl);
+    return;
+  }
+  const auto deadline = BeginNativeControlRequest(id, /*dispatch=*/true);
   std::move(prepared.run)
       .Run(edit ? *value : std::string(), std::min(deadline, prepared.expiry),
            base::BindOnce(&AutomationSession::OnNativeControlDispatched,
                           weak_factory_.GetWeakPtr(), id,
-                          native_control_generation_, prepared.tab));
+                          native_control_generation_));
 }
 
-base::TimeTicks AutomationSession::BeginNativeControlRequest(int id) {
+base::TimeTicks AutomationSession::BeginNativeControlRequest(int id,
+                                                             bool dispatch) {
   const auto deadline =
       base::TimeTicks::Now() + AutomationHost::kNativeControlTimeout;
   const uint64_t generation = ++native_control_generation_;
@@ -1726,34 +1727,30 @@ base::TimeTicks AutomationSession::BeginNativeControlRequest(int id) {
       FROM_HERE, AutomationHost::kNativeControlTimeout,
       base::BindOnce(
           [](base::WeakPtr<AutomationSession> session, int id,
-             uint64_t generation) {
-            if (session && session->native_control_generation_ == generation &&
-                !session->closing_ && session->LaneAuthorityHolds()) {
-              session->SendError(id, kErrorGeneric, "native control timed out");
+             uint64_t generation, bool dispatch) {
+            if (!session || session->native_control_generation_ != generation ||
+                session->closing_ || !session->LaneAuthorityHolds()) {
+              return;
+            }
+            if (dispatch) {
+              session->SendNativeInputResult(
+                  id, AutomationHost::NativeInputCompletion::kUnconfirmed);
+            } else {
+              session->SendError(id, kErrorGeneric,
+                                 "native control prepare timed out");
             }
           },
-          weak_factory_.GetWeakPtr(), id, generation));
+          weak_factory_.GetWeakPtr(), id, generation, dispatch));
   return deadline;
 }
 
-bool AutomationSession::FinishNativeControlRequest(int id,
-                                                   uint64_t generation,
-                                                   TabKey tab) {
+bool AutomationSession::FinishNativeControlRequest(uint64_t generation) {
   if (!native_control_timeout_.IsRunning() ||
       generation != native_control_generation_) {
     return false;
   }
   native_control_timeout_.Stop();
-  if (closing_ || !LaneAuthorityHolds()) {
-    return false;
-  }
-  const auto& registry = host_->registry();
-  if (!registry.RunIsOpen(*lane_) || !registry.IsOwned(*lane_, tab)) {
-    SendNativeControlError(id,
-                           AutomationHost::NativeControlError::kTargetChanged);
-    return false;
-  }
-  return true;
+  return !closing_ && LaneAuthorityHolds();
 }
 
 void AutomationSession::OnNativeControlPrepared(
@@ -1762,12 +1759,22 @@ void AutomationSession::OnNativeControlPrepared(
     TabKey tab,
     AutomationHost::NativeControlAction action,
     base::expected<AutomationHost::NativeControl,
-                   AutomationHost::NativeControlError> result) {
-  if (!FinishNativeControlRequest(id, generation, tab)) {
+                   AutomationHost::NativeInputError> result) {
+  if (!FinishNativeControlRequest(generation)) {
+    return;
+  }
+  const auto& registry = host_->registry();
+  if (!registry.RunIsOpen(*lane_) || !registry.IsOwned(*lane_, tab)) {
+    SendNativeInputError(id, AutomationHost::NativeInputError::kTargetChanged);
+    return;
+  }
+  if (registry.GetControl(tab) == Control::kUser) {
+    SendNativeInputError(id,
+                         AutomationHost::NativeInputError::kUnderUserControl);
     return;
   }
   if (!result.has_value()) {
-    SendNativeControlError(id, result.error());
+    SendNativeInputError(id, result.error());
     return;
   }
   prepared_control_.emplace(
@@ -1782,23 +1789,39 @@ void AutomationSession::OnNativeControlPrepared(
 void AutomationSession::OnNativeControlDispatched(
     int id,
     uint64_t generation,
-    TabKey tab,
-    base::expected<void, AutomationHost::NativeControlError> result) {
-  if (!FinishNativeControlRequest(id, generation, tab)) {
-    return;
+    AutomationHost::NativeInputResult result) {
+  if (FinishNativeControlRequest(generation)) {
+    SendNativeInputResult(id, std::move(result));
   }
-  if (!result.has_value()) {
-    SendNativeControlError(id, result.error());
-    return;
-  }
-  SendResult(id, base::DictValue().Set("dispatched", true));
 }
 
-void AutomationSession::SendNativeControlError(
+void AutomationSession::SendNativeInputResult(
     int id,
-    AutomationHost::NativeControlError error) {
-  using Error = AutomationHost::NativeControlError;
+    AutomationHost::NativeInputResult result) {
+  if (!result.has_value()) {
+    SendNativeInputError(id, result.error());
+    return;
+  }
+  using Completion = AutomationHost::NativeInputCompletion;
+  if (*result == Completion::kUnconfirmed) {
+    SendResult(id, base::DictValue().Set("dispatchUnconfirmed", true));
+    return;
+  }
+  auto reply = base::DictValue().Set("dispatched", true);
+  if (*result == Completion::kDispatchedDocumentChanged) {
+    reply.Set("documentChanged", true);
+  }
+  SendResult(id, std::move(reply));
+}
+
+void AutomationSession::SendNativeInputError(
+    int id,
+    AutomationHost::NativeInputError error) {
+  using Error = AutomationHost::NativeInputError;
   switch (error) {
+    case Error::kUnderUserControl:
+      SendError(id, kErrorUnderUserControl, "tab under user control");
+      return;
     case Error::kWheelHeld:
       SendError(id, kErrorWheelHeld,
                 "native control is not currently admitted");

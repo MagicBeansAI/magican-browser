@@ -98,6 +98,10 @@ class BrowserAutomationHost : public AutomationHost,
   // For direct actions that emit no Blink input. Use the result immediately.
   content::RenderFrameHost* ResolveNativeWheelInput(
       const NativeWheelInput& input) const;
+  std::optional<NativeInputError> NativeInputTargetError(
+      const std::string& lane,
+      TabKey tab,
+      content::RenderFrameHost* frame) const;
   // For Blink input, stamps this event's browser provenance and returns the
   // current widget to dispatch to immediately. A deferred dispatch must call
   // this again inside its task. Never dispatch if this returns nullptr.
@@ -109,8 +113,8 @@ class BrowserAutomationHost : public AutomationHost,
   LaneRegistry& registry() override;
   std::optional<uint64_t> WheelMutationRevision(TabKey tab) const override;
   bool HasNativeScroll() const override;
-  NativeScroll PrepareNativeScroll(const std::string& lane,
-                                   TabKey tab) override;
+  PreparedNativeScroll PrepareNativeScroll(const std::string& lane,
+                                           TabKey tab) override;
   bool HasNativeControls() const override;
   void PrepareNativeControl(const std::string& lane,
                             TabKey tab,

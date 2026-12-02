@@ -36,6 +36,7 @@ namespace {
 
 using blink::mojom::FormControlType;
 using mojom::NativeControlAction;
+using mojom::NativeControlDispatch;
 using mojom::NativeControlTarget;
 
 // Mirror the credential descriptors used by contextual assist. A page
@@ -197,20 +198,22 @@ class NativeControlAgent final : public content::RenderFrameObserver,
     auto doc = frame ? frame->GetDocument() : blink::WebDocument();
     if (doc.IsNull() || doc.Token() != target->document ||
         base::TimeTicks::Now() >= deadline) {
-      std::move(callback).Run(false);
+      std::move(callback).Run(NativeControlDispatch::kRejected);
       return;
     }
     auto element = blink::WebNode::FromDomNodeId(target->node_id)
                        .DynamicTo<blink::WebElement>();
     if (!IsAllowedControl(*frame, element, action) ||
         base::TimeTicks::Now() >= deadline) {
-      std::move(callback).Run(false);
+      std::move(callback).Run(NativeControlDispatch::kRejected);
       return;
     }
 
     switch (action) {
       case NativeControlAction::kActivate:
-        std::move(callback).Run(element.SimulateAccessibilityClick());
+        std::move(callback).Run(element.SimulateAccessibilityClick()
+                                    ? NativeControlDispatch::kDispatched
+                                    : NativeControlDispatch::kRejected);
         return;
       case NativeControlAction::kFocus:
         element.Focus();
@@ -220,7 +223,7 @@ class NativeControlAgent final : public content::RenderFrameObserver,
             blink::WebString::FromUtf8(text), /*send_events=*/true);
         break;
     }
-    std::move(callback).Run(true);
+    std::move(callback).Run(NativeControlDispatch::kDispatched);
   }
 
   mojo::AssociatedReceiverSet<mojom::NativeControlAgent> receivers_;

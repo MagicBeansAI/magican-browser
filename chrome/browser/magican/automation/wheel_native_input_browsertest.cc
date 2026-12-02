@@ -104,30 +104,37 @@ IN_PROC_BROWSER_TEST_F(WheelNativeInputBrowserTest,
   host.registry().GrantLane("lane");
   ASSERT_TRUE(host.registry().Own("lane", key));
   auto scroll = host.PrepareNativeScroll("lane", key);
-  ASSERT_TRUE(scroll);
-  base::test::TestFuture<AutomationHost::NativeScrollResult> result;
-  std::move(scroll).Run(0, 500, result.GetCallback());
-  EXPECT_EQ(AutomationHost::NativeScrollResult::kDispatched, result.Get());
+  ASSERT_TRUE(scroll.has_value());
+  ASSERT_TRUE(
+      content::ExecJs(contents, "history.replaceState({}, '', '#prepared')"));
+  base::test::TestFuture<AutomationHost::NativeInputResult> result;
+  std::move(scroll).value().Run(0, 500, result.GetCallback());
+  ASSERT_TRUE(result.Get().has_value());
+  EXPECT_EQ(AutomationHost::NativeInputCompletion::kDispatched,
+            result.Get().value());
   EXPECT_EQ(500, content::EvalJs(contents, "window.scrollObserved"));
   EXPECT_FALSE(devtools->IsAttached());
 
   auto stale = host.PrepareNativeScroll("lane", key);
-  ASSERT_TRUE(stale);
+  ASSERT_TRUE(stale.has_value());
   ASSERT_TRUE(content::NavigateToURL(
       contents, embedded_test_server()->GetURL("/title2.html")));
-  base::test::TestFuture<AutomationHost::NativeScrollResult> stale_result;
-  std::move(stale).Run(0, 500, stale_result.GetCallback());
-  EXPECT_EQ(AutomationHost::NativeScrollResult::kDocumentChanged,
-            stale_result.Get());
+  base::test::TestFuture<AutomationHost::NativeInputResult> stale_result;
+  std::move(stale).value().Run(0, 500, stale_result.GetCallback());
+  ASSERT_FALSE(stale_result.Get().has_value());
+  EXPECT_EQ(AutomationHost::NativeInputError::kTargetChanged,
+            stale_result.Get().error());
 }
 
 IN_PROC_BROWSER_TEST_F(WheelNativeInputBrowserTest,
                        ControlDispatchUsesTheExactPreparedElement) {
   using Action = AutomationHost::NativeControlAction;
-  using Error = AutomationHost::NativeControlError;
+  using Error = AutomationHost::NativeInputError;
+  using Completion = AutomationHost::NativeInputCompletion;
   using PrepareFuture = base::test::TestFuture<
       base::expected<AutomationHost::NativeControl, Error>>;
-  using DispatchFuture = base::test::TestFuture<base::expected<void, Error>>;
+  using DispatchFuture =
+      base::test::TestFuture<AutomationHost::NativeInputResult>;
 
   embedded_test_server()->ServeFilesFromSourceDirectory("content/test/data");
   ASSERT_TRUE(embedded_test_server()->Start());
@@ -153,6 +160,7 @@ IN_PROC_BROWSER_TEST_F(WheelNativeInputBrowserTest,
     document.querySelector('#button').addEventListener('click', event => {
       window.clicks++;
       window.trusted = event.isTrusted;
+      history.pushState({}, '', '#activated');
     });
     document.querySelector('#text').addEventListener('input', () => window.edits++);
   )"));
@@ -194,7 +202,10 @@ IN_PROC_BROWSER_TEST_F(WheelNativeInputBrowserTest,
 
   auto activate = prepare("#button", Action::kActivate);
   ASSERT_TRUE(activate.has_value());
-  EXPECT_TRUE(dispatch(std::move(activate).value()).has_value());
+  auto activated = dispatch(std::move(activate).value());
+  ASSERT_TRUE(activated.has_value());
+  EXPECT_EQ(Completion::kDispatched, activated.value());
+  EXPECT_EQ("#activated", content::EvalJs(contents, "location.hash"));
   EXPECT_EQ(1, content::EvalJs(contents, "window.clicks"));
   EXPECT_EQ(true, content::EvalJs(contents, "window.trusted"));
   EXPECT_FALSE(devtools->IsAttached());
@@ -242,7 +253,10 @@ IN_PROC_BROWSER_TEST_F(WheelNativeInputBrowserTest,
   host.registry().SetControl(key, Control::kUser);
   auto held_result = dispatch(std::move(held).value());
   ASSERT_FALSE(held_result.has_value());
-  EXPECT_EQ(Error::kWheelHeld, held_result.error());
+  EXPECT_EQ(Error::kUnderUserControl, held_result.error());
+  auto held_prepare = prepare("#button", Action::kActivate);
+  ASSERT_FALSE(held_prepare.has_value());
+  EXPECT_EQ(Error::kUnderUserControl, held_prepare.error());
   EXPECT_EQ(1, content::EvalJs(contents, "window.clicks"));
   host.registry().SetControl(key, Control::kAgent);
 
