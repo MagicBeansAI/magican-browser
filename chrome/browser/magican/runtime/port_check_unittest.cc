@@ -354,12 +354,15 @@ TEST(MagicanPortCheck, AppNamesAreSanitized) {
   EXPECT_EQ(SanitizeAppName("  Visual Studio Code \t"), "Visual Studio Code");
   // Control, zero-width and bidirectional formatting characters go.
   EXPECT_EQ(SanitizeAppName("Ev\x01il\nApp\x7f"), "EvilApp");
-  EXPECT_EQ(SanitizeAppName("ab‮dc​"), "abdc");
-  EXPECT_EQ(SanitizeAppName("微信"), "微信");
+  EXPECT_EQ(SanitizeAppName("ab\xE2\x80\xAE"
+                            "dc\xE2\x80\x8B"),
+            "abdc");
+  EXPECT_EQ(SanitizeAppName("\xE5\xBE\xAE\xE4\xBF\xA1"),
+            "\xE5\xBE\xAE\xE4\xBF\xA1");
   // No path, nothing left, or not UTF-8: no name.
   EXPECT_FALSE(SanitizeAppName("/Users/me/App").has_value());
   EXPECT_FALSE(SanitizeAppName("a/b").has_value());
-  EXPECT_FALSE(SanitizeAppName(" ‎ ").has_value());
+  EXPECT_FALSE(SanitizeAppName(" \xE2\x80\x8E ").has_value());
   EXPECT_FALSE(SanitizeAppName("").has_value());
   EXPECT_FALSE(SanitizeAppName("bad\xff").has_value());
   // At most kMaxAppNameLength UTF-16 units, never half a surrogate pair.
