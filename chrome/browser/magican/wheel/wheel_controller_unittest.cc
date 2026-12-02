@@ -206,7 +206,7 @@ TEST_F(WheelControllerTest, AgenticSessionRegrantAcceptsTheSameExecution) {
   Push(kExecution, LaneRunStatus::kRunning, kSessionLane);
   EXPECT_TRUE(controller_.AgentRevision(kTab));
 
-  registry_.EndRun(kSessionLane);
+  registry_.EndRun(kSessionLane, /*keep_tabs=*/false);
   const auto ended = Read(kTab);
   EXPECT_FALSE(ended.driver);
   Push(kExecution, LaneRunStatus::kPaused, kSessionLane);
@@ -259,12 +259,12 @@ TEST_F(WheelControllerTest, RunEndClearsRetainedTabWithoutAnyStatus) {
   ASSERT_THAT(close.to_close, ElementsAre(kTab));
 
   // The browser could not close the tab and the registry keeps it for retry.
-  registry_.EndRun(kLane);
+  registry_.EndRun(kLane, /*keep_tabs=*/false);
   EXPECT_TRUE(registry_.IsOwned(kLane, kTab));
   const auto ended = Read(kTab);
   EXPECT_FALSE(ended.driver);
   EXPECT_GT(ended.revision, acquired.revision);
-  registry_.EndRun(kLane);
+  registry_.EndRun(kLane, /*keep_tabs=*/false);
   EXPECT_EQ(Read(kTab), ended);
 
   registry_.GrantLane(kLane);
