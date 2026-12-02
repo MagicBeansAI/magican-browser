@@ -220,6 +220,8 @@ class OmniboxEditModel {
   // `NotifyObserversInputInProgress()`, calling the latter after
   // `StartAutocomplete()`, so that the result is only updated once.
   void UpdateInput(bool prevent_inline_autocomplete);
+  void SetAutocompleteEnabled(bool enabled) { autocomplete_enabled_ = enabled; }
+  bool HasInlineAutocompletion() const { return !inline_autocompletion_.empty(); }
 
   // Resets the permanent display texts (display_text_ and url_for_editing_)
   // to those provided by the controller. Returns true if the display texts
@@ -850,6 +852,7 @@ class OmniboxEditModel {
   // This flag *should* be true in a superset of the cases where the popup is
   // open. Except (crbug.com/40230336) for zero suggestions when the popup was
   // opened with ctrl+L or a mouse click (as opposed to the down arrow).
+  bool autocomplete_enabled_ = true;
   bool user_input_in_progress_ = false;
 
   // The text that the user has entered.  This does not include inline

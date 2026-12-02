@@ -628,7 +628,7 @@ gfx::Image OmniboxEditModel::GetAgentspaceIcon(bool dark_mode) const {
 
 void OmniboxEditModel::UpdateInput(bool prevent_inline_autocomplete) {
   bool changed_to_user_input_in_progress = SetInputInProgressNoNotify(true);
-  if (!has_focus()) {
+  if (!has_focus() || !autocomplete_enabled_) {
     if (changed_to_user_input_in_progress) {
       NotifyObserversInputInProgress(true);
     }
@@ -694,6 +694,9 @@ void OmniboxEditModel::Revert() {
 }
 
 void OmniboxEditModel::StartAutocomplete(bool prevent_inline_autocomplete) {
+  if (!autocomplete_enabled_) {
+    return;
+  }
   const std::u16string input_text = MaybePrependKeyword(user_text_);
 
   size_t cursor_position =
@@ -1265,6 +1268,9 @@ void OmniboxEditModel::OnSetFocus(bool control_down) {
 
 void OmniboxEditModel::StartZeroSuggestRequest(
     bool user_clobbered_permanent_text) {
+  if (!autocomplete_enabled_) {
+    return;
+  }
   // In Full WebUI mode, the WebUI searchbox manages zero-suggest queries
   // directly via `SearchboxHandler`.
   if (view_ && view_->IsFullWebUIOmnibox()) {

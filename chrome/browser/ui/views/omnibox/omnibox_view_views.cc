@@ -271,6 +271,7 @@ void OmniboxViewViews::Init() {
 }
 
 void OmniboxViewViews::SaveStateToTab(content::WebContents* tab) {
+  ResetMagicanVerb();
   CHECK(tab, base::NotFatalUntil::M162);
 
   // We don't want to keep the IME status, so force quit the current
@@ -293,6 +294,7 @@ void OmniboxViewViews::SaveStateToTab(content::WebContents* tab) {
 }
 
 void OmniboxViewViews::OnTabChanged(content::WebContents* web_contents) {
+  ResetMagicanVerb();
   // Observe the WebContents for title changes and navigations for updating the
   // placeholder text.
   Observe(web_contents);
@@ -480,6 +482,7 @@ void OmniboxViewViews::SetAdditionalText(
 }
 
 void OmniboxViewViews::EnterKeywordModeForDefaultSearchProvider() {
+  ResetMagicanVerb();
   // Transition the user into keyword mode using their default search provider.
   controller()->edit_model()->EnterKeywordModeForDefaultSearchProvider(
       OmniboxEventProto::KEYBOARD_SHORTCUT);
@@ -1009,6 +1012,69 @@ void OmniboxViewViews::OnOmniboxPasteComplete(std::u16string text) {
   UpdateAccessibleTextSelection();
 }
 
+bool OmniboxViewViews::ShouldCycleMagicanVerb(const ui::KeyEvent& event) const {
+  if (!location_bar_view_ || !location_bar_view_->CanUseMagicanVerbs() ||
+      !HasFocus() || event.type() != ui::EventType::kKeyPressed ||
+      event.IsShiftDown() || event.IsCommandDown() || event.IsAltGrDown() ||
+      event.is_repeat() ||
+      !views::FocusManager::IsTabTraversalKeyEvent(event) || IsIMEComposing() ||
+      IsImeShowingPopup() || aim_page_action_icon_has_fake_focus_) {
+    return false;
+  }
+  const auto* model = controller()->edit_model();
+  if (model->is_keyword_hint() || model->is_keyword_selected() ||
+      model->HasInlineAutocompletion()) {
+    return false;
+  }
+  if (!controller()->IsPopupOpen()) {
+    return true;
+  }
+  const auto selection = model->GetPopupSelection();
+  return selection.line == OmniboxPopupSelection::kNoMatch &&
+         selection.state == OmniboxPopupSelection::LineState::kNormal;
+}
+
+void OmniboxViewViews::CycleMagicanVerb() {
+  switch (magican_verb_) {
+    case MagicanVerb::kGo:
+      SetMagicanVerb(MagicanVerb::kDo, /*announce=*/true);
+      break;
+    case MagicanVerb::kDo:
+      SetMagicanVerb(MagicanVerb::kTeach, /*announce=*/true);
+      break;
+    case MagicanVerb::kTeach:
+      SetMagicanVerb(MagicanVerb::kGo, /*announce=*/true);
+      break;
+  }
+}
+
+void OmniboxViewViews::SetMagicanVerb(MagicanVerb verb, bool announce) {
+  magican_verb_ = verb;
+  int label_id = IDS_MAGICAN_OMNIBOX_GO;
+  switch (verb) {
+    case MagicanVerb::kGo:
+      break;
+    case MagicanVerb::kDo:
+      label_id = IDS_MAGICAN_OMNIBOX_DO;
+      break;
+    case MagicanVerb::kTeach:
+      label_id = IDS_MAGICAN_OMNIBOX_TEACH;
+      break;
+  }
+  controller()->edit_model()->SetAutocompleteEnabled(!IsMagicanPrompt());
+  if (IsMagicanPrompt()) {
+    controller()->StopAutocomplete(/*clear_result=*/true);
+  }
+  location_bar_view_->UpdateMagicanVerbChip(label_id, announce);
+}
+
+void OmniboxViewViews::ResetMagicanVerb() {
+  if (IsMagicanPrompt()) {
+    RevertAll();
+    SetMagicanVerb(MagicanVerb::kGo, /*announce=*/false);
+  }
+}
+
 bool OmniboxViewViews::HandleEarlyTabActions(const ui::KeyEvent& event) {
   // This must run before accelerator handling invokes a focus change on tab.
   // Note the parallel with SkipDefaultKeyEventProcessing above.
@@ -1016,6 +1082,10 @@ bool OmniboxViewViews::HandleEarlyTabActions(const ui::KeyEvent& event) {
     return false;
   }
 
+  if (ShouldCycleMagicanVerb(event)) {
+    CycleMagicanVerb();
+    return true;
+  }
   if (controller()->IsPopupOpen()) {
     controller()->edit_model()->OnTabPressed(event.IsShiftDown());
     return true;
@@ -1329,7 +1399,8 @@ bool OmniboxViewViews::OnAfterPossibleChange(bool allow_keyword_ui_change) {
       (ime_composing_before_change_ != IsIMEComposing());
 
   bool something_changed = controller()->edit_model()->OnAfterPossibleChange(
-      state_changes, allow_keyword_ui_change && !IsIMEComposing());
+      state_changes,
+      allow_keyword_ui_change && !IsIMEComposing() && !IsMagicanPrompt());
 
   // Unapply steady state elisions in response to selection changes due to
   // keystroke, tap gesture, and caret placement. Ignore selection changes while
@@ -1759,6 +1830,9 @@ void OmniboxViewViews::OnGestureEvent(ui::GestureEvent* event) {
 
 bool OmniboxViewViews::SkipDefaultKeyEventProcessing(
     const ui::KeyEvent& event) {
+  if (ShouldCycleMagicanVerb(event)) {
+    return true;
+  }
   if (views::FocusManager::IsTabTraversalKeyEvent(event)) {
     // There are three cases where <tab> traversal should be handled by the
     // omnibox:
@@ -1864,6 +1938,7 @@ void OmniboxViewViews::OnFocus() {
 
 void OmniboxViewViews::OnBlur() {
   views::Textfield::OnBlur();
+  ResetMagicanVerb();
   is_user_initiated_focus_ = false;
 
   views::FocusManager* focus_manager = GetFocusManager();
@@ -2222,6 +2297,11 @@ bool OmniboxViewViews::HandleKeyEvent(views::Textfield* textfield,
   const bool command = event.IsCommandDown();
   switch (event.key_code()) {
     case ui::VKEY_RETURN: {
+      if (IsMagicanPrompt()) {
+        // Do and Teach use their own submit path. If an IME is active, let
+        // the textfield handle the key so the user can commit their text.
+        return !IsIMEComposing() && !IsImeShowingPopup();
+      }
       if (omnibox::kShowRhsAimHint.Get()) {
 #if BUILDFLAG(IS_MAC)
         const bool ai_mode_modifier = command;
@@ -2266,6 +2346,13 @@ bool OmniboxViewViews::HandleKeyEvent(views::Textfield* textfield,
       return true;
     }
     case ui::VKEY_ESCAPE:
+      if (IsMagicanPrompt()) {
+        if (IsIMEComposing() || IsImeShowingPopup()) {
+          return false;
+        }
+        ResetMagicanVerb();
+        return true;
+      }
       return controller()->edit_model()->OnEscapeKeyPressed();
 
     case ui::VKEY_CONTROL:

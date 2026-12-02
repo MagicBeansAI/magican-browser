@@ -11,6 +11,7 @@
 #include <utility>
 
 #include "base/auto_reset.h"
+#include "base/command_line.h"
 #include "base/feature_list.h"
 #include "base/functional/bind.h"
 #include "base/functional/callback_helpers.h"
@@ -167,6 +168,8 @@
 #include "ui/views/widget/widget.h"
 
 #if BUILDFLAG(IS_MAC)
+#include "chrome/common/chrome_switches.h"
+#include "chrome/common/magican_features.h"
 #include "chrome/browser/web_applications/os_integration/mac/app_shim_registry.h"
 #include "chrome/browser/web_applications/web_app_tab_helper.h"
 #endif
@@ -459,6 +462,17 @@ void LocationBarView::Init() {
 
   selected_keyword_view_ = AddChildView(std::make_unique<SelectedKeywordView>(
       this, profile_, omnibox_controller_.get(), font_list));
+
+  if (CanUseMagicanVerbs()) {
+    auto chip = std::make_unique<views::Label>(
+        l10n_util::GetStringUTF16(IDS_MAGICAN_OMNIBOX_GO),
+        CONTEXT_OMNIBOX_PRIMARY, views::style::STYLE_PRIMARY);
+    chip->SetCanProcessEventsWithinSubtree(false);
+    chip->SetBorder(views::CreateEmptyBorder(gfx::Insets::VH(0, 6)));
+    chip->SetBackground(views::CreateRoundedRectBackground(
+        kColorOmniboxResultsBackgroundHovered, 8));
+    magican_verb_chip_ = AddChildView(std::move(chip));
+  }
 
   SkColor icon_color = color_provider->GetColor(kColorOmniboxResultsIcon);
 
@@ -879,6 +893,16 @@ void LocationBarView::Layout(PassKey) {
                                       location_icon_view_);
   } else {
     location_icon_view_->SetVisible(false);
+  }
+
+  if (magican_verb_chip_) {
+    magican_verb_chip_->SetVisible(!ShouldShowKeywordBubble());
+    if (magican_verb_chip_->GetVisible()) {
+      leading_decorations.AddDecoration(
+          vertical_padding, location_height, /*auto_collapse=*/true,
+          kLeadingDecorationMaxFraction,
+          /*intra_item_padding=*/0, icon_left, magican_verb_chip_);
+    }
   }
 
   auto add_trailing_decoration = [&](View* view, int intra_item_padding,
@@ -2128,6 +2152,31 @@ void LocationBarView::OnChanged() {
   // user text has been entered into the omnibox, so refresh the icon on
   // changes.
   RefreshAiModePageAction();
+}
+
+bool LocationBarView::CanUseMagicanVerbs() const {
+#if BUILDFLAG(IS_MAC)
+  return browser_ && browser_->GetType() == BrowserWindowInterface::TYPE_NORMAL &&
+         profile_->IsRegularProfile() && !is_popup_mode_ &&
+         !is_full_webui_omnibox_ &&
+         base::FeatureList::IsEnabled(chrome::features::kMagicanPhase3) &&
+         base::CommandLine::ForCurrentProcess()->HasSwitch(
+             switches::kMagicanNativeAutomation);
+#else
+  return false;
+#endif
+}
+
+void LocationBarView::UpdateMagicanVerbChip(int label_id, bool announce) {
+  if (!magican_verb_chip_) {
+    return;
+  }
+  const auto label = l10n_util::GetStringUTF16(label_id);
+  magican_verb_chip_->SetText(label);
+  InvalidateLayout();
+  if (announce) {
+    AnnounceAlert(label);
+  }
 }
 
 void LocationBarView::AnnounceAlert(const std::u16string& announcement) {

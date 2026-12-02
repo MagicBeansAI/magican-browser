@@ -104,6 +104,13 @@ source_set("impl") {
       "zoom_bubble_view.cc",
     ]
 
+    if (is_mac) {
+      deps += [
+        "//chrome/common",
+        "//chrome/common:magican_features",
+      ]
+    }
+
     deps += [
       "//chrome/app:generated_resources",
       "//chrome/app/vector_icons",
