@@ -2756,7 +2756,6 @@ source_set("browser_tests") {
   } else {
     deps += [
       "//chrome/browser/extensions/api/contextual_tasks_private:browser_tests",
-      "//chrome/browser/magican/wheel:foreign_devtools_state",
       "//chrome/browser/ui:browser_command_controller",
       "//chrome/browser/ui:browser_commands",
       "//chrome/browser/ui:browser_tabstrip",
@@ -2769,7 +2768,6 @@ source_set("browser_tests") {
       "//chrome/browser/ui/webui/interstitials:browser_tests",
       "//chrome/browser/ui/webui/location_internals:browser_tests",
       "//chrome/browser/ui/webui/policy:browser_tests",
-      "//chrome/common:magican_features",
       "//components/keep_alive_registry",
       "//components/webapps/isolated_web_apps/test_support",
     ]

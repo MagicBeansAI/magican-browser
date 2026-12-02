@@ -593,12 +593,6 @@ class ExtensionDevToolsClientHost : public content::DevToolsAgentHostClient,
 
   std::string GetTypeForMetrics() override { return "Extension"; }
   AttachmentSource GetAttachmentSource() override {
-    const std::string pinned_id =
-        base::CommandLine::ForCurrentProcess()->GetSwitchValueASCII(
-            ::switches::kMagicanCompanionExtensionId);
-    if (!pinned_id.empty() && extension_->id() == pinned_id) {
-      return AttachmentSource::kEmbedderAutomation;
-    }
     return AttachmentSource::kExtensionDebugger;
   }
 
