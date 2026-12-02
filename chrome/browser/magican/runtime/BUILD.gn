@@ -11,9 +11,10 @@ assert(is_mac)
 # The one in-process reader of magician.toml's [api_keys], scoped to the
 # managed container's create and recreate (C1, 2 Dec 07:20), and the env-file
 # that hands the keys to the container CLI. Only :core and the unit tests may
-# include these headers, and :core's public headers do not. Within :core the
-# reader takes a base::PassKey that only container_create.cc holds (self r1
-# I3, container_api_keys.h).
+# include these headers. No public header of :core includes either:
+# container_create.h only forward-declares ContainerEnvFile (self r2 n4).
+# Within :core the reader takes a base::PassKey that only container_create.cc
+# holds (self r1 I3, container_api_keys.h).
 source_set("container_api_keys") {
   visibility = [
     ":core",

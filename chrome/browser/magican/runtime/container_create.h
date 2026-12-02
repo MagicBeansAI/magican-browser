@@ -17,7 +17,6 @@
 #include "base/functional/function_ref.h"
 #include "base/time/time.h"
 #include "base/types/expected.h"
-#include "chrome/browser/magican/runtime/container_env_file.h"
 #include "chrome/browser/magican/runtime/container_runtime.h"
 #include "chrome/browser/magican/runtime/host_prerequisites.h"
 #include "chrome/browser/magican/runtime/port_check.h"
@@ -105,6 +104,10 @@ inline constexpr char kAppleContainerHost[] = "host.container.internal";
 inline constexpr char kAppleHostForwardingAddress[] = "203.0.113.113";
 inline constexpr char kAppleDnsDescription[] =
     "configure Apple Container access to Magican host services";
+
+// container_env_file.h belongs to the private :container_api_keys, so this
+// public header only names the class (self r2 n4).
+class ContainerEnvFile;
 
 // What the create needs besides the CLI. Blocking.
 class ContainerCreateHost {
