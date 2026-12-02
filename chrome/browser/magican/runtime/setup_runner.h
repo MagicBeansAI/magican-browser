@@ -40,6 +40,15 @@ inline constexpr char kOnboardingCompletionNotSupported[] =
     "Finishing onboarding is not available in Magican Browser yet. Finish "
     "it in Magican Desktop.";
 
+// approve_setup's Failed text when the selection's one save, at the end,
+// fails after the container or the native service already started with the
+// selection (self txn r1 m1): an I/O error, a magician.toml changed
+// meanwhile into one the writer refuses, or a lost owner. Fixed, with
+// nothing of the save's error, which may name a path.
+inline constexpr char kSetupSaveFailedText[] =
+    "Magician started, but the new settings could not be saved. Setup will "
+    "use the previous settings next time; run setup again to save them.";
+
 // get_setup_options (setup.rs:271-283).
 base::Value ReadSetupOptions();
 

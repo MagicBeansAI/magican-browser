@@ -751,8 +751,9 @@ TEST_F(MagicanSetupRunnerTest, TheSavesOwnRefusalsComeBeforeAnythingRuns) {
 }
 
 // The owner changes while the install runs (the marker is gone by the end
-// of `run`): the save at the end refuses with Failed, the install is
-// dropped, and both files stay as they were.
+// of `run`): the save at the end refuses with Failed and the fixed text
+// that says the backend started (self txn r1 m1), the install is dropped,
+// and both files stay as they were.
 TEST_F(MagicanSetupRunnerTest, AnOwnerLostDuringTheInstallSavesNothing) {
   WriteSelectionBefore();
   const Files before = OnDisk();
@@ -766,11 +767,33 @@ TEST_F(MagicanSetupRunnerTest, AnOwnerLostDuringTheInstallSavesNothing) {
 
   const ApproveStart start = Approve(host, /*replace=*/false);
 
-  EXPECT_EQ(start.error, kNotOwnerText);
+  EXPECT_EQ(start.error, kSetupSaveFailedText);
   EXPECT_FALSE(start.container);
-  ExpectFailedWith(kNotOwnerText);
+  ExpectFailedWith(kSetupSaveFailedText);
   EXPECT_TRUE(host.docker.Ran("run"));
   EXPECT_EQ(OnDisk(), before);
+}
+
+// magician.toml turns into one the writer refuses while `run` runs (another
+// writer, say): the save at the end fails with the same fixed text, with
+// nothing of the save's own error, and onboarding.json stays as it was.
+TEST_F(MagicanSetupRunnerTest, ALateSaveFailureSaysTheBackendStarted) {
+  constexpr char kRefused[] = "general = { prevent_sleep = true }\n";
+  WriteSelectionBefore();
+  FakeSetupHost host;
+  host.docker.on_call = base::BindLambdaForTesting([this, &host] {
+    if (host.docker.calls.back().front() == "run") {
+      WriteFileAt(config_path_, kRefused);
+    }
+  });
+
+  const ApproveStart start = Approve(host, /*replace=*/false);
+
+  EXPECT_EQ(start.error, kSetupSaveFailedText);
+  EXPECT_FALSE(start.container);
+  ExpectFailedWith(kSetupSaveFailedText);
+  EXPECT_TRUE(host.docker.Ran("run"));
+  EXPECT_EQ(OnDisk(), Files(kRefused, kOnboardingBefore));
 }
 
 }  // namespace

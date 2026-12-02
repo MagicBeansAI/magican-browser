@@ -781,10 +781,12 @@ ApproveStart StartApproveSetupWith(const ApproveSetupArgs& args,
       return start;
     }
     // Approval is the point at which the selected local root becomes
-    // durable: here, once the container serves the selection.
-    if (auto saved = SaveSelectedConfig(context, next); !saved.has_value()) {
+    // durable: here, once the container serves the selection. A failure
+    // leaves it running beside the old magician.toml, which the fixed text
+    // says (self txn r1 m1).
+    if (!SaveSelectedConfig(context, next).has_value()) {
       start.container.reset();
-      start.error = Fail(emit, std::move(saved.error()));
+      start.error = Fail(emit, kSetupSaveFailedText);
       return start;
     }
     Progress(emit, SetupStep::kWaitingForHealth, 0.85,
@@ -857,8 +859,8 @@ ApproveStart StartApproveSetupWith(const ApproveSetupArgs& args,
     return start;
   }
   // The selection's one save, as for the container above.
-  if (auto saved = SaveSelectedConfig(context, next); !saved.has_value()) {
-    start.error = Fail(emit, std::move(saved.error()));
+  if (!SaveSelectedConfig(context, next).has_value()) {
+    start.error = Fail(emit, kSetupSaveFailedText);
     return start;
   }
 
