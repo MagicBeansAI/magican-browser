@@ -381,8 +381,9 @@ struct EnvEntry {
   // starting another.
   std::vector<std::string_view> lines;
   // False when the file ends inside the entry: a quote left open, or a
-  // last line without a line break that ends in a `\` or in one character
-  // of White_Space. dotenvy fails such an entry and sets nothing of it
+  // last line without a line break that leaves eval_end_state in Escape
+  // or WhiteSpace, as one ending in an odd run of `\` or of whitespace
+  // does. dotenvy fails such an entry and sets nothing of it
   // (iter.rs:136-141). Only the last entry can be.
   bool complete = true;
 };

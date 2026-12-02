@@ -184,8 +184,8 @@ TEST(MagicanEnvFile, EntriesEndWhereDotenvySays) {
 
 // A quote left open runs to the end of the file. dotenvy fails that entry
 // (iter.rs:136-141) and sets nothing of it, so neither its key nor a line
-// after it is set. So does a last line without a line break that ends in a
-// `\`, or in one whitespace character.
+// after it is set. So does a last line without a line break that ends in an
+// odd run of `\` or of whitespace.
 TEST(MagicanEnvFile, AnOpenQuoteRunsToTheEnd) {
   constexpr char kOpen[] = "A=1\nU=\"open\nB=2\n# c\n";
   std::map<std::string, std::string> values = ParseEnvValues(kOpen);
