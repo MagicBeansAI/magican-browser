@@ -20,6 +20,7 @@
 #include "net/base/load_flags.h"
 #include "net/http/http_request_headers.h"
 #include "net/http/http_response_headers.h"
+#include "net/http/http_util.h"
 #include "net/traffic_annotation/network_traffic_annotation.h"
 #include "net/url_request/redirect_info.h"
 #include "services/network/public/cpp/resource_request.h"
@@ -139,8 +140,15 @@ void RegistryDigestFetch::Send(Step step) {
     request->headers.SetHeader(net::HttpRequestHeaders::kAccept,
                                kManifestAccept);
     if (token_) {
+      // Validated by RegistryTokenFromBody; checked again here, since
+      // SetHeader CHECKs and a bad value must fail the check, not crash.
+      std::string authorization = base::StrCat({"Bearer ", *token_});
+      if (!net::HttpUtil::IsValidHeaderValue(authorization)) {
+        Finish(std::string());
+        return;
+      }
       request->headers.SetHeader(net::HttpRequestHeaders::kAuthorization,
-                                 base::StrCat({"Bearer ", *token_}));
+                                 std::move(authorization));
     }
   }
   loader_ = network::SimpleURLLoader::Create(std::move(request),

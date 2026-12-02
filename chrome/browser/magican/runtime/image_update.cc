@@ -288,7 +288,32 @@ std::optional<std::string> RegistryTokenFromBody(std::string_view body) {
   if (!token || !token->is_string()) {
     return std::nullopt;
   }
-  return token->GetString();
+  // The token goes into an Authorization header, whose setter CHECKs the
+  // value: a token server's newline or NUL would crash the browser (self r1
+  // I1). Only RFC 6750 b64token characters, bounded, are accepted; registry
+  // tokens (JWTs and opaque base64) fit.
+  const std::string& text = token->GetString();
+  constexpr size_t kMaxTokenLength = 8192;
+  if (text.empty() || text.size() > kMaxTokenLength) {
+    return std::nullopt;
+  }
+  size_t index = 0;
+  while (index < text.size() &&
+         (base::IsAsciiAlphaNumeric(text[index]) || text[index] == '-' ||
+          text[index] == '.' || text[index] == '_' || text[index] == '~' ||
+          text[index] == '+' || text[index] == '/')) {
+    ++index;
+  }
+  if (index == 0) {
+    return std::nullopt;
+  }
+  while (index < text.size() && text[index] == '=') {
+    ++index;
+  }
+  if (index != text.size()) {
+    return std::nullopt;
+  }
+  return text;
 }
 
 std::string LastCheckedText(base::Time now) {
