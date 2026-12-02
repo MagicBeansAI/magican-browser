@@ -90,7 +90,8 @@ void SettingsBindings::DidCreateScriptContext(v8::Local<v8::Context> context,
                                 (path == "/settings" || path == "/settings/" ||
                                  path == "/hud" || path == "/hud/");
   const bool setup_candidate =
-      url.SchemeIs("chrome") && url.host() == "magican-setup" && path == "/";
+      url.SchemeIs("chrome") && path == "/" &&
+      (url.host() == "magican-setup" || url.host() == "magican-run");
   if (!server_candidate && !setup_candidate) {
     return;
   }
