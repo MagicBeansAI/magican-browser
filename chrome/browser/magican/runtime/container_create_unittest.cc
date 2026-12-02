@@ -6,6 +6,7 @@
 
 #include <fcntl.h>
 
+#include <array>
 #include <deque>
 #include <memory>
 #include <optional>
@@ -198,8 +199,10 @@ void ExpectNoValueOnArgv(const ScriptedCli& cli) {
 }
 
 TEST(MagicanContainerCreate, OnlyMagicutorIsPublishedOnLoopback) {
-  EXPECT_EQ(PublishSpec(13003, 3003), "127.0.0.1:13003:3003");
-  EXPECT_EQ(PublishSpec(3002, 3002), "3002:3002");
+  const std::array<ContainerPublish, 2> publishes =
+      ContainerPublishes(3002, 13003);
+  EXPECT_EQ(PublishSpec(publishes[0]), "3002:3002");
+  EXPECT_EQ(PublishSpec(publishes[1]), "127.0.0.1:13003:3003");
   EXPECT_EQ(CpuLimitText(2.0), "2");
   EXPECT_EQ(CpuLimitText(1.5), "1.5");
 }

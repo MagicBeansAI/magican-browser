@@ -45,9 +45,6 @@ namespace {
 constexpr char kDockerContainerHost[] = "host.docker.internal";
 // container/mod.rs:142-145.
 constexpr char kHostGatewayUrl[] = "http://127.0.0.1:3017";
-// Ports inside the container (container/mod.rs:120-123).
-constexpr uint16_t kMagicianContainerPort = 3002;
-constexpr uint16_t kMagicutorContainerPort = 3003;
 // recreate_container_inner and execute_setup wait this long after a stop
 // (commands.rs:1895, setup.rs:1135).
 constexpr base::TimeDelta kAfterRemovePause = base::Milliseconds(500);
@@ -198,10 +195,11 @@ ContainerCreateConfig ContainerCreateConfigFor(const RuntimeConfig& config,
   return create;
 }
 
-std::string PublishSpec(uint16_t host, uint16_t container) {
-  const std::string ports = base::StrCat(
-      {base::NumberToString(host), ":", base::NumberToString(container)});
-  return container == kMagicutorContainerPort
+std::string PublishSpec(const ContainerPublish& publish) {
+  const std::string ports =
+      base::StrCat({base::NumberToString(publish.host_port), ":",
+                    base::NumberToString(publish.container_port)});
+  return publish.address == PublishAddress::kLoopback
              ? base::StrCat({"127.0.0.1:", ports})
              : ports;
 }
@@ -237,13 +235,10 @@ std::vector<std::string> ContainerRunArgs(
     args.push_back("unless-stopped");
   }
   args.insert(args.end(), keyring_args.begin(), keyring_args.end());
-  for (const auto& [host, container] :
-       {std::pair<uint16_t, uint16_t>(config.magician_port,
-                                      kMagicianContainerPort),
-        std::pair<uint16_t, uint16_t>(config.magicutor_port,
-                                      kMagicutorContainerPort)}) {
+  for (const ContainerPublish& publish :
+       ContainerPublishes(config.magician_port, config.magicutor_port)) {
     args.push_back("-p");
-    args.push_back(PublishSpec(host, container));
+    args.push_back(PublishSpec(publish));
   }
   args.push_back("--cpus");
   args.push_back(CpuLimitText(config.cpu_cores));

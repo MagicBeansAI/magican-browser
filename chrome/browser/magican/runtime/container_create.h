@@ -63,8 +63,9 @@ struct ContainerCreateConfig {
 ContainerCreateConfig ContainerCreateConfigFor(const RuntimeConfig& config,
                                                const base::FilePath& data_dir);
 
-// publish_spec (docker.rs:727-733): Magicutor's port on host loopback only.
-std::string PublishSpec(uint16_t host, uint16_t container);
+// publish_spec (docker.rs:727-733): the `-p` value of one of
+// ContainerPublishes (port_check.h), "127.0.0.1:" first for kLoopback.
+std::string PublishSpec(const ContainerPublish& publish);
 
 // format!("{}", cpus) for --cpus: "2" for 2.0, "1.5" for 1.5.
 std::string CpuLimitText(double cpus);

@@ -42,6 +42,19 @@ TEST(MagicanPortCheck, HostPortsComeFromTheNetworkSection) {
   EXPECT_EQ(ContainerHostPorts(config), (std::vector<uint16_t>{4002, 4003}));
 }
 
+// X3 r1 P1: Magician's port is published on every interface, Magicutor's
+// on loopback only; `-p` and the probe both read this.
+TEST(MagicanPortCheck, PublishesSayWhereEachPortIsBound) {
+  EXPECT_EQ(ContainerPublishes(4002, 4003),
+            (std::array<ContainerPublish, 2>{
+                {{.host_port = 4002,
+                  .container_port = 3002,
+                  .address = PublishAddress::kAllInterfaces},
+                 {.host_port = 4003,
+                  .container_port = 3003,
+                  .address = PublishAddress::kLoopback}}}));
+}
+
 TEST(MagicanPortCheck, LsofOutputGivesTheFirstPid) {
   EXPECT_EQ(ParseLsofPid("1234\n5678\n"), 1234u);
   EXPECT_EQ(ParseLsofPid("  77  \n"), 77u);

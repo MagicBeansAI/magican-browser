@@ -7,6 +7,7 @@
 
 #include <stdint.h>
 
+#include <array>
 #include <optional>
 #include <string>
 #include <string_view>
@@ -20,6 +21,38 @@
 #include "chrome/browser/magican/runtime/runtime_status.h"
 
 namespace magican::runtime {
+
+// Where the container CLI binds a published host port.
+enum class PublishAddress {
+  // "-p <host>:<container>": every interface. Docker binds 0.0.0.0:<host>,
+  // and [::]:<host> where it publishes on IPv6 too.
+  kAllInterfaces,
+  // "-p 127.0.0.1:<host>:<container>": host loopback only.
+  kLoopback,
+};
+
+// The ports Magician and Magicutor listen on inside the container
+// (container/mod.rs:120-123).
+inline constexpr uint16_t kMagicianContainerPort = 3002;
+inline constexpr uint16_t kMagicutorContainerPort = 3003;
+
+// One `-p` of the managed container.
+struct ContainerPublish {
+  friend bool operator==(const ContainerPublish&,
+                         const ContainerPublish&) = default;
+
+  uint16_t host_port = 0;
+  uint16_t container_port = 0;
+  PublishAddress address = PublishAddress::kAllInterfaces;
+};
+
+// The managed container's publishes, in order: Magician's port on every
+// interface, then Magicutor's on host loopback only (publish_spec,
+// docker.rs:727-733; ContainerConfig's ports, container/mod.rs:132-135).
+// The one source of ContainerRunArgs' `-p` (PublishSpec) and of the port
+// pre-flight, so the probe tests each host port where it will be bound.
+std::array<ContainerPublish, 2> ContainerPublishes(uint16_t magician_port,
+                                                   uint16_t magicutor_port);
 
 // PortConflict (port_check.rs:12-20). The page sees it as JSON.
 struct PortConflict {
