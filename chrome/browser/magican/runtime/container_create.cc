@@ -17,6 +17,9 @@
 #include "base/synchronization/lock.h"
 #include "base/threading/platform_thread.h"
 #include "base/threading/scoped_blocking_call.h"
+#include "base/types/pass_key.h"
+#include "chrome/browser/magican/runtime/container_api_keys.h"
+#include "chrome/browser/magican/runtime/container_create_internal.h"
 #include "chrome/browser/magican/runtime/container_keyring.h"
 #include "chrome/browser/magican/runtime/lifecycle_owner.h"
 #include "chrome/browser/magican/runtime/native_service.h"
@@ -88,6 +91,38 @@ base::expected<bool, std::string> HostDnsConfigured(ContainerCli& cli) {
 }
 
 }  // namespace
+
+// The create path's key to the [api_keys] reader (self r1 I3): the only
+// production holder of ContainerApiKeysReadKey. Not in an anonymous
+// namespace, because container_api_keys.h names this class.
+class ContainerCreateKeyAccess {
+ public:
+  // The keys from magician.toml at ConfigPathForHome(home), read under
+  // settings::ConfigFileLock(). Blocking.
+  static base::expected<ContainerApiKeys, std::string> ReadManaged(
+      const base::FilePath& home);
+};
+
+// static
+base::expected<ContainerApiKeys, std::string>
+ContainerCreateKeyAccess::ReadManaged(const base::FilePath& home) {
+  base::ScopedBlockingCall blocking(FROM_HERE, base::BlockingType::MAY_BLOCK);
+  const base::FilePath path = settings::ConfigPathForHome(home, "macos");
+  if (path.empty()) {
+    return base::unexpected(std::string("Could not locate magician.toml"));
+  }
+  const base::expected<std::string, settings::DocumentError> toml = [&path] {
+    base::AutoLock lock(settings::ConfigFileLock());
+    return settings::ReadConfigFile(path);
+  }();
+  if (!toml.has_value()) {
+    return base::unexpected(
+        base::StrCat({"Could not read magician.toml for the container's API "
+                      "keys: ",
+                      settings::DocumentErrorText(toml.error())}));
+  }
+  return ReadContainerApiKeys(base::PassKey<ContainerCreateKeyAccess>(), *toml);
+}
 
 ContainerCreateConfig::ContainerCreateConfig() = default;
 ContainerCreateConfig::ContainerCreateConfig(const ContainerCreateConfig&) =
@@ -421,26 +456,6 @@ ContainerStartResult RecreateContainer(ContainerCli& cli,
   return recreate;
 }
 
-base::expected<ContainerApiKeys, std::string> ReadManagedContainerApiKeys(
-    const base::FilePath& home) {
-  base::ScopedBlockingCall blocking(FROM_HERE, base::BlockingType::MAY_BLOCK);
-  const base::FilePath path = settings::ConfigPathForHome(home, "macos");
-  if (path.empty()) {
-    return base::unexpected(std::string("Could not locate magician.toml"));
-  }
-  const base::expected<std::string, settings::DocumentError> toml = [&path] {
-    base::AutoLock lock(settings::ConfigFileLock());
-    return settings::ReadConfigFile(path);
-  }();
-  if (!toml.has_value()) {
-    return base::unexpected(
-        base::StrCat({"Could not read magician.toml for the container's API "
-                      "keys: ",
-                      settings::DocumentErrorText(toml.error())}));
-  }
-  return ReadContainerApiKeys(*toml);
-}
-
 base::FilePath ManagedContainerDataDir(const RuntimeConfig& config,
                                        const base::FilePath& home) {
   std::unique_ptr<base::Environment> env = base::Environment::Create();
@@ -457,7 +472,7 @@ ContainerResult CreateManagedContainer(ContainerCli& cli,
                                        const RuntimeConfig& config,
                                        const base::FilePath& home) {
   base::expected<ContainerApiKeys, std::string> keys =
-      ReadManagedContainerApiKeys(home);
+      ContainerCreateKeyAccess::ReadManaged(home);
   if (!keys.has_value()) {
     return base::unexpected(std::move(keys.error()));
   }
@@ -474,7 +489,7 @@ ContainerStartResult RecreateManagedContainer(ContainerCli& cli,
                                               const RuntimeConfig& config,
                                               const base::FilePath& home) {
   base::expected<ContainerApiKeys, std::string> keys =
-      ReadManagedContainerApiKeys(home);
+      ContainerCreateKeyAccess::ReadManaged(home);
   if (!keys.has_value()) {
     ContainerStartResult refused;
     refused.result = base::unexpected(std::move(keys.error()));

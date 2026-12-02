@@ -485,6 +485,7 @@ bool FitsEnvFileLine(std::string_view value) {
 }  // namespace
 
 base::expected<ContainerApiKeys, std::string> ReadContainerApiKeys(
+    ContainerApiKeysReadKey,
     std::string_view toml) {
   ApiKeysReader reader(toml);
   if (const std::optional<std::string_view> error = reader.Read()) {

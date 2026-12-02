@@ -12,6 +12,7 @@
 #include <vector>
 
 #include "base/types/expected.h"
+#include "base/types/pass_key.h"
 
 // The one named exception to "credentials never leave the browser" (C1,
 // 2 Dec 07:20, plans/work/out/proposal-C2-p2-02-container-create.md):
@@ -24,7 +25,19 @@
 // No value is ever logged, and no error text here or in the create path
 // quotes one. ContainerApiKeys has no stream operator and no string
 // conversion; the only ways to a value are EnvFileContents() and Redact().
-// BUILD.gn lets only :core (the create path) and the unit tests use this.
+//
+// Who can read the keys (self r1 I3), enforced at two levels:
+//  - C++: ReadContainerApiKeys takes a base::PassKey that only
+//    ContainerCreateKeyAccess (defined in container_create.cc, the create
+//    path) and ContainerApiKeysTestAccess (container_api_keys_test_access.h,
+//    in the testonly :unit_tests) can mint. Any other caller, in :core or
+//    not, does not compile. A non-empty ContainerApiKeys exists only as the
+//    reader's result.
+//  - gn: this header is visible to :core and :unit_tests only, and :core's
+//    public headers do not include it. The create functions that take a
+//    ContainerApiKeys are in container_create_internal.h, which :core's
+//    `public` list leaves out (friend :unit_tests). So :runtime (the
+//    service, the WebUI handler, the host relay) can include neither.
 namespace magican::runtime {
 
 // The container's environment names (container/mod.rs:129-141).
@@ -47,6 +60,11 @@ inline constexpr char kRedactionWithheld[] =
 inline constexpr size_t kMaxContainerApiKeyBytes = 16 * 1024;
 
 class ContainerApiKeys;
+// The two holders of the reader's key (see above).
+class ContainerCreateKeyAccess;
+class ContainerApiKeysTestAccess;
+using ContainerApiKeysReadKey =
+    base::PassKey<ContainerCreateKeyAccess, ContainerApiKeysTestAccess>;
 
 // The string values of magician.toml's [api_keys] table. Every value in the
 // table must be a single-line basic or literal string; anything else, a
@@ -56,6 +74,7 @@ class ContainerApiKeys;
 // checked and dropped. No [api_keys] table is no keys. Nothing outside the
 // table is kept.
 base::expected<ContainerApiKeys, std::string> ReadContainerApiKeys(
+    ContainerApiKeysReadKey,
     std::string_view toml);
 
 class ContainerApiKeys {
@@ -95,6 +114,7 @@ class ContainerApiKeys {
 
  private:
   friend base::expected<ContainerApiKeys, std::string> ReadContainerApiKeys(
+      ContainerApiKeysReadKey,
       std::string_view toml);
 
   std::string openai_api_key_;

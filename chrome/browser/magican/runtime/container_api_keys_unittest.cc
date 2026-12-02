@@ -8,6 +8,7 @@
 #include <string_view>
 #include <vector>
 
+#include "chrome/browser/magican/runtime/container_api_keys_test_access.h"
 #include "testing/gtest/include/gtest/gtest.h"
 
 namespace magican::runtime {
@@ -17,7 +18,7 @@ using Names = std::vector<std::string_view>;
 
 std::string Contents(std::string_view toml) {
   base::expected<ContainerApiKeys, std::string> keys =
-      ReadContainerApiKeys(toml);
+      ContainerApiKeysTestAccess::Read(toml);
   EXPECT_TRUE(keys.has_value()) << toml;
   if (!keys.has_value()) {
     return std::string();
@@ -29,7 +30,7 @@ std::string Contents(std::string_view toml) {
 
 std::string Error(std::string_view toml) {
   base::expected<ContainerApiKeys, std::string> keys =
-      ReadContainerApiKeys(toml);
+      ContainerApiKeysTestAccess::Read(toml);
   EXPECT_FALSE(keys.has_value()) << toml;
   return keys.has_value() ? std::string() : keys.error();
 }
@@ -39,8 +40,9 @@ TEST(MagicanContainerApiKeys, ReadsTheTablesStrings) {
                      "openai_api_key = \"sk-open\"\n"
                      "anthropic_api_key = 'sk-ant'\n"),
             "OPENAI_API_KEY=sk-open\nANTHROPIC_API_KEY=sk-ant\n");
-  base::expected<ContainerApiKeys, std::string> keys = ReadContainerApiKeys(
-      "[api_keys]\nanthropic_api_key = \"a\"\nopenai_api_key = \"o\"\n");
+  base::expected<ContainerApiKeys, std::string> keys =
+      ContainerApiKeysTestAccess::Read(
+          "[api_keys]\nanthropic_api_key = \"a\"\nopenai_api_key = \"o\"\n");
   ASSERT_TRUE(keys.has_value());
   // The env-file's order, whatever the file's.
   EXPECT_EQ(keys->Names(), (Names{kOpenAiApiKeyEnv, kAnthropicApiKeyEnv}));
@@ -67,7 +69,7 @@ TEST(MagicanContainerApiKeys, NoTableOrEmptyValuesAreNoKeys) {
         "[api_keys]\nopenai_api_key = \"\"\n"
         "anthropic_api_key = ''\n"}) {
     base::expected<ContainerApiKeys, std::string> keys =
-        ReadContainerApiKeys(toml);
+        ContainerApiKeysTestAccess::Read(toml);
     ASSERT_TRUE(keys.has_value()) << toml;
     EXPECT_TRUE(keys->empty()) << toml;
     EXPECT_TRUE(keys->Names().empty()) << toml;
@@ -88,13 +90,14 @@ TEST(MagicanContainerApiKeys, NothingOutsideTheTableIsKept) {
 }
 
 TEST(MagicanContainerApiKeys, AnotherTablesMultiLineValuesAreNotHeaders) {
-  base::expected<ContainerApiKeys, std::string> keys = ReadContainerApiKeys(
-      "[general]\n"
-      "note = \"\"\"\n[api_keys]\nopenai_api_key = \"sk-fake\"\n\"\"\"\n"
-      "raw = '''\n[api_keys]\n'''\n"
-      "list = [\n  \"a\", # c\n  [\"[api_keys]\"],\n]\n"
-      "table = { a = 1, b = \"x\" }\n"
-      "when = 1979-05-27\n");
+  base::expected<ContainerApiKeys, std::string> keys =
+      ContainerApiKeysTestAccess::Read(
+          "[general]\n"
+          "note = \"\"\"\n[api_keys]\nopenai_api_key = \"sk-fake\"\n\"\"\"\n"
+          "raw = '''\n[api_keys]\n'''\n"
+          "list = [\n  \"a\", # c\n  [\"[api_keys]\"],\n]\n"
+          "table = { a = 1, b = \"x\" }\n"
+          "when = 1979-05-27\n");
   ASSERT_TRUE(keys.has_value());
   EXPECT_TRUE(keys->empty());
 }
@@ -169,7 +172,7 @@ TEST(MagicanContainerApiKeys, EnvFileRefusesValuesALineCannotCarry) {
            "[api_keys]\nopenai_api_key = 'sk-a\xFF'\n",
        }) {
     base::expected<ContainerApiKeys, std::string> keys =
-        ReadContainerApiKeys(toml);
+        ContainerApiKeysTestAccess::Read(toml);
     ASSERT_TRUE(keys.has_value()) << toml;
     const base::expected<std::string, std::string> contents =
         keys->EnvFileContents();
@@ -178,8 +181,9 @@ TEST(MagicanContainerApiKeys, EnvFileRefusesValuesALineCannotCarry) {
     EXPECT_EQ(contents.error().find("sk-"), std::string::npos) << toml;
   }
   const std::string long_value(kMaxContainerApiKeyBytes + 1, 'k');
-  base::expected<ContainerApiKeys, std::string> keys = ReadContainerApiKeys(
-      "[api_keys]\nanthropic_api_key = \"" + long_value + "\"\n");
+  base::expected<ContainerApiKeys, std::string> keys =
+      ContainerApiKeysTestAccess::Read("[api_keys]\nanthropic_api_key = \"" +
+                                       long_value + "\"\n");
   ASSERT_TRUE(keys.has_value());
   const base::expected<std::string, std::string> contents =
       keys->EnvFileContents();
@@ -189,9 +193,10 @@ TEST(MagicanContainerApiKeys, EnvFileRefusesValuesALineCannotCarry) {
 }
 
 TEST(MagicanContainerApiKeys, RedactReplacesEverySetValue) {
-  base::expected<ContainerApiKeys, std::string> keys = ReadContainerApiKeys(
-      "[api_keys]\nopenai_api_key = \"sk-open-1\"\n"
-      "anthropic_api_key = \"sk-ant-22\"\n");
+  base::expected<ContainerApiKeys, std::string> keys =
+      ContainerApiKeysTestAccess::Read(
+          "[api_keys]\nopenai_api_key = \"sk-open-1\"\n"
+          "anthropic_api_key = \"sk-ant-22\"\n");
   ASSERT_TRUE(keys.has_value());
   EXPECT_EQ(keys->Redact("bad sk-open-1 and sk-ant-22, sk-open-1"),
             "bad [redacted] and [redacted], [redacted]");
@@ -204,22 +209,25 @@ TEST(MagicanContainerApiKeys, RedactReplacesEverySetValue) {
 // Self r1 m1: one value inside, or overlapping, the other never leaves a
 // remainder of either, whichever key holds the longer one.
 TEST(MagicanContainerApiKeys, RedactLeavesNoPartOfAValueInsideAnother) {
-  base::expected<ContainerApiKeys, std::string> inner = ReadContainerApiKeys(
-      "[api_keys]\nopenai_api_key = \"sk-shared\"\n"
-      "anthropic_api_key = \"sk-shared-and-more\"\n");
+  base::expected<ContainerApiKeys, std::string> inner =
+      ContainerApiKeysTestAccess::Read(
+          "[api_keys]\nopenai_api_key = \"sk-shared\"\n"
+          "anthropic_api_key = \"sk-shared-and-more\"\n");
   ASSERT_TRUE(inner.has_value());
   EXPECT_EQ(inner->Redact("a sk-shared-and-more b sk-shared c"),
             "a [redacted] b [redacted] c");
-  base::expected<ContainerApiKeys, std::string> outer = ReadContainerApiKeys(
-      "[api_keys]\nopenai_api_key = \"sk-shared-and-more\"\n"
-      "anthropic_api_key = \"sk-shared\"\n");
+  base::expected<ContainerApiKeys, std::string> outer =
+      ContainerApiKeysTestAccess::Read(
+          "[api_keys]\nopenai_api_key = \"sk-shared-and-more\"\n"
+          "anthropic_api_key = \"sk-shared\"\n");
   ASSERT_TRUE(outer.has_value());
   EXPECT_EQ(outer->Redact("a sk-shared-and-more b sk-shared c"),
             "a [redacted] b [redacted] c");
   // The end of one is the start of the other.
-  base::expected<ContainerApiKeys, std::string> overlap = ReadContainerApiKeys(
-      "[api_keys]\nopenai_api_key = \"AAAABBBB\"\n"
-      "anthropic_api_key = \"BBBBCCCC\"\n");
+  base::expected<ContainerApiKeys, std::string> overlap =
+      ContainerApiKeysTestAccess::Read(
+          "[api_keys]\nopenai_api_key = \"AAAABBBB\"\n"
+          "anthropic_api_key = \"BBBBCCCC\"\n");
   ASSERT_TRUE(overlap.has_value());
   EXPECT_EQ(overlap->Redact("x AAAABBBBCCCC y"), "x [redacted] y");
   EXPECT_EQ(overlap->Redact("AAAABBBBAAAABBBB"), "[redacted]");
@@ -228,9 +236,10 @@ TEST(MagicanContainerApiKeys, RedactLeavesNoPartOfAValueInsideAnother) {
 // A value too short to be a provider key withholds a text it occurs in,
 // rather than mangling it and showing where it occurs.
 TEST(MagicanContainerApiKeys, RedactWithholdsATextHoldingAShortValue) {
-  base::expected<ContainerApiKeys, std::string> keys = ReadContainerApiKeys(
-      "[api_keys]\nopenai_api_key = \"sk-\"\n"
-      "anthropic_api_key = \"sk-ant-long-enough\"\n");
+  base::expected<ContainerApiKeys, std::string> keys =
+      ContainerApiKeysTestAccess::Read(
+          "[api_keys]\nopenai_api_key = \"sk-\"\n"
+          "anthropic_api_key = \"sk-ant-long-enough\"\n");
   ASSERT_TRUE(keys.has_value());
   EXPECT_EQ(keys->Redact("docker: bad sk- value"), kRedactionWithheld);
   EXPECT_EQ(keys->Redact("no such value here"), "no such value here");

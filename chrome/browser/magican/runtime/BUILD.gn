@@ -10,8 +10,10 @@ assert(is_mac)
 
 # The one in-process reader of magician.toml's [api_keys], scoped to the
 # managed container's create and recreate (C1, 2 Dec 07:20), and the env-file
-# that hands the keys to the container CLI. Only the create path in :core
-# and the unit tests may include these headers.
+# that hands the keys to the container CLI. Only :core and the unit tests may
+# include these headers, and :core's public headers do not. Within :core the
+# reader takes a base::PassKey that only container_create.cc holds (self r1
+# I3, container_api_keys.h).
 source_set("container_api_keys") {
   visibility = [
     ":core",
@@ -30,54 +32,61 @@ source_set("container_api_keys") {
 # session and the status rules. No //chrome/browser or //content deps, so
 # the unit tests build without a browser.
 source_set("core") {
-  sources = [
-    "activation_restart.cc",
+  # Every header but container_create_internal.h, which declares the create
+  # functions that take the API keys: private to :core and its friend
+  # :unit_tests, so :runtime cannot include it (self r1 I3).
+  public = [
     "activation_restart.h",
-    "container_create.cc",
     "container_create.h",
-    "container_keyring.cc",
     "container_keyring.h",
-    "container_keyring_script.cc",
     "container_keyring_script.h",
-    "container_runtime.cc",
     "container_runtime.h",
-    "desktop_config.cc",
     "desktop_config.h",
-    "host_prerequisites.cc",
     "host_prerequisites.h",
-    "host_relay.cc",
     "host_relay.h",
-    "host_relay_session.cc",
     "host_relay_session.h",
-    "image_update.cc",
     "image_update.h",
-    "launch_agent_mac.cc",
     "launch_agent_mac.h",
-    "lifecycle_commands.cc",
     "lifecycle_commands.h",
-    "lifecycle_owner.cc",
     "lifecycle_owner.h",
-    "native_package.cc",
     "native_package.h",
-    "native_service.cc",
     "native_service.h",
-    "port_check.cc",
     "port_check.h",
     "read_coalescer.h",
-    "runtime_facts.cc",
     "runtime_facts.h",
-    "runtime_paths.cc",
     "runtime_paths.h",
-    "runtime_status.cc",
     "runtime_status.h",
-    "setup_plan.cc",
     "setup_plan.h",
-    "setup_records.cc",
     "setup_records.h",
-    "setup_runner.cc",
     "setup_runner.h",
-    "tool_runner.cc",
     "tool_runner.h",
+  ]
+  friend = [ ":unit_tests" ]
+  sources = [
+    "activation_restart.cc",
+    "container_create.cc",
+    "container_create_internal.h",
+    "container_keyring.cc",
+    "container_keyring_script.cc",
+    "container_runtime.cc",
+    "desktop_config.cc",
+    "host_prerequisites.cc",
+    "host_relay.cc",
+    "host_relay_session.cc",
+    "image_update.cc",
+    "launch_agent_mac.cc",
+    "lifecycle_commands.cc",
+    "lifecycle_owner.cc",
+    "native_package.cc",
+    "native_service.cc",
+    "port_check.cc",
+    "runtime_facts.cc",
+    "runtime_paths.cc",
+    "runtime_status.cc",
+    "setup_plan.cc",
+    "setup_records.cc",
+    "setup_runner.cc",
+    "tool_runner.cc",
   ]
   # setup_plan.h exposes settings::SettingsFieldEdit.
   public_deps = [
@@ -126,6 +135,7 @@ source_set("unit_tests") {
   testonly = true
   sources = [
     "activation_restart_unittest.cc",
+    "container_api_keys_test_access.h",
     "container_api_keys_unittest.cc",
     "container_create_unittest.cc",
     "container_env_file_unittest.cc",

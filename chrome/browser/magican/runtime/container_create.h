@@ -17,7 +17,6 @@
 #include "base/functional/function_ref.h"
 #include "base/time/time.h"
 #include "base/types/expected.h"
-#include "chrome/browser/magican/runtime/container_api_keys.h"
 #include "chrome/browser/magican/runtime/container_env_file.h"
 #include "chrome/browser/magican/runtime/container_runtime.h"
 #include "chrome/browser/magican/runtime/host_prerequisites.h"
@@ -35,6 +34,10 @@
 // --env-file and removed as soon as `run` returns, on every path. Tauri put
 // them on argv as `-e NAME=VALUE`; here no value is ever on argv, in a log
 // or in an error text.
+//
+// This is :core's public header for the create, and it names no key: the
+// functions that take the keys themselves are in container_create_internal.h,
+// which :runtime cannot include (self r1 I3, container_api_keys.h).
 namespace magican::runtime {
 
 // ContainerConfig::from_desktop_config (container/mod.rs:111-154) without
@@ -177,37 +180,11 @@ ContainerResult EnsureAppleHostDns(ContainerCli& cli,
                                    ContainerCreateHost& host,
                                    CreateProgress progress);
 
-// rt.start: Apple Container's system and DNS first, then the data folder
-// and seed, the keyring, the env-file when a key is set, and `run`. The
-// env-file is removed right after `run`, whether it succeeded, failed or
-// timed out. A failure is ToolCommandFailure's text with every key value
-// redacted.
-ContainerResult CreateContainer(ContainerCli& cli,
-                                ContainerCreateHost& host,
-                                const ContainerCreateConfig& config,
-                                const ContainerApiKeys& keys);
-
-// recreate_container_inner after the runtime check: the keyring checked
-// before anything changes, stop if running, remove if present, 500 ms, the
-// port pre-flight, then CreateContainer. Tauri frees every port holder
-// after the stop, the app's or not (:1897-1916); this uses
-// PreflightContainerPorts, which frees only the app's own and reports a
-// foreign holder with the port check for `port-conflict` (D6).
-ContainerStartResult RecreateContainer(ContainerCli& cli,
-                                       ContainerCreateHost& host,
-                                       PortOps& ports,
-                                       const RuntimeConfig& config,
-                                       const ContainerCreateConfig& create,
-                                       const ContainerApiKeys& keys);
-
-// The keys from magician.toml at ConfigPathForHome(home), read under
-// settings::ConfigFileLock(). Blocking.
-base::expected<ContainerApiKeys, std::string> ReadManagedContainerApiKeys(
-    const base::FilePath& home);
-
-// The browser's create for start_container and setup: the keys, then
-// CreateContainer with the system host and runtime_root_dir() for `config`.
-// Blocking.
+// The browser's create for start_container and setup: the keys from
+// magician.toml at ConfigPathForHome(home), read under
+// settings::ConfigFileLock(), then CreateContainer
+// (container_create_internal.h) with the system host and runtime_root_dir()
+// for `config`. Blocking.
 ContainerResult CreateManagedContainer(ContainerCli& cli,
                                        const base::FilePath& program,
                                        const RuntimeConfig& config,

@@ -20,6 +20,9 @@
 #include "base/files/scoped_file.h"
 #include "base/files/scoped_temp_dir.h"
 #include "base/posix/eintr_wrapper.h"
+#include "chrome/browser/magican/runtime/container_api_keys.h"
+#include "chrome/browser/magican/runtime/container_api_keys_test_access.h"
+#include "chrome/browser/magican/runtime/container_create_internal.h"
 #include "testing/gtest/include/gtest/gtest.h"
 
 namespace magican::runtime {
@@ -42,7 +45,7 @@ ToolResult Exited(int code, std::string out = "", std::string err = "") {
 
 ContainerApiKeys Keys(std::string_view toml) {
   base::expected<ContainerApiKeys, std::string> keys =
-      ReadContainerApiKeys(toml);
+      ContainerApiKeysTestAccess::Read(toml);
   EXPECT_TRUE(keys.has_value());
   return keys.has_value() ? std::move(*keys) : ContainerApiKeys();
 }
