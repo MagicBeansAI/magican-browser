@@ -62,8 +62,9 @@ TEST(MagicanLifecycleCommands, NamesAreTauriInvokeNames) {
             LifecycleCommand::kCheckForUpdates);
   EXPECT_EQ(LifecycleCommandFromName("restart_with_new_config"),
             LifecycleCommand::kRestartWithNewConfig);
+  EXPECT_EQ(LifecycleCommandFromName("uninstall"),
+            LifecycleCommand::kUninstall);
   EXPECT_FALSE(LifecycleCommandFromName("enroll_edge_client").has_value());
-  EXPECT_FALSE(LifecycleCommandFromName("uninstall").has_value());
   EXPECT_FALSE(LifecycleCommandFromName("Get_Status").has_value());
   EXPECT_FALSE(LifecycleCommandFromName("").has_value());
 }
@@ -85,6 +86,38 @@ TEST(MagicanLifecycleCommands, StateChangingCommandsNeedAClick) {
   EXPECT_TRUE(NeedsUserActivation(LifecycleCommand::kActivateOnboarding));
   EXPECT_FALSE(NeedsUserActivation(LifecycleCommand::kCheckForUpdates));
   EXPECT_TRUE(NeedsUserActivation(LifecycleCommand::kRestartWithNewConfig));
+  EXPECT_TRUE(NeedsUserActivation(LifecycleCommand::kUninstall));
+}
+
+// Q7 names uninstall. Only {"mode": <a Settings mode>} passes, and only a
+// valid call spends the click (Settings.svelte:1293).
+TEST(MagicanLifecycleCommands, UninstallTakesAModeAndAClick) {
+  Activation activation;
+  const base::Value unknown(base::DictValue().Set("mode", "everything"));
+  const base::Value extra(
+      base::DictValue().Set("mode", "only-data").Set("force", true));
+  EXPECT_EQ(Decide("uninstall", nullptr, activation),
+            base::unexpected(InvokeRefusal::kBadArguments));
+  EXPECT_EQ(Decide("uninstall", &unknown, activation),
+            base::unexpected(InvokeRefusal::kBadArguments));
+  EXPECT_EQ(Decide("uninstall", &extra, activation),
+            base::unexpected(InvokeRefusal::kBadArguments));
+  EXPECT_EQ(activation.consumed, 0);
+  const base::Value args(base::DictValue().Set("mode", "tools-and-data"));
+  EXPECT_EQ(Decide("uninstall", &args, activation),
+            LifecycleCommand::kUninstall);
+  EXPECT_EQ(activation.consumed, 1);
+  activation.granted = false;
+  EXPECT_EQ(Decide("uninstall", &args, activation),
+            base::unexpected(InvokeRefusal::kNeedsUserActivation));
+  EXPECT_EQ(activation.consumed, 2);
+  // A page whose list leaves it out refuses it before any click.
+  constexpr std::array<LifecycleCommand, 1> kStatusOnly = {
+      LifecycleCommand::kGetStatus};
+  activation.granted = true;
+  EXPECT_EQ(Decide("uninstall", &args, activation, kStatusOnly),
+            base::unexpected(InvokeRefusal::kNotAvailable));
+  EXPECT_EQ(activation.consumed, 2);
 }
 
 base::Value PidsArgs() {

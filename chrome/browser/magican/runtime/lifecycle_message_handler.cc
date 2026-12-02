@@ -5,6 +5,7 @@
 #include "chrome/browser/magican/runtime/lifecycle_message_handler.h"
 
 #include <optional>
+#include <string>
 #include <utility>
 #include <vector>
 
@@ -14,6 +15,7 @@
 #include "chrome/browser/magican/runtime/desktop_config.h"
 #include "chrome/browser/magican/runtime/setup_plan.h"
 #include "chrome/browser/magican/runtime/setup_runner.h"
+#include "chrome/browser/magican/runtime/uninstall_plan.h"
 #include "content/public/browser/browser_context.h"
 #include "content/public/browser/render_frame_host.h"
 #include "content/public/browser/storage_partition.h"
@@ -109,6 +111,21 @@ void LifecycleMessageHandler::HandleInvoke(const base::ListValue& args) {
                          weak_factory_.GetWeakPtr(), std::move(callback_id)));
       return;
     }
+    case LifecycleCommand::kUninstall: {
+      // DecideInvoke has checked the arguments.
+      std::optional<std::string> mode = ParseUninstallArgs(command_args);
+      if (!mode) {
+        RejectJavascriptCallback(
+            callback_id,
+            base::Value(InvokeRefusalText(InvokeRefusal::kBadArguments)));
+        return;
+      }
+      RuntimeLifecycleService::GetInstance().Uninstall(
+          std::move(*mode),
+          base::BindOnce(&LifecycleMessageHandler::OnUninstallResult,
+                         weak_factory_.GetWeakPtr(), std::move(callback_id)));
+      return;
+    }
     case LifecycleCommand::kGetSetupOptions:
     case LifecycleCommand::kApplySetupSelection:
     case LifecycleCommand::kApproveSetup:
@@ -158,6 +175,21 @@ void LifecycleMessageHandler::OnFreePortsResult(
       IsJavascriptAllowed() && PageFrame() && reply.result.has_value() &&
           reply.result->is_list() && reply.result->GetList().empty(),
       base::TimeTicks::Now());
+  OnResult(std::move(callback_id), std::move(reply));
+}
+
+void LifecycleMessageHandler::OnUninstallResult(
+    base::Value callback_id,
+    RuntimeLifecycleService::Reply reply) {
+  if (!IsJavascriptAllowed() || !PageFrame()) {
+    return;
+  }
+  // The container, image or data may be gone, so the page needs setup
+  // again. Tauri emits before it answers, and only after run_cleanup ran
+  // (commands.rs:1546-1552). The tray update there is P2-06's.
+  if (reply.result.has_value()) {
+    FireWebUIListener(kNeedsSetupEvent, base::Value());
+  }
   OnResult(std::move(callback_id), std::move(reply));
 }
 

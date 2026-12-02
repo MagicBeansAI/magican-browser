@@ -32,6 +32,10 @@ inline constexpr char kInvokeMessage[] = "magicanInvoke";
 // Tauri's event for a start blocked by ports (Settings.svelte:449-450).
 inline constexpr char kPortConflictEvent[] = "port-conflict";
 
+// Tauri's event after an uninstall that ran (commands.rs:1549-1550,
+// Settings.svelte:428).
+inline constexpr char kNeedsSetupEvent[] = "needs-setup";
+
 // The setup commands' events (setup-progress, setup-consent-needed) go to the
 // invoking page only. finish_setup closes it (setup.rs:263-267).
 
@@ -63,6 +67,9 @@ class LifecycleMessageHandler : public content::WebUIMessageHandler {
   void OnResult(base::Value callback_id, RuntimeLifecycleService::Reply reply);
   // free_ports' answer may grant the start continuation (X1 r1 I4).
   void OnFreePortsResult(base::Value callback_id,
+                         RuntimeLifecycleService::Reply reply);
+  // uninstall's answer, after `needs-setup` when it ran.
+  void OnUninstallResult(base::Value callback_id,
                          RuntimeLifecycleService::Reply reply);
   void OnSetupEvent(std::string event, base::Value payload);
   content::RenderFrameHost* PageFrame();

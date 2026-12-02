@@ -10,11 +10,12 @@
 #include "chrome/browser/magican/runtime/desktop_config.h"
 #include "chrome/browser/magican/runtime/port_check.h"
 #include "chrome/browser/magican/runtime/setup_plan.h"
+#include "chrome/browser/magican/runtime/uninstall_plan.h"
 
 namespace magican::runtime {
 namespace {
 
-constexpr std::array<std::pair<std::string_view, LifecycleCommand>, 13>
+constexpr std::array<std::pair<std::string_view, LifecycleCommand>, 14>
     kCommandNames = {{
         {"get_status", LifecycleCommand::kGetStatus},
         {"start_container", LifecycleCommand::kStartContainer},
@@ -29,6 +30,7 @@ constexpr std::array<std::pair<std::string_view, LifecycleCommand>, 13>
         {"activate_onboarding", LifecycleCommand::kActivateOnboarding},
         {"check_for_updates", LifecycleCommand::kCheckForUpdates},
         {"restart_with_new_config", LifecycleCommand::kRestartWithNewConfig},
+        {"uninstall", LifecycleCommand::kUninstall},
     }};
 
 bool NoArguments(const base::Value* args) {
@@ -48,6 +50,8 @@ bool ArgumentsValid(LifecycleCommand command, const base::Value* args) {
       return ParseFinishSetupArgs(args).has_value();
     case LifecycleCommand::kRestartWithNewConfig:
       return ParseRestartWithNewConfigArgs(args).has_value();
+    case LifecycleCommand::kUninstall:
+      return ParseUninstallArgs(args).has_value();
     case LifecycleCommand::kGetStatus:
     case LifecycleCommand::kStartContainer:
     case LifecycleCommand::kStopContainer:
@@ -90,6 +94,8 @@ bool NeedsUserActivation(LifecycleCommand command) {
     // On Q7: it saves magician.toml, then restarts the native backend or
     // recreates the managed container.
     case LifecycleCommand::kRestartWithNewConfig:
+    // On Q7: it deletes user data and installed tools.
+    case LifecycleCommand::kUninstall:
       return true;
     case LifecycleCommand::kGetStatus:
     case LifecycleCommand::kCheckPorts:

@@ -42,8 +42,8 @@ class RegistryDigestFetch;
 
 // The browser's port of Tauri's get_status, start/stop/restart_container
 // (native and container placements), check_ports, free_ports, the restart
-// half of activate_onboarding and check_for_updates' digest check. UI
-// thread.
+// half of activate_onboarding, check_for_updates' digest check and uninstall.
+// UI thread.
 //
 // Commands that change state run on one sequence, one at a time: another
 // answers "busy". Each also holds the per-user runtime-lifecycle lease
@@ -123,6 +123,12 @@ class RuntimeLifecycleService {
   // (slice 4b), whose `port-conflict` it reports as start_container does.
   void RunRestartWithNewConfig(DesktopConfig config, ReplyCallback callback);
 
+  // uninstall (commands.rs:1545-1553, P2-02 slice 5). `mode` has passed
+  // DecideInvoke, click included. It changes state: the busy guard, the
+  // lease and the owner marker, as every mutation. It runs run_cleanup
+  // (uninstall_runner.h) on the lifecycle sequence and answers its summary.
+  void Uninstall(std::string mode, ReplyCallback callback);
+
  private:
   friend class base::NoDestructor<RuntimeLifecycleService>;
   using Factory = scoped_refptr<network::SharedURLLoaderFactory>;
@@ -139,7 +145,7 @@ class RuntimeLifecycleService {
   // Every mutation (X1 r1 I3): with busy_ already set, takes the per-user
   // lease on the lifecycle sequence, then runs `work` on this thread while
   // both are held. A refused lease answers `callback` and ends the mutation.
-  // Install and uninstall, when they are ported, start here too.
+  // Setup's install and uninstall start here too.
   void RunMutation(ReplyCallback callback, LeasedWork work);
   void OnLeaseTaken(ReplyCallback callback, LeasedWork work, LeaseResult lease);
   // Clears busy_ and releases the lease, on the lifecycle sequence after the
@@ -150,6 +156,7 @@ class RuntimeLifecycleService {
                         ReplyCallback callback);
   void RunRestartWithNewConfigLeased(DesktopConfig config,
                                      ReplyCallback callback);
+  void UninstallLeased(std::string mode, ReplyCallback callback);
   void RunSetupLeased(std::optional<SetupSelection> selection,
                       std::optional<ApproveSetupArgs> approval,
                       Factory url_loader_factory,

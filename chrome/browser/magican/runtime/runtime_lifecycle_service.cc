@@ -39,6 +39,7 @@
 #include "chrome/browser/magican/runtime/runtime_status.h"
 #include "chrome/browser/magican/runtime/setup_plan.h"
 #include "chrome/browser/magican/runtime/setup_records.h"
+#include "chrome/browser/magican/runtime/uninstall_runner.h"
 #include "chrome/browser/magican/settings/settings_document.h"
 #include "chrome/browser/magican/settings/settings_store.h"
 #include "net/base/load_flags.h"
@@ -274,6 +275,7 @@ Reply RunNativeCommand(LifecycleCommand command, const base::FilePath& home) {
     case LifecycleCommand::kActivateOnboarding:
     case LifecycleCommand::kCheckForUpdates:
     case LifecycleCommand::kRestartWithNewConfig:
+    case LifecycleCommand::kUninstall:
       break;
   }
   NOTREACHED();
@@ -324,6 +326,7 @@ Reply RunContainerCommand(LifecycleCommand command,
     case LifecycleCommand::kActivateOnboarding:
     case LifecycleCommand::kCheckForUpdates:
     case LifecycleCommand::kRestartWithNewConfig:
+    case LifecycleCommand::kUninstall:
       break;
   }
   NOTREACHED();
@@ -550,6 +553,29 @@ Reply RunCommand(LifecycleCommand command, PortConflicts to_free) {
   NOTREACHED();
 }
 
+// uninstall (commands.rs:1545-1553) after DecideInvoke, on the lifecycle
+// sequence under the lease: the owner marker, then run_cleanup with the
+// container runtime Tauri would hold (main.rs:860-890, HasContainerRuntime).
+Reply UninstallNow(const std::string& mode) {
+  base::ScopedBlockingCall blocking(FROM_HERE, base::BlockingType::MAY_BLOCK);
+  const RuntimeFacts facts = ReadRuntimeFacts();
+  if (!BrowserOwnsRuntimeLifecycle(SupportDirectory(facts.home))) {
+    return Reply(base::unexpected(kNotOwnerText));
+  }
+  std::optional<ContainerTool> tool;
+  if (HasContainerRuntime(facts.config, facts.config_file_exists,
+                          facts.env_manage)) {
+    tool = DetectContainerTool();
+  }
+  SystemUninstallHost host(tool);
+  base::expected<std::string, std::string> summary =
+      RunUninstall(mode, SystemUninstallContext(), host);
+  if (!summary.has_value()) {
+    return Reply(base::unexpected(std::move(summary.error())));
+  }
+  return Reply(base::Value(std::move(*summary)));
+}
+
 }  // namespace
 
 RuntimeLifecycleService::Reply::Reply() = default;
@@ -636,7 +662,8 @@ void RuntimeLifecycleService::Run(
     case LifecycleCommand::kApproveSetup:
     case LifecycleCommand::kFinishSetup:
     case LifecycleCommand::kRestartWithNewConfig:
-      // RunSetup's and RunRestartWithNewConfig's.
+    case LifecycleCommand::kUninstall:
+      // RunSetup's, RunRestartWithNewConfig's and Uninstall's.
       std::move(callback).Run(Reply(base::unexpected(kNotAvailable)));
       return;
     case LifecycleCommand::kStartContainer:
@@ -764,6 +791,31 @@ void RuntimeLifecycleService::RunRestartWithNewConfigLeased(
   if (!task_runner_->PostTaskAndReplyWithResult(
           FROM_HERE,
           base::BindOnce(&RestartWithNewConfigNow, std::move(config)),
+          base::BindOnce(&RuntimeLifecycleService::OnCommandDone,
+                         weak_factory_.GetWeakPtr(), std::move(callback)))) {
+    // Only during shutdown. The callback went with the refused task.
+    EndMutation();
+  }
+}
+
+void RuntimeLifecycleService::Uninstall(std::string mode,
+                                        ReplyCallback callback) {
+  DCHECK_CALLED_ON_VALID_SEQUENCE(sequence_checker_);
+  if (busy_) {
+    std::move(callback).Run(Reply(base::unexpected(kBusy)));
+    return;
+  }
+  busy_ = true;
+  RunMutation(std::move(callback),
+              base::BindOnce(&RuntimeLifecycleService::UninstallLeased,
+                             weak_factory_.GetWeakPtr(), std::move(mode)));
+}
+
+void RuntimeLifecycleService::UninstallLeased(std::string mode,
+                                              ReplyCallback callback) {
+  DCHECK_CALLED_ON_VALID_SEQUENCE(sequence_checker_);
+  if (!task_runner_->PostTaskAndReplyWithResult(
+          FROM_HERE, base::BindOnce(&UninstallNow, std::move(mode)),
           base::BindOnce(&RuntimeLifecycleService::OnCommandDone,
                          weak_factory_.GetWeakPtr(), std::move(callback)))) {
     // Only during shutdown. The callback went with the refused task.
