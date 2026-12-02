@@ -547,5 +547,36 @@ TEST(MagicanLaneRegistryTest, ViewerSeesOnlyAPopupOpenedAfterTheWatermark) {
   EXPECT_FALSE(registry.OpenedFrom(1, 11, at_hello));
 }
 
+// A contents replacement drops the edges under that opener. The opener's
+// own edge keeps the target id it was claimed with. A popup observed
+// before hello keeps that earlier sequence.
+TEST(MagicanLaneRegistryTest, ReplacedOpenerDropsTheEdgesBeneathIt) {
+  LaneRegistry registry;
+  registry.Own("a", 1);
+  EXPECT_EQ("a", registry.ClaimPopup(1, 4, "T4", "T1"));
+  EXPECT_EQ("a", registry.ClaimPopup(4, 5, "T5", "T4"));
+  EXPECT_EQ("a", registry.ClaimPopup(5, 6, "T6", "T5"));
+  EXPECT_TRUE(registry.OpenedFrom(1, 6, uint64_t{0}));
+  registry.DropPopupEdgesBeneath(4);
+  EXPECT_TRUE(registry.OpenedFrom(1, 4, uint64_t{0}));
+  EXPECT_TRUE(registry.PopupTargetMatches(4, "T4"));
+  EXPECT_FALSE(registry.PopupTargetMatches(4, "T4b"));
+  EXPECT_FALSE(registry.OpenedFrom(1, 5, uint64_t{0}));
+  EXPECT_FALSE(registry.OpenedFrom(1, 6, uint64_t{0}));
+  // A later claim is a new edge. The handle walk still reaches the root.
+  EXPECT_EQ("a", registry.ClaimPopup(4, 7, "T7", "T4b"));
+  EXPECT_TRUE(registry.OpenedFrom(1, 7, uint64_t{0}));
+
+  const uint64_t early = registry.ReservePopupSequence();
+  const uint64_t at_hello = registry.PopupSequence();
+  EXPECT_EQ(early, at_hello);
+  EXPECT_EQ("a", registry.ClaimPopup(1, 8, "T8", "T1", early));
+  EXPECT_FALSE(registry.OpenedFrom(1, 8, at_hello));
+  const uint64_t later = registry.ReservePopupSequence();
+  EXPECT_GT(later, at_hello);
+  EXPECT_EQ("a", registry.ClaimPopup(1, 9, "T9", "T1", later));
+  EXPECT_TRUE(registry.OpenedFrom(1, 9, at_hello));
+}
+
 }  // namespace
 }  // namespace magician::automation

@@ -86,7 +86,9 @@ bool LaneRegistry::Bind(const std::string& lane, TabKey tab) {
 std::optional<std::string> LaneRegistry::ClaimPopup(
     TabKey opener,
     TabKey popup,
-    std::string_view target_id) {
+    std::string_view target_id,
+    std::string_view opener_target_id,
+    uint64_t observed_sequence) {
   std::optional<std::string> lane = LaneOf(opener);
   if (!lane || LaneOf(popup)) {
     return std::nullopt;
@@ -98,10 +100,45 @@ std::optional<std::string> LaneRegistry::ClaimPopup(
   }
   // The opener edge a sign-in viewer walks. Fail closed past 8 edges.
   // The target id is the one granted to that viewer; a later contents
-  // swap keeps the handle and must not stay visible.
+  // swap keeps the handle and must not stay visible. A sequence reserved
+  // when the popup was first seen stays that sequence, so a claim deferred
+  // until after hello does not move in front of the watermark.
+  uint64_t sequence = observed_sequence;
+  if (sequence == 0) {
+    sequence = ++popup_seq_;
+  } else if (sequence > popup_seq_) {
+    popup_seq_ = sequence;
+  }
   popup_openers_.insert_or_assign(
-      popup, PopupEdge{opener, ++popup_seq_, std::string(target_id)});
+      popup, PopupEdge{opener, sequence, std::string(target_id),
+                       std::string(opener_target_id)});
   return lane;
+}
+
+uint64_t LaneRegistry::ReservePopupSequence() {
+  return ++popup_seq_;
+}
+
+void LaneRegistry::DropPopupEdgesBeneath(TabKey opener) {
+  std::vector<TabKey> dropping;
+  for (const auto& entry : popup_openers_) {
+    const TabKey popup = entry.first;
+    TabKey current = popup;
+    for (int hop = 0; hop < 8; ++hop) {
+      const auto it = popup_openers_.find(current);
+      if (it == popup_openers_.end()) {
+        break;
+      }
+      if (it->second.opener == opener) {
+        dropping.push_back(popup);
+        break;
+      }
+      current = it->second.opener;
+    }
+  }
+  for (TabKey popup : dropping) {
+    popup_openers_.erase(popup);
+  }
 }
 
 void LaneRegistry::DropTab(TabKey tab) {
@@ -426,6 +463,33 @@ bool LaneRegistry::PopupTargetMatches(TabKey tab,
     return false;
   }
   return it->second.target_id == target_id;
+}
+
+std::optional<TabKey> LaneRegistry::PopupOpener(TabKey tab) const {
+  const auto it = popup_openers_.find(tab);
+  if (it == popup_openers_.end()) {
+    return std::nullopt;
+  }
+  return it->second.opener;
+}
+
+std::optional<uint64_t> LaneRegistry::PopupClaimSequence(TabKey tab) const {
+  const auto it = popup_openers_.find(tab);
+  if (it == popup_openers_.end() || it->second.sequence == 0) {
+    return std::nullopt;
+  }
+  return it->second.sequence;
+}
+
+bool LaneRegistry::PopupOpenerMatches(
+    TabKey tab,
+    std::string_view opener_target_id) const {
+  const auto it = popup_openers_.find(tab);
+  if (it == popup_openers_.end() || it->second.opener_target_id.empty() ||
+      opener_target_id.empty()) {
+    return false;
+  }
+  return it->second.opener_target_id == opener_target_id;
 }
 
 }  // namespace magican::automation

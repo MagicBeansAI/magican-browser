@@ -209,15 +209,23 @@ class BrowserAutomationHost::PendingPopupWatcher
   PendingPopupWatcher(BrowserAutomationHost* owner,
                       TabKey opener,
                       std::optional<TabKey> owner_tab,
-                      content::WebContents* contents)
+                      content::WebContents* contents,
+                      uint64_t observed_sequence,
+                      std::string opener_target_id)
       : content::WebContentsObserver(contents),
         owner_(owner),
         opener_(opener),
-        owner_tab_(owner_tab) {}
+        owner_tab_(owner_tab),
+        observed_sequence_(observed_sequence),
+        opener_target_id_(std::move(opener_target_id)) {}
 
   TabKey opener() const { return opener_; }
   // The owner's active tab when the popup was opened, before it took focus.
   std::optional<TabKey> owner_tab() const { return owner_tab_; }
+  // The sequence burned when window.open was observed, before the tab
+  // existed. Claim uses it so a later hello cannot adopt this popup.
+  uint64_t observed_sequence() const { return observed_sequence_; }
+  const std::string& opener_target_id() const { return opener_target_id_; }
 
   void DidStartNavigation(content::NavigationHandle* handle) override {
     // May delete `this`.
@@ -236,6 +244,8 @@ class BrowserAutomationHost::PendingPopupWatcher
   const raw_ptr<BrowserAutomationHost> owner_;
   const TabKey opener_;
   const std::optional<TabKey> owner_tab_;
+  const uint64_t observed_sequence_;
+  const std::string opener_target_id_;
 };
 
 BrowserAutomationHost::BrowserAutomationHost() {
@@ -1074,11 +1084,20 @@ void BrowserAutomationHost::OnPopupOpened(TabKey opener,
   }
   tabs::TabInterface* popup_tab = AutomatableTab(popup);
   if (!popup_tab) {
-    // window.open: not in a tab strip yet. Claim it once it is.
+    // window.open: not in a tab strip yet. Claim it once it is. The
+    // sequence and the opener's target id are the ones observed now, so a
+    // claim that waits for the tab does not move past a later hello, and
+    // does not adopt a contents swap of the opener.
     if (FindPendingPopup(popup) == pending_popups_.end()) {
+      const uint64_t observed = registry_.ReservePopupSequence();
+      std::string opener_id;
+      if (std::optional<std::string> id = TargetIdFor(opener)) {
+        opener_id = std::move(*id);
+      }
       // Not inserted yet, so the owner's tab is still the active one.
       pending_popups_.push_back(std::make_unique<PendingPopupWatcher>(
-          this, opener, OwnerActiveTab(opener), popup));
+          this, opener, OwnerActiveTab(opener), popup, observed,
+          std::move(opener_id)));
     }
     return;
   }
@@ -1088,8 +1107,12 @@ void BrowserAutomationHost::OnPopupOpened(TabKey opener,
           content::DevToolsAgentHost::GetOrCreateFor(popup)) {
     popup_id = popup_agent->GetId();
   }
+  std::string opener_id;
+  if (std::optional<std::string> id = TargetIdFor(opener)) {
+    opener_id = std::move(*id);
+  }
   if (std::optional<std::string> lane =
-          registry_.ClaimPopup(opener, popup_key, popup_id)) {
+          registry_.ClaimPopup(opener, popup_key, popup_id, opener_id)) {
     TrackOwnedTarget(*lane, popup_key, popup);
     Watch(popup_key, popup);
     RecordCurrentSites(popup_key, popup);
@@ -1109,6 +1132,8 @@ void BrowserAutomationHost::TryClaimPendingPopup(
   }
   const TabKey opener = (*it)->opener();
   const std::optional<TabKey> owner_tab = (*it)->owner_tab();
+  const uint64_t observed = (*it)->observed_sequence();
+  const std::string opener_id = (*it)->opener_target_id();
   // Deletes the watcher, which may be the caller.
   pending_popups_.erase(it);
   const TabKey popup_key = popup_tab->GetHandle().raw_value();
@@ -1117,8 +1142,8 @@ void BrowserAutomationHost::TryClaimPendingPopup(
           content::DevToolsAgentHost::GetOrCreateFor(popup)) {
     popup_id = popup_agent->GetId();
   }
-  if (std::optional<std::string> lane =
-          registry_.ClaimPopup(opener, popup_key, popup_id)) {
+  if (std::optional<std::string> lane = registry_.ClaimPopup(
+          opener, popup_key, popup_id, opener_id, observed)) {
     TrackOwnedTarget(*lane, popup_key, popup);
     Watch(popup_key, popup);
     RecordCurrentSites(popup_key, popup);
@@ -1177,6 +1202,10 @@ void BrowserAutomationHost::CheckTabAfterContentsDestroyed(TabKey tab) {
   tabs::TabInterface* tab_interface = tabs::TabHandle(tab).Get();
   if (tab_interface && tab_interface->GetContents()) {
     content::WebContents* contents = tab_interface->GetContents();
+    // The handle survived and the contents did not. The document that
+    // opened the popups under this handle is gone, so those edges end.
+    // This handle's own edge keeps the target id it was claimed under.
+    registry_.DropPopupEdgesBeneath(tab);
     Watch(tab, contents);
     // A contents swap keeps the handle. The new id is tracked and the
     // previous id is not closed.

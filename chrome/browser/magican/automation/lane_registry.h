@@ -71,11 +71,18 @@ class LaneRegistry {
 
   // O3: `popup` was opened by `opener`. If a lane owns the opener, that lane
   // owns the popup too, under the opener's control. `target_id` is the
-  // popup's DevTools target id at claim; empty fails a viewer's id check.
+  // popup's DevTools target id at claim. `opener_target_id` is the opener's
+  // DevTools id when the popup was observed. Empty fails a viewer's check.
+  // `observed_sequence` is the sequence reserved when the popup was first
+  // seen; 0 assigns one now. A deferred claim keeps that earlier sequence,
+  // so a popup observed before hello stays before the viewer's watermark.
   // Returns the claiming lane.
-  std::optional<std::string> ClaimPopup(TabKey opener,
-                                        TabKey popup,
-                                        std::string_view target_id = {});
+  std::optional<std::string> ClaimPopup(
+      TabKey opener,
+      TabKey popup,
+      std::string_view target_id = {},
+      std::string_view opener_target_id = {},
+      uint64_t observed_sequence = 0);
 
   // O7: the tab is gone. Ownership ends on destruction, not on detach.
   void DropTab(TabKey tab);
@@ -196,14 +203,29 @@ class LaneRegistry {
                    std::string_view token,
                    base::TimeTicks now);
   void DropFillGrants(const std::string& lane);
-  // The last opener edge ClaimPopup recorded. A viewer hello keeps this.
+  // The newest opener sequence. A claim or a reservation advances it. A
+  // viewer hello keeps it, so a popup seen before hello stays before it.
   uint64_t PopupSequence() const { return popup_seq_; }
+  // Burns a sequence when a popup is seen before it has a tab. ClaimPopup
+  // then passes that sequence instead of taking a new one.
+  uint64_t ReservePopupSequence();
+  // The contents behind `opener` were replaced. Edges under it are gone.
+  // `opener`'s own edge stays, with the target id it was claimed under.
+  void DropPopupEdgesBeneath(TabKey opener);
   // `tab` is `root`, or a popup reached from it by at most 8 edges, each
-  // claimed strictly after `after`. Anything else is not visible.
+  // claimed strictly after `after`. Anything else is not visible. This walk
+  // is by handle and sequence. A viewer also checks the target ids.
   bool OpenedFrom(TabKey root, TabKey tab, uint64_t after) const;
   // The DevTools id ClaimPopup stored for `tab`. An empty stored id, or a
   // different id, does not match: a contents swap must not stay visible.
   bool PopupTargetMatches(TabKey tab, std::string_view target_id) const;
+  // The opener handle ClaimPopup stored, if `tab` is a claimed popup.
+  std::optional<TabKey> PopupOpener(TabKey tab) const;
+  // The sequence ClaimPopup stored. Empty when `tab` has no edge.
+  std::optional<uint64_t> PopupClaimSequence(TabKey tab) const;
+  // The opener DevTools id stored for `tab`. Empty does not match.
+  bool PopupOpenerMatches(TabKey tab,
+                          std::string_view opener_target_id) const;
 
   // Contract v1 §9: told of ownership and connection changes here, and of
   // commands, events and pushed status by the session.
@@ -246,6 +268,8 @@ class LaneRegistry {
     uint64_t sequence = 0;
     // The DevTools target id at claim. Empty fails a viewer's id check.
     std::string target_id;
+    // The opener's DevTools id when this popup was observed.
+    std::string opener_target_id;
   };
 
   std::map<std::string, Lane> lanes_;

@@ -3135,6 +3135,23 @@ std::set<std::string> ListedTargetIds(const base::DictValue& reply) {
   return ids;
 }
 
+const std::string* ListedOpenerId(const base::DictValue& reply,
+                                  std::string_view target_id) {
+  const base::ListValue* infos =
+      reply.FindListByDottedPath("result.targetInfos");
+  if (!infos) {
+    return nullptr;
+  }
+  for (const base::Value& value : *infos) {
+    const base::DictValue& info = value.GetDict();
+    const std::string* id = info.FindString("targetId");
+    if (id && *id == target_id) {
+      return info.FindString("openerId");
+    }
+  }
+  return nullptr;
+}
+
 void SendHello(OtherConnection& connection,
                const std::string& client,
                const std::string& token) {
@@ -3407,7 +3424,7 @@ TEST_F(MagicanAutomationSessionTest,
   EXPECT_EQ((std::set<std::string>{"T1"}), ListedTargetIds(first));
 
   host_.AddTab(4, "https://d.example/");
-  EXPECT_EQ("thread-1", host_.registry().ClaimPopup(1, 4, "T4"));
+  EXPECT_EQ("thread-1", host_.registry().ClaimPopup(1, 4, "T4", "T1"));
   host_.AddTab(5, "https://e.example/");
   EXPECT_EQ("thread-1", host_.registry().ClaimPopup(3, 5, "T5"));
   host_.AddTab(6, "https://f.example/");
@@ -3737,7 +3754,7 @@ TEST_F(MagicanAutomationSessionTest, ViewerStaysOnTheGrantedTargetId) {
             ListedTargetIds(Call(R"({"id":4,"method":"Target.getTargets"})")));
 
   host_.AddTab(4, "https://d.example/");
-  EXPECT_EQ("thread-1", host_.registry().ClaimPopup(1, 4, "T4"));
+  EXPECT_EQ("thread-1", host_.registry().ClaimPopup(1, 4, "T4", "T1"));
   host_.AddTab(7, "https://g.example/");
   EXPECT_EQ("thread-1", host_.registry().ClaimPopup(1, 7));
   EXPECT_EQ((std::set<std::string>{"T1", "T4"}),
@@ -3765,6 +3782,98 @@ TEST_F(MagicanAutomationSessionTest, ViewerStaysOnTheGrantedTargetId) {
   EXPECT_EQ(kErrorGeneric, ErrorCode(attach));
   EXPECT_EQ(kNotOwned, *attach.FindStringByDottedPath("error.message"));
   EXPECT_TRUE(host_.channels.empty());
+}
+
+// A replaced intermediate opener loses the popups under it, including one
+// the replacement opens afterwards. A popup of the granted target stays,
+// and the list names that target as its opener. A popup observed before
+// hello does not become visible when its claim waits until after hello.
+TEST_F(MagicanAutomationSessionTest, ViewerDropsAReplacedOpenersPopups) {
+  host_.AddTab(1, "https://a.example/");
+  host_.registry().Own("thread-1", 1);
+  const uint64_t early = host_.registry().ReservePopupSequence();
+  CreateSession(PeerIdentity::Verified("com.magicbeans.magician"));
+  Hello("magician", "null");
+  ASSERT_TRUE(Call(R"({"id":1,"method":"Magican.grantLane",)"
+                   R"("params":{"lane":"thread-1"}})")
+                  .FindDict("result"));
+  const std::string viewer_token = CopiedToken(Call(
+      R"({"id":2,"method":"Magican.grantFill",)"
+      R"("params":{"lane":"thread-1","targetId":"T1"}})" ));
+
+  CreateSession();
+  HelloToken("magician", "thread-1", viewer_token);
+
+  host_.AddTab(3, "https://c.example/");
+  EXPECT_EQ("thread-1",
+            host_.registry().ClaimPopup(1, 3, "T3", "T1", early));
+  host_.AddTab(4, "https://d.example/");
+  EXPECT_EQ("thread-1", host_.registry().ClaimPopup(1, 4, "T4", "T1"));
+  host_.AddTab(5, "https://e.example/");
+  EXPECT_EQ("thread-1", host_.registry().ClaimPopup(4, 5, "T5", "T4"));
+  base::DictValue before =
+      Call(R"({"id":3,"method":"Target.getTargets"})");
+  EXPECT_EQ((std::set<std::string>{"T1", "T4", "T5"}),
+            ListedTargetIds(before));
+  EXPECT_EQ(nullptr, ListedOpenerId(before, "T1"));
+  const std::string* popup_opener = ListedOpenerId(before, "T4");
+  ASSERT_TRUE(popup_opener);
+  EXPECT_EQ("T1", *popup_opener);
+  const std::string* child_opener = ListedOpenerId(before, "T5");
+  ASSERT_TRUE(child_opener);
+  EXPECT_EQ("T4", *child_opener);
+
+  host_.SetTargetId(4, "T4b");
+  // CheckTabAfterContentsDestroyed does this when the handle survives.
+  host_.registry().DropPopupEdgesBeneath(4);
+  EXPECT_EQ((std::set<std::string>{"T1"}),
+            ListedTargetIds(Call(R"({"id":4,"method":"Target.getTargets"})")));
+  const char kNotOwnedAttach[] =
+      "the tab is not owned by this execution; attach is only "
+      "allowed on task-created tabs, the bound owner tab, and their "
+      "popups";
+  const char kNotOwnedClose[] =
+      "the tab is not owned by this execution; close is only "
+      "allowed on task-created tabs, the bound owner tab, and their "
+      "popups";
+  base::DictValue attach_old =
+      Call(R"({"id":7,"method":"Target.attachToTarget",)"
+           R"("params":{"targetId":"T5","flatten":true}})");
+  EXPECT_EQ(kErrorGeneric, ErrorCode(attach_old));
+  EXPECT_EQ(kNotOwnedAttach,
+            *attach_old.FindStringByDottedPath("error.message"));
+  EXPECT_TRUE(host_.channels.empty());
+  host_.AddTab(9, "https://i.example/");
+  EXPECT_EQ("thread-1", host_.registry().ClaimPopup(4, 9, "T9", "T4b"));
+  EXPECT_EQ((std::set<std::string>{"T1"}),
+            ListedTargetIds(Call(R"({"id":5,"method":"Target.getTargets"})")));
+  base::DictValue attach_new =
+      Call(R"({"id":8,"method":"Target.attachToTarget",)"
+           R"("params":{"targetId":"T9","flatten":true}})");
+  EXPECT_EQ(kErrorGeneric, ErrorCode(attach_new));
+  EXPECT_EQ(kNotOwnedAttach,
+            *attach_new.FindStringByDottedPath("error.message"));
+  base::DictValue close_new =
+      Call(R"({"id":9,"method":"Target.closeTarget",)"
+           R"("params":{"targetId":"T9"}})");
+  EXPECT_EQ(kErrorGeneric, ErrorCode(close_new));
+  EXPECT_EQ(kNotOwnedClose,
+            *close_new.FindStringByDottedPath("error.message"));
+  EXPECT_TRUE(host_.channels.empty());
+  EXPECT_TRUE(host_.closed_tabs.empty());
+
+  const uint64_t later = host_.registry().ReservePopupSequence();
+  host_.AddTab(8, "https://h.example/");
+  EXPECT_EQ("thread-1",
+            host_.registry().ClaimPopup(1, 8, "T8", "T1", later));
+  base::DictValue admitted =
+      Call(R"({"id":6,"method":"Target.getTargets"})");
+  EXPECT_EQ((std::set<std::string>{"T1", "T8"}), ListedTargetIds(admitted));
+  const std::string* admitted_opener = ListedOpenerId(admitted, "T8");
+  ASSERT_TRUE(admitted_opener);
+  EXPECT_EQ("T1", *admitted_opener);
+  EXPECT_EQ(nullptr, ListedOpenerId(admitted, "T1"));
+  EXPECT_FALSE(AttachTo("T8").empty());
 }
 
 // A viewer does not get the lane's cookie methods or its closed-tab log.

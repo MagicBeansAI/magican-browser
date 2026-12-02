@@ -419,17 +419,22 @@ class AutomationSession : public TabChannelClient, public LaneTraceSink {
   // A scoped lane drives only tabs it still owns: a tab handed to the user
   // by Magican.closeLane or dropped from the lane is detached (spec O5, O10).
   bool LaneStillOwns(const Attachment& attachment) const;
-  // A viewer sees only its target and popups opened while it is up.
-  // Every other connection may see any tab the later checks allow.
+  // A viewer sees its target and popups opened from it while it is up,
+  // while each opener still has the DevTools id from that opening. A
+  // contents replacement drops the edges under that opener. A navigation
+  // that keeps the contents keeps the id and those popups. Every other
+  // connection may see any tab the later checks allow.
   bool MaySeeTab(TabKey tab) const;
 
   Attachment* FindAttachmentByChannel(TabChannel* channel);
   // Returns the attachment a sessionId belongs to, main or child.
   Attachment* FindAttachmentBySession(const std::string& session_id);
 
+  // `opener_id` is set on a viewer's admitted popup. Other rows omit it.
   base::DictValue TargetInfo(const TabTarget& target,
                              bool attached,
-                             bool attachable = true) const;
+                             bool attachable = true,
+                             const std::string* opener_id = nullptr) const;
 
   void SendResult(int id,
                   base::DictValue result,

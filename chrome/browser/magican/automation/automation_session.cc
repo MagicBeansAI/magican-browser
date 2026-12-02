@@ -888,8 +888,21 @@ void AutomationSession::GetTargets(int id) {
     if (!MaySeeTab(target.tab)) {
       continue;
     }
-    infos.Append(
-        TargetInfo(target, /*attached=*/false, /*attachable=*/true));
+    // The sign-in viewer follows an admitted popup by this opener link.
+    // The browser has already checked the ancestry. Other clients omit it.
+    const std::string* opener_field = nullptr;
+    std::string opener_id;
+    if (viewer_root_ && target.tab != *viewer_root_) {
+      if (std::optional<TabKey> opener =
+              host_->registry().PopupOpener(target.tab)) {
+        if (std::optional<std::string> id = host_->TargetIdFor(*opener)) {
+          opener_id = std::move(*id);
+          opener_field = &opener_id;
+        }
+      }
+    }
+    infos.Append(TargetInfo(target, /*attached=*/false, /*attachable=*/true,
+                            opener_field));
   }
   // An owned tab TargetFor hid (chrome://, file:, the other non-web
   // schemes) is still open. A scoped list says so. An unscoped list does
@@ -2284,18 +2297,48 @@ bool AutomationSession::MaySeeTab(TabKey tab) const {
   }
   // The granted DevTools id, not the tab handle. A contents swap keeps the
   // handle and replaces the id, and this viewer must not follow it.
-  const std::optional<std::string> root_id = host_->TargetIdFor(*viewer_root_);
+  const std::optional<std::string> root_id =
+      host_->TargetIdFor(*viewer_root_);
   if (!root_id || *root_id != viewer_target_id_) {
     return false;
   }
   if (tab == *viewer_root_) {
     return true;
   }
-  if (!host_->registry().OpenedFrom(*viewer_root_, tab, viewer_after_)) {
-    return false;
+  // Each hop carries the popup's id and the opener's id from the opening.
+  // An intermediate whose contents were replaced keeps its old id, so a
+  // popup that replacement opens is not this viewer's.
+  constexpr int kMaxPopupEdges = 8;
+  TabKey current = tab;
+  const LaneRegistry& registry = host_->registry();
+  for (int hop = 0; hop < kMaxPopupEdges; ++hop) {
+    const std::optional<TabKey> opener = registry.PopupOpener(current);
+    const std::optional<uint64_t> sequence =
+        registry.PopupClaimSequence(current);
+    if (!opener || !sequence || *sequence <= viewer_after_) {
+      return false;
+    }
+    const std::optional<std::string> seen = host_->TargetIdFor(current);
+    const std::optional<std::string> opener_seen =
+        host_->TargetIdFor(*opener);
+    if (!seen || !opener_seen ||
+        !registry.PopupTargetMatches(current, *seen) ||
+        !registry.PopupOpenerMatches(current, *opener_seen)) {
+      return false;
+    }
+    if (*opener != *viewer_root_) {
+      if (!registry.PopupTargetMatches(*opener, *opener_seen)) {
+        return false;
+      }
+      current = *opener;
+      continue;
+    }
+    if (*opener_seen != viewer_target_id_) {
+      return false;
+    }
+    return true;
   }
-  const std::optional<std::string> current = host_->TargetIdFor(tab);
-  return current && host_->registry().PopupTargetMatches(tab, *current);
+  return false;
 }
 
 AutomationSession::Attachment* AutomationSession::FindAttachmentByChannel(
@@ -2322,11 +2365,13 @@ AutomationSession::Attachment* AutomationSession::FindAttachmentBySession(
   return it == attachments_.end() ? nullptr : it->second.get();
 }
 
-base::DictValue AutomationSession::TargetInfo(const TabTarget& target,
-                                              bool attached,
-                                              bool attachable) const {
+base::DictValue AutomationSession::TargetInfo(
+    const TabTarget& target,
+    bool attached,
+    bool attachable,
+    const std::string* opener_id) const {
   // F1, cdp_proxy.rs:2782-2801. windowId and automationSessionId stay
-  // internal.
+  // internal. openerId is the viewer's admitted opener, and only then.
   base::DictValue info;
   info.Set("targetId", target.target_id);
   info.Set("type", "page");
@@ -2335,6 +2380,9 @@ base::DictValue AutomationSession::TargetInfo(const TabTarget& target,
   info.Set("attached", attached);
   info.Set("attachable", attachable);
   info.Set("canAccessOpener", false);
+  if (opener_id && !opener_id->empty()) {
+    info.Set("openerId", *opener_id);
+  }
   info.Set("browserContextId", "default");
   return info;
 }
