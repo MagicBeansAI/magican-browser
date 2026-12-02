@@ -118,6 +118,7 @@ source_set("unit_tests") {
     ":tray",
     "//base",
     "//base/test:test_support",
+    "//chrome/common:magican_ui_origin",
     "//testing/gmock",
     "//testing/gtest",
     "//ui/gfx:test_support",
