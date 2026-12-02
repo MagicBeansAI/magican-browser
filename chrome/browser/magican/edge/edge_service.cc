@@ -9,6 +9,7 @@
 #include <utility>
 
 #include "base/functional/bind.h"
+#include "base/functional/callback_helpers.h"
 #include "base/json/json_reader.h"
 #include "base/logging.h"
 #include "base/strings/strcat.h"
@@ -16,6 +17,9 @@
 #include "base/task/thread_pool.h"
 #include "base/uuid.h"
 #include "chrome/browser/profiles/profile.h"
+#include "chrome/common/pref_names.h"
+#include "components/prefs/pref_service.h"
+#include "components/prefs/scoped_user_pref_update.h"
 #include "components/version_info/version_info.h"
 #include "content/public/browser/storage_partition.h"
 #include "net/http/http_util.h"
@@ -62,10 +66,20 @@ int64_t UnixMillis() {
 EdgeService::EdgeService(
     EdgeCredentialReader& credentials,
     network::NetworkContextGetter context,
-    scoped_refptr<network::SharedURLLoaderFactory> host_factory)
+    scoped_refptr<network::SharedURLLoaderFactory> host_factory,
+    PrefService* prefs,
+    std::unique_ptr<EdgeBrowserControl::Environment> browser_environment)
     : credentials_(credentials),
       context_(std::move(context)),
-      host_factory_(std::move(host_factory)) {}
+      host_factory_(std::move(host_factory)),
+      prefs_(prefs) {
+  if (browser_environment) {
+    browser_control_ = std::make_unique<EdgeBrowserControl>(
+        std::move(browser_environment),
+        base::BindRepeating(&EdgeService::SyncBrowserControl,
+                            weak_factory_.GetWeakPtr()));
+  }
+}
 
 EdgeService::~EdgeService() = default;
 
@@ -230,7 +244,7 @@ void EdgeService::OnConnected() {
   Send(EncodeHello(profile_->device_id, profile_->workspace,
                    version_info::GetVersionNumber(),
                    base::Uuid::GenerateRandomV4().AsLowercaseString(),
-                   capabilities_));
+                   CapabilitiesForAdvertisement()));
 }
 
 void EdgeService::OnMessage(std::vector<uint8_t> frame) {
@@ -260,12 +274,37 @@ void EdgeService::OnMessage(std::vector<uint8_t> frame) {
               service->Send(EncodeHeartbeat(*service->session_, UnixMillis()));
             },
             base::Unretained(this)));
+    if (browser_control_) {
+      // The private control endpoint opens with the paired session.
+      browser_control_->Activate(base::Milliseconds(session_->lease_ms),
+                                 session_->server_time_ms - UnixMillis());
+    }
   } else if (auto* invoke = std::get_if<Invocation>(&*message)) {
     OnInvoke(std::move(*invoke));
+  } else if (const auto* execution =
+                 std::get_if<ExecutionCancellation>(&*message)) {
+    // Bound to this connection, workspace and device; anything else is a
+    // protocol violation.
+    if (execution->session_id != session_->id ||
+        execution->session_generation != session_->generation ||
+        execution->workspace_id != profile_->workspace ||
+        execution->device_id != profile_->device_id) {
+      Disconnect();
+      return;
+    }
+    if (browser_control_) {
+      browser_control_->CancelExecution(
+          configuration_->origin.spec(), execution->workspace_id,
+          execution->device_id, execution->execution_id,
+          execution->execution_epoch);
+    }
   } else {
     const auto& cancel = std::get<Cancellation>(*message);
     if (cancel.session_id == session_->id &&
         cancel.session_generation == session_->generation) {
+      // A cancelled call fails alone (C1, 2 Dec 19:50): erasing it drops
+      // its late reply, and for a browser call detaches its session. The
+      // lane stays.
       calls_.erase(cancel.request_id);
     } else {
       Disconnect();
@@ -273,11 +312,49 @@ void EdgeService::OnMessage(std::vector<uint8_t> frame) {
   }
 }
 
+bool EdgeService::IsRemoteBrowserControlAllowed() const {
+  if (!prefs_ || !configuration_ || !profile_) {
+    return false;
+  }
+  const auto* server = prefs_->GetDict(prefs::kMagicanEdgeBrowserControl)
+                           .FindDict(configuration_->origin.spec());
+  const auto* workspace =
+      server ? server->FindDict(profile_->workspace) : nullptr;
+  return !workspace || workspace->FindBool(profile_->device_id).value_or(true);
+}
+
+bool EdgeService::SetRemoteBrowserControlAllowed(
+    std::string_view expected_workspace,
+    std::string_view expected_device,
+    bool allowed) {
+  if (!prefs_ || !ownership_ || !configuration_ || !profile_ ||
+      profile_->workspace != expected_workspace ||
+      profile_->device_id != expected_device) {
+    return false;
+  }
+  if (IsRemoteBrowserControlAllowed() == allowed) {
+    return true;
+  }
+  {
+    ScopedDictPrefUpdate update(prefs_, prefs::kMagicanEdgeBrowserControl);
+    update->EnsureDict(configuration_->origin.spec())
+        ->EnsureDict(profile_->workspace)
+        ->Set(profile_->device_id, allowed);
+  }
+  UpdateBrowserControlPolicy();
+  return true;
+}
+
 void EdgeService::OnInvoke(Invocation invocation) {
   if (invocation.session_id != session_->id ||
       invocation.session_generation != session_->generation ||
       calls_.contains(invocation.request_id)) {
     Disconnect();
+    return;
+  }
+  if (invocation.capability == kBrowserControl &&
+      !IsRemoteBrowserControlAllowed()) {
+    Send(EncodeResult(invocation, std::nullopt, "host_capability_unavailable"));
     return;
   }
   const auto capability = std::ranges::find(
@@ -288,6 +365,12 @@ void EdgeService::OnInvoke(Invocation invocation) {
     Send(EncodeResult(invocation, std::nullopt, "host_capability_unavailable"));
     return;
   }
+  if (std::ranges::any_of(calls_, [&invocation](const auto& entry) {
+        return IsSameInFlightOperation(entry.second.invocation, invocation);
+      })) {
+    Send(EncodeResult(invocation, std::nullopt, "host_operation_in_flight"));
+    return;
+  }
   if (calls_.size() >= static_cast<size_t>(session_->max_in_flight) ||
       std::ranges::count_if(calls_, [&](const auto& entry) {
         return entry.second.invocation.capability == invocation.capability;
@@ -296,13 +379,31 @@ void EdgeService::OnInvoke(Invocation invocation) {
     return;
   }
   std::string request_id = invocation.request_id;
+  if (invocation.capability == kBrowserControl) {
+    if (!browser_control_) {
+      Send(EncodeResult(invocation, std::nullopt,
+                        "host_capability_unavailable"));
+      return;
+    }
+    auto& call = calls_
+                     .emplace(request_id, Call{std::move(invocation), nullptr,
+                                               nullptr})
+                     .first->second;
+    // Answers later, never inside Start, so the call is in calls_ first.
+    call.browser = browser_control_->Start(
+        configuration_->origin.spec(), call.invocation,
+        base::BindOnce(&EdgeService::OnHostReply, weak_factory_.GetWeakPtr(),
+                       std::move(request_id)));
+    return;
+  }
   auto request = std::make_unique<HostRequest>(
       host_factory_, base::BindOnce(&EdgeService::OnHostReply,
                                     weak_factory_.GetWeakPtr(), request_id));
-  auto& call = calls_
-                   .emplace(std::move(request_id),
-                            Call{std::move(invocation), std::move(request)})
-                   .first->second;
+  auto& call =
+      calls_
+          .emplace(std::move(request_id),
+                   Call{std::move(invocation), std::move(request), nullptr})
+          .first->second;
   call.request->Start(configuration_->runtime_root, call.invocation);
 }
 
@@ -313,8 +414,12 @@ void EdgeService::OnHostReply(std::string request_id,
   if (it == calls_.end()) {
     return;
   }
-  auto message =
-      EncodeResult(it->second.invocation, std::move(payload), error_code);
+  // A host callback can arrive after its timer deadline. Do not publish its
+  // data after the corresponding execution grant has expired.
+  const bool late = UnixMillis() >= it->second.invocation.deadline_ms;
+  auto message = EncodeResult(it->second.invocation,
+                              late ? std::nullopt : std::move(payload),
+                              late ? kDeadlineExceeded : error_code);
   calls_.erase(it);
   Send(std::move(message));
 }
@@ -345,11 +450,83 @@ void EdgeService::UpdateCapabilities() {
                                        2 * 1024 * 1024,
                                        2});
   }
+  if (BrowserControlReady()) {
+    capabilities_.push_back(
+        EdgeBrowserControl::Descriptor(capability_generation_));
+  }
   calls_.clear();
+  if (browser_control_) {
+    // Every lane belongs to the old capability generation.
+    browser_control_->TearDownAll();
+  }
+  PublishCapabilities();
+}
+
+void EdgeService::UpdateBrowserControlPolicy() {
+  std::erase_if(calls_, [](const auto& entry) {
+    return entry.second.invocation.capability == kBrowserControl;
+  });
+  if (browser_control_) {
+    // Turned off, or a new generation: no lane outlives the old grants.
+    browser_control_->TearDownAll();
+  }
+  const auto browser_control =
+      std::ranges::find(capabilities_, kBrowserControl, &Capability::name);
+  if (browser_control == capabilities_.end()) {
+    return;
+  }
+  // Re-enabling control must not make an old browser grant valid again.
+  // Other capability generations and their outstanding calls remain valid.
+  browser_control->generation = ++capability_generation_;
+  PublishCapabilities();
+}
+
+bool EdgeService::BrowserControlReady() const {
+  return browser_control_ && session_ &&
+         EdgeBrowserControl::RunEndFencePresent() &&
+         browser_control_->IsReady();
+}
+
+void EdgeService::SyncBrowserControl() {
+  const bool ready = BrowserControlReady();
+  const auto present =
+      std::ranges::find(capabilities_, kBrowserControl, &Capability::name);
+  if (ready == (present != capabilities_.end())) {
+    return;
+  }
+  if (ready) {
+    // A fresh generation: no grant from an earlier advertisement is valid.
+    capabilities_.push_back(
+        EdgeBrowserControl::Descriptor(++capability_generation_));
+  } else {
+    // Withdrawn when a dependency is lost. Calls and lanes go with it.
+    capabilities_.erase(present);
+    std::erase_if(calls_, [](const auto& entry) {
+      return entry.second.invocation.capability == kBrowserControl;
+    });
+    if (browser_control_) {
+      browser_control_->TearDownAll();
+    }
+  }
+  PublishCapabilities();
+}
+
+std::vector<Capability> EdgeService::CapabilitiesForAdvertisement() const {
+  auto advertised = capabilities_;
+  if (!IsRemoteBrowserControlAllowed()) {
+    std::erase_if(advertised, [](const Capability& capability) {
+      return capability.name == kBrowserControl;
+    });
+  }
+  return advertised;
+}
+
+void EdgeService::PublishCapabilities() {
   if (session_) {
-    Send(EncodeCapabilityUpdate(*session_, capabilities_));
+    Send(EncodeCapabilityUpdate(*session_, CapabilitiesForAdvertisement()));
   } else if (socket_) {
-    // A hello already queued may name the old manifest.
+    // A hello already queued may name the old manifest. A socket awaiting
+    // hello cannot have admitted any calls.
     ResetConnection();
     Connect();
   }
@@ -385,6 +562,16 @@ void EdgeService::ResetConnection() {
   handshake_timeout_.Stop();
   heartbeat_.Stop();
   calls_.clear();
+  if (browser_control_) {
+    // Disconnect, reconnect, or another engine, workspace or device: every
+    // lane ends, and fresh authority is needed after reconnect. The next
+    // hello does not offer browser.control; it comes back with a new
+    // generation once the next session's control endpoint is ready.
+    browser_control_->Deactivate();
+    std::erase_if(capabilities_, [](const Capability& capability) {
+      return capability.name == kBrowserControl;
+    });
+  }
   session_.reset();
   socket_.reset();
   closing_ = false;
@@ -440,7 +627,8 @@ std::unique_ptr<EdgeService> CreateEdgeServiceForProfile(
           },
           base::Unretained(&profile)),
       profile.GetDefaultStoragePartition()
-          ->GetURLLoaderFactoryForBrowserProcess());
+          ->GetURLLoaderFactoryForBrowserProcess(),
+      profile.GetPrefs(), CreateBrowserControlEnvironment(profile));
 }
 
 }  // namespace magican::edge

@@ -26,6 +26,7 @@
 #include "chrome/browser/magican/automation/closed_tab_log.h"
 #include "chrome/browser/magican/automation/cookie_scope.h"
 #include "chrome/browser/magican/automation/lane_registry.h"
+#include "chrome/browser/magican/automation/method_policy.h"
 #include "chrome/browser/magican/automation/surface_title.h"
 #include "chrome/browser/magican/automation/world_guard.h"
 
@@ -229,6 +230,11 @@ class AutomationSession : public TabChannelClient, public LaneTraceSink {
   // read still go out while the connection drains, but the client is gone:
   // it is no longer a recipient of control events (contract v1 §9.3).
   void OnClientReadEnded();
+  // The connection is going away while the browser runs (read error, write
+  // failure, or the end of the drain after EOF); not called at server
+  // shutdown. The Edge worker's private control connection then ends every
+  // Edge lane it still holds, as an orderly teardown would (Gap 5, X3 r1 I5).
+  void OnConnectionLost();
   const std::optional<std::string>& lane() const { return lane_; }
   // A fill or a viewer. A revoke or a scoped closeLane ends it for good.
   bool delegated() const { return fill_ || viewer_root_.has_value(); }
@@ -325,6 +331,17 @@ class AutomationSession : public TabChannelClient, public LaneTraceSink {
   };
 
   void HandleHello(int id, const base::DictValue& params);
+  // Gap 5: on a control connection, whether `action` with `params` may run.
+  // Magician's control connection never manages an Edge lane; the Edge
+  // worker's private control connection manages only the Edge lanes it
+  // granted, and has no other control method.
+  bool ControlMayAct(BrowserLevelAction action,
+                     const base::DictValue& params) const;
+  // For the Edge control connection whose client is gone: a control
+  // closeLane (keepTabs false: close what the lane opened, end the run, and
+  // with Gap 2 cut its scoped sessions), then revokeLane, for each lane it
+  // still holds. Replies go nowhere.
+  void EndEdgeLanes();
   void HandleBrowserLevel(int id,
                           const std::string& method,
                           const base::DictValue& params);
@@ -501,6 +518,11 @@ class AutomationSession : public TabChannelClient, public LaneTraceSink {
   // The lane's grant generation at hello. Revoke moves it, so a later grant
   // does not revive this connection.
   uint64_t delegated_generation_ = 0;
+  // Gap 5: the Edge worker's private control connection (a control_only_
+  // connection with InternalRole::kEdgeControl), and the Edge lanes it
+  // granted and has not revoked. They are revoked when it goes away.
+  bool edge_control_ = false;
+  std::set<std::string> edge_lanes_;
   // Set once Magican.observeLane made this connection the lane's observer:
   // it then only receives trace frames (contract v1 §4.8).
   std::optional<std::string> observed_lane_;

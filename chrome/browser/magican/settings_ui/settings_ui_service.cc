@@ -69,6 +69,7 @@ enum class Command {
   kEnrollEdgeClient,
   kRevokeEdgeClient,
   kRetryEdgeClient,
+  kSetEdgeBrowserControl,
   kOnboardingProgressGet,
   kOnboardingProgressPatch,
   kDesktopConversationGet,
@@ -89,6 +90,7 @@ std::optional<Command> ParseCommand(std::string_view command) {
       {"enrollEdgeClient", Command::kEnrollEdgeClient},
       {"revokeEdgeClient", Command::kRevokeEdgeClient},
       {"retryEdgeClient", Command::kRetryEdgeClient},
+      {"setEdgeBrowserControl", Command::kSetEdgeBrowserControl},
       {"onboardingProgressGet", Command::kOnboardingProgressGet},
       {"onboardingProgressPatch", Command::kOnboardingProgressPatch},
       {"desktopConversationGet", Command::kDesktopConversationGet},
@@ -162,6 +164,9 @@ base::DictValue DecodeServiceReply(std::string_view json) {
 bool ValidArgs(Command command, const base::DictValue& args) {
   if (LocalCommand(command)) {
     return args.FindDict("key") != nullptr;
+  }
+  if (command == Command::kSetEdgeBrowserControl) {
+    return args.size() == 1 && args.FindBool("allowed").has_value();
   }
   if (command == Command::kSettingsSet) {
     const auto* document = args.FindString("document");
@@ -647,12 +652,16 @@ void ReplyEdgeStatusIfCurrent(content::WeakDocumentPtr document,
 bool IsEdgeAction(Command command) {
   return command == Command::kEnrollEdgeClient ||
          command == Command::kRevokeEdgeClient ||
-         command == Command::kRetryEdgeClient;
+         command == Command::kRetryEdgeClient ||
+         command == Command::kSetEdgeBrowserControl;
 }
 
 base::DictValue RunEdgeAction(content::RenderFrameHost& frame,
                               Command command,
-                              const GURL& origin) {
+                              const GURL& origin,
+                              const std::string& expected_workspace,
+                              const std::string& expected_device,
+                              std::optional<bool> allowed) {
   auto& profile = *Profile::FromBrowserContext(frame.GetBrowserContext());
   auto* service = edge::GetEdgeSettingsService(profile);
   const auto status =
@@ -660,6 +669,14 @@ base::DictValue RunEdgeAction(content::RenderFrameHost& frame,
   if (!status.owner || status.origin != origin || status.working ||
       status.confirmation_pending) {
     return SettingsUiError("Edge is unavailable or busy in Magican Browser");
+  }
+  if (command == Command::kSetEdgeBrowserControl) {
+    if (!allowed || !status.enrolled ||
+        !service->SetRemoteBrowserControlAllowed(expected_workspace,
+                                                 expected_device, *allowed)) {
+      return SettingsUiError("The selected Edge pairing changed");
+    }
+    return base::DictValue().Set("ok", true);
   }
   if (command == Command::kEnrollEdgeClient) {
     const auto devices = service->GetEnrollmentSettingsUrl();
@@ -683,6 +700,9 @@ base::DictValue RunEdgeAction(content::RenderFrameHost& frame,
 void FinishEdgeAction(content::WeakDocumentPtr document,
                       Command command,
                       GURL origin,
+                      std::string expected_workspace,
+                      std::string expected_device,
+                      std::optional<bool> allowed,
                       SettingsReply reply,
                       bool engine_current) {
   auto* frame = document.AsRenderFrameHostIfValid();
@@ -692,7 +712,9 @@ void FinishEdgeAction(content::WeakDocumentPtr document,
     Finish(false, std::move(reply), SettingsUiError(kRemoteUnavailable));
     return;
   }
-  Finish(false, std::move(reply), RunEdgeAction(*frame, command, origin));
+  Finish(false, std::move(reply),
+         RunEdgeAction(*frame, command, origin, expected_workspace,
+                       expected_device, allowed));
 }
 
 }  // namespace
@@ -864,7 +886,8 @@ void RunSettingsUiCommand(content::RenderFrameHost& frame,
                 },
                 edge_state.origin, caller_origin, browser_edge_origin),
             base::BindOnce(&FinishEdgeAction, frame.GetWeakDocumentPtr(),
-                           *command, edge_state.origin,
+                           *command, edge_state.origin, edge_state.workspace,
+                           edge_state.device_id, args.FindBool("allowed"),
                            std::move(replies.first)))) {
       Finish(false, std::move(replies.second), SettingsUiError(kUnavailable));
     }

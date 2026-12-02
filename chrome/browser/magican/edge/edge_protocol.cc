@@ -54,16 +54,19 @@ std::optional<Session> DecodeSession(const base::DictValue& body) {
   auto lease = PositiveInteger(body, "lease_duration_ms");
   auto heartbeat = PositiveInteger(body, "heartbeat_interval_ms");
   auto max_in_flight = PositiveInteger(body, "max_in_flight_calls");
+  auto server_time = PositiveInteger(body, "server_time_ms");
   if (body.size() != 7 || !id || !generation || version != kProtocolVersion ||
       !lease || *lease < kMinLeaseMs || *lease > kMaxLeaseMs || !heartbeat ||
       *heartbeat > *lease / 2 || !max_in_flight ||
-      *max_in_flight > kMaxInFlight ||
-      !PositiveInteger(body, "server_time_ms")) {
+      *max_in_flight > kMaxInFlight || !server_time) {
     return std::nullopt;
   }
-  return Session{*id, static_cast<uint64_t>(*generation),
-                 static_cast<int>(*heartbeat), static_cast<int>(*lease),
-                 static_cast<int>(*max_in_flight)};
+  return Session{*id,
+                 static_cast<uint64_t>(*generation),
+                 static_cast<int>(*heartbeat),
+                 static_cast<int>(*lease),
+                 static_cast<int>(*max_in_flight),
+                 *server_time};
 }
 
 std::optional<Invocation> DecodeInvocation(base::DictValue& body,
@@ -71,13 +74,14 @@ std::optional<Invocation> DecodeInvocation(base::DictValue& body,
   const std::string* session = Identifier(body, "session_id");
   auto session_generation = PositiveInteger(body, "session_generation");
   const std::string* request = Identifier(body, "request_id");
+  const std::string* idempotency_key = Identifier(body, "idempotency_key");
   const std::string* capability = Identifier(body, "capability");
   const std::string* operation = Identifier(body, "operation");
   auto deadline = PositiveInteger(body, "deadline_at_ms");
   const base::DictValue* grant = body.FindDict("grant");
   const base::Value* payload = body.Find("payload");
   if (body.size() != 9 || !session || !session_generation || !request ||
-      !Identifier(body, "idempotency_key") || !capability ||
+      !idempotency_key || !capability ||
       !IsOperationToken(*capability) || !operation ||
       !IsOperationToken(*operation) || !deadline || *deadline <= now_ms ||
       !grant || grant->size() != 12 || !payload) {
@@ -88,13 +92,14 @@ std::optional<Invocation> DecodeInvocation(base::DictValue& body,
   const std::string* granted_capability = Identifier(*grant, "capability");
   const std::string* granted_operation = Identifier(*grant, "operation");
   auto generation = PositiveInteger(*grant, "capability_generation");
+  const std::string* execution_id = Identifier(*grant, "execution_id");
+  auto execution_epoch = PositiveInteger(*grant, "execution_epoch");
   auto issued_at = PositiveInteger(*grant, "issued_at_ms");
   auto expires_at = PositiveInteger(*grant, "expires_at_ms");
   auto request_limit = PositiveInteger(*grant, "max_request_bytes");
   auto response_limit = PositiveInteger(*grant, "max_response_bytes");
-  if (!Identifier(*grant, "grant_id") || !Identifier(*grant, "execution_id") ||
-      !PositiveInteger(*grant, "execution_epoch") || !workspace || !device ||
-      !generation || !granted_capability ||
+  if (!Identifier(*grant, "grant_id") || !execution_id || !execution_epoch ||
+      !workspace || !device || !generation || !granted_capability ||
       *capability != *granted_capability || !granted_operation ||
       *operation != *granted_operation || !issued_at || !expires_at ||
       *expires_at <= *issued_at || *deadline > *expires_at || !request_limit ||
@@ -111,12 +116,16 @@ std::optional<Invocation> DecodeInvocation(base::DictValue& body,
   return Invocation{*session,
                     static_cast<uint64_t>(*session_generation),
                     *request,
+                    *idempotency_key,
                     *capability,
                     *operation,
                     *workspace,
                     *device,
                     static_cast<uint64_t>(*generation),
+                    *execution_id,
+                    static_cast<uint64_t>(*execution_epoch),
                     *deadline,
+                    *expires_at,
                     static_cast<size_t>(*request_limit),
                     static_cast<size_t>(*response_limit),
                     payload->Clone()};
@@ -135,13 +144,31 @@ std::optional<Cancellation> DecodeCancellation(const base::DictValue& body) {
   return Cancellation{*session, static_cast<uint64_t>(*generation), *request};
 }
 
+std::optional<ExecutionCancellation> DecodeExecutionCancellation(
+    const base::DictValue& body) {
+  const std::string* session = Identifier(body, "session_id");
+  auto generation = PositiveInteger(body, "session_generation");
+  const std::string* workspace = Identifier(body, "workspace_id");
+  const std::string* device = Identifier(body, "device_id");
+  const std::string* execution = Identifier(body, "execution_id");
+  auto epoch = PositiveInteger(body, "execution_epoch");
+  if (body.size() != 6 || !session || !generation || !workspace || !device ||
+      !execution || !epoch) {
+    return std::nullopt;
+  }
+  return ExecutionCancellation{*session,   static_cast<uint64_t>(*generation),
+                               *workspace, *device,
+                               *execution, static_cast<uint64_t>(*epoch)};
+}
+
 base::ListValue EncodeCapabilities(
     const std::vector<Capability>& capabilities) {
   base::ListValue list;
   for (const auto& capability : capabilities) {
-    // TODO: Edge browser automation requires the Phase 1 cutover and reserve
-    // security review. Phase 2 ships only these two host capabilities.
-    if (capability.name != kCua && capability.name != kMessages) {
+    // Only the browser's own capabilities. Desktop's legacy browser.cdp is
+    // never advertised from here.
+    if (capability.name != kCua && capability.name != kMessages &&
+        capability.name != kBrowserControl) {
       continue;
     }
     base::ListValue operations;
@@ -196,6 +223,9 @@ std::optional<ServerMessage> DecodeServerMessage(std::string_view json,
   if (*type == "cancel") {
     return DecodeCancellation(*body);
   }
+  if (*type == "execution_cancel") {
+    return DecodeExecutionCancellation(*body);
+  }
   return std::nullopt;
 }
 
@@ -212,7 +242,9 @@ bool CanDispatch(const Invocation& invocation,
                  std::string_view device_id,
                  std::string_view workspace_id,
                  const Capability& capability) {
-  return (capability.name == kCua || capability.name == kMessages) &&
+  return (capability.name == kCua || capability.name == kMessages ||
+          capability.name == kBrowserControl) &&
+         !invocation.execution_id.empty() && invocation.execution_epoch > 0 &&
          invocation.session_id == session.id &&
          invocation.session_generation == session.generation &&
          invocation.device_id == device_id &&
@@ -223,6 +255,19 @@ bool CanDispatch(const Invocation& invocation,
          invocation.max_response_bytes <= capability.max_response_bytes &&
          std::ranges::find(capability.operations, invocation.operation) !=
              capability.operations.end();
+}
+
+bool IsSameInFlightOperation(const Invocation& left, const Invocation& right) {
+  return left.session_id == right.session_id &&
+         left.session_generation == right.session_generation &&
+         left.device_id == right.device_id &&
+         left.workspace_id == right.workspace_id &&
+         left.execution_id == right.execution_id &&
+         left.execution_epoch == right.execution_epoch &&
+         left.capability == right.capability &&
+         left.capability_generation == right.capability_generation &&
+         left.operation == right.operation &&
+         left.idempotency_key == right.idempotency_key;
 }
 
 std::string EncodeHello(std::string_view device_id,

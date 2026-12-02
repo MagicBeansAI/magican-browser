@@ -14,16 +14,19 @@
 
 #include "base/files/file_path.h"
 #include "base/files/scoped_file.h"
+#include "base/memory/raw_ptr.h"
 #include "base/memory/raw_ref.h"
 #include "base/memory/ref_counted.h"
 #include "base/memory/weak_ptr.h"
 #include "base/time/time.h"
 #include "base/timer/timer.h"
+#include "chrome/browser/magican/edge/edge_browser_control.h"
 #include "chrome/browser/magican/edge/edge_enrollment.h"
 #include "chrome/browser/magican/edge/edge_host.h"
 #include "chrome/browser/magican/edge/edge_protocol.h"
 #include "components/streaming_client/streaming_websocket_client.h"
 
+class PrefService;
 class Profile;
 
 namespace network {
@@ -77,17 +80,28 @@ struct EdgeConfiguration {
 class EdgeService final
     : private streaming_client::StreamingWebSocketClient::Delegate {
  public:
+  // Without `browser_environment` the service never offers browser.control.
   EdgeService(EdgeCredentialReader& credentials,
               network::NetworkContextGetter context,
-              scoped_refptr<network::SharedURLLoaderFactory> host_factory);
+              scoped_refptr<network::SharedURLLoaderFactory> host_factory,
+              PrefService* prefs = nullptr,
+              std::unique_ptr<EdgeBrowserControl::Environment>
+                  browser_environment = nullptr);
   ~EdgeService() override;
 
   void Configure(std::optional<EdgeConfiguration> configuration);
+  bool IsRemoteBrowserControlAllowed() const;
+  bool SetRemoteBrowserControlAllowed(std::string_view expected_workspace,
+                                      std::string_view expected_device,
+                                      bool allowed);
 
   struct Status {
     GURL origin;
     bool owner = false;
     bool enrolled = false;
+    std::string workspace;
+    std::string device_id;
+    bool remote_browser_control_allowed = false;
     bool connected = false;
     bool confirmation_pending = false;
     bool working = false;
@@ -103,6 +117,8 @@ class EdgeService final
   GURL GetEnrollmentSettingsUrl() const;
 
  private:
+  friend struct EdgeServiceTestPeer;
+
   struct Profile {
     std::string device_id;
     std::string workspace;
@@ -113,6 +129,8 @@ class EdgeService final
   struct Call {
     Invocation invocation;
     std::unique_ptr<HostRequest> request;
+    // browser.control calls (Gap 5) go to the browser's own lanes instead.
+    std::unique_ptr<EdgeBrowserControl::CallHandle> browser;
   };
 
   static std::optional<Profile> ReadProfile(const GURL& origin,
@@ -147,6 +165,16 @@ class EdgeService final
   void OnClosed(uint64_t attempt);
   void ResetConnection();
   void UpdateCapabilities();
+  void UpdateBrowserControlPolicy();
+  // Gap 5 readiness: browser.control is in the manifest only while the
+  // paired session is up, the private control endpoint has said hello (so
+  // lanes can be granted and revoked), the automation host serves this
+  // profile, and Gap 2's fence is compiled in. Adds or withdraws it, with a
+  // fresh generation when it comes back, and publishes the change.
+  void SyncBrowserControl();
+  bool BrowserControlReady() const;
+  std::vector<Capability> CapabilitiesForAdvertisement() const;
+  void PublishCapabilities();
   void OnInvoke(Invocation invocation);
   void OnHostReply(std::string request_id,
                    std::optional<base::Value> payload,
@@ -168,6 +196,9 @@ class EdgeService final
   const raw_ref<EdgeCredentialReader> credentials_;
   const network::NetworkContextGetter context_;
   const scoped_refptr<network::SharedURLLoaderFactory> host_factory_;
+  const raw_ptr<PrefService> prefs_;
+  // Gap 5. Null without a browser environment.
+  std::unique_ptr<EdgeBrowserControl> browser_control_;
   std::optional<EdgeConfiguration> configuration_;
   std::optional<Profile> profile_;
   scoped_refptr<OwnershipLease> ownership_;

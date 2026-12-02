@@ -7,6 +7,10 @@ source_set("edge") {
   sources = [
     "edge_browser.cc",
     "edge_browser.h",
+    "edge_browser_control.cc",
+    "edge_browser_control.h",
+    "edge_cdp_tunnel.cc",
+    "edge_cdp_tunnel.h",
     "edge_enrollment.cc",
     "edge_enrollment.h",
     "edge_host.cc",
@@ -23,6 +27,10 @@ source_set("edge") {
   ]
   public_deps = [
     "//base",
+
+    # edge_browser_control.h: InternalRole and the private endpoint client.
+    "//chrome/browser/magican/automation:core",
+    "//chrome/browser/magican/automation:private_endpoint",
     "//components/streaming_client",
     "//content/public/browser",
     "//services/network/public/cpp",
@@ -30,12 +38,15 @@ source_set("edge") {
   ]
   deps = [
     "//chrome/browser/lifetime:termination_notification",
+    "//chrome/browser/magican/automation",
     "//chrome/browser/magican/credential",
     "//chrome/browser/magican/host",
     "//chrome/browser/magican/host:route_process",
     "//chrome/browser/magican/settings",
     "//chrome/browser/profiles:profile",
     "//chrome/browser/profiles:profile_manager",
+    "//chrome/common:constants",
+    "//components/prefs",
     "//components/version_info",
     "//content/public/common",
     "//net",
@@ -48,6 +59,8 @@ source_set("unit_tests") {
   assert(is_mac)
   testonly = true
   sources = [
+    "edge_browser_control_unittest.cc",
+    "edge_cdp_tunnel_unittest.cc",
     "edge_enrollment_unittest.cc",
     "edge_native_platform_unittest.cc",
     "edge_protocol_unittest.cc",
@@ -57,6 +70,8 @@ source_set("unit_tests") {
     ":edge",
     "//base",
     "//base/test:test_support",
+    "//chrome/common:constants",
+    "//components/prefs:test_support",
     "//testing/gtest",
     "//url",
   ]

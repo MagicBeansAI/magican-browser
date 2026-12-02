@@ -208,6 +208,7 @@ base::DictValue GetPublicEdgeStatus(Profile& profile) {
       .Set("browserSelected", browser_selected)
       .Set("owner", status.owner)
       .Set("enrolled", status.enrolled)
+      .Set("remoteBrowserControlAllowed", status.remote_browser_control_allowed)
       .Set("connected", status.connected)
       .Set("pending", status.confirmation_pending)
       .Set("working", status.working)

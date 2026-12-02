@@ -221,6 +221,19 @@ AutomationSession::~AutomationSession() {
   // An observer leaves its lane (contract v1 §4.8).
   host_->registry().observers().RemoveTraceSink(this);
   LeaveControlSessions();
+  // Gap 5: the Edge worker's control connection went away without revoking
+  // its lanes (the Edge service or the endpoint died first). Nobody else may
+  // manage them, so their authority ends with it: the lanes' scoped
+  // connections are cut on their next message, and their observers close.
+  // Tabs stay; the revoke's own rules apply (contract v1 §4.2).
+  if (edge_control_) {
+    for (const std::string& lane : edge_lanes_) {
+      host_->registry().RevokeLane(lane);
+      host_->registry().observers().EndTrace(lane, /*end_marker=*/false);
+      host_->EndLanePresentation(lane);
+    }
+    edge_lanes_.clear();
+  }
   // A scoped connection may disappear while an internal body reply is still
   // pending. Finish those frames without a body before dropping attachments.
   std::vector<std::pair<std::string, int>> pending_trace_bodies;
@@ -353,6 +366,31 @@ void AutomationSession::HandleHello(int id, const base::DictValue& params) {
     return;
   }
   const std::string* token = token_value ? &token_value->GetString() : nullptr;
+  // Gap 5: an Edge lane is spoken for only by the Edge worker's private
+  // scoped endpoint, and that endpoint speaks only for an Edge lane. The
+  // private control endpoint is lane-less. A public peer naming an Edge lane
+  // gets the same answer as a wrong token, so it learns nothing.
+  const bool edge_lane = lane && IsEdgeLane(*lane);
+  switch (peer_.internal_role) {
+    case InternalRole::kEdgeControl:
+      if (lane) {
+        refuse("this client needs no lane");
+        return;
+      }
+      break;
+    case InternalRole::kEdgeWorker:
+      if (!edge_lane) {
+        refuse("this client needs an Edge lane");
+        return;
+      }
+      break;
+    case InternalRole::kNone:
+      if (edge_lane) {
+        refuse("lane token missing, wrong or revoked");
+        return;
+      }
+      break;
+  }
   LaneRegistry& registry = host_->registry();
   bool control_only = false;
   bool fill = false;
@@ -428,6 +466,8 @@ void AutomationSession::HandleHello(int id, const base::DictValue& params) {
   client_ = *client;
   lane_ = std::move(lane);
   control_only_ = control_only;
+  edge_control_ =
+      control_only && peer_.internal_role == InternalRole::kEdgeControl;
   fill_ = fill;
   viewer_root_ = viewer_root;
   viewer_after_ = viewer_after;
@@ -448,10 +488,38 @@ void AutomationSession::HandleHello(int id, const base::DictValue& params) {
   result.Set("protocol", kProtocolVersion);
   result.Set("browser", host_->BrowserProduct());
   SendResult(id, std::move(result));
-  // A refused hello reply means the connection is already closing.
-  if (control_only_ && !transport_refused_) {
+  // A refused hello reply means the connection is already closing. The Edge
+  // worker's control connection is not Magician's: it receives no control
+  // events (contract v1 §5.1, §5.2) and does not count as Magician present.
+  if (control_only_ && !edge_control_ && !transport_refused_) {
     host_->OnControlSessionOpened(this);
     control_registered_ = true;
+  }
+}
+
+bool AutomationSession::ControlMayAct(BrowserLevelAction action,
+                                      const base::DictValue& params) const {
+  const std::string* lane = params.FindString("lane");
+  if (!edge_control_) {
+    // Magician's control connection never reaches an Edge lane: granting
+    // one would hand its token out of the browser (Gap 5).
+    return !lane || !IsEdgeLane(*lane);
+  }
+  switch (action) {
+    case BrowserLevelAction::kHello:
+    case BrowserLevelAction::kGetVersion:
+      return true;
+    case BrowserLevelAction::kGrantLane:
+      // A new Edge lane, or a repeat grant of one of its own. Never a lane
+      // another connection granted.
+      return lane && IsEdgeLane(*lane) &&
+             (edge_lanes_.contains(*lane) ||
+              !host_->registry().IsGranted(*lane));
+    case BrowserLevelAction::kCloseLane:
+    case BrowserLevelAction::kRevokeLane:
+      return lane && edge_lanes_.contains(*lane);
+    default:
+      return false;
   }
 }
 
@@ -459,6 +527,18 @@ void AutomationSession::HandleBrowserLevel(int id,
                                            const std::string& method,
                                            const base::DictValue& params) {
   const BrowserLevelAction action = ClassifyBrowserLevel(method);
+  if (control_only_ && !ControlMayAct(action, params)) {
+    // Fixed text: error messages never echo params (contract v1 §2).
+    SendError(id, kErrorMethodNotAllowed,
+              base::StrCat({"method not allowed on this connection: ",
+                            method}));
+    return;
+  }
+  if (edge_control_ && action == BrowserLevelAction::kGrantLane) {
+    // ControlMayAct checked the lane: an Edge lane this connection granted,
+    // or one nobody holds a grant for.
+    edge_lanes_.insert(*params.FindString("lane"));
+  }
   if (control_only_) {
     switch (action) {
       case BrowserLevelAction::kHello:
@@ -549,6 +629,10 @@ void AutomationSession::HandleBrowserLevel(int id,
       return;
     case BrowserLevelAction::kRevokeLane:
       RevokeLane(id, params);
+      if (edge_control_) {
+        // ControlMayAct checked that the lane is one of this connection's.
+        edge_lanes_.erase(*params.FindString("lane"));
+      }
       return;
     case BrowserLevelAction::kGrantUnscoped:
       GrantUnscoped(id);
@@ -1739,12 +1823,38 @@ void AutomationSession::ReplyControl(
 void AutomationSession::OnClientReadEnded() {
   client_gone_ = true;
   LeaveControlSessions();
+  // Everything the Edge worker sent before its EOF is handled by now, so
+  // lanes still held were not ended in order.
+  EndEdgeLanes();
+}
+
+void AutomationSession::OnConnectionLost() {
+  EndEdgeLanes();
+}
+
+void AutomationSession::EndEdgeLanes() {
+  if (!edge_control_ || edge_lanes_.empty()) {
+    return;
+  }
+  // The client is gone; what CloseLane and RevokeLane answer goes nowhere.
+  send_ = base::BindRepeating([](std::string) { return true; });
+  const std::set<std::string> lanes = std::move(edge_lanes_);
+  edge_lanes_.clear();
+  for (const std::string& lane : lanes) {
+    base::DictValue close;
+    close.Set("lane", lane);
+    close.Set("keepTabs", false);
+    CloseLane(next_internal_id_--, close);
+    base::DictValue revoke;
+    revoke.Set("lane", lane);
+    RevokeLane(next_internal_id_--, revoke);
+  }
 }
 
 bool AutomationSession::SendControlEvent(std::string_view method,
                                          const base::DictValue& params) {
   if (closing_ || destroying_ || client_gone_ || transport_refused_ ||
-      !hello_done_ || !control_only_) {
+      !hello_done_ || !control_only_ || edge_control_) {
     return false;
   }
   return SendEvent(method, params.Clone());

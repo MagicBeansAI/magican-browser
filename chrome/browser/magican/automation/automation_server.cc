@@ -515,6 +515,10 @@ class AutomationServer::Connection {
   }
 
   void OnClosed() {
+    // A lost connection while the browser runs: the Edge worker's control
+    // connection ends its lanes before it goes (Gap 5). Server shutdown
+    // destroys connections without this.
+    session_->OnConnectionLost();
     // Deletes `this`.
     server_->OnConnectionClosed(this);
   }
@@ -563,6 +567,39 @@ AutomationServer::~AutomationServer() {
   acceptor_.reset();
   connections_.clear();
   unlink(socket_path_.value().c_str());
+}
+
+base::ScopedFD AutomationServer::OpenPrivateEndpoint(InternalRole role) {
+  if (role == InternalRole::kNone) {
+    return base::ScopedFD();
+  }
+  int fds[2];
+  if (socketpair(AF_UNIX, SOCK_STREAM, 0, fds) != 0) {
+    PLOG(ERROR) << "magican automation: socketpair";
+    return base::ScopedFD();
+  }
+  base::ScopedFD server_end(fds[0]);
+  base::ScopedFD client_end(fds[1]);
+  for (const int fd : {server_end.get(), client_end.get()}) {
+    fcntl(fd, F_SETFD, FD_CLOEXEC);
+#if BUILDFLAG(IS_APPLE)
+    const int on = 1;
+    setsockopt(fd, SOL_SOCKET, SO_NOSIGPIPE, &on, sizeof(on));
+#endif
+  }
+  // As for an accepted socket: a client that stops reading cannot stall the
+  // writer for long.
+  const struct timeval send_timeout = {kSendTimeoutSeconds, 0};
+  setsockopt(server_end.get(), SOL_SOCKET, SO_SNDTIMEO, &send_timeout,
+             sizeof(send_timeout));
+  auto connection = std::make_unique<Connection>(
+      this, host_, std::move(server_end), PeerIdentity::Internal(role));
+  Connection* key = connection.get();
+  if (!connection->Start()) {
+    return base::ScopedFD();
+  }
+  connections_.emplace(key, std::move(connection));
+  return client_end;
 }
 
 void AutomationServer::OnAccepted(base::ScopedFD fd, PeerIdentity peer) {

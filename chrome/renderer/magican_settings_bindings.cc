@@ -65,6 +65,7 @@ constexpr char kCreateBridge[] = R"js(
       enrollEdgeClient: () => invoke('enrollEdgeClient', {}),
       revokeEdgeClient: () => invoke('revokeEdgeClient', {}),
       retryEdgeClient: () => invoke('retryEdgeClient', {}),
+      setEdgeBrowserControl: allowed => invoke('setEdgeBrowserControl', {allowed}),
       openSharedSettings: section => openSettings('openSharedSettings', section),
       openThisMacSettings: section => openSettings('openThisMacSettings', section),
     });

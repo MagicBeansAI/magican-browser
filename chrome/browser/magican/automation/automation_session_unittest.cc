@@ -4072,5 +4072,193 @@ TEST_F(MagicanAutomationSessionTest,
   EXPECT_FALSE(fill.closed);
 }
 
+// Gap 5: the Edge worker's private control connection grants, closes and
+// revokes only the Edge lanes it granted itself, and nothing else.
+TEST_F(MagicanAutomationSessionTest, EdgeControlManagesOnlyItsOwnEdgeLanes) {
+  CreateSession(PeerIdentity::Internal(InternalRole::kEdgeControl));
+  Hello("magician", "null");
+  EXPECT_TRUE(host_.control_sessions.empty());
+
+  base::DictValue local = Call(
+      R"({"id":1,"method":"Magican.grantLane","params":{"lane":"thread-1"}})");
+  EXPECT_EQ(kErrorMethodNotAllowed, ErrorCode(local));
+  EXPECT_FALSE(host_.registry().IsGranted("thread-1"));
+
+  base::DictValue granted =
+      Call(R"({"id":2,"method":"Magican.grantLane",)"
+           R"("params":{"lane":"magican-edge:a","label":"Remote"}})");
+  ASSERT_TRUE(granted.FindStringByDottedPath("result.token")) << granted;
+  EXPECT_TRUE(host_.registry().IsGranted("magican-edge:a"));
+
+  // An Edge lane someone else holds a grant for is not its own.
+  host_.registry().GrantLane("magican-edge:b");
+  EXPECT_EQ(kErrorMethodNotAllowed,
+            ErrorCode(Call(R"({"id":3,"method":"Magican.grantLane",)"
+                           R"("params":{"lane":"magican-edge:b"}})")));
+  EXPECT_EQ(kErrorMethodNotAllowed,
+            ErrorCode(Call(R"({"id":4,"method":"Magican.revokeLane",)"
+                           R"("params":{"lane":"magican-edge:b"}})")));
+  EXPECT_EQ(kErrorMethodNotAllowed,
+            ErrorCode(Call(R"({"id":5,"method":"Magican.closeLane",)"
+                           R"("params":{"lane":"magican-edge:b"}})")));
+  EXPECT_TRUE(host_.registry().IsGranted("magican-edge:b"));
+
+  // No other control method, even for its own lane.
+  for (const char* method :
+       {R"({"id":6,"method":"Magican.setLaneStatus","params":{"lane":)"
+        R"("magican-edge:a","executionId":"e","status":"running"}})",
+        R"({"id":7,"method":"Magican.bindTab","params":{"lane":)"
+        R"("magican-edge:a","tabId":1}})",
+        R"({"id":8,"method":"Magican.observeLane","params":{"lane":)"
+        R"("magican-edge:a","token":"x"}})",
+        R"({"id":9,"method":"Magican.grantUnscoped","params":{}})",
+        R"({"id":10,"method":"Magican.probeContextualAssist"})",
+        R"({"id":11,"method":"Target.getTargets"})"}) {
+    EXPECT_EQ(kErrorMethodNotAllowed, ErrorCode(Call(method))) << method;
+  }
+  EXPECT_FALSE(closed_);
+
+  base::DictValue closed =
+      Call(R"({"id":12,"method":"Magican.closeLane",)"
+           R"("params":{"lane":"magican-edge:a"}})");
+  EXPECT_EQ(true, closed.FindBoolByDottedPath("result.cleared")) << closed;
+  base::DictValue revoked =
+      Call(R"({"id":13,"method":"Magican.revokeLane",)"
+           R"("params":{"lane":"magican-edge:a"}})");
+  EXPECT_EQ(true, revoked.FindBoolByDottedPath("result.revoked")) << revoked;
+  EXPECT_FALSE(host_.registry().IsGranted("magican-edge:a"));
+  // Revoked, it is no longer one of its lanes.
+  EXPECT_EQ(kErrorMethodNotAllowed,
+            ErrorCode(Call(R"({"id":14,"method":"Magican.closeLane",)"
+                           R"("params":{"lane":"magican-edge:a"}})")));
+}
+
+// Gap 5: when the Edge worker's control connection goes away, the lanes it
+// still held lose their authority with it.
+TEST_F(MagicanAutomationSessionTest, EdgeControlRevokesItsLanesWhenItCloses) {
+  CreateSession(PeerIdentity::Internal(InternalRole::kEdgeControl));
+  Hello("magician", "null");
+  ASSERT_TRUE(Call(R"({"id":1,"method":"Magican.grantLane",)"
+                   R"("params":{"lane":"magican-edge:a"}})")
+                  .FindStringByDottedPath("result.token"));
+  host_.registry().GrantLane("thread-1");
+  session_.reset();
+  EXPECT_FALSE(host_.registry().IsGranted("magican-edge:a"));
+  EXPECT_TRUE(host_.registry().IsGranted("thread-1"));
+}
+
+// Gap 5 (X3 r1 I5): losing the Edge worker's control connection while the
+// browser runs ends its lanes as an orderly teardown would: the tabs they
+// opened close, the run ends, and the grant goes. Nothing is answered.
+TEST_F(MagicanAutomationSessionTest, EdgeControlLossClosesAndRevokesItsLanes) {
+  for (const bool eof : {false, true}) {
+    CreateSession(PeerIdentity::Internal(InternalRole::kEdgeControl));
+    Hello("magician", "null");
+    const std::string lane = eof ? "magican-edge:eof" : "magican-edge:lost";
+    ASSERT_TRUE(Call(base::StrCat({R"({"id":1,"method":"Magican.grantLane",)",
+                                   R"("params":{"lane":")", lane, R"("}})"}))
+                    .FindStringByDottedPath("result.token"));
+    const TabKey tab = eof ? 8 : 7;
+    host_.AddTab(tab, "https://example.com/");
+    ASSERT_TRUE(host_.registry().Own(lane, tab));
+    host_.closed_tabs.clear();
+    received_.clear();
+    if (eof) {
+      session_->OnClientReadEnded();
+    } else {
+      session_->OnConnectionLost();
+    }
+    EXPECT_EQ(std::vector<TabKey>{tab}, host_.closed_tabs);
+    EXPECT_FALSE(host_.registry().IsGranted(lane));
+    EXPECT_FALSE(host_.registry().RunIsOpen(lane));
+    EXPECT_TRUE(received_.empty());
+    // Once only.
+    session_->OnConnectionLost();
+    EXPECT_EQ(1u, host_.closed_tabs.size());
+  }
+}
+
+// A public control connection's loss changes nothing for lanes.
+TEST_F(MagicanAutomationSessionTest, MagicianControlLossLeavesLanes) {
+  CreateSession(PeerIdentity::Verified("com.magicbeans.magician"));
+  Hello("magician", "null");
+  ASSERT_TRUE(Call(R"({"id":1,"method":"Magican.grantLane",)"
+                   R"("params":{"lane":"thread-1"}})")
+                  .FindStringByDottedPath("result.token"));
+  session_->OnConnectionLost();
+  EXPECT_TRUE(host_.registry().IsGranted("thread-1"));
+}
+
+// Gap 5: Magician's own control connection never reaches an Edge lane, so
+// an Edge lane's token never leaves the browser.
+TEST_F(MagicanAutomationSessionTest, MagicianControlNeverReachesEdgeLanes) {
+  CreateSession(PeerIdentity::Verified("com.magicbeans.magician"));
+  Hello("magician", "null");
+  EXPECT_EQ(kErrorMethodNotAllowed,
+            ErrorCode(Call(R"({"id":1,"method":"Magican.grantLane",)"
+                           R"("params":{"lane":"magican-edge:a"}})")));
+  EXPECT_FALSE(host_.registry().IsGranted("magican-edge:a"));
+  host_.registry().GrantLane("magican-edge:a");
+  EXPECT_EQ(kErrorMethodNotAllowed,
+            ErrorCode(Call(R"({"id":2,"method":"Magican.revokeLane",)"
+                           R"("params":{"lane":"magican-edge:a"}})")));
+  EXPECT_EQ(kErrorMethodNotAllowed,
+            ErrorCode(Call(R"({"id":3,"method":"Magican.closeLane",)"
+                           R"("params":{"lane":"magican-edge:a"}})")));
+  EXPECT_TRUE(host_.registry().IsGranted("magican-edge:a"));
+  // Its own lanes are unchanged.
+  EXPECT_TRUE(Call(R"({"id":4,"method":"Magican.grantLane",)"
+                   R"("params":{"lane":"thread-1"}})")
+                  .FindStringByDottedPath("result.token"));
+}
+
+// Gap 5: the private scoped endpoint speaks only for an Edge lane, and only
+// as agent-browser; a public peer cannot say hello on an Edge lane even
+// with its token.
+TEST_F(MagicanAutomationSessionTest, OnlyTheEdgeWorkerSpeaksForEdgeLanes) {
+  CreateSession(PeerIdentity::Internal(InternalRole::kEdgeWorker));
+  base::DictValue local = Call(base::StrCat(
+      {R"({"id":0,"method":"Magican.hello","params":{"protocol":0,)",
+       R"("client":"agent-browser","lane":"thread-1","token":")",
+       host_.registry().GrantLane("thread-1"), R"("}})"}));
+  EXPECT_EQ(kErrorHelloRequired, ErrorCode(local));
+  EXPECT_TRUE(closed_);
+
+  CreateSession(PeerIdentity::Internal(InternalRole::kEdgeWorker));
+  closed_ = false;
+  base::DictValue as_magician =
+      Call(R"({"id":0,"method":"Magican.hello","params":{"protocol":0,)"
+           R"("client":"magician","lane":null}})");
+  EXPECT_EQ("hello refused: client does not match the peer's code signature",
+            *as_magician.FindStringByDottedPath("error.message"));
+
+  const std::string token = host_.registry().GrantLane("magican-edge:a");
+  CreateSession(PeerIdentity::Unverified());
+  closed_ = false;
+  base::DictValue public_peer = Call(base::StrCat(
+      {R"({"id":0,"method":"Magican.hello","params":{"protocol":0,)",
+       R"("client":"agent-browser","lane":"magican-edge:a","token":")", token,
+       R"("}})"}));
+  EXPECT_EQ("hello refused: lane token missing, wrong or revoked",
+            *public_peer.FindStringByDottedPath("error.message"));
+  EXPECT_EQ(0, host_.registry().LiveConnections("magican-edge:a"));
+
+  CreateSession(PeerIdentity::Internal(InternalRole::kEdgeWorker));
+  closed_ = false;
+  Hello("agent-browser",
+        base::StrCat({R"("magican-edge:a","token":")", token, "\""}));
+  EXPECT_FALSE(closed_);
+  EXPECT_EQ(1, host_.registry().LiveConnections("magican-edge:a"));
+  // The private control endpoint is lane-less.
+  CreateSession(PeerIdentity::Internal(InternalRole::kEdgeControl));
+  closed_ = false;
+  base::DictValue control_with_lane = Call(base::StrCat(
+      {R"({"id":0,"method":"Magican.hello","params":{"protocol":0,)",
+       R"("client":"magician","lane":"magican-edge:a","token":")", token,
+       R"("}})"}));
+  EXPECT_EQ(kErrorHelloRequired, ErrorCode(control_with_lane));
+  EXPECT_TRUE(closed_);
+}
+
 }  // namespace
 }  // namespace magican::automation

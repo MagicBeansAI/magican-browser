@@ -36,6 +36,8 @@ const edgeError = document.querySelector('#edge-error');
 const edgeEnroll = document.querySelector('#edge-enroll');
 const edgeRetry = document.querySelector('#edge-retry');
 const edgeRevoke = document.querySelector('#edge-revoke');
+const edgeBrowserControlRow = document.querySelector('#edge-browser-control-row');
+const edgeBrowserControl = document.querySelector('#edge-browser-control');
 const edgeConfirmation = document.querySelector('#edge-confirmation');
 const edgeConfirmRevoke = document.querySelector('#edge-confirm-revoke');
 const edgeCancelRevoke = document.querySelector('#edge-cancel-revoke');
@@ -55,6 +57,22 @@ const edgeActions = [
 let edgeBusy = false;
 let edgeChecking = false;
 let lastEdgeOrigin = '';
+
+edgeBrowserControl.addEventListener('change', async () => {
+  edgeBusy = true;
+  edgeBrowserControl.disabled = true;
+  try {
+    const result = await magicanHost.setEdgeBrowserControl(edgeBrowserControl.checked);
+    if (!result.ok) {
+      throw new Error(result.error);
+    }
+  } catch (error) {
+    edgeStatus.textContent = error.message;
+  } finally {
+    edgeBusy = false;
+    await refreshEdge();
+  }
+});
 
 async function refreshEdge() {
   if (edgeChecking) {
@@ -89,12 +107,16 @@ async function refreshEdge() {
         state.enrolled ? 'Retry connection' : 'Retry Keychain access';
     edgeRevoke.hidden = !state.owner || !state.enrolled || state.pending;
     edgeRevoke.disabled = edgeBusy || state.working;
+    edgeBrowserControlRow.hidden = !state.owner || !state.enrolled || state.pending;
+    edgeBrowserControl.disabled = edgeBusy || state.working;
+    edgeBrowserControl.checked = state.remoteBrowserControlAllowed === true;
     for (const [button] of edgeActions) {
       button.disabled = edgeBusy || state.working;
     }
   } catch {
     edgeStatus.textContent = 'Edge status is unavailable.';
     edgeRevoke.hidden = true;
+    edgeBrowserControlRow.hidden = true;
     edgeConfirmation.hidden = true;
     for (const [button] of edgeActions) {
       button.hidden = true;
