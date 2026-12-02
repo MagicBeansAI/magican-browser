@@ -450,6 +450,56 @@ TEST_F(MagicanUninstallPathsTest, NoLinkIsUnlinkedWhileARouteIsUnfollowable) {
   EXPECT_TRUE(base::IsLink(link));
 }
 
+// Self c1-1530 r1 m4: a linked data folder is unlinked only while the entry
+// is the link that was checked. A link swapped in after the check, or a
+// parent folder swapped for another, is left in place, and that step fails
+// with the fixed error.
+TEST_F(MagicanUninstallPathsTest, ALinkIsUnlinkedOnlyWhileItIsTheOneChecked) {
+  Write(outside_.Append("first").Append("keep.txt"), "keep");
+  Write(outside_.Append("second").Append("keep.txt"), "keep");
+  const base::FilePath link = home_.Append("Notes");
+  ASSERT_TRUE(base::CreateSymbolicLink(outside_.Append("first"), link));
+  const auto target = ResolveDataDir(link.value(), roots_);
+  ASSERT_TRUE(target.has_value());
+  EXPECT_EQ(target->kind, DeletionKind::kLink);
+  EXPECT_TRUE(target->unlink_only_if_unchanged);
+  // Another link renamed over it after the check: both existed at once, so
+  // the identities differ.
+  const base::FilePath swapped_in = home_.Append("Notes.new");
+  ASSERT_TRUE(base::CreateSymbolicLink(outside_.Append("second"), swapped_in));
+  ASSERT_TRUE(base::Move(swapped_in, link));
+  const DeletionResult swapped = Delete(*target, roots_);
+  EXPECT_FALSE(swapped.ok);
+  EXPECT_EQ(swapped.error, kLinkChangedError);
+  EXPECT_TRUE(base::IsLink(link));
+  // Checked again, the new link goes, and its target stays.
+  const auto again = ResolveDataDir(link.value(), roots_);
+  ASSERT_TRUE(again.has_value());
+  EXPECT_TRUE(Delete(*again, roots_).ok);
+  EXPECT_FALSE(base::IsLink(link));
+  EXPECT_TRUE(base::PathExists(outside_.Append("second").Append("keep.txt")));
+
+  // The parent folder swapped for another holding a link of the same name.
+  const base::FilePath parent = home_.Append("Parent");
+  ASSERT_TRUE(base::CreateDirectory(parent));
+  ASSERT_TRUE(base::CreateSymbolicLink(outside_.Append("first"),
+                                       parent.Append("data")));
+  const auto in_parent = ResolveDataDir(parent.Append("data").value(), roots_);
+  ASSERT_TRUE(in_parent.has_value());
+  const base::FilePath other = home_.Append("Other");
+  ASSERT_TRUE(base::CreateDirectory(other));
+  ASSERT_TRUE(
+      base::CreateSymbolicLink(outside_.Append("first"), other.Append("data")));
+  ASSERT_TRUE(base::Move(parent, home_.Append("Parent.old")));
+  ASSERT_TRUE(base::Move(other, parent));
+  const DeletionResult moved = Delete(*in_parent, roots_);
+  EXPECT_FALSE(moved.ok);
+  EXPECT_EQ(moved.error, kLinkChangedError);
+  EXPECT_TRUE(base::IsLink(parent.Append("data")));
+  EXPECT_TRUE(base::IsLink(home_.Append("Parent.old").Append("data")));
+  EXPECT_TRUE(base::PathExists(outside_.Append("first").Append("keep.txt")));
+}
+
 // X1 r2 I5: a runtime root's run/, or anything inside it at any depth, is
 // never a target, while a folder holding it may be.
 TEST_F(MagicanUninstallPathsTest, ARuntimeRootsRunIsNeverATarget) {

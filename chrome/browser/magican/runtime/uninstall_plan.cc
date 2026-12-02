@@ -407,9 +407,13 @@ DeletionResult DeleteTree(const base::FilePath& path,
   return result;
 }
 
-// Unlinks `path` itself. A kLink must still be a symlink, and a kFile must
-// not be a directory, when it is unlinked.
-DeletionResult DeleteEntry(const base::FilePath& path, DeletionKind kind) {
+// Unlinks `target.path` itself. A kLink must still be a symlink, and a
+// kFile must not be a directory, when it is unlinked. A linked data folder
+// must also still be the link that was checked (unlink_only_if_unchanged):
+// the entry the open parent holds under that name, by lstat identity, so
+// neither a swapped link nor a swapped parent folder is unlinked.
+DeletionResult DeleteEntry(const DeletionTarget& target) {
+  const base::FilePath& path = target.path;
   const base::ScopedFD parent(HANDLE_EINTR(open(
       path.DirName().value().c_str(), O_RDONLY | O_DIRECTORY | O_CLOEXEC)));
   if (!parent.is_valid()) {
@@ -420,9 +424,18 @@ DeletionResult DeleteEntry(const base::FilePath& path, DeletionKind kind) {
   if (fstatat(parent.get(), name.c_str(), &info, AT_SYMLINK_NOFOLLOW) != 0) {
     return Failure(errno);
   }
-  if (kind == DeletionKind::kLink && !S_ISLNK(info.st_mode)) {
+  if (target.kind == DeletionKind::kLink && !S_ISLNK(info.st_mode)) {
     DeletionResult result;
     result.error = "it is no longer a symbolic link";
+    return result;
+  }
+  if (target.unlink_only_if_unchanged &&
+      (target.kind != DeletionKind::kLink ||
+       LinkIdentity{.device = static_cast<uint64_t>(info.st_dev),
+                    .inode = static_cast<uint64_t>(info.st_ino)} !=
+           target.checked_link)) {
+    DeletionResult result;
+    result.error = kLinkChangedError;
     return result;
   }
   if (S_ISDIR(info.st_mode)) {
@@ -640,9 +653,13 @@ base::expected<DeletionTarget, DeletionRefusal> ResolveDataDir(
   }
   DeletionTarget target;
   if (S_ISLNK(info.st_mode)) {
-    // The link goes, never its target.
+    // The link goes, never its target, and only while it is still the
+    // link checked here (self c1-1530 r1 m4).
     target.kind = DeletionKind::kLink;
     target.path = LocationOf(path);
+    target.unlink_only_if_unchanged = true;
+    target.checked_link = {.device = static_cast<uint64_t>(info.st_dev),
+                           .inode = static_cast<uint64_t>(info.st_ino)};
   } else {
     target.kind = DeletionKind::kTree;
     target.path = base::MakeAbsoluteFilePath(path);
@@ -747,7 +764,7 @@ DeletionResult Delete(const DeletionTarget& target,
       return DeleteTree(target.path, roots);
     case DeletionKind::kLink:
     case DeletionKind::kFile:
-      return DeleteEntry(target.path, target.kind);
+      return DeleteEntry(target);
   }
   return Failure(EINVAL);
 }

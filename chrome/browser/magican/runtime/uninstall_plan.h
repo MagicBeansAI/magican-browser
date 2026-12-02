@@ -5,6 +5,8 @@
 #ifndef CHROME_BROWSER_MAGICAN_RUNTIME_UNINSTALL_PLAN_H_
 #define CHROME_BROWSER_MAGICAN_RUNTIME_UNINSTALL_PLAN_H_
 
+#include <stdint.h>
+
 #include <optional>
 #include <string>
 #include <string_view>
@@ -135,12 +137,32 @@ enum class DeletionKind {
   kFile,
 };
 
+// A file's identity as lstat gives it: st_dev and st_ino.
+struct LinkIdentity {
+  friend bool operator==(const LinkIdentity&, const LinkIdentity&) = default;
+
+  uint64_t device = 0;
+  uint64_t inode = 0;
+};
+
 struct DeletionTarget {
   DeletionKind kind = DeletionKind::kFile;
   // Canonical: the directory or file itself, or the link's own location
   // (its canonical parent and its name).
   base::FilePath path;
+  // A linked data folder (ResolveDataDir's kLink, the Tauri rule): the
+  // link's identity when it was checked (self c1-1530 r1 m4). Delete
+  // unlinks it only while the entry at `path` still has that identity;
+  // otherwise that step fails with kLinkChangedError and nothing is
+  // unlinked. False for every other target.
+  bool unlink_only_if_unchanged = false;
+  LinkIdentity checked_link;
 };
+
+// Delete's error when a linked data folder is no longer the link that was
+// checked: swapped, or a parent folder swapped, since ResolveDataDir.
+inline constexpr char kLinkChangedError[] =
+    "it changed after it was checked, so it was left in place";
 
 // Why a path is not deleted.
 enum class DeletionRefusal {
@@ -224,7 +246,8 @@ struct DeletionResult {
 // O_NOFOLLOW or AT_SYMLINK_NOFOLLOW, so no symlink in the target is ever
 // followed. The caller resolves right before it deletes; a same-user
 // process that swaps a parent folder for a link in between is not defended
-// against. Blocking.
+// against, except for a linked data folder, which is unlinked only while
+// it is the link that was checked (unlink_only_if_unchanged). Blocking.
 DeletionResult Delete(const DeletionTarget& target,
                       const UninstallRoots& roots);
 
