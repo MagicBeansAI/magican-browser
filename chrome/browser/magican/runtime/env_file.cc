@@ -4,6 +4,11 @@
 
 #include "chrome/browser/magican/runtime/env_file.h"
 
+#include <errno.h>
+#include <fcntl.h>
+#include <stdint.h>
+#include <sys/stat.h>
+
 #include <algorithm>
 #include <array>
 #include <limits>
@@ -14,9 +19,12 @@
 #include <utility>
 #include <vector>
 
+#include "base/containers/span.h"
 #include "base/environment.h"
 #include "base/files/file_util.h"
 #include "base/files/important_file_writer.h"
+#include "base/files/scoped_file.h"
+#include "base/posix/eintr_wrapper.h"
 #include "base/strings/strcat.h"
 #include "base/strings/string_util.h"
 #include "base/threading/scoped_blocking_call.h"
@@ -408,21 +416,55 @@ bool IsControlByte(char ch) {
   return byte < 0x20 || byte == 0x7F;
 }
 
-// read_env_file_lossy (env_file.rs:234-240): a missing file reads as empty.
-// Tauri's read_to_string also refuses text that is not UTF-8.
-base::expected<std::string, std::string> ReadEnvFileLossy(
+// read_env_file_lossy (env_file.rs:234-240): the file's text, or nullopt
+// when nothing is at `path`. Tauri's read_to_string also refuses text that
+// is not UTF-8. Only a regular file is read, as port_check's ReadInfoPlist
+// does: lstat must find one, and the file opened without following a link
+// or waiting for a FIFO's writer must still be it. Anything else (a link,
+// a FIFO, a folder) is refused with a fixed text, so a pool task or the
+// lifecycle sequence never blocks on it (self review r1 m7). Tauri reads
+// through a link.
+base::expected<std::optional<std::string>, std::string> ReadEnvFileLossy(
     const base::FilePath& path) {
-  if (!base::PathExists(path)) {
-    return std::string();
+  const std::string failed = base::StrCat({"failed to read ", path.value()});
+  const std::string not_regular =
+      base::StrCat({failed, ": not a regular file"});
+  // ReadFileToStringWithMaxSize's rule, which this read replaced.
+  if (path.ReferencesParent()) {
+    return base::unexpected(failed);
   }
-  std::string content;
-  if (!base::ReadFileToStringWithMaxSize(path, &content, kMaxEnvFileBytes)) {
-    return base::unexpected(base::StrCat({"failed to read ", path.value()}));
+  struct stat checked = {};
+  if (lstat(path.value().c_str(), &checked) != 0) {
+    if (errno == ENOENT) {
+      return std::optional<std::string>();
+    }
+    return base::unexpected(failed);
+  }
+  if (!S_ISREG(checked.st_mode)) {
+    return base::unexpected(not_regular);
+  }
+  const base::ScopedFD fd(HANDLE_EINTR(open(
+      path.value().c_str(), O_RDONLY | O_NOFOLLOW | O_NONBLOCK | O_CLOEXEC)));
+  if (!fd.is_valid()) {
+    return base::unexpected(failed);
+  }
+  struct stat opened = {};
+  if (fstat(fd.get(), &opened) != 0 || !S_ISREG(opened.st_mode) ||
+      opened.st_dev != checked.st_dev || opened.st_ino != checked.st_ino) {
+    return base::unexpected(not_regular);
+  }
+  if (opened.st_size < 0 ||
+      static_cast<uint64_t>(opened.st_size) > kMaxEnvFileBytes) {
+    return base::unexpected(failed);
+  }
+  std::string content(static_cast<size_t>(opened.st_size), '\0');
+  if (!content.empty() &&
+      !base::ReadFromFD(fd.get(), base::span<char>(content))) {
+    return base::unexpected(failed);
   }
   if (!base::IsStringUTF8AllowingNoncharacters(content)) {
     return base::unexpected(
-        base::StrCat({"failed to read ", path.value(),
-                      ": stream did not contain valid UTF-8"}));
+        base::StrCat({failed, ": stream did not contain valid UTF-8"}));
   }
   return content;
 }
@@ -452,15 +494,14 @@ base::expected<void, std::string> WriteEnvFileAtomically(
 
 base::expected<base::DictValue, std::string> SnapshotOf(
     const ActiveEnvFile& file) {
-  base::expected<std::string, std::string> content =
+  base::expected<std::optional<std::string>, std::string> content =
       ReadEnvFileLossy(file.path);
   if (!content.has_value()) {
     return base::unexpected(std::move(content.error()));
   }
-  // path.is_file().
-  const bool exists =
-      base::PathExists(file.path) && !base::DirectoryExists(file.path);
-  return EnvSnapshotValue(file, exists, *content);
+  // path.is_file(): only a regular file is read.
+  return EnvSnapshotValue(file, content->has_value(),
+                          content->value_or(std::string()));
 }
 
 }  // namespace
@@ -709,14 +750,15 @@ base::expected<base::DictValue, std::string> SaveEnvValue(
     return base::unexpected(kKeyNotEditableText);
   }
   base::ScopedBlockingCall blocking(FROM_HERE, base::BlockingType::MAY_BLOCK);
-  base::expected<std::string, std::string> content =
+  base::expected<std::optional<std::string>, std::string> content =
       ReadEnvFileLossy(file.path);
   if (!content.has_value()) {
     return base::unexpected(std::move(content.error()));
   }
   const std::optional<std::string_view> value =
       edit.value ? std::optional<std::string_view>(*edit.value) : std::nullopt;
-  const std::string next = UpdateEnvContent(*content, edit.key, value);
+  const std::string next =
+      UpdateEnvContent(content->value_or(std::string()), edit.key, value);
   // A file the editor would then refuse to read is not written.
   if (next.size() > kMaxEnvFileBytes) {
     return base::unexpected(base::StrCat(

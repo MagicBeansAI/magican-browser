@@ -123,7 +123,8 @@ std::optional<EnvValueEdit> ParseSaveEnvironmentValueArgs(
     const base::Value* args);
 
 // get_environment_snapshot's read (env_file.rs:57-61,131-193). A missing
-// file reads as empty. Blocking.
+// file reads as empty. Only a regular file is read: a link, a FIFO or a
+// folder at the path is refused, and so is a save to it. Blocking.
 base::expected<base::DictValue, std::string> ReadEnvSnapshot(
     const ActiveEnvFile& file);
 

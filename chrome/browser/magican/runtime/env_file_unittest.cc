@@ -4,6 +4,8 @@
 
 #include "chrome/browser/magican/runtime/env_file.h"
 
+#include <sys/stat.h>
+
 #include <map>
 #include <optional>
 #include <string>
@@ -498,6 +500,61 @@ TEST_F(MagicanEnvFileDiskTest, TextThatIsNotUtf8IsRefused) {
   ASSERT_TRUE(base::CreateDirectory(file_.path.DirName()));
   ASSERT_TRUE(base::WriteFile(file_.path, "A=\xFF\n"));
   EXPECT_FALSE(ReadEnvSnapshot(file_).has_value());
+}
+
+std::string ErrorOf(
+    const base::expected<base::DictValue, std::string>& result) {
+  return result.has_value() ? "(no error)" : result.error();
+}
+
+// Only a regular file is read. A FIFO is never opened, so neither the
+// snapshot nor a save waits for a writer; a link is not followed, even to
+// a good file; a folder is refused. A save of any of them changes nothing.
+TEST_F(MagicanEnvFileDiskTest, OnlyARegularFileIsRead) {
+  EnvValueEdit edit;
+  edit.key = "FOO";
+  edit.value = "1";
+  const auto at = [this](std::string_view name) {
+    const base::FilePath folder = dir_.GetPath().Append(name);
+    EXPECT_TRUE(base::CreateDirectory(folder));
+    return ActiveEnvFile{"production", folder.Append(".env")};
+  };
+  const auto refused = [](const ActiveEnvFile& file) {
+    return base::StrCat(
+        {"failed to read ", file.path.value(), ": not a regular file"});
+  };
+
+  const ActiveEnvFile fifo = at("fifo");
+  ASSERT_EQ(mkfifo(fifo.path.value().c_str(), 0600), 0);
+  EXPECT_EQ(ErrorOf(ReadEnvSnapshot(fifo)), refused(fifo));
+  EXPECT_EQ(ErrorOf(SaveEnvValue(fifo, edit)), refused(fifo));
+  struct stat info = {};
+  ASSERT_EQ(lstat(fifo.path.value().c_str(), &info), 0);
+  EXPECT_TRUE(S_ISFIFO(info.st_mode));
+
+  const base::FilePath target = dir_.GetPath().Append("target.env");
+  ASSERT_TRUE(base::WriteFile(target, "FOO=0\n"));
+  const ActiveEnvFile linked = at("linked");
+  ASSERT_TRUE(base::CreateSymbolicLink(target, linked.path));
+  EXPECT_EQ(ErrorOf(ReadEnvSnapshot(linked)), refused(linked));
+  EXPECT_EQ(ErrorOf(SaveEnvValue(linked, edit)), refused(linked));
+  EXPECT_TRUE(base::IsLink(linked.path));
+  std::string written;
+  ASSERT_TRUE(base::ReadFileToString(target, &written));
+  EXPECT_EQ(written, "FOO=0\n");
+
+  // A dangling link is not a missing file.
+  const ActiveEnvFile dangling = at("dangling");
+  ASSERT_TRUE(base::CreateSymbolicLink(dir_.GetPath().Append("missing.env"),
+                                       dangling.path));
+  EXPECT_EQ(ErrorOf(ReadEnvSnapshot(dangling)), refused(dangling));
+  EXPECT_EQ(ErrorOf(SaveEnvValue(dangling, edit)), refused(dangling));
+  EXPECT_FALSE(base::PathExists(dir_.GetPath().Append("missing.env")));
+
+  const ActiveEnvFile folder = at("folder");
+  ASSERT_TRUE(base::CreateDirectory(folder.path));
+  EXPECT_EQ(ErrorOf(ReadEnvSnapshot(folder)), refused(folder));
+  EXPECT_EQ(ErrorOf(SaveEnvValue(folder, edit)), refused(folder));
 }
 
 TEST_F(MagicanEnvFileDiskTest, SaveCreatesTheFileAndAnswersTheSnapshot) {
