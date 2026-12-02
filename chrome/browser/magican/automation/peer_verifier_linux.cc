@@ -26,7 +26,6 @@
 //    repository code out of them (its headless gate).
 // Opus r1 (out/swap-Opus-p5-linux-peer-r1.md) and X3 r1.
 
-#include <errno.h>
 #include <fcntl.h>
 #include <signal.h>
 #include <sys/socket.h>
