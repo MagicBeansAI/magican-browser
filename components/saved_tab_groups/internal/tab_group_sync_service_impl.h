@@ -83,6 +83,7 @@ class TabGroupSyncServiceImpl : public TabGroupSyncService,
   void AddGroup(SavedTabGroup group) override;
   void RemoveGroup(const LocalTabGroupID& local_id) override;
   void RemoveGroup(const base::Uuid& sync_id) override;
+  bool CanStoreLocalMagicanPurpose() const override;
   bool SetLocalMagicanPurpose(const LocalTabGroupID& local_id,
                               const TabGroupPurpose& purpose) override;
   void UpdateVisualData(

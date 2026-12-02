@@ -238,7 +238,7 @@ SavedTabGroup DataToSavedTabGroup(const proto::SavedTabGroupData& data) {
   group.SetArchivalTime(archival_time);
   const auto& purpose = data.local_tab_group_data().magican_purpose();
   if (auto kind = ReadPurposeKind(purpose)) {
-    group.SetMagicanPurpose({*kind, purpose.id()});
+    group.SetMagicanPurpose({*kind, purpose.id(), purpose.storage_scope()});
   }
 
   if (specific.group().has_bookmark_node_id()) {
@@ -340,6 +340,9 @@ proto::SavedTabGroupData SavedTabGroupToData(
     auto* saved_purpose = local_data->mutable_magican_purpose();
     saved_purpose->set_kind(WritePurposeKind(purpose->kind));
     saved_purpose->set_id(*purpose->id);
+    if (!purpose->storage_scope.empty()) {
+      saved_purpose->set_storage_scope(purpose->storage_scope);
+    }
   }
   if (group.archival_time().has_value()) {
     local_data->set_archival_time_windows_epoch_micros(

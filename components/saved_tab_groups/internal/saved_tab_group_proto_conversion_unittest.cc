@@ -114,7 +114,8 @@ TEST_F(SavedTabGroupConversionTest, PurposeRoundTripsInLocalDataOnly) {
   auto before = SavedTabGroupSyncBridge::SavedTabGroupToDataForTest(group);
   EXPECT_FALSE(before.local_tab_group_data().has_magican_purpose());
 
-  const TabGroupPurpose purpose{TabGroupPurposeKind::kLesson, "lesson-1"};
+  const TabGroupPurpose purpose{TabGroupPurposeKind::kLesson, "lesson-1",
+                                "http://127.0.0.1:3002/user/workspace"};
   group.SetMagicanPurpose(purpose);
   auto data = SavedTabGroupSyncBridge::SavedTabGroupToDataForTest(group);
   EXPECT_EQ(before.specifics().SerializeAsString(),

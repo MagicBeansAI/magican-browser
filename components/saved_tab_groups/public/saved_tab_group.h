@@ -29,7 +29,10 @@ enum class TabGroupPurposeKind { kThread, kTask, kLesson, kLoose };
 struct TabGroupPurpose {
   TabGroupPurposeKind kind;
   std::optional<std::string> id;
+  // Browser-acquired engine/workspace identity. Local matching only.
+  std::string storage_scope = {};
 
+  bool HasValidId() const;
   bool operator==(const TabGroupPurpose&) const = default;
 };
 

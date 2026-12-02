@@ -271,14 +271,6 @@ void TabGroupSyncBridgeMediator::SavedTabGroupLocalIdChanged(
   }
 }
 
-void TabGroupSyncBridgeMediator::SavedTabGroupLocalPurposeUpdated(
-    const base::Uuid& group_guid) {
-  // Reuse the existing local-record write. It writes the full local proto
-  // without publishing an entity to sync.
-  CHECK(saved_bridge_);
-  saved_bridge_->SavedTabGroupLastUserInteractionTimeUpdated(group_guid);
-}
-
 void TabGroupSyncBridgeMediator::SavedTabGroupLastUserInteractionTimeUpdated(
     const base::Uuid& group_guid) {
   const SavedTabGroup* group = model_->Get(group_guid);

@@ -206,8 +206,7 @@ bool SavedTabGroupModel::SetLocalMagicanPurpose(
     const LocalTabGroupID& local_id,
     const TabGroupPurpose& purpose) {
   SavedTabGroup* group = GetMutableGroup(local_id);
-  if (!group || group->is_shared_tab_group() || !purpose.id ||
-      purpose.id->empty() || purpose.id->size() > kMaxTabGroupPurposeIdBytes) {
+  if (!group || group->is_shared_tab_group() || !purpose.HasValidId()) {
     return false;
   }
   if (group->magican_purpose() == purpose) {

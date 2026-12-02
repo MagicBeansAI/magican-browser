@@ -47,6 +47,7 @@ message LocalTabGroupData {
     }
     optional Kind kind = 1;
     optional string id = 2;
+    optional string storage_scope = 3;
   }
   optional TabPurpose magican_purpose = 9;
 }

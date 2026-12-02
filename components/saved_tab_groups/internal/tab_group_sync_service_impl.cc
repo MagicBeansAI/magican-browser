@@ -470,6 +470,11 @@ void TabGroupSyncServiceImpl::RemoveGroup(const base::Uuid& sync_id) {
   model_->RemovedLocally(sync_id);
 }
 
+bool TabGroupSyncServiceImpl::CanStoreLocalMagicanPurpose() const {
+  DCHECK_CALLED_ON_VALID_THREAD(thread_checker_);
+  return is_initialized_;
+}
+
 bool TabGroupSyncServiceImpl::SetLocalMagicanPurpose(
     const LocalTabGroupID& local_id,
     const TabGroupPurpose& purpose) {

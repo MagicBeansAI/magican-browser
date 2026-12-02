@@ -82,7 +82,6 @@ class TabGroupSyncBridgeMediator : public SavedTabGroupModelObserver {
                                     const base::Uuid& tab_guid) override;
   void SavedTabGroupReorderedLocally() override;
   void SavedTabGroupLocalIdChanged(const base::Uuid& group_guid) override;
-  void SavedTabGroupLocalPurposeUpdated(const base::Uuid& group_guid) override;
   void SavedTabGroupLastUserInteractionTimeUpdated(
       const base::Uuid& group_guid) override;
 
