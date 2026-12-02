@@ -8,6 +8,10 @@
 # Browser-independent pieces: framing, method and URL policy, lane
 # ownership, the protocol session. No browser implementation dependencies,
 # so unit tests build without a browser.
+source_set("tab_key") {
+  sources = [ "tab_key.h" ]
+}
+
 source_set("core") {
   sources = [
     "automation_session.cc",
@@ -40,6 +44,7 @@ source_set("core") {
     "world_guard.h",
   ]
   public_deps = [
+    ":tab_key",
     "//base",
     "//chrome/browser/magican/common:contextual_assist_target",
     "//ui/gfx/geometry",

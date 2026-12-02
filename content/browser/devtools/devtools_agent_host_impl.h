@@ -44,6 +44,9 @@ class CONTENT_EXPORT DevToolsAgentHostImpl : public DevToolsAgentHost {
   DevToolsAgentHostImpl& operator=(const DevToolsAgentHostImpl&) = delete;
 
   // DevToolsAgentHost implementation.
+  // Refreshes attached targets whose effective outer contents may have changed.
+  static void NotifyWebContentsTreeChanged(WebContents* subtree_root);
+
   bool AttachClient(DevToolsAgentHostClient* client) override;
   bool DetachClient(DevToolsAgentHostClient* client) override;
   void DispatchProtocolMessage(DevToolsAgentHostClient* client,
@@ -136,6 +139,7 @@ class CONTENT_EXPORT DevToolsAgentHostImpl : public DevToolsAgentHost {
 
   void NotifyCreated();
   void NotifyNavigated();
+  void NotifyWebContentsChanged();
   void NotifyCrashed(base::TerminationStatus status);
 
   void SetProcessId(base::ProcessId process_id);

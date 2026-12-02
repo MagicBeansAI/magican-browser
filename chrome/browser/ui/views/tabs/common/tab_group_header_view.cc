@@ -563,12 +563,11 @@ void TabGroupHeaderView::OnDataChanged(
   }
 
   SetInteriorMargin(GetHeaderInsets());
+  needs_attention_ =
+      tab_group_data.wheel_needs_you ||
+      (data_sharing::features::IsDataSharingFunctionalityEnabled() &&
+       tab_group_data.needs_attention);
   UpdateColors();
-  if (GetColorProvider()) {
-    UpdateAttentionState(
-        data_sharing::features::IsDataSharingFunctionalityEnabled() &&
-        tab_group_data.needs_attention);
-  }
 
   UpdateIsCollapsed();
   UpdateAccessibleName();
@@ -590,24 +589,6 @@ void TabGroupHeaderView::UpdateIsCollapsed() {
   } else {
     GetViewAccessibility().SetIsExpanded();
   }
-}
-
-void TabGroupHeaderView::UpdateAttentionState(bool needs_attention) {
-  if (needs_attention_ == needs_attention) {
-    return;
-  }
-  needs_attention_ = needs_attention;
-
-  if (tab_group_visual_data_.is_collapsed() && needs_attention_) {
-    attention_indicator_->SetVisible(true);
-    attention_indicator_->SetImage(ui::ImageModel::FromVectorIcon(
-        kDefaultTouchFaviconMaskCustomIcon, GetForegroundColor(),
-        kAttentionIndicatorWidth));
-  } else {
-    attention_indicator_->SetVisible(false);
-  }
-
-  UpdateAccessibleName();
 }
 
 void TabGroupHeaderView::UpdateAccessibleName() {

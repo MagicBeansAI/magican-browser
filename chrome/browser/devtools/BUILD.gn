@@ -311,6 +311,8 @@ static_library("devtools") {
       "//chrome:strings",
       "//chrome/app/theme:theme_resources",
       "//chrome/browser/infobars",
+      "//chrome/browser/magican/wheel",
+      "//chrome/browser/magican/wheel:foreign_devtools_state",
       "//chrome/browser/media/router:media_router_feature",
       "//chrome/browser/ui:tab_modal_confirm_dialog",
       "//chrome/browser/ui/exclusive_access",

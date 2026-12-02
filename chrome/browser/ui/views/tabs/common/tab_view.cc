@@ -16,6 +16,7 @@
 #include "chrome/browser/glic/browser_ui/tab_underline_controller.h"
 #include "chrome/browser/glic/browser_ui/tab_underline_view.h"
 #include "chrome/browser/glic/public/glic_enabling.h"
+#include "chrome/browser/magican/wheel/wheel_presentation.h"
 #include "chrome/browser/themes/theme_properties.h"
 #include "chrome/browser/ui/browser_element_identifiers.h"
 #include "chrome/browser/ui/browser_window/public/browser_window_interface.h"
@@ -833,13 +834,17 @@ void TabView::PaintChildren(const views::PaintInfo& info) {
 void TabView::OnPaint(gfx::Canvas* canvas) {
   // Split pinned tabs have a merged background that is rendered in
   // `SplitTabView`.
-  if (pinned_ && split_) {
-    return;
+  if (!(pinned_ && split_)) {
+    tab_styling()->PaintTab(canvas);
+    views::View::OnPaint(canvas);
   }
-
-  tab_styling()->PaintTab(canvas);
-
-  views::View::OnPaint(canvas);
+  if ((tab_data_.wheel_driver || tab_data_.has_foreign_devtools) &&
+      GetColorProvider()) {
+    magican::wheel::PaintWheelBadge(
+        *canvas, width(), height(), tab_data_.wheel_driver,
+        tab_data_.has_foreign_devtools,
+        tab_styling()->CalculateTargetColors().foreground_color);
+  }
 }
 
 void TabView::AddedToWidget() {
@@ -1195,6 +1200,12 @@ void TabView::SetSelection(bool selected) {
 void TabView::UpdateTabData(const tabs::TabData& data) {
   tabs::TabData old_data = std::move(tab_data_);
   tab_data_ = data;
+  const bool status_changed =
+      old_data.wheel_driver != tab_data_.wheel_driver ||
+      old_data.has_foreign_devtools != tab_data_.has_foreign_devtools;
+  if (status_changed) {
+    SchedulePaint();
+  }
 
   tabs::TabInterface* tab = const_cast<tabs::TabInterface*>(GetTabInterface());
 
@@ -1211,6 +1222,15 @@ void TabView::UpdateTabData(const tabs::TabData& data) {
   UpdateTitle(tab_data_.title, tab_data_.should_render_loading_title);
   alert_indicator_->TransitionToAlertState(tab_data_.alert_state);
   SetHoverCardDataFrom(tab_data_);
+  if (status_changed && collection_node_ && collection_node_->GetController()) {
+    auto* hover_card =
+        collection_node_->GetController()->GetHoverCardController();
+    if (hover_card && hover_card->IsHoverCardShowingForTab(this) &&
+        IsValidHoverCardTarget()) {
+      hover_card->UpdateHoverCard(
+          this, TabSlotController::HoverCardUpdateType::kTabDataChanged);
+    }
+  }
 }
 
 void TabView::SetDataForTesting(const tabs::TabData& data) {

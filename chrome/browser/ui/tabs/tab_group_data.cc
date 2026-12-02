@@ -10,7 +10,10 @@
 #include <unordered_set>
 
 #include "base/check_op.h"
-#include "base/functional/callback_forward.h"
+#include "base/functional/bind.h"
+#include "base/location.h"
+#include "base/task/sequenced_task_runner.h"
+#include "chrome/browser/magican/wheel/wheel_state.h"
 #include "chrome/browser/tab_group_sync/tab_group_sync_service_factory.h"
 #include "chrome/browser/ui/browser_window/public/browser_window_interface.h"
 #include "chrome/browser/ui/tab_ui_helper.h"
@@ -182,7 +185,52 @@ bool TabGroupDataObserver::RefreshTabData() {
   if (changed) {
     tab_group_data_.tab_data = std::move(tab_data);
   }
+  const bool wheel_changed = RefreshWheelAttention(tabs);
+  return changed || wheel_changed;
+}
+
+bool TabGroupDataObserver::RefreshWheelAttention(
+    const std::vector<TabInterface*>& tabs) {
+  if (!magican::wheel::IsWheelUiEnabled()) {
+    return false;
+  }
+  const std::unordered_set<TabInterface*> members(tabs.begin(), tabs.end());
+  std::erase_if(wheel_observers_, [&](const auto& pair) {
+    return !members.contains(pair.first);
+  });
+
+  bool needs_you = false;
+  // The hover-card row limit does not limit which tabs can need attention.
+  for (auto* tab : tabs) {
+    const auto key = tab->GetHandle().raw_value();
+    if (!wheel_observers_.contains(tab)) {
+      wheel_observers_[tab] =
+          std::make_unique<magican::wheel::WheelStateObservation>(
+              key, base::BindRepeating(&TabGroupDataObserver::OnWheelChanged,
+                                       weak_factory_.GetWeakPtr()));
+    }
+    needs_you |= magican::wheel::ReadWheelState(key).driver ==
+                 magican::wheel::WheelDriver::kNeedsYou;
+  }
+  const bool changed = tab_group_data_.wheel_needs_you != needs_you;
+  tab_group_data_.wheel_needs_you = needs_you;
   return changed;
+}
+
+void TabGroupDataObserver::OnWheelChanged(magican::wheel::WheelSnapshot) {
+  if (wheel_refresh_scheduled_) {
+    return;
+  }
+  // Initial snapshots are synchronous, including when membership changes.
+  wheel_refresh_scheduled_ = true;
+  base::SequencedTaskRunner::GetCurrentDefault()->PostTask(
+      FROM_HERE, base::BindOnce(&TabGroupDataObserver::RunWheelRefresh,
+                                weak_factory_.GetWeakPtr()));
+}
+
+void TabGroupDataObserver::RunWheelRefresh() {
+  wheel_refresh_scheduled_ = false;
+  OnTabDataChanged();
 }
 
 bool TabGroupDataObserver::IsTabGroupShared() {

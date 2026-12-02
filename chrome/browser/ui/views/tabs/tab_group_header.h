@@ -193,6 +193,7 @@ class TabGroupHeader : public TabSlotView,
   // `TabSlotController::IsGroupCollapsed()`, then the collapsed state has
   // changed in the model and we need to react to that.
   bool is_collapsed_;
+  bool wheel_needs_you_ = false;
 
   // Determines whether the header UI should show the attention indicator needed
   // for collaboration messaging.

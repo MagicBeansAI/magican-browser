@@ -592,6 +592,9 @@ class ExtensionDevToolsClientHost : public content::DevToolsAgentHostClient,
   ~ExtensionDevToolsClientHost() override;
 
   std::string GetTypeForMetrics() override { return "Extension"; }
+  AttachmentSource GetAttachmentSource() override {
+    return AttachmentSource::kExtensionDebugger;
+  }
 
   bool Attach();
 #if BUILDFLAG(IS_ANDROID)

@@ -14,12 +14,18 @@
 #include "base/callback_list.h"
 #include "base/functional/callback_forward.h"
 #include "base/memory/raw_ptr.h"
+#include "base/memory/weak_ptr.h"
 #include "base/scoped_observation.h"
 #include "chrome/browser/ui/tabs/tab_group_attention_indicator.h"
 #include "components/tab_groups/tab_group_id.h"
 #include "components/tab_groups/tab_group_visual_data.h"
 #include "components/tabs/public/tab_group.h"
 #include "url/gurl.h"
+
+namespace magican::wheel {
+class WheelStateObservation;
+struct WheelSnapshot;
+}  // namespace magican::wheel
 
 namespace tabs {
 class TabInterface;
@@ -52,6 +58,7 @@ struct TabGroupData {
   TabGroupData& operator=(TabGroupData&&);
 
   bool needs_attention = false;
+  bool wheel_needs_you = false;
   bool is_sharing_group = false;
   std::vector<TabGroupTabData> tab_data;
   tab_groups::TabGroupVisualData visual_data;
@@ -83,6 +90,9 @@ class TabGroupDataObserver : public TabGroupAttentionIndicator::Observer {
 
   void OnTabDataChanged();
   bool RefreshTabData();
+  bool RefreshWheelAttention(const std::vector<TabInterface*>& tabs);
+  void OnWheelChanged(magican::wheel::WheelSnapshot snapshot);
+  void RunWheelRefresh();
   bool IsTabGroupShared();
 
   void OnGroupChanged();
@@ -98,6 +108,11 @@ class TabGroupDataObserver : public TabGroupAttentionIndicator::Observer {
       attention_indicator_observation_{this};
   base::CallbackListSubscription group_changed_subscription_;
   base::CallbackListSubscription visual_data_subscription_;
+  std::unordered_map<TabInterface*,
+                     std::unique_ptr<magican::wheel::WheelStateObservation>>
+      wheel_observers_;
+  bool wheel_refresh_scheduled_ = false;
+  base::WeakPtrFactory<TabGroupDataObserver> weak_factory_{this};
 };
 
 }  // namespace tabs

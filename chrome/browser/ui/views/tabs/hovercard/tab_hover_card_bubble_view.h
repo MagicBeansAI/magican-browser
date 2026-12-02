@@ -89,6 +89,8 @@ class TabHoverCardBubbleView : public views::BubbleDialogDelegateView {
   views::View* GetGroupCardViewForTesting();
   FadeLabelView* GetTitleViewForTesting() const;
   FadeLabelView* GetDomainViewForTesting() const;
+  FadeLabelView* GetWheelStatusViewForTesting() const;
+  FadeLabelView* GetForeignDevToolsViewForTesting() const;
 
   views::View* GetThumbnailViewForTesting();
   FooterView* GetFooterViewForTesting();

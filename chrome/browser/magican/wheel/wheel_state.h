@@ -1,0 +1,71 @@
+// Copyright 2026 The Chromium Authors
+// Use of this source code is governed by a BSD-style license that can be
+// found in the LICENSE file.
+
+#ifndef CHROME_BROWSER_MAGICAN_WHEEL_WHEEL_STATE_H_
+#define CHROME_BROWSER_MAGICAN_WHEEL_WHEEL_STATE_H_
+
+#include <cstdint>
+#include <optional>
+
+#include "base/callback_list.h"
+#include "base/functional/callback.h"
+#include "base/memory/weak_ptr.h"
+#include "chrome/browser/magican/automation/tab_key.h"
+
+namespace magican::wheel {
+
+enum class WheelDriver { kYou, kMagican, kNeedsYou };
+
+struct WheelSnapshot {
+  std::optional<WheelDriver> driver;
+  uint64_t revision = 0;
+
+  bool operator==(const WheelSnapshot&) const = default;
+};
+
+using WheelChanged = base::RepeatingCallback<void(WheelSnapshot)>;
+
+// P4-wheel-core is the sole publisher. All calls and callbacks are on the UI
+// sequence. WatchWheel supplies the initial snapshot before returning, then
+// ordered updates. The revision increases for the same tab even across a clear
+// (driver == nullopt) and subsequent acquisition.
+class WheelStateProvider {
+ public:
+  virtual ~WheelStateProvider() = default;
+  virtual base::CallbackListSubscription WatchWheel(automation::TabKey tab,
+                                                    WheelChanged callback) = 0;
+};
+
+// Core installs the provider while running and clears it before destruction.
+void SetWheelStateProvider(WheelStateProvider* provider);
+
+bool IsWheelUiEnabled();
+
+// Reads through the provider's synchronous initial snapshot. Native action
+// dispatch uses this even when a previously observed snapshot is available.
+WheelSnapshot ReadWheelState(automation::TabKey tab);
+
+// Subscribes through provider installation/removal and the shared phase gate.
+// Keep the observation scoped to one UI consumer.
+class WheelStateObservation {
+ public:
+  WheelStateObservation(automation::TabKey tab, WheelChanged callback);
+  ~WheelStateObservation();
+
+  WheelStateObservation(const WheelStateObservation&) = delete;
+  WheelStateObservation& operator=(const WheelStateObservation&) = delete;
+
+ private:
+  void Connect();
+
+  const automation::TabKey tab_;
+  WheelChanged callback_;
+  base::CallbackListSubscription provider_changed_;
+  base::CallbackListSubscription watched_tab_;
+  base::WeakPtrFactory<WheelStateObservation> weak_factory_{this};
+};
+
+}  // namespace magican::wheel
+
+#endif  // CHROME_BROWSER_MAGICAN_WHEEL_WHEEL_STATE_H_
