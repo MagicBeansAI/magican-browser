@@ -31,7 +31,7 @@
 #include "chrome/browser/magican/edge/edge_browser.h"
 #include "chrome/browser/magican/edge/edge_enrollment.h"
 #include "chrome/browser/magican/edge/edge_service.h"
-#include "chrome/browser/ui/browser.h"
+#include "chrome/browser/ui/browser_window/public/browser_window_interface.h"
 #include "chrome/browser/ui/tabs/tab_strip_model.h"
 #include "chrome/common/pref_names.h"
 #include "chrome/test/base/in_process_browser_test.h"
@@ -161,7 +161,7 @@ std::unique_ptr<net::test_server::HttpResponse> ServeHostedEngine(
     const std::string& fixture,
     const std::string& origin,
     const net::test_server::HttpRequest& request) {
-  const std::string path = request.GetURL().path();
+  const std::string path = request.GetURL().GetPath();
   if (path != kExchangePath && path != kDevicesMePath) {
     return nullptr;
   }
@@ -359,7 +359,7 @@ IN_PROC_BROWSER_TEST_F(EdgePipeBrowserTest,
       credentials, base::BindRepeating([]() -> network::mojom::NetworkContext* {
         return nullptr;
       }),
-      https.GetSafeWeakWrapper(), &prefs, browser()->profile(),
+      https.GetSafeWeakWrapper(), &prefs, GetProfile(),
       base::BindLambdaForTesting(
           [&](const base::DictValue& reach, const iroh::PipePairingPin& pin)
               -> base::expected<void, iroh::PipeReachError> {
@@ -436,7 +436,7 @@ IN_PROC_BROWSER_TEST_F(EdgePipeBrowserTest,
                                             .messages_available = false,
                                         },
                                         &stored_profile));
-  auto* service = GetEdgeSettingsService(*browser()->profile());
+  auto* service = GetEdgeSettingsService(*GetProfile());
   ASSERT_TRUE(service);
   ASSERT_TRUE(base::test::RunUntil([service] {
     const auto status = service->GetStatus();
@@ -450,7 +450,7 @@ IN_PROC_BROWSER_TEST_F(EdgePipeBrowserTest,
        base::EscapeQueryParamValue(origin.spec(), /*use_plus=*/false), "&id=",
        kHostedTicketId, "&secret=", kHostedTicketSecret, "&kind=desktop"});
   content::WebContents* devices_page =
-      browser()->tab_strip_model()->GetActiveWebContents();
+      browser()->GetTabStripModel()->GetActiveWebContents();
   ASSERT_TRUE(ui_test_utils::NavigateToURL(
       browser(), https_server.GetURL(kHostedHost, "/title1.html")));
   ASSERT_TRUE(content::ExecJs(devices_page, content::JsReplace(R"(
@@ -470,7 +470,7 @@ IN_PROC_BROWSER_TEST_F(EdgePipeBrowserTest,
 
   // Edge Settings' Confirm button sends exactly this message.
   content::WebContents* settings =
-      browser()->tab_strip_model()->GetActiveWebContents();
+      browser()->GetTabStripModel()->GetActiveWebContents();
   ASSERT_EQ(settings_url, settings->GetLastCommittedURL());
   ASSERT_TRUE(content::ExecJs(settings, "chrome.send('confirm');"));
   ASSERT_TRUE(base::test::RunUntil([service] {
@@ -505,7 +505,7 @@ IN_PROC_BROWSER_TEST_F(EdgePipeBrowserTest,
   EXPECT_TRUE(status.https_advertised);
   EXPECT_FALSE(status.lan_advertised);
   EXPECT_FALSE(status.iroh_selected);
-  const auto public_status = GetPublicEdgeStatus(*browser()->profile());
+  const auto public_status = GetPublicEdgeStatus(*GetProfile());
   const auto* routes = public_status.FindList("advertisedRoutes");
   ASSERT_TRUE(routes);
   EXPECT_EQ(*routes, base::ListValue().Append("https").Append("peer"));
@@ -592,7 +592,7 @@ IN_PROC_BROWSER_TEST_F(EdgePipeBrowserTest,
       credentials, base::BindRepeating([]() -> network::mojom::NetworkContext* {
         return nullptr;
       }),
-      https.GetSafeWeakWrapper(), &prefs, browser()->profile(),
+      https.GetSafeWeakWrapper(), &prefs, GetProfile(),
       base::BindLambdaForTesting(
           [&](const base::DictValue& reach, const iroh::PipePairingPin& pin)
               -> base::expected<void, iroh::PipeReachError> {

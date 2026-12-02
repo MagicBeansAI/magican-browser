@@ -6,9 +6,10 @@
     "principal": "owner",
     "workspace": "default",
     "token": "fixture-hosted-token",
+    "cloudflare_access": null,
     "outer_gateway_headers": {
       "origin": "https://uvgmhdcagkovedbf.a.test",
-      "revision": "hosted-gateway-1",
+      "revision": "3f9b6c1e-7a2d-4e58-b0c4-9d1e2f3a4b5c",
       "headers": []
     },
     "reach": {
