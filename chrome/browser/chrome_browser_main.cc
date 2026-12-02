@@ -1748,14 +1748,15 @@ void ChromeBrowserMainParts::PostBrowserStart() {
   browser_process_->browser_policy_connector()->OnBrowserStarted();
 
 #if BUILDFLAG(IS_MAC) || BUILDFLAG(IS_LINUX)
-  // Magican: the restricted automation client, only with
-  // --magican-native-automation.
+  // Magican: the restricted automation client, unless the
+  // MagicanNativeAutomation kill switch is off.
   magican::automation::MaybeStartFromCommandLine();
 #endif
 
 #if BUILDFLAG(IS_MAC)
   // Settings document socket. Not the automation client: browser.sock stays
-  // behind --magican-native-automation, and Tauri dials this one on every run.
+  // behind the MagicanNativeAutomation feature, and Tauri dials this one on
+  // every run.
   magican::settings::MaybeStartSettingsBridge();
   magican::credential::MaybeStartCredentialBridge();
   magican::host::MaybeStartHostGateway();

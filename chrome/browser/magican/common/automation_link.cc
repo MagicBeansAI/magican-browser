@@ -4,9 +4,9 @@
 
 #include "chrome/browser/magican/common/automation_link.h"
 
-#include "base/command_line.h"
+#include "base/feature_list.h"
 #include "chrome/browser/profiles/profile.h"
-#include "chrome/common/chrome_switches.h"
+#include "chrome/common/magican_features.h"
 #include "content/public/browser/browser_thread.h"
 
 namespace magican {
@@ -21,8 +21,8 @@ AutomationLink*& LinkSlot() {
 }  // namespace
 
 bool IsNativeAutomationEnabled() {
-  return base::CommandLine::ForCurrentProcess()->HasSwitch(
-      switches::kMagicanNativeAutomation);
+  return base::FeatureList::IsEnabled(
+      chrome::features::kMagicanNativeAutomation);
 }
 
 void SetAutomationLink(AutomationLink* link) {

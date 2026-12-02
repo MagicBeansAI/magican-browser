@@ -3,7 +3,7 @@
 # found in the LICENSE file.
 
 # What Magican's browser features need from the browser.sock automation
-# service without depending on it: the --magican-native-automation switch,
+# service without depending on it: the MagicanNativeAutomation feature,
 # the pinned automation profile and the Magician control connection. The
 # automation host implements AutomationLink; the menus (P1-menus) and the
 # page signals (P1-signals) use it.
@@ -24,7 +24,7 @@ source_set("common") {
 
   deps = [
     "//chrome/browser/profiles:profile",
-    "//chrome/common:constants",
+    "//chrome/common:magican_features",
     "//content/public/browser",
   ]
 }

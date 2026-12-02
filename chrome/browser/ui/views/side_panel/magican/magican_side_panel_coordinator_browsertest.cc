@@ -18,7 +18,6 @@
 #include "chrome/browser/ui/side_panel/side_panel_enums.h"
 #include "chrome/browser/ui/side_panel/side_panel_ui.h"
 #include "chrome/browser/ui/tabs/tab_strip_model.h"
-#include "chrome/common/chrome_switches.h"
 #include "chrome/common/magican_features.h"
 #include "chrome/test/base/in_process_browser_test.h"
 #include "chrome/test/base/ui_test_utils.h"
@@ -37,11 +36,9 @@ namespace {
 class MagicanThreadPanelBrowserTest : public InProcessBrowserTest {
  public:
   MagicanThreadPanelBrowserTest() {
-    feature_list_.InitAndEnableFeature(chrome::features::kMagicanPhase3);
-  }
-
-  void SetUpCommandLine(base::CommandLine* command_line) override {
-    command_line->AppendSwitch(switches::kMagicanNativeAutomation);
+    feature_list_.InitWithFeatures({chrome::features::kMagicanPhase3,
+                                    chrome::features::kMagicanNativeAutomation},
+                                   {});
   }
 
   void SetUpOnMainThread() override {

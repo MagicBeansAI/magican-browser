@@ -117,9 +117,11 @@ void Stop() {
 void MaybeStartFromCommandLine() {
   const base::CommandLine& command_line =
       *base::CommandLine::ForCurrentProcess();
-  // Contract v1 §1.1: no socket without the switch; the extension and :3003
-  // serve every run then.
-  if (!command_line.HasSwitch(switches::kMagicanNativeAutomation) ||
+  // Contract v1 §1.1: no socket while native automation is off (the
+  // kMagicanNativeAutomation kill switch); the extension and :3003 serve
+  // every run then.
+  if (!base::FeatureList::IsEnabled(
+          chrome::features::kMagicanNativeAutomation) ||
       ServiceSlot()) {
     return;
   }

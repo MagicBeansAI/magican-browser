@@ -9,7 +9,6 @@
 #include "base/memory/weak_ptr.h"
 #include "base/run_loop.h"
 #include "base/test/run_until.h"
-#include "base/test/scoped_command_line.h"
 #include "base/test/scoped_feature_list.h"
 #include "base/test/simple_test_tick_clock.h"
 #include "base/time/time.h"
@@ -21,7 +20,6 @@
 #include "chrome/browser/ui/navigator/browser_navigator.h"
 #include "chrome/browser/ui/tabs/tab_enums.h"
 #include "chrome/browser/ui/tabs/tab_strip_model.h"
-#include "chrome/common/chrome_switches.h"
 #include "chrome/common/magican_features.h"
 #include "chrome/test/base/in_process_browser_test.h"
 #include "components/tabs/public/tab_interface.h"
@@ -43,24 +41,23 @@ namespace magican::automation {
 class LatePopupBrowserTest : public InProcessBrowserTest {
  public:
   LatePopupBrowserTest() {
-    feature_.InitAndEnableFeature(chrome::features::kMagicanPhase3);
+    // Both are on by default in v1; pin them so the kill switches can't
+    // silently turn this fixture into a no-op.
+    feature_.InitWithFeatures({chrome::features::kMagicanPhase3,
+                               chrome::features::kMagicanNativeAutomation},
+                              {});
   }
 
  protected:
   void SetUpOnMainThread() override {
-    // Start only this fixture's host. Browser startup used its ordinary flags.
-    command_line_ = std::make_unique<base::test::ScopedCommandLine>();
-    command_line_->GetProcessCommandLine()->AppendSwitch(
-        switches::kMagicanNativeAutomation);
+    // This fixture drives its own host; the startup service (if its socket
+    // bound) owns no lanes, so it never closes these popups.
     host_ = std::make_unique<BrowserAutomationHost>();
     clock_.SetNowTicks(base::TimeTicks() + base::Seconds(1));
     host_->popup_clock_ = &clock_;
   }
 
-  void TearDownOnMainThread() override {
-    host_.reset();
-    command_line_.reset();
-  }
+  void TearDownOnMainThread() override { host_.reset(); }
 
   tabs::TabInterface* OpenTab() {
     auto* tabs = GetTabListInterface();
@@ -135,7 +132,6 @@ class LatePopupBrowserTest : public InProcessBrowserTest {
  private:
   base::SimpleTestTickClock clock_;
   base::test::ScopedFeatureList feature_;
-  std::unique_ptr<base::test::ScopedCommandLine> command_line_;
 };
 
 IN_PROC_BROWSER_TEST_F(LatePopupBrowserTest, ClosesOnlyTheAttributedPopup) {

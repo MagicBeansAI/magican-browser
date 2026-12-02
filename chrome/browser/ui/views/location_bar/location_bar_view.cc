@@ -2156,12 +2156,13 @@ void LocationBarView::OnChanged() {
 
 bool LocationBarView::CanUseMagicanVerbs() const {
 #if BUILDFLAG(IS_MAC)
-  return browser_ && browser_->GetType() == BrowserWindowInterface::TYPE_NORMAL &&
+  return browser_ &&
+         browser_->GetType() == BrowserWindowInterface::TYPE_NORMAL &&
          profile_->IsRegularProfile() && !is_popup_mode_ &&
          !is_full_webui_omnibox_ &&
          base::FeatureList::IsEnabled(chrome::features::kMagicanPhase3) &&
-         base::CommandLine::ForCurrentProcess()->HasSwitch(
-             switches::kMagicanNativeAutomation);
+         base::FeatureList::IsEnabled(
+             chrome::features::kMagicanNativeAutomation);
 #else
   return false;
 #endif
