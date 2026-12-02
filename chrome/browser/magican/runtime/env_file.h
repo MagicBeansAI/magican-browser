@@ -97,7 +97,9 @@ std::map<std::string, std::string> ParseEnvValues(std::string_view content);
 
 // update_env_content (env_file.rs:265-298): the first assignment of `key`
 // becomes `value` and later ones go; a new key is appended under Tauri's
-// marker. A nullopt `value` removes every assignment of `key`.
+// marker. A nullopt `value` removes every assignment of `key`. A value with
+// a `$` and no `'` is single-quoted, so dotenvy does not expand it; Tauri
+// double-quotes it.
 std::string UpdateEnvContent(std::string_view content,
                              std::string_view key,
                              std::optional<std::string_view> value);
@@ -130,8 +132,10 @@ struct EnvValueEdit {
 
 // Exactly {"request": {"key": <IsValidEnvKey>, "value": <string or null>}},
 // "value" optional (Settings.svelte:1171,1190,1217). A server setup key
-// (IsServerSetupEnvKey) and a value over kMaxEnvValueBytes are refused.
-// Anything else is nullopt.
+// (IsServerSetupEnvKey), a value over kMaxEnvValueBytes and a value with a
+// control character (0x00-0x1F, TAB, CR and LF among them, or 0x7F) are
+// refused: dotenvy, the backend's loader, cannot read TAB or CR as written,
+// and a NUL crashes the backend. Anything else is nullopt.
 std::optional<EnvValueEdit> ParseSaveEnvironmentValueArgs(
     const base::Value* args);
 

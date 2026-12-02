@@ -120,6 +120,26 @@ TEST(MagicanEnvFile, RenderedValuesReadBack) {
             "# Added by Magican Desktop\nK=\"a b\"\n");
 }
 
+// A value with a `$` and no `'` is single-quoted, which dotenvy reads as
+// is; Tauri's double quotes would have dotenvy expand `$NAME`. A value with
+// both keeps Tauri's double quotes.
+TEST(MagicanEnvFile, DollarValuesAreSingleQuoted) {
+  EXPECT_EQ(UpdateEnvContent("", "K", "pa$$word"),
+            "# Added by Magican Desktop\nK='pa$$word'\n");
+  EXPECT_EQ(UpdateEnvContent("", "K", "${HOME} \"x\" \\n #y"),
+            "# Added by Magican Desktop\nK='${HOME} \"x\" \\n #y'\n");
+  EXPECT_EQ(UpdateEnvContent("", "K", "it's $5"),
+            "# Added by Magican Desktop\nK=\"it's $5\"\n");
+  // Without a `$`, Tauri's rendering.
+  EXPECT_EQ(UpdateEnvContent("", "K", "it's"),
+            "# Added by Magican Desktop\nK=\"it's\"\n");
+  for (std::string_view value :
+       {"pa$$word", "${HOME} \"x\" \\n #y", " $lead and trail$ ", "$"}) {
+    const std::string content = UpdateEnvContent("", "K", value);
+    EXPECT_EQ(ParseEnvValues(content).at("K"), value) << content;
+  }
+}
+
 TEST(MagicanEnvFile, KeysAreTauris) {
   EXPECT_TRUE(IsValidEnvKey("_A1"));
   EXPECT_TRUE(IsValidEnvKey("openai_api_key"));
@@ -352,6 +372,31 @@ TEST(MagicanEnvFile, SaveArgumentsCapTheValue) {
   EXPECT_EQ(edit->value->size(), kMaxEnvValueBytes);
   const base::Value over = save(std::string(kMaxEnvValueBytes + 1, 'a'));
   EXPECT_FALSE(ParseSaveEnvironmentValueArgs(&over));
+}
+
+// A value with a control character is refused: TAB, CR, LF, NUL, any other
+// byte below 0x20, and DEL. Other bytes pass.
+TEST(MagicanEnvFile, SaveArgumentsRefuseControlCharacters) {
+  const auto save = [](std::string value) {
+    return base::Value(base::DictValue().Set(
+        "request",
+        base::DictValue().Set("key", "FOO").Set("value", std::move(value))));
+  };
+  for (const std::string& value :
+       {std::string("a\tb"), std::string("a\rb"), std::string("a\nb"),
+        std::string("a\0b", 3), std::string(1, '\0'), std::string("\x01"),
+        std::string("\x1b[31m"), std::string("\x1f"), std::string("a\x7f")}) {
+    const base::Value args = save(value);
+    EXPECT_FALSE(ParseSaveEnvironmentValueArgs(&args)) << value.size();
+  }
+  for (const std::string& value :
+       {std::string("a b"), std::string("~"), std::string("\xC3\xA9"),
+        std::string("pa$$word"), std::string("it's \"q\" \\")}) {
+    const base::Value args = save(value);
+    std::optional<EnvValueEdit> edit = ParseSaveEnvironmentValueArgs(&args);
+    ASSERT_TRUE(edit) << value;
+    EXPECT_EQ(edit->value, value);
+  }
 }
 
 // A server setup key is neither set nor removed, whatever the case.

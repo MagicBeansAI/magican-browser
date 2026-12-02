@@ -375,7 +375,14 @@ bool IsPlainValueChar(char ch) {
   }
 }
 
-// render_env_assignment (env_file.rs:353-367).
+// render_env_assignment (env_file.rs:353-367), but a value with a `$` and
+// no `'` is single-quoted. dotenvy, the backend's loader, expands `$NAME`
+// in a bare or double-quoted value (dotenvy 0.15.7 parse.rs:212-217), so
+// Tauri's double quotes change such a value, a password say. Inside single
+// quotes dotenvy, Tauri's parser and ParseEnvValue all read every character
+// as it is. A value with both keeps Tauri's double quotes: single quotes
+// cannot hold a `'`, and the `\$` escape dotenvy would need is one Tauri's
+// parser does not read.
 std::string RenderEnvAssignment(std::string_view key, std::string_view value) {
   if (value.empty()) {
     return base::StrCat({key, "="});
@@ -383,7 +390,20 @@ std::string RenderEnvAssignment(std::string_view key, std::string_view value) {
   if (std::ranges::all_of(value, IsPlainValueChar)) {
     return base::StrCat({key, "=", value});
   }
+  if (value.find('$') != std::string_view::npos &&
+      value.find('\'') == std::string_view::npos) {
+    return base::StrCat({key, "='", value, "'"});
+  }
   return base::StrCat({key, "=\"", EscapeDoubleQuoted(value), "\""});
+}
+
+// A byte dotenvy or the backend cannot take in a value: dotenvy has no
+// escape for TAB or CR and stops loading the file at one (parse.rs:156-161),
+// and a NUL makes the backend's set_var panic. LF is refused with them; a
+// value is one line.
+bool IsControlByte(char ch) {
+  const unsigned char byte = static_cast<unsigned char>(ch);
+  return byte < 0x20 || byte == 0x7F;
 }
 
 // read_env_file_lossy (env_file.rs:234-240): a missing file reads as empty.
@@ -657,7 +677,8 @@ std::optional<EnvValueEdit> ParseSaveEnvironmentValueArgs(
   if (const base::Value* value = request->Find("value")) {
     ++fields;
     if (value->is_string()) {
-      if (value->GetString().size() > kMaxEnvValueBytes) {
+      if (value->GetString().size() > kMaxEnvValueBytes ||
+          std::ranges::any_of(value->GetString(), IsControlByte)) {
         return std::nullopt;
       }
       edit.value = value->GetString();
