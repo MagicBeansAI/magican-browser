@@ -4,41 +4,16 @@
 
 #include "chrome/browser/magican/wheel/wheel_state.h"
 
-#include <map>
-#include <utility>
 #include <vector>
 
 #include "base/functional/bind.h"
 #include "base/test/scoped_feature_list.h"
+#include "chrome/browser/magican/wheel/fake_wheel_state_provider.h"
 #include "chrome/common/magican_features.h"
 #include "testing/gtest/include/gtest/gtest.h"
 
 namespace magican::wheel {
 namespace {
-
-class FakeWheelStateProvider : public WheelStateProvider {
- public:
-  base::CallbackListSubscription WatchWheel(automation::TabKey tab,
-                                            WheelChanged callback) override {
-    auto& entry = entries_[tab];
-    auto subscription = entry.changed.Add(callback);
-    callback.Run(entry.snapshot);
-    return subscription;
-  }
-
-  void Publish(automation::TabKey tab, std::optional<WheelDriver> driver) {
-    auto& entry = entries_[tab];
-    entry.snapshot = {driver, entry.snapshot.revision + 1};
-    entry.changed.Notify(entry.snapshot);
-  }
-
- private:
-  struct Entry {
-    WheelSnapshot snapshot;
-    base::RepeatingCallbackList<void(WheelSnapshot)> changed;
-  };
-  std::map<automation::TabKey, Entry> entries_;
-};
 
 class WheelStateTest : public testing::Test {
  protected:

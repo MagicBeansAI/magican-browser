@@ -14,11 +14,37 @@ source_set("wheel") {
   deps = [ "//chrome/common:magican_features" ]
 }
 
+source_set("presentation") {
+  sources = [
+    "wheel_presentation.cc",
+    "wheel_presentation.h",
+  ]
+  public_deps = [
+    ":wheel",
+    "//skia",
+  ]
+  deps = [
+    "//cc/paint",
+    "//chrome/app:generated_resources",
+    "//ui/gfx",
+    "//ui/gfx/geometry",
+  ]
+}
+
+source_set("test_support") {
+  testonly = true
+  sources = [
+    "fake_wheel_state_provider.cc",
+    "fake_wheel_state_provider.h",
+  ]
+  public_deps = [ ":wheel" ]
+}
+
 source_set("unit_tests") {
   testonly = true
   sources = [ "wheel_state_unittest.cc" ]
   deps = [
-    ":wheel",
+    ":test_support",
     "//base/test:test_support",
     "//chrome/common:magican_features",
     "//testing/gtest",
