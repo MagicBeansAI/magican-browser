@@ -301,5 +301,7 @@ TEST(MagicanThreadActionStateTest, PurposeUpdatesMatchTheConfirmedIdAndScope) {
                                              "owner/desk"));
   EXPECT_FALSE(magican::MatchesThreadPurpose("lesson", "owner/desk", "lesson",
                                              "owner/other"));
+  EXPECT_FALSE(magican::MatchesThreadPurpose(std::nullopt, "owner/desk",
+                                             "lesson", "owner/desk"));
 }
 #endif  // BUILDFLAG(IS_MAC)

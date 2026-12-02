@@ -57,9 +57,9 @@ class ThreadActionState {
   std::optional<int64_t> opening_navigation_;
 };
 
-inline bool MatchesThreadPurpose(std::string_view confirmed_id,
+inline bool MatchesThreadPurpose(const std::optional<std::string>& confirmed_id,
                                  std::string_view confirmed_scope,
-                                 std::string_view id,
+                                 const std::optional<std::string>& id,
                                  std::string_view scope) {
   return confirmed_id == id && confirmed_scope == scope;
 }
