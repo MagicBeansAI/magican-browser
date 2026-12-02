@@ -84,6 +84,8 @@ source_set("unit_tests") {
 # socket server and the --magican-native-automation entry point.
 source_set("automation") {
   sources = [
+    "../tabs/tab_management.cc",
+    "../tabs/tab_management.h",
     "automation_service.cc",
     "automation_service.h",
     "browser_automation_host.cc",
@@ -116,6 +118,7 @@ source_set("automation") {
   ]
   deps = [
     "//base",
+    "//base:i18n",
     "//base/version_info",
     "//chrome/browser:browser_process",
     "//chrome/browser/lifetime:termination_notification",
@@ -131,6 +134,7 @@ source_set("automation") {
     "//chrome/browser/ui/tabs:tab_strip",
     "//chrome/common",
     "//chrome/common:constants",
+    "//chrome/common:magican_features",
     "//components/sessions",
     "//components/sessions:session_id",
     "//components/tab_groups",

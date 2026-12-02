@@ -38,6 +38,10 @@ namespace tabs {
 class TabInterface;
 }  // namespace tabs
 
+namespace magican::tabs_ui {
+class TabManagement;
+}  // namespace magican::tabs_ui
+
 namespace magican::automation {
 
 // AutomationHost backed by the real browser: tabs come from the DevTools
@@ -74,6 +78,11 @@ class BrowserAutomationHost : public AutomationHost,
   std::unique_ptr<TabChannel> Attach(const TabTarget& target,
                                      TabChannelClient* client) override;
   bool ContextualAssistAvailable() override;
+  bool TabManagementAvailable() override;
+  void HandleTabManagementRequest(AutomationSession* session,
+                                  BrowserLevelAction action,
+                                  const base::DictValue& params,
+                                  ControlReply reply) override;
   void ProbeContextualAssist(ControlReply reply) override;
   void CaptureContextualAssistTab(std::optional<int> tab_id,
                                   ControlReply reply) override;
@@ -224,6 +233,7 @@ class BrowserAutomationHost : public AutomationHost,
   // Magician control connections that said hello, in order.
   std::vector<raw_ptr<AutomationSession>> control_sessions_;
   base::RepeatingCallbackList<void(bool)> control_connection_observers_;
+  std::unique_ptr<tabs_ui::TabManagement> tab_management_;
   base::WeakPtrFactory<BrowserAutomationHost> weak_factory_{this};
 };
 

@@ -154,6 +154,17 @@ bool AutomationHost::SetWhatsAppRing(std::string_view phase,
 
 void AutomationHost::OnControlSessionOpened(AutomationSession* session) {}
 
+bool AutomationHost::TabManagementAvailable() {
+  return false;
+}
+
+void AutomationHost::HandleTabManagementRequest(AutomationSession* session,
+                                                BrowserLevelAction action,
+                                                const base::DictValue& params,
+                                                ControlReply reply) {
+  std::move(reply).Run(base::unexpected("tab management unavailable"));
+}
+
 void AutomationHost::OnControlSessionClosed(AutomationSession* session) {}
 
 AutomationSession::Attachment::Attachment() = default;
@@ -374,6 +385,8 @@ void AutomationSession::HandleBrowserLevel(int id,
       case BrowserLevelAction::kObserveLane:
       case BrowserLevelAction::kProbeContextualAssist:
       case BrowserLevelAction::kCaptureContextualAssistTab:
+      case BrowserLevelAction::kListTabs:
+      case BrowserLevelAction::kFindDuplicateTabs:
       case BrowserLevelAction::kSetWhatsAppRing:
         break;
       default:
@@ -450,6 +463,22 @@ void AutomationSession::HandleBrowserLevel(int id,
       return;
     case BrowserLevelAction::kSetWhatsAppRing:
       HandleSetWhatsAppRing(id, params);
+      return;
+    case BrowserLevelAction::kListTabs:
+    case BrowserLevelAction::kFindDuplicateTabs:
+      if (!control_only_ || client_ != kClientMagician || !peer_.verified ||
+          !host_->TabManagementAvailable()) {
+        SendError(id, kErrorMethodNotAllowed, "tab management unavailable");
+        return;
+      }
+      if (!pending_control_replies_.insert(id).second) {
+        SendError(id, kErrorInvalidRequest, "request already pending");
+        return;
+      }
+      host_->HandleTabManagementRequest(
+          this, action, params,
+          base::BindOnce(&AutomationSession::ReplyControl,
+                         weak_factory_.GetWeakPtr(), id));
       return;
     case BrowserLevelAction::kDenied:
       SendError(id, kErrorMethodNotAllowed,
