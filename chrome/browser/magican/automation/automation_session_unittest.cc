@@ -86,6 +86,17 @@ class FakeHost : public AutomationHost {
     }
     return tabs;
   }
+  std::vector<TabTarget> ListUnattachableOwned(
+      const std::string& lane) override {
+    std::vector<TabTarget> hidden;
+    for (const TabTarget& target : unattachable_owned) {
+      if (registry_.IsOwned(lane, target.tab)) {
+        hidden.push_back(target);
+      }
+    }
+    return hidden;
+  }
+  ClosedTabLog& closed_tab_log() override { return closed_tab_log_; }
   std::optional<TabTarget> FindTarget(std::string_view target_id) override {
     for (const auto& [key, target] : tabs_) {
       if (target.target_id == target_id) {
@@ -282,9 +293,12 @@ class FakeHost : public AutomationHost {
   int scoped_cuts = 0;
   // Tabs the ended-run sweep asked to close.
   std::vector<TabKey> sweep_closes;
+  // Owned tabs ListTabs does not return. Scoped getTargets lists them.
+  std::vector<TabTarget> unattachable_owned;
 
  private:
   LaneRegistry registry_;
+  ClosedTabLog closed_tab_log_;
   std::map<TabKey, TabTarget> tabs_;
   TabKey next_tab_ = 100;
 };
@@ -2883,6 +2897,111 @@ TEST_F(MagicanAutomationSessionTest, RetriedCloseLaneKeepsTheFirstKeepTabs) {
   // The retry noted again. Revoke does not take the boundary.
   EXPECT_EQ((std::vector<std::string>{"note", "cut", "note", "cut"}),
              host_.lane_end_order);
+}
+
+// A scoped list names an owned chrome:// tab with attachable false. An
+// unscoped list does not gain that row. Today's rows stay attachable.
+TEST_F(MagicanAutomationSessionTest, ScopedGetTargetsListsAnOwnedChromeTab) {
+  host_.AddTab(1, "https://a.example/");
+  host_.registry().Own("thread-1", 1);
+  TabTarget hidden;
+  hidden.tab = 2;
+  hidden.target_id = "Tchrome";
+  hidden.url = "chrome://settings/";
+  hidden.title = "Settings";
+  host_.unattachable_owned.push_back(hidden);
+  host_.registry().Own("thread-1", 2);
+  Hello("agent-browser", R"("thread-1")");
+  const base::ListValue* infos =
+      Call(R"({"id":2,"method":"Target.getTargets"})")
+          .FindListByDottedPath("result.targetInfos");
+  ASSERT_TRUE(infos);
+  ASSERT_EQ(2u, infos->size());
+  bool saw_web = false;
+  bool saw_chrome = false;
+  for (const base::Value& value : *infos) {
+    const base::DictValue& info = value.GetDict();
+    const std::string* target_id = info.FindString("targetId");
+    ASSERT_TRUE(target_id);
+    if (*target_id == "T1") {
+      saw_web = true;
+      EXPECT_EQ(true, info.FindBool("attachable"));
+    } else if (*target_id == "Tchrome") {
+      saw_chrome = true;
+      EXPECT_EQ(false, info.FindBool("attachable"));
+    }
+  }
+  EXPECT_TRUE(saw_web);
+  EXPECT_TRUE(saw_chrome);
+
+  CreateSession();
+  Hello("magicvault", "null");
+  infos = Call(R"({"id":2,"method":"Target.getTargets"})")
+              .FindListByDottedPath("result.targetInfos");
+  ASSERT_TRUE(infos);
+  ASSERT_EQ(1u, infos->size());
+  EXPECT_EQ("T1", *(*infos)[0].GetDict().FindString("targetId"));
+  EXPECT_EQ(true, (*infos)[0].GetDict().FindBool("attachable"));
+}
+
+// closedTabs is the recorded ids. A pin of an id the log never tracked is
+// refused. Another lane, and an unscoped connection, are refused.
+TEST_F(MagicanAutomationSessionTest, ClosedTabsReportsARecordedClose) {
+  ClosedTabLog::Clock clock;
+  clock.run_is_open = true;
+  const base::TimeTicks now = base::TimeTicks::Now();
+  host_.closed_tab_log().NoteTracked("thread-1", 1, "T1", now, clock);
+  host_.closed_tab_log().NoteHandleClosed(1, now);
+  CreateSession(PeerIdentity::Verified("com.magicbeans.magician"));
+  Hello("magician", "null");
+  base::DictValue listed =
+      Call(R"({"id":1,"method":"Magican.closedTabs",)"
+           R"("params":{"lane":"thread-1"}})");
+  const base::ListValue* tabs = listed.FindListByDottedPath("result.tabs");
+  ASSERT_TRUE(tabs);
+  ASSERT_EQ(1u, tabs->size());
+  EXPECT_EQ("T1", (*tabs)[0].GetString());
+
+  base::DictValue untracked =
+      Call(R"({"id":2,"method":"Magican.pinClosedTab",)"
+           R"("params":{"lane":"thread-1","targetId":"nope"}})");
+  EXPECT_EQ(false, untracked.FindBoolByDottedPath("result.pinned"));
+  EXPECT_EQ("untracked",
+            *untracked.FindStringByDottedPath("result.reason"));
+
+  base::DictValue pinned =
+      Call(R"({"id":3,"method":"Magican.pinClosedTab",)"
+           R"("params":{"lane":"thread-1","targetId":"T1"}})");
+  ASSERT_EQ(true, pinned.FindBoolByDottedPath("result.pinned"));
+  const std::optional<int> generation =
+      pinned.FindIntByDottedPath("result.generation");
+  ASSERT_TRUE(generation.has_value());
+  base::DictValue wrong = Call(base::StrCat(
+      {R"({"id":4,"method":"Magican.unpinClosedTab","params":{"lane":)",
+       R"("thread-1","targetId":"T1","generation":)",
+       base::NumberToString(*generation + 1), "}}"}));
+  EXPECT_EQ(false, wrong.FindBoolByDottedPath("result.unpinned"));
+  EXPECT_EQ("generation", *wrong.FindStringByDottedPath("result.reason"));
+  base::DictValue again =
+      Call(R"({"id":5,"method":"Magican.pinClosedTab",)"
+           R"("params":{"lane":"thread-1","targetId":"T1"}})");
+  EXPECT_EQ(*generation, again.FindIntByDottedPath("result.generation"));
+
+  CreateSession();
+  Hello("agent-browser", R"("thread-1")");
+  base::DictValue other = Call(R"({"id":6,"method":"Magican.closedTabs",)"
+                               R"("params":{"lane":"thread-2"}})");
+  EXPECT_EQ(kErrorMethodNotAllowed, ErrorCode(other));
+  EXPECT_EQ("method not allowed: Magican.closedTabs for another lane",
+            *other.FindStringByDottedPath("error.message"));
+
+  CreateSession();
+  Hello("magicvault", "null");
+  base::DictValue unscoped = Call(R"({"id":7,"method":"Magican.closedTabs",)"
+                                  R"("params":{"lane":"thread-1"}})");
+  EXPECT_EQ(kErrorMethodNotAllowed, ErrorCode(unscoped));
+  EXPECT_EQ("method not allowed: Magican.closedTabs for another lane",
+            *unscoped.FindStringByDottedPath("error.message"));
 }
 
 }  // namespace

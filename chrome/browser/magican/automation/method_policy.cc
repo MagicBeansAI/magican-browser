@@ -16,6 +16,9 @@ constexpr auto kBrowserLevel =
     base::MakeFixedFlatMap<std::string_view, BrowserLevelAction>({
         {"Magican.hello", BrowserLevelAction::kHello},
         {"Magican.closeLane", BrowserLevelAction::kCloseLane},
+        {"Magican.closedTabs", BrowserLevelAction::kClosedTabs},
+        {"Magican.pinClosedTab", BrowserLevelAction::kPinClosedTab},
+        {"Magican.unpinClosedTab", BrowserLevelAction::kUnpinClosedTab},
         // Lane authority C: Magician only (contract v1 draft).
         {"Magican.grantLane", BrowserLevelAction::kGrantLane},
         {"Magican.revokeLane", BrowserLevelAction::kRevokeLane},

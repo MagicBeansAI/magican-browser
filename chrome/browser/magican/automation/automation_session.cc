@@ -382,6 +382,9 @@ void AutomationSession::HandleBrowserLevel(int id,
       case BrowserLevelAction::kHello:
       case BrowserLevelAction::kGetVersion:
       case BrowserLevelAction::kCloseLane:
+      case BrowserLevelAction::kClosedTabs:
+      case BrowserLevelAction::kPinClosedTab:
+      case BrowserLevelAction::kUnpinClosedTab:
       case BrowserLevelAction::kGrantLane:
       case BrowserLevelAction::kRevokeLane:
       case BrowserLevelAction::kGrantUnscoped:
@@ -439,6 +442,15 @@ void AutomationSession::HandleBrowserLevel(int id,
       return;
     case BrowserLevelAction::kCloseLane:
       CloseLane(id, params);
+      return;
+    case BrowserLevelAction::kClosedTabs:
+      ClosedTabs(id, params);
+      return;
+    case BrowserLevelAction::kPinClosedTab:
+      PinClosedTab(id, params);
+      return;
+    case BrowserLevelAction::kUnpinClosedTab:
+      UnpinClosedTab(id, params);
       return;
     case BrowserLevelAction::kGrantLane:
       GrantLane(id, params);
@@ -635,6 +647,116 @@ void AutomationSession::HandleSessionMessage(int id,
   }
 }
 
+bool AutomationSession::ClosedTabLaneAllowed(int id,
+                                             const std::string& lane,
+                                             std::string_view refused) {
+  if (control_only_ || lane_ == lane) {
+    return true;
+  }
+  SendError(id, kErrorMethodNotAllowed, refused);
+  return false;
+}
+
+ClosedTabLog::Clock AutomationSession::ClosedTabClock(
+    const std::string& lane) const {
+  ClosedTabLog::Clock clock;
+  clock.run_is_open = host_->registry().RunIsOpen(lane);
+  clock.live_connections = host_->registry().LiveConnections(lane);
+  return clock;
+}
+
+void AutomationSession::NoteTabsLeftOpen(
+    const LaneRegistry::CloseResult& closed) {
+  for (TabKey tab : closed.owned) {
+    if (std::ranges::find(closed.to_close, tab) == closed.to_close.end()) {
+      host_->closed_tab_log().NoteReleased(tab);
+    }
+  }
+}
+
+void AutomationSession::ClosedTabs(int id, const base::DictValue& params) {
+  const std::string* lane = params.FindString("lane");
+  if (!lane || lane->empty()) {
+    SendError(id, kErrorInvalidParams, "lane is required");
+    return;
+  }
+  if (!ClosedTabLaneAllowed(
+      id, *lane,
+      "method not allowed: Magican.closedTabs for another lane")) {
+    return;
+  }
+  const std::vector<std::string> closed =
+      host_->closed_tab_log().ClosedTabs(*lane, base::TimeTicks::Now(),
+                                         ClosedTabClock(*lane));
+  base::ListValue tabs;
+  for (const std::string& target_id : closed) {
+    tabs.Append(target_id);
+  }
+  base::DictValue result;
+  result.Set("tabs", std::move(tabs));
+  SendResult(id, std::move(result));
+}
+
+void AutomationSession::PinClosedTab(int id, const base::DictValue& params) {
+  const std::string* lane = params.FindString("lane");
+  const std::string* target_id = params.FindString("targetId");
+  if (!lane || lane->empty()) {
+    SendError(id, kErrorInvalidParams, "lane is required");
+    return;
+  }
+  if (!target_id || target_id->empty()) {
+    SendError(id, kErrorInvalidParams, "targetId is required");
+    return;
+  }
+  if (!ClosedTabLaneAllowed(
+      id, *lane,
+      "method not allowed: Magican.pinClosedTab for another lane")) {
+    return;
+  }
+  const ClosedTabLog::PinResult pinned = host_->closed_tab_log().Pin(
+      *lane, *target_id, base::TimeTicks::Now(), ClosedTabClock(*lane));
+  base::DictValue result;
+  result.Set("pinned", pinned.pinned);
+  if (pinned.pinned) {
+    result.Set("generation", pinned.generation);
+  } else {
+    result.Set("reason", pinned.reason);
+  }
+  SendResult(id, std::move(result));
+}
+
+void AutomationSession::UnpinClosedTab(int id, const base::DictValue& params) {
+  const std::string* lane = params.FindString("lane");
+  const std::string* target_id = params.FindString("targetId");
+  const std::optional<int> generation = params.FindInt("generation");
+  if (!lane || lane->empty()) {
+    SendError(id, kErrorInvalidParams, "lane is required");
+    return;
+  }
+  if (!target_id || target_id->empty()) {
+    SendError(id, kErrorInvalidParams, "targetId is required");
+    return;
+  }
+  if (!generation) {
+    SendError(id, kErrorInvalidParams, "generation is required");
+    return;
+  }
+  if (!ClosedTabLaneAllowed(
+      id, *lane,
+      "method not allowed: Magican.unpinClosedTab for another lane")) {
+    return;
+  }
+  const ClosedTabLog::UnpinResult unpinned = host_->closed_tab_log().Unpin(
+      *lane, *target_id, *generation, base::TimeTicks::Now(),
+      ClosedTabClock(*lane));
+  base::DictValue result;
+  result.Set("unpinned", unpinned.unpinned);
+  if (!unpinned.unpinned) {
+    result.Set("reason", unpinned.reason);
+  }
+  SendResult(id, std::move(result));
+}
+
 void AutomationSession::GetTargets(int id) {
   base::ListValue infos;
   for (const TabTarget& target : host_->ListTabs()) {
@@ -643,7 +765,17 @@ void AutomationSession::GetTargets(int id) {
     if (lane_ && !host_->registry().IsOwned(*lane_, target.tab)) {
       continue;
     }
-    infos.Append(TargetInfo(target, /*attached=*/false));
+    infos.Append(
+        TargetInfo(target, /*attached=*/false, /*attachable=*/true));
+  }
+  // An owned tab TargetFor hid (chrome://, file:, the other non-web
+  // schemes) is still open. A scoped list says so. An unscoped list does
+  // not gain those rows.
+  if (lane_) {
+    for (const TabTarget& target : host_->ListUnattachableOwned(*lane_)) {
+      infos.Append(
+          TargetInfo(target, /*attached=*/false, /*attachable=*/false));
+    }
   }
   base::DictValue result;
   result.Set("targetInfos", std::move(infos));
@@ -690,7 +822,11 @@ void AutomationSession::CreateTarget(int id, const base::DictValue& params) {
     SendError(id, kErrorGeneric, "The task's browser window is unavailable");
     return;
   }
-  host_->registry().Own(*lane_, created->tab);
+  if (host_->registry().Own(*lane_, created->tab)) {
+    host_->closed_tab_log().NoteTracked(
+        *lane_, created->tab, created->target_id, base::TimeTicks::Now(),
+        ClosedTabClock(*lane_));
+  }
   base::DictValue result;
   result.Set("targetId", created->target_id);
   SendResult(id, std::move(result));
@@ -941,6 +1077,7 @@ void AutomationSession::CloseLane(int id, const base::DictValue& params) {
   const bool keep_tabs = keep_tabs_value && keep_tabs_value->GetBool();
   LaneRegistry::CloseResult closed =
       host_->registry().CloseLane(*lane, keep_tabs);
+  NoteTabsLeftOpen(closed);
   // Gap 4 records this classification before any detach, session teardown
   // or CloseTab. A scoped closeLane does not end the run, so it does not
   // take the boundary and does not cut the lane's other connections. Those
@@ -1076,6 +1213,7 @@ void AutomationSession::SweepEndedRun(const std::string& lane,
   // requested, as in closeLane.
   LaneRegistry::CloseResult closed =
       host_->registry().CloseLane(lane, keep_tabs);
+  NoteTabsLeftOpen(closed);
   for (TabKey tab : closed.to_close) {
     if (host_->CloseTabUnlessUserKeepsIt(tab)) {
       host_->registry().DropTab(tab);
@@ -1955,7 +2093,8 @@ AutomationSession::Attachment* AutomationSession::FindAttachmentBySession(
 }
 
 base::DictValue AutomationSession::TargetInfo(const TabTarget& target,
-                                              bool attached) const {
+                                              bool attached,
+                                              bool attachable) const {
   // F1, cdp_proxy.rs:2782-2801. windowId and automationSessionId stay
   // internal.
   base::DictValue info;
@@ -1964,6 +2103,7 @@ base::DictValue AutomationSession::TargetInfo(const TabTarget& target,
   info.Set("title", target.title);
   info.Set("url", target.url.empty() ? "about:blank" : target.url);
   info.Set("attached", attached);
+  info.Set("attachable", attachable);
   info.Set("canAccessOpener", false);
   info.Set("browserContextId", "default");
   return info;

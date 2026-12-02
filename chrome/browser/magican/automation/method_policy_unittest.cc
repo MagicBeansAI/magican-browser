@@ -38,6 +38,22 @@ TEST(MagicanMethodPolicyTest, CookieWipesAreDenied) {
             ClassifySessionMethod("Network.getAllCookies"));
 }
 
+// Cutover gap 1: proof that a tracked target id's handle died.
+TEST(MagicanMethodPolicyTest, ClosedTabMethodsAreBrowserLevel) {
+  EXPECT_EQ(BrowserLevelAction::kClosedTabs,
+            ClassifyBrowserLevel("Magican.closedTabs"));
+  EXPECT_EQ(BrowserLevelAction::kPinClosedTab,
+            ClassifyBrowserLevel("Magican.pinClosedTab"));
+  EXPECT_EQ(BrowserLevelAction::kUnpinClosedTab,
+            ClassifyBrowserLevel("Magican.unpinClosedTab"));
+  EXPECT_EQ(SessionAction::kDenied,
+            ClassifySessionMethod("Magican.closedTabs"));
+  EXPECT_EQ(SessionAction::kDenied,
+            ClassifySessionMethod("Magican.pinClosedTab"));
+  EXPECT_EQ(SessionAction::kDenied,
+            ClassifySessionMethod("Magican.unpinClosedTab"));
+}
+
 // P1-menus: contract v1 addition.
 TEST(MagicanMethodPolicyTest, ContextualAssistIsBrowserLevel) {
   EXPECT_EQ(BrowserLevelAction::kProbeContextualAssist,

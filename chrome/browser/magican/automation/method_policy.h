@@ -28,6 +28,9 @@ inline constexpr char kHelloMethod[] = "Magican.hello";
 enum class BrowserLevelAction {
   kHello,             // Magican.hello.
   kCloseLane,         // Magican.closeLane (spec §4.2).
+  kClosedTabs,        // Magican.closedTabs (cutover gap 1).
+  kPinClosedTab,      // Magican.pinClosedTab.
+  kUnpinClosedTab,    // Magican.unpinClosedTab.
   kGrantLane,         // Magican.grantLane (contract v1 draft).
   kRevokeLane,        // Magican.revokeLane (contract v1 draft).
   kGrantUnscoped,     // Magican.grantUnscoped (contract v1 draft).

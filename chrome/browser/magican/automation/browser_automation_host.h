@@ -57,6 +57,9 @@ class BrowserAutomationHost : public AutomationHost,
   LaneRegistry& registry() override;
   std::string BrowserProduct() override;
   std::vector<TabTarget> ListTabs() override;
+  std::vector<TabTarget> ListUnattachableOwned(
+      const std::string& lane) override;
+  ClosedTabLog& closed_tab_log() override;
   std::optional<TabTarget> FindTarget(std::string_view target_id) override;
   std::optional<TabTarget> CreateTab(const std::string& lane,
                                      const std::string& url,
@@ -212,8 +215,13 @@ class BrowserAutomationHost : public AutomationHost,
   void RecordCurrentSites(TabKey tab, content::WebContents* contents);
   void OnContentsDestroyed(TabKey tab);
   void CheckTabAfterContentsDestroyed(TabKey tab);
+  // Records the DevTools id of a tab the lane just gained.
+  void TrackOwnedTarget(const std::string& lane,
+                        TabKey tab,
+                        content::WebContents* contents);
 
   LaneRegistry registry_;
+  ClosedTabLog closed_tab_log_;
   raw_ptr<Profile> profile_ = nullptr;
   base::FilePath profile_path_;
   base::ScopedObservation<Profile, ProfileObserver> profile_observation_{this};

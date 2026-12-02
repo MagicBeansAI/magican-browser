@@ -817,6 +817,7 @@ base::expected<TabTarget, BindRefusal> BrowserAutomationHost::BindTab(
   if (!registry_.Bind(lane, target->tab)) {
     return base::unexpected(BindRefusal::kOwnedByAnotherLane);
   }
+  TrackOwnedTarget(lane, target->tab, contents);
   Watch(target->tab, contents);
   // Binding is the user's consent: the sites the tab already shows join the
   // lane's (cookie scope B2; contract v1 §4.6, amendment 5b).
@@ -1055,6 +1056,7 @@ void BrowserAutomationHost::OnPopupOpened(TabKey opener,
   const TabKey popup_key = popup_tab->GetHandle().raw_value();
   if (std::optional<std::string> lane =
           registry_.ClaimPopup(opener, popup_key)) {
+    TrackOwnedTarget(*lane, popup_key, popup);
     Watch(popup_key, popup);
     RecordCurrentSites(popup_key, popup);
     JoinLaneGroup(*lane, popup_tab);
@@ -1078,6 +1080,7 @@ void BrowserAutomationHost::TryClaimPendingPopup(
   const TabKey popup_key = popup_tab->GetHandle().raw_value();
   if (std::optional<std::string> lane =
           registry_.ClaimPopup(opener, popup_key)) {
+    TrackOwnedTarget(*lane, popup_key, popup);
     Watch(popup_key, popup);
     RecordCurrentSites(popup_key, popup);
     JoinLaneGroup(*lane, popup_tab);
@@ -1134,10 +1137,70 @@ void BrowserAutomationHost::OnContentsDestroyed(TabKey tab) {
 void BrowserAutomationHost::CheckTabAfterContentsDestroyed(TabKey tab) {
   tabs::TabInterface* tab_interface = tabs::TabHandle(tab).Get();
   if (tab_interface && tab_interface->GetContents()) {
-    Watch(tab, tab_interface->GetContents());
+    content::WebContents* contents = tab_interface->GetContents();
+    Watch(tab, contents);
+    // A contents swap keeps the handle. The new id is tracked and the
+    // previous id is not closed.
+    if (scoped_refptr<content::DevToolsAgentHost> agent =
+            content::DevToolsAgentHost::GetOrCreateFor(contents)) {
+      closed_tab_log_.NoteLiveId(tab, agent->GetId(), base::TimeTicks::Now());
+    }
     return;
   }
+  // The handle is gone. Close every id that was live on it. DropTab is not
+  // itself the close record: the lane may already have released the tab.
+  closed_tab_log_.NoteHandleClosed(tab, base::TimeTicks::Now());
   registry_.DropTab(tab);
+}
+
+std::vector<TabTarget> BrowserAutomationHost::ListUnattachableOwned(
+    const std::string& lane) {
+  std::vector<TabTarget> hidden;
+  for (TabKey key : registry_.OwnedTabs(lane)) {
+    tabs::TabInterface* tab = tabs::TabHandle(key).Get();
+    if (!tab || !tab->GetContents()) {
+      continue;
+    }
+    content::WebContents* contents = tab->GetContents();
+    const GURL url = contents->GetLastCommittedURL();
+    if (MayAttachToURL(url, /*is_webui=*/contents->GetWebUI() != nullptr)) {
+      continue;
+    }
+    scoped_refptr<content::DevToolsAgentHost> agent =
+        content::DevToolsAgentHost::GetOrCreateFor(contents);
+    if (!agent) {
+      continue;
+    }
+    TabTarget target;
+    target.target_id = agent->GetId();
+    target.tab = key;
+    target.url = url.spec();
+    target.title = base::UTF16ToUTF8(contents->GetTitle());
+    hidden.push_back(std::move(target));
+  }
+  return hidden;
+}
+
+ClosedTabLog& BrowserAutomationHost::closed_tab_log() {
+  return closed_tab_log_;
+}
+
+void BrowserAutomationHost::TrackOwnedTarget(const std::string& lane,
+                                             TabKey tab,
+                                             content::WebContents* contents) {
+  if (!contents) {
+    return;
+  }
+  scoped_refptr<content::DevToolsAgentHost> agent =
+      content::DevToolsAgentHost::GetOrCreateFor(contents);
+  if (!agent) {
+    return;
+  }
+  ClosedTabLog::Clock clock;
+  clock.run_is_open = registry_.RunIsOpen(lane);
+  clock.live_connections = registry_.LiveConnections(lane);
+  closed_tab_log_.NoteTracked(lane, tab, agent->GetId(), base::TimeTicks::Now(),
+                              clock);
 }
 
 }  // namespace magican::automation

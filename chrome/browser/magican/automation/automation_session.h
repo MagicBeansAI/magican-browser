@@ -23,6 +23,7 @@
 #include "base/types/expected.h"
 #include "base/values.h"
 #include "chrome/browser/magican/automation/client_identity.h"
+#include "chrome/browser/magican/automation/closed_tab_log.h"
 #include "chrome/browser/magican/automation/cookie_scope.h"
 #include "chrome/browser/magican/automation/lane_registry.h"
 #include "chrome/browser/magican/automation/surface_title.h"
@@ -101,6 +102,11 @@ class AutomationHost {
   virtual std::string BrowserProduct() = 0;
   // Every tab the restricted client may attach to (url_policy applied).
   virtual std::vector<TabTarget> ListTabs() = 0;
+  // Tabs `lane` owns that ListTabs hides, because MayAttachToURL rejects
+  // the page. Scoped getTargets lists them with attachable false.
+  virtual std::vector<TabTarget> ListUnattachableOwned(
+      const std::string& lane) = 0;
+  virtual ClosedTabLog& closed_tab_log() = 0;
   // An attachable tab by DevTools targetId.
   virtual std::optional<TabTarget> FindTarget(std::string_view target_id) = 0;
   // Opens `url` in a new tab on `lane`'s task surface (contract v1 §4.1):
@@ -320,6 +326,17 @@ class AutomationSession : public TabChannelClient, public LaneTraceSink {
                         const std::string* message_session_id);
   void CloseTarget(int id, const base::DictValue& params);
   void CloseLane(int id, const base::DictValue& params);
+  void ClosedTabs(int id, const base::DictValue& params);
+  void PinClosedTab(int id, const base::DictValue& params);
+  void UnpinClosedTab(int id, const base::DictValue& params);
+  // Control may name any lane. A scoped connection may name only its own.
+  // `refused` is a fixed sentence, with no param in it.
+  bool ClosedTabLaneAllowed(int id,
+                            const std::string& lane,
+                            std::string_view refused);
+  ClosedTabLog::Clock ClosedTabClock(const std::string& lane) const;
+  // Tabs CloseLane released while the handle still lives. Not a close.
+  void NoteTabsLeftOpen(const LaneRegistry::CloseResult& closed);
   // Lane authority C (contract v1 draft): Magician mints and revokes the
   // tokens clients present in hello.
   void GrantLane(int id, const base::DictValue& params);
@@ -397,7 +414,9 @@ class AutomationSession : public TabChannelClient, public LaneTraceSink {
   // Returns the attachment a sessionId belongs to, main or child.
   Attachment* FindAttachmentBySession(const std::string& session_id);
 
-  base::DictValue TargetInfo(const TabTarget& target, bool attached) const;
+  base::DictValue TargetInfo(const TabTarget& target,
+                             bool attached,
+                             bool attachable = true) const;
 
   void SendResult(int id,
                   base::DictValue result,

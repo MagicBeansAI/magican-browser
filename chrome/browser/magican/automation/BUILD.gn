@@ -14,6 +14,8 @@ source_set("core") {
     "automation_session.h",
     "client_identity.cc",
     "client_identity.h",
+    "closed_tab_log.cc",
+    "closed_tab_log.h",
     "cookie_scope.cc",
     "cookie_scope.h",
     "data_root.cc",
@@ -55,6 +57,7 @@ source_set("unit_tests") {
   sources = [
     "automation_session_unittest.cc",
     "client_identity_unittest.cc",
+    "closed_tab_log_unittest.cc",
     "cookie_scope_unittest.cc",
     "data_root_unittest.cc",
     "evaluate_params_unittest.cc",
