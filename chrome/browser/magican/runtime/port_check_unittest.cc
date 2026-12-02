@@ -373,6 +373,25 @@ TEST(MagicanPortCheck, AppNamesAreSanitized) {
             "abdc");
   EXPECT_EQ(SanitizeAppName("\xE5\xBE\xAE\xE4\xBF\xA1"),
             "\xE5\xBE\xAE\xE4\xBF\xA1");
+  // Self c1-1530 r1 nit: the other invisible characters go too. In order:
+  // U+00AD, U+034F, U+115F, U+1160, U+180E, U+3164, U+FFA0, U+FFF9,
+  // U+FFFB, U+FE00, U+FE0F, and the tag characters U+E0041 and U+E007F.
+  EXPECT_EQ(SanitizeAppName("D\xC2\xAD"
+                            "o\xCD\x8F"
+                            "c\xE1\x85\x9F"
+                            "k\xE1\x85\xA0"
+                            "e\xE1\xA0\x8E"
+                            "r\xE3\x85\xA4"
+                            " \xEF\xBE\xA0"
+                            "A\xEF\xBF\xB9"
+                            "p\xEF\xBF\xBB"
+                            "p\xEF\xB8\x80"
+                            "!\xEF\xB8\x8F"
+                            "\xF3\xA0\x81\x81"
+                            "\xF3\xA0\x81\xBF"),
+            "Docker App!");
+  // A character outside the BMP that is not a tag stays.
+  EXPECT_EQ(SanitizeAppName("a\xF0\x9F\x98\x80"), "a\xF0\x9F\x98\x80");
   // No path, nothing left, or not UTF-8: no name.
   EXPECT_FALSE(SanitizeAppName("/Users/me/App").has_value());
   EXPECT_FALSE(SanitizeAppName("a/b").has_value());

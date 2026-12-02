@@ -67,12 +67,25 @@ bool IsAppBundleName(std::string_view name) {
          base::EndsWith(name, ".app", base::CompareCase::INSENSITIVE_ASCII);
 }
 
-// Not shown: C0 and C1 controls, zero-width and bidirectional formatting
-// characters, line and paragraph separators, and the byte order mark.
+// Not shown: C0 and C1 controls, the soft hyphen (U+00AD), the combining
+// grapheme joiner (U+034F), the Arabic letter mark (U+061C), the Hangul
+// fillers (U+115F, U+1160, U+3164, U+FFA0), the Mongolian vowel separator
+// (U+180E), zero-width and bidirectional formatting characters, line and
+// paragraph separators, the variation selectors (U+FE00-FE0F), the byte
+// order mark, and the interlinear annotation characters (U+FFF9-FFFB).
 bool IsHiddenOrControl(char16_t c) {
-  return c < 0x20 || (c >= 0x7F && c <= 0x9F) || c == 0x061C ||
+  return c < 0x20 || (c >= 0x7F && c <= 0x9F) || c == 0x00AD || c == 0x034F ||
+         c == 0x061C || c == 0x115F || c == 0x1160 || c == 0x180E ||
          (c >= 0x200B && c <= 0x200F) || (c >= 0x2028 && c <= 0x202E) ||
-         (c >= 0x2060 && c <= 0x2069) || c == 0xFEFF;
+         (c >= 0x2060 && c <= 0x2069) || c == 0x3164 ||
+         (c >= 0xFE00 && c <= 0xFE0F) || c == 0xFEFF || c == 0xFFA0 ||
+         (c >= 0xFFF9 && c <= 0xFFFB);
+}
+
+// A tag character (U+E0000-E007F, invisible) as its UTF-16 pair: U+DB40,
+// then U+DC00-DC7F.
+bool IsTagCharacter(char16_t lead, char16_t trail) {
+  return lead == 0xDB40 && trail >= 0xDC00 && trail <= 0xDC7F;
 }
 
 bool IsLeadSurrogate(char16_t c) {
@@ -356,10 +369,17 @@ std::optional<std::string> SanitizeAppName(std::string_view name) {
   if (!base::IsStringUTF8(name)) {
     return std::nullopt;
   }
+  const std::u16string text = base::UTF8ToUTF16(name);
   std::u16string kept;
-  for (const char16_t c : base::UTF8ToUTF16(name)) {
+  for (size_t i = 0; i < text.size(); ++i) {
+    const char16_t c = text[i];
     if (c == u'/') {
       return std::nullopt;
+    }
+    if (i + 1 < text.size() && IsTagCharacter(c, text[i + 1])) {
+      // Both halves of the pair go.
+      ++i;
+      continue;
     }
     if (!IsHiddenOrControl(c)) {
       kept.push_back(c);

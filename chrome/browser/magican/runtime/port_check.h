@@ -144,9 +144,12 @@ bool IsRuntimeForwarder(const base::FilePath& executable);
 base::FilePath OutermostAppBundle(const base::FilePath& executable);
 
 // A bundle name fit for the page, or none (C1 15:30): valid UTF-8; control,
-// zero-width and bidirectional formatting characters dropped; whitespace
-// trimmed; at most kMaxAppNameLength UTF-16 units, never splitting a
-// surrogate pair; none when it holds a '/' (no path) or nothing is left.
+// zero-width, bidirectional formatting and other invisible characters
+// dropped (soft hyphen, combining grapheme joiner, Hangul fillers,
+// Mongolian vowel separator, variation selectors, interlinear annotation
+// and tag characters; self c1-1530 r1 nit); whitespace trimmed; at most
+// kMaxAppNameLength UTF-16 units, never splitting a surrogate pair; none
+// when it holds a '/' (no path) or nothing is left.
 inline constexpr size_t kMaxAppNameLength = 64;
 std::optional<std::string> SanitizeAppName(std::string_view name);
 
