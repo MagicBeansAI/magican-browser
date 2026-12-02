@@ -62,6 +62,20 @@ constexpr auto kServerSetupKeyPrefixes = std::to_array<std::string_view>({
     "MAGICIAN_CONNECT_",
 });
 
+// The tunnel and connect-route host settings with no common prefix
+// (P4-setup-split, C1 3 Dec 00:10): the iOS, webhook and UI hosts, the
+// mobile public origin, the UI's Access allowlist and the Funnel switch.
+// Exact names, ASCII case ignored: a prefix such as MAGICIAN_UI_ would
+// withhold unrelated keys.
+constexpr auto kServerSetupKeys = std::to_array<std::string_view>({
+    "MAGICIAN_IOS_HOST",
+    "MAGICIAN_WEBHOOK_HOST",
+    "MAGICIAN_UI_HOST",
+    "MAGICIAN_MOBILE_PUBLIC_ORIGIN",
+    "MAGICIAN_UI_ACCESS_EMAILS",
+    "MAGICIAN_ENABLE_FUNNEL",
+});
+
 // SaveEnvValue's answer for a key the editor does not edit.
 constexpr char kKeyNotEditableText[] = "This key cannot be edited here.";
 
@@ -761,11 +775,15 @@ bool IsValidEnvKey(std::string_view key) {
 }
 
 bool IsServerSetupEnvKey(std::string_view key) {
-  return std::ranges::any_of(
-      kServerSetupKeyPrefixes, [key](std::string_view prefix) {
-        return base::StartsWith(key, prefix,
-                                base::CompareCase::INSENSITIVE_ASCII);
-      });
+  return std::ranges::any_of(kServerSetupKeyPrefixes,
+                             [key](std::string_view prefix) {
+                               return base::StartsWith(
+                                   key, prefix,
+                                   base::CompareCase::INSENSITIVE_ASCII);
+                             }) ||
+         std::ranges::any_of(kServerSetupKeys, [key](std::string_view name) {
+           return base::EqualsCaseInsensitiveASCII(key, name);
+         });
 }
 
 bool IsSecretEnvKey(std::string_view key) {

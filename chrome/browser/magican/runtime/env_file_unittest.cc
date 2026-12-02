@@ -369,6 +369,71 @@ TEST(MagicanEnvFile, ServerSetupKeys) {
   }
 }
 
+// The six tunnel and connect host keys with no common prefix
+// (P4-setup-split, C1 3 Dec 00:10) are exact names, ASCII case ignored.
+TEST(MagicanEnvFile, ServerSetupExactKeys) {
+  for (std::string_view key :
+       {"MAGICIAN_IOS_HOST", "MAGICIAN_WEBHOOK_HOST", "MAGICIAN_UI_HOST",
+        "MAGICIAN_MOBILE_PUBLIC_ORIGIN", "MAGICIAN_UI_ACCESS_EMAILS",
+        "MAGICIAN_ENABLE_FUNNEL", "magician_ios_host",
+        "Magician_Enable_Funnel"}) {
+    EXPECT_TRUE(IsServerSetupEnvKey(key)) << key;
+  }
+  // Neither a longer name, a shorter one, nor a sibling of the same family.
+  for (std::string_view key :
+       {"MAGICIAN_UI_HOSTNAME", "MAGICIAN_UI_HOST_", "MAGICIAN_UI_HOS",
+        "MAGICIAN_UI_PORT", "MAGICIAN_UI_URL", "MAGICIAN_IOS_HOSTS",
+        "MAGICIAN_WEBHOOK_HOST_URL", "MAGICIAN_MOBILE_PUBLIC_ORIGINS",
+        "MAGICIAN_ENABLE_FUNNEL_X", "MAGICIAN_ENABLE", "MY_MAGICIAN_UI_HOST",
+        "MAGICIAN_UI_ACCESS_EMAIL"}) {
+    EXPECT_FALSE(IsServerSetupEnvKey(key)) << key;
+  }
+}
+
+// A save of one of the six is refused, set or removed.
+TEST(MagicanEnvFile, SaveArgumentsRefuseServerSetupExactKeys) {
+  for (std::string_view key :
+       {"MAGICIAN_IOS_HOST", "MAGICIAN_WEBHOOK_HOST", "MAGICIAN_UI_HOST",
+        "MAGICIAN_MOBILE_PUBLIC_ORIGIN", "MAGICIAN_UI_ACCESS_EMAILS",
+        "MAGICIAN_ENABLE_FUNNEL", "magician_ui_host"}) {
+    const base::Value set(base::DictValue().Set(
+        "request", base::DictValue().Set("key", key).Set("value", "x")));
+    EXPECT_FALSE(ParseSaveEnvironmentValueArgs(&set)) << key;
+    const base::Value remove(base::DictValue().Set(
+        "request",
+        base::DictValue().Set("key", key).Set("value", base::Value())));
+    EXPECT_FALSE(ParseSaveEnvironmentValueArgs(&remove)) << key;
+  }
+  // A longer name is an ordinary key.
+  const base::Value longer(base::DictValue().Set(
+      "request",
+      base::DictValue().Set("key", "MAGICIAN_UI_HOSTNAME").Set("value", "x")));
+  EXPECT_TRUE(ParseSaveEnvironmentValueArgs(&longer));
+}
+
+// The snapshot gives the six no row, so neither their names nor their
+// values reach the page.
+TEST(MagicanEnvFile, SnapshotLeavesOutServerSetupExactKeys) {
+  const base::DictValue snapshot =
+      EnvSnapshotValue({"production", base::FilePath("/r/.env")}, true,
+                       "MAGICIAN_IOS_HOST=hostvalue1\n"
+                       "MAGICIAN_WEBHOOK_HOST=hostvalue2\n"
+                       "MAGICIAN_UI_HOST=hostvalue3\n"
+                       "MAGICIAN_MOBILE_PUBLIC_ORIGIN=hostvalue4\n"
+                       "MAGICIAN_UI_ACCESS_EMAILS=hostvalue5\n"
+                       "export MAGICIAN_ENABLE_FUNNEL=\"hostvalue6\"\n"
+                       "MAGICIAN_UI_HOSTNAME=kept\n");
+  const std::optional<std::string> json = base::WriteJson(snapshot);
+  ASSERT_TRUE(json);
+  EXPECT_EQ(json->find("hostvalue"), std::string::npos);
+  EXPECT_EQ(json->find("FUNNEL"), std::string::npos);
+  EXPECT_EQ(json->find("IOS_HOST"), std::string::npos);
+  EXPECT_EQ(json->find("ACCESS_EMAILS"), std::string::npos);
+  EXPECT_EQ(json->find("MOBILE_PUBLIC_ORIGIN"), std::string::npos);
+  EXPECT_FALSE(EntryFor(snapshot, "MAGICIAN_UI_HOST"));
+  EXPECT_TRUE(EntryFor(snapshot, "MAGICIAN_UI_HOSTNAME"));
+}
+
 // The snapshot has no row for a server setup key, so neither its name nor
 // any part of its value reaches the page.
 TEST(MagicanEnvFile, SnapshotLeavesOutServerSetupKeys) {

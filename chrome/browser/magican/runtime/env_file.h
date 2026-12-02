@@ -89,8 +89,12 @@ bool IsSecretEnvKey(std::string_view key);
 // names starting CLOUDFLARE_, CLOUDFLARED_, CF_ (CF_ACCESS_CLIENT_ID and the
 // aliases CF_API_TOKEN and CF_ACCOUNT_ID), MAGICIAN_CF_, MAGICIAN_TUNNEL_ or
 // MAGICIAN_CONNECT_, ignoring ASCII case; no key of Tauri's table starts
-// with one. The snapshot leaves them out, a save of one is refused, and an
-// edit of any other key keeps their lines as they are.
+// with one. Also the exact names MAGICIAN_IOS_HOST, MAGICIAN_WEBHOOK_HOST,
+// MAGICIAN_UI_HOST, MAGICIAN_MOBILE_PUBLIC_ORIGIN, MAGICIAN_UI_ACCESS_EMAILS
+// and MAGICIAN_ENABLE_FUNNEL, ignoring ASCII case (P4-setup-split): never a
+// longer name that starts with one. The snapshot leaves them out, a save of
+// one is refused, and an edit of any other key keeps their lines as they
+// are.
 bool IsServerSetupEnvKey(std::string_view key);
 
 // EnvSnapshot as Tauri serialises it (environment_snapshot,
