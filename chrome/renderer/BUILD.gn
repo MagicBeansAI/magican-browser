@@ -134,6 +134,7 @@ static_library("renderer") {
     "//chrome:resources",
     "//chrome:strings",
     "//chrome/common",
+    "//chrome/common:magican_features",
     "//chrome/common:mojo_bindings",
     "//chrome/common/net",
     "//chrome/common/request_header_integrity:buildflags",
@@ -263,6 +264,8 @@ static_library("renderer") {
     sources += [
       "magican_settings_bindings.cc",
       "magican_settings_bindings.h",
+      "magican_theme_bindings.cc",
+      "magican_theme_bindings.h",
       "magican_thread_bindings.cc",
       "magican_thread_bindings.h",
     ]

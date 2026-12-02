@@ -3714,6 +3714,7 @@ test("unit_tests") {
       "//chrome/browser/magican/apps_owner:unit_tests",
       "//chrome/browser/magican/helpers:unit_tests",
       "//chrome/browser/magican/host:unit_tests",
+      "//chrome/browser/magican/theme:unit_tests",
     ]
   }
 

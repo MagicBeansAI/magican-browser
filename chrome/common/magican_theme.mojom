@@ -1,0 +1,13 @@
+// Copyright 2026 The Chromium Authors
+// Use of this source code is governed by a BSD-style license that can be
+// found in the LICENSE file.
+
+module chrome.mojom;
+
+// Document-scoped theme publish. Separate from MagicanThreadBinding, which
+// stays read-only. The browser admits the primary main frame of the
+// validated Magician UI origin and accepts only baked theme ids.
+interface MagicanTheme {
+  Probe() => (bool admitted);
+  SetTheme(string theme_id);
+};

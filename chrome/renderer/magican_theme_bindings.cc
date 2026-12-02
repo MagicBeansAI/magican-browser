@@ -1,0 +1,164 @@
+// Copyright 2026 The Chromium Authors
+// Use of this source code is governed by a BSD-style license that can be
+// found in the LICENSE file.
+
+#include "chrome/renderer/magican_theme_bindings.h"
+
+#include <array>
+#include <string>
+#include <utility>
+
+#include "base/feature_list.h"
+#include "base/functional/bind.h"
+#include "chrome/common/magican_features.h"
+#include "content/public/renderer/render_frame.h"
+#include "gin/arguments.h"
+#include "gin/converter.h"
+#include "gin/function_template.h"
+#include "mojo/public/cpp/bindings/callback_helpers.h"
+#include "third_party/blink/public/platform/browser_interface_broker_proxy.h"
+#include "third_party/blink/public/platform/scheduler/web_agent_group_scheduler.h"
+#include "third_party/blink/public/web/web_document.h"
+#include "third_party/blink/public/web/web_local_frame.h"
+#include "url/gurl.h"
+#include "v8/include/v8.h"
+
+namespace magican {
+namespace {
+
+// Same cap as magican::theme::kMaxThemeIdLength. The browser checks again.
+constexpr size_t kMaxThemeIdLength = 64;
+
+// Adds theme.setTheme on the existing window.magican object when that
+// object is absent or is a plain object without its own theme property.
+constexpr char kInstallTheme[] = R"js(
+  (setTheme) => {
+    const existing = window.magican;
+    let root = existing;
+    if (existing == null) {
+      root = {};
+      Object.defineProperty(window, 'magican', {value: root});
+    } else if (typeof existing !== 'object') {
+      return false;
+    }
+    if (Object.prototype.hasOwnProperty.call(root, 'theme')) {
+      return false;
+    }
+    const theme = Object.freeze({
+      setTheme(id) {
+        if (typeof id === 'string') {
+          setTheme(id);
+        }
+      },
+    });
+    Object.defineProperty(root, 'theme', {value: theme});
+    return true;
+  }
+)js";
+
+}  // namespace
+
+ThemeBindings::ThemeBindings(content::RenderFrame* frame)
+    : RenderFrameObserver(frame) {}
+
+ThemeBindings::~ThemeBindings() = default;
+
+void ThemeBindings::DidCreateScriptContext(v8::Local<v8::Context> context,
+                                           int32_t world_id) {
+  if (world_id != 0 || !render_frame()->IsMainFrame() ||
+      !base::FeatureList::IsEnabled(chrome::features::kMagicanPhase3)) {
+    return;
+  }
+  // Candidate filter only. The browser checks the validated UI origin.
+  const GURL url(render_frame()->GetWebFrame()->GetDocument().Url());
+  if (!url.SchemeIsHTTPOrHTTPS() || url.has_username() || url.has_password() ||
+      (url.host() != "127.0.0.1" && url.host() != "localhost")) {
+    return;
+  }
+  weak_factory_.InvalidateWeakPtrs();
+  remote_.reset();
+  context_.Reset(context->GetIsolate(), context);
+  installed_ = false;
+  Probe();
+}
+
+void ThemeBindings::DidFinishLoad() {
+  if (!installed_ && !context_.IsEmpty()) {
+    Probe();
+  }
+}
+
+void ThemeBindings::Probe() {
+  if (!remote_.is_bound() || !remote_.is_connected()) {
+    remote_.reset();
+    render_frame()->GetBrowserInterfaceBroker().GetInterface(
+        remote_.BindNewPipeAndPassReceiver());
+  }
+  remote_->Probe(mojo::WrapCallbackWithDefaultInvokeIfNotRun(
+      base::BindOnce(&ThemeBindings::Install, weak_factory_.GetWeakPtr()),
+      false));
+}
+
+void ThemeBindings::WillReleaseScriptContext(v8::Local<v8::Context> context,
+                                             int32_t world_id) {
+  if (world_id == 0 && !context_.IsEmpty() &&
+      context_.Get(context->GetIsolate()) == context) {
+    weak_factory_.InvalidateWeakPtrs();
+    remote_.reset();
+    context_.Reset();
+    installed_ = false;
+  }
+}
+
+void ThemeBindings::OnDestruct() {
+  delete this;
+}
+
+void ThemeBindings::Install(bool admitted) {
+  if (!admitted || installed_ || context_.IsEmpty()) {
+    return;
+  }
+  v8::Isolate* isolate =
+      render_frame()->GetWebFrame()->GetAgentGroupScheduler()->Isolate();
+  v8::HandleScope handles(isolate);
+  const auto context = context_.Get(isolate);
+  v8::Context::Scope entered(context);
+  v8::TryCatch try_catch(isolate);
+  v8::Local<v8::Function> native;
+  if (!gin::CreateFunctionTemplate(
+           isolate, base::BindRepeating(&ThemeBindings::SetTheme,
+                                        weak_factory_.GetWeakPtr()))
+           ->GetFunction(context)
+           .ToLocal(&native)) {
+    return;
+  }
+  v8::Local<v8::Script> script;
+  v8::Local<v8::Value> factory;
+  if (!v8::Script::Compile(context, gin::StringToV8(isolate, kInstallTheme))
+           .ToLocal(&script) ||
+      !script->Run(context).ToLocal(&factory) || !factory->IsFunction()) {
+    return;
+  }
+  std::array<v8::Local<v8::Value>, 1> args = {native};
+  v8::Local<v8::Value> installed;
+  if (!factory.As<v8::Function>()
+           ->Call(context, v8::Undefined(isolate), args.size(), args.data())
+           .ToLocal(&installed) ||
+      !installed->BooleanValue(isolate)) {
+    return;
+  }
+  installed_ = true;
+  render_frame()->ExecuteJavaScript(
+      u"window.dispatchEvent(new Event('magicanthemeready'));");
+}
+
+void ThemeBindings::SetTheme(gin::Arguments* arguments) {
+  std::string id;
+  if (!arguments->GetNext(&id) || id.size() > kMaxThemeIdLength ||
+      !remote_.is_connected()) {
+    return;
+  }
+  remote_->SetTheme(id);
+}
+
+}  // namespace magican

@@ -1681,6 +1681,8 @@ source_set("core") {
       "//chrome/browser/magican/host",
       "//chrome/browser/magican/offline",
       "//chrome/browser/magican/settings_ui",
+      "//chrome/browser/magican/theme",
+      "//chrome/common:magican_features",
     ]
   }
 

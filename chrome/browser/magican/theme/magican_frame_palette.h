@@ -1,0 +1,52 @@
+// Copyright 2026 The Chromium Authors
+// Use of this source code is governed by a BSD-style license that can be
+// found in the LICENSE file.
+
+#ifndef CHROME_BROWSER_MAGICAN_THEME_MAGICAN_FRAME_PALETTE_H_
+#define CHROME_BROWSER_MAGICAN_THEME_MAGICAN_FRAME_PALETTE_H_
+
+#include <stddef.h>
+
+#include <string_view>
+
+#include "base/containers/span.h"
+#include "third_party/skia/include/core/SkColor.h"
+
+namespace user_prefs {
+class PrefRegistrySyncable;
+}
+
+namespace magican::theme {
+
+// Profile pref. The default is the shared store's default theme.
+inline constexpr char kThemeIdPref[] = "magican.theme_id";
+inline constexpr char kDefaultThemeId[] = "sorbet";
+
+// Longer ids are not in the baked table. Callers reject them before lookup.
+inline constexpr size_t kMaxThemeIdLength = 64;
+
+// `light` and `dark` from the token export. Not derived from the id again.
+enum class FrameMode { kLight, kDark };
+
+// One row of the frame table. `frame` is --bg-base, `surface` is
+// --bg-surface, `text` is --text-primary, and `accent` is --accent-primary.
+struct FramePalette {
+  std::string_view id;
+  FrameMode mode;
+  SkColor frame;
+  SkColor surface;
+  SkColor text;
+  SkColor accent;
+};
+
+// Null when `id` is not one of the 24 baked ids. Retired aliases are not
+// accepted here; the page maps those before it publishes.
+const FramePalette* FindFramePalette(std::string_view id);
+
+base::span<const FramePalette> AllFramePalettes();
+
+void RegisterProfilePrefs(user_prefs::PrefRegistrySyncable* registry);
+
+}  // namespace magican::theme
+
+#endif  // CHROME_BROWSER_MAGICAN_THEME_MAGICAN_FRAME_PALETTE_H_

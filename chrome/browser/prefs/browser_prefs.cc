@@ -314,6 +314,7 @@
 #include "chrome/browser/gcm/gcm_product_util.h"
 #include "chrome/browser/indigo/indigo_prefs.h"
 #include "chrome/browser/magican/overlay/automation_overlay_controller.h"
+#include "chrome/browser/magican/theme/magican_frame_palette.h"
 #include "chrome/browser/media/router/discovery/access_code/access_code_cast_feature.h"
 #include "chrome/browser/media/router/media_router_feature.h"
 #include "chrome/browser/nearby_sharing/common/nearby_share_prefs.h"
@@ -2163,6 +2164,7 @@ void RegisterProfilePrefs(user_prefs::PrefRegistrySyncable* registry,
 #if !BUILDFLAG(IS_ANDROID)
   indigo::prefs::RegisterProfilePrefs(registry);
   magican::AutomationOverlayController::RegisterProfilePrefs(registry);
+  magican::theme::RegisterProfilePrefs(registry);
 #endif
   RegisterPrefersDefaultScrollbarStylesPrefs(registry);
   RegisterSafetyHubProfilePrefs(registry);

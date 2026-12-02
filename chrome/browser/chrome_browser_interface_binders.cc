@@ -171,8 +171,11 @@
 
 #if BUILDFLAG(IS_MAC)
 #include "chrome/browser/magican/settings_ui/server_settings_document.h"
+#include "chrome/browser/magican/theme/magican_theme_document.h"
 #include "chrome/browser/ui/views/side_panel/magican/magican_side_panel_coordinator.h"
+#include "chrome/common/magican_features.h"
 #include "chrome/common/magican_settings.mojom.h"
+#include "chrome/common/magican_theme.mojom.h"
 #include "chrome/common/magican_thread_binding.mojom.h"
 #endif
 
@@ -484,6 +487,11 @@ void PopulateChromeFrameBinders(
       &magican::settings_ui::BindServerSettings);
   map->Add<chrome::mojom::MagicanThreadBinding>(
       &MagicanSidePanelCoordinator::BindThreadBinding);
+  // The theme binder admits the validated UI origin on its own. It is not
+  // registered while kMagicanPhase3 is off.
+  if (base::FeatureList::IsEnabled(chrome::features::kMagicanPhase3)) {
+    map->Add<chrome::mojom::MagicanTheme>(&magican::theme::BindTheme);
+  }
 #endif
   map->Add<glic::mojom::WebClientHandler>(&glic::BindGlicWebClientHandler);
   // Defense in depth: privileged capability interfaces are not even registered

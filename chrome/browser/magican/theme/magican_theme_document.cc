@@ -1,0 +1,134 @@
+// Copyright 2026 The Chromium Authors
+// Use of this source code is governed by a BSD-style license that can be
+// found in the LICENSE file.
+
+#include "chrome/browser/magican/theme/magican_theme_document.h"
+
+#include <array>
+#include <string>
+
+#include "base/command_line.h"
+#include "base/feature_list.h"
+#include "base/memory/self_deleting.h"
+#include "base/time/time.h"
+#include "chrome/browser/magican/theme/magican_frame_palette.h"
+#include "chrome/browser/profiles/profile.h"
+#include "chrome/browser/themes/theme_service.h"
+#include "chrome/browser/themes/theme_service_factory.h"
+#include "chrome/common/chrome_switches.h"
+#include "chrome/common/magican_features.h"
+#include "chrome/common/magican_theme.mojom.h"
+#include "chrome/common/magican_ui_origin.h"
+#include "content/public/browser/document_service.h"
+#include "content/public/browser/render_frame_host.h"
+#include "content/public/browser/web_contents.h"
+#include "url/gurl.h"
+#include "url/origin.h"
+
+namespace magican::theme {
+namespace {
+
+// Eight accepted SetTheme calls in a rolling second. Further calls are
+// ignored and do not change the stored id.
+constexpr size_t kThemeCallsPerSecond = 8;
+
+GURL ResolvedUiOrigin() {
+  const GURL requested(
+      base::CommandLine::ForCurrentProcess()->GetSwitchValueASCII(
+          switches::kMagicanUiOrigin));
+  return chrome::IsValidMagicanUiOrigin(requested)
+             ? requested
+             : GURL("http://127.0.0.1:3002");
+}
+
+// Primary main frame of the validated UI origin, on a regular profile.
+// Ports such as 3003 are not admitted unless that origin was the validated
+// UI origin. Incognito and isolated profiles are not regular profiles.
+bool IsAdmittedThemeDocument(content::RenderFrameHost& frame) {
+  if (!base::FeatureList::IsEnabled(chrome::features::kMagicanPhase3) ||
+      !frame.IsActive() || !frame.IsInPrimaryMainFrame() ||
+      frame.GetParentOrOuterDocument()) {
+    return false;
+  }
+  content::WebContents* contents =
+      content::WebContents::FromRenderFrameHost(&frame);
+  if (!contents || contents->GetPrimaryMainFrame() != &frame) {
+    return false;
+  }
+  Profile* profile = Profile::FromBrowserContext(frame.GetBrowserContext());
+  if (!profile || !profile->IsRegularProfile() || profile->IsOffTheRecord()) {
+    return false;
+  }
+  const GURL& url = frame.GetLastCommittedURL();
+  if (!url.is_valid() || !url.SchemeIsHTTPOrHTTPS() || url.has_username() ||
+      url.has_password()) {
+    return false;
+  }
+  return url::Origin::Create(ResolvedUiOrigin()).IsSameOriginWith(url);
+}
+
+class ThemeCallLimiter {
+ public:
+  bool Allow() {
+    const base::TimeTicks now = base::TimeTicks::Now();
+    if (filled_ == kThemeCallsPerSecond &&
+        now - stamps_[next_] < base::Seconds(1)) {
+      return false;
+    }
+    stamps_[next_] = now;
+    next_ = (next_ + 1) % kThemeCallsPerSecond;
+    if (filled_ < kThemeCallsPerSecond) {
+      ++filled_;
+    }
+    return true;
+  }
+
+ private:
+  std::array<base::TimeTicks, kThemeCallsPerSecond> stamps_{};
+  size_t next_ = 0;
+  size_t filled_ = 0;
+};
+
+class ThemeDocument final
+    : public content::DocumentService<chrome::mojom::MagicanTheme> {
+ public:
+  ThemeDocument(content::RenderFrameHost& frame,
+                mojo::PendingReceiver<chrome::mojom::MagicanTheme> receiver,
+                base::SelfDeletingPassKey key)
+      : DocumentService(frame, std::move(receiver), key) {}
+
+ private:
+  ~ThemeDocument() override = default;
+
+  void Probe(ProbeCallback reply) override {
+    std::move(reply).Run(IsAdmittedThemeDocument(render_frame_host()));
+  }
+
+  void SetTheme(const std::string& theme_id) override {
+    if (!IsAdmittedThemeDocument(render_frame_host()) || !limiter_.Allow()) {
+      return;
+    }
+    Profile* profile = Profile::FromBrowserContext(
+        render_frame_host().GetBrowserContext());
+    ThemeService* service =
+        profile ? ThemeServiceFactory::GetForProfile(profile) : nullptr;
+    if (!service) {
+      return;
+    }
+    service->SetMagicanTheme(theme_id);
+  }
+
+  ThemeCallLimiter limiter_;
+};
+
+}  // namespace
+
+void BindTheme(content::RenderFrameHost* frame,
+               mojo::PendingReceiver<chrome::mojom::MagicanTheme> receiver) {
+  if (!frame || !IsAdmittedThemeDocument(*frame)) {
+    return;
+  }
+  base::MakeSelfDeleting<ThemeDocument>(*frame, std::move(receiver));
+}
+
+}  // namespace magican::theme

@@ -371,8 +371,12 @@ ui::ColorProviderKey::ThemeInitializerSupplier* BrowserWidget::GetCustomTheme()
   }
   auto* theme_service =
       ThemeServiceFactory::GetForProfile(browser->GetProfile());
-  return theme_service->UsingDeviceTheme() ? nullptr
-                                           : theme_service->GetThemeSupplier();
+  // Apps, focus mode, incognito and isolated already returned. A normal
+  // window paints the baked frame while that supplier is active.
+  if (theme_service->UsingDeviceTheme()) {
+    return nullptr;
+  }
+  return theme_service->GetPaintThemeSupplier();
 }
 
 void BrowserWidget::OnNativeWidgetWorkspaceChanged() {
@@ -482,8 +486,15 @@ ui::ColorProviderKey BrowserWidget::GetColorProviderKey() const {
   const auto* theme_service = ThemeServiceFactory::GetForProfile(profile);
   CHECK(theme_service);
 
-  key = theme_service->GetColorProviderKey(key, profile);
-  key.custom_theme = GetCustomTheme();
+  // Only a window painting the baked supplier takes the row's color mode.
+  // Web apps, overlay apps and tab-group focus keep the user's.
+  const auto* custom_theme = GetCustomTheme();
+  const bool paints_magican_frame =
+      custom_theme &&
+      custom_theme == theme_service->GetPaintThemeSupplier();
+  key = theme_service->GetColorProviderKey(key, profile,
+                                           paints_magican_frame);
+  key.custom_theme = custom_theme;
 
   // Re-apply Widget overrides because GetColorProviderKey might have
   // overwritten them.

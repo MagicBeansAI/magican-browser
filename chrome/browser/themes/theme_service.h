@@ -7,6 +7,7 @@
 
 #include <memory>
 #include <string>
+#include <string_view>
 
 #include "base/memory/raw_ptr.h"
 #include "base/memory/raw_ref.h"
@@ -15,6 +16,7 @@
 #include "base/observer_list.h"
 #include "base/scoped_observation.h"
 #include "base/task/cancelable_task_tracker.h"
+#include "build/build_config.h"
 #include "chrome/browser/search/background/theme_delegate.h"
 #include "chrome/browser/themes/browser_theme_provider_delegate.h"
 #include "chrome/browser/themes/theme_helper.h"
@@ -109,6 +111,7 @@ class ThemeService : public KeyedService,
 
   // Overridden from BrowserThemeProviderDelegate:
   CustomThemeSupplier* GetThemeSupplier() const override;
+  CustomThemeSupplier* GetPaintThemeSupplier() const override;
   bool ShouldUseCustomFrame() const override;
 
 
@@ -196,6 +199,13 @@ class ThemeService : public KeyedService,
 
   // Sets the browser color scheme preference.
   virtual void SetBrowserColorScheme(BrowserColorScheme color_scheme);
+
+#if BUILDFLAG(IS_MAC)
+  // Stores a baked Magican frame id and applies its mode. Unknown ids,
+  // incognito, isolated profiles, and policy themes leave the stored id
+  // unchanged. Requires chrome::features::kMagicanPhase3.
+  bool SetMagicanTheme(std::string_view theme_id);
+#endif
 
   // Gets the browser color scheme preference.
   virtual BrowserColorScheme GetBrowserColorScheme() const;
@@ -355,6 +365,7 @@ class ThemeService : public KeyedService,
 
    private:
     CustomThemeSupplier* GetThemeSupplier() const;
+    CustomThemeSupplier* GetPaintThemeSupplier() const;
 
     const raw_ref<const ThemeHelper> theme_helper_;
     bool incognito_;
@@ -379,8 +390,12 @@ class ThemeService : public KeyedService,
   // widget) and not a profile. Please instead fetch the ColorProvider from the
   // UI tree into which the element is inserted (i.e. the host widget, web
   // contents etc).
-  ui::ColorProviderKey GetColorProviderKey(const ui::ColorProviderKey& base_key,
-                                           const Profile* profile) const;
+  // Windows that do not paint the baked frame (web apps, overlay apps, and
+  // tab-group focus) pass false and keep the user's color mode.
+  ui::ColorProviderKey GetColorProviderKey(
+      const ui::ColorProviderKey& base_key,
+      const Profile* profile,
+      bool paints_magican_frame = true) const;
 
   // Replaces the current theme supplier with a new one and calls
   // StopUsingTheme() or StartUsingTheme() as appropriate.
@@ -422,11 +437,28 @@ class ThemeService : public KeyedService,
   bool DisableExtension(const std::string& extension_id);
 #endif  // BUILDFLAG(ENABLE_EXTENSIONS)
 
+  // True when browser UI should paint the baked frame instead of
+  // `theme_supplier_`. The user's theme supplier stays installed.
+  bool UseMagicanFrameTheme(bool is_incognito, bool is_isolated) const;
+
+#if BUILDFLAG(IS_MAC)
+  // When `write_pref` is set, stores the id. Replaces the cached supplier
+  // when the id changes. The color-scheme pref is not written.
+  bool InstallMagicanFrameTheme(std::string_view theme_id, bool write_pref);
+  void ApplyStoredMagicanTheme();
+#endif
+
   raw_ptr<Profile> profile_;
   PrefChangeRegistrar pref_change_registrar_;
 
   const raw_ref<const ThemeHelper> theme_helper_;
   scoped_refptr<CustomThemeSupplier> theme_supplier_;
+
+#if BUILDFLAG(IS_MAC)
+  // Pointer identity is the color-cache key. One instance per applied id.
+  scoped_refptr<CustomThemeSupplier> magican_frame_supplier_;
+  std::string magican_frame_theme_id_;
+#endif
 
   // The id of the theme extension which has just been installed but has not
   // been loaded yet. The theme extension with |installed_pending_load_id_| may
