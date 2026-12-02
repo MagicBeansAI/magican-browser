@@ -95,10 +95,15 @@ struct PortConflict {
   // when lsof named none (another user's socket, say): the holder is then
   // unverified.
   std::vector<PortHolder> holders;
-  // Every holder is a container runtime's port forwarder
-  // (IsRuntimeForwarder); false when there is none. Not proof that the
-  // forward is the managed container's: the pre-flight also needs that
-  // container running (container_runtime.h).
+  // Every holder is some container runtime's port forwarder by executable
+  // name (IsRuntimeForwarder); false when there is none. Tauri's JSON name,
+  // but it never means "ours": a forwarder serves every container of its
+  // runtime, and a list of names can miss one. It is no reason to say a
+  // container is running (that comes only from the managed container's
+  // own record, container_runtime.h), only a reason not to offer killing:
+  // PreflightPorts leaves such a port out of `port-conflict`, and Free
+  // never signals a forwarder. The page must not read it as "ours" (self
+  // c1-1530 r1 nit).
   bool is_own_container = false;
   // Where `port` is published, so Free rechecks it where Check probed it.
   // Not in the JSON.
@@ -218,6 +223,9 @@ std::vector<uint16_t> FreeConflictsWith(
 // {"conflicts": [{"port": n, "app_name": "<App>" | null,
 // "is_own_container": bool}...]}. No pid, process name or path: the
 // `port-conflict` event and check_ports' answer both use this.
+// is_own_container: only forwarders hold the port, never "ours"
+// (PortConflict::is_own_container). A `port-conflict` event no longer
+// holds such a port; check_ports' answer still may.
 base::DictValue PortCheckToValue(base::span<const PortConflict> conflicts);
 base::ListValue PortsToValue(base::span<const uint16_t> ports);
 
@@ -298,11 +306,12 @@ class SystemPortOps : public PortOps {
 // (Docker's bind would work) is another app on the port all the same, and
 // for a future LAN opt-in (kAllInterfaces) a loopback holder would take
 // the loopback traffic the browser sends to the container. The managed
-// runtime's own listener is told apart afterwards, by its process
-// (container_runtime.h), never by the probe.
+// container serving its own ports is told apart afterwards, by its own
+// record (PreflightPorts, container_runtime.h), never by the probe or a
+// holder's process.
 // Each is a bind without listen, with SO_REUSEADDR as Go's listeners
 // (Docker Desktop's and Lima's port forwards) set it, so XNU's in_pcbbind
-// answers each one as it answers docker's:
+// answers each bind as it would answer docker's bind of that address:
 // - A socket bound to the same address and port, listening or not, is
 //   EADDRINUSE. A dual-stack [::] socket owns 0.0.0.0 here too, so the
 //   0.0.0.0 bind finds it; an IPv6-only one is found by the [::] bind.
