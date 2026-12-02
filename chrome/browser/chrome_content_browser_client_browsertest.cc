@@ -345,16 +345,27 @@ IN_PROC_BROWSER_TEST_P(MagicanPhase3NewTabBrowserTest, CommitsNtpDisplayAlias) {
       switches::kMagicanUiOrigin,
       url::Origin::Create(embedded_test_server()->base_url()).Serialize());
 
-  ASSERT_TRUE(ui_test_utils::NavigateToURL(browser(),
-                                           GURL(chrome::kChromeUINewTabURL)));
-  content::NavigationEntry* entry = browser()
-                                        ->tab_strip_model()
-                                        ->GetActiveWebContents()
-                                        ->GetController()
-                                        .GetLastCommittedEntry();
+  content::WebContents* web_contents =
+      browser()->tab_strip_model()->GetActiveWebContents();
+  ASSERT_TRUE(content::WaitForLoadStop(web_contents));
+  // ui_test_utils::NavigateToURL() filters on the initial URL, which the test
+  // observer rewrites without the browser-initiated scope, so it never matches
+  // the scoped New Tab rewrite. Wait for the next navigation instead.
+  content::TestNavigationObserver observer(web_contents);
+  browser()->OpenURL(content::OpenURLParams::CreateBrowserInitiated(
+                         GURL(chrome::kChromeUINewTabURL),
+                         WindowOpenDisposition::kCurrentTab,
+                         ui::PAGE_TRANSITION_TYPED),
+                     /*navigation_handle_callback=*/{});
+  observer.Wait();
+  const GURL expected_url =
+      embedded_test_server()->GetURL(GetParam() ? "/feed" : "/home");
+  ASSERT_TRUE(observer.last_navigation_succeeded());
+  EXPECT_EQ(expected_url, observer.last_navigation_url());
+  content::NavigationEntry* entry =
+      web_contents->GetController().GetLastCommittedEntry();
   ASSERT_TRUE(entry != nullptr);
-  EXPECT_EQ(embedded_test_server()->GetURL(GetParam() ? "/feed" : "/home"),
-            entry->GetURL());
+  EXPECT_EQ(expected_url, entry->GetURL());
   EXPECT_EQ(GURL(GetParam() ? "magican://feed" : "magican://home"),
             entry->GetVirtualURL());
 }
