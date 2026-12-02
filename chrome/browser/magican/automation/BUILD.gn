@@ -159,6 +159,7 @@ source_set("automation") {
     "//chrome/app:generated_resources",
     "//chrome/browser:browser_process",
     "//chrome/browser/bookmarks",
+    "//chrome/browser/headless",
     "//chrome/browser/lifetime:termination_notification",
     "//chrome/browser/magican/bind_ticket",
     "//chrome/browser/magican/overlay:lane_observer",

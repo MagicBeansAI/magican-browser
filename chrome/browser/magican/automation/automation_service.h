@@ -32,6 +32,18 @@ inline constexpr char kAllowUnverifiedPeersSwitch[] =
 // app terminates.
 void MaybeStartFromCommandLine();
 
+// Whether this browser runs headless (--headless; P5-headless b, the server
+// form). It has no window: the lane overlay, the Wheel and the menus stay
+// off, and anything that would show a lane in a window is refused with
+// kHeadlessNoWindowRefusal.
+bool IsHeadlessBrowser();
+
+// The fixed refusal for showing a lane in a window on a headless browser,
+// such as promoting a tab-less lane to a tab (P5-headless a and b; C1,
+// 3 Dec 17:55).
+inline constexpr char kHeadlessNoWindowRefusal[] =
+    "no window on a headless browser";
+
 // The running host, for in-process consumers of its lane observers (contract
 // v1 §9): null when automation is off. UI thread. It lives until the app
 // terminates; re-fetch it rather than keep it, and skip removing an observer
