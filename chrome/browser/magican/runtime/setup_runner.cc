@@ -99,42 +99,87 @@ bool ContainerRuntimeAvailable(ContainerCli& cli) {
          cli.Run({"system", "status"}, kProbeTimeout).success();
 }
 
-// save_selected_config (setup.rs:482-491) through G2's band-1 writer, under
-// the lock the settings socket holds. launch_at_login is Tauri's until P2-12
-// (C1 Q3).
-base::expected<void, std::string> SaveSelectedConfig(
-    const Context& context,
-    const RuntimeConfig& next) {
-  // Checked again here: the owner may have changed during the health waits
-  // since the command was admitted (self r1 m5).
-  if (!BrowserOwnsRuntimeLifecycle(context.support)) {
-    return base::unexpected(kNotOwnerText);
-  }
+// The setup fields of `next` (SetupConfigEdits) on magician.toml as it is
+// now, under the lock the settings socket holds, checked as G2's band-1
+// writer checks a document. With `write`, saved through that writer;
+// without, nothing is written and only the save's refusal is returned.
+base::expected<void, std::string> EditSetupFields(const Context& context,
+                                                  const RuntimeConfig& next,
+                                                  bool write) {
   const base::FilePath path =
       settings::ConfigPathForHome(context.facts.home, "macos");
   if (path.empty()) {
     return base::unexpected("Could not locate magician.toml");
   }
-  {
-    base::AutoLock lock(settings::ConfigFileLock());
-    base::expected<settings::DocumentResult, settings::DocumentError> saved =
-        settings::ReadConfigFile(path)
-            .and_then(&settings::SettingsForCaller)
-            .and_then([&next](const std::string& caller) {
-              return settings::EditSettingsFields(caller,
-                                                  SetupConfigEdits(next));
-            })
-            .and_then([&path](const std::string& edited) {
-              return settings::SetDocument(path, edited,
-                                           settings::InstalledSpeechHelper());
-            });
-    if (!saved.has_value()) {
-      return base::unexpected(
-          base::StrCat({"Could not save magician.toml: ",
-                        settings::DocumentErrorText(saved.error())}));
-    }
+  base::AutoLock lock(settings::ConfigFileLock());
+  const base::expected<std::string, settings::DocumentError> current =
+      settings::ReadConfigFile(path);
+  base::expected<settings::DocumentResult, settings::DocumentError> saved =
+      current.and_then(&settings::SettingsForCaller)
+          .and_then([&next](const std::string& caller) {
+            return settings::EditSettingsFields(caller, SetupConfigEdits(next));
+          })
+          .and_then([&path, &current, write](const std::string& edited) {
+            // SetDocument reads the file again under the same lock.
+            return write ? settings::SetDocument(
+                               path, edited, settings::InstalledSpeechHelper())
+                         : settings::ApplySetSettings(
+                               *current, edited,
+                               settings::InstalledSpeechHelper());
+          });
+  if (!saved.has_value()) {
+    return base::unexpected(
+        base::StrCat({"Could not save magician.toml: ",
+                      settings::DocumentErrorText(saved.error())}));
   }
-  return MarkOnboardingIncomplete(context.support, EngineBaseUrl(next));
+  return base::ok();
+}
+
+// Every refusal SaveSelectedConfig can give before it writes, without
+// writing anything: the owner, a magician.toml the writer would refuse, and
+// an onboarding.json that cannot be read or parsed. Setup checks this
+// before anything of the selection runs, so the save at the end refuses
+// only on a write failure or a change made meanwhile (C1, 3 Dec 05:40).
+base::expected<void, std::string> CheckSelectedConfig(
+    const Context& context,
+    const RuntimeConfig& next) {
+  if (!BrowserOwnsRuntimeLifecycle(context.support)) {
+    return base::unexpected(kNotOwnerText);
+  }
+  if (auto edited = EditSetupFields(context, next, /*write=*/false);
+      !edited.has_value()) {
+    return edited;
+  }
+  base::expected<std::string, std::string> onboarding =
+      OnboardingMarkedIncomplete(context.support, EngineBaseUrl(next));
+  if (!onboarding.has_value()) {
+    return base::unexpected(std::move(onboarding.error()));
+  }
+  return base::ok();
+}
+
+// save_selected_config (setup.rs:482-491). launch_at_login is Tauri's until
+// P2-12 (C1 Q3). onboarding.json's new text is read first, so a file it
+// cannot parse refuses before magician.toml is written; after that, only a
+// failed write of onboarding.json leaves magician.toml saved without it.
+base::expected<void, std::string> SaveSelectedConfig(
+    const Context& context,
+    const RuntimeConfig& next) {
+  // Checked again here: the owner may have changed during the health waits
+  // since the command was admitted (self r1 m5), or during the install.
+  if (!BrowserOwnsRuntimeLifecycle(context.support)) {
+    return base::unexpected(kNotOwnerText);
+  }
+  base::expected<std::string, std::string> onboarding =
+      OnboardingMarkedIncomplete(context.support, EngineBaseUrl(next));
+  if (!onboarding.has_value()) {
+    return base::unexpected(std::move(onboarding.error()));
+  }
+  if (auto saved = EditSetupFields(context, next, /*write=*/true);
+      !saved.has_value()) {
+    return saved;
+  }
+  return WriteOnboardingState(context.support, *onboarding);
 }
 
 // apply_setup_selection's managed container branch (setup.rs:332-359) and
@@ -317,11 +362,16 @@ base::expected<void, std::string> EnsureDataDirs(
   return base::ok();
 }
 
-// execute_setup (setup.rs:981-1190) after approve_setup's save, up to the
-// health wait: host prerequisites, the runtime install, the image pull, the
-// data folders, then the container: replaced when the page asked and it
-// exists, started when stopped, created when missing (CreateManagedContainer,
-// with [api_keys] in a private env-file only). A failing step emits Failed.
+// execute_setup (setup.rs:981-1190) up to the health wait: host
+// prerequisites, the runtime install, the image pull, the data folders,
+// then the container: replaced when the page asked and it exists, started
+// when stopped, created when missing (CreateManagedContainer, with
+// [api_keys] in a private env-file only). A failing step emits Failed.
+// Every step works from `next`, the selection in memory: magician.toml is
+// not saved yet (approve_setup saves it first; the browser saves it once
+// this has succeeded, C1, 3 Dec 05:40), and nothing here reads it except
+// for [api_keys], which the selection does not change. `start.container`
+// is set only on success.
 void ExecuteContainerSetup(const Context& context,
                            const RuntimeConfig& next,
                            bool replace_existing_container,
@@ -552,8 +602,6 @@ void ExecuteContainerSetup(const Context& context,
     }
   }
 
-  Progress(emit, SetupStep::kWaitingForHealth, 0.85,
-           "Waiting for the backend to become healthy...");
   ContainerInstall& install = start.container.emplace();
   install.runtime_name = std::string(runtime_name);
   install.image = next.container_image;
@@ -686,11 +734,26 @@ ApproveStart StartApproveSetupWith(const ApproveSetupArgs& args,
     case SetupPlacement::kNativeInstall:
       break;
   }
-  // A port of the selection the probe cannot check (C1, 3 Dec 00:05) would
-  // make the container step refuse after the save: it is refused before
-  // magician.toml is saved and onboarding marked incomplete, with the
-  // container step's text and Failed, so a refused selection changes
-  // nothing (X3 r6; C1, 3 Dec 04:30). Whether a create or replace follows
+  // The selection is one transaction (C1, 3 Dec 05:40): every refusal
+  // leaves magician.toml and onboarding.json as they were. Approval runs
+  // in three parts:
+  //   1. The checks that need nothing run, here: the owner, the selection
+  //      and its placement above, the selection's ports, and the save's
+  //      own refusals. Any further check of that kind goes here too.
+  //   2. The install, from `next` in memory: every step that can refuse
+  //      or fail later (the pull, the key read, the stage, a held or
+  //      uncheckable port, `run`, the native service's start) comes
+  //      before the save.
+  //   3. The save, once, as the last step that can refuse. The health
+  //      waits come after it: by then the selection runs, so a timeout
+  //      does not take it back.
+  // So a failure after a replace's removal (its pre-flight or `run`)
+  // leaves the old magician.toml with no container; a later start
+  // creates it again from that configuration.
+  //
+  // A port of the selection the probe cannot check (C1, 3 Dec 00:05) is
+  // refused before anything runs, with the container step's text and
+  // Failed (X3 r6; C1, 3 Dec 04:30). Whether a create or replace follows
   // is known only after the container step's inspect, so every managed
   // approval is checked; a stopped container's start would refuse the same
   // port in its pre-flight. No settle, and a held port is left to the
@@ -705,14 +768,27 @@ ApproveStart StartApproveSetupWith(const ApproveSetupArgs& args,
       return start;
     }
   }
-  // Approval is the point at which the selected local root becomes durable.
-  if (auto saved = SaveSelectedConfig(context, next); !saved.has_value()) {
-    start.error = std::move(saved.error());
+  // The save's own refusals, without writing: a magician.toml or
+  // onboarding.json the save would refuse never costs the old container.
+  if (auto savable = CheckSelectedConfig(context, next); !savable.has_value()) {
+    start.error = std::move(savable.error());
     return start;
   }
   if (args.selection.placement == SetupPlacement::kManagedContainer) {
     ExecuteContainerSetup(context, next, args.replace_existing_container,
                           system, emit, start);
+    if (start.error) {
+      return start;
+    }
+    // Approval is the point at which the selected local root becomes
+    // durable: here, once the container serves the selection.
+    if (auto saved = SaveSelectedConfig(context, next); !saved.has_value()) {
+      start.container.reset();
+      start.error = Fail(emit, std::move(saved.error()));
+      return start;
+    }
+    Progress(emit, SetupStep::kWaitingForHealth, 0.85,
+             "Waiting for the backend to become healthy...");
     return start;
   }
 
@@ -778,6 +854,11 @@ ApproveStart StartApproveSetupWith(const ApproveSetupArgs& args,
                                  context.facts.home, geteuid());
       !started.has_value()) {
     start.error = Fail(emit, std::move(started.error()));
+    return start;
+  }
+  // The selection's one save, as for the container above.
+  if (auto saved = SaveSelectedConfig(context, next); !saved.has_value()) {
+    start.error = Fail(emit, std::move(saved.error()));
     return start;
   }
 

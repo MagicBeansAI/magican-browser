@@ -60,7 +60,9 @@ ApplyStart StartApplySetup(const SetupSelection& selection,
                            const SetupEmitter& emit);
 
 // The existing local and remote placements after their health wait
-// (setup.rs:434-478): save the selection, then Ready.
+// (setup.rs:434-478): save the selection, then Ready. The save is the only
+// write and the last step that can refuse; its refusals come before
+// magician.toml is written.
 SetupResult FinishConnectSetup(SetupPlacement placement,
                                const RuntimeConfig& config,
                                bool access_enrollment_required,
@@ -105,6 +107,9 @@ struct ApproveStart {
   // FinishContainerSetup.
   std::optional<ContainerInstall> container;
 };
+// The selection is saved (magician.toml, then onboarding.json) once, as the
+// last step that can refuse, before the health waits: a refusal or failure
+// before it leaves both files as they were (C1, 3 Dec 05:40).
 ApproveStart StartApproveSetup(const ApproveSetupArgs& args,
                                const SetupEmitter& emit);
 

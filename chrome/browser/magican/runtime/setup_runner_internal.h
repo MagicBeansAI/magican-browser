@@ -35,8 +35,8 @@ class ContainerSetupHost {
   virtual ~ContainerSetupHost() = default;
   // install_host_prerequisites' tools, and the runtime install's.
   virtual HostTools& host_tools() = 0;
-  // Every port probe of the approval: before magician.toml is saved, before
-  // and after the key read, and the pre-flights.
+  // Every port probe of the approval: before anything runs, before and
+  // after the key read, before a replace's removal, and the pre-flights.
   virtual PortOps& ports() = 0;
   // DetectContainerTool.
   virtual ContainerTool DetectTool() = 0;
