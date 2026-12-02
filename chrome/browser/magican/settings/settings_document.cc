@@ -7,6 +7,7 @@
 #include <stdint.h>
 
 #include <algorithm>
+#include <array>
 #include <map>
 #include <optional>
 #include <set>
@@ -1333,6 +1334,36 @@ std::optional<bool> ReadHostGatewayEnabled(std::string_view on_disk) {
                             : std::nullopt;
 }
 
+base::expected<std::string, DocumentError> KeepRunSetupOwnedFields(
+    std::string_view current,
+    std::string_view proposed) {
+  if (current.size() > kMaxSettingsDocumentBytes ||
+      proposed.size() > kMaxSettingsDocumentBytes) {
+    return base::unexpected(DocumentError::kTooLarge);
+  }
+  std::optional<Doc> had = Parser(std::string(current)).Parse();
+  std::optional<Doc> sent = Parser(std::string(proposed)).Parse();
+  if (!had || !sent) {
+    return base::unexpected(DocumentError::kMalformed);
+  }
+  const Assignment* had_field = FindField(*had, "network", "expose_lan");
+  const Assignment* sent_field = FindField(*sent, "network", "expose_lan");
+  const std::optional<std::string> had_value =
+      had_field ? std::optional<std::string>(RawValue(*had, *had_field))
+                : std::nullopt;
+  const std::optional<std::string> sent_value =
+      sent_field ? std::optional<std::string>(RawValue(*sent, *sent_field))
+                 : std::nullopt;
+  if (had_value == sent_value) {
+    return std::string(proposed);
+  }
+  const std::array<SettingsFieldEdit, 1> keep = {{
+      {"network", "expose_lan", !had_value.has_value(),
+       had_value.value_or(std::string())},
+  }};
+  return EditSettingsFields(proposed, keep);
+}
+
 base::expected<DocumentResult, DocumentError> ApplySetSettings(
     std::string_view current_text,
     std::string_view proposed_text,
@@ -1528,6 +1559,14 @@ SettingsResponse RespondToSettingsRequest(
     response.json = ErrorJson(DocumentErrorText(applied.error()));
     return response;
   }
+  // The LAN opt-in is never set through this path (C2 swap r1 I-3).
+  base::expected<std::string, DocumentError> kept =
+      KeepRunSetupOwnedFields(current_on_disk, applied->document);
+  if (!kept.has_value()) {
+    response.json = ErrorJson(DocumentErrorText(kept.error()));
+    return response;
+  }
+  applied->document = std::move(*kept);
   base::expected<std::string, DocumentError> visible =
       SettingsForCaller(applied->document);
   if (!visible.has_value()) {

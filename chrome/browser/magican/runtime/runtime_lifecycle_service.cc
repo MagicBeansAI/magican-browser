@@ -18,6 +18,7 @@
 #include "base/files/scoped_file.h"
 #include "base/functional/bind.h"
 #include "base/location.h"
+#include "base/logging.h"
 #include "base/notreached.h"
 #include "base/strings/strcat.h"
 #include "base/synchronization/lock.h"
@@ -39,6 +40,7 @@
 #include "chrome/browser/magican/runtime/runtime_status.h"
 #include "chrome/browser/magican/runtime/setup_plan.h"
 #include "chrome/browser/magican/runtime/setup_records.h"
+#include "chrome/browser/magican/runtime/setup_runner.h"
 #include "chrome/browser/magican/runtime/uninstall_runner.h"
 #include "chrome/browser/magican/settings/settings_document.h"
 #include "chrome/browser/magican/settings/settings_store.h"
@@ -621,6 +623,14 @@ Reply UninstallNow(const std::string& mode) {
       RunUninstall(mode, SystemUninstallContext(), host);
   if (!summary.has_value()) {
     return Reply(base::unexpected(std::move(summary.error())));
+  }
+  // Every mode stops and removes the managed container
+  // (UninstallStep::kStopRemoveContainer), so its LAN opt-in ends with it
+  // (C2 swap r1 I-2). A failure here is only logged: start refuses to
+  // create a missing container that was shared (kSharedContainerMissingError).
+  if (base::expected<void, std::string> cleared = ClearSavedLanOptIn();
+      !cleared.has_value()) {
+    LOG(WARNING) << "Magican: the LAN opt-in was not cleared after uninstall";
   }
   return Reply(base::Value(std::move(*summary)));
 }

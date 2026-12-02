@@ -92,12 +92,10 @@ bool ContainerRuntimeAvailable(ContainerCli& cli) {
          cli.Run({"system", "status"}, kProbeTimeout).success();
 }
 
-// save_selected_config (setup.rs:482-491) through G2's band-1 writer, under
-// the lock the settings socket holds. launch_at_login is Tauri's until P2-12
-// (C1 Q3).
-base::expected<void, std::string> SaveSelectedConfig(
-    const Context& context,
-    const RuntimeConfig& next) {
+// The setup fields of magician.toml (SetupConfigEdits) through G2's band-1
+// writer, under the lock the settings socket holds.
+base::expected<void, std::string> SaveSetupFields(const Context& context,
+                                                  const RuntimeConfig& next) {
   // Checked again here: the owner may have changed during the health waits
   // since the command was admitted (self r1 m5).
   if (!BrowserOwnsRuntimeLifecycle(context.support)) {
@@ -127,17 +125,33 @@ base::expected<void, std::string> SaveSelectedConfig(
                         settings::DocumentErrorText(saved.error())}));
     }
   }
+  return base::ok();
+}
+
+// save_selected_config (setup.rs:482-491). launch_at_login is Tauri's until
+// P2-12 (C1 Q3).
+base::expected<void, std::string> SaveSelectedConfig(
+    const Context& context,
+    const RuntimeConfig& next) {
+  if (auto saved = SaveSetupFields(context, next); !saved.has_value()) {
+    return saved;
+  }
   return MarkOnboardingIncomplete(context.support, EngineBaseUrl(next));
 }
 
 // The LAN opt-in only for a managed container that is already installed
-// and running (C2 review I-4): a first install is always on this Mac only,
-// so the server's first sign-in, which creates its owner account, is never
-// open to the network. Turning the opt-in off, or keeping it, needs
-// nothing. nullopt when the selection may go ahead.
+// and running (C2 review I-4), whatever magician.toml already says (C2 swap
+// r1 I-2: a value saved before an uninstall or a removed container must
+// not share a fresh install). A first install is always on this Mac only.
+// The owner is not proved here: the server refuses its first-owner
+// bootstrap from anything but direct loopback (Magician 5924b342d), and
+// the Run page shares only after the owner-brokered
+// /api/magician/v2/server/settings read succeeds with the signed-in
+// session (settings_ui_service.cc, SettingsSurface::kRunSetup). Turning
+// the opt-in off needs nothing. nullopt when the selection may go ahead.
 std::optional<std::string> LanOptInRefusal(const Context& context,
                                            const RuntimeConfig& next) {
-  if (!next.expose_lan || context.facts.config.expose_lan) {
+  if (!next.expose_lan) {
     return std::nullopt;
   }
   if (CurrentSetupPlacement(context.facts.config,
@@ -164,6 +178,7 @@ void ContainerConsent(const Context& context,
   const ContainerTool tool = DetectContainerTool();
   SystemContainerCli cli(tool, ResolveToolProgram(tool));
   bool replace = false;
+  bool pending_share = false;
   if (ContainerRuntimeAvailable(cli)) {
     const base::expected<ContainerStatus, std::string> status =
         InspectContainer(cli, next.container_name);
@@ -176,6 +191,15 @@ void ContainerConsent(const Context& context,
         *status != ContainerStatus::kNotFound &&
         ManagedContainerConfigurationChanged(
             context.facts.config, context.facts.installed_by_desktop, next);
+    // The opt-in saved, but the running container still on loopback (a
+    // recreate that did not finish): sharing again recreates it in one
+    // consent (C2 swap r1 M-1, kRunningNotSharedYetError's remedy).
+    if (!replace && *status == ContainerStatus::kRunning && next.expose_lan &&
+        ReadPublishedPorts(cli, next.container_name, ContainerPublishes(next))
+                .state == PublishedPorts::kNotCovered) {
+      replace = true;
+      pending_share = true;
+    }
   }
   // check_and_request_consent (setup.rs:711-815).
   Progress(emit, SetupStep::kCheckingPrerequisites, 0.0,
@@ -199,9 +223,11 @@ void ContainerConsent(const Context& context,
   plan.summary = ContainerConsentSummary(
       plan.host_prerequisites, plan.runtime_name, plan.needs_runtime_install,
       needs_image_pull, replace);
-  // A change of the LAN opt-in is said in so many words (P4-setup-split).
-  if (std::optional<std::string> lan =
-          LanConsentLine(context.facts.config, next)) {
+  // A change of the LAN opt-in is said in so many words (P4-setup-split),
+  // and so is sharing a container whose recreate did not finish.
+  RuntimeConfig before = context.facts.config;
+  before.expose_lan = before.expose_lan && !pending_share;
+  if (std::optional<std::string> lan = LanConsentLine(before, next)) {
     plan.summary.push_back(std::move(*lan));
   }
   Progress(emit, SetupStep::kAwaitingConsent, 0.05, "Waiting for approval...");
@@ -243,6 +269,11 @@ void NativeConsent(const Context& context,
       availability.source->kind == PackageSourceKind::kCheckout,
       plan.host_prerequisites, summary->second,
       NativeRuntimeRoot(next, RootDirFor(context, next)));
+  // Moving off the managed container ends its LAN opt-in (C2 swap r1 M-9).
+  if (std::optional<std::string> lan =
+          LanConsentLine(context.facts.config, next)) {
+    plan.summary.push_back(std::move(*lan));
+  }
   emit.Run(kSetupConsentEvent, base::Value(InstallPlanValue(plan)));
   start.result = base::Value(
       SetupStartValue("install", &plan, false, kNativeReviewMessage));
@@ -526,6 +557,17 @@ void ExecuteContainerSetup(const Context& context,
 }
 
 }  // namespace
+
+base::expected<void, std::string> ClearSavedLanOptIn() {
+  base::ScopedBlockingCall blocking(FROM_HERE, base::BlockingType::MAY_BLOCK);
+  const Context context = ReadContext();
+  if (!context.facts.config.expose_lan) {
+    return base::ok();
+  }
+  RuntimeConfig next = context.facts.config;
+  next.expose_lan = false;
+  return SaveSetupFields(context, next);
+}
 
 void EmitSetupFailed(const SetupEmitter& emit, const std::string& error) {
   emit.Run(kSetupProgressEvent, base::Value(SetupFailedValue(error)));

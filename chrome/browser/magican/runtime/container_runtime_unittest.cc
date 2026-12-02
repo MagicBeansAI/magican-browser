@@ -1341,6 +1341,26 @@ TEST(MagicanContainerRuntime, APortThePreflightCannotCheckRefusesTheStart) {
   }
 }
 
+// C2 swap r1 I-2: a missing container is never created shared on the
+// network outside setup's LAN gate, whatever magician.toml still says.
+TEST(MagicanContainerRuntime, StartNeverCreatesAMissingSharedContainer) {
+  RuntimeConfig config;
+  config.expose_lan = true;
+  FakeCli cli(ContainerTool::kDocker, {Exited(1, "", "No such object")});
+  FakePorts ports({}, {});
+  bool created = false;
+  const ContainerStartResult start =
+      StartContainer(cli, config, ports, [&created]() -> ContainerResult {
+        created = true;
+        return base::ok();
+      });
+  EXPECT_EQ(start.result,
+            base::unexpected(std::string(kSharedContainerMissingError)));
+  EXPECT_FALSE(created);
+  EXPECT_EQ(ports.probes, 0);
+  EXPECT_EQ(cli.calls().size(), 1u);
+}
+
 TEST(MagicanContainerRuntime, StartStoppedStartsTheExistingContainer) {
   FakeCli cli(ContainerTool::kDocker, {Exited(0, "exited|img|x"), Exited(0)});
   FakePorts ports({}, {});

@@ -328,6 +328,14 @@ inline constexpr char kRunningWithOtherPortsError[] =
 inline constexpr char kRunningPortsUnreadableError[] =
     "Could not read which ports the running container publishes. Restart "
     "it with the new config.";
+// The managed container is missing while magician.toml still asks to share
+// it on the network (a container removed by hand, or an uninstall whose
+// clear failed). Start and restart_with_new_config never create it so (C2
+// swap r1 I-2); only Run Magician on this Mac does, under its LAN gate.
+inline constexpr char kSharedContainerMissingError[] =
+    "Magician's container is missing. Install it again with Run Magician on "
+    "this Mac; it starts on this Mac only.";
+
 // network.expose_lan asks to share Magician's port on the network, but the
 // running container publishes it on this Mac only (C2 review C-1, item 6):
 // the opt-in was saved without a recreate. Only setup recreates it, with
@@ -365,7 +373,8 @@ std::string LoopbackTakenWhileSharedError(uint16_t port);
 //   fixed text; nothing is offered for freeing.
 // - stopped: PreflightPorts, then `start`, unless already_running.
 // - missing: PreflightPorts, then `create`, which is rt.start (P2-02 slice
-//   4b, container_create.h), unless already_running.
+//   4b, container_create.h), unless already_running. With
+//   network.expose_lan, kSharedContainerMissingError instead.
 // A refusal runs no `start` or `create`.
 ContainerStartResult StartContainer(
     ContainerCli& cli,

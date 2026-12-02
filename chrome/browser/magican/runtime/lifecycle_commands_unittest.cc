@@ -642,11 +642,16 @@ TEST(MagicanLifecycleCommands, SetupCommandsTakeTheScreensArguments) {
   // Read-only on mount: no click.
   EXPECT_EQ(Decide("get_setup_options", nullptr, activation),
             LifecycleCommand::kGetSetupOptions);
+  EXPECT_EQ(activation.consumed, 2);
+  // finish_setup opens a foreground tab, so it spends a click (C2 swap r1
+  // M-4).
   EXPECT_EQ(Decide("finish_setup", nullptr, activation),
             LifecycleCommand::kFinishSetup);
-  EXPECT_EQ(activation.consumed, 2);
+  EXPECT_EQ(activation.consumed, 3);
   activation.granted = false;
   EXPECT_EQ(Decide("approve_setup", &selection, activation),
+            base::unexpected(InvokeRefusal::kNeedsUserActivation));
+  EXPECT_EQ(Decide("finish_setup", nullptr, activation),
             base::unexpected(InvokeRefusal::kNeedsUserActivation));
 }
 

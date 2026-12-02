@@ -120,6 +120,12 @@ SetupResult FinishContainerSetup(const ContainerInstall& install,
                                  const PreExistingState& pre_existing,
                                  const SetupEmitter& emit);
 
+// After an uninstall removed the managed container: magician.toml's
+// network.expose_lan goes back to off (C2 swap r1 I-2), so a later install
+// or start never creates a container shared on the network before an owner
+// exists. Nothing to do when it is already off. Blocking.
+base::expected<void, std::string> ClearSavedLanOptIn();
+
 // Tells the page Failed(error), as every failing install step does.
 void EmitSetupFailed(const SetupEmitter& emit, const std::string& error);
 // Failed(error) with Tauri's longer message for that step.

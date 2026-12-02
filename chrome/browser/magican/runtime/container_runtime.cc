@@ -820,6 +820,13 @@ ContainerStartResult StartContainer(
           base::unexpected(std::string("Container is already restarting"));
       return start;
     case ContainerStatus::kNotFound:
+      // A missing container is never created shared on the network: only
+      // setup creates one under the LAN gate (C2 swap r1 I-2).
+      if (config.expose_lan) {
+        start.result =
+            base::unexpected(std::string(kSharedContainerMissingError));
+        return start;
+      }
       // The pre-flight (commands.rs:1751-1802), then rt.start (:1813).
       start = PreflightPorts(cli, config, ports);
       if (start.result.has_value() && !start.already_running) {

@@ -588,5 +588,44 @@ TEST(MagicanSettingsDocument, EditRefusesWhatItCannotEditInPlace) {
   EXPECT_EQ(EditSettingsFields("", broken).error(), DocumentError::kMalformed);
 }
 
+// P4-setup-split (C2 swap r1 I-3): a settings "set" never switches the
+// LAN opt-in. The socket and Settings pages keep the file's value, in both
+// directions; only Run Magician on this Mac changes it.
+TEST(MagicanSettingsDocument, ASetKeepsTheLanOptInFromTheFile) {
+  // Added by the page: dropped.
+  auto added = KeepRunSetupOwnedFields(
+      "[network]\nmagician_port = 3002\n",
+      "[network]\nmagician_port = 3002\nexpose_lan = true\n");
+  ASSERT_TRUE(added.has_value());
+  EXPECT_EQ(*added, "[network]\nmagician_port = 3002\n");
+  // Left out by the page: kept.
+  auto kept = KeepRunSetupOwnedFields("[network]\nexpose_lan = true\n",
+                                      "[general]\nprevent_sleep = true\n");
+  ASSERT_TRUE(kept.has_value());
+  EXPECT_NE(kept->find("expose_lan = true"), std::string::npos);
+  // Turned off by the page: still on.
+  auto flipped = KeepRunSetupOwnedFields("[network]\nexpose_lan = true\n",
+                                         "[network]\nexpose_lan = false\n");
+  ASSERT_TRUE(flipped.has_value());
+  EXPECT_EQ(*flipped, "[network]\nexpose_lan = true\n");
+  // The same value: unchanged, byte for byte.
+  EXPECT_EQ(*KeepRunSetupOwnedFields("[network]\nexpose_lan = false\n",
+                                     "# note\n[network]\nexpose_lan = false\n"),
+            "# note\n[network]\nexpose_lan = false\n");
+
+  // Through the socket's "set".
+  const std::string request =
+      R"({"op":"set","document":"[network]\nexpose_lan = true\n"})";
+  SettingsResponse response = RespondToSettingsRequest(
+      "[network]\nmagician_port = 3002\n", request, Installed());
+  ASSERT_TRUE(response.write) << response.json;
+  EXPECT_EQ(response.document.find("expose_lan"), std::string::npos);
+  SettingsResponse off =
+      RespondToSettingsRequest("[network]\nexpose_lan = true\n",
+                               R"({"op":"set","document":""})", Installed());
+  ASSERT_TRUE(off.write) << off.json;
+  EXPECT_NE(off.document.find("expose_lan = true"), std::string::npos);
+}
+
 }  // namespace
 }  // namespace magican::settings

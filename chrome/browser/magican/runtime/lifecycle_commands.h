@@ -54,8 +54,9 @@ std::optional<LifecycleCommand> LifecycleCommandFromName(std::string_view name);
 // 2 Dec 05:30, on X1 r1 I4). Of the ported commands free_ports,
 // approve_setup, apply_setup_selection, which saves the placement or starts
 // the install plan, start/stop/restart_container, activate_onboarding,
-// restart_with_new_config, recreate_loopback, uninstall and
-// save_environment_value are gated.
+// restart_with_new_config, recreate_loopback, uninstall,
+// save_environment_value and finish_setup, which opens a foreground tab,
+// are gated.
 // The runtime-lifecycle owner marker (D2, D3) is checked separately, by the
 // service, for every command that changes state.
 bool NeedsUserActivation(LifecycleCommand command);

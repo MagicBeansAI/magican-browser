@@ -63,6 +63,17 @@ base::expected<DocumentResult, DocumentError> ApplySetSettings(
     std::string_view proposed,
     const base::FilePath& installed_speech_helper);
 
+// `proposed` with `network.expose_lan` as it is in `current`: added,
+// replaced or removed to match, everything else byte for byte. The LAN
+// opt-in belongs to the browser's "Run Magician on this Mac", which changes
+// it only with the user's consent and its gate (P4-setup-split; C2 swap r1
+// I-3), so a settings "set" from the socket or a Settings page never
+// switches it, whatever the document says. kMalformed when either document
+// does not parse or the field cannot be edited in place.
+base::expected<std::string, DocumentError> KeepRunSetupOwnedFields(
+    std::string_view current,
+    std::string_view proposed);
+
 // The document a caller may see. The whole `[api_keys]` section is removed.
 base::expected<std::string, DocumentError> SettingsForCaller(
     std::string_view on_disk);

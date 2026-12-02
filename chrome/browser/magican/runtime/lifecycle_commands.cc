@@ -125,6 +125,8 @@ bool NeedsUserActivation(LifecycleCommand command) {
     // Stops, removes and recreates the managed container (C1, 2 Dec 20:50:
     // never silently).
     case LifecycleCommand::kRecreateLoopback:
+    // It opens the server's /setup in a foreground tab (C2 swap r1 M-4).
+    case LifecycleCommand::kFinishSetup:
     // On Q7: it deletes user data and installed tools.
     case LifecycleCommand::kUninstall:
     // It writes the runtime .env, provider keys included.
@@ -137,8 +139,6 @@ bool NeedsUserActivation(LifecycleCommand command) {
     case LifecycleCommand::kCheckForUpdates:
     // Reads the .env; values of secret keys are masked.
     case LifecycleCommand::kGetEnvironmentSnapshot:
-    // Not on Q7. In the browser it only closes the page, or refuses.
-    case LifecycleCommand::kFinishSetup:
       return false;
   }
   return true;

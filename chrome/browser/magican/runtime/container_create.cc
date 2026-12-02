@@ -734,6 +734,13 @@ ContainerStartResult RecreateContainer(ContainerCli& cli,
     recreate.result = base::unexpected(status.error());
     return recreate;
   }
+  // A missing container is never created shared on the network outside
+  // setup's LAN gate (C2 swap r1 I-2).
+  if (*status == ContainerStatus::kNotFound && config.expose_lan) {
+    recreate.result =
+        base::unexpected(std::string(kSharedContainerMissingError));
+    return recreate;
+  }
   if (ContainerResult removed =
           RemoveContainerForReplace(cli, create.name, *status);
       !removed.has_value()) {
