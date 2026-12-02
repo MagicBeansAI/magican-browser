@@ -322,6 +322,40 @@ void BrowserAutomationHost::OnControlSessionClosed(
   }
 }
 
+void BrowserAutomationHost::NoteLaneEnd(const std::string&,
+                                        bool,
+                                        const std::vector<TabKey>&) {
+  // X2's Gap 4 records the lane-end time, the cleanup mode and the opener
+  // set from this classification. The first call is the boundary. A retry
+  // calls this again; X2 keeps the first. This landing leaves the body empty.
+}
+
+void BrowserAutomationHost::CutScopedSessions(const std::string& lane) {
+  // A copy: CloseFromLaneEnd drops a session from this list once its close
+  // callback destroys it. The callback posts that destroy, as the control
+  // event loop copies its recipients before sending.
+  const std::vector<raw_ptr<AutomationSession>> sessions = lane_sessions_;
+  for (AutomationSession* session : sessions) {
+    if (session->lane() && *session->lane() == lane) {
+      session->CloseFromLaneEnd();
+    }
+  }
+}
+
+void BrowserAutomationHost::OnScopedSessionOpened(AutomationSession* session) {
+  lane_sessions_.push_back(session);
+}
+
+void BrowserAutomationHost::OnScopedSessionClosed(AutomationSession* session) {
+  std::erase(lane_sessions_, session);
+}
+
+bool BrowserAutomationHost::CloseTabUnlessUserKeepsIt(TabKey tab) {
+  // X2 fills the user-veto recheck. Until then a sweep closes as closeLane
+  // does.
+  return CloseTab(tab);
+}
+
 Profile* BrowserAutomationHost::GetAutomationProfile() {
   return AutomationProfile();
 }

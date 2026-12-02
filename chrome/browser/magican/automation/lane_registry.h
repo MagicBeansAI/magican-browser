@@ -131,7 +131,19 @@ class LaneRegistry {
   }
   // Magician's closeLane ended the lane's run: pushed status is ignored
   // until the next GrantLane opens a new one (contract v1 §4.5).
-  void EndRun(const std::string& lane) { ended_runs_.insert(lane); }
+  // `keep_tabs` is that closeLane's disposition, so a later revoke of this
+  // ended run sweeps what the lane still owns the same way.
+  void EndRun(const std::string& lane, bool keep_tabs) {
+    ended_runs_.insert_or_assign(lane, keep_tabs);
+  }
+  // The keepTabs stored by EndRun, or nullopt when the run has not ended.
+  std::optional<bool> EndedRunKeepTabs(const std::string& lane) const {
+    auto it = ended_runs_.find(lane);
+    if (it == ended_runs_.end()) {
+      return std::nullopt;
+    }
+    return it->second;
+  }
   // Granted, and its run not ended.
   bool RunIsOpen(const std::string& lane) const {
     return IsGranted(lane) && !ended_runs_.contains(lane);
@@ -183,9 +195,9 @@ class LaneRegistry {
   // connections, and a revocation must outlive the grant.
   std::map<std::string, std::string> lane_tokens_;
   std::set<std::string> revoked_lanes_;
-  // Granted lanes whose run Magician closed; cleared by GrantLane and
-  // RevokeLane.
-  std::set<std::string> ended_runs_;
+  // Granted lanes whose run Magician closed, mapped to that closeLane's
+  // keepTabs. Cleared by GrantLane and RevokeLane.
+  std::map<std::string, bool> ended_runs_;
   std::vector<UnscopedGrant> unscoped_grants_;
   LaneObservers observers_;
 };

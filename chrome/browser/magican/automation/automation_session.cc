@@ -156,6 +156,20 @@ void AutomationHost::OnControlSessionOpened(AutomationSession* session) {}
 
 void AutomationHost::OnControlSessionClosed(AutomationSession* session) {}
 
+bool AutomationHost::CloseTabUnlessUserKeepsIt(TabKey tab) {
+  return CloseTab(tab);
+}
+
+void AutomationHost::NoteLaneEnd(const std::string&,
+                                 bool,
+                                 const std::vector<TabKey>&) {}
+
+void AutomationHost::CutScopedSessions(const std::string&) {}
+
+void AutomationHost::OnScopedSessionOpened(AutomationSession*) {}
+
+void AutomationHost::OnScopedSessionClosed(AutomationSession*) {}
+
 AutomationSession::Attachment::Attachment() = default;
 AutomationSession::Attachment::~Attachment() = default;
 
@@ -200,6 +214,7 @@ AutomationSession::~AutomationSession() {
     // (cdp_proxy.rs:1107-1142, session_ended): LaneStatusObservers hear of
     // it from the registry (contract v1 §9.1).
     host_->registry().RemoveConnection(*lane_);
+    host_->OnScopedSessionClosed(this);
   }
 }
 
@@ -345,6 +360,7 @@ void AutomationSession::HandleHello(int id, const base::DictValue& params) {
         registry.observers().RegisterTraceStoppedCallback(base::BindRepeating(
             &AutomationSession::ClearTraceState, weak_factory_.GetWeakPtr()));
     host_->registry().AddConnection(*lane_);
+    host_->OnScopedSessionOpened(this);
   }
   base::DictValue result;
   result.Set("protocol", kProtocolVersion);
@@ -640,6 +656,12 @@ void AutomationSession::CreateTarget(int id, const base::DictValue& params) {
               "Creating a tab requires a scoped browser session");
     return;
   }
+  // Checked before the URL, so a closed run does not open a tab and the
+  // reply does not depend on the params. Hello stays admitted until revoke.
+  if (!host_->registry().RunIsOpen(*lane_)) {
+    SendError(id, kErrorGeneric, "the lane's run has ended");
+    return;
+  }
   if (const std::string* context = params.FindString("browserContextId");
       context && *context != "default") {
     SendError(id, kErrorGeneric, "browser contexts are not supported");
@@ -675,6 +697,12 @@ void AutomationSession::CreateTarget(int id, const base::DictValue& params) {
 }
 
 void AutomationSession::AttachToTarget(int id, const base::DictValue& params) {
+  // Before the target lookup, so a closed run does not reveal whether the
+  // id exists. An unscoped connection has no lane and is unchanged.
+  if (lane_ && !host_->registry().RunIsOpen(*lane_)) {
+    SendError(id, kErrorGeneric, "the lane's run has ended");
+    return;
+  }
   const std::string* target_id = params.FindString("targetId");
   if (!target_id) {
     SendError(id, kErrorInvalidParams, "targetId is required");
@@ -913,9 +941,16 @@ void AutomationSession::CloseLane(int id, const base::DictValue& params) {
   const bool keep_tabs = keep_tabs_value && keep_tabs_value->GetBool();
   LaneRegistry::CloseResult closed =
       host_->registry().CloseLane(*lane, keep_tabs);
+  // Gap 4 records this classification before any detach, session teardown
+  // or CloseTab. A scoped closeLane does not end the run, so it does not
+  // take the boundary and does not cut the lane's other connections. Those
+  // let go of a tab they no longer own on their next message.
+  if (control_only_) {
+    host_->NoteLaneEnd(*lane, keep_tabs, closed.to_close);
+    host_->CutScopedSessions(*lane);
+  }
   // Handed-off and closed tabs leave this connection now, as the extension
   // detached the debugger from the session's tabs (background.js:1614-1618).
-  // Other connections of the lane let go on their next message.
   std::vector<std::string> released;
   for (const auto& [main_id, attachment] : attachments_) {
     if (std::ranges::find(closed.owned, attachment->target.tab) !=
@@ -948,7 +983,7 @@ void AutomationSession::CloseLane(int id, const base::DictValue& params) {
   // (contract v1 §4.4, §4.5, amendments 2 and 3). A lane closing its own
   // tabs keeps it.
   if (control_only_) {
-    host_->registry().EndRun(*lane);
+    host_->registry().EndRun(*lane, keep_tabs);
     host_->registry().observers().ClearStatus(*lane);
     host_->EndLanePresentation(*lane);
     // The observer gets traceEnd after every earlier frame, then closes
@@ -1016,6 +1051,15 @@ void AutomationSession::RevokeLane(int id, const base::DictValue& params) {
     SendError(id, kErrorInvalidParams, "lane is required");
     return;
   }
+  // Read the ended-run disposition before RevokeLane erases it. A revoke
+  // while the run is open only drops the token. A revoke of a run a control
+  // closeLane already ended sweeps what the lane still owns, with that
+  // closeLane's keepTabs, and does not open the late-popup window.
+  const std::optional<bool> ended_keep_tabs =
+      host_->registry().EndedRunKeepTabs(*lane);
+  if (ended_keep_tabs.has_value() && host_->registry().IsGranted(*lane)) {
+    SweepEndedRun(*lane, *ended_keep_tabs);
+  }
   // Live connections of the lane notice on their next message or event.
   base::DictValue result;
   result.Set("revoked", host_->registry().RevokeLane(*lane));
@@ -1023,6 +1067,21 @@ void AutomationSession::RevokeLane(int id, const base::DictValue& params) {
   host_->registry().observers().EndTrace(*lane, /*end_marker=*/false);
   host_->EndLanePresentation(*lane);
   SendResult(id, std::move(result));
+}
+
+void AutomationSession::SweepEndedRun(const std::string& lane,
+                                      bool keep_tabs) {
+  // No EndRun, no status clear, no traceEnd, no NoteLaneEnd. closeLane
+  // already did those. Tabs to close stay owned until this close is
+  // requested, as in closeLane.
+  LaneRegistry::CloseResult closed =
+      host_->registry().CloseLane(lane, keep_tabs);
+  for (TabKey tab : closed.to_close) {
+    if (host_->CloseTabUnlessUserKeepsIt(tab)) {
+      host_->registry().DropTab(tab);
+    }
+  }
+  host_->ReleaseLaneSurface(lane, closed.owned);
 }
 
 void AutomationSession::GrantUnscoped(int id) {
@@ -1980,6 +2039,13 @@ bool AutomationSession::SendToClient(base::DictValue message) {
   transport_refused_ = true;
   LeaveControlSessions();
   return false;
+}
+
+void AutomationSession::CloseFromLaneEnd() {
+  // The host is cutting this lane's other scoped connections. `close_`
+  // posts the real destroy (CloseAfterPendingWrites). Destroying here
+  // would run this destructor inside the sweep.
+  RequestClose();
 }
 
 void AutomationSession::RequestClose() {

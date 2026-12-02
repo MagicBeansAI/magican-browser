@@ -130,6 +130,9 @@ class AutomationHost {
   virtual void ReleaseLaneSurface(const std::string& lane,
                                   const std::vector<TabKey>& tabs) = 0;
   virtual bool CloseTab(TabKey tab) = 0;
+  // The revoke sweep's close. This landing is today's CloseTab. X2 adds
+  // the user-veto recheck: user input, and a beforeunload stay, are final.
+  virtual bool CloseTabUnlessUserKeepsIt(TabKey tab);
   // Attaches a new restricted client to the tab. Null on failure.
   virtual std::unique_ptr<TabChannel> Attach(const TabTarget& target,
                                              TabChannelClient* client) = 0;
@@ -158,6 +161,22 @@ class AutomationHost {
   // Magician events (Magican.saveSelectionToNotes) go to the open ones.
   virtual void OnControlSessionOpened(AutomationSession* session);
   virtual void OnControlSessionClosed(AutomationSession* session);
+
+  // Gap 4's late-popup boundary. A control closeLane calls this after the
+  // registry classifies tabs and before any detach, session teardown or
+  // CloseTab. The first call is the boundary. Empty until X2 fills it. A
+  // scoped close, a socket drop, a terminal status push and a revoke that
+  // did not follow a control closeLane do not call it.
+  virtual void NoteLaneEnd(const std::string& lane,
+                           bool keep_tabs,
+                           const std::vector<TabKey>& to_close);
+  // Asks the lane's other scoped connections to close. The caller is the
+  // control connection and is not among them.
+  virtual void CutScopedSessions(const std::string& lane);
+  // A scoped hello (a connection that named a lane). The observer never
+  // does: observeLane does not set the connection's lane.
+  virtual void OnScopedSessionOpened(AutomationSession* session);
+  virtual void OnScopedSessionClosed(AutomationSession* session);
 };
 
 // The protocol side of one browser.sock connection: the Magican.hello
@@ -192,6 +211,9 @@ class AutomationSession : public TabChannelClient, public LaneTraceSink {
   // it is no longer a recipient of control events (contract v1 §9.3).
   void OnClientReadEnded();
   const std::optional<std::string>& lane() const { return lane_; }
+  // A control closeLane ended this connection's lane. The close callback
+  // must not destroy the session synchronously.
+  void CloseFromLaneEnd();
 
   // Sends a browser-to-Magician event. Only on a Magician control
   // connection that has said hello and is not closing. True only when the
@@ -302,6 +324,9 @@ class AutomationSession : public TabChannelClient, public LaneTraceSink {
   // tokens clients present in hello.
   void GrantLane(int id, const base::DictValue& params);
   void RevokeLane(int id, const base::DictValue& params);
+  // Closes or ungroups tabs an ended run still owns. No second EndRun,
+  // status clear, traceEnd or late-popup boundary.
+  void SweepEndedRun(const std::string& lane, bool keep_tabs);
   void GrantUnscoped(int id);
   // Contract v1 §4.5.
   void SetLaneStatus(int id, const base::DictValue& params);
