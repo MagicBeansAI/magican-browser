@@ -87,27 +87,66 @@ bool KillPortHolder(uint32_t pid) {
   return true;
 }
 
-// is_port_available's bind of 127.0.0.1:<port> (SO_REUSEADDR, then listen):
-// 0 when both worked, else the errno of the call that failed.
-int BindLoopbackError(uint16_t port) {
-  base::ScopedFD fd(socket(AF_INET, SOCK_STREAM, 0));
+int LastErrno() {
+  return errno != 0 ? errno : EINVAL;
+}
+
+// One of IsLocalPortInUse's binds (port_check.h): a new TCP socket of
+// `family` with SO_REUSEADDR, and IPV6_V6ONLY for IPv6, bound to `address`
+// and closed again, never listening. 0 when the bind worked, else the
+// errno of the call that failed.
+int BindError(int family, const sockaddr* address, socklen_t length) {
+  base::ScopedFD fd(socket(family, SOCK_STREAM, 0));
   if (!fd.is_valid()) {
-    return errno != 0 ? errno : EINVAL;
+    return LastErrno();
   }
   fcntl(fd.get(), F_SETFD, FD_CLOEXEC);
   const int one = 1;
-  setsockopt(fd.get(), SOL_SOCKET, SO_REUSEADDR, &one, sizeof(one));
+  if (setsockopt(fd.get(), SOL_SOCKET, SO_REUSEADDR, &one, sizeof(one)) != 0 ||
+      (family == AF_INET6 && setsockopt(fd.get(), IPPROTO_IPV6, IPV6_V6ONLY,
+                                        &one, sizeof(one)) != 0) ||
+      bind(fd.get(), address, length) != 0) {
+    return LastErrno();
+  }
+  return 0;
+}
+
+// BindError for <host>:<port>, `host` in host byte order.
+int BindIPv4Error(in_addr_t host, uint16_t port) {
   sockaddr_in address = {};
   address.sin_len = sizeof(address);
   address.sin_family = AF_INET;
   address.sin_port = htons(port);
-  address.sin_addr.s_addr = htonl(INADDR_LOOPBACK);
-  if (bind(fd.get(), reinterpret_cast<const sockaddr*>(&address),
-           sizeof(address)) != 0 ||
-      listen(fd.get(), 128) != 0) {
-    return errno != 0 ? errno : EINVAL;
+  address.sin_addr.s_addr = htonl(host);
+  return BindError(AF_INET, reinterpret_cast<const sockaddr*>(&address),
+                   sizeof(address));
+}
+
+// BindError for [::]:<port>, IPv6 only.
+int BindIPv6AnyError(uint16_t port) {
+  sockaddr_in6 address = {};
+  address.sin6_len = sizeof(address);
+  address.sin6_family = AF_INET6;
+  address.sin6_port = htons(port);
+  address.sin6_addr = in6addr_any;
+  return BindError(AF_INET6, reinterpret_cast<const sockaddr*>(&address),
+                   sizeof(address));
+}
+
+// The binds for a host port published at `address` (port_check.h): 0 when
+// every one worked; EADDRINUSE when one found a holder; else the errno of
+// the first IPv4 bind that failed. A [::] bind that fails otherwise (no
+// IPv6) does not count.
+int PublishedPortBindError(uint16_t port, PublishAddress address) {
+  const int loopback = BindIPv4Error(INADDR_LOOPBACK, port);
+  if (address == PublishAddress::kLoopback || loopback == EADDRINUSE) {
+    return loopback;
   }
-  return 0;
+  const int any = BindIPv4Error(INADDR_ANY, port);
+  if (any == EADDRINUSE || BindIPv6AnyError(port) == EADDRINUSE) {
+    return EADDRINUSE;
+  }
+  return loopback != 0 ? loopback : any;
 }
 
 base::Value OptionalString(const std::optional<std::string>& value) {
@@ -139,10 +178,6 @@ std::array<ContainerPublish, 2> ContainerPublishes(uint16_t magician_port,
            {.host_port = magicutor_port,
             .container_port = kMagicutorContainerPort,
             .address = PublishAddress::kLoopback}}};
-}
-
-std::vector<uint16_t> ContainerHostPorts(const RuntimeConfig& config) {
-  return {config.magician_port, config.magicutor_port};
 }
 
 std::vector<std::string> LsofArgs(uint16_t port) {
@@ -210,22 +245,24 @@ bool MayKill(uint32_t pid, uint32_t self) {
 }
 
 PortConflicts CheckPortsWith(
-    base::span<const uint16_t> ports,
+    base::span<const ContainerPublish> publishes,
     std::string_view container_name,
-    base::FunctionRef<bool(uint16_t)> available,
+    base::FunctionRef<bool(uint16_t, PublishAddress)> available,
     base::FunctionRef<std::optional<PortHolder>(uint16_t)> holder) {
   PortConflicts conflicts;
-  for (uint16_t port : ports) {
-    if (available(port)) {
+  for (const ContainerPublish& publish : publishes) {
+    const uint16_t port = publish.host_port;
+    if (available(port, publish.address)) {
       continue;
     }
     const std::optional<PortHolder> found = holder(port);
     if (!found) {
       conflicts.emplace_back(port, std::nullopt, std::nullopt, false);
-      continue;
+    } else {
+      const bool own = IsOwnHolder(found->second, container_name);
+      conflicts.emplace_back(port, found->first, found->second, own);
     }
-    const bool own = IsOwnHolder(found->second, container_name);
-    conflicts.emplace_back(port, found->first, found->second, own);
+    conflicts.back().address = publish.address;
   }
   return conflicts;
 }
@@ -234,7 +271,7 @@ std::vector<uint16_t> FreeConflictsWith(
     base::span<const PortConflict> conflicts,
     base::FunctionRef<bool(uint16_t, uint32_t)> holds,
     base::FunctionRef<bool(uint32_t)> kill,
-    base::FunctionRef<bool(uint16_t)> available) {
+    base::FunctionRef<bool(uint16_t, PublishAddress)> available) {
   std::vector<uint16_t> still_blocked;
   std::set<uint32_t> killed;
   for (const PortConflict& conflict : conflicts) {
@@ -250,7 +287,7 @@ std::vector<uint16_t> FreeConflictsWith(
       }
       killed.insert(pid);
     }
-    if (!available(conflict.port)) {
+    if (!available(conflict.port, conflict.address)) {
       still_blocked.push_back(conflict.port);
     }
   }
@@ -322,19 +359,20 @@ std::string PortInUseError(uint16_t port) {
 }
 
 std::optional<uint16_t> FirstPortInUseWith(
-    base::span<const uint16_t> ports,
-    base::FunctionRef<bool(uint16_t)> in_use,
+    base::span<const ContainerPublish> publishes,
+    base::FunctionRef<bool(uint16_t, PublishAddress)> in_use,
     base::FunctionRef<void(base::TimeDelta)> wait) {
   base::TimeDelta waited;
-  for (uint16_t port : ports) {
+  for (const ContainerPublish& publish : publishes) {
+    const uint16_t port = publish.host_port;
     if (port == 0) {
       continue;
     }
-    bool busy = in_use(port);
+    bool busy = in_use(port, publish.address);
     while (busy && waited < kPortSettleTime) {
       wait(kPortSettleInterval);
       waited += kPortSettleInterval;
-      busy = in_use(port);
+      busy = in_use(port, publish.address);
     }
     if (busy) {
       return port;
@@ -343,10 +381,10 @@ std::optional<uint16_t> FirstPortInUseWith(
   return std::nullopt;
 }
 
-PortConflicts SystemPortOps::Check(base::span<const uint16_t> ports,
+PortConflicts SystemPortOps::Check(base::span<const ContainerPublish> publishes,
                                    std::string_view container_name) {
   base::ScopedBlockingCall blocking(FROM_HERE, base::BlockingType::MAY_BLOCK);
-  return CheckPortsWith(ports, container_name, &IsPortAvailable,
+  return CheckPortsWith(publishes, container_name, &IsPortAvailable,
                         &IdentifyPortHolder);
 }
 
@@ -358,18 +396,18 @@ std::vector<uint16_t> SystemPortOps::Free(
 }
 
 std::optional<uint16_t> SystemPortOps::FirstInUse(
-    base::span<const uint16_t> ports) {
+    base::span<const ContainerPublish> publishes) {
   base::ScopedBlockingCall blocking(FROM_HERE, base::BlockingType::MAY_BLOCK);
-  return FirstPortInUseWith(ports, &IsLocalPortInUse,
+  return FirstPortInUseWith(publishes, &IsLocalPortInUse,
                             &base::PlatformThread::Sleep);
 }
 
-bool IsPortAvailable(uint16_t port) {
-  return BindLoopbackError(port) == 0;
+bool IsPortAvailable(uint16_t port, PublishAddress address) {
+  return PublishedPortBindError(port, address) == 0;
 }
 
-bool IsLocalPortInUse(uint16_t port) {
-  return BindLoopbackError(port) == EADDRINUSE;
+bool IsLocalPortInUse(uint16_t port, PublishAddress address) {
+  return PublishedPortBindError(port, address) == EADDRINUSE;
 }
 
 }  // namespace magican::runtime

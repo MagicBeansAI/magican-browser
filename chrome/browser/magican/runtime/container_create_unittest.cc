@@ -465,7 +465,7 @@ class RecordingPorts : public PortOps {
   explicit RecordingPorts(PortConflicts conflicts);
   ~RecordingPorts() override;
 
-  PortConflicts Check(base::span<const uint16_t> ports,
+  PortConflicts Check(base::span<const ContainerPublish> publishes,
                       std::string_view container_name) override {
     ++checks;
     return conflicts_;
@@ -479,7 +479,7 @@ class RecordingPorts : public PortOps {
   }
   // The in-process probe: the first conflict's port, which Check reports.
   std::optional<uint16_t> FirstInUse(
-      base::span<const uint16_t> ports) override {
+      base::span<const ContainerPublish> publishes) override {
     ++probes;
     if (conflicts_.empty()) {
       return std::nullopt;

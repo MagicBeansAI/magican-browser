@@ -222,11 +222,13 @@ void OnStatusFacts(scoped_refptr<network::SharedURLLoaderFactory> factory,
                   barrier));
 }
 
-// check_ports (commands.rs:1622-1631): the configured host ports.
+// check_ports (commands.rs:1622-1631): the configured host ports, each
+// where it is published.
 PortConflicts CheckPortsNow() {
   const RuntimeFacts facts = ReadRuntimeFacts();
   SystemPortOps ports;
-  return ports.Check(ContainerHostPorts(facts.config),
+  return ports.Check(ContainerPublishes(facts.config.magician_port,
+                                        facts.config.magicutor_port),
                      facts.config.container_name);
 }
 

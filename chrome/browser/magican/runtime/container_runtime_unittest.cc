@@ -75,10 +75,11 @@ class FakePorts : public PortOps {
   FakePorts(PortConflicts conflicts, std::vector<uint16_t> still_blocked);
   ~FakePorts() override;
 
-  PortConflicts Check(base::span<const uint16_t> ports,
+  PortConflicts Check(base::span<const ContainerPublish> publishes,
                       std::string_view container_name) override;
   std::vector<uint16_t> Free(base::span<const PortConflict> conflicts) override;
-  std::optional<uint16_t> FirstInUse(base::span<const uint16_t> ports) override;
+  std::optional<uint16_t> FirstInUse(
+      base::span<const ContainerPublish> publishes) override;
 
   // What FirstInUse answers: by default the first conflict's port, as the
   // in-process probe finds a port that Check then reports.
@@ -87,6 +88,7 @@ class FakePorts : public PortOps {
   int probes = 0;
   std::vector<uint16_t> checked_ports;
   std::vector<uint16_t> probed_ports;
+  std::vector<ContainerPublish> probed_publishes;
   std::vector<uint16_t> freed_ports;
 
  private:
@@ -106,16 +108,23 @@ FakePorts::FakePorts(PortConflicts conflicts,
 FakePorts::~FakePorts() = default;
 
 std::optional<uint16_t> FakePorts::FirstInUse(
-    base::span<const uint16_t> ports) {
+    base::span<const ContainerPublish> publishes) {
   ++probes;
-  probed_ports.assign(ports.begin(), ports.end());
+  probed_publishes.assign(publishes.begin(), publishes.end());
+  probed_ports.clear();
+  for (const ContainerPublish& publish : publishes) {
+    probed_ports.push_back(publish.host_port);
+  }
   return first_in_use;
 }
 
-PortConflicts FakePorts::Check(base::span<const uint16_t> ports,
+PortConflicts FakePorts::Check(base::span<const ContainerPublish> publishes,
                                std::string_view container_name) {
   ++checks;
-  checked_ports.assign(ports.begin(), ports.end());
+  checked_ports.clear();
+  for (const ContainerPublish& publish : publishes) {
+    checked_ports.push_back(publish.host_port);
+  }
   return conflicts_;
 }
 
@@ -342,9 +351,14 @@ TEST(MagicanContainerRuntime, StartStoppedStartsTheExistingContainer) {
   EXPECT_TRUE(StartContainer(cli, {}, ports, &NoCreate).result.has_value());
   ASSERT_EQ(cli.calls().size(), 2u);
   EXPECT_EQ(cli.calls()[1], (Args{"start", "magician"}));
-  // The in-process pre-flight on the configured host ports, no lsof.
+  // The in-process pre-flight on the configured host ports, no lsof. Each
+  // is probed where `-p` publishes it (X3 r1 P1).
   EXPECT_EQ(ports.probes, 1);
   EXPECT_EQ(ports.probed_ports, (std::vector<uint16_t>{3002, 3003}));
+  const std::array<ContainerPublish, 2> published = ContainerPublishes(
+      RuntimeConfig().magician_port, RuntimeConfig().magicutor_port);
+  EXPECT_EQ(ports.probed_publishes,
+            std::vector<ContainerPublish>(published.begin(), published.end()));
   EXPECT_EQ(ports.checks, 0);
 }
 

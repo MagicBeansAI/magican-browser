@@ -72,13 +72,12 @@ struct PortConflict {
   std::optional<std::string> process_name;
   // The holder looks like the app's own container (stale or zombie).
   bool is_own_container = false;
+  // Where `port` is published, so Free rechecks it where Check probed it.
+  // Not in the JSON.
+  PublishAddress address = PublishAddress::kAllInterfaces;
 };
 
 using PortConflicts = std::vector<PortConflict>;
-
-// ContainerConfig's host ports (container/mod.rs:132-135): Magician's,
-// then Magicutor's.
-std::vector<uint16_t> ContainerHostPorts(const RuntimeConfig& config);
 
 // Absolute tools; Tauri finds `lsof`, `ps` and `kill` on PATH.
 inline constexpr char kLsofPath[] = "/usr/sbin/lsof";
@@ -108,13 +107,14 @@ bool IsOwnHolder(const std::optional<std::string>& process_name,
 // a pid. lsof only reports real pids; this is a guard on the kill path.
 bool MayKill(uint32_t pid, uint32_t self);
 
-// check_ports (port_check.rs:36-67) over injected probes. `available` binds
-// 127.0.0.1:<port>; `holder` asks lsof and ps.
+// check_ports (port_check.rs:36-67) over injected probes, for each host
+// port of `publishes`. `available` is IsPortAvailable at the publish's
+// address; `holder` asks lsof and ps. Each conflict keeps the address.
 using PortHolder = std::pair<uint32_t, std::optional<std::string>>;
 PortConflicts CheckPortsWith(
-    base::span<const uint16_t> ports,
+    base::span<const ContainerPublish> publishes,
     std::string_view container_name,
-    base::FunctionRef<bool(uint16_t)> available,
+    base::FunctionRef<bool(uint16_t, PublishAddress)> available,
     base::FunctionRef<std::optional<PortHolder>(uint16_t)> holder);
 
 // free_conflicted_ports (port_check.rs:153-181) over injected probes: the
@@ -125,11 +125,12 @@ PortConflicts CheckPortsWith(
 //   have exited and been reused (self r1 m2).
 // - A pid that holds two ports is signalled once; its second port is only
 //   rechecked.
+// The recheck is `available` at the conflict's address.
 std::vector<uint16_t> FreeConflictsWith(
     base::span<const PortConflict> conflicts,
     base::FunctionRef<bool(uint16_t, uint32_t)> holds,
     base::FunctionRef<bool(uint32_t)> kill,
-    base::FunctionRef<bool(uint16_t)> available);
+    base::FunctionRef<bool(uint16_t, PublishAddress)> available);
 
 // PortCheckResult as JSON: {"conflicts": [PortConflict...]}.
 base::DictValue PortCheckToValue(base::span<const PortConflict> conflicts);
@@ -150,8 +151,9 @@ PortConflicts ConflictsForPids(base::span<const uint32_t> pids,
 std::string StillBlockedError(base::span<const uint16_t> ports);
 
 // The port pre-flight before a start or create of the managed container
-// (C1, 2 Dec 12:25): the answer when a host port is already bound on
-// 127.0.0.1 by something else. Fixed text; no docker or container output.
+// (C1, 2 Dec 12:25): the answer when something else already holds a host
+// port where the container publishes it (IsLocalPortInUse). Fixed text; no
+// docker or container output.
 //   "Port <n> is already in use by another app"
 std::string PortInUseError(uint16_t port);
 
@@ -163,46 +165,80 @@ std::string PortInUseError(uint16_t port);
 inline constexpr base::TimeDelta kPortSettleTime = base::Seconds(5);
 inline constexpr base::TimeDelta kPortSettleInterval = base::Milliseconds(250);
 
-// The pre-flight's probe over injected probes: the first of `ports` that
-// `in_use` still reports after the settle, or none. Port 0 is skipped (no
-// fixed port to hold). `wait` sleeps; the settle budget is shared by all
-// ports, so a call waits at most kPortSettleTime.
+// The pre-flight's probe over injected probes: the host port of the first
+// of `publishes` that `in_use` (IsLocalPortInUse) still reports at its
+// address after the settle, or none. Port 0 is skipped (no fixed port to
+// hold). `wait` sleeps; the settle budget is shared by all ports, so a call
+// waits at most kPortSettleTime.
 std::optional<uint16_t> FirstPortInUseWith(
-    base::span<const uint16_t> ports,
-    base::FunctionRef<bool(uint16_t)> in_use,
+    base::span<const ContainerPublish> publishes,
+    base::FunctionRef<bool(uint16_t, PublishAddress)> in_use,
     base::FunctionRef<void(base::TimeDelta)> wait);
 
-// The real probes. Blocking; needs MayBlock and base sync primitives.
+// The real probes, over ContainerPublishes. Blocking; needs MayBlock and
+// base sync primitives.
 class PortOps {
  public:
   virtual ~PortOps() = default;
-  virtual PortConflicts Check(base::span<const uint16_t> ports,
+  virtual PortConflicts Check(base::span<const ContainerPublish> publishes,
                               std::string_view container_name) = 0;
   virtual std::vector<uint16_t> Free(
       base::span<const PortConflict> conflicts) = 0;
   // FirstPortInUseWith over IsLocalPortInUse. In process: no child.
   virtual std::optional<uint16_t> FirstInUse(
-      base::span<const uint16_t> ports) = 0;
+      base::span<const ContainerPublish> publishes) = 0;
 };
 
 class SystemPortOps : public PortOps {
  public:
-  PortConflicts Check(base::span<const uint16_t> ports,
+  PortConflicts Check(base::span<const ContainerPublish> publishes,
                       std::string_view container_name) override;
   std::vector<uint16_t> Free(base::span<const PortConflict> conflicts) override;
-  std::optional<uint16_t> FirstInUse(base::span<const uint16_t> ports) override;
+  std::optional<uint16_t> FirstInUse(
+      base::span<const ContainerPublish> publishes) override;
 };
 
-// is_port_available: binds 127.0.0.1:<port> as std's TcpListener does
-// (SO_REUSEADDR, then listen).
-bool IsPortAvailable(uint16_t port);
+// The binds that test a host port published at `address` (X3 r1 P1):
+// - kLoopback: 127.0.0.1:<port>, which docker binds.
+// - kAllInterfaces: 0.0.0.0:<port>, which docker binds; [::]:<port> with
+//   IPV6_V6ONLY, for docker's IPv6 bind; and 127.0.0.1:<port>. Docker's
+//   wildcard bind does not fail on a loopback holder, but that holder
+//   would take the loopback traffic the browser sends to the container.
+// Each is a bind without listen, with SO_REUSEADDR as Go's listeners
+// (Docker Desktop's and Lima's port forwards) set it, so XNU's in_pcbbind
+// answers each one as it answers docker's:
+// - A socket bound to the same address and port, listening or not, is
+//   EADDRINUSE. A dual-stack [::] socket owns 0.0.0.0 here too, so the
+//   0.0.0.0 bind finds it; an IPv6-only one is found by the [::] bind.
+// - A holder of another uid on an overlapping address is EADDRINUSE too
+//   (in_pcbbind's uid check).
+// - Connected sockets on the port, TIME_WAIT included, are not. Without
+//   SO_REUSEADDR in_pcbbind's wildcard lookup counts them, and after a
+//   stop the connections the browser had to the container stay in
+//   TIME_WAIT for 2 MSL (30 s on macOS), past kPortSettleTime: a restart
+//   would be refused for an app that is not there. A wildcard bind
+//   without it would also count holders of unrelated addresses (a LAN
+//   address, say) that docker's bind does not conflict with.
+// - A same-uid holder of 0.0.0.0 does not make a kLoopback port busy:
+//   docker's 127.0.0.1 bind works, and loopback traffic goes to it, the
+//   more specific bind.
+// IPV6_V6ONLY keeps the [::] bind to IPv6 whatever net.inet6.ip6.v6only
+// says; IPv4 is the explicit binds. No listen: the conflict test is in
+// bind, and a listener on 0.0.0.0 or [::] could make the macOS
+// application firewall ask the user to allow incoming connections.
+//
+// is_port_available, for Check and Free: true when every bind works.
+// Unlike Tauri (127.0.0.1 only, then listen) it tests the publish's
+// address. A [::] bind that fails for any reason but EADDRINUSE (no IPv6)
+// is ignored.
+bool IsPortAvailable(uint16_t port, PublishAddress address);
 
-// The same bind test, true only when it fails with EADDRINUSE: something
-// holds 127.0.0.1:<port>, where the container publishes it. Any other
-// failure (no socket, say) is not "in use", so a start is never refused
-// for another app that is not there; the CLI then answers as before.
-// Non-blocking calls only (socket, bind, listen, close).
-bool IsLocalPortInUse(uint16_t port);
+// The pre-flight's probe: true only when one of the binds fails with
+// EADDRINUSE. Any other failure (no socket, no IPv6) is not "in use", so a
+// start is never refused for another app that is not there; the CLI then
+// answers as before. Non-blocking calls only (socket, setsockopt, bind,
+// close).
+bool IsLocalPortInUse(uint16_t port, PublishAddress address);
 
 }  // namespace magican::runtime
 

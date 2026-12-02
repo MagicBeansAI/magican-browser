@@ -396,8 +396,8 @@ ContainerStartResult StartContainer(
 
 ContainerResult PreflightHostPorts(const RuntimeConfig& config,
                                    PortOps& ports) {
-  if (const std::optional<uint16_t> port =
-          ports.FirstInUse(ContainerHostPorts(config))) {
+  if (const std::optional<uint16_t> port = ports.FirstInUse(
+          ContainerPublishes(config.magician_port, config.magicutor_port))) {
     return base::unexpected(PortInUseError(*port));
   }
   return base::ok();
@@ -406,15 +406,16 @@ ContainerResult PreflightHostPorts(const RuntimeConfig& config,
 ContainerStartResult PreflightContainerPorts(const RuntimeConfig& config,
                                              PortOps& ports) {
   ContainerStartResult start;
-  const std::vector<uint16_t> host_ports = ContainerHostPorts(config);
+  const std::array<ContainerPublish, 2> publishes =
+      ContainerPublishes(config.magician_port, config.magicutor_port);
   // The in-process probe first (C1 12:25): when every port is free, or
   // frees within the settle, nothing is spawned.
-  if (!ports.FirstInUse(host_ports)) {
+  if (!ports.FirstInUse(publishes)) {
     return start;
   }
   // A port is still held: Tauri's check tells the app's own stale holder,
   // which it frees, from another app.
-  PortConflicts conflicts = ports.Check(host_ports, config.container_name);
+  PortConflicts conflicts = ports.Check(publishes, config.container_name);
   if (conflicts.empty()) {
     return start;
   }

@@ -28,18 +28,23 @@ namespace {
 
 using Args = std::vector<std::string>;
 
+// `ports`, each published on every interface.
+std::vector<ContainerPublish> OnAllInterfaces(
+    base::span<const uint16_t> ports) {
+  std::vector<ContainerPublish> publishes;
+  for (uint16_t port : ports) {
+    publishes.push_back({.host_port = port,
+                         .container_port = port,
+                         .address = PublishAddress::kAllInterfaces});
+  }
+  return publishes;
+}
+
 TEST(MagicanPortCheck, ArgvIsTauris) {
   EXPECT_EQ(LsofArgs(3002), (Args{"-i", ":3002", "-t", "-sTCP:LISTEN"}));
   EXPECT_EQ(PsArgs(42), (Args{"-p", "42", "-o", "comm="}));
   EXPECT_EQ(KillArgs(42, /*force=*/false), (Args{"42"}));
   EXPECT_EQ(KillArgs(42, /*force=*/true), (Args{"-9", "42"}));
-}
-
-TEST(MagicanPortCheck, HostPortsComeFromTheNetworkSection) {
-  RuntimeConfig config;
-  config.magician_port = 4002;
-  config.magicutor_port = 4003;
-  EXPECT_EQ(ContainerHostPorts(config), (std::vector<uint16_t>{4002, 4003}));
 }
 
 // X3 r1 P1: Magician's port is published on every interface, Magicutor's
@@ -98,7 +103,8 @@ TEST(MagicanPortCheck, NeverSignalsInitOurselvesOrANonPid) {
 TEST(MagicanPortCheck, CheckReportsBusyPortsWithTheirHolders) {
   constexpr std::array<uint16_t, 3> kPorts = {3002, 3003, 3004};
   const PortConflicts conflicts = CheckPortsWith(
-      kPorts, "magician", [](uint16_t port) { return port == 3004; },
+      OnAllInterfaces(kPorts), "magician",
+      [](uint16_t port, PublishAddress) { return port == 3004; },
       [](uint16_t port) -> std::optional<PortHolder> {
         if (port == 3002) {
           return PortHolder(10, std::string("com.docker.backend"));
@@ -130,9 +136,41 @@ TEST(MagicanPortCheck, FreeKillsEachPidOnceAndRechecks) {
         signalled.push_back(pid);
         return pid != 20;
       },
-      [](uint16_t port) { return port != 3006; });
+      [](uint16_t port, PublishAddress) { return port != 3006; });
   EXPECT_EQ(signalled, (std::vector<uint32_t>{10, 20, 30}));
   EXPECT_EQ(still, (std::vector<uint16_t>{3004, 3005, 3006}));
+}
+
+// X3 r1 P1: Check probes each port at its publish's address, and Free
+// rechecks a conflict at the address Check probed.
+TEST(MagicanPortCheck, CheckAndFreeProbeEachPortWhereItIsPublished) {
+  using Probe = std::pair<uint16_t, PublishAddress>;
+  std::vector<Probe> checked;
+  const PortConflicts conflicts = CheckPortsWith(
+      ContainerPublishes(3002, 3003), "magician",
+      [&checked](uint16_t port, PublishAddress address) {
+        checked.emplace_back(port, address);
+        return false;
+      },
+      [](uint16_t port) -> std::optional<PortHolder> {
+        return PortHolder(port, std::string("docker-proxy"));
+      });
+  EXPECT_EQ(checked, (std::vector<Probe>{{3002, PublishAddress::kAllInterfaces},
+                                         {3003, PublishAddress::kLoopback}}));
+  ASSERT_EQ(conflicts.size(), 2u);
+  EXPECT_EQ(conflicts[0].address, PublishAddress::kAllInterfaces);
+  EXPECT_EQ(conflicts[1].address, PublishAddress::kLoopback);
+
+  std::vector<Probe> rechecked;
+  const std::vector<uint16_t> still = FreeConflictsWith(
+      conflicts, [](uint16_t, uint32_t) { return true; },
+      [](uint32_t) { return true; },
+      [&rechecked](uint16_t port, PublishAddress address) {
+        rechecked.emplace_back(port, address);
+        return true;
+      });
+  EXPECT_TRUE(still.empty());
+  EXPECT_EQ(rechecked, checked);
 }
 
 // Self r1 m2: a pid is signalled only while lsof still lists it on the
@@ -157,7 +195,7 @@ TEST(MagicanPortCheck, FreeSkipsAPidThatNoLongerHoldsItsPort) {
         return true;
       },
       // 3003 is held by whatever process now has it.
-      [](uint16_t port) { return port != 3003; });
+      [](uint16_t port, PublishAddress) { return port != 3003; });
   EXPECT_EQ(asked,
             (std::vector<std::pair<uint16_t, uint32_t>>{
                 {3002, 10}, {3003, 20}, {3004, 30}, {3005, 40}, {3006, 40}}));
@@ -266,8 +304,25 @@ struct ScriptedProbe {
 std::optional<uint16_t> FirstInUse(ScriptedProbe& probe,
                                    base::span<const uint16_t> ports) {
   return FirstPortInUseWith(
-      ports, [&probe](uint16_t port) { return probe.InUse(port); },
+      OnAllInterfaces(ports),
+      [&probe](uint16_t port, PublishAddress) { return probe.InUse(port); },
       [&probe](base::TimeDelta delay) { probe.waits.push_back(delay); });
+}
+
+// The pre-flight probes each port at its publish's address.
+TEST(MagicanPortCheck, ThePreflightProbesEachPortWhereItIsPublished) {
+  std::vector<std::pair<uint16_t, PublishAddress>> probed;
+  EXPECT_EQ(FirstPortInUseWith(
+                ContainerPublishes(3002, 3003),
+                [&probed](uint16_t port, PublishAddress address) {
+                  probed.emplace_back(port, address);
+                  return false;
+                },
+                [](base::TimeDelta) { ADD_FAILURE() << "unexpected wait"; }),
+            std::nullopt);
+  EXPECT_EQ(probed, (std::vector<std::pair<uint16_t, PublishAddress>>{
+                        {3002, PublishAddress::kAllInterfaces},
+                        {3003, PublishAddress::kLoopback}}));
 }
 
 TEST(MagicanPortCheck, ClearPortsAreProbedOnceWithoutWaiting) {
@@ -319,27 +374,105 @@ TEST(MagicanPortCheck, PortZeroIsNotProbed) {
   EXPECT_EQ(probe.probed, (std::vector<uint16_t>{3003}));
 }
 
-// The real probe: a listener on 127.0.0.1 holds its port.
-TEST(MagicanPortCheck, ALoopbackListenerIsInUse) {
-  base::ScopedFD listener(socket(AF_INET, SOCK_STREAM, 0));
-  ASSERT_TRUE(listener.is_valid());
+// The real probe, against listeners of this process: the probe's own uid,
+// like a dev server the user runs on the port. Each helper opens a TCP
+// listener on port 0 and answers the port the kernel chose, or 0 when a
+// call failed.
+uint16_t ListenOnIPv4(base::ScopedFD& listener, in_addr_t host) {
+  listener.reset(socket(AF_INET, SOCK_STREAM, 0));
   sockaddr_in address = {};
   address.sin_len = sizeof(address);
   address.sin_family = AF_INET;
-  address.sin_port = 0;
-  address.sin_addr.s_addr = htonl(INADDR_LOOPBACK);
-  ASSERT_EQ(bind(listener.get(), reinterpret_cast<const sockaddr*>(&address),
-                 sizeof(address)),
-            0);
-  ASSERT_EQ(listen(listener.get(), 1), 0);
+  address.sin_addr.s_addr = htonl(host);
   socklen_t length = sizeof(address);
-  ASSERT_EQ(getsockname(listener.get(), reinterpret_cast<sockaddr*>(&address),
-                        &length),
-            0);
-  const uint16_t port = ntohs(address.sin_port);
+  if (!listener.is_valid() ||
+      bind(listener.get(), reinterpret_cast<const sockaddr*>(&address),
+           sizeof(address)) != 0 ||
+      listen(listener.get(), 1) != 0 ||
+      getsockname(listener.get(), reinterpret_cast<sockaddr*>(&address),
+                  &length) != 0) {
+    return 0;
+  }
+  return ntohs(address.sin_port);
+}
+
+// [::]:0, IPv6 only or dual-stack (Node's and Go's default listener).
+uint16_t ListenOnIPv6Any(base::ScopedFD& listener, bool v6_only) {
+  listener.reset(socket(AF_INET6, SOCK_STREAM, 0));
+  const int only = v6_only ? 1 : 0;
+  sockaddr_in6 address = {};
+  address.sin6_len = sizeof(address);
+  address.sin6_family = AF_INET6;
+  address.sin6_addr = in6addr_any;
+  socklen_t length = sizeof(address);
+  if (!listener.is_valid() ||
+      setsockopt(listener.get(), IPPROTO_IPV6, IPV6_V6ONLY, &only,
+                 sizeof(only)) != 0 ||
+      bind(listener.get(), reinterpret_cast<const sockaddr*>(&address),
+           sizeof(address)) != 0 ||
+      listen(listener.get(), 1) != 0 ||
+      getsockname(listener.get(), reinterpret_cast<sockaddr*>(&address),
+                  &length) != 0) {
+    return 0;
+  }
+  return ntohs(address.sin6_port);
+}
+
+constexpr std::array<PublishAddress, 2> kBothAddresses = {
+    PublishAddress::kAllInterfaces, PublishAddress::kLoopback};
+
+// A listener on 127.0.0.1 holds its port wherever it is published.
+TEST(MagicanPortCheck, ALoopbackListenerIsInUse) {
+  base::ScopedFD listener;
+  const uint16_t port = ListenOnIPv4(listener, INADDR_LOOPBACK);
   ASSERT_NE(port, 0);
-  EXPECT_TRUE(IsLocalPortInUse(port));
-  EXPECT_FALSE(IsPortAvailable(port));
+  for (PublishAddress address : kBothAddresses) {
+    EXPECT_TRUE(IsLocalPortInUse(port, address));
+    EXPECT_FALSE(IsPortAvailable(port, address));
+  }
+}
+
+// X3 r1 P1: a same-uid listener on 0.0.0.0, which a 127.0.0.1 bind with
+// SO_REUSEADDR does not see, holds a port published on every interface.
+TEST(MagicanPortCheck, AWildcardListenerIsInUse) {
+  base::ScopedFD listener;
+  const uint16_t port = ListenOnIPv4(listener, INADDR_ANY);
+  ASSERT_NE(port, 0);
+  EXPECT_TRUE(IsLocalPortInUse(port, PublishAddress::kAllInterfaces));
+  EXPECT_FALSE(IsPortAvailable(port, PublishAddress::kAllInterfaces));
+}
+
+// X3 r1 P1: so does a dual-stack listener on [::].
+TEST(MagicanPortCheck, ADualStackListenerIsInUse) {
+  base::ScopedFD listener;
+  const uint16_t port = ListenOnIPv6Any(listener, /*v6_only=*/false);
+  ASSERT_NE(port, 0);
+  EXPECT_TRUE(IsLocalPortInUse(port, PublishAddress::kAllInterfaces));
+  EXPECT_FALSE(IsPortAvailable(port, PublishAddress::kAllInterfaces));
+}
+
+// X3 r1 P1: and an IPv6-only one, which only the [::] bind finds.
+TEST(MagicanPortCheck, AnIPv6OnlyListenerIsInUse) {
+  base::ScopedFD listener;
+  const uint16_t port = ListenOnIPv6Any(listener, /*v6_only=*/true);
+  ASSERT_NE(port, 0);
+  EXPECT_TRUE(IsLocalPortInUse(port, PublishAddress::kAllInterfaces));
+  EXPECT_FALSE(IsPortAvailable(port, PublishAddress::kAllInterfaces));
+}
+
+// A port whose listener has closed is free at either address: the probe's
+// own binds leave nothing behind and a missing holder is not invented.
+TEST(MagicanPortCheck, AClosedListenersPortIsFree) {
+  base::ScopedFD listener;
+  const uint16_t port = ListenOnIPv4(listener, INADDR_ANY);
+  ASSERT_NE(port, 0);
+  listener.reset();
+  for (PublishAddress address : kBothAddresses) {
+    EXPECT_FALSE(IsLocalPortInUse(port, address));
+    EXPECT_TRUE(IsPortAvailable(port, address));
+    // Again, after the probe's own binds.
+    EXPECT_FALSE(IsLocalPortInUse(port, address));
+  }
 }
 
 }  // namespace

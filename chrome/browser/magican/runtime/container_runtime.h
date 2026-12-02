@@ -170,8 +170,9 @@ ContainerStartResult StartContainer(
 
 // The port pre-flight before `start` of the existing managed container
 // (C1, 2 Dec 12:25), which must not be running: `ports.FirstInUse` on the
-// configured host ports (ContainerHostPorts), in process, with the settle.
-// A port still held is PortInUseError's fixed text. Blocking.
+// configured host ports, each where it is published (ContainerPublishes),
+// in process, with the settle. A port still held is PortInUseError's fixed
+// text. Blocking.
 ContainerResult PreflightHostPorts(const RuntimeConfig& config, PortOps& ports);
 
 // start_container_inner's pre-flight for a missing container
