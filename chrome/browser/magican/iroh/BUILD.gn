@@ -35,6 +35,7 @@ if (magican_iroh_artifacts_dir != "") {
   }
 
   create_bundle("helper_app") {
+    product_type = "com.apple.product-type.application"
     bundle_root_dir = "$root_out_dir/Magican Iroh Helper.app"
     bundle_contents_dir = "$bundle_root_dir/Contents"
     bundle_executable_dir = "$bundle_contents_dir/MacOS"

@@ -10,6 +10,7 @@
 
 #include "base/uuid.h"
 #include "net/base/ip_address.h"
+#include "net/base/ip_endpoint.h"
 #include "net/base/url_util.h"
 #include "url/gurl.h"
 
@@ -63,7 +64,8 @@ base::expected<PipeTarget, PipeReachError> TargetForPairedReach(
     if (address && address->size() <= 64 &&
         net::ParseHostAndPort(*address, &host, &port) && port > 0 &&
         ip.AssignFromIPLiteral(host) && !ip.IsZero() && !ip.IsMulticast()) {
-      target.direct.push_back(*address);
+      target.direct.push_back(
+          net::IPEndPoint(ip, static_cast<uint16_t>(port)).ToString());
     }
   }
   for (const auto& item : *relays) {
