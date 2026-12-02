@@ -364,16 +364,13 @@ SystemContainerCreateHost::WriteEnvFile(std::string_view contents) {
     return base::unexpected(std::string(
         "The private run folder for the container's API keys is unavailable"));
   }
-  base::expected<std::unique_ptr<ContainerEnvFile>, std::string> file =
-      ContainerEnvFile::Create(std::move(run), support_dir_.Append("run"),
-                               contents);
-  if (file.has_value()) {
-    // A removal that fails after `run` is retried under the lease once the
-    // create's mutation has let it go (X1 r2 I3).
-    (*file)->SetOnRemovalFailure(
-        base::BindOnce(&ScheduleContainerEnvSweep, support_dir_));
-  }
-  return file;
+  // A removal that fails is retried under the lease once the create's
+  // mutation has let it go (X1 r2 I3): after `run`, and also when the
+  // write, sync or check fails and its cleanup cannot unlink what was
+  // written, since the retry is installed before the file exists (X3 I3).
+  return ContainerEnvFile::Create(
+      std::move(run), support_dir_.Append("run"), contents,
+      base::BindOnce(&ScheduleContainerEnvSweep, support_dir_));
 }
 
 namespace {

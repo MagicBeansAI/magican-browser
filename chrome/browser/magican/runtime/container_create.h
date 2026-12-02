@@ -177,8 +177,8 @@ class ContainerCreateHost {
   // SweepStaleContainerEnvFiles does, and arranges a retry when one cannot
   // go. Every create runs it first, keys or not.
   virtual void RemoveStaleEnvFiles() = 0;
-  // The env-file holding `contents`, which arranges a retry if its removal
-  // fails.
+  // The env-file holding `contents`, which arranges a retry if a removal
+  // fails, the cleanup of its own failed write included (X3 I3).
   virtual base::expected<std::unique_ptr<ContainerEnvFile>, std::string>
   WriteEnvFile(std::string_view contents) = 0;
   // `osascript -e <script>`.

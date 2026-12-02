@@ -11,6 +11,7 @@
 #include <initializer_list>
 #include <memory>
 #include <string>
+#include <string_view>
 
 #include "base/files/file_path.h"
 #include "base/files/file_util.h"
@@ -256,6 +257,60 @@ TEST(MagicanContainerEnvFile, AFailedRemovalIsKeptAndReported) {
   EXPECT_TRUE((*file)->Remove());
   EXPECT_FALSE(base::PathExists(dir));
   EXPECT_EQ(retries, 1);
+}
+
+// X3 I3: a write or sync that fails after bytes reached the file is cleaned
+// up by Create. When that unlink fails too, the retry set before the file
+// existed runs, once, so the leftover is swept later.
+TEST(MagicanContainerEnvFile, AFailedWriteWhoseCleanupFailsAsksForARetry) {
+  if (geteuid() == 0) {
+    GTEST_SKIP() << "root ignores directory permissions";
+  }
+  // Some bytes then a failed write; all bytes then a failed sync.
+  for (const size_t written : {size_t{4}, std::string_view(kContents).size()}) {
+    base::ScopedTempDir run;
+    ASSERT_TRUE(run.CreateUniqueTempDir());
+    const std::string name = std::string(kContainerEnvDirPrefix) + "failed";
+    const base::FilePath dir = run.GetPath().Append(name);
+    int retries = 0;
+    const auto file = ContainerEnvFile::CreateWithWriterForTesting(
+        OpenDir(run.GetPath()), run.GetPath(), name, kContents,
+        base::BindLambdaForTesting([&retries] { ++retries; }),
+        [&](int fd, std::string_view contents) {
+          EXPECT_TRUE(
+              base::WriteFileDescriptor(fd, contents.substr(0, written)));
+          // The folder can no longer change, so the cleanup's unlink fails.
+          EXPECT_TRUE(base::SetPosixFilePermissions(dir, 0500));
+          return false;
+        });
+    ASSERT_FALSE(file.has_value());
+    EXPECT_EQ(file.error().find("sk-test"), std::string::npos);
+    EXPECT_EQ(retries, 1);
+    EXPECT_TRUE(base::PathExists(dir.Append(kContainerEnvFileName)));
+    // The sweep the retry stands for takes it once the folder can change.
+    ASSERT_TRUE(base::SetPosixFilePermissions(dir, 0700));
+    const base::ScopedFD fd = OpenDir(run.GetPath());
+    EXPECT_TRUE(RemoveStaleContainerEnvFiles(fd.get(), run.GetPath()));
+    EXPECT_TRUE(base::IsDirectoryEmpty(run.GetPath()));
+  }
+}
+
+// A failed write whose cleanup works leaves nothing and asks for no retry.
+TEST(MagicanContainerEnvFile, AFailedWriteIsCleanedUpWithoutARetry) {
+  base::ScopedTempDir run;
+  ASSERT_TRUE(run.CreateUniqueTempDir());
+  int retries = 0;
+  const auto file = ContainerEnvFile::CreateWithWriterForTesting(
+      OpenDir(run.GetPath()), run.GetPath(),
+      std::string(kContainerEnvDirPrefix) + "failed", kContents,
+      base::BindLambdaForTesting([&retries] { ++retries; }),
+      [](int fd, std::string_view contents) {
+        EXPECT_TRUE(base::WriteFileDescriptor(fd, contents.substr(0, 4)));
+        return false;
+      });
+  ASSERT_FALSE(file.has_value());
+  EXPECT_EQ(retries, 0);
+  EXPECT_TRUE(base::IsDirectoryEmpty(run.GetPath()));
 }
 
 }  // namespace

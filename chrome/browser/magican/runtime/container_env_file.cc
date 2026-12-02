@@ -28,6 +28,12 @@ constexpr char kNoPrivateDirectory[] =
 constexpr char kNoEnvFile[] =
     "Could not write the private env-file for the container's API keys";
 
+// The write of `contents` to the new env-file and its fsync.
+bool WriteAndSync(int fd, std::string_view contents) {
+  return base::WriteFileDescriptor(fd, contents) &&
+         HANDLE_EINTR(fsync(fd)) == 0;
+}
+
 // A directory or file of this user that no group or other may use.
 bool IsPrivate(int fd, bool directory) {
   struct stat info = {};
@@ -83,12 +89,22 @@ bool RemoveUnder(int run_dir, const std::string& dir_name) {
 base::expected<std::unique_ptr<ContainerEnvFile>, std::string>
 ContainerEnvFile::Create(base::ScopedFD run_dir,
                          const base::FilePath& run_dir_path,
-                         std::string_view contents) {
+                         std::string_view contents,
+                         base::OnceClosure on_removal_failure) {
   return CreateNamed(
       std::move(run_dir), run_dir_path,
       base::StrCat({kContainerEnvDirPrefix,
                     base::HexEncodeLower(base::RandBytesAsVector(16))}),
-      contents);
+      contents, std::move(on_removal_failure), &WriteAndSync);
+}
+
+// static
+base::expected<std::unique_ptr<ContainerEnvFile>, std::string>
+ContainerEnvFile::Create(base::ScopedFD run_dir,
+                         const base::FilePath& run_dir_path,
+                         std::string_view contents) {
+  return Create(std::move(run_dir), run_dir_path, contents,
+                base::OnceClosure());
 }
 
 // static
@@ -97,15 +113,32 @@ ContainerEnvFile::CreateWithNameForTesting(base::ScopedFD run_dir,
                                            const base::FilePath& run_dir_path,
                                            const std::string& dir_name,
                                            std::string_view contents) {
-  return CreateNamed(std::move(run_dir), run_dir_path, dir_name, contents);
+  return CreateNamed(std::move(run_dir), run_dir_path, dir_name, contents,
+                     base::OnceClosure(), &WriteAndSync);
 }
 
 // static
 base::expected<std::unique_ptr<ContainerEnvFile>, std::string>
-ContainerEnvFile::CreateNamed(base::ScopedFD run_dir,
-                              const base::FilePath& run_dir_path,
-                              const std::string& dir_name,
-                              std::string_view contents) {
+ContainerEnvFile::CreateWithWriterForTesting(
+    base::ScopedFD run_dir,
+    const base::FilePath& run_dir_path,
+    const std::string& dir_name,
+    std::string_view contents,
+    base::OnceClosure on_removal_failure,
+    base::FunctionRef<bool(int, std::string_view)> write) {
+  return CreateNamed(std::move(run_dir), run_dir_path, dir_name, contents,
+                     std::move(on_removal_failure), write);
+}
+
+// static
+base::expected<std::unique_ptr<ContainerEnvFile>, std::string>
+ContainerEnvFile::CreateNamed(
+    base::ScopedFD run_dir,
+    const base::FilePath& run_dir_path,
+    const std::string& dir_name,
+    std::string_view contents,
+    base::OnceClosure on_removal_failure,
+    base::FunctionRef<bool(int, std::string_view)> write) {
   base::ScopedBlockingCall blocking(FROM_HERE, base::BlockingType::MAY_BLOCK);
   if (!run_dir.is_valid() || run_dir_path.empty()) {
     return base::unexpected(kNoPrivateDirectory);
@@ -120,22 +153,29 @@ ContainerEnvFile::CreateNamed(base::ScopedFD run_dir,
                           O_RDONLY | O_DIRECTORY | O_NOFOLLOW | O_CLOEXEC)));
   if (!dir.is_valid() || !IsPrivate(dir.get(), /*directory=*/true)) {
     dir.reset();
-    unlinkat(run_dir.get(), dir_name.c_str(), AT_REMOVEDIR);
+    // Empty, so it holds no key; still, the sweep takes it later when this
+    // unlink fails.
+    if (!UnlinkAt(run_dir.get(), dir_name.c_str(), AT_REMOVEDIR) &&
+        on_removal_failure) {
+      std::move(on_removal_failure).Run();
+    }
     return base::unexpected(kNoPrivateDirectory);
   }
   const base::FilePath path =
       run_dir_path.Append(dir_name).Append(kContainerEnvFileName);
-  // From here the object removes what was made, on every path.
+  // From here the object removes what was made, on every path, and asks for
+  // the retry when its unlink fails: the closure is set before any byte is
+  // written (X3 I3).
   std::unique_ptr<ContainerEnvFile> file = base::WrapUnique(
       new ContainerEnvFile(std::move(run_dir), std::move(dir), dir_name, path));
+  file->SetOnRemovalFailure(std::move(on_removal_failure));
   base::ScopedFD out(HANDLE_EINTR(
       openat(file->dir_.get(), kContainerEnvFileName,
              O_WRONLY | O_CREAT | O_EXCL | O_NOFOLLOW | O_CLOEXEC, 0600)));
   // fchmod: the umask may only have narrowed 0600, but say it exactly.
   if (!out.is_valid() || fchmod(out.get(), 0600) != 0 ||
       !IsPrivate(out.get(), /*directory=*/false) ||
-      !base::WriteFileDescriptor(out.get(), contents) ||
-      HANDLE_EINTR(fsync(out.get())) != 0) {
+      !write(out.get(), contents)) {
     return base::unexpected(kNoEnvFile);
   }
   // Checked once more after the sync, before a replace may destroy the old
