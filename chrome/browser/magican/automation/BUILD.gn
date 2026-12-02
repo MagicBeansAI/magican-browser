@@ -121,6 +121,7 @@ source_set("automation") {
     "//chrome/browser/lifetime:termination_notification",
     "//chrome/browser/magican/bind_ticket",
     "//chrome/browser/magican/overlay:lane_observer",
+    "//chrome/browser/magican/purposes",
     "//chrome/browser/magican/signals",
     "//chrome/browser/profiles:profile",
     "//chrome/browser/profiles:profile_manager",

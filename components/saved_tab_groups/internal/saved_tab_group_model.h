@@ -89,6 +89,8 @@ class SavedTabGroupModel {
   void AddedLocally(SavedTabGroup saved_group);
   void RemovedLocally(const LocalTabGroupID local_group_id);
   void RemovedLocally(const base::Uuid& id);
+  bool SetLocalMagicanPurpose(const LocalTabGroupID& local_id,
+                              const TabGroupPurpose& purpose);
   void UpdateVisualDataLocally(
       const LocalTabGroupID local_group_id,
       const tab_groups::TabGroupVisualData* visual_data);

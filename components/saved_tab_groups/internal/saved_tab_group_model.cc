@@ -202,6 +202,24 @@ void SavedTabGroupModel::RemovedLocally(const base::Uuid& id) {
   RecordGroupDeletedMetric(removed_group);
 }
 
+bool SavedTabGroupModel::SetLocalMagicanPurpose(
+    const LocalTabGroupID& local_id,
+    const TabGroupPurpose& purpose) {
+  SavedTabGroup* group = GetMutableGroup(local_id);
+  if (!group || group->is_shared_tab_group() || !purpose.HasValidId()) {
+    return false;
+  }
+  if (group->magican_purpose() == purpose) {
+    return true;
+  }
+  group->SetMagicanPurpose(purpose);
+  const base::Uuid guid = group->saved_guid();
+  for (auto& observer : observers_) {
+    observer.SavedTabGroupLocalPurposeUpdated(guid);
+  }
+  return true;
+}
+
 void SavedTabGroupModel::UpdateVisualDataLocally(
     LocalTabGroupID tab_group_id,
     const tab_groups::TabGroupVisualData* visual_data) {

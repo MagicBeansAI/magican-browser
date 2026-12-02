@@ -24,6 +24,21 @@
 
 namespace tab_groups {
 
+enum class TabGroupPurposeKind { kThread, kTask, kLesson, kLoose };
+
+struct TabGroupPurpose {
+  TabGroupPurposeKind kind;
+  std::optional<std::string> id;
+  // Browser-acquired engine/workspace identity. Local matching only.
+  std::string storage_scope = {};
+
+  bool HasValidId() const;
+  bool operator==(const TabGroupPurpose&) const = default;
+};
+
+// Bound locally persisted IDs and IDs received from action acknowledgments.
+inline constexpr size_t kMaxTabGroupPurposeIdBytes = 256;
+
 // Preserves the state of a Tab group that was saved from the
 // tab_group_editor_bubble_view's save toggle button. Additionally, these values
 // may change if the tab groups name, color, or urls are changed from the
@@ -66,6 +81,10 @@ class SavedTabGroup {
 
   // Metadata accessors.
   const base::Uuid& saved_guid() const { return saved_guid_; }
+  const std::optional<TabGroupPurpose>& magican_purpose() const {
+    return magican_purpose_;
+  }
+  void SetMagicanPurpose(TabGroupPurpose purpose);
   const std::optional<LocalTabGroupID>& local_group_id() const {
     return local_group_id_;
   }
@@ -289,6 +308,9 @@ class SavedTabGroup {
   // Updates the `last_removed_tabs_metadata_` for a given tab and gaia ID.
   void UpdateLastRemovedTabMetadata(const base::Uuid& saved_tab_guid,
                                     GaiaId removed_by);
+
+  // Stored only in local saved-tab-group data.
+  std::optional<TabGroupPurpose> magican_purpose_;
 
   // The ID used to represent the group in sync.
   base::Uuid saved_guid_;

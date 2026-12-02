@@ -646,6 +646,18 @@ are declared in tools/grit/grit_args.gni.
         <message name="IDS_CONTENT_CONTEXT_SAVE_TO_MEMORY_BANKS" desc="The name of the Save to Memory Banks command in the context menu">
           Save to Memory
         </message>
+        <message name="IDS_MAGICAN_GROUP_LOOSE_TABS" desc="A tab context menu command that organizes ungrouped tabs into groups on this computer.">
+          Group loose tabs by purpose
+        </message>
+        <message name="IDS_MAGICAN_PURPOSE_LOOSE" desc="The title of a tab group made from related browsing tabs.">
+          Related tabs
+        </message>
+        <message name="IDS_MAGICAN_PURPOSE_THREAD" desc="The title of a tab group associated with a Magican conversation.">
+          Thread
+        </message>
+        <message name="IDS_MAGICAN_PURPOSE_LESSON" desc="The title of a tab group associated with a Magican Tutor lesson.">
+          Lesson
+        </message>
         <message name="IDS_MAGICAN_AUTOMATION_CONTROLS" desc="Title of the native Magican Browser controls for an automation run. Magican is the product name.">
           Magican run controls
         </message>

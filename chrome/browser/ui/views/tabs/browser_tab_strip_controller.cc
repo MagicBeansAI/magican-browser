@@ -15,8 +15,10 @@
 #include "base/metrics/histogram_functions.h"
 #include "base/metrics/histogram_macros.h"
 #include "base/metrics/user_metrics.h"
+#include "base/task/sequenced_task_runner.h"
 #include "build/build_config.h"
 #include "chrome/browser/favicon/favicon_utils.h"
+#include "chrome/browser/magican/purposes/tab_purposes.h"
 #include "chrome/browser/resource_coordinator/tab_lifecycle_unit_external.h"
 #include "chrome/browser/resource_coordinator/tab_lifecycle_unit_source.h"
 #include "chrome/browser/search/search.h"
@@ -471,6 +473,7 @@ void BrowserTabStripController::CreateNewTab(NewTabTypes context) {
 }
 
 void BrowserTabStripController::OnStartedDragging() {
+  magican_tab_drag_in_progress_ = true;
   if (!immersive_reveal_lock_.get()) {
     // The top-of-window views should be revealed while the user is dragging
     // tabs in immersive fullscreen. The top-of-window views may not be already
@@ -483,6 +486,7 @@ void BrowserTabStripController::OnStartedDragging() {
 }
 
 void BrowserTabStripController::OnStoppedDragging() {
+  magican_tab_drag_in_progress_ = false;
   immersive_reveal_lock_.reset();
 }
 
@@ -646,6 +650,39 @@ void BrowserTabStripController::OnTabStripModelChanged(
   if (selection.selection_changed()) {
     tabstrip_->SetSelection(selection.new_model);
   }
+
+  if (change.type() == TabStripModelChange::kSelectionOnly &&
+      selection.active_tab_changed() && selection.old_tab &&
+      selection.new_tab && !magican_tab_drag_in_progress_ &&
+      selection.new_model.selected_indices().size() == 1) {
+    auto group = selection.old_tab->GetGroup();
+    if (group && group != selection.new_tab->GetGroup() &&
+        magican::purposes::SavedPurposeForGroup(*model_, *group)) {
+      // The observer runs inside TabStripModel's reentrancy guard.
+      base::SequencedTaskRunner::GetCurrentDefault()->PostTask(
+          FROM_HERE,
+          base::BindOnce(&BrowserTabStripController::FoldDepartedPurpose,
+                         weak_factory_.GetWeakPtr(), *group,
+                         selection.new_tab->GetHandle()));
+    }
+  }
+}
+
+void BrowserTabStripController::FoldDepartedPurpose(
+    tab_groups::TabGroupId group,
+    tabs::TabHandle entered_tab) {
+  auto* active = model_->GetActiveTab();
+  if (magican_tab_drag_in_progress_ || !active || active != entered_tab.Get() ||
+      active->GetGroup() == group ||
+      GetSelectionModel().selected_indices().size() != 1 ||
+      !model_->group_model()->ContainsTabGroup(group) ||
+      IsGroupCollapsed(group) ||
+      !magican::purposes::SavedPurposeForGroup(*model_, group)) {
+    return;
+  }
+
+  ToggleTabGroupCollapsedState(
+      group, ToggleTabGroupCollapsedStateOrigin::kTabsSelected);
 }
 
 void BrowserTabStripController::OnTabWillBeAdded() {
