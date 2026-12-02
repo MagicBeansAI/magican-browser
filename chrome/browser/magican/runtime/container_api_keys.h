@@ -34,6 +34,15 @@ inline constexpr char kAnthropicApiKeyEnv[] = "ANTHROPIC_API_KEY";
 // What replaces a value in text the create path reports.
 inline constexpr char kRedactedValue[] = "[redacted]";
 
+// A set value shorter than this is a placeholder, not a provider key, and
+// may match ordinary text. Redacting it would mangle that text and show
+// where the value occurs, so a text it occurs in is withheld whole
+// (kRedactionWithheld) instead.
+inline constexpr size_t kMinRedactableApiKeyBytes = 8;
+inline constexpr char kRedactionWithheld[] =
+    "[details withheld: a magician.toml [api_keys] value is too short to "
+    "redact]";
+
 // One value's cap. Docker's env-file scanner stops at 64 KiB a line.
 inline constexpr size_t kMaxContainerApiKeyBytes = 16 * 1024;
 
@@ -76,7 +85,12 @@ class ContainerApiKeys {
   base::expected<std::string, std::string> EnvFileContents() const;
 
   // `text` with every occurrence of a set value replaced by kRedactedValue,
-  // for a CLI error line the create path reports.
+  // for a CLI error line the create path reports. Every byte any value
+  // covers is found on the original text first, and each run of covered
+  // bytes becomes one kRedactedValue, so a value inside another, or one
+  // overlapping another, never leaves a remainder of either. A value
+  // shorter than kMinRedactableApiKeyBytes that occurs in `text` makes the
+  // answer kRedactionWithheld.
   std::string Redact(std::string_view text) const;
 
  private:
