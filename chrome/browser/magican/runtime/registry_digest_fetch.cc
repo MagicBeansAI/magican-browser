@@ -50,9 +50,7 @@ constexpr net::NetworkTrafficAnnotationTag kUpdateCheckTrafficAnnotation =
             "Asks the container image registry of the Magician image named "
             "in the user's magician.toml (ghcr.io by default) for that "
             "image's current digest, to tell whether a newer image exists, "
-            "as the Magican desktop app's update check does. Only for "
-            "Apple Container; with Docker, the docker CLI asks the registry "
-            "itself."
+            "as the Magican desktop app's update check does."
           trigger:
             "A Magican page asks for an update check."
           data:

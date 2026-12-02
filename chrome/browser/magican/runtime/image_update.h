@@ -23,21 +23,25 @@
 namespace magican::runtime {
 
 // argv after the CLI.
-// Docker image_digest (container/docker.rs:368-379).
+// Docker image_digest (container/docker.rs:368-379), but every RepoDigests
+// entry as JSON, not only the first, so the configured repository's entry
+// can be picked (self r1 I2).
 std::vector<std::string> DockerImageDigestArgs(std::string_view image);
-// Docker remote_image_digest (docker.rs:387-423), which asks the registry
-// itself.
-std::vector<std::string> DockerManifestInspectArgs(std::string_view image);
 // Apple Container image_digest (container/apple.rs:391-396).
 std::vector<std::string> AppleImageInspectArgs(std::string_view image);
 
-// Docker's local digest: the trimmed `{{index .RepoDigests 0}}` output.
-// Empty output gives "", as Tauri's Ok("") does.
-std::string DockerLocalDigest(std::string_view out);
-
-// Docker's remote digest from `docker manifest inspect` JSON: the top-level
-// "digest", else the first entry of "manifests" (docker.rs:404-420).
-std::optional<std::string> DockerManifestDigest(std::string_view json);
+// Docker's local digest from the `{{json .RepoDigests}}` output: the digest
+// after the `@` of the first `repo@sha256:...` entry whose registry and
+// repository are `image`'s, as ParseOciImageRef reads both. That is the
+// digest the registry recorded for the pulled tag: for a multi-arch image,
+// the index digest. "" when there is none or the output does not parse.
+//
+// A deliberate fix of Tauri (self r1 I2; impl-C2-p2-02-s4.md deviation 12):
+// Tauri compared the whole `repo@sha256:...` text with a platform digest
+// from `docker manifest inspect`, which never matched for a multi-arch
+// image and was empty for a single-arch one. The remote side is now
+// RegistryDigestFetch's index digest, as for Apple Container.
+std::string DockerLocalDigest(std::string_view out, std::string_view image);
 
 // extract_digest (apple.rs:554-609): a RepoDigests entry's digest, else a
 // sha256 "digest" field anywhere, else a sha256 "id" field anywhere.
@@ -87,8 +91,13 @@ std::optional<std::string> RegistryTokenFromBody(std::string_view body);
 // "Z".
 std::string LastCheckedText(base::Time now);
 
+// Whether `digest` is `sha256:` and 64 lowercase hex digits (self r1 m5).
+bool IsSha256Digest(std::string_view digest);
+
 // UpdateState (updater.rs:15-29): container_update when both digests are
-// known and differ; empty means unknown, as Tauri's unwrap_or_default.
+// known and differ; empty means unknown, as Tauri's unwrap_or_default. A
+// digest that is not IsSha256Digest is unknown too, so registry or CLI
+// text never reads as an update (self r1 m5).
 base::DictValue UpdateStateValue(std::string_view local_digest,
                                  std::string_view remote_digest,
                                  std::string_view image,

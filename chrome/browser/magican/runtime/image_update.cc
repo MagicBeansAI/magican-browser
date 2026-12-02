@@ -109,39 +109,38 @@ std::optional<std::string> FindDigestField(const base::Value& value,
 }  // namespace
 
 std::vector<std::string> DockerImageDigestArgs(std::string_view image) {
-  return {"image", "inspect", "--format", "{{index .RepoDigests 0}}",
+  return {"image", "inspect", "--format", "{{json .RepoDigests}}",
           std::string(image)};
-}
-
-std::vector<std::string> DockerManifestInspectArgs(std::string_view image) {
-  return {"manifest", "inspect", std::string(image)};
 }
 
 std::vector<std::string> AppleImageInspectArgs(std::string_view image) {
   return {"image", "inspect", std::string(image)};
 }
 
-std::string DockerLocalDigest(std::string_view out) {
-  return std::string(base::TrimWhitespaceASCII(out, base::TRIM_ALL));
-}
-
-std::optional<std::string> DockerManifestDigest(std::string_view json) {
-  const std::optional<base::Value> manifest = ParseJson(json);
-  if (!manifest || !manifest->is_dict()) {
-    return std::nullopt;
+std::string DockerLocalDigest(std::string_view out, std::string_view image) {
+  const base::expected<OciImageRef, std::string> wanted =
+      ParseOciImageRef(image);
+  const std::optional<base::Value> digests = ParseJson(out);
+  if (!wanted.has_value() || !digests || !digests->is_list()) {
+    return std::string();
   }
-  if (const std::string* digest = manifest->GetDict().FindString("digest")) {
-    return *digest;
+  for (const base::Value& item : digests->GetList()) {
+    if (!item.is_string()) {
+      continue;
+    }
+    const std::string_view entry = item.GetString();
+    const size_t at = entry.rfind('@');
+    if (at == std::string_view::npos) {
+      continue;
+    }
+    const base::expected<OciImageRef, std::string> repo =
+        ParseOciImageRef(entry.substr(0, at));
+    if (repo.has_value() && repo->registry == wanted->registry &&
+        repo->repository == wanted->repository) {
+      return std::string(entry.substr(at + 1));
+    }
   }
-  const base::ListValue* manifests = manifest->GetDict().FindList("manifests");
-  if (!manifests || manifests->empty() || !manifests->front().is_dict()) {
-    return std::nullopt;
-  }
-  const std::string* digest = manifests->front().GetDict().FindString("digest");
-  if (!digest) {
-    return std::nullopt;
-  }
-  return *digest;
+  return std::string();
 }
 
 std::optional<std::string> ExtractDigest(const base::Value& value) {
@@ -322,12 +321,26 @@ std::string LastCheckedText(base::Time now) {
   return base::StrCat({base::NumberToString(seconds), "Z"});
 }
 
+bool IsSha256Digest(std::string_view digest) {
+  constexpr size_t kHexDigits = 64;
+  if (!digest.starts_with(kSha256Prefix) ||
+      digest.size() != kSha256Prefix.size() + kHexDigits) {
+    return false;
+  }
+  for (const char c : digest.substr(kSha256Prefix.size())) {
+    if (!(c >= '0' && c <= '9') && !(c >= 'a' && c <= 'f')) {
+      return false;
+    }
+  }
+  return true;
+}
+
 base::DictValue UpdateStateValue(std::string_view local_digest,
                                  std::string_view remote_digest,
                                  std::string_view image,
                                  base::Time now) {
   base::Value container_update;
-  if (!local_digest.empty() && !remote_digest.empty() &&
+  if (IsSha256Digest(local_digest) && IsSha256Digest(remote_digest) &&
       local_digest != remote_digest) {
     container_update = base::Value(base::DictValue()
                                        .Set("current_digest", local_digest)

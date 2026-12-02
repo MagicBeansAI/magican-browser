@@ -159,13 +159,13 @@ class RuntimeLifecycleService {
   void OnCommandDone(ReplyCallback callback, Reply reply);
   void OnStatusRead(Reply reply);
   void OnPortCheckRead(Reply reply);
-  // check_for_updates (commands.rs:1502,1930-1942): Apple Container's
-  // remote digest comes from the registry here; Docker's CLI already asked.
+  // check_for_updates (commands.rs:1502,1930-1942): the remote digest comes
+  // from the registry here, for Docker and Apple Container alike (self r1
+  // I2).
   void OnUpdateFacts(Factory factory,
                      bool has_runtime,
                      std::string image,
-                     std::string local_digest,
-                     std::optional<std::string> remote_digest);
+                     std::string local_digest);
   // Answers every check_for_updates caller waiting.
   void OnRemoteDigest(std::string image,
                       std::string local_digest,
@@ -224,7 +224,7 @@ class RuntimeLifecycleService {
   ReadCoalescer<Reply> port_check_reads_;
   ReadCoalescer<Reply> setup_option_reads_;
   ReadCoalescer<Reply> update_reads_;
-  // Apple Container's registry digest, while a check_for_updates runs.
+  // The registry digest, while a check_for_updates runs.
   std::unique_ptr<RegistryDigestFetch> registry_fetch_;
   std::unique_ptr<SetupHealthWait> health_wait_;
   // What the last consent step found installed, for approve_setup's

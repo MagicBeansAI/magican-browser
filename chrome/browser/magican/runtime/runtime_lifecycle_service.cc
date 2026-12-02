@@ -424,15 +424,13 @@ Reply RestartWithNewConfigNow(const DesktopConfig& config) {
 }
 
 // check_for_updates' blocking half (commands.rs:1930-1942,
-// updater.rs:37-40): whether Tauri would hold a container runtime, the local
-// digest and, for Docker, the remote one. Every failure is "", as Tauri's
-// unwrap_or_default.
+// updater.rs:37-40): whether Tauri would hold a container runtime, and the
+// local digest. The remote one comes from the registry for both runtimes
+// (self r1 I2). Every failure is "", as Tauri's unwrap_or_default.
 struct UpdateFacts {
   bool has_runtime = false;
   std::string image;
   std::string local_digest;
-  // Set for Docker, whose CLI asks the registry itself.
-  std::optional<std::string> remote_digest;
 };
 
 UpdateFacts ReadUpdateFacts() {
@@ -448,17 +446,15 @@ UpdateFacts ReadUpdateFacts() {
   const ContainerTool tool = DetectContainerTool();
   SystemContainerCli cli(tool, ResolveToolProgram(tool));
   if (tool == ContainerTool::kDocker) {
+    // The configured repository's RepoDigests entry, without its `repo@`,
+    // so it compares with the registry's index digest. Tauri compared the
+    // whole entry with a platform digest from `docker manifest inspect`
+    // (docker.rs:368-423), which never matched a multi-arch image.
     const ToolResult local =
         cli.Run(DockerImageDigestArgs(update.image), kInspectTimeout);
     if (local.success()) {
-      update.local_digest = DockerLocalDigest(local.out);
+      update.local_digest = DockerLocalDigest(local.out, update.image);
     }
-    const ToolResult remote = cli.Run(DockerManifestInspectArgs(update.image),
-                                      kContainerCommandTimeout);
-    update.remote_digest =
-        remote.success()
-            ? DockerManifestDigest(remote.out).value_or(std::string())
-            : std::string();
     return update;
   }
   const ToolResult local =
@@ -470,12 +466,10 @@ UpdateFacts ReadUpdateFacts() {
 }
 
 void UnpackUpdateFacts(
-    base::OnceCallback<
-        void(bool, std::string, std::string, std::optional<std::string>)> next,
+    base::OnceCallback<void(bool, std::string, std::string)> next,
     UpdateFacts facts) {
   std::move(next).Run(facts.has_runtime, std::move(facts.image),
-                      std::move(facts.local_digest),
-                      std::move(facts.remote_digest));
+                      std::move(facts.local_digest));
 }
 
 // The per-user lease for one mutation (X1 r1 I3), on the lifecycle
@@ -742,20 +736,13 @@ void RuntimeLifecycleService::RunRestartWithNewConfigLeased(
   }
 }
 
-void RuntimeLifecycleService::OnUpdateFacts(
-    Factory factory,
-    bool has_runtime,
-    std::string image,
-    std::string local_digest,
-    std::optional<std::string> remote_digest) {
+void RuntimeLifecycleService::OnUpdateFacts(Factory factory,
+                                            bool has_runtime,
+                                            std::string image,
+                                            std::string local_digest) {
   DCHECK_CALLED_ON_VALID_SEQUENCE(sequence_checker_);
   if (!has_runtime) {
     update_reads_.Finish(Reply(base::unexpected(kNoRuntime)));
-    return;
-  }
-  if (remote_digest) {
-    OnRemoteDigest(std::move(image), std::move(local_digest),
-                   std::move(*remote_digest));
     return;
   }
   // remote_oci_digest (apple.rs:669-674): an image reference that does not

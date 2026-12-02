@@ -40,12 +40,23 @@ void ExpectRef(std::string_view image,
   EXPECT_EQ(ref->reference, reference) << image;
 }
 
+// A well-formed digest: "sha256:" and 64 copies of `hex`.
+std::string Digest(char hex) {
+  return base::StrCat({"sha256:", std::string(64, hex)});
+}
+
+// Whether UpdateStateValue reports no container update.
+bool NoUpdate(std::string_view local, std::string_view remote) {
+  const base::DictValue state =
+      UpdateStateValue(local, remote, "img", base::Time::UnixEpoch());
+  const base::Value* update = state.Find("container_update");
+  return update && update->is_none();
+}
+
 TEST(MagicanImageUpdate, CliArguments) {
   EXPECT_EQ(DockerImageDigestArgs("img:1"),
             (std::vector<std::string>{"image", "inspect", "--format",
-                                      "{{index .RepoDigests 0}}", "img:1"}));
-  EXPECT_EQ(DockerManifestInspectArgs("img:1"),
-            (std::vector<std::string>{"manifest", "inspect", "img:1"}));
+                                      "{{json .RepoDigests}}", "img:1"}));
   EXPECT_EQ(AppleImageInspectArgs("img:1"),
             (std::vector<std::string>{"image", "inspect", "img:1"}));
 }
@@ -99,16 +110,89 @@ TEST(MagicanImageUpdate, ExtractsTheRepoDigestFirst) {
             std::nullopt);
 }
 
-TEST(MagicanImageUpdate, LocalAndRemoteDigestsFromTheClis) {
-  EXPECT_EQ(DockerLocalDigest("ghcr.io/o/app@sha256:1\n"),
-            "ghcr.io/o/app@sha256:1");
-  EXPECT_EQ(DockerLocalDigest(""), "");
-  EXPECT_EQ(DockerManifestDigest(R"({"digest":"sha256:top"})"), "sha256:top");
-  EXPECT_EQ(DockerManifestDigest(
-                R"({"manifests":[{"digest":"sha256:first"},{"digest":"x"}]})"),
-            "sha256:first");
-  EXPECT_EQ(DockerManifestDigest(R"({"manifests":[]})"), std::nullopt);
-  EXPECT_EQ(DockerManifestDigest("not json"), std::nullopt);
+// Self r1 I2: the configured repository's RepoDigests entry, without its
+// `repo@`, so it compares with the registry's digest.
+TEST(MagicanImageUpdate, DockerLocalDigestIsTheConfiguredRepositorysEntry) {
+  const std::string out =
+      base::StrCat({R"(["other.io/x/y@)", Digest('2'), R"(","ghcr.io/o/app@)",
+                    Digest('1'), "\"]\n"});
+  EXPECT_EQ(DockerLocalDigest(out, "ghcr.io/o/app:latest"), Digest('1'));
+  EXPECT_EQ(DockerLocalDigest(out, "ghcr.io/o/app"), Digest('1'));
+  EXPECT_EQ(DockerLocalDigest(out, "other.io/x/y:2"), Digest('2'));
+  // A pinned image matches its repository's entry.
+  EXPECT_EQ(
+      DockerLocalDigest(out, base::StrCat({"ghcr.io/o/app@", Digest('1')})),
+      Digest('1'));
+  // Docker records a Docker Hub image under its short name.
+  const std::string hub = base::StrCat(
+      {R"(["alpine@)", Digest('3'), R"(","me/app@)", Digest('4'), R"("])"});
+  EXPECT_EQ(DockerLocalDigest(hub, "alpine:3"), Digest('3'));
+  EXPECT_EQ(DockerLocalDigest(hub, "docker.io/library/alpine"), Digest('3'));
+  EXPECT_EQ(DockerLocalDigest(hub, "docker.io/me/app:1"), Digest('4'));
+  // No entry for the configured repository, or nothing to read.
+  EXPECT_EQ(DockerLocalDigest(out, "ghcr.io/o/other:latest"), "");
+  EXPECT_EQ(DockerLocalDigest(out, "o/app"), "");
+  for (const std::string& none :
+       {std::string("[]\n"), std::string("null\n"), std::string(""),
+        std::string("not json"), base::StrCat({R"([")", Digest('1'), R"("])"}),
+        base::StrCat({R"({"r":"ghcr.io/o/app@)", Digest('1'), R"("})"})}) {
+    EXPECT_EQ(DockerLocalDigest(none, "ghcr.io/o/app"), "") << none;
+  }
+  EXPECT_EQ(DockerLocalDigest(out, ""), "");
+}
+
+// Self r1 I2: Docker compares the RepoDigests entry with the registry's
+// digest for the tag, which RegistryDigestFetch asks for with the
+// manifest-list Accept list, so both sides are the same kind of digest.
+TEST(MagicanImageUpdate, DockerUpdateComparesLikeDigests) {
+  const std::string image = "ghcr.io/o/app:latest";
+  // Multi-arch: RepoDigests records the index digest, which the registry
+  // answers for the tag. Tauri's other side was manifests[0]'s platform
+  // digest, so it always reported an update.
+  const std::string multi_arch = DockerLocalDigest(
+      base::StrCat({R"(["ghcr.io/o/app@)", Digest('1'), R"("])"}), image);
+  EXPECT_EQ(multi_arch, Digest('1'));
+  EXPECT_TRUE(NoUpdate(multi_arch, Digest('1')));
+  // A newer index on the registry is an update, reported without `repo@`.
+  EXPECT_FALSE(NoUpdate(multi_arch, Digest('2')));
+  const base::DictValue state =
+      UpdateStateValue(multi_arch, Digest('2'), image, base::Time::UnixEpoch());
+  const base::DictValue* update = state.FindDict("container_update");
+  ASSERT_TRUE(update);
+  EXPECT_EQ(*update->FindString("current_digest"), Digest('1'));
+  EXPECT_EQ(*update->FindString("remote_digest"), Digest('2'));
+  // Single-arch: both sides are the one manifest's digest.
+  const std::string single_arch = DockerLocalDigest(
+      base::StrCat({R"(["ghcr.io/o/app@)", Digest('5'), R"("])"}), image);
+  EXPECT_TRUE(NoUpdate(single_arch, Digest('5')));
+  EXPECT_FALSE(NoUpdate(single_arch, Digest('6')));
+  // No local digest (never pulled, or built locally): unknown.
+  const std::string missing = DockerLocalDigest("[]\n", image);
+  EXPECT_EQ(missing, "");
+  EXPECT_TRUE(NoUpdate(missing, Digest('2')));
+}
+
+// Self r1 m5: anything but sha256 and 64 lowercase hex digits is unknown,
+// never an update.
+TEST(MagicanImageUpdate, MalformedDigestsAreUnknown) {
+  EXPECT_TRUE(IsSha256Digest(Digest('0')));
+  EXPECT_TRUE(IsSha256Digest(Digest('f')));
+  const std::string valid = Digest('1');
+  for (const std::string& bad :
+       {std::string(""), std::string("sha256:1"), Digest('A'), Digest('g'),
+        base::StrCat({"sha256:", std::string(63, '1')}),
+        base::StrCat({"sha256:", std::string(65, '1')}),
+        base::StrCat({"sha512:", std::string(64, '1')}),
+        base::StrCat({"ghcr.io/o/app@", Digest('2')}),
+        base::StrCat({Digest('2'), "\n"}), base::StrCat({" ", Digest('2')})}) {
+    EXPECT_FALSE(IsSha256Digest(bad)) << bad;
+    EXPECT_TRUE(NoUpdate(valid, bad)) << bad;
+    EXPECT_TRUE(NoUpdate(bad, valid)) << bad;
+  }
+  EXPECT_TRUE(NoUpdate("sha256:old", "sha256:new"));
+}
+
+TEST(MagicanImageUpdate, AppleLocalDigestFromTheCli) {
   EXPECT_EQ(AppleImageDigest(R"([{"index":{"digest":"sha256:a"}}])"),
             "sha256:a");
   EXPECT_EQ(AppleImageDigest("[]"), std::nullopt);
@@ -180,24 +264,20 @@ TEST(MagicanImageUpdate, UpdateStateAsTauriSerializesIt) {
   EXPECT_EQ(LastCheckedText(base::Time::UnixEpoch() - base::Seconds(5)), "0Z");
 
   const base::DictValue update =
-      UpdateStateValue("sha256:old", "sha256:new", "img", now);
+      UpdateStateValue(Digest('a'), Digest('b'), "img", now);
   const base::DictValue* container = update.FindDict("container_update");
   ASSERT_TRUE(container);
-  EXPECT_EQ(*container->FindString("current_digest"), "sha256:old");
-  EXPECT_EQ(*container->FindString("remote_digest"), "sha256:new");
+  EXPECT_EQ(*container->FindString("current_digest"), Digest('a'));
+  EXPECT_EQ(*container->FindString("remote_digest"), Digest('b'));
   EXPECT_EQ(*container->FindString("image"), "img");
   EXPECT_EQ(update.FindBool("has_app_update"), false);
   ASSERT_TRUE(update.Find("app_update_version"));
   EXPECT_TRUE(update.Find("app_update_version")->is_none());
   EXPECT_EQ(*update.FindString("last_checked"), "1700000000Z");
 
-  for (const auto& [local, remote] :
-       {std::pair{"sha256:same", "sha256:same"}, std::pair{"", "sha256:new"},
-        std::pair{"sha256:old", ""}}) {
-    const base::DictValue none = UpdateStateValue(local, remote, "img", now);
-    ASSERT_TRUE(none.Find("container_update"));
-    EXPECT_TRUE(none.Find("container_update")->is_none());
-  }
+  EXPECT_TRUE(NoUpdate(Digest('a'), Digest('a')));
+  EXPECT_TRUE(NoUpdate("", Digest('b')));
+  EXPECT_TRUE(NoUpdate(Digest('a'), ""));
 }
 
 }  // namespace

@@ -30,9 +30,9 @@ class URLResponseHead;
 
 namespace magican::runtime {
 
-// remote_oci_digest (container/apple.rs:669-866), the Apple Container
-// half of check_for_updates' remote digest, over SimpleURLLoader. UI
-// thread.
+// remote_oci_digest (container/apple.rs:669-866), check_for_updates'
+// remote digest for Docker and Apple Container alike (Docker since self r1
+// I2), over SimpleURLLoader. UI thread.
 //
 // HEAD the manifest; on 401 fetch an anonymous pull token from the
 // challenge's realm and HEAD again; on 405 GET instead. The
