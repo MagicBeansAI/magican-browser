@@ -395,9 +395,9 @@ bool IsPlainValueChar(char ch) {
 // in a bare or double-quoted value (dotenvy 0.15.7 parse.rs:212-217), so
 // Tauri's double quotes change such a value, a password say. Inside single
 // quotes dotenvy, Tauri's parser and ParseEnvValue all read every character
-// as it is. A value with both keeps Tauri's double quotes: single quotes
-// cannot hold a `'`, and the `\$` escape dotenvy would need is one Tauri's
-// parser does not read.
+// as it is. A value with both would keep Tauri's double quotes, which
+// dotenvy cannot load, and so would a single-quoted value ending in an odd
+// run of `\`; a save refuses both (IsSavableEnvValue).
 std::string RenderEnvAssignment(std::string_view key, std::string_view value) {
   if (value.empty()) {
     return base::StrCat({key, "="});
@@ -421,12 +421,37 @@ bool IsControlByte(char ch) {
   return byte < 0x20 || byte == 0x7F;
 }
 
-// Whether a save may write `value`: at most kMaxEnvValueBytes, and no
-// control byte. ParseSaveEnvironmentValueArgs checks it before the click,
-// and SaveEnvValue again for an edit built any other way.
+// Whether `value` ends in an odd run of `\`.
+bool EndsInOddBackslashRun(std::string_view value) {
+  const size_t last_other = value.find_last_not_of('\\');
+  const size_t run = last_other == std::string_view::npos
+                         ? value.size()
+                         : value.size() - 1 - last_other;
+  return run % 2 == 1;
+}
+
+// Whether a save may write `value`: at most kMaxEnvValueBytes, no control
+// byte, and, for a value with a `$`, neither a `'` nor an odd run of `\` at
+// its end. dotenvy 0.15.7, the backend's loader, reads neither rendering
+// back. Double-quoted (a `'` rules out single quotes), it expands `$NAME`
+// (parse.rs:212-217), and a `$NAME` just before the closing `"` pushes the
+// `"` raw and leaves the quote open, so the line fails to load
+// (parse.rs:171-196). Single-quoted, its line reader takes a `\` inside the
+// quotes as an escape (iter.rs:112-117), so a last odd `\` hides the closing
+// `'` and the value runs on into the following lines. Every value this
+// passes, RenderEnvAssignment writes so that dotenvy reads it back
+// unchanged. ParseSaveEnvironmentValueArgs checks it before the click, and
+// SaveEnvValue again for an edit built any other way.
 bool IsSavableEnvValue(std::string_view value) {
-  return value.size() <= kMaxEnvValueBytes &&
-         std::ranges::none_of(value, IsControlByte);
+  if (value.size() > kMaxEnvValueBytes ||
+      std::ranges::any_of(value, IsControlByte)) {
+    return false;
+  }
+  if (value.find('$') == std::string_view::npos) {
+    return true;
+  }
+  return value.find('\'') == std::string_view::npos &&
+         !EndsInOddBackslashRun(value);
 }
 
 // read_env_file_lossy (env_file.rs:234-240): the file's text, or nullopt

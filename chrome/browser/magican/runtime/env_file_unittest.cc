@@ -124,20 +124,21 @@ TEST(MagicanEnvFile, RenderedValuesReadBack) {
 }
 
 // A value with a `$` and no `'` is single-quoted, which dotenvy reads as
-// is; Tauri's double quotes would have dotenvy expand `$NAME`. A value with
-// both keeps Tauri's double quotes.
+// is; Tauri's double quotes would have dotenvy expand `$NAME`. A save
+// refuses a value with both (SaveArgumentsRefuseWhatDotenvyCannotReadBack).
 TEST(MagicanEnvFile, DollarValuesAreSingleQuoted) {
   EXPECT_EQ(UpdateEnvContent("", "K", "pa$$word"),
             "# Added by Magican Desktop\nK='pa$$word'\n");
   EXPECT_EQ(UpdateEnvContent("", "K", "${HOME} \"x\" \\n #y"),
             "# Added by Magican Desktop\nK='${HOME} \"x\" \\n #y'\n");
-  EXPECT_EQ(UpdateEnvContent("", "K", "it's $5"),
-            "# Added by Magican Desktop\nK=\"it's $5\"\n");
+  // An even run of `\` at the end leaves the closing `'` unescaped.
+  EXPECT_EQ(UpdateEnvContent("", "K", "pa$s\\\\"),
+            "# Added by Magican Desktop\nK='pa$s\\\\'\n");
   // Without a `$`, Tauri's rendering.
   EXPECT_EQ(UpdateEnvContent("", "K", "it's"),
             "# Added by Magican Desktop\nK=\"it's\"\n");
-  for (std::string_view value :
-       {"pa$$word", "${HOME} \"x\" \\n #y", " $lead and trail$ ", "$"}) {
+  for (std::string_view value : {"pa$$word", "${HOME} \"x\" \\n #y",
+                                 " $lead and trail$ ", "$", "pa$s\\\\"}) {
     const std::string content = UpdateEnvContent("", "K", value);
     EXPECT_EQ(ParseEnvValues(content).at("K"), value) << content;
   }
@@ -403,6 +404,29 @@ TEST(MagicanEnvFile, SaveArgumentsRefuseControlCharacters) {
     std::optional<EnvValueEdit> edit = ParseSaveEnvironmentValueArgs(&args);
     ASSERT_TRUE(edit) << value;
     EXPECT_EQ(edit->value, value);
+  }
+}
+
+// A value with a `$` and a `'`, or with a `$` and an odd run of `\` at its
+// end, is refused before the click: dotenvy would expand the first or leave
+// its quote open, and would read past the second's closing `'`. An even
+// run, a `\` elsewhere, or no `$` passes.
+TEST(MagicanEnvFile, SaveArgumentsRefuseWhatDotenvyCannotReadBack) {
+  const auto save = [](std::string_view value) {
+    return base::Value(base::DictValue().Set(
+        "request", base::DictValue().Set("key", "FOO").Set("value", value)));
+  };
+  for (std::string_view value :
+       {"it's $5", "$'", "'$", "pa$s\\", "$x\\\\\\", "\\$\\"}) {
+    const base::Value args = save(value);
+    EXPECT_FALSE(ParseSaveEnvironmentValueArgs(&args)) << value;
+  }
+  for (std::string_view value :
+       {"it's", "it's\\", "a\\", "pa$s\\\\", "$\\x", "$", "\\$"}) {
+    const base::Value args = save(value);
+    std::optional<EnvValueEdit> edit = ParseSaveEnvironmentValueArgs(&args);
+    ASSERT_TRUE(edit) << value;
+    EXPECT_EQ(edit->value, std::string(value));
   }
 }
 
@@ -676,7 +700,8 @@ TEST_F(MagicanEnvFileDiskTest, SaveRefusesAValueTheArgumentsRefuse) {
   edit.key = "FOO";
   for (const std::string& value :
        {std::string(kMaxEnvValueBytes + 1, 'a'), std::string("a\nb"),
-        std::string("a\0b", 3), std::string("a\x7f")}) {
+        std::string("a\0b", 3), std::string("a\x7f"), std::string("it's $5"),
+        std::string("pa$s\\")}) {
     edit.value = value;
     EXPECT_EQ(ErrorOf(SaveEnvValue(file_, edit)),
               "This value cannot be saved here.")

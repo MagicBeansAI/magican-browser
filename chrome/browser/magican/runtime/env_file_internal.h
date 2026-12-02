@@ -26,7 +26,8 @@ std::map<std::string, std::string> ParseEnvValues(std::string_view content);
 // becomes `value` and later ones go; a new key is appended under Tauri's
 // marker. A nullopt `value` removes every assignment of `key`. A value with
 // a `$` and no `'` is single-quoted, so dotenvy does not expand it; Tauri
-// double-quotes it.
+// double-quotes it. A save never passes a value with a `$` and a `'`, or
+// one with a `$` that ends in an odd run of `\` (IsSavableEnvValue).
 std::string UpdateEnvContent(std::string_view content,
                              std::string_view key,
                              std::optional<std::string_view> value);

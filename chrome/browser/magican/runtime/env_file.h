@@ -115,11 +115,13 @@ struct EnvValueEdit {
 };
 
 // Exactly {"request": {"key": <IsValidEnvKey>, "value": <string or null>}},
-// "value" optional (Settings.svelte:1171,1190,1217). A server setup key
-// (IsServerSetupEnvKey), a value over kMaxEnvValueBytes and a value with a
-// control character (0x00-0x1F, TAB, CR and LF among them, or 0x7F) are
-// refused: dotenvy, the backend's loader, cannot read TAB or CR as written,
-// and a NUL crashes the backend. Anything else is nullopt.
+// "value" optional (Settings.svelte:1171,1190,1217). Refused: a server setup
+// key (IsServerSetupEnvKey); a value over kMaxEnvValueBytes; a value with a
+// control character (0x00-0x1F, TAB, CR and LF among them, or 0x7F), since
+// dotenvy, the backend's loader, cannot read TAB or CR as written and a NUL
+// crashes the backend; and a value with a `$` that also has a `'` or ends in
+// an odd run of `\`, which dotenvy would not read back as written. A refused
+// or malformed request is nullopt.
 std::optional<EnvValueEdit> ParseSaveEnvironmentValueArgs(
     const base::Value* args);
 
