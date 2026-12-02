@@ -124,7 +124,9 @@ bool IsServerSetupEnvKey(std::string_view key);
 // true and null), and every key assigned at or after that entry, and not
 // set before it, is "present" with "loads": false, "secret": true, "empty":
 // false and the preview kWontLoadPreview. Every other row has "loads":
-// true.
+// true. "version" is an opaque token for the file's text (64 lowercase hex
+// digits, an HMAC under a key drawn at random once per browser process); a
+// page may send it back with a save (EnvValueEdit::version).
 base::DictValue EnvSnapshotValue(const ActiveEnvFile& file,
                                  bool exists,
                                  std::string_view content);
@@ -141,10 +143,17 @@ struct EnvValueEdit {
   std::string key;
   // Unset removes the key (Settings.svelte:1190).
   std::optional<std::string> value;
+  // The "version" of the snapshot the page edited from, when it sends one
+  // (X3 s6 r1 I2). Optional, so a page that does not know it still saves.
+  // When set and the file's text is no longer that version, the save
+  // writes nothing and answers kEnvFileChangedText.
+  std::optional<std::string> version;
 };
 
-// Exactly {"request": {"key": <IsValidEnvKey>, "value": <string or null>}},
-// "value" optional (Settings.svelte:1171,1190,1217). Refused: a server setup
+// Exactly {"request": {"key": <IsValidEnvKey>, "value": <string or null>,
+// "version": <string>}}, "value" and "version" optional
+// (Settings.svelte:1171,1190,1217; "version" is the snapshot's, 64 lowercase
+// hex digits, and no current page sends it). Refused: a server setup
 // key (IsServerSetupEnvKey); a value over kMaxEnvValueBytes; a value with a
 // control character (0x00-0x1F, TAB, CR and LF among them, or 0x7F), since
 // dotenvy, the backend's loader, cannot read TAB or CR as written and a NUL
@@ -174,7 +183,9 @@ base::expected<base::DictValue, std::string> ReadEnvSnapshot(
 // are those of the first read (or nothing is at the path both times),
 // nothing is written and the answer is kEnvFileChangedText. So an edit that
 // Magican Desktop or another browser saves in between is never lost to
-// this save. Blocking.
+// this save. A save with an EnvValueEdit::version is refused the same way,
+// before anything is written, when the file's text at the first read is no
+// longer that version. Blocking.
 base::expected<base::DictValue, std::string> SaveEnvValue(
     const ActiveEnvFile& file,
     const EnvValueEdit& edit);

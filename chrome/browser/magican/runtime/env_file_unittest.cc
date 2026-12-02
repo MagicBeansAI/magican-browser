@@ -759,7 +759,7 @@ TEST(MagicanEnvFile, SnapshotMarksWhatWontLoad) {
                        "MAGICIAN_PORT=3002\n"
                        "MEET_BOT_THREAD=SECRETVALUE0 x\n"
                        "OPENAI_API_KEY=sk-SECRETVALUE1\n"
-                       "MAGICIAN_PORT=4002\n"
+                       "MAGICIAN_PORT=SECRETVALUE4\n"
                        "ZED_TOKEN=\"SECRETVALUE2\n");
   EXPECT_EQ(snapshot.FindBool("loads"), false);
   EXPECT_EQ(*snapshot.FindString("load_warning"), kEnvFileStopsText);
@@ -785,9 +785,7 @@ TEST(MagicanEnvFile, SnapshotMarksWhatWontLoad) {
   EXPECT_EQ(gemini->FindBool("loads"), true);
   const std::optional<std::string> json = base::WriteJson(snapshot);
   ASSERT_TRUE(json);
-  for (std::string_view part : {"SECRETVALUE", "4002"}) {
-    EXPECT_EQ(json->find(part), std::string::npos) << part;
-  }
+  EXPECT_EQ(json->find("SECRETVALUE"), std::string::npos);
   EXPECT_EQ(std::string_view(kEnvFileStopsText),
             std::string_view("Magician stops reading this file at a line it "
                              "can't parse, so the values marked as not "
@@ -853,6 +851,68 @@ TEST(MagicanEnvFile, SaveArgumentsAreTheRequest) {
   EXPECT_FALSE(ParseSaveEnvironmentValueArgs(&outer));
   const base::Value bare(base::DictValue().Set("key", "FOO"));
   EXPECT_FALSE(ParseSaveEnvironmentValueArgs(&bare));
+}
+
+// X3 s6 r1 I2: a save may carry the snapshot's "version", 64 lowercase hex
+// digits. Without one it is the save the current page sends.
+TEST(MagicanEnvFile, SaveArgumentsTakeAnOptionalVersion) {
+  const std::string version =
+      base::StrCat({"0123456789abcdef", std::string(48, 'f')});
+  const auto save = [](base::Value version_value) {
+    return base::Value(base::DictValue().Set(
+        "request", base::DictValue()
+                       .Set("key", "FOO")
+                       .Set("value", "bar")
+                       .Set("version", std::move(version_value))));
+  };
+  base::Value args = save(base::Value(version));
+  std::optional<EnvValueEdit> edit = ParseSaveEnvironmentValueArgs(&args);
+  ASSERT_TRUE(edit);
+  EXPECT_EQ(edit->version, version);
+  EXPECT_EQ(edit->value, "bar");
+  const base::Value remove(base::DictValue().Set(
+      "request", base::DictValue().Set("key", "FOO").Set("version", version)));
+  edit = ParseSaveEnvironmentValueArgs(&remove);
+  ASSERT_TRUE(edit);
+  EXPECT_FALSE(edit->value);
+  EXPECT_EQ(edit->version, version);
+  std::vector<base::Value> bad;
+  bad.emplace_back(std::string(63, 'a'));
+  bad.emplace_back(std::string(65, 'a'));
+  bad.emplace_back(std::string(64, 'A'));
+  bad.emplace_back(std::string(64, 'g'));
+  bad.emplace_back(1);
+  bad.emplace_back();
+  for (const base::Value& value : bad) {
+    args = save(value.Clone());
+    EXPECT_FALSE(ParseSaveEnvironmentValueArgs(&args)) << value;
+  }
+  const base::Value without(base::DictValue().Set(
+      "request", base::DictValue().Set("key", "FOO").Set("value", "bar")));
+  edit = ParseSaveEnvironmentValueArgs(&without);
+  ASSERT_TRUE(edit);
+  EXPECT_FALSE(edit->version);
+}
+
+// The snapshot's "version" follows the file's text, and nothing else: equal
+// for the same text, different for other text, and a missing file is not
+// an empty one.
+TEST(MagicanEnvFile, SnapshotVersionFollowsTheText) {
+  const auto version_of = [](bool exists, std::string_view content) {
+    return *EnvSnapshotValue({"production", base::FilePath("/r/.env")}, exists,
+                             content)
+                .FindString("version");
+  };
+  const std::string version = version_of(true, "A=1\n");
+  EXPECT_EQ(version.size(), 64u);
+  EXPECT_EQ(version.find_first_not_of("0123456789abcdef"), std::string::npos);
+  EXPECT_EQ(version_of(true, "A=1\n"), version);
+  EXPECT_EQ(
+      *EnvSnapshotValue({"override", base::FilePath("/o.env")}, true, "A=1\n")
+           .FindString("version"),
+      version);
+  EXPECT_NE(version_of(true, "A=2\n"), version);
+  EXPECT_NE(version_of(true, ""), version_of(false, ""));
 }
 
 // A value of up to kMaxEnvValueBytes is taken; a longer one is refused.
@@ -1435,6 +1495,55 @@ TEST_F(MagicanEnvFileDiskTest, SaveRefusesWhenTheFileChangesMeanwhile) {
   EXPECT_EQ(std::string_view(kEnvFileChangedText),
             "The environment file changed while saving. Reload and try "
             "again.");
+}
+
+// X3 s6 r1 I2: a save that carries the version of the snapshot the page
+// edited from is refused, writing nothing, once the file has another text,
+// even when the edit itself would apply cleanly. The current version, or
+// none, saves.
+TEST_F(MagicanEnvFileDiskTest, SaveRefusesAnOutOfDateVersion) {
+  ASSERT_TRUE(base::CreateDirectory(file_.path.DirName()));
+  ASSERT_TRUE(base::WriteFile(file_.path, "A=1\nB=2\n"));
+  base::expected<base::DictValue, std::string> snapshot =
+      ReadEnvSnapshot(file_);
+  ASSERT_TRUE(snapshot.has_value());
+  const std::string version = *snapshot->FindString("version");
+  // Desktop changes B after the page read the snapshot.
+  ASSERT_TRUE(base::WriteFile(file_.path, "A=1\nB=desktop\n"));
+  EnvValueEdit edit;
+  edit.key = "B";
+  edit.value = "browser";
+  edit.version = version;
+  EXPECT_EQ(ErrorOf(SaveEnvValue(file_, edit)), kEnvFileChangedText);
+  std::string written;
+  ASSERT_TRUE(base::ReadFileToString(file_.path, &written));
+  EXPECT_EQ(written, "A=1\nB=desktop\n");
+
+  // From the current snapshot, the save is written, and answers the next
+  // version.
+  snapshot = ReadEnvSnapshot(file_);
+  ASSERT_TRUE(snapshot.has_value());
+  edit.version = *snapshot->FindString("version");
+  snapshot = SaveEnvValue(file_, edit);
+  ASSERT_TRUE(snapshot.has_value()) << snapshot.error();
+  EXPECT_NE(*snapshot->FindString("version"), *edit.version);
+  ASSERT_TRUE(base::ReadFileToString(file_.path, &written));
+  EXPECT_EQ(written, "A=1\nB=browser\n");
+
+  // Without a version, as the current page saves.
+  edit.version = std::nullopt;
+  edit.value = "again";
+  ASSERT_TRUE(SaveEnvValue(file_, edit).has_value());
+  ASSERT_TRUE(base::ReadFileToString(file_.path, &written));
+  EXPECT_EQ(written, "A=1\nB=again\n");
+
+  // A missing file has a version of its own.
+  ASSERT_TRUE(base::DeleteFile(file_.path));
+  snapshot = ReadEnvSnapshot(file_);
+  ASSERT_TRUE(snapshot.has_value());
+  edit.version = *snapshot->FindString("version");
+  ASSERT_TRUE(base::WriteFile(file_.path, ""));
+  EXPECT_EQ(ErrorOf(SaveEnvValue(file_, edit)), kEnvFileChangedText);
 }
 
 }  // namespace

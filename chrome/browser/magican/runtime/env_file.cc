@@ -27,6 +27,7 @@
 #include "base/files/scoped_file.h"
 #include "base/posix/eintr_wrapper.h"
 #include "base/strings/strcat.h"
+#include "base/strings/string_number_conversions.h"
 #include "base/strings/string_util.h"
 #include "base/strings/utf_string_conversion_utils.h"
 #include "base/threading/scoped_blocking_call.h"
@@ -36,6 +37,8 @@
 #include "chrome/browser/magican/runtime/runtime_status.h"
 #include "chrome/browser/magican/runtime/setup_plan.h"
 #include "crypto/hash.h"
+#include "crypto/hmac.h"
+#include "crypto/random.h"
 #include "third_party/icu/source/common/unicode/uchar.h"
 
 namespace magican::runtime {
@@ -808,6 +811,26 @@ struct EnvFileState {
   std::array<uint8_t, crypto::hash::kSha256Size> sha256 = {};
 };
 
+// The snapshot's "version" (X3 s6 r1 I2): HMAC-SHA-256, under a key drawn at
+// random once per browser process, of whether the file exists and of its
+// bytes, in lowercase hex. It changes whenever the text does. It says
+// nothing about the text: without the key, no guess at a value can be
+// checked against it.
+std::string EnvFileVersion(bool exists, std::string_view content) {
+  static const std::array<uint8_t, crypto::hash::kSha256Size> key =
+      crypto::RandBytesAsArray<crypto::hash::kSha256Size>();
+  const std::string data = base::StrCat({exists ? "1" : "0", content});
+  return base::HexEncodeLower(
+      crypto::hmac::SignSha256(key, base::as_byte_span(data)));
+}
+
+bool IsEnvFileVersion(std::string_view text) {
+  return text.size() == 2 * crypto::hash::kSha256Size &&
+         std::ranges::all_of(text, [](char ch) {
+           return base::IsAsciiDigit(ch) || (ch >= 'a' && ch <= 'f');
+         });
+}
+
 // Whether `now` is the file `before` read: nothing at the path both times,
 // or the same device, inode, size, modification time and SHA-256.
 bool SameEnvFile(const EnvFileState& before, const EnvFileState& now) {
@@ -970,6 +993,13 @@ base::expected<base::DictValue, std::string> SaveEnvValueChecked(
       ReadEnvFileLossy(file.path);
   if (!read.has_value()) {
     return base::unexpected(read.error());
+  }
+  // The page's snapshot is out of date: the file changed after the page
+  // read it, perhaps the very key it saves.
+  if (edit.version &&
+      *edit.version != EnvFileVersion(read->content.has_value(),
+                                      read->content.value_or(std::string()))) {
+    return base::unexpected(kEnvFileChangedText);
   }
   const std::optional<std::string_view> value =
       edit.value ? std::optional<std::string_view>(*edit.value) : std::nullopt;
@@ -1251,6 +1281,7 @@ base::DictValue EnvSnapshotValue(const ActiveEnvFile& file,
   snapshot.Set("loads", !read.stops);
   snapshot.Set("load_warning",
                read.stops ? base::Value(kEnvFileStopsText) : base::Value());
+  snapshot.Set("version", EnvFileVersion(exists, content));
   return snapshot;
 }
 
@@ -1280,6 +1311,13 @@ std::optional<EnvValueEdit> ParseSaveEnvironmentValueArgs(
     } else if (!value->is_none()) {
       return std::nullopt;
     }
+  }
+  if (const base::Value* version = request->Find("version")) {
+    ++fields;
+    if (!version->is_string() || !IsEnvFileVersion(version->GetString())) {
+      return std::nullopt;
+    }
+    edit.version = version->GetString();
   }
   if (request->size() != fields) {
     return std::nullopt;
