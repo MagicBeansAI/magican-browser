@@ -796,7 +796,8 @@ bool ThemeService::BrowserUsesDarkColors() const {
 
 ui::ColorProviderKey ThemeService::GetColorProviderKey(
     const ui::ColorProviderKey& base_key,
-    const Profile* profile) const {
+    const Profile* profile,
+    [[maybe_unused]] bool paints_magican_frame) const {
   DCHECK(profile);
   DCHECK_EQ(profile->GetOriginalProfile(), profile_);
 
@@ -873,10 +874,12 @@ ui::ColorProviderKey ThemeService::GetColorProviderKey(
   }
 
 #if BUILDFLAG(IS_MAC)
-  // The installed Chrome theme stays in theme_supplier_. While the baked
-  // supplier is active, browser UI follows its mode and its colors. Web
-  // content keeps the user's kBrowserColorScheme pref.
-  if (UseMagicanFrameTheme(is_incognito, is_isolated)) {
+  // The installed Chrome theme stays in theme_supplier_. While this window
+  // paints the baked supplier, browser UI follows its mode and its colors.
+  // A web app, an overlay app, or tab-group focus passes false and keeps
+  // the user's color mode. Web content keeps kBrowserColorScheme.
+  if (paints_magican_frame &&
+      UseMagicanFrameTheme(is_incognito, is_isolated)) {
     key.custom_theme = magican_frame_supplier_;
     if (const auto* row =
             magican::theme::FindFramePalette(magican_frame_theme_id_)) {

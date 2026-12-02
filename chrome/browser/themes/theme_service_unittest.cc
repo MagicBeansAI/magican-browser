@@ -263,9 +263,12 @@ class ThemeServiceTest : public extensions::ExtensionServiceTestBase {
     return isolated_profile;
   }
 
-  ui::ColorProviderKey GetColorProviderKey(const ui::ColorProviderKey& base_key,
-                                           const Profile* profile) const {
-    return theme_service_->GetColorProviderKey(base_key, profile);
+  ui::ColorProviderKey GetColorProviderKey(
+      const ui::ColorProviderKey& base_key,
+      const Profile* profile,
+      bool paints_magican_frame = true) const {
+    return theme_service_->GetColorProviderKey(base_key, profile,
+                                               paints_magican_frame);
   }
 
   // `theme_supplier_` is private. Friendship stops at this fixture.
@@ -1309,6 +1312,11 @@ TEST_F(ThemeServiceTest, MagicanThemeKeepsTheUserSchemeAndHidesImages) {
   ui::ColorProviderKey key = GetColorProviderKey(dark_base, profile());
   EXPECT_EQ(key.color_mode, ui::ColorProviderKey::ColorMode::kLight);
   EXPECT_NE(key.custom_theme, theme_service()->GetThemeSupplier());
+
+  key = GetColorProviderKey(dark_base, profile(),
+                            /*paints_magican_frame=*/false);
+  EXPECT_EQ(key.color_mode, dark_base.color_mode);
+  EXPECT_EQ(key.custom_theme, installed_supplier());
 
   ASSERT_TRUE(theme_service()->SetMagicanTheme("jarvis"));
   key = GetColorProviderKey(ui::ColorProviderKey(), profile());

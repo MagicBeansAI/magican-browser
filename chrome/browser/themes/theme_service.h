@@ -390,8 +390,12 @@ class ThemeService : public KeyedService,
   // widget) and not a profile. Please instead fetch the ColorProvider from the
   // UI tree into which the element is inserted (i.e. the host widget, web
   // contents etc).
-  ui::ColorProviderKey GetColorProviderKey(const ui::ColorProviderKey& base_key,
-                                           const Profile* profile) const;
+  // Windows that do not paint the baked frame (web apps, overlay apps, and
+  // tab-group focus) pass false and keep the user's color mode.
+  ui::ColorProviderKey GetColorProviderKey(
+      const ui::ColorProviderKey& base_key,
+      const Profile* profile,
+      bool paints_magican_frame = true) const;
 
   // Replaces the current theme supplier with a new one and calls
   // StopUsingTheme() or StartUsingTheme() as appropriate.
