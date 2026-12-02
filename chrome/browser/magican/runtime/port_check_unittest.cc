@@ -464,7 +464,10 @@ TEST(MagicanPortCheck, AnIPv6OnlyListenerIsInUse) {
 // own binds leave nothing behind and a missing holder is not invented.
 TEST(MagicanPortCheck, AClosedListenersPortIsFree) {
   base::ScopedFD listener;
-  const uint16_t port = ListenOnIPv4(listener, INADDR_ANY);
+  // A dual-stack listener, so the kernel picks a port free on both IPv4 and
+  // IPv6; an IPv4-only pick could land on a port held IPv6-only elsewhere,
+  // which the [::] probe would rightly report.
+  const uint16_t port = ListenOnIPv6Any(listener, /*v6_only=*/false);
   ASSERT_NE(port, 0);
   listener.reset();
   for (PublishAddress address : kBothAddresses) {
