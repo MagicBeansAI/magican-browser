@@ -503,6 +503,37 @@ TEST(MagicanCredentialRequest, SetupAuthorizationRequiredDoesNotFetch) {
   EXPECT_EQ(sessions.calls[0].second, kSetupAccount);
 }
 
+TEST(MagicanCredentialRequest, KeychainBusyDoesNotFetch) {
+  MapSource sessions;
+  sessions.read_error = kKeychainBusy;
+  ScriptedTransport transport;
+  FixedTcc tcc;
+  base::DictValue request = FetchRequest();
+  request.Set("read_session", true);
+  const base::DictValue dict = Parse(HandleCredentialPayload(
+      Write(std::move(request)), sessions, transport, tcc));
+  EXPECT_EQ(transport.calls, 0);
+  EXPECT_TRUE(sessions.authorizations.empty());
+  EXPECT_EQ(json_error(dict), kKeychainBusy);
+}
+
+TEST(MagicanCredentialRequest, SetupKeychainBusyDoesNotFetch) {
+  MapSource sessions;
+  sessions.read_error = kKeychainBusy;
+  ScriptedTransport transport;
+  FixedTcc tcc;
+  base::DictValue request = FetchRequest();
+  request.Set("admin", true);
+  request.Set("read_setup", true);
+  const base::DictValue dict = Parse(HandleCredentialPayload(
+      Write(std::move(request)), sessions, transport, tcc));
+  EXPECT_EQ(transport.calls, 0);
+  EXPECT_TRUE(sessions.authorizations.empty());
+  EXPECT_EQ(json_error(dict), kKeychainBusy);
+  EXPECT_EQ(json_error(dict).find(kAuthorizationRequired),
+            std::string::npos);
+}
+
 TEST(MagicanCredentialRequest, AuthorizeOneItemWipesTheSecret) {
   MapSource sessions;
   sessions.authorize_missing = false;

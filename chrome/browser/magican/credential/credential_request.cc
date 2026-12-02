@@ -140,10 +140,12 @@ base::expected<std::optional<std::string>, std::string> LoadSession(
   base::expected<std::optional<std::string>, std::string> blob =
       sessions.Read(kEngineSessionService, account);
   if (!blob.has_value()) {
-    // An ACL refusal is not a missing session. The fetch is not sent.
+    // An ACL refusal is not a missing session. A prompt already in
+    // progress is not an ACL refusal either. Neither fetch is sent.
     // Any other store failure still sends without a bearer.
-    if (blob.error() == kAuthorizationRequired) {
-      return base::unexpected(std::string(kAuthorizationRequired));
+    if (blob.error() == kAuthorizationRequired ||
+        blob.error() == kKeychainBusy) {
+      return base::unexpected(std::string(blob.error()));
     }
     return base::ok(std::optional<std::string>());
   }
@@ -171,8 +173,9 @@ base::expected<std::optional<std::string>, std::string> LoadSetup(
   base::expected<std::optional<std::string>, std::string> read =
       sessions.Read(kSetupAdminService, account);
   if (!read.has_value()) {
-    if (read.error() == kAuthorizationRequired) {
-      return base::unexpected(std::string(kAuthorizationRequired));
+    if (read.error() == kAuthorizationRequired ||
+        read.error() == kKeychainBusy) {
+      return base::unexpected(std::string(read.error()));
     }
     return base::unexpected(std::string(kSetupUnreadable));
   }

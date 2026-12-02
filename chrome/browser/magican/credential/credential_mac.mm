@@ -31,8 +31,6 @@
 #include "base/synchronization/waitable_event.h"
 #include "base/time/time.h"
 #include "chrome/browser/magican/credential/credential_policy.h"
-#include "crypto/apple/scoped_keychain_user_interaction_allowed.h"
-#include "crypto/apple/security_framework_lock.h"
 
 namespace magican::credential {
 
@@ -411,14 +409,11 @@ std::string KeychainFailure(OSStatus status, bool allow_ui) {
   return std::string("The desktop credential store is unavailable");
 }
 
-// Apple's file-based SecItem path does not read kSecUseAuthenticationUI
-// or kSecUseAuthenticationContext. Password bytes come from
-// SecKeychainItemCopyContent, which prompts unless the process flag is
-// off (FB16959400). That flag is process-global. Quiet copies and
-// prompts both hold GetSecurityFrameworkLock across the flag change and
-// SecItemCopyMatching, which is the lock Chromium's other writer holds.
-// A prompt sets `PromptInFlight` before it waits. A quiet read uses
-// Try() and returns instead of blocking the accept thread.
+// Per-call UI attributes travel with the query. The process-global
+// interaction flag stays alone: toggling it needs a lock that client
+// certificate lookup also takes, and a prompt must not hold that lock.
+// A prompt sets `PromptInFlight` before it waits. A quiet read sees
+// that and returns without entering SecItemCopyMatching.
 std::atomic<bool>& PromptInFlight() {
   static std::atomic<bool> in_flight{false};
   return in_flight;
@@ -429,7 +424,7 @@ bool PromptIsInFlight() {
 }
 
 // Arms the in-flight flag for a prompting copy. Quiet callers observe it
-// and return without taking the lock.
+// and return without entering SecItemCopyMatching.
 class ScopedPromptInFlight {
  public:
   explicit ScopedPromptInFlight(bool arm) : armed_(arm) {
@@ -449,20 +444,6 @@ class ScopedPromptInFlight {
   const bool armed_;
 };
 
-// Caller holds GetSecurityFrameworkLock. A quiet call that cannot turn
-// interaction off does not copy.
-OSStatus CopyMatchingWithInteraction(NSDictionary* query,
-                                     bool allow_ui,
-                                     CFTypeRef* raw) {
-  OSStatus interaction = noErr;
-  crypto::apple::ScopedKeychainUserInteractionAllowed ui(
-      static_cast<Boolean>(allow_ui), &interaction);
-  if (!allow_ui && interaction != noErr) {
-    return errSecInteractionNotAllowed;
-  }
-  return SecItemCopyMatching((__bridge CFDictionaryRef)query, raw);
-}
-
 }  // namespace
 
 base::expected<std::optional<std::string>, std::string> CopyGenericPassword(
@@ -481,38 +462,25 @@ base::expected<std::optional<std::string>, std::string> CopyGenericPassword(
       (id)kSecReturnData : @YES,
       (id)kSecMatchLimit : (id)kSecMatchLimitOne,
     } mutableCopy];
-    if (allow_ui) {
-      query[(id)kSecUseAuthenticationContext] = AuthenticationContext(true);
-    } else {
-      // Data-protection items honor this key. File-based items do not.
+    query[(id)kSecUseAuthenticationContext] =
+        AuthenticationContext(allow_ui);
 #pragma clang diagnostic push
 #pragma clang diagnostic ignored "-Wdeprecated-declarations"
-      query[(id)kSecUseAuthenticationUI] = (id)kSecUseAuthenticationUIFail;
+    query[(id)kSecUseAuthenticationUI] =
+        allow_ui ? (id)kSecUseAuthenticationUIAllow
+                 : (id)kSecUseAuthenticationUIFail;
 #pragma clang diagnostic pop
-    }
     // A dialog is already up. Do not wait for it and do not copy.
+    // Contention is not an ACL refusal.
     if (!allow_ui && PromptIsInFlight()) {
-      return base::unexpected(std::string(kAuthorizationRequired));
+      return base::unexpected(std::string(kKeychainBusy));
     }
-    // Declared outside the lock so a quiet caller sees the prompt before
-    // the worker blocks, and still sees it until the lock is released.
+    // The flag is set before the prompting copy and cleared after it.
+    // No Security.framework lock is held across that call.
     ScopedPromptInFlight prompt(allow_ui);
     CFTypeRef raw = nullptr;
-    OSStatus status = errSecNotAvailable;
-    base::Lock& interaction_lock =
-        crypto::apple::GetSecurityFrameworkLock();
-    if (allow_ui) {
-      base::AutoLock guard(interaction_lock);
-      status = CopyMatchingWithInteraction(query, true, &raw);
-    } else {
-      // Try, do not wait. The accept thread must not sit behind a prompt
-      // or behind Chromium's other legacy Keychain call.
-      base::AutoTryLock guard(interaction_lock);
-      if (!guard.is_acquired() || PromptIsInFlight()) {
-        return base::unexpected(std::string(kAuthorizationRequired));
-      }
-      status = CopyMatchingWithInteraction(query, false, &raw);
-    }
+    const OSStatus status =
+        SecItemCopyMatching((__bridge CFDictionaryRef)query, &raw);
     if (status == errSecItemNotFound) {
       return base::ok(std::optional<std::string>());
     }

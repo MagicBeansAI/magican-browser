@@ -50,6 +50,11 @@ inline constexpr char kSetupTokenHeader[] = "x-magician-setup-token";
 // read per item; the secret is not returned.
 inline constexpr char kAuthorizationRequired[] = "authorization_required";
 
+// A quiet read arrived while a Settings prompt was already up. This is
+// not an ACL refusal. The fetch is not sent. The caller retries.
+inline constexpr char kKeychainBusy[] =
+    "A keychain prompt is already in progress";
+
 bool IsNamedKeychainService(std::string_view service);
 
 // 64 lowercase hex characters. The engine-session account is
