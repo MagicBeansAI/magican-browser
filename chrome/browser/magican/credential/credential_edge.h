@@ -53,6 +53,10 @@ std::optional<std::string> EdgeProfileDeviceId(const GURL& origin,
 // Legacy on-disk provider credentials are translated at this boundary.
 using EdgeOuterHeaders = std::vector<std::pair<std::string, std::string>>;
 
+// Validates the HTTP envelope reserved for the gateway. Origin and pairing
+// validation remain the responsibility of the profile decoder.
+bool ValidEdgeOuterHeaders(const EdgeOuterHeaders& headers);
+
 struct EdgeProfileForTransport {
   std::string device_id;
   std::string workspace;

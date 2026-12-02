@@ -5,13 +5,16 @@
 #include "chrome/browser/magican/credential/credential_edge.h"
 
 #include <algorithm>
+#include <set>
 #include <string>
 #include <utility>
 
 #include "base/containers/span.h"
 #include "base/json/json_reader.h"
+#include "base/strings/string_util.h"
 #include "base/values.h"
 #include "chrome/browser/magican/credential/credential_policy.h"
+#include "net/http/http_util.h"
 #include "url/origin.h"
 
 namespace magican::credential {
@@ -112,7 +115,60 @@ bool IsCanonicalHttps(const GURL& origin) {
          origin == url::Origin::Create(origin).GetURL();
 }
 
+bool IsReservedOuterHeader(std::string_view lower_name) {
+  constexpr std::string_view kReserved[] = {
+      "authorization",
+      "proxy-authorization",
+      "proxy-authenticate",
+      "www-authenticate",
+      "cookie",
+      "set-cookie",
+      "host",
+      "origin",
+      "referer",
+      "connection",
+      "transfer-encoding",
+      "te",
+      "trailer",
+      "upgrade",
+      "keep-alive",
+      "forwarded",
+      "via",
+      "x-real-ip",
+      "cf-connecting-ip",
+      "true-client-ip",
+      "x-principal",
+      "x-workspace",
+  };
+  return std::ranges::contains(kReserved, lower_name) ||
+         lower_name.starts_with("x-magician-") ||
+         lower_name.starts_with("x-forwarded-") ||
+         lower_name.starts_with("sec-") || lower_name.starts_with("content-");
+}
+
 }  // namespace
+
+bool ValidEdgeOuterHeaders(const EdgeOuterHeaders& headers) {
+  if (headers.size() > 8) {
+    return false;
+  }
+  size_t bytes = 0;
+  std::set<std::string> names;
+  for (const auto& [name, value] : headers) {
+    if (name.empty() || name.size() > 128 ||
+        !net::HttpUtil::IsValidHeaderName(name) ||
+        !ValidHeaderValue(&value, 4096)) {
+      return false;
+    }
+    auto lower = base::ToLowerASCII(name);
+    if (IsReservedOuterHeader(lower) ||
+        !names.insert(std::move(lower)).second) {
+      return false;
+    }
+    bytes += name.size() + value.size();
+  }
+  return bytes <= 16 * 1024;
+}
 
 std::optional<std::string> AcceptedEdgeProfile(const GURL& origin,
                                                std::string_view encoded) {
@@ -159,7 +215,9 @@ std::optional<EdgeOuterHeaders> DecodeEdgeOuterHeaders(
     return std::nullopt;
   }
   std::ranges::fill(base::span(*fields->FindString("token")), '\0');
-  return TakeOuterHeaders(*fields);
+  auto headers = TakeOuterHeaders(*fields);
+  return ValidEdgeOuterHeaders(headers) ? std::make_optional(std::move(headers))
+                                        : std::nullopt;
 }
 
 }  // namespace magican::credential

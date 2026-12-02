@@ -65,6 +65,21 @@ TEST(MagicanCredentialEdge, NativeProfileSharesExactOuterOriginCheck) {
       DecodeEdgeProfileForTransport(GURL("http://127.0.0.1:8080/"), kProfile));
 }
 
+TEST(MagicanCredentialEdge, GatewayHeadersCannotReplaceProtocolFields) {
+  EXPECT_TRUE(ValidEdgeOuterHeaders({{"X-Company-Gateway", "ticket"}}));
+  for (const char* name : {"Authorization", "Cookie", "Host", "Content-Length",
+                           "X-Magician-Device-Id", "X-Forwarded-Host",
+                           "Sec-WebSocket-Protocol", "X-Principal"}) {
+    EXPECT_FALSE(ValidEdgeOuterHeaders({{name, "value"}})) << name;
+  }
+  EXPECT_FALSE(ValidEdgeOuterHeaders(
+      {{"X-Gateway-Token", "one"}, {"x-gateway-token", "two"}}));
+  EXPECT_FALSE(ValidEdgeOuterHeaders({{"X Gateway", "value"}}));
+  EXPECT_FALSE(ValidEdgeOuterHeaders({{"X-Gateway", "one\r\ntwo"}}));
+  EXPECT_FALSE(
+      ValidEdgeOuterHeaders(EdgeOuterHeaders(9, {"X-Gateway", "one"})));
+}
+
 TEST(MagicanCredentialEdge, RejectsACorruptOrForeignProfile) {
   EXPECT_FALSE(AcceptedEdgeProfile(GURL("https://other.example/"), kProfile));
   EXPECT_FALSE(AcceptedEdgeProfile(Notes(), R"({"schema_version":2})"));
