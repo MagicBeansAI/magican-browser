@@ -22,6 +22,13 @@ class MacUrlHandler final : public UrlHandler {
   // Forward the already-rewritten native URL without another canonicalization
   // pass. The caller admits the destination and owns any user-facing errors.
   void OpenAsync(NSURL* url, OpenReply reply);
+
+  // OpenAsync, but only with Magican Desktop itself
+  // (ai.magicbeans.magican.desktop), never LaunchServices' default handler
+  // for the scheme: a magican-desktop: link can carry a one-time enrollment
+  // credential, and once Desktop is retired any app could register the
+  // scheme. kUnavailable when no Desktop is installed.
+  void OpenWithDesktopAsync(NSURL* url, OpenReply reply);
 };
 
 MacUrlHandler& BrowserUrlHandler();

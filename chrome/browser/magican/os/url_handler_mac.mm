@@ -46,6 +46,31 @@ void MacUrlHandler::OpenAsync(NSURL* url, OpenReply reply) {
       }];
 }
 
+void MacUrlHandler::OpenWithDesktopAsync(NSURL* url, OpenReply reply) {
+  NSWorkspace* workspace = NSWorkspace.sharedWorkspace;
+  NSURL* desktop = [workspace URLsForApplicationsWithBundleIdentifier:
+                                  @"ai.magicbeans.magican.desktop"]
+                       .firstObject;
+  if (!url || !desktop) {
+    std::move(reply).Run(
+        base::unexpected(OsFailure{OsError::kUnavailable, {}}));
+    return;
+  }
+  auto completion =
+      base::MakeRefCounted<base::RefCountedData<OpenReply>>(std::move(reply));
+  [workspace openURLs:@[ url ]
+      withApplicationAtURL:desktop
+             configuration:[NSWorkspaceOpenConfiguration configuration]
+         completionHandler:^(NSRunningApplication*, NSError* error) {
+           if (error) {
+             std::move(completion->data)
+                 .Run(base::unexpected(OsFailure{OsError::kUnavailable, {}}));
+           } else {
+             std::move(completion->data).Run(OsResult<void>());
+           }
+         }];
+}
+
 MacUrlHandler& BrowserUrlHandler() {
   static base::NoDestructor<MacUrlHandler> handler;
   return *handler;
