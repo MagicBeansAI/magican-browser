@@ -350,9 +350,9 @@ void MagicanShellController::Start(Profile* profile) {
   }
   // G2's /host/app/open route (host_routes, app_open_bridge.h) reaches the
   // shell through this hook. The gateway's accept thread runs it: copy the
-  // path, post to the UI thread, return whether it was posted, never wait.
-  // False means "shell absent" in G2's contract (a 503), so a path the shell
-  // will refuse is still posted, and OpenAppPath drops it there.
+  // path, post to the UI thread, never wait. kPosted when posted;
+  // kShellAbsent (a 503) when the post fails. A path the shell will refuse
+  // is still posted, and OpenAppPath drops it there.
   // The post is tied to this registration: it carries the controller's
   // WeakPtr and the registration generation, and the UI thread drops it if
   // the shell stopped or restarted (perhaps with another profile) since
@@ -362,11 +362,13 @@ void MagicanShellController::Start(Profile* profile) {
   magican::host::SetOpenAppPathHandler(base::BindRepeating(
       [](base::WeakPtr<MagicanShellController> controller, uint64_t generation,
          std::string_view path) {
-        return content::GetUIThreadTaskRunner({})->PostTask(
+        const bool posted = content::GetUIThreadTaskRunner({})->PostTask(
             FROM_HERE,
             base::BindOnce(&MagicanShellController::OpenAppPathIfCurrent,
                            std::move(controller), generation,
                            std::string(path)));
+        return posted ? magican::host::AppOpenResult::kPosted
+                      : magican::host::AppOpenResult::kShellAbsent;
       },
       weak_factory_.GetWeakPtr(), app_open_generation_));
 }
@@ -381,7 +383,7 @@ void MagicanShellController::OpenAppPathIfCurrent(uint64_t generation,
 }
 
 void MagicanShellController::Stop() {
-  // The route answers "not posted" again until the next Start(), and any
+  // The route answers "shell absent" again until the next Start(), and any
   // open still in flight from this registration is dropped (X1 r2 I6).
   ++app_open_generation_;
   magican::host::SetOpenAppPathHandler({});

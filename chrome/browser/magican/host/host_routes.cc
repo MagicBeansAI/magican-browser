@@ -16,6 +16,9 @@
 namespace magican::host {
 namespace {
 
+// The whole /host/app/open reply body for a path the shell refuses.
+constexpr std::string_view kAppOpenRefusedBody = R"({"error":"refused"})";
+
 std::string Json(const base::DictValue& value) {
   return base::WriteJson(value).value_or("{}");
 }
@@ -172,9 +175,20 @@ std::optional<RouteReply> ReplyForAppOpen(std::string_view method,
   if (opened.size() > kMaxAppOpenPathBytes || !PathBytesAreVisible(opened)) {
     return Fail(400, "Bad Request", "invalid app-open payload");
   }
-  if (!open || !open(opened)) {
-    return Fail(503, "Service Unavailable",
-                "The attention shell is not running");
+  switch (open ? open(opened) : AppOpenResult::kShellAbsent) {
+    case AppOpenResult::kPosted:
+      break;
+    case AppOpenResult::kRefused: {
+      // A fixed body: no detail of why, so the route is not an oracle.
+      RouteReply refused;
+      refused.status = 400;
+      refused.reason = "Bad Request";
+      refused.body = std::string(kAppOpenRefusedBody);
+      return refused;
+    }
+    case AppOpenResult::kShellAbsent:
+      return Fail(503, "Service Unavailable",
+                  "The attention shell is not running");
   }
   base::DictValue ok;
   ok.Set("ok", true);

@@ -40,7 +40,7 @@ void SetOpenAppPathHandler(OpenAppPathHandler handler) {
   replaced.Reset();
 }
 
-bool OpenRegisteredAppPath(std::string_view path) {
+AppOpenResult OpenRegisteredAppPath(std::string_view path) {
   OpenAppPathHandler handler;
   {
     HandlerSlot& slot = Slot();
@@ -49,7 +49,7 @@ bool OpenRegisteredAppPath(std::string_view path) {
   }
   // Nothing registered: the stand-in posts nothing.
   if (!handler) {
-    return false;
+    return AppOpenResult::kShellAbsent;
   }
   return handler.Run(path);
 }
