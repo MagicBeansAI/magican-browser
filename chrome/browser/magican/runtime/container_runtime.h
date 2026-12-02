@@ -462,7 +462,9 @@ ContainerResult StopContainer(ContainerCli& cli, std::string_view name);
 // first, so its own binding is gone, then PreflightPorts runs before
 // `start`. A port another app holds leaves the container stopped; the
 // managed container running again with the configured ports
-// (already_running) answers success without a `start`.
+// (already_running) answers success without a `start`. Before anything
+// runs, `ports.FirstUnknown`: a port the probe cannot check is refused with
+// CantCheckPortError, and the container keeps running (C1, 3 Dec 00:05).
 ContainerResult RestartContainer(ContainerCli& cli,
                                  const RuntimeConfig& config,
                                  PortOps& ports);

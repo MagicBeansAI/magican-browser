@@ -354,6 +354,18 @@ void ExecuteContainerSetup(const Context& context,
     ContainerStatus status = *inspected;
     const bool will_replace =
         replace_existing_container && status != ContainerStatus::kNotFound;
+    // A port the probe cannot check (C1, 3 Dec 00:05) would fail the
+    // pre-flight after the rm: a replace is refused before anything is
+    // staged, stopped or removed, so the old container stays. No settle:
+    // it may hold the ports.
+    if (will_replace) {
+      SystemPortOps ports;
+      if (const std::optional<uint16_t> unknown = ports.FirstUnknown(
+              ContainerPublishes(next.magician_port, next.magicutor_port))) {
+        start.error = Fail(emit, CantCheckPortError(*unknown));
+        return;
+      }
+    }
     // [api_keys] is read and checked for the env-file before anything
     // changes whenever a create follows, so a value the browser refuses
     // never costs a working container (self r1 I2). Tauri's keys cannot

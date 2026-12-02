@@ -1435,6 +1435,22 @@ TEST(MagicanContainerRuntime, RestartProbesAfterTheStopAndStartsNothing) {
   EXPECT_EQ(unprobed.probes, 0);
 }
 
+// C1, 3 Dec 00:05: a port the probe cannot check would fail the pre-flight
+// after the stop. The restart is refused before any CLI call, so the
+// container keeps running, and nothing is offered for freeing.
+TEST(MagicanContainerRuntime, RestartRefusesAPortItCannotCheckBeforeTheStop) {
+  FakePorts ports({}, {});
+  ports.first_unknown = 3003;
+  FakeCli cli(ContainerTool::kDocker, {});
+  EXPECT_EQ(RestartContainer(cli, RuntimeConfig(), ports),
+            base::unexpected(std::string("Can't check port 3003")));
+  EXPECT_TRUE(cli.calls().empty());
+  EXPECT_EQ(ports.unknown_probes, 1);
+  EXPECT_EQ(ports.probes, 0);
+  EXPECT_EQ(ports.checks, 0);
+  EXPECT_TRUE(ports.freed_ports.empty());
+}
+
 // C1 15:30: after the stop the container is running again (its restart
 // policy, say) and its own record publishes the configured ports: already
 // running, so the restart answers success without a second `start`. Who

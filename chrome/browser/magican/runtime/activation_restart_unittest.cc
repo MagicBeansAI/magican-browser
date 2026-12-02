@@ -251,6 +251,23 @@ TEST(MagicanActivationRestart, AHeldPortStopsTheRestartsStart) {
   EXPECT_EQ(cli.calls[2].front(), "inspect");
 }
 
+// C1, 3 Dec 00:05: a port the probe cannot check refuses the restart
+// before the stop: the container keeps running.
+TEST(MagicanActivationRestart, APortThatCannotBeCheckedStopsNothing) {
+  ScriptedLaunchctl launchctl({});
+  FakePorts ports;
+  ports.unknown = 3002;
+  ScriptedCli cli(std::deque<ToolResult>{});
+  EXPECT_EQ(RestartForActivation(ManagedBackend::kContainer, launchctl, kUid,
+                                 base::FilePath(kPlist), &cli, RuntimeConfig(),
+                                 ports),
+            base::unexpected(std::string("Can't check port 3002")));
+  EXPECT_TRUE(cli.calls.empty());
+  EXPECT_EQ(ports.unknown_probes, 1);
+  EXPECT_EQ(ports.probes, 0);
+  EXPECT_TRUE(launchctl.calls.empty());
+}
+
 TEST(MagicanActivationRestart, AMissingContainerIsNeverCreated) {
   ScriptedLaunchctl launchctl({});
   FakePorts ports;

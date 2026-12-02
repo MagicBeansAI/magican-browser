@@ -707,6 +707,15 @@ ContainerStartResult RecreateContainer(ContainerCli& cli,
                                        const ContainerCreateConfig& create,
                                        const ContainerApiKeys& keys) {
   ContainerStartResult recreate;
+  // A port the probe cannot check (C1, 3 Dec 00:05) would fail the
+  // pre-flight after the rm: it is refused before anything is staged,
+  // stopped or removed, so the old container stays. No settle: it may
+  // hold the ports.
+  if (const std::optional<uint16_t> unknown = ports.FirstUnknown(
+          ContainerPublishes(config.magician_port, config.magicutor_port))) {
+    recreate.result = base::unexpected(CantCheckPortError(*unknown));
+    return recreate;
+  }
   // Everything the create needs, the env-file written and checked included,
   // is ready while the old container is still intact (commands.rs:1881;
   // self r1 I2, X1 r2 I2). Tauri's keys cannot fail here; the browser's

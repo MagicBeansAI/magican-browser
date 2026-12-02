@@ -500,7 +500,7 @@ class RecordingPorts : public PortOps {
   std::optional<uint16_t> FirstUnknown(
       base::span<const ContainerPublish> publishes) override {
     ++unknown_probes;
-    return unknown;
+    return unknown_at_once;
   }
   // No other socket holds 127.0.0.1 exactly.
   PortProbe ProbeLoopback(uint16_t port) override {
@@ -508,7 +508,11 @@ class RecordingPorts : public PortOps {
     return PortProbe::kFree;
   }
 
-  // A port no probe can check (C1, 3 Dec 00:05).
+  // A port no probe can check (C1, 3 Dec 00:05): `unknown_at_once` is what
+  // the check before a stop or rm (FirstUnknown) answers, and `unknown`
+  // what the pre-flight (FirstNotFree) answers, so a port can fail between
+  // the two.
+  std::optional<uint16_t> unknown_at_once;
   std::optional<uint16_t> unknown;
   int checks = 0;
   int probes = 0;
@@ -724,6 +728,55 @@ TEST(MagicanContainerCreate, RecreateNeverTakesAForwarderForItsOwn) {
   ASSERT_EQ(cli.calls().size(), 3u);
   EXPECT_EQ(cli.calls()[1], (Args{"rm", "magician"}));
   EXPECT_EQ(cli.calls()[2].front(), "inspect");
+  EXPECT_TRUE(base::IsDirectoryEmpty(host.run_dir.GetPath()));
+}
+
+// C1, 3 Dec 00:05: a port the probe cannot check (EACCES below 1024, say)
+// would fail the pre-flight after the rm. The recreate is refused before
+// anything is staged, stopped or removed: the old container stays, and
+// nothing is offered for freeing.
+TEST(MagicanContainerCreate, RecreateKeepsTheContainerForAPortItCannotCheck) {
+  FakeCreateHost host;
+  RecordingPorts ports({});
+  ports.unknown_at_once = 3002;
+  ports.unknown = 3002;
+  ScriptedCli cli(ContainerTool::kDocker, {});
+  const ContainerStartResult recreate = RecreateContainer(
+      cli, host, ports, RuntimeConfig(), DefaultCreate(), BothKeys());
+  EXPECT_EQ(recreate.result,
+            base::unexpected(std::string("Can't check port 3002")));
+  EXPECT_FALSE(recreate.already_running);
+  EXPECT_FALSE(recreate.port_conflict.has_value());
+  EXPECT_TRUE(cli.calls().empty());
+  EXPECT_EQ(ports.unknown_probes, 1);
+  EXPECT_EQ(ports.probes, 0);
+  EXPECT_EQ(ports.checks, 0);
+  EXPECT_TRUE(ports.freed.empty());
+  EXPECT_EQ(host.env_file_writes, 0);
+  EXPECT_EQ(host.keyring_calls, 0);
+  EXPECT_TRUE(host.pauses.empty());
+}
+
+// The check before the rm finds nothing it cannot check, but the
+// pre-flight after it does (a port that failed between the two): refused
+// with the same text, no `run`, nothing offered.
+TEST(MagicanContainerCreate, RecreateRefusesAPortThePreflightCannotCheck) {
+  FakeCreateHost host;
+  RecordingPorts ports({});
+  ports.unknown = 3003;
+  ScriptedCli cli(ContainerTool::kDocker,
+                  {Exited(0, "exited|img|x"), Exited(0)});
+  const ContainerStartResult recreate = RecreateContainer(
+      cli, host, ports, RuntimeConfig(), DefaultCreate(), BothKeys());
+  EXPECT_EQ(recreate.result,
+            base::unexpected(std::string("Can't check port 3003")));
+  EXPECT_FALSE(recreate.port_conflict.has_value());
+  ASSERT_EQ(cli.calls().size(), 2u);
+  EXPECT_EQ(cli.calls()[1], (Args{"rm", "magician"}));
+  EXPECT_EQ(ports.unknown_probes, 1);
+  EXPECT_EQ(ports.probes, 1);
+  EXPECT_EQ(ports.checks, 0);
+  EXPECT_TRUE(ports.freed.empty());
   EXPECT_TRUE(base::IsDirectoryEmpty(host.run_dir.GetPath()));
 }
 

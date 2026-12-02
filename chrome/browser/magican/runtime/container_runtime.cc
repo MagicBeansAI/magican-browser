@@ -993,6 +993,13 @@ ContainerResult StopContainer(ContainerCli& cli, std::string_view name) {
 ContainerResult RestartContainer(ContainerCli& cli,
                                  const RuntimeConfig& config,
                                  PortOps& ports) {
+  // A port the probe cannot check (C1, 3 Dec 00:05) would fail the
+  // pre-flight after the stop: it is refused before anything runs, and the
+  // container keeps running. No settle: the container may hold the ports.
+  if (const std::optional<uint16_t> unknown = ports.FirstUnknown(
+          ContainerPublishes(config.magician_port, config.magicutor_port))) {
+    return base::unexpected(CantCheckPortError(*unknown));
+  }
   const std::string& name = config.container_name;
   const base::expected<ContainerStatus, std::string> status =
       InspectContainer(cli, name);
