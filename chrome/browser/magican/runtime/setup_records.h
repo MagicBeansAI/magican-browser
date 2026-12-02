@@ -5,6 +5,7 @@
 #ifndef CHROME_BROWSER_MAGICAN_RUNTIME_SETUP_RECORDS_H_
 #define CHROME_BROWSER_MAGICAN_RUNTIME_SETUP_RECORDS_H_
 
+#include <optional>
 #include <string>
 #include <string_view>
 #include <vector>
@@ -58,6 +59,15 @@ struct InstallManifest {
   std::vector<std::string> data_dirs;
 };
 base::DictValue InstallManifestValue(const InstallManifest& manifest);
+
+// read_manifest (manifest.rs:146-165) of install-manifest.json's text, for
+// uninstall (P2-02 slice 5). A missing required field, or any field of the
+// wrong type, is nullopt, as serde then fails the whole file; unknown fields
+// are ignored. A missing installed_by_us field is false or "", serde's
+// default. A missing pre_existing field is true, where serde's default is
+// false, so uninstall leaves that piece in place: the conservative reading
+// of a manifest Tauri did not write (Tauri always writes every field).
+std::optional<InstallManifest> ParseInstallManifest(std::string_view json);
 
 // The native install's manifest (setup.rs:943-973).
 InstallManifest NativeInstallManifest(std::string installed_at,

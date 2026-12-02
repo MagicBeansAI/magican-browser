@@ -109,6 +109,69 @@ TEST(MagicanSetupRecords, NativeManifestIsWhatInstalledByDesktopReads) {
   EXPECT_FALSE(base::PathExists(path.AddExtensionASCII("tmp")));
 }
 
+// Slice 5: uninstall reads back what setup (or Tauri) wrote.
+TEST(MagicanSetupRecords, ParsedManifestIsWhatWasWritten) {
+  InstallManifest manifest = ContainerInstallManifest(
+      "2026-12-02T03:04:05Z", "Docker", "ghcr.io/o/app:latest", "magician",
+      PreExistingState{false, false, true, false},
+      /*homebrew_available=*/true, base::FilePath("/Users/a/Notes"));
+  manifest.installed_by_us.launch_agent = true;
+  const std::optional<std::string> json =
+      base::WriteJson(InstallManifestValue(manifest));
+  ASSERT_TRUE(json);
+  const std::optional<InstallManifest> parsed = ParseInstallManifest(*json);
+  ASSERT_TRUE(parsed);
+  EXPECT_EQ(parsed->runtime, "Docker");
+  EXPECT_EQ(parsed->installed_by_us.container_runtime, "colima+docker");
+  EXPECT_EQ(parsed->installed_by_us.container_image, "ghcr.io/o/app:latest");
+  EXPECT_EQ(parsed->installed_by_us.container_name, "magician");
+  EXPECT_TRUE(parsed->installed_by_us.homebrew);
+  EXPECT_TRUE(parsed->installed_by_us.launch_agent);
+  EXPECT_FALSE(parsed->pre_existing.homebrew);
+  EXPECT_FALSE(parsed->pre_existing.container_runtime);
+  EXPECT_TRUE(parsed->pre_existing.native_backend);
+  EXPECT_FALSE(parsed->pre_existing.native_service);
+  ASSERT_EQ(parsed->data_dirs.size(), 1u);
+  EXPECT_EQ(parsed->data_dirs.front(), "/Users/a/Notes");
+}
+
+TEST(MagicanSetupRecords, ParsedManifestFollowsSerdeConservatively) {
+  // Missing installed_by_us fields are serde's defaults; missing
+  // pre_existing fields read as pre-existing, so nothing is removed for
+  // them. Unknown fields are ignored.
+  const std::optional<InstallManifest> sparse = ParseInstallManifest(
+      R"({"installed_at":"t","platform":"p","runtime":"Native services",)"
+      R"("installed_by_us":{},"pre_existing":{},"data_dirs":[],"x":1})");
+  ASSERT_TRUE(sparse);
+  EXPECT_FALSE(sparse->installed_by_us.homebrew);
+  EXPECT_FALSE(sparse->installed_by_us.launch_agent);
+  EXPECT_EQ(sparse->installed_by_us.native_prefix, "");
+  EXPECT_TRUE(sparse->pre_existing.homebrew);
+  EXPECT_TRUE(sparse->pre_existing.container_runtime);
+  EXPECT_TRUE(sparse->pre_existing.native_backend);
+  EXPECT_TRUE(sparse->pre_existing.native_service);
+  // serde fails the whole file on a missing required field or a wrong type.
+  for (std::string_view bad : {
+           R"({"platform":"p","runtime":"r","installed_by_us":{},)"
+           R"("pre_existing":{},"data_dirs":[]})",
+           R"({"installed_at":"t","platform":"p","runtime":"r",)"
+           R"("installed_by_us":{},"pre_existing":{}})",
+           R"({"installed_at":"t","platform":"p","runtime":"r",)"
+           R"("installed_by_us":{"launch_agent":"yes"},"pre_existing":{},)"
+           R"("data_dirs":[]})",
+           R"({"installed_at":"t","platform":"p","runtime":"r",)"
+           R"("installed_by_us":{},"pre_existing":{"native_service":1},)"
+           R"("data_dirs":[]})",
+           R"({"installed_at":"t","platform":"p","runtime":"r",)"
+           R"("installed_by_us":{},"pre_existing":{},"data_dirs":[7]})",
+           "[]",
+           "",
+           "not json",
+       }) {
+    EXPECT_FALSE(ParseInstallManifest(bad)) << bad;
+  }
+}
+
 TEST(MagicanSetupRecords, TimestampsAreDateUtc) {
   base::Time time;
   ASSERT_TRUE(base::Time::FromUTCString("2026-12-02 03:04:05", &time));

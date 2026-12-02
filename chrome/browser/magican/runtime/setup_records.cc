@@ -96,6 +96,79 @@ base::DictValue InstallManifestValue(const InstallManifest& manifest) {
   return value;
 }
 
+std::optional<InstallManifest> ParseInstallManifest(std::string_view json) {
+  const std::optional<base::DictValue> root =
+      base::JSONReader::ReadDict(json, base::JSON_PARSE_RFC);
+  if (!root) {
+    return std::nullopt;
+  }
+  const std::string* installed_at = root->FindString("installed_at");
+  const std::string* platform = root->FindString("platform");
+  const std::string* runtime = root->FindString("runtime");
+  const base::DictValue* installed = root->FindDict("installed_by_us");
+  const base::DictValue* pre = root->FindDict("pre_existing");
+  const base::ListValue* data_dirs = root->FindList("data_dirs");
+  if (!installed_at || !platform || !runtime || !installed || !pre ||
+      !data_dirs) {
+    return std::nullopt;
+  }
+  InstallManifest manifest;
+  manifest.installed_at = *installed_at;
+  manifest.platform = *platform;
+  manifest.runtime = *runtime;
+  for (const base::Value& dir : *data_dirs) {
+    if (!dir.is_string()) {
+      return std::nullopt;
+    }
+    manifest.data_dirs.push_back(dir.GetString());
+  }
+  // A present field of the wrong type fails the file; a missing one keeps
+  // the default already in `out`.
+  const auto read_bool = [](const base::DictValue& dict, std::string_view key,
+                            bool& out) {
+    const base::Value* value = dict.Find(key);
+    if (!value) {
+      return true;
+    }
+    if (!value->is_bool()) {
+      return false;
+    }
+    out = value->GetBool();
+    return true;
+  };
+  const auto read_string = [](const base::DictValue& dict, std::string_view key,
+                              std::string& out) {
+    const base::Value* value = dict.Find(key);
+    if (!value) {
+      return true;
+    }
+    if (!value->is_string()) {
+      return false;
+    }
+    out = value->GetString();
+    return true;
+  };
+  InstalledArtifacts& artifacts = manifest.installed_by_us;
+  PreExistingState& before = manifest.pre_existing;
+  if (!read_bool(*installed, "homebrew", artifacts.homebrew) ||
+      !read_string(*installed, "container_runtime",
+                   artifacts.container_runtime) ||
+      !read_string(*installed, "container_image", artifacts.container_image) ||
+      !read_string(*installed, "container_name", artifacts.container_name) ||
+      !read_bool(*installed, "launch_agent", artifacts.launch_agent) ||
+      !read_string(*installed, "native_prefix", artifacts.native_prefix) ||
+      !read_string(*installed, "native_service", artifacts.native_service) ||
+      !read_string(*installed, "native_package_version",
+                   artifacts.native_package_version) ||
+      !read_bool(*pre, "homebrew", before.homebrew) ||
+      !read_bool(*pre, "container_runtime", before.container_runtime) ||
+      !read_bool(*pre, "native_backend", before.native_backend) ||
+      !read_bool(*pre, "native_service", before.native_service)) {
+    return std::nullopt;
+  }
+  return manifest;
+}
+
 InstallManifest NativeInstallManifest(std::string installed_at,
                                       const base::FilePath& prefix,
                                       std::string package_version,
