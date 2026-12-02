@@ -26,17 +26,8 @@ class BrowserAutomationHost;
 inline constexpr char kAllowUnverifiedPeersSwitch[] =
     "magican-automation-allow-unverified-peers";
 
-// --magican-control-fd=<N>: an inherited, connected unix stream socket
-// (N >= 3), the browser's end of a socket pair its supervisor made at spawn
-// (P5-headless; X3 r1 C1, Opus r1 mitigation A). It is served as Magician's
-// control connection (PeerIdentity::SupervisorChannel), and the lane-less
-// control role is then refused on browser.sock, which keeps only
-// token-bound hellos. Linux only, and required there for verified peers: the
-// peer check can't bind a connection to the process that opened it.
-// Elsewhere the switch keeps browser.sock off, since it would hand the
-// control role to whoever launched the browser. An fd that isn't such a
-// socket keeps browser.sock off too.
-inline constexpr char kControlFdSwitch[] = "magican-control-fd";
+// kControlFdSwitch (--magican-control-fd, the headless supervisor's channel)
+// lives in default_socket_policy.h too, so devtools can see it cheaply.
 
 // Starts the automation server unless kMagicanNativeAutomation is off or
 // ShouldBindAutomationSocket() refuses this launch (default_socket_policy.h).

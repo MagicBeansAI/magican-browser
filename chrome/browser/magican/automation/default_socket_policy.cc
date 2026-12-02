@@ -29,10 +29,6 @@ DefaultSocketSkip GetDefaultSocketSkip(const base::CommandLine& command_line,
   if (command_line.HasSwitch(switches::kEnableAutomation)) {
     return DefaultSocketSkip::kEnableAutomation;
   }
-  if (command_line.HasSwitch(switches::kRemoteDebuggingPort) ||
-      command_line.HasSwitch(switches::kRemoteDebuggingPipe)) {
-    return DefaultSocketSkip::kRemoteDebugging;
-  }
   if (command_line.HasSwitch(kHeadlessSwitch)) {
     return DefaultSocketSkip::kHeadless;
   }

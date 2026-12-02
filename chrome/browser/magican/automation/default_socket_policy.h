@@ -17,6 +17,20 @@ namespace magican::automation {
 // path is the launcher's choice, so the skip rules below don't apply to it.
 inline constexpr char kAutomationSocketSwitch[] = "magican-automation-socket";
 
+// --magican-control-fd=<N>: an inherited, connected unix stream socket
+// (N >= 3), the browser's end of a socket pair its supervisor made at spawn
+// (P5-headless; X3 r1 C1, Opus r1 mitigation A). It is served as Magician's
+// control connection (PeerIdentity::SupervisorChannel), and the lane-less
+// control role is then refused on browser.sock, which keeps only
+// token-bound hellos. Linux only, and required there for verified peers: the
+// peer check can't bind a connection to the process that opened it.
+// Elsewhere the switch keeps browser.sock off, since it would hand the
+// control role to whoever launched the browser. An fd that isn't such a
+// socket keeps browser.sock off too. The supervised headless server is the
+// one launch that refuses remote debugging (remote_debugging_server.cc): no
+// user is there to approve it.
+inline constexpr char kControlFdSwitch[] = "magican-control-fd";
+
 // Why this launch must not bind the implicit per-user sockets under
 // <data_root>/run (browser.sock, and the settings, credential and host
 // gateway sockets), or kNone. Those paths come from $HOME and the Magician
@@ -31,8 +45,11 @@ enum class DefaultSocketSkip {
   kNonDefaultUserDataDir,
   // Driven by a third-party controller (Playwright, Puppeteer, WebDriver).
   kEnableAutomation,
-  kRemoteDebugging,
   kHeadless,
+  // Not a skip: --remote-debugging-port/-pipe alone leaves browser.sock on
+  // beside DevTools (user decision, 3 Dec). Stock Chromium already refuses
+  // those switches on the default profile, and any other profile is skipped
+  // above.
 };
 
 // Pure, for tests. `using_default_user_data_dir` is

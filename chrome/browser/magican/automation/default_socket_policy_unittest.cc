@@ -49,15 +49,15 @@ TEST(DefaultSocketPolicyTest, SkipsEnableAutomation) {
   EXPECT_FALSE(ShouldBindAutomationSocket(driven, true));
 }
 
-TEST(DefaultSocketPolicyTest, SkipsRemoteDebuggingPortAndPipe) {
+// User decision (3 Dec): DevTools remote debugging and browser.sock both
+// work, so a debug switch alone is no reason to skip the socket.
+TEST(DefaultSocketPolicyTest, RemoteDebuggingAloneKeepsTheSocket) {
   const auto port = With("remote-debugging-port", "9222");
-  EXPECT_EQ(DefaultSocketSkip::kRemoteDebugging,
-            GetDefaultSocketSkip(port, true));
-  EXPECT_FALSE(ShouldBindAutomationSocket(port, true));
+  EXPECT_EQ(DefaultSocketSkip::kNone, GetDefaultSocketSkip(port, true));
+  EXPECT_TRUE(ShouldBindAutomationSocket(port, true));
   const auto pipe = With("remote-debugging-pipe");
-  EXPECT_EQ(DefaultSocketSkip::kRemoteDebugging,
-            GetDefaultSocketSkip(pipe, true));
-  EXPECT_FALSE(ShouldBindAutomationSocket(pipe, true));
+  EXPECT_EQ(DefaultSocketSkip::kNone, GetDefaultSocketSkip(pipe, true));
+  EXPECT_TRUE(ShouldBindAutomationSocket(pipe, true));
 }
 
 TEST(DefaultSocketPolicyTest, SkipsHeadless) {
@@ -67,8 +67,7 @@ TEST(DefaultSocketPolicyTest, SkipsHeadless) {
 }
 
 TEST(DefaultSocketPolicyTest, AnExplicitSocketPathOverridesEverySkip) {
-  for (const char* skip : {"test-type", "enable-automation",
-                           "remote-debugging-pipe", "headless"}) {
+  for (const char* skip : {"test-type", "enable-automation", "headless"}) {
     auto command_line = With(skip);
     command_line.AppendSwitchASCII(kAutomationSocketSwitch,
                                    "/tmp/magican-test/browser.sock");
