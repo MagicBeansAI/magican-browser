@@ -432,13 +432,6 @@ class MagicanAutomationSessionTest : public testing::Test {
   // and its token presented, as Magician hands it to its clients.
   void Hello(const std::string& client, const std::string& lane_json) {
     std::string params = lane_json;
-    // MagicVault's unscoped hello needs a single-use grant (the unscoped
-    // flip); tests that pass none get one.
-    if (client == "magicvault" && lane_json == "null") {
-      params = base::StrCat(
-          {R"(null,"token":")",
-           host_.registry().GrantUnscoped(base::TimeTicks::Now()), "\""});
-    }
     if (lane_json.size() > 2 && lane_json.front() == '"' &&
         lane_json.find("token") == std::string::npos) {
       const size_t end = lane_json.find('"', 1);
@@ -891,8 +884,14 @@ TEST_F(MagicanAutomationSessionTest, VerifiedPeerMayClaimOnlyItsClients) {
 }
 
 TEST_F(MagicanAutomationSessionTest, MagicianDaemonMayAlsoSpeakForMagicVault) {
+  // The signature admits the client; the hello is then refused because
+  // unscoped access is retired (P5-5), not for the signature.
   CreateSession(PeerIdentity::Verified("com.magicbeans.magician"));
-  Hello("magicvault", "null");
+  base::DictValue vault = Call(R"({"id":0,"method":"Magican.hello","params":)"
+                               R"({"protocol":0,"client":"magicvault",)"
+                               R"("lane":null}})");
+  EXPECT_EQ("hello refused: unscoped access needs a grant from Magician",
+            *vault.FindStringByDottedPath("error.message"));
   CreateSession(PeerIdentity::Verified("com.magicbeans.magician"));
   Hello("magician", R"("thread-1")");
   CreateSession(PeerIdentity::Verified("com.magicbeans.magician"));
@@ -993,10 +992,6 @@ TEST_F(MagicanAutomationSessionTest, MagicianControlConnectionGrantsLanes) {
   EXPECT_EQ(true, reply.FindBoolByDottedPath("result.revoked"));
   EXPECT_EQ(LaneAdmission::kRefused,
             host_.registry().AdmitLane("thread-1", &token_copy));
-
-  reply = Call(R"({"id":3,"method":"Magican.grantUnscoped"})");
-  EXPECT_TRUE(reply.FindStringByDottedPath("result.token")) << reply;
-  EXPECT_EQ(60000, reply.FindIntByDottedPath("result.expiresInMs"));
 }
 
 TEST_F(MagicanAutomationSessionTest, ControlConnectionSeesNoTabs) {
@@ -1290,8 +1285,7 @@ TEST_F(MagicanAutomationSessionTest, LaneConnectionsGetNoControlEvents) {
 TEST_F(MagicanAutomationSessionTest, OnlyMagicianGrants) {
   Hello("agent-browser", R"("thread-1")");
   for (const char* method :
-       {"Magican.grantLane", "Magican.revokeLane", "Magican.grantUnscoped",
-        "Magican.grantFill"}) {
+       {"Magican.grantLane", "Magican.revokeLane", "Magican.grantFill"}) {
     base::DictValue reply =
         Call(base::StrCat({R"({"id":5,"method":")", method,
                            R"(","params":{"lane":"thread-2"}})"}));
@@ -1848,8 +1842,7 @@ TEST_F(MagicanAutomationSessionTest, OnlyTheControlConnectionGrants) {
   CreateSession(PeerIdentity::Verified("com.magicbeans.magician"));
   Hello("magician", R"("thread-1")");
   for (const char* method :
-       {"Magican.grantLane", "Magican.revokeLane", "Magican.grantUnscoped",
-        "Magican.grantFill"}) {
+       {"Magican.grantLane", "Magican.revokeLane", "Magican.grantFill"}) {
     base::DictValue reply =
         Call(base::StrCat({R"({"id":5,"method":")", method,
                            R"(","params":{"lane":"thread-2"}})"}));
@@ -1858,10 +1851,9 @@ TEST_F(MagicanAutomationSessionTest, OnlyTheControlConnectionGrants) {
   EXPECT_FALSE(host_.registry().IsGranted("thread-2"));
 }
 
-// The unscoped half of the token flip (C1, 2 Dec 00:40): a token-less
-// MagicVault hello is refused, whether or not Magician ever granted
-// unscoped access.
-TEST_F(MagicanAutomationSessionTest, AnUnscopedHelloNeedsAGrant) {
+// Unscoped access is retired (P5-5, 3 Dec). A MagicVault hello with no lane
+// is refused, with or without a token, and no `grantUnscoped` exists.
+TEST_F(MagicanAutomationSessionTest, AnUnscopedHelloIsRefused) {
   base::DictValue reply =
       Call(R"({"id":0,"method":"Magican.hello","params":)"
            R"({"protocol":0,"client":"magicvault","lane":null}})");
@@ -1869,34 +1861,17 @@ TEST_F(MagicanAutomationSessionTest, AnUnscopedHelloNeedsAGrant) {
   EXPECT_EQ("hello refused: unscoped access needs a grant from Magician",
             *reply.FindStringByDottedPath("error.message"));
   EXPECT_TRUE(closed_);
-}
 
-TEST_F(MagicanAutomationSessionTest, TokenUnscopedKeepsAccess) {
-  const std::string token =
-      host_.registry().GrantUnscoped(base::TimeTicks::Now());
-  Hello("magicvault", R"(null,"token":")" + token + R"(")");
-  host_.registry().GrantUnscoped(base::TimeTicks::Now());
-  EXPECT_EQ(3, Call(R"({"id":3,"method":"Target.getTargets"})").FindInt("id"));
-  EXPECT_FALSE(closed_);
-}
-
-TEST_F(MagicanAutomationSessionTest, UnscopedGrantsAreSingleUse) {
-  const std::string token =
-      host_.registry().GrantUnscoped(base::TimeTicks::Now());
   CreateSession();
-  EXPECT_EQ(kErrorHelloRequired,
-            ErrorCode(Call(R"({"id":0,"method":"Magican.hello","params":)"
-                           R"({"protocol":0,"client":"magicvault",)"
-                           R"("lane":null}})")));
-  CreateSession();
-  Hello("magicvault", R"(null,"token":")" + token + R"(")");
-  // Single use.
-  CreateSession();
-  EXPECT_EQ(kErrorHelloRequired,
-            ErrorCode(Call(R"({"id":0,"method":"Magican.hello","params":)"
-                           R"({"protocol":0,"client":"magicvault",)"
-                           R"("lane":null,"token":")" +
-                           token + R"("}})")));
+  closed_ = false;
+  const std::string token = host_.registry().GrantLane("thread-1");
+  reply = Call(base::StrCat({R"({"id":0,"method":"Magican.hello","params":)",
+                             R"({"protocol":0,"client":"magicvault",)",
+                             R"("lane":null,"token":")", token, R"("}})"}));
+  EXPECT_EQ(kErrorHelloRequired, ErrorCode(reply));
+  EXPECT_EQ("hello refused: unscoped access needs a grant from Magician",
+            *reply.FindStringByDottedPath("error.message"));
+  EXPECT_TRUE(closed_);
 }
 
 // DM1, contract §Scope.
@@ -1941,14 +1916,6 @@ TEST_F(MagicanAutomationSessionTest, GetTargetsIsScopedToTheLane) {
   EXPECT_EQ("page", *info.FindString("type"));
   EXPECT_EQ(false, info.FindBool("attached"));
   EXPECT_EQ("default", *info.FindString("browserContextId"));
-}
-
-TEST_F(MagicanAutomationSessionTest, UnscopedMagicVaultSeesEveryTab) {
-  host_.AddTab(1, "https://a.example/");
-  host_.AddTab(2, "https://b.example/");
-  Hello("magicvault", "null");
-  base::DictValue reply = Call(R"({"id":2,"method":"Target.getTargets"})");
-  EXPECT_EQ(2u, reply.FindListByDottedPath("result.targetInfos")->size());
 }
 
 // T4, O1.
@@ -2347,21 +2314,6 @@ TEST_F(MagicanAutomationSessionTest, NewChildGetsRuntimeEnabled) {
   ASSERT_EQ(1u, record.sent.size());
   EXPECT_EQ("Runtime.enable", *record.sent[0].FindString("method"));
   EXPECT_EQ("C1", *record.sent[0].FindString("sessionId"));
-}
-
-TEST_F(MagicanAutomationSessionTest, UnscopedCookieReadsAreNotFiltered) {
-  host_.AddTab(1, "https://www.example.com/");
-  Hello("magicvault", "null");
-  const std::string session_id = AttachTo("T1");
-  ChannelRecord& record = *host_.channels[0];
-  Send(R"({"id":9,"sessionId":")" + session_id +
-       R"(","method":"Network.getAllCookies"})");
-  received_.clear();
-  record.client->OnTabMessage(
-      record.channel,
-      R"({"id":9,"result":{"cookies":[{"name":"bank","domain":"bank.com"}]}})");
-  ASSERT_EQ(1u, received_.size());
-  EXPECT_EQ(1u, received_[0].FindListByDottedPath("result.cookies")->size());
 }
 
 // DM8.
@@ -3264,24 +3216,6 @@ TEST_F(MagicanAutomationSessionTest, InternalIdCommandsComplete) {
   host_.registry().observers().RemoveCommandObserver(&observer);
 }
 
-// An unscoped connection is no lane's: nothing is reported.
-TEST_F(MagicanAutomationSessionTest, UnscopedCommandsAreNotReported) {
-  host_.AddTab(1, "https://a.example/");
-  Hello("magicvault", "null");
-  const std::string session_id = AttachTo("T1");
-  RecordingCommandObserver observer;
-  host_.registry().observers().AddCommandObserver(&observer);
-  ChannelRecord& record = *host_.channels[0];
-  Send(R"({"id":31,"sessionId":")" + session_id +
-       R"(","method":"Input.dispatchMouseEvent",)"
-       R"("params":{"type":"mousePressed","x":1,"y":2}})");
-  record.client->OnTabMessage(
-      record.channel, R"({"method":"Page.loadEventFired","params":{}})");
-  EXPECT_TRUE(observer.dispatched.empty());
-  EXPECT_TRUE(observer.events.empty());
-  host_.registry().observers().RemoveCommandObserver(&observer);
-}
-
 TEST_F(MagicanAutomationSessionTest, EventsReachCommandObservers) {
   host_.AddTab(1, "https://a.example/");
   host_.registry().Own("thread-1", 1);
@@ -3363,11 +3297,6 @@ TEST_F(MagicanAutomationSessionTest, EndedRunRefusesCreateAndAttach) {
   EXPECT_EQ("the lane's run has ended",
             *attached.FindStringByDottedPath("error.message"));
   EXPECT_TRUE(host_.channels.empty());
-
-  // An unscoped attach does not read the lane's run.
-  CreateSession();
-  Hello("magicvault", "null");
-  EXPECT_FALSE(AttachTo("T1").empty());
 }
 
 // The boundary is recorded before the other scoped session is cut. A
@@ -3551,8 +3480,8 @@ TEST_F(MagicanAutomationSessionTest, RetriedCloseLaneKeepsTheFirstKeepTabs) {
              host_.lane_end_order);
 }
 
-// A scoped list names an owned chrome:// tab with attachable false. An
-// unscoped list does not gain that row. Today's rows stay attachable.
+// A scoped list names an owned chrome:// tab with attachable false.
+// Today's rows stay attachable.
 TEST_F(MagicanAutomationSessionTest, ScopedGetTargetsListsAnOwnedChromeTab) {
   host_.AddTab(1, "https://a.example/");
   host_.registry().Own("thread-1", 1);
@@ -3592,19 +3521,10 @@ TEST_F(MagicanAutomationSessionTest, ScopedGetTargetsListsAnOwnedChromeTab) {
   }
   EXPECT_TRUE(saw_web);
   EXPECT_TRUE(saw_chrome);
-
-  CreateSession();
-  Hello("magicvault", "null");
-  infos = Call(R"({"id":2,"method":"Target.getTargets"})")
-              .FindListByDottedPath("result.targetInfos");
-  ASSERT_TRUE(infos);
-  ASSERT_EQ(1u, infos->size());
-  EXPECT_EQ("T1", *(*infos)[0].GetDict().FindString("targetId"));
-  EXPECT_EQ(true, (*infos)[0].GetDict().FindBool("attachable"));
 }
 
 // closedTabs is the recorded ids. A pin of an id the log never tracked is
-// refused. Another lane, and an unscoped connection, are refused.
+// refused. Another lane is refused.
 TEST_F(MagicanAutomationSessionTest, ClosedTabsReportsARecordedClose) {
   ClosedTabLog::Clock clock;
   clock.run_is_open = true;
@@ -3691,24 +3611,6 @@ TEST_F(MagicanAutomationSessionTest, ClosedTabsReportsARecordedClose) {
   EXPECT_EQ(-32602, ErrorCode(omitted_pin));
   EXPECT_EQ("lane is required",
             *omitted_pin.FindStringByDottedPath("error.message"));
-
-  CreateSession();
-  Hello("magicvault", "null");
-  base::DictValue unscoped = Call(R"({"id":7,"method":"Magican.closedTabs",)"
-                                  R"("params":{"lane":"thread-1"}})");
-  EXPECT_EQ(kErrorMethodNotAllowed, ErrorCode(unscoped));
-  EXPECT_EQ("method not allowed: Magican.closedTabs for another lane",
-            *unscoped.FindStringByDottedPath("error.message"));
-  // The refusal comes before the param check. A missing lane is not -32602.
-  base::DictValue missing_lane =
-      Call(R"({"id":8,"method":"Magican.closedTabs","params":{}})");
-  EXPECT_EQ(kErrorMethodNotAllowed, ErrorCode(missing_lane));
-  base::DictValue missing_pin =
-      Call(R"({"id":9,"method":"Magican.pinClosedTab","params":{}})");
-  EXPECT_EQ(kErrorMethodNotAllowed, ErrorCode(missing_pin));
-  base::DictValue missing_unpin =
-      Call(R"({"id":10,"method":"Magican.unpinClosedTab","params":{}})");
-  EXPECT_EQ(kErrorMethodNotAllowed, ErrorCode(missing_unpin));
 }
 
 // A grantFill token is 64 lowercase hex characters. The check does not
@@ -4634,7 +4536,6 @@ TEST_F(MagicanAutomationSessionTest, EdgeControlManagesOnlyItsOwnEdgeLanes) {
         R"("magican-edge:a","tabId":1}})",
         R"({"id":8,"method":"Magican.observeLane","params":{"lane":)"
         R"("magican-edge:a","token":"x"}})",
-        R"({"id":9,"method":"Magican.grantUnscoped","params":{}})",
         R"({"id":10,"method":"Magican.probeContextualAssist"})",
         R"({"id":11,"method":"Target.getTargets"})"}) {
     EXPECT_EQ(kErrorMethodNotAllowed, ErrorCode(Call(method))) << method;

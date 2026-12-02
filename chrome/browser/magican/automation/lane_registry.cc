@@ -371,28 +371,6 @@ LaneAdmission LaneRegistry::AdmitLane(const std::string& lane,
                                                   : LaneAdmission::kRefused;
 }
 
-std::string LaneRegistry::GrantUnscoped(base::TimeTicks now) {
-  std::erase_if(unscoped_grants_, [now](const UnscopedGrant& grant) {
-    return grant.expires <= now;
-  });
-  if (unscoped_grants_.size() >= kMaxUnscopedGrants) {
-    unscoped_grants_.erase(unscoped_grants_.begin());
-  }
-  unscoped_grants_.push_back({MintToken(), now + kUnscopedGrantLifetime});
-  return unscoped_grants_.back().token;
-}
-
-bool LaneRegistry::ConsumeUnscoped(std::string_view token,
-                                   base::TimeTicks now) {
-  for (auto it = unscoped_grants_.begin(); it != unscoped_grants_.end(); ++it) {
-    if (it->expires > now && TokensEqual(token, it->token)) {
-      unscoped_grants_.erase(it);
-      return true;
-    }
-  }
-  return false;
-}
-
 std::string LaneRegistry::GrantFill(
     const std::string& lane,
     const std::optional<std::string>& target_id,

@@ -77,10 +77,11 @@ TEST(MagicanMethodPolicyTest, LaneGrantsAreBrowserLevel) {
             ClassifyBrowserLevel("Magican.grantLane"));
   EXPECT_EQ(BrowserLevelAction::kRevokeLane,
             ClassifyBrowserLevel("Magican.revokeLane"));
-  EXPECT_EQ(BrowserLevelAction::kGrantUnscoped,
-            ClassifyBrowserLevel("Magican.grantUnscoped"));
   EXPECT_EQ(BrowserLevelAction::kGrantFill,
             ClassifyBrowserLevel("Magican.grantFill"));
+  // Retired in P5-5 (3 Dec): no longer a method.
+  EXPECT_EQ(BrowserLevelAction::kDenied,
+            ClassifyBrowserLevel("Magican.grantUnscoped"));
   EXPECT_EQ(BrowserLevelAction::kSetLaneStatus,
             ClassifyBrowserLevel("Magican.setLaneStatus"));
   EXPECT_EQ(BrowserLevelAction::kBindTab,

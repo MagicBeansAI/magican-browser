@@ -23,7 +23,6 @@ constexpr auto kBrowserLevel =
         {"Magican.grantFill", BrowserLevelAction::kGrantFill},
         {"Magican.grantLane", BrowserLevelAction::kGrantLane},
         {"Magican.revokeLane", BrowserLevelAction::kRevokeLane},
-        {"Magican.grantUnscoped", BrowserLevelAction::kGrantUnscoped},
         // Contract v1 §4.5: the run's state, pushed by Magician.
         {"Magican.setLaneStatus", BrowserLevelAction::kSetLaneStatus},
         // Contract v1 §4.6: "use this tab".

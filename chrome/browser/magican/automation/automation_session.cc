@@ -539,18 +539,10 @@ void AutomationSession::HandleHello(int id, const base::DictValue& params) {
       return;
     }
   } else if (*client == kClientMagicVault) {
-    // SD1: an unscoped connection sees every tab, so only MagicVault may
-    // open one, and under C only with a single-use grant from Magician.
-    // The unscoped half of the token flip (C1, 2 Dec 00:40): there is no
-    // token-less transition any more.
-    if (!token) {
-      refuse("unscoped access needs a grant from Magician");
-      return;
-    }
-    if (!registry.ConsumeUnscoped(*token, base::TimeTicks::Now())) {
-      refuse("unscoped token invalid, expired or used");
-      return;
-    }
+    // Unscoped access is retired (P5-5, 3 Dec): MagicVault speaks only for
+    // a lane, with a fill token from `grantFill`. The text is the old one.
+    refuse("unscoped access needs a grant from Magician");
+    return;
   } else if (*client == kClientMagician) {
     // Magician's control connection manages lanes and sees no tab.
     control_only = true;
@@ -666,7 +658,6 @@ void AutomationSession::HandleBrowserLevel(int id,
       case BrowserLevelAction::kUnpinClosedTab:
       case BrowserLevelAction::kGrantLane:
       case BrowserLevelAction::kRevokeLane:
-      case BrowserLevelAction::kGrantUnscoped:
       case BrowserLevelAction::kGrantFill:
       case BrowserLevelAction::kSetLaneStatus:
       case BrowserLevelAction::kBindTab:
@@ -750,9 +741,6 @@ void AutomationSession::HandleBrowserLevel(int id,
         // ControlMayAct checked that the lane is one of this connection's.
         edge_lanes_.erase(*params.FindString("lane"));
       }
-      return;
-    case BrowserLevelAction::kGrantUnscoped:
-      GrantUnscoped(id);
       return;
     case BrowserLevelAction::kGrantFill:
       GrantFill(id, params);
@@ -921,7 +909,7 @@ void AutomationSession::HandleSessionMessage(int id,
   }
 
   // Cookie scope B2: a lane's cookie methods reach only the sites its tabs
-  // committed. MagicVault's unscoped connection is not scoped (SD1).
+  // committed.
   int wire_id = id;
   if (lane_) {
     // Only contexts known to be outside extensions' content-script worlds
@@ -1871,22 +1859,6 @@ void AutomationSession::GrantFill(int id, const base::DictValue& params) {
   SendResult(id, std::move(result));
 }
 
-void AutomationSession::GrantUnscoped(int id) {
-  // Contract v1 §4: Magician's control connection only, not a Magician
-  // connection that said hello with a lane.
-  if (!control_only_) {
-    SendError(id, kErrorMethodNotAllowed,
-              "method not allowed: Magican.grantUnscoped");
-    return;
-  }
-  base::DictValue result;
-  result.Set("token", host_->registry().GrantUnscoped(base::TimeTicks::Now()));
-  result.Set(
-      "expiresInMs",
-      static_cast<int>(LaneRegistry::kUnscopedGrantLifetime.InMilliseconds()));
-  SendResult(id, std::move(result));
-}
-
 void AutomationSession::SetLaneStatus(int id, const base::DictValue& params) {
   if (!control_only_) {
     SendError(id, kErrorMethodNotAllowed,
@@ -2617,8 +2589,7 @@ bool AutomationSession::SendControlEvent(std::string_view method,
 
 bool AutomationSession::LaneAuthorityHolds() const {
   if (!lane_) {
-    // Control connections need no lane; an unscoped one spent its
-    // single-use grant at hello.
+    // Control connections need no lane.
     return true;
   }
   // A fill or viewer is bound to the grant that admitted it. Revoke moves
