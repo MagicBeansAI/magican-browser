@@ -6,6 +6,7 @@
 
 #include <algorithm>
 #include <array>
+#include <optional>
 #include <string_view>
 #include <utility>
 
@@ -26,10 +27,11 @@ base::expected<LifecycleCommand, InvokeRefusal> Decide(
     std::string_view name,
     const base::Value* args,
     Activation& activation,
-    base::span<const LifecycleCommand> allowed = kSetupPageCommands) {
+    base::span<const LifecycleCommand> allowed = kRunPageCommands,
+    base::span<const SetupPlacement> placements = kRunPlacements) {
   StartContinuation none;
   return DecideInvoke(
-      name, args, allowed,
+      name, args, allowed, placements,
       [&activation] {
         ++activation.consumed;
         return activation.granted;
@@ -296,15 +298,87 @@ constexpr auto kEveryCommand =
         {"save_environment_value", LifecycleCommand::kSaveEnvironmentValue},
     });
 
-// The setup page's allowlist holds all 17 commands, each once, and each
-// name maps to its command.
-TEST(MagicanLifecycleCommands, TheSetupPageAllowsEveryCommandOnce) {
-  static_assert(kSetupPageCommands.size() == 17);
-  static_assert(kEveryCommand.size() == kSetupPageCommands.size());
+// Run Magician on this Mac's allowlist holds all 17 commands, each once,
+// and each name maps to its command.
+TEST(MagicanLifecycleCommands, TheRunPageAllowsEveryCommandOnce) {
+  static_assert(kRunPageCommands.size() == 17);
+  static_assert(kEveryCommand.size() == kRunPageCommands.size());
   for (const auto& [name, command] : kEveryCommand) {
     EXPECT_EQ(LifecycleCommandFromName(name), command) << name;
-    EXPECT_EQ(std::ranges::count(kSetupPageCommands, command), 1) << name;
+    EXPECT_EQ(std::ranges::count(kRunPageCommands, command), 1) << name;
   }
+}
+
+// Connect to a Magician's allowlist (C2 review I-1): reads, the connect
+// selection and finish_setup. Nothing that changes this Mac's runtime,
+// and never the environment editor.
+TEST(MagicanLifecycleCommands, TheConnectPageAllowsOnlyWhatConnectingNeeds) {
+  EXPECT_EQ(kConnectPageCommands, (std::array<LifecycleCommand, 4>{
+                                      LifecycleCommand::kGetStatus,
+                                      LifecycleCommand::kGetSetupOptions,
+                                      LifecycleCommand::kApplySetupSelection,
+                                      LifecycleCommand::kFinishSetup}));
+  for (std::string_view name :
+       {"start_container", "stop_container", "restart_container", "check_ports",
+        "free_ports", "approve_setup", "activate_onboarding",
+        "check_for_updates", "restart_with_new_config", "recreate_loopback",
+        "uninstall", "get_environment_snapshot", "save_environment_value"}) {
+    Activation activation;
+    EXPECT_EQ(Decide(name, nullptr, activation, kConnectPageCommands,
+                     kConnectPlacements),
+              base::unexpected(InvokeRefusal::kNotAvailable))
+        << name;
+    EXPECT_EQ(activation.consumed, 0) << name;
+  }
+}
+
+// Each page's setup commands take only its own placements, refused before
+// a click is spent.
+TEST(MagicanLifecycleCommands, EachPageTakesOnlyItsPlacements) {
+  const auto selection = [](std::string_view placement,
+                            std::optional<std::string_view> url) {
+    base::DictValue chosen;
+    chosen.Set("placement", placement);
+    if (url) {
+      chosen.Set("engine_url", *url);
+    }
+    return base::Value(base::DictValue().Set("selection", std::move(chosen)));
+  };
+  const base::Value managed = selection("managed_container", std::nullopt);
+  const base::Value native = selection("native_install", std::nullopt);
+  const base::Value local =
+      selection("existing_local", "http://127.0.0.1:3002");
+  const base::Value remote = selection("remote", "https://engine.example");
+
+  Activation run;
+  EXPECT_EQ(Decide("apply_setup_selection", &managed, run),
+            LifecycleCommand::kApplySetupSelection);
+  EXPECT_EQ(Decide("apply_setup_selection", &native, run),
+            LifecycleCommand::kApplySetupSelection);
+  EXPECT_EQ(Decide("approve_setup", &managed, run),
+            LifecycleCommand::kApproveSetup);
+  EXPECT_EQ(run.consumed, 3);
+  for (const base::Value* refused : {&local, &remote}) {
+    EXPECT_EQ(Decide("apply_setup_selection", refused, run),
+              base::unexpected(InvokeRefusal::kBadArguments));
+    EXPECT_EQ(Decide("approve_setup", refused, run),
+              base::unexpected(InvokeRefusal::kBadArguments));
+  }
+  EXPECT_EQ(run.consumed, 3);
+
+  Activation connect;
+  for (const base::Value* offered : {&local, &remote}) {
+    EXPECT_EQ(Decide("apply_setup_selection", offered, connect,
+                     kConnectPageCommands, kConnectPlacements),
+              LifecycleCommand::kApplySetupSelection);
+  }
+  EXPECT_EQ(connect.consumed, 2);
+  for (const base::Value* refused : {&managed, &native}) {
+    EXPECT_EQ(Decide("apply_setup_selection", refused, connect,
+                     kConnectPageCommands, kConnectPlacements),
+              base::unexpected(InvokeRefusal::kBadArguments));
+  }
+  EXPECT_EQ(connect.consumed, 2);
 }
 
 // Every command goes through DecideInvoke's switches (arguments, click):
@@ -346,7 +420,7 @@ class MagicanStartContinuationTest : public testing::Test {
       std::string_view name,
       const base::Value* args = nullptr) {
     return DecideInvoke(
-        name, args, kSetupPageCommands,
+        name, args, kRunPageCommands, kRunPlacements,
         [this] {
           ++clicks_.consumed;
           return clicks_.clicks-- > 0;
@@ -525,7 +599,7 @@ TEST(MagicanLifecycleCommands, UnknownAndUnlistedAreRefusedAlike) {
   Activation activation;
   constexpr std::array<LifecycleCommand, 1> kStatusOnly = {
       LifecycleCommand::kGetStatus};
-  EXPECT_EQ(Decide("uninstall", nullptr, activation),
+  EXPECT_EQ(Decide("reveal_environment_value", nullptr, activation),
             base::unexpected(InvokeRefusal::kNotAvailable));
   EXPECT_EQ(Decide("start_container", nullptr, activation, kStatusOnly),
             base::unexpected(InvokeRefusal::kNotAvailable));

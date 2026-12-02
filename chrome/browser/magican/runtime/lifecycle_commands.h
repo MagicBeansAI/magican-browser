@@ -14,6 +14,7 @@
 #include "base/time/time.h"
 #include "base/types/expected.h"
 #include "base/values.h"
+#include "chrome/browser/magican/runtime/setup_plan.h"
 
 namespace magican::runtime {
 
@@ -97,21 +98,26 @@ class StartContinuation {
   std::optional<base::TimeTicks> granted_at_;
 };
 
-// What chrome://magican-setup may invoke: the runtime commands, and the
-// setup commands Setup.svelte and App.svelte call (Setup.svelte:137,185,243;
-// App.svelte:95), BootstrapSetup.svelte's activate_onboarding (:59), and
-// Settings' check_for_updates, restart_with_new_config, uninstall and its
-// Environment card's get_environment_snapshot and save_environment_value
+// The setup pages' allowlists (P4-setup-split; C2 review I-1). Each flow
+// has its own WebUI host and controller (setup_ui.h), so its own list: a
+// URL fragment cannot carry an allowlist. The permission checklist,
+// chrome://magican-setup, has none.
+//
+// chrome://magican-run, "Run Magician on this Mac": the runtime commands,
+// the setup commands Setup.svelte and App.svelte call (Setup.svelte:137,
+// 185,243; App.svelte:95) for the server placements, BootstrapSetup.svelte's
+// activate_onboarding (:59), and Settings' check_for_updates,
+// restart_with_new_config, uninstall and its Environment card's
+// get_environment_snapshot and save_environment_value
 // (Settings.svelte:659,710,1069,1171,1190,1217,1293) until This Mac (P2-01)
 // has its own list. Their caller is Settings, which P2-01's This Mac page
 // hosts; that page and its allowlist do not exist on this branch yet, so
 // they are here for now and should move to This Mac's list when it lands
-// (P2-02 slices 5 and 6). open_remote_enrollment_page and enroll_edge_client
-// stay Tauri's with Edge enrollment. recreate_loopback sits next to
+// (P2-02 slices 5 and 6). recreate_loopback sits next to
 // restart_with_new_config (C1, 2 Dec 20:50); the page offers it only for
 // a container get_status reports exposed_on_network, and the browser
 // checks that again under the lease (RecreateLoopbackRefusal).
-inline constexpr std::array<LifecycleCommand, 17> kSetupPageCommands = {
+inline constexpr std::array<LifecycleCommand, 17> kRunPageCommands = {
     LifecycleCommand::kGetStatus,
     LifecycleCommand::kStartContainer,
     LifecycleCommand::kStopContainer,
@@ -131,6 +137,20 @@ inline constexpr std::array<LifecycleCommand, 17> kSetupPageCommands = {
     LifecycleCommand::kSaveEnvironmentValue,
 };
 
+// chrome://magican-connect, "Connect to a Magician": only what pointing
+// this Mac at a server needs. get_status reads this Mac's own server for
+// the "This Mac's local server" choice; apply_setup_selection takes the
+// connect placements only (kConnectPlacements); finish_setup hands off to
+// the server's /setup. Never a mutation of the local runtime, never the
+// environment editor. open_remote_enrollment_page and enroll_edge_client
+// are not ported: Edge enrollment goes through EdgeService (P4-edge-pipe).
+inline constexpr std::array<LifecycleCommand, 4> kConnectPageCommands = {
+    LifecycleCommand::kGetStatus,
+    LifecycleCommand::kGetSetupOptions,
+    LifecycleCommand::kApplySetupSelection,
+    LifecycleCommand::kFinishSetup,
+};
+
 enum class InvokeRefusal {
   // Unknown, or not on this page's allowlist. One answer for both.
   kNotAvailable,
@@ -141,6 +161,10 @@ enum class InvokeRefusal {
 // Error text for the page. It never repeats the command or its arguments.
 std::string_view InvokeRefusalText(InvokeRefusal refusal);
 
+// `placements` are the setup placements the page offers (kRunPlacements or
+// kConnectPlacements, setup_plan.h): apply_setup_selection and
+// approve_setup naming any other are refused as kBadArguments, before any
+// click is spent.
 // `args` is the optional third element of the invoke message. free_ports
 // takes exactly {"ports": [...]} (ParseFreePortsArgs), the setup commands
 // their screens' arguments (setup_plan.h), restart_with_new_config
@@ -157,6 +181,7 @@ base::expected<LifecycleCommand, InvokeRefusal> DecideInvoke(
     std::string_view name,
     const base::Value* args,
     base::span<const LifecycleCommand> allowed,
+    base::span<const SetupPlacement> placements,
     base::FunctionRef<bool()> consume_activation,
     StartContinuation& continuation,
     base::TimeTicks now);

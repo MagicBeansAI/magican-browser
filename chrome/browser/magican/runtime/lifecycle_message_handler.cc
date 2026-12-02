@@ -11,9 +11,11 @@
 
 #include "base/functional/bind.h"
 #include "base/memory/scoped_refptr.h"
+#include "base/task/thread_pool.h"
 #include "base/time/time.h"
 #include "chrome/browser/magican/runtime/desktop_config.h"
 #include "chrome/browser/magican/runtime/env_file.h"
+#include "chrome/browser/magican/runtime/runtime_facts.h"
 #include "chrome/browser/magican/runtime/setup_plan.h"
 #include "chrome/browser/magican/runtime/setup_runner.h"
 #include "chrome/browser/magican/runtime/uninstall_plan.h"
@@ -29,9 +31,13 @@ namespace magican::runtime {
 
 LifecycleMessageHandler::LifecycleMessageHandler(
     const GURL& page_url,
-    base::span<const LifecycleCommand> allowed)
+    base::span<const LifecycleCommand> allowed,
+    base::span<const SetupPlacement> placements,
+    OpenHandoff open_handoff)
     : page_origin_(url::Origin::Create(page_url)),
-      allowed_(allowed.begin(), allowed.end()) {}
+      allowed_(allowed.begin(), allowed.end()),
+      placements_(placements.begin(), placements.end()),
+      open_handoff_(open_handoff) {}
 
 LifecycleMessageHandler::~LifecycleMessageHandler() = default;
 
@@ -78,7 +84,7 @@ void LifecycleMessageHandler::HandleInvoke(const base::ListValue& args) {
   }
   const base::Value* command_args = args.size() == 3 ? &args[2] : nullptr;
   const auto command = DecideInvoke(
-      args[1].GetString(), command_args, allowed_,
+      args[1].GetString(), command_args, allowed_, placements_,
       [frame] { return frame->ConsumeTransientUserActivation(); },
       start_continuation_, base::TimeTicks::Now());
   if (!command.has_value()) {
@@ -246,8 +252,32 @@ void LifecycleMessageHandler::HandleFinishSetup(const base::Value& callback_id,
     return;
   }
   // Tauri opens Settings, then closes the setup window (setup.rs:258-267).
-  // The browser has no Settings window yet (P2-01), so it only closes.
+  // The browser hands off to the configured server's own /setup instead
+  // (C1, 3 Dec 00:10, answer 2): sign-in and client onboarding run there,
+  // on the server's origin, from its client projection. magician.toml is
+  // read off the UI thread.
+  if (!open_handoff_) {
+    ResolveJavascriptCallback(callback_id, base::Value());
+    web_ui()->GetWebContents()->ClosePage();
+    return;
+  }
+  base::ThreadPool::PostTaskAndReplyWithResult(
+      FROM_HERE, {base::MayBlock(), base::TaskPriority::USER_VISIBLE},
+      base::BindOnce([] { return SetupHandoffUrl(ReadRuntimeFacts().config); }),
+      base::BindOnce(&LifecycleMessageHandler::OnHandoffUrl,
+                     weak_factory_.GetWeakPtr(), callback_id.Clone()));
+}
+
+void LifecycleMessageHandler::OnHandoffUrl(base::Value callback_id, GURL url) {
+  if (!IsJavascriptAllowed() || !PageFrame()) {
+    return;
+  }
   ResolveJavascriptCallback(callback_id, base::Value());
+  // SetupHandoffUrl is an HTTP(S) origin from a magician.toml that loaded,
+  // or the loopback default; anything else only closes the page.
+  if (url.is_valid() && url.SchemeIsHTTPOrHTTPS()) {
+    open_handoff_(web_ui()->GetWebContents(), url);
+  }
   web_ui()->GetWebContents()->ClosePage();
 }
 

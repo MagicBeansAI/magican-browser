@@ -73,6 +73,26 @@ bool ArgumentsValid(LifecycleCommand command, const base::Value* args) {
   return false;
 }
 
+// The placement apply_setup_selection or approve_setup names is one the
+// page offers. Arguments already checked by ArgumentsValid.
+bool PlacementOffered(LifecycleCommand command,
+                      const base::Value* args,
+                      base::span<const SetupPlacement> placements) {
+  std::optional<SetupPlacement> placement;
+  if (command == LifecycleCommand::kApplySetupSelection) {
+    if (std::optional<SetupSelection> selection = ParseApplySetupArgs(args)) {
+      placement = selection->placement;
+    }
+  } else if (command == LifecycleCommand::kApproveSetup) {
+    if (std::optional<ApproveSetupArgs> approve = ParseApproveSetupArgs(args)) {
+      placement = approve->selection.placement;
+    }
+  } else {
+    return true;
+  }
+  return placement && std::ranges::contains(placements, *placement);
+}
+
 }  // namespace
 
 std::optional<LifecycleCommand> LifecycleCommandFromName(
@@ -178,6 +198,7 @@ base::expected<LifecycleCommand, InvokeRefusal> DecideInvoke(
     std::string_view name,
     const base::Value* args,
     base::span<const LifecycleCommand> allowed,
+    base::span<const SetupPlacement> placements,
     base::FunctionRef<bool()> consume_activation,
     StartContinuation& continuation,
     base::TimeTicks now) {
@@ -189,7 +210,8 @@ base::expected<LifecycleCommand, InvokeRefusal> DecideInvoke(
   if (!command || !std::ranges::contains(allowed, *command)) {
     return base::unexpected(InvokeRefusal::kNotAvailable);
   }
-  if (!ArgumentsValid(*command, args)) {
+  if (!ArgumentsValid(*command, args) ||
+      !PlacementOffered(*command, args, placements)) {
     return base::unexpected(InvokeRefusal::kBadArguments);
   }
   if (NeedsUserActivation(*command) && !continued && !consume_activation()) {

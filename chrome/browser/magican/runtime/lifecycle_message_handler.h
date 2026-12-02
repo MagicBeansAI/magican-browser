@@ -14,13 +14,14 @@
 #include "chrome/browser/magican/runtime/lifecycle_commands.h"
 #include "chrome/browser/magican/runtime/port_check.h"
 #include "chrome/browser/magican/runtime/runtime_lifecycle_service.h"
+#include "chrome/browser/magican/runtime/setup_plan.h"
 #include "content/public/browser/web_ui_message_handler.h"
+#include "url/gurl.h"
 #include "url/origin.h"
-
-class GURL;
 
 namespace content {
 class RenderFrameHost;
+class WebContents;
 }  // namespace content
 
 namespace magican::runtime {
@@ -37,7 +38,8 @@ inline constexpr char kPortConflictEvent[] = "port-conflict";
 inline constexpr char kNeedsSetupEvent[] = "needs-setup";
 
 // The setup commands' events (setup-progress, setup-consent-needed) go to the
-// invoking page only. finish_setup closes it (setup.rs:263-267).
+// invoking page only. finish_setup hands off to the server's /setup in a
+// normal tab, then closes it (setup.rs:263-267; C1 3 Dec 00:10, answer 2).
 
 // The D1 seam: Tauri `invoke` calls from a Magican WebUI page, answered with
 // cr.webUIResponse(callbackId, ok, value). Each page passes its own command
@@ -51,8 +53,16 @@ inline constexpr char kNeedsSetupEvent[] = "needs-setup";
 // click-spending free_ports grants (StartContinuation).
 class LifecycleMessageHandler : public content::WebUIMessageHandler {
  public:
+  // Opens the hand-off URL (SetupHandoffUrl) in a normal tabbed window of
+  // the page's profile. The setup page then closes.
+  using OpenHandoff = void (*)(content::WebContents* page, const GURL& url);
+
+  // `placements` are the setup placements this page offers (DecideInvoke).
+  // `open_handoff` may be null: finish_setup then only closes the page.
   LifecycleMessageHandler(const GURL& page_url,
-                          base::span<const LifecycleCommand> allowed);
+                          base::span<const LifecycleCommand> allowed,
+                          base::span<const SetupPlacement> placements,
+                          OpenHandoff open_handoff);
   LifecycleMessageHandler(const LifecycleMessageHandler&) = delete;
   LifecycleMessageHandler& operator=(const LifecycleMessageHandler&) = delete;
   ~LifecycleMessageHandler() override;
@@ -65,6 +75,8 @@ class LifecycleMessageHandler : public content::WebUIMessageHandler {
   void HandleInvoke(const base::ListValue& args);
   void HandleFinishSetup(const base::Value& callback_id,
                          const base::Value* args);
+  // finish_setup's answer once magician.toml was read off the UI thread.
+  void OnHandoffUrl(base::Value callback_id, GURL url);
   void OnResult(base::Value callback_id, RuntimeLifecycleService::Reply reply);
   // free_ports' answer may grant the start continuation (X1 r1 I4).
   void OnFreePortsResult(base::Value callback_id,
@@ -77,6 +89,8 @@ class LifecycleMessageHandler : public content::WebUIMessageHandler {
 
   const url::Origin page_origin_;
   const std::vector<LifecycleCommand> allowed_;
+  const std::vector<SetupPlacement> placements_;
+  const OpenHandoff open_handoff_;
   PortConflicts last_port_check_;
   // Settings' free_ports then start_container (X1 r1 I4).
   StartContinuation start_continuation_;
