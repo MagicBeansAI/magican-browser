@@ -126,7 +126,7 @@ enum class InvokeRefusal {
 std::string_view InvokeRefusalText(InvokeRefusal refusal);
 
 // `args` is the optional third element of the invoke message. free_ports
-// takes exactly {"pids": [...]} (ParseFreePortsArgs), the setup commands
+// takes exactly {"ports": [...]} (ParseFreePortsArgs), the setup commands
 // their screens' arguments (setup_plan.h), restart_with_new_config
 // {"config": {...}} (desktop_config.h) and uninstall {"mode": "..."}
 // (uninstall_plan.h); every other command takes none,

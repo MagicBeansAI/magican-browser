@@ -135,14 +135,19 @@ std::vector<uint16_t> FreeConflictsWith(
 base::DictValue PortCheckToValue(base::span<const PortConflict> conflicts);
 base::ListValue PortsToValue(base::span<const uint16_t> ports);
 
-// free_ports' `pids` argument: exactly {"pids": [u32...]}, at most 64.
-std::optional<std::vector<uint32_t>> ParseFreePortsArgs(
+// free_ports' argument (C1, 2 Dec 15:30): exactly {"ports": [port...]},
+// each 1-65535, at most 64. Tauri's {"pids": [...]} is gone: the page no
+// longer sees a pid, so it asks for "the holders of port <n> from the last
+// check" and the browser keeps the pids.
+std::optional<std::vector<uint16_t>> ParseFreePortsArgs(
     const base::Value* args);
 
-// D6 = B: the conflicts in this page's last port check whose pid the page
-// asked for. Every other pid is dropped, so it is never signalled.
-PortConflicts ConflictsForPids(base::span<const uint32_t> pids,
-                               base::span<const PortConflict> last_check);
+// D6 = B, by port: the conflicts in this page's last port check on a port
+// the page asked for. A port the last check did not report is dropped, so
+// no holder of it is signalled; a conflict whose holder lsof did not name
+// is kept, and Free answers its port as still blocked.
+PortConflicts ConflictsForPorts(base::span<const uint16_t> ports,
+                                base::span<const PortConflict> last_check);
 
 // start_container_inner's error when the app's own stale holders could not
 // be freed (commands.rs:1766-1776). Its foreign-holder error, which named

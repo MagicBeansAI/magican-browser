@@ -148,12 +148,13 @@ void LifecycleMessageHandler::HandleInvoke(const base::ListValue& args) {
   }
   PortConflicts to_free;
   if (*command == LifecycleCommand::kFreePorts) {
-    // DecideInvoke has checked the arguments. D6 = B: only pids from this
-    // page's last port check, which one free_ports spends.
-    const std::optional<std::vector<uint32_t>> pids =
+    // DecideInvoke has checked the arguments. D6 = B: only the holders this
+    // page's last port check found on the ports it names (C1 15:30), which
+    // one free_ports spends.
+    const std::optional<std::vector<uint16_t>> ports =
         ParseFreePortsArgs(command_args);
-    if (pids) {
-      to_free = ConflictsForPids(*pids, last_port_check_);
+    if (ports) {
+      to_free = ConflictsForPorts(*ports, last_port_check_);
     }
     last_port_check_.clear();
   }

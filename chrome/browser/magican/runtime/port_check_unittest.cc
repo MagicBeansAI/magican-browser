@@ -225,47 +225,68 @@ TEST(MagicanPortCheck, ResultJsonIsPortCheckResult) {
   EXPECT_EQ(base::WriteJson(PortsToValue(kPorts)), "[3002,3003]");
 }
 
-TEST(MagicanPortCheck, FreePortsTakesOnlyAPidList) {
-  const base::Value good(
-      base::DictValue().Set("pids", base::ListValue().Append(10).Append(20)));
-  EXPECT_EQ(ParseFreePortsArgs(&good), (std::vector<uint32_t>{10, 20}));
-  const base::Value empty(base::DictValue().Set("pids", base::ListValue()));
-  EXPECT_EQ(ParseFreePortsArgs(&empty), std::vector<uint32_t>());
+// C1 15:30: the page names ports, never pids.
+TEST(MagicanPortCheck, FreePortsTakesOnlyAPortList) {
+  const base::Value good(base::DictValue().Set(
+      "ports", base::ListValue().Append(3002).Append(65535)));
+  EXPECT_EQ(ParseFreePortsArgs(&good), (std::vector<uint16_t>{3002, 65535}));
+  const base::Value empty(base::DictValue().Set("ports", base::ListValue()));
+  EXPECT_EQ(ParseFreePortsArgs(&empty), std::vector<uint16_t>());
 
+  // Tauri's pid list is refused.
+  const base::Value pids(
+      base::DictValue().Set("pids", base::ListValue().Append(10)));
   const base::Value extra(base::DictValue()
-                              .Set("pids", base::ListValue().Append(1))
-                              .Set("ports", 3002));
+                              .Set("ports", base::ListValue().Append(3002))
+                              .Set("pids", base::ListValue().Append(10)));
+  const base::Value zero(
+      base::DictValue().Set("ports", base::ListValue().Append(0)));
   const base::Value negative(
-      base::DictValue().Set("pids", base::ListValue().Append(-1)));
+      base::DictValue().Set("ports", base::ListValue().Append(-1)));
+  const base::Value too_big(
+      base::DictValue().Set("ports", base::ListValue().Append(65536)));
   const base::Value text(
-      base::DictValue().Set("pids", base::ListValue().Append("10")));
-  const base::Value not_list(base::DictValue().Set("pids", 10));
+      base::DictValue().Set("ports", base::ListValue().Append("3002")));
+  const base::Value not_list(base::DictValue().Set("ports", 3002));
   base::ListValue many;
   for (int i = 0; i < 65; ++i) {
-    many.Append(i + 2);
+    many.Append(i + 3000);
   }
-  const base::Value too_many(base::DictValue().Set("pids", std::move(many)));
+  const base::Value too_many(base::DictValue().Set("ports", std::move(many)));
   const base::Value none;
-  for (const base::Value* args :
-       {&extra, &negative, &text, &not_list, &too_many, &none}) {
+  for (const base::Value* args : {&pids, &extra, &zero, &negative, &too_big,
+                                  &text, &not_list, &too_many, &none}) {
     EXPECT_FALSE(ParseFreePortsArgs(args).has_value());
   }
   EXPECT_FALSE(ParseFreePortsArgs(nullptr).has_value());
 }
 
-// D6 = B: only pids the page's last port check reported are signalled.
-TEST(MagicanPortCheck, FreePortsKeepsOnlyPidsFromTheLastCheck) {
+// D6 = B: only the holders the page's last port check found on the ports
+// it names are freed; their pids never came from the page.
+TEST(MagicanPortCheck, FreePortsKeepsOnlyHoldersFromTheLastCheck) {
   const PortConflicts last = {{3002, 10, "node", false},
                               {3003, std::nullopt, std::nullopt, false},
                               {3004, 30, "python", false}};
-  constexpr std::array<uint32_t, 3> kAsked = {30, 1, 4242};
-  const PortConflicts chosen = ConflictsForPids(kAsked, last);
-  ASSERT_EQ(chosen.size(), 1u);
-  EXPECT_EQ(chosen[0].port, 3004);
-  EXPECT_EQ(chosen[0].pid, 30u);
-  EXPECT_TRUE(ConflictsForPids(kAsked, {}).empty());
-  constexpr std::array<uint32_t, 0> kNone = {};
-  EXPECT_TRUE(ConflictsForPids(kNone, last).empty());
+  constexpr std::array<uint16_t, 3> kAsked = {3004, 3003, 4242};
+  const PortConflicts chosen = ConflictsForPorts(kAsked, last);
+  ASSERT_EQ(chosen.size(), 2u);
+  EXPECT_EQ(chosen[0].port, 3003);
+  EXPECT_FALSE(chosen[0].pid.has_value());
+  EXPECT_EQ(chosen[1].port, 3004);
+  EXPECT_EQ(chosen[1].pid, 30u);
+  EXPECT_TRUE(ConflictsForPorts(kAsked, {}).empty());
+  constexpr std::array<uint16_t, 0> kNone = {};
+  EXPECT_TRUE(ConflictsForPorts(kNone, last).empty());
+  // A holder lsof could not name is never signalled: Free answers its port
+  // as still blocked.
+  const std::vector<uint16_t> still = FreeConflictsWith(
+      chosen, [](uint16_t, uint32_t) { return true; },
+      [](uint32_t pid) {
+        EXPECT_EQ(pid, 30u);
+        return true;
+      },
+      [](uint16_t, PublishAddress) { return true; });
+  EXPECT_EQ(still, (std::vector<uint16_t>{3003}));
 }
 
 TEST(MagicanPortCheck, StillBlockedErrorIsTauris) {

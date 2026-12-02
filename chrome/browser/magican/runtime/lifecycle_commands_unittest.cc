@@ -120,14 +120,14 @@ TEST(MagicanLifecycleCommands, UninstallTakesAModeAndAClick) {
   EXPECT_EQ(activation.consumed, 2);
 }
 
-base::Value PidsArgs() {
+base::Value PortsArgs() {
   return base::Value(
-      base::DictValue().Set("pids", base::ListValue().Append(4242)));
+      base::DictValue().Set("ports", base::ListValue().Append(3002)));
 }
 
 TEST(MagicanLifecycleCommands, FreePortsWithoutAClickIsRefused) {
   Activation activation{.granted = false};
-  const base::Value args = PidsArgs();
+  const base::Value args = PortsArgs();
   EXPECT_EQ(Decide("free_ports", &args, activation),
             base::unexpected(InvokeRefusal::kNeedsUserActivation));
   EXPECT_EQ(activation.consumed, 1);
@@ -136,7 +136,7 @@ TEST(MagicanLifecycleCommands, FreePortsWithoutAClickIsRefused) {
 
 TEST(MagicanLifecycleCommands, FreePortsWithAClickSpendsIt) {
   Activation activation;
-  const base::Value args = PidsArgs();
+  const base::Value args = PortsArgs();
   EXPECT_EQ(Decide("free_ports", &args, activation),
             LifecycleCommand::kFreePorts);
   EXPECT_EQ(activation.consumed, 1);
@@ -151,7 +151,7 @@ TEST(MagicanLifecycleCommands, RefusedFreePortsSpendsNoClick) {
             base::unexpected(InvokeRefusal::kBadArguments));
   constexpr std::array<LifecycleCommand, 1> kStatusOnly = {
       LifecycleCommand::kGetStatus};
-  const base::Value args = PidsArgs();
+  const base::Value args = PortsArgs();
   EXPECT_EQ(Decide("free_ports", &args, activation, kStatusOnly),
             base::unexpected(InvokeRefusal::kNotAvailable));
   EXPECT_EQ(activation.consumed, 0);
@@ -209,7 +209,7 @@ class MagicanStartContinuationTest : public testing::Test {
                            base::TimeDelta took = base::Seconds(2)) {
     clicks_.clicks = 1;
     const base::Value args(
-        base::DictValue().Set("pids", base::ListValue().Append(4242)));
+        base::DictValue().Set("ports", base::ListValue().Append(3002)));
     ASSERT_EQ(Invoke("free_ports", &args), LifecycleCommand::kFreePorts);
     now_ += took;
     continuation_.OnFreePortsAnswered(freed_every_port, now_);
@@ -247,7 +247,7 @@ TEST_F(MagicanStartContinuationTest, FreePortsThenStartWorksOnce) {
             base::unexpected(InvokeRefusal::kNeedsUserActivation));
   // So does a second free_ports from the same click.
   const base::Value args(
-      base::DictValue().Set("pids", base::ListValue().Append(4242)));
+      base::DictValue().Set("ports", base::ListValue().Append(3002)));
   EXPECT_EQ(Invoke("free_ports", &args),
             base::unexpected(InvokeRefusal::kNeedsUserActivation));
 }
@@ -288,7 +288,7 @@ TEST_F(MagicanStartContinuationTest, ADifferentCommandClearsTheGrant) {
 TEST_F(MagicanStartContinuationTest, ReadOnlyInvokesLeaveTheGrant) {
   clicks_.clicks = 1;
   const base::Value args(
-      base::DictValue().Set("pids", base::ListValue().Append(4242)));
+      base::DictValue().Set("ports", base::ListValue().Append(3002)));
   ASSERT_EQ(Invoke("free_ports", &args), LifecycleCommand::kFreePorts);
   EXPECT_EQ(Invoke("get_status"), LifecycleCommand::kGetStatus);
   continuation_.OnFreePortsAnswered(true, now_);
@@ -323,7 +323,7 @@ TEST_F(MagicanStartContinuationTest, PortsStillBlockedGrantNothing) {
 TEST_F(MagicanStartContinuationTest, AnInvokeBeforeTheAnswerCancelsIt) {
   clicks_.clicks = 1;
   const base::Value args(
-      base::DictValue().Set("pids", base::ListValue().Append(4242)));
+      base::DictValue().Set("ports", base::ListValue().Append(3002)));
   ASSERT_EQ(Invoke("free_ports", &args), LifecycleCommand::kFreePorts);
   EXPECT_FALSE(Invoke("uninstall").has_value());
   continuation_.OnFreePortsAnswered(true, now_);
@@ -354,7 +354,7 @@ TEST_F(MagicanStartContinuationTest, ARefusedStartSpendsTheGrant) {
 
 TEST(MagicanLifecycleCommands, CheckPortsTakesNoArguments) {
   Activation activation{.granted = false};
-  const base::Value args = PidsArgs();
+  const base::Value args = PortsArgs();
   EXPECT_EQ(Decide("check_ports", nullptr, activation),
             LifecycleCommand::kCheckPorts);
   EXPECT_EQ(Decide("check_ports", &args, activation),

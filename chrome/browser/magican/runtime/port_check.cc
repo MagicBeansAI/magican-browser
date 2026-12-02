@@ -29,7 +29,7 @@
 namespace magican::runtime {
 namespace {
 
-constexpr size_t kMaxFreePortsPids = 64;
+constexpr size_t kMaxFreePorts = 64;
 constexpr base::TimeDelta kProbeTimeout = base::Seconds(10);
 // kill_port_holder's wait for the port to be released.
 constexpr base::TimeDelta kReleaseWait = base::Milliseconds(500);
@@ -316,30 +316,31 @@ base::ListValue PortsToValue(base::span<const uint16_t> ports) {
   return list;
 }
 
-std::optional<std::vector<uint32_t>> ParseFreePortsArgs(
+std::optional<std::vector<uint16_t>> ParseFreePortsArgs(
     const base::Value* args) {
   if (!args || !args->is_dict() || args->GetDict().size() != 1) {
     return std::nullopt;
   }
-  const base::ListValue* pids = args->GetDict().FindList("pids");
-  if (!pids || pids->size() > kMaxFreePortsPids) {
+  const base::ListValue* ports = args->GetDict().FindList("ports");
+  if (!ports || ports->size() > kMaxFreePorts) {
     return std::nullopt;
   }
-  std::vector<uint32_t> parsed;
-  for (const base::Value& pid : *pids) {
-    if (!pid.is_int() || pid.GetInt() < 0) {
+  std::vector<uint16_t> parsed;
+  for (const base::Value& port : *ports) {
+    if (!port.is_int() || port.GetInt() < 1 ||
+        port.GetInt() > std::numeric_limits<uint16_t>::max()) {
       return std::nullopt;
     }
-    parsed.push_back(static_cast<uint32_t>(pid.GetInt()));
+    parsed.push_back(static_cast<uint16_t>(port.GetInt()));
   }
   return parsed;
 }
 
-PortConflicts ConflictsForPids(base::span<const uint32_t> pids,
-                               base::span<const PortConflict> last_check) {
+PortConflicts ConflictsForPorts(base::span<const uint16_t> ports,
+                                base::span<const PortConflict> last_check) {
   PortConflicts chosen;
   for (const PortConflict& conflict : last_check) {
-    if (conflict.pid && std::ranges::contains(pids, *conflict.pid)) {
+    if (std::ranges::contains(ports, conflict.port)) {
       chosen.push_back(conflict);
     }
   }

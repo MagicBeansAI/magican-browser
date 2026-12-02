@@ -45,9 +45,10 @@ inline constexpr char kNeedsSetupEvent[] = "needs-setup";
 // events go to the page with cr.webUIListenerCallback.
 //
 // The handler keeps the page's last port check, from check_ports or from a
-// start's `port-conflict`. free_ports may only signal pids from it (D6 = B),
-// and spends it. Every state-changing command needs a click, except the one
-// start_container a click-spending free_ports grants (StartContinuation).
+// start's `port-conflict`. free_ports names ports and may only signal the
+// pids this check found on them (D6 = B), and spends it. Every
+// state-changing command needs a click, except the one start_container a
+// click-spending free_ports grants (StartContinuation).
 class LifecycleMessageHandler : public content::WebUIMessageHandler {
  public:
   LifecycleMessageHandler(const GURL& page_url,
