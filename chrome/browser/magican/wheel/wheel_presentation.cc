@@ -16,6 +16,7 @@
 #include "chrome/browser/ui/color/chrome_color_id.h"
 #include "chrome/grit/generated_resources.h"
 #include "ui/views/accessibility/view_accessibility.h"
+#include "ui/views/widget/widget.h"
 #include "ui/base/l10n/l10n_util.h"
 #include "ui/base/metadata/metadata_impl_macros.h"
 #include "ui/color/color_provider.h"
@@ -400,6 +401,20 @@ void WheelChipView::UpdateHalo() {
 }
 
 void WheelChipView::StartHaloPulse() {
+  views::Widget* widget = GetWidget();
+  if (driver_ != WheelDriver::kNeedsYou ||
+      gfx::Animation::PrefersReducedMotion() || !widget) {
+    return;
+  }
+  // Loops pause while the window is hidden or minimized: no frames, only a
+  // timer that looks again a few periods later.
+  if (!widget->IsVisible() || widget->IsMinimized()) {
+    halo_pause_.Start(FROM_HERE,
+                      motion::kDurHalo * motion::kHaloSlowPeriods,
+                      base::BindOnce(&WheelChipView::StartHaloPulse,
+                                     base::Unretained(this)));
+    return;
+  }
   // Start() does nothing while a pulse is running.
   halo_.Start();
 }
