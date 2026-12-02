@@ -72,8 +72,8 @@ TEST(MagicanFramePalette, SharedBlackFrameStillDiffers) {
   EXPECT_EQ(mono->frame, mario->frame);
   EXPECT_EQ(mario->mode, FrameMode::kDark);
   EXPECT_EQ(mono->mode, FrameMode::kDark);
-  EXPECT_NE(std::tie(mario->surface, mario->text, mario->accent),
-            std::tie(mono->surface, mono->text, mono->accent));
+  EXPECT_NE(std::make_tuple(mario->surface, mario->text, mario->accent),
+            std::make_tuple(mono->surface, mono->text, mono->accent));
 }
 
 }  // namespace
