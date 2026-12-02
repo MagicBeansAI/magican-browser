@@ -12,10 +12,12 @@
 #include <utility>
 
 #include "base/feature_list.h"
+#include "base/functional/bind.h"
 #include "base/memory/raw_ptr.h"
 #include "base/notimplemented.h"
 #include "base/notreached.h"
 #include "base/strings/utf_string_conversions.h"
+#include "base/supports_user_data.h"
 #include "base/task/single_thread_task_runner.h"
 #include "base/trace_event/trace_event.h"
 #include "build/build_config.h"
@@ -603,7 +605,48 @@ std::unique_ptr<content::WebContents> CreateTargetContents(
   return WebContents::Create(create_params);
 }
 
+class RendererOpenSource : public base::SupportsUserData::Data {
+ public:
+  explicit RendererOpenSource(content::WebContents& contents)
+      : source(contents.GetWeakPtr()) {}
+  const base::WeakPtr<content::WebContents> source;
+};
+
+const char kRendererOpenSourceKey = 0;
+
 }  // namespace
+
+namespace chrome {
+
+void RecordRendererOpenedTab(content::WebContents* source,
+                             content::WebContents& target,
+                             bool created_new_contents) {
+  target.RemoveUserData(&kRendererOpenSourceKey);
+  if (!created_new_contents || !source || source == &target) {
+    return;
+  }
+  target.SetUserData(&kRendererOpenSourceKey,
+                     std::make_unique<RendererOpenSource>(*source));
+  // The initial observer notification follows the delegate synchronously.
+  // Do not carry attribution into subsequent navigations.
+  base::SingleThreadTaskRunner::GetCurrentDefault()->PostTask(
+      FROM_HERE, base::BindOnce(
+                     [](base::WeakPtr<content::WebContents> contents) {
+                       if (contents) {
+                         contents->RemoveUserData(&kRendererOpenSourceKey);
+                       }
+                     },
+                     target.GetWeakPtr()));
+}
+
+bool TakeNewRendererOpenedTab(content::WebContents* source,
+                              content::WebContents& target) {
+  auto data = target.TakeUserData(&kRendererOpenSourceKey);
+  return data && source &&
+         static_cast<RendererOpenSource*>(data.get())->source.get() == source;
+}
+
+}  // namespace chrome
 
 namespace internal {
 
@@ -1006,6 +1049,7 @@ base::WeakPtr<content::NavigationHandle> NavigateImpl(
             tabs::TabInterface::MaybeGetFromContents(params->source_contents));
       }
       contents_to_navigate_or_insert = tab_to_insert->GetContents();
+      params->created_new_contents = true;
 
       apps::SetAppIdForWebContents(params->browser->GetProfile(),
                                    contents_to_navigate_or_insert,

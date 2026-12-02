@@ -167,6 +167,9 @@ struct NavigateParams {
   raw_ptr<content::WebContents, DanglingUntriaged>
       navigated_or_inserted_contents = nullptr;
 
+  // Output parameter. Whether Navigate created the returned contents.
+  bool created_new_contents = false;
+
   // [in]  The WebContents that initiated the Navigate() request if such
   //       context is necessary. Default is NULL, i.e. no context.
   // [out] If NULL, this value will be set to the selected WebContents in
