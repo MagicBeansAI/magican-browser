@@ -58,6 +58,7 @@
 #include "chrome/renderer/chrome_render_frame_observer.h"
 #if BUILDFLAG(IS_MAC)
 #include "chrome/renderer/magican_settings_bindings.h"
+#include "chrome/renderer/magican_thread_bindings.h"
 #endif
 #include "chrome/renderer/chrome_render_thread_observer.h"
 #include "chrome/renderer/controlled_frame/controlled_frame_extensions_renderer_api_provider.h"
@@ -665,6 +666,7 @@ void ChromeContentRendererClient::RenderFrameCreated(
   // Magican: install the JS API only after the browser admits this document.
   if (render_frame->IsMainFrame()) {
     new magican::SettingsBindings(render_frame);
+    new magican::ThreadBindings(render_frame);
   }
 #endif
 
