@@ -384,9 +384,11 @@ Reply RunContainerCommand(LifecycleCommand command, const RuntimeFacts& facts) {
                 ManagedContainerDataDir(config, home))) {
           return Reply(base::unexpected(std::move(*refusal)));
         }
+        // A record refusal here gives C1's way out, never "restart": that
+        // is this recreate (C2 swap r1 I-1).
         SystemPortOps ports;
-        if (std::optional<std::string> refusal =
-                OwnerReadLoopbackRefusal(cli, config, ports)) {
+        if (std::optional<std::string> refusal = OwnerReadLoopbackRefusal(
+                cli, config, ports, OwnerReadSite::kRecreateLoopback)) {
           return Reply(base::unexpected(std::move(*refusal)));
         }
         if (std::optional<std::string> refusal =
@@ -486,9 +488,11 @@ Reply RestartWithNewConfigNow(const DesktopConfig& config) {
             cli, facts.config.container_name, data_folder(moved_to))) {
       return Reply(base::unexpected(std::move(*refusal)));
     }
+    // A record refusal here gives C1's way out, never "restart with the new
+    // config": that is this save (C2 swap r1 I-1).
     SystemPortOps ports;
-    if (std::optional<std::string> refusal =
-            OwnerReadLoopbackRefusal(cli, facts.config, ports)) {
+    if (std::optional<std::string> refusal = OwnerReadLoopbackRefusal(
+            cli, facts.config, ports, OwnerReadSite::kRestartWithNewConfig)) {
       return Reply(base::unexpected(std::move(*refusal)));
     }
     if (std::optional<std::string> refusal =

@@ -1068,5 +1068,38 @@ TEST_F(MagicanSetupRunnerTest, ALanShareOfAnotherMountedFolderIsRefused) {
   EXPECT_EQ(OnDisk(), Files(kConfigBefore, kOnboardingBefore));
 }
 
+// C1, 3 Dec 11:05: a running record that publishes other ports, or cannot
+// be read, refuses the approval before the owner read with the restart
+// advice, which is not circular here: only recreate_loopback and
+// restart_with_new_config name C1's way out (C2 swap r1 I-1).
+TEST_F(MagicanSetupRunnerTest, ALanShareOnOtherPortsKeepsTheRestartAdvice) {
+  constexpr char kOtherPorts[] =
+      "{\"3002/tcp\":[{\"HostIp\":\"0.0.0.0\",\"HostPort\":\"4002\"}],"
+      "\"3003/tcp\":[{\"HostIp\":\"127.0.0.1\",\"HostPort\":\"3003\"}]}";
+  for (const bool unreadable : {false, true}) {
+    SCOPED_TRACE(unreadable ? "unreadable" : "other ports");
+    events_.clear();
+    WriteSelectionBefore();
+    FakeSetupHost host;
+    RunningSharedContainer(host, std::nullopt, kOtherPorts);
+    if (unreadable) {
+      host.docker.ports_inspected = Exited(1);
+    }
+
+    const ApproveStart start = ApproveLan(host, /*replace=*/true);
+
+    EXPECT_EQ(start.error, unreadable
+                               ? std::string(kRunningPortsUnreadableError)
+                               : std::string(kRunningWithOtherPortsError));
+    EXPECT_FALSE(start.container);
+    EXPECT_EQ(host.broker_runs, 0);
+    EXPECT_TRUE(host.port_ops.loopback_probed.empty());
+    EXPECT_TRUE(host.port_ops.checked.empty());
+    EXPECT_FALSE(host.docker.Ran("stop"));
+    EXPECT_FALSE(host.docker.Ran("run"));
+    EXPECT_EQ(OnDisk(), Files(kConfigBefore, kOnboardingBefore));
+  }
+}
+
 }  // namespace
 }  // namespace magican::runtime
