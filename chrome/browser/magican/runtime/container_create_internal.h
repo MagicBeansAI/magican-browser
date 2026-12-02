@@ -9,6 +9,7 @@
 #include <string>
 
 #include "base/files/file_path.h"
+#include "base/functional/function_ref.h"
 #include "base/types/expected.h"
 #include "chrome/browser/magican/runtime/container_api_keys.h"
 #include "chrome/browser/magican/runtime/container_create.h"
@@ -63,6 +64,20 @@ ContainerStartResult RecreateContainer(ContainerCli& cli,
                                        const RuntimeConfig& config,
                                        const ContainerCreateConfig& create,
                                        const ContainerApiKeys& keys);
+
+// RecreateContainer with the keys from `read_keys`, which runs only once
+// `ports.FirstUnknown` found every port checkable (X3 x3fix-eacces r1 m1):
+// a port the probe cannot check is refused with CantCheckPortError before
+// magician.toml's [api_keys] is read. A failed read is refused with its
+// text, before anything is staged or changed.
+ContainerStartResult RecreateContainerReadingKeys(
+    ContainerCli& cli,
+    ContainerCreateHost& host,
+    PortOps& ports,
+    const RuntimeConfig& config,
+    const ContainerCreateConfig& create,
+    base::FunctionRef<base::expected<ContainerApiKeys, std::string>()>
+        read_keys);
 
 // The runs ScheduleContainerEnvSweep's chain for `support_dir` has made in
 // this process. For tests. Any thread.

@@ -757,6 +757,75 @@ TEST(MagicanContainerCreate, RecreateKeepsTheContainerForAPortItCannotCheck) {
   EXPECT_TRUE(host.pauses.empty());
 }
 
+// X3 x3fix-eacces r1 m1: the managed recreate (restart_with_new_config,
+// recreate_loopback) refuses a port it cannot check before the keys are
+// read: no read, no keyring, no env-file, no CLI.
+TEST(MagicanContainerCreate, RecreateReadsNoKeysForAPortItCannotCheck) {
+  FakeCreateHost host;
+  RecordingPorts ports({});
+  ports.unknown_at_once = 3003;
+  ScriptedCli cli(ContainerTool::kDocker, {});
+  int reads = 0;
+  const ContainerStartResult recreate = RecreateContainerReadingKeys(
+      cli, host, ports, RuntimeConfig(), DefaultCreate(), [&reads] {
+        ++reads;
+        return base::expected<ContainerApiKeys, std::string>(BothKeys());
+      });
+  EXPECT_EQ(recreate.result,
+            base::unexpected(std::string("Can't check port 3003")));
+  EXPECT_FALSE(recreate.port_conflict.has_value());
+  EXPECT_EQ(reads, 0);
+  EXPECT_TRUE(cli.calls().empty());
+  EXPECT_EQ(ports.unknown_probes, 1);
+  EXPECT_EQ(ports.probes, 0);
+  EXPECT_EQ(host.env_file_writes, 0);
+  EXPECT_EQ(host.keyring_calls, 0);
+  EXPECT_TRUE(base::IsDirectoryEmpty(host.run_dir.GetPath()));
+}
+
+// With every port checkable, the keys are read once, after the check, and
+// the recreate runs as RecreateContainer's; a failed read is refused with
+// its text and touches nothing.
+TEST(MagicanContainerCreate, RecreateReadsTheKeysAfterThePortCheck) {
+  FakeCreateHost host;
+  RecordingPorts ports({});
+  ScriptedCli cli(ContainerTool::kDocker, {Exited(0, "running|img|x"),
+                                           Exited(0), Exited(0), Exited(0)});
+  cli.watched_dir = host.run_dir.GetPath();
+  int reads = 0;
+  int probes_at_read = -1;
+  ContainerStartResult recreate = RecreateContainerReadingKeys(
+      cli, host, ports, RuntimeConfig(), DefaultCreate(), [&] {
+        ++reads;
+        probes_at_read = ports.unknown_probes;
+        return base::expected<ContainerApiKeys, std::string>(BothKeys());
+      });
+  EXPECT_TRUE(recreate.result.has_value());
+  EXPECT_EQ(reads, 1);
+  EXPECT_EQ(probes_at_read, 1);
+  EXPECT_EQ(ports.unknown_probes, 1);
+  ASSERT_EQ(cli.calls().size(), 4u);
+  EXPECT_EQ(cli.calls()[3].front(), "run");
+  ExpectNoValueOnArgv(cli);
+  EXPECT_TRUE(base::IsDirectoryEmpty(host.run_dir.GetPath()));
+
+  FakeCreateHost unread_host;
+  RecordingPorts unread_ports({});
+  ScriptedCli unread_cli(ContainerTool::kDocker, {});
+  recreate = RecreateContainerReadingKeys(
+      unread_cli, unread_host, unread_ports, RuntimeConfig(), DefaultCreate(),
+      [] {
+        return base::expected<ContainerApiKeys, std::string>(
+            base::unexpected(std::string("Could not locate magician.toml")));
+      });
+  EXPECT_EQ(recreate.result,
+            base::unexpected(std::string("Could not locate magician.toml")));
+  EXPECT_TRUE(unread_cli.calls().empty());
+  EXPECT_EQ(unread_ports.probes, 0);
+  EXPECT_EQ(unread_host.env_file_writes, 0);
+  EXPECT_EQ(unread_host.keyring_calls, 0);
+}
+
 // The check before the rm finds nothing it cannot check, but the
 // pre-flight after it does (a port that failed between the two): refused
 // with the same text, no `run`, nothing offered.
