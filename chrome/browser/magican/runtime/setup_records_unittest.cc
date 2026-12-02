@@ -45,7 +45,8 @@ ProbeTools::ProbeTools() = default;
 ProbeTools::~ProbeTools() = default;
 
 base::DictValue Dict(std::string_view json) {
-  std::optional<base::DictValue> dict = base::JSONReader::ReadDict(json);
+  std::optional<base::DictValue> dict =
+      base::JSONReader::ReadDict(json, base::JSON_PARSE_RFC);
   EXPECT_TRUE(dict.has_value()) << json;
   return dict ? std::move(*dict) : base::DictValue();
 }
