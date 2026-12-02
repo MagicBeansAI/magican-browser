@@ -292,7 +292,7 @@ base::expected<RuntimeConfig, std::string> ConfiguredForSelection(
       base::TrimWhitespaceASCII(config.runtime_root, base::TRIM_ALL));
   if (!config.runtime_root.empty() &&
       !base::FilePath(config.runtime_root).IsAbsolute()) {
-    return base::unexpected("Magician data folder must be an absolute path");
+    return base::unexpected("Magican data folder must be an absolute path");
   }
   if (std::optional<std::string> error = EngineBaseUrlError(config)) {
     return base::unexpected(std::move(*error));
@@ -409,11 +409,11 @@ std::optional<std::string> LanConsentLine(const RuntimeConfig& current,
   }
   if (next.expose_lan) {
     return base::StrCat(
-        {"Magician will be reachable from other devices on "
+        {"Magican will be reachable from other devices on "
          "your network on port ",
          base::NumberToString(next.magician_port), "."});
   }
-  return std::string("Magician will be reachable from this Mac only.");
+  return std::string("Magican will be reachable from this Mac only.");
 }
 
 base::FilePath RuntimeRootDir(
@@ -448,7 +448,7 @@ base::DictValue SetupOptionsValue(const RuntimeConfig& config,
   base::ListValue placements;
   placements.Append(PlacementOption(
       SetupPlacement::kNativeInstall, "Install native services here",
-      "Install the Magician backend, Magicutor, and supervisor as services. A "
+      "Install the Magican backend, Magicutor, and supervisor as services. A "
       "source checkout builds and verifies a local package; other "
       "installations use a bundled package.",
       native.available, native.reason, native.available));
@@ -556,7 +556,7 @@ std::vector<std::string> ContainerConsentSummary(
         base::StrCat({"Set up the ", runtime_name, " container runtime"}));
   }
   if (needs_image_pull) {
-    summary.emplace_back("Download the Magician backend container image");
+    summary.emplace_back("Download the Magican backend container image");
   }
   if (replace_existing_container) {
     summary.emplace_back(
@@ -580,7 +580,7 @@ std::vector<std::string> NativeConsentSummary(
     const base::FilePath& runtime_root) {
   std::vector<std::string> summary;
   summary.push_back(base::StrCat(
-      {"Install native Magician backend ", version, " from ", source_display}));
+      {"Install native Magican backend ", version, " from ", source_display}));
   if (from_checkout) {
     summary.emplace_back(
         "Install source prerequisites and shared skill/bot software, then "
@@ -605,7 +605,7 @@ std::vector<std::string> NativeConsentSummary(
       "Register the backend with this operating system so it starts without "
       "a terminal");
   summary.emplace_back(
-      "Start the Magician backend and Magicutor, then verify their health");
+      "Start the Magican backend and Magicutor, then verify their health");
   return summary;
 }
 

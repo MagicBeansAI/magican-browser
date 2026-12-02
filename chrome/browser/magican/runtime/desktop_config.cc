@@ -252,7 +252,7 @@ std::optional<std::string> DesktopConfigError(const DesktopConfig& config) {
   }
   if (config.runtime_root &&
       !base::FilePath(*config.runtime_root).IsAbsolute()) {
-    return "Magician data folder must be an absolute path";
+    return "Magican data folder must be an absolute path";
   }
   return std::nullopt;
 }

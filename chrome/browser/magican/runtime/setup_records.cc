@@ -264,12 +264,12 @@ base::expected<std::string, std::string> NormalizedEngineOrigin(
     std::string_view engine_url) {
   const GURL url(engine_url);
   if (!url.is_valid()) {
-    return base::unexpected("The selected Magician server address is invalid");
+    return base::unexpected("The selected Magican server address is invalid");
   }
   if (!url.SchemeIsHTTPOrHTTPS() || !url.has_host() || url.has_username() ||
       url.has_password()) {
     return base::unexpected(
-        "The selected Magician server must be an HTTP(S) origin");
+        "The selected Magican server must be an HTTP(S) origin");
   }
   return url::Origin::Create(url).Serialize();
 }

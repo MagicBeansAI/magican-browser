@@ -371,7 +371,7 @@ using namespace magican::helpers::voice_detail;
           .Set("source_surface", "global_live_ptt")
           .Set("thread_id", selected_->config.thread)
           .Set("presence_session_id", PresenceSession())
-          .Set("display_label", "Magican Browser Live PTT")
+          .Set("display_label", "Magican Live PTT")
           .Set("capabilities", base::DictValue()
                                    .Set("mic", true)
                                    .Set("realtime_voice", true)

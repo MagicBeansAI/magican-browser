@@ -155,7 +155,7 @@ window.setInterval(refreshEdge, 2000);
 try {
   const state = await magicanHost.getSelectedEngineState();
   server.textContent =
-      state.connected ? 'Magician is connected.' : 'Magician is offline.';
+      state.connected ? 'Magican is connected.' : 'Magican is offline.';
   sharedSettings.disabled = !state.connected;
 } catch {
   server.textContent = 'Magican Settings is unavailable.';

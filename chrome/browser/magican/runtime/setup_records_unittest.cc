@@ -185,11 +185,11 @@ TEST(MagicanSetupRecords, EngineOrigins) {
   EXPECT_EQ(NormalizedEngineOrigin("https://engine.example:443/x").value(),
             "https://engine.example");
   EXPECT_EQ(NormalizedEngineOrigin("not a url").error(),
-            "The selected Magician server address is invalid");
+            "The selected Magican server address is invalid");
   EXPECT_EQ(NormalizedEngineOrigin("https://u:p@engine.example").error(),
-            "The selected Magician server must be an HTTP(S) origin");
+            "The selected Magican server must be an HTTP(S) origin");
   EXPECT_EQ(NormalizedEngineOrigin("ftp://engine.example").error(),
-            "The selected Magician server must be an HTTP(S) origin");
+            "The selected Magican server must be an HTTP(S) origin");
 }
 
 TEST(MagicanSetupRecords, MarkIncompleteWritesOnlyCompletionFields) {

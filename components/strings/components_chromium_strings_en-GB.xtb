@@ -2,7 +2,10 @@
 <!DOCTYPE translationbundle>
 <translationbundle lang="en-GB">
 <translation id="130631256467250065">Your changes will take effect the next time that you restart your device.</translation>
-<translation id="1965068424387304464">Chromium tip: Save passwords</translation>
+<translation id="1767659375263491632">Magican is made possible by the <ph name="BEGIN_LINK_CHROMIUM" />Magican<ph name="END_LINK_CHROMIUM" /> open source project and other <ph name="BEGIN_LINK_OSS" />open source software<ph name="END_LINK_OSS" />.</translation>
+<translation id="1801508509979283354">Allow Magican to access the network in your firewall or antivirus
+          settings.</translation>
+<translation id="1961816527929946209">Magican logo</translation>
 <translation id="261308610302996111">Go to
           the Chromium menu &gt;
           <ph name="SETTINGS_TITLE" />
@@ -11,19 +14,13 @@
           &gt;
           <ph name="PROXIES_TITLE" />
           and make sure that your configuration is set to 'no proxy' or 'direct'.</translation>
-<translation id="275588974610408078">Crash reporting is not available in Chromium.</translation>
-<translation id="3064346599913645280">You're viewing a secure Chromium page</translation>
+<translation id="2870823121917267857">These pages are intended for use by Magican developers, and may not be actively maintained or tested. To enable them, navigate to <ph name="BEGIN_LINK" />chrome://chrome-urls<ph name="LINK_END" />, click the button to enable debug pages and then navigate to this page again.</translation>
 <translation id="3255926992597692024">Chromium is trying to modify settings for filling payment methods.</translation>
-<translation id="358997566136285270">Chromium logo</translation>
-<translation id="3837584850181228767">Chromium tip: Enhanced Safe Browsing</translation>
 <translation id="4050599136622776556">Chromium is trying to edit payment methods.</translation>
-<translation id="4365115785552740256">Chromium is made possible by the <ph name="BEGIN_LINK_CHROMIUM" />Chromium<ph name="END_LINK_CHROMIUM" /> open source project and other <ph name="BEGIN_LINK_OSS" />open source software<ph name="END_LINK_OSS" />.</translation>
-<translation id="4622039161600275920">This page has been blocked by Chromium</translation>
-<translation id="48558539577516920">Allow Chromium to access the network in your firewall or antivirus
-          settings.</translation>
 <translation id="4949828774841497663">Go to Applications &gt; System Settings &gt; Network, select the
           active network, click the Details... button and deselect any proxies
           that may have been selected.</translation>
+<translation id="6060017428923300162">Your changes will take effect the next time you relaunch Magican.</translation>
 <translation id="6480456350195404966">Go to
           the Chromium menu &gt;
           <ph name="SETTINGS_TITLE" />
@@ -34,20 +31,23 @@
           &gt;
           Network and Internet &gt; Proxy
           and deselect 'Automatically detect settings'.</translation>
-<translation id="648062525172759633">These pages are intended for use by Chromium developers, and may not be actively maintained or tested. To enable them, navigate to <ph name="BEGIN_LINK" />chrome://chrome-urls<ph name="LINK_END" />, click the button to enable debug pages and then navigate to this page again.</translation>
 <translation id="6549378540556750549">Chromium is also made possible by other <ph name="BEGIN_LINK_OSS" />open-source software<ph name="END_LINK_OSS" />.</translation>
-<translation id="6613594504749178791">Your changes will take effect the next time you relaunch Chromium.</translation>
-<translation id="691026815377248078">Chromium needs Bluetooth access to continue pairing. <ph name="IDS_BLUETOOTH_DEVICE_CHOOSER_AUTHORIZE_BLUETOOTH_LINK" /></translation>
-<translation id="7681937895330411637">Chromium is made possible by the <ph name="BEGIN_LINK_CHROMIUM" />Chromium<ph name="END_LINK_CHROMIUM" /> open-source project.</translation>
-<translation id="7861509383340276692">Go to
-          the Chromium menu &gt;
+<translation id="6604259023826360110">This page has been blocked by Magican</translation>
+<translation id="6782722418134216369">You're viewing a secure Magican page</translation>
+<translation id="743388006111773927">Magican tip: Enhanced Safe Browsing</translation>
+<translation id="7505335690424434026">Go to
+          the Magican menu &gt;
           <ph name="SETTINGS_TITLE" />
           &gt;
           <ph name="ADVANCED_TITLE" />
           and deselect "<ph name="NO_PREFETCH_DESCRIPTION" />".
           If this does not resolve the issue, we recommend selecting this option
           again for improved performance.</translation>
+<translation id="7681937895330411637">Chromium is made possible by the <ph name="BEGIN_LINK_CHROMIUM" />Chromium<ph name="END_LINK_CHROMIUM" /> open-source project.</translation>
+<translation id="7878746162035632255">Magican needs Bluetooth access to continue pairing. <ph name="IDS_BLUETOOTH_DEVICE_CHOOSER_AUTHORIZE_BLUETOOTH_LINK" /></translation>
+<translation id="7891767788738303828">Magican tip: Save passwords</translation>
+<translation id="8089739648339943237">Crash reporting is not available in Magican.</translation>
 <translation id="8597726643333341451">You're viewing a secure Chrome for testing page</translation>
-<translation id="8684913864886094367">Chromium didn't shut down correctly.</translation>
-<translation id="9183331186620388872">Chromium tip: Search with Lens</translation>
+<translation id="8680717886640971601">Magican didn't shut down correctly.</translation>
+<translation id="9178131017236738356">Magican tip: Search with Lens</translation>
 </translationbundle>

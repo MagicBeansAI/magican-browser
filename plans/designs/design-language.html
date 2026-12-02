@@ -6,7 +6,7 @@
 <title>Magican Design Language</title>
 <link rel="preconnect" href="https://fonts.googleapis.com">
 <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
-<link href="https://fonts.googleapis.com/css2?family=Instrument+Sans:wght@400;500;600;700&family=Instrument+Serif:ital@0;1&family=JetBrains+Mono:wght@400;500&family=Newsreader:opsz,wght@6..72,400;6..72,500&family=Quicksand:wght@400;500;600;700&family=Fredoka:wght@500;600&family=Nunito:wght@400..800&family=Outfit:wght@400..700&family=Baloo+2:wght@400..800&family=Fira+Code:wght@400;500;600&family=IBM+Plex+Mono:wght@400;500;600&family=Press+Start+2P&family=Pixelify+Sans:wght@400..700&family=Bricolage+Grotesque:opsz,wght@12..96,400..800&family=Permanent+Marker&family=Space+Grotesk:wght@400..700&family=Lilita+One&family=Rajdhani:wght@400..700&family=Manrope:wght@400..800&display=swap" rel="stylesheet">
+<link href="https://fonts.googleapis.com/css2?family=Instrument+Sans:wght@400;500;600;700&family=Instrument+Serif:ital@0;1&family=JetBrains+Mono:wght@400;500&family=Newsreader:opsz,wght@6..72,400;6..72,500&family=Fredoka:wght@500;600&family=Nunito:wght@400..800&family=Outfit:wght@400..700&family=Baloo+2:wght@400..800&family=Fira+Code:wght@400;500;600&family=IBM+Plex+Mono:wght@400;500;600&family=Press+Start+2P&family=Pixelify+Sans:wght@400..700&family=Bricolage+Grotesque:opsz,wght@12..96,400..800&family=Permanent+Marker&family=Space+Grotesk:wght@400..700&family=Lilita+One&family=Rajdhani:wght@400..700&family=Manrope:wght@400..800&display=swap" rel="stylesheet">
 <style>
   :root {
     --ink-0: #0c0d10; --ink-1: #121318; --ink-2: #181a21; --ink-3: #20232c; --ink-4: #2a2e39;
@@ -24,8 +24,8 @@
     --display: "Instrument Serif", Georgia, serif;
     --mono: "JetBrains Mono", ui-monospace, monospace;
     --read: "Newsreader", Georgia, serif;
-    --mg-font: "Quicksand", system-ui, sans-serif;
-    --mg-display: "Fredoka", "Quicksand", sans-serif;
+    --mg-font: "Nunito", system-ui, sans-serif;
+    --mg-display: "Fredoka", "Nunito", sans-serif;
   }
   * { box-sizing: border-box; margin: 0; padding: 0; }
   body { background: radial-gradient(1100px 520px at 10% -10%, rgb(143 114 255 / 8%), transparent 60%), var(--ink-0); color: var(--fg); font: 400 14px/1.55 var(--ui); -webkit-font-smoothing: antialiased; }
@@ -295,7 +295,7 @@
       <div class="card pr"><div><h3>Beside you, not on you</h3><p>Agents work in their own lanes, with their own session worktrees. They never move your tab, steal focus or scroll what you're reading.</p><div class="test"><b>Test</b>Start three runs while reading. Has your tab moved?</div><div class="anti"><b>Rules out</b>Agents taking over the active tab.</div></div></div>
       <div class="card pr"><div><h3>The plan is the permission</h3><p>Show the steps and the limits together: which sites, which actions, and where it will stop and ask. Show them once, in plain language, before anything runs.</p><div class="test"><b>Test</b>After approving, are there zero surprise prompts except the stops the plan named?</div><div class="anti"><b>Rules out</b>A stream of yes/no modals in the middle of a run.</div></div></div>
       <div class="card pr"><div><h3>Everything leaves a tape</h3><p>Every action is recorded with its target, a snapshot and its driver. Anything recorded can be audited, branched, kept or taught.</p><div class="test"><b>Test</b>Can you show what happened at step 4 with a picture, not a sentence?</div><div class="anti"><b>Rules out</b>"screenshot captured" with no screenshot.</div></div></div>
-      <div class="card pr"><div><h3>Verbs over features</h3><p>Go, Ask, Do, Teach are the whole vocabulary. Every feature is reached through a verb, not its own button or menu.</p><div class="test"><b>Test</b>Can a new feature ship without adding a toolbar button?</div><div class="anti"><b>Rules out</b>A toolbar that grows one icon per feature.</div></div></div>
+      <div class="card pr"><div><h3>Verbs over features</h3><p>Go, Do, Teach are the whole vocabulary. Every feature is reached through a verb, not its own button or menu.</p><div class="test"><b>Test</b>Can a new feature ship without adding a toolbar button?</div><div class="anti"><b>Rules out</b>A toolbar that grows one icon per feature.</div></div></div>
       <div class="card pr"><div><h3>Never blank</h3><p>Every empty state suggests a next action. The new tab is the feed. An empty Loom shows suggestions. A finished run offers "keep".</p><div class="test"><b>Test</b>Is there any screen with nothing to do?</div><div class="anti"><b>Rules out</b>A blank new tab with a search box and nothing else.</div></div></div>
       <div class="card pr"><div><h3>Logins stay home</h3><p>Intents, tapes and results can travel between peers. Sessions and credentials stay on the device they belong to. Every lane shows where it is running.</p><div class="test"><b>Test</b>For any lane, can you see which device holds its login?</div><div class="anti"><b>Rules out</b>Syncing cookies to "make it work" on another machine.</div></div></div>
       <div class="card pr"><div><h3>Three materials, one theme</h3><p>The <b>frame</b> belongs to the browser and wears your theme in the same mode: a light frame for a light theme, a dark frame for a dark one. <b>Paper</b> is Magican's own pages, wearing the theme fully. The <b>page</b> is the web, shown as it is and never themed. Each one tells you whose content you're looking at.</p><div class="test"><b>Test</b>Cover the URL. Can you still tell whether you're on the web or in Magican?</div><div class="anti"><b>Rules out</b>Themes that recolor websites, or costume fonts in the trusted frame.</div></div></div>
@@ -312,7 +312,7 @@
       <div class="mat"><div class="sw" style="background:linear-gradient(160deg,var(--ink-3),var(--ink-1));color:var(--fg);border-bottom:1px solid var(--line-soft)"><span style="font:500 10.5px/1 var(--mono);color:var(--fg-3);letter-spacing:.1em">FRAME</span><strong>Native chrome</strong></div>
         <div class="meta"><b>The browser itself.</b> Trusted, native, always present.<ul><li>Tabs, verb bar, Loom, strips, tape, sheets</li><li>Driver colors appear only here and in overlays</li><li>Native Views in the fork, not web content</li></ul></div></div>
       <div class="mat"><div class="sw" style="background:linear-gradient(160deg,#fff8f2,#fdfcf8);color:var(--mg-ink)"><span style="font:700 10.5px/1 var(--mg-font);color:var(--mg-ink-2);letter-spacing:.1em">PAPER</span><strong style="font-family:var(--mg-display)">Magican</strong></div>
-        <div class="meta"><b>Magican's own pages.</b> Warm and friendly; it's your existing UI.<ul><li>Feed, Projects, Notes, Apps, the Thread panel</li><li>Quicksand and Fredoka, coral and teal (from <code>app.css</code>)</li><li>Served as <code>magican://</code> tabs</li></ul></div></div>
+        <div class="meta"><b>Magican's own pages.</b> Warm and friendly; it's your existing UI.<ul><li>Feed, Projects, Notes, Apps, the Thread panel</li><li>The theme's own fonts and colours (default Sorbet: Nunito and Fredoka, coral and teal), from <code>app.css</code></li><li>Served as <code>magican://</code> tabs</li></ul></div></div>
       <div class="mat"><div class="sw" style="background:#fff;color:#1a1815;border-bottom:1px solid #eee"><span style="font:700 10.5px/1 var(--ui);color:#8d4e22;letter-spacing:.1em">PAGE</span><strong style="font-family:var(--read);font-weight:500">The web</strong></div>
         <div class="meta"><b>Websites, shown as they are.</b> Untrusted, and never restyled.<ul><li>Magican never draws trusted UI inside a page</li><li>Agent cursor and Tutor marks sit in an overlay above the page</li><li>Reader and summary views are opt-in transforms</li></ul></div></div>
     </div>
@@ -472,7 +472,7 @@
           <span class="thm-tab" style="background:#1a1830;color:#fff5e1">Northstar <span class="drv agent">Magican</span></span>
           <span class="drv needs">Needs you</span><span class="drv you">You</span>
         </div>
-        <div class="thm-paper" style="background:#9dd5ff;color:#0a0a08;font-family:'Fredoka', 'Quicksand', system-ui, sans-serif">
+        <div class="thm-paper" style="background:#9dd5ff;color:#0a0a08;font-family:'Fredoka', 'Nunito', system-ui, sans-serif">
           <strong style="font-family:'Lilita One', 'Bagel Fat One', 'Fredoka', sans-serif">Your day, in motion</strong>
           <span class="thm-btn" style="background:#ff5499;color:#fff;border-radius:16px">Do it</span>
           <span class="thm-sw"><i style="background:#4ec0ff"></i><i style="background:#5fd687"></i><i style="background:#84c8ff"></i></span>
@@ -514,7 +514,7 @@
       <div class="card el"><h3>Wheel <small>who · control</small></h3>
         <div class="stagebox"><span class="wheel you"><span class="knob"></span><span class="b">YOU</span><span class="b">MAGICAN</span></span><span class="wheel none"><span class="knob"></span><span class="b">YOU</span><span class="b">MAGICAN</span></span><span class="wheel agent"><span class="knob"></span><span class="b">YOU</span><span class="b">MAGICAN</span></span></div>
         <p class="rule">A physical two-position switch. When nobody holds it, the knob shrinks to an amber bead in the middle. Moving it is the only way control changes hands. <b>Spring, 350ms.</b></p>
-        <div class="dd"><div class="do"><b>DO</b>Name the other side: TUTOR in lessons, MM for a remote device.</div><div class="dont"><b>DON'T</b>Let a click inside the page silently take the wheel.</div></div></div>
+        <div class="dd"><div class="do"><b>DO</b>Name the other side: TUTOR in lessons, MM for a remote device. Your input takes the wheel visibly (never silently).</div><div class="dont"><b>DON'T</b>Let the wheel change hands with no visible change.</div></div></div>
 
       <div class="card el"><h3>Lane ring <small>what · Loom</small></h3>
         <div class="stagebox">
@@ -537,7 +537,7 @@
         <p class="rule">A full-width band between the toolbar and the page, owned by the browser. <b>Actor, then state, then why.</b> At most two strips at once (wheel, capture). Everything else goes to the Loom or the feed.</p></div>
 
       <div class="card el"><h3>Verb bar <small>intent · omnibar</small></h3>
-        <div class="stagebox"><div class="omni"><div class="verbs"><span>Go</span><span>Ask</span><span class="on">Do</span><span>Teach</span></div><span style="color:var(--fg)">collect November statements from Northstar</span></div></div>
+        <div class="stagebox"><div class="omni"><div class="verbs"><span>Go</span><span class="on">Do</span><span>Teach</span></div><span style="color:var(--fg)">collect November statements from Northstar</span></div></div>
         <p class="rule">The omnibar with four verbs. <b>Tab</b> cycles them, and Magican guesses the verb but you can always see it. The new tab's box is the same bar, mirrored. <b>Do</b> never runs on Enter: Enter shows the plan.</p></div>
 
       <div class="card el"><h3>Plan envelope <small>intent · permission</small></h3>
@@ -583,7 +583,7 @@
           <text x="24" y="26" fill="#eef0f4" font-weight="600">Tabs + driver chips</text><text x="190" y="26" fill="#6b7284">35px · pinned Magican tab first · lane tabs dashed</text>
           <text x="976" y="26" fill="#ff9a9a" text-anchor="end">Circle faces</text>
           <rect x="1" y="41" width="998" height="44" fill="#121318" stroke="#1f222b"/>
-          <text x="24" y="68" fill="#eef0f4" font-weight="600">Verb bar</text><text x="100" y="68" fill="#6b7284">34px · Go · Ask · Do · Teach · Thread toggle</text>
+          <text x="24" y="68" fill="#eef0f4" font-weight="600">Verb bar</text><text x="100" y="68" fill="#6b7284">34px · Go · Do · Teach · Thread toggle</text>
           <rect x="1" y="85" width="998" height="34" fill="#2a1d07"/>
           <text x="24" y="107" fill="#fde7b8" font-weight="600">Strips</text><text x="80" y="107" fill="#c9a76a">42px · wheel / capture · max two · browser-owned</text>
           <rect x="1" y="119" width="200" height="270" fill="#181a21" stroke="#1f222b"/>

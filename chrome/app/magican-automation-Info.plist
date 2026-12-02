@@ -3,6 +3,6 @@
 <plist version="1.0">
 <dict>
 	<key>NSAppleEventsUsageDescription</key>
-	<string>Magican Browser uses Apple Events to send messages, create reminders, and run AppleScript when you choose those actions.</string>
+	<string>Magican uses Apple Events to send messages, create reminders, and run AppleScript when you choose those actions.</string>
 </dict>
 </plist>

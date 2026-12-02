@@ -18,7 +18,7 @@ namespace magican::shell {
 
 namespace {
 
-constexpr char16_t kToolTip[] = u"Magican Browser";
+constexpr char16_t kToolTip[] = u"Magican";
 
 }  // namespace
 

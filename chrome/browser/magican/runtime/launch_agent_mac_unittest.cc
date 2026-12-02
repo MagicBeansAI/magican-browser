@@ -102,20 +102,20 @@ TEST(MagicanLaunchAgent, StartReportsEachFailingStep) {
     FakeRunner runner({Fail("denied")});
     EXPECT_EQ(
         EnsureServiceStarted(runner, kUid, base::FilePath("/p.plist")).error(),
-        "Could not enable the installed Magician backend: denied");
+        "Could not enable the installed Magican backend: denied");
   }
   {
     FakeRunner runner({Ok(), Fail(""), Fail("Bootstrap failed: 5\nmore")});
     EXPECT_EQ(
         EnsureServiceStarted(runner, kUid, base::FilePath("/p.plist")).error(),
-        "Could not register the installed Magician backend: "
+        "Could not register the installed Magican backend: "
         "Bootstrap failed: 5");
   }
   {
     FakeRunner runner({Ok(), Fail(""), Ok(), Fail("again")});
     EXPECT_EQ(
         EnsureServiceStarted(runner, kUid, base::FilePath("/p.plist")).error(),
-        "Could not start the installed Magician backend: again");
+        "Could not start the installed Magican backend: again");
   }
   {
     FakeRunner runner({Ok(), Fail("")});
@@ -131,7 +131,7 @@ TEST(MagicanLaunchAgent, RestartKillsAndKicks) {
 
   FakeRunner failing({Fail("no such service\nx")});
   EXPECT_EQ(RestartService(failing, kUid).error(),
-            "Could not restart the native Magician backend: no such service");
+            "Could not restart the native Magican backend: no such service");
 }
 
 TEST(MagicanLaunchAgent, StopDisablesThenBootsOut) {
@@ -150,7 +150,7 @@ TEST(MagicanLaunchAgent, StopToleratesAServiceThatIsNotLoaded) {
 TEST(MagicanLaunchAgent, StopReportsOtherFailures) {
   FakeRunner runner({Ok(), Fail("Boot-out failed: 5: I/O error\ndetail")});
   EXPECT_EQ(StopService(runner, kUid).error(),
-            "Could not stop the native Magician backend: "
+            "Could not stop the native Magican backend: "
             "Boot-out failed: 5: I/O error");
 }
 

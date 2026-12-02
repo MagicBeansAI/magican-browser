@@ -1,9 +1,9 @@
 COMPANY_FULLNAME=The Chromium Authors
 COMPANY_SHORTNAME=The Chromium Authors
-PRODUCT_FULLNAME=Magican Browser
-PRODUCT_SHORTNAME=Magican Browser
-PRODUCT_INSTALLER_FULLNAME=Chromium Installer
-PRODUCT_INSTALLER_SHORTNAME=Chromium Installer
+PRODUCT_FULLNAME=Magican
+PRODUCT_SHORTNAME=Magican
+PRODUCT_INSTALLER_FULLNAME=Magican Installer
+PRODUCT_INSTALLER_SHORTNAME=Magican Installer
 COPYRIGHT=Copyright @LASTCHANGE_YEAR@ The Chromium Authors. All rights reserved.
 MAC_BUNDLE_ID=ai.magicbeans.magican
 MAC_CREATOR_CODE=Cr24

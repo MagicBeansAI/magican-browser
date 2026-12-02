@@ -26,22 +26,22 @@ namespace {
 
 constexpr char kMalformed[] = "credential request is malformed";
 constexpr char kTooLarge[] = "credential request is too large";
-constexpr char kBadUrl[] = "The Magician API URL is invalid";
+constexpr char kBadUrl[] = "The Magican API URL is invalid";
 constexpr char kOutside[] =
-    "Refusing a desktop request outside the selected Magician API";
+    "Refusing a desktop request outside the selected Magican API";
 constexpr char kBadMethod[] =
-    "The Magician API method is not allowed from Desktop";
+    "The Magican API method is not allowed from Desktop";
 constexpr char kRequestTooLarge[] =
     "The Desktop API request exceeds its size limit";
 constexpr char kResponseTooLarge[] =
-    "The Magician API response exceeds the Desktop size limit";
-constexpr char kUnreachable[] = "Desktop could not reach the Magician API";
+    "The Magican API response exceeds the Desktop size limit";
+constexpr char kUnreachable[] = "Desktop could not reach the Magican API";
 constexpr char kSetupRequired[] =
-    "This Magician server's setup token is required";
+    "This Magican server's setup token is required";
 constexpr char kSetupUnreadable[] =
     "The Desktop setup credential could not be read";
-constexpr char kRemote[] = "Remote Magician authentication is unavailable";
-constexpr char kRedirect[] = "The Magician API redirect was not followed";
+constexpr char kRemote[] = "Remote Magican authentication is unavailable";
+constexpr char kRedirect[] = "The Magican API redirect was not followed";
 
 std::string ErrorJson(std::string_view error) {
   base::DictValue dict;

@@ -891,7 +891,7 @@ TEST(MagicanEnvFile, SnapshotMarksWhatWontLoad) {
   ASSERT_TRUE(json);
   EXPECT_EQ(json->find("SECRETVALUE"), std::string::npos);
   EXPECT_EQ(std::string_view(kEnvFileStopsText),
-            std::string_view("Magician stops reading this file at a line it "
+            std::string_view("Magican stops reading this file at a line it "
                              "can't parse, so the values marked as not "
                              "loading are skipped. Fix that line, then "
                              "restart."));
@@ -1475,7 +1475,7 @@ TEST_F(MagicanEnvFileDiskTest, SaveRefusesAValueTheBackendWouldSkip) {
     EXPECT_EQ(ErrorOf(SaveEnvValue(file_, edit)), kEnvSaveWontLoadText) << key;
   }
   EXPECT_EQ(std::string_view(kEnvSaveWontLoadText),
-            std::string_view("Nothing was saved: Magician stops reading the "
+            std::string_view("Nothing was saved: Magican stops reading the "
                              "environment file at an earlier line, so it "
                              "would skip this value. Fix that line first."));
   std::string written;

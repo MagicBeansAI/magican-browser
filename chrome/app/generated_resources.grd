@@ -713,7 +713,7 @@ are declared in tools/grit/grit_args.gni.
           Automation is paused
         </message>
         <message name="IDS_MAGICAN_AUTOMATION_WAITING_FOR_INPUT" desc="Status in the native Magican controls when the user must respond in Magician, the companion app.">
-          Input needed in Magician
+          Input needed in Magican
         </message>
         <message name="IDS_MAGICAN_AUTOMATION_WAITING_FOR_CHILDREN" desc="Status in the native Magican controls while the automation waits for work it delegated.">
           Waiting for delegated work
@@ -788,10 +788,10 @@ are declared in tools/grit/grit_args.gni.
           Ignore
         </message>
         <message name="IDS_MAGICAN_WHATSAPP_CALL_REFUSED" desc="Magican: the WhatsApp call infobar's text after the user chose Join as Magican or Listen and the Magician assistant did not take the call, which keeps ringing for the user. The infobar keeps its buttons. Magician is a product name and is not translated.">
-          Magician couldn't take this call. Sign in to Magician to use Join/Listen.
+          Magican couldn't take this call. Sign in to Magican to use Join/Listen.
         </message>
         <message name="IDS_MAGICAN_WHATSAPP_CALL_USE_OBSERVE" desc="Magican: the WhatsApp call infobar's text after the user chose Join as Magican or Listen and the Magician assistant answered that it can take this call only when the user answers it from Magician's Observe panel. The call keeps ringing. Magician and Observe are product names and are not translated.">
-          Answer from Magician's Observe panel.
+          Answer from Magican's Observe panel.
         </message>
         <message name="IDS_MAGICAN_WHATSAPP_CALL_OPEN_OBSERVE" desc="Magican: button in the WhatsApp call infobar, shown with IDS_MAGICAN_WHATSAPP_CALL_USE_OBSERVE, that opens Magician's Observe panel in a new tab. Observe is a product name and is not translated.">
           Open Observe

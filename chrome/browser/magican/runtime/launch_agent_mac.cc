@@ -88,7 +88,7 @@ LaunchAgentResult EnsureServiceStarted(LaunchctlRunner& runner,
   const LaunchctlResult enabled = runner.Run(EnableArgs(uid));
   if (!enabled.success) {
     return base::unexpected(
-        CommandFailure("enable the installed Magician backend", enabled));
+        CommandFailure("enable the installed Magican backend", enabled));
   }
   if (runner.Run(KickstartArgs(uid, /*kill_running=*/false)).success) {
     return base::ok();
@@ -100,13 +100,13 @@ LaunchAgentResult EnsureServiceStarted(LaunchctlRunner& runner,
   const LaunchctlResult registered = runner.Run(BootstrapArgs(uid, plist));
   if (!registered.success) {
     return base::unexpected(
-        CommandFailure("register the installed Magician backend", registered));
+        CommandFailure("register the installed Magican backend", registered));
   }
   const LaunchctlResult started =
       runner.Run(KickstartArgs(uid, /*kill_running=*/false));
   if (!started.success) {
     return base::unexpected(
-        CommandFailure("start the installed Magician backend", started));
+        CommandFailure("start the installed Magican backend", started));
   }
   return base::ok();
 }
@@ -116,7 +116,7 @@ LaunchAgentResult RestartService(LaunchctlRunner& runner, uid_t uid) {
       runner.Run(KickstartArgs(uid, /*kill_running=*/true));
   if (!restarted.success) {
     return base::unexpected(
-        CommandFailure("restart the native Magician backend", restarted));
+        CommandFailure("restart the native Magican backend", restarted));
   }
   return base::ok();
 }
@@ -129,7 +129,7 @@ LaunchAgentResult StopService(LaunchctlRunner& runner, uid_t uid) {
   }
   // Tauri returns the whole trimmed stderr. Only its first line leaves here.
   return base::unexpected(
-      base::StrCat({"Could not stop the native Magician backend: ",
+      base::StrCat({"Could not stop the native Magican backend: ",
                     FirstLine(stopped.output)}));
 }
 

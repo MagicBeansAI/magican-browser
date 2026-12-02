@@ -218,7 +218,7 @@ base::expected<PackageManifest, std::string> ReadPackageManifest(
 base::expected<std::string, std::string> PlatformTarget(bool arm64) {
   if (!arm64) {
     return base::unexpected(
-        "Magician needs a Mac with Apple Silicon (M1 or later) on macOS 14 "
+        "Magican needs a Mac with Apple Silicon (M1 or later) on macOS 14 "
         "or newer; Intel Macs are not supported");
   }
   return std::string("aarch64-apple-darwin");
@@ -513,7 +513,7 @@ base::expected<std::pair<std::string, bool>, std::string> PackageSummary(
                             InstallPrefixPreExists(prefix));
     }
   }
-  return base::unexpected("No compatible native Magician backend package");
+  return base::unexpected("No compatible native Magican backend package");
 }
 
 bool PathStartsWith(const base::FilePath& path, const base::FilePath& base) {

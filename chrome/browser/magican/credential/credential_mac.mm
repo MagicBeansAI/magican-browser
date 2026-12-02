@@ -59,7 +59,7 @@ std::string Utf8(NSString* text) {
 namespace {
 
 constexpr base::TimeDelta kFetchBudget = base::Seconds(20);
-constexpr char kUnreachable[] = "Desktop could not reach the Magician API";
+constexpr char kUnreachable[] = "Desktop could not reach the Magican API";
 
 class LoginKeychain : public SessionSource {
  public:
