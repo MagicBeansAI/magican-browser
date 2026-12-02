@@ -1,0 +1,679 @@
+// Copyright 2026 The Chromium Authors
+// Use of this source code is governed by a BSD-style license that can be
+// found in the LICENSE file.
+
+#include "chrome/browser/magican/runtime/env_file.h"
+
+#include <algorithm>
+#include <array>
+#include <limits>
+#include <memory>
+#include <set>
+#include <tuple>
+#include <utility>
+#include <vector>
+
+#include "base/environment.h"
+#include "base/files/file_util.h"
+#include "base/files/important_file_writer.h"
+#include "base/strings/strcat.h"
+#include "base/strings/string_util.h"
+#include "base/threading/scoped_blocking_call.h"
+#include "chrome/browser/magican/runtime/runtime_paths.h"
+#include "chrome/browser/magican/runtime/runtime_status.h"
+#include "chrome/browser/magican/runtime/setup_plan.h"
+
+namespace magican::runtime {
+namespace {
+
+// ADDED_BY_MARKER (env_file.rs:8).
+constexpr char kAddedByMarker[] = "# Added by Magican Desktop";
+
+// value_preview's mask (env_file.rs:396): four U+2022 BULLETs, in UTF-8.
+constexpr char kSecretMask[] =
+    "\xE2\x80\xA2\xE2\x80\xA2\xE2\x80\xA2\xE2\x80\xA2";
+
+constexpr std::string_view kExportPrefix = "export ";
+
+// Tauri reads the whole file; the browser stops at 1 MiB.
+constexpr size_t kMaxEnvFileBytes = 1024 * 1024;
+
+struct KnownEnvKey {
+  std::string_view key;
+  std::string_view label;
+  std::string_view category;
+  std::string_view description;
+  bool secret;
+};
+
+// known_env_keys (env_file.rs:458-801), in Tauri's order, which ranks the
+// snapshot (known_rank, env_file.rs:427-429). Every one requires a restart.
+constexpr auto kKnownEnvKeys = std::to_array<KnownEnvKey>({
+    {"OPENAI_API_KEY", "OpenAI API Key", "Provider Keys",
+     "Used by OpenAI chat, realtime, STT, TTS, and analysis profiles.", true},
+    {"ANTHROPIC_API_KEY", "Anthropic API Key", "Provider Keys",
+     "Used by Anthropic Claude profiles and Claude-backed skills.", true},
+    {"GEMINI_API_KEY", "Gemini API Key", "Provider Keys",
+     "Used by Gemini chat, live voice, image, and video providers.", true},
+    {"GOOGLE_API_KEY", "Google API Key", "Provider Keys",
+     "Fallback key used by Google/Gemini-backed tools.", true},
+    {"MINIMAX_API_KEY", "MiniMax API Key", "Provider Keys",
+     "Used by MiniMax TTS and MiniMax media skills.", true},
+    {"MAGICIAN_MINIMAX_GROUP_ID", "MiniMax Group ID", "Provider Keys",
+     "MiniMax account group identifier required by MiniMax audio APIs.", false},
+    {"VEO31_API_KEY", "Veo API Key", "Provider Keys",
+     "Optional direct key for the Veo 3.1 video generation capability.", true},
+    {"DEEPSEEK_API_KEY", "DeepSeek API Key", "Provider Keys",
+     "Used by DeepSeek LLM profiles when configured.", true},
+    {"SARVAM_API_KEY", "Sarvam API Key", "Provider Keys",
+     "Used by Sarvam (Indic-language) LLM profiles when configured.", true},
+    {"OPENROUTER_API_KEY", "OpenRouter API Key", "Provider Keys",
+     "Used by OpenRouter LLM profiles when configured.", true},
+    {"EXA_API_KEY", "Exa API Key", "Provider Keys",
+     "Used by web research and search skills.", true},
+    {"TAVILY_API_KEY", "Tavily API Key", "Provider Keys",
+     "Used by web research and search skills.", true},
+    {"CLOAKBROWSER_LICENSE_KEY", "CloakBrowser License Key", "Provider Keys",
+     "Unlocks the current CloakBrowser binary; free keys permit one "
+     "concurrent session.",
+     true},
+    {"MAGICIAN_ENV", "Backend environment", "Runtime",
+     "Runtime environment label for backend services.", false},
+    {"MAGICIAN_RUNTIME_MODE", "Runtime Mode", "Runtime",
+     "Runtime mode passed to the backend by the supervisor.", false},
+    {"MAGICIAN_PORT", "Magician backend port", "Runtime",
+     "Override port for the Magician backend.", false},
+    {"MAGICUTOR_PORT", "Magicutor Port", "Runtime",
+     "Override port for Magicutor.", false},
+    {"MAGICIAN_HOST_GATEWAY_URL", "Host Gateway URL", "Runtime",
+     "Loopback URL runtime services use to reach desktop-native services.",
+     false},
+    {"MAGICIAN_DESKTOP_MANAGE_RUNTIME", "Desktop Manages Runtime", "Runtime",
+     "Set to 0/false to let Makefile or another supervisor own services.",
+     false},
+    {"MAGICIAN_CONFIG_PATH", "Magician backend config path", "Runtime",
+     "Optional path to magician-config.yaml.", false},
+    {"MAGICIAN_STORAGE_PATH", "Storage Path", "Runtime",
+     "Optional root for artifact and storage data.", false},
+    {"MAGICIAN_ROOT_DIR", "Runtime Root Directory", "Runtime",
+     "Optional runtime root override used before the default storage path.",
+     false},
+    {"MAGICIAN_OWNER_KAPSO_IDENTITIES", "Kapso Owner Identities", "Access",
+     "Private comma-separated Kapso/WhatsApp sender identities referenced by "
+     "envoy.owner_identity_envs.",
+     true},
+    {"MAGICIAN_OWNER_TELEGRAM_IDENTITIES", "Telegram Owner Identities",
+     "Access",
+     "Private comma-separated Telegram numeric chat ids referenced by "
+     "envoy.owner_identity_envs.",
+     true},
+    {"MAGICIAN_OWNER_AGENTMAIL_IDENTITIES", "AgentMail Owner Identities",
+     "Access",
+     "Private comma-separated AgentMail owner email identities referenced by "
+     "envoy.owner_identity_envs.",
+     true},
+    {"MAGICIAN_OLLAMA_KEEP_ALIVE", "Ollama Keep Alive", "Runtime",
+     "Override runtime.ollama.keep_alive for local Ollama model residency.",
+     false},
+    {"MAGICLLM_OLLAMA_KEEP_ALIVE", "MagicLLM Ollama Keep Alive", "Runtime",
+     "Lower-level Ollama provider override; prefer runtime.ollama.keep_alive "
+     "or MAGICIAN_OLLAMA_KEEP_ALIVE.",
+     false},
+    {"MAGICIAN_OLLAMA_EMBEDDING_KEEP_ALIVE", "Ollama Embedding Keep Alive",
+     "Runtime",
+     "Embedding-specific Ollama keep_alive override for vector and memory "
+     "index calls.",
+     false},
+    {"MAGICIAN_MEMORY_EMBEDDING_KEEP_ALIVE", "Memory Embedding Keep Alive",
+     "Runtime",
+     "Legacy memory-index embedding keep_alive override; prefer "
+     "runtime.ollama.keep_alive.",
+     false},
+    {"MAGICIAN_MEMORY_OLLAMA_KEEP_ALIVE", "Memory Ollama Keep Alive", "Runtime",
+     "Legacy memory Ollama keep_alive override; prefer "
+     "runtime.ollama.keep_alive.",
+     false},
+    {"MEET_BOT_STT", "Meeting STT Mode", "Meetings",
+     "Meeting transcription mode, such as local or cloud.", false},
+    {"MEET_BOT_STT_SEGMENT_SECS", "Meeting STT Segment Seconds", "Meetings",
+     "Chunk duration for meeting STT capture.", false},
+    {"MEET_LISTEN_AUTO_STOP_SECS", "Passive Listen Auto Stop", "Meetings",
+     "Idle auto-stop duration for passive meeting listening.", false},
+    {"MEET_LISTEN_MAX_SECS", "Passive Listen Max Duration", "Meetings",
+     "Maximum duration for passive meeting listening.", false},
+    {"MEET_BOT_THREAD", "Meeting Thread", "Meetings",
+     "Default chat thread used by meeting transcripts and responses.", false},
+    {"MEET_BOT_TTS_VOICE", "Meeting TTS Voice", "Meetings",
+     "Optional voice override for meeting responses.", false},
+    {"MEET_BOT_TTS_MODEL", "Meeting TTS Model", "Meetings",
+     "Optional TTS model override for meeting responses.", false},
+    {"MEET_BOT_OLLAMA_KEEP_ALIVE", "Meeting Ollama Keep Alive", "Meetings",
+     "Meeting fallback summarizer keep_alive override; prefer "
+     "runtime.ollama.keep_alive.",
+     false},
+    {"MAGICIAN_MACOS_SPEECH_HELPER_BIN", "macOS Speech Helper", "Host Helpers",
+     "Override path for the macOS speech helper binary.", false},
+    {"MAGICIAN_MACOS_MEET_AUDIO_BIN", "macOS Meeting Audio Helper",
+     "Host Helpers", "Override path for the macOS meeting audio helper binary.",
+     false},
+    {"MAGICIAN_MACOS_PRESENCE_HOST_BIN", "macOS Presence Host", "Host Helpers",
+     "Override path for the macOS presence host binary.", false},
+    {"MAGICIAN_VOSK_MODEL_DIR", "Vosk Model Directory", "Host Helpers",
+     "Override path for the local wake-word Vosk model.", false},
+});
+
+// config_path_for_env_key (env_file.rs:431-456).
+constexpr auto kConfigPaths =
+    std::to_array<std::pair<std::string_view, std::string_view>>({
+        {"OPENAI_API_KEY", "llm.router.profiles.*.api_key_env"},
+        {"ANTHROPIC_API_KEY", "llm.router.profiles.*.api_key_env"},
+        {"GEMINI_API_KEY", "llm.router.profiles.*.api_key_env"},
+        {"GOOGLE_API_KEY", "llm.router.profiles.*.api_key_env"},
+        {"DEEPSEEK_API_KEY", "llm.router.profiles.*.api_key_env"},
+        {"OPENROUTER_API_KEY", "llm.router.profiles.*.api_key_env"},
+        {"SARVAM_API_KEY", "llm.router.profiles.*.api_key_env"},
+        {"MINIMAX_API_KEY", "media.tts.providers.*.api_key_env"},
+        {"MAGICIAN_MINIMAX_GROUP_ID", "media.tts.providers.*.group_id_env"},
+        {"MAGICIAN_CONFIG_PATH", "magician-config.yaml path override"},
+        {"MAGICIAN_STORAGE_PATH", "storage_path"},
+        {"MAGICIAN_ROOT_DIR", "storage_path"},
+        {"MAGICIAN_PORT", "network.magician_port"},
+        {"MAGICUTOR_PORT", "network.magicutor_port"},
+        {"MAGICIAN_OWNER_KAPSO_IDENTITIES", "envoy.owner_identity_envs"},
+        {"MAGICIAN_OWNER_TELEGRAM_IDENTITIES", "envoy.owner_identity_envs"},
+        {"MAGICIAN_OWNER_AGENTMAIL_IDENTITIES", "envoy.owner_identity_envs"},
+        {"MAGICIAN_OLLAMA_KEEP_ALIVE", "runtime.ollama.keep_alive"},
+        {"MAGICLLM_OLLAMA_KEEP_ALIVE", "runtime.ollama.keep_alive"},
+        {"MAGICIAN_OLLAMA_EMBEDDING_KEEP_ALIVE", "runtime.ollama.keep_alive"},
+        {"MAGICIAN_MEMORY_EMBEDDING_KEEP_ALIVE", "runtime.ollama.keep_alive"},
+        {"MAGICIAN_MEMORY_OLLAMA_KEEP_ALIVE", "runtime.ollama.keep_alive"},
+        {"MEET_BOT_OLLAMA_KEEP_ALIVE", "runtime.ollama.keep_alive"},
+        {"MEET_BOT_TTS_VOICE", "media.tts.providers.*.voice"},
+        {"MEET_BOT_TTS_MODEL", "media.tts.providers.*.model"},
+    });
+
+// The index of `key` in kKnownEnvKeys.
+std::optional<size_t> KnownRank(std::string_view key) {
+  for (size_t i = 0; i < kKnownEnvKeys.size(); ++i) {
+    if (kKnownEnvKeys[i].key == key) {
+      return i;
+    }
+  }
+  return std::nullopt;
+}
+
+std::optional<std::string_view> ConfigPathFor(std::string_view key) {
+  for (const auto& [known, path] : kConfigPaths) {
+    if (known == key) {
+      return path;
+    }
+  }
+  return std::nullopt;
+}
+
+// str::lines: split at LF, dropping a CR right before it; a final LF ends
+// the last line without starting another.
+std::vector<std::string_view> Lines(std::string_view content) {
+  std::vector<std::string_view> lines;
+  while (!content.empty()) {
+    const size_t end = content.find('\n');
+    std::string_view line = content.substr(0, end);
+    if (end == std::string_view::npos) {
+      lines.push_back(line);
+      break;
+    }
+    if (line.ends_with('\r')) {
+      line.remove_suffix(1);
+    }
+    lines.push_back(line);
+    content.remove_prefix(end + 1);
+  }
+  return lines;
+}
+
+// parse_env_assignment (env_file.rs:300-313): the key and the raw value.
+std::optional<std::pair<std::string_view, std::string_view>> ParseEnvAssignment(
+    std::string_view line) {
+  std::string_view trimmed =
+      base::TrimWhitespaceASCII(line, base::TRIM_LEADING);
+  if (trimmed.empty() || trimmed.starts_with('#')) {
+    return std::nullopt;
+  }
+  if (trimmed.starts_with(kExportPrefix)) {
+    trimmed.remove_prefix(kExportPrefix.size());
+  }
+  const size_t equals = trimmed.find('=');
+  if (equals == std::string_view::npos) {
+    return std::nullopt;
+  }
+  const std::string_view key =
+      base::TrimWhitespaceASCII(trimmed.substr(0, equals), base::TRIM_ALL);
+  if (!IsValidEnvKey(key)) {
+    return std::nullopt;
+  }
+  return std::make_pair(key,
+                        base::TrimWhitespaceASCII(trimmed.substr(equals + 1),
+                                                  base::TRIM_LEADING));
+}
+
+// unescape_double_quoted (env_file.rs:329-351).
+std::string UnescapeDoubleQuoted(std::string_view value) {
+  std::string output;
+  for (size_t i = 0; i < value.size(); ++i) {
+    if (value[i] != '\\') {
+      output.push_back(value[i]);
+      continue;
+    }
+    if (i + 1 == value.size()) {
+      output.push_back('\\');
+      break;
+    }
+    const char next = value[++i];
+    switch (next) {
+      case 'n':
+        output.push_back('\n');
+        break;
+      case 'r':
+        output.push_back('\r');
+        break;
+      case 't':
+        output.push_back('\t');
+        break;
+      case '"':
+        output.push_back('"');
+        break;
+      case '\\':
+        output.push_back('\\');
+        break;
+      default:
+        output.push_back('\\');
+        output.push_back(next);
+        break;
+    }
+  }
+  return output;
+}
+
+// parse_env_value (env_file.rs:315-327).
+std::string ParseEnvValue(std::string_view raw) {
+  const std::string_view trimmed =
+      base::TrimWhitespaceASCII(raw, base::TRIM_ALL);
+  if (trimmed.size() >= 2) {
+    const std::string_view inner = trimmed.substr(1, trimmed.size() - 2);
+    if (trimmed.front() == '\'' && trimmed.back() == '\'') {
+      return std::string(inner);
+    }
+    if (trimmed.front() == '"' && trimmed.back() == '"') {
+      return UnescapeDoubleQuoted(inner);
+    }
+  }
+  return std::string(trimmed);
+}
+
+// escape_double_quoted (env_file.rs:369-376).
+std::string EscapeDoubleQuoted(std::string_view value) {
+  std::string output;
+  for (const char ch : value) {
+    switch (ch) {
+      case '\\':
+        output.append("\\\\");
+        break;
+      case '"':
+        output.append("\\\"");
+        break;
+      case '\n':
+        output.append("\\n");
+        break;
+      case '\r':
+        output.append("\\r");
+        break;
+      case '\t':
+        output.append("\\t");
+        break;
+      default:
+        output.push_back(ch);
+        break;
+    }
+  }
+  return output;
+}
+
+bool IsPlainValueChar(char ch) {
+  switch (ch) {
+    case '_':
+    case '-':
+    case '.':
+    case '/':
+    case ':':
+    case '@':
+    case '%':
+    case '+':
+    case '=':
+    case ',':
+      return true;
+    default:
+      return base::IsAsciiAlphaNumeric(ch);
+  }
+}
+
+// render_env_assignment (env_file.rs:353-367).
+std::string RenderEnvAssignment(std::string_view key, std::string_view value) {
+  if (value.empty()) {
+    return base::StrCat({key, "="});
+  }
+  if (std::ranges::all_of(value, IsPlainValueChar)) {
+    return base::StrCat({key, "=", value});
+  }
+  return base::StrCat({key, "=\"", EscapeDoubleQuoted(value), "\""});
+}
+
+// read_env_file_lossy (env_file.rs:234-240): a missing file reads as empty.
+// Tauri's read_to_string also refuses text that is not UTF-8.
+base::expected<std::string, std::string> ReadEnvFileLossy(
+    const base::FilePath& path) {
+  if (!base::PathExists(path)) {
+    return std::string();
+  }
+  std::string content;
+  if (!base::ReadFileToStringWithMaxSize(path, &content, kMaxEnvFileBytes)) {
+    return base::unexpected(base::StrCat({"failed to read ", path.value()}));
+  }
+  if (!base::IsStringUTF8AllowingNoncharacters(content)) {
+    return base::unexpected(
+        base::StrCat({"failed to read ", path.value(),
+                      ": stream did not contain valid UTF-8"}));
+  }
+  return content;
+}
+
+// write_env_file_atomically (env_file.rs:242-253): the parent made, then a
+// temporary file in it renamed over the file. An existing file's
+// permissions are kept; a new one is 0600.
+base::expected<void, std::string> WriteEnvFileAtomically(
+    const base::FilePath& path,
+    std::string_view content) {
+  const base::FilePath parent = path.DirName();
+  if (!base::CreateDirectory(parent)) {
+    return base::unexpected(
+        base::StrCat({"failed to create ", parent.value()}));
+  }
+  int mode = 0;
+  const bool had_mode = base::GetPosixFilePermissions(path, &mode);
+  if (!base::ImportantFileWriter::WriteFileAtomically(path, content)) {
+    return base::unexpected(base::StrCat({"failed to replace ", path.value()}));
+  }
+  if (had_mode) {
+    // On failure the file keeps the writer's 0600.
+    base::SetPosixFilePermissions(path, mode & base::FILE_PERMISSION_MASK);
+  }
+  return base::ok();
+}
+
+base::expected<base::DictValue, std::string> SnapshotOf(
+    const ActiveEnvFile& file) {
+  base::expected<std::string, std::string> content =
+      ReadEnvFileLossy(file.path);
+  if (!content.has_value()) {
+    return base::unexpected(std::move(content.error()));
+  }
+  // path.is_file().
+  const bool exists =
+      base::PathExists(file.path) && !base::DirectoryExists(file.path);
+  return EnvSnapshotValue(file, exists, *content);
+}
+
+}  // namespace
+
+EnvValueEdit::EnvValueEdit() = default;
+EnvValueEdit::EnvValueEdit(const EnvValueEdit&) = default;
+EnvValueEdit::EnvValueEdit(EnvValueEdit&&) = default;
+EnvValueEdit& EnvValueEdit::operator=(const EnvValueEdit&) = default;
+EnvValueEdit& EnvValueEdit::operator=(EnvValueEdit&&) = default;
+EnvValueEdit::~EnvValueEdit() = default;
+
+base::expected<ActiveEnvFile, std::string> ResolveEnvFile(
+    EnvLookup get_env,
+    const RuntimeConfig& config,
+    const base::FilePath& home) {
+  // env_file_override_active and active_env_file's override.
+  if (const std::optional<std::string> path = get_env(kEnvFileOverrideVar)) {
+    const std::string_view trimmed =
+        base::TrimWhitespaceASCII(*path, base::TRIM_ALL);
+    if (!trimmed.empty()) {
+      return ActiveEnvFile{"override", base::FilePath(trimmed)};
+    }
+  }
+  // Tauri's ENGINE_IS_REMOTE is config.is_remote_engine() as last applied.
+  if (IsRemoteEngine(config)) {
+    return base::unexpected(kEngineOwnedEnvFileText);
+  }
+  const bool development = get_env("TAURI_DEBUG").has_value();
+  const base::FilePath root =
+      RuntimeRootDir(get_env, config, home, SupportDirectory(home));
+  return ActiveEnvFile{development ? "development" : "production",
+                       root.Append(development ? ".env.development" : ".env")};
+}
+
+base::expected<ActiveEnvFile, std::string> ResolveSystemEnvFile(
+    const RuntimeConfig& config,
+    const base::FilePath& home) {
+  std::unique_ptr<base::Environment> env = base::Environment::Create();
+  return ResolveEnvFile(
+      [&env](std::string_view key) {
+        // GetVar takes a cstring_view, which needs a NUL-terminated string.
+        return env->GetVar(std::string(key));
+      },
+      config, home);
+}
+
+bool IsValidEnvKey(std::string_view key) {
+  if (key.empty() || (key.front() != '_' && !base::IsAsciiAlpha(key.front()))) {
+    return false;
+  }
+  return std::ranges::all_of(key.substr(1), [](char ch) {
+    return ch == '_' || base::IsAsciiAlphaNumeric(ch);
+  });
+}
+
+bool LooksLikeSecretKey(std::string_view key) {
+  const std::string upper = base::ToUpperASCII(key);
+  for (std::string_view part : {"KEY", "TOKEN", "SECRET", "PASSWORD",
+                                "CREDENTIAL", "COOKIE", "PRIVATE"}) {
+    if (upper.find(part) != std::string::npos) {
+      return true;
+    }
+  }
+  return false;
+}
+
+std::map<std::string, std::string> ParseEnvValues(std::string_view content) {
+  std::map<std::string, std::string> values;
+  for (std::string_view line : Lines(content)) {
+    if (const auto assignment = ParseEnvAssignment(line)) {
+      values.insert_or_assign(std::string(assignment->first),
+                              ParseEnvValue(assignment->second));
+    }
+  }
+  return values;
+}
+
+std::string UpdateEnvContent(std::string_view content,
+                             std::string_view key,
+                             std::optional<std::string_view> value) {
+  std::vector<std::string> lines;
+  bool updated = false;
+  for (std::string_view line : Lines(content)) {
+    const auto assignment = ParseEnvAssignment(line);
+    if (assignment && assignment->first == key) {
+      if (value && !updated) {
+        lines.push_back(RenderEnvAssignment(key, *value));
+        updated = true;
+      }
+      continue;
+    }
+    lines.emplace_back(line);
+  }
+  if (value && !updated) {
+    if (!lines.empty() &&
+        !base::TrimWhitespaceASCII(lines.back(), base::TRIM_ALL).empty()) {
+      lines.emplace_back();
+    }
+    if (std::ranges::none_of(lines, [](const std::string& line) {
+          return base::TrimWhitespaceASCII(line, base::TRIM_ALL) ==
+                 kAddedByMarker;
+        })) {
+      lines.emplace_back(kAddedByMarker);
+    }
+    lines.push_back(RenderEnvAssignment(key, *value));
+  }
+  std::string next = base::JoinString(lines, "\n");
+  if (!next.empty()) {
+    next.push_back('\n');
+  }
+  return next;
+}
+
+std::string ValuePreview(std::string_view value, bool secret, bool present) {
+  if (!present) {
+    return "Not set";
+  }
+  if (value.empty()) {
+    return "Empty";
+  }
+  if (!secret) {
+    return std::string(value);
+  }
+  // The last four characters: count UTF-8 lead bytes back from the end.
+  size_t start = value.size();
+  int taken = 0;
+  while (start > 0 && taken < 4) {
+    --start;
+    if ((static_cast<unsigned char>(value[start]) & 0xC0) != 0x80) {
+      ++taken;
+    }
+  }
+  return base::StrCat({kSecretMask, value.substr(start)});
+}
+
+base::DictValue EnvSnapshotValue(const ActiveEnvFile& file,
+                                 bool exists,
+                                 std::string_view content) {
+  const std::map<std::string, std::string> values = ParseEnvValues(content);
+  std::set<std::string> keys;
+  for (const KnownEnvKey& known : kKnownEnvKeys) {
+    keys.emplace(known.key);
+  }
+  for (const auto& assignment : values) {
+    keys.insert(assignment.first);
+  }
+
+  struct Row {
+    size_t rank;
+    std::string_view category;
+    std::string_view key;
+  };
+  std::vector<Row> rows;
+  for (const std::string& key : keys) {
+    const std::optional<size_t> rank = KnownRank(key);
+    rows.push_back({rank.value_or(std::numeric_limits<size_t>::max()),
+                    rank ? kKnownEnvKeys[*rank].category : "Advanced", key});
+  }
+  // Known rank, then category, then key (env_file.rs:177-184).
+  std::ranges::sort(rows, [](const Row& left, const Row& right) {
+    return std::tie(left.rank, left.category, left.key) <
+           std::tie(right.rank, right.category, right.key);
+  });
+
+  base::ListValue entries;
+  for (const Row& row : rows) {
+    const std::optional<size_t> rank = KnownRank(row.key);
+    const auto found = values.find(std::string(row.key));
+    const bool present = found != values.end();
+    const std::string_view value =
+        present ? std::string_view(found->second) : std::string_view();
+    const bool secret =
+        rank ? kKnownEnvKeys[*rank].secret : LooksLikeSecretKey(row.key);
+    base::DictValue entry;
+    entry.Set("key", row.key);
+    entry.Set("label", rank ? kKnownEnvKeys[*rank].label : row.key);
+    entry.Set("category", row.category);
+    entry.Set("description", rank ? kKnownEnvKeys[*rank].description
+                                  : "Custom environment variable.");
+    entry.Set("known", rank.has_value());
+    entry.Set("secret", secret);
+    entry.Set("present", present);
+    entry.Set("empty", present && value.empty());
+    entry.Set("value_preview", ValuePreview(value, secret, present));
+    // Every known key, and any other (env_file.rs:171).
+    entry.Set("requires_restart", true);
+    const std::optional<std::string_view> config_path = ConfigPathFor(row.key);
+    entry.Set("config_path",
+              config_path ? base::Value(*config_path) : base::Value());
+    entries.Append(std::move(entry));
+  }
+
+  base::DictValue snapshot;
+  snapshot.Set("mode", file.mode);
+  snapshot.Set("path", file.path.value());
+  snapshot.Set("exists", exists);
+  snapshot.Set("entries", std::move(entries));
+  snapshot.Set("restart_required", true);
+  return snapshot;
+}
+
+std::optional<EnvValueEdit> ParseSaveEnvironmentValueArgs(
+    const base::Value* args) {
+  if (!args || !args->is_dict() || args->GetDict().size() != 1) {
+    return std::nullopt;
+  }
+  const base::DictValue* request = args->GetDict().FindDict("request");
+  if (!request) {
+    return std::nullopt;
+  }
+  const std::string* key = request->FindString("key");
+  if (!key || !IsValidEnvKey(*key)) {
+    return std::nullopt;
+  }
+  EnvValueEdit edit;
+  edit.key = *key;
+  size_t fields = 1;
+  if (const base::Value* value = request->Find("value")) {
+    ++fields;
+    if (value->is_string()) {
+      edit.value = value->GetString();
+    } else if (!value->is_none()) {
+      return std::nullopt;
+    }
+  }
+  if (request->size() != fields) {
+    return std::nullopt;
+  }
+  return edit;
+}
+
+base::expected<base::DictValue, std::string> ReadEnvSnapshot(
+    const ActiveEnvFile& file) {
+  base::ScopedBlockingCall blocking(FROM_HERE, base::BlockingType::MAY_BLOCK);
+  return SnapshotOf(file);
+}
+
+base::expected<base::DictValue, std::string> SaveEnvValue(
+    const ActiveEnvFile& file,
+    const EnvValueEdit& edit) {
+  base::ScopedBlockingCall blocking(FROM_HERE, base::BlockingType::MAY_BLOCK);
+  base::expected<std::string, std::string> content =
+      ReadEnvFileLossy(file.path);
+  if (!content.has_value()) {
+    return base::unexpected(std::move(content.error()));
+  }
+  const std::optional<std::string_view> value =
+      edit.value ? std::optional<std::string_view>(*edit.value) : std::nullopt;
+  base::expected<void, std::string> written = WriteEnvFileAtomically(
+      file.path, UpdateEnvContent(*content, edit.key, value));
+  if (!written.has_value()) {
+    return base::unexpected(std::move(written.error()));
+  }
+  return SnapshotOf(file);
+}
+
+}  // namespace magican::runtime

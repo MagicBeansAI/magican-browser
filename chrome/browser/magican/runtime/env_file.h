@@ -1,0 +1,127 @@
+// Copyright 2026 The Chromium Authors
+// Use of this source code is governed by a BSD-style license that can be
+// found in the LICENSE file.
+
+#ifndef CHROME_BROWSER_MAGICAN_RUNTIME_ENV_FILE_H_
+#define CHROME_BROWSER_MAGICAN_RUNTIME_ENV_FILE_H_
+
+#include <map>
+#include <optional>
+#include <string>
+#include <string_view>
+
+#include "base/files/file_path.h"
+#include "base/functional/function_ref.h"
+#include "base/types/expected.h"
+#include "base/values.h"
+
+namespace magican::runtime {
+
+struct RuntimeConfig;
+
+// Desktop's local env editor, Settings > Environment (env_file.rs, P2-02
+// slice 6): the runtime .env the backend reads. Its values may be provider
+// keys. A page gets only Tauri's snapshot, whose previews mask the values of
+// secret keys (ValuePreview). reveal_environment_value, which answers one
+// value whole, is not ported: it is a question for C1. Nothing here logs.
+
+// env_file.rs:7.
+inline constexpr char kEnvFileOverrideVar[] = "MAGICIAN_DESKTOP_ENV_FILE";
+
+// refuse_engine_owned_filesystem("read or write") (engine_roots/mod.rs:
+// 99-107), Tauri's text.
+inline constexpr char kEngineOwnedEnvFileText[] =
+    "Engine is remote; this desktop cannot read or write engine-owned files "
+    "at MAGICIAN_ROOT_DIR. Use the engine API.";
+
+// The file the editor reads and writes (active_env_file, env_file.rs:
+// 208-232).
+struct ActiveEnvFile {
+  // "override", "development" or "production".
+  std::string mode;
+  base::FilePath path;
+};
+
+using EnvLookup =
+    base::FunctionRef<std::optional<std::string>(std::string_view)>;
+
+// The active file, or Tauri's refusal (refuse_engine_owned_env_file,
+// env_file.rs:195-206). MAGICIAN_DESKTOP_ENV_FILE, trimmed and not empty, is
+// the file ("override") and is never refused. Otherwise a remote engine
+// (IsRemoteEngine) is refused, and the file is <runtime root>/.env
+// ("production"), or .env.development ("development") while TAURI_DEBUG is
+// set. The runtime root is RuntimeRootDir's (runtime_paths.rs:24-45). Tauri
+// also picks .env.development in its own debug builds; no browser build
+// does.
+base::expected<ActiveEnvFile, std::string> ResolveEnvFile(
+    EnvLookup get_env,
+    const RuntimeConfig& config,
+    const base::FilePath& home);
+
+// ResolveEnvFile with the process environment.
+base::expected<ActiveEnvFile, std::string> ResolveSystemEnvFile(
+    const RuntimeConfig& config,
+    const base::FilePath& home);
+
+// is_valid_env_key (env_file.rs:407-414): [A-Za-z_][A-Za-z0-9_]*.
+bool IsValidEnvKey(std::string_view key);
+
+// looks_like_secret_key (env_file.rs:416-425), for keys Tauri does not know.
+bool LooksLikeSecretKey(std::string_view key);
+
+// parse_env_values (env_file.rs:255-263): `KEY=value` and `export
+// KEY=value` lines; the last assignment of a key wins.
+std::map<std::string, std::string> ParseEnvValues(std::string_view content);
+
+// update_env_content (env_file.rs:265-298): the first assignment of `key`
+// becomes `value` and later ones go; a new key is appended under Tauri's
+// marker. A nullopt `value` removes every assignment of `key`.
+std::string UpdateEnvContent(std::string_view content,
+                             std::string_view key,
+                             std::optional<std::string_view> value);
+
+// value_preview (env_file.rs:378-397): "Not set", "Empty", the value of a
+// key that is not secret, else four bullets and the value's last four
+// characters.
+std::string ValuePreview(std::string_view value, bool secret, bool present);
+
+// EnvSnapshot as Tauri serialises it (environment_snapshot,
+// env_file.rs:131-193): every known key and every key `content` sets.
+base::DictValue EnvSnapshotValue(const ActiveEnvFile& file,
+                                 bool exists,
+                                 std::string_view content);
+
+// save_environment_value's request (SaveEnvValueRequest, env_file.rs:41-45).
+struct EnvValueEdit {
+  EnvValueEdit();
+  EnvValueEdit(const EnvValueEdit&);
+  EnvValueEdit(EnvValueEdit&&);
+  EnvValueEdit& operator=(const EnvValueEdit&);
+  EnvValueEdit& operator=(EnvValueEdit&&);
+  ~EnvValueEdit();
+
+  std::string key;
+  // Unset removes the key (Settings.svelte:1190).
+  std::optional<std::string> value;
+};
+
+// Exactly {"request": {"key": <IsValidEnvKey>, "value": <string or null>}},
+// "value" optional (Settings.svelte:1171,1190,1217). Anything else is
+// nullopt.
+std::optional<EnvValueEdit> ParseSaveEnvironmentValueArgs(
+    const base::Value* args);
+
+// get_environment_snapshot's read (env_file.rs:57-61,131-193). A missing
+// file reads as empty. Blocking.
+base::expected<base::DictValue, std::string> ReadEnvSnapshot(
+    const ActiveEnvFile& file);
+
+// save_environment_value's edit (env_file.rs:77-86): read, update, write
+// atomically, then the new snapshot. Blocking.
+base::expected<base::DictValue, std::string> SaveEnvValue(
+    const ActiveEnvFile& file,
+    const EnvValueEdit& edit);
+
+}  // namespace magican::runtime
+
+#endif  // CHROME_BROWSER_MAGICAN_RUNTIME_ENV_FILE_H_

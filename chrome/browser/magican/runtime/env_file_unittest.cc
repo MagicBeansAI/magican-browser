@@ -1,0 +1,387 @@
+// Copyright 2026 The Chromium Authors
+// Use of this source code is governed by a BSD-style license that can be
+// found in the LICENSE file.
+
+#include "chrome/browser/magican/runtime/env_file.h"
+
+#include <map>
+#include <optional>
+#include <string>
+#include <string_view>
+
+#include "base/files/file_path.h"
+#include "base/files/file_util.h"
+#include "base/files/scoped_temp_dir.h"
+#include "base/values.h"
+#include "chrome/browser/magican/runtime/runtime_status.h"
+#include "testing/gtest/include/gtest/gtest.h"
+
+namespace magican::runtime {
+namespace {
+
+// Four U+2022 BULLETs in UTF-8.
+constexpr char kMask[] = "\xE2\x80\xA2\xE2\x80\xA2\xE2\x80\xA2\xE2\x80\xA2";
+
+// The snapshot entry for `key`, or null.
+const base::DictValue* EntryFor(const base::DictValue& snapshot,
+                                std::string_view key) {
+  const base::ListValue* entries = snapshot.FindList("entries");
+  if (!entries) {
+    return nullptr;
+  }
+  for (const base::Value& entry : *entries) {
+    const std::string* name = entry.GetDict().FindString("key");
+    if (name && *name == key) {
+      return &entry.GetDict();
+    }
+  }
+  return nullptr;
+}
+
+std::string KeyAt(const base::DictValue& snapshot, size_t index) {
+  return *(*snapshot.FindList("entries"))[index].GetDict().FindString("key");
+}
+
+// env_file.rs:807-813.
+TEST(MagicanEnvFile, ParsesQuotesAndExport) {
+  const std::map<std::string, std::string> values =
+      ParseEnvValues("export FOO=\"bar baz\"\nPLAIN=abc\n# SKIP=no\n");
+  EXPECT_EQ(values.at("FOO"), "bar baz");
+  EXPECT_EQ(values.at("PLAIN"), "abc");
+  EXPECT_FALSE(values.contains("SKIP"));
+}
+
+TEST(MagicanEnvFile, ParsesLikeTauri) {
+  const std::map<std::string, std::string> values = ParseEnvValues(
+      "  A = 'single \\n kept'  \r\n"
+      "B=\"esc \\\"q\\\" \\\\ \\t \\x\"\n"
+      "1BAD=x\n"
+      "NOEQUALS\n"
+      "C=first\n"
+      "C=second\n"
+      "D=\n"
+      "E=\"\"\n"
+      "F=\"\n");
+  EXPECT_EQ(values.at("A"), "single \\n kept");
+  EXPECT_EQ(values.at("B"), "esc \"q\" \\ \t \\x");
+  EXPECT_FALSE(values.contains("1BAD"));
+  EXPECT_FALSE(values.contains("NOEQUALS"));
+  // The last assignment wins.
+  EXPECT_EQ(values.at("C"), "second");
+  EXPECT_EQ(values.at("D"), "");
+  EXPECT_EQ(values.at("E"), "");
+  // One quote is not a quoted value.
+  EXPECT_EQ(values.at("F"), "\"");
+}
+
+// env_file.rs:815-819.
+TEST(MagicanEnvFile, UpdateReplacesAndRemovesDuplicates) {
+  EXPECT_EQ(UpdateEnvContent("FOO=old\nBAR=1\nFOO=older\n", "FOO", "new value"),
+            "FOO=\"new value\"\nBAR=1\n");
+}
+
+// env_file.rs:821-825.
+TEST(MagicanEnvFile, UpdateAppendsANewKeyWithTheMarker) {
+  EXPECT_EQ(UpdateEnvContent("FOO=1\n", "BAR", "2"),
+            "FOO=1\n\n# Added by Magican Desktop\nBAR=2\n");
+  // The marker is written once.
+  EXPECT_EQ(UpdateEnvContent("FOO=1\n\n# Added by Magican Desktop\nBAR=2\n",
+                             "BAZ", "3"),
+            "FOO=1\n\n# Added by Magican Desktop\nBAR=2\n\nBAZ=3\n");
+  EXPECT_EQ(UpdateEnvContent("", "A", "1"),
+            "# Added by Magican Desktop\nA=1\n");
+}
+
+// env_file.rs:827-831.
+TEST(MagicanEnvFile, UpdateDeletesAKey) {
+  EXPECT_EQ(UpdateEnvContent("FOO=1\nBAR=2\n", "FOO", std::nullopt), "BAR=2\n");
+  EXPECT_EQ(UpdateEnvContent("FOO=1\n", "FOO", std::nullopt), "");
+  EXPECT_EQ(UpdateEnvContent("FOO=1\n", "OTHER", std::nullopt), "FOO=1\n");
+}
+
+TEST(MagicanEnvFile, UpdateKeepsCommentsAndDropsCarriageReturns) {
+  EXPECT_EQ(UpdateEnvContent("# c\r\nexport FOO=1\r\nX=2", "FOO", ""),
+            "# c\nFOO=\nX=2\n");
+}
+
+TEST(MagicanEnvFile, RenderedValuesReadBack) {
+  for (std::string_view value :
+       {"plain-value_1.2/3:4@5%6+7=8,9", "two words", "q\"uote", "back\\slash",
+        "line\nbreak\r\ttab", "#hash"}) {
+    const std::string content = UpdateEnvContent("", "K", value);
+    EXPECT_EQ(ParseEnvValues(content).at("K"), value) << content;
+  }
+  EXPECT_EQ(UpdateEnvContent("", "K", "a,b"),
+            "# Added by Magican Desktop\nK=a,b\n");
+  EXPECT_EQ(UpdateEnvContent("", "K", "a b"),
+            "# Added by Magican Desktop\nK=\"a b\"\n");
+}
+
+TEST(MagicanEnvFile, KeysAreTauris) {
+  EXPECT_TRUE(IsValidEnvKey("_A1"));
+  EXPECT_TRUE(IsValidEnvKey("openai_api_key"));
+  EXPECT_FALSE(IsValidEnvKey(""));
+  EXPECT_FALSE(IsValidEnvKey("1A"));
+  EXPECT_FALSE(IsValidEnvKey("A-B"));
+  EXPECT_FALSE(IsValidEnvKey("A B"));
+  EXPECT_FALSE(IsValidEnvKey("A=B"));
+}
+
+TEST(MagicanEnvFile, SecretKeyNames) {
+  for (std::string_view key :
+       {"MY_KEY", "api_token", "CLIENT_SECRET", "DB_PASSWORD", "CREDENTIALS",
+        "SESSION_COOKIE", "PRIVATE_PEM", "CLOUDFLARE_API_TOKEN"}) {
+    EXPECT_TRUE(LooksLikeSecretKey(key)) << key;
+  }
+  EXPECT_FALSE(LooksLikeSecretKey("MAGICIAN_PORT"));
+  EXPECT_FALSE(LooksLikeSecretKey("CF_ACCESS_CLIENT_ID"));
+}
+
+TEST(MagicanEnvFile, PreviewsMaskSecrets) {
+  EXPECT_EQ(ValuePreview("", true, false), "Not set");
+  EXPECT_EQ(ValuePreview("", true, true), "Empty");
+  EXPECT_EQ(ValuePreview("3002", false, true), "3002");
+  EXPECT_EQ(ValuePreview("sk-abcdefgh", true, true),
+            std::string(kMask) + "efgh");
+  // Four characters, not four bytes.
+  EXPECT_EQ(ValuePreview("x\xC3\xA9\xC3\xA9\xC3\xA9\xC3\xA9", true, true),
+            std::string(kMask) + "\xC3\xA9\xC3\xA9\xC3\xA9\xC3\xA9");
+  // Tauri's mask shows a value of four characters or fewer whole.
+  EXPECT_EQ(ValuePreview("abc", true, true), std::string(kMask) + "abc");
+}
+
+TEST(MagicanEnvFile, SnapshotListsKnownKeysThenTheRest) {
+  const ActiveEnvFile file{"production", base::FilePath("/r/.env")};
+  const base::DictValue snapshot = EnvSnapshotValue(
+      file, true,
+      "OPENAI_API_KEY=sk-123456789\nZED_TOKEN=tok-abcdef\nAAA=plain\n"
+      "MAGICIAN_PORT=3002\nANTHROPIC_API_KEY=\n");
+  EXPECT_EQ(*snapshot.FindString("mode"), "production");
+  EXPECT_EQ(*snapshot.FindString("path"), "/r/.env");
+  EXPECT_EQ(snapshot.FindBool("exists"), true);
+  EXPECT_EQ(snapshot.FindBool("restart_required"), true);
+  const base::ListValue& entries = *snapshot.FindList("entries");
+  // 42 known keys and the two unknown ones.
+  ASSERT_EQ(entries.size(), 44u);
+  EXPECT_EQ(KeyAt(snapshot, 0), "OPENAI_API_KEY");
+  EXPECT_EQ(KeyAt(snapshot, 1), "ANTHROPIC_API_KEY");
+  EXPECT_EQ(KeyAt(snapshot, 41), "MAGICIAN_VOSK_MODEL_DIR");
+  EXPECT_EQ(KeyAt(snapshot, 42), "AAA");
+  EXPECT_EQ(KeyAt(snapshot, 43), "ZED_TOKEN");
+
+  const base::DictValue* openai = EntryFor(snapshot, "OPENAI_API_KEY");
+  ASSERT_TRUE(openai);
+  EXPECT_EQ(*openai->FindString("label"), "OpenAI API Key");
+  EXPECT_EQ(*openai->FindString("category"), "Provider Keys");
+  EXPECT_EQ(openai->FindBool("known"), true);
+  EXPECT_EQ(openai->FindBool("secret"), true);
+  EXPECT_EQ(openai->FindBool("present"), true);
+  EXPECT_EQ(openai->FindBool("empty"), false);
+  EXPECT_EQ(*openai->FindString("value_preview"), std::string(kMask) + "6789");
+  EXPECT_EQ(*openai->FindString("config_path"),
+            "llm.router.profiles.*.api_key_env");
+  EXPECT_EQ(openai->FindBool("requires_restart"), true);
+
+  const base::DictValue* anthropic = EntryFor(snapshot, "ANTHROPIC_API_KEY");
+  ASSERT_TRUE(anthropic);
+  EXPECT_EQ(anthropic->FindBool("empty"), true);
+  EXPECT_EQ(*anthropic->FindString("value_preview"), "Empty");
+
+  const base::DictValue* port = EntryFor(snapshot, "MAGICIAN_PORT");
+  ASSERT_TRUE(port);
+  EXPECT_EQ(*port->FindString("value_preview"), "3002");
+
+  const base::DictValue* gemini = EntryFor(snapshot, "GEMINI_API_KEY");
+  ASSERT_TRUE(gemini);
+  EXPECT_EQ(gemini->FindBool("present"), false);
+  EXPECT_EQ(*gemini->FindString("value_preview"), "Not set");
+
+  const base::DictValue* token = EntryFor(snapshot, "ZED_TOKEN");
+  ASSERT_TRUE(token);
+  EXPECT_EQ(token->FindBool("known"), false);
+  EXPECT_EQ(token->FindBool("secret"), true);
+  EXPECT_EQ(*token->FindString("label"), "ZED_TOKEN");
+  EXPECT_EQ(*token->FindString("category"), "Advanced");
+  EXPECT_EQ(*token->FindString("description"), "Custom environment variable.");
+  EXPECT_EQ(*token->FindString("value_preview"), std::string(kMask) + "cdef");
+  EXPECT_TRUE(token->Find("config_path")->is_none());
+
+  const base::DictValue* plain = EntryFor(snapshot, "AAA");
+  ASSERT_TRUE(plain);
+  EXPECT_EQ(plain->FindBool("secret"), false);
+  EXPECT_EQ(*plain->FindString("value_preview"), "plain");
+}
+
+// No preview anywhere in the snapshot holds a secret value beyond its last
+// four characters.
+TEST(MagicanEnvFile, SnapshotNeverHoldsASecretWhole) {
+  const base::DictValue snapshot = EnvSnapshotValue(
+      {"production", base::FilePath("/r/.env")}, true,
+      "OPENAI_API_KEY=sk-SECRETVALUE1\nCLOUDFLARE_API_TOKEN=cf-SECRETVALUE2\n"
+      "MAGICIAN_OWNER_TELEGRAM_IDENTITIES=SECRETVALUE3\n");
+  for (const base::Value& entry : *snapshot.FindList("entries")) {
+    const std::string& preview = *entry.GetDict().FindString("value_preview");
+    EXPECT_EQ(preview.find("SECRETVALUE"), std::string::npos) << preview;
+  }
+}
+
+TEST(MagicanEnvFile, SaveArgumentsAreTheRequest) {
+  const base::Value save(base::DictValue().Set(
+      "request", base::DictValue().Set("key", "FOO").Set("value", "bar")));
+  std::optional<EnvValueEdit> edit = ParseSaveEnvironmentValueArgs(&save);
+  ASSERT_TRUE(edit);
+  EXPECT_EQ(edit->key, "FOO");
+  EXPECT_EQ(edit->value, "bar");
+
+  const base::Value remove(base::DictValue().Set(
+      "request",
+      base::DictValue().Set("key", "FOO").Set("value", base::Value())));
+  edit = ParseSaveEnvironmentValueArgs(&remove);
+  ASSERT_TRUE(edit);
+  EXPECT_FALSE(edit->value);
+
+  const base::Value absent(
+      base::DictValue().Set("request", base::DictValue().Set("key", "FOO")));
+  edit = ParseSaveEnvironmentValueArgs(&absent);
+  ASSERT_TRUE(edit);
+  EXPECT_FALSE(edit->value);
+
+  EXPECT_FALSE(ParseSaveEnvironmentValueArgs(nullptr));
+  const base::Value bad_key(base::DictValue().Set(
+      "request", base::DictValue().Set("key", "1FOO").Set("value", "x")));
+  EXPECT_FALSE(ParseSaveEnvironmentValueArgs(&bad_key));
+  const base::Value number(base::DictValue().Set(
+      "request", base::DictValue().Set("key", "FOO").Set("value", 1)));
+  EXPECT_FALSE(ParseSaveEnvironmentValueArgs(&number));
+  const base::Value extra(base::DictValue().Set(
+      "request",
+      base::DictValue().Set("key", "FOO").Set("value", "x").Set("more", 1)));
+  EXPECT_FALSE(ParseSaveEnvironmentValueArgs(&extra));
+  const base::Value outer(
+      base::DictValue()
+          .Set("request", base::DictValue().Set("key", "FOO"))
+          .Set("more", 1));
+  EXPECT_FALSE(ParseSaveEnvironmentValueArgs(&outer));
+  const base::Value bare(base::DictValue().Set("key", "FOO"));
+  EXPECT_FALSE(ParseSaveEnvironmentValueArgs(&bare));
+}
+
+struct FakeEnv {
+  std::map<std::string, std::string, std::less<>> vars;
+  std::optional<std::string> Get(std::string_view key) const {
+    const auto found = vars.find(key);
+    if (found == vars.end()) {
+      return std::nullopt;
+    }
+    return found->second;
+  }
+};
+
+base::expected<ActiveEnvFile, std::string> Resolve(
+    const FakeEnv& env,
+    const RuntimeConfig& config) {
+  return ResolveEnvFile([&env](std::string_view key) { return env.Get(key); },
+                        config, base::FilePath("/Users/u"));
+}
+
+TEST(MagicanEnvFile, ResolvesTheActiveFile) {
+  RuntimeConfig config;
+  FakeEnv env;
+  base::expected<ActiveEnvFile, std::string> file = Resolve(env, config);
+  ASSERT_TRUE(file.has_value());
+  EXPECT_EQ(file->mode, "production");
+  EXPECT_EQ(file->path.value(), "/Users/u/MagicianNotes/.env");
+
+  env.vars["MAGICIAN_ROOT_DIR"] = "/root";
+  env.vars["TAURI_DEBUG"] = "";
+  file = Resolve(env, config);
+  ASSERT_TRUE(file.has_value());
+  EXPECT_EQ(file->mode, "development");
+  EXPECT_EQ(file->path.value(), "/root/.env.development");
+
+  env.vars[kEnvFileOverrideVar] = "  /elsewhere/custom.env ";
+  file = Resolve(env, config);
+  ASSERT_TRUE(file.has_value());
+  EXPECT_EQ(file->mode, "override");
+  EXPECT_EQ(file->path.value(), "/elsewhere/custom.env");
+
+  // A blank override is no override.
+  env.vars[kEnvFileOverrideVar] = "  ";
+  file = Resolve(env, config);
+  ASSERT_TRUE(file.has_value());
+  EXPECT_EQ(file->mode, "development");
+}
+
+TEST(MagicanEnvFile, ARemoteEngineIsRefusedUnlessOverridden) {
+  RuntimeConfig config;
+  config.engine_base_url = "https://engine.example.com";
+  FakeEnv env;
+  EXPECT_EQ(Resolve(env, config),
+            base::unexpected(std::string(kEngineOwnedEnvFileText)));
+  env.vars[kEnvFileOverrideVar] = "/elsewhere/custom.env";
+  EXPECT_TRUE(Resolve(env, config).has_value());
+}
+
+class MagicanEnvFileDiskTest : public testing::Test {
+ protected:
+  void SetUp() override {
+    ASSERT_TRUE(dir_.CreateUniqueTempDir());
+    file_ = {"production", dir_.GetPath().Append("root").Append(".env")};
+  }
+
+  base::ScopedTempDir dir_;
+  ActiveEnvFile file_;
+};
+
+TEST_F(MagicanEnvFileDiskTest, AMissingFileReadsEmpty) {
+  base::expected<base::DictValue, std::string> snapshot =
+      ReadEnvSnapshot(file_);
+  ASSERT_TRUE(snapshot.has_value());
+  EXPECT_EQ(snapshot->FindBool("exists"), false);
+  EXPECT_EQ(snapshot->FindList("entries")->size(), 42u);
+}
+
+TEST_F(MagicanEnvFileDiskTest, TextThatIsNotUtf8IsRefused) {
+  ASSERT_TRUE(base::CreateDirectory(file_.path.DirName()));
+  ASSERT_TRUE(base::WriteFile(file_.path, "A=\xFF\n"));
+  EXPECT_FALSE(ReadEnvSnapshot(file_).has_value());
+}
+
+TEST_F(MagicanEnvFileDiskTest, SaveCreatesTheFileAndAnswersTheSnapshot) {
+  EnvValueEdit edit;
+  edit.key = "OPENAI_API_KEY";
+  edit.value = "sk-new-secret-value";
+  base::expected<base::DictValue, std::string> snapshot =
+      SaveEnvValue(file_, edit);
+  ASSERT_TRUE(snapshot.has_value()) << snapshot.error();
+  EXPECT_EQ(snapshot->FindBool("exists"), true);
+  const base::DictValue* entry = EntryFor(*snapshot, "OPENAI_API_KEY");
+  ASSERT_TRUE(entry);
+  EXPECT_EQ(*entry->FindString("value_preview"), std::string(kMask) + "alue");
+  std::string written;
+  ASSERT_TRUE(base::ReadFileToString(file_.path, &written));
+  EXPECT_EQ(written,
+            "# Added by Magican Desktop\nOPENAI_API_KEY=sk-new-secret-value\n");
+  // A new file is the writer's, readable by its user only.
+  int mode = 0;
+  ASSERT_TRUE(base::GetPosixFilePermissions(file_.path, &mode));
+  EXPECT_EQ(mode, 0600);
+}
+
+TEST_F(MagicanEnvFileDiskTest, SaveKeepsAnExistingFilesPermissions) {
+  ASSERT_TRUE(base::CreateDirectory(file_.path.DirName()));
+  ASSERT_TRUE(base::WriteFile(file_.path, "# keep\nFOO=1\nBAR=2\n"));
+  ASSERT_TRUE(base::SetPosixFilePermissions(file_.path, 0644));
+  EnvValueEdit edit;
+  edit.key = "FOO";
+  ASSERT_TRUE(SaveEnvValue(file_, edit).has_value());
+  std::string written;
+  ASSERT_TRUE(base::ReadFileToString(file_.path, &written));
+  EXPECT_EQ(written, "# keep\nBAR=2\n");
+  int mode = 0;
+  ASSERT_TRUE(base::GetPosixFilePermissions(file_.path, &mode));
+  EXPECT_EQ(mode, 0644);
+}
+
+}  // namespace
+}  // namespace magican::runtime
