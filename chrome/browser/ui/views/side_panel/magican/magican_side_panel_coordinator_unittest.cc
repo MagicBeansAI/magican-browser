@@ -12,6 +12,7 @@
 
 #if BUILDFLAG(IS_MAC)
 #include "base/test/scoped_feature_list.h"
+#include "chrome/browser/ui/views/side_panel/magican/magican_thread_action_state.h"
 #include "chrome/common/magican_features.h"
 #endif
 
@@ -256,3 +257,49 @@ TEST(MagicanSidePanelCoordinatorTest, ThreadTicketPathRequiresPhase3) {
       origin, GURL("http://localhost:5173/loom#bind=42&gen=9&nonce=thread_9")));
 }
 #endif
+
+#if BUILDFLAG(IS_MAC)
+TEST(MagicanThreadActionStateTest, StagesAfterSubmitAndTakesOnlyOnce) {
+  magican::ThreadActionState state;
+  EXPECT_FALSE(state.available());
+  EXPECT_FALSE(state.Submit(""));
+  EXPECT_FALSE(state.Submit(std::string(16385, 'a')));
+  EXPECT_TRUE(state.Submit("Summarize this page"));
+  EXPECT_FALSE(state.Submit("Different action"));
+  EXPECT_EQ(state.TakePrompt(),
+            std::optional<std::string>("Summarize this page"));
+  EXPECT_FALSE(state.TakePrompt());
+}
+
+TEST(MagicanThreadActionStateTest, LosingTheSourceSampleKeepsSubmittedText) {
+  magican::ThreadActionState state;
+  state.SetSampling(true);
+  EXPECT_TRUE(state.Submit("Teach this workflow"));
+  EXPECT_FALSE(state.TakePrompt());
+  // The tab switch clears the sample, rather than resetting delivery state.
+  state.SetSampling(false);
+  EXPECT_EQ(state.TakePrompt(),
+            std::optional<std::string>("Teach this workflow"));
+}
+
+TEST(MagicanThreadActionStateTest, OnlyItsOwnThreadOpeningCanKeepTheAction) {
+  magican::ThreadActionState state;
+  EXPECT_FALSE(state.KeepForNavigation(1, true));
+  state.StartOpeningThread();
+  EXPECT_FALSE(state.KeepForNavigation(2, false));
+  EXPECT_TRUE(state.KeepForNavigation(3, true));
+  EXPECT_FALSE(state.KeepForNavigation(4, true));
+  EXPECT_FALSE(state.WasFailedOpeningNavigation(3, true));
+  EXPECT_FALSE(state.WasFailedOpeningNavigation(4, false));
+  EXPECT_TRUE(state.WasFailedOpeningNavigation(3, false));
+}
+
+TEST(MagicanThreadActionStateTest, PurposeUpdatesMatchTheConfirmedIdAndScope) {
+  EXPECT_TRUE(magican::MatchesThreadPurpose("lesson", "owner/desk", "lesson",
+                                            "owner/desk"));
+  EXPECT_FALSE(magican::MatchesThreadPurpose("lesson", "owner/desk", "other",
+                                             "owner/desk"));
+  EXPECT_FALSE(magican::MatchesThreadPurpose("lesson", "owner/desk", "lesson",
+                                             "owner/other"));
+}
+#endif  // BUILDFLAG(IS_MAC)

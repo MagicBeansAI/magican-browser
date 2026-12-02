@@ -53,7 +53,9 @@ interface ThreadBindingObserver {
 // means the document is not admitted. An update can carry a null snapshot.
 interface MagicanThreadBinding {
   GetBinding() => (ThreadBindingUpdate? current);
-  TakeThreadAction() => (ThreadAction? action);
+  // The page drains omnibox sends automatically. The composer claims an Ask
+  // capture only when the user sends a new message.
+  TakeThreadAction(bool claim_ask) => (ThreadAction? action);
   // Only the admitting document may report a correlated server result.
   // An empty purpose_id releases the live-work lease and forgets the action.
   ReportThreadPurpose(string generation, string purpose_id, string principal,

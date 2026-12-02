@@ -235,6 +235,15 @@ class OmniboxViewViews
 
  private:
   enum class MagicanVerb { kGo, kDo, kTeach };
+  static MagicanVerb NextMagicanVerb(MagicanVerb verb);
+  static bool CanCycleMagicanVerb(const ui::KeyEvent& event,
+                                  bool text_focused,
+                                  bool ime_owns_input,
+                                  bool keyword_owns_input,
+                                  bool popup_owns_input);
+  FRIEND_TEST_ALL_PREFIXES(MagicanOmniboxVerbTest, CyclesThroughAllModes);
+  FRIEND_TEST_ALL_PREFIXES(MagicanOmniboxVerbTest,
+                           GivesExistingTabOwnersPrecedence);
 
   bool IsMagicanPrompt() const { return magican_verb_ != MagicanVerb::kGo; }
   bool ShouldCycleMagicanVerb(const ui::KeyEvent& event) const;

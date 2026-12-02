@@ -29,6 +29,7 @@
 #include "url/gurl.h"
 
 #if BUILDFLAG(IS_MAC)
+#include "base/memory/ref_counted.h"
 #include "chrome/common/magican_thread_binding.mojom-forward.h"
 #include "content/public/browser/weak_document_ptr.h"
 #include "mojo/public/cpp/bindings/pending_receiver.h"
@@ -190,12 +191,13 @@ class MagicanSidePanelCoordinator : public TabStripModelObserver,
   base::CallbackListSubscription ObserveThreadBinding(
       base::RepeatingClosure callback);
 
-  void BeginOmniboxThreadAction(content::WebContents& source,
+  void BeginOmniboxThreadAction(content::WebContents* source,
                                 chrome::mojom::ThreadActionKind kind);
   void CancelOmniboxThreadEdit();
   bool SubmitOmniboxThreadAction(std::string prompt);
   chrome::mojom::ThreadActionPtr TakeThreadAction(
-      content::RenderFrameHost& panel_frame);
+      content::RenderFrameHost& panel_frame,
+      bool claim_ask = false);
   void ReportThreadPurpose(content::RenderFrameHost& panel_frame,
                            const std::string& generation,
                            const std::string& purpose_id,
@@ -252,9 +254,17 @@ class MagicanSidePanelCoordinator : public TabStripModelObserver,
 #if BUILDFLAG(IS_MAC)
   struct PendingThreadAction;
   struct DeliveredThreadAction;
+  using RetainedThreadCapture =
+      base::RefCountedData<std::unique_ptr<magican::ThreadBindingCapture>>;
+  void RememberDeliveredThreadAction(
+      content::RenderFrameHost& panel_frame,
+      uint64_t generation,
+      chrome::mojom::ThreadActionKind kind,
+      scoped_refptr<RetainedThreadCapture> capture);
+  chrome::mojom::ThreadActionPtr ClaimAskPurpose(
+      content::RenderFrameHost& panel_frame);
   void RemoveDeliveredThreadAction(uint64_t generation);
   bool IsThreadDocument(content::RenderFrameHost& frame) const;
-  content::WebContents* CurrentThreadActionSource() const;
   bool HasAvailableThreadAction() const;
   void OnOmniboxThreadCapture(
       uint64_t generation,
@@ -297,14 +307,16 @@ class MagicanSidePanelCoordinator : public TabStripModelObserver,
       entry_observation_{this};
   std::unique_ptr<magican::menus::ThreadAskHandler> thread_ask_handler_;
   content::WeakDocumentPtr thread_document_;
+  std::unique_ptr<PendingThreadAction> omnibox_thread_draft_;
   std::unique_ptr<PendingThreadAction> pending_thread_action_;
   std::map<uint64_t, std::unique_ptr<DeliveredThreadAction>>
       delivered_thread_actions_;
-  std::map<int, std::shared_ptr<magican::ThreadBindingCapture>>
-      thread_bindings_;
+  std::map<int, scoped_refptr<RetainedThreadCapture>> thread_bindings_;
+  std::optional<int> ask_purpose_tab_id_;
   base::RepeatingClosureList thread_binding_observers_;
   bool thread_panel_open_ = false;
   uint64_t thread_action_ = 0;
+  uint64_t thread_capture_request_ = 0;
   uint64_t thread_panel_navigation_ = 0;
   uint64_t thread_revision_ = 0;
 #endif

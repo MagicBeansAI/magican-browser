@@ -35,7 +35,8 @@ constexpr char kInstallBridge[] = R"js(
     const listeners = new Set();
     Object.defineProperty(root, 'browser', {value: Object.freeze({
       getBinding,
-      takeThreadAction,
+      takeThreadAction() { return takeThreadAction(false); },
+      claimAskPurpose() { return takeThreadAction(true); },
       reportThreadPurpose,
       onBindingChanged(callback) {
         if (typeof callback !== 'function') {
@@ -282,6 +283,10 @@ void ThreadBindings::GetBinding(gin::Arguments* args) {
 }
 
 void ThreadBindings::TakeThreadAction(gin::Arguments* args) {
+  bool claim_ask = false;
+  if (!args->GetNext(&claim_ask)) {
+    return;
+  }
   auto* isolate = args->isolate();
   const auto context = isolate->GetCurrentContext();
   if (context_.IsEmpty() || context_.Get(isolate) != context) {
@@ -297,10 +302,12 @@ void ThreadBindings::TakeThreadAction(gin::Arguments* args) {
     ReplyWithAction(std::move(pending), nullptr);
     return;
   }
-  remote_->TakeThreadAction(mojo::WrapCallbackWithDefaultInvokeIfNotRun(
-      base::BindOnce(&ThreadBindings::ReplyWithAction,
-                     weak_factory_.GetWeakPtr(), std::move(pending)),
-      chrome::mojom::ThreadActionPtr()));
+  remote_->TakeThreadAction(
+      claim_ask,
+      mojo::WrapCallbackWithDefaultInvokeIfNotRun(
+          base::BindOnce(&ThreadBindings::ReplyWithAction,
+                         weak_factory_.GetWeakPtr(), std::move(pending)),
+          chrome::mojom::ThreadActionPtr()));
 }
 
 void ThreadBindings::ReportThreadPurpose(gin::Arguments* args) {

@@ -1015,39 +1015,50 @@ void OmniboxViewViews::OnOmniboxPasteComplete(std::u16string text) {
 }
 
 bool OmniboxViewViews::ShouldCycleMagicanVerb(const ui::KeyEvent& event) const {
-  if (!location_bar_view_ || !location_bar_view_->CanUseMagicanVerbs() ||
-      !HasFocus() || event.type() != ui::EventType::kKeyPressed ||
-      event.IsShiftDown() || event.IsCommandDown() || event.IsAltGrDown() ||
-      event.is_repeat() ||
-      !views::FocusManager::IsTabTraversalKeyEvent(event) || IsIMEComposing() ||
-      IsImeShowingPopup() || aim_page_action_icon_has_fake_focus_) {
+  if (event.key_code() != ui::VKEY_TAB || !location_bar_view_ ||
+      !location_bar_view_->CanUseMagicanVerbs()) {
     return false;
   }
   const auto* model = controller()->edit_model();
-  if (model->is_keyword_hint() || model->is_keyword_selected() ||
-      model->HasInlineAutocompletion()) {
-    return false;
-  }
-  if (!controller()->IsPopupOpen()) {
-    return true;
-  }
   const auto selection = model->GetPopupSelection();
-  return selection.line == OmniboxPopupSelection::kNoMatch &&
-         selection.state == OmniboxPopupSelection::LineState::kNormal;
+  return CanCycleMagicanVerb(
+      event, HasFocus(), IsIMEComposing() || IsImeShowingPopup(),
+      model->is_keyword_hint() || model->is_keyword_selected(),
+      aim_page_action_icon_has_fake_focus_ ||
+          model->HasInlineAutocompletion() ||
+          (controller()->IsPopupOpen() &&
+           (selection.line != OmniboxPopupSelection::kNoMatch ||
+            selection.state != OmniboxPopupSelection::LineState::kNormal)));
+}
+
+// static
+bool OmniboxViewViews::CanCycleMagicanVerb(const ui::KeyEvent& event,
+                                           bool text_focused,
+                                           bool ime_owns_input,
+                                           bool keyword_owns_input,
+                                           bool popup_owns_input) {
+  return text_focused && event.type() == ui::EventType::kKeyPressed &&
+         !event.IsShiftDown() && !event.IsCommandDown() &&
+         !event.IsAltGrDown() && !event.is_repeat() &&
+         views::FocusManager::IsTabTraversalKeyEvent(event) &&
+         !ime_owns_input && !keyword_owns_input && !popup_owns_input;
+}
+
+// static
+OmniboxViewViews::MagicanVerb OmniboxViewViews::NextMagicanVerb(
+    MagicanVerb verb) {
+  switch (verb) {
+    case MagicanVerb::kGo:
+      return MagicanVerb::kDo;
+    case MagicanVerb::kDo:
+      return MagicanVerb::kTeach;
+    case MagicanVerb::kTeach:
+      return MagicanVerb::kGo;
+  }
 }
 
 void OmniboxViewViews::CycleMagicanVerb() {
-  switch (magican_verb_) {
-    case MagicanVerb::kGo:
-      SetMagicanVerb(MagicanVerb::kDo, /*announce=*/true);
-      break;
-    case MagicanVerb::kDo:
-      SetMagicanVerb(MagicanVerb::kTeach, /*announce=*/true);
-      break;
-    case MagicanVerb::kTeach:
-      SetMagicanVerb(MagicanVerb::kGo, /*announce=*/true);
-      break;
-  }
+  SetMagicanVerb(NextMagicanVerb(magican_verb_), /*announce=*/true);
 }
 
 void OmniboxViewViews::SetMagicanVerb(MagicanVerb verb, bool announce) {
@@ -1074,11 +1085,11 @@ void OmniboxViewViews::SetMagicanVerb(MagicanVerb verb, bool announce) {
   if (panel) {
     if (!IsMagicanPrompt()) {
       panel->CancelOmniboxThreadEdit();
-    } else if (auto* source = location_bar_view_->GetWebContents()) {
+    } else {
       panel->BeginOmniboxThreadAction(
-          *source, verb == MagicanVerb::kDo
-                       ? chrome::mojom::ThreadActionKind::kDo
-                       : chrome::mojom::ThreadActionKind::kTeach);
+          location_bar_view_->GetWebContents(),
+          verb == MagicanVerb::kDo ? chrome::mojom::ThreadActionKind::kDo
+                                   : chrome::mojom::ThreadActionKind::kTeach);
     }
   }
 #endif
@@ -2321,13 +2332,19 @@ bool OmniboxViewViews::HandleKeyEvent(views::Textfield* textfield,
         auto* panel =
             MagicanSidePanelCoordinator::From(location_bar_view_->browser());
         auto* model = controller()->edit_model();
-        if (!shift && !control && !alt && !command && !event.is_repeat() &&
-            panel && model->user_input_in_progress()) {
-          const auto user_text = model->user_text();
-          const auto prompt = base::TrimWhitespace(user_text, base::TRIM_ALL);
-          if (panel->SubmitOmniboxThreadAction(base::UTF16ToUTF8(prompt))) {
-            ResetMagicanVerb();
-          }
+        if (event.is_repeat()) {
+          return true;
+        }
+        const auto user_text = model->user_text();
+        const auto prompt = base::TrimWhitespace(user_text, base::TRIM_ALL);
+        if (!shift && !control && !alt && !command && panel &&
+            model->user_input_in_progress() &&
+            panel->SubmitOmniboxThreadAction(base::UTF16ToUTF8(prompt))) {
+          ResetMagicanVerb();
+        } else {
+          location_bar_view_->AnnounceAlert(l10n_util::GetStringUTF16(
+              prompt.empty() ? IDS_MAGICAN_OMNIBOX_ENTER_PROMPT
+                             : IDS_MAGICAN_OMNIBOX_SEND_FAILED));
         }
 #endif
         return true;

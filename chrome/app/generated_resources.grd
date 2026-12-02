@@ -658,6 +658,12 @@ are declared in tools/grit/grit_args.gni.
         <message name="IDS_MAGICAN_OMNIBOX_TEACH" desc="The Teach mode in the Magican address bar for starting Tutor.">
           Teach
         </message>
+        <message name="IDS_MAGICAN_OMNIBOX_ENTER_PROMPT" desc="An accessible announcement when the user tries to send an empty Do or Teach prompt.">
+          Enter a prompt to send.
+        </message>
+        <message name="IDS_MAGICAN_OMNIBOX_SEND_FAILED" desc="An accessible announcement when the address bar could not send a Do or Teach prompt.">
+          Could not send the prompt.
+        </message>
         <message name="IDS_MAGICAN_PURPOSE_LOOSE" desc="The title of a tab group made from related browsing tabs.">
           Related tabs
         </message>
