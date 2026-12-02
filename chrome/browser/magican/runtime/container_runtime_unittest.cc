@@ -4,7 +4,9 @@
 
 #include "chrome/browser/magican/runtime/container_runtime.h"
 
+#include <array>
 #include <deque>
+#include <initializer_list>
 #include <optional>
 #include <string>
 #include <utility>
@@ -203,19 +205,48 @@ TEST(MagicanContainerRuntime, AppleInspectStates) {
             ContainerStatus::kStopped);
   EXPECT_EQ(ParseAppleInspect("n", R"({"state":{"status":"restarting"}})"),
             ContainerStatus::kRestarting);
-  // Unknown output never authorizes a start or a replacement.
-  EXPECT_EQ(ParseAppleInspect("n", "{}"),
-            base::unexpected(
-                std::string("Unknown Apple Container state for n: \"\"")));
+  // Unknown output never authorizes a start or a replacement, and its error
+  // is a fixed text (X3 I1).
+  const base::expected<ContainerStatus, std::string> unknown =
+      base::unexpected(std::string("Unknown Apple Container state for n"));
+  EXPECT_EQ(ParseAppleInspect("n", "{}"), unknown);
   EXPECT_EQ(ParseAppleInspect("n", R"({"status":{"state":"fut\nure"}})"),
-            base::unexpected(std::string(
-                "Unknown Apple Container state for n: \"fut\\nure\"")));
-  EXPECT_EQ(ParseAppleInspect("n", "[]"),
-            base::unexpected(
-                std::string("Unknown Apple Container state for n: \"\"")));
+            unknown);
+  EXPECT_EQ(ParseAppleInspect("n", "[]"), unknown);
   EXPECT_EQ(ParseAppleInspect("n", "not json"),
             base::unexpected(
                 std::string("Failed to parse container inspect JSON for 'n'")));
+}
+
+// X3 I1: `container inspect` describes the managed container, whose
+// environment holds the API keys. Whatever its output holds (a key-like
+// state, the environment, an image name or a created time), none of it
+// reaches the error, through the parser or InspectContainer.
+TEST(MagicanContainerRuntime, AppleInspectOutputStaysOutOfErrors) {
+  constexpr std::array<const char*, 3> kOutputs = {
+      R"([{"status":{"state":"OPENAI_API_KEY=sk-test-0123456789abcdef"},)"
+      R"("configuration":{"image":{"reference":"secret-image:1"},)"
+      R"("initProcess":{"environment":["ANTHROPIC_API_KEY=sk-ant-x"]}},)"
+      R"("created":"2026-12-02T12:25:00Z"}])",
+      R"({"status":"sk-test-fedcba9876543210"})",
+      R"({"State":{"Status":{"nested":"sk-test-0"}}})",
+  };
+  for (const char* out : kOutputs) {
+    const base::expected<ContainerStatus, std::string> parsed =
+        ParseAppleInspect("magician", out);
+    ASSERT_FALSE(parsed.has_value()) << out;
+    EXPECT_EQ(parsed.error(), "Unknown Apple Container state for magician");
+
+    FakeCli cli(ContainerTool::kAppleContainer, {Exited(0, out)});
+    const base::expected<ContainerStatus, std::string> inspected =
+        InspectContainer(cli, "magician");
+    ASSERT_FALSE(inspected.has_value()) << out;
+    for (const char* leaked :
+         {"sk-", "API_KEY", "secret-image", "2026-12-02", "nested"}) {
+      EXPECT_EQ(inspected.error().find(leaked), std::string::npos)
+          << inspected.error();
+    }
+  }
 }
 
 TEST(MagicanContainerRuntime, StatusShapes) {

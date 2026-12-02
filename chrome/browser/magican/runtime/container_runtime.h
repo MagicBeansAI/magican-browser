@@ -66,7 +66,9 @@ ContainerStatus ParseDockerInspect(std::string_view out);
 
 // A successful `container inspect` (apple.rs:363-375,423-440): JSON, the
 // first array item or the value itself, then the first status path that is
-// a string. An unknown state is an error, never Stopped.
+// a string. An unknown state is an error, never Stopped, with a fixed text
+// ("Unknown Apple Container state for <name>"): nothing of the output is in
+// any error, as the container's environment holds the API keys (X3 I1).
 base::expected<ContainerStatus, std::string> ParseAppleInspect(
     std::string_view name,
     std::string_view out);

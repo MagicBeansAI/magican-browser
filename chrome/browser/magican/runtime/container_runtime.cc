@@ -12,7 +12,6 @@
 
 #include "base/environment.h"
 #include "base/json/json_reader.h"
-#include "base/json/string_escape.h"
 #include "base/mac/mac_util.h"
 #include "base/notreached.h"
 #include "base/strings/strcat.h"
@@ -230,10 +229,11 @@ base::expected<ContainerStatus, std::string> ParseAppleInspect(
   if (state == "exited" || state == "stopped") {
     return ContainerStatus::kStopped;
   }
-  // {status_raw:?}, escaped onto one line.
+  // Tauri appends {status_raw:?}. `container inspect` describes the managed
+  // container, whose environment holds the API keys, so no byte of its
+  // output is passed on: the name is the configured one (X3 I1).
   return base::unexpected(
-      base::StrCat({"Unknown Apple Container state for ", name, ": ",
-                    base::GetQuotedJSONString(state)}));
+      base::StrCat({"Unknown Apple Container state for ", name}));
 }
 
 std::string_view ContainerStatusName(ContainerStatus status) {
