@@ -18,7 +18,6 @@
 #include "base/functional/function_ref.h"
 #include "base/time/time.h"
 #include "base/values.h"
-#include "chrome/browser/magican/runtime/runtime_status.h"
 
 namespace magican::runtime {
 
