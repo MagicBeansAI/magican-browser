@@ -396,6 +396,12 @@ class TabHoverCardBubbleView::TabCardView : public views::View {
     wheel_margins.set_top(kTitleDomainSpacing);
     wheel_status_label_->SetProperty(views::kMarginsKey, wheel_margins);
 
+    foreign_devtools_label_ = AddChildView(std::make_unique<FadeLabelView>(
+        2, views::style::CONTEXT_DIALOG_BODY_TEXT, views::style::STYLE_BODY_4));
+    foreign_devtools_label_->SetEnabledColor(kColorTabHoverCardSecondaryText);
+    foreign_devtools_label_->SetVisible(false);
+    foreign_devtools_label_->SetProperty(views::kMarginsKey, wheel_margins);
+
     if (bubble_view_->bubble_params().show_image_preview) {
       thumbnail_view_ =
           AddChildView(std::make_unique<ThumbnailView>(bubble_view_));
@@ -472,6 +478,17 @@ class TabHoverCardBubbleView::TabCardView : public views::View {
     wheel_status_label_->SetData(card_data.wheel_status_data);
     const bool wheel_status_visible = !card_data.wheel_status_data.text.empty();
     wheel_status_label_->SetVisible(wheel_status_visible);
+    foreign_devtools_label_->SetData(card_data.foreign_devtools_status_data);
+    const bool foreign_visible =
+        !card_data.foreign_devtools_status_data.text.empty();
+    foreign_devtools_label_->SetVisible(foreign_visible);
+
+    gfx::Insets wheel_margins = kTextMargins;
+    wheel_margins.set_top(kTitleDomainSpacing);
+    if (foreign_visible) {
+      wheel_margins.set_bottom(0);
+    }
+    wheel_status_label_->SetProperty(views::kMarginsKey, wheel_margins);
 
     const bool show_domain = bubble_view_->bubble_params().show_domain;
     const bool domain_visible =
@@ -480,13 +497,13 @@ class TabHoverCardBubbleView::TabCardView : public views::View {
       domain_label_->SetVisible(domain_visible);
       gfx::Insets domain_margins = kTextMargins;
       domain_margins.set_top(kTitleDomainSpacing);
-      if (wheel_status_visible) {
+      if (wheel_status_visible || foreign_visible) {
         domain_margins.set_bottom(0);
       }
       domain_label_->SetProperty(views::kMarginsKey, domain_margins);
     }
     gfx::Insets title_margins = kTextMargins;
-    if (domain_visible || wheel_status_visible) {
+    if (domain_visible || wheel_status_visible || foreign_visible) {
       title_margins.set_bottom(0);
     }
     title_label_->SetProperty(views::kMarginsKey, title_margins);
@@ -545,12 +562,14 @@ class TabHoverCardBubbleView::TabCardView : public views::View {
   FadeLabelView* title_label() { return title_label_; }
   FadeLabelView* domain_label() { return domain_label_; }
   FadeLabelView* wheel_status_label() { return wheel_status_label_; }
+  FadeLabelView* foreign_devtools_label() { return foreign_devtools_label_; }
   FooterView* footer_view() { return footer_view_; }
 
   void SetTextFade(double percent) {
     title_label_->SetFade(percent);
     domain_label_->SetFade(percent);
     wheel_status_label_->SetFade(percent);
+    foreign_devtools_label_->SetFade(percent);
     footer_view_->SetFade(percent);
   }
 
@@ -558,6 +577,7 @@ class TabHoverCardBubbleView::TabCardView : public views::View {
   raw_ptr<FadeLabelView> title_label_ = nullptr;
   raw_ptr<FadeLabelView> domain_label_ = nullptr;
   raw_ptr<FadeLabelView> wheel_status_label_ = nullptr;
+  raw_ptr<FadeLabelView> foreign_devtools_label_ = nullptr;
   raw_ptr<FooterView> footer_view_ = nullptr;
   raw_ptr<ThumbnailView> thumbnail_view_ = nullptr;
   const raw_ptr<TabHoverCardBubbleView> bubble_view_;
@@ -791,6 +811,11 @@ FadeLabelView* TabHoverCardBubbleView::GetDomainViewForTesting() const {
 
 FadeLabelView* TabHoverCardBubbleView::GetWheelStatusViewForTesting() const {
   return tab_card_view_->wheel_status_label();
+}
+
+FadeLabelView* TabHoverCardBubbleView::GetForeignDevToolsViewForTesting()
+    const {
+  return tab_card_view_->foreign_devtools_label();
 }
 
 views::View* TabHoverCardBubbleView::GetThumbnailViewForTesting() {

@@ -838,9 +838,11 @@ void TabView::OnPaint(gfx::Canvas* canvas) {
     tab_styling()->PaintTab(canvas);
     views::View::OnPaint(canvas);
   }
-  if (tab_data_.wheel_driver && GetColorProvider()) {
+  if ((tab_data_.wheel_driver || tab_data_.has_foreign_devtools) &&
+      GetColorProvider()) {
     magican::wheel::PaintWheelBadge(
         *canvas, width(), height(), tab_data_.wheel_driver,
+        tab_data_.has_foreign_devtools,
         tab_styling()->CalculateTargetColors().foreground_color);
   }
 }
@@ -1198,8 +1200,10 @@ void TabView::SetSelection(bool selected) {
 void TabView::UpdateTabData(const tabs::TabData& data) {
   tabs::TabData old_data = std::move(tab_data_);
   tab_data_ = data;
-  const bool wheel_changed = old_data.wheel_driver != tab_data_.wheel_driver;
-  if (wheel_changed) {
+  const bool status_changed =
+      old_data.wheel_driver != tab_data_.wheel_driver ||
+      old_data.has_foreign_devtools != tab_data_.has_foreign_devtools;
+  if (status_changed) {
     SchedulePaint();
   }
 
@@ -1218,7 +1222,7 @@ void TabView::UpdateTabData(const tabs::TabData& data) {
   UpdateTitle(tab_data_.title, tab_data_.should_render_loading_title);
   alert_indicator_->TransitionToAlertState(tab_data_.alert_state);
   SetHoverCardDataFrom(tab_data_);
-  if (wheel_changed && collection_node_ && collection_node_->GetController()) {
+  if (status_changed && collection_node_ && collection_node_->GetController()) {
     auto* hover_card =
         collection_node_->GetController()->GetHoverCardController();
     if (hover_card && hover_card->IsHoverCardShowingForTab(this) &&

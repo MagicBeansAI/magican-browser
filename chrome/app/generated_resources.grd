@@ -676,8 +676,11 @@ are declared in tools/grit/grit_args.gni.
         <message name="IDS_MAGICAN_WHEEL_NEEDS_YOU" desc="Browser automation wheel status when the tab is waiting for the user's help.">
           Needs you
         </message>
-        <message name="IDS_MAGICAN_WHEEL_STATUS_AND_TITLE" desc="Tab title and its browser automation wheel status.">
+        <message name="IDS_MAGICAN_WHEEL_STATUS_AND_TITLE" desc="Tab title followed by a browser automation status, such as the wheel driver or debugger attachment.">
           <ph name="TITLE">$1<ex>Page title</ex></ph>, <ph name="STATUS">$2<ex>Needs you</ex></ph>
+        </message>
+        <message name="IDS_MAGICAN_FOREIGN_DEVTOOLS_ATTACHED" desc="Tab status when an external app or extension is attached to the browser debugger for this tab.">
+          Another app is controlling this tab
         </message>
         <message name="IDS_MAGICAN_WHEEL_GROUP_NEEDS_YOU" desc="Accessible suffix for a collapsed tab group with a tab waiting for the user's help.">
           <ph name="GROUP">$1<ex>Shopping, 5 tabs, collapsed</ex></ph>, a tab needs you

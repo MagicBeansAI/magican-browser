@@ -23,6 +23,7 @@ void PaintWheelBadge(gfx::Canvas& canvas,
                      int tab_width,
                      int tab_height,
                      std::optional<WheelDriver> driver,
+                     bool has_foreign_devtools,
                      SkColor foreground);
 
 }  // namespace magican::wheel

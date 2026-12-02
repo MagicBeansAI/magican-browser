@@ -75,6 +75,7 @@ bool ShouldUpdateAccessibleName(const TabData& old_data,
           old_data.is_crashed != new_data.is_crashed ||
           old_data.alert_state != new_data.alert_state ||
           old_data.wheel_driver != new_data.wheel_driver ||
+          old_data.has_foreign_devtools != new_data.has_foreign_devtools ||
           old_data.should_show_discard_status !=
               new_data.should_show_discard_status ||
           old_data.discarded_memory_savings !=
@@ -150,6 +151,12 @@ std::u16string GetAccessibleTabLabel(const TabInterface* tab,
         IDS_MAGICAN_WHEEL_STATUS_AND_TITLE, title,
         l10n_util::GetStringUTF16(
             magican::wheel::DriverLabelId(*tab_data->wheel_driver)));
+  }
+
+  if (tab_data->has_foreign_devtools) {
+    title = l10n_util::GetStringFUTF16(
+        IDS_MAGICAN_WHEEL_STATUS_AND_TITLE, title,
+        l10n_util::GetStringUTF16(IDS_MAGICAN_FOREIGN_DEVTOOLS_ATTACHED));
   }
 
   // Tab has crashed.

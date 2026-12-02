@@ -133,6 +133,11 @@ void HoverCardAnchorTarget::SetHoverCardDataFrom(
                 magican::wheel::DriverLabelId(*tab_data.wheel_driver))
           : std::u16string();
 
+  card_data.foreign_devtools_status_data.text =
+      tab_data.has_foreign_devtools
+          ? l10n_util::GetStringUTF16(IDS_MAGICAN_FOREIGN_DEVTOOLS_ATTACHED)
+          : std::u16string();
+
   // Now set the collaboration data.
   using collaboration::messaging::CollaborationEvent;
   card_data.show_collaboration_messaging = false;

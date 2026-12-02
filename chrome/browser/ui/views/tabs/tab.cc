@@ -933,9 +933,11 @@ void Tab::PaintChildren(const views::PaintInfo& info) {
 
 void Tab::OnPaint(gfx::Canvas* canvas) {
   tab_style_views()->PaintTab(canvas);
-  if (data_.wheel_driver && GetColorProvider()) {
+  if ((data_.wheel_driver || data_.has_foreign_devtools) &&
+      GetColorProvider()) {
     magican::wheel::PaintWheelBadge(
         *canvas, width(), height(), data_.wheel_driver,
+        data_.has_foreign_devtools,
         tab_style_views()->CalculateTargetColors().foreground_color);
   }
 }
