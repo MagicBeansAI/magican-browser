@@ -404,6 +404,12 @@ Reply RestartWithNewConfigNow(const DesktopConfig& config) {
   if (path.empty()) {
     return Reply(base::unexpected("Could not locate magician.toml"));
   }
+  // Tauri recreates whenever it holds a container runtime (:1871-1928),
+  // native install or not: HasContainerRuntime, the rule activation and
+  // check_for_updates use (self r1 m1), on the configuration read before
+  // the save, as Tauri picked its runtime at launch (main.rs:860-890).
+  const bool recreates = HasContainerRuntime(
+      facts.config, facts.config_file_exists, facts.env_manage);
   bool engine_changed = false;
   std::string next_engine;
   RuntimeConfig next_config;
@@ -417,6 +423,20 @@ Reply RestartWithNewConfigNow(const DesktopConfig& config) {
       return SaveFailure(current.error());
     }
     const std::string document = DesktopConfigDocument(config, *current);
+    next_config = ParseRuntimeConfig(document);
+    // A port of the new configuration the probe cannot check (C1, 3 Dec
+    // 00:05) would make the recreate below refuse after the save: it is
+    // refused before magician.toml is saved, with the recreate's text, so
+    // nothing changes (X3 x3fix-eacces r1 m1). No settle: the container
+    // may hold the ports.
+    if (recreates) {
+      SystemPortOps ports;
+      if (const std::optional<uint16_t> unknown =
+              ports.FirstUnknown(ContainerPublishes(
+                  next_config.magician_port, next_config.magicutor_port))) {
+        return Reply(base::unexpected(CantCheckPortError(*unknown)));
+      }
+    }
     const base::expected<settings::DocumentResult, settings::DocumentError>
         saved = settings::SetDocument(path, document,
                                       settings::InstalledSpeechHelper());
@@ -424,7 +444,6 @@ Reply RestartWithNewConfigNow(const DesktopConfig& config) {
       return SaveFailure(saved.error());
     }
     engine_changed = EngineChangedBetween(*current, document);
-    next_config = ParseRuntimeConfig(document);
     next_engine = EngineBaseUrl(next_config);
   }
   // Only the completion fields of onboarding.json (C1 Q5; :1235-1237).
@@ -435,12 +454,7 @@ Reply RestartWithNewConfigNow(const DesktopConfig& config) {
       return Reply(base::unexpected(std::move(marked.error())));
     }
   }
-  // Tauri recreates whenever it holds a container runtime (:1871-1928),
-  // native install or not: HasContainerRuntime, the rule activation and
-  // check_for_updates use (self r1 m1), on the configuration read before
-  // the save, as Tauri picked its runtime at launch (main.rs:860-890).
-  if (HasContainerRuntime(facts.config, facts.config_file_exists,
-                          facts.env_manage)) {
+  if (recreates) {
     // recreate_container_inner (:1252, :1871-1928) with the saved
     // configuration, after the save as in Tauri (P2-02 slice 4b): the whole
     // create staged, the keys checked and the env-file written and checked
