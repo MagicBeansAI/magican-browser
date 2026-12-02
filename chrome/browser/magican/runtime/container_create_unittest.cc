@@ -20,6 +20,7 @@
 #include "base/files/scoped_file.h"
 #include "base/files/scoped_temp_dir.h"
 #include "base/posix/eintr_wrapper.h"
+#include "base/time/time.h"
 #include "chrome/browser/magican/runtime/container_api_keys.h"
 #include "chrome/browser/magican/runtime/container_api_keys_test_access.h"
 #include "chrome/browser/magican/runtime/container_create_internal.h"
@@ -129,7 +130,8 @@ class FakeCreateHost : public ContainerCreateHost {
   }
   void RemoveStaleEnvFiles() override {
     ++stale_sweeps;
-    RemoveStaleContainerEnvFiles(OpenRunDir().get(), run_dir.GetPath());
+    RemoveStaleContainerEnvFiles(OpenRunDir().get(), run_dir.GetPath(),
+                                 base::Time::Max());
   }
   base::expected<std::unique_ptr<ContainerEnvFile>, std::string> WriteEnvFile(
       std::string_view contents) override {
@@ -576,6 +578,13 @@ class MagicanContainerEnvSweepTest : public testing::Test {
     return dir;
   }
 
+  // Makes a leftover older than the startup sweep's minimum age.
+  base::FilePath Aged(const base::FilePath& dir) {
+    const base::Time long_ago = base::Time::Now() - base::Hours(1);
+    EXPECT_TRUE(base::TouchFile(dir, long_ago, long_ago));
+    return dir;
+  }
+
   base::ScopedTempDir support_;
   base::FilePath run_;
 };
@@ -620,7 +629,7 @@ TEST(MagicanContainerEnvSweep, SweepNeverFollowsASymlinkedRunDirectory) {
 }
 
 TEST_F(MagicanContainerEnvSweepTest, StartupSweepTakesAndReleasesTheLease) {
-  const base::FilePath leftover = Leftover(run_, "crashed");
+  const base::FilePath leftover = Aged(Leftover(run_, "crashed"));
   SweepStaleContainerEnvFilesAtStartup(support_.GetPath());
   EXPECT_FALSE(base::PathExists(leftover));
   base::ScopedFD lease;
@@ -630,12 +639,25 @@ TEST_F(MagicanContainerEnvSweepTest, StartupSweepTakesAndReleasesTheLease) {
 
 // Another browser process's create in flight holds the lease and its file.
 TEST_F(MagicanContainerEnvSweepTest, StartupSweepLeavesAHeldLeaseAlone) {
-  const base::FilePath in_flight = Leftover(run_, "in-flight");
+  const base::FilePath in_flight = Aged(Leftover(run_, "in-flight"));
   base::ScopedFD lease;
   ASSERT_EQ(TakeRuntimeLifecycleLease(support_.GetPath(), &lease),
             RunLockResult::kTaken);
   SweepStaleContainerEnvFilesAtStartup(support_.GetPath());
   EXPECT_TRUE(base::PathExists(in_flight.Append(kContainerEnvFileName)));
+}
+
+// Self r2 n1: a leftover younger than kStartupEnvSweepMinAge may still be
+// read by a dead browser's `container run` that is fetching the image, so
+// the startup sweep leaves it to the next lease-time sweep.
+TEST_F(MagicanContainerEnvSweepTest, StartupSweepSparesAYoungLeftover) {
+  const base::FilePath young = Leftover(run_, "fetching");
+  const base::FilePath old = Aged(Leftover(run_, "crashed"));
+  SweepStaleContainerEnvFilesAtStartup(support_.GetPath());
+  EXPECT_TRUE(base::PathExists(young.Append(kContainerEnvFileName)));
+  EXPECT_FALSE(base::PathExists(old));
+  SweepStaleContainerEnvFiles(support_.GetPath());
+  EXPECT_FALSE(base::PathExists(young));
 }
 
 // A browser that never created an env-file does not make the lease file.

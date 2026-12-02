@@ -184,8 +184,18 @@ void SweepStaleContainerEnvFiles(const base::FilePath& support_dir);
 // so a browser that never created one does not create the lease file.
 // Otherwise it takes the lease without waiting, sweeps and releases it.
 // When another browser process holds the lease, it leaves the files to that
-// process's sweep or the next one here. Blocking.
+// process's sweep or the next one here.
+//
+// It removes only leftovers last modified kStartupEnvSweepMinAge or more
+// ago (self r2 n1). A browser that died during a create leaves its CLI
+// running without the lease, and Apple Container's `container run` reads
+// --env-file only after it has fetched and unpacked the image
+// (containerConfigFromFlags, then Parser.process). Removing the file under
+// it fails that create closed: no key leaks and nothing is created. Younger
+// leftovers wait for the next lease-time sweep, which takes every one.
+// Blocking.
 void SweepStaleContainerEnvFilesAtStartup(const base::FilePath& support_dir);
+inline constexpr base::TimeDelta kStartupEnvSweepMinAge = base::Minutes(10);
 
 // Limits. Tauri waits on every one of these without a limit. `run` may pull
 // the image first, as `docker run` and `container run` do when it is

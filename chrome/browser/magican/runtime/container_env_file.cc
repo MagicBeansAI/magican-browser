@@ -38,8 +38,11 @@ bool IsPrivate(int fd, bool directory) {
   return kind_ok && info.st_uid == geteuid() && (info.st_mode & 077) == 0;
 }
 
-// Unlinks <dir_name>/env, then <dir_name>, under `run_dir`.
-void RemoveUnder(int run_dir, const std::string& dir_name) {
+// Unlinks <dir_name>/env, then <dir_name>, under `run_dir`, when the
+// directory was last modified before `modified_before`.
+void RemoveUnder(int run_dir,
+                 const std::string& dir_name,
+                 base::Time modified_before) {
   base::ScopedFD dir(
       HANDLE_EINTR(openat(run_dir, dir_name.c_str(),
                           O_RDONLY | O_DIRECTORY | O_NOFOLLOW | O_CLOEXEC)));
@@ -48,8 +51,15 @@ void RemoveUnder(int run_dir, const std::string& dir_name) {
     if (fstat(dir.get(), &info) != 0 || info.st_uid != geteuid()) {
       return;
     }
+    // Creating `env` modifies the directory, so its time is the create's.
+    if (base::Time::FromTimeT(info.st_mtime) >= modified_before) {
+      return;
+    }
     unlinkat(dir.get(), kContainerEnvFileName, 0);
     dir.reset();
+  } else if (!modified_before.is_max()) {
+    // Its age is unknown, so it may be a create's in flight.
+    return;
   }
   unlinkat(run_dir, dir_name.c_str(), AT_REMOVEDIR);
 }
@@ -145,7 +155,8 @@ void ContainerEnvFile::Remove() {
 }
 
 void RemoveStaleContainerEnvFiles(int run_dir,
-                                  const base::FilePath& run_dir_path) {
+                                  const base::FilePath& run_dir_path,
+                                  base::Time modified_before) {
   base::ScopedBlockingCall blocking(FROM_HERE, base::BlockingType::MAY_BLOCK);
   if (run_dir < 0 || run_dir_path.empty()) {
     return;
@@ -157,7 +168,7 @@ void RemoveStaleContainerEnvFiles(int run_dir,
                              base::StrCat({kContainerEnvDirPrefix, "*"}));
   for (base::FilePath entry = stale.Next(); !entry.empty();
        entry = stale.Next()) {
-    RemoveUnder(run_dir, entry.BaseName().value());
+    RemoveUnder(run_dir, entry.BaseName().value(), modified_before);
   }
 }
 

@@ -16,6 +16,7 @@
 #include "base/files/scoped_file.h"
 #include "base/files/scoped_temp_dir.h"
 #include "base/posix/eintr_wrapper.h"
+#include "base/time/time.h"
 #include "testing/gtest/include/gtest/gtest.h"
 
 namespace magican::runtime {
@@ -152,7 +153,7 @@ TEST(MagicanContainerEnvFile, RemovesWhatAStoppedBrowserLeft) {
   ASSERT_TRUE(base::CreateDirectory(other_dir));
 
   const base::ScopedFD fd = OpenDir(run.GetPath());
-  RemoveStaleContainerEnvFiles(fd.get(), run.GetPath());
+  RemoveStaleContainerEnvFiles(fd.get(), run.GetPath(), base::Time::Max());
   EXPECT_FALSE(base::PathExists(stale));
   EXPECT_FALSE(base::PathExists(empty_stale));
   EXPECT_TRUE(base::PathExists(other));
@@ -171,8 +172,32 @@ TEST(MagicanContainerEnvFile, StaleRemovalNeverFollowsASymlink) {
       elsewhere.GetPath(),
       run.GetPath().Append(std::string(kContainerEnvDirPrefix) + "link")));
   const base::ScopedFD fd = OpenDir(run.GetPath());
-  RemoveStaleContainerEnvFiles(fd.get(), run.GetPath());
+  RemoveStaleContainerEnvFiles(fd.get(), run.GetPath(), base::Time::Max());
   EXPECT_TRUE(base::PathExists(target));
+}
+
+// Self r2 n1: with a cutoff, only directories last modified before it go.
+TEST(MagicanContainerEnvFile, StaleRemovalKeepsWhatIsNewerThanTheCutoff) {
+  base::ScopedTempDir run;
+  ASSERT_TRUE(run.CreateUniqueTempDir());
+  const base::Time now = base::Time::Now();
+  const base::FilePath old_dir =
+      run.GetPath().Append(std::string(kContainerEnvDirPrefix) + "old");
+  const base::FilePath young_dir =
+      run.GetPath().Append(std::string(kContainerEnvDirPrefix) + "young");
+  for (const base::FilePath& dir : {old_dir, young_dir}) {
+    ASSERT_TRUE(base::CreateDirectory(dir));
+    ASSERT_TRUE(base::WriteFile(dir.Append(kContainerEnvFileName), kContents));
+  }
+  const base::Time an_hour_ago = now - base::Hours(1);
+  ASSERT_TRUE(base::TouchFile(old_dir, an_hour_ago, an_hour_ago));
+  const base::ScopedFD fd = OpenDir(run.GetPath());
+  RemoveStaleContainerEnvFiles(fd.get(), run.GetPath(),
+                               now - base::Minutes(10));
+  EXPECT_FALSE(base::PathExists(old_dir));
+  EXPECT_TRUE(base::PathExists(young_dir.Append(kContainerEnvFileName)));
+  RemoveStaleContainerEnvFiles(fd.get(), run.GetPath(), base::Time::Max());
+  EXPECT_FALSE(base::PathExists(young_dir));
 }
 
 }  // namespace

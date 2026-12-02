@@ -11,6 +11,7 @@
 
 #include "base/files/file_path.h"
 #include "base/files/scoped_file.h"
+#include "base/time/time.h"
 #include "base/types/expected.h"
 
 // The env-file that hands the container's API keys (container_api_keys.h)
@@ -77,9 +78,14 @@ class ContainerEnvFile {
 // Removes the container-env.* directories, and the env file in each, that a
 // browser which stopped during a create left under `run_dir` (the fd for
 // `run_dir_path`). Run under the runtime-lifecycle lease before a new one is
-// made, so no create in flight is touched. Blocking.
+// made, so no create in flight in a live browser is touched. Only a
+// directory last modified before `modified_before` is removed:
+// base::Time::Max() for all of them, or a cutoff for the startup sweep,
+// which spares a dead browser's `run` that may still be fetching the image
+// (self r2 n1). Blocking.
 void RemoveStaleContainerEnvFiles(int run_dir,
-                                  const base::FilePath& run_dir_path);
+                                  const base::FilePath& run_dir_path,
+                                  base::Time modified_before);
 
 }  // namespace magican::runtime
 

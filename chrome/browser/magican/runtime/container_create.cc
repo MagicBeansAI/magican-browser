@@ -319,12 +319,22 @@ SystemContainerCreateHost::WriteEnvFile(std::string_view contents) {
                                   contents);
 }
 
-void SweepStaleContainerEnvFiles(const base::FilePath& support_dir) {
+namespace {
+
+void SweepEnvFilesModifiedBefore(const base::FilePath& support_dir,
+                                 base::Time modified_before) {
   const base::ScopedFD run = OpenCheckedRunDirectory(support_dir);
   if (!run.is_valid()) {
     return;
   }
-  RemoveStaleContainerEnvFiles(run.get(), support_dir.Append("run"));
+  RemoveStaleContainerEnvFiles(run.get(), support_dir.Append("run"),
+                               modified_before);
+}
+
+}  // namespace
+
+void SweepStaleContainerEnvFiles(const base::FilePath& support_dir) {
+  SweepEnvFilesModifiedBefore(support_dir, base::Time::Max());
 }
 
 void SweepStaleContainerEnvFilesAtStartup(const base::FilePath& support_dir) {
@@ -347,7 +357,10 @@ void SweepStaleContainerEnvFilesAtStartup(const base::FilePath& support_dir) {
   if (TakeRuntimeLifecycleLease(support_dir, &lease) != RunLockResult::kTaken) {
     return;
   }
-  SweepStaleContainerEnvFiles(support_dir);
+  // Only leftovers old enough that no CLI of a dead browser still needs
+  // them (self r2 n1).
+  SweepEnvFilesModifiedBefore(support_dir,
+                              base::Time::Now() - kStartupEnvSweepMinAge);
   // Closing `lease` releases it.
 }
 
