@@ -166,6 +166,13 @@ class EdgeService final
   void ResetConnection();
   void UpdateCapabilities();
   void UpdateBrowserControlPolicy();
+  // Gap 5 readiness: browser.control is in the manifest only while the
+  // paired session is up, the private control endpoint has said hello (so
+  // lanes can be granted and revoked), the automation host serves this
+  // profile, and Gap 2's fence is compiled in. Adds or withdraws it, with a
+  // fresh generation when it comes back, and publishes the change.
+  void SyncBrowserControl();
+  bool BrowserControlReady() const;
   std::vector<Capability> CapabilitiesForAdvertisement() const;
   void PublishCapabilities();
   void OnInvoke(Invocation invocation);

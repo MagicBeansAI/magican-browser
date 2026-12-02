@@ -145,9 +145,10 @@ base::ListValue EncodeCapabilities(
     const std::vector<Capability>& capabilities) {
   base::ListValue list;
   for (const auto& capability : capabilities) {
-    // TODO: Edge browser automation requires the Phase 1 cutover and reserve
-    // security review. Phase 2 ships only these two host capabilities.
-    if (capability.name != kCua && capability.name != kMessages) {
+    // Only the browser's own capabilities. Desktop's legacy browser.cdp is
+    // never advertised from here.
+    if (capability.name != kCua && capability.name != kMessages &&
+        capability.name != kBrowserControl) {
       continue;
     }
     base::ListValue operations;
@@ -218,7 +219,8 @@ bool CanDispatch(const Invocation& invocation,
                  std::string_view device_id,
                  std::string_view workspace_id,
                  const Capability& capability) {
-  return (capability.name == kCua || capability.name == kMessages) &&
+  return (capability.name == kCua || capability.name == kMessages ||
+          capability.name == kBrowserControl) &&
          !invocation.execution_id.empty() && invocation.execution_epoch > 0 &&
          invocation.session_id == session.id &&
          invocation.session_generation == session.generation &&

@@ -725,5 +725,36 @@ TEST_F(MagicanEdgeBrowserTunnelTest, VersionAndHealthNeedNoLane) {
   EXPECT_EQ(1u, control_->lane_count_for_testing());
 }
 
+
+// Gap 5 readiness: the advertised descriptor keeps the legacy operations and
+// limits, so the server's callers need no change beyond the name.
+TEST(MagicanEdgeBrowserControlDescriptorTest, LegacyOperationsAndLimits) {
+  const Capability capability = EdgeBrowserControl::Descriptor(7);
+  EXPECT_EQ(kBrowserControl, capability.name);
+  EXPECT_EQ(7u, capability.generation);
+  EXPECT_EQ((std::vector<std::string>{"command", "health", "targets",
+                                      "version"}),
+            capability.operations);
+  EXPECT_EQ(1024u * 1024u, capability.max_request_bytes);
+  EXPECT_EQ(8u * 1024u * 1024u, capability.max_response_bytes);
+  EXPECT_EQ(8, capability.max_in_flight);
+  for (const std::string& operation : capability.operations) {
+    EXPECT_TRUE(IsOperationToken(operation)) << operation;
+  }
+}
+
+TEST(MagicanEdgeBrowserControlDescriptorTest, FenceOverrideIsScoped) {
+  const bool compiled = EdgeBrowserControl::RunEndFencePresent();
+  {
+    auto on = EdgeBrowserControl::OverrideRunEndFenceForTesting(true);
+    EXPECT_TRUE(EdgeBrowserControl::RunEndFencePresent());
+  }
+  {
+    auto off = EdgeBrowserControl::OverrideRunEndFenceForTesting(false);
+    EXPECT_FALSE(EdgeBrowserControl::RunEndFencePresent());
+  }
+  EXPECT_EQ(compiled, EdgeBrowserControl::RunEndFencePresent());
+}
+
 }  // namespace
 }  // namespace magican::edge

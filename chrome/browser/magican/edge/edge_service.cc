@@ -75,7 +75,9 @@ EdgeService::EdgeService(
       prefs_(prefs) {
   if (browser_environment) {
     browser_control_ = std::make_unique<EdgeBrowserControl>(
-        std::move(browser_environment), base::DoNothing());
+        std::move(browser_environment),
+        base::BindRepeating(&EdgeService::SyncBrowserControl,
+                            weak_factory_.GetWeakPtr()));
   }
 }
 
@@ -436,6 +438,10 @@ void EdgeService::UpdateCapabilities() {
                                        2 * 1024 * 1024,
                                        2});
   }
+  if (BrowserControlReady()) {
+    capabilities_.push_back(
+        EdgeBrowserControl::Descriptor(capability_generation_));
+  }
   calls_.clear();
   if (browser_control_) {
     // Every lane belongs to the old capability generation.
@@ -460,6 +466,36 @@ void EdgeService::UpdateBrowserControlPolicy() {
   // Re-enabling control must not make an old browser grant valid again.
   // Other capability generations and their outstanding calls remain valid.
   browser_control->generation = ++capability_generation_;
+  PublishCapabilities();
+}
+
+bool EdgeService::BrowserControlReady() const {
+  return browser_control_ && session_ &&
+         EdgeBrowserControl::RunEndFencePresent() &&
+         browser_control_->IsReady();
+}
+
+void EdgeService::SyncBrowserControl() {
+  const bool ready = BrowserControlReady();
+  const auto present =
+      std::ranges::find(capabilities_, kBrowserControl, &Capability::name);
+  if (ready == (present != capabilities_.end())) {
+    return;
+  }
+  if (ready) {
+    // A fresh generation: no grant from an earlier advertisement is valid.
+    capabilities_.push_back(
+        EdgeBrowserControl::Descriptor(++capability_generation_));
+  } else {
+    // Withdrawn when a dependency is lost. Calls and lanes go with it.
+    capabilities_.erase(present);
+    std::erase_if(calls_, [](const auto& entry) {
+      return entry.second.invocation.capability == kBrowserControl;
+    });
+    if (browser_control_) {
+      browser_control_->TearDownAll();
+    }
+  }
   PublishCapabilities();
 }
 
@@ -516,8 +552,13 @@ void EdgeService::ResetConnection() {
   calls_.clear();
   if (browser_control_) {
     // Disconnect, reconnect, or another engine, workspace or device: every
-    // lane ends, and fresh authority is needed after reconnect.
+    // lane ends, and fresh authority is needed after reconnect. The next
+    // hello does not offer browser.control; it comes back with a new
+    // generation once the next session's control endpoint is ready.
     browser_control_->Deactivate();
+    std::erase_if(capabilities_, [](const Capability& capability) {
+      return capability.name == kBrowserControl;
+    });
   }
   session_.reset();
   socket_.reset();

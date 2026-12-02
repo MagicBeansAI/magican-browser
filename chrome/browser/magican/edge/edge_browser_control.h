@@ -13,6 +13,7 @@
 #include <string>
 #include <string_view>
 
+#include "base/auto_reset.h"
 #include "base/functional/callback.h"
 #include "base/memory/weak_ptr.h"
 #include "base/time/time.h"
@@ -120,6 +121,19 @@ class EdgeBrowserControl {
   // Closes and revokes every lane on the control endpoint, which delivers
   // what it queued before it closes.
   ~EdgeBrowserControl();
+
+  // Gap 2's fence (G2, wt/cutover-gaps): a control closeLane refuses new
+  // targets on the lane and cuts its other scoped sessions. Native remote
+  // control is advertised only when it is compiled in: this is a
+  // compile-time test for that change's AutomationHost::CutScopedSessions
+  // and LaneRegistry::EndedRunKeepTabs, false until it is merged, and false
+  // again if they are ever renamed (fail closed).
+  static bool RunEndFencePresent();
+  static base::AutoReset<std::optional<bool>> OverrideRunEndFenceForTesting(
+      bool present);
+
+  // The capability EdgeService advertises while it may.
+  static Capability Descriptor(uint64_t generation);
 
   // The paired Edge session is up: open the private control endpoint (and
   // retry while automation is not serving). `lease` is the session's lease,

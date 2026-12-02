@@ -20,7 +20,9 @@
 #include "base/task/sequenced_task_runner.h"
 #include "base/uuid.h"
 #include "chrome/browser/magican/automation/automation_service.h"
+#include "chrome/browser/magican/automation/automation_session.h"
 #include "chrome/browser/magican/automation/browser_automation_host.h"
+#include "chrome/browser/magican/automation/lane_registry.h"
 #include "chrome/browser/magican/automation/method_policy.h"
 #include "chrome/browser/magican/edge/edge_cdp_tunnel.h"
 #include "chrome/browser/profiles/profile.h"
@@ -35,9 +37,28 @@ constexpr auto kControlRetry = base::Seconds(10);
 // Shown as the lane's task group title ("✱ Remote", contract v1 §4.1).
 constexpr char kLaneLabel[] = "Remote";
 
+// The legacy browser.cdp limits (Desktop edge_dispatch.rs:29-30, :118).
+constexpr size_t kMaxRequestBytes = 1024 * 1024;
+constexpr size_t kMaxResponseBytes = 8 * 1024 * 1024;
+constexpr int kMaxInFlight = 8;
+
 int64_t UnixMillis() {
   return base::Time::Now().InMillisecondsSinceUnixEpoch();
 }
+
+// True only when G2's Gap 2 change is compiled in: a control closeLane cuts
+// the lane's scoped sessions (AutomationHost::CutScopedSessions) and the
+// ended run refuses new targets (LaneRegistry::EndedRunKeepTabs records
+// it). A requires-expression in a template, so a missing member makes it
+// false instead of an error.
+template <typename Host, typename Registry>
+constexpr bool kHasRunEndFence =
+    requires(Host& host, Registry& registry, const std::string& lane) {
+      host.CutScopedSessions(lane);
+      registry.EndedRunKeepTabs(lane);
+    };
+
+constinit std::optional<bool> g_run_end_fence_override;
 
 bool SameExecution(const EdgeBrowserControl::LaneKey& left,
                    const EdgeBrowserControl::LaneKey& right) {
@@ -205,6 +226,30 @@ struct EdgeBrowserControl::Lane {
   RateWindow rate{kMaxCallsPerSecond, base::Seconds(1)};
   ReplayCache replays;
 };
+
+// static
+bool EdgeBrowserControl::RunEndFencePresent() {
+  return g_run_end_fence_override.value_or(
+      kHasRunEndFence<automation::AutomationHost, automation::LaneRegistry>);
+}
+
+// static
+base::AutoReset<std::optional<bool>>
+EdgeBrowserControl::OverrideRunEndFenceForTesting(bool present) {
+  return base::AutoReset<std::optional<bool>>(&g_run_end_fence_override,
+                                              present);
+}
+
+// static
+Capability EdgeBrowserControl::Descriptor(uint64_t generation) {
+  // The legacy operations, sorted.
+  return Capability{std::string(kBrowserControl),
+                    generation,
+                    {"command", "health", "targets", "version"},
+                    kMaxRequestBytes,
+                    kMaxResponseBytes,
+                    kMaxInFlight};
+}
 
 // static
 EdgeBrowserControl::LaneKey EdgeBrowserControl::KeyFor(
