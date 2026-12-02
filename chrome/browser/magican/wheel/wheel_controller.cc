@@ -10,6 +10,7 @@
 
 #include "base/functional/bind.h"
 #include "base/memory/ref_counted.h"
+#include "base/task/sequenced_task_runner.h"
 #include "base/uuid.h"
 #include "chrome/browser/magican/automation/lane_registry.h"
 
@@ -49,7 +50,10 @@ void WheelController::Run::RetireExecution() {
   pause_needed = false;
   pause_sent = false;
   resume.reset();
+  resume_timeout.Stop();
+  abandoned_resume.reset();
   resume_required = false;
+  needs_user = false;
   handoff = false;
   handoff_tab.reset();
   paused = false;
@@ -76,6 +80,7 @@ void WheelController::TabAvailable(TabKey tab) {
 }
 
 void WheelController::TabDocumentChanged(TabKey tab, bool replaced_contents) {
+  InvalidateResumeForTab(tab);
   if (replaced_contents) {
     ClearHandoffForTab(tab);
   }
@@ -89,6 +94,7 @@ void WheelController::TabClosed(TabKey tab) {
     return;
   }
   it->second->available = false;
+  InvalidateResumeForTab(tab);
   ClearHandoffForTab(tab);
   RefreshTab(tab);
   PruneTab(tab);
@@ -120,7 +126,8 @@ void WheelController::TakeWheelOnUserInput(TabKey tab) {
     return;
   }
   if (run->second.resume) {
-    run->second.resume.reset();
+    InvalidateResume(run->second);
+    SchedulePause(*lane);
   }
   if (it->second->snapshot.driver != WheelDriver::kMagican) {
     return;
@@ -144,7 +151,8 @@ bool WheelController::RequestResume(TabKey tab,
   if (send_control_.is_null() || found == runs_.end() || entry == tabs_.end() ||
       !registry_->RunIsOpen(lane_id) || !registry_->IsOwned(lane_id, tab) ||
       found->second.execution_id != execution_id || found->second.terminal ||
-      found->second.handoff ||
+      found->second.handoff || found->second.needs_user ||
+      found->second.resume ||
       entry->second->snapshot.driver != WheelDriver::kYou ||
       (!entry->second->user_hold && !found->second.paused)) {
     return false;
@@ -157,6 +165,9 @@ bool WheelController::RequestResume(TabKey tab,
   run.resume_required = true;
   run.resume =
       ResumeRequest{tab, revision, id, base::TimeTicks::Now() + kResumeTimeout};
+  run.resume_timeout.Start(FROM_HERE, kResumeTimeout,
+                           base::BindOnce(&WheelController::OnResumeTimeout,
+                                          weak_factory_.GetWeakPtr(), lane_id));
   auto weak = weak_factory_.GetWeakPtr();
   const bool sent = send_control_.Run(lane, execution_id,
                                       ExecutionControlAction::kResume, id);
@@ -166,6 +177,7 @@ bool WheelController::RequestResume(TabKey tab,
     if (current != runs_.end() && current->second.resume &&
         current->second.resume->id == id) {
       current->second.resume.reset();
+      current->second.resume_timeout.Stop();
     }
   }
   return sent;
@@ -174,7 +186,9 @@ bool WheelController::RequestResume(TabKey tab,
 void WheelController::OnControlConnectionChanged(bool connected) {
   if (!connected) {
     for (auto& [lane, run] : runs_) {
-      run.resume.reset();
+      if (run.resume) {
+        InvalidateResume(run);
+      }
       // A transport may have closed before delivering the queued pause.
       // A reconnect can retry the same UUID until it is acknowledged.
       if (run.pause_request_id) {
@@ -205,6 +219,11 @@ std::optional<uint64_t> WheelController::AgentRevision(TabKey tab) const {
     return std::nullopt;
   }
   return it->second->snapshot.revision;
+}
+
+bool WheelController::HasUserHold(TabKey tab) const {
+  auto entry = tabs_.find(tab);
+  return entry != tabs_.end() && entry->second->user_hold;
 }
 
 base::CallbackListSubscription WheelController::WatchWheel(
@@ -245,7 +264,8 @@ bool WheelController::AcceptsStatus(
   }
   switch (status.status) {
     case LaneRunStatus::kRunning:
-      return IsCurrentResume(status.lane, run, *status.control_request_id);
+      return (run.resume && run.resume->id == *status.control_request_id) ||
+             run.abandoned_resume == status.control_request_id;
     case LaneRunStatus::kPaused:
       return run.pause_request_id == status.control_request_id;
     default:
@@ -269,7 +289,21 @@ void WheelController::OnLaneStatusChanged(
   }
   if (status.control_request_id) {
     if (status.status == LaneRunStatus::kRunning) {
-      ReleaseHold(status.lane, run);
+      if (IsCurrentResume(status.lane, run, *status.control_request_id)) {
+        ReleaseHold(status.lane, run);
+      } else if (run.resume && run.resume->id == *status.control_request_id) {
+        InvalidateResume(run);
+        run.abandoned_resume.reset();
+      } else {
+        run.abandoned_resume.reset();
+        // An earlier recovery pause can race the abandoned Resume and
+        // arrive while the daemon still sees a paused run. Re-arm once on
+        // this later evidence that it resumed, even without a pause echo.
+        if (run.pause_sent && !run.resume) {
+          run.pause_sent = false;
+          run.pause_request_id.reset();
+        }
+      }
     } else {
       run.pause_request_id.reset();
     }
@@ -284,12 +318,19 @@ void WheelController::OnLaneStatusChanged(
   }
   run.terminal = status.status == LaneRunStatus::kSucceeded ||
                  status.status == LaneRunStatus::kFailed;
-  run.handoff = status.status == LaneRunStatus::kWaitingUser && !external_wait;
+  run.handoff = status.status == LaneRunStatus::kWaitingUser &&
+                status.input_type == "browser_handoff";
+  run.needs_user = ((status.status == LaneRunStatus::kPaused ||
+                     status.status == LaneRunStatus::kWaitingUser) &&
+                    status.escalation && !status.escalation->empty()) ||
+                   (status.status == LaneRunStatus::kWaitingUser &&
+                    !external_wait && !run.handoff);
+  if ((run.handoff || run.needs_user) && run.resume) {
+    InvalidateResume(run);
+  }
   run.handoff_tab.reset();
   if (run.handoff) {
-    run.resume.reset();
-    if (status.input_type == "browser_handoff" && status.handoff_target_id &&
-        !find_handoff_tab_.is_null()) {
+    if (status.handoff_target_id && !find_handoff_tab_.is_null()) {
       const auto target = find_handoff_tab_.Run(*status.handoff_target_id);
       if (target && registry_->IsOwned(status.lane, *target) &&
           tabs_.contains(*target) && tabs_.at(*target)->available) {
@@ -327,6 +368,7 @@ void WheelController::OnLaneRunEnded(const std::string& lane) {
 }
 
 void WheelController::OnTabControlChanged(TabKey tab) {
+  InvalidateResumeForTab(tab);
   RefreshTab(tab, /*invalidate_revision=*/true);
   NotifyUpdates();
 }
@@ -334,6 +376,7 @@ void WheelController::OnTabControlChanged(TabKey tab) {
 void WheelController::OnTabLaneChanged(TabKey tab,
                                        const std::optional<std::string>& lane) {
   if (!lane) {
+    InvalidateResumeForTab(tab);
     ClearHandoffForTab(tab);
   }
   RefreshTab(tab);
@@ -365,7 +408,8 @@ void WheelController::SendPendingPause(const std::string& lane) {
   if (send_control_.is_null() || found == runs_.end() ||
       !registry_->RunIsOpen(lane) || !found->second.execution_id ||
       !found->second.pause_needed || found->second.pause_sent ||
-      found->second.terminal || found->second.handoff) {
+      found->second.terminal || found->second.handoff ||
+      found->second.needs_user) {
     return;
   }
   Run& run = found->second;
@@ -373,12 +417,14 @@ void WheelController::SendPendingPause(const std::string& lane) {
     return;
   }
   const auto owned = registry_->OwnedTabs(lane);
-  if (std::ranges::none_of(owned, [this, &run](TabKey tab) {
-        auto entry = tabs_.find(tab);
-        return entry != tabs_.end() && entry->second->available &&
-               entry->second->run_epoch == run.epoch &&
-               entry->second->user_hold;
-      })) {
+  if (owned.empty() || (!run.resume_required &&
+                        std::ranges::none_of(owned, [this, &run](TabKey tab) {
+                          auto entry = tabs_.find(tab);
+                          return entry != tabs_.end() &&
+                                 entry->second->available &&
+                                 entry->second->run_epoch == run.epoch &&
+                                 entry->second->user_hold;
+                        }))) {
     run.pause_needed = false;
     run.pause_request_id.reset();
     return;
@@ -400,6 +446,41 @@ void WheelController::SendPendingPause(const std::string& lane) {
   }
 }
 
+void WheelController::InvalidateResumeForTab(TabKey tab) {
+  for (auto& [lane, run] : runs_) {
+    if (run.resume && run.resume->tab == tab) {
+      InvalidateResume(run);
+      SchedulePause(lane);
+      return;
+    }
+  }
+}
+
+void WheelController::InvalidateResume(Run& run) {
+  run.abandoned_resume = std::move(run.resume->id);
+  run.resume.reset();
+  run.resume_timeout.Stop();
+  // The old pause cannot protect against a Resume already queued on the
+  // authenticated link. Retry with a fresh ID so the daemon applies it again.
+  run.pause_needed = true;
+  run.pause_sent = false;
+  run.pause_request_id.reset();
+}
+
+void WheelController::OnResumeTimeout(const std::string& lane) {
+  auto found = runs_.find(lane);
+  if (found != runs_.end() && found->second.resume) {
+    InvalidateResume(found->second);
+    SendPendingPause(lane);
+  }
+}
+
+void WheelController::SchedulePause(const std::string& lane) {
+  base::SequencedTaskRunner::GetCurrentDefault()->PostTask(
+      FROM_HERE, base::BindOnce(&WheelController::SendPendingPause,
+                                weak_factory_.GetWeakPtr(), lane));
+}
+
 bool WheelController::IsCurrentResume(const std::string& lane,
                                       const Run& run,
                                       std::string_view id) const {
@@ -414,6 +495,8 @@ bool WheelController::IsCurrentResume(const std::string& lane,
 
 void WheelController::ReleaseHold(const std::string& lane, Run& run) {
   run.resume.reset();
+  run.resume_timeout.Stop();
+  run.abandoned_resume.reset();
   run.resume_required = false;
   run.paused = false;
   run.pause_needed = false;
@@ -459,15 +542,16 @@ void WheelController::RefreshTab(TabKey tab, bool invalidate_revision) {
     const std::optional<std::string> lane = registry_->LaneOf(tab);
     if (lane && registry_->RunIsOpen(*lane)) {
       auto run = runs_.find(*lane);
-      if (run != runs_.end() && !run->second.terminal) {
+      if (run != runs_.end()) {
         epoch = run->second.epoch;
+      }
+      if (run != runs_.end() && !run->second.terminal) {
         const bool holds_this_run =
             entry->user_hold && entry->run_epoch == epoch;
-        if (registry_->GetControl(tab) == Control::kUser) {
-          driver = WheelDriver::kYou;
-        } else if (run->second.handoff_tab == tab) {
+        if (run->second.needs_user || run->second.handoff_tab == tab) {
           driver = WheelDriver::kNeedsYou;
-        } else if (holds_this_run || run->second.paused ||
+        } else if (registry_->GetControl(tab) == Control::kUser ||
+                   holds_this_run || run->second.paused ||
                    (run->second.handoff && !run->second.handoff_tab)) {
           driver = WheelDriver::kYou;
         } else {

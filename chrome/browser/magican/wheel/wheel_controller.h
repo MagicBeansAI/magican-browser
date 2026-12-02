@@ -18,6 +18,7 @@
 #include "base/memory/scoped_refptr.h"
 #include "base/memory/weak_ptr.h"
 #include "base/time/time.h"
+#include "base/timer/timer.h"
 #include "chrome/browser/magican/automation/lane_observers.h"
 #include "chrome/browser/magican/wheel/wheel_state.h"
 
@@ -68,6 +69,7 @@ class WheelController final : public WheelStateProvider,
   bool AcceptsStatus(const automation::LaneStatus& status) const;
   // An agent can mutate only while the current owned tab has this revision.
   std::optional<uint64_t> AgentRevision(automation::TabKey tab) const;
+  bool HasUserHold(automation::TabKey tab) const;
 
   base::CallbackListSubscription WatchWheel(automation::TabKey tab,
                                             WheelChanged callback) override;
@@ -97,7 +99,10 @@ class WheelController final : public WheelStateProvider,
     bool pause_needed = false;
     bool pause_sent = false;
     std::optional<ResumeRequest> resume;
+    base::OneShotTimer resume_timeout;
+    std::optional<std::string> abandoned_resume;
     bool resume_required = false;
+    bool needs_user = false;
     bool handoff = false;
     std::optional<automation::TabKey> handoff_tab;
     bool paused = false;
@@ -116,6 +121,10 @@ class WheelController final : public WheelStateProvider,
   scoped_refptr<Entry> GetOrCreateEntry(automation::TabKey tab);
   void PruneTab(automation::TabKey tab);
   void SendPendingPause(const std::string& lane);
+  void InvalidateResumeForTab(automation::TabKey tab);
+  void InvalidateResume(Run& run);
+  void OnResumeTimeout(const std::string& lane);
+  void SchedulePause(const std::string& lane);
   bool IsCurrentResume(const std::string& lane,
                        const Run& run,
                        std::string_view id) const;

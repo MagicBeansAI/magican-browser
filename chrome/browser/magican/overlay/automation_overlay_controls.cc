@@ -45,6 +45,10 @@ constexpr int kCornerInset = 10;
 base::span<const Action> ActionsForState(
     std::optional<OverlayState> state,
     std::optional<wheel::WheelDriver> driver) {
+  static constexpr Action kHeld[] = {Action::kResume, Action::kStop};
+  if (driver == wheel::WheelDriver::kYou) {
+    return kHeld;
+  }
   if (!state) {
     return {};
   }
@@ -54,8 +58,7 @@ base::span<const Action> ActionsForState(
   static constexpr Action kEscalated[] = {Action::kDone, Action::kKeepTrying,
                                           Action::kCancel};
   using wheel::WheelDriver;
-  if ((driver == WheelDriver::kYou && *state != OverlayState::kPaused) ||
-      (driver == WheelDriver::kNeedsYou && *state == OverlayState::kRunning)) {
+  if (driver == WheelDriver::kNeedsYou && *state == OverlayState::kRunning) {
     return {};
   }
   if (driver == WheelDriver::kNeedsYou && *state == OverlayState::kPaused) {
