@@ -32,6 +32,8 @@
 #include "chrome/browser/magican/settings/settings_server.h"
 #include "chrome/browser/magican/settings/settings_service.h"
 #include "chrome/browser/magican/settings/settings_store.h"
+#include "chrome/browser/magican/settings_ui/settings_local_state.h"
+#include "chrome/browser/magican/shell/magican_quick_box.h"
 #include "chrome/browser/profiles/profile.h"
 #include "chrome/common/magican_ui_origin.h"
 #include "content/public/browser/page_navigator.h"
@@ -39,6 +41,7 @@
 #include "content/public/browser/weak_document_ptr.h"
 #include "content/public/browser/web_contents.h"
 #include "content/public/common/url_constants.h"
+#include "net/base/url_util.h"
 #include "ui/base/page_transition_types.h"
 #include "ui/base/window_open_disposition.h"
 #include "url/gurl.h"
@@ -66,6 +69,10 @@ enum class Command {
   kEnrollEdgeClient,
   kRevokeEdgeClient,
   kRetryEdgeClient,
+  kOnboardingProgressGet,
+  kOnboardingProgressPatch,
+  kDesktopConversationGet,
+  kDesktopConversationSelect,
 };
 
 std::optional<Command> ParseCommand(std::string_view command) {
@@ -82,6 +89,10 @@ std::optional<Command> ParseCommand(std::string_view command) {
       {"enrollEdgeClient", Command::kEnrollEdgeClient},
       {"revokeEdgeClient", Command::kRevokeEdgeClient},
       {"retryEdgeClient", Command::kRetryEdgeClient},
+      {"onboardingProgressGet", Command::kOnboardingProgressGet},
+      {"onboardingProgressPatch", Command::kOnboardingProgressPatch},
+      {"desktopConversationGet", Command::kDesktopConversationGet},
+      {"desktopConversationSelect", Command::kDesktopConversationSelect},
   };
   for (const auto& [name, value] : kCommands) {
     if (name == command) {
@@ -89,6 +100,40 @@ std::optional<Command> ParseCommand(std::string_view command) {
     }
   }
   return std::nullopt;
+}
+
+std::optional<LocalStateCommand> LocalCommand(Command command) {
+  switch (command) {
+    case Command::kOnboardingProgressGet:
+      return LocalStateCommand::kOnboardingGet;
+    case Command::kOnboardingProgressPatch:
+      return LocalStateCommand::kOnboardingPatch;
+    case Command::kDesktopConversationGet:
+      return LocalStateCommand::kConversationGet;
+    case Command::kDesktopConversationSelect:
+      return LocalStateCommand::kConversationSelect;
+    default:
+      return std::nullopt;
+  }
+}
+
+bool AllowsCommand(SettingsSurface surface, Command command) {
+  if (surface == SettingsSurface::kSetup) {
+    return command == Command::kOnboardingProgressGet ||
+           command == Command::kOnboardingProgressPatch ||
+           command == Command::kGetSelectedEngineState ||
+           command == Command::kCredentialStatus ||
+           command == Command::kCredentialFetch ||
+           command == Command::kCredentialAuthorize;
+  }
+  if (surface == SettingsSurface::kHud) {
+    return command == Command::kDesktopConversationGet ||
+           command == Command::kDesktopConversationSelect ||
+           command == Command::kGetSelectedEngineState ||
+           command == Command::kSettingsGet ||
+           command == Command::kCredentialFetch;
+  }
+  return true;
 }
 
 std::optional<GURL> UiOriginOverride() {
@@ -115,6 +160,9 @@ base::DictValue DecodeServiceReply(std::string_view json) {
 }
 
 bool ValidArgs(Command command, const base::DictValue& args) {
+  if (LocalCommand(command)) {
+    return args.FindDict("key") != nullptr;
+  }
   if (command == Command::kSettingsSet) {
     const auto* document = args.FindString("document");
     return args.size() == 1 && document &&
@@ -283,6 +331,93 @@ bool CanFetchFromSettings(const GURL& url,
           (method == "PUT" && path == "/api/magician/v2/media/audio-settings"));
 }
 
+bool CanFetchFromSetup(const GURL& url,
+                       std::string_view method,
+                       const base::DictValue& args) {
+  if (url.has_query() || url.has_ref() || url.has_username() ||
+      url.has_password()) {
+    return false;
+  }
+  const bool admin = args.FindBool("admin").value_or(false);
+  const auto path = url.path();
+  if (path == "/api/magician/v2/components/admin-access") {
+    return method == "GET" && admin;
+  }
+  if (path == "/api/magician/v2/setup/bootstrap/verify") {
+    return method == "POST" && admin;
+  }
+  return !admin &&
+         ((method == "GET" && (path == "/api/magician/v2/setup/bootstrap" ||
+                               path == "/api/magician/v2/components/catalog" ||
+                               path == "/api/magician/v2/skills/catalog")) ||
+          (method == "POST" && path == "/api/magician/v2/components/plan"));
+}
+
+bool CanFetchFromHud(const GURL& url,
+                     std::string_view method,
+                     const base::DictValue& args) {
+  if (url.has_ref() || url.has_username() || url.has_password() ||
+      args.FindBool("admin").value_or(false)) {
+    return false;
+  }
+  constexpr std::string_view kSessions = "/api/magician/v2/chat/sessions";
+  constexpr std::string_view kSession = "/api/magician/v2/chat/sessions/";
+  const auto path = url.path();
+  const bool list = method == "GET" && path == kSessions;
+  const bool create = method == "POST" && path == "/api/magician/v2/chat/new";
+  if (!list && !create) {
+    if (method != "GET" || !path.starts_with(kSession)) {
+      return false;
+    }
+    const auto id = path.substr(kSession.size());
+    if (id.empty() || id.size() > 512 || !std::ranges::all_of(id, [](char ch) {
+          return base::IsAsciiAlphaNumeric(ch) || ch == '-' || ch == '_';
+        })) {
+      return false;
+    }
+  }
+  base::DictValue query;
+  for (net::QueryIterator it(url); !it.IsAtEnd(); it.Advance()) {
+    const auto key = it.GetKey();
+    const auto value = it.GetUnescapedValue();
+    if (query.contains(key) || value.empty() || value.size() > 512 ||
+        std::ranges::any_of(value,
+                            [](char ch) { return base::IsAsciiControl(ch); })) {
+      return false;
+    }
+    query.Set(key, value);
+  }
+  if (!query.contains("ui_thread_id")) {
+    return false;
+  }
+  if (list) {
+    return query.size() == 4 && query.FindString("archived") &&
+           *query.FindString("archived") == "exclude" &&
+           query.FindString("history_lane") &&
+           *query.FindString("history_lane") == "personal" &&
+           query.FindString("limit") && *query.FindString("limit") == "24";
+  }
+  if (create) {
+    return query.size() == 3 && query.FindString("channel") &&
+           *query.FindString("channel") == "web" &&
+           query.FindString("channel_address");
+  }
+  return query.size() == 1;
+}
+
+bool CanFetch(SettingsSurface surface,
+              const GURL& url,
+              std::string_view method,
+              const base::DictValue& args) {
+  if (surface == SettingsSurface::kSetup) {
+    return CanFetchFromSetup(url, method, args);
+  }
+  if (surface == SettingsSurface::kHud) {
+    return CanFetchFromHud(url, method, args);
+  }
+  return CanFetchFromSettings(url, method, args);
+}
+
 base::DictValue ReadEngineState(const std::optional<GURL>& origin,
                                 const GURL& browser_edge_origin,
                                 bool already_connected) {
@@ -316,13 +451,20 @@ base::DictValue ReadEngineState(const std::optional<GURL>& origin,
 base::DictValue RunBlocking(Command command,
                             base::DictValue args,
                             GURL browser_edge_origin,
-                            GURL caller_origin) {
+                            GURL caller_origin,
+                            SettingsSurface surface,
+                            base::FilePath profile_path) {
   const auto selected = edge::ReadSelectedSettingsEngine();
   const bool connected_caller =
       !caller_origin.is_empty() && !IsUiOriginOverride(caller_origin);
   if (connected_caller && !IsConnectedSettingsOrigin(caller_origin, selected,
                                                      browser_edge_origin)) {
     return SettingsUiError(kUnavailable);
+  }
+  if (const auto store_command = LocalCommand(command)) {
+    return selected ? RunLocalStateCommand(*store_command, profile_path,
+                                           *selected, args)
+                    : SettingsUiError(kEngineUnavailable);
   }
   if (command == Command::kOpenThisMacSettings) {
     return base::DictValue().Set("ok", true).Set("origin", kSettingsUrl);
@@ -369,8 +511,9 @@ base::DictValue RunBlocking(Command command,
     }
     if (command == Command::kCredentialFetch) {
       const GURL target(*args.FindString("url"));
-      if (!target.is_valid() || !pin.IsSameOriginWith(target) ||
-          !CanFetchFromSettings(target, *args.FindString("method"), args)) {
+      if (!target.is_valid() || target.spec().size() > 4096 ||
+          !pin.IsSameOriginWith(target) ||
+          !CanFetch(surface, target, *args.FindString("method"), args)) {
         return SettingsUiError(
             "This request is unavailable in Magican Settings");
       }
@@ -378,7 +521,9 @@ base::DictValue RunBlocking(Command command,
         if (args.contains("read_session") && !args.FindBool("read_session")) {
           return SettingsUiError(kBadArguments);
         }
-        if (*selected != browser_edge_origin) {
+        if (*selected != browser_edge_origin ||
+            surface == SettingsSurface::kSetup ||
+            surface == SettingsSurface::kHud) {
           return SettingsUiError(kRemoteUnavailable);
         }
         transport = std::make_unique<RemoteSettingsTransport>(*selected);
@@ -555,6 +700,15 @@ bool IsServerSettingsUrl(const GURL& url) {
 
 void CheckServerSettingsOrigin(content::RenderFrameHost& frame,
                                base::OnceCallback<void(bool)> reply) {
+  const auto surface = GetSettingsSurface(frame);
+  if (!surface) {
+    std::move(reply).Run(false);
+    return;
+  }
+  if (*surface != SettingsSurface::kServerSettings) {
+    std::move(reply).Run(true);
+    return;
+  }
   const GURL origin = frame.GetLastCommittedOrigin().GetURL();
   if (IsUiOriginOverride(origin)) {
     std::move(reply).Run(true);
@@ -599,6 +753,32 @@ bool IsActiveRegularPrimaryFrame(content::RenderFrameHost& frame) {
          frame.IsActive();
 }
 
+std::optional<SettingsSurface> GetSettingsSurface(
+    content::RenderFrameHost& frame) {
+  if (!IsActiveRegularPrimaryFrame(frame)) {
+    return std::nullopt;
+  }
+  const auto& url = frame.GetLastCommittedURL();
+  if (!frame.GetLastCommittedOrigin().IsSameOriginWith(url)) {
+    return std::nullopt;
+  }
+  if (IsLocalSettingsUrl(url) && frame.GetWebUI()) {
+    return SettingsSurface::kThisMac;
+  }
+  if (url.SchemeIs(content::kChromeUIScheme) && url.host() == "magican-setup" &&
+      url.path() == "/" && frame.GetWebUI()) {
+    return SettingsSurface::kSetup;
+  }
+  if (IsServerSettingsUrl(url)) {
+    return SettingsSurface::kServerSettings;
+  }
+  auto* box = shell::MagicanQuickBox::FromWebContents(
+      content::WebContents::FromRenderFrameHost(&frame));
+  return box && box->IsHudFrame(&frame)
+             ? std::make_optional(SettingsSurface::kHud)
+             : std::nullopt;
+}
+
 base::DictValue SettingsUiError(std::string_view error) {
   return base::DictValue().Set("ok", false).Set("error", error);
 }
@@ -607,18 +787,20 @@ void RunSettingsUiCommand(content::RenderFrameHost& frame,
                           std::string_view name,
                           base::DictValue args,
                           SettingsReply reply) {
-  if (!IsActiveRegularPrimaryFrame(frame)) {
+  const auto surface = GetSettingsSurface(frame);
+  if (!surface) {
     std::move(reply).Run(SettingsUiError(kUnavailable));
     return;
   }
   const auto command = ParseCommand(name);
-  if (!command || !ValidArgs(*command, args)) {
+  if (!command || !AllowsCommand(*surface, *command) ||
+      !ValidArgs(*command, args)) {
     std::move(reply).Run(SettingsUiError(kBadArguments));
     return;
   }
-  const GURL caller_origin = IsLocalSettingsUrl(frame.GetLastCommittedURL())
-                                 ? GURL()
-                                 : frame.GetLastCommittedOrigin().GetURL();
+  const GURL caller_origin = *surface == SettingsSurface::kServerSettings
+                                 ? frame.GetLastCommittedOrigin().GetURL()
+                                 : GURL();
   if (*command == Command::kGetEdgeClientStatus) {
     if (caller_origin.is_empty()) {
       auto& profile = *Profile::FromBrowserContext(frame.GetBrowserContext());
@@ -688,7 +870,9 @@ void RunSettingsUiCommand(content::RenderFrameHost& frame,
   if (!base::ThreadPool::PostTaskAndReplyWithResult(
           FROM_HERE, {base::MayBlock(), base::TaskPriority::USER_VISIBLE},
           base::BindOnce(&RunBlocking, *command, std::move(args),
-                         browser_edge_origin, caller_origin),
+                         browser_edge_origin, caller_origin, *surface,
+                         Profile::FromBrowserContext(frame.GetBrowserContext())
+                             ->GetPath()),
           base::BindOnce(&Finish, authorization, std::move(replies.first)))) {
     Finish(authorization, std::move(replies.second),
            SettingsUiError(kUnavailable));

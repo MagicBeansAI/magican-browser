@@ -37,11 +37,28 @@ constexpr char kCreateBridge[] = R"js(
           command, section === undefined ? {} : {section});
       if (!reply.ok) throw new Error(reply.error);
     }
+    async function patchProgress(key, patch) {
+      const scopedKey = {...key};
+      const changes = {...patch};
+      const current = await invoke('onboardingProgressGet', {key: scopedKey});
+      if (!current.ok) {
+        return current;
+      }
+      return invoke('onboardingProgressPatch', {
+        key: scopedKey, patch: changes, expectedRevision: current.revision,
+      });
+    }
+
     return Object.freeze({
       settingsGet: () => invoke('settingsGet', {}),
       settingsSet: document => invoke('settingsSet', {document}),
       credentialStatus: () => invoke('credentialStatus', {}),
       credentialAuthorize: item => invoke('credentialAuthorize', {item}),
+      onboardingProgressGet: key => invoke('onboardingProgressGet', {key}),
+      onboardingProgressPatch: patchProgress,
+      desktopConversationGet: key => invoke('desktopConversationGet', {key}),
+      desktopConversationSelect: (key, sessionId, change) =>
+          invoke('desktopConversationSelect', {key, sessionId, change}),
       credentialFetch: request => invoke('credentialFetch', request),
       getSelectedEngineState: () => invoke('getSelectedEngineState', {}),
       getEdgeClientStatus: () => invoke('getEdgeClientStatus', {}),
@@ -67,8 +84,13 @@ void SettingsBindings::DidCreateScriptContext(v8::Local<v8::Context> context,
     return;
   }
   const GURL url(render_frame()->GetWebFrame()->GetDocument().Url());
-  if (!url.SchemeIsHTTPOrHTTPS() ||
-      (url.path() != "/settings" && url.path() != "/settings/")) {
+  const auto path = url.path();
+  const bool server_candidate = url.SchemeIsHTTPOrHTTPS() &&
+                                (path == "/settings" || path == "/settings/" ||
+                                 path == "/hud" || path == "/hud/");
+  const bool setup_candidate =
+      url.SchemeIs("chrome") && url.host() == "magican-setup" && path == "/";
+  if (!server_candidate && !setup_candidate) {
     return;
   }
   // This renderer-side candidate filter is only an optimization. The browser
