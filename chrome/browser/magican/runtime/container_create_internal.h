@@ -5,6 +5,10 @@
 #ifndef CHROME_BROWSER_MAGICAN_RUNTIME_CONTAINER_CREATE_INTERNAL_H_
 #define CHROME_BROWSER_MAGICAN_RUNTIME_CONTAINER_CREATE_INTERNAL_H_
 
+#include <memory>
+#include <string>
+
+#include "base/types/expected.h"
 #include "chrome/browser/magican/runtime/container_api_keys.h"
 #include "chrome/browser/magican/runtime/container_create.h"
 #include "chrome/browser/magican/runtime/container_runtime.h"
@@ -19,20 +23,30 @@
 // managed create and recreate read the keys in container_create.cc.
 namespace magican::runtime {
 
-// rt.start: Apple Container's system and DNS first, then the data folder
-// and seed, the keyring, the env-file when a key is set, and `run`. The
-// env-file is removed right after `run`, whether it succeeded, failed or
-// timed out. A failed `run` is KeyedContainerFailure's fixed text: nothing
-// the CLI printed is passed on (X1 r2 I1).
+// rt.start up to `run`, changing no container: the leftover env-files swept
+// (the caller holds the lease), the keys checked for the env-file, Apple
+// Container's system and DNS, the data folder and seed, the keyring, then
+// the env-file written, checked and synced when a key is set. The first
+// failure stops it, and nothing it wrote is left (X1 r2 I2).
+base::expected<std::unique_ptr<ContainerCreateStage>, std::string>
+StageContainerCreate(ContainerCli& cli,
+                     ContainerCreateHost& host,
+                     const ContainerCreateConfig& config,
+                     const ContainerApiKeys& keys);
+
+// rt.start: StageContainerCreate, then the stage's `run`. The env-file is
+// removed right after `run`, whether it succeeded, failed or timed out. A
+// failed `run` is KeyedContainerFailure's fixed text: nothing the CLI
+// printed is passed on (X1 r2 I1).
 ContainerResult CreateContainer(ContainerCli& cli,
                                 ContainerCreateHost& host,
                                 const ContainerCreateConfig& config,
                                 const ContainerApiKeys& keys);
 
-// recreate_container_inner after the runtime check: the keys checked for the
-// env-file, then the keyring, before anything changes; then
+// recreate_container_inner after the runtime check: StageContainerCreate,
+// env-file included, before anything changes (X1 r2 I2); then the inspect,
 // RemoveContainerForReplace (stop if running or restarting, remove if
-// present), 500 ms, the port pre-flight, then CreateContainer. Tauri
+// present), 500 ms, the port pre-flight, then the stage's `run`. Tauri
 // frees every port holder after the stop, the app's or not (:1897-1916); this
 // uses PreflightContainerPorts, which frees only the app's own and reports a
 // foreign holder with the port check for `port-conflict` (D6).

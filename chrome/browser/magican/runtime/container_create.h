@@ -127,6 +127,38 @@ inline constexpr char kAppleDnsDescription[] =
 // public header only names the class (self r2 n4).
 class ContainerEnvFile;
 
+// A create made ready before anything changes (X1 r2 I2): Apple Container's
+// system and DNS, the seed, the keyring's launch args, and the env-file
+// written, checked and synced when a key is set. A replace stages before it
+// stops or removes the old container, so a failure up to here, the env-file
+// included, destroys nothing. Destroying the stage removes the env-file, so
+// it is gone on every path, whether `run` happened or not.
+class ContainerCreateStage {
+ public:
+  ContainerCreateStage(ContainerTool tool,
+                       ContainerCreateConfig config,
+                       std::vector<std::string> keyring_args,
+                       std::unique_ptr<ContainerEnvFile> env_file);
+  ContainerCreateStage(const ContainerCreateStage&) = delete;
+  ContainerCreateStage& operator=(const ContainerCreateStage&) = delete;
+  ~ContainerCreateStage();
+
+  bool has_env_file() const;
+
+  // rt.start's `run` (ContainerRunArgs) with the staged args and env-file,
+  // through `cli`, which must be of the staged tool. Once only. The env-file
+  // is removed right after `run`, whether it succeeded, failed or timed
+  // out. A failure is KeyedContainerFailure's fixed text. Blocking.
+  ContainerResult Run(ContainerCli& cli);
+
+ private:
+  const ContainerTool tool_;
+  const ContainerCreateConfig config_;
+  const std::vector<std::string> keyring_args_;
+  std::unique_ptr<ContainerEnvFile> env_file_;
+  bool ran_ = false;
+};
+
 // What the create needs besides the CLI. Blocking.
 class ContainerCreateHost {
  public:
@@ -293,7 +325,17 @@ class ManagedContainerKeys {
 base::expected<ManagedContainerKeys, std::string> ReadManagedContainerKeys(
     const base::FilePath& home);
 
-// The browser's create for start_container and setup: CreateContainer
+// setup's create, staged with `keys`, the system host and runtime_root_dir()
+// for `config` (StageContainerCreate, container_create_internal.h) before
+// its replace stops or removes anything (X1 r2 I2). Blocking.
+base::expected<std::unique_ptr<ContainerCreateStage>, std::string>
+StageManagedContainerCreate(ContainerCli& cli,
+                            const base::FilePath& program,
+                            const RuntimeConfig& config,
+                            const base::FilePath& home,
+                            const ManagedContainerKeys& keys);
+
+// The browser's create for start_container: CreateContainer
 // (container_create_internal.h) with `keys`, the system host and
 // runtime_root_dir() for `config`. Blocking.
 ContainerResult CreateManagedContainer(ContainerCli& cli,
@@ -304,7 +346,8 @@ ContainerResult CreateManagedContainer(ContainerCli& cli,
 
 // The browser's recreate for restart_with_new_config: the keys read and
 // checked as ReadManagedContainerKeys does, then RecreateContainer, which
-// changes nothing before both the keys and the keyring pass. Blocking.
+// changes nothing before the whole create is staged, the env-file written
+// and checked included (X1 r2 I2). Blocking.
 ContainerStartResult RecreateManagedContainer(ContainerCli& cli,
                                               const base::FilePath& program,
                                               const RuntimeConfig& config,

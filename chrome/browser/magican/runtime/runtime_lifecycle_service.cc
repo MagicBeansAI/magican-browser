@@ -413,10 +413,10 @@ Reply RestartWithNewConfigNow(const DesktopConfig& config) {
   if (HasContainerRuntime(facts.config, facts.config_file_exists,
                           facts.env_manage)) {
     // recreate_container_inner (:1252, :1871-1928) with the saved
-    // configuration, after the save as in Tauri (P2-02 slice 4b): the keys
-    // checked for the env-file, then the keyring, before anything changes;
-    // then stop, remove, the port pre-flight and the create, with [api_keys]
-    // in a private env-file only.
+    // configuration, after the save as in Tauri (P2-02 slice 4b): the whole
+    // create staged, the keys checked and the env-file written and checked
+    // included, before anything changes (X1 r2 I2); then stop, remove, the
+    // port pre-flight and `run`, with [api_keys] in a private env-file only.
     const ContainerTool tool = DetectContainerTool();
     const base::FilePath program = ResolveToolProgram(tool);
     SystemContainerCli cli(tool, program);

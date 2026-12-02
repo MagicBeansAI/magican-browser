@@ -28,9 +28,10 @@ class ContainerEnvFile {
   // Makes a fresh directory under `run_dir` (OpenCheckedRunDirectory's fd
   // for `run_dir_path`) with mkdirat 0700, checks that it is a directory of
   // this user without group or other access, then creates `env` in it with
-  // O_CREAT | O_EXCL | O_NOFOLLOW and mode 0600, writes `contents` and
-  // fsyncs it before returning. On any failure nothing is left behind and
-  // the error names no content. Blocking.
+  // O_CREAT | O_EXCL | O_NOFOLLOW and mode 0600, writes `contents`, fsyncs
+  // it, and checks again that it is private and exactly that long before
+  // returning. On any failure nothing is left behind and the error names no
+  // content. Blocking.
   static base::expected<std::unique_ptr<ContainerEnvFile>, std::string> Create(
       base::ScopedFD run_dir,
       const base::FilePath& run_dir_path,

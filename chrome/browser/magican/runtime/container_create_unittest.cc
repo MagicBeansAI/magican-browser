@@ -74,6 +74,10 @@ class ScriptedCli : public ContainerCli {
   }
   const std::optional<base::FilePath>& env_file() const { return env_file_; }
 
+  // When set, each call records whether this directory held anything then.
+  std::optional<base::FilePath> watched_dir;
+  std::vector<bool> watched_dir_held_something;
+
  private:
   const ContainerTool tool_;
   std::deque<ToolResult> results_;
@@ -93,6 +97,9 @@ ContainerTool ScriptedCli::tool() const {
 
 ToolResult ScriptedCli::Run(const Args& args, base::TimeDelta timeout) {
   calls_.push_back(args);
+  if (watched_dir) {
+    watched_dir_held_something.push_back(!base::IsDirectoryEmpty(*watched_dir));
+  }
   for (size_t i = 0; i + 1 < args.size(); ++i) {
     if (args[i] == "--env-file") {
       env_file_ = base::FilePath(args[i + 1]);
@@ -136,6 +143,9 @@ class FakeCreateHost : public ContainerCreateHost {
   base::expected<std::unique_ptr<ContainerEnvFile>, std::string> WriteEnvFile(
       std::string_view contents) override {
     ++env_file_writes;
+    if (fail_env_file_write) {
+      return base::unexpected(std::string("env-file write failed"));
+    }
     return ContainerEnvFile::Create(OpenRunDir(), run_dir.GetPath(), contents);
   }
   ToolResult RunAdminScript(const std::string& script) override {
@@ -158,6 +168,7 @@ class FakeCreateHost : public ContainerCreateHost {
   int keyring_calls = 0;
   int stale_sweeps = 0;
   int env_file_writes = 0;
+  bool fail_env_file_write = false;
   std::vector<std::string> admin_scripts;
   std::vector<base::TimeDelta> pauses;
 };
@@ -481,6 +492,7 @@ TEST(MagicanContainerCreate, RecreateStopsRemovesWaitsAndCreates) {
   RecordingPorts ports({});
   ScriptedCli cli(ContainerTool::kDocker, {Exited(0, "running|img|x"),
                                            Exited(0), Exited(0), Exited(0)});
+  cli.watched_dir = host.run_dir.GetPath();
   const ContainerStartResult recreate = RecreateContainer(
       cli, host, ports, RuntimeConfig(), DefaultCreate(), BothKeys());
   EXPECT_TRUE(recreate.result.has_value());
@@ -490,9 +502,14 @@ TEST(MagicanContainerCreate, RecreateStopsRemovesWaitsAndCreates) {
   EXPECT_EQ(cli.calls()[1], (Args{"stop", "magician"}));
   EXPECT_EQ(cli.calls()[2], (Args{"rm", "magician"}));
   EXPECT_EQ(cli.calls()[3].front(), "run");
-  // Checked before the stop, and again by the create (commands.rs:1881,
-  // docker.rs:212).
-  EXPECT_EQ(host.keyring_calls, 2);
+  // X1 r2 I2: the env-file was there before the old container was touched.
+  EXPECT_EQ(cli.watched_dir_held_something,
+            (std::vector<bool>{true, true, true, true}));
+  EXPECT_EQ(host.env_file_writes, 1);
+  // Checked once, before the stop (commands.rs:1881); `run` uses that
+  // run's launch args instead of running the provisioner again
+  // (docker.rs:212).
+  EXPECT_EQ(host.keyring_calls, 1);
   EXPECT_EQ(host.pauses,
             (std::vector<base::TimeDelta>{base::Milliseconds(500)}));
   EXPECT_EQ(ports.checks, 1);
@@ -510,6 +527,57 @@ TEST(MagicanContainerCreate, RecreateTouchesNothingWhenTheKeyringFails) {
   EXPECT_EQ(recreate.result, base::unexpected(std::string("custody refused")));
   EXPECT_TRUE(cli.calls().empty());
   EXPECT_EQ(ports.checks, 0);
+  EXPECT_EQ(host.env_file_writes, 0);
+}
+
+// X1 r2 I2: an env-file that cannot be made costs nothing: no inspect, stop
+// or rm, no pause and no port step.
+TEST(MagicanContainerCreate, RecreateTouchesNothingWhenTheEnvFileFails) {
+  FakeCreateHost host;
+  host.fail_env_file_write = true;
+  RecordingPorts ports({});
+  ScriptedCli cli(ContainerTool::kDocker, {});
+  const ContainerStartResult recreate = RecreateContainer(
+      cli, host, ports, RuntimeConfig(), DefaultCreate(), BothKeys());
+  EXPECT_EQ(recreate.result,
+            base::unexpected(std::string("env-file write failed")));
+  EXPECT_TRUE(cli.calls().empty());
+  EXPECT_TRUE(host.pauses.empty());
+  EXPECT_EQ(ports.checks, 0);
+  EXPECT_TRUE(base::IsDirectoryEmpty(host.run_dir.GetPath()));
+}
+
+// The same on Apple Container, whose system and DNS steps are staged too.
+TEST(MagicanContainerCreate, AppleRecreateTouchesNothingWhenTheEnvFileFails) {
+  FakeCreateHost host;
+  host.program = base::FilePath("/opt/homebrew/bin/container");
+  host.fail_env_file_write = true;
+  RecordingPorts ports({});
+  ScriptedCli cli(ContainerTool::kAppleContainer,
+                  {Exited(0), Exited(0, "host.container.internal\n")});
+  EXPECT_EQ(RecreateContainer(cli, host, ports, RuntimeConfig(),
+                              DefaultCreate(), BothKeys())
+                .result,
+            base::unexpected(std::string("env-file write failed")));
+  ASSERT_EQ(cli.calls().size(), 2u);
+  EXPECT_EQ(cli.calls()[0], (Args{"system", "status"}));
+  EXPECT_EQ(cli.calls()[1], (Args{"system", "dns", "list", "--quiet"}));
+  EXPECT_EQ(ports.checks, 0);
+}
+
+// A stage dropped before `run` (a refused port, a failed stop) removes its
+// env-file.
+TEST(MagicanContainerCreate, AStageThatNeverRunsLeavesNoEnvFile) {
+  FakeCreateHost host;
+  ScriptedCli cli(ContainerTool::kDocker, {});
+  base::expected<std::unique_ptr<ContainerCreateStage>, std::string> stage =
+      StageContainerCreate(cli, host, DefaultCreate(), BothKeys());
+  ASSERT_TRUE(stage.has_value());
+  EXPECT_TRUE((*stage)->has_env_file());
+  EXPECT_FALSE(base::IsDirectoryEmpty(host.run_dir.GetPath()));
+  stage->reset();
+  EXPECT_TRUE(base::IsDirectoryEmpty(host.run_dir.GetPath()));
+  EXPECT_TRUE(cli.calls().empty());
 }
 
 // Self r1 I2: a value the env-file cannot carry is refused while the old
@@ -547,7 +615,9 @@ TEST(MagicanContainerCreate, RecreateReportsAForeignPortHolder) {
   EXPECT_TRUE(ports.freed.empty());
   ASSERT_EQ(cli.calls().size(), 2u);
   EXPECT_EQ(cli.calls()[1], (Args{"rm", "magician"}));
-  EXPECT_EQ(host.env_file_writes, 0);
+  // Staged before the removal (X1 r2 I2), and gone with the refusal.
+  EXPECT_EQ(host.env_file_writes, 1);
+  EXPECT_TRUE(base::IsDirectoryEmpty(host.run_dir.GetPath()));
 }
 
 TEST(MagicanContainerCreate, RecreateOfAMissingContainerOnlyCreates) {

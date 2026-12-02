@@ -125,6 +125,15 @@ ContainerEnvFile::CreateNamed(base::ScopedFD run_dir,
       HANDLE_EINTR(fsync(out.get())) != 0) {
     return base::unexpected(kNoEnvFile);
   }
+  // Checked once more after the sync, before a replace may destroy the old
+  // container on the strength of it (X1 r2 I2): still private, and holding
+  // exactly what was written.
+  struct stat written = {};
+  if (fstat(out.get(), &written) != 0 ||
+      !IsPrivate(out.get(), /*directory=*/false) || written.st_size < 0 ||
+      static_cast<size_t>(written.st_size) != contents.size()) {
+    return base::unexpected(kNoEnvFile);
+  }
   return file;
 }
 

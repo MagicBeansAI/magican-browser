@@ -358,7 +358,13 @@ void ExecuteContainerSetup(const Context& context,
     // changes whenever a create follows, so a value the browser refuses
     // never costs a working container (self r1 I2). Tauri's keys cannot
     // fail; its create reads them after the removal.
-    std::optional<ManagedContainerKeys> keys;
+    //
+    // Then the whole create is staged while the old container is intact
+    // (X1 r2 I2): custody, mounts and the candidate image
+    // (setup.rs:1112-1120), and the env-file written, checked and synced.
+    // A failure up to here destroys nothing. `stage` removes the env-file
+    // on every return below.
+    std::unique_ptr<ContainerCreateStage> stage;
     if (will_replace || status == ContainerStatus::kNotFound) {
       base::expected<ManagedContainerKeys, std::string> read =
           ReadManagedContainerKeys(context.facts.home);
@@ -367,19 +373,22 @@ void ExecuteContainerSetup(const Context& context,
                                "Failed to start container: ");
         return;
       }
-      keys.emplace(std::move(*read));
-    }
-    if (will_replace) {
-      // Custody, mounts and the candidate image are checked while the old
-      // service is intact (setup.rs:1112-1120).
-      SystemContainerCreateHost create_host(program, context.prefix,
-                                            context.support);
-      if (auto keyring = create_host.PrepareKeyring(
-              tool, ContainerCreateConfigFor(next, data_dir));
-          !keyring.has_value()) {
-        start.error = Fail(emit, std::move(keyring.error()));
+      base::expected<std::unique_ptr<ContainerCreateStage>, std::string>
+          staged = StageManagedContainerCreate(cli, program, next,
+                                               context.facts.home, *read);
+      if (!staged.has_value()) {
+        // A replace's preflight failure is Failed without the create's
+        // prefix, as Tauri's keyring check before the removal.
+        start.error = will_replace ? Fail(emit, std::move(staged.error()))
+                                   : FailWith(emit, std::move(staged.error()),
+                                              "Failed to start container: ");
         return;
       }
+      stage = std::move(*staged);
+    }
+    if (will_replace) {
+      SystemContainerCreateHost create_host(program, context.prefix,
+                                            context.support);
       // The old container's environment holds its keys, so its stop and
       // removal report fixed texts (X1 r2 I1).
       if (ContainerResult removed =
@@ -426,11 +435,9 @@ void ExecuteContainerSetup(const Context& context,
                                   "existing local backend, then retry."}));
           return;
         }
-        // Read above: a missing container, or one this step removed.
-        CHECK(keys.has_value());
-        if (ContainerResult created = CreateManagedContainer(
-                cli, program, next, context.facts.home, *keys);
-            !created.has_value()) {
+        // Staged above: a missing container, or one this step removed.
+        CHECK(stage);
+        if (ContainerResult created = stage->Run(cli); !created.has_value()) {
           start.error = FailWith(emit, std::move(created.error()),
                                  "Failed to start container: ");
           return;

@@ -474,46 +474,85 @@ ContainerResult EnsureAppleHostDns(ContainerCli& cli,
   return base::ok();
 }
 
-ContainerResult CreateContainer(ContainerCli& cli,
-                                ContainerCreateHost& host,
-                                const ContainerCreateConfig& config,
-                                const ContainerApiKeys& keys) {
+ContainerCreateStage::ContainerCreateStage(
+    ContainerTool tool,
+    ContainerCreateConfig config,
+    std::vector<std::string> keyring_args,
+    std::unique_ptr<ContainerEnvFile> env_file)
+    : tool_(tool),
+      config_(std::move(config)),
+      keyring_args_(std::move(keyring_args)),
+      env_file_(std::move(env_file)) {}
+
+ContainerCreateStage::~ContainerCreateStage() = default;
+
+bool ContainerCreateStage::has_env_file() const {
+  return !!env_file_;
+}
+
+ContainerResult ContainerCreateStage::Run(ContainerCli& cli) {
+  // Once: the env-file is gone after the first run.
+  CHECK(!ran_);
+  CHECK(cli.tool() == tool_);
+  ran_ = true;
+  const std::vector<std::string> args =
+      ContainerRunArgs(tool_, config_, keyring_args_,
+                       env_file_ ? env_file_->path() : base::FilePath());
+  const ToolResult result = cli.Run(args, kContainerCreateTimeout);
+  // The CLI has read the file, or never will: it goes now, on every path.
+  env_file_.reset();
+  if (!result.success()) {
+    // The child read the keys: nothing it printed is passed on (X1 r2 I1).
+    return base::unexpected(KeyedContainerFailure("Container create", result,
+                                                  kContainerCreateTimeout));
+  }
+  return base::ok();
+}
+
+base::expected<std::unique_ptr<ContainerCreateStage>, std::string>
+StageContainerCreate(ContainerCli& cli,
+                     ContainerCreateHost& host,
+                     const ContainerCreateConfig& config,
+                     const ContainerApiKeys& keys) {
   // What an earlier browser left goes first, whether or not this create
   // writes a file (self r1 I1). The caller holds the lease.
   host.RemoveStaleEnvFiles();
   // A value the env-file cannot carry stops the create before the
-  // administrator prompt, the keyring or anything else (self r1 I2). The
-  // contents are built again below, right before the write.
-  if (base::expected<std::string, std::string> checked = keys.EnvFileContents();
-      !checked.has_value()) {
-    return base::unexpected(std::move(checked.error()));
+  // administrator prompt, the keyring or anything else (self r1 I2).
+  const base::expected<std::string, std::string> contents =
+      keys.EnvFileContents();
+  if (!contents.has_value()) {
+    return base::unexpected(contents.error());
   }
   const ContainerTool tool = cli.tool();
   if (tool == ContainerTool::kAppleContainer) {
     if (ContainerResult started = EnsureAppleSystemStarted(cli, &NoProgress);
         !started.has_value()) {
-      return started;
+      return base::unexpected(std::move(started.error()));
     }
     if (ContainerResult dns = EnsureAppleHostDns(cli, host, &NoProgress);
         !dns.has_value()) {
-      return dns;
+      return base::unexpected(std::move(dns.error()));
     }
   }
   if (base::expected<void, std::string> seeded =
           host.SeedRuntimeRoot(config.data_dir);
       !seeded.has_value()) {
-    return seeded;
+    return base::unexpected(std::move(seeded.error()));
   }
+  // With an existing container, this also checks its custody and mounts
+  // (commands.rs:1881). Its launch args are the ones `run` uses: Tauri's
+  // rt.start runs the provisioner again after the removal (docker.rs:212),
+  // which only repeats this run's work for the same folders, so a replace
+  // does not, and has one step fewer that can fail after the old container
+  // is gone (X1 r2 I2).
   base::expected<std::vector<std::string>, std::string> keyring =
       host.PrepareKeyring(tool, config);
   if (!keyring.has_value()) {
     return base::unexpected(std::move(keyring.error()));
   }
-  // Checked before anything holds a value on disk.
-  base::expected<std::string, std::string> contents = keys.EnvFileContents();
-  if (!contents.has_value()) {
-    return base::unexpected(std::move(contents.error()));
-  }
+  // Written, checked (ContainerEnvFile::Create) and synced last, so the
+  // file lives only from here to the end of `run`.
   std::unique_ptr<ContainerEnvFile> env_file;
   if (!keys.empty()) {
     base::expected<std::unique_ptr<ContainerEnvFile>, std::string> written =
@@ -523,20 +562,20 @@ ContainerResult CreateContainer(ContainerCli& cli,
     }
     env_file = std::move(*written);
   }
-  const std::vector<std::string> args = ContainerRunArgs(
-      tool, config, *keyring, env_file ? env_file->path() : base::FilePath());
-  const ToolResult result = cli.Run(args, kContainerCreateTimeout);
-  // The CLI has read the file, or never will: it goes now, on every path.
-  if (env_file) {
-    env_file->Remove();
-    env_file.reset();
+  return std::make_unique<ContainerCreateStage>(
+      tool, config, std::move(*keyring), std::move(env_file));
+}
+
+ContainerResult CreateContainer(ContainerCli& cli,
+                                ContainerCreateHost& host,
+                                const ContainerCreateConfig& config,
+                                const ContainerApiKeys& keys) {
+  base::expected<std::unique_ptr<ContainerCreateStage>, std::string> stage =
+      StageContainerCreate(cli, host, config, keys);
+  if (!stage.has_value()) {
+    return base::unexpected(std::move(stage.error()));
   }
-  if (!result.success()) {
-    // The child read the keys: nothing it printed is passed on (X1 r2 I1).
-    return base::unexpected(KeyedContainerFailure("Container create", result,
-                                                  kContainerCreateTimeout));
-  }
-  return base::ok();
+  return (*stage)->Run(cli);
 }
 
 std::string KeyedContainerFailure(std::string_view operation,
@@ -585,19 +624,15 @@ ContainerStartResult RecreateContainer(ContainerCli& cli,
                                        const ContainerCreateConfig& create,
                                        const ContainerApiKeys& keys) {
   ContainerStartResult recreate;
-  // The keys, then custody, mounts and the image, are checked while the old
-  // container is still intact (commands.rs:1881). Tauri's keys cannot fail
-  // here; the browser's env-file checks can, and must not cost the user a
-  // working container (self r1 I2).
-  if (base::expected<std::string, std::string> checked = keys.EnvFileContents();
-      !checked.has_value()) {
-    recreate.result = base::unexpected(std::move(checked.error()));
-    return recreate;
-  }
-  base::expected<std::vector<std::string>, std::string> keyring =
-      host.PrepareKeyring(cli.tool(), create);
-  if (!keyring.has_value()) {
-    recreate.result = base::unexpected(std::move(keyring.error()));
+  // Everything the create needs, the env-file written and checked included,
+  // is ready while the old container is still intact (commands.rs:1881;
+  // self r1 I2, X1 r2 I2). Tauri's keys cannot fail here; the browser's
+  // checks and its env-file can, and must not cost the user a working
+  // container. `stage` removes the env-file on every return.
+  base::expected<std::unique_ptr<ContainerCreateStage>, std::string> stage =
+      StageContainerCreate(cli, host, create, keys);
+  if (!stage.has_value()) {
+    recreate.result = base::unexpected(std::move(stage.error()));
     return recreate;
   }
   const base::expected<ContainerStatus, std::string> status =
@@ -617,7 +652,7 @@ ContainerStartResult RecreateContainer(ContainerCli& cli,
   if (!recreate.result.has_value()) {
     return recreate;
   }
-  recreate.result = CreateContainer(cli, host, create, keys);
+  recreate.result = (*stage)->Run(cli);
   return recreate;
 }
 
@@ -640,6 +675,21 @@ ContainerResult CreateManagedContainer(ContainerCli& cli,
   SystemContainerCreateHost host(program, InstallPrefix(home),
                                  SupportDirectory(home));
   return CreateContainer(
+      cli, host,
+      ContainerCreateConfigFor(config, ManagedContainerDataDir(config, home)),
+      ContainerCreateKeyAccess::Open(keys));
+}
+
+base::expected<std::unique_ptr<ContainerCreateStage>, std::string>
+StageManagedContainerCreate(ContainerCli& cli,
+                            const base::FilePath& program,
+                            const RuntimeConfig& config,
+                            const base::FilePath& home,
+                            const ManagedContainerKeys& keys) {
+  // The stage holds no reference to the host, so it may outlive it.
+  SystemContainerCreateHost host(program, InstallPrefix(home),
+                                 SupportDirectory(home));
+  return StageContainerCreate(
       cli, host,
       ContainerCreateConfigFor(config, ManagedContainerDataDir(config, home)),
       ContainerCreateKeyAccess::Open(keys));
