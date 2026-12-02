@@ -23,6 +23,9 @@ std::string ReadMacFullDiskAccess();
 
 std::unique_ptr<SessionSource> CreateLoginKeychain();
 std::unique_ptr<FetchTransport> CreateUrlSessionTransport();
+// The contextual-writing service may wait for a model response. Keep the
+// ordinary credential broker budget unchanged.
+std::unique_ptr<FetchTransport> CreateUrlSessionTransportForAssist();
 std::unique_ptr<TccStatusSource> CreateMacTccStatus();
 
 // Login-keychain generic password. `allow_ui` false must not prompt.

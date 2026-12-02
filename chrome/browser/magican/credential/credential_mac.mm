@@ -240,6 +240,8 @@ namespace {
 
 class UrlSessionTransport : public FetchTransport {
  public:
+  explicit UrlSessionTransport(base::TimeDelta budget) : budget_(budget) {}
+
   base::expected<InboundHttp, std::string> Send(
       const OutboundHttp& outbound) override {
     @autoreleasepool {
@@ -249,7 +251,7 @@ class UrlSessionTransport : public FetchTransport {
       }
       NSMutableURLRequest* request = [NSMutableURLRequest requestWithURL:url];
       request.HTTPMethod = base::SysUTF8ToNSString(outbound.method);
-      request.timeoutInterval = kFetchBudget.InSecondsF();
+      request.timeoutInterval = budget_.InSecondsF();
       request.HTTPShouldHandleCookies = NO;
       request.cachePolicy = NSURLRequestReloadIgnoringLocalCacheData;
       for (const auto& [name, value] : outbound.headers) {
@@ -268,8 +270,8 @@ class UrlSessionTransport : public FetchTransport {
           [[MagicanCredentialFetchDelegate alloc] initWithState:state];
       NSURLSessionConfiguration* config =
           [NSURLSessionConfiguration ephemeralSessionConfiguration];
-      config.timeoutIntervalForRequest = kFetchBudget.InSecondsF();
-      config.timeoutIntervalForResource = kFetchBudget.InSecondsF();
+      config.timeoutIntervalForRequest = budget_.InSecondsF();
+      config.timeoutIntervalForResource = budget_.InSecondsF();
       config.HTTPShouldSetCookies = NO;
       config.HTTPCookieAcceptPolicy = NSHTTPCookieAcceptPolicyNever;
       config.URLCache = nil;
@@ -281,8 +283,7 @@ class UrlSessionTransport : public FetchTransport {
                                                        delegateQueue:queue];
       NSURLSessionDataTask* task = [session dataTaskWithRequest:request];
       [task resume];
-      const bool signaled =
-          state->done.TimedWait(kFetchBudget + base::Seconds(5));
+      const bool signaled = state->done.TimedWait(budget_ + base::Seconds(5));
       InboundHttp inbound;
       bool failed = false;
       bool too_large = false;
@@ -309,6 +310,9 @@ class UrlSessionTransport : public FetchTransport {
       return inbound;
     }
   }
+
+ private:
+  const base::TimeDelta budget_;
 };
 
 std::string MicrophoneWord() {
@@ -560,7 +564,11 @@ std::unique_ptr<SessionSource> CreateLoginKeychain() {
 }
 
 std::unique_ptr<FetchTransport> CreateUrlSessionTransport() {
-  return std::make_unique<UrlSessionTransport>();
+  return std::make_unique<UrlSessionTransport>(kFetchBudget);
+}
+
+std::unique_ptr<FetchTransport> CreateUrlSessionTransportForAssist() {
+  return std::make_unique<UrlSessionTransport>(base::Minutes(3));
 }
 
 std::unique_ptr<TccStatusSource> CreateMacTccStatus() {

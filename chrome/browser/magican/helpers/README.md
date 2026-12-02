@@ -106,6 +106,15 @@ key. Clicking an editable guidance field gives the non-activating panel
 keyboard focus for text entry. Verify that leaving the field or closing the
 panel returns keyboard focus.
 
+The signed Assist surface sends the selected Generate action over the helper
+channel. The browser retains a foreground probe for the menu's tab and
+rechecks it at Generate. The selected engine's contextual-writing catalog
+decides which actions require a screenshot. Those actions capture through Gap
+7 using the retained document identity. The browser uses the current engine
+session to send the writing request and returns its result to the same
+presentation. Closing the menu or disconnecting the helper invalidates the
+presentation.
+
 ## Draw and HUD capture checkpoint
 
 Select `--magican-desktop-helper-duties` with the existing helper switch.

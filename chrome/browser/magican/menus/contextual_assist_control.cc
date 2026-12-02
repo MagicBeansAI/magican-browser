@@ -431,6 +431,15 @@ void ProbeContextualAssist(Profile* profile, ControlResultCallback callback) {
       base::BindOnce(&OnFramesProbed, std::move(callback), std::move(*target)));
 }
 
+bool HasCurrentContextualAssistProbe(
+    Profile* profile,
+    const ContextualAssistCaptureTarget& requested) {
+  auto target = LastEligibleProbe();
+  return target && target->IsForProfile(profile) &&
+         MatchesTarget(requested, target->snapshot().identity) &&
+         target->FailureReason().empty();
+}
+
 void CaptureContextualAssistTab(
     Profile* profile,
     std::optional<ContextualAssistCaptureTarget> requested,

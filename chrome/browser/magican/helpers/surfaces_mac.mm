@@ -31,6 +31,7 @@
 #include "base/strings/string_view_util.h"
 #include "base/strings/sys_string_conversions.h"
 #include "base/uuid.h"
+#include "chrome/browser/magican/helpers/assist_bridge.h"
 #include "chrome/browser/magican/helpers/desktop_duties.h"
 #include "chrome/browser/magican/helpers/surface_assets_mac.h"
 #import "chrome/browser/magican/helpers/surface_panel_mac.h"
@@ -312,7 +313,10 @@ bool PublishNotchSummary(NSString* command, NSDictionary* args);
 - (void)sendEvent:(NSString*)event payload:(id)payload;
 - (BOOL)acceptBrowserEvent:(NSString*)event payload:(id)payload;
 - (BOOL)drawBatch:(const base::DictValue&)batch;
-- (void)placeAssist:(const base::DictValue&)body;
+- (void)placeAssist:(const base::DictValue&)body
+       presentation:(NSString*)presentation;
+- (void)finishAssist:(const base::DictValue&)payload;
+- (void)dismissAssistPresentation;
 - (void)finishCapture:(const base::DictValue&)payload;
 - (void)startCapture:(NSDictionary*)args reply:(void (^)(id, NSString*))reply;
 - (void)setEventEmitter:
@@ -361,6 +365,9 @@ bool PublishNotchSummary(NSString* command, NSDictionary* args);
   NSMutableDictionary<NSNumber*, NSString*>* _subscriptions;
   NSMutableDictionary<NSString*, id>* _latest;
   NSMutableDictionary<NSString*, id>* _shellReplies;
+  NSString* _assistPresentation;
+  NSString* _assistRequest;
+  void (^_assistReply)(id, NSString*);
   base::DictValue _selection;
   magican::helpers::SurfaceStateCallback _emitState;
   NSUInteger _blackboardGeneration;
@@ -724,6 +731,9 @@ bool PublishNotchSummary(NSString* command, NSDictionary* args);
 }
 
 - (void)hideWithState:(NSString*)state {
+  if (_spec->kind == Kind::kAssist) {
+    [self dismissAssistPresentation];
+  }
   _wantsVisible = NO;
   [self setBlackboard:NO];
   if (_spec->kind == Kind::kAssist) {
@@ -1035,7 +1045,10 @@ bool PublishNotchSummary(NSString* command, NSDictionary* args);
   return YES;
 }
 
-- (void)placeAssist:(const base::DictValue&)body {
+- (void)placeAssist:(const base::DictValue&)body
+       presentation:(NSString*)presentation {
+  [self dismissAssistPresentation];
+  _assistPresentation = [presentation copy];
   const auto x = body.FindDouble("anchorX");
   const auto y = body.FindDouble("anchorY");
   NSScreen* screen = NSScreen.screens.firstObject;
@@ -1462,6 +1475,81 @@ bool PublishNotchSummary(NSString* command, NSDictionary* args);
   return nil;
 }
 
+- (void)dismissAssistPresentation {
+  if (_emitEvent && _assistPresentation) {
+    _emitEvent.Run({magican::helpers::Message::Kind::kEvent, 0,
+                    magican::helpers::kAssistDismiss,
+                    base::DictValue()
+                        .Set("lease", base::SysNSStringToUTF8(_lease))
+                        .Set("presentation",
+                             base::SysNSStringToUTF8(_assistPresentation))});
+  }
+  _assistPresentation = nil;
+  _assistRequest = nil;
+  auto reply = _assistReply;
+  _assistReply = nil;
+  if (reply) {
+    reply(nil, @"This Assist presentation ended.");
+  }
+}
+
+- (void)generateAssist:(NSDictionary*)args
+                 reply:(void (^)(id, NSString*))reply {
+  if (!_emitEvent || !_assistPresentation || !_expanded || !_panel.visible ||
+      !_wantsVisible || !_browserPresented || _assistReply) {
+    reply(nil, @"Reopen Assist on the source page.");
+    return;
+  }
+  NSDictionary* request = base::apple::ObjCCast<NSDictionary>(args[@"request"]);
+  NSString* action = base::apple::ObjCCast<NSString>(request[@"actionId"]);
+  NSString* personality =
+      base::apple::ObjCCast<NSString>(request[@"personality"]);
+  NSString* prompt = base::apple::ObjCCast<NSString>(request[@"userPrompt"]);
+  const auto id = base::Uuid::GenerateRandomV4().AsLowercaseString();
+  auto event = magican::helpers::MakeAssistGenerateEvent(
+      "invoke_contextual_assist_action", base::SysNSStringToUTF8(_lease),
+      base::SysNSStringToUTF8(_assistPresentation), id,
+      base::SysNSStringToUTF8(action), base::SysNSStringToUTF8(personality),
+      base::SysNSStringToUTF8(prompt));
+  if (!event) {
+    reply(nil, @"Invalid Assist action.");
+    return;
+  }
+
+  // Return any keyboard focus borrowed for editing before requesting pixels.
+  [self stopTakingKeys];
+  _assistRequest = base::SysUTF8ToNSString(id);
+  _assistReply = [reply copy];
+  _emitEvent.Run(std::move(*event));
+  __weak MagicanDesktopSurface* weak = self;
+  NSString* pending = _assistRequest;
+  dispatch_after(
+      dispatch_time(DISPATCH_TIME_NOW, 225 * NSEC_PER_SEC),
+      dispatch_get_main_queue(), ^{
+        MagicanDesktopSurface* surface = weak;
+        if (surface && [surface->_assistRequest isEqualToString:pending]) {
+          [surface dismissAssistPresentation];
+        }
+      });
+}
+
+- (void)finishAssist:(const base::DictValue&)payload {
+  const auto* presentation = payload.FindString("presentation");
+  const auto* request_id = payload.FindString("id");
+  if (!_assistReply || !presentation || !request_id ||
+      ![_assistPresentation
+          isEqualToString:base::SysUTF8ToNSString(*presentation)] ||
+      ![_assistRequest isEqualToString:base::SysUTF8ToNSString(*request_id)]) {
+    return;
+  }
+  auto reply = _assistReply;
+  _assistReply = nil;
+  _assistRequest = nil;
+  const auto* result = payload.FindDict("result");
+  id value = result ? JSONValue(*result) : nil;
+  reply(value, value ? nil : @"Assist could not generate from this page.");
+}
+
 - (BOOL)forwardShellCommand:(NSString*)command
                        args:(NSDictionary*)args
                       reply:(void (^)(id, NSString*))reply {
@@ -1548,6 +1636,11 @@ bool PublishNotchSummary(NSString* command, NSDictionary* args);
   if (_spec->kind == Kind::kHud && args &&
       [command isEqualToString:@"hud_attach_screen_context"]) {
     [self startCapture:args reply:reply];
+    return;
+  }
+  if (_spec->kind == Kind::kAssist && args &&
+      [command isEqualToString:@"invoke_contextual_assist_action"]) {
+    [self generateAssist:args reply:reply];
     return;
   }
   if (command && args &&
@@ -1747,6 +1840,15 @@ Message HandleSurfaceRequest(
 #endif
     return Failure(request, "desktop_bundle_unavailable");
   }
+  if (request.name == kAssistComplete) {
+    MagicanDesktopSurface* surface = Surfaces()[@"contextual-assist"];
+    const auto* lease = params.FindString("lease");
+    if (lease &&
+        [surface.lease isEqualToString:base::SysUTF8ToNSString(*lease)]) {
+      [surface finishAssist:params];
+    }
+    return {Message::Kind::kResult, request.id, {}, {}};
+  }
   if (request.name == "desktop.shell.complete") {
     const auto* label = params.FindString("label");
     const auto* lease = params.FindString("lease");
@@ -1900,7 +2002,10 @@ Message HandleSurfaceRequest(
       return Failure(request, "surface_owned");
     }
     if (assist) {
-      [surface placeAssist:*body];
+      const auto* presentation = params.FindString("assist_presentation");
+      [surface placeAssist:*body
+              presentation:presentation ? base::SysUTF8ToNSString(*presentation)
+                                        : nil];
       [surface acceptBrowserEvent:@"contextual-assist-display"
                           payload:@{@"display" : @"menu"}];
       const bool has_text = event.contains("context_text");

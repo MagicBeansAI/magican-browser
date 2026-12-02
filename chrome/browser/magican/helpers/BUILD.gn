@@ -46,6 +46,8 @@ if (magican_helper_voice_dir != "") {
 
 source_set("ipc") {
   sources = [
+    "assist_bridge.cc",
+    "assist_bridge.h",
     "host_speech_protocol.h",
     "socket.cc",
     "socket.h",
@@ -63,6 +65,8 @@ source_set("ipc") {
 
 source_set("supervisor") {
   sources = [
+    "assist_generate.cc",
+    "assist_generate.h",
     "capture_upload.cc",
     "capture_upload.h",
     "checkpoint_capture_stage.cc",
@@ -87,7 +91,11 @@ source_set("supervisor") {
   deps = [
     ":ipc",
     "//chrome/browser/magican/credential",
+    "//chrome/browser/magican/menus",
     "//chrome/browser/magican/settings",
+    "//chrome/browser/profiles:profile",
+    "//chrome/browser/profiles:profile_manager",
+    "//content/public/browser",
     "//crypto",
     "//url",
   ]
@@ -192,6 +200,7 @@ bundle_data("bundle_data") {
 source_set("unit_tests") {
   testonly = true
   sources = [
+    "assist_bridge_unittest.cc",
     "voice_broker_unittest.cc",
     "voice_checkpoint_unittest.cc",
     "wire_unittest.cc",
@@ -199,6 +208,8 @@ source_set("unit_tests") {
   deps = [
     ":ipc",
     ":supervisor",
+    "//base/test:test_support",
+    "//content/test:test_support",
     "//testing/gtest",
   ]
 

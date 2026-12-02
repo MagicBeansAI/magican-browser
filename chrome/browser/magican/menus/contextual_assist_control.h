@@ -36,6 +36,11 @@ void ProbeContextualAssist(Profile* profile, ControlResultCallback callback);
 // Captures the verified foreground document. An absent target requests the
 // current active tab; an explicit target never falls back to a different tab.
 // UI thread.
+// Recheck the same Gap 7 admission for a writing action that needs only text.
+bool HasCurrentContextualAssistProbe(
+    Profile* profile,
+    const ContextualAssistCaptureTarget& requested);
+
 void CaptureContextualAssistTab(
     Profile* profile,
     std::optional<ContextualAssistCaptureTarget> target,
