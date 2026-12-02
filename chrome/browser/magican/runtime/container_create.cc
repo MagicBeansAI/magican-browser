@@ -279,6 +279,47 @@ std::string AdminShellScript(std::string_view command,
                        escape(description), "\""});
 }
 
+ContainerResult RunWithAdmin(
+    base::FunctionRef<ToolResult(const std::string& script)> run_script,
+    const base::FilePath& program,
+    std::string_view program_label,
+    std::string_view arguments,
+    std::string_view description) {
+  if (!IsPlainPath(program)) {
+    return base::unexpected(
+        base::StrCat({"Failed to ", description, ": the ", program_label,
+                      " path cannot be passed to the administrator prompt"}));
+  }
+  // run_with_admin (container/mod.rs:349-380).
+  const ToolResult admin = run_script(AdminShellScript(
+      base::StrCat({program.value(), arguments}), description));
+  if (admin.success()) {
+    return base::ok();
+  }
+  if (admin.err.find("User canceled") != std::string::npos ||
+      admin.err.find("-128") != std::string::npos) {
+    return base::unexpected(base::StrCat(
+        {"Cancelled by user. You can ", description, " manually."}));
+  }
+  std::string_view detail = FirstLine(admin.err);
+  if (!admin.launched) {
+    detail = "the administrator prompt could not be started";
+  } else if (admin.timed_out) {
+    detail = "the administrator prompt timed out";
+  }
+  return base::unexpected(
+      base::StrCat({"Failed to ", description, ": ", detail}));
+}
+
+base::FilePath ColimaProgram(HostTools& tools) {
+  for (std::string_view candidate : kColimaPaths) {
+    if (tools.IsFile(base::FilePath(candidate))) {
+      return base::FilePath(candidate);
+    }
+  }
+  return FindProgramOnPath(tools, "colima");
+}
+
 SystemContainerCreateHost::SystemContainerCreateHost(base::FilePath program,
                                                      base::FilePath prefix,
                                                      base::FilePath support_dir)
@@ -410,32 +451,16 @@ ContainerResult EnsureAppleHostDns(ContainerCli& cli,
     return base::ok();
   }
   progress(0.97, "Authorizing Apple Container access to host services...");
-  const base::FilePath program = host.ContainerProgram();
-  if (!IsPlainPath(program)) {
-    return base::unexpected(
-        base::StrCat({"Failed to ", kAppleDnsDescription,
-                      ": the Apple Container CLI path cannot be passed to the "
-                      "administrator prompt"}));
-  }
-  // run_with_admin (container/mod.rs:349-380).
-  const ToolResult admin = host.RunAdminScript(AdminShellScript(
-      base::StrCat({program.value(), " system dns create ", kAppleContainerHost,
-                    " --localhost ", kAppleHostForwardingAddress}),
-      kAppleDnsDescription));
-  if (!admin.success()) {
-    if (admin.err.find("User canceled") != std::string::npos ||
-        admin.err.find("-128") != std::string::npos) {
-      return base::unexpected(base::StrCat(
-          {"Cancelled by user. You can ", kAppleDnsDescription, " manually."}));
-    }
-    std::string_view detail = FirstLine(admin.err);
-    if (!admin.launched) {
-      detail = "the administrator prompt could not be started";
-    } else if (admin.timed_out) {
-      detail = "the administrator prompt timed out";
-    }
-    return base::unexpected(
-        base::StrCat({"Failed to ", kAppleDnsDescription, ": ", detail}));
+  if (ContainerResult created = RunWithAdmin(
+          [&host](const std::string& script) {
+            return host.RunAdminScript(script);
+          },
+          host.ContainerProgram(), "Apple Container CLI",
+          base::StrCat({" system dns create ", kAppleContainerHost,
+                        " --localhost ", kAppleHostForwardingAddress}),
+          kAppleDnsDescription);
+      !created.has_value()) {
+    return created;
   }
   configured = HostDnsConfigured(cli);
   if (!configured.has_value()) {
@@ -633,16 +658,7 @@ base::expected<base::FilePath, std::string> InstallContainerRuntime(
            installed.timed_out ? "timed out" : FirstLine(installed.err)}));
     }
     progress(0.7, "Starting Colima VM...");
-    base::FilePath colima;
-    for (std::string_view candidate : kColimaPaths) {
-      if (tools.IsFile(base::FilePath(candidate))) {
-        colima = base::FilePath(candidate);
-        break;
-      }
-    }
-    if (colima.empty()) {
-      colima = FindProgramOnPath(tools, "colima");
-    }
+    const base::FilePath colima = ColimaProgram(tools);
     const ToolResult started =
         RunToolWith(colima, {"start", "--cpu", "2", "--memory", "4"},
                     kRuntimeStartTimeout, group);

@@ -98,6 +98,24 @@ bool DnsDomainListContains(std::string_view output, std::string_view expected);
 std::string AdminShellScript(std::string_view command,
                              std::string_view description);
 
+// run_with_admin (container/mod.rs:349-380) for `<program><arguments>`:
+// `run_script` runs `osascript -e` with AdminShellScript's text. Tauri pastes
+// the program path into the root shell unquoted, so a path that is not
+// absolute or holds anything but [A-Za-z0-9/._+-] is refused before any
+// prompt, naming `program_label`. `arguments` must be fixed text that starts
+// with a space. A cancelled prompt and other failures give Tauri's texts,
+// with only the first stderr line (P2-02 slices 4b and 5).
+ContainerResult RunWithAdmin(
+    base::FunctionRef<ToolResult(const std::string& script)> run_script,
+    const base::FilePath& program,
+    std::string_view program_label,
+    std::string_view arguments,
+    std::string_view description);
+
+// colima_program (docker.rs:474-485): the Apple Silicon or Intel Homebrew
+// path when it is a file, else the first `colima` on an absolute PATH entry.
+base::FilePath ColimaProgram(HostTools& tools);
+
 // run_with_admin's description and Apple Container's host alias
 // (apple.rs:13,141-147, container/mod.rs:58).
 inline constexpr char kAppleContainerHost[] = "host.container.internal";
