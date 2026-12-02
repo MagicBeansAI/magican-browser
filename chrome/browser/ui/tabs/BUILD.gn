@@ -200,7 +200,7 @@ if (!is_android) {
       "//components/feed:feature_list",
       "//third_party/omnibox_proto",
     ]
-    if (is_mac) {
+    if (is_mac || is_linux) {
       deps += [ "//chrome/browser/magican/purposes" ]
     }
   }
@@ -436,7 +436,7 @@ if (!is_android) {
       "//components/web_modal",
       "//components/webapps/common",
     ]
-    if (is_mac) {
+    if (is_mac || is_linux) {
       deps += [ "//chrome/browser/magican/purposes" ]
     }
   }

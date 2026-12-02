@@ -15,10 +15,8 @@
 #include "base/metrics/histogram_functions.h"
 #include "base/metrics/histogram_macros.h"
 #include "base/metrics/user_metrics.h"
-#include "base/task/sequenced_task_runner.h"
 #include "build/build_config.h"
 #include "chrome/browser/favicon/favicon_utils.h"
-#include "chrome/browser/magican/purposes/tab_purposes.h"
 #include "chrome/browser/resource_coordinator/tab_lifecycle_unit_external.h"
 #include "chrome/browser/resource_coordinator/tab_lifecycle_unit_source.h"
 #include "chrome/browser/search/search.h"
@@ -89,6 +87,11 @@
 #include "ui/views/controls/menu/menu_runner.h"
 #include "ui/views/widget/widget.h"
 #include "url/origin.h"
+
+#if BUILDFLAG(IS_MAC) || BUILDFLAG(IS_LINUX)
+#include "base/task/sequenced_task_runner.h"
+#include "chrome/browser/magican/purposes/tab_purposes.h"
+#endif
 
 #if BUILDFLAG(IS_CHROMEOS)
 #include "ash/public/cpp/window_properties.h"
@@ -473,7 +476,9 @@ void BrowserTabStripController::CreateNewTab(NewTabTypes context) {
 }
 
 void BrowserTabStripController::OnStartedDragging() {
+#if BUILDFLAG(IS_MAC) || BUILDFLAG(IS_LINUX)
   magican_tab_drag_in_progress_ = true;
+#endif
   if (!immersive_reveal_lock_.get()) {
     // The top-of-window views should be revealed while the user is dragging
     // tabs in immersive fullscreen. The top-of-window views may not be already
@@ -486,7 +491,9 @@ void BrowserTabStripController::OnStartedDragging() {
 }
 
 void BrowserTabStripController::OnStoppedDragging() {
+#if BUILDFLAG(IS_MAC) || BUILDFLAG(IS_LINUX)
   magican_tab_drag_in_progress_ = false;
+#endif
   immersive_reveal_lock_.reset();
 }
 
@@ -651,6 +658,7 @@ void BrowserTabStripController::OnTabStripModelChanged(
     tabstrip_->SetSelection(selection.new_model);
   }
 
+#if BUILDFLAG(IS_MAC) || BUILDFLAG(IS_LINUX)
   if (change.type() == TabStripModelChange::kSelectionOnly &&
       selection.active_tab_changed() && selection.old_tab &&
       selection.new_tab && !magican_tab_drag_in_progress_ &&
@@ -666,8 +674,10 @@ void BrowserTabStripController::OnTabStripModelChanged(
                          selection.new_tab->GetHandle()));
     }
   }
+#endif
 }
 
+#if BUILDFLAG(IS_MAC) || BUILDFLAG(IS_LINUX)
 void BrowserTabStripController::FoldDepartedPurpose(
     tab_groups::TabGroupId group,
     tabs::TabHandle entered_tab) {
@@ -684,6 +694,7 @@ void BrowserTabStripController::FoldDepartedPurpose(
   ToggleTabGroupCollapsedState(
       group, ToggleTabGroupCollapsedStateOrigin::kTabsSelected);
 }
+#endif
 
 void BrowserTabStripController::OnTabWillBeAdded() {
   tabstrip_->EndDrag(EndDragReason::kModelAddedTab);

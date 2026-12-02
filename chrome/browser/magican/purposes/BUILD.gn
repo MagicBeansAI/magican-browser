@@ -51,10 +51,11 @@ source_set("purposes") {
   }
 }
 
-if (is_mac) {
-  source_set("unit_tests") {
-    testonly = true
-    sources = [ "cluster_loose_tabs_unittest.cc" ]
+source_set("unit_tests") {
+  testonly = true
+  sources = []
+  if (is_mac) {
+    sources += [ "cluster_loose_tabs_unittest.cc" ]
     deps = [
       ":purposes",
       "//testing/gtest",
