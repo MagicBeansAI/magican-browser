@@ -7,8 +7,13 @@
 
 #include <map>
 #include <memory>
+#include <set>
+#include <string>
 
 #include "base/functional/callback.h"
+#include "base/memory/raw_ptr.h"
+#include "base/memory/scoped_refptr.h"
+#include "base/memory/weak_ptr.h"
 #include "chrome/browser/magican/automation/automation_session.h"
 
 class Profile;
@@ -18,6 +23,8 @@ class WebContents;
 }
 
 namespace magican::tabs_ui {
+
+class TabManagementClose;
 
 // UI thread. The native protection owner returns true only when its
 // authoritative quarantine and secure-fill state confirms eligibility.
@@ -41,8 +48,18 @@ class TabManagement {
  private:
   struct Snapshot;
 
-  std::map<automation::AutomationSession*, std::unique_ptr<Snapshot>>
-      snapshots_;
+  void StartClose(automation::AutomationSession* session,
+                  scoped_refptr<Snapshot> snapshot,
+                  const base::DictValue& params,
+                  automation::AutomationHost::ControlReply reply);
+  void OnCloseFinished(automation::AutomationHost::ControlReply reply,
+                       base::DictValue result);
+
+  std::map<automation::AutomationSession*, scoped_refptr<Snapshot>> snapshots_;
+  std::set<std::string> consumed_intents_;
+  raw_ptr<automation::AutomationSession> close_session_ = nullptr;
+  std::unique_ptr<TabManagementClose> pending_close_;
+  base::WeakPtrFactory<TabManagement> weak_factory_{this};
 };
 
 }  // namespace magican::tabs_ui

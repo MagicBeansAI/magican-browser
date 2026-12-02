@@ -387,6 +387,13 @@ void AutomationSession::HandleBrowserLevel(int id,
       case BrowserLevelAction::kCaptureContextualAssistTab:
       case BrowserLevelAction::kListTabs:
       case BrowserLevelAction::kFindDuplicateTabs:
+      case BrowserLevelAction::kSwitchTab:
+      case BrowserLevelAction::kCloseTabs:
+      case BrowserLevelAction::kGroupTabs:
+      case BrowserLevelAction::kUngroupTabs:
+      case BrowserLevelAction::kMoveTabs:
+      case BrowserLevelAction::kSetTabsPinned:
+      case BrowserLevelAction::kBookmarkTabs:
       case BrowserLevelAction::kSetWhatsAppRing:
         break;
       default:
@@ -466,6 +473,13 @@ void AutomationSession::HandleBrowserLevel(int id,
       return;
     case BrowserLevelAction::kListTabs:
     case BrowserLevelAction::kFindDuplicateTabs:
+    case BrowserLevelAction::kSwitchTab:
+    case BrowserLevelAction::kCloseTabs:
+    case BrowserLevelAction::kGroupTabs:
+    case BrowserLevelAction::kUngroupTabs:
+    case BrowserLevelAction::kMoveTabs:
+    case BrowserLevelAction::kSetTabsPinned:
+    case BrowserLevelAction::kBookmarkTabs:
       if (!control_only_ || client_ != kClientMagician || !peer_.verified ||
           !host_->TabManagementAvailable()) {
         SendError(id, kErrorMethodNotAllowed, "tab management unavailable");

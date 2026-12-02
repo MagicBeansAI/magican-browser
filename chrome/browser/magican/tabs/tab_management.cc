@@ -4,6 +4,7 @@
 
 #include "chrome/browser/magican/tabs/tab_management.h"
 
+#include <algorithm>
 #include <cstdint>
 #include <optional>
 #include <string>
@@ -12,27 +13,45 @@
 #include <vector>
 
 #include "base/command_line.h"
+#include "base/functional/bind.h"
+#include "base/i18n/rtl.h"
 #include "base/i18n/time_formatting.h"
+#include "base/memory/raw_ptr.h"
+#include "base/memory/ref_counted.h"
 #include "base/memory/weak_ptr.h"
 #include "base/no_destructor.h"
+#include "base/strings/string_number_conversions.h"
+#include "base/strings/string_util.h"
+#include "base/strings/utf_string_conversions.h"
 #include "base/time/time.h"
 #include "base/uuid.h"
+#include "chrome/browser/bookmarks/bookmark_model_factory.h"
 #include "chrome/browser/magican/automation/method_policy.h"
 #include "chrome/browser/magican/automation/url_policy.h"
 #include "chrome/browser/magican/purposes/tab_purposes.h"
+#include "chrome/browser/magican/tabs/tab_management_close.h"
 #include "chrome/browser/profiles/profile.h"
+#include "chrome/browser/sessions/tab_restore_service_factory.h"
+#include "chrome/browser/ui/browser_commands.h"
 #include "chrome/browser/ui/browser_window/public/browser_window_interface.h"
 #include "chrome/browser/ui/browser_window/public/browser_window_interface_iterator.h"
 #include "chrome/browser/ui/browser_window/public/global_browser_collection.h"
 #include "chrome/browser/ui/tabs/tab_group_model.h"
 #include "chrome/browser/ui/tabs/tab_strip_model.h"
+#include "chrome/browser/ui/toasts/api/toast_id.h"
+#include "chrome/browser/ui/toasts/toast_controller.h"
 #include "chrome/common/chrome_switches.h"
+#include "chrome/grit/generated_resources.h"
+#include "components/bookmarks/browser/bookmark_model.h"
+#include "components/bookmarks/browser/bookmark_utils.h"
 #include "components/sessions/core/session_id.h"
 #include "components/tab_groups/tab_group_id.h"
 #include "components/tabs/public/tab_group.h"
 #include "components/tabs/public/tab_interface.h"
 #include "content/public/browser/render_frame_host.h"
 #include "content/public/browser/web_contents.h"
+#include "ui/base/base_window.h"
+#include "ui/base/l10n/l10n_util.h"
 #include "url/gurl.h"
 
 namespace magican::tabs_ui {
@@ -47,6 +66,8 @@ using EligibilityResolver =
 using Result = base::expected<base::DictValue, std::string>;
 
 constexpr char kUnavailable[] = "tab inventory or selection unavailable";
+constexpr size_t kMaximumSelection = 32;
+constexpr size_t kMaximumConsumedIntents = 65536;
 constexpr base::TimeDelta kSnapshotLifetime = base::Minutes(2);
 
 EligibilityResolver& Resolver() {
@@ -66,11 +87,13 @@ const std::string* GetRequestId(const base::DictValue& params) {
 bool IsEligibleWindow(BrowserWindowInterface* window, const Profile* profile) {
   return window && window->GetProfile() == profile &&
          window->GetType() == BrowserWindowInterface::TYPE_NORMAL &&
-         !window->IsDeleteScheduled() && window->GetTabStripModel() &&
+         !window->IsDeleteScheduled() && window->GetWindow() &&
+         window->GetTabStripModel() &&
          !window->GetTabStripModel()->closing_all();
 }
 
-bool IsEligibleContents(content::WebContents* contents, const Profile* profile) {
+bool IsEligibleContents(content::WebContents* contents,
+                        const Profile* profile) {
   if (!contents || contents->IsBeingDestroyed() ||
       contents->GetBrowserContext() != profile || !Resolver()) {
     return false;
@@ -85,11 +108,11 @@ bool IsEligibleContents(content::WebContents* contents, const Profile* profile) 
          Resolver().Run(*contents);
 }
 
-std::string DisplayUrl(const GURL& url) {
+GURL UrlWithoutCredentials(const GURL& url) {
   GURL::Replacements replacements;
   replacements.ClearUsername();
   replacements.ClearPassword();
-  return url.ReplaceComponents(replacements).spec();
+  return url.ReplaceComponents(replacements);
 }
 
 std::string_view PurposeKind(tab_groups::TabGroupPurposeKind kind) {
@@ -107,18 +130,26 @@ std::string_view PurposeKind(tab_groups::TabGroupPurposeKind kind) {
 
 }  // namespace
 
-struct TabManagement::Snapshot {
+struct TabManagement::Snapshot : public base::RefCounted<Snapshot> {
   struct Tab {
     base::WeakPtr<content::WebContents> contents;
     tabs::TabHandle handle;
     SessionID window;
     int64_t navigation_id;
     GURL url;
+    std::optional<tab_groups::TabGroupId> group;
+    std::optional<split_tabs::SplitTabId> split;
+    bool pinned;
   };
 
   struct Group {
     SessionID window;
     tab_groups::TabGroupId id;
+  };
+
+  struct Selected {
+    std::string id;
+    raw_ptr<const Tab> captured;
   };
 
   Snapshot(Profile& profile, const std::string& request_id)
@@ -127,6 +158,21 @@ struct TabManagement::Snapshot {
   base::DictValue Inventory();
   Result FindDuplicates(const base::DictValue& params) const;
   tabs::TabInterface* Resolve(const Tab& captured) const;
+  tabs::TabInterface* ResolveForMutation(const Tab& captured,
+                                         bool require_layout = true) const;
+  std::vector<Selected> Select(BrowserLevelAction action,
+                               const base::DictValue& params) const;
+  bool CanChangeCollections(tabs::TabInterface& tab,
+                            const std::vector<Selected>& selection,
+                            bool require_full_group) const;
+  tabs::TabInterface* ResolveForClose(
+      const Selected& item,
+      const std::vector<Selected>& selection) const;
+  BrowserWindowInterface* FindUndoWindow(const std::vector<Selected>& selection,
+                                         bool before_close) const;
+  Result Apply(BrowserLevelAction action,
+               const base::DictValue& params,
+               const std::vector<Selected>& selection) const;
 
   const base::WeakPtr<Profile> profile;
   const std::string request_id;
@@ -135,6 +181,10 @@ struct TabManagement::Snapshot {
   std::map<std::string, SessionID> windows;
   std::map<std::string, Tab> tab_entries;
   std::map<std::string, Group> groups;
+
+ private:
+  friend class base::RefCounted<Snapshot>;
+  ~Snapshot() = default;
 };
 
 base::DictValue TabManagement::Snapshot::Inventory() {
@@ -157,19 +207,20 @@ base::DictValue TabManagement::Snapshot::Inventory() {
       const GURL& url = contents->GetLastCommittedURL();
       tab_entries.emplace(
           tab_id, Tab{contents->GetWeakPtr(), tab->GetHandle(), window_id,
-                      contents->GetPrimaryMainFrame()->GetNavigationId(), url});
+                      contents->GetPrimaryMainFrame()->GetNavigationId(), url,
+                      tab->GetGroup(), tab->GetSplit(), tab->IsPinned()});
       base::DictValue item;
       item.Set("tabId", tab_id);
       item.Set("title", contents->GetTitle());
-      item.Set("url", DisplayUrl(url));
+      item.Set("url", UrlWithoutCredentials(url).spec());
       item.Set("active", strip->GetActiveTab() == tab);
       item.Set("audible", contents->IsCurrentlyAudible());
       item.Set("pinned", tab->IsPinned());
       const base::Time last_active = tab->GetLastActiveTime();
-      item.Set("lastActiveAt", last_active.is_null()
-                                   ? base::Value()
-                                   : base::Value(base::TimeFormatAsIso8601(
-                                         last_active)));
+      item.Set("lastActiveAt",
+               last_active.is_null()
+                   ? base::Value()
+                   : base::Value(base::TimeFormatAsIso8601(last_active)));
       item.Set("group", base::Value());
       if (auto group = tab->GetGroup();
           group && strip->group_model() &&
@@ -181,10 +232,9 @@ base::DictValue TabManagement::Snapshot::Inventory() {
         }
         base::DictValue metadata;
         metadata.Set("groupId", it->second);
-        metadata.Set("title", strip->group_model()
-                                  ->GetTabGroup(*group)
-                                  ->visual_data()
-                                  ->title());
+        metadata.Set(
+            "title",
+            strip->group_model()->GetTabGroup(*group)->visual_data()->title());
         item.Set("group", std::move(metadata));
       }
       item.Set("purpose", base::Value());
@@ -271,6 +321,323 @@ Result TabManagement::Snapshot::FindDuplicates(
   return result;
 }
 
+tabs::TabInterface* TabManagement::Snapshot::ResolveForMutation(
+    const Tab& captured,
+    bool require_layout) const {
+  auto* tab = Resolve(captured);
+  if (!tab || purposes::HasLivePurposeWork(*tab->GetContents())) {
+    return nullptr;
+  }
+  if (require_layout &&
+      (tab->GetGroup() != captured.group || tab->GetSplit() != captured.split ||
+       tab->IsPinned() != captured.pinned)) {
+    return nullptr;
+  }
+  return tab;
+}
+
+std::vector<TabManagement::Snapshot::Selected> TabManagement::Snapshot::Select(
+    BrowserLevelAction action,
+    const base::DictValue& params) const {
+  base::ListValue single;
+  const base::ListValue* ids = params.FindList("tabIds");
+  if (action == BrowserLevelAction::kSwitchTab) {
+    const std::string* id = params.FindString("tabId");
+    if (!id) {
+      return {};
+    }
+    single.Append(*id);
+    ids = &single;
+  }
+  if (!ids || ids->empty() || ids->size() > kMaximumSelection) {
+    return {};
+  }
+
+  std::set<std::string> unique;
+  std::vector<Selected> selection;
+  for (const base::Value& value : *ids) {
+    const auto* id = value.GetIfString();
+    if (!id || !unique.insert(*id).second) {
+      return {};
+    }
+    auto it = tab_entries.find(*id);
+    if (it == tab_entries.end() || !ResolveForMutation(it->second)) {
+      return {};
+    }
+    selection.push_back(Selected{*id, &it->second});
+  }
+  return selection;
+}
+
+bool TabManagement::Snapshot::CanChangeCollections(
+    tabs::TabInterface& tab,
+    const std::vector<Selected>& selection,
+    bool require_full_group) const {
+  if (!tab.GetGroup() && !tab.GetSplit()) {
+    return true;
+  }
+  for (tabs::TabInterface* sibling :
+       tab.GetBrowserWindowInterface()->GetAllTabInterfaces()) {
+    const bool same_group =
+        tab.GetGroup() && sibling->GetGroup() == tab.GetGroup();
+    const bool same_split =
+        tab.GetSplit() && sibling->GetSplit() == tab.GetSplit();
+    if (!same_group && !same_split) {
+      continue;
+    }
+    auto* contents = sibling->GetContents();
+    if (!IsEligibleContents(contents, profile.get()) ||
+        purposes::HasLivePurposeWork(*contents)) {
+      return false;
+    }
+    if ((same_split || require_full_group) &&
+        std::ranges::none_of(selection, [sibling](const Selected& item) {
+          return item.captured->handle == sibling->GetHandle();
+        })) {
+      return false;
+    }
+  }
+  return true;
+}
+
+namespace {
+
+void AddOutcome(base::ListValue& results,
+                std::string_view id,
+                std::string_view status) {
+  base::DictValue item;
+  item.Set("tabId", id);
+  item.Set("status", status);
+  results.Append(std::move(item));
+}
+
+base::DictValue Outcomes(base::ListValue items) {
+  base::DictValue result;
+  result.Set("tabs", std::move(items));
+  return result;
+}
+
+}  // namespace
+
+Result TabManagement::Snapshot::Apply(
+    BrowserLevelAction action,
+    const base::DictValue& params,
+    const std::vector<Selected>& selection) const {
+  using Action = BrowserLevelAction;
+  base::ListValue results;
+  if (action == Action::kSwitchTab) {
+    auto* tab = ResolveForMutation(*selection.front().captured);
+    if (!tab) {
+      return base::unexpected(kUnavailable);
+    }
+    BrowserWindowInterface* window = tab->GetBrowserWindowInterface();
+    TabStripModel* strip = window->GetTabStripModel();
+    strip->ActivateTabAt(strip->GetIndexOfTab(tab));
+    if (auto* live = GlobalBrowserCollection::GetInstance()->FindBrowserWithID(
+            selection.front().captured->window);
+        IsEligibleWindow(live, profile.get())) {
+      live->GetWindow()->Activate();
+      AddOutcome(results, selection.front().id, "ok");
+    } else {
+      AddOutcome(results, selection.front().id, "unavailable");
+    }
+    return Outcomes(std::move(results));
+  }
+  if (action == Action::kBookmarkTabs) {
+    auto* model = BookmarkModelFactory::GetForBrowserContext(profile.get());
+    if (!model || !model->loaded()) {
+      return base::unexpected(kUnavailable);
+    }
+    for (const Selected& item : selection) {
+      auto* tab = ResolveForMutation(*item.captured);
+      if (!tab ||
+          !model->IsUrlSupported(UrlWithoutCredentials(item.captured->url))) {
+        return base::unexpected(kUnavailable);
+      }
+    }
+    for (const Selected& item : selection) {
+      auto* tab = ResolveForMutation(*item.captured);
+      if (!tab) {
+        AddOutcome(results, item.id, "unavailable");
+        continue;
+      }
+      const GURL url = UrlWithoutCredentials(item.captured->url);
+      bookmarks::AddIfNotBookmarked(model, url, tab->GetContents()->GetTitle());
+      AddOutcome(results, item.id,
+                 model->IsBookmarked(url) ? "ok" : "unavailable");
+    }
+    return Outcomes(std::move(results));
+  }
+  if (action == Action::kSetTabsPinned) {
+    auto pinned = params.FindBool("pinned");
+    if (!pinned) {
+      return base::unexpected(kUnavailable);
+    }
+    for (const Selected& item : selection) {
+      auto* tab = ResolveForMutation(*item.captured);
+      if (!tab || (tab->IsPinned() != *pinned &&
+                   (tab->GetGroup() || tab->GetSplit()))) {
+        return base::unexpected(kUnavailable);
+      }
+    }
+    for (const Selected& item : selection) {
+      auto* tab = ResolveForMutation(*item.captured);
+      if (!tab) {
+        AddOutcome(results, item.id, "unavailable");
+        continue;
+      }
+      auto* strip = tab->GetBrowserWindowInterface()->GetTabStripModel();
+      strip->SetTabPinned(strip->GetIndexOfTab(tab), *pinned);
+      tab = ResolveForMutation(*item.captured, /*require_layout=*/false);
+      AddOutcome(results, item.id,
+                 tab && tab->IsPinned() == *pinned ? "ok" : "unavailable");
+    }
+    return Outcomes(std::move(results));
+  }
+  if (action == Action::kMoveTabs) {
+    const std::string* id = params.FindString("destinationWindowId");
+    auto destination = id ? windows.find(*id) : windows.end();
+    auto* browsers = GlobalBrowserCollection::GetInstance();
+    if (destination == windows.end() ||
+        !IsEligibleWindow(browsers->FindBrowserWithID(destination->second),
+                          profile.get())) {
+      return base::unexpected(kUnavailable);
+    }
+    std::map<SessionID, std::vector<const Selected*>> by_source;
+    for (const Selected& item : selection) {
+      auto* tab = ResolveForMutation(*item.captured);
+      if (!tab || item.captured->window == destination->second ||
+          !CanChangeCollections(*tab, selection, /*require_full_group=*/true)) {
+        return base::unexpected(kUnavailable);
+      }
+      by_source[item.captured->window].push_back(&item);
+    }
+    for (const auto& source : by_source) {
+      const auto& entries = source.second;
+      const auto group = entries.front()->captured->group;
+      if (std::ranges::any_of(entries, [group](const Selected* item) {
+            return item->captured->group != group;
+          })) {
+        return base::unexpected(kUnavailable);
+      }
+    }
+    for (const auto& [source_id, entries] : by_source) {
+      auto* source = browsers->FindBrowserWithID(source_id);
+      auto* target = browsers->FindBrowserWithID(destination->second);
+      std::vector<int> indices;
+      if (IsEligibleWindow(source, profile.get()) &&
+          IsEligibleWindow(target, profile.get())) {
+        for (const Selected* item : entries) {
+          auto* tab = ResolveForMutation(*item->captured);
+          if (!tab || !CanChangeCollections(*tab, selection,
+                                            /*require_full_group=*/true)) {
+            break;
+          }
+          indices.push_back(source->GetTabStripModel()->GetIndexOfTab(tab));
+        }
+      }
+      if (indices.size() == entries.size()) {
+        std::ranges::sort(indices);
+        if (const auto group = entries.front()->captured->group) {
+          chrome::MoveGroupToExistingWindow(source, target, *group);
+        } else {
+          chrome::MoveTabsToExistingWindow(source, target, indices);
+        }
+      }
+      for (const Selected* item : entries) {
+        auto* contents = item->captured->contents.get();
+        auto* tab = contents
+                        ? tabs::TabInterface::MaybeGetFromContents(contents)
+                        : nullptr;
+        auto* window = tab ? tab->GetBrowserWindowInterface() : nullptr;
+        AddOutcome(results, item->id,
+                   tab && tab->GetHandle() == item->captured->handle &&
+                           window &&
+                           window->GetSessionID() == destination->second
+                       ? "ok"
+                       : "unavailable");
+      }
+    }
+    return Outcomes(std::move(results));
+  }
+  if (action != Action::kGroupTabs && action != Action::kUngroupTabs) {
+    return base::unexpected(kUnavailable);
+  }
+
+  const Tab& first = *selection.front().captured;
+  auto* window =
+      GlobalBrowserCollection::GetInstance()->FindBrowserWithID(first.window);
+  if (!IsEligibleWindow(window, profile.get())) {
+    return base::unexpected(kUnavailable);
+  }
+  auto* strip = window->GetTabStripModel();
+  if (!strip->group_model()) {
+    return base::unexpected(kUnavailable);
+  }
+
+  std::vector<int> indices;
+  for (const Selected& item : selection) {
+    auto* tab = ResolveForMutation(*item.captured);
+    if (!tab || item.captured->window != first.window ||
+        (action == Action::kGroupTabs && tab->IsPinned() != first.pinned) ||
+        !CanChangeCollections(*tab, selection, /*require_full_group=*/false)) {
+      return base::unexpected(kUnavailable);
+    }
+    if (action == Action::kGroupTabs || tab->GetGroup()) {
+      indices.push_back(strip->GetIndexOfTab(tab));
+    }
+  }
+
+  std::optional<tab_groups::TabGroupId> target_group;
+  std::ranges::sort(indices);
+  if (action == Action::kUngroupTabs) {
+    if (!indices.empty()) {
+      strip->RemoveFromGroup(indices);
+    }
+  } else if (params.contains("groupId")) {
+    const std::string* id = params.FindString("groupId");
+    auto group = id ? groups.find(*id) : groups.end();
+    if (params.contains("title") || group == groups.end() ||
+        group->second.window != first.window ||
+        !strip->group_model()->ContainsTabGroup(group->second.id)) {
+      return base::unexpected(kUnavailable);
+    }
+    target_group = group->second.id;
+    for (auto* member : window->GetAllTabInterfaces()) {
+      if (member->GetGroup() != target_group) {
+        continue;
+      }
+      auto* contents = member->GetContents();
+      if (!IsEligibleContents(contents, profile.get()) ||
+          purposes::HasLivePurposeWork(*contents) ||
+          member->IsPinned() != first.pinned) {
+        return base::unexpected(kUnavailable);
+      }
+    }
+    strip->AddToExistingGroup(indices, *target_group);
+  } else {
+    const std::string* title = params.FindString("title");
+    if (params.contains("title") && (!title || title->size() > 256)) {
+      return base::unexpected(kUnavailable);
+    }
+    target_group = strip->AddToNewGroup(indices);
+    if (title && strip->group_model()->ContainsTabGroup(*target_group)) {
+      const auto* visual =
+          strip->group_model()->GetTabGroup(*target_group)->visual_data();
+      strip->ChangeTabGroupVisuals(
+          *target_group, tab_groups::TabGroupVisualData(
+                             base::UTF8ToUTF16(*title), visual->color(),
+                             visual->is_collapsed()));
+    }
+  }
+  for (const Selected& item : selection) {
+    auto* tab = ResolveForMutation(*item.captured, /*require_layout=*/false);
+    AddOutcome(results, item.id,
+               tab && tab->GetGroup() == target_group ? "ok" : "unavailable");
+  }
+  return Outcomes(std::move(results));
+}
+
 void SetTabManagementEligibilityResolver(EligibilityResolver resolver) {
   Resolver() = std::move(resolver);
 }
@@ -289,7 +656,7 @@ void TabManagement::HandleRequest(AutomationSession* session,
     return;
   }
   if (action == BrowserLevelAction::kListTabs) {
-    auto snapshot = std::make_unique<Snapshot>(*profile, *request_id);
+    auto snapshot = base::MakeRefCounted<Snapshot>(*profile, *request_id);
     auto result = snapshot->Inventory();
     snapshots_.insert_or_assign(session, std::move(snapshot));
     std::move(reply).Run(std::move(result));
@@ -304,11 +671,187 @@ void TabManagement::HandleRequest(AutomationSession* session,
     std::move(reply).Run(base::unexpected(kUnavailable));
     return;
   }
-  std::move(reply).Run(it->second->FindDuplicates(params));
+  // Keep the captured set alive across browser-side observers, including
+  // callbacks that can close the control connection.
+  scoped_refptr<Snapshot> snapshot = it->second;
+  if (action == BrowserLevelAction::kFindDuplicateTabs) {
+    std::move(reply).Run(snapshot->FindDuplicates(params));
+    return;
+  }
+  const std::string* intent_id = params.FindString("intentId");
+  if (!intent_id || intent_id->empty() || intent_id->size() > 128 ||
+      consumed_intents_.size() >= kMaximumConsumedIntents ||
+      !consumed_intents_.insert(*intent_id).second) {
+    std::move(reply).Run(base::unexpected(kUnavailable));
+    return;
+  }
+  if (action == BrowserLevelAction::kCloseTabs) {
+    StartClose(session, std::move(snapshot), params, std::move(reply));
+    return;
+  }
+  auto selection = snapshot->Select(action, params);
+  if (selection.empty()) {
+    std::move(reply).Run(base::unexpected(kUnavailable));
+    return;
+  }
+  std::move(reply).Run(snapshot->Apply(action, params, selection));
+}
+
+tabs::TabInterface* TabManagement::Snapshot::ResolveForClose(
+    const Selected& item,
+    const std::vector<Selected>& selection) const {
+  auto* tab = ResolveForMutation(*item.captured);
+  if (!tab || tab->GetSplit() ||
+      !CanChangeCollections(*tab, selection, /*require_full_group=*/false) ||
+      !tab->GetBrowserWindowInterface()->GetTabStripModel()->IsTabClosable(
+          tab)) {
+    return nullptr;
+  }
+  return tab;
+}
+
+BrowserWindowInterface* TabManagement::Snapshot::FindUndoWindow(
+    const std::vector<Selected>& selection,
+    bool before_close) const {
+  if (!profile || !TabRestoreServiceFactory::GetForProfile(profile.get())) {
+    return nullptr;
+  }
+  for (auto* window : GetAllBrowserWindowInterfaces()) {
+    if (!IsEligibleWindow(window, profile.get()) ||
+        window->GetTabStripModel()->empty()) {
+      continue;
+    }
+    if (before_close) {
+      // A close must leave a regular window that can display the Undo toast.
+      const auto& window_id = window->GetSessionID();
+      if (std::ranges::count_if(selection, [&window_id](const Selected& item) {
+            return item.captured->window == window_id;
+          }) >= window->GetTabStripModel()->count()) {
+        continue;
+      }
+    }
+    auto* toast = ToastController::From(window);
+    if (toast && toast->CanShowToast(ToastId::kMagicanTabsClosed)) {
+      return window;
+    }
+  }
+  return nullptr;
+}
+
+void TabManagement::StartClose(AutomationSession* session,
+                               scoped_refptr<Snapshot> snapshot,
+                               const base::DictValue& params,
+                               AutomationHost::ControlReply reply) {
+  const auto selection =
+      snapshot->Select(BrowserLevelAction::kCloseTabs, params);
+  if (pending_close_ || selection.empty() ||
+      !snapshot->FindUndoWindow(selection, /*before_close=*/true)) {
+    std::move(reply).Run(base::unexpected(kUnavailable));
+    return;
+  }
+
+  std::vector<TabManagementClose::Row> rows;
+  std::vector<std::u16string> titles;
+  std::vector<int> indices;
+  std::map<SessionID, size_t> window_numbers;
+  BrowserWindowInterface* anchor = nullptr;
+  for (const auto& item : selection) {
+    auto* tab = snapshot->ResolveForClose(item, selection);
+    if (!tab) {
+      std::move(reply).Run(base::unexpected(kUnavailable));
+      return;
+    }
+    auto* window = tab->GetBrowserWindowInterface();
+    if (!anchor) {
+      anchor = window;
+    }
+    const int index = window->GetTabStripModel()->GetIndexOfTab(tab);
+    indices.push_back(index);
+    titles.push_back(tab->GetContents()->GetTitle());
+    std::u16string title = base::CollapseWhitespace(titles.back(), false);
+    base::i18n::SanitizeUserSuppliedString(&title);
+
+    std::u16string url =
+        base::UTF8ToUTF16(UrlWithoutCredentials(item.captured->url).spec());
+    base::i18n::SanitizeUserSuppliedString(&url);
+    const auto number =
+        window_numbers
+            .try_emplace(item.captured->window, window_numbers.size() + 1)
+            .first->second;
+    rows.push_back(
+        {item.id, l10n_util::GetStringFUTF16(IDS_MAGICAN_TABS_CLOSE_ITEM,
+                                             base::NumberToString16(number),
+                                             base::NumberToString16(index + 1),
+                                             title, url)});
+  }
+
+  close_session_ = session;
+  pending_close_ = std::make_unique<TabManagementClose>(
+      std::move(rows),
+      base::BindRepeating(
+          [](const scoped_refptr<Snapshot>& snapshot,
+             const std::vector<Snapshot::Selected>& selection,
+             const std::vector<std::u16string>& titles,
+             size_t index) -> tabs::TabInterface* {
+            auto* tab = snapshot->ResolveForClose(selection[index], selection);
+            return tab && tab->GetContents()->GetTitle() == titles[index]
+                       ? tab
+                       : nullptr;
+          },
+          snapshot, selection, titles),
+      base::BindRepeating(
+          [](const scoped_refptr<Snapshot>& snapshot,
+             const std::vector<Snapshot::Selected>& selection) {
+            return snapshot->FindUndoWindow(selection, /*before_close=*/false);
+          },
+          snapshot, selection),
+      base::BindRepeating(
+          [](base::WeakPtr<TabManagement> management,
+             const scoped_refptr<Snapshot>& snapshot,
+             const std::vector<Snapshot::Selected>& selection,
+             const std::vector<std::u16string>& titles,
+             const std::vector<int>& indices) {
+            if (!management) {
+              return false;
+            }
+            auto it =
+                management->snapshots_.find(management->close_session_.get());
+            if (it == management->snapshots_.end() || it->second != snapshot ||
+                base::TimeTicks::Now() >= snapshot->expires ||
+                !snapshot->FindUndoWindow(selection, /*before_close=*/true)) {
+              return false;
+            }
+            for (size_t i = 0; i < selection.size(); ++i) {
+              auto* tab = snapshot->ResolveForClose(selection[i], selection);
+              if (!tab || tab->GetContents()->GetTitle() != titles[i] ||
+                  tab->GetBrowserWindowInterface()
+                          ->GetTabStripModel()
+                          ->GetIndexOfTab(tab) != indices[i]) {
+                return false;
+              }
+            }
+            return true;
+          },
+          weak_factory_.GetWeakPtr(), snapshot, selection, titles,
+          std::move(indices)),
+      base::BindOnce(&TabManagement::OnCloseFinished,
+                     weak_factory_.GetWeakPtr(), std::move(reply)));
+  pending_close_->Show(*anchor, snapshot->expires - base::TimeTicks::Now());
+}
+
+void TabManagement::OnCloseFinished(AutomationHost::ControlReply reply,
+                                    base::DictValue result) {
+  pending_close_.reset();
+  close_session_ = nullptr;
+  std::move(reply).Run(std::move(result));
 }
 
 void TabManagement::ForgetSession(AutomationSession* session) {
   snapshots_.erase(session);
+  if (close_session_ == session) {
+    close_session_ = nullptr;
+    pending_close_->CancelIfUnconfirmed();
+  }
 }
 
 }  // namespace magican::tabs_ui

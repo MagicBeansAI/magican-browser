@@ -42,6 +42,13 @@ enum class BrowserLevelAction {
   // Phase 3 tab management: signed Magician control connection only.
   kListTabs,
   kFindDuplicateTabs,
+  kSwitchTab,
+  kCloseTabs,
+  kGroupTabs,
+  kUngroupTabs,
+  kMoveTabs,
+  kSetTabsPinned,
+  kBookmarkTabs,
   kGetVersion,        // T1: static answer.
   kNoop,              // T2: answered with {}.
   kGetTargets,        // T3.
