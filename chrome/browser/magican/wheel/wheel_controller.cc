@@ -175,6 +175,11 @@ void WheelController::OnControlConnectionChanged(bool connected) {
   if (!connected) {
     for (auto& [lane, run] : runs_) {
       run.resume.reset();
+      // A transport may have closed before delivering the queued pause.
+      // A reconnect can retry the same UUID until it is acknowledged.
+      if (run.pause_request_id) {
+        run.pause_sent = false;
+      }
     }
     return;
   }

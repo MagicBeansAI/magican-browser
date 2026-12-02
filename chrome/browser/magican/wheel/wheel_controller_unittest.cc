@@ -371,6 +371,23 @@ TEST_F(WheelControllerTest, QueuesPauseOnceAndRequiresMatchingResume) {
   EXPECT_EQ(Read(kTab), resumed);
 }
 
+TEST_F(WheelControllerTest, RetriesAnUnacknowledgedPauseWithTheSameId) {
+  OpenLane();
+  connected_ = true;
+  controller_.TakeWheelOnUserInput(kTab);
+  ASSERT_EQ(requests_.size(), 1u);
+  const auto pause_id = requests_[0].id;
+  controller_.OnControlConnectionChanged(false);
+  controller_.OnControlConnectionChanged(true);
+  ASSERT_EQ(requests_.size(), 2u);
+  EXPECT_EQ(requests_[1].id, pause_id);
+  Push("execution", LaneRunStatus::kPaused, kLane, pause_id);
+
+  controller_.OnControlConnectionChanged(false);
+  controller_.OnControlConnectionChanged(true);
+  EXPECT_EQ(requests_.size(), 2u);
+}
+
 TEST_F(WheelControllerTest, NavigationInputAndDisconnectFenceResume) {
   OpenLane();
   connected_ = true;
