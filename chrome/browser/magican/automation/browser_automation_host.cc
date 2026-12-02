@@ -427,6 +427,10 @@ std::optional<uint64_t> BrowserAutomationHost::WheelMutationRevision(
   return 0;
 }
 
+bool BrowserAutomationHost::KeepWheelHeldTab(TabKey tab) const {
+  return wheel_controller_ && wheel_controller_->HasUserHold(tab);
+}
+
 bool BrowserAutomationHost::AcceptsLaneStatus(const LaneStatus& status) const {
   return !wheel_controller_ || wheel_controller_->AcceptsStatus(status);
 }
