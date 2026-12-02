@@ -11,10 +11,13 @@
 // user namespaces, because other processes of the same uid, such as the app
 // jail's, are not Magician's clients.
 //
-// Residual: Linux has nothing like the macOS audit token's exec generation,
-// so a same-uid process in the browser's own namespaces can still connect,
-// keep the socket in a child, and exec an admitted binary to pass. The
-// server runs nothing unjailed but Magician's own processes under that uid.
+// Linux has nothing like the macOS audit token's exec generation, so a
+// same-uid process in the browser's own namespaces could connect, keep the
+// socket in a child, and exec an admitted binary to pass this check. What it
+// gains is bounded by tokens: the control hello needs the per-launch control
+// token (automation_service.h kControlTokenFdSwitch), and every other hello
+// a token Magician minted. Magician keeps repository code out of these
+// namespaces (its headless gate).
 
 #include <errno.h>
 #include <fcntl.h>
@@ -26,7 +29,6 @@
 #include <unistd.h>
 
 #include <array>
-#include <atomic>
 #include <memory>
 #include <optional>
 #include <string>
@@ -51,9 +53,6 @@
 #endif
 #ifndef __NR_pidfd_send_signal
 #define __NR_pidfd_send_signal 424
-#endif
-#ifndef __NR_pidfd_open
-#define __NR_pidfd_open 434
 #endif
 
 namespace magican::automation {
@@ -104,33 +103,29 @@ std::optional<linux_peer::FileId> TrustedBinaryId(std::string_view path) {
   return node->id;
 }
 
-// A pidfd for the connected peer. SO_PEERPIDFD (Linux 6.5) names the process
-// that called connect(), even if its pid has since been reused. Older
-// kernels fall back to pidfd_open() on the SO_PEERCRED pid, which a peer
-// that exited and had its pid reused before this point could pass as its
-// successor: a same-uid race, logged once.
-base::ScopedFD PeerPidFd(int fd, pid_t pid) {
+// A pidfd for the process that called connect() (SO_PEERPIDFD, Linux 6.5),
+// even if its pid has since been reused. There is no fallback: pidfd_open()
+// on the SO_PEERCRED pid would pin whichever process holds that pid now (X3
+// r1 I1), so CreateSignedPeerVerifier keeps the socket off without it.
+base::ScopedFD PeerPidFd(int fd) {
   int pidfd = -1;
   socklen_t length = sizeof(pidfd);
-  if (getsockopt(fd, SOL_SOCKET, SO_PEERPIDFD, &pidfd, &length) == 0) {
-    if (length != sizeof(pidfd) || pidfd < 0) {
-      return base::ScopedFD();
-    }
-    return base::ScopedFD(pidfd);
-  }
-  // Only a kernel without the option falls back. Any other failure (EINVAL
-  // once the peer has exited and been reaped) means the peer is gone: its
-  // pid may already name another process.
-  if (errno != ENOPROTOOPT) {
+  if (getsockopt(fd, SOL_SOCKET, SO_PEERPIDFD, &pidfd, &length) != 0 ||
+      length != sizeof(pidfd) || pidfd < 0) {
     return base::ScopedFD();
   }
-  static std::atomic<bool> logged{false};
-  if (!logged.exchange(true)) {
-    LOG(WARNING) << "magican automation: no SO_PEERPIDFD (Linux 6.5+); "
-                    "pinning peers by pid";
+  return base::ScopedFD(pidfd);
+}
+
+// Whether this kernel has SO_PEERPIDFD, asked of a socket pair of our own.
+bool KernelHasPeerPidFd() {
+  int pair[2] = {-1, -1};
+  if (socketpair(AF_UNIX, SOCK_STREAM | SOCK_CLOEXEC, 0, pair) != 0) {
+    return false;
   }
-  return base::ScopedFD(
-      static_cast<int>(syscall(__NR_pidfd_open, pid, 0)));
+  base::ScopedFD first(pair[0]);
+  base::ScopedFD second(pair[1]);
+  return PeerPidFd(first.get()).is_valid();
 }
 
 // Whether the process behind `pidfd` is still running, so its pid still
@@ -192,7 +187,7 @@ class LinuxPeerVerifier : public PeerVerifier {
       LOG(WARNING) << "magican automation: method=peer_check code=no_peer";
       return std::nullopt;
     }
-    base::ScopedFD pidfd = PeerPidFd(fd, cred.pid);
+    base::ScopedFD pidfd = PeerPidFd(fd);
     if (!pidfd.is_valid() || !StillRunning(pidfd.get())) {
       LOG(WARNING) << "magican automation: method=peer_check code=peer_gone";
       return std::nullopt;
@@ -254,21 +249,22 @@ class LinuxPeerVerifier : public PeerVerifier {
 }  // namespace
 
 std::unique_ptr<PeerVerifier> CreateSignedPeerVerifier() {
-  bool any_trusted = false;
+  if (!KernelHasPeerPidFd()) {
+    LOG(ERROR) << "magican automation: this kernel has no SO_PEERPIDFD "
+                  "(Linux 6.5+), so a peer can't be pinned to the process "
+                  "that connected";
+    return nullptr;
+  }
+  // Every admitted binary must be in place, as design §2.4 says: with one
+  // missing, its client could never connect, and Magician would wait on a
+  // socket that refuses it (X3 r1 I2). Rechecked on every connection.
   for (const linux_peer::AdmittedBinary& binary :
        linux_peer::kAdmittedBinaries) {
-    if (TrustedBinaryId(binary.path)) {
-      any_trusted = true;
-    } else {
-      LOG(WARNING) << "magican automation: admitted binary " << binary.path
-                   << " is missing or not root-owned and read-only; its "
-                      "client will be refused";
+    if (!TrustedBinaryId(binary.path)) {
+      LOG(ERROR) << "magican automation: admitted binary " << binary.path
+                 << " is missing or not root-owned and read-only";
+      return nullptr;
     }
-  }
-  // Nothing could ever be admitted: keep the socket off, as on an unsigned
-  // macOS browser.
-  if (!any_trusted) {
-    return nullptr;
   }
   return std::make_unique<LinuxPeerVerifier>();
 }

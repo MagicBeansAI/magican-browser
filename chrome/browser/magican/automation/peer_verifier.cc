@@ -36,9 +36,8 @@ std::unique_ptr<PeerVerifier> PeerVerifier::Create(bool allow_unverified) {
   std::unique_ptr<PeerVerifier> verifier = CreateSignedPeerVerifier();
   if (!verifier) {
 #if BUILDFLAG(IS_LINUX)
-    LOG(ERROR) << "magican automation: no admitted client binary is "
-                  "installed root-owned and read-only, so no peer could be "
-                  "verified; browser.sock stays off";
+    LOG(ERROR) << "magican automation: this host can't verify peers (see "
+                  "above); browser.sock stays off";
 #else
     LOG(ERROR) << "magican automation: this browser is not signed with a "
                   "Team ID, so it cannot verify peers; browser.sock stays off";

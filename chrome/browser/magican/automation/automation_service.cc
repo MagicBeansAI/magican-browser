@@ -33,7 +33,20 @@
 #include "chrome/common/magican_features.h"
 
 #if BUILDFLAG(IS_POSIX)
+#include <errno.h>
+#include <fcntl.h>
+#include <sys/stat.h>
+#include <unistd.h>
+
+#include <array>
+
+#include "base/containers/span.h"
+#include "base/files/scoped_file.h"
+#include "base/posix/eintr_wrapper.h"
+#include "base/strings/string_number_conversions.h"
+#include "base/strings/string_view_util.h"
 #include "chrome/browser/magican/automation/automation_server.h"
+#include "chrome/browser/magican/automation/lane_registry.h"
 #include "chrome/browser/magican/automation/peer_verifier.h"
 #endif
 
@@ -100,6 +113,59 @@ base::FilePath SocketPath(const base::CommandLine& command_line) {
   return SocketPathIn(root);
 }
 
+#if BUILDFLAG(IS_POSIX)
+// The control token from the pipe kControlTokenFdSwitch names, or
+// std::nullopt. The fd is taken (and closed) only when it looks inherited: a
+// pipe without close-on-exec, so a wrong number never closes one of the
+// browser's own descriptors. Non-blocking: the supervisor writes the token
+// before it starts the browser.
+std::optional<std::string> ReadControlToken(const base::CommandLine& line) {
+  int fd = -1;
+  if (!base::StringToInt(line.GetSwitchValueASCII(kControlTokenFdSwitch),
+                         &fd) ||
+      fd < 3) {
+    return std::nullopt;
+  }
+  struct stat info = {};
+  const int fd_flags = fcntl(fd, F_GETFD);
+  if (fstat(fd, &info) != 0 || !S_ISFIFO(info.st_mode) || fd_flags < 0 ||
+      (fd_flags & FD_CLOEXEC) != 0) {
+    return std::nullopt;
+  }
+  base::ScopedFD pipe(fd);
+  const int status_flags = fcntl(fd, F_GETFL);
+  if (status_flags < 0 ||
+      fcntl(fd, F_SETFL, status_flags | O_NONBLOCK) != 0) {
+    return std::nullopt;
+  }
+  std::string text;
+  std::array<char, 128> buffer;
+  // 64 hex characters and a newline; anything longer is malformed anyway.
+  while (text.size() <= 65) {
+    const ssize_t count =
+        HANDLE_EINTR(read(fd, buffer.data(), buffer.size()));
+    if (count == 0) {
+      break;
+    }
+    if (count < 0) {
+      if (errno == EAGAIN || errno == EWOULDBLOCK) {
+        break;
+      }
+      return std::nullopt;
+    }
+    text.append(base::as_string_view(
+        base::span(buffer).first(static_cast<size_t>(count))));
+  }
+  if (text.ends_with('\n')) {
+    text.pop_back();
+  }
+  if (!LaneRegistry::IsWellFormedControlToken(text)) {
+    return std::nullopt;
+  }
+  return text;
+}
+#endif
+
 void Stop() {
   std::unique_ptr<Service>& service = ServiceSlot();
   if (!service) {
@@ -147,20 +213,45 @@ void MaybeStartFromCommandLine() {
     allow_unverified = false;
   }
 #endif
+  std::optional<std::string> control_token;
+  if (command_line.HasSwitch(kControlTokenFdSwitch)) {
+    control_token = ReadControlToken(command_line);
+    if (!control_token) {
+      LOG(ERROR) << "magican automation: --" << kControlTokenFdSwitch
+                 << " did not hold a well-formed control token; "
+                    "browser.sock stays off";
+      return;
+    }
+  }
+#if BUILDFLAG(IS_LINUX)
+  // On Linux the peer check can't bind a connection to the process that
+  // opened it (peer_verifier_linux.cc), so control authority comes from the
+  // per-launch token (X3 r1 C1).
+  if (!allow_unverified && !control_token) {
+    LOG(ERROR) << "magican automation: verified peers on Linux need --"
+               << kControlTokenFdSwitch << "; browser.sock stays off";
+    return;
+  }
+#endif
   std::unique_ptr<PeerVerifier> verifier =
       PeerVerifier::Create(allow_unverified);
   if (!verifier) {
     return;
   }
   auto service = std::make_unique<Service>();
+  // Before the socket listens, so no hello can arrive without it.
+  if (control_token) {
+    service->host.registry().SetControlToken(std::move(*control_token));
+  }
   service->server = AutomationServer::Start(socket_path, &service->host,
                                             std::move(verifier));
   if (!service->server) {
     return;
   }
   // A headless browser (P5-headless b, the server form) has no window to
-  // show: no lane overlay, no Wheel, no menus. The socket, the lanes and
-  // their policy are the desktop's, unchanged.
+  // show: no lane overlay and no menus. The socket, the lanes, their policy
+  // and the Wheel controller (quiet native input) are the desktop's; with no
+  // user at the browser, nothing ever takes the wheel back.
   const bool headless = IsHeadlessBrowser();
   if (!headless) {
     service->overlay = std::make_unique<AutomationOverlayLaneObserver>(
@@ -182,14 +273,13 @@ void MaybeStartFromCommandLine() {
   service->on_terminating =
       browser_shutdown::AddAppTerminatingCallback(base::BindOnce(&Stop));
   ServiceSlot() = std::move(service);
-  if (headless) {
-    return;
-  }
-  // <data_root>/run: the menus read the desktop's host gateway token there
-  // (P1-menus), from the same directory the socket was bound in.
-  magican::menus::SetRunDirectory(socket_path.DirName());
   if (base::FeatureList::IsEnabled(chrome::features::kMagicanPhase3)) {
     ServiceSlot()->host.StartWheel();
+  }
+  if (!headless) {
+    // <data_root>/run: the menus read the desktop's host gateway token there
+    // (P1-menus), from the same directory the socket was bound in.
+    magican::menus::SetRunDirectory(socket_path.DirName());
   }
 #else
   LOG(ERROR) << "magican automation: unix sockets only";

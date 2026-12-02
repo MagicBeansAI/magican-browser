@@ -890,6 +890,58 @@ TEST_F(MagicanAutomationSessionTest, VerifiedPeerMayClaimOnlyItsClients) {
   EXPECT_FALSE(closed_);
 }
 
+// X3 r1 C1: where the launcher set a control token (the Linux headless
+// browser), the control hello needs it, whatever the peer check said.
+TEST_F(MagicanAutomationSessionTest, ControlHelloNeedsTheControlToken) {
+  const std::string token(64, 'a');
+  host_.registry().SetControlToken(token);
+  for (const char* params :
+       {R"({"protocol":0,"client":"magician","lane":null})",
+        R"({"protocol":0,"client":"magician","lane":null,)"
+        R"("controlToken":null})",
+        R"({"protocol":0,"client":"magician","lane":null,)"
+        R"("controlToken":7})",
+        R"({"protocol":0,"client":"magician","lane":null,"controlToken":")"
+        R"(bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb"})",
+        R"({"protocol":0,"client":"magician","lane":null,)"
+        R"("controlToken":"aaaa"})"}) {
+    CreateSession(PeerIdentity::Verified("com.magicbeans.magician"));
+    closed_ = false;
+    base::DictValue reply = Call(base::StrCat(
+        {R"({"id":0,"method":"Magican.hello","params":)", params, "}"}));
+    EXPECT_EQ(kErrorHelloRequired, ErrorCode(reply)) << params;
+    EXPECT_EQ("hello refused: control token missing or wrong",
+              *reply.FindStringByDottedPath("error.message"))
+        << params;
+    EXPECT_TRUE(closed_) << params;
+    EXPECT_TRUE(host_.control_sessions.empty()) << params;
+  }
+
+  CreateSession(PeerIdentity::Verified("com.magicbeans.magician"));
+  closed_ = false;
+  base::DictValue reply = Call(base::StrCat(
+      {R"({"id":0,"method":"Magican.hello","params":{"protocol":0,)",
+       R"("client":"magician","lane":null,"controlToken":")", token,
+       R"("}})"}));
+  ASSERT_TRUE(reply.FindDict("result")) << reply;
+  EXPECT_FALSE(closed_);
+}
+
+// The control token gates only the control hello: lanes keep their own
+// tokens, and the browser's private Edge control endpoint needs none.
+TEST_F(MagicanAutomationSessionTest, ControlTokenLeavesOtherHellosAlone) {
+  host_.registry().SetControlToken(std::string(64, 'a'));
+  CreateSession(PeerIdentity::Verified("ai.magicbeans.magican.agent-browser"));
+  closed_ = false;
+  Hello("agent-browser", R"("thread-1")");
+  EXPECT_FALSE(closed_);
+
+  CreateSession(PeerIdentity::Internal(InternalRole::kEdgeControl));
+  closed_ = false;
+  Hello("magician", "null");
+  EXPECT_FALSE(closed_);
+}
+
 TEST_F(MagicanAutomationSessionTest, MagicianDaemonMayAlsoSpeakForMagicVault) {
   CreateSession(PeerIdentity::Verified("com.magicbeans.magician"));
   Hello("magicvault", "null");

@@ -552,7 +552,19 @@ void AutomationSession::HandleHello(int id, const base::DictValue& params) {
       return;
     }
   } else if (*client == kClientMagician) {
-    // Magician's control connection manages lanes and sees no tab.
+    // Magician's control connection manages lanes and sees no tab. Where
+    // the launcher set a control token (the Linux headless browser), the
+    // peer check is not enough: the token is (X3 r1 C1). The browser's own
+    // Edge control endpoint is not a public peer and needs none.
+    if (registry.ControlTokenRequired() &&
+        peer_.internal_role != InternalRole::kEdgeControl) {
+      const base::Value* control_token = FindOptional(params, "controlToken");
+      if (!control_token || !control_token->is_string() ||
+          !registry.ControlTokenMatches(control_token->GetString())) {
+        refuse("control token missing or wrong");
+        return;
+      }
+    }
     control_only = true;
   } else {
     // Every agent run gets an owned set.

@@ -27,15 +27,26 @@ inline constexpr char kAutomationSocketSwitch[] = "magican-automation-socket";
 inline constexpr char kAllowUnverifiedPeersSwitch[] =
     "magican-automation-allow-unverified-peers";
 
+// --magican-control-token-fd=<N>: an inherited pipe (N >= 3) holding the
+// per-launch control token, 64 lowercase hex characters and an optional
+// newline (P5-headless, X3 r1 C1). Read once at startup without blocking, then
+// closed. The control connection's hello must then present the token as
+// `controlToken` (LaneRegistry::SetControlToken). Required for verified peers
+// on Linux, where the peer check can't bind a connection to the process that
+// opened it; optional elsewhere. A malformed or unreadable token keeps the
+// socket off.
+inline constexpr char kControlTokenFdSwitch[] = "magican-control-token-fd";
+
 // Starts the automation server when --magican-native-automation is present.
 // Call once on the UI thread after the browser has started. It stops when the
 // app terminates.
 void MaybeStartFromCommandLine();
 
 // Whether this browser runs headless (--headless; P5-headless b, the server
-// form). It has no window: the lane overlay, the Wheel and the menus stay
-// off, and anything that would show a lane in a window is refused with
-// kHeadlessNoWindowRefusal.
+// form). It has no window: the lane overlay and the menus stay off, and
+// anything that would show a lane in a window is refused with
+// kHeadlessNoWindowRefusal. The Wheel controller still runs: quiet native
+// input needs it.
 bool IsHeadlessBrowser();
 
 // The fixed refusal for showing a lane in a window on a headless browser,

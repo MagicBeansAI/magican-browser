@@ -190,6 +190,20 @@ class LaneRegistry {
   // Spends `token` if it is a live unscoped grant.
   bool ConsumeUnscoped(std::string_view token, base::TimeTicks now);
 
+  // The per-launch control token (P5-headless, X3 r1 C1). When set, a
+  // lane-less `magician` hello, the control connection, must present it as
+  // `controlToken`: the peer check alone can't tell Magician from a
+  // same-uid process that execs Magician's binary after connecting. The
+  // supervisor hands the token over an inherited pipe
+  // (kControlTokenFdSwitch); it never reaches argv, the environment or disk.
+  // Exactly 64 lowercase hex characters.
+  static bool IsWellFormedControlToken(std::string_view token);
+  // `token` must be well formed. Set once, before the socket listens.
+  void SetControlToken(std::string token);
+  bool ControlTokenRequired() const { return !control_token_.empty(); }
+  // Constant time. False when no token is set.
+  bool ControlTokenMatches(std::string_view token) const;
+
   // A single-use fill or viewer token. A separate pool from grantUnscoped.
   // Empty when `lane` is not granted, and a refusal adds nothing.
   static constexpr base::TimeDelta kFillGrantLifetime = base::Seconds(60);
@@ -289,6 +303,7 @@ class LaneRegistry {
   std::map<std::string, bool> ended_runs_;
   std::vector<UnscopedGrant> unscoped_grants_;
   std::vector<FillGrant> fill_grants_;
+  std::string control_token_;
   // popup -> the opener ClaimPopup saw, and the sequence of that claim.
   std::map<TabKey, PopupEdge> popup_openers_;
   uint64_t popup_seq_ = 0;

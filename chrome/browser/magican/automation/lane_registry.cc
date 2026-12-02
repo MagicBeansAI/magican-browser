@@ -393,6 +393,23 @@ bool LaneRegistry::ConsumeUnscoped(std::string_view token,
   return false;
 }
 
+// static
+bool LaneRegistry::IsWellFormedControlToken(std::string_view token) {
+  return token.size() == 64 &&
+         std::ranges::all_of(token, [](char c) {
+           return (c >= '0' && c <= '9') || (c >= 'a' && c <= 'f');
+         });
+}
+
+void LaneRegistry::SetControlToken(std::string token) {
+  CHECK(IsWellFormedControlToken(token));
+  control_token_ = std::move(token);
+}
+
+bool LaneRegistry::ControlTokenMatches(std::string_view token) const {
+  return !control_token_.empty() && TokensEqual(token, control_token_);
+}
+
 std::string LaneRegistry::GrantFill(
     const std::string& lane,
     const std::optional<std::string>& target_id,

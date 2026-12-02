@@ -578,5 +578,34 @@ TEST(MagicanLaneRegistryTest, ReplacedOpenerDropsTheEdgesBeneathIt) {
   EXPECT_TRUE(registry.OpenedFrom(1, 9, at_hello));
 }
 
+TEST(MagicanLaneRegistryTest, ControlTokenShape) {
+  EXPECT_TRUE(LaneRegistry::IsWellFormedControlToken(std::string(64, '0')));
+  EXPECT_TRUE(LaneRegistry::IsWellFormedControlToken(
+      "0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef"));
+  EXPECT_FALSE(LaneRegistry::IsWellFormedControlToken(""));
+  EXPECT_FALSE(LaneRegistry::IsWellFormedControlToken(std::string(63, 'a')));
+  EXPECT_FALSE(LaneRegistry::IsWellFormedControlToken(std::string(65, 'a')));
+  // Lowercase hex only.
+  EXPECT_FALSE(LaneRegistry::IsWellFormedControlToken(std::string(64, 'A')));
+  EXPECT_FALSE(LaneRegistry::IsWellFormedControlToken(std::string(64, 'g')));
+  EXPECT_FALSE(
+      LaneRegistry::IsWellFormedControlToken(std::string(63, 'a') + "\n"));
+}
+
+TEST(MagicanLaneRegistryTest, ControlTokenMatchesOnlyItself) {
+  LaneRegistry registry;
+  EXPECT_FALSE(registry.ControlTokenRequired());
+  // Unset, nothing matches, not even the empty string.
+  EXPECT_FALSE(registry.ControlTokenMatches(""));
+  EXPECT_FALSE(registry.ControlTokenMatches(std::string(64, 'a')));
+
+  registry.SetControlToken(std::string(64, 'a'));
+  EXPECT_TRUE(registry.ControlTokenRequired());
+  EXPECT_TRUE(registry.ControlTokenMatches(std::string(64, 'a')));
+  EXPECT_FALSE(registry.ControlTokenMatches(std::string(64, 'b')));
+  EXPECT_FALSE(registry.ControlTokenMatches(std::string(63, 'a')));
+  EXPECT_FALSE(registry.ControlTokenMatches(""));
+}
+
 }  // namespace
 }  // namespace magician::automation
