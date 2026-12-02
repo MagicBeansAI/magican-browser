@@ -398,6 +398,51 @@ TEST_F(MagicanUninstallRunnerTest, ATwoHopRegisteredRootIsReseededInPlace) {
   EXPECT_TRUE(StillProtected());
 }
 
+// C1 15:30: the registered root is Data/a/root, reached through
+// Data/a -> b and Data/b -> Data/real, and the manifest records Data/b, the
+// second hop, as a data folder. Unlinking it would orphan the root's run/,
+// so the run is refused before its first step: no container stop or
+// removal, no image, no marker or manifest removed, no link touched.
+// only-tools, which removes no data folder, still runs.
+TEST_F(MagicanUninstallRunnerTest, ALinkedDataFolderOnARootsRouteFailsTheRun) {
+  const base::FilePath data = home_.Append("Data");
+  const base::FilePath real_root = data.Append("real").Append("root");
+  Write(real_root.Append("run").Append("host-gateway.owner"), "browser");
+  Write(real_root.Append("magician-config.yaml"), "config");
+  ASSERT_TRUE(base::CreateSymbolicLink(data.Append("real"), data.Append("b")));
+  ASSERT_TRUE(base::CreateSymbolicLink(base::FilePath("b"), data.Append("a")));
+  const base::FilePath root = data.Append("a").Append("root");
+  Write(context_.service_plist,
+        RenderMacosService(context_.install_prefix, root, {}, "/usr/bin:/bin"));
+  Write(context_.quit_marker, "quit-from=tray-menu");
+  WriteManifest(ContainerInstallManifest(
+      "2026-12-02T00:00:00Z", "Docker", "ghcr.io/o/app:latest", "magician",
+      PreExistingState{false, false, false, false},
+      /*homebrew_available=*/true, data.Append("b")));
+
+  for (std::string_view mode : {kUninstallToolsAndData, kUninstallOnlyData}) {
+    EXPECT_EQ(RunUninstall(mode, context_, host_),
+              base::unexpected(std::string(kLinkedDataFolderRefused)))
+        << mode;
+  }
+  EXPECT_TRUE(host_.cli.calls.empty());
+  EXPECT_TRUE(host_.runs.empty());
+  EXPECT_TRUE(host_.launchctl.calls.empty());
+  EXPECT_TRUE(host_.admin_scripts.empty());
+  EXPECT_TRUE(base::PathExists(context_.quit_marker));
+  EXPECT_TRUE(base::PathExists(context_.manifest));
+  EXPECT_TRUE(base::IsLink(data.Append("a")));
+  EXPECT_TRUE(base::IsLink(data.Append("b")));
+  EXPECT_TRUE(
+      base::PathExists(root.Append("run").Append("host-gateway.owner")));
+  EXPECT_TRUE(base::PathExists(root.Append("magician-config.yaml")));
+  EXPECT_TRUE(StillProtected());
+
+  EXPECT_TRUE(RunUninstall(kUninstallOnlyTools, context_, host_).has_value());
+  EXPECT_FALSE(host_.cli.calls.empty());
+  EXPECT_TRUE(base::IsLink(data.Append("b")));
+}
+
 // X1 r2 I5: a recorded data folder above the service's registered runtime
 // root loses everything but that root's run/, however deep it is nested.
 TEST_F(MagicanUninstallRunnerTest, ADataFolderAboveTheRegisteredRootKeepsRun) {

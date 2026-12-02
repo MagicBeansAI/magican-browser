@@ -99,11 +99,22 @@ class SystemUninstallHost : public UninstallHost {
   SystemHostTools tools_;
 };
 
+// The whole run's error when a data folder it would remove is a symlink on
+// a runtime root's route (DeletionRefusal::kLinkOnRuntimeRoute; C1, 2 Dec
+// 15:30). Fixed text, no path.
+inline constexpr char kLinkedDataFolderRefused[] =
+    "Uninstall refused: a recorded data folder is a symbolic link on the "
+    "path to a runtime folder. Nothing was removed.";
+
 // run_cleanup (cleanup.rs:99-190) for `mode`: the manifest read, the plan,
 // then every step in order. No step stops the ones after it, as in Tauri;
 // each failure is reported as a summary line with only the first line of
 // its cause. The value is the summary, one line each, joined by "\n". The
-// error is Tauri's: no manifest, or an unknown mode. Blocking.
+// error is Tauri's (no manifest, or an unknown mode), or
+// kLinkedDataFolderRefused: a plan that removes data folders is checked
+// before its first step, and one recorded folder that is a link on a
+// runtime root's route fails the run with nothing stopped or deleted.
+// Blocking.
 base::expected<std::string, std::string> RunUninstall(
     std::string_view mode,
     const UninstallContext& context,

@@ -8,6 +8,7 @@
 #include <sys/stat.h>
 #include <unistd.h>
 
+#include <algorithm>
 #include <memory>
 #include <string>
 #include <string_view>
@@ -146,6 +147,25 @@ class Cleanup {
         canonical_root_ = canonical;
       }
     }
+  }
+
+  // Whether a recorded data folder is a symlink on a runtime root's route
+  // (C1, 2 Dec 15:30), so the whole run is refused before any step. Read
+  // after ReadRegisteredRoot, with the roots every step uses. With no home,
+  // RemoveDataDirs deletes nothing, so nothing is refused.
+  bool RecordsALinkOnARuntimeRoute() const {
+    if (roots_.home.empty()) {
+      return false;
+    }
+    for (const std::string& dir : manifest_->data_dirs) {
+      const base::expected<DeletionTarget, DeletionRefusal> target =
+          ResolveDataDir(dir, roots_);
+      if (!target.has_value() &&
+          target.error() == DeletionRefusal::kLinkOnRuntimeRoute) {
+        return true;
+      }
+    }
+    return false;
   }
 
   void Run(UninstallStep step) {
@@ -760,6 +780,12 @@ base::expected<std::string, std::string> RunUninstall(
   }
   Cleanup cleanup(context, host, *manifest);
   cleanup.ReadRegisteredRoot();
+  // Before the first step, so nothing is stopped or deleted: such a link
+  // is never unlinked, and the run/ it leads to is never orphaned.
+  if (std::ranges::contains(*plan, UninstallStep::kRemoveDataDirs) &&
+      cleanup.RecordsALinkOnARuntimeRoute()) {
+    return base::unexpected(kLinkedDataFolderRefused);
+  }
   for (const UninstallStep step : *plan) {
     cleanup.Run(step);
   }
