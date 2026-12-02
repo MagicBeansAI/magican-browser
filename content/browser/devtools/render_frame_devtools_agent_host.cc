@@ -839,6 +839,7 @@ void RenderFrameDevToolsAgentHost::DisconnectWebContents() {
   // UpdateFrameHost may destruct |this|.
   scoped_refptr<RenderFrameDevToolsAgentHost> protect(this);
   UpdateFrameHost(nullptr);
+  NotifyWebContentsChanged();
   for (DevToolsSession* session : sessions())
     session->ResumeSendingMessagesToAgent();
 }
@@ -849,8 +850,10 @@ void RenderFrameDevToolsAgentHost::ConnectWebContents(WebContents* wc) {
   CHECK(host, base::NotFatalUntil::M159);
   WebContentsObserver::Observe(wc);
   SetFrameTreeNode(host->frame_tree_node());
+  // UpdateFrameHost can drop the target's last other reference.
+  scoped_refptr<RenderFrameDevToolsAgentHost> protect(this);
   UpdateFrameHost(host);
-  // UpdateFrameHost may destruct |this|.
+  NotifyWebContentsChanged();
 }
 
 std::string RenderFrameDevToolsAgentHost::GetParentId() {

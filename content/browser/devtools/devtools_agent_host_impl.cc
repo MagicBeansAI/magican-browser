@@ -566,6 +566,14 @@ void DevToolsAgentHostImpl::NotifyNavigated() {
     observer.DevToolsAgentHostNavigated(this);
 }
 
+void DevToolsAgentHostImpl::NotifyWebContentsChanged() {
+  if (IsAttached()) {
+    if (auto* delegate = DevToolsManager::GetInstance()->delegate()) {
+      delegate->AgentHostWebContentsChanged(this);
+    }
+  }
+}
+
 void DevToolsAgentHostImpl::NotifyAttached() {
   for (auto& observer : GetDevtoolsObservers())
     observer.DevToolsAgentHostAttached(this);

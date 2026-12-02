@@ -136,6 +136,7 @@ class CONTENT_EXPORT DevToolsAgentHostImpl : public DevToolsAgentHost {
 
   void NotifyCreated();
   void NotifyNavigated();
+  void NotifyWebContentsChanged();
   void NotifyCrashed(base::TerminationStatus status);
 
   void SetProcessId(base::ProcessId process_id);
