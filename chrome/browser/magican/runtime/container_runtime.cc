@@ -72,13 +72,17 @@ const std::string* AppleStateOf(const base::Value& item) {
   return raw;
 }
 
-// Docker's own words for a missing container or object, each followed by
-// the name inspected (self c1-1530 r2 m1).
+// Docker's own words for a missing container, each followed by the name
+// inspected (self c1-1530 r2 m1): the newer CLI's and the older one's. The
+// gate's `container inspect` never says "No such object", which is the
+// untyped inspect's (self c1-2050 r1 m2).
 constexpr auto kDockerNotFoundPrefixes = std::to_array<std::string_view>({
-    "Error: No such object: ",
     "Error: No such container: ",
     "Error response from daemon: No such container: ",
 });
+
+constexpr char kDockerInspectFormat[] =
+    "{{.State.Status}}|{{.Config.Image}}|{{.Created}}";
 
 // Apple container's error code for a missing container, as its CLI prints
 // a ContainerizationError (unverified on a real machine).
@@ -229,11 +233,18 @@ base::FilePath ResolveToolProgram(ContainerTool tool) {
 std::vector<std::string> InspectArgs(ContainerTool tool,
                                      std::string_view name) {
   if (tool == ContainerTool::kDocker) {
-    return {"inspect", "--format",
-            "{{.State.Status}}|{{.Config.Image}}|{{.Created}}",
-            std::string(name)};
+    return {"inspect", "--format", kDockerInspectFormat, std::string(name)};
   }
   return {"inspect", std::string(name)};
+}
+
+std::vector<std::string> GateInspectArgs(ContainerTool tool,
+                                         std::string_view name) {
+  if (tool == ContainerTool::kDocker) {
+    return {"container", "inspect", "--format", kDockerInspectFormat,
+            std::string(name)};
+  }
+  return InspectArgs(tool, name);
 }
 
 std::vector<std::string> StartExistingArgs(std::string_view name) {
@@ -926,7 +937,7 @@ base::expected<std::vector<uint16_t>, std::string> FreePortsUnlessContainerRuns(
     base::span<const PortConflict> conflicts) {
   if (cli && !name.empty()) {
     const ToolResult inspect =
-        cli->Run(InspectArgs(cli->tool(), name), kInspectTimeout);
+        cli->Run(GateInspectArgs(cli->tool(), name), kInspectTimeout);
     switch (FreePortsGateFor(cli->tool(), name, inspect)) {
       case FreePortsGate::kMayFree:
         break;

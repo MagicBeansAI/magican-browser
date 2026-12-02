@@ -205,6 +205,13 @@ TEST(MagicanContainerRuntime, ArgvIsTauris) {
             (Args{"inspect", "--format", kDockerFormat, "magician"}));
   EXPECT_EQ(InspectArgs(ContainerTool::kAppleContainer, "magician"),
             (Args{"inspect", "magician"}));
+  // Not Tauri's: the free_ports gate asks only for a container (self
+  // c1-2050 r1 m2). Apple container's inspect already does.
+  EXPECT_EQ(
+      GateInspectArgs(ContainerTool::kDocker, "magician"),
+      (Args{"container", "inspect", "--format", kDockerFormat, "magician"}));
+  EXPECT_EQ(GateInspectArgs(ContainerTool::kAppleContainer, "magician"),
+            (Args{"inspect", "magician"}));
   EXPECT_EQ(StartExistingArgs("magician"), (Args{"start", "magician"}));
   EXPECT_EQ(StopArgs("magician"), (Args{"stop", "magician"}));
   EXPECT_EQ(HostRelayArgs("magician", "print(1)"),
@@ -1141,12 +1148,14 @@ TEST(MagicanContainerRuntime, FreePortsSignalsNothingWhileOurContainerRuns) {
               base::unexpected(std::string(error)));
     EXPECT_TRUE(ports.freed_ports.empty());
     ASSERT_EQ(cli.calls().size(), 1u);
-    EXPECT_EQ(cli.calls()[0].front(), "inspect");
+    // Self c1-2050 r1 m2: a typed inspect, which only a container answers.
+    EXPECT_EQ(cli.calls()[0], (Args{"container", "inspect", "--format",
+                                    kDockerFormat, "magician"}));
   }
   // Exited, or confirmed missing: Free runs, with its own never-kill rules.
   for (const ToolResult& answer :
        {Exited(0, "exited|img|x"),
-        Exited(1, "", "Error: No such object: magician")}) {
+        Exited(1, "", "Error: No such container: magician")}) {
     FakeCli cli(ContainerTool::kDocker, {answer});
     FakePorts ports({}, {3003});
     EXPECT_EQ(FreePortsUnlessContainerRuns(&cli, "magician", ports, last_check),
@@ -1230,17 +1239,23 @@ TEST(MagicanContainerRuntime, FreePortsGateReadsOnlyExplicitAnswers) {
       {kDocker, Exited(0, "|img|x"), FreePortsGate::kUnknown},
       {kDocker, unlaunched, FreePortsGate::kUnknown},
       {kDocker, hung, FreePortsGate::kUnknown},
-      // Only Docker's own words for this very name confirm a missing one.
-      {kDocker, Exited(1, "", "Error: No such object: magician"),
-       FreePortsGate::kMayFree},
+      // Only Docker's own words for this very name confirm a missing one:
+      // those of `container inspect`, never the untyped inspect's "No such
+      // object" (self c1-2050 r1 m2).
       {kDocker, Exited(1, "", "Error: No such container: magician"),
        FreePortsGate::kMayFree},
-      {kDocker, Exited(1, "", "Error: No such object: magician2"),
+      {kDocker,
+       Exited(1, "", "Error response from daemon: No such container: magician"),
+       FreePortsGate::kMayFree},
+      {kDocker, Exited(1, "", "Error: No such object: magician"),
        FreePortsGate::kUnknown},
-      {kDocker, Exited(1, "Error: No such object: magician", ""),
+      {kDocker, Exited(1, "", "Error: No such container: magician2"),
+       FreePortsGate::kUnknown},
+      {kDocker, Exited(1, "Error: No such container: magician", ""),
        FreePortsGate::kUnknown},
       {kDocker,
-       Exited(1, "", "error during connect: Error: No such object: magician"),
+       Exited(1, "",
+              "error during connect: Error: No such container: magician"),
        FreePortsGate::kUnknown},
       {kDocker, Exited(1), FreePortsGate::kUnknown},
       // Apple container.
@@ -1268,9 +1283,9 @@ TEST(MagicanContainerRuntime, FreePortsGateReadsOnlyExplicitAnswers) {
         << i;
   }
   // An empty name confirms nothing.
-  EXPECT_EQ(
-      FreePortsGateFor(kDocker, "", Exited(1, "", "Error: No such object: ")),
-      FreePortsGate::kUnknown);
+  EXPECT_EQ(FreePortsGateFor(kDocker, "",
+                             Exited(1, "", "Error: No such container: ")),
+            FreePortsGate::kUnknown);
 }
 
 TEST(MagicanContainerRuntime, StopRunsStop) {

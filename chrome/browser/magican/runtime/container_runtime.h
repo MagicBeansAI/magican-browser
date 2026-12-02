@@ -392,10 +392,20 @@ enum class FreePortsGate {
   kUnknown,
 };
 
-// The gate for `inspect`, the result of InspectArgs(tool, name). A
+// The free_ports gate's inspect (self c1-2050 r1 m2): InspectArgs that
+// only a container can answer. Docker: `container inspect`, with the same
+// template, so an image, network or volume of the same name never makes
+// the answer unreadable. Apple container's `inspect` reads containers
+// only, so it is InspectArgs' own. InspectArgs keeps Tauri's untyped argv
+// for its other callers (InspectContainer), where such an object makes the
+// template fail, which they read as NotFound: the right answer there.
+std::vector<std::string> GateInspectArgs(ContainerTool tool,
+                                         std::string_view name);
+
+// The gate for `inspect`, the result of GateInspectArgs(tool, name). A
 // confirmed not-found is, for Docker, a first stderr line that is exactly
-// "Error: No such object: <name>", "Error: No such container: <name>" or
-// "Error response from daemon: No such container: <name>"; for Apple
+// "Error: No such container: <name>" or "Error response from daemon: No
+// such container: <name>" (the newer and the older CLI); for Apple
 // container, a reply that is an empty JSON array, or a first stderr line
 // starting "Error: notFound". Only the gate comes back: nothing of the
 // output is kept, logged or returned.
