@@ -8,9 +8,6 @@
 <translation id="1076698951459398590">Luba teema</translation>
 <translation id="1135328998467923690">Vale pakett: „<ph name="ERROR_CODE" />”.</translation>
 <translation id="1140871961407805696">Keskkonna poole suunatud</translation>
-<translation id="1171831736360285680"><ph name="PARTNER_NAME" /> lisas laienduse, mis võib muuta Chromiumi tööpõhimõtteid.
-
-<ph name="EXTENSION_NAME" /></translation>
 <translation id="1196338895211115272">Privaatvõtme eksportimine nurjus.</translation>
 <translation id="132960226125594336">Ei saanud faili „<ph name="RELATIVE_PATH" />“ sisu skripti jaoks laadida, kuna see ületaks skripti maksimaalset suurust või laienduse sisu skripti maksimaalset kogusuurust.</translation>
 <translation id="1445572445564823378">Laiendus aeglustab rakendust <ph name="PRODUCT_NAME" />. Peaksite selle keelama, et taastada rakenduse <ph name="PRODUCT_NAME" /> toimivus.</translation>
@@ -51,9 +48,6 @@
 <translation id="3144135466825225871">crx-faili asendamine ebaõnnestus. Kontrollige, kas fail on kasutusel.</translation>
 <translation id="3163201441334626963">Tundmatu toode <ph name="PRODUCT_ID" /> teenusepakkujalt <ph name="VENDOR_ID" /></translation>
 <translation id="3174723475300476613">Teie organisatsioon on juurdepääsu sellele laiendusele blokeerinud.</translation>
-<translation id="3183357154200327217">Teine programm teie arvutis lisas teema, mis võib muuta Chromiumi toimimist.
-
-<ph name="EXTENSION_NAME" /></translation>
 <translation id="3242289508736283383">Rakendus manifesti atribuudiga „kiosk_only“ tuleb installida Chrome OS-i kioskirežiimis</translation>
 <translation id="3364986687961713424">Teie administraatorilt: <ph name="ADMIN_MESSAGE" /></translation>
 <translation id="3393440416772303020"><ph name="PRODUCT_NAME" /> (seerianumber <ph name="SERIAL_NUMBER" />)</translation>
@@ -67,9 +61,6 @@
 <translation id="3927932062596804919">Keela</translation>
 <translation id="3984413272403535372">Laienduse allkirjastamisel ilmnes viga.</translation>
 <translation id="4014432863917027322">Kas parandada laiendust <ph name="EXTENSION_NAME" />?</translation>
-<translation id="4061696872429826774">Teine programm teie arvutis lisas laienduse, mis võib muuta Chromiumi toimimist.
-
-<ph name="EXTENSION_NAME" /></translation>
 <translation id="4094452115117798451">Teie organisatsioon on juurdepääsu sellele laienduste kategooriale blokeerinud.</translation>
 <translation id="4233778200880751280">Teabelehte „<ph name="ABOUT_PAGE" />” ei õnnestunud laadida.</translation>
 <translation id="424963718355121712">Rakendusi tuleb esitada hostist, mida need mõjutavad</translation>
@@ -80,6 +71,9 @@
 <translation id="4660476621274971848">Eeldatav versioon oli „<ph name="EXPECTED_VERSION" />”, kuid versioon oli „<ph name="NEW_ID" />”</translation>
 <translation id="471800408830181311">Privaatvõtit ei õnnestunud väljastada.</translation>
 <translation id="4811956658694082538">Paketti ei õnnestunud installida, sest utiliidiprotsess jooksis kokku. Taaskäivitage Chrome ja proovige uuesti.</translation>
+<translation id="4985213337271927527"><ph name="PARTNER_NAME" /> lisas laienduse, mis võib muuta Chromiumi tööpõhimõtteid.
+
+<ph name="EXTENSION_NAME" /></translation>
 <translation id="4988792151665380515">Avalikku võtit ei õnnestunud eksportida.</translation>
 <translation id="501057610015570208">Rakendus manifesti atribuudiga „kiosk_only” tuleb installida Chrome OS Flexi kioskirežiimis</translation>
 <translation id="5026754133087629784">Veebivaade: <ph name="WEBVIEW_TAG_NAME" /></translation>
@@ -90,7 +84,9 @@
 <translation id="5185386675596372454">Laienduse <ph name="EXTENSION_NAME" /> uusim versioon on keelatud, sest see nõuab rohkem õigusi.</translation>
 <translation id="5242724311594467048">Kas lubada laiendus „<ph name="EXTENSION_NAME" />”?</translation>
 <translation id="5356315618422219272">Rakendusvaade: <ph name="APPVIEW_TAG_NAME" /></translation>
-<translation id="5405650547142096840">Eemalda Chromiumist</translation>
+<translation id="5401149363498058930">Teine programm teie arvutis lisas rakenduse, mis võib muuta Chromiumi toimimist.
+
+<ph name="EXTENSION_NAME" /></translation>
 <translation id="5456409301717116725">Laiendus hõlmab võtmefaili „<ph name="KEY_PATH" />”. See toiming ei ole soovitatav.</translation>
 <translation id="5485102783864353244">Lisa rakendus</translation>
 <translation id="5486326529110362464">Privaatvõtme sisendi väärtus peab olema olemas.</translation>
@@ -100,7 +96,8 @@
 <translation id="5972529113578162692">Selle seadme administraator nõuab laienduse <ph name="EXTENSION_NAME" /> installimist. Seda ei saa desinstallida.</translation>
 <translation id="6027032947578871493">Tundmatu toode <ph name="PRODUCT_ID" /> teenusepakkujalt <ph name="VENDOR_NAME" /> (seerianumber <ph name="SERIAL_NUMBER" />)</translation>
 <translation id="6068932090455285721">Toode <ph name="PRODUCT_NAME" /> teenusepakkujalt <ph name="VENDOR_ID" /></translation>
-<translation id="6204922163963157461">Teine programm teie arvutis lisas rakenduse, mis võib muuta Chromiumi toimimist.
+<translation id="6095301224859078530">Eemalda Chromiumist</translation>
+<translation id="6106207380229131297">Teine programm teie arvutis lisas laienduse, mis võib muuta Chromiumi toimimist.
 
 <ph name="EXTENSION_NAME" /></translation>
 <translation id="6220413761270491930">Viga laienduse laadimisel</translation>
@@ -121,6 +118,9 @@
 <translation id="7068383018033524534">Manifestifail on kehtetu</translation>
 <translation id="7217838517480956708">Seadme administraator nõuab, et <ph name="EXTENSION_NAME" /> oleks installitud. Seda ei saa eemaldada ega muuta.</translation>
 <translation id="7287143125007575591">Juurdepääs on keelatud.</translation>
+<translation id="7598157480370807322">Teine programm teie arvutis lisas teema, mis võib muuta Chromiumi toimimist.
+
+<ph name="EXTENSION_NAME" /></translation>
 <translation id="760353356052806707">Muu arvutis olev programm lisas rakenduse, mis võib muuta Chrome'i tööd.
 
 <ph name="EXTENSION_NAME" /></translation>

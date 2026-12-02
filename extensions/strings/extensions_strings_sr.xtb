@@ -8,9 +8,6 @@
 <translation id="1076698951459398590">Омогући тему</translation>
 <translation id="1135328998467923690">Пакет је неважећи: „<ph name="ERROR_CODE" />“.</translation>
 <translation id="1140871961407805696">Задња</translation>
-<translation id="1171831736360285680"><ph name="PARTNER_NAME" /> је додао додатак који може да промени начин на који Chromium функционише.
-
-<ph name="EXTENSION_NAME" /></translation>
 <translation id="1196338895211115272">Извоз приватног кључа није успео.</translation>
 <translation id="132960226125594336">Учитавања фајла <ph name="RELATIVE_PATH" /> за скрипту садржаја није успело јер би се тиме премашила максимална величина скрипте или максимална укупна величина скрипте за садржај.</translation>
 <translation id="1445572445564823378">Овај додатак успорава <ph name="PRODUCT_NAME" />. Требало би да га онемогућите да би се учинак производа <ph name="PRODUCT_NAME" /> вратио.</translation>
@@ -51,9 +48,6 @@
 <translation id="3144135466825225871">Замена crx датотеке није успела. Проверите да ли се датотека користи.</translation>
 <translation id="3163201441334626963">Непознати производ <ph name="PRODUCT_ID" /> продавца <ph name="VENDOR_ID" /></translation>
 <translation id="3174723475300476613">Организација је блокирала приступ овом додатку.</translation>
-<translation id="3183357154200327217">Други програм на рачунару је додао тему која може да промени начин на који Chromium функционише.
-
-<ph name="EXTENSION_NAME" /></translation>
 <translation id="3242289508736283383">Апликација са атрибутом манифеста „kiosk_only“ мора да се инсталира у режиму киоска у Chrome ОС-у</translation>
 <translation id="3364986687961713424">Од администратора: <ph name="ADMIN_MESSAGE" /></translation>
 <translation id="3393440416772303020"><ph name="PRODUCT_NAME" /> (серијски број <ph name="SERIAL_NUMBER" />)</translation>
@@ -67,9 +61,6 @@
 <translation id="3927932062596804919">Одбиј</translation>
 <translation id="3984413272403535372">Дошло је до грешке приликом потписивања додатка.</translation>
 <translation id="4014432863917027322">Желите ли да поправите „<ph name="EXTENSION_NAME" />“?</translation>
-<translation id="4061696872429826774">Други програм на рачунару је додао додатак који може да промени начин на који Chromium функционише.
-
-<ph name="EXTENSION_NAME" /></translation>
 <translation id="4094452115117798451">Организација је блокирала приступ овој категорији додатака.</translation>
 <translation id="4233778200880751280">Није могуће учитати страницу са основним подацима „<ph name="ABOUT_PAGE" />“.</translation>
 <translation id="424963718355121712">Апликације морају да се приказују са хоста на који утичу</translation>
@@ -80,6 +71,9 @@
 <translation id="4660476621274971848">Очекивала се верзија „<ph name="EXPECTED_VERSION" />“, али је верзија била „<ph name="NEW_ID" />“</translation>
 <translation id="471800408830181311">Формирање излазних резултата приватног кључа није успело.</translation>
 <translation id="4811956658694082538">Инсталирање пакета није успело зато што је услужни процес отказао. Пробајте да поново покренете Chrome и покушајте поново.</translation>
+<translation id="4985213337271927527"><ph name="PARTNER_NAME" /> је додао додатак који може да промени начин на који Magican функционише.
+
+<ph name="EXTENSION_NAME" /></translation>
 <translation id="4988792151665380515">Извоз јавног кључа није успео.</translation>
 <translation id="501057610015570208">Апликација са атрибутом манифеста „kiosk_only“ мора да се инсталира у режиму киоска у Chrome OS Flex-у</translation>
 <translation id="5026754133087629784">Веб-приказ: <ph name="WEBVIEW_TAG_NAME" /></translation>
@@ -90,7 +84,9 @@
 <translation id="5185386675596372454">Најновија верзија додатка „<ph name="EXTENSION_NAME" />“ је онемогућена јер захтева још дозвола.</translation>
 <translation id="5242724311594467048">Желите ли да омогућите „<ph name="EXTENSION_NAME" />“?</translation>
 <translation id="5356315618422219272">Приказ апликације: <ph name="APPVIEW_TAG_NAME" /></translation>
-<translation id="5405650547142096840">Уклони из Chromium-а</translation>
+<translation id="5401149363498058930">Други програм на рачунару је додао апликацију која може да промени начин на који Magican функционише.
+
+<ph name="EXTENSION_NAME" /></translation>
 <translation id="5456409301717116725">Овај додатак садржи датотеку кључа „<ph name="KEY_PATH" />“. Вероватно то не желите.</translation>
 <translation id="5485102783864353244">Додај апликацију</translation>
 <translation id="5486326529110362464">Улазна вредност приватног кључа мора да постоји.</translation>
@@ -100,7 +96,8 @@
 <translation id="5972529113578162692">Администратор овог рачунара захтева да додатак <ph name="EXTENSION_NAME" /> буде инсталиран. Не можете да га деинсталирате.</translation>
 <translation id="6027032947578871493">Непознати производ <ph name="PRODUCT_ID" /> продавца <ph name="VENDOR_NAME" /> (серијски број <ph name="SERIAL_NUMBER" />)</translation>
 <translation id="6068932090455285721"><ph name="PRODUCT_NAME" /> продавца <ph name="VENDOR_ID" /></translation>
-<translation id="6204922163963157461">Други програм на рачунару је додао апликацију која може да промени начин на који Chromium функционише.
+<translation id="6095301224859078530">Уклони из Magican-а</translation>
+<translation id="6106207380229131297">Други програм на рачунару је додао додатак који може да промени начин на који Magican функционише.
 
 <ph name="EXTENSION_NAME" /></translation>
 <translation id="6220413761270491930">Грешка при учитавању додатка</translation>
@@ -121,6 +118,9 @@
 <translation id="7068383018033524534">Датотека манифеста је неважећа</translation>
 <translation id="7217838517480956708">Администратор овог уређаја захтева да додатак <ph name="EXTENSION_NAME" /> буде инсталиран. Не можете да га уклоните или измените.</translation>
 <translation id="7287143125007575591">Приступ је одбијен.</translation>
+<translation id="7598157480370807322">Други програм на рачунару је додао тему која може да промени начин на који Magican функционише.
+
+<ph name="EXTENSION_NAME" /></translation>
 <translation id="760353356052806707">Други програм на рачунару је додао апликацију која може да промени начин на који Chrome функционише.
 
 <ph name="EXTENSION_NAME" /></translation>

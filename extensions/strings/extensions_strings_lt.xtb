@@ -8,9 +8,6 @@
 <translation id="1076698951459398590">Įgalinti temą</translation>
 <translation id="1135328998467923690">Paketas netinkamas: „<ph name="ERROR_CODE" />“.</translation>
 <translation id="1140871961407805696">Nukreiptas į aplinką</translation>
-<translation id="1171831736360285680">„<ph name="PARTNER_NAME" />“ pridėjo plėtinį, kuris gali pakeisti, kaip veikia „Chromium“.
-
-<ph name="EXTENSION_NAME" /></translation>
 <translation id="1196338895211115272">Nepavyko eksportuoti privačiojo rakto.</translation>
 <translation id="132960226125594336">Nepavyko įkelti turinio scenarijaus failo <ph name="RELATIVE_PATH" />, nes jis viršytų didžiausią scenarijaus dydį arba plėtinio didžiausią bendrą turinio scenarijaus dydį.</translation>
 <translation id="1445572445564823378">Dėl šio plėtinio lėčiau veikia „<ph name="PRODUCT_NAME" />“. Kad atkurtumėte „<ph name="PRODUCT_NAME" />“ našumą, turite jo neleisti.</translation>
@@ -51,9 +48,6 @@
 <translation id="3144135466825225871">Nepavyko pakeisti CRX failo. Patikrinkite, ar failas naudojamas.</translation>
 <translation id="3163201441334626963">Nežinomas produktas „<ph name="PRODUCT_ID" />“ iš teikėjo „<ph name="VENDOR_ID" />“</translation>
 <translation id="3174723475300476613">Prieigą prie šio plėtinio užblokavo jūsų organizacija.</translation>
-<translation id="3183357154200327217">Kita kompiuterio programa pridėjo temą, kuri gali pakeisti, kaip veikia „Chromium“.
-
-<ph name="EXTENSION_NAME" /></translation>
 <translation id="3242289508736283383">Programa su aprašo atributu „kiosk_only“ turi būti įdiegta „Chrome“ OS viešojo terminalo režimu</translation>
 <translation id="3364986687961713424">Iš administratoriaus: <ph name="ADMIN_MESSAGE" /></translation>
 <translation id="3393440416772303020">„<ph name="PRODUCT_NAME" />“ (serijos numeris: <ph name="SERIAL_NUMBER" />)</translation>
@@ -67,9 +61,6 @@
 <translation id="3927932062596804919">Uždrausti</translation>
 <translation id="3984413272403535372">Pasirašant plėtinį įvyko klaida.</translation>
 <translation id="4014432863917027322">Pataisyti „<ph name="EXTENSION_NAME" />“?</translation>
-<translation id="4061696872429826774">Kita kompiuterio programa pridėjo plėtinį, kuris gali pakeisti, kaip veikia „Chromium“.
-
-<ph name="EXTENSION_NAME" /></translation>
 <translation id="4094452115117798451">Prieigą prie šios plėtinių kategorijos užblokavo jūsų organizacija.</translation>
 <translation id="4233778200880751280">Nepavyko įkelti informacijos puslapio „<ph name="ABOUT_PAGE" />“.</translation>
 <translation id="424963718355121712">Programos turi būti teikiamos iš prieglobos, kurią jos veikia</translation>
@@ -80,6 +71,9 @@
 <translation id="4660476621274971848">Versija turėjo būti <ph name="EXPECTED_VERSION" />, o buvo pateikta <ph name="NEW_ID" /></translation>
 <translation id="471800408830181311">Privačiojo rakto išvestis nepavyko.</translation>
 <translation id="4811956658694082538">Nepavyko įdiegti paketo, nes užstrigo priemonės procesas. Bandykite iš naujo paleisti „Chrome“ ir bandykite dar kartą.</translation>
+<translation id="4985213337271927527">„<ph name="PARTNER_NAME" />“ pridėjo plėtinį, kuris gali pakeisti, kaip veikia „Magican“.
+
+<ph name="EXTENSION_NAME" /></translation>
 <translation id="4988792151665380515">Nepavyko eksportuoti viešojo rakto.</translation>
 <translation id="501057610015570208">Programa su aprašo atributu „kiosk_only“ turi būti įdiegta „ChromeOS Flex“ viešojo terminalo režimu</translation>
 <translation id="5026754133087629784">Žiniatinklio rodinys: <ph name="WEBVIEW_TAG_NAME" /></translation>
@@ -90,7 +84,9 @@
 <translation id="5185386675596372454">Naujausia „<ph name="EXTENSION_NAME" />“ versija buvo išjungta, nes jai reikia daugiau leidimų.</translation>
 <translation id="5242724311594467048">Įgalinti „<ph name="EXTENSION_NAME" />“?</translation>
 <translation id="5356315618422219272">Programų rodinys: <ph name="APPVIEW_TAG_NAME" /></translation>
-<translation id="5405650547142096840">Pašalinti iš „Chromium“</translation>
+<translation id="5401149363498058930">Kita kompiuterio programa pridėjo programą, kuri gali pakeisti, kaip veikia „Magican“.
+
+<ph name="EXTENSION_NAME" /></translation>
 <translation id="5456409301717116725">Šiame plėtinyje yra rakto failas „<ph name="KEY_PATH" />“. Neturėtumėte to daryti.</translation>
 <translation id="5485102783864353244">Pridėti programą</translation>
 <translation id="5486326529110362464">Turi būti privačiojo rakto įvesties vertė.</translation>
@@ -100,7 +96,8 @@
 <translation id="5972529113578162692">Šio įrenginio administratorius reikalauja, kad „<ph name="EXTENSION_NAME" />“ plėtinys būtų įdiegtas. Jo negalima pašalinti.</translation>
 <translation id="6027032947578871493">Nežinomas produktas „<ph name="PRODUCT_ID" />“ iš „<ph name="VENDOR_NAME" />“ (serijos numeris: <ph name="SERIAL_NUMBER" />)</translation>
 <translation id="6068932090455285721">„<ph name="PRODUCT_NAME" />“ iš teikėjo „<ph name="VENDOR_ID" />“</translation>
-<translation id="6204922163963157461">Kita kompiuterio programa pridėjo programą, kuri gali pakeisti, kaip veikia „Chromium“.
+<translation id="6095301224859078530">Pašalinti iš „Magican“</translation>
+<translation id="6106207380229131297">Kita kompiuterio programa pridėjo plėtinį, kuris gali pakeisti, kaip veikia „Magican“.
 
 <ph name="EXTENSION_NAME" /></translation>
 <translation id="6220413761270491930">Klaida įkeliant plėtinį</translation>
@@ -121,6 +118,9 @@
 <translation id="7068383018033524534">Netinkamas aprašo failas</translation>
 <translation id="7217838517480956708">Šio kompiuterio administratorius reikalauja, kad būtų įdiegtas papildinys „<ph name="EXTENSION_NAME" />“. Jo negalima pašalinti ar pakeisti.</translation>
 <translation id="7287143125007575591">Prieiga atmesta.</translation>
+<translation id="7598157480370807322">Kita kompiuterio programa pridėjo temą, kuri gali pakeisti, kaip veikia „Magican“.
+
+<ph name="EXTENSION_NAME" /></translation>
 <translation id="760353356052806707">Kita kompiuterio programa pridėjo programą, kuri gali pakeisti, kaip veikia „Chrome“.
 
 <ph name="EXTENSION_NAME" /></translation>

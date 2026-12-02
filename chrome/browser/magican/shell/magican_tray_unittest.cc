@@ -204,6 +204,7 @@ TEST(MagicanTrayTest, PendingApprovalTitle) {
 }
 
 TEST(MagicanTrayTest, TrayToolTip) {
+  // Strings come from generated_resources.grd; the unit test suite loads it.
   EXPECT_EQ(u"Magican", TrayToolTip(0));
   EXPECT_EQ(u"Magican", TrayToolTip(-1));
   EXPECT_EQ(u"Magican: 1 pending approval", TrayToolTip(1));

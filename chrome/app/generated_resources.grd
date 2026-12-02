@@ -652,6 +652,24 @@ are declared in tools/grit/grit_args.gni.
         <message name="IDS_MAGICAN_OMNIBOX_GO" desc="The Go mode in the Magican address bar for browsing and searching.">
           Go
         </message>
+        <message name="IDS_MAGICAN_TRAY_RESTART" desc="Menu-bar menu item that restarts the browser. Magican is the product name.">
+          Restart Magican
+        </message>
+        <message name="IDS_MAGICAN_TRAY_QUIT" desc="Menu-bar menu item that quits the browser. Magican is the product name.">
+          Quit Magican
+        </message>
+        <message name="IDS_MAGICAN_TRAY_TOOLTIP" desc="Tooltip of the Magican menu-bar icon when nothing is pending. Magican is the product name.">
+          Magican
+        </message>
+        <message name="IDS_MAGICAN_TRAY_TOOLTIP_PENDING_ONE" desc="Tooltip of the menu-bar icon with one pending approval.">
+          Magican: 1 pending approval
+        </message>
+        <message name="IDS_MAGICAN_TRAY_TOOLTIP_PENDING_MANY" desc="Tooltip of the menu-bar icon with several pending approvals. The count may be shown as 999+.">
+          Magican: <ph name="COUNT">$1<ex>7</ex></ph> pending approvals
+        </message>
+        <message name="IDS_MAGICAN_ATTENTION_WINDOW_TITLE" desc="Title of the window that asks the user to take over an automation step.">
+          Magican — Needs You
+        </message>
         <message name="IDS_MAGICAN_OMNIBOX_DO" desc="The Do mode in the Magican address bar for sending a task to Magician.">
           Do
         </message>

@@ -13,12 +13,13 @@
 #include "base/notreached.h"
 #include "base/strings/strcat.h"
 #include "base/strings/string_number_conversions.h"
+#include "chrome/grit/generated_resources.h"
+#include "ui/base/l10n/l10n_util.h"
 
 namespace magican::shell {
 
 namespace {
 
-constexpr char16_t kToolTip[] = u"Magican";
 
 }  // namespace
 
@@ -165,11 +166,13 @@ std::u16string PendingApprovalTitle(int count) {
 
 std::u16string TrayToolTip(int count) {
   if (count <= 0) {
-    return kToolTip;
+    return l10n_util::GetStringUTF16(IDS_MAGICAN_TRAY_TOOLTIP);
   }
-  return base::StrCat(
-      {kToolTip, u": ", PendingApprovalTitle(count),
-       count == 1 ? u" pending approval" : u" pending approvals"});
+  if (count == 1) {
+    return l10n_util::GetStringUTF16(IDS_MAGICAN_TRAY_TOOLTIP_PENDING_ONE);
+  }
+  return l10n_util::GetStringFUTF16(IDS_MAGICAN_TRAY_TOOLTIP_PENDING_MANY,
+                                    PendingApprovalTitle(count));
 }
 
 }  // namespace magican::shell
