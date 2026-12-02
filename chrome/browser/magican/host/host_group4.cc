@@ -25,13 +25,13 @@
 #include "base/values.h"
 #include "chrome/browser/magican/apps_owner/owner_store.h"
 #include "chrome/browser/magican/host/host_route_process.h"
+#include "chrome/browser/magican/os/browser_accessibility_control_mac.h"
 
 namespace magican::host {
 namespace {
 
 constexpr std::string_view kAxPrefix = "/host/ax/";
 constexpr char kDriverName[] = "cua-driver";
-constexpr char kDriverApp[] = "/Applications/CuaDriver.app";
 constexpr char kBundledDriver[] =
     "/Applications/CuaDriver.app/Contents/MacOS/cua-driver";
 // Keep queue wait + startup + CLI below the gateway's 130-second response
@@ -125,9 +125,12 @@ bool DriverRunning(const base::FilePath& binary,
                    base::TimeDelta timeout,
                    int wake_fd,
                    base::TimeTicks deadline) {
-  base::CommandLine command(binary);
-  command.AppendArg("status");
-  const auto result = RunHostCommand(command, timeout, wake_fd);
+  const auto probe = os::BrowserAccessibilityControl().DriverProbeCommand(
+      binary, os::DriverProbe::kStatus, timeout);
+  if (!probe) {
+    return false;
+  }
+  const auto result = RunHostCommand(probe->argv, probe->timeout, wake_fd);
   return result && result->exit_code == 0;
 }
 
@@ -139,19 +142,12 @@ bool EnsureDriverRunning(const base::FilePath& binary,
   }
   // Use Launch Services so the installed app keeps its own TCC identity.
   // A custom configured binary can also connect to an already-running daemon.
-  const base::FilePath app(kDriverApp);
-  if (!base::DirectoryExists(app)) {
+  const auto launch = os::BrowserAccessibilityControl().SharedDriverCommand();
+  if (!launch) {
     return false;
   }
-  base::CommandLine launch(base::FilePath("/usr/bin/open"));
-  launch.AppendArg("-n");
-  launch.AppendArg("-g");
-  launch.AppendArg("-a");
-  launch.AppendArgPath(app);
-  launch.AppendArg("--args");
-  launch.AppendArg("serve");
   const auto started =
-      RunAxCommand(launch, base::Seconds(10), wake_fd, deadline);
+      RunAxCommand(launch->argv, launch->timeout, wake_fd, deadline);
   if (!started || started->exit_code != 0) {
     return false;
   }

@@ -30,7 +30,16 @@ OsResult<Command> AccessibilityControl::SharedDriverCommand() const {
 }
 
 OsResult<Command> AccessibilityControl::EmbeddedDriverCommand(
+    const base::FilePath&,
+    const base::FilePath&,
     const base::FilePath&) const {
+  return base::unexpected(OsFailure{OsError::kUnsupported, {}});
+}
+
+OsResult<Command> AccessibilityControl::DriverProbeCommand(
+    const base::FilePath&,
+    DriverProbe,
+    base::TimeDelta) const {
   return base::unexpected(OsFailure{OsError::kUnsupported, {}});
 }
 

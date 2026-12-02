@@ -5,7 +5,6 @@
 #include "chrome/browser/magican/credential/credential_mac.h"
 
 #import <AVFoundation/AVFoundation.h>
-#import <ApplicationServices/ApplicationServices.h>
 #import <CoreGraphics/CoreGraphics.h>
 #import <Foundation/Foundation.h>
 #import <LocalAuthentication/LocalAuthentication.h>
@@ -31,6 +30,7 @@
 #include "base/synchronization/waitable_event.h"
 #include "base/time/time.h"
 #include "chrome/browser/magican/credential/credential_policy.h"
+#include "chrome/browser/magican/os/browser_accessibility_control_mac.h"
 #include "chrome/browser/magican/os/credential_store.h"
 #include "chrome/browser/magican/os/credential_store_mutation.h"
 #include "chrome/browser/magican/os/permission_status.h"
@@ -393,8 +393,7 @@ class MacPermissionStatus final : public os::PermissionStatus {
       case PermissionKind::kMicrophone:
         return MicrophoneGrant();
       case PermissionKind::kAccessibility:
-        return AXIsProcessTrusted() ? PermissionGrant::kGranted
-                                    : PermissionGrant::kMissing;
+        return os::BrowserAccessibilityControl().ReadTrust();
       case PermissionKind::kScreenRecording:
         return CGPreflightScreenCaptureAccess() ? PermissionGrant::kGranted
                                                 : PermissionGrant::kMissing;

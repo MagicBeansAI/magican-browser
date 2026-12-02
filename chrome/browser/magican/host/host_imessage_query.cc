@@ -19,6 +19,7 @@
 #include "base/functional/callback_helpers.h"
 #include "base/json/json_reader.h"
 #include "base/json/json_writer.h"
+#include "base/no_destructor.h"
 #include "base/posix/eintr_wrapper.h"
 #include "base/strings/strcat.h"
 #include "base/strings/string_number_conversions.h"
@@ -26,6 +27,7 @@
 #include "base/strings/utf_string_conversions.h"
 #include "base/time/time.h"
 #include "base/values.h"
+#include "chrome/browser/magican/credential/credential_mac.h"
 
 namespace magican::host {
 namespace {
@@ -130,7 +132,13 @@ std::string EncodeColumn(sqlite3_stmt* statement, int i) {
   }
 }
 
-RouteReply ReadRows(sqlite3* db, const std::string& sql, QueryBudget& budget) {
+base::unexpected<os::OsFailure> QueryError(std::string_view message) {
+  return base::unexpected(os::OsFailure{os::OsError::kFailed, message});
+}
+
+os::OsResult<std::string> ReadRows(sqlite3* db,
+                                   const std::string& sql,
+                                   QueryBudget& budget) {
   sqlite3_stmt* raw = nullptr;
   const char* tail = nullptr;
   const auto prepared = sqlite3_prepare_v3(db, sql.c_str(), -1,
@@ -140,11 +148,11 @@ RouteReply ReadRows(sqlite3* db, const std::string& sql, QueryBudget& budget) {
   if (prepared != SQLITE_OK || !statement ||
       !base::TrimWhitespaceASCII(tail ? tail : "", base::TRIM_ALL).empty() ||
       sqlite3_bind_parameter_count(raw) || !sqlite3_stmt_readonly(raw)) {
-    return Error("Messages query must be a single read-only statement");
+    return QueryError("Messages query must be a single read-only statement");
   }
   const int columns = sqlite3_column_count(raw);
   if (columns <= 0) {
-    return Error("Messages queries must return read-only rows");
+    return QueryError("Messages queries must return read-only rows");
   }
   base::ListValue names;
   for (int i = 0; i < columns; ++i) {
@@ -153,7 +161,7 @@ RouteReply ReadRows(sqlite3* db, const std::string& sql, QueryBudget& budget) {
   }
   auto encoded_names = base::WriteJson(names);
   if (!encoded_names) {
-    return Error("Cannot encode Messages column names");
+    return QueryError("Cannot encode Messages column names");
   }
   std::string response =
       base::StrCat({R"({"columns":)", *encoded_names, R"(,"rows":[)"});
@@ -161,13 +169,13 @@ RouteReply ReadRows(sqlite3* db, const std::string& sql, QueryBudget& budget) {
   int step;
   while ((step = sqlite3_step(raw)) == SQLITE_ROW) {
     if (rows == kMaxRows || budget.Expired()) {
-      return Error("Messages query exceeded its row or time limit");
+      return QueryError("Messages query exceeded its row or time limit");
     }
     response.append(rows++ == 0 ? "[" : ",[");
     for (int i = 0; i < columns; ++i) {
       std::string value = EncodeColumn(raw, i);
       if (response.size() + value.size() + 5 > kMaxResultBytes) {
-        return Error("Messages result exceeds 2 MiB");
+        return QueryError("Messages result exceeds 2 MiB");
       }
       if (i != 0) {
         response.push_back(',');
@@ -177,13 +185,105 @@ RouteReply ReadRows(sqlite3* db, const std::string& sql, QueryBudget& budget) {
     response.push_back(']');
   }
   if (step != SQLITE_DONE || budget.Expired()) {
-    return Error("Messages query stopped or exceeded its deadline");
+    return QueryError("Messages query stopped or exceeded its deadline");
   }
   response.append("]}");
-  return RouteReply{.body = std::move(response)};
+  return response;
+}
+
+class MacMessagesData final : public os::LocalData {
+ public:
+  os::OsAvailability Availability() const override {
+    return os::OsAvailability::kSupported;
+  }
+
+  os::OsResult<os::PermissionGrant> MessagesAccess() const override {
+    const std::string access = credential::ReadMacFullDiskAccess();
+    if (access == "granted") {
+      return os::PermissionGrant::kGranted;
+    }
+    if (access == "missing") {
+      return os::PermissionGrant::kMissing;
+    }
+    return os::PermissionGrant::kUnknown;
+  }
+
+  os::OsResult<std::string> QueryMessages(std::string_view sql,
+                                          base::TimeDelta timeout,
+                                          int wake_fd) const override;
+};
+
+os::OsResult<std::string> MacMessagesData::QueryMessages(
+    std::string_view sql,
+    base::TimeDelta timeout,
+    int wake_fd) const {
+  static std::atomic<int> active{0};
+  const int count = active.fetch_add(1, std::memory_order_relaxed);
+  base::ScopedClosureRunner release(
+      base::BindOnce([] { active.fetch_sub(1, std::memory_order_relaxed); }));
+  if (count >= 2) {
+    return QueryError("Messages query capacity exhausted");
+  }
+
+  const auto home = base::GetHomeDir();
+  if (!home.IsAbsolute()) {
+    return QueryError("Host home directory unavailable");
+  }
+  QueryBudget budget{base::TimeTicks::Now() + timeout, wake_fd};
+  if (budget.Expired()) {
+    return QueryError("Messages query stopped or exceeded its deadline");
+  }
+  // Only this explicitly admitted query reaches the fixed data file.
+  const auto path = home.AppendASCII("Library/Messages/chat.db");
+  sqlite3* raw = nullptr;
+  const int opened = sqlite3_open_v2(
+      path.value().c_str(), &raw,
+      SQLITE_OPEN_READONLY | SQLITE_OPEN_NOMUTEX | SQLITE_OPEN_NOFOLLOW,
+      nullptr);
+  std::unique_ptr<sqlite3, decltype(&sqlite3_close)> db(raw, &sqlite3_close);
+  if (opened != SQLITE_OK) {
+    return QueryError(
+        "Cannot read the host Messages database; grant Full Disk "
+        "Access to Magican and ensure Messages is configured");
+  }
+  if (sqlite3_db_config(raw, SQLITE_DBCONFIG_TRUSTED_SCHEMA, 0, nullptr) !=
+          SQLITE_OK ||
+      sqlite3_db_config(raw, SQLITE_DBCONFIG_DEFENSIVE, 1, nullptr) !=
+          SQLITE_OK ||
+      sqlite3_busy_handler(
+          raw,
+          [](void* opaque, int) {
+            return static_cast<QueryBudget*>(opaque)->WaitForLock() ? 1 : 0;
+          },
+          &budget) != SQLITE_OK) {
+    return QueryError("Cannot configure the read-only Messages connection");
+  }
+  sqlite3_progress_handler(
+      raw, 1000,
+      [](void* opaque) {
+        return static_cast<QueryBudget*>(opaque)->Expired() ? 1 : 0;
+      },
+      &budget);
+  if (sqlite3_exec(raw, "PRAGMA query_only=ON; PRAGMA temp_store=MEMORY;",
+                   nullptr, nullptr, nullptr) != SQLITE_OK ||
+      sqlite3_set_authorizer(raw, &Authorize, nullptr) != SQLITE_OK) {
+    return QueryError("Cannot enable read-only Messages queries");
+  }
+  sqlite3_limit(raw, SQLITE_LIMIT_LENGTH, 256 * 1024);
+  sqlite3_limit(raw, SQLITE_LIMIT_SQL_LENGTH, kMaxSqlBytes);
+  sqlite3_limit(raw, SQLITE_LIMIT_COLUMN, 128);
+  sqlite3_limit(raw, SQLITE_LIMIT_ATTACHED, 0);
+  sqlite3_limit(raw, SQLITE_LIMIT_WORKER_THREADS, 0);
+  sqlite3_limit(raw, SQLITE_LIMIT_COMPOUND_SELECT, 32);
+  return ReadRows(raw, std::string(sql), budget);
 }
 
 }  // namespace
+
+const os::LocalData& BrowserMessagesData() {
+  static const base::NoDestructor<MacMessagesData> messages;
+  return *messages;
+}
 
 RouteReply RunMessagesQuery(std::string_view body, int wake_fd) {
   const auto request = base::JSONReader::ReadDict(body, base::JSON_PARSE_RFC);
@@ -198,67 +298,10 @@ RouteReply RunMessagesQuery(std::string_view body, int wake_fd) {
     return Error("Invalid Messages query options");
   }
 
-  static std::atomic<int> active{0};
-  const int count = active.fetch_add(1, std::memory_order_relaxed);
-  base::ScopedClosureRunner release(
-      base::BindOnce([] { active.fetch_sub(1, std::memory_order_relaxed); }));
-  if (count >= 2) {
-    return Error("Messages query capacity exhausted");
-  }
-
-  const auto home = base::GetHomeDir();
-  if (!home.IsAbsolute()) {
-    return Error("Host home directory unavailable");
-  }
-  const int timeout_ms = std::clamp(seconds.value_or(10), 1, 30) * 1000;
-  QueryBudget budget{base::TimeTicks::Now() + base::Milliseconds(timeout_ms),
-                     wake_fd};
-  if (budget.Expired()) {
-    return Error("Messages query stopped or exceeded its deadline");
-  }
-  // Only this explicitly admitted query reaches the fixed data file.
-  const auto path = home.AppendASCII("Library/Messages/chat.db");
-  sqlite3* raw = nullptr;
-  const int opened = sqlite3_open_v2(
-      path.value().c_str(), &raw,
-      SQLITE_OPEN_READONLY | SQLITE_OPEN_NOMUTEX | SQLITE_OPEN_NOFOLLOW,
-      nullptr);
-  std::unique_ptr<sqlite3, decltype(&sqlite3_close)> db(raw, &sqlite3_close);
-  if (opened != SQLITE_OK) {
-    return Error(
-        "Cannot read the host Messages database; grant Full Disk "
-        "Access to Magican and ensure Messages is configured");
-  }
-  if (sqlite3_db_config(raw, SQLITE_DBCONFIG_TRUSTED_SCHEMA, 0, nullptr) !=
-          SQLITE_OK ||
-      sqlite3_db_config(raw, SQLITE_DBCONFIG_DEFENSIVE, 1, nullptr) !=
-          SQLITE_OK ||
-      sqlite3_busy_handler(
-          raw,
-          [](void* opaque, int) {
-            return static_cast<QueryBudget*>(opaque)->WaitForLock() ? 1 : 0;
-          },
-          &budget) != SQLITE_OK) {
-    return Error("Cannot configure the read-only Messages connection");
-  }
-  sqlite3_progress_handler(
-      raw, 1000,
-      [](void* opaque) {
-        return static_cast<QueryBudget*>(opaque)->Expired() ? 1 : 0;
-      },
-      &budget);
-  if (sqlite3_exec(raw, "PRAGMA query_only=ON; PRAGMA temp_store=MEMORY;",
-                   nullptr, nullptr, nullptr) != SQLITE_OK ||
-      sqlite3_set_authorizer(raw, &Authorize, nullptr) != SQLITE_OK) {
-    return Error("Cannot enable read-only Messages queries");
-  }
-  sqlite3_limit(raw, SQLITE_LIMIT_LENGTH, 256 * 1024);
-  sqlite3_limit(raw, SQLITE_LIMIT_SQL_LENGTH, kMaxSqlBytes);
-  sqlite3_limit(raw, SQLITE_LIMIT_COLUMN, 128);
-  sqlite3_limit(raw, SQLITE_LIMIT_ATTACHED, 0);
-  sqlite3_limit(raw, SQLITE_LIMIT_WORKER_THREADS, 0);
-  sqlite3_limit(raw, SQLITE_LIMIT_COMPOUND_SELECT, 32);
-  return ReadRows(raw, *sql, budget);
+  const auto timeout = base::Seconds(std::clamp(seconds.value_or(10), 1, 30));
+  auto result = BrowserMessagesData().QueryMessages(*sql, timeout, wake_fd);
+  return result ? RouteReply{.body = std::move(*result)}
+                : Error(result.error().detail);
 }
 
 }  // namespace magican::host

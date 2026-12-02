@@ -18,7 +18,6 @@
 #include <utility>
 
 #include "base/apple/foundation_util.h"
-#include "base/command_line.h"
 #include "base/containers/span.h"
 #include "base/files/file_util.h"
 #include "base/posix/eintr_wrapper.h"
@@ -26,6 +25,7 @@
 #include "base/process/launch.h"
 #include "base/threading/scoped_blocking_call.h"
 #include "chrome/browser/magican/apps_owner/cua_artifact.h"
+#include "chrome/browser/magican/os/browser_accessibility_control_mac.h"
 
 namespace magican::apps_owner {
 namespace {
@@ -33,8 +33,6 @@ namespace {
 constexpr char kPrivateRun[] = "cua-run";
 constexpr char kSocket[] = "d.sock";
 constexpr char kPidFile[] = "d.pid";
-constexpr char kHostBundle[] = "ai.magicbeans.magican";
-constexpr auto kMaxStartup = base::Seconds(8);
 constexpr auto kReadyInterval = base::Milliseconds(150);
 
 using base::apple::ScopedCFTypeRef;
@@ -233,8 +231,14 @@ PrivateCuaDaemon::Start(const OwnerStore& owner,
     return base::unexpected(StoreError::kUnavailable);
   }
 
+  const auto started_at = base::TimeTicks::Now();
+  const auto command = os::BrowserAccessibilityControl().EmbeddedDriverCommand(
+      pinned->executable, socket_path, pid_file);
+  if (!command) {
+    return base::unexpected(StoreError::kUnavailable);
+  }
   const auto end =
-      std::min(permit_deadline, base::TimeTicks::Now() + kMaxStartup);
+      std::min(permit_deadline, started_at + command->timeout);
   pollfd wake = {wake_fd, POLLIN, 0};
   if (base::TimeTicks::Now() >= end || HANDLE_EINTR(poll(&wake, 1, 0)) != 0) {
     return base::unexpected(StoreError::kUnavailable);
@@ -245,18 +249,6 @@ PrivateCuaDaemon::Start(const OwnerStore& owner,
   if (!discard.is_valid() || !base::CreatePipe(&read_end, &write_end)) {
     return base::unexpected(StoreError::kUnavailable);
   }
-  base::CommandLine command(pinned->executable);
-  for (const char* argument :
-       {"serve", "--embedded", "--no-overlay", "--socket"}) {
-    command.AppendArg(argument);
-  }
-  command.AppendArgPath(socket_path);
-  command.AppendArg("--pid-file");
-  command.AppendArgPath(pid_file);
-  command.AppendArg("--host-bundle-id");
-  command.AppendArg(kHostBundle);
-  command.AppendArg("--permission-mode");
-  command.AppendArg("standard");
   base::LaunchOptions launch;
   launch.clear_environment = true;
   launch.environment = {
@@ -269,7 +261,7 @@ PrivateCuaDaemon::Start(const OwnerStore& owner,
   launch.fds_to_remap = {{read_end.get(), STDIN_FILENO},
                          {discard.get(), STDOUT_FILENO},
                          {discard.get(), STDERR_FILENO}};
-  auto process = base::LaunchProcess(command, launch);
+  auto process = base::LaunchProcess(command->argv, launch);
   if (!process.IsValid()) {
     return base::unexpected(StoreError::kUnavailable);
   }

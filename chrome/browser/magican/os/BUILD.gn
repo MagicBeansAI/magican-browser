@@ -58,3 +58,20 @@ source_set("url_handler") {
     "//url",
   ]
 }
+
+if (is_mac) {
+  source_set("browser_accessibility_control") {
+    visibility = [
+      "//chrome/browser/magican/apps_owner:apps_owner",
+      "//chrome/browser/magican/credential:credential",
+      "//chrome/browser/magican/edge:edge",
+      "//chrome/browser/magican/host:host",
+    ]
+    sources = [
+      "browser_accessibility_control_mac.h",
+      "browser_accessibility_control_mac.mm",
+    ]
+    public_deps = [ ":os" ]
+    frameworks = [ "ApplicationServices.framework" ]
+  }
+}

@@ -11,6 +11,8 @@
 
 namespace magican::os {
 
+enum class DriverProbe { kStatus, kListTools };
+
 class AccessibilityControl {
  public:
   virtual ~AccessibilityControl() = default;
@@ -20,7 +22,12 @@ class AccessibilityControl {
   // distinct process identities. These methods only describe their argv.
   virtual OsResult<Command> SharedDriverCommand() const;
   virtual OsResult<Command> EmbeddedDriverCommand(
-      const base::FilePath& executable) const;
+      const base::FilePath& executable,
+      const base::FilePath& socket,
+      const base::FilePath& pid_file) const;
+  virtual OsResult<Command> DriverProbeCommand(const base::FilePath& executable,
+                                               DriverProbe probe,
+                                               base::TimeDelta timeout) const;
 };
 
 }  // namespace magican::os
