@@ -10,7 +10,6 @@
 #import <Foundation/Foundation.h>
 #import <LocalAuthentication/LocalAuthentication.h>
 #import <Security/Security.h>
-
 #include <dlfcn.h>
 
 #include <atomic>
@@ -24,6 +23,7 @@
 #include "base/apple/foundation_util.h"
 #include "base/compiler_specific.h"
 #include "base/containers/span.h"
+#include "base/notreached.h"
 #include "base/strings/string_util.h"
 #include "base/strings/string_view_util.h"
 #include "base/strings/sys_string_conversions.h"
@@ -31,6 +31,9 @@
 #include "base/synchronization/waitable_event.h"
 #include "base/time/time.h"
 #include "chrome/browser/magican/credential/credential_policy.h"
+#include "chrome/browser/magican/os/credential_store.h"
+#include "chrome/browser/magican/os/credential_store_mutation.h"
+#include "chrome/browser/magican/os/permission_status.h"
 
 namespace magican::credential {
 
@@ -311,17 +314,40 @@ class UrlSessionTransport : public FetchTransport {
   }
 };
 
-std::string MicrophoneWord() {
+os::PermissionGrant MicrophoneGrant() {
   switch ([AVCaptureDevice authorizationStatusForMediaType:AVMediaTypeAudio]) {
     case AVAuthorizationStatusAuthorized:
-      return "granted";
+      return os::PermissionGrant::kGranted;
     case AVAuthorizationStatusDenied:
     case AVAuthorizationStatusRestricted:
-      return "missing";
+      return os::PermissionGrant::kMissing;
     case AVAuthorizationStatusNotDetermined:
     default:
+      return os::PermissionGrant::kUnknown;
+  }
+}
+
+os::PermissionGrant FullDiskGrantForPreflight(int code) {
+  if (code == 0) {
+    return os::PermissionGrant::kGranted;
+  }
+  if (code == 1) {
+    return os::PermissionGrant::kMissing;
+  }
+  return os::PermissionGrant::kUnknown;
+}
+
+std::string PermissionWord(os::OsResult<os::PermissionGrant> grant) {
+  switch (grant.value_or(os::PermissionGrant::kUnknown)) {
+    case os::PermissionGrant::kGranted:
+      return "granted";
+    case os::PermissionGrant::kMissing:
+      return "missing";
+    case os::PermissionGrant::kUnknown:
       return "unknown";
   }
+
+  NOTREACHED();
 }
 
 // Status only. TCCAccessPreflight does not open or stat a path, so it cannot
@@ -330,7 +356,7 @@ std::string MicrophoneWord() {
 // matching the other TCC preflight services. Any other code, including a
 // missing symbol, stays unknown. The call is a dlsym result, so indirect-call
 // CFI would abort here instead of reporting unknown.
-DISABLE_CFI_DLSYM std::string FullDiskWord() {
+DISABLE_CFI_DLSYM os::PermissionGrant FullDiskGrant() {
   using PreflightFn = int (*)(CFStringRef, CFDictionaryRef);
   static const PreflightFn fn = []() -> PreflightFn {
     void* handle = dlopen(
@@ -347,39 +373,64 @@ DISABLE_CFI_DLSYM std::string FullDiskWord() {
     return std::bit_cast<PreflightFn>(symbol);
   }();
   if (!fn) {
-    return "unknown";
+    return os::PermissionGrant::kUnknown;
   }
-  return FullDiskWordForPreflight(
+  return FullDiskGrantForPreflight(
       fn(CFSTR("kTCCServiceSystemPolicyAllFiles"), nullptr));
 }
+
+class MacPermissionStatus final : public os::PermissionStatus {
+ public:
+  os::OsAvailability Availability() const override {
+    return os::OsAvailability::kSupported;
+  }
+
+  os::OsResult<os::PermissionGrant> Read(
+      os::PermissionKind kind) const override {
+    using os::PermissionGrant;
+    using os::PermissionKind;
+    switch (kind) {
+      case PermissionKind::kMicrophone:
+        return MicrophoneGrant();
+      case PermissionKind::kAccessibility:
+        return AXIsProcessTrusted() ? PermissionGrant::kGranted
+                                    : PermissionGrant::kMissing;
+      case PermissionKind::kScreenRecording:
+        return CGPreflightScreenCaptureAccess() ? PermissionGrant::kGranted
+                                                : PermissionGrant::kMissing;
+      case PermissionKind::kFullDiskAccess:
+        return FullDiskGrant();
+      default:
+        return PermissionStatus::Read(kind);
+    }
+  }
+};
 
 class MacTccStatus : public TccStatusSource {
  public:
   TccStatuses Read() override {
-    TccStatuses statuses;
-    statuses.microphone = MicrophoneWord();
-    statuses.accessibility = AXIsProcessTrusted() ? "granted" : "missing";
-    statuses.screen_recording =
-        CGPreflightScreenCaptureAccess() ? "granted" : "missing";
-    statuses.full_disk_access = ReadMacFullDiskAccess();
-    return statuses;
+    const MacPermissionStatus permissions;
+    return TccStatuses{
+        .microphone =
+            PermissionWord(permissions.Read(os::PermissionKind::kMicrophone)),
+        .accessibility = PermissionWord(
+            permissions.Read(os::PermissionKind::kAccessibility)),
+        .screen_recording = PermissionWord(
+            permissions.Read(os::PermissionKind::kScreenRecording)),
+        .full_disk_access = ReadMacFullDiskAccess(),
+    };
   }
 };
 
 }  // namespace
 
 std::string ReadMacFullDiskAccess() {
-  return FullDiskWord();
+  return PermissionWord(
+      MacPermissionStatus().Read(os::PermissionKind::kFullDiskAccess));
 }
 
 std::string FullDiskWordForPreflight(int code) {
-  if (code == 0) {
-    return "granted";
-  }
-  if (code == 1) {
-    return "missing";
-  }
-  return "unknown";
+  return PermissionWord(FullDiskGrantForPreflight(code));
 }
 
 namespace {
@@ -392,21 +443,27 @@ LAContext* AuthenticationContext(bool allow_ui) {
 
 // A quiet read that needs the ACL dialog must not become a silent miss.
 // A prompted read that the user cancels is not success.
-std::string KeychainFailure(OSStatus status, bool allow_ui) {
+constexpr os::OsFailure kKeychainUnavailable{
+    os::OsError::kUnavailable, "The desktop credential store is unavailable"};
+
+os::OsFailure KeychainFailure(OSStatus status, bool allow_ui) {
   const bool needs_user = status == errSecInteractionNotAllowed ||
                           status == errSecAuthFailed ||
                           status == errSecUserCanceled;
   if (!allow_ui && needs_user) {
-    return std::string(kAuthorizationRequired);
+    return os::OsFailure{os::OsError::kAuthorizationRequired,
+                         kAuthorizationRequired};
   }
   if (allow_ui &&
       (status == errSecUserCanceled || status == errSecAuthFailed)) {
-    return std::string("The keychain authorization was cancelled");
+    return os::OsFailure{os::OsError::kPermissionDenied,
+                         "The keychain authorization was cancelled"};
   }
   if (status == errSecInteractionNotAllowed) {
-    return std::string(kAuthorizationRequired);
+    return os::OsFailure{os::OsError::kAuthorizationRequired,
+                         kAuthorizationRequired};
   }
-  return std::string("The desktop credential store is unavailable");
+  return kKeychainUnavailable;
 }
 
 // Per-call UI attributes travel with the query. The process-global
@@ -444,15 +501,12 @@ class ScopedPromptInFlight {
   const bool armed_;
 };
 
-}  // namespace
-
-base::expected<std::optional<std::string>, std::string> CopyGenericPassword(
+os::OsResult<std::optional<std::string>> ReadKeychainItem(
     std::string_view service,
     std::string_view account,
     bool allow_ui) {
   if (!IsNamedKeychainService(service) || account.empty()) {
-    return base::unexpected(
-        std::string("The desktop credential store is unavailable"));
+    return base::unexpected(kKeychainUnavailable);
   }
   @autoreleasepool {
     NSMutableDictionary* query = [@{
@@ -473,7 +527,7 @@ base::expected<std::optional<std::string>, std::string> CopyGenericPassword(
     // A dialog is already up. Do not wait for it and do not copy.
     // Contention is not an ACL refusal.
     if (!allow_ui && PromptIsInFlight()) {
-      return base::unexpected(std::string(kKeychainBusy));
+      return base::unexpected(os::OsFailure{os::OsError::kBusy, kKeychainBusy});
     }
     // The flag is set before the prompting copy and cleared after it.
     // No Security.framework lock is held across that call.
@@ -493,24 +547,58 @@ base::expected<std::optional<std::string>, std::string> CopyGenericPassword(
     NSData* data = CFBridgingRelease(raw);
     const base::span<const uint8_t> bytes = base::apple::NSDataToSpan(data);
     if (bytes.size() > kMaxStoredSecretBytes) {
-      return base::unexpected(
-        std::string("The desktop credential store is unavailable"));
+      return base::unexpected(kKeychainUnavailable);
     }
     return base::ok(std::optional<std::string>(
         std::string(base::as_string_view(base::as_chars(bytes)))));
   }
 }
 
-bool StoreGenericPassword(std::string_view service,
-                          std::string_view account,
-                          std::string_view secret,
-                          bool allow_ui) {
+class MacCredentialStore final : public os::CredentialStore {
+ public:
+  os::OsAvailability Availability() const override {
+    return os::OsAvailability::kSupported;
+  }
+
+  os::OsResult<std::optional<std::string>> Read(
+      std::string_view service,
+      std::string_view account) const override {
+    return ReadKeychainItem(service, account, /*allow_ui=*/false);
+  }
+};
+
+class MacCredentialMutation final : public os::CredentialStoreMutation {
+ public:
+  explicit MacCredentialMutation(bool allow_ui) : allow_ui_(allow_ui) {}
+
+  os::OsAvailability Availability() const override {
+    return os::OsAvailability::kSupported;
+  }
+
+  os::OsResult<std::optional<std::string>> AuthorizeRead(
+      std::string_view service,
+      std::string_view account) override {
+    return ReadKeychainItem(service, account, /*allow_ui=*/true);
+  }
+  os::OsResult<void> Store(std::string_view service,
+                           std::string_view account,
+                           std::string_view secret) override;
+  os::OsResult<void> Delete(std::string_view service,
+                            std::string_view account) override;
+
+ private:
+  const bool allow_ui_;
+};
+
+os::OsResult<void> MacCredentialMutation::Store(std::string_view service,
+                                                std::string_view account,
+                                                std::string_view secret) {
   if (!IsNamedKeychainService(service) || account.empty() ||
       secret.size() > kMaxStoredSecretBytes) {
-    return false;
+    return base::unexpected(kKeychainUnavailable);
   }
   @autoreleasepool {
-    LAContext* context = AuthenticationContext(allow_ui);
+    LAContext* context = AuthenticationContext(allow_ui_);
     NSData* data = [NSData dataWithBytes:secret.data() length:secret.size()];
     NSDictionary* query = @{
       (id)kSecClass : (id)kSecClassGenericPassword,
@@ -533,26 +621,61 @@ bool StoreGenericPassword(std::string_view service,
       status = SecItemUpdate((__bridge CFDictionaryRef)query,
                              (__bridge CFDictionaryRef)update);
     }
-    return status == errSecSuccess;
+    if (status != errSecSuccess) {
+      return base::unexpected(kKeychainUnavailable);
+    }
+    return {};
   }
 }
 
-bool DeleteGenericPassword(std::string_view service,
-                           std::string_view account,
-                           bool allow_ui) {
+os::OsResult<void> MacCredentialMutation::Delete(std::string_view service,
+                                                 std::string_view account) {
   if (!IsNamedKeychainService(service) || account.empty()) {
-    return false;
+    return base::unexpected(kKeychainUnavailable);
   }
   @autoreleasepool {
-    LAContext* context = AuthenticationContext(allow_ui);
+    LAContext* context = AuthenticationContext(allow_ui_);
     NSDictionary* query = @{
       (id)kSecClass : (id)kSecClassGenericPassword,
       (id)kSecAttrService : base::SysUTF8ToNSString(service),
       (id)kSecAttrAccount : base::SysUTF8ToNSString(account),
       (id)kSecUseAuthenticationContext : context,
     };
-    return SecItemDelete((__bridge CFDictionaryRef)query) == errSecSuccess;
+    if (SecItemDelete((__bridge CFDictionaryRef)query) != errSecSuccess) {
+      return base::unexpected(kKeychainUnavailable);
+    }
+    return {};
   }
+}
+
+}  // namespace
+
+base::expected<std::optional<std::string>, std::string> CopyGenericPassword(
+    std::string_view service,
+    std::string_view account,
+    bool allow_ui) {
+  auto result =
+      allow_ui ? MacCredentialMutation(allow_ui).AuthorizeRead(service, account)
+               : MacCredentialStore().Read(service, account);
+  if (!result) {
+    return base::unexpected(std::string(result.error().detail));
+  }
+  return std::move(*result);
+}
+
+bool StoreGenericPassword(std::string_view service,
+                          std::string_view account,
+                          std::string_view secret,
+                          bool allow_ui) {
+  return MacCredentialMutation(allow_ui)
+      .Store(service, account, secret)
+      .has_value();
+}
+
+bool DeleteGenericPassword(std::string_view service,
+                           std::string_view account,
+                           bool allow_ui) {
+  return MacCredentialMutation(allow_ui).Delete(service, account).has_value();
 }
 
 std::unique_ptr<SessionSource> CreateLoginKeychain() {
