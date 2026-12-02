@@ -13,12 +13,17 @@
 #include <map>
 #include <optional>
 #include <string>
+#include <string_view>
 #include <utility>
 #include <vector>
 
 #include "base/containers/span.h"
+#include "base/files/file_path.h"
+#include "base/files/file_util.h"
 #include "base/files/scoped_file.h"
+#include "base/files/scoped_temp_dir.h"
 #include "base/json/json_writer.h"
+#include "base/strings/strcat.h"
 #include "base/time/time.h"
 #include "base/values.h"
 #include "testing/gtest/include/gtest/gtest.h"
@@ -40,9 +45,21 @@ std::vector<ContainerPublish> OnAllInterfaces(
   return publishes;
 }
 
+// A holder lsof listed, with what the kernel would say of it.
+PortHolder Holder(uint32_t pid,
+                  std::string_view executable = "/usr/local/bin/node",
+                  std::optional<std::string> app_name = std::nullopt) {
+  PortHolder holder(pid);
+  holder.executable = base::FilePath(executable);
+  holder.app_name = std::move(app_name);
+  return holder;
+}
+
+constexpr char kDockerBackend[] =
+    "/Applications/Docker.app/Contents/MacOS/com.docker.backend";
+
 TEST(MagicanPortCheck, ArgvIsTauris) {
   EXPECT_EQ(LsofArgs(3002), (Args{"-i", ":3002", "-t", "-sTCP:LISTEN"}));
-  EXPECT_EQ(PsArgs(42), (Args{"-p", "42", "-o", "comm="}));
   EXPECT_EQ(KillArgs(42, /*force=*/false), (Args{"42"}));
   EXPECT_EQ(KillArgs(42, /*force=*/true), (Args{"-9", "42"}));
 }
@@ -60,36 +77,36 @@ TEST(MagicanPortCheck, PublishesSayWhereEachPortIsBound) {
                   .address = PublishAddress::kLoopback}}}));
 }
 
-TEST(MagicanPortCheck, LsofOutputGivesTheFirstPid) {
-  EXPECT_EQ(ParseLsofPid("1234\n5678\n"), 1234u);
-  EXPECT_EQ(ParseLsofPid("  77  \n"), 77u);
-  EXPECT_EQ(ParseLsofPid("99"), 99u);
-  EXPECT_FALSE(ParseLsofPid("").has_value());
-  EXPECT_FALSE(ParseLsofPid("\n1234\n").has_value());
-  EXPECT_FALSE(ParseLsofPid("abc\n").has_value());
-  EXPECT_FALSE(ParseLsofPid("-5\n").has_value());
-  EXPECT_FALSE(ParseLsofPid("4294967296\n").has_value());
+// X3 r3 I6: every listener lsof lists counts, not only the first.
+TEST(MagicanPortCheck, LsofOutputGivesEveryPid) {
+  EXPECT_EQ(ParseLsofPids("1234\n5678\n"), (std::vector<uint32_t>{1234, 5678}));
+  EXPECT_EQ(ParseLsofPids("  77  \n77\n"), (std::vector<uint32_t>{77}));
+  EXPECT_EQ(ParseLsofPids("\n99"), (std::vector<uint32_t>{99}));
+  EXPECT_TRUE(ParseLsofPids("").empty());
+  EXPECT_EQ(ParseLsofPids("abc\n12\n-5\n4294967296\n"),
+            (std::vector<uint32_t>{12}));
 }
 
-TEST(MagicanPortCheck, ProcessNameIsTrimmedAndNonEmpty) {
-  EXPECT_EQ(ParseProcessName("  /usr/bin/node \n"), "/usr/bin/node");
-  EXPECT_FALSE(ParseProcessName(" \n").has_value());
-}
-
-TEST(MagicanPortCheck, OwnHoldersMatchTauri) {
-  EXPECT_TRUE(IsOwnHolder("com.docker.docker-proxy", "magician"));
-  EXPECT_TRUE(IsOwnHolder("/usr/libexec/com.apple.container.x", "magician"));
-  EXPECT_TRUE(IsOwnHolder("magician-relay", "magician"));
-  EXPECT_FALSE(IsOwnHolder("node", "magician"));
-  EXPECT_FALSE(IsOwnHolder(std::nullopt, "magician"));
-}
-
-// Self r1 m1: an empty container name does not match every holder.
-TEST(MagicanPortCheck, EmptyContainerNameMatchesNoHolder) {
-  EXPECT_FALSE(IsOwnHolder("node", ""));
-  EXPECT_FALSE(IsOwnHolder("/Users/me/magician/target/debug/magician", ""));
-  EXPECT_TRUE(IsOwnHolder("com.docker.docker-proxy", ""));
-  EXPECT_TRUE(IsOwnHolder("/usr/libexec/com.apple.container.x", ""));
+// C1 15:30: a runtime's forwarder is known by the kernel's executable
+// path, never by a name a process gives itself or a substring of it.
+TEST(MagicanPortCheck, RuntimeForwardersAreKnownByTheirExecutable) {
+  for (const char* path :
+       {kDockerBackend,
+        "/Applications/Docker.app/Contents/MacOS/com.docker.vpnkit",
+        "/Applications/Docker.app/Contents/Resources/bin/vpnkit-bridge",
+        "/usr/bin/docker-proxy", "/opt/homebrew/Cellar/lima/1.0.0/bin/limactl",
+        "/usr/local/libexec/container/plugins/container-runtime-linux/bin/"
+        "container-runtime-linux",
+        "/usr/local/bin/container-apiserver",
+        "/usr/local/libexec/com.apple.container.helper"}) {
+    EXPECT_TRUE(IsRuntimeForwarder(base::FilePath(path))) << path;
+  }
+  for (const char* path :
+       {"", "/usr/local/bin/node", "/Users/me/bin/magician",
+        "/Users/me/bin/my-docker-proxy", "/Users/me/bin/limactl-wrapper",
+        "/Users/me/docker-proxy/node"}) {
+    EXPECT_FALSE(IsRuntimeForwarder(base::FilePath(path))) << path;
+  }
 }
 
 TEST(MagicanPortCheck, NeverSignalsInitOurselvesOrANonPid) {
@@ -100,34 +117,42 @@ TEST(MagicanPortCheck, NeverSignalsInitOurselvesOrANonPid) {
   EXPECT_TRUE(MayKill(501, 500));
 }
 
-TEST(MagicanPortCheck, CheckReportsBusyPortsWithTheirHolders) {
-  constexpr std::array<uint16_t, 3> kPorts = {3002, 3003, 3004};
+TEST(MagicanPortCheck, CheckReportsBusyPortsWithEveryHolder) {
+  constexpr std::array<uint16_t, 4> kPorts = {3002, 3003, 3004, 3005};
   const PortConflicts conflicts = CheckPortsWith(
-      OnAllInterfaces(kPorts), "magician",
+      OnAllInterfaces(kPorts),
       [](uint16_t port, PublishAddress) { return port == 3004; },
-      [](uint16_t port) -> std::optional<PortHolder> {
+      [](uint16_t port) -> std::vector<PortHolder> {
         if (port == 3002) {
-          return PortHolder(10, std::string("com.docker.backend"));
+          return {Holder(10, kDockerBackend, "Docker")};
         }
-        return std::nullopt;
+        if (port == 3005) {
+          return {Holder(10, kDockerBackend, "Docker"), Holder(11)};
+        }
+        return {};
       });
-  ASSERT_EQ(conflicts.size(), 2u);
+  ASSERT_EQ(conflicts.size(), 3u);
   EXPECT_EQ(conflicts[0].port, 3002);
-  EXPECT_EQ(conflicts[0].pid, 10u);
-  EXPECT_EQ(conflicts[0].process_name, "com.docker.backend");
-  EXPECT_FALSE(conflicts[0].is_own_container);
+  ASSERT_EQ(conflicts[0].holders.size(), 1u);
+  EXPECT_EQ(conflicts[0].holders[0].pid, 10u);
+  EXPECT_EQ(ConflictAppName(conflicts[0]), "Docker");
+  EXPECT_TRUE(conflicts[0].is_own_container);
+  // lsof named nobody: unverified.
   EXPECT_EQ(conflicts[1].port, 3003);
-  EXPECT_FALSE(conflicts[1].pid.has_value());
+  EXPECT_TRUE(conflicts[1].holders.empty());
   EXPECT_FALSE(conflicts[1].is_own_container);
+  EXPECT_FALSE(ConflictAppName(conflicts[1]).has_value());
+  // A forwarder and another process share the port: not the runtime's.
+  EXPECT_EQ(conflicts[2].port, 3005);
+  EXPECT_EQ(conflicts[2].holders.size(), 2u);
+  EXPECT_FALSE(conflicts[2].is_own_container);
 }
 
 TEST(MagicanPortCheck, FreeKillsEachPidOnceAndRechecks) {
   const PortConflicts conflicts = {
-      {3002, 10, "docker-proxy", true},
-      {3003, 10, "docker-proxy", true},
-      {3004, std::nullopt, std::nullopt, false},
-      {3005, 20, "stubborn", false},
-      {3006, 30, "slow", false},
+      {3002, {Holder(10)}}, {3003, {Holder(10)}},
+      {3004, {}},           {3005, {Holder(20)}},
+      {3006, {Holder(30)}}, {3007, {Holder(40), Holder(50)}},
   };
   std::vector<uint32_t> signalled;
   const std::vector<uint16_t> still = FreeConflictsWith(
@@ -137,8 +162,28 @@ TEST(MagicanPortCheck, FreeKillsEachPidOnceAndRechecks) {
         return pid != 20;
       },
       [](uint16_t port, PublishAddress) { return port != 3006; });
-  EXPECT_EQ(signalled, (std::vector<uint32_t>{10, 20, 30}));
+  EXPECT_EQ(signalled, (std::vector<uint32_t>{10, 20, 30, 40, 50}));
   EXPECT_EQ(still, (std::vector<uint16_t>{3004, 3005, 3006}));
+}
+
+// A container runtime's forwarder serves every container of the runtime
+// (Docker Desktop itself, for one), so even the page's click never
+// signals it; its port stays blocked.
+TEST(MagicanPortCheck, FreeNeverSignalsARuntimeForwarder) {
+  const PortConflicts conflicts = {
+      {3002, {Holder(10, kDockerBackend, "Docker")}},
+      {3003, {Holder(10, kDockerBackend, "Docker"), Holder(11)}},
+  };
+  std::vector<uint32_t> signalled;
+  const std::vector<uint16_t> still = FreeConflictsWith(
+      conflicts, [](uint16_t, uint32_t) { return true; },
+      [&signalled](uint32_t pid) {
+        signalled.push_back(pid);
+        return true;
+      },
+      [](uint16_t, PublishAddress) { return true; });
+  EXPECT_EQ(signalled, (std::vector<uint32_t>{11}));
+  EXPECT_EQ(still, (std::vector<uint16_t>{3002, 3003}));
 }
 
 // X3 r1 P1: Check probes each port at its publish's address, and Free
@@ -147,14 +192,12 @@ TEST(MagicanPortCheck, CheckAndFreeProbeEachPortWhereItIsPublished) {
   using Probe = std::pair<uint16_t, PublishAddress>;
   std::vector<Probe> checked;
   const PortConflicts conflicts = CheckPortsWith(
-      ContainerPublishes(3002, 3003), "magician",
+      ContainerPublishes(3002, 3003),
       [&checked](uint16_t port, PublishAddress address) {
         checked.emplace_back(port, address);
         return false;
       },
-      [](uint16_t port) -> std::optional<PortHolder> {
-        return PortHolder(port, std::string("docker-proxy"));
-      });
+      [](uint16_t port) -> std::vector<PortHolder> { return {Holder(port)}; });
   EXPECT_EQ(checked, (std::vector<Probe>{{3002, PublishAddress::kAllInterfaces},
                                          {3003, PublishAddress::kLoopback}}));
   ASSERT_EQ(conflicts.size(), 2u);
@@ -177,9 +220,8 @@ TEST(MagicanPortCheck, CheckAndFreeProbeEachPortWhereItIsPublished) {
 // port. Otherwise the port is only rechecked.
 TEST(MagicanPortCheck, FreeSkipsAPidThatNoLongerHoldsItsPort) {
   const PortConflicts conflicts = {
-      {3002, 10, "gone", false},       {3003, 20, "reused", false},
-      {3004, 30, "still here", false}, {3005, 40, "two ports", false},
-      {3006, 40, "two ports", false},
+      {3002, {Holder(10)}}, {3003, {Holder(20)}}, {3004, {Holder(30)}},
+      {3005, {Holder(40)}}, {3006, {Holder(40)}},
   };
   std::vector<std::pair<uint16_t, uint32_t>> asked;
   std::vector<uint32_t> signalled;
@@ -211,16 +253,25 @@ TEST(MagicanPortCheck, LsofListsEveryPid) {
   EXPECT_FALSE(LsofListsPid("abc\n", 0));
 }
 
-TEST(MagicanPortCheck, ResultJsonIsPortCheckResult) {
-  const PortConflicts conflicts = {{3002, 10, "node", false},
-                                   {3003, std::nullopt, std::nullopt, true}};
+// C1 15:30, X3 r3 I7: what the page sees (the `port-conflict` event and
+// check_ports' answer) holds the port and at most an app name: no pid,
+// process name or path.
+TEST(MagicanPortCheck, ResultJsonIsPortCheckResultWithoutPids) {
+  const PortConflicts conflicts = {
+      {3002, {Holder(10, kDockerBackend, "Docker")}},
+      {3003, {Holder(4242, "/Users/me/secret/project/node")}},
+      {3004, {}}};
   const std::optional<std::string> json =
       base::WriteJson(PortCheckToValue(conflicts));
   EXPECT_EQ(json,
-            "{\"conflicts\":[{\"is_own_container\":false,\"pid\":10,"
-            "\"port\":3002,\"process_name\":\"node\"},"
-            "{\"is_own_container\":true,\"pid\":null,\"port\":3003,"
-            "\"process_name\":null}]}");
+            "{\"conflicts\":[{\"app_name\":\"Docker\",\"is_own_container\":"
+            "true,\"port\":3002},{\"app_name\":null,\"is_own_container\":"
+            "false,\"port\":3003},{\"app_name\":null,\"is_own_container\":"
+            "false,\"port\":3004}]}");
+  ASSERT_TRUE(json.has_value());
+  for (const char* hidden : {"pid", "4242", "process_name", "secret", "/"}) {
+    EXPECT_EQ(json->find(hidden), std::string::npos) << hidden;
+  }
   constexpr std::array<uint16_t, 2> kPorts = {3002, 3003};
   EXPECT_EQ(base::WriteJson(PortsToValue(kPorts)), "[3002,3003]");
 }
@@ -264,16 +315,16 @@ TEST(MagicanPortCheck, FreePortsTakesOnlyAPortList) {
 // D6 = B: only the holders the page's last port check found on the ports
 // it names are freed; their pids never came from the page.
 TEST(MagicanPortCheck, FreePortsKeepsOnlyHoldersFromTheLastCheck) {
-  const PortConflicts last = {{3002, 10, "node", false},
-                              {3003, std::nullopt, std::nullopt, false},
-                              {3004, 30, "python", false}};
+  const PortConflicts last = {
+      {3002, {Holder(10)}}, {3003, {}}, {3004, {Holder(30)}}};
   constexpr std::array<uint16_t, 3> kAsked = {3004, 3003, 4242};
   const PortConflicts chosen = ConflictsForPorts(kAsked, last);
   ASSERT_EQ(chosen.size(), 2u);
   EXPECT_EQ(chosen[0].port, 3003);
-  EXPECT_FALSE(chosen[0].pid.has_value());
+  EXPECT_TRUE(chosen[0].holders.empty());
   EXPECT_EQ(chosen[1].port, 3004);
-  EXPECT_EQ(chosen[1].pid, 30u);
+  ASSERT_EQ(chosen[1].holders.size(), 1u);
+  EXPECT_EQ(chosen[1].holders[0].pid, 30u);
   EXPECT_TRUE(ConflictsForPorts(kAsked, {}).empty());
   constexpr std::array<uint16_t, 0> kNone = {};
   EXPECT_TRUE(ConflictsForPorts(kNone, last).empty());
@@ -289,18 +340,104 @@ TEST(MagicanPortCheck, FreePortsKeepsOnlyHoldersFromTheLastCheck) {
   EXPECT_EQ(still, (std::vector<uint16_t>{3003}));
 }
 
-TEST(MagicanPortCheck, StillBlockedErrorIsTauris) {
-  constexpr std::array<uint16_t, 2> kPorts = {3002, 3003};
-  EXPECT_EQ(StillBlockedError(kPorts),
-            "Port(s) 3002, 3003 still in use after cleanup. Stop the "
-            "conflicting process or change ports in Settings.");
+// C1 15:30: fixed text with the port and at most the holder's app name.
+TEST(MagicanPortCheck, PortInUseErrorIsFixed) {
+  EXPECT_EQ(PortInUseError(3002, std::nullopt),
+            "Port 3002 is already in use by another app");
+  EXPECT_EQ(PortInUseError(65535, std::nullopt),
+            "Port 65535 is already in use by another app");
+  EXPECT_EQ(PortInUseError(3002, "Docker"), "Port 3002 is in use by Docker");
 }
 
-// C1 12:25: one fixed text, with the port and nothing about the holder.
-TEST(MagicanPortCheck, PortInUseErrorIsFixed) {
-  EXPECT_EQ(PortInUseError(3002), "Port 3002 is already in use by another app");
-  EXPECT_EQ(PortInUseError(65535),
-            "Port 65535 is already in use by another app");
+TEST(MagicanPortCheck, AppNamesAreSanitized) {
+  EXPECT_EQ(SanitizeAppName("Docker"), "Docker");
+  EXPECT_EQ(SanitizeAppName("  Visual Studio Code \t"), "Visual Studio Code");
+  // Control, zero-width and bidirectional formatting characters go.
+  EXPECT_EQ(SanitizeAppName("Ev\x01il\nApp\x7f"), "EvilApp");
+  EXPECT_EQ(SanitizeAppName("ab‮dc​"), "abdc");
+  EXPECT_EQ(SanitizeAppName("微信"), "微信");
+  // No path, nothing left, or not UTF-8: no name.
+  EXPECT_FALSE(SanitizeAppName("/Users/me/App").has_value());
+  EXPECT_FALSE(SanitizeAppName("a/b").has_value());
+  EXPECT_FALSE(SanitizeAppName(" ‎ ").has_value());
+  EXPECT_FALSE(SanitizeAppName("").has_value());
+  EXPECT_FALSE(SanitizeAppName("bad\xff").has_value());
+  // At most kMaxAppNameLength UTF-16 units, never half a surrogate pair.
+  const std::string long_name(100, 'x');
+  EXPECT_EQ(SanitizeAppName(long_name), std::string(kMaxAppNameLength, 'x'));
+  // 63 units, then U+1F600 (two units) straddling the cap.
+  const std::string straddle = std::string(63, 'y') + "\U0001F600z";
+  EXPECT_EQ(SanitizeAppName(straddle), std::string(63, 'y'));
+}
+
+// The outermost bundle is the app the user installed (justification in
+// port_check.h).
+TEST(MagicanPortCheck, TheAppIsTheOutermostBundle) {
+  EXPECT_EQ(OutermostAppBundle(base::FilePath(kDockerBackend)),
+            base::FilePath("/Applications/Docker.app"));
+  EXPECT_EQ(OutermostAppBundle(base::FilePath(
+                "/Applications/Code.app/Contents/Frameworks/Code Helper "
+                "(Plugin).app/Contents/MacOS/Code Helper (Plugin)")),
+            base::FilePath("/Applications/Code.app"));
+  EXPECT_EQ(OutermostAppBundle(base::FilePath("/Users/me/Apps/X.APP/x")),
+            base::FilePath("/Users/me/Apps/X.APP"));
+  for (const char* path : {"/usr/local/bin/node", "/Applications/Docker.app",
+                           "relative.app/x", "/Users/me/.app/x", ""}) {
+    EXPECT_TRUE(OutermostAppBundle(base::FilePath(path)).empty()) << path;
+  }
+}
+
+// The name is read in process from the outermost bundle's Info.plist:
+// CFBundleDisplayName, else CFBundleName, else the folder's name.
+TEST(MagicanPortCheck, TheAppNameComesFromTheBundlesInfoPlist) {
+  base::ScopedTempDir temp;
+  ASSERT_TRUE(temp.CreateUniqueTempDir());
+  const auto info_plist = [](std::string_view dict) {
+    return base::StrCat(
+        {"<?xml version=\"1.0\" encoding=\"UTF-8\"?><plist version=\"1.0\">"
+         "<dict>",
+         dict, "</dict></plist>"});
+  };
+  const auto write = [](const base::FilePath& path, std::string_view text) {
+    ASSERT_TRUE(base::CreateDirectory(path.DirName()));
+    ASSERT_TRUE(base::WriteFile(path, text));
+  };
+  // The display name wins, and an inner helper bundle's name is not used.
+  const base::FilePath outer = temp.GetPath().Append("Outer.app");
+  write(outer.Append("Contents").Append("Info.plist"),
+        info_plist("<key>CFBundleName</key><string>Short</string>"
+                   "<key>CFBundleDisplayName</key><string>Outer "
+                   "App</string>"));
+  const base::FilePath helper =
+      outer.Append("Contents").Append("Frameworks").Append("Helper.app");
+  write(helper.Append("Contents").Append("Info.plist"),
+        info_plist("<key>CFBundleName</key><string>Helper</string>"));
+  EXPECT_EQ(AppNameForExecutable(
+                helper.Append("Contents").Append("MacOS").Append("helper")),
+            "Outer App");
+  // CFBundleName when there is no display name; a name that sanitizes to
+  // nothing is skipped.
+  const base::FilePath named = temp.GetPath().Append("Named.app");
+  write(named.Append("Contents").Append("Info.plist"),
+        info_plist("<key>CFBundleDisplayName</key><string>/x</string>"
+                   "<key>CFBundleName</key><string>Named App</string>"));
+  EXPECT_EQ(AppNameForExecutable(
+                named.Append("Contents").Append("MacOS").Append("named")),
+            "Named App");
+  // No Info.plist, or one that is not a property list: the folder's name.
+  const base::FilePath bare = temp.GetPath().Append("Bare Tool.app");
+  ASSERT_TRUE(base::CreateDirectory(bare.Append("Contents").Append("MacOS")));
+  EXPECT_EQ(AppNameForExecutable(
+                bare.Append("Contents").Append("MacOS").Append("tool")),
+            "Bare Tool");
+  const base::FilePath broken = temp.GetPath().Append("Broken.app");
+  write(broken.Append("Contents").Append("Info.plist"), "not a plist");
+  EXPECT_EQ(AppNameForExecutable(
+                broken.Append("Contents").Append("MacOS").Append("b")),
+            "Broken");
+  // Not in a bundle.
+  EXPECT_FALSE(AppNameForExecutable(temp.GetPath().Append("node")).has_value());
+  EXPECT_FALSE(AppNameForExecutable(base::FilePath()).has_value());
 }
 
 // Answers in use for each port's first `busy_answers` probes (-1: always).

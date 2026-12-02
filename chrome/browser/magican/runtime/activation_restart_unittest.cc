@@ -103,8 +103,7 @@ class FakePorts : public PortOps {
   FakePorts();
   ~FakePorts() override;
 
-  PortConflicts Check(base::span<const ContainerPublish> publishes,
-                      std::string_view container_name) override;
+  PortConflicts Check(base::span<const ContainerPublish> publishes) override;
   std::vector<uint16_t> Free(base::span<const PortConflict> conflicts) override;
   std::optional<uint16_t> FirstInUse(
       base::span<const ContainerPublish> publishes) override;
@@ -116,8 +115,7 @@ class FakePorts : public PortOps {
 FakePorts::FakePorts() = default;
 FakePorts::~FakePorts() = default;
 
-PortConflicts FakePorts::Check(base::span<const ContainerPublish> publishes,
-                               std::string_view container_name) {
+PortConflicts FakePorts::Check(base::span<const ContainerPublish> publishes) {
   ADD_FAILURE() << "unexpected port check";
   return {};
 }

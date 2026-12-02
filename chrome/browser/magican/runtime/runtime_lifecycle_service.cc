@@ -228,8 +228,7 @@ PortConflicts CheckPortsNow() {
   const RuntimeFacts facts = ReadRuntimeFacts();
   SystemPortOps ports;
   return ports.Check(ContainerPublishes(facts.config.magician_port,
-                                        facts.config.magicutor_port),
-                     facts.config.container_name);
+                                        facts.config.magicutor_port));
 }
 
 void ReplyWithPortCheck(ReplyCallback callback, PortConflicts conflicts) {

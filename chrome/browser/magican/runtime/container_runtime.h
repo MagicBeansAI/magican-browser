@@ -178,11 +178,11 @@ ContainerResult PreflightHostPorts(const RuntimeConfig& config, PortOps& ports);
 // start_container_inner's pre-flight for a missing container
 // (commands.rs:1751-1802), run before every create. First the in-process
 // probe (`ports.FirstInUse`, with the settle): free ports spawn nothing. A
-// port still held gets Tauri's check, so the app's own stale holders (a
-// leftover docker-proxy, say) are freed; a port still blocked after that is
-// StillBlockedError, and one held by anything else is PortInUseError's
-// fixed text (C1 12:25). Both carry the whole port check for
-// `port-conflict`. Its value means the ports are clear. Blocking.
+// port still held gets Tauri's check (lsof names every holder) and is
+// PortInUseError's fixed text, with at most the holder's app name, and
+// the whole port check for `port-conflict`. Unlike Tauri nothing is freed
+// here: a `ps` name never proved a holder was the app's (X3 r3 I6). Its
+// value means the ports are clear. Blocking.
 ContainerStartResult PreflightContainerPorts(const RuntimeConfig& config,
                                              PortOps& ports);
 

@@ -9,6 +9,7 @@
 #include <initializer_list>
 #include <optional>
 #include <string>
+#include <string_view>
 #include <utility>
 #include <vector>
 
@@ -70,13 +71,26 @@ ToolResult FakeCli::Run(const Args& args, base::TimeDelta timeout) {
   return next;
 }
 
+constexpr char kDockerBackend[] =
+    "/Applications/Docker.app/Contents/MacOS/com.docker.backend";
+
+// A conflict on `port` held by one process, as lsof and the kernel name it.
+PortConflict HeldBy(uint16_t port,
+                    uint32_t pid,
+                    std::string_view executable = "/usr/local/bin/node",
+                    std::optional<std::string> app_name = std::nullopt) {
+  PortHolder holder(pid);
+  holder.executable = base::FilePath(executable);
+  holder.app_name = std::move(app_name);
+  return PortConflict(port, {holder});
+}
+
 class FakePorts : public PortOps {
  public:
   FakePorts(PortConflicts conflicts, std::vector<uint16_t> still_blocked);
   ~FakePorts() override;
 
-  PortConflicts Check(base::span<const ContainerPublish> publishes,
-                      std::string_view container_name) override;
+  PortConflicts Check(base::span<const ContainerPublish> publishes) override;
   std::vector<uint16_t> Free(base::span<const PortConflict> conflicts) override;
   std::optional<uint16_t> FirstInUse(
       base::span<const ContainerPublish> publishes) override;
@@ -118,8 +132,7 @@ std::optional<uint16_t> FakePorts::FirstInUse(
   return first_in_use;
 }
 
-PortConflicts FakePorts::Check(base::span<const ContainerPublish> publishes,
-                               std::string_view container_name) {
+PortConflicts FakePorts::Check(base::span<const ContainerPublish> publishes) {
   ++checks;
   checked_ports.clear();
   for (const ContainerPublish& publish : publishes) {
@@ -388,7 +401,7 @@ TEST(MagicanContainerRuntime, StartRestartingIsRefused) {
 // P2-02 slice 4b: a missing container is created after the pre-flight.
 TEST(MagicanContainerRuntime, StartMissingRunsThePreflightThenCreates) {
   FakeCli cli(ContainerTool::kDocker, {Exited(1)});
-  FakePorts ports({{3002, 10, "docker-proxy", true}}, {});
+  FakePorts ports({}, {});
   int creates = 0;
   const ContainerStartResult start =
       StartContainer(cli, {}, ports, [&creates]() -> ContainerResult {
@@ -397,16 +410,15 @@ TEST(MagicanContainerRuntime, StartMissingRunsThePreflightThenCreates) {
       });
   EXPECT_TRUE(start.result.has_value());
   EXPECT_FALSE(start.port_conflict.has_value());
-  EXPECT_EQ(ports.freed_ports, (std::vector<uint16_t>{3002}));
+  EXPECT_EQ(ports.probes, 1);
   EXPECT_EQ(creates, 1);
   ASSERT_EQ(cli.calls().size(), 1u);
   EXPECT_EQ(cli.calls()[0].front(), "inspect");
 }
 
 TEST(MagicanContainerRuntime, StartMissingWithAForeignHolderCreatesNothing) {
-  const PortConflicts foreign = {{3003, 11, "node", false}};
   FakeCli cli(ContainerTool::kDocker, {Exited(1)});
-  FakePorts ports(foreign, {});
+  FakePorts ports({HeldBy(3003, 11)}, {});
   const ContainerStartResult start = StartContainer(cli, {}, ports, &NoCreate);
   EXPECT_EQ(start.result, base::unexpected(std::string(
                               "Port 3003 is already in use by another app")));
@@ -425,38 +437,32 @@ TEST(MagicanContainerRuntime, StartMissingAnswersTheCreatesError) {
   EXPECT_FALSE(start.port_conflict.has_value());
 }
 
-TEST(MagicanContainerRuntime, PreflightFreesOwnHoldersOnly) {
-  FakePorts ports({{3002, 10, "docker-proxy", true}}, {});
+// X3 r3 I6: a holder that only looks like the app's own (a runtime's
+// forwarder, which serves other containers too) is never freed by the
+// pre-flight; the create is refused, with the holder's app name.
+TEST(MagicanContainerRuntime, PreflightFreesNoHolder) {
+  FakePorts ports({HeldBy(4002, 10, kDockerBackend, "Docker")}, {});
   RuntimeConfig config;
   config.magician_port = 4002;
   const ContainerStartResult start = PreflightContainerPorts(config, ports);
   EXPECT_EQ(ports.checked_ports, (std::vector<uint16_t>{4002, 3003}));
-  EXPECT_EQ(ports.freed_ports, (std::vector<uint16_t>{3002}));
-  EXPECT_TRUE(start.result.has_value());
-  EXPECT_FALSE(start.port_conflict.has_value());
-}
-
-TEST(MagicanContainerRuntime, PreflightReportsStillBlockedOwnPorts) {
-  FakePorts ports({{3002, 10, "docker-proxy", true}, {3003, 11, "node", false}},
-                  {3002});
-  const ContainerStartResult start = PreflightContainerPorts({}, ports);
-  EXPECT_EQ(ports.freed_ports, (std::vector<uint16_t>{3002}));
+  EXPECT_TRUE(ports.freed_ports.empty());
   EXPECT_EQ(start.result,
-            base::unexpected(StillBlockedError(std::vector<uint16_t>{3002})));
+            base::unexpected(std::string("Port 4002 is in use by Docker")));
   ASSERT_TRUE(start.port_conflict.has_value());
-  EXPECT_EQ(start.port_conflict->size(), 2u);
+  EXPECT_EQ(start.port_conflict->size(), 1u);
 }
 
 TEST(MagicanContainerRuntime, PreflightNeverFreesForeignHolders) {
-  const PortConflicts foreign = {{3003, 11, "node", false}};
-  FakePorts ports(foreign, {});
+  FakePorts ports({HeldBy(3003, 11, "/Users/me/secret/bin/node")}, {});
   const ContainerStartResult start = PreflightContainerPorts({}, ports);
   EXPECT_TRUE(ports.freed_ports.empty());
-  // C1 12:25: the fixed text; the holder's name and pid only go to the page
-  // in `port-conflict`.
+  // C1 15:30: the fixed text; no pid, command or path reaches the reply,
+  // and the page's `port-conflict` holds the port without them.
   ASSERT_FALSE(start.result.has_value());
   EXPECT_EQ(start.result.error(), "Port 3003 is already in use by another app");
   EXPECT_EQ(start.result.error().find("node"), std::string::npos);
+  EXPECT_EQ(start.result.error().find("11"), std::string::npos);
   ASSERT_TRUE(start.port_conflict.has_value());
   EXPECT_EQ(start.port_conflict->front().port, 3003);
 }

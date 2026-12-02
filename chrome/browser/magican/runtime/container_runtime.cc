@@ -12,6 +12,7 @@
 
 #include "base/environment.h"
 #include "base/json/json_reader.h"
+#include "base/logging.h"
 #include "base/mac/mac_util.h"
 #include "base/notreached.h"
 #include "base/strings/strcat.h"
@@ -81,6 +82,18 @@ ContainerResult RunOnManagedContainer(ContainerCli& cli,
         KeyedContainerFailure(operation, result, kContainerCommandTimeout));
   }
   return base::ok();
+}
+
+// The pids behind a port refusal, for the local log only (C1, 2 Dec 15:30):
+// never in a reply or the page's event. Nothing else about a holder is
+// logged.
+void LogPortHolders(base::span<const PortConflict> conflicts) {
+  for (const PortConflict& conflict : conflicts) {
+    for (const PortHolder& holder : conflict.holders) {
+      LOG(WARNING) << "magican runtime: port " << conflict.port
+                   << " is held by pid " << holder.pid;
+    }
+  }
 }
 
 }  // namespace
@@ -398,7 +411,7 @@ ContainerResult PreflightHostPorts(const RuntimeConfig& config,
                                    PortOps& ports) {
   if (const std::optional<uint16_t> port = ports.FirstInUse(
           ContainerPublishes(config.magician_port, config.magicutor_port))) {
-    return base::unexpected(PortInUseError(*port));
+    return base::unexpected(PortInUseError(*port, std::nullopt));
   }
   return base::ok();
 }
@@ -413,31 +426,21 @@ ContainerStartResult PreflightContainerPorts(const RuntimeConfig& config,
   if (!ports.FirstInUse(publishes)) {
     return start;
   }
-  // A port is still held: Tauri's check tells the app's own stale holder,
-  // which it frees, from another app.
-  PortConflicts conflicts = ports.Check(publishes, config.container_name);
+  // A port is still held: lsof names its holders. Tauri freed holders whose
+  // `ps` name looked like the app's own; a name proves nothing, and a
+  // runtime's forwarder serves other containers too (X3 r3 I6), so nothing
+  // is freed without the page's click (D6).
+  PortConflicts conflicts = ports.Check(publishes);
   if (conflicts.empty()) {
     return start;
   }
-  PortConflicts own;
-  PortConflicts foreign;
-  for (const PortConflict& conflict : conflicts) {
-    (conflict.is_own_container ? own : foreign).push_back(conflict);
-  }
-  if (!own.empty()) {
-    const std::vector<uint16_t> still_blocked = ports.Free(own);
-    if (!still_blocked.empty()) {
-      start.result = base::unexpected(StillBlockedError(still_blocked));
-      start.port_conflict = std::move(conflicts);
-      return start;
-    }
-  }
-  if (!foreign.empty()) {
-    // The fixed text; the holders go to the page only in `port-conflict`,
-    // for D6's free_ports.
-    start.result = base::unexpected(PortInUseError(foreign.front().port));
-    start.port_conflict = std::move(conflicts);
-  }
+  // The fixed text with at most the holder's app name; the page gets the
+  // ports in `port-conflict`, for D6's free_ports, and no pid.
+  LogPortHolders(conflicts);
+  const PortConflict& first = conflicts.front();
+  start.result =
+      base::unexpected(PortInUseError(first.port, ConflictAppName(first)));
+  start.port_conflict = std::move(conflicts);
   return start;
 }
 

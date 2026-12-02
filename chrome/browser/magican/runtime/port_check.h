@@ -15,6 +15,7 @@
 #include <vector>
 
 #include "base/containers/span.h"
+#include "base/files/file_path.h"
 #include "base/functional/function_ref.h"
 #include "base/time/time.h"
 #include "base/values.h"
@@ -53,13 +54,32 @@ struct ContainerPublish {
 std::array<ContainerPublish, 2> ContainerPublishes(uint16_t magician_port,
                                                    uint16_t magicutor_port);
 
-// PortConflict (port_check.rs:12-20). The page sees it as JSON.
+// One process listening on a port: a pid lsof lists, and what the kernel
+// says of it. Browser-side only: the page sees at most `app_name`, and
+// only the pid reaches the local log (C1, 2 Dec 15:30).
+struct PortHolder {
+  PortHolder();
+  explicit PortHolder(uint32_t pid);
+  PortHolder(const PortHolder&);
+  PortHolder(PortHolder&&);
+  PortHolder& operator=(const PortHolder&);
+  PortHolder& operator=(PortHolder&&);
+  ~PortHolder();
+
+  uint32_t pid = 0;
+  // The holder's executable as the kernel records it (proc_pidpath), not
+  // its argv[0] or `ps` name, which a process sets itself. Empty when
+  // unknown.
+  base::FilePath executable;
+  // AppNameForExecutable(executable).
+  std::optional<std::string> app_name;
+};
+
+// PortConflict (port_check.rs:12-20). The page sees it as JSON, without
+// any pid or executable (PortCheckToValue).
 struct PortConflict {
   PortConflict();
-  PortConflict(uint16_t port,
-               std::optional<uint32_t> pid,
-               std::optional<std::string> process_name,
-               bool is_own_container);
+  PortConflict(uint16_t port, std::vector<PortHolder> holders);
   PortConflict(const PortConflict&);
   PortConflict(PortConflict&&);
   PortConflict& operator=(const PortConflict&);
@@ -67,9 +87,14 @@ struct PortConflict {
   ~PortConflict();
 
   uint16_t port = 0;
-  std::optional<uint32_t> pid;
-  std::optional<std::string> process_name;
-  // The holder looks like the app's own container (stale or zombie).
+  // Every process lsof lists as listening on `port`, in its order. Empty
+  // when lsof named none (another user's socket, say): the holder is then
+  // unverified.
+  std::vector<PortHolder> holders;
+  // Every holder is a container runtime's port forwarder
+  // (IsRuntimeForwarder); false when there is none. Not proof that the
+  // forward is the managed container's: the pre-flight also needs that
+  // container running (container_runtime.h).
   bool is_own_container = false;
   // Where `port` is published, so Free rechecks it where Check probed it.
   // Not in the JSON.
@@ -78,52 +103,83 @@ struct PortConflict {
 
 using PortConflicts = std::vector<PortConflict>;
 
-// Absolute tools; Tauri finds `lsof`, `ps` and `kill` on PATH.
+// Absolute tools; Tauri finds `lsof` and `kill` on PATH. `ps` is no
+// longer run: the kernel names the executable (PortHolder).
 inline constexpr char kLsofPath[] = "/usr/sbin/lsof";
-inline constexpr char kPsPath[] = "/bin/ps";
 inline constexpr char kKillPath[] = "/bin/kill";
 
-// argv after the program (port_check.rs:86-87,106-107,124-136).
+// argv after the program (port_check.rs:86-87,124-136).
 std::vector<std::string> LsofArgs(uint16_t port);
-std::vector<std::string> PsArgs(uint32_t pid);
 std::vector<std::string> KillArgs(uint32_t pid, bool force);
 
-// identify_port_holder_unix: the first stdout line, trimmed, as a u32.
-std::optional<uint32_t> ParseLsofPid(std::string_view out);
+// Every pid of `lsof -t` output, one per line, in order and once each.
+// Unlike identify_port_holder_unix, which read only the first line, every
+// listener counts (X3 r3 I6): a port is ours only when all of them are.
+std::vector<uint32_t> ParseLsofPids(std::string_view out);
 
 // Whether `pid` is one of the lines of `lsof -t` output.
 bool LsofListsPid(std::string_view out, uint32_t pid);
 
-// get_process_name: stdout trimmed, when not empty.
-std::optional<std::string> ParseProcessName(std::string_view out);
+// Whether `executable` is a container runtime's host port forwarder, by the
+// kernel's executable path (never a name a process gives itself): Docker
+// Desktop's com.docker.backend (and com.docker.vpnkit, vpnkit-bridge of
+// older releases), docker-proxy, Colima and Lima's limactl host agent, and
+// Apple container's container-runtime-linux and container-apiserver, or a
+// file whose name starts with com.apple.container (Tauri's own-holder
+// names, port_check.rs:42-50). False for an empty path. A forwarder is not
+// by itself the managed container's: another container's ports go through
+// the same process.
+bool IsRuntimeForwarder(const base::FilePath& executable);
 
-// check_ports' is_own test (port_check.rs:42-50). Unlike Tauri, an empty
-// `container_name` matches nothing, so it never makes every holder "own".
-bool IsOwnHolder(const std::optional<std::string>& process_name,
-                 std::string_view container_name);
+// The outermost `.app` bundle `executable` lies inside (an `.app`
+// component, ASCII case-insensitive, that is not the last one); empty when
+// none. Outermost, not innermost: it is the app the user installed, sees
+// in the Dock and can quit (Docker, not com.docker.backend; Visual Studio
+// Code, not "Code Helper (Plugin)"); inner bundles are helpers named after
+// how the app is built.
+base::FilePath OutermostAppBundle(const base::FilePath& executable);
+
+// A bundle name fit for the page, or none (C1 15:30): valid UTF-8; control,
+// zero-width and bidirectional formatting characters dropped; whitespace
+// trimmed; at most kMaxAppNameLength UTF-16 units, never splitting a
+// surrogate pair; none when it holds a '/' (no path) or nothing is left.
+inline constexpr size_t kMaxAppNameLength = 64;
+std::optional<std::string> SanitizeAppName(std::string_view name);
+
+// The app name of the process whose executable is `executable`: the
+// outermost bundle's Contents/Info.plist CFBundleDisplayName, else its
+// CFBundleName, else the bundle folder's name without ".app", whichever
+// first passes SanitizeAppName. Read in process (CoreFoundation's
+// property list parser on at most 1 MiB), nothing spawned. None when the
+// executable is in no bundle. Blocking.
+std::optional<std::string> AppNameForExecutable(
+    const base::FilePath& executable);
 
 // Not in Tauri: never signal pid 0 or 1, this process, or a value that is not
 // a pid. lsof only reports real pids; this is a guard on the kill path.
 bool MayKill(uint32_t pid, uint32_t self);
 
 // check_ports (port_check.rs:36-67) over injected probes, for each host
-// port of `publishes`. `available` is IsPortAvailable at the publish's
-// address; `holder` asks lsof and ps. Each conflict keeps the address.
-using PortHolder = std::pair<uint32_t, std::optional<std::string>>;
+// port of `publishes`. `available` is IsPortAvailable; `holders` asks lsof
+// and the kernel. Each conflict keeps the address and is_own_container is
+// set from its holders.
 PortConflicts CheckPortsWith(
     base::span<const ContainerPublish> publishes,
-    std::string_view container_name,
     base::FunctionRef<bool(uint16_t, PublishAddress)> available,
-    base::FunctionRef<std::optional<PortHolder>(uint16_t)> holder);
+    base::FunctionRef<std::vector<PortHolder>(uint16_t)> holders);
 
 // free_conflicted_ports (port_check.rs:153-181) over injected probes: the
-// ports still held. `kill` is kill_port_holder. Unlike Tauri:
+// ports still held, each once. `kill` is kill_port_holder. Unlike Tauri:
 // - `holds` asks lsof again whether the pid still listens on the port, just
 //   before `kill`. A pid that no longer does is not signalled, and its port
 //   is only rechecked: the conflicts can be minutes old, and their pid may
 //   have exited and been reused (self r1 m2).
 // - A pid that holds two ports is signalled once; its second port is only
 //   rechecked.
+// - A container runtime's forwarder (IsRuntimeForwarder) is never
+//   signalled: it serves every container of that runtime, Docker Desktop
+//   itself included. Its port stays blocked.
+// - A conflict with no holder named is still blocked: nothing to signal.
 // The recheck is `available` at the conflict's address.
 std::vector<uint16_t> FreeConflictsWith(
     base::span<const PortConflict> conflicts,
@@ -131,7 +187,10 @@ std::vector<uint16_t> FreeConflictsWith(
     base::FunctionRef<bool(uint32_t)> kill,
     base::FunctionRef<bool(uint16_t, PublishAddress)> available);
 
-// PortCheckResult as JSON: {"conflicts": [PortConflict...]}.
+// PortCheckResult as the page sees it (C1, 2 Dec 15:30; X3 r3 I7):
+// {"conflicts": [{"port": n, "app_name": "<App>" | null,
+// "is_own_container": bool}...]}. No pid, process name or path: the
+// `port-conflict` event and check_ports' answer both use this.
 base::DictValue PortCheckToValue(base::span<const PortConflict> conflicts);
 base::ListValue PortsToValue(base::span<const uint16_t> ports);
 
@@ -149,17 +208,17 @@ std::optional<std::vector<uint16_t>> ParseFreePortsArgs(
 PortConflicts ConflictsForPorts(base::span<const uint16_t> ports,
                                 base::span<const PortConflict> last_check);
 
-// start_container_inner's error when the app's own stale holders could not
-// be freed (commands.rs:1766-1776). Its foreign-holder error, which named
-// the other app and its pid, is PortInUseError's fixed text here (C1 12:25).
-std::string StillBlockedError(base::span<const uint16_t> ports);
-
-// The port pre-flight before a start or create of the managed container
-// (C1, 2 Dec 12:25): the answer when something else already holds a host
-// port where the container publishes it (IsLocalPortInUse). Fixed text; no
-// docker or container output.
+// The port pre-flight's refusal before a start, restart or create of the
+// managed container (C1, 2 Dec 12:25 and 15:30): fixed text with the port
+// and at most the holder's app name (PortHolder::app_name); never a pid,
+// command line, path or docker output.
+//   "Port <n> is in use by <App>"
 //   "Port <n> is already in use by another app"
-std::string PortInUseError(uint16_t port);
+std::string PortInUseError(uint16_t port,
+                           const std::optional<std::string>& app_name);
+
+// The app name a refusal of `conflict` shows: its first holder's, if any.
+std::optional<std::string> ConflictAppName(const PortConflict& conflict);
 
 // A port found in use is probed again every kPortSettleInterval, for up to
 // kPortSettleTime in all, before it counts: a port the managed container
@@ -184,8 +243,8 @@ std::optional<uint16_t> FirstPortInUseWith(
 class PortOps {
  public:
   virtual ~PortOps() = default;
-  virtual PortConflicts Check(base::span<const ContainerPublish> publishes,
-                              std::string_view container_name) = 0;
+  // CheckPortsWith over IsPortAvailable, lsof and the kernel.
+  virtual PortConflicts Check(base::span<const ContainerPublish> publishes) = 0;
   virtual std::vector<uint16_t> Free(
       base::span<const PortConflict> conflicts) = 0;
   // FirstPortInUseWith over IsLocalPortInUse. In process: no child.
@@ -195,8 +254,7 @@ class PortOps {
 
 class SystemPortOps : public PortOps {
  public:
-  PortConflicts Check(base::span<const ContainerPublish> publishes,
-                      std::string_view container_name) override;
+  PortConflicts Check(base::span<const ContainerPublish> publishes) override;
   std::vector<uint16_t> Free(base::span<const PortConflict> conflicts) override;
   std::optional<uint16_t> FirstInUse(
       base::span<const ContainerPublish> publishes) override;

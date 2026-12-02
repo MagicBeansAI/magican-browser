@@ -76,9 +76,9 @@ class RuntimeLifecycleService {
 
     Result result;
     // A port check the page has now seen: check_ports' answer, or a
-    // start's pre-check that Tauri emits as `port-conflict`. Its pids are
-    // the only ones a later free_ports from the page may signal, by port
-    // (D6 = B).
+    // start's pre-check that Tauri emits as `port-conflict`. Its pids, kept
+    // here and never sent to the page (PortCheckToValue), are the only ones
+    // a later free_ports from the page may signal, by port (D6 = B).
     std::optional<PortConflicts> port_check;
     // Tell the page `port-conflict` with `port_check`, as Tauri's
     // app.emit("port-conflict") (commands.rs:1778,1792).

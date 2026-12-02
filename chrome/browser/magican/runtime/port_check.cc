@@ -4,6 +4,7 @@
 
 #include "chrome/browser/magican/runtime/port_check.h"
 
+#include <CoreFoundation/CoreFoundation.h>
 #include <arpa/inet.h>
 #include <errno.h>
 #include <fcntl.h>
@@ -12,15 +13,23 @@
 #include <unistd.h>
 
 #include <algorithm>
+#include <array>
+#include <initializer_list>
 #include <limits>
 #include <set>
 
+#include "base/apple/foundation_util.h"
+#include "base/apple/scoped_cftyperef.h"
 #include "base/files/file_path.h"
+#include "base/files/file_util.h"
 #include "base/files/scoped_file.h"
+#include "base/process/process_handle.h"
 #include "base/strings/strcat.h"
 #include "base/strings/string_number_conversions.h"
 #include "base/strings/string_split.h"
 #include "base/strings/string_util.h"
+#include "base/strings/sys_string_conversions.h"
+#include "base/strings/utf_string_conversions.h"
 #include "base/threading/platform_thread.h"
 #include "base/threading/scoped_blocking_call.h"
 #include "base/time/time.h"
@@ -33,33 +42,97 @@ constexpr size_t kMaxFreePorts = 64;
 constexpr base::TimeDelta kProbeTimeout = base::Seconds(10);
 // kill_port_holder's wait for the port to be released.
 constexpr base::TimeDelta kReleaseWait = base::Milliseconds(500);
+// Holders described per port. A port with more is left with none
+// described, so it stays unverified (IdentifyPortHolders).
+constexpr size_t kMaxHoldersPerPort = 16;
+constexpr size_t kMaxInfoPlistBytes = 1024 * 1024;
 
-std::string JoinPorts(base::span<const uint16_t> ports) {
-  std::string joined;
-  for (uint16_t port : ports) {
-    if (!joined.empty()) {
-      joined += ", ";
-    }
-    joined += base::NumberToString(port);
-  }
-  return joined;
+// Host port forwarders of the container runtimes, by executable name
+// (IsRuntimeForwarder).
+constexpr auto kForwarderNames = std::to_array<std::string_view>({
+    "com.docker.backend",
+    "com.docker.vpnkit",
+    "vpnkit-bridge",
+    "docker-proxy",
+    "limactl",
+    "container-runtime-linux",
+    "container-apiserver",
+});
+constexpr std::string_view kAppleContainerPrefix = "com.apple.container";
+
+bool IsAppBundleName(std::string_view name) {
+  return name.size() > 4 &&
+         base::EndsWith(name, ".app", base::CompareCase::INSENSITIVE_ASCII);
 }
 
-// identify_port_holder_unix + get_process_name (port_check.rs:84-118).
-std::optional<PortHolder> IdentifyPortHolder(uint16_t port) {
+// Not shown: C0 and C1 controls, zero-width and bidirectional formatting
+// characters, line and paragraph separators, and the byte order mark.
+bool IsHiddenOrControl(char16_t c) {
+  return c < 0x20 || (c >= 0x7F && c <= 0x9F) || c == 0x061C ||
+         (c >= 0x200B && c <= 0x200F) || (c >= 0x2028 && c <= 0x202E) ||
+         (c >= 0x2060 && c <= 0x2069) || c == 0xFEFF;
+}
+
+bool IsLeadSurrogate(char16_t c) {
+  return c >= 0xD800 && c <= 0xDBFF;
+}
+
+// CFBundleDisplayName, else CFBundleName, of an Info.plist's bytes, the
+// first that passes SanitizeAppName.
+std::optional<std::string> InfoPlistName(std::string_view contents) {
+  base::apple::ScopedCFTypeRef<CFDataRef> data(CFDataCreate(
+      kCFAllocatorDefault, reinterpret_cast<const UInt8*>(contents.data()),
+      static_cast<CFIndex>(contents.size())));
+  if (!data) {
+    return std::nullopt;
+  }
+  base::apple::ScopedCFTypeRef<CFPropertyListRef> plist(
+      CFPropertyListCreateWithData(kCFAllocatorDefault, data.get(),
+                                   kCFPropertyListImmutable, nullptr, nullptr));
+  const CFDictionaryRef info =
+      base::apple::CFCast<CFDictionaryRef>(plist.get());
+  if (!info) {
+    return std::nullopt;
+  }
+  for (const CFStringRef key :
+       {CFSTR("CFBundleDisplayName"), kCFBundleNameKey}) {
+    const CFStringRef value =
+        base::apple::GetValueFromDictionary<CFStringRef>(info, key);
+    if (!value) {
+      continue;
+    }
+    if (std::optional<std::string> name =
+            SanitizeAppName(base::SysCFStringRefToUTF8(value))) {
+      return name;
+    }
+  }
+  return std::nullopt;
+}
+
+// identify_port_holder_unix (port_check.rs:84-118) for every pid lsof lists,
+// each described by the kernel, in process: no `ps`.
+std::vector<PortHolder> IdentifyPortHolders(uint16_t port) {
+  std::vector<PortHolder> holders;
   const ToolResult lsof =
       RunTool(base::FilePath(kLsofPath), LsofArgs(port), kProbeTimeout);
   if (!lsof.success()) {
-    return std::nullopt;
+    return holders;
   }
-  const std::optional<uint32_t> pid = ParseLsofPid(lsof.out);
-  if (!pid) {
-    return std::nullopt;
+  const std::vector<uint32_t> pids = ParseLsofPids(lsof.out);
+  // More than are described: none is, so the port stays unverified.
+  if (pids.size() > kMaxHoldersPerPort) {
+    return holders;
   }
-  const ToolResult ps =
-      RunTool(base::FilePath(kPsPath), PsArgs(*pid), kProbeTimeout);
-  return PortHolder(*pid,
-                    ps.success() ? ParseProcessName(ps.out) : std::nullopt);
+  for (const uint32_t pid : pids) {
+    PortHolder& holder = holders.emplace_back(pid);
+    if (pid > 0 &&
+        pid <= static_cast<uint32_t>(std::numeric_limits<pid_t>::max())) {
+      holder.executable =
+          base::GetProcessExecutablePath(static_cast<base::ProcessHandle>(pid));
+      holder.app_name = AppNameForExecutable(holder.executable);
+    }
+  }
+  return holders;
 }
 
 // Whether lsof still lists `pid` as listening on `port`.
@@ -149,21 +222,25 @@ int PublishedPortBindError(uint16_t port, PublishAddress address) {
   return loopback != 0 ? loopback : any;
 }
 
-base::Value OptionalString(const std::optional<std::string>& value) {
-  return value ? base::Value(*value) : base::Value();
-}
-
 }  // namespace
 
+PortHolder::PortHolder() = default;
+PortHolder::PortHolder(uint32_t pid) : pid(pid) {}
+PortHolder::PortHolder(const PortHolder&) = default;
+PortHolder::PortHolder(PortHolder&&) = default;
+PortHolder& PortHolder::operator=(const PortHolder&) = default;
+PortHolder& PortHolder::operator=(PortHolder&&) = default;
+PortHolder::~PortHolder() = default;
+
 PortConflict::PortConflict() = default;
-PortConflict::PortConflict(uint16_t port,
-                           std::optional<uint32_t> pid,
-                           std::optional<std::string> process_name,
-                           bool is_own_container)
-    : port(port),
-      pid(pid),
-      process_name(std::move(process_name)),
-      is_own_container(is_own_container) {}
+PortConflict::PortConflict(uint16_t port, std::vector<PortHolder> holders)
+    : port(port), holders(std::move(holders)) {
+  is_own_container =
+      !this->holders.empty() &&
+      std::ranges::all_of(this->holders, [](const PortHolder& holder) {
+        return IsRuntimeForwarder(holder.executable);
+      });
+}
 PortConflict::PortConflict(const PortConflict&) = default;
 PortConflict::PortConflict(PortConflict&&) = default;
 PortConflict& PortConflict::operator=(const PortConflict&) = default;
@@ -185,10 +262,6 @@ std::vector<std::string> LsofArgs(uint16_t port) {
           "-sTCP:LISTEN"};
 }
 
-std::vector<std::string> PsArgs(uint32_t pid) {
-  return {"-p", base::NumberToString(pid), "-o", "comm="};
-}
-
 std::vector<std::string> KillArgs(uint32_t pid, bool force) {
   if (force) {
     return {"-9", base::NumberToString(pid)};
@@ -196,15 +269,16 @@ std::vector<std::string> KillArgs(uint32_t pid, bool force) {
   return {base::NumberToString(pid)};
 }
 
-std::optional<uint32_t> ParseLsofPid(std::string_view out) {
-  const size_t end = out.find('\n');
-  const std::string_view line = base::TrimWhitespaceASCII(
-      end == std::string_view::npos ? out : out.substr(0, end), base::TRIM_ALL);
-  uint32_t pid = 0;
-  if (!base::StringToUint(line, &pid)) {
-    return std::nullopt;
+std::vector<uint32_t> ParseLsofPids(std::string_view out) {
+  std::vector<uint32_t> pids;
+  for (std::string_view line : base::SplitStringPiece(
+           out, "\n", base::TRIM_WHITESPACE, base::SPLIT_WANT_NONEMPTY)) {
+    uint32_t pid = 0;
+    if (base::StringToUint(line, &pid) && !std::ranges::contains(pids, pid)) {
+      pids.push_back(pid);
+    }
   }
-  return pid;
+  return pids;
 }
 
 bool LsofListsPid(std::string_view out, uint32_t pid) {
@@ -218,25 +292,76 @@ bool LsofListsPid(std::string_view out, uint32_t pid) {
   return false;
 }
 
-std::optional<std::string> ParseProcessName(std::string_view out) {
-  const std::string_view name = base::TrimWhitespaceASCII(out, base::TRIM_ALL);
-  if (name.empty()) {
-    return std::nullopt;
-  }
-  return std::string(name);
-}
-
-bool IsOwnHolder(const std::optional<std::string>& process_name,
-                 std::string_view container_name) {
-  if (!process_name) {
+bool IsRuntimeForwarder(const base::FilePath& executable) {
+  if (executable.empty()) {
     return false;
   }
-  const std::string_view name = *process_name;
-  // An empty name is in every string; it matches no holder (self r1 m1).
-  return (!container_name.empty() &&
-          name.find(container_name) != std::string_view::npos) ||
-         name.find("docker-proxy") != std::string_view::npos ||
-         name.find("com.apple.container") != std::string_view::npos;
+  const std::string name = executable.BaseName().value();
+  return std::ranges::contains(kForwarderNames, std::string_view(name)) ||
+         name.starts_with(kAppleContainerPrefix);
+}
+
+base::FilePath OutermostAppBundle(const base::FilePath& executable) {
+  if (!executable.IsAbsolute()) {
+    return base::FilePath();
+  }
+  const std::vector<std::string> parts = executable.GetComponents();
+  base::FilePath path;
+  size_t seen = 0;
+  for (const std::string& part : parts) {
+    path = path.empty() ? base::FilePath(part) : path.Append(part);
+    ++seen;
+    // The executable itself is never the bundle.
+    if (seen < parts.size() && IsAppBundleName(part)) {
+      return path;
+    }
+  }
+  return base::FilePath();
+}
+
+std::optional<std::string> SanitizeAppName(std::string_view name) {
+  if (!base::IsStringUTF8(name)) {
+    return std::nullopt;
+  }
+  std::u16string kept;
+  for (const char16_t c : base::UTF8ToUTF16(name)) {
+    if (c == u'/') {
+      return std::nullopt;
+    }
+    if (!IsHiddenOrControl(c)) {
+      kept.push_back(c);
+    }
+  }
+  std::u16string shown(base::TrimWhitespace(kept, base::TRIM_ALL));
+  if (shown.size() > kMaxAppNameLength) {
+    shown.resize(kMaxAppNameLength);
+    if (IsLeadSurrogate(shown.back())) {
+      shown.pop_back();
+    }
+    shown = std::u16string(base::TrimWhitespace(shown, base::TRIM_TRAILING));
+  }
+  if (shown.empty()) {
+    return std::nullopt;
+  }
+  return base::UTF16ToUTF8(shown);
+}
+
+std::optional<std::string> AppNameForExecutable(
+    const base::FilePath& executable) {
+  const base::FilePath bundle = OutermostAppBundle(executable);
+  if (bundle.empty()) {
+    return std::nullopt;
+  }
+  std::string contents;
+  if (base::ReadFileToStringWithMaxSize(
+          bundle.Append("Contents").Append("Info.plist"), &contents,
+          kMaxInfoPlistBytes)) {
+    if (std::optional<std::string> name = InfoPlistName(contents)) {
+      return name;
+    }
+  }
+  // What Finder shows for a bundle without a name of its own.
+  return SanitizeAppName(bundle.BaseName().RemoveFinalExtension().value());
 }
 
 bool MayKill(uint32_t pid, uint32_t self) {
@@ -246,22 +371,15 @@ bool MayKill(uint32_t pid, uint32_t self) {
 
 PortConflicts CheckPortsWith(
     base::span<const ContainerPublish> publishes,
-    std::string_view container_name,
     base::FunctionRef<bool(uint16_t, PublishAddress)> available,
-    base::FunctionRef<std::optional<PortHolder>(uint16_t)> holder) {
+    base::FunctionRef<std::vector<PortHolder>(uint16_t)> holders) {
   PortConflicts conflicts;
   for (const ContainerPublish& publish : publishes) {
     const uint16_t port = publish.host_port;
     if (available(port, publish.address)) {
       continue;
     }
-    const std::optional<PortHolder> found = holder(port);
-    if (!found) {
-      conflicts.emplace_back(port, std::nullopt, std::nullopt, false);
-    } else {
-      const bool own = IsOwnHolder(found->second, container_name);
-      conflicts.emplace_back(port, found->first, found->second, own);
-    }
+    conflicts.emplace_back(port, holders(port));
     conflicts.back().address = publish.address;
   }
   return conflicts;
@@ -273,22 +391,29 @@ std::vector<uint16_t> FreeConflictsWith(
     base::FunctionRef<bool(uint32_t)> kill,
     base::FunctionRef<bool(uint16_t, PublishAddress)> available) {
   std::vector<uint16_t> still_blocked;
+  const auto blocked = [&still_blocked](uint16_t port) {
+    if (!std::ranges::contains(still_blocked, port)) {
+      still_blocked.push_back(port);
+    }
+  };
   std::set<uint32_t> killed;
   for (const PortConflict& conflict : conflicts) {
-    if (!conflict.pid) {
-      still_blocked.push_back(conflict.port);
-      continue;
-    }
-    const uint32_t pid = *conflict.pid;
-    if (!killed.contains(pid) && holds(conflict.port, pid)) {
-      if (!kill(pid)) {
-        still_blocked.push_back(conflict.port);
+    bool freed = !conflict.holders.empty();
+    for (const PortHolder& holder : conflict.holders) {
+      if (IsRuntimeForwarder(holder.executable)) {
+        freed = false;
         continue;
       }
-      killed.insert(pid);
+      if (!killed.contains(holder.pid) && holds(conflict.port, holder.pid)) {
+        if (!kill(holder.pid)) {
+          freed = false;
+          continue;
+        }
+        killed.insert(holder.pid);
+      }
     }
-    if (!available(conflict.port, conflict.address)) {
-      still_blocked.push_back(conflict.port);
+    if (!freed || !available(conflict.port, conflict.address)) {
+      blocked(conflict.port);
     }
   }
   return still_blocked;
@@ -297,13 +422,12 @@ std::vector<uint16_t> FreeConflictsWith(
 base::DictValue PortCheckToValue(base::span<const PortConflict> conflicts) {
   base::ListValue list;
   for (const PortConflict& conflict : conflicts) {
-    list.Append(base::DictValue()
-                    .Set("port", conflict.port)
-                    .Set("pid", conflict.pid ? base::Value(static_cast<int>(
-                                                   *conflict.pid))
-                                             : base::Value())
-                    .Set("process_name", OptionalString(conflict.process_name))
-                    .Set("is_own_container", conflict.is_own_container));
+    const std::optional<std::string> app_name = ConflictAppName(conflict);
+    list.Append(
+        base::DictValue()
+            .Set("port", conflict.port)
+            .Set("app_name", app_name ? base::Value(*app_name) : base::Value())
+            .Set("is_own_container", conflict.is_own_container));
   }
   return base::DictValue().Set("conflicts", std::move(list));
 }
@@ -347,16 +471,21 @@ PortConflicts ConflictsForPorts(base::span<const uint16_t> ports,
   return chosen;
 }
 
-std::string StillBlockedError(base::span<const uint16_t> ports) {
-  return base::StrCat(
-      {"Port(s) ", JoinPorts(ports),
-       " still in use after cleanup. Stop the conflicting process or change "
-       "ports in Settings."});
-}
-
-std::string PortInUseError(uint16_t port) {
+std::string PortInUseError(uint16_t port,
+                           const std::optional<std::string>& app_name) {
+  if (app_name) {
+    return base::StrCat(
+        {"Port ", base::NumberToString(port), " is in use by ", *app_name});
+  }
   return base::StrCat({"Port ", base::NumberToString(port),
                        " is already in use by another app"});
+}
+
+std::optional<std::string> ConflictAppName(const PortConflict& conflict) {
+  if (conflict.holders.empty()) {
+    return std::nullopt;
+  }
+  return conflict.holders.front().app_name;
 }
 
 std::optional<uint16_t> FirstPortInUseWith(
@@ -382,11 +511,10 @@ std::optional<uint16_t> FirstPortInUseWith(
   return std::nullopt;
 }
 
-PortConflicts SystemPortOps::Check(base::span<const ContainerPublish> publishes,
-                                   std::string_view container_name) {
+PortConflicts SystemPortOps::Check(
+    base::span<const ContainerPublish> publishes) {
   base::ScopedBlockingCall blocking(FROM_HERE, base::BlockingType::MAY_BLOCK);
-  return CheckPortsWith(publishes, container_name, &IsPortAvailable,
-                        &IdentifyPortHolder);
+  return CheckPortsWith(publishes, &IsPortAvailable, &IdentifyPortHolders);
 }
 
 std::vector<uint16_t> SystemPortOps::Free(

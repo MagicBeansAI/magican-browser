@@ -465,8 +465,7 @@ class RecordingPorts : public PortOps {
   explicit RecordingPorts(PortConflicts conflicts);
   ~RecordingPorts() override;
 
-  PortConflicts Check(base::span<const ContainerPublish> publishes,
-                      std::string_view container_name) override {
+  PortConflicts Check(base::span<const ContainerPublish> publishes) override {
     ++checks;
     return conflicts_;
   }
@@ -624,7 +623,7 @@ TEST(MagicanContainerCreate, RecreateTouchesNothingWhenAKeyCannotBePassed) {
 // without the page's click (D6).
 TEST(MagicanContainerCreate, RecreateReportsAForeignPortHolder) {
   FakeCreateHost host;
-  const PortConflicts foreign = {{3003, 11, "node", false}};
+  const PortConflicts foreign = {PortConflict(3003, {PortHolder(11)})};
   RecordingPorts ports(foreign);
   ScriptedCli cli(ContainerTool::kDocker,
                   {Exited(0, "exited|img|x"), Exited(0)});
