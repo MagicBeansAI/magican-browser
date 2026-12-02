@@ -41,7 +41,7 @@ using tab_groups::TabGroupPurpose;
 using tab_groups::TabGroupPurposeKind;
 
 bool EnabledForProfile(Profile& profile) {
-  return base::FeatureList::IsEnabled(kMagicanPhase3) &&
+  return base::FeatureList::IsEnabled(chrome::features::kMagicanPhase3) &&
          profile.IsRegularProfile();
 }
 
@@ -211,7 +211,7 @@ void TagTaskGroup(TabStripModel& strip,
 
 base::ScopedClosureRunner ProtectTabWhilePurposeActive(
     content::WebContents& contents) {
-  if (!base::FeatureList::IsEnabled(kMagicanPhase3)) {
+  if (!base::FeatureList::IsEnabled(chrome::features::kMagicanPhase3)) {
     return {};
   }
   PurposeActivity::CreateForWebContents(&contents);
@@ -219,7 +219,7 @@ base::ScopedClosureRunner ProtectTabWhilePurposeActive(
 }
 
 bool HasLivePurposeWork(content::WebContents& contents) {
-  if (!base::FeatureList::IsEnabled(kMagicanPhase3)) {
+  if (!base::FeatureList::IsEnabled(chrome::features::kMagicanPhase3)) {
     return false;
   }
   const auto* activity = PurposeActivity::FromWebContents(&contents);
