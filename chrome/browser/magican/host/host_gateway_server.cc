@@ -221,7 +221,7 @@ void ServeChecked(int fd, int wake, std::string_view request) {
     words = ReadPermissionWords(settings);
   }
   std::optional<RouteReply> reply = ReplyForAppOpen(
-      head.method, head.path, body, &magican::shell::OpenAppPath);
+      head.method, head.path, body, &OpenRegisteredAppPath);
   if (!reply) {
     reply = ReplyForRoute(head.method, head.path, true, settings, words);
   }

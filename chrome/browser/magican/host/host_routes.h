@@ -43,8 +43,9 @@ std::optional<RouteReply> ReplyForRoute(
     const PermissionWords& permissions);
 
 // POST /host/app/open. nullopt for every other method and path.
-// `open` is C2's `magican::shell::OpenAppPath`. The route stays out of
-// kCheckedRoutes until C1 checks it in.
+// `open` runs on the gateway accept thread. ServeChecked passes
+// OpenRegisteredAppPath. The route stays out of kCheckedRoutes until
+// C1 checks it in.
 using OpenAppPathFn = bool (*)(std::string_view path);
 std::optional<RouteReply> ReplyForAppOpen(std::string_view method,
                                           std::string_view path,
