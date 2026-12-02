@@ -136,6 +136,9 @@ class DevToolsUIBindings : public DevToolsEmbedderMessageDispatcher::Delegate,
   ~DevToolsUIBindings() override;
 
   std::string GetTypeForMetrics() override;
+  AttachmentSource GetAttachmentSource() override {
+    return AttachmentSource::kDevToolsWindow;
+  }
 
   content::WebContents* web_contents() { return web_contents_; }
   Profile* profile() { return profile_; }

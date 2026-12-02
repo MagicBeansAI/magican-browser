@@ -13,15 +13,23 @@
 #include "base/functional/bind.h"
 #include "base/run_loop.h"
 #include "base/test/run_until.h"
+#include "base/test/scoped_feature_list.h"
 #include "base/values.h"
+#include "chrome/browser/magican/automation/browser_automation_host.h"
 #include "chrome/browser/magican/automation/lane_registry.h"
 #include "chrome/browser/magican/overlay/automation_overlay_lane_observer.h"
+#include "chrome/browser/magican/wheel/fake_wheel_state_provider.h"
+#include "chrome/browser/profiles/profile.h"
 #include "chrome/browser/tab_list/tab_list_interface.h"
 #include "chrome/browser/ui/browser_window/public/browser_window_interface.h"
 #include "chrome/browser/ui/tabs/tab_strip_model.h"
+#include "chrome/common/magican_features.h"
+#include "chrome/grit/generated_resources.h"
 #include "chrome/test/base/in_process_browser_test.h"
 #include "chrome/test/base/interactive_test_utils.h"
 #include "components/tabs/public/tab_interface.h"
+#include "content/public/browser/devtools_agent_host.h"
+#include "content/public/browser/render_frame_host.h"
 #include "content/public/browser/render_widget_host_view.h"
 #include "content/public/browser/web_contents.h"
 #include "content/public/test/browser_test.h"
@@ -30,7 +38,9 @@
 #include "content/public/test/test_navigation_observer.h"
 #include "net/test/embedded_test_server/controllable_http_response.h"
 #include "net/test/embedded_test_server/embedded_test_server.h"
+#include "third_party/blink/public/common/input/web_mouse_event.h"
 #include "ui/base/accelerators/accelerator.h"
+#include "ui/base/l10n/l10n_util.h"
 #include "ui/base/test/ui_controls.h"
 #include "ui/events/event_constants.h"
 #include "ui/events/keycodes/keyboard_codes.h"
@@ -76,7 +86,8 @@ class AutomationOverlayControlsInteractiveTest : public InProcessBrowserTest {
         base::Unretained(this));
   }
 
-  bool RecordRequest(std::string_view lane,
+  bool RecordRequest(automation::TabKey tab,
+                     std::string_view lane,
                      std::string_view execution_id,
                      Action action) {
     requests_.push_back({std::string(lane), std::string(execution_id), action});
@@ -119,6 +130,157 @@ class AutomationOverlayControlsInteractiveTest : public InProcessBrowserTest {
   std::optional<net::test_server::ControllableHttpResponse> pending_navigation_;
   std::vector<Request> requests_;
 };
+
+class WheelOverlayControlsInteractiveTest
+    : public AutomationOverlayControlsInteractiveTest {
+ public:
+  WheelOverlayControlsInteractiveTest() {
+    feature_.InitAndEnableFeature(chrome::features::kMagicanPhase3);
+  }
+
+ protected:
+  void SetUpOnMainThread() override {
+    AutomationOverlayControlsInteractiveTest::SetUpOnMainThread();
+    wheel::SetWheelStateProvider(&provider_);
+  }
+
+  void TearDownOnMainThread() override {
+    wheel::SetWheelStateProvider(nullptr);
+    AutomationOverlayControlsInteractiveTest::TearDownOnMainThread();
+  }
+
+  bool WaitForSubtitle(content::WebContents* contents, int label) {
+    const auto subtitle = l10n_util::GetStringUTF16(label);
+    return base::test::RunUntil([&] {
+      const auto* controls = ControlsFor(contents);
+      return controls && controls->GetSubtitleForTesting() == subtitle;
+    });
+  }
+
+  base::test::ScopedFeatureList feature_;
+  wheel::FakeWheelStateProvider provider_;
+};
+
+IN_PROC_BROWSER_TEST_F(WheelOverlayControlsInteractiveTest,
+                       NeedsYouWithNoStatusAndClickTimeRevisionFence) {
+  auto* tab = GetTabListInterface()->GetActiveTab();
+  auto* contents = tab->GetContents();
+  const auto key = tab->GetHandle().raw_value();
+  ASSERT_NO_FATAL_FAILURE(Navigate(contents, "/title1.html"));
+
+  automation::LaneRegistry registry;
+  AutomationOverlayLaneObserver observer(registry, Handler());
+  observer.SetControlConnectionAvailable(true);
+  registry.GrantLane(kLane);
+  ASSERT_TRUE(registry.Own(kLane, key));
+
+  provider_.Publish(key, wheel::WheelDriver::kNeedsYou);
+  ASSERT_TRUE(WaitForSubtitle(contents, IDS_MAGICAN_WHEEL_NEEDS_YOU));
+  auto* controls = ControlsFor(contents);
+  EXPECT_FALSE(controls->GetButtonForTesting(Action::kDone));
+  EXPECT_FALSE(controls->GetButtonForTesting(Action::kCancel));
+
+  automation::LaneStatus status;
+  status.lane = kLane;
+  status.execution_id = "handoff";
+  status.status = LaneRunStatus::kWaitingUser;
+  status.escalation = "loop_detected";
+  registry.observers().SetStatus(status);
+  ASSERT_TRUE(WaitForButton(contents, Action::kDone, true));
+  EXPECT_TRUE(controls->GetButtonForTesting(Action::kKeepTrying));
+  EXPECT_TRUE(controls->GetButtonForTesting(Action::kCancel));
+  EXPECT_FALSE(controls->GetButtonForTesting(Action::kResume));
+  EXPECT_FALSE(controls->GetButtonForTesting(Action::kStop));
+
+  auto stale = controls->GetButtonCallbackForTesting(Action::kDone);
+  provider_.SetSnapshot(key, wheel::WheelDriver::kNeedsYou);
+  stale.Run();
+  EXPECT_TRUE(requests_.empty());
+  provider_.Notify(key);
+  auto* done = WaitForButton(contents, Action::kDone, true);
+  ASSERT_NO_FATAL_FAILURE(ClickButton(done));
+  ASSERT_TRUE(base::test::RunUntil([&] { return !requests_.empty(); }));
+  ASSERT_EQ(1u, requests_.size());
+  EXPECT_EQ(Action::kDone, requests_[0].action);
+  EXPECT_EQ("handoff", requests_[0].execution_id);
+
+  status.status = LaneRunStatus::kRunning;
+  status.escalation.reset();
+  registry.observers().SetStatus(status);
+  provider_.Publish(key, wheel::WheelDriver::kYou);
+  ASSERT_TRUE(WaitForSubtitle(contents, IDS_MAGICAN_WHEEL_YOU));
+  EXPECT_FALSE(controls->GetButtonForTesting(Action::kDone));
+  // No scoped client is attached and the server has not acknowledged pause.
+  EXPECT_TRUE(WaitForButton(contents, Action::kResume, true));
+  EXPECT_TRUE(WaitForButton(contents, Action::kStop, true));
+}
+
+IN_PROC_BROWSER_TEST_F(AutomationOverlayControlsInteractiveTest,
+                       WheelTakeoverChecksInputProvenanceAndWindowActivation) {
+  auto* tab = GetTabListInterface()->GetActiveTab();
+  auto* contents = tab->GetContents();
+  ASSERT_NO_FATAL_FAILURE(Navigate(contents, "/title1.html"));
+  content::SimulateEndOfPaintHoldingOnPrimaryMainFrame(contents);
+
+  automation::BrowserAutomationHost host;
+  host.StartWheel();
+  auto devtools = content::DevToolsAgentHost::GetOrCreateFor(contents);
+  ASSERT_TRUE(host.FindTarget(devtools->GetId()));
+  host.registry().GrantLane(kLane);
+  const auto key = tab->GetHandle().raw_value();
+  ASSERT_TRUE(host.registry().Own(kLane, key));
+  ASSERT_TRUE(host.WheelMutationRevision(key));
+
+  const auto click_with_modifier = [contents](int modifiers) {
+    content::InputEventAckWaiter down(
+        contents->GetPrimaryMainFrame()->GetRenderWidgetHost(),
+        blink::WebInputEvent::Type::kMouseDown);
+    content::SimulateMouseClick(contents, modifiers,
+                                blink::WebMouseEvent::Button::kLeft);
+    down.Wait();
+  };
+  click_with_modifier(blink::WebInputEvent::kFromDebugger);
+  EXPECT_TRUE(host.WheelMutationRevision(key));
+  click_with_modifier(blink::WebInputEvent::kFromMagican);
+  EXPECT_TRUE(host.WheelMutationRevision(key));
+
+  auto* background = GetTabListInterface()->OpenTab(
+      embedded_test_server()->GetURL("/title2.html"), 1, /*foreground=*/false);
+  ASSERT_TRUE(background);
+  ASSERT_FALSE(background->IsVisible());
+  auto* background_contents = background->GetContents();
+  ASSERT_TRUE(content::WaitForLoadStop(background_contents));
+  auto background_devtools =
+      content::DevToolsAgentHost::GetOrCreateFor(background_contents);
+  ASSERT_TRUE(host.FindTarget(background_devtools->GetId()));
+  const auto background_key = background->GetHandle().raw_value();
+  ASSERT_TRUE(host.registry().Own(kLane, background_key));
+  content::SimulateMouseClick(background_contents,
+                              blink::WebInputEvent::kNoModifiers,
+                              blink::WebMouseEvent::Button::kLeft);
+  base::RunLoop().RunUntilIdle();
+  EXPECT_TRUE(host.WheelMutationRevision(background_key));
+
+  auto* other =
+      CreateBrowser(Profile::FromBrowserContext(contents->GetBrowserContext()));
+  ASSERT_TRUE(ui_test_utils::BringBrowserWindowToFront(other));
+  ASSERT_TRUE(base::test::RunUntil(
+      [&] { return !tab->GetBrowserWindowInterface()->IsActive(); }));
+  content::SimulateMouseClick(contents, blink::WebInputEvent::kNoModifiers,
+                              blink::WebMouseEvent::Button::kLeft);
+  base::RunLoop().RunUntilIdle();
+  EXPECT_TRUE(host.WheelMutationRevision(key));
+
+  ASSERT_TRUE(ui_test_utils::BringBrowserWindowToFront(browser()));
+  const gfx::NativeWindow window = contents->GetTopLevelNativeWindow();
+  ASSERT_TRUE(ui_test_utils::SendMouseMoveSync(
+      contents->GetRenderWidgetHostView()->GetViewBounds().CenterPoint(),
+      window));
+  ASSERT_TRUE(ui_test_utils::SendMouseEventsSync(
+      ui_controls::LEFT, ui_controls::DOWN | ui_controls::UP, window));
+  EXPECT_TRUE(
+      base::test::RunUntil([&] { return !host.WheelMutationRevision(key); }));
+}
 
 IN_PROC_BROWSER_TEST_F(AutomationOverlayControlsInteractiveTest,
                        OnlyNativeInputDispatches) {

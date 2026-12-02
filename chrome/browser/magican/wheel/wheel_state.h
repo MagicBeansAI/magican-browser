@@ -40,6 +40,8 @@ class WheelStateProvider {
 // Core installs the provider while running and clears it before destruction.
 void SetWheelStateProvider(WheelStateProvider* provider);
 
+bool IsWheelUiEnabled();
+
 // Reads through the provider's synchronous initial snapshot. Native action
 // dispatch uses this even when a previously observed snapshot is available.
 WheelSnapshot ReadWheelState(automation::TabKey tab);

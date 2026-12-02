@@ -133,6 +133,7 @@ class BrowserAutomationHost : public AutomationHost,
                            const LanePresentation& presentation) override;
   void EndLanePresentation(const std::string& lane) override;
   bool CloseTab(TabKey tab) override;
+  bool KeepWheelHeldTab(TabKey tab) const override;
   std::unique_ptr<TabChannel> Attach(const TabTarget& target,
                                      TabChannelClient* client) override;
   void ReadSnapshotStructure(TabKey tab, SnapshotReply reply) override;
@@ -145,6 +146,7 @@ class BrowserAutomationHost : public AutomationHost,
                        std::string_view reason) override;
   void OnControlSessionOpened(AutomationSession* session) override;
   void OnControlSessionClosed(AutomationSession* session) override;
+  bool AcceptsLaneStatus(const LaneStatus& status) const override;
 
   // magican::menus::AutomationLink:
   bool SendControlEvent(std::string_view method,
@@ -160,13 +162,13 @@ class BrowserAutomationHost : public AutomationHost,
   // keep_trying. Sends Magican.executionControlRequested, with a fresh v4
   // requestId, to every control connection that said hello. Returns true
   // only when at least one connection queued it for writing; false when
-  // none did (none open, closing, or its outbound queue full), the lane has
-  // no current status, `execution_id` is not its current run, or `action`
-  // is not one of those. Clearing a pending button (on the
-  // lane's next status, or after 10 s) is the caller's. UI thread.
+  // none did or the requested action is stale or unavailable. With Wheel
+  // enabled, Resume binds to the current revision of the clicked tab.
+  // Clearing the overlay's pending button is the caller's. UI thread.
   bool RequestExecutionControl(std::string_view lane,
                                std::string_view execution_id,
-                               std::string_view action);
+                               std::string_view action,
+                               std::optional<TabKey> source_tab = std::nullopt);
   // Whether a Magician control connection is open (else the overlay shows
   // its controls disabled).
   bool HasControlConnection() const { return !control_sessions_.empty(); }
@@ -185,6 +187,11 @@ class BrowserAutomationHost : public AutomationHost,
   class TabWatcher;
   class PendingPopupWatcher;
 
+  bool SendExecutionControl(std::string_view lane,
+                            std::string_view execution_id,
+                            ExecutionControlAction action,
+                            std::string_view request_id);
+  std::optional<TabKey> FindWheelHandoffTab(std::string_view target_id) const;
   std::optional<uint64_t> NativeWheelRevision(
       const std::string& lane,
       TabKey tab,

@@ -28,6 +28,8 @@
 #include "chrome/browser/infobars/browser_infobar_manager.h"
 #include "chrome/browser/infobars/infobar_features.h"
 #include "chrome/browser/lifetime/application_lifetime.h"
+#include "chrome/browser/magican/wheel/foreign_devtools_state.h"
+#include "chrome/browser/magican/wheel/wheel_state.h"
 #include "chrome/browser/policy/developer_tools_policy_handler.h"
 #include "chrome/browser/policy/profile_policy_connector.h"
 #include "chrome/browser/profiles/keep_alive/profile_keep_alive_types.h"
@@ -55,6 +57,7 @@
 #include "components/tabs/public/tab_interface.h"
 #include "content/public/browser/browser_thread.h"
 #include "content/public/browser/devtools_agent_host.h"
+#include "content/public/browser/devtools_agent_host_client.h"
 #include "content/public/browser/devtools_agent_host_client_channel.h"
 #include "content/public/browser/render_frame_host.h"
 #include "content/public/browser/render_process_host.h"
@@ -432,11 +435,53 @@ void ChromeDevToolsManagerDelegate::ClientAttached(
     content::DevToolsAgentHostClientChannel* channel) {
   CHECK(sessions_.find(channel) == sessions_.end(), base::NotFatalUntil::M161);
   sessions_.emplace(channel, std::make_unique<ChromeDevToolsSession>(channel));
+
+  if (!magican::wheel::IsWheelUiEnabled()) {
+    return;
+  }
+  using Source = content::DevToolsAgentHostClient::AttachmentSource;
+  const auto source = channel->GetClient()->GetAttachmentSource();
+  if (source == Source::kRemoteDebugger ||
+      source == Source::kExtensionDebugger) {
+    UpdateForeignAttachment(*channel->GetAgentHost(),
+                            foreign_attachments_[channel]);
+  }
 }
 
 void ChromeDevToolsManagerDelegate::ClientDetached(
     content::DevToolsAgentHostClientChannel* channel) {
+  foreign_attachments_.erase(channel);
   sessions_.erase(channel);
+}
+
+void ChromeDevToolsManagerDelegate::AgentHostWebContentsChanged(
+    DevToolsAgentHost* agent_host) {
+  for (auto& [channel, attachment] : foreign_attachments_) {
+    if (channel->GetAgentHost() == agent_host) {
+      UpdateForeignAttachment(*agent_host, attachment);
+    }
+  }
+}
+
+void ChromeDevToolsManagerDelegate::UpdateForeignAttachment(
+    DevToolsAgentHost& host,
+    ForeignAttachment& attachment) {
+  auto* contents = host.GetWebContents();
+  if (contents) {
+    contents = contents->GetOutermostWebContents();
+    if (contents->IsBeingDestroyed()) {
+      contents = nullptr;
+    }
+  }
+  if (attachment.contents.get() == contents) {
+    return;
+  }
+  attachment.contents = contents ? contents->GetWeakPtr() : nullptr;
+  using magican::wheel::ForeignDevToolsState;
+  attachment.lifetime =
+      contents ? ForeignDevToolsState::GetOrCreateForWebContents(contents)
+                     ->AddAttachment()
+               : base::ScopedClosureRunner();
 }
 
 scoped_refptr<DevToolsAgentHost> ChromeDevToolsManagerDelegate::CreateNewTarget(

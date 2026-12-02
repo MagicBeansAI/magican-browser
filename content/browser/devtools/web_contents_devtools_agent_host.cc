@@ -197,6 +197,7 @@ void WebContentsDevToolsAgentHost::InnerAttach(WebContents* wc) {
   // Once created, persist till underlying WC is detached, so that
   // the target id is retained.
   AddRef();
+  NotifyWebContentsChanged();
 }
 
 void WebContentsDevToolsAgentHost::InnerDetach() {
@@ -204,6 +205,7 @@ void WebContentsDevToolsAgentHost::InnerDetach() {
   auto_attacher_->SetWebContents(nullptr);
   GetAgentHostInstances().erase(web_contents());
   Observe(nullptr);
+  NotifyWebContentsChanged();
   // We may or may not be destructed here, depending on embedders
   // potentially retaining references.
   Release();

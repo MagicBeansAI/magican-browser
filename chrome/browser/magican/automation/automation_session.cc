@@ -114,6 +114,31 @@ std::string ExceptionMessage(const base::DictValue& details) {
   return "JavaScript execution error";
 }
 
+// These Wheel-only operations can release existing debugger or network
+// state without editing a request, providing credentials or injecting code.
+bool IsWheelRelease(std::string_view method, const base::DictValue& params) {
+  if (method == "Fetch.continueRequest" || method == "Fetch.continueResponse") {
+    return params.size() == 1 && params.FindString("requestId");
+  }
+  if (method == "Fetch.failRequest") {
+    return params.size() == 2 && params.FindString("requestId") &&
+           params.FindString("errorReason");
+  }
+  if (method == "Fetch.continueWithAuth") {
+    const auto* response = params.FindDict("authChallengeResponse");
+    if (params.size() != 2 || !params.FindString("requestId") || !response ||
+        response->size() != 1) {
+      return false;
+    }
+    const auto* action = response->FindString("response");
+    return action && (*action == "Default" || *action == "CancelAuth");
+  }
+  return params.empty() &&
+         (method == "Fetch.disable" || method == "Debugger.resume" ||
+          method == "Debugger.disable" ||
+          method == "Runtime.runIfWaitingForDebugger");
+}
+
 // An optional param: null counts as absent (contract v1 §4), so a client
 // that writes unset optionals as null is not refused.
 const base::Value* FindOptional(const base::DictValue& params,
@@ -217,6 +242,10 @@ bool AutomationHost::SetWhatsAppRing(std::string_view phase,
 void AutomationHost::OnControlSessionOpened(AutomationSession* session) {}
 
 void AutomationHost::OnControlSessionClosed(AutomationSession* session) {}
+
+bool AutomationHost::AcceptsLaneStatus(const LaneStatus& status) const {
+  return true;
+}
 
 std::optional<uint64_t> AutomationHost::WheelMutationRevision(
     TabKey tab) const {
@@ -564,6 +593,10 @@ void AutomationSession::HandleBrowserLevel(int id,
   }
 }
 
+bool AutomationHost::KeepWheelHeldTab(TabKey tab) const {
+  return false;
+}
+
 void AutomationSession::HandleSessionMessage(int id,
                                              const std::string& session_id,
                                              const std::string& method,
@@ -605,12 +638,54 @@ void AutomationSession::HandleSessionMessage(int id,
               &session_id);
     return;
   }
+  // A full-page screenshot can temporarily override the user's metrics.
+  const bool wheel_read_only =
+      read_only && !(method == "Page.captureScreenshot" &&
+                     params.FindBool("captureBeyondViewport").value_or(false));
+  const bool wheel_release = IsWheelRelease(method, params);
   std::optional<uint64_t> wheel_revision;
-  if (lane_ && !read_only) {
+  if (lane_ && !wheel_read_only && !wheel_release) {
     wheel_revision = host_->WheelMutationRevision(tab);
     if (!wheel_revision) {
       SendError(id, kErrorWheelHeld, "wheel held by user", &session_id);
       return;
+    }
+  }
+
+  if (!attachment->deferred_bootstrap.empty()) {
+    const auto bootstrap_revision = host_->WheelMutationRevision(tab);
+    if (bootstrap_revision &&
+        host_->registry().GetControl(tab) != Control::kUser) {
+      const std::string main_id = attachment->main_session_id;
+      const int generation = attachment->generation;
+      auto weak = weak_factory_.GetWeakPtr();
+      ReplayDeferredBootstrap(main_id, generation, *bootstrap_revision);
+      if (!weak) {
+        return;
+      }
+      if (!LaneAuthorityHolds()) {
+        SendError(id, kErrorHelloRequired, "lane authority revoked",
+                  &session_id);
+        RequestClose();
+        return;
+      }
+      attachment = FindAttachmentBySession(session_id);
+      if (!attachment || attachment->generation != generation ||
+          !LaneStillOwns(*attachment)) {
+        SendError(id, kErrorGeneric, "no tab attached for this session",
+                  &session_id);
+        return;
+      }
+      if (!read_only && host_->registry().GetControl(tab) == Control::kUser) {
+        SendError(id, kErrorUnderUserControl, "tab is under user control",
+                  &session_id);
+        return;
+      }
+      if (wheel_revision &&
+          host_->WheelMutationRevision(tab) != wheel_revision) {
+        SendError(id, kErrorWheelHeld, "wheel held by user", &session_id);
+        return;
+      }
     }
   }
 
@@ -698,17 +773,6 @@ void AutomationSession::HandleSessionMessage(int id,
         }
         // Credentials for a server outside the lane become CancelAuth.
         CheckAuthResponse(method, params, challenge, sites);
-        if (seen != attachment->auth_challenges.end()) {
-          attachment->auth_challenges.erase(seen);
-        }
-      }
-      // These end the pause; a later pause of the same request (response
-      // stage) is recorded again.
-      if (request_id && (method == "Fetch.fulfillRequest" ||
-                         method == "Fetch.continueRequest" ||
-                         method == "Fetch.continueResponse" ||
-                         method == "Fetch.failRequest")) {
-        attachment->paused_request_urls.erase(*request_id);
       }
     }
   }
@@ -743,21 +807,40 @@ void AutomationSession::HandleSessionMessage(int id,
               &session_id);
     return;
   }
-  if (wheel_revision) {
-    int refusal = 0;
-    if (host_->registry().GetControl(tab) == Control::kUser) {
-      refusal = kErrorUnderUserControl;
-    } else if (host_->WheelMutationRevision(tab) != wheel_revision) {
-      refusal = kErrorWheelHeld;
+  const int refusal =
+      !read_only && host_->registry().GetControl(tab) == Control::kUser
+          ? kErrorUnderUserControl
+      : wheel_revision && host_->WheelMutationRevision(tab) != wheel_revision
+          ? kErrorWheelHeld
+          : 0;
+  if (refusal) {
+    const char* reason = refusal == kErrorUnderUserControl
+                             ? "tab is under user control"
+                             : "wheel held by user";
+    attachment->pending_evaluates.erase({session_id, id});
+    attachment->pending_replies.erase(wire_id);
+    attachment->dropped_sites.erase(wire_id);
+    ReportCompletion(*attachment, session_id, wire_id,
+                     base::DictValue().Set(
+                         "error", base::DictValue().Set("message", reason)));
+    if (weak) {
+      SendError(id, refusal, reason, &session_id);
     }
-    if (refusal) {
-      attachment->pending_evaluates.erase({session_id, id});
-      attachment->observed_commands.erase({session_id, wire_id});
-      SendError(id, refusal,
-                refusal == kErrorUnderUserControl ? "tab is under user control"
-                                                  : "wheel held by user",
-                &session_id);
-      return;
+    return;
+  }
+
+  // Only forget an intercepted request after its release passed the final
+  // fence. A retry still needs the original site and authentication scope.
+  if (lane_) {
+    if (const auto* request_id = params.FindString("requestId")) {
+      if (method == "Fetch.continueWithAuth") {
+        attachment->auth_challenges.erase(*request_id);
+      } else if (method == "Fetch.fulfillRequest" ||
+                 method == "Fetch.continueRequest" ||
+                 method == "Fetch.continueResponse" ||
+                 method == "Fetch.failRequest") {
+        attachment->paused_request_urls.erase(*request_id);
+      }
     }
   }
 
@@ -916,7 +999,40 @@ void AutomationSession::SendBootstrap(const std::string& main_session_id) {
     if (it == attachments_.end()) {
       return;
     }
-    SendInternal(*it->second, method, std::move(params));
+    auto& attachment = *it->second;
+    const TabKey tab = attachment.target.tab;
+    if (lane_ && !IsAllowedUnderUserControl(method) &&
+        LaneStillOwns(attachment) &&
+        host_->registry().GetControl(tab) != Control::kUser &&
+        !host_->WheelMutationRevision(tab)) {
+      attachment.deferred_bootstrap.emplace_back(std::move(method),
+                                                 std::move(params));
+    } else {
+      SendInternal(attachment, method, std::move(params));
+    }
+  }
+}
+
+void AutomationSession::ReplayDeferredBootstrap(
+    const std::string& main_session_id,
+    int generation,
+    uint64_t revision) {
+  auto weak = weak_factory_.GetWeakPtr();
+  while (weak && LaneAuthorityHolds()) {
+    auto it = attachments_.find(main_session_id);
+    if (it == attachments_.end() || it->second->generation != generation ||
+        it->second->deferred_bootstrap.empty() || !LaneStillOwns(*it->second)) {
+      return;
+    }
+    auto& attachment = *it->second;
+    const TabKey tab = attachment.target.tab;
+    if (host_->registry().GetControl(tab) == Control::kUser ||
+        host_->WheelMutationRevision(tab) != revision) {
+      return;
+    }
+    auto command = std::move(attachment.deferred_bootstrap.front());
+    attachment.deferred_bootstrap.pop_front();
+    SendInternal(attachment, command.first, std::move(command.second));
   }
 }
 
@@ -1073,7 +1189,13 @@ void AutomationSession::CloseLane(int id, const base::DictValue& params) {
   const bool keep_tabs = keep_tabs_value && keep_tabs_value->GetBool();
   std::map<TabKey, uint64_t> close_revisions;
   base::RepeatingCallback<bool(TabKey)> may_close;
-  if (!control_only_) {
+  if (control_only_) {
+    may_close = base::BindRepeating(
+        [](const AutomationHost* host, TabKey tab) {
+          return !host->KeepWheelHeldTab(tab);
+        },
+        base::Unretained(host_.get()));
+  } else {
     may_close = base::BindRepeating(
         [](const AutomationHost* host, std::map<TabKey, uint64_t>* revisions,
            TabKey tab) {
@@ -1108,6 +1230,11 @@ void AutomationSession::CloseLane(int id, const base::DictValue& params) {
   int closed_count = 0;
   int failed_count = 0;
   for (TabKey tab : closed.to_close) {
+    if (control_only_ && host_->registry().IsOwned(*lane, tab) &&
+        host_->KeepWheelHeldTab(tab)) {
+      host_->registry().DropTab(tab);
+      continue;
+    }
     // Detach and earlier closes can reenter the browser. Do not close into a
     // document or run that changed while this scoped batch was in progress.
     if (!control_only_ &&
@@ -1247,10 +1374,16 @@ void AutomationSession::SetLaneStatus(int id, const base::DictValue& params) {
   }
   const base::Value* escalation = FindOptional(params, "escalation");
   const base::Value* input_type = FindOptional(params, "inputType");
+  const base::Value* control_request_id =
+      FindOptional(params, "controlRequestId");
+  const base::Value* handoff_target_id =
+      FindOptional(params, "handoffTargetId");
   if ((escalation && !escalation->is_string()) ||
-      (input_type && !input_type->is_string())) {
+      (input_type && !input_type->is_string()) ||
+      (control_request_id && !control_request_id->is_string()) ||
+      (handoff_target_id && !handoff_target_id->is_string())) {
     SendError(id, kErrorInvalidParams,
-              "escalation and inputType must be strings");
+              "optional status fields must be strings");
     return;
   }
   // An ungranted lane, or one whose run Magician closed, stores nothing: a
@@ -1267,7 +1400,15 @@ void AutomationSession::SetLaneStatus(int id, const base::DictValue& params) {
     if (input_type) {
       lane_status.input_type = base::ToLowerASCII(input_type->GetString());
     }
-    host_->registry().observers().SetStatus(std::move(lane_status));
+    if (control_request_id) {
+      lane_status.control_request_id = control_request_id->GetString();
+    }
+    if (handoff_target_id) {
+      lane_status.handoff_target_id = handoff_target_id->GetString();
+    }
+    if (host_->AcceptsLaneStatus(lane_status)) {
+      host_->registry().observers().SetStatus(std::move(lane_status));
+    }
   }
   SendResult(id, base::DictValue());
 }

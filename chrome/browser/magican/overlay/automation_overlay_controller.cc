@@ -72,7 +72,8 @@ void AutomationOverlayController::Clear() {
 }
 
 std::optional<AutomationOverlayController::CommandContext>
-AutomationOverlayController::BeginCommand() {
+AutomationOverlayController::BeginCommand(automation::TabKey tab,
+                                          wheel::WheelSnapshot snapshot) {
   if (state_ != mojom::OverlayState::kRunning || !EffectsEnabled() ||
       !agent_.is_bound()) {
     return std::nullopt;
@@ -82,7 +83,7 @@ AutomationOverlayController::BeginCommand() {
       frame != web_contents()->GetPrimaryMainFrame()) {
     return std::nullopt;
   }
-  return CommandContext{bound_document_, revision_, ++command_};
+  return CommandContext{bound_document_, revision_, ++command_, tab, snapshot};
 }
 
 void AutomationOverlayController::ShowEffect(const CommandContext& context,
@@ -193,7 +194,8 @@ bool AutomationOverlayController::IsCurrentCommand(
          frame == bound_document_.AsRenderFrameHostIfValid() &&
          state_ == mojom::OverlayState::kRunning && EffectsEnabled() &&
          agent_.is_bound() && context.revision == revision_ &&
-         context.command == command_;
+         context.command == command_ &&
+         context.wheel_snapshot == wheel::ReadWheelState(context.tab);
 }
 
 WEB_CONTENTS_USER_DATA_KEY_IMPL(AutomationOverlayController);

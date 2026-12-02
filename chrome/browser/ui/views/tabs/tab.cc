@@ -24,6 +24,7 @@
 #include "chrome/browser/glic/browser_ui/tab_underline_controller.h"
 #include "chrome/browser/glic/browser_ui/tab_underline_view.h"
 #include "chrome/browser/glic/public/glic_enabling.h"
+#include "chrome/browser/magican/wheel/wheel_presentation.h"
 #include "chrome/browser/themes/theme_properties.h"
 #include "chrome/browser/ui/browser_element_identifiers.h"
 #include "chrome/browser/ui/browser_window/public/browser_window_features.h"
@@ -932,6 +933,13 @@ void Tab::PaintChildren(const views::PaintInfo& info) {
 
 void Tab::OnPaint(gfx::Canvas* canvas) {
   tab_style_views()->PaintTab(canvas);
+  if ((data_.wheel_driver || data_.has_foreign_devtools) &&
+      GetColorProvider()) {
+    magican::wheel::PaintWheelBadge(
+        *canvas, width(), height(), data_.wheel_driver,
+        data_.has_foreign_devtools,
+        tab_style_views()->CalculateTargetColors().foreground_color);
+  }
 }
 
 void Tab::AddedToWidget() {

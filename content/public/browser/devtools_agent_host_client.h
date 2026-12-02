@@ -85,6 +85,18 @@ class CONTENT_EXPORT DevToolsAgentHostClient {
   // used to emit to the correct UMA histogram.
   virtual std::string GetTypeForMetrics();
 
+  // Browser-assigned provenance for UI that reports attached debuggers.
+  enum class AttachmentSource {
+    kUnspecified,
+    kRemoteDebugger,
+    kExtensionDebugger,
+    kDevToolsWindow,
+    kEmbedderAutomation,
+  };
+  virtual AttachmentSource GetAttachmentSource() {
+    return AttachmentSource::kUnspecified;
+  }
+
   // Returns transport type and peer endpoint metadata for remote debugging
   // clients.
   virtual PeerMetadata GetPeerMetadata();

@@ -35,10 +35,13 @@ void SetWheelStateProvider(WheelStateProvider* provider) {
   Slot().changed.Notify();
 }
 
+bool IsWheelUiEnabled() {
+  return base::FeatureList::IsEnabled(chrome::features::kMagicanPhase3);
+}
+
 WheelSnapshot ReadWheelState(automation::TabKey tab) {
   WheelSnapshot snapshot;
-  if (base::FeatureList::IsEnabled(chrome::features::kMagicanPhase3) &&
-      Slot().provider) {
+  if (IsWheelUiEnabled() && Slot().provider) {
     auto observation = Slot().provider->WatchWheel(
         tab, base::BindRepeating([](WheelSnapshot* result,
                                     WheelSnapshot value) { *result = value; },
@@ -50,7 +53,7 @@ WheelSnapshot ReadWheelState(automation::TabKey tab) {
 WheelStateObservation::WheelStateObservation(automation::TabKey tab,
                                              WheelChanged callback)
     : tab_(tab), callback_(std::move(callback)) {
-  if (!base::FeatureList::IsEnabled(chrome::features::kMagicanPhase3)) {
+  if (!IsWheelUiEnabled()) {
     return;
   }
   provider_changed_ = Slot().changed.Add(base::BindRepeating(
@@ -62,13 +65,14 @@ WheelStateObservation::~WheelStateObservation() = default;
 
 void WheelStateObservation::Connect() {
   watched_tab_ = {};
-  if (!Slot().provider) {
+  auto* provider = Slot().provider.get();
+  if (!provider) {
     callback_.Run(WheelSnapshot{});
     return;
   }
   auto weak = weak_factory_.GetWeakPtr();
-  auto subscription = Slot().provider->WatchWheel(tab_, callback_);
-  if (weak) {
+  auto subscription = provider->WatchWheel(tab_, callback_);
+  if (weak && Slot().provider == provider) {
     weak->watched_tab_ = std::move(subscription);
   }
 }

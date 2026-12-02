@@ -351,7 +351,8 @@ class BrowserAutomationHost::TabWatcher : public content::WebContentsObserver {
           base::BindOnce(&BrowserAutomationHost::CheckTabAfterContentsDestroyed,
                          owner_->weak_factory_.GetWeakPtr(), tab_));
     }
-    owner_->wheel_controller_->TabDocumentChanged(tab_);
+    owner_->wheel_controller_->TabDocumentChanged(tab_,
+                                                  /*replaced_contents=*/true);
   }
 
   void WillDetach(tabs::TabInterface* tab,
@@ -429,7 +430,12 @@ BrowserAutomationHost::~BrowserAutomationHost() {
 }
 
 void BrowserAutomationHost::StartWheel() {
-  wheel_controller_ = std::make_unique<wheel::WheelController>(registry_);
+  wheel_controller_ = std::make_unique<wheel::WheelController>(
+      registry_,
+      base::BindRepeating(&BrowserAutomationHost::SendExecutionControl,
+                          base::Unretained(this)),
+      base::BindRepeating(&BrowserAutomationHost::FindWheelHandoffTab,
+                          base::Unretained(this)));
   wheel::SetWheelStateProvider(wheel_controller_.get());
 }
 
@@ -652,23 +658,65 @@ std::optional<uint64_t> BrowserAutomationHost::WheelMutationRevision(
   return 0;
 }
 
+bool BrowserAutomationHost::KeepWheelHeldTab(TabKey tab) const {
+  return wheel_controller_ && wheel_controller_->HasUserHold(tab);
+}
+
+bool BrowserAutomationHost::AcceptsLaneStatus(const LaneStatus& status) const {
+  return !wheel_controller_ || wheel_controller_->AcceptsStatus(status);
+}
+
 bool BrowserAutomationHost::RequestExecutionControl(
     std::string_view lane,
     std::string_view execution_id,
-    std::string_view action) {
-  const std::optional<ExecutionControlAction> parsed =
-      ParseExecutionControlAction(action);
+    std::string_view action,
+    std::optional<TabKey> source_tab) {
+  const auto parsed = ParseExecutionControlAction(action);
+  if (!parsed || *parsed == ExecutionControlAction::kPause) {
+    return false;
+  }
+  if (wheel_controller_ && *parsed == ExecutionControlAction::kResume) {
+    if (!source_tab || !HasControlConnection()) {
+      return false;
+    }
+    return wheel_controller_->RequestResume(*source_tab, lane, execution_id);
+  }
+  return SendExecutionControl(
+      lane, execution_id, *parsed,
+      base::Uuid::GenerateRandomV4().AsLowercaseString());
+}
+
+bool BrowserAutomationHost::SendExecutionControl(std::string_view lane,
+                                                 std::string_view execution_id,
+                                                 ExecutionControlAction action,
+                                                 std::string_view request_id) {
   const LaneStatus* status = registry_.observers().GetStatus(std::string(lane));
-  if (control_sessions_.empty() || !parsed || !status ||
+  if (!HasControlConnection() || !status ||
       status->execution_id != execution_id) {
     return false;
   }
-  // Every control connection that said hello; Magician dedupes on requestId.
-  // True only if one of them queued it.
   return SendControlEvent(
       "Magican.executionControlRequested",
-      ExecutionControlParams(base::Uuid::GenerateRandomV4().AsLowercaseString(),
-                             lane, execution_id, *parsed));
+      ExecutionControlParams(request_id, lane, execution_id, action));
+}
+
+std::optional<TabKey> BrowserAutomationHost::FindWheelHandoffTab(
+    std::string_view target_id) const {
+  scoped_refptr<content::DevToolsAgentHost> agent_host =
+      content::DevToolsAgentHost::GetForId(std::string(target_id));
+  auto* contents = agent_host ? agent_host->GetWebContents() : nullptr;
+  if (!profile_ || !contents || contents->IsBeingDestroyed() ||
+      contents->GetBrowserContext() != profile_.get() ||
+      content::DevToolsAgentHost::GetOrCreateFor(contents) != agent_host ||
+      !MayAttachToURL(contents->GetLastCommittedURL(),
+                      contents->GetWebUI() != nullptr)) {
+    return std::nullopt;
+  }
+  auto* tab = tabs::TabInterface::MaybeGetFromContents(contents);
+  if (!tab || tab->GetContents() != contents) {
+    return std::nullopt;
+  }
+  return tab->GetHandle().raw_value();
 }
 
 void BrowserAutomationHost::ReadSnapshotStructure(TabKey tab,
@@ -755,12 +803,27 @@ void BrowserAutomationHost::OnControlSessionOpened(
   control_sessions_.push_back(session);
   if (!already_connected) {
     control_connection_observers_.Notify(true);
+    if (wheel_controller_) {
+      // The session must finish registering before a failed send can remove it.
+      base::SingleThreadTaskRunner::GetCurrentDefault()->PostTask(
+          FROM_HERE,
+          base::BindOnce(
+              [](base::WeakPtr<BrowserAutomationHost> host) {
+                if (host && host->HasControlConnection()) {
+                  host->wheel_controller_->OnControlConnectionChanged(true);
+                }
+              },
+              weak_factory_.GetWeakPtr()));
+    }
   }
 }
 
 void BrowserAutomationHost::OnControlSessionClosed(
     AutomationSession* session) {
   if (std::erase(control_sessions_, session) && !HasControlConnection()) {
+    if (wheel_controller_) {
+      wheel_controller_->OnControlConnectionChanged(false);
+    }
     control_connection_observers_.Notify(false);
   }
 }
@@ -1471,7 +1534,7 @@ void BrowserAutomationHost::Watch(TabKey tab, content::WebContents* contents) {
   watchers_[tab] = std::make_unique<TabWatcher>(this, tab, contents);
   if (wheel_controller_ && contents->GetBrowserContext() == profile_.get()) {
     if (needs_document_fence) {
-      wheel_controller_->TabDocumentChanged(tab);
+      wheel_controller_->TabDocumentChanged(tab, /*replaced_contents=*/true);
     }
     wheel_controller_->TabAvailable(tab);
   }
@@ -1567,7 +1630,7 @@ void BrowserAutomationHost::OnContentsDestroyed(TabKey tab,
     return;
   }
   if (wheel_controller_) {
-    wheel_controller_->TabDocumentChanged(tab);
+    wheel_controller_->TabDocumentChanged(tab, /*replaced_contents=*/true);
   }
   // A discarded or replaced tab keeps its handle with new contents; only a
   // tab that is really gone loses its ownership (O7). Check once the swap

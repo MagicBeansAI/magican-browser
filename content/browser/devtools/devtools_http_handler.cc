@@ -358,6 +358,9 @@ class DevToolsAgentHostClientImpl : public DevToolsAgentHostClient {
   }
 
   std::string GetTypeForMetrics() override { return "RemoteDebugger"; }
+  AttachmentSource GetAttachmentSource() override {
+    return AttachmentSource::kRemoteDebugger;
+  }
 
   PeerMetadata GetPeerMetadata() override {
     return {.transport_type = PeerMetadata::TransportType::kWebSocket,

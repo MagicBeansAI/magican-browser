@@ -13,6 +13,7 @@
 #include "base/notreached.h"
 #include "base/task/sequenced_task_runner.h"
 #include "chrome/browser/magican/automation/url_policy.h"
+#include "chrome/browser/magican/wheel/wheel_presentation.h"
 #include "chrome/browser/ui/views/frame/browser_view.h"
 #include "chrome/browser/ui/views/frame/contents_container_view.h"
 #include "chrome/browser/ui/views/frame/contents_web_view.h"
@@ -41,13 +42,29 @@ using Action = AutomationOverlayControls::Action;
 using mojom::OverlayState;
 constexpr int kCornerInset = 10;
 
-base::span<const Action> ActionsForState(OverlayState state) {
+base::span<const Action> ActionsForState(
+    std::optional<OverlayState> state,
+    std::optional<wheel::WheelDriver> driver) {
+  static constexpr Action kHeld[] = {Action::kResume, Action::kStop};
+  if (driver == wheel::WheelDriver::kYou) {
+    return kHeld;
+  }
+  if (!state) {
+    return {};
+  }
   static constexpr Action kRunning[] = {Action::kStop};
   static constexpr Action kPaused[] = {Action::kResume, Action::kCancel};
   static constexpr Action kWaiting[] = {Action::kCancel};
   static constexpr Action kEscalated[] = {Action::kDone, Action::kKeepTrying,
                                           Action::kCancel};
-  switch (state) {
+  using wheel::WheelDriver;
+  if (driver == WheelDriver::kNeedsYou && *state == OverlayState::kRunning) {
+    return {};
+  }
+  if (driver == WheelDriver::kNeedsYou && *state == OverlayState::kPaused) {
+    return kWaiting;
+  }
+  switch (*state) {
     case OverlayState::kRunning:
       return kRunning;
     case OverlayState::kPaused:
@@ -100,6 +117,9 @@ int ButtonLabel(Action action) {
       return IDS_MAGICAN_AUTOMATION_DONE;
     case Action::kKeepTrying:
       return IDS_MAGICAN_AUTOMATION_KEEP_TRYING;
+    case Action::kPause:
+      // Wheel takeover sends this directly. There is no overlay Pause button.
+      NOTREACHED();
   }
   NOTREACHED();
 }
@@ -144,27 +164,41 @@ AutomationOverlayControls::AutomationOverlayControls(
 AutomationOverlayControls::~AutomationOverlayControls() = default;
 
 // static
-bool AutomationOverlayControls::IsActionAllowed(OverlayState state,
-                                                Action action) {
-  return std::ranges::contains(ActionsForState(state), action);
+bool AutomationOverlayControls::IsActionAllowed(
+    OverlayState state,
+    Action action,
+    std::optional<wheel::WheelDriver> driver) {
+  return std::ranges::contains(ActionsForState(state, driver), action);
 }
 
-void AutomationOverlayControls::Present(OverlayState state,
-                                        bool enabled,
-                                        Request request) {
+void AutomationOverlayControls::Present(
+    std::optional<OverlayState> state,
+    bool enabled,
+    Request request,
+    std::optional<wheel::WheelDriver> driver) {
   ++revision_;
   state_ = state;
+  driver_ = driver;
   enabled_ = enabled;
   request_ = std::move(request);
-  if (ActionsForState(state).empty()) {
+  if (!driver_ && ActionsForState(state_, driver_).empty()) {
     HideBubble();
     return;
   }
   ScheduleRefresh();
 }
 
+std::optional<std::u16string> AutomationOverlayControls::GetSubtitleForTesting()
+    const {
+  if (refresh_scheduled_ || !bubble_ || !bubble_->IsVisible()) {
+    return std::nullopt;
+  }
+  return bubble_delegate_->GetSubtitle();
+}
+
 void AutomationOverlayControls::Clear() {
   state_.reset();
+  driver_.reset();
   enabled_ = false;
   request_.Reset();
   HideBubble();
@@ -233,7 +267,7 @@ views::View* AutomationOverlayControls::GetAnchor() const {
 }
 
 void AutomationOverlayControls::ScheduleRefresh() {
-  if (refresh_scheduled_ || !state_) {
+  if (refresh_scheduled_ || (!state_ && !driver_)) {
     return;
   }
   refresh_scheduled_ = true;
@@ -249,7 +283,8 @@ void AutomationOverlayControls::Refresh() {
   const bool restore_focus = bubble_ && bubble_->IsActive();
   HideBubble();
   views::View* anchor = GetAnchor();
-  if (!state_ || !anchor || ActionsForState(*state_).empty()) {
+  const auto actions = ActionsForState(state_, driver_);
+  if (!anchor || (!driver_ && actions.empty())) {
     return;
   }
 
@@ -259,7 +294,7 @@ void AutomationOverlayControls::Refresh() {
   row->SetLayoutManager(std::make_unique<views::BoxLayout>(
       views::BoxLayout::Orientation::kHorizontal, gfx::Insets(), 6));
   views::View* safe_button = nullptr;
-  for (Action action : ActionsForState(*state_)) {
+  for (Action action : actions) {
     auto button = std::make_unique<views::MdTextButton>(
         base::BindRepeating(
             &AutomationOverlayControls::OnButtonPressed,
@@ -276,11 +311,16 @@ void AutomationOverlayControls::Refresh() {
   bubble_delegate_ = std::make_unique<ControlsBubbleDelegate>(anchor);
   bubble_delegate_->SetTitle(
       l10n_util::GetStringUTF16(IDS_MAGICAN_AUTOMATION_CONTROLS));
-  bubble_delegate_->SetSubtitle(
-      l10n_util::GetStringUTF16(StatusLabel(*state_)));
+  const bool show_driver_label =
+      driver_ && (driver_ != wheel::WheelDriver::kMagican || actions.empty());
+  bubble_delegate_->SetSubtitle(l10n_util::GetStringUTF16(
+      show_driver_label ? wheel::DriverLabelId(*driver_)
+                        : StatusLabel(*state_)));
   bubble_delegate_->SetButtons(
       static_cast<int>(ui::mojom::DialogButton::kNone));
   bubble_delegate_->set_close_on_deactivate(false);
+  bubble_delegate_->SetCanActivate(!actions.empty());
+  bubble_delegate_->set_accept_events(!actions.empty());
   bubble_delegate_->set_accept_drag_drop(false);
   bubble_delegate_->SetContentsView(std::move(row));
   bubble_delegate_->SetInitiallyFocusedView(safe_button);
@@ -289,7 +329,7 @@ void AutomationOverlayControls::Refresh() {
       base::BindOnce(&AutomationOverlayControls::OnBubbleClosed,
                      weak_factory_.GetWeakPtr()));
   bubble_delegate_->TriggerInputProtection(/*force_early=*/true);
-  if (restore_focus && enabled_) {
+  if (restore_focus && enabled_ && !actions.empty()) {
     bubble_->Show();
   } else {
     bubble_->ShowInactive();
@@ -341,7 +381,8 @@ void AutomationOverlayControls::RequestAction(uint64_t revision,
                                               content::WeakDocumentPtr document,
                                               Action action) {
   if (revision != revision_ || !enabled_ || !state_ || request_.is_null() ||
-      !IsActionAllowed(*state_, action) || !bubble_ || !bubble_->IsVisible()) {
+      !IsActionAllowed(*state_, action, driver_) || !bubble_ ||
+      !bubble_->IsVisible()) {
     return;
   }
   views::View* anchor = GetAnchor();

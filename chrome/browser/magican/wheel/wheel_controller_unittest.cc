@@ -9,6 +9,7 @@
 
 #include "base/functional/bind.h"
 #include "base/test/bind.h"
+#include "base/test/task_environment.h"
 #include "chrome/browser/magican/automation/lane_registry.h"
 #include "testing/gmock/include/gmock/gmock.h"
 #include "testing/gtest/include/gtest/gtest.h"
@@ -17,6 +18,7 @@ namespace magican::wheel {
 namespace {
 
 using automation::Control;
+using automation::ExecutionControlAction;
 using automation::LaneRunStatus;
 using automation::LaneStatus;
 using automation::TabKey;
@@ -45,16 +47,50 @@ class WheelControllerTest : public testing::Test {
 
   void Push(const char* execution_id,
             LaneRunStatus state,
-            const char* lane = kLane) {
+            const char* lane = kLane,
+            std::optional<std::string> control_request = std::nullopt) {
     LaneStatus status;
     status.lane = lane;
     status.execution_id = execution_id;
     status.status = state;
+    status.control_request_id = control_request;
     registry_.observers().SetStatus(status);
   }
 
+  void OpenLane() {
+    registry_.GrantLane(kLane);
+    for (TabKey tab : {kTab, kOtherTab}) {
+      controller_.TabAvailable(tab);
+      ASSERT_TRUE(registry_.Own(kLane, tab));
+    }
+    Push("execution", LaneRunStatus::kRunning);
+  }
+
+  struct Request {
+    std::string execution;
+    ExecutionControlAction action;
+    std::string id;
+  };
+  base::test::TaskEnvironment task_environment_{
+      base::test::TaskEnvironment::TimeSource::MOCK_TIME};
+  bool connected_ = false;
+  std::vector<Request> requests_;
   automation::LaneRegistry registry_;
-  WheelController controller_{registry_};
+  WheelController controller_{
+      registry_,
+      base::BindLambdaForTesting([this](std::string_view,
+                                        std::string_view execution,
+                                        ExecutionControlAction action,
+                                        std::string_view id) {
+        if (!connected_) {
+          return false;
+        }
+        requests_.push_back({std::string(execution), action, std::string(id)});
+        return true;
+      }),
+      base::BindRepeating([](std::string_view target) -> std::optional<TabKey> {
+        return target == "exact" ? std::optional<TabKey>(kTab) : std::nullopt;
+      })};
 };
 
 TEST_F(WheelControllerTest, DropAndReacquireKeepMonotonicRevisions) {
@@ -296,6 +332,208 @@ TEST_F(WheelControllerTest, ClearsOnTabAndProfileTeardown) {
   EXPECT_FALSE(cleared.driver);
   EXPECT_GT(cleared.revision, other.revision);
   EXPECT_THAT(updates, ElementsAre(acquired, closed, other, cleared));
+}
+
+TEST_F(WheelControllerTest, QueuesPauseOnceAndRequiresMatchingResume) {
+  OpenLane();
+  controller_.TakeWheelOnUserInput(kTab);
+  controller_.TakeWheelOnUserInput(kTab);
+  EXPECT_TRUE(requests_.empty());
+  EXPECT_EQ(Read(kTab).driver, WheelDriver::kYou);
+  EXPECT_EQ(Read(kOtherTab).driver, WheelDriver::kMagican);
+
+  connected_ = true;
+  controller_.OnControlConnectionChanged(true);
+  controller_.OnControlConnectionChanged(true);
+  ASSERT_EQ(requests_.size(), 1u);
+  EXPECT_EQ(requests_[0].action, ExecutionControlAction::kPause);
+  EXPECT_EQ(requests_[0].execution, "execution");
+  const auto pause_id = requests_[0].id;
+  Push("execution", LaneRunStatus::kPaused, kLane, "wrong");
+  EXPECT_EQ(Read(kOtherTab).driver, WheelDriver::kMagican);
+  Push("execution", LaneRunStatus::kPaused, kLane, pause_id);
+  EXPECT_EQ(Read(kOtherTab).driver, WheelDriver::kYou);
+
+  ASSERT_TRUE(controller_.RequestResume(kTab, kLane, "execution"));
+  ASSERT_EQ(requests_.size(), 2u);
+  EXPECT_EQ(requests_[1].action, ExecutionControlAction::kResume);
+  const auto resume_id = requests_[1].id;
+  Push("execution", LaneRunStatus::kRunning);
+  Push("execution", LaneRunStatus::kRunning, kLane, "wrong");
+  EXPECT_FALSE(controller_.AgentRevision(kTab));
+  EXPECT_FALSE(controller_.AgentRevision(kOtherTab));
+  Push("execution", LaneRunStatus::kRunning, kLane, resume_id);
+  EXPECT_TRUE(controller_.AgentRevision(kTab));
+  EXPECT_TRUE(controller_.AgentRevision(kOtherTab));
+  const auto resumed = Read(kTab);
+  Push("execution", LaneRunStatus::kPaused, kLane, pause_id);
+  Push("execution", LaneRunStatus::kRunning, kLane, resume_id);
+  EXPECT_EQ(Read(kTab), resumed);
+}
+
+TEST_F(WheelControllerTest, RetriesAnUnacknowledgedPauseWithTheSameId) {
+  OpenLane();
+  connected_ = true;
+  controller_.TakeWheelOnUserInput(kTab);
+  ASSERT_EQ(requests_.size(), 1u);
+  const auto pause_id = requests_[0].id;
+  controller_.OnControlConnectionChanged(false);
+  controller_.OnControlConnectionChanged(true);
+  ASSERT_EQ(requests_.size(), 2u);
+  EXPECT_EQ(requests_[1].id, pause_id);
+  Push("execution", LaneRunStatus::kPaused, kLane, pause_id);
+
+  controller_.OnControlConnectionChanged(false);
+  controller_.OnControlConnectionChanged(true);
+  EXPECT_EQ(requests_.size(), 2u);
+}
+
+TEST_F(WheelControllerTest, NavigationAndInputResendPauseForAbandonedResume) {
+  OpenLane();
+  connected_ = true;
+  Push("execution", LaneRunStatus::kPaused);
+  for (bool navigate : {true, false}) {
+    ASSERT_TRUE(controller_.RequestResume(kTab, kLane, "execution"));
+    const auto resume_id = requests_.back().id;
+    const size_t prior = requests_.size();
+    if (navigate) {
+      controller_.TabDocumentChanged(kTab);
+    } else {
+      controller_.TakeWheelOnUserInput(kTab);
+    }
+    Push("execution", LaneRunStatus::kRunning, kLane, resume_id);
+    task_environment_.RunUntilIdle();
+    ASSERT_EQ(requests_.size(), prior + 1);
+    const auto pause_id = requests_.back().id;
+    EXPECT_EQ(requests_.back().action, ExecutionControlAction::kPause);
+    EXPECT_NE(pause_id, resume_id);
+    EXPECT_FALSE(controller_.AgentRevision(kTab));
+    Push("execution", LaneRunStatus::kPaused, kLane, pause_id);
+    Push("execution", LaneRunStatus::kRunning, kLane, resume_id);
+    EXPECT_EQ(requests_.size(), prior + 1);
+  }
+}
+
+TEST_F(WheelControllerTest, DisconnectQueuesANewPauseOnReconnect) {
+  OpenLane();
+  connected_ = true;
+  Push("execution", LaneRunStatus::kPaused);
+  ASSERT_TRUE(controller_.RequestResume(kTab, kLane, "execution"));
+  const auto abandoned = requests_.back().id;
+  connected_ = false;
+  controller_.OnControlConnectionChanged(false);
+  ASSERT_EQ(requests_.size(), 1u);
+
+  connected_ = true;
+  controller_.OnControlConnectionChanged(true);
+  ASSERT_EQ(requests_.size(), 2u);
+  EXPECT_EQ(requests_.back().action, ExecutionControlAction::kPause);
+  EXPECT_NE(requests_.back().id, abandoned);
+  const auto before_ack = requests_.back().id;
+  Push("execution", LaneRunStatus::kRunning, kLane, abandoned);
+  ASSERT_EQ(requests_.size(), 3u);
+  EXPECT_EQ(requests_.back().action, ExecutionControlAction::kPause);
+  EXPECT_NE(requests_.back().id, before_ack);
+  Push("execution", LaneRunStatus::kRunning, kLane, abandoned);
+  EXPECT_EQ(requests_.size(), 3u);
+  EXPECT_FALSE(controller_.AgentRevision(kTab));
+
+  Push("execution", LaneRunStatus::kPaused, kLane, requests_.back().id);
+  ASSERT_TRUE(controller_.RequestResume(kTab, kLane, "execution"));
+  Push("execution", LaneRunStatus::kRunning, kLane, requests_.back().id);
+  EXPECT_TRUE(controller_.AgentRevision(kTab));
+}
+
+TEST_F(WheelControllerTest, ATimedOutResumeRepausesAndCanBeRetried) {
+  OpenLane();
+  connected_ = true;
+  Push("execution", LaneRunStatus::kPaused);
+  ASSERT_TRUE(controller_.RequestResume(kTab, kLane, "execution"));
+  const auto expired = requests_.back().id;
+  task_environment_.FastForwardBy(base::Seconds(10));
+  ASSERT_EQ(requests_.size(), 2u);
+  EXPECT_EQ(requests_.back().action, ExecutionControlAction::kPause);
+  EXPECT_NE(requests_.back().id, expired);
+
+  const auto first_pause = requests_.back().id;
+  Push("execution", LaneRunStatus::kRunning, kLane, expired);
+  EXPECT_FALSE(controller_.AgentRevision(kTab));
+  EXPECT_FALSE(controller_.AgentRevision(kOtherTab));
+  ASSERT_EQ(requests_.size(), 3u);
+  EXPECT_EQ(requests_.back().action, ExecutionControlAction::kPause);
+  EXPECT_NE(requests_.back().id, first_pause);
+
+  Push("execution", LaneRunStatus::kPaused, kLane, requests_.back().id);
+  ASSERT_TRUE(controller_.RequestResume(kTab, kLane, "execution"));
+  Push("execution", LaneRunStatus::kRunning, kLane, requests_.back().id);
+  EXPECT_TRUE(controller_.AgentRevision(kTab));
+  EXPECT_TRUE(controller_.AgentRevision(kOtherTab));
+}
+
+TEST_F(WheelControllerTest, RunningWithoutResumeEchoRepausesOnce) {
+  OpenLane();
+  connected_ = true;
+  Push("execution", LaneRunStatus::kPaused);
+  ASSERT_TRUE(controller_.RequestResume(kTab, kLane, "execution"));
+  task_environment_.FastForwardBy(base::Seconds(10));
+  ASSERT_EQ(requests_.size(), 2u);
+  const auto first_pause = requests_.back().id;
+  Push("execution", LaneRunStatus::kRunning);
+  Push("execution", LaneRunStatus::kRunning);
+  ASSERT_EQ(requests_.size(), 3u);
+  EXPECT_EQ(requests_.back().action, ExecutionControlAction::kPause);
+  EXPECT_NE(requests_.back().id, first_pause);
+  EXPECT_FALSE(controller_.AgentRevision(kTab));
+}
+
+TEST_F(WheelControllerTest, EscalatedPausesAndWaitsNeedTheUser) {
+  OpenLane();
+  connected_ = true;
+  Push("execution", LaneRunStatus::kPaused);
+  EXPECT_EQ(Read(kTab).driver, WheelDriver::kYou);
+
+  LaneStatus status;
+  status.lane = kLane;
+  status.execution_id = "execution";
+  status.escalation = "loop_detected";
+  for (auto state : {LaneRunStatus::kPaused, LaneRunStatus::kWaitingUser}) {
+    status.status = state;
+    registry_.observers().SetStatus(status);
+    EXPECT_EQ(Read(kTab).driver, WheelDriver::kNeedsYou);
+    EXPECT_EQ(Read(kOtherTab).driver, WheelDriver::kNeedsYou);
+    EXPECT_FALSE(controller_.AgentRevision(kTab));
+    EXPECT_FALSE(controller_.RequestResume(kTab, kLane, "execution"));
+  }
+}
+
+TEST_F(WheelControllerTest, OnlyTheExactLiveHandoffTabNeedsTheUser) {
+  OpenLane();
+  LaneStatus handoff;
+  handoff.lane = kLane;
+  handoff.execution_id = "execution";
+  handoff.status = LaneRunStatus::kWaitingUser;
+  handoff.input_type = "browser_handoff";
+  registry_.observers().SetStatus(handoff);
+  EXPECT_FALSE(controller_.AgentRevision(kTab));
+  EXPECT_FALSE(controller_.AgentRevision(kOtherTab));
+
+  handoff.handoff_target_id = "unresolved";
+  registry_.observers().SetStatus(handoff);
+  EXPECT_FALSE(controller_.AgentRevision(kTab));
+  EXPECT_FALSE(controller_.AgentRevision(kOtherTab));
+
+  handoff.handoff_target_id = "exact";
+  registry_.observers().SetStatus(handoff);
+  EXPECT_EQ(Read(kTab).driver, WheelDriver::kNeedsYou);
+  EXPECT_FALSE(controller_.AgentRevision(kTab));
+  EXPECT_TRUE(controller_.AgentRevision(kOtherTab));
+
+  controller_.TabDocumentChanged(kTab, /*replaced_contents=*/true);
+  EXPECT_EQ(Read(kTab).driver, WheelDriver::kYou);
+  EXPECT_FALSE(controller_.AgentRevision(kOtherTab));
+  Push("execution", LaneRunStatus::kRunning);
+  EXPECT_TRUE(controller_.AgentRevision(kTab));
+  EXPECT_TRUE(controller_.AgentRevision(kOtherTab));
 }
 
 }  // namespace

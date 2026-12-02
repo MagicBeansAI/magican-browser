@@ -4,6 +4,7 @@
 
 #include "chrome/browser/ui/views/tabs/hovercard/hover_card_anchor_target.h"
 
+#include "chrome/browser/magican/wheel/wheel_presentation.h"
 #include "chrome/browser/ui/browser_window/public/browser_window_interface.h"
 #include "chrome/browser/ui/performance_controls/tab_resource_usage_tab_helper.h"
 #include "chrome/browser/ui/tabs/alert/tab_alert_controller.h"
@@ -126,6 +127,16 @@ void HoverCardAnchorTarget::SetHoverCardDataFrom(
   card_data.thumbnail = tab_data.thumbnail;
   card_data.title_data = GetTabTitleLabel(tab_data);
   card_data.domain_data = {domain, false, gfx::ELIDE_HEAD, is_domain_url};
+  card_data.wheel_status_data.text =
+      tab_data.wheel_driver
+          ? l10n_util::GetStringUTF16(
+                magican::wheel::DriverLabelId(*tab_data.wheel_driver))
+          : std::u16string();
+
+  card_data.foreign_devtools_status_data.text =
+      tab_data.has_foreign_devtools
+          ? l10n_util::GetStringUTF16(IDS_MAGICAN_FOREIGN_DEVTOOLS_ATTACHED)
+          : std::u16string();
 
   // Now set the collaboration data.
   using collaboration::messaging::CollaborationEvent;

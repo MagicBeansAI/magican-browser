@@ -73,6 +73,8 @@ std::string_view ExecutionControlActionName(ExecutionControlAction action) {
       return "done";
     case ExecutionControlAction::kKeepTrying:
       return "keep_trying";
+    case ExecutionControlAction::kPause:
+      return "pause";
   }
   NOTREACHED();
 }
@@ -82,7 +84,7 @@ std::optional<ExecutionControlAction> ParseExecutionControlAction(
   for (ExecutionControlAction action :
        {ExecutionControlAction::kStop, ExecutionControlAction::kCancel,
         ExecutionControlAction::kResume, ExecutionControlAction::kDone,
-        ExecutionControlAction::kKeepTrying}) {
+        ExecutionControlAction::kKeepTrying, ExecutionControlAction::kPause}) {
     if (ExecutionControlActionName(action) == name) {
       return action;
     }
