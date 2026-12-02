@@ -482,14 +482,20 @@ class Cleanup {
         continue;
       }
       // As resolved: without trailing separators (self s5 r1 I1).
-      removed.push_back(base::FilePath(dir).StripTrailingSeparators());
+      const base::FilePath given =
+          base::FilePath(dir).StripTrailingSeparators();
       if (target->kind == DeletionKind::kLink) {
         // Only the link went; what it points to is not "removed".
+        removed.push_back(given);
         Add(base::StrCat({"Removed the link \"", dir,
                           "\"; the folder it points to was left in place."}));
         continue;
       }
-      removed.push_back(target->path);
+      // A folder that kept something (a runtime root's run/, the links on
+      // its route) is still there: pruned, not removed (X3 I5).
+      std::vector<base::FilePath>& gone = deleted.kept == 0 ? removed : pruned_;
+      gone.push_back(given);
+      gone.push_back(target->path);
       Add(deleted.kept == 0
               ? base::StrCat({"Removed data directory \"", dir, "\"."})
               : base::StrCat({"Removed data directory \"", dir, "\", except ",
@@ -530,8 +536,14 @@ class Cleanup {
   }
 
   // reseed_and_start (native_runtime.rs:1381-1407).
-  base::expected<void, std::string> ReseedAndStart(const base::FilePath& root) {
-    base::expected<void, std::string> seeded = EnsureRootTarget(root);
+  // `in_place`: the root is still there (X3 I5), so no link target is
+  // recreated; its removed files are seeded again where it is.
+  base::expected<void, std::string> ReseedAndStart(const base::FilePath& root,
+                                                   bool in_place) {
+    base::expected<void, std::string> seeded = base::ok();
+    if (!in_place) {
+      seeded = EnsureRootTarget(root);
+    }
     if (seeded.has_value() && context_->install_prefix.empty()) {
       seeded = base::unexpected(
           std::string("Could not locate the native install prefix"));
@@ -560,15 +572,27 @@ class Cleanup {
   }
 
   // cleanup.rs:153-173.
+  // A root inside a removed folder is re-seeded as Tauri does. A root inside
+  // a folder that kept entries (pruned, X3 I5) is not "removed" when it is
+  // still a directory at its path, its run/ and the links on its route
+  // kept: it is re-seeded in place and nothing is recreated, so no fresh
+  // folder takes the place of the one holding its run/. When it went with
+  // the rest of that folder, it is re-seeded as a removed one.
   void ReseedAndStartNative() {
-    if (registered_root_ &&
-        RootWasRemoved(*registered_root_, canonical_root_, removed_)) {
+    const bool removed =
+        registered_root_ &&
+        RootWasRemoved(*registered_root_, canonical_root_, removed_);
+    const bool pruned =
+        registered_root_ && !removed &&
+        RootWasRemoved(*registered_root_, canonical_root_, pruned_);
+    if (removed || pruned) {
       const std::string root = registered_root_->value();
+      const bool in_place = pruned && base::DirectoryExists(*registered_root_);
       if (base::expected<void, std::string> reseeded =
-              ReseedAndStart(*registered_root_);
+              ReseedAndStart(*registered_root_, in_place);
           reseeded.has_value()) {
-        Add(base::StrCat(
-            {"Re-seeded ", root, " and started the native backend again."}));
+        Add(base::StrCat({"Re-seeded ", root, in_place ? " in place" : "",
+                          " and started the native backend again."}));
       } else {
         Add(base::StrCat({"Warning: could not re-seed ", root,
                           " and start the native backend", kDash,
@@ -616,6 +640,8 @@ class Cleanup {
   std::optional<base::FilePath> registered_root_;
   std::optional<base::FilePath> canonical_root_;
   std::vector<base::FilePath> removed_;
+  // Data folders that kept something, so they are still there (X3 I5).
+  std::vector<base::FilePath> pruned_;
   std::vector<std::string> summary_;
 };
 

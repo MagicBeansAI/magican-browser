@@ -319,6 +319,62 @@ TEST_F(MagicanUninstallPathsTest, ASymlinkOnARuntimeRootsPathIsKept) {
   EXPECT_TRUE(base::DirectoryExists(outside_));
 }
 
+// X3 I5: a second link met only inside the first one's target stays too.
+// The root is Data/a/root, with Data/a -> b (relative) and
+// Data/b -> Data/real (absolute); neither the given nor the canonical
+// spelling names b.
+TEST_F(MagicanUninstallPathsTest, EveryHopOfALinkChainToARootIsKept) {
+  const base::FilePath data = home_.Append("Data");
+  const base::FilePath real_root = data.Append("real").Append("root");
+  Write(real_root.Append("run").Append("host-gateway.owner"), "browser");
+  Write(real_root.Append("config.yaml"), "config");
+  Write(data.Append("note.txt"), "x");
+  ASSERT_TRUE(base::CreateSymbolicLink(data.Append("real"), data.Append("b")));
+  ASSERT_TRUE(base::CreateSymbolicLink(base::FilePath("b"), data.Append("a")));
+  // A chain on no root's path goes.
+  ASSERT_TRUE(base::CreateSymbolicLink(base::FilePath("d"), data.Append("c")));
+  ASSERT_TRUE(base::CreateSymbolicLink(outside_, data.Append("d")));
+  const base::FilePath root = data.Append("a").Append("root");
+  ProtectRuntimeRoot(root, &roots_);
+
+  const auto target = ResolveDataDir(data.value(), roots_);
+  ASSERT_TRUE(target.has_value());
+  const DeletionResult result = Delete(*target, roots_);
+  EXPECT_TRUE(result.ok) << result.error;
+  // a, b and real/root/run.
+  EXPECT_EQ(result.kept, 3);
+  EXPECT_TRUE(base::IsLink(data.Append("a")));
+  EXPECT_TRUE(base::IsLink(data.Append("b")));
+  EXPECT_TRUE(
+      base::PathExists(root.Append("run").Append("host-gateway.owner")));
+  EXPECT_FALSE(base::PathExists(real_root.Append("config.yaml")));
+  EXPECT_FALSE(base::IsLink(data.Append("c")));
+  EXPECT_FALSE(base::IsLink(data.Append("d")));
+  EXPECT_FALSE(base::PathExists(data.Append("note.txt")));
+  EXPECT_TRUE(base::DirectoryExists(outside_));
+}
+
+// X3 I5: a route that cannot be followed to its end (here a loop) could
+// pass through any folder, so no tree is cleaned.
+TEST_F(MagicanUninstallPathsTest, AnUnfollowableRouteToARootCleansNothing) {
+  const base::FilePath data = home_.Append("Data");
+  Write(data.Append("note.txt"), "x");
+  ASSERT_TRUE(base::CreateSymbolicLink(data.Append("y"), data.Append("x")));
+  ASSERT_TRUE(base::CreateSymbolicLink(data.Append("x"), data.Append("y")));
+  ProtectRuntimeRoot(data.Append("x").Append("root"), &roots_);
+
+  const auto target = ResolveDataDir(data.value(), roots_);
+  ASSERT_TRUE(target.has_value());
+  const DeletionResult result = Delete(*target, roots_);
+  EXPECT_FALSE(result.ok);
+  EXPECT_EQ(result.error,
+            "the path to a runtime folder's run/ has symbolic links that "
+            "cannot be followed to the end, so no folder is cleaned");
+  EXPECT_TRUE(base::PathExists(data.Append("note.txt")));
+  EXPECT_TRUE(base::IsLink(data.Append("x")));
+  EXPECT_TRUE(base::IsLink(data.Append("y")));
+}
+
 // X1 r2 I5: a runtime root's run/, or anything inside it at any depth, is
 // never a target, while a folder holding it may be.
 TEST_F(MagicanUninstallPathsTest, ARuntimeRootsRunIsNeverATarget) {

@@ -122,10 +122,12 @@ enum class DeletionKind {
   // folder directly in it (the runtime root's owner markers, locks, sockets
   // and token), every runtime root's run/ and every protected path at any
   // depth (UninstallRoots, matched by file identity, so a nested registered
-  // root keeps its run/; X1 r2 I5), every symlink on the given path of a
-  // runtime root's run/ (so the kept run/ stays reachable; self x1r2 m2),
-  // every *.app bundle at any depth, and anything on another volume. Other
-  // symlinks inside are removed, never followed.
+  // root keeps its run/; X1 r2 I5), every symlink passed on the way to a
+  // runtime root's run/, each hop of a chain included (so the kept run/
+  // stays reachable; self x1r2 m2, X3 I5), every *.app bundle at any depth,
+  // and anything on another volume. Other symlinks inside are removed, never
+  // followed. When such a route cannot be followed to its end (a loop, or
+  // more than 40 links), no tree is deleted: Delete answers an error.
   kTree,
   // A symlink itself, never what it points to.
   kLink,

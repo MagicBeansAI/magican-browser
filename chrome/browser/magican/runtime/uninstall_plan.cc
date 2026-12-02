@@ -36,6 +36,12 @@ constexpr char kQuitMarkerFile[] = "desktop-app.quit";
 constexpr char kRunFolder[] = "run";
 // Deeper than any real data folder; a tree past it stops with an error.
 constexpr int kMaxTreeDepth = 256;
+// The symlinks one route to a runtime root's run/ may pass, as the kernel's
+// MAXSYMLINKS (32 on macOS, 40 on Linux); past it the route is not followed.
+constexpr int kMaxRouteLinks = 40;
+constexpr char kUnresolvedRouteError[] =
+    "the path to a runtime folder's run/ has symbolic links that cannot be "
+    "followed to the end, so no folder is cleaned";
 
 struct DirCloser {
   void operator()(DIR* dir) const { closedir(dir); }
@@ -107,30 +113,79 @@ std::vector<FileId> ProtectedIds(const UninstallRoots& roots) {
   return ids;
 }
 
-// Adds to `ids` the identity of every symlink on the given path of each
-// runtime root's run/ folder (self x1r2 m2). A tree keeps them, so the
-// run/ it keeps stays reachable at that path: with the root at
-// `<data>/link/root`, unlinking `<data>/link` would leave the real run/
-// (owner markers, locks, settings.sock) where nothing points, and a reseed
-// would make a fresh, empty root in its place. A recorded data folder that
-// is itself such a link keeps the link rule (DeletionKind::kLink).
-void AddRuntimeRootLinkIds(const UninstallRoots& roots,
+// Follows `path` as the kernel resolves it, one component and one symlink
+// at a time, and adds to `ids` the identity of every symlink it passes:
+// those named in `path` and those met only inside a link's target, such as
+// B in A -> B -> <real folder> (X3 I5). False when the route cannot be
+// followed to its end: more than kMaxRouteLinks links (a loop, say), or a
+// component or link that cannot be read. A missing component ends the
+// route, as nothing below it exists. Blocking.
+bool AddRouteLinkIds(const base::FilePath& path, std::vector<FileId>& ids) {
+  // What is left to resolve, the next component last.
+  std::vector<std::string> pending;
+  const std::vector<std::string> parts = path.GetComponents();
+  pending.assign(parts.rbegin(), parts.rend());
+  // Resolved so far: no symlink in it, so its DirName is its real parent.
+  base::FilePath at;
+  int links = 0;
+  while (!pending.empty()) {
+    const std::string part = std::move(pending.back());
+    pending.pop_back();
+    if (part == base::FilePath::kCurrentDirectory) {
+      continue;
+    }
+    if (part == base::FilePath::kParentDirectory) {
+      at = at.DirName();
+      continue;
+    }
+    const base::FilePath next =
+        at.empty() ? base::FilePath(part) : at.Append(part);
+    struct stat info = {};
+    if (!LinkStat(next, &info)) {
+      return errno == ENOENT || errno == ENOTDIR;
+    }
+    if (!S_ISLNK(info.st_mode)) {
+      at = next;
+      continue;
+    }
+    const FileId id{info.st_dev, info.st_ino};
+    if (!std::ranges::contains(ids, id)) {
+      ids.push_back(id);
+    }
+    base::FilePath target;
+    if (++links > kMaxRouteLinks || !base::ReadSymbolicLink(next, &target) ||
+        target.empty()) {
+      return false;
+    }
+    // An absolute target starts again at "/"; a relative one at the link's
+    // folder, which `at` still is.
+    if (target.IsAbsolute()) {
+      at = base::FilePath();
+    }
+    const std::vector<std::string> target_parts = target.GetComponents();
+    pending.insert(pending.end(), target_parts.rbegin(), target_parts.rend());
+  }
+  return true;
+}
+
+// Adds to `ids` the identity of every symlink on the route to each runtime
+// root's run/ folder, as given and canonical (self x1r2 m2, X3 I5): every
+// hop of every chain. A tree keeps them, so the run/ it keeps stays
+// reachable at that path: with the root at `<data>/link/root`, unlinking
+// `<data>/link`, or a second link `<data>/link` points to, would leave the
+// real run/ (owner markers, locks, settings.sock) where nothing points, and
+// a reseed would make a fresh, empty root in its place. A recorded data
+// folder that is itself such a link keeps the link rule
+// (DeletionKind::kLink). False when a route cannot be followed to its end.
+bool AddRuntimeRootLinkIds(const UninstallRoots& roots,
                            std::vector<FileId>& ids) {
+  bool resolved = true;
   for (const base::FilePath& run : roots.runtime_run_dirs) {
-    base::FilePath at;
-    for (const std::string& part : run.GetComponents()) {
-      at = at.empty() ? base::FilePath(part) : at.Append(part);
-      struct stat info = {};
-      if (!LinkStat(at, &info)) {
-        // Nothing below a missing component exists either.
-        break;
-      }
-      const FileId id{info.st_dev, info.st_ino};
-      if (S_ISLNK(info.st_mode) && !std::ranges::contains(ids, id)) {
-        ids.push_back(id);
-      }
+    if (!AddRouteLinkIds(run, ids)) {
+      resolved = false;
     }
   }
+  return resolved;
 }
 
 // A protected path, inside or holding one; a runtime root's run/ folder or
@@ -317,7 +372,14 @@ DeletionResult DeleteTree(const base::FilePath& path,
   state.device = info.st_dev;
   // Read right before the walk.
   state.keep = ProtectedIds(roots);
-  AddRuntimeRootLinkIds(roots, state.keep);
+  if (!AddRuntimeRootLinkIds(roots, state.keep)) {
+    // A link on that route could be anywhere, this tree included, and
+    // unlinking it would cut the root off from its run/ (X3 I5). Nothing
+    // is cleaned rather than risk it.
+    DeletionResult refused;
+    refused.error = kUnresolvedRouteError;
+    return refused;
+  }
   const bool emptied = EmptyDirectory(root.get(), /*top=*/true, 0, state);
   root.reset();
   DeletionResult result;

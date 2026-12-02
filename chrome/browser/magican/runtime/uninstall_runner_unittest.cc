@@ -341,8 +341,11 @@ TEST_F(MagicanUninstallRunnerTest, OnlyDataReseedsAndRestartsOurService) {
                 {"Stopped the native backend before removing its data.",
                  base::StrCat({"Removed data directory \"", notes_.value(),
                                "\", except 1 protected item."}),
+                 // The root kept its run/, so it is still there: re-seeded
+                 // in place (X3 I5).
                  base::StrCat({"Re-seeded ", notes_.value(),
-                               " and started the native backend again."})},
+                               " in place and started the native backend "
+                               "again."})},
                 "\n"));
   EXPECT_EQ(
       host_.launchctl.calls,
@@ -353,6 +356,45 @@ TEST_F(MagicanUninstallRunnerTest, OnlyDataReseedsAndRestartsOurService) {
   EXPECT_TRUE(base::DirectoryExists(notes_.Append("logs")));
   EXPECT_TRUE(base::PathExists(context_.service_plist));
   EXPECT_TRUE(base::PathExists(context_.manifest));
+  EXPECT_TRUE(StillProtected());
+}
+
+// X3 I5: the registered root is reached through two links, Data/a -> b and
+// Data/b -> Data/real. Both stay, so the root's path still reaches its
+// real run/, and the root, pruned but still there, is re-seeded in place:
+// no fresh folder replaces the one that holds its run/.
+TEST_F(MagicanUninstallRunnerTest, ATwoHopRegisteredRootIsReseededInPlace) {
+  const base::FilePath data = home_.Append("Data");
+  const base::FilePath real_root = data.Append("real").Append("root");
+  Write(real_root.Append("run").Append("host-gateway.owner"), "browser");
+  Write(real_root.Append("magician-config.yaml"), "config");
+  Write(data.Append("other.txt"), "x");
+  ASSERT_TRUE(base::CreateSymbolicLink(data.Append("real"), data.Append("b")));
+  ASSERT_TRUE(base::CreateSymbolicLink(base::FilePath("b"), data.Append("a")));
+  const base::FilePath root = data.Append("a").Append("root");
+  WriteManifest(NativeInstallManifest(
+      "2026-12-02T00:00:00Z", context_.install_prefix, "0.1.92",
+      PreExistingState{true, true, false, false}, data));
+  Write(context_.service_plist,
+        RenderMacosService(context_.install_prefix, root, {}, "/usr/bin:/bin"));
+  const std::string summary = Run(kUninstallOnlyData);
+  EXPECT_NE(
+      summary.find(base::StrCat({"Removed data directory \"", data.value(),
+                                 "\", except 3 protected items."})),
+      std::string::npos)
+      << summary;
+  EXPECT_NE(summary.find(base::StrCat(
+                {"Re-seeded ", root.value(),
+                 " in place and started the native backend again."})),
+            std::string::npos)
+      << summary;
+  EXPECT_TRUE(base::IsLink(data.Append("a")));
+  EXPECT_TRUE(base::IsLink(data.Append("b")));
+  EXPECT_TRUE(
+      base::PathExists(root.Append("run").Append("host-gateway.owner")));
+  EXPECT_TRUE(
+      base::PathExists(real_root.Append("run").Append("host-gateway.owner")));
+  EXPECT_FALSE(base::PathExists(data.Append("other.txt")));
   EXPECT_TRUE(StillProtected());
 }
 
