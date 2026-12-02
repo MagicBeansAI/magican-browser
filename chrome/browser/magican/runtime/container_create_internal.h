@@ -50,9 +50,10 @@ ContainerResult CreateContainer(ContainerCli& cli,
 // present), 500 ms, the port pre-flight, then the stage's `run`. Tauri
 // frees every port holder after the stop, the app's or not (:1897-1916); this
 // uses PreflightPorts (the in-process probe first), which frees no holder
-// and reports one as PortInUseError, with the port check for
+// and reports one as PortInUseError, with the ports offered for
 // `port-conflict` (D6). Its already_running (the managed container running
-// again after the removal) answers success without `run`.
+// again after the removal, its own record publishing the configured
+// ports) answers success without `run`.
 ContainerStartResult RecreateContainer(ContainerCli& cli,
                                        ContainerCreateHost& host,
                                        PortOps& ports,

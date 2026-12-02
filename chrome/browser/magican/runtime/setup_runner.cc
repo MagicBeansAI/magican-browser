@@ -402,11 +402,10 @@ void ExecuteContainerSetup(const Context& context,
     }
     switch (status) {
       case ContainerStatus::kRunning: {
-        // Its ports must still be its own (C1 15:30, X3 r3 I6): any other
-        // holder fails setup with the fixed text.
-        SystemPortOps ports;
-        ContainerStartResult held =
-            CheckRunningContainerPorts(cli, next, ports);
+        // Its own record must publish the configured ports (C1 15:30, self
+        // c1-1530 r1 I1); otherwise setup fails with the fixed text. No
+        // holder is looked at.
+        ContainerStartResult held = CheckRunningContainerPorts(cli, next);
         if (!held.result.has_value()) {
           start.error = Fail(emit, std::move(held.result.error()));
           return;
@@ -418,8 +417,8 @@ void ExecuteContainerSetup(const Context& context,
       case ContainerStatus::kStopped: {
         // The port pre-flight first (C1 12:25 and 15:30): the container is
         // stopped, so a host port still held after the settle is another
-        // app's, unless the managed runtime serves it again by now
-        // (already_running): then nothing is started.
+        // app's, unless the managed container runs again by now with the
+        // configured ports (already_running): then nothing is started.
         SystemPortOps ports;
         ContainerStartResult preflight = PreflightPorts(cli, next, ports);
         if (!preflight.result.has_value()) {
@@ -446,8 +445,9 @@ void ExecuteContainerSetup(const Context& context,
         // A create, or a replace whose old container this step removed:
         // the port pre-flight (C1 12:25 and 15:30). Tauri's "Local backend
         // port(s) ... are already in use" text is now the fixed one. As in
-        // Tauri, setup frees no holder. The managed runtime serving by now
-        // (already_running) is not created again; the stage is dropped.
+        // Tauri, setup frees no holder. The managed container running by
+        // now with the configured ports (already_running) is not created
+        // again; the stage is dropped.
         SystemPortOps ports;
         ContainerStartResult preflight = PreflightPorts(cli, next, ports);
         if (!preflight.result.has_value()) {

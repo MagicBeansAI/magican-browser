@@ -216,14 +216,16 @@ TEST(MagicanActivationRestart, AHeldPortStopsTheRestartsStart) {
   ScriptedLaunchctl launchctl({});
   FakePorts ports;
   ports.in_use = 3003;
-  ScriptedCli cli({Exited(0, "running|"), Exited(0)});
+  ScriptedCli cli({Exited(0, "running|"), Exited(0), Exited(0, "exited|")});
   EXPECT_EQ(RestartForActivation(ManagedBackend::kContainer, launchctl, kUid,
                                  base::FilePath(kPlist), &cli, RuntimeConfig(),
                                  ports),
             base::unexpected(
                 std::string("Port 3003 is already in use by another app")));
-  ASSERT_EQ(cli.calls.size(), 2u);
+  // The held port asks the managed container first: stopped, so lsof.
+  ASSERT_EQ(cli.calls.size(), 3u);
   EXPECT_EQ(cli.calls[1], (Args{"stop", "magician"}));
+  EXPECT_EQ(cli.calls[2].front(), "inspect");
 }
 
 TEST(MagicanActivationRestart, AMissingContainerIsNeverCreated) {

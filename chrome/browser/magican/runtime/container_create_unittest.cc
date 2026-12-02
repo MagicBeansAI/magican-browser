@@ -633,7 +633,7 @@ TEST(MagicanContainerCreate, RecreateReportsAForeignPortHolder) {
   const PortConflicts foreign = {PortConflict(3003, {PortHolder(11)})};
   RecordingPorts ports(foreign);
   ScriptedCli cli(ContainerTool::kDocker,
-                  {Exited(0, "exited|img|x"), Exited(0)});
+                  {Exited(0, "exited|img|x"), Exited(0), Exited(1)});
   const ContainerStartResult recreate = RecreateContainer(
       cli, host, ports, RuntimeConfig(), DefaultCreate(), BothKeys());
   // C1 12:25: the fixed text, and no `run`.
@@ -642,8 +642,10 @@ TEST(MagicanContainerCreate, RecreateReportsAForeignPortHolder) {
                 std::string("Port 3003 is already in use by another app")));
   ASSERT_TRUE(recreate.port_conflict.has_value());
   EXPECT_TRUE(ports.freed.empty());
-  ASSERT_EQ(cli.calls().size(), 2u);
+  // The held port asks the managed container first (missing), then lsof.
+  ASSERT_EQ(cli.calls().size(), 3u);
   EXPECT_EQ(cli.calls()[1], (Args{"rm", "magician"}));
+  EXPECT_EQ(cli.calls()[2].front(), "inspect");
   // Staged before the removal (X1 r2 I2), and gone with the refusal.
   EXPECT_EQ(host.env_file_writes, 1);
   EXPECT_TRUE(base::IsDirectoryEmpty(host.run_dir.GetPath()));
@@ -651,7 +653,8 @@ TEST(MagicanContainerCreate, RecreateReportsAForeignPortHolder) {
 
 // C1 15:30, X3 r3 I6: after the removal a runtime forwarder on the port is
 // another container's (the managed one is gone), so the create is refused
-// and nothing is freed.
+// and nothing is freed. A port only a forwarder holds is never offered for
+// freeing either (self c1-1530 r1 I1).
 TEST(MagicanContainerCreate, RecreateNeverTakesAForwarderForItsOwn) {
   FakeCreateHost host;
   PortHolder forwarder(10);
@@ -666,7 +669,7 @@ TEST(MagicanContainerCreate, RecreateNeverTakesAForwarderForItsOwn) {
   EXPECT_EQ(recreate.result,
             base::unexpected(std::string("Port 3002 is in use by Docker")));
   EXPECT_FALSE(recreate.already_running);
-  ASSERT_TRUE(recreate.port_conflict.has_value());
+  EXPECT_FALSE(recreate.port_conflict.has_value());
   EXPECT_TRUE(ports.freed.empty());
   ASSERT_EQ(cli.calls().size(), 3u);
   EXPECT_EQ(cli.calls()[1], (Args{"rm", "magician"}));
