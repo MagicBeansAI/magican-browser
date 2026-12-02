@@ -33,6 +33,7 @@ source_set("edge") {
     "//chrome/browser/magican/credential",
     "//chrome/browser/magican/host",
     "//chrome/browser/magican/host:route_process",
+    "//chrome/browser/magican/os:browser_accessibility_control",
     "//chrome/browser/magican/settings",
     "//chrome/browser/profiles:profile",
     "//chrome/browser/profiles:profile_manager",
