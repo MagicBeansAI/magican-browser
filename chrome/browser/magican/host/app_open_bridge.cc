@@ -6,7 +6,7 @@
 
 #include <utility>
 
-#include "base/memory/no_destructor.h"
+#include "base/no_destructor.h"
 #include "base/synchronization/lock.h"
 
 namespace magican::host {
