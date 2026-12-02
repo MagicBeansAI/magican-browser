@@ -32,6 +32,7 @@
 #include "chrome/browser/ui/side_panel/side_panel_ui.h"
 #include "chrome/browser/ui/tabs/tab_strip_model.h"
 #include "chrome/common/chrome_switches.h"
+#include "chrome/common/magican_ui_origin.h"
 #include "components/sessions/content/session_tab_helper.h"
 #include "components/tabs/public/tab_interface.h"
 #include "content/public/browser/message_port_provider.h"
@@ -56,7 +57,6 @@
 
 namespace {
 
-constexpr char kDefaultUiOrigin[] = "http://127.0.0.1:3002";
 constexpr char kUiOriginSwitch[] = "magican-ui-origin";
 constexpr char kSidePanelPath[] = "/side-panel";
 constexpr char kEmptyTabFragment[] = "tab=";
@@ -212,14 +212,7 @@ void MagicanSidePanelCoordinator::MaybeAddNavigationThrottle(
 
 // static
 GURL MagicanSidePanelCoordinator::ResolveUiOrigin(std::string_view raw_origin) {
-  GURL origin(raw_origin);
-  if (origin.is_valid() && origin.SchemeIsHTTPOrHTTPS() &&
-      (origin.host() == "127.0.0.1" || origin.host() == "localhost") &&
-      !origin.has_username() && !origin.has_password() &&
-      origin.path() == "/" && !origin.has_query() && !origin.has_ref()) {
-    return origin;
-  }
-  return GURL(kDefaultUiOrigin);
+  return chrome::ResolveMagicanUiOrigin(raw_origin);
 }
 
 // static

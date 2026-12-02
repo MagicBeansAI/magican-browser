@@ -261,6 +261,14 @@ constexpr std::string_view kHelpers = R"JS(
         };
     }
 
+    function selectionForBinding() {
+        const active = deepActiveElement();
+        const secure = isSecureElement(active) || pageSelectionIsSecure();
+        const text = secure ? '' :
+            trimContextText(controlSelectionText(active) || pageSelectionText());
+        return { ok: true, secure, contextText: text };
+    }
+
     function contextualAssistContext() {
         const active = deepActiveElement();
         const secure = isSecureElement(active) || pageSelectionIsSecure();
@@ -346,9 +354,18 @@ constexpr std::string_view kHelpers = R"JS(
 }  // namespace
 
 std::u16string BuildContextualAssistScript(AssistScript which) {
-  const std::string_view call = which == AssistScript::kProbe
-                                    ? "return probeContextualAssist();\n"
-                                    : "return contextualAssistContext();\n";
+  std::string_view call;
+  switch (which) {
+    case AssistScript::kProbe:
+      call = "return probeContextualAssist();\n";
+      break;
+    case AssistScript::kContext:
+      call = "return contextualAssistContext();\n";
+      break;
+    case AssistScript::kSelection:
+      call = "return selectionForBinding();\n";
+      break;
+  }
   return base::UTF8ToUTF16(
       base::StrCat({"(() => {\n'use strict';\n", kHelpers, call, "})()"}));
 }

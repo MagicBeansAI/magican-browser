@@ -40,6 +40,7 @@
 #include "chrome/browser/ui/tabs/tab_group_model.h"
 #include "chrome/browser/ui/tabs/tab_strip_model.h"
 #include "chrome/common/chrome_switches.h"
+#include "chrome/common/magican_ui_origin.h"
 #include "components/sessions/content/session_tab_helper.h"
 #include "components/tab_groups/tab_group_color.h"
 #include "components/tab_groups/tab_group_visual_data.h"
@@ -749,7 +750,7 @@ base::expected<TabTarget, BindRefusal> BrowserAutomationHost::BindTab(
   // its committed URL is the rewritten loopback one (contract v1 §4.6,
   // amendment 5a).
   const GURL& committed = contents->GetLastCommittedURL();
-  const GURL ui_origin(
+  const GURL ui_origin = chrome::ResolveMagicanUiOrigin(
       base::CommandLine::ForCurrentProcess()->GetSwitchValueASCII(
           switches::kMagicanUiOrigin));
   if (IsMagicianUiUrl(committed, ui_origin) ||

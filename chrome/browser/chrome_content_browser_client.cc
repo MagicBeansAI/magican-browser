@@ -946,10 +946,9 @@ bool IsIsolatedWebAppUrl(const GURL& url) {
 
 // Magican: Ordinary UI aliases resolve to the loopback app origin.
 GURL GetMagicanUiOrigin() {
-  const GURL origin(base::CommandLine::ForCurrentProcess()->GetSwitchValueASCII(
-      switches::kMagicanUiOrigin));
-  return chrome::IsValidMagicanUiOrigin(origin) ? origin
-                                                : GURL("http://127.0.0.1:3002");
+  return chrome::ResolveMagicanUiOrigin(
+      base::CommandLine::ForCurrentProcess()->GetSwitchValueASCII(
+          switches::kMagicanUiOrigin));
 }
 
 bool HandleMagicanURLRewrite(GURL* url, content::BrowserContext*) {
