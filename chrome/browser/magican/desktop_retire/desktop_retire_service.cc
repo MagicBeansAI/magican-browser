@@ -65,10 +65,9 @@ struct FirstPass {
 RetirePaths CurrentPaths() {
   base::ScopedBlockingCall blocking(FROM_HERE, base::BlockingType::MAY_BLOCK);
   std::unique_ptr<base::Environment> env = base::Environment::Create();
-  return RetirePathsFor(runtime::HomeDirectory(),
-                        host::ResolveGatewayRuntimeRoot(),
-                        base::apple::OuterBundlePath(),
-                        env->GetVar(kQuitMarkerVar));
+  return RetirePathsFor(
+      runtime::HomeDirectory(), host::ResolveGatewayRuntimeRoot(),
+      base::apple::OuterBundlePath(), env->GetVar(kQuitMarkerVar));
 }
 
 FirstPass RunFirstPass(BundleProbe probe, bool rollback) {
@@ -97,16 +96,17 @@ FirstPass RunFirstPass(BundleProbe probe, bool rollback) {
   return pass;
 }
 
-RunResult RunConsented(RetirePlan plan, Footprint footprint, RetirePaths paths) {
+RunResult RunConsented(RetirePlan plan,
+                       Footprint footprint,
+                       RetirePaths paths) {
   MacRetireOs os;
   return RunRetirement(plan, footprint, paths, os, base::Time::Now());
 }
 
 void OnConsentedRun(base::RepeatingClosure restart, RunResult result) {
   if (!result.failures.empty()) {
-    ShowRetireNotice(result.aborted
-                         ? "The old Magican is still running"
-                         : "Some of the old Magican is still here",
+    ShowRetireNotice(result.aborted ? "The old Magican is still running"
+                                    : "Some of the old Magican is still here",
                      result.failures);
   }
   if (result.restart_browser && !result.aborted) {
@@ -118,11 +118,10 @@ void AskAndRun(scoped_refptr<base::SequencedTaskRunner> runner,
                base::RepeatingClosure restart,
                FirstPass pass) {
   if (!ShowConsentDialog(ConsentTextFor(pass.plan, pass.footprint.running))) {
-    runner->PostTask(
-        FROM_HERE,
-        base::BindOnce(base::IgnoreResult(&RecordDeclined),
-                       std::move(pass.footprint.record), std::move(pass.paths),
-                       base::Time::Now()));
+    runner->PostTask(FROM_HERE,
+                     base::BindOnce(base::IgnoreResult(&RecordDeclined),
+                                    std::move(pass.footprint.record),
+                                    std::move(pass.paths), base::Time::Now()));
     return;
   }
   runner->PostTaskAndReplyWithResult(
@@ -172,7 +171,8 @@ void MaybeStart(base::OnceClosure start_owned_services,
     std::move(start_owned_services).Run();
     return;
   }
-  auto start = base::MakeRefCounted<StartHolder>(std::move(start_owned_services));
+  auto start =
+      base::MakeRefCounted<StartHolder>(std::move(start_owned_services));
   base::SequencedTaskRunner::GetCurrentDefault()->PostDelayedTask(
       FROM_HERE, base::BindOnce(&RunStartOnce, start), kStartFallback);
   scoped_refptr<base::SequencedTaskRunner> runner =

@@ -51,13 +51,14 @@ base::ScopedFD OpenRunDirectory(const base::FilePath& parent, bool create) {
   if (!parent_fd.is_valid() || !OwnershipEnforced(parent_fd.get())) {
     return {};
   }
-  if (create && HANDLE_EINTR(mkdirat(parent_fd.get(), kRunDirectory, 0700)) != 0 &&
+  if (create &&
+      HANDLE_EINTR(mkdirat(parent_fd.get(), kRunDirectory, 0700)) != 0 &&
       errno != EEXIST) {
     return {};
   }
-  base::ScopedFD run(HANDLE_EINTR(
-      openat(parent_fd.get(), kRunDirectory,
-             O_RDONLY | O_DIRECTORY | O_NOFOLLOW | O_CLOEXEC)));
+  base::ScopedFD run(
+      HANDLE_EINTR(openat(parent_fd.get(), kRunDirectory,
+                          O_RDONLY | O_DIRECTORY | O_NOFOLLOW | O_CLOEXEC)));
   struct stat info = {};
   if (!run.is_valid() || fstat(run.get(), &info) != 0 ||
       !S_ISDIR(info.st_mode) || info.st_uid != geteuid() ||
@@ -156,9 +157,9 @@ std::optional<base::FilePath> UniqueBackupPath(
   if (!base::CreateDirectory(backup_dir)) {
     return std::nullopt;
   }
-  return backup_dir.AppendASCII(base::StrCat(
-      {file.BaseName().value(), ".",
-       base::Uuid::GenerateRandomV4().AsLowercaseString()}));
+  return backup_dir.AppendASCII(
+      base::StrCat({file.BaseName().value(), ".",
+                    base::Uuid::GenerateRandomV4().AsLowercaseString()}));
 }
 
 }  // namespace
@@ -168,8 +169,9 @@ base::FilePath RetirementDirectory(const base::FilePath& support) {
 }
 
 base::FilePath RecordPath(const base::FilePath& support) {
-  return support.empty() ? support
-                         : RetirementDirectory(support).AppendASCII(kRecordFile);
+  return support.empty()
+             ? support
+             : RetirementDirectory(support).AppendASCII(kRecordFile);
 }
 
 base::FilePath BackupDirectory(const base::FilePath& support) {
@@ -217,9 +219,10 @@ base::FilePath OwnerMarkerPath(OwnerMarker marker,
                           : root.AppendASCII(kRunDirectory)
                                 .AppendASCII(kEdgeClientMarker);
     case OwnerMarker::kAppsOwner:
-      return app_data.empty() ? app_data
-                              : app_data.AppendASCII(apps_owner::kOwnerDirectory)
-                                    .AppendASCII(apps_owner::kOwnerMarker);
+      return app_data.empty()
+                 ? app_data
+                 : app_data.AppendASCII(apps_owner::kOwnerDirectory)
+                       .AppendASCII(apps_owner::kOwnerMarker);
   }
   return {};
 }
@@ -234,9 +237,8 @@ std::optional<std::string> ReadSmallRegularFile(const base::FilePath& path,
   base::ScopedFD fd(HANDLE_EINTR(open(
       path.value().c_str(), O_RDONLY | O_NOFOLLOW | O_NONBLOCK | O_CLOEXEC)));
   struct stat info = {};
-  if (!fd.is_valid() || fstat(fd.get(), &info) != 0 ||
-      !S_ISREG(info.st_mode) || info.st_size < 0 ||
-      static_cast<size_t>(info.st_size) > limit) {
+  if (!fd.is_valid() || fstat(fd.get(), &info) != 0 || !S_ISREG(info.st_mode) ||
+      info.st_size < 0 || static_cast<size_t>(info.st_size) > limit) {
     return std::nullopt;
   }
   std::string contents(static_cast<size_t>(info.st_size), '\0');
@@ -397,11 +399,11 @@ bool RestoreOwnerMarker(const MarkerPrior& prior) {
     return SetMarkerFile(prior.marker, prior.path, std::nullopt,
                          /*create_parent=*/false);
   }
-  return SetMarkerFile(
-      prior.marker, prior.path,
-      prior.contents ? std::optional<std::string_view>(*prior.contents)
-                     : std::nullopt,
-      /*create_parent=*/false);
+  return SetMarkerFile(prior.marker, prior.path,
+                       prior.contents
+                           ? std::optional<std::string_view>(*prior.contents)
+                           : std::nullopt,
+                       /*create_parent=*/false);
 }
 
 bool WriteQuitMarker(const base::FilePath& marker, std::string_view contents) {

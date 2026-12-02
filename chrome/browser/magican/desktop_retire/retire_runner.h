@@ -52,10 +52,11 @@ struct RetirePaths {
 
 // RetirePaths for `home`, `runtime_root` and `own_bundle`, with
 // `quit_marker_override` as MAGICIAN_DESKTOP_QUIT_MARKER.
-RetirePaths RetirePathsFor(const base::FilePath& home,
-                           const base::FilePath& runtime_root,
-                           const base::FilePath& own_bundle,
-                           const std::optional<std::string>& quit_marker_override);
+RetirePaths RetirePathsFor(
+    const base::FilePath& home,
+    const base::FilePath& runtime_root,
+    const base::FilePath& own_bundle,
+    const std::optional<std::string>& quit_marker_override);
 
 // The OS operations retirement needs beyond files.
 class RetireOs {

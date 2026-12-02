@@ -131,9 +131,9 @@ std::optional<base::FilePath> MacRetireOs::MoveToTrash(
   base::ScopedBlockingCall blocking(FROM_HERE, base::BlockingType::MAY_BLOCK);
   NSURL* trashed = nil;
   if (![NSFileManager.defaultManager
-          trashItemAtURL:base::apple::FilePathToNSURL(bundle)
-        resultingItemURL:&trashed
-                   error:nil] ||
+            trashItemAtURL:base::apple::FilePathToNSURL(bundle)
+          resultingItemURL:&trashed
+                     error:nil] ||
       !trashed) {
     return std::nullopt;
   }

@@ -25,8 +25,7 @@ std::string LoginItem(std::string_view label, std::string_view executable) {
        "\"-//Apple//DTD PLIST 1.0//EN\" "
        "\"http://www.apple.com/DTDs/PropertyList-1.0.dtd\">\n<plist "
        "version=\"1.0\">\n  <dict>\n  <key>Label</key>\n  <string>",
-       label,
-       "</string>\n  <key>ProgramArguments</key>\n  <array><string>",
+       label, "</string>\n  <key>ProgramArguments</key>\n  <array><string>",
        executable,
        "</string></array>\n  <key>RunAtLoad</key>\n  <true/>\n  "
        "</dict>\n</plist>"});
@@ -35,13 +34,15 @@ std::string LoginItem(std::string_view label, std::string_view executable) {
 // As Desktop's render_macos_service (native_runtime.rs:1703-1739) writes it.
 std::string Backend(std::string_view arguments) {
   return base::StrCat(
-      {"<?xml version=\"1.0\" encoding=\"UTF-8\"?>\n<plist version=\"1.0\"><dict>\n"
+      {"<?xml version=\"1.0\" encoding=\"UTF-8\"?>\n<plist "
+       "version=\"1.0\"><dict>\n"
        "  <key>Label</key><string>ai.magicbeans.magican.backend</string>\n"
        "  <key>ProgramArguments</key><array>",
        arguments,
        "</array>\n  <key>EnvironmentVariables</key><dict>\n"
        "    <key>MAGICIAN_ROOT_DIR</key><string>/Users/fixture/MagicianNotes"
-       "</string>\n  </dict>\n  <key>RunAtLoad</key><true/>\n</dict></plist>\n"});
+       "</string>\n  </dict>\n  "
+       "<key>RunAtLoad</key><true/>\n</dict></plist>\n"});
 }
 
 constexpr char kSupervising[] =
@@ -74,9 +75,10 @@ std::vector<MarkerState> AllMarkers(std::optional<std::string> contents) {
 }
 
 TEST(DesktopRetirePlistTest, ReadsProgramArgumentsAndValues) {
-  const std::string plist = LoginItem(
-      "Magican", "/Applications/Magican &amp; Co.app/Contents/MacOS/"
-                 "magician-desktop");
+  const std::string plist =
+      LoginItem("Magican",
+                "/Applications/Magican &amp; Co.app/Contents/MacOS/"
+                "magician-desktop");
   EXPECT_EQ(PlistStringValue(plist, "Label"), "Magican");
   EXPECT_EQ(PlistStringValue(plist, "Missing"), std::nullopt);
   const std::vector<std::string> args = PlistProgramArguments(plist);
@@ -95,9 +97,10 @@ TEST(DesktopRetirePlistTest, DisabledIgnoresWhitespace) {
 TEST(DesktopRetirePlistTest, OnlyDesktopsLoginItemMatches) {
   EXPECT_TRUE(IsDesktopLoginItem(LoginItem(
       "Magican", "/Applications/Magican.app/Contents/MacOS/magician-desktop")));
-  EXPECT_TRUE(IsDesktopLoginItem(LoginItem(
-      "Magican", "/Users/fixture/Applications/Magican.app/Contents/MacOS/"
-                 "magician-desktop.bin")));
+  EXPECT_TRUE(IsDesktopLoginItem(
+      LoginItem("Magican",
+                "/Users/fixture/Applications/Magican.app/Contents/MacOS/"
+                "magician-desktop.bin")));
   // The browser is also "Magican" now: a login item that runs its
   // executable is never Desktop's.
   EXPECT_FALSE(IsDesktopLoginItem(LoginItem(
@@ -111,8 +114,9 @@ TEST(DesktopRetirePlistTest, BundleOfExecutable) {
   EXPECT_EQ(BundleOfExecutable(base::FilePath(
                 "/Applications/Magican.app/Contents/MacOS/magician-desktop")),
             base::FilePath("/Applications/Magican.app"));
-  EXPECT_EQ(BundleOfExecutable(base::FilePath("/usr/local/bin/magician-desktop")),
-            std::nullopt);
+  EXPECT_EQ(
+      BundleOfExecutable(base::FilePath("/usr/local/bin/magician-desktop")),
+      std::nullopt);
 }
 
 TEST(DesktopRetireSupervisionTest, RewriteDropsDesktopFlagsOnly) {
@@ -127,8 +131,7 @@ TEST(DesktopRetireSupervisionTest, RewriteDropsDesktopFlagsOnly) {
   EXPECT_EQ(
       PlistProgramArguments(*rewritten),
       (std::vector<std::string>{
-          "/Users/fixture/.magician/magic-supervisor.bin",
-          "--magician-config",
+          "/Users/fixture/.magician/magic-supervisor.bin", "--magician-config",
           "/Users/fixture/MagicianNotes/magician-config.yaml",
           "--desktop-launch-at-boot=always", "--manage-desktop=0"}));
   // Everything outside ProgramArguments is kept byte for byte.
@@ -152,10 +155,10 @@ TEST(DesktopRetireSupervisionTest, RewriteHandlesEverySpelling) {
             base::FilePath("/Applications/Magican & Co.app"));
   const std::optional<std::string> rewritten = WithoutDesktopSupervision(plist);
   ASSERT_TRUE(rewritten);
-  EXPECT_EQ(PlistProgramArguments(*rewritten),
-            (std::vector<std::string>{"/p/magic-supervisor.bin",
-                                      "--desktop-env", "A=<b>",
-                                      "--manage-desktop=0"}));
+  EXPECT_EQ(
+      PlistProgramArguments(*rewritten),
+      (std::vector<std::string>{"/p/magic-supervisor.bin", "--desktop-env",
+                                "A=<b>", "--manage-desktop=0"}));
   // A kept argument keeps its escaping.
   EXPECT_NE(rewritten->find("<string>A=&lt;b&gt;</string>"), std::string::npos);
 }
@@ -166,10 +169,11 @@ TEST(DesktopRetireSupervisionTest, SupervisorQuitMarker) {
                 "<string>/p/s.bin</string><string>--desktop-quit-marker="
                 "/m/quit</string>")),
             base::FilePath("/m/quit"));
-  EXPECT_EQ(SupervisorQuitMarker(Backend(
-                "<string>/p/s.bin</string><string>--desktop-quit-marker</string>"
-                "<string>relative</string>")),
-            std::nullopt);
+  EXPECT_EQ(
+      SupervisorQuitMarker(Backend(
+          "<string>/p/s.bin</string><string>--desktop-quit-marker</string>"
+          "<string>relative</string>")),
+      std::nullopt);
 }
 
 TEST(DesktopRetireSupervisionTest, RelaunchGuardOnlyForANonDesktopBundle) {
@@ -182,17 +186,17 @@ TEST(DesktopRetireSupervisionTest, RelaunchGuardOnlyForANonDesktopBundle) {
 }
 
 TEST(DesktopRetireSupervisionTest, NothingToRewriteWithoutABundle) {
-  const std::string plist =
-      Backend("<string>/p/magic-supervisor.bin</string>"
-              "<string>--magician-config</string><string>/c.yaml</string>");
+  const std::string plist = Backend(
+      "<string>/p/magic-supervisor.bin</string>"
+      "<string>--magician-config</string><string>/c.yaml</string>");
   EXPECT_FALSE(SupervisesDesktop(plist));
   EXPECT_EQ(WithoutDesktopSupervision(plist), std::nullopt);
   EXPECT_EQ(WithoutDesktopSupervision("<plist/>"), std::nullopt);
 }
 
 TEST(DesktopRetireLocationTest, RemovableOnlyInApplications) {
-  EXPECT_TRUE(IsRemovableLocation(base::FilePath("/Applications/Magican.app"),
-                                  kHome));
+  EXPECT_TRUE(
+      IsRemovableLocation(base::FilePath("/Applications/Magican.app"), kHome));
   EXPECT_TRUE(IsRemovableLocation(
       base::FilePath("/Applications/Utilities/Magican.app"), kHome));
   EXPECT_TRUE(IsRemovableLocation(
@@ -201,20 +205,20 @@ TEST(DesktopRetireLocationTest, RemovableOnlyInApplications) {
       base::FilePath("/Users/fixture/dev/target/release/bundle/macos/"
                      "Magican.app"),
       kHome));
-  EXPECT_FALSE(IsRemovableLocation(base::FilePath("/Volumes/Magican/Magican.app"),
-                                   kHome));
+  EXPECT_FALSE(IsRemovableLocation(
+      base::FilePath("/Volumes/Magican/Magican.app"), kHome));
   EXPECT_FALSE(IsRemovableLocation(
       base::FilePath("/private/var/folders/x/AppTranslocation/y/d/Magican.app"),
       kHome));
-  EXPECT_FALSE(IsRemovableLocation(kHome.Append(".Trash").Append("Magican.app"),
-                                   kHome));
-  EXPECT_FALSE(IsRemovableLocation(base::FilePath("/Applications/../tmp/M.app"),
-                                   kHome));
+  EXPECT_FALSE(
+      IsRemovableLocation(kHome.Append(".Trash").Append("Magican.app"), kHome));
+  EXPECT_FALSE(
+      IsRemovableLocation(base::FilePath("/Applications/../tmp/M.app"), kHome));
   EXPECT_FALSE(IsRemovableLocation(base::FilePath("/Applications"), kHome));
-  EXPECT_TRUE(IsIgnoredLocation(base::FilePath("/Volumes/Magican/Magican.app"),
-                                kHome));
-  EXPECT_FALSE(IsIgnoredLocation(base::FilePath("/Applications/Magican.app"),
-                                 kHome));
+  EXPECT_TRUE(
+      IsIgnoredLocation(base::FilePath("/Volumes/Magican/Magican.app"), kHome));
+  EXPECT_FALSE(
+      IsIgnoredLocation(base::FilePath("/Applications/Magican.app"), kHome));
 }
 
 TEST(DesktopRetireRecordTest, RoundTrips) {
@@ -224,13 +228,14 @@ TEST(DesktopRetireRecordTest, RoundTrips) {
   record.trashed.push_back({base::FilePath("/Applications/Magican.app"),
                             kHome.Append(".Trash/Magican.app")});
   record.left_in_place.push_back(base::FilePath("/build/Magican.app"));
-  record.login_item = MovedPlist{kHome.Append("Library/LaunchAgents/Magican.plist"),
-                                 base::FilePath("/b/Magican.plist.1")};
+  record.login_item =
+      MovedPlist{kHome.Append("Library/LaunchAgents/Magican.plist"),
+                 base::FilePath("/b/Magican.plist.1")};
   record.backend_plist = MovedPlist{base::FilePath("/a/backend.plist"),
                                     base::FilePath("/b/backend.plist.1")};
-  record.markers.push_back(
-      {OwnerMarker::kHostGateway, base::FilePath("/r/run/host-gateway.owner"),
-       std::nullopt});
+  record.markers.push_back({OwnerMarker::kHostGateway,
+                            base::FilePath("/r/run/host-gateway.owner"),
+                            std::nullopt});
   record.markers.push_back({OwnerMarker::kAppsOwner,
                             base::FilePath("/d/app-owners/active-owner"),
                             "desktop\n"});
@@ -297,16 +302,15 @@ TEST(DesktopRetirePlanTest, RunningInstalledDesktopIsFullyRetiredWithConsent) {
 
   const RetirePlan plan = PlanRetirement(footprint);
   EXPECT_TRUE(plan.needs_consent);
-  EXPECT_EQ(plan.steps,
-            (std::vector<Step>{Step::kWriteQuitMarker, Step::kQuitDesktop,
-                               Step::kUnloadLoginItem,
-                               Step::kStopSupervisingDesktop,
-                               Step::kTrashBundles, Step::kWriteOwnerMarkers,
-                               Step::kRegisterLoginItem,
-                               Step::kRestartBrowser}));
-  EXPECT_EQ(plan.bundles_to_trash,
-            std::vector<base::FilePath>{
-                base::FilePath("/Applications/Magican.app")});
+  EXPECT_EQ(
+      plan.steps,
+      (std::vector<Step>{Step::kWriteQuitMarker, Step::kQuitDesktop,
+                         Step::kUnloadLoginItem, Step::kStopSupervisingDesktop,
+                         Step::kTrashBundles, Step::kWriteOwnerMarkers,
+                         Step::kRegisterLoginItem, Step::kRestartBrowser}));
+  EXPECT_EQ(
+      plan.bundles_to_trash,
+      std::vector<base::FilePath>{base::FilePath("/Applications/Magican.app")});
 }
 
 TEST(DesktopRetirePlanTest, DmgReplacedBundleLeavesOnlyAgents) {
@@ -386,20 +390,19 @@ TEST(DesktopRetirePlanTest, RollbackUndoesWhatWasRecorded) {
   RetireRecord record;
   record.state = RetireState::kDone;
   EXPECT_TRUE(PlanRollback(record).empty());
-  record.trashed.push_back(
-      {base::FilePath("/Applications/Magican.app"), base::FilePath("/t/M.app")});
+  record.trashed.push_back({base::FilePath("/Applications/Magican.app"),
+                            base::FilePath("/t/M.app")});
   record.login_item = MovedPlist{base::FilePath("/l"), base::FilePath("/b")};
   record.backend_plist = MovedPlist{base::FilePath("/p"), base::FilePath("/q")};
   record.markers.push_back(
       {OwnerMarker::kRuntimeLifecycle, base::FilePath("/m"), std::nullopt});
   record.registered_login_item = true;
-  EXPECT_EQ(PlanRollback(record),
-            (std::vector<RollbackStep>{
-                RollbackStep::kPutBackBundles, RollbackStep::kRestoreLoginItem,
-                RollbackStep::kRestoreBackendPlist,
-                RollbackStep::kRestoreMarkers,
-                RollbackStep::kUnregisterLoginItem,
-                RollbackStep::kRestartBrowser}));
+  EXPECT_EQ(
+      PlanRollback(record),
+      (std::vector<RollbackStep>{
+          RollbackStep::kPutBackBundles, RollbackStep::kRestoreLoginItem,
+          RollbackStep::kRestoreBackendPlist, RollbackStep::kRestoreMarkers,
+          RollbackStep::kUnregisterLoginItem, RollbackStep::kRestartBrowser}));
   record.state = RetireState::kRolledBack;
   EXPECT_TRUE(PlanRollback(record).empty());
 }

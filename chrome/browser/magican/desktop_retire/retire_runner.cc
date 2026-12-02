@@ -106,8 +106,8 @@ void ReloadBackend(const RetirePaths& paths, RetireOs& os, RunResult& result) {
 }
 
 void SetPrior(RetireRecord& record, MarkerPrior prior) {
-  auto existing = std::ranges::find(record.markers, prior.marker,
-                                    &MarkerPrior::marker);
+  auto existing =
+      std::ranges::find(record.markers, prior.marker, &MarkerPrior::marker);
   if (existing != record.markers.end()) {
     *existing = std::move(prior);
   } else {
@@ -175,8 +175,9 @@ Footprint CollectFootprint(const BundleProbe& probe,
   }
   AddUnique(candidates,
             base::FilePath("/Applications").AppendASCII(kDesktopBundleName));
-  AddUnique(candidates, paths.home.AppendASCII("Applications")
-                            .AppendASCII(kDesktopBundleName));
+  AddUnique(
+      candidates,
+      paths.home.AppendASCII("Applications").AppendASCII(kDesktopBundleName));
 
   if (std::optional<std::string> login =
           ReadSmallRegularFile(paths.login_item_plist, kPlistLimit);
@@ -231,10 +232,9 @@ bool WriteRelaunchGuard(const Footprint& footprint, const RetirePaths& paths) {
   if (!RelaunchGuardNeeded(footprint)) {
     return true;
   }
-  return WriteQuitMarker(
-      SupervisorQuitMarkerPath(footprint, paths),
-      base::StrCat({"quit-from=magican-retire-guard pid=",
-                    base::NumberToString(getpid()), "\n"}));
+  return WriteQuitMarker(SupervisorQuitMarkerPath(footprint, paths),
+                         base::StrCat({"quit-from=magican-retire-guard pid=",
+                                       base::NumberToString(getpid()), "\n"}));
 }
 
 RunResult RunRetirement(const RetirePlan& plan,
@@ -276,17 +276,17 @@ RunResult RunRetirement(const RetirePlan& plan,
             return IsDesktopLoginItem(contents);
           },
           paths, os, &record.login_item)) {
-    result.failures.push_back(base::StrCat(
-        {"Couldn't remove the old app's login item at ",
-         paths.login_item_plist.value(), "."}));
+    result.failures.push_back(
+        base::StrCat({"Couldn't remove the old app's login item at ",
+                      paths.login_item_plist.value(), "."}));
   }
   if (plan.Has(Step::kRemoveLegacyAgent) &&
       !UnloadAndBackUp(
           paths.legacy_agent_plist, [](std::string_view) { return true; },
           paths, os, &record.legacy_agent)) {
-    result.failures.push_back(base::StrCat(
-        {"Couldn't remove the old app's launch agent at ",
-         paths.legacy_agent_plist.value(), "."}));
+    result.failures.push_back(
+        base::StrCat({"Couldn't remove the old app's launch agent at ",
+                      paths.legacy_agent_plist.value(), "."}));
   }
   save();
 
@@ -319,9 +319,9 @@ RunResult RunRetirement(const RetirePlan& plan,
     if (std::optional<base::FilePath> trashed = os.MoveToTrash(bundle)) {
       record.trashed.push_back({bundle, std::move(*trashed)});
     } else {
-      result.failures.push_back(base::StrCat(
-          {"Couldn't move ", bundle.value(),
-           " to the Trash. Drag it there from Applications."}));
+      result.failures.push_back(
+          base::StrCat({"Couldn't move ", bundle.value(),
+                        " to the Trash. Drag it there from Applications."}));
       AddUnique(record.left_in_place, bundle);
     }
     save();
@@ -346,9 +346,9 @@ RunResult RunRetirement(const RetirePlan& plan,
     if (!WriteOwnerMarker(marker, kBrowserMarkerContents, paths.support,
                           paths.runtime_root, paths.app_data)) {
       if (plan.needs_consent) {
-        result.failures.push_back(base::StrCat(
-            {"Couldn't hand ", OwnerMarkerName(marker),
-             " over to Magican at ", path.value(), "."}));
+        result.failures.push_back(
+            base::StrCat({"Couldn't hand ", OwnerMarkerName(marker),
+                          " over to Magican at ", path.value(), "."}));
       }
       continue;
     }
@@ -410,11 +410,10 @@ RunResult RunRollback(const RetirePaths& paths, RetireOs& os) {
                                       ? *record->login_item
                                       : *record->legacy_agent;
         if (RestoreFromBackup(moved, /*overwrite=*/false)) {
-          os.Launchctl().Run(
-              runtime::BootstrapArgs(uid, moved.original));
+          os.Launchctl().Run(runtime::BootstrapArgs(uid, moved.original));
         } else {
-          result.failures.push_back(base::StrCat(
-              {"Couldn't restore ", moved.original.value(), "."}));
+          result.failures.push_back(
+              base::StrCat({"Couldn't restore ", moved.original.value(), "."}));
         }
         break;
       }
@@ -442,8 +441,8 @@ RunResult RunRollback(const RetirePaths& paths, RetireOs& os) {
       case RollbackStep::kRestoreMarkers:
         for (const MarkerPrior& prior : record->markers) {
           if (!RestoreOwnerMarker(prior)) {
-            result.failures.push_back(base::StrCat(
-                {"Couldn't restore ", prior.path.value(), "."}));
+            result.failures.push_back(
+                base::StrCat({"Couldn't restore ", prior.path.value(), "."}));
           }
         }
         break;

@@ -18,8 +18,7 @@
 namespace magican::desktop_retire {
 namespace {
 
-constexpr std::string_view kProgramArgumentsKey =
-    "<key>ProgramArguments</key>";
+constexpr std::string_view kProgramArgumentsKey = "<key>ProgramArguments</key>";
 constexpr std::string_view kArrayOpen = "<array>";
 constexpr std::string_view kArrayClose = "</array>";
 constexpr std::string_view kStringOpen = "<string>";
@@ -160,9 +159,8 @@ std::string_view StateName(RetireState state) {
 }
 
 std::optional<RetireState> StateFromName(std::string_view name) {
-  for (RetireState state :
-       {RetireState::kPending, RetireState::kDeclined, RetireState::kDone,
-        RetireState::kRolledBack}) {
+  for (RetireState state : {RetireState::kPending, RetireState::kDeclined,
+                            RetireState::kDone, RetireState::kRolledBack}) {
     if (StateName(state) == name) {
       return state;
     }
@@ -232,8 +230,8 @@ std::optional<std::string> PlistStringValue(std::string_view plist,
   if (close == std::string_view::npos) {
     return std::nullopt;
   }
-  return XmlUnescape(base::TrimWhitespaceASCII(rest.substr(0, close),
-                                               base::TRIM_ALL));
+  return XmlUnescape(
+      base::TrimWhitespaceASCII(rest.substr(0, close), base::TRIM_ALL));
 }
 
 bool PlistDisabled(std::string_view plist) {
@@ -543,7 +541,8 @@ bool RetirePlan::Has(Step step) const {
 bool DesktopPresent(const Footprint& footprint) {
   if (footprint.running || footprint.login_item_plist ||
       footprint.legacy_agent_present ||
-      (footprint.backend_plist && SupervisesDesktop(*footprint.backend_plist))) {
+      (footprint.backend_plist &&
+       SupervisesDesktop(*footprint.backend_plist))) {
     return true;
   }
   return std::ranges::any_of(
@@ -610,7 +609,8 @@ RetirePlan PlanRetirement(const Footprint& footprint) {
   if (!plan.markers_to_write.empty()) {
     plan.steps.push_back(Step::kWriteOwnerMarkers);
   }
-  if (footprint.login_item_plist && !PlistDisabled(*footprint.login_item_plist)) {
+  if (footprint.login_item_plist &&
+      !PlistDisabled(*footprint.login_item_plist)) {
     plan.steps.push_back(Step::kRegisterLoginItem);
   }
   // The host gateway reads its marker once at start; Edge's configuration
@@ -680,8 +680,8 @@ ConsentText ConsentTextFor(const RetirePlan& plan, bool desktop_running) {
   if (!plan.bundles_left_in_place.empty()) {
     std::string paths;
     for (size_t i = 0; i < plan.bundles_left_in_place.size() && i < 3; ++i) {
-      base::StrAppend(&paths, {i ? ", " : "",
-                               plan.bundles_left_in_place[i].value()});
+      base::StrAppend(&paths,
+                      {i ? ", " : "", plan.bundles_left_in_place[i].value()});
     }
     if (plan.bundles_left_in_place.size() > 3) {
       base::StrAppend(&paths, {" and others"});

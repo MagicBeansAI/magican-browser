@@ -168,8 +168,7 @@ class DesktopRetireRunnerTest : public testing::Test {
                       "<key>ProgramArguments</key><array>"
                       "<string>/p/magic-supervisor.bin</string>"
                       "<string>--desktop-app</string><string>",
-                      bundle.value(),
-                      "</string></array></dict></plist>"})));
+                      bundle.value(), "</string></array></dict></plist>"})));
   }
 
   std::optional<std::string> Read(const base::FilePath& path) {
@@ -201,8 +200,7 @@ TEST_F(DesktopRetireRunnerTest, FreshInstallHandsOverSilently) {
   EXPECT_FALSE(DesktopPresent(footprint));
   const RetirePlan plan = PlanRetirement(footprint);
   EXPECT_FALSE(plan.needs_consent);
-  const RunResult result =
-      RunRetirement(plan, footprint, paths_, *os_, now_);
+  const RunResult result = RunRetirement(plan, footprint, paths_, *os_, now_);
   EXPECT_TRUE(result.failures.empty());
   EXPECT_FALSE(result.restart_browser);
   for (OwnerMarker marker : kAllOwnerMarkers) {
@@ -239,8 +237,8 @@ TEST_F(DesktopRetireRunnerTest, NoRuntimeRootYetLeavesRootMarkersForLater) {
 }
 
 TEST_F(DesktopRetireRunnerTest, RetiresARunningInstalledDesktop) {
-  const base::FilePath desktop = MakeBundle(
-      home_.Append("Applications/Magican.app"), kDesktopBundleId);
+  const base::FilePath desktop =
+      MakeBundle(home_.Append("Applications/Magican.app"), kDesktopBundleId);
   WriteLoginItem(desktop);
   WriteBackend(desktop);
   ASSERT_TRUE(base::WriteFile(paths_.legacy_agent_plist, "<plist/>"));
@@ -300,8 +298,8 @@ TEST_F(DesktopRetireRunnerTest, RetiresARunningInstalledDesktop) {
 }
 
 TEST_F(DesktopRetireRunnerTest, ADesktopThatWontQuitChangesNothing) {
-  const base::FilePath desktop = MakeBundle(
-      home_.Append("Applications/Magican.app"), kDesktopBundleId);
+  const base::FilePath desktop =
+      MakeBundle(home_.Append("Applications/Magican.app"), kDesktopBundleId);
   WriteLoginItem(desktop);
   os_->running = true;
   os_->quits = false;
@@ -349,9 +347,10 @@ TEST_F(DesktopRetireRunnerTest, DmgReplacedBundleRetiresTheLeftovers) {
   EXPECT_EQ(MarkerContents(OwnerMarker::kHostGateway), "browser\n");
 }
 
-TEST_F(DesktopRetireRunnerTest, TheGuardUsesTheSupervisorsMarkerAndSparesDesktop) {
-  const base::FilePath desktop = MakeBundle(
-      home_.Append("Applications/Magican.app"), kDesktopBundleId);
+TEST_F(DesktopRetireRunnerTest,
+       TheGuardUsesTheSupervisorsMarkerAndSparesDesktop) {
+  const base::FilePath desktop =
+      MakeBundle(home_.Append("Applications/Magican.app"), kDesktopBundleId);
   WriteBackend(desktop);
   Footprint footprint = CollectFootprint(BundleProbe(), paths_, *os_);
   EXPECT_TRUE(footprint.supervised_bundle_is_desktop);
@@ -376,9 +375,9 @@ TEST_F(DesktopRetireRunnerTest, OwnBundleAndIgnoredCopiesAreNeverCandidates) {
   // Whatever their plists say: our own bundle, anything inside it, a copy
   // in the Trash and one on a disk image (never read).
   MakeBundle(own_bundle_, kDesktopBundleId);
-  const base::FilePath nested = MakeBundle(
-      own_bundle_.Append("Contents/Helpers/Magican Helper.app"),
-      kDesktopBundleId);
+  const base::FilePath nested =
+      MakeBundle(own_bundle_.Append("Contents/Helpers/Magican Helper.app"),
+                 kDesktopBundleId);
   const base::FilePath trashed =
       MakeBundle(home_.Append(".Trash/Magican.app"), kDesktopBundleId);
   BundleProbe probe;
@@ -391,8 +390,8 @@ TEST_F(DesktopRetireRunnerTest, OwnBundleAndIgnoredCopiesAreNeverCandidates) {
 }
 
 TEST_F(DesktopRetireRunnerTest, AFailedTrashIsReportedOnceAndNotRetried) {
-  const base::FilePath desktop = MakeBundle(
-      home_.Append("Applications/Magican.app"), kDesktopBundleId);
+  const base::FilePath desktop =
+      MakeBundle(home_.Append("Applications/Magican.app"), kDesktopBundleId);
   os_->trash_works = false;
   const RunResult result = Retire();
   ASSERT_EQ(result.failures.size(), 1u);
@@ -416,8 +415,8 @@ TEST_F(DesktopRetireRunnerTest, DeclineIsRecordedAndChangesNothing) {
 }
 
 TEST_F(DesktopRetireRunnerTest, RollbackRestoresTheOldApp) {
-  const base::FilePath desktop = MakeBundle(
-      home_.Append("Applications/Magican.app"), kDesktopBundleId);
+  const base::FilePath desktop =
+      MakeBundle(home_.Append("Applications/Magican.app"), kDesktopBundleId);
   WriteLoginItem(desktop);
   WriteBackend(desktop);
   ASSERT_TRUE(base::CreateDirectory(root_.Append("run")));
@@ -448,8 +447,8 @@ TEST_F(DesktopRetireRunnerTest, RollbackRestoresTheOldApp) {
 }
 
 TEST_F(DesktopRetireRunnerTest, RollbackNeverPointsTheSupervisorAtTheBrowser) {
-  const base::FilePath desktop = MakeBundle(
-      home_.Append("Applications/Magican.app"), kDesktopBundleId);
+  const base::FilePath desktop =
+      MakeBundle(home_.Append("Applications/Magican.app"), kDesktopBundleId);
   WriteBackend(desktop);
   ASSERT_TRUE(Retire().failures.empty());
   // A DMG drag put the browser where Desktop was.
