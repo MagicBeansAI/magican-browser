@@ -11,6 +11,7 @@
 #include <optional>
 #include <string>
 #include <string_view>
+#include <vector>
 
 #include "base/files/file_path.h"
 #include "base/files/scoped_file.h"
@@ -36,7 +37,8 @@ struct SpeechFiles {
 
 // One listener per login user's temporary directory. Call on a blocking
 // sequence. The private, per-launch socket path is removed with the listener.
-std::unique_ptr<Listener> CreateListener();
+std::unique_ptr<Listener> CreateListener(
+    std::string_view directory_name = "magican-helper");
 
 // Closing the browser end cancels the attempt and wakes its worker.
 bool ControlClosed(int control_fd);
@@ -44,7 +46,8 @@ bool ControlClosed(int control_fd);
 base::ScopedFD AcceptPeer(const Listener& listener,
                           pid_t pid,
                           int cancel_fd,
-                          base::TimeTicks deadline);
+                          base::TimeTicks deadline,
+                          std::string_view signing_id = kHelperSigningId);
 base::ScopedFD ConnectToBrowser(const base::FilePath& path,
                                 pid_t pid,
                                 base::TimeTicks deadline);
@@ -57,6 +60,10 @@ bool ShareOwnerLock(int peer_fd,
                     int cancel_fd,
                     base::TimeTicks deadline);
 base::ScopedFD ReceiveOwnerLock(int peer_fd, base::TimeTicks deadline);
+bool ShareHelperDescriptors(int peer_fd,
+                            const std::vector<int>& descriptors,
+                            int cancel_fd,
+                            base::TimeTicks deadline);
 
 // Requires a peer admitted by AcceptPeer or ConnectToBrowser. A failed read or
 // write ends the channel. cancel_fd is borrowed for the Channel's lifetime.

@@ -156,7 +156,7 @@ bool CheckSpeechFile(int fd, int access, struct stat& info) {
 
 }  // namespace
 
-std::unique_ptr<Listener> CreateListener() {
+std::unique_ptr<Listener> CreateListener(std::string_view directory_name) {
   // Use the login user's directory even when browser instances disagree on
   // TMPDIR, so custom profiles still share one owner lock.
   std::array<char, PATH_MAX> temporary;
@@ -166,7 +166,7 @@ std::unique_ptr<Listener> CreateListener() {
     return nullptr;
   }
   const base::FilePath root =
-      base::FilePath(temporary.data()).Append("magican-helper");
+      base::FilePath(temporary.data()).AppendASCII(directory_name);
   if (mkdir(root.value().c_str(), 0700) != 0 && errno != EEXIST) {
     return nullptr;
   }
@@ -210,13 +210,14 @@ bool ControlClosed(int control_fd) {
 base::ScopedFD AcceptPeer(const Listener& listener,
                           pid_t pid,
                           int cancel_fd,
-                          base::TimeTicks deadline) {
+                          base::TimeTicks deadline,
+                          std::string_view signing_id) {
   while (Wait(listener.socket.get(), POLLIN, cancel_fd, deadline) ==
          WaitResult::kReady) {
     base::ScopedFD peer(
         HANDLE_EINTR(accept(listener.socket.get(), nullptr, nullptr)));
     if (peer.is_valid() && ConfigureSocket(peer.get()) &&
-        CheckPeer(peer.get(), pid, kHelperSigningId)) {
+        CheckPeer(peer.get(), pid, signing_id)) {
       return peer;
     }
   }
@@ -254,9 +255,16 @@ bool ShareOwnerLock(int peer_fd,
                     int owner_fd,
                     int cancel_fd,
                     base::TimeTicks deadline) {
+  return ShareHelperDescriptors(peer_fd, {owner_fd}, cancel_fd, deadline);
+}
+
+bool ShareHelperDescriptors(int peer_fd,
+                            const std::vector<int>& descriptors,
+                            int cancel_fd,
+                            base::TimeTicks deadline) {
   const std::array<uint8_t, 1> marker = {'L'};
   return Wait(peer_fd, POLLOUT, cancel_fd, deadline) == WaitResult::kReady &&
-         base::UnixDomainSocket::SendMsg(peer_fd, marker, {owner_fd});
+         base::UnixDomainSocket::SendMsg(peer_fd, marker, descriptors);
 }
 
 base::ScopedFD ReceiveOwnerLock(int peer_fd, base::TimeTicks deadline) {
