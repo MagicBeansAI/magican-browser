@@ -536,9 +536,21 @@ Reply RunCommand(LifecycleCommand command, PortConflicts to_free) {
     return Reply(base::unexpected(kNotOwnerText));
   }
   if (command == LifecycleCommand::kFreePorts) {
-    // free_ports (commands.rs:1634-1653), with the D6 list.
+    // free_ports (commands.rs:1634-1653), with the D6 list. The managed
+    // container is asked first: while it runs, nothing is signalled (self
+    // c1-1530 r1 I1).
+    const ContainerTool tool = DetectContainerTool();
+    const base::FilePath program = ResolveToolProgram(tool);
+    SystemContainerCli cli(tool, program);
     SystemPortOps ports;
-    return Reply(base::Value(PortsToValue(ports.Free(to_free))));
+    base::expected<std::vector<uint16_t>, std::string> still_blocked =
+        FreePortsUnlessContainerRuns(program.empty() ? nullptr : &cli,
+                                     facts.config.container_name, ports,
+                                     to_free);
+    if (!still_blocked.has_value()) {
+      return Reply(base::unexpected(std::move(still_blocked.error())));
+    }
+    return Reply(base::Value(PortsToValue(*still_blocked)));
   }
   if (command == LifecycleCommand::kActivateOnboarding) {
     return RunActivationRestart(facts);

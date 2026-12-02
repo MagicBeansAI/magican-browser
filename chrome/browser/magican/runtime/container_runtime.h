@@ -265,6 +265,28 @@ ContainerStartResult PreflightPorts(ContainerCli& cli,
 ContainerStartResult CheckRunningContainerPorts(ContainerCli& cli,
                                                 const RuntimeConfig& config);
 
+// free_ports' refusals: fixed texts, and nothing was signalled.
+inline constexpr char kFreePortsWhileRunningError[] =
+    "Nothing was freed: the container is running.";
+inline constexpr char kFreePortsStateUnknownError[] =
+    "Nothing was freed: the container's state could not be read.";
+
+// free_ports (commands.rs:1634-1653) with the managed container `name`
+// re-checked right before anything is signalled (self c1-1530 r1 I1): the
+// page's last port check can be minutes old, and a container running now
+// may be what holds the ports. Running or restarting is
+// kFreePortsWhileRunningError, an inspect that fails is
+// kFreePortsStateUnknownError: nothing is signalled. Only a stopped or
+// missing container lets `ports.Free(conflicts)` run, which keeps its own
+// never-kill rules (FreeConflictsWith, MayKill). `cli` is null when no
+// container CLI is installed, and an empty `name` names no container: no
+// managed container can run then. Blocking.
+base::expected<std::vector<uint16_t>, std::string> FreePortsUnlessContainerRuns(
+    ContainerCli* cli,
+    std::string_view name,
+    PortOps& ports,
+    base::span<const PortConflict> conflicts);
+
 // stop_container_inner's container branch (commands.rs:1832-1843).
 ContainerResult StopContainer(ContainerCli& cli, std::string_view name);
 

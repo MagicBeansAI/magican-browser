@@ -771,6 +771,48 @@ TEST(MagicanContainerRuntime, PreflightPassesAPortReleasedBeforeTheCheck) {
   EXPECT_EQ(ports.checks, 1);
 }
 
+// Self c1-1530 r1 I1: free_ports asks the managed container right before
+// anything is signalled. While it runs or restarts, or its state cannot be
+// read, nothing is freed, whatever the page's last check holds.
+TEST(MagicanContainerRuntime, FreePortsSignalsNothingWhileOurContainerRuns) {
+  const PortConflicts last_check = {HeldBy(3002, 11),
+                                    HeldBy(3003, 10, kDockerBackend, "Docker")};
+  ToolResult unlaunched;
+  for (const auto& [answer, error] :
+       std::initializer_list<std::pair<ToolResult, const char*>>{
+           {Exited(0, "running|img|x"), kFreePortsWhileRunningError},
+           {Exited(0, "restarting|img|x"), kFreePortsWhileRunningError},
+           {unlaunched, kFreePortsStateUnknownError},
+       }) {
+    FakeCli cli(ContainerTool::kDocker, {answer});
+    FakePorts ports({}, {3003});
+    EXPECT_EQ(FreePortsUnlessContainerRuns(&cli, "magician", ports, last_check),
+              base::unexpected(std::string(error)));
+    EXPECT_TRUE(ports.freed_ports.empty());
+    ASSERT_EQ(cli.calls().size(), 1u);
+    EXPECT_EQ(cli.calls()[0].front(), "inspect");
+  }
+  // Stopped or missing: Free runs, with its own never-kill rules.
+  for (const ToolResult& answer : {Exited(0, "exited|img|x"), Exited(1)}) {
+    FakeCli cli(ContainerTool::kDocker, {answer});
+    FakePorts ports({}, {3003});
+    EXPECT_EQ(FreePortsUnlessContainerRuns(&cli, "magician", ports, last_check),
+              std::vector<uint16_t>{3003});
+    EXPECT_EQ(ports.freed_ports, (std::vector<uint16_t>{3002, 3003}));
+  }
+  // No container CLI, or no container name: no managed container can run.
+  FakePorts no_cli({}, {});
+  EXPECT_EQ(
+      FreePortsUnlessContainerRuns(nullptr, "magician", no_cli, last_check),
+      std::vector<uint16_t>{});
+  EXPECT_EQ(no_cli.freed_ports, (std::vector<uint16_t>{3002, 3003}));
+  FakeCli unused(ContainerTool::kDocker, {});
+  FakePorts no_name({}, {});
+  EXPECT_TRUE(FreePortsUnlessContainerRuns(&unused, "", no_name, last_check)
+                  .has_value());
+  EXPECT_TRUE(unused.calls().empty());
+}
+
 TEST(MagicanContainerRuntime, StopRunsStop) {
   FakeCli cli(ContainerTool::kAppleContainer, {Exited(1, "", "not running")});
   EXPECT_EQ(

@@ -661,6 +661,25 @@ ContainerStartResult CheckRunningContainerPorts(ContainerCli& cli,
   NOTREACHED();
 }
 
+base::expected<std::vector<uint16_t>, std::string> FreePortsUnlessContainerRuns(
+    ContainerCli* cli,
+    std::string_view name,
+    PortOps& ports,
+    base::span<const PortConflict> conflicts) {
+  if (cli && !name.empty()) {
+    const base::expected<ContainerStatus, std::string> status =
+        InspectContainer(*cli, name);
+    if (!status.has_value()) {
+      return base::unexpected(std::string(kFreePortsStateUnknownError));
+    }
+    if (*status == ContainerStatus::kRunning ||
+        *status == ContainerStatus::kRestarting) {
+      return base::unexpected(std::string(kFreePortsWhileRunningError));
+    }
+  }
+  return ports.Free(conflicts);
+}
+
 ContainerResult StopContainer(ContainerCli& cli, std::string_view name) {
   return RunOnManagedContainer(cli, "Stopping the container", StopArgs(name));
 }
