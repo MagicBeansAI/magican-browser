@@ -50,7 +50,9 @@ TEST_F(WheelStateTest, PerTabInitialStateTransitionsAndProviderTeardown) {
 }
 
 // v1 ships the fused UI and native automation on by default (user, 3 Dec);
-// both stay kill switches (see PhaseGateHidesProvider).
+// both stay kill switches (see PhaseGateHidesProvider). This checks the
+// compiled-in default: browser-test launchers disable both for stock suites
+// (in_process_browser_test.cc), so no browser test can.
 TEST(MagicanV1DefaultsTest, FusedUiAndNativeAutomationOnByDefault) {
   EXPECT_EQ(base::FEATURE_ENABLED_BY_DEFAULT,
             chrome::features::kMagicanPhase3.default_state);

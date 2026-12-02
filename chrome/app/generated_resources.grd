@@ -730,8 +730,8 @@ are declared in tools/grit/grit_args.gni.
         <message name="IDS_MAGICAN_AUTOMATION_PAUSED" desc="Status, actor first, in the Magican run controls and the page overlay while the run is paused. Magican is the product name and is not translated.">
           Magican paused
         </message>
-        <message name="IDS_MAGICAN_AUTOMATION_WAITING_FOR_INPUT" desc="Status in the Magican run controls and the page overlay when the run waits for the user to answer a question in the Magican app. Actor, state, then why. Magican is the product name and is not translated.">
-          Magican paused · waiting for your reply in Magican
+        <message name="IDS_MAGICAN_AUTOMATION_WAITING_FOR_INPUT" desc="Status in the Magican run controls and the page overlay when the run waits for the user to answer a question Magican asked. Actor, state, then why. Magican is the product name and is not translated.">
+          Magican paused · waiting for your reply
         </message>
         <message name="IDS_MAGICAN_AUTOMATION_WAITING_FOR_CHILDREN" desc="Status in the Magican run controls and the page overlay while the run waits for work it handed to other agents. Magican is the product name and is not translated.">
           Magican is waiting for delegated work

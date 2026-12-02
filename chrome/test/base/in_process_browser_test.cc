@@ -76,6 +76,7 @@
 #include "chrome/common/chrome_paths.h"
 #include "chrome/common/chrome_switches.h"
 #include "chrome/common/logging_chrome.h"
+#include "chrome/common/magican_features.h"
 #include "chrome/common/pref_names.h"
 #include "chrome/common/url_constants.h"
 #include "chrome/renderer/chrome_content_renderer_client.h"
@@ -114,6 +115,7 @@
 
 #if BUILDFLAG(IS_MAC)
 #include "base/apple/scoped_nsautorelease_pool.h"
+#include "chrome/browser/magican/shell/magican_shell_features.h"
 #include "chrome/test/base/scoped_bundle_swizzler_mac.h"
 #include "components/os_crypt/common/os_crypt_switches.h"
 #include "ui/base/test/scoped_fake_nswindow_focus.h"
@@ -466,6 +468,17 @@ void InProcessBrowserTest::Initialize() {
   // (crbug.com/563340729). Dedicated prewarm tests explicitly enable it via
   // ScopedPrewarmFeatureList.
   disabled_features.push_back(features::kPrewarm);
+  // Magican: the fused UI, native automation and the menu-bar item are on by
+  // default in the product (user, 3 Dec), but stock Chromium suites keep
+  // stock behaviour. Magican's own tests opt in with a ScopedFeatureList in
+  // their fixture's constructor, which runs after this one and wins (C1
+  // ruling, 3 Dec). Not with --enable-features: that would conflict with
+  // these overrides.
+  disabled_features.push_back(chrome::features::kMagicanPhase3);
+  disabled_features.push_back(chrome::features::kMagicanNativeAutomation);
+#if BUILDFLAG(IS_MAC)
+  disabled_features.push_back(magican::shell::kMagicanMenuBarItem);
+#endif
 #if !EXPENSIVE_TEST_LOGIC_IS_ON() && !BUILDFLAG(IS_ANDROID) && \
     !BUILDFLAG(IS_MAC)
   // Running VideoCaptureService in the browser process avoids spawning a

@@ -374,19 +374,6 @@ INSTANTIATE_TEST_SUITE_P(Magican,
                          MagicanPhase3NewTabBrowserTest,
                          testing::Bool());
 
-// v1 ships the fused UI on by default (user, 3 Dec): with no feature override
-// at all, New Tab opens the feed, not the Phase 1/2 home.
-using MagicanDefaultNewTabBrowserTest = ChromeContentBrowserClientBrowserTest;
-
-IN_PROC_BROWSER_TEST_F(MagicanDefaultNewTabBrowserTest, NtpOpensFeed) {
-  auto ntp_entry = content::NavigationController::CreateNavigationEntry(
-      GURL(chrome::kChromeUINewTabURL), content::Referrer(),
-      /*initiator_origin=*/std::nullopt, /*initiator_base_url=*/std::nullopt,
-      ui::PAGE_TRANSITION_TYPED, /*is_renderer_initiated=*/false, std::string(),
-      browser()->profile(), /*blob_url_loader_factory=*/nullptr);
-  EXPECT_EQ(GURL("http://127.0.0.1:3002/feed"), ntp_entry->GetURL());
-}
-
 // Helper class to mark "https://ntp.com/" as an isolated origin.
 class IsolatedOriginNTPBrowserTest : public InProcessBrowserTest,
                                      public InstantTestBase {
