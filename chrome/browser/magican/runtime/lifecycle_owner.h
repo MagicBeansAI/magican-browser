@@ -91,8 +91,11 @@ RunLockResult TakeHostRelayLock(
 // one browser process for as long as it relays, the lease by whichever
 // process runs a mutation, for that mutation only. Neither waits for the
 // other, so they cannot deadlock, and a mutation in a browser that does not
-// relay is still serialized against one in the browser that does. Both are
-// taken only when the owner marker names the browser.
+// relay is still serialized against one in the browser that does. The relay
+// lock, and the lease for a mutation, are taken only when the owner marker
+// names the browser. The one exception is the startup env-file sweep
+// (SweepStaleContainerEnvFilesAtStartup), which takes the lease briefly
+// whoever the marker names, only when a leftover exists (self r2 n8).
 inline constexpr char kRuntimeLifecycleLease[] = "runtime-lifecycle.lock";
 
 // TakeHostRelayLock's checks and flock, for the lease. On kTaken, `*lease`

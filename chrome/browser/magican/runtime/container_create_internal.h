@@ -29,11 +29,11 @@ ContainerResult CreateContainer(ContainerCli& cli,
                                 const ContainerCreateConfig& config,
                                 const ContainerApiKeys& keys);
 
-// recreate_container_inner after the runtime check: the keyring checked
-// before anything changes, stop if running, remove if present, 500 ms, the
-// port pre-flight, then CreateContainer. Tauri frees every port holder
-// after the stop, the app's or not (:1897-1916); this uses
-// PreflightContainerPorts, which frees only the app's own and reports a
+// recreate_container_inner after the runtime check: the keys checked for the
+// env-file, then the keyring, before anything changes; stop if running,
+// remove if present, 500 ms, the port pre-flight, then CreateContainer. Tauri
+// frees every port holder after the stop, the app's or not (:1897-1916); this
+// uses PreflightContainerPorts, which frees only the app's own and reports a
 // foreign holder with the port check for `port-conflict` (D6).
 ContainerStartResult RecreateContainer(ContainerCli& cli,
                                        ContainerCreateHost& host,

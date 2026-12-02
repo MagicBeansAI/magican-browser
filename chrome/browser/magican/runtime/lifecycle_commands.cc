@@ -87,7 +87,8 @@ bool NeedsUserActivation(LifecycleCommand command) {
     case LifecycleCommand::kRestartContainer:
     // Restarts the backend (its engine-side half is not ported).
     case LifecycleCommand::kActivateOnboarding:
-    // On Q7: it saves magician.toml and restarts the native backend.
+    // On Q7: it saves magician.toml, then restarts the native backend or
+    // recreates the managed container.
     case LifecycleCommand::kRestartWithNewConfig:
       return true;
     case LifecycleCommand::kGetStatus:
