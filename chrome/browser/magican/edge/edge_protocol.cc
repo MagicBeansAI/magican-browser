@@ -71,13 +71,14 @@ std::optional<Invocation> DecodeInvocation(base::DictValue& body,
   const std::string* session = Identifier(body, "session_id");
   auto session_generation = PositiveInteger(body, "session_generation");
   const std::string* request = Identifier(body, "request_id");
+  const std::string* idempotency_key = Identifier(body, "idempotency_key");
   const std::string* capability = Identifier(body, "capability");
   const std::string* operation = Identifier(body, "operation");
   auto deadline = PositiveInteger(body, "deadline_at_ms");
   const base::DictValue* grant = body.FindDict("grant");
   const base::Value* payload = body.Find("payload");
   if (body.size() != 9 || !session || !session_generation || !request ||
-      !Identifier(body, "idempotency_key") || !capability ||
+      !idempotency_key || !capability ||
       !IsOperationToken(*capability) || !operation ||
       !IsOperationToken(*operation) || !deadline || *deadline <= now_ms ||
       !grant || grant->size() != 12 || !payload) {
@@ -112,6 +113,7 @@ std::optional<Invocation> DecodeInvocation(base::DictValue& body,
   return Invocation{*session,
                     static_cast<uint64_t>(*session_generation),
                     *request,
+                    *idempotency_key,
                     *capability,
                     *operation,
                     *workspace,
@@ -120,6 +122,7 @@ std::optional<Invocation> DecodeInvocation(base::DictValue& body,
                     *execution_id,
                     static_cast<uint64_t>(*execution_epoch),
                     *deadline,
+                    *expires_at,
                     static_cast<size_t>(*request_limit),
                     static_cast<size_t>(*response_limit),
                     payload->Clone()};

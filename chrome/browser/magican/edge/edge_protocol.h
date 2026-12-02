@@ -44,6 +44,7 @@ struct Invocation {
   std::string session_id;
   uint64_t session_generation;
   std::string request_id;
+  std::string idempotency_key;
   std::string capability;
   std::string operation;
   std::string workspace_id;
@@ -52,6 +53,7 @@ struct Invocation {
   std::string execution_id;
   uint64_t execution_epoch;
   int64_t deadline_ms;
+  int64_t grant_expires_at_ms;
   size_t max_request_bytes;
   size_t max_response_bytes;
   base::Value payload;

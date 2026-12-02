@@ -32,6 +32,9 @@ TEST(EdgeProtocolTest, BindsGrantToSessionDeviceWorkspaceAndManifest) {
   ASSERT_TRUE(frame);
   auto* invoke = std::get_if<Invocation>(&*frame);
   ASSERT_TRUE(invoke);
+  EXPECT_EQ("once", invoke->idempotency_key);
+  EXPECT_EQ(1700000001000, invoke->deadline_ms);
+  EXPECT_EQ(1700000002000, invoke->grant_expires_at_ms);
   EXPECT_EQ("execution", invoke->execution_id);
   EXPECT_EQ(1u, invoke->execution_epoch);
   const Session session{"session", 3, 1000, 5000, 1};
