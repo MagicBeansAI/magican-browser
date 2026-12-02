@@ -139,6 +139,8 @@ class LaneStatusObserver : public base::CheckedObserver {
   virtual void OnLaneStatusCleared(const std::string& lane) {}
   // Authority ended. The last status remains stored until control closeLane.
   virtual void OnLaneRevoked(const std::string& lane) {}
+  // A grant opens a new run or reopens an ended one.
+  virtual void OnLaneRunOpened(const std::string& lane) {}
   // The lane's live (scoped) connection count changed. Reaching 0 is the
   // extension's session_ended (cdp_proxy.rs:1107-1142): the overlay stays
   // only while the run is paused or waiting (background.js:674-717).
@@ -147,6 +149,10 @@ class LaneStatusObserver : public base::CheckedObserver {
   // (`lane` empty).
   virtual void OnTabLaneChanged(TabKey tab,
                                 const std::optional<std::string>& lane) {}
+  // The control connection ended the run, even if it never pushed a status.
+  virtual void OnLaneRunEnded(const std::string& lane) {}
+  // An owned tab's separate user-control restriction changed.
+  virtual void OnTabControlChanged(TabKey tab) {}
 
  protected:
   ~LaneStatusObserver() override = default;
@@ -223,8 +229,11 @@ class LaneObservers {
   void ClearStatus(const std::string& lane);
 
   void NotifyLaneRevoked(const std::string& lane);
+  void NotifyLaneRunOpened(const std::string& lane);
   void NotifyConnectionsChanged(const std::string& lane, int live);
   void NotifyTabLaneChanged(TabKey tab, const std::optional<std::string>& lane);
+  void NotifyLaneRunEnded(const std::string& lane);
+  void NotifyTabControlChanged(TabKey tab);
 
   // Contract v1 §4.8: one observer per lane. `sink` replaces an earlier
   // one, which ends without traceEnd.

@@ -131,7 +131,7 @@ class LaneRegistry {
   }
   // Magician's closeLane ended the lane's run: pushed status is ignored
   // until the next GrantLane opens a new one (contract v1 §4.5).
-  void EndRun(const std::string& lane) { ended_runs_.insert(lane); }
+  void EndRun(const std::string& lane);
   // Granted, and its run not ended.
   bool RunIsOpen(const std::string& lane) const {
     return IsGranted(lane) && !ended_runs_.contains(lane);
@@ -169,6 +169,7 @@ class LaneRegistry {
     std::set<std::string> sites;
   };
 
+  bool OwnWithControl(const std::string& lane, TabKey tab, Control control);
   Lane* FindLane(const std::string& lane);
   const Lane* FindLane(const std::string& lane) const;
 
