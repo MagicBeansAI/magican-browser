@@ -43,6 +43,7 @@ class SESSIONS_EXPORT TabRestoreServiceImpl : public TabRestoreService {
   // TabRestoreService:
   void AddObserver(TabRestoreServiceObserver* observer) override;
   void RemoveObserver(TabRestoreServiceObserver* observer) override;
+  bool CanCreateHistoricalTab(LiveTab* live_tab, int index) override;
   std::optional<SessionID> CreateHistoricalTab(LiveTab* live_tab,
                                                int index) override;
   std::optional<SessionID> BrowserClosing(LiveTabContext* context) override;
@@ -88,6 +89,7 @@ class SESSIONS_EXPORT TabRestoreServiceImpl : public TabRestoreService {
   // Exposed for testing.
   Entries* mutable_entries();
   void PruneEntries();
+  bool CanSaveHistoricalTabs() const;
 
   std::unique_ptr<TabRestoreServiceClient> client_;
   std::unique_ptr<PersistenceDelegate> persistence_delegate_;

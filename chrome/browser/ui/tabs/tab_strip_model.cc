@@ -933,7 +933,8 @@ std::unique_ptr<DetachedTab> TabStripModel::DetachTabImpl(
     int index_at_time_of_removal,
     bool create_historical_tab,
     TabRemovedReason web_contents_remove_reason,
-    tabs::TabInterface::DetachReason tab_detach_reason) {
+    tabs::TabInterface::DetachReason tab_detach_reason,
+    std::optional<SessionID> historical_id) {
   if (empty()) {
     return nullptr;
   }
@@ -952,9 +953,9 @@ std::unique_ptr<DetachedTab> TabStripModel::DetachTabImpl(
   // Ask the delegate to save an entry for this tab in the historical tab
   // database.
 
-  std::optional<SessionID> id;
+  CHECK(!historical_id || !create_historical_tab);
   if (create_historical_tab) {
-    id = delegate_->CreateHistoricalTab(tab->GetContents());
+    historical_id = delegate_->CreateHistoricalTab(tab->GetContents());
   }
 
   std::unique_ptr<tabs::TabModel> detached_tab = RemoveTabFromIndexImpl(
@@ -964,7 +965,7 @@ std::unique_ptr<DetachedTab> TabStripModel::DetachTabImpl(
   return std::make_unique<DetachedTab>(
       index_before_any_removals, index_at_time_of_removal,
       was_pinned_at_time_of_removal, std::move(detached_tab),
-      web_contents_remove_reason, tab_detach_reason, id);
+      web_contents_remove_reason, tab_detach_reason, historical_id);
 }
 
 void TabStripModel::SendDetachWebContentsNotifications(
@@ -1347,6 +1348,23 @@ void TabStripModel::CloseWebContents(content::WebContents* contents,
   CHECK(contents);
   CHECK_NE(GetIndexOfWebContents(contents), kNoTab);
   CloseTabs({contents}, close_types);
+}
+
+bool TabStripModel::ContinueCloseRequiringHistory(WebContents* contents) {
+  if (delegate_->CanCreateHistoricalTab(contents)) {
+    return true;
+  }
+  CancelCloseRequiringHistory(contents);
+  return false;
+}
+
+void TabStripModel::CancelCloseRequiringHistory(WebContents* contents) {
+  contents->RemoveUserData(TabCloseTypesData::UserDataKey());
+  contents->SetClosedByUserGesture(false);
+  const auto* tab = GetTabForWebContents(contents);
+  for (auto& observer : observers_) {
+    observer.OnTabCloseHistoryUnavailable(tab);
+  }
 }
 
 void TabStripModel::CloseWebContentsAt(int index, uint32_t close_types) {
@@ -4211,27 +4229,34 @@ bool TabStripModel::CloseWebContentses(
     return true;
   }
 
-  for (WebContents* contents : items) {
-    const int index = GetIndexOfWebContents(contents);
-    tabs::TabModel* tab_model = GetTabModelAtIndex(index);
+  const bool require_history =
+      close_types & TabCloseTypes::CLOSE_REQUIRE_HISTORICAL_TAB;
+  const auto prepare_to_close = [this](tabs::TabModel* tab_model, int index) {
     if (index == active_index() && !closing_all_) {
       tab_model->WillDeactivate(base::PassKey<TabStripModel>());
     }
     if (tab_model->IsVisible() && !closing_all_) {
       tab_model->WillBecomeHidden(base::PassKey<TabStripModel>());
     }
-    // TODO(crbug.com/558720516): Remove this and always call WillDetach after
-    // unload handlers below.
-    if (!ShouldRunUnloadListenerBeforeClosing(contents)) {
-      tab_model->WillDetach(base::PassKey<TabStripModel>(),
-                            tabs::TabInterface::DetachReason::kDelete);
+  };
+  if (!require_history) {
+    for (WebContents* contents : items) {
+      const int index = GetIndexOfWebContents(contents);
+      tabs::TabModel* tab_model = GetTabModelAtIndex(index);
+      prepare_to_close(tab_model, index);
+      // TODO(crbug.com/558720516): Remove this and always call WillDetach after
+      // unload handlers below.
+      if (!ShouldRunUnloadListenerBeforeClosing(contents)) {
+        tab_model->WillDetach(base::PassKey<TabStripModel>(),
+                              tabs::TabInterface::DetachReason::kDelete);
+      }
     }
   }
 
   // We only try the fast shutdown path if the whole browser process is *not*
   // shutting down. Fast shutdown during browser termination is handled in
   // browser_shutdown::OnShutdownStarting.
-  if (!browser_shutdown::HasShutdownStarted()) {
+  if (!require_history && !browser_shutdown::HasShutdownStarted()) {
     // Construct a map of processes to the number of associated tabs that are
     // closing.
     base::flat_map<content::RenderProcessHost*, size_t> processes;
@@ -4284,20 +4309,37 @@ bool TabStripModel::CloseWebContentses(
     }
 
     tabs::TabModel* tab_model = GetTabModelAtIndex(current_index);
-    if (ShouldRunUnloadListenerBeforeClosing(closing_contents)) {
+    std::optional<SessionID> historical_id;
+    if (require_history) {
+      // Secure the receipt before notifying detach observers or changing
+      // visibility. The policy or navigation may have changed during unload.
+      if (!ContinueCloseRequiringHistory(closing_contents)) {
+        closed_all = false;
+        continue;
+      }
+      historical_id = delegate_->CreateHistoricalTab(closing_contents);
+      if (!historical_id || !historical_id->is_valid()) {
+        CancelCloseRequiringHistory(closing_contents);
+        closed_all = false;
+        continue;
+      }
+      prepare_to_close(tab_model, current_index);
+    }
+    if (require_history ||
+        ShouldRunUnloadListenerBeforeClosing(closing_contents)) {
       tab_model->WillDetach(base::PassKey<TabStripModel>(),
                             tabs::TabInterface::DetachReason::kDelete);
     }
 
-    bool create_historical_tab =
-        close_types & TabCloseTypes::CLOSE_CREATE_HISTORICAL_TAB;
-
+    const bool create_historical_tab =
+        !require_history &&
+        (close_types & TabCloseTypes::CLOSE_CREATE_HISTORICAL_TAB);
     auto dt =
         DetachTabImpl(original_indices[i], current_index, create_historical_tab,
                       close_types & TabCloseTypes::CLOSE_EXPAND_SIDE_PANEL
                           ? TabRemovedReason::kDeletedAndExpandSidePanel
                           : TabRemovedReason::kDeleted,
-                      tabs::TabInterface::DetachReason::kDelete);
+                      tabs::TabInterface::DetachReason::kDelete, historical_id);
     detached_tab.push_back(std::move(dt));
   }
 

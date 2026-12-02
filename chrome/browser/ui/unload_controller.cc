@@ -28,6 +28,7 @@
 #include "chrome/browser/ui/browser_window/public/browser_window_interface_iterator.h"
 #include "chrome/browser/ui/browser_window/public/desktop_browser_window_capabilities.h"
 #include "chrome/browser/ui/chrome_pages.h"
+#include "chrome/browser/ui/tabs/tab_close_types_data.h"
 #include "chrome/browser/ui/tabs/tab_enums.h"
 #include "chrome/browser/ui/tabs/tab_group_model.h"
 #include "chrome/browser/ui/tabs/tab_strip_model.h"
@@ -265,8 +266,20 @@ void UnloadController::CloseContents(content::WebContents* contents) {
   if (is_attempting_to_close_browser()) {
     ClearUnloadState(contents, true);
   }
-  if (CanCloseContents(contents)) {
-    chrome::CloseWebContents(browser_, contents, true);
+  if (!CanCloseContents(contents)) {
+    return;
+  }
+
+  const auto* close_data = TabCloseTypesData::FromWebContents(contents);
+  const auto guarded_close =
+      close_data && (close_data->close_types() &
+                     TabCloseTypes::CLOSE_REQUIRE_HISTORICAL_TAB)
+          ? contents->GetWeakPtr()
+          : base::WeakPtr<content::WebContents>();
+  chrome::CloseWebContents(browser_, contents, true);
+  if (guarded_close && !guarded_close->GetClosedByUserGesture()) {
+    performance_manager::priority::SetPageIsClosing(guarded_close.get(),
+                                                    /*is_closing=*/false);
   }
 }
 
@@ -419,6 +432,16 @@ bool UnloadController::RunUnloadEventsHelper(content::WebContents* contents) {
 
 bool UnloadController::BeforeUnloadFired(content::WebContents* contents,
                                          bool proceed) {
+  const auto* close_data = TabCloseTypesData::FromWebContents(contents);
+  if (close_data && (close_data->close_types() &
+                     TabCloseTypes::CLOSE_REQUIRE_HISTORICAL_TAB)) {
+    if (!proceed) {
+      contents->RemoveUserData(TabCloseTypesData::UserDataKey());
+    } else if (!is_attempting_to_close_browser()) {
+      proceed =
+          browser_->tab_strip_model()->ContinueCloseRequiringHistory(contents);
+    }
+  }
   if (!proceed) {
     DevToolsWindow::OnPageCloseCanceled(contents);
 

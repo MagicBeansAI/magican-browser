@@ -31,6 +31,7 @@
 namespace magican::automation {
 
 class AutomationSession;
+enum class BrowserLevelAction;
 
 // One restricted DevTools client on one tab. Destroying it detaches.
 class TabChannel {
@@ -134,12 +135,17 @@ class AutomationHost {
   virtual std::unique_ptr<TabChannel> Attach(const TabTarget& target,
                                              TabChannelClient* client) = 0;
 
-  // Contextual assist on Magician's control connection (contract v1
-  // addition, out/contract-browser-sock-v1-draft-P1menus.md): the result
-  // object, or the message of a JSON-RPC error. The defaults offer none, so
-  // the methods are refused with -32601.
+  // A browser-owned control method replies with an object or a fixed error.
   using ControlReply = base::OnceCallback<void(
       base::expected<base::DictValue, std::string>)>;
+  virtual bool TabManagementAvailable();
+  virtual void HandleTabManagementRequest(AutomationSession* session,
+                                          BrowserLevelAction action,
+                                          const base::DictValue& params,
+                                          ControlReply reply);
+
+  // Contextual assist on Magician's control connection (contract v1
+  // addition, out/contract-browser-sock-v1-draft-P1menus.md).
   virtual bool ContextualAssistAvailable();
   virtual void ProbeContextualAssist(ControlReply reply);
   virtual void CaptureContextualAssistTab(std::optional<int> tab_id,

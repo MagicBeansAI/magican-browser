@@ -34,6 +34,15 @@ constexpr auto kBrowserLevel =
         // Magician's WhatsApp ring view, Magician only (contract v1.1 §14,
         // P1-signals).
         {"Magican.setWhatsAppRing", BrowserLevelAction::kSetWhatsAppRing},
+        {"Magican.listTabs", BrowserLevelAction::kListTabs},
+        {"Magican.findDuplicateTabs", BrowserLevelAction::kFindDuplicateTabs},
+        {"Magican.switchTab", BrowserLevelAction::kSwitchTab},
+        {"Magican.closeTabs", BrowserLevelAction::kCloseTabs},
+        {"Magican.groupTabs", BrowserLevelAction::kGroupTabs},
+        {"Magican.ungroupTabs", BrowserLevelAction::kUngroupTabs},
+        {"Magican.moveTabs", BrowserLevelAction::kMoveTabs},
+        {"Magican.setTabsPinned", BrowserLevelAction::kSetTabsPinned},
+        {"Magican.bookmarkTabs", BrowserLevelAction::kBookmarkTabs},
         // T1: agent-browser branches on the product string, so the answer
         // is static (agent-browser actions.rs:8214-8221).
         {"Browser.getVersion", BrowserLevelAction::kGetVersion},

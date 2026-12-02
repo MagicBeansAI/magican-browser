@@ -331,6 +331,10 @@ class TabStripModel {
   // CloseWebContentsAt() when a WebContents* is already available.
   void CloseWebContents(content::WebContents* contents, uint32_t close_types);
 
+  // Recheck a deferred close before firing unload. On failure, cancel the
+  // pending close and notify observers.
+  bool ContinueCloseRequiringHistory(content::WebContents* contents);
+
   // Closes the WebContents at the specified index. This causes the
   // WebContents to be destroyed, but it may not happen immediately.
   // `close_types` is a bitmask of CloseTypes.
@@ -1050,7 +1054,8 @@ class TabStripModel {
       int index_at_time_of_removal,
       bool create_historical_tab,
       TabRemovedReason web_contents_remove_reason,
-      tabs::TabInterface::DetachReason tab_detach_reason);
+      tabs::TabInterface::DetachReason tab_detach_reason,
+      std::optional<SessionID> historical_id = std::nullopt);
 
   // Removes a tab collection from `contents_data_` using
   // `execute_detach_collection_operation`. Also sends collection specific
@@ -1176,6 +1181,8 @@ class TabStripModel {
   // Additionally processing the unload handlers may result in needing to show
   // UI for the WebContents. See UnloadController for details on how unload
   // handlers are processed.
+  void CancelCloseRequiringHistory(content::WebContents* contents);
+
   bool CloseWebContentses(base::span<content::WebContents* const> items,
                           uint32_t close_types,
                           DetachNotifications* notifications);

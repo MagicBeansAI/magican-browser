@@ -130,6 +130,24 @@ void AddSerializedNavigationEntries(
   }
 }
 
+// Preflight and historical tab creation must inspect the same navigation set.
+void PopulateTabNavigations(LiveTab* live_tab,
+                            std::vector<SerializedNavigationEntry>& navigations,
+                            int& current_navigation_index) {
+  current_navigation_index = 0;
+  if (live_tab->IsInitialBlankNavigation() || live_tab->GetEntryCount() <= 0) {
+    return;
+  }
+
+  AddSerializedNavigationEntries(
+      live_tab, AddBehavior::kCurrentAndPreceedingEntries, navigations);
+  if (!navigations.empty()) {
+    current_navigation_index = static_cast<int>(navigations.size()) - 1;
+  }
+  AddSerializedNavigationEntries(
+      live_tab, AddBehavior::kEntriesFollowingCurrentEntry, navigations);
+}
+
 // Maps LiveTabs for saved groups that bypassed AddRestoredTab.
 void MapSavedGroupTabsToLiveTabs(
     LiveTabContext* context,
@@ -254,25 +272,21 @@ void TabRestoreServiceHelper::RemoveObserver(
   observer_list_.RemoveObserver(observer);
 }
 
-std::optional<SessionID> TabRestoreServiceHelper::CreateHistoricalTab(
+bool TabRestoreServiceHelper::CanRecordHistoricalTab(
     LiveTab* live_tab,
-    int index) {
-  if (restoring_) {
-    return std::nullopt;
-  }
-
-  // If an entire window or group is being closed than all of the tabs have
+    int index,
+    LiveTabContext* context) const {
+  // If an entire window or group is being closed, all of the tabs have
   // already been persisted via "BrowserClosing" or "CreateHistoricalGroup".
   // Ignore the subsequent tab closing notifications.
-  LiveTabContext* context = client_->FindLiveTabContextForTab(live_tab);
   if (closing_contexts_.find(context) != closing_contexts_.end()) {
-    return std::nullopt;
+    return false;
   }
   std::optional<tab_groups::TabGroupId> group =
       context ? context->GetTabGroupForTab(index) : std::nullopt;
   if (group.has_value() &&
       closing_groups_.find(group.value()) != closing_groups_.end()) {
-    return std::nullopt;
+    return false;
   }
 
   // If a split is being closed, prevent individual tab restores from being
@@ -280,8 +294,40 @@ std::optional<SessionID> TabRestoreServiceHelper::CreateHistoricalTab(
   SessionID current_tab_id = live_tab->GetSessionID();
   for (const auto& [cached_id, cached_session_ids] : closing_split_tabs_) {
     if (cached_session_ids.contains(current_tab_id)) {
-      return std::nullopt;
+      return false;
     }
+  }
+
+  return true;
+}
+
+bool TabRestoreServiceHelper::CanCreateHistoricalTab(LiveTab* live_tab,
+                                                     int index) {
+  if (restoring_) {
+    return false;
+  }
+  LiveTabContext* context = client_->FindLiveTabContextForTab(live_tab);
+  if (!CanRecordHistoricalTab(live_tab, index, context) ||
+      (context && context->GetTabCount() == 1 &&
+       !context->GetAppName().empty())) {
+    return false;
+  }
+
+  std::vector<SerializedNavigationEntry> navigations;
+  int current_navigation_index;
+  PopulateTabNavigations(live_tab, navigations, current_navigation_index);
+  return IsTabInteresting(navigations, context && context->IsTabPinned(index));
+}
+
+std::optional<SessionID> TabRestoreServiceHelper::CreateHistoricalTab(
+    LiveTab* live_tab,
+    int index) {
+  if (restoring_) {
+    return std::nullopt;
+  }
+  LiveTabContext* context = client_->FindLiveTabContextForTab(live_tab);
+  if (!CanRecordHistoricalTab(live_tab, index, context)) {
+    return std::nullopt;
   }
 
   // Save the Window as well as the Tab if this is the last tab of an app
@@ -1488,17 +1534,8 @@ void TabRestoreServiceHelper::PopulateTab(Tab* tab,
                                           int index,
                                           LiveTabContext* context,
                                           LiveTab* live_tab) {
-  tab->current_navigation_index = 0;
-  if (!live_tab->IsInitialBlankNavigation() && live_tab->GetEntryCount() > 0) {
-    AddSerializedNavigationEntries(
-        live_tab, AddBehavior::kCurrentAndPreceedingEntries, tab->navigations);
-    if (!tab->navigations.empty()) {
-      tab->current_navigation_index =
-          static_cast<int>(tab->navigations.size()) - 1;
-    }
-    AddSerializedNavigationEntries(
-        live_tab, AddBehavior::kEntriesFollowingCurrentEntry, tab->navigations);
-  }
+  PopulateTabNavigations(live_tab, tab->navigations,
+                         tab->current_navigation_index);
 
   tab->timestamp = TimeNow();
   tab->tabstrip_index = index;
@@ -1730,16 +1767,18 @@ bool TabRestoreServiceHelper::ValidateSplit(const Split& split) {
 }
 
 bool TabRestoreServiceHelper::IsTabInteresting(const Tab& tab) {
-  if (tab.navigations.empty()) {
+  return IsTabInteresting(tab.navigations, tab.pinned);
+}
+
+bool TabRestoreServiceHelper::IsTabInteresting(
+    const std::vector<SerializedNavigationEntry>& navigations,
+    bool pinned) {
+  if (navigations.empty()) {
     return false;
   }
 
-  if (tab.navigations.size() > 1) {
-    return true;
-  }
-
-  return tab.pinned ||
-         tab.navigations.at(0).virtual_url() != client_->GetNewTabURL();
+  return navigations.size() > 1 || pinned ||
+         navigations.front().virtual_url() != client_->GetNewTabURL();
 }
 
 bool TabRestoreServiceHelper::IsWindowInteresting(const Window& window) {

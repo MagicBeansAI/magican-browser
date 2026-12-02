@@ -1106,6 +1106,9 @@ should be able to be added at any place in this file.
       summary="Enhanced protection user migrated"/>
   <variant name=".GlicSelectionHiddenForSite"
       summary="Glic selection hidden for site"/>
+  <variant name=".MagicanTabsClosed" summary="Magican tabs closed"/>
+  <variant name=".MagicanTabsUndoUnavailable"
+      summary="Magican tabs Undo unavailable"/>
   <variant name=".MultistepFilterSuggestion" summary="Filter suggested"/>
   <variant name=".SkillDeleted" summary="Skill deleted"/>
   <variant name=".SkillSaved" summary="Skill saved"/>

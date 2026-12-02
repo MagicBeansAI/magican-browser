@@ -99,6 +99,7 @@ class SESSIONS_EXPORT TabRestoreServiceHelper
   // Helper methods used to implement TabRestoreService.
   void AddObserver(TabRestoreServiceObserver* observer);
   void RemoveObserver(TabRestoreServiceObserver* observer);
+  bool CanCreateHistoricalTab(LiveTab* live_tab, int index);
   std::optional<SessionID> CreateHistoricalTab(LiveTab* live_tab, int index);
   std::optional<SessionID> BrowserClosing(LiveTabContext* context);
   void BrowserClosed(LiveTabContext* context);
@@ -156,6 +157,13 @@ class SESSIONS_EXPORT TabRestoreServiceHelper
 
  private:
   friend class TabRestoreServiceImpl;
+
+  bool CanRecordHistoricalTab(LiveTab* live_tab,
+                              int index,
+                              LiveTabContext* context) const;
+  bool IsTabInteresting(
+      const std::vector<SerializedNavigationEntry>& navigations,
+      bool pinned);
 
   // Populates the tab's navigations from the LiveTab, and its browser_id and
   // pinned state from the context.

@@ -25,6 +25,10 @@ namespace split_tabs {
 enum class SplitTabCreatedSource;
 }
 
+namespace sessions {
+class TabRestoreService;
+}  // namespace sessions
+
 namespace chrome {
 
 class BrowserTabStripModelDelegate : public TabStripModelDelegate {
@@ -36,6 +40,9 @@ class BrowserTabStripModelDelegate : public TabStripModelDelegate {
       delete;
 
   ~BrowserTabStripModelDelegate() override;
+
+  static bool CanCreateHistoricalTab(BrowserWindowInterface* browser,
+                                     content::WebContents* contents);
 
  private:
   // Overridden from TabStripModelDelegate:
@@ -59,6 +66,7 @@ class BrowserTabStripModelDelegate : public TabStripModelDelegate {
   bool CanMoveTabsToWindow(const std::vector<int>& indices) override;
   void MoveTabsToNewWindow(const std::vector<int>& indices) override;
   void MoveGroupToNewWindow(const tab_groups::TabGroupId& group) override;
+  bool CanCreateHistoricalTab(content::WebContents* contents) override;
   std::optional<SessionID> CreateHistoricalTab(
       content::WebContents* contents) override;
   void CreateHistoricalGroup(const tab_groups::TabGroupId& group) override;
@@ -101,7 +109,9 @@ class BrowserTabStripModelDelegate : public TabStripModelDelegate {
 
   // Returns whether the browser has the right conditions for creating
   // historical tabs or groups.
-  bool BrowserSupportsHistoricalEntries();
+  static bool BrowserSupportsHistoricalEntries(BrowserWindowInterface* browser);
+  static sessions::TabRestoreService* GetHistoricalTabService(
+      BrowserWindowInterface* browser);
 
   const raw_ptr<BrowserWindowInterface> browser_;
 

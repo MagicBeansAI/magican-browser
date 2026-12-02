@@ -152,6 +152,18 @@ class FakeHost : public AutomationHost {
     }
     return it->second;
   }
+  bool TabManagementAvailable() override { return tab_management_available; }
+  void HandleTabManagementRequest(AutomationSession* session,
+                                  BrowserLevelAction action,
+                                  const base::DictValue& params,
+                                  ControlReply reply) override {
+    tab_management_calls.push_back(action);
+    tab_management_replies.push_back(std::move(reply));
+  }
+  bool tab_management_available = false;
+  std::vector<BrowserLevelAction> tab_management_calls;
+  std::vector<ControlReply> tab_management_replies;
+
   bool CloseTab(TabKey tab) override {
     if (unclosable_tabs.contains(tab)) {
       return false;
@@ -336,6 +348,43 @@ class MagicanAutomationSessionTest : public testing::Test {
   bool closed_ = false;
   bool transport_full_ = false;
 };
+
+TEST_F(MagicanAutomationSessionTest, TabManagementRequiresSignedControl) {
+  const std::string request = R"({"id":41,"method":"Magican.listTabs",
+                                  "params":{"requestId":"turn"}})";
+  host_.tab_management_available = true;
+  Hello("magician", "null");
+  EXPECT_EQ(kErrorMethodNotAllowed, ErrorCode(Call(request)));
+
+  CreateSession(PeerIdentity::Verified("com.magicbeans.magician"));
+  Hello("magician", R"("thread-1")");
+  EXPECT_EQ(kErrorMethodNotAllowed, ErrorCode(Call(request)));
+
+  CreateSession(PeerIdentity::Verified("com.magicbeans.magician"));
+  Hello("magician", "null");
+  host_.tab_management_available = false;
+  EXPECT_EQ(kErrorMethodNotAllowed, ErrorCode(Call(request)));
+  EXPECT_TRUE(host_.tab_management_calls.empty());
+}
+
+TEST_F(MagicanAutomationSessionTest, TabManagementRejectsDuplicatePendingId) {
+  CreateSession(PeerIdentity::Verified("com.magicbeans.magician"));
+  Hello("magician", "null");
+  host_.tab_management_available = true;
+  const std::string request = R"({"id":41,"method":"Magican.listTabs",
+                                  "params":{"requestId":"turn"}})";
+  received_.clear();
+  Send(request);
+  EXPECT_TRUE(received_.empty());
+  EXPECT_NE(0, ErrorCode(Call(request)));
+  EXPECT_EQ((std::vector{BrowserLevelAction::kListTabs}),
+            host_.tab_management_calls);
+  ASSERT_EQ(1u, host_.tab_management_replies.size());
+  received_.clear();
+  std::move(host_.tab_management_replies.front()).Run(base::DictValue());
+  ASSERT_EQ(1u, received_.size());
+  EXPECT_TRUE(received_.front().FindDict("result"));
+}
 
 // Contract §Handshake.
 TEST_F(MagicanAutomationSessionTest, HelloRequiredFirst) {
@@ -1104,6 +1153,17 @@ class OtherConnection {
  private:
   AutomationSession session_;
 };
+
+TEST_F(MagicanAutomationSessionTest, TabManagementIsUnavailableOnObserver) {
+  host_.tab_management_available = true;
+  const std::string token = host_.registry().GrantLane("thread-1");
+  OtherConnection observer(&host_,
+                           PeerIdentity::Verified("com.magicbeans.magician"));
+  ASSERT_NO_FATAL_FAILURE(observer.ObserveLane(token));
+  observer.Send(R"({"id":41,"method":"Magican.listTabs",
+                   "params":{"requestId":"turn"}})");
+  EXPECT_TRUE(host_.tab_management_calls.empty());
+}
 
 TEST_F(MagicanAutomationSessionTest, ObserveLaneNeedsAVerifiedPeerAndToken) {
   const std::string token = host_.registry().GrantLane("thread-1");

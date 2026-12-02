@@ -224,19 +224,44 @@ void BrowserTabStripModelDelegate::MoveGroupToNewWindow(
   chrome::MoveGroupToNewWindow(browser_, group);
 }
 
-std::optional<SessionID> BrowserTabStripModelDelegate::CreateHistoricalTab(
-    content::WebContents* contents) {
-  if (!BrowserSupportsHistoricalEntries()) {
-    return std::nullopt;
+sessions::TabRestoreService*
+BrowserTabStripModelDelegate::GetHistoricalTabService(
+    BrowserWindowInterface* browser) {
+  if (!BrowserSupportsHistoricalEntries(browser)) {
+    return nullptr;
   }
 
-  sessions::TabRestoreService* service =
-      TabRestoreServiceFactory::GetForProfile(browser_->GetProfile());
-
-  // We only create historical tab entries for tabbed browser windows.
-  if (service &&
-      WindowFeatureController::From(browser_)->CanSupportWindowFeature(
+  auto* service =
+      TabRestoreServiceFactory::GetForProfile(browser->GetProfile());
+  // Only tabbed browser windows create historical tab entries.
+  if (!service ||
+      !WindowFeatureController::From(browser)->CanSupportWindowFeature(
           WindowFeatureController::WindowFeature::kFeatureTabStrip)) {
+    return nullptr;
+  }
+  return service;
+}
+
+bool BrowserTabStripModelDelegate::CanCreateHistoricalTab(
+    BrowserWindowInterface* browser,
+    content::WebContents* contents) {
+  auto* service = GetHistoricalTabService(browser);
+  const int index =
+      browser->GetTabStripModel()->GetIndexOfWebContents(contents);
+  return service && index != TabStripModel::kNoTab &&
+         service->CanCreateHistoricalTab(
+             sessions::ContentLiveTab::GetOrCreateForWebContents(contents),
+             index);
+}
+
+bool BrowserTabStripModelDelegate::CanCreateHistoricalTab(
+    content::WebContents* contents) {
+  return CanCreateHistoricalTab(browser_, contents);
+}
+
+std::optional<SessionID> BrowserTabStripModelDelegate::CreateHistoricalTab(
+    content::WebContents* contents) {
+  if (auto* service = GetHistoricalTabService(browser_)) {
     return service->CreateHistoricalTab(
         sessions::ContentLiveTab::GetOrCreateForWebContents(contents),
         browser_->GetTabStripModel()->GetIndexOfWebContents(contents));
@@ -246,7 +271,7 @@ std::optional<SessionID> BrowserTabStripModelDelegate::CreateHistoricalTab(
 
 void BrowserTabStripModelDelegate::CreateHistoricalGroup(
     const tab_groups::TabGroupId& group) {
-  if (!BrowserSupportsHistoricalEntries()) {
+  if (!BrowserSupportsHistoricalEntries(browser_)) {
     return;
   }
 
@@ -261,7 +286,7 @@ void BrowserTabStripModelDelegate::CreateHistoricalGroup(
 
 void BrowserTabStripModelDelegate::CreateHistoricalSplit(
     const split_tabs::SplitTabId& split_id) {
-  if (!BrowserSupportsHistoricalEntries()) {
+  if (!BrowserSupportsHistoricalEntries(browser_)) {
     return;
   }
 
@@ -568,10 +593,11 @@ void BrowserTabStripModelDelegate::CloseFrame() {
   browser_->GetWindow()->Close();
 }
 
-bool BrowserTabStripModelDelegate::BrowserSupportsHistoricalEntries() {
+bool BrowserTabStripModelDelegate::BrowserSupportsHistoricalEntries(
+    BrowserWindowInterface* browser) {
   // We don't create historical tabs for incognito windows or windows without
   // profiles.
-  return browser_->GetProfile() && !browser_->GetProfile()->IsOffTheRecord();
+  return browser->GetProfile() && !browser->GetProfile()->IsOffTheRecord();
 }
 
 }  // namespace chrome

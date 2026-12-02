@@ -9,6 +9,7 @@
 #include <utility>
 
 #include "base/command_line.h"
+#include "base/feature_list.h"
 #include "base/functional/bind.h"
 #include "base/logging.h"
 #include "base/notreached.h"
@@ -29,6 +30,7 @@
 #include "chrome/browser/magican/menus/contextual_assist_control.h"
 #include "chrome/browser/magican/purposes/tab_purposes.h"
 #include "chrome/browser/magican/signals/page_signals_service.h"
+#include "chrome/browser/magican/tabs/tab_management.h"
 #include "chrome/browser/profiles/profile.h"
 #include "chrome/browser/profiles/profile_manager.h"
 #include "chrome/browser/ui/browser_window/public/browser_window_interface.h"
@@ -41,6 +43,7 @@
 #include "chrome/browser/ui/tabs/tab_group_model.h"
 #include "chrome/browser/ui/tabs/tab_strip_model.h"
 #include "chrome/common/chrome_switches.h"
+#include "chrome/common/magican_features.h"
 #include "chrome/common/magican_ui_origin.h"
 #include "components/sessions/content/session_tab_helper.h"
 #include "components/tab_groups/tab_group_color.h"
@@ -279,6 +282,24 @@ bool BrowserAutomationHost::ContextualAssistAvailable() {
   return magican::menus::IsNativeAutomationEnabled();
 }
 
+bool BrowserAutomationHost::TabManagementAvailable() {
+  return base::FeatureList::IsEnabled(chrome::features::kMagicanPhase3) &&
+         base::CommandLine::ForCurrentProcess()->HasSwitch(
+             switches::kMagicanNativeAutomation);
+}
+
+void BrowserAutomationHost::HandleTabManagementRequest(
+    AutomationSession* session,
+    BrowserLevelAction action,
+    const base::DictValue& params,
+    ControlReply reply) {
+  if (!tab_management_) {
+    tab_management_ = std::make_unique<tabs_ui::TabManagement>();
+  }
+  tab_management_->HandleRequest(session, AutomationProfile(), action, params,
+                                 std::move(reply));
+}
+
 void BrowserAutomationHost::ProbeContextualAssist(ControlReply reply) {
   magican::menus::ProbeContextualAssist(AutomationProfile(), std::move(reply));
 }
@@ -319,18 +340,21 @@ void BrowserAutomationHost::OnControlSessionOpened(
 
 void BrowserAutomationHost::OnControlSessionClosed(
     AutomationSession* session) {
+  if (tab_management_) {
+    tab_management_->ForgetSession(session);
+  }
   if (std::erase(control_sessions_, session) && !HasControlConnection()) {
     control_connection_observers_.Notify(false);
   }
 }
 
+Profile* BrowserAutomationHost::GetAutomationProfile() {
+  return AutomationProfile();
+}
+
 bool BrowserAutomationHost::OwnsTab(content::WebContents& contents) const {
   const auto* tab = tabs::TabInterface::MaybeGetFromContents(&contents);
   return tab && registry_.LaneOf(tab->GetHandle().raw_value()).has_value();
-}
-
-Profile* BrowserAutomationHost::GetAutomationProfile() {
-  return AutomationProfile();
 }
 
 bool BrowserAutomationHost::SendControlEvent(std::string_view method,

@@ -43,6 +43,10 @@ std::string_view GetToastName(ToastId toast_id) {
       return "TabGroupSharingVersionUpToDate";
     case ToastId::kVideoFrameCopied:
       return "VideoFrameCopied";
+    case ToastId::kMagicanTabsClosed:
+      return "MagicanTabsClosed";
+    case ToastId::kMagicanTabsUndoUnavailable:
+      return "MagicanTabsUndoUnavailable";
     case ToastId::kClosePinnedTab:
       return "ClosePinnedTab";
     case ToastId::kGeminiWorkingOnTask:

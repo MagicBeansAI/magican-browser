@@ -63,6 +63,9 @@ found in the LICENSE file.
     <variant name="LensOverlay" summary="lens overlay"/>
     <variant name="LinkCopied" summary="link copied"/>
     <variant name="LinkToHighlightCopied" summary="link to highlight"/>
+    <variant name="MagicanTabsClosed" summary="Magican tabs closed"/>
+    <variant name="MagicanTabsUndoUnavailable"
+        summary="Magican tabs Undo unavailable"/>
     <variant name="MultistepFilterSuggestion" summary="filter suggestion"/>
     <variant name="MultistepFilterSuggestionRecent"
         summary="recent filter suggestion"/>
