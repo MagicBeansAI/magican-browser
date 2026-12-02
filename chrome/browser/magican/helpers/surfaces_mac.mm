@@ -29,6 +29,7 @@
 #include "base/uuid.h"
 #include "chrome/browser/magican/helpers/desktop_duties.h"
 #include "chrome/browser/magican/helpers/surface_assets_mac.h"
+#import "chrome/browser/magican/helpers/surface_panel_mac.h"
 #include "chrome/browser/magican/helpers/window_capture_mac.h"
 #include "url/gurl.h"
 #include "url/origin.h"
@@ -236,21 +237,6 @@ id JSONValue(const base::Value& value) {
 - (void)_setHiddenPageDOMTimerThrottlingAutoIncreases:(BOOL)enabled;
 @end
 
-@interface MagicanSurfacePanel : NSPanel
-@property(nonatomic) BOOL admitsKey;
-@end
-
-@implementation MagicanSurfacePanel
-@synthesize admitsKey = _admitsKey;
-
-- (BOOL)canBecomeKeyWindow {
-  return self.admitsKey;
-}
-
-- (BOOL)canBecomeMainWindow {
-  return NO;
-}
-@end
 
 @interface MagicanDesktopSurface : NSObject <NSWindowDelegate,
                                              WKNavigationDelegate,
@@ -495,13 +481,9 @@ id JSONValue(const base::Value& value) {
     }
   }
 
-  _panel = [[MagicanSurfacePanel alloc]
-      initWithContentRect:FrameFor(spec, screen, false, 1, _anchor)
-                styleMask:NSWindowStyleMaskBorderless |
-                          NSWindowStyleMaskNonactivatingPanel
-                  backing:NSBackingStoreBuffered
-                    defer:NO];
-  _panel.releasedWhenClosed = NO;
+  _panel = [MagicanSurfacePanel
+      nonactivatingPanelWithContentRect:FrameFor(spec, screen, false, 1,
+                                                 _anchor)];
   _panel.admitsKey = spec.key;
   _panel.delegate = self;
   _panel.contentView = _view;
@@ -511,7 +493,6 @@ id JSONValue(const base::Value& value) {
   _panel.level = spec.level;
   _panel.floatingPanel = YES;
   _panel.hidesOnDeactivate = NO;
-  _panel.becomesKeyOnlyIfNeeded = YES;
   _panel.ignoresMouseEvents =
       spec.kind == Kind::kDraw || spec.kind == Kind::kNotify;
   if (spec.kind == Kind::kOrb || spec.kind == Kind::kAttention) {
@@ -558,6 +539,9 @@ id JSONValue(const base::Value& value) {
 - (void)hideWithState:(NSString*)state {
   _wantsVisible = NO;
   [self setBlackboard:NO];
+  if (_spec->kind == Kind::kAssist) {
+    [self stopTakingKeys];
+  }
   if (_spec->kind == Kind::kNotify && _committed && !_disposed) {
     [self stopTakingKeys];
     _panel.ignoresMouseEvents = YES;
@@ -582,14 +566,7 @@ id JSONValue(const base::Value& value) {
 }
 
 - (void)stopTakingKeys {
-  _panel.admitsKey = NO;
-  if (_panel.isKeyWindow) {
-    // Let AppKit release the nonactivating panel's keyboard focus.
-    [_panel orderOut:nil];
-    if (_wantsVisible) {
-      [_panel orderFrontRegardless];
-    }
-  }
+  [_panel releaseKeyboardFocusKeepingVisible:_wantsVisible];
 }
 
 - (void)restartPicker {
@@ -655,6 +632,9 @@ id JSONValue(const base::Value& value) {
 }
 
 - (void)windowDidResignKey:(NSNotification*)notification {
+  if (_spec->kind == Kind::kAssist) {
+    _panel.admitsKey = NO;
+  }
   if (_blackboard) {
     [self hide];
   }
@@ -883,13 +863,10 @@ id JSONValue(const base::Value& value) {
   _screen = screen;
   _anchor = center;
   _expanded = YES;
-  _panel.admitsKey = YES;
   const NSSize size = NSMakeSize(456, 520);
-  [_panel setFrame:FitAt(screen.visibleFrame,
-                         NSMakePoint(center.x - size.width / 2,
-                                     center.y - size.height / 2),
-                         size)
-           display:YES];
+  const NSPoint origin =
+      NSMakePoint(center.x - size.width / 2, center.y - size.height / 2);
+  [_panel resizeAssistToFrame:FitAt(screen.visibleFrame, origin, size)];
   _browserPresented = YES;
   [self show];
 }
@@ -1089,14 +1066,23 @@ id JSONValue(const base::Value& value) {
           return nil;
         }
         _expanded = expanded.boolValue;
-        _panel.admitsKey = _expanded;
-        [_panel setFrame:FrameFor(*_spec, _screen, _expanded, _notifyHeight,
-                                  _anchor)
-                 display:YES];
-        if (_wantsVisible && _expanded) {
-          [_panel makeKeyWindow];
-        } else if (!_expanded) {
+        [_panel resizeAssistToFrame:FrameFor(*_spec, _screen, _expanded,
+                                             _notifyHeight, _anchor)];
+        return NSNull.null;
+      }
+      if ([command isEqualToString:@"set_contextual_assist_text_input"]) {
+        NSNumber* editing = Boolean(args[@"editing"]);
+        if (!editing) {
+          return nil;
+        }
+        if (!editing.boolValue) {
           [self stopTakingKeys];
+        } else if (_browserPresented && _wantsVisible && _expanded &&
+                   _panel.visible) {
+          // The bridge requests keyboard focus only after a click on an
+          // editable field. The panel keeps its nonactivating style.
+          _panel.admitsKey = YES;
+          [_panel makeKeyWindow];
         }
         return NSNull.null;
       }

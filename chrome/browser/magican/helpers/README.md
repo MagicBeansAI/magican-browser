@@ -99,7 +99,12 @@ label. The helper releases all windows on session loss.
 
 The signed checkpoint covers loaded pages, wrong-label and wrong-origin
 rejection, native levels and focus, stale leases, mixed-scale displays,
-region cancellation, and shutdown with a blackboard open.
+region cancellation, and shutdown with a blackboard open. For Assist, expand
+the chip and open the menu from the browser, then select Generate in the
+expanded menu while the browser stays frontmost and its source window stays
+key. Clicking an editable guidance field gives the non-activating panel
+keyboard focus for text entry. Verify that leaving the field or closing the
+panel returns keyboard focus.
 
 ## Draw and HUD capture checkpoint
 
