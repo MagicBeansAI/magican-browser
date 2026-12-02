@@ -30,6 +30,7 @@
 #include "chrome/common/chrome_paths_internal.h"
 #include "chrome/common/chrome_switches.h"
 #include "chrome/common/magican_features.h"
+#include "content/public/common/content_switches.h"
 
 #if BUILDFLAG(IS_POSIX)
 #include "chrome/browser/magican/automation/automation_server.h"
@@ -123,6 +124,14 @@ void MaybeStartFromCommandLine() {
   if (!base::FeatureList::IsEnabled(
           chrome::features::kMagicanNativeAutomation) ||
       ServiceSlot()) {
+    return;
+  }
+  // On by default now, so test binaries (--test-type) would otherwise bind
+  // the developer's real <data_root>/run/browser.sock, where a running
+  // Magician connects to the test browser. Under --test-type the service
+  // starts only on an explicit, test-owned --magican-automation-socket.
+  if (command_line.HasSwitch(switches::kTestType) &&
+      !command_line.HasSwitch(kAutomationSocketSwitch)) {
     return;
   }
   const base::FilePath socket_path = SocketPath(command_line);

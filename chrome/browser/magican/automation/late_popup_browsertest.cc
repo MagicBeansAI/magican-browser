@@ -50,8 +50,8 @@ class LatePopupBrowserTest : public InProcessBrowserTest {
 
  protected:
   void SetUpOnMainThread() override {
-    // This fixture drives its own host; the startup service (if its socket
-    // bound) owns no lanes, so it never closes these popups.
+    // This fixture drives its own host. Browser tests run with --test-type,
+    // so the startup service stays off (automation_service.cc).
     host_ = std::make_unique<BrowserAutomationHost>();
     clock_.SetNowTicks(base::TimeTicks() + base::Seconds(1));
     host_->popup_clock_ = &clock_;
