@@ -89,6 +89,10 @@
 #include "url/url_constants.h"
 
 #if !BUILDFLAG(IS_ANDROID)
+#include "chrome/renderer/magican_native_control_agent.h"
+#endif
+
+#if !BUILDFLAG(IS_ANDROID)
 #include "chrome/renderer/accessibility/read_anything/read_anything_app_controller.h"
 #endif  // !BUILDFLAG(IS_ANDROID)
 
@@ -229,6 +233,10 @@ ChromeRenderFrameObserver::ChromeRenderFrameObserver(
       ->AddInterface<chrome::mojom::ChromeRenderFrame>(base::BindRepeating(
           &ChromeRenderFrameObserver::OnRenderFrameObserverRequest,
           base::Unretained(this)));
+
+#if !BUILDFLAG(IS_ANDROID)
+  magican::InstallNativeControlAgent(render_frame);
+#endif
 
   // Don't do anything else for subframes.
   if (!render_frame->IsMainFrame())

@@ -113,6 +113,10 @@ class BrowserAutomationHost : public AutomationHost,
   // For direct actions that emit no Blink input. Use the result immediately.
   content::RenderFrameHost* ResolveNativeWheelInput(
       const NativeWheelInput& input) const;
+  std::optional<NativeInputError> NativeInputTargetError(
+      const std::string& lane,
+      TabKey tab,
+      content::RenderFrameHost* frame) const;
   // For Blink input, stamps this event's browser provenance and returns the
   // current widget to dispatch to immediately. A deferred dispatch must call
   // this again inside its task. Never dispatch if this returns nullptr.
@@ -123,6 +127,15 @@ class BrowserAutomationHost : public AutomationHost,
   // AutomationHost:
   LaneRegistry& registry() override;
   std::optional<uint64_t> WheelMutationRevision(TabKey tab) const override;
+  bool HasNativeScroll() const override;
+  PreparedNativeScroll PrepareNativeScroll(const std::string& lane,
+                                           TabKey tab) override;
+  bool HasNativeControls() const override;
+  void PrepareNativeControl(const std::string& lane,
+                            TabKey tab,
+                            const std::string& selector,
+                            NativeControlAction action,
+                            PrepareNativeControlReply reply) override;
   std::string BrowserProduct() override;
   std::vector<TabTarget> ListTabs() override;
   std::vector<TabTarget> ListUnattachableOwned(
@@ -147,6 +160,7 @@ class BrowserAutomationHost : public AutomationHost,
   bool KeepWheelHeldTab(TabKey tab) const override;
   std::unique_ptr<TabChannel> Attach(const TabTarget& target,
                                      TabChannelClient* client) override;
+  void ReadSnapshotStructure(TabKey tab, SnapshotReply reply) override;
   bool ContextualAssistAvailable() override;
   bool TabManagementAvailable() override;
   void HandleTabManagementRequest(AutomationSession* session,
@@ -208,6 +222,9 @@ class BrowserAutomationHost : public AutomationHost,
   void OnLaneRunOpened(const std::string& lane) override;
 
  private:
+  friend class BrowserAutomationHostBrowserTest;
+  base::OnceClosure before_snapshot_validation_for_testing_;
+
   friend class LatePopupBrowserTest;
 
   class TabWatcher;

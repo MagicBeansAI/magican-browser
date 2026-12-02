@@ -260,6 +260,13 @@ static_library("renderer") {
     ]
   }
 
+  if (!is_android) {
+    sources += [
+      "magican_native_control_agent.cc",
+      "magican_native_control_agent.h",
+    ]
+  }
+
   if (is_mac) {
     sources += [
       "magican_settings_bindings.cc",

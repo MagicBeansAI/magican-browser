@@ -21,6 +21,8 @@
 #include "base/functional/callback.h"
 #include "base/memory/raw_ptr.h"
 #include "base/memory/weak_ptr.h"
+#include "base/time/time.h"
+#include "base/timer/timer.h"
 #include "base/types/expected.h"
 #include "base/values.h"
 #include "chrome/browser/magican/automation/client_identity.h"
@@ -155,6 +157,47 @@ class AutomationHost {
   // Attaches a new restricted client to the tab. Null on failure.
   virtual std::unique_ptr<TabChannel> Attach(const TabTarget& target,
                                              TabChannelClient* client) = 0;
+
+  enum class SnapshotError { kUnavailable, kDocumentChanged };
+  using SnapshotResult = base::expected<base::DictValue, SnapshotError>;
+  using SnapshotReply = base::OnceCallback<void(SnapshotResult)>;
+  virtual void ReadSnapshotStructure(TabKey tab, SnapshotReply reply);
+
+  enum class NativeInputError {
+    kUnderUserControl,
+    kWheelHeld,
+    kTargetChanged,
+    kUnavailable,
+  };
+  enum class NativeInputCompletion {
+    kDispatched,
+    kDispatchedDocumentChanged,
+    kUnconfirmed,
+  };
+  using NativeInputResult =
+      base::expected<NativeInputCompletion, NativeInputError>;
+  using NativeInputReply = base::OnceCallback<void(NativeInputResult)>;
+
+  // One-shot operations already pinned to a lane and document.
+  using NativeScroll =
+      base::OnceCallback<void(int delta_x, int delta_y, NativeInputReply)>;
+  using PreparedNativeScroll = base::expected<NativeScroll, NativeInputError>;
+  virtual bool HasNativeScroll() const;
+  virtual PreparedNativeScroll PrepareNativeScroll(const std::string& lane,
+                                                   TabKey tab);
+
+  enum class NativeControlAction { kFocus, kActivate, kEdit };
+  static constexpr auto kNativeControlTimeout = base::Seconds(2);
+  using NativeControl =
+      base::OnceCallback<void(std::string, base::TimeTicks, NativeInputReply)>;
+  using PrepareNativeControlReply =
+      base::OnceCallback<void(base::expected<NativeControl, NativeInputError>)>;
+  virtual bool HasNativeControls() const;
+  virtual void PrepareNativeControl(const std::string& lane,
+                                    TabKey tab,
+                                    const std::string& selector,
+                                    NativeControlAction action,
+                                    PrepareNativeControlReply reply);
 
   // A browser-owned control method replies with an object or a fixed error.
   using ControlReply = base::OnceCallback<void(
@@ -394,6 +437,36 @@ class AutomationSession : public TabChannelClient, public LaneTraceSink {
   void BindTab(int id, const base::DictValue& params);
   // Contract v1 §4.8.
   void ObserveLane(int id, const base::DictValue& params);
+  void HandleNativeRead(int id, const base::DictValue& params);
+  void PrepareNativeScroll(int id, const base::DictValue& params);
+  void ScrollNative(int id, const base::DictValue& params);
+  void OnNativeScroll(int id,
+                      uint64_t generation,
+                      AutomationHost::NativeInputResult result);
+  void OnNativeScrollTimeout(int id, uint64_t generation);
+  void PrepareNativeControl(int id, const base::DictValue& params);
+  void ControlNative(int id, const base::DictValue& params);
+  void OnNativeControlPrepared(
+      int id,
+      uint64_t generation,
+      TabKey tab,
+      AutomationHost::NativeControlAction action,
+      base::expected<AutomationHost::NativeControl,
+                     AutomationHost::NativeInputError> result);
+  void OnNativeControlDispatched(int id,
+                                 uint64_t generation,
+                                 AutomationHost::NativeInputResult result);
+  base::TimeTicks BeginNativeControlRequest(int id, bool dispatch);
+  bool FinishNativeControlRequest(uint64_t generation);
+  void SendNativeInputError(int id, AutomationHost::NativeInputError error);
+  void SendNativeInputResult(int id, AutomationHost::NativeInputResult result);
+  void ReadSnapshotStructure(int id, const std::string* target_id);
+  void OnSnapshotTimeout(int id, uint64_t generation);
+  void OnSnapshotStructure(int id,
+                           TabKey tab,
+                           uint64_t generation,
+                           AutomationHost::SnapshotResult result);
+  bool MayReadSnapshotStructure(TabKey tab) const;
   // Contextual assist (contract v1 §4.7, P1-menus): Magician only, and
   // only where the host offers it.
   void HandleProbeContextualAssist(int id);
@@ -510,6 +583,28 @@ class AutomationSession : public TabChannelClient, public LaneTraceSink {
   // client during DetachClient (child Target.detachedFromTarget events).
   bool destroying_ = false;
 
+  base::OneShotTimer snapshot_timeout_;
+  bool snapshot_pending_ = false;
+  uint64_t snapshot_generation_ = 0;
+  struct PreparedScroll {
+    std::string ref;
+    TabKey tab;
+    base::TimeTicks expiry;
+    AutomationHost::NativeScroll run;
+  };
+  std::optional<PreparedScroll> prepared_scroll_;
+  base::OneShotTimer native_scroll_timeout_;
+  uint64_t native_scroll_generation_ = 0;
+  struct PreparedControl {
+    std::string ref;
+    TabKey tab;
+    AutomationHost::NativeControlAction action;
+    base::TimeTicks expiry;
+    AutomationHost::NativeControl run;
+  };
+  std::optional<PreparedControl> prepared_control_;
+  base::OneShotTimer native_control_timeout_;
+  uint64_t native_control_generation_ = 0;
   bool hello_done_ = false;
   std::string client_;
   std::optional<std::string> lane_;

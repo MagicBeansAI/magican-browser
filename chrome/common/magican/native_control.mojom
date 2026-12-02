@@ -1,0 +1,34 @@
+// Copyright 2026 The Chromium Authors
+// Use of this source code is governed by a BSD-style license that can be
+// found in the LICENSE file.
+
+module magican.mojom;
+
+import "mojo/public/mojom/base/time.mojom";
+import "third_party/blink/public/mojom/tokens/tokens.mojom";
+
+enum NativeControlAction {
+  kFocus,
+  kActivate,
+  kEdit,
+};
+
+enum NativeControlDispatch {
+  kRejected,
+  kDispatched,
+  kUnconfirmed,
+};
+
+struct NativeControlTarget {
+  blink.mojom.DocumentToken document;
+  int32 node_id;
+};
+
+// Browser-owned associated interface on the primary frame. Neither the
+// document token nor the node id is exposed on browser.sock.
+interface NativeControlAgent {
+  Prepare(string selector, NativeControlAction action)
+      => (NativeControlTarget? target);
+  Dispatch(NativeControlTarget target, NativeControlAction action, string text,
+           mojo_base.mojom.TimeTicks deadline) => (NativeControlDispatch outcome);
+};

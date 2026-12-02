@@ -113,6 +113,46 @@ class FakeHost : public AutomationHost {
     }
     return std::nullopt;
   }
+  void ReadSnapshotStructure(TabKey tab, SnapshotReply reply) override {
+    snapshot_reply = std::move(reply);
+  }
+
+  SnapshotReply snapshot_reply;
+
+  bool HasNativeScroll() const override { return native_scroll_enabled; }
+
+  PreparedNativeScroll PrepareNativeScroll(const std::string&,
+                                           TabKey) override {
+    return base::BindOnce(
+        [](FakeHost* host, int delta_x, int delta_y, NativeInputReply reply) {
+          host->scroll_calls.emplace_back(delta_x, delta_y);
+          std::move(reply).Run(host->scroll_result);
+        },
+        base::Unretained(this));
+  }
+
+  bool HasNativeControls() const override { return native_controls_enabled; }
+  void PrepareNativeControl(const std::string&,
+                            TabKey,
+                            const std::string&,
+                            NativeControlAction,
+                            PrepareNativeControlReply reply) override {
+    std::move(reply).Run(base::BindOnce(
+        [](FakeHost* host, std::string text, base::TimeTicks deadline,
+           NativeInputReply reply) {
+          host->control_edits.push_back(std::move(text));
+          std::move(reply).Run(host->control_result);
+        },
+        base::Unretained(this)));
+  }
+
+  bool native_controls_enabled = false;
+  std::vector<std::string> control_edits;
+  bool native_scroll_enabled = false;
+  NativeInputResult scroll_result = NativeInputCompletion::kDispatched;
+  NativeInputResult control_result = NativeInputCompletion::kDispatched;
+  std::vector<std::pair<int, int>> scroll_calls;
+
   std::optional<TabTarget> CreateTab(const std::string& lane,
                                      const std::string& url,
                                      bool background) override {
@@ -446,7 +486,8 @@ class MagicanAutomationSessionTest : public testing::Test {
     return message.FindIntByDottedPath("error.code").value_or(0);
   }
 
-  base::test::SingleThreadTaskEnvironment task_environment_;
+  base::test::SingleThreadTaskEnvironment task_environment_{
+      base::test::TaskEnvironment::TimeSource::MOCK_TIME};
   FakeHost host_;
   std::unique_ptr<AutomationSession> session_;
   std::vector<base::DictValue> received_;
@@ -490,6 +531,280 @@ TEST_F(MagicanAutomationSessionTest, TabManagementRejectsDuplicatePendingId) {
   std::move(host_.tab_management_replies.front()).Run(base::DictValue());
   ASSERT_EQ(1u, received_.size());
   EXPECT_TRUE(received_.front().FindDict("result"));
+}
+
+TEST_F(MagicanAutomationSessionTest, RegisteredNativeReadChecksLaneAtReply) {
+  host_.AddTab(1, "https://fixture.example/");
+  host_.AddTab(2, "https://elsewhere.example/");
+  host_.registry().Own("thread-1", 1);
+  host_.registry().SetControl(1, Control::kAgent);
+  Hello("agent-browser", R"("thread-1")");
+  ASSERT_EQ(1u, received_.size());
+  EXPECT_EQ(1,
+            received_[0].FindIntByDottedPath("result.nativeAssistant.version"));
+  const auto* reads =
+      received_[0].FindListByDottedPath("result.nativeAssistant.reads");
+  ASSERT_TRUE(reads);
+  ASSERT_EQ(1u, reads->size());
+  EXPECT_EQ("structure", (*reads)[0].GetString());
+
+  auto foreign = Call(
+      R"({"id":1,"method":"Magican.readNative",
+          "params":{"version":1,"read":"structure","targetId":"T2"}})");
+  EXPECT_EQ(kErrorMethodNotAllowed, ErrorCode(foreign));
+  EXPECT_FALSE(host_.snapshot_reply);
+
+  received_.clear();
+  Send(
+      R"({"id":2,"method":"Magican.readNative",
+          "params":{"version":1,"read":"structure","targetId":"T1"}})");
+  ASSERT_TRUE(host_.snapshot_reply);
+  EXPECT_TRUE(received_.empty());
+  EXPECT_TRUE(host_.channels.empty());
+
+  host_.registry().SetControl(1, Control::kUser);
+  std::move(host_.snapshot_reply).Run(base::DictValue().Set("version", 1));
+  task_environment_.RunUntilIdle();
+  ASSERT_EQ(1u, received_.size());
+  EXPECT_EQ(kErrorMethodNotAllowed, ErrorCode(received_.front()));
+
+  received_.clear();
+  host_.registry().SetControl(1, Control::kAgent);
+  Send(
+      R"({"id":3,"method":"Magican.readNative",
+          "params":{"version":1,"read":"structure","targetId":"T1"}})");
+  ASSERT_TRUE(host_.snapshot_reply);
+  auto pending = Call(
+      R"({"id":4,"method":"Magican.snapshotStructure","params":{"targetId":"T1"}})");
+  EXPECT_EQ(kErrorNativeReadBusy, ErrorCode(pending));
+
+  received_.clear();
+  std::move(host_.snapshot_reply).Run(base::DictValue().Set("version", 1));
+  task_environment_.RunUntilIdle();
+  ASSERT_EQ(1u, received_.size());
+  EXPECT_EQ(3, received_.front().FindInt("id"));
+  EXPECT_EQ(1, received_.front().FindIntByDottedPath("result.version"));
+  EXPECT_TRUE(host_.channels.empty());
+}
+
+TEST_F(MagicanAutomationSessionTest, ControlHelloOmitsNativeAssistant) {
+  Hello("magician", "null");
+  ASSERT_EQ(1u, received_.size());
+  EXPECT_FALSE(received_[0].FindByDottedPath("result.nativeAssistant"));
+}
+
+TEST_F(MagicanAutomationSessionTest,
+       NativeScrollReferenceIsScopedAndSingleUse) {
+  host_.native_scroll_enabled = true;
+  host_.AddTab(1, "https://fixture.example/");
+  host_.AddTab(2, "https://elsewhere.example/");
+  ASSERT_TRUE(host_.registry().Own("thread-1", 1));
+  Hello("agent-browser", R"("thread-1")");
+  ASSERT_TRUE(
+      received_[0].FindListByDottedPath("result.nativeAssistant.inputs"));
+  const auto foreign = Call(
+      R"({"id":1,"method":"Magican.prepareNativeScroll",
+          "params":{"version":1,"targetId":"T2"}})");
+  EXPECT_EQ(kErrorMethodNotAllowed, ErrorCode(foreign));
+  auto prepare = [&]() {
+    return Call(R"({"id":2,"method":"Magican.prepareNativeScroll",
+                   "params":{"version":1,"targetId":"T1"}})");
+  };
+  auto scroll = [&](const std::string& ref, int dy) {
+    return Call(base::StrCat(
+        {R"({"id":3,"method":"Magican.scrollNative","params":{"version":1,
+             "deltaX":0,"deltaY":)",
+         base::NumberToString(dy), R"(,"scrollRef":")", ref, R"("}})"}));
+  };
+
+  auto reply = prepare();
+  const auto* ref = reply.FindStringByDottedPath("result.scrollRef");
+  ASSERT_TRUE(ref);
+  EXPECT_EQ(-32602, ErrorCode(scroll(*ref, 1201)));
+  EXPECT_EQ(true, scroll(*ref, 400).FindBoolByDottedPath("result.dispatched"));
+  EXPECT_EQ(kErrorMethodNotAllowed, ErrorCode(scroll(*ref, 400)));
+  EXPECT_EQ((std::vector<std::pair<int, int>>{{0, 400}}), host_.scroll_calls);
+
+  reply = prepare();
+  ref = reply.FindStringByDottedPath("result.scrollRef");
+  ASSERT_TRUE(ref);
+  task_environment_.FastForwardBy(base::Seconds(10));
+  EXPECT_EQ(kErrorNativeDocumentChanged, ErrorCode(scroll(*ref, 400)));
+
+  reply = prepare();
+  ref = reply.FindStringByDottedPath("result.scrollRef");
+  ASSERT_TRUE(ref);
+  host_.scroll_result =
+      base::unexpected(AutomationHost::NativeInputError::kWheelHeld);
+  EXPECT_EQ(kErrorWheelHeld, ErrorCode(scroll(*ref, 400)));
+
+  reply = prepare();
+  ref = reply.FindStringByDottedPath("result.scrollRef");
+  ASSERT_TRUE(ref);
+  host_.registry().SetControl(1, Control::kUser);
+  EXPECT_EQ(kErrorUnderUserControl, ErrorCode(prepare()));
+  EXPECT_EQ(kErrorUnderUserControl, ErrorCode(scroll(*ref, 400)));
+}
+
+TEST_F(MagicanAutomationSessionTest,
+       NativeControlReferenceIsScopedAndSingleUse) {
+  host_.native_controls_enabled = true;
+  host_.AddTab(1, "https://fixture.example/");
+  host_.AddTab(2, "https://elsewhere.example/");
+  ASSERT_TRUE(host_.registry().Own("thread-1", 1));
+  Hello("agent-browser", R"("thread-1")");
+  const auto* inputs =
+      received_[0].FindListByDottedPath("result.nativeAssistant.inputs");
+  ASSERT_TRUE(inputs);
+  EXPECT_EQ(
+      *inputs,
+      base::ListValue().Append("focus").Append("activate").Append("edit"));
+
+  auto prepare = [&](std::string_view target_id) {
+    return Call(
+        base::StrCat({R"({"id":1,"method":"Magican.prepareNativeControl",
+             "params":{"version":1,"selector":"#field","action":"edit","targetId":")",
+                      target_id, R"("}})"}));
+  };
+  auto dispatch = [&](const std::string& ref, std::string_view params) {
+    return Call(base::StrCat({R"({"id":2,"method":"Magican.controlNative",
+             "params":{"version":1,"controlRef":")",
+                              ref, R"(")", params, "}}"}));
+  };
+
+  EXPECT_EQ(kErrorMethodNotAllowed, ErrorCode(prepare("T2")));
+  EXPECT_EQ(-32602, ErrorCode(Call(
+                        R"({"id":1,"method":"Magican.prepareNativeControl",
+          "params":{"version":1,"targetId":"T1","selector":"#field[value]","action":"edit"}})")));
+  auto prepared = prepare("T1");
+  const auto* ref = prepared.FindStringByDottedPath("result.controlRef");
+  ASSERT_TRUE(ref);
+  EXPECT_EQ(-32602, ErrorCode(dispatch(*ref, "")));
+  EXPECT_EQ(true, dispatch(*ref, R"(,"text":"plain")")
+                      .FindBoolByDottedPath("result.dispatched"));
+  EXPECT_EQ(kErrorNativeDocumentChanged,
+            ErrorCode(dispatch(*ref, R"(,"text":"again")")));
+  EXPECT_EQ((std::vector<std::string>{"plain"}), host_.control_edits);
+
+  prepared = prepare("T1");
+  ref = prepared.FindStringByDottedPath("result.controlRef");
+  ASSERT_TRUE(ref);
+  task_environment_.FastForwardBy(base::Seconds(10));
+  EXPECT_EQ(kErrorNativeDocumentChanged,
+            ErrorCode(dispatch(*ref, R"(,"text":"late")")));
+  EXPECT_EQ(1u, host_.control_edits.size());
+}
+
+TEST_F(MagicanAutomationSessionTest,
+       NativeControlReportsCompletedAndUnconfirmedDispatch) {
+  using Completion = AutomationHost::NativeInputCompletion;
+  host_.native_controls_enabled = true;
+  host_.AddTab(1, "https://fixture.example/");
+  ASSERT_TRUE(host_.registry().Own("thread-1", 1));
+  Hello("agent-browser", R"("thread-1")");
+  for (const auto result :
+       {Completion::kDispatchedDocumentChanged, Completion::kUnconfirmed}) {
+    auto prepared = Call(
+        R"({"id":1,"method":"Magican.prepareNativeControl",
+             "params":{"version":1,"targetId":"T1","selector":"#field","action":"focus"}})");
+    const auto* ref = prepared.FindStringByDottedPath("result.controlRef");
+    ASSERT_TRUE(ref);
+    host_.control_result = result;
+    const auto dispatch =
+        Call(base::StrCat({R"({"id":2,"method":"Magican.controlNative",
+             "params":{"version":1,"controlRef":")",
+                           *ref, R"("}})"}));
+    EXPECT_FALSE(dispatch.FindDict("error"));
+    if (result == Completion::kDispatchedDocumentChanged) {
+      EXPECT_EQ(true, dispatch.FindBoolByDottedPath("result.dispatched"));
+      EXPECT_EQ(true, dispatch.FindBoolByDottedPath("result.documentChanged"));
+    } else {
+      EXPECT_EQ(true,
+                dispatch.FindBoolByDottedPath("result.dispatchUnconfirmed"));
+      EXPECT_FALSE(dispatch.FindByDottedPath("result.dispatched"));
+    }
+  }
+}
+
+TEST_F(MagicanAutomationSessionTest, NativeReadReportsReplacedDocument) {
+  host_.AddTab(1, "https://fixture.example/");
+  host_.registry().Own("thread-1", 1);
+  host_.registry().SetControl(1, Control::kAgent);
+  Hello("agent-browser", R"("thread-1")");
+  received_.clear();
+  Send(
+      R"({"id":1,"method":"Magican.readNative",
+          "params":{"version":1,"read":"structure","targetId":"T1"}})");
+  ASSERT_TRUE(host_.snapshot_reply);
+  std::move(host_.snapshot_reply)
+      .Run(base::unexpected(AutomationHost::SnapshotError::kDocumentChanged));
+  ASSERT_EQ(1u, received_.size());
+  EXPECT_EQ(kErrorNativeDocumentChanged, ErrorCode(received_.front()));
+}
+
+TEST_F(MagicanAutomationSessionTest, RegisteredNativeReadRejectsUnlistedInput) {
+  host_.AddTab(1, "https://fixture.example/");
+  host_.registry().Own("thread-1", 1);
+  host_.registry().SetControl(1, Control::kAgent);
+  Hello("agent-browser", R"("thread-1")");
+
+  EXPECT_EQ(kErrorMethodNotAllowed,
+            ErrorCode(Call(
+                R"({"id":1,"method":"Magican.readNative",
+          "params":{"version":1,"read":"title","targetId":"T1"}})")));
+  EXPECT_EQ(kErrorGeneric, ErrorCode(Call(
+                               R"({"id":2,"method":"Magican.readNative",
+          "params":{"version":1,"read":"structure","targetId":"T1",
+                    "script":"document.title"}})")));
+  EXPECT_EQ(kErrorGeneric, ErrorCode(Call(
+                               R"({"id":3,"method":"Magican.readNative",
+          "params":{"version":2,"read":"structure","targetId":"T1"}})")));
+  EXPECT_EQ(kErrorGeneric, ErrorCode(Call(
+                               R"({"id":4,"method":"Magican.readNative",
+          "params":{"version":1,"read":"structure","targetId":{"id":"T1"}}})")));
+  EXPECT_FALSE(host_.snapshot_reply);
+  EXPECT_TRUE(host_.channels.empty());
+}
+
+TEST_F(MagicanAutomationSessionTest,
+       SnapshotRecoversAfterDroppedAndLateReplies) {
+  host_.AddTab(1, "https://fixture.example/");
+  host_.registry().Own("thread-1", 1);
+  host_.registry().SetControl(1, Control::kAgent);
+  Hello("agent-browser", R"("thread-1")");
+  received_.clear();
+
+  Send(
+      R"({"id":1,"method":"Magican.snapshotStructure","params":{"targetId":"T1"}})");
+  ASSERT_TRUE(host_.snapshot_reply);
+  host_.snapshot_reply.Reset();
+  EXPECT_TRUE(received_.empty());
+  task_environment_.RunUntilIdle();
+  ASSERT_EQ(1u, received_.size());
+  EXPECT_EQ(kErrorMethodNotAllowed, ErrorCode(received_.front()));
+
+  received_.clear();
+  Send(
+      R"({"id":2,"method":"Magican.snapshotStructure","params":{"targetId":"T1"}})");
+  ASSERT_TRUE(host_.snapshot_reply);
+  auto late = std::move(host_.snapshot_reply);
+  task_environment_.FastForwardBy(base::Seconds(2));
+  ASSERT_EQ(1u, received_.size());
+  EXPECT_EQ(2, received_.front().FindInt("id"));
+  EXPECT_EQ(kErrorGeneric, ErrorCode(received_.front()));
+
+  received_.clear();
+  Send(
+      R"({"id":3,"method":"Magican.snapshotStructure","params":{"targetId":"T1"}})");
+  ASSERT_TRUE(host_.snapshot_reply);
+  std::move(late).Run(base::DictValue().Set("version", 1));
+  task_environment_.RunUntilIdle();
+  EXPECT_TRUE(received_.empty());
+  std::move(host_.snapshot_reply).Run(base::DictValue().Set("version", 1));
+  task_environment_.RunUntilIdle();
+  ASSERT_EQ(1u, received_.size());
+  EXPECT_EQ(3, received_.front().FindInt("id"));
+  EXPECT_EQ(1, received_.front().FindIntByDottedPath("result.version"));
 }
 
 // Contract §Handshake.

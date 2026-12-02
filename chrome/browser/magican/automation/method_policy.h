@@ -19,6 +19,10 @@ inline constexpr int kErrorResponseTooLarge = -32003;  // Spec §4.4.
 // Cookie scope B2: a cookie or storage method aimed outside the lane's
 // sites (contract v1 draft).
 inline constexpr int kErrorOutsideLaneSites = -32004;
+inline constexpr int kErrorNativeReadBusy = -32005;
+// -32006 is reserved for Wheel refusal.
+inline constexpr int kErrorNativeDocumentChanged = -32007;
+inline constexpr int kErrorNativeControlUnavailable = -32008;
 inline constexpr int kErrorMethodNotAllowed = -32601;  // Contract §Scope.
 
 // The Wheel refusal uses its own v1.2 code.
@@ -41,6 +45,12 @@ enum class BrowserLevelAction {
   kSetLaneStatus,     // Magican.setLaneStatus (contract v1 §4.5).
   kBindTab,           // Magican.bindTab (contract v1 §4.6).
   kObserveLane,       // Magican.observeLane (contract v1 §4.8).
+  kSnapshotStructure,  // Magican.snapshotStructure, native assistant.
+  kReadNative,         // Magican.readNative, registered isolated reads.
+  kPrepareNativeScroll,
+  kScrollNative,
+  kPrepareNativeControl,
+  kControlNative,
   // Contract v1 §4.7 (P1-menus): Magician only.
   kProbeContextualAssist,       // Magican.probeContextualAssist.
   kCaptureContextualAssistTab,  // Magican.captureContextualAssistTab.

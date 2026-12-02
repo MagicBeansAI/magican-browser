@@ -10,10 +10,12 @@
 #include "base/functional/bind.h"
 #include "base/json/json_reader.h"
 #include "base/json/json_writer.h"
+#include "base/location.h"
 #include "base/logging.h"
 #include "base/notreached.h"
 #include "base/strings/strcat.h"
 #include "base/strings/string_util.h"
+#include "base/task/bind_post_task.h"
 #include "base/task/single_thread_task_runner.h"
 #include "base/time/time.h"
 #include "base/uuid.h"
@@ -22,11 +24,45 @@
 #include "chrome/browser/magican/automation/method_policy.h"
 #include "chrome/browser/magican/automation/nul_framing.h"
 #include "chrome/browser/magican/automation/url_policy.h"
+#include "mojo/public/cpp/bindings/callback_helpers.h"
 #include "url/gurl.h"
 
 namespace magican::automation {
 
 namespace {
+
+constexpr int kNativeAssistantVersion = 1;
+constexpr auto kNativeInputRefLifetime = base::Seconds(10);
+constexpr size_t kMaxNativeSelectorBytes = 512;
+constexpr size_t kMaxNativeEditBytes = 4096;
+
+bool IsNativeControlSelector(std::string_view selector) {
+  // These references select an ID directly. General CSS selectors can use
+  // other controls and their attribute values as part of a match condition.
+  return selector.size() >= 2 && selector.size() <= kMaxNativeSelectorBytes &&
+         selector[0] == '#' &&
+         (base::IsAsciiAlpha(selector[1]) || selector[1] == '_') &&
+         std::ranges::all_of(selector.substr(2), [](char ch) {
+           return base::IsAsciiAlpha(ch) || base::IsAsciiDigit(ch) ||
+                  ch == '_' || ch == '-';
+         });
+}
+
+std::optional<AutomationHost::NativeControlAction> ParseNativeControlAction(
+    const std::string* action) {
+  using Action = AutomationHost::NativeControlAction;
+  if (action && *action == "focus") {
+    return Action::kFocus;
+  }
+  if (action && *action == "activate") {
+    return Action::kActivate;
+  }
+  if (action && *action == "edit") {
+    return Action::kEdit;
+  }
+  return std::nullopt;
+}
+constexpr int kMaxNativeScrollDelta = 1200;
 
 constexpr int kProtocolVersion = 0;
 constexpr int kFirstInternalId = -1'000'000'000;
@@ -172,6 +208,32 @@ LanePresentation::LanePresentation(const LanePresentation&) = default;
 LanePresentation& LanePresentation::operator=(const LanePresentation&) =
     default;
 LanePresentation::~LanePresentation() = default;
+
+void AutomationHost::ReadSnapshotStructure(TabKey tab, SnapshotReply reply) {
+  std::move(reply).Run(base::unexpected(SnapshotError::kUnavailable));
+}
+
+bool AutomationHost::HasNativeControls() const {
+  return false;
+}
+
+void AutomationHost::PrepareNativeControl(const std::string& lane,
+                                          TabKey tab,
+                                          const std::string& selector,
+                                          NativeControlAction action,
+                                          PrepareNativeControlReply reply) {
+  std::move(reply).Run(base::unexpected(NativeInputError::kUnavailable));
+}
+
+bool AutomationHost::HasNativeScroll() const {
+  return false;
+}
+
+AutomationHost::PreparedNativeScroll AutomationHost::PrepareNativeScroll(
+    const std::string& lane,
+    TabKey tab) {
+  return base::unexpected(NativeInputError::kUnavailable);
+}
 
 bool AutomationHost::ContextualAssistAvailable() {
   return false;
@@ -522,6 +584,26 @@ void AutomationSession::HandleHello(int id, const base::DictValue& params) {
   base::DictValue result;
   result.Set("protocol", kProtocolVersion);
   result.Set("browser", host_->BrowserProduct());
+  if (lane_ && client_ == kClientAgentBrowser) {
+    base::ListValue reads;
+    reads.Append("structure");
+    base::DictValue native;
+    native.Set("version", kNativeAssistantVersion);
+    native.Set("reads", std::move(reads));
+    base::ListValue inputs;
+    if (host_->HasNativeScroll()) {
+      inputs.Append("scroll");
+    }
+    if (host_->HasNativeControls()) {
+      inputs.Append("focus");
+      inputs.Append("activate");
+      inputs.Append("edit");
+    }
+    if (!inputs.empty()) {
+      native.Set("inputs", std::move(inputs));
+    }
+    result.Set("nativeAssistant", std::move(native));
+  }
   SendResult(id, std::move(result));
   // A refused hello reply means the connection is already closing. The Edge
   // worker's control connection is not Magician's: it receives no control
@@ -683,6 +765,25 @@ void AutomationSession::HandleBrowserLevel(int id,
       return;
     case BrowserLevelAction::kObserveLane:
       ObserveLane(id, params);
+      return;
+    case BrowserLevelAction::kSnapshotStructure:
+      ReadSnapshotStructure(
+          id, params.size() == 1 ? params.FindString("targetId") : nullptr);
+      return;
+    case BrowserLevelAction::kReadNative:
+      HandleNativeRead(id, params);
+      return;
+    case BrowserLevelAction::kPrepareNativeScroll:
+      PrepareNativeScroll(id, params);
+      return;
+    case BrowserLevelAction::kScrollNative:
+      ScrollNative(id, params);
+      return;
+    case BrowserLevelAction::kPrepareNativeControl:
+      PrepareNativeControl(id, params);
+      return;
+    case BrowserLevelAction::kControlNative:
+      ControlNative(id, params);
       return;
     case BrowserLevelAction::kProbeContextualAssist:
       HandleProbeContextualAssist(id);
@@ -1940,6 +2041,428 @@ void AutomationSession::EndTrace(const std::string& lane, bool end_marker) {
     SendEvent("Magican.traceEnd", std::move(params));
   }
   RequestClose();
+}
+
+bool AutomationSession::MayReadSnapshotStructure(TabKey tab) const {
+  return lane_ && client_ == kClientAgentBrowser && LaneAuthorityHolds() &&
+         host_->registry().RunIsOpen(*lane_) &&
+         host_->registry().IsOwned(*lane_, tab) &&
+         host_->registry().GetControl(tab) == Control::kAgent;
+}
+
+void AutomationSession::PrepareNativeScroll(int id,
+                                            const base::DictValue& params) {
+  if (!lane_ || client_ != kClientAgentBrowser || !host_->HasNativeScroll()) {
+    SendError(id, kErrorMethodNotAllowed, "native scroll unavailable");
+    return;
+  }
+  const auto* target_id = params.FindString("targetId");
+  if (params.size() != 2 ||
+      params.FindInt("version") != kNativeAssistantVersion || !target_id ||
+      target_id->empty() || target_id->size() > 128) {
+    SendError(id, kErrorInvalidParams,
+              "native scroll requires version and targetId");
+    return;
+  }
+  const auto target = host_->FindTarget(*target_id);
+  auto& registry = host_->registry();
+  if (!target || !registry.RunIsOpen(*lane_) ||
+      !registry.IsOwned(*lane_, target->tab)) {
+    SendError(id, kErrorMethodNotAllowed, "native scroll unavailable");
+    return;
+  }
+  if (registry.GetControl(target->tab) == Control::kUser) {
+    SendNativeInputError(id,
+                         AutomationHost::NativeInputError::kUnderUserControl);
+    return;
+  }
+  auto run = host_->PrepareNativeScroll(*lane_, target->tab);
+  if (!run.has_value()) {
+    SendNativeInputError(id, run.error());
+    return;
+  }
+  prepared_scroll_.emplace(PreparedScroll{
+      base::Uuid::GenerateRandomV4().AsLowercaseString(), target->tab,
+      base::TimeTicks::Now() + kNativeInputRefLifetime,
+      std::move(run).value()});
+  SendResult(id, base::DictValue()
+                     .Set("version", kNativeAssistantVersion)
+                     .Set("scrollRef", prepared_scroll_->ref));
+}
+
+void AutomationSession::ScrollNative(int id, const base::DictValue& params) {
+  if (!lane_ || client_ != kClientAgentBrowser || !host_->HasNativeScroll()) {
+    SendError(id, kErrorMethodNotAllowed, "native scroll unavailable");
+    return;
+  }
+  const auto* ref = params.FindString("scrollRef");
+  auto dx = params.FindInt("deltaX");
+  auto dy = params.FindInt("deltaY");
+  if (params.size() != 4 ||
+      params.FindInt("version") != kNativeAssistantVersion || !ref || !dx ||
+      !dy || (*dx == 0 && *dy == 0) || *dx < -kMaxNativeScrollDelta ||
+      *dx > kMaxNativeScrollDelta || *dy < -kMaxNativeScrollDelta ||
+      *dy > kMaxNativeScrollDelta) {
+    SendError(id, kErrorInvalidParams, "invalid native scroll request");
+    return;
+  }
+  if (!prepared_scroll_ || *ref != prepared_scroll_->ref) {
+    SendError(id, kErrorMethodNotAllowed,
+              "native scroll reference unavailable");
+    return;
+  }
+  if (native_scroll_timeout_.IsRunning()) {
+    SendError(id, kErrorNativeReadBusy, "native scroll busy");
+    return;
+  }
+  auto prepared = std::move(*prepared_scroll_);
+  prepared_scroll_.reset();
+  auto& registry = host_->registry();
+  if (base::TimeTicks::Now() >= prepared.expiry ||
+      !registry.RunIsOpen(*lane_) || !registry.IsOwned(*lane_, prepared.tab)) {
+    SendError(id, kErrorNativeDocumentChanged,
+              "native scroll reference expired");
+    return;
+  }
+  if (registry.GetControl(prepared.tab) == Control::kUser) {
+    SendNativeInputError(id,
+                         AutomationHost::NativeInputError::kUnderUserControl);
+    return;
+  }
+  const uint64_t generation = ++native_scroll_generation_;
+  native_scroll_timeout_.Start(
+      FROM_HERE, base::Seconds(2),
+      base::BindOnce(&AutomationSession::OnNativeScrollTimeout,
+                     weak_factory_.GetWeakPtr(), id, generation));
+  std::move(prepared.run)
+      .Run(*dx, *dy,
+           base::BindOnce(&AutomationSession::OnNativeScroll,
+                          weak_factory_.GetWeakPtr(), id, generation));
+}
+
+void AutomationSession::OnNativeScroll(
+    int id,
+    uint64_t generation,
+    AutomationHost::NativeInputResult result) {
+  if (!native_scroll_timeout_.IsRunning() ||
+      generation != native_scroll_generation_) {
+    return;
+  }
+  native_scroll_timeout_.Stop();
+  if (!closing_ && LaneAuthorityHolds()) {
+    SendNativeInputResult(id, std::move(result));
+  }
+}
+
+void AutomationSession::OnNativeScrollTimeout(int id, uint64_t generation) {
+  if (generation == native_scroll_generation_ && !closing_ &&
+      LaneAuthorityHolds()) {
+    SendNativeInputResult(id,
+                          AutomationHost::NativeInputCompletion::kUnconfirmed);
+  }
+}
+
+void AutomationSession::PrepareNativeControl(int id,
+                                             const base::DictValue& params) {
+  if (!lane_ || client_ != kClientAgentBrowser || !host_->HasNativeControls()) {
+    SendError(id, kErrorMethodNotAllowed, "native control unavailable");
+    return;
+  }
+  const auto* target_id = params.FindString("targetId");
+  const auto* selector = params.FindString("selector");
+  const auto action = ParseNativeControlAction(params.FindString("action"));
+  if (params.size() != 4 ||
+      params.FindInt("version") != kNativeAssistantVersion || !target_id ||
+      target_id->empty() || target_id->size() > 128 || !selector ||
+      !IsNativeControlSelector(*selector) || !action) {
+    SendError(id, kErrorInvalidParams,
+              "invalid native control selector request");
+    return;
+  }
+  const auto target = host_->FindTarget(*target_id);
+  auto& registry = host_->registry();
+  if (!target || !registry.RunIsOpen(*lane_) ||
+      !registry.IsOwned(*lane_, target->tab)) {
+    SendError(id, kErrorMethodNotAllowed, "native control unavailable");
+    return;
+  }
+  if (native_control_timeout_.IsRunning()) {
+    SendError(id, kErrorNativeReadBusy, "native control busy");
+    return;
+  }
+  if (registry.GetControl(target->tab) == Control::kUser) {
+    SendNativeInputError(id,
+                         AutomationHost::NativeInputError::kUnderUserControl);
+    return;
+  }
+  prepared_control_.reset();
+  BeginNativeControlRequest(id, /*dispatch=*/false);
+  host_->PrepareNativeControl(
+      *lane_, target->tab, *selector, *action,
+      base::BindOnce(&AutomationSession::OnNativeControlPrepared,
+                     weak_factory_.GetWeakPtr(), id, native_control_generation_,
+                     target->tab, *action));
+}
+
+void AutomationSession::ControlNative(int id, const base::DictValue& params) {
+  if (!lane_ || client_ != kClientAgentBrowser || !host_->HasNativeControls()) {
+    SendError(id, kErrorMethodNotAllowed, "native control unavailable");
+    return;
+  }
+  const auto* ref = params.FindString("controlRef");
+  if (params.FindInt("version") != kNativeAssistantVersion || !ref ||
+      ref->size() != 36) {
+    SendError(id, kErrorInvalidParams,
+              "invalid native control dispatch request");
+    return;
+  }
+  if (!prepared_control_ || *ref != prepared_control_->ref) {
+    SendNativeInputError(id, AutomationHost::NativeInputError::kTargetChanged);
+    return;
+  }
+  const bool edit =
+      prepared_control_->action == AutomationHost::NativeControlAction::kEdit;
+  const auto* value = params.FindString("text");
+  if (params.size() != (edit ? 3u : 2u) ||
+      (edit && (!value || value->size() > kMaxNativeEditBytes ||
+                value->find('\0') != std::string::npos))) {
+    SendError(id, kErrorInvalidParams, "invalid native control payload");
+    return;
+  }
+  if (native_control_timeout_.IsRunning()) {
+    SendError(id, kErrorNativeReadBusy, "native control busy");
+    return;
+  }
+  auto prepared = std::move(*prepared_control_);
+  prepared_control_.reset();
+  auto& registry = host_->registry();
+  if (base::TimeTicks::Now() >= prepared.expiry ||
+      !registry.RunIsOpen(*lane_) || !registry.IsOwned(*lane_, prepared.tab)) {
+    SendNativeInputError(id, AutomationHost::NativeInputError::kTargetChanged);
+    return;
+  }
+  if (registry.GetControl(prepared.tab) == Control::kUser) {
+    SendNativeInputError(id,
+                         AutomationHost::NativeInputError::kUnderUserControl);
+    return;
+  }
+  const auto deadline = BeginNativeControlRequest(id, /*dispatch=*/true);
+  std::move(prepared.run)
+      .Run(edit ? *value : std::string(), std::min(deadline, prepared.expiry),
+           base::BindOnce(&AutomationSession::OnNativeControlDispatched,
+                          weak_factory_.GetWeakPtr(), id,
+                          native_control_generation_));
+}
+
+base::TimeTicks AutomationSession::BeginNativeControlRequest(int id,
+                                                             bool dispatch) {
+  const auto deadline =
+      base::TimeTicks::Now() + AutomationHost::kNativeControlTimeout;
+  const uint64_t generation = ++native_control_generation_;
+  native_control_timeout_.Start(
+      FROM_HERE, AutomationHost::kNativeControlTimeout,
+      base::BindOnce(
+          [](base::WeakPtr<AutomationSession> session, int id,
+             uint64_t generation, bool dispatch) {
+            if (!session || session->native_control_generation_ != generation ||
+                session->closing_ || !session->LaneAuthorityHolds()) {
+              return;
+            }
+            if (dispatch) {
+              session->SendNativeInputResult(
+                  id, AutomationHost::NativeInputCompletion::kUnconfirmed);
+            } else {
+              session->SendError(id, kErrorGeneric,
+                                 "native control prepare timed out");
+            }
+          },
+          weak_factory_.GetWeakPtr(), id, generation, dispatch));
+  return deadline;
+}
+
+bool AutomationSession::FinishNativeControlRequest(uint64_t generation) {
+  if (!native_control_timeout_.IsRunning() ||
+      generation != native_control_generation_) {
+    return false;
+  }
+  native_control_timeout_.Stop();
+  return !closing_ && LaneAuthorityHolds();
+}
+
+void AutomationSession::OnNativeControlPrepared(
+    int id,
+    uint64_t generation,
+    TabKey tab,
+    AutomationHost::NativeControlAction action,
+    base::expected<AutomationHost::NativeControl,
+                   AutomationHost::NativeInputError> result) {
+  if (!FinishNativeControlRequest(generation)) {
+    return;
+  }
+  const auto& registry = host_->registry();
+  if (!registry.RunIsOpen(*lane_) || !registry.IsOwned(*lane_, tab)) {
+    SendNativeInputError(id, AutomationHost::NativeInputError::kTargetChanged);
+    return;
+  }
+  if (registry.GetControl(tab) == Control::kUser) {
+    SendNativeInputError(id,
+                         AutomationHost::NativeInputError::kUnderUserControl);
+    return;
+  }
+  if (!result.has_value()) {
+    SendNativeInputError(id, result.error());
+    return;
+  }
+  prepared_control_.emplace(
+      PreparedControl{base::Uuid::GenerateRandomV4().AsLowercaseString(), tab,
+                      action, base::TimeTicks::Now() + kNativeInputRefLifetime,
+                      std::move(result).value()});
+  SendResult(id, base::DictValue()
+                     .Set("version", kNativeAssistantVersion)
+                     .Set("controlRef", prepared_control_->ref));
+}
+
+void AutomationSession::OnNativeControlDispatched(
+    int id,
+    uint64_t generation,
+    AutomationHost::NativeInputResult result) {
+  if (FinishNativeControlRequest(generation)) {
+    SendNativeInputResult(id, std::move(result));
+  }
+}
+
+void AutomationSession::SendNativeInputResult(
+    int id,
+    AutomationHost::NativeInputResult result) {
+  if (!result.has_value()) {
+    SendNativeInputError(id, result.error());
+    return;
+  }
+  using Completion = AutomationHost::NativeInputCompletion;
+  if (*result == Completion::kUnconfirmed) {
+    SendResult(id, base::DictValue().Set("dispatchUnconfirmed", true));
+    return;
+  }
+  auto reply = base::DictValue().Set("dispatched", true);
+  if (*result == Completion::kDispatchedDocumentChanged) {
+    reply.Set("documentChanged", true);
+  }
+  SendResult(id, std::move(reply));
+}
+
+void AutomationSession::SendNativeInputError(
+    int id,
+    AutomationHost::NativeInputError error) {
+  using Error = AutomationHost::NativeInputError;
+  switch (error) {
+    case Error::kUnderUserControl:
+      SendError(id, kErrorUnderUserControl, "tab under user control");
+      return;
+    case Error::kWheelHeld:
+      SendError(id, kErrorWheelHeld,
+                "native control is not currently admitted");
+      return;
+    case Error::kTargetChanged:
+      SendError(id, kErrorNativeDocumentChanged,
+                "native control target changed");
+      return;
+    case Error::kUnavailable:
+      SendError(id, kErrorNativeControlUnavailable,
+                "native control unavailable");
+      return;
+  }
+}
+
+void AutomationSession::HandleNativeRead(int id,
+                                         const base::DictValue& params) {
+  const auto* read = params.FindString("read");
+  const auto* target_id = params.FindString("targetId");
+  if (params.size() != 3 ||
+      params.FindInt("version") != kNativeAssistantVersion || !read ||
+      !target_id) {
+    SendError(id, kErrorGeneric,
+              "native read requires version 1, read and targetId");
+    return;
+  }
+  if (*read == "structure") {
+    ReadSnapshotStructure(id, target_id);
+    return;
+  }
+  SendError(id, kErrorMethodNotAllowed, "native read is not registered");
+}
+
+void AutomationSession::ReadSnapshotStructure(int id,
+                                              const std::string* target_id) {
+  if (!lane_ || client_ != kClientAgentBrowser) {
+    SendError(id, kErrorMethodNotAllowed, "native snapshot unavailable");
+    return;
+  }
+  if (!target_id || target_id->empty() || target_id->size() > 128) {
+    SendError(id, kErrorGeneric, "snapshot requires a targetId");
+    return;
+  }
+  const auto target = host_->FindTarget(*target_id);
+  if (!target || !MayReadSnapshotStructure(target->tab)) {
+    SendError(id, kErrorMethodNotAllowed, "native snapshot unavailable");
+    return;
+  }
+  if (snapshot_pending_) {
+    SendError(id, kErrorNativeReadBusy, "native snapshot busy");
+    return;
+  }
+  snapshot_pending_ = true;
+  const uint64_t generation = ++snapshot_generation_;
+  snapshot_timeout_.Start(
+      FROM_HERE, base::Seconds(2),
+      base::BindOnce(&AutomationSession::OnSnapshotTimeout,
+                     weak_factory_.GetWeakPtr(), id, generation));
+  auto reply =
+      base::BindOnce(&AutomationSession::OnSnapshotStructure,
+                     weak_factory_.GetWeakPtr(), id, target->tab, generation);
+  // Post only the drop path. A normal reply releases the result in the same
+  // task in which the browser host validates the pinned document.
+  auto on_drop = base::BindPostTaskToCurrentDefault(
+      base::BindOnce([](AutomationHost::SnapshotReply dropped_reply) {
+        std::move(dropped_reply)
+            .Run(base::unexpected(AutomationHost::SnapshotError::kUnavailable));
+      }));
+  host_->ReadSnapshotStructure(
+      target->tab, mojo::WrapCallbackWithDefaultInvokeCallbackIfNotRun(
+                       std::move(reply), std::move(on_drop)));
+}
+
+void AutomationSession::OnSnapshotTimeout(int id, uint64_t generation) {
+  if (!snapshot_pending_ || generation != snapshot_generation_) {
+    return;
+  }
+  snapshot_pending_ = false;
+  SendError(id, kErrorGeneric, "native snapshot timed out");
+}
+
+void AutomationSession::OnSnapshotStructure(
+    int id,
+    TabKey tab,
+    uint64_t generation,
+    AutomationHost::SnapshotResult result) {
+  if (!snapshot_pending_ || generation != snapshot_generation_) {
+    return;
+  }
+  snapshot_timeout_.Stop();
+  snapshot_pending_ = false;
+  if (!MayReadSnapshotStructure(tab)) {
+    SendError(id, kErrorMethodNotAllowed, "native snapshot unavailable");
+    return;
+  }
+  if (!result) {
+    if (result.error() == AutomationHost::SnapshotError::kDocumentChanged) {
+      SendError(id, kErrorNativeDocumentChanged,
+                "document changed during native snapshot");
+    } else {
+      SendError(id, kErrorMethodNotAllowed, "native snapshot unavailable");
+    }
+    return;
+  }
+  SendResult(id, std::move(result).value());
 }
 
 void AutomationSession::HandleProbeContextualAssist(int id) {

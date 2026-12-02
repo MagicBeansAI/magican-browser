@@ -2,9 +2,11 @@
 // Use of this source code is governed by a BSD-style license that can be
 // found in the LICENSE file.
 
-#include "chrome/browser/magican/automation/browser_automation_host.h"
+#include <utility>
 
+#include "base/test/test_future.h"
 #include "base/time/time.h"
+#include "chrome/browser/magican/automation/browser_automation_host.h"
 #include "chrome/browser/tab_list/tab_list_interface.h"
 #include "chrome/test/base/in_process_browser_test.h"
 #include "components/tabs/public/tab_interface.h"
@@ -74,6 +76,197 @@ IN_PROC_BROWSER_TEST_F(WheelNativeInputBrowserTest,
   ASSERT_TRUE(current);
   host.registry().RevokeLane("lane");
   EXPECT_FALSE(host.AuthorizeNativeWheelEvent(*current, stale));
+}
+
+IN_PROC_BROWSER_TEST_F(WheelNativeInputBrowserTest,
+                       ScrollDispatchUsesThePreparedPrimaryDocument) {
+  embedded_test_server()->ServeFilesFromSourceDirectory("content/test/data");
+  ASSERT_TRUE(embedded_test_server()->Start());
+  auto* tab = GetTabListInterface()->GetActiveTab();
+  ASSERT_TRUE(tab);
+  const TabKey key = tab->GetHandle().raw_value();
+  auto* contents = tab->GetContents();
+  ASSERT_TRUE(content::NavigateToURL(
+      contents, embedded_test_server()->GetURL("/title1.html")));
+  ASSERT_TRUE(content::ExecJs(contents, R"(
+    document.body.style.height = '5000px';
+    window.scrollObserved = new Promise(resolve =>
+        window.addEventListener('scroll', () => resolve(Math.round(window.scrollY)),
+                                {once: true}));
+    void 0;
+  )"));
+
+  BrowserAutomationHost host;
+  host.StartWheel();
+  auto devtools = content::DevToolsAgentHost::GetOrCreateFor(contents);
+  ASSERT_TRUE(devtools);
+  ASSERT_TRUE(host.FindTarget(devtools->GetId()));
+  host.registry().GrantLane("lane");
+  ASSERT_TRUE(host.registry().Own("lane", key));
+  auto scroll = host.PrepareNativeScroll("lane", key);
+  ASSERT_TRUE(scroll.has_value());
+  ASSERT_TRUE(
+      content::ExecJs(contents, "history.replaceState({}, '', '#prepared')"));
+  base::test::TestFuture<AutomationHost::NativeInputResult> result;
+  std::move(scroll).value().Run(0, 500, result.GetCallback());
+  ASSERT_TRUE(result.Get().has_value());
+  EXPECT_EQ(AutomationHost::NativeInputCompletion::kDispatched,
+            result.Get().value());
+  EXPECT_EQ(500, content::EvalJs(contents, "window.scrollObserved"));
+  EXPECT_FALSE(devtools->IsAttached());
+
+  auto stale = host.PrepareNativeScroll("lane", key);
+  ASSERT_TRUE(stale.has_value());
+  ASSERT_TRUE(content::NavigateToURL(
+      contents, embedded_test_server()->GetURL("/title2.html")));
+  base::test::TestFuture<AutomationHost::NativeInputResult> stale_result;
+  std::move(stale).value().Run(0, 500, stale_result.GetCallback());
+  ASSERT_FALSE(stale_result.Get().has_value());
+  EXPECT_EQ(AutomationHost::NativeInputError::kTargetChanged,
+            stale_result.Get().error());
+}
+
+IN_PROC_BROWSER_TEST_F(WheelNativeInputBrowserTest,
+                       ControlDispatchUsesTheExactPreparedElement) {
+  using Action = AutomationHost::NativeControlAction;
+  using Error = AutomationHost::NativeInputError;
+  using Completion = AutomationHost::NativeInputCompletion;
+  using PrepareFuture = base::test::TestFuture<
+      base::expected<AutomationHost::NativeControl, Error>>;
+  using DispatchFuture =
+      base::test::TestFuture<AutomationHost::NativeInputResult>;
+
+  embedded_test_server()->ServeFilesFromSourceDirectory("content/test/data");
+  ASSERT_TRUE(embedded_test_server()->Start());
+  auto* tab = GetTabListInterface()->GetActiveTab();
+  ASSERT_TRUE(tab);
+  const TabKey key = tab->GetHandle().raw_value();
+  auto* contents = tab->GetContents();
+  ASSERT_TRUE(content::NavigateToURL(
+      contents, embedded_test_server()->GetURL("/title1.html")));
+  ASSERT_TRUE(content::ExecJs(contents, R"(
+    document.body.innerHTML = `
+      <button id="button" type="button">Activate</button>
+      <form><input id="text"></form>
+      <form><input id="login"><input id="password" type="password"></form>
+      <div data-private><textarea id="private"></textarea></div>
+      <form><input id="protected-name" name="api_key"></form>
+      <div data-sensitive><button id="sensitive" type="button">Private</button></div>
+      <form><input id="duplicate"><input id="duplicate"></form>
+    `;
+    window.clicks = 0;
+    window.trusted = false;
+    window.edits = 0;
+    document.querySelector('#button').addEventListener('click', event => {
+      window.clicks++;
+      window.trusted = event.isTrusted;
+      history.pushState({}, '', '#activated');
+    });
+    document.querySelector('#text').addEventListener('input', () => window.edits++);
+  )"));
+
+  BrowserAutomationHost host;
+  host.StartWheel();
+  ASSERT_TRUE(host.HasNativeControls());
+  auto devtools = content::DevToolsAgentHost::GetOrCreateFor(contents);
+  ASSERT_TRUE(devtools);
+  ASSERT_TRUE(host.FindTarget(devtools->GetId()));
+  host.registry().GrantLane("lane");
+  ASSERT_TRUE(host.registry().Own("lane", key));
+
+  auto prepare = [&](const char* selector, Action action) {
+    PrepareFuture result;
+    host.PrepareNativeControl("lane", key, selector, action,
+                              result.GetCallback());
+    return result.Take();
+  };
+  auto dispatch = [](AutomationHost::NativeControl run, std::string text = {}) {
+    DispatchFuture result;
+    std::move(run).Run(std::move(text),
+                       base::TimeTicks::Now() + base::Seconds(2),
+                       result.GetCallback());
+    return result.Take();
+  };
+
+  auto focus = prepare("#text", Action::kFocus);
+  ASSERT_TRUE(focus.has_value());
+  EXPECT_TRUE(dispatch(std::move(focus).value()).has_value());
+  EXPECT_EQ("text", content::EvalJs(contents, "document.activeElement.id"));
+
+  auto edit = prepare("#text", Action::kEdit);
+  ASSERT_TRUE(edit.has_value());
+  EXPECT_TRUE(dispatch(std::move(edit).value(), "plain text").has_value());
+  EXPECT_EQ("plain text",
+            content::EvalJs(contents, "document.querySelector('#text').value"));
+  EXPECT_EQ(1, content::EvalJs(contents, "window.edits"));
+
+  auto activate = prepare("#button", Action::kActivate);
+  ASSERT_TRUE(activate.has_value());
+  auto activated = dispatch(std::move(activate).value());
+  ASSERT_TRUE(activated.has_value());
+  EXPECT_EQ(Completion::kDispatched, activated.value());
+  EXPECT_EQ("#activated", content::EvalJs(contents, "location.hash"));
+  EXPECT_EQ(1, content::EvalJs(contents, "window.clicks"));
+  EXPECT_EQ(true, content::EvalJs(contents, "window.trusted"));
+  EXPECT_FALSE(devtools->IsAttached());
+
+  for (const char* selector :
+       {"#password", "#login", "#private", "#duplicate", "#protected-name"}) {
+    auto rejected = prepare(selector, Action::kEdit);
+    ASSERT_FALSE(rejected.has_value());
+    EXPECT_EQ(Error::kUnavailable, rejected.error());
+  }
+
+  auto sensitive = prepare("#sensitive", Action::kActivate);
+  ASSERT_FALSE(sensitive.has_value());
+  EXPECT_EQ(Error::kUnavailable, sensitive.error());
+
+  auto stale = prepare("#button", Action::kActivate);
+  ASSERT_TRUE(stale.has_value());
+  ASSERT_TRUE(content::ExecJs(contents, R"(
+    const old = document.querySelector('#button');
+    const replacement = old.cloneNode(true);
+    replacement.addEventListener('click', () => window.clicks++);
+    old.replaceWith(replacement);
+  )"));
+  auto stale_result = dispatch(std::move(stale).value());
+  ASSERT_FALSE(stale_result.has_value());
+  EXPECT_EQ(Error::kTargetChanged, stale_result.error());
+  EXPECT_EQ(1, content::EvalJs(contents, "window.clicks"));
+
+  auto covered = prepare("#button", Action::kActivate);
+  ASSERT_TRUE(covered.has_value());
+  ASSERT_TRUE(content::ExecJs(contents, R"(
+    const cover = document.createElement('div');
+    cover.id = 'cover';
+    cover.style = 'position:fixed; inset:0; z-index:100';
+    document.body.appendChild(cover);
+  )"));
+  auto covered_result = dispatch(std::move(covered).value());
+  ASSERT_FALSE(covered_result.has_value());
+  EXPECT_EQ(Error::kTargetChanged, covered_result.error());
+  ASSERT_TRUE(
+      content::ExecJs(contents, "document.querySelector('#cover').remove()"));
+
+  auto held = prepare("#button", Action::kActivate);
+  ASSERT_TRUE(held.has_value());
+  host.registry().SetControl(key, Control::kUser);
+  auto held_result = dispatch(std::move(held).value());
+  ASSERT_FALSE(held_result.has_value());
+  EXPECT_EQ(Error::kUnderUserControl, held_result.error());
+  auto held_prepare = prepare("#button", Action::kActivate);
+  ASSERT_FALSE(held_prepare.has_value());
+  EXPECT_EQ(Error::kUnderUserControl, held_prepare.error());
+  EXPECT_EQ(1, content::EvalJs(contents, "window.clicks"));
+  host.registry().SetControl(key, Control::kAgent);
+
+  auto navigated = prepare("#button", Action::kActivate);
+  ASSERT_TRUE(navigated.has_value());
+  ASSERT_TRUE(content::NavigateToURL(
+      contents, embedded_test_server()->GetURL("/title2.html")));
+  auto navigated_result = dispatch(std::move(navigated).value());
+  ASSERT_FALSE(navigated_result.has_value());
+  EXPECT_EQ(Error::kTargetChanged, navigated_result.error());
 }
 
 }  // namespace
