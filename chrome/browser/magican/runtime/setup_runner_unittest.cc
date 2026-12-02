@@ -17,7 +17,10 @@
 #include "base/files/file_path.h"
 #include "base/files/file_util.h"
 #include "base/files/scoped_temp_dir.h"
+#include "base/functional/callback.h"
+#include "base/json/json_reader.h"
 #include "base/memory/raw_ref.h"
+#include "base/strings/strcat.h"
 #include "base/test/bind.h"
 #include "base/time/time.h"
 #include "base/types/expected.h"
@@ -30,10 +33,12 @@
 #include "chrome/browser/magican/runtime/port_check.h"
 #include "chrome/browser/magican/runtime/runtime_facts.h"
 #include "chrome/browser/magican/runtime/runtime_paths.h"
+#include "chrome/browser/magican/runtime/runtime_status.h"
 #include "chrome/browser/magican/runtime/setup_plan.h"
 #include "chrome/browser/magican/runtime/setup_records.h"
 #include "chrome/browser/magican/runtime/setup_runner_internal.h"
 #include "chrome/browser/magican/runtime/tool_runner.h"
+#include "chrome/browser/magican/settings/settings_document.h"
 #include "chrome/browser/magican/settings/settings_store.h"
 #include "testing/gtest/include/gtest/gtest.h"
 
@@ -41,6 +46,12 @@ namespace magican::runtime {
 namespace {
 
 using Args = std::vector<std::string>;
+// magician.toml and onboarding.json, each absent or its contents.
+using Files = std::pair<std::optional<std::string>, std::optional<std::string>>;
+
+// The two files as a selection made before the approval left them.
+constexpr char kConfigBefore[] = "# Chosen before this approval\n";
+constexpr char kOnboardingBefore[] = "{\"completed\": true}\n";
 
 // Magician's port in the selection: one a non-root bind cannot check
 // (EACCES below 1024), as the tests make the probe say.
@@ -66,15 +77,22 @@ FakeHostTools::FakeHostTools() = default;
 FakeHostTools::~FakeHostTools() = default;
 
 // The probes: every port free, except those in `unknown`, which no probe
-// can check. The tests change `unknown` while the approval runs.
+// can check, and those in `held`, which another app holds (named by no
+// holder). The tests change `unknown` while the approval runs.
 class FakePorts : public PortOps {
  public:
   FakePorts();
   ~FakePorts() override;
 
   PortConflicts Check(base::span<const ContainerPublish> publishes) override {
-    ADD_FAILURE() << "no port is held, so lsof never runs";
-    return {};
+    EXPECT_FALSE(held.empty()) << "no port is held, so lsof never runs";
+    PortConflicts conflicts;
+    for (const ContainerPublish& publish : publishes) {
+      if (held.contains(publish.host_port)) {
+        conflicts.emplace_back(publish.host_port, std::vector<PortHolder>());
+      }
+    }
+    return conflicts;
   }
   std::vector<uint16_t> Free(
       base::span<const PortConflict> conflicts) override {
@@ -86,6 +104,12 @@ class FakePorts : public PortOps {
     ++preflights;
     if (const std::optional<uint16_t> port = FirstUnknownOf(publishes)) {
       return BlockedPort{.port = *port, .probe = PortProbe::kUnknown};
+    }
+    for (const ContainerPublish& publish : publishes) {
+      if (held.contains(publish.host_port)) {
+        return BlockedPort{.port = publish.host_port,
+                           .probe = PortProbe::kHeld};
+      }
     }
     return std::nullopt;
   }
@@ -101,6 +125,7 @@ class FakePorts : public PortOps {
   PortProbe ProbeLoopback(uint16_t port) override { return PortProbe::kFree; }
 
   std::set<uint16_t> unknown;
+  std::set<uint16_t> held;
   // The host ports of each FirstUnknown call, in order.
   std::vector<std::vector<uint16_t>> checked;
   int preflights = 0;
@@ -127,8 +152,10 @@ ToolResult Exited(int code, std::string out = std::string()) {
   return result;
 }
 
-// Docker, answering `info`, `image inspect`, stop, rm and run with
-// success, and the container's inspect with `inspected`.
+// Docker, answering `info`, `image inspect`, pull, stop, rm and run with
+// success unless told otherwise, and the container's inspect with
+// `inspected`, which a removal turns to missing. `on_call` runs before
+// each call is answered.
 class FakeDocker : public ContainerCli {
  public:
   FakeDocker();
@@ -137,8 +164,22 @@ class FakeDocker : public ContainerCli {
   ContainerTool tool() const override { return ContainerTool::kDocker; }
   ToolResult Run(const Args& args, base::TimeDelta timeout) override {
     calls.push_back(args);
-    if (!args.empty() && args.front() == "inspect") {
+    if (on_call) {
+      on_call.Run();
+    }
+    const std::string_view verb =
+        args.empty() ? std::string_view() : std::string_view(args.front());
+    if (verb == "inspect") {
       return inspected;
+    }
+    if (verb == "image" && image_missing) {
+      return Exited(1);
+    }
+    if ((verb == "pull" && fail_pull) || (verb == "run" && fail_run)) {
+      return Exited(1);
+    }
+    if (verb == "rm") {
+      inspected = Exited(1);
     }
     return Exited(0);
   }
@@ -155,6 +196,11 @@ class FakeDocker : public ContainerCli {
 
   // Missing by default.
   ToolResult inspected = Exited(1);
+  // `image inspect` finds no image, so setup pulls it.
+  bool image_missing = false;
+  bool fail_pull = false;
+  bool fail_run = false;
+  base::RepeatingClosure on_call;
   std::vector<Args> calls;
 };
 FakeDocker::FakeDocker() = default;
@@ -194,11 +240,14 @@ class FakeSetupHost : public ContainerSetupHost {
     EXPECT_EQ(tool, ContainerTool::kDocker);
     return std::make_unique<ForwardingCli>(docker);
   }
-  // magician.toml's [api_keys] under the test's home. Then, when asked, the
-  // probe can no longer check Magician's port.
+  // magician.toml's [api_keys] under the test's home, or `read_error`. Then,
+  // when asked, the probe can no longer check Magician's port.
   base::expected<ManagedContainerKeys, std::string> ReadKeys(
       const base::FilePath& home) override {
     ++reads;
+    if (read_error) {
+      return base::unexpected(*read_error);
+    }
     base::expected<ManagedContainerKeys, std::string> keys =
         ReadManagedContainerKeys(home);
     if (uncheckable_after_read) {
@@ -206,8 +255,8 @@ class FakeSetupHost : public ContainerSetupHost {
     }
     return keys;
   }
-  // A stage with no keyring args and no env-file. Then, when asked, the
-  // probe can no longer check Magician's port.
+  // A stage with no keyring args and no env-file, or `stage_error`. Then,
+  // when asked, the probe can no longer check Magician's port.
   base::expected<std::unique_ptr<ContainerCreateStage>, std::string> Stage(
       ContainerCli& cli,
       const base::FilePath& program,
@@ -215,6 +264,9 @@ class FakeSetupHost : public ContainerSetupHost {
       const base::FilePath& home,
       const ManagedContainerKeys& keys) override {
     ++stages;
+    if (stage_error) {
+      return base::unexpected(*stage_error);
+    }
     if (uncheckable_after_stage) {
       port_ops.unknown.insert(kPort);
     }
@@ -230,6 +282,8 @@ class FakeSetupHost : public ContainerSetupHost {
   FakeDocker docker;
   bool uncheckable_after_read = false;
   bool uncheckable_after_stage = false;
+  std::optional<std::string> read_error;
+  std::optional<std::string> stage_error;
   int reads = 0;
   int stages = 0;
   std::vector<base::TimeDelta> pauses;
@@ -278,8 +332,20 @@ class MagicanSetupRunnerTest : public testing::Test {
         base::BindLambdaForTesting(
             [this](std::string event, base::Value payload) {
               events_.emplace_back(std::move(event), std::move(payload));
+              files_at_event_.push_back(OnDisk());
             }),
         facts_, host);
+  }
+
+  // magician.toml and onboarding.json as they are now.
+  Files OnDisk() {
+    return {Contents(config_path_), Contents(onboarding_path_)};
+  }
+
+  // Both files as a selection was made before this approval.
+  void WriteSelectionBefore() {
+    WriteFileAt(config_path_, kConfigBefore);
+    WriteFileAt(onboarding_path_, kOnboardingBefore);
   }
 
   void WriteFileAt(const base::FilePath& path, std::string_view contents) {
@@ -302,6 +368,19 @@ class MagicanSetupRunnerTest : public testing::Test {
     EXPECT_EQ(events_.back().second, base::Value(SetupFailedValue(error)));
   }
 
+  // The last event is Failed with `error`, whatever its message.
+  void ExpectFailedWithError(const std::string& error) {
+    ASSERT_FALSE(events_.empty());
+    EXPECT_EQ(events_.back().first, kSetupProgressEvent);
+    ASSERT_TRUE(events_.back().second.is_dict());
+    const base::DictValue* step =
+        events_.back().second.GetDict().FindDict("step");
+    ASSERT_TRUE(step);
+    const std::string* failed = step->FindString("Failed");
+    ASSERT_TRUE(failed);
+    EXPECT_EQ(*failed, error);
+  }
+
   base::ScopedTempDir temp_;
   base::FilePath home_;
   base::FilePath support_;
@@ -309,6 +388,8 @@ class MagicanSetupRunnerTest : public testing::Test {
   base::FilePath onboarding_path_;
   RuntimeFacts facts_;
   std::vector<std::pair<std::string, base::Value>> events_;
+  // OnDisk() as each event was sent.
+  std::vector<Files> files_at_event_;
 };
 
 // X3 r6 (C1, 3 Dec 04:30): a port of the selection the probe cannot check
@@ -346,8 +427,8 @@ TEST_F(MagicanSetupRunnerTest, AnUncheckablePortIsRefusedBeforeTheSave) {
 }
 
 // An ordinary install and replace through approval: the selection saved,
-// the ports checked before the save, before and after the key read, and
-// for a replace before the removal; then the pre-flight and `run`.
+// the ports checked before anything runs, before and after the key read,
+// and for a replace before the removal; then the pre-flight and `run`.
 TEST_F(MagicanSetupRunnerTest, AnInstallAndAReplaceRunThroughApproval) {
   {
     SCOPED_TRACE("install");
@@ -397,13 +478,15 @@ TEST_F(MagicanSetupRunnerTest, APortThatTurnsUncheckableDuringTheKeyRead) {
       host.docker.inspected = Running();
     }
     host.uncheckable_after_read = true;
+    WriteSelectionBefore();
 
     const ApproveStart start = Approve(host, replace);
 
     EXPECT_EQ(start.error, CantCheckPortError(kPort));
     EXPECT_FALSE(start.container);
     ExpectFailedWith(CantCheckPortError(kPort));
-    // Before the save, before the read and after it.
+    EXPECT_EQ(OnDisk(), Files(kConfigBefore, kOnboardingBefore));
+    // Before anything runs, before the read and after it.
     EXPECT_EQ(host.port_ops.checked.size(), 3u);
     EXPECT_EQ(host.reads, 1);
     EXPECT_EQ(host.stages, 0);
@@ -449,6 +532,196 @@ TEST_F(MagicanSetupRunnerTest, APortThatTurnsUncheckableDuringTheStage) {
     EXPECT_EQ(host.port_ops.preflights, 1);
     EXPECT_FALSE(host.docker.Ran("run"));
   }
+}
+
+// C1, 3 Dec 05:40: a refusal or failure at any step of the install leaves
+// magician.toml and onboarding.json byte for byte as they were, at every
+// event and at the end, for an install and a replace alike. A replace's
+// held port and failed `run` come after its removal: the old container is
+// gone and the old magician.toml stays (the residual of saving only at
+// the end).
+TEST_F(MagicanSetupRunnerTest, ARefusalAtAnyStepLeavesTheSelectionUnsaved) {
+  enum class Step { kPull, kKeyRead, kStage, kHeldPort, kRun };
+  constexpr char kReadError[] = "Could not read the API keys";
+  constexpr char kStageError[] = "The keyring refused";
+  for (Step step : {Step::kPull, Step::kKeyRead, Step::kStage, Step::kHeldPort,
+                    Step::kRun}) {
+    for (bool replace : {false, true}) {
+      SCOPED_TRACE(testing::Message() << "step " << static_cast<int>(step)
+                                      << (replace ? ", replace" : ", install"));
+      events_.clear();
+      files_at_event_.clear();
+      WriteSelectionBefore();
+      const Files before = OnDisk();
+      FakeSetupHost host;
+      if (replace) {
+        host.docker.inspected = Running();
+      }
+      std::optional<std::string> error;
+      switch (step) {
+        case Step::kPull:
+          host.docker.image_missing = true;
+          host.docker.fail_pull = true;
+          break;
+        case Step::kKeyRead:
+          host.read_error = kReadError;
+          error = kReadError;
+          break;
+        case Step::kStage:
+          host.stage_error = kStageError;
+          error = kStageError;
+          break;
+        case Step::kHeldPort:
+          host.port_ops.held = {kMagicutorPort};
+          error = PortInUseError(kMagicutorPort, std::nullopt);
+          break;
+        case Step::kRun:
+          host.docker.fail_run = true;
+          break;
+      }
+
+      const ApproveStart start = Approve(host, replace);
+
+      ASSERT_TRUE(start.error);
+      if (error) {
+        EXPECT_EQ(*start.error, *error);
+      }
+      EXPECT_FALSE(start.container);
+      ExpectFailedWithError(*start.error);
+      EXPECT_EQ(OnDisk(), before);
+      for (const Files& seen : files_at_event_) {
+        EXPECT_EQ(seen, before);
+      }
+      EXPECT_EQ(host.docker.Ran("pull"), step == Step::kPull);
+      EXPECT_EQ(host.docker.Ran("rm"),
+                replace && (step == Step::kHeldPort || step == Step::kRun));
+      EXPECT_EQ(host.docker.Ran("run"), step == Step::kRun);
+    }
+  }
+}
+
+// The selection is saved once, after the last step that can refuse: both
+// files are as they were at every container command, `run` included, and
+// at every event but the last. The last, the health wait's progress, comes
+// after the save: magician.toml holds the selection and onboarding.json is
+// marked incomplete.
+TEST_F(MagicanSetupRunnerTest, ASuccessSavesTheSelectionOnceAtTheEnd) {
+  for (bool replace : {false, true}) {
+    SCOPED_TRACE(replace ? "replace" : "install");
+    events_.clear();
+    files_at_event_.clear();
+    WriteSelectionBefore();
+    const Files before = OnDisk();
+    FakeSetupHost host;
+    if (replace) {
+      host.docker.inspected = Running();
+    }
+    std::vector<Files> files_at_call;
+    host.docker.on_call = base::BindLambdaForTesting(
+        [this, &files_at_call] { files_at_call.push_back(OnDisk()); });
+
+    const ApproveStart start = Approve(host, replace);
+
+    ASSERT_FALSE(start.error) << *start.error;
+    ASSERT_TRUE(start.container);
+    EXPECT_TRUE(host.docker.Ran("run"));
+    EXPECT_EQ(host.docker.Ran("rm"), replace);
+    EXPECT_EQ(files_at_call.size(), host.docker.calls.size());
+    for (const Files& seen : files_at_call) {
+      EXPECT_EQ(seen, before);
+    }
+    ASSERT_FALSE(events_.empty());
+    ASSERT_EQ(files_at_event_.size(), events_.size());
+    EXPECT_EQ(events_.back().first, kSetupProgressEvent);
+    EXPECT_EQ(events_.back().second,
+              base::Value(SetupProgressValue(
+                  SetupStep::kWaitingForHealth, 0.85,
+                  "Waiting for the backend to become healthy...")));
+    const Files after = files_at_event_.back();
+    files_at_event_.pop_back();
+    for (const Files& seen : files_at_event_) {
+      EXPECT_EQ(seen, before);
+    }
+    EXPECT_EQ(OnDisk(), after);
+
+    ASSERT_TRUE(after.first);
+    EXPECT_NE(after.first, before.first);
+    const RuntimeConfig saved = ParseRuntimeConfig(*after.first);
+    EXPECT_EQ(saved.runtime_root, home_.Append("MagicianData").value());
+    EXPECT_TRUE(saved.manage_runtime_stack);
+    ASSERT_TRUE(after.second);
+    const std::optional<base::DictValue> onboarding =
+        base::JSONReader::ReadDict(*after.second, base::JSON_PARSE_RFC);
+    ASSERT_TRUE(onboarding);
+    EXPECT_EQ(onboarding->FindBool("completed"), std::optional<bool>(false));
+    EXPECT_EQ(onboarding->FindBool("setup_started"), std::optional<bool>(true));
+  }
+}
+
+// The save's own refusals come before anything runs: a magician.toml the
+// band-1 writer would refuse, or an onboarding.json that does not parse,
+// refuses the approval with its save's text and no Failed, as when the
+// save came first. No container command, key read, stage or data folder,
+// and both files stay as they were.
+TEST_F(MagicanSetupRunnerTest, TheSavesOwnRefusalsComeBeforeAnythingRuns) {
+  const auto expect_refused = [this](std::string_view config,
+                                     std::string_view onboarding,
+                                     const std::string& error) {
+    events_.clear();
+    WriteFileAt(config_path_, config);
+    WriteFileAt(onboarding_path_, onboarding);
+    const Files before = OnDisk();
+    FakeSetupHost host;
+
+    const ApproveStart start = Approve(host, /*replace=*/false);
+
+    EXPECT_EQ(start.error, error);
+    EXPECT_FALSE(start.container);
+    EXPECT_TRUE(events_.empty());
+    EXPECT_EQ(OnDisk(), before);
+    // Only the probe before anything runs.
+    EXPECT_EQ(host.port_ops.checked.size(), 1u);
+    EXPECT_TRUE(host.docker.calls.empty());
+    EXPECT_EQ(host.reads, 0);
+    EXPECT_EQ(host.stages, 0);
+    EXPECT_FALSE(base::PathExists(support_.Append("logs")));
+  };
+  {
+    SCOPED_TRACE("magician.toml");
+    // An inline table already defines [general], which the save edits.
+    expect_refused("general = { prevent_sleep = true }\n", kOnboardingBefore,
+                   base::StrCat({"Could not save magician.toml: ",
+                                 settings::DocumentErrorText(
+                                     settings::DocumentError::kMalformed)}));
+  }
+  {
+    SCOPED_TRACE("onboarding.json");
+    expect_refused(kConfigBefore, "{not json",
+                   "Failed to parse onboarding choices");
+  }
+}
+
+// The owner changes while the install runs (the marker is gone by the end
+// of `run`): the save at the end refuses with Failed, the install is
+// dropped, and both files stay as they were.
+TEST_F(MagicanSetupRunnerTest, AnOwnerLostDuringTheInstallSavesNothing) {
+  WriteSelectionBefore();
+  const Files before = OnDisk();
+  FakeSetupHost host;
+  host.docker.on_call = base::BindLambdaForTesting([this, &host] {
+    if (host.docker.calls.back().front() == "run") {
+      ASSERT_TRUE(base::DeleteFile(
+          support_.Append("run").AppendASCII(kLifecycleOwnerMarker)));
+    }
+  });
+
+  const ApproveStart start = Approve(host, /*replace=*/false);
+
+  EXPECT_EQ(start.error, kNotOwnerText);
+  EXPECT_FALSE(start.container);
+  ExpectFailedWith(kNotOwnerText);
+  EXPECT_TRUE(host.docker.Ran("run"));
+  EXPECT_EQ(OnDisk(), before);
 }
 
 }  // namespace
