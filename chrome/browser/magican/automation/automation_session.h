@@ -109,6 +109,10 @@ class AutomationHost {
   virtual ClosedTabLog& closed_tab_log() = 0;
   // An attachable tab by DevTools targetId.
   virtual std::optional<TabTarget> FindTarget(std::string_view target_id) = 0;
+  // The DevTools target id currently on `tab`, or nullopt when the tab is
+  // gone. The default fails closed. A viewer does not follow a contents
+  // swap that keeps the handle and replaces this id.
+  virtual std::optional<std::string> TargetIdFor(TabKey tab) const;
   // Opens `url` in a new tab on `lane`'s task surface (contract v1 §4.1):
   // a background tab in the lane's group, made on first use. The URL has
   // already passed url_policy.
@@ -179,6 +183,9 @@ class AutomationHost {
   // Asks the lane's other scoped connections to close. The caller is the
   // control connection and is not among them.
   virtual void CutScopedSessions(const std::string& lane);
+  // Asks the lane's fill and viewer connections to close. Other scoped
+  // sessions of the lane stay. A revoke and a scoped closeLane call this.
+  virtual void CutDelegatedSessions(const std::string& lane);
   // A scoped hello (a connection that named a lane). The observer never
   // does: observeLane does not set the connection's lane.
   virtual void OnScopedSessionOpened(AutomationSession* session);
@@ -217,6 +224,8 @@ class AutomationSession : public TabChannelClient, public LaneTraceSink {
   // it is no longer a recipient of control events (contract v1 §9.3).
   void OnClientReadEnded();
   const std::optional<std::string>& lane() const { return lane_; }
+  // A fill or a viewer. A revoke or a scoped closeLane ends it for good.
+  bool delegated() const { return fill_ || viewer_root_.has_value(); }
   // A control closeLane ended this connection's lane. The close callback
   // must not destroy the session synchronously.
   void CloseFromLaneEnd();
@@ -475,6 +484,12 @@ class AutomationSession : public TabChannelClient, public LaneTraceSink {
   // that tab and a popup claimed after hello, and nothing else of the lane.
   std::optional<TabKey> viewer_root_;
   uint64_t viewer_after_ = 0;
+  // The DevTools target id grantFill named. A contents swap that keeps the
+  // tab handle and changes this id is no longer this viewer's tab.
+  std::string viewer_target_id_;
+  // The lane's grant generation at hello. Revoke moves it, so a later grant
+  // does not revive this connection.
+  uint64_t delegated_generation_ = 0;
   // Set once Magican.observeLane made this connection the lane's observer:
   // it then only receives trace frames (contract v1 §4.8).
   std::optional<std::string> observed_lane_;

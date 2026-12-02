@@ -70,9 +70,12 @@ class LaneRegistry {
   bool Bind(const std::string& lane, TabKey tab);
 
   // O3: `popup` was opened by `opener`. If a lane owns the opener, that lane
-  // owns the popup too, under the opener's control. Returns the claiming
-  // lane.
-  std::optional<std::string> ClaimPopup(TabKey opener, TabKey popup);
+  // owns the popup too, under the opener's control. `target_id` is the
+  // popup's DevTools target id at claim; empty fails a viewer's id check.
+  // Returns the claiming lane.
+  std::optional<std::string> ClaimPopup(TabKey opener,
+                                        TabKey popup,
+                                        std::string_view target_id = {});
 
   // O7: the tab is gone. Ownership ends on destruction, not on detach.
   void DropTab(TabKey tab);
@@ -127,19 +130,25 @@ class LaneRegistry {
   // the run's clients connect and hands them the token; a hello for a
   // granted lane must present it.
   //
-  // Returns the lane's token, minting one if it has none (idempotent, so a
-  // second grant does not cut off clients holding the first). Clears an
-  // earlier revocation.
+  // Returns the lane's token, minting one if it has none. A second grant
+  // while this one holds keeps the token and the grant generation, so
+  // clients of the first grant keep working. A grant after revoke mints a
+  // new token and moves the generation. Clears an earlier revocation.
   std::string GrantLane(const std::string& lane);
-  // Drops the lane's token. Until the lane is granted again, no hello for it
-  // is admitted and its live connections lose their authority. Returns
-  // whether the lane had a token.
+  // Drops the lane's token and moves the grant generation. Until the lane
+  // is granted again, no hello for it is admitted. A fill or viewer of this
+  // grant never regains authority. Returns whether the lane had a token. A
+  // second revoke does not move the generation again.
   bool RevokeLane(const std::string& lane);
   // Whether Magician holds a current grant for the lane (granted, not
   // revoked since).
   bool IsGranted(const std::string& lane) const {
     return lane_tokens_.contains(lane);
   }
+  // 0 until the first grant. Moves when a token is minted and when a token
+  // is dropped. A second grant of a live token does not move it. Kept beside
+  // the token, so closing an empty lane does not reset it.
+  uint64_t GrantGeneration(const std::string& lane) const;
   // Magician's closeLane ended the lane's run: pushed status is ignored
   // until the next GrantLane opens a new one (contract v1 §4.5).
   // The first closeLane's keepTabs stays. A retried control closeLane does
@@ -192,6 +201,9 @@ class LaneRegistry {
   // `tab` is `root`, or a popup reached from it by at most 8 edges, each
   // claimed strictly after `after`. Anything else is not visible.
   bool OpenedFrom(TabKey root, TabKey tab, uint64_t after) const;
+  // The DevTools id ClaimPopup stored for `tab`. An empty stored id, or a
+  // different id, does not match: a contents swap must not stay visible.
+  bool PopupTargetMatches(TabKey tab, std::string_view target_id) const;
 
   // Contract v1 §9: told of ownership and connection changes here, and of
   // commands, events and pushed status by the session.
@@ -215,6 +227,7 @@ class LaneRegistry {
 
   Lane* FindLane(const std::string& lane);
   const Lane* FindLane(const std::string& lane) const;
+  void AdvanceGrantGeneration(const std::string& lane);
 
   struct UnscopedGrant {
     std::string token;
@@ -231,6 +244,8 @@ class LaneRegistry {
   struct PopupEdge {
     TabKey opener = 0;
     uint64_t sequence = 0;
+    // The DevTools target id at claim. Empty fails a viewer's id check.
+    std::string target_id;
   };
 
   std::map<std::string, Lane> lanes_;
@@ -238,6 +253,9 @@ class LaneRegistry {
   // Kept apart from lanes_: a grant outlives the lane's tabs and
   // connections, and a revocation must outlive the grant.
   std::map<std::string, std::string> lane_tokens_;
+  // Beside the token. CloseLane erases an empty lane and must not reset
+  // this, or a later grant could revive a fill of the previous one.
+  std::map<std::string, uint64_t> grant_generation_;
   std::set<std::string> revoked_lanes_;
   // Granted lanes whose run Magician closed, mapped to the first
   // closeLane's keepTabs. Cleared by GrantLane and RevokeLane.

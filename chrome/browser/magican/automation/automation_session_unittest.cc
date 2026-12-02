@@ -238,6 +238,25 @@ class FakeHost : public AutomationHost {
       }
     }
   }
+  void CutDelegatedSessions(const std::string& lane) override {
+    const std::vector<raw_ptr<AutomationSession>> sessions = scoped_sessions;
+    for (AutomationSession* session : sessions) {
+      if (session->delegated() && session->lane() &&
+          *session->lane() == lane) {
+        session->CloseFromLaneEnd();
+      }
+    }
+  }
+  std::optional<std::string> TargetIdFor(TabKey tab) const override {
+    auto it = tabs_.find(tab);
+    if (it == tabs_.end()) {
+      return std::nullopt;
+    }
+    return it->second.target_id;
+  }
+  void SetTargetId(TabKey tab, const std::string& target_id) {
+    tabs_.at(tab).target_id = target_id;
+  }
   void OnScopedSessionOpened(AutomationSession* session) override {
     scoped_sessions.push_back(session);
   }
@@ -3039,6 +3058,25 @@ TEST_F(MagicanAutomationSessionTest, ClosedTabsReportsARecordedClose) {
   EXPECT_EQ(kErrorMethodNotAllowed, ErrorCode(other));
   EXPECT_EQ("method not allowed: Magican.closedTabs for another lane",
             *other.FindStringByDottedPath("error.message"));
+  // A foreign lane is refused before targetId or generation are read.
+  base::DictValue foreign_pin =
+      Call(R"({"id":14,"method":"Magican.pinClosedTab",)"
+           R"("params":{"lane":"thread-2"}})");
+  EXPECT_EQ(kErrorMethodNotAllowed, ErrorCode(foreign_pin));
+  EXPECT_EQ("method not allowed: Magican.pinClosedTab for another lane",
+            *foreign_pin.FindStringByDottedPath("error.message"));
+  base::DictValue foreign_unpin =
+      Call(R"({"id":15,"method":"Magican.unpinClosedTab",)"
+           R"("params":{"lane":"thread-2","targetId":"T1"}})");
+  EXPECT_EQ(kErrorMethodNotAllowed, ErrorCode(foreign_unpin));
+  EXPECT_EQ("method not allowed: Magican.unpinClosedTab for another lane",
+            *foreign_unpin.FindStringByDottedPath("error.message"));
+  // This caller may name its own lane, so an omitted lane is still -32602.
+  base::DictValue omitted_pin =
+      Call(R"({"id":16,"method":"Magican.pinClosedTab","params":{}})");
+  EXPECT_EQ(-32602, ErrorCode(omitted_pin));
+  EXPECT_EQ("lane is required",
+            *omitted_pin.FindStringByDottedPath("error.message"));
 
   CreateSession();
   Hello("magicvault", "null");
@@ -3269,13 +3307,16 @@ TEST_F(MagicanAutomationSessionTest, FillHelloConsumesOnlyAFillToken) {
   base::DictValue listed = Call(R"({"id":3,"method":"Target.getTargets"})");
   EXPECT_EQ((std::set<std::string>{"T1", "Tchrome"}), ListedTargetIds(listed));
 
-  // A fill may open a tab. It may not close the lane, even its own, and
-  // even when the params are missing.
+  // A fill may not open a tab. It may not close the lane, even its own,
+  // and even when the params are missing. It may still name its own lane
+  // on the closed-tab methods.
   base::DictValue opened =
       Call(R"({"id":4,"method":"Target.createTarget",)"
            R"("params":{"url":"about:blank"}})");
-  EXPECT_TRUE(opened.FindDict("result"));
-  EXPECT_EQ(std::vector<std::string>({"about:blank"}), host_.created_urls);
+  EXPECT_EQ(kErrorMethodNotAllowed, ErrorCode(opened));
+  EXPECT_EQ("method not allowed: Target.createTarget",
+            *opened.FindStringByDottedPath("error.message"));
+  EXPECT_TRUE(host_.created_urls.empty());
 
   base::DictValue own_lane =
       Call(R"({"id":5,"method":"Magican.closeLane",)"
@@ -3290,6 +3331,15 @@ TEST_F(MagicanAutomationSessionTest, FillHelloConsumesOnlyAFillToken) {
             *omitted.FindStringByDottedPath("error.message"));
   EXPECT_FALSE(closed_);
   EXPECT_TRUE(host_.registry().IsGranted("thread-1"));
+
+  base::DictValue closed_tabs =
+      Call(R"({"id":7,"method":"Magican.closedTabs",)"
+           R"("params":{"lane":"thread-1"}})");
+  EXPECT_TRUE(closed_tabs.FindListByDottedPath("result.tabs"));
+  base::DictValue pin =
+      Call(R"({"id":8,"method":"Magican.pinClosedTab",)"
+           R"("params":{"lane":"thread-1","targetId":"T1"}})");
+  EXPECT_TRUE(pin.FindDict("result"));
 
   OtherConnection again(&host_, PeerIdentity::Unverified());
   SendHello(again, "magicvault", fill_token);
@@ -3310,7 +3360,7 @@ TEST_F(MagicanAutomationSessionTest,
   host_.AddTab(3, "https://c.example/");
   host_.registry().Own("thread-1", 1);
   host_.registry().Own("thread-1", 2);
-  EXPECT_EQ("thread-1", host_.registry().ClaimPopup(1, 3));
+  EXPECT_EQ("thread-1", host_.registry().ClaimPopup(1, 3, "T3"));
   TabTarget hidden;
   hidden.tab = 8;
   hidden.target_id = "Tchrome";
@@ -3357,11 +3407,11 @@ TEST_F(MagicanAutomationSessionTest,
   EXPECT_EQ((std::set<std::string>{"T1"}), ListedTargetIds(first));
 
   host_.AddTab(4, "https://d.example/");
-  EXPECT_EQ("thread-1", host_.registry().ClaimPopup(1, 4));
+  EXPECT_EQ("thread-1", host_.registry().ClaimPopup(1, 4, "T4"));
   host_.AddTab(5, "https://e.example/");
-  EXPECT_EQ("thread-1", host_.registry().ClaimPopup(3, 5));
+  EXPECT_EQ("thread-1", host_.registry().ClaimPopup(3, 5, "T5"));
   host_.AddTab(6, "https://f.example/");
-  EXPECT_EQ("thread-1", host_.registry().ClaimPopup(2, 6));
+  EXPECT_EQ("thread-1", host_.registry().ClaimPopup(2, 6, "T6"));
   base::DictValue second = Call(R"({"id":4,"method":"Target.getTargets"})");
   EXPECT_EQ((std::set<std::string>{"T1", "T4"}), ListedTargetIds(second));
 
@@ -3426,8 +3476,8 @@ TEST_F(MagicanAutomationSessionTest,
   EXPECT_FALSE(host_.registry().IsOwned("thread-1", 1));
 }
 
-// A scoped closeLane drops unused fill tokens and leaves a live fill and
-// viewer up. Control closeLane cuts those connections.
+// A scoped closeLane drops unused fill tokens and closes a live fill and
+// viewer. The lane's agent stays. Control closeLane cuts that agent too.
 TEST_F(MagicanAutomationSessionTest,
        CloseLaneDropsUnusedFillTokensAndCutsALiveFill) {
   host_.AddTab(1, "https://a.example/");
@@ -3488,19 +3538,30 @@ TEST_F(MagicanAutomationSessionTest,
   EXPECT_FALSE(fill.closed);
   agent.received.clear();
 
+  fill.Send(R"({"id":8,"method":"Target.attachToTarget",)"
+            R"("params":{"targetId":"T1","flatten":true}})");
+  ASSERT_EQ(2u, fill.received.size());
+  fill.received.clear();
+
   agent.Send(R"({"id":3,"method":"Magican.closeLane",)"
              R"("params":{"lane":"thread-1","keepTabs":true}})");
   ASSERT_EQ(1u, agent.received.size());
   EXPECT_TRUE(agent.received[0].FindDict("result"));
   EXPECT_FALSE(agent.closed);
-  EXPECT_FALSE(fill.closed);
-  EXPECT_FALSE(viewer.closed);
+  EXPECT_TRUE(fill.closed);
+  EXPECT_TRUE(viewer.closed);
+  EXPECT_TRUE(host_.lane_end_order.empty());
   EXPECT_FALSE(host_.registry().PeekFill("thread-1", unused, now));
 
+  ASSERT_FALSE(host_.channels.empty());
+  ChannelRecord* record = host_.channels.back().get();
+  record->client->OnTabMessage(
+      record->channel,
+      R"({"method":"Page.loadEventFired","params":{"timestamp":1}})");
+  EXPECT_TRUE(fill.received.empty());
+
   fill.Send(R"({"id":2,"method":"Target.getTargets"})");
-  ASSERT_EQ(1u, fill.received.size());
-  EXPECT_TRUE(fill.received[0].FindDict("result"));
-  EXPECT_FALSE(fill.closed);
+  EXPECT_TRUE(fill.received.empty());
 
   OtherConnection late(&host_, PeerIdentity::Unverified());
   SendHello(late, "magicvault", unused);
@@ -3517,11 +3578,15 @@ TEST_F(MagicanAutomationSessionTest,
   EXPECT_TRUE(viewer.closed);
   EXPECT_TRUE(agent.closed);
   EXPECT_FALSE(closed_);
+  EXPECT_EQ((std::vector<std::string>{"note", "cut"}), host_.lane_end_order);
 }
 
-// revokeLane drops unused fill tokens. A live fill loses authority on its
-// next command. Granting the lane again does not bring the token back.
+// revokeLane drops unused fill tokens and closes a live fill and viewer
+// immediately. A later grant does not bring the token, or those
+// connections, back.
 TEST_F(MagicanAutomationSessionTest, RevokeLaneDropsFillTokens) {
+  host_.AddTab(1, "https://a.example/");
+  host_.registry().Own("thread-1", 1);
   CreateSession(PeerIdentity::Verified("com.magicbeans.magician"));
   Hello("magician", "null");
   ASSERT_TRUE(Call(R"({"id":1,"method":"Magican.grantLane",)"
@@ -3533,6 +3598,9 @@ TEST_F(MagicanAutomationSessionTest, RevokeLaneDropsFillTokens) {
   const std::string unused = CopiedToken(
       Call(R"({"id":3,"method":"Magican.grantFill",)"
            R"("params":{"lane":"thread-1"}})" ));
+  const std::string viewer_token = CopiedToken(Call(
+      R"({"id":4,"method":"Magican.grantFill",)"
+      R"("params":{"lane":"thread-1","targetId":"T1"}})" ));
   const base::TimeTicks now = base::TimeTicks::Now();
 
   OtherConnection fill(&host_, PeerIdentity::Unverified());
@@ -3541,21 +3609,31 @@ TEST_F(MagicanAutomationSessionTest, RevokeLaneDropsFillTokens) {
   ASSERT_TRUE(fill.received[0].FindDict("result"));
   fill.received.clear();
 
-  ASSERT_TRUE(Call(R"({"id":4,"method":"Magican.revokeLane",)"
+  OtherConnection viewer(&host_, PeerIdentity::Unverified());
+  SendHello(viewer, "magician", viewer_token);
+  ASSERT_EQ(1u, viewer.received.size());
+  ASSERT_TRUE(viewer.received[0].FindDict("result"));
+  viewer.received.clear();
+
+  ASSERT_TRUE(Call(R"({"id":5,"method":"Magican.revokeLane",)"
                    R"("params":{"lane":"thread-1"}})")
                   .FindDict("result"));
   EXPECT_FALSE(host_.registry().PeekFill("thread-1", unused, now));
-  // Before the lane is granted again, or this connection would keep going.
-  fill.Send(R"({"id":2,"method":"Target.getTargets"})");
-  ASSERT_EQ(1u, fill.received.size());
-  EXPECT_EQ(kErrorHelloRequired, ErrorCode(fill.received[0]));
-  EXPECT_EQ("lane authority revoked",
-            *fill.received[0].FindStringByDottedPath("error.message"));
   EXPECT_TRUE(fill.closed);
+  EXPECT_TRUE(viewer.closed);
+  fill.Send(R"({"id":2,"method":"Target.getTargets"})");
+  EXPECT_TRUE(fill.received.empty());
+  viewer.Send(R"({"id":2,"method":"Target.getTargets"})");
+  EXPECT_TRUE(viewer.received.empty());
 
-  ASSERT_TRUE(Call(R"({"id":5,"method":"Magican.grantLane",)"
+  ASSERT_TRUE(Call(R"({"id":6,"method":"Magican.grantLane",)"
                    R"("params":{"lane":"thread-1"}})")
                   .FindDict("result"));
+  fill.Send(R"({"id":3,"method":"Target.getTargets"})");
+  EXPECT_TRUE(fill.received.empty());
+  viewer.Send(R"({"id":3,"method":"Target.getTargets"})");
+  EXPECT_TRUE(viewer.received.empty());
+
   OtherConnection late(&host_, PeerIdentity::Unverified());
   SendHello(late, "magicvault", unused);
   ASSERT_EQ(1u, late.received.size());
@@ -3563,6 +3641,235 @@ TEST_F(MagicanAutomationSessionTest, RevokeLaneDropsFillTokens) {
   EXPECT_EQ(kFillRefused,
             *late.received[0].FindStringByDottedPath("error.message"));
   EXPECT_TRUE(late.closed);
+}
+
+// A registry revoke, then a new grant, before the fill or viewer sends
+// anything. The generation fence still kills both. A refresh grant, with
+// no revoke, does not.
+TEST_F(MagicanAutomationSessionTest, IdleFillAndViewerDieAcrossRegrant) {
+  host_.AddTab(1, "https://a.example/");
+  host_.registry().Own("thread-1", 1);
+  CreateSession(PeerIdentity::Verified("com.magicbeans.magician"));
+  Hello("magician", "null");
+  ASSERT_TRUE(Call(R"({"id":1,"method":"Magican.grantLane",)"
+                   R"("params":{"lane":"thread-1"}})")
+                  .FindDict("result"));
+  const std::string live = CopiedToken(
+      Call(R"({"id":2,"method":"Magican.grantFill",)"
+           R"("params":{"lane":"thread-1"}})" ));
+  const std::string viewer_token = CopiedToken(Call(
+      R"({"id":3,"method":"Magican.grantFill",)"
+      R"("params":{"lane":"thread-1","targetId":"T1"}})" ));
+
+  OtherConnection fill(&host_, PeerIdentity::Unverified());
+  SendHello(fill, "magicvault", live);
+  ASSERT_TRUE(fill.received[0].FindDict("result"));
+  fill.received.clear();
+  OtherConnection viewer(&host_, PeerIdentity::Unverified());
+  SendHello(viewer, "magician", viewer_token);
+  ASSERT_TRUE(viewer.received[0].FindDict("result"));
+  viewer.received.clear();
+
+  ASSERT_TRUE(Call(R"({"id":4,"method":"Magican.grantLane",)"
+                   R"("params":{"lane":"thread-1"}})")
+                  .FindDict("result"));
+  fill.Send(R"({"id":1,"method":"Target.getTargets"})");
+  ASSERT_EQ(1u, fill.received.size());
+  EXPECT_TRUE(fill.received[0].FindDict("result"));
+  EXPECT_FALSE(fill.closed);
+  fill.received.clear();
+  viewer.Send(R"({"id":1,"method":"Target.getTargets"})");
+  ASSERT_EQ(1u, viewer.received.size());
+  EXPECT_TRUE(viewer.received[0].FindDict("result"));
+  EXPECT_FALSE(viewer.closed);
+  viewer.received.clear();
+
+  EXPECT_TRUE(host_.registry().RevokeLane("thread-1"));
+  EXPECT_FALSE(fill.closed);
+  EXPECT_FALSE(viewer.closed);
+  host_.registry().GrantLane("thread-1");
+  EXPECT_FALSE(fill.closed);
+  EXPECT_FALSE(viewer.closed);
+
+  fill.Send(R"({"id":2,"method":"Target.getTargets"})");
+  ASSERT_EQ(1u, fill.received.size());
+  EXPECT_EQ(kErrorHelloRequired, ErrorCode(fill.received[0]));
+  EXPECT_EQ("lane authority revoked",
+            *fill.received[0].FindStringByDottedPath("error.message"));
+  EXPECT_TRUE(fill.closed);
+  viewer.Send(R"({"id":2,"method":"Target.getTargets"})");
+  ASSERT_EQ(1u, viewer.received.size());
+  EXPECT_EQ(kErrorHelloRequired, ErrorCode(viewer.received[0]));
+  EXPECT_EQ("lane authority revoked",
+            *viewer.received[0].FindStringByDottedPath("error.message"));
+  EXPECT_TRUE(viewer.closed);
+
+  const std::string fresh = CopiedToken(
+      Call(R"({"id":5,"method":"Magican.grantFill",)"
+           R"("params":{"lane":"thread-1"}})" ));
+  OtherConnection again(&host_, PeerIdentity::Unverified());
+  SendHello(again, "magicvault", fresh);
+  ASSERT_EQ(1u, again.received.size());
+  EXPECT_TRUE(again.received[0].FindDict("result"));
+  EXPECT_FALSE(again.closed);
+}
+
+// The granted DevTools id, not the tab handle. The same id stays visible.
+// A contents swap of that id hides the tab and a popup claimed from it.
+TEST_F(MagicanAutomationSessionTest, ViewerStaysOnTheGrantedTargetId) {
+  host_.AddTab(1, "https://a.example/");
+  host_.registry().Own("thread-1", 1);
+  CreateSession(PeerIdentity::Verified("com.magicbeans.magician"));
+  Hello("magician", "null");
+  ASSERT_TRUE(Call(R"({"id":1,"method":"Magican.grantLane",)"
+                   R"("params":{"lane":"thread-1"}})")
+                  .FindDict("result"));
+  const std::string viewer_token = CopiedToken(Call(
+      R"({"id":2,"method":"Magican.grantFill",)"
+      R"("params":{"lane":"thread-1","targetId":"T1"}})" ));
+
+  CreateSession();
+  HelloToken("magician", "thread-1", viewer_token);
+  EXPECT_EQ((std::set<std::string>{"T1"}),
+            ListedTargetIds(Call(R"({"id":3,"method":"Target.getTargets"})")));
+  // Ordinary navigation keeps the target id, and the tab stays visible.
+  EXPECT_EQ((std::set<std::string>{"T1"}),
+            ListedTargetIds(Call(R"({"id":4,"method":"Target.getTargets"})")));
+
+  host_.AddTab(4, "https://d.example/");
+  EXPECT_EQ("thread-1", host_.registry().ClaimPopup(1, 4, "T4"));
+  host_.AddTab(7, "https://g.example/");
+  EXPECT_EQ("thread-1", host_.registry().ClaimPopup(1, 7));
+  EXPECT_EQ((std::set<std::string>{"T1", "T4"}),
+            ListedTargetIds(Call(R"({"id":5,"method":"Target.getTargets"})")));
+
+  host_.SetTargetId(4, "T4b");
+  EXPECT_EQ((std::set<std::string>{"T1"}),
+            ListedTargetIds(Call(R"({"id":6,"method":"Target.getTargets"})")));
+  host_.SetTargetId(4, "T4");
+  EXPECT_EQ((std::set<std::string>{"T1", "T4"}),
+            ListedTargetIds(Call(R"({"id":7,"method":"Target.getTargets"})")));
+
+  host_.SetTargetId(1, "T1b");
+  const std::set<std::string> after_swap =
+      ListedTargetIds(Call(R"({"id":8,"method":"Target.getTargets"})"));
+  EXPECT_TRUE(after_swap.empty());
+
+  const char kNotOwned[] =
+      "the tab is not owned by this execution; attach is only "
+      "allowed on task-created tabs, the bound owner tab, and their "
+      "popups";
+  base::DictValue attach =
+      Call(R"({"id":9,"method":"Target.attachToTarget",)"
+           R"("params":{"targetId":"T1b","flatten":true}})");
+  EXPECT_EQ(kErrorGeneric, ErrorCode(attach));
+  EXPECT_EQ(kNotOwned, *attach.FindStringByDottedPath("error.message"));
+  EXPECT_TRUE(host_.channels.empty());
+}
+
+// A viewer does not get the lane's cookie methods or its closed-tab log.
+// A foreign lane is still the lane refusal, before the other fields.
+TEST_F(MagicanAutomationSessionTest,
+       ViewerRefusesCookieAndClosedTabMethods) {
+  host_.AddTab(1, "https://www.example.com/");
+  host_.AddTab(2, "https://bank.com/");
+  host_.registry().Own("thread-1", 1);
+  host_.registry().Own("thread-1", 2);
+  host_.registry().AddSite(1, "example.com");
+  host_.registry().AddSite(2, "bank.com");
+  CreateSession(PeerIdentity::Verified("com.magicbeans.magician"));
+  Hello("magician", "null");
+  ASSERT_TRUE(Call(R"({"id":1,"method":"Magican.grantLane",)"
+                   R"("params":{"lane":"thread-1"}})")
+                  .FindDict("result"));
+  const std::string viewer_token = CopiedToken(Call(
+      R"({"id":2,"method":"Magican.grantFill",)"
+      R"("params":{"lane":"thread-1","targetId":"T1"}})" ));
+  const std::string fill_token = CopiedToken(
+      Call(R"({"id":3,"method":"Magican.grantFill",)"
+           R"("params":{"lane":"thread-1"}})" ));
+
+  OtherConnection viewer(&host_, PeerIdentity::Unverified());
+  SendHello(viewer, "magician", viewer_token);
+  ASSERT_TRUE(viewer.received[0].FindDict("result"));
+  viewer.received.clear();
+  viewer.Send(R"({"id":1,"method":"Target.attachToTarget",)"
+              R"("params":{"targetId":"T1","flatten":true}})");
+  ASSERT_EQ(2u, viewer.received.size());
+  const std::string* session_id =
+      viewer.received[0].FindStringByDottedPath("result.sessionId");
+  ASSERT_TRUE(session_id);
+  const std::string attached = *session_id;
+  viewer.received.clear();
+  ASSERT_FALSE(host_.channels.empty());
+  ChannelRecord& record = *host_.channels.back();
+  record.sent.clear();
+
+  viewer.Send(R"({"id":2,"sessionId":")" + attached +
+              R"(","method":"Network.getAllCookies"})");
+  ASSERT_EQ(1u, viewer.received.size());
+  EXPECT_EQ(kErrorMethodNotAllowed, ErrorCode(viewer.received[0]));
+  EXPECT_EQ("method not allowed: Network.getAllCookies",
+            *viewer.received[0].FindStringByDottedPath("error.message"));
+  EXPECT_EQ(attached, *viewer.received[0].FindString("sessionId"));
+  EXPECT_TRUE(record.sent.empty());
+  viewer.received.clear();
+
+  viewer.Send(R"({"id":3,"method":"Magican.closedTabs",)"
+              R"("params":{"lane":"thread-1"}})");
+  ASSERT_EQ(1u, viewer.received.size());
+  EXPECT_EQ(kErrorMethodNotAllowed, ErrorCode(viewer.received[0]));
+  EXPECT_EQ("method not allowed: Magican.closedTabs",
+            *viewer.received[0].FindStringByDottedPath("error.message"));
+  viewer.received.clear();
+
+  viewer.Send(R"({"id":4,"method":"Magican.pinClosedTab",)"
+              R"("params":{"lane":"thread-1","targetId":"T1"}})");
+  ASSERT_EQ(1u, viewer.received.size());
+  EXPECT_EQ(kErrorMethodNotAllowed, ErrorCode(viewer.received[0]));
+  EXPECT_EQ("method not allowed: Magican.pinClosedTab",
+            *viewer.received[0].FindStringByDottedPath("error.message"));
+  viewer.received.clear();
+
+  viewer.Send(R"({"id":5,"method":"Magican.unpinClosedTab",)"
+              R"("params":{"lane":"thread-1","targetId":"T1",)"
+              R"("generation":1}})");
+  ASSERT_EQ(1u, viewer.received.size());
+  EXPECT_EQ(kErrorMethodNotAllowed, ErrorCode(viewer.received[0]));
+  EXPECT_EQ("method not allowed: Magican.unpinClosedTab",
+            *viewer.received[0].FindStringByDottedPath("error.message"));
+  viewer.received.clear();
+
+  viewer.Send(R"({"id":6,"method":"Magican.pinClosedTab",)"
+              R"("params":{"lane":"thread-2"}})");
+  ASSERT_EQ(1u, viewer.received.size());
+  EXPECT_EQ(kErrorMethodNotAllowed, ErrorCode(viewer.received[0]));
+  EXPECT_EQ("method not allowed: Magican.pinClosedTab for another lane",
+            *viewer.received[0].FindStringByDottedPath("error.message"));
+  viewer.received.clear();
+
+  viewer.Send(R"({"id":7,"method":"Magican.unpinClosedTab",)"
+              R"("params":{"lane":"thread-2","targetId":"T1"}})");
+  ASSERT_EQ(1u, viewer.received.size());
+  EXPECT_EQ(kErrorMethodNotAllowed, ErrorCode(viewer.received[0]));
+  EXPECT_EQ("method not allowed: Magican.unpinClosedTab for another lane",
+            *viewer.received[0].FindStringByDottedPath("error.message"));
+  viewer.received.clear();
+
+  OtherConnection fill(&host_, PeerIdentity::Unverified());
+  SendHello(fill, "magicvault", fill_token);
+  ASSERT_TRUE(fill.received[0].FindDict("result"));
+  fill.received.clear();
+  fill.Send(R"({"id":1,"method":"Magican.closedTabs",)"
+            R"("params":{"lane":"thread-1"}})");
+  ASSERT_EQ(1u, fill.received.size());
+  EXPECT_TRUE(fill.received[0].FindListByDottedPath("result.tabs"));
+  fill.received.clear();
+  fill.Send(R"({"id":2,"method":"Magican.pinClosedTab",)"
+            R"("params":{"lane":"thread-1","targetId":"T1"}})");
+  ASSERT_EQ(1u, fill.received.size());
+  EXPECT_TRUE(fill.received[0].FindDict("result"));
+  EXPECT_FALSE(fill.closed);
 }
 
 }  // namespace

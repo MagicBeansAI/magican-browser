@@ -83,8 +83,10 @@ bool LaneRegistry::Bind(const std::string& lane, TabKey tab) {
   return true;
 }
 
-std::optional<std::string> LaneRegistry::ClaimPopup(TabKey opener,
-                                                    TabKey popup) {
+std::optional<std::string> LaneRegistry::ClaimPopup(
+    TabKey opener,
+    TabKey popup,
+    std::string_view target_id) {
   std::optional<std::string> lane = LaneOf(opener);
   if (!lane || LaneOf(popup)) {
     return std::nullopt;
@@ -95,7 +97,10 @@ std::optional<std::string> LaneRegistry::ClaimPopup(TabKey opener,
     control_.insert_or_assign(popup, *opener_control);
   }
   // The opener edge a sign-in viewer walks. Fail closed past 8 edges.
-  popup_openers_.insert_or_assign(popup, PopupEdge{opener, ++popup_seq_});
+  // The target id is the one granted to that viewer; a later contents
+  // swap keeps the handle and must not stay visible.
+  popup_openers_.insert_or_assign(
+      popup, PopupEdge{opener, ++popup_seq_, std::string(target_id)});
   return lane;
 }
 
@@ -263,6 +268,9 @@ std::string LaneRegistry::GrantLane(const std::string& lane) {
   auto [it, inserted] = lane_tokens_.try_emplace(lane);
   if (inserted) {
     it->second = MintToken();
+    // A refresh of a live grant keeps the generation. Only a new token
+    // moves it, so a fill or viewer of the previous grant stays dead.
+    AdvanceGrantGeneration(lane);
   }
   return it->second;
 }
@@ -273,8 +281,21 @@ bool LaneRegistry::RevokeLane(const std::string& lane) {
   if (lane_tokens_.erase(lane) == 0) {
     return false;
   }
+  AdvanceGrantGeneration(lane);
   observers_.NotifyLaneRevoked(lane);
   return true;
+}
+
+uint64_t LaneRegistry::GrantGeneration(const std::string& lane) const {
+  const auto it = grant_generation_.find(lane);
+  if (it == grant_generation_.end()) {
+    return 0;
+  }
+  return it->second;
+}
+
+void LaneRegistry::AdvanceGrantGeneration(const std::string& lane) {
+  ++grant_generation_[lane];
 }
 
 LaneAdmission LaneRegistry::AdmitLane(const std::string& lane,
@@ -395,6 +416,16 @@ bool LaneRegistry::OpenedFrom(TabKey root, TabKey tab, uint64_t after) const {
     }
   }
   return false;
+}
+
+bool LaneRegistry::PopupTargetMatches(TabKey tab,
+                                      std::string_view target_id) const {
+  const auto it = popup_openers_.find(tab);
+  if (it == popup_openers_.end() || it->second.target_id.empty() ||
+      target_id.empty()) {
+    return false;
+  }
+  return it->second.target_id == target_id;
 }
 
 }  // namespace magican::automation

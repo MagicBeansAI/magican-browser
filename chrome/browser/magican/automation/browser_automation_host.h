@@ -90,6 +90,8 @@ class BrowserAutomationHost : public AutomationHost,
                    bool keep_tabs,
                    const std::vector<TabKey>& to_close) override;
   void CutScopedSessions(const std::string& lane) override;
+  void CutDelegatedSessions(const std::string& lane) override;
+  std::optional<std::string> TargetIdFor(TabKey tab) const override;
   void OnScopedSessionOpened(AutomationSession* session) override;
   void OnScopedSessionClosed(AutomationSession* session) override;
 

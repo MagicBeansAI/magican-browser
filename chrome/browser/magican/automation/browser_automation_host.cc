@@ -342,6 +342,17 @@ void BrowserAutomationHost::CutScopedSessions(const std::string& lane) {
   }
 }
 
+void BrowserAutomationHost::CutDelegatedSessions(const std::string& lane) {
+  // Same copy as CutScopedSessions. Only a fill or a viewer. An agent of
+  // the lane stays up; a scoped closeLane does not end its session.
+  const std::vector<raw_ptr<AutomationSession>> sessions = lane_sessions_;
+  for (AutomationSession* session : sessions) {
+    if (session->delegated() && session->lane() && *session->lane() == lane) {
+      session->CloseFromLaneEnd();
+    }
+  }
+}
+
 void BrowserAutomationHost::OnScopedSessionOpened(AutomationSession* session) {
   lane_sessions_.push_back(session);
 }
@@ -500,6 +511,24 @@ std::optional<TabTarget> BrowserAutomationHost::FindTarget(
     return std::nullopt;
   }
   return TargetFor(contents);
+}
+
+std::optional<std::string> BrowserAutomationHost::TargetIdFor(
+    TabKey tab) const {
+  tabs::TabInterface* tab_interface = tabs::TabHandle(tab).Get();
+  if (!tab_interface) {
+    return std::nullopt;
+  }
+  content::WebContents* contents = tab_interface->GetContents();
+  if (!contents) {
+    return std::nullopt;
+  }
+  scoped_refptr<content::DevToolsAgentHost> agent =
+      content::DevToolsAgentHost::GetOrCreateFor(contents);
+  if (!agent) {
+    return std::nullopt;
+  }
+  return agent->GetId();
 }
 
 std::optional<TabTarget> BrowserAutomationHost::CreateTab(
@@ -1054,8 +1083,13 @@ void BrowserAutomationHost::OnPopupOpened(TabKey opener,
     return;
   }
   const TabKey popup_key = popup_tab->GetHandle().raw_value();
+  std::string popup_id;
+  if (scoped_refptr<content::DevToolsAgentHost> popup_agent =
+          content::DevToolsAgentHost::GetOrCreateFor(popup)) {
+    popup_id = popup_agent->GetId();
+  }
   if (std::optional<std::string> lane =
-          registry_.ClaimPopup(opener, popup_key)) {
+          registry_.ClaimPopup(opener, popup_key, popup_id)) {
     TrackOwnedTarget(*lane, popup_key, popup);
     Watch(popup_key, popup);
     RecordCurrentSites(popup_key, popup);
@@ -1078,8 +1112,13 @@ void BrowserAutomationHost::TryClaimPendingPopup(
   // Deletes the watcher, which may be the caller.
   pending_popups_.erase(it);
   const TabKey popup_key = popup_tab->GetHandle().raw_value();
+  std::string popup_id;
+  if (scoped_refptr<content::DevToolsAgentHost> popup_agent =
+          content::DevToolsAgentHost::GetOrCreateFor(popup)) {
+    popup_id = popup_agent->GetId();
+  }
   if (std::optional<std::string> lane =
-          registry_.ClaimPopup(opener, popup_key)) {
+          registry_.ClaimPopup(opener, popup_key, popup_id)) {
     TrackOwnedTarget(*lane, popup_key, popup);
     Watch(popup_key, popup);
     RecordCurrentSites(popup_key, popup);

@@ -223,6 +223,39 @@ TEST(MagicanLaneRegistryTest, RevokedLaneStaysClosedUntilGrantedAgain) {
   EXPECT_EQ(LaneAdmission::kRefused, registry.AdmitLane("a", &token));
 }
 
+// A second grant of a live token keeps the generation. Revoke moves it,
+// and only when a token was actually dropped. The next grant moves it
+// again, so a fill of the first grant cannot match.
+TEST(MagicanLaneRegistryTest, GrantGenerationMovesOnANewGrantAndARevoke) {
+  LaneRegistry registry;
+  EXPECT_EQ(uint64_t{0}, registry.GrantGeneration("a"));
+  registry.GrantLane("a");
+  EXPECT_EQ(uint64_t{1}, registry.GrantGeneration("a"));
+  registry.GrantLane("a");
+  EXPECT_EQ(uint64_t{1}, registry.GrantGeneration("a"));
+  EXPECT_FALSE(registry.RevokeLane("never"));
+  EXPECT_EQ(uint64_t{0}, registry.GrantGeneration("never"));
+  EXPECT_TRUE(registry.RevokeLane("a"));
+  EXPECT_EQ(uint64_t{2}, registry.GrantGeneration("a"));
+  EXPECT_FALSE(registry.RevokeLane("a"));
+  EXPECT_EQ(uint64_t{2}, registry.GrantGeneration("a"));
+  registry.GrantLane("a");
+  EXPECT_EQ(uint64_t{3}, registry.GrantGeneration("a"));
+}
+
+TEST(MagicanLaneRegistryTest, PopupTargetIdIsTheOneClaimed) {
+  LaneRegistry registry;
+  registry.Own("a", 1);
+  EXPECT_FALSE(registry.PopupTargetMatches(5, "T5"));
+  EXPECT_EQ("a", registry.ClaimPopup(1, 5));
+  EXPECT_FALSE(registry.PopupTargetMatches(5, "T5"));
+  EXPECT_EQ("a", registry.ClaimPopup(1, 6, "T6"));
+  EXPECT_TRUE(registry.PopupTargetMatches(6, "T6"));
+  EXPECT_FALSE(registry.PopupTargetMatches(6, "T7"));
+  EXPECT_FALSE(registry.PopupTargetMatches(6, ""));
+  EXPECT_FALSE(registry.PopupTargetMatches(1, "T1"));
+}
+
 TEST(MagicanLaneRegistryTest, GrantsOutliveTheLanesTabs) {
   LaneRegistry registry;
   const std::string token = registry.GrantLane("a");
