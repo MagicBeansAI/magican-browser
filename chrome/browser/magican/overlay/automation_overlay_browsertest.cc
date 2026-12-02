@@ -2,15 +2,22 @@
 // Use of this source code is governed by a BSD-style license that can be
 // found in the LICENSE file.
 
+#include <optional>
+#include <vector>
+
+#include "base/test/scoped_feature_list.h"
 #include "chrome/browser/magican/automation/lane_registry.h"
 #include "chrome/browser/magican/overlay/automation_overlay_controller.h"
 #include "chrome/browser/magican/overlay/automation_overlay_lane_observer.h"
+#include "chrome/browser/magican/wheel/fake_wheel_state_provider.h"
 #include "chrome/browser/tab_list/tab_list_interface.h"
+#include "chrome/common/magican_features.h"
 #include "chrome/test/base/in_process_browser_test.h"
 #include "components/tabs/public/tab_interface.h"
 #include "content/public/browser/web_contents.h"
 #include "content/public/test/browser_test.h"
 #include "content/public/test/browser_test_utils.h"
+#include "mojo/public/cpp/bindings/associated_receiver.h"
 #include "net/test/embedded_test_server/embedded_test_server.h"
 #include "url/gurl.h"
 
@@ -45,13 +52,49 @@ bool WaitForOverlay(content::WebContents* contents, bool expected) {
       .ExtractBool();
 }
 
-class AutomationOverlayBrowserTest : public InProcessBrowserTest {};
+class RecordingOverlayAgent : public mojom::AutomationOverlayAgent {
+ public:
+  void Update(mojom::OverlayState, bool) override {}
+  void Clear() override {}
+  void ShowEffect(mojom::OverlayAction,
+                  mojom::OverlayEffectPhase phase,
+                  mojom::OverlayRectPtr) override {
+    phases_.push_back(phase);
+  }
+
+  const auto& phases() const { return phases_; }
+
+ private:
+  std::vector<mojom::OverlayEffectPhase> phases_;
+};
+
+}  // namespace
+
+class AutomationOverlayBrowserTest : public InProcessBrowserTest {
+ protected:
+  mojo::PendingAssociatedReceiver<mojom::AutomationOverlayAgent> ReplaceAgent(
+      AutomationOverlayController& controller) {
+    controller.agent_.reset();
+    return controller.agent_.BindNewEndpointAndPassDedicatedReceiver();
+  }
+
+  void FlushPendingMove(AutomationOverlayController& controller) {
+    ASSERT_TRUE(controller.move_timer_.IsRunning());
+    controller.move_timer_.FireNow();
+  }
+
+  void FlushEffects(AutomationOverlayController& controller) {
+    controller.agent_.FlushForTesting();
+  }
+};
+
+namespace {
 
 IN_PROC_BROWSER_TEST_F(AutomationOverlayBrowserTest, DisplayFollowsDocument) {
   embedded_test_server()->ServeFilesFromSourceDirectory("content/test/data");
   ASSERT_TRUE(embedded_test_server()->Start());
-  content::WebContents* contents =
-      GetTabListInterface()->GetActiveTab()->GetContents();
+  auto* tab = GetTabListInterface()->GetActiveTab();
+  content::WebContents* contents = tab->GetContents();
   ASSERT_TRUE(content::NavigateToURL(
       contents, embedded_test_server()->GetURL("/title1.html")));
   EXPECT_TRUE(WaitForOverlay(contents, false));
@@ -68,7 +111,8 @@ IN_PROC_BROWSER_TEST_F(AutomationOverlayBrowserTest, DisplayFollowsDocument) {
     })()
   )"));
 
-  auto prior_command = controller->BeginCommand();
+  auto prior_command =
+      controller->BeginCommand(tab->GetHandle().raw_value(), {});
   ASSERT_TRUE(prior_command);
   ASSERT_TRUE(content::NavigateToURL(
       contents, embedded_test_server()->GetURL("/title2.html")));
@@ -81,14 +125,105 @@ IN_PROC_BROWSER_TEST_F(AutomationOverlayBrowserTest, DisplayFollowsDocument) {
 }
 
 IN_PROC_BROWSER_TEST_F(AutomationOverlayBrowserTest, LeavesInternalPagesAlone) {
-  content::WebContents* contents =
-      GetTabListInterface()->GetActiveTab()->GetContents();
+  auto* tab = GetTabListInterface()->GetActiveTab();
+  content::WebContents* contents = tab->GetContents();
   ASSERT_TRUE(content::NavigateToURL(contents, GURL("about:blank")));
   auto* controller =
       AutomationOverlayController::GetOrCreateForWebContents(contents);
   controller->Update(mojom::OverlayState::kRunning);
-  EXPECT_FALSE(controller->BeginCommand());
+  EXPECT_FALSE(controller->BeginCommand(tab->GetHandle().raw_value(), {}));
   EXPECT_TRUE(WaitForOverlay(contents, false));
+}
+
+class WheelOverlayEffectsBrowserTest : public AutomationOverlayBrowserTest {
+ public:
+  WheelOverlayEffectsBrowserTest() {
+    feature_.InitAndEnableFeature(chrome::features::kMagicanPhase3);
+  }
+
+ protected:
+  void SetUpOnMainThread() override {
+    AutomationOverlayBrowserTest::SetUpOnMainThread();
+    wheel::SetWheelStateProvider(&provider_);
+  }
+
+  void TearDownOnMainThread() override {
+    wheel::SetWheelStateProvider(nullptr);
+    AutomationOverlayBrowserTest::TearDownOnMainThread();
+  }
+
+  base::test::ScopedFeatureList feature_;
+  wheel::FakeWheelStateProvider provider_;
+};
+
+IN_PROC_BROWSER_TEST_F(WheelOverlayEffectsBrowserTest,
+                       FencesDelayedMovesAndCompletionAtSend) {
+  embedded_test_server()->ServeFilesFromSourceDirectory("content/test/data");
+  ASSERT_TRUE(embedded_test_server()->Start());
+  auto* tab = GetTabListInterface()->GetActiveTab();
+  auto* contents = tab->GetContents();
+  const auto key = tab->GetHandle().raw_value();
+  ASSERT_TRUE(content::NavigateToURL(
+      contents, embedded_test_server()->GetURL("/title1.html")));
+
+  automation::LaneRegistry registry;
+  AutomationOverlayLaneObserver observer(registry);
+  automation::LaneStatus status;
+  status.lane = "wheel-effects";
+  status.execution_id = "execution-1";
+  status.status = automation::LaneRunStatus::kRunning;
+  registry.GrantLane(status.lane);
+  registry.AddConnection(status.lane);
+  provider_.Publish(key, wheel::WheelDriver::kMagican);
+  ASSERT_TRUE(registry.Own(status.lane, key));
+  registry.observers().SetStatus(status);
+  ASSERT_TRUE(WaitForOverlay(contents, true));
+
+  auto* controller = AutomationOverlayController::FromWebContents(contents);
+  ASSERT_TRUE(controller);
+  RecordingOverlayAgent agent;
+  mojo::AssociatedReceiver<mojom::AutomationOverlayAgent> receiver(
+      &agent, ReplaceAgent(*controller));
+
+  automation::LaneCommand cmd;
+  cmd.lane = status.lane;
+  cmd.tab = key;
+  cmd.method = "Input.dispatchMouseEvent";
+  cmd.pointer_event = automation::LanePointerEvent::kMove;
+  cmd.command_id = 1;
+  registry.observers().NotifyCommandWillDispatch(cmd);
+  ASSERT_NO_FATAL_FAILURE(FlushPendingMove(*controller));
+  FlushEffects(*controller);
+  ASSERT_EQ(agent.phases(), (std::vector{mojom::OverlayEffectPhase::kPreview}));
+
+  cmd.command_id++;
+  registry.observers().NotifyCommandWillDispatch(cmd);
+  provider_.SetSnapshot(key, wheel::WheelDriver::kYou);
+  ASSERT_NO_FATAL_FAILURE(FlushPendingMove(*controller));
+  FlushEffects(*controller);
+  EXPECT_EQ(agent.phases().size(), 1u);
+
+  provider_.Publish(key, wheel::WheelDriver::kMagican);
+  cmd.command_id++;
+  cmd.pointer_event = automation::LanePointerEvent::kRelease;
+  registry.observers().NotifyCommandWillDispatch(cmd);
+  FlushEffects(*controller);
+  ASSERT_EQ(agent.phases().size(), 2u);
+
+  // Same driver before delivery, but a different authority revision.
+  provider_.SetSnapshot(key, std::nullopt);
+  provider_.SetSnapshot(key, wheel::WheelDriver::kMagican);
+  registry.observers().NotifyCommandCompleted(cmd, std::nullopt);
+  FlushEffects(*controller);
+  EXPECT_EQ(agent.phases().size(), 2u);
+
+  provider_.Notify(key);
+  cmd.command_id++;
+  registry.observers().NotifyCommandWillDispatch(cmd);
+  registry.observers().NotifyCommandCompleted(cmd, std::nullopt);
+  FlushEffects(*controller);
+  ASSERT_EQ(agent.phases().size(), 4u);
+  EXPECT_EQ(agent.phases().back(), mojom::OverlayEffectPhase::kComplete);
 }
 
 IN_PROC_BROWSER_TEST_F(AutomationOverlayBrowserTest, DisplayFollowsLane) {

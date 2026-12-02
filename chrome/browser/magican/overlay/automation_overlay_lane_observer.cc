@@ -407,7 +407,7 @@ void AutomationOverlayLaneObserver::OnLaneCommandWillDispatch(
               registry_->observers().GetStatus(command.lane), snapshot);
   }
   if (auto* controller = FindController(contents)) {
-    if (auto context = controller->BeginCommand()) {
+    if (auto context = controller->BeginCommand(command.tab, snapshot)) {
       controller->ShowEffect(*context, *action,
                              mojom::OverlayEffectPhase::kPreview,
                              EffectBounds(command));
@@ -429,8 +429,7 @@ void AutomationOverlayLaneObserver::OnLaneCommandCompleted(
   }
   PendingCommand handled = std::move(pending->second);
   pending_commands_.erase(pending);
-  if (!registry_->IsOwned(command.lane, command.tab) ||
-      !AllowsAgentEffects(wheel::ReadWheelState(command.tab))) {
+  if (!registry_->IsOwned(command.lane, command.tab)) {
     return;
   }
   if (!error &&

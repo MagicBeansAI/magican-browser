@@ -11,6 +11,7 @@
 
 #include "base/memory/weak_ptr.h"
 #include "base/timer/timer.h"
+#include "chrome/browser/magican/wheel/wheel_state.h"
 #include "chrome/common/magican/automation_overlay.mojom.h"
 #include "components/prefs/pref_change_registrar.h"
 #include "content/public/browser/weak_document_ptr.h"
@@ -32,6 +33,8 @@ class AutomationOverlayController final
     content::WeakDocumentPtr document;
     uint64_t revision;
     uint64_t command;
+    automation::TabKey tab;
+    wheel::WheelSnapshot wheel_snapshot;
   };
 
   static void RegisterProfilePrefs(PrefRegistrySimple* registry);
@@ -42,13 +45,15 @@ class AutomationOverlayController final
 
   // Captured just before an accepted input command is dispatched. Pass the
   // same context to its completion so a stale result cannot repaint a tab.
-  std::optional<CommandContext> BeginCommand();
+  std::optional<CommandContext> BeginCommand(automation::TabKey tab,
+                                             wheel::WheelSnapshot snapshot);
   void ShowEffect(const CommandContext& context,
                   mojom::OverlayAction action,
                   mojom::OverlayEffectPhase phase,
                   mojom::OverlayRectPtr rect);
 
  private:
+  friend class AutomationOverlayBrowserTest;
   friend class content::WebContentsUserData<AutomationOverlayController>;
 
   struct PendingMove {

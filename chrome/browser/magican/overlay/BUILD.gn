@@ -10,6 +10,7 @@ source_set("overlay") {
 
   public_deps = [
     "//base",
+    "//chrome/browser/magican/wheel",
     "//chrome/common:mojo_bindings",
     "//components/prefs",
     "//content/public/browser",
@@ -58,7 +59,10 @@ source_set("browser_tests") {
   deps = [
     ":lane_observer",
     ":overlay",
+    "//base/test:test_support",
+    "//chrome/browser/magican/wheel:test_support",
     "//chrome/browser/tab_list",
+    "//chrome/common:magican_features",
     "//chrome/test:test_support",
     "//components/tabs:public",
     "//content/test:test_support",
