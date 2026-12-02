@@ -13,6 +13,8 @@ class Input {
  public:
   virtual ~Input() = default;
   virtual OsAvailability Availability() const;
+  // Query the current grant without creating a tap.
+  virtual OsResult<PermissionGrant> ReadMonitoring() const;
   // A listen-only probe. It must leave no installed tap or run loop source.
   virtual OsResult<PermissionGrant> ProbeMonitoring() const;
 };

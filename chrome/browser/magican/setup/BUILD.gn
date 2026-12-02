@@ -37,6 +37,8 @@ source_set("setup") {
     ":setup_resources",
     "//base",
     "//chrome/browser/lifetime",
+    "//chrome/browser/magican/os",
+    "//chrome/browser/magican/os:permission_request",
     "//chrome/browser/profiles:profile",
     "//chrome/browser/ui/browser_window",
     "//chrome/browser/ui/browser_window:create_browser_window",

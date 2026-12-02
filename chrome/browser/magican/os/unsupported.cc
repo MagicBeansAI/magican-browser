@@ -66,6 +66,10 @@ OsAvailability Input::Availability() const {
   return OsAvailability::kUnsupported;
 }
 
+OsResult<PermissionGrant> Input::ReadMonitoring() const {
+  return base::unexpected(OsFailure{OsError::kUnsupported, {}});
+}
+
 OsResult<PermissionGrant> Input::ProbeMonitoring() const {
   return base::unexpected(OsFailure{OsError::kUnsupported, {}});
 }
