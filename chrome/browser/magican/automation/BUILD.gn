@@ -1,0 +1,143 @@
+# Copyright 2026 The Chromium Authors
+# Use of this source code is governed by a BSD-style license that can be
+# found in the LICENSE file.
+
+# Magican restricted automation client: the in-process replacement for the
+# extension's CDP path. Policy: plans/work/out/C2-cdp-policy-spec.md.
+
+# Browser-independent pieces: framing, method and URL policy, lane
+# ownership, the protocol session. No //chrome/browser
+# deps, so unit tests build without a browser.
+source_set("core") {
+  sources = [
+    "automation_session.cc",
+    "automation_session.h",
+    "client_identity.cc",
+    "client_identity.h",
+    "cookie_scope.cc",
+    "cookie_scope.h",
+    "data_root.cc",
+    "data_root.h",
+    "evaluate_params.cc",
+    "evaluate_params.h",
+    "lane_observers.cc",
+    "lane_observers.h",
+    "lane_registry.cc",
+    "lane_registry.h",
+    "method_policy.cc",
+    "method_policy.h",
+    "nul_framing.cc",
+    "nul_framing.h",
+    "surface_title.cc",
+    "surface_title.h",
+    "url_policy.cc",
+    "url_policy.h",
+    "user_input.cc",
+    "user_input.h",
+    "world_guard.cc",
+    "world_guard.h",
+  ]
+  public_deps = [
+    "//base",
+    "//ui/gfx/geometry",
+  ]
+  deps = [
+    "//chrome/common:magican_ui_origin",
+    "//content/public/common",
+    "//crypto",
+    "//net",
+    "//url",
+  ]
+}
+
+source_set("unit_tests") {
+  testonly = true
+  sources = [
+    "automation_session_unittest.cc",
+    "client_identity_unittest.cc",
+    "cookie_scope_unittest.cc",
+    "data_root_unittest.cc",
+    "evaluate_params_unittest.cc",
+    "lane_observers_unittest.cc",
+    "lane_registry_unittest.cc",
+    "method_policy_unittest.cc",
+    "nul_framing_unittest.cc",
+    "surface_title_unittest.cc",
+    "url_policy_unittest.cc",
+    "user_input_unittest.cc",
+    "world_guard_unittest.cc",
+  ]
+  deps = [
+    ":core",
+    "//base",
+    "//base/test:test_support",
+    "//chrome/browser/magican/bind_ticket:unit_tests",
+    "//testing/gmock",
+    "//testing/gtest",
+    # gfx::PrintTo for EXPECT_EQ on PointF and RectF.
+    "//ui/gfx:test_support",
+    "//url",
+  ]
+}
+
+# The browser side: per-tab restricted DevTools clients, the tab host, the
+# socket server and the --magican-native-automation entry point.
+source_set("automation") {
+  sources = [
+    "automation_service.cc",
+    "automation_service.h",
+    "browser_automation_host.cc",
+    "browser_automation_host.h",
+    "rendering_probe.cc",
+    "rendering_probe.h",
+    "tab_attachment.cc",
+    "tab_attachment.h",
+  ]
+  if (is_posix) {
+    sources += [
+      "automation_server.cc",
+      "automation_server.h",
+      "peer_verifier.cc",
+      "peer_verifier.h",
+    ]
+  }
+  if (is_mac) {
+    sources += [ "peer_verifier_mac.cc" ]
+    frameworks = [
+      "CoreFoundation.framework",
+      "Security.framework",
+    ]
+  }
+  public_deps = [
+    ":core",
+
+    # browser_automation_host.h includes menus_bridge.h.
+    "//chrome/browser/magican/menus",
+  ]
+  deps = [
+    "//base",
+    "//base/version_info",
+    "//chrome/browser:browser_process",
+    "//chrome/browser/lifetime:termination_notification",
+    "//chrome/browser/magican/bind_ticket",
+    "//chrome/browser/magican/overlay:lane_observer",
+    "//chrome/browser/magican/signals",
+    "//chrome/browser/profiles:profile",
+    "//chrome/browser/profiles:profile_manager",
+    "//chrome/browser/ui/browser_window",
+    "//chrome/browser/ui/browser_window:create_browser_window",
+    "//chrome/browser/ui/navigator",
+    "//chrome/browser/ui/tabs:tab_strip",
+    "//chrome/common",
+    "//chrome/common:constants",
+    "//components/sessions",
+    "//components/sessions:session_id",
+    "//components/tab_groups",
+    "//components/tabs:public",
+    "//content/public/browser",
+    "//third_party/blink/public/common:headers",
+    "//ui/base",
+    "//ui/display",
+    "//url",
+  ]
+}

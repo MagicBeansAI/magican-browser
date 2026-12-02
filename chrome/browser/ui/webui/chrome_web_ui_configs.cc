@@ -11,6 +11,9 @@
 #include "chrome/browser/contextual_tasks/contextual_tasks_ui.h"
 #include "chrome/browser/glic/experimental_opt_in/glic_experimental_opt_in_ui.h"
 #include "chrome/browser/glic/host/glic_ui.h"
+#if BUILDFLAG(IS_MAC)
+#include "chrome/browser/magican/setup/setup_ui.h"
+#endif
 #include "chrome/browser/optimization_guide/optimization_guide_internals_ui.h"
 #include "chrome/browser/ui/webui/about/about_ui.h"
 #include "chrome/browser/ui/webui/accessibility/accessibility_ui.h"
@@ -243,6 +246,10 @@
 #endif
 
 #if BUILDFLAG(IS_MAC)
+#include "chrome/browser/magican/edge/edge_settings_ui.h"
+#endif
+
+#if BUILDFLAG(IS_MAC)
 #include "chrome/browser/ui/webui/unexportable_keys_internals/unexportable_keys_internals_ui.h"
 #endif  // BUILDFLAG(IS_MAC)
 
@@ -252,7 +259,16 @@
 #endif  // BUILDFLAG(IS_WIN) || BUILDFLAG(IS_MAC) || BUILDFLAG(IS_LINUX) || \
         // BUILDFLAG(IS_CHROMEOS)
 
+#if BUILDFLAG(IS_MAC)
+#include "chrome/browser/magican/settings_ui/settings_ui.h"
+#endif
+
 void RegisterChromeWebUIConfigs() {
+#if BUILDFLAG(IS_MAC)
+  content::WebUIConfigMap::GetInstance().AddWebUIConfig(
+      std::make_unique<magican::setup::SetupUIConfig>());
+#endif
+
   // Don't add calls to `AddWebUIConfig()` for Ash-specific WebUIs here. Add
   // them to `AshWebUIConfigManager::RegisterWebUIConfigs()` in
   // ash_web_ui_config_manager.cc.
@@ -270,6 +286,12 @@ void RegisterChromeWebUIConfigs() {
 #endif  // BUILDFLAG(IS_CHROMEOS)
 
   auto& map = content::WebUIConfigMap::GetInstance();
+#if BUILDFLAG(IS_MAC)
+  map.AddWebUIConfig(std::make_unique<magican::edge::EdgeSettingsUIConfig>());
+  // Magican: This Mac stays available when the engine is offline.
+  map.AddWebUIConfig(
+      std::make_unique<magican::settings_ui::SettingsUIConfig>());
+#endif
   map.AddWebUIConfig(std::make_unique<AccessibilityUIConfig>());
   map.AddWebUIConfig(std::make_unique<AutofillInternalsUIConfig>());
   map.AddWebUIConfig(std::make_unique<BluetoothInternalsUIConfig>());

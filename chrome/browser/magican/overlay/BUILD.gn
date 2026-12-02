@@ -1,0 +1,109 @@
+# Copyright 2026 The Chromium Authors
+# Use of this source code is governed by a BSD-style license that can be
+# found in the LICENSE file.
+
+source_set("overlay") {
+  sources = [
+    "automation_overlay_controller.cc",
+    "automation_overlay_controller.h",
+  ]
+
+  public_deps = [
+    "//base",
+    "//chrome/common:mojo_bindings",
+    "//components/prefs",
+    "//content/public/browser",
+    "//mojo/public/cpp/bindings",
+  ]
+
+  deps = [
+    "//chrome/browser/profiles:profile",
+    "//third_party/blink/public/common:headers",
+    "//url",
+  ]
+}
+
+source_set("controls") {
+  sources = [
+    "automation_overlay_controls.cc",
+    "automation_overlay_controls.h",
+  ]
+
+  public_deps = [
+    "//base",
+    "//chrome/browser/magican/automation:core",
+    "//chrome/common:mojo_bindings",
+    "//content/public/browser",
+    "//ui/views",
+  ]
+
+  deps = [
+    "//chrome/app:generated_resources",
+    "//chrome/browser/ui/views/frame:browser_view_header",
+    "//components/tabs:public",
+    "//ui/base",
+    "//ui/base/mojom:ui_base_types",
+    "//ui/events",
+    "//ui/gfx/geometry",
+    "//url",
+  ]
+}
+
+source_set("browser_tests") {
+  testonly = true
+  sources = [ "automation_overlay_browsertest.cc" ]
+
+  deps = [
+    ":lane_observer",
+    ":overlay",
+    "//chrome/browser/tab_list",
+    "//chrome/test:test_support",
+    "//components/tabs:public",
+    "//content/test:test_support",
+    "//net:test_support",
+    "//url",
+  ]
+}
+
+source_set("lane_observer") {
+  sources = [
+    "automation_overlay_lane_observer.cc",
+    "automation_overlay_lane_observer.h",
+  ]
+
+  public_deps = [
+    ":overlay",
+    "//chrome/browser/magican/automation:core",
+  ]
+
+  deps = [
+    ":controls",
+    "//components/tabs:public",
+    "//ui/gfx/geometry",
+  ]
+}
+
+source_set("interactive_ui_tests") {
+  testonly = true
+  sources = [ "automation_overlay_controls_interactive_uitest.cc" ]
+
+  deps = [
+    ":controls",
+    ":lane_observer",
+    "//base",
+    "//base/test:test_support",
+    "//chrome/browser/tab_list",
+    "//chrome/browser/ui/browser_window",
+    "//chrome/browser/ui/tabs:tab_strip",
+    "//chrome/test:test_support",
+    "//chrome/test:test_support_ui",
+    "//components/tabs:public",
+    "//content/test:test_support",
+    "//net:test_support",
+    "//ui/base",
+    "//ui/base:test_support",
+    "//ui/events",
+    "//ui/gfx/geometry",
+    "//ui/views",
+  ]
+}

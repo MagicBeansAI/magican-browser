@@ -38,6 +38,7 @@ class StatusIconMac : public StatusIcon, public StatusIconMenuModel::Observer {
   void SetOpenMenuWithSecondaryClick(
       bool open_menu_with_secondary_click) override;
   void SetImageTemplate(bool is_template) override;
+  void SetTitle(const std::u16string& title) override;
   void SetVisible(bool visible);
 
   // StatusIconMenuModel::Observer overrides:
@@ -65,6 +66,7 @@ class StatusIconMac : public StatusIcon, public StatusIconMenuModel::Observer {
   FRIEND_TEST_ALL_PREFIXES(StatusIconMacTest, SecondaryClickMenuNoToolTip);
   FRIEND_TEST_ALL_PREFIXES(StatusIconMacTest,
                            Os26_StatusIconHiddenInFullscreen);
+  FRIEND_TEST_ALL_PREFIXES(StatusIconMacTest, Title);
 
   void CreateMenu(ui::MenuModel* model);
 
@@ -85,6 +87,11 @@ class StatusIconMac : public StatusIcon, public StatusIconMenuModel::Observer {
   // tooltip will be shown when hovering the status icon and not as an entry in
   // the menu.
   bool open_menu_with_secondary_click_ = false;
+
+  // Magican: whether SetTitle() shows text, and the button's image position
+  // from before it did, restored when the text is removed.
+  bool has_title_ = false;
+  NSCellImagePosition untitled_image_position_ = NSImageOnly;
 
   // Stores the menu model so that it can be created later in
   // CreateAndOpenMenu() or so its observers can be cleaned up.

@@ -1,0 +1,264 @@
+// Copyright 2026 The Chromium Authors
+// Use of this source code is governed by a BSD-style license that can be
+// found in the LICENSE file.
+
+#include "chrome/browser/magican/edge/edge_browser.h"
+
+#include <optional>
+#include <utility>
+
+#include "base/check.h"
+#include "base/functional/bind.h"
+#include "base/memory/raw_ptr.h"
+#include "base/no_destructor.h"
+#include "base/scoped_observation.h"
+#include "base/task/thread_pool.h"
+#include "chrome/browser/lifetime/termination_notification.h"
+#include "chrome/browser/magican/edge/edge_host.h"
+#include "chrome/browser/magican/host/token_files.h"
+#include "chrome/browser/profiles/profile.h"
+#include "chrome/browser/profiles/profile_manager.h"
+#include "chrome/browser/profiles/profile_manager_observer.h"
+#include "chrome/browser/profiles/profile_observer.h"
+#include "url/origin.h"
+
+namespace magican::edge {
+namespace {
+
+class EdgeBrowser final : public ProfileManagerObserver,
+                          public ProfileObserver {
+ public:
+  EdgeBrowser();
+  ~EdgeBrowser() override;
+
+  void Start(ProfileManager& profiles) {
+    if (manager_observation_.IsObserving() || terminating_) {
+      return;
+    }
+    shutdown_ = browser_shutdown::AddAppTerminatingCallback(
+        base::BindOnce(&EdgeBrowser::Stop, base::Unretained(this)));
+    manager_observation_.Observe(&profiles);
+    Select(ProfileManager::GetLastUsedProfileIfLoaded());
+  }
+
+  void Register(std::unique_ptr<EdgeBrowserPlatform> platform) {
+    if (!platform_ && !terminating_) {
+      platform_ = std::move(platform);
+      if (manager_observation_.IsObserving()) {
+        Select(ProfileManager::GetLastUsedProfileIfLoaded());
+      }
+      InstallService();
+    }
+  }
+
+  bool terminating() const { return terminating_; }
+  Profile* selected_profile() const { return profile_; }
+
+  EdgeService* ServiceFor(Profile& profile) {
+    if (profile_ != &profile) {
+      return nullptr;
+    }
+    ApplyPendingTicket();
+    return service_.get();
+  }
+
+  bool BrowserSelected() const {
+    return platform_ && platform_->BrowserSelected();
+  }
+
+  void OfferTicket(EnrollmentTicket ticket) {
+    if (!pending_ticket_ && !terminating_) {
+      pending_ticket_ = std::move(ticket);
+      ApplyPendingTicket();
+    }
+  }
+
+ private:
+  void Select(Profile* profile) {
+    if (profile_ || !profile || !profile->IsRegularProfile() ||
+        profile->IsOffTheRecord()) {
+      return;
+    }
+    profile_ = profile;
+    profile_observation_.Observe(profile);
+    InstallService();
+  }
+
+  void OnProfileAdded(Profile*) override {
+    Select(ProfileManager::GetLastUsedProfileIfLoaded());
+  }
+
+  void OnProfileMarkedForPermanentDeletion(Profile* profile) override {
+    if (profile == profile_) {
+      Stop();
+    }
+  }
+
+  void OnProfileWillBeDestroyed(Profile* profile) override { Stop(); }
+  void OnProfileManagerDestroying() override { Stop(); }
+
+  void InstallService() {
+    if (!service_ && profile_ && platform_) {
+      service_ = CreateEdgeServiceForProfile(*profile_, *platform_);
+      if (service_) {
+        changed_ = platform_->WatchEdgeConfiguration(
+            *profile_, base::BindRepeating(&EdgeBrowser::Configure,
+                                           base::Unretained(this)));
+        Configure();
+      }
+    }
+  }
+
+  void Configure() {
+    if (!service_) {
+      return;
+    }
+    service_->Configure(platform_->GetEdgeConfiguration(*profile_));
+    ApplyPendingTicket();
+  }
+
+  void ApplyPendingTicket() {
+    if (!pending_ticket_ || !service_) {
+      return;
+    }
+    const auto status = service_->GetStatus();
+    if (status.origin.is_empty() || status.working) {
+      return;
+    }
+    if (status.origin == pending_ticket_->origin && status.owner &&
+        !status.enrolled && !status.confirmation_pending) {
+      service_->StageEnrollment(std::move(*pending_ticket_));
+    }
+    pending_ticket_.reset();
+  }
+
+  void Stop() {
+    terminating_ = true;
+    pending_ticket_.reset();
+    changed_ = {};
+    service_.reset();
+    profile_observation_.Reset();
+    manager_observation_.Reset();
+    profile_ = nullptr;
+    // Service callbacks use weak pointers. Destroy it first, then stop
+    // profile observations and sampling owned by the platform.
+    platform_.reset();
+  }
+
+  bool terminating_ = false;
+  raw_ptr<Profile> profile_ = nullptr;
+  std::unique_ptr<EdgeBrowserPlatform> platform_;
+  std::unique_ptr<EdgeService> service_;
+  std::optional<EnrollmentTicket> pending_ticket_;
+  base::CallbackListSubscription changed_;
+  base::CallbackListSubscription shutdown_;
+  base::ScopedObservation<ProfileManager, ProfileManagerObserver>
+      manager_observation_{this};
+  base::ScopedObservation<Profile, ProfileObserver> profile_observation_{this};
+};
+
+EdgeBrowser::EdgeBrowser() = default;
+EdgeBrowser::~EdgeBrowser() = default;
+
+EdgeBrowser* browser_for_testing = nullptr;
+
+EdgeBrowser& BrowserState() {
+  if (browser_for_testing) {
+    return *browser_for_testing;
+  }
+  static base::NoDestructor<EdgeBrowser> state;
+  return *state;
+}
+
+}  // namespace
+
+void RegisterEdgeBrowserPlatform(
+    std::unique_ptr<EdgeBrowserPlatform> platform) {
+  BrowserState().Register(std::move(platform));
+}
+
+void MaybeStartEdgeBrowser(ProfileManager& profiles) {
+  BrowserState().Start(profiles);
+}
+
+base::ScopedClosureRunner OverrideEdgeBrowserForTesting(
+    ProfileManager& profiles,
+    std::unique_ptr<EdgeBrowserPlatform> platform) {
+  CHECK(!browser_for_testing);
+  auto state = std::make_unique<EdgeBrowser>();
+  browser_for_testing = state.get();
+  state->Register(std::move(platform));
+  state->Start(profiles);
+  return base::ScopedClosureRunner(base::BindOnce(
+      [](std::unique_ptr<EdgeBrowser>) { browser_for_testing = nullptr; },
+      std::move(state)));
+}
+
+EdgeService* GetEdgeSettingsService(Profile& profile) {
+  return BrowserState().ServiceFor(profile);
+}
+
+base::DictValue GetPublicEdgeStatus(Profile& profile) {
+  auto* service = GetEdgeSettingsService(profile);
+  const auto status = service ? service->GetStatus() : EdgeService::Status{};
+  const bool browser_selected = BrowserState().BrowserSelected();
+  return base::DictValue()
+      .Set("ok", true)
+      .Set("origin", status.origin.spec())
+      .Set("browserSelected", browser_selected)
+      .Set("owner", status.owner)
+      .Set("enrolled", status.enrolled)
+      .Set("connected", status.connected)
+      .Set("pending", status.confirmation_pending)
+      .Set("working", status.working)
+      .Set("message", browser_selected && !service
+                          ? "Edge is managed by another browser profile."
+                          : status.message);
+}
+
+bool RouteEdgeEnrollmentFromOs(
+    const GURL& link,
+    base::OnceCallback<void(bool browser_owned, Profile*)> done) {
+  auto ticket = ParseEnrollmentLink(link);
+  if (!ticket) {
+    return false;
+  }
+  base::ThreadPool::PostTaskAndReplyWithResult(
+      FROM_HERE, {base::MayBlock()}, base::BindOnce([] {
+        return BrowserEdgeSelected(host::ResolveGatewayRuntimeRoot());
+      }),
+      base::BindOnce(
+          [](EnrollmentTicket ticket,
+             base::OnceCallback<void(bool, Profile*)> done, bool owner) {
+            if (BrowserState().terminating()) {
+              return;
+            }
+            if (owner) {
+              BrowserState().OfferTicket(std::move(ticket));
+            }
+            std::move(done).Run(owner, BrowserState().selected_profile());
+          },
+          std::move(*ticket), std::move(done)));
+  return true;
+}
+
+PageEnrollmentRoute RouteEdgeEnrollmentFromPage(Profile& profile,
+                                                const GURL& link,
+                                                const url::Origin* origin) {
+  auto ticket = ParseEnrollmentLink(link);
+  if (!ticket) {
+    return PageEnrollmentRoute::kPassThrough;
+  }
+  EdgeService* service = GetEdgeSettingsService(profile);
+  if (!service || !service->GetStatus().owner) {
+    return PageEnrollmentRoute::kPassThrough;
+  }
+  if (!origin || origin->opaque() || origin->GetURL() != ticket->origin ||
+      service->GetStatus().origin != ticket->origin) {
+    return PageEnrollmentRoute::kDiscard;
+  }
+  BrowserState().OfferTicket(std::move(*ticket));
+  return PageEnrollmentRoute::kShowSetup;
+}
+
+}  // namespace magican::edge

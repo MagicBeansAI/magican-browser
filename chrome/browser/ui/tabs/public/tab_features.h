@@ -394,6 +394,10 @@ namespace indigo {
 class IndigoPageActionController;
 }  // namespace indigo
 
+namespace magican::signals {
+class PageSignalsTabHelper;
+}  // namespace magican::signals
+
 namespace multistep_filter {
 class ChromeFilterNavigationObserver;
 class FilterUiController;
@@ -914,6 +918,8 @@ class TabFeatures {
 #if !BUILDFLAG(IS_ANDROID)
   std::unique_ptr<indigo::IndigoPageActionController>
       indigo_page_action_controller_;
+  std::unique_ptr<magican::signals::PageSignalsTabHelper>
+      magican_page_signals_tab_helper_;
 #endif  // !BUILDFLAG(IS_ANDROID)
 
   std::unique_ptr<multistep_filter::FilterUiController> filter_ui_controller_;

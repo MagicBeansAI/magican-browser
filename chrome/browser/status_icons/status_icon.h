@@ -87,6 +87,10 @@ class StatusIcon {
   // Use template property on the status icon image so that it changes color
   // based on contrast with the wallpaper.
   virtual void SetImageTemplate(bool is_template);
+
+  // Magican: shows `title` next to the image in the menu bar; an empty
+  // `title` removes it. The default does nothing.
+  virtual void SetTitle(const std::u16string& title);
 #endif
 
   StatusIconMenuModel* GetContextMenuForTesting();

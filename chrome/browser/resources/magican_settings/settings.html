@@ -1,0 +1,24 @@
+<!doctype html>
+<html lang="en">
+<meta charset="utf-8">
+<title>This Mac · Magican Settings</title>
+<script type="module" src="settings.js"></script>
+<h1>This Mac</h1>
+<p id="server" role="status">Checking Magician connection…</p>
+<button id="shared-settings" type="button" disabled>Magician Settings</button>
+<h2>App permissions</h2>
+<ul id="permissions" aria-label="App permissions"></ul>
+<section id="edge" aria-labelledby="edge-title">
+  <h2 id="edge-title">Edge</h2>
+  <p id="edge-origin" hidden></p>
+  <p id="edge-status" role="status">Checking Edge…</p>
+  <button id="edge-enroll" type="button" hidden>Open server Devices</button>
+  <button id="edge-retry" type="button" hidden>Retry Keychain access</button>
+  <button id="edge-revoke" type="button" hidden>Revoke this device</button>
+  <div id="edge-confirmation" hidden>
+    <span>Revoke this device’s access?</span>
+    <button id="edge-confirm-revoke" type="button">Revoke access</button>
+    <button id="edge-cancel-revoke" type="button">Cancel</button>
+  </div>
+  <p id="edge-error" role="alert" hidden></p>
+</section>

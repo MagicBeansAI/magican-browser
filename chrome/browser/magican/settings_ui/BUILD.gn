@@ -1,0 +1,64 @@
+# Copyright 2026 The Chromium Authors
+# Use of this source code is governed by a BSD-style license that can be
+# found in the LICENSE file.
+
+declare_args() {
+  # Absolute path to unified-ui's build-this-mac-settings/ output.
+  magican_settings_assets_dir = ""
+}
+
+if (magican_settings_assets_dir != "") {
+  action("this_mac_bundle") {
+    script = "generate_this_mac_bundle.py"
+    inputs = [
+      "$magican_settings_assets_dir/index.html",
+      "$magican_settings_assets_dir/this-mac.js",
+      "$magican_settings_assets_dir/this-mac.css",
+    ]
+    outputs = [ "$target_gen_dir/this_mac_bundle.h" ]
+    args = [
+      "--assets",
+      rebase_path(magican_settings_assets_dir, root_build_dir),
+      "--output",
+      rebase_path(outputs[0], root_build_dir),
+    ]
+  }
+}
+
+source_set("settings_ui") {
+  assert(is_mac)
+  sources = [
+    "server_settings_document.cc",
+    "server_settings_document.h",
+    "settings_local_state.cc",
+    "settings_local_state.h",
+    "settings_ui.cc",
+    "settings_ui.h",
+    "settings_ui_service.cc",
+    "settings_ui_service.h",
+  ]
+  public_deps = [
+    "//chrome/common:mojo_bindings",
+    "//content/public/browser",
+    "//mojo/public/cpp/bindings",
+  ]
+  deps = [
+    "//base",
+    "//chrome/browser:resources",
+    "//chrome/browser/magican/credential",
+    "//chrome/browser/magican/edge",
+    "//chrome/browser/magican/host",
+    "//chrome/browser/magican/settings",
+    "//chrome/browser/magican/shell",
+    "//chrome/browser/profiles:profile",
+    "//chrome/common:magican_ui_origin",
+    "//net",
+    "//services/network/public/mojom",
+    "//ui/base",
+    "//url",
+  ]
+  if (magican_settings_assets_dir != "") {
+    deps += [ ":this_mac_bundle" ]
+    defines = [ "MAGICAN_WITH_THIS_MAC_SETTINGS" ]
+  }
+}

@@ -1,0 +1,190 @@
+# Copyright 2026 The Chromium Authors
+# Use of this source code is governed by a BSD-style license that can be
+# found in the LICENSE file.
+
+import("//build/config/mac/rules.gni")
+
+assert(is_mac)
+
+declare_args() {
+  # Directory containing the Magician unified UI and desktop Vite outputs,
+  # staged as ui/ and orb/. An empty value keeps the slice 1 app usable.
+  magican_helper_assets_dir = ""
+
+  # A checkpoint-staged Rust staticlib, Vosk runtime/model and Swift binary.
+  magican_helper_voice_dir = ""
+}
+
+bundle_data("desktop_bridge") {
+  sources = [ "resources/desktop_bridge.js" ]
+  outputs = [ "{{bundle_resources_dir}}/{{source_file_part}}" ]
+}
+
+if (magican_helper_assets_dir != "") {
+  bundle_data("desktop_assets") {
+    sources = [ magican_helper_assets_dir ]
+    outputs = [ "{{bundle_resources_dir}}/desktop-helpers" ]
+  }
+}
+
+if (magican_helper_voice_dir != "") {
+  bundle_data("voice_speech") {
+    sources = [ "$magican_helper_voice_dir/magician-macos-speech-helper.bin" ]
+    outputs = [ "{{bundle_executable_dir}}/{{source_file_part}}" ]
+  }
+
+  bundle_data("voice_vosk") {
+    sources = [ "$magican_helper_voice_dir/libvosk.dylib" ]
+    outputs = [ "{{bundle_contents_dir}}/Frameworks/{{source_file_part}}" ]
+  }
+
+  bundle_data("voice_model") {
+    sources = [ "$magican_helper_voice_dir/vosk-model" ]
+    outputs = [ "{{bundle_resources_dir}}/vosk-model" ]
+  }
+}
+
+source_set("ipc") {
+  sources = [
+    "host_speech_protocol.h",
+    "socket.cc",
+    "socket.h",
+    "wire.cc",
+    "wire.h",
+  ]
+  public_deps = [ "//base" ]
+  deps = [ "//chrome/common:version_header" ]
+  frameworks = [
+    "CoreFoundation.framework",
+    "Security.framework",
+  ]
+  libs = [ "bsm" ]
+}
+
+source_set("supervisor") {
+  sources = [
+    "capture_upload.cc",
+    "capture_upload.h",
+    "checkpoint_capture_stage.cc",
+    "checkpoint_capture_stage.h",
+    "desktop_duties.cc",
+    "desktop_duties.h",
+    "helper_permissions.cc",
+    "helper_permissions.h",
+    "host_speech_bridge.cc",
+    "host_speech_bridge.h",
+    "supervisor.h",
+    "supervisor_mac.mm",
+    "voice_broker.cc",
+    "voice_broker.h",
+    "voice_checkpoint.cc",
+    "voice_checkpoint.h",
+    "voice_gesture_mac.h",
+    "voice_gesture_mac.mm",
+    "voice_transport_mac.h",
+    "voice_transport_mac.mm",
+  ]
+  deps = [
+    ":ipc",
+    "//chrome/browser/magican/credential",
+    "//chrome/browser/magican/settings",
+    "//crypto",
+    "//url",
+  ]
+  frameworks = [
+    "AppKit.framework",
+    "ApplicationServices.framework",
+    "CoreGraphics.framework",
+    "Foundation.framework",
+  ]
+}
+
+mac_app_bundle("helper_app") {
+  output_name = "Magican Helper"
+  info_plist = "Info.plist"
+  sources = [
+    "desktop_duties.h",
+    "helper_main_mac.mm",
+    "host_speech_mac.h",
+    "host_speech_mac.mm",
+    "speech_executable_mac.h",
+    "surface_assets_mac.h",
+    "surface_assets_mac.mm",
+    "surfaces_mac.h",
+    "surfaces_mac.mm",
+    "voice_mac.h",
+    "voice_mac.mm",
+    "window_capture_mac.h",
+    "window_capture_mac.mm",
+  ]
+  deps = [
+    ":ipc",
+    "//chrome/browser/magican/host:route_process",
+    "//url",
+  ]
+  frameworks = [
+    "AppKit.framework",
+    "ApplicationServices.framework",
+    "AVFoundation.framework",
+    "CoreGraphics.framework",
+    "ImageIO.framework",
+    "WebKit.framework",
+  ]
+  weak_frameworks = [ "ScreenCaptureKit.framework" ]  # macOS 12.3
+  bundle_deps = [ ":desktop_bridge" ]
+  if (magican_helper_assets_dir != "") {
+    bundle_deps += [ ":desktop_assets" ]
+  }
+
+  ldflags = []
+  if (magican_helper_voice_dir != "") {
+    defines = [ "MAGICAN_HELPER_HAS_VOICE" ]
+    libs = [
+      "$magican_helper_voice_dir/libmagican_helper_voice.a",
+      "$magican_helper_voice_dir/libvosk.dylib",
+    ]
+    frameworks += [
+      "AudioToolbox.framework",
+      "AudioUnit.framework",
+      "CoreAudio.framework",
+      "CoreFoundation.framework",
+      "CoreMIDI.framework",
+    ]
+    ldflags += [ "-Wl,-rpath,@executable_path/../Frameworks" ]
+    bundle_deps += [
+      ":voice_model",
+      ":voice_speech",
+      ":voice_vosk",
+    ]
+  }
+
+  if (is_component_build) {
+    # Resolve the same component libraries from either the build output
+    # bundle or its copy nested inside the browser bundle.
+    ldflags += [
+      "-Wl,-rpath,@executable_path/../../..",
+      "-Wl,-rpath,@executable_path/../../../../../..",
+    ]
+    data_deps = [ "//base" ]
+  }
+}
+
+bundle_data("bundle_data") {
+  sources = [ "$root_out_dir/Magican Helper.app" ]
+  outputs = [ "{{bundle_contents_dir}}/Helpers/{{source_file_part}}" ]
+  public_deps = [ ":helper_app" ]
+}
+
+source_set("unit_tests") {
+  testonly = true
+  sources = [
+    "voice_broker_unittest.cc",
+    "voice_checkpoint_unittest.cc",
+    "wire_unittest.cc",
+  ]
+  deps = [
+    ":ipc",
+    ":supervisor",
+    "//testing/gtest",
+  ]
+}

@@ -1,0 +1,2080 @@
+// Copyright 2026 The Chromium Authors
+// Use of this source code is governed by a BSD-style license that can be
+// found in the LICENSE file.
+
+#include "chrome/browser/magican/helpers/surfaces_mac.h"
+
+#import <AppKit/AppKit.h>
+#import <CoreFoundation/CoreFoundation.h>
+#import <CoreGraphics/CoreGraphics.h>
+#import <WebKit/WebKit.h>
+#include <dispatch/dispatch.h>
+#include <stdint.h>
+#include <sys/types.h>
+
+#include <algorithm>
+#include <array>
+#include <cmath>
+#include <memory>
+#include <optional>
+#include <string>
+#include <utility>
+#include <vector>
+
+#include "base/apple/foundation_util.h"
+#include "base/check.h"
+#include "base/containers/span.h"
+#include "base/json/json_reader.h"
+#include "base/json/json_writer.h"
+#include "base/memory/ref_counted.h"
+#include "base/strings/string_util.h"
+#include "base/strings/string_view_util.h"
+#include "base/strings/sys_string_conversions.h"
+#include "base/uuid.h"
+#include "chrome/browser/magican/helpers/desktop_duties.h"
+#include "chrome/browser/magican/helpers/surface_assets_mac.h"
+#include "chrome/browser/magican/helpers/window_capture_mac.h"
+#include "url/gurl.h"
+#include "url/origin.h"
+
+#if defined(MAGICAN_HELPER_HAS_VOICE)
+extern "C" size_t magican_draw_normalize(const uint8_t*,
+                                         size_t,
+                                         uint8_t*,
+                                         size_t);
+struct OrbMachine;
+extern "C" OrbMachine* magican_orb_create();
+extern "C" size_t magican_orb_apply(OrbMachine*,
+                                    const uint8_t*,
+                                    size_t,
+                                    uint8_t*,
+                                    size_t);
+extern "C" void magican_orb_destroy(OrbMachine*);
+struct OrbMachineDeleter {
+  void operator()(OrbMachine* value) const { magican_orb_destroy(value); }
+};
+#endif
+
+namespace {
+
+enum class Kind { kHud, kDraw, kAssist, kNotify, kPicker, kOrb, kAttention };
+
+struct SurfaceSpec {
+  Kind kind;
+  NSString* __unsafe_unretained label;
+  NSString* __unsafe_unretained route;
+  NSInteger level;
+  bool key;
+};
+
+const SurfaceSpec kSurfaces[] = {
+    {Kind::kHud, @"overlay", @"/hud", NSFloatingWindowLevel, true},
+    {Kind::kDraw, @"draw-overlay", @"/draw-overlay", 102, false},
+    {Kind::kAssist, @"contextual-assist", @"/contextual-assist",
+     NSFloatingWindowLevel, false},
+    {Kind::kNotify, @"notify-overlay", @"/notify-overlay", 103, false},
+    {Kind::kPicker, @"screen-region-picker", @"/screen-region-picker",
+     NSFloatingWindowLevel, true},
+    {Kind::kOrb, @"magician-notch-orb", @"/orb", NSStatusWindowLevel, true},
+    {Kind::kAttention, @"notch-attention",
+     @"/attention?native_attention=1&notch_attention=1", NSStatusWindowLevel,
+     true},
+};
+
+constexpr NSInteger kDrawBlackboardSeconds = 15;
+NSString* const kInvokeHandler = @"desktopSurface";
+
+NSNumber* FiniteNumber(id value) {
+  NSNumber* number = base::apple::ObjCCast<NSNumber>(value);
+  return number &&
+                 CFGetTypeID((__bridge CFTypeRef)number) !=
+                     CFBooleanGetTypeID() &&
+                 std::isfinite(number.doubleValue)
+             ? number
+             : nil;
+}
+
+NSNumber* Boolean(id value) {
+  NSNumber* number = base::apple::ObjCCast<NSNumber>(value);
+  return number &&
+                 CFGetTypeID((__bridge CFTypeRef)number) == CFBooleanGetTypeID()
+             ? number
+             : nil;
+}
+
+CGDirectDisplayID DisplayId(NSScreen* screen) {
+  return [screen.deviceDescription[@"NSScreenNumber"] unsignedIntValue];
+}
+
+NSScreen* FindScreen(CGDirectDisplayID requested, bool primary) {
+  NSArray<NSScreen*>* screens = NSScreen.screens;
+  NSPoint mouse = NSEvent.mouseLocation;
+  for (NSScreen* screen in screens) {
+    if (requested ? DisplayId(screen) == requested
+                  : !primary && NSMouseInRect(mouse, screen.frame, NO)) {
+      return screen;
+    }
+  }
+  return requested ? nil : screens.firstObject;
+}
+
+NSRect Centered(NSRect bounds, CGFloat width, CGFloat height) {
+  return NSMakeRect(NSMidX(bounds) - width / 2, NSMidY(bounds) - height / 2,
+                    width, height);
+}
+
+NSRect FitAt(NSRect bounds, NSPoint point, NSSize size) {
+  size.width = std::min(size.width, NSWidth(bounds));
+  size.height = std::min(size.height, NSHeight(bounds));
+  return NSMakeRect(
+      std::clamp(point.x, NSMinX(bounds), NSMaxX(bounds) - size.width),
+      std::clamp(point.y, NSMinY(bounds), NSMaxY(bounds) - size.height),
+      size.width, size.height);
+}
+
+NSRect FrameFor(const SurfaceSpec& surface,
+                NSScreen* screen,
+                bool expanded,
+                CGFloat notify_height,
+                NSPoint cursor) {
+  const NSRect frame = screen.frame;
+  const NSRect work = screen.visibleFrame;
+  const CGFloat station_top =
+      NSMaxY(frame) - std::max<CGFloat>(25, screen.safeAreaInsets.top) - 18;
+  switch (surface.kind) {
+    case Kind::kHud:
+      return expanded
+                 ? Centered(work, NSWidth(work) * 0.92, NSHeight(work) * 0.9)
+                 : Centered(frame,
+                            std::min<CGFloat>(1000, NSWidth(frame) * 0.9),
+                            std::min<CGFloat>(760, NSHeight(frame) * 0.9));
+    case Kind::kDraw:
+    case Kind::kPicker:
+      return frame;
+    case Kind::kAssist: {
+      const NSSize size = expanded ? NSMakeSize(456, 520) : NSMakeSize(38, 38);
+      const CGFloat offset = (expanded ? 18 : 8) / screen.backingScaleFactor;
+      return FitAt(
+          work, NSMakePoint(cursor.x + offset, cursor.y - size.height - offset),
+          size);
+    }
+    case Kind::kNotify:
+      return FitAt(NSInsetRect(frame, 12, 12),
+                   NSMakePoint(NSMaxX(frame) - 312, NSMinY(frame) + 24),
+                   NSMakeSize(300, notify_height));
+    case Kind::kOrb:
+      return FitAt(frame, NSMakePoint(NSMaxX(frame) - 40, station_top - 106),
+                   NSMakeSize(40, 106));
+    case Kind::kAttention:
+      return FitAt(frame, NSMakePoint(NSMaxX(frame) - 440, station_top - 546),
+                   NSMakeSize(400, 532));
+  }
+}
+
+pid_t g_browser_pid = 0;
+
+void YieldToBrowser() {
+  if (@available(macOS 14.0, *)) {
+    NSRunningApplication* browser = [NSRunningApplication
+        runningApplicationWithProcessIdentifier:g_browser_pid];
+    if (browser && !browser.isTerminated &&
+        [browser.bundleIdentifier isEqualToString:@"ai.magicbeans.magican"]) {
+      [NSApp yieldActivationToApplication:browser];
+    }
+  }
+}
+
+NSString* const kThemeNotification = @"MagicanHelperThemeChanged";
+
+NSDictionary*& HelperTheme() {
+  static NSDictionary* theme;
+  return theme;
+}
+
+NSArray<NSString*>* EventNames(Kind kind) {
+  switch (kind) {
+    case Kind::kHud:
+      return @[ @"overlay-focus-input", @"overlay-state", @"hud-window-mode" ];
+    case Kind::kDraw:
+      return @[
+        @"overlay-draw-shape", @"tutor-overlay-status",
+        @"overlay-explain-deeper-request", @"overlay-replay-request",
+        @"overlay-keep-showing-request"
+      ];
+    case Kind::kAssist:
+      return @[
+        @"contextual-assist-target", @"contextual-assist-display",
+        @"contextual-assist-dismiss-request"
+      ];
+    case Kind::kNotify:
+      return @[ @"notifications-enabled-changed", @"app-theme-changed" ];
+    case Kind::kPicker:
+      return @[ @"screen-region-picker-reset" ];
+    case Kind::kOrb:
+      return @[
+        @"orb://phase", @"orb://presentation", @"orb://caption",
+        @"orb://caption-clear", @"orb://audio-level", @"orb://ended",
+        @"orb://intro", @"notch://inbox", @"notch://pointer", @"notch://report",
+        @"notch://runs-select"
+      ];
+    case Kind::kAttention:
+      return @[];
+  }
+}
+
+bool AllowsEvent(Kind kind, NSString* event) {
+  return [event isEqualToString:@"app-theme-changed"] ||
+         [EventNames(kind) containsObject:event];
+}
+
+bool AdmitAttention(const base::DictValue& params) {
+  const std::string* selected = params.FindString("server_origin");
+  const std::string* target = params.FindString("attention_url");
+  if (!selected || !target) {
+    return false;
+  }
+
+  // The selected origin is supplied separately by the authenticated browser.
+  // At the checkpoint it comes from trusted launch configuration.
+  const GURL server(*selected);
+  const GURL page(*target);
+  const auto origin = url::Origin::Create(server);
+  const bool safe_scheme =
+      server.SchemeIs("https") ||
+      (server.SchemeIs("http") &&
+       (server.host() == "localhost" || server.host() == "127.0.0.1" ||
+        server.host() == "[::1]"));
+  return safe_scheme && !origin.opaque() && !server.has_username() &&
+         !server.has_password() && server.path() == "/" &&
+         !server.has_query() && !server.has_ref() && page.is_valid() &&
+         !page.has_username() && !page.has_password() && !page.has_ref() &&
+         url::Origin::Create(page) == origin && page.path() == "/attention" &&
+         page.query() == "native_attention=1&notch_attention=1";
+}
+
+id JSONValue(const base::Value& value) {
+  auto json = base::WriteJson(value);
+  if (!json) {
+    return nil;
+  }
+  return [NSJSONSerialization
+      JSONObjectWithData:[NSData dataWithBytes:json->data() length:json->size()]
+                 options:NSJSONReadingFragmentsAllowed
+                   error:nil];
+}
+
+}  // namespace
+
+// WebKit does not expose these macOS window-host settings in its public
+// headers. Use the same selectors as the Tauri host and guard each call.
+@interface WKWebView (MagicanDesktopBacking)
+- (void)_setDrawsBackground:(BOOL)drawsBackground;
+@end
+
+@interface WKPreferences (MagicanDesktopScheduling)
+- (void)_setHiddenPageDOMTimerThrottlingEnabled:(BOOL)enabled;
+- (void)_setHiddenPageDOMTimerThrottlingAutoIncreases:(BOOL)enabled;
+@end
+
+@interface MagicanSurfacePanel : NSPanel
+@property(nonatomic) BOOL admitsKey;
+@end
+
+@implementation MagicanSurfacePanel
+@synthesize admitsKey = _admitsKey;
+
+- (BOOL)canBecomeKeyWindow {
+  return self.admitsKey;
+}
+
+- (BOOL)canBecomeMainWindow {
+  return NO;
+}
+@end
+
+namespace magican::helpers {
+namespace {
+bool PublishNotchSummary(NSString* command, NSDictionary* args);
+}  // namespace
+}  // namespace magican::helpers
+
+@interface MagicanDesktopSurface : NSObject <NSWindowDelegate,
+                                             WKNavigationDelegate,
+                                             WKScriptMessageHandlerWithReply,
+                                             WKUIDelegate>
+@property(nonatomic, copy, readonly) NSString* lease;
+@property(nonatomic, strong, readonly) MagicanSurfacePanel* panel;
+@property(nonatomic, copy, readonly) NSString* state;
+@property(nonatomic, readonly) BOOL blackboard;
+@property(nonatomic, copy) NSString* drawOwner;
+@property(nonatomic) BOOL browserPresented;
+@property(nonatomic) BOOL captureEnabled;
+- (instancetype)initWithSpec:(const SurfaceSpec&)spec
+                      screen:(NSScreen*)screen
+                       lease:(NSString*)lease
+                   emitState:
+                       (const magican::helpers::SurfaceStateCallback&)emitState;
+- (void)show;
+- (void)hide;
+- (void)hideWithState:(NSString*)state;
+- (void)setSurfaceState:(NSString*)state;
+- (void)restartPicker;
+- (void)stopTakingKeys;
+- (void)failNavigation;
+- (void)dispose;
+- (void)setBlackboard:(BOOL)blackboard;
+- (void)sendEvent:(NSString*)event payload:(id)payload;
+- (BOOL)acceptBrowserEvent:(NSString*)event payload:(id)payload;
+- (BOOL)drawBatch:(const base::DictValue&)batch;
+- (void)placeAssist:(const base::DictValue&)body;
+- (void)finishCapture:(const base::DictValue&)payload;
+- (void)startCapture:(NSDictionary*)args reply:(void (^)(id, NSString*))reply;
+- (void)setEventEmitter:
+    (const base::RepeatingCallback<void(magican::helpers::Message)>&)emitEvent;
+- (BOOL)applyOrbAction:(const base::DictValue&)action;
+- (void)presentOrb:(NSString*)mode;
+- (void)setOrbDock:(double)dock;
+- (BOOL)sendOrbControl:(NSString*)command;
+- (BOOL)forwardShellCommand:(NSString*)command
+                       args:(NSDictionary*)args
+                      reply:(void (^)(id, NSString*))reply;
+- (void)finishShellCommand:(NSString*)request ok:(BOOL)ok;
+- (void)updateNotchRuns:(NSArray*)runs;
+- (void)updateNotchInbox:(NSArray*)items count:(NSNumber*)count;
+- (base::DictValue)status;
+@end
+
+@implementation MagicanDesktopSurface {
+#if defined(MAGICAN_HELPER_HAS_VOICE)
+  std::unique_ptr<OrbMachine, OrbMachineDeleter> _orb;
+#endif
+  uint64_t _orbRevision;
+  std::optional<double> _orbDock;
+  BOOL _voiceDrawer;
+  BOOL _inboxOpen;
+  BOOL _runsOpen;
+  NSArray* _notchRuns;
+  NSNumber* _notchCount;
+  BOOL _reducedMotion;
+  const SurfaceSpec* _spec;
+  base::RepeatingCallback<void(magican::helpers::Message)> _emitEvent;
+  std::string _captureId;
+  void (^_captureReply)(id, NSString*);
+  uint64_t _drawGeneration;
+  NSURL* _document;
+  WKWebView* _view;
+  NSScreen* _screen;
+  NSPoint _anchor;
+  NSRect _initialScreenFrame;
+  CGFloat _initialScreenScale;
+  CGFloat _notifyHeight;
+  BOOL _expanded;
+  BOOL _committed;
+  BOOL _wantsVisible;
+  BOOL _disposed;
+  NSMutableDictionary<NSNumber*, NSString*>* _subscriptions;
+  NSMutableDictionary<NSString*, id>* _latest;
+  NSMutableDictionary<NSString*, id>* _shellReplies;
+  base::DictValue _selection;
+  magican::helpers::SurfaceStateCallback _emitState;
+  NSUInteger _blackboardGeneration;
+}
+
+- (void)setEventEmitter:
+    (const base::RepeatingCallback<void(magican::helpers::Message)>&)emitEvent {
+  _emitEvent = emitEvent;
+}
+
+- (void)startCapture:(NSDictionary*)args reply:(void (^)(id, NSString*))reply {
+  using namespace magican::helpers;
+  if (!self.captureEnabled || !_panel.visible || _captureReply ||
+      !CGPreflightScreenCaptureAccess()) {
+    reply(nil, self.captureEnabled
+                   ? @"Check Magican Helper’s Screen Recording grant in setup."
+                   : @"Helper screen capture is unavailable.");
+    return;
+  }
+  pid_t pid =
+      NSWorkspace.sharedWorkspace.frontmostApplication.processIdentifier;
+  if (pid <= 0 || pid == NSProcessInfo.processInfo.processIdentifier) {
+    reply(nil, @"No capturable window was frontmost.");
+    return;
+  }
+  NSString* session = base::apple::ObjCCast<NSString>(args[@"sessionId"]);
+  if (session.length > 128) {
+    reply(nil, @"Invalid capture session.");
+    return;
+  }
+  NSString* captureSession = [session
+      stringByTrimmingCharactersInSet:NSCharacterSet
+                                          .whitespaceAndNewlineCharacterSet];
+  _captureId = base::Uuid::GenerateRandomV4().AsLowercaseString();
+  const auto id = _captureId;
+  _captureReply = [reply copy];
+  [self hide];
+  __weak MagicanDesktopSurface* weakSelf = self;
+  dispatch_after(
+      dispatch_time(DISPATCH_TIME_NOW, 200 * NSEC_PER_MSEC),
+      dispatch_get_main_queue(), ^{
+        MagicanDesktopSurface* surface = weakSelf;
+        if (!surface || surface->_captureId != id) {
+          return;
+        }
+        CaptureFrontWindow(pid, ^(std::optional<WindowCapture> result) {
+          auto frame = base::MakeRefCounted<
+              base::RefCountedData<std::optional<WindowCapture>>>(
+              std::move(result));
+          dispatch_async(dispatch_get_main_queue(), ^{
+            MagicanDesktopSurface* target = weakSelf;
+            if (!target || target->_captureId != id) {
+              return;
+            }
+            if (!frame->data) {
+              [target finishCapture:base::DictValue().Set("capture_id", id)];
+              return;
+            }
+            auto& capture = *frame->data;
+            if (captureSession.length) {
+              capture.metadata.Set("session_id",
+                                   base::SysNSStringToUTF8(captureSession));
+            }
+            const auto& encoded = capture.base64;
+            for (size_t offset = 0; offset < encoded.size();
+                 offset += kCaptureChunkBytes) {
+              auto part = encoded.substr(offset, kCaptureChunkBytes);
+              auto payload =
+                  base::DictValue()
+                      .Set("capture_id", id)
+                      .Set("lease", base::SysNSStringToUTF8(target.lease))
+                      .Set("offset", static_cast<int>(offset))
+                      .Set("done", offset + part.size() == encoded.size())
+                      .Set("base64", std::move(part));
+              if (offset == 0) {
+                payload.Set("metadata", std::move(capture.metadata));
+              }
+              target->_emitEvent.Run({Message::Kind::kEvent, 0,
+                                      "hud.capture.chunk", std::move(payload)});
+            }
+          });
+        });
+      });
+  dispatch_after(dispatch_time(DISPATCH_TIME_NOW, 35 * NSEC_PER_SEC),
+                 dispatch_get_main_queue(), ^{
+                   MagicanDesktopSurface* surface = weakSelf;
+                   if (surface) {
+                     [surface
+                         finishCapture:base::DictValue().Set("capture_id", id)];
+                   }
+                 });
+}
+
+- (void)finishCapture:(const base::DictValue&)payload {
+  const auto* id = payload.FindString("capture_id");
+  if (!_captureReply || !id || *id != _captureId) {
+    return;
+  }
+  auto reply = _captureReply;
+  _captureId.clear();
+  _captureReply = nil;
+  if (!_disposed && _browserPresented) {
+    [self show];
+  }
+  const auto* capture = payload.Find("capture");
+  reply(capture ? JSONValue(*capture) : nil,
+        capture ? nil : @"Could not attach the captured window.");
+}
+
+@synthesize lease = _lease;
+@synthesize panel = _panel;
+@synthesize state = _state;
+@synthesize blackboard = _blackboard;
+@synthesize drawOwner = _drawOwner;
+@synthesize browserPresented = _browserPresented;
+@synthesize captureEnabled = _captureEnabled;
+
+- (instancetype)initWithSpec:(const SurfaceSpec&)spec
+                      screen:(NSScreen*)screen
+                       lease:(NSString*)lease
+                   emitState:(const magican::helpers::SurfaceStateCallback&)
+                                 emitState {
+  if (!(self = [super init])) {
+    return nil;
+  }
+  _spec = &spec;
+  _shellReplies = [[NSMutableDictionary alloc] init];
+#if defined(MAGICAN_HELPER_HAS_VOICE)
+  if (spec.kind == Kind::kOrb) {
+    _orb.reset(magican_orb_create());
+  }
+#endif
+  _screen = screen;
+  _lease = [lease copy];
+  _emitState = emitState;
+  _state = @"pending";
+  _anchor = NSEvent.mouseLocation;
+  _initialScreenFrame = screen.frame;
+  _initialScreenScale = screen.backingScaleFactor;
+  _notifyHeight = 1;
+  _subscriptions = [[NSMutableDictionary alloc] init];
+  _latest = [[NSMutableDictionary alloc] init];
+  _document = [NSURL URLWithString:[@"magican://desktop-helpers"
+                                       stringByAppendingString:spec.route]];
+  NSURL* script_url = [NSBundle.mainBundle URLForResource:@"desktop_bridge"
+                                            withExtension:@"js"];
+  NSString* script =
+      script_url ? [NSString stringWithContentsOfURL:script_url
+                                            encoding:NSUTF8StringEncoding
+                                               error:nil]
+                 : nil;
+  if (!script) {
+    return nil;
+  }
+  NSString* label = [NSString stringWithFormat:@"\"%@\"", spec.label];
+  script = [script stringByReplacingOccurrencesOfString:@"__WINDOW_LABEL__"
+                                             withString:label];
+
+  WKWebViewConfiguration* config = [[WKWebViewConfiguration alloc] init];
+  config.websiteDataStore = WKWebsiteDataStore.nonPersistentDataStore;
+  config.preferences.javaScriptCanOpenWindowsAutomatically = NO;
+  [config setURLSchemeHandler:[[MagicanSurfaceAssets alloc]
+                                  initWithDocument:_document
+                                               orb:spec.kind == Kind::kOrb]
+                 forURLScheme:magican::helpers::kSurfaceScheme];
+  [config.userContentController
+      addUserScript:
+          [[WKUserScript alloc]
+                initWithSource:script
+                 injectionTime:WKUserScriptInjectionTimeAtDocumentStart
+              forMainFrameOnly:YES]];
+  [config.userContentController
+      addScriptMessageHandlerWithReply:self
+                          contentWorld:WKContentWorld.pageWorld
+                                  name:kInvokeHandler];
+  _view = [[WKWebView alloc] initWithFrame:NSZeroRect configuration:config];
+  _view.navigationDelegate = self;
+  _view.UIDelegate = self;
+  // WebKit fills its page backing independently of the AppKit panel.
+  // Match the transparent WKWebView backing used by the Tauri surfaces.
+  if ([_view respondsToSelector:@selector(_setDrawsBackground:)]) {
+    [_view _setDrawsBackground:NO];
+  }
+  if (spec.kind == Kind::kNotify) {
+    WKPreferences* prefs = _view.configuration.preferences;
+    if ([prefs respondsToSelector:@selector
+               (_setHiddenPageDOMTimerThrottlingEnabled:)]) {
+      [prefs _setHiddenPageDOMTimerThrottlingEnabled:NO];
+    }
+    if ([prefs respondsToSelector:@selector
+               (_setHiddenPageDOMTimerThrottlingAutoIncreases:)]) {
+      [prefs _setHiddenPageDOMTimerThrottlingAutoIncreases:NO];
+    }
+  }
+
+  _panel = [[MagicanSurfacePanel alloc]
+      initWithContentRect:FrameFor(spec, screen, false, 1, _anchor)
+                styleMask:NSWindowStyleMaskBorderless |
+                          NSWindowStyleMaskNonactivatingPanel
+                  backing:NSBackingStoreBuffered
+                    defer:NO];
+  _panel.releasedWhenClosed = NO;
+  _panel.admitsKey = spec.key;
+  _panel.delegate = self;
+  _panel.contentView = _view;
+  _panel.opaque = NO;
+  _panel.backgroundColor = NSColor.clearColor;
+  _panel.hasShadow = NO;
+  _panel.level = spec.level;
+  _panel.floatingPanel = YES;
+  _panel.hidesOnDeactivate = NO;
+  _panel.becomesKeyOnlyIfNeeded = YES;
+  _panel.ignoresMouseEvents =
+      spec.kind == Kind::kDraw || spec.kind == Kind::kNotify;
+  if (spec.kind == Kind::kOrb || spec.kind == Kind::kAttention) {
+    _panel.collectionBehavior = NSWindowCollectionBehaviorCanJoinAllSpaces |
+                                NSWindowCollectionBehaviorFullScreenAuxiliary |
+                                NSWindowCollectionBehaviorStationary |
+                                NSWindowCollectionBehaviorIgnoresCycle;
+  }
+  [NSNotificationCenter.defaultCenter
+      addObserver:self
+         selector:@selector(screenParametersChanged:)
+             name:NSApplicationDidChangeScreenParametersNotification
+           object:nil];
+  [NSNotificationCenter.defaultCenter addObserver:self
+                                         selector:@selector(helperThemeChanged:)
+                                             name:kThemeNotification
+                                           object:nil];
+  [_view loadRequest:[NSURLRequest requestWithURL:_document]];
+  return self;
+}
+
+- (BOOL)applyOrbAction:(const base::DictValue&)action {
+#if defined(MAGICAN_HELPER_HAS_VOICE)
+  if (!_orb) {
+    return NO;
+  }
+  const auto input = base::WriteJson(action);
+  if (!input) {
+    return NO;
+  }
+  const auto bytes = base::as_byte_span(*input);
+  std::array<uint8_t, 4096> output;
+  const size_t size = magican_orb_apply(_orb.get(), bytes.data(), bytes.size(),
+                                        output.data(), output.size());
+  if (size == 0 || size > output.size()) {
+    return NO;
+  }
+  auto snapshot = base::JSONReader::ReadDict(
+      base::as_string_view(base::span(output).first(size)),
+      base::JSON_PARSE_RFC);
+  if (!snapshot) {
+    return NO;
+  }
+  NSDictionary* previous = _latest[@"orb://phase"];
+  const auto revision = snapshot->FindInt("revision");
+  if (!previous || !revision ||
+      [previous[@"revision"] unsignedLongLongValue] !=
+          static_cast<uint64_t>(*revision)) {
+    return
+        [self acceptBrowserEvent:@"orb://phase"
+                         payload:JSONValue(base::Value(std::move(*snapshot)))];
+  }
+  return YES;
+#else
+  return NO;
+#endif
+}
+
+- (void)presentOrb:(NSString*)mode {
+  const BOOL expanded = ![mode isEqualToString:@"resting"];
+  NSScreen* screen = _panel.screen ?: _screen;
+  NSRect base = FrameFor(*_spec, screen, false, 0, {});
+  if (_orbDock) {
+    const NSRect work = screen.visibleFrame;
+    base.origin.y = NSMinY(work) +
+                    *_orbDock * std::max(0., NSHeight(work) - NSHeight(base));
+  }
+  NSRect frame = base;
+  if (expanded || _voiceDrawer || _inboxOpen || _runsOpen) {
+    const CGFloat width = expanded ? 360 : 300;
+    const CGFloat height = expanded ? 340 : 270;
+    frame = FitAt((_panel.screen ?: _screen).visibleFrame,
+                  NSMakePoint(NSMaxX(base) - width, NSMaxY(base) - height),
+                  NSMakeSize(width, height));
+  }
+  [_panel setFrame:frame display:YES animate:!_reducedMotion];
+  [self acceptBrowserEvent:@"orb://presentation"
+                   payload:@{
+                     @"revision" : @(++_orbRevision),
+                     @"mode" : mode,
+                     @"duration_ms" : @(_reducedMotion ? 0 : 180),
+                     @"docked" : @(!expanded),
+                     @"notch" : @NO,
+                     @"notch_width_points" : @0,
+                     @"notch_height_points" : @0,
+                     @"voice_visible" : @YES,
+                     @"voice_drawer_open" : @(_voiceDrawer),
+                     @"inbox_open" : @(_inboxOpen || _runsOpen),
+                     @"runs_panel_open" : @(_runsOpen),
+                     @"attention_count" : _notchCount ?: @0,
+                     @"runs" : _notchRuns ?: @[]
+                   }];
+}
+
+- (void)updateNotchRuns:(NSArray*)runs {
+  _notchRuns = [runs copy];
+  if (_notchRuns.count == 0) {
+    _runsOpen = NO;
+  }
+  NSString* mode = _latest[@"orb://presentation"][@"mode"] ?: @"resting";
+  [self presentOrb:mode];
+}
+
+- (void)updateNotchInbox:(NSArray*)items count:(NSNumber*)count {
+  _notchCount = count;
+  [self acceptBrowserEvent:@"notch://inbox" payload:@{@"items" : items}];
+  NSString* mode = _latest[@"orb://presentation"][@"mode"] ?: @"resting";
+  [self presentOrb:mode];
+}
+
+- (void)setOrbDock:(double)dock {
+  if (std::isfinite(dock) && dock >= 0 && dock <= 1) {
+    _orbDock = dock;
+    [self presentOrb:@"resting"];
+  }
+}
+
+- (BOOL)sendOrbControl:(NSString*)command {
+  if (!_emitEvent || !_panel.visible || _disposed) {
+    return NO;
+  }
+  _emitEvent.Run({magican::helpers::Message::Kind::kEvent, 0,
+                  "voice.orb.control",
+                  base::DictValue()
+                      .Set("lease", base::SysNSStringToUTF8(_lease))
+                      .Set("command", base::SysNSStringToUTF8(command))});
+  return YES;
+}
+
+- (void)show {
+  if (!_browserPresented) {
+    return;
+  }
+  _wantsVisible = YES;
+  if (!_committed || _disposed) {
+    return;
+  }
+  _panel.level = _spec->kind == Kind::kHud && _expanded ? NSNormalWindowLevel
+                                                        : _spec->level;
+  if (_spec->kind == Kind::kNotify) {
+    _panel.alphaValue = 1;
+    _panel.ignoresMouseEvents = NO;
+  }
+  if (_spec->kind == Kind::kHud || _spec->kind == Kind::kPicker) {
+    [_panel makeKeyAndOrderFront:nil];
+  } else {
+    [_panel orderFrontRegardless];
+  }
+  [self setSurfaceState:@"visible"];
+}
+
+- (void)hide {
+  [self hideWithState:@"hidden"];
+}
+
+- (void)hideWithState:(NSString*)state {
+  _wantsVisible = NO;
+  [self setBlackboard:NO];
+  if (_spec->kind == Kind::kNotify && _committed && !_disposed) {
+    [self stopTakingKeys];
+    _panel.ignoresMouseEvents = YES;
+    _panel.alphaValue = 0;
+    [_panel orderFrontRegardless];
+  } else {
+    [_panel orderOut:nil];
+  }
+  [self setSurfaceState:state];
+}
+
+- (void)setSurfaceState:(NSString*)state {
+  if ([_state isEqualToString:state]) {
+    return;
+  }
+  _state = [state copy];
+  if (!_disposed) {
+    _emitState.Run(base::SysNSStringToUTF8(_spec->label),
+                   base::SysNSStringToUTF8(_lease),
+                   base::SysNSStringToUTF8(_state));
+  }
+}
+
+- (void)stopTakingKeys {
+  _panel.admitsKey = NO;
+  if (_panel.isKeyWindow) {
+    // Let AppKit release the nonactivating panel's keyboard focus.
+    [_panel orderOut:nil];
+    if (_wantsVisible) {
+      [_panel orderFrontRegardless];
+    }
+  }
+}
+
+- (void)restartPicker {
+  _selection.clear();
+  [self sendEvent:@"screen-region-picker-reset" payload:NSNull.null];
+}
+
+- (void)dispose {
+  _disposed = YES;
+  [self finishCapture:base::DictValue().Set("capture_id", _captureId)];
+  _browserPresented = NO;
+  for (NSString* key in [_shellReplies.allKeys copy]) {
+    [self finishShellCommand:key ok:NO];
+  }
+  [NSNotificationCenter.defaultCenter removeObserver:self];
+  [self hide];
+  _view.navigationDelegate = nil;
+  _view.UIDelegate = nil;
+  [_view.configuration.userContentController
+      removeScriptMessageHandlerForName:kInvokeHandler
+                           contentWorld:WKContentWorld.pageWorld];
+  [_view stopLoading];
+  _panel.delegate = nil;
+  [_panel close];
+}
+
+- (void)setBlackboard:(BOOL)blackboard {
+  if (_spec->kind != Kind::kDraw) {
+    return;
+  }
+  if (_blackboard == blackboard && !blackboard) {
+    return;
+  }
+  _blackboard = blackboard;
+  const NSUInteger generation = ++_blackboardGeneration;
+  _panel.ignoresMouseEvents = !blackboard;
+  if (blackboard) {
+    _panel.admitsKey = YES;
+    [_panel makeKeyWindow];
+    __weak MagicanDesktopSurface* weak_self = self;
+    dispatch_after(
+        dispatch_time(DISPATCH_TIME_NOW, kDrawBlackboardSeconds * NSEC_PER_SEC),
+        dispatch_get_main_queue(), ^{
+          MagicanDesktopSurface* surface = weak_self;
+          if (surface && surface->_blackboardGeneration == generation) {
+            [surface hide];
+          }
+        });
+  } else {
+    [self stopTakingKeys];
+  }
+}
+
+- (void)screenParametersChanged:(NSNotification*)notification {
+  NSScreen* screen = FindScreen(DisplayId(_screen), false);
+  if (!screen || !NSEqualRects(screen.frame, _initialScreenFrame) ||
+      screen.backingScaleFactor != _initialScreenScale) {
+    _browserPresented = NO;
+    [self failNavigation];
+  }
+}
+
+- (BOOL)windowShouldClose:(NSWindow*)sender {
+  [self hide];
+  return NO;
+}
+
+- (void)windowDidResignKey:(NSNotification*)notification {
+  if (_blackboard) {
+    [self hide];
+  }
+  if (_spec->kind == Kind::kHud) {
+    __weak MagicanDesktopSurface* weak_self = self;
+    dispatch_async(dispatch_get_main_queue(), ^{
+      MagicanDesktopSurface* surface = weak_self;
+      if (surface && !surface->_expanded && !surface->_panel.isKeyWindow &&
+          surface->_wantsVisible && !surface->_disposed) {
+        [surface hide];
+      }
+    });
+  }
+}
+
+- (void)webView:(WKWebView*)view
+    decidePolicyForNavigationAction:(WKNavigationAction*)action
+                    decisionHandler:
+                        (void (^)(WKNavigationActionPolicy))decision {
+  BOOL admitted =
+      !_disposed && action.targetFrame.isMainFrame &&
+      [action.request.HTTPMethod isEqualToString:@"GET"] &&
+      magican::helpers::IsSurfaceDocument(action.request.URL, _document);
+  decision(admitted ? WKNavigationActionPolicyAllow
+                    : WKNavigationActionPolicyCancel);
+}
+
+- (void)webView:(WKWebView*)view
+    didStartProvisionalNavigation:(WKNavigation*)navigation {
+  _committed = NO;
+  [_subscriptions removeAllObjects];
+}
+
+- (void)webView:(WKWebView*)view didCommitNavigation:(WKNavigation*)navigation {
+  _committed = magican::helpers::IsSurfaceDocument(view.URL, _document);
+  if (!_committed) {
+    return;
+  }
+  if (_wantsVisible) {
+    [self show];
+  } else {
+    [self hide];
+  }
+}
+
+- (void)failNavigation {
+  _committed = NO;
+  _browserPresented = NO;
+  [self finishCapture:base::DictValue().Set("capture_id", _captureId)];
+  [self hideWithState:@"failed"];
+}
+
+- (void)webView:(WKWebView*)view
+    didFailProvisionalNavigation:(WKNavigation*)navigation
+                       withError:(NSError*)error {
+  [self failNavigation];
+}
+
+- (void)webView:(WKWebView*)view
+    didFailNavigation:(WKNavigation*)navigation
+            withError:(NSError*)error {
+  [self failNavigation];
+}
+
+- (void)webViewWebContentProcessDidTerminate:(WKWebView*)view {
+  [self failNavigation];
+}
+
+- (void)webView:(WKWebView*)view
+    requestMediaCapturePermissionForOrigin:(WKSecurityOrigin*)origin
+                          initiatedByFrame:(WKFrameInfo*)frame
+                                      type:(WKMediaCaptureType)type
+                           decisionHandler:
+                               (void (^)(WKPermissionDecision))decision {
+  decision(WKPermissionDecisionDeny);
+}
+
+- (void)webView:(WKWebView*)view
+    runOpenPanelWithParameters:(WKOpenPanelParameters*)parameters
+              initiatedByFrame:(WKFrameInfo*)frame
+             completionHandler:(void (^)(NSArray<NSURL*>*))completion {
+  completion(nil);
+}
+
+- (void)sendEvent:(NSString*)event payload:(id)payload {
+  if (!_committed || !_browserPresented || _disposed ||
+      !magican::helpers::IsSurfaceDocument(_view.URL, _document)) {
+    return;
+  }
+  [_view
+      callAsyncJavaScript:@"window.__magicanDesktopSurfaceEvent(event, payload)"
+                arguments:@{@"event" : event, @"payload" : payload}
+                  inFrame:nil
+           inContentWorld:WKContentWorld.pageWorld
+        completionHandler:nil];
+}
+
+- (void)helperThemeChanged:(NSNotification*)notification {
+  [self acceptBrowserEvent:@"app-theme-changed" payload:notification.userInfo];
+}
+
+- (BOOL)acceptBrowserEvent:(NSString*)event payload:(id)payload {
+  if (!event || !payload || !AllowsEvent(_spec->kind, event)) {
+    return NO;
+  }
+  // These stores have an initial getter. Retain the newest value across the
+  // document's mount so events sent immediately after acquire are still seen.
+  if ([event isEqualToString:@"contextual-assist-display"] ||
+      [event isEqualToString:@"contextual-assist-target"] ||
+      [event isEqualToString:@"orb://presentation"] ||
+      [event isEqualToString:@"orb://phase"] ||
+      [event isEqualToString:@"app-theme-changed"] ||
+      [event isEqualToString:@"notifications-enabled-changed"] ||
+      [event isEqualToString:@"tutor-overlay-status"]) {
+    _latest[event] = payload;
+  }
+  if ([event isEqualToString:@"overlay-draw-shape"]) {
+    NSDictionary* shape = base::apple::ObjCCast<NSDictionary>(payload);
+    id space = shape[@"coordinate_space"];
+    if (!shape ||
+        (space && ![space isEqual:@"model"] && ![space isEqual:@"overlay"])) {
+      return NO;
+    }
+  }
+  if ([event isEqualToString:@"overlay-draw-shape"] &&
+      ![_subscriptions.allValues containsObject:event]) {
+    NSMutableArray* pending = _latest[@"draw-shapes"];
+    if (!pending) {
+      pending = [[NSMutableArray alloc] init];
+      _latest[@"draw-shapes"] = pending;
+    }
+    if (pending.count < 512) {
+      [pending addObject:payload];
+    }
+    return YES;
+  }
+  [self sendEvent:event payload:payload];
+  return YES;
+}
+
+- (BOOL)drawBatch:(const base::DictValue&)batch {
+  const auto* shapes = batch.FindList("shapes");
+  const auto display = batch.FindDouble("display");
+  if (!shapes || shapes->empty() || !display) {
+    return NO;
+  }
+  NSScreen* screen = FindScreen(static_cast<CGDirectDisplayID>(*display), true);
+  if (!screen) {
+    return NO;
+  }
+  bool onlyClear = true;
+  std::optional<bool> blackboard;
+  for (const auto& item : *shapes) {
+    const auto* entry = item.GetIfDict();
+    const auto* shape = entry ? entry->FindDict("shape") : nullptr;
+    if (!shape) {
+      return NO;
+    }
+    const auto* type = shape->FindString("type");
+    onlyClear &= type && *type == "clear";
+    const auto* mode = shape->FindString("canvas_mode");
+    if (!mode) {
+      mode = shape->FindString("canvasMode");
+    }
+    if (mode && (*mode == "blackboard" || *mode == "screen_overlay")) {
+      blackboard = *mode == "blackboard";
+    }
+  }
+  if (_screen != screen) {
+    [self setBlackboard:NO];
+    _screen = screen;
+    _initialScreenFrame = screen.frame;
+    _initialScreenScale = screen.backingScaleFactor;
+    [_panel setFrame:screen.frame display:YES];
+  }
+  if (!onlyClear) {
+    _browserPresented = YES;
+    [self show];
+    if (blackboard) {
+      [self setBlackboard:*blackboard];
+    }
+  }
+
+  const auto generation = ++_drawGeneration;
+  [_latest removeObjectForKey:@"draw-shapes"];
+  __weak MagicanDesktopSurface* weakSelf = self;
+  for (const auto& item : *shapes) {
+    const auto& entry = item.GetDict();
+    id shape = JSONValue(*entry.Find("shape"));
+    const int delay = entry.FindInt("delay_ms").value_or(0);
+    if (delay <= 0 || onlyClear) {
+      [self acceptBrowserEvent:@"overlay-draw-shape" payload:shape];
+      continue;
+    }
+    dispatch_after(dispatch_time(DISPATCH_TIME_NOW, delay * NSEC_PER_MSEC),
+                   dispatch_get_main_queue(), ^{
+                     MagicanDesktopSurface* surface = weakSelf;
+                     if (surface && !surface->_disposed &&
+                         generation == surface->_drawGeneration) {
+                       [surface acceptBrowserEvent:@"overlay-draw-shape"
+                                           payload:shape];
+                     }
+                   });
+  }
+  if (onlyClear) {
+    [self hide];
+  }
+  return YES;
+}
+
+- (void)placeAssist:(const base::DictValue&)body {
+  const auto x = body.FindDouble("anchorX");
+  const auto y = body.FindDouble("anchorY");
+  NSScreen* screen = NSScreen.screens.firstObject;
+  NSPoint center = NSMakePoint(NSMidX(screen.frame), NSMidY(screen.frame));
+  if (x && y) {
+    for (NSScreen* candidate in NSScreen.screens) {
+      const auto display = DisplayId(candidate);
+      const CGRect bounds = CGDisplayBounds(display);
+      const CGFloat scale = candidate.backingScaleFactor;
+      const NSPoint point =
+          NSMakePoint(*x / scale, NSMaxY(screen.frame) - *y / scale);
+      if (CGRectContainsPoint(bounds, CGPointMake(*x / scale, *y / scale))) {
+        screen = candidate;
+        center = point;
+        break;
+      }
+    }
+  }
+  _screen = screen;
+  _anchor = center;
+  _expanded = YES;
+  _panel.admitsKey = YES;
+  const NSSize size = NSMakeSize(456, 520);
+  [_panel setFrame:FitAt(screen.visibleFrame,
+                         NSMakePoint(center.x - size.width / 2,
+                                     center.y - size.height / 2),
+                         size)
+           display:YES];
+  _browserPresented = YES;
+  [self show];
+}
+
+- (base::DictValue)status {
+  NSRect frame = _panel.frame;
+  return base::DictValue()
+      .Set("frame_points", base::DictValue()
+                               .Set("x", NSMinX(frame))
+                               .Set("y", NSMinY(frame))
+                               .Set("width", NSWidth(frame))
+                               .Set("height", NSHeight(frame)))
+      .Set("backing_scale", _panel.backingScaleFactor)
+      .Set("state", base::SysNSStringToUTF8(_state))
+      .Set("display", static_cast<double>(DisplayId(_panel.screen ?: _screen)))
+      .Set("blackboard", _blackboard)
+      .Set("selection", _selection.Clone());
+}
+
+- (id)takePickerSelection:(NSDictionary*)args {
+  NSDictionary* box = base::apple::ObjCCast<NSDictionary>(args[@"selection"]);
+  NSNumber* x = FiniteNumber(box[@"x"]);
+  NSNumber* y = FiniteNumber(box[@"y"]);
+  NSNumber* w = FiniteNumber(box[@"width"]);
+  NSNumber* h = FiniteNumber(box[@"height"]);
+  NSNumber* vw = FiniteNumber(box[@"viewportWidth"]);
+  NSNumber* vh = FiniteNumber(box[@"viewportHeight"]);
+  if (!_panel.visible || !x || !y || !w || !h || !vw || !vh ||
+      vw.doubleValue <= 0 || vh.doubleValue <= 0 ||
+      !std::isfinite(x.doubleValue + w.doubleValue) ||
+      !std::isfinite(y.doubleValue + h.doubleValue)) {
+    return nil;
+  }
+  NSScreen* screen = FindScreen(DisplayId(_screen), false);
+  if (!screen || !NSEqualRects(screen.frame, _initialScreenFrame) ||
+      screen.backingScaleFactor != _initialScreenScale) {
+    [self hide];
+    return nil;
+  }
+
+  const double x1 =
+      std::clamp(std::min(x.doubleValue, x.doubleValue + w.doubleValue), 0.0,
+                 vw.doubleValue);
+  const double x2 =
+      std::clamp(std::max(x.doubleValue, x.doubleValue + w.doubleValue), 0.0,
+                 vw.doubleValue);
+  const double y1 =
+      std::clamp(std::min(y.doubleValue, y.doubleValue + h.doubleValue), 0.0,
+                 vh.doubleValue);
+  const double y2 =
+      std::clamp(std::max(y.doubleValue, y.doubleValue + h.doubleValue), 0.0,
+                 vh.doubleValue);
+  if (x2 - x1 < 4 || y2 - y1 < 4) {
+    return nil;
+  }
+  // Convert viewport coordinates to display-local, top-left backing pixels.
+  // The display ID disambiguates origins on mixed-scale monitors.
+  const NSRect pixels = [_panel convertRectToBacking:_panel.contentView.bounds];
+  const double left = std::floor((x1 / vw.doubleValue) * NSWidth(pixels));
+  const double top = std::floor((y1 / vh.doubleValue) * NSHeight(pixels));
+  const double right = std::ceil((x2 / vw.doubleValue) * NSWidth(pixels));
+  const double bottom = std::ceil((y2 / vh.doubleValue) * NSHeight(pixels));
+  _selection.Set("x", left);
+  _selection.Set("y", top);
+  _selection.Set("width", right - left);
+  _selection.Set("height", bottom - top);
+  [self hide];
+  return NSNull.null;
+}
+
+- (id)invoke:(NSString*)command args:(NSDictionary*)args {
+  Kind kind = _spec->kind;
+
+  if ([command isEqualToString:@"get_app_theme"] && args.count == 0) {
+    return HelperTheme() ?: @{@"name" : @"", @"tokens" : @{}};
+  }
+  if ([command isEqualToString:@"set_app_theme"]) {
+    NSString* name = base::apple::ObjCCast<NSString>(args[@"name"]);
+    NSDictionary* tokens = base::apple::ObjCCast<NSDictionary>(args[@"tokens"]);
+    if (args.count != 2 || !name || name.length > 64 || !tokens ||
+        tokens.count > 64) {
+      return nil;
+    }
+    NSMutableDictionary<NSString*, NSString*>* bounded =
+        [[NSMutableDictionary alloc] init];
+    for (id key in tokens) {
+      NSString* word = base::apple::ObjCCast<NSString>(key);
+      NSString* value = base::apple::ObjCCast<NSString>(tokens[key]);
+      if (!word || !value || ![word hasPrefix:@"--"] || word.length > 64 ||
+          value.length > 512) {
+        return nil;
+      }
+      bounded[word] = value;
+    }
+    NSDictionary* updated = @{@"name" : name, @"tokens" : [bounded copy]};
+    if (![updated isEqual:HelperTheme()]) {
+      HelperTheme() = updated;
+      [NSNotificationCenter.defaultCenter
+          postNotificationName:kThemeNotification
+                        object:nil
+                      userInfo:updated];
+    }
+    return NSNull.null;
+  }
+
+  if ([command isEqualToString:@"plugin:event|listen"]) {
+    NSDictionary* target = base::apple::ObjCCast<NSDictionary>(args[@"target"]);
+    NSString* target_kind = base::apple::ObjCCast<NSString>(target[@"kind"]);
+    NSString* label = base::apple::ObjCCast<NSString>(target[@"label"]);
+    NSString* event = base::apple::ObjCCast<NSString>(args[@"event"]);
+    NSNumber* handler = FiniteNumber(args[@"handler"]);
+    const bool own_target = [target_kind isEqualToString:@"Any"] ||
+                            (([target_kind isEqualToString:@"AnyLabel"] ||
+                              [target_kind isEqualToString:@"Window"] ||
+                              [target_kind isEqualToString:@"WebviewWindow"]) &&
+                             [label isEqualToString:_spec->label]);
+    if (!own_target || !event || !handler ||
+        handler.doubleValue != handler.intValue || handler.intValue <= 0 ||
+        _subscriptions.count >= 64 || _subscriptions[handler] ||
+        !AllowsEvent(kind, event)) {
+      return nil;
+    }
+    _subscriptions[handler] = event;
+    if ([event isEqualToString:@"overlay-draw-shape"]) {
+      NSArray* pending = _latest[@"draw-shapes"];
+      [_latest removeObjectForKey:@"draw-shapes"];
+      for (id shape in pending) {
+        [self sendEvent:event payload:shape];
+      }
+    }
+    return handler;
+  }
+  if ([command isEqualToString:@"plugin:event|unlisten"]) {
+    NSNumber* id_number = FiniteNumber(args[@"eventId"]);
+    NSString* event = base::apple::ObjCCast<NSString>(args[@"event"]);
+    if (!id_number || ![_subscriptions[id_number] isEqualToString:event]) {
+      return nil;
+    }
+    [_subscriptions removeObjectForKey:id_number];
+    return NSNull.null;
+  }
+
+  NSString* window_label = base::apple::ObjCCast<NSString>(args[@"label"]);
+  if ([window_label isEqualToString:_spec->label]) {
+    if (kind == Kind::kOrb &&
+        [command isEqualToString:@"plugin:window|start_dragging"] &&
+        _panel.visible &&
+        (NSApp.currentEvent.type == NSEventTypeLeftMouseDragged ||
+         NSApp.currentEvent.type == NSEventTypeLeftMouseDown) &&
+        NSApp.currentEvent.window == _panel) {
+      [_panel performWindowDragWithEvent:NSApp.currentEvent];
+      const NSRect work = (_panel.screen ?: _screen).visibleFrame;
+      const double travel = NSHeight(work) - NSHeight(_panel.frame);
+      if (travel > 0 && _emitEvent) {
+        const double dock =
+            std::clamp((NSMinY(_panel.frame) - NSMinY(work)) / travel, 0., 1.);
+        [self setOrbDock:dock];
+        _emitEvent.Run({magican::helpers::Message::Kind::kEvent, 0,
+                        "voice.orb.control",
+                        base::DictValue()
+                            .Set("lease", base::SysNSStringToUTF8(_lease))
+                            .Set("command", "orb_dock_placement")
+                            .Set("dock_y", dock)});
+      }
+      return NSNull.null;
+    }
+    if (kind == Kind::kHud) {
+      const double scale = _panel.backingScaleFactor;
+      if ([command isEqualToString:@"plugin:window|is_visible"]) {
+        return @(_panel.visible);
+      }
+      if ([command isEqualToString:@"plugin:window|scale_factor"]) {
+        return @(scale);
+      }
+      if ([command isEqualToString:@"plugin:window|outer_position"]) {
+        NSRect frame = _panel.frame;
+        NSRect primary = NSScreen.screens.firstObject.frame;
+        return @{
+          @"x" : @(NSMinX(frame) * scale),
+          @"y" : @((NSMaxY(primary) - NSMaxY(frame)) * scale)
+        };
+      }
+    }
+  }
+
+  switch (kind) {
+    case Kind::kHud:
+      if ([command isEqualToString:@"get_hud_capture_available"]) {
+        return @(_captureEnabled);
+      }
+      if ([command isEqualToString:@"hide_overlay"]) {
+        [self hide];
+        return NSNull.null;
+      }
+      if ([command isEqualToString:@"get_hud_expanded"]) {
+        return @(_expanded);
+      }
+      if ([command isEqualToString:@"set_hud_expanded"]) {
+        if (!_wantsVisible) {
+          return nil;
+        }
+        NSNumber* expanded = Boolean(args[@"expanded"]);
+        if (!expanded) {
+          return nil;
+        }
+        _expanded = expanded.boolValue;
+        [_panel setFrame:FrameFor(*_spec, _screen, _expanded, _notifyHeight,
+                                  _anchor)
+                 display:YES];
+        [self show];
+        [self sendEvent:@"hud-window-mode" payload:expanded];
+        return NSNull.null;
+      }
+      if ([command isEqualToString:@"take_screen_ask_capture"]) {
+        return NSNull.null;
+      }
+      break;
+    case Kind::kDraw:
+      if ([command isEqualToString:@"take_overlay_draw_shapes"]) {
+        NSArray* shapes = _latest[@"draw-shapes"] ?: @[];
+        [_latest removeObjectForKey:@"draw-shapes"];
+        return shapes;
+      }
+      if ([command isEqualToString:@"take_tutor_overlay_status"]) {
+        return _latest[@"tutor-overlay-status"] ?: NSNull.null;
+      }
+      break;
+    case Kind::kAssist:
+      if ([command isEqualToString:@"get_contextual_assist_display"]) {
+        return _latest[@"contextual-assist-display"] ?: @{@"display" : @"chip"};
+      }
+      if ([command isEqualToString:@"get_contextual_assist_target"]) {
+        return _latest[@"contextual-assist-target"] ?: NSNull.null;
+      }
+      if ([command isEqualToString:@"hide_contextual_assist"]) {
+        [self hide];
+        return NSNull.null;
+      }
+      if ([command isEqualToString:@"set_contextual_assist_expanded"]) {
+        NSNumber* expanded = Boolean(args[@"expanded"]);
+        if (!expanded) {
+          return nil;
+        }
+        _expanded = expanded.boolValue;
+        _panel.admitsKey = _expanded;
+        [_panel setFrame:FrameFor(*_spec, _screen, _expanded, _notifyHeight,
+                                  _anchor)
+                 display:YES];
+        if (_wantsVisible && _expanded) {
+          [_panel makeKeyWindow];
+        } else if (!_expanded) {
+          [self stopTakingKeys];
+        }
+        return NSNull.null;
+      }
+      break;
+    case Kind::kNotify:
+      if ([command isEqualToString:@"publish_notch_inbox"] ||
+          [command isEqualToString:@"publish_notch_runs"] ||
+          [command isEqualToString:@"notch_report"]) {
+        return magican::helpers::PublishNotchSummary(command, args)
+                   ? NSNull.null
+                   : nil;
+      }
+      if ([command isEqualToString:@"get_notifications_enabled"]) {
+        return _latest[@"notifications-enabled-changed"] ?: @YES;
+      }
+      if ([command isEqualToString:@"resize_notify_overlay"]) {
+        NSNumber* height = FiniteNumber(args[@"height"]);
+        if (!height || height.doubleValue <= 0) {
+          return nil;
+        }
+        _notifyHeight = std::max(1.0, height.doubleValue);
+        [_panel setFrame:FrameFor(*_spec, _screen, _expanded, _notifyHeight,
+                                  _anchor)
+                 display:YES];
+        return NSNull.null;
+      }
+      if ([command isEqualToString:@"hide_notify_overlay"]) {
+        [self hide];
+        return NSNull.null;
+      }
+      if ([command isEqualToString:@"show_notify_overlay"]) {
+        [self show];
+        return NSNull.null;
+      }
+      if ([command isEqualToString:@"set_notify_overlay_focusable"]) {
+        NSNumber* focusable = Boolean(args[@"focusable"]);
+        if (!focusable) {
+          return nil;
+        }
+        if (_wantsVisible && focusable.boolValue) {
+          _panel.admitsKey = YES;
+        } else {
+          [self stopTakingKeys];
+        }
+        return NSNull.null;
+      }
+      break;
+    case Kind::kPicker:
+      if ([command isEqualToString:@"cancel_screen_region_selection"]) {
+        _selection.clear();
+        [self hide];
+        return NSNull.null;
+      }
+      if ([command isEqualToString:@"complete_screen_region_selection"]) {
+        return [self takePickerSelection:args];
+      }
+      break;
+    case Kind::kOrb:
+      if ([command isEqualToString:@"get_orb_intro"]) {
+        return @{@"visible" : @NO, @"hints" : @[]};
+      }
+      if ([command isEqualToString:@"orb_set_reduced_motion"]) {
+        NSNumber* reduced = Boolean(args[@"reduced"]);
+        if (!reduced) {
+          return nil;
+        }
+        _reducedMotion = reduced.boolValue;
+        return NSNull.null;
+      }
+      if ([command isEqualToString:@"orb_toggle_voice_drawer"] ||
+          [command isEqualToString:@"notch_show_runs"] ||
+          [command isEqualToString:@"notch_set_inbox_open"]) {
+        if ([command isEqualToString:@"orb_toggle_voice_drawer"]) {
+          _voiceDrawer = !_voiceDrawer;
+          _inboxOpen = _runsOpen = NO;
+        } else if ([command isEqualToString:@"notch_show_runs"]) {
+          _runsOpen = _notchRuns.count > 0 && !_runsOpen;
+          _inboxOpen = _voiceDrawer = NO;
+        } else {
+          NSNumber* open = Boolean(args[@"open"]);
+          if (!open) {
+            return nil;
+          }
+          _inboxOpen = open.boolValue;
+          _runsOpen = _voiceDrawer = NO;
+        }
+        [self presentOrb:@"resting"];
+        return NSNull.null;
+      }
+      if ([command isEqualToString:@"orb_spotlight"] ||
+          [command isEqualToString:@"orb_collapse"]) {
+        _voiceDrawer = _inboxOpen = _runsOpen = NO;
+        [self presentOrb:[command isEqualToString:@"orb_spotlight"]
+                             ? @"spotlight"
+                             : @"resting"];
+        return NSNull.null;
+      }
+      if (args.count == 0 && [@[
+            @"orb_cancel_conversation", @"orb_start_conversation",
+            @"orb_disarm", @"orb_rearm", @"orb_pause_one_hour", @"orb_resume",
+            @"end_live_ptt", @"toggle_live_ptt_mute", @"interrupt_live_ptt",
+            @"toggle_voice_output_mute"
+          ] containsObject:command]) {
+        return [self sendOrbControl:command] ? NSNull.null : nil;
+      }
+      if ([command isEqualToString:@"get_orb_presentation"]) {
+        return _latest[@"orb://presentation"] ?: @{
+          @"revision" : @0,
+          @"mode" : @"resting",
+          @"duration_ms" : @0,
+          @"notch" : @NO,
+          @"docked" : @YES,
+          @"notch_width_points" : @0,
+          @"notch_height_points" : @0,
+          @"voice_visible" : @YES
+        };
+      }
+      if ([command isEqualToString:@"get_orb_snapshot"]) {
+        if (!_latest[@"orb://phase"]) {
+          [self applyOrbAction:base::DictValue().Set("action", "snapshot")];
+        }
+        return _latest[@"orb://phase"];
+      }
+      if ([command isEqualToString:@"orb_tutor_active"]) {
+        return @[];
+      }
+      break;
+    case Kind::kAttention:
+      if (([command isEqualToString:@"plugin:window|close"] &&
+           [window_label isEqualToString:_spec->label]) ||
+          [command isEqualToString:
+                       @"plugin:magician-attention|close_attention_window"]) {
+        [self hide];
+        return NSNull.null;
+      }
+      break;
+  }
+  return nil;
+}
+
+- (BOOL)forwardShellCommand:(NSString*)command
+                       args:(NSDictionary*)args
+                      reply:(void (^)(id, NSString*))reply {
+  const bool open = (_spec->kind == Kind::kOrb &&
+                     [command isEqualToString:@"orb_open_app"]) ||
+                    (_spec->kind == Kind::kNotify &&
+                     [command isEqualToString:@"open_app_at"]);
+  const bool count = _spec->kind == Kind::kNotify &&
+                     [command isEqualToString:@"set_pending_approval_count"];
+  if (!open && !count) {
+    return NO;
+  }
+  if (!_emitEvent || _shellReplies.count >= 8) {
+    reply(nil, @"Browser shell is unavailable");
+    return YES;
+  }
+  auto payload = base::DictValue()
+                     .Set("label", base::SysNSStringToUTF8(_spec->label))
+                     .Set("lease", base::SysNSStringToUTF8(_lease));
+  if (open) {
+    NSString* path = _spec->kind == Kind::kOrb
+                         ? @"/home"
+                         : base::apple::ObjCCast<NSString>(args[@"path"]);
+    if (!path || path.length > 2048 || !_panel.visible ||
+        args.count != (_spec->kind == Kind::kOrb ? 0u : 1u)) {
+      reply(nil, @"Browser path refused");
+      return YES;
+    }
+    payload.Set("verb", "open").Set("path", base::SysNSStringToUTF8(path));
+    YieldToBrowser();
+  } else {
+    NSNumber* value = FiniteNumber(args[@"count"]);
+    if (args.count != 1 || !value || value.doubleValue != value.intValue ||
+        value.intValue < 0) {
+      reply(nil, @"Invalid approval count");
+      return YES;
+    }
+    payload.Set("verb", "count").Set("count", value.intValue);
+  }
+  const std::string id = base::Uuid::GenerateRandomV4().AsLowercaseString();
+  NSString* key = base::SysUTF8ToNSString(id);
+  _shellReplies[key] = [reply copy];
+  _emitEvent.Run({magican::helpers::Message::Kind::kEvent, 0,
+                  "desktop.shell.request", payload.Set("id", id).Clone()});
+  __weak MagicanDesktopSurface* weak = self;
+  dispatch_after(dispatch_time(DISPATCH_TIME_NOW, 4 * NSEC_PER_SEC),
+                 dispatch_get_main_queue(), ^{
+                   [weak finishShellCommand:key ok:NO];
+                 });
+  return YES;
+}
+
+- (void)finishShellCommand:(NSString*)request ok:(BOOL)ok {
+  id stored = _shellReplies[request];
+  if (!stored) {
+    return;
+  }
+  void (^reply)(id, NSString*) = stored;
+  [_shellReplies removeObjectForKey:request];
+  if (ok && _spec->kind == Kind::kOrb) {
+    [self presentOrb:@"resting"];
+  }
+  reply(ok ? NSNull.null : nil, ok ? nil : @"Browser shell refused the action");
+}
+
+- (void)userContentController:(WKUserContentController*)controller
+      didReceiveScriptMessage:(WKScriptMessage*)message
+                 replyHandler:(void (^)(id, NSString*))reply {
+  WKFrameInfo* frame = message.frameInfo;
+  WKSecurityOrigin* origin = frame.securityOrigin;
+  if (_disposed || !_committed || message.webView != _view ||
+      !frame.isMainFrame ||
+      ![origin.protocol isEqualToString:magican::helpers::kSurfaceScheme] ||
+      ![origin.host isEqualToString:magican::helpers::kSurfaceHost] ||
+      origin.port != 0 ||
+      !magican::helpers::IsSurfaceDocument(frame.request.URL, _document) ||
+      !magican::helpers::IsSurfaceDocument(_view.URL, _document)) {
+    reply(nil, @"Desktop surface origin refused");
+    return;
+  }
+  NSDictionary* body = base::apple::ObjCCast<NSDictionary>(message.body);
+  NSString* command = base::apple::ObjCCast<NSString>(body[@"cmd"]);
+  NSDictionary* args = base::apple::ObjCCast<NSDictionary>(body[@"args"]);
+  if (_spec->kind == Kind::kHud && args &&
+      [command isEqualToString:@"hud_attach_screen_context"]) {
+    [self startCapture:args reply:reply];
+    return;
+  }
+  if (command && args &&
+      [self forwardShellCommand:command args:args reply:reply]) {
+    return;
+  }
+  id result = command && args ? [self invoke:command args:args] : nil;
+  reply(result, result ? nil : @"Desktop surface command unavailable");
+}
+@end
+
+namespace magican::helpers {
+
+namespace {
+
+NSMutableDictionary<NSString*, MagicanDesktopSurface*>*& Surfaces() {
+  static NSMutableDictionary<NSString*, MagicanDesktopSurface*>* surfaces;
+  return surfaces;
+}
+
+bool PublishNotchSummary(NSString* command, NSDictionary* args) {
+  MagicanDesktopSurface* orb = Surfaces()[@"magician-notch-orb"];
+  if (!orb) {
+    return false;
+  }
+  if ([command isEqualToString:@"notch_report"]) {
+    NSString* item = base::apple::ObjCCast<NSString>(args[@"id"]);
+    NSNumber* ok = Boolean(args[@"ok"]);
+    NSString* message = base::apple::ObjCCast<NSString>(args[@"message"]);
+    return item && item.length <= 256 && ok &&
+           (!message || message.length <= 1024) &&
+           [orb acceptBrowserEvent:@"notch://report"
+                           payload:@{
+                             @"id" : item,
+                             @"ok" : ok,
+                             @"message" : message ?: @""
+                           }];
+  }
+  const bool runs = [command isEqualToString:@"publish_notch_runs"];
+  NSArray* rows =
+      base::apple::ObjCCast<NSArray>(args[runs ? @"runs" : @"items"]);
+  if (!rows || rows.count > 128) {
+    return false;
+  }
+  if (runs) {
+    NSMutableArray<NSDictionary*>* bounded = [[NSMutableArray alloc] init];
+    for (id row in rows) {
+      NSDictionary* item = base::apple::ObjCCast<NSDictionary>(row);
+      NSString* id_value = base::apple::ObjCCast<NSString>(item[@"id"]);
+      NSString* state = base::apple::ObjCCast<NSString>(item[@"state"]);
+      NSString* title = base::apple::ObjCCast<NSString>(item[@"title"]);
+      if (!id_value || id_value.length > 256 || !state || !title ||
+          title.length > 512 || ![@[
+            @"needs_you", @"working", @"paused", @"failed", @"stopped", @"done"
+          ] containsObject:state]) {
+        return false;
+      }
+      NSMutableDictionary* selected =
+          [@{@"id" : id_value, @"state" : state, @"title" : title} mutableCopy];
+      if (NSString* avatar = base::apple::ObjCCast<NSString>(item[@"avatar"]);
+          avatar && avatar.length <= 32) {
+        selected[@"avatar"] = avatar;
+      }
+      if (NSNumber* working = Boolean(item[@"working"])) {
+        selected[@"working"] = working;
+      }
+      [bounded addObject:selected];
+      if (bounded.count == 12) {
+        break;
+      }
+    }
+    [orb updateNotchRuns:bounded];
+  } else {
+    NSNumber* count = FiniteNumber(args[@"totalCount"]);
+    if (args[@"totalCount"] && !count) {
+      return false;
+    }
+    count = count ?: @(rows.count);
+    if (count.doubleValue != count.intValue || count.intValue < 0) {
+      return false;
+    }
+    NSMutableArray<NSDictionary*>* bounded = [[NSMutableArray alloc] init];
+    for (id row in rows) {
+      NSDictionary* item = base::apple::ObjCCast<NSDictionary>(row);
+      NSString* id_value = base::apple::ObjCCast<NSString>(item[@"id"]);
+      NSString* prompt = base::apple::ObjCCast<NSString>(item[@"prompt"]);
+      if (!id_value || id_value.length > 256 || !prompt ||
+          prompt.length > 4096) {
+        return false;
+      }
+      NSMutableDictionary* selected = [@{
+        @"id" : id_value,
+        @"prompt" : prompt,
+        @"inline" : @"open",
+        @"options" : @[]
+      } mutableCopy];
+      for (NSString* key in @[ @"correlationId", @"source", @"inputType" ]) {
+        if (NSString* value = base::apple::ObjCCast<NSString>(item[key]);
+            value && value.length <= 256) {
+          selected[key] = value;
+        }
+      }
+      [bounded addObject:selected];
+    }
+    [orb updateNotchInbox:bounded count:count];
+  }
+  return true;
+}
+
+Message Failure(const Message& request, const char* code) {
+  return {Message::Kind::kError,
+          request.id,
+          {},
+          base::DictValue().Set("code", code)};
+}
+
+bool ValidLease(const std::string& lease) {
+  return !lease.empty() && lease.size() <= 64 &&
+         base::ContainsOnlyChars(lease, "abcdefghijklmnopqrstuvwxyzABCDEFGHIJKL"
+                                        "MNOPQRSTUVWXYZ0123456789-_");
+}
+
+std::optional<base::DictValue> NormalizeDraw(const base::DictValue& shape,
+                                             NSScreen* current) {
+#if defined(MAGICAN_HELPER_HAS_VOICE)
+  base::ListValue displays;
+  for (NSScreen* screen in NSScreen.screens) {
+    const auto id = DisplayId(screen);
+    const auto bounds = CGDisplayBounds(id);
+    const double scale = screen.backingScaleFactor;
+    displays.Append(
+        base::DictValue()
+            .Set("id", static_cast<double>(id))
+            .Set("x", std::round(bounds.origin.x * scale))
+            .Set("y", std::round(bounds.origin.y * scale))
+            .Set("width", std::round(CGDisplayPixelsWide(id) * scale))
+            .Set("height", std::round(CGDisplayPixelsHigh(id) * scale))
+            .Set("scale", scale));
+  }
+  auto input = base::WriteJsonWithOptions(
+      base::DictValue()
+          .Set("shape", shape.Clone())
+          .Set("displays", std::move(displays))
+          .Set("current_display", static_cast<double>(DisplayId(current))),
+      base::JSONWriter::OPTIONS_OMIT_DOUBLE_TYPE_PRESERVATION);
+  if (!input) {
+    return std::nullopt;
+  }
+  std::vector<uint8_t> output(2 * 1024 * 1024);
+  size_t size =
+      magican_draw_normalize(reinterpret_cast<const uint8_t*>(input->data()),
+                             input->size(), output.data(), output.size());
+  if (!size || size > output.size()) {
+    return std::nullopt;
+  }
+  return base::JSONReader::ReadDict(
+      base::as_string_view(base::span(output).first(size)),
+      base::JSON_PARSE_RFC);
+#else
+  return std::nullopt;
+#endif
+}
+
+std::string Text(const base::DictValue& body, std::string_view key) {
+  const auto* value = body.FindString(key);
+  return value ? std::string(base::TrimWhitespaceASCII(*value, base::TRIM_ALL))
+               : std::string();
+}
+
+std::string AssistState(const base::DictValue& body) {
+  auto state = Text(body, "state");
+  if (state == "selection" || state == "selection-field" || state == "draft" ||
+      state == "empty-context" || state == "page-context") {
+    return state;
+  }
+  const bool selection = body.FindBool("hasSelection").value_or(false);
+  const bool editable = body.FindBool("editable").value_or(false);
+  if (selection) {
+    return editable ? "selection-field" : "selection";
+  }
+  return editable ? "empty-context" : "";
+}
+
+}  // namespace
+
+Message HandleSurfaceRequest(
+    const Message& request,
+    const SurfaceStateCallback& emit_state,
+    const base::RepeatingCallback<void(Message)>& emit_event) {
+  CHECK(NSThread.isMainThread);
+  const auto& params = request.payload;
+  if (request.name == "desktop.ready") {
+#if defined(MAGICAN_HELPER_HAS_VOICE)
+    if (params.empty() && HasSurfaceAssets(false)) {
+      return {Message::Kind::kResult, request.id, {}, {}};
+    }
+#endif
+    return Failure(request, "desktop_bundle_unavailable");
+  }
+  if (request.name == "desktop.shell.complete") {
+    const auto* label = params.FindString("label");
+    const auto* lease = params.FindString("lease");
+    const auto* id = params.FindString("id");
+    const auto ok = params.FindBool("ok");
+    if (!label || !lease || !id || !ok.has_value()) {
+      return Failure(request, "invalid_shell_reply");
+    }
+    MagicanDesktopSurface* surface =
+        Surfaces()[base::SysUTF8ToNSString(*label)];
+    if (![surface.lease isEqualToString:base::SysUTF8ToNSString(*lease)]) {
+      return Failure(request, "surface_lease_refused");
+    }
+    [surface finishShellCommand:base::SysUTF8ToNSString(*id) ok:*ok];
+    return {Message::Kind::kResult, request.id, {}, {}};
+  }
+  if (request.name == "hud.capture.complete") {
+    MagicanDesktopSurface* surface = Surfaces()[@"overlay"];
+    const auto* lease = params.FindString("lease");
+    if (!lease ||
+        ![surface.lease isEqualToString:base::SysUTF8ToNSString(*lease)]) {
+      return Failure(request, "surface_lease_refused");
+    }
+    [surface finishCapture:params];
+    return {Message::Kind::kResult, request.id, {}, {}};
+  }
+
+  if (request.name.starts_with("desktop.")) {
+    const auto* body = params.FindDict("body");
+    const auto* duty_lease = params.FindString("lease");
+    if (!body || !duty_lease || !ValidLease(*duty_lease) ||
+        NSScreen.screens.count == 0) {
+      return Failure(request, "desktop_body_or_display_unavailable");
+    }
+    const bool assist = request.name == "desktop.assist_open";
+    NSString* label = assist ? @"contextual-assist" : @"draw-overlay";
+    MagicanDesktopSurface* surface = Surfaces()[label];
+    std::optional<base::DictValue> draw;
+    base::DictValue event;
+    std::string state;
+    if (assist) {
+      auto refusal = [&](const char* reason) -> Message {
+        return {Message::Kind::kResult,
+                request.id,
+                {},
+                base::DictValue().Set("ok", false).Set("reason", reason)};
+      };
+      if (!params.FindBool("enabled").value_or(false)) {
+        return refusal("disabled");
+      }
+      for (const auto* key : {"state", "app", "windowTitle", "url", "frameUrl",
+                              "contextText", "source"}) {
+        const auto* value = body->Find(key);
+        if (value && !value->is_none() && !value->is_string()) {
+          return Failure(request, "invalid_assist_payload");
+        }
+      }
+      for (const auto* key : {"editable", "hasSelection"}) {
+        const auto* value = body->Find(key);
+        if (value && !value->is_none() && !value->is_bool()) {
+          return Failure(request, "invalid_assist_payload");
+        }
+      }
+      const auto app = Text(*body, "app");
+      if (const auto* excluded = params.FindList("excluded_apps")) {
+        for (const auto& item : *excluded) {
+          if (item.is_string() &&
+              base::EqualsCaseInsensitiveASCII(item.GetString(), app)) {
+            return refusal("excluded_app");
+          }
+        }
+      }
+      state = AssistState(*body);
+      if (state.empty()) {
+        return refusal("ineligible");
+      }
+      event.Set("state", state);
+      for (const auto& [from, to] :
+           {std::pair{"app", "app"}, std::pair{"windowTitle", "window_title"},
+            std::pair{"url", "url"}, std::pair{"frameUrl", "frame_url"},
+            std::pair{"contextText", "context_text"},
+            std::pair{"source", "source"}, std::pair{"tabId", "browser_tab_id"},
+            std::pair{"windowId", "browser_window_id"},
+            std::pair{"windowRect", "window_rect"}}) {
+        if (const auto* value = body->Find(from)) {
+          event.Set(to, value->Clone());
+        }
+      }
+      const auto context = Text(*body, "contextText");
+      if (context.empty()) {
+        event.Remove("context_text");
+      } else {
+        event.Set("context_text", context);
+      }
+    } else if (request.name == "desktop.draw") {
+      draw = NormalizeDraw(
+          *body, surface.panel.screen ?: NSScreen.screens.firstObject);
+      if (!draw) {
+        return Failure(request, "invalid_draw_payload_or_bundle_unavailable");
+      }
+    } else if (request.name == "desktop.draw_status") {
+      state = body->FindString("status")
+                  ? base::ToLowerASCII(Text(*body, "status"))
+                  : "working";
+      if (state.empty()) {
+        state = "idle";
+      }
+      auto canvas = Text(*body, "canvas_mode");
+      auto rail = Text(*body, "rail");
+      if ((state != "idle" && state != "working") ||
+          (!canvas.empty() && canvas != "screen_overlay" &&
+           canvas != "blackboard") ||
+          (!rail.empty() && rail != "tutor" && rail != "copilot" &&
+           rail != "follow")) {
+        return Failure(request, "invalid_draw_status");
+      }
+      event.Set("status", state);
+      for (auto key : {"session_id", "canvas_mode", "rail", "detail"}) {
+        std::string value = Text(*body, key);
+        if (!value.empty()) {
+          if (std::string_view(key) == "detail" && value.size() > 120) {
+            std::string shortened;
+            base::TruncateUTF8ToByteSize(value, 120, &shortened);
+            value = std::move(shortened);
+          }
+          event.Set(key, std::move(value));
+        }
+      }
+    } else {
+      return Failure(request, "unsupported_method");
+    }
+
+    if (!surface) {
+      auto acquire = base::DictValue()
+                         .Set("label", base::SysNSStringToUTF8(label))
+                         .Set("lease", *duty_lease)
+                         .Set("hidden", true);
+      if (!assist) {
+        acquire.Set("owner", "tutor");
+      }
+      auto result =
+          HandleSurfaceRequest({Message::Kind::kRequest, request.id,
+                                "surface.acquire", std::move(acquire)},
+                               emit_state, emit_event);
+      if (result.kind != Message::Kind::kResult) {
+        return result;
+      }
+      surface = Surfaces()[label];
+    }
+    if (![surface.lease isEqualToString:base::SysUTF8ToNSString(*duty_lease)]) {
+      return Failure(request, "surface_owned");
+    }
+    if (assist) {
+      [surface placeAssist:*body];
+      [surface acceptBrowserEvent:@"contextual-assist-display"
+                          payload:@{@"display" : @"menu"}];
+      const bool has_text = event.contains("context_text");
+      [surface acceptBrowserEvent:@"contextual-assist-target"
+                          payload:JSONValue(base::Value(std::move(event)))];
+      std::string source = Text(*body, "source");
+      return {Message::Kind::kResult,
+              request.id,
+              {},
+              base::DictValue()
+                  .Set("ok", true)
+                  .Set("source", source.empty() ? "host_gateway" : source)
+                  .Set("state", state)
+                  .Set("has_context_text", has_text)};
+    }
+    if (draw) {
+      if (![surface drawBatch:*draw]) {
+        return Failure(request, "invalid_draw_batch");
+      }
+    } else {
+      if (state == "working") {
+        surface.browserPresented = YES;
+        [surface show];
+      }
+      [surface acceptBrowserEvent:@"tutor-overlay-status"
+                          payload:JSONValue(base::Value(std::move(event)))];
+    }
+    return {Message::Kind::kResult,
+            request.id,
+            {},
+            base::DictValue().Set("ok", true)};
+  }
+  const std::string* label = params.FindString("label");
+  const std::string* lease_id = params.FindString("lease");
+  if (!label || !lease_id || !ValidLease(*lease_id)) {
+    return Failure(request, "invalid_surface");
+  }
+  NSString* window_label = base::SysUTF8ToNSString(*label);
+  NSString* lease = base::SysUTF8ToNSString(*lease_id);
+  const SurfaceSpec* spec = nullptr;
+  for (const auto& candidate : kSurfaces) {
+    if ([candidate.label isEqualToString:window_label]) {
+      spec = &candidate;
+      break;
+    }
+  }
+  if (!spec) {
+    return Failure(request, "invalid_surface");
+  }
+
+  MagicanDesktopSurface* surface = Surfaces()[window_label];
+  if (request.name == "surface.acquire") {
+    const std::string* owner = params.FindString("owner");
+    if ((spec->kind == Kind::kDraw &&
+         (!owner || (*owner != "stage" && *owner != "tutor"))) ||
+        (spec->kind != Kind::kDraw && params.contains("owner"))) {
+      return Failure(request, "invalid_surface_owner");
+    }
+    if (surface) {
+      return Failure(request, "surface_owned");
+    }
+    if (spec->kind == Kind::kAttention && !AdmitAttention(params)) {
+      return Failure(request, "attention_origin_refused");
+    }
+    double display = params.FindDouble("display").value_or(0);
+    if (display < 0 || display > UINT32_MAX || std::trunc(display) != display ||
+        (params.contains("display") && !params.FindDouble("display"))) {
+      return Failure(request, "invalid_display");
+    }
+    NSScreen* screen = FindScreen(
+        static_cast<CGDirectDisplayID>(display),
+        spec->kind == Kind::kDraw || spec->kind == Kind::kNotify ||
+            spec->kind == Kind::kOrb || spec->kind == Kind::kAttention);
+    if (!screen) {
+      return Failure(request, "display_unavailable");
+    }
+    if (!HasSurfaceAssets(spec->kind == Kind::kOrb)) {
+      return Failure(request, "surface_assets_missing");
+    }
+    surface = [[MagicanDesktopSurface alloc] initWithSpec:*spec
+                                                   screen:screen
+                                                    lease:lease
+                                                emitState:emit_state];
+    if (!surface) {
+      return Failure(request, "surface_unavailable");
+    }
+    if (!Surfaces()) {
+      Surfaces() = [[NSMutableDictionary alloc] init];
+    }
+    Surfaces()[window_label] = surface;
+    [surface setEventEmitter:emit_event];
+    if (const auto dock = params.FindDouble("dock_y");
+        spec->kind == Kind::kOrb && dock) {
+      [surface setOrbDock:*dock];
+    }
+    surface.captureEnabled =
+        spec->kind == Kind::kHud && params.FindBool("capture").value_or(false);
+    if (owner) {
+      surface.drawOwner = base::SysUTF8ToNSString(*owner);
+    }
+    if (!params.FindBool("hidden").value_or(false)) {
+      surface.browserPresented = YES;
+      [surface show];
+    }
+  } else if (!surface || ![surface.lease isEqualToString:lease]) {
+    return Failure(request, "surface_lease_refused");
+  } else if (request.name == "surface.release") {
+    [surface dispose];
+    [Surfaces() removeObjectForKey:window_label];
+    return {Message::Kind::kResult, request.id, {}, {}};
+  } else if (request.name == "surface.hide") {
+    surface.browserPresented = NO;
+    [surface hide];
+  } else if (request.name == "surface.present") {
+    if ([surface.state isEqualToString:@"failed"]) {
+      return Failure(request, "surface_unavailable");
+    }
+    surface.browserPresented = YES;
+    [surface show];
+    if (spec->kind == Kind::kPicker) {
+      [surface restartPicker];
+    }
+  } else if (request.name == "surface.blackboard") {
+    auto enabled = params.FindBool("enabled");
+    if (![surface.drawOwner isEqualToString:@"tutor"] || !enabled ||
+        (*enabled && ![surface.state isEqualToString:@"visible"])) {
+      return Failure(request, "invalid_blackboard");
+    }
+    [surface setBlackboard:*enabled];
+  } else if (request.name == "surface.orb.transition") {
+    const auto* action = params.FindDict("transition");
+    if (spec->kind != Kind::kOrb || !action ||
+        ![surface applyOrbAction:*action]) {
+      return Failure(request, "orb_transition_unavailable");
+    }
+  } else if (request.name == "surface.event") {
+    const std::string* event = params.FindString("event");
+    const base::Value* payload = params.Find("payload");
+    if (!event || !payload ||
+        ![surface acceptBrowserEvent:base::SysUTF8ToNSString(*event)
+                             payload:JSONValue(*payload)]) {
+      return Failure(request, "invalid_surface_event");
+    }
+  } else if (request.name != "surface.status") {
+    return Failure(request, "unsupported_method");
+  }
+  return {Message::Kind::kResult, request.id, {}, [surface status]};
+}
+
+void SetSurfaceBrowserPid(pid_t pid) {
+  CHECK(NSThread.isMainThread);
+  g_browser_pid = pid;
+}
+
+void CloseSurfaces() {
+  CHECK(NSThread.isMainThread);
+  for (MagicanDesktopSurface* surface in Surfaces().allValues) {
+    [surface dispose];
+  }
+  Surfaces() = nil;
+}
+
+}  // namespace magican::helpers

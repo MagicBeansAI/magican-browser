@@ -1,0 +1,36 @@
+// Copyright 2026 The Chromium Authors
+// Use of this source code is governed by a BSD-style license that can be
+// found in the LICENSE file.
+
+#ifndef CHROME_BROWSER_MAGICAN_MENUS_VISIBLE_TAB_CAPTURE_H_
+#define CHROME_BROWSER_MAGICAN_MENUS_VISIBLE_TAB_CAPTURE_H_
+
+#include <string>
+
+#include "base/functional/callback.h"
+#include "base/types/expected.h"
+
+namespace content {
+class WebContents;
+}  // namespace content
+
+namespace magican::menus {
+
+// The PNG as base64, or why there is none.
+using VisibleTabCaptureCallback =
+    base::OnceCallback<void(base::expected<std::string, std::string>)>;
+
+// What chrome.tabs.captureVisibleTab(windowId, {format: 'png'}) did for the
+// extension (contextual_assist_background.js:166-168), done natively as
+// tabs_api.cc and web_contents_capture_client.cc:32-97 do it: refused when
+// screenshots are disabled by policy, then CopyFromSurface of the whole
+// visible surface at device scale, PNG without alpha. Plain
+// CopyFromSurface, not CopyFromSurfaceSecure: the image leaves the browser
+// (to Magician and on to a model), so it must stay subject to capture
+// prevention. Encodes off the UI thread; answers on the calling sequence.
+void CaptureVisibleTabPng(content::WebContents* contents,
+                          VisibleTabCaptureCallback callback);
+
+}  // namespace magican::menus
+
+#endif  // CHROME_BROWSER_MAGICAN_MENUS_VISIBLE_TAB_CAPTURE_H_

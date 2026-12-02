@@ -28,6 +28,7 @@ namespace streaming_client {
 namespace {
 
 constexpr size_t kMaxIncomingMessageSize = 1 << 20;
+constexpr size_t kMaxQueuedJsonBytes = 16 << 20;
 
 }  // namespace
 
@@ -42,11 +43,13 @@ StreamingWebSocketClient::StreamingWebSocketClient(
     const GURL& service_url,
     network::NetworkContextGetter network_context_getter,
     net::NetworkTrafficAnnotationTag traffic_annotation,
-    Delegate* delegate)
+    Delegate* delegate,
+    WireFormat format)
     : service_url_(service_url),
       network_context_getter_(std::move(network_context_getter)),
       traffic_annotation_(traffic_annotation),
       delegate_(delegate),
+      format_(format),
       readable_watcher_(FROM_HERE, mojo::SimpleWatcher::ArmingPolicy::MANUAL),
       writable_watcher_(FROM_HERE, mojo::SimpleWatcher::ArmingPolicy::MANUAL) {}
 
@@ -59,6 +62,14 @@ void StreamingWebSocketClient::Send(std::vector<uint8_t> request) {
       request.size() > std::numeric_limits<uint32_t>::max()) {
     OnError("");
     return;
+  }
+  if (format_ == WireFormat::kJson) {
+    if (request.empty() ||
+        request.size() > kMaxQueuedJsonBytes - queued_json_bytes_) {
+      OnError("WebSocket send queue is full.");
+      return;
+    }
+    queued_json_bytes_ += request.size();
   }
 
   // Always queue: a previous message may still be partially written, in which
@@ -114,14 +125,17 @@ void StreamingWebSocketClient::Connect() {
 
   std::vector<network::mojom::HttpHeaderPtr> additional_headers =
       delegate_->GetAdditionalHeaders();
-  additional_headers.push_back(network::mojom::HttpHeader::New(
-      "X-WebChannel-Content-Type", "application/x-protobuf"));
+  if (format_ == WireFormat::kProtobuf) {
+    additional_headers.push_back(network::mojom::HttpHeader::New(
+        "X-WebChannel-Content-Type", "application/x-protobuf"));
+  }
 
   // When using a manual URL we usually need to send cookies for auth (to hit
   // internal servers).
   const uint32_t options =
-      base::CommandLine::ForCurrentProcess()->HasSwitch(
-          "optimization-guide-service-model-execution-url")
+      format_ == WireFormat::kProtobuf &&
+              base::CommandLine::ForCurrentProcess()->HasSwitch(
+                  "optimization-guide-service-model-execution-url")
           ? network::mojom::kWebSocketOptionNone
           : network::mojom::kWebSocketOptionBlockAllCookies;
 
@@ -159,13 +173,10 @@ void StreamingWebSocketClient::WriteToDataPipe(
   while (!pending_write_data_.empty()) {
     const std::vector<uint8_t>& message = pending_write_data_.front();
     if (!head_message_announced_) {
-      // Use the BINARY message type because the message is a binary-encoded
-      // protobuf. The TEXT message type would be used for JSON. The network
-      // service reads exactly `message.size()` bytes from the pipe for this
-      // frame, so the remainder of the message may be written in pieces as
-      // the pipe drains.
-      websocket_->SendMessage(network::mojom::WebSocketMessageType::BINARY,
-                              message.size());
+      const auto type = format_ == WireFormat::kJson
+                            ? network::mojom::WebSocketMessageType::TEXT
+                            : network::mojom::WebSocketMessageType::BINARY;
+      websocket_->SendMessage(type, message.size());
       head_message_announced_ = true;
     }
 
@@ -190,6 +201,9 @@ void StreamingWebSocketClient::WriteToDataPipe(
       return;
     }
 
+    if (format_ == WireFormat::kJson) {
+      queued_json_bytes_ -= message.size();
+    }
     pending_write_data_.pop();
     current_write_offset_ = 0;
     head_message_announced_ = false;
@@ -270,6 +284,15 @@ void StreamingWebSocketClient::OnDataFrame(
   CHECK_EQ(state_, State::kOpen);
   CHECK_EQ(pending_read_data_index_, pending_read_data_.size());
   CHECK(!pending_read_finished_);
+  const auto expected_type = format_ == WireFormat::kJson
+                                 ? network::mojom::WebSocketMessageType::TEXT
+                                 : network::mojom::WebSocketMessageType::BINARY;
+  if (format_ == WireFormat::kJson &&
+      (type != expected_type &&
+       type != network::mojom::WebSocketMessageType::CONTINUATION)) {
+    OnError("Invalid WebSocket message type.");
+    return;
+  }
   if (data_len == 0) {
     if (finish) {
       ProcessCompletedResponse();
@@ -279,7 +302,7 @@ void StreamingWebSocketClient::OnDataFrame(
 
   const size_t old_size = pending_read_data_index_;
   const size_t new_size = old_size + data_len;
-  if ((type != network::mojom::WebSocketMessageType::BINARY &&
+  if ((type != expected_type &&
        type != network::mojom::WebSocketMessageType::CONTINUATION) ||
       data_len > std::numeric_limits<uint32_t>::max() || new_size < old_size ||
       new_size > kMaxIncomingMessageSize) {
@@ -362,6 +385,7 @@ void StreamingWebSocketClient::ClosePipe() {
   client_receiver_.reset();
   handshake_receiver_.reset();
   pending_write_data_ = {};
+  queued_json_bytes_ = 0;
   current_write_offset_ = 0;
   head_message_announced_ = false;
   pending_read_data_index_ = 0;

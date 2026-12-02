@@ -174,6 +174,11 @@ OSStatus AddRandomPasswordToKeychain(std::string* secret) {
 int32_t ReadEncryptedSecret(std::string* password, bool force_recreate) {
   password->clear();
 
+  // SecKeychainFindGenericPassword is one of the legacy calls Chromium
+  // serializes with GetSecurityFrameworkLock. This read keeps interaction
+  // off and does not show a dialog. The credential broker does not take
+  // this lock across a Settings prompt.
+  base::AutoLock lock(crypto::apple::GetSecurityFrameworkLock());
   OSStatus status;
   crypto::apple::ScopedKeychainUserInteractionAllowed user_interaction_allowed(
       FALSE, &status);
@@ -181,7 +186,6 @@ int32_t ReadEncryptedSecret(std::string* password, bool force_recreate) {
     return status;
   }
 
-  base::AutoLock lock(crypto::apple::GetSecurityFrameworkLock());
   UInt32 password_length = 0;
   void* password_data = nullptr;
   base::apple::ScopedCFTypeRef<SecKeychainItemRef> item_ref;

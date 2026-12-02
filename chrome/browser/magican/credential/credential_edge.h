@@ -1,0 +1,63 @@
+// Copyright 2026 The Chromium Authors
+// Use of this source code is governed by a BSD-style license that can be
+// found in the LICENSE file.
+
+#ifndef CHROME_BROWSER_MAGICAN_CREDENTIAL_CREDENTIAL_EDGE_H_
+#define CHROME_BROWSER_MAGICAN_CREDENTIAL_CREDENTIAL_EDGE_H_
+
+#include <optional>
+#include <string>
+#include <string_view>
+
+#include "base/functional/callback.h"
+#include "url/gurl.h"
+
+namespace magican::credential {
+
+// Concrete provider for magican::edge::EdgeCredentialReader on wt/x1-edge
+// (edge_service.h). This target does not include that header and does not
+// call RegisterEdgeBrowserPlatform. X1 owns registration and configuration
+// watching; both need a Profile. Background reads do not prompt. An explicit
+// retry or a confirmed mutation may.
+class EdgeCredentialProvider {
+ public:
+  using Callback = base::OnceCallback<void(std::optional<std::string>)>;
+  using MutationCallback = base::OnceCallback<void(bool)>;
+
+  virtual ~EdgeCredentialProvider() = default;
+  virtual void ReadAuthorizedEdgeProfile(GURL origin, Callback reply) = 0;
+  virtual void RetryEdgeProfileAuthorization(GURL origin, Callback reply) = 0;
+  virtual void StoreEdgeProfile(GURL origin,
+                                std::string profile_json,
+                                MutationCallback reply) = 0;
+  virtual void ReadAuthorizedEngineBearer(GURL origin, Callback reply) = 0;
+  virtual void DeleteEdgeProfile(GURL origin,
+                                 std::string device_id,
+                                 MutationCallback reply) = 0;
+};
+
+// The stored JSON when it is a schema-1 Edge profile for `origin`.
+// nullopt when the item is corrupt, oversized, or for another origin.
+// A single field is not returned on its own.
+std::optional<std::string> AcceptedEdgeProfile(const GURL& origin,
+                                               std::string_view encoded);
+
+// device_id from an accepted profile. nullopt when the profile is not
+// accepted for `origin`.
+std::optional<std::string> EdgeProfileDeviceId(const GURL& origin,
+                                               std::string_view encoded);
+
+// The two optional Cloudflare access headers from an already-authorized
+// profile. An absent profile or an origin mismatch returns nullopt. An
+// unprotected origin with an enrolled profile yields empty fields.
+struct EdgeOuterAccess {
+  std::string client_id;
+  std::string client_secret;
+};
+std::optional<EdgeOuterAccess> DecodeEdgeOuterAccess(const GURL& origin,
+                                                     std::string_view encoded);
+std::optional<EdgeOuterAccess> ReadEdgeOuterAccess(const GURL& origin);
+
+}  // namespace magican::credential
+
+#endif  // CHROME_BROWSER_MAGICAN_CREDENTIAL_CREDENTIAL_EDGE_H_

@@ -1,0 +1,152 @@
+// Copyright 2026 The Chromium Authors
+// Use of this source code is governed by a BSD-style license that can be
+// found in the LICENSE file.
+
+#include "chrome/browser/magican/settings_ui/settings_ui.h"
+
+#include <memory>
+#include <string>
+#include <string_view>
+#include <utility>
+
+#include "base/containers/span.h"
+#include "base/functional/bind.h"
+#include "base/memory/ref_counted_memory.h"
+#include "base/memory/weak_ptr.h"
+#include "base/values.h"
+#include "chrome/browser/magican/settings_ui/settings_ui_service.h"
+#include "chrome/browser/profiles/profile.h"
+#include "chrome/grit/browser_resources.h"
+#include "content/public/browser/render_frame_host.h"
+#include "content/public/browser/web_contents.h"
+#include "content/public/browser/web_ui.h"
+#include "content/public/browser/web_ui_data_source.h"
+#include "content/public/browser/web_ui_message_handler.h"
+#include "content/public/common/url_constants.h"
+#include "services/network/public/mojom/content_security_policy.mojom.h"
+#include "url/gurl.h"
+
+#if defined(MAGICAN_WITH_THIS_MAC_SETTINGS)
+#include "chrome/browser/magican/settings_ui/this_mac_bundle.h"
+#endif
+
+namespace magican::settings_ui {
+namespace {
+
+#if defined(MAGICAN_WITH_THIS_MAC_SETTINGS)
+base::span<const uint8_t> ThisMacResource(std::string_view path) {
+  if (path.empty() || path.starts_with('#')) {
+    return kThisMacHtml;
+  }
+  if (path == "this-mac.js") {
+    return kThisMacJs;
+  }
+  if (path == "this-mac.css") {
+    return kThisMacCss;
+  }
+  return {};
+}
+#endif
+
+class SettingsMessageHandler final : public content::WebUIMessageHandler {
+ public:
+  void RegisterMessages() override {
+    web_ui()->RegisterMessageCallback(
+        kSettingsInvokeMessage,
+        base::BindRepeating(&SettingsMessageHandler::Invoke,
+                            base::Unretained(this)));
+  }
+
+  void OnJavascriptDisallowed() override { weak_factory_.InvalidateWeakPtrs(); }
+
+ private:
+  content::RenderFrameHost* AdmittedFrame() {
+    auto* frame = web_ui()->GetRenderFrameHost();
+    if (!frame || !IsActiveRegularPrimaryFrame(*frame) ||
+        !IsLocalSettingsUrl(frame->GetLastCommittedURL()) ||
+        frame->GetWebUI() != web_ui()) {
+      return nullptr;
+    }
+    return frame;
+  }
+
+  void Invoke(const base::ListValue& values) {
+    auto* frame = AdmittedFrame();
+    if (!frame || values.empty() || !values[0].is_string() ||
+        values[0].GetString().size() > 128) {
+      return;
+    }
+    AllowJavascript();
+    auto callback_id = values[0].Clone();
+    if (values.size() != 3 || !values[1].is_string() ||
+        values[1].GetString().size() > 64 || !values[2].is_dict()) {
+      const auto result = SettingsUiError("Invalid Magican Settings arguments");
+      ResolveJavascriptCallback(callback_id, result);
+      return;
+    }
+    RunSettingsUiCommand(
+        *frame, values[1].GetString(), values[2].GetDict().Clone(),
+        base::BindOnce(&SettingsMessageHandler::Reply,
+                       weak_factory_.GetWeakPtr(), std::move(callback_id)));
+  }
+
+  void Reply(base::Value callback_id, base::DictValue result) {
+    if (IsJavascriptAllowed() && AdmittedFrame()) {
+      ResolveJavascriptCallback(callback_id, result);
+    }
+  }
+
+  base::WeakPtrFactory<SettingsMessageHandler> weak_factory_{this};
+};
+
+}  // namespace
+
+SettingsUI::SettingsUI(content::WebUI* web_ui) : WebUIController(web_ui) {
+  auto* source = content::WebUIDataSource::CreateAndAdd(
+      web_ui->GetWebContents()->GetBrowserContext(), kSettingsHost);
+  source->AddResourcePath("host_bridge.js",
+                          IDR_MAGICAN_SETTINGS_HOST_BRIDGE_JS);
+  source->AddResourcePath("settings.js", IDR_MAGICAN_SETTINGS_JS);
+  source->SetDefaultResource(IDR_MAGICAN_SETTINGS_HTML);
+#if defined(MAGICAN_WITH_THIS_MAC_SETTINGS)
+  source->SetRequestFilter(
+      base::BindRepeating([](const std::string& path) {
+        return !ThisMacResource(path).empty();
+      }),
+      base::BindRepeating([](const std::string& path,
+                             content::WebUIDataSource::GotDataCallback reply) {
+        std::move(reply).Run(base::MakeRefCounted<base::RefCountedStaticMemory>(
+            ThisMacResource(path)));
+      }));
+#endif
+  // The bundled This Mac Svelte templates use innerHTML, as Setup does.
+  // Only the registered bundled scripts and Chromium modules can execute.
+  source->DisableTrustedTypesCSP();
+  using Directive = network::mojom::CSPDirectiveName;
+  source->OverrideContentSecurityPolicy(
+      Directive::ScriptSrc, "script-src 'self' chrome://resources;");
+  source->OverrideContentSecurityPolicy(Directive::StyleSrc,
+                                        "style-src 'self' 'unsafe-inline';");
+  source->OverrideContentSecurityPolicy(Directive::FontSrc,
+                                        "font-src 'self';");
+  source->OverrideContentSecurityPolicy(Directive::ImgSrc,
+                                        "img-src 'self' data:;");
+  source->OverrideContentSecurityPolicy(Directive::ConnectSrc,
+                                        "connect-src 'none';");
+  source->OverrideContentSecurityPolicy(Directive::FrameSrc,
+                                        "frame-src 'none';");
+  web_ui->AddMessageHandler(std::make_unique<SettingsMessageHandler>());
+}
+
+SettingsUI::~SettingsUI() = default;
+
+SettingsUIConfig::SettingsUIConfig()
+    : DefaultWebUIConfig(content::kChromeUIScheme, kSettingsHost) {}
+
+bool SettingsUIConfig::IsWebUIEnabled(
+    content::BrowserContext* browser_context) {
+  auto* profile = Profile::FromBrowserContext(browser_context);
+  return profile && profile->IsRegularProfile() && !profile->IsOffTheRecord();
+}
+
+}  // namespace magican::settings_ui

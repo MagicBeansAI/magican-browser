@@ -30,6 +30,7 @@ grit("resources") {
     "//components/security_interstitials/core/common/resources/interstitial_common.css",
     "//components/security_interstitials/core/common/resources/interstitial_core.css",
     "//ui/webui/resources/images/extension.svg",
+    "resources/magican/automation_overlay.js",
     "resources/plugins/blocked_plugin.html",
     "resources/plugins/disabled_plugin.html",
     "resources/plugins/pdf_plugin.html",
@@ -258,6 +259,13 @@ static_library("renderer") {
     ]
   }
 
+  if (is_mac) {
+    sources += [
+      "magican_settings_bindings.cc",
+      "magican_settings_bindings.h",
+    ]
+  }
+
   if (enable_plugins) {
     sources += [
       "plugins/chrome_plugin_placeholder.cc",
@@ -428,6 +436,14 @@ static_library("renderer") {
       "indigo/indigo_agent.h",
       "indigo/onboarding_agent.cc",
       "indigo/onboarding_agent.h",
+      "magican/automation_overlay_agent.cc",
+      "magican/automation_overlay_agent.h",
+      "magican/page_signals_agent.cc",
+      "magican/page_signals_agent.h",
+    ]
+    deps += [
+      "//ui/base",
+      "//url",
     ]
   }
 

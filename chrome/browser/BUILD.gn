@@ -1661,6 +1661,28 @@ source_set("core") {
     ]
   }
 
+  # Magican restricted automation client (unix socket; desktop POSIX only)
+  # and the settings-document socket. Settings is not gated on the automation
+  # switch; chrome_browser_main.cc starts it on macOS only.
+  if (is_mac || is_linux) {
+    deps += [
+      "//chrome/browser/magican/automation",
+      "//chrome/browser/magican/settings",
+    ]
+  }
+  if (is_mac) {
+    deps += [ "//chrome/browser/magican/edge" ]
+  }
+
+  # Credential socket is macOS only. It is not the :3017 host gateway.
+  if (is_mac) {
+    deps += [
+      "//chrome/browser/magican/credential",
+      "//chrome/browser/magican/host",
+      "//chrome/browser/magican/settings_ui",
+    ]
+  }
+
   if (!is_android || is_desktop_android) {
     deps += [
       "//chrome/browser/ui/webui/ai_overlay_dialog",
@@ -1825,10 +1847,13 @@ source_set("core") {
       ":global_keyboard_shortcuts_mac",
       ":shutdown_watchdog_mac",
       "//chrome/app_shim",
+      "//chrome/browser/magican/setup",
       "//chrome/browser/apps/app_shim",
       "//chrome/browser/enterprise/connectors/device_trust/key_management/core/mac",
       "//chrome/browser/mac",
       "//chrome/browser/mac:impl",
+      "//chrome/browser/magican/helpers:supervisor",
+      "//chrome/browser/magican/shell",
       "//chrome/browser/renderer_host:delegate",
       "//chrome/browser/renderer_host:delegate_impl",
       "//chrome/browser/renderer_host:history_swiper",
@@ -5342,6 +5367,7 @@ if (!is_android) {
         "app_controller_mac_browsertest.mm",
         "app_controller_mac_google_chrome_scheme_browsertest.mm",
         "chrome_browser_application_mac_browsertest.mm",
+        "magican_settings_browsertest.cc",
         "shell_integration_mac_browsertest.mm",
       ]
       deps += [
@@ -5349,6 +5375,7 @@ if (!is_android) {
         ":chrome_browser_application_mac",
         "//chrome/browser/apps/platform_apps:browser_test_support",
         "//chrome/browser/bookmarks:test_support",
+        "//chrome/browser/magican/edge",
         "//chrome/browser/prefs",
         "//chrome/browser/shortcuts",
         "//chrome/browser/ui/startup",

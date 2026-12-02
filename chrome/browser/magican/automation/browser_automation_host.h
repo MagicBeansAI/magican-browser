@@ -1,0 +1,230 @@
+// Copyright 2026 The Chromium Authors
+// Use of this source code is governed by a BSD-style license that can be
+// found in the LICENSE file.
+
+#ifndef CHROME_BROWSER_MAGICAN_AUTOMATION_BROWSER_AUTOMATION_HOST_H_
+#define CHROME_BROWSER_MAGICAN_AUTOMATION_BROWSER_AUTOMATION_HOST_H_
+
+#include <map>
+#include <memory>
+#include <optional>
+#include <string>
+#include <string_view>
+#include <vector>
+
+#include "base/callback_list.h"
+#include "base/files/file_path.h"
+#include "base/memory/raw_ptr.h"
+#include "base/memory/weak_ptr.h"
+#include "base/scoped_observation.h"
+#include "base/timer/timer.h"
+#include "chrome/browser/magican/automation/automation_session.h"
+#include "chrome/browser/magican/automation/lane_registry.h"
+#include "chrome/browser/magican/automation/rendering_probe.h"
+#include "chrome/browser/magican/menus/menus_bridge.h"
+#include "chrome/browser/profiles/profile.h"
+#include "chrome/browser/profiles/profile_observer.h"
+#include "components/sessions/core/session_id.h"
+#include "components/tab_groups/tab_group_id.h"
+
+class BrowserWindowInterface;
+class GURL;
+
+namespace content {
+class WebContents;
+}  // namespace content
+
+namespace tabs {
+class TabInterface;
+}  // namespace tabs
+
+namespace magican::automation {
+
+// AutomationHost backed by the real browser: tabs come from the DevTools
+// agent hosts of regular-profile tabs, new tabs open through Navigate(), and
+// owned tabs are watched for popups (O3) and destruction (O7). UI thread.
+class BrowserAutomationHost : public AutomationHost,
+                              public ProfileObserver,
+                              public LaneStatusObserver,
+                              public magican::menus::AutomationLink {
+ public:
+  BrowserAutomationHost();
+  BrowserAutomationHost(const BrowserAutomationHost&) = delete;
+  BrowserAutomationHost& operator=(const BrowserAutomationHost&) = delete;
+  ~BrowserAutomationHost() override;
+
+  // AutomationHost:
+  LaneRegistry& registry() override;
+  std::string BrowserProduct() override;
+  std::vector<TabTarget> ListTabs() override;
+  std::optional<TabTarget> FindTarget(std::string_view target_id) override;
+  std::optional<TabTarget> CreateTab(const std::string& lane,
+                                     const std::string& url,
+                                     bool background) override;
+  void ReleaseLaneSurface(const std::string& lane,
+                          const std::vector<TabKey>& tabs) override;
+  base::expected<TabTarget, BindRefusal> BindTab(
+      const std::string& lane,
+      int tab_id,
+      std::string_view bind_ticket) override;
+  void SetLanePresentation(const std::string& lane,
+                           const LanePresentation& presentation) override;
+  void EndLanePresentation(const std::string& lane) override;
+  bool CloseTab(TabKey tab) override;
+  std::unique_ptr<TabChannel> Attach(const TabTarget& target,
+                                     TabChannelClient* client) override;
+  bool ContextualAssistAvailable() override;
+  void ProbeContextualAssist(ControlReply reply) override;
+  void CaptureContextualAssistTab(std::optional<int> tab_id,
+                                  ControlReply reply) override;
+  bool SetWhatsAppRing(std::string_view phase,
+                       std::string_view call_id,
+                       std::string_view reason) override;
+  void OnControlSessionOpened(AutomationSession* session) override;
+  void OnControlSessionClosed(AutomationSession* session) override;
+
+  // magican::menus::AutomationLink:
+  bool SendControlEvent(std::string_view method,
+                        const base::DictValue& params) override;
+  Profile* GetAutomationProfile() override;
+
+  // ProfileObserver:
+  void OnProfileWillBeDestroyed(Profile* profile) override;
+
+  // Contract v1 §5.2, §9.3: X2's overlay asks for a control action after it
+  // checked the click. `action` is stop, cancel, resume, done or
+  // keep_trying. Sends Magican.executionControlRequested, with a fresh v4
+  // requestId, to every control connection that said hello. Returns true
+  // only when at least one connection queued it for writing; false when
+  // none did (none open, closing, or its outbound queue full), the lane has
+  // no current status, `execution_id` is not its current run, or `action`
+  // is not one of those. Clearing a pending button (on the
+  // lane's next status, or after 10 s) is the caller's. UI thread.
+  bool RequestExecutionControl(std::string_view lane,
+                               std::string_view execution_id,
+                               std::string_view action);
+  // Whether a Magician control connection is open (else the overlay shows
+  // its controls disabled).
+  bool HasControlConnection() const { return !control_sessions_.empty(); }
+
+  // UI thread. Notified on the first control session open and the last close.
+  base::CallbackListSubscription AddControlConnectionObserver(
+      base::RepeatingCallback<void(bool)> callback);
+
+  // LaneStatusObserver: the group title's ⏸/✓ mark follows the run.
+  void OnLaneStatusChanged(const LaneStatus& status) override;
+  void OnLaneStatusCleared(const std::string& lane) override;
+
+ private:
+  class TabWatcher;
+  class PendingPopupWatcher;
+
+  // Where a lane's tabs open (contract v1 §4.1, automation_surface.js:1-17):
+  // a window, and the lane's tab group in it when it has one. Made by the
+  // lane's first new tab, forgotten by closeLane, and made again if its
+  // window or group went away.
+  struct LaneSurface {
+    SessionID window = SessionID::InvalidValue();
+    std::optional<tab_groups::TabGroupId> group;
+    // `in_window`: the group sits in the owner's own window.
+    bool in_owner_window = false;
+  };
+
+  // The lane's surface window if it is still open; forgets a surface whose
+  // window closed or whose group the user removed.
+  BrowserWindowInterface* LiveSurfaceWindow(const std::string& lane);
+  // Opens `url` in a new surface for `lane` and records it.
+  content::WebContents* OpenInNewSurface(const std::string& lane,
+                                         Profile* profile,
+                                         const GURL& url);
+  // Puts `contents`' tab in a new group for `lane`, named and coloured.
+  std::optional<tab_groups::TabGroupId> GroupNewTab(
+      const std::string& lane,
+      content::WebContents* contents);
+  // A popup the lane claimed joins the lane's group when it opened in the
+  // surface window (tabs.js:17-43).
+  void JoinLaneGroup(const std::string& lane, tabs::TabInterface* tab);
+  // The tab the owner had active in `opener`'s window, unless it is a task
+  // tab.
+  std::optional<TabKey> OwnerActiveTab(TabKey opener);
+  // A task popup that opened in front of the owner's tab in their window
+  // gives the owner their tab back (automation_surface.js:285-295).
+  void ReturnOwnerTab(const std::string& lane,
+                      tabs::TabInterface* popup,
+                      std::optional<TabKey> owner_tab);
+  // Renames the lane's group from its label and pushed status.
+  void RetitleGroup(const std::string& lane);
+  // The group label Magician gave the lane, or the Chat/Task default.
+  std::string LabelOf(const std::string& lane) const;
+
+  // A 1280x800 normal window of the profile, not shown yet.
+  BrowserWindowInterface* CreateOwnWindow(Profile* profile);
+  // An attachment to `tab` went away.
+  void OnDetached(TabKey tab);
+  // The background-rendering check (rendering_probe.h) of an `in_window`
+  // lane, on one of its attached tabs; a lane that fails moves to a window of
+  // its own (automation_surface.js:212-248).
+  void ProbeLane(const std::string& lane);
+  void OnProbed(const std::string& lane,
+                tab_groups::TabGroupId group,
+                TabKey tab,
+                RenderingProbeResult result);
+  // `key` is in `group` in `window`, with a client attached.
+  bool IsProbeable(TabKey key,
+                   BrowserWindowInterface* window,
+                   tab_groups::TabGroupId group);
+  void RecheckInWindowLanes();
+  void MoveLaneToOwnWindow(const std::string& lane);
+
+  // The one profile automation works in: the original profile of the
+  // startup (last used) profile, chosen once when the host is created, or on
+  // first use if none was loaded then. It is pinned by path, so when macOS
+  // unloads it on last-window close and the user reopens it, the reloaded
+  // profile is the automation profile again; no other profile ever is. The
+  // extension lived in a single profile (debugger_api.cc:181-192); tabs of
+  // every other profile are invisible. Null while the profile is unloaded.
+  Profile* AutomationProfile();
+  // `contents`' tab if it is a regular tab of the automation profile.
+  tabs::TabInterface* AutomatableTab(content::WebContents* contents);
+
+  // The target for `contents` if the restricted client may see it.
+  std::optional<TabTarget> TargetFor(content::WebContents* contents);
+  void Watch(TabKey tab, content::WebContents* contents);
+  void OnPopupOpened(TabKey opener, content::WebContents* popup);
+  // Claims a popup that was opened before it had a tab, once it has one.
+  void TryClaimPendingPopup(content::WebContents* popup);
+  void ForgetPendingPopup(content::WebContents* popup);
+  std::vector<std::unique_ptr<PendingPopupWatcher>>::iterator FindPendingPopup(
+      content::WebContents* popup);
+  // Cookie scope B2: a frame of `tab` committed `url`; an owned tab adds its
+  // site to the lane.
+  void OnNavigationCommitted(TabKey tab, const GURL& url);
+  // Adds the sites every frame of `contents`' primary page shows now, for a
+  // tab that joins a lane after its first commits (a claimed popup, a bound
+  // tab).
+  void RecordCurrentSites(TabKey tab, content::WebContents* contents);
+  void OnContentsDestroyed(TabKey tab);
+  void CheckTabAfterContentsDestroyed(TabKey tab);
+
+  LaneRegistry registry_;
+  raw_ptr<Profile> profile_ = nullptr;
+  base::FilePath profile_path_;
+  base::ScopedObservation<Profile, ProfileObserver> profile_observation_{this};
+  std::map<TabKey, std::unique_ptr<TabWatcher>> watchers_;
+  // Popups from owned tabs not yet in a tab strip; each knows its opener.
+  std::vector<std::unique_ptr<PendingPopupWatcher>> pending_popups_;
+  std::map<std::string, LaneSurface> surfaces_;
+  // Magican.grantLane's label, surface and focus, by lane.
+  std::map<std::string, LanePresentation> presentations_;
+  // Live client attachments per tab.
+  std::map<TabKey, int> attached_;
+  base::RepeatingTimer recheck_timer_;
+  // Magician control connections that said hello, in order.
+  std::vector<raw_ptr<AutomationSession>> control_sessions_;
+  base::RepeatingCallbackList<void(bool)> control_connection_observers_;
+  base::WeakPtrFactory<BrowserAutomationHost> weak_factory_{this};
+};
+
+}  // namespace magican::automation
+
+#endif  // CHROME_BROWSER_MAGICAN_AUTOMATION_BROWSER_AUTOMATION_HOST_H_

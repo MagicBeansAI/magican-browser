@@ -1,0 +1,172 @@
+// Copyright 2026 The Chromium Authors
+// Use of this source code is governed by a BSD-style license that can be
+// found in the LICENSE file.
+
+#ifndef CHROME_BROWSER_MAGICAN_SETTINGS_SETTINGS_DOCUMENT_H_
+#define CHROME_BROWSER_MAGICAN_SETTINGS_SETTINGS_DOCUMENT_H_
+
+#include <stddef.h>
+
+#include <optional>
+#include <string>
+#include <string_view>
+#include <vector>
+
+#include "base/files/file_path.h"
+#include "base/types/expected.h"
+
+namespace magican::settings {
+
+// The on-disk toml and the JSON frame that carries it. A frame is one
+// uint32 little-endian length plus that many payload bytes, and nothing
+// after those bytes.
+inline constexpr size_t kMaxSettingsDocumentBytes = 1024 * 1024;
+inline constexpr size_t kMaxSettingsFrameBytes = 1024 * 1024;
+
+enum class DocumentError {
+  kMalformed,
+  kTooLarge,
+  kApiKeys,
+  kPresenceHelper,
+  kSpeechHelper,
+  kIo,
+};
+
+const char* DocumentErrorText(DocumentError error);
+
+// Side effects Tauri still applies. The browser reports them and does not
+// register shortcuts, gestures, or keep-awake itself.
+struct DocumentResult {
+  std::string document;
+  bool gesture = false;
+  bool mic = false;
+  bool shortcut = false;
+  bool keep_awake = false;
+};
+
+// `current` is the file today (empty when there is no file). `proposed` is
+// the caller's full document. Orb placement and `voice.voice_mode` are stored
+// as proposed: the Settings command copies the live AppState values on before
+// it dials, and orb drag and the media mirror send their own new values
+// through this same store. Freezing the on-disk bytes would drop those.
+// `[api_keys]` is kept from `current` when the caller omits it or repeats the
+// same values, and rejected when the values change. A dotted `api_keys.*`
+// key, an `[[api_keys]]` table, and a section whose name starts with
+// `api_keys.` are rejected. A preamble inline table named general, voice,
+// orb, or host_gateway is malformed: serde would load it as that table.
+// A non-empty `macos_presence_host_bin` is rejected. A non-empty
+// `macos_speech_helper_bin` must equal `installed_speech_helper` exactly;
+// an empty installed path rejects every non-empty speech path.
+base::expected<DocumentResult, DocumentError> ApplySetSettings(
+    std::string_view current,
+    std::string_view proposed,
+    const base::FilePath& installed_speech_helper);
+
+// The document a caller may see. The whole `[api_keys]` section is removed.
+base::expected<std::string, DocumentError> SettingsForCaller(
+    std::string_view on_disk);
+
+// The decoded general.runtime_root string, or empty for an absent value or
+// malformed settings. Callers validate the resulting filesystem path.
+std::string ReadRuntimeRoot(std::string_view on_disk);
+
+// Reads only the configured engine URL. Callers validate its scheme and origin.
+std::string ReadEngineBaseUrl(std::string_view on_disk);
+
+// Read the effective engine URL for trusted Settings. Missing configuration
+// uses the local daemon default. A malformed configured value is refused.
+std::optional<std::string> ReadSettingsEngineUrl(std::string_view on_disk);
+
+// Effective fields the host routes read. An empty document or missing field
+// uses the Desktop defaults. A document that cannot be loaded uses the full
+// defaults. An empty engine origin uses http://127.0.0.1:{magician_port}.
+// This omits api_keys.
+struct RouteSettings {
+  bool gateway_enabled = true;
+  std::string bind_host = "127.0.0.1";
+  int gateway_port = 3017;
+  std::string runtime_url = "http://127.0.0.1:3017";
+  std::string local_url = "http://127.0.0.1:3017";
+  std::string ui_url = "http://127.0.0.1:5173";
+  int magician_port = 3002;
+  int magicutor_port = 3003;
+  std::string engine_base_url;
+};
+
+RouteSettings ReadRouteSettings(std::string_view on_disk);
+
+struct VoiceSettings {
+  std::string engine_origin;
+  std::string thread = "desktop-general";
+  std::string realtime_profile = "voice_realtime_openai_backend";
+  std::string ptt_mode = "recording";
+  std::string orb_mode = "hands_free";
+  bool retain_audio = false;
+  bool output_muted = false;
+  bool orb_enabled = true;
+  bool armed_on_battery = true;
+  int orb_leash_minutes = 120;
+  int orb_follow_up_seconds = 8;
+
+  bool operator==(const VoiceSettings&) const = default;
+};
+
+std::optional<VoiceSettings> ReadVoiceSettings(std::string_view on_disk);
+
+std::optional<double> ReadOrbDockY(std::string_view on_disk);
+
+struct OrbSettingsPatch {
+  std::optional<bool> enabled;
+  std::optional<bool> output_muted;
+  std::optional<double> dock_y;
+  bool reset_placement = false;
+};
+
+std::optional<std::string> ApplyOrbSettingsPatch(std::string_view on_disk,
+                                                 const OrbSettingsPatch& patch);
+
+struct AssistPolicy {
+  bool enabled = true;
+  std::vector<std::string> excluded_apps;
+};
+
+std::optional<AssistPolicy> ReadAssistPolicy(std::string_view on_disk);
+
+// Matches Desktop's default when the setting is absent.
+std::optional<bool> ReadHostGatewayEnabled(std::string_view on_disk);
+
+enum class FrameStatus {
+  kOk,
+  kMalformed,
+  kTooLarge,
+  kTrailing,
+};
+
+struct SettingsFrame {
+  FrameStatus status = FrameStatus::kMalformed;
+  std::string_view payload;
+};
+
+// `bytes` is one connection's input, already read through EOF.
+SettingsFrame ParseSettingsFrame(std::string_view bytes);
+
+// Stable text for a frame that is not `kOk`. Empty for `kOk`.
+const char* FrameStatusText(FrameStatus status);
+
+// JSON in, JSON out. `write` is set only when `document` should replace the
+// file. The JSON `document` field is the caller view (no `[api_keys]`), even
+// when `document` itself still has that section for the file.
+struct SettingsResponse {
+  std::string json;
+  bool write = false;
+  std::string document;
+};
+
+SettingsResponse RespondToSettingsRequest(
+    std::string_view current_on_disk,
+    std::string_view request_json,
+    const base::FilePath& installed_speech_helper);
+
+}  // namespace magican::settings
+
+#endif  // CHROME_BROWSER_MAGICAN_SETTINGS_SETTINGS_DOCUMENT_H_

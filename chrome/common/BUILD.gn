@@ -115,8 +115,16 @@ source_set("ini_parser") {
   deps = [ "//base" ]
 }
 
+source_set("magican_ui_origin") {
+  sources = [ "magican_ui_origin.h" ]
+  public_deps = [ "//url" ]
+}
+
 group("common") {
-  public_deps = [ ":common_lib" ]
+  public_deps = [
+    ":common_lib",
+    ":magican_ui_origin",
+  ]
   if (is_win) {
     public_deps += [ "//chrome/common/win:delay_load_hooks" ]
   }
@@ -694,6 +702,10 @@ mojom("mojo_bindings") {
     "trusted_vault_encryption_keys_extension.mojom",
   ]
 
+  if (is_mac) {
+    sources += [ "magican_settings.mojom" ]
+  }
+
   deps = [
     "//components/lens:lens_mojo",
     "//ui/events/mojom",
@@ -765,6 +777,8 @@ mojom("mojo_bindings") {
   if (!is_android) {
     sources += [
       "indigo/indigo.mojom",
+      "magican/automation_overlay.mojom",
+      "magican/page_signals.mojom",
       "password_manager/remote_actor_credential_sharing.mojom",
     ]
   }

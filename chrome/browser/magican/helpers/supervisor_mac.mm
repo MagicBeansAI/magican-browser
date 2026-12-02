@@ -1,0 +1,816 @@
+// Copyright 2026 The Chromium Authors
+// Use of this source code is governed by a BSD-style license that can be
+// found in the LICENSE file.
+
+#include "chrome/browser/magican/helpers/supervisor.h"
+
+#import <AppKit/AppKit.h>
+#include <dispatch/dispatch.h>
+#include <fcntl.h>
+#include <stdint.h>
+#include <sys/socket.h>
+#include <unistd.h>
+
+#include <algorithm>
+#include <array>
+#include <atomic>
+#include <limits>
+#include <memory>
+#include <optional>
+#include <string>
+#include <utility>
+
+#include "base/apple/bundle_locations.h"
+#include "base/apple/foundation_util.h"
+#include "base/base64.h"
+#include "base/command_line.h"
+#include "base/files/file_path.h"
+#include "base/files/file_util.h"
+#include "base/files/scoped_file.h"
+#include "base/functional/bind.h"
+#include "base/functional/callback_helpers.h"
+#include "base/json/json_writer.h"
+#include "base/logging.h"
+#include "base/memory/ref_counted.h"
+#include "base/memory/weak_ptr.h"
+#include "base/posix/eintr_wrapper.h"
+#include "base/process/process.h"
+#include "base/strings/strcat.h"
+#include "base/strings/string_number_conversions.h"
+#include "base/strings/sys_string_conversions.h"
+#include "base/synchronization/lock.h"
+#include "base/synchronization/waitable_event.h"
+#include "base/task/bind_post_task.h"
+#include "base/task/thread_pool.h"
+#include "base/threading/platform_thread.h"
+#include "base/threading/scoped_blocking_call.h"
+#include "base/time/time.h"
+#include "base/timer/timer.h"
+#include "base/uuid.h"
+#include "chrome/browser/magican/helpers/capture_upload.h"
+#include "chrome/browser/magican/helpers/checkpoint_capture_stage.h"
+#include "chrome/browser/magican/helpers/desktop_duties.h"
+#include "chrome/browser/magican/helpers/helper_permissions.h"
+#include "chrome/browser/magican/helpers/host_speech_bridge.h"
+#include "chrome/browser/magican/helpers/socket.h"
+#include "chrome/browser/magican/helpers/voice_checkpoint.h"
+#include "chrome/browser/magican/helpers/voice_gesture_mac.h"
+#include "chrome/browser/magican/helpers/wire.h"
+#include "chrome/browser/magican/settings/settings_store.h"
+
+namespace magican::helpers {
+
+namespace {
+
+constexpr base::TimeDelta kLaunchTimeout = base::Seconds(10);
+constexpr base::TimeDelta kPingInterval = base::Seconds(10);
+constexpr base::TimeDelta kPingTimeout = base::Seconds(3);
+constexpr base::TimeDelta kEngineScopeInterval = base::Seconds(1);
+constexpr base::TimeDelta kStableRun = base::Seconds(30);
+constexpr base::TimeDelta kInitialBackoff = base::Seconds(1);
+constexpr base::TimeDelta kMaxBackoff = base::Seconds(30);
+
+constexpr base::TimeDelta kStopGrace = base::Milliseconds(750);
+constexpr base::TimeDelta kLaunchPoll = base::Milliseconds(100);
+
+void WaitForDeath(NSRunningApplication* app) {
+  if (!app || app.isTerminated || app.processIdentifier <= 0) {
+    return;
+  }
+  // Use Launch Services' identity-bearing object to signal. The kernel
+  // process wait works even if the browser UI run loop is shutting down.
+  base::Process process = base::Process::Open(app.processIdentifier);
+  [app forceTerminate];
+  while (!app.isTerminated &&
+         !process.WaitForExitWithTimeout(base::Seconds(1), nullptr)) {
+    base::PlatformThread::Sleep(kLaunchPoll);
+  }
+}
+
+class LaunchState : public base::RefCountedThreadSafe<LaunchState> {
+ public:
+  explicit LaunchState(base::ScopedFD owner) : owner_(std::move(owner)) {}
+
+  bool CanLaunch() {
+    base::AutoLock lock(lock_);
+    return !stopped_;
+  }
+
+  void Complete(NSRunningApplication* app) {
+    {
+      base::AutoLock lock(lock_);
+      if (!stopped_) {
+        app_ = app;
+        completed_.Signal();
+        return;
+      }
+    }
+    // The worker timed out or quit while Launch Services was still working.
+    // Keep this attempt's lock until the exact returned app has exited.
+    const auto state = base::WrapRefCounted(this);
+    dispatch_async(dispatch_get_global_queue(QOS_CLASS_UTILITY, 0), ^{
+      @autoreleasepool {
+        state->Reap(app);
+      }
+    });
+  }
+
+  NSRunningApplication* WaitForApp(int control_fd, base::TimeTicks deadline) {
+    while (!ControlClosed(control_fd)) {
+      const auto remaining = deadline - base::TimeTicks::Now();
+      if (!remaining.is_positive()) {
+        break;
+      }
+      if (completed_.TimedWait(std::min(remaining, kLaunchPoll))) {
+        base::AutoLock lock(lock_);
+        return app_;
+      }
+    }
+    return nil;
+  }
+
+  void Stop() {
+    NSRunningApplication* app = nil;
+    {
+      base::AutoLock lock(lock_);
+      stopped_ = true;
+      app = app_;
+      app_ = nil;
+    }
+    Reap(app);
+  }
+
+  int owner_fd() const { return owner_.get(); }
+
+ private:
+  friend class base::RefCountedThreadSafe<LaunchState>;
+  ~LaunchState() = default;
+
+  void Reap(NSRunningApplication* app) { WaitForDeath(app); }
+
+  const base::ScopedFD owner_;
+  base::Lock lock_;
+  NSRunningApplication* __strong app_ GUARDED_BY(lock_) = nil;
+  bool stopped_ GUARDED_BY(lock_) = false;
+  base::WaitableEvent completed_;
+};
+
+void DispatchEvent(const Message& message,
+                   VoiceCheckpoint* voice = nullptr,
+                   CaptureUpload* capture = nullptr) {
+  if (capture && message.name == "hud.capture.chunk") {
+    capture->OnChunk(message.payload);
+    return;
+  }
+  if (message.name == "desktop.shell.request") {
+    DispatchDesktopShellRequest(message.payload);
+    return;
+  }
+  if (message.name == "helper.permissions") {
+    UpdateHelperPermissions(message.payload);
+    if (voice) {
+      if (const auto* microphone = message.payload.FindString("microphone")) {
+        voice->OnMicrophoneStatus(*microphone);
+      }
+    }
+    return;
+  }
+  if (voice && message.name.starts_with("voice.")) {
+    voice->OnEvent(message);
+    return;
+  }
+  if (message.name == "surface.state") {
+    const std::string* label = message.payload.FindString("label");
+    const std::string* state = message.payload.FindString("state");
+    if (label && state && message.payload.FindString("lease")) {
+      VLOG(1) << "Magican desktop helper surface " << *label << ": " << *state;
+    }
+  }
+  // Future event names do not invalidate the authenticated session.
+}
+
+std::optional<Message> ReceiveReply(Channel& channel,
+                                    int id,
+                                    base::TimeTicks deadline,
+                                    VoiceCheckpoint* voice = nullptr,
+                                    CaptureUpload* capture = nullptr) {
+  while (base::TimeTicks::Now() < deadline) {
+    auto frame = channel.Receive(deadline);
+    if (!frame) {
+      break;
+    }
+    if (frame->kind == Message::Kind::kEvent) {
+      DispatchEvent(*frame, voice, capture);
+      continue;
+    }
+    if (frame->id == id && (frame->kind == Message::Kind::kResult ||
+                            frame->kind == Message::Kind::kError)) {
+      return frame;
+    }
+    break;
+  }
+  return std::nullopt;
+}
+
+bool EmptyResult(const std::optional<Message>& reply) {
+  return reply && reply->kind == Message::Kind::kResult &&
+         reply->payload.empty();
+}
+
+enum class EngineScopeState { kCurrent, kChecking, kRevoked };
+
+bool Supervise(Channel& channel,
+               int control_fd,
+               NSRunningApplication* app,
+               base::DictValue checkpoint_surface,
+               std::string voice_duty,
+               std::string wake_phrase,
+               scoped_refptr<GestureQueue> gestures,
+               scoped_refptr<WakeRecovery> wake_recovery,
+               bool desktop_duties) {
+  auto deadline = base::TimeTicks::Now() + kHandshakeTimeout;
+  if (!channel.Send({Message::Kind::kRequest, 1, "hello", {}}, deadline) ||
+      !EmptyResult(ReceiveReply(channel, 1, deadline))) {
+    return false;
+  }
+  auto ready = channel.Receive(deadline);
+  if (!ready || ready->kind != Message::Kind::kEvent ||
+      ready->name != "ready" || !ready->payload.empty()) {
+    return false;
+  }
+
+  VLOG(1) << "Magican desktop helper is ready";
+  const auto started = base::TimeTicks::Now();
+  int id = 2;
+  const auto* label = checkpoint_surface.FindString("label");
+  const std::string surface_label = label ? *label : std::string();
+  const auto* lease_value = checkpoint_surface.FindString("lease");
+  const std::string lease = lease_value ? *lease_value : std::string();
+  const std::string orb_lease =
+      surface_label == "magician-notch-orb" ? lease : std::string();
+  std::string notify_lease;
+  if (surface_label == "notify-overlay") {
+    notify_lease = lease;
+  } else if (desktop_duties && !orb_lease.empty()) {
+    notify_lease = base::Uuid::GenerateRandomV4().AsLowercaseString();
+  }
+  if (!orb_lease.empty()) {
+    if (const auto document = settings::ReadConfigFile(
+            settings::ConfigPathForHome(base::GetHomeDir(), "macos"))) {
+      if (const auto dock = settings::ReadOrbDockY(*document)) {
+        checkpoint_surface.Set("dock_y", *dock);
+      }
+    }
+  }
+  scoped_refptr<DesktopDutyQueue> duty_queue;
+  if (desktop_duties) {
+    deadline = base::TimeTicks::Now() + kPingTimeout;
+    const auto result =
+        channel.Send({Message::Kind::kRequest, id, "desktop.ready", {}},
+                     deadline)
+            ? ReceiveReply(channel, id, deadline)
+            : std::nullopt;
+    if (!result) {
+      return false;
+    }
+    if (result->kind == Message::Kind::kResult) {
+      duty_queue =
+          base::MakeRefCounted<DesktopDutyQueue>(orb_lease, notify_lease);
+    }
+    ++id;
+  }
+  const auto engine_scope =
+      duty_queue ? BindHelperEngineScope() : base::RepeatingCallback<bool()>();
+  using EngineScopeStatus = base::RefCountedData<std::atomic<EngineScopeState>>;
+  const auto engine_scope_status =
+      engine_scope ? base::MakeRefCounted<EngineScopeStatus>(
+                         std::in_place, EngineScopeState::kCurrent)
+                   : nullptr;
+  auto next_scope_check = base::TimeTicks::Now() + kEngineScopeInterval;
+  auto stage = duty_queue && surface_label == "overlay"
+                   ? GetScreenCaptureStager()
+                   : ScreenCaptureStager();
+  if (!stage && duty_queue && surface_label == "overlay") {
+    stage = MakeConfiguredCaptureStager();
+  }
+  const std::string capture_lease = stage ? lease : std::string();
+  if (!capture_lease.empty()) {
+    checkpoint_surface.Set("capture", true);
+  }
+  CaptureUpload capture(duty_queue, std::move(stage), capture_lease);
+  bool connected = true;
+  if (!checkpoint_surface.empty()) {
+    deadline = base::TimeTicks::Now() + kPingTimeout;
+    auto result = channel.Send({Message::Kind::kRequest, id, "surface.acquire",
+                                std::move(checkpoint_surface)},
+                               deadline)
+                      ? ReceiveReply(channel, id, deadline)
+                      : std::nullopt;
+    connected = result.has_value();
+    if (result && result->kind == Message::Kind::kError) {
+      const std::string* code = result->payload.FindString("code");
+      LOG(WARNING) << "Magican desktop checkpoint window refused: "
+                   << (code ? *code : "invalid_reply");
+    }
+    ++id;
+  }
+
+  if (connected && duty_queue && surface_label == "magician-notch-orb") {
+    deadline = base::TimeTicks::Now() + kPingTimeout;
+    auto notify = base::DictValue()
+                      .Set("label", "notify-overlay")
+                      .Set("lease", notify_lease)
+                      .Set("hidden", true);
+    const auto result = channel.Send({Message::Kind::kRequest, id,
+                                      "surface.acquire", std::move(notify)},
+                                     deadline)
+                            ? ReceiveReply(channel, id, deadline)
+                            : std::nullopt;
+    connected = result && result->kind == Message::Kind::kResult;
+    ++id;
+  }
+
+  const bool has_voice_duty = !voice_duty.empty();
+  VoiceCheckpoint voice(std::move(voice_duty), std::move(wake_phrase),
+                        std::move(gestures), orb_lease,
+                        std::move(wake_recovery));
+  const auto request_voice = base::BindRepeating(
+      [](Channel* channel, VoiceCheckpoint* voice, CaptureUpload* capture,
+         int* id, std::string method,
+         base::DictValue params) -> std::optional<Message> {
+        const int request_id = *id;
+        *id =
+            request_id == std::numeric_limits<int>::max() ? 2 : request_id + 1;
+        const auto deadline = base::TimeTicks::Now() + base::Milliseconds(750);
+        Message frame{Message::Kind::kRequest, request_id, std::move(method),
+                      std::move(params)};
+        if (!Encode(frame)) {
+          return Message{
+              Message::Kind::kError,
+              request_id,
+              {},
+              base::DictValue().Set("code", "desktop_frame_too_large")};
+        }
+        if (!channel->Send(frame, deadline)) {
+          return std::nullopt;
+        }
+        return ReceiveReply(*channel, request_id, deadline, voice, capture);
+      },
+      base::Unretained(&channel), base::Unretained(&voice),
+      base::Unretained(&capture), base::Unretained(&id));
+  const auto send_voice_event = base::BindRepeating(
+      [](Channel* channel, Message event) {
+        return channel->Send(event,
+                             base::TimeTicks::Now() + base::Milliseconds(750));
+      },
+      base::Unretained(&channel));
+  base::ScopedClosureRunner clear_permissions(
+      base::BindOnce(&ClearHelperPermissions));
+  base::ScopedClosureRunner disconnect_duties;
+  if (connected && duty_queue) {
+    PublishDesktopDutyQueue(duty_queue);
+    disconnect_duties.ReplaceClosure(base::BindOnce(
+        [](scoped_refptr<DesktopDutyQueue> queue) {
+          queue->Disconnect();
+          PublishDesktopDutyQueue(nullptr);
+        },
+        duty_queue));
+  }
+  const auto refresh_permissions = [&request_voice, &voice] {
+    auto reply = request_voice.Run("helper.permissions", {});
+    if (reply && reply->kind == Message::Kind::kResult) {
+      UpdateHelperPermissions(reply->payload);
+      if (const auto* microphone = reply->payload.FindString("microphone")) {
+        voice.OnMicrophoneStatus(*microphone);
+      }
+    }
+    return reply.has_value();
+  };
+  if (connected) {
+    connected = refresh_permissions();
+  }
+  if (connected && has_voice_duty) {
+    settings::VoiceSettings config;
+    if (const auto document = settings::ReadConfigFile(
+            settings::ConfigPathForHome(base::GetHomeDir(), "macos"))) {
+      config = settings::ReadVoiceSettings(*document).value_or(config);
+    }
+    connected = voice.Start(request_voice, config);
+  }
+  const auto speech_wake = base::MakeRefCounted<HostSpeechWake>();
+  if (speech_wake->read_fd() < 0) {
+    return false;
+  }
+  std::array<HostSpeechClient, kHostSpeechOperations.size()> speech = {
+      HostSpeechClient(HostSpeechOperation::kStatus, speech_wake),
+      HostSpeechClient(HostSpeechOperation::kTranscribe, speech_wake),
+      HostSpeechClient(HostSpeechOperation::kSynthesize, speech_wake),
+  };
+
+  auto next_ping = base::TimeTicks::Now() + kPingInterval;
+  const auto forward_duty = [&request_voice](DesktopRequest& request) {
+    if (request.method != "desktop.draw" ||
+        Encode({Message::Kind::kRequest, std::numeric_limits<int>::max(),
+                request.method, request.body.Clone()})) {
+      return request_voice.Run(std::move(request.method),
+                               std::move(request.body));
+    }
+    auto raw = base::WriteJsonWithOptions(
+        request.body, base::JSONWriter::OPTIONS_OMIT_DOUBLE_TYPE_PRESERVATION);
+    if (!raw || raw->size() > kDrawMaxRequestBytes) {
+      return std::optional<Message>(
+          Message{Message::Kind::kError,
+                  0,
+                  {},
+                  base::DictValue().Set("code", "desktop_draw_too_large")});
+    }
+    std::optional<Message> result;
+    const std::string_view bytes(*raw);
+    for (size_t offset = 0; offset < bytes.size();
+         offset += kCaptureChunkBytes) {
+      if (base::TimeTicks::Now() >= request.expires) {
+        return std::optional<Message>(
+            Message{Message::Kind::kError,
+                    0,
+                    {},
+                    base::DictValue().Set("code", "desktop_helper_timeout")});
+      }
+      const auto part = bytes.substr(offset, kCaptureChunkBytes);
+      result = request_voice.Run(
+          "desktop.draw.part",
+          base::DictValue()
+              .Set("offset", static_cast<int>(offset))
+              .Set("final", offset + part.size() == bytes.size())
+              .Set("base64", base::Base64Encode(part)));
+      if (!result || result->kind != Message::Kind::kResult) {
+        break;
+      }
+    }
+    return result;
+  };
+  while (connected && !ControlClosed(control_fd)) {
+    if (engine_scope_status) {
+      const auto state = engine_scope_status->data.load();
+      if (state == EngineScopeState::kRevoked) {
+        break;
+      }
+      if (state == EngineScopeState::kCurrent &&
+          base::TimeTicks::Now() >= next_scope_check) {
+        next_scope_check = base::TimeTicks::Now() + kEngineScopeInterval;
+        engine_scope_status->data.store(EngineScopeState::kChecking);
+        if (!base::ThreadPool::PostTask(
+                FROM_HERE, {base::MayBlock(), base::TaskPriority::USER_VISIBLE},
+                base::BindOnce(
+                    [](scoped_refptr<EngineScopeStatus> status,
+                       base::RepeatingCallback<bool()> scope) {
+                      status->data.store(scope.Run()
+                                             ? EngineScopeState::kCurrent
+                                             : EngineScopeState::kRevoked);
+                    },
+                    engine_scope_status, engine_scope))) {
+          break;
+        }
+      }
+    }
+    speech_wake->Drain();
+    if (!std::ranges::all_of(speech, [&](HostSpeechClient& slot) {
+          return slot.Poll(channel, request_voice);
+        })) {
+      break;
+    }
+    if (duty_queue) {
+      if (auto request = duty_queue->Take()) {
+        if (base::TimeTicks::Now() >= request->expires) {
+          if (request->reply) {
+            std::move(request->reply)
+                .Run({503, base::DictValue().Set("error",
+                                                 "desktop_helper_timeout")});
+          }
+        } else {
+          auto result = forward_duty(*request);
+          if (request->reply) {
+            const int status = !result                                  ? 503
+                               : result->kind == Message::Kind::kResult ? 200
+                                                                        : 400;
+            if (result && status == 400) {
+              if (const auto* code = result->payload.FindString("code")) {
+                result->payload.Set("error", std::string(*code));
+                result->payload.Remove("code");
+              }
+            }
+            std::move(request->reply)
+                .Run({status,
+                      result ? std::move(result->payload)
+                             : base::DictValue().Set(
+                                   "error", "desktop_helper_disconnected")});
+          }
+          if (!result) {
+            break;
+          }
+        }
+      }
+    }
+    if (!voice.Poll(request_voice, send_voice_event)) {
+      break;
+    }
+    if (base::TimeTicks::Now() < next_ping) {
+      auto receive_deadline = next_ping;
+      if (std::ranges::any_of(speech, &HostSpeechClient::active)) {
+        receive_deadline = std::min(
+            next_ping, base::TimeTicks::Now() + base::Milliseconds(50));
+      }
+      if (voice.active() || duty_queue) {
+        receive_deadline = std::min(
+            next_ping, base::TimeTicks::Now() + base::Milliseconds(15));
+      }
+      bool idle = false;
+      auto frame =
+          channel.Receive(receive_deadline, &idle, speech_wake->read_fd());
+      if (frame) {
+        if (frame->kind != Message::Kind::kEvent) {
+          break;
+        }
+        DispatchEvent(*frame, &voice, &capture);
+        continue;
+      }
+      if (!idle) {
+        break;
+      }
+      if (base::TimeTicks::Now() < next_ping) {
+        continue;
+      }
+    }
+    deadline = base::TimeTicks::Now() + kPingTimeout;
+    if (!channel.Send({Message::Kind::kRequest, id, "ping", {}}, deadline) ||
+        !EmptyResult(ReceiveReply(channel, id, deadline, &voice, &capture))) {
+      break;
+    }
+    id = id == std::numeric_limits<int>::max() ? 2 : id + 1;
+    if (!refresh_permissions()) {
+      break;
+    }
+    next_ping = base::TimeTicks::Now() + kPingInterval;
+  }
+
+  disconnect_duties.RunAndReset();
+  for (auto& slot : speech) {
+    slot.Disconnect();
+  }
+  if (ControlClosed(control_fd)) {
+    // A request of its own, with a fresh deadline, after the control FD has
+    // canceled the heartbeat or acquisition. Use a distinct request ID.
+    channel.DetachCancellation();
+    deadline = base::TimeTicks::Now() + kStopGrace;
+    if (channel.Send({Message::Kind::kRequest, 1, "stop", {}}, deadline)) {
+      ReceiveReply(channel, 1, deadline);
+      if (!app.isTerminated) {
+        auto remaining =
+            std::max(base::TimeDelta(), deadline - base::TimeTicks::Now());
+        base::Process::Open(app.processIdentifier)
+            .WaitForExitWithTimeout(remaining, nullptr);
+      }
+    }
+  }
+  return base::TimeTicks::Now() - started >= kStableRun;
+}
+
+bool RunAttempt(base::ScopedFD control,
+                base::DictValue checkpoint_surface,
+                std::string voice_duty,
+                std::string wake_phrase,
+                scoped_refptr<GestureQueue> gestures,
+                scoped_refptr<WakeRecovery> wake_recovery,
+                bool desktop_duties,
+                base::OnceCallback<void(scoped_refptr<LaunchState>,
+                                        base::FilePath,
+                                        base::TimeTicks)> launch) {
+  @autoreleasepool {
+    base::ScopedBlockingCall blocking(FROM_HERE,
+                                      base::BlockingType::WILL_BLOCK);
+    auto listener = CreateListener();
+    if (!listener) {
+      return false;
+    }
+    const auto state =
+        base::MakeRefCounted<LaunchState>(std::move(listener->owner_lock));
+    base::ScopedClosureRunner finish(base::BindOnce(&LaunchState::Stop, state));
+    const auto launch_deadline = base::TimeTicks::Now() + kLaunchTimeout;
+    std::move(launch).Run(state, listener->socket_path, launch_deadline);
+    NSRunningApplication* app =
+        state->WaitForApp(control.get(), launch_deadline);
+    if (!app || app.isTerminated || app.processIdentifier <= 0) {
+      return false;
+    }
+
+    const auto deadline = base::TimeTicks::Now() + kHandshakeTimeout;
+    auto peer =
+        AcceptPeer(*listener, app.processIdentifier, control.get(), deadline);
+    if (!peer.is_valid() || !ShareOwnerLock(peer.get(), state->owner_fd(),
+                                            control.get(), deadline)) {
+      return false;
+    }
+    listener->socket.reset();
+    if (!checkpoint_surface.empty()) {
+      checkpoint_surface.Set(
+          "lease", base::Uuid::GenerateRandomV4().AsLowercaseString());
+    }
+    Channel channel(std::move(peer), control.get());
+    return Supervise(channel, control.get(), app, std::move(checkpoint_surface),
+                     std::move(voice_duty), std::move(wake_phrase),
+                     std::move(gestures), std::move(wake_recovery),
+                     desktop_duties);
+  }
+}
+
+class SupervisorMac final : public Supervisor {
+ public:
+  SupervisorMac(base::FilePath bundle_path,
+                base::DictValue checkpoint_surface,
+                std::string voice_duty,
+                std::string wake_phrase,
+                bool right_option,
+                bool desktop_duties)
+      : bundle_path_(std::move(bundle_path)),
+        checkpoint_surface_(std::move(checkpoint_surface)),
+        voice_duty_(std::move(voice_duty)),
+        wake_phrase_(std::move(wake_phrase)),
+        right_option_(right_option),
+        desktop_duties_(desktop_duties) {
+    if (voice_duty_ == "ptt" || voice_duty_ == "speech" ||
+        voice_duty_ == "note") {
+      gesture_tap_ = VoiceGestureTap::Create(
+          right_option, base::BindRepeating(&GestureQueue::Push, gestures_));
+    }
+    Start();
+  }
+
+  ~SupervisorMac() override {
+    weak_factory_.InvalidateWeakPtrs();
+    retry_.Stop();
+    StopAttempt();
+  }
+
+  base::DictValue GetGestureMapping() const override {
+    const bool configured = voice_duty_ == "ptt" || voice_duty_ == "speech" ||
+                            voice_duty_ == "note";
+    auto item = base::DictValue()
+                    .Set("id", "desktop-voice-hold")
+                    .Set("label", "Push to talk")
+                    .Set("description", "Start voice capture while held.")
+                    .Set("source", "macOS event tap")
+                    .Set("active", gesture_tap_ && gesture_tap_->IsActive());
+    if (configured) {
+      item.Set("binding",
+               right_option_ ? "Hold Right Option" : "Hold Left Option");
+      if (!gesture_tap_ || !gesture_tap_->IsActive()) {
+        item.Set("note", "Check Accessibility or finish shortcut recording.");
+      }
+    }
+    return item;
+  }
+
+  void SetShortcutRecording(bool recording) override {
+    if (gesture_tap_) {
+      gesture_tap_->SetRecording(recording);
+    }
+  }
+
+ private:
+  void Start() {
+    std::array<int, 2> pair;
+    if (socketpair(AF_UNIX, SOCK_STREAM, 0, pair.data()) != 0) {
+      Retry(false);
+      return;
+    }
+    base::ScopedFD control(pair[0]);
+    base::ScopedFD worker_control(pair[1]);
+    if (fcntl(control.get(), F_SETFD, FD_CLOEXEC) != 0 ||
+        fcntl(worker_control.get(), F_SETFD, FD_CLOEXEC) != 0) {
+      Retry(false);
+      return;
+    }
+
+    control_ = std::move(control);
+    auto launch = base::BindPostTaskToCurrentDefault(base::BindOnce(
+        &SupervisorMac::Launch, weak_factory_.GetWeakPtr(), ++attempt_));
+    if (!base::ThreadPool::PostTaskAndReplyWithResult(
+            FROM_HERE,
+            {base::MayBlock(), base::WithBaseSyncPrimitives(),
+             base::TaskShutdownBehavior::BLOCK_SHUTDOWN},
+            base::BindOnce(&RunAttempt, std::move(worker_control),
+                           checkpoint_surface_.Clone(), voice_duty_,
+                           wake_phrase_, gestures_, wake_recovery_,
+                           desktop_duties_, std::move(launch)),
+            base::BindOnce(&SupervisorMac::Retry,
+                           weak_factory_.GetWeakPtr()))) {
+      StopAttempt();
+    }
+  }
+
+  void Launch(uint64_t attempt,
+              scoped_refptr<LaunchState> state,
+              base::FilePath path,
+              base::TimeTicks deadline) {
+    if (attempt_ != attempt || !control_.is_valid() ||
+        base::TimeTicks::Now() >= deadline || !state->CanLaunch()) {
+      return;
+    }
+    NSWorkspaceOpenConfiguration* configuration =
+        [NSWorkspaceOpenConfiguration configuration];
+    configuration.activates = NO;
+    configuration.addsToRecentItems = NO;
+    configuration.allowsRunningApplicationSubstitution = NO;
+    configuration.createsNewApplicationInstance = YES;
+    configuration.promptsUserIfNeeded = NO;
+    configuration.arguments = @[
+      base::SysUTF8ToNSString(
+          base::StrCat({"--", kSocketSwitch, "=", path.value()})),
+      base::SysUTF8ToNSString(base::StrCat(
+          {"--", kBrowserPidSwitch, "=", base::NumberToString(getpid())})),
+    ];
+    NSURL* expected_url = base::apple::FilePathToNSURL(bundle_path_);
+    if (!expected_url) {
+      state->Complete(nil);
+      return;
+    }
+    const base::FilePath expected_path = bundle_path_;
+    [NSWorkspace.sharedWorkspace
+        openApplicationAtURL:expected_url
+               configuration:configuration
+           completionHandler:^(NSRunningApplication* app, NSError* error) {
+             if (error) {
+               VLOG(1)
+                   << "Launch Services reported a desktop helper launch error";
+             }
+             const bool launched =
+                 app && base::apple::NSURLToFilePath(app.bundleURL)
+                                .StripTrailingSeparators() == expected_path;
+             state->Complete(launched ? app : nil);
+           }];
+  }
+
+  void StopAttempt() { control_.reset(); }
+
+  void Retry(bool stable) {
+    StopAttempt();
+    if (stable) {
+      backoff_ = kInitialBackoff;
+    }
+    retry_.Start(FROM_HERE, backoff_, this, &SupervisorMac::Start);
+    backoff_ = std::min(kMaxBackoff, backoff_ * 2);
+  }
+
+  const scoped_refptr<WakeRecovery> wake_recovery_ =
+      base::MakeRefCounted<WakeRecovery>();
+  const base::FilePath bundle_path_;
+  const base::DictValue checkpoint_surface_;
+  const std::string voice_duty_;
+  const std::string wake_phrase_;
+  const bool right_option_;
+  const bool desktop_duties_;
+  const scoped_refptr<GestureQueue> gestures_ =
+      base::MakeRefCounted<GestureQueue>();
+  std::unique_ptr<VoiceGestureTap> gesture_tap_;
+  uint64_t attempt_ = 0;
+  base::ScopedFD control_;
+  base::OneShotTimer retry_;
+  base::TimeDelta backoff_ = kInitialBackoff;
+  base::WeakPtrFactory<SupervisorMac> weak_factory_{this};
+};
+
+}  // namespace
+
+std::unique_ptr<Supervisor> Supervisor::MaybeStart() {
+  const auto& command_line = *base::CommandLine::ForCurrentProcess();
+  if (!command_line.HasSwitch(kEnableHelperSwitch) ||
+      !base::apple::AmIBundled()) {
+    return nullptr;
+  }
+  const bool desktop_duties = command_line.HasSwitch(kDutiesSwitch);
+
+  base::DictValue checkpoint_surface;
+  const auto label = command_line.GetSwitchValueASCII(kSurfaceSwitch);
+  if (!label.empty()) {
+    checkpoint_surface.Set("label", label);
+    if (label == "draw-overlay") {
+      checkpoint_surface.Set("owner", "tutor");
+    }
+    if (label == "notch-attention") {
+      checkpoint_surface.Set("server_origin", command_line.GetSwitchValueASCII(
+                                                  kHelperServerOriginSwitch));
+      checkpoint_surface.Set("attention_url", command_line.GetSwitchValueASCII(
+                                                  kHelperAttentionURLSwitch));
+    }
+  }
+  return std::make_unique<SupervisorMac>(
+      base::apple::OuterBundlePath()
+          .Append("Contents")
+          .Append("Helpers")
+          .Append(kHelperBundleName),
+      std::move(checkpoint_surface),
+      command_line.GetSwitchValueASCII(kVoiceDutySwitch),
+      command_line.GetSwitchValueNative(kWakePhraseSwitch),
+      command_line.HasSwitch(kRightOptionSwitch), desktop_duties);
+}
+
+}  // namespace magican::helpers

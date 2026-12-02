@@ -1,0 +1,62 @@
+// Copyright 2026 The Chromium Authors
+// Use of this source code is governed by a BSD-style license that can be
+// found in the LICENSE file.
+
+#ifndef CHROME_BROWSER_MAGICAN_EDGE_EDGE_BROWSER_H_
+#define CHROME_BROWSER_MAGICAN_EDGE_EDGE_BROWSER_H_
+
+#include <memory>
+#include <optional>
+
+#include "base/callback_list.h"
+#include "base/functional/callback.h"
+#include "base/functional/callback_helpers.h"
+#include "base/values.h"
+#include "chrome/browser/magican/edge/edge_service.h"
+
+class Profile;
+class ProfileManager;
+
+namespace url {
+class Origin;
+}
+
+namespace magican::edge {
+
+inline constexpr char kEdgeSettingsHost[] = "magican-edge";
+inline constexpr char kEdgeSettingsUrl[] = "chrome://magican-edge/";
+
+// Band 3 installs one native provider on the browser sequence. Its snapshot
+// and observer contain only selected engine state, never engine credentials.
+class EdgeBrowserPlatform : public EdgeCredentialReader {
+ public:
+  virtual bool BrowserSelected() const { return false; }
+  virtual std::optional<EdgeConfiguration> GetEdgeConfiguration(
+      Profile& profile) = 0;
+  virtual base::CallbackListSubscription WatchEdgeConfiguration(
+      Profile& profile,
+      base::RepeatingClosure changed) = 0;
+};
+
+void RegisterEdgeBrowserPlatform(std::unique_ptr<EdgeBrowserPlatform> platform);
+void MaybeStartEdgeBrowser(ProfileManager& profiles);
+base::ScopedClosureRunner OverrideEdgeBrowserForTesting(
+    ProfileManager& profiles,
+    std::unique_ptr<EdgeBrowserPlatform> platform);
+EdgeService* GetEdgeSettingsService(Profile& profile);
+base::DictValue GetPublicEdgeStatus(Profile& profile);
+
+// The platform router forwards to the normal Desktop handler while Desktop
+// owns Edge, or opens the fixed local Settings URL after browser handover.
+bool RouteEdgeEnrollmentFromOs(
+    const GURL& link,
+    base::OnceCallback<void(bool browser_owned, Profile*)> done);
+
+enum class PageEnrollmentRoute { kPassThrough, kShowSetup, kDiscard };
+PageEnrollmentRoute RouteEdgeEnrollmentFromPage(Profile& profile,
+                                                const GURL& link,
+                                                const url::Origin* origin);
+
+}  // namespace magican::edge
+
+#endif  // CHROME_BROWSER_MAGICAN_EDGE_EDGE_BROWSER_H_
