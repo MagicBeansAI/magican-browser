@@ -6,8 +6,10 @@
 #include <string>
 #include <string_view>
 
+#include "base/functional/bind.h"
 #include "base/json/json_reader.h"
 #include "base/values.h"
+#include "chrome/browser/magican/host/app_open_bridge.h"
 #include "chrome/browser/magican/host/forward_table.h"
 #include "chrome/browser/magican/host/host_routes.h"
 #include "chrome/browser/magican/settings/settings_document.h"
@@ -344,6 +346,42 @@ TEST(HostRoutesTest, AppOpenDoesNotClaimSuccessWithoutAShell) {
                       &CaptureAppOpen)
           .has_value());
   EXPECT_FALSE(IsCheckedHostRoute("POST", "/host/app/open"));
+}
+
+// Clears a handler a failed assertion would otherwise leave installed.
+class OpenHandlerClear {
+ public:
+  OpenHandlerClear() { SetOpenAppPathHandler({}); }
+  ~OpenHandlerClear() { SetOpenAppPathHandler({}); }
+};
+
+TEST(HostRoutesTest, AppOpenUsesTheStandInUntilTheShellRegisters) {
+  [[maybe_unused]] OpenHandlerClear clear;
+  const std::optional<RouteReply> absent = ReplyForAppOpen(
+      "POST", "/host/app/open", R"({"path":"/home"})",
+      &OpenRegisteredAppPath);
+  ASSERT_TRUE(absent);
+  EXPECT_EQ(503, absent->status);
+  EXPECT_EQ(*ReadObject(absent->body)->FindString("error"),
+            "The attention shell is not running");
+
+  AppOpenGuard guard;
+  SetOpenAppPathHandler(base::BindRepeating(&CaptureAppOpen));
+  const std::optional<RouteReply> reply = ReplyForAppOpen(
+      "POST", "/host/app/open", R"({"path":"  /home  "})",
+      &OpenRegisteredAppPath);
+  ASSERT_TRUE(reply);
+  EXPECT_EQ(200, reply->status);
+  EXPECT_EQ(guard.capture.calls, 1);
+  EXPECT_EQ(guard.capture.path, "/home");
+
+  SetOpenAppPathHandler({});
+  const std::optional<RouteReply> cleared = ReplyForAppOpen(
+      "POST", "/host/app/open", R"({"path":"/home"})",
+      &OpenRegisteredAppPath);
+  ASSERT_TRUE(cleared);
+  EXPECT_EQ(503, cleared->status);
+  EXPECT_EQ(guard.capture.calls, 1);
 }
 
 }  // namespace

@@ -4,14 +4,54 @@
 
 #include "chrome/browser/magican/host/app_open_bridge.h"
 
-namespace magican::shell {
+#include <utility>
 
-bool OpenAppPath(std::string_view path) {
-  // P2-06's attention window is C2's controller. This branch has no
-  // shell, and the route stays forwarded, so this body is not live.
-  // C2 replaces this file. See inbox/C2.md.
-  (void)path;
-  return false;
+#include "base/memory/no_destructor.h"
+#include "base/synchronization/lock.h"
+
+namespace magican::host {
+namespace {
+
+// NoDestructor keeps the slot for the process. A bare function-local
+// Lock trips -Wexit-time-destructors, and dropping the callback at exit
+// can race a late accept-thread call.
+struct HandlerSlot {
+  base::Lock lock;
+  OpenAppPathHandler handler GUARDED_BY(lock);
+};
+
+HandlerSlot& Slot() {
+  static base::NoDestructor<HandlerSlot> slot;
+  return *slot;
 }
 
-}  // namespace magican::shell
+}  // namespace
+
+void SetOpenAppPathHandler(OpenAppPathHandler handler) {
+  OpenAppPathHandler replaced;
+  HandlerSlot& slot = Slot();
+  {
+    base::AutoLock guard(slot.lock);
+    replaced = std::move(slot.handler);
+    slot.handler = std::move(handler);
+  }
+  // Drop the previous callback outside the lock. Its destructor may
+  // re-enter this function.
+  replaced.Reset();
+}
+
+bool OpenRegisteredAppPath(std::string_view path) {
+  OpenAppPathHandler handler;
+  {
+    HandlerSlot& slot = Slot();
+    base::AutoLock guard(slot.lock);
+    handler = slot.handler;
+  }
+  // Nothing registered: the stand-in posts nothing.
+  if (!handler) {
+    return false;
+  }
+  return handler.Run(path);
+}
+
+}  // namespace magican::host
