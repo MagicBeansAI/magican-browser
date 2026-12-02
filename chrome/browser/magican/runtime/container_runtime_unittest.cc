@@ -2233,22 +2233,22 @@ TEST_F(MagicanDataMountTest, AShareWithAMismatchedMountIsRefused) {
   FakeCli moved(ContainerTool::kDocker,
                 {Exited(0, DockerMounts("bind", real_other_.value()))});
   EXPECT_EQ(ShareDataMountRefusal(moved, "magician", notes_),
-            kShareDataMountDiffersText);
+            kShareDataMountRefusalText);
 
   base::ListValue other;
   other.Append(AppleMount(real_other_.value(), "/data"));
   FakeCli apple(ContainerTool::kAppleContainer,
                 {Exited(0, AppleRecord(std::move(other)))});
   EXPECT_EQ(ShareDataMountRefusal(apple, "magician", notes_),
-            kShareDataMountDiffersText);
+            kShareDataMountRefusalText);
 
   FakeCli unreadable(ContainerTool::kAppleContainer,
                      {Exited(0, R"([{"status":"running"}])")});
   EXPECT_EQ(ShareDataMountRefusal(unreadable, "magician", notes_),
-            kShareDataMountUnknownText);
+            kShareDataMountRefusalText);
   FakeCli gone(ContainerTool::kDocker, {Exited(1)});
   EXPECT_EQ(ShareDataMountRefusal(gone, "magician", notes_),
-            kShareDataMountUnknownText);
+            kShareDataMountRefusalText);
 }
 
 }  // namespace

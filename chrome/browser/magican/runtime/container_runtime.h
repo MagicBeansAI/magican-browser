@@ -597,20 +597,20 @@ DataMountCheck ManagedContainerDataMount(ContainerCli& cli,
                                          std::string_view name,
                                          const base::FilePath& expected);
 
-// ShareDataMountRefusal's fixed texts.
-inline constexpr char kShareDataMountDiffersText[] =
-    "Magician's container uses a different data folder than this setup. "
-    "Recreate it before sharing on your network.";
-inline constexpr char kShareDataMountUnknownText[] =
-    "Magician could not check which data folder its container uses. "
-    "Recreate it before sharing on your network.";
+// ShareDataMountRefusal's one fixed text, for a mismatch and for a mount
+// that cannot be checked alike (C1, 3 Dec 07:30). It names the way out that
+// works at every share site: recreating would be circular where the refused
+// action is the recreate itself.
+inline constexpr char kShareDataMountRefusalText[] =
+    "Magician's data folder doesn't match the running server. Turn off "
+    "sharing, then share again after you sign in.";
 
 // The gate before any share on the network (C1, 3 Dec 06:10): the running
 // managed container `name` must mount `expected`, the data folder of the
 // configuration being shared (ManagedContainerDataDir), at /data. Else the
 // owner read would prove the running server's owner and widen another
-// folder's server. kDiffers gives kShareDataMountDiffersText and kUnknown
-// kShareDataMountUnknownText: unknown fails closed. nullopt only for
+// folder's server. kDiffers and kUnknown both give
+// kShareDataMountRefusalText: unknown fails closed. nullopt only for
 // kMatches. Blocking.
 std::optional<std::string> ShareDataMountRefusal(
     ContainerCli& cli,

@@ -1293,11 +1293,11 @@ std::optional<std::string> ShareDataMountRefusal(
     case DataMountCheck::kMatches:
       return std::nullopt;
     case DataMountCheck::kDiffers:
-      return std::string(kShareDataMountDiffersText);
+      return std::string(kShareDataMountRefusalText);
     case DataMountCheck::kUnknown:
-      return std::string(kShareDataMountUnknownText);
+      return std::string(kShareDataMountRefusalText);
   }
-  return std::string(kShareDataMountUnknownText);
+  return std::string(kShareDataMountRefusalText);
 }
 
 }  // namespace magican::runtime
