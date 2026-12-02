@@ -1196,11 +1196,14 @@ void BrowserAutomationHost::TrackOwnedTarget(const std::string& lane,
   if (!agent) {
     return;
   }
-  ClosedTabLog::Clock clock;
-  clock.run_is_open = registry_.RunIsOpen(lane);
-  clock.live_connections = registry_.LiveConnections(lane);
-  closed_tab_log_.NoteTracked(lane, tab, agent->GetId(), base::TimeTicks::Now(),
-                              clock);
+  closed_tab_log_.NoteTracked(
+      lane, tab, agent->GetId(), base::TimeTicks::Now(),
+      [this](const std::string& named) {
+        ClosedTabLog::Clock clock;
+        clock.run_is_open = registry_.RunIsOpen(named);
+        clock.live_connections = registry_.LiveConnections(named);
+        return clock;
+      });
 }
 
 }  // namespace magican::automation

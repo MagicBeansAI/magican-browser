@@ -675,6 +675,13 @@ void AutomationSession::NoteTabsLeftOpen(
 }
 
 void AutomationSession::ClosedTabs(int id, const base::DictValue& params) {
+  // Authorization before the params, so an unscoped caller gets -32601
+  // even when `lane` is missing.
+  if (!control_only_ && !lane_) {
+    SendError(id, kErrorMethodNotAllowed,
+              "method not allowed: Magican.closedTabs for another lane");
+    return;
+  }
   const std::string* lane = params.FindString("lane");
   if (!lane || lane->empty()) {
     SendError(id, kErrorInvalidParams, "lane is required");
@@ -685,9 +692,9 @@ void AutomationSession::ClosedTabs(int id, const base::DictValue& params) {
       "method not allowed: Magican.closedTabs for another lane")) {
     return;
   }
-  const std::vector<std::string> closed =
-      host_->closed_tab_log().ClosedTabs(*lane, base::TimeTicks::Now(),
-                                         ClosedTabClock(*lane));
+  const std::vector<std::string> closed = host_->closed_tab_log().ClosedTabs(
+      *lane, base::TimeTicks::Now(),
+      [this](const std::string& named) { return ClosedTabClock(named); });
   base::ListValue tabs;
   for (const std::string& target_id : closed) {
     tabs.Append(target_id);
@@ -698,6 +705,11 @@ void AutomationSession::ClosedTabs(int id, const base::DictValue& params) {
 }
 
 void AutomationSession::PinClosedTab(int id, const base::DictValue& params) {
+  if (!control_only_ && !lane_) {
+    SendError(id, kErrorMethodNotAllowed,
+              "method not allowed: Magican.pinClosedTab for another lane");
+    return;
+  }
   const std::string* lane = params.FindString("lane");
   const std::string* target_id = params.FindString("targetId");
   if (!lane || lane->empty()) {
@@ -714,7 +726,8 @@ void AutomationSession::PinClosedTab(int id, const base::DictValue& params) {
     return;
   }
   const ClosedTabLog::PinResult pinned = host_->closed_tab_log().Pin(
-      *lane, *target_id, base::TimeTicks::Now(), ClosedTabClock(*lane));
+      *lane, *target_id, base::TimeTicks::Now(),
+      [this](const std::string& named) { return ClosedTabClock(named); });
   base::DictValue result;
   result.Set("pinned", pinned.pinned);
   if (pinned.pinned) {
@@ -726,6 +739,11 @@ void AutomationSession::PinClosedTab(int id, const base::DictValue& params) {
 }
 
 void AutomationSession::UnpinClosedTab(int id, const base::DictValue& params) {
+  if (!control_only_ && !lane_) {
+    SendError(id, kErrorMethodNotAllowed,
+              "method not allowed: Magican.unpinClosedTab for another lane");
+    return;
+  }
   const std::string* lane = params.FindString("lane");
   const std::string* target_id = params.FindString("targetId");
   const std::optional<int> generation = params.FindInt("generation");
@@ -748,7 +766,7 @@ void AutomationSession::UnpinClosedTab(int id, const base::DictValue& params) {
   }
   const ClosedTabLog::UnpinResult unpinned = host_->closed_tab_log().Unpin(
       *lane, *target_id, *generation, base::TimeTicks::Now(),
-      ClosedTabClock(*lane));
+      [this](const std::string& named) { return ClosedTabClock(named); });
   base::DictValue result;
   result.Set("unpinned", unpinned.unpinned);
   if (!unpinned.unpinned) {
@@ -773,8 +791,13 @@ void AutomationSession::GetTargets(int id) {
   // not gain those rows.
   if (lane_) {
     for (const TabTarget& target : host_->ListUnattachableOwned(*lane_)) {
-      infos.Append(
-          TargetInfo(target, /*attached=*/false, /*attachable=*/false));
+      // The id and the refusal only. The url and the title stay in the
+      // browser, so a file path or a chrome:// title never reaches the agent.
+      base::DictValue info;
+      info.Set("targetId", target.target_id);
+      info.Set("type", "page");
+      info.Set("attachable", false);
+      infos.Append(std::move(info));
     }
   }
   base::DictValue result;
@@ -825,7 +848,7 @@ void AutomationSession::CreateTarget(int id, const base::DictValue& params) {
   if (host_->registry().Own(*lane_, created->tab)) {
     host_->closed_tab_log().NoteTracked(
         *lane_, created->tab, created->target_id, base::TimeTicks::Now(),
-        ClosedTabClock(*lane_));
+        [this](const std::string& named) { return ClosedTabClock(named); });
   }
   base::DictValue result;
   result.Set("targetId", created->target_id);

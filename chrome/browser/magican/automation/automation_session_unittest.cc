@@ -2929,6 +2929,13 @@ TEST_F(MagicanAutomationSessionTest, ScopedGetTargetsListsAnOwnedChromeTab) {
     } else if (*target_id == "Tchrome") {
       saw_chrome = true;
       EXPECT_EQ(false, info.FindBool("attachable"));
+      EXPECT_EQ("page", *info.FindString("type"));
+      // A hidden row is the id and the refusal. No path, no title.
+      EXPECT_EQ(nullptr, info.FindString("url"));
+      EXPECT_EQ(nullptr, info.FindString("title"));
+      EXPECT_FALSE(info.FindBool("attached").has_value());
+      EXPECT_FALSE(info.FindBool("canAccessOpener").has_value());
+      EXPECT_EQ(nullptr, info.FindString("browserContextId"));
     }
   }
   EXPECT_TRUE(saw_web);
@@ -2950,7 +2957,9 @@ TEST_F(MagicanAutomationSessionTest, ClosedTabsReportsARecordedClose) {
   ClosedTabLog::Clock clock;
   clock.run_is_open = true;
   const base::TimeTicks now = base::TimeTicks::Now();
-  host_.closed_tab_log().NoteTracked("thread-1", 1, "T1", now, clock);
+  host_.closed_tab_log().NoteTracked(
+      "thread-1", 1, "T1", now,
+      [&](const std::string&) { return clock; });
   host_.closed_tab_log().NoteHandleClosed(1, now);
   CreateSession(PeerIdentity::Verified("com.magicbeans.magician"));
   Hello("magician", "null");
@@ -2961,6 +2970,10 @@ TEST_F(MagicanAutomationSessionTest, ClosedTabsReportsARecordedClose) {
   ASSERT_TRUE(tabs);
   ASSERT_EQ(1u, tabs->size());
   EXPECT_EQ("T1", (*tabs)[0].GetString());
+  // Control is allowed, so a missing lane is still a param error.
+  base::DictValue control_omits =
+      Call(R"({"id":13,"method":"Magican.closedTabs","params":{}})");
+  EXPECT_EQ(-32602, ErrorCode(control_omits));
 
   base::DictValue untracked =
       Call(R"({"id":2,"method":"Magican.pinClosedTab",)"
@@ -2985,7 +2998,20 @@ TEST_F(MagicanAutomationSessionTest, ClosedTabsReportsARecordedClose) {
   base::DictValue again =
       Call(R"({"id":5,"method":"Magican.pinClosedTab",)"
            R"("params":{"lane":"thread-1","targetId":"T1"}})");
-  EXPECT_EQ(*generation, again.FindIntByDottedPath("result.generation"));
+  const std::optional<int> again_generation =
+      again.FindIntByDottedPath("result.generation");
+  ASSERT_TRUE(again_generation.has_value());
+  EXPECT_NE(*generation, *again_generation);
+  base::DictValue first_pin = Call(base::StrCat(
+      {R"({"id":11,"method":"Magican.unpinClosedTab","params":{"lane":)",
+       R"("thread-1","targetId":"T1","generation":)",
+       base::NumberToString(*generation), "}}"}));
+  EXPECT_EQ(true, first_pin.FindBoolByDottedPath("result.unpinned"));
+  base::DictValue second_pin = Call(base::StrCat(
+      {R"({"id":12,"method":"Magican.unpinClosedTab","params":{"lane":)",
+       R"("thread-1","targetId":"T1","generation":)",
+       base::NumberToString(*again_generation), "}}"}));
+  EXPECT_EQ(true, second_pin.FindBoolByDottedPath("result.unpinned"));
 
   CreateSession();
   Hello("agent-browser", R"("thread-1")");
@@ -3002,6 +3028,16 @@ TEST_F(MagicanAutomationSessionTest, ClosedTabsReportsARecordedClose) {
   EXPECT_EQ(kErrorMethodNotAllowed, ErrorCode(unscoped));
   EXPECT_EQ("method not allowed: Magican.closedTabs for another lane",
             *unscoped.FindStringByDottedPath("error.message"));
+  // The refusal comes before the param check. A missing lane is not -32602.
+  base::DictValue missing_lane =
+      Call(R"({"id":8,"method":"Magican.closedTabs","params":{}})");
+  EXPECT_EQ(kErrorMethodNotAllowed, ErrorCode(missing_lane));
+  base::DictValue missing_pin =
+      Call(R"({"id":9,"method":"Magican.pinClosedTab","params":{}})");
+  EXPECT_EQ(kErrorMethodNotAllowed, ErrorCode(missing_pin));
+  base::DictValue missing_unpin =
+      Call(R"({"id":10,"method":"Magican.unpinClosedTab","params":{}})");
+  EXPECT_EQ(kErrorMethodNotAllowed, ErrorCode(missing_unpin));
 }
 
 }  // namespace
