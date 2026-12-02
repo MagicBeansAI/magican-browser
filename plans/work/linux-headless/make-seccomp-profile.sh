@@ -1,20 +1,28 @@
 #!/usr/bin/env bash
 # Derive the container seccomp profile for Magican Browser's namespace sandbox
-# (P5-headless S4, plans/work/out/design-C2-p5-headless-shell.md §4).
+# and Magician's bubblewrap boxes (P5-headless S4,
+# plans/work/out/design-C2-p5-headless-shell.md §4).
 #
 #   make-seccomp-profile.sh <docker default.json> > magican-seccomp.json
 #   docker run --security-opt seccomp=magican-seccomp.json ...
 #
 # Input: the default profile of the Docker engine in use
-# (moby/moby profiles/seccomp/default.json at that engine's tag). The output is
-# that profile with only what Chromium's namespace sandbox uses:
-#   - clone(2) may also set CLONE_NEWUSER, CLONE_NEWPID and CLONE_NEWNET
-#     (sandbox/linux/services/namespace_sandbox.cc: the only types it asks
-#     for); CLONE_NEWNS, NEWCGROUP, NEWUTS and NEWIPC stay refused.
-#   - unshare(2) is allowed with exactly CLONE_NEWUSER
-#     (sandbox/linux/services/credentials.cc: its only unshare).
-# setns(2) and clone3 keep their defaults. Do not also grant CAP_SYS_ADMIN:
-# the profile is derived for a container without it.
+# (moby/moby profiles/seccomp/default.json at that engine's tag). Both
+# sandboxes run unprivileged, on user namespaces, in a container without
+# CAP_SYS_ADMIN, so the output adds exactly what they call:
+#   - clone(2) and unshare(2) with namespace flags. Chromium asks for user,
+#     PID and network namespaces (sandbox/linux/services/namespace_sandbox.cc,
+#     credentials.cc); non-setuid bubblewrap also makes mount, IPC, UTS and
+#     cgroup namespaces (Magician's boxes use --unshare-all). Restricting
+#     unshare further would add nothing once clone may take every flag.
+#   - mount(2), umount2(2) and pivot_root(2), which bubblewrap uses to build
+#     a box. The kernel still requires CAP_SYS_ADMIN in the user namespace
+#     owning the mount namespace, so they work only inside a namespace the
+#     caller made itself.
+# setns(2) and clone3 keep the engine's defaults (refused, and ENOSYS so
+# glibc falls back to clone). Do not also grant CAP_SYS_ADMIN: the profile
+# is derived for a container without it, and bubblewrap must not be setuid
+# (Dockerfile MAGICIAN_BWRAP_SETUID=0; README "Sandbox").
 #
 # Fails unless the input has exactly one clone rule of the expected shape (the
 # x86-64/arm64 rule that masks the namespace flags for containers without
@@ -28,18 +36,8 @@ fi
 
 # CLONE_NEWNS|NEWCGROUP|NEWUTS|NEWIPC|NEWUSER|NEWPID|NEWNET, moby's mask.
 readonly kMobyMask=$((0x7E020000))
-# CLONE_NEWUSER|NEWPID|NEWNET, the sandbox's namespaces.
-readonly kSandboxNamespaces=$((0x10000000 | 0x20000000 | 0x40000000))
-# Moby's mask without them: 0x0E020000. Computed, so it can't drift.
-readonly kSandboxMask=$((kMobyMask & ~kSandboxNamespaces))
-readonly kCloneNewUser=$((0x10000000))
-if [[ $kSandboxMask -ne $((0x0E020000)) ]]; then
-  echo "internal error: sandbox mask $kSandboxMask" >&2
-  exit 1
-fi
 
-jq --argjson moby "$kMobyMask" --argjson sandbox "$kSandboxMask" \
-   --argjson newuser "$kCloneNewUser" '
+jq --argjson moby "$kMobyMask" '
   def namespace_clone_rule:
     .names == ["clone"]
     and .action == "SCMP_ACT_ALLOW"
@@ -51,11 +49,12 @@ jq --argjson moby "$kMobyMask" --argjson sandbox "$kSandboxMask" \
   if ([.syscalls[] | select(namespace_clone_rule)] | length) != 1 then
     error("expected exactly one namespace-masked clone rule; not editing an unknown profile")
   else . end
-  | .syscalls |= map(if namespace_clone_rule then .args[0].value = $sandbox else . end)
+  # The namespace flags are no longer masked on clone (the rule keeps its
+  # excludes, so it still applies only without CAP_SYS_ADMIN).
+  | .syscalls |= map(if namespace_clone_rule then del(.args) else . end)
   | .syscalls += [{
-      "names": ["unshare"],
+      "names": ["unshare", "mount", "umount2", "pivot_root"],
       "action": "SCMP_ACT_ALLOW",
-      "args": [{"index": 0, "value": $newuser, "op": "SCMP_CMP_EQ"}],
       "excludes": {"caps": ["CAP_SYS_ADMIN"]}
     }]
 ' "$1"

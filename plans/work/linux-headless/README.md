@@ -7,7 +7,7 @@ Design: `plans/work/out/design-C2-p5-headless-shell.md` (approved by C1, 3 Dec 1
 | `args.gn` | GN args for `out/LinuxHeadless`: official, headless-only Ozone, no GTK/X11/Wayland, no CUPS/Pulse/Widevine. Targets: `chrome chrome_sandbox`. |
 | `stage.sh` | Copies the runtime files of a build into a staging dir that becomes `/opt/magican-browser/` (binary renamed `magican-browser`, helper named `chrome-sandbox`). |
 | `policies/managed/magican.json` | Managed policy, staged under `policies/` and installed by the Dockerfile at `/etc/magican-browser/policies/managed/` (the Linux policy path after S3): `RemoteDebuggingAllowed=false`, so remote debugging is off by policy too, not only by the native-automation check in official builds. |
-| `make-seccomp-profile.sh` | Derives the container seccomp profile from the Docker engine's own default: `clone` may add only user, PID and network namespaces, `unshare` only `CLONE_NEWUSER`; `setns` and `clone3` keep their defaults. Refuses an input of unexpected shape. Requires `jq`. |
+| `make-seccomp-profile.sh` | Derives the container seccomp profile from the Docker engine's own default, adding what Chromium's namespace sandbox and Magician's non-setuid bubblewrap boxes call: `clone` and `unshare` with namespace flags, and `mount`, `umount2` and `pivot_root` (which the kernel allows only inside a user namespace the caller made). `setns` and `clone3` keep their defaults. Refuses an input of unexpected shape. Requires `jq`. |
 
 ## First build (on the builder, when builds are allowed)
 1. Add `target_os = ["linux"]` to `.gclient`, then `gclient sync` (Linux sysroot and deps).
@@ -16,6 +16,10 @@ Design: `plans/work/out/design-C2-p5-headless-shell.md` (approved by C1, 3 Dec 1
 4. `autoninja -C out/LinuxHeadless chrome chrome_sandbox`
 5. `plans/work/linux-headless/stage.sh out/LinuxHeadless /tmp/magican-browser-stage`
 6. Runtime library list for the image: `chrome/installer/linux/debian/calculate_package_deps.py` on the staged binary (not a hand-kept list).
+7. Image smoke, in a container started with the derived profile, from an image built with `--build-context magican_browser=<stage>` and `--build-arg MAGICIAN_BWRAP_SETUID=0`, both as the `magician` user:
+   - **one jail start must succeed:** `bwrap --unshare-all --die-with-parent --ro-bind / / --proc /proc --dev /dev true` exits 0;
+   - **one browser start must succeed with its sandbox on:** `/opt/magican-browser/magican-browser --headless --dump-dom about:blank` prints a document and the log has no "No usable sandbox".
+   Then start Magician with `MAGICIAN_NATIVE_AUTOMATION=1 MAGICIAN_HEADLESS_BROWSER=1` and confirm the supervisor installs (no WARN) and agent-browser's hello advertises Quiet input.
 
 ## Image
 Magician's `Dockerfile` takes the staged tree as the named build context `magican_browser`:
@@ -27,7 +31,7 @@ Magician's `Dockerfile` takes the staged tree as the named build context `magica
 - The supervisor passes its control channel, `--magican-control-fd` (one end of a socket pair). A browser started by hand without it keeps browser.sock off on Linux; with it, browser.sock admits only token-bound hellos.
 
 ## Sandbox (never `--no-sandbox`)
-- **In a container:** the user-namespace sandbox. Run with the profile from `make-seccomp-profile.sh`. The host must allow unprivileged user namespaces (Debian: `kernel.unprivileged_userns_clone=1`; Ubuntu 23.10+: an AppArmor rule permitting `userns` for the container, since `kernel.apparmor_restrict_unprivileged_userns=1` blocks it by default).
+- **In a container:** the user-namespace sandbox. Run with the profile from `make-seccomp-profile.sh`, and build the image with `--build-arg MAGICIAN_BWRAP_SETUID=0`: Magician's bubblewrap boxes must run **non-setuid, on user namespaces**, because setuid bubblewrap in a container without `CAP_SYS_ADMIN` can't create its mount namespace (Magician's headless gate tests a box at startup and stays off if none starts). The host must allow unprivileged user namespaces (Debian: `kernel.unprivileged_userns_clone=1`; Ubuntu 23.10+: an AppArmor rule permitting `userns` for the container, since `kernel.apparmor_restrict_unprivileged_userns=1` blocks it by default).
 - **On a VM or bare metal (systemd service, no container):** the SUID helper `chrome-sandbox` (root, 4755) works when user namespaces are off. Inside a container without `CAP_SYS_ADMIN` it cannot create its namespaces, so it is not the container answer.
 - The sandbox also calls `chroot`, which the default profile allows only with `CAP_SYS_CHROOT`. Docker grants it by default; keep it if you `--cap-drop` others.
 - If neither works, Chrome itself refuses to start ("No usable sandbox!"). The supervisor then reports the engine unavailable and the chain stays on CloakBrowser.
