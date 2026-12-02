@@ -344,7 +344,7 @@ void TablessLaneStore::OnRunEnded(const std::string& lane) {
 void TablessLaneStore::CloseRunTargets(const std::string& lane,
                                        std::optional<int> slot) {
   if (slot && pool_.IsIsolated(*slot)) {
-    CloseSlotTabs(*slot);
+    CloseSlotTabs(*slot, lane);
   }
   for (TabKey key : LiveKeys()) {
     const Entry& entry = entries_.at(key);
@@ -804,7 +804,7 @@ void TablessLaneStore::Reclaim(const std::string& lane,
   if (std::optional<int> slot = pool_.Release(lane)) {
     // v1.3.1: an isolated lane's tabs (its window) close too.
     if (state->isolated) {
-      CloseSlotTabs(*slot);
+      CloseSlotTabs(*slot, lane);
     }
     MaybeWipe(*slot);
   }
@@ -1004,15 +1004,15 @@ void TablessLaneStore::OnSlotTabGone(SlotTabWatcher* watcher) {
   ReleaseSlotUse(slot);
 }
 
-void TablessLaneStore::CloseSlotTabs(int slot) {
+void TablessLaneStore::CloseSlotTabs(int slot, const std::string& lane) {
   // Not now: the caller may be a registry observer or a control command,
   // and closing a tab reenters the tab strip and the host's watchers.
   base::SingleThreadTaskRunner::GetCurrentDefault()->PostTask(
       FROM_HERE, base::BindOnce(&TablessLaneStore::DoCloseSlotTabs,
-                                wipe_weak_factory_.GetWeakPtr(), slot));
+                                wipe_weak_factory_.GetWeakPtr(), slot, lane));
 }
 
-void TablessLaneStore::DoCloseSlotTabs(int slot) {
+void TablessLaneStore::DoCloseSlotTabs(int slot, const std::string& lane) {
   // Only while the slot still drains: once it is free or held again, its
   // partition may belong to a later run.
   if (!pool_.IsDraining(slot) || !pool_.IsIsolated(slot)) {
@@ -1024,7 +1024,7 @@ void TablessLaneStore::DoCloseSlotTabs(int slot) {
                                              /*can_create=*/false)
               : nullptr;
   if (partition) {
-    host_->CloseTabsInPartition(partition);
+    host_->CloseTabsInPartition(partition, lane);
   }
   MaybeWipe(slot);
 }

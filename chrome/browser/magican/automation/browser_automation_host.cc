@@ -25,6 +25,7 @@
 #include "base/uuid.h"
 #include "base/version_info/version_info.h"
 #include "chrome/browser/browser_process.h"
+#include "chrome/browser/infobars/simple_alert_infobar_creator.h"
 #include "chrome/browser/magican/automation/automation_service.h"
 #include "chrome/browser/magican/automation/cookie_scope.h"
 #include "chrome/browser/magican/automation/lane_partition.h"
@@ -60,6 +61,8 @@
 #include "chrome/common/magican_features.h"
 #include "chrome/common/magican_ui_origin.h"
 #include "components/sessions/content/session_tab_helper.h"
+#include "components/infobars/content/content_infobar_manager.h"
+#include "components/infobars/core/infobar_delegate.h"
 #include "components/tab_groups/tab_group_color.h"
 #include "components/tab_groups/tab_group_visual_data.h"
 #include "components/tabs/public/tab_group.h"
@@ -2789,27 +2792,81 @@ content::WebContents* BrowserAutomationHost::CreateIsolatedTab(
 }
 
 void BrowserAutomationHost::CloseTabsInPartition(
-    content::StoragePartition* partition) {
+    content::StoragePartition* partition,
+    const std::string& lane) {
   Profile* profile = AutomationProfile();
   if (!partition || !profile) {
     return;
   }
   // Collected first: closing a tab changes the strips being walked.
   std::vector<tabs::TabHandle> to_close;
+  std::vector<tabs::TabHandle> kept;
+  const std::optional<bool> ended_keep_tabs =
+      registry_.EndedRunKeepTabs(lane);
   for (BrowserWindowInterface* window : GetAllBrowserWindowInterfaces()) {
     if (window->GetProfile() != profile) {
       continue;
     }
     for (tabs::TabInterface* tab : window->GetAllTabInterfaces()) {
-      if (tab && PartitionOf(tab->GetContents()) == partition) {
-        to_close.push_back(tab->GetHandle());
+      if (!tab || PartitionOf(tab->GetContents()) != partition) {
+        continue;
       }
+      const TabKey key = tab->GetHandle().raw_value();
+      const bool keeps = tabless::KeptThroughClose(
+          KeepWheelHeldTab(key), registry_.LaneOf(key) == lane,
+          ended_keep_tabs);
+      (keeps ? kept : to_close).push_back(tab->GetHandle());
     }
   }
   for (const tabs::TabHandle& handle : to_close) {
     if (tabs::TabInterface* tab = handle.Get()) {
       tab->Close();
     }
+  }
+  // C1, 4 Dec 05:50: a tab the user keeps shows why it is going, then goes
+  // after the fixed delay. The lane's run has already ended; only these
+  // tabs (and so their window) linger, and the slot drains until they are
+  // gone. A tab already waiting is not noticed twice.
+  const base::TimeTicks now = base::TimeTicks::Now();
+  for (const tabs::TabHandle& handle : kept) {
+    tabs::TabInterface* tab = handle.Get();
+    if (!tab || !close_notices_.Add(handle.raw_value(), now)) {
+      continue;
+    }
+    if (infobars::ContentInfoBarManager* infobars =
+            infobars::ContentInfoBarManager::FromWebContents(
+                tab->GetContents())) {
+      CreateSimpleAlertInfoBar(
+          infobars,
+          infobars::InfoBarDelegate::MAGICAN_LANE_CLOSING_INFOBAR_DELEGATE,
+          /*vector_icon=*/nullptr,
+          base::UTF8ToUTF16(tabless::kCloseNoticeText),
+          /*auto_expire=*/false, /*should_animate=*/false);
+    }
+  }
+  if (std::optional<base::TimeTicks> next = close_notices_.NextDeadline()) {
+    close_notice_timer_.Start(
+        FROM_HERE, std::max(*next - now, base::TimeDelta()),
+        base::BindOnce(&BrowserAutomationHost::CloseNoticedTabs,
+                       base::Unretained(this)));
+  }
+}
+
+void BrowserAutomationHost::CloseNoticedTabs() {
+  const base::TimeTicks now = base::TimeTicks::Now();
+  for (TabKey key : close_notices_.TakeDue(now)) {
+    // The user may have closed it, or its window, during the delay: then
+    // there is nothing to close twice. Its slot use went with it.
+    tabs::TabInterface* tab = tabs::TabHandle(key).Get();
+    if (tab && tab->GetContents() && !tab->GetContents()->IsBeingDestroyed()) {
+      tab->Close();
+    }
+  }
+  if (std::optional<base::TimeTicks> next = close_notices_.NextDeadline()) {
+    close_notice_timer_.Start(
+        FROM_HERE, std::max(*next - now, base::TimeDelta()),
+        base::BindOnce(&BrowserAutomationHost::CloseNoticedTabs,
+                       base::Unretained(this)));
   }
 }
 

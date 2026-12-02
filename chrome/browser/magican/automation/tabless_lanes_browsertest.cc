@@ -32,6 +32,9 @@
 #include "chrome/common/chrome_switches.h"
 #include "chrome/common/magican_features.h"
 #include "chrome/test/base/in_process_browser_test.h"
+#include "components/infobars/content/content_infobar_manager.h"
+#include "components/infobars/core/infobar.h"
+#include "components/infobars/core/infobar_delegate.h"
 #include "components/sessions/content/content_live_tab.h"
 #include "components/sessions/content/session_tab_helper.h"
 #include "components/tabs/public/tab_interface.h"
@@ -693,15 +696,61 @@ IN_PROC_BROWSER_TEST_F(TablessLanesBrowserTest, IsolatedCloseLaneWipesSlot) {
   EXPECT_EQ("", content::EvalJs(ContentsFor(next->tab), "document.cookie"));
 }
 
-// keepTabs cannot keep an isolated lane's tab: the slot must drain.
+// keepTabs cannot keep an isolated lane's tab: the slot must drain. C1
+// 05:50: the kept tab first shows the closing notice, then closes after the
+// fixed delay; the run has ended at once and the delay holds the slot.
 IN_PROC_BROWSER_TEST_F(TablessLanesBrowserTest, IsolatedKeepTabsStillCloses) {
   GrantIsolated(kLane);
   std::optional<TabTarget> target = CreateIsolatedTab(kLane, "/title1.html");
   ASSERT_TRUE(target);
+  const base::TimeTicks closed_at = base::TimeTicks::Now();
   CloseRun(kLane, /*keep_tabs=*/true);
+  EXPECT_FALSE(host_->registry().RunIsOpen(kLane));
+  content::WebContents* contents = ContentsFor(target->tab);
+  ASSERT_TRUE(contents);
+  ASSERT_TRUE(base::test::RunUntil([&] {
+    infobars::ContentInfoBarManager* infobars =
+        infobars::ContentInfoBarManager::FromWebContents(contents);
+    return infobars && !infobars->infobars().empty();
+  }));
+  EXPECT_EQ(infobars::InfoBarDelegate::MAGICAN_LANE_CLOSING_INFOBAR_DELEGATE,
+            infobars::ContentInfoBarManager::FromWebContents(contents)
+                ->infobars()
+                .front()
+                ->delegate()
+                ->GetIdentifier());
+  EXPECT_EQ(tabless::kMaxLanes - 1, FreeSlots());
+  EXPECT_TRUE(base::test::RunUntil([&] { return !ContentsFor(target->tab); }));
+  EXPECT_GE(base::TimeTicks::Now() - closed_at, tabless::kCloseNoticeDelay);
+  EXPECT_TRUE(base::test::RunUntil(
+      [&] { return FreeSlots() == tabless::kMaxLanes; }));
+}
+
+// The user closes the window during the notice: nothing is closed twice and
+// the slot still returns.
+IN_PROC_BROWSER_TEST_F(TablessLanesBrowserTest, IsolatedNoticeWindowClosed) {
+  GrantIsolated(kLane);
+  std::optional<TabTarget> target = CreateIsolatedTab(kLane, "/title1.html");
+  ASSERT_TRUE(target);
+  BrowserWindowInterface* window = WindowOf(target->tab);
+  ASSERT_TRUE(window);
+  CloseRun(kLane, /*keep_tabs=*/true);
+  ASSERT_TRUE(base::test::RunUntil([&] {
+    infobars::ContentInfoBarManager* infobars =
+        infobars::ContentInfoBarManager::FromWebContents(
+            ContentsFor(target->tab));
+    return infobars && !infobars->infobars().empty();
+  }));
+  window->GetWindow()->Close();
   EXPECT_TRUE(base::test::RunUntil([&] { return !ContentsFor(target->tab); }));
   EXPECT_TRUE(base::test::RunUntil(
       [&] { return FreeSlots() == tabless::kMaxLanes; }));
+  // The notice's timer fires on a gone tab and does nothing.
+  base::RunLoop wait;
+  base::SingleThreadTaskRunner::GetCurrentDefault()->PostDelayedTask(
+      FROM_HERE, wait.QuitClosure(), tabless::kCloseNoticeDelay);
+  wait.Run();
+  EXPECT_EQ(tabless::kMaxLanes, FreeSlots());
 }
 
 // revokeLane closes the window and returns the slot at once; the lane stays

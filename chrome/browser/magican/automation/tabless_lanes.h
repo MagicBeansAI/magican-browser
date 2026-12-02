@@ -259,8 +259,10 @@ class TablessLaneStore : public content::WebContentsDelegate,
   // Isolated visible lanes: closes every tab in the slot's partition, in
   // any window, on a posted task. The lane's window closes with its last
   // tab; the slot drains until they are gone.
-  void CloseSlotTabs(int slot);
-  void DoCloseSlotTabs(int slot);
+  // `lane` is the lane that held it: a tab the user keeps from it closes
+  // after a notice (C1, 4 Dec 05:50).
+  void CloseSlotTabs(int slot, const std::string& lane);
+  void DoCloseSlotTabs(int slot, const std::string& lane);
   void WipeSlot(int slot);
   void OnSlotDataCleared(int slot);
   void OnSlotTabGone(SlotTabWatcher* watcher);

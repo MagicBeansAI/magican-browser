@@ -85,6 +85,42 @@ std::optional<std::string> BusiestLane(
   return busiest;
 }
 
+bool KeptThroughClose(bool user_held,
+                      bool owned_by_lane,
+                      std::optional<bool> ended_run_keep_tabs) {
+  return user_held || !owned_by_lane || ended_run_keep_tabs.value_or(false);
+}
+
+CloseNotices::CloseNotices() = default;
+CloseNotices::~CloseNotices() = default;
+
+bool CloseNotices::Add(TabKey tab, base::TimeTicks now) {
+  return deadlines_.try_emplace(tab, now + kCloseNoticeDelay).second;
+}
+
+std::vector<TabKey> CloseNotices::TakeDue(base::TimeTicks now) {
+  std::vector<TabKey> due;
+  for (auto it = deadlines_.begin(); it != deadlines_.end();) {
+    if (it->second <= now) {
+      due.push_back(it->first);
+      it = deadlines_.erase(it);
+    } else {
+      ++it;
+    }
+  }
+  return due;
+}
+
+std::optional<base::TimeTicks> CloseNotices::NextDeadline() const {
+  std::optional<base::TimeTicks> next;
+  for (const auto& [tab, deadline] : deadlines_) {
+    if (!next || deadline < *next) {
+      next = deadline;
+    }
+  }
+  return next;
+}
+
 SlotPool::SlotPool(size_t size)
     : states_(size, State::kFree), isolated_(size, false) {}
 

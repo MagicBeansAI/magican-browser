@@ -103,6 +103,46 @@ struct IsolatedGrantRequest {
 std::optional<std::string_view> IsolatedGrantRefusal(
     const IsolatedGrantRequest& request);
 
+// C1, 4 Dec 05:50 (v1.3.1): when an isolated lane ends (closeLane,
+// revokeLane, owner loss), a tab on its partition that the user keeps gets
+// a one-line notice and closes after a fixed delay; the lane's own tabs
+// close at once. The delay holds the slot: it drains until those tabs go.
+inline constexpr base::TimeDelta kCloseNoticeDelay = base::Seconds(3);
+inline constexpr std::string_view kCloseNoticeText =
+    "This Magican window is closing; its pages were temporary";
+
+// Whether a tab on the ending lane's partition is the user's to see out:
+// they took it (`user_held`), closeLane's keepTabs left it
+// (`ended_run_keep_tabs`), or the lane no longer owns it (closeLane handed
+// it back, or it is a window the lane never claimed).
+bool KeptThroughClose(bool user_held,
+                      bool owned_by_lane,
+                      std::optional<bool> ended_run_keep_tabs);
+
+// The kept tabs waiting out their notice. A tab is noticed once: a second
+// Add is refused, so it never gets a second notice or a second close.
+// UI thread.
+class CloseNotices {
+ public:
+  CloseNotices();
+  CloseNotices(const CloseNotices&) = delete;
+  CloseNotices& operator=(const CloseNotices&) = delete;
+  ~CloseNotices();
+
+  // Records `tab` as noticed at `now`, due at now + kCloseNoticeDelay.
+  // False when it is already waiting.
+  bool Add(TabKey tab, base::TimeTicks now);
+  // The tabs due by `now`, removed, ascending by key. A tab the user closed
+  // meanwhile is returned too; the caller finds it gone.
+  std::vector<TabKey> TakeDue(base::TimeTicks now);
+  // The earliest deadline, or nullopt when none is waiting.
+  std::optional<base::TimeTicks> NextDeadline() const;
+  bool empty() const { return deadlines_.empty(); }
+
+ private:
+  std::map<TabKey, base::TimeTicks> deadlines_;
+};
+
 enum class ReclaimReason {
   kIdle,
   kOrphaned,

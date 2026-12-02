@@ -8,6 +8,7 @@
 #include <optional>
 #include <string>
 #include <string_view>
+#include <vector>
 
 #include "testing/gtest/include/gtest/gtest.h"
 
@@ -77,6 +78,50 @@ TEST(MagicanTablessPolicyTest, IsolatedGrantRefusalsAreFixedAndOrdered) {
   EXPECT_EQ("isolated lanes are unavailable", IsolatedGrantRefusal(request));
   request.available = true;
   EXPECT_EQ(std::nullopt, IsolatedGrantRefusal(request));
+}
+
+// C1 05:50: only a tab the user keeps waits out the notice.
+TEST(MagicanTablessPolicyTest, KeptThroughCloseOnlyForTheUsersTabs) {
+  // The lane's own tab closes at once, whatever ended the run.
+  EXPECT_FALSE(KeptThroughClose(false, true, std::nullopt));
+  EXPECT_FALSE(KeptThroughClose(false, true, false));
+  // The user took it, keepTabs left it, or the lane no longer owns it.
+  EXPECT_TRUE(KeptThroughClose(true, true, std::nullopt));
+  EXPECT_TRUE(KeptThroughClose(false, true, true));
+  EXPECT_TRUE(KeptThroughClose(false, false, std::nullopt));
+  EXPECT_TRUE(KeptThroughClose(true, false, false));
+}
+
+TEST(MagicanTablessPolicyTest, CloseNoticeTextAndDelayAreFixed) {
+  EXPECT_EQ("This Magican window is closing; its pages were temporary",
+            kCloseNoticeText);
+  EXPECT_EQ(base::Seconds(3), kCloseNoticeDelay);
+}
+
+// Each kept tab is noticed once and comes due exactly kCloseNoticeDelay
+// after its notice; nothing is due early, nothing twice.
+TEST(MagicanTablessCloseNoticesTest, DueAfterTheFixedDelayOnce) {
+  CloseNotices notices;
+  const base::TimeTicks start = base::TimeTicks() + base::Seconds(100);
+  EXPECT_TRUE(notices.empty());
+  EXPECT_EQ(std::nullopt, notices.NextDeadline());
+  EXPECT_TRUE(notices.Add(7, start));
+  EXPECT_TRUE(notices.Add(9, start + base::Seconds(1)));
+  // A second notice of the same tab (a second close request) is refused
+  // and does not move its deadline.
+  EXPECT_FALSE(notices.Add(7, start + base::Seconds(2)));
+  EXPECT_EQ(start + base::Seconds(3), notices.NextDeadline());
+
+  EXPECT_TRUE(notices.TakeDue(start + base::Milliseconds(2999)).empty());
+  EXPECT_EQ(std::vector<TabKey>({7}),
+            notices.TakeDue(start + base::Seconds(3)));
+  EXPECT_EQ(start + base::Seconds(4), notices.NextDeadline());
+  EXPECT_TRUE(notices.TakeDue(start + base::Seconds(3)).empty());
+  EXPECT_EQ(std::vector<TabKey>({9}),
+            notices.TakeDue(start + base::Seconds(10)));
+  EXPECT_TRUE(notices.empty());
+  // Once due and taken, a tab may be noticed again (a later run).
+  EXPECT_TRUE(notices.Add(7, start + base::Seconds(20)));
 }
 
 TEST(MagicanTablessPolicyTest, ReasonNames) {

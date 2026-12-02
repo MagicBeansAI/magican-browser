@@ -24,6 +24,7 @@
 #include "chrome/browser/magican/automation/automation_session.h"
 #include "chrome/browser/magican/automation/lane_registry.h"
 #include "chrome/browser/magican/automation/rendering_probe.h"
+#include "chrome/browser/magican/automation/tabless_policy.h"
 #include "chrome/browser/magican/menus/menus_bridge.h"
 #include "chrome/browser/profiles/profile.h"
 #include "chrome/browser/profiles/profile_observer.h"
@@ -380,8 +381,14 @@ class BrowserAutomationHost : public AutomationHost,
                                           Profile* profile,
                                           const GURL& url);
   // Closes every tab of the automation profile whose contents lives in
-  // `partition`, in any window (an isolated lane's slot at its end).
-  void CloseTabsInPartition(content::StoragePartition* partition);
+  // `partition`, in any window (the slot of isolated `lane` at its end).
+  // The lane's own tabs close now. A tab the user keeps
+  // (tabless::KeptThroughClose) shows tabless::kCloseNoticeText and closes
+  // after tabless::kCloseNoticeDelay (C1, 4 Dec 05:50).
+  void CloseTabsInPartition(content::StoragePartition* partition,
+                            const std::string& lane);
+  // Closes the kept tabs whose notice has run its delay, and re-arms.
+  void CloseNoticedTabs();
 
   // The target for `contents` if the restricted client may see it.
   std::optional<TabTarget> TargetFor(content::WebContents* contents);
@@ -450,6 +457,10 @@ class BrowserAutomationHost : public AutomationHost,
   std::map<TabKey, TabKey> promoted_keys_;
   // Visible tabs in a lane slot's partition (X1 C-2).
   std::set<TabKey> lane_partition_tabs_;
+  // Kept tabs of an ended isolated lane, showing the closing notice. The
+  // timer dies with the host, so browser shutdown drops a pending close.
+  tabless::CloseNotices close_notices_;
+  base::OneShotTimer close_notice_timer_;
   base::WeakPtrFactory<BrowserAutomationHost> weak_factory_{this};
 };
 
