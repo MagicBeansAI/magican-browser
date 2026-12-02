@@ -120,6 +120,10 @@ std::optional<LocalStateCommand> LocalCommand(Command command) {
 }
 
 bool AllowsCommand(SettingsSurface surface, Command command) {
+  if (surface == SettingsSurface::kRunSetup) {
+    return command == Command::kGetSelectedEngineState ||
+           command == Command::kCredentialFetch;
+  }
   if (surface == SettingsSurface::kSetup) {
     return command == Command::kOnboardingProgressGet ||
            command == Command::kOnboardingProgressPatch ||
@@ -369,6 +373,30 @@ bool CanFetchFromSetup(const GURL& url,
           (method == "POST" && path == "/api/magician/v2/components/plan"));
 }
 
+bool CanFetchLanSettingFromRunSetup(const GURL& url,
+                                    std::string_view method,
+                                    const base::DictValue& args) {
+  if (!url.SchemeIsHTTPOrHTTPS() || !IsLoopback(url) ||
+      url.path() != "/api/magician/v2/server/settings" || url.has_query() ||
+      url.has_ref() || url.has_username() || url.has_password() ||
+      args.FindBool("admin").value_or(false) ||
+      args.FindBool("read_setup").value_or(false) ||
+      !args.FindBool("read_session").value_or(true)) {
+    return false;
+  }
+  if (method == "GET") {
+    return !args.contains("body");
+  }
+  const auto* body = args.FindString("body");
+  if (method != "PUT" || !body || body->size() > 256) {
+    return false;
+  }
+  const auto payload = base::JSONReader::ReadDict(*body, base::JSON_PARSE_RFC);
+  const auto* reach = payload ? payload->FindDict("device_reach") : nullptr;
+  return payload && payload->size() == 1 && reach && reach->size() == 1 &&
+         reach->FindBool("lan_enabled").has_value();
+}
+
 bool CanFetchFromHud(const GURL& url,
                      std::string_view method,
                      const base::DictValue& args) {
@@ -425,6 +453,9 @@ bool CanFetch(SettingsSurface surface,
               const GURL& url,
               std::string_view method,
               const base::DictValue& args) {
+  if (surface == SettingsSurface::kRunSetup) {
+    return CanFetchLanSettingFromRunSetup(url, method, args);
+  }
   if (surface == SettingsSurface::kSetup) {
     return CanFetchFromSetup(url, method, args);
   }
@@ -690,7 +721,7 @@ base::DictValue RunEdgeAction(content::RenderFrameHost& frame,
       return SettingsUiError("Edge enrollment is unavailable");
     }
     return OpenSettings(frame, devices, {},
-                        WindowOpenDisposition::NEW_FOREGROUND_TAB);
+                        WindowOpenDisposition::kNewForegroundTab);
   }
   if (command == Command::kRevokeEdgeClient) {
     if (!status.enrolled) {
@@ -801,6 +832,9 @@ std::optional<SettingsSurface> GetSettingsSurface(
   if (url.SchemeIs(content::kChromeUIScheme) && url.host() == "magican-setup" &&
       url.path() == "/" && frame.GetWebUI()) {
     return SettingsSurface::kSetup;
+  }
+  if (url == GURL("chrome://magican-run/") && frame.GetWebUI()) {
+    return SettingsSurface::kRunSetup;
   }
   if (IsServerSettingsUrl(url)) {
     return SettingsSurface::kServerSettings;

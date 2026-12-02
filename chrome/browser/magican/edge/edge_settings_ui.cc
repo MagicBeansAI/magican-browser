@@ -194,7 +194,7 @@ void EdgeSettingsUI::HandleAction(Action action, const base::ListValue& args) {
       if (url.is_valid()) {
         contents->OpenURL(
             content::OpenURLParams(url, content::Referrer(),
-                                   WindowOpenDisposition::NEW_FOREGROUND_TAB,
+                                   WindowOpenDisposition::kNewForegroundTab,
                                    ui::PAGE_TRANSITION_AUTO_TOPLEVEL, false),
             {});
       }

@@ -29,6 +29,8 @@ namespace {
 
 constexpr auto kSetupTimeout = base::Seconds(15);
 constexpr auto kReachTimeout = base::Seconds(5);
+constexpr auto kRouteRefresh = base::Seconds(10);
+constexpr auto kRouteExpiry = base::Seconds(25);
 constexpr auto kMaxReopenBackoff = base::Seconds(60);
 constexpr std::string_view kPairedReachPath = "/api/magician/v2/devices/me";
 constexpr size_t kMaxReachReply = 24 * 1024;
@@ -37,7 +39,7 @@ constexpr net::NetworkTrafficAnnotationTag kPipeSetupTraffic =
       semantics {
         sender: "Magican Edge"
         description: "Reads reach and binds this device's public key."
-        trigger: "The user selects peer-to-peer or Edge reconnects that route."
+        trigger: "The user views available routes, selects peer-to-peer, or Edge reconnects that route."
         data: "Paired-device credential and a public iroh key."
         destination: OTHER
         destination_other: "The paired Magician server over HTTPS or the authenticated iroh pipe."
@@ -81,6 +83,61 @@ std::unique_ptr<network::SimpleURLLoader> MakeSetupRequest(
 EdgePairingKey EdgeService::PairingKey() const {
   return {configuration_->origin, profile_->workspace, profile_->device_id,
           profile_->bearer};
+}
+
+void EdgeService::ClearRouteAdvertisement() {
+  route_advertisement_request_.reset();
+  route_advertisement_.reset();
+  route_server_id_.clear();
+  next_route_refresh_ = {};
+  route_advertisement_expiry_ = {};
+}
+
+void EdgeService::RefreshRouteAdvertisement() {
+  const auto now = base::TimeTicks::Now();
+  if (!configuration_ || !profile_ || !ownership_ ||
+      route_advertisement_request_ || now < next_route_refresh_) {
+    return;
+  }
+  next_route_refresh_ = now + kRouteRefresh;
+  route_advertisement_request_ =
+      MakeSetupRequest(PairingKey(), configuration_->origin, kPairedReachPath,
+                       "GET", profile_->outer_headers, kReachTimeout);
+  route_advertisement_request_->DownloadToString(
+      host_factory_.get(),
+      base::BindOnce(&EdgeService::OnRouteAdvertisement,
+                     weak_factory_.GetWeakPtr(), settings_revision_),
+      kMaxReachReply);
+}
+
+void EdgeService::OnRouteAdvertisement(uint64_t revision,
+                                       std::optional<std::string> response) {
+  if (revision != settings_revision_ || !route_advertisement_request_) {
+    return;
+  }
+  const bool read =
+      route_advertisement_request_->NetError() == net::OK && response;
+  route_advertisement_request_.reset();
+  if (read && configuration_ && profile_ && ownership_) {
+    NoteRouteAdvertisement(*response);
+  } else {
+    route_advertisement_.reset();
+  }
+}
+
+void EdgeService::NoteRouteAdvertisement(const std::string& response) {
+  const std::string_view server_pin =
+      iroh_target_ ? iroh_target_->server_id : route_server_id_;
+  const std::string_view node_pin =
+      iroh_target_ ? std::string_view(iroh_target_->peer_node_id)
+                   : std::string_view();
+  auto advertisement =
+      ParseEdgeRouteAdvertisement(response, PairingKey(), server_pin, node_pin);
+  if (advertisement) {
+    route_server_id_ = advertisement->server_id;
+    route_advertisement_expiry_ = base::TimeTicks::Now() + kRouteExpiry;
+  }
+  route_advertisement_ = std::move(advertisement);
 }
 
 void EdgeService::RestorePipeSelection() {
@@ -184,6 +241,7 @@ void EdgeService::OnPipeReach(uint64_t revision,
 }
 
 bool EdgeService::ApplyReachRefresh(const std::string& response) {
+  NoteRouteAdvertisement(response);
   auto target = ParsePinnedEdgeReach(response, *iroh_target_, PairingKey());
   if (!target.has_value()) {
     if (target.error() == iroh::PipeReachError::kPairingMismatch) {
@@ -268,6 +326,13 @@ void EdgeService::OnIrohDiscovery(uint64_t revision,
   auto target = ok && response
                     ? ParseEdgePairedReach(*response, peer_key, PairingKey())
                     : std::nullopt;
+  if (target && !route_server_id_.empty() &&
+      target->server_id != route_server_id_) {
+    target.reset();
+  }
+  if (ok && response) {
+    NoteRouteAdvertisement(*response);
+  }
   auto request_body =
       base::WriteJson(base::DictValue().Set("peer_key", peer_key));
   if (!target || !request_body) {

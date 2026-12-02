@@ -185,6 +185,7 @@ void EdgeService::Configure(std::optional<EdgeConfiguration> configuration) {
   ResetConnection();
   ownership_.reset();
   profile_.reset();
+  ClearRouteAdvertisement();
   configuration_ = std::move(configuration);
   backoff_ = base::Seconds(2);
   AcquireOwnership();
@@ -249,7 +250,13 @@ void EdgeService::OnProfile(uint64_t revision,
     return;
   }
   credential_operation_pending_ = false;
-  profile_ = ReadProfile(configuration_->origin, std::move(encoded));
+  auto profile = ReadProfile(configuration_->origin, std::move(encoded));
+  if (!profile || !profile_ || profile->device_id != profile_->device_id ||
+      profile->workspace != profile_->workspace ||
+      profile->bearer != profile_->bearer) {
+    ClearRouteAdvertisement();
+  }
+  profile_ = std::move(profile);
   if (!profile_) {
     status_message_ = "Authorize Keychain access or enroll this browser.";
     return;

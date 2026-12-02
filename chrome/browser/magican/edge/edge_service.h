@@ -112,12 +112,16 @@ class EdgeService final
     bool remote_browser_control_allowed = false;
     bool connected = false;
     bool iroh_selected = false;
+    bool lan_advertised = false;
+    bool https_advertised = false;
+    bool peer_advertised = false;
     bool confirmation_pending = false;
     bool working = false;
     std::string_view message;
   };
 
   Status GetStatus() const;
+  void RefreshRouteAdvertisement();
   bool StageEnrollment(EnrollmentTicket ticket);
   void ConfirmEnrollment();
   void CancelEnrollment();
@@ -165,6 +169,10 @@ class EdgeService final
                                bool removed);
   void StoreEnrollment(std::string encoded);
   EdgePairingKey PairingKey() const;
+  void ClearRouteAdvertisement();
+  void OnRouteAdvertisement(uint64_t revision,
+                            std::optional<std::string> response);
+  void NoteRouteAdvertisement(const std::string& response);
   void RestorePipeSelection();
   void OpenSelectedPipe();
   void OnHttpsReach(uint64_t revision, std::optional<std::string> response);
@@ -228,6 +236,11 @@ class EdgeService final
   std::unique_ptr<network::SimpleURLLoader> iroh_setup_request_;
   std::unique_ptr<network::SimpleURLLoader> https_reach_request_;
   std::unique_ptr<network::SimpleURLLoader> pipe_reach_request_;
+  std::unique_ptr<network::SimpleURLLoader> route_advertisement_request_;
+  std::optional<EdgeRouteAdvertisement> route_advertisement_;
+  std::string route_server_id_;
+  base::TimeTicks next_route_refresh_;
+  base::TimeTicks route_advertisement_expiry_;
   std::optional<std::string> enrollment_to_save_;
   bool credential_operation_pending_ = false;
   std::string_view status_message_;
