@@ -177,6 +177,7 @@ source_set("unit_tests") {
     "runtime_status_unittest.cc",
     "setup_plan_unittest.cc",
     "setup_records_unittest.cc",
+    "setup_runner_unittest.cc",
     "tool_runner_unittest.cc",
     "uninstall_plan_unittest.cc",
     "uninstall_runner_unittest.cc",
