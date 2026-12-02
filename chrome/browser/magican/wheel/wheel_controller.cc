@@ -21,6 +21,7 @@ using automation::TabKey;
 
 struct WheelController::Entry : base::RefCounted<Entry> {
   bool available = false;
+  bool user_hold = false;
   uint64_t run_epoch = 0;
   WheelSnapshot snapshot;
   base::RepeatingCallbackList<void(WheelSnapshot)> changed;
@@ -83,6 +84,26 @@ void WheelController::ClearTabs() {
   NotifyUpdates();
 }
 
+void WheelController::TakeWheelOnUserInput(TabKey tab) {
+  auto it = tabs_.find(tab);
+  if (it == tabs_.end() ||
+      it->second->snapshot.driver != WheelDriver::kMagican) {
+    return;
+  }
+  it->second->user_hold = true;
+  RefreshTab(tab);
+  NotifyUpdates();
+}
+
+std::optional<uint64_t> WheelController::AgentRevision(TabKey tab) const {
+  auto it = tabs_.find(tab);
+  if (it == tabs_.end() ||
+      it->second->snapshot.driver != WheelDriver::kMagican) {
+    return std::nullopt;
+  }
+  return it->second->snapshot.revision;
+}
+
 base::CallbackListSubscription WheelController::WatchWheel(
     TabKey tab,
     WheelChanged callback) {
@@ -111,17 +132,22 @@ void WheelController::OnLaneStatusChanged(
   if (run.retired_executions.contains(status.execution_id)) {
     return;
   }
+  const bool learning_execution = !run.execution_id;
   if (run.execution_id != status.execution_id) {
-    run.RetireExecution();
+    if (!learning_execution) {
+      run.RetireExecution();
+      run.epoch = ++run_epoch_;
+    }
     run.execution_id = status.execution_id;
-    run.epoch = ++run_epoch_;
   } else if (run.terminal) {
     return;
   }
   run.paused = status.status == LaneRunStatus::kPaused;
   run.terminal = status.status == LaneRunStatus::kSucceeded ||
                  status.status == LaneRunStatus::kFailed;
-  RefreshLane(status.lane);
+  // The first status binds an identity to the same browser-local run. It
+  // fences older reservations, while preserving a hold taken before status.
+  RefreshLane(status.lane, /*invalidate_revision=*/learning_execution);
 }
 
 void WheelController::OnLaneRevoked(const std::string& lane) {
@@ -173,9 +199,10 @@ void WheelController::PruneTab(TabKey tab) {
   }
 }
 
-void WheelController::RefreshLane(const std::string& lane) {
+void WheelController::RefreshLane(const std::string& lane,
+                                  bool invalidate_revision) {
   for (TabKey tab : registry_->OwnedTabs(lane)) {
-    RefreshTab(tab);
+    RefreshTab(tab, invalidate_revision);
   }
   NotifyUpdates();
 }
@@ -194,10 +221,12 @@ void WheelController::RefreshTab(TabKey tab, bool invalidate_revision) {
       auto run = runs_.find(*lane);
       if (run != runs_.end() && !run->second.terminal) {
         epoch = run->second.epoch;
-        driver =
-            run->second.paused || registry_->GetControl(tab) == Control::kUser
-                ? WheelDriver::kYou
-                : WheelDriver::kMagican;
+        const bool holds_this_run =
+            entry->user_hold && entry->run_epoch == epoch;
+        driver = holds_this_run || run->second.paused ||
+                         registry_->GetControl(tab) == Control::kUser
+                     ? WheelDriver::kYou
+                     : WheelDriver::kMagican;
       }
     }
   }
@@ -205,6 +234,9 @@ void WheelController::RefreshTab(TabKey tab, bool invalidate_revision) {
   if (entry->snapshot.driver == driver && entry->run_epoch == epoch &&
       !(driver && invalidate_revision)) {
     return;
+  }
+  if (entry->run_epoch != epoch) {
+    entry->user_hold = false;
   }
   entry->run_epoch = epoch;
   entry->snapshot = {.driver = driver, .revision = ++revision_};

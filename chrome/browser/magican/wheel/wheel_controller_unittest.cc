@@ -157,6 +157,37 @@ TEST_F(WheelControllerTest,
   EXPECT_EQ(Read(kTab), reopened);
 }
 
+TEST_F(WheelControllerTest, UserTakeoverHoldsOnlyThisTabAndRun) {
+  registry_.GrantLane(kLane);
+  controller_.TabAvailable(kTab);
+  controller_.TabAvailable(kOtherTab);
+  ASSERT_TRUE(registry_.Own(kLane, kTab));
+  ASSERT_TRUE(registry_.Own(kLane, kOtherTab));
+  ASSERT_TRUE(controller_.AgentRevision(kTab));
+  const auto other = Read(kOtherTab);
+
+  controller_.TakeWheelOnUserInput(kTab);
+  const auto held = Read(kTab);
+  EXPECT_EQ(held.driver, WheelDriver::kYou);
+  EXPECT_EQ(registry_.GetControl(kTab), Control::kAgent);
+  EXPECT_EQ(Read(kOtherTab), other);
+  EXPECT_FALSE(controller_.AgentRevision(kTab));
+
+  Push("first", LaneRunStatus::kRunning);
+  const auto identified = Read(kTab);
+  EXPECT_EQ(identified.driver, WheelDriver::kYou);
+  EXPECT_GT(identified.revision, held.revision);
+  controller_.TabDocumentChanged(kTab);
+  EXPECT_GT(Read(kTab).revision, identified.revision);
+  EXPECT_FALSE(controller_.AgentRevision(kTab));
+  EXPECT_TRUE(controller_.AgentRevision(kOtherTab));
+
+  Push("next", LaneRunStatus::kRunning);
+  EXPECT_TRUE(controller_.AgentRevision(kTab));
+  registry_.RevokeLane(kLane);
+  EXPECT_FALSE(controller_.AgentRevision(kTab));
+}
+
 TEST_F(WheelControllerTest, RunEndClearsRetainedTabWithoutAnyStatus) {
   registry_.GrantLane(kLane);
   controller_.TabAvailable(kTab);

@@ -42,6 +42,12 @@ class WheelController final : public WheelStateProvider,
   void TabClosed(automation::TabKey tab);
   void ClearTabs();
 
+  // Called synchronously for a genuine activating input on the current tab.
+  // The local hold lasts for the owned run, including across page changes.
+  void TakeWheelOnUserInput(automation::TabKey tab);
+  // An agent can mutate only while the current owned tab has this revision.
+  std::optional<uint64_t> AgentRevision(automation::TabKey tab) const;
+
   base::CallbackListSubscription WatchWheel(automation::TabKey tab,
                                             WheelChanged callback) override;
 
@@ -75,7 +81,7 @@ class WheelController final : public WheelStateProvider,
 
   scoped_refptr<Entry> GetOrCreateEntry(automation::TabKey tab);
   void PruneTab(automation::TabKey tab);
-  void RefreshLane(const std::string& lane);
+  void RefreshLane(const std::string& lane, bool invalidate_revision = false);
   void RefreshTab(automation::TabKey tab, bool invalidate_revision = false);
   void NotifyUpdates();
 
