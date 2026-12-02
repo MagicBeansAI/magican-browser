@@ -10,6 +10,7 @@
 #include "base/functional/bind.h"
 #include "base/memory/scoped_refptr.h"
 #include "chrome/browser/collaboration/messaging/messaging_backend_service_factory.h"
+#include "chrome/browser/magican/wheel/foreign_devtools_state.h"
 #include "chrome/browser/ui/performance_controls/tab_resource_usage_tab_helper.h"
 #include "chrome/browser/ui/tab_ui_helper.h"
 #include "chrome/browser/ui/tabs/alert/tab_alert_controller.h"
@@ -54,6 +55,15 @@ TabData TabData::FromTabInterface(tabs::TabInterface* tab_interface) {
   tab_data.is_tab_discarded = tab_ui_helper->IsDiscarded();
   tab_data.last_committed_url = tab_ui_helper->GetLastCommittedURL();
   tab_data.alert_state = tab_alert_controller->GetAlertToShow();
+  tab_data.wheel_driver =
+      magican::wheel::ReadWheelState(tab_interface->GetHandle().raw_value())
+          .driver;
+  if (magican::wheel::IsWheelUiEnabled()) {
+    using magican::wheel::ForeignDevToolsState;
+    auto* state =
+        ForeignDevToolsState::FromWebContents(tab_interface->GetContents());
+    tab_data.has_foreign_devtools = state && state->attached();
+  }
   tab_data.pinned = tab_interface->IsPinned();
   tab_data.blocked = tab_interface->IsBlocked();
 
@@ -98,8 +108,11 @@ bool TabData::operator==(const TabData& other) const {
          network_state == other.network_state &&
          is_tab_discarded == other.is_tab_discarded &&
          last_committed_url == other.last_committed_url &&
-         alert_state == other.alert_state && pinned == other.pinned &&
-         blocked == other.blocked && thumbnail == other.thumbnail &&
+         alert_state == other.alert_state &&
+         wheel_driver == other.wheel_driver &&
+         has_foreign_devtools == other.has_foreign_devtools &&
+         pinned == other.pinned && blocked == other.blocked &&
+         thumbnail == other.thumbnail &&
          tab_resource_usage == other.tab_resource_usage;
 }
 
@@ -134,6 +147,14 @@ TabDataObserver::TabDataObserver(TabInterface* tab_interface)
           base::BindRepeating(&TabDataObserver::OnResourceUsageChanged,
                               base::Unretained(this)));
 
+  if (magican::wheel::IsWheelUiEnabled()) {
+    wheel_observation_ =
+        std::make_unique<magican::wheel::WheelStateObservation>(
+            tab_interface->GetHandle().raw_value(),
+            base::BindRepeating(&TabDataObserver::OnWheelChanged,
+                                base::Unretained(this)));
+    ObserveForeignDevTools(tab_interface->GetContents());
+  }
   // Initialize the tab data.
   OnTabUIChange();
 }
@@ -153,7 +174,10 @@ void TabDataObserver::OnTabUIChange() {
   TabData updated_tab_data = TabData::FromTabInterface(tab_interface_);
   if (tab_data_ != updated_tab_data) {
     const TabChangeType change_type =
-        tab_data_.needs_attention != updated_tab_data.needs_attention
+        tab_data_.needs_attention != updated_tab_data.needs_attention &&
+                tab_data_.wheel_driver == updated_tab_data.wheel_driver &&
+                tab_data_.has_foreign_devtools ==
+                    updated_tab_data.has_foreign_devtools
             ? TabChangeType::kAttentionOnly
             : TabChangeType::kAll;
     tab_data_ = updated_tab_data;
@@ -164,6 +188,30 @@ void TabDataObserver::OnTabUIChange() {
 void TabDataObserver::OnAlertsChanged(std::optional<TabAlert> alert_to_show) {
   if (tab_data_.alert_state != alert_to_show) {
     tab_data_.alert_state = alert_to_show;
+    NotifyTabDataChanged(TabChangeType::kAll);
+  }
+}
+
+void TabDataObserver::OnWheelChanged(magican::wheel::WheelSnapshot snapshot) {
+  if (tab_data_.wheel_driver != snapshot.driver) {
+    tab_data_.wheel_driver = snapshot.driver;
+    NotifyTabDataChanged(TabChangeType::kAll);
+  }
+}
+
+void TabDataObserver::ObserveForeignDevTools(content::WebContents* contents) {
+  using magican::wheel::ForeignDevToolsState;
+  auto* state = ForeignDevToolsState::GetOrCreateForWebContents(contents);
+  foreign_devtools_subscription_ = state->RegisterChangedCallback(
+      base::BindRepeating(&TabDataObserver::OnForeignDevToolsChanged,
+                          base::Unretained(this), base::Unretained(state)));
+  tab_data_.has_foreign_devtools = state->attached();
+}
+
+void TabDataObserver::OnForeignDevToolsChanged(
+    magican::wheel::ForeignDevToolsState* state) {
+  if (tab_data_.has_foreign_devtools != state->attached()) {
+    tab_data_.has_foreign_devtools = state->attached();
     NotifyTabDataChanged(TabChangeType::kAll);
   }
 }
@@ -187,6 +235,11 @@ void TabDataObserver::OnBlockedStateChanged(tabs::TabInterface* tab_interface,
 void TabDataObserver::OnTabDiscarded(tabs::TabInterface* tab_interface,
                                      content::WebContents* old_web_contents,
                                      content::WebContents* new_web_contents) {
+  const bool had_foreign_devtools = tab_data_.has_foreign_devtools;
+  if (magican::wheel::IsWheelUiEnabled()) {
+    ObserveForeignDevTools(new_web_contents);
+  }
+
   // Update the thumbnail because the thumbnail's delegate has changed after a
   // discard. TabFeatures has already recreated the helper for the new
   // contents: it subscribed to the discard callback list first.
@@ -194,7 +247,8 @@ void TabDataObserver::OnTabDiscarded(tabs::TabInterface* tab_interface,
       ThumbnailTabHelper::From(tab_interface);
   scoped_refptr<ThumbnailImage> updated_thumbnail =
       thumbnail_tab_helper ? thumbnail_tab_helper->thumbnail() : nullptr;
-  if (tab_data_.thumbnail != updated_thumbnail) {
+  if (tab_data_.thumbnail != updated_thumbnail ||
+      had_foreign_devtools != tab_data_.has_foreign_devtools) {
     tab_data_.thumbnail = updated_thumbnail;
     NotifyTabDataChanged(TabChangeType::kAll);
   }
@@ -209,6 +263,8 @@ void TabDataObserver::OnTabDetached(tabs::TabInterface* tab_interface,
     blocked_state_change_subscription_ = base::CallbackListSubscription();
     tab_detached_subscription_ = base::CallbackListSubscription();
     tab_resource_usage_subscription_ = base::CallbackListSubscription();
+    wheel_observation_.reset();
+    foreign_devtools_subscription_ = {};
     tab_interface_ = nullptr;
   }
 }

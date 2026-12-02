@@ -20,13 +20,10 @@
 #include "base/timer/timer.h"
 #include "chrome/browser/magican/automation/lane_observers.h"
 #include "chrome/browser/magican/overlay/automation_overlay_controller.h"
+#include "chrome/browser/magican/wheel/wheel_state.h"
 
 namespace magican::automation {
 class LaneRegistry;
-}
-
-namespace magican::wheel {
-class WheelStateObservation;
 }
 
 namespace magican {
@@ -52,8 +49,6 @@ class AutomationOverlayLaneObserver final
   struct DisplayedTab {
     base::WeakPtr<content::WebContents> contents;
     base::CallbackListSubscription will_discard;
-    std::unique_ptr<wheel::WheelStateObservation> wheel;
-    std::optional<mojom::OverlayState> state;
   };
 
   struct PendingCommand {
@@ -74,25 +69,30 @@ class AutomationOverlayLaneObserver final
   void OnLaneCommandCompleted(const automation::LaneCommand& command,
                               const std::optional<std::string>& error) override;
 
-  void UpdateTab(automation::TabKey tab, const automation::LaneStatus& status);
-  void RefreshReplacedContents(automation::TabKey tab);
-  void RefreshWheelState(automation::TabKey tab);
-  mojom::OverlayState EffectiveState(
-      automation::TabKey tab,
-      const automation::LaneStatus& status) const;
+  void WatchTabWheel(automation::TabKey tab);
+  void OnWheelChanged(automation::TabKey tab, wheel::WheelSnapshot snapshot);
+  void RefreshTab(automation::TabKey tab);
+  void UpdateTab(automation::TabKey tab,
+                 const std::string& lane,
+                 const automation::LaneStatus* status,
+                 wheel::WheelSnapshot snapshot);
   void UpdateControls(automation::TabKey tab,
                       content::WebContents* contents,
-                      const automation::LaneStatus& status);
+                      const automation::LaneStatus* status,
+                      wheel::WheelSnapshot snapshot);
   void RefreshLaneControls(const std::string& lane);
   void RequestControl(automation::TabKey tab,
                       const std::string& lane,
                       const std::string& execution_id,
+                      wheel::WheelSnapshot presented_wheel,
                       automation::ExecutionControlAction action);
   void ClearPendingControl(const std::string& lane);
   void ClearLaneDisplay(const std::string& lane);
   void ClearTab(automation::TabKey tab);
   const raw_ref<automation::LaneRegistry> registry_;
   std::map<automation::TabKey, DisplayedTab> displayed_tabs_;
+  std::map<automation::TabKey, std::unique_ptr<wheel::WheelStateObservation>>
+      wheel_observations_;
   std::map<automation::TabKey, PendingCommand> pending_commands_;
   // Genuine status pushes acknowledge requests. Other display updates only
   // re-read this state. A lane has at most one request in flight.

@@ -427,6 +427,10 @@ std::optional<uint64_t> BrowserAutomationHost::WheelMutationRevision(
   return 0;
 }
 
+bool BrowserAutomationHost::AcceptsLaneStatus(const LaneStatus& status) const {
+  return !wheel_controller_ || wheel_controller_->AcceptsStatus(status);
+}
+
 bool BrowserAutomationHost::RequestExecutionControl(
     std::string_view lane,
     std::string_view execution_id,
@@ -542,10 +546,6 @@ void BrowserAutomationHost::OnControlSessionClosed(
     }
     control_connection_observers_.Notify(false);
   }
-}
-
-bool BrowserAutomationHost::AcceptsLaneStatus(const LaneStatus& status) const {
-  return !wheel_controller_ || wheel_controller_->AcceptsStatus(status);
 }
 
 Profile* BrowserAutomationHost::GetAutomationProfile() {

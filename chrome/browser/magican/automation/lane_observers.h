@@ -30,9 +30,6 @@
 
 namespace magican::automation {
 
-// A tab, as the raw value of its tabs::TabHandle. Ownership is keyed on the
-// tab, never on a DevTools targetId (spec §2.3).
-
 // A native run's state as Magician pushes it (Magican.setLaneStatus,
 // contract v1 §4.5). The sets are the extension's normalised ones
 // (magicutor/extension/execution_status.js:8-36).

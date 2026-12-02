@@ -566,6 +566,35 @@ void DevToolsAgentHostImpl::NotifyNavigated() {
     observer.DevToolsAgentHostNavigated(this);
 }
 
+void DevToolsAgentHostImpl::NotifyWebContentsTreeChanged(
+    WebContents* subtree_root) {
+  std::vector<scoped_refptr<DevToolsAgentHostImpl>> affected;
+  for (const auto& entry : GetDevtoolsInstances()) {
+    auto* host = entry.second;
+    if (!host->IsAttached()) {
+      continue;
+    }
+    for (auto* contents = host->GetWebContents(); contents;
+         contents = contents->GetOuterWebContents()) {
+      if (contents == subtree_root) {
+        affected.emplace_back(host);
+        break;
+      }
+    }
+  }
+  for (const auto& host : affected) {
+    host->NotifyWebContentsChanged();
+  }
+}
+
+void DevToolsAgentHostImpl::NotifyWebContentsChanged() {
+  if (IsAttached()) {
+    if (auto* delegate = DevToolsManager::GetInstance()->delegate()) {
+      delegate->AgentHostWebContentsChanged(this);
+    }
+  }
+}
+
 void DevToolsAgentHostImpl::NotifyAttached() {
   for (auto& observer : GetDevtoolsObservers())
     observer.DevToolsAgentHostAttached(this);

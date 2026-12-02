@@ -111,15 +111,20 @@ std::u16string GetHoverCardAccessibilityText(const tabs::TabGroupData& data) {
 
   std::u16string group_title = data.visual_data.title();
 
+  std::u16string label;
   if (group_title.empty()) {
-    return l10n_util::GetStringFUTF16(
+    label = l10n_util::GetStringFUTF16(
         IDS_GROUP_AX_LABEL_UNNAMED_GROUP_FORMAT,
         {shared_state, list_string, collapsed_state}, nullptr);
   } else {
-    return l10n_util::GetStringFUTF16(
+    label = l10n_util::GetStringFUTF16(
         IDS_GROUP_AX_LABEL_NAMED_GROUP_FORMAT,
         {shared_state, group_title, list_string, collapsed_state}, nullptr);
   }
+  if (data.visual_data.is_collapsed() && data.wheel_needs_you) {
+    return l10n_util::GetStringFUTF16(IDS_MAGICAN_WHEEL_GROUP_NEEDS_YOU, label);
+  }
+  return label;
 }
 
 }  // namespace tab_groups

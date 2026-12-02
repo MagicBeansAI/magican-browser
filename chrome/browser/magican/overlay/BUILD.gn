@@ -10,6 +10,7 @@ source_set("overlay") {
 
   public_deps = [
     "//base",
+    "//chrome/browser/magican/wheel",
     "//chrome/common:mojo_bindings",
     "//components/prefs",
     "//content/public/browser",
@@ -32,6 +33,7 @@ source_set("controls") {
   public_deps = [
     "//base",
     "//chrome/browser/magican/automation:core",
+    "//chrome/browser/magican/wheel",
     "//chrome/common:mojo_bindings",
     "//content/public/browser",
     "//ui/views",
@@ -39,6 +41,7 @@ source_set("controls") {
 
   deps = [
     "//chrome/app:generated_resources",
+    "//chrome/browser/magican/wheel:presentation",
     "//chrome/browser/ui/views/frame:browser_view_header",
     "//components/tabs:public",
     "//ui/base",
@@ -56,7 +59,10 @@ source_set("browser_tests") {
   deps = [
     ":lane_observer",
     ":overlay",
+    "//base/test:test_support",
+    "//chrome/browser/magican/wheel:test_support",
     "//chrome/browser/tab_list",
+    "//chrome/common:magican_features",
     "//chrome/test:test_support",
     "//components/tabs:public",
     "//content/test:test_support",
@@ -74,6 +80,7 @@ source_set("lane_observer") {
   public_deps = [
     ":overlay",
     "//chrome/browser/magican/automation:core",
+    "//chrome/browser/magican/wheel",
   ]
 
   deps = [
@@ -93,9 +100,12 @@ source_set("interactive_ui_tests") {
     ":lane_observer",
     "//base",
     "//base/test:test_support",
+    "//chrome/app:generated_resources",
+    "//chrome/browser/magican/wheel:test_support",
     "//chrome/browser/tab_list",
     "//chrome/browser/ui/browser_window",
     "//chrome/browser/ui/tabs:tab_strip",
+    "//chrome/common:magican_features",
     "//chrome/test:test_support",
     "//chrome/test:test_support_ui",
     "//components/tabs:public",

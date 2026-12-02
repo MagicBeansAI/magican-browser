@@ -4,6 +4,7 @@
 
 #include "chrome/browser/ui/views/tabs/tab/tab_accessibility.h"
 
+#include "chrome/browser/magican/wheel/wheel_presentation.h"
 #include "chrome/browser/ui/browser_window/public/browser_window_interface.h"
 #include "chrome/browser/ui/location_bar/location_bar.h"
 #include "chrome/browser/ui/performance_controls/tab_resource_usage_tab_helper.h"
@@ -73,6 +74,8 @@ bool ShouldUpdateAccessibleName(const TabData& old_data,
   return ((old_data.network_state != new_data.network_state) ||
           old_data.is_crashed != new_data.is_crashed ||
           old_data.alert_state != new_data.alert_state ||
+          old_data.wheel_driver != new_data.wheel_driver ||
+          old_data.has_foreign_devtools != new_data.has_foreign_devtools ||
           old_data.should_show_discard_status !=
               new_data.should_show_discard_status ||
           old_data.discarded_memory_savings !=
@@ -141,6 +144,19 @@ std::u16string GetAccessibleTabLabel(const TabInterface* tab,
   // Tab is pinned.
   if (tab->IsPinned()) {
     title = l10n_util::GetStringFUTF16(IDS_TAB_AX_LABEL_PINNED_FORMAT, title);
+  }
+
+  if (tab_data->wheel_driver) {
+    title = l10n_util::GetStringFUTF16(
+        IDS_MAGICAN_WHEEL_STATUS_AND_TITLE, title,
+        l10n_util::GetStringUTF16(
+            magican::wheel::DriverLabelId(*tab_data->wheel_driver)));
+  }
+
+  if (tab_data->has_foreign_devtools) {
+    title = l10n_util::GetStringFUTF16(
+        IDS_MAGICAN_WHEEL_STATUS_AND_TITLE, title,
+        l10n_util::GetStringUTF16(IDS_MAGICAN_FOREIGN_DEVTOOLS_ATTACHED));
   }
 
   // Tab has crashed.

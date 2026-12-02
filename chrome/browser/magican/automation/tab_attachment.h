@@ -56,6 +56,9 @@ class TabAttachment : public TabChannel,
   bool MayWriteLocalFiles() override;
   std::optional<url::Origin> GetNavigationInitiatorOrigin() override;
   std::string GetTypeForMetrics() override;
+  AttachmentSource GetAttachmentSource() override {
+    return AttachmentSource::kEmbedderAutomation;
+  }
 
  private:
   TabAttachment(scoped_refptr<content::DevToolsAgentHost> agent_host,

@@ -10,6 +10,7 @@
 #include "base/test/metrics/histogram_tester.h"
 #include "base/test/metrics/user_action_tester.h"
 #include "base/test/run_until.h"
+#include "base/values.h"
 #include "build/build_config.h"
 #include "chrome/browser/media/webrtc/media_capture_devices_dispatcher.h"
 #include "chrome/browser/performance_manager/public/user_tuning/user_performance_tuning_manager.h"
@@ -22,6 +23,7 @@
 #include "chrome/browser/ui/tabs/alert/tab_alert_controller.h"
 #include "chrome/browser/ui/tabs/split_tab_metrics.h"
 #include "chrome/browser/ui/tabs/tab_change_type.h"
+#include "chrome/browser/ui/tabs/tab_data.h"
 #include "chrome/browser/ui/tabs/tab_enums.h"
 #include "chrome/browser/ui/tabs/tab_group_model.h"
 #include "chrome/browser/ui/tabs/tab_strip_model.h"
@@ -37,6 +39,7 @@
 #include "chrome/browser/ui/views/tabs/common/tab_collection_animating_layout_manager.h"
 #include "chrome/browser/ui/views/tabs/common/tab_collection_node.h"
 #include "chrome/browser/ui/views/tabs/common/tab_view_horizontal_layout.h"
+#include "chrome/browser/ui/views/tabs/hovercard/fade_label_view.h"
 #include "chrome/browser/ui/views/tabs/hovercard/tab_hover_card_bubble_view.h"
 #include "chrome/browser/ui/views/tabs/tab/glow_hover_controller.h"
 #include "chrome/browser/ui/views/tabs/tab/tab_close_button.h"
@@ -44,15 +47,19 @@
 #include "chrome/browser/ui/views/tabs/tab/tab_title.h"
 #include "chrome/browser/ui/views/tabs/tab_style_views.h"
 #include "chrome/browser/ui/views/test/vertical_tabs_browser_test_mixin.h"
+#include "chrome/common/magican_features.h"
 #include "chrome/grit/generated_resources.h"
 #include "chrome/test/base/in_process_browser_test.h"
 #include "chrome/test/base/ui_test_utils.h"
 #include "components/data_sharing/public/features.h"
 #include "components/tabs/public/tab_alert.h"
+#include "content/public/browser/devtools_agent_host.h"
+#include "content/public/browser/unowned_inner_web_contents_client.h"
 #include "content/public/browser/web_contents.h"
 #include "content/public/browser/web_contents_observer.h"
 #include "content/public/test/browser_test.h"
 #include "content/public/test/browser_test_utils.h"
+#include "content/public/test/test_devtools_protocol_client.h"
 #include "media/base/media_switches.h"
 #include "net/test/embedded_test_server/embedded_test_server.h"
 #include "ui/base/l10n/l10n_util.h"
@@ -63,6 +70,7 @@
 #include "ui/events/test/event_generator.h"
 #include "ui/gfx/animation/animation_test_api.h"
 #include "ui/gfx/geometry/rounded_corners_f.h"
+#include "ui/views/accessibility/view_accessibility.h"
 #include "ui/views/controls/button/button_controller.h"
 #include "ui/views/controls/label.h"
 #include "ui/views/focus/focus_manager.h"
@@ -835,6 +843,188 @@ IN_PROC_BROWSER_TEST_F(TabViewTest,
   hover_card_controller()->UpdateHoverCard(
       nullptr, TabSlotController::HoverCardUpdateType::kTabRemoved);
   EXPECT_EQ(nullptr, hover_card_controller()->target_tab());
+}
+
+IN_PROC_BROWSER_TEST_F(TabViewTest, OpenHoverCardTracksWheelDriver) {
+  auto* tab_view = GetTabView(0);
+  ASSERT_TRUE(tab_view);
+  auto* hover_card = hover_card_controller();
+  ASSERT_TRUE(hover_card);
+  auto data =
+      tabs::TabData::FromTabInterface(tab_strip_model()->GetTabAtIndex(0));
+  data.wheel_driver = magican::wheel::WheelDriver::kMagican;
+  tab_view->SetDataForTesting(data);
+  hover_card->UpdateHoverCard(tab_view,
+                              TabSlotController::HoverCardUpdateType::kHover);
+  ASSERT_TRUE(base::test::RunUntil(
+      [&] { return hover_card->IsHoverCardShowingForTab(tab_view); }));
+
+  auto* label =
+      hover_card->hover_card_for_testing()->GetWheelStatusViewForTesting();
+  ASSERT_TRUE(label->GetVisible());
+  EXPECT_EQ(label->GetText(),
+            l10n_util::GetStringUTF16(IDS_MAGICAN_WHEEL_MAGICAN));
+
+  data.wheel_driver = magican::wheel::WheelDriver::kNeedsYou;
+  tab_view->SetDataForTesting(data);
+  EXPECT_EQ(label->GetText(),
+            l10n_util::GetStringUTF16(IDS_MAGICAN_WHEEL_NEEDS_YOU));
+
+  data.wheel_driver.reset();
+  tab_view->SetDataForTesting(data);
+  EXPECT_FALSE(label->GetVisible());
+  EXPECT_TRUE(hover_card->IsHoverCardShowingForTab(tab_view));
+}
+
+class TaggedDebuggerClient : public content::TestDevToolsProtocolClient {
+ public:
+  explicit TaggedDebuggerClient(AttachmentSource source) : source_(source) {
+    SetIsTrusted(true);
+  }
+  ~TaggedDebuggerClient() override { DetachProtocolClient(); }
+
+  AttachmentSource GetAttachmentSource() override { return source_; }
+
+ private:
+  const AttachmentSource source_;
+};
+
+class ForeignDevToolsTabViewTest : public TabViewTest {
+ public:
+  const std::vector<base::test::FeatureRefAndParams> GetEnabledFeatures()
+      override {
+    return {{chrome::features::kMagicanPhase3, {}}};
+  }
+
+ protected:
+  bool HasForeignStatus(const TabView& view) {
+    return view.data().has_foreign_devtools;
+  }
+};
+
+IN_PROC_BROWSER_TEST_F(ForeignDevToolsTabViewTest,
+                       MixedSessionsUpdateOpenHoverCardAndAccessibleName) {
+  using Source = content::DevToolsAgentHostClient::AttachmentSource;
+  auto* view = GetTabView(0);
+  ASSERT_TRUE(view);
+  auto* contents = tab_strip_model()->GetWebContentsAt(0);
+  TaggedDebuggerClient built_in(Source::kDevToolsWindow);
+  TaggedDebuggerClient native_lane(Source::kEmbedderAutomation);
+  TaggedDebuggerClient unspecified(Source::kUnspecified);
+  built_in.AttachToWebContents(contents);
+  native_lane.AttachToWebContents(contents);
+  unspecified.AttachToWebContents(contents);
+  base::RunLoop().RunUntilIdle();
+  EXPECT_FALSE(HasForeignStatus(*view));
+
+  auto* hover_card = hover_card_controller();
+  hover_card->UpdateHoverCard(view,
+                              TabSlotController::HoverCardUpdateType::kHover);
+  ASSERT_TRUE(base::test::RunUntil(
+      [&] { return hover_card->IsHoverCardShowingForTab(view); }));
+  auto* label =
+      hover_card->hover_card_for_testing()->GetForeignDevToolsViewForTesting();
+  EXPECT_FALSE(label->GetVisible());
+
+  TaggedDebuggerClient remote(Source::kRemoteDebugger);
+  TaggedDebuggerClient extension(Source::kExtensionDebugger);
+  remote.AttachToTabTarget(contents);
+  extension.AttachToWebContents(contents);
+  ASSERT_TRUE(base::test::RunUntil([&] { return label->GetVisible(); }));
+  const auto notice =
+      l10n_util::GetStringUTF16(IDS_MAGICAN_FOREIGN_DEVTOOLS_ATTACHED);
+  EXPECT_EQ(label->GetText(), notice);
+  EXPECT_TRUE(view->GetViewAccessibility().GetCachedName().contains(notice));
+
+  remote.DetachProtocolClient();
+  base::RunLoop().RunUntilIdle();
+  EXPECT_TRUE(label->GetVisible());
+  extension.DetachProtocolClient();
+  ASSERT_TRUE(base::test::RunUntil([&] { return !label->GetVisible(); }));
+  EXPECT_FALSE(view->GetViewAccessibility().GetCachedName().contains(notice));
+  EXPECT_TRUE(hover_card->IsHoverCardShowingForTab(view));
+}
+
+IN_PROC_BROWSER_TEST_F(ForeignDevToolsTabViewTest,
+                       BrowserTargetChildTracksContentsReassociation) {
+  using Source = content::DevToolsAgentHostClient::AttachmentSource;
+  AppendTab();
+  auto* first_view = GetTabView(0);
+  auto* second_view = GetTabView(1);
+  ASSERT_TRUE(first_view);
+  ASSERT_TRUE(second_view);
+  auto host = content::DevToolsAgentHost::GetOrCreateForTab(
+      tab_strip_model()->GetWebContentsAt(0));
+
+  TaggedDebuggerClient remote(Source::kRemoteDebugger);
+  remote.AttachToBrowserTarget();
+  base::RunLoop().RunUntilIdle();
+  EXPECT_FALSE(HasForeignStatus(*first_view));
+  EXPECT_FALSE(HasForeignStatus(*second_view));
+
+  base::DictValue params;
+  params.Set("targetId", host->GetId());
+  params.Set("flatten", true);
+  const auto* result =
+      remote.SendCommandSync("Target.attachToTarget", std::move(params));
+  ASSERT_TRUE(result && result->FindString("sessionId"));
+  ASSERT_TRUE(
+      base::test::RunUntil([&] { return HasForeignStatus(*first_view); }));
+  EXPECT_FALSE(HasForeignStatus(*second_view));
+
+  host->DisconnectWebContents();
+  host->ConnectWebContents(tab_strip_model()->GetWebContentsAt(1));
+  ASSERT_TRUE(base::test::RunUntil([&] {
+    return !HasForeignStatus(*first_view) && HasForeignStatus(*second_view);
+  }));
+
+  remote.DetachProtocolClient();
+  ASSERT_TRUE(
+      base::test::RunUntil([&] { return !HasForeignStatus(*second_view); }));
+}
+
+IN_PROC_BROWSER_TEST_F(ForeignDevToolsTabViewTest,
+                       InnerContentsMovesWithLiveDebugger) {
+  using Source = content::DevToolsAgentHostClient::AttachmentSource;
+  AppendTab();
+  auto* first = tab_strip_model()->GetWebContentsAt(0);
+  auto* second = tab_strip_model()->GetWebContentsAt(1);
+  ASSERT_TRUE(content::NavigateToURL(first, GURL("about:blank")));
+  for (auto* contents : {first, second}) {
+    ASSERT_TRUE(content::ExecJs(
+        contents,
+        "document.body.appendChild(document.createElement('iframe'))"));
+    ASSERT_TRUE(content::ChildFrameAt(contents->GetPrimaryMainFrame(), 0));
+  }
+  auto* first_view = GetTabView(0);
+  auto* second_view = GetTabView(1);
+  ASSERT_TRUE(first_view);
+  ASSERT_TRUE(second_view);
+
+  auto inner = content::WebContents::Create(
+      content::WebContents::CreateParams(first->GetBrowserContext()));
+  auto key = content::UnownedInnerWebContentsClient::GetPassKeyForTesting();
+  first->AttachUnownedInnerWebContents(
+      key, inner.get(), content::ChildFrameAt(first->GetPrimaryMainFrame(), 0));
+  TaggedDebuggerClient remote(Source::kRemoteDebugger);
+  remote.AttachToTabTarget(inner.get());
+  EXPECT_TRUE(
+      base::test::RunUntil([&] { return HasForeignStatus(*first_view); }));
+
+  first->DetachUnownedInnerWebContents(key, inner.get());
+  EXPECT_TRUE(
+      base::test::RunUntil([&] { return !HasForeignStatus(*first_view); }));
+  second->AttachUnownedInnerWebContents(
+      key, inner.get(),
+      content::ChildFrameAt(second->GetPrimaryMainFrame(), 0));
+  EXPECT_TRUE(
+      base::test::RunUntil([&] { return HasForeignStatus(*second_view); }));
+  EXPECT_FALSE(HasForeignStatus(*first_view));
+
+  remote.DetachProtocolClient();
+  EXPECT_TRUE(
+      base::test::RunUntil([&] { return !HasForeignStatus(*second_view); }));
+  second->DetachUnownedInnerWebContents(key, inner.get());
 }
 
 class TabViewDataSharingEnabledTest : public TabViewTest {

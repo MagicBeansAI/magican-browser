@@ -152,6 +152,9 @@ class CONTENT_EXPORT DevToolsManagerDelegate {
   virtual void ClientAttached(DevToolsAgentHostClientChannel* channel);
   virtual void ClientDetached(DevToolsAgentHostClientChannel* channel);
 
+  // Called after an attached target's WebContents association changes.
+  virtual void AgentHostWebContentsChanged(DevToolsAgentHost* agent_host) {}
+
   // Returns whether embedder allows to inspect given |agent_host|.
   virtual bool AllowInspectingTarget(DevToolsAgentHost* agent_host);
 

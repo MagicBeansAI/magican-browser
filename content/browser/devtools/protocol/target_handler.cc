@@ -224,6 +224,10 @@ class BrowserToPageConnector {
       return connector_->peer_metadata_;
     }
 
+    AttachmentSource GetAttachmentSource() override {
+      return connector_->attachment_source_;
+    }
+
    private:
     raw_ptr<BrowserToPageConnector> connector_;
     BrowserConnectorHostClientPermissions permissions_;
@@ -234,10 +238,12 @@ class BrowserToPageConnector {
       DevToolsAgentHost* page_host,
       BrowserConnectorHostClientPermissions permissions,
       DevToolsAgentHostClient::PeerMetadata peer_metadata,
+      DevToolsAgentHostClient::AttachmentSource attachment_source,
       std::unique_ptr<Target::Backend::ExposeDevToolsProtocolCallback> callback)
       : binding_name_(binding_name),
         page_host_(page_host),
         peer_metadata_(std::move(peer_metadata)),
+        attachment_source_(attachment_source),
         pending_callback_(std::move(callback)) {
     browser_host_ = BrowserDevToolsAgentHost::CreateForDiscovery();
     browser_host_client_ = std::make_unique<BrowserConnectorHostClient>(
@@ -368,6 +374,7 @@ class BrowserToPageConnector {
   scoped_refptr<DevToolsAgentHost> browser_host_;
   scoped_refptr<DevToolsAgentHost> page_host_;
   DevToolsAgentHostClient::PeerMetadata peer_metadata_;
+  const DevToolsAgentHostClient::AttachmentSource attachment_source_;
   std::unique_ptr<BrowserConnectorHostClient> browser_host_client_;
   std::unique_ptr<BrowserConnectorHostClient> page_host_client_;
   int page_message_id_ = 0;
@@ -528,6 +535,9 @@ class TargetHandler::Session : public DevToolsAgentHostClient {
   }
 
   std::string GetTypeForMetrics() override { return "DevTools"; }
+  AttachmentSource GetAttachmentSource() override {
+    return GetRootClient()->GetAttachmentSource();
+  }
   PeerMetadata GetPeerMetadata() override {
     return GetRootClient()->GetPeerMetadata();
   }
@@ -1361,7 +1371,8 @@ void TargetHandler::ExposeDevToolsProtocol(
 
   new BrowserToPageConnector(
       binding_name.value_or("cdp"), agent_host.get(), permissions,
-      root_session_->GetClient()->GetPeerMetadata(), std::move(callback));
+      root_session_->GetClient()->GetPeerMetadata(),
+      root_session_->GetClient()->GetAttachmentSource(), std::move(callback));
 }
 
 Response TargetHandler::CreateTarget(

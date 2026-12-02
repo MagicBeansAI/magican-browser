@@ -9,11 +9,13 @@
 
 #include <memory>
 #include <optional>
+#include <string>
 
 #include "base/callback_list.h"
 #include "base/functional/callback.h"
 #include "base/memory/weak_ptr.h"
 #include "chrome/browser/magican/automation/lane_observers.h"
+#include "chrome/browser/magican/wheel/wheel_state.h"
 #include "chrome/common/magican/automation_overlay.mojom-shared.h"
 #include "content/public/browser/weak_document_ptr.h"
 #include "content/public/browser/web_contents_observer.h"
@@ -46,10 +48,17 @@ class AutomationOverlayControls final
 
   ~AutomationOverlayControls() override;
 
-  static bool IsActionAllowed(mojom::OverlayState state, Action action);
-  void Present(mojom::OverlayState state, bool enabled, Request request);
+  static bool IsActionAllowed(
+      mojom::OverlayState state,
+      Action action,
+      std::optional<wheel::WheelDriver> driver = std::nullopt);
+  void Present(std::optional<mojom::OverlayState> state,
+               bool enabled,
+               Request request,
+               std::optional<wheel::WheelDriver> driver = std::nullopt);
   void Clear();
 
+  std::optional<std::u16string> GetSubtitleForTesting() const;
   views::View* GetButtonForTesting(Action action) const;
   base::RepeatingClosure GetButtonCallbackForTesting(Action action);
 
@@ -77,6 +86,7 @@ class AutomationOverlayControls final
                      Action action);
 
   std::optional<mojom::OverlayState> state_;
+  std::optional<wheel::WheelDriver> driver_;
   bool enabled_ = false;
   Request request_;
   uint64_t revision_ = 0;

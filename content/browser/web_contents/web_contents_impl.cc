@@ -76,6 +76,7 @@
 #include "content/browser/compositor/surface_utils.h"
 #include "content/browser/declarative_performance_observer/declarative_performance_observer_coordinator.h"
 #include "content/browser/device_posture/device_posture_provider_impl.h"
+#include "content/browser/devtools/devtools_agent_host_impl.h"
 #include "content/browser/devtools/protocol/page_handler.h"
 #include "content/browser/devtools/render_frame_devtools_agent_host.h"
 #include "content/browser/display_cutout/display_cutout_host_impl.h"
@@ -1023,6 +1024,7 @@ void WebContentsImpl::WebContentsTreeNode::AttachInnerWebContents(
 
   render_frame_host->frame_tree_node()->AddObserver(&inner_web_contents_node);
   current_web_contents_->InnerWebContentsAttached(inner_web_contents_impl);
+  DevToolsAgentHostImpl::NotifyWebContentsTreeChanged(inner_web_contents_impl);
 }
 
 void WebContentsImpl::WebContentsTreeNode::DetachInnerWebContents(
@@ -1082,6 +1084,7 @@ void WebContentsImpl::WebContentsTreeNode::DetachUnownedInnerWebContents(
   }
 
   current_web_contents_->InnerWebContentsDetached(inner_web_contents);
+  DevToolsAgentHostImpl::NotifyWebContentsTreeChanged(inner_web_contents);
 }
 
 void WebContentsImpl::WebContentsTreeNode::DestroyOwnedInnerWebContents(

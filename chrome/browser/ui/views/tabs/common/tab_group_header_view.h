@@ -141,7 +141,6 @@ class TabGroupHeaderView : public views::FlexLayoutView,
   void ShowEditorBubble();
   void UpdateAccessibleName();
   void UpdateIsCollapsed();
-  void UpdateAttentionState(bool needs_attention);
 
   int GetCornerRadius() const;
   gfx::RoundedCornersF GetCornerRadii() const;
