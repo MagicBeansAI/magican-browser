@@ -57,7 +57,8 @@ bool IsScriptableFrame(const content::RenderFrameHost& frame);
 void RunAssistScriptInFrame(content::RenderFrameHost* frame,
                             AssistScript which,
                             base::TimeDelta timeout,
-                            FrameAnswerCallback callback);
+                            FrameAnswerCallback callback,
+                            base::RepeatingCallback<bool()> still_valid = {});
 
 using ProbeFramesCallback =
     base::OnceCallback<void(std::vector<base::DictValue>)>;
@@ -68,6 +69,7 @@ using ProbeFramesCallback =
 // `frameId` as the extension API numbered it: 0 for the main frame, else the
 // frame tree node id.
 void ProbeAllFrames(content::WebContents* contents,
+                    base::RepeatingCallback<bool()> still_valid,
                     ProbeFramesCallback callback);
 
 // contextual_assist_background.js:52-60.

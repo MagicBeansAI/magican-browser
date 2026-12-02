@@ -6,8 +6,8 @@
 # extension's CDP path. Policy: plans/work/out/C2-cdp-policy-spec.md.
 
 # Browser-independent pieces: framing, method and URL policy, lane
-# ownership, the protocol session. No //chrome/browser
-# deps, so unit tests build without a browser.
+# ownership, the protocol session. No browser implementation dependencies,
+# so unit tests build without a browser.
 source_set("core") {
   sources = [
     "automation_session.cc",
@@ -41,6 +41,7 @@ source_set("core") {
   ]
   public_deps = [
     "//base",
+    "//chrome/browser/magican/common:contextual_assist_target",
     "//ui/gfx/geometry",
   ]
   deps = [

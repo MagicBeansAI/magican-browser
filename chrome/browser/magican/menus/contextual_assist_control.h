@@ -11,6 +11,7 @@
 #include "base/functional/callback.h"
 #include "base/types/expected.h"
 #include "base/values.h"
+#include "chrome/browser/magican/common/contextual_assist_target.h"
 
 class Profile;
 
@@ -32,12 +33,13 @@ using ControlResultCallback = base::OnceCallback<void(ControlResult)>;
 // (contextual_assist_background.js:83-135). UI thread.
 void ProbeContextualAssist(Profile* profile, ControlResultCallback callback);
 
-// Magican.captureContextualAssistTab {tabId?}: the extension's
-// capture_contextual_assist_tab (contextual_assist_background.js:137-197).
-// As there, the image is of the visible tab in that tab's window. UI thread.
-void CaptureContextualAssistTab(Profile* profile,
-                                std::optional<int> tab_id,
-                                ControlResultCallback callback);
+// Captures the verified foreground document. An absent target requests the
+// current active tab; an explicit target never falls back to a different tab.
+// UI thread.
+void CaptureContextualAssistTab(
+    Profile* profile,
+    std::optional<ContextualAssistCaptureTarget> target,
+    ControlResultCallback callback);
 
 }  // namespace magican::menus
 

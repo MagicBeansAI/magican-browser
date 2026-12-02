@@ -479,10 +479,10 @@ void BrowserAutomationHost::ProbeContextualAssist(ControlReply reply) {
 }
 
 void BrowserAutomationHost::CaptureContextualAssistTab(
-    std::optional<int> tab_id,
+    std::optional<ContextualAssistCaptureTarget> target,
     ControlReply reply) {
-  magican::menus::CaptureContextualAssistTab(AutomationProfile(), tab_id,
-                                             std::move(reply));
+  magican::menus::CaptureContextualAssistTab(
+      AutomationProfile(), std::move(target), std::move(reply));
 }
 
 bool BrowserAutomationHost::SetWhatsAppRing(std::string_view phase,

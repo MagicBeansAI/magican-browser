@@ -38,6 +38,7 @@ source_set("menus") {
   public_deps = [
     "//base",
     "//chrome/browser/magican/common",
+    "//chrome/browser/magican/common:contextual_assist_target",
     "//components/renderer_context_menu",
     "//content/public/browser",
     "//ui/base/unowned_user_data",
@@ -67,6 +68,17 @@ source_set("menus") {
     "//ui/gfx/codec",
   ]
 
+  if (is_mac) {
+    sources += [
+      "contextual_assist_focus_mac.h",
+      "contextual_assist_focus_mac.mm",
+    ]
+    frameworks = [
+      "AppKit.framework",
+      "Security.framework",
+    ]
+  }
+
   if (enable_extensions) {
     # extension_urls: the Web Store hosts no extension may script or capture.
     deps += [ "//extensions/common" ]
@@ -85,4 +97,12 @@ source_set("unit_tests") {
     "//third_party/blink/public:blink_headers",
     "//url",
   ]
+
+  if (is_mac) {
+    sources += [ "contextual_assist_focus_mac_unittest.mm" ]
+    deps += [
+      "//ui/base:test_support",
+      "//ui/gfx",
+    ]
+  }
 }

@@ -157,8 +157,9 @@ void AutomationHost::ProbeContextualAssist(ControlReply reply) {
       base::unexpected(std::string("contextual assist is unavailable")));
 }
 
-void AutomationHost::CaptureContextualAssistTab(std::optional<int> tab_id,
-                                                ControlReply reply) {
+void AutomationHost::CaptureContextualAssistTab(
+    std::optional<ContextualAssistCaptureTarget> target,
+    ControlReply reply) {
   std::move(reply).Run(
       base::unexpected(std::string("contextual assist is unavailable")));
 }
@@ -1741,23 +1742,31 @@ void AutomationSession::HandleCaptureContextualAssistTab(
               "method not allowed: Magican.captureContextualAssistTab");
     return;
   }
-  // Magicutor sends {"tabId": null} when it has none
-  // (contextual_assist.rs:249-255); the extension took any non-integer as
-  // none (contextual_assist_background.js:139). Anything but an integer or
-  // null is refused here instead.
-  std::optional<int> tab_id;
-  if (const base::Value* value = params.Find("tabId");
-      value && !value->is_none()) {
-    if (!value->is_int()) {
-      SendError(id, kErrorInvalidParams, "tabId must be an integer or null");
+  const base::Value* tab_id = params.Find("tabId");
+  const bool has_identity = params.Find("documentId") ||
+                            params.Find("documentOrigin") ||
+                            params.Find("browser");
+  std::optional<ContextualAssistCaptureTarget> target;
+  if ((tab_id && !tab_id->is_none()) || has_identity) {
+    const auto* document_id = params.FindString("documentId");
+    const auto* document_origin = params.FindString("documentOrigin");
+    const auto* browser = params.FindString("browser");
+    const auto valid_field = [](const std::string* field) {
+      return field && !field->empty() && field->size() <= 256;
+    };
+    if (!tab_id || !tab_id->is_int() || tab_id->GetInt() <= 0 ||
+        !valid_field(document_id) || !valid_field(document_origin) ||
+        !valid_field(browser)) {
+      SendError(id, kErrorInvalidParams, "invalid capture identity");
       return;
     }
-    tab_id = value->GetInt();
+    target = ContextualAssistCaptureTarget{tab_id->GetInt(), *document_id,
+                                           *document_origin, *browser};
   }
   pending_control_replies_.insert(id);
   host_->CaptureContextualAssistTab(
-      tab_id, base::BindOnce(&AutomationSession::ReplyControl,
-                             weak_factory_.GetWeakPtr(), id));
+      std::move(target), base::BindOnce(&AutomationSession::ReplyControl,
+                                        weak_factory_.GetWeakPtr(), id));
 }
 
 void AutomationSession::HandleSetWhatsAppRing(int id,
