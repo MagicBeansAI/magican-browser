@@ -26,9 +26,9 @@
 #include "base/synchronization/lock.h"
 #include "base/time/time.h"
 #include "base/values.h"
-#include "chrome/browser/magican/credential/credential_mac.h"
 #include "chrome/browser/magican/host/host_imessage_query.h"
 #include "chrome/browser/magican/host/host_route_process.h"
+#include "chrome/browser/magican/os/capture.h"
 
 namespace magican::host {
 namespace {
@@ -145,6 +145,31 @@ bool ValidRegion(std::string_view region) {
   return true;
 }
 
+class MacScreenCapture final : public os::Capture {
+ public:
+  os::OsAvailability Availability() const override {
+    return os::OsAvailability::kSupported;
+  }
+
+  os::OsResult<os::Command> ScreenCommand(
+      const base::FilePath& output,
+      std::optional<int> display,
+      std::string_view region) const override {
+    base::CommandLine command(base::FilePath("/usr/sbin/screencapture"));
+    command.AppendArg("-x");
+    if (display) {
+      command.AppendArg("-D");
+      command.AppendArg(base::NumberToString(*display));
+    }
+    if (!region.empty()) {
+      command.AppendArg("-R");
+      command.AppendArg(std::string(region));
+    }
+    command.AppendArgPath(output);
+    return os::Command{std::move(command), base::Seconds(15)};
+  }
+};
+
 RouteReply CaptureScreen(std::string_view body, int wake_fd) {
   auto request = body.empty()
                      ? std::optional<base::DictValue>(std::in_place)
@@ -174,18 +199,12 @@ RouteReply CaptureScreen(std::string_view body, int wake_fd) {
     return Fail("Could not prepare screen capture");
   }
   const auto output = temporary.GetPath().AppendASCII("screen.png");
-  base::CommandLine command(base::FilePath("/usr/sbin/screencapture"));
-  command.AppendArg("-x");
-  if (display) {
-    command.AppendArg("-D");
-    command.AppendArg(base::NumberToString(*display));
+  const auto command =
+      MacScreenCapture().ScreenCommand(output, display, region);
+  if (!command) {
+    return Fail("Screen capture unavailable");
   }
-  if (!region.empty()) {
-    command.AppendArg("-R");
-    command.AppendArg(std::string(region));
-  }
-  command.AppendArgPath(output);
-  const auto result = RunHostCommand(command, base::Seconds(15), wake_fd);
+  const auto result = RunHostCommand(command->argv, command->timeout, wake_fd);
   if (!result || result->exit_code != 0) {
     return Fail("Screen capture unavailable");
   }
@@ -323,7 +342,14 @@ std::optional<RouteReply> ReplyForHostGroup3(std::string_view method,
                                              int wake_fd) {
   if (method == "GET" && path == "/host/imessage/status") {
     // Full Disk Access belongs to the process that will perform the query.
-    return MessagesStatusReply(credential::ReadMacFullDiskAccess());
+    const auto grant = BrowserMessagesData().MessagesAccess();
+    if (grant == os::PermissionGrant::kGranted) {
+      return MessagesStatusReply("granted");
+    }
+    if (grant == os::PermissionGrant::kMissing) {
+      return MessagesStatusReply("missing");
+    }
+    return MessagesStatusReply("unknown");
   }
   if (method != "POST") {
     return std::nullopt;

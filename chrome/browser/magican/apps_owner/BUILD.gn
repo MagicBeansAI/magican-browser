@@ -38,7 +38,10 @@ source_set("apps_owner") {
     "//base",
     "//crypto",
   ]
-  deps = [ "//chrome/browser/magican/credential" ]
+  deps = [
+    "//chrome/browser/magican/credential",
+    "//chrome/browser/magican/os:browser_accessibility_control",
+  ]
   frameworks = [ "Security.framework" ]
 }
 

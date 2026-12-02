@@ -4,9 +4,9 @@
 
 #include "chrome/browser/magican/setup/setup_ui.h"
 
-#import <AppKit/AppKit.h>
 #include <CoreGraphics/CoreGraphics.h>
 #include <CoreServices/CoreServices.h>
+#import <Foundation/Foundation.h>
 
 #include <memory>
 #include <string_view>
@@ -17,6 +17,7 @@
 #include "base/functional/bind.h"
 #include "base/memory/ref_counted_memory.h"
 #include "base/no_destructor.h"
+#include "base/strings/sys_string_conversions.h"
 #include "base/task/thread_pool.h"
 #include "base/uuid.h"
 #include "chrome/browser/lifetime/application_lifetime.h"
@@ -26,6 +27,9 @@
 #include "chrome/browser/magican/credential/credential_mac.h"
 #include "chrome/browser/magican/helpers/helper_permissions.h"
 #endif
+#include "chrome/browser/magican/os/input.h"
+#include "chrome/browser/magican/os/permission_request.h"
+#include "chrome/browser/magican/os/url_handler_mac.h"
 #include "chrome/browser/magican/runtime/lifecycle_commands.h"
 #include "chrome/browser/magican/runtime/lifecycle_message_handler.h"
 #include "chrome/browser/magican/setup/setup_constants.h"
@@ -114,6 +118,81 @@ std::string_view Resource(std::string_view path) {
   return {};
 }
 
+using Grant = os::PermissionGrant;
+
+std::string PermissionWord(const os::OsResult<Grant>& grant) {
+  if (grant == Grant::kGranted) {
+    return "granted";
+  }
+  if (grant == Grant::kMissing) {
+    return "missing";
+  }
+  return "unknown";
+}
+
+CGEventRef IgnoreEvent(CGEventTapProxy, CGEventType, CGEventRef event, void*) {
+  return event;
+}
+
+class SetupInput final : public os::Input {
+ public:
+  os::OsAvailability Availability() const override {
+    return os::OsAvailability::kSupported;
+  }
+
+  os::OsResult<Grant> ReadMonitoring() const override {
+    return CGPreflightListenEventAccess() ? Grant::kGranted : Grant::kMissing;
+  }
+
+  os::OsResult<Grant> ProbeMonitoring() const override {
+    base::apple::ScopedCFTypeRef<CFMachPortRef> tap(CGEventTapCreate(
+        kCGSessionEventTap, kCGHeadInsertEventTap, kCGEventTapOptionListenOnly,
+        CGEventMaskBit(kCGEventFlagsChanged), &IgnoreEvent, nullptr));
+    if (tap) {
+      // Never attach a source or deliver keyboard events to the browser.
+      CFMachPortInvalidate(tap.get());
+    }
+    return ReadMonitoring();
+  }
+};
+
+class SetupPermissionRequest final : public os::PermissionRequest {
+ public:
+  os::OsAvailability Availability() const override {
+    return os::OsAvailability::kSupported;
+  }
+
+  void Request(os::PermissionKind kind, Reply reply) override {
+    if (kind != os::PermissionKind::kMessagesAutomation) {
+      PermissionRequest::Request(kind, std::move(reply));
+      return;
+    }
+    std::move(reply).Run(ProbeMessages());
+  }
+
+ private:
+  static Grant ProbeMessages() {
+    constexpr char kMessagesBundleId[] = "com.apple.iChat";
+    AEAddressDesc target = {typeNull, nullptr};
+    if (AECreateDesc(typeApplicationBundleID, kMessagesBundleId,
+                     sizeof(kMessagesBundleId) - 1, &target) != noErr) {
+      return Grant::kUnknown;
+    }
+    // Request permission for this one target. No Apple Event is sent and no
+    // Messages data is read. macOS returns unknown here if Messages is closed.
+    const OSStatus status = AEDeterminePermissionToAutomateTarget(
+        &target, typeWildCard, typeWildCard, true);
+    AEDisposeDesc(&target);
+    if (status == noErr) {
+      return Grant::kGranted;
+    }
+    if (status == errAEEventNotPermitted) {
+      return Grant::kMissing;
+    }
+    return Grant::kUnknown;
+  }
+};
+
 #if defined(MAGICAN_SETUP_WITH_BAND3)
 std::string_view StatusWord(std::string_view value) {
   return value == "granted" || value == "missing" ? value : "unknown";
@@ -132,7 +211,7 @@ base::DictValue ReadBand3Status() {
             .Set("browser_full_disk_access",
                  StatusWord(statuses.full_disk_access))
             .Set("browser_input_monitoring",
-                 CGPreflightListenEventAccess() ? "granted" : "missing");
+                 PermissionWord(SetupInput().ReadMonitoring()));
     const auto helper = magican::helpers::ReadHelperPermissions();
     for (const auto& [row, permission] : {
              std::pair{"helper_microphone", "microphone"},
@@ -151,40 +230,21 @@ base::DictValue ReadBand3Status() {
 #endif
 }
 
-CGEventRef IgnoreEvent(CGEventTapProxy, CGEventType, CGEventRef event, void*) {
-  return event;
-}
-
 std::string RunProbe(Probe probe) {
   if (probe == Probe::kInputMonitoring) {
-    base::apple::ScopedCFTypeRef<CFMachPortRef> tap(CGEventTapCreate(
-        kCGSessionEventTap, kCGHeadInsertEventTap, kCGEventTapOptionListenOnly,
-        CGEventMaskBit(kCGEventFlagsChanged), &IgnoreEvent, nullptr));
-    if (tap) {
-      // Never attach a source or deliver keyboard events to the browser.
-      CFMachPortInvalidate(tap.get());
-    }
-    return CGPreflightListenEventAccess() ? "granted" : "missing";
+    return PermissionWord(SetupInput().ProbeMonitoring());
   }
-
   if (probe == Probe::kMessages) {
-    constexpr char kMessagesBundleId[] = "com.apple.iChat";
-    AEAddressDesc target = {typeNull, nullptr};
-    if (AECreateDesc(typeApplicationBundleID, kMessagesBundleId,
-                     sizeof(kMessagesBundleId) - 1, &target) != noErr) {
-      return "unknown";
-    }
-    // Request permission for this one target. No Apple Event is sent and no
-    // Messages data is read. macOS returns unknown here if Messages is closed.
-    const OSStatus status = AEDeterminePermissionToAutomateTarget(
-        &target, typeWildCard, typeWildCard, true);
-    AEDisposeDesc(&target);
-    if (status == noErr) {
-      return "granted";
-    }
-    if (status == errAEEventNotPermitted) {
-      return "missing";
-    }
+    os::OsResult<Grant> result = Grant::kUnknown;
+    // The Messages adapter completes inline on this existing MayBlock task.
+    SetupPermissionRequest().Request(
+        os::PermissionKind::kMessagesAutomation,
+        base::BindOnce(
+            [](os::OsResult<Grant>* result, os::OsResult<Grant> grant) {
+              *result = std::move(grant);
+            },
+            &result));
+    return PermissionWord(result);
   }
   return "unknown";
 }
@@ -346,11 +406,10 @@ void SetupUI::Handle(Action action, const base::ListValue& args) {
   CHECK(row);
   switch (action) {
     case Action::kOpenSettings: {
-      NSURL* url = [NSURL
-          URLWithString:
-              [@"x-apple.systempreferences:com.apple.preference.security?"
-                  stringByAppendingString:row->pane]];
-      if (![NSWorkspace.sharedWorkspace openURL:url]) {
+      const GURL url(base::SysNSStringToUTF8(
+          [@"x-apple.systempreferences:com.apple.preference.security?"
+              stringByAppendingString:row->pane]));
+      if (!os::BrowserUrlHandler().Open(url)) {
         message_ = "Could not open System Settings.";
       }
       if (row->probe == Probe::kMessages) {

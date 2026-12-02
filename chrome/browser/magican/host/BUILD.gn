@@ -47,6 +47,8 @@ source_set("host") {
     "//chrome/browser/magican/credential",
     "//chrome/browser/magican/helpers:ipc",
     "//chrome/browser/magican/helpers:supervisor",
+    "//chrome/browser/magican/os",
+    "//chrome/browser/magican/os:browser_accessibility_control",
     "//chrome/browser/magican/settings:core",
     "//crypto",
     "//url",

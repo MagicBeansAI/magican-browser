@@ -1,0 +1,84 @@
+# Copyright 2026 The Chromium Authors
+# Use of this source code is governed by a BSD-style license that can be
+# found in the LICENSE file.
+
+source_set("os") {
+  sources = [
+    "accessibility_control.h",
+    "capture.h",
+    "command.h",
+    "credential_store.h",
+    "input.h",
+    "local_data.h",
+    "login_item.h",
+    "notifications.h",
+    "os_capability.h",
+    "permission_status.h",
+    "speech_audio.h",
+    "tray.h",
+    "unsupported.cc",
+  ]
+
+  public_deps = [ "//base" ]
+}
+
+source_set("permission_request") {
+  visibility = [
+    "//chrome/browser/magican/credential:credential",
+    "//chrome/browser/magican/helpers:microphone_permission_request",
+    "//chrome/browser/magican/setup:setup",
+  ]
+  sources = [
+    "permission_request.cc",
+    "permission_request.h",
+  ]
+  public_deps = [ ":os" ]
+}
+
+source_set("credential_store_mutation") {
+  visibility = [ "//chrome/browser/magican/credential:credential" ]
+  sources = [
+    "credential_store_mutation.cc",
+    "credential_store_mutation.h",
+  ]
+  public_deps = [ ":os" ]
+}
+
+source_set("url_handler") {
+  visibility = [
+    "//chrome/browser:core",
+    "//chrome/browser/magican/setup:setup",
+  ]
+  sources = [
+    "url_handler.cc",
+    "url_handler.h",
+  ]
+  if (is_mac) {
+    sources += [
+      "url_handler_mac.h",
+      "url_handler_mac.mm",
+    ]
+    frameworks = [ "AppKit.framework" ]
+  }
+  public_deps = [
+    ":os",
+    "//url",
+  ]
+}
+
+if (is_mac) {
+  source_set("browser_accessibility_control") {
+    visibility = [
+      "//chrome/browser/magican/apps_owner:apps_owner",
+      "//chrome/browser/magican/credential:credential",
+      "//chrome/browser/magican/edge:edge",
+      "//chrome/browser/magican/host:host",
+    ]
+    sources = [
+      "browser_accessibility_control_mac.h",
+      "browser_accessibility_control_mac.mm",
+    ]
+    public_deps = [ ":os" ]
+    frameworks = [ "ApplicationServices.framework" ]
+  }
+}

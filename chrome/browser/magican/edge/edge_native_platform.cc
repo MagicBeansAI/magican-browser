@@ -10,7 +10,6 @@
 #include <utility>
 
 #include "base/callback_list.h"
-#include "base/command_line.h"
 #include "base/functional/bind.h"
 #include "base/memory/weak_ptr.h"
 #include "base/strings/string_split.h"
@@ -27,6 +26,7 @@
 #include "chrome/browser/magican/host/host_group4.h"
 #include "chrome/browser/magican/host/host_route_process.h"
 #include "chrome/browser/magican/host/token_files.h"
+#include "chrome/browser/magican/os/browser_accessibility_control_mac.h"
 #include "chrome/browser/magican/settings/settings_document.h"
 #include "chrome/browser/magican/settings/settings_service.h"
 #include "chrome/browser/magican/settings/settings_store.h"
@@ -66,15 +66,22 @@ std::vector<std::string> ProbeCuaInventory() {
   if (!binary) {
     return {};
   }
-  base::CommandLine status(*binary);
-  status.AppendArg("status");
-  const auto live = host::RunHostCommand(status, kCuaProbeTimeout, -1);
+  const auto& control = os::BrowserAccessibilityControl();
+  const auto status = control.DriverProbeCommand(
+      *binary, os::DriverProbe::kStatus, kCuaProbeTimeout);
+  if (!status) {
+    return {};
+  }
+  const auto live = host::RunHostCommand(status->argv, status->timeout, -1);
   if (!live || live->exit_code != 0) {
     return {};
   }
-  base::CommandLine list(*binary);
-  list.AppendArg("list-tools");
-  const auto inventory = host::RunHostCommand(list, kCuaProbeTimeout, -1);
+  const auto list = control.DriverProbeCommand(
+      *binary, os::DriverProbe::kListTools, kCuaProbeTimeout);
+  if (!list) {
+    return {};
+  }
+  const auto inventory = host::RunHostCommand(list->argv, list->timeout, -1);
   return inventory && inventory->exit_code == 0
              ? ParseEdgeCuaInventory(inventory->stdout_text)
              : std::vector<std::string>();
