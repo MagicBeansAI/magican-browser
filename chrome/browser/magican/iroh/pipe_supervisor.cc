@@ -245,7 +245,10 @@ VerifiedPipeLease::VerifiedPipeLease(base::ScopedFD reservation,
 
 VerifiedPipeLease::~VerifiedPipeLease() = default;
 
-PipeSupervisor::PipeSupervisor() = default;
+PipeSupervisor::PipeSupervisor()
+    : worker_tasks_(base::ThreadPool::CreateSequencedTaskRunner(
+          {base::MayBlock(), base::WithBaseSyncPrimitives(),
+           base::TaskShutdownBehavior::BLOCK_SHUTDOWN})) {}
 PipeSupervisor::~PipeSupervisor() {
   ResetRoute();
 }
@@ -279,12 +282,9 @@ void PipeSupervisor::GetIdentity(bool provision, IdentityReply reply) {
   auto completion = base::BindPostTaskToCurrentDefault(
       base::BindOnce(&PipeSupervisor::OnIdentity, weak_factory_.GetWeakPtr(),
                      std::move(replies.first)));
-  if (!base::ThreadPool::PostTask(
-          FROM_HERE,
-          {base::MayBlock(), base::WithBaseSyncPrimitives(),
-           base::TaskShutdownBehavior::BLOCK_SHUTDOWN},
-          base::BindOnce(&RunIdentity, std::move(worker), provision,
-                         std::move(completion)))) {
+  if (!worker_tasks_->PostTask(
+          FROM_HERE, base::BindOnce(&RunIdentity, std::move(worker), provision,
+                                    std::move(completion)))) {
     control_.reset();
     std::move(replies.second).Run({}, "helper_unavailable");
   }
@@ -319,12 +319,9 @@ void PipeSupervisor::Open(PipeTarget target, RouteObserver observer) {
   observer_ = std::move(observer);
   auto completion = base::BindPostTaskToCurrentDefault(base::BindRepeating(
       &PipeSupervisor::OnRouteEvent, weak_factory_.GetWeakPtr()));
-  if (!base::ThreadPool::PostTask(
-          FROM_HERE,
-          {base::MayBlock(), base::WithBaseSyncPrimitives(),
-           base::TaskShutdownBehavior::BLOCK_SHUTDOWN},
-          base::BindOnce(&RunPipe, std::move(worker), target_,
-                         std::move(completion)))) {
+  if (!worker_tasks_->PostTask(
+          FROM_HERE, base::BindOnce(&RunPipe, std::move(worker), target_,
+                                    std::move(completion)))) {
     OnRouteEvent({}, 0, "helper_unavailable");
   }
 }

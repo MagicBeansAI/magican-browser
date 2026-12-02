@@ -23,6 +23,7 @@ source_set("edge") {
   ]
   public_deps = [
     "//base",
+    "//chrome/browser/magican/iroh:supervisor",
     "//components/streaming_client",
     "//content/public/browser",
     "//services/network/public/cpp",
@@ -50,6 +51,7 @@ source_set("unit_tests") {
   assert(is_mac)
   testonly = true
   sources = [
+    "../iroh/paired_pipe_target_unittest.cc",
     "edge_enrollment_unittest.cc",
     "edge_native_platform_unittest.cc",
     "edge_protocol_unittest.cc",

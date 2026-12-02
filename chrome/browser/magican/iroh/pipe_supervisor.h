@@ -14,6 +14,7 @@
 #include "base/functional/callback.h"
 #include "base/memory/ref_counted.h"
 #include "base/memory/weak_ptr.h"
+#include "base/task/sequenced_task_runner.h"
 #include "url/gurl.h"
 
 namespace magican::iroh {
@@ -89,6 +90,7 @@ class PipeSupervisor {
                     std::string error);
   void ResetRoute();
 
+  const scoped_refptr<base::SequencedTaskRunner> worker_tasks_;
   uint64_t generation_ = 0;
   PipeTarget target_;
   base::ScopedFD control_;

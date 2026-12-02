@@ -8,6 +8,8 @@ assert(is_mac)
 
 source_set("supervisor") {
   sources = [
+    "paired_pipe_target.cc",
+    "paired_pipe_target.h",
     "pipe_supervisor.cc",
     "pipe_supervisor.h",
   ]
@@ -15,7 +17,10 @@ source_set("supervisor") {
     "//base",
     "//url",
   ]
-  deps = [ "//chrome/browser/magican/helpers:ipc" ]
+  deps = [
+    "//chrome/browser/magican/helpers:ipc",
+    "//net",
+  ]
 }
 
 if (magican_iroh_artifacts_dir != "") {

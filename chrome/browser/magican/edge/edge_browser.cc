@@ -66,6 +66,58 @@ class EdgeBrowser final : public ProfileManagerObserver,
     return platform_ && platform_->BrowserSelected();
   }
 
+  void GetIrohIdentity(Profile& profile,
+                       bool provision,
+                       iroh::PipeSupervisor::IdentityReply reply) {
+    if (terminating_ || profile_ != &profile || !BrowserSelected()) {
+      std::move(reply).Run({}, "helper_unavailable");
+      return;
+    }
+    GetPipeSupervisor().GetIdentity(provision, std::move(reply));
+  }
+
+  base::expected<void, iroh::PipeReachError> RefreshIroh(
+      Profile& profile,
+      const base::DictValue& reach,
+      const iroh::PipePairingPin& pairing) {
+    if (terminating_ || profile_ != &profile || !BrowserSelected()) {
+      return base::unexpected(iroh::PipeReachError::kUnavailable);
+    }
+    auto target = iroh::TargetForPairedReach(reach, pairing);
+    if (!target.has_value()) {
+      StopIroh(profile);
+      return base::unexpected(target.error());
+    }
+    if (pipe_target_ == *target && (pipe_pending_ || PipeLease(profile))) {
+      return {};
+    }
+    StopIroh(profile);
+    pipe_target_ = *target;
+    pipe_pending_ = true;
+    GetPipeSupervisor().Open(
+        std::move(*target),
+        base::BindRepeating(&EdgeBrowser::OnPipeRoute, base::Unretained(this)));
+    return {};
+  }
+
+  void StopIroh(Profile& profile) {
+    if (profile_ != &profile) {
+      return;
+    }
+    auto retired = RetireIrohPipe();
+    if (!terminating_) {
+      Configure();
+    }
+  }
+
+  scoped_refptr<iroh::VerifiedPipeLease> PipeLease(Profile& profile) const {
+    if (profile_ != &profile || !BrowserSelected() || !pipe_lease_ ||
+        !pipe_lease_->IsLive()) {
+      return nullptr;
+    }
+    return pipe_lease_;
+  }
+
   void OfferTicket(EnrollmentTicket ticket) {
     if (!pending_ticket_ && !terminating_) {
       pending_ticket_ = std::move(ticket);
@@ -97,6 +149,36 @@ class EdgeBrowser final : public ProfileManagerObserver,
   void OnProfileWillBeDestroyed(Profile* profile) override { Stop(); }
   void OnProfileManagerDestroying() override { Stop(); }
 
+  iroh::PipeSupervisor& GetPipeSupervisor() {
+    if (!pipe_supervisor_) {
+      pipe_supervisor_ = std::make_unique<iroh::PipeSupervisor>();
+    }
+    return *pipe_supervisor_;
+  }
+
+  scoped_refptr<iroh::VerifiedPipeLease> RetireIrohPipe() {
+    // The caller keeps the reservation while Edge is reconfigured.
+    auto retired = std::move(pipe_lease_);
+    pipe_target_.reset();
+    pipe_pending_ = false;
+    if (pipe_supervisor_) {
+      pipe_supervisor_->Stop();
+    }
+    return retired;
+  }
+
+  void OnPipeRoute(scoped_refptr<iroh::VerifiedPipeLease> lease,
+                   std::string /*error*/) {
+    if (!pipe_target_) {
+      return;
+    }
+    pipe_pending_ = false;
+    pipe_lease_ = std::move(lease);
+    if (!terminating_) {
+      Configure();
+    }
+  }
+
   void InstallService() {
     if (!service_ && profile_ && platform_) {
       service_ = CreateEdgeServiceForProfile(*profile_, *platform_);
@@ -110,6 +192,8 @@ class EdgeBrowser final : public ProfileManagerObserver,
   }
 
   void Configure() {
+    auto retired =
+        pipe_target_ && !BrowserSelected() ? RetireIrohPipe() : nullptr;
     if (!service_) {
       return;
     }
@@ -136,7 +220,9 @@ class EdgeBrowser final : public ProfileManagerObserver,
     terminating_ = true;
     pending_ticket_.reset();
     changed_ = {};
+    auto retired = RetireIrohPipe();
     service_.reset();
+    pipe_supervisor_.reset();
     profile_observation_.Reset();
     manager_observation_.Reset();
     profile_ = nullptr;
@@ -149,6 +235,10 @@ class EdgeBrowser final : public ProfileManagerObserver,
   raw_ptr<Profile> profile_ = nullptr;
   std::unique_ptr<EdgeBrowserPlatform> platform_;
   std::unique_ptr<EdgeService> service_;
+  std::unique_ptr<iroh::PipeSupervisor> pipe_supervisor_;
+  std::optional<iroh::PipeTarget> pipe_target_;
+  scoped_refptr<iroh::VerifiedPipeLease> pipe_lease_;
+  bool pipe_pending_ = false;
   std::optional<EnrollmentTicket> pending_ticket_;
   base::CallbackListSubscription changed_;
   base::CallbackListSubscription shutdown_;
@@ -196,6 +286,28 @@ base::ScopedClosureRunner OverrideEdgeBrowserForTesting(
 
 EdgeService* GetEdgeSettingsService(Profile& profile) {
   return BrowserState().ServiceFor(profile);
+}
+
+void GetIrohDeviceIdentity(Profile& profile,
+                           bool provision,
+                           iroh::PipeSupervisor::IdentityReply reply) {
+  BrowserState().GetIrohIdentity(profile, provision, std::move(reply));
+}
+
+base::expected<void, iroh::PipeReachError> RefreshSelectedIrohPipe(
+    Profile& profile,
+    const base::DictValue& authenticated_reach,
+    const iroh::PipePairingPin& pairing) {
+  return BrowserState().RefreshIroh(profile, authenticated_reach, pairing);
+}
+
+void StopSelectedIrohPipe(Profile& profile) {
+  BrowserState().StopIroh(profile);
+}
+
+scoped_refptr<iroh::VerifiedPipeLease> GetSelectedIrohPipeLease(
+    Profile& profile) {
+  return BrowserState().PipeLease(profile);
 }
 
 base::DictValue GetPublicEdgeStatus(Profile& profile) {

@@ -14,6 +14,16 @@ the lease stops new work. Retaining it while cancelling the old
 requests keeps the loopback port reserved. The browser closes the
 private channel on stop, profile teardown, or a route switch.
 
+For an explicit iroh selection, pass the authenticated v1 reach member and
+the enrollment pin to `TargetForPairedReach`. Refresh addresses for the
+same server and peer. A mismatch requires re-pairing, and unavailable
+reach must retire the active pipe. Edge's connection owner retains the
+selected route during failure. It stops the old supervisor generation
+before opening another, and obtains the effective origin only from the
+live lease. A serial worker finishes releasing the old helper's owner
+lock before the next launch. No route selection or loopback authority is
+read from a renderer or a loopback URL in preferences.
+
 ## Release inputs
 
 Set `magican_iroh_artifacts_dir` to the architecture's staged directory
