@@ -494,6 +494,27 @@ TEST_F(MagicanEdgeBrowserControlTest, ExecutionCancelEndsTheLaneAndFences) {
   EXPECT_EQ(2u, control_->lane_count_for_testing());
 }
 
+// X3 r2 I1: lane-free traffic on many executions never evicts the fence of
+// an execution whose lane is live.
+TEST_F(MagicanEdgeBrowserControlTest, LiveLaneFenceSurvivesCatalogTraffic) {
+  MakeReady();
+  CallResult live;
+  auto live_handle = Start(MakeInvocation("command", "run-live", 2), live);
+  ASSERT_EQ(1u, control_->lane_count_for_testing());
+  for (size_t i = 0; i < 2 * EdgeBrowserControl::kMaxExecutions; ++i) {
+    CallResult listed;
+    auto handle = Start(
+        MakeInvocation("targets", "run-" + base::NumberToString(i), 1), listed);
+  }
+  tasks_.RunUntilIdle();
+  CallResult stale;
+  auto stale_handle = Start(MakeInvocation("command", "run-live", 1), stale);
+  tasks_.RunUntilIdle();
+  EXPECT_EQ(EdgeBrowserControl::kStaleExecution, stale.error);
+  EXPECT_EQ(1u, control_->lane_count_for_testing());
+  EXPECT_FALSE(live.done);
+}
+
 TEST_F(MagicanEdgeBrowserControlTest, ExpiryEndsTheLaneAfterOneLease) {
   MakeReady();
   CallResult result;
@@ -1024,6 +1045,66 @@ TEST_F(MagicanEdgeBrowserTunnelTest, PageDataIsNotTranslated) {
   ASSERT_TRUE(result.payload);
   EXPECT_EQ("REAL-1", *result.payload->GetDict().FindStringByDottedPath(
                           "result.result.value.targetId"));
+}
+
+// X3 r2 I2: retired calls whose attach is still out count against the
+// lane's cap; distinct-target work resumes as each cleanup resolves.
+TEST_F(MagicanEdgeBrowserTunnelTest, PendingAttachCleanupsCountAgainstTheCap) {
+  CallResult listed;
+  auto list_handle = Start(MakeInvocation("targets"), listed);
+  tasks_.RunUntilIdle();
+  std::string infos = R"({"targetInfos":[)";
+  for (size_t i = 0; i < EdgeBrowserControl::kMaxCallsPerLane; ++i) {
+    infos += base::StrCat({i ? "," : "", R"({"targetId":"REAL-T)",
+                           base::NumberToString(i), R"(","type":"page"})"});
+  }
+  infos += "]}";
+  worker_->Answer("Target.getTargets", Result(infos));
+  tasks_.RunUntilIdle();
+  ASSERT_TRUE(listed.payload && listed.payload->is_list());
+  ASSERT_EQ(EdgeBrowserControl::kMaxCallsPerLane,
+            listed.payload->GetList().size());
+
+  std::vector<std::unique_ptr<CallResult>> results;
+  std::vector<std::unique_ptr<EdgeBrowserControl::CallHandle>> handles;
+  for (const base::Value& target : listed.payload->GetList()) {
+    results.push_back(std::make_unique<CallResult>());
+    handles.push_back(Start(
+        Command(base::StrCat({R"({"target":"page","target_id":")",
+                              *target.GetDict().FindString("id"),
+                              R"(","method":"Page.reload"})"}),
+                base::StrCat({"k", *target.GetDict().FindString("id")})),
+        *results.back()));
+  }
+  tasks_.RunUntilIdle();
+  ASSERT_EQ(EdgeBrowserControl::kMaxCallsPerLane,
+            worker_->Sent("Target.attachToTarget").size());
+  // Cancelled with every attach still out.
+  handles.clear();
+
+  CallResult blocked;
+  auto blocked_handle = Start(
+      Command(base::StrCat({R"({"target":"page","target_id":")", target_,
+                            R"(","method":"Page.reload"})"}),
+              "blocked"),
+      blocked);
+  tasks_.RunUntilIdle();
+  EXPECT_EQ(EdgeBrowserControl::kCapacity, blocked.error);
+
+  // One cleanup resolves: room for one more call.
+  worker_->AnswerMessage(worker_->FindSent("Target.attachToTarget",
+                                           "params.targetId", "REAL-T0"),
+                         Result(R"({"sessionId":"S-T0"})"));
+  CallResult next;
+  auto next_handle = Start(
+      Command(base::StrCat({R"({"target":"page","target_id":")", target_,
+                            R"(","method":"Page.reload"})"}),
+              "next"),
+      next);
+  tasks_.RunUntilIdle();
+  EXPECT_NE(EdgeBrowserControl::kCapacity, next.error);
+  EXPECT_TRUE(worker_->FindSent("Target.attachToTarget", "params.targetId",
+                                "REAL-1"));
 }
 
 // Gap 5 readiness: the advertised descriptor keeps the legacy operations and

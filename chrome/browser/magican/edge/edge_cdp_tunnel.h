@@ -91,7 +91,9 @@ bool TranslateParams(std::string_view method,
                      const HandleTable& handles);
 // Outbound: the Target methods' targetId, openerId and sessionId fields
 // become handles (minted); frame ID fields of frame trees, navigation, DOM
-// nodes and accessibility nodes that equal a known target become its handle.
+// nodes, DOM snapshots (captureSnapshot's string table, whose entry the
+// documents' frameId indexes) and accessibility nodes that equal a known
+// target become its handle.
 void TranslateResult(std::string_view method,
                      bool browser_level,
                      base::DictValue& result,

@@ -98,6 +98,39 @@ TEST(MagicanEdgeCdpTunnelTest, PageResultsAreNeverRewrittenNorLearned) {
   EXPECT_EQ("T1", lane.RealFor(target));
 }
 
+// X3 r2 I3: captureSnapshot's documents name their frame through the
+// string table; the primary frame's ID is the target's and never leaves,
+// even where page data shares that string.
+TEST(MagicanEdgeCdpTunnelTest, DomSnapshotDisclosesNoTargetId) {
+  HandleTable lane;
+  const std::string handle = lane.HandleFor("T1");
+  base::DictValue snapshot = JsonDict(R"({
+      "documents":[{"documentURL":1,"frameId":0,"nodes":{"nodeValue":[2]}},
+                   {"documentURL":1,"frameId":3}],
+      "strings":["T1","https://a.test/","T1","F-CHILD"]})");
+  TranslateResult("DOMSnapshot.captureSnapshot", /*browser_level=*/false,
+                  snapshot, lane);
+  const base::ListValue& strings = *snapshot.FindList("strings");
+  EXPECT_EQ(handle, strings[0].GetString());
+  EXPECT_EQ("https://a.test/", strings[1].GetString());
+  EXPECT_EQ(handle, strings[2].GetString());
+  // A child frame's ID is no target of this lane.
+  EXPECT_EQ("F-CHILD", strings[3].GetString());
+  EXPECT_EQ(0, snapshot.FindList("documents")->front().GetDict().FindInt(
+                   "frameId"));
+  EXPECT_EQ(std::string::npos,
+            ToJson(base::Value(snapshot.Clone())).find("\"T1\""));
+
+  base::DictValue legacy = JsonDict(
+      R"({"domNodes":[{"nodeName":"T1","frameId":"T1"},{"frameId":"F2"}]})");
+  TranslateResult("DOMSnapshot.getSnapshot", /*browser_level=*/false, legacy,
+                  lane);
+  EXPECT_EQ(handle, *legacy.FindList("domNodes")->front().GetDict().FindString(
+                        "frameId"));
+  EXPECT_EQ("F2", *(*legacy.FindList("domNodes"))[1].GetDict().FindString(
+                      "frameId"));
+}
+
 TEST(MagicanEdgeCdpTunnelTest, InboundMapsOnlyRoutingFieldsToThisLane) {
   HandleTable lane;
   const std::string handle = lane.HandleFor("T1");

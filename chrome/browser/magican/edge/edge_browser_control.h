@@ -112,9 +112,11 @@ class EdgeBrowserControl {
   static constexpr size_t kMaxLanes = 8;
   static constexpr size_t kMaxCallsPerLane = 8;
   static constexpr size_t kMaxCallsPerSecond = 30;
-  // Executions whose epoch high-water mark is kept (least recently used
-  // goes first), and how long a cancelled call's pending attach may hold its
-  // target before the lane is ended instead.
+  // Executions whose epoch high-water mark is kept. One with a live lane is
+  // never forgotten; others go least recently used first, and with none
+  // such a new execution is refused (X3 r2 I1). Also how long a cancelled
+  // call's pending attach may hold its target before the lane is ended
+  // instead.
   static constexpr size_t kMaxExecutions = 512;
   static constexpr base::TimeDelta kAttachCleanupTimeout = base::Seconds(10);
 
@@ -190,9 +192,15 @@ class EdgeBrowserControl {
     uint64_t touched = 0;
   };
   static ExecutionKey ExecutionOf(const LaneKey& key);
-  // Admits `epoch` for `execution` and raises its high-water mark. False
-  // for an older epoch, or the cancelled one.
-  bool AdmitEpoch(const ExecutionKey& execution, uint64_t epoch);
+  enum class Admission { kAdmitted, kStale, kFull };
+  // Admits `epoch` for `execution` and raises its high-water mark. kStale
+  // for an older epoch, or the cancelled one; kFull when no mark could be
+  // made for a new execution.
+  Admission AdmitEpoch(const ExecutionKey& execution, uint64_t epoch);
+  // The mark for `execution`, made if missing (with any live lane's epoch
+  // as its floor). Null when the table is full of executions with lanes.
+  EpochMark* MarkFor(const ExecutionKey& execution);
+  bool HasLiveLane(const ExecutionKey& execution) const;
   // Whether `key`'s epoch is still the execution's live one.
   bool EpochCurrent(const LaneKey& key) const;
   void TouchEpoch(EpochMark& mark);

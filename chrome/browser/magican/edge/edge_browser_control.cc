@@ -473,9 +473,15 @@ std::unique_ptr<EdgeBrowserControl::CallHandle> EdgeBrowserControl::Start(
   // The epoch fence holds whether or not a lane exists (X3 r1 I1): an
   // earlier epoch, or a cancelled one, is refused once a later one was
   // admitted, even through a lane-free `targets`.
-  if (!AdmitEpoch(ExecutionOf(key), key.execution_epoch)) {
-    ReplyLater(answer, std::nullopt, kStaleExecution);
-    return handle;
+  switch (AdmitEpoch(ExecutionOf(key), key.execution_epoch)) {
+    case Admission::kAdmitted:
+      break;
+    case Admission::kStale:
+      ReplyLater(answer, std::nullopt, kStaleExecution);
+      return handle;
+    case Admission::kFull:
+      ReplyLater(answer, std::nullopt, kCapacity);
+      return handle;
   }
   // One lane per execution epoch: a later epoch ends the earlier one's lane
   // (epoch advance).
@@ -514,7 +520,10 @@ std::unique_ptr<EdgeBrowserControl::CallHandle> EdgeBrowserControl::Start(
     ReplyLater(answer, std::move(replay), {});
     return handle;
   }
-  if (lane->queue.size() + lane->running.size() >= kMaxCallsPerLane ||
+  // A retired call whose attach is still out counts too (X3 r2 I2): it holds
+  // an attach on the scoped connection until its cleanup resolves.
+  if (lane->queue.size() + lane->running.size() + lane->cleanups.size() >=
+          kMaxCallsPerLane ||
       !lane->rate.Admit(base::TimeTicks::Now())) {
     ReplyLater(answer, std::nullopt, kCapacity);
     return handle;
@@ -541,27 +550,61 @@ EdgeBrowserControl::ExecutionKey EdgeBrowserControl::ExecutionOf(
 
 void EdgeBrowserControl::TouchEpoch(EpochMark& mark) {
   mark.touched = ++epoch_touches_;
-  while (epochs_.size() > kMaxExecutions) {
-    auto oldest = std::ranges::min_element(
-        epochs_, {}, [](const auto& entry) { return entry.second.touched; });
-    epochs_.erase(oldest);
-  }
 }
 
-bool EdgeBrowserControl::AdmitEpoch(const ExecutionKey& execution,
-                                    uint64_t epoch) {
-  EpochMark& mark = epochs_[execution];
-  if (epoch < mark.epoch || (epoch == mark.epoch && mark.cancelled)) {
-    return false;
+bool EdgeBrowserControl::HasLiveLane(const ExecutionKey& execution) const {
+  return std::ranges::any_of(lanes_, [&execution](const auto& entry) {
+    return ExecutionOf(entry.first) == execution;
+  });
+}
+
+EdgeBrowserControl::EpochMark* EdgeBrowserControl::MarkFor(
+    const ExecutionKey& execution) {
+  if (auto it = epochs_.find(execution); it != epochs_.end()) {
+    return &it->second;
   }
-  if (epoch > mark.epoch) {
-    mark.epoch = epoch;
-    mark.cancelled = false;
+  if (epochs_.size() >= kMaxExecutions) {
+    // Forget the least recently touched execution that has no live lane; a
+    // live lane's fence is never dropped (X3 r2 I1).
+    auto oldest = epochs_.end();
+    for (auto it = epochs_.begin(); it != epochs_.end(); ++it) {
+      if (!HasLiveLane(it->first) &&
+          (oldest == epochs_.end() ||
+           it->second.touched < oldest->second.touched)) {
+        oldest = it;
+      }
+    }
+    if (oldest == epochs_.end()) {
+      return nullptr;
+    }
+    epochs_.erase(oldest);
   }
-  // `mark` stays valid: eviction takes the least recently touched, and this
-  // one was just touched.
-  TouchEpoch(mark);
-  return true;
+  EpochMark mark;
+  // A live lane's epoch is a floor even without a mark.
+  for (const auto& [lane_key, lane] : lanes_) {
+    if (ExecutionOf(lane_key) == execution) {
+      mark.epoch = std::max(mark.epoch, lane_key.execution_epoch);
+    }
+  }
+  return &epochs_.emplace(execution, mark).first->second;
+}
+
+EdgeBrowserControl::Admission EdgeBrowserControl::AdmitEpoch(
+    const ExecutionKey& execution,
+    uint64_t epoch) {
+  EpochMark* mark = MarkFor(execution);
+  if (!mark) {
+    return Admission::kFull;
+  }
+  if (epoch < mark->epoch || (epoch == mark->epoch && mark->cancelled)) {
+    return Admission::kStale;
+  }
+  if (epoch > mark->epoch) {
+    mark->epoch = epoch;
+    mark->cancelled = false;
+  }
+  TouchEpoch(*mark);
+  return Admission::kAdmitted;
 }
 
 bool EdgeBrowserControl::EpochCurrent(const LaneKey& key) const {
@@ -578,12 +621,15 @@ void EdgeBrowserControl::CancelExecution(std::string_view engine,
                                          uint64_t epoch) {
   const ExecutionKey execution{std::string(engine), std::string(workspace),
                                std::string(device), std::string(execution_id)};
-  EpochMark& mark = epochs_[execution];
-  if (epoch >= mark.epoch) {
-    mark.epoch = epoch;
-    mark.cancelled = true;
+  // Without room for a mark, no lane of this execution exists (a live lane
+  // pins its mark), and a new one could not be admitted either.
+  if (EpochMark* mark = MarkFor(execution)) {
+    if (epoch >= mark->epoch) {
+      mark->epoch = epoch;
+      mark->cancelled = true;
+    }
+    TouchEpoch(*mark);
   }
-  TouchEpoch(mark);
   std::vector<std::string> ended;
   for (const auto& [lane_key, lane] : lanes_) {
     if (ExecutionOf(lane_key) == execution &&

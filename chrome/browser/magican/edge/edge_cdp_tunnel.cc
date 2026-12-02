@@ -249,6 +249,31 @@ void TranslateResult(std::string_view method,
         TranslateDomNode(node.GetIfDict(), handles);
       }
     }
+  } else if (method == "DOMSnapshot.captureSnapshot") {
+    // DocumentSnapshot.frameId is an index into `strings` (X3 r2 I3). The
+    // primary frame's ID is its target's, so every string equal to a known
+    // target ID becomes the handle: the real ID never leaves, even where
+    // other snapshot data shares the string.
+    if (base::ListValue* strings = result.FindList("strings")) {
+      for (base::Value& entry : *strings) {
+        if (!entry.is_string()) {
+          continue;
+        }
+        if (std::optional<std::string> handle =
+                handles.KnownHandleFor(entry.GetString())) {
+          entry = base::Value(std::move(*handle));
+        }
+      }
+    }
+  } else if (method == "DOMSnapshot.getSnapshot") {
+    // The deprecated shape: DOMNode.frameId as a string.
+    if (base::ListValue* nodes = result.FindList("domNodes")) {
+      for (base::Value& node : *nodes) {
+        if (base::DictValue* dict = node.GetIfDict()) {
+          Alias(*dict, "frameId", handles);
+        }
+      }
+    }
   } else if (base::StartsWith(method, "Accessibility.")) {
     // AXNode.frameId, on every accessibility method that returns nodes.
     if (base::DictValue* node = result.FindDict("node")) {
