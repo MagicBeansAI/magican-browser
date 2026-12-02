@@ -231,7 +231,7 @@ TEST(MagicanSidePanelCoordinatorTest, ThreadTicketPathRequiresPhase3) {
       "http://localhost:5173/thread?session=existing#bind=42&gen=9&nonce=thread_9");
   {
     base::test::ScopedFeatureList phase3;
-    phase3.InitAndDisableFeature(magican::kMagicanPhase3);
+    phase3.InitAndDisableFeature(chrome::features::kMagicanPhase3);
     EXPECT_FALSE(MagicanSidePanelCoordinator::FragmentPushTarget(
         origin, thread, std::nullopt, "tab=42&gen=9"));
     EXPECT_FALSE(MagicanSidePanelCoordinator::ParseBindTicketRequest(
@@ -239,7 +239,7 @@ TEST(MagicanSidePanelCoordinatorTest, ThreadTicketPathRequiresPhase3) {
   }
 
   base::test::ScopedFeatureList phase3;
-  phase3.InitAndEnableFeature(magican::kMagicanPhase3);
+  phase3.InitAndEnableFeature(chrome::features::kMagicanPhase3);
   EXPECT_EQ(
       GURL("http://localhost:5173/thread?session=existing#tab=42&gen=9"),
       MagicanSidePanelCoordinator::FragmentPushTarget(

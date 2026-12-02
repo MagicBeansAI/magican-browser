@@ -112,7 +112,7 @@ ThreadBindings::~ThreadBindings() = default;
 void ThreadBindings::DidCreateScriptContext(v8::Local<v8::Context> context,
                                             int32_t world_id) {
   if (world_id != 0 || !render_frame()->IsMainFrame() ||
-      !base::FeatureList::IsEnabled(kMagicanPhase3)) {
+      !base::FeatureList::IsEnabled(chrome::features::kMagicanPhase3)) {
     return;
   }
   const GURL url(render_frame()->GetWebFrame()->GetDocument().Url());

@@ -101,6 +101,7 @@ content::WebContents* ThreadBindingCapture::SourceIfCurrent() const {
   if (snapshot_->context_text) {
     auto* selection = selection_document_.AsRenderFrameHostIfValid();
     if (!selection || !selection->IsActive() ||
+        !selection->IsRenderFrameLive() ||
         selection->GetNavigationId() != selection_navigation_id_ ||
         selection->GetLastCommittedURL() != selection_url_) {
       return nullptr;
@@ -196,7 +197,7 @@ void ThreadBindingCapture::Invalidate() {
 }
 
 bool IsThreadBindingEnabled() {
-  return base::FeatureList::IsEnabled(kMagicanPhase3);
+  return base::FeatureList::IsEnabled(chrome::features::kMagicanPhase3);
 }
 
 bool CanCaptureThreadBinding(content::WebContents& source) {

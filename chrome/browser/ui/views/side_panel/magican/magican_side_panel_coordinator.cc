@@ -707,6 +707,16 @@ void MagicanSidePanelCoordinator::RenderFrameDeleted(
     content::RenderFrameHost* render_frame_host) {
   if (render_frame_host && render_frame_host->GetParentOrOuterDocument()) {
     click_.reset();
+#if BUILDFLAG(IS_MAC)
+    if (ThreadBindingEnabled()) {
+      // Re-evaluate after the child is out of the primary frame tree.
+      base::SequencedTaskRunner::GetCurrentDefault()->PostTask(
+          FROM_HERE,
+          base::BindOnce(
+              &MagicanSidePanelCoordinator::NotifyThreadBindingChanged,
+              weak_factory_.GetWeakPtr()));
+    }
+#endif
   }
 }
 
@@ -1041,7 +1051,10 @@ void MagicanSidePanelCoordinator::CaptureActiveThreadTab() {
   auto* source = browser_->GetTabStripModel()->GetActiveWebContents();
   if (source) {
     // Drop a previous selection for this tab while the new action is pending.
-    thread_bindings_.erase(sessions::SessionTabHelper::IdForTab(source).id());
+    if (thread_bindings_.erase(
+            sessions::SessionTabHelper::IdForTab(source).id()) != 0) {
+      NotifyThreadBindingChanged();
+    }
     magican::CaptureBindingForAction(
         *source,
         base::BindOnce(&MagicanSidePanelCoordinator::AcceptThreadCapture,
@@ -1085,7 +1098,7 @@ void MagicanSidePanelCoordinator::AcceptThreadCapture(
     }
     if (auto* contents = web_contents();
         contents && !contents->GetLastCommittedURL().is_empty() &&
-        contents->GetLastCommittedURL().path() != kThreadPath) {
+        !IsThreadDocument(*contents->GetPrimaryMainFrame())) {
       content::NavigationController::LoadURLParams params(
           BuildSidePanelUrl(CurrentTabFragment()));
       params.transition_type = ui::PAGE_TRANSITION_AUTO_TOPLEVEL;
