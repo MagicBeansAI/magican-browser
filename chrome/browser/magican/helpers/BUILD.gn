@@ -218,6 +218,7 @@ source_set("unit_tests") {
   testonly = true
   sources = [
     "assist_bridge_unittest.cc",
+    "desktop_duties_unittest.cc",
     "voice_broker_unittest.cc",
     "voice_checkpoint_unittest.cc",
     "wire_unittest.cc",

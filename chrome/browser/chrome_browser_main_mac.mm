@@ -6,6 +6,7 @@
 
 #import <Cocoa/Cocoa.h>
 
+#include <cstdint>
 #include <memory>
 
 #include "base/apple/bundle_locations.h"
@@ -30,8 +31,10 @@
 #include "chrome/browser/first_run/first_run.h"
 #include "chrome/browser/mac/install_from_dmg.h"
 #include "chrome/browser/mac/metrics.h"
+#include "chrome/browser/magican/helpers/desktop_duties.h"
 #include "chrome/browser/magican/helpers/supervisor.h"
 #include "chrome/browser/magican/helpers/voice_transport_mac.h"
+#include "chrome/browser/magican/shell/magican_shell_controller.h"
 #include "chrome/browser/profiles/profile.h"
 #include "chrome/browser/ui/cocoa/main_menu_builder.h"
 #include "chrome/browser/ui/cocoa/renderer_context_menu/chrome_swizzle_services_menu_updater.h"
@@ -185,6 +188,12 @@ void ChromeBrowserMainPartsMac::PostProfileInit(Profile* profile,
 #if !BUILDFLAG(GOOGLE_CHROME_BRANDING)
   if (is_initial_profile && profile->IsRegularProfile()) {
     magican::helpers::RegisterMacBrowserVoiceTransport();
+    magican::helpers::RegisterDesktopShell(
+        base::BindRepeating(&magican::shell::OpenAppPath),
+        base::BindRepeating([](int count) {
+          return magican::shell::SetPendingApprovalCount(
+              static_cast<uint32_t>(count));
+        }));
     helper_supervisor_ = magican::helpers::Supervisor::MaybeStart();
   }
 #endif
