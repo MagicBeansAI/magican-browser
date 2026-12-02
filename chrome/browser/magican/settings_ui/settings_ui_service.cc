@@ -690,7 +690,7 @@ base::DictValue RunEdgeAction(content::RenderFrameHost& frame,
       return SettingsUiError("Edge enrollment is unavailable");
     }
     return OpenSettings(frame, devices, {},
-                        WindowOpenDisposition::NEW_FOREGROUND_TAB);
+                        WindowOpenDisposition::kNewForegroundTab);
   }
   if (command == Command::kRevokeEdgeClient) {
     if (!status.enrolled) {
