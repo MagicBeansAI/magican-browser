@@ -1716,7 +1716,9 @@ void BrowserAutomationHost::OnLaneStatusCleared(const std::string& lane) {
 
 bool BrowserAutomationHost::CloseTab(TabKey tab) {
   if (tabless::IsTablessKey(tab)) {
-    return tabless_ && tabless_->Close(tab);
+    // A target a reclaim is already closing counts as closed, so a control
+    // closeLane that races the reclaim still reports `cleared`.
+    return tabless_ && (tabless_->Close(tab) || tabless_->IsClosing(tab));
   }
   tabs::TabInterface* tab_interface = tabs::TabHandle(tab).Get();
   if (!tab_interface || !AutomatableTab(tab_interface->GetContents())) {

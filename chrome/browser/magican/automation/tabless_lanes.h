@@ -87,6 +87,8 @@ class TablessLaneStore : public content::WebContentsDelegate,
   std::vector<TabKey> LiveKeys() const;
   // Destroys the target soon. False when it is unknown or already closing.
   bool Close(TabKey key);
+  // Close was requested and the contents is not destroyed yet.
+  bool IsClosing(TabKey key) const;
   // While a client is attached the page renders and reports itself visible
   // (D1, the same as tab capture); detached it is hidden.
   void SetAttached(TabKey key, bool attached);

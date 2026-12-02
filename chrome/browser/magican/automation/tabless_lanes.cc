@@ -393,6 +393,11 @@ bool TablessLaneStore::Close(TabKey key) {
   return true;
 }
 
+bool TablessLaneStore::IsClosing(TabKey key) const {
+  auto it = entries_.find(key);
+  return it != entries_.end() && it->second.closing;
+}
+
 void TablessLaneStore::SetAttached(TabKey key, bool attached) {
   auto it = entries_.find(key);
   if (it == entries_.end() || it->second.closing) {
