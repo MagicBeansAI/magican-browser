@@ -107,6 +107,7 @@ base::FilePath SocketPath(const base::CommandLine& command_line) {
 }
 
 #if BUILDFLAG(IS_POSIX)
+#if BUILDFLAG(IS_LINUX)
 // The supervisor's control channel kControlFdSwitch names, or an invalid fd.
 // It is taken only when it looks inherited and right: a connected unix
 // stream socket without close-on-exec, so a wrong number never takes one of
@@ -135,6 +136,7 @@ base::ScopedFD TakeSupervisorChannel(const base::CommandLine& line) {
   }
   return base::ScopedFD(fd);
 }
+#endif  // BUILDFLAG(IS_LINUX)
 #endif
 
 void Stop() {
@@ -185,6 +187,15 @@ void MaybeStartFromCommandLine() {
   }
 #endif
   base::ScopedFD supervisor_channel;
+#if !BUILDFLAG(IS_LINUX)
+  // Elsewhere the channel would hand the control role to whoever launched
+  // the browser, past the code-signing check (self r1 C2): refuse it.
+  if (command_line.HasSwitch(kControlFdSwitch)) {
+    LOG(ERROR) << "magican automation: --" << kControlFdSwitch
+               << " is Linux only; browser.sock stays off";
+    return;
+  }
+#else
   if (command_line.HasSwitch(kControlFdSwitch)) {
     supervisor_channel = TakeSupervisorChannel(command_line);
     if (!supervisor_channel.is_valid()) {
@@ -194,7 +205,6 @@ void MaybeStartFromCommandLine() {
       return;
     }
   }
-#if BUILDFLAG(IS_LINUX)
   // On Linux the peer check can't bind a connection to the process that
   // opened it (peer_verifier_linux.cc), so the control role comes only over
   // the supervisor's channel (X3 r1 C1, Opus r1 A).

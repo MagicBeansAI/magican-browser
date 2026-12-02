@@ -27,10 +27,16 @@ if [[ $# -ne 1 ]]; then
 fi
 
 # CLONE_NEWNS|NEWCGROUP|NEWUTS|NEWIPC|NEWUSER|NEWPID|NEWNET, moby's mask.
-readonly kMobyMask=2114060288          # 0x7E020000
-# The same without NEWUSER|NEWPID|NEWNET.
-readonly kSandboxMask=234995712        # 0x0E020000
-readonly kCloneNewUser=268435456       # 0x10000000
+readonly kMobyMask=$((0x7E020000))
+# CLONE_NEWUSER|NEWPID|NEWNET, the sandbox's namespaces.
+readonly kSandboxNamespaces=$((0x10000000 | 0x20000000 | 0x40000000))
+# Moby's mask without them: 0x0E020000. Computed, so it can't drift.
+readonly kSandboxMask=$((kMobyMask & ~kSandboxNamespaces))
+readonly kCloneNewUser=$((0x10000000))
+if [[ $kSandboxMask -ne $((0x0E020000)) ]]; then
+  echo "internal error: sandbox mask $kSandboxMask" >&2
+  exit 1
+fi
 
 jq --argjson moby "$kMobyMask" --argjson sandbox "$kSandboxMask" \
    --argjson newuser "$kCloneNewUser" '
