@@ -152,10 +152,12 @@ bool GoneSoon(pid_t pid) {
 TEST(MagicanToolRunner, AGroupedToolLosesItsWholeGroupAfterTheTimeout) {
   ToolOptions options;
   options.new_process_group = true;
-  // The grandchild keeps stdout open, so the run lasts until the timeout.
+  // The grandchild keeps stdout open, so the run lasts until the timeout,
+  // which leaves a loaded bot time to start it and print its pid (self r1
+  // m3).
   const ToolResult result = RunToolWith(base::FilePath(kShell),
                                         {"-c", "/bin/sleep 30 & echo $!; wait"},
-                                        base::Milliseconds(500), options);
+                                        base::Seconds(3), options);
   EXPECT_TRUE(result.launched);
   EXPECT_TRUE(result.timed_out);
   int grandchild = 0;
