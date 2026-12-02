@@ -65,6 +65,8 @@ class WheelController;
 
 namespace magican::automation {
 
+class TablessLaneStore;
+
 // AutomationHost backed by the real browser: tabs come from the DevTools
 // agent hosts of regular-profile tabs, new tabs open through Navigate(), and
 // owned tabs are watched for popups (O3) and destruction (O7). UI thread.
@@ -187,6 +189,24 @@ class BrowserAutomationHost : public AutomationHost,
 
   bool AcceptsLaneStatus(const LaneStatus& status) const override;
 
+  // Contract v1.3, tab-less lanes (tabless_lanes.h).
+  bool TablessAvailable() const override;
+  TablessGrant GrantTablessLane(const std::string& lane) override;
+  bool IsTablessLane(const std::string& lane) const override;
+  void EndTablessLane(const std::string& lane) override;
+  base::expected<TabTarget, TablessCreateError> CreateTablessTarget(
+      const std::string& lane,
+      const std::string& url,
+      gfx::Size size) override;
+  base::expected<TabTarget, std::string> PromoteTarget(
+      const std::string& lane,
+      std::string_view target_id,
+      bool focus) override;
+  base::ListValue ListTablessTargets() override;
+  bool InLanePartition(TabKey tab) const override;
+  // SD7 for lane_partition.h's escape rule (review I3).
+  bool LatestInputWasUser(content::WebContents* initiator) const;
+
   // magican::menus::AutomationLink:
   bool SendControlEvent(std::string_view method,
                         const base::DictValue& params) override;
@@ -220,12 +240,17 @@ class BrowserAutomationHost : public AutomationHost,
   void OnLaneStatusChanged(const LaneStatus& status) override;
   void OnLaneStatusCleared(const std::string& lane) override;
   void OnLaneRunOpened(const std::string& lane) override;
+  void OnLaneRevoked(const std::string& lane) override;
+  void OnLaneRunEnded(const std::string& lane) override;
+  void OnLaneConnectionsChanged(const std::string& lane, int live) override;
 
  private:
+  friend class TablessLaneStore;
   friend class BrowserAutomationHostBrowserTest;
   base::OnceClosure before_snapshot_validation_for_testing_;
 
   friend class LatePopupBrowserTest;
+  friend class TablessLanesBrowserTest;
 
   class TabWatcher;
   class PendingPopupWatcher;
@@ -267,10 +292,15 @@ class BrowserAutomationHost : public AutomationHost,
   // The lane's surface window if it is still open; forgets a surface whose
   // window closed or whose group the user removed.
   BrowserWindowInterface* LiveSurfaceWindow(const std::string& lane);
-  // Opens `url` in a new surface for `lane` and records it.
-  content::WebContents* OpenInNewSurface(const std::string& lane,
-                                         Profile* profile,
-                                         const GURL& url);
+  // Opens `url` in a new surface for `lane` and records it. With
+  // `promoted`, inserts that contents instead (contract v1.3), in front
+  // when `focus_tab`.
+  content::WebContents* OpenInNewSurface(
+      const std::string& lane,
+      Profile* profile,
+      const GURL& url,
+      std::unique_ptr<content::WebContents> promoted = nullptr,
+      bool focus_tab = false);
   // Puts `contents`' tab in a new group for `lane`, named and coloured.
   std::optional<tab_groups::TabGroupId> GroupNewTab(
       const std::string& lane,
@@ -321,6 +351,22 @@ class BrowserAutomationHost : public AutomationHost,
   Profile* AutomationProfile();
   // `contents`' tab if it is a regular tab of the automation profile.
   tabs::TabInterface* AutomatableTab(content::WebContents* contents);
+  // The key of a regular tab or a tab-less target of the pinned automation
+  // profile (tab handles are positive, tab-less keys negative).
+  std::optional<TabKey> KeyFor(content::WebContents* contents) const;
+  // The contents behind a key of either kind; null when it is gone.
+  content::WebContents* ContentsFor(TabKey tab) const;
+  // Records a visible tab whose contents lives in a lane slot (a promoted
+  // target or its popup): a later contents swap must stay in that jar.
+  void NoteLanePartitionTab(TabKey tab, content::WebContents* contents);
+  // A lane-slot tab's contents is about to be replaced by `new_contents`
+  // (TabInterface::RegisterWillDiscardContents). X1 C-2 R2.
+  void OnLaneTabContentsReplacing(TabKey tab,
+                                  content::WebContents* new_contents);
+  // A tab-less target's page opened `key`: the lane claims it, or it closes.
+  void OnTablessPopup(TabKey opener,
+                      TabKey key,
+                      content::WebContents* contents);
 
   // The target for `contents` if the restricted client may see it.
   std::optional<TabTarget> TargetFor(content::WebContents* contents);
@@ -381,6 +427,14 @@ class BrowserAutomationHost : public AutomationHost,
   std::vector<raw_ptr<AutomationSession>> lane_sessions_;
   base::RepeatingCallbackList<void(bool)> control_connection_observers_;
   std::unique_ptr<tabs_ui::TabManagement> tab_management_;
+  // Contract v1.3. Null unless kMagicanTablessLanes is on. Destroyed first
+  // in the destructor, while its contents' watchers can still run.
+  std::unique_ptr<TablessLaneStore> tabless_;
+  // Promoted tab-less keys and the tab keys they became, for attachments
+  // made before the promotion (their detach callback names the old key).
+  std::map<TabKey, TabKey> promoted_keys_;
+  // Visible tabs in a lane slot's partition (X1 C-2).
+  std::set<TabKey> lane_partition_tabs_;
   base::WeakPtrFactory<BrowserAutomationHost> weak_factory_{this};
 };
 

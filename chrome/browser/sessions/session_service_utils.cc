@@ -5,6 +5,8 @@
 #include "chrome/browser/sessions/session_service_utils.h"
 
 #include "build/build_config.h"
+#include "components/sessions/content/session_tab_helper.h"
+#include "content/public/browser/web_contents.h"
 
 sessions::SessionWindow::WindowType WindowTypeForBrowserType(
     BrowserWindowInterface::Type type) {
@@ -41,4 +43,10 @@ BrowserWindowInterface::Type BrowserTypeForWindowType(
       return BrowserWindowInterface::TYPE_APP_POPUP;
   }
   NOTREACHED();
+}
+
+bool IsMagicanLanePartitionContents(content::WebContents* contents) {
+  // A lane slot's contents, or a contents marked as carrying lane history
+  // (a discard replacement): components/sessions decides for both restores.
+  return sessions::IsExcludedFromSessionPersistence(contents);
 }

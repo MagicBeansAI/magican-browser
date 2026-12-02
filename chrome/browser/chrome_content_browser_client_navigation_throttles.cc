@@ -173,6 +173,10 @@
 #include "components/safe_browsing/core/common/features.h"
 #endif  // BUILDFLAG(SAFE_BROWSING_AVAILABLE)
 
+#if BUILDFLAG(IS_MAC) || BUILDFLAG(IS_LINUX)
+#include "chrome/browser/magican/automation/lane_partition.h"
+#endif
+
 #if BUILDFLAG(IS_MAC)
 #include "chrome/browser/mac/auth_session_request.h"
 #include "chrome/browser/magican/offline/offline_ui.h"
@@ -649,6 +653,12 @@ void CreateAndAddChromeThrottlesForNavigation(
   MagicanSidePanelCoordinator::MaybeAddNavigationThrottle(registry);
 #endif
 
+#if BUILDFLAG(IS_MAC) || BUILDFLAG(IS_LINUX)
+  // Magican: a window a tab-less lane page opened into another jar never
+  // loads (P5-tabless X1 C-2).
+  magican::automation::MaybeAddLanePopupNavigationThrottle(registry);
+#endif
+
 #if BUILDFLAG(IS_MAC)
   // Magican: the menu-bar quick box only ever commits /hud, and the
   // attention window only /attention and /approvals.
@@ -678,6 +688,10 @@ void CreateAndAddChromeThrottlesForCommitWithoutUrlLoader(
 #if BUILDFLAG(IS_WIN) || BUILDFLAG(IS_MAC) || BUILDFLAG(IS_LINUX) || \
     BUILDFLAG(IS_CHROMEOS)
   MagicanSidePanelCoordinator::MaybeAddNavigationThrottle(registry);
+#endif
+
+#if BUILDFLAG(IS_MAC) || BUILDFLAG(IS_LINUX)
+  magican::automation::MaybeAddLanePopupNavigationThrottle(registry);
 #endif
 
 #if BUILDFLAG(IS_MAC)

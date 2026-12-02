@@ -644,7 +644,10 @@ void SessionServiceBase::BuildCommandsForTab(
         sessions::CreateSetTabExtensionAppIDCommand(session_id, app_id));
   }
 
-  for (int i = min_index; i < max_index; ++i) {
+  // A promoted Magican lane tab records no navigations, so restore skips it
+  // rather than reopening it in the default partition.
+  const bool magican_lane_tab = IsMagicanLanePartitionContents(tab);
+  for (int i = magican_lane_tab ? max_index : min_index; i < max_index; ++i) {
     NavigationEntry* entry = (i == pending_index)
                                  ? tab->GetController().GetPendingEntry()
                                  : tab->GetController().GetEntryAtIndex(i);
