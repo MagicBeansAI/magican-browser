@@ -32,10 +32,12 @@ std::optional<tab_groups::TabGroupPurpose> SavedPurposeForGroup(
     TabStripModel& strip,
     const tab_groups::TabGroupId& group);
 
-// The browser-side caller has matched an acknowledged Thread/Teach action to
-// this tab, profile, and engine/workspace. Validate its document again before
-// assigning. Populate purpose.storage_scope with the validated engine/workspace
-// identity. An existing user group or an automation-owned tab keeps ownership.
+// The native caller has correlated a successful acknowledgment with the
+// pending action, source tab, and validated engine/workspace. Use its
+// canonical session ID for Thread, execution ID for Do (kTask), or lesson ID
+// for Teach, and supply the validated engine/workspace as storage_scope.
+// Recheck the document before assigning. Task assignment creates a new group
+// for an ungrouped, eligible source and leaves existing groups alone.
 bool AssignPurposeToTab(tabs::TabInterface& tab,
                         int64_t navigation_id,
                         const tab_groups::TabGroupPurpose& purpose);
