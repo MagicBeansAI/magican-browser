@@ -113,8 +113,7 @@ base::FilePath SocketPath(const base::CommandLine& command_line) {
 // It is taken only when it looks inherited and right: a connected unix
 // stream socket without close-on-exec. That screens out most of the
 // browser's own descriptors, not all (some socket pairs lack close-on-exec);
-// only the supervisor passes the switch, always as fd 3, read before the
-// browser opens much of anything else.
+// only the supervisor passes the switch, always as fd 3.
 base::ScopedFD TakeSupervisorChannel(const base::CommandLine& line) {
   int fd = -1;
   if (!base::StringToInt(line.GetSwitchValueASCII(kControlFdSwitch), &fd) ||

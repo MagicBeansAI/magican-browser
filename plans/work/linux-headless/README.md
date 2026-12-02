@@ -36,10 +36,14 @@ Magician's `Dockerfile` takes the staged tree as the named build context `magica
     ```
     docker run --security-opt seccomp=magican-seccomp.json \
       --security-opt apparmor=unconfined \
-      --security-opt systempaths=unconfined ...
+      --security-opt systempaths=unconfined \
+      --security-opt no-new-privileges=true ...
     ```
     (or an AppArmor profile of your own that allows `mount`, `umount` and `pivot_root`, instead of `unconfined`). Chromium's own sandbox doesn't need these (it only chroots), but Magician's headless gate tests one bubblewrap box at startup and stays off until one starts.
-  - **Accepted exposure:** these settings, and the profile's container-wide `clone`/`unshare`/`mount`, let any process in the container make user namespaces and mount inside them. The host's real mounts and `/proc/sys` stay out of reach (no capability in the initial namespace), but the kernel's user-namespace code is reachable from the container. That is the price of sandboxing without `CAP_SYS_ADMIN`; keep the host kernel patched.
+  - **Accepted exposure, and what keeps it bounded:**
+    - The profile's container-wide `clone`/`unshare`/`mount` let any process in the container make user namespaces and mount inside them, so the kernel's user-namespace code is reachable from the container. Keep the host kernel patched.
+    - `systempaths=unconfined` unmasks `/proc` and makes `/proc/sys` writable. The kernel checks sysctl writes by uid, not capability, so a **uid-0 process in the container** could write `kernel.core_pattern` (a known escape to host root) or `/proc/sysrq-trigger`. Root inside the bubblewrap or Chromium user namespaces maps to the `magician` uid and can't.
+    - So: the image runs as `magician` (`USER magician`); **never run the container, or a `docker exec`, as root**; and `no-new-privileges=true` closes the setuid routes to root (non-setuid bubblewrap and Chromium's user-namespace sandbox both work under it, which is why `MAGICIAN_BWRAP_SETUID=0` matters here). A follow-up could keep `/proc` masked by not giving Docker boxes a fresh `--proc`.
 - **On a VM or bare metal (systemd service, no container):** the SUID helper `chrome-sandbox` (root, 4755) works when user namespaces are off. Inside a container without `CAP_SYS_ADMIN` it cannot create its namespaces, so it is not the container answer.
 - The sandbox also calls `chroot`, which the default profile allows only with `CAP_SYS_CHROOT`. Docker grants it by default; keep it if you `--cap-drop` others.
 - If neither works, Chrome itself refuses to start ("No usable sandbox!"). The supervisor then reports the engine unavailable and the chain stays on CloakBrowser.
