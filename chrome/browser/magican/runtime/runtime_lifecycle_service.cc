@@ -419,8 +419,22 @@ Reply RestartWithNewConfigNow(const DesktopConfig& config) {
     // The browser's recreate for the native backend: a restart, so it reads
     // the saved file. Tauri has no runtime here and answers "No runtime
     // available" after saving (impl-C2-p2-02-s4.md, deviation 6).
+    //
+    // As activation's native restart (bootstrap.rs:284-287; self r1 m2):
+    // EnsureServiceStarted enables the service and starts it, and when it
+    // is not loaded (after stop_container's bootout) bootstraps the
+    // installed plist first. Then kickstart -k. Neither rewrites the plist,
+    // whose MAGICIAN_ROOT_DIR and --config hold the runtime root setup
+    // rendered, so a changed data folder reaches the native backend only
+    // when setup runs again, as with Tauri's activation.
     SystemLaunchctlRunner launchctl;
-    return FromLaunchAgent(RestartService(launchctl, geteuid()));
+    const uid_t uid = geteuid();
+    if (LaunchAgentResult started = EnsureServiceStarted(
+            launchctl, uid, LaunchAgentPlistPath(facts.home));
+        !started.has_value()) {
+      return FromLaunchAgent(std::move(started));
+    }
+    return FromLaunchAgent(RestartService(launchctl, uid));
   }
   // Tauri picks no runtime for an unmanaged stack (main.rs:860-881), or
   // before its first run, so its recreate answers this after the save
