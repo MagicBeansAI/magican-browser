@@ -676,6 +676,12 @@ are declared in tools/grit/grit_args.gni.
         <message name="IDS_MAGICAN_OMNIBOX_SEND_FAILED" desc="An accessible announcement when the address bar could not send a Do or Teach prompt.">
           Could not send the prompt.
         </message>
+        <message name="IDS_MAGICAN_THREAD_TITLE" desc="Name of the toolbar button and side panel where the user talks with Magican about what they are looking at. A Thread is a conversation bound to the current tab, selection or task. Magican is the product name.">
+          Thread
+        </message>
+        <message name="IDS_MAGICAN_THREAD_TOOLTIP" desc="Tooltip of the Thread toolbar button, which opens a conversation with Magican about what the user is looking at. Magican is the product name and is not translated.">
+          Talk with Magican about what you’re on
+        </message>
         <message name="IDS_MAGICAN_PURPOSE_LOOSE" desc="The title of a tab group made from related browsing tabs.">
           Related tabs
         </message>

@@ -206,6 +206,7 @@ aggregate_vector_icons("chrome_vector_icons") {
     "list_alt_add.icon",
     "logout.icon",
     "logout_old.icon",
+    "magican_star.icon",
     "manage_accounts.icon",
     "manage_search.icon",
     "media_toolbar_button_chrome_refresh_old.icon",

@@ -844,18 +844,14 @@ void BrowserActions::InitializeSidePanelActions() {
   if (profile->IsRegularProfile() &&
       base::FeatureList::IsEnabled(
           chrome::features::kMagicanNativeAutomation)) {
+    // The Thread toggle (design: Study 4 scene 03). Pinned by default under
+    // kMagicanPhase3 (toolbar_pref_names.cc); the Magican star, never the
+    // "AI" sparkle.
     root_action_item_->AddChild(
-        actions::ActionItem::Builder(
-            CreateToggleSidePanelActionCallback(
-                SidePanelEntryKey(SidePanelEntryId::kMagican), bwi))
-            .SetActionId(kActionSidePanelShowMagican)
-            .SetText(u"Magican")
-            .SetTooltipText(u"Magican")
-            .SetImage(ui::ImageModel::FromVectorIcon(omnibox::kSparkIcon,
-                                                     ui::kColorIcon))
-            .SetProperty(actions::kActionItemPinnableKey,
-                         std::underlying_type_t<actions::ActionPinnableState>(
-                             actions::ActionPinnableState::kPinnable))
+        SidePanelAction(SidePanelEntryId::kMagican, IDS_MAGICAN_THREAD_TITLE,
+                        IDS_MAGICAN_THREAD_TOOLTIP, kMagicanStarIcon,
+                        kActionSidePanelShowMagican, bwi,
+                        /*is_pinnable=*/true)
             .Build());
   }
 }
