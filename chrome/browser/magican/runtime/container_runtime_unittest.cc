@@ -734,11 +734,17 @@ TEST(MagicanContainerRuntime, StartRunningOnEveryInterfaceIsRunningExposed) {
   EXPECT_TRUE(unprobed.loopback_probed.empty());
 }
 
-// Self c1-1530 r2 m2: another app bound to exactly 127.0.0.1:<port> beside
-// an every-interface record takes the browser's traffic. It is refused as
-// any other holder, with its app name, and nothing is offered for freeing:
+// Self c1-1530 r2 m2, c1-2050 r1 I1: a socket bound to exactly
+// 127.0.0.1:<port> beside an every-interface record takes the browser's
+// traffic. It may be another app or our runtime's own forwarder (Lima), so
+// the refusal is its own fixed text, which names no app and points at
+// Recreate on this Mac only (loopback). Nothing is offered for freeing:
 // our forwarder holds the same port.
-TEST(MagicanContainerRuntime, AnAppOnLoopbackBesideAnExposedRecordIsRefused) {
+TEST(MagicanContainerRuntime, LoopbackTakenBesideAnExposedRecordIsRefused) {
+  constexpr char kTaken[] =
+      "Port 3002 on this Mac is taken while the container is exposed on your "
+      "network. Use Recreate on this Mac only (loopback) to fix it.";
+  EXPECT_EQ(LoopbackTakenWhileExposedError(3002), kTaken);
   PortHolder forwarder(10);
   forwarder.executable = base::FilePath(kDockerBackend);
   forwarder.app_name = "Docker";
@@ -750,23 +756,31 @@ TEST(MagicanContainerRuntime, AnAppOnLoopbackBesideAnExposedRecordIsRefused) {
   FakePorts ports({PortConflict(3002, {forwarder, other})}, {});
   ports.loopback_held = {3002};
   const ContainerStartResult start = StartContainer(cli, {}, ports, &NoCreate);
-  EXPECT_EQ(start.result,
-            base::unexpected(std::string("Port 3002 is in use by Other")));
+  EXPECT_EQ(start.result, base::unexpected(std::string(kTaken)));
   EXPECT_FALSE(start.already_running);
   EXPECT_FALSE(start.port_conflict.has_value());
+  // lsof runs for the local log only.
   EXPECT_EQ(ports.checks, 1);
   EXPECT_EQ(ports.checked_ports, (std::vector<uint16_t>{3002}));
   EXPECT_TRUE(ports.freed_ports.empty());
   EXPECT_EQ(cli.calls().size(), 2u);
 
-  // lsof names nobody: the fixed text without a name.
-  FakeCli unnamed_cli(ContainerTool::kDocker, {Exited(0, "running|img|x"),
-                                               Exited(0, kExposedDockerPorts)});
-  FakePorts unnamed({}, {});
-  unnamed.loopback_held = {3002};
-  EXPECT_EQ(StartContainer(unnamed_cli, {}, unnamed, &NoCreate).result,
-            base::unexpected(
-                std::string("Port 3002 is already in use by another app")));
+  // Held by a forwarder lsof names (limactl), or by nobody it names: the
+  // same text.
+  for (const PortConflicts& held : {
+           PortConflicts{HeldBy(3002, 12, "/opt/homebrew/bin/limactl")},
+           PortConflicts{},
+       }) {
+    FakeCli same_cli(ContainerTool::kDocker, {Exited(0, "running|img|x"),
+                                              Exited(0, kExposedDockerPorts)});
+    FakePorts same(held, {});
+    same.loopback_held = {3002};
+    const ContainerStartResult refused =
+        StartContainer(same_cli, {}, same, &NoCreate);
+    EXPECT_EQ(refused.result, base::unexpected(std::string(kTaken)));
+    EXPECT_FALSE(refused.port_conflict.has_value());
+    EXPECT_TRUE(same.freed_ports.empty());
+  }
 
   // The pre-flight's path to a container running by now is the same.
   FakeCli preflight_cli(
@@ -776,11 +790,22 @@ TEST(MagicanContainerRuntime, AnAppOnLoopbackBesideAnExposedRecordIsRefused) {
   preflight.loopback_held = {3002};
   const ContainerStartResult held =
       PreflightPorts(preflight_cli, {}, preflight);
-  EXPECT_EQ(held.result,
-            base::unexpected(std::string("Port 3002 is in use by Other")));
+  EXPECT_EQ(held.result, base::unexpected(std::string(kTaken)));
   EXPECT_FALSE(held.already_running);
   EXPECT_FALSE(held.port_conflict.has_value());
   EXPECT_TRUE(preflight.freed_ports.empty());
+
+  // After Recreate on this Mac only (loopback) the record names 127.0.0.1
+  // itself: no probe runs, whoever holds the port.
+  FakeCli recreated_cli(ContainerTool::kDocker, {Exited(0, "running|img|x"),
+                                                 Exited(0, kOurDockerPorts)});
+  FakePorts recreated({}, {});
+  recreated.loopback_held = {3002, 3003};
+  const ContainerStartResult ours =
+      StartContainer(recreated_cli, {}, recreated, &NoCreate);
+  EXPECT_TRUE(ours.result.has_value());
+  EXPECT_TRUE(ours.already_running);
+  EXPECT_TRUE(recreated.loopback_probed.empty());
 }
 
 TEST(MagicanContainerRuntime, StartStoppedStartsTheExistingContainer) {

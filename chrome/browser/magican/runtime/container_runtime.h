@@ -265,6 +265,19 @@ inline constexpr char kRunningPortsUnreadableError[] =
     "Could not read which ports the running container publishes. Restart "
     "it with the new config.";
 
+// CheckRunningContainerPorts' refusal when 127.0.0.1:<port> is held beside
+// a record that publishes the port only on an explicit every-interface
+// address (self c1-2050 r1 I1): a fixed text with the port, and no app
+// name. The holder may be another app, or the runtime's own forwarder
+// where the record does not show its real bind (Lima, and Rancher Desktop
+// on Lima, forward a guest wildcard to host 127.0.0.1). Either way the
+// remedy is setup's recreate_loopback: its new record names 127.0.0.1
+// explicitly, so no probe runs on it, and its pre-flight names a real
+// holder of the port.
+//   "Port <n> on this Mac is taken while the container is exposed on your
+//   network. Use Recreate on this Mac only (loopback) to fix it."
+std::string LoopbackTakenWhileExposedError(uint16_t port);
+
 // start_container_inner's container branch (commands.rs:1724-1818), with
 // C1's strict port rule (2 Dec 12:25 and 15:30; X3 r3 I6; self c1-1530 r1
 // I1):
@@ -311,11 +324,11 @@ ContainerStartResult PreflightPorts(ContainerCli& cli,
 // kRunningPortsUnreadableError. kCovered is already_running, with
 // exposed_on_network from the record, unless a loopback publish the record
 // serves only on every interface finds 127.0.0.1:<port> itself held
-// (`ports.HeldOnLoopback`, C1 2 Dec 20:50): then the start is refused as
-// for any other holder, PortInUseError with at most that app's name (lsof
-// names it, the pids go to the local log). A record that binds 127.0.0.1
-// itself is not probed: its own forwarder holds that address. Nor is one
-// with no host address, whose forwarder may bind 127.0.0.1 too. None of
+// (`ports.HeldOnLoopback`, C1 2 Dec 20:50): then the start is refused
+// with LoopbackTakenWhileExposedError (lsof runs only so the pids reach
+// the local log). A record that binds 127.0.0.1 itself is not probed: its
+// own forwarder holds that address. Nor is one with no host address, whose
+// forwarder may bind 127.0.0.1 too. None of
 // these sets `port_conflict`: nothing is offered for freeing while the
 // managed container runs, and our forwarder holds the same port. No
 // forwarder name is consulted. Blocking.

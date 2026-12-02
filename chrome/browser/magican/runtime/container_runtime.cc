@@ -811,19 +811,23 @@ ContainerStartResult CheckRunningContainerPorts(ContainerCli& cli,
     start.exposed_on_network = record.exposed_on_network;
     return start;
   }
-  // Refused as any other holder: the fixed text with at most that app's
-  // name, the pids to the local log. Nothing is offered for freeing: our
-  // container's forwarder holds the same port, and free_ports signals
-  // nothing while the managed container runs.
+  // Refused with its own fixed text (self c1-2050 r1 I1): the holder may
+  // be our runtime's own forwarder, so no app is named, and the text names
+  // the remedy. The pids go to the local log only. Nothing is offered for
+  // freeing: our container's forwarder holds the same port, and
+  // free_ports signals nothing while the managed container runs.
   const PortConflicts conflicts = ports.Check(taken);
   LogPortHolders(conflicts);
-  const uint16_t port = taken.front().host_port;
-  const auto named = std::ranges::find_if(
-      conflicts,
-      [port](const PortConflict& conflict) { return conflict.port == port; });
-  start.result = base::unexpected(PortInUseError(
-      port, named != conflicts.end() ? ConflictAppName(*named) : std::nullopt));
+  start.result =
+      base::unexpected(LoopbackTakenWhileExposedError(taken.front().host_port));
   return start;
+}
+
+std::string LoopbackTakenWhileExposedError(uint16_t port) {
+  return base::StrCat({"Port ", base::NumberToString(port),
+                       " on this Mac is taken while the container is exposed "
+                       "on your network. Use Recreate on this Mac only "
+                       "(loopback) to fix it."});
 }
 
 FreePortsGate FreePortsGateFor(ContainerTool tool,
