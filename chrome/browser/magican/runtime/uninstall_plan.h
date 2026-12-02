@@ -187,9 +187,11 @@ struct DeletionResult {
   std::string error;
 };
 
-// Deletes `target` as resolved. Every step is relative to an open
-// directory with O_NOFOLLOW / AT_SYMLINK_NOFOLLOW, so no symlink is ever
-// followed. Blocking.
+// Deletes `target` as resolved. Its parent is opened by its canonical path;
+// below that every step is relative to an open directory with O_NOFOLLOW or
+// AT_SYMLINK_NOFOLLOW, so no symlink in the target is ever followed. The
+// caller resolves right before it deletes; a same-user process that swaps
+// a parent folder for a link in between is not defended against. Blocking.
 DeletionResult Delete(const DeletionTarget& target);
 
 }  // namespace magican::runtime

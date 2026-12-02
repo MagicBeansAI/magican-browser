@@ -80,12 +80,13 @@ RunLockResult TakeHostRelayLock(
 
 // One runtime mutation at a time per user (X1 r1 I3; D2, design §3): every
 // command that changes the runtime (start, stop and restart, free_ports,
-// apply_setup_selection, approve_setup, and install and uninstall when they
-// come) holds an exclusive flock on <support>/run/runtime-lifecycle.lock
-// for its whole run, health waits included, on top of the service's
-// process-local busy flag. A second browser process of the same user finds
-// it held and answers "busy", so two instances with their own
-// --user-data-dir cannot interleave their launchctl or container commands.
+// apply_setup_selection, approve_setup, activate_onboarding,
+// restart_with_new_config and uninstall) holds an exclusive flock on
+// <support>/run/runtime-lifecycle.lock for its whole run, health waits
+// included, on top of the service's process-local busy flag. A second browser
+// process of the same user finds it held and answers "busy", so two
+// instances with their own --user-data-dir cannot interleave their launchctl
+// or container commands.
 //
 // The lease and the relay lock are independent: the relay lock is held by
 // one browser process for as long as it relays, the lease by whichever
