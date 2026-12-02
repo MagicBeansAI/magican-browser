@@ -136,24 +136,21 @@ struct ContainerStartResult {
   std::optional<PortConflicts> port_conflict;
 };
 
-// The text for a missing container: creating one needs the keyring
-// provisioning, API keys and packaged seed files of container start
-// (docker.rs:203-295), which the browser does not have yet.
-inline constexpr char kCreateNotSupported[] =
-    "Creating the Magician container is not supported by the browser yet";
-
 // start_container_inner's container branch (commands.rs:1724-1818). A
-// missing container is refused with kCreateNotSupported before Tauri's port
-// pre-flight: freeing the app's own port holders gains nothing when no
-// container is created next (self r1 m1).
-ContainerStartResult StartContainer(ContainerCli& cli,
-                                    const RuntimeConfig& config);
+// missing container gets Tauri's port pre-flight (PreflightContainerPorts),
+// then `create`, which is rt.start (P2-02 slice 4b, container_create.h). A
+// port still blocked, or held by anything else, stops it before `create`.
+ContainerStartResult StartContainer(
+    ContainerCli& cli,
+    const RuntimeConfig& config,
+    PortOps& ports,
+    base::FunctionRef<ContainerResult()> create);
 
 // start_container_inner's pre-flight for a missing container
 // (commands.rs:1751-1802): the app's own stale holders of the host ports
 // are freed; a port still blocked, or held by anything else, is an error
 // that carries the whole port check. Its value means the ports are clear.
-// Not run until creation is ported (open point 1). Blocking.
+// Blocking.
 ContainerStartResult PreflightContainerPorts(const RuntimeConfig& config,
                                              PortOps& ports);
 

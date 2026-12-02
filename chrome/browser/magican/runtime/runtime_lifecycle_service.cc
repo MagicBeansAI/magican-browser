@@ -27,6 +27,7 @@
 #include "base/threading/scoped_blocking_call.h"
 #include "base/time/time.h"
 #include "chrome/browser/magican/runtime/activation_restart.h"
+#include "chrome/browser/magican/runtime/container_create.h"
 #include "chrome/browser/magican/runtime/container_runtime.h"
 #include "chrome/browser/magican/runtime/desktop_config.h"
 #include "chrome/browser/magican/runtime/image_update.h"
@@ -278,19 +279,31 @@ Reply RunNativeCommand(LifecycleCommand command, const base::FilePath& home) {
   NOTREACHED();
 }
 
+// A start or recreate, with Tauri's `port-conflict` when it carries one.
+Reply FromContainerStart(ContainerStartResult start) {
+  Reply reply = FromContainer(std::move(start.result));
+  if (start.port_conflict) {
+    reply.port_check = std::move(start.port_conflict);
+    reply.emit_port_conflict = true;
+  }
+  return reply;
+}
+
 Reply RunContainerCommand(LifecycleCommand command,
-                          const RuntimeConfig& config) {
+                          const RuntimeConfig& config,
+                          const base::FilePath& home) {
   const ContainerTool tool = DetectContainerTool();
-  SystemContainerCli cli(tool, ResolveToolProgram(tool));
+  const base::FilePath program = ResolveToolProgram(tool);
+  SystemContainerCli cli(tool, program);
   switch (command) {
     case LifecycleCommand::kStartContainer: {
-      ContainerStartResult start = StartContainer(cli, config);
-      Reply reply = FromContainer(std::move(start.result));
-      if (start.port_conflict) {
-        reply.port_check = std::move(start.port_conflict);
-        reply.emit_port_conflict = true;
-      }
-      return reply;
+      // A missing container is created after the pre-flight (P2-02 slice
+      // 4b), with magician.toml's [api_keys] in a private env-file only.
+      SystemPortOps ports;
+      return FromContainerStart(
+          StartContainer(cli, config, ports, [&]() -> ContainerResult {
+            return CreateManagedContainer(cli, program, config, home);
+          }));
     }
     case LifecycleCommand::kStopContainer:
       return FromContainer(StopContainer(cli, config.container_name));
@@ -494,7 +507,7 @@ Reply RunCommand(LifecycleCommand command, PortConflicts to_free) {
       if (!facts.config_file_exists) {
         return Reply(base::unexpected(kNoRuntime));
       }
-      return RunContainerCommand(command, facts.config);
+      return RunContainerCommand(command, facts.config, facts.home);
   }
   NOTREACHED();
 }

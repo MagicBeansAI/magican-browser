@@ -270,37 +270,75 @@ TEST(MagicanContainerRuntime, FailuresShowTheFirstStderrLineOnly) {
       "started");
 }
 
+// A create a test does not expect.
+ContainerResult NoCreate() {
+  ADD_FAILURE() << "unexpected create";
+  return base::ok();
+}
+
 TEST(MagicanContainerRuntime, StartRunningIsANoOp) {
   FakeCli cli(ContainerTool::kDocker, {Exited(0, "running|img|x")});
-  const ContainerStartResult start = StartContainer(cli, {});
+  FakePorts ports({}, {});
+  const ContainerStartResult start = StartContainer(cli, {}, ports, &NoCreate);
   EXPECT_TRUE(start.result.has_value());
   EXPECT_FALSE(start.port_conflict.has_value());
   EXPECT_EQ(cli.calls().size(), 1u);
+  EXPECT_EQ(ports.checks, 0);
 }
 
 TEST(MagicanContainerRuntime, StartStoppedStartsTheExistingContainer) {
   FakeCli cli(ContainerTool::kDocker, {Exited(0, "exited|img|x"), Exited(0)});
-  EXPECT_TRUE(StartContainer(cli, {}).result.has_value());
+  FakePorts ports({}, {});
+  EXPECT_TRUE(StartContainer(cli, {}, ports, &NoCreate).result.has_value());
   ASSERT_EQ(cli.calls().size(), 2u);
   EXPECT_EQ(cli.calls()[1], (Args{"start", "magician"}));
+  EXPECT_EQ(ports.checks, 0);
 }
 
 TEST(MagicanContainerRuntime, StartRestartingIsRefused) {
   FakeCli cli(ContainerTool::kDocker, {Exited(0, "restarting|img|x")});
-  EXPECT_EQ(StartContainer(cli, {}).result,
+  FakePorts ports({}, {});
+  EXPECT_EQ(StartContainer(cli, {}, ports, &NoCreate).result,
             base::unexpected(std::string("Container is already restarting")));
 }
 
-// Self r1 m1: no container is created, so no port holder is signalled
-// first. StartContainer has no PortOps to signal with; the inspect is the
-// only command it runs.
-TEST(MagicanContainerRuntime, StartMissingIsRefusedBeforeAnyPortIsFreed) {
+// P2-02 slice 4b: a missing container is created after the pre-flight.
+TEST(MagicanContainerRuntime, StartMissingRunsThePreflightThenCreates) {
   FakeCli cli(ContainerTool::kDocker, {Exited(1)});
-  const ContainerStartResult start = StartContainer(cli, {});
-  EXPECT_EQ(start.result, base::unexpected(std::string(kCreateNotSupported)));
+  FakePorts ports({{3002, 10, "docker-proxy", true}}, {});
+  int creates = 0;
+  const ContainerStartResult start =
+      StartContainer(cli, {}, ports, [&creates]() -> ContainerResult {
+        ++creates;
+        return base::ok();
+      });
+  EXPECT_TRUE(start.result.has_value());
   EXPECT_FALSE(start.port_conflict.has_value());
+  EXPECT_EQ(ports.freed_ports, (std::vector<uint16_t>{3002}));
+  EXPECT_EQ(creates, 1);
   ASSERT_EQ(cli.calls().size(), 1u);
   EXPECT_EQ(cli.calls()[0].front(), "inspect");
+}
+
+TEST(MagicanContainerRuntime, StartMissingWithAForeignHolderCreatesNothing) {
+  const PortConflicts foreign = {{3003, 11, "node", false}};
+  FakeCli cli(ContainerTool::kDocker, {Exited(1)});
+  FakePorts ports(foreign, {});
+  const ContainerStartResult start = StartContainer(cli, {}, ports, &NoCreate);
+  EXPECT_EQ(start.result, base::unexpected(ForeignConflictError(foreign)));
+  ASSERT_TRUE(start.port_conflict.has_value());
+  EXPECT_TRUE(ports.freed_ports.empty());
+}
+
+TEST(MagicanContainerRuntime, StartMissingAnswersTheCreatesError) {
+  FakeCli cli(ContainerTool::kDocker, {Exited(1)});
+  FakePorts ports({}, {});
+  const ContainerStartResult start =
+      StartContainer(cli, {}, ports, []() -> ContainerResult {
+        return base::unexpected(std::string("create failed"));
+      });
+  EXPECT_EQ(start.result, base::unexpected(std::string("create failed")));
+  EXPECT_FALSE(start.port_conflict.has_value());
 }
 
 TEST(MagicanContainerRuntime, PreflightFreesOwnHoldersOnly) {

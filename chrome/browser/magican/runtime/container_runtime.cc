@@ -333,8 +333,11 @@ ContainerStartResult& ContainerStartResult::operator=(ContainerStartResult&&) =
     default;
 ContainerStartResult::~ContainerStartResult() = default;
 
-ContainerStartResult StartContainer(ContainerCli& cli,
-                                    const RuntimeConfig& config) {
+ContainerStartResult StartContainer(
+    ContainerCli& cli,
+    const RuntimeConfig& config,
+    PortOps& ports,
+    base::FunctionRef<ContainerResult()> create) {
   ContainerStartResult start;
   const std::string& name = config.container_name;
   const base::expected<ContainerStatus, std::string> status =
@@ -354,10 +357,11 @@ ContainerStartResult StartContainer(ContainerCli& cli,
           base::unexpected(std::string("Container is already restarting"));
       return start;
     case ContainerStatus::kNotFound:
-      // rt.start(&container_config) (commands.rs:1813) is not ported, so
-      // nothing is created and no port holder is signalled. Once it is,
-      // PreflightContainerPorts runs here first.
-      start.result = base::unexpected(std::string(kCreateNotSupported));
+      // The pre-flight (commands.rs:1751-1802), then rt.start (:1813).
+      start = PreflightContainerPorts(config, ports);
+      if (start.result.has_value()) {
+        start.result = create();
+      }
       return start;
   }
   NOTREACHED();
