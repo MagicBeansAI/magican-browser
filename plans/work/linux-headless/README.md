@@ -7,7 +7,7 @@ Design: `plans/work/out/design-C2-p5-headless-shell.md` (approved by C1, 3 Dec 1
 | `args.gn` | GN args for `out/LinuxHeadless`: official, headless-only Ozone, no GTK/X11/Wayland, no CUPS/Pulse/Widevine. Targets: `chrome chrome_sandbox`. |
 | `stage.sh` | Copies the runtime files of a build into a staging dir that becomes `/opt/magican-browser/` (binary renamed `magican-browser`, helper named `chrome-sandbox`). |
 | `policies/managed/magican.json` | Managed policy, staged under `policies/` and installed by the Dockerfile at `/etc/magican-browser/policies/managed/` (the Linux policy path after S3): `RemoteDebuggingAllowed=false`, so remote debugging is off by policy too, not only by the native-automation check in official builds. |
-| `make-seccomp-profile.sh` | Derives the container seccomp profile from the Docker engine's own default, adding only what the namespace sandbox needs. Requires `jq`. |
+| `make-seccomp-profile.sh` | Derives the container seccomp profile from the Docker engine's own default: `clone` may add only user, PID and network namespaces, `unshare` only `CLONE_NEWUSER`; `setns` and `clone3` keep their defaults. Refuses an input of unexpected shape. Requires `jq`. |
 
 ## First build (on the builder, when builds are allowed)
 1. Add `target_os = ["linux"]` to `.gclient`, then `gclient sync` (Linux sysroot and deps).
@@ -20,6 +20,10 @@ Design: `plans/work/out/design-C2-p5-headless-shell.md` (approved by C1, 3 Dec 1
 ## Image
 Magician's `Dockerfile` takes the staged tree as the named build context `magican_browser`:
 `docker build --build-context magican_browser=/tmp/magican-browser-stage ...`. Without it, the stage is empty, `/opt/magican-browser/magican-browser` is absent, and the supervisor reports the browser unavailable (Chrome for Testing stays until S6).
+
+## Host requirements
+- **Linux 6.5 or newer** on the host (the container shares its kernel). browser.sock pins each peer with `SO_PEERPIDFD`; without it the browser keeps the socket off. Debian 12's stock 6.1 kernel is too old (bookworm-backports or Ubuntu 24.04's 6.8 work).
+- The supervisor passes `--magican-control-token-fd`; a browser started by hand without it keeps browser.sock off on Linux.
 
 ## Sandbox (never `--no-sandbox`)
 - **In a container:** the user-namespace sandbox. Run with the profile from `make-seccomp-profile.sh`. The host must allow unprivileged user namespaces (Debian: `kernel.unprivileged_userns_clone=1`; Ubuntu 23.10+: an AppArmor rule permitting `userns` for the container, since `kernel.apparmor_restrict_unprivileged_userns=1` blocks it by default).
