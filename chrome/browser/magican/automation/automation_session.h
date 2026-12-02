@@ -33,6 +33,7 @@
 #include "chrome/browser/magican/automation/surface_title.h"
 #include "chrome/browser/magican/automation/world_guard.h"
 #include "chrome/browser/magican/common/contextual_assist_target.h"
+#include "ui/gfx/geometry/size.h"
 
 namespace magican::automation {
 
@@ -249,6 +250,46 @@ class AutomationHost {
   virtual void OnScopedSessionOpened(AutomationSession* session);
   virtual void OnScopedSessionClosed(AutomationSession* session);
   virtual bool AcceptsLaneStatus(const LaneStatus& status) const;
+
+  // Tab-less lanes (contract v1.3, P5-headless (a)). The defaults: none.
+  // Whether this browser serves them at all. The session adds the verified
+  // peer and Edge checks before advertising or granting.
+  virtual bool TablessAvailable() const;
+  enum class TablessGrant {
+    kOk,
+    // Every slot is held, or memory pressure refuses new lanes: -32009.
+    kNoCapacity,
+    kUnavailable,
+  };
+  // A grant of a tab-less lane: reserves its partition slot (idempotent)
+  // and cancels a pending orphan reclaim. Called before the token is minted.
+  virtual TablessGrant GrantTablessLane(const std::string& lane);
+  // The lane's run is tab-less: its createTarget opens offscreen targets.
+  virtual bool IsTablessLane(const std::string& lane) const;
+  // A grant for a new visible run of a lane whose tab-less run ended or was
+  // revoked: the tab-less run's targets close and its slot drains now.
+  virtual void EndTablessLane(const std::string& lane);
+  enum class TablessCreateError {
+    // The lane's target cap or memory pressure: -32009.
+    kCapacity,
+    kUnavailable,
+  };
+  // An offscreen target for `lane`, `url` already past url_policy, `size`
+  // already clamped (tabless_policy.h ClampSize).
+  virtual base::expected<TabTarget, TablessCreateError> CreateTablessTarget(
+      const std::string& lane,
+      const std::string& url,
+      gfx::Size size);
+  // Magican.promoteTarget. The error is a fixed text for -32602.
+  virtual base::expected<TabTarget, std::string> PromoteTarget(
+      const std::string& lane,
+      std::string_view target_id,
+      bool focus);
+  // Magican.listTablessTargets' `lanes`.
+  virtual base::ListValue ListTablessTargets();
+  // The target behind `tab` lives in a lane slot's partition (a tab-less
+  // target, a promoted one, or a window of theirs). The default: no.
+  virtual bool InLanePartition(TabKey tab) const;
 };
 
 // The protocol side of one browser.sock connection: the Magican.hello
@@ -301,6 +342,11 @@ class AutomationSession : public TabChannelClient, public LaneTraceSink {
   // keeps what it sent or reports the action as not delivered (contract v1
   // §9.3; swap-codex-P1signals-r2 #5, swap-X3-C2-followups-r2).
   bool SendControlEvent(std::string_view method, const base::DictValue& params);
+
+  // Contract v1.3: a tab-less target became a tab. The same WebContents
+  // and DevTools target, so attachments stay; only the browser-side key
+  // changes. Prepared native actions on the old key are dropped.
+  void OnTabRekeyed(TabKey from, TabKey to);
 
   // TabChannelClient:
   void OnTabMessage(TabChannel* channel, std::string_view message) override;
@@ -436,6 +482,9 @@ class AutomationSession : public TabChannelClient, public LaneTraceSink {
   void BindTab(int id, const base::DictValue& params);
   // Contract v1 §4.8.
   void ObserveLane(int id, const base::DictValue& params);
+  // Contract v1.3, control only.
+  void PromoteTarget(int id, const base::DictValue& params);
+  void ListTablessTargets(int id);
   void HandleNativeRead(int id, const base::DictValue& params);
   void PrepareNativeScroll(int id, const base::DictValue& params);
   void ScrollNative(int id, const base::DictValue& params);
@@ -567,6 +616,12 @@ class AutomationSession : public TabChannelClient, public LaneTraceSink {
   // In the host's control-session list (OnControlSessionOpened): from a
   // control connection's hello until it closes, observes or goes away.
   bool control_registered_ = false;
+  // A lane-less `magician` hello on the public socket while the control
+  // role is the supervisor's channel (LaneRegistry::
+  // ControlOnlyOverSupervisorChannel): not a control connection, and its
+  // only allowed method is Magican.observeLane, which needs the lane's
+  // token (P5-headless; the observer stays on browser.sock).
+  bool observe_only_ = false;
   // Set by OnClientReadEnded.
   bool client_gone_ = false;
   // The transport refused a frame, so the connection is closing (outbound
@@ -609,7 +664,8 @@ class AutomationSession : public TabChannelClient, public LaneTraceSink {
   // The lane token presented in hello, if any.
   std::optional<std::string> lane_token_;
   // Magician's lane-less connection: Magican.* lane management only, no
-  // tabs.
+  // tabs. Also set on an observe-only connection (observe_only_), which the
+  // dispatch gate limits to Magican.observeLane before any handler runs.
   bool control_only_ = false;
   // MagicVault presented a grantFill token with no target (contract v1
   // §4.3b). Scoped to the lane, and it cannot closeLane.

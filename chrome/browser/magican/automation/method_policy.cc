@@ -54,6 +54,10 @@ constexpr auto kBrowserLevel =
         {"Magican.moveTabs", BrowserLevelAction::kMoveTabs},
         {"Magican.setTabsPinned", BrowserLevelAction::kSetTabsPinned},
         {"Magican.bookmarkTabs", BrowserLevelAction::kBookmarkTabs},
+        // Contract v1.3: tab-less lanes, Magician only.
+        {"Magican.promoteTarget", BrowserLevelAction::kPromoteTarget},
+        {"Magican.listTablessTargets",
+         BrowserLevelAction::kListTablessTargets},
         // T1: agent-browser branches on the product string, so the answer
         // is static (agent-browser actions.rs:8214-8221).
         {"Browser.getVersion", BrowserLevelAction::kGetVersion},

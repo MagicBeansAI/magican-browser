@@ -793,6 +793,15 @@ are declared in tools/grit/grit_args.gni.
         <message name="IDS_MAGICAN_WHEEL_NEEDS_YOU" desc="Browser automation wheel status when the tab is waiting for the user's help.">
           Needs you
         </message>
+        <message name="IDS_MAGICAN_WHEEL_CHIP_YOU" desc="Short label on a browser tab's driver chip when the user has control of the tab. Keep it to one or two words.">
+          You
+        </message>
+        <message name="IDS_MAGICAN_WHEEL_CHIP_MAGICAN" desc="Short label on a browser tab's driver chip when Magican drives the tab. Magican is the product name. Keep it to one word.">
+          Magican
+        </message>
+        <message name="IDS_MAGICAN_WHEEL_CHIP_NEEDS_YOU" desc="Short label on a browser tab's driver chip when the tab is waiting for the user's help. Keep it to one or two words.">
+          Needs you
+        </message>
         <message name="IDS_MAGICAN_WHEEL_STATUS_AND_TITLE" desc="Tab title followed by a browser automation status, such as the wheel driver or debugger attachment.">
           <ph name="TITLE">$1<ex>Page title</ex></ph>, <ph name="STATUS">$2<ex>Needs you</ex></ph>
         </message>

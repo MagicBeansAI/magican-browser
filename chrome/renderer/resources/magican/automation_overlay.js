@@ -11,11 +11,12 @@
   // update() shows nothing.
   let strings = {states: {}, actions: {}, stepFailed: '', cursorTag: ''};
 
-  // Driver colours (plans/designs/design-language.html): violet means an
-  // agent is acting, blue means done. They mean the same thing everywhere,
-  // so no brand accent may use them.
-  // TODO(wt/ui-driver-colours): read these from the driver tokens once they
-  // land, instead of repeating the hex values here.
+  // Driver colours: violet means an agent is acting, blue means done. They
+  // are magican::theme::kDriverAgent and kDriverDone
+  // (chrome/browser/magican/theme/magican_driver_colors.h, served to Views as
+  // kColorMagicanDriver*). A renderer resource can't read the browser's
+  // colour provider, so the hex values are repeated here, and
+  // magican_overlay_colors_unittest.cc fails if they drift.
   const DRIVER = Object.freeze({
     agent: '#8f72ff',
     agentDim: 'rgb(143 114 255 / 16%)',
@@ -61,7 +62,9 @@
       box-shadow: 0 1px 3px rgb(0 0 0 / 25%);
     }
     .tag:empty { display: none; }
-    /* Marks the target only: no full-page dim, the page stays readable. */
+    /* Driver colours (magican_driver_colors.h): agent violet while acting,
+       done blue when complete. Marks the target only: no full-page dim, the
+       page stays readable. */
     .spotlight {
       border: 2px solid ${DRIVER.agent};
       border-radius: 7px;
@@ -74,9 +77,10 @@
       border-color: ${DRIVER.done};
       box-shadow: 0 0 0 4px rgb(90 169 255 / 15%);
     }
-    /* Failure is a paper error, not a driver colour. */
+    /* A failure is not a driver state, so it uses the paper error colour
+       (Sorbet --color-error), never a driver red. */
     .spotlight[data-phase="failed"] {
-      border-color: #c93636;
+      border-color: #d9404f;
       box-shadow: none;
     }
     .panel {

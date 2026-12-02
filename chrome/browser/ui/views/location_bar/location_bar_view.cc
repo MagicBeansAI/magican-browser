@@ -210,13 +210,12 @@ bool CanHostWebUIOmnibox(BrowserWindowInterface* browser, bool is_popup_mode) {
 }
 
 // Magican Go · Do · Teach trio (S11, design note
-// plans/work/out/design-C1impl-ui-frame-verbs.md). Driver hues from
-// plans/designs/design-language.html: Do is the agent acting (violet), Teach
-// is you driving with Tutor (green).
-// TODO(wt/ui-driver-colours): replace these three with the driver colour ids
-// (agent, you, on-you) once the driver tokens land in the Magican mixer.
-constexpr SkColor kMagicanDriverAgent = SkColorSetRGB(0x8F, 0x72, 0xFF);
-constexpr SkColor kMagicanDriverYou = SkColorSetRGB(0x22, 0xC5, 0x8B);
+// plans/work/out/design-C1impl-ui-frame-verbs.md). The fills are the driver
+// hues from the Magican mixer (kColorMagicanDriver*, magican_color_mixer.cc):
+// Do is the agent acting (violet), Teach is you driving with Tutor (green).
+// The label on the green fill is the design's dark ink for that hue
+// (study4's `.verbs span.on.teach`); the mixer has no "on hue" colour, since
+// its chip foregrounds are tuned for the chip backgrounds, not the hue.
 constexpr SkColor kMagicanOnDriverYou = SkColorSetRGB(0x04, 0x24, 0x1A);
 
 // In OmniboxViewViews::MagicanVerb order: Go, Do, Teach.
@@ -240,9 +239,9 @@ constexpr gfx::Insets kMagicanVerbPadding = gfx::Insets::VH(3, 8);
 // still reaches each segment (no ancestor is focusable, so it isn't pruned)
 // and AXPress (kDoDefault) still clicks it through
 // View::HandleAccessibleAction.
-// TODO(wt/ui-driver-colours): take the driver colour ids for the fills; if
-// segments ever become focusable again, use the standard FocusRing with the
-// agent colour id rather than a custom border.
+// Nothing in the trio is focusable, so Button's standard FocusRing never
+// shows; it is still given the agent colour, per the design language, in
+// case that ever changes.
 class MagicanVerbButton : public views::LabelButton {
   METADATA_HEADER(MagicanVerbButton, views::LabelButton)
 
@@ -255,6 +254,9 @@ class MagicanVerbButton : public views::LabelButton {
         index_(index) {
     SetFocusBehavior(FocusBehavior::NEVER);
     SetRequestFocusOnPress(false);
+    if (auto* focus_ring = views::FocusRing::Get(this)) {
+      focus_ring->SetColorId(kColorMagicanDriverAgent);
+    }
     SetHorizontalAlignment(gfx::ALIGN_CENTER);
     SetTooltipText(l10n_util::GetStringUTF16(kMagicanVerbTooltipIds[index]));
     GetViewAccessibility().SetRole(ax::mojom::Role::kToggleButton);
@@ -277,11 +279,11 @@ class MagicanVerbButton : public views::LabelButton {
     ui::ColorVariant text = kColorOmniboxText;
     switch (index_) {
       case 1:  // Do: the agent acts.
-        fill = kMagicanDriverAgent;
+        fill = kColorMagicanDriverAgent;
         text = SK_ColorWHITE;
         break;
       case 2:  // Teach: you drive, with Tutor.
-        fill = kMagicanDriverYou;
+        fill = kColorMagicanDriverYou;
         text = kMagicanOnDriverYou;
         break;
     }

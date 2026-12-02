@@ -88,6 +88,14 @@ class LaneRegistry {
   // O7: the tab is gone. Ownership ends on destruction, not on detach.
   void DropTab(TabKey tab);
 
+  // Contract v1.3: the tab-less target `from` became the tab `to` (the same
+  // WebContents, promoted). Its lane keeps it under `to`: ownership, the
+  // bound mark, control and popup edges (as the popup and as the opener)
+  // move. Observers hear `from` leave, then `to` join. Returns false,
+  // changing nothing, when no lane owns `from`, `to` is already owned, or
+  // either key is 0 or they are equal.
+  bool Rekey(TabKey from, TabKey to);
+
   // O5: an empty owned set fails closed.
   bool IsOwned(const std::string& lane, TabKey tab) const;
 
@@ -180,6 +188,19 @@ class LaneRegistry {
   // `token` may be null (none presented). Compared in constant time.
   LaneAdmission AdmitLane(const std::string& lane,
                           const std::string* token) const;
+
+  // Set when the supervisor passed its control channel (kControlFdSwitch;
+  // P5-headless, Opus r1 mitigation A and X3 r1 C1). The lane-less
+  // `magician` control role is then reachable only over that channel: the
+  // public socket's peer check can't tell Magician from a same-uid process
+  // that execs Magician's binary after connecting. Set once, before the
+  // socket listens.
+  void SetControlOnlyOverSupervisorChannel() {
+    control_only_over_supervisor_channel_ = true;
+  }
+  bool ControlOnlyOverSupervisorChannel() const {
+    return control_only_over_supervisor_channel_;
+  }
 
   // A single-use fill or viewer token.
   // Empty when `lane` is not granted, and a refusal adds nothing.
@@ -274,6 +295,7 @@ class LaneRegistry {
   // closeLane's keepTabs. Cleared by GrantLane and RevokeLane.
   std::map<std::string, bool> ended_runs_;
   std::vector<FillGrant> fill_grants_;
+  bool control_only_over_supervisor_channel_ = false;
   // popup -> the opener ClaimPopup saw, and the sequence of that claim.
   std::map<TabKey, PopupEdge> popup_openers_;
   uint64_t popup_seq_ = 0;

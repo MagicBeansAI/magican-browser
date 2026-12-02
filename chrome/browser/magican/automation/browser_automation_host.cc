@@ -25,11 +25,16 @@
 #include "base/uuid.h"
 #include "base/version_info/version_info.h"
 #include "chrome/browser/browser_process.h"
+#include "chrome/browser/magican/automation/automation_service.h"
 #include "chrome/browser/magican/automation/cookie_scope.h"
+#include "chrome/browser/magican/automation/group_color.h"
+#include "chrome/browser/magican/automation/lane_partition.h"
 #include "chrome/browser/magican/automation/rendering_probe.h"
 #include "chrome/browser/magican/automation/snapshot_structure.h"
 #include "chrome/browser/magican/automation/surface_title.h"
 #include "chrome/browser/magican/automation/tab_attachment.h"
+#include "chrome/browser/magican/automation/tabless_lanes.h"
+#include "chrome/browser/magican/automation/tabless_policy.h"
 #include "chrome/browser/magican/automation/url_policy.h"
 #include "chrome/browser/magican/automation/user_input.h"
 #include "chrome/browser/magican/bind_ticket/bind_ticket_store.h"
@@ -232,22 +237,6 @@ bool FromPrimaryPage(content::WebContents* contents,
 constexpr int kOwnWindowWidth = 1280;
 constexpr int kOwnWindowHeight = 800;
 
-// kGroupColorNames' order, the extension's (automation_surface.js:23).
-// A std::array: it is indexed at run time (unsafe-buffers,
-// docs/unsafe_buffers.md).
-constexpr auto kGroupColors = std::to_array<tab_groups::TabGroupColorId>({
-    tab_groups::TabGroupColorId::kBlue,
-    tab_groups::TabGroupColorId::kRed,
-    tab_groups::TabGroupColorId::kYellow,
-    tab_groups::TabGroupColorId::kGreen,
-    tab_groups::TabGroupColorId::kPink,
-    tab_groups::TabGroupColorId::kPurple,
-    tab_groups::TabGroupColorId::kCyan,
-    tab_groups::TabGroupColorId::kOrange,
-    tab_groups::TabGroupColorId::kGrey,
-});
-static_assert(kGroupColors.size() == kGroupColorNames.size());
-
 // ⏸ while the run waits for the owner, ✓ when it is done; failure clears the
 // mark (extension_messages.js:392-406).
 GroupMark MarkFor(const LaneStatus* status) {
@@ -326,6 +315,16 @@ class BrowserAutomationHost::TabWatcher : public content::WebContentsObserver {
             &TabWatcher::WillDetach, base::Unretained(this)));
       }
     }
+    // X1 C-2 R2: a lane-slot tab's contents swap is judged at the swap, not
+    // on the posted replacement check, so no request can reach the
+    // replacement under the lane's authority in between.
+    if (owner_->tabless_) {
+      if (tabs::TabInterface* live_tab = tabs::TabHandle(tab_).Get()) {
+        lane_will_discard_ =
+            live_tab->RegisterWillDiscardContents(base::BindRepeating(
+                &TabWatcher::LaneWillDiscardContents, base::Unretained(this)));
+      }
+    }
   }
 
   // O3: every tab an owned page opens joins its lane, as the extension's
@@ -344,6 +343,11 @@ class BrowserAutomationHost::TabWatcher : public content::WebContentsObserver {
     // calls WebContents::OpenURL browser-initiated with the context-menu
     // flag (render_view_context_menu.cc:3940-3964).
     if (started_from_context_menu || !renderer_initiated) {
+      return;
+    }
+    // A tab-less target's popups arrive through its delegate
+    // (TablessLaneStore::AddNewContents), which claims them for the lane.
+    if (tabless::IsTablessKey(tab_)) {
       return;
     }
     // SD7: so is a page the user's own gesture opened, a middle- or
@@ -382,6 +386,13 @@ class BrowserAutomationHost::TabWatcher : public content::WebContentsObserver {
   }
 
   void BeforeUnloadDialogCancelled() override { VetoCleanup(); }
+
+  // SD7: the latest activating input on the tab was the user's, within the
+  // activation lifespan (review I3).
+  bool LatestInputWasUser() const {
+    return OpenedByUser(interaction_, base::TimeTicks::Now(),
+                        blink::kActivationLifespan);
+  }
 
   void VetoCleanup() {
     user_touched_ = true;
@@ -463,6 +474,12 @@ class BrowserAutomationHost::TabWatcher : public content::WebContentsObserver {
                                                   /*replaced_contents=*/true);
   }
 
+  void LaneWillDiscardContents(tabs::TabInterface* tab,
+                               content::WebContents* old_contents,
+                               content::WebContents* new_contents) {
+    owner_->OnLaneTabContentsReplacing(tab_, new_contents);
+  }
+
   void WillDetach(tabs::TabInterface* tab,
                   tabs::TabInterface::DetachReason reason) {
     if (reason == tabs::TabInterface::DetachReason::kDelete) {
@@ -474,6 +491,7 @@ class BrowserAutomationHost::TabWatcher : public content::WebContentsObserver {
   const TabKey tab_;
   bool replacement_pending_ = false;
   base::CallbackListSubscription will_discard_;
+  base::CallbackListSubscription lane_will_discard_;
   base::CallbackListSubscription will_detach_;
   TabInteraction interaction_;
   bool user_touched_ = false;
@@ -613,9 +631,26 @@ BrowserAutomationHost::BrowserAutomationHost()
     popup_tab_tracker_.emplace(this, this);
     popup_tab_tracker_->Init();
   }
+  // Contract v1.3: tab-less lanes, behind their own default-off feature.
+  if (base::FeatureList::IsEnabled(tabless::kMagicanTablessLanes)) {
+    tabless_ = std::make_unique<TablessLaneStore>(this);
+    // A WeakPtr receiver cannot return a value: the host is an argument.
+    SetLaneUserInputQuery(base::BindRepeating(
+        [](base::WeakPtr<BrowserAutomationHost> host,
+           content::WebContents* initiator) {
+          return host && host->LatestInputWasUser(initiator);
+        },
+        weak_factory_.GetWeakPtr()));
+  }
 }
 
 BrowserAutomationHost::~BrowserAutomationHost() {
+  // Offscreen contents go first, while everything that watches them is
+  // still here.
+  if (tabless_) {
+    SetLaneUserInputQuery(LaneUserInputQuery());
+  }
+  tabless_.reset();
   if (wheel_controller_) {
     wheel_controller_->ClearTabs();
     wheel::SetWheelStateProvider(nullptr);
@@ -699,8 +734,7 @@ AutomationHost::PreparedNativeScroll BrowserAutomationHost::PrepareNativeScroll(
     const std::string& lane,
     TabKey tab) {
   using Error = NativeInputError;
-  auto* tab_interface = tabs::TabHandle(tab).Get();
-  auto* contents = tab_interface ? tab_interface->GetContents() : nullptr;
+  auto* contents = ContentsFor(tab);
   auto* frame = contents ? contents->GetPrimaryMainFrame() : nullptr;
   if (auto error = NativeInputTargetError(lane, tab, frame)) {
     return base::unexpected(*error);
@@ -763,8 +797,7 @@ void BrowserAutomationHost::PrepareNativeControl(
     std::move(reply).Run(base::unexpected(Error::kUnavailable));
     return;
   }
-  auto* tab_interface = tabs::TabHandle(tab).Get();
-  auto* contents = tab_interface ? tab_interface->GetContents() : nullptr;
+  auto* contents = ContentsFor(tab);
   auto* frame = contents ? contents->GetPrimaryMainFrame() : nullptr;
   if (auto error = NativeInputTargetError(lane, tab, frame)) {
     std::move(reply).Run(base::unexpected(*error));
@@ -847,8 +880,7 @@ BrowserAutomationHost::NativeInputTargetError(
   if (watcher == watchers_.end() || watcher->second->replacement_pending()) {
     return NativeInputError::kTargetChanged;
   }
-  auto* tab_interface = tabs::TabHandle(tab).Get();
-  auto* contents = tab_interface ? tab_interface->GetContents() : nullptr;
+  auto* contents = ContentsFor(tab);
   if (!profile_ || !contents ||
       contents->GetBrowserContext() != profile_.get() ||
       contents != watcher->second->web_contents() ||
@@ -857,6 +889,11 @@ BrowserAutomationHost::NativeInputTargetError(
                       contents->GetWebUI() != nullptr) ||
       !MayAttachToURL(frame->GetLastCommittedURL(),
                       frame->GetWebUI() != nullptr)) {
+    return NativeInputError::kTargetChanged;
+  }
+  // A tab-less target acts only inside its lane's own partition slot.
+  if (tabless::IsTablessKey(tab) &&
+      (!tabless_ || !tabless_->InLaneSlot(tab, frame))) {
     return NativeInputError::kTargetChanged;
   }
   return std::nullopt;
@@ -934,19 +971,14 @@ std::optional<TabKey> BrowserAutomationHost::FindWheelHandoffTab(
                       contents->GetWebUI() != nullptr)) {
     return std::nullopt;
   }
-  auto* tab = tabs::TabInterface::MaybeGetFromContents(contents);
-  if (!tab || tab->GetContents() != contents) {
-    return std::nullopt;
-  }
-  return tab->GetHandle().raw_value();
+  return KeyFor(contents);
 }
 
 void BrowserAutomationHost::ReadSnapshotStructure(TabKey tab,
                                                   SnapshotReply reply) {
-  auto* tab_interface = tabs::TabHandle(tab).Get();
-  auto* contents = tab_interface ? tab_interface->GetContents() : nullptr;
+  auto* contents = ContentsFor(tab);
   auto* frame = contents ? contents->GetPrimaryMainFrame() : nullptr;
-  if (!frame || !AutomatableTab(contents) || !frame->IsActive() ||
+  if (!frame || KeyFor(contents) != tab || !frame->IsActive() ||
       !frame->IsRenderFrameLive()) {
     std::move(reply).Run(base::unexpected(SnapshotError::kUnavailable));
     return;
@@ -1041,6 +1073,9 @@ void BrowserAutomationHost::OnControlSessionOpened(
   const bool already_connected = HasControlConnection();
   control_sessions_.push_back(session);
   if (!already_connected) {
+    if (tabless_) {
+      tabless_->OnControlConnectionChanged(true);
+    }
     control_connection_observers_.Notify(true);
     if (wheel_controller_) {
       // The session must finish registering before a failed send can remove it.
@@ -1063,6 +1098,9 @@ void BrowserAutomationHost::OnControlSessionClosed(
     tab_management_->ForgetSession(session);
   }
   if (std::erase(control_sessions_, session) && !HasControlConnection()) {
+    if (tabless_) {
+      tabless_->OnControlConnectionChanged(false);
+    }
     if (wheel_controller_) {
       wheel_controller_->OnControlConnectionChanged(false);
     }
@@ -1102,6 +1140,10 @@ void BrowserAutomationHost::OnScopedSessionClosed(AutomationSession* session) {
 }
 
 bool BrowserAutomationHost::CloseTabUnlessUserKeepsIt(TabKey tab) {
+  // Nobody can touch an offscreen target: nothing keeps it.
+  if (tabless::IsTablessKey(tab)) {
+    return CloseTab(tab);
+  }
   auto watcher = watchers_.find(tab);
   auto* live_tab = tabs::TabHandle(tab).Get();
   if (live_tab && watcher != watchers_.end() &&
@@ -1172,6 +1214,9 @@ Profile* BrowserAutomationHost::AutomationProfile() {
 
 void BrowserAutomationHost::OnProfileWillBeDestroyed(Profile* profile) {
   if (profile == profile_) {
+    if (tabless_) {
+      tabless_->OnProfileWillBeDestroyed();
+    }
     profile_observation_.Reset();
     profile_ = nullptr;
     if (wheel_controller_) {
@@ -1209,8 +1254,10 @@ std::optional<TabTarget> BrowserAutomationHost::TargetFor(
   // A popup seen for the first time since it got its tab joins its lane
   // before it is listed.
   TryClaimPendingPopup(contents);
-  tabs::TabInterface* tab = AutomatableTab(contents);
-  if (!tab) {
+  // Pins the automation profile on first use, as AutomatableTab did.
+  AutomationProfile();
+  const std::optional<TabKey> key = KeyFor(contents);
+  if (!key) {
     return std::nullopt;
   }
   scoped_refptr<content::DevToolsAgentHost> agent_host =
@@ -1225,7 +1272,7 @@ std::optional<TabTarget> BrowserAutomationHost::TargetFor(
   }
   TabTarget target;
   target.target_id = agent_host->GetId();
-  target.tab = tab->GetHandle().raw_value();
+  target.tab = *key;
   target.url = url.spec();
   target.title = base::UTF16ToUTF8(contents->GetTitle());
   Watch(target.tab, contents);
@@ -1250,6 +1297,17 @@ std::vector<TabTarget> BrowserAutomationHost::ListTabs() {
       targets.push_back(std::move(*target));
     }
   }
+  // Contract v1.3: offscreen targets. Upstream DevTools types them "other"
+  // (ChromeDevToolsManagerDelegate::GetTargetType), so the loop above
+  // skipped them; a restricted client sees them as pages.
+  if (tabless_) {
+    for (TabKey key : tabless_->LiveKeys()) {
+      if (std::optional<TabTarget> target =
+              TargetFor(tabless_->Contents(key))) {
+        targets.push_back(std::move(*target));
+      }
+    }
+  }
   return targets;
 }
 
@@ -1270,11 +1328,7 @@ std::optional<TabTarget> BrowserAutomationHost::FindTarget(
 
 std::optional<std::string> BrowserAutomationHost::TargetIdFor(
     TabKey tab) const {
-  tabs::TabInterface* tab_interface = tabs::TabHandle(tab).Get();
-  if (!tab_interface) {
-    return std::nullopt;
-  }
-  content::WebContents* contents = tab_interface->GetContents();
+  content::WebContents* contents = ContentsFor(tab);
   if (!contents) {
     return std::nullopt;
   }
@@ -1333,7 +1387,9 @@ BrowserWindowInterface* BrowserAutomationHost::LiveSurfaceWindow(
 content::WebContents* BrowserAutomationHost::OpenInNewSurface(
     const std::string& lane,
     Profile* profile,
-    const GURL& url) {
+    const GURL& url,
+    std::unique_ptr<content::WebContents> promoted,
+    bool focus_tab) {
   // The surface kind and focus from Magican.grantLane (contract v1 §4.1);
   // an ungranted lane is `auto` and unfocused.
   SurfaceKind kind = SurfaceKind::kAuto;
@@ -1342,6 +1398,15 @@ content::WebContents* BrowserAutomationHost::OpenInNewSurface(
     kind = it->second.surface.value_or(SurfaceKind::kAuto);
     focus = it->second.focus.value_or(false);
   }
+  // Contract v1.3: a promotion inserts an existing contents instead of
+  // loading `url`. The user asked to see it ("Show me"), so `focus_tab`
+  // brings it and its window forward.
+  auto make_params = [&](BrowserWindowInterface* window) {
+    if (promoted) {
+      return NavigateParams(window, std::move(promoted));
+    }
+    return NavigateParams(window, url, ui::PAGE_TRANSITION_AUTO_TOPLEVEL);
+  };
 
   // auto / in_window: a background tab in the owner's last active normal
   // window, in a new group (automation_surface.js:158-179). `focus` is for
@@ -1353,8 +1418,12 @@ content::WebContents* BrowserAutomationHost::OpenInNewSurface(
                 ->FindTabbedBrowser();
   if (owner && owner->GetProfile() == profile &&
       owner->GetTabStripModel()->SupportsTabGroups()) {
-    NavigateParams params(owner, GURL(url), ui::PAGE_TRANSITION_AUTO_TOPLEVEL);
-    params.disposition = WindowOpenDisposition::kNewBackgroundTab;
+    NavigateParams params = make_params(owner);
+    params.disposition = focus_tab ? WindowOpenDisposition::kNewForegroundTab
+                                   : WindowOpenDisposition::kNewBackgroundTab;
+    if (focus_tab) {
+      params.window_action = NavigateParams::WindowAction::kShowWindow;
+    }
     Navigate(&params);
     content::WebContents* contents = params.navigated_or_inserted_contents;
     // The tab may have landed in another window (Navigate() picks one that
@@ -1380,17 +1449,17 @@ content::WebContents* BrowserAutomationHost::OpenInNewSurface(
 
   // own_window_group (auto, in_window): a window of its own, its tabs
   // grouped; own_window: the same without a group. It takes focus only when
-  // Magician asked (Live Stage).
+  // Magician asked (Live Stage) or the user asked to see a promoted target.
   BrowserWindowInterface* window = CreateOwnWindow(profile);
   if (!window) {
     return nullptr;
   }
-  NavigateParams params(window, GURL(url), ui::PAGE_TRANSITION_AUTO_TOPLEVEL);
+  NavigateParams params = make_params(window);
   // The window's first tab.
   params.disposition = WindowOpenDisposition::kNewForegroundTab;
   params.window_action =
-      focus ? NavigateParams::WindowAction::kShowWindow
-            : NavigateParams::WindowAction::kShowWindowInactive;
+      focus || focus_tab ? NavigateParams::WindowAction::kShowWindow
+                         : NavigateParams::WindowAction::kShowWindowInactive;
   Navigate(&params);
   content::WebContents* contents = params.navigated_or_inserted_contents;
   if (!contents || params.browser != window) {
@@ -1428,7 +1497,7 @@ std::optional<tab_groups::TabGroupId> BrowserAutomationHost::GroupNewTab(
       group, tab_groups::TabGroupVisualData(
                  GroupTitle(LabelOf(lane),
                             MarkFor(registry_.observers().GetStatus(lane))),
-                 kGroupColors[GroupColorIndex(lane)]));
+                 GroupColorFor(lane)));
   return group;
 }
 
@@ -1614,6 +1683,16 @@ base::expected<TabTarget, BindRefusal> BrowserAutomationHost::BindTab(
 void BrowserAutomationHost::ReleaseLaneSurface(
     const std::string& lane,
     const std::vector<TabKey>& tabs) {
+  // keepTabs, a user-held tab and a failed close leave a tab open. An
+  // offscreen target that left the lane has nobody to keep it for: it
+  // closes (design §4).
+  if (tabless_) {
+    for (TabKey key : tabs) {
+      if (tabless::IsTablessKey(key) && !registry_.LaneOf(key)) {
+        tabless_->Close(key);
+      }
+    }
+  }
   BrowserWindowInterface* window = LiveSurfaceWindow(lane);
   if (window && surfaces_[lane].group) {
     const tab_groups::TabGroupId group = *surfaces_[lane].group;
@@ -1655,6 +1734,11 @@ void BrowserAutomationHost::OnLaneStatusCleared(const std::string& lane) {
 }
 
 bool BrowserAutomationHost::CloseTab(TabKey tab) {
+  if (tabless::IsTablessKey(tab)) {
+    // A target a reclaim is already closing counts as closed, so a control
+    // closeLane that races the reclaim still reports `cleared`.
+    return tabless_ && (tabless_->Close(tab) || tabless_->IsClosing(tab));
+  }
   tabs::TabInterface* tab_interface = tabs::TabHandle(tab).Get();
   if (!tab_interface || !AutomatableTab(tab_interface->GetContents())) {
     return false;
@@ -1674,7 +1758,10 @@ std::unique_ptr<TabChannel> BrowserAutomationHost::Attach(
   if (!attachment) {
     return nullptr;
   }
-  if (++attached_[tab] == 1) {
+  if (++attached_[tab] == 1 && tabless::IsTablessKey(tab) && tabless_) {
+    tabless_->SetAttached(tab, true);
+  }
+  if (attached_[tab] == 1) {
     // The extension probed an in-window tab right after attaching to it, its
     // focus emulation on (background.js:1547-1558). The session sends that
     // emulation in its bootstrap right after this returns, so the probe
@@ -1691,9 +1778,16 @@ std::unique_ptr<TabChannel> BrowserAutomationHost::Attach(
 }
 
 void BrowserAutomationHost::OnDetached(TabKey tab) {
+  // An attachment made before a promotion still names the tab-less key.
+  if (auto alias = promoted_keys_.find(tab); alias != promoted_keys_.end()) {
+    tab = alias->second;
+  }
   auto it = attached_.find(tab);
   if (it != attached_.end() && --it->second <= 0) {
     attached_.erase(it);
+    if (tabless::IsTablessKey(tab) && tabless_) {
+      tabless_->SetAttached(tab, false);
+    }
   }
 }
 
@@ -1860,6 +1954,17 @@ void BrowserAutomationHost::OnPopupOpened(
                      *popup))) {
     return;
   }
+  // X1 C-2: a lane never takes a window in another jar than its opener's.
+  // A lane-slot page's window in another jar (a suppressed opener gets a
+  // fresh default SiteInstance) would load with the user's own cookies: it
+  // never loads.
+  if (content::WebContents* opener_contents = ContentsFor(opener);
+      opener_contents && PartitionOf(popup) != PartitionOf(opener_contents)) {
+    if (magican::automation::InLanePartition(opener_contents)) {
+      BlockLaneEscapedPopup(popup);
+    }
+    return;
+  }
   const auto lane = registry_.LaneOf(opener);
   const bool cleanup_enabled = LatePopupCleanupEnabled();
   const bool open_run =
@@ -1928,6 +2033,7 @@ void BrowserAutomationHost::OnPopupOpened(
   }
   if (std::optional<std::string> lane =
           registry_.ClaimPopup(opener, popup_key, popup_id, opener_id)) {
+    NoteLanePartitionTab(popup_key, popup);
     TrackOwnedTarget(*lane, popup_key, popup);
     Watch(popup_key, popup);
     RecordCurrentSites(popup_key, popup);
@@ -2173,7 +2279,10 @@ void BrowserAutomationHost::TryClaimPendingPopup(
        registry_.IsOwned((*it)->lane(), opener));
   // Deletes the watcher, which may be the caller.
   pending_popups_.erase(it);
-  if (!can_claim) {
+  // X1 C-2: the opener's jar, checked again at the deferred claim.
+  content::WebContents* opener_contents = ContentsFor(opener);
+  if (!can_claim || !opener_contents ||
+      PartitionOf(popup) != PartitionOf(opener_contents)) {
     return;
   }
   const TabKey popup_key = popup_tab->GetHandle().raw_value();
@@ -2184,6 +2293,7 @@ void BrowserAutomationHost::TryClaimPendingPopup(
   }
   if (std::optional<std::string> lane = registry_.ClaimPopup(
           opener, popup_key, popup_id, opener_id, observed)) {
+    NoteLanePartitionTab(popup_key, popup);
     TrackOwnedTarget(*lane, popup_key, popup);
     Watch(popup_key, popup);
     RecordCurrentSites(popup_key, popup);
@@ -2246,7 +2356,22 @@ void BrowserAutomationHost::OnContentsDestroyed(TabKey tab,
 }
 
 void BrowserAutomationHost::CheckTabAfterContentsDestroyed(TabKey tab) {
-  tabs::TabInterface* tab_interface = tabs::TabHandle(tab).Get();
+  tabs::TabInterface* tab_interface =
+      tabless::IsTablessKey(tab) ? nullptr : tabs::TabHandle(tab).Get();
+  if (tab_interface && tab_interface->GetContents() &&
+      lane_partition_tabs_.contains(tab) &&
+      !magican::automation::InLanePartition(tab_interface->GetContents())) {
+    // X1 C-2: a lane tab's contents was replaced by one in another jar (a
+    // discard reload makes a default-partition contents). The lane must
+    // not keep it: the handle stays the user's, and the lane's id closes.
+    lane_partition_tabs_.erase(tab);
+    closed_tab_log_.NoteHandleClosed(tab, base::TimeTicks::Now());
+    registry_.DropTab(tab);
+    if (wheel_controller_) {
+      wheel_controller_->TabClosed(tab);
+    }
+    return;
+  }
   if (tab_interface && tab_interface->GetContents()) {
     content::WebContents* contents = tab_interface->GetContents();
     // The handle survived and the contents did not. The document that
@@ -2262,6 +2387,7 @@ void BrowserAutomationHost::CheckTabAfterContentsDestroyed(TabKey tab) {
     }
     return;
   }
+  lane_partition_tabs_.erase(tab);
   // The handle is gone. Close every id that was live on it. DropTab is not
   // itself the close record: the lane may already have released the tab.
   closed_tab_log_.NoteHandleClosed(tab, base::TimeTicks::Now());
@@ -2275,11 +2401,10 @@ std::vector<TabTarget> BrowserAutomationHost::ListUnattachableOwned(
     const std::string& lane) {
   std::vector<TabTarget> hidden;
   for (TabKey key : registry_.OwnedTabs(lane)) {
-    tabs::TabInterface* tab = tabs::TabHandle(key).Get();
-    if (!tab || !tab->GetContents()) {
+    content::WebContents* contents = ContentsFor(key);
+    if (!contents) {
       continue;
     }
-    content::WebContents* contents = tab->GetContents();
     const GURL url = contents->GetLastCommittedURL();
     if (MayAttachToURL(url, /*is_webui=*/contents->GetWebUI() != nullptr)) {
       continue;
@@ -2322,6 +2447,268 @@ void BrowserAutomationHost::TrackOwnedTarget(const std::string& lane,
         clock.live_connections = registry_.LiveConnections(named);
         return clock;
       });
+}
+
+std::optional<TabKey> BrowserAutomationHost::KeyFor(
+    content::WebContents* contents) const {
+  if (!contents || !profile_ ||
+      Profile::FromBrowserContext(contents->GetBrowserContext()) !=
+          profile_.get()) {
+    return std::nullopt;
+  }
+  if (tabless_) {
+    if (std::optional<TabKey> key = tabless_->KeyOf(contents)) {
+      return key;
+    }
+  }
+  tabs::TabInterface* tab = tabs::TabInterface::MaybeGetFromContents(contents);
+  if (!tab || tab->GetContents() != contents) {
+    return std::nullopt;
+  }
+  return tab->GetHandle().raw_value();
+}
+
+void BrowserAutomationHost::OnLaneTabContentsReplacing(
+    TabKey tab,
+    content::WebContents* new_contents) {
+  if (!lane_partition_tabs_.contains(tab) ||
+      magican::automation::InLanePartition(new_contents)) {
+    return;
+  }
+  // X1 C-2 R2: a lane-slot tab is being swapped to contents in another jar
+  // (a discard makes a default-partition replacement that would reload the
+  // lane's URL with the user's cookies). Synchronously, before the swap
+  // completes:
+  // - every load in the replacement is cancelled (the lane throttle);
+  // - the lane loses the handle, so discovery, attach and dispatch refuse
+  //   it from now on, ahead of any queued client request.
+  BlockLaneEscapedPopup(new_contents);
+  // X1 I-5: the replacement carries the lane tab's copied history; neither
+  // session restore nor tab restore may record it.
+  sessions::ExcludeFromSessionPersistence(new_contents);
+  lane_partition_tabs_.erase(tab);
+  closed_tab_log_.NoteHandleClosed(tab, base::TimeTicks::Now());
+  registry_.DropTab(tab);
+  if (wheel_controller_) {
+    wheel_controller_->TabClosed(tab);
+  }
+}
+
+void BrowserAutomationHost::NoteLanePartitionTab(
+    TabKey tab,
+    content::WebContents* contents) {
+  if (!tabless::IsTablessKey(tab) &&
+      magican::automation::InLanePartition(contents)) {
+    lane_partition_tabs_.insert(tab);
+  }
+}
+
+content::WebContents* BrowserAutomationHost::ContentsFor(TabKey tab) const {
+  if (tabless::IsTablessKey(tab)) {
+    return tabless_ ? tabless_->Contents(tab) : nullptr;
+  }
+  tabs::TabInterface* tab_interface = tabs::TabHandle(tab).Get();
+  return tab_interface ? tab_interface->GetContents() : nullptr;
+}
+
+bool BrowserAutomationHost::TablessAvailable() const {
+  return tabless_ && profile_;
+}
+
+AutomationHost::TablessGrant BrowserAutomationHost::GrantTablessLane(
+    const std::string& lane) {
+  if (!tabless_ || !AutomationProfile()) {
+    return TablessGrant::kUnavailable;
+  }
+  return tabless_->GrantLane(lane);
+}
+
+bool BrowserAutomationHost::IsTablessLane(const std::string& lane) const {
+  return tabless_ && tabless_->IsTablessLane(lane);
+}
+
+void BrowserAutomationHost::EndTablessLane(const std::string& lane) {
+  if (tabless_) {
+    tabless_->EndLane(lane);
+  }
+}
+
+base::expected<TabTarget, AutomationHost::TablessCreateError>
+BrowserAutomationHost::CreateTablessTarget(const std::string& lane,
+                                           const std::string& url,
+                                           gfx::Size size) {
+  if (!tabless_) {
+    return base::unexpected(TablessCreateError::kUnavailable);
+  }
+  base::expected<TabKey, TablessCreateError> key =
+      tabless_->Create(lane, GURL(url), size);
+  if (!key.has_value()) {
+    return base::unexpected(key.error());
+  }
+  std::optional<TabTarget> target = TargetFor(tabless_->Contents(*key));
+  if (!target) {
+    tabless_->Close(*key);
+    return base::unexpected(TablessCreateError::kUnavailable);
+  }
+  return std::move(*target);
+}
+
+base::expected<TabTarget, std::string> BrowserAutomationHost::PromoteTarget(
+    const std::string& lane,
+    std::string_view target_id,
+    bool focus) {
+  // C1, 3 Dec 17:55 (part (b)): a headless browser has nowhere to show it.
+  if (IsHeadlessBrowser()) {
+    return base::unexpected(std::string(kHeadlessNoWindowRefusal));
+  }
+  if (!tabless_) {
+    return base::unexpected(std::string("tab-less lanes are unavailable"));
+  }
+  if (!registry_.RunIsOpen(lane)) {
+    return base::unexpected(std::string("the lane's run is not open"));
+  }
+  scoped_refptr<content::DevToolsAgentHost> agent =
+      content::DevToolsAgentHost::GetForId(std::string(target_id));
+  content::WebContents* contents = agent ? agent->GetWebContents() : nullptr;
+  const std::optional<TabKey> from =
+      contents ? tabless_->KeyOf(contents) : std::nullopt;
+  if (!from || !registry_.IsOwned(lane, *from)) {
+    return base::unexpected(
+        std::string("not a tab-less target of this lane"));
+  }
+  Profile* profile = AutomationProfile();
+  if (!profile) {
+    return base::unexpected(std::string("the browser window is unavailable"));
+  }
+  // The same WebContents moves into a tab, so its DevTools target, its id
+  // and every attached client survive. Only the browser-side key changes.
+  std::unique_ptr<content::WebContents> owned =
+      tabless_->TakeForPromotion(*from);
+  if (!owned) {
+    return base::unexpected(
+        std::string("not a tab-less target of this lane"));
+  }
+  const std::string id = agent->GetId();
+  content::WebContents* inserted;
+  if (BrowserWindowInterface* window = LiveSurfaceWindow(lane)) {
+    // A surface an earlier promotion made: join its group.
+    NavigateParams params(window, std::move(owned));
+    params.disposition = focus ? WindowOpenDisposition::kNewForegroundTab
+                               : WindowOpenDisposition::kNewBackgroundTab;
+    params.group = surfaces_[lane].group;
+    if (focus) {
+      params.window_action = NavigateParams::WindowAction::kShowWindow;
+    }
+    Navigate(&params);
+    inserted = params.navigated_or_inserted_contents;
+  } else {
+    inserted = OpenInNewSurface(lane, profile, GURL(), std::move(owned), focus);
+  }
+  tabs::TabInterface* tab =
+      inserted ? tabs::TabInterface::MaybeGetFromContents(inserted) : nullptr;
+  if (!tab || inserted != contents) {
+    // The contents did not reach a tab strip and was destroyed with the
+    // params: its watcher drops the target as closed.
+    return base::unexpected(std::string("the browser window is unavailable"));
+  }
+  const TabKey to = tab->GetHandle().raw_value();
+  // Order: the key's watcher first, so the registry's observers (the Wheel
+  // among them) find the tab's live contents, then the registry, then the
+  // clients and the closed-tab log.
+  watchers_.erase(*from);
+  if (auto attached = attached_.extract(*from)) {
+    attached.key() = to;
+    attached_.insert(std::move(attached));
+  }
+  Watch(to, inserted);
+  if (!registry_.Rekey(*from, to)) {
+    return base::unexpected(std::string("the browser window is unavailable"));
+  }
+  promoted_keys_[*from] = to;
+  NoteLanePartitionTab(to, inserted);
+  // The Wheel forgets the offscreen key: a reservation pinned to it fails,
+  // and the tab starts from its own revision.
+  if (wheel_controller_) {
+    wheel_controller_->TabClosed(*from);
+  }
+  for (AutomationSession* session : lane_sessions_) {
+    session->OnTabRekeyed(*from, to);
+  }
+  TrackOwnedTarget(lane, to, inserted);
+  TagTaskGroup(lane);
+  RetitleGroup(lane);
+  TabTarget target;
+  target.target_id = id;
+  target.tab = to;
+  target.url = inserted->GetLastCommittedURL().spec();
+  target.title = base::UTF16ToUTF8(inserted->GetTitle());
+  return target;
+}
+
+bool BrowserAutomationHost::LatestInputWasUser(
+    content::WebContents* initiator) const {
+  const std::optional<TabKey> key = KeyFor(initiator);
+  if (!key) {
+    return false;
+  }
+  auto watcher = watchers_.find(*key);
+  return watcher != watchers_.end() &&
+         watcher->second->web_contents() == initiator &&
+         watcher->second->LatestInputWasUser();
+}
+
+bool BrowserAutomationHost::InLanePartition(TabKey tab) const {
+  return magican::automation::InLanePartition(ContentsFor(tab));
+}
+
+base::ListValue BrowserAutomationHost::ListTablessTargets() {
+  return tabless_ ? tabless_->List() : base::ListValue();
+}
+
+void BrowserAutomationHost::OnTablessPopup(TabKey opener,
+                                           TabKey key,
+                                           content::WebContents* contents) {
+  std::string popup_id;
+  if (scoped_refptr<content::DevToolsAgentHost> popup_agent =
+          content::DevToolsAgentHost::GetOrCreateFor(contents)) {
+    popup_id = popup_agent->GetId();
+  }
+  std::string opener_id;
+  if (std::optional<std::string> id = TargetIdFor(opener)) {
+    opener_id = std::move(*id);
+  }
+  if (std::optional<std::string> lane =
+          registry_.ClaimPopup(opener, key, popup_id, opener_id)) {
+    TrackOwnedTarget(*lane, key, contents);
+    Watch(key, contents);
+    RecordCurrentSites(key, contents);
+    return;
+  }
+  tabless_->Close(key);
+}
+
+void BrowserAutomationHost::OnLaneRevoked(const std::string& lane) {
+  // D6: a revoked tab-less lane is reclaimed after the grace unless Magician
+  // grants it again. Visible lanes are unchanged: revoke closes no tab.
+  if (tabless_) {
+    tabless_->StartOrphanTimer(lane);
+  }
+}
+
+void BrowserAutomationHost::OnLaneRunEnded(const std::string& lane) {
+  // X1 I-2: the slot reservation ends with the run, before a fresh grant
+  // of the lane id can see it. The store closes the run's targets on a
+  // task: observers must not close tabs synchronously (lane_observers.h).
+  if (tabless_) {
+    tabless_->OnRunEnded(lane);
+  }
+}
+
+void BrowserAutomationHost::OnLaneConnectionsChanged(const std::string& lane,
+                                                     int live) {
+  if (tabless_) {
+    tabless_->OnLaneConnectionsChanged(lane, live);
+  }
 }
 
 }  // namespace magican::automation

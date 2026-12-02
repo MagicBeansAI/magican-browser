@@ -10,8 +10,10 @@
 #include <utility>
 
 #include "base/command_line.h"
+#include "base/feature_list.h"
 #include "base/files/file_util.h"
 #include "base/functional/bind.h"
+#include "base/logging.h"
 #include "base/memory/ptr_util.h"
 #include "base/metrics/histogram_functions.h"
 #include "base/path_service.h"
@@ -24,10 +26,12 @@
 #include "chrome/browser/devtools/chrome_devtools_manager_delegate.h"
 #include "chrome/browser/devtools/devtools_window.h"
 #include "chrome/browser/devtools/features.h"
+#include "chrome/browser/magican/automation/default_socket_policy.h"
 #include "chrome/browser/profiles/profile.h"
 #include "chrome/common/chrome_paths.h"
 #include "chrome/common/chrome_paths_internal.h"
 #include "chrome/common/chrome_switches.h"
+#include "chrome/common/magican_features.h"
 #include "chrome/common/pref_names.h"
 #include "components/prefs/pref_change_registrar.h"
 #include "components/prefs/pref_service.h"
@@ -341,6 +345,33 @@ RemoteDebuggingServer::GetInstance(PrefService* local_state) {
 
   const base::CommandLine& command_line =
       *base::CommandLine::ForCurrentProcess();
+
+#if defined(OFFICIAL_BUILD)
+  // Magican: while this launch serves browser.sock, it and its lane policy
+  // are the only automation channel. No debug port, pipe or chrome://inspect
+  // server bypasses them (P5-headless S3,
+  // plans/work/out/design-C2-p5-headless-shell.md §4).
+  // Native automation is on by default now (kMagicanNativeAutomation), so
+  // "serves browser.sock" is the feature plus the socket skip rules
+  // (default_socket_policy.h): a launch with --remote-debugging-* and no
+  // explicit --magican-automation-socket gets CDP and no browser.sock; the
+  // headless supervisor's explicit socket keeps debugging refused. Either
+  // way the two never coexist.
+  // Without a debug switch nothing was asked for, so no admin message is
+  // printed; chrome://inspect's server stays off either way.
+  if (base::FeatureList::IsEnabled(
+          chrome::features::kMagicanNativeAutomation) &&
+      magican::automation::ShouldBindAutomationSocket(
+          command_line, magican::automation::UsingDefaultUserDataDir())) {
+    if (!command_line.HasSwitch(switches::kRemoteDebuggingPipe) &&
+        !command_line.HasSwitch(::switches::kRemoteDebuggingPort)) {
+      return base::unexpected(NotStartedReason::kNotRequested);
+    }
+    LOG(WARNING) << "magican automation: remote debugging is off while "
+                    "native automation is on";
+    return base::unexpected(NotStartedReason::kDisabledByPolicy);
+  }
+#endif
 
   // Track whether debugging was started. This determines whether or not to
   // return an instance of the class.

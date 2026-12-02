@@ -118,6 +118,9 @@
 #if BUILDFLAG(IS_MAC)
 #include "chrome/browser/magican/setup/setup_constants.h"
 #endif
+#if BUILDFLAG(IS_MAC) || BUILDFLAG(IS_LINUX)
+#include "chrome/browser/magican/automation/lane_partition.h"
+#endif
 #include "chrome/browser/magican_url.h"
 #include "chrome/browser/media/audio_service_util.h"
 #include "chrome/browser/media/autoplay_policy_status_observer.h"
@@ -4099,6 +4102,19 @@ void ChromeContentBrowserClient::AllowCertificateError(
     }
     return;
   }
+
+#if BUILDFLAG(IS_MAC) || BUILDFLAG(IS_LINUX)
+  // Magican (P5-headless (a), review I2): a tab-less lane page, or a tab
+  // promoted from one, never offers "Proceed" past a certificate error.
+  // Its slot's partition is reused by the next run, so no exception may be
+  // recorded for it; the navigation fails closed.
+  if (magican::automation::InLanePartition(web_contents)) {
+    if (!callback.is_null()) {
+      std::move(callback).Run(content::CERTIFICATE_REQUEST_RESULT_TYPE_DENY);
+    }
+    return;
+  }
+#endif
 
   // If the tab is being no-state prefetched, cancel the prefetcher and the
   // request.

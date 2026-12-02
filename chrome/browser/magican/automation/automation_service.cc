@@ -24,6 +24,8 @@
 #include "base/time/time.h"
 #include "base/timer/timer.h"
 #include "build/build_config.h"
+#include "chrome/browser/headless/headless_mode_util.h"
+#include "chrome/browser/lifetime/application_lifetime.h"
 #include "chrome/browser/lifetime/termination_notification.h"
 #include "chrome/browser/magican/automation/browser_automation_host.h"
 #include "chrome/browser/magican/automation/data_root.h"
@@ -34,6 +36,12 @@
 #include "chrome/common/magican_features.h"
 
 #if BUILDFLAG(IS_POSIX)
+#include <fcntl.h>
+#include <sys/socket.h>
+#include <sys/stat.h>
+
+#include "base/files/scoped_file.h"
+#include "base/strings/string_number_conversions.h"
 #include "chrome/browser/magican/automation/automation_server.h"
 #include "chrome/browser/magican/automation/peer_verifier.h"
 #endif
@@ -101,6 +109,43 @@ base::FilePath SocketPath(const base::CommandLine& command_line) {
   return SocketPathIn(root);
 }
 
+#if BUILDFLAG(IS_POSIX)
+#if BUILDFLAG(IS_LINUX)
+// The supervisor's control channel kControlFdSwitch names, or an invalid fd.
+// It is taken only when it looks inherited and right: a connected unix
+// stream socket without close-on-exec. That screens out most of the
+// browser's own descriptors, not all (some socket pairs lack close-on-exec);
+// only the supervisor passes the switch, always as fd 3.
+base::ScopedFD TakeSupervisorChannel(const base::CommandLine& line) {
+  int fd = -1;
+  if (!base::StringToInt(line.GetSwitchValueASCII(kControlFdSwitch), &fd) ||
+      fd < 3) {
+    return base::ScopedFD();
+  }
+  struct stat info = {};
+  const int fd_flags = fcntl(fd, F_GETFD);
+  if (fstat(fd, &info) != 0 || !S_ISSOCK(info.st_mode) || fd_flags < 0 ||
+      (fd_flags & FD_CLOEXEC) != 0) {
+    return base::ScopedFD();
+  }
+  // From here the fd is the supervisor's and is closed on every refusal, so
+  // the supervisor sees EOF instead of waiting out its hello deadline.
+  base::ScopedFD channel(fd);
+  sockaddr_storage peer = {};
+  socklen_t peer_length = sizeof(peer);
+  int type = 0;
+  socklen_t type_length = sizeof(type);
+  if (getsockopt(fd, SOL_SOCKET, SO_TYPE, &type, &type_length) != 0 ||
+      type != SOCK_STREAM ||
+      getpeername(fd, reinterpret_cast<sockaddr*>(&peer), &peer_length) != 0 ||
+      peer.ss_family != AF_UNIX) {
+    return base::ScopedFD();
+  }
+  return channel;
+}
+#endif  // BUILDFLAG(IS_LINUX)
+#endif
+
 void Stop() {
   std::unique_ptr<Service>& service = ServiceSlot();
   if (!service) {
@@ -129,64 +174,111 @@ base::OneShotTimer& RetryTimer() {
 #if BUILDFLAG(IS_POSIX)
 namespace {
 
-// How often the browser retries a socket another browser holds (contract
-// v1 §1.1 as amended 3 Dec): once that instance exits, this one serves.
-constexpr base::TimeDelta kBusyRetryInterval = base::Seconds(10);
+// How long the browser waits before retrying a socket another browser holds
+// (contract v1 §1.1 as amended 3 Dec): 10 s, then 30 s, then every 60 s.
+// Each retry connects to the holder once, and the holder's acceptor logs the
+// refused peer, so the probe backs off (Opus r2 L1).
+constexpr base::TimeDelta kFirstBusyRetry = base::Seconds(10);
+constexpr base::TimeDelta kSecondBusyRetry = base::Seconds(30);
+constexpr base::TimeDelta kMaxBusyRetry = base::Seconds(60);
+
+base::TimeDelta NextBusyRetry(base::TimeDelta last) {
+  return last < kSecondBusyRetry ? kSecondBusyRetry : kMaxBusyRetry;
+}
 
 enum class StartResult { kStarted, kBusy, kFailed };
 
-StartResult TryStart(const base::FilePath& socket_path, bool allow_unverified) {
+// Binds `socket_path` and installs the service. `supervisor_channel`, when
+// valid, is the headless supervisor's control connection (P5-headless): the
+// lane-less control role is then refused on the socket, and the browser
+// exits when the channel closes.
+StartResult TryStart(const base::FilePath& socket_path,
+                     bool allow_unverified,
+                     base::ScopedFD supervisor_channel) {
   std::unique_ptr<PeerVerifier> verifier =
       PeerVerifier::Create(allow_unverified);
   if (!verifier) {
     return StartResult::kFailed;
   }
   auto service = std::make_unique<Service>();
+  // Before the socket listens, so no public control hello is ever admitted.
+  if (supervisor_channel.is_valid()) {
+    service->host.registry().SetControlOnlyOverSupervisorChannel();
+  }
   service->server =
       AutomationServer::Start(socket_path, &service->host, std::move(verifier));
   if (!service->server) {
     return AutomationServer::IsServed(socket_path) ? StartResult::kBusy
                                                    : StartResult::kFailed;
   }
-  service->overlay = std::make_unique<AutomationOverlayLaneObserver>(
-      service->host.registry(),
-      base::BindRepeating(
-          [](BrowserAutomationHost* host, TabKey tab, std::string_view lane,
-             std::string_view execution_id, ExecutionControlAction action) {
-            return host->RequestExecutionControl(
-                lane, execution_id, ExecutionControlActionName(action), tab);
-          },
-          base::Unretained(&service->host)));
-  service->on_control_connection =
-      service->host.AddControlConnectionObserver(base::BindRepeating(
-          &AutomationOverlayLaneObserver::SetControlConnectionAvailable,
-          base::Unretained(service->overlay.get())));
-  service->overlay->SetControlConnectionAvailable(
-      service->host.HasControlConnection());
+  // No control connection can follow the supervisor's channel, so a browser
+  // whose channel closed exits and the supervisor starts a fresh one (Opus
+  // r2), rather than idling on the profile with no control.
+  if (supervisor_channel.is_valid() &&
+      !service->server->AdoptSupervisorChannel(
+          std::move(supervisor_channel), base::BindOnce([] {
+            LOG(ERROR) << "magican automation: the supervisor's control "
+                          "channel closed; exiting";
+            // A page's beforeunload can stall this on a headless browser;
+            // the supervisor's TERM-then-KILL fallback bounds that.
+            chrome::AttemptExit();
+          }))) {
+    LOG(ERROR) << "magican automation: the supervisor's control channel "
+                  "did not start; browser.sock stays off";
+    return StartResult::kFailed;
+  }
+  // A headless browser (P5-headless b, the server form) has no window to
+  // show: no lane overlay and no menus. The socket, the lanes, their policy
+  // and the Wheel controller (quiet native input) are the desktop's; with no
+  // user at the browser, nothing ever takes the wheel back.
+  const bool headless = IsHeadlessBrowser();
+  if (!headless) {
+    service->overlay = std::make_unique<AutomationOverlayLaneObserver>(
+        service->host.registry(),
+        base::BindRepeating(
+            [](BrowserAutomationHost* host, TabKey tab, std::string_view lane,
+               std::string_view execution_id, ExecutionControlAction action) {
+              return host->RequestExecutionControl(
+                  lane, execution_id, ExecutionControlActionName(action), tab);
+            },
+            base::Unretained(&service->host)));
+    service->on_control_connection =
+        service->host.AddControlConnectionObserver(base::BindRepeating(
+            &AutomationOverlayLaneObserver::SetControlConnectionAvailable,
+            base::Unretained(service->overlay.get())));
+    service->overlay->SetControlConnectionAvailable(
+        service->host.HasControlConnection());
+  }
   service->on_terminating =
       browser_shutdown::AddAppTerminatingCallback(base::BindOnce(&Stop));
   ServiceSlot() = std::move(service);
-  // <data_root>/run: the menus read the desktop's host gateway token there
-  // (P1-menus), from the same directory the socket was bound in.
-  magican::menus::SetRunDirectory(socket_path.DirName());
   if (base::FeatureList::IsEnabled(chrome::features::kMagicanPhase3)) {
     ServiceSlot()->host.StartWheel();
+  }
+  if (!headless) {
+    // <data_root>/run: the menus read the desktop's host gateway token there
+    // (P1-menus), from the same directory the socket was bound in.
+    magican::menus::SetRunDirectory(socket_path.DirName());
   }
   return StartResult::kStarted;
 }
 
 void ScheduleBusyRetry(const base::FilePath& socket_path,
-                       bool allow_unverified);
+                       bool allow_unverified,
+                       base::TimeDelta delay);
 
-void RetryBusyStart(const base::FilePath& socket_path, bool allow_unverified) {
+void RetryBusyStart(const base::FilePath& socket_path,
+                    bool allow_unverified,
+                    base::TimeDelta delay) {
   if (ServiceSlot()) {
     return;
   }
   // Probe first, so a still-held socket costs one connect and no log line
-  // every interval; Start() would log "another browser serves" each time.
+  // here; Start() would log "another browser serves" each time.
   if (AutomationServer::IsServed(socket_path) ||
-      TryStart(socket_path, allow_unverified) == StartResult::kBusy) {
-    ScheduleBusyRetry(socket_path, allow_unverified);
+      TryStart(socket_path, allow_unverified, base::ScopedFD()) ==
+          StartResult::kBusy) {
+    ScheduleBusyRetry(socket_path, allow_unverified, NextBusyRetry(delay));
     return;
   }
   if (ServiceSlot()) {
@@ -196,7 +288,8 @@ void RetryBusyStart(const base::FilePath& socket_path, bool allow_unverified) {
 }
 
 void ScheduleBusyRetry(const base::FilePath& socket_path,
-                       bool allow_unverified) {
+                       bool allow_unverified,
+                       base::TimeDelta delay) {
   static base::NoDestructor<base::CallbackListSubscription> on_terminating;
   if (!*on_terminating) {
     // Stop retrying once the app terminates; Stop() handles a live service.
@@ -204,8 +297,8 @@ void ScheduleBusyRetry(const base::FilePath& socket_path,
         base::BindOnce([] { RetryTimer().Stop(); }));
   }
   RetryTimer().Start(
-      FROM_HERE, kBusyRetryInterval,
-      base::BindOnce(&RetryBusyStart, socket_path, allow_unverified));
+      FROM_HERE, delay,
+      base::BindOnce(&RetryBusyStart, socket_path, allow_unverified, delay));
 }
 
 }  // namespace
@@ -226,7 +319,8 @@ void MaybeStartFromCommandLine() {
   // and the first binder wins. Test binaries, scratch profiles and
   // third-party-driven or headless launches must not take it from the
   // user's browser; they serve only on an explicit --magican-automation-socket
-  // (default_socket_policy.h).
+  // (default_socket_policy.h). The headless supervisor always passes one
+  // (P5-headless), so the skip rules never block a supervised server.
   if (!ShouldBindAutomationSocket(command_line, UsingDefaultUserDataDir())) {
     return;
   }
@@ -253,15 +347,58 @@ void MaybeStartFromCommandLine() {
     allow_unverified = false;
   }
 #endif
-  if (TryStart(socket_path, allow_unverified) == StartResult::kBusy) {
-    LOG(WARNING) << "magican automation: " << socket_path
-                 << " is held by another browser; retrying every "
-                 << kBusyRetryInterval.InSeconds() << " s";
-    ScheduleBusyRetry(socket_path, allow_unverified);
+  base::ScopedFD supervisor_channel;
+#if !BUILDFLAG(IS_LINUX)
+  // Elsewhere the channel would hand the control role to whoever launched
+  // the browser, past the code-signing check (self r1 C2): refuse it.
+  if (command_line.HasSwitch(kControlFdSwitch)) {
+    LOG(ERROR) << "magican automation: --" << kControlFdSwitch
+               << " is Linux only; browser.sock stays off";
+    return;
   }
+#else
+  if (command_line.HasSwitch(kControlFdSwitch)) {
+    supervisor_channel = TakeSupervisorChannel(command_line);
+    if (!supervisor_channel.is_valid()) {
+      LOG(ERROR) << "magican automation: --" << kControlFdSwitch
+                 << " is not an inherited, connected unix stream socket; "
+                    "browser.sock stays off";
+      return;
+    }
+  }
+  // On Linux the peer check can't bind a connection to the process that
+  // opened it (peer_verifier_linux.cc), so the control role comes only over
+  // the supervisor's channel (X3 r1 C1, Opus r1 A).
+  if (!allow_unverified && !supervisor_channel.is_valid()) {
+    LOG(ERROR) << "magican automation: verified peers on Linux need --"
+               << kControlFdSwitch << "; browser.sock stays off";
+    return;
+  }
+#endif
+  const bool supervised = supervisor_channel.is_valid();
+  if (TryStart(socket_path, allow_unverified, std::move(supervisor_channel)) !=
+      StartResult::kBusy) {
+    return;
+  }
+  if (supervised) {
+    // The channel is closed with the failed start, so the supervisor sees
+    // EOF and decides; a supervised browser never waits on a socket.
+    LOG(ERROR) << "magican automation: " << socket_path
+               << " is held by another process; browser.sock stays off";
+    return;
+  }
+  LOG(WARNING) << "magican automation: " << socket_path
+               << " is held by another browser; retrying after "
+               << kFirstBusyRetry.InSeconds() << " s, backing off to "
+               << kMaxBusyRetry.InSeconds() << " s";
+  ScheduleBusyRetry(socket_path, allow_unverified, kFirstBusyRetry);
 #else
   LOG(ERROR) << "magican automation: unix sockets only";
 #endif
+}
+
+bool IsHeadlessBrowser() {
+  return headless::IsHeadlessMode();
 }
 
 BrowserAutomationHost* GetBrowserAutomationHost() {

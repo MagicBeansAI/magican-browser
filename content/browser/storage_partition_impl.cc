@@ -3346,6 +3346,24 @@ void StoragePartitionImpl::ResetURLLoaderFactories() {
       ->Reset();
 }
 
+void StoragePartitionImpl::ResetNetworkContextForMagican() {
+  CHECK(initialized_);
+  // Only Magican's tab-less lane slots: their own in-memory partitions,
+  // never the profile's default one.
+  CHECK(is_in_memory());
+  CHECK(!config_.is_default());
+  if (!network_context_owner_->network_context.is_bound()) {
+    return;
+  }
+  // As after a network service crash: browser-process remotes bound to the
+  // old context are dropped and bind again lazily to the new one.
+  cookie_manager_for_browser_process_.reset();
+  InitNetworkContext();
+  shared_url_loader_factory_for_browser_process_->factory()->Reset();
+  shared_url_loader_factory_for_browser_process_->factory_for_io_thread()
+      ->Reset();
+}
+
 void StoragePartitionImpl::ClearBluetoothAllowedDevicesMap() {
   CHECK_CURRENTLY_ON(BrowserThread::UI, base::NotFatalUntil::M159);
   CHECK(initialized_);

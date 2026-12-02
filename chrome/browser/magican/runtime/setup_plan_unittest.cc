@@ -16,6 +16,7 @@
 #include "base/json/json_reader.h"
 #include "base/test/bind.h"
 #include "base/values.h"
+#include "chrome/browser/magican/runtime/native_package.h"
 #include "chrome/browser/magican/settings/settings_document.h"
 #include "testing/gtest/include/gtest/gtest.h"
 #include "url/gurl.h"
@@ -536,6 +537,33 @@ TEST(MagicanSetupPlan, OptionsShape) {
       "recommended"));
   EXPECT_FALSE(*(*available.FindList("placements"))[1].GetDict().FindBool(
       "recommended"));
+}
+
+// The native hardware gate (C2 F-3) refuses only the native option, with
+// the script's text; the managed container stays available and becomes
+// the recommended one.
+TEST(MagicanSetupPlan, HardwareGateLeavesTheContainerAvailable) {
+  HostHardware small;
+  small.memory_bytes = kNativeMinimumMemoryBytes - 1;
+  const std::optional<std::string> refusal = NativeHardwareRefusal(small);
+  ASSERT_TRUE(refusal);
+  const base::DictValue options =
+      SetupOptionsValue(RuntimeConfig(), false, base::FilePath("/n"),
+                        NativeOption{false, refusal});
+  const base::ListValue& placements = *options.FindList("placements");
+  const base::DictValue& native = placements[0].GetDict();
+  EXPECT_EQ(*native.FindString("id"), "native_install");
+  EXPECT_FALSE(*native.FindBool("available"));
+  EXPECT_EQ(*native.FindString("unavailable_reason"),
+            "Local setup requires at least 16 GB of memory");
+  const base::DictValue& managed = placements[1].GetDict();
+  EXPECT_EQ(*managed.FindString("id"), "managed_container");
+  EXPECT_TRUE(*managed.FindBool("available"));
+  EXPECT_TRUE(*managed.FindBool("recommended"));
+  EXPECT_TRUE(managed.Find("unavailable_reason")->is_none());
+  for (size_t i = 2; i < placements.size(); ++i) {
+    EXPECT_TRUE(*placements[i].GetDict().FindBool("available"));
+  }
 }
 
 TEST(MagicanSetupPlan, ProgressIsSerdesExternallyTaggedStep) {
