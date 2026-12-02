@@ -406,9 +406,17 @@ MagicanSidePanelCoordinator::MagicanSidePanelCoordinator(
     entry_observation_.Observe(registry->GetEntryForKey(
         SidePanelEntry::Key(SidePanelEntry::Id::kMagican)));
     thread_ask_handler_ = std::make_unique<magican::menus::ThreadAskHandler>(
-        *browser_, base::BindRepeating(
-                       &MagicanSidePanelCoordinator::MaybeOpenThreadFromAsk,
-                       weak_factory_.GetWeakPtr()));
+        *browser_,
+        base::BindRepeating(
+            [](base::WeakPtr<MagicanSidePanelCoordinator> coordinator,
+               content::WebContents& source,
+               content::RenderFrameHost* selection_frame,
+               bool require_selection) {
+              return coordinator && coordinator->MaybeOpenThreadFromAsk(
+                                        source, selection_frame,
+                                        require_selection);
+            },
+            weak_factory_.GetWeakPtr()));
   }
 #endif
   browser_->GetTabStripModel()->AddObserver(this);

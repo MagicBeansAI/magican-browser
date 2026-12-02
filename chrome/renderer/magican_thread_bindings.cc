@@ -4,6 +4,7 @@
 
 #include "chrome/renderer/magican_thread_bindings.h"
 
+#include <string_view>
 #include <utility>
 
 #include "base/feature_list.h"
@@ -55,7 +56,7 @@ constexpr char kInstallBridge[] = R"js(
   }
 )js";
 
-const char* PurposeKind(chrome::mojom::ThreadTabPurposeKind kind) {
+std::string_view PurposeKind(chrome::mojom::ThreadTabPurposeKind kind) {
   switch (kind) {
     case chrome::mojom::ThreadTabPurposeKind::kThread:
       return "thread";
@@ -93,11 +94,11 @@ v8::Local<v8::Value> ToScriptValue(
     if (snapshot->purpose->id) {
       purpose.Set("id", *snapshot->purpose->id);
     } else {
-      purpose.Set("id", v8::Null(isolate));
+      purpose.Set("id", v8::Local<v8::Value>(v8::Null(isolate)));
     }
     value.Set("purpose", gin::ConvertToV8(isolate, purpose));
   } else {
-    value.Set("purpose", v8::Null(isolate));
+    value.Set("purpose", v8::Local<v8::Value>(v8::Null(isolate)));
   }
   return gin::ConvertToV8(isolate, value);
 }
