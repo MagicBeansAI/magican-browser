@@ -6,8 +6,10 @@
 
 #include <array>
 #include <initializer_list>
+#include <memory>
 #include <utility>
 
+#include "base/check.h"
 #include "base/environment.h"
 #include "base/files/scoped_file.h"
 #include "base/strings/strcat.h"
@@ -98,9 +100,21 @@ base::expected<bool, std::string> HostDnsConfigured(ContainerCli& cli) {
 class ContainerCreateKeyAccess {
  public:
   // The keys from magician.toml at ConfigPathForHome(home), read under
-  // settings::ConfigFileLock(). Blocking.
+  // settings::ConfigFileLock(), with the env-file's checks applied (self r1
+  // I2). Blocking.
   static base::expected<ContainerApiKeys, std::string> ReadManaged(
       const base::FilePath& home);
+
+  static ManagedContainerKeys Wrap(ContainerApiKeys keys) {
+    return ManagedContainerKeys(
+        std::make_unique<ContainerApiKeys>(std::move(keys)));
+  }
+
+  static const ContainerApiKeys& Open(const ManagedContainerKeys& keys) {
+    // Only a moved-from object has none.
+    CHECK(keys.keys_);
+    return *keys.keys_;
+  }
 };
 
 // static
@@ -121,7 +135,35 @@ ContainerCreateKeyAccess::ReadManaged(const base::FilePath& home) {
                       "keys: ",
                       settings::DocumentErrorText(toml.error())}));
   }
-  return ReadContainerApiKeys(base::PassKey<ContainerCreateKeyAccess>(), *toml);
+  base::expected<ContainerApiKeys, std::string> keys =
+      ReadContainerApiKeys(base::PassKey<ContainerCreateKeyAccess>(), *toml);
+  if (!keys.has_value()) {
+    return keys;
+  }
+  if (base::expected<std::string, std::string> checked =
+          keys->EnvFileContents();
+      !checked.has_value()) {
+    return base::unexpected(std::move(checked.error()));
+  }
+  return keys;
+}
+
+ManagedContainerKeys::ManagedContainerKeys(
+    std::unique_ptr<ContainerApiKeys> keys)
+    : keys_(std::move(keys)) {}
+ManagedContainerKeys::ManagedContainerKeys(ManagedContainerKeys&&) = default;
+ManagedContainerKeys& ManagedContainerKeys::operator=(ManagedContainerKeys&&) =
+    default;
+ManagedContainerKeys::~ManagedContainerKeys() = default;
+
+base::expected<ManagedContainerKeys, std::string> ReadManagedContainerKeys(
+    const base::FilePath& home) {
+  base::expected<ContainerApiKeys, std::string> keys =
+      ContainerCreateKeyAccess::ReadManaged(home);
+  if (!keys.has_value()) {
+    return base::unexpected(std::move(keys.error()));
+  }
+  return ContainerCreateKeyAccess::Wrap(std::move(*keys));
 }
 
 ContainerCreateConfig::ContainerCreateConfig() = default;
@@ -361,6 +403,13 @@ ContainerResult CreateContainer(ContainerCli& cli,
                                 ContainerCreateHost& host,
                                 const ContainerCreateConfig& config,
                                 const ContainerApiKeys& keys) {
+  // A value the env-file cannot carry stops the create before the
+  // administrator prompt, the keyring or anything else (self r1 I2). The
+  // contents are built again below, right before the write.
+  if (base::expected<std::string, std::string> checked = keys.EnvFileContents();
+      !checked.has_value()) {
+    return base::unexpected(std::move(checked.error()));
+  }
   const ContainerTool tool = cli.tool();
   if (tool == ContainerTool::kAppleContainer) {
     if (ContainerResult started = EnsureAppleSystemStarted(cli, &NoProgress);
@@ -418,8 +467,15 @@ ContainerStartResult RecreateContainer(ContainerCli& cli,
                                        const ContainerCreateConfig& create,
                                        const ContainerApiKeys& keys) {
   ContainerStartResult recreate;
-  // Custody, mounts and the image are checked while the old container is
-  // still intact (commands.rs:1881).
+  // The keys, then custody, mounts and the image, are checked while the old
+  // container is still intact (commands.rs:1881). Tauri's keys cannot fail
+  // here; the browser's env-file checks can, and must not cost the user a
+  // working container (self r1 I2).
+  if (base::expected<std::string, std::string> checked = keys.EnvFileContents();
+      !checked.has_value()) {
+    recreate.result = base::unexpected(std::move(checked.error()));
+    return recreate;
+  }
   base::expected<std::vector<std::string>, std::string> keyring =
       host.PrepareKeyring(cli.tool(), create);
   if (!keyring.has_value()) {
@@ -470,18 +526,14 @@ base::FilePath ManagedContainerDataDir(const RuntimeConfig& config,
 ContainerResult CreateManagedContainer(ContainerCli& cli,
                                        const base::FilePath& program,
                                        const RuntimeConfig& config,
-                                       const base::FilePath& home) {
-  base::expected<ContainerApiKeys, std::string> keys =
-      ContainerCreateKeyAccess::ReadManaged(home);
-  if (!keys.has_value()) {
-    return base::unexpected(std::move(keys.error()));
-  }
+                                       const base::FilePath& home,
+                                       const ManagedContainerKeys& keys) {
   SystemContainerCreateHost host(program, InstallPrefix(home),
                                  SupportDirectory(home));
   return CreateContainer(
       cli, host,
       ContainerCreateConfigFor(config, ManagedContainerDataDir(config, home)),
-      *keys);
+      ContainerCreateKeyAccess::Open(keys));
 }
 
 ContainerStartResult RecreateManagedContainer(ContainerCli& cli,

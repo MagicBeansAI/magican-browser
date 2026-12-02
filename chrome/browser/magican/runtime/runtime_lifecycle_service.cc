@@ -302,7 +302,12 @@ Reply RunContainerCommand(LifecycleCommand command,
       SystemPortOps ports;
       return FromContainerStart(
           StartContainer(cli, config, ports, [&]() -> ContainerResult {
-            return CreateManagedContainer(cli, program, config, home);
+            base::expected<ManagedContainerKeys, std::string> keys =
+                ReadManagedContainerKeys(home);
+            if (!keys.has_value()) {
+              return base::unexpected(std::move(keys.error()));
+            }
+            return CreateManagedContainer(cli, program, config, home, *keys);
           }));
     }
     case LifecycleCommand::kStopContainer:

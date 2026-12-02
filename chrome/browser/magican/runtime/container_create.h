@@ -180,17 +180,48 @@ ContainerResult EnsureAppleHostDns(ContainerCli& cli,
                                    ContainerCreateHost& host,
                                    CreateProgress progress);
 
-// The browser's create for start_container and setup: the keys from
-// magician.toml at ConfigPathForHome(home), read under
-// settings::ConfigFileLock(), then CreateContainer
-// (container_create_internal.h) with the system host and runtime_root_dir()
-// for `config`. Blocking.
+class ContainerApiKeys;
+class ContainerCreateKeyAccess;
+
+// magician.toml's [api_keys] for one managed create, read and already
+// checked for the env-file. A step that removes the old container before
+// the create (setup's replace) reads this first, so a refusal leaves the
+// old container as it was (self r1 I2). Opaque: no member reaches a value,
+// and only container_create.cc opens it (ContainerCreateKeyAccess).
+class ManagedContainerKeys {
+ public:
+  ManagedContainerKeys(ManagedContainerKeys&&);
+  ManagedContainerKeys& operator=(ManagedContainerKeys&&);
+  ManagedContainerKeys(const ManagedContainerKeys&) = delete;
+  ManagedContainerKeys& operator=(const ManagedContainerKeys&) = delete;
+  ~ManagedContainerKeys();
+
+ private:
+  friend class ContainerCreateKeyAccess;
+
+  explicit ManagedContainerKeys(std::unique_ptr<ContainerApiKeys> keys);
+
+  std::unique_ptr<ContainerApiKeys> keys_;
+};
+
+// The keys from magician.toml at ConfigPathForHome(home), read under
+// settings::ConfigFileLock(), with the env-file's checks (a line break, NUL,
+// not UTF-8, too long) applied. The error names no value. Blocking.
+base::expected<ManagedContainerKeys, std::string> ReadManagedContainerKeys(
+    const base::FilePath& home);
+
+// The browser's create for start_container and setup: CreateContainer
+// (container_create_internal.h) with `keys`, the system host and
+// runtime_root_dir() for `config`. Blocking.
 ContainerResult CreateManagedContainer(ContainerCli& cli,
                                        const base::FilePath& program,
                                        const RuntimeConfig& config,
-                                       const base::FilePath& home);
+                                       const base::FilePath& home,
+                                       const ManagedContainerKeys& keys);
 
-// The browser's recreate for restart_with_new_config. Blocking.
+// The browser's recreate for restart_with_new_config: the keys read and
+// checked as ReadManagedContainerKeys does, then RecreateContainer, which
+// changes nothing before both the keys and the keyring pass. Blocking.
 ContainerStartResult RecreateManagedContainer(ContainerCli& cli,
                                               const base::FilePath& program,
                                               const RuntimeConfig& config,

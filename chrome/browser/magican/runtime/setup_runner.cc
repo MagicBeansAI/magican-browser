@@ -8,11 +8,13 @@
 
 #include <initializer_list>
 #include <memory>
+#include <optional>
 #include <string_view>
 #include <tuple>
 #include <utility>
 #include <vector>
 
+#include "base/check.h"
 #include "base/environment.h"
 #include "base/files/file_util.h"
 #include "base/strings/strcat.h"
@@ -350,7 +352,24 @@ void ExecuteContainerSetup(const Context& context,
       return;
     }
     ContainerStatus status = *inspected;
-    if (replace_existing_container && status != ContainerStatus::kNotFound) {
+    const bool will_replace =
+        replace_existing_container && status != ContainerStatus::kNotFound;
+    // [api_keys] is read and checked for the env-file before anything
+    // changes whenever a create follows, so a value the browser refuses
+    // never costs a working container (self r1 I2). Tauri's keys cannot
+    // fail; its create reads them after the removal.
+    std::optional<ManagedContainerKeys> keys;
+    if (will_replace || status == ContainerStatus::kNotFound) {
+      base::expected<ManagedContainerKeys, std::string> read =
+          ReadManagedContainerKeys(context.facts.home);
+      if (!read.has_value()) {
+        start.error = FailWith(emit, std::move(read.error()),
+                               "Failed to start container: ");
+        return;
+      }
+      keys.emplace(std::move(*read));
+    }
+    if (will_replace) {
       // Custody, mounts and the candidate image are checked while the old
       // service is intact (setup.rs:1112-1120).
       SystemContainerCreateHost create_host(program, context.prefix,
@@ -414,8 +433,10 @@ void ExecuteContainerSetup(const Context& context,
                                   "existing local backend, then retry."}));
           return;
         }
-        if (ContainerResult created =
-                CreateManagedContainer(cli, program, next, context.facts.home);
+        // Read above: a missing container, or one this step removed.
+        CHECK(keys.has_value());
+        if (ContainerResult created = CreateManagedContainer(
+                cli, program, next, context.facts.home, *keys);
             !created.has_value()) {
           start.error = FailWith(emit, std::move(created.error()),
                                  "Failed to start container: ");

@@ -306,6 +306,25 @@ TEST(MagicanContainerCreate,
   EXPECT_EQ(result.error().find("sk-open"), std::string::npos);
   EXPECT_EQ(host.env_file_writes, 0);
   EXPECT_TRUE(cli.calls().empty());
+  // Self r1 I2: before the seed and the keyring too.
+  EXPECT_TRUE(host.seeded.empty());
+  EXPECT_EQ(host.keyring_calls, 0);
+}
+
+// Self r1 I2: on Apple Container, before the system start and the
+// administrator prompt.
+TEST(MagicanContainerCreate, AppleRefusesABadValueBeforeTheAdminPrompt) {
+  FakeCreateHost host;
+  host.program = base::FilePath("/opt/homebrew/bin/container");
+  ScriptedCli cli(ContainerTool::kAppleContainer, {});
+  const ContainerResult result = CreateContainer(
+      cli, host, DefaultCreate(),
+      Keys("[api_keys]\nanthropic_api_key = \"sk-ant\\u2028x\"\n"));
+  ASSERT_FALSE(result.has_value());
+  EXPECT_NE(result.error().find("ANTHROPIC_API_KEY"), std::string::npos);
+  EXPECT_TRUE(cli.calls().empty());
+  EXPECT_TRUE(host.admin_scripts.empty());
+  EXPECT_EQ(host.keyring_calls, 0);
 }
 
 TEST(MagicanContainerCreate, AKeyringFailureCreatesNothing) {
@@ -459,6 +478,26 @@ TEST(MagicanContainerCreate, RecreateTouchesNothingWhenTheKeyringFails) {
   EXPECT_EQ(recreate.result, base::unexpected(std::string("custody refused")));
   EXPECT_TRUE(cli.calls().empty());
   EXPECT_EQ(ports.checks, 0);
+}
+
+// Self r1 I2: a value the env-file cannot carry is refused while the old
+// container is intact: no inspect, stop or rm, and no keyring run.
+TEST(MagicanContainerCreate, RecreateTouchesNothingWhenAKeyCannotBePassed) {
+  FakeCreateHost host;
+  RecordingPorts ports({});
+  ScriptedCli cli(ContainerTool::kDocker, {});
+  const ContainerStartResult recreate =
+      RecreateContainer(cli, host, ports, RuntimeConfig(), DefaultCreate(),
+                        Keys("[api_keys]\nopenai_api_key = \"sk-open\\rX\"\n"));
+  ASSERT_FALSE(recreate.result.has_value());
+  EXPECT_NE(recreate.result.error().find("OPENAI_API_KEY"), std::string::npos);
+  EXPECT_EQ(recreate.result.error().find("sk-open"), std::string::npos);
+  EXPECT_FALSE(recreate.port_conflict.has_value());
+  EXPECT_TRUE(cli.calls().empty());
+  EXPECT_EQ(host.keyring_calls, 0);
+  EXPECT_TRUE(host.pauses.empty());
+  EXPECT_EQ(ports.checks, 0);
+  EXPECT_EQ(host.env_file_writes, 0);
 }
 
 // Tauri frees every holder here; the browser never signals a foreign one
