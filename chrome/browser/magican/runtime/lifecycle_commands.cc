@@ -16,7 +16,7 @@
 namespace magican::runtime {
 namespace {
 
-constexpr std::array<std::pair<std::string_view, LifecycleCommand>, 16>
+constexpr std::array<std::pair<std::string_view, LifecycleCommand>, 17>
     kCommandNames = {{
         {"get_status", LifecycleCommand::kGetStatus},
         {"start_container", LifecycleCommand::kStartContainer},
@@ -31,6 +31,7 @@ constexpr std::array<std::pair<std::string_view, LifecycleCommand>, 16>
         {"activate_onboarding", LifecycleCommand::kActivateOnboarding},
         {"check_for_updates", LifecycleCommand::kCheckForUpdates},
         {"restart_with_new_config", LifecycleCommand::kRestartWithNewConfig},
+        {"recreate_loopback", LifecycleCommand::kRecreateLoopback},
         {"uninstall", LifecycleCommand::kUninstall},
         {"get_environment_snapshot", LifecycleCommand::kGetEnvironmentSnapshot},
         {"save_environment_value", LifecycleCommand::kSaveEnvironmentValue},
@@ -66,6 +67,7 @@ bool ArgumentsValid(LifecycleCommand command, const base::Value* args) {
     case LifecycleCommand::kActivateOnboarding:
     case LifecycleCommand::kCheckForUpdates:
     case LifecycleCommand::kGetSetupOptions:
+    case LifecycleCommand::kRecreateLoopback:
       return NoArguments(args);
   }
   return false;
@@ -100,6 +102,9 @@ bool NeedsUserActivation(LifecycleCommand command) {
     // On Q7: it saves magician.toml, then restarts the native backend or
     // recreates the managed container.
     case LifecycleCommand::kRestartWithNewConfig:
+    // Stops, removes and recreates the managed container (C1, 2 Dec 20:50:
+    // never silently).
+    case LifecycleCommand::kRecreateLoopback:
     // On Q7: it deletes user data and installed tools.
     case LifecycleCommand::kUninstall:
     // It writes the runtime .env, provider keys included.

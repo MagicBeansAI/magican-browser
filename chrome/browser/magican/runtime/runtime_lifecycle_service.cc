@@ -287,6 +287,7 @@ Reply RunNativeCommand(LifecycleCommand command, const base::FilePath& home) {
     case LifecycleCommand::kActivateOnboarding:
     case LifecycleCommand::kCheckForUpdates:
     case LifecycleCommand::kRestartWithNewConfig:
+    case LifecycleCommand::kRecreateLoopback:
     case LifecycleCommand::kUninstall:
     case LifecycleCommand::kGetEnvironmentSnapshot:
     case LifecycleCommand::kSaveEnvironmentValue:
@@ -333,6 +334,16 @@ Reply RunContainerCommand(LifecycleCommand command,
       SystemPortOps ports;
       return FromContainer(RestartContainer(cli, config, ports));
     }
+    case LifecycleCommand::kRecreateLoopback:
+      // "Recreate on this Mac only (loopback)" (C1, 2 Dec 20:50), only on
+      // the user's click. restart_with_new_config's recreate with
+      // magician.toml as it is: the whole create staged, the env-file
+      // written and checked, before the old container is stopped and
+      // removed; then the port pre-flight and `run`, whose `-p` puts both
+      // ports on 127.0.0.1 (ContainerPublishes). Keyed failures are fixed
+      // texts, and a held port reports `port-conflict` as a start does.
+      return FromContainerStart(
+          RecreateManagedContainer(cli, program, config, home));
     case LifecycleCommand::kGetStatus:
     case LifecycleCommand::kCheckPorts:
     case LifecycleCommand::kFreePorts:
@@ -573,6 +584,12 @@ Reply RunCommand(LifecycleCommand command, PortConflicts to_free) {
   if (command == LifecycleCommand::kActivateOnboarding) {
     return RunActivationRestart(facts);
   }
+  if (command == LifecycleCommand::kRecreateLoopback &&
+      facts.placement() != Placement::kContainer) {
+    // Only the managed container is recreated: get_status reports none
+    // exposed for another placement.
+    return Reply(base::unexpected(kNoRuntime));
+  }
   switch (facts.placement()) {
     case Placement::kNative:
       return RunNativeCommand(command, facts.home);
@@ -747,6 +764,7 @@ void RuntimeLifecycleService::Run(
     case LifecycleCommand::kRestartContainer:
     case LifecycleCommand::kFreePorts:
     case LifecycleCommand::kActivateOnboarding:
+    case LifecycleCommand::kRecreateLoopback:
       break;
   }
   if (busy_) {

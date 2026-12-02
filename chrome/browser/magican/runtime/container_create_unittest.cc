@@ -545,6 +545,37 @@ TEST(MagicanContainerCreate, RecreateStopsRemovesWaitsAndCreates) {
   EXPECT_TRUE(base::IsDirectoryEmpty(host.run_dir.GetPath()));
 }
 
+// C1, 2 Dec 20:50: recreate_loopback is this recreate with magician.toml as
+// it is. A container Tauri published on every interface comes back with
+// both ports on 127.0.0.1 only, staged before the old one is touched.
+TEST(MagicanContainerCreate, RecreateLoopbackRepublishesBothPortsOnLoopback) {
+  FakeCreateHost host;
+  RecordingPorts ports({});
+  ScriptedCli cli(ContainerTool::kDocker, {Exited(0, "running|img|x"),
+                                           Exited(0), Exited(0), Exited(0)});
+  cli.watched_dir = host.run_dir.GetPath();
+  const ContainerStartResult recreate = RecreateContainer(
+      cli, host, ports, RuntimeConfig(), DefaultCreate(), BothKeys());
+  EXPECT_TRUE(recreate.result.has_value());
+  ASSERT_EQ(cli.calls().size(), 4u);
+  EXPECT_EQ(cli.calls()[1], (Args{"stop", "magician"}));
+  EXPECT_EQ(cli.calls()[2], (Args{"rm", "magician"}));
+  const Args& run = cli.calls()[3];
+  ASSERT_EQ(run.front(), "run");
+  std::vector<std::string> published;
+  for (size_t i = 0; i + 1 < run.size(); ++i) {
+    if (run[i] == "-p") {
+      published.push_back(run[i + 1]);
+    }
+  }
+  EXPECT_EQ(published, (std::vector<std::string>{"127.0.0.1:3002:3002",
+                                                 "127.0.0.1:3003:3003"}));
+  EXPECT_EQ(cli.watched_dir_held_something,
+            (std::vector<bool>{true, true, true, true}));
+  EXPECT_TRUE(ports.loopback_probed.empty());
+  EXPECT_TRUE(ports.freed.empty());
+}
+
 TEST(MagicanContainerCreate, RecreateTouchesNothingWhenTheKeyringFails) {
   FakeCreateHost host;
   host.keyring = base::unexpected(std::string("custody refused"));

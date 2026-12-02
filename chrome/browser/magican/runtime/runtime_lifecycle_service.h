@@ -44,7 +44,8 @@ class RegistryDigestFetch;
 // The browser's port of Tauri's get_status, start/stop/restart_container
 // (native and container placements), check_ports, free_ports, the restart
 // half of activate_onboarding, check_for_updates' digest check, uninstall
-// and the local env editor's snapshot and save. UI thread.
+// and the local env editor's snapshot and save, plus setup's
+// recreate_loopback (C1, 2 Dec 20:50), a mutation through Run. UI thread.
 //
 // Commands that change state run on one sequence, one at a time: another
 // answers kBusyText. Each also holds the per-user runtime-lifecycle lease

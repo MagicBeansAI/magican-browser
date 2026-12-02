@@ -4,8 +4,10 @@
 
 #include "chrome/browser/magican/runtime/lifecycle_commands.h"
 
+#include <algorithm>
 #include <array>
 #include <string_view>
+#include <utility>
 
 #include "base/time/time.h"
 #include "base/values.h"
@@ -62,6 +64,8 @@ TEST(MagicanLifecycleCommands, NamesAreTauriInvokeNames) {
             LifecycleCommand::kCheckForUpdates);
   EXPECT_EQ(LifecycleCommandFromName("restart_with_new_config"),
             LifecycleCommand::kRestartWithNewConfig);
+  EXPECT_EQ(LifecycleCommandFromName("recreate_loopback"),
+            LifecycleCommand::kRecreateLoopback);
   EXPECT_EQ(LifecycleCommandFromName("uninstall"),
             LifecycleCommand::kUninstall);
   EXPECT_EQ(LifecycleCommandFromName("get_environment_snapshot"),
@@ -93,6 +97,7 @@ TEST(MagicanLifecycleCommands, StateChangingCommandsNeedAClick) {
   EXPECT_TRUE(NeedsUserActivation(LifecycleCommand::kActivateOnboarding));
   EXPECT_FALSE(NeedsUserActivation(LifecycleCommand::kCheckForUpdates));
   EXPECT_TRUE(NeedsUserActivation(LifecycleCommand::kRestartWithNewConfig));
+  EXPECT_TRUE(NeedsUserActivation(LifecycleCommand::kRecreateLoopback));
   EXPECT_TRUE(NeedsUserActivation(LifecycleCommand::kUninstall));
   EXPECT_FALSE(NeedsUserActivation(LifecycleCommand::kGetEnvironmentSnapshot));
   EXPECT_TRUE(NeedsUserActivation(LifecycleCommand::kSaveEnvironmentValue));
@@ -239,6 +244,96 @@ TEST(MagicanLifecycleCommands, RestartWithNewConfigTakesTheConfigAndAClick) {
   EXPECT_EQ(activation.consumed, 2);
 }
 
+// C1, 2 Dec 20:50: "Recreate on this Mac only (loopback)" is a mutation on
+// the setup page, next to restart_with_new_config. It takes no arguments,
+// and only a valid invoke spends a click; without one it is refused.
+TEST(MagicanLifecycleCommands, RecreateLoopbackTakesNothingButAClick) {
+  Activation activation{.granted = false};
+  const base::Value config(base::DictValue().Set("config", base::DictValue()));
+  EXPECT_EQ(Decide("recreate_loopback", &config, activation),
+            base::unexpected(InvokeRefusal::kBadArguments));
+  const base::Value list(base::ListValue().Append(1));
+  EXPECT_EQ(Decide("recreate_loopback", &list, activation),
+            base::unexpected(InvokeRefusal::kBadArguments));
+  EXPECT_EQ(activation.consumed, 0);
+  EXPECT_EQ(Decide("recreate_loopback", nullptr, activation),
+            base::unexpected(InvokeRefusal::kNeedsUserActivation));
+  EXPECT_EQ(activation.consumed, 1);
+  activation.granted = true;
+  EXPECT_EQ(Decide("recreate_loopback", nullptr, activation),
+            LifecycleCommand::kRecreateLoopback);
+  const base::Value empty(base::DictValue{});
+  EXPECT_EQ(Decide("recreate_loopback", &empty, activation),
+            LifecycleCommand::kRecreateLoopback);
+  EXPECT_EQ(activation.consumed, 3);
+  // Not on a page whose list leaves it out.
+  constexpr std::array<LifecycleCommand, 1> kStatusOnly = {
+      LifecycleCommand::kGetStatus};
+  EXPECT_EQ(Decide("recreate_loopback", nullptr, activation, kStatusOnly),
+            base::unexpected(InvokeRefusal::kNotAvailable));
+  EXPECT_EQ(activation.consumed, 3);
+}
+
+// Every command by its invoke name, once each.
+constexpr auto kEveryCommand =
+    std::to_array<std::pair<std::string_view, LifecycleCommand>>({
+        {"get_status", LifecycleCommand::kGetStatus},
+        {"start_container", LifecycleCommand::kStartContainer},
+        {"stop_container", LifecycleCommand::kStopContainer},
+        {"restart_container", LifecycleCommand::kRestartContainer},
+        {"check_ports", LifecycleCommand::kCheckPorts},
+        {"free_ports", LifecycleCommand::kFreePorts},
+        {"get_setup_options", LifecycleCommand::kGetSetupOptions},
+        {"apply_setup_selection", LifecycleCommand::kApplySetupSelection},
+        {"approve_setup", LifecycleCommand::kApproveSetup},
+        {"finish_setup", LifecycleCommand::kFinishSetup},
+        {"activate_onboarding", LifecycleCommand::kActivateOnboarding},
+        {"check_for_updates", LifecycleCommand::kCheckForUpdates},
+        {"restart_with_new_config", LifecycleCommand::kRestartWithNewConfig},
+        {"recreate_loopback", LifecycleCommand::kRecreateLoopback},
+        {"uninstall", LifecycleCommand::kUninstall},
+        {"get_environment_snapshot", LifecycleCommand::kGetEnvironmentSnapshot},
+        {"save_environment_value", LifecycleCommand::kSaveEnvironmentValue},
+    });
+
+// The setup page's allowlist holds all 17 commands, each once, and each
+// name maps to its command.
+TEST(MagicanLifecycleCommands, TheSetupPageAllowsEveryCommandOnce) {
+  static_assert(kSetupPageCommands.size() == 17);
+  static_assert(kEveryCommand.size() == kSetupPageCommands.size());
+  for (const auto& [name, command] : kEveryCommand) {
+    EXPECT_EQ(LifecycleCommandFromName(name), command) << name;
+    EXPECT_EQ(std::ranges::count(kSetupPageCommands, command), 1) << name;
+  }
+}
+
+// Every command goes through DecideInvoke's switches (arguments, click):
+// with a click and no arguments it is admitted, or refused only for its
+// arguments, never as unknown. The state-changing ones spend the click.
+TEST(MagicanLifecycleCommands, EveryCommandIsDecided) {
+  for (const auto& [name, command] : kEveryCommand) {
+    Activation activation;
+    const base::expected<LifecycleCommand, InvokeRefusal> decided =
+        Decide(name, nullptr, activation);
+    if (decided.has_value()) {
+      EXPECT_EQ(*decided, command) << name;
+      EXPECT_EQ(activation.consumed, NeedsUserActivation(command) ? 1 : 0)
+          << name;
+    } else {
+      EXPECT_EQ(decided.error(), InvokeRefusal::kBadArguments) << name;
+      EXPECT_EQ(activation.consumed, 0) << name;
+    }
+  }
+  // Admitted without arguments: exactly those that take none.
+  Activation activation;
+  for (std::string_view name :
+       {"get_status", "start_container", "stop_container", "restart_container",
+        "check_ports", "get_setup_options", "activate_onboarding",
+        "check_for_updates", "recreate_loopback", "get_environment_snapshot"}) {
+    EXPECT_TRUE(Decide(name, nullptr, activation).has_value()) << name;
+  }
+}
+
 // Counts clicks: `clicks` are available, each consumption spends one.
 struct Clicks {
   int clicks = 0;
@@ -328,7 +423,7 @@ TEST_F(MagicanStartContinuationTest, TheWindowStartsAtTheAnswer) {
 
 TEST_F(MagicanStartContinuationTest, ADifferentCommandClearsTheGrant) {
   for (const char* other : {"stop_container", "restart_container", "uninstall",
-                            "save_environment_value"}) {
+                            "save_environment_value", "recreate_loopback"}) {
     FreePortsWithAClick();
     clicks_.clicks = 0;
     EXPECT_NE(Invoke(other), LifecycleCommand::kStartContainer) << other;

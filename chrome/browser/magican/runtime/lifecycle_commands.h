@@ -21,7 +21,10 @@ namespace magican::runtime {
 // (commands.rs:192,293,298,303,1143,1502,1545,1569,1623,1634;
 // setup.rs:242,272,311; onboarding/bootstrap.rs:264; env_file.rs:58,78).
 // env_file.rs:64's reveal_environment_value is not ported: it answers a
-// value whole, provider keys included (env_file.h).
+// value whole, provider keys included (env_file.h). recreate_loopback is
+// the browser's own (C1, 2 Dec 20:50): "Recreate on this Mac only
+// (loopback)", setup's explicit replacement of a managed container
+// published on every interface.
 enum class LifecycleCommand {
   kGetStatus,
   kStartContainer,
@@ -36,6 +39,7 @@ enum class LifecycleCommand {
   kActivateOnboarding,
   kCheckForUpdates,
   kRestartWithNewConfig,
+  kRecreateLoopback,
   kUninstall,
   kGetEnvironmentSnapshot,
   kSaveEnvironmentValue,
@@ -49,7 +53,8 @@ std::optional<LifecycleCommand> LifecycleCommandFromName(std::string_view name);
 // 2 Dec 05:30, on X1 r1 I4). Of the ported commands free_ports,
 // approve_setup, apply_setup_selection, which saves the placement or starts
 // the install plan, start/stop/restart_container, activate_onboarding,
-// restart_with_new_config, uninstall and save_environment_value are gated.
+// restart_with_new_config, recreate_loopback, uninstall and
+// save_environment_value are gated.
 // The runtime-lifecycle owner marker (D2, D3) is checked separately, by the
 // service, for every command that changes state.
 bool NeedsUserActivation(LifecycleCommand command);
@@ -102,8 +107,10 @@ class StartContinuation {
 // hosts; that page and its allowlist do not exist on this branch yet, so
 // they are here for now and should move to This Mac's list when it lands
 // (P2-02 slices 5 and 6). open_remote_enrollment_page and enroll_edge_client
-// stay Tauri's with Edge enrollment.
-inline constexpr std::array<LifecycleCommand, 16> kSetupPageCommands = {
+// stay Tauri's with Edge enrollment. recreate_loopback sits next to
+// restart_with_new_config (C1, 2 Dec 20:50); the page offers it only for
+// a container get_status reports exposed_on_network.
+inline constexpr std::array<LifecycleCommand, 17> kSetupPageCommands = {
     LifecycleCommand::kGetStatus,
     LifecycleCommand::kStartContainer,
     LifecycleCommand::kStopContainer,
@@ -117,6 +124,7 @@ inline constexpr std::array<LifecycleCommand, 16> kSetupPageCommands = {
     LifecycleCommand::kActivateOnboarding,
     LifecycleCommand::kCheckForUpdates,
     LifecycleCommand::kRestartWithNewConfig,
+    LifecycleCommand::kRecreateLoopback,
     LifecycleCommand::kUninstall,
     LifecycleCommand::kGetEnvironmentSnapshot,
     LifecycleCommand::kSaveEnvironmentValue,
@@ -137,8 +145,8 @@ std::string_view InvokeRefusalText(InvokeRefusal refusal);
 // their screens' arguments (setup_plan.h), restart_with_new_config
 // {"config": {...}} (desktop_config.h), uninstall {"mode": "..."}
 // (uninstall_plan.h) and save_environment_value {"request": {...}}
-// (env_file.h); every other command takes none,
-// so only absent, null and an empty dictionary pass.
+// (env_file.h); every other command, recreate_loopback included, takes
+// none, so only absent, null and an empty dictionary pass.
 // `consume_activation` runs only for an allowed gated command with valid
 // arguments, so one click cannot be spent on a refused command.
 // `continuation` sees every invoke (StartContinuation::Take); a
