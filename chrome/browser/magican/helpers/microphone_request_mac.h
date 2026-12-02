@@ -5,13 +5,13 @@
 #ifndef CHROME_BROWSER_MAGICAN_HELPERS_MICROPHONE_REQUEST_MAC_H_
 #define CHROME_BROWSER_MAGICAN_HELPERS_MICROPHONE_REQUEST_MAC_H_
 
-namespace magican::helpers {
+#include "chrome/browser/magican/os/permission_request.h"
 
-using MicrophoneRequestReply = void (^)(bool granted);
+namespace magican::helpers {
 
 // Use only after the signed voice handler admits the request and its lease.
 // AVFoundation calls the reply off the AppKit UI path.
-void RequestMicrophoneAccess(MicrophoneRequestReply reply);
+os::PermissionRequest& HelperPermissionRequests();
 
 }  // namespace magican::helpers
 

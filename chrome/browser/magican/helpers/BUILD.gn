@@ -34,6 +34,7 @@ if (magican_helper_voice_dir != "") {
       "microphone_request_mac.h",
       "microphone_request_mac.mm",
     ]
+    public_deps = [ "//chrome/browser/magican/os:permission_request" ]
     frameworks = [ "AVFoundation.framework" ]
   }
 
@@ -131,6 +132,7 @@ mac_app_bundle("helper_app") {
   deps = [
     ":ipc",
     "//chrome/browser/magican/host:route_process",
+    "//chrome/browser/magican/os",
     "//url",
   ]
   frameworks = [

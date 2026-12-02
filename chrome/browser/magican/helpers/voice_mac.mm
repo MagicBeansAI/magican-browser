@@ -21,6 +21,7 @@
 #include "base/files/file_path.h"
 #include "base/files/file_util.h"
 #include "base/files/scoped_temp_dir.h"
+#include "base/functional/bind.h"
 #include "base/json/json_reader.h"
 #include "base/json/json_writer.h"
 #include "base/logging.h"
@@ -294,7 +295,7 @@ void VoiceSessionMac::RemoveNoteFile() {
 
 bool VoiceSessionMac::BeginRecording(std::string_view note) {
   if (recording_ || note_file_.IsValid() || (speech_ && !speech_->Finished()) ||
-      ReadMicrophoneGrant() != MicrophoneGrant::kGranted) {
+      !HasMicrophoneGrant()) {
     return false;
   }
   if (!recording_dir_.IsValid() && !recording_dir_.CreateUniqueTempDir()) {
@@ -406,20 +407,27 @@ Message VoiceSessionMac::Handle(const Message& request) {
   if (name == "voice.mic.status" && params.size() == 1 &&
       (*duty_ != Duty::kPlayback)) {
     return Result(
-        request, base::DictValue().Set(
-                     "microphone", MicrophoneGrantWord(ReadMicrophoneGrant())));
+        request,
+        base::DictValue().Set(
+            "microphone",
+            PermissionWord(HelperPermissions()
+                               .Read(os::PermissionKind::kMicrophone)
+                               .value_or(os::PermissionGrant::kUnknown))));
   }
   if (name == "voice.mic.authorize" && params.size() == 1 &&
       (*duty_ != Duty::kPlayback)) {
     const auto report = emit_;
     const auto request_lease = lease_;
-    RequestMicrophoneAccess(^(bool granted) {
-      report.Run({Message::Kind::kEvent, 0, "voice.permission",
-                  base::DictValue()
-                      .Set("lease", request_lease)
-                      .Set("target", "microphone")
-                      .Set("status", granted ? "granted" : "missing")});
-    });
+    HelperPermissionRequests().Request(
+        os::PermissionKind::kMicrophone,
+        base::BindOnce(^(os::OsResult<os::PermissionGrant> status) {
+          report.Run({Message::Kind::kEvent, 0, "voice.permission",
+                      base::DictValue()
+                          .Set("lease", request_lease)
+                          .Set("target", "microphone")
+                          .Set("status", PermissionWord(status.value_or(
+                                             os::PermissionGrant::kMissing)))});
+        }));
     return Result(request);
   }
   if (*duty_ == Duty::kSpeech && params.size() == 1) {
@@ -497,7 +505,7 @@ Message VoiceSessionMac::Handle(const Message& request) {
       return Error(request, "invalid_voice_gesture");
     }
     if (*gesture == "hold_start") {
-      if (ReadMicrophoneGrant() != MicrophoneGrant::kGranted) {
+      if (!HasMicrophoneGrant()) {
         return Error(request, "microphone_not_granted");
       }
       command.Set("method", "engage");
@@ -513,7 +521,7 @@ Message VoiceSessionMac::Handle(const Message& request) {
     if (!phrase || phrase->empty() || phrase->size() > 128) {
       return Error(request, "invalid_wake_phrase");
     }
-    if (ReadMicrophoneGrant() != MicrophoneGrant::kGranted) {
+    if (!HasMicrophoneGrant()) {
       return Error(request, "microphone_not_granted");
     }
     NSURL* model = [NSBundle.mainBundle.resourceURL
@@ -528,7 +536,7 @@ Message VoiceSessionMac::Handle(const Message& request) {
   } else if (name == "voice.ptt.engage" && params.size() == 2 &&
              *duty_ == Duty::kPtt) {
     auto half_duplex = params.FindBool("half_duplex");
-    if (!half_duplex || ReadMicrophoneGrant() != MicrophoneGrant::kGranted) {
+    if (!half_duplex || !HasMicrophoneGrant()) {
       return Error(request, "microphone_not_granted");
     }
     command.Set("method", "engage");

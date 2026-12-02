@@ -24,6 +24,7 @@
 #include "base/apple/foundation_util.h"
 #include "base/check.h"
 #include "base/containers/span.h"
+#include "base/functional/bind.h"
 #include "base/json/json_reader.h"
 #include "base/json/json_writer.h"
 #include "base/memory/ref_counted.h"
@@ -395,7 +396,7 @@ bool PublishNotchSummary(NSString* command, NSDictionary* args);
                    : @"Helper screen capture is unavailable.");
     return;
   }
-  const auto pid = FrontmostCapturableProcess();
+  const auto pid = HelperCapture().FrontmostWindowOwner();
   if (!pid) {
     reply(nil, @"No capturable window was frontmost.");
     return;
@@ -420,43 +421,48 @@ bool PublishNotchSummary(NSString* command, NSDictionary* args);
         if (!surface || surface->_captureId != id) {
           return;
         }
-        CaptureFrontWindow(*pid, ^(std::optional<WindowCapture> result) {
-          auto frame = base::MakeRefCounted<
-              base::RefCountedData<std::optional<WindowCapture>>>(
-              std::move(result));
-          dispatch_async(dispatch_get_main_queue(), ^{
-            MagicanDesktopSurface* target = weakSelf;
-            if (!target || target->_captureId != id) {
-              return;
-            }
-            if (!frame->data) {
-              [target finishCapture:base::DictValue().Set("capture_id", id)];
-              return;
-            }
-            auto& capture = *frame->data;
-            if (captureSession.length) {
-              capture.metadata.Set("session_id",
-                                   base::SysNSStringToUTF8(captureSession));
-            }
-            const auto& encoded = capture.base64;
-            for (size_t offset = 0; offset < encoded.size();
-                 offset += kCaptureChunkBytes) {
-              auto part = encoded.substr(offset, kCaptureChunkBytes);
-              auto payload =
-                  base::DictValue()
-                      .Set("capture_id", id)
-                      .Set("lease", base::SysNSStringToUTF8(target.lease))
-                      .Set("offset", static_cast<int>(offset))
-                      .Set("done", offset + part.size() == encoded.size())
-                      .Set("base64", std::move(part));
-              if (offset == 0) {
-                payload.Set("metadata", std::move(capture.metadata));
-              }
-              target->_emitEvent.Run({Message::Kind::kEvent, 0,
-                                      "hud.capture.chunk", std::move(payload)});
-            }
-          });
-        });
+        HelperCapture().CaptureFrontWindow(
+            *pid,
+            base::BindOnce(^(
+                magican::os::OsResult<magican::os::WindowCapture> result) {
+              auto frame = base::MakeRefCounted<base::RefCountedData<
+                  magican::os::OsResult<magican::os::WindowCapture>>>(
+                  std::move(result));
+              dispatch_async(dispatch_get_main_queue(), ^{
+                MagicanDesktopSurface* target = weakSelf;
+                if (!target || target->_captureId != id) {
+                  return;
+                }
+                if (!frame->data) {
+                  [target
+                      finishCapture:base::DictValue().Set("capture_id", id)];
+                  return;
+                }
+                auto& capture = *frame->data;
+                if (captureSession.length) {
+                  capture.metadata.Set("session_id",
+                                       base::SysNSStringToUTF8(captureSession));
+                }
+                const auto& encoded = capture.base64;
+                for (size_t offset = 0; offset < encoded.size();
+                     offset += kCaptureChunkBytes) {
+                  auto part = encoded.substr(offset, kCaptureChunkBytes);
+                  auto payload =
+                      base::DictValue()
+                          .Set("capture_id", id)
+                          .Set("lease", base::SysNSStringToUTF8(target.lease))
+                          .Set("offset", static_cast<int>(offset))
+                          .Set("done", offset + part.size() == encoded.size())
+                          .Set("base64", std::move(part));
+                  if (offset == 0) {
+                    payload.Set("metadata", std::move(capture.metadata));
+                  }
+                  target->_emitEvent.Run({Message::Kind::kEvent, 0,
+                                          "hud.capture.chunk",
+                                          std::move(payload)});
+                }
+              });
+            }));
       });
   dispatch_after(dispatch_time(DISPATCH_TIME_NOW, 35 * NSEC_PER_SEC),
                  dispatch_get_main_queue(), ^{

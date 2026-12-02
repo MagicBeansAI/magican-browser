@@ -16,6 +16,8 @@
 #include "base/apple/foundation_util.h"
 #include "base/apple/scoped_cftyperef.h"
 #include "base/base64.h"
+#include "base/memory/ref_counted.h"
+#include "base/no_destructor.h"
 #include "base/strings/sys_string_conversions.h"
 #include "chrome/browser/magican/helpers/desktop_duties.h"
 #include "chrome/browser/magican/helpers/permission_preflight_mac.h"
@@ -23,7 +25,7 @@
 namespace magican::helpers {
 namespace {
 
-CGWindowID FrontWindow(pid_t pid) {
+CGWindowID FrontWindow(base::ProcessId pid) {
   base::apple::ScopedCFTypeRef<CFArrayRef> windows(CGWindowListCopyWindowInfo(
       kCGWindowListOptionOnScreenOnly | kCGWindowListExcludeDesktopElements,
       kCGNullWindowID));
@@ -39,7 +41,8 @@ CGWindowID FrontWindow(pid_t pid) {
 }
 
 API_AVAILABLE(macos(12.3))
-std::optional<WindowCapture> EncodeWindow(SCWindow* window, CGImageRef image) {
+std::optional<os::WindowCapture> EncodeWindow(SCWindow* window,
+                                              CGImageRef image) {
   if (!image) {
     return std::nullopt;
   }
@@ -96,22 +99,44 @@ std::optional<WindowCapture> EncodeWindow(SCWindow* window, CGImageRef image) {
         base::SysNSStringToUTF8([window.title
             substringToIndex:std::min<NSUInteger>(window.title.length, 200)]));
   }
-  return WindowCapture{std::move(metadata),
-                       base::Base64Encode(base::apple::NSDataToSpan(bytes))};
+  return os::WindowCapture{
+      std::move(metadata),
+      base::Base64Encode(base::apple::NSDataToSpan(bytes))};
 }
 
-}  // namespace
+class HelperWindowCapture final : public os::Capture {
+ public:
+  os::OsAvailability Availability() const override {
+    return os::OsAvailability::kSupported;
+  }
 
-std::optional<pid_t> FrontmostCapturableProcess() {
-  const pid_t pid =
+  os::OsResult<base::ProcessId> FrontmostWindowOwner() const override;
+  void CaptureFrontWindow(base::ProcessId pid,
+                          WindowReply reply) const override;
+};
+
+os::OsResult<base::ProcessId> HelperWindowCapture::FrontmostWindowOwner()
+    const {
+  const base::ProcessId pid =
       NSWorkspace.sharedWorkspace.frontmostApplication.processIdentifier;
   if (pid <= 0 || pid == NSProcessInfo.processInfo.processIdentifier) {
-    return std::nullopt;
+    return base::unexpected(os::OsFailure{os::OsError::kUnavailable, {}});
   }
   return pid;
 }
 
-void CaptureFrontWindow(pid_t pid, WindowCaptureReply reply) {
+void HelperWindowCapture::CaptureFrontWindow(base::ProcessId pid,
+                                             WindowReply reply) const {
+  const auto completion =
+      base::MakeRefCounted<base::RefCountedData<WindowReply>>(std::move(reply));
+  auto finish = ^(std::optional<os::WindowCapture> result) {
+    if (result) {
+      std::move(completion->data).Run(std::move(*result));
+    } else {
+      std::move(completion->data)
+          .Run(base::unexpected(os::OsFailure{os::OsError::kUnavailable, {}}));
+    }
+  };
   if (@available(macOS 14.0, *)) {
     const CGWindowID id = pid > 0 && HasScreenRecordingGrant()
                               ? FrontWindow(pid)
@@ -145,7 +170,7 @@ void CaptureFrontWindow(pid_t pid, WindowCaptureReply reply) {
                                                         frame.size.height +
                                                         frame.origin.x +
                                                         frame.origin.y)) {
-                                       reply(std::nullopt);
+                                       finish(std::nullopt);
                                        return;
                                      }
 
@@ -174,16 +199,23 @@ void CaptureFrontWindow(pid_t pid, WindowCaptureReply reply) {
                                               completionHandler:^(
                                                   CGImageRef image,
                                                   NSError* failure) {
-                                                reply(failure
-                                                          ? std::nullopt
-                                                          : EncodeWindow(
-                                                                target, image));
+                                                finish(failure ? std::nullopt
+                                                               : EncodeWindow(
+                                                                     target,
+                                                                     image));
                                               }];
                                    }];
       return;
     }
   }
-  reply(std::nullopt);
+  finish(std::nullopt);
+}
+
+}  // namespace
+
+const os::Capture& HelperCapture() {
+  static const base::NoDestructor<HelperWindowCapture> capture;
+  return *capture;
 }
 
 }  // namespace magican::helpers

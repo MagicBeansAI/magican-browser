@@ -8,45 +8,94 @@
 #import <ApplicationServices/ApplicationServices.h>
 #include <CoreGraphics/CoreGraphics.h>
 
+#include "base/no_destructor.h"
 #include "base/notreached.h"
 
 namespace magican::helpers {
+namespace {
 
-MicrophoneGrant ReadMicrophoneGrant() {
+using os::OsAvailability;
+using os::PermissionGrant;
+using os::PermissionKind;
+
+PermissionGrant ReadMicrophoneGrant() {
   switch ([AVCaptureDevice authorizationStatusForMediaType:AVMediaTypeAudio]) {
     case AVAuthorizationStatusAuthorized:
-      return MicrophoneGrant::kGranted;
+      return PermissionGrant::kGranted;
     case AVAuthorizationStatusNotDetermined:
-      return MicrophoneGrant::kUnknown;
+      return PermissionGrant::kUnknown;
     case AVAuthorizationStatusRestricted:
     case AVAuthorizationStatusDenied:
-      return MicrophoneGrant::kMissing;
+      return PermissionGrant::kMissing;
   }
-  return MicrophoneGrant::kUnknown;
+  return PermissionGrant::kUnknown;
+}
+
+class HelperPermissionStatus final : public os::PermissionStatus {
+ public:
+  OsAvailability Availability() const override {
+    return OsAvailability::kSupported;
+  }
+
+  os::OsResult<PermissionGrant> Read(PermissionKind kind) const override {
+    switch (kind) {
+      case PermissionKind::kMicrophone:
+        return ReadMicrophoneGrant();
+      case PermissionKind::kAccessibility:
+        return AXIsProcessTrusted() ? PermissionGrant::kGranted
+                                    : PermissionGrant::kMissing;
+      case PermissionKind::kScreenRecording:
+        return CGPreflightScreenCaptureAccess() ? PermissionGrant::kGranted
+                                                : PermissionGrant::kMissing;
+      default:
+        return PermissionStatus::Read(kind);
+    }
+  }
+};
+
+}  // namespace
+
+const os::PermissionStatus& HelperPermissions() {
+  static const base::NoDestructor<HelperPermissionStatus> permissions;
+  return *permissions;
+}
+
+bool HasMicrophoneGrant() {
+  return HelperPermissions()
+             .Read(PermissionKind::kMicrophone)
+             .value_or(PermissionGrant::kUnknown) == PermissionGrant::kGranted;
 }
 
 bool HasScreenRecordingGrant() {
-  return CGPreflightScreenCaptureAccess();
+  return HelperPermissions()
+             .Read(PermissionKind::kScreenRecording)
+             .value_or(PermissionGrant::kUnknown) == PermissionGrant::kGranted;
 }
 
-const char* MicrophoneGrantWord(MicrophoneGrant grant) {
+const char* PermissionWord(PermissionGrant grant) {
   switch (grant) {
-    case MicrophoneGrant::kGranted:
+    case PermissionGrant::kGranted:
       return "granted";
-    case MicrophoneGrant::kUnknown:
+    case PermissionGrant::kUnknown:
       return "unknown";
-    case MicrophoneGrant::kMissing:
+    case PermissionGrant::kMissing:
       return "missing";
   }
   NOTREACHED();
 }
 
 base::DictValue ReadNativePermissionStatus() {
+  const auto& permissions = HelperPermissions();
   return base::DictValue()
-      .Set("microphone", MicrophoneGrantWord(ReadMicrophoneGrant()))
-      .Set("accessibility", AXIsProcessTrusted() ? "granted" : "missing")
+      .Set("microphone",
+           PermissionWord(permissions.Read(PermissionKind::kMicrophone)
+                              .value_or(PermissionGrant::kUnknown)))
+      .Set("accessibility",
+           PermissionWord(permissions.Read(PermissionKind::kAccessibility)
+                              .value_or(PermissionGrant::kUnknown)))
       .Set("screen_recording",
-           HasScreenRecordingGrant() ? "granted" : "missing");
+           PermissionWord(permissions.Read(PermissionKind::kScreenRecording)
+                              .value_or(PermissionGrant::kUnknown)));
 }
 
 }  // namespace magican::helpers

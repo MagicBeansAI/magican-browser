@@ -6,16 +6,16 @@
 #define CHROME_BROWSER_MAGICAN_HELPERS_PERMISSION_PREFLIGHT_MAC_H_
 
 #include "base/values.h"
+#include "chrome/browser/magican/os/permission_status.h"
 
 namespace magican::helpers {
 
-enum class MicrophoneGrant { kGranted, kMissing, kUnknown };
-
 // Non-prompting reads in the desktop accessory. The browser has its own
 // grants. Speech recognition is read by the separate Swift child.
-MicrophoneGrant ReadMicrophoneGrant();
+const os::PermissionStatus& HelperPermissions();
+bool HasMicrophoneGrant();
 bool HasScreenRecordingGrant();
-const char* MicrophoneGrantWord(MicrophoneGrant grant);
+const char* PermissionWord(os::PermissionGrant grant);
 base::DictValue ReadNativePermissionStatus();
 
 }  // namespace magican::helpers
