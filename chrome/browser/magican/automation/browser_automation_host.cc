@@ -9,7 +9,6 @@
 #include <utility>
 
 #include "base/command_line.h"
-#include "base/feature_list.h"
 #include "base/functional/bind.h"
 #include "base/logging.h"
 #include "base/notreached.h"
@@ -43,7 +42,6 @@
 #include "chrome/browser/ui/tabs/tab_group_model.h"
 #include "chrome/browser/ui/tabs/tab_strip_model.h"
 #include "chrome/common/chrome_switches.h"
-#include "chrome/common/magican_features.h"
 #include "components/sessions/content/session_tab_helper.h"
 #include "components/tab_groups/tab_group_color.h"
 #include "components/tab_groups/tab_group_visual_data.h"
@@ -223,7 +221,7 @@ class BrowserAutomationHost::TabWatcher : public content::WebContentsObserver {
     // after TabModel installs the new contents, even if the old ones are kept.
     if (!replacement_pending_) {
       replacement_pending_ = true;
-      base::SingleThreadTaskRunner::GetCurrentDefault()->PostTask(
+      base::SingleThreadTaskRunner::GetCurrentDefault()->PostNonNestableTask(
           FROM_HERE,
           base::BindOnce(&BrowserAutomationHost::CheckTabAfterContentsDestroyed,
                          owner_->weak_factory_.GetWeakPtr(), tab_));
@@ -240,10 +238,10 @@ class BrowserAutomationHost::TabWatcher : public content::WebContentsObserver {
 
   const raw_ptr<BrowserAutomationHost> owner_;
   const TabKey tab_;
-  TabInteraction interaction_;
   bool replacement_pending_ = false;
   base::CallbackListSubscription will_discard_;
   base::CallbackListSubscription will_detach_;
+  TabInteraction interaction_;
 };
 
 // Watches a popup that window.open created before it had a tab:
@@ -306,10 +304,8 @@ BrowserAutomationHost::~BrowserAutomationHost() {
 }
 
 void BrowserAutomationHost::StartWheel() {
-  if (base::FeatureList::IsEnabled(chrome::features::kMagicanPhase3)) {
-    wheel_controller_ = std::make_unique<wheel::WheelController>(registry_);
-    wheel::SetWheelStateProvider(wheel_controller_.get());
-  }
+  wheel_controller_ = std::make_unique<wheel::WheelController>(registry_);
+  wheel::SetWheelStateProvider(wheel_controller_.get());
 }
 
 bool BrowserAutomationHost::RequestExecutionControl(
@@ -1179,10 +1175,10 @@ void BrowserAutomationHost::CheckTabAfterContentsDestroyed(TabKey tab) {
     Watch(tab, tab_interface->GetContents());
     return;
   }
+  registry_.DropTab(tab);
   if (wheel_controller_) {
     wheel_controller_->TabClosed(tab);
   }
-  registry_.DropTab(tab);
 }
 
 }  // namespace magican::automation

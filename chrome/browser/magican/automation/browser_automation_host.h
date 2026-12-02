@@ -57,7 +57,7 @@ class BrowserAutomationHost : public AutomationHost,
   BrowserAutomationHost& operator=(const BrowserAutomationHost&) = delete;
   ~BrowserAutomationHost() override;
 
-  // Called after the native automation service is listening.
+  // Called after the native automation service is listening with Phase 3 on.
   void StartWheel();
 
   // AutomationHost:
@@ -214,10 +214,10 @@ class BrowserAutomationHost : public AutomationHost,
   void CheckTabAfterContentsDestroyed(TabKey tab);
 
   LaneRegistry registry_;
-  std::unique_ptr<wheel::WheelController> wheel_controller_;
   raw_ptr<Profile> profile_ = nullptr;
   base::FilePath profile_path_;
   base::ScopedObservation<Profile, ProfileObserver> profile_observation_{this};
+  std::unique_ptr<wheel::WheelController> wheel_controller_;
   std::map<TabKey, std::unique_ptr<TabWatcher>> watchers_;
   // Popups from owned tabs not yet in a tab strip; each knows its opener.
   std::vector<std::unique_ptr<PendingPopupWatcher>> pending_popups_;
