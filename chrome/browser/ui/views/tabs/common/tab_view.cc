@@ -369,6 +369,8 @@ TabView::TabView(TabCollectionNode* collection_node)
   // Above the title, so the halo can spread over its end.
   wheel_chip_ =
       AddChildView(std::make_unique<magican::wheel::WheelChipView>());
+  // The halo pauses while this tab's window is occluded.
+  wheel_chip_->SetTab(tab);
 
   title_->SetProperty(views::kElementIdentifierKey, kVerticalTabTitleElementId);
   SetProperty(views::kElementIdentifierKey, kTabElementId);

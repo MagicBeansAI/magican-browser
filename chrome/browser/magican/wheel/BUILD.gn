@@ -29,6 +29,8 @@ source_set("presentation") {
   sources = [
     "wheel_presentation.cc",
     "wheel_presentation.h",
+    "window_occlusion_watcher.cc",
+    "window_occlusion_watcher.h",
   ]
   public_deps = [
     ":wheel",
@@ -39,6 +41,7 @@ source_set("presentation") {
     "//ui/gfx",
     "//ui/gfx/animation",
     "//ui/gfx/geometry",
+    "//components/tabs:public",
     "//ui/views",
   ]
   deps = [
@@ -47,7 +50,9 @@ source_set("presentation") {
     "//chrome/app:generated_resources",
     "//chrome/browser/magican/theme:motion",
     "//chrome/browser/performance_manager/public/user_tuning",
+    "//chrome/browser/ui/browser_window",
     "//chrome/browser/ui/color:color_headers",
+    "//content/public/browser",
     "//ui/color",
   ]
 }

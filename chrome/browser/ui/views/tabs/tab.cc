@@ -448,6 +448,8 @@ Tab::Tab(tabs::TabHandle handle, TabSlotController* controller)
   // TabInterface can be null during unit tests
   tabs::TabInterface* const tab_interface = tab_handle_.Get();
   if (tab_interface) {
+    // The wheel chip's halo pauses while this tab's window is occluded.
+    wheel_chip_->SetTab(tab_interface);
     tab_data_observer_ = std::make_unique<tabs::TabDataObserver>(tab_interface);
     // base::Unretained(this) is safe because the Tab owns the TabDataObserver
     // so it is guaranteed to outlive the data observer.

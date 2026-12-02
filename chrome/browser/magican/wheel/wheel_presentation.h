@@ -5,6 +5,7 @@
 #ifndef CHROME_BROWSER_MAGICAN_WHEEL_WHEEL_PRESENTATION_H_
 #define CHROME_BROWSER_MAGICAN_WHEEL_WHEEL_PRESENTATION_H_
 
+#include <memory>
 #include <optional>
 
 #include "base/scoped_observation.h"
@@ -26,7 +27,13 @@ namespace gfx {
 class Canvas;
 }  // namespace gfx
 
+namespace tabs {
+class TabInterface;
+}  // namespace tabs
+
 namespace magican::wheel {
+
+class WindowOcclusionWatcher;
 
 // The status sentence for tooltips, hover cards and accessible names.
 int DriverLabelId(WheelDriver driver);
@@ -71,6 +78,10 @@ class WheelChipView : public views::View,
   WheelChipView(const WheelChipView&) = delete;
   WheelChipView& operator=(const WheelChipView&) = delete;
   ~WheelChipView() override;
+
+  // The tab this chip belongs to, for its window's occlusion. Without one
+  // (unit tests), occlusion is not known and does not stop the halo.
+  void SetTab(tabs::TabInterface* tab);
 
   // Updates the driver. A change between two drivers starts the hand-off.
   void SetDriver(std::optional<WheelDriver> driver);
@@ -120,8 +131,9 @@ class WheelChipView : public views::View,
   // The width layout reserves: both chips' during a hand-off.
   int ReservedChipWidth() const;
 
-  // Whether a halo frame could be seen: the host is drawn and its window is
-  // on screen and not occluded.
+  // Whether a halo frame could be seen: the host is drawn, and its window is
+  // on screen (not hidden, minimized or on another Space) and not covered by
+  // other windows on the same Space.
   bool CanAnimateHalo() const;
 
   // The hand-off's eased progress, 1 when settled.
@@ -162,6 +174,9 @@ class WheelChipView : public views::View,
   gfx::LinearAnimation halo_{this};
   base::TimeTicks needs_you_since_;
   base::OneShotTimer halo_pause_;
+
+  // Declared after the timers: its callback calls StartHaloPulse().
+  std::unique_ptr<WindowOcclusionWatcher> occlusion_;
 
   base::ScopedObservation<views::Widget, views::WidgetObserver>
       widget_observation_{this};

@@ -14,6 +14,7 @@
 #include "base/notreached.h"
 #include "cc/paint/paint_flags.h"
 #include "chrome/browser/magican/theme/magican_motion.h"
+#include "chrome/browser/magican/wheel/window_occlusion_watcher.h"
 #include "chrome/browser/performance_manager/public/user_tuning/battery_saver_mode_manager.h"
 #include "chrome/browser/ui/color/chrome_color_id.h"
 #include "chrome/grit/generated_resources.h"
@@ -160,6 +161,16 @@ WheelChipView::WheelChipView() {
 }
 
 WheelChipView::~WheelChipView() = default;
+
+void WheelChipView::SetTab(tabs::TabInterface* tab) {
+  occlusion_.reset();
+  if (tab) {
+    // Unretained: this view owns the watcher.
+    occlusion_ = std::make_unique<WindowOcclusionWatcher>(
+        *tab, base::BindRepeating(&WheelChipView::StartHaloPulse,
+                                  base::Unretained(this)));
+  }
+}
 
 void WheelChipView::SetDriver(std::optional<WheelDriver> driver) {
   if (driver == driver_) {
@@ -360,13 +371,14 @@ int WheelChipView::ReservedChipWidth() const {
 
 bool WheelChipView::CanAnimateHalo() const {
   // Frames only for a halo someone can see: the tab is drawn and wide
-  // enough, and its window is on screen (macOS reports occlusion, another
-  // Space and minimizing through IsVisibleOnScreen()).
+  // enough; its window is on screen (IsVisibleOnScreen() covers hiding,
+  // minimizing and other Spaces); and Chromium's occlusion tracking does not
+  // report the window covered by other windows on the same Space.
   const views::Widget* widget = GetWidget();
   const views::View* host = parent();
   return widget && host && host->IsDrawn() &&
          host->width() >= kMinCompactHostWidth && widget->IsVisibleOnScreen() &&
-         !widget->IsMinimized();
+         !widget->IsMinimized() && !(occlusion_ && occlusion_->IsOccluded());
 }
 
 float WheelChipView::HandoverProgress() const {
