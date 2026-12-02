@@ -103,8 +103,9 @@ class TabManagementBrowserTest : public InProcessBrowserTest {
 
   void Request(BrowserLevelAction action,
                base::DictValue params,
-               ReplyFuture& result) {
-    params.Set("requestId", "owner-turn");
+               ReplyFuture& result,
+               std::string_view request_id = "owner-turn") {
+    params.Set("requestId", std::string(request_id));
     manager_->HandleRequest(session_.get(), PrimaryWindow()->GetProfile(),
                             action, params, result.GetCallback());
   }
@@ -456,6 +457,45 @@ IN_PROC_BROWSER_TEST_F(TabManagementBrowserTest, UndoUsesAnchorAndExactEntry) {
     return !IdForUrl(snapshot, target_url).empty();
   }));
   EXPECT_TRUE(IdForUrl(Inventory(), other_url).empty());
+}
+
+IN_PROC_BROWSER_TEST_F(TabManagementBrowserTest,
+                       ALaterTurnKeepsTheEarlierSnapshot) {
+  auto* window = PrimaryWindow();
+  const auto first_url = embedded_test_server()->GetURL("/title1.html");
+  const auto second_url = embedded_test_server()->GetURL("/title2.html");
+  auto* first = Open(window, first_url);
+  Open(window, second_url);
+  ReplyFuture listed;
+  Request(BrowserLevelAction::kListTabs, {}, listed, "turn-a");
+  auto inventory = listed.Take();
+  ASSERT_TRUE(inventory.has_value());
+  const std::string tab_id = IdForUrl(*inventory, first->GetLastCommittedURL());
+  ASSERT_FALSE(tab_id.empty());
+
+  ReplyFuture later;
+  Request(BrowserLevelAction::kListTabs, {}, later, "turn-b");
+  ASSERT_TRUE(later.Take().has_value());
+
+  auto params = Intent(*inventory, "switch-turn-a");
+  params.Set("tabId", tab_id);
+  ReplyFuture switched;
+  Request(BrowserLevelAction::kSwitchTab, std::move(params), switched, "turn-a");
+  EXPECT_EQ("ok", Status(switched.Take()));
+
+  ReplyFuture close;
+  auto close_params = Intent(*inventory, "close-turn-a");
+  close_params.Set("tabIds", base::ListValue().Append(tab_id));
+  Request(BrowserLevelAction::kCloseTabs, std::move(close_params), close,
+          "turn-a");
+  ASSERT_TRUE(Bubble());
+  ReplyFuture during_close;
+  Request(BrowserLevelAction::kListTabs, {}, during_close, "turn-c");
+  ASSERT_TRUE(during_close.Take().has_value());
+  ASSERT_NO_FATAL_FAILURE(Accept());
+  const auto reply = close.Take();
+  ASSERT_TRUE(reply.has_value());
+  EXPECT_EQ("closed", Status(reply));
 }
 
 }  // namespace magican::tabs_ui

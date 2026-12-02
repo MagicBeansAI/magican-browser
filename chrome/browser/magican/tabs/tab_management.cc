@@ -673,12 +673,12 @@ void TabManagement::HandleRequest(AutomationSession* session,
   if (action == BrowserLevelAction::kListTabs) {
     auto snapshot = base::MakeRefCounted<Snapshot>(*profile, *request_id);
     auto result = snapshot->Inventory();
-    snapshots_.insert_or_assign(session, std::move(snapshot));
+    RememberSnapshot(session, std::move(snapshot));
     std::move(reply).Run(std::move(result));
     return;
   }
   const std::string* snapshot_id = params.FindString("snapshotId");
-  auto it = snapshots_.find(session);
+  auto it = snapshots_.find(SnapshotKey{session, *request_id});
   if (it == snapshots_.end() || !snapshot_id ||
       it->second->profile.get() != profile || it->second->id != *snapshot_id ||
       it->second->request_id != *request_id ||
@@ -852,6 +852,7 @@ void TabManagement::StartClose(AutomationSession* session,
   }
 
   close_session_ = session;
+  close_request_id_ = snapshot->request_id;
   pending_close_ = std::make_unique<TabManagementClose>(
       std::move(rows), std::move(excluded),
       base::BindRepeating(
@@ -876,8 +877,8 @@ void TabManagement::StartClose(AutomationSession* session,
             if (!management) {
               return false;
             }
-            auto it =
-                management->snapshots_.find(management->close_session_.get());
+            auto it = management->snapshots_.find(TabManagement::SnapshotKey{
+                management->close_session_.get(), snapshot->request_id});
             if (it == management->snapshots_.end() || it->second != snapshot ||
                 base::TimeTicks::Now() >= snapshot->expires ||
                 !snapshot->FindUndoWindow(anchor, selection,
@@ -899,13 +900,64 @@ void TabManagement::OnCloseFinished(AutomationHost::ControlReply reply,
                                     base::DictValue result) {
   pending_close_.reset();
   close_session_ = nullptr;
+  close_request_id_.clear();
   std::move(reply).Run(std::move(result));
 }
 
+void TabManagement::RememberSnapshot(AutomationSession* session,
+                                     scoped_refptr<Snapshot> snapshot) {
+  const auto now = base::TimeTicks::Now();
+  for (auto it = snapshots_.begin(); it != snapshots_.end();) {
+    if (it->second->expires <= now) {
+      it = snapshots_.erase(it);
+    } else {
+      ++it;
+    }
+  }
+  const std::string request_id = snapshot->request_id;
+  snapshots_.insert_or_assign(SnapshotKey{session, request_id},
+                              std::move(snapshot));
+  // Drop the oldest turn on this connection once the cap is hit. The snapshot
+  // just stored, and a close that is still confirming, stay.
+  constexpr size_t kMaxSnapshotsPerSession = 8;
+  while (true) {
+    size_t count = 0;
+    std::optional<SnapshotKey> oldest;
+    base::TimeTicks oldest_expires = base::TimeTicks::Max();
+    for (const auto& [key, stored] : snapshots_) {
+      if (key.session != session) {
+        continue;
+      }
+      ++count;
+      const bool just_stored = key.request_id == request_id;
+      const bool confirming =
+          close_session_ == session && key.request_id == close_request_id_;
+      if (just_stored || confirming) {
+        continue;
+      }
+      if (!oldest || stored->expires < oldest_expires) {
+        oldest = key;
+        oldest_expires = stored->expires;
+      }
+    }
+    if (count <= kMaxSnapshotsPerSession || !oldest) {
+      return;
+    }
+    snapshots_.erase(*oldest);
+  }
+}
+
 void TabManagement::ForgetSession(AutomationSession* session) {
-  snapshots_.erase(session);
+  for (auto it = snapshots_.begin(); it != snapshots_.end();) {
+    if (it->first.session == session) {
+      it = snapshots_.erase(it);
+    } else {
+      ++it;
+    }
+  }
   if (close_session_ == session) {
     close_session_ = nullptr;
+    close_request_id_.clear();
     pending_close_->CancelIfUnconfirmed();
   }
 }

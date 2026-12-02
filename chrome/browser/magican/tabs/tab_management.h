@@ -5,6 +5,7 @@
 #ifndef CHROME_BROWSER_MAGICAN_TABS_TAB_MANAGEMENT_H_
 #define CHROME_BROWSER_MAGICAN_TABS_TAB_MANAGEMENT_H_
 
+#include <functional>
 #include <map>
 #include <memory>
 #include <set>
@@ -56,10 +57,32 @@ class TabManagement {
                   automation::AutomationHost::ControlReply reply);
   void OnCloseFinished(automation::AutomationHost::ControlReply reply,
                        base::DictValue result);
+  // One snapshot per chat turn on this connection. A later turn's list does
+  // not replace an earlier turn's snapshot.
+  void RememberSnapshot(automation::AutomationSession* session,
+                        scoped_refptr<Snapshot> snapshot);
 
-  std::map<automation::AutomationSession*, scoped_refptr<Snapshot>> snapshots_;
+  struct SnapshotKey {
+    automation::AutomationSession* session = nullptr;
+    std::string request_id;
+  };
+  struct SnapshotKeyLess {
+    bool operator()(const SnapshotKey& left, const SnapshotKey& right) const {
+      const auto less = std::less<automation::AutomationSession*>{};
+      if (less(left.session, right.session)) {
+        return true;
+      }
+      if (less(right.session, left.session)) {
+        return false;
+      }
+      return left.request_id < right.request_id;
+    }
+  };
+
+  std::map<SnapshotKey, scoped_refptr<Snapshot>, SnapshotKeyLess> snapshots_;
   std::set<std::string> consumed_intents_;
   raw_ptr<automation::AutomationSession> close_session_ = nullptr;
+  std::string close_request_id_;
   std::unique_ptr<TabManagementClose> pending_close_;
   base::WeakPtrFactory<TabManagement> weak_factory_{this};
 };
