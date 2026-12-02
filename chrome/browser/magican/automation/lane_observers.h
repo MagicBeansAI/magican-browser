@@ -21,6 +21,7 @@
 #include "base/values.h"
 #include "ui/gfx/geometry/point_f.h"
 #include "ui/gfx/geometry/rect_f.h"
+#include "chrome/browser/magican/automation/tab_key.h"
 
 // In-process seams other Phase 1 features consume without editing the
 // automation session: the overlay (X2), trace capture (X1) and the task
@@ -31,7 +32,6 @@ namespace magican::automation {
 
 // A tab, as the raw value of its tabs::TabHandle. Ownership is keyed on the
 // tab, never on a DevTools targetId (spec §2.3).
-using TabKey = int32_t;
 
 // A native run's state as Magician pushes it (Magican.setLaneStatus,
 // contract v1 §4.5). The sets are the extension's normalised ones

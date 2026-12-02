@@ -8,6 +8,10 @@
 # Browser-independent pieces: framing, method and URL policy, lane
 # ownership, the protocol session. No //chrome/browser
 # deps, so unit tests build without a browser.
+source_set("tab_key") {
+  sources = [ "tab_key.h" ]
+}
+
 source_set("core") {
   sources = [
     "automation_session.cc",
@@ -38,6 +42,7 @@ source_set("core") {
     "world_guard.h",
   ]
   public_deps = [
+    ":tab_key",
     "//base",
     "//ui/gfx/geometry",
   ]
