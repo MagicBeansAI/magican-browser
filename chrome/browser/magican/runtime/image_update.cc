@@ -155,7 +155,14 @@ std::string LocalDigestFor(const std::vector<std::string>& local_digests,
       }
     }
   }
-  return local_digests.empty() ? std::string() : local_digests.front();
+  // The first well-formed one, so a malformed first entry cannot hide an
+  // update a later one shows (self r2 n7).
+  for (const std::string& local : local_digests) {
+    if (IsSha256Digest(local)) {
+      return local;
+    }
+  }
+  return std::string();
 }
 
 std::optional<std::string> ExtractDigest(const base::Value& value) {

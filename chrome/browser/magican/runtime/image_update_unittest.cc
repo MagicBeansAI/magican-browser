@@ -173,6 +173,18 @@ TEST(MagicanImageUpdate, EveryRepoDigestOfTheRepositoryCounts) {
   EXPECT_TRUE(NoUpdate(LocalDigestFor({}, Digest('3')), Digest('3')));
 }
 
+// Self r2 n7: with no match, the fallback is the first well-formed digest,
+// so a malformed first entry cannot turn an update into "unknown".
+TEST(MagicanImageUpdate, TheFallbackLocalDigestIsWellFormed) {
+  const Digests local = {"sha256:short", Digest('1')};
+  EXPECT_EQ(LocalDigestFor(local, Digest('3')), Digest('1'));
+  EXPECT_FALSE(NoUpdate(LocalDigestFor(local, Digest('3')), Digest('3')));
+  EXPECT_EQ(LocalDigestFor(local, Digest('1')), Digest('1'));
+  EXPECT_EQ(LocalDigestFor({"sha256:short", "md5:abc"}, Digest('3')), "");
+  EXPECT_TRUE(
+      NoUpdate(LocalDigestFor({"sha256:short"}, Digest('3')), Digest('3')));
+}
+
 // Self r1 I2: Docker compares the RepoDigests entry with the registry's
 // digest for the tag, which RegistryDigestFetch asks for with the
 // manifest-list Accept list, so both sides are the same kind of digest.

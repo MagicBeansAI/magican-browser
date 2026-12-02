@@ -54,8 +54,8 @@ std::vector<std::string> DockerLocalDigests(std::string_view out,
 // The local digest to compare with `remote_digest`: `remote_digest` itself
 // when any of `local_digests` is it, so the image is current when the
 // registry's digest is any one it was pulled under; else the first of
-// `local_digests`; else "". An update is reported only when none matches
-// (slice 4 self r2 m1).
+// `local_digests` that IsSha256Digest accepts (self r2 n7); else "". An
+// update is reported only when none matches (slice 4 self r2 m1).
 std::string LocalDigestFor(const std::vector<std::string>& local_digests,
                            std::string_view remote_digest);
 
