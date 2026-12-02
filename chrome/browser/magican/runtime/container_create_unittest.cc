@@ -784,8 +784,8 @@ TEST(MagicanContainerCreate, RecreateReadsNoKeysForAPortItCannotCheck) {
 }
 
 // With every port checkable, the keys are read once, after the check, and
-// the recreate runs as RecreateContainer's; a failed read is refused with
-// its text and touches nothing.
+// then RecreateContainer runs, its own check again first; a failed read is
+// refused with its text and touches nothing.
 TEST(MagicanContainerCreate, RecreateReadsTheKeysAfterThePortCheck) {
   FakeCreateHost host;
   RecordingPorts ports({});
@@ -803,7 +803,7 @@ TEST(MagicanContainerCreate, RecreateReadsTheKeysAfterThePortCheck) {
   EXPECT_TRUE(recreate.result.has_value());
   EXPECT_EQ(reads, 1);
   EXPECT_EQ(probes_at_read, 1);
-  EXPECT_EQ(ports.unknown_probes, 1);
+  EXPECT_EQ(ports.unknown_probes, 2);
   ASSERT_EQ(cli.calls().size(), 4u);
   EXPECT_EQ(cli.calls()[3].front(), "run");
   ExpectNoValueOnArgv(cli);
@@ -824,6 +824,24 @@ TEST(MagicanContainerCreate, RecreateReadsTheKeysAfterThePortCheck) {
   EXPECT_EQ(unread_ports.probes, 0);
   EXPECT_EQ(unread_host.env_file_writes, 0);
   EXPECT_EQ(unread_host.keyring_calls, 0);
+
+  // A port that cannot be checked by the time the keys are read is still
+  // refused before the stage.
+  FakeCreateHost late_host;
+  RecordingPorts late_ports({});
+  ScriptedCli late_cli(ContainerTool::kDocker, {});
+  recreate = RecreateContainerReadingKeys(
+      late_cli, late_host, late_ports, RuntimeConfig(), DefaultCreate(),
+      [&late_ports] {
+        late_ports.unknown_at_once = 3002;
+        return base::expected<ContainerApiKeys, std::string>(BothKeys());
+      });
+  EXPECT_EQ(recreate.result,
+            base::unexpected(std::string("Can't check port 3002")));
+  EXPECT_EQ(late_ports.unknown_probes, 2);
+  EXPECT_TRUE(late_cli.calls().empty());
+  EXPECT_EQ(late_host.env_file_writes, 0);
+  EXPECT_EQ(late_host.keyring_calls, 0);
 }
 
 // The check before the rm finds nothing it cannot check, but the

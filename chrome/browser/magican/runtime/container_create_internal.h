@@ -69,7 +69,8 @@ ContainerStartResult RecreateContainer(ContainerCli& cli,
 // `ports.FirstUnknown` found every port checkable (X3 x3fix-eacces r1 m1):
 // a port the probe cannot check is refused with CantCheckPortError before
 // magician.toml's [api_keys] is read. A failed read is refused with its
-// text, before anything is staged or changed.
+// text, before anything is staged or changed. RecreateContainer then checks
+// the ports again before its stage.
 ContainerStartResult RecreateContainerReadingKeys(
     ContainerCli& cli,
     ContainerCreateHost& host,

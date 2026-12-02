@@ -700,27 +700,22 @@ ContainerResult RemoveContainerForReplace(ContainerCli& cli,
   return base::ok();
 }
 
-namespace {
-
-// A port the probe cannot check (C1, 3 Dec 00:05) would fail the
-// pre-flight after the rm: the first such port of `config`, refused before
-// anything is staged, stopped or removed, so the old container stays. No
-// settle: it may hold the ports.
-std::optional<uint16_t> FirstUncheckablePort(PortOps& ports,
-                                             const RuntimeConfig& config) {
-  return ports.FirstUnknown(
-      ContainerPublishes(config.magician_port, config.magicutor_port));
-}
-
-// RecreateContainer once FirstUncheckablePort found none.
-ContainerStartResult RecreateWithCheckablePorts(
-    ContainerCli& cli,
-    ContainerCreateHost& host,
-    PortOps& ports,
-    const RuntimeConfig& config,
-    const ContainerCreateConfig& create,
-    const ContainerApiKeys& keys) {
+ContainerStartResult RecreateContainer(ContainerCli& cli,
+                                       ContainerCreateHost& host,
+                                       PortOps& ports,
+                                       const RuntimeConfig& config,
+                                       const ContainerCreateConfig& create,
+                                       const ContainerApiKeys& keys) {
   ContainerStartResult recreate;
+  // A port the probe cannot check (C1, 3 Dec 00:05) would fail the
+  // pre-flight after the rm: it is refused before anything is staged,
+  // stopped or removed, so the old container stays. No settle: it may
+  // hold the ports.
+  if (const std::optional<uint16_t> unknown = ports.FirstUnknown(
+          ContainerPublishes(config.magician_port, config.magicutor_port))) {
+    recreate.result = base::unexpected(CantCheckPortError(*unknown));
+    return recreate;
+  }
   // Everything the create needs, the env-file written and checked included,
   // is ready while the old container is still intact (commands.rs:1881;
   // self r1 I2, X1 r2 I2). Tauri's keys cannot fail here; the browser's
@@ -755,23 +750,6 @@ ContainerStartResult RecreateWithCheckablePorts(
   return recreate;
 }
 
-}  // namespace
-
-ContainerStartResult RecreateContainer(ContainerCli& cli,
-                                       ContainerCreateHost& host,
-                                       PortOps& ports,
-                                       const RuntimeConfig& config,
-                                       const ContainerCreateConfig& create,
-                                       const ContainerApiKeys& keys) {
-  if (const std::optional<uint16_t> unknown =
-          FirstUncheckablePort(ports, config)) {
-    ContainerStartResult refused;
-    refused.result = base::unexpected(CantCheckPortError(*unknown));
-    return refused;
-  }
-  return RecreateWithCheckablePorts(cli, host, ports, config, create, keys);
-}
-
 ContainerStartResult RecreateContainerReadingKeys(
     ContainerCli& cli,
     ContainerCreateHost& host,
@@ -781,9 +759,11 @@ ContainerStartResult RecreateContainerReadingKeys(
     base::FunctionRef<base::expected<ContainerApiKeys, std::string>()>
         read_keys) {
   ContainerStartResult refused;
-  // Before the keys are read (X3 x3fix-eacces r1 m1).
-  if (const std::optional<uint16_t> unknown =
-          FirstUncheckablePort(ports, config)) {
+  // RecreateContainer's check, before the keys are read (X3 x3fix-eacces
+  // r1 m1). RecreateContainer runs it again right before its stage, as
+  // always: the read takes time.
+  if (const std::optional<uint16_t> unknown = ports.FirstUnknown(
+          ContainerPublishes(config.magician_port, config.magicutor_port))) {
     refused.result = base::unexpected(CantCheckPortError(*unknown));
     return refused;
   }
@@ -792,7 +772,7 @@ ContainerStartResult RecreateContainerReadingKeys(
     refused.result = base::unexpected(std::move(keys.error()));
     return refused;
   }
-  return RecreateWithCheckablePorts(cli, host, ports, config, create, *keys);
+  return RecreateContainer(cli, host, ports, config, create, *keys);
 }
 
 base::FilePath ManagedContainerDataDir(const RuntimeConfig& config,
