@@ -5,28 +5,11 @@
 (() => {
   'use strict';
 
-  const states = {
-    running: 'Working…',
-    paused: 'Execution paused',
-    waitingForInput: 'Input needed in Magician',
-    waitingForChildren: 'Waiting for delegated work',
-    escalated: 'Agent needs help',
-    loopDetected: 'Agent stuck in a loop',
-    succeeded: 'Completed',
-    failed: 'Execution failed',
-    cancelled: 'Cancelled',
-  };
-  const actionLabels = {
-    pointer: 'Using the pointer',
-    move: 'Moving',
-    click: 'Clicking',
-    drag: 'Dragging',
-    scroll: 'Scrolling',
-    type: 'Typing',
-    key: 'Pressing a key',
-    navigate: 'Navigating',
-    screenshot: 'Taking a screenshot',
-  };
+  // Localized status text in the design's voice (actor, state, why), from
+  // generated_resources.grd. AutomationOverlayAgent::EnsureScript hands it
+  // over through setStrings() right after this script runs; until then
+  // update() shows nothing.
+  let strings = {states: {}, actions: {}, stepFailed: ''};
   const terminalStates = new Set(['succeeded', 'failed', 'cancelled']);
 
   const style = new CSSStyleSheet();
@@ -148,8 +131,16 @@
     state = undefined;
   }
 
+  function setStrings(next) {
+    strings = {
+      states: {...next?.states},
+      actions: {...next?.actions},
+      stepFailed: String(next?.stepFailed ?? ''),
+    };
+  }
+
   function update(nextState, showEffects) {
-    const label = states[nextState];
+    const label = strings.states[nextState];
     if (!document.documentElement || !label) {
       return;
     }
@@ -173,8 +164,8 @@
     if (!view?.host.isConnected || state !== 'running' || !effectsEnabled) {
       return;
     }
-    const label = phase === 'failed' ? 'Browser action failed' :
-        actionLabels[action];
+    const label =
+        phase === 'failed' ? strings.stepFailed : strings.actions[action];
     if (label && view.status.textContent !== label) {
       view.status.textContent = label;
     }
@@ -198,5 +189,6 @@
   }
 
   window.addEventListener('pagehide', clear);
-  globalThis.magicanAutomationOverlay = Object.freeze({update, effect, clear});
+  globalThis.magicanAutomationOverlay =
+      Object.freeze({setStrings, update, effect, clear});
 })();
