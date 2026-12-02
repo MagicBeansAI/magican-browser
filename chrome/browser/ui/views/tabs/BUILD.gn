@@ -265,6 +265,7 @@ source_set("tab_impl") {
     "//chrome/browser/dictation",
     "//chrome/browser/glic",
     "//chrome/browser/glic/browser_ui:glow",
+    "//chrome/browser/magican/wheel:presentation",
     "//chrome/browser/themes",
     "//chrome/browser/ui:browser_element_identifiers",
     "//chrome/browser/ui:layout_constants",

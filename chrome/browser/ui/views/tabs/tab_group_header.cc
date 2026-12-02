@@ -212,7 +212,9 @@ TabGroupHeader::TabGroupHeader(TabSlotController& tab_slot_controller,
   if (tab_group) {
     tab_group_data_observer_ =
         std::make_unique<tabs::TabGroupDataObserver>(tab_group);
-    SetHoverCardDataFrom(tab_group_data_observer_->tab_group_data());
+    const auto& data = tab_group_data_observer_->tab_group_data();
+    wheel_needs_you_ = data.wheel_needs_you;
+    SetHoverCardDataFrom(data);
     tab_group_data_observer_subscription_ =
         tab_group_data_observer_->RegisterTabGroupDataChangedCallback(
             base::BindRepeating(&TabGroupHeader::OnTabGroupDataChanged,
@@ -628,9 +630,10 @@ bool TabGroupHeader::ShouldShowAttentionIndicator() const {
     return false;
   }
 
-  return is_collapsed_ && tab_group->GetTabGroupFeatures()
-                              ->attention_indicator()
-                              ->GetHasAttention();
+  return is_collapsed_ && (wheel_needs_you_ || (SupportsDataSharing() &&
+                                                tab_group->GetTabGroupFeatures()
+                                                    ->attention_indicator()
+                                                    ->GetHasAttention()));
 }
 
 std::u16string_view TabGroupHeader::GetTitleTextForTesting() const {
@@ -724,12 +727,6 @@ void TabGroupHeader::UpdateSyncIconView() {
 }
 
 void TabGroupHeader::UpdateAttentionIndicatorView() {
-  const bool supports_attention_indicator = SupportsDataSharing();
-  if (!supports_attention_indicator) {
-    attention_indicator_->SetVisible(false);
-    return;
-  }
-
   const bool should_show_attention_indicator = ShouldShowAttentionIndicator();
   attention_indicator_->SetVisible(should_show_attention_indicator);
   if (should_show_attention_indicator) {
@@ -807,7 +804,10 @@ void TabGroupHeader::CreateHeaderWithoutTitle() {
     }
   } else {
     sync_icon_->SetBounds(0, 0, 0, 0);
-    attention_indicator_->SetBounds(0, 0, 0, 0);
+    gfx::Rect dot = title_chip_->GetLocalBounds();
+    dot.ClampToCenteredSize(
+        gfx::Size(group_style_->GetAttentionIndicatorWidth(), chip_height));
+    attention_indicator_->SetBoundsRect(dot);
   }
 }
 
@@ -822,10 +822,9 @@ void TabGroupHeader::CreateHeaderWithTitle() {
       should_show_header_icon_ ? group_style_->GetSyncIconWidth() : 0;
   const int padding_between_label_sync_icon =
       should_show_header_icon_ ? kSyncIconPaddingFromLabel : 0;
-  // Only show attention indicator if header icon will show and
-  // attention indicator is enabled.
   const bool should_show_attention_indicator =
-      should_show_header_icon_ && ShouldShowAttentionIndicator();
+      ShouldShowAttentionIndicator() &&
+      (wheel_needs_you_ || should_show_header_icon_);
   const int attention_indicator_width =
       should_show_attention_indicator
           ? group_style_->GetAttentionIndicatorWidth() +
@@ -881,25 +880,26 @@ void TabGroupHeader::CreateHeaderWithTitle() {
     // If the title and its insets are narrower than the minimum width of the
     // chip, divide the whitespace remainder between the start and end of the
     // chip so the title appears centered.
-    const int text_offset = std::max(
-        0, (title_chip_width - text_width - title_chip_insets.width()) / 2);
+    const int text_offset =
+        std::max(0, (title_chip_width - text_width - title_chip_insets.width() -
+                     attention_indicator_width - attention_indicator_padding) /
+                        2);
     title_->SetBounds(title_chip_insets.left() + text_offset +
                           GetTitleVisualCenteringOffset(group_title_),
                       title_chip_vertical_inset, text_width, chip_height);
-    attention_indicator_->SetBounds(0, 0, 0, 0);
   } else {
     sync_icon_->SetBounds(start_of_sync_icon, title_chip_vertical_inset,
                           sync_icon_width, chip_height);
     title_->SetBounds(
         sync_icon_->bounds().right() + padding_between_label_sync_icon,
         title_chip_vertical_inset, text_width, chip_height);
-    if (should_show_attention_indicator) {
-      attention_indicator_->SetBounds(
-          title_->bounds().right() + kSyncIconPaddingFromLabel,
-          title_chip_vertical_inset, attention_indicator_width, chip_height);
-    } else {
-      attention_indicator_->SetBounds(0, 0, 0, 0);
-    }
+  }
+  if (should_show_attention_indicator) {
+    attention_indicator_->SetBounds(
+        title_->bounds().right() + kSyncIconPaddingFromLabel,
+        title_chip_vertical_inset, attention_indicator_width, chip_height);
+  } else {
+    attention_indicator_->SetBounds(0, 0, 0, 0);
   }
 }
 
@@ -915,6 +915,12 @@ void TabGroupHeader::OnTabGroupDataChanged() {
   const tabs::TabGroupData& tab_group_data =
       tab_group_data_observer_->tab_group_data();
   SetHoverCardDataFrom(tab_group_data);
+  if (wheel_needs_you_ != tab_group_data.wheel_needs_you) {
+    wheel_needs_you_ = tab_group_data.wheel_needs_you;
+    VisualsChanged();
+    PreferredSizeChanged();
+    return;
+  }
   UpdateAttentionIndicatorView();
   UpdateAccessibleName();
 }

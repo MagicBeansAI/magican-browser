@@ -105,6 +105,7 @@ source_set("impl") {
     "//chrome/browser/glic",
     "//chrome/browser/glic/browser_ui:glow",
     "//chrome/browser/glic/browser_ui:glow_controller",
+    "//chrome/browser/magican/wheel:presentation",
     "//chrome/browser/tab_group_sync:factories",
     "//chrome/browser/themes",
     "//chrome/browser/ui:browser_command_controller",

@@ -54,6 +54,9 @@ TabData TabData::FromTabInterface(tabs::TabInterface* tab_interface) {
   tab_data.is_tab_discarded = tab_ui_helper->IsDiscarded();
   tab_data.last_committed_url = tab_ui_helper->GetLastCommittedURL();
   tab_data.alert_state = tab_alert_controller->GetAlertToShow();
+  tab_data.wheel_driver =
+      magican::wheel::ReadWheelState(tab_interface->GetHandle().raw_value())
+          .driver;
   tab_data.pinned = tab_interface->IsPinned();
   tab_data.blocked = tab_interface->IsBlocked();
 
@@ -98,7 +101,8 @@ bool TabData::operator==(const TabData& other) const {
          network_state == other.network_state &&
          is_tab_discarded == other.is_tab_discarded &&
          last_committed_url == other.last_committed_url &&
-         alert_state == other.alert_state && pinned == other.pinned &&
+         alert_state == other.alert_state &&
+         wheel_driver == other.wheel_driver && pinned == other.pinned &&
          blocked == other.blocked && thumbnail == other.thumbnail &&
          tab_resource_usage == other.tab_resource_usage;
 }
@@ -134,6 +138,13 @@ TabDataObserver::TabDataObserver(TabInterface* tab_interface)
           base::BindRepeating(&TabDataObserver::OnResourceUsageChanged,
                               base::Unretained(this)));
 
+  if (magican::wheel::IsWheelUiEnabled()) {
+    wheel_observation_ =
+        std::make_unique<magican::wheel::WheelStateObservation>(
+            tab_interface->GetHandle().raw_value(),
+            base::BindRepeating(&TabDataObserver::OnWheelChanged,
+                                base::Unretained(this)));
+  }
   // Initialize the tab data.
   OnTabUIChange();
 }
@@ -153,7 +164,8 @@ void TabDataObserver::OnTabUIChange() {
   TabData updated_tab_data = TabData::FromTabInterface(tab_interface_);
   if (tab_data_ != updated_tab_data) {
     const TabChangeType change_type =
-        tab_data_.needs_attention != updated_tab_data.needs_attention
+        tab_data_.needs_attention != updated_tab_data.needs_attention &&
+                tab_data_.wheel_driver == updated_tab_data.wheel_driver
             ? TabChangeType::kAttentionOnly
             : TabChangeType::kAll;
     tab_data_ = updated_tab_data;
@@ -164,6 +176,13 @@ void TabDataObserver::OnTabUIChange() {
 void TabDataObserver::OnAlertsChanged(std::optional<TabAlert> alert_to_show) {
   if (tab_data_.alert_state != alert_to_show) {
     tab_data_.alert_state = alert_to_show;
+    NotifyTabDataChanged(TabChangeType::kAll);
+  }
+}
+
+void TabDataObserver::OnWheelChanged(magican::wheel::WheelSnapshot snapshot) {
+  if (tab_data_.wheel_driver != snapshot.driver) {
+    tab_data_.wheel_driver = snapshot.driver;
     NotifyTabDataChanged(TabChangeType::kAll);
   }
 }
@@ -209,6 +228,7 @@ void TabDataObserver::OnTabDetached(tabs::TabInterface* tab_interface,
     blocked_state_change_subscription_ = base::CallbackListSubscription();
     tab_detached_subscription_ = base::CallbackListSubscription();
     tab_resource_usage_subscription_ = base::CallbackListSubscription();
+    wheel_observation_.reset();
     tab_interface_ = nullptr;
   }
 }

@@ -5,12 +5,14 @@
 #ifndef CHROME_BROWSER_UI_TABS_TAB_DATA_H_
 #define CHROME_BROWSER_UI_TABS_TAB_DATA_H_
 
+#include <memory>
 #include <string>
 
 #include "base/byte_size.h"
 #include "base/callback_list.h"
 #include "base/memory/scoped_refptr.h"
 #include "base/observer_list.h"
+#include "chrome/browser/magican/wheel/wheel_state.h"
 #include "chrome/browser/ui/tabs/contents_observing_tab_feature.h"
 #include "chrome/browser/ui/tabs/tab_change_type.h"
 #include "components/tabs/public/tab_alert.h"
@@ -64,6 +66,7 @@ struct TabData {
 
   // Alert properties:
   std::optional<TabAlert> alert_state;
+  std::optional<magican::wheel::WheelDriver> wheel_driver;
 
   // TabInterface properties:
   bool pinned = false;
@@ -91,6 +94,7 @@ class TabDataObserver {
   void NotifyTabDataChanged(TabChangeType change_type);
   void OnTabUIChange();
   void OnAlertsChanged(std::optional<TabAlert> alert_to_show);
+  void OnWheelChanged(magican::wheel::WheelSnapshot snapshot);
   void OnPinnedStateChanged(tabs::TabInterface* tab_interface,
                             bool new_pinned_state);
   void OnBlockedStateChanged(tabs::TabInterface* tab_interface,
@@ -114,6 +118,7 @@ class TabDataObserver {
   base::CallbackListSubscription tab_resource_usage_subscription_;
   base::RepeatingCallbackList<void(TabChangeType, const TabData&)>
       tab_data_changed_callback_list_;
+  std::unique_ptr<magican::wheel::WheelStateObservation> wheel_observation_;
 };
 
 }  // namespace tabs
