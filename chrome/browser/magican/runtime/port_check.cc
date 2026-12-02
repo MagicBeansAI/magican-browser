@@ -10,6 +10,7 @@
 #include <fcntl.h>
 #include <netinet/in.h>
 #include <sys/socket.h>
+#include <sys/stat.h>
 #include <unistd.h>
 
 #include <algorithm>
@@ -23,6 +24,7 @@
 #include "base/files/file_path.h"
 #include "base/files/file_util.h"
 #include "base/files/scoped_file.h"
+#include "base/posix/eintr_wrapper.h"
 #include "base/process/process_handle.h"
 #include "base/strings/strcat.h"
 #include "base/strings/string_number_conversions.h"
@@ -33,6 +35,7 @@
 #include "base/threading/platform_thread.h"
 #include "base/threading/scoped_blocking_call.h"
 #include "base/time/time.h"
+#include "chrome/browser/magican/runtime/runtime_paths.h"
 #include "chrome/browser/magican/runtime/tool_runner.h"
 
 namespace magican::runtime {
@@ -45,7 +48,6 @@ constexpr base::TimeDelta kReleaseWait = base::Milliseconds(500);
 // Holders described per port. A port with more is left with none
 // described, so it stays unverified (IdentifyPortHolders).
 constexpr size_t kMaxHoldersPerPort = 16;
-constexpr size_t kMaxInfoPlistBytes = 1024 * 1024;
 
 // Host port forwarders of the container runtimes, by executable name
 // (IsRuntimeForwarder).
@@ -107,6 +109,37 @@ std::optional<std::string> InfoPlistName(std::string_view contents) {
     }
   }
   return std::nullopt;
+}
+
+// The bytes of <bundle>/Contents/Info.plist (AppNameForExecutable): lstat
+// must find a regular file of at most kMaxInfoPlistBytes, and the file
+// opened without following a link or waiting for a FIFO's writer must
+// still be that file. None otherwise.
+std::optional<std::string> ReadInfoPlist(const base::FilePath& bundle) {
+  const base::FilePath path = bundle.Append("Contents").Append("Info.plist");
+  struct stat checked = {};
+  if (lstat(path.value().c_str(), &checked) != 0 || !S_ISREG(checked.st_mode) ||
+      checked.st_size < 0 ||
+      static_cast<uint64_t>(checked.st_size) > kMaxInfoPlistBytes) {
+    return std::nullopt;
+  }
+  const base::ScopedFD fd(HANDLE_EINTR(open(
+      path.value().c_str(), O_RDONLY | O_NOFOLLOW | O_NONBLOCK | O_CLOEXEC)));
+  if (!fd.is_valid()) {
+    return std::nullopt;
+  }
+  struct stat opened = {};
+  if (fstat(fd.get(), &opened) != 0 || !S_ISREG(opened.st_mode) ||
+      opened.st_dev != checked.st_dev || opened.st_ino != checked.st_ino ||
+      opened.st_size != checked.st_size) {
+    return std::nullopt;
+  }
+  std::string contents(static_cast<size_t>(opened.st_size), '\0');
+  if (!contents.empty() &&
+      !base::ReadFromFD(fd.get(), base::span<char>(contents))) {
+    return std::nullopt;
+  }
+  return contents;
 }
 
 // identify_port_holder_unix (port_check.rs:84-118) for every pid lsof lists,
@@ -346,22 +379,39 @@ std::optional<std::string> SanitizeAppName(std::string_view name) {
   return base::UTF16ToUTF8(shown);
 }
 
+std::vector<base::FilePath> AppNameRoots(const base::FilePath& home) {
+  std::vector<base::FilePath> roots = {base::FilePath("/Applications"),
+                                       base::FilePath("/System/Applications")};
+  if (home.IsAbsolute()) {
+    roots.push_back(home.Append("Applications"));
+  }
+  return roots;
+}
+
 std::optional<std::string> AppNameForExecutable(
-    const base::FilePath& executable) {
+    const base::FilePath& executable,
+    base::span<const base::FilePath> app_roots) {
+  base::ScopedBlockingCall blocking(FROM_HERE, base::BlockingType::MAY_BLOCK);
   const base::FilePath bundle = OutermostAppBundle(executable);
-  if (bundle.empty()) {
+  if (bundle.empty() || bundle.ReferencesParent() ||
+      !std::ranges::any_of(app_roots, [&bundle](const base::FilePath& root) {
+        return root.IsAbsolute() && root.IsParent(bundle);
+      })) {
     return std::nullopt;
   }
-  std::string contents;
-  if (base::ReadFileToStringWithMaxSize(
-          bundle.Append("Contents").Append("Info.plist"), &contents,
-          kMaxInfoPlistBytes)) {
-    if (std::optional<std::string> name = InfoPlistName(contents)) {
+  if (const std::optional<std::string> contents = ReadInfoPlist(bundle)) {
+    if (std::optional<std::string> name = InfoPlistName(*contents)) {
       return name;
     }
   }
   // What Finder shows for a bundle without a name of its own.
   return SanitizeAppName(bundle.BaseName().RemoveFinalExtension().value());
+}
+
+std::optional<std::string> AppNameForExecutable(
+    const base::FilePath& executable) {
+  const std::vector<base::FilePath> roots = AppNameRoots(HomeDirectory());
+  return AppNameForExecutable(executable, roots);
 }
 
 bool MayKill(uint32_t pid, uint32_t self) {

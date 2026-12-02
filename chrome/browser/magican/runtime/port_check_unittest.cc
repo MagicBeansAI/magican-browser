@@ -7,6 +7,7 @@
 #include <arpa/inet.h>
 #include <netinet/in.h>
 #include <sys/socket.h>
+#include <sys/stat.h>
 
 #include <algorithm>
 #include <array>
@@ -403,57 +404,121 @@ TEST(MagicanPortCheck, TheAppIsTheOutermostBundle) {
   }
 }
 
+std::string InfoPlist(std::string_view dict) {
+  return base::StrCat(
+      {"<?xml version=\"1.0\" encoding=\"UTF-8\"?><plist version=\"1.0\">"
+       "<dict>",
+       dict, "</dict></plist>"});
+}
+
+void WriteFileAt(const base::FilePath& path, std::string_view text) {
+  ASSERT_TRUE(base::CreateDirectory(path.DirName()));
+  ASSERT_TRUE(base::WriteFile(path, text));
+}
+
 // The name is read in process from the outermost bundle's Info.plist:
 // CFBundleDisplayName, else CFBundleName, else the folder's name.
 TEST(MagicanPortCheck, TheAppNameComesFromTheBundlesInfoPlist) {
   base::ScopedTempDir temp;
   ASSERT_TRUE(temp.CreateUniqueTempDir());
-  const auto info_plist = [](std::string_view dict) {
-    return base::StrCat(
-        {"<?xml version=\"1.0\" encoding=\"UTF-8\"?><plist version=\"1.0\">"
-         "<dict>",
-         dict, "</dict></plist>"});
-  };
-  const auto write = [](const base::FilePath& path, std::string_view text) {
-    ASSERT_TRUE(base::CreateDirectory(path.DirName()));
-    ASSERT_TRUE(base::WriteFile(path, text));
-  };
+  const std::vector<base::FilePath> roots = {temp.GetPath()};
   // The display name wins, and an inner helper bundle's name is not used.
   const base::FilePath outer = temp.GetPath().Append("Outer.app");
-  write(outer.Append("Contents").Append("Info.plist"),
-        info_plist("<key>CFBundleName</key><string>Short</string>"
-                   "<key>CFBundleDisplayName</key><string>Outer "
-                   "App</string>"));
+  WriteFileAt(outer.Append("Contents").Append("Info.plist"),
+              InfoPlist("<key>CFBundleName</key><string>Short</string>"
+                        "<key>CFBundleDisplayName</key><string>Outer "
+                        "App</string>"));
   const base::FilePath helper =
       outer.Append("Contents").Append("Frameworks").Append("Helper.app");
-  write(helper.Append("Contents").Append("Info.plist"),
-        info_plist("<key>CFBundleName</key><string>Helper</string>"));
-  EXPECT_EQ(AppNameForExecutable(
-                helper.Append("Contents").Append("MacOS").Append("helper")),
-            "Outer App");
+  WriteFileAt(helper.Append("Contents").Append("Info.plist"),
+              InfoPlist("<key>CFBundleName</key><string>Helper</string>"));
+  EXPECT_EQ(
+      AppNameForExecutable(
+          helper.Append("Contents").Append("MacOS").Append("helper"), roots),
+      "Outer App");
   // CFBundleName when there is no display name; a name that sanitizes to
   // nothing is skipped.
   const base::FilePath named = temp.GetPath().Append("Named.app");
-  write(named.Append("Contents").Append("Info.plist"),
-        info_plist("<key>CFBundleDisplayName</key><string>/x</string>"
-                   "<key>CFBundleName</key><string>Named App</string>"));
-  EXPECT_EQ(AppNameForExecutable(
-                named.Append("Contents").Append("MacOS").Append("named")),
-            "Named App");
+  WriteFileAt(named.Append("Contents").Append("Info.plist"),
+              InfoPlist("<key>CFBundleDisplayName</key><string>/x</string>"
+                        "<key>CFBundleName</key><string>Named App</string>"));
+  EXPECT_EQ(
+      AppNameForExecutable(
+          named.Append("Contents").Append("MacOS").Append("named"), roots),
+      "Named App");
   // No Info.plist, or one that is not a property list: the folder's name.
   const base::FilePath bare = temp.GetPath().Append("Bare Tool.app");
   ASSERT_TRUE(base::CreateDirectory(bare.Append("Contents").Append("MacOS")));
   EXPECT_EQ(AppNameForExecutable(
-                bare.Append("Contents").Append("MacOS").Append("tool")),
+                bare.Append("Contents").Append("MacOS").Append("tool"), roots),
             "Bare Tool");
   const base::FilePath broken = temp.GetPath().Append("Broken.app");
-  write(broken.Append("Contents").Append("Info.plist"), "not a plist");
+  WriteFileAt(broken.Append("Contents").Append("Info.plist"), "not a plist");
   EXPECT_EQ(AppNameForExecutable(
-                broken.Append("Contents").Append("MacOS").Append("b")),
+                broken.Append("Contents").Append("MacOS").Append("b"), roots),
             "Broken");
   // Not in a bundle.
-  EXPECT_FALSE(AppNameForExecutable(temp.GetPath().Append("node")).has_value());
-  EXPECT_FALSE(AppNameForExecutable(base::FilePath()).has_value());
+  EXPECT_FALSE(
+      AppNameForExecutable(temp.GetPath().Append("node"), roots).has_value());
+  EXPECT_FALSE(AppNameForExecutable(base::FilePath(), roots).has_value());
+}
+
+// Self c1-1530 r1 m2: only apps in the application folders are named, and
+// Info.plist is read only as a regular file of bounded size, never through
+// a link, a FIFO or a device, so the lookup cannot block or prompt.
+TEST(MagicanPortCheck, AppNamesComeOnlyFromAppFolders) {
+  EXPECT_EQ(
+      AppNameRoots(base::FilePath("/Users/me")),
+      (std::vector<base::FilePath>{base::FilePath("/Applications"),
+                                   base::FilePath("/System/Applications"),
+                                   base::FilePath("/Users/me/Applications")}));
+  EXPECT_EQ(AppNameRoots(base::FilePath()).size(), 2u);
+  EXPECT_EQ(AppNameRoots(base::FilePath("me")).size(), 2u);
+
+  base::ScopedTempDir temp;
+  ASSERT_TRUE(temp.CreateUniqueTempDir());
+  const base::FilePath apps = temp.GetPath().Append("Applications");
+  const std::vector<base::FilePath> roots = {apps};
+  const std::string plist =
+      InfoPlist("<key>CFBundleName</key><string>Real Name</string>");
+  const auto exe = [](const base::FilePath& bundle) {
+    return bundle.Append("Contents").Append("MacOS").Append("x");
+  };
+
+  // A bundle outside the application folders gets no name at all, even
+  // with a readable Info.plist.
+  const base::FilePath elsewhere =
+      temp.GetPath().Append("Desktop").Append("Elsewhere.app");
+  WriteFileAt(elsewhere.Append("Contents").Append("Info.plist"), plist);
+  EXPECT_FALSE(AppNameForExecutable(exe(elsewhere), roots).has_value());
+  // Nor one reached through "..".
+  const base::FilePath dotdot =
+      apps.Append("..").Append("Desktop").Append("Elsewhere.app");
+  EXPECT_FALSE(AppNameForExecutable(exe(dotdot), roots).has_value());
+  // The same bundle in the folder is named.
+  const base::FilePath real = apps.Append("Real.app");
+  WriteFileAt(real.Append("Contents").Append("Info.plist"), plist);
+  EXPECT_EQ(AppNameForExecutable(exe(real), roots), "Real Name");
+
+  // A FIFO is never opened: no writer would ever come. The folder's name.
+  const base::FilePath fifo = apps.Append("Fifo.app");
+  ASSERT_TRUE(base::CreateDirectory(fifo.Append("Contents")));
+  ASSERT_EQ(mkfifo(fifo.Append("Contents").Append("Info.plist").value().c_str(),
+                   0600),
+            0);
+  EXPECT_EQ(AppNameForExecutable(exe(fifo), roots), "Fifo");
+  // A link is never followed, even to a good property list.
+  const base::FilePath linked = apps.Append("Linked.app");
+  ASSERT_TRUE(base::CreateDirectory(linked.Append("Contents")));
+  ASSERT_TRUE(
+      base::CreateSymbolicLink(real.Append("Contents").Append("Info.plist"),
+                               linked.Append("Contents").Append("Info.plist")));
+  EXPECT_EQ(AppNameForExecutable(exe(linked), roots), "Linked");
+  // More than kMaxInfoPlistBytes is not read, however valid.
+  const base::FilePath big = apps.Append("Big.app");
+  WriteFileAt(big.Append("Contents").Append("Info.plist"),
+              plist + std::string(kMaxInfoPlistBytes, ' '));
+  EXPECT_EQ(AppNameForExecutable(exe(big), roots), "Big");
 }
 
 // Answers in use for each port's first `busy_answers` probes (-1: always).

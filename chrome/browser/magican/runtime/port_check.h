@@ -150,12 +150,32 @@ base::FilePath OutermostAppBundle(const base::FilePath& executable);
 inline constexpr size_t kMaxAppNameLength = 64;
 std::optional<std::string> SanitizeAppName(std::string_view name);
 
-// The app name of the process whose executable is `executable`: the
-// outermost bundle's Contents/Info.plist CFBundleDisplayName, else its
-// CFBundleName, else the bundle folder's name without ".app", whichever
-// first passes SanitizeAppName. Read in process (CoreFoundation's
-// property list parser on at most 1 MiB), nothing spawned. None when the
-// executable is in no bundle. Blocking.
+// The folders whose apps may be named (self c1-1530 r1 m2):
+// /Applications, /System/Applications and <home>/Applications (not for an
+// empty or relative home). Reading a bundle anywhere else (~/Desktop,
+// ~/Documents, ~/Downloads, a removable or network volume) could raise a
+// privacy prompt or block on a dead mount, so such an app gets no name
+// ("another app").
+std::vector<base::FilePath> AppNameRoots(const base::FilePath& home);
+
+// The largest Info.plist read for a name.
+inline constexpr size_t kMaxInfoPlistBytes = 1024 * 1024;
+
+// The app name of the process whose executable is `executable`, when its
+// outermost bundle lies strictly under one of `app_roots` (the path holds
+// no ".."): that bundle's Contents/Info.plist CFBundleDisplayName, else
+// its CFBundleName, else the bundle folder's name without ".app",
+// whichever first passes SanitizeAppName. Info.plist is read only when
+// lstat finds a regular file of at most kMaxInfoPlistBytes; it is opened
+// with O_NOFOLLOW and O_NONBLOCK and must still be that file (st_dev,
+// st_ino, size) before it is read, so a link, a FIFO or a device is never
+// opened for reading. Parsed in process (CoreFoundation), nothing spawned.
+// None when the executable is in no bundle or the bundle is under no root.
+// Blocking: never on the UI thread (ScopedBlockingCall).
+std::optional<std::string> AppNameForExecutable(
+    const base::FilePath& executable,
+    base::span<const base::FilePath> app_roots);
+// Over AppNameRoots(HomeDirectory()).
 std::optional<std::string> AppNameForExecutable(
     const base::FilePath& executable);
 
