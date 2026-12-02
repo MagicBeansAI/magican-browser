@@ -5,6 +5,8 @@
 #ifndef CHROME_BROWSER_MAGICAN_RUNTIME_ENV_FILE_H_
 #define CHROME_BROWSER_MAGICAN_RUNTIME_ENV_FILE_H_
 
+#include <stddef.h>
+
 #include <map>
 #include <optional>
 #include <string>
@@ -28,6 +30,13 @@ struct RuntimeConfig;
 
 // env_file.rs:7.
 inline constexpr char kEnvFileOverrideVar[] = "MAGICIAN_DESKTOP_ENV_FILE";
+
+// The largest value a save takes, in bytes; Tauri has no limit. The longest
+// real values (a 4096-bit PEM key is about 3.3 KiB, a service account's JSON
+// about 2.4 KiB) fit many times over, and fifteen values this size still
+// fit the 1 MiB the editor reads. Without it, one save could write a file
+// that no later snapshot or save reads (self review r1 m1).
+inline constexpr size_t kMaxEnvValueBytes = 64 * 1024;
 
 // refuse_engine_owned_filesystem("read or write") (engine_roots/mod.rs:
 // 99-107), Tauri's text.
@@ -121,7 +130,8 @@ struct EnvValueEdit {
 
 // Exactly {"request": {"key": <IsValidEnvKey>, "value": <string or null>}},
 // "value" optional (Settings.svelte:1171,1190,1217). A server setup key
-// (IsServerSetupEnvKey) is refused. Anything else is nullopt.
+// (IsServerSetupEnvKey) and a value over kMaxEnvValueBytes are refused.
+// Anything else is nullopt.
 std::optional<EnvValueEdit> ParseSaveEnvironmentValueArgs(
     const base::Value* args);
 
@@ -132,7 +142,9 @@ base::expected<base::DictValue, std::string> ReadEnvSnapshot(
 
 // save_environment_value's edit (env_file.rs:77-86): read, update, write
 // atomically, then the new snapshot. An invalid or server setup key is
-// refused before the file is read. Blocking.
+// refused before the file is read, and an edit that would make the file
+// larger than the editor reads (1 MiB) is refused before it is written.
+// Blocking.
 base::expected<base::DictValue, std::string> SaveEnvValue(
     const ActiveEnvFile& file,
     const EnvValueEdit& edit);

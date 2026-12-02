@@ -339,6 +339,21 @@ TEST(MagicanEnvFile, SaveArgumentsAreTheRequest) {
   EXPECT_FALSE(ParseSaveEnvironmentValueArgs(&bare));
 }
 
+// A value of up to kMaxEnvValueBytes is taken; a longer one is refused.
+TEST(MagicanEnvFile, SaveArgumentsCapTheValue) {
+  const auto save = [](std::string value) {
+    return base::Value(base::DictValue().Set(
+        "request",
+        base::DictValue().Set("key", "FOO").Set("value", std::move(value))));
+  };
+  const base::Value largest = save(std::string(kMaxEnvValueBytes, 'a'));
+  std::optional<EnvValueEdit> edit = ParseSaveEnvironmentValueArgs(&largest);
+  ASSERT_TRUE(edit);
+  EXPECT_EQ(edit->value->size(), kMaxEnvValueBytes);
+  const base::Value over = save(std::string(kMaxEnvValueBytes + 1, 'a'));
+  EXPECT_FALSE(ParseSaveEnvironmentValueArgs(&over));
+}
+
 // A server setup key is neither set nor removed, whatever the case.
 TEST(MagicanEnvFile, SaveArgumentsRefuseServerSetupKeys) {
   for (std::string_view key :
@@ -473,6 +488,33 @@ TEST_F(MagicanEnvFileDiskTest, SaveKeepsAnExistingFilesPermissions) {
   int mode = 0;
   ASSERT_TRUE(base::GetPosixFilePermissions(file_.path, &mode));
   EXPECT_EQ(mode, 0644);
+}
+
+// A save that would make the file larger than the editor reads (1 MiB) is
+// refused and writes nothing; one that stays within it is written.
+TEST_F(MagicanEnvFileDiskTest, SaveNeverWritesAFileTooLargeToRead) {
+  constexpr size_t kMaxFileBytes = 1024 * 1024;
+  const std::string content =
+      base::StrCat({std::string(kMaxFileBytes - 10, '#'), "\n"});
+  ASSERT_TRUE(base::CreateDirectory(file_.path.DirName()));
+  ASSERT_TRUE(base::WriteFile(file_.path, content));
+  EnvValueEdit edit;
+  edit.key = "FOO";
+  edit.value = "0123456789";
+  base::expected<base::DictValue, std::string> refused =
+      SaveEnvValue(file_, edit);
+  ASSERT_FALSE(refused.has_value());
+  EXPECT_EQ(
+      refused.error(),
+      base::StrCat({"failed to replace ", file_.path.value(), ": over 1 MiB"}));
+  std::string written;
+  ASSERT_TRUE(base::ReadFileToString(file_.path, &written));
+  EXPECT_EQ(written, content);
+  // Removing a key that is not there writes the same bytes, which fit.
+  edit.value = std::nullopt;
+  EXPECT_TRUE(SaveEnvValue(file_, edit).has_value());
+  ASSERT_TRUE(base::ReadFileToString(file_.path, &written));
+  EXPECT_EQ(written, content);
 }
 
 // Editing another key keeps every server setup line byte for byte, and the

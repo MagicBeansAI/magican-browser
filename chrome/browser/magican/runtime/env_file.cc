@@ -53,7 +53,8 @@ constexpr auto kServerSetupKeyPrefixes = std::to_array<std::string_view>({
 // SaveEnvValue's answer for a key the editor does not edit.
 constexpr char kKeyNotEditableText[] = "This key cannot be edited here.";
 
-// Tauri reads the whole file; the browser stops at 1 MiB.
+// Tauri reads the whole file; the browser stops at 1 MiB, and so never
+// writes more (SaveEnvValue).
 constexpr size_t kMaxEnvFileBytes = 1024 * 1024;
 
 struct KnownEnvKey {
@@ -656,6 +657,9 @@ std::optional<EnvValueEdit> ParseSaveEnvironmentValueArgs(
   if (const base::Value* value = request->Find("value")) {
     ++fields;
     if (value->is_string()) {
+      if (value->GetString().size() > kMaxEnvValueBytes) {
+        return std::nullopt;
+      }
       edit.value = value->GetString();
     } else if (!value->is_none()) {
       return std::nullopt;
@@ -689,8 +693,14 @@ base::expected<base::DictValue, std::string> SaveEnvValue(
   }
   const std::optional<std::string_view> value =
       edit.value ? std::optional<std::string_view>(*edit.value) : std::nullopt;
-  base::expected<void, std::string> written = WriteEnvFileAtomically(
-      file.path, UpdateEnvContent(*content, edit.key, value));
+  const std::string next = UpdateEnvContent(*content, edit.key, value);
+  // A file the editor would then refuse to read is not written.
+  if (next.size() > kMaxEnvFileBytes) {
+    return base::unexpected(base::StrCat(
+        {"failed to replace ", file.path.value(), ": over 1 MiB"}));
+  }
+  base::expected<void, std::string> written =
+      WriteEnvFileAtomically(file.path, next);
   if (!written.has_value()) {
     return base::unexpected(std::move(written.error()));
   }
