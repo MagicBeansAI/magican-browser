@@ -88,6 +88,30 @@ TEST(MagicanRuntimeStatus, AnyBadFieldFallsBackToEveryDefault) {
   }
 }
 
+// P2-02 slice 4b: the managed container's --cpus and --memory.
+TEST(MagicanRuntimeStatus, ReadsTheContainerResources) {
+  const RuntimeConfig defaults = ParseRuntimeConfig("");
+  EXPECT_EQ(defaults.cpu_cores, 2.0);
+  EXPECT_EQ(defaults.memory_gb, 4u);
+  const RuntimeConfig config =
+      ParseRuntimeConfig("[container]\ncpu_cores = 1.5\nmemory_gb = 8\n");
+  EXPECT_EQ(config.cpu_cores, 1.5);
+  EXPECT_EQ(config.memory_gb, 8u);
+  // serde reads an f64 from a TOML integer too.
+  EXPECT_EQ(ParseRuntimeConfig("[container]\ncpu_cores = 3\n").cpu_cores, 3.0);
+  for (const char* toml : {
+           "[container]\ncpu_cores = \"2\"\nmemory_gb = 8\n",
+           "[container]\ncpu_cores = -1.0\nmemory_gb = 8\n",
+           "[container]\ncpu_cores = nan\nmemory_gb = 8\n",
+           "[container]\nmemory_gb = 4294967296\ncpu_cores = 1.0\n",
+           "[container]\nmemory_gb = 2.5\ncpu_cores = 1.0\n",
+       }) {
+    const RuntimeConfig bad = ParseRuntimeConfig(toml);
+    EXPECT_EQ(bad.cpu_cores, 2.0) << toml;
+    EXPECT_EQ(bad.memory_gb, 4u) << toml;
+  }
+}
+
 TEST(MagicanRuntimeStatus, LoopbackOriginsAreLocal) {
   EXPECT_FALSE(IsRemoteEngine(WithEngine("http://localhost:3002")));
   EXPECT_FALSE(IsRemoteEngine(WithEngine("http://127.0.0.1:9")));

@@ -5,6 +5,7 @@
 #include "chrome/browser/magican/runtime/runtime_status.h"
 
 #include <array>
+#include <cmath>
 #include <limits>
 #include <string_view>
 
@@ -73,6 +74,46 @@ bool ReadPort(std::string_view toml,
   return true;
 }
 
+bool ReadU32(std::string_view toml,
+             std::string_view section,
+             std::string_view key,
+             uint32_t* out) {
+  const std::optional<SettingsValue> value =
+      ReadSettingsValue(toml, section, key);
+  if (!value) {
+    return true;
+  }
+  unsigned number = 0;
+  if (value->is_string || !base::StringToUint(value->text, &number)) {
+    return false;
+  }
+  *out = number;
+  return true;
+}
+
+// serde reads an f64 from a TOML integer or float. A non-finite or negative
+// value, or TOML's inf, nan and underscores, gives every default here.
+bool ReadCpu(std::string_view toml,
+             std::string_view section,
+             std::string_view key,
+             double* out) {
+  const std::optional<SettingsValue> value =
+      ReadSettingsValue(toml, section, key);
+  if (!value) {
+    return true;
+  }
+  double number = 0;
+  if (value->is_string || value->text.empty() ||
+      !(base::IsAsciiDigit(value->text.front()) ||
+        value->text.front() == '+') ||
+      !base::StringToDouble(value->text, &number) || !std::isfinite(number) ||
+      number < 0) {
+    return false;
+  }
+  *out = number;
+  return true;
+}
+
 }  // namespace
 
 std::optional<std::string> EngineBaseUrlError(const RuntimeConfig& config) {
@@ -117,7 +158,9 @@ RuntimeConfig ParseRuntimeConfig(std::string_view toml) {
       !ReadString(toml, "general", "runtime_root", &runtime_root) ||
       !ReadString(toml, "general", "container_name", &parsed.container_name) ||
       !ReadBool(toml, "host_gateway", "enabled",
-                &parsed.host_gateway_enabled)) {
+                &parsed.host_gateway_enabled) ||
+      !ReadCpu(toml, "container", "cpu_cores", &parsed.cpu_cores) ||
+      !ReadU32(toml, "container", "memory_gb", &parsed.memory_gb)) {
     return RuntimeConfig();
   }
   // Tauri refuses a relative data folder and falls back to every default

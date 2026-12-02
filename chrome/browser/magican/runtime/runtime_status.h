@@ -38,6 +38,10 @@ struct RuntimeConfig {
   // general.runtime_root, trimmed as normalize_config does (config.rs:520-
   // 528). Empty is None.
   std::string runtime_root;
+  // container.cpu_cores and container.memory_gb (config.rs:266-274,457-462),
+  // the managed container's --cpus and --memory (container/mod.rs:136-137).
+  double cpu_cores = 2.0;
+  uint32_t memory_gb = 4;
 };
 
 // Tauri falls back to every default when the file does not load
