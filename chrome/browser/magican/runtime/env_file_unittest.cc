@@ -206,8 +206,8 @@ TEST(MagicanEnvFile, LoadingStopsAtTheFirstFailedEntry) {
   EXPECT_EQ(read.skipped, (std::set<std::string>{"B", "C", "D"}));
 
   // A NUL in a value makes the backend's set_var panic: it fails too.
-  constexpr char kNul[] = "A=1\nB=x\0y\nC=2\n";
-  read = ParseEnvFile(std::string_view(kNul, sizeof(kNul) - 1));
+  read = ParseEnvFile(
+      base::StrCat({"A=1\nB=x", std::string(1, '\0'), "y\nC=2\n"}));
   EXPECT_TRUE(read.stops);
   EXPECT_EQ(read.values, (std::map<std::string, std::string>{{"A", "1"}}));
   EXPECT_EQ(read.skipped, (std::set<std::string>{"B", "C"}));

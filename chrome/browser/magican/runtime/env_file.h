@@ -179,13 +179,14 @@ base::expected<base::DictValue, std::string> ReadEnvSnapshot(
 // value as given, the answer is kEnvSaveWontLoadText. A removal is not
 // checked: it sets nothing. The write is a compare-and-swap (X3 s6 r1 I2):
 // right before the new file is renamed over the old one, the file is read
-// again, and unless its device, inode, size, modification time and SHA-256
-// are those of the first read (or nothing is at the path both times),
-// nothing is written and the answer is kEnvFileChangedText. So an edit that
-// Magican Desktop or another browser saves in between is never lost to
-// this save. A save with an EnvValueEdit::version is refused the same way,
-// before anything is written, when the file's text at the first read is no
-// longer that version. Blocking.
+// again, and unless its device, inode, size, modification time, mode and
+// SHA-256 are those of the first read (or nothing is at the path both
+// times), nothing is written and the answer is kEnvFileChangedText. So an
+// edit that Magican Desktop or another browser saves before that second
+// read is never lost to this save; one saved after it and before the
+// rename still can be, as no lock is shared with Desktop. A save with an
+// EnvValueEdit::version is refused the same way, before anything is written,
+// when the file's text at the first read is no longer that version. Blocking.
 base::expected<base::DictValue, std::string> SaveEnvValue(
     const ActiveEnvFile& file,
     const EnvValueEdit& edit);
