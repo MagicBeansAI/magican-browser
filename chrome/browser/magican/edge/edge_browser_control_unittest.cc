@@ -515,6 +515,29 @@ TEST_F(MagicanEdgeBrowserControlTest, LiveLaneFenceSurvivesCatalogTraffic) {
   EXPECT_FALSE(live.done);
 }
 
+// X3 r3 I3: grant times are the server's. A browser clock an hour behind
+// still ends the lane one lease after the grant, as the server reckons it.
+TEST_F(MagicanEdgeBrowserControlTest, ServerClockOffsetGovernsLaneExpiry) {
+  constexpr int64_t kServerAhead = 3'600'000;
+  control_->Activate(base::Seconds(5), kServerAhead);
+  EndpointRecord* endpoint = state_.Last(InternalRole::kEdgeControl);
+  ASSERT_TRUE(endpoint);
+  endpoint->Reply("Magican.hello", base::DictValue().Set("protocol", 0));
+  ASSERT_TRUE(control_->IsReady());
+
+  Invocation invocation = MakeInvocation("command");
+  invocation.deadline_ms += kServerAhead;
+  invocation.grant_expires_at_ms += kServerAhead;
+  CallResult result;
+  auto handle = Start(invocation, result);
+  GrantAndConnect();
+  tasks_.RunUntilIdle();
+  tasks_.FastForwardBy(base::Seconds(34));
+  EXPECT_EQ(1u, control_->lane_count_for_testing());
+  tasks_.FastForwardBy(base::Seconds(2));
+  EXPECT_EQ(0u, control_->lane_count_for_testing());
+}
+
 TEST_F(MagicanEdgeBrowserControlTest, ExpiryEndsTheLaneAfterOneLease) {
   MakeReady();
   CallResult result;
@@ -1105,6 +1128,46 @@ TEST_F(MagicanEdgeBrowserTunnelTest, PendingAttachCleanupsCountAgainstTheCap) {
   EXPECT_NE(EdgeBrowserControl::kCapacity, next.error);
   EXPECT_TRUE(worker_->FindSent("Target.attachToTarget", "params.targetId",
                                 "REAL-1"));
+}
+
+// X3 r3 I2: a snapshot in flight keeps its target's alias even while a
+// concurrent browser-level call fills the lane's handle table.
+TEST_F(MagicanEdgeBrowserTunnelTest, InFlightSnapshotKeepsItsAlias) {
+  CallResult snapshot;
+  auto snapshot_handle = Start(
+      Command(base::StrCat({R"({"target":"page","target_id":")", target_,
+                            R"(","method":"DOMSnapshot.captureSnapshot",)",
+                            R"("params":{"computedStyles":[]}})"}),
+              "snapshot"),
+      snapshot);
+  tasks_.RunUntilIdle();
+  worker_->Answer("Target.attachToTarget", Result(R"({"sessionId":"S-SN"})"));
+  ASSERT_EQ(1u, worker_->Sent("DOMSnapshot.captureSnapshot").size());
+
+  // Meanwhile, on the browser key, a listing mints more handles than the
+  // table holds.
+  CallResult listed;
+  auto list_handle = Start(MakeInvocation("targets"), listed);
+  tasks_.RunUntilIdle();
+  std::string infos = R"({"targetInfos":[)";
+  for (size_t i = 0; i < HandleTable::kMaxHandles + 64; ++i) {
+    infos += base::StrCat({i ? "," : "", R"({"targetId":"REAL-X)",
+                           base::NumberToString(i), R"(","type":"page"})"});
+  }
+  infos += "]}";
+  worker_->Answer("Target.getTargets", Result(infos));
+  tasks_.RunUntilIdle();
+  ASSERT_TRUE(listed.payload);
+
+  worker_->Answer("DOMSnapshot.captureSnapshot",
+                  Result(R"({"documents":[{"frameId":0}],)"
+                         R"("strings":["REAL-1"]})"));
+  tasks_.RunUntilIdle();
+  ASSERT_TRUE(snapshot.payload);
+  EXPECT_EQ(target_, (*snapshot.payload->GetDict().FindListByDottedPath(
+                         "result.strings"))[0]
+                         .GetString());
+  EXPECT_EQ(std::string::npos, Json(*snapshot.payload).find("REAL-1"));
 }
 
 // Gap 5 readiness: the advertised descriptor keeps the legacy operations and

@@ -47,6 +47,12 @@ class HandleTable {
   // The handle already minted for `real`, without minting one.
   std::optional<std::string> KnownHandleFor(std::string_view real) const;
 
+  // An in-flight call's target (X3 r3 I2): a pinned ID is never forgotten
+  // for the cap, so its alias holds until the call's reply is shaped. Pins
+  // count; each Pin needs one Unpin. Pinning an unknown ID does nothing.
+  void Pin(std::string_view real);
+  void Unpin(std::string_view real);
+
   size_t size() const { return to_handle_.size(); }
 
  private:
@@ -54,6 +60,7 @@ class HandleTable {
   std::map<std::string, std::string, std::less<>> to_real_;
   // Real IDs, oldest first, for the cap.
   std::deque<std::string> order_;
+  std::map<std::string, int, std::less<>> pins_;
 };
 
 // The legacy `command` payload (Desktop edge_dispatch.rs BrowserCommand):

@@ -233,6 +233,10 @@ struct EdgeBrowserControl::Operation {
   base::DictValue params;
   std::optional<std::string> session;
   int attach_rpc = 0;
+  // The real target ID this call works on, pinned in the lane's handle
+  // table until the call retires, so its reply is shaped with its alias
+  // (X3 r3 I2). Empty when none.
+  std::string pinned;
 };
 
 // A retired operation whose attach is still on its way: it holds its
@@ -339,9 +343,11 @@ EdgeBrowserControl::~EdgeBrowserControl() {
   TearDownAll();
 }
 
-void EdgeBrowserControl::Activate(base::TimeDelta lease) {
+void EdgeBrowserControl::Activate(base::TimeDelta lease,
+                                  int64_t server_clock_offset_ms) {
   active_ = true;
   lease_ = lease;
+  server_clock_offset_ms_ = server_clock_offset_ms;
   if (!control_ && !control_retry_.IsRunning()) {
     OpenControl();
   }
@@ -535,7 +541,8 @@ std::unique_ptr<EdgeBrowserControl::CallHandle> EdgeBrowserControl::Start(
   pending->payload = invocation.payload.Clone();
   pending->payload_json = std::move(payload_json);
   pending->serial = SerialKey(operation, invocation.payload);
-  pending->deadline_ms = invocation.deadline_ms;
+  // On the browser's clock, as every deadline check here reads it.
+  pending->deadline_ms = invocation.deadline_ms - server_clock_offset_ms_;
   pending->idempotency_key = invocation.idempotency_key;
   pending->handle = answer;
   Enqueue(*lane, std::move(pending));
@@ -729,7 +736,9 @@ void EdgeBrowserControl::ExtendLane(Lane& lane, int64_t grant_expires_at_ms) {
   // The lane outlives its newest grant by one Edge session lease, so the
   // next call of the same execution and epoch finds its tabs. Without a new
   // grant in that time it ends.
-  const int64_t until = grant_expires_at_ms + lease_.InMilliseconds();
+  // The grant's expiry is the server's time; read on this clock.
+  const int64_t until = grant_expires_at_ms - server_clock_offset_ms_ +
+                        lease_.InMilliseconds();
   if (until <= lane.expires_at_ms) {
     return;
   }
@@ -887,6 +896,13 @@ void EdgeBrowserControl::Execute(Lane& lane, Operation& operation) {
     return;
   }
   if (!command->page) {
+    // A browser-level call naming a target (now its real ID) keeps that
+    // target's alias for its reply.
+    if (const std::string* target = command->params.FindString("targetId");
+        target && lane.handles.KnownHandleFor(*target)) {
+      operation.pinned = *target;
+      lane.handles.Pin(operation.pinned);
+    }
     const int rpc = SendOnWorker(
         lane, operation, command->method, std::move(command->params), nullptr,
         base::BindOnce(&EdgeBrowserControl::OnBrowserCommand,
@@ -904,6 +920,8 @@ void EdgeBrowserControl::Execute(Lane& lane, Operation& operation) {
     Finish(lane_id, id, UnknownTargetReply(), {});
     return;
   }
+  operation.pinned = *target;
+  lane.handles.Pin(operation.pinned);
   operation.params = std::move(command->params);
   base::DictValue attach;
   attach.Set("targetId", *target);
@@ -1062,6 +1080,10 @@ void EdgeBrowserControl::Retire(Lane& lane,
   }
   if (operation->session) {
     DetachSession(lane, *operation->session);
+  }
+  // Its reply, if any, is shaped by now.
+  if (!operation->pinned.empty()) {
+    lane.handles.Unpin(operation->pinned);
   }
   if (operation->attach_rpc) {
     // Its attach may still create a session on the target: hold the target

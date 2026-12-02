@@ -145,8 +145,11 @@ class EdgeBrowserControl {
 
   // The paired Edge session is up: open the private control endpoint (and
   // retry while automation is not serving). `lease` is the session's lease,
-  // the idle time a lane outlives its last grant.
-  void Activate(base::TimeDelta lease);
+  // the idle time a lane outlives its last grant. `server_clock_offset_ms`
+  // is the server's clock minus the browser's at admission: grant times are
+  // the server's, and are read on the browser's clock through it, so a lane
+  // ends when the server reckons it ends (X3 r3 I3).
+  void Activate(base::TimeDelta lease, int64_t server_clock_offset_ms = 0);
   // The session is gone: every lane is closed and revoked, and the control
   // endpoint closes.
   void Deactivate();
@@ -291,6 +294,7 @@ class EdgeBrowserControl {
   const base::RepeatingClosure readiness_changed_;
   bool active_ = false;
   base::TimeDelta lease_;
+  int64_t server_clock_offset_ms_ = 0;
   std::unique_ptr<EdgeRpcChannel> control_;
   bool control_ready_ = false;
   base::OneShotTimer control_retry_;

@@ -54,16 +54,19 @@ std::optional<Session> DecodeSession(const base::DictValue& body) {
   auto lease = PositiveInteger(body, "lease_duration_ms");
   auto heartbeat = PositiveInteger(body, "heartbeat_interval_ms");
   auto max_in_flight = PositiveInteger(body, "max_in_flight_calls");
+  auto server_time = PositiveInteger(body, "server_time_ms");
   if (body.size() != 7 || !id || !generation || version != kProtocolVersion ||
       !lease || *lease < kMinLeaseMs || *lease > kMaxLeaseMs || !heartbeat ||
       *heartbeat > *lease / 2 || !max_in_flight ||
-      *max_in_flight > kMaxInFlight ||
-      !PositiveInteger(body, "server_time_ms")) {
+      *max_in_flight > kMaxInFlight || !server_time) {
     return std::nullopt;
   }
-  return Session{*id, static_cast<uint64_t>(*generation),
-                 static_cast<int>(*heartbeat), static_cast<int>(*lease),
-                 static_cast<int>(*max_in_flight)};
+  return Session{*id,
+                 static_cast<uint64_t>(*generation),
+                 static_cast<int>(*heartbeat),
+                 static_cast<int>(*lease),
+                 static_cast<int>(*max_in_flight),
+                 *server_time};
 }
 
 std::optional<Invocation> DecodeInvocation(base::DictValue& body,

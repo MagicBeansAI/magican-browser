@@ -42,6 +42,9 @@ struct Session {
   int heartbeat_ms;
   int lease_ms;
   int max_in_flight;
+  // The server's clock at admission (Unix ms): Gap 5 converts the server's
+  // grant times to the browser's clock with it (X3 r3 I3).
+  int64_t server_time_ms = 0;
 };
 
 struct Invocation {

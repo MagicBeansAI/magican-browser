@@ -173,6 +173,29 @@ TEST(MagicanEdgeCdpTunnelTest, OldestHandleGoesPastTheCap) {
   EXPECT_FALSE(lane.RealFor(first));
 }
 
+// X3 r3 I2: a pinned ID is never forgotten for the cap; unpinned, it goes
+// as before.
+TEST(MagicanEdgeCdpTunnelTest, PinnedHandlesSurviveTheCap) {
+  HandleTable lane;
+  const std::string pinned = lane.HandleFor("T0");
+  lane.Pin("T0");
+  lane.Pin("T0");
+  for (size_t i = 1; i <= HandleTable::kMaxHandles + 10; ++i) {
+    lane.HandleFor("T" + base::NumberToString(i));
+  }
+  EXPECT_EQ("T0", lane.RealFor(pinned));
+  EXPECT_EQ(HandleTable::kMaxHandles, lane.size());
+  lane.Unpin("T0");
+  lane.HandleFor("U1");
+  EXPECT_EQ("T0", lane.RealFor(pinned));
+  lane.Unpin("T0");
+  lane.HandleFor("U2");
+  EXPECT_FALSE(lane.RealFor(pinned));
+  // Pinning an unknown ID does nothing.
+  lane.Pin("never-seen");
+  lane.Unpin("never-seen");
+}
+
 TEST(MagicanEdgeCdpTunnelTest, ParsesTheLegacyCommandPayload) {
   auto browser = ParseTunnelCommand(
       Json(R"({"target":"browser","method":"Target.getTargets"})"));

@@ -276,7 +276,8 @@ void EdgeService::OnMessage(std::vector<uint8_t> frame) {
             base::Unretained(this)));
     if (browser_control_) {
       // The private control endpoint opens with the paired session.
-      browser_control_->Activate(base::Milliseconds(session_->lease_ms));
+      browser_control_->Activate(base::Milliseconds(session_->lease_ms),
+                                 session_->server_time_ms - UnixMillis());
     }
   } else if (auto* invoke = std::get_if<Invocation>(&*message)) {
     OnInvoke(std::move(*invoke));

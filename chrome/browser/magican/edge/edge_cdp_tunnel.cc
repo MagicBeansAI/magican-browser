@@ -164,13 +164,20 @@ std::string HandleTable::HandleFor(std::string_view real) {
   to_handle_.emplace(std::string(real), handle);
   to_real_.emplace(handle, std::string(real));
   order_.emplace_back(real);
+  // Past the cap the oldest unpinned ID goes; pinned ones (at most one per
+  // running call) stay even if that leaves the table over by a few.
   while (order_.size() > kMaxHandles) {
-    auto oldest = to_handle_.find(order_.front());
-    if (oldest != to_handle_.end()) {
-      to_real_.erase(oldest->second);
-      to_handle_.erase(oldest);
+    auto oldest = std::ranges::find_if(order_, [this](const std::string& id) {
+      return !pins_.contains(id);
+    });
+    if (oldest == order_.end()) {
+      break;
     }
-    order_.pop_front();
+    if (auto mapped = to_handle_.find(*oldest); mapped != to_handle_.end()) {
+      to_real_.erase(mapped->second);
+      to_handle_.erase(mapped);
+    }
+    order_.erase(oldest);
   }
   return handle;
 }
@@ -181,6 +188,20 @@ std::optional<std::string> HandleTable::RealFor(std::string_view handle) const {
     return std::nullopt;
   }
   return it->second;
+}
+
+void HandleTable::Pin(std::string_view real) {
+  if (to_handle_.contains(real)) {
+    auto [it, inserted] = pins_.try_emplace(std::string(real), 0);
+    ++it->second;
+  }
+}
+
+void HandleTable::Unpin(std::string_view real) {
+  auto it = pins_.find(real);
+  if (it != pins_.end() && --it->second <= 0) {
+    pins_.erase(it);
+  }
 }
 
 std::optional<std::string> HandleTable::KnownHandleFor(
