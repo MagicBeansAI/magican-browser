@@ -19,6 +19,7 @@
 #include "base/path_service.h"
 #include "base/strings/stringprintf.h"
 #include "base/task/single_thread_task_runner.h"
+#include "base/test/scoped_command_line.h"
 #include "base/test/scoped_feature_list.h"
 #include "base/test/scoped_mock_time_message_loop_task_runner.h"
 #include "base/test/simple_test_tick_clock.h"
@@ -73,7 +74,6 @@
 #include "content/public/test/no_renderer_crashes_assertion.h"
 #include "extensions/browser/api_test_utils.h"
 #include "extensions/browser/extension_function.h"
-#include "extensions/browser/extension_registry.h"
 #include "extensions/browser/extension_util.h"
 #include "extensions/browser/permissions/permissions_updater.h"
 #include "extensions/buildflags/buildflags.h"
@@ -93,7 +93,6 @@
 
 #if !BUILDFLAG(IS_ANDROID)
 #include "chrome/browser/magican/wheel/foreign_devtools_state.h"
-#include "chrome/common/magican_companion_extension.h"
 #include "chrome/common/magican_features.h"
 #endif
 
@@ -370,84 +369,7 @@ class MagicanDebuggerApiTest : public DebuggerApiTest {
   base::test::ScopedFeatureList feature_;
 };
 
-namespace {
-
-// Public fixture key from the accessibility_features/modify_permission test
-// manifest. It exercises the same derivation as the released companion.
-constexpr char kCompanionFixtureManifestKey[] =
-    "MIGfMA0GCSqGSIb3DQEBAQUAA4GNADCBiQKBgQDasz2sLsAlmcF0v7/FGwzWVP/T"
-    "+CLhvWpojKckVp8RH0bN/x3HvQ8FUweTymsaLbqxMHn8LbMOYt9uvLg7MuUcs0pu"
-    "zo7vPEwW7FPwLdIke2Fth+uXgkBFUFvtrOoAyIXmiRRFoIi9qfNVQOvIz0nv0c7U"
-    "EKoHT3UnT0ekxSl7lwIDAQAB";
-
-scoped_refptr<const Extension> MakeCompanionWithManifestKey(
-    std::string_view key,
-    mojom::ManifestLocation location) {
-  // Use a raw manifest so ExtensionBuilder lets Extension::Create derive the
-  // ID from the key, rather than from the fixture's name or an explicit ID.
-  return ExtensionBuilder()
-      .SetManifest(
-          base::DictValue()
-              .Set("name", "Magican companion fixture")
-              .Set("version", "1")
-              .Set("manifest_version", 3)
-              .Set("key", key)
-              .Set("permissions", base::ListValue().Append("debugger")))
-      .SetLocation(location)
-      .Build();
-}
-
-}  // namespace
-
-IN_PROC_BROWSER_TEST_F(MagicanDebuggerApiTest,
-                       CompanionIdentityRequiresTrustedProfileInstall) {
-  using Location = mojom::ManifestLocation;
-  std::string public_key_der;
-  ASSERT_TRUE(Extension::ParsePEMKeyBytes(kCompanionFixtureManifestKey,
-                                          &public_key_der));
-  // Chromium's ID is the first 128 bits of SHA-256 of the decoded manifest
-  // key, with hexadecimal digits encoded as a through p.
-  const auto id = crx_file::id_util::GenerateId(public_key_der);
-  auto* registry = ExtensionRegistry::Get(profile());
-  ASSERT_TRUE(registry);
-
-  for (Location location : {Location::kInternal, Location::kExternalPolicy,
-                            Location::kExternalPref, Location::kComponent}) {
-    auto installed =
-        MakeCompanionWithManifestKey(kCompanionFixtureManifestKey, location);
-    EXPECT_EQ(id, installed->id());
-    EXPECT_FALSE(IsTrustedMagicanCompanion(*registry, *installed, id));
-    ASSERT_TRUE(registry->AddEnabled(installed));
-    EXPECT_TRUE(IsTrustedMagicanCompanion(*registry, *installed, id));
-    EXPECT_FALSE(IsTrustedMagicanCompanion(*registry, *installed, ""));
-    EXPECT_FALSE(
-        IsTrustedMagicanCompanion(*registry, *installed, id.substr(1)));
-    auto different_instance =
-        MakeCompanionWithManifestKey(kCompanionFixtureManifestKey, location);
-    EXPECT_FALSE(IsTrustedMagicanCompanion(*registry, *different_instance, id));
-    ASSERT_TRUE(registry->RemoveEnabled(id));
-  }
-
-  for (Location location : {Location::kUnpacked, Location::kCommandLine}) {
-    auto copy =
-        MakeCompanionWithManifestKey(kCompanionFixtureManifestKey, location);
-    EXPECT_EQ(id, copy->id());
-    ASSERT_TRUE(registry->AddEnabled(copy));
-    EXPECT_FALSE(IsTrustedMagicanCompanion(*registry, *copy, id));
-    ASSERT_TRUE(registry->RemoveEnabled(id));
-  }
-}
-
-IN_PROC_BROWSER_TEST_F(MagicanDebuggerApiTest,
-                       PackagedCompanionSkipsMarkerButUnpackedCopyDoesNot) {
-  if (std::string_view(chrome::kMagicanCompanionExtensionId).empty()) {
-    GTEST_SKIP() << "No release companion manifest was supplied for this build";
-  }
-  std::string public_key_der;
-  ASSERT_TRUE(Extension::ParsePEMKeyBytes(chrome::kMagicanCompanionManifestKey,
-                                          &public_key_der));
-  EXPECT_EQ(chrome::kMagicanCompanionExtensionId,
-            crx_file::id_util::GenerateId(public_key_der));
+IN_PROC_BROWSER_TEST_F(MagicanDebuggerApiTest, OnlyExactPinSkipsForeignMarker) {
   auto* contents = GetActiveWebContents();
   ASSERT_TRUE(
       NavigateToURL(contents, embedded_test_server()->GetURL("/title1.html")));
@@ -456,32 +378,39 @@ IN_PROC_BROWSER_TEST_F(MagicanDebuggerApiTest,
       base::StringPrintf(R"([{"tabId":%d},"1.1"])", tab_id);
   const std::string detach_params =
       base::StringPrintf(R"([{"tabId":%d}])", tab_id);
-  auto* registry = ExtensionRegistry::Get(profile());
-  ASSERT_TRUE(registry);
 
-  using Location = mojom::ManifestLocation;
-  for (Location location : {Location::kInternal, Location::kUnpacked}) {
-    auto companion = MakeCompanionWithManifestKey(
-        chrome::kMagicanCompanionManifestKey, location);
-    ASSERT_EQ(chrome::kMagicanCompanionExtensionId, companion->id());
-    ASSERT_TRUE(registry->AddEnabled(companion));
-
+  auto expect_marker = [&](bool expected) {
     auto attach = base::MakeRefCounted<DebuggerAttachFunction>();
-    attach->set_extension(companion.get());
+    attach->set_extension(extension());
     ASSERT_TRUE(
         api_test_utils::RunFunction(attach.get(), attach_params, profile()))
         << attach->GetError();
     using magican::wheel::ForeignDevToolsState;
     auto* state = ForeignDevToolsState::FromWebContents(contents);
-    EXPECT_EQ(location == Location::kUnpacked, state && state->attached());
+    EXPECT_EQ(expected, state && state->attached());
 
     auto detach = base::MakeRefCounted<DebuggerDetachFunction>();
-    detach->set_extension(companion.get());
+    detach->set_extension(extension());
     ASSERT_TRUE(
         api_test_utils::RunFunction(detach.get(), detach_params, profile()));
     EXPECT_FALSE(state && state->attached());
-    ASSERT_TRUE(registry->RemoveEnabled(companion->id()));
-  }
+  };
+
+  base::test::ScopedCommandLine scoped_command_line;
+  auto* command_line = scoped_command_line.GetProcessCommandLine();
+  command_line->RemoveSwitch(::switches::kMagicanCompanionExtensionId);
+  ASSERT_NO_FATAL_FAILURE(expect_marker(true));
+
+  command_line->AppendSwitchASCII(::switches::kMagicanCompanionExtensionId,
+                                  extension()->id());
+  ASSERT_NO_FATAL_FAILURE(expect_marker(false));
+
+  std::string different_id = extension()->id();
+  different_id.back() = different_id.back() == 'a' ? 'b' : 'a';
+  command_line->RemoveSwitch(::switches::kMagicanCompanionExtensionId);
+  command_line->AppendSwitchASCII(::switches::kMagicanCompanionExtensionId,
+                                  different_id);
+  ASSERT_NO_FATAL_FAILURE(expect_marker(true));
 }
 #endif  // !BUILDFLAG(IS_ANDROID)
 
