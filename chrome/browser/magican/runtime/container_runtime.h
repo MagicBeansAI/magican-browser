@@ -179,15 +179,17 @@ std::vector<std::string> PublishedPortsArgs(ContainerTool tool,
 // returned: Apple's describes the container's environment, which holds
 // the API keys.
 // Docker: {"3002/tcp": [{"HostIp": "127.0.0.1", "HostPort": "3002"}], ...},
-// where null is a port exposed but not published. HostIp "" or "0.0.0.0"
-// is every interface.
+// where null is a port exposed but not published. HostIp "0.0.0.0" is
+// every interface; a missing or empty HostIp is an unknown address, which
+// serves a publish as every interface would (self c1-2050 r1 I1).
 PublishedPorts ParseDockerPublishedPorts(
     std::string_view out,
     base::span<const ContainerPublish> expected);
 // Apple: the first array item, or the value itself, with
 // configuration.publishedPorts: [{"hostAddress": "127.0.0.1",
 // "hostPort": 3002, "containerPort": 3002, "proto": "tcp"}, ...]. A
-// missing hostAddress or proto is every interface, or tcp.
+// missing or empty hostAddress is an unknown address, as for Docker; a
+// missing proto is tcp.
 PublishedPorts ParseApplePublishedPorts(
     std::string_view out,
     base::span<const ContainerPublish> expected);
@@ -202,15 +204,18 @@ struct PublishedPortsRecord {
   ~PublishedPortsRecord();
 
   PublishedPorts state = PublishedPorts::kUnreadable;
-  // Some tcp binding of the record can be reached from other machines: it
-  // is on every interface ("", "0.0.0.0", "::") or on an address that is
+  // Some tcp binding of the record can be reached from other machines: its
+  // address is explicitly every interface ("0.0.0.0", "::") or one that is
   // not loopback. A container created before the loopback default (C1,
-  // 2 Dec 16:40), by Tauri or an earlier build, is. "::1" is not.
+  // 2 Dec 16:40), by Tauri or an earlier build, is. "::1" is not, and
+  // neither is a binding with no address: where its forwarder binds is not
+  // known (self c1-2050 r1 I1).
   bool exposed_on_network = false;
   // Only when kCovered: the host ports of the kLoopback publishes that the
-  // record serves on every interface and never on 127.0.0.1 itself. A
-  // socket bound to exactly 127.0.0.1:<port> beside such a binding takes
-  // the browser's traffic (self c1-1530 r2 m2).
+  // record serves only on an explicit every-interface address: never on
+  // 127.0.0.1 itself, nor on an unknown address. A socket bound to exactly
+  // 127.0.0.1:<port> beside such a binding takes the browser's traffic
+  // (self c1-1530 r2 m2).
   std::vector<uint16_t> wildcard_only_ports;
 };
 
@@ -309,7 +314,8 @@ ContainerStartResult PreflightPorts(ContainerCli& cli,
 // (`ports.HeldOnLoopback`, C1 2 Dec 20:50): then the start is refused as
 // for any other holder, PortInUseError with at most that app's name (lsof
 // names it, the pids go to the local log). A record that binds 127.0.0.1
-// itself is not probed: its own forwarder holds that address. None of
+// itself is not probed: its own forwarder holds that address. Nor is one
+// with no host address, whose forwarder may bind 127.0.0.1 too. None of
 // these sets `port_conflict`: nothing is offered for freeing while the
 // managed container runs, and our forwarder holds the same port. No
 // forwarder name is consulted. Blocking.

@@ -626,11 +626,34 @@ TEST(MagicanContainerRuntime, PublishedPortsRecordSaysWhatIsExposed) {
 
   const PublishedPortsRecord both = ParsePublishedPortsRecord(
       ContainerTool::kDocker,
-      R"({"3002/tcp":[{"HostIp":"","HostPort":"3002"}],)"
+      R"({"3002/tcp":[{"HostIp":"0.0.0.0","HostPort":"3002"}],)"
       R"("3003/tcp":[{"HostIp":"0.0.0.0","HostPort":"3003"}]})",
       ours);
   EXPECT_TRUE(both.exposed_on_network);
   EXPECT_EQ(both.wildcard_only_ports, (std::vector<uint16_t>{3002, 3003}));
+
+  // Self c1-2050 r1 I1: a missing or empty HostIp is an unknown address.
+  // It still serves, but it is never probed and never exposed: the
+  // runtime's forwarder may bind 127.0.0.1 itself.
+  const PublishedPortsRecord unknown = ParsePublishedPortsRecord(
+      ContainerTool::kDocker,
+      R"({"3002/tcp":[{"HostIp":"","HostPort":"3002"}],)"
+      R"("3003/tcp":[{"HostPort":"3003"}]})",
+      ours);
+  EXPECT_EQ(unknown.state, PublishedPorts::kCovered);
+  EXPECT_FALSE(unknown.exposed_on_network);
+  EXPECT_TRUE(unknown.wildcard_only_ports.empty());
+
+  // Beside an explicit every-interface binding of the same port, the
+  // unknown one still keeps it from the probe; the explicit one exposes.
+  const PublishedPortsRecord mixed = ParsePublishedPortsRecord(
+      ContainerTool::kDocker,
+      R"({"3002/tcp":[{"HostIp":"0.0.0.0","HostPort":"3002"},)"
+      R"({"HostIp":"","HostPort":"3002"}],)"
+      R"("3003/tcp":[{"HostIp":"127.0.0.1","HostPort":"3003"}]})",
+      ours);
+  EXPECT_TRUE(mixed.exposed_on_network);
+  EXPECT_TRUE(mixed.wildcard_only_ports.empty());
 
   // A binding on 127.0.0.1 itself needs no probe; a LAN address is
   // exposed all the same.
@@ -655,7 +678,8 @@ TEST(MagicanContainerRuntime, PublishedPortsRecordSaysWhatIsExposed) {
   EXPECT_FALSE(v6.exposed_on_network);
   EXPECT_TRUE(v6.wildcard_only_ports.empty());
 
-  // Apple: a missing hostAddress is every interface.
+  // Apple: a missing hostAddress is an unknown address (self c1-2050 r1
+  // I1), not every interface: not probed, not exposed.
   const PublishedPortsRecord apple = ParsePublishedPortsRecord(
       ContainerTool::kAppleContainer,
       R"({"configuration":{"publishedPorts":[)"
@@ -663,8 +687,18 @@ TEST(MagicanContainerRuntime, PublishedPortsRecordSaysWhatIsExposed) {
       R"({"hostAddress":"127.0.0.1","hostPort":3003,"containerPort":3003}]}})",
       ours);
   EXPECT_EQ(apple.state, PublishedPorts::kCovered);
-  EXPECT_TRUE(apple.exposed_on_network);
-  EXPECT_EQ(apple.wildcard_only_ports, (std::vector<uint16_t>{3002}));
+  EXPECT_FALSE(apple.exposed_on_network);
+  EXPECT_TRUE(apple.wildcard_only_ports.empty());
+
+  // An explicit 0.0.0.0 is every interface on Apple too.
+  const PublishedPortsRecord apple_exposed = ParsePublishedPortsRecord(
+      ContainerTool::kAppleContainer,
+      R"({"configuration":{"publishedPorts":[)"
+      R"({"hostAddress":"0.0.0.0","hostPort":3002,"containerPort":3002},)"
+      R"({"hostAddress":"127.0.0.1","hostPort":3003,"containerPort":3003}]}})",
+      ours);
+  EXPECT_TRUE(apple_exposed.exposed_on_network);
+  EXPECT_EQ(apple_exposed.wildcard_only_ports, (std::vector<uint16_t>{3002}));
 
   const PublishedPortsRecord unreadable =
       ParsePublishedPortsRecord(ContainerTool::kDocker, "not json", ours);

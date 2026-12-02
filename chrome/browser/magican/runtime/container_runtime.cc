@@ -416,16 +416,29 @@ base::expected<ContainerStatus, std::string> InspectContainer(
 namespace {
 
 // Where a published port is bound, as the container's record says.
-enum class BindingHost { kLoopback, kIPv6Loopback, kEveryInterface, kOther };
+// kUnknown is a record with no host address (self c1-2050 r1 I1): where
+// the runtime's forwarder binds it is not known, so it is neither probed
+// on 127.0.0.1 nor taken as exposed.
+enum class BindingHost {
+  kLoopback,
+  kIPv6Loopback,
+  kEveryInterface,
+  kUnknown,
+  kOther,
+};
 
-BindingHost BindingHostOf(std::string_view host) {
-  if (host == "127.0.0.1") {
+// `host` is null when the record has no host address field.
+BindingHost BindingHostOf(const std::string* host) {
+  if (!host || host->empty()) {
+    return BindingHost::kUnknown;
+  }
+  if (*host == "127.0.0.1") {
     return BindingHost::kLoopback;
   }
-  if (host == "::1") {
+  if (*host == "::1") {
     return BindingHost::kIPv6Loopback;
   }
-  if (host.empty() || host == "0.0.0.0") {
+  if (*host == "0.0.0.0") {
     return BindingHost::kEveryInterface;
   }
   return BindingHost::kOther;
@@ -458,10 +471,14 @@ bool Serves(const PortBinding& binding, const ContainerPublish& publish) {
       binding.container_port != publish.container_port) {
     return false;
   }
+  // An unknown address serves as every interface did before it was told
+  // apart: a record without one still covers the configured ports.
   return publish.address == PublishAddress::kAllInterfaces
-             ? binding.host == BindingHost::kEveryInterface
+             ? binding.host == BindingHost::kEveryInterface ||
+                   binding.host == BindingHost::kUnknown
              : binding.host == BindingHost::kLoopback ||
-                   binding.host == BindingHost::kEveryInterface;
+                   binding.host == BindingHost::kEveryInterface ||
+                   binding.host == BindingHost::kUnknown;
 }
 
 PublishedPorts Cover(base::span<const PortBinding> bindings,
@@ -483,6 +500,8 @@ PublishedPortsRecord RecordOf(base::span<const PortBinding> bindings,
                               base::span<const ContainerPublish> expected) {
   PublishedPortsRecord record;
   record.state = Cover(bindings, expected);
+  // Only an explicit address says the port is exposed: an unknown one
+  // never does.
   record.exposed_on_network =
       std::ranges::any_of(bindings, [](const PortBinding& binding) {
         return binding.host == BindingHost::kEveryInterface ||
@@ -491,13 +510,17 @@ PublishedPortsRecord RecordOf(base::span<const PortBinding> bindings,
   if (record.state != PublishedPorts::kCovered) {
     return record;
   }
+  // Probed only when every binding that serves the publish is explicitly
+  // on every interface: one on 127.0.0.1 is the forwarder's own, and one
+  // with an unknown address may be too.
   for (const ContainerPublish& publish : expected) {
     if (publish.host_port == 0 ||
         publish.address != PublishAddress::kLoopback) {
       continue;
     }
     if (!std::ranges::any_of(bindings, [&publish](const PortBinding& binding) {
-          return binding.host == BindingHost::kLoopback &&
+          return (binding.host == BindingHost::kLoopback ||
+                  binding.host == BindingHost::kUnknown) &&
                  Serves(binding, publish);
         })) {
       record.wildcard_only_ports.push_back(publish.host_port);
@@ -534,12 +557,12 @@ std::optional<std::vector<PortBinding>> DockerBindings(std::string_view out) {
       const std::string* host_port = item.GetDict().FindString("HostPort");
       const std::optional<uint16_t> port =
           host_port ? PortFromText(*host_port) : std::nullopt;
-      if (!host_ip || !port) {
+      if (!port) {
         continue;
       }
       bindings.push_back({.host_port = *port,
                           .container_port = *container_port,
-                          .host = BindingHostOf(*host_ip)});
+                          .host = BindingHostOf(host_ip)});
     }
   }
   return bindings;
@@ -582,8 +605,7 @@ std::optional<std::vector<PortBinding>> AppleBindings(std::string_view out) {
     }
     bindings.push_back({.host_port = *PortFromInt(*host_port),
                         .container_port = *PortFromInt(*container_port),
-                        .host = BindingHostOf(host ? std::string_view(*host)
-                                                   : std::string_view())});
+                        .host = BindingHostOf(host)});
   }
   return bindings;
 }
