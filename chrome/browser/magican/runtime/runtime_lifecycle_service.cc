@@ -157,12 +157,14 @@ struct StatusFacts {
   // Unset when Tauri would have no container runtime: not the container
   // placement, or no magician.toml yet.
   std::optional<ContainerTool> tool;
-  ContainerStatus container_status = ContainerStatus::kNotFound;
-  // A running container's record is exposed on the network (self
-  // c1-1530 r2 m2).
-  bool exposed_on_network = false;
+  // The inspect, and for a running container whether its record is
+  // exposed on the network (self c1-1530 r2 m2) and whether 127.0.0.1 is
+  // taken beside it (self c1-2050 r1 m1).
+  ManagedContainerStatus container;
 };
 
+// On a ThreadPool task (MayBlock), never the UI thread: the inspects, and
+// the in-process 127.0.0.1 probe.
 StatusFacts ReadStatusFacts() {
   base::ScopedBlockingCall blocking(FROM_HERE, base::BlockingType::MAY_BLOCK);
   StatusFacts status;
@@ -174,20 +176,9 @@ StatusFacts ReadStatusFacts() {
   const ContainerTool tool = DetectContainerTool();
   status.tool = tool;
   SystemContainerCli cli(tool, ResolveToolProgram(tool));
-  // get_status maps an inspect error to NotFound (commands.rs:212-220).
-  status.container_status =
-      InspectContainer(cli, status.facts.config.container_name)
-          .value_or(ContainerStatus::kNotFound);
-  if (status.container_status == ContainerStatus::kRunning) {
-    // C1, 2 Dec 20:50: a container from before the loopback default is
-    // "running (exposed on your network)". Only the exposure is kept.
-    const RuntimeConfig& config = status.facts.config;
-    status.exposed_on_network =
-        ReadPublishedPorts(
-            cli, config.container_name,
-            ContainerPublishes(config.magician_port, config.magicutor_port))
-            .exposed_on_network;
-  }
+  SystemPortOps ports;
+  status.container =
+      ReadManagedContainerStatus(cli, status.facts.config, ports);
   return status;
 }
 
@@ -213,9 +204,8 @@ void OnStatusFacts(scoped_refptr<network::SharedURLLoaderFactory> factory,
                    StatusFacts status) {
   const Placement placement = status.facts.placement();
   if (placement == Placement::kContainer) {
-    std::move(callback).Run(Reply(base::Value(
-        ContainerStatusFor(status.tool, status.container_status,
-                           status.facts.config, status.exposed_on_network))));
+    std::move(callback).Run(Reply(base::Value(ContainerStatusFor(
+        status.tool, status.container, status.facts.config))));
     return;
   }
   const RuntimeConfig& config = status.facts.config;

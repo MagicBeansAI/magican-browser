@@ -308,9 +308,8 @@ std::string_view ContainerStatusName(ContainerStatus status) {
 }
 
 base::DictValue ContainerStatusFor(std::optional<ContainerTool> tool,
-                                   ContainerStatus status,
-                                   const RuntimeConfig& config,
-                                   bool exposed_on_network) {
+                                   const ManagedContainerStatus& container,
+                                   const RuntimeConfig& config) {
   // The container placement is the managed one, so runtime_managed is true
   // (runtime_stack_managed, commands.rs:200).
   if (!tool) {
@@ -325,8 +324,15 @@ base::DictValue ContainerStatusFor(std::optional<ContainerTool> tool,
         .Set("exposed_on_network", false)
         .Set("status_text", base::Value());
   }
+  const ContainerStatus status = container.status;
   const bool running = status == ContainerStatus::kRunning;
-  const bool exposed = running && exposed_on_network;
+  const bool exposed = running && container.exposed_on_network;
+  base::Value status_text;
+  if (exposed) {
+    status_text = base::Value(container.loopback_taken
+                                  ? kRunningExposedLoopbackTakenStatusText
+                                  : kRunningExposedStatusText);
+  }
   return base::DictValue()
       .Set("container_running", running)
       .Set("container_status", ContainerStatusName(status))
@@ -336,8 +342,7 @@ base::DictValue ContainerStatusFor(std::optional<ContainerTool> tool,
       .Set("needs_setup", status == ContainerStatus::kNotFound)
       .Set("runtime_managed", true)
       .Set("exposed_on_network", exposed)
-      .Set("status_text",
-           exposed ? base::Value(kRunningExposedStatusText) : base::Value());
+      .Set("status_text", std::move(status_text));
 }
 
 SystemContainerCli::SystemContainerCli(ContainerTool tool,
@@ -390,11 +395,13 @@ std::string KeyedContainerFailure(std::string_view operation,
                        base::NumberToString(result.exit_code), ")"});
 }
 
-base::expected<ContainerStatus, std::string> InspectContainer(
-    ContainerCli& cli,
-    std::string_view name) {
-  const ToolResult result =
-      cli.Run(InspectArgs(cli.tool(), name), kInspectTimeout);
+namespace {
+
+// InspectContainer's reading of the result of InspectArgs(tool, name).
+base::expected<ContainerStatus, std::string> InspectedStatus(
+    ContainerTool tool,
+    std::string_view name,
+    const ToolResult& result) {
   if (!result.launched) {
     return base::unexpected(std::string(
         "Failed to inspect container: the program could not be started"));
@@ -407,10 +414,20 @@ base::expected<ContainerStatus, std::string> InspectContainer(
   if (result.exit_code != 0) {
     return ContainerStatus::kNotFound;
   }
-  if (cli.tool() == ContainerTool::kDocker) {
+  if (tool == ContainerTool::kDocker) {
     return ParseDockerInspect(result.out);
   }
   return ParseAppleInspect(name, result.out);
+}
+
+}  // namespace
+
+base::expected<ContainerStatus, std::string> InspectContainer(
+    ContainerCli& cli,
+    std::string_view name) {
+  return InspectedStatus(
+      cli.tool(), name,
+      cli.Run(InspectArgs(cli.tool(), name), kInspectTimeout));
 }
 
 namespace {
@@ -670,6 +687,38 @@ PublishedPortsRecord ReadPublishedPorts(
     return PublishedPortsRecord();
   }
   return ParsePublishedPortsRecord(cli.tool(), result.out, expected);
+}
+
+ManagedContainerStatus ReadManagedContainerStatus(ContainerCli& cli,
+                                                  const RuntimeConfig& config,
+                                                  PortOps& ports) {
+  ManagedContainerStatus read;
+  const ContainerTool tool = cli.tool();
+  const std::string& name = config.container_name;
+  const ToolResult inspect = cli.Run(InspectArgs(tool, name), kInspectTimeout);
+  read.status =
+      InspectedStatus(tool, name, inspect).value_or(ContainerStatus::kNotFound);
+  if (read.status != ContainerStatus::kRunning) {
+    return read;
+  }
+  const std::array<ContainerPublish, 2> publishes =
+      ContainerPublishes(config.magician_port, config.magicutor_port);
+  // Apple container's PublishedPortsArgs is this very inspect: its output
+  // is read again instead of a second spawn (self c1-2050 r1 n2).
+  const PublishedPortsRecord record =
+      tool == ContainerTool::kAppleContainer
+          ? ParsePublishedPortsRecord(tool, inspect.out, publishes)
+          : ReadPublishedPorts(cli, name, publishes);
+  read.exposed_on_network = record.exposed_on_network;
+  // The probe CheckRunningContainerPorts runs, in process (self c1-2050 r1
+  // m1): only the ports the record serves only on an explicit
+  // every-interface address.
+  read.loopback_taken =
+      read.exposed_on_network &&
+      std::ranges::any_of(record.wildcard_only_ports, [&ports](uint16_t port) {
+        return ports.HeldOnLoopback(port);
+      });
+  return read;
 }
 
 ContainerStartResult::ContainerStartResult() = default;

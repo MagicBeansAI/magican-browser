@@ -285,7 +285,7 @@ TEST(MagicanContainerRuntime, StatusShapes) {
   RuntimeConfig config;
   config.container_image = "img:2";
   EXPECT_EQ(ContainerStatusFor(ContainerTool::kDocker,
-                               ContainerStatus::kRunning, config, false),
+                               {.status = ContainerStatus::kRunning}, config),
             base::DictValue()
                 .Set("container_running", true)
                 .Set("container_status", "Running")
@@ -297,7 +297,7 @@ TEST(MagicanContainerRuntime, StatusShapes) {
                 .Set("exposed_on_network", false)
                 .Set("status_text", base::Value()));
   EXPECT_EQ(ContainerStatusFor(ContainerTool::kAppleContainer,
-                               ContainerStatus::kNotFound, config, false),
+                               {.status = ContainerStatus::kNotFound}, config),
             base::DictValue()
                 .Set("container_running", false)
                 .Set("container_status", "NotFound")
@@ -308,8 +308,7 @@ TEST(MagicanContainerRuntime, StatusShapes) {
                 .Set("runtime_managed", true)
                 .Set("exposed_on_network", false)
                 .Set("status_text", base::Value()));
-  EXPECT_EQ(ContainerStatusFor(std::nullopt, ContainerStatus::kNotFound, config,
-                               false),
+  EXPECT_EQ(ContainerStatusFor(std::nullopt, ManagedContainerStatus(), config),
             base::DictValue()
                 .Set("container_running", false)
                 .Set("container_status", "NoRuntime")
@@ -329,18 +328,36 @@ TEST(MagicanContainerRuntime, AnExposedRunningContainerSaysSo) {
   RuntimeConfig config;
   config.container_image = "img:2";
   const base::DictValue exposed = ContainerStatusFor(
-      ContainerTool::kDocker, ContainerStatus::kRunning, config, true);
+      ContainerTool::kDocker,
+      {.status = ContainerStatus::kRunning, .exposed_on_network = true},
+      config);
   EXPECT_EQ(exposed.FindBool("container_running"), true);
   EXPECT_EQ(exposed.FindBool("exposed_on_network"), true);
   ASSERT_TRUE(exposed.FindString("status_text"));
   EXPECT_EQ(*exposed.FindString("status_text"),
             "running (exposed on your network)");
   EXPECT_EQ(*exposed.FindString("container_status"), "Running");
+  // Self c1-2050 r1 m1: 127.0.0.1 taken beside it is said too; the flag
+  // stays, so the page still offers the recreate.
+  const base::DictValue taken =
+      ContainerStatusFor(ContainerTool::kDocker,
+                         {.status = ContainerStatus::kRunning,
+                          .exposed_on_network = true,
+                          .loopback_taken = true},
+                         config);
+  EXPECT_EQ(taken.FindBool("exposed_on_network"), true);
+  ASSERT_TRUE(taken.FindString("status_text"));
+  EXPECT_EQ(*taken.FindString("status_text"),
+            "running (exposed on your network, and a port on this Mac is "
+            "taken)");
+  EXPECT_EQ(*taken.FindString("container_status"), "Running");
   for (ContainerStatus status :
        {ContainerStatus::kStopped, ContainerStatus::kRestarting,
         ContainerStatus::kNotFound}) {
-    const base::DictValue other =
-        ContainerStatusFor(ContainerTool::kDocker, status, config, true);
+    const base::DictValue other = ContainerStatusFor(
+        ContainerTool::kDocker,
+        {.status = status, .exposed_on_network = true, .loopback_taken = true},
+        config);
     EXPECT_EQ(other.FindBool("exposed_on_network"), false);
     ASSERT_TRUE(other.Find("status_text"));
     EXPECT_TRUE(other.Find("status_text")->is_none());
@@ -806,6 +823,87 @@ TEST(MagicanContainerRuntime, LoopbackTakenBesideAnExposedRecordIsRefused) {
   EXPECT_TRUE(ours.result.has_value());
   EXPECT_TRUE(ours.already_running);
   EXPECT_TRUE(recreated.loopback_probed.empty());
+}
+
+// Self c1-2050 r1 m1: get_status runs the start's 127.0.0.1 probe for a
+// running exposed record, in process, and says when the port is taken.
+// Docker reads the record with its own template; Apple container's comes
+// from the one inspect (n2).
+TEST(MagicanContainerRuntime, GetStatusProbesLoopbackBesideAnExposedRecord) {
+  RuntimeConfig config;
+  FakeCli docker(ContainerTool::kDocker,
+                 {Exited(0, "running|img|x"), Exited(0, kExposedDockerPorts)});
+  FakePorts free_ports({}, {});
+  const ManagedContainerStatus exposed =
+      ReadManagedContainerStatus(docker, config, free_ports);
+  EXPECT_EQ(exposed.status, ContainerStatus::kRunning);
+  EXPECT_TRUE(exposed.exposed_on_network);
+  EXPECT_FALSE(exposed.loopback_taken);
+  EXPECT_EQ(free_ports.loopback_probed, (std::vector<uint16_t>{3002}));
+  ASSERT_EQ(docker.calls().size(), 2u);
+  EXPECT_EQ(docker.calls()[0], InspectArgs(ContainerTool::kDocker, "magician"));
+  EXPECT_EQ(docker.calls()[1],
+            PublishedPortsArgs(ContainerTool::kDocker, "magician"));
+  EXPECT_EQ(free_ports.checks, 0);
+
+  FakeCli held_cli(ContainerTool::kDocker, {Exited(0, "running|img|x"),
+                                            Exited(0, kExposedDockerPorts)});
+  FakePorts held({}, {});
+  held.loopback_held = {3002};
+  const ManagedContainerStatus taken =
+      ReadManagedContainerStatus(held_cli, config, held);
+  EXPECT_TRUE(taken.exposed_on_network);
+  EXPECT_TRUE(taken.loopback_taken);
+  EXPECT_EQ(held.checks, 0);
+
+  // A loopback record, a stopped container or an inspect that fails: no
+  // probe, and nothing exposed.
+  FakeCli loopback(ContainerTool::kDocker,
+                   {Exited(0, "running|img|x"), Exited(0, kOurDockerPorts)});
+  FakePorts unprobed({}, {});
+  unprobed.loopback_held = {3002, 3003};
+  const ManagedContainerStatus ours =
+      ReadManagedContainerStatus(loopback, config, unprobed);
+  EXPECT_EQ(ours.status, ContainerStatus::kRunning);
+  EXPECT_FALSE(ours.exposed_on_network);
+  EXPECT_FALSE(ours.loopback_taken);
+  EXPECT_TRUE(unprobed.loopback_probed.empty());
+  ToolResult unlaunched;
+  for (const ToolResult& answer :
+       {Exited(0, "exited|img|x"), Exited(1), unlaunched}) {
+    FakeCli cli(ContainerTool::kDocker, {answer});
+    FakePorts ports({}, {});
+    ports.loopback_held = {3002, 3003};
+    const ManagedContainerStatus other =
+        ReadManagedContainerStatus(cli, config, ports);
+    EXPECT_NE(other.status, ContainerStatus::kRunning);
+    EXPECT_FALSE(other.exposed_on_network);
+    EXPECT_FALSE(other.loopback_taken);
+    EXPECT_EQ(cli.calls().size(), 1u);
+    EXPECT_TRUE(ports.loopback_probed.empty());
+  }
+
+  // Apple container: one inspect gives both the state and the record.
+  FakeCli apple(
+      ContainerTool::kAppleContainer,
+      {Exited(0, R"([{"status":"running","configuration":{"publishedPorts":[)"
+                 R"({"hostAddress":"0.0.0.0","hostPort":3002,)"
+                 R"("containerPort":3002},)"
+                 R"({"hostAddress":"127.0.0.1","hostPort":3003,)"
+                 R"("containerPort":3003}]}}])")});
+  FakePorts apple_ports({}, {});
+  apple_ports.loopback_held = {3002};
+  const ManagedContainerStatus apple_read =
+      ReadManagedContainerStatus(apple, config, apple_ports);
+  EXPECT_EQ(apple_read.status, ContainerStatus::kRunning);
+  EXPECT_TRUE(apple_read.exposed_on_network);
+  EXPECT_TRUE(apple_read.loopback_taken);
+  ASSERT_EQ(apple.calls().size(), 1u);
+  EXPECT_EQ(apple.calls()[0],
+            InspectArgs(ContainerTool::kAppleContainer, "magician"));
+  EXPECT_EQ(InspectArgs(ContainerTool::kAppleContainer, "magician"),
+            PublishedPortsArgs(ContainerTool::kAppleContainer, "magician"));
+  EXPECT_EQ(apple_ports.loopback_probed, (std::vector<uint16_t>{3002}));
 }
 
 TEST(MagicanContainerRuntime, StartStoppedStartsTheExistingContainer) {

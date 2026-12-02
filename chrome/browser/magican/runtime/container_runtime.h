@@ -80,17 +80,34 @@ std::string_view ContainerStatusName(ContainerStatus status);
 // on the network (C1, 2 Dec 20:50; self c1-1530 r2 m2).
 inline constexpr char kRunningExposedStatusText[] =
     "running (exposed on your network)";
+// The same, when a socket also holds exactly 127.0.0.1 on one of its
+// ports, which takes the browser's traffic (self c1-2050 r1 m1).
+inline constexpr char kRunningExposedLoopbackTakenStatusText[] =
+    "running (exposed on your network, and a port on this Mac is taken)";
+
+// What get_status reads of the managed container.
+struct ManagedContainerStatus {
+  // An inspect error is NotFound, as get_status maps it
+  // (commands.rs:212-220).
+  ContainerStatus status = ContainerStatus::kNotFound;
+  // Running, and its record is exposed_on_network.
+  bool exposed_on_network = false;
+  // Running and exposed, and a kLoopback publish the record serves only on
+  // an explicit every-interface address finds 127.0.0.1:<port> itself held
+  // (PortOps::HeldOnLoopback, in process).
+  bool loopback_taken = false;
+};
 
 // get_status's container branch (commands.rs:208-251). `tool` is nullopt
 // when Tauri would have no runtime yet (the first run). Beyond Tauri's
 // fields: "exposed_on_network", true only for a running container whose
-// record `exposed_on_network` says so (a container from before the
-// loopback default, which setup's recreate_loopback replaces), and
-// "status_text", kRunningExposedStatusText then and null otherwise.
+// record is exposed (a container from before the loopback default, which
+// setup's recreate_loopback replaces), and "status_text",
+// kRunningExposedLoopbackTakenStatusText when 127.0.0.1 is also taken,
+// else kRunningExposedStatusText, then; null otherwise.
 base::DictValue ContainerStatusFor(std::optional<ContainerTool> tool,
-                                   ContainerStatus status,
-                                   const RuntimeConfig& config,
-                                   bool exposed_on_network);
+                                   const ManagedContainerStatus& container,
+                                   const RuntimeConfig& config);
 
 // Runs one container CLI command. Blocking.
 class ContainerCli {
@@ -232,6 +249,18 @@ PublishedPortsRecord ReadPublishedPorts(
     ContainerCli& cli,
     std::string_view name,
     base::span<const ContainerPublish> expected);
+
+// get_status's read of the managed container `config.container_name`
+// (ContainerStatusFor): one inspect (InspectArgs); for a running container
+// its record against ContainerPublishes, and for an exposed one the
+// in-process 127.0.0.1 probe of each port CheckRunningContainerPorts would
+// probe (self c1-2050 r1 m1). Apple container's record is parsed from that
+// same inspect's output, as its PublishedPortsArgs is the same command
+// (self c1-2050 r1 n2); Docker's comes from PublishedPortsArgs. Nothing of
+// any output is kept. Blocking: never on the UI thread.
+ManagedContainerStatus ReadManagedContainerStatus(ContainerCli& cli,
+                                                  const RuntimeConfig& config,
+                                                  PortOps& ports);
 
 using ContainerResult = base::expected<void, std::string>;
 
