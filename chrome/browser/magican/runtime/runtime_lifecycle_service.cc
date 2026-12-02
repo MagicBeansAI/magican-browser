@@ -311,8 +311,11 @@ Reply RunContainerCommand(LifecycleCommand command,
     }
     case LifecycleCommand::kStopContainer:
       return FromContainer(StopContainer(cli, config.container_name));
-    case LifecycleCommand::kRestartContainer:
-      return FromContainer(RestartContainer(cli, config.container_name));
+    case LifecycleCommand::kRestartContainer: {
+      // Stop, then the port pre-flight, then start (C1 12:25).
+      SystemPortOps ports;
+      return FromContainer(RestartContainer(cli, config, ports));
+    }
     case LifecycleCommand::kGetStatus:
     case LifecycleCommand::kCheckPorts:
     case LifecycleCommand::kFreePorts:
@@ -340,10 +343,11 @@ Reply RunActivationRestart(const RuntimeFacts& facts) {
     const ContainerTool tool = DetectContainerTool();
     cli.emplace(tool, ResolveToolProgram(tool));
   }
+  SystemPortOps ports;
   return FromContainer(RestartForActivation(
       ManagedBackendFor(facts.config, facts.installed_by_desktop), launchctl,
       geteuid(), LaunchAgentPlistPath(facts.home), cli ? &*cli : nullptr,
-      facts.config.container_name));
+      facts.config, ports));
 }
 
 // As SaveSelectedConfig words a failed magician.toml save.

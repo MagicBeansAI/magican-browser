@@ -32,7 +32,8 @@ base::expected<void, std::string> RestartForActivation(
     uid_t uid,
     const base::FilePath& plist,
     ContainerCli* container,
-    std::string_view container_name) {
+    const RuntimeConfig& config,
+    PortOps& ports) {
   switch (backend) {
     case ManagedBackend::kNone:
       return base::unexpected(kActivationNotManaged);
@@ -49,7 +50,7 @@ base::expected<void, std::string> RestartForActivation(
       if (!container) {
         return base::unexpected(kActivationNoContainerRuntime);
       }
-      return RestartContainer(*container, container_name);
+      return RestartContainer(*container, config, ports);
   }
   NOTREACHED();
 }

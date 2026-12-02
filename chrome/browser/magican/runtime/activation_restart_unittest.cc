@@ -5,10 +5,13 @@
 #include "chrome/browser/magican/runtime/activation_restart.h"
 
 #include <deque>
+#include <optional>
 #include <string>
+#include <string_view>
 #include <utility>
 #include <vector>
 
+#include "base/containers/span.h"
 #include "base/files/file_path.h"
 #include "base/time/time.h"
 #include "testing/gtest/include/gtest/gtest.h"
@@ -93,6 +96,43 @@ ToolResult Exited(int code, std::string out = "") {
   return result;
 }
 
+// The port pre-flight before a restart's start (C1 12:25): `in_use` is what
+// the in-process probe answers. Tauri's lsof check never runs on a restart.
+class FakePorts : public PortOps {
+ public:
+  FakePorts();
+  ~FakePorts() override;
+
+  PortConflicts Check(base::span<const uint16_t> ports,
+                      std::string_view container_name) override;
+  std::vector<uint16_t> Free(base::span<const PortConflict> conflicts) override;
+  std::optional<uint16_t> FirstInUse(base::span<const uint16_t> ports) override;
+
+  std::optional<uint16_t> in_use;
+  int probes = 0;
+};
+
+FakePorts::FakePorts() = default;
+FakePorts::~FakePorts() = default;
+
+PortConflicts FakePorts::Check(base::span<const uint16_t> ports,
+                               std::string_view container_name) {
+  ADD_FAILURE() << "unexpected port check";
+  return {};
+}
+
+std::vector<uint16_t> FakePorts::Free(
+    base::span<const PortConflict> conflicts) {
+  ADD_FAILURE() << "unexpected free";
+  return {};
+}
+
+std::optional<uint16_t> FakePorts::FirstInUse(
+    base::span<const uint16_t> ports) {
+  ++probes;
+  return in_use;
+}
+
 RuntimeConfig Config(bool manage, std::string engine_base_url = "") {
   RuntimeConfig config;
   config.manage_runtime_stack = manage;
@@ -124,8 +164,10 @@ TEST(MagicanActivationRestart, ContainerRuntimeNeedsAConfigAndALocalStack) {
 TEST(MagicanActivationRestart, NativeEnsuresThenRestarts) {
   // enable, kickstart (ok), then kickstart -k.
   ScriptedLaunchctl launchctl({true, true, true});
+  FakePorts ports;
   EXPECT_TRUE(RestartForActivation(ManagedBackend::kNative, launchctl, kUid,
-                                   base::FilePath(kPlist), nullptr, "magician")
+                                   base::FilePath(kPlist), nullptr,
+                                   RuntimeConfig(), ports)
                   .has_value());
   ASSERT_EQ(launchctl.calls.size(), 3u);
   EXPECT_EQ(launchctl.calls[0],
@@ -139,9 +181,10 @@ TEST(MagicanActivationRestart, NativeEnsuresThenRestarts) {
 TEST(MagicanActivationRestart, NativeStopsWhenTheServiceCannotStart) {
   // enable, kickstart (fails), bootstrap (fails): no restart follows.
   ScriptedLaunchctl launchctl({true, false, false});
-  const base::expected<void, std::string> result =
-      RestartForActivation(ManagedBackend::kNative, launchctl, kUid,
-                           base::FilePath(kPlist), nullptr, "magician");
+  FakePorts ports;
+  const base::expected<void, std::string> result = RestartForActivation(
+      ManagedBackend::kNative, launchctl, kUid, base::FilePath(kPlist), nullptr,
+      RuntimeConfig(), ports);
   ASSERT_FALSE(result.has_value());
   EXPECT_EQ(launchctl.calls.size(), 3u);
   for (const Args& call : launchctl.calls) {
@@ -152,33 +195,57 @@ TEST(MagicanActivationRestart, NativeStopsWhenTheServiceCannotStart) {
 
 TEST(MagicanActivationRestart, ContainerRestartsTheExistingContainer) {
   ScriptedLaunchctl launchctl({});
+  FakePorts ports;
   ScriptedCli cli({Exited(0, "running|"), Exited(0), Exited(0)});
   EXPECT_TRUE(RestartForActivation(ManagedBackend::kContainer, launchctl, kUid,
-                                   base::FilePath(kPlist), &cli, "magician")
+                                   base::FilePath(kPlist), &cli,
+                                   RuntimeConfig(), ports)
                   .has_value());
   ASSERT_EQ(cli.calls.size(), 3u);
   EXPECT_EQ(cli.calls[1], (Args{"stop", "magician"}));
   EXPECT_EQ(cli.calls[2], (Args{"start", "magician"}));
+  EXPECT_EQ(ports.probes, 1);
   EXPECT_TRUE(launchctl.calls.empty());
+}
+
+// C1 12:25: after the stop, a host port another app holds stops the start.
+TEST(MagicanActivationRestart, AHeldPortStopsTheRestartsStart) {
+  ScriptedLaunchctl launchctl({});
+  FakePorts ports;
+  ports.in_use = 3003;
+  ScriptedCli cli({Exited(0, "running|"), Exited(0)});
+  EXPECT_EQ(RestartForActivation(ManagedBackend::kContainer, launchctl, kUid,
+                                 base::FilePath(kPlist), &cli, RuntimeConfig(),
+                                 ports),
+            base::unexpected(
+                std::string("Port 3003 is already in use by another app")));
+  ASSERT_EQ(cli.calls.size(), 2u);
+  EXPECT_EQ(cli.calls[1], (Args{"stop", "magician"}));
 }
 
 TEST(MagicanActivationRestart, AMissingContainerIsNeverCreated) {
   ScriptedLaunchctl launchctl({});
+  FakePorts ports;
   ScriptedCli cli({Exited(1)});
   EXPECT_EQ(RestartForActivation(ManagedBackend::kContainer, launchctl, kUid,
-                                 base::FilePath(kPlist), &cli, "magician"),
+                                 base::FilePath(kPlist), &cli, RuntimeConfig(),
+                                 ports),
             base::unexpected(std::string(
                 "Cannot restart existing container 'magician': NotFound")));
   EXPECT_EQ(cli.calls.size(), 1u);
+  EXPECT_EQ(ports.probes, 0);
 }
 
 TEST(MagicanActivationRestart, RefusalsChangeNothing) {
   ScriptedLaunchctl launchctl({});
+  FakePorts ports;
   EXPECT_EQ(RestartForActivation(ManagedBackend::kNone, launchctl, kUid,
-                                 base::FilePath(kPlist), nullptr, "magician"),
+                                 base::FilePath(kPlist), nullptr,
+                                 RuntimeConfig(), ports),
             base::unexpected(std::string(kActivationNotManaged)));
   EXPECT_EQ(RestartForActivation(ManagedBackend::kContainer, launchctl, kUid,
-                                 base::FilePath(kPlist), nullptr, "magician"),
+                                 base::FilePath(kPlist), nullptr,
+                                 RuntimeConfig(), ports),
             base::unexpected(std::string(kActivationNoContainerRuntime)));
   EXPECT_TRUE(launchctl.calls.empty());
 }

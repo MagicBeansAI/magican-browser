@@ -372,8 +372,12 @@ ContainerStartResult StartContainer(
     case ContainerStatus::kRunning:
       return start;
     case ContainerStatus::kStopped:
-      start.result = RunOnManagedContainer(cli, kStartingTheContainer,
-                                           StartExistingArgs(name));
+      // Stopped, so nothing of the container holds its ports (C1 12:25).
+      start.result = PreflightHostPorts(config, ports);
+      if (start.result.has_value()) {
+        start.result = RunOnManagedContainer(cli, kStartingTheContainer,
+                                             StartExistingArgs(name));
+      }
       return start;
     case ContainerStatus::kRestarting:
       start.result =
@@ -390,10 +394,26 @@ ContainerStartResult StartContainer(
   NOTREACHED();
 }
 
+ContainerResult PreflightHostPorts(const RuntimeConfig& config,
+                                   PortOps& ports) {
+  if (const std::optional<uint16_t> port =
+          ports.FirstInUse(ContainerHostPorts(config))) {
+    return base::unexpected(PortInUseError(*port));
+  }
+  return base::ok();
+}
+
 ContainerStartResult PreflightContainerPorts(const RuntimeConfig& config,
                                              PortOps& ports) {
   ContainerStartResult start;
   const std::vector<uint16_t> host_ports = ContainerHostPorts(config);
+  // The in-process probe first (C1 12:25): when every port is free, or
+  // frees within the settle, nothing is spawned.
+  if (!ports.FirstInUse(host_ports)) {
+    return start;
+  }
+  // A port is still held: Tauri's check tells the app's own stale holder,
+  // which it frees, from another app.
   PortConflicts conflicts = ports.Check(host_ports, config.container_name);
   if (conflicts.empty()) {
     return start;
@@ -412,7 +432,9 @@ ContainerStartResult PreflightContainerPorts(const RuntimeConfig& config,
     }
   }
   if (!foreign.empty()) {
-    start.result = base::unexpected(ForeignConflictError(foreign));
+    // The fixed text; the holders go to the page only in `port-conflict`,
+    // for D6's free_ports.
+    start.result = base::unexpected(PortInUseError(foreign.front().port));
     start.port_conflict = std::move(conflicts);
   }
   return start;
@@ -422,7 +444,10 @@ ContainerResult StopContainer(ContainerCli& cli, std::string_view name) {
   return RunOnManagedContainer(cli, "Stopping the container", StopArgs(name));
 }
 
-ContainerResult RestartContainer(ContainerCli& cli, std::string_view name) {
+ContainerResult RestartContainer(ContainerCli& cli,
+                                 const RuntimeConfig& config,
+                                 PortOps& ports) {
+  const std::string& name = config.container_name;
   const base::expected<ContainerStatus, std::string> status =
       InspectContainer(cli, name);
   if (!status.has_value()) {
@@ -443,6 +468,13 @@ ContainerResult RestartContainer(ContainerCli& cli, std::string_view name) {
       return base::unexpected(
           base::StrCat({"Cannot restart existing container '", name,
                         "': ", ContainerStatusName(*status)}));
+  }
+  // Stopped first, so the container's own binding is gone (or settles
+  // within kPortSettleTime) before the probe (C1 12:25). A port another app
+  // holds leaves the container stopped.
+  if (ContainerResult preflight = PreflightHostPorts(config, ports);
+      !preflight.has_value()) {
+    return preflight;
   }
   return RunOnManagedContainer(cli, kStartingTheContainer,
                                StartExistingArgs(name));

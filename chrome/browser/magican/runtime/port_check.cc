@@ -311,26 +311,6 @@ std::string PortInUseError(uint16_t port) {
                        " is already in use by another app"});
 }
 
-std::string ForeignConflictError(base::span<const PortConflict> foreign) {
-  std::string detail;
-  for (const PortConflict& conflict : foreign) {
-    if (!detail.empty()) {
-      detail += "; ";
-    }
-    const std::string_view who = conflict.process_name
-                                     ? std::string_view(*conflict.process_name)
-                                     : std::string_view("unknown process");
-    base::StrAppend(&detail, {"port ", base::NumberToString(conflict.port),
-                              " used by ", who});
-    if (conflict.pid) {
-      base::StrAppend(&detail,
-                      {" (pid ", base::NumberToString(*conflict.pid), ")"});
-    }
-  }
-  return base::StrCat({"Cannot start: ", detail,
-                       ". Free the port(s) or change them in Settings."});
-}
-
 std::optional<uint16_t> FirstPortInUseWith(
     base::span<const uint16_t> ports,
     base::FunctionRef<bool(uint16_t)> in_use,

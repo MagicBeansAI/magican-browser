@@ -522,7 +522,10 @@ TEST(MagicanContainerCreate, RecreateStopsRemovesWaitsAndCreates) {
   EXPECT_EQ(host.keyring_calls, 1);
   EXPECT_EQ(host.pauses,
             (std::vector<base::TimeDelta>{base::Milliseconds(500)}));
-  EXPECT_EQ(ports.checks, 1);
+  // C1 12:25: the in-process probe after the removal; free ports spawn no
+  // lsof check.
+  EXPECT_EQ(ports.probes, 1);
+  EXPECT_EQ(ports.checks, 0);
   ExpectNoValueOnArgv(cli);
   EXPECT_TRUE(base::IsDirectoryEmpty(host.run_dir.GetPath()));
 }
@@ -537,6 +540,7 @@ TEST(MagicanContainerCreate, RecreateTouchesNothingWhenTheKeyringFails) {
   EXPECT_EQ(recreate.result, base::unexpected(std::string("custody refused")));
   EXPECT_TRUE(cli.calls().empty());
   EXPECT_EQ(ports.checks, 0);
+  EXPECT_EQ(ports.probes, 0);
   EXPECT_EQ(host.env_file_writes, 0);
 }
 
@@ -554,6 +558,7 @@ TEST(MagicanContainerCreate, RecreateTouchesNothingWhenTheEnvFileFails) {
   EXPECT_TRUE(cli.calls().empty());
   EXPECT_TRUE(host.pauses.empty());
   EXPECT_EQ(ports.checks, 0);
+  EXPECT_EQ(ports.probes, 0);
   EXPECT_TRUE(base::IsDirectoryEmpty(host.run_dir.GetPath()));
 }
 
@@ -573,6 +578,7 @@ TEST(MagicanContainerCreate, AppleRecreateTouchesNothingWhenTheEnvFileFails) {
   EXPECT_EQ(cli.calls()[0], (Args{"system", "status"}));
   EXPECT_EQ(cli.calls()[1], (Args{"system", "dns", "list", "--quiet"}));
   EXPECT_EQ(ports.checks, 0);
+  EXPECT_EQ(ports.probes, 0);
 }
 
 // A stage dropped before `run` (a refused port, a failed stop) removes its
@@ -607,6 +613,7 @@ TEST(MagicanContainerCreate, RecreateTouchesNothingWhenAKeyCannotBePassed) {
   EXPECT_EQ(host.keyring_calls, 0);
   EXPECT_TRUE(host.pauses.empty());
   EXPECT_EQ(ports.checks, 0);
+  EXPECT_EQ(ports.probes, 0);
   EXPECT_EQ(host.env_file_writes, 0);
 }
 
@@ -620,7 +627,10 @@ TEST(MagicanContainerCreate, RecreateReportsAForeignPortHolder) {
                   {Exited(0, "exited|img|x"), Exited(0)});
   const ContainerStartResult recreate = RecreateContainer(
       cli, host, ports, RuntimeConfig(), DefaultCreate(), BothKeys());
-  EXPECT_EQ(recreate.result, base::unexpected(ForeignConflictError(foreign)));
+  // C1 12:25: the fixed text, and no `run`.
+  EXPECT_EQ(recreate.result,
+            base::unexpected(
+                std::string("Port 3003 is already in use by another app")));
   ASSERT_TRUE(recreate.port_conflict.has_value());
   EXPECT_TRUE(ports.freed.empty());
   ASSERT_EQ(cli.calls().size(), 2u);
@@ -664,6 +674,7 @@ TEST(MagicanContainerCreate, RecreateReportsAFixedTextForTheOldContainer) {
             base::unexpected(
                 std::string("Removing the old container failed (exit 2)")));
   EXPECT_EQ(ports.checks, 0);
+  EXPECT_EQ(ports.probes, 0);
 }
 
 TEST(MagicanContainerCreate, KeyedFailuresSayHowTheStepEnded) {

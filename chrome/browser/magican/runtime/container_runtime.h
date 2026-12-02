@@ -154,28 +154,45 @@ struct ContainerStartResult {
 };
 
 // start_container_inner's container branch (commands.rs:1724-1818). A
-// missing container gets Tauri's port pre-flight (PreflightContainerPorts),
-// then `create`, which is rt.start (P2-02 slice 4b, container_create.h). A
-// port still blocked, or held by anything else, stops it before `create`.
+// running container is left as it is: its own binding of the host ports is
+// no conflict, and nothing is probed. A stopped one is started only after
+// PreflightHostPorts. A missing container gets the port pre-flight
+// (PreflightContainerPorts), then `create`, which is rt.start (P2-02 slice
+// 4b, container_create.h). A port still blocked, or held by anything else,
+// stops it before `start` or `create`: no CLI runs.
 ContainerStartResult StartContainer(
     ContainerCli& cli,
     const RuntimeConfig& config,
     PortOps& ports,
     base::FunctionRef<ContainerResult()> create);
 
+// The port pre-flight before `start` of the existing managed container
+// (C1, 2 Dec 12:25), which must not be running: `ports.FirstInUse` on the
+// configured host ports (ContainerHostPorts), in process, with the settle.
+// A port still held is PortInUseError's fixed text. Blocking.
+ContainerResult PreflightHostPorts(const RuntimeConfig& config, PortOps& ports);
+
 // start_container_inner's pre-flight for a missing container
-// (commands.rs:1751-1802): the app's own stale holders of the host ports
-// are freed; a port still blocked, or held by anything else, is an error
-// that carries the whole port check. Its value means the ports are clear.
-// Blocking.
+// (commands.rs:1751-1802), run before every create. First the in-process
+// probe (`ports.FirstInUse`, with the settle): free ports spawn nothing. A
+// port still held gets Tauri's check, so the app's own stale holders (a
+// leftover docker-proxy, say) are freed; a port still blocked after that is
+// StillBlockedError, and one held by anything else is PortInUseError's
+// fixed text (C1 12:25). Both carry the whole port check for
+// `port-conflict`. Its value means the ports are clear. Blocking.
 ContainerStartResult PreflightContainerPorts(const RuntimeConfig& config,
                                              PortOps& ports);
 
 // stop_container_inner's container branch (commands.rs:1832-1843).
 ContainerResult StopContainer(ContainerCli& cli, std::string_view name);
 
-// restart_existing (container/mod.rs:440-452).
-ContainerResult RestartContainer(ContainerCli& cli, std::string_view name);
+// restart_existing (container/mod.rs:440-452) for `config.container_name`,
+// with the pre-flight of its start half: a running container is stopped
+// first, so its own binding is gone, then PreflightHostPorts runs before
+// `start`. A port another app holds leaves the container stopped.
+ContainerResult RestartContainer(ContainerCli& cli,
+                                 const RuntimeConfig& config,
+                                 PortOps& ports);
 
 }  // namespace magican::runtime
 

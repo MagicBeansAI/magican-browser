@@ -49,8 +49,9 @@ ContainerResult CreateContainer(ContainerCli& cli,
 // RemoveContainerForReplace (stop if running or restarting, remove if
 // present), 500 ms, the port pre-flight, then the stage's `run`. Tauri
 // frees every port holder after the stop, the app's or not (:1897-1916); this
-// uses PreflightContainerPorts, which frees only the app's own and reports a
-// foreign holder with the port check for `port-conflict` (D6).
+// uses PreflightContainerPorts (the in-process probe first), which frees only
+// the app's own and reports a foreign holder as PortInUseError, with the
+// port check for `port-conflict` (D6).
 ContainerStartResult RecreateContainer(ContainerCli& cli,
                                        ContainerCreateHost& host,
                                        PortOps& ports,

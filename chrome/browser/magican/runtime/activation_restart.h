@@ -48,16 +48,18 @@ bool HasContainerRuntime(const RuntimeConfig& config,
                          std::optional<bool> env_manage);
 
 // The restart (bootstrap.rs:280-300): native runs ensure_service_started
-// then restart_service; container runs restart_existing, which never
-// creates a container. `container` is null when there is no container
-// runtime. Blocking.
+// then restart_service; container runs restart_existing (RestartContainer
+// on `config`'s container, with the port pre-flight before its start),
+// which never creates a container. `container` is null when there is no
+// container runtime. Blocking.
 base::expected<void, std::string> RestartForActivation(
     ManagedBackend backend,
     LaunchctlRunner& launchctl,
     uid_t uid,
     const base::FilePath& plist,
     ContainerCli* container,
-    std::string_view container_name);
+    const RuntimeConfig& config,
+    PortOps& ports);
 
 }  // namespace magican::runtime
 

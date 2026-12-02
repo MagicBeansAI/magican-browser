@@ -217,17 +217,11 @@ TEST(MagicanPortCheck, FreePortsKeepsOnlyPidsFromTheLastCheck) {
   EXPECT_TRUE(ConflictsForPids(kNone, last).empty());
 }
 
-TEST(MagicanPortCheck, ErrorsAreTauris) {
+TEST(MagicanPortCheck, StillBlockedErrorIsTauris) {
   constexpr std::array<uint16_t, 2> kPorts = {3002, 3003};
   EXPECT_EQ(StillBlockedError(kPorts),
             "Port(s) 3002, 3003 still in use after cleanup. Stop the "
             "conflicting process or change ports in Settings.");
-  const PortConflicts foreign = {{3002, 10, "node", false},
-                                 {3003, std::nullopt, std::nullopt, false}};
-  EXPECT_EQ(ForeignConflictError(foreign),
-            "Cannot start: port 3002 used by node (pid 10); port 3003 used "
-            "by unknown process. Free the port(s) or change them in "
-            "Settings.");
 }
 
 // C1 12:25: one fixed text, with the port and nothing about the holder.

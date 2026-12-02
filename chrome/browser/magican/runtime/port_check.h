@@ -111,9 +111,10 @@ std::optional<std::vector<uint32_t>> ParseFreePortsArgs(
 PortConflicts ConflictsForPids(base::span<const uint32_t> pids,
                                base::span<const PortConflict> last_check);
 
-// start_container_inner's errors (commands.rs:1766-1790).
+// start_container_inner's error when the app's own stale holders could not
+// be freed (commands.rs:1766-1776). Its foreign-holder error, which named
+// the other app and its pid, is PortInUseError's fixed text here (C1 12:25).
 std::string StillBlockedError(base::span<const uint16_t> ports);
-std::string ForeignConflictError(base::span<const PortConflict> foreign);
 
 // The port pre-flight before a start or create of the managed container
 // (C1, 2 Dec 12:25): the answer when a host port is already bound on
