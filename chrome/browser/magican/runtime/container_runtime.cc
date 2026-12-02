@@ -22,6 +22,7 @@
 #include "base/strings/string_split.h"
 #include "base/strings/string_util.h"
 #include "build/build_config.h"
+#include "chrome/browser/magican/runtime/runtime_facts.h"
 
 namespace magican::runtime {
 namespace {
@@ -771,10 +772,13 @@ ManagedContainerStatus ReadManagedContainerStatus(ContainerCli& cli,
   // The probe CheckRunningContainerPorts runs, in process (self c1-2050 r1
   // m1): only the ports the record serves only on an explicit
   // every-interface address, legacy or the LAN opt-in's (C2 review I-5).
+  // Only kHeld is taken: a port the probe cannot check leaves the plain
+  // exposed or shared text (C1, 3 Dec 00:05), as get_status only reports
+  // and the start refuses it.
   read.loopback_taken =
       (read.exposed_on_network || read.lan_shared) &&
       std::ranges::any_of(record.wildcard_only_ports, [&ports](uint16_t port) {
-        return ports.HeldOnLoopback(port);
+        return ports.ProbeLoopback(port) == PortProbe::kHeld;
       });
   return read;
 }
@@ -833,7 +837,15 @@ ContainerStartResult PreflightPorts(ContainerCli& cli,
   const std::array<ContainerPublish, 2> publishes = ContainerPublishes(config);
   // The in-process probe first (C1 12:25): when every port is free, or
   // frees within the settle, nothing is spawned.
-  if (!ports.FirstInUse(publishes)) {
+  const std::optional<BlockedPort> blocked = ports.FirstNotFree(publishes);
+  if (!blocked) {
+    return start;
+  }
+  // A port the probe cannot check fails closed (C1, 3 Dec 00:05): refused
+  // at once with the fixed text. No inspect, no lsof, nothing offered for
+  // freeing, and so no `start`, `run` or kill follows.
+  if (blocked->probe == PortProbe::kUnknown) {
+    start.result = base::unexpected(CantCheckPortError(blocked->port));
     return start;
   }
   // A port is held. It is our own runtime serving only when the managed
@@ -926,9 +938,20 @@ ContainerStartResult CheckRunningContainerPorts(ContainerCli& cli,
   // there exactly would take the browser's traffic.
   std::vector<ContainerPublish> taken;
   for (const ContainerPublish& publish : publishes) {
-    if (std::ranges::contains(record.wildcard_only_ports, publish.host_port) &&
-        ports.HeldOnLoopback(publish.host_port)) {
-      taken.push_back(publish);
+    if (!std::ranges::contains(record.wildcard_only_ports, publish.host_port)) {
+      continue;
+    }
+    switch (ports.ProbeLoopback(publish.host_port)) {
+      case PortProbe::kFree:
+        break;
+      case PortProbe::kHeld:
+        taken.push_back(publish);
+        break;
+      case PortProbe::kUnknown:
+        // Fails closed (C1, 3 Dec 00:05): not "not held". Refused at once
+        // with the fixed text; no lsof, and nothing offered for freeing.
+        start.result = base::unexpected(CantCheckPortError(publish.host_port));
+        return start;
     }
   }
   if (taken.empty()) {
@@ -1026,27 +1049,51 @@ std::string_view FreePortsStateUnknownError(ContainerTool tool) {
   return kFreePortsDockerNotAnsweringError;
 }
 
+std::string_view FreePortsNoCliError(ContainerTool tool) {
+  switch (tool) {
+    case ContainerTool::kAppleContainer:
+      return kFreePortsNoAppleContainerError;
+    case ContainerTool::kDocker:
+      return kFreePortsNoDockerError;
+  }
+  return kFreePortsNoDockerError;
+}
+
 base::expected<std::vector<uint16_t>, std::string> FreePortsUnlessContainerRuns(
+    const RuntimeFacts& facts,
+    ContainerTool tool,
     ContainerCli* cli,
-    std::string_view name,
     PortOps& ports,
     base::span<const PortConflict> conflicts) {
-  if (cli && !name.empty()) {
-    const ToolResult inspect =
-        cli->Run(GateInspectArgs(cli->tool(), name), kInspectTimeout);
-    switch (FreePortsGateFor(cli->tool(), name, inspect)) {
-      case FreePortsGate::kMayFree:
-        break;
-      case FreePortsGate::kRunning:
-        return base::unexpected(std::string(kFreePortsWhileRunningError));
-      case FreePortsGate::kNotStopped:
-        return base::unexpected(std::string(kFreePortsNotStoppedError));
-      case FreePortsGate::kUnknown:
-        return base::unexpected(
-            std::string(FreePortsStateUnknownError(cli->tool())));
-    }
+  // X3 P2-02 r5: only an inspect that confirms the state lets Free run,
+  // except where no managed container can exist at all.
+  if (!cli && facts.placement() != Placement::kContainer) {
+    return ports.Free(conflicts);
   }
-  return ports.Free(conflicts);
+  if (!facts.config_loads) {
+    return base::unexpected(std::string(kFreePortsConfigUnreadableError));
+  }
+  if (!cli) {
+    return base::unexpected(std::string(FreePortsNoCliError(tool)));
+  }
+  const std::string& name = facts.config.container_name;
+  if (base::TrimWhitespaceASCII(name, base::TRIM_ALL).empty()) {
+    return base::unexpected(std::string(kFreePortsNoContainerNameError));
+  }
+  const ToolResult inspect =
+      cli->Run(GateInspectArgs(cli->tool(), name), kInspectTimeout);
+  switch (FreePortsGateFor(cli->tool(), name, inspect)) {
+    case FreePortsGate::kMayFree:
+      return ports.Free(conflicts);
+    case FreePortsGate::kRunning:
+      return base::unexpected(std::string(kFreePortsWhileRunningError));
+    case FreePortsGate::kNotStopped:
+      return base::unexpected(std::string(kFreePortsNotStoppedError));
+    case FreePortsGate::kUnknown:
+      return base::unexpected(
+          std::string(FreePortsStateUnknownError(cli->tool())));
+  }
+  NOTREACHED();
 }
 
 ContainerResult StopContainer(ContainerCli& cli, std::string_view name) {
@@ -1056,6 +1103,13 @@ ContainerResult StopContainer(ContainerCli& cli, std::string_view name) {
 ContainerResult RestartContainer(ContainerCli& cli,
                                  const RuntimeConfig& config,
                                  PortOps& ports) {
+  // A port the probe cannot check (C1, 3 Dec 00:05) would fail the
+  // pre-flight after the stop: it is refused before anything runs, and the
+  // container keeps running. No settle: the container may hold the ports.
+  if (const std::optional<uint16_t> unknown =
+          ports.FirstUnknown(ContainerPublishes(config))) {
+    return base::unexpected(CantCheckPortError(*unknown));
+  }
   const std::string& name = config.container_name;
   const base::expected<ContainerStatus, std::string> status =
       InspectContainer(cli, name);

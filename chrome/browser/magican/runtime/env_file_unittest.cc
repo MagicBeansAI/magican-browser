@@ -6,16 +6,24 @@
 
 #include <sys/stat.h>
 
+#include <initializer_list>
 #include <map>
 #include <optional>
+#include <set>
 #include <string>
 #include <string_view>
+#include <utility>
+#include <vector>
 
+#include "base/files/file_enumerator.h"
 #include "base/files/file_path.h"
 #include "base/files/file_util.h"
 #include "base/files/scoped_temp_dir.h"
+#include "base/functional/callback.h"
 #include "base/json/json_writer.h"
 #include "base/strings/strcat.h"
+#include "base/test/bind.h"
+#include "base/time/time.h"
 #include "base/types/expected.h"
 #include "base/values.h"
 #include "chrome/browser/magican/runtime/env_file_internal.h"
@@ -48,37 +56,259 @@ std::string KeyAt(const base::DictValue& snapshot, size_t index) {
   return *(*snapshot.FindList("entries"))[index].GetDict().FindString("key");
 }
 
+// The values dotenvy sets from `content`.
+std::map<std::string, std::string> ValuesOf(std::string_view content) {
+  return ParseEnvFile(content).values;
+}
+
 // env_file.rs:807-813.
 TEST(MagicanEnvFile, ParsesQuotesAndExport) {
   const std::map<std::string, std::string> values =
-      ParseEnvValues("export FOO=\"bar baz\"\nPLAIN=abc\n# SKIP=no\n");
+      ValuesOf("export FOO=\"bar baz\"\nPLAIN=abc\n# SKIP=no\n");
   EXPECT_EQ(values.at("FOO"), "bar baz");
   EXPECT_EQ(values.at("PLAIN"), "abc");
   EXPECT_FALSE(values.contains("SKIP"));
 }
 
-TEST(MagicanEnvFile, ParsesLikeTauri) {
-  const std::map<std::string, std::string> values = ParseEnvValues(
-      "  A = 'single \\n kept'  \r\n"
-      "B=\"esc \\\"q\\\" \\\\ \\t \\x\"\n"
-      "1BAD=x\n"
-      "NOEQUALS\n"
-      "C=first\n"
-      "C=second\n"
-      "D=\n"
-      "E=\"\"\n"
-      "F=\"\n");
-  EXPECT_EQ(values.at("A"), "single \\n kept");
-  EXPECT_EQ(values.at("B"), "esc \"q\" \\ \t \\x");
-  EXPECT_FALSE(values.contains("1BAD"));
-  EXPECT_FALSE(values.contains("NOEQUALS"));
-  // The last assignment wins.
-  EXPECT_EQ(values.at("C"), "second");
-  EXPECT_EQ(values.at("D"), "");
-  EXPECT_EQ(values.at("E"), "");
-  // A quote left open runs to the end of the file, as in dotenvy, which
-  // sets nothing of it (AnOpenQuoteRunsToTheEnd). Tauri reads `"`.
-  EXPECT_FALSE(values.contains("F"));
+// X3 s6 r1 I1: the file is read with dotenvy 0.15.7's parser, not Tauri's.
+// dotenvy's own cases, parse.rs:282-330 (test_parse_line_env; note the five
+// spaces after KEY8=).
+TEST(MagicanEnvFile, ReadsLinesAsDotenvyDoes) {
+  constexpr std::string_view kBefore = R"env(
+KEY=1
+KEY2="2"
+KEY3='3'
+KEY4='fo ur'
+KEY5="fi ve"
+KEY6=s\ ix
+KEY7=
+)env";
+  // Written apart, so the source has no trailing whitespace.
+  constexpr std::string_view kKey8 = "KEY8=     \n";
+  constexpr std::string_view kAfter = R"env(KEY9=   # foo
+KEY10  ="whitespace before ="
+KEY11=    "whitespace after ="
+export="export as key"
+export   SHELL_LOVER=1
+)env";
+  const EnvFileRead read = ParseEnvFile(base::StrCat({kBefore, kKey8, kAfter}));
+  EXPECT_FALSE(read.stops);
+  EXPECT_TRUE(read.skipped.empty());
+  EXPECT_TRUE(read.expanded.empty());
+  const std::map<std::string, std::string> expected = {
+      {"KEY", "1"},
+      {"KEY2", "2"},
+      {"KEY3", "3"},
+      {"KEY4", "fo ur"},
+      {"KEY5", "fi ve"},
+      {"KEY6", "s ix"},
+      {"KEY7", ""},
+      {"KEY8", ""},
+      {"KEY9", ""},
+      {"KEY10", "whitespace before ="},
+      {"KEY11", "whitespace after ="},
+      {"export", "export as key"},
+      {"SHELL_LOVER", "1"},
+  };
+  EXPECT_EQ(read.values, expected);
+
+  // parse.rs:332-342 (test_parse_line_comment).
+  const EnvFileRead comments = ParseEnvFile("\n# foo=bar\n#    ");
+  EXPECT_FALSE(comments.stops);
+  EXPECT_TRUE(comments.values.empty());
+  // parse.rs:485-493 (with_dot): a key may hold a `.` after its first
+  // character, which Tauri's key rule refuses.
+  EXPECT_EQ(ValuesOf("\n    KEY.Value=VALUE\n    "),
+            (std::map<std::string, std::string>{{"KEY.Value", "VALUE"}}));
+  // Tauri's parser kept the last assignment; dotenvy sets the first
+  // (iter.rs:34-36).
+  EXPECT_EQ(ValuesOf("C=first\nC=second\n").at("C"), "first");
+  // A key on the first line after a byte order mark is read (iter.rs:58-66).
+  EXPECT_EQ(ValuesOf("\xEF\xBB\xBFK=1\n").at("K"), "1");
+}
+
+// parse.rs:363-394 (test_parse_value_escapes): dotenvy's escapes, quotes
+// and comments, which Tauri's parser read differently.
+TEST(MagicanEnvFile, ReadsValuesAsDotenvyDoes) {
+  const EnvFileRead read = ParseEnvFile(R"env(
+KEY=my\ cool\ value
+KEY2=\$sweet
+KEY3="awesome stuff \"mang\""
+KEY4='sweet $\fgs'\''fds'
+KEY5="'\"yay\\"\ "stuff"
+KEY6="lol" #well you see when I say lol wh
+KEY7="line 1\nline 2"
+)env");
+  EXPECT_FALSE(read.stops);
+  EXPECT_TRUE(read.expanded.empty());
+  const std::map<std::string, std::string> expected = {
+      {"KEY", "my cool value"},           {"KEY2", "$sweet"},
+      {"KEY3", "awesome stuff \"mang\""}, {"KEY4", "sweet $\\fgs'fds"},
+      {"KEY5", "'\"yay\\ stuff"},         {"KEY6", "lol"},
+      {"KEY7", "line 1\nline 2"},
+  };
+  EXPECT_EQ(read.values, expected);
+  // Where Tauri's parser differed: a comment after a bare value, a single
+  // quote that is literal to Tauri, and an escape only Tauri takes.
+  EXPECT_EQ(ValuesOf("A=general # the default\n").at("A"), "general");
+  EXPECT_EQ(ValuesOf("  A = 'single \\n kept'  \r\n").at("A"),
+            "single \\n kept");
+  EXPECT_EQ(ValuesOf("D=\nE=\"\"\n"),
+            (std::map<std::string, std::string>{{"D", ""}, {"E", ""}}));
+}
+
+// Every entry dotenvy fails, each on its own: parse.rs:344-361
+// (test_parse_line_invalid), :396-411 (test_parse_value_escapes_invalid),
+// :607-652 (a key starting with `.`, an illegal format, an illegal
+// escape). Loading stops there. A failed entry's key counts as skipped
+// once its `=` is read; a line that never reaches one names no key.
+TEST(MagicanEnvFile, EntriesDotenvyFails) {
+  for (std::string_view content :
+       {"  invalid    \n", "very bacon = yes indeed\n", "=value", ".Key=VALUE",
+        "<><><>"}) {
+    const EnvFileRead read = ParseEnvFile(content);
+    EXPECT_TRUE(read.stops) << content;
+    EXPECT_TRUE(read.values.empty()) << content;
+    EXPECT_TRUE(read.skipped.empty()) << content;
+  }
+  for (const auto& [content, key] :
+       std::initializer_list<std::pair<std::string_view, std::string_view>>{
+           {"KEY=my uncool value\n", "KEY"},
+           {"KEY2=\"why\n", "KEY2"},
+           {"KEY3='please stop''\n", "KEY3"},
+           {"KEY4=h\\8u\n", "KEY4"},
+           {"VALUE=>\\f<", "VALUE"},
+           {"T=\"a\\tb\"\n", "T"},
+           {"R=\"a\\rb\"\n", "R"},
+       }) {
+    const EnvFileRead read = ParseEnvFile(content);
+    EXPECT_TRUE(read.stops) << content;
+    EXPECT_TRUE(read.values.empty()) << content;
+    EXPECT_EQ(read.skipped, (std::set<std::string>{std::string(key)}))
+        << content;
+  }
+}
+
+// iter.rs:29-40: loading stops at the first entry dotenvy fails, so a key
+// assigned after it is skipped, unless an earlier entry set it. parse.rs:
+// 575-605 (should_not_parse_unfinished_substitutions) is one such file.
+TEST(MagicanEnvFile, LoadingStopsAtTheFirstFailedEntry) {
+  EnvFileRead read =
+      ParseEnvFile("\n    KEY=VALUE\n    KEY1=>${KEY{<\n    KEY2=2\n");
+  EXPECT_TRUE(read.stops);
+  EXPECT_EQ(read.values,
+            (std::map<std::string, std::string>{{"KEY", "VALUE"}}));
+  EXPECT_EQ(read.skipped, (std::set<std::string>{"KEY1", "KEY2"}));
+
+  read = ParseEnvFile("A=1\nB=has space\nC=3\nA=9\n# c\nNOEQUALS\nD=4\n");
+  EXPECT_TRUE(read.stops);
+  EXPECT_EQ(read.values, (std::map<std::string, std::string>{{"A", "1"}}));
+  EXPECT_EQ(read.skipped, (std::set<std::string>{"B", "C", "D"}));
+
+  // A NUL in a value makes the backend's set_var panic: it fails too.
+  read = ParseEnvFile(
+      base::StrCat({"A=1\nB=x", std::string(1, '\0'), "y\nC=2\n"}));
+  EXPECT_TRUE(read.stops);
+  EXPECT_EQ(read.values, (std::map<std::string, std::string>{{"A", "1"}}));
+  EXPECT_EQ(read.skipped, (std::set<std::string>{"B", "C"}));
+}
+
+// parse.rs:414-568 and tests/test-variable-substitution.rs: a `$` outside
+// single quotes and not escaped is a substitution, which dotenvy fills
+// from the backend's environment. Such a value is marked expanded and its
+// substitutions are left out; the rest of it, and whether it loads, follow
+// dotenvy.
+TEST(MagicanEnvFile, SubstitutionsAreMarkedNotFilled) {
+  EnvFileRead read = ParseEnvFile(R"env(
+KEY=test
+KEY1="${KEY}"
+KEY2=">$KEY1<>${KEY2}<"
+KEY3=>\$KEY1<>\${KEY2}<
+KEY4=">\$KEY1<>\${KEY2}<"
+KEY5='>${KEY1}<>$KEY2<'
+KEY6=$KEY$KEY
+KEY7=">$KEY1_1<>$KEY1}<>$KEY1{<"
+KEY8=${KEY1}+KEY_VALUE
+STRONG='$ZZZ>>$KEY>>$KEY1>>${KEY}1>>$KEY_U>>${KEY_U}>>\$KEY'
+WEAK="$ZZZ>>$KEY>>$KEY1>>${KEY}1>>$KEY_U>>${KEY_U}>>\$KEY"
+BARE=$ZZZ>>$KEY>>$KEY1>>${KEY}1>>$KEY_U>>${KEY_U}>>\$KEY
+SPACE=$A b
+)env");
+  EXPECT_FALSE(read.stops);
+  EXPECT_EQ(read.expanded,
+            (std::set<std::string>{"KEY1", "KEY2", "KEY6", "KEY7", "KEY8",
+                                   "WEAK", "BARE", "SPACE"}));
+  EXPECT_EQ(read.values.at("KEY"), "test");
+  EXPECT_EQ(read.values.at("KEY3"), ">$KEY1<>${KEY2}<");
+  EXPECT_EQ(read.values.at("KEY4"), ">$KEY1<>${KEY2}<");
+  EXPECT_EQ(read.values.at("KEY5"), ">${KEY1}<>$KEY2<");
+  EXPECT_EQ(read.values.at("STRONG"),
+            "$ZZZ>>$KEY>>$KEY1>>${KEY}1>>$KEY_U>>${KEY_U}>>\\$KEY");
+  // The character that ends a name is taken as text, even a quote: the
+  // `"` after `$A` does not close the quote, so the entry fails.
+  for (std::string_view content :
+       {"K=\"$A\"\n", "K=\"$A\xC3\xA9\"\n", "K=${A\n"}) {
+    read = ParseEnvFile(content);
+    EXPECT_TRUE(read.stops) << content;
+    EXPECT_EQ(read.skipped, (std::set<std::string>{"K"})) << content;
+  }
+  // Rust's char::is_alphanumeric decides what a name holds: E ACUTE is a
+  // letter and runs on in the name above; the EURO SIGN is not, so it ends
+  // the name and the `"` closes the quote.
+  read = ParseEnvFile("K=\"$A\xE2\x82\xAC\"\nL=\"${A}\"\n");
+  EXPECT_FALSE(read.stops);
+  EXPECT_EQ(read.expanded, (std::set<std::string>{"K", "L"}));
+}
+
+// tests/test-multiline.rs and tests/test-multiline-comment.rs: values over
+// several lines, and comments around them.
+TEST(MagicanEnvFile, ReadsMultiLineValuesAsDotenvyDoes) {
+  // The Rust test's `value`: a real line break, then `\n` and `\"QUOTED\"`
+  // as written.
+  constexpr std::string_view kValue =
+      "-----BEGIN PRIVATE KEY-----\n-----END PRIVATE KEY-----\\n\\\"QUOTED"
+      "\\\"";
+  const EnvFileRead read = ParseEnvFile(
+      base::StrCat({"\nKEY=my\\ cool\\ value\n"
+                    "KEY3=\"awesome \\\"stuff\\\"\nmore\non other\nlines\"\n"
+                    "KEY4='hello '\\''world'\"\ngood ' \\'morning\"\n"
+                    "WEAK=\"",
+                    kValue, "\"\nSTRONG='", kValue, "'\n"}));
+  EXPECT_FALSE(read.stops);
+  EXPECT_EQ(read.values.at("KEY"), "my cool value");
+  EXPECT_EQ(read.values.at("KEY3"), "awesome \"stuff\"\nmore\non other\nlines");
+  EXPECT_EQ(read.values.at("KEY4"), "hello 'world\ngood ' 'morning");
+  EXPECT_EQ(read.values.at("WEAK"),
+            "-----BEGIN PRIVATE KEY-----\n-----END PRIVATE KEY-----\n"
+            "\"QUOTED\"");
+  EXPECT_EQ(read.values.at("STRONG"), kValue);
+
+  const EnvFileRead comments = ParseEnvFile(R"env(
+# Start of .env file
+# Comment line with single ' quote
+# Comment line with double " quote
+ # Comment line with double " quote and starts with a space
+TESTKEY1=test_val # 1 '" comment
+TESTKEY2=test_val_with_#_hash # 2 '" comment
+TESTKEY3="test_val quoted with # hash" # 3 '" comment
+TESTKEY4="Line 1
+# Line 2
+Line 3" # 4 Multiline "' comment
+TESTKEY5="Line 4
+# Line 5
+Line 6
+" # 5 Multiline "' comment
+# End of .env file
+)env");
+  EXPECT_FALSE(comments.stops);
+  const std::map<std::string, std::string> expected = {
+      {"TESTKEY1", "test_val"},
+      {"TESTKEY2", "test_val_with_#_hash"},
+      {"TESTKEY3", "test_val quoted with # hash"},
+      {"TESTKEY4", "Line 1\n# Line 2\nLine 3"},
+      {"TESTKEY5", "Line 4\n# Line 5\nLine 6\n"},
+  };
+  EXPECT_EQ(comments.values, expected);
 }
 
 // A PEM key pasted with its line breaks, double-quoted: one value to
@@ -99,7 +329,7 @@ std::string PemFile() {
 // The PEM is one entry and one row: no line inside it is a key, and no part
 // of it reaches the snapshot, not even as a key or label.
 TEST(MagicanEnvFile, AMultiLineValueIsOneEntry) {
-  const std::map<std::string, std::string> values = ParseEnvValues(PemFile());
+  const std::map<std::string, std::string> values = ValuesOf(PemFile());
   EXPECT_EQ(values.size(), 3u);
   EXPECT_EQ(values.at("A"), "1");
   EXPECT_EQ(values.at("GITHUB_APP_PRIVATE_KEY"), kPemValue);
@@ -152,16 +382,15 @@ TEST(MagicanEnvFile, AMultiLineValueIsMaskedWhateverItsKey) {
 // them; a `#` after whitespace, outside quotes, starts a comment; a line
 // that is a comment opens no quote; a leading byte order mark is skipped.
 TEST(MagicanEnvFile, EntriesEndWhereDotenvySays) {
-  const std::map<std::string, std::string> values = ParseEnvValues(
-      // `\'` does not close a single quote: S has three lines.
-      "S='a\\'\nX1=1\n'\n"
-      // `\"` does not close a double quote either.
+  const EnvFileRead read = ParseEnvFile(
+      // `\"` does not close a double quote: D has three lines.
       "D=\"a\\\"\nX2=2\n\"\n"
       // Outside quotes `\"` opens nothing.
       "E=a\\\"b\nK1=1\n"
       // A comment after whitespace holds no quote.
       "C=1 # it's\nK2=2\n"
-      // A `#` right after a value is not a comment.
+      // A `#` right after a value is not a comment: its `'` opens a quote,
+      // which the third line closes.
       "H=1#it's\nX3=3\n'\n"
       // A line of whitespace and a `#` is a comment: its `'` opens nothing.
       "  # it's\nK3=3\n"
@@ -169,43 +398,57 @@ TEST(MagicanEnvFile, EntriesEndWhereDotenvySays) {
       "N=1\xC2\xA0# it's\nK4=4\n"
       // A `\` at the end of a line escapes its line break only.
       "B=\\\nK5=5\n");
-  for (const char* key :
-       {"S", "D", "E", "C", "H", "N", "B", "K1", "K2", "K3", "K4", "K5"}) {
-    EXPECT_TRUE(values.contains(key)) << key;
-  }
-  for (const char* key : {"X1", "X2", "X3"}) {
-    EXPECT_FALSE(values.contains(key)) << key;
-  }
-  EXPECT_EQ(values.size(), 12u);
-  // dotenvy reads D the same.
-  EXPECT_EQ(values.at("D"), "a\"\nX2=2\n");
-  EXPECT_EQ(ParseEnvValues("\xEF\xBB\xBF# it's\nK=1\n").at("K"), "1");
+  EXPECT_FALSE(read.stops);
+  const std::map<std::string, std::string> expected = {
+      {"D", "a\"\nX2=2\n"}, {"E", "a\"b"}, {"C", "1"},  {"H", "1#its\nX3=3\n"},
+      {"N", "1"},           {"B", ""},     {"K1", "1"}, {"K2", "2"},
+      {"K3", "3"},          {"K4", "4"},   {"K5", "5"},
+  };
+  EXPECT_EQ(read.values, expected);
+  EXPECT_EQ(ValuesOf("\xEF\xBB\xBF# it's\nK=1\n").at("K"), "1");
+
+  // `\'` does not close a single quote either: S has three lines, and no
+  // line of it is a key. parse_value then takes the `\` as text and the
+  // `'` as the end of the quote, so the last line opens another that never
+  // closes, and S fails.
+  const EnvFileRead single = ParseEnvFile("S='a\\'\nX1=1\n'\nK=2\n");
+  EXPECT_TRUE(single.stops);
+  EXPECT_TRUE(single.values.empty());
+  EXPECT_EQ(single.skipped, (std::set<std::string>{"S", "K"}));
 }
 
 // A quote left open runs to the end of the file. dotenvy fails that entry
 // (iter.rs:136-141) and sets nothing of it, so neither its key nor a line
 // after it is set. So does a last line without a line break that ends in an
-// odd run of `\` or of whitespace.
+// odd run of `\` or of whitespace. The snapshot lists the open entry's key
+// as one that does not load, and no line inside it.
 TEST(MagicanEnvFile, AnOpenQuoteRunsToTheEnd) {
   constexpr char kOpen[] = "A=1\nU=\"open\nB=2\n# c\n";
-  std::map<std::string, std::string> values = ParseEnvValues(kOpen);
+  std::map<std::string, std::string> values = ValuesOf(kOpen);
   EXPECT_EQ(values.size(), 1u);
   EXPECT_EQ(values.at("A"), "1");
   const base::DictValue snapshot =
       EnvSnapshotValue({"production", base::FilePath("/r/.env")}, true, kOpen);
-  // The 42 known keys and A.
-  EXPECT_EQ(snapshot.FindList("entries")->size(), 43u);
-  EXPECT_FALSE(EntryFor(snapshot, "U"));
+  // The 42 known keys, A and U.
+  EXPECT_EQ(snapshot.FindList("entries")->size(), 44u);
+  const base::DictValue* open = EntryFor(snapshot, "U");
+  ASSERT_TRUE(open);
+  EXPECT_EQ(open->FindBool("loads"), false);
+  EXPECT_EQ(*open->FindString("value_preview"), kWontLoadPreview);
   EXPECT_FALSE(EntryFor(snapshot, "B"));
+  EXPECT_EQ(snapshot.FindBool("loads"), false);
   for (std::string_view content :
        {"A=1\nB='x", "A=1\nB='x\n", "A=1\nB=2\\", "A=1\nB=2 "}) {
-    values = ParseEnvValues(content);
-    EXPECT_EQ(values.size(), 1u) << content;
-    EXPECT_FALSE(values.contains("B")) << content;
+    const EnvFileRead read = ParseEnvFile(content);
+    EXPECT_EQ(read.values.size(), 1u) << content;
+    EXPECT_FALSE(read.values.contains("B")) << content;
+    EXPECT_TRUE(read.stops) << content;
+    EXPECT_TRUE(read.skipped.contains("B")) << content;
   }
-  // Two spaces, or a line break, end it.
-  EXPECT_EQ(ParseEnvValues("A=1\nB=2  ").at("B"), "2");
-  EXPECT_EQ(ParseEnvValues("A=1\nB=2\\\n").at("B"), "2\\");
+  // Two spaces, or a line break, end it. A `\` before the line break
+  // escapes it, and parse_value then ends on an escape, which it allows.
+  EXPECT_EQ(ValuesOf("A=1\nB=2  ").at("B"), "2");
+  EXPECT_EQ(ValuesOf("A=1\nB=2\\\n").at("B"), "2");
 
   // The editor replaces or removes the open entry with all its lines, and
   // keeps it byte for byte for an edit of another key.
@@ -224,14 +467,14 @@ TEST(MagicanEnvFile, UpdateKeepsAMultiLineEntryWhole) {
 
   std::string next = UpdateEnvContent(PemFile(), "MAGICIAN_PORT", "1");
   EXPECT_EQ(next, base::StrCat({"A=1\n", kPemEntry, "MAGICIAN_PORT=1\n"}));
-  EXPECT_EQ(ParseEnvValues(next).at("GITHUB_APP_PRIVATE_KEY"), kPemValue);
+  EXPECT_EQ(ValuesOf(next).at("GITHUB_APP_PRIVATE_KEY"), kPemValue);
   next = UpdateEnvContent(PemFile(), "A", std::nullopt);
   EXPECT_EQ(next, base::StrCat({kPemEntry, "MAGICIAN_PORT=3002\n"}));
-  EXPECT_EQ(ParseEnvValues(next).at("GITHUB_APP_PRIVATE_KEY"), kPemValue);
+  EXPECT_EQ(ValuesOf(next).at("GITHUB_APP_PRIVATE_KEY"), kPemValue);
   next = UpdateEnvContent(PemFile(), "NEW", "v");
   EXPECT_EQ(next,
             base::StrCat({PemFile(), "\n# Added by Magican Desktop\nNEW=v\n"}));
-  std::map<std::string, std::string> values = ParseEnvValues(next);
+  std::map<std::string, std::string> values = ValuesOf(next);
   EXPECT_EQ(values.size(), 4u);
   EXPECT_EQ(values.at("GITHUB_APP_PRIVATE_KEY"), kPemValue);
   EXPECT_EQ(values.at("NEW"), "v");
@@ -242,7 +485,7 @@ TEST(MagicanEnvFile, UpdateKeepsAMultiLineEntryWhole) {
   EXPECT_EQ(next,
             base::StrCat(
                 {PemFile(), "\n# Added by Magican Desktop\nRk9yZXZlcg=x\n"}));
-  values = ParseEnvValues(next);
+  values = ValuesOf(next);
   EXPECT_EQ(values.at("GITHUB_APP_PRIVATE_KEY"), kPemValue);
   EXPECT_EQ(values.at("Rk9yZXZlcg"), "x");
 }
@@ -278,11 +521,17 @@ TEST(MagicanEnvFile, UpdateKeepsCommentsAndDropsCarriageReturns) {
 }
 
 TEST(MagicanEnvFile, RenderedValuesReadBack) {
+  // Every value a save takes reads back through dotenvy's parser as given.
+  // (Tauri's `\r` and `\t` escapes are not dotenvy's; a save refuses those
+  // characters, SaveArgumentsRefuseControlCharacters.)
   for (std::string_view value :
        {"plain-value_1.2/3:4@5%6+7=8,9", "two words", "q\"uote", "back\\slash",
-        "line\nbreak\r\ttab", "#hash"}) {
+        "#hash", "it's", "a = b # c", "\xC3\xA9 \xC2\xA0", " lead", "trail "}) {
     const std::string content = UpdateEnvContent("", "K", value);
-    EXPECT_EQ(ParseEnvValues(content).at("K"), value) << content;
+    const EnvFileRead read = ParseEnvFile(content);
+    EXPECT_FALSE(read.stops) << content;
+    EXPECT_FALSE(read.expanded.contains("K")) << content;
+    EXPECT_EQ(read.values.at("K"), value) << content;
   }
   EXPECT_EQ(UpdateEnvContent("", "K", "a,b"),
             "# Added by Magican Desktop\nK=a,b\n");
@@ -307,7 +556,9 @@ TEST(MagicanEnvFile, DollarValuesAreSingleQuoted) {
   for (std::string_view value : {"pa$$word", "${HOME} \"x\" \\n #y",
                                  " $lead and trail$ ", "$", "pa$s\\\\"}) {
     const std::string content = UpdateEnvContent("", "K", value);
-    EXPECT_EQ(ParseEnvValues(content).at("K"), value) << content;
+    const EnvFileRead read = ParseEnvFile(content);
+    EXPECT_EQ(read.values.at("K"), value) << content;
+    EXPECT_FALSE(read.expanded.contains("K")) << content;
   }
 }
 
@@ -487,9 +738,14 @@ TEST(MagicanEnvFile, SnapshotListsKnownKeysThenTheRest) {
   EXPECT_EQ(*snapshot.FindString("path"), "/r/.env");
   EXPECT_EQ(snapshot.FindBool("exists"), true);
   EXPECT_EQ(snapshot.FindBool("restart_required"), true);
+  EXPECT_EQ(snapshot.FindBool("loads"), true);
+  EXPECT_TRUE(snapshot.Find("load_warning")->is_none());
   const base::ListValue& entries = *snapshot.FindList("entries");
   // 42 known keys and the two unknown ones.
   ASSERT_EQ(entries.size(), 44u);
+  for (const base::Value& entry : entries) {
+    EXPECT_EQ(entry.GetDict().FindBool("loads"), true);
+  }
   EXPECT_EQ(KeyAt(snapshot, 0), "OPENAI_API_KEY");
   EXPECT_EQ(KeyAt(snapshot, 1), "ANTHROPIC_API_KEY");
   EXPECT_EQ(KeyAt(snapshot, 41), "MAGICIAN_VOSK_MODEL_DIR");
@@ -558,6 +814,69 @@ TEST(MagicanEnvFile, SnapshotNeverHoldsASecretWhole) {
   }
 }
 
+// X3 s6 r1 I1: every key assigned at or after the entry dotenvy stops at,
+// and not set before it, is marked as not loading, with a fixed preview
+// and no part of its value; the file says so with a fixed text. A key set
+// before the stop loads, even if the file assigns it again after.
+TEST(MagicanEnvFile, SnapshotMarksWhatWontLoad) {
+  const base::DictValue snapshot =
+      EnvSnapshotValue({"production", base::FilePath("/r/.env")}, true,
+                       "MAGICIAN_PORT=3002\n"
+                       "MEET_BOT_THREAD=SECRETVALUE0 x\n"
+                       "OPENAI_API_KEY=sk-SECRETVALUE1\n"
+                       "MAGICIAN_PORT=SECRETVALUE4\n"
+                       "ZED_TOKEN=\"SECRETVALUE2\n");
+  EXPECT_EQ(snapshot.FindBool("loads"), false);
+  EXPECT_EQ(*snapshot.FindString("load_warning"), kEnvFileStopsText);
+  // The 42 known keys and ZED_TOKEN.
+  EXPECT_EQ(snapshot.FindList("entries")->size(), 43u);
+  const base::DictValue* port = EntryFor(snapshot, "MAGICIAN_PORT");
+  ASSERT_TRUE(port);
+  EXPECT_EQ(port->FindBool("loads"), true);
+  EXPECT_EQ(*port->FindString("value_preview"), "3002");
+  for (std::string_view key :
+       {"MEET_BOT_THREAD", "OPENAI_API_KEY", "ZED_TOKEN"}) {
+    const base::DictValue* entry = EntryFor(snapshot, key);
+    ASSERT_TRUE(entry) << key;
+    EXPECT_EQ(entry->FindBool("loads"), false) << key;
+    EXPECT_EQ(entry->FindBool("present"), true) << key;
+    EXPECT_EQ(entry->FindBool("empty"), false) << key;
+    EXPECT_EQ(entry->FindBool("secret"), true) << key;
+    EXPECT_EQ(*entry->FindString("value_preview"), "Won't load") << key;
+  }
+  const base::DictValue* gemini = EntryFor(snapshot, "GEMINI_API_KEY");
+  ASSERT_TRUE(gemini);
+  EXPECT_EQ(gemini->FindBool("present"), false);
+  EXPECT_EQ(gemini->FindBool("loads"), true);
+  const std::optional<std::string> json = base::WriteJson(snapshot);
+  ASSERT_TRUE(json);
+  EXPECT_EQ(json->find("SECRETVALUE"), std::string::npos);
+  EXPECT_EQ(std::string_view(kEnvFileStopsText),
+            std::string_view("Magician stops reading this file at a line it "
+                             "can't parse, so the values marked as not "
+                             "loading are skipped. Fix that line, then "
+                             "restart."));
+}
+
+// A value dotenvy fills from the backend's environment is masked whatever
+// its key: its text depends on that environment, and the file's own may be
+// another key's secret.
+TEST(MagicanEnvFile, SnapshotMasksASubstitution) {
+  const base::DictValue snapshot = EnvSnapshotValue(
+      {"production", base::FilePath("/r/.env")}, true,
+      "OPENAI_API_KEY=sk-SECRETVALUE1\nMEET_BOT_THREAD=x$OPENAI_API_KEY\n"
+      "MEET_BOT_STT='$literal'\n");
+  const base::DictValue* thread = EntryFor(snapshot, "MEET_BOT_THREAD");
+  ASSERT_TRUE(thread);
+  EXPECT_EQ(thread->FindBool("secret"), true);
+  EXPECT_EQ(thread->FindBool("loads"), true);
+  EXPECT_EQ(*thread->FindString("value_preview"), kMask);
+  const base::DictValue* stt = EntryFor(snapshot, "MEET_BOT_STT");
+  ASSERT_TRUE(stt);
+  EXPECT_EQ(stt->FindBool("secret"), false);
+  EXPECT_EQ(*stt->FindString("value_preview"), "$literal");
+}
+
 TEST(MagicanEnvFile, SaveArgumentsAreTheRequest) {
   const base::Value save(base::DictValue().Set(
       "request", base::DictValue().Set("key", "FOO").Set("value", "bar")));
@@ -597,6 +916,68 @@ TEST(MagicanEnvFile, SaveArgumentsAreTheRequest) {
   EXPECT_FALSE(ParseSaveEnvironmentValueArgs(&outer));
   const base::Value bare(base::DictValue().Set("key", "FOO"));
   EXPECT_FALSE(ParseSaveEnvironmentValueArgs(&bare));
+}
+
+// X3 s6 r1 I2: a save may carry the snapshot's "version", 64 lowercase hex
+// digits. Without one it is the save the current page sends.
+TEST(MagicanEnvFile, SaveArgumentsTakeAnOptionalVersion) {
+  const std::string version =
+      base::StrCat({"0123456789abcdef", std::string(48, 'f')});
+  const auto save = [](base::Value version_value) {
+    return base::Value(base::DictValue().Set(
+        "request", base::DictValue()
+                       .Set("key", "FOO")
+                       .Set("value", "bar")
+                       .Set("version", std::move(version_value))));
+  };
+  base::Value args = save(base::Value(version));
+  std::optional<EnvValueEdit> edit = ParseSaveEnvironmentValueArgs(&args);
+  ASSERT_TRUE(edit);
+  EXPECT_EQ(edit->version, version);
+  EXPECT_EQ(edit->value, "bar");
+  const base::Value remove(base::DictValue().Set(
+      "request", base::DictValue().Set("key", "FOO").Set("version", version)));
+  edit = ParseSaveEnvironmentValueArgs(&remove);
+  ASSERT_TRUE(edit);
+  EXPECT_FALSE(edit->value);
+  EXPECT_EQ(edit->version, version);
+  std::vector<base::Value> bad;
+  bad.emplace_back(std::string(63, 'a'));
+  bad.emplace_back(std::string(65, 'a'));
+  bad.emplace_back(std::string(64, 'A'));
+  bad.emplace_back(std::string(64, 'g'));
+  bad.emplace_back(1);
+  bad.emplace_back();
+  for (const base::Value& value : bad) {
+    args = save(value.Clone());
+    EXPECT_FALSE(ParseSaveEnvironmentValueArgs(&args)) << value;
+  }
+  const base::Value without(base::DictValue().Set(
+      "request", base::DictValue().Set("key", "FOO").Set("value", "bar")));
+  edit = ParseSaveEnvironmentValueArgs(&without);
+  ASSERT_TRUE(edit);
+  EXPECT_FALSE(edit->version);
+}
+
+// The snapshot's "version" follows the file's text, and nothing else: equal
+// for the same text, different for other text, and a missing file is not
+// an empty one.
+TEST(MagicanEnvFile, SnapshotVersionFollowsTheText) {
+  const auto version_of = [](bool exists, std::string_view content) {
+    return *EnvSnapshotValue({"production", base::FilePath("/r/.env")}, exists,
+                             content)
+                .FindString("version");
+  };
+  const std::string version = version_of(true, "A=1\n");
+  EXPECT_EQ(version.size(), 64u);
+  EXPECT_EQ(version.find_first_not_of("0123456789abcdef"), std::string::npos);
+  EXPECT_EQ(version_of(true, "A=1\n"), version);
+  EXPECT_EQ(
+      *EnvSnapshotValue({"override", base::FilePath("/o.env")}, true, "A=1\n")
+           .FindString("version"),
+      version);
+  EXPECT_NE(version_of(true, "A=2\n"), version);
+  EXPECT_NE(version_of(true, ""), version_of(false, ""));
 }
 
 // A value of up to kMaxEnvValueBytes is taken; a longer one is refused.
@@ -982,11 +1363,9 @@ TEST_F(MagicanEnvFileDiskTest, SaveRefusesAValueAnOpenQuoteWouldTakeIn) {
   EnvValueEdit edit;
   edit.key = "NEW";
   edit.value = "v";
-  EXPECT_EQ(ErrorOf(SaveEnvValue(file_, edit)),
-            base::StrCat({"failed to replace ", file_.path.value(),
-                          ": an earlier line leaves a quote open"}));
+  EXPECT_EQ(ErrorOf(SaveEnvValue(file_, edit)), kEnvSaveWontLoadText);
   edit.key = "B";
-  EXPECT_FALSE(SaveEnvValue(file_, edit).has_value());
+  EXPECT_EQ(ErrorOf(SaveEnvValue(file_, edit)), kEnvSaveWontLoadText);
   std::string written;
   ASSERT_TRUE(base::ReadFileToString(file_.path, &written));
   EXPECT_EQ(written, kOpen);
@@ -1006,6 +1385,235 @@ TEST_F(MagicanEnvFileDiskTest, SaveRefusesAValueAnOpenQuoteWouldTakeIn) {
   ASSERT_TRUE(SaveEnvValue(file_, edit).has_value());
   ASSERT_TRUE(base::ReadFileToString(file_.path, &written));
   EXPECT_EQ(written, "A=9\nU=x\n\n# Added by Magican Desktop\nB=3\n");
+}
+
+// X3 s6 r1 I1: an earlier entry dotenvy fails (here an unquoted space)
+// stops the backend before any later value. A save of a key after it, in
+// place or appended, is refused with a fixed text and writes nothing. A save
+// before it, a removal, and a save that fixes the failed entry itself are
+// written.
+TEST_F(MagicanEnvFileDiskTest, SaveRefusesAValueTheBackendWouldSkip) {
+  constexpr std::string_view kBroken = "A=1\nMEET_BOT_THREAD=two words\nB=2\n";
+  ASSERT_TRUE(base::CreateDirectory(file_.path.DirName()));
+  ASSERT_TRUE(base::WriteFile(file_.path, kBroken));
+  EnvValueEdit edit;
+  for (std::string_view key : {"B", "NEW"}) {
+    edit.key = std::string(key);
+    edit.value = "3";
+    EXPECT_EQ(ErrorOf(SaveEnvValue(file_, edit)), kEnvSaveWontLoadText) << key;
+  }
+  EXPECT_EQ(std::string_view(kEnvSaveWontLoadText),
+            std::string_view("Nothing was saved: Magician stops reading the "
+                             "environment file at an earlier line, so it "
+                             "would skip this value. Fix that line first."));
+  std::string written;
+  ASSERT_TRUE(base::ReadFileToString(file_.path, &written));
+  EXPECT_EQ(written, kBroken);
+
+  edit.key = "A";
+  edit.value = "9";
+  base::expected<base::DictValue, std::string> snapshot =
+      SaveEnvValue(file_, edit);
+  ASSERT_TRUE(snapshot.has_value()) << snapshot.error();
+  EXPECT_EQ(snapshot->FindBool("loads"), false);
+  const base::DictValue* b = EntryFor(*snapshot, "B");
+  ASSERT_TRUE(b);
+  EXPECT_EQ(b->FindBool("loads"), false);
+
+  // Fixing the failed entry: it is replaced in place, quoted, and every
+  // later entry loads again.
+  edit.key = "MEET_BOT_THREAD";
+  edit.value = "two words";
+  snapshot = SaveEnvValue(file_, edit);
+  ASSERT_TRUE(snapshot.has_value()) << snapshot.error();
+  EXPECT_EQ(snapshot->FindBool("loads"), true);
+  EXPECT_TRUE(snapshot->Find("load_warning")->is_none());
+  b = EntryFor(*snapshot, "B");
+  ASSERT_TRUE(b);
+  EXPECT_EQ(b->FindBool("loads"), true);
+  ASSERT_TRUE(base::ReadFileToString(file_.path, &written));
+  EXPECT_EQ(written, "A=9\nMEET_BOT_THREAD=\"two words\"\nB=2\n");
+
+  // A removal sets nothing, so it is never refused for an earlier entry.
+  ASSERT_TRUE(base::WriteFile(file_.path, kBroken));
+  edit.key = "B";
+  edit.value = std::nullopt;
+  ASSERT_TRUE(SaveEnvValue(file_, edit).has_value());
+  ASSERT_TRUE(base::ReadFileToString(file_.path, &written));
+  EXPECT_EQ(written, "A=1\nMEET_BOT_THREAD=two words\n");
+}
+
+// The names in `folder`, files and folders.
+std::vector<std::string> NamesIn(const base::FilePath& folder) {
+  std::vector<std::string> names;
+  base::FileEnumerator files(
+      folder, /*recursive=*/false,
+      base::FileEnumerator::FILES | base::FileEnumerator::DIRECTORIES);
+  for (base::FilePath path = files.Next(); !path.empty(); path = files.Next()) {
+    names.push_back(path.BaseName().value());
+  }
+  return names;
+}
+
+// X3 s6 r1 I2: a save is a compare-and-swap. Whatever another writer does
+// to the file between the save's read and its rename (Magican Desktop's
+// editor or its key migration, which take no browser lease), the save
+// writes nothing, answers a fixed text, and leaves no temporary file; the
+// other writer's file is kept as it left it.
+TEST_F(MagicanEnvFileDiskTest, SaveRefusesWhenTheFileChangesMeanwhile) {
+  constexpr std::string_view kBefore = "A=1\nB=2\n";
+  constexpr std::string_view kDesktop = "A=1\nB=2\nDESKTOP=x\n";
+  const base::FilePath folder = file_.path.DirName();
+  ASSERT_TRUE(base::CreateDirectory(folder));
+  const base::FilePath moved = dir_.GetPath().Append("desktop.tmp");
+  EnvValueEdit edit;
+  edit.key = "B";
+  edit.value = "3";
+
+  struct Case {
+    const char* what;
+    base::RepeatingClosure change;
+    // What the path holds afterwards; nullopt for nothing.
+    std::optional<std::string_view> left;
+  };
+  const std::vector<Case> cases = {
+      {"written in place", base::BindLambdaForTesting([&] {
+         ASSERT_TRUE(base::WriteFile(file_.path, kDesktop));
+       }),
+       kDesktop},
+      {"replaced by a rename, as Desktop's atomic write does",
+       base::BindLambdaForTesting([&] {
+         ASSERT_TRUE(base::WriteFile(moved, kDesktop));
+         ASSERT_TRUE(base::Move(moved, file_.path));
+       }),
+       kDesktop},
+      {"the same bytes written again, with a new modification time",
+       base::BindLambdaForTesting([&] {
+         ASSERT_TRUE(base::WriteFile(file_.path, kBefore));
+         ASSERT_TRUE(base::TouchFile(file_.path, base::Time::Now(),
+                                     base::Time::Now() + base::Hours(1)));
+       }),
+       kBefore},
+      {"its mode changed", base::BindLambdaForTesting([&] {
+         ASSERT_TRUE(base::SetPosixFilePermissions(file_.path, 0600));
+       }),
+       kBefore},
+      {"deleted", base::BindLambdaForTesting([&] {
+         ASSERT_TRUE(base::DeleteFile(file_.path));
+       }),
+       std::nullopt},
+  };
+  for (const Case& c : cases) {
+    ASSERT_TRUE(base::WriteFile(file_.path, kBefore));
+    ASSERT_TRUE(base::SetPosixFilePermissions(file_.path, 0644));
+    int calls = 0;
+    EXPECT_EQ(ErrorOf(SaveEnvValueForTesting(file_, edit,
+                                             [&] {
+                                               ++calls;
+                                               c.change.Run();
+                                             })),
+              kEnvFileChangedText)
+        << c.what;
+    EXPECT_EQ(calls, 1) << c.what;
+    std::string written;
+    if (c.left) {
+      ASSERT_TRUE(base::ReadFileToString(file_.path, &written)) << c.what;
+      EXPECT_EQ(written, *c.left) << c.what;
+      EXPECT_EQ(NamesIn(folder), std::vector<std::string>{".env"}) << c.what;
+    } else {
+      EXPECT_FALSE(base::PathExists(file_.path)) << c.what;
+      EXPECT_TRUE(NamesIn(folder).empty()) << c.what;
+    }
+  }
+
+  // Nothing at the path when the save read it, and a file there before the
+  // rename: Desktop's new file is kept.
+  ASSERT_TRUE(base::DeleteFile(file_.path));
+  EXPECT_EQ(ErrorOf(SaveEnvValueForTesting(
+                file_, edit,
+                [&] { ASSERT_TRUE(base::WriteFile(file_.path, kDesktop)); })),
+            kEnvFileChangedText);
+  std::string written;
+  ASSERT_TRUE(base::ReadFileToString(file_.path, &written));
+  EXPECT_EQ(written, kDesktop);
+
+  // A link put at the path is a change too, and is not followed.
+  ASSERT_TRUE(base::WriteFile(file_.path, kBefore));
+  const base::FilePath target = dir_.GetPath().Append("target.env");
+  ASSERT_TRUE(base::WriteFile(target, kDesktop));
+  EXPECT_EQ(ErrorOf(SaveEnvValueForTesting(
+                file_, edit,
+                [&] {
+                  ASSERT_TRUE(base::DeleteFile(file_.path));
+                  ASSERT_TRUE(base::CreateSymbolicLink(target, file_.path));
+                })),
+            kEnvFileChangedText);
+  EXPECT_TRUE(base::IsLink(file_.path));
+  ASSERT_TRUE(base::ReadFileToString(target, &written));
+  EXPECT_EQ(written, kDesktop);
+  ASSERT_TRUE(base::DeleteFile(file_.path));
+
+  // Unchanged: the save is written, and the seam ran once.
+  ASSERT_TRUE(base::WriteFile(file_.path, kBefore));
+  int calls = 0;
+  ASSERT_TRUE(
+      SaveEnvValueForTesting(file_, edit, [&] { ++calls; }).has_value());
+  EXPECT_EQ(calls, 1);
+  ASSERT_TRUE(base::ReadFileToString(file_.path, &written));
+  EXPECT_EQ(written, "A=1\nB=3\n");
+  EXPECT_EQ(NamesIn(folder), std::vector<std::string>{".env"});
+  EXPECT_EQ(std::string_view(kEnvFileChangedText),
+            "The environment file changed while saving. Reload and try "
+            "again.");
+}
+
+// X3 s6 r1 I2: a save that carries the version of the snapshot the page
+// edited from is refused, writing nothing, once the file has another text,
+// even when the edit itself would apply cleanly. The current version, or
+// none, saves.
+TEST_F(MagicanEnvFileDiskTest, SaveRefusesAnOutOfDateVersion) {
+  ASSERT_TRUE(base::CreateDirectory(file_.path.DirName()));
+  ASSERT_TRUE(base::WriteFile(file_.path, "A=1\nB=2\n"));
+  base::expected<base::DictValue, std::string> snapshot =
+      ReadEnvSnapshot(file_);
+  ASSERT_TRUE(snapshot.has_value());
+  const std::string version = *snapshot->FindString("version");
+  // Desktop changes B after the page read the snapshot.
+  ASSERT_TRUE(base::WriteFile(file_.path, "A=1\nB=desktop\n"));
+  EnvValueEdit edit;
+  edit.key = "B";
+  edit.value = "browser";
+  edit.version = version;
+  EXPECT_EQ(ErrorOf(SaveEnvValue(file_, edit)), kEnvFileChangedText);
+  std::string written;
+  ASSERT_TRUE(base::ReadFileToString(file_.path, &written));
+  EXPECT_EQ(written, "A=1\nB=desktop\n");
+
+  // From the current snapshot, the save is written, and answers the next
+  // version.
+  snapshot = ReadEnvSnapshot(file_);
+  ASSERT_TRUE(snapshot.has_value());
+  edit.version = *snapshot->FindString("version");
+  snapshot = SaveEnvValue(file_, edit);
+  ASSERT_TRUE(snapshot.has_value()) << snapshot.error();
+  EXPECT_NE(*snapshot->FindString("version"), *edit.version);
+  ASSERT_TRUE(base::ReadFileToString(file_.path, &written));
+  EXPECT_EQ(written, "A=1\nB=browser\n");
+
+  // Without a version, as the current page saves.
+  edit.version = std::nullopt;
+  edit.value = "again";
+  ASSERT_TRUE(SaveEnvValue(file_, edit).has_value());
+  ASSERT_TRUE(base::ReadFileToString(file_.path, &written));
+  EXPECT_EQ(written, "A=1\nB=again\n");
+
+  // A missing file has a version of its own.
+  ASSERT_TRUE(base::DeleteFile(file_.path));
+  snapshot = ReadEnvSnapshot(file_);
+  ASSERT_TRUE(snapshot.has_value());
+  edit.version = *snapshot->FindString("version");
+  ASSERT_TRUE(base::WriteFile(file_.path, ""));
+  EXPECT_EQ(ErrorOf(SaveEnvValue(file_, edit)), kEnvFileChangedText);
 }
 
 }  // namespace

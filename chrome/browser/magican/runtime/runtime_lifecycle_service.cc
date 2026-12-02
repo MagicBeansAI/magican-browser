@@ -563,16 +563,15 @@ Reply RunCommand(LifecycleCommand command, PortConflicts to_free) {
   }
   if (command == LifecycleCommand::kFreePorts) {
     // free_ports (commands.rs:1634-1653), with the D6 list. The managed
-    // container is asked first: while it runs, nothing is signalled (self
-    // c1-1530 r1 I1).
+    // container is asked first: while it runs, or when it cannot be named
+    // or asked, nothing is signalled (self c1-1530 r1 I1, X3 P2-02 r5).
     const ContainerTool tool = DetectContainerTool();
     const base::FilePath program = ResolveToolProgram(tool);
     SystemContainerCli cli(tool, program);
     SystemPortOps ports;
     base::expected<std::vector<uint16_t>, std::string> still_blocked =
-        FreePortsUnlessContainerRuns(program.empty() ? nullptr : &cli,
-                                     facts.config.container_name, ports,
-                                     to_free);
+        FreePortsUnlessContainerRuns(
+            facts, tool, program.empty() ? nullptr : &cli, ports, to_free);
     if (!still_blocked.has_value()) {
       return Reply(base::unexpected(std::move(still_blocked.error())));
     }

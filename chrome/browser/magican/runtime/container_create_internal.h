@@ -44,8 +44,11 @@ ContainerResult CreateContainer(ContainerCli& cli,
                                 const ContainerCreateConfig& config,
                                 const ContainerApiKeys& keys);
 
-// recreate_container_inner after the runtime check: StageContainerCreate,
-// env-file included, before anything changes (X1 r2 I2); then the inspect,
+// recreate_container_inner after the runtime check. First
+// `ports.FirstUnknown`: a port the probe cannot check is refused with
+// CantCheckPortError before anything is staged or changed (C1, 3 Dec
+// 00:05). Then StageContainerCreate, env-file included, before anything
+// changes (X1 r2 I2); then the inspect,
 // RemoveContainerForReplace (stop if running or restarting, remove if
 // present), 500 ms, the port pre-flight, then the stage's `run`. Tauri
 // frees every port holder after the stop, the app's or not (:1897-1916); this

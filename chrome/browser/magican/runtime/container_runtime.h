@@ -21,6 +21,8 @@
 
 namespace magican::runtime {
 
+struct RuntimeFacts;
+
 // DetectedRuntime (container/detect.rs:9-15).
 enum class ContainerTool { kAppleContainer, kDocker };
 
@@ -108,7 +110,10 @@ struct ManagedContainerStatus {
   bool lan_shared = false;
   // Running and exposed or shared, and a publish the record serves only on
   // an explicit every-interface address finds 127.0.0.1:<port> itself held
-  // (PortOps::HeldOnLoopback, in process).
+  // (PortOps::ProbeLoopback is kHeld, in process). A probe that cannot
+  // tell (kUnknown) leaves it false, so status_text stays the plain
+  // exposed text: get_status only reports, and the start's own probe
+  // refuses such a port (C1, 3 Dec 00:05).
   bool loopback_taken = false;
 };
 
@@ -370,8 +375,11 @@ ContainerStartResult StartContainer(
 
 // The port pre-flight before every start, restart and create of the
 // managed container (commands.rs:1751-1802; C1 12:25 and 15:30). First the
-// in-process probe (`ports.FirstInUse`, strict at 127.0.0.1, 0.0.0.0 and
-// [::], with the settle): free ports spawn nothing. For a port still held:
+// in-process probe (`ports.FirstNotFree`, strict at 127.0.0.1, 0.0.0.0 and
+// [::], with the settle): free ports spawn nothing. A port it cannot check
+// (PortProbe::kUnknown) is refused at once with CantCheckPortError (C1,
+// 3 Dec 00:05): no inspect, no lsof, no `port_conflict`. For a port still
+// held:
 // - a fresh inspect: when the managed container is running by now, its own
 //   record decides (CheckRunningContainerPorts), and nothing is offered
 //   for freeing. That is the only "our own runtime already serving" (C1, 2 Dec
@@ -400,13 +408,14 @@ ContainerStartResult PreflightPorts(ContainerCli& cli,
 // loopback only; kUnreadable is kRunningPortsUnreadableError. kCovered is
 // already_running, with exposed_on_network from the record, unless a
 // publish the record serves only on every interface finds 127.0.0.1:<port>
-// itself held (`ports.HeldOnLoopback`, C1 2 Dec 20:50): then the start is
-// refused with LoopbackTakenWhileExposedError, or
+// itself held (`ports.ProbeLoopback` is kHeld, C1 2 Dec 20:50): then the
+// start is refused with LoopbackTakenWhileExposedError, or
 // LoopbackTakenWhileSharedError when every such port is the LAN opt-in's
-// (lsof runs only so the pids reach the local log). A record that binds
-// 127.0.0.1 itself is not probed: its own forwarder holds that address. Nor
-// is one with no host address, whose forwarder may bind 127.0.0.1 too. None
-// of
+// (lsof runs only so the pids reach the local log). A probe that cannot
+// tell (kUnknown) refuses with CantCheckPortError, before any lsof (C1,
+// 3 Dec 00:05). A record that binds 127.0.0.1 itself is not probed: its
+// own forwarder holds that address. Nor is one with no host address, whose
+// forwarder may bind 127.0.0.1 too. None of
 // these sets `port_conflict`: nothing is offered for freeing while the
 // managed container runs, and our forwarder holds the same port. No
 // forwarder name is consulted. Blocking.
@@ -433,6 +442,24 @@ inline constexpr char kFreePortsAppleNotAnsweringError[] =
 
 // kFreePortsDockerNotAnsweringError or kFreePortsAppleNotAnsweringError.
 std::string_view FreePortsStateUnknownError(ContainerTool tool);
+
+// free_ports' refusals before any inspect (X3 P2-02 r5): the managed
+// container cannot be named or asked, so nothing proves it stopped.
+inline constexpr char kFreePortsConfigUnreadableError[] =
+    "Nothing was freed: magician.toml could not be read, so Magician can't "
+    "tell which container to check. Fix it, then try again.";
+inline constexpr char kFreePortsNoContainerNameError[] =
+    "Nothing was freed: magician.toml names no container, so Magician can't "
+    "confirm its container is stopped.";
+inline constexpr char kFreePortsNoDockerError[] =
+    "Nothing was freed: Magician can't find Docker, so it can't confirm its "
+    "container is stopped. Quit the app holding the port.";
+inline constexpr char kFreePortsNoAppleContainerError[] =
+    "Nothing was freed: Magician can't find Apple Container, so it can't "
+    "confirm its container is stopped. Quit the app holding the port.";
+
+// kFreePortsNoDockerError or kFreePortsNoAppleContainerError.
+std::string_view FreePortsNoCliError(ContainerTool tool);
 
 // What a fresh inspect of the managed container lets free_ports do (C1,
 // 2 Dec 20:50; self c1-1530 r2 m1). Stricter than InspectContainer, which
@@ -486,12 +513,27 @@ FreePortsGate FreePortsGateFor(ContainerTool tool,
 // FreePortsStateUnknownError(tool): nothing is signalled. The gate runs in
 // every placement, the native one included (self c1-2050 r1 m4): a managed
 // container left running after a switch to native still holds its ports.
-// `cli` is null when no container CLI is installed, and an empty `name`
-// names no container: no managed container can exist then, and Free runs.
-// Blocking.
+//
+// RunCommand's free_ports is this call, with `facts` as it read them,
+// `tool` as DetectContainerTool() answers, and `cli` null when
+// ResolveToolProgram(tool) finds no program. Before any inspect (X3 P2-02
+// r5), in this order:
+// - The native and external placements with no CLI: Free runs. Without
+//   the CLI no managed container can be running, since only that CLI can
+//   have started one.
+// - `facts.config_loads` is false: kFreePortsConfigUnreadableError. The
+//   name (and the placement) then come from the defaults, not the file, so
+//   the gate could ask about the wrong container.
+// - No CLI (only the container placement gets here):
+//   FreePortsNoCliError(tool). The placement says a managed container
+//   exists, and nothing can ask it.
+// - `facts.config.container_name` is empty or only ASCII whitespace:
+//   kFreePortsNoContainerNameError. No inspect can name it.
+// Nothing is signalled on any of these refusals. Blocking.
 base::expected<std::vector<uint16_t>, std::string> FreePortsUnlessContainerRuns(
+    const RuntimeFacts& facts,
+    ContainerTool tool,
     ContainerCli* cli,
-    std::string_view name,
     PortOps& ports,
     base::span<const PortConflict> conflicts);
 
@@ -503,7 +545,9 @@ ContainerResult StopContainer(ContainerCli& cli, std::string_view name);
 // first, so its own binding is gone, then PreflightPorts runs before
 // `start`. A port another app holds leaves the container stopped; the
 // managed container running again with the configured ports
-// (already_running) answers success without a `start`.
+// (already_running) answers success without a `start`. Before anything
+// runs, `ports.FirstUnknown`: a port the probe cannot check is refused with
+// CantCheckPortError, and the container keeps running (C1, 3 Dec 00:05).
 ContainerResult RestartContainer(ContainerCli& cli,
                                  const RuntimeConfig& config,
                                  PortOps& ports);

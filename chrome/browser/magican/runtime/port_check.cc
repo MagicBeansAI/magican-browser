@@ -210,7 +210,7 @@ int LastErrno() {
   return errno != 0 ? errno : EINVAL;
 }
 
-// One of IsLocalPortInUse's binds (port_check.h): a new TCP socket of
+// One of ProbeHostPort's binds (port_check.h): a new TCP socket of
 // `family` with SO_REUSEADDR, and IPV6_V6ONLY for IPv6, bound to `address`
 // and closed again, never listening. 0 when the bind worked, else the
 // errno of the call that failed.
@@ -252,20 +252,29 @@ int BindIPv6AnyError(uint16_t port) {
                    sizeof(address));
 }
 
-// The binds for a host port, wherever it is published (port_check.h; C1
-// 15:30, strict): 127.0.0.1, 0.0.0.0 and [::]. 0 when every one worked;
-// EADDRINUSE when one found a holder; else the errno of the first IPv4 bind
-// that failed. A [::] bind that fails otherwise (no IPv6) does not count.
-int PublishedPortBindError(uint16_t port) {
-  const int loopback = BindIPv4Error(INADDR_LOOPBACK, port);
-  if (loopback == EADDRINUSE) {
-    return loopback;
+// One bind's answer (C1, 3 Dec 00:05): EADDRINUSE is held, and any other
+// failure is unknown.
+PortProbe ProbeOf(int bind_error) {
+  if (bind_error == 0) {
+    return PortProbe::kFree;
   }
-  const int any = BindIPv4Error(INADDR_ANY, port);
-  if (any == EADDRINUSE || BindIPv6AnyError(port) == EADDRINUSE) {
-    return EADDRINUSE;
+  return bind_error == EADDRINUSE ? PortProbe::kHeld : PortProbe::kUnknown;
+}
+
+// The worse of two answers: unknown, then held, then free.
+PortProbe Worse(PortProbe a, PortProbe b) {
+  if (a == PortProbe::kUnknown || b == PortProbe::kUnknown) {
+    return PortProbe::kUnknown;
   }
-  return loopback != 0 ? loopback : any;
+  if (a == PortProbe::kHeld || b == PortProbe::kHeld) {
+    return PortProbe::kHeld;
+  }
+  return PortProbe::kFree;
+}
+
+// Whether the [::] bind failed only because this host has no IPv6.
+bool IsNoIPv6(int bind_error) {
+  return bind_error == EAFNOSUPPORT || bind_error == EADDRNOTAVAIL;
 }
 
 }  // namespace
@@ -560,6 +569,10 @@ std::string PortInUseError(uint16_t port,
                        " is already in use by another app"});
 }
 
+std::string CantCheckPortError(uint16_t port) {
+  return base::StrCat({"Can't check port ", base::NumberToString(port)});
+}
+
 std::optional<std::string> ConflictAppName(const PortConflict& conflict) {
   if (conflict.holders.empty()) {
     return std::nullopt;
@@ -572,24 +585,55 @@ std::optional<std::string> ConflictAppName(const PortConflict& conflict) {
                                          : conflict.holders.front().app_name;
 }
 
-std::optional<uint16_t> FirstPortInUseWith(
+std::optional<uint16_t> FirstUnknownPortWith(
     base::span<const ContainerPublish> publishes,
-    base::FunctionRef<bool(uint16_t, PublishAddress)> in_use,
-    base::FunctionRef<void(base::TimeDelta)> wait) {
-  base::TimeDelta waited;
+    base::FunctionRef<PortProbe(uint16_t, PublishAddress)> probe) {
   for (const ContainerPublish& publish : publishes) {
-    const uint16_t port = publish.host_port;
-    if (port == 0) {
+    if (publish.host_port != 0 &&
+        probe(publish.host_port, publish.address) == PortProbe::kUnknown) {
+      return publish.host_port;
+    }
+  }
+  return std::nullopt;
+}
+
+std::optional<BlockedPort> FirstBlockedPortWith(
+    base::span<const ContainerPublish> publishes,
+    base::FunctionRef<PortProbe(uint16_t, PublishAddress)> probe,
+    base::FunctionRef<void(base::TimeDelta)> wait) {
+  // One probe of every port first. A port that cannot be checked refuses
+  // at once (C1, 3 Dec 00:05): no settle, and no held port before it gets
+  // a wait, an inspect or lsof.
+  std::vector<PortProbe> first;
+  first.reserve(publishes.size());
+  for (const ContainerPublish& publish : publishes) {
+    const PortProbe found = publish.host_port == 0
+                                ? PortProbe::kFree
+                                : probe(publish.host_port, publish.address);
+    if (found == PortProbe::kUnknown) {
+      return BlockedPort{.port = publish.host_port,
+                         .probe = PortProbe::kUnknown};
+    }
+    first.push_back(found);
+  }
+  base::TimeDelta waited;
+  for (size_t i = 0; i < publishes.size(); ++i) {
+    const ContainerPublish& publish = publishes[i];
+    if (publish.host_port == 0) {
       continue;
     }
-    bool busy = in_use(port, publish.address);
-    while (busy && waited < kPortSettleTime) {
+    // The first answer is used only while nothing has waited: after a
+    // settle it may be seconds old, and a port taken meanwhile must count.
+    PortProbe found =
+        waited.is_zero() ? first[i] : probe(publish.host_port, publish.address);
+    // Only a held port settles; one that turns unknown stops the wait.
+    while (found == PortProbe::kHeld && waited < kPortSettleTime) {
       wait(kPortSettleInterval);
       waited += kPortSettleInterval;
-      busy = in_use(port, publish.address);
+      found = probe(publish.host_port, publish.address);
     }
-    if (busy) {
-      return port;
+    if (found != PortProbe::kFree) {
+      return BlockedPort{.port = publish.host_port, .probe = found};
     }
   }
   return std::nullopt;
@@ -608,27 +652,37 @@ std::vector<uint16_t> SystemPortOps::Free(
                            &IsPortAvailable);
 }
 
-std::optional<uint16_t> SystemPortOps::FirstInUse(
+std::optional<BlockedPort> SystemPortOps::FirstNotFree(
     base::span<const ContainerPublish> publishes) {
   base::ScopedBlockingCall blocking(FROM_HERE, base::BlockingType::MAY_BLOCK);
-  return FirstPortInUseWith(publishes, &IsLocalPortInUse,
-                            &base::PlatformThread::Sleep);
+  return FirstBlockedPortWith(publishes, &ProbeHostPort,
+                              &base::PlatformThread::Sleep);
 }
 
-bool IsPortAvailable(uint16_t port, PublishAddress /*address*/) {
-  return PublishedPortBindError(port) == 0;
+std::optional<uint16_t> SystemPortOps::FirstUnknown(
+    base::span<const ContainerPublish> publishes) {
+  return FirstUnknownPortWith(publishes, &ProbeHostPort);
 }
 
-bool IsLocalPortInUse(uint16_t port, PublishAddress /*address*/) {
-  return PublishedPortBindError(port) == EADDRINUSE;
+PortProbe ProbeHostPort(uint16_t port, PublishAddress /*address*/) {
+  // Every bind runs, so a held address never hides one that cannot be
+  // checked.
+  const PortProbe ipv4 = Worse(ProbeOf(BindIPv4Error(INADDR_LOOPBACK, port)),
+                               ProbeOf(BindIPv4Error(INADDR_ANY, port)));
+  const int ipv6 = BindIPv6AnyError(port);
+  return IsNoIPv6(ipv6) ? ipv4 : Worse(ipv4, ProbeOf(ipv6));
 }
 
-bool SystemPortOps::HeldOnLoopback(uint16_t port) {
-  return IsLoopbackAddressHeld(port);
+bool IsPortAvailable(uint16_t port, PublishAddress address) {
+  return ProbeHostPort(port, address) == PortProbe::kFree;
 }
 
-bool IsLoopbackAddressHeld(uint16_t port) {
-  return BindIPv4Error(INADDR_LOOPBACK, port) == EADDRINUSE;
+PortProbe SystemPortOps::ProbeLoopback(uint16_t port) {
+  return ProbeLoopbackAddress(port);
+}
+
+PortProbe ProbeLoopbackAddress(uint16_t port) {
+  return ProbeOf(BindIPv4Error(INADDR_LOOPBACK, port));
 }
 
 }  // namespace magican::runtime
