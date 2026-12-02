@@ -51,6 +51,7 @@ source_set("controls") {
 
 source_set("browser_tests") {
   testonly = true
+  defines = [ "HAS_OUT_OF_PROC_TEST_RUNNER" ]
   sources = [ "automation_overlay_browsertest.cc" ]
 
   deps = [

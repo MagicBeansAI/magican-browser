@@ -8,6 +8,7 @@
 #include <array>
 #include <utility>
 
+#include "base/auto_reset.h"
 #include "base/command_line.h"
 #include "base/feature_list.h"
 #include "base/functional/bind.h"
@@ -161,6 +162,7 @@ class BrowserAutomationHost::PopupLineage
   const std::string lane;
   const content::WeakDocumentPtr opener_document;
   base::TimeTicks deadline;
+  std::optional<tab_groups::TabGroupId> lane_group;
   bool vetoed = false;
 
  private:
@@ -321,7 +323,27 @@ class BrowserAutomationHost::PendingPopupWatcher
     }
   }
 
+  void RememberInsertionGroup(std::optional<tab_groups::TabGroupId> group) {
+    if (!inserted_) {
+      inserted_ = true;
+      insertion_group_ = group;
+    }
+  }
+
+  void VetoChangedGroup(std::optional<tab_groups::TabGroupId> group) {
+    if (inserted_ && group != insertion_group_) {
+      // Group placement alone vetoes this tab. It does not establish user
+      // interaction with the opener or its other descendants.
+      user_touched_ = true;
+    }
+  }
+
   bool TakeCloseTask() { return !std::exchange(close_task_posted_, true); }
+
+  bool IsStableGroup(std::optional<tab_groups::TabGroupId> group) const {
+    return inserted_ && !user_touched_ && group == insertion_group_ &&
+           (!group || group == lineage_->lane_group);
+  }
 
   void DidOpenRequestedURL(content::WebContents* popup,
                            content::RenderFrameHost* source,
@@ -370,6 +392,8 @@ class BrowserAutomationHost::PendingPopupWatcher
   const std::string lane_;
   const scoped_refptr<PopupLineage> lineage_;
   const bool late_only_;
+  std::optional<tab_groups::TabGroupId> insertion_group_;
+  bool inserted_ = false;
   bool close_task_posted_ = false;
   bool user_touched_ = false;
 };
@@ -460,14 +484,6 @@ void BrowserAutomationHost::OnControlSessionClosed(
   if (std::erase(control_sessions_, session) && !HasControlConnection()) {
     control_connection_observers_.Notify(false);
   }
-}
-
-void BrowserAutomationHost::NoteLaneEnd(const std::string&,
-                                        bool,
-                                        const std::vector<TabKey>&) {
-  // X2's Gap 4 records the lane-end time, the cleanup mode and the opener
-  // set from this classification. The first call is the boundary. A retry
-  // calls this again; X2 keeps the first. This landing leaves the body empty.
 }
 
 void BrowserAutomationHost::CutScopedSessions(const std::string& lane) {
@@ -1161,8 +1177,11 @@ void BrowserAutomationHost::MoveLaneToOwnWindow(const std::string& lane) {
   // The whole group moves, its name and colour with it, as
   // moveSessionToOwnWindow regrouped the tabs (automation_surface.js:212-228,
   // browser_commands.cc:474-475).
-  to->GetTabStripModel()->InsertDetachedTabGroupAt(
-      from->GetTabStripModel()->DetachTabGroupForInsertion(group), 0);
+  {
+    base::AutoReset<bool> moving(&moving_lane_surface_, true);
+    to->GetTabStripModel()->InsertDetachedTabGroupAt(
+        from->GetTabStripModel()->DetachTabGroupForInsertion(group), 0);
+  }
   to->GetWindow()->ShowInactive();
   surfaces_[lane] = {to->GetSessionID(), group, /*in_owner_window=*/false};
   LOG(WARNING) << "magican automation: a task moved to its own window: its "
@@ -1181,8 +1200,18 @@ void BrowserAutomationHost::OnPopupOpened(
     TabKey opener,
     content::RenderFrameHost* source_frame,
     content::WebContents* popup) {
+  if (!popup || (tabs::TabInterface::MaybeGetFromContents(popup) &&
+                 !chrome::TakeNewRendererOpenedTab(
+                     source_frame ? content::WebContents::FromRenderFrameHost(
+                                        source_frame)
+                                  : nullptr,
+                     *popup))) {
+    return;
+  }
   const auto lane = registry_.LaneOf(opener);
   const bool cleanup_enabled = LatePopupCleanupEnabled();
+  const bool open_run =
+      lane && registry_.RunIsOpen(*lane) && !noted_lane_ends_.contains(*lane);
   scoped_refptr<PopupLineage> lineage;
   if (cleanup_enabled) {
     const auto watcher = watchers_.find(opener);
@@ -1191,7 +1220,7 @@ void BrowserAutomationHost::OnPopupOpened(
       const auto& ended = watched.lineage();
       const bool primary =
           FromPrimaryPage(watched.web_contents(), source_frame);
-      if (ended && !ended->deadline.is_null()) {
+      if (!open_run && ended && !ended->deadline.is_null()) {
         if (primary &&
             ended->opener_document.AsRenderFrameHostIfValid() ==
                 watched.web_contents()->GetPrimaryMainFrame() &&
@@ -1205,12 +1234,12 @@ void BrowserAutomationHost::OnPopupOpened(
         }
         return;
       }
-      if (primary && lane && registry_.RunIsOpen(*lane)) {
+      if (primary && open_run) {
         lineage = watched.LineageFor(*lane);
       }
     }
   }
-  if (!lane || (cleanup_enabled && !registry_.RunIsOpen(*lane))) {
+  if (!lane || (cleanup_enabled && !open_run)) {
     return;
   }
   tabs::TabInterface* popup_tab = AutomatableTab(popup);
@@ -1235,6 +1264,11 @@ void BrowserAutomationHost::OnPopupOpened(
 
 void BrowserAutomationHost::TrackNestedPopup(const PendingPopupWatcher& opener,
                                              content::WebContents* popup) {
+  if (!popup ||
+      (tabs::TabInterface::MaybeGetFromContents(popup) &&
+       !chrome::TakeNewRendererOpenedTab(opener.web_contents(), *popup))) {
+    return;
+  }
   const auto& lineage = opener.lineage();
   if ((!lineage->deadline.is_null() &&
        !lineage->OpenForCleanup(base::TimeTicks::Now())) ||
@@ -1257,6 +1291,9 @@ void BrowserAutomationHost::ScheduleLatePopupClose(
     return;
   }
   auto* tab = AutomatableTab(contents);
+  if (tab) {
+    watched.RememberInsertionGroup(tab->GetGroup());
+  }
   if (tab && watched.TakeCloseTask()) {
     base::SingleThreadTaskRunner::GetCurrentDefault()->PostTask(
         FROM_HERE,
@@ -1280,9 +1317,9 @@ void BrowserAutomationHost::CloseLatePopup(
   if (!(*it)->lineage() ||
       !(*it)->lineage()->OpenForCleanup(base::TimeTicks::Now()) || !tab ||
       tab->GetHandle().raw_value() != tab_key || !PlaceOf(contents.get()) ||
-      registry_.LaneOf(tab_key) || tab->IsPinned() || tab->GetGroup() ||
-      tab->GetSplit()) {
-    (*it)->VetoCleanup();
+      registry_.LaneOf(tab_key) || tab->IsPinned() || tab->GetSplit() ||
+      !(*it)->IsStableGroup(tab->GetGroup())) {
+    // A transient placement conflict retires only this candidate.
     pending_popups_.erase(it);
     return;
   }
@@ -1318,27 +1355,28 @@ void BrowserAutomationHost::VetoPopupCleanup(content::WebContents* contents) {
   }
 }
 
-void BrowserAutomationHost::PrepareLatePopupCleanup(
-    const std::string& lane,
-    base::TimeTicks ended_at,
-    const std::vector<TabKey>& roots) {
-  if (!LatePopupCleanupEnabled()) {
+void BrowserAutomationHost::NoteLaneEnd(const std::string& lane,
+                                        bool keep_tabs,
+                                        const std::vector<TabKey>& roots) {
+  if (!LatePopupCleanupEnabled() || !registry_.RunIsOpen(lane) ||
+      !noted_lane_ends_.insert(lane).second) {
     return;
   }
 
-  // A teardown callback can synchronously open a popup. It must already
-  // follow the ended-run rules before the first ordinary tab close.
-  registry_.EndRun(lane);
-  const base::TimeTicks deadline = ended_at + kLatePopupWindow;
   const base::TimeTicks now = base::TimeTicks::Now();
+  const base::TimeTicks deadline = now + kLatePopupWindow;
+  auto surface = surfaces_.find(lane);
+  const auto lane_group =
+      surface == surfaces_.end() ? std::nullopt : surface->second.group;
   for (auto& [key, watcher] : watchers_) {
     auto* contents = watcher->web_contents();
     auto* tab = tabs::TabHandle(key).Get();
-    if (std::ranges::contains(roots, key) && now < deadline && tab &&
+    if (!keep_tabs && std::ranges::contains(roots, key) && tab &&
         tab->GetContents() == contents) {
       if (auto lineage = watcher->LineageFor(lane);
           lineage && lineage->deadline.is_null()) {
         lineage->deadline = deadline;
+        lineage->lane_group = lane_group;
       }
     } else {
       watcher->ForgetLineage(lane);
@@ -1354,16 +1392,17 @@ void BrowserAutomationHost::PrepareLatePopupCleanup(
     }
   }
 
-  if (!roots.empty() && now < deadline) {
+  if (!keep_tabs && !roots.empty()) {
     base::SingleThreadTaskRunner::GetCurrentDefault()->PostDelayedTask(
         FROM_HERE,
         base::BindOnce(&BrowserAutomationHost::ExpireLatePopups,
                        weak_factory_.GetWeakPtr()),
-        deadline - now);
+        kLatePopupWindow);
   }
 }
 
 void BrowserAutomationHost::OnLaneRunOpened(const std::string& lane) {
+  noted_lane_ends_.erase(lane);
   if (!LatePopupCleanupEnabled()) {
     return;
   }
@@ -1383,6 +1422,9 @@ void BrowserAutomationHost::OnTabStripModelChanged(
     TabStripModel* model,
     const TabStripModelChange& change,
     const TabStripSelectionChange& selection) {
+  if (moving_lane_surface_) {
+    return;
+  }
   if (selection.reason & TabStripModelObserver::CHANGE_REASON_USER_GESTURE) {
     VetoPopupCleanup(selection.new_contents);
   }
@@ -1390,6 +1432,10 @@ void BrowserAutomationHost::OnTabStripModelChanged(
     for (const auto& entry : change.GetInsert()->contents) {
       auto it = FindPendingPopup(entry.contents);
       if (it != pending_popups_.end()) {
+        if (auto* tab =
+                tabs::TabInterface::MaybeGetFromContents(entry.contents)) {
+          (*it)->RememberInsertionGroup(tab->GetGroup());
+        }
         ScheduleLatePopupClose(**it);
       }
     }
@@ -1408,6 +1454,21 @@ void BrowserAutomationHost::OnTabStripModelChanged(
     }
   } else if (change.type() == TabStripModelChange::kReplaced) {
     VetoPopupCleanup(change.GetReplace()->old_contents);
+  }
+}
+
+void BrowserAutomationHost::TabGroupedStateChanged(
+    TabStripModel* model,
+    std::optional<tab_groups::TabGroupId> old_group,
+    std::optional<tab_groups::TabGroupId> new_group,
+    tabs::TabInterface* tab,
+    int index) {
+  if (moving_lane_surface_ || !tab) {
+    return;
+  }
+  auto pending = FindPendingPopup(tab->GetContents());
+  if (pending != pending_popups_.end()) {
+    (*pending)->VetoChangedGroup(new_group);
   }
 }
 
@@ -1433,6 +1494,7 @@ void BrowserAutomationHost::TryClaimPendingPopup(
   const bool can_claim =
       (*it)->lane().empty() ||
       (!(*it)->user_touched() && registry_.RunIsOpen((*it)->lane()) &&
+       !noted_lane_ends_.contains((*it)->lane()) &&
        registry_.IsOwned((*it)->lane(), opener));
   // Deletes the watcher, which may be the caller.
   pending_popups_.erase(it);

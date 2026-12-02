@@ -147,18 +147,27 @@ source_set("automation") {
 
 source_set("browser_tests") {
   testonly = true
+  defines = [ "HAS_OUT_OF_PROC_TEST_RUNNER" ]
   sources = [ "late_popup_browsertest.cc" ]
   deps = [
     ":automation",
     "//base",
     "//base/test:test_support",
+    "//chrome/browser/profiles:profile",
     "//chrome/browser/tab_list",
+    "//chrome/browser/ui/browser_window",
+    "//chrome/browser/ui/browser_window:create_browser_window",
+    "//chrome/browser/ui/navigator",
+    "//chrome/browser/ui/tabs:tab_enums",
+    "//chrome/browser/ui/tabs:tab_strip",
     "//chrome/common:constants",
     "//chrome/common:magican_features",
     "//chrome/test:test_support",
     "//components/tabs:public",
     "//content/public/browser",
     "//content/test:test_support",
+    "//ui/base",
+    "//ui/gfx/geometry",
     "//url",
   ]
 }

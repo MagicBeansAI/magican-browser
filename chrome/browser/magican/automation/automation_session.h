@@ -20,7 +20,6 @@
 #include "base/functional/callback.h"
 #include "base/memory/raw_ptr.h"
 #include "base/memory/weak_ptr.h"
-#include "base/time/time.h"
 #include "base/types/expected.h"
 #include "base/values.h"
 #include "chrome/browser/magican/automation/client_identity.h"
@@ -130,10 +129,6 @@ class AutomationHost {
   // group, and the lane's surface is forgotten (contract v1 §4.4).
   virtual void ReleaseLaneSurface(const std::string& lane,
                                   const std::vector<TabKey>& tabs) = 0;
-  // A control close snapshots the popup cleanup roots before session teardown.
-  virtual void PrepareLatePopupCleanup(const std::string& lane,
-                                       base::TimeTicks ended_at,
-                                       const std::vector<TabKey>& roots) {}
   virtual bool CloseTab(TabKey tab) = 0;
   // The revoke sweep's close. This landing is today's CloseTab. X2 adds
   // the user-veto recheck: user input, and a beforeunload stay, are final.
@@ -169,7 +164,7 @@ class AutomationHost {
 
   // Gap 4's late-popup boundary. A control closeLane calls this after the
   // registry classifies tabs and before any detach, session teardown or
-  // CloseTab. The first call is the boundary. Empty until X2 fills it. A
+  // CloseTab. The first call is the boundary. A
   // scoped close, a socket drop, a terminal status push and a revoke that
   // did not follow a control closeLane do not call it.
   virtual void NoteLaneEnd(const std::string& lane,

@@ -101,13 +101,6 @@ class FakeHost : public AutomationHost {
     created_urls.push_back(url);
     return AddTab(next_tab_++, url);
   }
-  void PrepareLatePopupCleanup(const std::string& lane,
-                               base::TimeTicks ended_at,
-                               const std::vector<TabKey>& roots) override {
-    EXPECT_FALSE(ended_at.is_null());
-    close_counts_at_popup_capture.push_back(closed_tabs.size());
-    late_popup_roots.push_back(roots);
-  }
   void ReleaseLaneSurface(const std::string& lane,
                           const std::vector<TabKey>& tabs) override {
     released.emplace_back(lane, tabs);
@@ -221,6 +214,7 @@ class FakeHost : public AutomationHost {
     lane_end_lanes.push_back(lane);
     lane_end_keep_tabs.push_back(keep_tabs);
     lane_end_to_close.push_back(to_close);
+    close_counts_at_note.push_back(closed_tabs.size());
     // Recorded on the way out, so a cut nested in this call is visible.
     cuts_at_note = scoped_cuts;
   }
@@ -260,8 +254,7 @@ class FakeHost : public AutomationHost {
   std::vector<std::string> created_urls;
   std::vector<std::pair<std::string, std::vector<TabKey>>> released;
   std::vector<TabKey> closed_tabs;
-  std::vector<std::vector<TabKey>> late_popup_roots;
-  std::vector<size_t> close_counts_at_popup_capture;
+  std::vector<size_t> close_counts_at_note;
   std::set<TabKey> unclosable_tabs;
   // The host's bind-ticket rule, when on: a first bind needs `valid_ticket`,
   // once.
@@ -2179,7 +2172,7 @@ TEST_F(MagicanAutomationSessionTest, CloseLaneKeepsTheBoundTab) {
       R"({"id":22,"method":"Magican.closeLane","params":{"lane":"thread-1"}})");
   EXPECT_EQ(1, reply.FindIntByDottedPath("result.closedTabs"));
   EXPECT_EQ(std::vector<TabKey>({2}), host_.closed_tabs);
-  EXPECT_TRUE(host_.late_popup_roots.empty());
+  EXPECT_TRUE(host_.lane_end_to_close.empty());
   // The surface is released with every tab the lane owned (contract v1 §4.4).
   ASSERT_EQ(1u, host_.released.size());
   EXPECT_EQ("thread-1", host_.released[0].first);
@@ -2212,7 +2205,8 @@ TEST_F(MagicanAutomationSessionTest, OnlyMagiciansCloseLaneClearsStatus) {
   EXPECT_FALSE(host_.registry().observers().GetStatus("thread-1"));
 }
 
-TEST_F(MagicanAutomationSessionTest, FirstControlCloseCapturesPopupRoots) {
+TEST_F(MagicanAutomationSessionTest,
+       EachControlCloseReportsClassifiedPopupRoots) {
   host_.registry().GrantLane("thread-1");
   host_.AddTab(1, "https://a.example/");
   host_.AddTab(2, "https://b.example/");
@@ -2227,14 +2221,16 @@ TEST_F(MagicanAutomationSessionTest, FirstControlCloseCapturesPopupRoots) {
   ASSERT_TRUE(Call(R"({"id":1,"method":"Magican.closeLane",)"
                    R"("params":{"lane":"thread-1"}})")
                   .FindDict("result"));
-  ASSERT_EQ(1u, host_.late_popup_roots.size());
-  EXPECT_EQ(std::vector<TabKey>{2}, host_.late_popup_roots[0]);
-  EXPECT_EQ(0u, host_.close_counts_at_popup_capture[0]);
+  ASSERT_EQ(1u, host_.lane_end_to_close.size());
+  EXPECT_EQ(std::vector<TabKey>{2}, host_.lane_end_to_close[0]);
+  EXPECT_EQ(0u, host_.close_counts_at_note[0]);
   EXPECT_EQ(std::vector<TabKey>{2}, host_.closed_tabs);
   ASSERT_TRUE(Call(R"({"id":2,"method":"Magican.closeLane",)"
                    R"("params":{"lane":"thread-1"}})")
                   .FindDict("result"));
-  EXPECT_EQ(1u, host_.late_popup_roots.size());
+  ASSERT_EQ(2u, host_.lane_end_to_close.size());
+  EXPECT_FALSE(host_.lane_end_keep_tabs[0]);
+  EXPECT_FALSE(host_.lane_end_keep_tabs[1]);
 }
 
 TEST_F(MagicanAutomationSessionTest, CloseLaneRefusesAWrongKeepTabs) {

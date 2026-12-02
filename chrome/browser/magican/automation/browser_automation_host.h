@@ -8,6 +8,7 @@
 #include <map>
 #include <memory>
 #include <optional>
+#include <set>
 #include <string>
 #include <string_view>
 #include <vector>
@@ -77,9 +78,6 @@ class BrowserAutomationHost : public AutomationHost,
   void SetLanePresentation(const std::string& lane,
                            const LanePresentation& presentation) override;
   void EndLanePresentation(const std::string& lane) override;
-  void PrepareLatePopupCleanup(const std::string& lane,
-                               base::TimeTicks ended_at,
-                               const std::vector<TabKey>& roots) override;
   bool CloseTab(TabKey tab) override;
   bool CloseTabUnlessUserKeepsIt(TabKey tab) override;
   std::unique_ptr<TabChannel> Attach(const TabTarget& target,
@@ -145,6 +143,12 @@ class BrowserAutomationHost : public AutomationHost,
       TabStripModel* model,
       const TabStripModelChange& change,
       const TabStripSelectionChange& selection) override;
+
+  void TabGroupedStateChanged(TabStripModel* model,
+                              std::optional<tab_groups::TabGroupId> old_group,
+                              std::optional<tab_groups::TabGroupId> new_group,
+                              tabs::TabInterface* tab,
+                              int index) override;
 
   // Where a lane's tabs open (contract v1 §4.1, automation_surface.js:1-17):
   // a window, and the lane's tab group in it when it has one. Made by the
@@ -249,6 +253,9 @@ class BrowserAutomationHost : public AutomationHost,
   // Popups from owned tabs not yet in a tab strip; each knows its opener.
   std::vector<std::unique_ptr<PendingPopupWatcher>> pending_popups_;
   std::optional<BrowserTabStripTracker> popup_tab_tracker_;
+  // The first control close per run fixes the cleanup disposition.
+  std::set<std::string> noted_lane_ends_;
+  bool moving_lane_surface_ = false;
   std::map<std::string, LaneSurface> surfaces_;
   // Magican.grantLane's label, surface and focus, by lane.
   std::map<std::string, LanePresentation> presentations_;
