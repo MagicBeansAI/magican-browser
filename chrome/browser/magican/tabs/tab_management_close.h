@@ -56,6 +56,8 @@ class TabManagementClose : public TabStripModelObserver,
   void CancelIfUnconfirmed();
 
  private:
+  friend class TabManagementBrowserTest;
+
   void OnAccepted();
   void OnBubbleClosed(views::Widget::ClosedReason reason);
   void StartNext();

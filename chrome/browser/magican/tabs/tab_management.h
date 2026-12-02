@@ -46,6 +46,8 @@ class TabManagement {
   void ForgetSession(automation::AutomationSession* session);
 
  private:
+  friend class TabManagementBrowserTest;
+
   struct Snapshot;
 
   void StartClose(automation::AutomationSession* session,
