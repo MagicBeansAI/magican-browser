@@ -345,6 +345,12 @@ void LaneObservers::OnTraceBodyDeadline(const std::string& lane,
   FinishDeferredTraceEnd(lane, trace_epoch);
 }
 
+void LaneObservers::NotifyLaneRunOpened(const std::string& lane) {
+  for (auto& observer : status_observers_) {
+    observer.OnLaneRunOpened(lane);
+  }
+}
+
 void LaneObservers::NotifyLaneRevoked(const std::string& lane) {
   for (auto& observer : status_observers_) {
     observer.OnLaneRevoked(lane);

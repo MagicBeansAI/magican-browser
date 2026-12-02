@@ -141,8 +141,8 @@ class AutomationHost {
   virtual void ReleaseLaneSurface(const std::string& lane,
                                   const std::vector<TabKey>& tabs) = 0;
   virtual bool CloseTab(TabKey tab) = 0;
-  // The revoke sweep's close. This landing is today's CloseTab. X2 adds
-  // the user-veto recheck: user input, and a beforeunload stay, are final.
+  // The revoke sweep's close. True lets the caller release lane ownership:
+  // Chrome accepted the close or the user chose to keep the tab.
   virtual bool CloseTabUnlessUserKeepsIt(TabKey tab);
   // Attaches a new restricted client to the tab. Null on failure.
   virtual std::unique_ptr<TabChannel> Attach(const TabTarget& target,
@@ -180,7 +180,7 @@ class AutomationHost {
 
   // Gap 4's late-popup boundary. A control closeLane calls this after the
   // registry classifies tabs and before any detach, session teardown or
-  // CloseTab. The first call is the boundary. Empty until X2 fills it. A
+  // CloseTab. The first call is the boundary. A
   // scoped close, a socket drop, a terminal status push and a revoke that
   // did not follow a control closeLane do not call it.
   virtual void NoteLaneEnd(const std::string& lane,

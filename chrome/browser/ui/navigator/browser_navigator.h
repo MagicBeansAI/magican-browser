@@ -10,6 +10,7 @@
 
 namespace content {
 class NavigationHandle;
+class WebContents;
 }
 
 struct NavigateParams;
@@ -31,5 +32,18 @@ base::WeakPtr<content::NavigationHandle> Navigate(NavigateParams* params);
 void Navigate(NavigateParams* params,
               base::OnceCallback<void(base::WeakPtr<content::NavigationHandle>)>
                   callback);
+
+namespace chrome {
+
+// The Chrome WebContents delegate records whether a renderer open created a
+// new tab. Consumers of DidOpenRequestedURL must not assume the returned
+// contents are new, since navigation capture can reuse an existing app tab.
+void RecordRendererOpenedTab(content::WebContents* source,
+                             content::WebContents& target,
+                             bool created_new_contents);
+bool TakeNewRendererOpenedTab(content::WebContents* source,
+                              content::WebContents& target);
+
+}  // namespace chrome
 
 #endif  // CHROME_BROWSER_UI_NAVIGATOR_BROWSER_NAVIGATOR_H_

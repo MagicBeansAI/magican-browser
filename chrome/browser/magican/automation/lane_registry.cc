@@ -301,13 +301,16 @@ LaneRegistry::CloseResult LaneRegistry::CloseLane(const std::string& lane,
 
 std::string LaneRegistry::GrantLane(const std::string& lane) {
   revoked_lanes_.erase(lane);
-  ended_runs_.erase(lane);
+  const bool reopening = ended_runs_.erase(lane) != 0;
   auto [it, inserted] = lane_tokens_.try_emplace(lane);
   if (inserted) {
     it->second = MintToken();
     // A refresh of a live grant keeps the generation. Only a new token
     // moves it, so a fill or viewer of the previous grant stays dead.
     AdvanceGrantGeneration(lane);
+  }
+  if (inserted || reopening) {
+    observers_.NotifyLaneRunOpened(lane);
   }
   return it->second;
 }

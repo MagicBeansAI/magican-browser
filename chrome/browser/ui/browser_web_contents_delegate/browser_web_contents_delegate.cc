@@ -644,6 +644,13 @@ content::WebContents* BrowserWebContentsDelegate::OpenURLFromTab(
         blink::mojom::TriggeringEventInfo::kFromUntrustedEvent);
   }
 
+  if (navigated_or_inserted_contents) {
+    chrome::RecordRendererOpenedTab(
+        source, *navigated_or_inserted_contents,
+        params.is_renderer_initiated &&
+            popup_delegate->nav_params()->created_new_contents);
+  }
+
   TRACE_EVENT_INSTANT(
       "navigation", "BrowserWebContentsDelegate::OpenURLFromTab_Result",
       "navigated_or_inserted_contents", navigated_or_inserted_contents);

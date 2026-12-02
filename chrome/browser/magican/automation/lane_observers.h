@@ -139,6 +139,8 @@ class LaneStatusObserver : public base::CheckedObserver {
   virtual void OnLaneStatusCleared(const std::string& lane) {}
   // Authority ended. The last status remains stored until control closeLane.
   virtual void OnLaneRevoked(const std::string& lane) {}
+  // A grant opens a new run or reopens an ended one.
+  virtual void OnLaneRunOpened(const std::string& lane) {}
   // The lane's live (scoped) connection count changed. Reaching 0 is the
   // extension's session_ended (cdp_proxy.rs:1107-1142): the overlay stays
   // only while the run is paused or waiting (background.js:674-717).
@@ -223,6 +225,7 @@ class LaneObservers {
   void ClearStatus(const std::string& lane);
 
   void NotifyLaneRevoked(const std::string& lane);
+  void NotifyLaneRunOpened(const std::string& lane);
   void NotifyConnectionsChanged(const std::string& lane, int live);
   void NotifyTabLaneChanged(TabKey tab, const std::optional<std::string>& lane);
 
