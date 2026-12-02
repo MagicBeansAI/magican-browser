@@ -7,6 +7,7 @@
 #include <cmath>
 #include <optional>
 #include <string>
+#include <string_view>
 #include <utility>
 
 #include "base/functional/bind.h"
@@ -15,6 +16,7 @@
 #include "base/strings/strcat.h"
 #include "base/values.h"
 #include "chrome/common/chrome_isolated_world_ids.h"
+#include "chrome/grit/generated_resources.h"
 #include "chrome/grit/renderer_resources.h"
 #include "content/public/renderer/render_frame.h"
 #include "third_party/blink/public/common/associated_interfaces/associated_interface_registry.h"
@@ -24,6 +26,7 @@
 #include "third_party/blink/public/web/web_document.h"
 #include "third_party/blink/public/web/web_local_frame.h"
 #include "third_party/blink/public/web/web_script_source.h"
+#include "ui/base/l10n/l10n_util.h"
 #include "ui/base/resource/resource_bundle.h"
 #include "url/gurl.h"
 #include "url/origin.h"
@@ -78,6 +81,66 @@ std::string_view GetActionName(mojom::OverlayAction action) {
       return "screenshot";
   }
   NOTREACHED();
+}
+
+// The overlay's status text, localized. Keys match the state and action
+// names above and the script's `strings` (automation_overlay.js). The live
+// states share their text with the native run controls
+// (automation_overlay_controls.cc), so both speak with one voice.
+std::string OverlayStringsJson() {
+  base::DictValue states;
+  for (const auto [state, id] : {
+           std::pair{mojom::OverlayState::kRunning,
+                     IDS_MAGICAN_AUTOMATION_RUNNING},
+           std::pair{mojom::OverlayState::kPaused,
+                     IDS_MAGICAN_AUTOMATION_PAUSED},
+           std::pair{mojom::OverlayState::kWaitingForInput,
+                     IDS_MAGICAN_AUTOMATION_WAITING_FOR_INPUT},
+           std::pair{mojom::OverlayState::kWaitingForChildren,
+                     IDS_MAGICAN_AUTOMATION_WAITING_FOR_CHILDREN},
+           std::pair{mojom::OverlayState::kEscalated,
+                     IDS_MAGICAN_AUTOMATION_ESCALATED},
+           std::pair{mojom::OverlayState::kLoopDetected,
+                     IDS_MAGICAN_AUTOMATION_LOOP_DETECTED},
+           std::pair{mojom::OverlayState::kSucceeded,
+                     IDS_MAGICAN_OVERLAY_SUCCEEDED},
+           std::pair{mojom::OverlayState::kFailed, IDS_MAGICAN_OVERLAY_FAILED},
+           std::pair{mojom::OverlayState::kCancelled,
+                     IDS_MAGICAN_OVERLAY_CANCELLED},
+       }) {
+    states.Set(GetStateName(state), l10n_util::GetStringUTF8(id));
+  }
+  base::DictValue actions;
+  for (const auto [action, id] : {
+           std::pair{mojom::OverlayAction::kPointer,
+                     IDS_MAGICAN_OVERLAY_ACTION_POINTER},
+           std::pair{mojom::OverlayAction::kMove,
+                     IDS_MAGICAN_OVERLAY_ACTION_MOVE},
+           std::pair{mojom::OverlayAction::kClick,
+                     IDS_MAGICAN_OVERLAY_ACTION_CLICK},
+           std::pair{mojom::OverlayAction::kDrag,
+                     IDS_MAGICAN_OVERLAY_ACTION_DRAG},
+           std::pair{mojom::OverlayAction::kScroll,
+                     IDS_MAGICAN_OVERLAY_ACTION_SCROLL},
+           std::pair{mojom::OverlayAction::kType,
+                     IDS_MAGICAN_OVERLAY_ACTION_TYPE},
+           std::pair{mojom::OverlayAction::kKey,
+                     IDS_MAGICAN_OVERLAY_ACTION_KEY},
+           std::pair{mojom::OverlayAction::kNavigate,
+                     IDS_MAGICAN_OVERLAY_ACTION_NAVIGATE},
+           std::pair{mojom::OverlayAction::kScreenshot,
+                     IDS_MAGICAN_OVERLAY_ACTION_SCREENSHOT},
+       }) {
+    actions.Set(GetActionName(action), l10n_util::GetStringUTF8(id));
+  }
+  base::DictValue strings;
+  strings.Set("states", std::move(states));
+  strings.Set("actions", std::move(actions));
+  strings.Set("stepFailed",
+              l10n_util::GetStringUTF8(IDS_MAGICAN_OVERLAY_STEP_FAILED));
+  strings.Set("cursorTag",
+              l10n_util::GetStringUTF8(IDS_MAGICAN_OVERLAY_CURSOR_TAG));
+  return base::WriteJson(strings).value_or("{}");
 }
 
 std::string_view GetPhaseName(mojom::OverlayEffectPhase phase) {
@@ -167,6 +230,8 @@ bool AutomationOverlayAgent::EnsureScript() {
   blink::SetIsolatedWorldInfo(ISOLATED_WORLD_ID_MAGICAN_OVERLAY, info);
   script_installed_ = true;
   RunScript(script);
+  RunScript(base::StrCat({"globalThis.magicanAutomationOverlay.setStrings(",
+                          OverlayStringsJson(), ");"}));
   return true;
 }
 

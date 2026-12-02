@@ -7,16 +7,15 @@
 
 #include "base/files/scoped_file.h"
 #include "chrome/browser/magican/automation/client_identity.h"
+#include "chrome/browser/magican/automation/default_socket_policy.h"
 
 namespace magican::automation {
 
 class BrowserAutomationHost;
 
-// --magican-automation-socket=<path>: serve the restricted automation client
-// on the unix socket at <path> instead of <data_root>/run/browser.sock
-// (contract v1 §1.1, plans/work/out/contract-browser-sock-v1.md). Only with
-// --magican-native-automation; without that switch nothing listens.
-inline constexpr char kAutomationSocketSwitch[] = "magican-automation-socket";
+// kAutomationSocketSwitch (--magican-automation-socket) and the rules for the
+// implicit <data_root>/run/browser.sock live in default_socket_policy.h.
+// Nothing listens while chrome::features::kMagicanNativeAutomation is off.
 
 // --magican-automation-allow-unverified-peers: developer escape from the peer
 // code-signing check (lane authority B). Any process of the browser's user
@@ -27,21 +26,16 @@ inline constexpr char kAutomationSocketSwitch[] = "magican-automation-socket";
 inline constexpr char kAllowUnverifiedPeersSwitch[] =
     "magican-automation-allow-unverified-peers";
 
-// --magican-control-fd=<N>: an inherited, connected unix stream socket
-// (N >= 3), the browser's end of a socket pair its supervisor made at spawn
-// (P5-headless; X3 r1 C1, Opus r1 mitigation A). It is served as Magician's
-// control connection (PeerIdentity::SupervisorChannel), and the lane-less
-// control role is then refused on browser.sock, which keeps only
-// token-bound hellos. Linux only, and required there for verified peers: the
-// peer check can't bind a connection to the process that opened it.
-// Elsewhere the switch keeps browser.sock off, since it would hand the
-// control role to whoever launched the browser. An fd that isn't such a
-// socket keeps browser.sock off too.
-inline constexpr char kControlFdSwitch[] = "magican-control-fd";
+// kControlFdSwitch (--magican-control-fd, the headless supervisor's channel)
+// lives in default_socket_policy.h too, so devtools can see it cheaply.
 
-// Starts the automation server when --magican-native-automation is present.
-// Call once on the UI thread after the browser has started. It stops when the
-// app terminates.
+// Starts the automation server unless kMagicanNativeAutomation is off or
+// ShouldBindAutomationSocket() refuses this launch (default_socket_policy.h).
+// When another browser already serves the path, retries after 10, 30 and
+// then every 60 seconds until it can bind, so the main browser takes the
+// socket once a stray instance exits (a supervised browser never retries). Call
+// once on the UI thread after the browser has started. It stops, and stops
+// retrying, when the app terminates.
 void MaybeStartFromCommandLine();
 
 // Whether this browser runs headless (--headless; P5-headless b, the server

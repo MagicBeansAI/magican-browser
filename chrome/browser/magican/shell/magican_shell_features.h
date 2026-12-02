@@ -9,9 +9,11 @@
 
 namespace magican::shell {
 
-// Magican: the menu-bar item and its quick box (Quick Automate). Off by
-// default; turn on with --enable-features=MagicanMenuBarItem. Separate from
-// --magican-native-automation, which gates the automation path only.
+// Magican: the menu-bar item and its quick box (Quick Automate). On by
+// default in v1 (user, 3 Dec); it stays a kill switch:
+// --disable-features=MagicanMenuBarItem. Separate from
+// chrome::features::kMagicanNativeAutomation, which gates the automation path
+// only.
 BASE_DECLARE_FEATURE(kMagicanMenuBarItem);
 
 // Optional global chord that toggles the quick box, in extension-command

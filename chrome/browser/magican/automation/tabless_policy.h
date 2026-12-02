@@ -23,8 +23,9 @@
 // (tabless_lanes.h) applies them to real WebContents.
 namespace magican::automation::tabless {
 
-// Tab-less lanes, default off. Needs --magican-native-automation too: the
-// host that reads it exists only then.
+// Tab-less lanes, default off. Needs chrome::features::
+// kMagicanNativeAutomation too (on by default): the host that reads it exists
+// only then.
 BASE_DECLARE_FEATURE(kMagicanTablessLanes);
 
 // Contract v1.3: the control hello's `tabless.version`.

@@ -61,7 +61,12 @@ if (is_mac) {
 
 source_set("unit_tests") {
   testonly = true
-  sources = [ "magican_frame_palette_unittest.cc" ]
+  sources = [
+    "magican_frame_palette_unittest.cc",
+    "magican_overlay_colors_unittest.cc",
+  ]
+  # The overlay script repeats the driver hues; the test reads it from source.
+  data = [ "//chrome/renderer/resources/magican/automation_overlay.js" ]
   deps = [
     ":driver_colors",
     ":palette",

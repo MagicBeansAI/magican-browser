@@ -79,6 +79,21 @@ if (is_posix) {
   }
 }
 
+# When the per-user sockets under <data_root>/run may be bound (contract v1
+# §1.1 as amended 3 Dec): browser.sock here, and the settings, credential and
+# host gateway sockets that chrome_browser_main.cc starts.
+source_set("default_socket_policy") {
+  sources = [
+    "default_socket_policy.cc",
+    "default_socket_policy.h",
+  ]
+  deps = [
+    "//base",
+    "//chrome/common:constants",
+    "//content/public/common",
+  ]
+}
+
 source_set("unit_tests") {
   testonly = true
   sources = [
@@ -87,6 +102,7 @@ source_set("unit_tests") {
     "closed_tab_log_unittest.cc",
     "cookie_scope_unittest.cc",
     "data_root_unittest.cc",
+    "default_socket_policy_unittest.cc",
     "evaluate_params_unittest.cc",
     "lane_observers_unittest.cc",
     "lane_registry_unittest.cc",
@@ -102,6 +118,7 @@ source_set("unit_tests") {
   ]
   deps = [
     ":core",
+    ":default_socket_policy",
     "//base",
     "//base/test:test_support",
     "//chrome/browser/magican/bind_ticket:unit_tests",
@@ -160,6 +177,10 @@ source_set("automation") {
   }
   public_deps = [
     ":core",
+
+    # automation_service.h includes default_socket_policy.h, and
+    # chrome_browser_main.cc uses it for the other per-user sockets.
+    ":default_socket_policy",
 
     # browser_automation_host.h includes menus_bridge.h.
     "//chrome/browser/magican/menus",

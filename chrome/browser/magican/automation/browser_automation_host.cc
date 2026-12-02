@@ -1024,8 +1024,7 @@ bool BrowserAutomationHost::ContextualAssistAvailable() {
 
 bool BrowserAutomationHost::TabManagementAvailable() {
   return base::FeatureList::IsEnabled(chrome::features::kMagicanPhase3) &&
-         base::CommandLine::ForCurrentProcess()->HasSwitch(
-             switches::kMagicanNativeAutomation);
+         magican::menus::IsNativeAutomationEnabled();
 }
 
 void BrowserAutomationHost::HandleTabManagementRequest(

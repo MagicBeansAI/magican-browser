@@ -38,6 +38,12 @@ class AutomationServer {
       AutomationHost* host,
       std::unique_ptr<PeerVerifier> verifier);
 
+  // Whether something already accepts connections on `socket_path`: the
+  // "another browser serves" case in which Start() fails. Blocking connect(2)
+  // on a local socket; UI thread is fine, as Start() itself probes the same
+  // way.
+  static bool IsServed(const base::FilePath& socket_path);
+
   AutomationServer(const AutomationServer&) = delete;
   AutomationServer& operator=(const AutomationServer&) = delete;
   // Stops accepting, closes every connection and removes the socket file.

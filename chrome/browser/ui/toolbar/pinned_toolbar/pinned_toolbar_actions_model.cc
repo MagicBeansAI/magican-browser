@@ -261,6 +261,13 @@ void PinnedToolbarActionsModel::MaybeMigrateExistingPinnedStates() {
     UpdatePinnedState(kActionTtcToolbar, true);
     pref_service_->SetBoolean(prefs::kTtcAutoPinnedMigration, true);
   }
+  // Magican: pin the Thread toggle once for profiles that predate it being
+  // pinned by default. Unpinning afterwards sticks.
+  if (toolbar::MagicanThreadPinnedByDefault() &&
+      !pref_service_->GetBoolean(prefs::kMagicanThreadAutoPinnedMigration)) {
+    UpdatePinnedState(kActionSidePanelShowMagican, true);
+    pref_service_->SetBoolean(prefs::kMagicanThreadAutoPinnedMigration, true);
+  }
 }
 
 const std::vector<actions::ActionId>&

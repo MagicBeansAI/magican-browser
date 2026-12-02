@@ -106,6 +106,10 @@ class OmniboxViewViews
   // Max width of the gradient mask used to smooth ElideAnimation edges.
   static const int kSmoothingGradientMaxWidth = 15;
 
+  // Magican omnibox verbs. The order is the trio's order in LocationBarView
+  // (Go, Do, Teach) and the Tab cycle's.
+  enum class MagicanVerb { kGo, kDo, kTeach };
+
   OmniboxViewViews(bool popup_window_mode,
                    OmniboxController* controller,
                    LocationBarView* location_bar_view,
@@ -116,6 +120,11 @@ class OmniboxViewViews
 
   // Initialize, create the underlying views, etc.
   void Init();
+
+  // Selects `verb` from the Go · Do · Teach trio, through the same state and
+  // Thread wiring as the Tab cycle. No-op when the verbs are unavailable or
+  // `verb` is already current.
+  void SelectMagicanVerb(MagicanVerb verb);
 
   // Exposes the RenderText for tests.
 #if defined(UNIT_TEST)
@@ -234,7 +243,6 @@ class OmniboxViewViews
   virtual bool IsFullWebUIOmniboxReady() const;
 
  private:
-  enum class MagicanVerb { kGo, kDo, kTeach };
   static MagicanVerb NextMagicanVerb(MagicanVerb verb);
   static bool CanCycleMagicanVerb(const ui::KeyEvent& event,
                                   bool text_focused,

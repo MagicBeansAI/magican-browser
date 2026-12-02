@@ -16,7 +16,6 @@
 #include "base/task/single_thread_task_runner.h"
 #include "base/test/run_until.h"
 #include "build/build_config.h"
-#include "base/test/scoped_command_line.h"
 #include "base/test/scoped_feature_list.h"
 #include "chrome/browser/magican/automation/automation_session.h"
 #include "chrome/browser/magican/automation/browser_automation_host.h"
@@ -27,7 +26,6 @@
 #include "chrome/browser/sessions/session_service_utils.h"
 #include "chrome/browser/ui/browser_window/public/browser_window_interface.h"
 #include "chrome/browser/ui/tabs/tab_strip_model.h"
-#include "chrome/common/chrome_switches.h"
 #include "chrome/common/magican_features.h"
 #include "chrome/test/base/in_process_browser_test.h"
 #include "components/sessions/content/content_live_tab.h"
@@ -125,8 +123,12 @@ class ScopedTestClient {
 class TablessLanesBrowserTest : public InProcessBrowserTest {
  public:
   TablessLanesBrowserTest() {
-    features_.InitWithFeatures(
-        {chrome::features::kMagicanPhase3, tabless::kMagicanTablessLanes}, {});
+    // Native automation is a feature now (on by default, and off in browser
+    // tests unless a fixture opts in, in_process_browser_test.cc).
+    features_.InitWithFeatures({chrome::features::kMagicanPhase3,
+                                chrome::features::kMagicanNativeAutomation,
+                                tabless::kMagicanTablessLanes},
+                               {});
   }
 
  protected:
@@ -136,16 +138,12 @@ class TablessLanesBrowserTest : public InProcessBrowserTest {
     embedded_test_server()->RegisterRequestMonitor(base::BindRepeating(
         &TablessLanesBrowserTest::OnRequest, base::Unretained(this)));
     ASSERT_TRUE(embedded_test_server()->Start());
-    command_line_ = std::make_unique<base::test::ScopedCommandLine>();
-    command_line_->GetProcessCommandLine()->AppendSwitch(
-        switches::kMagicanNativeAutomation);
     host_ = std::make_unique<BrowserAutomationHost>();
     ASSERT_TRUE(host_->tabless_);
   }
 
   void TearDownOnMainThread() override {
     host_.reset();
-    command_line_.reset();
   }
 
   // A granted tab-less lane and one offscreen target on `path`, owned as
@@ -215,7 +213,6 @@ class TablessLanesBrowserTest : public InProcessBrowserTest {
   std::set<std::string> requested_;
 
   base::test::ScopedFeatureList features_;
-  std::unique_ptr<base::test::ScopedCommandLine> command_line_;
   std::unique_ptr<BrowserAutomationHost> host_;
 };
 

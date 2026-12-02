@@ -251,8 +251,8 @@ MagicanSidePanelCoordinator* MagicanSidePanelCoordinator::From(
 // static
 bool MagicanSidePanelCoordinator::IsSupported(Profile* profile) {
   return profile && profile->IsRegularProfile() &&
-         base::CommandLine::ForCurrentProcess()->HasSwitch(
-             switches::kMagicanNativeAutomation);
+         base::FeatureList::IsEnabled(
+             chrome::features::kMagicanNativeAutomation);
 }
 
 // static

@@ -356,6 +356,10 @@ static_library("devtools") {
     if (is_mac || is_win || is_linux || is_chromeos) {
       deps += [ "//components/webapps/isolated_web_apps:scheme" ]
     }
+    if (is_mac || is_linux) {
+      # remote_debugging_server.cc: the supervised headless server's switch.
+      deps += [ "//chrome/browser/magican/automation:default_socket_policy" ]
+    }
     if (is_chromeos) {
       deps += [
         "//ash/constants",
