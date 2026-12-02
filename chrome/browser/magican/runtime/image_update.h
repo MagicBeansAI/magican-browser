@@ -84,7 +84,15 @@ struct OciImageRef {
   std::string reference;
 };
 
-// parse_oci_image_ref (apple.rs:618-667).
+// parse_oci_image_ref (apple.rs:618-667) with Docker's registry rule
+// (distribution/reference normalize.go, X1 r2 I4): the first component is
+// the registry only when a '/' follows it and it holds '.' or ':', is
+// "localhost", or has an uppercase letter; index.docker.io is docker.io.
+// Otherwise the registry is docker.io and a one-component repository gets
+// "library/". The tag is after the last ':' past the last '/' ("latest"
+// without one), and a digest after '@' replaces it. So "alpine:3" is
+// docker.io, library/alpine, 3, and "org/x:1" is docker.io, org/x, 1. Both
+// DockerLocalDigests and the registry fetch read references through this.
 base::expected<OciImageRef, std::string> ParseOciImageRef(
     std::string_view image);
 
