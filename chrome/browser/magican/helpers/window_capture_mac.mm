@@ -107,7 +107,10 @@ std::optional<os::WindowCapture> EncodeWindow(SCWindow* window,
 class HelperWindowCapture final : public os::Capture {
  public:
   os::OsAvailability Availability() const override {
-    return os::OsAvailability::kSupported;
+    if (@available(macOS 14.0, *)) {
+      return os::OsAvailability::kSupported;
+    }
+    return os::OsAvailability::kUnsupported;
   }
 
   os::OsResult<base::ProcessId> FrontmostWindowOwner() const override;
@@ -127,6 +130,10 @@ os::OsResult<base::ProcessId> HelperWindowCapture::FrontmostWindowOwner()
 
 void HelperWindowCapture::CaptureFrontWindow(base::ProcessId pid,
                                              WindowReply reply) const {
+  if (Availability() == os::OsAvailability::kUnsupported) {
+    os::Capture::CaptureFrontWindow(pid, std::move(reply));
+    return;
+  }
   const auto completion =
       base::MakeRefCounted<base::RefCountedData<WindowReply>>(std::move(reply));
   auto finish = ^(std::optional<os::WindowCapture> result) {
