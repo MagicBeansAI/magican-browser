@@ -398,14 +398,12 @@ Reply RestartWithNewConfigNow(const DesktopConfig& config) {
       return Reply(base::unexpected(std::move(marked.error())));
     }
   }
-  if (placement == Placement::kNative) {
-    // The browser's recreate for the native backend: a restart, so it reads
-    // the saved file. Tauri has no runtime here and answers "No runtime
-    // available" after saving (impl-C2-p2-02-s4.md, deviation).
-    SystemLaunchctlRunner launchctl;
-    return FromLaunchAgent(RestartService(launchctl, geteuid()));
-  }
-  if (placement == Placement::kContainer && facts.config_file_exists) {
+  // Tauri recreates whenever it holds a container runtime (:1871-1928),
+  // native install or not: HasContainerRuntime, the rule activation and
+  // check_for_updates use (self r1 m1), on the configuration read before
+  // the save, as Tauri picked its runtime at launch (main.rs:860-890).
+  if (HasContainerRuntime(facts.config, facts.config_file_exists,
+                          facts.env_manage)) {
     // recreate_container_inner (:1252, :1871-1928) with the saved
     // configuration, after the save as in Tauri (P2-02 slice 4b): the
     // keyring checked before anything changes, then stop, remove, the port
@@ -416,6 +414,13 @@ Reply RestartWithNewConfigNow(const DesktopConfig& config) {
     SystemContainerCli cli(tool, program);
     return FromContainerStart(
         RecreateManagedContainer(cli, program, next_config, facts.home));
+  }
+  if (placement == Placement::kNative) {
+    // The browser's recreate for the native backend: a restart, so it reads
+    // the saved file. Tauri has no runtime here and answers "No runtime
+    // available" after saving (impl-C2-p2-02-s4.md, deviation 6).
+    SystemLaunchctlRunner launchctl;
+    return FromLaunchAgent(RestartService(launchctl, geteuid()));
   }
   // Tauri picks no runtime for an unmanaged stack (main.rs:860-881), or
   // before its first run, so its recreate answers this after the save
