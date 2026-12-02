@@ -37,7 +37,9 @@ namespace magican::runtime {
 // HEAD the manifest; on 401 fetch an anonymous pull token from the
 // challenge's realm and HEAD again; on 405 GET instead. The
 // Docker-Content-Digest header is the digest; without it, GET the manifest
-// and take that header or the body's digest. No cookies or user
+// and take that header or ManifestBodyDigest, the SHA-256 of the body's
+// exact bytes (slice 4 self r2 m2; Tauri took a digest found inside the
+// body). A body over the cap is unknown. No cookies or user
 // credentials are sent. The registry's token is held only for this fetch
 // and is never logged. A redirect is followed only to https, and with a
 // token only within the origin. Each request has Tauri's 20 s limit; a

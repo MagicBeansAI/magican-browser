@@ -205,6 +205,40 @@ TEST(MagicanImageUpdate, DockerUpdateComparesLikeDigests) {
   EXPECT_TRUE(NoUpdate(LocalDigestFor(missing, Digest('2')), Digest('2')));
 }
 
+// Slice 4 self r2 m2: without Docker-Content-Digest, the digest is the
+// SHA-256 of the body's exact bytes (vectors from `shasum -a 256`), never a
+// digest found inside it, and unknown for a body that is not a v2 manifest.
+TEST(MagicanImageUpdate, ManifestBodyDigestHashesTheExactBytes) {
+  const std::string index =
+      R"({"schemaVersion":2,)"
+      R"("mediaType":"application/vnd.oci.image.index.v1+json",)"
+      R"("manifests":[{"digest":"sha256:)" +
+      std::string(64, '1') + R"("}]})";
+  EXPECT_EQ(ManifestBodyDigest(index),
+            "sha256:"
+            "6fde819fc3d587e93e019c64854a60be4e7c1fe62f675911e6c7528011a0ffd6");
+  EXPECT_NE(ManifestBodyDigest(index), Digest('1'));
+  // One more byte is another manifest.
+  EXPECT_EQ(ManifestBodyDigest(index + "\n"),
+            "sha256:"
+            "997c6005d92099f22dadeeab00f9239a2860bf2067ffc82184f074360e31a289");
+  const std::string manifest =
+      R"({"schemaVersion": 2, "config": {"digest": "sha256:)" +
+      std::string(64, '2') + R"("}})";
+  EXPECT_EQ(ManifestBodyDigest(manifest),
+            "sha256:"
+            "e8074286c31e718301012bac08e90af1f90dcc7e7fded0eaeb425763c77bcb5f");
+  EXPECT_TRUE(IsSha256Digest(ManifestBodyDigest(manifest)));
+  for (const std::string& unknown :
+       {std::string(""), std::string("not json"), std::string("[]"),
+        std::string(R"({"schemaVersion":1})"),
+        std::string(R"({"schemaVersion":"2"})"),
+        std::string(R"({"manifests":[]})"),
+        std::string("<html>rate limited</html>")}) {
+    EXPECT_EQ(ManifestBodyDigest(unknown), "") << unknown;
+  }
+}
+
 // Self r1 m5: anything but sha256 and 64 lowercase hex digits is unknown,
 // never an update.
 TEST(MagicanImageUpdate, MalformedDigestsAreUnknown) {

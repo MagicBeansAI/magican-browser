@@ -16,6 +16,7 @@
 #include "base/strings/string_number_conversions.h"
 #include "base/strings/string_split.h"
 #include "base/strings/string_util.h"
+#include "crypto/hash.h"
 #include "net/base/url_util.h"
 #include "url/url_constants.h"
 
@@ -173,6 +174,16 @@ std::optional<std::string> AppleImageDigest(std::string_view json) {
     return std::nullopt;
   }
   return ExtractDigest(*inspected);
+}
+
+std::string ManifestBodyDigest(std::string_view body) {
+  const std::optional<base::Value> manifest = ParseJson(body);
+  if (!manifest || !manifest->is_dict() ||
+      manifest->GetDict().FindInt("schemaVersion") != 2) {
+    return std::string();
+  }
+  return base::StrCat(
+      {kSha256Prefix, base::HexEncodeLower(crypto::hash::Sha256(body))});
 }
 
 base::expected<OciImageRef, std::string> ParseOciImageRef(

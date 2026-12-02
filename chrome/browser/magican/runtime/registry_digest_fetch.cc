@@ -11,7 +11,6 @@
 #include <utility>
 
 #include "base/functional/bind.h"
-#include "base/json/json_reader.h"
 #include "base/location.h"
 #include "base/notreached.h"
 #include "base/strings/strcat.h"
@@ -81,10 +80,6 @@ constexpr net::NetworkTrafficAnnotationTag kUpdateCheckTrafficAnnotation =
 
 bool IsSuccess(int status) {
   return status >= 200 && status < 300;
-}
-
-std::optional<base::Value> ParseJson(std::string_view json) {
-  return base::JSONReader::Read(json, base::JSON_PARSE_RFC);
 }
 
 }  // namespace
@@ -261,15 +256,10 @@ void RegistryDigestFetch::FromGet(const Response& response) {
     Finish(*response.content_digest);
     return;
   }
-  std::optional<base::Value> manifest;
-  if (response.body) {
-    manifest = ParseJson(*response.body);
-  }
-  std::optional<std::string> digest;
-  if (manifest) {
-    digest = ExtractDigest(*manifest);
-  }
-  Finish(digest.value_or(std::string()));
+  // No header: the SHA-256 of the body's exact bytes, or unknown. Never a
+  // digest found inside the body, which names a platform manifest or a
+  // config (slice 4 self r2 m2).
+  Finish(response.body ? ManifestBodyDigest(*response.body) : std::string());
 }
 
 void RegistryDigestFetch::FetchToken(const Response& response, Step then) {

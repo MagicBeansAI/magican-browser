@@ -67,6 +67,16 @@ std::optional<std::string> ExtractDigest(const base::Value& value);
 // Apple Container's local digest from `container image inspect` JSON.
 std::optional<std::string> AppleImageDigest(std::string_view json);
 
+// A manifest's own digest from its body, for a GET answer without
+// Docker-Content-Digest: "sha256:" and the lowercase hex SHA-256 of exactly
+// these bytes, which is how a registry names a manifest and what Docker
+// records in RepoDigests. Only for a JSON object with "schemaVersion": 2,
+// as every OCI index and manifest and Docker v2 manifest and list is;
+// anything else is "" (unknown), so an error page never reads as an
+// update. Tauri's extract_digest took manifests[0].digest or
+// config.digest, which name other objects (slice 4 self r2 m2).
+std::string ManifestBodyDigest(std::string_view body);
+
 // OciImageRef (apple.rs:611-616).
 struct OciImageRef {
   std::string registry;
