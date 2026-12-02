@@ -51,13 +51,20 @@ void WheelController::Run::RetireExecution() {
   pause_sent = false;
   resume.reset();
   resume_timeout.Stop();
-  abandoned_resume.reset();
+  abandoned_resumes.clear();
+  repaused_on_running_hint = false;
   resume_required = false;
   needs_user = false;
   handoff = false;
   handoff_tab.reset();
   paused = false;
   terminal = false;
+}
+
+void WheelController::Run::RearmPause() {
+  pause_needed = true;
+  pause_sent = false;
+  pause_request_id.reset();
 }
 
 WheelController::WheelController(automation::LaneRegistry& registry,
@@ -265,7 +272,7 @@ bool WheelController::AcceptsStatus(
   switch (status.status) {
     case LaneRunStatus::kRunning:
       return (run.resume && run.resume->id == *status.control_request_id) ||
-             run.abandoned_resume == status.control_request_id;
+             run.abandoned_resumes.contains(*status.control_request_id);
     case LaneRunStatus::kPaused:
       return run.pause_request_id == status.control_request_id;
     default:
@@ -293,19 +300,29 @@ void WheelController::OnLaneStatusChanged(
         ReleaseHold(status.lane, run);
       } else if (run.resume && run.resume->id == *status.control_request_id) {
         InvalidateResume(run);
-        run.abandoned_resume.reset();
+        run.abandoned_resumes.erase(*status.control_request_id);
       } else {
-        run.abandoned_resume.reset();
+        run.abandoned_resumes.erase(*status.control_request_id);
         // An earlier recovery pause can race the abandoned Resume and
         // arrive while the daemon still sees a paused run. Re-arm once on
         // this later evidence that it resumed, even without a pause echo.
         if (run.pause_sent && !run.resume) {
-          run.pause_sent = false;
-          run.pause_request_id.reset();
+          run.RearmPause();
         }
       }
     } else {
       run.pause_request_id.reset();
+    }
+  }
+
+  // The daemon can also report running without an echo. Treat the first
+  // such status after an invalidation as a reason to retry an early pause.
+  if (status.status == LaneRunStatus::kRunning && !status.control_request_id &&
+      !run.resume && !run.abandoned_resumes.empty() &&
+      !run.repaused_on_running_hint) {
+    run.repaused_on_running_hint = true;
+    if (run.pause_sent) {
+      run.RearmPause();
     }
   }
 
@@ -457,14 +474,13 @@ void WheelController::InvalidateResumeForTab(TabKey tab) {
 }
 
 void WheelController::InvalidateResume(Run& run) {
-  run.abandoned_resume = std::move(run.resume->id);
+  run.abandoned_resumes.insert(std::move(run.resume->id));
+  run.repaused_on_running_hint = false;
   run.resume.reset();
   run.resume_timeout.Stop();
   // The old pause cannot protect against a Resume already queued on the
   // authenticated link. Retry with a fresh ID so the daemon applies it again.
-  run.pause_needed = true;
-  run.pause_sent = false;
-  run.pause_request_id.reset();
+  run.RearmPause();
 }
 
 void WheelController::OnResumeTimeout(const std::string& lane) {
@@ -496,7 +512,8 @@ bool WheelController::IsCurrentResume(const std::string& lane,
 void WheelController::ReleaseHold(const std::string& lane, Run& run) {
   run.resume.reset();
   run.resume_timeout.Stop();
-  run.abandoned_resume.reset();
+  run.abandoned_resumes.clear();
+  run.repaused_on_running_hint = false;
   run.resume_required = false;
   run.paused = false;
   run.pause_needed = false;

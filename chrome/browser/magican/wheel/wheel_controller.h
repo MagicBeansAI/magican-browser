@@ -91,6 +91,7 @@ class WheelController final : public WheelStateProvider,
     ~Run();
 
     void RetireExecution();
+    void RearmPause();
 
     uint64_t epoch = 0;
     std::optional<std::string> execution_id;
@@ -100,7 +101,8 @@ class WheelController final : public WheelStateProvider,
     bool pause_sent = false;
     std::optional<ResumeRequest> resume;
     base::OneShotTimer resume_timeout;
-    std::optional<std::string> abandoned_resume;
+    std::set<std::string> abandoned_resumes;
+    bool repaused_on_running_hint = false;
     bool resume_required = false;
     bool needs_user = false;
     bool handoff = false;

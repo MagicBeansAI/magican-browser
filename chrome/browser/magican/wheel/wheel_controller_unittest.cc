@@ -470,6 +470,22 @@ TEST_F(WheelControllerTest, ATimedOutResumeRepausesAndCanBeRetried) {
   EXPECT_TRUE(controller_.AgentRevision(kOtherTab));
 }
 
+TEST_F(WheelControllerTest, RunningWithoutResumeEchoRepausesOnce) {
+  OpenLane();
+  connected_ = true;
+  Push("execution", LaneRunStatus::kPaused);
+  ASSERT_TRUE(controller_.RequestResume(kTab, kLane, "execution"));
+  task_environment_.FastForwardBy(base::Seconds(10));
+  ASSERT_EQ(requests_.size(), 2u);
+  const auto first_pause = requests_.back().id;
+  Push("execution", LaneRunStatus::kRunning);
+  Push("execution", LaneRunStatus::kRunning);
+  ASSERT_EQ(requests_.size(), 3u);
+  EXPECT_EQ(requests_.back().action, ExecutionControlAction::kPause);
+  EXPECT_NE(requests_.back().id, first_pause);
+  EXPECT_FALSE(controller_.AgentRevision(kTab));
+}
+
 TEST_F(WheelControllerTest, EscalatedPausesAndWaitsNeedTheUser) {
   OpenLane();
   connected_ = true;
