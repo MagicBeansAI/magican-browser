@@ -26,19 +26,38 @@ struct ThreadBindingSnapshot {
   ThreadTabPurpose? purpose;
 };
 
+enum ThreadActionKind {
+  kDo,
+  kTeach,
+  kThread,
+};
+
+struct ThreadAction {
+  string generation;
+  ThreadActionKind kind;
+  string prompt;
+  ThreadBindingSnapshot? binding;
+};
+
 struct ThreadBindingUpdate {
   uint64 revision;
   ThreadBindingSnapshot? snapshot;
+  bool has_pending_action;
 };
 
 interface ThreadBindingObserver {
   OnBindingChanged(ThreadBindingUpdate update);
 };
 
-// Read-only, scoped to a browser-owned Thread document. An absent update
+// Scoped to a browser-owned Thread document. An absent update
 // means the document is not admitted. An update can carry a null snapshot.
 interface MagicanThreadBinding {
   GetBinding() => (ThreadBindingUpdate? current);
+  TakeThreadAction() => (ThreadAction? action);
+  // Only the admitting document may report a correlated server result.
+  // An empty purpose_id releases the live-work lease and forgets the action.
+  ReportThreadPurpose(string generation, string purpose_id, string principal,
+                      string workspace, bool live);
   Observe(pending_remote<ThreadBindingObserver> observer)
       => (ThreadBindingUpdate? current);
 };

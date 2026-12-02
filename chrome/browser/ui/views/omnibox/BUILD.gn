@@ -186,7 +186,11 @@ source_set("impl") {
   ]
 
   if (is_mac) {
-    deps += [ ":native_widget_mac" ]
+    deps += [
+      ":native_widget_mac",
+      "//chrome/browser/ui/views/side_panel",
+      "//chrome/common:mojo_bindings",
+    ]
   }
 }
 

@@ -147,6 +147,8 @@
 #include "url/gurl.h"
 
 #if BUILDFLAG(IS_MAC)
+#include "chrome/browser/ui/views/side_panel/magican/magican_side_panel_coordinator.h"
+#include "chrome/common/magican_thread_binding.mojom-shared.h"
 #include "ui/base/cocoa/appkit_utils.h"
 #endif
 
@@ -1066,6 +1068,20 @@ void OmniboxViewViews::SetMagicanVerb(MagicanVerb verb, bool announce) {
     controller()->StopAutocomplete(/*clear_result=*/true);
   }
   location_bar_view_->UpdateMagicanVerbChip(label_id, announce);
+#if BUILDFLAG(IS_MAC)
+  auto* panel =
+      MagicanSidePanelCoordinator::From(location_bar_view_->browser());
+  if (panel) {
+    if (!IsMagicanPrompt()) {
+      panel->CancelOmniboxThreadEdit();
+    } else if (auto* source = location_bar_view_->GetWebContents()) {
+      panel->BeginOmniboxThreadAction(
+          *source, verb == MagicanVerb::kDo
+                       ? chrome::mojom::ThreadActionKind::kDo
+                       : chrome::mojom::ThreadActionKind::kTeach);
+    }
+  }
+#endif
 }
 
 void OmniboxViewViews::ResetMagicanVerb() {
@@ -2298,9 +2314,23 @@ bool OmniboxViewViews::HandleKeyEvent(views::Textfield* textfield,
   switch (event.key_code()) {
     case ui::VKEY_RETURN: {
       if (IsMagicanPrompt()) {
-        // Do and Teach use their own submit path. If an IME is active, let
-        // the textfield handle the key so the user can commit their text.
-        return !IsIMEComposing() && !IsImeShowingPopup();
+        if (IsIMEComposing() || IsImeShowingPopup()) {
+          return false;
+        }
+#if BUILDFLAG(IS_MAC)
+        auto* panel =
+            MagicanSidePanelCoordinator::From(location_bar_view_->browser());
+        auto* model = controller()->edit_model();
+        if (!shift && !control && !alt && !command && !event.is_repeat() &&
+            panel && model->user_input_in_progress()) {
+          const auto user_text = model->user_text();
+          const auto prompt = base::TrimWhitespace(user_text, base::TRIM_ALL);
+          if (panel->SubmitOmniboxThreadAction(base::UTF16ToUTF8(prompt))) {
+            ResetMagicanVerb();
+          }
+        }
+#endif
+        return true;
       }
       if (omnibox::kShowRhsAimHint.Get()) {
 #if BUILDFLAG(IS_MAC)

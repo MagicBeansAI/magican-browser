@@ -4,6 +4,7 @@
 
 #include "chrome/renderer/magican_thread_bindings.h"
 
+#include <string>
 #include <string_view>
 #include <utility>
 
@@ -26,7 +27,7 @@ namespace magican {
 namespace {
 
 constexpr char kInstallBridge[] = R"js(
-  (getBinding) => {
+  (getBinding, takeThreadAction, reportThreadPurpose) => {
     const root = window.magican ?? {};
     if (window.magican == null) {
       Object.defineProperty(window, 'magican', {value: root});
@@ -34,6 +35,8 @@ constexpr char kInstallBridge[] = R"js(
     const listeners = new Set();
     Object.defineProperty(root, 'browser', {value: Object.freeze({
       getBinding,
+      takeThreadAction,
+      reportThreadPurpose,
       onBindingChanged(callback) {
         if (typeof callback !== 'function') {
           throw new TypeError('Expected a binding callback');
@@ -198,15 +201,31 @@ void ThreadBindings::OnInitial(chrome::mojom::ThreadBindingUpdatePtr update) {
            .ToLocal(&get_binding)) {
     return;
   }
+  v8::Local<v8::Function> take_action;
+  if (!gin::CreateFunctionTemplate(
+           isolate, base::BindRepeating(&ThreadBindings::TakeThreadAction,
+                                        weak_factory_.GetWeakPtr()))
+           ->GetFunction(context)
+           .ToLocal(&take_action)) {
+    return;
+  }
+  v8::Local<v8::Function> report_purpose;
+  if (!gin::CreateFunctionTemplate(
+           isolate, base::BindRepeating(&ThreadBindings::ReportThreadPurpose,
+                                        weak_factory_.GetWeakPtr()))
+           ->GetFunction(context)
+           .ToLocal(&report_purpose)) {
+    return;
+  }
   v8::Local<v8::Script> script;
   v8::Local<v8::Value> factory;
   v8::Local<v8::Value> publisher;
-  v8::Local<v8::Value> argument = get_binding;
+  v8::Local<v8::Value> arguments[] = {get_binding, take_action, report_purpose};
   if (!v8::Script::Compile(context, gin::StringToV8(isolate, kInstallBridge))
            .ToLocal(&script) ||
       !script->Run(context).ToLocal(&factory) || !factory->IsFunction() ||
       !factory.As<v8::Function>()
-           ->Call(context, v8::Undefined(isolate), 1, &argument)
+           ->Call(context, v8::Undefined(isolate), 3, arguments)
            .ToLocal(&publisher) ||
       !publisher->IsFunction()) {
     return;
@@ -223,6 +242,10 @@ void ThreadBindings::OnBindingChanged(
     current_ = std::move(update);
     if (changed) {
       Publish();
+    }
+    if (current_->has_pending_action && !publisher_.IsEmpty()) {
+      render_frame()->ExecuteJavaScript(
+          u"window.dispatchEvent(new Event('magicanthreadaction'));");
     }
   }
 }
@@ -256,6 +279,80 @@ void ThreadBindings::GetBinding(gin::Arguments* args) {
       base::BindOnce(&ThreadBindings::Reply, weak_factory_.GetWeakPtr(),
                      std::move(pending)),
       chrome::mojom::ThreadBindingUpdatePtr()));
+}
+
+void ThreadBindings::TakeThreadAction(gin::Arguments* args) {
+  auto* isolate = args->isolate();
+  const auto context = isolate->GetCurrentContext();
+  if (context_.IsEmpty() || context_.Get(isolate) != context) {
+    return;
+  }
+  v8::Local<v8::Promise::Resolver> resolver;
+  if (!v8::Promise::Resolver::New(context).ToLocal(&resolver)) {
+    return;
+  }
+  args->Return(resolver->GetPromise());
+  v8::Global<v8::Promise::Resolver> pending(isolate, resolver);
+  if (!remote_.is_connected()) {
+    ReplyWithAction(std::move(pending), nullptr);
+    return;
+  }
+  remote_->TakeThreadAction(mojo::WrapCallbackWithDefaultInvokeIfNotRun(
+      base::BindOnce(&ThreadBindings::ReplyWithAction,
+                     weak_factory_.GetWeakPtr(), std::move(pending)),
+      chrome::mojom::ThreadActionPtr()));
+}
+
+void ThreadBindings::ReportThreadPurpose(gin::Arguments* args) {
+  auto* isolate = args->isolate();
+  if (context_.IsEmpty() ||
+      context_.Get(isolate) != isolate->GetCurrentContext() ||
+      !remote_.is_connected()) {
+    return;
+  }
+  std::string generation;
+  std::string purpose_id;
+  std::string principal;
+  std::string workspace;
+  bool live = false;
+  if (args->GetNext(&generation) && args->GetNext(&purpose_id) &&
+      args->GetNext(&principal) && args->GetNext(&workspace) &&
+      args->GetNext(&live)) {
+    remote_->ReportThreadPurpose(generation, purpose_id, principal, workspace,
+                                 live);
+  }
+}
+
+void ThreadBindings::ReplyWithAction(v8::Global<v8::Promise::Resolver> resolver,
+                                     chrome::mojom::ThreadActionPtr action) {
+  v8::Isolate* isolate =
+      render_frame()->GetWebFrame()->GetAgentGroupScheduler()->Isolate();
+  v8::HandleScope handles(isolate);
+  const auto context = context_.Get(isolate);
+  v8::Context::Scope entered(context);
+  if (!action) {
+    (void)resolver.Get(isolate)->Resolve(context, v8::Null(isolate));
+    return;
+  }
+  auto value = gin::Dictionary::CreateEmpty(isolate);
+  value.Set("generation", action->generation);
+  std::string_view verb;
+  switch (action->kind) {
+    case chrome::mojom::ThreadActionKind::kDo:
+      verb = "do";
+      break;
+    case chrome::mojom::ThreadActionKind::kTeach:
+      verb = "teach";
+      break;
+    case chrome::mojom::ThreadActionKind::kThread:
+      verb = "thread";
+      break;
+  }
+  value.Set("verb", verb);
+  value.Set("prompt", action->prompt);
+  value.Set("binding", ToScriptValue(isolate, action->binding));
+  (void)resolver.Get(isolate)->Resolve(context,
+                                       gin::ConvertToV8(isolate, value));
 }
 
 void ThreadBindings::Reply(v8::Global<v8::Promise::Resolver> resolver,

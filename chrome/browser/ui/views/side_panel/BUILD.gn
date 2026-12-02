@@ -191,6 +191,7 @@ source_set("side_panel") {
     ]
     deps += [
       "//chrome/browser/magican/menus",
+      "//chrome/browser/magican/purposes",
       "//chrome/browser/magican/thread_binding",
     ]
   }

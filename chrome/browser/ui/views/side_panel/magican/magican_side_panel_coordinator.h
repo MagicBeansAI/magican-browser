@@ -190,6 +190,19 @@ class MagicanSidePanelCoordinator : public TabStripModelObserver,
   base::CallbackListSubscription ObserveThreadBinding(
       base::RepeatingClosure callback);
 
+  void BeginOmniboxThreadAction(content::WebContents& source,
+                                chrome::mojom::ThreadActionKind kind);
+  void CancelOmniboxThreadEdit();
+  bool SubmitOmniboxThreadAction(std::string prompt);
+  chrome::mojom::ThreadActionPtr TakeThreadAction(
+      content::RenderFrameHost& panel_frame);
+  void ReportThreadPurpose(content::RenderFrameHost& panel_frame,
+                           const std::string& generation,
+                           const std::string& purpose_id,
+                           const std::string& principal,
+                           const std::string& workspace,
+                           bool live);
+
   void OnEntryShown(SidePanelEntry* entry) override;
   void OnEntryWillHide(SidePanelEntry* entry,
                        SidePanelEntryHideReason reason) override;
@@ -237,7 +250,17 @@ class MagicanSidePanelCoordinator : public TabStripModelObserver,
   void DetachObservedWebContents();
 
 #if BUILDFLAG(IS_MAC)
+  struct PendingThreadAction;
+  struct DeliveredThreadAction;
+  void RemoveDeliveredThreadAction(uint64_t generation);
   bool IsThreadDocument(content::RenderFrameHost& frame) const;
+  content::WebContents* CurrentThreadActionSource() const;
+  bool HasAvailableThreadAction() const;
+  void OnOmniboxThreadCapture(
+      uint64_t generation,
+      std::unique_ptr<magican::ThreadBindingCapture> capture);
+  void MaybePresentThreadAction();
+  void PresentThreadAction(uint64_t generation);
   bool IsThreadPanelShowing() const;
   bool MaybeOpenThreadFromAsk(content::WebContents& source,
                               content::RenderFrameHost* selection_frame,
@@ -274,7 +297,11 @@ class MagicanSidePanelCoordinator : public TabStripModelObserver,
       entry_observation_{this};
   std::unique_ptr<magican::menus::ThreadAskHandler> thread_ask_handler_;
   content::WeakDocumentPtr thread_document_;
-  std::map<int, std::unique_ptr<magican::ThreadBindingCapture>> thread_bindings_;
+  std::unique_ptr<PendingThreadAction> pending_thread_action_;
+  std::map<uint64_t, std::unique_ptr<DeliveredThreadAction>>
+      delivered_thread_actions_;
+  std::map<int, std::shared_ptr<magican::ThreadBindingCapture>>
+      thread_bindings_;
   base::RepeatingClosureList thread_binding_observers_;
   bool thread_panel_open_ = false;
   uint64_t thread_action_ = 0;

@@ -38,6 +38,10 @@ class ThreadBindings final : public content::RenderFrameObserver,
   void OnDisconnected();
 
   void GetBinding(gin::Arguments* args);
+  void TakeThreadAction(gin::Arguments* args);
+  void ReportThreadPurpose(gin::Arguments* args);
+  void ReplyWithAction(v8::Global<v8::Promise::Resolver> resolver,
+                       chrome::mojom::ThreadActionPtr action);
   void Reply(v8::Global<v8::Promise::Resolver> resolver,
              chrome::mojom::ThreadBindingUpdatePtr update);
   void Publish();
