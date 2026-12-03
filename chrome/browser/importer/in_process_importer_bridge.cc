@@ -186,6 +186,12 @@ void InProcessImporterBridge::NotifyItemEnded(
   host_->NotifyImportItemEnded(item);
 }
 
+void InProcessImporterBridge::NotifyItemFailed(
+    user_data_importer::ImportItem item,
+    importer::ImportItemError error) {
+  host_->NotifyImportItemFailed(item, error);
+}
+
 void InProcessImporterBridge::NotifyEnded() {
   host_->NotifyImportEnded();
 }

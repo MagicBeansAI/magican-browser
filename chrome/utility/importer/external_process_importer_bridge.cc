@@ -149,6 +149,12 @@ void ExternalProcessImporterBridge::NotifyItemEnded(
   observer_->OnImportItemFinished(item);
 }
 
+void ExternalProcessImporterBridge::NotifyItemFailed(
+    user_data_importer::ImportItem item,
+    importer::ImportItemError error) {
+  observer_->OnImportItemFailed(item, static_cast<int32_t>(error));
+}
+
 void ExternalProcessImporterBridge::NotifyEnded() {
   observer_->OnImportFinished(true, std::string());
 }

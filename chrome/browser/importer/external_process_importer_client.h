@@ -58,6 +58,8 @@ class ExternalProcessImporterClient
   void OnImportFinished(bool succeeded, const std::string& error_msg) override;
   void OnImportItemStart(user_data_importer::ImportItem item) override;
   void OnImportItemFinished(user_data_importer::ImportItem item) override;
+  void OnImportItemFailed(user_data_importer::ImportItem item,
+                          int32_t error) override;
   void OnHistoryImportStart(uint32_t total_history_rows_count) override;
   void OnHistoryImportGroup(
       const std::vector<user_data_importer::ImporterURLRow>& history_rows_group,

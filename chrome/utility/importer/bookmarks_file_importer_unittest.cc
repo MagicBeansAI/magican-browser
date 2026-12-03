@@ -57,6 +57,11 @@ class MockImporterBridge : public ImporterBridge {
               NotifyItemEnded,
               (user_data_importer::ImportItem item),
               (override));
+  MOCK_METHOD(void,
+              NotifyItemFailed,
+              (user_data_importer::ImportItem item,
+               importer::ImportItemError error),
+              (override));
   MOCK_METHOD(void, NotifyEnded, (), (override));
   MOCK_METHOD(std::u16string, GetLocalizedString, (int message_id), (override));
   MOCK_METHOD(void,

@@ -81,6 +81,14 @@ void ExternalProcessImporterHost::NotifyImportItemEnded(
     observer_->ImportItemEnded(item);
 }
 
+void ExternalProcessImporterHost::NotifyImportItemFailed(
+    user_data_importer::ImportItem item,
+    importer::ImportItemError error) {
+  if (observer_) {
+    observer_->ImportItemFailed(item, error);
+  }
+}
+
 void ExternalProcessImporterHost::NotifyImportEnded() {
   CHECK_CURRENTLY_ON(BrowserThread::UI, base::NotFatalUntil::M161);
   firefox_lock_.reset();

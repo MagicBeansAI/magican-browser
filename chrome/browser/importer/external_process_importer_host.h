@@ -79,6 +79,8 @@ class ExternalProcessImporterHost
   void NotifyImportStarted();
   void NotifyImportItemStarted(user_data_importer::ImportItem item);
   void NotifyImportItemEnded(user_data_importer::ImportItem item);
+  void NotifyImportItemFailed(user_data_importer::ImportItem item,
+                              importer::ImportItemError error);
   void NotifyImportEnded();
 
  private:

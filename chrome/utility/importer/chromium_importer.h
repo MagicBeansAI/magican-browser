@@ -1,0 +1,80 @@
+// Copyright 2026 The Chromium Authors
+// Use of this source code is governed by a BSD-style license that can be
+// found in the LICENSE file.
+
+#ifndef CHROME_UTILITY_IMPORTER_CHROMIUM_IMPORTER_H_
+#define CHROME_UTILITY_IMPORTER_CHROMIUM_IMPORTER_H_
+
+#include <stdint.h>
+
+#include <memory>
+#include <string>
+#include <string_view>
+#include <vector>
+
+#include "base/files/file_path.h"
+#include "chrome/utility/importer/chromium_file_snapshot.h"
+#include "chrome/utility/importer/importer.h"
+#include "components/user_data_importer/common/imported_bookmark_entry.h"
+#include "components/user_data_importer/common/importer_data_types.h"
+
+// Imports one profile of a Chromium-family browser (Chrome, Brave, Edge,
+// Vivaldi, Opera, Arc, ...): bookmarks and their favicons, history, custom
+// search engines, autofill entries and the home page.
+//
+// Every source file is read from a private copy (ChromiumFileSnapshot), never
+// in place. Parsing is defensive: each file has a size cap, and a missing,
+// unreadable or malformed file fails only the item that needed it.
+//
+// Passwords never leave the source as plaintext here: this process has no
+// key. Encrypted login rows are handed to the browser process, which decrypts
+// them after the user's consent.
+class ChromiumImporter : public Importer {
+ public:
+  ChromiumImporter();
+  ChromiumImporter(const ChromiumImporter&) = delete;
+  ChromiumImporter& operator=(const ChromiumImporter&) = delete;
+
+  // Importer:
+  void StartImport(const user_data_importer::SourceProfile& source_profile,
+                   uint16_t items,
+                   ImporterBridge* bridge) override;
+
+  // Snapshots are created under this directory instead of the system
+  // temporary directory. Tests only.
+  void set_temp_root_for_testing(const base::FilePath& temp_root) {
+    temp_root_for_testing_ = temp_root;
+  }
+
+ private:
+  ~ChromiumImporter() override;
+
+  // Runs `import` between the start and end notifications for `item`, if
+  // `item` was requested and the import is not cancelled.
+  void RunItem(user_data_importer::ImportItem item,
+               void (ChromiumImporter::*import)());
+
+  void ImportBookmarks();
+
+  // Reads `Bookmarks` or `AccountBookmarks` into `bookmarks`.
+  void ReadBookmarksFile(
+      std::string_view name,
+      std::vector<user_data_importer::ImportedBookmarkEntry>* bookmarks);
+  void ImportFavicons(
+      const std::vector<user_data_importer::ImportedBookmarkEntry>& bookmarks);
+
+  // Reports `error` for `item`, unless the file was simply missing.
+  void ReportSnapshotError(user_data_importer::ImportItem item,
+                           ChromiumFileSnapshot::Error error);
+
+  // The bookmark folder name: the browser, plus the profile when it has its
+  // own name.
+  std::u16string GetImportFolderName() const;
+
+  user_data_importer::SourceProfile source_profile_;
+  uint16_t items_ = 0;
+  base::FilePath temp_root_for_testing_;
+  std::unique_ptr<ChromiumFileSnapshot> snapshot_;
+};
+
+#endif  // CHROME_UTILITY_IMPORTER_CHROMIUM_IMPORTER_H_

@@ -72,8 +72,10 @@ void ExternalProcessImporterClient::Start() {
 
   mojo::PendingRemote<user_data_importer::mojom::BookmarkHtmlParser>
       bookmark_html_parser;
-  // Note: `FAVORITES` corresponds to bookmarks.
-  if (items_ & user_data_importer::FAVORITES) {
+  // Note: `FAVORITES` corresponds to bookmarks. Chromium-family profiles keep
+  // bookmarks in JSON and never need the HTML parser.
+  if ((items_ & user_data_importer::FAVORITES) &&
+      source_profile_.importer_type != user_data_importer::TYPE_CHROMIUM) {
     content::ServiceProcessHost::Launch(
         bookmark_html_parser.InitWithNewPipeAndPassReceiver(),
         content::ServiceProcessHost::Options()
@@ -141,6 +143,24 @@ void ExternalProcessImporterClient::OnImportItemFinished(
 
   bridge_->NotifyItemEnded(import_item);
   profile_import_->ReportImportItemFinished(import_item);
+}
+
+void ExternalProcessImporterClient::OnImportItemFailed(
+    user_data_importer::ImportItem import_item,
+    int32_t error) {
+  if (cancelled_) {
+    return;
+  }
+
+  // `error` comes from the unsandboxed import process: map anything unknown
+  // to the generic code rather than trusting it.
+  importer::ImportItemError checked_error =
+      importer::ImportItemError::kSourceUnreadable;
+  if (error >= 0 &&
+      error <= static_cast<int32_t>(importer::ImportItemError::kMaxValue)) {
+    checked_error = static_cast<importer::ImportItemError>(error);
+  }
+  bridge_->NotifyItemFailed(import_item, checked_error);
 }
 
 void ExternalProcessImporterClient::OnHistoryImportStart(

@@ -5,6 +5,8 @@
 #ifndef CHROME_COMMON_IMPORTER_IMPORTER_BRIDGE_H_
 #define CHROME_COMMON_IMPORTER_IMPORTER_BRIDGE_H_
 
+#include <stdint.h>
+
 #include <string>
 #include <vector>
 
@@ -20,6 +22,24 @@ struct ImporterAutofillFormDataEntry;
 namespace user_data_importer {
 struct ImportedBookmarkEntry;
 }  // namespace user_data_importer
+
+namespace importer {
+
+// Why an import item could not be read. Sent over IPC as an int32: append
+// only, never renumber. Errors are codes only: no paths, URLs or values.
+enum class ImportItemError : int32_t {
+  // The source file could not be copied, opened or read, or its copy failed
+  // SQLite's quick_check. Usually the source browser is running and writing
+  // it: "Quit <browser> and import again."
+  kSourceUnreadable = 0,
+  // The source file is larger than the importer's cap.
+  kSourceTooLarge = 1,
+  // The source file was read but is not in the expected format.
+  kSourceMalformed = 2,
+  kMaxValue = kSourceMalformed,
+};
+
+}  // namespace importer
 
 class ImporterBridge : public base::RefCountedThreadSafe<ImporterBridge> {
  public:
@@ -61,6 +81,11 @@ class ImporterBridge : public base::RefCountedThreadSafe<ImporterBridge> {
   // Notifies the coordinator that the collection of data for the specified
   // item has completed.
   virtual void NotifyItemEnded(user_data_importer::ImportItem item) = 0;
+
+  // Notifies the coordinator that `item` could not be read (fully or in
+  // part). NotifyItemEnded() is still sent for the item afterwards.
+  virtual void NotifyItemFailed(user_data_importer::ImportItem item,
+                                importer::ImportItemError error) = 0;
 
   // Notifies the coordinator that the entire import operation has completed.
   virtual void NotifyEnded() = 0;

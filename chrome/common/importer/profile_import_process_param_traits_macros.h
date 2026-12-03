@@ -57,6 +57,7 @@ IPC_STRUCT_TRAITS_BEGIN(user_data_importer::ImportedBookmarkEntry)
   IPC_STRUCT_TRAITS_MEMBER(path)
   IPC_STRUCT_TRAITS_MEMBER(title)
   IPC_STRUCT_TRAITS_MEMBER(creation_time)
+  IPC_STRUCT_TRAITS_MEMBER(source_guid)
 IPC_STRUCT_TRAITS_END()
 
 IPC_STRUCT_TRAITS_BEGIN(favicon_base::FaviconUsageData)

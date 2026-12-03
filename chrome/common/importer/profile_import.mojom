@@ -62,6 +62,9 @@ interface ProfileImportObserver {
   OnImportFinished(bool succeeded, string error_msg);
   OnImportItemStart(ImportItem item);
   OnImportItemFinished(ImportItem item);
+  // `item` could not be read, fully or in part. `error` is an
+  // importer::ImportItemError value; OnImportItemFinished still follows.
+  OnImportItemFailed(ImportItem item, int32 error);
 
   // These messages send data from the external importer process back to the
   // process host so it can be written to the profile.
