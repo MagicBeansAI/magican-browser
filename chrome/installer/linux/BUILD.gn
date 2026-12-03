@@ -374,7 +374,7 @@ copy("common_packaging_files") {
   if (is_chrome_branded) {
     sources += [ "common/google-chrome.info" ]
   } else {
-    sources += [ "common/chromium-browser.info" ]
+    sources += [ "common/magican-browser.info" ]
   }
 
   outputs = [ "$root_out_dir/installer/common/{{source_file_part}}" ]
@@ -565,7 +565,7 @@ template("linux_package") {
   if (is_chrome_branded) {
     package = "google-chrome"
   } else {
-    package = "chromium-browser"
+    package = "magican-browser"
   }
 
   deb_target_name = "${target_name}_deb"

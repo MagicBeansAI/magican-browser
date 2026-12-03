@@ -9,6 +9,18 @@ for icon in @@logo_resources_png; do
   "$XDG_ICON_RESOURCE" uninstall --size "${size}" "@@PACKAGE"
 done
 
+# Magican (P7-linux L15): drop our handler entries from the legacy system
+# defaults list on removal ("remove" for Debian/Ubuntu, "0" for RPM), so no
+# MIME type is left pointing at a desktop file that is gone.
+if [ "$1" = "remove" ] || [ "$1" = "0" ]; then
+  MAGICAN_DEFAULTS_LIST="/usr/share/applications/defaults.list"
+  if [ -f "$MAGICAN_DEFAULTS_LIST" ]; then
+    sed -i -e 's/;@@PACKAGE\.desktop//g' -e 's/=@@PACKAGE\.desktop;\{0,1\}$/=/' \
+      "$MAGICAN_DEFAULTS_LIST" || true
+    sed -i -e '/^[^=]*=$/d' "$MAGICAN_DEFAULTS_LIST" || true
+  fi
+fi
+
 # Update cache of .desktop file MIME types. Non-fatal since it's just a cache.
 update-desktop-database > /dev/null 2>&1 || true
 

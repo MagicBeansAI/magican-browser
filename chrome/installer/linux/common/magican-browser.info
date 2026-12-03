@@ -1,0 +1,58 @@
+# Copyright 2026 The Chromium Authors
+# Use of this source code is governed by a BSD-style license that can be
+# found in the LICENSE file.
+#
+# Common configuration for the Magican Browser deb and rpm packages
+# (P7-linux L15, plans/work/out/design-C1impl-p7-linux.md section 4).
+# The Linux policy path (/etc/magican-browser/policies) and the default user
+# data directory (~/.config/magican-browser) are set in the browser itself
+# (P5-headless S3), not here.
+
+# Base name of the package. Also the desktop-file id (magican-browser.desktop)
+# and the StartupWMClass.
+PACKAGE="magican-browser"
+
+# Filename of the main executable as installed. Magician's browser_peer.rs
+# admits /opt/magican-browser/magican-browser, the same path the headless
+# image uses, so the real binary carries this name and no wrapper script
+# exists (WRAPPER=none).
+PROGNAME=magican-browser
+
+# Filename of the browser in the build output directory.
+BUILD_PROGNAME=chrome
+
+# Do not generate the launcher script. It would collide with PROGNAME.
+WRAPPER=none
+
+# Base directory for package installation (root-owned, as the peer check needs).
+INSTALLDIR=/opt/magican-browser
+
+# Directory for device policy enrollments.
+ENROLLMENTDIR=/etc/magican-browser/policies/enrollment
+
+# Display string for desktop menu/icon.
+MENUNAME="Magican"
+
+# Brief package description.
+SHORTDESC="Magican Browser, the browser built for the Magician agent"
+
+# Detailed package description.
+FULLDESC="Magican Browser is a Chromium-based browser that works with the Magician engine: agents drive its lanes through a verified local socket, and you keep the keys."
+
+# Package maintainer information.
+# TODO(release): placeholders; the .invalid hosts are not real contacts. Set the
+# real maintainer, product and help URLs before the first published package.
+MAINTNAME="MagicBeansAI"
+MAINTMAIL="packagers@magicbeans.invalid"
+PRODUCTURL="https://magicbeans.invalid"
+
+PROJECT_LICENSE="BSD-3-Clause and LGPL-2.1+ and Apache-2.0 and IJG and MIT and GPL-2.0+ and ISC and OpenSSL and (MPL-1.1 or GPL-2.0 or LGPL-2.0)"
+
+DEVELOPER_NAME="MagicBeansAI"
+
+BUGTRACKERURL="https://magicbeans.invalid"
+
+HELPURL="https://magicbeans.invalid"
+
+# Reverse-DNS application id; matches MAC_BUNDLE_ID in the BRANDING file.
+RDN="ai.magicbeans.magican"
