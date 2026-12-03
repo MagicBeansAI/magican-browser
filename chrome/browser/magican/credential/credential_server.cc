@@ -4,9 +4,6 @@
 
 #include "chrome/browser/magican/credential/credential_server.h"
 
-#include <CoreFoundation/CoreFoundation.h>
-#include <Security/Security.h>
-#include <bsm/libbsm.h>
 #include <errno.h>
 #include <fcntl.h>
 #include <poll.h>
@@ -26,7 +23,6 @@
 #include <utility>
 #include <vector>
 
-#include "base/apple/scoped_cftyperef.h"
 #include "base/containers/span.h"
 #include "base/files/file_util.h"
 #include "base/functional/bind.h"
@@ -34,7 +30,6 @@
 #include "base/json/json_reader.h"
 #include "base/json/json_writer.h"
 #include "base/logging.h"
-#include "base/mac/process_requirement.h"
 #include "base/memory/ref_counted.h"
 #include "base/memory/scoped_refptr.h"
 #include "base/no_destructor.h"
@@ -48,7 +43,20 @@
 #include "base/threading/thread.h"
 #include "base/time/time.h"
 #include "base/values.h"
+#include "build/build_config.h"
 #include "chrome/browser/magican/credential/credential_policy.h"
+
+#if BUILDFLAG(IS_MAC)
+#include <CoreFoundation/CoreFoundation.h>
+#include <Security/Security.h>
+#include <bsm/libbsm.h>
+
+#include "base/apple/scoped_cftyperef.h"
+#include "base/mac/process_requirement.h"
+#elif BUILDFLAG(IS_LINUX)
+#include "chrome/browser/magican/common/linux_peer_rules.h"
+#include "chrome/browser/magican/common/linux_peer_verifier.h"
+#endif
 
 namespace magican::credential {
 
@@ -65,8 +73,12 @@ namespace {
 
 constexpr int kListenBacklog = 4;
 constexpr int kIoTimeoutSeconds = 15;
+// The store and the transport wait on WaitableEvents: the Linux Secret
+// Service for its bus sequence and prompts, both transports for the
+// response.
 constexpr base::TaskTraits kReplyTraits{
-    base::MayBlock(), base::TaskPriority::USER_VISIBLE,
+    base::MayBlock(), base::WithBaseSyncPrimitives(),
+    base::TaskPriority::USER_VISIBLE,
     base::TaskShutdownBehavior::CONTINUE_ON_SHUTDOWN};
 
 std::string ErrorJson(std::string_view error) {
@@ -129,6 +141,7 @@ bool ClearStaleSocket(const base::FilePath& path, const sockaddr_un& address) {
   return unlink(path.value().c_str()) == 0 || errno == ENOENT;
 }
 
+#if BUILDFLAG(IS_MAC)
 struct PeerGate {
   std::optional<base::mac::ProcessRequirement> requirement;
   bool open = false;
@@ -212,6 +225,44 @@ bool PeerIsAdmitted(int fd, const PeerGate& gate) {
   }
   return SignatureMatches(*gate.requirement, token);
 }
+
+bool CredentialPeerIsAdmitted(int fd) {
+  return PeerIsAdmitted(fd, CredentialPeerGate());
+}
+
+bool AppsPeerIsAdmitted(int fd) {
+  return PeerIsAdmitted(fd, AppsPeerGate());
+}
+
+#elif BUILDFLAG(IS_LINUX)
+// Linux has no code signatures. A credential peer must be running Magician's
+// root-owned /opt/magician/bin/magician (the shared Linux peer verifier,
+// P7-linux L5); Desktop and the desktop helper do not exist on Linux. The
+// verifier also requires this user's uid, the browser's mount and user
+// namespaces, and Yama ptrace_scope >= 1.
+constexpr auto kCredentialLinuxPeers =
+    std::to_array<linux_peer::AdmittedBinary>({linux_peer::kMagicianBinary});
+
+// Null when this host cannot verify peers; Start then keeps the socket off.
+const linux_peer::Verifier* CredentialPeerVerifier() {
+  static const base::NoDestructor<std::unique_ptr<linux_peer::Verifier>>
+      verifier(linux_peer::Verifier::Create(kCredentialLinuxPeers,
+                                            "magican credential"));
+  return verifier->get();
+}
+
+// Identity before any read. A failed check is closed with no reply.
+bool CredentialPeerIsAdmitted(int fd) {
+  const linux_peer::Verifier* verifier = CredentialPeerVerifier();
+  return verifier && verifier->Check(fd).has_value();
+}
+
+// The typed Apps operations are macOS-only: no Linux peer is admitted.
+bool AppsPeerIsAdmitted(int /*fd*/) {
+  return false;
+}
+
+#endif
 
 void ArmSocket(int fd) {
   const int one = 1;
@@ -376,7 +427,7 @@ void ReplyToBrokerRequest(base::ScopedFD client,
 
 void Serve(base::ScopedFD client, scoped_refptr<RequestWorkers> workers) {
   // Identity before any read. A failed check is closed with no reply.
-  if (!PeerIsAdmitted(client.get(), CredentialPeerGate())) {
+  if (!CredentialPeerIsAdmitted(client.get())) {
     return;
   }
   fcntl(client.get(), F_SETFD, FD_CLOEXEC);
@@ -403,7 +454,7 @@ void Serve(base::ScopedFD client, scoped_refptr<RequestWorkers> workers) {
   }
   const auto* op = request->FindString("op");
   if (op && *op == "apps_owner") {
-    if (!PeerIsAdmitted(client.get(), AppsPeerGate())) {
+    if (!AppsPeerIsAdmitted(client.get())) {
       return;
     }
     auto typed = ParseAppsOwnerRequest(std::move(*request));
@@ -503,6 +554,14 @@ std::unique_ptr<CredentialServer> CredentialServer::Start(
     LOG(ERROR) << "magican credential: missing socket handler";
     return nullptr;
   }
+#if BUILDFLAG(IS_LINUX)
+  // A socket nobody can be verified on stays off, as browser.sock does.
+  if (!CredentialPeerVerifier()) {
+    LOG(ERROR) << "magican credential: this host can't verify peers (see "
+                  "above); credential.sock stays off";
+    return nullptr;
+  }
+#endif
   // make_unique cannot call the private constructor.
   std::unique_ptr<CredentialServer> server(new CredentialServer(socket_path));
   if (!server->Listen()) {

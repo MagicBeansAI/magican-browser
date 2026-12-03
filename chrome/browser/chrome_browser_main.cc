@@ -245,8 +245,11 @@
 #include "chrome/browser/magican/automation/default_socket_policy.h"
 #endif
 
-#if BUILDFLAG(IS_MAC)
+#if BUILDFLAG(IS_MAC) || BUILDFLAG(IS_LINUX)
 #include "chrome/browser/magican/credential/credential_service.h"
+#endif
+
+#if BUILDFLAG(IS_MAC)
 #include "chrome/browser/magican/edge/edge_browser.h"
 #include "chrome/browser/magican/edge/edge_native_platform.h"
 #include "chrome/browser/magican/host/host_gateway_service.h"
@@ -1776,6 +1779,16 @@ void ChromeBrowserMainParts::PostBrowserStart() {
     magican::edge::RegisterEdgeBrowserPlatform(
         magican::edge::CreateNativeEdgeBrowserPlatform());
     magican::edge::MaybeStartEdgeBrowser(*profiles);
+  }
+#endif
+
+#if BUILDFLAG(IS_LINUX)
+  // Magican on the Linux desktop (P7-linux L5): the credential socket, under
+  // the same skip rules as on macOS, so a headless, test, scratch-profile or
+  // third-party-driven launch binds nothing. It stays off unless this host
+  // can verify Magician's root-owned binary as the peer.
+  if (!magican::automation::ShouldSkipDefaultSockets()) {
+    magican::credential::MaybeStartCredentialBridge();
   }
 #endif
 
