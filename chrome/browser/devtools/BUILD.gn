@@ -353,6 +353,7 @@ static_library("devtools") {
       "//ui/views",
       "//ui/views/controls/webview",
     ]
+    deps += [ "//chrome/browser/magican/common:no_ai_tab" ]
     if (is_mac || is_win || is_linux || is_chromeos) {
       deps += [ "//components/webapps/isolated_web_apps:scheme" ]
     }

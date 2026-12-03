@@ -195,6 +195,7 @@ source_set("automation") {
     "//chrome/browser:browser_process",
     "//chrome/browser/bookmarks",
     "//chrome/browser/headless",
+    "//chrome/browser/magican/common:no_ai_tab",
     "//chrome/browser/infobars",
     "//chrome/browser/lifetime",
     "//chrome/browser/lifetime:termination_notification",
@@ -252,6 +253,8 @@ source_set("browser_tests") {
     "tabless_lanes_browsertest.cc",
   ]
   deps = [
+    "//chrome/browser/magican/common:no_ai_tab",
+    "//components/sessions",
     ":automation",
     "//base",
     "//base/test:test_support",

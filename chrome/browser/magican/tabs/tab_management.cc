@@ -29,6 +29,7 @@
 #include "chrome/browser/magican/automation/group_color.h"
 #include "chrome/browser/magican/automation/method_policy.h"
 #include "chrome/browser/magican/automation/url_policy.h"
+#include "chrome/browser/magican/common/no_ai_tab.h"
 #include "chrome/browser/magican/purposes/tab_purposes.h"
 #include "chrome/browser/magican/tabs/tab_management_close.h"
 #include "chrome/browser/profiles/profile.h"
@@ -102,7 +103,7 @@ bool IsEligibleWindow(BrowserWindowInterface* window, const Profile* profile) {
 
 bool IsEligibleContents(content::WebContents* contents,
                         const Profile* profile) {
-  if (!contents || contents->IsBeingDestroyed() ||
+  if (!contents || contents->IsBeingDestroyed() || magican::NoAiTab(contents) ||
       contents->GetBrowserContext() != profile || !Resolver()) {
     return false;
   }
@@ -951,6 +952,15 @@ void TabManagement::RememberSnapshot(AutomationSession* session,
     }
     snapshots_.erase(*oldest);
   }
+}
+
+void TabManagement::ForgetContents(const content::WebContents* contents) {
+  std::erase_if(snapshots_, [contents](const auto& entry) {
+    return std::ranges::any_of(entry.second->tab_entries,
+                               [contents](const auto& tab) {
+                                 return tab.second.contents.get() == contents;
+                               });
+  });
 }
 
 void TabManagement::ForgetSession(AutomationSession* session) {

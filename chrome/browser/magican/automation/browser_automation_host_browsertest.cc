@@ -4,12 +4,15 @@
 
 #include "chrome/browser/magican/automation/browser_automation_host.h"
 
+#include <algorithm>
 #include <utility>
 
 #include "base/functional/bind.h"
 #include "base/test/test_future.h"
+#include "chrome/browser/magican/common/no_ai_tab.h"
 #include "chrome/browser/tab_list/tab_list_interface.h"
 #include "chrome/test/base/in_process_browser_test.h"
+#include "components/sessions/content/session_tab_helper.h"
 #include "components/tabs/public/tab_interface.h"
 #include "content/public/browser/devtools_agent_host.h"
 #include "content/public/browser/visibility.h"
@@ -95,6 +98,36 @@ IN_PROC_BROWSER_TEST_F(BrowserAutomationHostBrowserTest,
   ASSERT_FALSE(snapshot.Get().has_value());
   EXPECT_EQ(AutomationHost::SnapshotError::kDocumentChanged,
             snapshot.Get().error());
+}
+
+IN_PROC_BROWSER_TEST_F(BrowserAutomationHostBrowserTest,
+                       PrivacyRemovesKnownAutomationTarget) {
+  embedded_test_server()->ServeFilesFromSourceDirectory("content/test/data");
+  ASSERT_TRUE(embedded_test_server()->Start());
+  auto* tab = GetTabListInterface()->GetActiveTab();
+  auto* contents = tab->GetContents();
+  ASSERT_TRUE(content::NavigateToURL(
+      contents, embedded_test_server()->GetURL("/title1.html")));
+  BrowserAutomationHost host;
+  auto target = content::DevToolsAgentHost::GetOrCreateFor(contents);
+  ASSERT_TRUE(host.FindTarget(target->GetId()));
+  ASSERT_TRUE(host.registry().Bind("test-lane", tab->GetHandle().raw_value()));
+
+  SetNoAiTab(contents, true);
+  EXPECT_FALSE(host.FindTarget(target->GetId()));
+  EXPECT_FALSE(std::ranges::any_of(host.ListTabs(), [&](const TabTarget& item) {
+    return item.target_id == target->GetId();
+  }));
+  const auto result = host.BindTab(
+      "test-lane", sessions::SessionTabHelper::IdForTab(contents).id(), "");
+  ASSERT_FALSE(result.has_value());
+  EXPECT_EQ(BindRefusal::kNoSuchTab, result.error());
+  EXPECT_FALSE(host.registry().LaneOf(tab->GetHandle().raw_value()));
+  EXPECT_EQ(contents, tab->GetContents());
+
+  SetNoAiTab(contents, false);
+  EXPECT_TRUE(host.FindTarget(target->GetId()));
+  EXPECT_FALSE(host.registry().LaneOf(tab->GetHandle().raw_value()));
 }
 
 }  // namespace magican::automation

@@ -960,7 +960,7 @@ bool TargetHandler::AutoAttach(TargetAutoAttacher* source,
                                bool waiting_for_debugger) {
   CHECK(host, base::NotFatalUntil::M159);
   CHECK(auto_attach_target_filter_, base::NotFatalUntil::M159);
-  if (!auto_attach_target_filter_->Match(*host)) {
+  if (!CanAccessTarget(host) || !auto_attach_target_filter_->Match(*host)) {
     return false;
   }
   if (auto_attached_sessions_.contains(host)) {
@@ -1024,7 +1024,18 @@ void TargetHandler::SetAttachedTargetsOfType(
   }
 }
 
+bool TargetHandler::CanAccessTarget(DevToolsAgentHost* host) const {
+  auto* delegate = DevToolsManager::GetInstance()->delegate();
+  return host && (!delegate ||
+                  delegate->AllowClientAccessToTarget(
+                      host, root_session_->GetClient()->GetAttachmentSource()));
+}
+
 void TargetHandler::TargetInfoChanged(DevToolsAgentHost* host) {
+  if (!CanAccessTarget(host)) {
+    DevToolsAgentHostDestroyed(host);
+    return;
+  }
   // Only send target info for targets we reported in any way.
   if (!reported_hosts_.contains(host) &&
       auto_attached_sessions_.find(host) == auto_attached_sessions_.end()) {
@@ -1176,7 +1187,7 @@ void TargetHandler::AutoAttachRelated(
   }
   scoped_refptr<DevToolsAgentHostImpl> host =
       DevToolsAgentHostImpl::GetForId(targetId);
-  if (!host) {
+  if (!CanAccessTarget(host.get())) {
     callback->sendFailure(Response::InvalidParams(kTargetNotFound));
     return;
   }
@@ -1223,7 +1234,7 @@ Response TargetHandler::AttachToTarget(const std::string& target_id,
   // TODO(dgozman): only allow reported hosts.
   scoped_refptr<DevToolsAgentHost> agent_host =
       DevToolsAgentHost::GetForId(target_id);
-  if (!agent_host) {
+  if (!CanAccessTarget(agent_host.get())) {
     return Response::InvalidParams(kTargetNotFound);
   }
   std::optional<std::string> session_id =
@@ -1293,7 +1304,7 @@ Response TargetHandler::GetTargetInfo(
   // TODO(dgozman): only allow reported hosts.
   scoped_refptr<DevToolsAgentHost> agent_host(
       DevToolsAgentHost::GetForId(target_id));
-  if (!agent_host) {
+  if (!CanAccessTarget(agent_host.get())) {
     return Response::InvalidParams(kTargetNotFound);
   }
   *target_info = BuildTargetInfo(agent_host.get());
@@ -1307,7 +1318,7 @@ Response TargetHandler::ActivateTarget(const std::string& target_id) {
   // TODO(dgozman): only allow reported hosts.
   scoped_refptr<DevToolsAgentHost> agent_host(
       DevToolsAgentHost::GetForId(target_id));
-  if (!agent_host) {
+  if (!CanAccessTarget(agent_host.get())) {
     return Response::InvalidParams(kTargetNotFound);
   }
   agent_host->Activate();
@@ -1318,7 +1329,7 @@ Response TargetHandler::CloseTarget(const std::string& target_id,
                                     bool* out_success) {
   scoped_refptr<DevToolsAgentHost> agent_host =
       DevToolsAgentHost::GetForId(target_id);
-  if (!agent_host) {
+  if (!CanAccessTarget(agent_host.get())) {
     return Response::InvalidParams(kTargetNotFound);
   }
   if (access_mode_ == AccessMode::kAutoAttachOnly) {
@@ -1346,7 +1357,7 @@ void TargetHandler::ExposeDevToolsProtocol(
   }
   scoped_refptr<DevToolsAgentHost> agent_host =
       DevToolsAgentHost::GetForId(target_id);
-  if (!agent_host) {
+  if (!CanAccessTarget(agent_host.get())) {
     callback->sendFailure(Response::InvalidParams(kTargetNotFound));
     return;
   }
@@ -1483,7 +1494,7 @@ Response TargetHandler::GetTargets(
   CHECK(effective_filter, base::NotFatalUntil::M159);
   *target_infos = std::make_unique<protocol::Array<Target::TargetInfo>>();
   for (const auto& host : DevToolsAgentHost::GetOrCreateAll()) {
-    if (effective_filter->Match(*host)) {
+    if (CanAccessTarget(host.get()) && effective_filter->Match(*host)) {
 #if !BUILDFLAG(IS_ANDROID)
       // Do not return initial WebUI as the DevTools targets.
       // TODO(crbug.com/444358999): consider adding this into the `filter` when
@@ -1507,7 +1518,7 @@ bool TargetHandler::ShouldForceDevToolsAgentHostCreation() {
 void TargetHandler::DevToolsAgentHostCreated(DevToolsAgentHost* host) {
   CHECK(discover(), base::NotFatalUntil::M159);
   CHECK(host, base::NotFatalUntil::M159);
-  if (!discover_target_filter_->Match(*host)) {
+  if (!CanAccessTarget(host) || !discover_target_filter_->Match(*host)) {
     return;
   }
   // If we start discovering late, all existing agent hosts will be reported,
@@ -1515,6 +1526,15 @@ void TargetHandler::DevToolsAgentHostCreated(DevToolsAgentHost* host) {
   if (!reported_hosts_.contains(host)) {
     frontend_->TargetCreated(BuildTargetInfo(host));
     reported_hosts_.insert(host);
+  }
+}
+
+void TargetHandler::DevToolsAgentHostClientAccessChanged(
+    DevToolsAgentHost* host) {
+  if (!CanAccessTarget(host)) {
+    DevToolsAgentHostDestroyed(host);
+  } else if (discover()) {
+    DevToolsAgentHostCreated(host);
   }
 }
 

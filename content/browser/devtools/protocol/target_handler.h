@@ -192,6 +192,8 @@ class TargetHandler : public DevToolsDomainHandler,
   bool ShouldForceDevToolsAgentHostCreation() override;
   void DevToolsAgentHostCreated(DevToolsAgentHost* agent_host) override;
   void DevToolsAgentHostNavigated(DevToolsAgentHost* agent_host) override;
+  void DevToolsAgentHostClientAccessChanged(DevToolsAgentHost* host) override;
+  bool CanAccessTarget(DevToolsAgentHost* host) const;
   void DevToolsAgentHostDestroyed(DevToolsAgentHost* agent_host) override;
   void DevToolsAgentHostAttached(DevToolsAgentHost* agent_host) override;
   void DevToolsAgentHostDetached(DevToolsAgentHost* agent_host) override;

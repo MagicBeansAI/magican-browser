@@ -66,8 +66,23 @@ class NoAiTabState : public content::WebContentsObserver,
     if (state_ == state) {
       return;
     }
+    if (cancellation_ &&
+        (state == State::kEnabled || state_ == State::kEnabled)) {
+      cancellation_->data.Set();
+      cancellation_.reset();
+    }
     state_ = state;
     Changes().Notify(web_contents()->GetWeakPtr());
+  }
+
+  scoped_refptr<NoAiCancellation> Cancellation() {
+    if (!cancellation_) {
+      cancellation_ = base::MakeRefCounted<NoAiCancellation>();
+      if (state_ == State::kEnabled) {
+        cancellation_->data.Set();
+      }
+    }
+    return cancellation_;
   }
 
   void ApplySiteRule(const GURL& url) {
@@ -96,6 +111,7 @@ class NoAiTabState : public content::WebContentsObserver,
   }
 
   State state_ = State::kDefault;
+  scoped_refptr<NoAiCancellation> cancellation_;
   WEB_CONTENTS_USER_DATA_KEY_DECL();
 };
 
@@ -124,6 +140,11 @@ void SetNoAiTab(content::WebContents* contents, bool enabled) {
 void InitializeNoAiTab(content::WebContents* contents) {
   NoAiTabState::GetOrCreateForWebContents(contents)->ApplySiteRule(
       contents->GetLastCommittedURL());
+}
+
+scoped_refptr<NoAiCancellation> GetNoAiCancellation(
+    content::WebContents* contents) {
+  return NoAiTabState::GetOrCreateForWebContents(contents)->Cancellation();
 }
 
 void InheritNoAiTab(const content::WebContents* opener,

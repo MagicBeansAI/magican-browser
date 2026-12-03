@@ -9,7 +9,9 @@
 
 #include "base/callback_list.h"
 #include "base/functional/callback_forward.h"
+#include "base/memory/ref_counted.h"
 #include "base/memory/weak_ptr.h"
+#include "base/synchronization/atomic_flag.h"
 
 namespace content {
 class WebContents;
@@ -22,6 +24,11 @@ namespace magican {
 bool NoAiTab(const content::WebContents* contents);
 void SetNoAiTab(content::WebContents* contents, bool enabled);
 void InitializeNoAiTab(content::WebContents* contents);
+
+// Held by pending work. One flip permanently cancels all existing tokens.
+using NoAiCancellation = base::RefCountedData<base::AtomicFlag>;
+scoped_refptr<NoAiCancellation> GetNoAiCancellation(
+    content::WebContents* contents);
 void InheritNoAiTab(const content::WebContents* opener,
                     content::WebContents* contents);
 void CopyNoAiTabState(const content::WebContents* old_contents,

@@ -14,6 +14,8 @@
 #include "chrome/test/base/in_process_browser_test.h"
 #include "chrome/test/base/ui_test_utils.h"
 #include "components/tabs/public/tab_alert.h"
+#include "content/public/browser/devtools_agent_host.h"
+#include "content/public/browser/devtools_agent_host_client.h"
 #include "content/public/browser/web_contents.h"
 #include "content/public/test/browser_test.h"
 #include "content/public/test/browser_test_utils.h"
@@ -23,6 +25,24 @@
 
 namespace magican {
 namespace {
+
+class TestDevToolsClient final : public content::DevToolsAgentHostClient {
+ public:
+  explicit TestDevToolsClient(AttachmentSource source) : source_(source) {}
+  ~TestDevToolsClient() override = default;
+  std::string GetTypeForMetrics() override { return "NoAiTabTest"; }
+  AttachmentSource GetAttachmentSource() override { return source_; }
+  void DispatchProtocolMessage(content::DevToolsAgentHost* host,
+                               base::span<const uint8_t> message) override {}
+  void AgentHostClosed(content::DevToolsAgentHost* host) override {
+    was_closed_ = true;
+  }
+  bool was_closed() const { return was_closed_; }
+
+ private:
+  AttachmentSource source_;
+  bool was_closed_ = false;
+};
 
 class NoAiTabBrowserTest : public InProcessBrowserTest,
                            public testing::WithParamInterface<bool> {
@@ -121,6 +141,45 @@ IN_PROC_BROWSER_TEST_P(NoAiTabBrowserTest, RestoresPrivacyBeforeNavigation) {
   RestoreNoAiTabSessionValue(restored.get(), "off");
   EXPECT_FALSE(NoAiTab(restored.get()));
   EXPECT_EQ("off", NoAiTabSessionValue(restored.get()));
+}
+
+IN_PROC_BROWSER_TEST_P(NoAiTabBrowserTest, DetachesOnlyRestrictedClients) {
+  auto* window = Window();
+  ASSERT_TRUE(ui_test_utils::NavigateToURL(
+      window, embedded_test_server()->GetURL("/title1.html")));
+  auto* contents = window->GetTabStripModel()->GetActiveWebContents();
+  auto host = content::DevToolsAgentHost::GetOrCreateFor(contents);
+
+  using Source = content::DevToolsAgentHostClient::AttachmentSource;
+  TestDevToolsClient automation(Source::kEmbedderAutomation);
+  TestDevToolsClient remote(Source::kRemoteDebugger);
+  TestDevToolsClient unspecified(Source::kUnspecified);
+  TestDevToolsClient extension(Source::kExtensionDebugger);
+  TestDevToolsClient devtools(Source::kDevToolsWindow);
+  EXPECT_TRUE(host->AttachClient(&automation));
+  EXPECT_TRUE(host->AttachClient(&remote));
+  EXPECT_TRUE(host->AttachClient(&unspecified));
+  EXPECT_TRUE(host->AttachClient(&extension));
+
+  const auto pending = GetNoAiCancellation(contents);
+  SetNoAiTab(contents, true);
+  EXPECT_TRUE(pending->data.IsSet());
+  EXPECT_TRUE(automation.was_closed());
+  EXPECT_TRUE(remote.was_closed());
+  EXPECT_TRUE(unspecified.was_closed());
+  EXPECT_FALSE(extension.was_closed());
+  EXPECT_FALSE(host->AttachClient(&automation));
+  EXPECT_FALSE(host->AttachClient(&remote));
+  EXPECT_FALSE(host->AttachClient(&unspecified));
+  EXPECT_TRUE(host->AttachClient(&devtools));
+  EXPECT_EQ(contents, window->GetTabStripModel()->GetActiveWebContents());
+  SetNoAiTab(contents, false);
+  EXPECT_TRUE(pending->data.IsSet());
+  EXPECT_FALSE(GetNoAiCancellation(contents)->data.IsSet());
+
+  EXPECT_TRUE(host->DetachClient(&extension));
+  EXPECT_TRUE(host->DetachClient(&devtools));
+  EXPECT_FALSE(host->IsAttached());
 }
 
 INSTANTIATE_TEST_SUITE_P(RegularAndIncognito,

@@ -104,6 +104,12 @@ void DevToolsManagerDelegate::ClientAttached(
 void DevToolsManagerDelegate::ClientDetached(
     DevToolsAgentHostClientChannel* channel) {}
 
+bool DevToolsManagerDelegate::AllowClientAccessToTarget(
+    DevToolsAgentHost* agent_host,
+    DevToolsAgentHostClient::AttachmentSource source) {
+  return true;
+}
+
 bool DevToolsManagerDelegate::AllowInspectingTarget(
     DevToolsAgentHost* agent_host) {
   return true;

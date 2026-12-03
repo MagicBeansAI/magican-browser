@@ -331,6 +331,13 @@ class AutomationServer::Connection {
             weak_factory_.GetWeakPtr()),
         base::BindOnce(&Connection::CloseAfterPendingWrites,
                        weak_factory_.GetWeakPtr()));
+    session_->SetCancellableSender(base::BindRepeating(
+        [](base::WeakPtr<Connection> connection, std::string message,
+           scoped_refptr<TabOutputCancellation> cancellation) {
+          return connection && connection->SendToClient(
+                                   std::move(message), std::move(cancellation));
+        },
+        weak_factory_.GetWeakPtr()));
   }
 
   Connection(const Connection&) = delete;
@@ -408,12 +415,18 @@ class AutomationServer::Connection {
 
   // Writer sequence: one framed message, written in full.
   static bool WriteAll(const scoped_refptr<SharedSocket>& socket,
-                       const std::string& data) {
+                       const std::string& data,
+                       const TabOutputCancellation* cancellation) {
     // Lets the pool add a worker while this one waits on a slow reader.
     base::ScopedBlockingCall blocking(FROM_HERE,
                                       base::BlockingType::WILL_BLOCK);
     base::span<const char> rest(data);
     while (!rest.empty()) {
+      if (cancellation && cancellation->data.IsSet()) {
+        // An unsent frame can be dropped. A partial frame requires closing the
+        // stream so it cannot be joined to the next JSON message.
+        return rest.size() == data.size();
+      }
 #if BUILDFLAG(IS_LINUX) || BUILDFLAG(IS_CHROMEOS)
       const ssize_t n = HANDLE_EINTR(
           send(socket->fd(), rest.data(), rest.size(), MSG_NOSIGNAL));
@@ -431,9 +444,11 @@ class AutomationServer::Connection {
 
   static void Write(scoped_refptr<SharedSocket> socket,
                     std::string data,
+                    scoped_refptr<TabOutputCancellation> cancellation,
                     scoped_refptr<base::SequencedTaskRunner> ui,
                     base::WeakPtr<Connection> connection) {
-    if (!WriteAll(socket, data)) {
+    if (!WriteAll(socket, data, cancellation.get())) {
+      socket->Shutdown();
       ui->PostTask(FROM_HERE,
                    base::BindOnce(&Connection::OnClosed, connection));
       return;
@@ -453,7 +468,9 @@ class AutomationServer::Connection {
 
   // False when the frame was not queued for writing: the client stopped
   // reading and the connection is closing.
-  bool SendToClient(std::string message) {
+  bool SendToClient(
+      std::string message,
+      scoped_refptr<TabOutputCancellation> cancellation = nullptr) {
     std::string framed = FrameMessage(message);
     queued_bytes_ += framed.size();
     if (queued_bytes_ > kMaxQueuedOutboundBytes) {
@@ -470,6 +487,7 @@ class AutomationServer::Connection {
     writer_->PostTask(
         FROM_HERE,
         base::BindOnce(&Connection::Write, socket_, std::move(framed),
+                       std::move(cancellation),
                        base::SequencedTaskRunner::GetCurrentDefault(),
                        weak_factory_.GetWeakPtr()));
     return true;

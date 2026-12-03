@@ -45,6 +45,7 @@ class TabManagement {
                      const base::DictValue& params,
                      automation::AutomationHost::ControlReply reply);
   void ForgetSession(automation::AutomationSession* session);
+  void ForgetContents(const content::WebContents* contents);
 
  private:
   friend class TabManagementBrowserTest;

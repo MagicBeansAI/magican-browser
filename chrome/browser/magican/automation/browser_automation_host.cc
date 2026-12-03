@@ -39,6 +39,7 @@
 #include "chrome/browser/magican/automation/url_policy.h"
 #include "chrome/browser/magican/automation/user_input.h"
 #include "chrome/browser/magican/bind_ticket/bind_ticket_store.h"
+#include "chrome/browser/magican/common/no_ai_tab.h"
 #include "chrome/browser/magican/menus/contextual_assist_control.h"
 #include "chrome/browser/magican/purposes/tab_purposes.h"
 #include "chrome/browser/magican/signals/page_signals_service.h"
@@ -632,6 +633,8 @@ BrowserAutomationHost::BrowserAutomationHost()
   // asks. Explicit selection is a C1 decision (see the status file).
   AutomationProfile();
   registry_.observers().AddStatusObserver(this);
+  no_ai_tab_subscription_ = magican::ObserveNoAiTabChanges(base::BindRepeating(
+      &BrowserAutomationHost::OnNoAiTabChanged, weak_factory_.GetWeakPtr()));
   magican::menus::SetAutomationLink(this);
   if (LatePopupCleanupEnabled()) {
     popup_tab_tracker_.emplace(this, this);
@@ -1182,7 +1185,8 @@ Profile* BrowserAutomationHost::GetAutomationProfile() {
 
 bool BrowserAutomationHost::OwnsTab(content::WebContents& contents) const {
   const auto* tab = tabs::TabInterface::MaybeGetFromContents(&contents);
-  return tab && registry_.LaneOf(tab->GetHandle().raw_value()).has_value();
+  return tab && !magican::NoAiTab(&contents) &&
+         registry_.LaneOf(tab->GetHandle().raw_value()).has_value();
 }
 
 bool BrowserAutomationHost::SendControlEvent(std::string_view method,
@@ -1247,7 +1251,7 @@ void BrowserAutomationHost::OnProfileWillBeDestroyed(Profile* profile) {
 
 tabs::TabInterface* BrowserAutomationHost::AutomatableTab(
     content::WebContents* contents) {
-  if (!contents) {
+  if (!contents || magican::NoAiTab(contents)) {
     return nullptr;
   }
   // Only regular tabs of the automation profile: no incognito, no other
@@ -1271,6 +1275,9 @@ std::string BrowserAutomationHost::BrowserProduct() {
 
 std::optional<TabTarget> BrowserAutomationHost::TargetFor(
     content::WebContents* contents) {
+  if (magican::NoAiTab(contents)) {
+    return std::nullopt;
+  }
   // A popup seen for the first time since it got its tab joins its lane
   // before it is listed.
   TryClaimPendingPopup(contents);
@@ -1349,7 +1356,7 @@ std::optional<TabTarget> BrowserAutomationHost::FindTarget(
 std::optional<std::string> BrowserAutomationHost::TargetIdFor(
     TabKey tab) const {
   content::WebContents* contents = ContentsFor(tab);
-  if (!contents) {
+  if (!contents || magican::NoAiTab(contents)) {
     return std::nullopt;
   }
   scoped_refptr<content::DevToolsAgentHost> agent =
@@ -1784,6 +1791,9 @@ std::unique_ptr<TabChannel> BrowserAutomationHost::Attach(
     const TabTarget& target,
     TabChannelClient* client) {
   const TabKey tab = target.tab;
+  if (IsTabPrivate(tab)) {
+    return nullptr;
+  }
   std::unique_ptr<TabAttachment> attachment = TabAttachment::Create(
       content::DevToolsAgentHost::GetForId(target.target_id), client,
       base::BindOnce(&BrowserAutomationHost::OnDetached,
@@ -1808,6 +1818,59 @@ std::unique_ptr<TabChannel> BrowserAutomationHost::Attach(
     }
   }
   return attachment;
+}
+
+scoped_refptr<TabOutputCancellation>
+BrowserAutomationHost::GetTabOutputCancellation(TabKey tab) {
+  auto* contents = ContentsFor(tab);
+  return contents ? magican::GetNoAiCancellation(contents) : nullptr;
+}
+
+bool BrowserAutomationHost::IsTabPrivate(TabKey tab) const {
+  return magican::NoAiTab(ContentsFor(tab));
+}
+
+void BrowserAutomationHost::OnNoAiTabChanged(
+    base::WeakPtr<content::WebContents> contents) {
+  if (!contents || !magican::NoAiTab(contents.get())) {
+    return;
+  }
+  ForgetPendingPopup(contents.get());
+  const auto tab = KeyFor(contents.get());
+  if (!tab) {
+    return;
+  }
+  if (tab_management_) {
+    tab_management_->ForgetContents(contents.get());
+  }
+  GetBindTicketStore().RevokeTab(
+      sessions::SessionTabHelper::IdForTab(contents.get()).id(),
+      profile_.get());
+  const auto agent = content::DevToolsAgentHost::GetOrCreateFor(contents.get());
+  if (!agent) {
+    return;
+  }
+  const std::string target_id = agent->GetId();
+  const auto lane = registry_.LaneOf(*tab);
+
+  registry_.DropPopupEdgesBeneath(*tab);
+  registry_.DropTab(*tab);
+  closed_tab_log_.NoteReleased(*tab);
+  if (lane) {
+    registry_.DropFillGrants(*lane);
+  }
+  if (wheel_controller_) {
+    wheel_controller_->TabClosed(*tab);
+  }
+
+  const auto sessions = lane_sessions_;
+  for (AutomationSession* session : sessions) {
+    session->OnTabPrivacyEnabled(*tab, target_id,
+                                 lane && session->lane() == lane);
+  }
+  base::DictValue params;
+  params.Set("targetId", target_id);
+  SendControlEvent("Magican.noAi", params);
 }
 
 void BrowserAutomationHost::OnDetached(TabKey tab) {
@@ -2435,7 +2498,7 @@ std::vector<TabTarget> BrowserAutomationHost::ListUnattachableOwned(
   std::vector<TabTarget> hidden;
   for (TabKey key : registry_.OwnedTabs(lane)) {
     content::WebContents* contents = ContentsFor(key);
-    if (!contents) {
+    if (!contents || magican::NoAiTab(contents)) {
       continue;
     }
     const GURL url = contents->GetLastCommittedURL();

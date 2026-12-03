@@ -10,6 +10,7 @@
 #include <set>
 #include <string>
 
+#include "base/callback_list.h"
 #include "base/functional/callback_helpers.h"
 #include "base/gtest_prod_util.h"
 #include "base/memory/weak_ptr.h"
@@ -98,6 +99,11 @@ class ChromeDevToolsManagerDelegate : public content::DevToolsManagerDelegate,
       content::DevToolsAgentHostClientChannel* channel) override;
   void AgentHostWebContentsChanged(
       content::DevToolsAgentHost* agent_host) override;
+  bool AllowClientAccessToTarget(
+      content::DevToolsAgentHost* agent_host,
+      content::DevToolsAgentHostClient::AttachmentSource source) override;
+  void OnNoAiTabChanged(base::WeakPtr<content::WebContents> contents);
+  void DetachClientsDeniedAccess(content::WebContents* tab);
   scoped_refptr<content::DevToolsAgentHost> CreateNewTarget(
       const GURL& url,
       TargetType target_type,
@@ -133,6 +139,7 @@ class ChromeDevToolsManagerDelegate : public content::DevToolsManagerDelegate,
   RemoteLocations remote_locations_;
   std::unique_ptr<ScopedKeepAlive> keep_alive_;
   std::unique_ptr<ScopedProfileKeepAlive> profile_keep_alive_;
+  base::CallbackListSubscription no_ai_tab_subscription_;
 };
 
 #endif  // CHROME_BROWSER_DEVTOOLS_CHROME_DEVTOOLS_MANAGER_DELEGATE_H_
