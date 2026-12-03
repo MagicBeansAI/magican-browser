@@ -5,8 +5,7 @@
 import 'chrome://profile-picker/profile_picker.js';
 
 import type {ProfilePickerAppElement} from 'chrome://profile-picker/profile_picker.js';
-import {ensureLazyLoaded, ManageProfilesBrowserProxyImpl, navigateTo, Routes} from 'chrome://profile-picker/profile_picker.js';
-import type {CrButtonElement} from 'chrome://resources/cr_elements/cr_button/cr_button.js';
+import {ManageProfilesBrowserProxyImpl, navigateTo, Routes} from 'chrome://profile-picker/profile_picker.js';
 import {webUIListenerCallback} from 'chrome://resources/js/cr.js';
 import {loadTimeData} from 'chrome://resources/js/load_time_data.js';
 import {assertEquals, assertFalse, assertTrue} from 'chrome://webui-test/chai_assert.js';
@@ -17,6 +16,10 @@ import {TestManageProfilesBrowserProxy} from './test_manage_profiles_browser_pro
 suite('ProfilePickerAppTest', function() {
   let testElement: ProfilePickerAppElement;
   let browserProxy: TestManageProfilesBrowserProxy;
+  const originalCreationFlags = {
+    isProfileCreationAllowed: loadTimeData.getBoolean('isProfileCreationAllowed'),
+    isForceSigninEnabled: loadTimeData.getBoolean('isForceSigninEnabled'),
+  };
 
   function resetTestElement(route: Routes) {
     document.body.innerHTML = window.trustedTypes!.emptyHTML;
@@ -29,32 +32,23 @@ suite('ProfilePickerAppTest', function() {
     browserProxy = new TestManageProfilesBrowserProxy();
     ManageProfilesBrowserProxyImpl.setInstance(browserProxy);
 
-    return resetTestElement(Routes.MAIN);
+    resetTestElement(Routes.MAIN);
   });
 
-  /**
-   * @return Promise that resolves when initialization is complete
-   *     and the lazy loaded module has been loaded.
-   */
-  async function waitForProfileCreationLoad(): Promise<void> {
-    await Promise.all([
-      browserProxy.whenCalled('getNewProfileSuggestedThemeInfo'),
-      ensureLazyLoaded(),
-    ]);
-    browserProxy.reset();
-  }
+  teardown(function() {
+    document.body.innerHTML = window.trustedTypes!.emptyHTML;
+    loadTimeData.overrideValues(originalCreationFlags);
+  });
 
-  function verifyProfileCreationViewStyle(element: HTMLElement) {
-    assertEquals(
-        getComputedStyle(element.shadowRoot!.querySelector('#headerContainer')!)
-            .getPropertyValue('--theme-frame-color')
-            .trim(),
-        browserProxy.profileThemeInfo.themeFrameColor);
-    assertEquals(
-        getComputedStyle(element.shadowRoot!.querySelector('#headerContainer')!)
-            .getPropertyValue('--theme-text-color')
-            .trim(),
-        browserProxy.profileThemeInfo.themeFrameTextColor);
+  async function assertLocalProfileRequested() {
+    const [color] = await browserProxy.whenCalled('continueWithoutAccount');
+    assertEquals(browserProxy.profileThemeInfo.color, color);
+    assertEquals(1, browserProxy.getCallCount('getNewProfileSuggestedThemeInfo'));
+    assertEquals(1, browserProxy.getCallCount('continueWithoutAccount'));
+    assertEquals(0, browserProxy.getCallCount('selectNewAccount'));
+    assertEquals(0, browserProxy.getCallCount('recordSignInPromoImpression'));
+    assertFalse(!!testElement.shadowRoot.querySelector('profile-type-choice'));
+    assertTrue(testElement.profileCreationInProgress);
   }
 
   test('ProfilePickerMainView', async function() {
@@ -76,40 +70,23 @@ suite('ProfilePickerAppTest', function() {
     const profilesContainer =
         profilesWrapper.querySelector<HTMLElement>('#profilesContainer')!;
     assertEquals(profilesContainer.querySelectorAll('profile-card').length, 1);
+    assertFalse(mainView.$.addProfile.hidden);
     mainView.$.addProfile.click();
-    await waitForProfileCreationLoad();
-    assertEquals(
-        testElement.shadowRoot.querySelectorAll('[slot=view]').length, 2);
-    const choice = testElement.shadowRoot.querySelector('profile-type-choice');
-    assertTrue(!!choice);
-    await whenCheck(choice, () => choice.classList.contains('active'));
-    verifyProfileCreationViewStyle(choice);
+    await assertLocalProfileRequested();
   });
 
-  test('SignInPromoSignIn', async function() {
-    await resetTestElement(Routes.NEW_PROFILE);
-    await waitForProfileCreationLoad();
-    const choice = testElement.shadowRoot.querySelector('profile-type-choice');
-    assertTrue(!!choice);
-    const signInButton =
-        choice.shadowRoot.querySelector<CrButtonElement>('#signInButton');
-    assertTrue(!!signInButton);
-    const notNowButton =
-        choice.shadowRoot.querySelector<CrButtonElement>('#notNowButton');
-    assertTrue(!!notNowButton);
-    signInButton.click();
-    await microtasksFinished();
-    assertTrue(signInButton.disabled);
-    assertTrue(notNowButton.disabled);
-    assertTrue(choice.$.backButton.disabled);
-    return browserProxy.whenCalled('selectNewAccount');
+  test('GoogleChoiceDisabledByProductFlags', async function() {
+    assertFalse(loadTimeData.getBoolean('signInProfileCreationFlowSupported'));
+    assertFalse(loadTimeData.getBoolean('isBrowserSigninAllowed'));
+    resetTestElement(Routes.NEW_PROFILE);
+    await assertLocalProfileRequested();
   });
 
   test('ProfileCreationNotAllowed', async function() {
     loadTimeData.overrideValues({
       isProfileCreationAllowed: false,
     });
-    await resetTestElement(Routes.NEW_PROFILE);
+    resetTestElement(Routes.NEW_PROFILE);
     assertEquals(
         testElement.shadowRoot.querySelectorAll('[slot=view]').length, 1);
     const mainView =
@@ -122,7 +99,7 @@ suite('ProfilePickerAppTest', function() {
       isProfileCreationAllowed: true,
       isForceSigninEnabled: true,
     });
-    await resetTestElement(Routes.NEW_PROFILE);
+    resetTestElement(Routes.NEW_PROFILE);
     const mainView =
         testElement.shadowRoot.querySelector('profile-picker-main-view')!;
     await whenCheck(mainView, () => mainView.classList.contains('active'));
@@ -135,45 +112,9 @@ suite('ProfilePickerAppTest', function() {
     assertEquals(0, browserProxy.getCallCount('continueWithoutAccount'));
   });
 
-  test('CreateLocalProfile', async function() {
-    loadTimeData.overrideValues({
-      isProfileCreationAllowed: true,
-      isLocalProfileCreationDialogEnabled: true,
-      isForceSigninEnabled: false,
-    });
-    await resetTestElement(Routes.NEW_PROFILE);
-    await waitForProfileCreationLoad();
-    const choice = testElement.shadowRoot.querySelector('profile-type-choice');
-    assertTrue(!!choice);
-    await whenCheck(choice, () => choice.classList.contains('active'));
-    verifyProfileCreationViewStyle(choice);
-    const notNowButton =
-        choice.shadowRoot.querySelector<CrButtonElement>('#notNowButton');
-    assertTrue(!!notNowButton);
-    notNowButton.click();
-    await microtasksFinished();
-    const args = await browserProxy.whenCalled('continueWithoutAccount');
-    assertEquals(args[0], browserProxy.profileThemeInfo.color);
-    assertTrue(testElement.profileCreationInProgress);
-    assertTrue(choice.profileCreationInProgress);
-    const signInButton =
-        choice.shadowRoot.querySelector<CrButtonElement>('#signInButton');
-    assertTrue(!!signInButton);
-    assertTrue(signInButton.disabled);
-    assertTrue(notNowButton.disabled);
-    assertTrue(choice.$.backButton.disabled);
-  });
-
-  test('CreateLocalProfileWithBrowserSigninNotAllowed', async function() {
-    loadTimeData.overrideValues({
-      isProfileCreationAllowed: true,
-      isLocalProfileCreationDialogEnabled: true,
-      isForceSigninEnabled: false,
-      isBrowserSigninAllowed: false,
-    });
-    await resetTestElement(Routes.NEW_PROFILE);
-    await browserProxy.whenCalled('getNewProfileSuggestedThemeInfo');
-    const args = await browserProxy.whenCalled('continueWithoutAccount');
-    assertEquals(args[0], browserProxy.profileThemeInfo.color);
+  test('CreateLocalProfileIgnoresRepeatedNavigation', async function() {
+    resetTestElement(Routes.NEW_PROFILE);
+    navigateTo(Routes.NEW_PROFILE);
+    await assertLocalProfileRequested();
   });
 });
