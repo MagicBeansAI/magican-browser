@@ -15,12 +15,14 @@
 #include "base/strings/utf_string_conversions.h"
 #include "base/time/time.h"
 #include "chrome/common/importer/chromium_import_test_util.h"
+#include "chrome/common/importer/importer_autofill_form_data_entry.h"
 #include "chrome/common/importer/importer_bridge.h"
 #include "chrome/common/importer/mock_importer_bridge.h"
 #include "components/favicon_base/favicon_usage_data.h"
 #include "components/strings/grit/components_strings.h"
 #include "components/user_data_importer/common/imported_bookmark_entry.h"
 #include "components/user_data_importer/common/importer_data_types.h"
+#include "components/user_data_importer/common/importer_url_row.h"
 #include "testing/gmock/include/gmock/gmock.h"
 #include "testing/gtest/include/gtest/gtest.h"
 
@@ -221,6 +223,142 @@ TEST_F(ChromiumImporterTest, ProfileNamedLikeBrowserUsesBrowserName) {
   importer->StartImport(source, user_data_importer::FAVORITES, bridge_.get());
 
   EXPECT_EQ(u"Google Chrome", folder_name);
+}
+
+TEST_F(ChromiumImporterTest, HistoryHttpOnlyVisibleWithWebKitTimes) {
+  const base::Time t1 = kT0 + base::Hours(1);
+  ASSERT_TRUE(profile_->WriteHistory({
+      {.url = "https://a.example/",
+       .title = "A",
+       .visit_count = 7,
+       .typed_count = 3,
+       .last_visit = t1},
+      {.url = "http://b.example/", .title = "B", .last_visit = kT0},
+      {.url = "chrome://settings/", .title = "Settings", .last_visit = kT0},
+      {.url = "file:///etc/hosts", .title = "File", .last_visit = kT0},
+      {.url = "https://frame.example/",
+       .title = "Frame",
+       .last_visit = kT0,
+       .hidden = true},
+  }));
+
+  std::vector<user_data_importer::ImporterURLRow> rows;
+  EXPECT_CALL(*bridge_, SetHistoryItems(_, _)).WillOnce(SaveArg<0>(&rows));
+  EXPECT_CALL(*bridge_, NotifyItemFailed(_, _)).Times(0);
+  RunImport(user_data_importer::HISTORY);
+
+  ASSERT_EQ(2u, rows.size());
+  // Newest first.
+  EXPECT_EQ(GURL("https://a.example/"), rows[0].url);
+  EXPECT_EQ(u"A", rows[0].title);
+  EXPECT_EQ(7, rows[0].visit_count);
+  EXPECT_EQ(3, rows[0].typed_count);
+  EXPECT_EQ(t1, rows[0].last_visit);
+  EXPECT_FALSE(rows[0].hidden);
+  EXPECT_EQ(GURL("http://b.example/"), rows[1].url);
+}
+
+TEST_F(ChromiumImporterTest, CorruptHistoryCopyFailsItem) {
+  ASSERT_TRUE(profile_->WriteRawFile("History", std::string(8192, 'x')));
+  EXPECT_CALL(*bridge_, SetHistoryItems(_, _)).Times(0);
+  EXPECT_CALL(*bridge_,
+              NotifyItemFailed(user_data_importer::HISTORY,
+                               importer::ImportItemError::kSourceUnreadable));
+  EXPECT_CALL(*bridge_, NotifyItemEnded(user_data_importer::HISTORY));
+  RunImport(user_data_importer::HISTORY);
+  EXPECT_TRUE(IsEmptyDir(temp_root_.GetPath()));
+}
+
+TEST_F(ChromiumImporterTest, OnlyUserSearchEngines) {
+  ASSERT_TRUE(profile_->WriteWebData(
+      {{.short_name = "Google",
+        .keyword = "google.com",
+        .url = "{google:baseURL}search?q={searchTerms}",
+        .prepopulate_id = 1},
+       {.short_name = "Wiki",
+        .keyword = "w",
+        .url = "https://en.wikipedia.org/w/index.php?search={searchTerms}"},
+       {.short_name = "Bookmarks",
+        .keyword = "@bookmarks",
+        .url = "chrome://bookmarks/?q={searchTerms}",
+        .starter_pack_id = 1},
+       {.short_name = "Corp",
+        .keyword = "corp",
+        .url = "https://corp.example/?q={searchTerms}",
+        .created_by_policy = true}},
+      {}));
+
+  std::vector<user_data_importer::SearchEngineInfo> engines;
+  bool unique_on_host_and_path = false;
+  EXPECT_CALL(*bridge_, SetKeywords(_, _))
+      .WillOnce(testing::DoAll(SaveArg<0>(&engines),
+                               SaveArg<1>(&unique_on_host_and_path)));
+  RunImport(user_data_importer::SEARCH_ENGINES);
+
+  ASSERT_EQ(1u, engines.size());
+  EXPECT_EQ(u"Wiki", engines[0].display_name);
+  EXPECT_EQ(u"w", engines[0].keyword);
+  EXPECT_EQ(u"https://en.wikipedia.org/w/index.php?search={searchTerms}",
+            engines[0].url);
+  EXPECT_TRUE(unique_on_host_and_path);
+}
+
+TEST_F(ChromiumImporterTest, AutofillEntriesAndSharedWebDataCopy) {
+  const base::Time created = base::Time::FromTimeT(1'600'000'000);
+  const base::Time used = base::Time::FromTimeT(1'700'000'000);
+  ASSERT_TRUE(profile_->WriteWebData(
+      {{.short_name = "Wiki",
+        .keyword = "w",
+        .url = "https://en.wikipedia.org/w/index.php?search={searchTerms}"}},
+      {{.name = "email",
+        .value = "a@example.com",
+        .date_created = created,
+        .date_last_used = used,
+        .count = 4}}));
+
+  std::vector<ImporterAutofillFormDataEntry> entries;
+  EXPECT_CALL(*bridge_, SetKeywords(_, _));
+  EXPECT_CALL(*bridge_, SetAutofillFormData(_)).WillOnce(SaveArg<0>(&entries));
+  RunImport(user_data_importer::SEARCH_ENGINES |
+            user_data_importer::AUTOFILL_FORM_DATA);
+
+  ASSERT_EQ(1u, entries.size());
+  EXPECT_EQ(u"email", entries[0].name);
+  EXPECT_EQ(u"a@example.com", entries[0].value);
+  EXPECT_EQ(4, entries[0].times_used);
+  EXPECT_EQ(created, entries[0].first_used);
+  EXPECT_EQ(used, entries[0].last_used);
+}
+
+TEST_F(ChromiumImporterTest, HomePage) {
+  ASSERT_TRUE(profile_->WritePreferences("https://home.example/", false));
+  EXPECT_CALL(*bridge_, AddHomePage(GURL("https://home.example/")));
+  RunImport(user_data_importer::HOME_PAGE);
+}
+
+TEST_F(ChromiumImporterTest, NewTabHomePageIsNotImported) {
+  ASSERT_TRUE(profile_->WritePreferences("https://home.example/", true));
+  EXPECT_CALL(*bridge_, AddHomePage(_)).Times(0);
+  RunImport(user_data_importer::HOME_PAGE);
+}
+
+TEST_F(ChromiumImporterTest, EveryRequestedItemStartsAndEnds) {
+  const uint16_t items =
+      user_data_importer::HISTORY | user_data_importer::FAVORITES |
+      user_data_importer::SEARCH_ENGINES | user_data_importer::HOME_PAGE |
+      user_data_importer::AUTOFILL_FORM_DATA;
+  for (user_data_importer::ImportItem item :
+       {user_data_importer::HISTORY, user_data_importer::FAVORITES,
+        user_data_importer::SEARCH_ENGINES, user_data_importer::HOME_PAGE,
+        user_data_importer::AUTOFILL_FORM_DATA}) {
+    EXPECT_CALL(*bridge_, NotifyItemStarted(item));
+    EXPECT_CALL(*bridge_, NotifyItemEnded(item));
+  }
+  EXPECT_CALL(*bridge_, NotifyStarted());
+  EXPECT_CALL(*bridge_, NotifyEnded());
+  // An empty profile: nothing to import, nothing failed.
+  EXPECT_CALL(*bridge_, NotifyItemFailed(_, _)).Times(0);
+  RunImport(items);
 }
 
 }  // namespace

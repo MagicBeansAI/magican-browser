@@ -8,15 +8,21 @@
 #include <stdint.h>
 
 #include <memory>
+#include <optional>
 #include <string>
 #include <string_view>
 #include <vector>
 
 #include "base/files/file_path.h"
+#include "base/types/expected.h"
 #include "chrome/utility/importer/chromium_file_snapshot.h"
 #include "chrome/utility/importer/importer.h"
 #include "components/user_data_importer/common/imported_bookmark_entry.h"
 #include "components/user_data_importer/common/importer_data_types.h"
+
+namespace sql {
+class Database;
+}  // namespace sql
 
 // Imports one profile of a Chromium-family browser (Chrome, Brave, Edge,
 // Vivaldi, Opera, Arc, ...): bookmarks and their favicons, history, custom
@@ -54,7 +60,11 @@ class ChromiumImporter : public Importer {
   void RunItem(user_data_importer::ImportItem item,
                void (ChromiumImporter::*import)());
 
+  void ImportHomePage();
+  void ImportHistory();
   void ImportBookmarks();
+  void ImportSearchEngines();
+  void ImportAutofillFormData();
 
   // Reads `Bookmarks` or `AccountBookmarks` into `bookmarks`.
   void ReadBookmarksFile(
@@ -62,6 +72,10 @@ class ChromiumImporter : public Importer {
       std::vector<user_data_importer::ImportedBookmarkEntry>* bookmarks);
   void ImportFavicons(
       const std::vector<user_data_importer::ImportedBookmarkEntry>& bookmarks);
+
+  // Opens the copy of `Web Data` once and shares it between search engines
+  // and autofill entries.
+  base::expected<sql::Database*, ChromiumFileSnapshot::Error> GetWebData();
 
   // Reports `error` for `item`, unless the file was simply missing.
   void ReportSnapshotError(user_data_importer::ImportItem item,
@@ -75,6 +89,9 @@ class ChromiumImporter : public Importer {
   uint16_t items_ = 0;
   base::FilePath temp_root_for_testing_;
   std::unique_ptr<ChromiumFileSnapshot> snapshot_;
+  std::optional<base::expected<std::unique_ptr<sql::Database>,
+                               ChromiumFileSnapshot::Error>>
+      web_data_;
 };
 
 #endif  // CHROME_UTILITY_IMPORTER_CHROMIUM_IMPORTER_H_

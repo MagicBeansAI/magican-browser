@@ -177,7 +177,7 @@ std::vector<user_data_importer::SourceProfile> DetectStandardProfiles(
   }
 
   // The last-used profile goes first: it maps to the current Magican profile
-  // by default (design §3).
+  // by default (design, section 3).
   std::ranges::stable_partition(
       profiles, [](const user_data_importer::SourceProfile& profile) {
         return profile.last_used;

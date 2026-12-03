@@ -4,6 +4,7 @@
 
 #include "chrome/utility/importer/chromium_importer.h"
 
+#include <algorithm>
 #include <map>
 #include <optional>
 #include <set>
@@ -16,10 +17,12 @@
 #include "base/time/time.h"
 #include "base/uuid.h"
 #include "base/values.h"
+#include "chrome/common/importer/importer_autofill_form_data_entry.h"
 #include "chrome/common/importer/importer_bridge.h"
 #include "chrome/utility/importer/chromium_file_snapshot.h"
 #include "components/favicon_base/favicon_usage_data.h"
 #include "components/strings/grit/components_strings.h"
+#include "components/user_data_importer/common/importer_url_row.h"
 #include "components/user_data_importer/content/favicon_reencode.h"
 #include "sql/database.h"
 #include "sql/statement.h"
@@ -35,6 +38,13 @@ constexpr size_t kMaxBookmarksFileBytes = 64 * 1024 * 1024;
 constexpr size_t kMaxBookmarks = 200'000;
 constexpr int64_t kMaxFaviconsDbBytes = 512LL * 1024 * 1024;
 constexpr size_t kMaxFavicons = 10'000;
+constexpr int64_t kMaxHistoryDbBytes = 2LL * 1024 * 1024 * 1024;
+// Newest first. The history backend keeps only the last ~90 days anyway.
+constexpr int kMaxHistoryRows = 500'000;
+constexpr int64_t kMaxWebDataBytes = 1LL * 1024 * 1024 * 1024;
+constexpr int kMaxSearchEngines = 1'000;
+constexpr int kMaxAutofillEntries = 100'000;
+constexpr size_t kMaxPreferencesBytes = 32 * 1024 * 1024;
 
 // Snapshot directories older than this are leftovers from a crashed import.
 // Imports run one at a time, so a live one is never this old in practice.
@@ -167,9 +177,18 @@ void ChromiumImporter::StartImport(
     snapshot_.reset();
   }
 
+  RunItem(user_data_importer::HOME_PAGE, &ChromiumImporter::ImportHomePage);
+  // History before bookmarks: favicons are kept only for URLs already in
+  // history or bookmarks.
+  RunItem(user_data_importer::HISTORY, &ChromiumImporter::ImportHistory);
   RunItem(user_data_importer::FAVORITES, &ChromiumImporter::ImportBookmarks);
+  RunItem(user_data_importer::SEARCH_ENGINES,
+          &ChromiumImporter::ImportSearchEngines);
+  RunItem(user_data_importer::AUTOFILL_FORM_DATA,
+          &ChromiumImporter::ImportAutofillFormData);
 
   // Delete the copies before reporting the end of the import.
+  web_data_.reset();
   snapshot_.reset();
   bridge_->NotifyEnded();
 }
@@ -213,6 +232,91 @@ std::u16string ChromiumImporter::GetImportFolderName() const {
     return browser;
   }
   return browser + u" \u00b7 " + profile;
+}
+
+base::expected<sql::Database*, ChromiumFileSnapshot::Error>
+ChromiumImporter::GetWebData() {
+  if (!web_data_) {
+    web_data_ = snapshot_->OpenSqliteCopy("Web Data", kMaxWebDataBytes);
+  }
+  if (!web_data_->has_value()) {
+    return base::unexpected(web_data_->error());
+  }
+  return web_data_->value().get();
+}
+
+void ChromiumImporter::ImportHomePage() {
+  base::expected<std::string, ChromiumFileSnapshot::Error> contents =
+      snapshot_->ReadSmallFile("Preferences", kMaxPreferencesBytes);
+  if (!contents.has_value()) {
+    ReportSnapshotError(user_data_importer::HOME_PAGE, contents.error());
+    return;
+  }
+  std::optional<base::DictValue> prefs =
+      base::JSONReader::ReadDict(*contents, base::JSON_PARSE_RFC);
+  if (!prefs) {
+    bridge_->NotifyItemFailed(user_data_importer::HOME_PAGE,
+                              importer::ImportItemError::kSourceMalformed);
+    return;
+  }
+  // Chromium's default is the New Tab page, which needs no import.
+  if (prefs->FindBool("homepage_is_newtabpage").value_or(true)) {
+    return;
+  }
+  const std::string* homepage = prefs->FindString("homepage");
+  if (!homepage) {
+    return;
+  }
+  GURL url(*homepage);
+  if (url.is_valid() && url.SchemeIsHTTPOrHTTPS()) {
+    bridge_->AddHomePage(url);
+  }
+}
+
+void ChromiumImporter::ImportHistory() {
+  base::expected<std::unique_ptr<sql::Database>, ChromiumFileSnapshot::Error>
+      db = snapshot_->OpenSqliteCopy("History", kMaxHistoryDbBytes);
+  if (!db.has_value()) {
+    ReportSnapshotError(user_data_importer::HISTORY, db.error());
+    return;
+  }
+  sql::Statement s((*db)->GetUniqueStatement(
+      "SELECT url, title, visit_count, typed_count, last_visit_time "
+      "FROM urls "
+      "WHERE hidden = 0 AND last_visit_time > 0 "
+      "ORDER BY last_visit_time DESC "
+      "LIMIT ?"));
+  if (!s.is_valid()) {
+    bridge_->NotifyItemFailed(user_data_importer::HISTORY,
+                              importer::ImportItemError::kSourceMalformed);
+    return;
+  }
+  s.BindInt(0, kMaxHistoryRows);
+
+  std::vector<user_data_importer::ImporterURLRow> rows;
+  while (s.Step() && !cancelled()) {
+    GURL url(s.ColumnStringView(0));
+    if (!url.is_valid() || !url.SchemeIsHTTPOrHTTPS()) {
+      continue;
+    }
+    base::Time last_visit = WebKitMicrosToTime(s.ColumnInt64(4));
+    if (last_visit.is_null()) {
+      continue;
+    }
+    user_data_importer::ImporterURLRow row(url);
+    row.title = s.ColumnString16(1);
+    row.visit_count = std::max(1, s.ColumnInt(2));
+    // Typed counts keep omnibox ranking close to the source browser's.
+    row.typed_count = std::max(0, s.ColumnInt(3));
+    row.last_visit = last_visit;
+    row.hidden = false;
+    rows.push_back(std::move(row));
+  }
+
+  if (!rows.empty() && !cancelled()) {
+    // TODO(magican): slice 6 gives browser imports their own visit source.
+    bridge_->SetHistoryItems(rows, user_data_importer::VISIT_SOURCE_BROWSED);
+  }
 }
 
 void ChromiumImporter::ImportBookmarks() {
@@ -260,6 +364,93 @@ void ChromiumImporter::ReadBookmarksFile(
                                 ? base::UTF8ToUTF16(*synced_name)
                                 : std::u16string(u"Mobile bookmarks");
     walker.Walk(*synced, {std::move(folder)}, /*in_toolbar=*/false);
+  }
+}
+
+void ChromiumImporter::ImportSearchEngines() {
+  base::expected<sql::Database*, ChromiumFileSnapshot::Error> db = GetWebData();
+  if (!db.has_value()) {
+    ReportSnapshotError(user_data_importer::SEARCH_ENGINES, db.error());
+    return;
+  }
+  // Only engines the user added: prepopulated ones (prepopulate_id != 0)
+  // already exist here, starter-pack and policy engines are not the user's,
+  // and is_active = 2 marks an engine the user turned off. Older schemas lack
+  // some of these columns.
+  std::string query =
+      "SELECT short_name, keyword, url FROM keywords WHERE prepopulate_id = 0";
+  if ((*db)->DoesColumnExist("keywords", "starter_pack_id")) {
+    query += " AND starter_pack_id = 0";
+  }
+  if ((*db)->DoesColumnExist("keywords", "created_by_policy")) {
+    query += " AND created_by_policy = 0";
+  }
+  if ((*db)->DoesColumnExist("keywords", "is_active")) {
+    query += " AND is_active != 2";
+  }
+  query += " LIMIT ?";
+  sql::Statement s((*db)->GetUniqueStatement(query));
+  if (!s.is_valid()) {
+    bridge_->NotifyItemFailed(user_data_importer::SEARCH_ENGINES,
+                              importer::ImportItemError::kSourceMalformed);
+    return;
+  }
+  s.BindInt(0, kMaxSearchEngines);
+
+  std::vector<user_data_importer::SearchEngineInfo> engines;
+  while (s.Step() && !cancelled()) {
+    user_data_importer::SearchEngineInfo engine;
+    engine.display_name = s.ColumnString16(0);
+    engine.keyword = s.ColumnString16(1);
+    // Chromium stores the template form ("{searchTerms}"), which the browser
+    // side accepts as is.
+    engine.url = s.ColumnString16(2);
+    if (engine.keyword.empty() || engine.url.empty()) {
+      continue;
+    }
+    engines.push_back(std::move(engine));
+  }
+  if (!engines.empty() && !cancelled()) {
+    // Never replaces an engine that already exists (same keyword, or same
+    // host and path), and never changes the default search engine.
+    bridge_->SetKeywords(engines, /*unique_on_host_and_path=*/true);
+  }
+}
+
+void ChromiumImporter::ImportAutofillFormData() {
+  base::expected<sql::Database*, ChromiumFileSnapshot::Error> db = GetWebData();
+  if (!db.has_value()) {
+    ReportSnapshotError(user_data_importer::AUTOFILL_FORM_DATA, db.error());
+    return;
+  }
+  sql::Statement s((*db)->GetUniqueStatement(
+      "SELECT name, value, count, date_created, date_last_used "
+      "FROM autofill "
+      "ORDER BY date_last_used DESC "
+      "LIMIT ?"));
+  if (!s.is_valid()) {
+    bridge_->NotifyItemFailed(user_data_importer::AUTOFILL_FORM_DATA,
+                              importer::ImportItemError::kSourceMalformed);
+    return;
+  }
+  s.BindInt(0, kMaxAutofillEntries);
+
+  std::vector<ImporterAutofillFormDataEntry> entries;
+  while (s.Step() && !cancelled()) {
+    ImporterAutofillFormDataEntry entry;
+    entry.name = s.ColumnString16(0);
+    entry.value = s.ColumnString16(1);
+    if (entry.name.empty() || entry.value.empty()) {
+      continue;
+    }
+    entry.times_used = std::max(1, s.ColumnInt(2));
+    // Autofill times are time_t seconds.
+    entry.first_used = base::Time::FromTimeT(s.ColumnInt64(3));
+    entry.last_used = base::Time::FromTimeT(s.ColumnInt64(4));
+    entries.push_back(std::move(entry));
+  }
+  if (!entries.empty() && !cancelled()) {
+    bridge_->SetAutofillFormData(entries);
   }
 }
 
