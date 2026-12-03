@@ -49,6 +49,8 @@ source_set("settings_ui") {
     "settings_local_state.h",
     "sync_settings_handler.cc",
     "sync_settings_handler.h",
+    "sync_settings_state.cc",
+    "sync_settings_state.h",
     "settings_ui.cc",
     "settings_ui.h",
     "settings_ui_service.cc",
@@ -93,4 +95,14 @@ source_set("settings_ui") {
     deps += [ ":this_mac_bundle" ]
     defines = [ "MAGICAN_WITH_THIS_MAC_SETTINGS" ]
   }
+}
+
+source_set("unit_tests") {
+  testonly = true
+  sources = [ "sync_settings_state_unittest.cc" ]
+  deps = [
+    ":settings_ui",
+    "//content/test:test_support",
+    "//testing/gtest",
+  ]
 }

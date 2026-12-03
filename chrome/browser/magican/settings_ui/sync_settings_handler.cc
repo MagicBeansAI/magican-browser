@@ -6,7 +6,6 @@
 
 #include <memory>
 #include <optional>
-#include <set>
 #include <string>
 #include <utility>
 #include <vector>
@@ -28,6 +27,7 @@
 #include "base/values.h"
 #include "chrome/browser/browser_process.h"
 #include "chrome/browser/lifetime/application_lifetime.h"
+#include "chrome/browser/magican/settings_ui/sync_settings_state.h"
 #include "chrome/browser/magican/edge/edge_browser.h"
 #include "chrome/browser/magican/iroh/pipe_supervisor.h"
 #include "chrome/browser/magican/sync/magican_sync_endpoint.h"
@@ -77,40 +77,6 @@ constexpr char kJoinInProgress[] =
     "Another browser profile is already joining that sync profile.";
 constexpr char kAlreadyMapped[] =
     "Another browser profile is already using that sync profile.";
-
-// One in-flight join for a hub id on this browser. The scan and the hub
-// callback both run on the UI thread, so a set is enough. The last ref
-// releases the id, including when the callback fails.
-class SyncIdHold : public base::RefCounted<SyncIdHold> {
- public:
-  static scoped_refptr<SyncIdHold> TryAcquire(const std::string& id) {
-    DCHECK_CURRENTLY_ON(content::BrowserThread::UI);
-    if (!Reserved().insert(id).second) {
-      return nullptr;
-    }
-    return base::MakeRefCounted<SyncIdHold>(id);
-  }
-
-  explicit SyncIdHold(std::string id) : id_(std::move(id)) {}
-  SyncIdHold(const SyncIdHold&) = delete;
-  SyncIdHold& operator=(const SyncIdHold&) = delete;
-
- private:
-  friend class base::RefCounted<SyncIdHold>;
-
-  ~SyncIdHold() {
-    DCHECK_CURRENTLY_ON(content::BrowserThread::UI);
-    Reserved().erase(id_);
-  }
-
-  static std::set<std::string>& Reserved() {
-    DCHECK_CURRENTLY_ON(content::BrowserThread::UI);
-    static std::set<std::string> ids;
-    return ids;
-  }
-
-  const std::string id_;
-};
 
 bool ProfileCreationAllowed() {
   // The same pref as profiles::IsProfileCreationAllowed(). That function is
