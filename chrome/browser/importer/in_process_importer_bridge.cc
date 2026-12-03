@@ -6,6 +6,7 @@
 
 #include <stddef.h>
 
+#include <algorithm>
 #include <iterator>
 
 #include "base/strings/string_util.h"
@@ -53,6 +54,8 @@ history::VisitSource ConvertImporterVisitSourceToHistoryVisitSource(
       return history::SOURCE_IE_IMPORTED;
     case user_data_importer::VISIT_SOURCE_SAFARI_IMPORTED:
       return history::SOURCE_SAFARI_IMPORTED;
+    case user_data_importer::VISIT_SOURCE_BROWSER_IMPORTED:
+      return history::SOURCE_BROWSER_IMPORTED;
   }
   NOTREACHED();
 }
@@ -116,6 +119,12 @@ void InProcessImporterBridge::AddBookmarks(
     const std::vector<user_data_importer::ImportedBookmarkEntry>& bookmarks,
     const std::u16string& first_folder_name) {
   if (!chromium_source_key_.empty()) {
+    chromium_run_.bookmarks_count += bookmarks.size();
+    for (const user_data_importer::ImportedBookmarkEntry& bookmark :
+         bookmarks) {
+      chromium_run_.newest_bookmark =
+          std::max(chromium_run_.newest_bookmark, bookmark.creation_time);
+    }
     writer_->AddBookmarksUnderImportRoot(bookmarks, first_folder_name,
                                          chromium_source_key_);
     return;
@@ -135,6 +144,13 @@ void InProcessImporterBridge::SetFavicons(
 void InProcessImporterBridge::SetHistoryItems(
     const std::vector<user_data_importer::ImporterURLRow>& rows,
     user_data_importer::VisitSource visit_source) {
+  if (!chromium_source_key_.empty()) {
+    chromium_run_.history_count += rows.size();
+    for (const user_data_importer::ImporterURLRow& row : rows) {
+      chromium_run_.newest_history_visit =
+          std::max(chromium_run_.newest_history_visit, row.last_visit);
+    }
+  }
   history::URLRows converted_rows =
       ConvertImporterURLRowsToHistoryURLRows(rows);
   history::VisitSource converted_visit_source =
@@ -145,6 +161,9 @@ void InProcessImporterBridge::SetHistoryItems(
 void InProcessImporterBridge::SetKeywords(
     const std::vector<user_data_importer::SearchEngineInfo>& search_engines,
     bool unique_on_host_and_path) {
+  if (!chromium_source_key_.empty()) {
+    chromium_run_.search_engines_count += search_engines.size();
+  }
   TemplateURLService::OwnedTemplateURLVector owned_template_urls;
   for (const auto& search_engine : search_engines) {
     std::unique_ptr<TemplateURL> owned_template_url = CreateTemplateURL(
@@ -162,6 +181,9 @@ void InProcessImporterBridge::SetPasswordForm(
 
 void InProcessImporterBridge::SetAutofillFormData(
     const std::vector<ImporterAutofillFormDataEntry>& entries) {
+  if (!chromium_source_key_.empty()) {
+    chromium_run_.autofill_count += entries.size();
+  }
   std::vector<autofill::AutocompleteEntry> autocomplete_entries;
   for (const ImporterAutofillFormDataEntry& entry : entries) {
     // Using method c_str() in order to avoid data which contains null
@@ -188,13 +210,23 @@ void InProcessImporterBridge::NotifyItemStarted(
 
 void InProcessImporterBridge::NotifyItemEnded(
     user_data_importer::ImportItem item) {
+  ended_items_ |= item;
   host_->NotifyImportItemEnded(item);
 }
 
 void InProcessImporterBridge::NotifyItemFailed(
     user_data_importer::ImportItem item,
     importer::ImportItemError error) {
+  failed_items_ |= item;
   host_->NotifyImportItemFailed(item, error);
+}
+
+void InProcessImporterBridge::OnImportFinished(bool succeeded) {
+  if (chromium_source_key_.empty() || !succeeded) {
+    return;
+  }
+  chromium_run_.clean_items = ended_items_ & ~failed_items_;
+  writer_->RecordChromiumImport(chromium_source_key_, chromium_run_);
 }
 
 void InProcessImporterBridge::NotifyEnded() {

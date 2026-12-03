@@ -979,6 +979,43 @@ TEST_F(HistoryBackendTest, DeleteAll) {
   EXPECT_FALSE(urls_deleted_notifications()[0].is_from_expiration());
 }
 
+// Importing the same source twice adds each visit once (Magican): an imported
+// visit at the same time is not added again, a newer one is, and browsing
+// keeps adding visits as before.
+TEST_F(HistoryBackendTest, AddPagesWithDetailsSkipsReimportedVisits) {
+  ASSERT_TRUE(backend_.get());
+
+  const GURL url("https://import.example/");
+  const base::Time visit_time = base::Time::Now() - base::Days(1);
+  URLRow row(url);
+  row.set_visit_count(3);
+  row.set_last_visit(visit_time);
+
+  backend_->AddPagesWithDetails({row}, SOURCE_BROWSER_IMPORTED);
+  backend_->AddPagesWithDetails({row}, SOURCE_BROWSER_IMPORTED);
+  // A different importer at the same time is a re-import too.
+  backend_->AddPagesWithDetails({row}, SOURCE_SAFARI_IMPORTED);
+
+  const URLID url_id = backend_->db_->GetRowForURL(url, nullptr);
+  ASSERT_NE(0, url_id);
+  VisitVector visits;
+  backend_->db_->GetVisitsForURL(url_id, &visits);
+  ASSERT_EQ(1u, visits.size());
+  EXPECT_EQ(SOURCE_BROWSER_IMPORTED,
+            backend_->db_->GetVisitSource(visits[0].visit_id));
+
+  // A newer visit from the source is new.
+  row.set_last_visit(visit_time + base::Hours(1));
+  backend_->AddPagesWithDetails({row}, SOURCE_BROWSER_IMPORTED);
+  backend_->db_->GetVisitsForURL(url_id, &visits);
+  EXPECT_EQ(2u, visits.size());
+
+  // Non-import sources are unchanged.
+  backend_->AddPagesWithDetails({row}, SOURCE_BROWSED);
+  backend_->db_->GetVisitsForURL(url_id, &visits);
+  EXPECT_EQ(3u, visits.size());
+}
+
 // Test that clearing all history does not delete bookmark favicons in the
 // special case that the bookmark page URL is no longer present in the History
 // database's urls table.

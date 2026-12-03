@@ -62,6 +62,11 @@ base::Time WebKitMicrosToTime(int64_t micros) {
   return base::Time::FromDeltaSinceWindowsEpoch(base::Microseconds(micros));
 }
 
+// Null maps to 0, which every stored time is above.
+int64_t TimeToWebKitMicros(base::Time time) {
+  return time.is_null() ? 0 : time.ToDeltaSinceWindowsEpoch().InMicroseconds();
+}
+
 base::Time ParseWebKitTimeString(const std::string* value) {
   int64_t micros = 0;
   if (!value || !base::StringToInt64(*value, &micros)) {
@@ -283,7 +288,7 @@ void ChromiumImporter::ImportHistory() {
   sql::Statement s((*db)->GetUniqueStatement(
       "SELECT url, title, visit_count, typed_count, last_visit_time "
       "FROM urls "
-      "WHERE hidden = 0 AND last_visit_time > 0 "
+      "WHERE hidden = 0 AND last_visit_time > ? "
       "ORDER BY last_visit_time DESC "
       "LIMIT ?"));
   if (!s.is_valid()) {
@@ -291,7 +296,10 @@ void ChromiumImporter::ImportHistory() {
                               importer::ImportItemError::kSourceMalformed);
     return;
   }
-  s.BindInt(0, kMaxHistoryRows);
+  // Re-imports read only what was visited since the last import (the ledger
+  // watermark); the backend also skips visits it already has.
+  s.BindInt64(0, TimeToWebKitMicros(source_profile_.history_watermark));
+  s.BindInt(1, kMaxHistoryRows);
 
   std::vector<user_data_importer::ImporterURLRow> rows;
   while (s.Step() && !cancelled()) {
@@ -314,8 +322,8 @@ void ChromiumImporter::ImportHistory() {
   }
 
   if (!rows.empty() && !cancelled()) {
-    // TODO(magican): slice 6 gives browser imports their own visit source.
-    bridge_->SetHistoryItems(rows, user_data_importer::VISIT_SOURCE_BROWSED);
+    bridge_->SetHistoryItems(rows,
+                             user_data_importer::VISIT_SOURCE_BROWSER_IMPORTED);
   }
 }
 
@@ -323,6 +331,14 @@ void ChromiumImporter::ImportBookmarks() {
   std::vector<ImportedBookmarkEntry> bookmarks;
   ReadBookmarksFile("Bookmarks", &bookmarks);
   ReadBookmarksFile("AccountBookmarks", &bookmarks);
+  // Re-imports consider only bookmarks added since the last import (the
+  // ledger watermark), so bookmarks the user deleted here stay deleted.
+  if (const base::Time watermark = source_profile_.bookmarks_watermark;
+      !watermark.is_null()) {
+    std::erase_if(bookmarks, [watermark](const ImportedBookmarkEntry& entry) {
+      return entry.creation_time <= watermark;
+    });
+  }
   if (bookmarks.empty() || cancelled()) {
     return;
   }

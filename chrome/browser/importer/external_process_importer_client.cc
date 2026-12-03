@@ -125,6 +125,7 @@ void ExternalProcessImporterClient::OnImportFinished(
 
   if (!succeeded)
     LOG(WARNING) << "Import failed.  Error: " << error_msg;
+  bridge_->OnImportFinished(succeeded);
   Cleanup();
 }
 

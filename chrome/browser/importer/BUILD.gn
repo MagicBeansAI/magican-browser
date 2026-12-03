@@ -6,6 +6,7 @@ assert(is_win || is_mac || is_linux || is_chromeos)
 
 source_set("importer") {
   sources = [
+    "chromium_import_ledger.h",
     "chromium_profile_discovery.h",
     "external_process_importer_client.h",
     "external_process_importer_host.h",
@@ -36,6 +37,7 @@ source_set("importer") {
 
 source_set("impl") {
   sources = [
+    "chromium_import_ledger.cc",
     "chromium_profile_discovery.cc",
     "external_process_importer_client.cc",
     "external_process_importer_host.cc",
@@ -63,6 +65,9 @@ source_set("impl") {
     "//components/favicon/core",
     "//components/password_manager/core/browser:password_form",
     "//components/password_manager/core/browser/password_store:password_store_interface",
+    "//components/pref_registry",
+    "//components/prefs",
+    "//components/user_data_importer/common",
   ]
 
   if (is_win) {
@@ -115,6 +120,7 @@ source_set("browser_tests") {
 source_set("unit_tests") {
   testonly = true
   sources = [
+    "chromium_import_ledger_unittest.cc",
     "chromium_profile_discovery_unittest.cc",
     "firefox_profile_lock_unittest.cc",
     "profile_writer_unittest.cc",
@@ -140,6 +146,7 @@ source_set("unit_tests") {
     "//components/password_manager/core/common",
     "//components/prefs",
     "//components/query_parser",
+    "//components/sync_preferences:test_support",
     "//components/user_data_importer/common",
     "//content/test:test_support",
     "//testing/gtest",

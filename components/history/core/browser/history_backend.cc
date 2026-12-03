@@ -113,6 +113,43 @@ namespace {
 using OsType = syncer::DeviceInfo::OsType;
 using FormFactor = syncer::DeviceInfo::FormFactor;
 
+// True for visits that an importer added rather than the user or sync.
+bool IsImportedVisitSource(VisitSource source) {
+  switch (source) {
+    case SOURCE_FIREFOX_IMPORTED:
+    case SOURCE_IE_IMPORTED:
+    case SOURCE_SAFARI_IMPORTED:
+    case SOURCE_OS_MIGRATION_IMPORTED:
+    case SOURCE_BROWSER_IMPORTED:
+      return true;
+    case SOURCE_SYNCED:
+    case SOURCE_BROWSED:
+    case SOURCE_EXTENSION:
+    case SOURCE_ACTOR:
+      return false;
+  }
+  return false;
+}
+
+// True if `url_id` already has a visit at exactly `visit_time` that an
+// importer added. AddPagesWithDetails() uses it so that importing the same
+// source twice adds each visit once.
+bool HasImportedVisitAt(HistoryDatabase& db,
+                        URLID url_id,
+                        base::Time visit_time) {
+  VisitVector visits;
+  if (!db.GetVisitsForURL(url_id, &visits)) {
+    return false;
+  }
+  for (const VisitRow& visit : visits) {
+    if (visit.visit_time == visit_time &&
+        IsImportedVisitSource(db.GetVisitSource(visit.visit_id))) {
+      return true;
+    }
+  }
+  return false;
+}
+
 #if DCHECK_IS_ON()
 // Use to keep track of paths used to host HistoryBackends. This class
 // is thread-safe. No two backends should ever run at the same time using the
@@ -1579,6 +1616,7 @@ void HistoryBackend::AddPagesWithDetails(const URLRows& urls,
 
     URLRow existing_url;
     URLID url_id = db_->GetRowForURL(i->url(), &existing_url);
+    const bool url_existed = url_id != 0;
     if (!url_id) {
       // Add the page if it doesn't exist.
       url_id = db_->AddURL(*i);
@@ -1593,6 +1631,11 @@ void HistoryBackend::AddPagesWithDetails(const URLRows& urls,
 
     // Sync code manages the visits itself.
     if (visit_source != SOURCE_SYNCED) {
+      // Importing the same source again must not add the same visit again.
+      if (url_existed && IsImportedVisitSource(visit_source) &&
+          HasImportedVisitAt(*db_, url_id, i->last_visit())) {
+        continue;
+      }
       // Make up a visit to correspond to the last visit to the page.
       VisitRow visit_info(
           url_id, i->last_visit(), /*arg_referring_visit=*/0,

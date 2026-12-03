@@ -26,6 +26,10 @@ namespace password_manager {
 struct PasswordForm;
 }  // namespace password_manager
 
+namespace importer {
+struct ChromiumImportRunSummary;
+}  // namespace importer
+
 namespace user_data_importer {
 struct ImportedBookmarkEntry;
 }  // namespace user_data_importer
@@ -100,6 +104,12 @@ class ProfileWriter : public base::RefCountedThreadSafe<ProfileWriter> {
       const std::vector<user_data_importer::ImportedBookmarkEntry>& bookmarks,
       const std::u16string& root_folder_name,
       const std::string& source_key);
+
+  // Folds a finished Chromium-family import into the target profile's import
+  // ledger (chromium_import_ledger.h). Holds no URLs.
+  virtual void RecordChromiumImport(
+      const std::string& source_key,
+      const importer::ChromiumImportRunSummary& run);
 
   virtual void AddFavicons(const favicon_base::FaviconUsageDataList& favicons);
 

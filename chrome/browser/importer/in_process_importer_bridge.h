@@ -12,6 +12,7 @@
 #include "base/memory/raw_ptr.h"
 #include "base/memory/weak_ptr.h"
 #include "build/build_config.h"
+#include "chrome/browser/importer/chromium_import_ledger.h"
 #include "chrome/browser/importer/profile_writer.h"
 #include "chrome/common/importer/importer_bridge.h"
 
@@ -70,12 +71,21 @@ class InProcessImporterBridge : public ImporterBridge {
     chromium_source_key_ = std::move(source_key);
   }
 
+  // Called once the import process reports the end of the import (not on
+  // cancel). For a Chromium-family source that finished, records the run in
+  // the target profile's import ledger.
+  void OnImportFinished(bool succeeded);
+
  private:
   ~InProcessImporterBridge() override;
 
   const raw_ptr<ProfileWriter, DanglingUntriaged> writer_;  // weak
   const base::WeakPtr<ExternalProcessImporterHost> host_;
   std::string chromium_source_key_;
+  // What this Chromium-family import has seen so far, for the ledger.
+  importer::ChromiumImportRunSummary chromium_run_;
+  uint16_t ended_items_ = 0;
+  uint16_t failed_items_ = 0;
 };
 
 #endif  // CHROME_BROWSER_IMPORTER_IN_PROCESS_IMPORTER_BRIDGE_H_

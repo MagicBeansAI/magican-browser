@@ -19,6 +19,7 @@
 #include "chrome/browser/favicon/favicon_service_factory.h"
 #include "chrome/browser/first_run/first_run.h"
 #include "chrome/browser/history/history_service_factory.h"
+#include "chrome/browser/importer/chromium_import_ledger.h"
 #include "chrome/browser/password_manager/factories/profile_password_store_factory.h"
 #include "chrome/browser/profiles/profile.h"
 #include "chrome/browser/search_engines/template_url_service_factory.h"
@@ -378,6 +379,13 @@ size_t ProfileWriter::AddBookmarksUnderImportRoot(
 
   model->EndExtensiveChanges();
   return added;
+}
+
+void ProfileWriter::RecordChromiumImport(
+    const std::string& source_key,
+    const importer::ChromiumImportRunSummary& run) {
+  importer::RecordChromiumImportRun(*profile_->GetPrefs(), source_key, run,
+                                    base::Time::Now());
 }
 
 void ProfileWriter::AddFavicons(

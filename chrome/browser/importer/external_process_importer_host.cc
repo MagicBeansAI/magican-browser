@@ -5,9 +5,11 @@
 #include "chrome/browser/importer/external_process_importer_host.h"
 
 #include <memory>
+#include <optional>
 
 #include "base/functional/bind.h"
 #include "chrome/browser/bookmarks/bookmark_model_factory.h"
+#include "chrome/browser/importer/chromium_import_ledger.h"
 #include "chrome/browser/importer/external_process_importer_client.h"
 #include "chrome/browser/importer/firefox_profile_lock.h"
 #include "chrome/browser/importer/importer_lock_dialog.h"
@@ -54,6 +56,20 @@ void ExternalProcessImporterHost::StartImportSettings(
   writer_ = writer;
   source_profile_ = source_profile;
   items_ = items;
+
+  if (source_profile_.importer_type == user_data_importer::TYPE_CHROMIUM) {
+    // Import again: read only what is newer than the last import into this
+    // profile.
+    std::optional<importer::ChromiumImportLedgerEntry> ledger =
+        importer::ReadChromiumImportLedgerEntry(
+            *target_profile->GetPrefs(),
+            importer::MakeChromiumImportSourceKey(source_profile_.browser_id,
+                                                  source_profile_.profile_dir));
+    source_profile_.bookmarks_watermark =
+        ledger ? ledger->bookmarks_watermark : base::Time();
+    source_profile_.history_watermark =
+        ledger ? ledger->history_watermark : base::Time();
+  }
 
   if (!CheckForFirefoxLock(source_profile)) {
     Cancel();

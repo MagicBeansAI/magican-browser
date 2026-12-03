@@ -361,4 +361,62 @@ TEST_F(ChromiumImporterTest, EveryRequestedItemStartsAndEnds) {
   RunImport(items);
 }
 
+TEST_F(ChromiumImporterTest, HistoryWatermarkReadsOnlyNewerVisits) {
+  ASSERT_TRUE(profile_->WriteHistory({
+      {.url = "https://old.example/", .last_visit = kT0},
+      {.url = "https://new.example/", .last_visit = kT0 + base::Hours(2)},
+  }));
+  std::vector<user_data_importer::ImporterURLRow> rows;
+  EXPECT_CALL(*bridge_, SetHistoryItems(_, _)).WillOnce(SaveArg<0>(&rows));
+
+  auto importer = base::MakeRefCounted<ChromiumImporter>();
+  importer->set_temp_root_for_testing(temp_root_.GetPath());
+  user_data_importer::SourceProfile source = MakeSource();
+  source.history_watermark = kT0;
+  importer->StartImport(source, user_data_importer::HISTORY, bridge_.get());
+
+  ASSERT_EQ(1u, rows.size());
+  EXPECT_EQ(GURL("https://new.example/"), rows[0].url);
+}
+
+TEST_F(ChromiumImporterTest, HistoryUsesBrowserImportedSource) {
+  ASSERT_TRUE(profile_->WriteHistory(
+      {{.url = "https://a.example/", .last_visit = kT0}}));
+  EXPECT_CALL(
+      *bridge_,
+      SetHistoryItems(_, user_data_importer::VISIT_SOURCE_BROWSER_IMPORTED));
+  RunImport(user_data_importer::HISTORY);
+}
+
+TEST_F(ChromiumImporterTest, BookmarksWatermarkSkipsOlderEntries) {
+  ASSERT_TRUE(profile_->WriteBookmarks(
+      {FixtureBookmark("Old", "https://old.example/", "", kT0),
+       FixtureBookmark("New", "https://new.example/", "",
+                       kT0 + base::Minutes(5))},
+      {}, {}));
+  std::vector<ImportedBookmarkEntry> bookmarks;
+  EXPECT_CALL(*bridge_, AddBookmarks(_, _)).WillOnce(SaveArg<0>(&bookmarks));
+
+  auto importer = base::MakeRefCounted<ChromiumImporter>();
+  importer->set_temp_root_for_testing(temp_root_.GetPath());
+  user_data_importer::SourceProfile source = MakeSource();
+  source.bookmarks_watermark = kT0;
+  importer->StartImport(source, user_data_importer::FAVORITES, bridge_.get());
+
+  ASSERT_EQ(1u, bookmarks.size());
+  EXPECT_EQ(u"New", bookmarks[0].title);
+}
+
+TEST_F(ChromiumImporterTest, NothingNewSendsNoBookmarks) {
+  ASSERT_TRUE(profile_->WriteBookmarks(
+      {FixtureBookmark("Old", "https://old.example/", "", kT0)}, {}, {}));
+  EXPECT_CALL(*bridge_, AddBookmarks(_, _)).Times(0);
+
+  auto importer = base::MakeRefCounted<ChromiumImporter>();
+  importer->set_temp_root_for_testing(temp_root_.GetPath());
+  user_data_importer::SourceProfile source = MakeSource();
+  source.bookmarks_watermark = kT0;
+  importer->StartImport(source, user_data_importer::FAVORITES, bridge_.get());
+}
+
 }  // namespace

@@ -59,6 +59,10 @@ struct SourceProfile {
   // The account the source profile is signed in to, shown only so the user
   // can recognize the profile. Never used to sign in.
   std::u16string account_label;
+  // From the target profile's import ledger: only bookmarks added and history
+  // visited after these times are read again. Null on a first import.
+  base::Time bookmarks_watermark;
+  base::Time history_watermark;
 
   // Browser-process only: set by discovery, not sent to the utility process.
   //
@@ -131,6 +135,8 @@ enum VisitSource {
   VISIT_SOURCE_FIREFOX_IMPORTED = 1,
   VISIT_SOURCE_IE_IMPORTED = 2,
   VISIT_SOURCE_SAFARI_IMPORTED = 3,
+  // Chromium-family browsers (TYPE_CHROMIUM). Magican.
+  VISIT_SOURCE_BROWSER_IMPORTED = 4,
 };
 
 }  // namespace user_data_importer
