@@ -9,6 +9,21 @@ import {ChromeSigninAccessPoint, PageStatus} from '/shared/settings/people_page/
 import type {SettingsSyncPageElement} from './sync_page.js';
 
 export function getHtml(this: SettingsSyncPageElement) {
+  // Magican: Google sign-in is off, so the stock sync page is not offered.
+  if (!this.signinAllowed_) {
+    return html`
+    <settings-subpage page-title="Sync" route-path="${this.routePath}">
+      <div class="cr-row first">
+        <div class="flex cr-padded-text">
+          Google sign-in is turned off. Sync bookmarks, open tabs and settings
+          in Magican Sync.
+        </div>
+        <cr-button id="magican-sync" @click="${this.onOpenMagicanSyncClick_}">
+          Open Magican Sync
+        </cr-button>
+      </div>
+    </settings-subpage>`;
+  }
   return html`<!--_html_template_start_-->
 <settings-subpage page-title="$i18n{syncPageTitle}"
       learn-more-url="$i18n{syncAndGoogleServicesLearnMoreURL}"
@@ -181,21 +196,4 @@ export function getHtml(this: SettingsSyncPageElement) {
 </if>
   </settings-subpage>
 <!--_html_template_end_-->`;
-}
-
-// Magican: shown instead of the stock page while Google sign-in is off. Kept
-// outside the extracted template above.
-export function getMagicanSigninOffHtml(this: SettingsSyncPageElement) {
-  return html`
-    <settings-subpage page-title="Sync" route-path="${this.routePath}">
-      <div class="cr-row first">
-        <div class="flex cr-padded-text">
-          Google sign-in is turned off. Sync bookmarks, open tabs and settings
-          in Magican Sync.
-        </div>
-        <cr-button id="magican-sync" @click="${this.onOpenMagicanSyncClick_}">
-          Open Magican Sync
-        </cr-button>
-      </div>
-    </settings-subpage>`;
 }

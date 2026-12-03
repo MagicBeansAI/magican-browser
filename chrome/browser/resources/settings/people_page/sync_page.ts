@@ -55,7 +55,7 @@ import type {SettingsSyncEncryptionOptionsElement} from './sync_encryption_optio
 // clang-format on
 
 import {getCss} from './sync_page.css.js';
-import {getHtml, getMagicanSigninOffHtml} from './sync_page.html.js';
+import {getHtml} from './sync_page.html.js';
 
 /**
  * @fileoverview
@@ -75,13 +75,10 @@ export class SettingsSyncPageElement extends SettingsSyncPageElementBase {
   }
 
   override render() {
-    // Magican: Google sign-in is off, so the stock sync page is not offered.
-    // The html template in sync_page.html.ts stays intact for the extractor.
-    if (!loadTimeData.getBoolean('signinAllowed')) {
-      return getMagicanSigninOffHtml.bind(this)();
-    }
     return getHtml.bind(this)();
   }
+
+  protected signinAllowed_: boolean = loadTimeData.getBoolean('signinAllowed');
 
   protected onOpenMagicanSyncClick_() {
     OpenWindowProxyImpl.getInstance().openUrl('chrome://magican-settings/sync');
