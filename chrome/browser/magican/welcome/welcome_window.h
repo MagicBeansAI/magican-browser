@@ -27,12 +27,13 @@ void FocusWelcomeWindow(Profile& profile);
 void PrepareFirstRunWelcome(Profile& profile,
                             const base::CommandLine& command_line,
                             bool is_first_run);
-bool ShouldShowWelcomeOnStartup(Profile& profile,
-                                const base::CommandLine& command_line,
-                                bool allow_dev_preview);
+bool HandlesStartupFirstRun(Profile& profile,
+                            const base::CommandLine& command_line,
+                            bool allow_dev_preview);
 void MaybeShowWelcomeOnStartup(Profile& profile,
                                const base::CommandLine& command_line,
                                bool allow_dev_preview);
+void MaybeShowWelcomeForNativeWindow(Profile& profile);
 
 // Both loader and loaderless navigations in the dedicated WebContents are
 // checked. Ordinary tabs are unaffected.

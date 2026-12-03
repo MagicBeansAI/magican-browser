@@ -19,6 +19,8 @@ source_set("policy") {
     "welcome_policy.h",
   ]
   deps = [
+    "//base",
+    "//chrome/common:constants",
     "//components/prefs",
     "//url",
   ]
@@ -67,7 +69,6 @@ source_set("welcome") {
     "//chrome/browser/magican/theme",
     "//chrome/browser/profiles:profile",
     "//chrome/browser/profiles:profile_manager",
-    "//chrome/browser/ui/browser_window",
     "//chrome/browser/ui/navigator",
     "//chrome/common:constants",
     "//chrome/common:magican_ui_origin",
@@ -93,6 +94,8 @@ source_set("unit_tests") {
   sources = [ "welcome_policy_unittest.cc" ]
   deps = [
     ":policy",
+    "//base",
+    "//chrome/common:constants",
     "//components/prefs:test_support",
     "//testing/gtest",
     "//url",

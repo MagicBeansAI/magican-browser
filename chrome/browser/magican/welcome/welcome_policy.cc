@@ -4,6 +4,8 @@
 
 #include "chrome/browser/magican/welcome/welcome_policy.h"
 
+#include "base/command_line.h"
+#include "chrome/common/chrome_switches.h"
 #include "components/prefs/pref_registry_simple.h"
 #include "components/prefs/pref_service.h"
 #include "url/gurl.h"
@@ -27,21 +29,50 @@ void RegisterWelcomePrefs(PrefRegistrySimple& registry) {
                                Stored(DisplayState::kUnscheduled));
 }
 
-void QueueFirstRunWelcome(PrefService& prefs) {
-  if (prefs.GetInteger(kWelcomeDisplayState) ==
-      Stored(DisplayState::kUnscheduled)) {
+bool AllowsWelcomeOnStartup(const base::CommandLine& command_line) {
+  return !command_line.HasSwitch(switches::kNoFirstRun) &&
+         !command_line.HasSwitch(switches::kKioskMode) &&
+         !command_line.HasSwitch(switches::kApp) &&
+         !command_line.HasSwitch(switches::kAppId);
+}
+
+void FirstRunWelcomePolicy::Prepare(PrefService& prefs,
+                                    const base::CommandLine& command_line,
+                                    bool is_first_run) {
+  if (is_first_run && !command_line.HasSwitch(switches::kNoFirstRun) &&
+      prefs.GetInteger(kWelcomeDisplayState) ==
+          Stored(DisplayState::kUnscheduled)) {
     prefs.SetInteger(kWelcomeDisplayState, Stored(DisplayState::kPending));
     prefs.CommitPendingWrite();
   }
 }
 
-bool HasPendingWelcome(const PrefService& prefs) {
-  return prefs.GetInteger(kWelcomeDisplayState) ==
-         Stored(DisplayState::kPending);
+bool FirstRunWelcomePolicy::HandlesFirstRun(
+    const PrefService& prefs,
+    const base::CommandLine& command_line) const {
+  return AllowsWelcomeOnStartup(command_line) &&
+         (prefs.GetInteger(kWelcomeDisplayState) !=
+              Stored(DisplayState::kUnscheduled) ||
+          command_line.HasSwitch(switches::kForceFirstRun));
 }
 
-void MarkWelcomeShown(PrefService& prefs) {
-  if (HasPendingWelcome(prefs)) {
+bool FirstRunWelcomePolicy::ShouldShow(
+    const PrefService& prefs,
+    const base::CommandLine& command_line) const {
+  return AllowsWelcomeOnStartup(command_line) &&
+         (prefs.GetInteger(kWelcomeDisplayState) ==
+              Stored(DisplayState::kPending) ||
+          (!forced_display_shown_ &&
+           command_line.HasSwitch(switches::kForceFirstRun)));
+}
+
+void FirstRunWelcomePolicy::MarkShown(PrefService& prefs,
+                                      const base::CommandLine& command_line) {
+  const bool forced = command_line.HasSwitch(switches::kForceFirstRun);
+  forced_display_shown_ |= forced;
+  const int state = prefs.GetInteger(kWelcomeDisplayState);
+  if (state == Stored(DisplayState::kPending) ||
+      (forced && state == Stored(DisplayState::kUnscheduled))) {
     prefs.SetInteger(kWelcomeDisplayState, Stored(DisplayState::kShown));
     prefs.CommitPendingWrite();
   }

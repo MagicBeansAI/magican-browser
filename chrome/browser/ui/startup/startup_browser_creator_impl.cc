@@ -561,6 +561,12 @@ void StartupBrowserCreatorImpl::DetermineURLsAndLaunch(
   // Return immediately if we start an async restore, since the remainder of
   // that process is self-contained.
   if (MaybeAsyncRestore(tabs, process_startup, is_post_crash_launch)) {
+#if BUILDFLAG(IS_MAC)
+    // The restore was requested by this invocation. Its eventual window
+    // activation cannot recover the forwarded command line.
+    magican::welcome::MaybeShowWelcomeOnStartup(*profile_, *command_line_,
+                                                /*allow_dev_preview=*/false);
+#endif
     return;
   }
   BrowserOpenBehaviorOptions behavior_options = 0;

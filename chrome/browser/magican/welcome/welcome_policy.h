@@ -9,12 +9,31 @@ class GURL;
 class PrefRegistrySimple;
 class PrefService;
 
+namespace base {
+class CommandLine;
+}
+
 namespace magican::welcome {
 
 void RegisterWelcomePrefs(PrefRegistrySimple& registry);
-void QueueFirstRunWelcome(PrefService& prefs);
-bool HasPendingWelcome(const PrefService& prefs);
-void MarkWelcomeShown(PrefService& prefs);
+bool AllowsWelcomeOnStartup(const base::CommandLine& command_line);
+
+// The automatic display marker belongs to the profile. An explicit force
+// switch can override it once in this browser process.
+class FirstRunWelcomePolicy {
+ public:
+  void Prepare(PrefService& prefs,
+               const base::CommandLine& command_line,
+               bool is_first_run);
+  bool HandlesFirstRun(const PrefService& prefs,
+                       const base::CommandLine& command_line) const;
+  bool ShouldShow(const PrefService& prefs,
+                  const base::CommandLine& command_line) const;
+  void MarkShown(PrefService& prefs, const base::CommandLine& command_line);
+
+ private:
+  bool forced_display_shown_ = false;
+};
 
 bool IsIsolatedWelcomePreviewUrl(const GURL& preview, const GURL& live_ui);
 

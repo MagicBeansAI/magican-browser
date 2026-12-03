@@ -775,13 +775,16 @@ void StartupBrowserCreator::LaunchBrowser(
   if (!IsSilentLaunchEnabled(command_line, profile)) {
 #if BUILDFLAG(ENABLE_DICE_SUPPORT)
     auto* fre_service = FirstRunServiceFactory::GetForBrowserContext(profile);
-    bool use_chromium_first_run = true;
+    bool use_chromium_first_run =
+        !command_line.HasSwitch(switches::kNoFirstRun);
 #if BUILDFLAG(IS_MAC)
     // A pending Magican Welcome can belong to an earlier background launch.
-    use_chromium_first_run = !magican::welcome::ShouldShowWelcomeOnStartup(
-        *profile, command_line,
-        /*allow_dev_preview=*/
-        process_startup == chrome::startup::IsProcessStartup::kYes);
+    use_chromium_first_run =
+        use_chromium_first_run &&
+        !magican::welcome::HandlesStartupFirstRun(
+            *profile, command_line,
+            /*allow_dev_preview=*/
+            process_startup == chrome::startup::IsProcessStartup::kYes);
 #endif
     if (use_chromium_first_run && fre_service &&
         fre_service->ShouldOpenFirstRun()) {

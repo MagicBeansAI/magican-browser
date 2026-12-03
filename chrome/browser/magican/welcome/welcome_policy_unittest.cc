@@ -4,6 +4,8 @@
 
 #include "chrome/browser/magican/welcome/welcome_policy.h"
 
+#include "base/command_line.h"
+#include "chrome/common/chrome_switches.h"
 #include "components/prefs/testing_pref_service.h"
 #include "testing/gtest/include/gtest/gtest.h"
 #include "url/gurl.h"
@@ -11,23 +13,53 @@
 namespace magican::welcome {
 namespace {
 
-TEST(WelcomePolicyTest, FirstRunRemainsPendingUntilShown) {
+TEST(WelcomePolicyTest, ForwardedLaunchControlsPendingWelcome) {
   TestingPrefServiceSimple first_profile;
   TestingPrefServiceSimple other_profile;
   RegisterWelcomePrefs(*first_profile.registry());
   RegisterWelcomePrefs(*other_profile.registry());
-  EXPECT_FALSE(HasPendingWelcome(first_profile));
+  FirstRunWelcomePolicy policy;
+  base::CommandLine background(base::CommandLine::NO_PROGRAM);
+  background.AppendSwitch(switches::kNoStartupWindow);
+  policy.Prepare(first_profile, background, /*is_first_run=*/true);
 
-  // Background startup records the first-run decision without showing Welcome.
-  QueueFirstRunWelcome(first_profile);
-  EXPECT_TRUE(HasPendingWelcome(first_profile));
-  EXPECT_FALSE(HasPendingWelcome(other_profile));
+  base::CommandLine suppressed(base::CommandLine::NO_PROGRAM);
+  suppressed.AppendSwitch(switches::kNoFirstRun);
+  EXPECT_FALSE(policy.ShouldShow(first_profile, suppressed));
+  EXPECT_FALSE(policy.HandlesFirstRun(first_profile, suppressed));
 
-  // After a real window has shown Welcome, the cached first-run result cannot
-  // schedule it again in that process.
-  MarkWelcomeShown(first_profile);
-  QueueFirstRunWelcome(first_profile);
-  EXPECT_FALSE(HasPendingWelcome(first_profile));
+  base::CommandLine foreground(base::CommandLine::NO_PROGRAM);
+  EXPECT_FALSE(policy.ShouldShow(other_profile, foreground));
+  EXPECT_TRUE(policy.ShouldShow(first_profile, foreground));
+  policy.MarkShown(first_profile, foreground);
+
+  policy.Prepare(first_profile, foreground, /*is_first_run=*/true);
+  EXPECT_FALSE(policy.ShouldShow(first_profile, foreground));
+  EXPECT_TRUE(policy.HandlesFirstRun(first_profile, foreground));
+}
+
+TEST(WelcomePolicyTest, ExplicitForceReopensShownProfileOncePerProcess) {
+  TestingPrefServiceSimple profile;
+  RegisterWelcomePrefs(*profile.registry());
+  FirstRunWelcomePolicy policy;
+  base::CommandLine ordinary(base::CommandLine::NO_PROGRAM);
+  policy.Prepare(profile, ordinary, /*is_first_run=*/true);
+  policy.MarkShown(profile, ordinary);
+  EXPECT_FALSE(policy.ShouldShow(profile, ordinary));
+
+  base::CommandLine forced(base::CommandLine::NO_PROGRAM);
+  forced.AppendSwitch(switches::kForceFirstRun);
+  base::CommandLine suppressed(forced);
+  suppressed.AppendSwitch(switches::kNoFirstRun);
+  EXPECT_FALSE(policy.ShouldShow(profile, suppressed));
+  EXPECT_TRUE(policy.ShouldShow(profile, forced));
+  policy.MarkShown(profile, forced);
+  EXPECT_FALSE(policy.ShouldShow(profile, forced));
+  EXPECT_TRUE(policy.HandlesFirstRun(profile, forced));
+
+  FirstRunWelcomePolicy next_process;
+  EXPECT_FALSE(next_process.ShouldShow(profile, ordinary));
+  EXPECT_TRUE(next_process.ShouldShow(profile, forced));
 }
 
 TEST(WelcomePolicyTest, PreviewExcludesCurrentLiveOrigin) {
