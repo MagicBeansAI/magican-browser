@@ -402,8 +402,12 @@ DataTypeSet SyncUserSettingsImpl::GetPreferredDataTypes() const {
     // stay off (C1 ruling, 4 Dec).
     DataTypeSet allowed = ControlTypes();
     allowed.Put(DEVICE_INFO);
-    if (IsUsingExplicitPassphrase()) {
+    if (GetPassphraseType() == PassphraseType::kCustomPassphrase) {
       allowed.PutAll(EncryptableUserTypes());
+      // Magican Settings carries only PREFERENCES, even when Chromium's
+      // selectable group also includes dictionary and search engine data.
+      allowed.Remove(DICTIONARY);
+      allowed.Remove(SEARCH_ENGINES);
     }
     // Otherwise no user data until the custom passphrase is in place
     // (design §5).

@@ -18,6 +18,7 @@
 #include "chrome/browser/magican/sync/magican_sync_prefs.h"
 #include "chrome/browser/profiles/profile.h"
 #include "components/prefs/pref_service.h"
+#include "components/sync/base/passphrase_enums.h"
 #include "components/sync/base/user_selectable_type.h"
 #include "components/sync/service/sync_service.h"
 #include "components/sync/service/sync_service_observer.h"
@@ -71,9 +72,10 @@ class PassphraseGlue : public syncer::SyncServiceObserver,
       return;
     }
     syncer::SyncUserSettings* settings = service_->GetUserSettings();
-    const bool explicit_passphrase = settings->IsUsingExplicitPassphrase();
+    const auto passphrase_type = settings->GetPassphraseType();
     // User types only once the custom passphrase is in use and decrypts.
-    SelectTypes(explicit_passphrase && !settings->IsPassphraseRequired()
+    SelectTypes(passphrase_type == syncer::PassphraseType::kCustomPassphrase &&
+                        !settings->IsPassphraseRequired()
                     ? V1Types()
                     : syncer::UserSelectableTypeSet());
 
@@ -97,8 +99,8 @@ class PassphraseGlue : public syncer::SyncServiceObserver,
     // Only the Mac that made the key sets it, and only once the hub's Nigori
     // is known and is not custom yet. The hub keeps the first custom Nigori;
     // any other Mac then decrypts with the same key.
-    if (key_->role == SyncKeyRole::kCreated && !explicit_passphrase &&
-        !encryption_requested_ && settings->GetPassphraseType().has_value() &&
+    if (key_->role == SyncKeyRole::kCreated && !encryption_requested_ &&
+        passphrase_type && !syncer::IsExplicitPassphrase(*passphrase_type) &&
         settings->IsCustomPassphraseAllowed()) {
       encryption_requested_ = true;
       settings->SetEncryptionPassphrase(passphrase);

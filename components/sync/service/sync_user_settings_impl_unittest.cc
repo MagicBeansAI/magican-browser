@@ -944,6 +944,10 @@ TEST_F(SyncUserSettingsImplTest, MagicanSyncPrefersOnlyWhatTheHubStores) {
   EXPECT_EQ(sync_user_settings->GetPreferredDataTypes(), expected);
 
   ON_CALL(sync_service_crypto_delegate_, GetPassphraseType)
+      .WillByDefault(Return(PassphraseType::kFrozenImplicitPassphrase));
+  EXPECT_EQ(sync_user_settings->GetPreferredDataTypes(), expected);
+
+  ON_CALL(sync_service_crypto_delegate_, GetPassphraseType)
       .WillByDefault(Return(PassphraseType::kCustomPassphrase));
   const DataTypeSet preferred = sync_user_settings->GetPreferredDataTypes();
   EXPECT_TRUE(preferred.Has(BOOKMARKS));
@@ -952,6 +956,8 @@ TEST_F(SyncUserSettingsImplTest, MagicanSyncPrefersOnlyWhatTheHubStores) {
   EXPECT_TRUE(preferred.Has(DEVICE_INFO));
   EXPECT_TRUE(preferred.Has(NIGORI));
   // "Settings" is PREFERENCES only; never-encrypted types stay off.
+  EXPECT_FALSE(preferred.Has(DICTIONARY));
+  EXPECT_FALSE(preferred.Has(SEARCH_ENGINES));
   EXPECT_FALSE(preferred.Has(PRIORITY_PREFERENCES));
   EXPECT_FALSE(preferred.Has(SUPERVISED_USER_SETTINGS));
   EXPECT_FALSE(preferred.Has(HISTORY));
