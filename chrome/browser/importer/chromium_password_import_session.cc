@@ -5,6 +5,7 @@
 #include "chrome/browser/importer/chromium_password_import_session.h"
 
 #include <algorithm>
+#include <functional>
 #include <map>
 #include <optional>
 #include <set>
@@ -207,11 +208,9 @@ void ChromiumPasswordImportSession::OnEncryptedLogins(
   logins_received_ = true;
   summary_.rows_read = logins.size();
 
-  // One row per (signon realm, username): the newest wins. Same-login rows
-  // with different passwords would otherwise both reach PasswordImporter.
-  std::map<std::pair<std::string, std::u16string>, size_t> newest_index;
-  std::vector<const ImportedEncryptedLogin*> kept;
-  kept.reserve(logins.size());
+  // Keep the candidates together until we know which copy of this login can
+  // be read. Only one password from each group can reach PasswordImporter.
+  std::map<std::pair<std::string, std::u16string>, size_t> group_index;
   for (const ImportedEncryptedLogin& login : logins) {
     if (login.blocked_by_user) {
       ++summary_.blocklisted_skipped;
@@ -224,23 +223,18 @@ void ChromiumPasswordImportSession::OnEncryptedLogins(
       ++summary_.unsupported_skipped;
       continue;
     }
-    auto [it, inserted] = newest_index.emplace(
-        std::make_pair(login.signon_realm, login.username), kept.size());
+    auto [it, inserted] = group_index.emplace(
+        std::make_pair(login.signon_realm, login.username),
+        pending_groups_.size());
     if (inserted) {
-      kept.push_back(&login);
-      continue;
+      pending_groups_.emplace_back();
+    } else {
+      ++summary_.duplicates_in_source;
     }
-    ++summary_.duplicates_in_source;
-    if (login.recency > kept[it->second]->recency) {
-      kept[it->second] = &login;
-    }
+    pending_groups_[it->second].push_back(login);
   }
 
-  pending_rows_.reserve(kept.size());
-  for (const ImportedEncryptedLogin* login : kept) {
-    pending_rows_.push_back(*login);
-  }
-  if (pending_rows_.empty()) {
+  if (pending_groups_.empty()) {
     // Nothing worth a keychain prompt.
     Finish(Outcome::kNothingToImport);
     return;
@@ -285,7 +279,7 @@ void ChromiumPasswordImportSession::Cancel() {
   cancelled_->data = true;
   // Drops replies still on their way (decryption, import results).
   weak_ptr_factory_.InvalidateWeakPtrs();
-  pending_rows_.clear();
+  pending_groups_.clear();
   awaiting_conflicts_ = false;
   // PasswordImporter keeps every decrypted row while conflicts wait: free it
   // now rather than when the owner gets round to destroying the session.
@@ -303,7 +297,7 @@ ChromiumPasswordImportSession::DecryptResult
 ChromiumPasswordImportSession::DecryptOnWorker(
     KeyReader key_reader,
     scoped_refptr<CancelFlag> cancelled,
-    std::vector<ImportedEncryptedLogin> rows) {
+    std::vector<LoginCandidates> groups) {
   DecryptResult result;
   // Cancelled before the task ran: no keychain prompt.
   if (cancelled->data) {
@@ -320,22 +314,27 @@ ChromiumPasswordImportSession::DecryptOnWorker(
     result.key_error = key.error();
     return result;
   }
-  result.passwords.reserve(rows.size());
-  for (const ImportedEncryptedLogin& row : rows) {
-    std::optional<std::string> password =
-        importer::DecryptChromiumPasswordV10(*key, row.encrypted_password);
-    if (!password) {
-      ++result.undecryptable;
-      continue;
+  result.passwords.reserve(groups.size());
+  for (LoginCandidates& group : groups) {
+    std::ranges::stable_sort(group, std::ranges::greater{},
+                             &ImportedEncryptedLogin::recency);
+    for (const ImportedEncryptedLogin& row : group) {
+      std::optional<std::string> password =
+          importer::DecryptChromiumPasswordV10(*key, row.encrypted_password);
+      if (!password) {
+        continue;
+      }
+      result.passwords.emplace_back(
+          GURL(row.origin_url), base::UTF16ToUTF8(row.username), *password,
+          /*note=*/std::string(), password_manager::CSVPassword::Status::kOK);
+      crypto::SecureZeroBuffer(base::as_writable_byte_span(*password));
+      break;
     }
-    result.passwords.emplace_back(
-        GURL(row.origin_url), base::UTF16ToUTF8(row.username), *password,
-        /*note=*/std::string(), password_manager::CSVPassword::Status::kOK);
-    crypto::SecureZeroBuffer(base::as_writable_byte_span(*password));
   }
-  // A wrong key fails nearly every row; a right one fails none, or a stray
-  // row from another key. Above a small threshold, trust nothing.
-  const size_t threshold = std::max(kMaxUndecryptableRows, rows.size() / 10);
+  // Count only logins with no usable copy. A wrong key fails almost every
+  // group, while a good key may fail a few groups with older credentials.
+  result.undecryptable = groups.size() - result.passwords.size();
+  const size_t threshold = std::max(kMaxUndecryptableRows, groups.size() / 10);
   if (result.passwords.empty() || result.undecryptable > threshold) {
     result.wrong_key = true;
     ZeroAndClear(result.passwords);
@@ -351,7 +350,7 @@ void ChromiumPasswordImportSession::OnPresenterReady() {
 }
 
 void ChromiumPasswordImportSession::MaybeStartDecrypt() {
-  if (!presenter_ready_ || pending_rows_.empty() || decrypt_started_ ||
+  if (!presenter_ready_ || pending_groups_.empty() || decrypt_started_ ||
       finished_) {
     return;
   }
@@ -364,17 +363,17 @@ void ChromiumPasswordImportSession::MaybeStartDecrypt() {
       blocked_realms.insert(facet.signon_realm);
     }
   }
-  std::vector<ImportedEncryptedLogin> rows;
-  rows.reserve(pending_rows_.size());
-  for (ImportedEncryptedLogin& row : pending_rows_) {
-    if (blocked_realms.contains(row.signon_realm)) {
+  std::vector<LoginCandidates> groups;
+  groups.reserve(pending_groups_.size());
+  for (LoginCandidates& group : pending_groups_) {
+    if (blocked_realms.contains(group.front().signon_realm)) {
       ++summary_.blocked_in_target;
       continue;
     }
-    rows.push_back(std::move(row));
+    groups.push_back(std::move(group));
   }
-  pending_rows_.clear();
-  if (rows.empty()) {
+  pending_groups_.clear();
+  if (groups.empty()) {
     Finish(Outcome::kNothingToImport);
     return;
   }
@@ -388,7 +387,7 @@ void ChromiumPasswordImportSession::MaybeStartDecrypt() {
       {base::MayBlock(), base::TaskPriority::USER_BLOCKING,
        base::TaskShutdownBehavior::SKIP_ON_SHUTDOWN},
       base::BindOnce(&ChromiumPasswordImportSession::DecryptOnWorker,
-                     std::move(key_reader_), cancelled_, std::move(rows)),
+                     std::move(key_reader_), cancelled_, std::move(groups)),
       base::BindOnce(&ChromiumPasswordImportSession::OnDecrypted,
                      weak_ptr_factory_.GetWeakPtr()));
 }
@@ -468,7 +467,7 @@ void ChromiumPasswordImportSession::Finish(Outcome outcome) {
     return;
   }
   finished_ = true;
-  pending_rows_.clear();
+  pending_groups_.clear();
   summary_.outcome = outcome;
   if (callback_) {
     callback_.Run(summary_);

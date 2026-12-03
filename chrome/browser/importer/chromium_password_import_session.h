@@ -218,6 +218,7 @@ class ChromiumPasswordImportSession {
  private:
   struct DecryptResult;
   using CancelFlag = base::RefCountedData<std::atomic<bool>>;
+  using LoginCandidates = std::vector<ImportedEncryptedLogin>;
 
   ChromiumPasswordImportSession(
       std::unique_ptr<password_manager::SavedPasswordsPresenter> presenter,
@@ -226,11 +227,12 @@ class ChromiumPasswordImportSession {
       const Profile* target,
       SummaryCallback callback);
 
-  // Worker thread: reads the key, decrypts `rows`, destroys the key.
+  // Worker thread: reads the key, decrypts one candidate per login and
+  // destroys the key.
   static DecryptResult DecryptOnWorker(
       KeyReader key_reader,
       scoped_refptr<CancelFlag> cancelled,
-      std::vector<ImportedEncryptedLogin> rows);
+      std::vector<LoginCandidates> groups);
 
   void OnPresenterReady();
   void MaybeStartDecrypt();
@@ -256,8 +258,8 @@ class ChromiumPasswordImportSession {
   bool decrypt_started_ = false;
   bool finished_ = false;
   bool awaiting_conflicts_ = false;
-  // Filtered, still-encrypted rows waiting for the presenter.
-  std::vector<ImportedEncryptedLogin> pending_rows_;
+  // Filtered, still-encrypted candidates per login, waiting for the presenter.
+  std::vector<LoginCandidates> pending_groups_;
   Summary summary_;
 
   SEQUENCE_CHECKER(sequence_checker_);

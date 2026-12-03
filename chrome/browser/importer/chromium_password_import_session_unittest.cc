@@ -363,6 +363,26 @@ TEST_F(ChromiumPasswordImportSessionTest, SameLoginTwiceKeepsNewest) {
   EXPECT_TRUE(saved[0].password_value == std::u16string(u"new"));
 }
 
+TEST_F(ChromiumPasswordImportSessionTest, UnreadableNewestLoginKeepsOlderCopy) {
+  CreateSession(KeyFromKeychainPassword());
+  ImportedEncryptedLogin older = Login("https://a.example/", u"alice", "old");
+  older.recency = 100;
+  ImportedEncryptedLogin newer = Login("https://a.example/", u"alice", "new");
+  newer.recency = 200;
+  newer.encrypted_password.front() = 'x';
+  session_->OnEncryptedLogins(
+      {older, newer, Login("https://b.example/", u"bob", "other")});
+  Summary summary = summaries_.Take();
+  EXPECT_EQ(Outcome::kImported, summary.outcome);
+  EXPECT_EQ(1u, summary.duplicates_in_source);
+  EXPECT_EQ(0u, summary.undecryptable);
+  EXPECT_EQ(2u, summary.imported);
+  EXPECT_EQ(1, key_reads_);
+  std::vector<PasswordForm> saved = SavedFor("https://a.example/");
+  ASSERT_EQ(1u, saved.size());
+  EXPECT_TRUE(saved[0].password_value == std::u16string(u"old"));
+}
+
 TEST_F(ChromiumPasswordImportSessionTest, TargetNeverSaveListIsHonoured) {
   BlockSiteInTarget("https://never.example/");
   CreateSession(KeyFromKeychainPassword());
