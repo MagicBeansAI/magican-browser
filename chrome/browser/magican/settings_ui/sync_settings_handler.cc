@@ -377,6 +377,8 @@ void ScanOthers(base::WeakPtr<Profile> self,
   // destroyed without running and this holder can still answer.
   struct ScanDone : public base::RefCounted<ScanDone> {
     base::OnceCallback<void(Scan)> done;
+
+   private:
     friend class base::RefCounted<ScanDone>;
     ~ScanDone() = default;
   };
