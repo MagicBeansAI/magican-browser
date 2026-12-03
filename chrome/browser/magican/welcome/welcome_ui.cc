@@ -14,6 +14,7 @@
 #include "base/functional/bind.h"
 #include "base/memory/ref_counted_memory.h"
 #include "base/values.h"
+#include "chrome/browser/magican/theme/magican_theme_document.h"
 #include "chrome/browser/magican/welcome/welcome_constants.h"
 #include "chrome/browser/magican/welcome/welcome_resources.h"
 #include "chrome/browser/magican/welcome/welcome_window.h"
@@ -121,6 +122,14 @@ bool IsPlan(const base::Value* value) {
 }
 
 bool IsValidRequest(std::string_view operation, const base::DictValue& args) {
+  if (operation == "getAppearance") {
+    return args.empty();
+  }
+  if (operation == "setAppearance") {
+    const auto* family = args.FindString("autoFamily");
+    return args.size() == 2 && IsShortString(args.Find("theme"), 64) &&
+           family && family->size() <= 64;
+  }
   if (operation == "getSnapshot") {
     return args.empty();
   }
@@ -203,6 +212,32 @@ class WelcomeMessageHandler : public content::WebUIMessageHandler {
     }
 
     const std::string& operation = values[1].GetString();
+    auto* profile = Profile::FromBrowserContext(contents->GetBrowserContext());
+    if (operation == "getAppearance") {
+      const auto preference = theme::ReadAppearance(*profile);
+      ResolveJavascriptCallback(
+          values[0],
+          base::DictValue()
+              .Set("ok", true)
+              .Set("value", base::DictValue()
+                                .Set("theme", preference.theme)
+                                .Set("autoFamily", preference.auto_family)));
+      return;
+    }
+    if (operation == "setAppearance") {
+      const auto& args = values[2].GetDict();
+      if (!frame->ConsumeTransientUserActivation() ||
+          !theme::SaveAppearance(*profile, *args.FindString("theme"),
+                                 *args.FindString("autoFamily"))) {
+        ReplyError(values[0], "appearance_unavailable",
+                   "Could not save browser appearance.");
+        return;
+      }
+      ResolveJavascriptCallback(
+          values[0],
+          base::DictValue().Set("ok", true).Set("value", base::Value()));
+      return;
+    }
     // No setup, sign-in, model or permission changes are performed in this
     // slice. Activation is required for native prompts before adding them.
     if ((operation == "previewVoice" || operation == "requestPermission" ||

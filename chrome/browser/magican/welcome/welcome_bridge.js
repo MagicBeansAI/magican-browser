@@ -63,6 +63,9 @@ const setup = Object.freeze({
 Object.defineProperty(window, 'magicanWelcome', {
   value: Object.freeze({
     setup,
+    getAppearance: () => invoke('getAppearance'),
+    setAppearance: (theme, autoFamily) =>
+        invoke('setAppearance', {theme, autoFamily}),
     getSystemChecks: async () => (await setup.getSnapshot()).host,
     beginSignIn: request => setup.continueStep({...request, step_id: 'account'}),
     previewVoice: request => invoke('previewVoice', request),

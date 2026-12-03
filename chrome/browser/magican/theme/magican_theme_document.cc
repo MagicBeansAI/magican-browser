@@ -11,6 +11,7 @@
 #include "base/feature_list.h"
 #include "base/memory/self_deleting.h"
 #include "base/time/time.h"
+#include "base/values.h"
 #include "chrome/browser/magican/theme/magican_frame_palette.h"
 #include "chrome/browser/profiles/profile.h"
 #include "chrome/browser/themes/theme_service.h"
@@ -19,6 +20,7 @@
 #include "chrome/common/magican_features.h"
 #include "chrome/common/magican_theme.mojom.h"
 #include "chrome/common/magican_ui_origin.h"
+#include "components/prefs/pref_service.h"
 #include "content/public/browser/document_service.h"
 #include "content/public/browser/render_frame_host.h"
 #include "content/public/browser/web_contents.h"
@@ -108,8 +110,8 @@ class ThemeDocument final
     if (!IsAdmittedThemeDocument(render_frame_host()) || !limiter_.Allow()) {
       return;
     }
-    Profile* profile = Profile::FromBrowserContext(
-        render_frame_host().GetBrowserContext());
+    Profile* profile =
+        Profile::FromBrowserContext(render_frame_host().GetBrowserContext());
     ThemeService* service =
         profile ? ThemeServiceFactory::GetForProfile(profile) : nullptr;
     if (!service) {
@@ -118,10 +120,61 @@ class ThemeDocument final
     service->SetMagicanTheme(theme_id);
   }
 
+  void GetPreference(GetPreferenceCallback reply) override {
+    Appearance preference;
+    if (IsAdmittedThemeDocument(render_frame_host()) && limiter_.Allow()) {
+      auto* profile =
+          Profile::FromBrowserContext(render_frame_host().GetBrowserContext());
+      preference = ReadAppearance(*profile);
+    }
+    std::move(reply).Run(preference.theme, preference.auto_family);
+  }
+
+  void SetPreference(const std::string& theme_id,
+                     const std::string& auto_family) override {
+    if (!IsAdmittedThemeDocument(render_frame_host()) || !limiter_.Allow()) {
+      return;
+    }
+    auto* profile =
+        Profile::FromBrowserContext(render_frame_host().GetBrowserContext());
+    SaveAppearance(*profile, theme_id, auto_family);
+  }
+
   ThemeCallLimiter limiter_;
 };
 
 }  // namespace
+
+Appearance ReadAppearance(Profile& profile) {
+  const auto& value = profile.GetPrefs()->GetDict(kAppearancePref);
+  const std::string* theme = value.FindString("theme");
+  const std::string* auto_family = value.FindString("autoFamily");
+  return {theme ? *theme : std::string(),
+          auto_family ? *auto_family : std::string()};
+}
+
+bool SaveAppearance(Profile& profile,
+                    std::string_view theme_id,
+                    std::string_view auto_family) {
+  if (theme_id.size() > kMaxThemeIdLength ||
+      auto_family.size() > kMaxThemeIdLength) {
+    return false;
+  }
+  if (!auto_family.empty()) {
+    const auto* family = FindFramePalette(auto_family);
+    if (!family || family->mode != FrameMode::kLight) {
+      return false;
+    }
+  }
+  auto* service = ThemeServiceFactory::GetForProfile(&profile);
+  if (!service || !service->SetMagicanTheme(theme_id)) {
+    return false;
+  }
+  profile.GetPrefs()->SetDict(
+      kAppearancePref,
+      base::DictValue().Set("theme", theme_id).Set("autoFamily", auto_family));
+  return true;
+}
 
 void BindTheme(content::RenderFrameHost* frame,
                mojo::PendingReceiver<chrome::mojom::MagicanTheme> receiver) {

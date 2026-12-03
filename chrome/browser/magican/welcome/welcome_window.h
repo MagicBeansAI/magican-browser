@@ -21,6 +21,8 @@ namespace magican::welcome {
 // A profile owns at most one Welcome window. Settings may reopen it after the
 // native first-run sentinel stops automatic display.
 void ShowWelcomeWindow(Profile& profile);
+// Focus an existing packaged window without opening or restarting Welcome.
+void FocusWelcomeWindow(Profile& profile);
 bool ShouldShowWelcomeOnStartup(Profile& profile,
                                 const base::CommandLine& command_line,
                                 bool is_first_run);
