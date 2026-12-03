@@ -45,6 +45,11 @@ DevToolsAgentHostClient::GetNavigationInitiatorOrigin() {
   return std::nullopt;
 }
 
+DevToolsAgentHostClient::AttachmentSource
+DevToolsAgentHostClient::GetAttachmentSource() {
+  return AttachmentSource::kUnspecified;
+}
+
 std::string DevToolsAgentHostClient::GetTypeForMetrics() {
   return "Other";
 }

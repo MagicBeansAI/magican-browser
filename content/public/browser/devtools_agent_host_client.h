@@ -93,9 +93,7 @@ class CONTENT_EXPORT DevToolsAgentHostClient {
     kDevToolsWindow,
     kEmbedderAutomation,
   };
-  virtual AttachmentSource GetAttachmentSource() {
-    return AttachmentSource::kUnspecified;
-  }
+  virtual AttachmentSource GetAttachmentSource();
 
   // Returns transport type and peer endpoint metadata for remote debugging
   // clients.
