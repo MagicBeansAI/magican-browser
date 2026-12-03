@@ -425,7 +425,15 @@ void MagicanShellController::OpenAndroidObservationApprovalIfCurrent(
       !magican::android_observation::RequestApproval(trust_mode)) {
     return;
   }
-  OpenInTab(GURL(magican::android_observation::kAndroidObservationUrl));
+  // One approval tab: a repeated request focuses it rather than stacking
+  // tabs, as Desktop focused its one Settings window.
+  NavigateParams params(
+      profile_.get(),
+      GURL(magican::android_observation::kAndroidObservationUrl),
+      ui::PAGE_TRANSITION_AUTO_TOPLEVEL);
+  params.disposition = WindowOpenDisposition::kSingletonTab;
+  params.window_action = NavigateParams::WindowAction::kShowWindow;
+  ::Navigate(&params);
 }
 
 void MagicanShellController::Stop() {
