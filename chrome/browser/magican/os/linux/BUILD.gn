@@ -60,35 +60,49 @@ if (is_linux) {
         "permission_status_linux.h",
         "private_bus_linux.cc",
         "private_bus_linux.h",
+
+        # The Wayland restore token from the screen-recording consent (L8).
+        "screencast_token_linux.cc",
+        "screencast_token_linux.h",
       ]
       public_deps += [ "//dbus" ]
+      deps += [ "//chrome/common:constants" ]
     }
   }
 
-  # In-process screen capture through webrtc (L7), kept out of :linux so the
-  # credential socket does not link the capturers.
-  source_set("capture") {
-    visibility = [
-      ":unit_tests",
-      "//chrome/browser/magican/host:*",
-      "//chrome/browser/magican/os:permission_request",
-    ]
-    sources = [
-      "capture_linux.cc",
-      "capture_linux.h",
-    ]
-    public_deps = [ "//chrome/browser/magican/os" ]
-    deps = [
-      ":linux",
-      "//base",
-      "//content/public/browser",
-      "//third_party/webrtc_overrides:webrtc_component",
-      "//ui/gfx/codec",
-      "//ui/gfx/geometry",
-    ]
-    if (rtc_use_pipewire) {
-      configs +=
-          [ "//third_party/webrtc/modules/desktop_capture:pipewire_config" ]
+  if (use_dbus) {
+    # In-process screen capture through webrtc (L7), and on Wayland through
+    # PipeWire or the Screenshot portal (L8). Kept out of :linux so the
+    # credential socket does not link the capturers.
+    source_set("capture") {
+      visibility = [
+        ":unit_tests",
+        "//chrome/browser/magican/host:*",
+        "//chrome/browser/magican/os:permission_request",
+      ]
+      sources = [
+        "capture_linux.cc",
+        "capture_linux.h",
+        "screenshot_portal_linux.cc",
+        "screenshot_portal_linux.h",
+      ]
+      public_deps = [ "//chrome/browser/magican/os" ]
+      deps = [
+        ":linux",
+        "//base",
+        "//content/public/browser",
+        "//dbus",
+        "//net",
+        "//skia",
+        "//third_party/webrtc_overrides:webrtc_component",
+        "//ui/gfx/codec",
+        "//ui/gfx/geometry",
+        "//url",
+      ]
+      if (rtc_use_pipewire) {
+        configs +=
+            [ "//third_party/webrtc/modules/desktop_capture:pipewire_config" ]
+      }
     }
   }
 
@@ -107,9 +121,12 @@ if (is_linux) {
     if (use_dbus) {
       sources += [
         "accessibility_control_linux_unittest.cc",
+        "screencast_token_linux_unittest.cc",
+        "screenshot_portal_linux_unittest.cc",
         "secret_service_linux_unittest.cc",
       ]
       deps += [
+        ":capture",
         "//base/test:test_support",
         "//chrome/browser/magican/os:credential_store_mutation",
         "//dbus",

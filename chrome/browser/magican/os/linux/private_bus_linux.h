@@ -90,6 +90,10 @@ class PrivateSessionBus {
                       std::unique_ptr<dbus::MethodCall> call,
                       base::TimeDelta timeout);
 
+  // This connection's unique bus name (":1.42"), or empty when it is gone.
+  // Portal request paths are derived from it (P7-linux L8).
+  std::string ConnectionName();
+
   // Delivers `interface_name`.`signal_name` signals that `sender` (a unique
   // bus name) emits at `path` to `callback` until StopWatchingSignal or
   // destruction. One watch at a time. False when the match rule could not

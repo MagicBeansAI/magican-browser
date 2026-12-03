@@ -22,6 +22,7 @@
 #include "chrome/browser/magican/os/linux/accessibility_control_linux.h"
 #include "chrome/browser/magican/os/linux/input_linux.h"
 #include "chrome/browser/magican/os/linux/permission_rules_linux.h"
+#include "chrome/browser/magican/os/linux/screencast_token_linux.h"
 #include "chrome/browser/magican/os/linux/session_linux.h"
 #include "chrome/browser/magican/os/linux/x11_session_linux.h"
 
@@ -65,7 +66,8 @@ PermissionGrant ScreenRecordingGrant() {
   const DisplaySession session = CurrentDisplaySession();
   return ScreenRecordingGrantFor(
       session, session == DisplaySession::kX11 && X11DisplayOpens(),
-      /*restore_token_held=*/false);
+      session == DisplaySession::kWayland &&
+          LoadScreenCastRestoreToken().has_value());
 }
 
 class LinuxPermissionStatusImpl final : public PermissionStatus {
