@@ -59,19 +59,41 @@ std::optional<Mapping> ParseTarget(const base::DictValue& target,
     case TargetKind::kSkip:
       return mapping;
     case TargetKind::kCurrent:
+    case TargetKind::kExisting: {
+      const std::string* id = *kind == TargetKind::kExisting
+                                  ? target.FindString("profile_id")
+                                  : nullptr;
+      if (*kind == TargetKind::kExisting && !id) {
+        return std::nullopt;
+      }
       for (const TargetInfo& candidate : targets) {
-        if (candidate.current) {
+        if (id ? candidate.id == *id : candidate.current) {
           mapping.target = &candidate;
+          break;
         }
       }
       if (!mapping.target) {
         return std::nullopt;
       }
+      // "Existing" naming the page's own profile is the current profile.
+      if (mapping.target->current) {
+        mapping.kind = TargetKind::kCurrent;
+      }
       return mapping;
-    case TargetKind::kExisting:
-    case TargetKind::kNew:
-      // Other and new profiles as targets: slice 11.
-      return std::nullopt;
+    }
+    case TargetKind::kNew: {
+      const std::string* name = target.FindString("name");
+      if (!name) {
+        return std::nullopt;
+      }
+      std::u16string trimmed;
+      base::TrimWhitespace(base::UTF8ToUTF16(*name), base::TRIM_ALL, &trimmed);
+      if (trimmed.empty() || trimmed.size() > kMaxNewProfileNameLength) {
+        return std::nullopt;
+      }
+      mapping.new_name = base::UTF16ToUTF8(trimmed);
+      return mapping;
+    }
   }
   return std::nullopt;
 }

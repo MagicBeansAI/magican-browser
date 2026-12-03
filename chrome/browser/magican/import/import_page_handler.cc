@@ -362,20 +362,22 @@ std::vector<TargetInfo> ImportPageHandler::ListTargets() const {
   ProfileManager* manager =
       g_browser_process ? g_browser_process->profile_manager() : nullptr;
   bool has_current = false;
-  // Only the page's own profile until other and new targets land (slice 11).
-  ProfileAttributesEntry* entry =
-      manager
-          ? manager->GetProfileAttributesStorage().GetProfileAttributesWithPath(
-                current_path)
-          : nullptr;
-  if (entry) {
-    has_current = true;
-    TargetInfo current;
-    current.id = current_path.BaseName().AsUTF8Unsafe();
-    current.name = base::UTF16ToUTF8(entry->GetName());
-    current.path = current_path;
-    current.current = true;
-    targets.push_back(std::move(current));
+  if (manager) {
+    for (ProfileAttributesEntry* entry :
+         manager->GetProfileAttributesStorage()
+             .GetAllProfilesAttributesSortedForDisplay()) {
+      const bool current = entry->GetPath() == current_path;
+      // Hidden, locked and throwaway profiles are not import targets.
+      if (!current && (entry->IsOmitted() || entry->IsSigninRequired() ||
+                       entry->IsEphemeral())) {
+        continue;
+      }
+      has_current |= current;
+      targets.push_back({.id = entry->GetPath().BaseName().AsUTF8Unsafe(),
+                         .name = base::UTF16ToUTF8(entry->GetName()),
+                         .path = entry->GetPath(),
+                         .current = current});
+    }
   }
   if (!has_current) {
     TargetInfo current;

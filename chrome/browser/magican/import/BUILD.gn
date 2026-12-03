@@ -74,6 +74,7 @@ source_set("import") {
 source_set("unit_tests") {
   testonly = true
   sources = [
+    "import_plan_unittest.cc",
     "import_types_unittest.cc",
   ]
   deps = [

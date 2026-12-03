@@ -9,14 +9,18 @@
 #include "base/check.h"
 #include "base/functional/bind.h"
 #include "base/no_destructor.h"
+#include "base/strings/utf_string_conversions.h"
 #include "base/task/sequenced_task_runner.h"
 #include "base/uuid.h"
+#include "chrome/browser/browser_process.h"
 #include "chrome/browser/importer/chromium_safe_storage_key_cache.h"
 #include "chrome/browser/importer/external_process_importer_host.h"
 #include "chrome/browser/importer/profile_writer.h"
 #include "chrome/browser/profiles/keep_alive/profile_keep_alive_types.h"
 #include "chrome/browser/profiles/keep_alive/scoped_profile_keep_alive.h"
 #include "chrome/browser/profiles/profile.h"
+#include "chrome/browser/profiles/profile_avatar_icon_util.h"
+#include "chrome/browser/profiles/profile_manager.h"
 
 namespace magican::browser_import {
 
@@ -168,14 +172,41 @@ void ImportRun::ResolveTarget(size_t index) {
     return;
   }
   Target& target = targets_[index];
+  ProfileManager* manager =
+      g_browser_process ? g_browser_process->profile_manager() : nullptr;
   switch (target.kind) {
     case TargetKind::kCurrent:
       OnTargetProfile(index, page_profile_.get());
       return;
     case TargetKind::kExisting:
+      if (!manager) {
+        OnTargetProfile(index, nullptr);
+        return;
+      }
+      if (Profile* loaded = manager->GetProfileByPath(target.path)) {
+        OnTargetProfile(index, loaded);
+        return;
+      }
+      if (!manager->LoadProfileByPath(
+              target.path, /*incognito=*/false,
+              base::BindOnce(&ImportRun::OnTargetProfile,
+                             weak_factory_.GetWeakPtr(), index))) {
+        OnTargetProfile(index, nullptr);
+      }
+      return;
     case TargetKind::kNew:
-      // Other and new profiles as targets: slice 11.
-      break;
+      if (!manager) {
+        OnTargetProfile(index, nullptr);
+        return;
+      }
+      // Never signed in, never syncing: a plain local profile (design
+      // section 3).
+      ProfileManager::CreateMultiProfileAsync(
+          base::UTF8ToUTF16(target.new_name),
+          profiles::GetPlaceholderAvatarIndex(), /*is_hidden=*/false,
+          base::BindOnce(&ImportRun::OnTargetProfile,
+                         weak_factory_.GetWeakPtr(), index));
+      return;
     case TargetKind::kSkip:
       break;
   }
@@ -198,7 +229,9 @@ void ImportRun::OnTargetProfile(size_t index, Profile* profile) {
     }
   } else {
     target.failed = true;
-    FailRunsOfTarget(index, ItemError::kInternal);
+    FailRunsOfTarget(index, target.kind == TargetKind::kNew
+                                ? ItemError::kProfileCreateFailed
+                                : ItemError::kInternal);
   }
   // Next target in a new task: profile loads may answer synchronously.
   PostToSelf(base::BindOnce(&ImportRun::ResolveTarget,
