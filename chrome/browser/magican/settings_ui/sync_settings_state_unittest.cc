@@ -4,6 +4,7 @@
 
 #include "chrome/browser/magican/settings_ui/sync_settings_state.h"
 
+#include "base/files/file_path.h"
 #include "chrome/common/pref_names.h"
 #include "components/prefs/testing_pref_service.h"
 #include "content/public/test/browser_task_environment.h"
@@ -11,6 +12,22 @@
 
 namespace magican::settings_ui {
 namespace {
+
+TEST(SyncSettingsStateTest, RelaunchNoticeSurvivesReopeningOriginatingProfile) {
+  content::BrowserTaskEnvironment task_environment;
+  const base::FilePath other_profile(FILE_PATH_LITERAL("Profile 2"));
+  {
+    const base::FilePath requester(FILE_PATH_LITERAL("Profile 1"));
+    EXPECT_FALSE(HasNewProfileRelaunch(requester));
+    RecordNewProfileRelaunch(requester);
+  }
+
+  const base::FilePath reopened(FILE_PATH_LITERAL("Profile 1"));
+  EXPECT_TRUE(HasNewProfileRelaunch(reopened));
+  EXPECT_FALSE(HasNewProfileRelaunch(other_profile));
+  DismissNewProfileRelaunch(reopened);
+  EXPECT_FALSE(HasNewProfileRelaunch(reopened));
+}
 
 TEST(SyncSettingsStateTest, CreationReadsPolicyAgainAfterProfileScan) {
   TestingPrefServiceSimple local_state;

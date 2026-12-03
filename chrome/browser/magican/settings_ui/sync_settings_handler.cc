@@ -662,6 +662,7 @@ void UseProfile(Profile& profile, base::DictValue args, SettingsReply reply) {
 }
 
 void CreateBrowserProfile(base::WeakPtr<Profile> requester,
+                          base::FilePath requester_path,
                           magican::sync::SyncRoute route,
                           std::string id,
                           std::u16string name,
@@ -690,13 +691,14 @@ void CreateBrowserProfile(base::WeakPtr<Profile> requester,
   settings.sync_profile_id = std::move(id);
   settings.route = route;
   EnableSync(*created->GetPrefs(), settings);
+  RecordNewProfileRelaunch(requester_path);
   if (requester) {
     requester->RemoveUserData(kCreatingProfileKey);
   }
   std::move(reply).Run(
-      Ok().Set("pending_relaunch", true)
-          .Set("message",
-               "Relaunch Magican to start sync in the new browser profile."));
+      Ok()
+          .Set("pending_relaunch", true)
+          .Set("new_profile_relaunch_pending", true));
 }
 
 struct CreatingFlag : public base::SupportsUserData::Data {};
@@ -735,10 +737,12 @@ void NewAfterJoin(base::WeakPtr<Profile> requester,
     std::move(reply).Run(Fail(kAlreadyMapped));
     return;
   }
+  const base::FilePath requester_path = requester->GetPath();
   ProfileManager::CreateMultiProfileAsync(
       name, /*icon_index=*/0, /*is_hidden=*/false,
-      base::BindOnce(&CreateBrowserProfile, std::move(requester), route,
-                     std::move(id), name, std::move(reply), std::move(hold)));
+      base::BindOnce(&CreateBrowserProfile, std::move(requester), requester_path,
+                     route, std::move(id), name, std::move(reply),
+                     std::move(hold)));
 }
 
 void NewAfterScan(scoped_refptr<SyncIdHold> hold,
@@ -1117,6 +1121,8 @@ void FinishState(base::WeakPtr<Profile> profile,
       Ok()
           .Set("on", on)
           .Set("pending_relaunch", RelaunchPending(*profile))
+          .Set("new_profile_relaunch_pending",
+               HasNewProfileRelaunch(profile->GetPath()))
           .Set("profile_id", saved ? saved->sync_profile_id : std::string())
           .Set("route", saved ? std::string(RouteName(saved->route))
                               : std::string())
@@ -1203,6 +1209,9 @@ void HandleSyncSettingsCommand(content::RenderFrameHost& frame,
     ShowCode(*profile, std::move(reply));
   } else if (command == "syncSetTypes") {
     SetTypes(*profile, args, std::move(reply));
+  } else if (command == "syncDismissNewProfileRelaunch") {
+    DismissNewProfileRelaunch(profile->GetPath());
+    std::move(reply).Run(Ok());
   } else if (command == "syncRelaunch") {
     std::move(reply).Run(Ok());
     chrome::AttemptRestart();

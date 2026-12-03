@@ -13,9 +13,19 @@
 
 class PrefService;
 
+namespace base {
+class FilePath;
+}  // namespace base
+
 namespace magican::settings_ui {
 
 bool CanCreateSyncBrowserProfile(const PrefService* local_state);
+
+// The browser keeps the notice by originating profile for the current run,
+// including while that profile has no open windows.
+void RecordNewProfileRelaunch(const base::FilePath& profile_path);
+bool HasNewProfileRelaunch(const base::FilePath& profile_path);
+void DismissNewProfileRelaunch(const base::FilePath& profile_path);
 
 // Allow one in-flight join per hub ID on the UI thread. The last operation
 // reference releases the ID, including when its callback is cancelled.

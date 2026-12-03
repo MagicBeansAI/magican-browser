@@ -165,23 +165,19 @@ const syncStatus = document.querySelector('#sync-status');
 const syncPending = document.querySelector('#sync-pending');
 const syncRelaunch = document.querySelector('#sync-relaunch');
 const syncRelaunchDismiss = document.querySelector('#sync-relaunch-dismiss');
-// A new browser profile's relaunch belongs to that profile. Refreshing this
-// page reads the current profile, which often has nothing pending, and would
-// hide the handoff. Keep it until relaunch or dismissal.
-let handoffRelaunch = false;
-let handoffMessage = '';
+let newProfileRelaunchPending = false;
+// Ignore handoff snapshots from requests started before a successful create
+// or dismissal in this document.
+let relaunchChange = 0;
 
-function applyHandoff(serverPending) {
-  syncRelaunchDismiss.hidden = true;
-  if (!handoffRelaunch || serverPending) {
-    return;
-  }
-  syncPending.hidden = false;
-  syncRelaunch.hidden = false;
-  syncRelaunchDismiss.hidden = false;
-  if (handoffMessage) {
-    syncStatus.textContent = handoffMessage;
-  }
+function paintRelaunch(currentProfilePending) {
+  const pending = currentProfilePending || newProfileRelaunchPending;
+  syncPending.hidden = !pending;
+  syncRelaunch.hidden = !pending;
+  syncRelaunchDismiss.hidden = currentProfilePending || !newProfileRelaunchPending;
+  syncPending.textContent = currentProfilePending
+      ? 'Relaunch Magican to apply this change.'
+      : 'Relaunch Magican to start sync in the new browser profile.';
 }
 const syncRouteNote = document.querySelector('#sync-route-note');
 const syncRouteLocal = document.querySelector('#sync-route-local');
@@ -306,6 +302,7 @@ async function refreshSyncProfiles() {
 }
 
 async function refreshSync() {
+  const relaunchChangeAtRequest = relaunchChange;
   let reply;
   try {
     reply = await magicanHost.syncGetState();
@@ -328,8 +325,10 @@ async function refreshSync() {
                    'Sync is starting.')
                 : 'Sync is off for this profile.');
   syncStatus.textContent = statusLabel;
-  syncPending.hidden = !reply.pending_relaunch;
-  syncRelaunch.hidden = !reply.pending_relaunch;
+  if (relaunchChangeAtRequest === relaunchChange) {
+    newProfileRelaunchPending = reply.new_profile_relaunch_pending === true;
+  }
+  paintRelaunch(reply.pending_relaunch);
   syncRouteLocal.checked = reply.route === 'local';
   syncRoutePipe.checked = reply.route === 'pipe';
   syncRouteLocal.disabled = reply.on || !reply.local_available;
@@ -375,7 +374,6 @@ async function refreshSync() {
     syncDevicesNote.textContent = reply.devices_note || '';
   }
   syncPainting = false;
-  applyHandoff(reply.pending_relaunch);
   if (!reply.on) {
     await refreshSyncProfiles();
   }
@@ -459,10 +457,10 @@ syncNewBrowser.addEventListener('submit', async event => {
     syncBrowserName.value = '';
     syncNewBrowser.hidden = true;
     newBrowserProfileId = '';
-    if (reply.pending_relaunch) {
-      handoffRelaunch = true;
-      handoffMessage = reply.message ||
-          'Relaunch Magican to start sync in the new browser profile.';
+    if (reply.new_profile_relaunch_pending) {
+      ++relaunchChange;
+      newProfileRelaunchPending = true;
+      paintRelaunch(syncState?.pending_relaunch);
     }
   } catch (error) {
     showSyncError(error.message);
@@ -588,10 +586,26 @@ syncJoinCode.addEventListener('click', async () => {
   }
 });
 
-syncRelaunchDismiss.addEventListener('click', () => {
-  handoffRelaunch = false;
-  handoffMessage = '';
-  void refreshSync();
+syncRelaunchDismiss.addEventListener('click', async () => {
+  if (syncBusy) {
+    return;
+  }
+  syncBusy = true;
+  syncRelaunchDismiss.disabled = true;
+  try {
+    const reply = await magicanHost.syncDismissNewProfileRelaunch();
+    if (!reply.ok) {
+      throw new Error(reply.error);
+    }
+    ++relaunchChange;
+    newProfileRelaunchPending = false;
+    paintRelaunch(syncState?.pending_relaunch);
+  } catch (error) {
+    showSyncError(error.message);
+  } finally {
+    syncRelaunchDismiss.disabled = false;
+    syncBusy = false;
+  }
 });
 
 syncRelaunch.addEventListener('click', async () => {

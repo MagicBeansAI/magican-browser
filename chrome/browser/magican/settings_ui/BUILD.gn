@@ -102,6 +102,7 @@ source_set("unit_tests") {
   sources = [ "sync_settings_state_unittest.cc" ]
   deps = [
     ":settings_ui",
+    "//base",
     "//chrome/common:constants",
     "//components/prefs:test_support",
     "//content/test:test_support",

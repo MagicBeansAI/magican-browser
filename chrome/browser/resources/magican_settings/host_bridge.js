@@ -57,6 +57,7 @@ export const magicanHost = Object.freeze({
   syncJoinCode: code => invoke('syncJoinCode', {code}),
   syncShowCode: () => invoke('syncShowCode'),
   syncSetTypes: types => invoke('syncSetTypes', types),
+  syncDismissNewProfileRelaunch: () => invoke('syncDismissNewProfileRelaunch'),
   syncRelaunch: () => invoke('syncRelaunch'),
   openSharedSettings: section => openSettings('openSharedSettings', section),
   openThisMacSettings: section => openSettings('openThisMacSettings', section),

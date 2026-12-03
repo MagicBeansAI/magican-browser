@@ -6,12 +6,35 @@
 
 #include <utility>
 
+#include "base/files/file_path.h"
 #include "base/no_destructor.h"
 #include "chrome/common/pref_names.h"
 #include "components/prefs/pref_service.h"
 #include "content/public/browser/browser_thread.h"
 
 namespace magican::settings_ui {
+
+namespace {
+
+std::set<base::FilePath>& PendingRelaunchProfiles() {
+  DCHECK_CURRENTLY_ON(content::BrowserThread::UI);
+  static base::NoDestructor<std::set<base::FilePath>> paths;
+  return *paths;
+}
+
+}  // namespace
+
+void RecordNewProfileRelaunch(const base::FilePath& profile_path) {
+  PendingRelaunchProfiles().insert(profile_path);
+}
+
+bool HasNewProfileRelaunch(const base::FilePath& profile_path) {
+  return PendingRelaunchProfiles().contains(profile_path);
+}
+
+void DismissNewProfileRelaunch(const base::FilePath& profile_path) {
+  PendingRelaunchProfiles().erase(profile_path);
+}
 
 bool CanCreateSyncBrowserProfile(const PrefService* local_state) {
   // Read on each checkpoint. Enterprise policy can change across an async
