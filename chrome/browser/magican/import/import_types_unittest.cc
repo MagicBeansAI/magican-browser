@@ -118,5 +118,14 @@ TEST(MagicanImportTypesTest, OtherPasswordOutcomes) {
   EXPECT_TRUE(row.IsTerminal());
 }
 
+TEST(MagicanImportTypesTest, ImporterErrorsKeepTheirCause) {
+  EXPECT_EQ(ItemErrorFromImporter(importer::ImportItemError::kSourceUnreadable),
+            ItemError::kSourceUnreadable);
+  EXPECT_EQ(ItemErrorFromImporter(importer::ImportItemError::kSourceTooLarge),
+            ItemError::kSourceTooLarge);
+  EXPECT_EQ(ItemErrorFromImporter(importer::ImportItemError::kSourceMalformed),
+            ItemError::kSourceMalformed);
+}
+
 }  // namespace
 }  // namespace magican::browser_import

@@ -285,6 +285,9 @@ void ImportRun::StartRun(size_t index) {
           *password_consent_, profile, planned.source, key_cache_,
           base::BindRepeating(&ImportRun::OnPasswordSummary,
                               weak_factory_.GetWeakPtr(), index));
+      run.session->set_keychain_check_started_callback(
+          base::BindOnce(&ImportRun::OnKeychainCheckStarted,
+                         weak_factory_.GetWeakPtr(), index));
     } else {
       // "Skip passwords": no session, no keychain, the login databases are
       // not even copied.
@@ -415,6 +418,14 @@ void ImportRun::ImportEnded() {
 }
 
 // Passwords -------------------------------------------------------------------
+
+void ImportRun::OnKeychainCheckStarted(size_t run) {
+  std::optional<size_t> row = RowIndexFor(run, user_data_importer::PASSWORDS);
+  if (row && !rows_[*row].IsTerminal()) {
+    SetRow(*row, RowState::kWaitingForMacos, std::nullopt);
+    SendProgress(*row);
+  }
+}
 
 void ImportRun::OnPasswordSummary(
     size_t run_index,
@@ -702,6 +713,13 @@ base::DictValue ImportRun::SummaryValue() const {
                                .Set("conflicts", std::move(conflicts)));
   }
 
+  // Slice 12: a copy that failed (usually because the source browser is
+  // running and writing the file) can succeed after quitting it.
+  bool quit_and_retry = false;
+  for (const ProgressRow& row : rows_) {
+    quit_and_retry |= row.error == ItemError::kSourceUnreadable;
+  }
+
   base::DictValue summary;
   summary.Set("import_id", import_id_);
   summary.Set("outcome", outcome_cancelled_ ? "cancelled"
@@ -714,6 +732,7 @@ base::DictValue ImportRun::SummaryValue() const {
   }
   summary.Set("rows", RowsValue());
   summary.Set("password_conflicts", std::move(conflict_groups));
+  summary.Set("quit_source_and_retry", quit_and_retry);
   summary.Set("next",
               base::DictValue()
                   .Set("offer_default_browser", plan_.offer_default_browser)

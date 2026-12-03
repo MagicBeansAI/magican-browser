@@ -196,6 +196,14 @@ base::Value TimeToValue(base::Time time) {
 }
 
 ItemError ItemErrorFromImporter(importer::ImportItemError error) {
+  switch (error) {
+    case importer::ImportItemError::kSourceUnreadable:
+      return ItemError::kSourceUnreadable;
+    case importer::ImportItemError::kSourceTooLarge:
+      return ItemError::kSourceTooLarge;
+    case importer::ImportItemError::kSourceMalformed:
+      return ItemError::kSourceMalformed;
+  }
   return ItemError::kSourceUnreadable;
 }
 

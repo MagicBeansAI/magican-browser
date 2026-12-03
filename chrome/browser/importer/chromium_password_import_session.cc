@@ -380,6 +380,9 @@ void ChromiumPasswordImportSession::MaybeStartDecrypt() {
   }
 
   decrypt_started_ = true;
+  if (keychain_check_started_callback_) {
+    std::move(keychain_check_started_callback_).Run();
+  }
   base::ThreadPool::PostTaskAndReplyWithResult(
       FROM_HERE,
       {base::MayBlock(), base::TaskPriority::USER_BLOCKING,

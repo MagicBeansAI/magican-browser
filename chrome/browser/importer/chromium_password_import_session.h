@@ -199,6 +199,15 @@ class ChromiumPasswordImportSession {
   // nothing.
   void Cancel();
 
+  // Runs once, on the UI sequence, right before the worker task that reads
+  // the Safe Storage key (and may make macOS show its prompt) is posted. Not
+  // run when the session ends without a keychain read. The key may come from
+  // the run's ChromiumSafeStorageKeyCache, so a prompt is possible, not
+  // certain.
+  void set_keychain_check_started_callback(base::OnceClosure callback) {
+    keychain_check_started_callback_ = std::move(callback);
+  }
+
   base::WeakPtr<ChromiumPasswordImportSession> GetWeakPtr();
 
  private:
@@ -233,6 +242,7 @@ class ChromiumPasswordImportSession {
   std::unique_ptr<password_manager::PasswordImporter> importer_;
   KeyReader key_reader_;
   SummaryCallback callback_;
+  base::OnceClosure keychain_check_started_callback_;
   scoped_refptr<CancelFlag> cancelled_;
 
   bool presenter_ready_ = false;
