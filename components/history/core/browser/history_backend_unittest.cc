@@ -1016,6 +1016,30 @@ TEST_F(HistoryBackendTest, AddPagesWithDetailsSkipsReimportedVisits) {
   EXPECT_EQ(3u, visits.size());
 }
 
+// Magican: AddImportedPages() reports what it stored, skipped and refused.
+TEST_F(HistoryBackendTest, AddImportedPagesReportsResult) {
+  ASSERT_TRUE(backend_.get());
+
+  URLRow fresh(GURL("https://fresh.example/"));
+  fresh.set_last_visit(base::Time::Now() - base::Days(1));
+  URLRow expired(GURL("https://old.example/"));
+  expired.set_last_visit(base::Time::Now() - base::Days(400));
+
+  AddPagesResult first =
+      backend_->AddImportedPages({fresh, expired}, SOURCE_BROWSER_IMPORTED);
+  EXPECT_EQ(1u, first.visits_added);
+  EXPECT_EQ(1u, first.expired);
+  EXPECT_EQ(0u, first.already_present);
+  EXPECT_EQ(0u, first.failed);
+
+  AddPagesResult again =
+      backend_->AddImportedPages({fresh}, SOURCE_BROWSER_IMPORTED);
+  EXPECT_EQ(0u, again.visits_added);
+  EXPECT_EQ(1u, again.already_present);
+  EXPECT_NE(0, backend_->db_->GetRowForURL(fresh.url(), nullptr));
+  EXPECT_EQ(0, backend_->db_->GetRowForURL(expired.url(), nullptr));
+}
+
 // Test that clearing all history does not delete bookmark favicons in the
 // special case that the bookmark page URL is no longer present in the History
 // database's urls table.

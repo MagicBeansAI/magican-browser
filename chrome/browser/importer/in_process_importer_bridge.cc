@@ -9,6 +9,8 @@
 #include <algorithm>
 #include <iterator>
 
+#include "base/functional/bind.h"
+#include "base/memory/scoped_refptr.h"
 #include "base/strings/string_util.h"
 #include "base/strings/utf_string_conversions.h"
 #include "build/build_config.h"
@@ -146,17 +148,24 @@ void InProcessImporterBridge::SetFavicons(
 void InProcessImporterBridge::SetHistoryItems(
     const std::vector<user_data_importer::ImporterURLRow>& rows,
     user_data_importer::VisitSource visit_source) {
-  if (!chromium_source_key_.empty()) {
-    chromium_run_.history_count += rows.size();
-    for (const user_data_importer::ImporterURLRow& row : rows) {
-      chromium_run_.newest_history_visit =
-          std::max(chromium_run_.newest_history_visit, row.last_visit);
-    }
-  }
   history::URLRows converted_rows =
       ConvertImporterURLRowsToHistoryURLRows(rows);
   history::VisitSource converted_visit_source =
       ConvertImporterVisitSourceToHistoryVisitSource(visit_source);
+  if (!chromium_source_key_.empty()) {
+    // The ledger's history watermark may only move once the backend says the
+    // rows are on disk; until then the run is not recorded.
+    base::Time newest;
+    for (const user_data_importer::ImporterURLRow& row : rows) {
+      newest = std::max(newest, row.last_visit);
+    }
+    ++pending_history_writes_;
+    writer_->AddImportedHistoryPages(
+        converted_rows, converted_visit_source,
+        base::BindOnce(&InProcessImporterBridge::OnHistoryWritten,
+                       base::WrapRefCounted(this), newest));
+    return;
+  }
   writer_->AddHistoryPage(converted_rows, converted_visit_source);
 }
 
@@ -247,7 +256,37 @@ void InProcessImporterBridge::OnImportFinished(bool succeeded) {
   if (chromium_source_key_.empty() || !succeeded) {
     return;
   }
+  import_finished_ = true;
+  MaybeRecordLedger();
+}
+
+void InProcessImporterBridge::OnHistoryWritten(
+    base::Time newest_visit,
+    const history::AddPagesResult& result) {
+  --pending_history_writes_;
+  if (result.failed > 0) {
+    // Some rows are not stored: keep the old watermark so the next import
+    // reads them again.
+    history_write_failed_ = true;
+  } else {
+    // Expired rows can never be stored and already-present ones are there:
+    // both are behind the watermark legitimately.
+    chromium_run_.newest_history_visit =
+        std::max(chromium_run_.newest_history_visit, newest_visit);
+  }
+  chromium_run_.history_count += result.visits_added;
+  MaybeRecordLedger();
+}
+
+void InProcessImporterBridge::MaybeRecordLedger() {
+  if (!import_finished_ || pending_history_writes_ > 0 || ledger_recorded_) {
+    return;
+  }
+  ledger_recorded_ = true;
   chromium_run_.clean_items = ended_items_ & ~failed_items_;
+  if (history_write_failed_) {
+    chromium_run_.clean_items &= ~user_data_importer::HISTORY;
+  }
   writer_->RecordChromiumImport(chromium_source_key_, chromium_run_);
 }
 

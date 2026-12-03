@@ -175,6 +175,21 @@ void ProfileWriter::AddHistoryPage(const history::URLRows& page,
   }
 }
 
+void ProfileWriter::AddImportedHistoryPages(
+    const history::URLRows& pages,
+    history::VisitSource visit_source,
+    base::OnceCallback<void(const history::AddPagesResult&)> callback) {
+  history::HistoryService* history = HistoryServiceFactory::GetForProfile(
+      profile_, ServiceAccessType::EXPLICIT_ACCESS);
+  if (!history) {
+    history::AddPagesResult result;
+    result.failed = pages.size();
+    std::move(callback).Run(result);
+    return;
+  }
+  history->AddImportedPages(pages, visit_source, std::move(callback));
+}
+
 void ProfileWriter::AddHomepage(const GURL& home_page) {
   CHECK(profile_, base::NotFatalUntil::M161);
 

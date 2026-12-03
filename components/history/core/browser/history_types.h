@@ -61,6 +61,19 @@ enum VisitSource {
   SOURCE_BROWSER_IMPORTED = 8,
 };
 
+// Magican: what HistoryBackend did with imported rows
+// (HistoryService::AddImportedPages()).
+struct AddPagesResult {
+  // Visits written, and committed to disk before the result was sent.
+  size_t visits_added = 0;
+  // Rows older than the history retention window, never stored.
+  size_t expired = 0;
+  // Rows whose imported visit was already there (an earlier import).
+  size_t already_present = 0;
+  // Rows not written because the database is unavailable or a write failed.
+  size_t failed = 0;
+};
+
 // Corresponds to the "id" column of the "visited_links" SQL table.
 using VisitedLinkID = int64_t;
 // `kInvalidVisitedLinkID` is 0 because SQL AUTOINCREMENT's very first row has

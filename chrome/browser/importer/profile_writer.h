@@ -8,6 +8,7 @@
 #include <string>
 #include <vector>
 
+#include "base/functional/callback.h"
 #include "base/memory/raw_ptr.h"
 #include "base/memory/ref_counted.h"
 #include "build/build_config.h"
@@ -54,6 +55,13 @@ class ProfileWriter : public base::RefCountedThreadSafe<ProfileWriter> {
 
   virtual void AddHistoryPage(const history::URLRows& page,
                               history::VisitSource visit_source);
+
+  // Like AddHistoryPage(), and reports what the history backend stored once
+  // it is committed. `callback` is dropped if history shuts down first.
+  virtual void AddImportedHistoryPages(
+      const history::URLRows& pages,
+      history::VisitSource visit_source,
+      base::OnceCallback<void(const history::AddPagesResult&)> callback);
 
   virtual void AddHomepage(const GURL& homepage);
 

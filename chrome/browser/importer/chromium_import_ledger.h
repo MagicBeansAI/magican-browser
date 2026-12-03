@@ -41,7 +41,8 @@ struct ChromiumImportLedgerEntry {
   // so far. Re-imports read only newer entries.
   base::Time bookmarks_watermark;
   base::Time history_watermark;
-  // Items received from the source in the last import that read them.
+  // Items received from the source in the last import that read them; for
+  // history, the visits the backend actually stored.
   int bookmarks_count = 0;
   int history_count = 0;
   int search_engines_count = 0;

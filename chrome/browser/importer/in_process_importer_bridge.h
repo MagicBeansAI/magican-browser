@@ -71,7 +71,12 @@ class InProcessImporterBridge : public ImporterBridge {
   // Marks this import as a Chromium-family (TYPE_CHROMIUM) import: its
   // passwords only ever arrive encrypted, so SetPasswordForm() is refused
   // whatever the source key holds.
-  void mark_chromium_source() { is_chromium_source_ = true; }
+  void mark_chromium_source() {
+    is_chromium_source_ = true;
+    // History write results and the ledger record can arrive after the
+    // import host (which owns the writer) is gone.
+    writer_ref_ = base::WrapRefCounted(writer_.get());
+  }
 
   // Marks this import as coming from the Chromium-family source profile
   // `source_key` (MakeChromiumImportSourceKey()). Its bookmarks then go under
@@ -95,6 +100,13 @@ class InProcessImporterBridge : public ImporterBridge {
  private:
   ~InProcessImporterBridge() override;
 
+  // A history batch reached the backend and was committed (or failed).
+  void OnHistoryWritten(base::Time newest_visit,
+                        const history::AddPagesResult& result);
+  // Records the run once the import finished and every history write
+  // answered.
+  void MaybeRecordLedger();
+
   const raw_ptr<ProfileWriter, DanglingUntriaged> writer_;  // weak
   const base::WeakPtr<ExternalProcessImporterHost> host_;
   bool is_chromium_source_ = false;
@@ -103,6 +115,11 @@ class InProcessImporterBridge : public ImporterBridge {
   // What this Chromium-family import has seen so far, for the ledger.
   importer::ChromiumImportRunSummary chromium_run_;
   uint16_t ended_items_ = 0;
+  scoped_refptr<ProfileWriter> writer_ref_;
+  int pending_history_writes_ = 0;
+  bool history_write_failed_ = false;
+  bool import_finished_ = false;
+  bool ledger_recorded_ = false;
   uint16_t failed_items_ = 0;
 };
 

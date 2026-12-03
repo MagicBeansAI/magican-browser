@@ -863,6 +863,12 @@ class HistoryBackend : public base::RefCountedThreadSafe<HistoryBackend>,
   // Each visit will have the visit_source type set.
   void AddPagesWithDetails(const URLRows& info, VisitSource visit_source);
 
+  // Magican: as AddPagesWithDetails(), for importers. Says what happened to
+  // each row and commits before returning, so a caller that records an
+  // import as done knows the rows are on disk.
+  AddPagesResult AddImportedPages(const URLRows& info,
+                                  VisitSource visit_source);
+
 #if defined(UNIT_TEST)
   HistoryDatabase* db() const { return db_.get(); }
 
@@ -1008,6 +1014,10 @@ class HistoryBackend : public base::RefCountedThreadSafe<HistoryBackend>,
   // operations over a period of time will be batched together. If there is
   // already a commit scheduled for the future, this will do nothing.
   void ScheduleCommit();
+
+  // Magican: AddPagesWithDetails() and AddImportedPages() without the commit.
+  AddPagesResult AddPagesWithDetailsInternal(const URLRows& urls,
+                                             VisitSource visit_source);
 
   // Cancels the scheduled commit, if any. If there is no scheduled commit,
   // does nothing.

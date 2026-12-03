@@ -14,6 +14,7 @@
 #include <ranges>
 #include <set>
 #include <string_view>
+#include <tuple>
 #include <utility>
 #include <vector>
 
@@ -1599,10 +1600,27 @@ std::pair<URLID, VisitID> HistoryBackend::AddPageVisit(
 // VisitedLinkDatabase, and if so, plumb the correct value for `top_level_site`.
 void HistoryBackend::AddPagesWithDetails(const URLRows& urls,
                                          VisitSource visit_source) {
+  std::ignore = AddPagesWithDetailsInternal(urls, visit_source);
+}
+
+AddPagesResult HistoryBackend::AddImportedPages(const URLRows& urls,
+                                                VisitSource visit_source) {
+  AddPagesResult result = AddPagesWithDetailsInternal(urls, visit_source);
+  if (db_ && result.visits_added > 0) {
+    Commit();
+  }
+  return result;
+}
+
+AddPagesResult HistoryBackend::AddPagesWithDetailsInternal(
+    const URLRows& urls,
+    VisitSource visit_source) {
   TRACE_EVENT0("browser", "HistoryBackend::AddPagesWithDetails");
 
+  AddPagesResult result;
   if (!db_) {
-    return;
+    result.failed = urls.size();
+    return result;
   }
 
   URLRows changed_urls;
@@ -1611,6 +1629,7 @@ void HistoryBackend::AddPagesWithDetails(const URLRows& urls,
 
     // As of M37, we no longer maintain an archived database, ignore old visits.
     if (IsExpiredVisitTime(i->last_visit())) {
+      ++result.expired;
       continue;
     }
 
@@ -1622,7 +1641,8 @@ void HistoryBackend::AddPagesWithDetails(const URLRows& urls,
       url_id = db_->AddURL(*i);
       if (!url_id) {
         DLOG(ERROR) << "AddPagesWithDetails: Adding URL failed: " << i->url();
-        return;
+        result.failed += static_cast<size_t>(urls.end() - i);
+        break;
       }
 
       changed_urls.push_back(*i);
@@ -1634,6 +1654,7 @@ void HistoryBackend::AddPagesWithDetails(const URLRows& urls,
       // Importing the same source again must not add the same visit again.
       if (url_existed && IsImportedVisitSource(visit_source) &&
           HasImportedVisitAt(*db_, url_id, i->last_visit())) {
+        ++result.already_present;
         continue;
       }
       // Make up a visit to correspond to the last visit to the page.
@@ -1647,8 +1668,10 @@ void HistoryBackend::AddPagesWithDetails(const URLRows& urls,
       visit_info.source = visit_source;
       if (!db_->AddVisit(&visit_info)) {
         DLOG(ERROR) << "AddPagesWithDetails: Adding visit failed: " << i->url();
-        return;
+        result.failed += static_cast<size_t>(urls.end() - i);
+        break;
       }
+      ++result.visits_added;
 
       if (visit_info.visit_time < first_recorded_time_) {
         first_recorded_time_ = visit_info.visit_time;
@@ -1663,6 +1686,7 @@ void HistoryBackend::AddPagesWithDetails(const URLRows& urls,
   // views can keep in sync.
   NotifyURLsModified(changed_urls, /*is_from_expiration=*/false);
   ScheduleCommit();
+  return result;
 }
 
 bool HistoryBackend::IsExpiredVisitTime(const base::Time& time) const {
