@@ -18,6 +18,10 @@ namespace magican::welcome {
 void RegisterWelcomePrefs(PrefRegistrySimple& registry);
 bool AllowsWelcomeOnStartup(const base::CommandLine& command_line);
 
+// First-run Prepare arms this once. The first new tab consumes it so Home
+// can default that profile to Lite without changing an existing profile.
+bool ConsumeNewDesktopLite(PrefService& prefs);
+
 // The automatic display marker belongs to the profile. An explicit force
 // switch can override it once in this browser process.
 class FirstRunWelcomePolicy {

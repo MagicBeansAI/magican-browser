@@ -1898,6 +1898,7 @@ source_set("core") {
       "//chrome/app_shim",
       "//chrome/browser/magican/import:constants",
       "//chrome/browser/magican/welcome",
+      "//chrome/browser/magican/welcome:policy",
       "//chrome/browser/magican/os:url_handler",
       "//chrome/browser/magican/setup",
       "//chrome/browser/apps/app_shim",

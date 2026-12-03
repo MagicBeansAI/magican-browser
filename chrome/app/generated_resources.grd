@@ -698,6 +698,15 @@ are declared in tools/grit/grit_args.gni.
         <message name="IDS_MAGICAN_OMNIBOX_VERBS" desc="Accessible name of the group of Go, Do and Teach buttons at the start of the Magican address bar. Keep the three words as translated in IDS_MAGICAN_OMNIBOX_GO, IDS_MAGICAN_OMNIBOX_DO and IDS_MAGICAN_OMNIBOX_TEACH.">
           Go, Do or Teach
         </message>
+        <message name="IDS_MAGICAN_DROP_BAR" desc="Label in the Lite address bar for submitting a Drop.">
+          Drop
+        </message>
+        <message name="IDS_MAGICAN_DROP_MIC" desc="Start recording a spoken request in the Lite address bar.">
+          Speak
+        </message>
+        <message name="IDS_MAGICAN_DROP_MIC_STOP" desc="Finish recording a spoken request in the Lite address bar.">
+          Finish recording
+        </message>
         <message name="IDS_MAGICAN_OMNIBOX_GO_TOOLTIP" desc="Tooltip of the Go button in the Magican address bar. Says what typing in Go mode does, and that Tab switches mode.">
           Browse or search. Tab switches.
         </message>

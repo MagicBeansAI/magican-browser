@@ -125,6 +125,7 @@ class OmniboxViewViews
   // Thread wiring as the Tab cycle. No-op when the verbs are unavailable or
   // `verb` is already current.
   void SelectMagicanVerb(MagicanVerb verb);
+  void SetDropLite(bool active, bool tab_changed);
 
   // Exposes the RenderText for tests.
 #if defined(UNIT_TEST)
@@ -574,6 +575,7 @@ class OmniboxViewViews
   // Used during full WebUI omnibox startup handoff to determine whether to
   // query zero-prefix suggestions (ZPS).
   MagicanVerb magican_verb_ = MagicanVerb::kGo;
+  bool drop_lite_ = false;
   bool is_user_initiated_focus_ = false;
 
   base::ScopedObservation<ui::Compositor, ui::CompositorObserver>

@@ -1016,7 +1016,7 @@ void OmniboxViewViews::OnOmniboxPasteComplete(std::u16string text) {
 
 bool OmniboxViewViews::ShouldCycleMagicanVerb(const ui::KeyEvent& event) const {
   if (event.key_code() != ui::VKEY_TAB || !location_bar_view_ ||
-      !location_bar_view_->CanUseMagicanVerbs()) {
+      !location_bar_view_->CanUseMagicanVerbs() || drop_lite_) {
     return false;
   }
   const auto* model = controller()->edit_model();
@@ -1063,15 +1063,31 @@ void OmniboxViewViews::CycleMagicanVerb() {
 
 void OmniboxViewViews::SelectMagicanVerb(MagicanVerb verb) {
   if (!location_bar_view_ || !location_bar_view_->CanUseMagicanVerbs() ||
-      verb == magican_verb_) {
+      drop_lite_ || verb == magican_verb_) {
     return;
   }
   SetMagicanVerb(verb, /*announce=*/true);
 }
 
+void OmniboxViewViews::SetDropLite(bool active, bool tab_changed) {
+  if (active == drop_lite_) {
+    return;
+  }
+  ResetMagicanVerb();
+  if (!tab_changed) {
+    RevertAll();
+  }
+  drop_lite_ = active;
+  controller()->edit_model()->SetAutocompleteEnabled(!active);
+  if (active) {
+    controller()->StopAutocomplete(/*clear_result=*/true);
+  }
+}
+
 void OmniboxViewViews::SetMagicanVerb(MagicanVerb verb, bool announce) {
   magican_verb_ = verb;
-  controller()->edit_model()->SetAutocompleteEnabled(!IsMagicanPrompt());
+  controller()->edit_model()->SetAutocompleteEnabled(!drop_lite_ &&
+                                                     !IsMagicanPrompt());
   if (IsMagicanPrompt()) {
     controller()->StopAutocomplete(/*clear_result=*/true);
   }
@@ -1424,8 +1440,8 @@ bool OmniboxViewViews::OnAfterPossibleChange(bool allow_keyword_ui_change) {
       (ime_composing_before_change_ != IsIMEComposing());
 
   bool something_changed = controller()->edit_model()->OnAfterPossibleChange(
-      state_changes,
-      allow_keyword_ui_change && !IsIMEComposing() && !IsMagicanPrompt());
+      state_changes, allow_keyword_ui_change && !IsIMEComposing() &&
+                         !IsMagicanPrompt() && !drop_lite_);
 
   // Unapply steady state elisions in response to selection changes due to
   // keystroke, tap gesture, and caret placement. Ignore selection changes while
@@ -2322,6 +2338,19 @@ bool OmniboxViewViews::HandleKeyEvent(views::Textfield* textfield,
   const bool command = event.IsCommandDown();
   switch (event.key_code()) {
     case ui::VKEY_RETURN: {
+      if (drop_lite_) {
+        if (IsIMEComposing() || IsImeShowingPopup()) {
+          return false;
+        }
+        auto* model = controller()->edit_model();
+        if (!shift && !control && !alt && !command && !event.is_repeat() &&
+            model->user_input_in_progress() &&
+            location_bar_view_->SubmitDropLite(
+                base::UTF16ToUTF8(model->user_text()))) {
+          RevertAll();
+        }
+        return true;
+      }
       if (IsMagicanPrompt()) {
         if (IsIMEComposing() || IsImeShowingPopup()) {
           return false;
@@ -2392,6 +2421,10 @@ bool OmniboxViewViews::HandleKeyEvent(views::Textfield* textfield,
       return true;
     }
     case ui::VKEY_ESCAPE:
+      if (drop_lite_ && !IsIMEComposing() && !IsImeShowingPopup()) {
+        RevertAll();
+        return true;
+      }
       if (IsMagicanPrompt()) {
         if (IsIMEComposing() || IsImeShowingPopup()) {
           return false;

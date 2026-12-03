@@ -7,6 +7,10 @@ the absolute directory containing `index.html`, `welcome.js`, and
 `chrome://magican-welcome/`.
 
 Chromium's first-run sentinel schedules Welcome for the initial profile.
+That same prepare arms one new tab with `?new-desktop=1` so the Magician
+home can store Lite for a workspace that has no display preference yet.
+A later new tab, and any profile that was not in first run, does not get
+the marker.
 The pending display is saved separately, so a background launch can hand
 off to the first normal browser window in the same process or after a
 restart. Showing the packaged window completes the display state. Setup

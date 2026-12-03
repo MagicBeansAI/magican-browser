@@ -1,0 +1,105 @@
+// Copyright 2026 The Chromium Authors
+// Use of this source code is governed by a BSD-style license that can be
+// found in the LICENSE file.
+
+#ifndef CHROME_BROWSER_MAGICAN_DROP_LITE_DROP_LITE_DOCUMENT_H_
+#define CHROME_BROWSER_MAGICAN_DROP_LITE_DROP_LITE_DOCUMENT_H_
+
+#include <cstdint>
+#include <deque>
+#include <memory>
+#include <string>
+#include <string_view>
+
+#include "base/callback_list.h"
+#include "base/functional/callback.h"
+#include "base/memory/ref_counted.h"
+#include "base/memory/weak_ptr.h"
+#include "base/values.h"
+#include "content/public/browser/document_user_data.h"
+#include "content/public/browser/web_contents_observer.h"
+
+namespace content {
+class RenderFrameHost;
+class WebContents;
+}  // namespace content
+
+namespace magican::helpers {
+class DropSpeechCapture;
+}
+
+namespace tabs {
+class TabInterface;
+}
+
+namespace magican::drop_lite {
+
+class DropLiteDocument final
+    : public content::DocumentUserData<DropLiteDocument>,
+      public content::WebContentsObserver {
+ public:
+  using Reply = base::OnceCallback<void(base::DictValue)>;
+
+  static bool IsCandidate(content::RenderFrameHost& frame);
+  static DropLiteDocument* ActiveFor(content::WebContents* contents);
+  static base::CallbackListSubscription Observe(
+      base::RepeatingCallback<void(content::WebContents*)> changed);
+
+  ~DropLiteDocument() override;
+  base::WeakPtr<DropLiteDocument> GetWeakPtr();
+  void Invoke(std::string_view method,
+              const base::DictValue& args,
+              Reply reply);
+  void Disconnect();
+  bool Submit(std::string text);
+  void ToggleMicrophone();
+  const std::u16string& frame_caption() const { return frame_caption_; }
+  bool capturing() const { return capture_ && !released_; }
+
+ private:
+  friend class content::DocumentUserData<DropLiteDocument>;
+  struct NativeMedia;
+
+  explicit DropLiteDocument(content::RenderFrameHost* frame);
+  void OnVisibilityChanged(content::Visibility visibility) override;
+  void PrimaryPageChanged(content::Page& page) override;
+  void DidFinishNavigation(content::NavigationHandle* navigation) override;
+  void OnTabDeactivating(tabs::TabInterface* tab);
+  void Notify();
+  bool Current() const;
+  bool Foreground() const;
+  bool Emit(std::string_view name, base::DictValue payload = {});
+  void RequestEvent(Reply reply);
+  void SetActive(bool active);
+  bool SetFrame(const base::DictValue& args);
+  void StartCapture();
+  void ReleaseCapture();
+  void CancelCapture();
+  base::DictValue CapturePayload() const;
+  void FinishCapture(uint64_t generation, std::string transcript);
+  bool Speak(const base::DictValue& args);
+  bool PlayNextUtterance();
+  void StopSpeaking();
+  void OnSpeechEnded(bool finished);
+  void Interrupt();
+  void InterruptSpeech();
+
+  bool active_ = false;
+  std::deque<base::DictValue> events_;
+  Reply pending_;
+  std::string card_id_;
+  std::u16string frame_caption_;
+  std::unique_ptr<NativeMedia> media_;
+  scoped_refptr<helpers::DropSpeechCapture> capture_;
+  bool released_ = false;
+  uint64_t capture_generation_ = 0;
+  std::string last_capture_id_;
+  base::CallbackListSubscription tab_deactivation_subscription_;
+  base::CallbackListSubscription no_ai_subscription_;
+  base::WeakPtrFactory<DropLiteDocument> weak_factory_{this};
+  DOCUMENT_USER_DATA_KEY_DECL();
+};
+
+}  // namespace magican::drop_lite
+
+#endif  // CHROME_BROWSER_MAGICAN_DROP_LITE_DROP_LITE_DOCUMENT_H_

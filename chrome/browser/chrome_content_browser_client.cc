@@ -119,6 +119,7 @@
 #include "chrome/browser/importer/chromium_import_ledger.h"
 #include "chrome/browser/magican/import/import_constants.h"
 #include "chrome/browser/magican/welcome/welcome_constants.h"
+#include "chrome/browser/magican/welcome/welcome_policy.h"
 #endif
 #if BUILDFLAG(IS_MAC) || BUILDFLAG(IS_LINUX)
 #include "chrome/browser/magican/setup/setup_constants.h"
@@ -1099,9 +1100,10 @@ bool HandleMagicanURLReverseRewrite(GURL* url,
 // Magican: Use Feed (Phase 3) or Home as the default NTP for regular profiles.
 bool HandleMagicanNewTabURLRewrite(GURL* url,
                                    content::BrowserContext* browser_context) {
+  Profile* profile = Profile::FromBrowserContext(browser_context);
   if (!url->SchemeIs(content::kChromeUIScheme) ||
       url->host() != chrome::kChromeUINewTabHost ||
-      Profile::FromBrowserContext(browser_context)->IsOffTheRecord()) {
+      profile->IsOffTheRecord()) {
     return false;
   }
 
@@ -1109,7 +1111,12 @@ bool HandleMagicanNewTabURLRewrite(GURL* url,
                   ? "magican://feed"
                   : "magican://home");
 #if BUILDFLAG(IS_MAC)
-  Profile* profile = Profile::FromBrowserContext(browser_context);
+  if (profile->IsRegularProfile() &&
+      magican::welcome::ConsumeNewDesktopLite(*profile->GetPrefs())) {
+    GURL::Replacements marker;
+    marker.SetQueryStr("new-desktop=1");
+    *url = url->ReplaceComponents(marker);
+  }
   const PrefService& prefs = *profile->GetPrefs();
   if (profile->IsRegularProfile() &&
       !prefs.GetBoolean(importer::kBrowserImportCompletedPref) &&

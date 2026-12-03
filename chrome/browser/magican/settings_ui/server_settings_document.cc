@@ -13,6 +13,7 @@
 #include "base/memory/weak_ptr.h"
 #include "base/values.h"
 #include "chrome/browser/magican/credential/credential_policy.h"
+#include "chrome/browser/magican/drop_lite/drop_lite_document.h"
 #include "chrome/browser/magican/settings_ui/settings_ui_service.h"
 #include "chrome/browser/profiles/profile.h"
 #include "chrome/common/magican_settings.mojom.h"
@@ -95,7 +96,12 @@ class ServerSettingsDocument final
       : DocumentService(frame, std::move(receiver), key) {}
 
  private:
-  ~ServerSettingsDocument() override = default;
+  ~ServerSettingsDocument() override {
+    weak_factory_.InvalidateWeakPtrs();
+    if (drop_document_) {
+      drop_document_->Disconnect();
+    }
+  }
 
   void Probe(ProbeCallback reply) override {
     if (!CanUseServerSettings(render_frame_host())) {
@@ -132,10 +138,17 @@ class ServerSettingsDocument final
       std::move(reply).Run(kBadArguments);
       return;
     }
-    RunSettingsUiCommand(
-        render_frame_host(), command, std::move(*args),
-        base::BindOnce(&ServerSettingsDocument::Reply,
-                       weak_factory_.GetWeakPtr(), std::move(reply)));
+    auto finish = base::BindOnce(&ServerSettingsDocument::Reply,
+                                 weak_factory_.GetWeakPtr(), std::move(reply));
+    if (GetSettingsSurface(render_frame_host()) == SettingsSurface::kDropLite) {
+      auto* drop = drop_lite::DropLiteDocument::GetOrCreateForCurrentDocument(
+          &render_frame_host());
+      drop_document_ = drop->GetWeakPtr();
+      drop->Invoke(command, *args, std::move(finish));
+      return;
+    }
+    RunSettingsUiCommand(render_frame_host(), command, std::move(*args),
+                         std::move(finish));
   }
 
   void Reply(InvokeCallback reply, base::DictValue result) {
@@ -147,6 +160,7 @@ class ServerSettingsDocument final
   }
 
   bool admitted_ = false;
+  base::WeakPtr<drop_lite::DropLiteDocument> drop_document_;
   base::WeakPtrFactory<ServerSettingsDocument> weak_factory_{this};
 };
 

@@ -28,10 +28,29 @@ constexpr char kUnavailable[] =
     R"({"ok":false,"error":"Magican Settings is unavailable"})";
 constexpr size_t kMaxArguments = 6 * 1024 * 1024;
 
+bool IsDropLiteCandidate(const GURL& url) {
+  const auto path = url.path();
+  return url.SchemeIsHTTPOrHTTPS() && (path == "/home" || path == "/home/" ||
+                                       path == "/feed" || path == "/feed/");
+}
+
 // The native function is captured by the public methods. The privileged
 // browser checks the document and command independently on every invocation.
 constexpr char kCreateBridge[] = R"js(
-  (invoke) => {
+  (invoke, dropLite) => {
+    if (dropLite) {
+      return Object.freeze({
+        dropLite: Object.freeze({
+          setActive: args => invoke('dropLite.setActive', args),
+          nextEvent: () => invoke('dropLite.nextEvent', {}),
+          speak: args => invoke('dropLite.speak', args),
+          stopSpeaking: () => invoke('dropLite.stopSpeaking', {}),
+          frame: Object.freeze({
+            set: args => invoke('dropLite.frame.set', args),
+          }),
+        }),
+      });
+    }
     async function openSettings(command, section) {
       const reply = await invoke(
           command, section === undefined ? {} : {section});
@@ -94,7 +113,7 @@ void SettingsBindings::DidCreateScriptContext(v8::Local<v8::Context> context,
   const bool setup_candidate =
       url.SchemeIs("chrome") && path == "/" &&
       (url.host() == "magican-setup" || url.host() == "magican-run");
-  if (!server_candidate && !setup_candidate) {
+  if (!server_candidate && !setup_candidate && !IsDropLiteCandidate(url)) {
     return;
   }
   // This renderer-side candidate filter is only an optimization. The browser
@@ -163,7 +182,9 @@ void SettingsBindings::Install(bool admitted) {
       !script->Run(context).ToLocal(&factory) || !factory->IsFunction()) {
     return;
   }
-  std::array<v8::Local<v8::Value>, 1> args = {native};
+  const GURL url(render_frame()->GetWebFrame()->GetDocument().Url());
+  std::array<v8::Local<v8::Value>, 2> args = {
+      native, v8::Boolean::New(isolate, IsDropLiteCandidate(url))};
   v8::Local<v8::Value> bridge;
   if (!factory.As<v8::Function>()
            ->Call(context, v8::Undefined(isolate), args.size(), args.data())

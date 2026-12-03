@@ -15,6 +15,7 @@ namespace magican::welcome {
 namespace {
 
 constexpr char kWelcomeDisplayState[] = "magican.welcome.display_state";
+constexpr char kNewDesktopLite[] = "magican.welcome.new_desktop_lite";
 
 enum class DisplayState { kUnscheduled = 0, kPending = 1, kShown = 2 };
 
@@ -27,6 +28,16 @@ int Stored(DisplayState state) {
 void RegisterWelcomePrefs(PrefRegistrySimple& registry) {
   registry.RegisterIntegerPref(kWelcomeDisplayState,
                                Stored(DisplayState::kUnscheduled));
+  registry.RegisterBooleanPref(kNewDesktopLite, false);
+}
+
+bool ConsumeNewDesktopLite(PrefService& prefs) {
+  if (!prefs.GetBoolean(kNewDesktopLite)) {
+    return false;
+  }
+  prefs.SetBoolean(kNewDesktopLite, false);
+  prefs.CommitPendingWrite();
+  return true;
 }
 
 bool AllowsWelcomeOnStartup(const base::CommandLine& command_line) {
@@ -43,6 +54,7 @@ void FirstRunWelcomePolicy::Prepare(PrefService& prefs,
       prefs.GetInteger(kWelcomeDisplayState) ==
           Stored(DisplayState::kUnscheduled)) {
     prefs.SetInteger(kWelcomeDisplayState, Stored(DisplayState::kPending));
+    prefs.SetBoolean(kNewDesktopLite, true);
     prefs.CommitPendingWrite();
   }
 }

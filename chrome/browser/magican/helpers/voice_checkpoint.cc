@@ -11,6 +11,7 @@
 #include "base/logging.h"
 #include "base/power_monitor/power_monitor.h"
 #include "base/uuid.h"
+#include "chrome/browser/magican/helpers/drop_speech.h"
 #include "chrome/browser/magican/settings/settings_store.h"
 
 namespace magican::helpers {
@@ -488,7 +489,20 @@ bool VoiceCheckpoint::FinishTransportStart(const Request& request,
   return SendGesture(VoiceGesture::kHoldStart, event);
 }
 
+void VoiceCheckpoint::EnableDropSpeech(base::RepeatingClosure wake) {
+  if (duty_.empty()) {
+    drop_speech_ = std::make_unique<DropSpeechWorker>(std::move(wake));
+  }
+}
+
+bool VoiceCheckpoint::active() const {
+  return active_ || (drop_speech_ && drop_speech_->active());
+}
+
 bool VoiceCheckpoint::Poll(const Request& request, const SendEvent& event) {
+  if (drop_speech_) {
+    return drop_speech_->Poll(request);
+  }
   SyncPowerHold();
   if (!active_ || (duty_ != "ptt" && duty_ != "speech" && duty_ != "wake" &&
                    duty_ != "note")) {
@@ -784,6 +798,10 @@ void VoiceCheckpoint::ReceiveNoteChunk(const base::DictValue& payload) {
 }
 
 void VoiceCheckpoint::OnEvent(const Message& message) {
+  if (drop_speech_) {
+    drop_speech_->OnEvent(message);
+    return;
+  }
   const std::string* lease = message.payload.FindString("lease");
   if (message.name == "voice.orb.control") {
     const auto* command = message.payload.FindString("command");
