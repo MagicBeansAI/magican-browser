@@ -14,6 +14,7 @@
 #include "base/memory/ref_counted.h"
 #include "base/memory/weak_ptr.h"
 #include "build/build_config.h"
+#include "chrome/common/importer/imported_encrypted_login.h"
 #include "chrome/common/importer/importer_autofill_form_data_entry.h"
 #include "chrome/common/importer/profile_import.mojom.h"
 #include "components/favicon_base/favicon_usage_data.h"
@@ -83,6 +84,9 @@ class ExternalProcessImporterClient
   void OnAutofillFormDataImportGroup(
       const std::vector<ImporterAutofillFormDataEntry>&
           autofill_form_data_entry_group) override;
+  void OnEncryptedLoginsImportStart(uint32_t total_logins_count) override;
+  void OnEncryptedLoginsImportGroup(
+      std::vector<chrome::mojom::EncryptedLoginPtr> logins_group) override;
 
  protected:
   ~ExternalProcessImporterClient() override;
@@ -107,6 +111,7 @@ class ExternalProcessImporterClient
   std::vector<user_data_importer::ImportedBookmarkEntry> bookmarks_;
   favicon_base::FaviconUsageDataList favicons_;
   std::vector<ImporterAutofillFormDataEntry> autofill_form_data_;
+  std::vector<ImportedEncryptedLogin> encrypted_logins_;
 
   // Usually some variation on IDS_BOOKMARK_GROUP_...; the name of the folder
   // under which imported bookmarks will be placed.
@@ -123,6 +128,9 @@ class ExternalProcessImporterClient
 
   // Total number of autofill form data entries to import.
   size_t total_autofill_form_data_entry_count_;
+
+  // Total number of encrypted logins to collect; 0 until announced.
+  size_t total_encrypted_logins_count_ = 0;
 
   // Notifications received from the ProfileImportProcessHost are passed back
   // to process_importer_host_, which calls the ProfileWriter to record the

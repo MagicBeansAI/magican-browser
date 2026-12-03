@@ -4,6 +4,7 @@
 
 #include "chrome/utility/importer/chromium_importer.h"
 
+#include <array>
 #include <memory>
 #include <set>
 #include <string>
@@ -15,6 +16,7 @@
 #include "base/strings/utf_string_conversions.h"
 #include "base/time/time.h"
 #include "chrome/common/importer/chromium_import_test_util.h"
+#include "chrome/common/importer/imported_encrypted_login.h"
 #include "chrome/common/importer/importer_autofill_form_data_entry.h"
 #include "chrome/common/importer/importer_bridge.h"
 #include "chrome/common/importer/mock_importer_bridge.h"
@@ -417,6 +419,74 @@ TEST_F(ChromiumImporterTest, NothingNewSendsNoBookmarks) {
   user_data_importer::SourceProfile source = MakeSource();
   source.bookmarks_watermark = kT0;
   importer->StartImport(source, user_data_importer::FAVORITES, bridge_.get());
+}
+
+TEST_F(ChromiumImporterTest, PasswordsStayEncrypted) {
+  const std::array<uint8_t, 16> key =
+      importer::test::DeriveSafeStorageKeyForTesting("fixture keychain");
+  importer::test::FixtureLogin login;
+  login.origin_url = "https://a.example/";
+  login.signon_realm = "https://a.example/";
+  login.username = "alice";
+  login.password = "pw-a";
+  importer::test::FixtureLogin blocked;
+  blocked.origin_url = "https://never.example/";
+  blocked.signon_realm = "https://never.example/";
+  blocked.blocked_by_user = true;
+  blocked.raw_password_value = std::vector<uint8_t>();
+  ASSERT_TRUE(profile_->WriteLogins({login, blocked}, key));
+  importer::test::FixtureLogin account_login = login;
+  account_login.origin_url = "https://b.example/";
+  account_login.signon_realm = "https://b.example/";
+  account_login.scheme = importer::test::FixtureLoginScheme::kBasic;
+  ASSERT_TRUE(profile_->WriteLogins({account_login}, key, /*account=*/true));
+
+  std::vector<ImportedEncryptedLogin> logins;
+  EXPECT_CALL(*bridge_, SetEncryptedLogins(_)).WillOnce(SaveArg<0>(&logins));
+  EXPECT_CALL(*bridge_, SetPasswordForm(_)).Times(0);
+  EXPECT_CALL(*bridge_, NotifyItemFailed(_, _)).Times(0);
+  RunImport(user_data_importer::PASSWORDS);
+
+  ASSERT_EQ(3u, logins.size());
+  EXPECT_EQ("https://a.example/", logins[0].origin_url);
+  EXPECT_EQ(u"alice", logins[0].username);
+  EXPECT_FALSE(logins[0].blocked_by_user);
+  EXPECT_EQ(0, logins[0].scheme);
+  // Sent exactly as stored: the import process has no key.
+  EXPECT_EQ(importer::test::EncryptV10ForTesting(key, "pw-a").size(),
+            logins[0].encrypted_password.size());
+  const std::string blob(logins[0].encrypted_password.begin(),
+                         logins[0].encrypted_password.end());
+  EXPECT_EQ(0u, blob.find("v10"));
+  EXPECT_EQ(std::string::npos, blob.find("pw-a"));
+  EXPECT_TRUE(logins[1].blocked_by_user);
+  EXPECT_EQ("https://b.example/", logins[2].origin_url);
+  EXPECT_EQ(1, logins[2].scheme);
+  EXPECT_TRUE(IsEmptyDir(temp_root_.GetPath()));
+}
+
+TEST_F(ChromiumImporterTest, PasswordsNotRequestedAreNotRead) {
+  const std::array<uint8_t, 16> key =
+      importer::test::DeriveSafeStorageKeyForTesting("fixture keychain");
+  importer::test::FixtureLogin login;
+  login.origin_url = "https://a.example/";
+  login.signon_realm = "https://a.example/";
+  login.password = "pw-a";
+  ASSERT_TRUE(profile_->WriteLogins({login}, key));
+  EXPECT_CALL(*bridge_, SetEncryptedLogins(_)).Times(0);
+  EXPECT_CALL(*bridge_, NotifyItemStarted(user_data_importer::PASSWORDS))
+      .Times(0);
+  RunImport(user_data_importer::HISTORY | user_data_importer::FAVORITES);
+}
+
+TEST_F(ChromiumImporterTest, CorruptLoginDatabaseFailsPasswordsOnly) {
+  ASSERT_TRUE(profile_->WriteRawFile("Login Data", std::string(8192, 'x')));
+  EXPECT_CALL(*bridge_, SetEncryptedLogins(_)).Times(0);
+  EXPECT_CALL(*bridge_,
+              NotifyItemFailed(user_data_importer::PASSWORDS,
+                               importer::ImportItemError::kSourceUnreadable));
+  EXPECT_CALL(*bridge_, NotifyItemEnded(user_data_importer::PASSWORDS));
+  RunImport(user_data_importer::PASSWORDS);
 }
 
 }  // namespace

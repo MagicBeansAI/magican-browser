@@ -4,6 +4,7 @@
 
 #include "chrome/browser/importer/external_process_importer_client.h"
 
+#include <algorithm>
 #include <utility>
 
 #include "base/functional/bind.h"
@@ -12,6 +13,7 @@
 #include "chrome/browser/importer/external_process_importer_host.h"
 #include "chrome/browser/importer/in_process_importer_bridge.h"
 #include "chrome/common/importer/firefox_importer_utils.h"
+#include "chrome/common/importer/imported_encrypted_login.h"
 #include "chrome/common/importer/profile_import.mojom.h"
 #include "chrome/grit/generated_resources.h"
 #include "components/strings/grit/components_strings.h"
@@ -19,6 +21,13 @@
 #include "components/user_data_importer/mojom/bookmark_html_parser.mojom.h"
 #include "content/public/browser/service_process_host.h"
 #include "ui/base/l10n/l10n_util.h"
+
+namespace {
+
+// More saved logins than any real profile has.
+constexpr size_t kMaxEncryptedLogins = 100'000;
+
+}  // namespace
 
 ExternalProcessImporterClient::ExternalProcessImporterClient(
     base::WeakPtr<ExternalProcessImporterHost> importer_host,
@@ -276,6 +285,44 @@ void ExternalProcessImporterClient::OnAutofillFormDataImportGroup(
                              autofill_form_data_entry_group.end());
   if (autofill_form_data_.size() >= total_autofill_form_data_entry_count_)
     bridge_->SetAutofillFormData(autofill_form_data_);
+}
+
+void ExternalProcessImporterClient::OnEncryptedLoginsImportStart(
+    uint32_t total_logins_count) {
+  if (cancelled_) {
+    return;
+  }
+  // The count comes from the unsandboxed import process: cap it.
+  total_encrypted_logins_count_ =
+      std::min<size_t>(total_logins_count, kMaxEncryptedLogins);
+  encrypted_logins_.clear();
+  encrypted_logins_.reserve(total_encrypted_logins_count_);
+}
+
+void ExternalProcessImporterClient::OnEncryptedLoginsImportGroup(
+    std::vector<chrome::mojom::EncryptedLoginPtr> logins_group) {
+  if (cancelled_ || total_encrypted_logins_count_ == 0 ||
+      encrypted_logins_.size() >= total_encrypted_logins_count_) {
+    return;
+  }
+  for (chrome::mojom::EncryptedLoginPtr& login : logins_group) {
+    if (encrypted_logins_.size() >= total_encrypted_logins_count_) {
+      break;
+    }
+    ImportedEncryptedLogin& row = encrypted_logins_.emplace_back();
+    row.origin_url = std::move(login->origin_url);
+    row.signon_realm = std::move(login->signon_realm);
+    row.username = std::move(login->username);
+    row.encrypted_password = std::move(login->encrypted_password);
+    row.blocked_by_user = login->blocked_by_user;
+    row.scheme = login->scheme;
+  }
+  if (encrypted_logins_.size() >= total_encrypted_logins_count_) {
+    bridge_->SetEncryptedLogins(encrypted_logins_);
+    // The ciphertext is not needed here any more.
+    encrypted_logins_.clear();
+    encrypted_logins_.shrink_to_fit();
+  }
 }
 
 ExternalProcessImporterClient::~ExternalProcessImporterClient() = default;

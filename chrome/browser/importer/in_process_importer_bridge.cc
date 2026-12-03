@@ -12,8 +12,10 @@
 #include "base/strings/string_util.h"
 #include "base/strings/utf_string_conversions.h"
 #include "build/build_config.h"
+#include "chrome/browser/importer/chromium_password_import_session.h"
 #include "chrome/browser/importer/external_process_importer_host.h"
 #include "chrome/browser/search_engines/ui_thread_search_terms_data.h"
+#include "chrome/common/importer/imported_encrypted_login.h"
 #include "chrome/common/importer/importer_autofill_form_data_entry.h"
 #include "components/autofill/core/browser/webdata/autocomplete/autocomplete_entry.h"
 #include "components/favicon_base/favicon_usage_data.h"
@@ -199,6 +201,16 @@ void InProcessImporterBridge::SetAutofillFormData(
   writer_->AddAutocompleteFormDataEntries(autocomplete_entries);
 }
 
+void InProcessImporterBridge::SetEncryptedLogins(
+    const std::vector<ImportedEncryptedLogin>& logins) {
+  // Never through ProfileWriter::AddPasswordForm(), which would overwrite
+  // saved passwords silently: the session decrypts after consent and imports
+  // through PasswordImporter, which hands conflicts to the user.
+  if (chromium_password_session_) {
+    chromium_password_session_->OnEncryptedLogins(logins);
+  }
+}
+
 void InProcessImporterBridge::NotifyStarted() {
   host_->NotifyImportStarted();
 }
@@ -222,6 +234,10 @@ void InProcessImporterBridge::NotifyItemFailed(
 }
 
 void InProcessImporterBridge::OnImportFinished(bool succeeded) {
+  if (chromium_password_session_) {
+    chromium_password_session_->OnSourceReadFinished(
+        !succeeded || (failed_items_ & user_data_importer::PASSWORDS));
+  }
   if (chromium_source_key_.empty() || !succeeded) {
     return;
   }

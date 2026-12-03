@@ -15,6 +15,7 @@
 
 #include "base/files/file_path.h"
 #include "base/types/expected.h"
+#include "chrome/common/importer/imported_encrypted_login.h"
 #include "chrome/utility/importer/chromium_file_snapshot.h"
 #include "chrome/utility/importer/importer.h"
 #include "components/user_data_importer/common/imported_bookmark_entry.h"
@@ -32,9 +33,9 @@ class Database;
 // in place. Parsing is defensive: each file has a size cap, and a missing,
 // unreadable or malformed file fails only the item that needed it.
 //
-// Passwords never leave the source as plaintext here: this process has no
-// key. Encrypted login rows are handed to the browser process, which decrypts
-// them after the user's consent.
+// Passwords are never decrypted here: this process has no key. Encrypted
+// login rows go to the browser process, which decrypts them only after the
+// user's consent, and only when the browser asked for PASSWORDS at all.
 class ChromiumImporter : public Importer {
  public:
   ChromiumImporter();
@@ -65,6 +66,11 @@ class ChromiumImporter : public Importer {
   void ImportBookmarks();
   void ImportSearchEngines();
   void ImportAutofillFormData();
+  void ImportPasswords();
+
+  // Reads the encrypted rows of `Login Data` or `Login Data For Account`.
+  void ReadLoginDatabase(std::string_view name,
+                         std::vector<ImportedEncryptedLogin>* logins);
 
   // Reads `Bookmarks` or `AccountBookmarks` into `bookmarks`.
   void ReadBookmarksFile(

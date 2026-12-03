@@ -58,6 +58,11 @@ void ExternalProcessImporterHost::StartImportSettings(
   items_ = items;
 
   if (source_profile_.importer_type == user_data_importer::TYPE_CHROMIUM) {
+    // Passwords need the user's consent, which the caller expresses by
+    // setting a password session. No session: don't read them at all.
+    if (!chromium_password_session_) {
+      items_ &= ~user_data_importer::PASSWORDS;
+    }
     // Import again: read only what is newer than the last import into this
     // profile.
     std::optional<importer::ChromiumImportLedgerEntry> ledger =
@@ -76,7 +81,7 @@ void ExternalProcessImporterHost::StartImportSettings(
     return;
   }
 
-  CheckForLoadedModels(items);
+  CheckForLoadedModels(items_);
 
   LaunchImportIfReady();
 }
@@ -133,6 +138,9 @@ void ExternalProcessImporterHost::LaunchImportIfReady() {
   if (source_profile_.importer_type == user_data_importer::TYPE_CHROMIUM) {
     bridge->set_chromium_source_key(importer::MakeChromiumImportSourceKey(
         source_profile_.browser_id, source_profile_.profile_dir));
+    if (items_ & user_data_importer::PASSWORDS) {
+      bridge->set_chromium_password_session(chromium_password_session_);
+    }
   }
   client_ = new ExternalProcessImporterClient(
       weak_ptr_factory_.GetWeakPtr(), source_profile_, items_, bridge);

@@ -15,6 +15,7 @@
 #include "base/run_loop.h"
 #include "base/strings/utf_string_conversions.h"
 #include "base/time/time.h"
+#include "chrome/common/importer/imported_encrypted_login.h"
 #include "chrome/common/importer/importer_autofill_form_data_entry.h"
 #include "chrome/common/importer/importer_bridge.h"
 #include "components/user_data_importer/common/imported_bookmark_entry.h"
@@ -91,6 +92,10 @@ class MockImporterBridge : public ImporterBridge {
   MOCK_METHOD(void,
               SetAutofillFormData,
               (const std::vector<ImporterAutofillFormDataEntry>&),
+              (override));
+  MOCK_METHOD(void,
+              SetEncryptedLogins,
+              (const std::vector<ImportedEncryptedLogin>&),
               (override));
 
  protected:

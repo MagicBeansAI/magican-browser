@@ -8,6 +8,7 @@
 #include <stdint.h>
 
 #include <memory>
+#include <utility>
 
 #include "base/memory/raw_ptr.h"
 #include "base/memory/scoped_refptr.h"
@@ -20,6 +21,7 @@
 #include "components/user_data_importer/common/importer_data_types.h"
 #include "ui/gfx/native_ui_types.h"
 
+class ChromiumPasswordImportSession;
 class ExternalProcessImporterClient;
 class FirefoxProfileLock;
 class Profile;
@@ -71,6 +73,16 @@ class ExternalProcessImporterHost
 
   void set_observer(importer::ImporterProgressObserver* observer) {
     observer_ = observer;
+  }
+
+  // Chromium-family sources: the session that decrypts and imports this
+  // source's passwords. Create it only after the user agreed to import
+  // passwords from this browser, and set it before StartImportSettings().
+  // Without it, PASSWORDS is dropped from the items: the import process does
+  // not even read the login database, and no keychain prompt can appear.
+  void set_chromium_password_import_session(
+      base::WeakPtr<ChromiumPasswordImportSession> session) {
+    chromium_password_session_ = std::move(session);
   }
 
   // A series of functions invoked at the start, during and end of the import
@@ -163,6 +175,9 @@ class ExternalProcessImporterHost
 
   // Bitmask of items to be imported (see user_data_importer::ImportItem enum).
   uint16_t items_;
+
+  // Chromium-family sources: the consented password session, if any.
+  base::WeakPtr<ChromiumPasswordImportSession> chromium_password_session_;
 
   // True if the import process has been cancelled.
   bool cancelled_;

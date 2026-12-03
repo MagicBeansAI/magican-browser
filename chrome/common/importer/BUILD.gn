@@ -85,6 +85,8 @@ source_set("importer") {
     "chromium_browser_registry.h",
     "firefox_importer_utils.cc",
     "firefox_importer_utils.h",
+    "imported_encrypted_login.cc",
+    "imported_encrypted_login.h",
     "importer_autofill_form_data_entry.cc",
     "importer_autofill_form_data_entry.h",
     "importer_bridge.cc",

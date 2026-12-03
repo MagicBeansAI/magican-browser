@@ -16,6 +16,7 @@
 #include "chrome/browser/importer/profile_writer.h"
 #include "chrome/common/importer/importer_bridge.h"
 
+class ChromiumPasswordImportSession;
 class GURL;
 class ExternalProcessImporterHost;
 
@@ -54,6 +55,9 @@ class InProcessImporterBridge : public ImporterBridge {
   void SetAutofillFormData(
       const std::vector<ImporterAutofillFormDataEntry>& entries) override;
 
+  void SetEncryptedLogins(
+      const std::vector<ImportedEncryptedLogin>& logins) override;
+
   void NotifyStarted() override;
   void NotifyItemStarted(user_data_importer::ImportItem item) override;
   void NotifyItemEnded(user_data_importer::ImportItem item) override;
@@ -71,6 +75,13 @@ class InProcessImporterBridge : public ImporterBridge {
     chromium_source_key_ = std::move(source_key);
   }
 
+  // The consented password session that receives this import's encrypted
+  // logins. Without one, encrypted logins are dropped unread.
+  void set_chromium_password_session(
+      base::WeakPtr<ChromiumPasswordImportSession> session) {
+    chromium_password_session_ = std::move(session);
+  }
+
   // Called once the import process reports the end of the import (not on
   // cancel). For a Chromium-family source that finished, records the run in
   // the target profile's import ledger.
@@ -82,6 +93,7 @@ class InProcessImporterBridge : public ImporterBridge {
   const raw_ptr<ProfileWriter, DanglingUntriaged> writer_;  // weak
   const base::WeakPtr<ExternalProcessImporterHost> host_;
   std::string chromium_source_key_;
+  base::WeakPtr<ChromiumPasswordImportSession> chromium_password_session_;
   // What this Chromium-family import has seen so far, for the ledger.
   importer::ChromiumImportRunSummary chromium_run_;
   uint16_t ended_items_ = 0;

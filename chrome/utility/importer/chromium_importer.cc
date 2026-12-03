@@ -45,6 +45,13 @@ constexpr int64_t kMaxWebDataBytes = 1LL * 1024 * 1024 * 1024;
 constexpr int kMaxSearchEngines = 1'000;
 constexpr int kMaxAutofillEntries = 100'000;
 constexpr size_t kMaxPreferencesBytes = 32 * 1024 * 1024;
+constexpr int64_t kMaxLoginDbBytes = 512LL * 1024 * 1024;
+// Across both login databases.
+constexpr size_t kMaxLogins = 100'000;
+// Per-field caps for one login row; longer rows are not real logins.
+constexpr size_t kMaxLoginUrlBytes = 4096;
+constexpr size_t kMaxLoginUsernameBytes = 4096;
+constexpr size_t kMaxLoginPasswordBlobBytes = 4096;
 
 // Snapshot directories older than this are leftovers from a crashed import.
 // Imports run one at a time, so a live one is never this old in practice.
@@ -191,6 +198,7 @@ void ChromiumImporter::StartImport(
           &ChromiumImporter::ImportSearchEngines);
   RunItem(user_data_importer::AUTOFILL_FORM_DATA,
           &ChromiumImporter::ImportAutofillFormData);
+  RunItem(user_data_importer::PASSWORDS, &ChromiumImporter::ImportPasswords);
 
   // Delete the copies before reporting the end of the import.
   web_data_.reset();
@@ -467,6 +475,63 @@ void ChromiumImporter::ImportAutofillFormData() {
   }
   if (!entries.empty() && !cancelled()) {
     bridge_->SetAutofillFormData(entries);
+  }
+}
+
+void ChromiumImporter::ImportPasswords() {
+  std::vector<ImportedEncryptedLogin> logins;
+  ReadLoginDatabase("Login Data", &logins);
+  ReadLoginDatabase("Login Data For Account", &logins);
+  if (!logins.empty() && !cancelled()) {
+    bridge_->SetEncryptedLogins(logins);
+  }
+}
+
+void ChromiumImporter::ReadLoginDatabase(
+    std::string_view name,
+    std::vector<ImportedEncryptedLogin>* logins) {
+  if (logins->size() >= kMaxLogins) {
+    return;
+  }
+  base::expected<std::unique_ptr<sql::Database>, ChromiumFileSnapshot::Error>
+      db = snapshot_->OpenSqliteCopy(name, kMaxLoginDbBytes);
+  if (!db.has_value()) {
+    ReportSnapshotError(user_data_importer::PASSWORDS, db.error());
+    return;
+  }
+  sql::Statement s((*db)->GetUniqueStatement(
+      "SELECT origin_url, signon_realm, username_value, password_value, "
+      "blacklisted_by_user, scheme "
+      "FROM logins "
+      "LIMIT ?"));
+  if (!s.is_valid()) {
+    bridge_->NotifyItemFailed(user_data_importer::PASSWORDS,
+                              importer::ImportItemError::kSourceMalformed);
+    return;
+  }
+  s.BindInt64(0, static_cast<int64_t>(kMaxLogins - logins->size()));
+
+  while (s.Step() && !cancelled()) {
+    std::string_view origin_url = s.ColumnStringView(0);
+    std::string_view signon_realm = s.ColumnStringView(1);
+    std::string_view username = s.ColumnStringView(2);
+    base::span<const uint8_t> password_value = s.ColumnBlob(3);
+    if (origin_url.size() > kMaxLoginUrlBytes ||
+        signon_realm.size() > kMaxLoginUrlBytes ||
+        username.size() > kMaxLoginUsernameBytes ||
+        password_value.size() > kMaxLoginPasswordBlobBytes) {
+      continue;
+    }
+    ImportedEncryptedLogin login;
+    login.origin_url = std::string(origin_url);
+    login.signon_realm = std::string(signon_realm);
+    login.username = base::UTF8ToUTF16(username);
+    // Still encrypted: copied as is, never inspected here.
+    login.encrypted_password.assign(password_value.begin(),
+                                    password_value.end());
+    login.blocked_by_user = s.ColumnBool(4);
+    login.scheme = s.ColumnInt(5);
+    logins->push_back(std::move(login));
   }
 }
 

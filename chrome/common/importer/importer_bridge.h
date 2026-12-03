@@ -17,6 +17,7 @@
 #include "components/user_data_importer/common/importer_url_row.h"
 
 class GURL;
+struct ImportedEncryptedLogin;
 struct ImporterAutofillFormDataEntry;
 
 namespace user_data_importer {
@@ -70,6 +71,13 @@ class ImporterBridge : public base::RefCountedThreadSafe<ImporterBridge> {
 
   virtual void SetAutofillFormData(
       const std::vector<ImporterAutofillFormDataEntry>& entries) = 0;
+
+  // Chromium-family sources only: saved logins with their passwords still
+  // encrypted. The browser decrypts them only after the user's consent and
+  // imports them with PasswordImporter; it never writes them through
+  // SetPasswordForm().
+  virtual void SetEncryptedLogins(
+      const std::vector<ImportedEncryptedLogin>& logins) = 0;
 
   // Notifies the coordinator that the import operation has begun.
   virtual void NotifyStarted() = 0;
