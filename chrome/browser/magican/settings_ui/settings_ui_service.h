@@ -29,7 +29,8 @@ enum class SettingsSurface {
   kLocalLogin,
   kSetup,
   kRunSetup,
-  kHud
+  kHud,
+  kDropLite,
 };
 
 std::optional<SettingsSurface> GetSettingsSurface(

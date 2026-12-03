@@ -67,6 +67,7 @@ source_set("settings_ui") {
     "//chrome/browser/lifetime",
     "//chrome/browser/magican/common:no_ai_tab",
     "//chrome/browser/magican/credential",
+    "//chrome/browser/magican/drop_lite",
     "//chrome/browser/magican/edge",
     "//chrome/browser/magican/host",
     "//chrome/browser/magican/settings",

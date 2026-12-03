@@ -303,6 +303,8 @@ class LocationBarView
   BrowserWindowInterface* browser() { return browser_; }
 
   bool CanUseMagicanVerbs() const;
+  bool IsDropLite();
+  bool SubmitDropLite(std::string text);
   // Highlights the verb at `verb_index` (OmniboxViewViews::MagicanVerb order:
   // Go, Do, Teach) in the trio, and announces it when `announce`.
   void UpdateMagicanVerbChip(size_t verb_index, bool announce);
@@ -609,6 +611,13 @@ class LocationBarView
   // Magican Go · Do · Teach trio: the group, and its three segments in
   // OmniboxViewViews::MagicanVerb order. Null unless CanUseMagicanVerbs().
   raw_ptr<views::View> magican_verb_chip_ = nullptr;
+#if BUILDFLAG(IS_MAC)
+  void RefreshDropLite(bool tab_changed = false);
+  raw_ptr<views::View> drop_lite_chip_ = nullptr;
+  raw_ptr<views::Label> drop_lite_frame_ = nullptr;
+  raw_ptr<views::LabelButton> drop_lite_mic_ = nullptr;
+  base::CallbackListSubscription drop_lite_subscription_;
+#endif
   raw_ptr<views::View> no_ai_icon_ = nullptr;
   base::CallbackListSubscription no_ai_tab_subscription_;
   std::array<raw_ptr<views::LabelButton>, 3> magican_verb_buttons_{};

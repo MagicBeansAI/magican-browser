@@ -1,0 +1,29 @@
+# Copyright 2026 The Chromium Authors
+# Use of this source code is governed by a BSD-style license that can be
+# found in the LICENSE file.
+
+assert(is_mac)
+
+source_set("drop_lite") {
+  sources = [
+    "drop_lite_document.h",
+    "drop_lite_document_mac.mm",
+  ]
+  public_deps = [
+    "//base",
+    "//content/public/browser",
+  ]
+  deps = [
+    "//chrome/browser/magican/common:no_ai_tab",
+    "//chrome/browser/magican/helpers:drop_speech",
+    "//chrome/browser/profiles:profile",
+    "//chrome/common:constants",
+    "//chrome/common:magican_ui_origin",
+    "//ui/gfx",
+    "//url",
+  ]
+  frameworks = [
+    "AppKit.framework",
+    "AVFoundation.framework",
+  ]
+}

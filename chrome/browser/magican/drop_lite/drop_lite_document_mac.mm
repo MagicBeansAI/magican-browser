@@ -1,0 +1,546 @@
+// Copyright 2026 The Chromium Authors
+// Use of this source code is governed by a BSD-style license that can be
+// found in the LICENSE file.
+
+#include "chrome/browser/magican/drop_lite/drop_lite_document.h"
+
+#import <AVFoundation/AVFoundation.h>
+#import <AppKit/AppKit.h>
+#include <IOKit/hidsystem/IOLLEvent.h>
+
+#include <utility>
+
+#include "base/command_line.h"
+#include "base/functional/bind.h"
+#include "base/memory/no_destructor.h"
+#include "base/strings/string_number_conversions.h"
+#include "base/strings/string_util.h"
+#include "base/strings/sys_string_conversions.h"
+#include "base/strings/utf_string_conversions.h"
+#include "base/task/bind_post_task.h"
+#include "base/timer/timer.h"
+#include "chrome/browser/magican/common/no_ai_tab.h"
+#include "chrome/browser/magican/helpers/drop_speech.h"
+#include "chrome/browser/profiles/profile.h"
+#include "chrome/common/chrome_switches.h"
+#include "chrome/common/magican_ui_origin.h"
+#include "content/public/browser/navigation_handle.h"
+#include "content/public/browser/render_frame_host.h"
+#include "content/public/browser/web_contents.h"
+#include "ui/gfx/native_ui_types.h"
+#include "url/origin.h"
+
+@interface MagicanDropSpeechDelegate : NSObject <AVSpeechSynthesizerDelegate> {
+ @public
+  base::RepeatingCallback<void(AVSpeechUtterance*, bool)> completion;
+}
+@end
+
+@implementation MagicanDropSpeechDelegate
+- (void)speechSynthesizer:(AVSpeechSynthesizer*)synthesizer
+    didFinishSpeechUtterance:(AVSpeechUtterance*)utterance {
+  completion.Run(utterance, true);
+}
+- (void)speechSynthesizer:(AVSpeechSynthesizer*)synthesizer
+    didCancelSpeechUtterance:(AVSpeechUtterance*)utterance {
+  completion.Run(utterance, false);
+}
+@end
+
+namespace magican::drop_lite {
+namespace {
+
+constexpr size_t kMaxEvents = 8;
+constexpr size_t kMaxText = 8192;
+constexpr auto kOptionHold = base::Milliseconds(420);
+constexpr unsigned short kLeftOption = 58;
+
+base::RepeatingCallbackList<void(content::WebContents*)>& Changes() {
+  static base::NoDestructor<
+      base::RepeatingCallbackList<void(content::WebContents*)>>
+      changes;
+  return *changes;
+}
+
+base::DictValue Accepted() {
+  return base::DictValue().Set("ok", true);
+}
+
+base::DictValue Refused() {
+  return base::DictValue()
+      .Set("ok", false)
+      .Set("error", "Lite is unavailable for this action");
+}
+
+bool ValidText(std::string_view text, size_t limit) {
+  return !text.empty() && text.size() <= limit && base::IsStringUTF8(text);
+}
+
+}  // namespace
+
+struct DropLiteDocument::NativeMedia {
+  explicit NativeMedia(base::WeakPtr<DropLiteDocument> owner) {
+    monitor = [NSEvent
+        addLocalMonitorForEventsMatchingMask:NSEventMaskFlagsChanged |
+                                             NSEventMaskKeyDown
+                                     handler:^NSEvent*(NSEvent* event) {
+                                       if (owner) {
+                                         owner->media_->OnKey(*owner, event);
+                                       }
+                                       return event;
+                                     }];
+    resign = [NSNotificationCenter.defaultCenter
+        addObserverForName:NSWindowDidResignKeyNotification
+                    object:nil
+                     queue:nil
+                usingBlock:^(NSNotification* notification) {
+                  if (owner && owner->web_contents() &&
+                      notification.object == owner->web_contents()
+                                                 ->GetTopLevelNativeWindow()
+                                                 .GetNativeNSWindow()) {
+                    owner->Interrupt();
+                  }
+                }];
+  }
+
+  ~NativeMedia() {
+    if (monitor) {
+      [NSEvent removeMonitor:monitor];
+    }
+    if (resign) {
+      [NSNotificationCenter.defaultCenter removeObserver:resign];
+    }
+    synthesizer.delegate = nil;
+    [synthesizer stopSpeakingAtBoundary:AVSpeechBoundaryImmediate];
+  }
+
+  void OnKey(DropLiteDocument& owner, NSEvent* event) {
+    const NSUInteger modifiers = event.modifierFlags;
+    if (!owner.Foreground() || event.type == NSEventTypeKeyDown ||
+        event.keyCode != kLeftOption ||
+        (modifiers & (NSEventModifierFlagCommand | NSEventModifierFlagControl |
+                      NSEventModifierFlagShift | NX_DEVICERALTKEYMASK))) {
+      if (option_down) {
+        option_down = false;
+        hold.Stop();
+        if (std::exchange(option_started, false)) {
+          owner.CancelCapture();
+        }
+      }
+      return;
+    }
+    const bool down = (modifiers & NX_DEVICELALTKEYMASK) != 0;
+    if (down == option_down) {
+      return;
+    }
+    option_down = down;
+    if (down) {
+      hold.Start(FROM_HERE, kOptionHold,
+                 base::BindOnce(
+                     [](base::WeakPtr<DropLiteDocument> doc) {
+                       if (doc && doc->Foreground() && !doc->capture_) {
+                         doc->StartCapture();
+                         doc->media_->option_started = !!doc->capture_;
+                       }
+                     },
+                     owner.GetWeakPtr()));
+    } else {
+      hold.Stop();
+      if (std::exchange(option_started, false)) {
+        owner.ReleaseCapture();
+      }
+    }
+  }
+
+  id __strong monitor = nil;
+  id __strong resign = nil;
+  AVSpeechSynthesizer* __strong synthesizer = nil;
+  MagicanDropSpeechDelegate* __strong delegate = nil;
+  AVSpeechUtterance* __strong utterance = nil;
+  base::OneShotTimer hold;
+  bool option_down = false;
+  bool option_started = false;
+};
+
+DOCUMENT_USER_DATA_KEY_IMPL(DropLiteDocument);
+
+DropLiteDocument::DropLiteDocument(content::RenderFrameHost* frame)
+    : DocumentUserData(frame),
+      WebContentsObserver(content::WebContents::FromRenderFrameHost(frame)) {
+  no_ai_subscription_ = ObserveNoAiTabChanges(base::BindRepeating(
+      [](DropLiteDocument* doc, base::WeakPtr<content::WebContents> changed) {
+        if (changed && changed.get() == doc->web_contents() && doc->active_) {
+          if (NoAiTab(changed.get())) {
+            doc->Interrupt();
+          }
+          doc->Notify();
+        }
+      },
+      base::Unretained(this)));
+}
+
+DropLiteDocument::~DropLiteDocument() {
+  Disconnect();
+}
+
+bool DropLiteDocument::IsCandidate(content::RenderFrameHost& frame) {
+  auto* contents = content::WebContents::FromRenderFrameHost(&frame);
+  auto* profile = Profile::FromBrowserContext(frame.GetBrowserContext());
+  if (!contents || contents->GetPrimaryMainFrame() != &frame ||
+      !frame.IsActive() || !frame.IsRenderFrameLive() || !profile ||
+      !profile->IsRegularProfile() || profile->IsOffTheRecord()) {
+    return false;
+  }
+  const auto& url = frame.GetLastCommittedURL();
+  const auto path = url.path();
+  const auto origin = chrome::ResolveMagicanUiOrigin(
+      base::CommandLine::ForCurrentProcess()->GetSwitchValueASCII(
+          switches::kMagicanUiOrigin));
+  return !url.has_username() && !url.has_password() &&
+         (path == "/home" || path == "/home/" || path == "/feed" ||
+          path == "/feed/") &&
+         frame.GetLastCommittedOrigin().IsSameOriginWith(origin) &&
+         frame.GetLastCommittedOrigin().IsSameOriginWith(url);
+}
+
+DropLiteDocument* DropLiteDocument::ActiveFor(content::WebContents* contents) {
+  auto* frame = contents ? contents->GetPrimaryMainFrame() : nullptr;
+  if (!frame) {
+    return nullptr;
+  }
+  auto* doc = GetForCurrentDocument(frame);
+  return doc && doc->Current() ? doc : nullptr;
+}
+
+base::CallbackListSubscription DropLiteDocument::Observe(
+    base::RepeatingCallback<void(content::WebContents*)> changed) {
+  return Changes().Add(std::move(changed));
+}
+
+base::WeakPtr<DropLiteDocument> DropLiteDocument::GetWeakPtr() {
+  return weak_factory_.GetWeakPtr();
+}
+
+bool DropLiteDocument::Current() const {
+  return active_ && web_contents() && !NoAiTab(web_contents()) &&
+         IsCandidate(render_frame_host());
+}
+
+bool DropLiteDocument::Foreground() const {
+  if (!Current() ||
+      web_contents()->GetVisibility() != content::Visibility::VISIBLE) {
+    return false;
+  }
+  NSWindow* window =
+      web_contents()->GetTopLevelNativeWindow().GetNativeNSWindow();
+  return window && window == NSApp.keyWindow;
+}
+
+void DropLiteDocument::Notify() {
+  if (web_contents()) {
+    Changes().Notify(web_contents());
+  }
+}
+
+void DropLiteDocument::SetActive(bool active) {
+  if (active == active_) {
+    return;
+  }
+  if (!active) {
+    Disconnect();
+    return;
+  }
+  active_ = true;
+  media_ = std::make_unique<NativeMedia>(GetWeakPtr());
+  Notify();
+}
+
+void DropLiteDocument::Disconnect() {
+  const bool was_active = std::exchange(active_, false);
+  Interrupt();
+  events_.clear();
+  if (pending_) {
+    std::move(pending_).Run(Refused());
+  }
+  card_id_.clear();
+  frame_caption_.clear();
+  media_.reset();
+  if (was_active) {
+    Notify();
+  }
+}
+
+void DropLiteDocument::PrimaryPageChanged(content::Page& page) {
+  if (!Current()) {
+    Disconnect();
+  }
+}
+
+void DropLiteDocument::DidFinishNavigation(
+    content::NavigationHandle* navigation) {
+  if (navigation->HasCommitted() && navigation->IsInPrimaryMainFrame() &&
+      active_ && !IsCandidate(render_frame_host())) {
+    Disconnect();
+  }
+}
+
+void DropLiteDocument::OnVisibilityChanged(content::Visibility visibility) {
+  if (visibility != content::Visibility::VISIBLE) {
+    Interrupt();
+  }
+}
+
+bool DropLiteDocument::Emit(std::string_view name, base::DictValue payload) {
+  if (!active_ || !web_contents() || !IsCandidate(render_frame_host()) ||
+      events_.size() >= kMaxEvents) {
+    return false;
+  }
+  auto event =
+      base::DictValue().Set("type", name).Set("payload", std::move(payload));
+  if (pending_) {
+    std::move(pending_).Run(Accepted().Set("event", std::move(event)));
+  } else {
+    events_.push_back(std::move(event));
+  }
+  return true;
+}
+
+void DropLiteDocument::RequestEvent(Reply reply) {
+  if (pending_) {
+    std::move(reply).Run(Refused());
+  } else if (events_.empty()) {
+    pending_ = std::move(reply);
+  } else {
+    auto event = std::move(events_.front());
+    events_.pop_front();
+    std::move(reply).Run(Accepted().Set("event", std::move(event)));
+  }
+}
+
+void DropLiteDocument::Invoke(std::string_view method,
+                              const base::DictValue& args,
+                              Reply reply) {
+  if (IsCandidate(render_frame_host()) && method == "dropLite.setActive" &&
+      args.size() == 1) {
+    if (auto active = args.FindBool("active")) {
+      SetActive(*active);
+      std::move(reply).Run(Accepted());
+      return;
+    }
+  }
+  if (active_ && IsCandidate(render_frame_host()) &&
+      method == "dropLite.nextEvent" && args.empty()) {
+    RequestEvent(std::move(reply));
+    return;
+  }
+  if (Current()) {
+    if (method == "dropLite.stopSpeaking" && args.empty()) {
+      StopSpeaking();
+      std::move(reply).Run(Accepted());
+      return;
+    }
+    if (method == "dropLite.frame.set" && SetFrame(args)) {
+      std::move(reply).Run(Accepted());
+      return;
+    }
+    if (method == "dropLite.speak" && args.size() == 1) {
+      const auto* text = args.FindString("text");
+      if (text && Speak(*text)) {
+        std::move(reply).Run(Accepted());
+        return;
+      }
+    }
+  }
+  std::move(reply).Run(Refused());
+}
+
+bool DropLiteDocument::SetFrame(const base::DictValue& args) {
+  const auto* id = args.Find("cardId");
+  const auto* chrome = args.Find("chrome");
+  if (args.size() != 2 || !id || !chrome) {
+    return false;
+  }
+  std::string card_id;
+  std::u16string caption;
+  if (!id->is_none() || !chrome->is_none()) {
+    if (!id->is_string() || !ValidText(id->GetString(), 256) ||
+        !chrome->is_dict()) {
+      return false;
+    }
+    const auto& fields = chrome->GetDict();
+    const auto* title = fields.FindString("title");
+    const auto* byline = fields.FindString("byline");
+    const auto position = fields.FindInt("position");
+    const auto total = fields.FindInt("total");
+    if (!title || !ValidText(*title, 256) ||
+        (byline && !ValidText(*byline, 128)) ||
+        position.has_value() != total.has_value() ||
+        (position &&
+         (*position < 1 || *position > *total || *total > 100000)) ||
+        fields.size() != 1u + (byline ? 1u : 0u) + (position ? 2u : 0u)) {
+      return false;
+    }
+    card_id = id->GetString();
+    caption = base::UTF8ToUTF16(*title);
+    if (byline) {
+      caption += u" · " + base::UTF8ToUTF16(*byline);
+    }
+    if (position) {
+      caption += u" · " + base::NumberToString16(*position) + u"/" +
+                 base::NumberToString16(*total);
+    }
+  }
+  if (card_id_ != card_id) {
+    CancelCapture();
+    if (media_->utterance) {
+      StopSpeaking();
+    }
+  }
+  card_id_ = std::move(card_id);
+  if (frame_caption_ != caption) {
+    frame_caption_ = std::move(caption);
+    Notify();
+  }
+  return true;
+}
+
+bool DropLiteDocument::Submit(std::string text) {
+  text = std::string(base::TrimWhitespaceASCII(text, base::TRIM_ALL));
+  return Foreground() && ValidText(text, kMaxText) &&
+         Emit("omnibar.submit", base::DictValue().Set("text", std::move(text)));
+}
+
+void DropLiteDocument::ToggleMicrophone() {
+  if (!Foreground()) {
+    return;
+  }
+  if (capture_) {
+    ReleaseCapture();
+  } else {
+    StartCapture();
+  }
+}
+
+void DropLiteDocument::StartCapture() {
+  if (!Foreground() || capture_) {
+    return;
+  }
+  StopSpeaking();
+  released_ = false;
+  capture_ = helpers::BeginDropSpeech(base::BindOnce(
+      &DropLiteDocument::FinishCapture, GetWeakPtr(), ++capture_generation_));
+  if (!capture_) {
+    Emit("talk.release");
+    return;
+  }
+  if (!Emit("talk.hold")) {
+    CancelCapture();
+    return;
+  }
+  Notify();
+}
+
+void DropLiteDocument::ReleaseCapture() {
+  if (capture_ && !std::exchange(released_, true)) {
+    if (Foreground()) {
+      capture_->Release();
+      Notify();
+    } else {
+      CancelCapture();
+    }
+  }
+}
+
+void DropLiteDocument::CancelCapture() {
+  if (!capture_) {
+    return;
+  }
+  ++capture_generation_;
+  capture_->Cancel();
+  capture_.reset();
+  released_ = false;
+  Emit("talk.release");
+  Notify();
+}
+
+void DropLiteDocument::FinishCapture(uint64_t generation,
+                                     std::string transcript) {
+  if (generation != capture_generation_ || !capture_) {
+    return;
+  }
+  capture_.reset();
+  const bool released = std::exchange(released_, false);
+  auto payload = base::DictValue();
+  transcript =
+      std::string(base::TrimWhitespaceASCII(transcript, base::TRIM_ALL));
+  if (released && Foreground() && ValidText(transcript, kMaxText)) {
+    payload.Set("transcript", std::move(transcript));
+  }
+  Emit("talk.release", std::move(payload));
+  Notify();
+}
+
+bool DropLiteDocument::Speak(std::string_view text) {
+  text = base::TrimWhitespaceASCII(text, base::TRIM_ALL);
+  if (!Foreground() || capture_ || !ValidText(text, kMaxText) ||
+      media_->utterance ||
+      (!listen_authorized_ &&
+       !render_frame_host().ConsumeTransientUserActivation())) {
+    return false;
+  }
+  if (!media_->synthesizer) {
+    media_->synthesizer = [[AVSpeechSynthesizer alloc] init];
+    media_->delegate = [[MagicanDropSpeechDelegate alloc] init];
+    media_->delegate->completion =
+        base::BindPostTaskToCurrentDefault(base::BindRepeating(
+            [](base::WeakPtr<DropLiteDocument> doc,
+               AVSpeechUtterance* utterance, bool finished) {
+              if (doc && doc->media_ && doc->media_->utterance == utterance) {
+                doc->OnSpeechEnded(finished);
+              }
+            },
+            GetWeakPtr()));
+    media_->synthesizer.delegate = media_->delegate;
+  }
+  media_->utterance = [AVSpeechUtterance
+      speechUtteranceWithString:base::SysUTF8ToNSString(text)];
+  if (!media_->synthesizer || !media_->utterance) {
+    Emit("listen.state", base::DictValue().Set("state", "unavailable"));
+    return false;
+  }
+  listen_authorized_ = true;
+  Emit("listen.state", base::DictValue().Set("state", "speaking"));
+  [media_->synthesizer speakUtterance:media_->utterance];
+  return true;
+}
+
+void DropLiteDocument::StopSpeaking() {
+  const bool was_authorized = std::exchange(listen_authorized_, false);
+  if (media_ && media_->utterance) {
+    media_->utterance = nil;
+    [media_->synthesizer stopSpeakingAtBoundary:AVSpeechBoundaryImmediate];
+  }
+  if (was_authorized) {
+    Emit("listen.state", base::DictValue().Set("state", "idle"));
+  }
+}
+
+void DropLiteDocument::OnSpeechEnded(bool finished) {
+  media_->utterance = nil;
+  listen_authorized_ = finished && Foreground();
+  Emit("listen.state", base::DictValue().Set(
+                           "state", listen_authorized_ ? "finished" : "idle"));
+}
+
+void DropLiteDocument::Interrupt() {
+  events_.clear();
+  if (media_) {
+    media_->hold.Stop();
+    media_->option_down = false;
+    media_->option_started = false;
+  }
+  CancelCapture();
+  StopSpeaking();
+}
+
+}  // namespace magican::drop_lite

@@ -23,6 +23,7 @@
 #include "chrome/browser/magican/credential/credential_mac.h"
 #include "chrome/browser/magican/credential/credential_policy.h"
 #include "chrome/browser/magican/credential/credential_request.h"
+#include "chrome/browser/magican/drop_lite/drop_lite_document.h"
 #include "chrome/browser/magican/edge/edge_browser.h"
 #include "chrome/browser/magican/edge/edge_host.h"
 #include "chrome/browser/magican/edge/edge_native_platform.h"
@@ -121,6 +122,9 @@ std::optional<LocalStateCommand> LocalCommand(Command command) {
 }
 
 bool AllowsCommand(SettingsSurface surface, Command command) {
+  if (surface == SettingsSurface::kDropLite) {
+    return false;
+  }
   if (surface == SettingsSurface::kLocalLogin) {
     return command == Command::kEngineSignIn;
   }
@@ -871,6 +875,9 @@ std::optional<SettingsSurface> GetSettingsSurface(
   }
   if (url == GURL("chrome://magican-run/") && frame.GetWebUI()) {
     return SettingsSurface::kRunSetup;
+  }
+  if (drop_lite::DropLiteDocument::IsCandidate(frame)) {
+    return SettingsSurface::kDropLite;
   }
   if (IsServerSettingsUrl(url)) {
     return SettingsSurface::kServerSettings;
