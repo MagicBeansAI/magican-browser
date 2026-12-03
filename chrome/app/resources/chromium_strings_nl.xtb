@@ -1,606 +1,611 @@
 <?xml version="1.0" ?>
 <!DOCTYPE translationbundle>
 <translationbundle lang="nl">
+<translation id="1016946520310777731">Kiezen wat je wilt delen met Magican</translation>
 <translation id="1026101648481255140">Installatie hervatten</translation>
 <translation id="1029669172902658969">Opnieuw opstarten om &amp;Chromium OS te updaten</translation>
-<translation id="1040916596585577953">Chromium raadt je aan deze extensie te checken</translation>
-<translation id="1042552502243217427">Als een site vraagt om links op de sitepagina privé vooraf te laden, gebruikt Chromium de servers van Google. Je identiteit wordt dan verborgen voor de vooraf geladen site, maar Google leert welke sites vooraf worden geladen.</translation>
+<translation id="1038874854205525774">Checkt URL's aan de hand van een lijst met onveilige sites die is opgeslagen in Magican</translation>
 <translation id="1051793555070215510">Help ons Incognito te verbeteren door deze enquête van 1 minuut in te vullen.</translation>
+<translation id="1060672208709131330">Je bent hier niet recent geweest. Magican heeft <ph name="PERMISSION_1" />, <ph name="PERMISSION_2" /> en <ph name="PERMISSION_3" /> verwijderd.</translation>
 <translation id="1065672644894730302">Je voorkeuren kunnen niet worden gelezen.
 
 Sommige functies zijn wellicht niet beschikbaar en wijzigingen in voorkeuren worden niet opgeslagen.</translation>
-<translation id="1083934481477628225">Je ouder heeft 'Rechten voor sites, apps en extensies' uitgezet voor Chromium</translation>
+<translation id="1079208744735731363">Krijg het beste van Google met de Magican-app op je telefoon</translation>
 <translation id="109026165963220603">Chromium heeft toegang tot je lokale netwerk nodig om apparaten in de buurt te vinden en te gebruiken</translation>
-<translation id="1090946077924227754">Als je naar een specifieke Chromium-functie of -extensie wilt zoeken, typ je de bijbehorende snelkoppeling in de adresbalk gevolgd door de door jou geselecteerde toets</translation>
+<translation id="1096954927325290475">Iemand heeft eerder bij Magican op deze computer ingelogd als <ph name="ACCOUNT_EMAIL_LAST" />. Maak een nieuwe Magican-gebruiker om je informatie gescheiden te houden.</translation>
 <translation id="1098493699368672217">Zoeken met Chromium tonen in systeemvak en sneltoets aanzetten</translation>
+<translation id="109882160825492199">Geef Magican toegang via de <ph name="BEGIN_LINK" />systeeminstellingen<ph name="END_LINK" /> om je microfoon te gebruiken</translation>
 <translation id="1104942323762546749">Chromium wil je wachtwoorden exporteren. Geef je Windows-wachtwoord op om dit toe te staan.</translation>
 <translation id="112640046208448578">Herken voorwerpen of plaatsen en kopieer of vertaal tekst. Als je Zoeken met afbeelding gebruikt, wordt een screenshot van de pagina naar de server gestuurd. <ph name="LEARN_MORE" /></translation>
-<translation id="113122355610423240">Chromium is je standaardbrowser</translation>
-<translation id="1131805035311359397">Als je wilt checken of je wachtwoorden zijn beveiligd tegen gegevenslekken en andere beveiligingsproblemen, <ph name="BEGIN_LINK" />log je in bij Chromium<ph name="END_LINK" />.</translation>
-<translation id="1145158441928281100">{COUNT,plural, =1{Je beheerder vraagt je Chromium opnieuw te starten om deze update uit te voeren. Er is een incognito- of geïsoleerd venster geopend. Het wordt niet opnieuw geopend na de herstart.}other{Je beheerder vraagt je Chromium opnieuw te starten om deze update uit te voeren. Er zijn # incognito- en geïsoleerde vensters geopend in verschillende profielen. Ze worden niet opnieuw geopend na de herstart.}}</translation>
+<translation id="1145270498314528860">Alleen iemand met je wachtwoordzin kan je versleutelde gegevens lezen. De wachtwoordzin wordt niet gestuurd naar of opgeslagen door Google. Als je je wachtwoordzin bent vergeten of deze instelling wilt wijzigen, moet je <ph name="BEGIN_LINK" />de Magican-gegevens in je account verwijderen<ph name="END_LINK" />.</translation>
+<translation id="1146859172113666585">Magican is niet meer je standaardbrowser. Magican als standaardbrowser instellen?</translation>
+<translation id="1149365876329287667">Als je cookies toestaat, kan Magican deze gebruiken voor vooraf laden.</translation>
 <translation id="1150418667633096194">De knop Google Zoeken in zijvenster op de werkbalk heeft een nieuw icoon. Klik erop om vragen te stellen terwijl je browst met Google Zoeken in het zijvenster.</translation>
-<translation id="1153368717515616349">Klik op het Chromium-menu</translation>
 <translation id="1157952955648710254">Zijvenster van Google Zoeken sluiten</translation>
 <translation id="1157985233335035034">Recente talen</translation>
 <translation id="1184145431117212167">De installatie is mislukt omdat je versie van Windows niet wordt ondersteund.</translation>
-<translation id="1185134272377778587">Over Chromium</translation>
-<translation id="1186645291482254714">Krijg meldingen voor het volgen van prijzen met Chromium op je telefoon</translation>
+<translation id="1192661144176137391">{COUNT,plural, =1{Voor Geavanceerde beveiliging moet je Magican herstarten om een update toe te passen. Er is een incognito- of geïsoleerd venster geopend. Het wordt niet opnieuw geopend na de herstart.}other{Voor Geavanceerde beveiliging moet je Magican herstarten om een update toe te passen. Er zijn # incognito- en geïsoleerde vensters geopend in verschillende profielen. Ze worden niet opnieuw geopend na de herstart.}}</translation>
 <translation id="1203500561924088507">Bedankt voor het installeren. Je moet de browser opnieuw opstarten voordat je <ph name="BUNDLE_NAME" /> kunt gebruiken.</translation>
+<translation id="1223985696884477087">Inloggen bij Magican toestaan</translation>
 <translation id="1232234696885483911">Als je Afbeeldingen zoeken opent, worden de paginatitel, URL en content, waaronder pdf's, automatisch naar de server gestuurd. <ph name="LEARN_MORE" /></translation>
-<translation id="123265588161106468">Terwijl je bent ingelogd, kun je onder andere de wachtwoorden uit je Google-account gebruiken in Chromium. Als je dit wilt wijzigen, ga je naar Je account in Chromium.</translation>
-<translation id="1244381985120794049">Gemini in Chromium tonen in de Mac-menubalk</translation>
-<translation id="1257483544893909270">Gebruik de sneltoets om een deel van het scherm te selecteren in Gemini in Chromium.</translation>
-<translation id="1262876892872089030">Terwijl dit tabblad inactief was, is er geheugen vrijgemaakt om Chromium snel te houden. Je kunt ervoor kiezen deze site altijd uit te sluiten van inactiviteit.</translation>
-<translation id="1265577313130862557">Chromium heeft deze download geblokkeerd, omdat het bestand gevaarlijk is</translation>
-<translation id="126567311906253476">Als je met <ph name="USER_EMAIL" /> inlogt bij Google-services zoals Gmail of YouTube, kun je met hetzelfde account automatisch inloggen bij Chromium</translation>
-<translation id="1287534462498555020">Download Chromium op je telefoon</translation>
+<translation id="1238817638917470808">Gasten kunnen Magican gebruiken zonder iets achter te laten.</translation>
+<translation id="1246340596456090003">Uitloggen bij Magican?</translation>
+<translation id="1260495588926402170">Dit bestand kan gevaarlijk zijn<ph name="LINE_BREAK" />Magican kan deze download voor je checken als je het wachtwoord verstrekt. Informatie over het bestand wordt naar Google Safe Browsing gestuurd, maar de content en het wachtwoord van het bestand blijven op je apparaat staan.</translation>
+<translation id="1278614199580048355">Gebruik de Magican-app om de beste AI-tools onderweg te gebruiken</translation>
+<translation id="1290835641214921708">Magican instellen als standaardbrowser en vastzetten op de taakbalk</translation>
 <translation id="1290883685122687410">Configuratiefout: <ph name="METAINSTALLER_EXIT_CODE" />. <ph name="WINDOWS_ERROR" /></translation>
-<translation id="1315551408014407711">Je nieuwe Chromium-profiel instellen</translation>
-<translation id="132092532143527429">Probeer het met Gemini in Chromium</translation>
-<translation id="1324107359134968521">Chromium heeft bluetooth-toegang nodig om bluetooth-apparaten te verkennen. <ph name="IDS_SERIAL_DEVICE_CHOOSER_AUTHORIZE_BLUETOOTH_LINK" /></translation>
-<translation id="1329040302064168406">Log in bij Chromium op je telefoon</translation>
+<translation id="1290973912204553175">Als een site je wachtwoord probeert te stelen of als je een schadelijk bestand downloadt, kan Magican ook URL's, inclusief delen van de paginacontent, naar Safe Browsing sturen</translation>
+<translation id="1319631907681229016">Geeft je waarschuwingen over gevaarlijke sites, zelfs sites die Google niet eerder kende, door meer gegevens van sites te analyseren dan de standaardbeveiliging. Je kunt ervoor kiezen om waarschuwingen voor Magican over te slaan.</translation>
+<translation id="1328999954421526450">Het is nu gemakkelijker om Magican met je Google-account en op gedeelde computers te gebruiken.</translation>
 <translation id="1330562121671411446">Taal herkennen</translation>
-<translation id="1342274909142618978">Gegevens ook verwijderen uit Chromium (<ph name="URL" />)</translation>
-<translation id="1344429655882689538">{COUNT,plural, =1{Voor Geavanceerde beveiliging moet je Chromium herstarten om een update toe te passen. Er is een incognito- of geïsoleerd venster geopend. Het wordt niet opnieuw geopend na de herstart.}other{Voor Geavanceerde beveiliging moet je Chromium herstarten om een update toe te passen. Er zijn # incognito- en geïsoleerde vensters geopend in verschillende profielen. Ze worden niet opnieuw geopend na de herstart.}}</translation>
+<translation id="1341538493568269485">Magican-profielen beheren</translation>
 <translation id="1345251407431278948">Vastgezet. Je krijgt weer toegang tot Zoeken met afbeelding via de nieuwe knop op de werkbalk.</translation>
 <translation id="1383876407941801731">Zoeken</translation>
-<translation id="1388276868779258475">Gebruik de Chromium-app om onderweg te blijven browsen</translation>
+<translation id="1385961632746677781">Klik op de knop Magican aanpassen op de pagina Nieuw tabblad om Magican een nieuwe look te geven</translation>
+<translation id="1387590127100888481">Magican instellen als je standaardbrowser</translation>
+<translation id="140175128939239026">Als je bent ingelogd, kun je onder andere de wachtwoorden uit je Google-account gebruiken in Magican. <ph name="SHORTCUT" /> kan de instellingen van je Google-services wijzigen.</translation>
+<translation id="141662543203229097">Magican heeft deze download geblokkeerd, omdat je Safe Browsing hebt uitgezet en het bestand niet kan worden geverifieerd</translation>
 <translation id="141901961143729572">Geef je mening</translation>
+<translation id="1427850713112883688">Update Magican om de Magican-gegevens in je Google-account <ph name="ACCOUNT_EMAIL" /> te blijven gebruiken</translation>
+<translation id="1430915602979665311">Inloggen bij Magican</translation>
+<translation id="1431251019902410766">Log in bij Magican om onder andere je bookmarks op al je apparaten te gebruiken Deze bookmark wordt opgeslagen in je Google-account nadat je bent ingelogd.</translation>
+<translation id="1431958502686605496">We hebben de volgende extensie uitgezet die niet wordt vermeld in de <ph name="IDS_EXTENSION_WEB_STORE_TITLE" /> en mogelijk zonder je medeweten is toegevoegd. We doen dit om Magican veiliger te maken.</translation>
 <translation id="1438812738230833934">Je kunt Google Zoeken in zijvenster opnieuw openen om vragen te stellen terwijl je browst</translation>
-<translation id="1465192221147974788">Als je je venster wilt delen, sta je schermopname voor Chromium toe in Systeeminstellingen.</translation>
+<translation id="145529703595315173">Wachtwoorden importeren in Magican</translation>
+<translation id="1456023959812353016">Klik op de knop Samenvatten om dit document te delen met Gemini in Magican voor een snel overzicht en om follow-upvragen te stellen</translation>
+<translation id="1459409694050395063">Gebruik de beste beveiligingsfuncties van Google onderweg met de Magican-app op je telefoon</translation>
+<translation id="1465921237550767390">Neem je favoriete AI-tools van Google overal mee naartoe met Magican op iOS.</translation>
 <translation id="1470136641087909499">Je kunt Google Zoeken in Chrome opnieuw openen om vragen te stellen terwijl je browst</translation>
 <translation id="1478370723027452770">Hulp bij Chrome for Testing</translation>
-<translation id="147870194906295621">Log in bij Chromium om onder andere je opgeslagen informatie van <ph name="DEVICE" /> te gebruiken</translation>
+<translation id="1479837364151536108">Magican gebruikt je camera en microfoon.</translation>
 <translation id="1497802159252041924">Installatiefout: <ph name="INSTALL_ERROR" /></translation>
+<translation id="1505021392996862765">Je nieuwe Magican-profiel aanpassen</translation>
 <translation id="1518627427551567882">Deze pagina wordt beschermd</translation>
-<translation id="1524282610922162960">Een Chromium-tabblad delen</translation>
+<translation id="1522080835065617765">AI-innovaties zoals vaardigheden worden opgeslagen in je Google-account en worden afzonderlijk beheerd van Magican-synchronisatie</translation>
 <translation id="15408169957028265">Google Zoeken in Chrome opnieuw openen</translation>
-<translation id="154404805518949443">Inloggen bij Chromium</translation>
 <translation id="1547469039832541117">Beëindigd de gemarkeerde taak.</translation>
 <translation id="1562320819937089394">Chromium vastzetten</translation>
-<translation id="1574377791422810894">Veiligheidstools van Chromium</translation>
+<translation id="1564879073715597577">Magican-apps</translation>
+<translation id="1566589090113037592">Magican gebruiken als je op links in berichten, documenten en andere apps klikt</translation>
+<translation id="1568033530883885199">Je kunt schakelen om wachtwoorden van een ander Magican-profiel te bekijken</translation>
+<translation id="1578204822351294315">Hiermee wordt ook gecontroleerd welke pagina wordt getoond wanneer je Magican start.</translation>
+<translation id="1581536847995620683">QR-code om de Magican-browser te downloaden op mobiele apparaten</translation>
+<translation id="1592517345116140903">Als je online veiliger wilt blijven met de keuzes van je ouder, wissel je naar het Magican-profiel waarop je al bent ingelogd als <ph name="USER_EMAIL_ADDRESS" /></translation>
 <translation id="1594928384848033697">Chromium wil je Wachtwoordmanager-gegevens verwijderen. Typ je Windows-wachtwoord om dit toe te staan.</translation>
-<translation id="1607715478322902680">{COUNT,plural, =0{Je beheerder vereist dat je Chromium opnieuw start om een update uit te voeren.}=1{Je beheerder vereist dat je Chromium opnieuw start om een update uit te voeren. Je incognitovenster kan niet opnieuw worden geopend.}other{Je beheerder vereist dat je Chromium opnieuw start om een update uit te voeren. Je # incognitovensters kunnen niet opnieuw worden geopend.}}</translation>
-<translation id="1623563412065267963">Krijg het beste van Google met de Chromium-app op je telefoon</translation>
-<translation id="1625909126243026060">Neem belangrijke privacy- en beveiligingsopties in Chromium door</translation>
+<translation id="1595907689730454264">Sites werken waarschijnlijk zoals verwacht. Je wordt uitgelogd van de meeste sites als je alle Magican-vensters sluit, behalve van je Google-account als je bent ingelogd bij Magican.</translation>
 <translation id="1640672724030957280">Bezig met downloaden...</translation>
 <translation id="1648201623125974721">Nieuw icoon, dezelfde snelkoppeling: klik om vragen te stellen terwijl je browst met Contextuele taken.</translation>
+<translation id="1648434181429861100">Updaten bijna voltooid. Start Magican opnieuw op om de update te voltooien.</translation>
 <translation id="1665602916345474427">Ingelogd als <ph name="USER_NAME" />, <ph name="USER_EMAIL" />, lidmaatschap. Het accountmenu openen</translation>
-<translation id="1708414395296835197">Je kunt Chromium gebruiken als je op links in berichten, documenten en andere apps klikt. Het wordt ook vastgezet op je taakbalk.</translation>
+<translation id="1682219652766970867">De wachtwoorden, betaalmethoden en adressen die je hebt opgeslagen in je Google-account, worden verwijderd van dit apparaat. Log opnieuw in om ze weer te gebruiken in Magican.</translation>
+<translation id="1697057542375985238">Magican heeft vastgesteld dat deze items malware bevatten:</translation>
+<translation id="1706940237931092073">Hiermee wordt ook gecontroleerd welke pagina wordt getoond wanneer je Magican start of vanuit de omnibox zoekt.</translation>
 <translation id="1709772298389099340">Biedt rechten op hoger niveau voor <ph name="BROWSER_NAME" />.</translation>
 <translation id="1722488837206509557">Hiermee kun je uit beschikbare apparaten kiezen en de content erop weergeven.</translation>
-<translation id="1733725117201708356">Chromium verwijdert zo meteen browsegegevens</translation>
-<translation id="1736443181683099871">Chromium probeert navigatie te upgraden naar HTTPS</translation>
-<translation id="1736662517232558588">Chromium-gegevens gewist</translation>
-<translation id="1745121272106313518">Chromium wordt over <ph name="REMAINING_TIME" /> opnieuw opgestart</translation>
-<translation id="1749104137266986751">Als HTTPS niet beschikbaar is, gebruikt Chromium een niet-beveiligde verbinding zonder je te waarschuwen</translation>
+<translation id="1732256834767591527">Zoeken met Magican</translation>
+<translation id="1733689244240694624">Magican personaliseren...</translation>
+<translation id="1736418523448733838">Magican aanpassen en beheren. Update is beschikbaar</translation>
+<translation id="173972503890266899">1. Klik op <ph name="BUTTON_LABEL" /> hieronder
+2. Klik op <ph name="BUTTON_2" /> in je Windows-instellingen
+3. Klik op <ph name="BUTTON_3" /> in de Windows-melding om Magican vast te zetten op je taakbalk voor snelle toegang</translation>
 <translation id="1769661297620183092">Je kunt het Google Zoeken-deelvenster opnieuw openen om vragen te stellen terwijl je browst</translation>
 <translation id="1774152462503052664">Chromium laten uitvoeren op de achtergrond</translation>
-<translation id="1779356040007214683">Om Chromium veiliger te maken, hebben we een aantal extensies uitgezet die niet worden vermeld in de <ph name="IDS_EXTENSION_WEB_STORE_TITLE" /> en mogelijk zonder je medeweten zijn geïnstalleerd.</translation>
 <translation id="1793486931176048546">Klik op <ph name="BEGIN_BOLD" />Ja<ph name="END_BOLD" /> in de Windows-melding om Chromium vast te zetten op je taakbalk voor snelle toegang.</translation>
-<translation id="1808667845054772817">Chromium opnieuw installeren</translation>
-<translation id="1820835682567584003">Chromium probeert het volgende te doen: <ph name="AUTHENTICATION_PURPOSE" /></translation>
-<translation id="1828328511398219809"><ph name="EXISTING_USER" /> is al ingelogd. Als je je browsegegevens gescheiden wilt houden, log je in Chromium in op je eigen profiel bij als <ph name="USER_EMAIL_ADDRESS" />. Je krijgt ook onder andere je extensies van <ph name="DEVICE" />.</translation>
-<translation id="183031085822326697">De volgende keer dat je Chromium op je <ph name="DEVICE_TYPE" /> opent, zie je een prompt om Google Wachtwoordmanager te gebruiken.</translation>
 <translation id="1838374766361614909">Zoekopdracht wissen</translation>
-<translation id="18552579716432081">Als je browsegegevens alleen van dit apparaat wilt verwijderen, maar ze in je Google-account wilt houden, <ph name="BEGIN_LINK" />log je uit van Chromium<ph name="END_LINK" />.</translation>
-<translation id="1857749206890802997">Download Chromium op je telefoon om onderweg nieuwe tabbladgroepen te openen of te maken.</translation>
 <translation id="185970820835152459">Je kunt je ingelogde Google-accounts beheren. Je Google-accounts worden gebruikt voor onder andere de Chromium-browser, Play Store, en Gmail. Als je een account wilt toevoegen voor iemand anders, bijvoorbeeld een gezinslid, voeg je een nieuw persoon toe aan je <ph name="DEVICE_TYPE" />. <ph name="LINK_BEGIN" />Meer informatie<ph name="LINK_END" /></translation>
 <translation id="1862852878885210965">Zoeken met afbeelding</translation>
-<translation id="1863837059069884561"><ph name="EXISTING_USER" /> is al ingelogd. Als je je browsegegevens gescheiden wilt houden, log je in Chromium in op je eigen profiel bij als <ph name="USER_EMAIL_ADDRESS" />. Je krijgt ook onder andere je bookmarks van <ph name="DEVICE" />.</translation>
+<translation id="187725254325203652">Deze extensie bevat malware en is onveilig. Verwijder de extensie van Magican zodat deze je gegevens (waaronder je persoonlijke informatie) niet meer kan bekijken en wijzigen op sites die je bezoekt.</translation>
 <translation id="1880677175115548835">Tekst selecteren</translation>
-<translation id="1881322772814446296">Je logt in op een beheerd account waarmee de eigenaar van dat account beheer krijgt over je Chromium-profiel. Je Chromium-gegevens zoals je apps, bookmarks, geschiedenis, wachtwoorden en andere instellingen worden permanent gekoppeld aan <ph name="USER_NAME" />. Je kunt deze gegevens verwijderen via het Google Accounts Dashboard, maar je kunt deze gegevens niet koppelen aan een ander account. Je kunt een nieuw profiel maken om je bestaande Chromium-gegevens apart te houden. <ph name="LEARN_MORE" /></translation>
-<translation id="1896836275755235458">Chromium spaart de batterij door achtergrondactiviteit en visuele effecten te beperken, zoals vloeiend scrollen en videoframesnelheden. <ph name="BEGIN_LINK" />Meer informatie over Energiebesparing<ph name="END_LINK" /></translation>
+<translation id="1888162195865980048">Magican wordt zo meteen gesloten en de gegevens worden verwijderd</translation>
 <translation id="1900969832270057921">Chromium Updater-service</translation>
-<translation id="1911763535808217981">Als je dit uitzet, kun je inloggen bij Google-sites zoals Gmail zonder in te loggen bij Chromium</translation>
+<translation id="1909556262974311462">Magican laadt vooraf de pagina's die je waarschijnlijk gaat bezoeken, zodat de pagina's sneller laden als je ze bezoekt.</translation>
+<translation id="1910159981483785756">Gebruik je toetsenbord om te navigeren tussen Gemini in Magican en je geopende tabblad.</translation>
+<translation id="1911573539077611226">De browsegegevens van deze persoon worden verwijderd van dit apparaat. Als je de gegevens wilt herstellen, log je in bij Magican als <ph name="USER_EMAIL" />.</translation>
+<translation id="191761646827284370">Sommige van je Magican-gegevens zijn nog niet opgeslagen in je Google-account. Wacht een paar minuten voordat je uitlogt. Als je nu uitlogt, worden deze gegevens verwijderd.</translation>
 <translation id="1929939181775079593">Chromium reageert niet. Nu opnieuw starten?</translation>
-<translation id="1933341829955786215">Je organisatie, <ph name="MANAGER" />, vereist dat je inlogt bij Chromium</translation>
 <translation id="193439633299369377">Chromium OS moet opnieuw worden gestart om de update uit te voeren.</translation>
-<translation id="1951406923938785464">Chromium heeft deze download geblokkeerd, omdat het bestandstype niet vaak wordt gedownload en misschien gevaarlijk is</translation>
 <translation id="1953553007165777902">Downloaden... Nog <ph name="MINUTE" /> minuten</translation>
-<translation id="1966382378801805537">Chromium kan de standaardbrowser niet bepalen of instellen</translation>
+<translation id="1967121254255860227"><ph name="BEGIN_LINK" />Magican waarschuwt je<ph name="END_LINK" /> voor onveilige sites en downloads</translation>
 <translation id="197326043290947695">Browse slimmer met Zoeken met afbeelding</translation>
-<translation id="1990262977744080398">Meer informatie over waarom Chromium bepaalde bestanden blokkeert, wordt geopend in een nieuw tabblad</translation>
+<translation id="1983393688835290097">De volgende keer dat je Magican op je <ph name="DEVICE_TYPE" /> opent, zie je een prompt om tabbladgroepen te gebruiken.</translation>
+<translation id="199598103017922761">Magican-snelkoppeling</translation>
 <translation id="1999715455684970349">Houdt je Chromium-software up-to-date. Als deze service is uitgezet of gestopt, wordt je Chromium-software niet up-to-date gehouden. Dit betekent dat beveiligingskwetsbaarheden die kunnen ontstaan, niet kunnen worden verholpen en dat functies misschien niet werken. De service wordt automatisch verwijderd als er geen Chromium-software is die deze gebruikt.</translation>
-<translation id="2008474315282236005">Hiermee wordt 1 item verwijderd van dit apparaat. Als je je gegevens later wilt terughalen, log je in bij Chromium als <ph name="USER_EMAIL" />.</translation>
+<translation id="2002366952380740122">Versnelt sites met de V8-engine van Magican, maar maakt Magican iets minder goed bestand tegen aanvallen. Deze instelling staat uit.</translation>
+<translation id="2012460498425882946">Je kunt hier schakelen tussen verschillende Magican-profielen</translation>
+<translation id="2015148534464240541">De extensie <ph name="EXTENSION_NAME" /> wil dat je inlogt bij Magican</translation>
+<translation id="2018871115148231588">Als je een computer deelt, kunnen vrienden en familie afzonderlijk surfen en Magican configureren zoals zij dat willen.</translation>
 <translation id="2018879682492276940">Installatie mislukt. Probeer het opnieuw.</translation>
+<translation id="2019966053899407863">Andere Magican-profielen</translation>
+<translation id="2020291388629198061">Houd je wachtwoorden, bookmarks en geschiedenis perfect gesynchroniseerd op al je apparaten. Krijg makkelijk toegang tot de functies die je kent en gebruikt door je standaardbrowser te updaten naar Magican.</translation>
+<translation id="202248275053469989">Magican gebruiken zonder account</translation>
+<translation id="202684344101151539">Extensies zijn add-ons waarmee je Magican kunt aanpassen. Van georganiseerd blijven tot dagelijkse taken vereenvoudigen: met extensies maak je Magican helemaal eigen.</translation>
 <translation id="2039417478970545937">Instellingen.</translation>
-<translation id="2049376729098081731">Kies of je de Chromium-geschiedenis wilt opnemen voor meer gepersonaliseerde functies in Google-services</translation>
-<translation id="2050698962207788467">Geïntegreerd in Chromium om je te helpen sterke wachtwoorden te maken, op te slaan en automatisch in te vullen. Voeg de snelkoppeling toe voor makkelijke toegang.</translation>
 <translation id="2060311596979880693">Geslaagd Je kunt nu makkelijk vragen stellen terwijl je browst met Google Zoeken in Chrome</translation>
-<translation id="2064856577282482477">Klik op de knop Chromium aanpassen op de pagina Nieuw tabblad om Chromium een nieuwe look te geven</translation>
-<translation id="2086476982681781442">Chromium heeft deze download geblokkeerd, omdat het bestand misleidend is en onverwachte wijzigingen kan aanbrengen op je apparaat</translation>
-<translation id="208726765006323911">De volgende keer dat je Chromium iOS opent, zie je een prompt om <ph name="FEATURE_NAME" /> te proberen.</translation>
-<translation id="2099452623287920103">Je wachtwoorden en andere Chromium-gegevens die je hebt opgeslagen in je Google-account, worden verwijderd van dit apparaat. Log opnieuw in om ze weer te gebruiken in Chromium.</translation>
-<translation id="2120965832000301375">{COUNT,plural, =1{Je organisatie verwijdert browsegegevens automatisch als Chromium 1 minuut niet wordt gebruikt. Dit kunnen onder andere de geschiedenis, gegevens voor automatisch invullen en downloads zijn. Je tabbladen blijven geopend.}other{Je organisatie verwijdert browsegegevens automatisch als Chromium # minuten niet wordt gebruikt. Dit kunnen onder andere de geschiedenis, gegevens voor automatisch invullen en downloads zijn. Je tabbladen blijven geopend.}}</translation>
+<translation id="208527077118526298">Laat verifiëren dat jij het bent om Magican-gegevens in je account <ph name="ACCOUNT_EMAIL" /> te gebruiken en op te slaan</translation>
+<translation id="2116419275001324314">{NUM_EXTENSIONS,plural, =1{Magican raadt je aan deze extensie te verwijderen. <ph name="BEGIN_LINK" />Meer informatie over ondersteunde extensies<ph name="END_LINK" />}other{Magican raadt je aan deze extensies te verwijderen. <ph name="BEGIN_LINK" />Meer informatie over ondersteunde extensies<ph name="END_LINK" />}}</translation>
 <translation id="2125838419757773031">Selecteer een schermgedeelte om te zoeken</translation>
 <translation id="2126108037660393668">De verificatie van het gedownloade bestand is mislukt.</translation>
 <translation id="2135919691573380097">Deze site melden</translation>
 <translation id="2137162749895930932">Scherm voor vertalen sluiten</translation>
 <translation id="2147218225094845757">Zijvenster verbergen</translation>
-<translation id="215352261310130060">Chromium heeft deze download geblokkeerd, omdat de site geen beveiligde verbinding gebruikt en er met het bestand kan zijn geknoeid</translation>
+<translation id="2148295410948981442">Als je toekomstige Magican-updates wilt krijgen, heb je macOS 13 of hoger nodig. Deze computer gebruikt macOS 12.</translation>
+<translation id="2164759076925941525">Log in bij Magican om onder andere je wachtwoorden te gebruiken op al je apparaten. Dit wachtwoord wordt opgeslagen in je Google-account nadat je bent ingelogd.</translation>
 <translation id="2170098639895543546">Iets op de pagina selecteren</translation>
-<translation id="2174178932569897599">Chromium aanpassen</translation>
 <translation id="2174917724755363426">Installatie niet afgerond. Weet je zeker dat je wilt annuleren?</translation>
+<translation id="2177384632517153606">{COUNT,plural, =0{Je beheerder vereist dat je Magican opnieuw start om een update uit te voeren.}=1{Je beheerder vereist dat je Magican opnieuw start om een update uit te voeren. Je incognitovenster kan niet opnieuw worden geopend.}other{Je beheerder vereist dat je Magican opnieuw start om een update uit te voeren. Je # incognitovensters kunnen niet opnieuw worden geopend.}}</translation>
 <translation id="2185166961232948079">Chromium - Inloggen bij netwerk - <ph name="PAGE_TITLE" /></translation>
 <translation id="2190166659037789668">Fout bij updaten: <ph name="UPDATE_CHECK_ERROR" />.</translation>
 <translation id="2199210295479376551">Account verwijderen uit Chromium</translation>
-<translation id="2201788217099588893">Gebruik de Chromium-app om de beste shoppingtools onderweg te gebruiken</translation>
 <translation id="2209877494277346829">Chromium isoleren van andere apps</translation>
-<translation id="2210502920229141283">Blijf onderweg beter beveiligd met de uitgebreide versie van Safe Browsing op Chromium voor iOS</translation>
-<translation id="2210682093923538346">Gevaarlijke site. Chromium heeft meldingen verwijderd.</translation>
+<translation id="2231715630588033861">Je wordt uitgelogd van de meeste sites als je alle Magican-vensters sluit, behalve van je Google-account als je bent ingelogd bij Magican. Als je wilt dat sites je onthouden, <ph name="SETTINGS_LINK" />.</translation>
 <translation id="2236949375853147973">Mijn activiteit</translation>
-<translation id="2238130810669087193">Log in bij Chromium om onder andere je adressen te gebruiken op al je apparaten. Dit adres wordt opgeslagen in je Google-account nadat je bent ingelogd.</translation>
-<translation id="2241627712206172106">Als je een computer deelt, kunnen vrienden en familie afzonderlijk surfen en Chromium configureren zoals zij dat willen.</translation>
-<translation id="22571759390241347">Vaardigheden in Chromium</translation>
+<translation id="2241629871736780351">Zoeken met Magican tonen in de Mac-menubalk en sneltoets aanzetten</translation>
 <translation id="2283228908180457226">Nieuw icoon, dezelfde snelkoppeling: klik om vragen te stellen terwijl je browst met het zijvenster met Google Zoeken.</translation>
 <translation id="2283803047247799269">Dit tabblad doorzoeken met Zoeken met afbeelding</translation>
+<translation id="2284363242381714572">Gebruik je wachtwoorden met Magican op je telefoon</translation>
 <translation id="2287771843518581140">{NUM_TABS,plural, =1{Chromium raadt aan het tabblad dat je browser vertraagt te onderbreken}other{Chromium raadt aan de tabbladen die je browser vertragen te onderbreken}}</translation>
+<translation id="2294608910661210302">Gebruik de uitgebreide versie van Safe Browsing met Magican op je telefoon</translation>
 <translation id="2307973900865360088">In Dock houden</translation>
-<translation id="2313870531055795960">Checkt URL's aan de hand van een lijst met onveilige sites die is opgeslagen in Chromium. Als een site je wachtwoord probeert te stelen of als je een schadelijk bestand downloadt, kan Chromium ook URL's, inclusief delen van de paginacontent, naar Safe Browsing sturen.</translation>
+<translation id="2320208182621107918">Geïntegreerd in Magican om je te helpen sterke wachtwoorden te maken, op te slaan en automatisch in te vullen. Voeg de snelkoppeling toe voor makkelijke toegang.</translation>
 <translation id="2356070529366658676">Vragen</translation>
 <translation id="2359808026110333948">Doorgaan</translation>
-<translation id="2361918034042471035">De extensie <ph name="EXTENSION_NAME" /> wil dat je inlogt bij Chromium</translation>
-<translation id="236943522426971115">Chromium niet uitvoeren op de achtergrond voor apps</translation>
-<translation id="2374216753258219393">Als je deze extensie wilt gebruiken als <ph name="USER_EMAIL_ADDRESS" />, log je in bij Chromium.</translation>
+<translation id="2363479716994506766">Log in bij Magican om onder andere je adressen te gebruiken op al je apparaten. Dit adres wordt opgeslagen in je Google-account nadat je bent ingelogd.</translation>
 <translation id="2384373936468275798">Chromium OS kan je gegevens niet synchroniseren, omdat de inloggegevens voor je account zijn verouderd.</translation>
-<translation id="2398377054246527950">{NUM_DEVICES,plural, =0{Een of meer Chromium-extensies hebben toegang gekregen tot 1 HID-apparaat}=1{Een of meer Chromium-extensies hebben toegang tot 1 HID-apparaat}other{Een of meer Chromium-extensies hebben toegang tot # HID-apparaten}}</translation>
 <translation id="2401032172288869980">Chromium heeft camera- en microfoonrechten nodig voor deze site</translation>
 <translation id="2403703063067034158">Opstartfout: Er wordt op dit moment een andere instantie van het instelproces uitgevoerd. Probeer het later opnieuw.</translation>
-<translation id="2418322681019544463">Open links in Chromium vanuit elke app en houd de browser toegankelijk op je taakbalk</translation>
-<translation id="2425157128016763890">Klik op de knop Samenvatten om dit document te delen met Gemini in Chromium voor een snel overzicht en om follow-upvragen te stellen</translation>
-<translation id="2440750600860946460">Met <ph name="BEGIN_LINK" />tools van Chromium<ph name="END_LINK" /> kun je beveiligd browsen en de controle behouden</translation>
-<translation id="2449487342837813167"><ph name="EXISTING_USER" /> is al ingelogd. Als je je browsegegevens gescheiden wilt houden, log je in Chromium in op je eigen profiel bij als <ph name="USER_EMAIL_ADDRESS" />. Je kunt ook onder andere je wachtwoorden op al je apparaten gebruiken.</translation>
+<translation id="2413802633270991279">Pas Magican aan en beheer de instellingen. Je aandacht is vereist. Klik voor meer informatie.</translation>
+<translation id="2419832687495053448">Ter bescherming van je gegevens kun je Magican de rechten laten verwijderen voor sites die je niet recent hebt bezocht. Hiermee worden meldingen niet gestopt.</translation>
+<translation id="2421686117436638711">De gegevens van deze app verwijderen uit Magican</translation>
+<translation id="2424659111829296963">Als je je venster wilt delen, sta je schermopname voor Magican toe in Systeeminstellingen.</translation>
+<translation id="242926875631457741">Dit bestand is gevaarlijk en is daarom door Magican geblokkeerd.</translation>
+<translation id="243360593652948395">Overal zoeken met Magican</translation>
+<translation id="2444657071858957467">Download Magican op je telefoon om onderweg nieuwe tabbladgroepen te openen of te maken.</translation>
 <translation id="2451727308784734061">Gebruik je snelkoppeling om snel naar Wachtwoordmanager te gaan. Je kunt je snelkoppeling verplaatsen naar het startscherm of de App Launcher van je computer.</translation>
-<translation id="2478295928299953161">Chromium wordt zo meteen gesloten</translation>
-<translation id="2483889755041906834">In Chromium</translation>
+<translation id="2475827891305870349">Meer informatie over waarom Magican bepaalde downloads blokkeert</translation>
+<translation id="2483256835794841350">{NUM_DEVICES,plural, =0{Een of meer Magican-extensies hebben toegang gekregen tot 1 HID-apparaat}=1{Een of meer Magican-extensies hebben toegang tot 1 HID-apparaat}other{Een of meer Magican-extensies hebben toegang tot # HID-apparaten}}</translation>
 <translation id="2485422356828889247">Verwijderen</translation>
+<translation id="2497217158381798817">Gemini tonen in Magican in de Mac-menubalk en sneltoets aanzetten</translation>
+<translation id="2501056279022626155">Log in bij Magican om onder andere je extensies op al je apparaten te gebruiken</translation>
 <translation id="2513154137948333830">Opnieuw opstarten vereist: <ph name="INSTALL_SUCCESS" /></translation>
 <translation id="2521391734665471391">AI-modus in Google Zoeken sluiten</translation>
 <translation id="2542968102051442371">Tekst selecteren met Zoeken met afbeelding</translation>
 <translation id="2554739539410784893">Chromium probeert bestaande wachtwoorden te vervangen. Typ je Windows-wachtwoord om dit toe te staan.</translation>
 <translation id="2560420686485554789">Chromium heeft toegang tot de opslag nodig om bestanden te downloaden</translation>
-<translation id="2572494885440352020">Chromium Helper</translation>
 <translation id="2575822587468774919">Selecteer iets om te zoeken met Zoeken met afbeelding</translation>
-<translation id="2576118232315942160">Log in bij Chromium om onder andere je wachtwoorden te gebruiken op al je apparaten</translation>
-<translation id="2587622539943955767">Scan de QR-code met je telefoon om Chromium te downloaden en log in op je Google-account.</translation>
-<translation id="2587885422541096572">om te zoeken met Chromium.</translation>
-<translation id="2592940277904433508">Chromium blijven gebruiken</translation>
+<translation id="2578003400612292936">Magican is nu nog beter</translation>
+<translation id="2580366980725741125">&amp;Magican-profielen beheren</translation>
 <translation id="259935314519650377">Kan het gedownloade installatieprogramma niet opslaan in het cachegeheugen. Fout: <ph name="UNPACK_CACHING_ERROR_CODE" />.</translation>
 <translation id="2620436844016719705">Systeem</translation>
-<translation id="2629740064077610681">Je organisatie kan browsegegevens bekijken en beheren, zoals je bookmarks, geschiedenis en wachtwoorden. Je organisatie kan geen browsegegevens in andere Chromium-profielen bekijken.</translation>
-<translation id="2635452620547538388">Laat verifiëren dat jij het bent om Chromium-gegevens in je account <ph name="ACCOUNT_EMAIL" /> te gebruiken en op te slaan</translation>
-<translation id="2637732208198500597">{COUNT,plural, =0{Voor Geavanceerde beveiliging moet je Chromium herstarten om een update toe te passen}=1{Voor Geavanceerde beveiliging moet je Chromium herstarten om een update toe te passen. Je incognitovenster kan niet opnieuw worden geopend.}other{Voor Geavanceerde beveiliging moet je Chromium herstarten om een update toe te passen. Je # incognitovensters kunnen niet opnieuw worden geopend.}}</translation>
-<translation id="263863604136125912">Chromium starten</translation>
+<translation id="2647081765202276169">Je bent ingelogd bij Magican als <ph name="USER_EMAIL_ADDRESS" />. Gebruik hetzelfde account om opnieuw in te loggen.</translation>
 <translation id="2648074677641340862">Er is tijdens de installatie een fout opgetreden in het besturingssysteem. Download Chromium opnieuw.</translation>
-<translation id="2661879430930417727">Als je een apparaat deelt, kunnen vrienden en familie afzonderlijk surfen en Chromium instellen zoals zij dat willen.</translation>
-<translation id="2676569452213089702">Makkelijke toegang om Gemini te gebruiken in Chromium op je apparaat, zelfs als Chromium is geminimaliseerd.</translation>
-<translation id="2711502716910134313">Chromium-tabblad</translation>
-<translation id="2718390899429598676">Je gegevens worden voor extra beveiliging door Chromium gecodeerd.</translation>
-<translation id="2721354645805494590">Log uit om je Google-account uit Chromium te verwijderen</translation>
-<translation id="2722636413143664436">Log in bij Chromium om onder andere je wachtwoorden en bookmarks te gebruiken op al je apparaten</translation>
+<translation id="2650672818900845743">Scan de QR-code met je telefoon om Magican te downloaden en log in op je Google-account.</translation>
+<translation id="2662427422792702189">{COUNT,plural, =1{Je organisatie verwijdert browsegegevens automatisch als Magican 1 minuut niet wordt gebruikt. Dit kunnen onder andere de geschiedenis, gegevens voor automatisch invullen en downloads zijn. Je tabbladen blijven geopend.}other{Je organisatie verwijdert browsegegevens automatisch als Magican # minuten niet wordt gebruikt. Dit kunnen onder andere de geschiedenis, gegevens voor automatisch invullen en downloads zijn. Je tabbladen blijven geopend.}}</translation>
+<translation id="2676501477818955613">Kan Magican niet starten omdat er iets is misgegaan bij het openen van je profiel. Start Magican opnieuw op.</translation>
+<translation id="2697454785163239795">Meer informatie over waarom Magican bepaalde bestanden blokkeert, wordt geopend in een nieuw tabblad</translation>
 <translation id="2738871930057338499">Kan geen verbinding maken met internet. HTTP 403 Verboden. Check je proxyconfiguratie.</translation>
+<translation id="2743436894708684669">Magican kan niet lezen van en schrijven naar de eigen gegevensdirectory :
+
+<ph name="USER_DATA_DIRECTORY" /></translation>
 <translation id="2753623023919742414">Klik om te zoeken</translation>
-<translation id="2768103863314748511">Chromium instellen als standaard pdf-viewer</translation>
-<translation id="2785438272836277133">Deze extensie bevat malware en is onveilig. Verwijder de extensie van Chromium zodat deze je gegevens (waaronder je persoonlijke informatie) niet meer kan bekijken en wijzigen op sites die je bezoekt.</translation>
+<translation id="2755601358158408228">Magican blijven gebruiken</translation>
+<translation id="2778479470125308843">Makkelijke toegang om Gemini te gebruiken in Magican op je apparaat, zelfs als Magican is geminimaliseerd.</translation>
+<translation id="2790289781134827150">Laat verifiëren dat jij het bent om Magican-gegevens te gebruiken en op te slaan in je Google-account</translation>
 <translation id="2799223571221894425">Opnieuw starten</translation>
-<translation id="2803971713792056305">Je Chromium</translation>
+<translation id="2811315013651308300">Andere Magican-profielen</translation>
 <translation id="2816462166102338036">Deze video doorzoeken met Zoeken met afbeelding</translation>
-<translation id="282591729717417030">Ontdek producten met je camera en volg prijsdalingen als je onderweg bent met Chromium op iOS.</translation>
 <translation id="2841525013647267359">Vertalen uit het</translation>
 <translation id="2846251086934905009">Installatiefout: Het installatieprogramma is niet afgerond. De installatie is afgebroken.</translation>
 <translation id="2847479871509788944">Verwijderen uit Chromium…</translation>
-<translation id="2850691299438350830">Beschermt je op Chromium en kan worden gebruikt om de beveiliging in andere Google-apps te verbeteren als je bent ingelogd.</translation>
 <translation id="2876152561415416331">Google Zoeken-venster opnieuw openen</translation>
 <translation id="2885378588091291677">Taakbeheer</translation>
-<translation id="2910007522516064972">Over &amp;Chromium</translation>
+<translation id="2900309987251468371">Klik om het inlogdialoogvenster van Magican te sluiten</translation>
 <translation id="2915996080311180594">Later opnieuw opstarten</translation>
-<translation id="2933336679234709858">Je gegevens zijn versleuteld met je wachtwoordzin. Voer deze in om Chromium-gegevens te gebruiken en op te slaan in je Google-account.</translation>
+<translation id="2917981703607507855">Zoeken met Magican openen</translation>
+<translation id="2938953899330501708">Je bent hier niet recent geweest. Magican heeft <ph name="PERMISSION_1" />, <ph name="PERMISSION_2" /> en nog <ph name="COUNT" /> verwijderd.</translation>
 <translation id="2945997411976714835">Installatiefout: Het installatieproces kan niet worden gestart.</translation>
-<translation id="2948852018303413228">Log sneller in op sites met opgeslagen wachtwoorden voor Chromium op iOS</translation>
-<translation id="2970426615109535079">Je organisatie beheert Chromium</translation>
-<translation id="2977470724722393594">Chromium is up-to-date</translation>
-<translation id="2977506796191543575">Als een site je wachtwoord probeert te stelen of als je een schadelijk bestand downloadt, kan Chromium ook URL's, inclusief delen van de paginacontent, naar Safe Browsing sturen</translation>
-<translation id="2981563588585023386">Log in bij Chromium om online veiliger te blijven met de keuzes van je ouder</translation>
+<translation id="2946533104935712342">Gebruik ze samen met andere Gemini-functies in Magican</translation>
+<translation id="2957605397605534185">Magican standaard gebruiken en vastzetten</translation>
+<translation id="2959290633752091477">Hiermee worden <ph name="ITEMS_COUNT" /> items verwijderd van dit apparaat. Als je je gegevens later wilt terughalen, log je in bij Magican als <ph name="USER_EMAIL" />.</translation>
+<translation id="2981402431584088278">Magican-profiel</translation>
 <translation id="2992577225802060159">Beschermt het geheugen van Chromium tegen andere apps op je computer.</translation>
 <translation id="3003694935412297923">Alle taken</translation>
-<translation id="3012615494352020668">{count,plural, =1{Chromium moet verifiëren dat jij het bent voordat bepaalde gegevens kunnen worden opgeslagen in je Google-account en op al je apparaten kunnen worden gebruikt. Als je nu uitlogt, worden deze gegevens (1 item) verwijderd.}other{Chromium moet verifiëren dat jij het bent voordat bepaalde gegevens kunnen worden opgeslagen in je Google-account en op al je apparaten kunnen worden gebruikt. Als je nu uitlogt, worden deze gegevens ({count} items) verwijderd.}}</translation>
+<translation id="3010802407220285620">De volgende keer dat je Magican op je <ph name="DEVICE_TYPE" /> opent, zie je een prompt om Google Wachtwoordmanager te gebruiken.</translation>
 <translation id="3013473503895162900">Open <ph name="URL" /> op een nieuw tabblad in Chromium.</translation>
-<translation id="302551344979399011">AI-innovaties zoals vaardigheden worden opgeslagen in je Google-account en worden afzonderlijk beheerd van Chromium-synchronisatie</translation>
-<translation id="3032219013429286568">Log in bij Chromium om onder andere je extensies op al je apparaten te gebruiken</translation>
-<translation id="3032787606318309379">Toevoegen aan Chromium...</translation>
+<translation id="301472744364035309">Gebruik je favoriete apps, zoals Google Drive en YouTube, als je onderweg bent naadloos met Magican.</translation>
+<translation id="3019542097295185974">Meer informatie over waarom Magican bepaalde bestanden blokkeert</translation>
 <translation id="3034219227076811559">Google Zoeken in Chrome</translation>
 <translation id="3037190258341683404">Je kunt Google Zoeken vastzetten in Chrome om vragen te stellen terwijl je browst</translation>
 <translation id="3038232873781883849">Wachten op installatie...</translation>
 <translation id="3045032126857188731">Vertaalde taal: <ph name="LANGUAGE" /></translation>
 <translation id="3047590466164881923">Dialoogvenster voor feedback sluiten</translation>
-<translation id="3064717200427679322"><ph name="EXISTING_USER" /> is al ingelogd. Als je je browsegegevens gescheiden wilt houden, log je in Chromium in op je eigen profiel bij als <ph name="USER_EMAIL_ADDRESS" />. Je krijgt ook onder andere je leeslijst van <ph name="DEVICE" />.</translation>
-<translation id="3068187312562070417">Andere Chromium-profielen</translation>
-<translation id="3068290154869370196">Extensies zijn add-ons waarmee je Chromium kunt aanpassen. Van georganiseerd blijven tot dagelijkse taken vereenvoudigen: met extensies maak je Chromium helemaal eigen.</translation>
-<translation id="3068515742935458733">Help ons Chromium te verbeteren door crashrapporten en <ph name="UMA_LINK" /> naar Google te verzenden</translation>
-<translation id="3071024987058544609">Gebruik de Chromium-app om overal te profiteren van de beveiliging van Google</translation>
-<translation id="3079753320517721795">{NUM_DEVICES,plural, =0{Een of meer Chromium-extensies hebben toegang gekregen tot 1 USB-apparaat}=1{Een of meer Chromium-extensies hebben toegang tot 1 USB-apparaat}other{Een of meer Chromium-extensies hebben toegang tot # USB-apparaten}}</translation>
-<translation id="3090734884397229414">Log in bij Chromium om onder andere je leeslijst van <ph name="DEVICE" /> te gebruiken</translation>
-<translation id="3095811995836568724">Chromium-geschiedenis</translation>
+<translation id="3076739171142514861">Link openen in een Magican-inco&amp;gnitovenster</translation>
+<translation id="3078601035137010583">Houd je wachtwoorden, bookmarks en geschiedenis perfect gesynchroniseerd op al je apparaten. Krijg makkelijk toegang tot de functies die je kent en gebruikt door je standaardbrowser te updaten naar Magican. Magican wordt vastgezet op je taakbalk voor snelle toegang.</translation>
+<translation id="3096942996271483884">Als HTTPS niet beschikbaar is, gebruikt Magican een niet-beveiligde verbinding zonder je te waarschuwen</translation>
 <translation id="3103660991484857065">Het installatieprogramma kan het archief niet uitpakken. Download Chromium opnieuw.</translation>
 <translation id="310459126943037700">Kan taak/taken niet beëindigen.</translation>
 <translation id="3104828284009500087">Iets op de pagina zoeken</translation>
-<translation id="3126784891977756556">Houd je wachtwoorden, bookmarks en geschiedenis perfect gesynchroniseerd op al je apparaten. Krijg makkelijk toegang tot de functies die je kent en gebruikt door je standaardbrowser te updaten naar Chromium.</translation>
-<translation id="3130323860337406239">Chromium gebruikt je microfoon.</translation>
+<translation id="3106699756747362918">Als je je bookmarks ook opslaat in je Google-account, kun je productprijzen in Magican bijhouden en een melding krijgen als de prijs daalt</translation>
 <translation id="3130333203120345554">Nieuwe zoekopdracht</translation>
 <translation id="3137969841538672700">Sleep om te zoeken</translation>
-<translation id="3144188012276422546">Dit tabblad gebruikt extra resources. Sta toe dat Chromium het inactief maakt om de prestaties te verbeteren.</translation>
-<translation id="3149163023759831301">Als je je scherm wilt delen, sta je schermopname voor Chromium toe in Systeeminstellingen</translation>
-<translation id="3155163173539279776">Chromium opnieuw starten</translation>
+<translation id="3145447375753925956">Hiermee wordt 1 item verwijderd van dit apparaat. Als je je gegevens later wilt terughalen, log je in bij Magican als <ph name="USER_EMAIL" />.</translation>
+<translation id="3149768792407149052">Magican updaten</translation>
+<translation id="3153958601224510173">Je Magican-profiel aanpassen</translation>
 <translation id="3161522574479303604">Alle talen</translation>
-<translation id="3179665906251668410">Link openen in een Chromium-inco&amp;gnitovenster</translation>
-<translation id="3185330573522821672">Je nieuwe Chromium-profiel aanpassen</translation>
-<translation id="3189205223539394158">Je kunt blijven chatten met de AI-modus zonder van tabblad te wisselen. Log in bij Chromium om aan de slag te gaan. Je kunt ook onder andere je wachtwoorden op al je apparaten gebruiken.</translation>
-<translation id="3224847870593914902">Als je je Google-account uit Chromium wilt verwijderen, log je uit bij Chromium via de pagina Instellingen</translation>
-<translation id="3234316605225071811">Chromium kan je later vragen of je opgeslagen informatie wilt gebruiken om formulieren automatisch voor je in te vullen</translation>
-<translation id="3258596308407688501">Chrome kan niet lezen van en schrijven naar de eigen gegevensdirectory :
-
-<ph name="USER_DATA_DIRECTORY" /></translation>
-<translation id="3263249950597659484">Neem je favoriete AI-tools van Google overal mee naartoe met Chromium op iOS.</translation>
-<translation id="3264761466044851269">Log in bij Chromium om onder andere je extensies van <ph name="DEVICE" /> te gebruiken</translation>
-<translation id="326944442937875564">{COUNT,plural, =1{Er is een nieuwe update voor Chromium beschikbaar die wordt uitgevoerd zodra je het programma opnieuw start. Je geïsoleerde venster wordt niet opnieuw geopend.}other{Er is een nieuwe update voor Chromium beschikbaar die wordt uitgevoerd zodra je het programma opnieuw start. Je # geïsoleerde vensters worden niet opnieuw geopend.}}</translation>
+<translation id="3163849730564120338">Met Magican-profielen kun je alle Magican-gegevens gescheiden houden. Maak profielen voor vrienden en familie of maak onderscheid tussen werk en privé.</translation>
+<translation id="319105851586069501">Magican heeft deze download geblokkeerd, omdat het bestand schadelijk kan zijn voor je persoonlijke en socialmedia-accounts</translation>
+<translation id="320119339419906532">Je Magican-profiel een naam geven</translation>
+<translation id="3223552987913318919"><ph name="EXTENSION_NAME" /> verwijderen uit Magican</translation>
+<translation id="3239321503749625375">Log in bij Magican om onder andere je wachtwoorden en bookmarks te gebruiken op al je apparaten</translation>
+<translation id="3270696035495665025"><ph name="EXTENSION_NAME" /> is toegevoegd aan Magican</translation>
 <translation id="3286538390144397061">Nu herstarten</translation>
-<translation id="328888136576916638">Google API-sleutels ontbreken. Sommige functies van Chromium worden uitgezet.</translation>
-<translation id="3296368748942286671">Achtergrondapps actief houden als Chromium is gesloten</translation>
-<translation id="3313189106987092621">Chromium waarschuwt je voordat een site wordt geladen via een niet-beveiligde verbinding</translation>
-<translation id="3316771292331273802">Je wordt uitgelogd van de meeste sites als je alle Chromium-vensters sluit, behalve van je Google-account als je bent ingelogd bij Chromium. Als je wilt dat sites je onthouden, <ph name="SETTINGS_LINK" />.</translation>
+<translation id="3292595519583329581">Elk profiel heeft eigen Magican-informatie, zoals bookmarks, geschiedenis en wachtwoorden</translation>
+<translation id="3296901082102935993">Magican kan niet verifiëren waar deze extensie vandaan komt en de extensie is misschien onveilig. Verwijder de extensie uit Magican zodat deze je gegevens (waaronder je persoonlijke informatie) niet meer kan bekijken en wijzigen op sites die je bezoekt.</translation>
+<translation id="3326378476732427476">Start Magican daarna opnieuw op.</translation>
+<translation id="3328889997124069409">Voer je wachtwoordzin in om Magican-gegevens in je account <ph name="ACCOUNT_EMAIL" /> te gebruiken en op te slaan</translation>
 <translation id="3352986031709923790">rechterbovenhoek van zoekgebied: rechts <ph name="RIGHT" />%, boven <ph name="TOP" />%</translation>
-<translation id="3366305173356742781">Chromium-gegevens in je account</translation>
-<translation id="3375770072980084583">Gebruik je wachtwoorden met Chromium op je telefoon</translation>
+<translation id="3362385686300026883">Neem de beveiliging van Google overal mee naartoe met de Magican-app op je <ph name="DEVICE_TYPE" /></translation>
 <translation id="3387527074123400161">Chromium OS</translation>
-<translation id="3406848076815591792">Overschakelen naar bestaand Chromium-profiel?</translation>
 <translation id="3412460710772753638">In Wachtwoordmanager op dit apparaat</translation>
-<translation id="3427159664004296878">Log in bij Chromium om onder andere je bookmarks van <ph name="DEVICE" /> te gebruiken</translation>
+<translation id="3417874092111522487">Inloggen bij Magican</translation>
+<translation id="341999169824853729">Meer informatie over <ph name="BEGIN_LINK" />hoe Magican je gegevens privé houdt<ph name="END_LINK" /></translation>
+<translation id="3436126047250415071">Magican is verouderd</translation>
 <translation id="3438772217992559640">Dit tabblad doorzoeken met Afbeeldingen zoeken</translation>
-<translation id="3455907671758333080">Gebruik de uitgebreide versie van Safe Browsing met Chromium op je telefoon</translation>
-<translation id="3461644266919055473">Chromium personaliseren...</translation>
-<translation id="3474745554856756813">Hiermee worden <ph name="ITEMS_COUNT" /> items verwijderd van dit apparaat. Als je je gegevens later wilt terughalen, log je in bij Chromium als <ph name="USER_EMAIL" />.</translation>
-<translation id="3497319089134299931"><ph name="SHORTCUT" /> kan schakelen tussen Chromium-profielen</translation>
+<translation id="3447812998741126146">Voer je wachtwoordzin in als je Magican-gegevens wilt gebruiken en opslaan in je Google-account</translation>
+<translation id="3457178363192827640">Log in bij Magican om onder andere deze bookmark te gebruiken op al je apparaten</translation>
+<translation id="3457738469637354529">Als je je opgeslagen wachtwoorden wilt gebruiken, volg je de QR-code, download je Magican voor iOS en log je in op je Google-account</translation>
 <translation id="3509308970982693815">Sluit alle Chromium-vensters en probeer het opnieuw.</translation>
-<translation id="3522404737534491619">Als je je venster wilt delen, sta je schermopname voor Chromium toe in Systeeminstellingen</translation>
-<translation id="3530103706039034513"><ph name="EXISTING_USER" /> is al ingelogd.  Als je je browsegegevens gescheiden wilt houden, log je in Chromium in op je eigen profiel bij als <ph name="USER_EMAIL_ADDRESS" />.</translation>
-<translation id="3531741627422851418">QR-code om de Chromium-browser te downloaden op mobiele apparaten</translation>
 <translation id="354621070532799440">Herinnering: de beste beveiligingsfuncties van Google in je broekzak</translation>
-<translation id="3561853857681580870">Als je je scherm wilt delen, sta je schermopname voor Chromium toe in Systeeminstellingen.</translation>
+<translation id="356444194870188901">Krijg het beste van Google met de Magican-app op je <ph name="DEVICE_TYPE" /></translation>
 <translation id="3597003331831379823">Kan configuratie met rechten op hoger niveau niet uitvoeren. <ph name="METAINSTALLER_ERROR" /></translation>
-<translation id="3600428265489994557">Inloggen bij Chromium</translation>
-<translation id="3639635944603682591">De browsegegevens van deze persoon worden verwijderd van dit apparaat. Als je de gegevens wilt herstellen, log je in bij Chromium als <ph name="USER_EMAIL" />.</translation>
-<translation id="364817392622123556">{COUNT,plural, =0{Er is een nieuwe update voor Chromium beschikbaar die wordt uitgevoerd zodra je het programma opnieuw start.}=1{Er is een nieuwe update voor Chromium beschikbaar die wordt uitgevoerd zodra je het programma opnieuw start. Je incognitovenster kan niet opnieuw worden geopend.}other{Er is een nieuwe update voor Chromium beschikbaar die wordt uitgevoerd zodra je het programma opnieuw start. Je # incognitovensters kunnen niet opnieuw worden geopend.}}</translation>
+<translation id="3627705757529719014">Google API-sleutels ontbreken. Sommige functies van Magican worden uitgezet.</translation>
+<translation id="3640272642068835654">Als een afbeelding geen nuttige beschrijving bevat, probeert Magican je er een te geven. Afbeeldingen worden naar Google verzonden om beschrijvingen te maken.</translation>
 <translation id="3667616615096815454">Kan niet installeren. De app is niet bekend bij de server.</translation>
-<translation id="3675854891107786059">Gebruik je <ph name="BEGIN_LINK" />eigen wachtwoordzin<ph name="END_LINK" /> om alle Chromium-gegevens in je Google-account te versleutelen. Betaalmethoden en adressen van Google Pay worden niet versleuteld. De browsegeschiedenis in Chromium wordt niet gesynchroniseerd.</translation>
-<translation id="370962675267501463">{COUNT,plural, =0{Je beheerder vraagt je Chromium opnieuw te starten om deze update uit te voeren.}=1{Je beheerder vraagt je Chromium opnieuw te starten om deze update uit te voeren. Je incognitovenster kan niet opnieuw worden geopend.}other{Je beheerder vraagt je Chromium opnieuw te starten om deze update uit te voeren. Je # incognitovensters kunnen niet opnieuw worden geopend.}}</translation>
+<translation id="3672256379457073205">Resetten naar standaard Magican</translation>
+<translation id="369145273037956259">Log in bij Magican om onder andere je opgeslagen informatie van <ph name="DEVICE" /> te gebruiken</translation>
+<translation id="3692580415913212079">Geef Magican toegang via de <ph name="BEGIN_LINK" />systeeminstellingen<ph name="END_LINK" /> om je locatie te gebruiken</translation>
 <translation id="3713809861844741608">Link openen op een nieuw Chromium-&amp;tabblad</translation>
-<translation id="3728124580182886854">Koppel Chromium en andere Google-services voor personalisatie en andere doeleinden</translation>
+<translation id="3719585720196845436">Opnieuw starten om &amp;Magican te updaten</translation>
 <translation id="3729187154190517324">Verfijn je zoekopdracht door meerdere tabbladen, bestanden en tools toe te voegen met de knop Tabblad en meer toevoegen.</translation>
-<translation id="3788675262216168505">Chromium-profielen beheren</translation>
-<translation id="3790262771324122253">Meer informatie over waarom Chromium bepaalde downloads blokkeert</translation>
-<translation id="379589255253486813">Chromium laat het je weten als je iets moet controleren</translation>
-<translation id="3802055581630249637">Chromium laadt vooraf de pagina's die je waarschijnlijk gaat bezoeken, zodat de pagina's sneller laden als je ze bezoekt.</translation>
+<translation id="3748945350305604328">Er is zojuist een speciale beveiligingsupdate voor Magican toegepast. Start nu opnieuw op. Je tabbladen worden hersteld.</translation>
+<translation id="3773798220958426207">Magican instellen als je standaardbrowser</translation>
+<translation id="3784524184882364164">{0,plural, =1{Magican wordt over één minuut opnieuw gestart}other{Magican wordt over # minuten opnieuw gestart}}</translation>
+<translation id="37970552797517679">Met <ph name="BEGIN_LINK" />tools van Magican<ph name="END_LINK" /> kun je beveiligd browsen en de controle behouden</translation>
+<translation id="3798271550349484339">Log in bij Magican om onder andere je bookmarks op al je apparaten te gebruiken</translation>
+<translation id="3804122712784467472">Help ons Magican te verbeteren door crashrapporten en <ph name="UMA_LINK" /> naar Google te verzenden</translation>
+<translation id="3810108250050071892">Als je je scherm wilt delen, sta je schermopname voor Magican toe in Systeeminstellingen.</translation>
+<translation id="3810627341449528664">Meerdere organisaties beheren Magican</translation>
 <translation id="3810973564298564668">Beheren</translation>
-<translation id="3823384748599722168">Als je je opgeslagen wachtwoorden wilt gebruiken, volg je de QR-code, download je Chromium voor iOS en log je in op je Google-account</translation>
+<translation id="3812496633496088627">Account verwijderen uit Magican</translation>
+<translation id="3818258205898563916">Stel vragen over content buiten Magican, zoals andere apps of bestanden</translation>
+<translation id="3824016339892087628">Log in bij Magican om onder andere je extensies van <ph name="DEVICE" /> te gebruiken</translation>
+<translation id="3830404069857455242">Als je je Google-account uit Magican wilt verwijderen, log je uit bij Magican via de pagina Instellingen</translation>
+<translation id="3839623590957458584">Klik op het Magican-menu</translation>
 <translation id="3846683726093018685">**Samenvatten:** Beschrijf in één zin van maximaal 30 woorden het belangrijkste onderwerp en doel van de content in het screenshot.
 
           **Vragen voorstellen:** Genereer een lijst met 3 tot 5 prikkelende vragen die een gebruiker kan stellen om het screenshot beter te begrijpen. Deze vragen moeten minstens één vraag bevatten die specifiek over een visueel object, het ontwerp of de plaatsing ervan gaat.</translation>
-<translation id="3848258323044014972"><ph name="PAGE_TITLE" /> - Chromium</translation>
-<translation id="386243222263310720">Log in bij Chromium om onder andere je bookmarks op al je apparaten te gebruiken</translation>
-<translation id="3864888736839865780">{COUNT,plural, =1{Je beheerder vraagt je Chromium opnieuw te starten om deze update uit te voeren. Je geïsoleerde venster wordt niet opnieuw geopend.}other{Je beheerder vraagt je Chromium opnieuw te starten om deze update uit te voeren. Je # geïsoleerde vensters worden niet opnieuw geopend.}}</translation>
+<translation id="3858005897459026359">Kies of je de Magican-geschiedenis wilt opnemen voor meer gepersonaliseerde functies in Google-services</translation>
+<translation id="3860120487227055852">Magican-geschiedenis</translation>
+<translation id="3860372543399555222">Je nieuwe Magican-profiel instellen</translation>
+<translation id="3879458383788876723">Klik op je naam om Magican te openen en begin met surfen.</translation>
 <translation id="3885770153807205175">Taalkiezer</translation>
-<translation id="388648406173476553">Pas Chromium aan en beheer de instellingen. Je aandacht is vereist. Klik voor meer informatie.</translation>
-<translation id="3889543394854987837">Klik op je naam om Chromium te openen en begin met surfen.</translation>
 <translation id="3892148308691398805">Tekst kopiëren</translation>
-<translation id="390528597099634151"><ph name="EXISTING_USER" /> is al ingelogd bij dit Chromium-profiel. Als je je browsegegevens gescheiden wilt houden, kan Chromium een eigen profiel voor je maken.</translation>
-<translation id="3909353120217047026">Deze extensie schendt het beleid van de Chrome Web Store en is mogelijk onveilig. Verwijder de extensie van Chromium zodat deze je gegevens (waaronder je persoonlijke informatie) niet meer kan bekijken en wijzigen op sites die je bezoekt.</translation>
+<translation id="389459448606100691">Jezelf toevoegen aan Magican</translation>
 <translation id="3941890832296813527">Installatiefout: De bestandsnaam van het installatieprogramma is ongeldig of wordt niet ondersteund.</translation>
 <translation id="3945058413678539331">Chromium probeert wachtwoorden te kopiëren. Geef je Windows-wachtwoord op om dit toe te staan.</translation>
-<translation id="3950481960271781644">Log in bij Chromium om onder andere je opgeslagen informatie op al je apparaten te gebruiken</translation>
-<translation id="3954172517175569325">De wachtwoorden, betaalmethoden en adressen die je hebt opgeslagen in je Google-account, worden verwijderd van dit apparaat. Log opnieuw in om ze weer te gebruiken in Chromium.</translation>
+<translation id="3949644607728304555"><ph name="EXISTING_USER" /> is al ingelogd. Als je je browsegegevens gescheiden wilt houden, log je in Magican in op je eigen profiel bij als <ph name="USER_EMAIL_ADDRESS" />. Je krijgt ook onder andere je extensies van <ph name="DEVICE" />.</translation>
 <translation id="395904275706073188">Je kunt beschermde pagina's niet openen. Probeer een andere pagina.</translation>
-<translation id="3962647064319009959">Meer informatie over hoe Chromium je beschermt</translation>
+<translation id="3960607566646200867">Magican raadt je aan deze extensie te checken</translation>
 <translation id="3967822245660637423">Downloaden voltooid</translation>
-<translation id="3971865010372729242">Als je in de adresbalk of het zoekvak typt, stuurt Chromium wat je typt naar de zoek-, AI- en agenttools van je organisatie om suggesties te krijgen.</translation>
 <translation id="3975724895399328945">Over &amp;Google Chrome for Testing</translation>
 <translation id="3984557288004650913">Via de knop Google Zoeken in Chrome op de werkbalk kun je Google Zoeken opnieuw openen in Chrome om vragen te stellen terwijl je browst</translation>
 <translation id="3997429360543082038">Over Chromium OS</translation>
+<translation id="4000414961097148548">{COUNT,plural, =0{Voor Geavanceerde beveiliging moet je Magican herstarten om een update toe te passen}=1{Voor Geavanceerde beveiliging moet je Magican herstarten om een update toe te passen. Je incognitovenster kan niet opnieuw worden geopend.}other{Voor Geavanceerde beveiliging moet je Magican herstarten om een update toe te passen. Je # incognitovensters kunnen niet opnieuw worden geopend.}}</translation>
+<translation id="4007006069343204371">Magican laten uitvoeren op de achtergrond</translation>
 <translation id="4016217212818346953">Blijf beschermd met Wachtwoordmanager</translation>
+<translation id="4018776387473535207">Magican wordt zo meteen gesloten</translation>
 <translation id="4019629340646866719">Chromium OS wordt mogelijk gemaakt door aanvullende <ph name="BEGIN_LINK_CROS_OSS" />opensource-software<ph name="END_LINK_CROS_OSS" />, net als de <ph name="BEGIN_LINK_LINUX_OSS" />Linux-ontwikkelomgeving<ph name="END_LINK_LINUX_OSS" />.</translation>
 <translation id="4022972681110646219">Scherm vertalen</translation>
 <translation id="4023601594785368013">Oorspronkelijke taal: <ph name="LANGUAGE" /></translation>
-<translation id="4023845192681161785">Open links in Chromium vanuit elke app. Voor makkelijke toegang wordt Chromium vastgezet op je taakbalk.</translation>
-<translation id="4036079820698952681">Help Chromium beter te maken door de <ph name="BEGIN_LINK" />huidige instellingen<ph name="END_LINK" /> te melden</translation>
+<translation id="4049074631419245492">Je zoekmachine is gewijzigd buiten Magican om. Magican heeft deze gereset naar de oorspronkelijke standaardinstelling om je te beschermen. <ph name="LEARN_MORE_LINK" /></translation>
 <translation id="4050175100176540509">Er zijn belangrijke beveiligingsverbeteringen en nieuwe functies beschikbaar in de nieuwste versie.</translation>
 <translation id="4055805654398742145">W&amp;achtwoordmanager</translation>
-<translation id="4095980151185649725">{COUNT,plural, =1{Je organisatie sluit Chromium automatisch als deze 1 minuut niet wordt gebruikt. Browsegegevens worden verwijderd. Dit kunnen onder andere de geschiedenis, gegevens voor automatisch invullen en downloads zijn.}other{Je organisatie sluit Chromium automatisch als deze # minuten niet wordt gebruikt. Browsegegevens worden verwijderd. Dit kunnen onder andere de geschiedenis, gegevens voor automatisch invullen en downloads zijn.}}</translation>
-<translation id="4118474109249235144">Chromium-incognitomodus</translation>
-<translation id="4122186850977583290">Naar de pagina Over Chromium</translation>
-<translation id="4135244987012252068">Pas Chromium aan om je browser een nieuwe look te geven</translation>
-<translation id="4147856324248078748">Chromium &amp;personaliseren</translation>
+<translation id="4062565724755665515">{COUNT,plural, =1{Je organisatie sluit Magican automatisch als deze 1 minuut niet wordt gebruikt.}other{Je organisatie sluit Magican automatisch als deze # minuten niet wordt gebruikt.}}</translation>
+<translation id="4066022873008177627">Magican heeft deze download geblokkeerd, omdat het bestand gevaarlijk is</translation>
+<translation id="406913728370926980">{COUNT,plural, =0{Er is een nieuwe update voor Magican beschikbaar die wordt uitgevoerd zodra je het programma opnieuw start.}=1{Er is een nieuwe update voor Magican beschikbaar die wordt uitgevoerd zodra je het programma opnieuw start. Je incognitovenster kan niet opnieuw worden geopend.}other{Er is een nieuwe update voor Magican beschikbaar die wordt uitgevoerd zodra je het programma opnieuw start. Je # incognitovensters kunnen niet opnieuw worden geopend.}}</translation>
+<translation id="4086781795865773495">Je organisatie beheert Magican</translation>
+<translation id="4107201284042825700"><ph name="SHORTCUT" /> kan schakelen tussen Magican-profielen</translation>
+<translation id="4107682857670680726">Winkel, vertaal en herken wat je ziet met je camera in de Magican iOS-app</translation>
+<translation id="4110457820927451664">Log in bij Magican om onder andere deze extensie te gebruiken op al je computers</translation>
+<translation id="4129365778941251197">Ga verder waar je gebleven was met Magican op iOS.</translation>
+<translation id="4142651921578421776">Je organisatie kan bepaalde informatie bekijken of beheren als je bent ingelogd bij Magican om je werk in Magican te beveiligen.</translation>
 <translation id="4148957013307229264">Installeren...</translation>
-<translation id="4197500750628721662">Chromium updaten om beveiligd te blijven</translation>
+<translation id="4180165797442601996">Als je in de adresbalk of het zoekvak typt, stuurt Magican wat je typt naar je standaard zoekmachine om betere suggesties te krijgen. Dit staat uit in de incognitomodus.</translation>
 <translation id="419998258129752635"><ph name="PAGE_TITLE" /> - Inloggen bij netwerk - Chromium</translation>
-<translation id="4208652172235621272"><ph name="EXISTING_USER" /> is al ingelogd. Als je je browsegegevens gescheiden wilt houden, log je in Chromium in op je eigen profiel bij als <ph name="USER_EMAIL_ADDRESS" />. Je kunt ook onder andere je leeslijst op al je apparaten gebruiken.</translation>
-<translation id="421369550622382712">Ontdek fantastische apps, games, extensies en thema's voor Chromium.</translation>
-<translation id="4217080900579554343">Log in bij Chromium om onder andere deze extensie te gebruiken op al je computers</translation>
-<translation id="4217972271355023382">Als je online veiliger wilt blijven met de keuzes van je ouder, wissel je naar het Chromium-profiel waarop je al bent ingelogd als <ph name="USER_EMAIL_ADDRESS" /></translation>
+<translation id="4210769814438240775">Deze extensie schendt het beleid van de Chrome Web Store en is mogelijk onveilig. Verwijder de extensie van Magican zodat deze je gegevens (waaronder je persoonlijke informatie) niet meer kan bekijken en wijzigen op sites die je bezoekt.</translation>
 <translation id="4222932583846282852">Annuleren…</translation>
 <translation id="4224210481850767180">De installatie is geannuleerd.</translation>
-<translation id="4230135487732243613">Wil je je Chromium-gegevens aan dit account koppelen?</translation>
-<translation id="4251772536351901305">Geeft je waarschuwingen over gevaarlijke sites, zelfs sites die Google niet eerder kende, door meer gegevens van sites te analyseren dan de standaardbeveiliging. Je kunt ervoor kiezen om waarschuwingen voor Chromium over te slaan.</translation>
-<translation id="4269093074552541569">Uitloggen bij Chromium</translation>
-<translation id="4271805377592243930">Hulp bij Chromium</translation>
+<translation id="4242917329356855702">Overschakelen naar bestaand Magican-profiel?</translation>
+<translation id="4263908546473925112">Koppel Magican en andere Google-services voor personalisatie en andere doeleinden</translation>
+<translation id="4275229485022651840">Uitloggen bij Magican</translation>
 <translation id="4275788652681621337">Zijvenster sluiten</translation>
+<translation id="4276206934955457698">Magican laat het je weten als je wachtwoorden mogelijk niet veilig meer zijn</translation>
 <translation id="4281844954008187215">Servicevoorwaarden</translation>
 <translation id="4285930937574705105">De installatie is mislukt wegens een onbekende fout. Als Chromium momenteel actief is, moet je Chromium sluiten en het opnieuw proberen.</translation>
-<translation id="4298125729853015961">Wachtwoorden exporteren uit Chromium</translation>
+<translation id="4300677780851756628">Als je personalisatie en andere functies wilt krijgen, neem je Magican op in Web- en app-activiteit en gekoppelde Google-services</translation>
 <translation id="4304713468139749426">Wachtwoordmanager</translation>
+<translation id="4304913526415803388">Waarschuwing: Magican kan niet voorkomen dat extensies je browsegeschiedenis registreren. Als je deze extensie in de incognitomodus wilt uitzetten, vink je deze optie uit.</translation>
+<translation id="4311047421721420523">Je wachtwoorden en andere Magican-gegevens die je hebt opgeslagen in je Google-account, worden verwijderd van dit apparaat. Log opnieuw in om ze weer te gebruiken in Magican.</translation>
+<translation id="4311317908242876666">Over &amp;Magican</translation>
+<translation id="4314796174626084324">Dit tabblad gebruikt extra resources. Sta toe dat Magican het inactief maakt om de prestaties te verbeteren.</translation>
+<translation id="4315245089205315373">Als je ook Magican-gebruiksrapporten deelt, bevatten die rapporten de URL's die je bezoekt</translation>
+<translation id="4326282395444023618">Magican-account moet opnieuw worden geverifieerd</translation>
 <translation id="4334241893986177674">Zoeken in dit screenshot</translation>
+<translation id="4337697974538189875">Krijg meldingen over prijsdalingen voor items waarin je geïnteresseerd bent met de Magican-app op je telefoon</translation>
+<translation id="4355173915920459950">Magican heeft bluetooth-toegang nodig om bluetooth-apparaten te verkennen. <ph name="IDS_SERIAL_DEVICE_CHOOSER_AUTHORIZE_BLUETOOTH_LINK" /></translation>
+<translation id="4376969306005034791">Als je wilt doorgaan, log je in bij Magican als <ph name="EMAIL" />. Zo weet je zeker dat het beleid van je organisatie wordt toegepast.</translation>
+<translation id="4383472545023022983">Magican Helper</translation>
 <translation id="4384331407722351213">Chromium starten als Windows wordt opgestart</translation>
 <translation id="4400772909124543403">Er is geen update beschikbaar</translation>
 <translation id="4407044323746248786">Chromium toch sluiten?</translation>
+<translation id="4407724170659901588">Magican verzendt de tekst die je in tekstvelden typt naar Google om spelfouten te corrigeren</translation>
 <translation id="4413205837991854510">Snelkoppeling voor Zoeken met afbeelding altijd tonen</translation>
-<translation id="4415566066719264597">Chromium laten uitvoeren op de achtergrond</translation>
-<translation id="4419831163359812184">{NUM_EXTENSIONS,plural, =1{Chromium raadt je aan deze extensie te verwijderen. <ph name="BEGIN_LINK" />Meer informatie over ondersteunde extensies<ph name="END_LINK" />}other{Chromium raadt je aan deze extensies te verwijderen. <ph name="BEGIN_LINK" />Meer informatie over ondersteunde extensies<ph name="END_LINK" />}}</translation>
-<translation id="4423735387467980091">Chromium aanpassen en beheren</translation>
 <translation id="4427306783828095590">Geoptimaliseerde beveiliging die je nog beter beschermt tegen phishing en malware</translation>
+<translation id="4427347687586822640">Profiteer van de kracht van AI door de Magican-app te gebruiken op je <ph name="DEVICE_TYPE" /></translation>
 <translation id="4434353761996769206">Fout met installatieprogramma: <ph name="INSTALLER_ERROR" /></translation>
-<translation id="4438870983368648614"><ph name="MANAGER" /> beheert Chromium</translation>
+<translation id="443919111303909544">{COUNT,plural, =0{Je beheerder vraagt je Magican opnieuw te starten om deze update uit te voeren.}=1{Je beheerder vraagt je Magican opnieuw te starten om deze update uit te voeren. Je incognitovenster kan niet opnieuw worden geopend.}other{Je beheerder vraagt je Magican opnieuw te starten om deze update uit te voeren. Je # incognitovensters kunnen niet opnieuw worden geopend.}}</translation>
 <translation id="444069871276811466">Chromium-profiel toevoegen</translation>
 <translation id="4447409407328223819">Over Chrome for Testing</translation>
-<translation id="4470974262661801543">Voer je wachtwoordzin in als je Chromium-gegevens wilt gebruiken en opslaan in je Google-account</translation>
+<translation id="4449601474255192624">Log in bij Magican om onder andere je opgeslagen informatie op al je apparaten te gebruiken</translation>
+<translation id="4452411302448856297">{0,plural, =1{Magican wordt over een uur opnieuw gestart}other{Magican wordt over # uur opnieuw gestart}}</translation>
+<translation id="4471268326612859270">Magican is automatisch gesloten</translation>
+<translation id="4477354830234750612">Je kunt blijven chatten met de AI-modus zonder van tabblad te wisselen. Log in bij Magican om aan de slag te gaan. Je kunt ook onder andere je wachtwoorden op al je apparaten gebruiken.</translation>
+<translation id="4480172558381382701">Ga verder waar je gebleven was: Magican heeft je tabbladen uit je vorige sessie hersteld. Je kunt dit uitzetten in</translation>
+<translation id="449152567931060971">Magican kan je wachtwoorden checken als je deze hebt opgeslagen</translation>
 <translation id="4493028449971051158">Opstartfout: voer het installatieprogramma uit als beheerder.</translation>
+<translation id="4499207123411308037">Als je dit uitzet, kun je inloggen bij Google-sites zoals Gmail zonder in te loggen bij Magican</translation>
 <translation id="4501471624619070934">De installatie is mislukt omdat de toegang is beperkt in dit land.</translation>
 <translation id="4501839397124711198">Je kunt Google Zoeken vastzetten in het zijvenster om vragen te stellen terwijl je browst</translation>
-<translation id="4510853178268397146">Deze extensie heeft geen privacyprocedures gepubliceerd, zoals de manier waarop gegevens worden verzameld en gebruikt. Chromium raadt je aan deze te verwijderen.</translation>
+<translation id="4515626776172287747"><ph name="USER_EMAIL_ADDRESS" /> maakte eerder gebruik van Magican</translation>
+<translation id="4521103832202961687"><ph name="EXISTING_USER" /> is al ingelogd. Als je je browsegegevens gescheiden wilt houden, log je in Magican in op je eigen profiel bij als <ph name="USER_EMAIL_ADDRESS" />. Je krijgt ook onder andere je bookmarks van <ph name="DEVICE" />.</translation>
 <translation id="452711251841752011">Welkom bij Chromium, nieuw browservenster geopend</translation>
 <translation id="4531137820806573936">Chromium heeft rechten nodig om je omgeving in kaart te brengen en je handen te volgen</translation>
-<translation id="4536805923587466102">Je bent al ingelogd als <ph name="USER_EMAIL_ADDRESS" /> bij een ander Chromium-profiel</translation>
-<translation id="4548534452171747496">Chromium laadt pagina's vooraf, zodat je sneller kunt browsen en zoeken. <ph name="BEGIN_LINK" />Meer informatie over hoe je pagina's vooraf laadt<ph name="END_LINK" /></translation>
+<translation id="4546385380997016173">Magican raadt je aan deze extensie te verwijderen. <ph name="BEGIN_LINK" />Meer informatie over ondersteunde extensies<ph name="END_LINK" /></translation>
 <translation id="4549180975214802957">Verbeter de online veiligheid voor iedereen door een site te melden die volgens jou schadelijk is.</translation>
-<translation id="4570813286784708942">Chromium heeft deze download geblokkeerd, omdat je Safe Browsing hebt uitgezet en het bestand niet kan worden geverifieerd</translation>
-<translation id="4583692638088316420">Probeer Google Lens met Chromium op je telefoon</translation>
 <translation id="4594305310729380060">Naar Wachtwoordmanager op dit apparaat</translation>
-<translation id="459535195905078186">Chromium-apps</translation>
+<translation id="4595383694481447656">Gebruik de Magican-app om de beste shoppingtools onderweg te gebruiken</translation>
 <translation id="4598116752460667024">Zoek naar een proces in de lijst.</translation>
 <translation id="4613863813562375431">Chromium OS-versie</translation>
-<translation id="4621240073146040695">Updaten bijna voltooid. Start Chromium opnieuw op om de update te voltooien.</translation>
-<translation id="4625064703209785397">Versnelt sites met de V8-engine van Chromium, maar maakt Chromium iets minder goed bestand tegen aanvallen</translation>
-<translation id="4626321472657185181">Zoeken met Chromium openen</translation>
-<translation id="4654639495249754755">Chromium-profiel</translation>
-<translation id="4665829708273112819">Waarschuwing: Chromium kan niet voorkomen dat extensies je browsegeschiedenis registreren. Als je deze extensie in de incognitomodus wilt uitzetten, vink je deze optie uit.</translation>
-<translation id="4673151026126227699">Als je ook Chromium-gebruiksrapporten deelt, bevatten die rapporten de URL's die je bezoekt</translation>
+<translation id="4668734873388626769"><ph name="EXISTING_USER" /> is al ingelogd. Als je je browsegegevens gescheiden wilt houden, log je in Magican in op je eigen profiel bij als <ph name="USER_EMAIL_ADDRESS" />. Je kunt ook onder andere je wachtwoorden van <ph name="DEVICE" /> gebruiken.</translation>
 <translation id="4673710618874938871">Ingelogd als <ph name="USER_NAME" />, lidmaatschap. Het accountmenu openen</translation>
-<translation id="4677944499843243528">Het profiel lijkt te worden gebruikt door een ander proces in Chromium (<ph name="PROCESS_ID" />) op een andere computer (<ph name="HOST_NAME" />). Het profiel is vergrendeld zodat het niet wordt beschadigd. Als je zeker weet dat dit profiel niet door andere processen wordt gebruikt, kun je het profiel ontgrendelen en Chromium opnieuw starten.</translation>
 <translation id="4680828127924988555">Installatie annuleren</translation>
-<translation id="469259825538636168">Sommige van je Chromium-gegevens zijn nog niet opgeslagen in je Google-account. Wacht een paar minuten voordat je uitlogt. Als je nu uitlogt, worden deze gegevens verwijderd.</translation>
-<translation id="4708193446201257833">Als je bent ingelogd, kun je onder andere de wachtwoorden uit je Google-account gebruiken in Chromium. <ph name="SHORTCUT" /> kan de instellingen van je Google-services wijzigen.</translation>
-<translation id="4708774505295300557">Iemand heeft eerder bij Chromium op deze computer ingelogd als <ph name="ACCOUNT_EMAIL_LAST" />. Maak een nieuwe Chromium-gebruiker om je informatie gescheiden te houden.</translation>
+<translation id="4685758434508063888">Magican wordt over <ph name="REMAINING_TIME" /> opnieuw opgestart</translation>
+<translation id="4702980397978968125">Ga verder waar je gebleven was: Magican kan je tabbladen herstellen elke keer dat je opnieuw opstart. Als je dit wilt aanzetten, ga je naar</translation>
+<translation id="4703608836756650471">Er staat een <ph name="IMPORTANT_UPDATE" /> klaar. Je kunt nu opnieuw opstarten of instellen dat de update voor Magican wordt doorgevoerd als je scherm <ph name="IDLE_DURATION" /> aanstaat en niet wordt gebruikt.</translation>
+<translation id="470559604512040837">Extensies, apps en thema's van onbekende bronnen kunnen schadelijk zijn voor je apparaat. Magican raadt je aan ze alleen te installeren vanuit de <ph name="IDS_EXTENSION_WEB_STORE_TITLE" />.</translation>
+<translation id="4706143272546244137">Als je een apparaat deelt, kunnen vrienden en familie afzonderlijk surfen en Magican instellen zoals zij dat willen.</translation>
+<translation id="4715145312507923353">Sommige Magican-functies en -extensies hebben snelkoppelingen. Je kunt deze weer aanzetten.</translation>
 <translation id="4724676981607797757">De installatie is mislukt vanwege een fout met een niet-ondersteund protocol.</translation>
-<translation id="4746050847053251315">Chromium toch sluiten?</translation>
-<translation id="4748217263233248895">Er is zojuist een speciale beveiligingsupdate voor Chromium toegepast. Start nu opnieuw op. Je tabbladen worden hersteld.</translation>
-<translation id="4771701986670315895">Je bent hier niet recent geweest. Chromium heeft <ph name="PERMISSION_1" />, <ph name="PERMISSION_2" /> en nog <ph name="COUNT" /> verwijderd.</translation>
-<translation id="4786083865378785874">Als Gemini in Chromium open is, blijft het zijvenster open als je nieuwe tabbladen maakt</translation>
+<translation id="4732226542604110203">Vaardigheden in Magican</translation>
+<translation id="4749274128016147316"><ph name="EXISTING_USER" /> is al ingelogd. Als je je browsegegevens gescheiden wilt houden, log je in Magican in op je eigen profiel bij als <ph name="USER_EMAIL_ADDRESS" />. Je kunt ook onder andere je opgeslagen informatie op al je apparaten gebruiken.</translation>
+<translation id="4757278732520260238">Inloggen bij Magican als je inlogt bij andere Google-services</translation>
 <translation id="479167709087336770">Hiervoor wordt dezelfde spellingcontrole gebruikt als voor Google Zoeken. Tekst die je in de browser typt, wordt naar Google gestuurd. Je kunt dit altijd wijzigen in de instellingen.</translation>
+<translation id="4798294777101396798">Open links in Magican vanuit elke app en houd de browser toegankelijk op je taakbalk</translation>
 <translation id="4803313124144656665">Google Zoeken in Chrome sluiten</translation>
+<translation id="4807702140328650996">Je organisatie vereist dat je inlogt bij Magican</translation>
 <translation id="4814736265800133385">Chromium gebruiken zonder account</translation>
+<translation id="4825776167731189762">Magican probeert het volgende te doen: <ph name="AUTHENTICATION_PURPOSE" /></translation>
+<translation id="4829626587181420364">Magican kan niet worden geüpdatet naar de nieuwste versie, dus je loopt nieuwe functies en beveiligingsoplossingen mis.</translation>
 <translation id="4839733921943823254">Snelkoppeling vastzetten</translation>
+<translation id="486001713011217626">Achtergrondapps actief houden als Magican is gesloten</translation>
+<translation id="4873570186691060285">Je werk beveiligd in Magican</translation>
 <translation id="4888717733111232871">Inkomende regel zodat Chromium mDNS-verkeer toestaat.</translation>
-<translation id="4893347770495441059">Opnieuw starten om &amp;Chromium te updaten</translation>
+<translation id="4905940202432839300">Als een site vraagt om links op de sitepagina privé vooraf te laden, gebruikt Magican de servers van Google. Je identiteit wordt dan verborgen voor de vooraf geladen site, maar Google leert welke sites vooraf worden geladen.</translation>
 <translation id="4918086044614829423">Accepteren</translation>
 <translation id="4918844574251943176">Afbeelding gekopieerd</translation>
-<translation id="4919431996536326528">Log in bij Chromium om onder andere je leeslijst op al je apparaten te gebruiken</translation>
-<translation id="4943838377383847465">Chromium bevindt zich in de achtergrondmodus.</translation>
-<translation id="494490797786467921">Klik om het inlogdialoogvenster van Chromium te sluiten</translation>
-<translation id="4950660488495335294">Met Chromium-profielen kun je alle Chromium-gegevens gescheiden houden. Maak profielen voor vrienden en familie of maak onderscheid tussen werk en privé.</translation>
-<translation id="4987820182225656817">Gasten kunnen Chromium gebruiken zonder iets achter te laten.</translation>
-<translation id="4992938037305302429">Je account in Chromium</translation>
-<translation id="4994636714258228724">Jezelf toevoegen aan Chromium</translation>
+<translation id="4967865402060513753">Checkt URL's aan de hand van een lijst met onveilige sites die is opgeslagen in Magican. Als een site je wachtwoord probeert te stelen of als je een schadelijk bestand downloadt, kan Magican ook URL's, inclusief delen van de paginacontent, naar Safe Browsing sturen.</translation>
+<translation id="4978471527799541447">Als Gemini in Magican open is, blijft het zijvenster open als je nieuwe tabbladen maakt</translation>
+<translation id="4998890082361852328">Veiligheidstools van Magican</translation>
 <translation id="5000497292978544380">AI-modus in Google Zoeken</translation>
 <translation id="504699503110800016">Open het overloopmenu</translation>
-<translation id="5074496654342756568">Krijg toegang tot al je Google-favorieten met Chromium op je <ph name="DEVICE_TYPE" /></translation>
+<translation id="5056405614037440668">Gebruik de beste AI-tools van Google met de Magican-app op je telefoon</translation>
+<translation id="5059128132628523237">Neem Magican op in Web- en app-activiteit om personalisatie te krijgen</translation>
+<translation id="5090578167136300346">Blijf onderweg beter beveiligd met de uitgebreide versie van Safe Browsing op Magican voor iOS</translation>
+<translation id="5105807756426487904">Als je je wachtwoordzin bent vergeten of deze instelling wilt wijzigen, moet je de Magican-gegevens in je account <ph name="SETTINGS_LINK" /></translation>
+<translation id="5105849648024943044">{COUNT,plural, =1{Je beheerder vereist dat je Magican opnieuw start om een update uit te voeren. Je geïsoleerde venster wordt niet opnieuw geopend.}other{Je beheerder vereist dat je Magican opnieuw start om een update uit te voeren. Je # geïsoleerde vensters worden niet opnieuw geopend.}}</translation>
+<translation id="5119875129555659485">Magican-logo in een computerscherm.</translation>
 <translation id="5121592697493894155">Google Zoeken in zijvenster</translation>
 <translation id="5123973130450702873">Chromium heeft rechten nodig om je handen te volgen</translation>
-<translation id="5141988424377517949">Je bent hier niet recent geweest. Chromium heeft <ph name="PERMISSION_1" />, <ph name="PERMISSION_2" /> en <ph name="PERMISSION_3" /> verwijderd.</translation>
-<translation id="5171868502429358653">Inloggen bij Chromium</translation>
+<translation id="512717144424816711">Deel dit document met Gemini in Magican om een snel overzicht te krijgen en follow-upvragen te stellen</translation>
+<translation id="5145007751651572966">Magican heeft deze download geblokkeerd, omdat het archiefbestand andere bestanden bevat die misschien malware verbergen</translation>
+<translation id="5147201191991626312">Magican toch sluiten?</translation>
+<translation id="516063156652817263">Je kunt Magican gebruiken als je op links in berichten, documenten en andere apps klikt. Het wordt ook vastgezet op je taakbalk.</translation>
+<translation id="5171554152000318172"><ph name="PAGE_TITLE" /> - Magican Canary</translation>
 <translation id="5174969993834422967">Meestal blokkeer je meldingen. Klik op het meldingsicoon in de rechterhoek van de locatiebalk om toe te staan dat deze site meldingen stuurt.</translation>
 <translation id="5174983315706567306">Er is onvoldoende schijfruimte.</translation>
-<translation id="5187123684706427865">Chromium-account moet opnieuw worden geverifieerd</translation>
-<translation id="5223510345050543907">Ga verder waar je gebleven was met Chromium op iOS.</translation>
-<translation id="5231355151045086930">Uitloggen bij Chromium</translation>
+<translation id="5204237895561847067">Magican niet uitvoeren op de achtergrond voor apps</translation>
+<translation id="5212737135844792688"><ph name="FILE_NAME" /> kan gevaarlijk zijn en is daarom door Magican geblokkeerd.</translation>
+<translation id="5219413085039165971">Als je je venster wilt delen, sta je schermopname voor Magican toe in Systeeminstellingen</translation>
+<translation id="5230242463929607863">Magican gebruikt je camera.</translation>
+<translation id="5232911392207616035">Log in bij Magican om online veiliger te blijven met de keuzes van je ouder</translation>
 <translation id="5234764350956374838">Sluiten</translation>
+<translation id="5235742729919590204">Krijg meldingen voor het volgen van prijzen met Magican op je telefoon</translation>
 <translation id="5247617065091903691">Je kunt het zijvenster met Google Zoeken vastzetten om vragen te stellen terwijl je browst</translation>
 <translation id="5249261924633168472">Link openen in een Chromium-inco&amp;gnitovenster</translation>
-<translation id="5276305953263010518">Download de Chromium-app om onderweg wachtwoorden op te slaan</translation>
-<translation id="5277894862589591112">Als je de wijzigingen wilt toepassen, start je Chromium opnieuw</translation>
+<translation id="5253441823439956920">Over Magican</translation>
+<translation id="527922538455007862">De Magican-app downloaden</translation>
+<translation id="5280513303442718108">Link openen op een nieuw Magican-&amp;tabblad</translation>
 <translation id="5286907366254680517">Herkend</translation>
 <translation id="5289287148052354622">De Chromium-app downloaden</translation>
-<translation id="5294316920224716406">Als je browst in de incognitomodus, waarschuwt Chromium je voordat een site wordt geladen via een niet-beveiligde verbinding</translation>
-<translation id="5296581118566748922">Zoeken met Chromium</translation>
+<translation id="5289306228943598136">Magican is verouderd</translation>
+<translation id="5308492106507609109">Magican laadt vooraf nog meer pagina's die je waarschijnlijk gaat bezoeken, zodat de pagina's sneller laden als je ze bezoekt.</translation>
 <translation id="5313228254328109263">Interne Chromium Updater-service</translation>
-<translation id="5324450571874973775">Gebruik ze samen met andere Gemini-functies in Chromium</translation>
+<translation id="5316493310913974604">Magican updaten (<ph name="PROGRESS_PERCENT" />)</translation>
+<translation id="532301055544117795">Als je browsegegevens alleen van dit apparaat wilt verwijderen, maar ze in je Google-account wilt houden, <ph name="BEGIN_LINK" />log je uit van Magican<ph name="END_LINK" />.</translation>
 <translation id="5346389065299425353">Verfijn je zoekopdracht door meerdere tabbladen, bestanden en tools toe te voegen</translation>
-<translation id="5348677704241861105">Krijg een snel overzicht van dit document en stel vragen met Gemini in Chromium</translation>
-<translation id="5352264705793813212">Chromium heeft een aantal veiligheidsaanbevelingen gevonden die je moet controleren</translation>
-<translation id="5352361688875342522">Andere Chromium-profielen</translation>
 <translation id="535243042947607642">ChromiumOS kan Chromium-gegevens niet opslaan in je Google-account omdat de inloggegevens voor je account zijn verouderd</translation>
-<translation id="5358375970380395591">Je logt in op een beheerd account waarmee de eigenaar van dat account beheer krijgt over je Chromium-profiel. Je Chromium-gegevens zoals je apps, bookmarks, geschiedenis, wachtwoorden en andere instellingen worden permanent gekoppeld aan <ph name="USER_NAME" />. Je kunt deze gegevens verwijderen via het Google Accounts Dashboard, maar je kunt deze gegevens niet koppelen aan een ander account.<ph name="LEARN_MORE" /></translation>
 <translation id="5368118228313795342">Extra code: <ph name="EXTRA_CODE" />.</translation>
-<translation id="5377622451696208284">Neem Chromium op in Web- en app-activiteit om personalisatie te krijgen</translation>
+<translation id="5382439697747838057">Log in bij Magican om onder andere je wachtwoorden van <ph name="DEVICE" /> te gebruiken</translation>
 <translation id="5382964351116519680">Zoeken met Chromium openen</translation>
-<translation id="5383439451358640070">Meer informatie over waarom Chromium bepaalde bestanden blokkeert</translation>
-<translation id="5386450000063123300">Chromium updaten (<ph name="PROGRESS_PERCENT" />)</translation>
-<translation id="5387586787134731891"><ph name="EXISTING_USER" /> is al ingelogd. Als je je browsegegevens gescheiden wilt houden, log je in Chromium in op je eigen profiel bij als <ph name="USER_EMAIL_ADDRESS" />. Je kunt ook onder andere je extensies op al je apparaten gebruiken.</translation>
-<translation id="538767207339317086">Inloggen bij Chromium toestaan</translation>
-<translation id="5405650547142096840">Verwijderen uit Chromium</translation>
-<translation id="5424544524441439284">Vermindert de prestaties maar maakt Chromium beter bestand tegen aanvallen</translation>
-<translation id="5427571867875391349">Chromium instellen als je standaardbrowser</translation>
-<translation id="5438241569118040789"><ph name="PAGE_TITLE" /> - Chromium bèta</translation>
-<translation id="5460618461609401056">{NUM_TABS,plural, =1{Chromium raadt aan het tabblad dat je browser vertraagt te onderbreken}other{Chromium raadt aan de tabbladen die je browser vertragen te onderbreken}}</translation>
+<translation id="5389009456584195618">Versnelt sites met de V8-engine van Magican, maar maakt Magican iets minder goed bestand tegen aanvallen</translation>
 <translation id="5473971139929175403">Chromium werkt misschien niet goed omdat dit niet meer wordt ondersteund in deze Linux-distributie</translation>
-<translation id="5475924890392386523">Chromium heeft deze download geblokkeerd, omdat het bestand schadelijk kan zijn voor je persoonlijke en socialmedia-accounts</translation>
+<translation id="5480610698014065442">Pas Magican aan en beheer de instellingen. Stel Magican in als je standaardbrowser.</translation>
 <translation id="5482575505313585759">Google Zoeken-deelvenster sluiten</translation>
 <translation id="549669000822060376">Wacht terwijl Chromium de nieuwste systeemupdates installeert.</translation>
 <translation id="5496810170689441661">Chromium probeert wachtwoorden te bewerken. Geef je Windows-wachtwoord op om dit toe te staan.</translation>
-<translation id="549975168243349205">Gebruik je favoriete apps, zoals Google Drive en YouTube, als je onderweg bent naadloos met Chromium.</translation>
+<translation id="5517953240063524654">Magican upgradet niet-beveiligde verbindingen automatisch naar HTTPS als dat mogelijk is</translation>
 <translation id="5524890928877629608">linkerbovenhoek van zoekgebied: links <ph name="LEFT" />%, boven <ph name="TOP" />%</translation>
-<translation id="5527463683072221100">Pdf's openen in Chromium</translation>
+<translation id="5528655572391902678">Ter bescherming van je gegevens kun je Magican de rechten laten verwijderen voor sites die je niet recent hebt bezocht.</translation>
 <translation id="5536164441519929134">Stel vragen<ph name="LINE_BREAK" />over dit tabblad</translation>
-<translation id="555970465369471303">Om veiligheidsredenen zet Chromium JavaScript-optimalisatie uit als je een site voor het eerst bezoekt.
-
-Als deze pagina niet werkt zoals verwacht, kun je optimalisatie toestaan.</translation>
-<translation id="5575874067957905201">Gemini tonen in Chromium in de Mac-menubalk en sneltoets aanzetten</translation>
-<translation id="5576587363991567745"><ph name="EXISTING_USER" /> is al ingelogd. Als je je browsegegevens gescheiden wilt houden, log je in Chromium in op je eigen profiel bij als <ph name="USER_EMAIL_ADDRESS" />. Je krijgt ook onder andere je opgeslagen informatie van <ph name="DEVICE" />.</translation>
+<translation id="5541296466729011478">Log sneller in op sites met opgeslagen wachtwoorden voor Magican op iOS</translation>
+<translation id="5576548304598099402">Een extensie wil dat je inlogt bij Magican</translation>
 <translation id="5579324208890605088">Opstartfout: voer het installatieprogramma uit als normale gebruiker, niet als beheerder.</translation>
-<translation id="5580770360767802657">Chromium standaard gebruiken en vastzetten</translation>
-<translation id="5596063723521813107">{COUNT,plural, =1{Je beheerder vereist dat je Chromium opnieuw start om een update uit te voeren. Je geïsoleerde venster wordt niet opnieuw geopend.}other{Je beheerder vereist dat je Chromium opnieuw start om een update uit te voeren. Je # geïsoleerde vensters worden niet opnieuw geopend.}}</translation>
 <translation id="5596627076506792578">Meer opties</translation>
+<translation id="5605056109894074434">Je ouder heeft 'Rechten voor sites, apps en extensies' uitgezet voor Magican</translation>
 <translation id="5605834417512968703">Selecteer iets om te zoeken met Zoeken met afbeelding of druk op Escape om Zoeken met afbeelding te sluiten</translation>
-<translation id="5614149501995591823">Er staat een <ph name="IMPORTANT_UPDATE" /> klaar. Je kunt nu opnieuw opstarten of instellen dat de update voor Chromium wordt doorgevoerd als je scherm <ph name="IDLE_DURATION" /> aanstaat en niet wordt gebruikt.</translation>
+<translation id="5608820026550613160">Magican kan je later vragen of je opgeslagen informatie wilt gebruiken om formulieren automatisch voor je in te vullen</translation>
 <translation id="5618818588972826921">Selecteer tekst of een afbeelding om te zoeken met Zoeken met afbeelding of druk op Escape om Zoeken met afbeelding te sluiten</translation>
-<translation id="5623402015214259806">{0,plural, =0{Er is een Chromium-update beschikbaar}=1{Er is een Chromium-update beschikbaar}other{Er is al # dagen een Chromium-update beschikbaar}}</translation>
-<translation id="5643865575100044307">Sitegegevens altijd verwijderen van je apparaat als je Chromium sluit</translation>
-<translation id="5653831366781983928">Chromium nu opnieuw opstarten</translation>
+<translation id="5632217292270524152">Pdf's openen in Magican</translation>
+<translation id="5638874280969143478">Magican krijgt een update als je scherm niet wordt gebruikt</translation>
+<translation id="5645859201789456849">Vermindert de prestaties maar maakt Magican beter bestand tegen aanvallen</translation>
 <translation id="565409517765894456">Als je toekomstige Chromium-updates wilt krijgen, heb je Windows 10 versie 1809 of hoger nodig. Deze computer gebruikt een oudere versie van Windows 10.</translation>
+<translation id="5654141402109663418">Gebruik de Magican-app om overal te profiteren van de beveiliging van Google</translation>
+<translation id="5658436232495329498">{count,plural, =1{Sommige van je Magican-gegevens zijn nog niet opgeslagen in je Google-account. Wacht een paar minuten voordat je uitlogt. Als je nu uitlogt, worden deze gegevens (1 item) verwijderd.}other{Sommige van je Magican-gegevens zijn nog niet opgeslagen in je Google-account. Wacht een paar minuten voordat je uitlogt. Als je nu uitlogt, worden deze gegevens ({count} items) verwijderd.}}</translation>
+<translation id="5661953420570266704"><ph name="EXISTING_USER" /> is al ingelogd bij dit Magican-profiel. Als je je browsegegevens gescheiden wilt houden, kan Magican een eigen profiel voor je maken.</translation>
+<translation id="568097078686539102">Ontdek producten met je camera en volg prijsdalingen als je onderweg bent met Magican op iOS.</translation>
 <translation id="568656514202614970">Geslaagd Je kunt nu makkelijk vragen stellen terwijl je browst met het Google Zoeken-zijvenster</translation>
 <translation id="5690427481109656848">Google LLC</translation>
 <translation id="5698481217667032250">Chromium bekijken in deze taal</translation>
 <translation id="569897634095159764">Kan geen verbinding maken met internet. Proxyserver vereist verificatie.</translation>
-<translation id="5768371961535086509">Chromium maakt geheugen van inactieve tabbladen vrij. Zo krijgen actieve tabbladen en andere apps meer computerbronnen en blijft Chromium snel. Je inactieve tabbladen worden automatisch weer actief als je ernaar terugkeert. <ph name="BEGIN_LINK" />Meer informatie over Geheugenbesparing<ph name="END_LINK" /></translation>
-<translation id="5775198138441669627">Als je je wachtwoordzin bent vergeten of deze instelling wilt wijzigen, moet je de Chromium-gegevens in je account <ph name="SETTINGS_LINK" /></translation>
-<translation id="5800158606660203929">Pas Chromium aan en beheer de instellingen. Stel Chromium in als je standaardbrowser.</translation>
+<translation id="5744793346102344632">Toevoegen aan Magican...</translation>
+<translation id="5753700635851598278">Kan Magican niet starten. Probeer het opnieuw.</translation>
+<translation id="5782252055938765182">Magican instellen als standaard pdf-viewer</translation>
+<translation id="5792131201422610549">{COUNT,plural, =1{Je organisatie sluit Magican automatisch als deze 1 minuut niet wordt gebruikt. Browsegegevens worden verwijderd. Dit kunnen onder andere de geschiedenis, gegevens voor automatisch invullen en downloads zijn.}other{Je organisatie sluit Magican automatisch als deze # minuten niet wordt gebruikt. Browsegegevens worden verwijderd. Dit kunnen onder andere de geschiedenis, gegevens voor automatisch invullen en downloads zijn.}}</translation>
 <translation id="5802618941556161431">Houd je wachtwoorden, bookmarks en geschiedenis perfect gesynchroniseerd op al je apparaten door Chromium in te stellen als je standaardbrowser.</translation>
 <translation id="5809516625706423866">Kan geen verbinding maken met internet. HTTP 401 Niet geautoriseerd. Check je proxyconfiguratie.</translation>
-<translation id="5817952762723416573">Versnelt sites met de V8-engine van Chromium, maar maakt Chromium iets minder goed bestand tegen aanvallen. Deze instelling staat uit.</translation>
-<translation id="5821520528363214608">Update Chromium om Chromium-gegevens te gebruiken en op te slaan in je Google-account</translation>
 <translation id="5824893331272123205">Kan dit deelvenster niet laden. Probeer het opnieuw.</translation>
-<translation id="5862307444128926510">Welkom bij Chromium</translation>
+<translation id="5841398761879164461">Je organisatie kan browsegegevens bekijken en beheren, zoals je bookmarks, geschiedenis en wachtwoorden. Je organisatie kan geen browsegegevens in andere Magican-profielen bekijken.</translation>
+<translation id="5868654024882164611">Versnelt sites met de V8-engine van Magican, maar maakt Magican iets minder goed bestand tegen aanvallen. Deze instelling staat aan.</translation>
 <translation id="5871205389137001634">Klik om Zoeken met afbeelding te sluiten</translation>
-<translation id="5883558403894052917">Chromium heeft vastgesteld dat deze items malware bevatten:</translation>
-<translation id="5889361821821684993">Chromium checkt regelmatig of je browser de veiligste instellingen heeft. We laten het je weten als je iets moet controleren.</translation>
+<translation id="5881650572131010836"><ph name="PAGE_TITLE" /> - Magican bèta</translation>
+<translation id="58838709641247269">Magican aanpassen</translation>
 <translation id="5895138241574237353">Opnieuw starten</translation>
-<translation id="5896077214220653386">Gemini Enterprise in Chromium</translation>
 <translation id="5903106910045431592"><ph name="PAGE_TITLE" /> - Inloggen bij netwerk</translation>
+<translation id="590784916900225039">Kan Magican niet updaten</translation>
+<translation id="59212478142864808">Voer je wachtwoordzin in om Magican-gegevens in je account <ph name="USER_EMAIL" /> te gebruiken en op te slaan</translation>
 <translation id="5924017743176219022">Verbinding maken met internet...</translation>
+<translation id="5925188237830899620">Magican werkt sneller en functies die JavaScript gebruiken, zouden naar behoren moeten werken</translation>
+<translation id="5940617564292713561">Als je je scherm wilt delen, sta je schermopname voor Magican toe in Systeeminstellingen</translation>
 <translation id="5941711191222866238">Minimaliseren</translation>
-<translation id="5949225980829865667">Log in bij Chromium om onder andere deze bookmark te gebruiken op al je apparaten</translation>
-<translation id="5953657885167112863">Chromium personaliseren</translation>
 <translation id="5960071705175224773">Je instellingen zijn gewijzigd door een onbekende app</translation>
-<translation id="5986585015444752010">{COUNT,plural, =1{Je organisatie sluit Chromium automatisch als deze 1 minuut niet wordt gebruikt.}other{Je organisatie sluit Chromium automatisch als deze # minuten niet wordt gebruikt.}}</translation>
-<translation id="5987687638152509985">Chromium updaten om de synchronisatie te starten</translation>
+<translation id="5976559140377326788">Stel een vraag met Gemini in Magican, zonder je tabblad te verlaten</translation>
+<translation id="5981965163078066382">Welkom bij Magican-profielen</translation>
 <translation id="5990360079535151574">Via de knop Contextuele taken op de werkbalk kun je Contextuele taken opnieuw openen om vragen te stellen terwijl je browst</translation>
 <translation id="6003112304606738118">Downloaden... Nog <ph name="HOURS" /> uur</translation>
 <translation id="6009821354356307391">Stel een vervolgvraag</translation>
+<translation id="6031372381346689962">Je bestand met voorkeuren is beschadigd of ongeldig.
+
+Magican kan je instellingen niet herstellen.</translation>
+<translation id="6032591781989452931">Magican-sitesnelkoppelingen tonen</translation>
 <translation id="6040143037577758943">Sluiten</translation>
-<translation id="6044357424127037044">Haal meer uit online winkelen door de Chromium-app te gebruiken op je <ph name="DEVICE_TYPE" /></translation>
-<translation id="6058380562449900225">Ter bescherming van je gegevens kun je Chromium de rechten laten verwijderen voor sites die je niet recent hebt bezocht. Hiermee worden meldingen niet gestopt.</translation>
-<translation id="6063093106622310249">&amp;Openen in Chromium</translation>
+<translation id="6051507392445495849">{COUNT,plural, =1{Je beheerder vereist dat je Magican opnieuw start om een update uit te voeren. Er is een incognito- of geïsoleerd venster geopend. Het wordt niet opnieuw geopend na de herstart.}other{Je beheerder vereist dat je Magican opnieuw start om een update uit te voeren. Er zijn # incognito- en geïsoleerde vensters geopend in verschillende profielen. Ze worden niet opnieuw geopend na de herstart.}}</translation>
+<translation id="6060017428923300162">Je wijzigingen worden toegepast wanneer je Magican opnieuw start.</translation>
+<translation id="6063748257241818742">Pas Magican aan om je browser een nieuwe look te geven</translation>
+<translation id="6068387873149961094">Magican opnieuw starten</translation>
 <translation id="6069027071882229820">Kopiëren als afbeelding</translation>
-<translation id="6072279588547424923"><ph name="EXTENSION_NAME" /> is toegevoegd aan Chromium</translation>
-<translation id="6096348254544841612">Chromium aanpassen en beheren. Update is beschikbaar</translation>
-<translation id="6107893135096467929">Aan • Chromium kan niet verifiëren waar deze extensie vandaan komt</translation>
+<translation id="6073201320283829430">Magican-gegevens in je account</translation>
+<translation id="6088669106249495009"><ph name="PAGE_TITLE" /> - Magican</translation>
+<translation id="6093035607529678766">Inloggen bij Magican in een nieuw profiel?</translation>
+<translation id="6095301224859078530">Verwijderen uit Magican</translation>
 <translation id="611228897408671387">Je account in Chromium</translation>
-<translation id="6119438414301547735">Toestaan dat de extensie toegangsverzoeken toont op de Chromium-werkbalk</translation>
-<translation id="6129621093834146363"><ph name="FILE_NAME" /> is gevaarlijk en is daarom door Chromium geblokkeerd.</translation>
-<translation id="6132897690380286411">Chromium wordt zo meteen gesloten en de gegevens worden verwijderd</translation>
-<translation id="6145820983052037069">Je kunt hier schakelen tussen verschillende Chromium-profielen</translation>
-<translation id="615103374448673771">Als je cookies toestaat, kan Chromium deze gebruiken voor vooraf laden.</translation>
+<translation id="6124973272055744941">Magican heeft een aantal veiligheidsaanbevelingen gevonden die je moet controleren</translation>
+<translation id="6125071178635877067">Magican raadt aan dit bestand te scannen omdat het misschien gevaarlijk is.</translation>
+<translation id="6151153923656869221">Magican &amp;personaliseren</translation>
+<translation id="6165046748698181432">Je systeembeheerder heeft geconfigureerd dat Magican een alternatieve browser opent voor toegang tot <ph name="TARGET_URL_HOSTNAME" />.</translation>
 <translation id="6165508094623778733">Meer informatie</translation>
-<translation id="6173308241973263798">De Chromium-gegevens in je account wissen</translation>
-<translation id="6174920971222007286">Dit bestand kan gevaarlijk zijn<ph name="LINE_BREAK" />Chromium kan deze download voor je checken als je het wachtwoord verstrekt. Informatie over het bestand wordt naar Google Safe Browsing gestuurd, maar de content en het wachtwoord van het bestand blijven op je apparaat staan.</translation>
+<translation id="6170489114942540877">Houd Magican in je Dock om er op elk moment snel toegang toe te hebben</translation>
 <translation id="6182736845697986886">De installatie is mislukt vanwege een interne fout met de updateserver.</translation>
-<translation id="6183079672144801177">Zorg dat je bent ingelogd bij Chromium op je <ph name="TARGET_DEVICE_NAME" /> en probeer opnieuw te sturen.</translation>
-<translation id="6192070012454216182">Zoek en stel vragen vanaf elke locatie, zelfs als Chromium is geminimaliseerd. Hiermee kan Chromium op de achtergrond worden uitgevoerd.</translation>
 <translation id="6212496753309875659">Deze computer beschikt al over een recentere versie van Chromium. Als de software niet werkt, moet je Chromium verwijderen en het opnieuw proberen.</translation>
-<translation id="6219195342503754812">{0,plural, =0{Chromium wordt nu opnieuw gestart}=1{Chromium wordt over één seconde opnieuw gestart}other{Chromium wordt over # seconden opnieuw gestart}}</translation>
-<translation id="6232046770428574552">Chromium krijgt een update als je scherm niet wordt gebruikt</translation>
 <translation id="6241367896540709610">Chromium heeft toegang tot de opslag nodig om bestanden te downloaden</translation>
-<translation id="6245734527075554892">Checkt URL's aan de hand van een lijst met onveilige sites die is opgeslagen in Chromium</translation>
-<translation id="6248213926982192922">Chromium als standaardbrowser instellen</translation>
 <translation id="6248988683584659830">Zoek in de instellingen</translation>
-<translation id="6261803579884938625">Gebruik de beste beveiligingsfuncties van Google onderweg met de Chromium-app op je telefoon</translation>
-<translation id="6268381023930128611">Uitloggen bij Chromium?</translation>
-<translation id="6270547683008298381">Deze tabbladen gebruiken extra resources. Laat Chromium ze inactief maken om de prestaties te verbeteren.</translation>
-<translation id="6281746429495226318">Je Chromium-profiel aanpassen</translation>
-<translation id="6290827346642914212">Je Chromium-profiel een naam geven</translation>
+<translation id="6254268068368471775">Magican heeft deze download geblokkeerd, omdat het bestandstype niet vaak wordt gedownload en misschien gevaarlijk is</translation>
+<translation id="6273761306202168305">Toont prompts om in te loggen bij Magican</translation>
+<translation id="6290960692796457933">Magican updaten om beveiligd te blijven</translation>
 <translation id="6294638840436017818">Via de knop Google Zoeken in zijvenster op de werkbalk kun je het Google Zoeken in het zijvenster opnieuw openen om vragen te stellen terwijl je browst</translation>
-<translation id="6294831894865512704">Een extensie wil dat je inlogt bij Chromium</translation>
-<translation id="6295779123002464101"><ph name="FILE_NAME" /> kan gevaarlijk zijn en is daarom door Chromium geblokkeerd.</translation>
 <translation id="6308106880471005841">De knop Google Zoeken-deelvenster op de werkbalk heeft een nieuw icoon. Klik erop om vragen te stellen terwijl je browst met het Google Zoeken-deelvenster.</translation>
-<translation id="6309712487085796862">Chromium gebruikt je camera.</translation>
+<translation id="6308834541623264375">Er bestaat op dit apparaat al een Magican-profiel met dit account</translation>
+<translation id="6308852965345546689">Magican heeft deze download geblokkeerd, omdat de site geen beveiligde verbinding gebruikt en er met het bestand kan zijn geknoeid</translation>
+<translation id="6323314555774804050">Magican laadt pagina's vooraf, zodat je sneller kunt browsen en zoeken. <ph name="BEGIN_LINK" />Meer informatie over hoe je pagina's vooraf laadt<ph name="END_LINK" /></translation>
 <translation id="6333502561965082103">Er wordt een andere bewerking in Chromium uitgevoerd. Probeer het later opnieuw.</translation>
-<translation id="6334986366598267305">Het is nu gemakkelijker om Chromium met je Google-account en op gedeelde computers te gebruiken.</translation>
-<translation id="6347002662287820329">Krijg makkelijk toegang tot je de functies die je kent, gebruikt en vertrouwt door Chromium in te stellen als je standaardbrowser.</translation>
-<translation id="6347933965114150440">Chromium-snelkoppeling</translation>
-<translation id="6366160072964553914">Chromium heeft deze download geblokkeerd, omdat het bestand niet vaak wordt gedownload en misschien gevaarlijk is</translation>
+<translation id="6351558929702694791">Magican starten…</translation>
+<translation id="6358034459942853417">Hulp bij Magican</translation>
+<translation id="6360768559536347448">Personaliseer Magican</translation>
 <translation id="6373523479360886564">Weet je zeker dat je Chromium wilt verwijderen?</translation>
 <translation id="6375219077595103062">Voeg een snelkoppeling naar Wachtwoordmanager toe</translation>
+<translation id="6385560656977921122">Personaliseer jouw Magican</translation>
+<translation id="638862577513596870">Magican starten</translation>
 <translation id="6388799252195623474">help me hiermee</translation>
-<translation id="6390800440335263989">Als je wilt doorgaan, log je in bij Chromium als <ph name="EMAIL" />. Zo weet je zeker dat het beleid van je organisatie wordt toegepast.</translation>
-<translation id="6400112897226594999">Chromium-logo in een computerscherm.</translation>
 <translation id="6403826409255603130">Chromium is een webbrowser die webpagina's en applicaties bliksemsnel uitvoert. Chromium is snel, stabiel en eenvoudig in gebruik. Surf veiliger op internet met de in Chromium ingebouwde beveiliging tegen malware en phishing.</translation>
 <translation id="6414624068245092115">Laat verifiëren dat jij het bent om Chromium-gegevens altijd te kunnen gebruiken en opslaan in je Google-account</translation>
-<translation id="642132557830635295">Chromium werkt sneller en functies die JavaScript gebruiken, zouden naar behoren moeten werken</translation>
+<translation id="6415179551219824869">Bedankt dat je Magican hebt gekozen als je standaardbrowser.</translation>
 <translation id="6436260184216827876">Zoeken met afbeelding is niet beschikbaar. Probeer het later opnieuw.</translation>
 <translation id="6442900851116057561">Chromium OS opnieuw opstarten</translation>
-<translation id="6443470774889161065">Chromium laadt vooraf nog meer pagina's die je waarschijnlijk gaat bezoeken, zodat de pagina's sneller laden als je ze bezoekt.</translation>
-<translation id="6450948450282634257">Download Chromium op je telefoon om prijzen te volgen en meldingen te krijgen als de prijs daalt op een site</translation>
-<translation id="645458117210240797">Uit • Chromium kan niet verifiëren waar deze extensie vandaan komt</translation>
-<translation id="6455857529632101747">Welkom bij Chromium-profielen</translation>
-<translation id="6460614424172581323">De volgende keer dat je Chromium op je <ph name="DEVICE_TYPE" /> opent, zie je een prompt om tabbladgroepen te gebruiken.</translation>
-<translation id="6466344609055215035">Account verwijderen uit Chromium</translation>
-<translation id="6475912303565314141">Hiermee wordt ook gecontroleerd welke pagina wordt getoond wanneer je Chromium start.</translation>
+<translation id="6468281081403424323">Als je met <ph name="USER_EMAIL" /> inlogt bij Google-services zoals Gmail of YouTube, kun je met hetzelfde account automatisch inloggen bij Magican</translation>
 <translation id="648319183876919572">De uitgebreide versie van Safe Browsing doet meer om je te beschermen tegen gevaarlijke websites en downloads</translation>
 <translation id="6510925080656968729">Chromium verwijderen</translation>
-<translation id="651535675648445253">Snelkoppelingen worden geopend in Chromium</translation>
-<translation id="6539122709674868420">Je organisatie sluit Chromium als deze <ph name="TIMEOUT_DURATION" /> niet wordt gebruikt. Browsegegevens zijn verwijderd. Dit kunnen onder andere de geschiedenis, gegevens voor automatisch invullen en downloads zijn.</translation>
-<translation id="6542839706527980775">Elk profiel heeft eigen Chromium-informatie, zoals bookmarks, geschiedenis en wachtwoorden</translation>
+<translation id="6515990816222733194">Krijg makkelijk toegang tot je de functies die je kent, gebruikt en vertrouwt door Magican in te stellen als je standaardbrowser.</translation>
+<translation id="65181073622906179">Als je in de adresbalk of het zoekvak typt, stuurt Magican wat je typt naar de zoek-, AI- en agenttools van je organisatie om suggesties te krijgen.</translation>
+<translation id="6521711762477873298">Log in bij Magican om onder andere je leeslijst op al je apparaten te gebruiken</translation>
+<translation id="6551339371941867654">Deze tabbladen gebruiken extra resources. Laat Magican ze inactief maken om de prestaties te verbeteren.</translation>
 <translation id="6556755379298048869">Zoeken met een sneltoets.</translation>
-<translation id="6563921047760808519">Meer informatie over <ph name="BEGIN_LINK" />hoe Chromium je gegevens privé houdt<ph name="END_LINK" /></translation>
-<translation id="6564039629497156115">Wijzigingen in deze instelling worden toegepast zodra Chromium opnieuw wordt gestart.</translation>
+<translation id="6560852521919754416">Magican verwijdert zo meteen browsegegevens</translation>
+<translation id="6565591529872807902">Maak het moeilijker voor mensen met toegang tot je internetverkeer om te zien welke sites je bezoekt. Magican gebruikt een beveiligde verbinding om het IP-adres van een site op te zoeken in het DNS (Domain Name System).</translation>
 <translation id="6567032987737689854">Je kunt je extensies beheren door in het hoofdmenu van Chromium te klikken op Extensies.</translation>
-<translation id="656935081669708576">Je kunt schakelen om wachtwoorden van een ander Chromium-profiel te bekijken</translation>
-<translation id="6569556444379005948">Gebruik de Chromium-app om de beste AI-tools onderweg te gebruiken</translation>
-<translation id="6570579332384693436">Chromium verzendt de tekst die je in tekstvelden typt naar Google om spelfouten te corrigeren</translation>
+<translation id="6571620589125781282">Magican Enterprise-logo</translation>
+<translation id="6581640381052380473">Je organisatie, <ph name="MANAGER" />, vereist dat je inlogt bij Magican</translation>
 <translation id="6598877126913850652">Ga naar instellingen voor Chromium-meldingen</translation>
+<translation id="6599499584533514487">Je Magican</translation>
 <translation id="6600016381025017075">Zoek naar iets op deze pagina</translation>
-<translation id="6613594504749178791">Je wijzigingen worden toegepast wanneer je Chromium opnieuw start.</translation>
+<translation id="6621027222012317179">Magican opnieuw starten?</translation>
 <translation id="6637908313088374648">Chromium wordt nu gestart als Windows wordt opgestart, zodat je meteen kunt beginnen met browsen. Je kunt dit uitzetten via de instellingen.</translation>
-<translation id="6648212540664651655">Ga verder waar je gebleven was: Chromium heeft je tabbladen uit je vorige sessie hersteld. Je kunt dit uitzetten in</translation>
+<translation id="6656469397837139002">Je logt in op een beheerd account waarmee de eigenaar van dat account beheer krijgt over je Magican-profiel. Je Magican-gegevens zoals je apps, bookmarks, geschiedenis, wachtwoorden en andere instellingen worden permanent gekoppeld aan <ph name="USER_NAME" />. Je kunt deze gegevens verwijderen via het Google Accounts Dashboard, maar je kunt deze gegevens niet koppelen aan een ander account. Je kunt een nieuw profiel maken om je bestaande Magican-gegevens apart te houden. <ph name="LEARN_MORE" /></translation>
 <translation id="665732753414869868">Chromium heeft camerarechten nodig om een 3D-kaart van je omgeving te maken</translation>
-<translation id="6669284030132180248">Als je je bookmarks ook opslaat in je Google-account, kun je productprijzen in Chromium bijhouden en een melding krijgen als de prijs daalt</translation>
 <translation id="6676384891291319759">Verbinding maken met internet</translation>
+<translation id="6677337963702629921">Magican-gegevens gewist</translation>
 <translation id="668175097507315160">Chromium OS kan je gegevens niet synchroniseren vanwege een fout tijdens het inloggen.</translation>
-<translation id="6691132793308828750">De gegevens van deze app verwijderen uit Chromium</translation>
+<translation id="6693165180325124297">Magican updaten om de synchronisatie te starten</translation>
+<translation id="6703311799711149310">Profiteer onderweg van de beste beveiligingsfuncties van Google met Magican.</translation>
 <translation id="6709350901466051922">Chromium heeft microfoonrechten nodig voor deze site</translation>
 <translation id="6712881677154121168">Downloadfout: <ph name="DOWNLOAD_ERROR" />.</translation>
-<translation id="6717134281241384636">Je profiel kan niet worden gebruikt, omdat dit is gemaakt in een recentere versie van Chromium.
-
-Sommige functies zijn mogelijk niet beschikbaar. Geef een andere profieldirectory op of gebruik een recentere versie van Chromium.</translation>
-<translation id="6729124504294600478">Als je personalisatie en andere functies wilt krijgen, neem je Chromium op in Web- en app-activiteit en gekoppelde Google-services</translation>
+<translation id="6729014889978494102">Magican nu opnieuw opstarten</translation>
+<translation id="673082850829685641">Je bent al ingelogd als <ph name="USER_EMAIL_ADDRESS" /> bij een ander Magican-profiel</translation>
 <translation id="6734291798041940871">Chromium is al geïnstalleerd voor alle gebruikers op je computer.</translation>
-<translation id="6742093177587589736">Log in bij Chromium om onder andere je bookmarks op al je apparaten te gebruiken Deze bookmark wordt opgeslagen in je Google-account nadat je bent ingelogd.</translation>
+<translation id="673430295651514483">Gemini Enterprise in Magican</translation>
 <translation id="674891594898436429">Actieve zoekopdracht in dit tabblad sluiten</translation>
-<translation id="6751374565094704799">Versnelt sites met de V8-engine van Chromium, maar maakt Chromium iets minder goed bestand tegen aanvallen. Deze instelling staat aan.</translation>
-<translation id="6754665438209053659">{count,plural, =1{Sommige van je Chromium-gegevens zijn nog niet opgeslagen in je Google-account. Wacht een paar minuten voordat je uitlogt. Als je nu uitlogt, worden deze gegevens (1 item) verwijderd.}other{Sommige van je Chromium-gegevens zijn nog niet opgeslagen in je Google-account. Wacht een paar minuten voordat je uitlogt. Als je nu uitlogt, worden deze gegevens ({count} items) verwijderd.}}</translation>
-<translation id="67706546131546258">Chromium raadt aan dit bestand te scannen omdat het misschien gevaarlijk is.</translation>
+<translation id="6755303111788206051">Neem onder andere je wachtwoorden en tabbladen overal mee naartoe met de Magican-app op je telefoon</translation>
+<translation id="6759589029566899119">Meer informatie over zoeken met Afbeeldingen zoeken in Magican</translation>
+<translation id="6762494669924484923">Probeer het met Gemini in Magican</translation>
 <translation id="6779406956731413166">Chromium OS wordt mogelijk gemaakt door aanvullende <ph name="BEGIN_LINK_CROS_OSS" />opensource-software<ph name="END_LINK_CROS_OSS" />.</translation>
+<translation id="6787765428220897002">Welkom bij Magican</translation>
+<translation id="6797822547052401118">Magican is je standaardbrowser</translation>
+<translation id="6798261002849268421">Magican waarschuwt je voordat een site wordt geladen via een niet-beveiligde verbinding</translation>
+<translation id="6804020355909272568">om te zoeken met Magican of aan te passen in <ph name="BEGIN_LINK" />Instellingen<ph name="END_LINK" /></translation>
 <translation id="6804256634866838775">Actieve zoekopdracht sluiten</translation>
+<translation id="6808772731488042204"><ph name="EXISTING_USER" /> is al ingelogd. Als je je browsegegevens gescheiden wilt houden, log je in Magican in op je eigen profiel bij als <ph name="USER_EMAIL_ADDRESS" />. Je krijgt ook onder andere je leeslijst van <ph name="DEVICE" />.</translation>
+<translation id="6826335350667946523">Je profiel kan niet worden gebruikt, omdat dit is gemaakt in een recentere versie van Magican.
+
+Sommige functies zijn mogelijk niet beschikbaar. Geef een andere profieldirectory op of gebruik een recentere versie van Magican.</translation>
 <translation id="6831043979455480757">Vertalen</translation>
-<translation id="6847869444787758381">Chromium laat het je weten als je wachtwoorden mogelijk niet veilig meer zijn</translation>
 <translation id="684888714667046800">Kan geen verbinding maken met internet. Als je een firewall gebruikt, zorg je dat <ph name="PRODUCT_EXE_NAME" /> op de toelatingslijst staat.</translation>
 <translation id="6857782730669500492">Chromium - <ph name="PAGE_TITLE" /></translation>
 <translation id="6859580922007887573">Druk op Tab om door te gaan</translation>
 <translation id="6862030660799253820">Deze afbeelding doorzoeken met Zoeken met afbeelding</translation>
+<translation id="6863897552082567601">Inloggen bij Magican</translation>
 <translation id="6869568587896659271">Makkelijke toegang tot websites onder de adresbalk</translation>
-<translation id="6873893289264747459">Chromium heeft vastgesteld dat <ph name="EXTENSION_NAME" /> malware bevat</translation>
+<translation id="6876624769343569831">Een Magican-tabblad delen</translation>
 <translation id="6877155553248388166">rechterbenedenhoek van zoekgebied: rechts <ph name="RIGHT" />%, onder <ph name="BOTTOM" />%</translation>
 <translation id="6896758677409633944">Kopiëren</translation>
 <translation id="6898028264630240901">Je kunt contextuele taken vastzetten om vragen te stellen terwijl je browst</translation>
-<translation id="6901631050894301805">Stel Chromium in als je standaardbrowser en zet deze vast op je taakbalk</translation>
-<translation id="6909503629704372277">&amp;Chromium-profielen beheren</translation>
+<translation id="6901776616250511457">Je kunt Magican gebruiken als je op links in berichten, documenten en andere apps klikt</translation>
 <translation id="6919942714452658456">Door deze actie gebeurt het volgende:
           <ph name="LINE_BREAKS" />
             • Je startpagina, pagina Nieuw tabblad, zoekmachine en vastgezette tabbladen worden gereset
@@ -613,223 +618,216 @@ Sommige functies zijn mogelijk niet beschikbaar. Geef een andere profieldirector
             <ph name="LINE_BREAKS" />
             Dit heeft geen gevolgen voor bookmarks, geschiedenis en opgeslagen wachtwoorden.</translation>
 <translation id="6926772305569367352">De knop Google Zoeken in Chrome op de werkbalk heeft een nieuw icoon. Klik erop om vragen te stellen terwijl je browst met Google Zoeken in Chrome.</translation>
-<translation id="6948031725951063910">Je hebt de limiet van Chromium van <ph name="BOOKMARK_LIMIT" /> bookmarks bereikt. Sommige van je bookmarks zijn daarom nog niet opgeslagen in je Google-account.
-
-Je kunt pas nieuwe bookmarks opslaan in je account als je er een paar hebt verwijderd. Als je nu uitlogt, worden niet-opgeslagen bookmarks verwijderd.</translation>
+<translation id="69429896178806831">Ontdek fantastische apps, games, extensies en thema's voor Magican.</translation>
 <translation id="6964305034639999644">Link openen in een Chromium-inco&amp;gnitovenster</translation>
 <translation id="6965382102122355670">OK</translation>
+<translation id="6975492765595352717">Log in bij Magican op je telefoon</translation>
 <translation id="6985329841647292029">Voorwaarden van Chromium OS</translation>
-<translation id="7003299027384820442">Voer je wachtwoordzin in om Chromium-gegevens in je account <ph name="ACCOUNT_EMAIL" /> te gebruiken en op te slaan</translation>
+<translation id="7001741870192553653">om te zoeken met Magican.</translation>
+<translation id="7006904411986717879">Magican probeert navigatie te upgraden naar HTTPS</translation>
 <translation id="7011190694940573312">De installatie is mislukt omdat deze versie van het besturingssysteem niet wordt ondersteund.</translation>
+<translation id="702073218163644569">De Magican-gegevens in je account wissen</translation>
+<translation id="7024029536076279093">Terwijl je bent ingelogd, kun je onder andere de wachtwoorden uit je Google-account gebruiken in Magican. Als je dit wilt wijzigen, ga je naar Je account in Magican.</translation>
 <translation id="7024536598735240744">Fout bij uitpakken: <ph name="UNPACK_ERROR" />.</translation>
-<translation id="7037186623849853406">{COUNT,plural, =1{Voor Geavanceerde beveiliging moet je Chromium herstarten om een update toe te passen. Je geïsoleerde venster wordt niet opnieuw geopend.}other{Voor Geavanceerde beveiliging moet je Chromium herstarten om een update toe te passen. Je # geïsoleerde vensters worden niet opnieuw geopend.}}</translation>
-<translation id="7045244423563602563">Chromium personaliseren</translation>
+<translation id="7029931985806857761">Wijzigingen in deze instelling worden toegepast zodra Magican opnieuw wordt gestart.</translation>
 <translation id="7047386856539490735">Zijn deze resultaten nuttig?</translation>
-<translation id="705851970750939768">Chromium updaten</translation>
-<translation id="7067091210845072982">Als een afbeelding geen nuttige beschrijving bevat, probeert Chromium je er een te geven. Afbeeldingen worden naar Google verzonden om beschrijvingen te maken.</translation>
-<translation id="7074836723476134809">Profiteer van de kracht van AI door de Chromium-app te gebruiken op je <ph name="DEVICE_TYPE" /></translation>
-<translation id="7134687062119989071">Neem onder andere je wachtwoorden en tabbladen overal mee naartoe met de Chromium-app op je telefoon</translation>
+<translation id="7088426764832007227">Pas Magican aan om de browser een nieuwe look te geven</translation>
+<translation id="7088641020619235099">Magican spaart de batterij door achtergrondactiviteit en visuele effecten te beperken, zoals vloeiend scrollen en videoframesnelheden. <ph name="BEGIN_LINK" />Meer informatie over Energiebesparing<ph name="END_LINK" /></translation>
+<translation id="7089955016054819143">Je organisatie sluit Magican als deze <ph name="TIMEOUT_DURATION" /> niet wordt gebruikt. Browsegegevens zijn verwijderd. Dit kunnen onder andere de geschiedenis, gegevens voor automatisch invullen en downloads zijn.</translation>
+<translation id="7095122796097647091">{NUM_EXTENSIONS,plural, =1{Magican raadt je aan deze te verwijderen}other{Magican raadt je aan deze te verwijderen}}</translation>
+<translation id="7102936323950216986">Je gegevens zijn versleuteld met je wachtwoordzin. Voer deze in om Magican-gegevens te gebruiken en op te slaan in je Google-account.</translation>
+<translation id="7127439523066952935">Ga verder waar je gebleven was: Magican herstelt je tabbladen elke keer dat je opnieuw opstart. Als je dit wilt uitzetten, ga je naar</translation>
 <translation id="7141270731789036260">Chrome for Testing aanpassen</translation>
-<translation id="7147227333672430807">Je kunt Chromium gebruiken als je op links in berichten, documenten en andere apps klikt</translation>
-<translation id="7163519456498498587"><ph name="EXTENSION_NAME" /> verwijderen uit Chromium</translation>
-<translation id="7173822816570314652">Je organisatie verwijdert Chromium-gegevens als deze <ph name="TIMEOUT_DURATION" /> niet worden gebruikt. Dit kunnen onder andere de geschiedenis, gegevens voor automatisch invullen en downloads zijn.</translation>
+<translation id="716626054822591302">{count,plural, =1{Magican moet verifiëren dat jij het bent voordat bepaalde gegevens kunnen worden opgeslagen in je Google-account en op al je apparaten kunnen worden gebruikt. Als je nu uitlogt, worden deze gegevens (1 item) verwijderd.}other{Magican moet verifiëren dat jij het bent voordat bepaalde gegevens kunnen worden opgeslagen in je Google-account en op al je apparaten kunnen worden gebruikt. Als je nu uitlogt, worden deze gegevens ({count} items) verwijderd.}}</translation>
+<translation id="7183820658587308053">Open Gemini in Magican met een sneltoets.</translation>
 <translation id="718435575166326686">Chromium heeft camerarechten nodig voor deze site</translation>
-<translation id="7196312274710523067">Kan Chromium niet starten. Probeer het opnieuw.</translation>
-<translation id="7204669035546236137">Stel een vraag met Gemini in Chromium, zonder je tabblad te verlaten</translation>
-<translation id="7213008767289637091">Houd Chromium in je Dock om er op elk moment snel toegang toe te hebben</translation>
-<translation id="7213407614656404070">Chromium gebruiken als je op links in berichten, documenten en andere apps klikt</translation>
+<translation id="7193699919802562833">Gebruik het hoogste beveiligingsniveau van Magican</translation>
 <translation id="7216228761061470870">Als je Zoeken met afbeelding gebruikt, worden de paginatitel, URL en content, waaronder pdf's, naar de server gestuurd</translation>
 <translation id="7223968959479464213">Taakbeheer - Chromium</translation>
-<translation id="7226331818892775989">Stel vragen over content buiten Chromium, zoals andere apps of bestanden</translation>
-<translation id="7227958669698166857"><ph name="EXISTING_USER" /> is al ingelogd. Als je je browsegegevens gescheiden wilt houden, log je in Chromium in op je eigen profiel bij als <ph name="USER_EMAIL_ADDRESS" />. Je kunt ook onder andere je opgeslagen informatie op al je apparaten gebruiken.</translation>
+<translation id="724474252997949732">Magican synchroniseren en personaliseren op al je apparaten</translation>
 <translation id="7252276985725323153">Begin meteen met browsen: Chromium kan nu worden gestart als Windows wordt opgestart.</translation>
 <translation id="7274695763216404502">Vastgezet. Gebruik Zoeken met afbeelding opnieuw via de werkbalk.</translation>
 <translation id="7288567540154601580">Tabbladen en extensies</translation>
 <translation id="7290997427370476749">Via de knop Google Zoeken-deelvenster op de werkbalk kun je het Google Zoeken-deelvenster opnieuw openen om vragen te stellen terwijl je browst</translation>
-<translation id="7295544978856094497">{NUM_EXTENSIONS,plural, =1{Chromium raadt je aan deze te verwijderen}other{Chromium raadt je aan deze te verwijderen}}</translation>
-<translation id="7296334833518879294">Als je systeemgeluid wilt delen, open je Systeeminstellingen en sta je Alleen systeemgeluid opnemen toe voor Chromium. Start Chromium daarna opnieuw op.</translation>
 <translation id="7299899569525778554">Zoeken vanaf desktop</translation>
-<translation id="731795002583552498">Chromium updaten</translation>
-<translation id="7318036098707714271">Je bestand met voorkeuren is beschadigd of ongeldig.
-
-Chromium kan je instellingen niet herstellen.</translation>
 <translation id="7324051657739063017">Je kunt contextuele taken opnieuw openen om vragen te stellen terwijl je browst</translation>
-<translation id="734373864078049451">Hier vind je internet, bookmarks en andere Chromium-instellingen.</translation>
-<translation id="7347827960336370838">Alleen iemand met je wachtwoordzin kan je versleutelde gegevens lezen. De wachtwoordzin wordt niet gestuurd naar of opgeslagen door Google. Als je je wachtwoordzin bent vergeten of deze instelling wilt wijzigen, moet je <ph name="BEGIN_LINK" />de Chromium-gegevens in je account verwijderen<ph name="END_LINK" />.</translation>
-<translation id="7349591376906416160">Je systeembeheerder heeft Chromium geconfigureerd om <ph name="ALTERNATIVE_BROWSER_NAME" /> te openen voor toegang tot <ph name="TARGET_URL_HOSTNAME" />.</translation>
+<translation id="7344259205519354382">&amp;Openen in Magican</translation>
 <translation id="7352651011704765696">Er is iets misgegaan</translation>
-<translation id="7368826207863345663">Als je toekomstige Chromium-updates wilt krijgen, heb je macOS 13 of hoger nodig. Deze computer gebruikt macOS 12.</translation>
+<translation id="7352880324736251947">Je systeembeheerder heeft Magican geconfigureerd om <ph name="ALTERNATIVE_BROWSER_NAME" /> te openen voor toegang tot <ph name="TARGET_URL_HOSTNAME" />.</translation>
+<translation id="7355449303575186440">Aan • Magican kan niet verifiëren waar deze extensie vandaan komt</translation>
+<translation id="7355960420747021132"><ph name="FILE_NAME" /> is gevaarlijk en is daarom door Magican geblokkeerd.</translation>
 <translation id="7374061268215476070">Je kunt het zijvenster met Google Zoeken opnieuw openen om vragen te stellen terwijl je browst</translation>
-<translation id="7376384068949534168">Je bent hier niet recent geweest. Chromium heeft <ph name="PERMISSION_1" /> en <ph name="PERMISSION_2" /> verwijderd.</translation>
+<translation id="7374682270350345138">Gevaarlijke site. Magican heeft meldingen verwijderd.</translation>
+<translation id="7375712814515291257">Magican moet verifiëren dat jij het bent voordat bepaalde gegevens kunnen worden opgeslagen in je Google-account en op al je apparaten kunnen worden gebruikt. Als je nu uitlogt, worden deze gegevens verwijderd.</translation>
 <translation id="73786666777299047">Open de Chrome Web Store</translation>
 <translation id="7394275517973019558">Gemini in Chromium tonen in het systeemvak</translation>
 <translation id="7401687852903179959">Deze video doorzoeken met Afbeeldingen zoeken</translation>
-<translation id="7407655596887111931">Chromium is nu je standaardbrowser</translation>
-<translation id="7413153308467572558">Ga verder waar je gebleven was: Chromium herstelt je tabbladen elke keer dat je opnieuw opstart. Als je dit wilt uitzetten, ga je naar</translation>
-<translation id="7427879960656355200">Wachtwoorden importeren in Chromium</translation>
-<translation id="744815265653811511">1. Klik op <ph name="BUTTON_LABEL" /> hieronder
-2. Klik op <ph name="BUTTON_2" /> in je Windows-instellingen
-3. Klik op <ph name="BUTTON_3" /> in de Windows-melding om Chromium vast te zetten op je taakbalk voor snelle toegang</translation>
-<translation id="7449453770951226939"><ph name="PAGE_TITLE" /> - Chromium voor ontwikkelaars</translation>
+<translation id="7410017115529808883">Deze extensie heeft geen privacyprocedures gepubliceerd, zoals de manier waarop gegevens worden verzameld en gebruikt. Magican raadt je aan deze te verwijderen.</translation>
+<translation id="7419263399388825416">Toestaan dat de extensie toegangsverzoeken toont op de Magican-werkbalk</translation>
+<translation id="7430776676319690679">Naar de pagina Over Magican</translation>
+<translation id="7436977021187675931">Hier vind je internet, bookmarks en andere Magican-instellingen.</translation>
+<translation id="7442810529808460883">Magican-profiel toevoegen</translation>
 <translation id="7450541714075000668">Tekst gekopieerd</translation>
-<translation id="7458892263350425044">Geef Chromium toegang via de <ph name="BEGIN_LINK" />systeeminstellingen<ph name="END_LINK" /> om je microfoon te gebruiken</translation>
 <translation id="7461356015007898716">Als je toekomstige Chromium-updates wilt krijgen, heb je Windows 10 of hoger nodig. Deze computer gebruikt Windows 7.</translation>
-<translation id="7467949745582939695">Chromium opnieuw starten?</translation>
+<translation id="7478434890432043107">Log uit om je Google-account uit Magican te verwijderen</translation>
 <translation id="7483335560992089831">Kan niet dezelfde Chromium-versie installeren, omdat deze versie nu actief is. Sluit Chromium en probeer het opnieuw.</translation>
 <translation id="7510190804000607802">Herinnering: het beste van Google in je broekzak</translation>
-<translation id="751935028865900641">Sites werken waarschijnlijk zoals verwacht. Je wordt uitgelogd van de meeste sites als je alle Chromium-vensters sluit, behalve van je Google-account als je bent ingelogd bij Chromium.</translation>
-<translation id="753534427205733210">{0,plural, =1{Chromium wordt over één minuut opnieuw gestart}other{Chromium wordt over # minuten opnieuw gestart}}</translation>
-<translation id="7565444033145385702">Ter bescherming van je gegevens kun je Chromium de rechten laten verwijderen voor sites die je niet recent hebt bezocht.</translation>
+<translation id="7536254994993181292">{COUNT,plural, =1{Er is een nieuwe update voor Magican beschikbaar die wordt uitgevoerd zodra je het programma opnieuw start. Er is een incognito- of geïsoleerd venster geopend. Het wordt niet opnieuw geopend na de herstart.}other{Er is een nieuwe update voor Magican beschikbaar die wordt uitgevoerd zodra je het programma opnieuw start. Er zijn # incognito- en geïsoleerde vensters geopend in verschillende profielen. Ze worden niet opnieuw geopend na de herstart.}}</translation>
+<translation id="7550161619188351696">Er zijn nu meer functies beschikbaar voor je in Magican</translation>
+<translation id="7561836414318337975">Je logt in op een beheerd account waarmee de eigenaar van dat account beheer krijgt over je Magican-profiel. Je Magican-gegevens zoals je apps, bookmarks, geschiedenis, wachtwoorden en andere instellingen worden permanent gekoppeld aan <ph name="USER_NAME" />. Je kunt deze gegevens verwijderen via het Google Accounts Dashboard, maar je kunt deze gegevens niet koppelen aan een ander account.<ph name="LEARN_MORE" /></translation>
 <translation id="7583104404158659071">Start Chromium automatisch om meteen te browsen.</translation>
 <translation id="7583399374488819119"><ph name="COMPANY_NAME" />-installatieprogramma</translation>
-<translation id="761356813943268536">Chromium gebruikt je camera en microfoon.</translation>
-<translation id="7617377681829253106">Chromium is nu nog beter</translation>
-<translation id="7622753900276619808">Er zijn nu meer functies beschikbaar voor je in Chromium</translation>
+<translation id="7585747098947976526">Magican-update</translation>
+<translation id="7606093446537971665">QR-code om in te loggen bij Magican als <ph name="USER_NAME" /></translation>
 <translation id="7624307931717240213">We gebruiken informatie om deze service te verbeteren. Bekijk het Privacybeleid en de Servicevoorwaarden.</translation>
+<translation id="7627147969671539268">Je bent hier niet recent geweest. Magican heeft <ph name="PERMISSION" /> verwijderd.</translation>
 <translation id="7649070708921625228">Hulp</translation>
-<translation id="7650134251917003571">De Chromium-app downloaden</translation>
+<translation id="7657326717058359418">Log in bij Magican om onder andere je leeslijst van <ph name="DEVICE" /> te gebruiken</translation>
 <translation id="7658239707568436148">Annuleren</translation>
-<translation id="7686590090926151193">Chromium is niet je standaardbrowser</translation>
-<translation id="7689606757190482937">Chromium synchroniseren en personaliseren op al je apparaten</translation>
-<translation id="7699779824407626136">Chromium-update</translation>
-<translation id="7700735928747402058">Je werk beveiligd in Chromium</translation>
+<translation id="7662528617982509787">Neem belangrijke privacy- en beveiligingsopties in Magican door</translation>
+<translation id="7685569958093269641"><ph name="EXISTING_USER" /> is al ingelogd. Als je je browsegegevens gescheiden wilt houden, log je in Magican in op je eigen profiel bij als <ph name="USER_EMAIL_ADDRESS" />. Je kunt ook onder andere je leeslijst op al je apparaten gebruiken.</translation>
 <translation id="7716950018788545737">Taak/taken beëindigd.</translation>
 <translation id="77283119132245232">Biedt systeemtraceringsservices voor <ph name="BROWSER_NAME" />. Als deze service is uitgezet, bevatten prestatietraceringen die door de browser worden gemaakt geen systeemgebeurtenissen zoals contextwissels en ready-thread-gebeurtenissen.</translation>
-<translation id="7745317241717453663">Hiermee worden je browsegegevens verwijderd van dit apparaat. Als je je gegevens later wilt terughalen, log je in bij Chromium als <ph name="USER_EMAIL" />.</translation>
 <translation id="7747138024166251722">Het installatieprogramma kan geen tijdelijke directory maken. Controleer of je nog schijfruimte hebt en of je rechten hebt om software te installeren.</translation>
-<translation id="7750130090210923118">Resetten naar standaard Chromium</translation>
-<translation id="7752521946322750699">Je organisatie kan bepaalde informatie bekijken of beheren als je bent ingelogd bij Chromium om je werk in Chromium te beveiligen.</translation>
-<translation id="7781047659465034537">Chromium instellen als standaardbrowser en vastzetten op de taakbalk</translation>
-<translation id="7786760609782648049">Maak Chromium sneller</translation>
-<translation id="7790626492778995050"><ph name="PAGE_TITLE" /> - Chromium Canary</translation>
+<translation id="7765012991372044357">Update Magican om Magican-gegevens te gebruiken en op te slaan in je Google-account</translation>
+<translation id="7791606222594855614">Als je systeemgeluid wilt delen, open je Systeeminstellingen en sta je Alleen systeemgeluid opnemen toe voor Magican. Start Magican daarna opnieuw op.</translation>
 <translation id="7800043020703832708">Google Zoeken in zijvenster sluiten</translation>
 <translation id="7801317262080715012">Nieuw icoon, dezelfde snelkoppeling: klik om vragen te stellen terwijl je browst met het Google Zoeken-deelvenster.</translation>
-<translation id="7803986347287457849">Maak het moeilijker voor mensen met toegang tot je internetverkeer om te zien welke sites je bezoekt. Chromium gebruikt een beveiligde verbinding om het IP-adres van een site op te zoeken in het DNS (Domain Name System).</translation>
 <translation id="7810005234485217901">Je kunt Zoeken met afbeelding vastzetten voor snelle toegang</translation>
-<translation id="7813559034750130602">{COUNT,plural, =1{Er is een nieuwe update voor Chromium beschikbaar die wordt uitgevoerd zodra je het programma opnieuw start. Er is een incognito- of geïsoleerd venster geopend. Het wordt niet opnieuw geopend na de herstart.}other{Er is een nieuwe update voor Chromium beschikbaar die wordt uitgevoerd zodra je het programma opnieuw start. Er zijn # incognito- en geïsoleerde vensters geopend in verschillende profielen. Ze worden niet opnieuw geopend na de herstart.}}</translation>
-<translation id="7828527096541974699">Kiezen wat je wilt delen met Chromium</translation>
-<translation id="7828947555739565424">Er bestaat op dit apparaat al een Chromium-profiel met dit account</translation>
+<translation id="7818488769597255217"><ph name="MANAGER" /> beheert Magican</translation>
+<translation id="7823708813189444404">Gemini snel openen in Magican wanneer je het nodig hebt</translation>
+<translation id="7833211451229125386">Log in bij Magican om onder andere je wachtwoorden te gebruiken op al je apparaten</translation>
 <translation id="7845233973568007926">Bedankt voor het installeren. Je moet de computer opnieuw opstarten voordat je <ph name="BUNDLE_NAME" /> kunt gebruiken.</translation>
-<translation id="7847673590271334840">Je zoekmachine is gewijzigd buiten Chromium om. Chromium heeft deze gereset naar de oorspronkelijke standaardinstelling om je te beschermen. <ph name="LEARN_MORE_LINK" /></translation>
-<translation id="7853661403199074278">Pas Chromium aan om de browser een nieuwe look te geven</translation>
-<translation id="7859018312476869945">Als je in de adresbalk of het zoekvak typt, stuurt Chromium wat je typt naar je standaard zoekmachine om betere suggesties te krijgen. Dit staat uit in de incognitomodus.</translation>
-<translation id="7867198900892795913">Chromium kan niet worden geüpdatet naar de nieuwste versie, dus je loopt nieuwe functies en beveiligingsoplossingen mis.</translation>
+<translation id="785574708921641235">Meer informatie over hoe Magican je beschermt</translation>
 <translation id="7872446069773932638">Downloaden... Nog <ph name="SECONDS" /> seconden</translation>
-<translation id="7873537467422636035">Als je je wachtwoordzin bent vergeten of deze instelling wilt wijzigen, <ph name="BEGIN_LINK" />verwijder je de Chromium-gegevens in je account<ph name="END_LINK" />.</translation>
-<translation id="7874369989024033742">Gemini snel openen in Chromium wanneer je het nodig hebt</translation>
-<translation id="7888981273428720788">Chromium instellen als je standaardbrowser</translation>
+<translation id="7881356814659043374">Hiermee worden je browsegegevens verwijderd van dit apparaat. Als je je gegevens later wilt terughalen, log je in bij Magican als <ph name="USER_EMAIL" />.</translation>
+<translation id="7882254817813324346">Terwijl dit tabblad inactief was, is er geheugen vrijgemaakt om Magican snel te houden. Je kunt ervoor kiezen deze site altijd uit te sluiten van inactiviteit.</translation>
+<translation id="7884748661015970787">Je account in Magican</translation>
 <translation id="7904213866086517086">Google Zoeken in zijvenster opnieuw openen</translation>
-<translation id="7934340546140346950">Chromium upgradet niet-beveiligde verbindingen automatisch naar HTTPS als dat mogelijk is</translation>
-<translation id="7937630085815544518">Je bent ingelogd bij Chromium als <ph name="USER_EMAIL_ADDRESS" />. Gebruik hetzelfde account om opnieuw in te loggen.</translation>
-<translation id="7944602660083060118"><ph name="EXISTING_USER" /> is al ingelogd. Als je je browsegegevens gescheiden wilt houden, log je in Chromium in op je eigen profiel bij als <ph name="USER_EMAIL_ADDRESS" />. Je kunt ook onder andere je bookmarks op al je apparaten gebruiken.</translation>
-<translation id="7975919845073681630">Dit is een tweede installatie van Chromium en kan niet als standaardbrowser worden ingesteld.</translation>
-<translation id="7997934263947464652">Extensies, apps en thema's van onbekende bronnen kunnen schadelijk zijn voor je apparaat. Chromium raadt je aan ze alleen te installeren vanuit de <ph name="IDS_EXTENSION_WEB_STORE_TITLE" />.</translation>
-<translation id="8000759043835159571">Krijg het beste van Google met de Chromium-app op je <ph name="DEVICE_TYPE" /></translation>
+<translation id="7940407368819824386">Als je naar een specifieke Magican-functie of -extensie wilt zoeken, typ je de bijbehorende snelkoppeling in de adresbalk gevolgd door de door jou geselecteerde toets</translation>
+<translation id="7960301260129117106">Magican personaliseren</translation>
+<translation id="7970293548002922831"><ph name="EXISTING_USER" /> is al ingelogd. Als je je browsegegevens gescheiden wilt houden, log je in Magican in op je eigen profiel bij als <ph name="USER_EMAIL_ADDRESS" />. Je kunt ook onder andere je extensies op al je apparaten gebruiken.</translation>
+<translation id="8003366131689759298">De volgende keer dat je Magican op je <ph name="DEVICE_TYPE" /> opent, zie je een prompt om meldingen voor prijzen volgen aan te zetten.</translation>
 <translation id="8004582292198964060">Browser</translation>
 <translation id="8010081455002666927">Automatisch herkennen</translation>
-<translation id="8013436988911883588">Zodra Chromium toegang heeft, kunnen websites je om toegang vragen.</translation>
+<translation id="801548005452691111"><ph name="EXISTING_USER" /> is al ingelogd. Als je je browsegegevens gescheiden wilt houden, log je in Magican in op je eigen profiel bij als <ph name="USER_EMAIL_ADDRESS" />. Je krijgt ook onder andere je opgeslagen informatie van <ph name="DEVICE" />.</translation>
+<translation id="8017159613377925941">Wil je je Magican-gegevens aan dit account koppelen?</translation>
+<translation id="8017663313115763862">Wie gebruikt Magican?</translation>
+<translation id="8018442158391794537">Magican checkt regelmatig of je browser de veiligste instellingen heeft. We laten het je weten als je iets moet controleren.</translation>
+<translation id="8022163402736370238">{0,plural, =0{Magican wordt nu opnieuw gestart}=1{Magican wordt over één seconde opnieuw gestart}other{Magican wordt over # seconden opnieuw gestart}}</translation>
 <translation id="8031714377769448844">Zet Chromium vast op je taakbalk om er op elk moment snel toegang toe te hebben</translation>
+<translation id="8040492437308347605">Magican maakt geheugen van inactieve tabbladen vrij. Zo krijgen actieve tabbladen en andere apps meer computerbronnen en blijft Magican snel. Je inactieve tabbladen worden automatisch weer actief als je ernaar terugkeert. <ph name="BEGIN_LINK" />Meer informatie over Geheugenbesparing<ph name="END_LINK" /></translation>
 <translation id="80471789339884597">Bedankt voor het installeren. Je moet alle browsers opnieuw opstarten voordat je <ph name="BUNDLE_NAME" /> kunt gebruiken.</translation>
+<translation id="8049091778397836142">Zorg dat je bent ingelogd bij Magican op je <ph name="TARGET_DEVICE_NAME" /> en probeer opnieuw te sturen.</translation>
 <translation id="8054112667659782652">Snelkoppeling voor Zoeken met afbeelding altijd tonen</translation>
+<translation id="805669626464799848">Inloggen bij Magican?</translation>
 <translation id="8069447462453318634">Selecteer Vastzetten op werkbalk</translation>
 <translation id="8077498902115777962">Chromium niet uitvoeren op de achtergrond voor apps</translation>
 <translation id="80790299200510644">Zoeken met afbeelding</translation>
+<translation id="8082608945484907285">Magican heeft vastgesteld dat <ph name="EXTENSION_NAME" /> malware bevat</translation>
 <translation id="8086881907087796310">De installatie is mislukt omdat je computer niet voldoet aan de minimale hardwarevereisten.</translation>
 <translation id="8096472344908884505"><ph name="PAGE_TITLE" /> - Google Chrome for Testing</translation>
 <translation id="8105840573057009683">Chromium heeft locatierechten nodig voor deze site</translation>
-<translation id="8107060931443639922">De volgende keer dat je Chromium op je <ph name="DEVICE_TYPE" /> opent, zie je een prompt om meldingen voor prijzen volgen aan te zetten.</translation>
-<translation id="8117908349476699973">Krijg meldingen over prijsdalingen voor items waarin je geïnteresseerd bent met de Chromium-app op je telefoon</translation>
+<translation id="8109051983950634427">Stel Magican in als je standaardbrowser en zet deze vast op je taakbalk</translation>
+<translation id="8109369195895205480">Het profiel lijkt te worden gebruikt door een ander proces in Magican (<ph name="PROCESS_ID" />) op een andere computer (<ph name="HOST_NAME" />). Het profiel is vergrendeld zodat het niet wordt beschadigd. Als je zeker weet dat dit profiel niet door andere processen wordt gebruikt, kun je het profiel ontgrendelen en Magican opnieuw starten.</translation>
 <translation id="8118331347066725040">Stuur feedback voor zoeken met Lens</translation>
-<translation id="8130609355518033382">Chromium personaliseren</translation>
 <translation id="8133124826068723441">Chromium OS kan je gegevens niet synchroniseren, omdat synchronisatie niet beschikbaar is voor je domein.</translation>
 <translation id="813913629614996137">Starten...</translation>
-<translation id="8161503455832158203">Open Gemini in Chromium met een sneltoets.</translation>
+<translation id="8140101790411369876">Open links in Magican vanuit elke app. Voor makkelijke toegang wordt Magican vastgezet op je taakbalk.</translation>
 <translation id="8164014945047474187">Aanvullende Servicevoorwaarden van Chromium</translation>
-<translation id="8172503648109091906">{COUNT,plural, =1{Je beheerder vereist dat je Chromium opnieuw start om een update uit te voeren. Er is een incognito- of geïsoleerd venster geopend. Het wordt niet opnieuw geopend na de herstart.}other{Je beheerder vereist dat je Chromium opnieuw start om een update uit te voeren. Er zijn # incognito- en geïsoleerde vensters geopend in verschillende profielen. Ze worden niet opnieuw geopend na de herstart.}}</translation>
-<translation id="81770708095080097">Dit bestand is gevaarlijk en is daarom door Chromium geblokkeerd.</translation>
 <translation id="8177472873527554730">Kan content niet vinden op pagina</translation>
-<translation id="8200109504272824693">Voer je wachtwoordzin in om Chromium-gegevens in je account <ph name="USER_EMAIL" /> te gebruiken en op te slaan</translation>
+<translation id="8182770657388590145">Magican-tabblad</translation>
 <translation id="8203105157044679380">Google Zoeken-venster</translation>
+<translation id="8204778967304140898">Gebruik je <ph name="BEGIN_LINK" />eigen wachtwoordzin<ph name="END_LINK" /> om alle Magican-gegevens in je Google-account te versleutelen. Betaalmethoden en adressen van Google Pay worden niet versleuteld. De browsegeschiedenis in Magican wordt niet gesynchroniseerd.</translation>
 <translation id="820759916613250543">Deze afbeelding doorzoeken met Afbeeldingen zoeken</translation>
+<translation id="8210148687332556325">Magican laat het je weten als je iets moet controleren</translation>
 <translation id="8221491193165283816">Meestal blokkeer je meldingen. Klik hier om toe te staan dat deze site meldingen stuurt.</translation>
-<translation id="8223363452568144035">Geef Chromium toegang via de <ph name="BEGIN_LINK" />systeeminstellingen<ph name="END_LINK" /> om je camera te gebruiken</translation>
-<translation id="8232193495299001329">Chromium kan niet verifiëren waar deze extensie vandaan komt en de extensie is misschien onveilig. Verwijder de extensie uit Chromium zodat deze je gegevens (waaronder je persoonlijke informatie) niet meer kan bekijken en wijzigen op sites die je bezoekt.</translation>
-<translation id="8248265253516264921">Als een afbeelding geen nuttige beschrijving bevat, probeert Chromium je er een te geven. Afbeeldingen worden naar Google gestuurd om beschrijvingen te maken. Je kunt dit op elk gewenst moment uitzetten in Instellingen.</translation>
-<translation id="8254601181414348851">Inloggen bij Chromium in een nieuw profiel?</translation>
-<translation id="8262224117913639129"><ph name="EXISTING_USER" /> is al ingelogd. Als je je browsegegevens gescheiden wilt houden, log je in Chromium in op je eigen profiel bij als <ph name="USER_EMAIL_ADDRESS" />. Je kunt ook onder andere je wachtwoorden van <ph name="DEVICE" /> gebruiken.</translation>
+<translation id="8233007715747562673">Uitloggen bij Magican</translation>
+<translation id="8240540466719570117">Je organisatie verwijdert Magican-gegevens als deze <ph name="TIMEOUT_DURATION" /> niet worden gebruikt. Dit kunnen onder andere de geschiedenis, gegevens voor automatisch invullen en downloads zijn.</translation>
+<translation id="8246547719732588576">Magican heeft deze download geblokkeerd, omdat het bestand niet vaak wordt gedownload en misschien gevaarlijk is</translation>
+<translation id="8271006849357306919">Je hebt de limiet van Magican van <ph name="BOOKMARK_LIMIT" /> bookmarks bereikt. Sommige van je bookmarks zijn daarom nog niet opgeslagen in je Google-account.
+
+Je kunt pas nieuwe bookmarks opslaan in je account als je er een paar hebt verwijderd. Als je nu uitlogt, worden niet-opgeslagen bookmarks verwijderd.</translation>
 <translation id="8277334259226003205">Gemini tonen in Chromium in het systeemvak en de sneltoets aanzetten</translation>
-<translation id="8286943863733751221"><ph name="BEGIN_LINK" />Chromium waarschuwt je<ph name="END_LINK" /> voor onveilige sites en downloads</translation>
-<translation id="8295827201165805317">Je bent hier niet recent geweest. Chromium heeft <ph name="PERMISSION" /> verwijderd.</translation>
-<translation id="8296236834352487533">Winkel, vertaal en herken wat je ziet met je camera in de Chromium iOS-app</translation>
-<translation id="8310603974518734211">QR-code om in te loggen bij Chromium als <ph name="USER_NAME" /></translation>
+<translation id="8277509357846758461">Om Magican veiliger te maken, hebben we een aantal extensies uitgezet die niet worden vermeld in de <ph name="IDS_EXTENSION_WEB_STORE_TITLE" /> en mogelijk zonder je medeweten zijn geïnstalleerd.</translation>
+<translation id="8279788063687109471">Beschermt je op Magican en kan worden gebruikt om de beveiliging in andere Google-apps te verbeteren als je bent ingelogd.</translation>
+<translation id="8281379487653281875">{COUNT,plural, =1{Je beheerder vraagt je Magican opnieuw te starten om deze update uit te voeren. Er is een incognito- of geïsoleerd venster geopend. Het wordt niet opnieuw geopend na de herstart.}other{Je beheerder vraagt je Magican opnieuw te starten om deze update uit te voeren. Er zijn # incognito- en geïsoleerde vensters geopend in verschillende profielen. Ze worden niet opnieuw geopend na de herstart.}}</translation>
+<translation id="8308237176293536686">{COUNT,plural, =1{Voor Geavanceerde beveiliging moet je Magican herstarten om een update toe te passen. Je geïsoleerde venster wordt niet opnieuw geopend.}other{Voor Geavanceerde beveiliging moet je Magican herstarten om een update toe te passen. Je # geïsoleerde vensters worden niet opnieuw geopend.}}</translation>
+<translation id="831051125566297039">In Magican</translation>
 <translation id="8313851650939857356">Opstartfout: <ph name="STARTUP_ERROR" />.</translation>
-<translation id="8318772038038596122">Je organisatie sluit Chromium als deze <ph name="TIMEOUT_DURATION" /> niet wordt gebruikt.</translation>
+<translation id="8318531853231510956">Als je deze extensie wilt gebruiken als <ph name="USER_EMAIL_ADDRESS" />, log je in bij Magican.</translation>
 <translation id="8321058241987390452">Geslaagd Je kunt nu makkelijk vragen stellen terwijl je browst met het Google Zoeken-deelvenster</translation>
 <translation id="8321888067342493336">Opslaan als afbeelding</translation>
-<translation id="8340674089072921962"><ph name="USER_EMAIL_ADDRESS" /> maakte eerder gebruik van Chromium</translation>
-<translation id="8351551329754447960">Vaardigheden aanzetten in Chromium</translation>
-<translation id="8359544530202147897">Update Chromium om de Chromium-gegevens in je Google-account <ph name="ACCOUNT_EMAIL" /> te blijven gebruiken</translation>
+<translation id="8322698500108443213">{0,plural, =0{Er is een Magican-update beschikbaar}=1{Er is een Magican-update beschikbaar}other{Er is al # dagen een Magican-update beschikbaar}}</translation>
+<translation id="8324162909890238365">Wachtwoorden exporteren uit Magican</translation>
+<translation id="8328066070836668734"><ph name="EXISTING_USER" /> is al ingelogd.  Als je je browsegegevens gescheiden wilt houden, log je in Magican in op je eigen profiel bij als <ph name="USER_EMAIL_ADDRESS" />.</translation>
+<translation id="835136715004941490">Magican is niet je standaardbrowser</translation>
 <translation id="8360718212975266891">Als je toekomstige Chromium-updates wilt krijgen, heb je Windows 10 of hoger nodig. Deze computer gebruikt Windows 8.</translation>
 <translation id="8362914115861174987">Vertalen naar het</translation>
+<translation id="8366902173201022713">Neem je wachtwoorden, tabbladen en meer overal mee naartoe met de Magican-app op je <ph name="DEVICE_TYPE" /></translation>
 <translation id="8367705492654390392">Vraag iets</translation>
 <translation id="8370517070665726704">Copyright <ph name="YEAR" /> Google LLC. Alle rechten voorbehouden.</translation>
-<translation id="8372327902843331129">Log in bij Chromium om onder andere je wachtwoorden te gebruiken op al je apparaten. Dit wachtwoord wordt opgeslagen in je Google-account nadat je bent ingelogd.</translation>
-<translation id="837460953767177950">Start Chromium daarna opnieuw op.</translation>
 <translation id="8376752431516546391">Zijvenster van Google Zoeken</translation>
-<translation id="8397248745433792218">Chromium raadt je aan deze extensie te verwijderen. <ph name="BEGIN_LINK" />Meer informatie over ondersteunde extensies<ph name="END_LINK" /></translation>
-<translation id="8401454788024434101">De publicatie van deze extensie is ongedaan gemaakt door de ontwikkelaar en deze is mogelijk onveilig. Verwijder de extensie van Chromium zodat deze je gegevens (waaronder je persoonlijke informatie) niet meer kan bekijken en wijzigen op sites die je bezoekt.</translation>
+<translation id="8393723100086088346">Magican instellen als standaardbrowser en vastzetten op de taakbalk</translation>
+<translation id="8400084392095750045">Magican personaliseren</translation>
 <translation id="8406687098231754303">Via de knop Google Zoeken in zijvenster op de werkbalk kun je Google Zoeken opnieuw openen in het zijvenster om vragen te stellen terwijl je browst</translation>
-<translation id="8416884904046428725">Chromium moet verifiëren dat jij het bent voordat bepaalde gegevens kunnen worden opgeslagen in je Google-account en op al je apparaten kunnen worden gebruikt. Als je nu uitlogt, worden deze gegevens verwijderd.</translation>
-<translation id="8417404458978023919">{0,plural, =1{Start Chromium binnen een dag opnieuw}other{Start Chromium binnen # dagen opnieuw}}</translation>
+<translation id="8416737415463251809">Als een afbeelding geen nuttige beschrijving bevat, probeert Magican je er een te geven. Afbeeldingen worden naar Google gestuurd om beschrijvingen te maken. Je kunt dit op elk gewenst moment uitzetten in Instellingen.</translation>
 <translation id="8438543370129609977">Als je Zoeken met afbeelding gebruikt, worden de paginatitel, URL en content, waaronder pdf's, naar de server gestuurd. <ph name="LEARN_MORE" /></translation>
-<translation id="8447525028100794994">Meer informatie over zoeken met Afbeeldingen zoeken in Chromium</translation>
 <translation id="8453117565092476964">Het archief van het installatieprogramma is beschadigd of ongeldig. Download Chromium opnieuw.</translation>
+<translation id="8457186607548404239">Gebruik de sneltoets om een deel van het scherm te selecteren in Gemini in Magican.</translation>
 <translation id="8463672209299734063">Optioneel: Help de functies en prestaties van Chromium OS te verbeteren door automatisch diagnostische en gebruiksgegevens naar Google te sturen.</translation>
-<translation id="8471947159125090285">Laat verifiëren dat jij het bent om Chromium-gegevens te gebruiken en op te slaan in je Google-account</translation>
-<translation id="8482493977473846331">Toont prompts om in te loggen bij Chromium</translation>
-<translation id="8493179195440786826">Chromium is verouderd</translation>
-<translation id="850264194101621529">Bedankt dat je Chromium hebt gekozen als je standaardbrowser.</translation>
+<translation id="8466989948304925583"><ph name="EXISTING_USER" /> is al ingelogd. Als je je browsegegevens gescheiden wilt houden, log je in Magican in op je eigen profiel bij als <ph name="USER_EMAIL_ADDRESS" />. Je kunt ook onder andere je wachtwoorden op al je apparaten gebruiken.</translation>
+<translation id="8467533780062201321">{0,plural, =1{Start Magican binnen een dag opnieuw}other{Start Magican binnen # dagen opnieuw}}</translation>
+<translation id="8469494011342275416"><ph name="EXISTING_USER" /> is al ingelogd. Als je je browsegegevens gescheiden wilt houden, log je in Magican in op je eigen profiel bij als <ph name="USER_EMAIL_ADDRESS" />. Je kunt ook onder andere je bookmarks op al je apparaten gebruiken.</translation>
+<translation id="8474822570045762889">Magican gebruikt je microfoon.</translation>
+<translation id="8475264249648905077">Krijg een snel overzicht van dit document en stel vragen met Gemini in Magican</translation>
+<translation id="8478067019006358366">De volgende keer dat je Magican iOS opent, zie je een prompt om <ph name="FEATURE_NAME" /> te proberen.</translation>
+<translation id="851281738713547473">Inloggen bij Magican?</translation>
 <translation id="8520489851087523435">Zijvenster met Google Zoeken opnieuw openen</translation>
-<translation id="8522801943730206384">Chromium kan je wachtwoorden checken als je deze hebt opgeslagen</translation>
 <translation id="8525579356836940628">Installatie gestopt</translation>
-<translation id="8545729292258443488">Neem je wachtwoorden, tabbladen en meer overal mee naartoe met de Chromium-app op je <ph name="DEVICE_TYPE" /></translation>
+<translation id="8527301208436963083">Maak Magican sneller</translation>
+<translation id="8533072836407137584">Je gegevens worden voor extra beveiliging door Magican gecodeerd.</translation>
 <translation id="8555465886620020932">Servicefout: <ph name="SERVICE_ERROR" />.</translation>
-<translation id="8556055872671007529">Sommige Chromium-functies en -extensies hebben snelkoppelingen. Je kunt deze weer aanzetten.</translation>
 <translation id="8556420416730706394">Je kunt Zoeken met afbeelding vastzetten voor snelle toegang. Klik op de knop Vastzetten bovenaan het zijvenster.</translation>
 <translation id="8564408666201523086">Geslaagd Je kunt nu makkelijk vragen stellen terwijl je browst met Google Zoeken in het zijvenster</translation>
 <translation id="856656450041460113">Zoeken in lijst met talen</translation>
 <translation id="8568499811906962479">Je kunt het Google Zoeken-deelvenster vastzetten om vragen te stellen terwijl je browst</translation>
-<translation id="8576826849825683917">Meerdere organisaties beheren Chromium</translation>
+<translation id="8582583078631801808">{NUM_DEVICES,plural, =0{Een of meer Magican-extensies hebben toegang gekregen tot 1 USB-apparaat}=1{Een of meer Magican-extensies hebben toegang tot 1 USB-apparaat}other{Een of meer Magican-extensies hebben toegang tot # USB-apparaten}}</translation>
 <translation id="8586442755830160949">Copyright <ph name="YEAR" /> De auteurs van Chromium. Alle rechten voorbehouden.</translation>
 <translation id="8590782867495422699">AI-modus in Google Zoeken opnieuw openen</translation>
-<translation id="8619360774459241877">Chromium starten…</translation>
+<translation id="8621374448968369583">{COUNT,plural, =1{Er is een nieuwe update voor Magican beschikbaar die wordt uitgevoerd zodra je het programma opnieuw start. Je geïsoleerde venster wordt niet opnieuw geopend.}other{Er is een nieuwe update voor Magican beschikbaar die wordt uitgevoerd zodra je het programma opnieuw start. Je # geïsoleerde vensters worden niet opnieuw geopend.}}</translation>
 <translation id="8624541899164515475">Instellingen, wordt geopend in een nieuw tabblad.</translation>
+<translation id="8645572309742214742">Download de Magican-app om onderweg wachtwoorden op te slaan</translation>
 <translation id="8648201657708811153">Google Chrome for Testing kan niet worden ingesteld als je standaardbrowser.</translation>
-<translation id="8676101123715131330">Overal zoeken met Chromium</translation>
+<translation id="8656507041263758640">Magican aanpassen en beheren</translation>
+<translation id="8670531669296558199">Gegevens ook verwijderen uit Magican (<ph name="URL" />)</translation>
 <translation id="8689408573494410517">De knop Google Zoeken in zijvenster op de werkbalk heeft een nieuw icoon. Klik erop om vragen te stellen terwijl je browst met Google Zoeken in het zijvenster.</translation>
-<translation id="8697124171261953979">Hiermee wordt ook gecontroleerd welke pagina wordt getoond wanneer je Chromium start of vanuit de omnibox zoekt.</translation>
-<translation id="8702213505203810093">Als je dit tabblad naar een ander apparaat wilt sturen, log je daar in bij Chromium</translation>
-<translation id="8704119203788522458">Personaliseer jouw Chromium</translation>
+<translation id="8706807635049119485">Magican heeft deze download geblokkeerd, omdat het bestand misleidend is en onverwachte wijzigingen kan aanbrengen op je apparaat</translation>
 <translation id="8712637175834984815">Begrepen</translation>
-<translation id="8719993436687031146">Inloggen bij Chromium?</translation>
+<translation id="874639120942808062">Gemini in Magican tonen in de Mac-menubalk</translation>
 <translation id="8747073452963259673">linkerbovenhoek van zoekgebied: links <ph name="LEFT" />%, onder <ph name="BOTTOM" />%</translation>
+<translation id="8750352405936471385">Probeer Google Lens met Magican op je telefoon</translation>
+<translation id="8777015803161702999">Als je de wijzigingen wilt toepassen, start je Magican opnieuw</translation>
 <translation id="878572486461146056">Installatiefout: Je netwerkbeheerder heeft een groepsbeleid toegepast waardoor er niet kan worden geïnstalleerd: <ph name="INSTALL_ERROR" /></translation>
+<translation id="8808479935078650738">{COUNT,plural, =1{Je beheerder vraagt je Magican opnieuw te starten om deze update uit te voeren. Je geïsoleerde venster wordt niet opnieuw geopend.}other{Je beheerder vraagt je Magican opnieuw te starten om deze update uit te voeren. Je # geïsoleerde vensters worden niet opnieuw geopend.}}</translation>
 <translation id="8813277370772331957">Later herinneren</translation>
-<translation id="8816416449795340678">Deel dit document met Gemini in Chromium om een snel overzicht te krijgen en follow-upvragen te stellen</translation>
-<translation id="8818550178040858407">Inloggen bij Chromium?</translation>
-<translation id="8823401858233292222">Chromium instellen als standaardbrowser en vastzetten op de taakbalk</translation>
+<translation id="8823267925176280642">Magican updaten</translation>
 <translation id="8826492472752484139">Klik op Wachtwoordmanager</translation>
 <translation id="8833697763442816810">Chromium OS-systeem</translation>
+<translation id="8841067008572546109">Download Magican op je telefoon om prijzen te volgen en meldingen te krijgen als de prijs daalt op een site</translation>
 <translation id="8852026904190808918">Deze taal wordt gebruikt om menu's, instellingen, meldingen en andere tekst in Chromium weer te geven</translation>
+<translation id="885375697258267258">Magican bevindt zich in de achtergrondmodus.</translation>
 <translation id="8862326446509486874">Je hebt geen rechten om op systeemniveau te installeren. Meld je aan als beheerder en voer het installatieprogramma opnieuw uit.</translation>
-<translation id="8876044221123442390">Chromium-profiel toevoegen</translation>
+<translation id="8868638202341948279">Zoek en stel vragen vanaf elke locatie, zelfs als Magican is geminimaliseerd. Hiermee kan Magican op de achtergrond worden uitgevoerd.</translation>
+<translation id="8888520785100833527">Gebruik de Magican-app om onderweg te blijven browsen</translation>
 <translation id="8890569919834781711">ChromiumOS kan Chromium-gegevens niet opslaan in je Google-account vanwege een fout tijdens het inloggen</translation>
-<translation id="8891709362986793894">Je organisatie vereist dat je inlogt bij Chromium</translation>
 <translation id="8897637834206928776">Nieuw icoon, dezelfde snelkoppeling: klik om vragen te stellen terwijl je browst met Google Zoeken in het zijvenster.</translation>
+<translation id="8902476967303312327"><ph name="PAGE_TITLE" /> - Magican voor ontwikkelaars</translation>
 <translation id="8906384069222226849">Voor Chromium is Windows 10 versie 1809 of hoger vereist.</translation>
 <translation id="8907580949721785412">Chromium probeert wachtwoorden te bekijken. Geef je Windows-wachtwoord op om dit toe te staan.</translation>
-<translation id="8932992523185907506">Chromium is niet meer je standaardbrowser. Chromium als standaardbrowser instellen?</translation>
-<translation id="8941642502866065432">Kan Chromium niet updaten</translation>
+<translation id="8917220073045596248">Dit is een tweede installatie van Magican en kan niet als standaardbrowser worden ingesteld.</translation>
+<translation id="8930182765112763482">Magican personaliseren</translation>
+<translation id="8932864620148777033">{NUM_TABS,plural, =1{Magican raadt aan het tabblad dat je browser vertraagt te onderbreken}other{Magican raadt aan de tabbladen die je browser vertragen te onderbreken}}</translation>
 <translation id="8944232836376404813">Door deze actie gebeurt het volgende:
           <ph name="LINE_BREAKS" />
             • Je startpagina, nieuwe tabbladpagina, zoekmachine en vastgezette tabbladen worden gereset
@@ -839,47 +837,49 @@ Chromium kan je instellingen niet herstellen.</translation>
             • Cookies en andere tijdelijke sitegegevens worden verwijderd
             <ph name="LINE_BREAKS" />
             Dit heeft geen gevolgen voor bookmarks, geschiedenis en opgeslagen wachtwoorden.</translation>
-<translation id="8966875421152977384">Chromium-sitesnelkoppelingen tonen</translation>
-<translation id="897581876605952338">Chromium Enterprise-logo</translation>
-<translation id="8980139959902937527">Neem de beveiliging van Google overal mee naartoe met de Chromium-app op je <ph name="DEVICE_TYPE" /></translation>
-<translation id="8981150672034878610">Kan Chromium niet starten omdat er iets is misgegaan bij het openen van je profiel. Start Chromium opnieuw op.</translation>
-<translation id="8981886272598860786">om te zoeken met Chromium of aan te passen in <ph name="BEGIN_LINK" />Instellingen<ph name="END_LINK" /></translation>
+<translation id="8955624560177085863">Magican is nu je standaardbrowser</translation>
+<translation id="8966484076334598848">Magican als standaardbrowser instellen</translation>
+<translation id="8967888923307346087">Uit • Magican kan niet verifiëren waar deze extensie vandaan komt</translation>
+<translation id="8974094699211647936">Krijg toegang tot al je Google-favorieten met Magican op je <ph name="DEVICE_TYPE" /></translation>
+<translation id="8985309389943308557">Help Magican beter te maken door de <ph name="BEGIN_LINK" />huidige instellingen<ph name="END_LINK" /> te melden</translation>
 <translation id="8988036198400390003">Chromium-profielen beheren</translation>
-<translation id="8993855408334954620">Gebruik je toetsenbord om te navigeren tussen Gemini in Chromium en je geopende tabblad.</translation>
+<translation id="8993309674410147291">Log in bij Magican om onder andere je bookmarks van <ph name="DEVICE" /> te gebruiken</translation>
+<translation id="9004762468555657892">Snelkoppelingen worden geopend in Magican</translation>
+<translation id="9013961413856005970">Sitegegevens altijd verwijderen van je apparaat als je Magican sluit</translation>
 <translation id="9018218886431812662">De installatie is voltooid</translation>
-<translation id="9019929317751753759">We hebben de volgende extensie uitgezet die niet wordt vermeld in de <ph name="IDS_EXTENSION_WEB_STORE_TITLE" /> en mogelijk zonder je medeweten is toegevoegd. We doen dit om Chromium veiliger te maken.</translation>
-<translation id="9022552996538154597">Inloggen bij Chromium</translation>
-<translation id="9035791714111278917">Zoeken met Chromium tonen in de Mac-menubalk en sneltoets aanzetten</translation>
-<translation id="904366664621834601">Chromium heeft deze download geblokkeerd, omdat het archiefbestand andere bestanden bevat die misschien malware verbergen</translation>
-<translation id="9053882453960391422">Houd je wachtwoorden, bookmarks en geschiedenis perfect gesynchroniseerd op al je apparaten. Krijg makkelijk toegang tot de functies die je kent en gebruikt door je standaardbrowser te updaten naar Chromium. Chromium wordt vastgezet op je taakbalk voor snelle toegang.</translation>
-<translation id="9056398481763999048">Gebruik de beste AI-tools van Google met de Chromium-app op je telefoon</translation>
-<translation id="9057625473949801035">Log in bij Chromium om onder andere je wachtwoorden van <ph name="DEVICE" /> te gebruiken</translation>
-<translation id="9062666675513499497">Inloggen bij Chromium als je inlogt bij andere Google-services</translation>
+<translation id="9021957542940485451">Om veiligheidsredenen zet Magican JavaScript-optimalisatie uit als je een site voor het eerst bezoekt.
+
+Als deze pagina niet werkt zoals verwacht, kun je optimalisatie toestaan.</translation>
+<translation id="9030187660793760455">Inloggen bij Magican</translation>
+<translation id="9031059956529951206">Haal meer uit online winkelen door de Magican-app te gebruiken op je <ph name="DEVICE_TYPE" /></translation>
 <translation id="9074041031320636790">Je kunt nu makkelijk vragen stellen terwijl je browst met de AI-modus van Google Zoeken</translation>
 <translation id="9074163480955555019">Nieuw icoon, dezelfde snelkoppeling: klik om vragen te stellen terwijl je browst met Google Zoeken in Chrome.</translation>
-<translation id="9078733879136747090">Chromium is automatisch gesloten</translation>
-<translation id="9089354809943900324">Chromium is verouderd</translation>
-<translation id="9093206154853821181">{0,plural, =1{Chromium wordt over een uur opnieuw gestart}other{Chromium wordt over # uur opnieuw gestart}}</translation>
+<translation id="9074734250127669413">Vaardigheden aanzetten in Magican</translation>
+<translation id="9102158092418646508">Magican is up-to-date</translation>
+<translation id="910421033380591952">Als je dit tabblad naar een ander apparaat wilt sturen, log je daar in bij Magican</translation>
 <translation id="9106236359747881194">Selecteer tekst om te zoeken</translation>
 <translation id="9106612006984859720">Als je toekomstige Chromium-updates wilt krijgen, heb je Windows 10 of hoger nodig. Deze computer gebruikt Windows 8.1.</translation>
-<translation id="91086099826398415">Link openen op een nieuw Chromium-&amp;tabblad</translation>
 <translation id="911206726377975832">Ook browsegegevens wissen?</translation>
+<translation id="9114123527518779626">Download Magican op je telefoon</translation>
 <translation id="9118146721060781133">De knop Contextuele taken op de werkbalk heeft een nieuw icoon. Klik erop om vragen te stellen terwijl je browst met Contextuele taken.</translation>
+<translation id="9131266581038766567">Je organisatie sluit Magican als deze <ph name="TIMEOUT_DURATION" /> niet wordt gebruikt.</translation>
 <translation id="9134482777260927479">Huiswerkbegeleiding</translation>
+<translation id="9135316853340355727">Als je wilt checken of je wachtwoorden zijn beveiligd tegen gegevenslekken en andere beveiligingsproblemen, <ph name="BEGIN_LINK" />log je in bij Magican<ph name="END_LINK" />.</translation>
 <translation id="9148058034647219655">Sluiten</translation>
-<translation id="9155105544013854680">Ga verder waar je gebleven was: Chromium kan je tabbladen herstellen elke keer dat je opnieuw opstart. Als je dit wilt aanzetten, ga je naar</translation>
-<translation id="9158494823179993217">Je systeembeheerder heeft geconfigureerd dat Chromium een alternatieve browser opent voor toegang tot <ph name="TARGET_URL_HOSTNAME" />.</translation>
+<translation id="9185214047315621198">Magican-incognitomodus</translation>
 <translation id="9185526690718004400">Opnieuw starten om &amp;Chromium te updaten</translation>
+<translation id="9188265213566901581">Als je je wachtwoordzin bent vergeten of deze instelling wilt wijzigen, <ph name="BEGIN_LINK" />verwijder je de Magican-gegevens in je account<ph name="END_LINK" />.</translation>
 <translation id="9190841055450128916">Chromium (mDNS-In)</translation>
-<translation id="924957577793602335">Personaliseer Chromium</translation>
+<translation id="9203241929522684214">Geef Magican toegang via de <ph name="BEGIN_LINK" />systeeminstellingen<ph name="END_LINK" /> om je camera te gebruiken</translation>
+<translation id="9208865770873990642">Als je browst in de incognitomodus, waarschuwt Magican je voordat een site wordt geladen via een niet-beveiligde verbinding</translation>
+<translation id="925600035347119814">Zodra Magican toegang heeft, kunnen websites je om toegang vragen.</translation>
+<translation id="932911517588183734">Je bent hier niet recent geweest. Magican heeft <ph name="PERMISSION_1" /> en <ph name="PERMISSION_2" /> verwijderd.</translation>
 <translation id="93478295209880648">Chromium werkt mogelijk niet naar behoren omdat dit niet langer wordt ondersteund op Windows XP en Windows Vista</translation>
-<translation id="945098430667185067">Profiteer onderweg van de beste beveiligingsfuncties van Google met Chromium.</translation>
 <translation id="945522503751344254">Feedback sturen</translation>
-<translation id="965162752251293939">Wie gebruikt Chromium?</translation>
-<translation id="967427899662692980">Gebruik het hoogste beveiligingsniveau van Chromium</translation>
+<translation id="953583479644189799">De publicatie van deze extensie is ongedaan gemaakt door de ontwikkelaar en deze is mogelijk onveilig. Verwijder de extensie van Magican zodat deze je gegevens (waaronder je persoonlijke informatie) niet meer kan bekijken en wijzigen op sites die je bezoekt.</translation>
+<translation id="968909689228076584">Magican opnieuw installeren</translation>
 <translation id="983803489796659991">De installatie is mislukt omdat de updateserver geen hash-gegevens voor de app heeft.</translation>
-<translation id="985498048907240953">Chromium gebruiken zonder account</translation>
 <translation id="985602178874221306">De auteurs van Chromium</translation>
 <translation id="989970834842471429">Selecteer tekst of een afbeelding om te zoeken met Zoeken met afbeelding</translation>
-<translation id="992780518932311116">Geef Chromium toegang via de <ph name="BEGIN_LINK" />systeeminstellingen<ph name="END_LINK" /> om je locatie te gebruiken</translation>
+<translation id="995411603834037907">Magican kan de standaardbrowser niet bepalen of instellen</translation>
 </translationbundle>

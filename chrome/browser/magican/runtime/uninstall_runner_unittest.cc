@@ -263,7 +263,7 @@ TEST_F(MagicanUninstallRunnerTest, ToolsAndDataForTheManagedContainer) {
            "Removed container image \"ghcr.io/o/app:latest\".",
            "Removed macOS launch agent.",
            "Uninstalled Colima + Docker CLI via Homebrew.",
-           "Homebrew was installed by Magician but has NOT been removed "
+           "Homebrew was installed by Magican but has NOT been removed "
            "(other apps may depend on it). To remove it manually, run: "
            "/bin/bash -c \"$(curl -fsSL "
            "https://raw.githubusercontent.com/Homebrew/install/HEAD/"

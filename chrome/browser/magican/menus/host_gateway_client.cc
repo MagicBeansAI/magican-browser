@@ -69,8 +69,9 @@ constexpr net::NetworkTrafficAnnotationTag kTrafficAnnotation =
         policy {
           cookies_allowed: NO
           setting:
-            "Only sent when the browser runs with "
-            "--magican-native-automation and the user picks the item."
+            "Only sent while native automation is on (the default; "
+            "--disable-features=MagicanNativeAutomation turns it off) and "
+            "the user picks the item."
           policy_exception_justification:
             "A loopback call to the user's own desktop app; nothing leaves "
             "the computer."

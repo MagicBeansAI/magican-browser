@@ -132,7 +132,7 @@ constexpr char kForbiddenBody[] =
 constexpr char kIMessagePath[] = "/host/imessage/query";
 constexpr char kIMessageStatusPath[] = "/host/imessage/status";
 constexpr char kIMessageUnavailable[] =
-    "iMessage queries are not available through Magican Browser";
+    "iMessage queries are not available through Magican";
 // What the gateway answers for a denied Full Disk Access preflight
 // (host_group3.cc MessagesStatusReply on wt/x1-edge-e2e 997ab34c6d).
 constexpr char kIMessageNotReadable[] = R"({"readable":false})";

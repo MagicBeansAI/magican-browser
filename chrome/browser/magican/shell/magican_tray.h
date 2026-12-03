@@ -111,7 +111,7 @@ inline constexpr int kMaxShownPendingApprovals = 999;
 std::u16string PendingApprovalTitle(int count);
 
 // The menu-bar item's tooltip, which VoiceOver reads as its help:
-// "Magican Browser", plus the pending approvals when there are any.
+// "Magican", plus the pending approvals when there are any.
 std::u16string TrayToolTip(int count);
 
 }  // namespace magican::shell

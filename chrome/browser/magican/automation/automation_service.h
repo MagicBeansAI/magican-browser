@@ -7,16 +7,15 @@
 
 #include "base/files/scoped_file.h"
 #include "chrome/browser/magican/automation/client_identity.h"
+#include "chrome/browser/magican/automation/default_socket_policy.h"
 
 namespace magican::automation {
 
 class BrowserAutomationHost;
 
-// --magican-automation-socket=<path>: serve the restricted automation client
-// on the unix socket at <path> instead of <data_root>/run/browser.sock
-// (contract v1 §1.1, plans/work/out/contract-browser-sock-v1.md). Only with
-// --magican-native-automation; without that switch nothing listens.
-inline constexpr char kAutomationSocketSwitch[] = "magican-automation-socket";
+// kAutomationSocketSwitch (--magican-automation-socket) and the rules for the
+// implicit <data_root>/run/browser.sock live in default_socket_policy.h.
+// Nothing listens while chrome::features::kMagicanNativeAutomation is off.
 
 // --magican-automation-allow-unverified-peers: developer escape from the peer
 // code-signing check (lane authority B). Any process of the browser's user
@@ -27,10 +26,30 @@ inline constexpr char kAutomationSocketSwitch[] = "magican-automation-socket";
 inline constexpr char kAllowUnverifiedPeersSwitch[] =
     "magican-automation-allow-unverified-peers";
 
-// Starts the automation server when --magican-native-automation is present.
-// Call once on the UI thread after the browser has started. It stops when the
-// app terminates.
+// kControlFdSwitch (--magican-control-fd, the headless supervisor's channel)
+// lives in default_socket_policy.h too, so devtools can see it cheaply.
+
+// Starts the automation server unless kMagicanNativeAutomation is off or
+// ShouldBindAutomationSocket() refuses this launch (default_socket_policy.h).
+// When another browser already serves the path, retries after 10, 30 and
+// then every 60 seconds until it can bind, so the main browser takes the
+// socket once a stray instance exits (a supervised browser never retries). Call
+// once on the UI thread after the browser has started. It stops, and stops
+// retrying, when the app terminates.
 void MaybeStartFromCommandLine();
+
+// Whether this browser runs headless (--headless; P5-headless b, the server
+// form). It has no window: the lane overlay and the menus stay off, and
+// anything that would show a lane in a window is refused with
+// kHeadlessNoWindowRefusal. The Wheel controller still runs: quiet native
+// input needs it.
+bool IsHeadlessBrowser();
+
+// The fixed refusal for showing a lane in a window on a headless browser,
+// such as promoting a tab-less lane to a tab (P5-headless a and b; C1,
+// 3 Dec 17:55).
+inline constexpr char kHeadlessNoWindowRefusal[] =
+    "no window on a headless browser";
 
 // The running host, for in-process consumers of its lane observers (contract
 // v1 §9): null when automation is off. UI thread. It lives until the app

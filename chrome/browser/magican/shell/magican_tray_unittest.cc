@@ -204,11 +204,12 @@ TEST(MagicanTrayTest, PendingApprovalTitle) {
 }
 
 TEST(MagicanTrayTest, TrayToolTip) {
-  EXPECT_EQ(u"Magican Browser", TrayToolTip(0));
-  EXPECT_EQ(u"Magican Browser", TrayToolTip(-1));
-  EXPECT_EQ(u"Magican Browser: 1 pending approval", TrayToolTip(1));
-  EXPECT_EQ(u"Magican Browser: 7 pending approvals", TrayToolTip(7));
-  EXPECT_EQ(u"Magican Browser: 999+ pending approvals", TrayToolTip(5000));
+  // Strings come from generated_resources.grd; the unit test suite loads it.
+  EXPECT_EQ(u"Magican", TrayToolTip(0));
+  EXPECT_EQ(u"Magican", TrayToolTip(-1));
+  EXPECT_EQ(u"Magican: 1 pending approval", TrayToolTip(1));
+  EXPECT_EQ(u"Magican: 7 pending approvals", TrayToolTip(7));
+  EXPECT_EQ(u"Magican: 999+ pending approvals", TrayToolTip(5000));
 }
 
 }  // namespace

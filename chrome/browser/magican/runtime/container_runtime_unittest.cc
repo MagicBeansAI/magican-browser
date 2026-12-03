@@ -1154,7 +1154,7 @@ TEST(MagicanContainerRuntime, StartRunningSharedContainer) {
   EXPECT_EQ(ports.loopback_probed, (std::vector<uint16_t>{3002}));
 
   constexpr char kShared[] =
-      "Port 3002 on this Mac is taken by another app while Magician is "
+      "Port 3002 on this Mac is taken by another app while Magican is "
       "shared on your network.";
   EXPECT_EQ(LoopbackTakenWhileSharedError(3002), kShared);
   FakeCli held_cli(ContainerTool::kDocker, {Exited(0, "running|img|x"),
@@ -1475,7 +1475,7 @@ TEST(MagicanContainerRuntime, OwnerReadGoesOnlyToOurOwnLoopback) {
 // site changes only the wording: each refuses, and never probes, alike.
 TEST(MagicanContainerRuntime, OwnerReadRecordRefusalsAreNeverCircular) {
   constexpr std::string_view kWayOut =
-      "Turn off sharing, recreate Magician, sign in, then share again.";
+      "Turn off sharing, recreate Magican, sign in, then share again.";
   EXPECT_TRUE(std::string_view(kSharedWithOtherPortsError).ends_with(kWayOut));
   EXPECT_TRUE(std::string_view(kSharedPortsUnreadableError).ends_with(kWayOut));
   EXPECT_TRUE(std::string_view(kRunningWithOtherPortsError)
@@ -1794,11 +1794,11 @@ TEST(MagicanContainerRuntime, FreePortsSignalsNothingWhileOurContainerRuns) {
 // and a CLI for each program ResolveGateProgram found.
 TEST(MagicanContainerRuntime, FreePortsInTheContainerPlacementFailsClosed) {
   EXPECT_EQ(FreePortsNoCliError(ContainerTool::kDocker),
-            "Nothing was freed: Magician can't find Docker, so it can't "
+            "Nothing was freed: Magican can't find Docker, so it can't "
             "confirm its container is stopped. Quit the app holding the "
             "port.");
   EXPECT_EQ(FreePortsNoCliError(ContainerTool::kAppleContainer),
-            "Nothing was freed: Magician can't find Apple Container, so it "
+            "Nothing was freed: Magican can't find Apple Container, so it "
             "can't confirm its container is stopped. Quit the app holding "
             "the port.");
   const PortConflicts last_check = {HeldBy(3002, 11)};
@@ -2067,11 +2067,11 @@ TEST(MagicanContainerRuntime,
 // that says what to do, for the runtime the gate asked.
 TEST(MagicanContainerRuntime, FreePortsSaysWhatToDoWhenTheRuntimeIsSilent) {
   EXPECT_EQ(FreePortsStateUnknownError(ContainerTool::kDocker),
-            "Nothing was freed: Docker isn't answering, so Magician can't "
+            "Nothing was freed: Docker isn't answering, so Magican can't "
             "confirm its container is stopped. Start Docker or quit the app "
             "holding the port.");
   EXPECT_EQ(FreePortsStateUnknownError(ContainerTool::kAppleContainer),
-            "Nothing was freed: Apple Container isn't answering, so Magician "
+            "Nothing was freed: Apple Container isn't answering, so Magican "
             "can't confirm its container is stopped. Start Apple Container or "
             "quit the app holding the port.");
   const PortConflicts last_check = {HeldBy(3002, 11)};

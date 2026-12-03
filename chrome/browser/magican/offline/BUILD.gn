@@ -15,12 +15,15 @@ source_set("offline") {
     "//url",
   ]
   deps = [
+    "//chrome/browser/magican/theme:palette",
     "//chrome/browser/profiles:profile",
     "//chrome/browser/ui/navigator",
     "//chrome/common:constants",
     "//chrome/common:magican_features",
     "//chrome/common:magican_ui_origin",
+    "//components/prefs",
     "//content/public/common",
+    "//skia",
     "//net",
     "//services/network/public/cpp",
     "//services/network/public/mojom",

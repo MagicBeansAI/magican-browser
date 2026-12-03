@@ -7,6 +7,7 @@
 #include "chrome/browser/ttc/core/features.h"
 #include "chrome/browser/ui/actions/chrome_action_id.h"
 #include "chrome/browser/ui/ui_features.h"
+#include "chrome/common/magican_features.h"
 #include "components/pref_registry/pref_registry_syncable.h"
 #include "components/prefs/pref_registry_simple.h"
 #include "ui/actions/actions.h"
@@ -42,6 +43,17 @@ void RegisterProfilePrefs(user_prefs::PrefRegistrySyncable* registry) {
     }
   }
 
+  // Magican: the Thread toggle is pinned by default with the fused UI (user,
+  // 3 Dec). BrowserActions adds the action only for regular profiles; a
+  // pinned id without an action shows nothing.
+  if (MagicanThreadPinnedByDefault()) {
+    const std::optional<std::string>& thread_action =
+        actions::ActionIdMap::ActionIdToString(kActionSidePanelShowMagican);
+    if (thread_action.has_value()) {
+      default_pinned_actions.Append(thread_action.value());
+    }
+  }
+
   registry->RegisterListPref(prefs::kPinnedActions,
                              std::move(default_pinned_actions),
                              user_prefs::PrefRegistrySyncable::SYNCABLE_PREF);
@@ -59,6 +71,14 @@ void RegisterProfilePrefs(user_prefs::PrefRegistrySyncable* registry) {
   registry->RegisterBooleanPref(
       prefs::kTtcAutoPinnedMigration, false,
       user_prefs::PrefRegistrySyncable::SYNCABLE_PREF);
+  registry->RegisterBooleanPref(prefs::kMagicanThreadAutoPinnedMigration,
+                                false);
+}
+
+bool MagicanThreadPinnedByDefault() {
+  return base::FeatureList::IsEnabled(chrome::features::kMagicanPhase3) &&
+         base::FeatureList::IsEnabled(
+             chrome::features::kMagicanNativeAutomation);
 }
 
 }  // namespace toolbar

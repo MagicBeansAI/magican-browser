@@ -8,9 +8,6 @@
 <translation id="1076698951459398590">Ativar tema</translation>
 <translation id="1135328998467923690">O pacote é inválido: "<ph name="ERROR_CODE" />".</translation>
 <translation id="1140871961407805696">Virada para o ambiente</translation>
-<translation id="1171831736360285680"><ph name="PARTNER_NAME" /> adicionou uma extensão que pode alterar o funcionamento do Chromium.
-
-<ph name="EXTENSION_NAME" /></translation>
 <translation id="1196338895211115272">Falha ao exportar chave privada.</translation>
 <translation id="132960226125594336">Não foi possível carregar o ficheiro "<ph name="RELATIVE_PATH" />" para o script de conteúdo porque excederia o tamanho máximo do script ou o tamanho total do script de conteúdo máximo da extensão.</translation>
 <translation id="1445572445564823378">Esta extensão está a tornar o <ph name="PRODUCT_NAME" /> lento. Deve desativá-la para restaurar o desempenho do <ph name="PRODUCT_NAME" />.</translation>
@@ -51,9 +48,6 @@
 <translation id="3144135466825225871">Falha ao substituir o ficheiro crx. Verifique se o ficheiro está a ser utilizado.</translation>
 <translation id="3163201441334626963">Produto desconhecido <ph name="PRODUCT_ID" /> do fornecedor <ph name="VENDOR_ID" /></translation>
 <translation id="3174723475300476613">O acesso a esta extensão está bloqueado pela sua organização.</translation>
-<translation id="3183357154200327217">Outro programa do computador adicionou um tema que pode alterar o funcionamento do Chromium.
-
-<ph name="EXTENSION_NAME" /></translation>
 <translation id="3242289508736283383">A app com o atributo de manifesto "kiosk_only" tem de ser instalada no modo quiosque do ChromeOS</translation>
 <translation id="3364986687961713424">Do seu administrador: <ph name="ADMIN_MESSAGE" /></translation>
 <translation id="3393440416772303020"><ph name="PRODUCT_NAME" /> (número de série <ph name="SERIAL_NUMBER" />)</translation>
@@ -67,9 +61,6 @@
 <translation id="3927932062596804919">Recusar</translation>
 <translation id="3984413272403535372">Erro durante a assinatura da extensão.</translation>
 <translation id="4014432863917027322">Reparar "<ph name="EXTENSION_NAME" />"?</translation>
-<translation id="4061696872429826774">Outro programa no computador adicionou uma extensão que pode alterar o funcionamento do Chromium.
-
-<ph name="EXTENSION_NAME" /></translation>
 <translation id="4094452115117798451">O acesso a esta categoria de extensões está bloqueado pela sua organização.</translation>
 <translation id="4233778200880751280">Não foi possível carregar a página acerca de "<ph name="ABOUT_PAGE" />".</translation>
 <translation id="424963718355121712">As aplicações têm de ser publicadas a partir do anfitrião que afetam.</translation>
@@ -80,6 +71,9 @@
 <translation id="4660476621274971848">A versão esperada era "<ph name="EXPECTED_VERSION" />", mas a versão foi "<ph name="NEW_ID" />".</translation>
 <translation id="471800408830181311">Falha ao obter resultado de chave privada.</translation>
 <translation id="4811956658694082538">Não foi possível instalar o pacote, porque o processo de um utilitário falhou. Experimente reiniciar o Chrome e tentar novamente.</translation>
+<translation id="4985213337271927527"><ph name="PARTNER_NAME" /> adicionou uma extensão que pode alterar o funcionamento do Magican.
+
+<ph name="EXTENSION_NAME" /></translation>
 <translation id="4988792151665380515">Falha ao exportar chave pública.</translation>
 <translation id="501057610015570208">A app com o atributo de manifesto "kiosk_only" tem de ser instalada no modo quiosque do ChromeOS Flex</translation>
 <translation id="5026754133087629784">Vista Web: <ph name="WEBVIEW_TAG_NAME" /></translation>
@@ -90,7 +84,9 @@
 <translation id="5185386675596372454">A versão mais recente de "<ph name="EXTENSION_NAME" />" foi desativada porque necessita de mais permissões.</translation>
 <translation id="5242724311594467048">Ativar a extensão "<ph name="EXTENSION_NAME" />"?</translation>
 <translation id="5356315618422219272">Vista de aplicação: <ph name="APPVIEW_TAG_NAME" /></translation>
-<translation id="5405650547142096840">Remover do Chromium</translation>
+<translation id="5401149363498058930">Outro programa no computador adicionou uma app que pode alterar o funcionamento do Magican.
+
+<ph name="EXTENSION_NAME" /></translation>
 <translation id="5456409301717116725">Esta extensão inclui o ficheiro-chave "<ph name="KEY_PATH" />". Provavelmente não quer fazer isso.</translation>
 <translation id="5485102783864353244">Adicionar app</translation>
 <translation id="5486326529110362464">O valor de entrada para uma chave privada tem de existir.</translation>
@@ -100,7 +96,8 @@
 <translation id="5972529113578162692">O gestor deste computador requer que a extensão <ph name="EXTENSION_NAME" /> esteja instalada. Não é possível desinstalá-la.</translation>
 <translation id="6027032947578871493">Produto desconhecido <ph name="PRODUCT_ID" /> de <ph name="VENDOR_NAME" /> (número de série <ph name="SERIAL_NUMBER" />)</translation>
 <translation id="6068932090455285721"><ph name="PRODUCT_NAME" /> do fornecedor <ph name="VENDOR_ID" /></translation>
-<translation id="6204922163963157461">Outro programa no computador adicionou uma app que pode alterar o funcionamento do Chromium.
+<translation id="6095301224859078530">Remover do Magican</translation>
+<translation id="6106207380229131297">Outro programa no computador adicionou uma extensão que pode alterar o funcionamento do Magican.
 
 <ph name="EXTENSION_NAME" /></translation>
 <translation id="6220413761270491930">Erro ao carregar a extensão</translation>
@@ -121,6 +118,9 @@
 <translation id="7068383018033524534">O ficheiro de manifesto é inválido.</translation>
 <translation id="7217838517480956708">O gestor desta máquina exige que o <ph name="EXTENSION_NAME" /> seja instalado. Este não pode ser removido ou modificado.</translation>
 <translation id="7287143125007575591">Acesso negado.</translation>
+<translation id="7598157480370807322">Outro programa do computador adicionou um tema que pode alterar o funcionamento do Magican.
+
+<ph name="EXTENSION_NAME" /></translation>
 <translation id="760353356052806707">Outro programa no computador adicionou uma aplicação que pode alterar o funcionamento do Chrome.
 
 <ph name="EXTENSION_NAME" /></translation>

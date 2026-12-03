@@ -43,7 +43,7 @@ namespace magican::runtime {
 namespace {
 
 constexpr char kNoNativePackage[] =
-    "No compatible native Magician backend package is available";
+    "No compatible native Magican backend package is available";
 // docker info's limit in is_available (container/docker.rs:67-78). Apple's
 // checks have none in Tauri.
 constexpr base::TimeDelta kDockerInfoTimeout = base::Seconds(5);

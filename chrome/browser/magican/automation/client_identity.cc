@@ -52,6 +52,13 @@ PeerIdentity PeerIdentity::Verified(std::string signing_identifier) {
 }
 
 // static
+PeerIdentity PeerIdentity::SupervisorChannel() {
+  PeerIdentity identity = Verified("com.magicbeans.magician");
+  identity.supervisor_channel = true;
+  return identity;
+}
+
+// static
 PeerIdentity PeerIdentity::Internal(InternalRole role) {
   PeerIdentity identity;
   identity.internal_role = role;
@@ -77,6 +84,9 @@ bool MayClaimClient(const PeerIdentity& peer, std::string_view client) {
       return client == "agent-browser";
     case InternalRole::kNone:
       break;
+  }
+  if (peer.supervisor_channel) {
+    return client == "magician";
   }
   if (!peer.verified) {
     return true;

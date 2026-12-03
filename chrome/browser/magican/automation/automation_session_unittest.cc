@@ -333,6 +333,70 @@ class FakeHost : public AutomationHost {
     return CloseTab(tab);
   }
 
+  // Contract v1.3: tab-less lanes.
+  bool TablessAvailable() const override { return tabless_available; }
+  TablessGrant GrantTablessLane(const std::string& lane) override {
+    if (tabless_no_capacity && !tabless_lanes.contains(lane)) {
+      return TablessGrant::kNoCapacity;
+    }
+    tabless_lanes.insert(lane);
+    return TablessGrant::kOk;
+  }
+  bool IsTablessLane(const std::string& lane) const override {
+    return tabless_lanes.contains(lane);
+  }
+  void EndTablessLane(const std::string& lane) override {
+    tabless_lanes.erase(lane);
+    ended_tabless_lanes.push_back(lane);
+  }
+  base::expected<TabTarget, TablessCreateError> CreateTablessTarget(
+      const std::string& lane,
+      const std::string& url,
+      gfx::Size size) override {
+    if (tabless_target_cap_reached) {
+      return base::unexpected(TablessCreateError::kCapacity);
+    }
+    tabless_sizes.push_back(size);
+    created_lanes.push_back(lane);
+    created_urls.push_back(url);
+    return AddTab(next_tabless_--, url);
+  }
+  base::expected<TabTarget, std::string> PromoteTarget(
+      const std::string& lane,
+      std::string_view target_id,
+      bool focus) override {
+    promotions.emplace_back(lane, std::string(target_id));
+    promote_focus.push_back(focus);
+    if (!promote_result) {
+      return base::unexpected(std::string("not a tab-less target"));
+    }
+    return *promote_result;
+  }
+  bool InLanePartition(TabKey tab) const override {
+    return lane_partition_tabs.contains(tab);
+  }
+  base::ListValue ListTablessTargets() override {
+    base::ListValue lanes;
+    for (const std::string& lane : tabless_lanes) {
+      base::DictValue entry;
+      entry.Set("lane", lane);
+      entry.Set("targets", base::ListValue());
+      lanes.Append(std::move(entry));
+    }
+    return lanes;
+  }
+
+  bool tabless_available = false;
+  bool tabless_no_capacity = false;
+  bool tabless_target_cap_reached = false;
+  std::set<std::string> tabless_lanes;
+  std::vector<std::string> ended_tabless_lanes;
+  std::set<TabKey> lane_partition_tabs;
+  std::vector<gfx::Size> tabless_sizes;
+  std::vector<std::pair<std::string, std::string>> promotions;
+  std::vector<bool> promote_focus;
+  std::optional<TabTarget> promote_result;
+
   TabTarget AddTab(TabKey tab, const std::string& url) {
     TabTarget target;
     target.tab = tab;
@@ -386,6 +450,7 @@ class FakeHost : public AutomationHost {
   ClosedTabLog closed_tab_log_;
   std::map<TabKey, TabTarget> tabs_;
   TabKey next_tab_ = 100;
+  TabKey next_tabless_ = -1;
 };
 
 class MagicanAutomationSessionTest : public testing::Test {
@@ -883,6 +948,100 @@ TEST_F(MagicanAutomationSessionTest, VerifiedPeerMayClaimOnlyItsClients) {
   EXPECT_FALSE(closed_);
 }
 
+// X3 r1 C1, Opus r1 A: where the supervisor passed its control channel (the
+// Linux headless browser), the control role is reachable only over it. A
+// public lane-less magician hello may only become a lane observer.
+TEST_F(MagicanAutomationSessionTest, ControlRoleOnlyOverTheSupervisorChannel) {
+  host_.registry().SetControlOnlyOverSupervisorChannel();
+  CreateSession(PeerIdentity::Verified("com.magicbeans.magician"));
+  closed_ = false;
+  Hello("magician", "null");
+  EXPECT_TRUE(host_.control_sessions.empty());
+  for (const char* call :
+       {R"({"id":1,"method":"Magican.grantLane","params":{"lane":"t-1"}})",
+        R"({"id":1,"method":"Magican.listTabs"})",
+        R"({"id":1,"method":"Target.getTargets"})"}) {
+    EXPECT_EQ(kErrorMethodNotAllowed, ErrorCode(Call(call))) << call;
+  }
+  EXPECT_FALSE(host_.registry().IsGranted("t-1"));
+  received_.clear();
+  session_->SendControlEvent("Magican.saveSelectionToNotes", base::DictValue());
+  EXPECT_TRUE(received_.empty());
+
+  CreateSession(PeerIdentity::SupervisorChannel());
+  closed_ = false;
+  Hello("magician", "null");
+  EXPECT_FALSE(closed_);
+  EXPECT_EQ(1u, host_.control_sessions.size());
+  base::DictValue reply = Call(
+      R"({"id":1,"method":"Magican.grantLane","params":{"lane":"thread-1"}})");
+  EXPECT_TRUE(reply.FindStringByDottedPath("result.token")) << reply;
+}
+
+// The observer Magician opens on browser.sock still works: it needs the
+// lane's token, which only the channel mints.
+TEST_F(MagicanAutomationSessionTest, PublicObserverNeedsTheLaneToken) {
+  host_.registry().SetControlOnlyOverSupervisorChannel();
+  const std::string token = host_.registry().GrantLane("thread-1");
+  CreateSession(PeerIdentity::Verified("com.magicbeans.magician"));
+  closed_ = false;
+  Hello("magician", "null");
+  EXPECT_EQ(kErrorHelloRequired,
+            ErrorCode(Call(R"({"id":1,"method":"Magican.observeLane",)"
+                           R"("params":{"lane":"thread-1","token":"x"}})")));
+  EXPECT_TRUE(closed_);
+
+  CreateSession(PeerIdentity::Verified("com.magicbeans.magician"));
+  closed_ = false;
+  Hello("magician", "null");
+  EXPECT_TRUE(Call(base::StrCat(
+                       {R"({"id":1,"method":"Magican.observeLane","params":)",
+                        R"({"lane":"thread-1","token":")", token, R"("}})"}))
+                  .FindDict("result"));
+  EXPECT_FALSE(closed_);
+  EXPECT_TRUE(host_.control_sessions.empty());
+}
+
+// The supervisor channel speaks only as the lane-less control client.
+TEST_F(MagicanAutomationSessionTest, SupervisorChannelIsControlOnly) {
+  for (const char* params :
+       {R"({"protocol":0,"client":"agent-browser","lane":"thread-1"})",
+        R"({"protocol":0,"client":"magicvault","lane":null})",
+        R"({"protocol":0,"client":"magician","lane":"thread-1"})"}) {
+    CreateSession(PeerIdentity::SupervisorChannel());
+    closed_ = false;
+    base::DictValue reply = Call(base::StrCat(
+        {R"({"id":0,"method":"Magican.hello","params":)", params, "}"}));
+    EXPECT_EQ(kErrorHelloRequired, ErrorCode(reply)) << params;
+    EXPECT_TRUE(closed_) << params;
+  }
+}
+
+// Token-bound hellos stay on the public socket: lanes keep their own
+// tokens, and the browser's private Edge control endpoint is unaffected.
+TEST_F(MagicanAutomationSessionTest, SupervisorChannelLeavesOtherHellosAlone) {
+  host_.registry().SetControlOnlyOverSupervisorChannel();
+  CreateSession(PeerIdentity::Verified("ai.magicbeans.magican.agent-browser"));
+  closed_ = false;
+  Hello("agent-browser", R"("thread-1")");
+  EXPECT_FALSE(closed_);
+
+  // MagicVault speaks only with a fill token for a lane (P5-5 retired the
+  // lane-less hello).
+  const std::string fill_token = host_.registry().GrantFill(
+      "thread-1", std::nullopt, base::TimeTicks::Now());
+  ASSERT_FALSE(fill_token.empty());
+  CreateSession(PeerIdentity::Verified("com.magicbeans.magician"));
+  closed_ = false;
+  HelloToken("magicvault", "thread-1", fill_token);
+  EXPECT_FALSE(closed_);
+
+  CreateSession(PeerIdentity::Internal(InternalRole::kEdgeControl));
+  closed_ = false;
+  Hello("magician", "null");
+  EXPECT_FALSE(closed_);
+}
+
 TEST_F(MagicanAutomationSessionTest, MagicianDaemonMayAlsoSpeakForMagicVault) {
   // The signature admits the client; the hello is then refused because
   // unscoped access is retired (P5-5), not for the signature.
@@ -1327,6 +1486,214 @@ TEST_F(MagicanAutomationSessionTest, GrantLaneCarriesThePresentation) {
                    R"("params":{"lane":"thread-1"}})")
                   .FindDict("result"));
   EXPECT_FALSE(host_.presentations.contains("thread-1"));
+}
+
+// Contract v1.3: the control hello advertises tab-less lanes only to a
+// verified Magician peer of a browser that serves them.
+TEST_F(MagicanAutomationSessionTest, ControlHelloAdvertisesTabless) {
+  host_.tabless_available = true;
+  CreateSession(PeerIdentity::Verified("com.magicbeans.magician"));
+  base::DictValue reply =
+      Call(R"({"id":0,"method":"Magican.hello","params":{"protocol":0,)"
+           R"("client":"magician","lane":null}})");
+  const base::DictValue* tabless = reply.FindDictByDottedPath("result.tabless");
+  ASSERT_TRUE(tabless) << reply;
+  EXPECT_EQ(1, tabless->FindInt("version"));
+  EXPECT_EQ(4, tabless->FindInt("maxLanes"));
+  EXPECT_EQ(8, tabless->FindInt("maxTargetsPerLane"));
+
+  // The developer escape confers nothing.
+  CreateSession();
+  reply = Call(R"({"id":0,"method":"Magican.hello","params":{"protocol":0,)"
+               R"("client":"magician","lane":null}})");
+  EXPECT_FALSE(reply.FindDictByDottedPath("result.tabless")) << reply;
+}
+
+// Compose (P5-headless with contract v1.3): under the supervisor's channel
+// the channel is the control connection and learns the capability; a public
+// lane-less magician hello is only an observer and does not.
+TEST_F(MagicanAutomationSessionTest,
+       TablessCapabilityOnlyOnTheSupervisorChannel) {
+  host_.tabless_available = true;
+  host_.registry().SetControlOnlyOverSupervisorChannel();
+  CreateSession(PeerIdentity::Verified("com.magicbeans.magician"));
+  base::DictValue reply =
+      Call(R"({"id":0,"method":"Magican.hello","params":{"protocol":0,)"
+           R"("client":"magician","lane":null}})");
+  ASSERT_TRUE(reply.FindDict("result")) << reply;
+  EXPECT_FALSE(reply.FindDictByDottedPath("result.tabless")) << reply;
+
+  CreateSession(PeerIdentity::SupervisorChannel());
+  reply = Call(R"({"id":0,"method":"Magican.hello","params":{"protocol":0,)"
+               R"("client":"magician","lane":null}})");
+  EXPECT_TRUE(reply.FindDictByDottedPath("result.tabless")) << reply;
+}
+
+TEST_F(MagicanAutomationSessionTest, ControlHelloOmitsTablessWhenUnserved) {
+  CreateSession(PeerIdentity::Verified("com.magicbeans.magician"));
+  base::DictValue reply =
+      Call(R"({"id":0,"method":"Magican.hello","params":{"protocol":0,)"
+           R"("client":"magician","lane":null}})");
+  EXPECT_FALSE(reply.FindDictByDottedPath("result.tabless")) << reply;
+}
+
+TEST_F(MagicanAutomationSessionTest, TablessGrantNeedsAVerifiedPeer) {
+  host_.tabless_available = true;
+  Hello("magician", "null");
+  EXPECT_EQ(-32602, ErrorCode(Call(R"({"id":1,"method":"Magican.grantLane",)"
+                                   R"("params":{"lane":"t1",)"
+                                   R"("surface":"tabless"}})")));
+  // Refused before the mint: the lane holds no grant.
+  EXPECT_FALSE(host_.registry().IsGranted("t1"));
+  EXPECT_FALSE(host_.IsTablessLane("t1"));
+}
+
+TEST_F(MagicanAutomationSessionTest, TablessGrantReservesThenMints) {
+  host_.tabless_available = true;
+  CreateSession(PeerIdentity::Verified("com.magicbeans.magician"));
+  Hello("magician", "null");
+  ASSERT_TRUE(Call(R"({"id":1,"method":"Magican.grantLane","params":)"
+                   R"({"lane":"t1","surface":"tabless"}})")
+                  .FindDict("result"));
+  EXPECT_TRUE(host_.IsTablessLane("t1"));
+  EXPECT_TRUE(host_.registry().IsGranted("t1"));
+  // The visible surface stays at its default for a later promotion.
+  EXPECT_FALSE(host_.presentations["t1"].surface.has_value());
+
+  // A repeat grant without a surface keeps the tab-less run.
+  ASSERT_TRUE(Call(R"({"id":2,"method":"Magican.grantLane","params":)"
+                   R"({"lane":"t1","label":"Read"}})")
+                  .FindDict("result"));
+  // A visible surface cannot replace it during the run.
+  EXPECT_EQ(-32602, ErrorCode(Call(R"({"id":3,"method":"Magican.grantLane",)"
+                                   R"("params":{"lane":"t1",)"
+                                   R"("surface":"own_window"}})")));
+}
+
+// A visible grant after the tab-less run ended starts a visible run.
+TEST_F(MagicanAutomationSessionTest, VisibleGrantAfterATablessRunEndsIt) {
+  host_.tabless_available = true;
+  CreateSession(PeerIdentity::Verified("com.magicbeans.magician"));
+  Hello("magician", "null");
+  ASSERT_TRUE(Call(R"({"id":1,"method":"Magican.grantLane","params":)"
+                   R"({"lane":"t1","surface":"tabless"}})")
+                  .FindDict("result"));
+  ASSERT_TRUE(Call(R"({"id":2,"method":"Magican.closeLane",)"
+                   R"("params":{"lane":"t1"}})")
+                  .FindDict("result"));
+  ASSERT_TRUE(Call(R"({"id":3,"method":"Magican.grantLane","params":)"
+                   R"({"lane":"t1","surface":"in_window"}})")
+                  .FindDict("result"));
+  EXPECT_EQ(std::vector<std::string>({"t1"}), host_.ended_tabless_lanes);
+  EXPECT_FALSE(host_.IsTablessLane("t1"));
+  EXPECT_EQ(SurfaceKind::kInWindow, host_.presentations["t1"].surface);
+}
+
+TEST_F(MagicanAutomationSessionTest, TablessGrantAtCapacityIs32009) {
+  host_.tabless_available = true;
+  host_.tabless_no_capacity = true;
+  CreateSession(PeerIdentity::Verified("com.magicbeans.magician"));
+  Hello("magician", "null");
+  base::DictValue reply = Call(R"({"id":1,"method":"Magican.grantLane",)"
+                               R"("params":{"lane":"t1",)"
+                               R"("surface":"tabless"}})");
+  EXPECT_EQ(-32009, ErrorCode(reply));
+  EXPECT_FALSE(host_.registry().IsGranted("t1"));
+}
+
+TEST_F(MagicanAutomationSessionTest, TablessGrantRefusedForALaneWithTabs) {
+  host_.tabless_available = true;
+  host_.registry().GrantLane("t1");
+  host_.registry().Own("t1", 7);
+  CreateSession(PeerIdentity::Verified("com.magicbeans.magician"));
+  Hello("magician", "null");
+  EXPECT_EQ(-32602, ErrorCode(Call(R"({"id":1,"method":"Magican.grantLane",)"
+                                   R"("params":{"lane":"t1",)"
+                                   R"("surface":"tabless"}})")));
+  EXPECT_FALSE(host_.IsTablessLane("t1"));
+}
+
+TEST_F(MagicanAutomationSessionTest, TablessLaneCreatesOffscreenTargets) {
+  host_.tabless_lanes.insert("t1");
+  Hello("agent-browser", R"("t1")");
+  base::DictValue reply =
+      Call(R"({"id":1,"method":"Target.createTarget","params":)"
+           R"({"url":"https://example.com/","width":100,"height":5000}})");
+  ASSERT_TRUE(reply.FindDict("result")) << reply;
+  EXPECT_EQ("T-1", *reply.FindStringByDottedPath("result.targetId"));
+  ASSERT_EQ(1u, host_.tabless_sizes.size());
+  EXPECT_EQ(gfx::Size(320, 2160), host_.tabless_sizes[0]);
+  EXPECT_TRUE(host_.registry().IsOwned("t1", -1));
+
+  host_.tabless_target_cap_reached = true;
+  EXPECT_EQ(-32009,
+            ErrorCode(Call(R"({"id":2,"method":"Target.createTarget",)"
+                           R"("params":{"url":"https://example.com/"}})")));
+}
+
+TEST_F(MagicanAutomationSessionTest, TablessLaneCannotBindATab) {
+  host_.tabless_lanes.insert("t1");
+  host_.registry().GrantLane("t1");
+  CreateSession(PeerIdentity::Verified("com.magicbeans.magician"));
+  Hello("magician", "null");
+  EXPECT_EQ(-32602, ErrorCode(Call(R"({"id":1,"method":"Magican.bindTab",)"
+                                   R"("params":{"lane":"t1","tabId":3}})")));
+}
+
+TEST_F(MagicanAutomationSessionTest, PromoteTargetIsVerifiedControlOnly) {
+  host_.tabless_available = true;
+  TabTarget promoted;
+  promoted.tab = 42;
+  promoted.target_id = "T-1";
+  host_.promote_result = promoted;
+
+  // An agent never promotes.
+  host_.tabless_lanes.insert("t1");
+  Hello("agent-browser", R"("t1")");
+  EXPECT_EQ(-32601, ErrorCode(Call(R"({"id":1,"method":"Magican.promoteTarget",)"
+                                   R"("params":{"lane":"t1",)"
+                                   R"("targetId":"T-1"}})")));
+  // Nor does the developer escape.
+  CreateSession();
+  Hello("magician", "null");
+  EXPECT_EQ(-32601, ErrorCode(Call(R"({"id":2,"method":"Magican.promoteTarget",)"
+                                   R"("params":{"lane":"t1",)"
+                                   R"("targetId":"T-1"}})")));
+  EXPECT_TRUE(host_.promotions.empty());
+
+  CreateSession(PeerIdentity::Verified("com.magicbeans.magician"));
+  Hello("magician", "null");
+  EXPECT_EQ(-32602, ErrorCode(Call(R"({"id":3,"method":"Magican.promoteTarget",)"
+                                   R"("params":{"lane":"t1",)"
+                                   R"("targetId":"T-1","focus":"yes"}})")));
+  base::DictValue reply =
+      Call(R"({"id":4,"method":"Magican.promoteTarget","params":)"
+           R"({"lane":"t1","targetId":"T-1","focus":true}})");
+  EXPECT_EQ("T-1", *reply.FindStringByDottedPath("result.targetId")) << reply;
+  ASSERT_EQ(1u, host_.promotions.size());
+  EXPECT_TRUE(host_.promote_focus[0]);
+
+  host_.promote_result.reset();
+  reply = Call(R"({"id":5,"method":"Magican.promoteTarget","params":)"
+               R"({"lane":"t1","targetId":"T-9"}})");
+  EXPECT_EQ(-32602, ErrorCode(reply));
+  // The refusal is the host's fixed text, never the params.
+  EXPECT_EQ(std::string::npos, raw_received_.back().find("T-9"));
+}
+
+TEST_F(MagicanAutomationSessionTest, ListTablessTargetsIsVerifiedControlOnly) {
+  host_.tabless_lanes.insert("t1");
+  Hello("magician", "null");
+  EXPECT_EQ(-32601,
+            ErrorCode(Call(R"({"id":1,"method":"Magican.listTablessTargets",)"
+                           R"("params":{}})")));
+  CreateSession(PeerIdentity::Verified("com.magicbeans.magician"));
+  Hello("magician", "null");
+  base::DictValue reply =
+      Call(R"({"id":2,"method":"Magican.listTablessTargets","params":{}})");
+  const base::ListValue* lanes = reply.FindListByDottedPath("result.lanes");
+  ASSERT_TRUE(lanes) << reply;
+  EXPECT_EQ(1u, lanes->size());
 }
 
 // Contract v1 §4.5.
@@ -2105,6 +2472,42 @@ TEST_F(MagicanAutomationSessionTest, RepeatedIdsDoNotUnfilterCookieReads) {
     EXPECT_EQ(7, received_[i].FindInt("id"));
     EXPECT_TRUE(received_[i].FindListByDottedPath("result.cookies")->empty());
   }
+}
+
+// Contract v1.3 (review C1, X1 C-1): content's Storage cookie methods
+// resolve the profile's default jar. On a lane-partition target they are
+// refused and never reach the target; on a tab they pass as before.
+TEST_F(MagicanAutomationSessionTest, StorageCookieMethodsRefusedInLaneJar) {
+  host_.AddTab(1, "https://www.example.com/");
+  host_.registry().Own("thread-1", 1);
+  host_.registry().AddSite(1, "example.com");
+  host_.lane_partition_tabs.insert(1);
+  Hello("agent-browser", R"("thread-1")");
+  const std::string session_id = AttachTo("T1");
+  ChannelRecord& record = *host_.channels[0];
+  record.sent.clear();
+
+  for (const char* method : {"Storage.getCookies", "Storage.setCookies"}) {
+    base::DictValue reply =
+        Call(base::StrCat({R"({"id":9,"sessionId":")", session_id,
+                           R"(","method":")", method,
+                           R"(","params":{"cookies":[]}})"}));
+    EXPECT_EQ(-32601, ErrorCode(reply)) << method;
+  }
+  EXPECT_TRUE(record.sent.empty());
+  // The Network twins act on the target's own jar and still pass.
+  Send(R"({"id":10,"sessionId":")" + session_id +
+       R"(","method":"Network.getAllCookies"})");
+  ASSERT_EQ(1u, record.sent.size());
+  EXPECT_EQ("Network.getAllCookies", *record.sent[0].FindString("method"));
+
+  // A tab in the user's jar keeps the Storage methods (B2 still applies).
+  host_.lane_partition_tabs.clear();
+  record.sent.clear();
+  Send(R"({"id":11,"sessionId":")" + session_id +
+       R"(","method":"Storage.getCookies"})");
+  ASSERT_EQ(1u, record.sent.size());
+  EXPECT_EQ("Storage.getCookies", *record.sent[0].FindString("method"));
 }
 
 TEST_F(MagicanAutomationSessionTest, CookieWritesOutsideTheLaneAreRefused) {

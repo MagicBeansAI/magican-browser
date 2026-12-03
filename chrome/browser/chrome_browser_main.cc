@@ -242,6 +242,7 @@
 
 #if BUILDFLAG(IS_MAC) || BUILDFLAG(IS_LINUX)
 #include "chrome/browser/magican/automation/automation_service.h"
+#include "chrome/browser/magican/automation/default_socket_policy.h"
 #endif
 
 #if BUILDFLAG(IS_MAC)
@@ -1752,23 +1753,34 @@ void ChromeBrowserMainParts::PostBrowserStart() {
   browser_process_->browser_policy_connector()->OnBrowserStarted();
 
 #if BUILDFLAG(IS_MAC) || BUILDFLAG(IS_LINUX)
-  // Magican: the restricted automation client, only with
-  // --magican-native-automation.
+  // Magican: the restricted automation client, unless the
+  // MagicanNativeAutomation kill switch is off.
   magican::automation::MaybeStartFromCommandLine();
 #endif
 
 #if BUILDFLAG(IS_MAC)
   // Settings document socket. Not the automation client: browser.sock stays
-  // behind --magican-native-automation, and Tauri dials this one on every run.
-  magican::settings::MaybeStartSettingsBridge();
-  magican::credential::MaybeStartCredentialBridge();
+  // behind the MagicanNativeAutomation feature, and Tauri dials this one on
+  // every run. These per-user sockets have no explicit-path switch, so a test
+  // binary, scratch profile, or third-party-driven or headless launch binds
+  // none of them: the first binder wins, and Tauri and Magician would reach
+  // that instance instead of the user's browser (default_socket_policy.h).
+  const bool skip_default_sockets =
+      magican::automation::ShouldSkipDefaultSockets();
+  if (!skip_default_sockets) {
+    magican::settings::MaybeStartSettingsBridge();
+    magican::credential::MaybeStartCredentialBridge();
+  }
   {
-    const bool test_browser =
-        base::CommandLine::ForCurrentProcess()->HasSwitch(switches::kTestType);
+    const base::CommandLine& command_line =
+        *base::CommandLine::ForCurrentProcess();
+    const bool test_browser = command_line.HasSwitch(switches::kTestType);
     // The services that read their owner marker only when they start.
     base::OnceClosure start_owned_services = base::BindOnce(
-        [](bool test_browser) {
-          magican::host::MaybeStartHostGateway();
+        [](bool skip_default_sockets, bool test_browser) {
+          if (!skip_default_sockets) {
+            magican::host::MaybeStartHostGateway();
+          }
           // The managed container's host relay. It stays idle unless the
           // runtime-lifecycle owner marker names the browser and this
           // process holds the per-user relay lock. A test browser
@@ -1777,17 +1789,24 @@ void ChromeBrowserMainParts::PostBrowserStart() {
             magican::runtime::MaybeStartHostRelay();
           }
         },
-        test_browser);
+        skip_default_sockets, test_browser);
     // One Magican.app: retiring the Tauri Desktop (behind
     // kMagicanRetireDesktop, off until the cutover) may first write those
-    // owner markers, so the services start after its first pass. With the
-    // feature off they start at once. A test browser never retires Desktop.
-    if (test_browser) {
-      std::move(start_owned_services).Run();
-    } else {
+    // owner markers, so the services start after its first pass. It never
+    // runs where the default sockets are skipped (a test binary, a scratch
+    // or second profile, a third-party-driven or headless launch), nor for a
+    // supervised headless server (--magican-control-fd): those launches are
+    // not the user's browser, and must not quit, move or hand over anything
+    // of Desktop's.
+    const bool may_retire_desktop =
+        !skip_default_sockets && !test_browser &&
+        !command_line.HasSwitch(magican::automation::kControlFdSwitch);
+    if (may_retire_desktop) {
       magican::desktop_retire::MaybeStart(
           std::move(start_owned_services),
           base::BindRepeating(&chrome::AttemptRestart));
+    } else {
+      std::move(start_owned_services).Run();
     }
   }
   if (auto* profiles = browser_process_->profile_manager()) {

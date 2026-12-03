@@ -17,16 +17,19 @@
 #include "base/strings/escape.h"
 #include "base/strings/strcat.h"
 #include "base/strings/string_util.h"
+#include "base/strings/stringprintf.h"
 #include "base/synchronization/lock.h"
 #include "base/task/sequenced_task_runner.h"
 #include "base/time/time.h"
 #include "base/values.h"
+#include "chrome/browser/magican/theme/magican_frame_palette.h"
 #include "chrome/browser/profiles/profile.h"
 #include "chrome/browser/ui/navigator/browser_navigator.h"
 #include "chrome/browser/ui/navigator/browser_navigator_params.h"
 #include "chrome/common/chrome_switches.h"
 #include "chrome/common/magican_features.h"
 #include "chrome/common/magican_ui_origin.h"
+#include "components/prefs/pref_service.h"
 #include "content/public/browser/navigation_controller.h"
 #include "content/public/browser/navigation_handle.h"
 #include "content/public/browser/navigation_throttle.h"
@@ -99,16 +102,16 @@ constexpr std::string_view kHtml = R"HTML(
 <script src="offline.js" defer></script>
 <main class="shell">
   <section class="card" aria-live="polite">
-    <p class="eyebrow">Magician offline</p>
-    <h1>Magician isn&rsquo;t running</h1>
+    <p class="eyebrow">Magican offline</p>
+    <h1>Magican isn&rsquo;t running</h1>
     <p class="copy">
-      Normal web browsing still works. Start Magician to reconnect your Feed,
+      Normal web browsing still works. Start Magican to reconnect your Feed,
       Loom, and Thread.
     </p>
     <p id="target" class="target" hidden></p>
     <p id="status" class="status" role="status">Waiting to check connection…</p>
     <div class="actions">
-      <button id="start" class="btn-primary" type="button">Start Magician</button>
+      <button id="start" class="btn-primary" type="button">Start Magican</button>
       <button id="retry" class="btn-outline" type="button">Retry</button>
       <button id="settings" class="btn-outline" type="button">Settings…</button>
     </div>
@@ -255,8 +258,8 @@ if (target) {
 }
 window.offlineStatus = (state) => {
   byId('status').textContent = state.message ||
-      (state.ready ? 'Magician is running. Reconnecting…' :
-       state.starting ? 'Starting Magician…' : 'Magician is stopped.');
+      (state.ready ? 'Magican is running. Reconnecting…' :
+       state.starting ? 'Starting Magican…' : 'Magican is stopped.');
   byId('start').disabled = Boolean(state.starting || !state.canStart);
   byId('retry').disabled = Boolean(state.starting);
 };
@@ -416,7 +419,7 @@ class OfflineMessageHandler final : public content::WebUIMessageHandler {
                              ? args[0].GetString()
                              : CurrentTargetFromUrl();
     ProbeHealth(/*navigate_if_ready=*/false, std::move(target),
-                "Magician is not responding on the local port.");
+                "Magican is not responding on the local port.");
   }
 
   void HandleStart(const base::ListValue& args) {
@@ -434,7 +437,7 @@ class OfflineMessageHandler final : public content::WebUIMessageHandler {
     StartMagicianCallback handler = GetStartMagicianHandler();
     if (!handler) {
       constexpr char kNoHandlerMessage[] =
-          "Start Magician runtime service from Settings or menu bar, "
+          "Start Magican runtime service from Settings or menu bar, "
           "then click Retry.";
       PushStatus(/*ready=*/false, /*starting=*/false, /*can_start=*/true,
                  kNoHandlerMessage);
@@ -444,7 +447,7 @@ class OfflineMessageHandler final : public content::WebUIMessageHandler {
     }
     starting_ = true;
     PushStatus(/*ready=*/false, /*starting=*/true, /*can_start=*/true,
-               "Starting Magician…");
+               "Starting Magican…");
     handler.Run(base::BindOnce(&OfflineMessageHandler::OnStartComplete,
                                weak_factory_.GetWeakPtr(), std::move(target)));
   }
@@ -518,8 +521,8 @@ class OfflineMessageHandler final : public content::WebUIMessageHandler {
       starting_ = false;
       PushStatus(/*ready=*/true, /*starting=*/false, /*can_start=*/true,
                  navigate_if_ready
-                     ? "Magician is running. Reconnecting…"
-                     : "Magician is running. Click Retry to reconnect.");
+                     ? "Magican is running. Reconnecting…"
+                     : "Magican is running. Click Retry to reconnect.");
       if (navigate_if_ready) {
         NavigateToTarget(target);
       }
@@ -535,13 +538,13 @@ class OfflineMessageHandler final : public content::WebUIMessageHandler {
     starting_ = false;
     if (!ok) {
       PushStatus(/*ready=*/false, /*starting=*/false, /*can_start=*/true,
-                 message.empty() ? "Could not start Magician." : message);
+                 message.empty() ? "Could not start Magican." : message);
       return;
     }
     PushStatus(/*ready=*/true, /*starting=*/false, /*can_start=*/true,
-               message.empty() ? "Magician started. Reconnecting…" : message);
+               message.empty() ? "Magican started. Reconnecting…" : message);
     ProbeHealth(/*navigate_if_ready=*/true, std::move(target),
-                "Magician is not responding on the local port.");
+                "Magican is not responding on the local port.");
   }
 
   void PushStatus(bool ready,
@@ -668,6 +671,64 @@ bool IsOfflineUiUrl(const GURL& url) {
          url.host() == kOfflineHost;
 }
 
+namespace {
+
+std::string Hex(SkColor color) {
+  return base::StringPrintf("#%02x%02x%02x", SkColorGetR(color),
+                            SkColorGetG(color), SkColorGetB(color));
+}
+
+// The CSS variables the page paints with, from one baked frame row. The mix
+// ratios give the card, soft fill and border steps the palette does not store.
+std::string ThemeOverrideCss(const theme::FramePalette& palette) {
+  const std::string frame = Hex(palette.frame);
+  const std::string surface = Hex(palette.surface);
+  const std::string text = Hex(palette.text);
+  const std::string accent = Hex(palette.accent);
+  // Pick the label colour for filled buttons by accent luminance.
+  const int luma = (SkColorGetR(palette.accent) * 299 +
+                    SkColorGetG(palette.accent) * 587 +
+                    SkColorGetB(palette.accent) * 114) / 1000;
+  const char* on_accent = luma > 150 ? "#1a1a1a" : "#ffffff";
+  return base::StringPrintf(
+      "\n:root {\n"
+      "  color-scheme: %s;\n"
+      "  --bg-base: %s;\n"
+      "  --bg-card: %s;\n"
+      "  --bg-soft: color-mix(in srgb, %s 90%%, %s);\n"
+      "  --border-soft: color-mix(in srgb, %s 88%%, %s);\n"
+      "  --border-default: color-mix(in srgb, %s 75%%, %s);\n"
+      "  --text-primary: %s;\n"
+      "  --text-secondary: color-mix(in srgb, %s 72%%, %s);\n"
+      "  --text-on-accent: %s;\n"
+      "  --accent-primary: %s;\n"
+      "  --accent-fill: %s;\n"
+      "  --accent-fill-hover: color-mix(in srgb, %s 85%%, %s);\n"
+      "}\n",
+      palette.mode == theme::FrameMode::kDark ? "dark" : "light",
+      frame.c_str(), surface.c_str(), surface.c_str(), text.c_str(),
+      surface.c_str(), text.c_str(), surface.c_str(), text.c_str(),
+      text.c_str(), text.c_str(), frame.c_str(), on_accent, accent.c_str(),
+      accent.c_str(), accent.c_str(), text.c_str());
+}
+
+}  // namespace
+
+std::string ThemedOfflineCss(std::string_view theme_id) {
+  const theme::FramePalette* palette =
+      theme_id.size() <= theme::kMaxThemeIdLength
+          ? theme::FindFramePalette(theme_id)
+          : nullptr;
+  if (!palette) {
+    palette = theme::FindFramePalette(theme::kDefaultThemeId);
+  }
+  std::string css(kCss);
+  if (palette) {
+    css += ThemeOverrideCss(*palette);
+  }
+  return css;
+}
+
 std::string_view ResourceForRequestPath(std::string_view request_path) {
   std::string_view path =
       request_path.substr(0, request_path.find_first_of("?#"));
@@ -726,11 +787,23 @@ OfflineUI::OfflineUI(content::WebUI* web_ui)
       base::BindRepeating([](const std::string& path) {
         return !ResourceForRequestPath(path).empty();
       }),
-      base::BindRepeating([](const std::string& path,
-                             content::WebUIDataSource::GotDataCallback reply) {
-        std::move(reply).Run(base::MakeRefCounted<base::RefCountedString>(
-            std::string(ResourceForRequestPath(path))));
-      }));
+      base::BindRepeating(
+          [](base::WeakPtr<Profile> weak_profile, const std::string& path,
+             content::WebUIDataSource::GotDataCallback reply) {
+            std::string body(ResourceForRequestPath(path));
+            // The stylesheet follows the stored Magican theme, not the OS
+            // appearance. Read on every request so a theme change shows on
+            // the next load.
+            if (body == kCss) {
+              body = ThemedOfflineCss(
+                  weak_profile ? weak_profile->GetPrefs()->GetString(
+                                     theme::kThemeIdPref)
+                               : std::string());
+            }
+            std::move(reply).Run(
+                base::MakeRefCounted<base::RefCountedString>(std::move(body)));
+          },
+          profile->GetWeakPtr()));
   using Directive = network::mojom::CSPDirectiveName;
   source->OverrideContentSecurityPolicy(Directive::ScriptSrc,
                                         "script-src 'self';");

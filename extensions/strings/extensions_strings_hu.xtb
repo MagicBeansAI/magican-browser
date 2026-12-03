@@ -8,9 +8,6 @@
 <translation id="1076698951459398590">Téma engedélyezése</translation>
 <translation id="1135328998467923690">A következő csomag érvénytelen: "<ph name="ERROR_CODE" />".</translation>
 <translation id="1140871961407805696">Hátlapi</translation>
-<translation id="1171831736360285680">A(z) <ph name="PARTNER_NAME" /> olyan bővítményt adott hozzá, amely módosíthatja a Chromium működését.
-
-<ph name="EXTENSION_NAME" />.</translation>
 <translation id="1196338895211115272">A privát kulcs exportálása sikertelen.</translation>
 <translation id="132960226125594336">A(z) <ph name="RELATIVE_PATH" /> fájlt nem sikerült betölteni a tartalomszkripthez, mert túllépné a szkript maximális méretét vagy a bővítmény maximális tartalomszkript-méretét.</translation>
 <translation id="1445572445564823378">Ez a bővítmény lassítja a <ph name="PRODUCT_NAME" /> működését. Kapcsolja ki a <ph name="PRODUCT_NAME" /> teljesítményének visszaállításához.</translation>
@@ -51,9 +48,6 @@
 <translation id="3144135466825225871">Nem sikerült lecserélni a crx-fájlt. Ellenőrizze, hogy nincs-e használatban a fájl.</translation>
 <translation id="3163201441334626963">Ismeretlen termék (<ph name="PRODUCT_ID" />) a következő forgalmazótól: <ph name="VENDOR_ID" /></translation>
 <translation id="3174723475300476613">A szervezete letiltotta az ezen bővítményhez való hozzáférést.</translation>
-<translation id="3183357154200327217">A számítógépen lévő egyik program olyan témát adott hozzá, amely módosíthatja a Chromium működését.
-
-<ph name="EXTENSION_NAME" /></translation>
 <translation id="3242289508736283383">A „kiosk_only” manifestattribútummal rendelkező alkalmazást kioszk módban kell telepíteni a ChromeOS rendszeren</translation>
 <translation id="3364986687961713424">A rendszergazdától: <ph name="ADMIN_MESSAGE" /></translation>
 <translation id="3393440416772303020"><ph name="PRODUCT_NAME" /> (sorozatszám: <ph name="SERIAL_NUMBER" />)</translation>
@@ -67,9 +61,6 @@
 <translation id="3927932062596804919">Megtagadás</translation>
 <translation id="3984413272403535372">Hiba történt a bővítmények aláírása során.</translation>
 <translation id="4014432863917027322">Javítja a következőt: „<ph name="EXTENSION_NAME" />”?</translation>
-<translation id="4061696872429826774">A számítógépen lévő egyik program olyan bővítményt adott hozzá, amely módosíthatja a Chromium működését.
-
-<ph name="EXTENSION_NAME" /></translation>
 <translation id="4094452115117798451">A szervezete letiltotta az ezen bővítménykategóriához való hozzáférést.</translation>
 <translation id="4233778200880751280">A(z) „<ph name="ABOUT_PAGE" />” névjegyoldal betöltése sikertelen volt.</translation>
 <translation id="424963718355121712">Az alkalmazásokat az általuk érintett gazdagépről kell kiszolgálni</translation>
@@ -80,6 +71,9 @@
 <translation id="4660476621274971848">A várt verzió „<ph name="EXPECTED_VERSION" />”, de a kapott verzió „<ph name="NEW_ID" />”</translation>
 <translation id="471800408830181311">Nem sikerült a privát kulcs kiírása.</translation>
 <translation id="4811956658694082538">Nem lehetett telepíteni a csomagot, mert egy segédprogram-folyamat összeomlott. Indítsa újra a Chrome-ot, majd próbálja újra.</translation>
+<translation id="4985213337271927527">A(z) <ph name="PARTNER_NAME" /> olyan bővítményt adott hozzá, amely módosíthatja a Magican működését.
+
+<ph name="EXTENSION_NAME" />.</translation>
 <translation id="4988792151665380515">Nem sikerült a nyilvános kulcs exportálása.</translation>
 <translation id="501057610015570208">A „kiosk_only” jegyzékattribútummal rendelkező alkalmazást kioszk módban kell telepíteni a ChromeOS Flex rendszeren.</translation>
 <translation id="5026754133087629784">Webview: <ph name="WEBVIEW_TAG_NAME" /></translation>
@@ -90,7 +84,9 @@
 <translation id="5185386675596372454">"<ph name="EXTENSION_NAME" />" legújabb verziója ki van kapcsolva, mert több jogosultság kell hozzá.</translation>
 <translation id="5242724311594467048">Engedélyezi a következőt: „<ph name="EXTENSION_NAME" />”?</translation>
 <translation id="5356315618422219272">Alkalmazásnézet: <ph name="APPVIEW_TAG_NAME" /></translation>
-<translation id="5405650547142096840">Eltávolítás a Chromiumból</translation>
+<translation id="5401149363498058930">A számítógépen lévő egyik program olyan alkalmazást adott hozzá, amely módosíthatja a Magican működését.
+
+<ph name="EXTENSION_NAME" /></translation>
 <translation id="5456409301717116725">Ez a bővítmény a(z) "<ph name="KEY_PATH" />" kulcsfájlt tartalmazza. Ezt Ön valószínűleg nem szeretné.</translation>
 <translation id="5485102783864353244">Alkalmazás hozzáadása</translation>
 <translation id="5486326529110362464">Kell lennie beviteli értéknek a privát kulcsnál.</translation>
@@ -100,7 +96,8 @@
 <translation id="5972529113578162692">A számítógép adminisztrátorának szüksége van arra, hogy a(z) <ph name="EXTENSION_NAME" /> telepítve legyen. Nem lehet eltávolítani.</translation>
 <translation id="6027032947578871493">Ismeretlen termék (<ph name="PRODUCT_ID" />) a következő szolgáltatótól: <ph name="VENDOR_NAME" /> (sorozatszám: <ph name="SERIAL_NUMBER" />)</translation>
 <translation id="6068932090455285721"><ph name="PRODUCT_NAME" />, forgalmazó: <ph name="VENDOR_ID" /></translation>
-<translation id="6204922163963157461">A számítógépen lévő egyik program olyan alkalmazást adott hozzá, amely módosíthatja a Chromium működését.
+<translation id="6095301224859078530">Eltávolítás a Magicanból</translation>
+<translation id="6106207380229131297">A számítógépen lévő egyik program olyan bővítményt adott hozzá, amely módosíthatja a Magican működését.
 
 <ph name="EXTENSION_NAME" /></translation>
 <translation id="6220413761270491930">Hiba a bővítmény betöltésekor</translation>
@@ -121,6 +118,9 @@
 <translation id="7068383018033524534">A jegyzékfájl érvénytelen</translation>
 <translation id="7217838517480956708">Az eszköz rendszergazdája megköveteli, hogy a(z) <ph name="EXTENSION_NAME" /> telepítve legyen. A bővítményt nem lehet eltávolítani vagy módosítani.</translation>
 <translation id="7287143125007575591">Hozzáférés megtagadva.</translation>
+<translation id="7598157480370807322">A számítógépen lévő egyik program olyan témát adott hozzá, amely módosíthatja a Magican működését.
+
+<ph name="EXTENSION_NAME" /></translation>
 <translation id="760353356052806707">A számítógépén lévő egyik program hozzáadott egy alkalmazást, amely megváltoztathatja a Chrome működését.
 
 <ph name="EXTENSION_NAME" /></translation>

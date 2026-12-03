@@ -369,7 +369,7 @@ void ReplyToBrokerRequest(base::ScopedFD client,
       request, *workers->sessions, *workers->transport, *workers->tcc);
   if (json.size() > kMaxResponseFrameBytes) {
     json =
-        ErrorJson("The Magician API response exceeds the Desktop size limit");
+        ErrorJson("The Magican API response exceeds the Desktop size limit");
   }
   SendFrame(client.get(), json);
 }

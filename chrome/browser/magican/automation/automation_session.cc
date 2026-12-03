@@ -23,6 +23,7 @@
 #include "chrome/browser/magican/automation/evaluate_params.h"
 #include "chrome/browser/magican/automation/method_policy.h"
 #include "chrome/browser/magican/automation/nul_framing.h"
+#include "chrome/browser/magican/automation/tabless_policy.h"
 #include "chrome/browser/magican/automation/url_policy.h"
 #include "mojo/public/cpp/bindings/callback_helpers.h"
 #include "url/gurl.h"
@@ -301,6 +302,43 @@ std::optional<uint64_t> AutomationHost::WheelMutationRevision(
   return 0;
 }
 
+bool AutomationHost::TablessAvailable() const {
+  return false;
+}
+
+AutomationHost::TablessGrant AutomationHost::GrantTablessLane(
+    const std::string&) {
+  return TablessGrant::kUnavailable;
+}
+
+bool AutomationHost::IsTablessLane(const std::string&) const {
+  return false;
+}
+
+void AutomationHost::EndTablessLane(const std::string&) {}
+
+base::expected<TabTarget, AutomationHost::TablessCreateError>
+AutomationHost::CreateTablessTarget(const std::string&,
+                                    const std::string&,
+                                    gfx::Size) {
+  return base::unexpected(TablessCreateError::kUnavailable);
+}
+
+base::expected<TabTarget, std::string> AutomationHost::PromoteTarget(
+    const std::string&,
+    std::string_view,
+    bool) {
+  return base::unexpected(std::string("tab-less lanes are unavailable"));
+}
+
+base::ListValue AutomationHost::ListTablessTargets() {
+  return base::ListValue();
+}
+
+bool AutomationHost::InLanePartition(TabKey) const {
+  return false;
+}
+
 AutomationSession::Attachment::Attachment() = default;
 AutomationSession::Attachment::~Attachment() = default;
 
@@ -414,6 +452,11 @@ void AutomationSession::OnClientMessage(std::string_view message) {
               "method not allowed on an observer connection");
     return;
   }
+  if (observe_only_ && *method != "Magican.observeLane") {
+    SendError(*id, kErrorMethodNotAllowed,
+              "method not allowed: this connection may only observe a lane");
+    return;
+  }
 
   base::DictValue params;
   if (base::DictValue* found = parsed->FindDict("params")) {
@@ -468,6 +511,10 @@ void AutomationSession::HandleHello(int id, const base::DictValue& params) {
   // private control endpoint is lane-less. A public peer naming an Edge lane
   // gets the same answer as a wrong token, so it learns nothing.
   const bool edge_lane = lane && IsEdgeLane(*lane);
+  if (peer_.supervisor_channel && lane) {
+    refuse("this client needs no lane");
+    return;
+  }
   switch (peer_.internal_role) {
     case InternalRole::kEdgeControl:
       if (lane) {
@@ -544,7 +591,18 @@ void AutomationSession::HandleHello(int id, const base::DictValue& params) {
     refuse("unscoped access needs a grant from Magician");
     return;
   } else if (*client == kClientMagician) {
-    // Magician's control connection manages lanes and sees no tab.
+    // Magician's control connection manages lanes and sees no tab. Where
+    // the supervisor passed its control channel (the Linux headless
+    // browser), that channel is the only way in: the public socket's peer
+    // check can't bind a connection to Magician (X3 r1 C1, Opus r1 A). The
+    // browser's own Edge control endpoint is not a public peer.
+    // Such a public hello may only become a lane observer: Magican.
+    // observeLane, with the lane's token minted over the channel.
+    if (registry.ControlOnlyOverSupervisorChannel() &&
+        !peer_.supervisor_channel &&
+        peer_.internal_role != InternalRole::kEdgeControl) {
+      observe_only_ = true;
+    }
     control_only = true;
   } else {
     // Every agent run gets an owned set.
@@ -576,6 +634,19 @@ void AutomationSession::HandleHello(int id, const base::DictValue& params) {
   base::DictValue result;
   result.Set("protocol", kProtocolVersion);
   result.Set("browser", host_->BrowserProduct());
+  // Contract v1.3: a verified Magician control connection learns whether it
+  // may grant tab-less lanes. The developer escape, the Edge worker's
+  // control connection and an observe-only public hello under the
+  // supervisor's channel (P5-headless) never see it.
+  if (control_only_ && !edge_control_ && !observe_only_ && peer_.verified &&
+      host_->TablessAvailable()) {
+    base::DictValue tabless_info;
+    tabless_info.Set("version", tabless::kVersion);
+    tabless_info.Set("maxLanes", static_cast<int>(tabless::kMaxLanes));
+    tabless_info.Set("maxTargetsPerLane",
+                     static_cast<int>(tabless::kMaxTargetsPerLane));
+    result.Set("tabless", std::move(tabless_info));
+  }
   if (lane_ && client_ == kClientAgentBrowser) {
     base::ListValue reads;
     reads.Append("structure");
@@ -600,7 +671,8 @@ void AutomationSession::HandleHello(int id, const base::DictValue& params) {
   // A refused hello reply means the connection is already closing. The Edge
   // worker's control connection is not Magician's: it receives no control
   // events (contract v1 §5.1, §5.2) and does not count as Magician present.
-  if (control_only_ && !edge_control_ && !transport_refused_) {
+  if (control_only_ && !edge_control_ && !observe_only_ &&
+      !transport_refused_) {
     host_->OnControlSessionOpened(this);
     control_registered_ = true;
   }
@@ -674,6 +746,8 @@ void AutomationSession::HandleBrowserLevel(int id,
       case BrowserLevelAction::kSetTabsPinned:
       case BrowserLevelAction::kBookmarkTabs:
       case BrowserLevelAction::kSetWhatsAppRing:
+      case BrowserLevelAction::kPromoteTarget:
+      case BrowserLevelAction::kListTablessTargets:
         break;
       default:
         SendError(id, kErrorMethodNotAllowed,
@@ -805,6 +879,12 @@ void AutomationSession::HandleBrowserLevel(int id,
           base::BindOnce(&AutomationSession::ReplyControl,
                          weak_factory_.GetWeakPtr(), id));
       return;
+    case BrowserLevelAction::kPromoteTarget:
+      PromoteTarget(id, params);
+      return;
+    case BrowserLevelAction::kListTablessTargets:
+      ListTablessTargets(id);
+      return;
     case BrowserLevelAction::kDenied:
       SendError(id, kErrorMethodNotAllowed,
                 base::StrCat({"method not allowed: ", method}));
@@ -830,6 +910,21 @@ void AutomationSession::HandleSessionMessage(int id,
   if (!LaneStillOwns(*attachment)) {
     DetachAndNotify(attachment->main_session_id);
     SendError(id, kErrorGeneric, "the tab is no longer owned by this execution",
+              &session_id);
+    return;
+  }
+
+  // Contract v1.3 (review C1, X1 C-1; C1 ruling): content's
+  // Storage.getCookies and Storage.setCookies resolve the profile's
+  // *default* jar, whatever the target's own partition
+  // (storage_handler.cc FindStoragePartition). On a target in a lane slot
+  // that is the user's jar: refused. Network.getAllCookies and
+  // Network.setCookies act on the target's own partition.
+  if ((method == "Storage.getCookies" || method == "Storage.setCookies") &&
+      host_->InLanePartition(attachment->target.tab)) {
+    SendError(id, kErrorMethodNotAllowed,
+              base::StrCat({"method not allowed on a tab-less lane target: ",
+                            method}),
               &session_id);
     return;
   }
@@ -1320,8 +1415,30 @@ void AutomationSession::CreateTarget(int id, const base::DictValue& params) {
     SendError(id, kErrorGeneric, "Not allowed");
     return;
   }
-  const bool background = params.FindBool("background").value_or(false);
-  std::optional<TabTarget> created = host_->CreateTab(*lane_, url, background);
+  std::optional<TabTarget> created;
+  if (host_->IsTablessLane(*lane_)) {
+    // Contract v1.3: an offscreen target. CDP's own width and height
+    // (Target.createTarget) size it.
+    base::expected<TabTarget, AutomationHost::TablessCreateError> offscreen =
+        host_->CreateTablessTarget(
+            *lane_, url,
+            tabless::ClampSize(params.FindInt("width"),
+                               params.FindInt("height")));
+    if (!offscreen.has_value()) {
+      if (offscreen.error() ==
+          AutomationHost::TablessCreateError::kCapacity) {
+        SendError(id, kErrorTablessCapacity, "tab-less capacity reached");
+      } else {
+        SendError(id, kErrorGeneric,
+                  "The task's browser window is unavailable");
+      }
+      return;
+    }
+    created = std::move(*offscreen);
+  } else {
+    const bool background = params.FindBool("background").value_or(false);
+    created = host_->CreateTab(*lane_, url, background);
+  }
   if (!created) {
     SendError(id, kErrorGeneric, "The task's browser window is unavailable");
     return;
@@ -1745,12 +1862,52 @@ void AutomationSession::GrantLane(int id, const base::DictValue& params) {
               "label and surface must be strings, focus a boolean");
     return;
   }
+  // Contract v1.3: `surface:"tabless"` makes the run's targets offscreen.
+  // The surface is fixed for the run, and the check runs before the token
+  // is minted, so a refused grant changes nothing.
+  const bool wants_tabless =
+      surface && surface->GetString() == tabless::kSurfaceName;
+  bool is_tabless = host_->IsTablessLane(*lane);
+  if (is_tabless && !wants_tabless && !host_->registry().RunIsOpen(*lane)) {
+    // A new run of a lane whose tab-less run ended or was revoked: that run
+    // is over, and this grant does not ask for another.
+    host_->EndTablessLane(*lane);
+    is_tabless = false;
+  }
+  if (wants_tabless || is_tabless) {
+    if (edge_control_ || !peer_.verified || !host_->TablessAvailable()) {
+      SendError(id, kErrorInvalidParams, "tab-less lanes are unavailable");
+      return;
+    }
+    if (is_tabless && surface && !wants_tabless) {
+      SendError(id, kErrorInvalidParams,
+                "surface cannot change during a tab-less run");
+      return;
+    }
+    if (!is_tabless && !host_->registry().OwnedTabs(*lane).empty()) {
+      SendError(id, kErrorInvalidParams,
+                "surface cannot change while the lane holds tabs");
+      return;
+    }
+    switch (host_->GrantTablessLane(*lane)) {
+      case AutomationHost::TablessGrant::kOk:
+        break;
+      case AutomationHost::TablessGrant::kNoCapacity:
+        SendError(id, kErrorTablessCapacity, "tab-less capacity reached");
+        return;
+      case AutomationHost::TablessGrant::kUnavailable:
+        SendError(id, kErrorInvalidParams, "tab-less lanes are unavailable");
+        return;
+    }
+  }
   LanePresentation presentation;
   if (label) {
     // Empty after trimming counts as absent.
     presentation.label = NormalizeLaneLabel(label->GetString());
   }
-  if (surface) {
+  // A tab-less grant leaves the visible surface at its default: a promoted
+  // target opens as `auto` would.
+  if (surface && !wants_tabless) {
     presentation.surface = ParseSurfaceKind(surface->GetString());
   }
   if (focus) {
@@ -1945,6 +2102,12 @@ void AutomationSession::BindTab(int id, const base::DictValue& params) {
     SendError(id, kErrorInvalidParams, "lane not granted");
     return;
   }
+  // Contract v1.3: a tab-less run keeps its own partition; the user's tab
+  // never joins it.
+  if (host_->IsTablessLane(*lane)) {
+    SendError(id, kErrorInvalidParams, "a tab-less lane cannot bind a tab");
+    return;
+  }
   // The user's consent (C1, 1 Dec 03:50): a one-time ticket the side panel
   // minted on the click. Never logged or echoed.
   const std::string* ticket = params.FindString("bindTicket");
@@ -1957,6 +2120,74 @@ void AutomationSession::BindTab(int id, const base::DictValue& params) {
   base::DictValue result;
   result.Set("targetId", bound->target_id);
   SendResult(id, std::move(result));
+}
+
+void AutomationSession::PromoteTarget(int id, const base::DictValue& params) {
+  // Promotion is the user's "Show me" in Magician, or Magician's handoff:
+  // a verified Magician control connection only, never an agent.
+  if (!control_only_ || edge_control_ || client_ != kClientMagician ||
+      !peer_.verified) {
+    SendError(id, kErrorMethodNotAllowed,
+              "method not allowed: Magican.promoteTarget");
+    return;
+  }
+  const std::string* lane = params.FindString("lane");
+  const std::string* target_id = params.FindString("targetId");
+  const base::Value* focus = FindOptional(params, "focus");
+  if (!lane || lane->empty() || !target_id || target_id->empty() ||
+      (focus && !focus->is_bool())) {
+    SendError(id, kErrorInvalidParams,
+              "lane and targetId are required, focus a boolean");
+    return;
+  }
+  base::expected<TabTarget, std::string> promoted = host_->PromoteTarget(
+      *lane, *target_id, focus && focus->GetBool());
+  if (!promoted.has_value()) {
+    // A fixed text from the host; never the params.
+    SendError(id, kErrorInvalidParams, promoted.error());
+    return;
+  }
+  base::DictValue result;
+  result.Set("targetId", promoted->target_id);
+  SendResult(id, std::move(result));
+}
+
+void AutomationSession::ListTablessTargets(int id) {
+  if (!control_only_ || edge_control_ || client_ != kClientMagician ||
+      !peer_.verified) {
+    SendError(id, kErrorMethodNotAllowed,
+              "method not allowed: Magican.listTablessTargets");
+    return;
+  }
+  base::DictValue result;
+  result.Set("lanes", host_->ListTablessTargets());
+  SendResult(id, std::move(result));
+}
+
+void AutomationSession::OnTabRekeyed(TabKey from, TabKey to) {
+  for (auto& [main_id, attachment] : attachments_) {
+    if (attachment->target.tab != from) {
+      continue;
+    }
+    attachment->target.tab = to;
+    for (auto& [key, command] : attachment->observed_commands) {
+      command.tab = to;
+    }
+    for (auto& [key, body] : attachment->trace_bodies) {
+      body.tab = to;
+    }
+  }
+  if (viewer_root_ == from) {
+    viewer_root_ = to;
+  }
+  // A prepared native action was pinned to the old key. The Wheel revision
+  // moved with the promotion anyway; drop it so it cannot be replayed.
+  if (prepared_scroll_ && prepared_scroll_->tab == from) {
+    prepared_scroll_.reset();
+  }
+  if (prepared_control_ && prepared_control_->tab == from) {
+    prepared_control_.reset();
+  }
 }
 
 void AutomationSession::ObserveLane(int id, const base::DictValue& params) {
@@ -2581,7 +2812,7 @@ void AutomationSession::EndEdgeLanes() {
 bool AutomationSession::SendControlEvent(std::string_view method,
                                          const base::DictValue& params) {
   if (closing_ || destroying_ || client_gone_ || transport_refused_ ||
-      !hello_done_ || !control_only_ || edge_control_) {
+      !hello_done_ || !control_only_ || edge_control_ || observe_only_) {
     return false;
   }
   return SendEvent(method, params.Clone());

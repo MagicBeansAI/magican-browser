@@ -539,6 +539,19 @@ class AutomationServer::Connection {
 // ---------------------------------------------------------------------------
 
 // static
+bool AutomationServer::IsServed(const base::FilePath& socket_path) {
+  sockaddr_un address;
+  if (!FillAddress(socket_path, address)) {
+    return false;
+  }
+  base::ScopedFD probe(socket(AF_UNIX, SOCK_STREAM, 0));
+  return probe.is_valid() &&
+         HANDLE_EINTR(connect(probe.get(),
+                              reinterpret_cast<const sockaddr*>(&address),
+                              sizeof(address))) == 0;
+}
+
+// static
 std::unique_ptr<AutomationServer> AutomationServer::Start(
     const base::FilePath& socket_path,
     AutomationHost* host,
@@ -564,6 +577,9 @@ AutomationServer::AutomationServer(base::FilePath socket_path,
     : socket_path_(std::move(socket_path)), host_(host) {}
 
 AutomationServer::~AutomationServer() {
+  // Tearing down is not the supervisor going away.
+  on_supervisor_closed_.Reset();
+  supervisor_connection_ = nullptr;
   acceptor_.reset();
   connections_.clear();
   unlink(socket_path_.value().c_str());
@@ -602,6 +618,28 @@ base::ScopedFD AutomationServer::OpenPrivateEndpoint(InternalRole role) {
   return client_end;
 }
 
+bool AutomationServer::AdoptSupervisorChannel(base::ScopedFD fd,
+                                              base::OnceClosure on_closed) {
+  fcntl(fd.get(), F_SETFD, FD_CLOEXEC);
+#if BUILDFLAG(IS_APPLE)
+  const int on = 1;
+  setsockopt(fd.get(), SOL_SOCKET, SO_NOSIGPIPE, &on, sizeof(on));
+#endif
+  const struct timeval send_timeout = {kSendTimeoutSeconds, 0};
+  setsockopt(fd.get(), SOL_SOCKET, SO_SNDTIMEO, &send_timeout,
+             sizeof(send_timeout));
+  auto connection = std::make_unique<Connection>(
+      this, host_, std::move(fd), PeerIdentity::SupervisorChannel());
+  Connection* key = connection.get();
+  if (!connection->Start()) {
+    return false;
+  }
+  supervisor_connection_ = key;
+  on_supervisor_closed_ = std::move(on_closed);
+  connections_.emplace(key, std::move(connection));
+  return true;
+}
+
 void AutomationServer::OnAccepted(base::ScopedFD fd, PeerIdentity peer) {
   auto connection = std::make_unique<Connection>(this, host_, std::move(fd),
                                                  std::move(peer));
@@ -613,6 +651,13 @@ void AutomationServer::OnAccepted(base::ScopedFD fd, PeerIdentity peer) {
 }
 
 void AutomationServer::OnConnectionClosed(Connection* connection) {
+  if (connection == supervisor_connection_) {
+    supervisor_connection_ = nullptr;
+    if (on_supervisor_closed_) {
+      base::SequencedTaskRunner::GetCurrentDefault()->PostTask(
+          FROM_HERE, std::move(on_supervisor_closed_));
+    }
+  }
   connections_.erase(connection);
 }
 

@@ -16,6 +16,7 @@
 #include "base/json/json_reader.h"
 #include "base/test/bind.h"
 #include "base/values.h"
+#include "chrome/browser/magican/runtime/native_package.h"
 #include "chrome/browser/magican/settings/settings_document.h"
 #include "testing/gtest/include/gtest/gtest.h"
 #include "url/gurl.h"
@@ -102,6 +103,19 @@ TEST(MagicanSetupPlan, ApproveAndFinishArguments) {
   EXPECT_FALSE(ParseFinishSetupArgs(&bad_finish).has_value());
 }
 
+// A relay-hosted engine is reached at its label host, an ordinary HTTPS
+// origin with no port. Connect needs no other setting for it.
+TEST(MagicanSetupPlan, RemoteAcceptsAHostedLabelOrigin) {
+  const auto hosted = ConfiguredForSelection(
+      RuntimeConfig(), Select(SetupPlacement::kRemote,
+                              "https://uvgmhdcagkovedbf.a.test", std::nullopt));
+  ASSERT_TRUE(hosted.has_value());
+  EXPECT_EQ(hosted->engine_base_url, "https://uvgmhdcagkovedbf.a.test");
+  EXPECT_FALSE(hosted->manage_runtime_stack);
+  EXPECT_FALSE(hosted->expose_lan);
+  EXPECT_TRUE(IsRemoteEngine(*hosted));
+}
+
 // setup.rs:1399-1419 and the other branches of configured_for_selection.
 TEST(MagicanSetupPlan, ConfiguredForSelection) {
   const RuntimeConfig current;
@@ -117,7 +131,7 @@ TEST(MagicanSetupPlan, ConfiguredForSelection) {
                 current, Select(SetupPlacement::kRemote,
                                 "http://engine.example", std::nullopt))
                 .error(),
-            "Remote Magician engines require HTTPS");
+            "Remote Magican engines require HTTPS");
   EXPECT_EQ(ConfiguredForSelection(
                 current, Select(SetupPlacement::kRemote, "  ", std::nullopt))
                 .error(),
@@ -160,7 +174,7 @@ TEST(MagicanSetupPlan, ConfiguredForSelection) {
       ConfiguredForSelection(current, Select(SetupPlacement::kManagedContainer,
                                              std::nullopt, "relative/notes"))
           .error(),
-      "Magician data folder must be an absolute path");
+      "Magican data folder must be an absolute path");
 }
 
 TEST(MagicanSetupPlan, CurrentPlacementAndContainerChange) {
@@ -299,10 +313,10 @@ TEST(MagicanSetupPlan, LanConsentLineSaysTheChange) {
   EXPECT_EQ(LanConsentLine(loopback, loopback), std::nullopt);
   EXPECT_EQ(LanConsentLine(shared, shared), std::nullopt);
   EXPECT_EQ(LanConsentLine(loopback, shared),
-            "Magician will be reachable from other devices on your network "
+            "Magican will be reachable from other devices on your network "
             "on port 4002.");
   EXPECT_EQ(LanConsentLine(shared, loopback),
-            "Magician will be reachable from this Mac only.");
+            "Magican will be reachable from this Mac only.");
 }
 
 // finish_setup hands off to the configured server's own /setup.
@@ -364,7 +378,7 @@ TEST(MagicanSetupPlan, LanShareNeedsTheOwnerRead) {
   // the owner (C2 re-check N-3).
   EXPECT_EQ(LanOwnerRefusal(config,
                             broker(R"({"ok":true,"status":200,"body":"{}"})")),
-            "Sign in as the owner to share Magician on your network.");
+            "Sign in as the owner to share Magican on your network.");
   EXPECT_EQ(LanOwnerRefusal(config, broker(R"({"ok":true,"status":204})")),
             std::string(kLanNeedsOwnerText));
   // The caller's own text (C1 04:05, restart_with_new_config).
@@ -390,7 +404,7 @@ TEST(MagicanSetupPlan, LanShareNeedsTheOwnerRead) {
             R"({"ok":false,"error":"authorization_required"})"),
         std::optional<std::string>("not json"), std::optional<std::string>()}) {
     EXPECT_EQ(LanOwnerRefusal(config, broker(reply)),
-              "Sign in as the owner to share Magician on your network.");
+              "Sign in as the owner to share Magican on your network.");
   }
   EXPECT_EQ(LanOwnerRefusal(config, CredentialBroker()),
             std::string(kLanNeedsOwnerText));
@@ -434,7 +448,7 @@ TEST(MagicanSetupPlan, AShareOnlyOntoTheSameDataFolder) {
   ASSERT_TRUE(off.has_value());
   EXPECT_EQ(LanIdentityRefusal(current, *off, data_folder), std::nullopt);
   EXPECT_EQ(LanConsentLine(current, *off),
-            "Magician will be reachable from this Mac only.");
+            "Magican will be reachable from this Mac only.");
 
   // The same folder, however spelled: allowed.
   SetupSelection kept = Select(SetupPlacement::kManagedContainer, std::nullopt,
@@ -461,7 +475,7 @@ TEST(MagicanSetupPlan, AShareOnlyOntoTheSameDataFolder) {
   EXPECT_TRUE(SameServerIdentity(unset_root, *shared, data_folder));
   EXPECT_EQ(LanIdentityRefusal(unset_root, *shared, data_folder), std::nullopt);
   EXPECT_EQ(LanConsentLine(unset_root, *shared),
-            "Magician will be reachable from other devices on your network "
+            "Magican will be reachable from other devices on your network "
             "on port 3002.");
 }
 
@@ -538,6 +552,33 @@ TEST(MagicanSetupPlan, OptionsShape) {
       "recommended"));
 }
 
+// The native hardware gate (C2 F-3) refuses only the native option, with
+// the script's text; the managed container stays available and becomes
+// the recommended one.
+TEST(MagicanSetupPlan, HardwareGateLeavesTheContainerAvailable) {
+  HostHardware small;
+  small.memory_bytes = kNativeMinimumMemoryBytes - 1;
+  const std::optional<std::string> refusal = NativeHardwareRefusal(small);
+  ASSERT_TRUE(refusal);
+  const base::DictValue options =
+      SetupOptionsValue(RuntimeConfig(), false, base::FilePath("/n"),
+                        NativeOption{false, refusal});
+  const base::ListValue& placements = *options.FindList("placements");
+  const base::DictValue& native = placements[0].GetDict();
+  EXPECT_EQ(*native.FindString("id"), "native_install");
+  EXPECT_FALSE(*native.FindBool("available"));
+  EXPECT_EQ(*native.FindString("unavailable_reason"),
+            "Local setup requires at least 16 GB of memory");
+  const base::DictValue& managed = placements[1].GetDict();
+  EXPECT_EQ(*managed.FindString("id"), "managed_container");
+  EXPECT_TRUE(*managed.FindBool("available"));
+  EXPECT_TRUE(*managed.FindBool("recommended"));
+  EXPECT_TRUE(managed.Find("unavailable_reason")->is_none());
+  for (size_t i = 2; i < placements.size(); ++i) {
+    EXPECT_TRUE(*placements[i].GetDict().FindBool("available"));
+  }
+}
+
 TEST(MagicanSetupPlan, ProgressIsSerdesExternallyTaggedStep) {
   const base::DictValue ready =
       SetupProgressValue(SetupStep::kReady, 1.0, "Magican is ready!");
@@ -565,7 +606,7 @@ TEST(MagicanSetupPlan, ConsentSummariesAndPlan) {
                 "Install Homebrew (macOS package manager)",
                 "Install Python 3 on this Mac",
                 "Set up the Docker container runtime",
-                "Download the Magician backend container image",
+                "Download the Magican backend container image",
                 "Recreate the existing backend container with the selected "
                 "data folder and settings",
                 "Create local data directories",
@@ -577,7 +618,7 @@ TEST(MagicanSetupPlan, ConsentSummariesAndPlan) {
       NativeConsentSummary("1.2.3", "/pkg", true, missing, true,
                            base::FilePath("/Users/a/Notes")),
       (std::vector<std::string>{
-          "Install native Magician backend 1.2.3 from /pkg",
+          "Install native Magican backend 1.2.3 from /pkg",
           "Install source prerequisites and shared skill/bot software, then "
           "build once in debug mode",
           "Verify and install the locally built package; leave existing "
@@ -589,7 +630,7 @@ TEST(MagicanSetupPlan, ConsentSummariesAndPlan) {
           "Keep notes, chats, tasks, and settings in /Users/a/Notes",
           "Register the backend with this operating system so it starts "
           "without a terminal",
-          "Start the Magician backend and Magicutor, then verify their "
+          "Start the Magican backend and Magicutor, then verify their "
           "health",
       }));
 

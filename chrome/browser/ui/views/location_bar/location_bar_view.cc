@@ -5,6 +5,7 @@
 #include "chrome/browser/ui/views/location_bar/location_bar_view.h"
 
 #include <algorithm>
+#include <array>
 #include <memory>
 #include <ranges>
 #include <string_view>
@@ -130,12 +131,14 @@
 #include "ui/base/ime/input_method.h"
 #include "ui/base/ime/virtual_keyboard_controller.h"
 #include "ui/base/l10n/l10n_util.h"
+#include "ui/base/metadata/metadata_header_macros.h"
 #include "ui/base/metadata/metadata_impl_macros.h"
 #include "ui/base/models/image_model.h"
 #include "ui/base/mojom/menu_source_type.mojom-forward.h"
 #include "ui/base/ui_base_features.h"
 #include "ui/color/color_id.h"
 #include "ui/color/color_provider.h"
+#include "ui/color/color_variant.h"
 #include "ui/compositor/layer.h"
 #include "ui/compositor/paint_recorder.h"
 #include "ui/events/event.h"
@@ -154,11 +157,13 @@
 #include "ui/views/button_drag_utils.h"
 #include "ui/views/controls/button/image_button.h"
 #include "ui/views/controls/button/image_button_factory.h"
+#include "ui/views/controls/button/label_button.h"
 #include "ui/views/controls/focus_ring.h"
 #include "ui/views/controls/highlight_path_generator.h"
 #include "ui/views/controls/label.h"
 #include "ui/views/focus/focus_manager.h"
 #include "ui/views/interaction/element_tracker_views.h"
+#include "ui/views/layout/box_layout.h"
 #include "ui/views/property_effects.h"
 #include "ui/views/style/typography.h"
 #include "ui/views/style/typography_provider.h"
@@ -203,6 +208,107 @@ bool CanHostWebUIOmnibox(BrowserWindowInterface* browser, bool is_popup_mode) {
   return !web_app::AppBrowserController::IsWebApp(browser) &&
          browser->GetType() != BrowserWindowInterface::Type::TYPE_DEVTOOLS;
 }
+
+// Magican Go · Do · Teach trio (S11, design note
+// plans/work/out/design-C1impl-ui-frame-verbs.md). The fills are the driver
+// hues from the Magican mixer (kColorMagicanDriver*, magican_color_mixer.cc):
+// Do is the agent acting (violet), Teach is you driving with Tutor (green).
+// The label on the green fill is the design's dark ink for that hue
+// (study4's `.verbs span.on.teach`); the mixer has no "on hue" colour, since
+// its chip foregrounds are tuned for the chip backgrounds, not the hue.
+constexpr SkColor kMagicanOnDriverYou = SkColorSetRGB(0x04, 0x24, 0x1A);
+
+// In OmniboxViewViews::MagicanVerb order: Go, Do, Teach.
+constexpr std::array<int, 3> kMagicanVerbLabelIds = {
+    IDS_MAGICAN_OMNIBOX_GO, IDS_MAGICAN_OMNIBOX_DO, IDS_MAGICAN_OMNIBOX_TEACH};
+constexpr std::array<int, 3> kMagicanVerbTooltipIds = {
+    IDS_MAGICAN_OMNIBOX_GO_TOOLTIP, IDS_MAGICAN_OMNIBOX_DO_TOOLTIP,
+    IDS_MAGICAN_OMNIBOX_TEACH_TOOLTIP};
+
+// Each segment's fill sits 2 DIP inside it, so neighbouring fills are 4 DIP
+// apart and 2 DIP from the group's edge, like the design's `.verbs` padding.
+constexpr int kMagicanVerbGutter = 2;
+constexpr float kMagicanVerbFillRadius = 5;
+constexpr gfx::Insets kMagicanVerbPadding = gfx::Insets::VH(3, 8);
+
+// One segment of the trio. A toggle button: pressed when it is the current
+// verb. It never takes focus (FocusBehavior::NEVER), by click, Full Keyboard
+// Access or the VoiceOver cursor: OmniboxViewViews resets the verb and drops
+// the typed prompt on blur, so a segment that took focus would lose the
+// user's text. Keyboard users switch verbs with Tab in the omnibox; VoiceOver
+// still reaches each segment (no ancestor is focusable, so it isn't pruned)
+// and AXPress (kDoDefault) still clicks it through
+// View::HandleAccessibleAction.
+// Nothing in the trio is focusable, so Button's standard FocusRing never
+// shows; it is still given the agent colour, per the design language, in
+// case that ever changes.
+class MagicanVerbButton : public views::LabelButton {
+  METADATA_HEADER(MagicanVerbButton, views::LabelButton)
+
+ public:
+  MagicanVerbButton(PressedCallback callback, size_t index)
+      : views::LabelButton(
+            std::move(callback),
+            l10n_util::GetStringUTF16(kMagicanVerbLabelIds[index]),
+            CONTEXT_OMNIBOX_PRIMARY),
+        index_(index) {
+    SetFocusBehavior(FocusBehavior::NEVER);
+    SetRequestFocusOnPress(false);
+    if (auto* focus_ring = views::FocusRing::Get(this)) {
+      focus_ring->SetColorId(kColorMagicanDriverAgent);
+    }
+    SetHorizontalAlignment(gfx::ALIGN_CENTER);
+    SetTooltipText(l10n_util::GetStringUTF16(kMagicanVerbTooltipIds[index]));
+    GetViewAccessibility().SetRole(ax::mojom::Role::kToggleButton);
+    GetViewAccessibility().SetPosInSet(static_cast<int>(index) + 1);
+    GetViewAccessibility().SetSetSize(
+        static_cast<int>(kMagicanVerbLabelIds.size()));
+    SetBorder(views::CreateEmptyBorder(kMagicanVerbPadding +
+                                       gfx::Insets(kMagicanVerbGutter)));
+    SetSelected(false);
+  }
+  MagicanVerbButton(const MagicanVerbButton&) = delete;
+  MagicanVerbButton& operator=(const MagicanVerbButton&) = delete;
+  ~MagicanVerbButton() override = default;
+
+  void SetSelected(bool selected) {
+    GetViewAccessibility().SetCheckedState(
+        selected ? ax::mojom::CheckedState::kTrue
+                 : ax::mojom::CheckedState::kFalse);
+    ui::ColorVariant fill = kColorOmniboxResultsBackgroundSelected;
+    ui::ColorVariant text = kColorOmniboxText;
+    switch (index_) {
+      case 1:  // Do: the agent acts.
+        fill = kColorMagicanDriverAgent;
+        text = SK_ColorWHITE;
+        break;
+      case 2:  // Teach: you drive, with Tutor.
+        fill = kColorMagicanDriverYou;
+        text = kMagicanOnDriverYou;
+        break;
+    }
+    if (selected) {
+      SetBackground(views::CreateRoundedRectBackground(
+          fill, gfx::RoundedCornersF(kMagicanVerbFillRadius),
+          gfx::Insets(kMagicanVerbGutter)));
+      SetEnabledTextColors(text);
+    } else {
+      SetBackground(nullptr);
+      SetEnabledTextColors(kColorOmniboxTextDimmed);
+      // Hover and press change colour only (design: 120ms, no movement).
+      SetTextColor(views::Button::STATE_HOVERED, kColorOmniboxText);
+      SetTextColor(views::Button::STATE_PRESSED, kColorOmniboxText);
+    }
+    SchedulePaint();
+  }
+
+ private:
+  const size_t index_;
+};
+
+BEGIN_METADATA(MagicanVerbButton)
+END_METADATA
+
 }  // namespace
 
 using content::WebContents;
@@ -464,14 +570,24 @@ void LocationBarView::Init() {
       this, profile_, omnibox_controller_.get(), font_list));
 
   if (CanUseMagicanVerbs()) {
-    auto chip = std::make_unique<views::Label>(
-        l10n_util::GetStringUTF16(IDS_MAGICAN_OMNIBOX_GO),
-        CONTEXT_OMNIBOX_PRIMARY, views::style::STYLE_PRIMARY);
-    chip->SetCanProcessEventsWithinSubtree(false);
-    chip->SetBorder(views::CreateEmptyBorder(gfx::Insets::VH(0, 6)));
-    chip->SetBackground(views::CreateRoundedRectBackground(
+    // Go · Do · Teach, all three visible; the current one is filled.
+    auto trio = std::make_unique<views::View>();
+    trio->SetLayoutManager(std::make_unique<views::BoxLayout>(
+        views::BoxLayout::Orientation::kHorizontal));
+    trio->SetBackground(views::CreateRoundedRectBackground(
         kColorOmniboxResultsBackgroundHovered, 8));
-    magican_verb_chip_ = AddChildView(std::move(chip));
+    trio->GetViewAccessibility().SetRole(ax::mojom::Role::kGroup);
+    trio->GetViewAccessibility().SetName(
+        l10n_util::GetStringUTF16(IDS_MAGICAN_OMNIBOX_VERBS));
+    for (size_t i = 0; i < magican_verb_buttons_.size(); ++i) {
+      magican_verb_buttons_[i] =
+          trio->AddChildView(std::make_unique<MagicanVerbButton>(
+              base::BindRepeating(&LocationBarView::OnMagicanVerbPressed,
+                                  base::Unretained(this), i),
+              i));
+    }
+    magican_verb_chip_ = AddChildView(std::move(trio));
+    UpdateMagicanVerbChip(/*verb_index=*/0, /*announce=*/false);
   }
 
   SkColor icon_color = color_provider->GetColor(kColorOmniboxResultsIcon);
@@ -2156,27 +2272,44 @@ void LocationBarView::OnChanged() {
 
 bool LocationBarView::CanUseMagicanVerbs() const {
 #if BUILDFLAG(IS_MAC)
-  return browser_ && browser_->GetType() == BrowserWindowInterface::TYPE_NORMAL &&
+  return browser_ &&
+         browser_->GetType() == BrowserWindowInterface::TYPE_NORMAL &&
          profile_->IsRegularProfile() && !is_popup_mode_ &&
          !is_full_webui_omnibox_ &&
          base::FeatureList::IsEnabled(chrome::features::kMagicanPhase3) &&
-         base::CommandLine::ForCurrentProcess()->HasSwitch(
-             switches::kMagicanNativeAutomation);
+         base::FeatureList::IsEnabled(
+             chrome::features::kMagicanNativeAutomation);
 #else
   return false;
 #endif
 }
 
-void LocationBarView::UpdateMagicanVerbChip(int label_id, bool announce) {
-  if (!magican_verb_chip_) {
+void LocationBarView::UpdateMagicanVerbChip(size_t verb_index, bool announce) {
+  if (!magican_verb_chip_ || verb_index >= magican_verb_buttons_.size()) {
     return;
   }
-  const auto label = l10n_util::GetStringUTF16(label_id);
-  magican_verb_chip_->SetText(label);
-  InvalidateLayout();
-  if (announce) {
-    AnnounceAlert(label);
+  for (size_t i = 0; i < magican_verb_buttons_.size(); ++i) {
+    views::AsViewClass<MagicanVerbButton>(magican_verb_buttons_[i].get())
+        ->SetSelected(i == verb_index);
   }
+  if (announce) {
+    AnnounceAlert(l10n_util::GetStringUTF16(kMagicanVerbLabelIds[verb_index]));
+  }
+}
+
+void LocationBarView::OnMagicanVerbPressed(size_t verb_index) {
+  if (!omnibox_view_ || verb_index >= kMagicanVerbLabelIds.size()) {
+    return;
+  }
+  // Pressing a verb while typing, by pointer or AXPress, keeps focus where it
+  // is (the segments never take focus). From anywhere else, focus the box
+  // first so there is somewhere to type, then pick the verb: the omnibox
+  // resets the verb when it loses focus, so the order matters.
+  if (!omnibox_view_->HasFocus()) {
+    FocusLocation(/*is_user_initiated=*/true, /*clear_focus_if_failed=*/false);
+  }
+  omnibox_view_->SelectMagicanVerb(
+      static_cast<OmniboxViewViews::MagicanVerb>(verb_index));
 }
 
 void LocationBarView::AnnounceAlert(const std::u16string& announcement) {

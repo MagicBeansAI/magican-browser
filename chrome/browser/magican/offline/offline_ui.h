@@ -65,6 +65,11 @@ bool IsOfflineUiUrl(const GURL& url);
 // bundled resource body, or empty when no asset matches.
 std::string_view ResourceForRequestPath(std::string_view request_path);
 
+// The offline stylesheet painted from the baked frame palette for `theme_id`
+// (the profile's `magican.theme_id`), with the palette's own light or dark
+// mode. An unknown or oversized id falls back to the default theme.
+std::string ThemedOfflineCss(std::string_view theme_id);
+
 // True when `MaybeAddNavigationThrottle` should arm the offline fallback
 // throttle: browser-initiated navigations, or renderer-initiated navigations
 // whose initiator is same-origin with validated `ui_origin`.

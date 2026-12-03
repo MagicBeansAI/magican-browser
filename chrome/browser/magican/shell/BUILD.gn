@@ -39,6 +39,7 @@ source_set("tray") {
     "//base",
     "//ui/base",
   ]
+  deps = [ "//chrome/app:generated_resources" ]
 }
 
 source_set("shell") {
@@ -72,6 +73,7 @@ source_set("shell") {
 
   deps = [
     ":app_path",
+    "//chrome/app:generated_resources",
     "//chrome/browser:browser_process",
     "//chrome/browser:file_select_helper",
     "//chrome/browser:global_features",

@@ -29,6 +29,7 @@
 #include "components/content_settings/core/common/content_settings.h"
 #include "components/content_settings/core/common/content_settings_types.h"
 #include "components/embedder_support/switches.h"
+#include "chrome/grit/generated_resources.h"
 #include "content/public/browser/file_select_listener.h"
 #include "content/public/browser/navigation_controller.h"
 #include "content/public/browser/navigation_handle.h"
@@ -39,6 +40,7 @@
 #include "content/public/browser/web_contents_user_data.h"
 #include "third_party/blink/public/mojom/frame/triggering_event_info.mojom-shared.h"
 #include "third_party/blink/public/mojom/mediastream/media_stream.mojom.h"
+#include "ui/base/l10n/l10n_util.h"
 #include "ui/base/metadata/metadata_header_macros.h"
 #include "ui/base/metadata/metadata_impl_macros.h"
 #include "ui/base/page_transition_types.h"
@@ -125,7 +127,6 @@ bool ChromeBlocksPopup(content::WebContents& source,
 }
 
 // Desktop's ATTENTION_WINDOW_TITLE (tray.rs:1023).
-constexpr char16_t kTitle[] = u"Magican — Needs You";
 
 // How long an Open() request's load may still raise a tab without the user
 // at the window. Blink's transient user activation lasts as long
@@ -514,7 +515,8 @@ void MagicanAttentionWindow::EnsureWidget() {
 
   auto delegate = std::make_unique<views::WidgetDelegate>();
   delegate->SetCanActivate(true);
-  delegate->SetTitle(kTitle);
+  delegate->SetTitle(
+      l10n_util::GetStringUTF16(IDS_MAGICAN_ATTENTION_WINDOW_TITLE));
   delegate->SetCanResize(true);
   delegate->SetCanMinimize(true);
   // The page has a maximum size, so no full screen.

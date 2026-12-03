@@ -1085,7 +1085,7 @@ std::optional<std::string> OwnerReadLoopbackRefusal(ContainerCli& cli,
 
 std::string LoopbackTakenWhileSharedError(uint16_t port) {
   return base::StrCat({"Port ", base::NumberToString(port),
-                       " on this Mac is taken by another app while Magician "
+                       " on this Mac is taken by another app while Magican "
                        "is shared on your network."});
 }
 
