@@ -7,7 +7,6 @@
 #include <algorithm>
 #include <utility>
 
-#include "base/containers/contains.h"
 #include "base/json/json_reader.h"
 #include "base/json/json_writer.h"
 #include "base/json/values_util.h"
@@ -228,7 +227,7 @@ void AddUnverifiedLines(const RetirePlan& plan, ConsentContent& content) {
 bool AlreadyLeftInPlace(const Footprint& footprint,
                         const base::FilePath& bundle) {
   return footprint.record &&
-         base::Contains(footprint.record->left_in_place, bundle);
+         std::ranges::contains(footprint.record->left_in_place, bundle);
 }
 
 }  // namespace
@@ -279,7 +278,7 @@ bool IsDesktopExecutablePath(std::string_view path) {
   const size_t slash = path.rfind('/');
   const std::string_view name =
       slash == std::string_view::npos ? path : path.substr(slash + 1);
-  return base::Contains(kDesktopExecutableNames, name);
+  return std::ranges::contains(kDesktopExecutableNames, name);
 }
 
 std::optional<base::FilePath> BundleOfExecutable(const base::FilePath& path) {
@@ -340,7 +339,7 @@ std::optional<std::string> WithoutDesktopSupervision(
   const std::vector<size_t> drop = SupervisionItems(unescaped);
   std::string rebuilt(kArrayOpen);
   for (size_t i = 0; i < array->raw.size(); ++i) {
-    if (base::Contains(drop, i)) {
+    if (std::ranges::contains(drop, i)) {
       continue;
     }
     base::StrAppend(&rebuilt, {kStringOpen, array->raw[i], kStringClose});
@@ -619,7 +618,7 @@ RetirePlan& RetirePlan::operator=(const RetirePlan&) = default;
 RetirePlan::~RetirePlan() = default;
 
 bool RetirePlan::Has(Step step) const {
-  return base::Contains(steps, step);
+  return std::ranges::contains(steps, step);
 }
 
 bool DesktopPresent(const Footprint& footprint) {
@@ -650,7 +649,7 @@ RetirePlan PlanRetirement(const Footprint& footprint) {
   }
   for (const MarkerState& marker : footprint.markers) {
     if (marker.location_available && !NamesBrowser(marker.contents) &&
-        !base::Contains(plan.markers_to_write, marker.marker)) {
+        !std::ranges::contains(plan.markers_to_write, marker.marker)) {
       plan.markers_to_write.push_back(marker.marker);
     }
   }
@@ -681,7 +680,7 @@ RetirePlan PlanRetirement(const Footprint& footprint) {
     const bool new_copy = std::ranges::any_of(
         footprint.unverified_bundles, [&footprint](const base::FilePath& path) {
           return !footprint.record ||
-                 !base::Contains(footprint.record->unverified_reported, path);
+                 !std::ranges::contains(footprint.record->unverified_reported, path);
         });
     const base::Time noticed = footprint.record
                                    ? footprint.record->unverified_noticed_at
@@ -742,8 +741,8 @@ RetirePlan PlanRetirement(const Footprint& footprint) {
   }
   // The host gateway reads its marker once at start; Edge's configuration
   // may already have been taken without it.
-  if (base::Contains(plan.markers_to_write, OwnerMarker::kHostGateway) ||
-      base::Contains(plan.markers_to_write, OwnerMarker::kEdgeClient)) {
+  if (std::ranges::contains(plan.markers_to_write, OwnerMarker::kHostGateway) ||
+      std::ranges::contains(plan.markers_to_write, OwnerMarker::kEdgeClient)) {
     plan.steps.push_back(Step::kRestartBrowser);
   }
   return plan;
