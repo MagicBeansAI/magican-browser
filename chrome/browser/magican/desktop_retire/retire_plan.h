@@ -227,6 +227,11 @@ struct RetireRecord {
   // Desktop's login item was on when it was moved: the browser registers
   // itself, also when a crash interrupted that and a later run resumes.
   bool login_item_enabled = false;
+  // Copies with Desktop's ID but not its signature that a notice or the
+  // dialog already named, and when a running one was last noticed: each is
+  // reported once, a running one at most every kAskAgainAfter (Fable r2-2).
+  std::vector<base::FilePath> unverified_reported;
+  base::Time unverified_noticed_at;
 };
 
 // kRolledBack or kRollbackPartial: retirement does nothing at all.
@@ -280,12 +285,19 @@ struct Footprint {
   std::optional<std::string> backend_plist;
   // The bundle the backend supervises carries kDesktopBundleId now.
   bool supervised_bundle_is_desktop = false;
-  // A bundle or a running app with Desktop's ID that fails Desktop's code
-  // signature (a dev build, or a planted copy): never shown, quit or moved,
-  // but it blocks the silent marker handover.
+  // Copies with Desktop's ID that fail Desktop's code signature (a local dev
+  // build, or a planted bundle): never quit, moved or trusted, but named in
+  // the dialog or a notice (Fable r2-2).
+  std::vector<base::FilePath> unverified_bundles;
+  // Such a copy (or an unbundled build) is running: the owner markers wait
+  // until it has quit.
+  bool unverified_running = false;
+  // Either of the above.
   bool unverified_present = false;
   std::vector<MarkerState> markers;
   std::optional<RetireRecord> record;
+  // When detection ran.
+  base::Time collected_at;
 };
 
 enum class Step {
@@ -298,6 +310,9 @@ enum class Step {
   kWriteOwnerMarkers,
   kRegisterLoginItem,
   kRestartBrowser,
+  // Silent path only: name unverified copies in a notice (the dialog names
+  // them itself).
+  kReportUnverified,
 };
 
 enum class PromptDecision {
@@ -321,9 +336,14 @@ struct RetirePlan {
   std::vector<base::FilePath> bundles_to_trash;
   // Found but not removable, and not yet reported.
   std::vector<base::FilePath> bundles_left_in_place;
-  // Any verified Desktop bundle was found, removable or not: the dialog
-  // never says the old app "was replaced" then (Fable r1 #5).
+  // Any bundle with Desktop's ID was found, verified or not, removable or
+  // not: the dialog never says the old app "was replaced" then (Fable r1
+  // #5, r2-2).
   bool desktop_bundle_found = false;
+  // Copies with Desktop's ID but not its signature, all of them, and
+  // whether one is running.
+  std::vector<base::FilePath> unverified_bundles;
+  bool unverified_running = false;
   std::vector<OwnerMarker> markers_to_write;
 
   bool Has(Step step) const;
@@ -367,6 +387,10 @@ enum class ConsentLine {
   kPermissions,
   // Followed by `left_in_place`.
   kLeftInPlace,
+  // Followed by `unverified`: copies not signed by Magic Beans, unchanged.
+  kUnverifiedCopies,
+  // Such a copy is running; Magican takes over once it quits.
+  kUnverifiedRunning,
 };
 
 struct ConsentContent {
@@ -380,7 +404,14 @@ struct ConsentContent {
   // `more_left_in_place` when there were more.
   std::vector<std::string> left_in_place;
   bool more_left_in_place = false;
+  // The same for unverified copies.
+  std::vector<std::string> unverified;
+  bool more_unverified = false;
 };
+
+// The notice the silent path shows for kReportUnverified: the same two
+// lines, without the rest of the dialog.
+ConsentContent UnverifiedNoticeFor(const RetirePlan& plan);
 
 inline constexpr size_t kMaxListedCopies = 3;
 

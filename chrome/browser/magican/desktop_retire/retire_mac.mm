@@ -18,6 +18,8 @@
 #include "chrome/browser/magican/os/url_handler_mac.h"
 #include "chrome/grit/generated_resources.h"
 #include "ui/base/l10n/l10n_util.h"
+#include "ui/base/l10n/l10n_util_mac.h"
+#include "ui/strings/grit/ui_strings.h"
 
 namespace magican::desktop_retire {
 namespace {
@@ -36,13 +38,15 @@ bool IsOtherProcess(NSRunningApplication* app) {
   return app.processIdentifier != getpid();
 }
 
-// Bundled Desktop instances. +runningApplicationsWithBundleIdentifier: is
-// safe off the main thread.
+// Running Desktop instances signed by Magic Beans: an unsigned app with
+// Desktop's ID is never quit (Fable r2-2). +runningApplicationsWith
+// BundleIdentifier: is safe off the main thread.
 NSArray<NSRunningApplication*>* RunningDesktop() {
   NSMutableArray<NSRunningApplication*>* apps = [NSMutableArray array];
   for (NSRunningApplication* app in [NSRunningApplication
            runningApplicationsWithBundleIdentifier:DesktopBundleId()]) {
-    if (IsOtherProcess(app) && !app.terminated) {
+    if (IsOtherProcess(app) && !app.terminated &&
+        magican::os::IsSignedDesktopBundle(app.bundleURL)) {
       [apps addObject:app];
     }
   }
@@ -75,6 +79,21 @@ std::u16string ConsentLineText(ConsentLine line,
           IDS_MAGICAN_RETIRE_DESKTOP_BROWSER_RESTART);
     case ConsentLine::kPermissions:
       return l10n_util::GetStringUTF16(IDS_MAGICAN_RETIRE_DESKTOP_PERMISSIONS);
+    case ConsentLine::kUnverifiedCopies: {
+      std::vector<std::u16string> paths;
+      for (const std::string& path : content.unverified) {
+        paths.push_back(base::UTF8ToUTF16(path));
+      }
+      std::u16string list = base::JoinString(paths, u", ");
+      if (content.more_unverified) {
+        list += u", \u2026";
+      }
+      return l10n_util::GetStringFUTF16(IDS_MAGICAN_RETIRE_DESKTOP_UNVERIFIED,
+                                        list);
+    }
+    case ConsentLine::kUnverifiedRunning:
+      return l10n_util::GetStringUTF16(
+          IDS_MAGICAN_RETIRE_DESKTOP_UNVERIFIED_RUNNING);
     case ConsentLine::kLeftInPlace: {
       std::vector<std::u16string> paths;
       // Already DialogPath()-safe: no control or bidi characters, bounded.
@@ -127,6 +146,7 @@ BundleProbe ProbeDesktopApps() {
       continue;
     }
     probe.running = true;
+    probe.unbundled_running |= unbundled;
     if (bundled && app.bundleURL) {
       probe.running_bundles.push_back(
           base::apple::NSURLToFilePath(app.bundleURL));
@@ -243,6 +263,32 @@ bool ShowConsentDialog(const ConsentContent& content) {
   // Escape declines: nothing changes without an explicit yes.
   decline.keyEquivalent = @"\033";
   return [alert runModal] == NSAlertFirstButtonReturn;
+}
+
+void ShowUnverifiedNotice(const ConsentContent& content) {
+  std::vector<std::u16string> lines;
+  for (ConsentLine line : content.lines) {
+    lines.push_back(ConsentLineText(line, content));
+  }
+  NSAlert* alert = [[NSAlert alloc] init];
+  alert.alertStyle = NSAlertStyleInformational;
+  alert.messageText = base::SysUTF16ToNSString(
+      l10n_util::GetStringUTF16(IDS_MAGICAN_RETIRE_DESKTOP_UNVERIFIED_TITLE));
+  alert.informativeText =
+      base::SysUTF16ToNSString(base::JoinString(lines, u"\n\n"));
+  [alert addButtonWithTitle:l10n_util::GetNSString(IDS_APP_OK)];
+  [alert runModal];
+}
+
+void ShowRestoredNotice() {
+  NSAlert* alert = [[NSAlert alloc] init];
+  alert.alertStyle = NSAlertStyleInformational;
+  alert.messageText = base::SysUTF16ToNSString(
+      l10n_util::GetStringUTF16(IDS_MAGICAN_RETIRE_DESKTOP_RESTORED_TITLE));
+  alert.informativeText = base::SysUTF16ToNSString(
+      l10n_util::GetStringUTF16(IDS_MAGICAN_RETIRE_DESKTOP_RESTORED));
+  [alert addButtonWithTitle:l10n_util::GetNSString(IDS_APP_OK)];
+  [alert runModal];
 }
 
 void ShowRetireNotice(const std::string& title,

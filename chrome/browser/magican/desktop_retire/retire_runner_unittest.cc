@@ -471,6 +471,7 @@ TEST_F(DesktopRetireRunnerTest, RollbackRestoresTheOldApp) {
   const RunResult result = RunRollback(paths_, *os_);
   EXPECT_TRUE(result.failures.empty()) << result.failures.front();
   EXPECT_TRUE(result.restart_browser);
+  EXPECT_TRUE(result.rolled_back) << "the closing notice is shown";
   EXPECT_EQ(host_marker_at_backend_start, std::nullopt);
   // The login item is restored as a file only: nothing starts the old app
   // while this browser still holds :3017.
@@ -558,6 +559,7 @@ TEST_F(DesktopRetireRunnerTest, AnUnwritableRecordStopsBeforeAnyChange) {
 
   const RunResult result = Retire();
   EXPECT_TRUE(result.aborted);
+  EXPECT_TRUE(result.record_failed);
   EXPECT_EQ(os_->quit_calls, 0);
   EXPECT_TRUE(base::PathExists(desktop));
   EXPECT_TRUE(base::PathExists(paths_.login_item_plist));
@@ -593,11 +595,54 @@ TEST_F(DesktopRetireRunnerTest,
   const Footprint footprint = CollectFootprint(BundleProbe(), paths_, *os_);
   EXPECT_TRUE(footprint.bundles.empty());
   EXPECT_TRUE(footprint.unverified_present);
-  EXPECT_FALSE(DesktopPresent(footprint));
-  EXPECT_TRUE(PlanRetirement(footprint).empty()) << "no silent handover";
-  Retire();
-  EXPECT_TRUE(base::PathExists(copy));
-  EXPECT_EQ(MarkerContents(OwnerMarker::kRuntimeLifecycle), std::nullopt);
+  EXPECT_EQ(footprint.unverified_bundles, std::vector<base::FilePath>{copy});
+  EXPECT_FALSE(DesktopPresent(footprint)) << "no consent dialog for it";
+  // The browser still takes the duties over, after a notice naming the copy
+  // (Fable r2-2).
+  const RetirePlan plan = PlanRetirement(footprint);
+  EXPECT_FALSE(plan.needs_consent);
+  EXPECT_TRUE(plan.Has(Step::kWriteOwnerMarkers));
+  EXPECT_TRUE(plan.Has(Step::kReportUnverified));
+  const ConsentContent notice = UnverifiedNoticeFor(plan);
+  EXPECT_EQ(notice.lines,
+            std::vector<ConsentLine>{ConsentLine::kUnverifiedCopies});
+  EXPECT_EQ(notice.unverified, std::vector<std::string>{DialogPath(copy)});
+  RunRetirement(plan, footprint, paths_, *os_, now_);
+  EXPECT_TRUE(base::PathExists(copy)) << "never moved";
+  EXPECT_EQ(MarkerContents(OwnerMarker::kRuntimeLifecycle), "browser\n");
+  EXPECT_TRUE(
+      base::Contains(ReadRecord(paths_.support)->unverified_reported, copy));
+  // Named once: the next start has nothing to do.
+  EXPECT_TRUE(
+      PlanRetirement(CollectFootprint(BundleProbe(), paths_, *os_)).empty());
+}
+
+TEST_F(DesktopRetireRunnerTest,
+       ARunningUnsignedCopyHoldsTheMarkersAndIsNotQuit) {
+  const base::FilePath copy =
+      MakeBundle(home_.Append("Applications/Magican.app"), kDesktopBundleId,
+                 /*desktop_signed=*/false);
+  WriteLoginItem(copy);
+  BundleProbe probe;
+  probe.running = true;
+  probe.running_bundles = {copy};
+  const Footprint footprint = CollectFootprint(probe, paths_, *os_);
+  EXPECT_FALSE(footprint.running) << "only a signed instance is Desktop";
+  EXPECT_TRUE(footprint.unverified_running);
+  const RetirePlan plan = PlanRetirement(footprint);
+  ASSERT_TRUE(plan.needs_consent) << "its login item is still Desktop's";
+  EXPECT_TRUE(plan.markers_to_write.empty());
+  EXPECT_FALSE(plan.Has(Step::kQuitDesktop));
+  const ConsentContent content = ConsentContentFor(plan, footprint.running);
+  EXPECT_FALSE(base::Contains(content.lines, ConsentLine::kLeftovers))
+      << "never \"was replaced\" while a copy exists";
+  EXPECT_TRUE(base::Contains(content.lines, ConsentLine::kUnverifiedCopies));
+  EXPECT_TRUE(base::Contains(content.lines, ConsentLine::kUnverifiedRunning));
+  RunRetirement(plan, footprint, paths_, *os_, now_);
+  EXPECT_EQ(os_->quit_calls, 0);
+  for (OwnerMarker marker : kAllOwnerMarkers) {
+    EXPECT_EQ(MarkerContents(marker), std::nullopt) << OwnerMarkerName(marker);
+  }
 }
 
 TEST_F(DesktopRetireRunnerTest, ACopyOutsideApplicationsIsListedNotMoved) {

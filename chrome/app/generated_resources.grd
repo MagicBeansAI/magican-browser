@@ -835,6 +835,21 @@ are declared in tools/grit/grit_args.gni.
         <message name="IDS_MAGICAN_RETIRE_DESKTOP_LEFT_IN_PLACE" desc="One line of the body, listing copies of the old app that are not moved (outside Applications, for example on another drive). PATHS is a comma-separated list of file paths. Magican: the native dialog, shown once on the first run of the Magican browser, that offers to replace the old Magican desktop app (a separate, older app with the same name). Magican is a product name and is not translated.">
           These copies of the old Magican app stay where they are: <ph name="PATHS">$1<ex>/Users/me/Downloads/Magican.app</ex></ph>.
         </message>
+        <message name="IDS_MAGICAN_RETIRE_DESKTOP_UNVERIFIED" desc="One line, in the dialog or a notice, naming copies of the old app that carry its name but are not signed by Magic Beans; they are left alone. PATHS is a comma-separated list of file paths. Magican: the native dialog, shown once on the first run of the Magican browser, that offers to replace the old Magican desktop app (a separate, older app with the same name). Magican and Magic Beans are product and company names and are not translated.">
+          A copy of the old Magican app that isn’t signed by Magic Beans was found at <ph name="PATHS">$1<ex>/Users/me/Downloads/Magican.app</ex></ph>. It wasn’t changed.
+        </message>
+        <message name="IDS_MAGICAN_RETIRE_DESKTOP_UNVERIFIED_RUNNING" desc="One line, in the dialog or a notice: such an unsigned copy is running, so the new browser waits for it to quit before taking over. Magican: the native dialog, shown once on the first run of the Magican browser, that offers to replace the old Magican desktop app (a separate, older app with the same name). Magican and Magic Beans are product and company names and are not translated.">
+          A copy of the old Magican app that isn’t signed by Magic Beans is running. It wasn’t changed, and Magican takes over once it quits.
+        </message>
+        <message name="IDS_MAGICAN_RETIRE_DESKTOP_UNVERIFIED_TITLE" desc="Title of a notice naming copies of the old app that are not signed by Magic Beans. Magican: the native dialog, shown once on the first run of the Magican browser, that offers to replace the old Magican desktop app (a separate, older app with the same name). Magican and Magic Beans are product and company names and are not translated.">
+          Magican found a copy of the old app it can’t verify
+        </message>
+        <message name="IDS_MAGICAN_RETIRE_DESKTOP_RESTORED_TITLE" desc="Title of a notice after the old app was restored at the user's or support's request. Magican: the native dialog, shown once on the first run of the Magican browser, that offers to replace the old Magican desktop app (a separate, older app with the same name). Magican and Magic Beans are product and company names and are not translated.">
+          The old Magican is back
+        </message>
+        <message name="IDS_MAGICAN_RETIRE_DESKTOP_RESTORED" desc="Body of the notice after the old app was restored: it is not running yet. Magican: the native dialog, shown once on the first run of the Magican browser, that offers to replace the old Magican desktop app (a separate, older app with the same name). Magican and Magic Beans are product and company names and are not translated.">
+          Open the old Magican from Applications, or log in again to start it.
+        </message>
         <message name="IDS_CONTENT_CONTEXT_ACCESSIBILITY_LABELS_DIALOG_TITLE" desc="The title of a dialog that asks whether to integrate the accessibility image labeling service of Google to Chrome.">
           Get image descriptions from Google?
         </message>

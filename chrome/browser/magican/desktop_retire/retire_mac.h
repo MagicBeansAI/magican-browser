@@ -50,6 +50,13 @@ class MacRetireOs : public RetireOs {
 // (IDS_MAGICAN_RETIRE_DESKTOP_*). True for Replace; Escape declines.
 bool ShowConsentDialog(const ConsentContent& content);
 
+// UI thread: names copies with Desktop's ID that Magic Beans did not sign
+// (UnverifiedNoticeFor), localized.
+void ShowUnverifiedNotice(const ConsentContent& content);
+
+// UI thread: after a complete rollback, how the old app starts again.
+void ShowRestoredNotice();
+
 // UI thread: what did not work, once.
 void ShowRetireNotice(const std::string& title,
                       const std::vector<std::string>& lines);

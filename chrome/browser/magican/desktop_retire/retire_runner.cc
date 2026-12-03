@@ -195,16 +195,24 @@ Footprint CollectFootprint(const BundleProbe& probe,
   }
   footprint.record = ReadRecord(paths.support);
 
-  // Running: a signed Desktop is Desktop; anything else with its ID (or an
-  // unbundled build) only blocks the silent handover (Fable r1 #7).
+  footprint.collected_at = base::Time::Now();
+  // Running: a signed Desktop is Desktop, also from a translocation; an
+  // unsigned app with its ID, or an unbundled build, is an unverified copy
+  // (Fable r1 #7, r2-2). Never the browser's own bundle (Fable r2-1).
   for (const base::FilePath& bundle : probe.running_bundles) {
+    if (bundle == paths.own_bundle ||
+        (!paths.own_bundle.empty() && paths.own_bundle.IsParent(bundle))) {
+      continue;
+    }
     if (os.IsSignedDesktop(bundle)) {
       footprint.running = true;
+    } else {
+      footprint.unverified_running = true;
+      AddUnique(footprint.unverified_bundles, bundle);
     }
   }
-  if (!footprint.running && (probe.running || os.DesktopRunning())) {
-    footprint.unverified_present = true;
-  }
+  footprint.unverified_running |= probe.unbundled_running;
+  footprint.running |= os.DesktopRunning();
 
   std::vector<base::FilePath> candidates;
   for (const base::FilePath& path : probe.registered) {
@@ -251,13 +259,16 @@ Footprint CollectFootprint(const BundleProbe& probe,
       continue;
     }
     if (!os.IsSignedDesktop(candidate)) {
-      footprint.unverified_present = true;
+      AddUnique(footprint.unverified_bundles, candidate);
       continue;
     }
     footprint.bundles.push_back(
         {candidate,
          ResolvedRemovableBundle(candidate, paths.home).has_value()});
   }
+
+  footprint.unverified_present =
+      footprint.unverified_running || !footprint.unverified_bundles.empty();
 
   for (OwnerMarker marker : kAllOwnerMarkers) {
     footprint.markers.push_back(ReadOwnerMarker(
@@ -299,6 +310,7 @@ RunResult RunRetirement(const RetirePlan& plan,
   // stops the run before the next change (Fable r1 #4).
   const auto abort_run = [&result] {
     result.aborted = true;
+    result.record_failed = true;
     result.failures.push_back(kRecordFailure);
     return result;
   };
@@ -325,6 +337,19 @@ RunResult RunRetirement(const RetirePlan& plan,
           "The old Magican app didn't quit, so nothing was changed. Quit it "
           "from its menu-bar icon, then open Magican again.");
       return result;
+    }
+  }
+
+  // The dialog or the notice names unverified copies: each once, a running
+  // one at most every kAskAgainAfter.
+  if (plan.Has(Step::kReportUnverified) ||
+      (plan.needs_consent &&
+       (!plan.unverified_bundles.empty() || plan.unverified_running))) {
+    for (const base::FilePath& path : plan.unverified_bundles) {
+      AddUnique(record.unverified_reported, path);
+    }
+    if (plan.unverified_running) {
+      record.unverified_noticed_at = now;
     }
   }
 
@@ -496,6 +521,7 @@ RunResult RunRollback(const RetirePaths& paths, RetireOs& os) {
   record.state = RetireState::kRollbackPartial;
   if (!save()) {
     result.aborted = true;
+    result.record_failed = true;
     result.failures.push_back(kRecordFailure);
     return result;
   }
@@ -605,6 +631,7 @@ RunResult RunRollback(const RetirePaths& paths, RetireOs& os) {
     }
     if (!save()) {
       result.aborted = true;
+      result.record_failed = true;
       result.failures.push_back(kRecordFailure);
       return result;
     }
@@ -619,9 +646,11 @@ RunResult RunRollback(const RetirePaths& paths, RetireOs& os) {
   }
   if (!save()) {
     result.aborted = true;
+    result.record_failed = true;
     result.failures.push_back(kRecordFailure);
     return result;
   }
+  result.rolled_back = complete;
   // The host gateway and Edge drop ownership only on a fresh start.
   result.restart_browser = markers_restored;
   return result;

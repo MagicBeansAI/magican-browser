@@ -46,6 +46,7 @@ source_set("desktop_retire") {
     "//chrome/browser/magican/os:url_handler",
     "//chrome/common:magican_features",
     "//ui/base",
+    "//ui/strings",
   ]
   frameworks = [
     "AppKit.framework",

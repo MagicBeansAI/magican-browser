@@ -329,7 +329,11 @@ bool MoveFileTo(const base::FilePath& file, const base::FilePath& destination) {
 
 bool CopyFileTo(const base::FilePath& file, const base::FilePath& destination) {
   base::ScopedBlockingCall blocking(FROM_HERE, base::BlockingType::MAY_BLOCK);
-  return base::CopyFile(file, destination);
+  // Temporary file, fsync and rename: a crash never leaves a truncated
+  // backup that a rollback would write over the original (Fable r2 note).
+  const std::optional<std::string> contents =
+      ReadSmallRegularFile(file, kPlistLimit);
+  return contents && AtomicReplaceFile(destination, *contents, 0600);
 }
 
 std::optional<base::FilePath> ResolvedRemovableBundle(

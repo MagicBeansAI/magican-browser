@@ -67,7 +67,8 @@ std::optional<base::FilePath> BackupPathFor(const base::FilePath& file,
 // Moves `file` to `destination`, renaming when it can and copying then
 // unlinking otherwise.
 bool MoveFileTo(const base::FilePath& file, const base::FilePath& destination);
-// Copies `file` to `destination`; `file` stays.
+// Copies `file` (a regular file of at most 1 MiB) to `destination`
+// atomically (temporary file, fsync, rename), mode 0600; `file` stays.
 bool CopyFileTo(const base::FilePath& file, const base::FilePath& destination);
 
 // The real path of `bundle` when the browser may move it to the Trash: the

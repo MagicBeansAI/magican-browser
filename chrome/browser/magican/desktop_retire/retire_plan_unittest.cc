@@ -264,6 +264,9 @@ TEST(DesktopRetireRecordTest, RoundTrips) {
                             "desktop\n"});
   record.registered_login_item = true;
   record.login_item_enabled = true;
+  record.unverified_reported = {base::FilePath("/build/Magican.app")};
+  record.unverified_noticed_at =
+      base::Time::FromSecondsSinceUnixEpoch(1'800'000'100);
   record.trashed.push_back(
       {base::FilePath("/Applications/Intended.app"), base::FilePath()});
 
@@ -280,6 +283,8 @@ TEST(DesktopRetireRecordTest, RoundTrips) {
   EXPECT_EQ(parsed->markers, record.markers);
   EXPECT_TRUE(parsed->registered_login_item);
   EXPECT_TRUE(parsed->login_item_enabled);
+  EXPECT_EQ(parsed->unverified_reported, record.unverified_reported);
+  EXPECT_EQ(parsed->unverified_noticed_at, record.unverified_noticed_at);
   record.state = RetireState::kRollbackPartial;
   EXPECT_EQ(ParseRecord(SerializeRecord(record))->state,
             RetireState::kRollbackPartial);
@@ -486,12 +491,53 @@ TEST(DesktopRetirePlanTest, ARollbackSuppressesEverything) {
   }
 }
 
-TEST(DesktopRetirePlanTest, AnUnverifiedCopyBlocksTheSilentHandover) {
+TEST(DesktopRetirePlanTest, UnverifiedCopiesAreNamedOnceAndHandedOver) {
+  const base::FilePath copy("/Users/fixture/dev/Magican.app");
   Footprint footprint;
   footprint.markers = AllMarkers(std::nullopt);
+  footprint.unverified_bundles = {copy};
   footprint.unverified_present = true;
-  EXPECT_FALSE(DesktopPresent(footprint)) << "never shown in the dialog";
+  footprint.collected_at = base::Time::FromSecondsSinceUnixEpoch(1'800'000'000);
+  EXPECT_FALSE(DesktopPresent(footprint)) << "no consent dialog for it";
+  EXPECT_EQ(
+      PlanRetirement(footprint).steps,
+      (std::vector<Step>{Step::kWriteOwnerMarkers, Step::kReportUnverified}));
+
+  RetireRecord record;
+  record.state = RetireState::kDone;
+  record.unverified_reported = {copy};
+  footprint.record = record;
+  EXPECT_EQ(PlanRetirement(footprint).steps,
+            std::vector<Step>{Step::kWriteOwnerMarkers});
+
+  // Running: the markers wait; noticed at most once per kAskAgainAfter.
+  footprint.unverified_running = true;
+  EXPECT_EQ(PlanRetirement(footprint).steps,
+            std::vector<Step>{Step::kReportUnverified});
+  record.unverified_noticed_at = footprint.collected_at - base::Hours(1);
+  footprint.record = record;
   EXPECT_TRUE(PlanRetirement(footprint).empty());
+  record.unverified_noticed_at = footprint.collected_at - kAskAgainAfter;
+  footprint.record = record;
+  EXPECT_EQ(PlanRetirement(footprint).steps,
+            std::vector<Step>{Step::kReportUnverified});
+}
+
+TEST(DesktopRetirePlanTest, NeverReplacedWhileAnUnverifiedCopyExists) {
+  Footprint footprint;
+  footprint.login_item_plist = LoginItem(
+      "Magican", "/Applications/Magican.app/Contents/MacOS/magician-desktop");
+  footprint.unverified_bundles = {base::FilePath("/Applications/Magican.app")};
+  footprint.unverified_present = true;
+  const RetirePlan plan = PlanRetirement(footprint);
+  ASSERT_TRUE(plan.needs_consent);
+  EXPECT_TRUE(plan.desktop_bundle_found);
+  EXPECT_TRUE(plan.bundles_to_trash.empty()) << "never moved";
+  const ConsentContent content = ConsentContentFor(plan, false);
+  EXPECT_FALSE(base::Contains(content.lines, ConsentLine::kLeftovers));
+  EXPECT_EQ(content.lines.back(), ConsentLine::kUnverifiedCopies);
+  EXPECT_EQ(content.unverified,
+            std::vector<std::string>{"/Applications/Magican.app"});
 }
 
 }  // namespace

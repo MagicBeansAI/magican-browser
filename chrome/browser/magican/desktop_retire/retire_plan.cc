@@ -199,6 +199,32 @@ bool IsUnder(const base::FilePath& path, const base::FilePath& parent) {
   return !parent.empty() && parent.IsParent(path);
 }
 
+// Up to kMaxListedCopies DialogPath()s of `paths`; `*more` when there were
+// more.
+std::vector<std::string> ListedPaths(const std::vector<base::FilePath>& paths,
+                                     bool* more) {
+  std::vector<std::string> listed;
+  for (const base::FilePath& path : paths) {
+    if (listed.size() == kMaxListedCopies) {
+      *more = true;
+      break;
+    }
+    listed.push_back(DialogPath(path));
+  }
+  return listed;
+}
+
+void AddUnverifiedLines(const RetirePlan& plan, ConsentContent& content) {
+  if (!plan.unverified_bundles.empty()) {
+    content.lines.push_back(ConsentLine::kUnverifiedCopies);
+    content.unverified =
+        ListedPaths(plan.unverified_bundles, &content.more_unverified);
+  }
+  if (plan.unverified_running) {
+    content.lines.push_back(ConsentLine::kUnverifiedRunning);
+  }
+}
+
 bool AlreadyLeftInPlace(const Footprint& footprint,
                         const base::FilePath& bundle) {
   return footprint.record &&
@@ -464,6 +490,15 @@ std::string SerializeRecord(const RetireRecord& record) {
   dict.Set("markers", std::move(markers));
   dict.Set("registered_login_item", record.registered_login_item);
   dict.Set("login_item_enabled", record.login_item_enabled);
+  base::ListValue reported;
+  for (const base::FilePath& path : record.unverified_reported) {
+    reported.Append(base::FilePathToValue(path));
+  }
+  dict.Set("unverified_reported", std::move(reported));
+  if (!record.unverified_noticed_at.is_null()) {
+    dict.Set("unverified_noticed_at",
+             base::TimeToValue(record.unverified_noticed_at));
+  }
   return base::WriteJsonWithOptions(dict, base::OPTIONS_PRETTY_PRINT)
       .value_or("{}");
 }
@@ -554,6 +589,22 @@ std::optional<RetireRecord> ParseRecord(std::string_view json) {
       dict->FindBool("registered_login_item").value_or(false);
   record.login_item_enabled =
       dict->FindBool("login_item_enabled").value_or(false);
+  if (const base::ListValue* reported = dict->FindList("unverified_reported")) {
+    for (const base::Value& entry : *reported) {
+      auto path = base::ValueToFilePath(entry);
+      if (!path || !path->IsAbsolute()) {
+        return std::nullopt;
+      }
+      record.unverified_reported.push_back(std::move(*path));
+    }
+  }
+  if (const base::Value* noticed = dict->Find("unverified_noticed_at")) {
+    std::optional<base::Time> time = base::ValueToTime(noticed);
+    if (!time) {
+      return std::nullopt;
+    }
+    record.unverified_noticed_at = *time;
+  }
   return record;
 }
 
@@ -610,22 +661,44 @@ RetirePlan PlanRetirement(const Footprint& footprint) {
       footprint.record->login_item_enabled &&
       !footprint.record->registered_login_item &&
       footprint.record->state != RetireState::kDeclined;
+  // Copies with Desktop's ID but not its signature are named, never
+  // trusted or changed (Fable r2-2). While one runs, the markers wait: it
+  // may own the duties they hand over.
+  plan.unverified_bundles = footprint.unverified_bundles;
+  plan.unverified_running = footprint.unverified_running;
+  if (footprint.unverified_running) {
+    plan.markers_to_write.clear();
+  }
   if (!DesktopPresent(footprint)) {
-    // A copy with Desktop's ID but not its signature may be a Desktop this
-    // browser cannot vouch for: no silent handover (Fable r1 #5, #7).
-    if (!plan.markers_to_write.empty() && !footprint.unverified_present) {
+    // With only unsigned copies left, the browser still takes the duties
+    // over, after a notice that names them.
+    if (!plan.markers_to_write.empty()) {
       plan.steps.push_back(Step::kWriteOwnerMarkers);
-    } else {
-      plan.markers_to_write.clear();
     }
     if (resume_login_item) {
       plan.steps.push_back(Step::kRegisterLoginItem);
+    }
+    const bool new_copy = std::ranges::any_of(
+        footprint.unverified_bundles, [&footprint](const base::FilePath& path) {
+          return !footprint.record ||
+                 !base::Contains(footprint.record->unverified_reported, path);
+        });
+    const base::Time noticed = footprint.record
+                                   ? footprint.record->unverified_noticed_at
+                                   : base::Time();
+    const bool running_notice_due =
+        footprint.unverified_running &&
+        (noticed.is_null() || footprint.collected_at < noticed ||
+         footprint.collected_at - noticed >= kAskAgainAfter);
+    if (new_copy || running_notice_due) {
+      plan.steps.push_back(Step::kReportUnverified);
     }
     return plan;
   }
 
   plan.needs_consent = true;
-  plan.desktop_bundle_found = !footprint.bundles.empty();
+  plan.desktop_bundle_found =
+      !footprint.bundles.empty() || !footprint.unverified_bundles.empty();
   const bool supervised =
       footprint.backend_plist && SupervisesDesktop(*footprint.backend_plist);
   if (footprint.running || supervised) {
@@ -725,14 +798,16 @@ ConsentContent ConsentContentFor(const RetirePlan& plan, bool desktop_running) {
   content.lines.push_back(ConsentLine::kPermissions);
   if (!plan.bundles_left_in_place.empty()) {
     content.lines.push_back(ConsentLine::kLeftInPlace);
-    for (const base::FilePath& path : plan.bundles_left_in_place) {
-      if (content.left_in_place.size() == kMaxListedCopies) {
-        content.more_left_in_place = true;
-        break;
-      }
-      content.left_in_place.push_back(DialogPath(path));
-    }
+    content.left_in_place =
+        ListedPaths(plan.bundles_left_in_place, &content.more_left_in_place);
   }
+  AddUnverifiedLines(plan, content);
+  return content;
+}
+
+ConsentContent UnverifiedNoticeFor(const RetirePlan& plan) {
+  ConsentContent content;
+  AddUnverifiedLines(plan, content);
   return content;
 }
 

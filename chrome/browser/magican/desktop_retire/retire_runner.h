@@ -70,10 +70,11 @@ class RetireOs {
   // identifier kDesktopBundleId, magican::os::IsSignedDesktopBundle). Only
   // such a bundle is shown, quit for, or moved (Fable r1 #7).
   virtual bool IsSignedDesktop(const base::FilePath& bundle) = 0;
-  // Running Desktop instances, live.
+  // Running Desktop instances carrying Desktop's signature, live.
   virtual bool DesktopRunning() = 0;
-  // Asks every running Desktop instance to quit, then force-quits what is
-  // left after a grace period. True when none is left.
+  // Asks every running signed Desktop instance to quit, then force-quits
+  // those left after a grace period. Never touches an unsigned app with
+  // Desktop's ID (Fable r2-2). True when no signed instance is left.
   virtual bool QuitDesktop() = 0;
   // The bundle's new location in the Trash.
   virtual std::optional<base::FilePath> MoveToTrash(
@@ -96,8 +97,11 @@ struct BundleProbe {
   ~BundleProbe();
 
   std::vector<base::FilePath> registered;
+  // Bundles of running apps with Desktop's ID, signed or not.
   std::vector<base::FilePath> running_bundles;
   bool running = false;
+  // An unbundled Desktop build (cargo run) is running: no ID, no path.
+  bool unbundled_running = false;
 };
 
 // Everything PlanRetirement needs. Bundle candidates are the probe's,
@@ -105,7 +109,8 @@ struct BundleProbe {
 // item's bundle and the backend's recorded --desktop-app. A candidate that
 // is `own_bundle` or inside it, in a Trash or translocation, on a read-only
 // volume, or without identifier kDesktopBundleId is skipped. One with the
-// identifier but not Desktop's code signature sets `unverified_present`.
+// identifier but not Desktop's code signature is kept in
+// `unverified_bundles` (and `unverified_present`), never in `bundles`.
 // The rest are Desktop bundles, removable only when
 // ResolvedRemovableBundle accepts their real path.
 Footprint CollectFootprint(const BundleProbe& probe,
@@ -121,8 +126,13 @@ struct RunResult {
   // User-facing sentences for what did not work. Paths only, no contents.
   std::vector<std::string> failures;
   bool restart_browser = false;
-  // Desktop could not be stopped, so nothing after the quit ran.
+  // Desktop could not be stopped, or the record could not be saved, so
+  // nothing after that ran.
   bool aborted = false;
+  // The abort was a record that could not be saved.
+  bool record_failed = false;
+  // A rollback that restored everything (state kRolledBack).
+  bool rolled_back = false;
 };
 
 // Runs `plan` (made from `footprint`) and records it. Each step re-checks

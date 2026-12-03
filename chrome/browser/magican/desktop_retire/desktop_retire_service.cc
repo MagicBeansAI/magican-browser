@@ -92,9 +92,11 @@ FirstPass RunFirstPass(BundleProbe probe, bool rollback) {
     pass.ask = ShouldAsk(pass.footprint.record, base::Time::Now());
     return pass;
   }
-  // Nothing of Desktop is left: only missing owner markers, silently.
+  // Nothing signed of Desktop is left: missing owner markers silently, and
+  // a notice for unsigned copies (kReportUnverified).
   pass.result =
       RunRetirement(plan, pass.footprint, pass.paths, os, base::Time::Now());
+  pass.plan = std::move(plan);
   return pass;
 }
 
@@ -107,8 +109,9 @@ RunResult RunConsented(RetirePlan plan,
 
 void OnConsentedRun(base::RepeatingClosure restart, RunResult result) {
   if (!result.failures.empty()) {
-    ShowRetireNotice(result.aborted ? "The old Magican is still running"
-                                    : "Some of the old Magican is still here",
+    ShowRetireNotice(result.record_failed ? "Magican couldn't save its changes"
+                     : result.aborted     ? "The old Magican is still running"
+                                      : "Some of the old Magican is still here",
                      result.failures);
   }
   if (result.restart_browser && !result.aborted) {
@@ -141,8 +144,13 @@ void OnFirstPass(scoped_refptr<StartHolder> start,
   RunStartOnce(std::move(start));
   if (pass.rollback) {
     if (!pass.result.failures.empty()) {
-      ShowRetireNotice("The old Magican was only partly restored",
+      ShowRetireNotice(pass.result.record_failed
+                           ? "Magican couldn't save its changes"
+                           : "The old Magican was only partly restored",
                        pass.result.failures);
+    } else if (pass.result.rolled_back) {
+      // Nothing starts the old app here (Fable r1 #1): say how it starts.
+      ShowRestoredNotice();
     }
     if (pass.result.restart_browser) {
       restart.Run();
@@ -154,7 +162,16 @@ void OnFirstPass(scoped_refptr<StartHolder> start,
     LOG(WARNING) << "Magican: " << pass.result.failures.size()
                  << " owner handover step(s) did not complete";
   }
-  if (!pass.plan.needs_consent || pass.ask != PromptDecision::kAsk) {
+  if (!pass.plan.needs_consent) {
+    if (pass.plan.Has(Step::kReportUnverified) && !pass.result.aborted) {
+      base::SequencedTaskRunner::GetCurrentDefault()->PostDelayedTask(
+          FROM_HERE,
+          base::BindOnce(&ShowUnverifiedNotice, UnverifiedNoticeFor(pass.plan)),
+          kDialogDelay);
+    }
+    return;
+  }
+  if (pass.ask != PromptDecision::kAsk) {
     return;
   }
   base::SequencedTaskRunner::GetCurrentDefault()->PostDelayedTask(
