@@ -35,8 +35,10 @@ void PostSetPowerHold(PowerHold hold, bool held);
 
 // UI thread, once, for the user's own browser. Applies general.prevent_sleep
 // from magician.toml now and again whenever the file changes, whichever
-// process wrote it (browser Settings, the settings socket or Desktop).
-// An unreadable or malformed file leaves the hold as it was.
+// process wrote it (browser Settings, the settings socket or Desktop). The
+// file is watched before it is read, re-read on every event and once a
+// minute, and the hold is released whenever the file cannot be read or
+// parsed or the watch fails (the watch is then retried with backoff).
 void MaybeStartPreventSleep();
 
 }  // namespace magican::power

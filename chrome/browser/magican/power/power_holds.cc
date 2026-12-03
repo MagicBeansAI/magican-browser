@@ -4,7 +4,9 @@
 
 #include "chrome/browser/magican/power/power_holds.h"
 
+#include <algorithm>
 #include <array>
+#include <memory>
 #include <optional>
 #include <utility>
 
@@ -13,9 +15,13 @@
 #include "base/files/file_util.h"
 #include "base/functional/bind.h"
 #include "base/location.h"
+#include "base/memory/weak_ptr.h"
 #include "base/no_destructor.h"
+#include "base/task/sequenced_task_runner.h"
 #include "base/task/thread_pool.h"
 #include "base/threading/sequence_bound.h"
+#include "base/time/time.h"
+#include "base/timer/timer.h"
 #include "chrome/browser/magican/settings/settings_document.h"
 #include "chrome/browser/magican/settings/settings_store.h"
 #include "content/public/browser/browser_task_traits.h"
@@ -95,8 +101,15 @@ Holds& GetHolds() {
   return *holds;
 }
 
-// Lives on its own blocking sequence. Posts only changes of the effective
-// value, so a rewrite of another field never touches the hold.
+constexpr auto kInitialWatchRetry = base::Seconds(1);
+constexpr auto kMaxWatchRetry = base::Minutes(1);
+// A backstop for an event the watcher never delivers.
+constexpr auto kRereadInterval = base::Minutes(1);
+
+// Lives on its own blocking sequence. It holds the lock only while it can
+// both read the file and watch it: every event, every watcher error and
+// every periodic re-read reads the file again, and any failure releases the
+// lock. Only changes of the effective value are posted.
 class PreventSleepWatcher {
  public:
   PreventSleepWatcher() = default;
@@ -110,33 +123,88 @@ class PreventSleepWatcher {
     if (path_.empty()) {
       return;
     }
-    Apply();
-    // The settings writers replace the file by rename. The watcher follows
-    // the path, not the old inode.
-    watcher_.Watch(path_, base::FilePathWatcher::Type::kNonRecursive,
-                   base::BindRepeating(&PreventSleepWatcher::OnChanged,
-                                       base::Unretained(this)));
+    Watch();
   }
 
  private:
-  void OnChanged(const base::FilePath&, bool) { Apply(); }
+  // Register before reading, so a save between the two is never missed.
+  // The settings writers replace the file by rename; the watcher follows the
+  // path, not the old inode.
+  void Watch() {
+    watcher_ = std::make_unique<base::FilePathWatcher>();
+    if (!watcher_->Watch(path_, base::FilePathWatcher::Type::kNonRecursive,
+                         base::BindRepeating(&PreventSleepWatcher::OnChanged,
+                                             weak_factory_.GetWeakPtr()))) {
+      Lost();
+      return;
+    }
+    retry_delay_ = kInitialWatchRetry;
+    reread_.Start(FROM_HERE, kRereadInterval,
+                  base::BindRepeating(&PreventSleepWatcher::Apply,
+                                      weak_factory_.GetWeakPtr()));
+    Apply();
+  }
+
+  void OnChanged(const base::FilePath&, bool error) {
+    if (error) {
+      // macOS cancels the subscription after reporting an error (including
+      // an event overflow): watch again with a fresh watcher. Release now;
+      // replace the watcher outside its own callback.
+      Post(false);
+      base::SequencedTaskRunner::GetCurrentDefault()->PostTask(
+          FROM_HERE, base::BindOnce(&PreventSleepWatcher::Lost,
+                                    weak_factory_.GetWeakPtr()));
+      return;
+    }
+    Apply();
+  }
+
+  // Unwatched, a later save could not be followed: release now, and retry
+  // with backoff. The retry reads the file again once it is watching.
+  void Lost() {
+    watcher_.reset();
+    reread_.Stop();
+    Post(false);
+    if (retry_pending_) {
+      return;
+    }
+    retry_pending_ = true;
+    base::SequencedTaskRunner::GetCurrentDefault()->PostDelayedTask(
+        FROM_HERE,
+        base::BindOnce(&PreventSleepWatcher::Retry, weak_factory_.GetWeakPtr()),
+        retry_delay_);
+    retry_delay_ = std::min(retry_delay_ * 2, kMaxWatchRetry);
+  }
+
+  void Retry() {
+    retry_pending_ = false;
+    Watch();
+  }
 
   void Apply() {
     const auto document = settings::ReadConfigFile(path_);
-    if (!document.has_value()) {
+    const std::optional<bool> prevent =
+        document.has_value() ? settings::ReadPreventSleep(*document)
+                             : std::nullopt;
+    // An unreadable, oversize, non-regular or malformed file releases.
+    Post(prevent.value_or(false));
+  }
+
+  void Post(bool held) {
+    if (applied_ == held) {
       return;
     }
-    const std::optional<bool> prevent = settings::ReadPreventSleep(*document);
-    if (!prevent || prevent == applied_) {
-      return;
-    }
-    applied_ = prevent;
-    PostSetPowerHold(PowerHold::kPreventSleep, *prevent);
+    applied_ = held;
+    PostSetPowerHold(PowerHold::kPreventSleep, held);
   }
 
   base::FilePath path_;
-  base::FilePathWatcher watcher_;
+  std::unique_ptr<base::FilePathWatcher> watcher_;
+  base::RepeatingTimer reread_;
+  base::TimeDelta retry_delay_ = kInitialWatchRetry;
+  bool retry_pending_ = false;
   std::optional<bool> applied_;
+  base::WeakPtrFactory<PreventSleepWatcher> weak_factory_{this};
 };
 
 }  // namespace
