@@ -29,6 +29,12 @@ def main():
         data = (args.assets / filename).read_bytes()
         if not data:
             raise ValueError(f"{filename} is empty")
+        if symbol == "kThisMacHtml":
+            link = b'<p><a href="no_ai_sites.html">No AI sites</a></p>'
+            if b"</body>" in data:
+                data = data.replace(b"</body>", link + b"</body>", 1)
+            else:
+                data += link
         lines.append(f"inline constexpr uint8_t {symbol}[] = {{")
         for offset in range(0, len(data), 16):
             chunk = data[offset:offset + 16]

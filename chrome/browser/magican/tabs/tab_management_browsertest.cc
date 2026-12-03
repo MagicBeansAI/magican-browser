@@ -21,6 +21,7 @@
 #include "chrome/browser/magican/automation/automation_session.h"
 #include "chrome/browser/magican/automation/browser_automation_host.h"
 #include "chrome/browser/magican/automation/method_policy.h"
+#include "chrome/browser/magican/common/no_ai_tab.h"
 #include "chrome/browser/magican/tabs/tab_management_close.h"
 #include "chrome/browser/profiles/profile.h"
 #include "chrome/browser/tab_list/tab_list_interface.h"
@@ -223,6 +224,22 @@ IN_PROC_BROWSER_TEST_F(TabManagementBrowserTest, InventoryRequiresEligibility) {
   ReplyFuture future;
   Request(BrowserLevelAction::kListTabs, {}, future);
   EXPECT_FALSE(future.Take().has_value());
+}
+
+IN_PROC_BROWSER_TEST_F(TabManagementBrowserTest, NoAiOmittedFromInventory) {
+  const GURL url = embedded_test_server()->GetURL("/title1.html");
+  auto* tab = Open(PrimaryWindow(), url);
+  const auto inventory = Inventory();
+  auto id = IdForUrl(inventory, url);
+  ASSERT_FALSE(id.empty());
+
+  SetNoAiTab(tab, true);
+  auto params = Intent(inventory, "no-ai-switch");
+  params.Set("tabId", std::move(id));
+  ReplyFuture reply;
+  Request(BrowserLevelAction::kSwitchTab, std::move(params), reply);
+  EXPECT_NE("ok", Status(reply.Take()));
+  EXPECT_TRUE(IdForUrl(Inventory(), url).empty());
 }
 
 IN_PROC_BROWSER_TEST_F(TabManagementBrowserTest, IntentReplayAndStaleDocument) {

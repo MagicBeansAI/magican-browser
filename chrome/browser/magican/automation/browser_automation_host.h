@@ -340,6 +340,7 @@ class BrowserAutomationHost : public AutomationHost,
   bool IsTabPrivate(TabKey tab) const override;
   scoped_refptr<TabOutputCancellation> GetTabOutputCancellation(
       TabKey tab) override;
+  scoped_refptr<TabOutputCancellation> GetSnapshotOutputCancellation() override;
   // The background-rendering check (rendering_probe.h) of an `in_window`
   // lane, on one of its attached tabs; a lane that fails moves to a window of
   // its own (automation_surface.js:212-248).

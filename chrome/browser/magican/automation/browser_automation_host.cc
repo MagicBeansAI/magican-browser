@@ -43,6 +43,7 @@
 #include "chrome/browser/magican/menus/contextual_assist_control.h"
 #include "chrome/browser/magican/purposes/tab_purposes.h"
 #include "chrome/browser/magican/signals/page_signals_service.h"
+#include "chrome/browser/magican/signals/whatsapp_ring.h"
 #include "chrome/browser/magican/sync/magican_sync_endpoint.h"
 #include "chrome/browser/magican/tabs/tab_management.h"
 #include "chrome/browser/magican/wheel/wheel_controller.h"
@@ -1199,12 +1200,16 @@ bool BrowserAutomationHost::SendControlEvent(std::string_view method,
   // that is closing, or whose outbound queue is full, does not count
   // (contract v1 §9.3; swap-codex-P1signals-r2 #5, swap-X3-C2-followups-r2).
   bool accepted = false;
+  const bool carries_page_data = method == signals::kAmbientSignalsBatchEvent ||
+                                 method == menus::kSaveSelectionToNotesEvent;
+  const auto cancellation =
+      carries_page_data ? GetSnapshotOutputCancellation() : nullptr;
   // A copy: a session that closes, or whose transport refuses the frame,
   // leaves control_sessions_ at once, so the loop must not depend on the
   // list staying put.
   const std::vector<raw_ptr<AutomationSession>> recipients = control_sessions_;
   for (AutomationSession* session : recipients) {
-    if (session->SendControlEvent(method, params)) {
+    if (session->SendControlEvent(method, params, cancellation)) {
       accepted = true;
     }
   }
@@ -1828,6 +1833,11 @@ BrowserAutomationHost::GetTabOutputCancellation(TabKey tab) {
   return contents ? magican::GetNoAiCancellation(contents) : nullptr;
 }
 
+scoped_refptr<TabOutputCancellation>
+BrowserAutomationHost::GetSnapshotOutputCancellation() {
+  return magican::GetNoAiSnapshotCancellation();
+}
+
 bool BrowserAutomationHost::IsTabPrivate(TabKey tab) const {
   return magican::NoAiTab(ContentsFor(tab));
 }
@@ -1845,9 +1855,10 @@ void BrowserAutomationHost::OnNoAiTabChanged(
   if (tab_management_) {
     tab_management_->ForgetContents(contents.get());
   }
-  GetBindTicketStore().RevokeTab(
-      sessions::SessionTabHelper::IdForTab(contents.get()).id(),
-      profile_.get());
+  const auto session_id = sessions::SessionTabHelper::IdForTab(contents.get());
+  if (session_id.is_valid()) {
+    GetBindTicketStore().RevokeTab(session_id.id(), profile_.get());
+  }
   const auto agent = content::DevToolsAgentHost::GetOrCreateFor(contents.get());
   if (!agent) {
     return;

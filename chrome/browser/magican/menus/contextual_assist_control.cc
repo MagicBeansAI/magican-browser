@@ -129,9 +129,9 @@ class ForegroundDocument final : public base::RefCounted<ForegroundDocument>,
                                 base::Unretained(this)))) {
     no_ai_tab_subscription_ = ObserveNoAiTabChanges(base::BindRepeating(
         [](ForegroundDocument* document,
-           base::WeakPtr<content::WebContents> contents) {
-          if (contents && contents.get() == document->web_contents() &&
-              NoAiTab(contents.get())) {
+           base::WeakPtr<content::WebContents> changed) {
+          if (changed && changed.get() == document->web_contents() &&
+              NoAiTab(changed.get())) {
             document->InvalidateTab();
             document->snapshot_.title.clear();
             document->snapshot_.url = GURL();
@@ -537,10 +537,10 @@ std::optional<std::string> PrepareContextualAssistMenuProbe(
                                    {}});
   pending->no_ai_tab_subscription = ObserveNoAiTabChanges(
       base::BindRepeating([](base::WeakPtr<content::WebContents> contents) {
-        auto& pending = PendingMenuAdmission();
-        if (pending && contents && NoAiTab(contents.get()) &&
-            pending->target->web_contents() == contents.get()) {
-          pending.reset();
+        auto& queued = PendingMenuAdmission();
+        if (queued && contents && NoAiTab(contents.get()) &&
+            queued->target->web_contents() == contents.get()) {
+          queued.reset();
         }
       }));
   base::SequencedTaskRunner::GetCurrentDefault()->PostDelayedTask(

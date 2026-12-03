@@ -380,6 +380,7 @@ bool DispatchDesktopHelperRoute(std::string_view method,
     if (assist_enabled) {
       const auto presentation = queue->BeginAssistPresentation();
       params.Set("assist_presentation", presentation);
+      const bool needs_browser_probe = !browser_probe_token.empty();
       return content::GetUIThreadTaskRunner({})->PostTask(
           FROM_HERE,
           base::BindOnce(
@@ -388,8 +389,10 @@ bool DispatchDesktopHelperRoute(std::string_view method,
                   [](scoped_refptr<DesktopDutyQueue> queue,
                      std::string presentation, base::DictValue params,
                      DesktopRouteCallback reply, base::TimeTicks deadline,
+                     bool needs_browser_probe,
                      std::optional<base::DictValue> probe) {
-                    if (base::TimeTicks::Now() >= deadline ||
+                    if ((needs_browser_probe && !probe) ||
+                        base::TimeTicks::Now() >= deadline ||
                         !queue->InstallAssistProbe(presentation,
                                                    std::move(probe))) {
                       std::move(reply).Run(Unavailable());
@@ -402,7 +405,8 @@ bool DispatchDesktopHelperRoute(std::string_view method,
                     }
                   },
                   queue, presentation, std::move(params), std::move(reply),
-                  base::TimeTicks::Now() + base::Seconds(3))));
+                  base::TimeTicks::Now() + base::Seconds(3),
+                  needs_browser_probe)));
     }
   }
   return queue->Push({std::move(command), std::move(params),

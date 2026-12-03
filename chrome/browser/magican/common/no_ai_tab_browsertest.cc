@@ -55,6 +55,7 @@ class NoAiTabBrowserTest : public InProcessBrowserTest,
  protected:
   void SetUpOnMainThread() override {
     host_resolver()->AddRule("*", "127.0.0.1");
+    embedded_test_server()->ServeFilesFromSourceDirectory("content/test/data");
     ASSERT_TRUE(embedded_test_server()->Start());
   }
 
@@ -115,6 +116,10 @@ IN_PROC_BROWSER_TEST_P(NoAiTabBrowserTest, SiteRuleAndExplicitOff) {
   ToggleNoAiSiteRule(original);
   EXPECT_TRUE(HasNoAiSiteRule(original));
   EXPECT_TRUE(NoAiTab(original));
+  EXPECT_FALSE(
+      SetNoAiSiteRule(*browser()->GetProfile(), GURL("https://co.uk"), true));
+  EXPECT_FALSE(SetNoAiSiteRule(*browser()->GetProfile(),
+                               GURL("http://localhost:3002"), true));
 
   Profile* profile = browser()->GetProfile();
   auto* window =
@@ -155,6 +160,8 @@ IN_PROC_BROWSER_TEST_P(NoAiTabBrowserTest, DetachesOnlyRestrictedClients) {
       window, embedded_test_server()->GetURL("/title1.html")));
   auto* contents = window->GetTabStripModel()->GetActiveWebContents();
   auto host = content::DevToolsAgentHost::GetOrCreateFor(contents);
+  ASSERT_TRUE(content::ExecJs(
+      contents, "document.cookie = 'no_ai_test=present; path=/';"));
 
   using Source = content::DevToolsAgentHostClient::AttachmentSource;
   TestDevToolsClient automation(Source::kEmbedderAutomation);
@@ -178,6 +185,7 @@ IN_PROC_BROWSER_TEST_P(NoAiTabBrowserTest, DetachesOnlyRestrictedClients) {
   EXPECT_FALSE(host->AttachClient(&remote));
   EXPECT_FALSE(host->AttachClient(&unspecified));
   EXPECT_TRUE(host->AttachClient(&devtools));
+  EXPECT_EQ("no_ai_test=present", content::EvalJs(contents, "document.cookie"));
   EXPECT_EQ(contents, window->GetTabStripModel()->GetActiveWebContents());
   SetNoAiTab(contents, false);
   EXPECT_TRUE(pending->data.IsSet());

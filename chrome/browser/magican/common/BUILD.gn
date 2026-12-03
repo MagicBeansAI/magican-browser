@@ -72,8 +72,10 @@ source_set("no_ai_tab") {
   ]
   public_deps = [ "//base" ]
   deps = [
+    "//chrome/browser/magican/automation:url_policy",
     "//chrome/browser/profiles:profile",
     "//chrome/common:constants",
+    "//chrome/common:magican_ui_origin",
     "//components/prefs",
     "//content/public/browser",
     "//net",

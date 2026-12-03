@@ -7,9 +7,14 @@
 #include <string>
 #include <utility>
 
+#include "base/command_line.h"
 #include "base/no_destructor.h"
+#include "base/notreached.h"
 #include "base/values.h"
+#include "chrome/browser/magican/automation/url_policy.h"
 #include "chrome/browser/profiles/profile.h"
+#include "chrome/common/chrome_switches.h"
+#include "chrome/common/magican_ui_origin.h"
 #include "chrome/common/pref_names.h"
 #include "components/prefs/pref_service.h"
 #include "components/prefs/scoped_user_pref_update.h"
@@ -33,15 +38,30 @@ Changes() {
   return *changes;
 }
 
+scoped_refptr<NoAiCancellation>& SnapshotCancellation() {
+  static base::NoDestructor<scoped_refptr<NoAiCancellation>> cancellation;
+  return *cancellation;
+}
+
 std::string SiteKey(const GURL& url) {
-  if (!url.SchemeIsHTTPOrHTTPS()) {
+  if (!url.is_valid() || !url.SchemeIsHTTPOrHTTPS()) {
+    return {};
+  }
+  const auto origin = chrome::ResolveMagicanUiOrigin(
+      base::CommandLine::ForCurrentProcess()->GetSwitchValueASCII(
+          switches::kMagicanUiOrigin));
+  if (automation::IsMagicianUiUrl(url, origin)) {
     return {};
   }
   if (url.HostIsIPAddress()) {
     return std::string(url.host());
   }
-  return net::registry_controlled_domains::GetDomainAndRegistry(
+  std::string key = net::registry_controlled_domains::GetDomainAndRegistry(
       url, net::registry_controlled_domains::INCLUDE_PRIVATE_REGISTRIES);
+  if (key.ends_with('.')) {
+    key.pop_back();
+  }
+  return key;
 }
 
 Profile* TabProfile(content::WebContents* contents) {
@@ -70,6 +90,10 @@ class NoAiTabState : public content::WebContentsObserver,
         (state == State::kEnabled || state_ == State::kEnabled)) {
       cancellation_->data.Set();
       cancellation_.reset();
+    }
+    if (state == State::kEnabled && SnapshotCancellation()) {
+      SnapshotCancellation()->data.Set();
+      SnapshotCancellation().reset();
     }
     state_ = state;
     Changes().Notify(web_contents()->GetWeakPtr());
@@ -147,6 +171,14 @@ scoped_refptr<NoAiCancellation> GetNoAiCancellation(
   return NoAiTabState::GetOrCreateForWebContents(contents)->Cancellation();
 }
 
+scoped_refptr<NoAiCancellation> GetNoAiSnapshotCancellation() {
+  auto& cancellation = SnapshotCancellation();
+  if (!cancellation) {
+    cancellation = base::MakeRefCounted<NoAiCancellation>();
+  }
+  return cancellation;
+}
+
 void InheritNoAiTab(const content::WebContents* opener,
                     content::WebContents* contents) {
   if (NoAiTab(opener)) {
@@ -172,6 +204,7 @@ std::string_view NoAiTabSessionValue(const content::WebContents* contents) {
     case State::kSuppressed:
       return "off";
   }
+  NOTREACHED();
 }
 
 void RestoreNoAiTabSessionValue(content::WebContents* contents,
@@ -182,31 +215,37 @@ void RestoreNoAiTabSessionValue(content::WebContents* contents,
 }
 
 bool CanChangeNoAiSiteRule(content::WebContents* contents) {
-  return TabProfile(contents)->IsRegularProfile() &&
-         !SiteKey(contents->GetLastCommittedURL()).empty();
+  const auto& url = contents->GetLastCommittedURL();
+  return TabProfile(contents)->IsRegularProfile() && !url.has_username() &&
+         !url.has_password() && !SiteKey(url).empty();
 }
 
 bool HasNoAiSiteRule(content::WebContents* contents) {
   return HasSiteRule(contents, contents->GetLastCommittedURL());
 }
 
-void ToggleNoAiSiteRule(content::WebContents* contents) {
-  if (!CanChangeNoAiSiteRule(contents)) {
-    return;
+bool SetNoAiSiteRule(Profile& profile, const GURL& url, bool enabled) {
+  const std::string key = SiteKey(url);
+  if (!profile.IsRegularProfile() || key.empty() || url.has_username() ||
+      url.has_password()) {
+    return false;
   }
-  const std::string key = SiteKey(contents->GetLastCommittedURL());
-  if (HasNoAiSiteRule(contents)) {
-    ScopedListPrefUpdate update(TabProfile(contents)->GetPrefs(),
-                                prefs::kMagicanNoAiSites);
+  ScopedListPrefUpdate update(profile.GetPrefs(), prefs::kMagicanNoAiSites);
+  if (!enabled) {
     update->EraseValue(base::Value(key));
-    return;
-  }
-  {
-    ScopedListPrefUpdate update(TabProfile(contents)->GetPrefs(),
-                                prefs::kMagicanNoAiSites);
+  } else if (!update->contains(key)) {
     update->Append(key);
   }
-  SetNoAiTab(contents, true);
+  return true;
+}
+
+void ToggleNoAiSiteRule(content::WebContents* contents) {
+  const bool enabled = !HasNoAiSiteRule(contents);
+  if (SetNoAiSiteRule(*TabProfile(contents), contents->GetLastCommittedURL(),
+                      enabled) &&
+      enabled) {
+    SetNoAiTab(contents, true);
+  }
 }
 
 }  // namespace magican

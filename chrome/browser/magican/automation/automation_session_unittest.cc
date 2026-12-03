@@ -105,6 +105,8 @@ class FakeHost : public AutomationHost {
     return hidden;
   }
   ClosedTabLog& closed_tab_log() override { return closed_tab_log_; }
+  TabKey private_tab = 0;
+  bool IsTabPrivate(TabKey tab) const override { return tab == private_tab; }
   std::optional<TabTarget> FindTarget(std::string_view target_id) override {
     for (const auto& [key, target] : tabs_) {
       if (target.target_id == target_id) {
@@ -2568,6 +2570,31 @@ TEST_F(MagicanAutomationSessionTest, GetTargetsIsScopedToTheLane) {
   EXPECT_EQ("page", *info.FindString("type"));
   EXPECT_EQ(false, info.FindBool("attached"));
   EXPECT_EQ("default", *info.FindString("browserContextId"));
+}
+
+TEST_F(MagicanAutomationSessionTest, NoAiNotifiesOnlyWithTargetId) {
+  host_.AddTab(1, "https://a.example/");
+  host_.registry().Own("thread-1", 1);
+  Hello("agent-browser", R"("thread-1")");
+  ASSERT_FALSE(AttachTo("T1").empty());
+  received_.clear();
+
+  host_.private_tab = 1;
+  host_.registry().DropTab(1);
+  session_->OnTabPrivacyEnabled(1, "T1", /*lane_owned_tab=*/true);
+  ASSERT_EQ(2u, received_.size());
+  ASSERT_TRUE(received_[0].FindString("method"));
+  EXPECT_EQ("Target.detachedFromTarget", *received_[0].FindString("method"));
+  ASSERT_TRUE(received_[1].FindString("method"));
+  EXPECT_EQ("Magican.noAi", *received_[1].FindString("method"));
+  ASSERT_TRUE(received_[1].FindDict("params"));
+  EXPECT_EQ(base::DictValue().Set("targetId", "T1"),
+            *received_[1].FindDict("params"));
+
+  const auto targets = Call(R"({"id":52,"method":"Target.getTargets"})");
+  const auto* infos = targets.FindListByDottedPath("result.targetInfos");
+  ASSERT_TRUE(infos);
+  EXPECT_TRUE(infos->empty());
 }
 
 // T4, O1.

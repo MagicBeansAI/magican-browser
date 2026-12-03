@@ -12,6 +12,8 @@
 
 #include "base/containers/circular_deque.h"
 #include "base/functional/callback.h"
+#include "base/memory/ref_counted.h"
+#include "base/synchronization/atomic_flag.h"
 #include "base/time/time.h"
 #include "base/timer/timer.h"
 #include "base/values.h"
@@ -47,7 +49,10 @@ class AmbientCollector {
   // Queues one signal, dropping the oldest past kMaxQueue (:66-72), and
   // starts the 30 s tick if it is not running. A signal that would take the
   // queue past kMaxQueueBytes is dropped instead.
-  void Enqueue(base::DictValue signal);
+  using Revocation = base::RefCountedData<base::AtomicFlag>;
+  void Enqueue(base::DictValue signal,
+               scoped_refptr<Revocation> revocation = nullptr);
+  void DiscardRevoked();
 
   // One tick (:74-101): sends the first kBatchSize signals with the queue
   // depth; drops them only if the send was taken. Stops the tick once the
@@ -60,8 +65,12 @@ class AmbientCollector {
 
  private:
   SendCallback send_;
-  // Each signal with the size of its JSON.
-  base::circular_deque<std::pair<base::DictValue, size_t>> queue_;
+  struct QueuedSignal {
+    base::DictValue signal;
+    size_t bytes;
+    scoped_refptr<Revocation> revocation;
+  };
+  base::circular_deque<QueuedSignal> queue_;
   size_t queued_bytes_ = 0;
   base::RepeatingTimer timer_;
 };

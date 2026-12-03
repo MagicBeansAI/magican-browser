@@ -10,6 +10,7 @@
 #include "chrome/browser/infobars/confirm_infobar_creator.h"
 #include "chrome/browser/magican/common/automation_link.h"
 #include "chrome/browser/magican/common/no_ai_tab.h"
+#include "chrome/browser/magican/signals/ambient_collector.h"
 #include "chrome/browser/magican/signals/extension_coexistence.h"
 #include "chrome/browser/magican/signals/page_duties.h"
 #include "chrome/browser/magican/signals/page_signals_host.h"
@@ -76,6 +77,7 @@ bool PageSignalsTabHelper::InAutomationProfile() {
 void PageSignalsTabHelper::OnNoAiTabChanged(
     base::WeakPtr<content::WebContents> contents) {
   if (contents && contents.get() == web_contents() && NoAiTab(contents.get())) {
+    GetAmbientCollector().DiscardRevoked();
     RemoveInfoBar();
     host_.reset();
   }

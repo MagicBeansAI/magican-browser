@@ -11,6 +11,7 @@ source_set("browser_tests") {
     "//base/test:test_support",
     "//chrome/browser/magican/automation",
     "//chrome/browser/magican/automation:core",
+    "//chrome/browser/magican/common:no_ai_tab",
     "//chrome/browser/profiles:profile",
     "//chrome/browser/tab_list",
     "//chrome/browser/ui/browser_window",

@@ -14,9 +14,12 @@
 #include "base/memory/ref_counted_memory.h"
 #include "base/memory/weak_ptr.h"
 #include "base/values.h"
+#include "chrome/browser/magican/common/no_ai_tab.h"
 #include "chrome/browser/magican/settings_ui/settings_ui_service.h"
 #include "chrome/browser/profiles/profile.h"
+#include "chrome/common/pref_names.h"
 #include "chrome/grit/browser_resources.h"
+#include "components/prefs/pref_service.h"
 #include "content/public/browser/render_frame_host.h"
 #include "content/public/browser/web_contents.h"
 #include "content/public/browser/web_ui.h"
@@ -32,6 +35,9 @@
 
 namespace magican::settings_ui {
 namespace {
+
+constexpr char kNoAiSitesUrl[] = "chrome://magican-settings/no_ai_sites.html";
+constexpr char kNoAiSitesMessage[] = "magicanNoAiSites";
 
 #if defined(MAGICAN_WITH_THIS_MAC_SETTINGS)
 base::span<const uint8_t> ThisMacResource(std::string_view path) {
@@ -52,6 +58,10 @@ class SettingsMessageHandler final : public content::WebUIMessageHandler {
  public:
   void RegisterMessages() override {
     web_ui()->RegisterMessageCallback(
+        kNoAiSitesMessage,
+        base::BindRepeating(&SettingsMessageHandler::ManageNoAiSites,
+                            base::Unretained(this)));
+    web_ui()->RegisterMessageCallback(
         kSettingsInvokeMessage,
         base::BindRepeating(&SettingsMessageHandler::Invoke,
                             base::Unretained(this)));
@@ -60,6 +70,41 @@ class SettingsMessageHandler final : public content::WebUIMessageHandler {
   void OnJavascriptDisallowed() override { weak_factory_.InvalidateWeakPtrs(); }
 
  private:
+  void ManageNoAiSites(const base::ListValue& values) {
+    auto* frame = web_ui()->GetRenderFrameHost();
+    if (!frame || !IsActiveRegularPrimaryFrame(*frame) ||
+        frame->GetLastCommittedURL() != GURL(kNoAiSitesUrl) ||
+        frame->GetWebUI() != web_ui() || values.empty() ||
+        !values[0].is_string() || values[0].GetString().size() > 128) {
+      return;
+    }
+    AllowJavascript();
+    auto* profile = Profile::FromBrowserContext(frame->GetBrowserContext());
+    if (values.size() != 1) {
+      if (values.size() != 3 || !values[1].is_string() ||
+          values[1].GetString().empty() ||
+          values[1].GetString().size() > 1024 || !values[2].is_bool()) {
+        ResolveJavascriptCallback(
+            values[0], SettingsUiError("Enter a website or IP address."));
+        return;
+      }
+      const std::string& site = values[1].GetString();
+      const GURL url(site.find("://") == std::string::npos ? "https://" + site
+                                                           : site);
+      if (!SetNoAiSiteRule(*profile, url, values[2].GetBool())) {
+        ResolveJavascriptCallback(
+            values[0], SettingsUiError("Enter a website or IP address."));
+        return;
+      }
+    }
+    ResolveJavascriptCallback(
+        values[0], base::DictValue()
+                       .Set("ok", true)
+                       .Set("sites", profile->GetPrefs()
+                                         ->GetList(prefs::kMagicanNoAiSites)
+                                         .Clone()));
+  }
+
   content::RenderFrameHost* AdmittedFrame() {
     auto* frame = web_ui()->GetRenderFrameHost();
     if (!frame || !IsActiveRegularPrimaryFrame(*frame) ||
@@ -107,6 +152,8 @@ SettingsUI::SettingsUI(content::WebUI* web_ui) : WebUIController(web_ui) {
   source->AddResourcePath("host_bridge.js",
                           IDR_MAGICAN_SETTINGS_HOST_BRIDGE_JS);
   source->AddResourcePath("settings.js", IDR_MAGICAN_SETTINGS_JS);
+  source->AddResourcePath("no_ai_sites.html", IDR_MAGICAN_NO_AI_SITES_HTML);
+  source->AddResourcePath("no_ai_sites.js", IDR_MAGICAN_NO_AI_SITES_JS);
   source->SetDefaultResource(IDR_MAGICAN_SETTINGS_HTML);
 #if defined(MAGICAN_WITH_THIS_MAC_SETTINGS)
   source->SetRequestFilter(

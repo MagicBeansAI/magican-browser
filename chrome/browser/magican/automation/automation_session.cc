@@ -296,6 +296,11 @@ scoped_refptr<TabOutputCancellation> AutomationHost::GetTabOutputCancellation(
   return nullptr;
 }
 
+scoped_refptr<TabOutputCancellation>
+AutomationHost::GetSnapshotOutputCancellation() {
+  return nullptr;
+}
+
 bool AutomationHost::IsTabPrivate(TabKey) const {
   return false;
 }
@@ -922,8 +927,9 @@ void AutomationSession::HandleBrowserLevel(int id,
       pending_control_replies_.insert(id);
       host_->HandleTabManagementRequest(
           this, action, params,
-          base::BindOnce(&AutomationSession::ReplyControl,
-                         weak_factory_.GetWeakPtr(), id));
+          base::BindOnce(&AutomationSession::ReplyPrivacySensitiveControl,
+                         weak_factory_.GetWeakPtr(), id,
+                         host_->GetSnapshotOutputCancellation()));
       return;
     case BrowserLevelAction::kPromoteTarget:
       PromoteTarget(id, params);
@@ -1374,6 +1380,8 @@ void AutomationSession::UnpinClosedTab(int id, const base::DictValue& params) {
 }
 
 void AutomationSession::GetTargets(int id) {
+  base::AutoReset output_scope(&output_cancellation_,
+                               host_->GetSnapshotOutputCancellation());
   base::ListValue infos;
   for (const TabTarget& target : host_->ListTabs()) {
     // A3, O5, O6: a lane sees only what it owns; MagicVault's unscoped
@@ -2102,7 +2110,8 @@ void AutomationSession::GrantFill(int id, const base::DictValue& params) {
     const std::string& requested_target_id = target->GetString();
     const std::optional<TabTarget> found =
         host_->FindTarget(requested_target_id);
-    if (!found || !host_->registry().IsOwned(*lane, found->tab)) {
+    if (!found || host_->IsTabPrivate(found->tab) ||
+        !host_->registry().IsOwned(*lane, found->tab)) {
       SendError(id, kErrorInvalidParams, "targetId is invalid");
       return;
     }
@@ -2825,7 +2834,8 @@ void AutomationSession::HandleProbeContextualAssist(int id) {
   }
   pending_control_replies_.insert(id);
   host_->ProbeContextualAssist(base::BindOnce(
-      &AutomationSession::ReplyControl, weak_factory_.GetWeakPtr(), id));
+      &AutomationSession::ReplyPrivacySensitiveControl,
+      weak_factory_.GetWeakPtr(), id, host_->GetSnapshotOutputCancellation()));
 }
 
 void AutomationSession::HandleCaptureContextualAssistTab(
@@ -2860,8 +2870,10 @@ void AutomationSession::HandleCaptureContextualAssistTab(
   }
   pending_control_replies_.insert(id);
   host_->CaptureContextualAssistTab(
-      std::move(target), base::BindOnce(&AutomationSession::ReplyControl,
-                                        weak_factory_.GetWeakPtr(), id));
+      std::move(target),
+      base::BindOnce(&AutomationSession::ReplyPrivacySensitiveControl,
+                     weak_factory_.GetWeakPtr(), id,
+                     host_->GetSnapshotOutputCancellation()));
 }
 
 void AutomationSession::HandleSetWhatsAppRing(int id,
@@ -2939,6 +2951,21 @@ void AutomationSession::HandleSetSyncEndpoint(int id,
   SendResult(id, base::DictValue());
 }
 
+void AutomationSession::ReplyPrivacySensitiveControl(
+    int id,
+    scoped_refptr<TabOutputCancellation> cancellation,
+    base::expected<base::DictValue, std::string> result) {
+  if (cancellation && cancellation->data.IsSet()) {
+    if (result.has_value()) {
+      result =
+          base::unexpected(std::string("Tab context is no longer current"));
+    }
+    cancellation.reset();
+  }
+  base::AutoReset output_scope(&output_cancellation_, std::move(cancellation));
+  ReplyControl(id, std::move(result));
+}
+
 void AutomationSession::ReplyControl(
     int id,
     base::expected<base::DictValue, std::string> result) {
@@ -2990,12 +3017,15 @@ void AutomationSession::EndEdgeLanes() {
   }
 }
 
-bool AutomationSession::SendControlEvent(std::string_view method,
-                                         const base::DictValue& params) {
+bool AutomationSession::SendControlEvent(
+    std::string_view method,
+    const base::DictValue& params,
+    scoped_refptr<TabOutputCancellation> cancellation) {
   if (closing_ || destroying_ || client_gone_ || transport_refused_ ||
       !hello_done_ || !control_only_ || edge_control_ || observe_only_) {
     return false;
   }
+  base::AutoReset output_scope(&output_cancellation_, std::move(cancellation));
   return SendEvent(method, params.Clone());
 }
 

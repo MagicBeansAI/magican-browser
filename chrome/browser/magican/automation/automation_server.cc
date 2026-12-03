@@ -421,23 +421,35 @@ class AutomationServer::Connection {
     base::ScopedBlockingCall blocking(FROM_HERE,
                                       base::BlockingType::WILL_BLOCK);
     base::span<const char> rest(data);
+    auto deadline = base::TimeTicks::Now() + base::Seconds(kSendTimeoutSeconds);
     while (!rest.empty()) {
       if (cancellation && cancellation->data.IsSet()) {
         // An unsent frame can be dropped. A partial frame requires closing the
         // stream so it cannot be joined to the next JSON message.
         return rest.size() == data.size();
       }
+      int flags = cancellation ? MSG_DONTWAIT : 0;
 #if BUILDFLAG(IS_LINUX) || BUILDFLAG(IS_CHROMEOS)
-      const ssize_t n = HANDLE_EINTR(
-          send(socket->fd(), rest.data(), rest.size(), MSG_NOSIGNAL));
-#else
-      const ssize_t n =
-          HANDLE_EINTR(write(socket->fd(), rest.data(), rest.size()));
+      flags |= MSG_NOSIGNAL;
 #endif
+      const ssize_t n =
+          HANDLE_EINTR(send(socket->fd(), rest.data(), rest.size(), flags));
+      if (n < 0 && cancellation && (errno == EAGAIN || errno == EWOULDBLOCK)) {
+        // Check revocation even while the receiver keeps its socket full.
+        struct pollfd writable = {socket->fd(), POLLOUT, 0};
+        if (base::TimeTicks::Now() >= deadline ||
+            HANDLE_EINTR(poll(&writable, 1, 25)) < 0) {
+          return false;
+        }
+        continue;
+      }
       if (n <= 0) {
         return false;
       }
       rest = rest.subspan(static_cast<size_t>(n));
+      if (cancellation) {
+        deadline = base::TimeTicks::Now() + base::Seconds(kSendTimeoutSeconds);
+      }
     }
     return true;
   }

@@ -10,12 +10,14 @@
 
 #include "base/notreached.h"
 #include "base/time/time.h"
+#include "chrome/browser/magican/common/no_ai_tab.h"
 #include "chrome/browser/magican/signals/ambient_collector.h"
 #include "chrome/browser/magican/signals/ambient_script.h"
 #include "chrome/browser/magican/signals/page_signals_service.h"
 #include "chrome/browser/magican/signals/whatsapp_call_controller.h"
 #include "chrome/browser/magican/signals/whatsapp_script.h"
 #include "content/public/browser/render_frame_host.h"
+#include "content/public/browser/web_contents.h"
 #include "third_party/blink/public/common/associated_interfaces/associated_interface_provider.h"
 #include "url/gurl.h"
 #include "url/origin.h"
@@ -106,7 +108,8 @@ content::RenderFrameHost* PageSignalsHost::BoundPrimaryDocument() {
   if (!document || !document->IsInPrimaryMainFrame()) {
     return nullptr;
   }
-  return document;
+  const auto* contents = content::WebContents::FromRenderFrameHost(document);
+  return NoAiTab(contents) ? nullptr : document;
 }
 
 void PageSignalsHost::AmbientSignal(base::DictValue signal) {
@@ -122,7 +125,11 @@ void PageSignalsHost::AmbientSignal(base::DictValue signal) {
       !AmbientOriginMatches(document->GetLastCommittedOrigin(), *origin)) {
     return;
   }
-  GetAmbientCollector().Enqueue(std::move(signal));
+  auto* contents = content::WebContents::FromRenderFrameHost(document);
+  if (contents) {
+    GetAmbientCollector().Enqueue(std::move(signal),
+                                  GetNoAiCancellation(contents));
+  }
 }
 
 void PageSignalsHost::WhatsAppRing(base::DictValue ring) {

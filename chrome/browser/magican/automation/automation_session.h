@@ -131,6 +131,7 @@ class AutomationHost {
   virtual bool IsTabPrivate(TabKey tab) const;
   virtual scoped_refptr<TabOutputCancellation> GetTabOutputCancellation(
       TabKey tab);
+  virtual scoped_refptr<TabOutputCancellation> GetSnapshotOutputCancellation();
   // Opens `url` in a new tab on `lane`'s task surface (contract v1 §4.1):
   // a background tab in the lane's group, made on first use. The URL has
   // already passed url_policy.
@@ -369,7 +370,10 @@ class AutomationSession : public TabChannelClient, public LaneTraceSink {
   // oversize event or a full outbound queue return false, so the caller
   // keeps what it sent or reports the action as not delivered (contract v1
   // §9.3; swap-codex-P1signals-r2 #5, swap-X3-C2-followups-r2).
-  bool SendControlEvent(std::string_view method, const base::DictValue& params);
+  bool SendControlEvent(
+      std::string_view method,
+      const base::DictValue& params,
+      scoped_refptr<TabOutputCancellation> cancellation = nullptr);
 
   // Contract v1.3: a tab-less target became a tab. The same WebContents
   // and DevTools target, so attachments stay; only the browser-side key
@@ -553,6 +557,10 @@ class AutomationSession : public TabChannelClient, public LaneTraceSink {
   // Contract v1.1 §14 (P1-signals): Magician only.
   void HandleSetWhatsAppRing(int id, const base::DictValue& params);
   void HandleSetSyncEndpoint(int id, const base::DictValue& params);
+  void ReplyPrivacySensitiveControl(
+      int id,
+      scoped_refptr<TabOutputCancellation> cancellation,
+      base::expected<base::DictValue, std::string> result);
   void ReplyControl(int id, base::expected<base::DictValue, std::string> result);
   // False once the lane's grant no longer covers this connection: the lane
   // was revoked, or granted after this connection said hello without its

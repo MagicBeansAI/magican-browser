@@ -13,6 +13,9 @@
 #include "base/memory/weak_ptr.h"
 #include "base/synchronization/atomic_flag.h"
 
+class GURL;
+class Profile;
+
 namespace content {
 class WebContents;
 }
@@ -29,6 +32,8 @@ void InitializeNoAiTab(content::WebContents* contents);
 using NoAiCancellation = base::RefCountedData<base::AtomicFlag>;
 scoped_refptr<NoAiCancellation> GetNoAiCancellation(
     content::WebContents* contents);
+// For a payload containing several tabs or whose exact source is not pinned.
+scoped_refptr<NoAiCancellation> GetNoAiSnapshotCancellation();
 void InheritNoAiTab(const content::WebContents* opener,
                     content::WebContents* contents);
 void CopyNoAiTabState(const content::WebContents* old_contents,
@@ -46,6 +51,7 @@ void RestoreNoAiTabSessionValue(content::WebContents* contents,
 bool CanChangeNoAiSiteRule(content::WebContents* contents);
 bool HasNoAiSiteRule(content::WebContents* contents);
 void ToggleNoAiSiteRule(content::WebContents* contents);
+bool SetNoAiSiteRule(Profile& profile, const GURL& url, bool enabled);
 
 }  // namespace magican
 
