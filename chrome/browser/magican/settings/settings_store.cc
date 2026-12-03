@@ -4,11 +4,27 @@
 
 #include "chrome/browser/magican/settings/settings_store.h"
 
+#include <stdint.h>
+
+#include <array>
+
 #include "base/base_paths.h"
 #include "base/files/file.h"
 #include "base/files/file_util.h"
 #include "base/no_destructor.h"
 #include "base/path_service.h"
+#include "base/threading/scoped_blocking_call.h"
+#include "build/build_config.h"
+
+#if BUILDFLAG(IS_POSIX)
+#include <errno.h>
+#include <fcntl.h>
+#include <sys/stat.h>
+#include <unistd.h>
+
+#include "base/files/scoped_file.h"
+#include "base/posix/eintr_wrapper.h"
+#endif
 
 namespace magican::settings {
 
@@ -51,6 +67,45 @@ base::FilePath SettingsSocketForHome(const base::FilePath& home,
 
 base::expected<std::string, DocumentError> ReadConfigFile(
     const base::FilePath& path) {
+  base::ScopedBlockingCall blocking(FROM_HERE, base::BlockingType::MAY_BLOCK);
+#if BUILDFLAG(IS_POSIX)
+  // O_NONBLOCK: a FIFO or device at this path must not stall the reader (the
+  // keep-awake watcher, the gateway, browser shutdown). Only a regular file
+  // is a settings document.
+  base::ScopedFD fd(HANDLE_EINTR(open(
+      path.value().c_str(), O_RDONLY | O_NONBLOCK | O_CLOEXEC | O_NOCTTY)));
+  if (!fd.is_valid()) {
+    if (errno == ENOENT || errno == ENOTDIR) {
+      return std::string();
+    }
+    return base::unexpected(DocumentError::kIo);
+  }
+  struct stat info;
+  if (fstat(fd.get(), &info) != 0 || !S_ISREG(info.st_mode)) {
+    return base::unexpected(DocumentError::kIo);
+  }
+  if (info.st_size < 0 ||
+      static_cast<uint64_t>(info.st_size) > kMaxSettingsDocumentBytes) {
+    return base::unexpected(DocumentError::kTooLarge);
+  }
+  std::string contents;
+  std::array<char, 16 * 1024> buffer;
+  for (;;) {
+    const ssize_t n =
+        HANDLE_EINTR(read(fd.get(), buffer.data(), buffer.size()));
+    if (n < 0) {
+      return base::unexpected(DocumentError::kIo);
+    }
+    if (n == 0) {
+      return contents;
+    }
+    // The file can grow after fstat: keep the cap on what is read.
+    if (contents.size() + static_cast<size_t>(n) > kMaxSettingsDocumentBytes) {
+      return base::unexpected(DocumentError::kTooLarge);
+    }
+    contents.append(buffer.data(), static_cast<size_t>(n));
+  }
+#else
   if (!base::PathExists(path)) {
     return std::string();
   }
@@ -63,6 +118,7 @@ base::expected<std::string, DocumentError> ReadConfigFile(
     return base::unexpected(DocumentError::kIo);
   }
   return contents;
+#endif
 }
 
 bool WriteConfigFile(const base::FilePath& path, std::string_view document) {

@@ -4,9 +4,16 @@
 
 #include "chrome/browser/magican/settings/settings_store.h"
 
+#include <string>
+
 #include "base/files/file_util.h"
 #include "base/files/scoped_temp_dir.h"
+#include "build/build_config.h"
 #include "testing/gtest/include/gtest/gtest.h"
+
+#if BUILDFLAG(IS_POSIX)
+#include <sys/stat.h>
+#endif
 
 namespace magican::settings {
 namespace {
@@ -35,6 +42,36 @@ TEST(MagicanSettingsStore, SocketPathIsTheSupportRunDir) {
             SettingsSocketForHome(Home(), "linux"));
   EXPECT_TRUE(SettingsSocketForHome(base::FilePath(), "linux").empty());
 }
+
+TEST(MagicanSettingsStore, ReadsOnlyARegularFileWithinTheCap) {
+  base::ScopedTempDir dir;
+  ASSERT_TRUE(dir.CreateUniqueTempDir());
+  const base::FilePath path = dir.GetPath().AppendASCII("magician.toml");
+  EXPECT_EQ(std::string(), ReadConfigFile(path).value_or("x"));
+
+  ASSERT_TRUE(base::WriteFile(path, "[general]\nprevent_sleep = false\n"));
+  EXPECT_EQ("[general]\nprevent_sleep = false\n",
+            ReadConfigFile(path).value_or(""));
+
+  ASSERT_TRUE(
+      base::WriteFile(path, std::string(kMaxSettingsDocumentBytes + 1, '#')));
+  EXPECT_EQ(DocumentError::kTooLarge, ReadConfigFile(path).error());
+
+  const base::FilePath directory = dir.GetPath().AppendASCII("dir.toml");
+  ASSERT_TRUE(base::CreateDirectory(directory));
+  EXPECT_EQ(DocumentError::kIo, ReadConfigFile(directory).error());
+}
+
+#if BUILDFLAG(IS_POSIX)
+TEST(MagicanSettingsStore, AFifoIsRefusedWithoutBlocking) {
+  base::ScopedTempDir dir;
+  ASSERT_TRUE(dir.CreateUniqueTempDir());
+  const base::FilePath fifo = dir.GetPath().AppendASCII("magician.toml");
+  ASSERT_EQ(0, mkfifo(fifo.value().c_str(), 0600));
+  // A blocking open would wait here for a writer forever.
+  EXPECT_EQ(DocumentError::kIo, ReadConfigFile(fifo).error());
+}
+#endif
 
 TEST(MagicanSettingsStore, AtomicWriteLeavesNoTempFile) {
   base::ScopedTempDir dir;
