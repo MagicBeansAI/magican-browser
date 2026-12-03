@@ -7,6 +7,7 @@ assert(is_win || is_mac || is_linux || is_chromeos)
 source_set("importer") {
   sources = [
     "chromium_import_ledger.h",
+    "chromium_password_decryptor.h",
     "chromium_profile_discovery.h",
     "external_process_importer_client.h",
     "external_process_importer_host.h",
@@ -33,11 +34,16 @@ source_set("importer") {
     "//ui/gfx",
     "//url",
   ]
+
+  if (is_mac) {
+    sources += [ "chromium_safe_storage_mac.h" ]
+  }
 }
 
 source_set("impl") {
   sources = [
     "chromium_import_ledger.cc",
+    "chromium_password_decryptor.cc",
     "chromium_profile_discovery.cc",
     "external_process_importer_client.cc",
     "external_process_importer_host.cc",
@@ -68,6 +74,7 @@ source_set("impl") {
     "//components/pref_registry",
     "//components/prefs",
     "//components/user_data_importer/common",
+    "//crypto",
   ]
 
   if (is_win) {
@@ -77,8 +84,18 @@ source_set("impl") {
   }
 
   if (is_mac) {
-    sources += [ "chromium_profile_discovery_mac.mm" ]
-    frameworks = [ "AppKit.framework" ]
+    sources += [
+      "chromium_profile_discovery_mac.mm",
+      "chromium_safe_storage_mac.mm",
+    ]
+    deps += [
+      "//components/os_crypt/common:switches",
+      "//crypto:mock_apple_keychain",
+    ]
+    frameworks = [
+      "AppKit.framework",
+      "Security.framework",
+    ]
   }
 }
 
@@ -121,6 +138,7 @@ source_set("unit_tests") {
   testonly = true
   sources = [
     "chromium_import_ledger_unittest.cc",
+    "chromium_password_decryptor_unittest.cc",
     "chromium_profile_discovery_unittest.cc",
     "firefox_profile_lock_unittest.cc",
     "profile_writer_unittest.cc",
@@ -151,4 +169,10 @@ source_set("unit_tests") {
     "//content/test:test_support",
     "//testing/gtest",
   ]
+
+  if (is_mac) {
+    sources += [ "chromium_safe_storage_mac_unittest.mm" ]
+    deps += [ "//crypto:mock_apple_keychain" ]
+    frameworks = [ "Security.framework" ]
+  }
 }
