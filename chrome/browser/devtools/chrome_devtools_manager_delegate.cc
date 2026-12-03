@@ -454,9 +454,15 @@ bool ChromeDevToolsManagerDelegate::AllowClientAccessToTarget(
     DevToolsAgentHost* agent_host,
     content::DevToolsAgentHostClient::AttachmentSource source) {
   using Source = content::DevToolsAgentHostClient::AttachmentSource;
-  return source == Source::kExtensionDebugger ||
-         source == Source::kDevToolsWindow ||
-         !magican::NoAiTab(PrivacyTabForTarget(*agent_host));
+  if (source == Source::kExtensionDebugger ||
+      source == Source::kDevToolsWindow) {
+    return true;
+  }
+  if (magican::NoAiTab(PrivacyTabForTarget(*agent_host))) {
+    return false;
+  }
+  return std::ranges::none_of(agent_host->GetWorkerClientTabsForClientAccess(),
+                              magican::NoAiTab);
 }
 
 void ChromeDevToolsManagerDelegate::OnNoAiTabChanged(
@@ -486,9 +492,16 @@ void ChromeDevToolsManagerDelegate::DetachClientsDeniedAccess(
     auto it = std::ranges::find_if(sessions_, [&](const auto& entry) {
       auto* channel = entry.first;
       auto* host = channel->GetAgentHost();
-      return PrivacyTabForTarget(*host) == live_tab.get() &&
-             !AllowClientAccessToTarget(
-                 host, channel->GetClient()->GetAttachmentSource());
+      if (AllowClientAccessToTarget(
+              host, channel->GetClient()->GetAttachmentSource())) {
+        return false;
+      }
+      if (PrivacyTabForTarget(*host) == live_tab.get()) {
+        return true;
+      }
+      const auto worker_tabs = host->GetWorkerClientTabsForClientAccess();
+      return std::ranges::find(worker_tabs, live_tab.get()) !=
+             worker_tabs.end();
     });
     if (it == sessions_.end()) {
       break;

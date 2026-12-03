@@ -139,6 +139,10 @@ class CONTENT_EXPORT DevToolsAgentHost
   // The outer tab for a page or a tab-owned child target, if any.
   WebContents* GetTabForClientAccess();
 
+  // Outer tabs that this target, or a worker owning it, can observe through
+  // worker client relationships. A worker can span more than one tab.
+  std::vector<WebContents*> GetWorkerClientTabsForClientAccess();
+
   // Returns all non-browser target DevToolsAgentHosts content is aware of.
   static List GetOrCreateAll();
 
@@ -268,6 +272,8 @@ class CONTENT_EXPORT DevToolsAgentHost
  protected:
   friend class base::RefCounted<DevToolsAgentHost>;
   virtual ~DevToolsAgentHost() {}
+
+  virtual std::vector<WebContents*> GetWorkerClientTabs();
 };
 
 }  // namespace content

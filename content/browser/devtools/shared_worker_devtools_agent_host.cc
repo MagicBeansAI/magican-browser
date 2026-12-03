@@ -24,7 +24,9 @@
 #include "content/common/features.h"
 #include "content/public/browser/browser_context.h"
 #include "content/public/browser/browser_thread.h"
+#include "content/public/browser/render_frame_host.h"
 #include "content/public/browser/render_process_host.h"
+#include "content/public/browser/web_contents.h"
 #include "net/cookies/site_for_cookies.h"
 #include "third_party/blink/public/mojom/devtools/devtools_agent.mojom.h"
 
@@ -86,6 +88,20 @@ GURL SharedWorkerDevToolsAgentHost::GetURL() {
 
 blink::StorageKey SharedWorkerDevToolsAgentHost::GetStorageKey() const {
   return instance_.worker_storage_key();
+}
+
+std::vector<WebContents*> SharedWorkerDevToolsAgentHost::GetWorkerClientTabs() {
+  std::vector<WebContents*> tabs;
+  if (worker_host_) {
+    for (const auto& id : worker_host_->GetRenderFrameIDsForWorker()) {
+      if (auto* frame = RenderFrameHost::FromID(id)) {
+        if (auto* contents = WebContents::FromRenderFrameHost(frame)) {
+          tabs.push_back(contents->GetOutermostWebContents());
+        }
+      }
+    }
+  }
+  return tabs;
 }
 
 bool SharedWorkerDevToolsAgentHost::Activate() {

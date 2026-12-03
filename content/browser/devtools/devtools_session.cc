@@ -9,16 +9,17 @@
 
 #include "base/containers/flat_set.h"
 #include "base/functional/bind.h"
+#include "base/task/sequenced_task_runner.h"
 #include "base/trace_event/trace_event.h"
 #include "content/browser/bad_message.h"
 #include "content/browser/devtools/devtools_manager.h"
-#include "content/public/browser/render_process_host.h"
 #include "content/browser/devtools/protocol/devtools_domain_handler.h"
 #include "content/browser/devtools/protocol/protocol.h"
 #include "content/browser/devtools/render_frame_devtools_agent_host.h"
 #include "content/public/browser/devtools_external_agent_proxy_delegate.h"
 #include "content/public/browser/devtools_manager_delegate.h"
 #include "content/public/browser/network_service_instance.h"
+#include "content/public/browser/render_process_host.h"
 #include "third_party/inspector_protocol/crdtp/cbor.h"
 #include "third_party/inspector_protocol/crdtp/dispatch.h"
 #include "third_party/inspector_protocol/crdtp/json.h"
@@ -163,6 +164,33 @@ DevToolsSession::~DevToolsSession() {
 void DevToolsSession::SetAgentHost(DevToolsAgentHostImpl* agent_host) {
   DCHECK(!agent_host_);
   agent_host_ = agent_host;
+  const std::string type = agent_host->GetType();
+  recheck_worker_client_access_ =
+      type == DevToolsAgentHost::kTypeServiceWorker ||
+      type == DevToolsAgentHost::kTypeSharedWorker ||
+      type == DevToolsAgentHost::kTypeDedicatedWorker ||
+      type == DevToolsAgentHost::kTypeWorklet;
+}
+
+bool DevToolsSession::RecheckWorkerClientAccess() {
+  if (!recheck_worker_client_access_) {
+    return true;
+  }
+  if (worker_client_access_revoked_) {
+    return false;
+  }
+  auto* delegate = DevToolsManager::GetInstance()->delegate();
+  if (!delegate || delegate->AllowClientAccessToTarget(
+                       agent_host_, client_->GetAttachmentSource())) {
+    return true;
+  }
+  // Worker membership can change without a tab toggling its policy. Deny
+  // this message immediately and detach outside the current dispatch stack.
+  worker_client_access_revoked_ = true;
+  base::SequencedTaskRunner::GetCurrentDefault()->PostTask(
+      FROM_HERE, base::BindOnce(&DevToolsSession::ConnectionClosed,
+                                weak_factory_.GetWeakPtr()));
+  return false;
 }
 
 void DevToolsSession::SetRuntimeResumeCallback(
@@ -379,6 +407,9 @@ void DevToolsSession::DispatchProtocolMessage(
 void DevToolsSession::DispatchProtocolMessageInternal(
     crdtp::Dispatchable dispatchable,
     base::span<const uint8_t> message) {
+  if (!RecheckWorkerClientAccess()) {
+    return;
+  }
   if ((browser_only_ || runtime_resume_) &&
       crdtp::SpanEquals(crdtp::SpanFrom(kResumeMethod),
                         dispatchable.Method())) {
@@ -462,6 +493,9 @@ void DevToolsSession::FallThrough(int call_id,
 // sends messages coming from the browser to the client.
 void DevToolsSession::DispatchProtocolMessageToClient(
     std::vector<uint8_t> message) {
+  if (!RecheckWorkerClientAccess()) {
+    return;
+  }
   DCHECK(crdtp::cbor::IsCBORMessage(crdtp::SpanFrom(message)));
 
   if (!session_id_.empty()) {
@@ -488,6 +522,9 @@ content::DevToolsAgentHostClient* DevToolsSession::GetClient() {
 }
 
 void DevToolsSession::DispatchToAgent(const PendingMessage& message) {
+  if (!RecheckWorkerClientAccess()) {
+    return;
+  }
   DCHECK(!browser_only_);
   // We send all messages on the IO channel for workers so that messages like
   // Debugger.pause don't get stuck behind other blocking messages.
@@ -616,6 +653,9 @@ void DevToolsSession::DispatchProtocolResponse(
     blink::mojom::DevToolsMessagePtr message,
     int call_id,
     blink::mojom::RendererOriginatingSessionStatePtr updates) {
+  if (!RecheckWorkerClientAccess()) {
+    return;
+  }
   TRACE_EVENT("devtools", "DevToolsSession::DispatchProtocolResponse",
               perfetto::TerminatingFlow::ProcessScoped(call_id), "call_id",
               call_id);
@@ -636,6 +676,9 @@ void DevToolsSession::DispatchProtocolResponse(
 void DevToolsSession::DispatchProtocolNotification(
     blink::mojom::DevToolsMessagePtr message,
     blink::mojom::RendererOriginatingSessionStatePtr updates) {
+  if (!RecheckWorkerClientAccess()) {
+    return;
+  }
   ApplySessionStateUpdates(std::move(updates));
   DispatchProtocolResponseOrNotification(client_, agent_host_,
                                          std::move(message), session_id_,
@@ -665,10 +708,10 @@ void DevToolsSession::DispatchOnClientHost(base::span<const uint8_t> message) {
 
 void DevToolsSession::ConnectionClosed() {
   DevToolsAgentHostClient* client = client_;
-  DevToolsAgentHostImpl* agent_host = agent_host_;
+  scoped_refptr<DevToolsAgentHostImpl> agent_host(agent_host_);
   agent_host->DetachInternal(this);
   // |this| is deleted here, do not use any fields below.
-  client->AgentHostClosed(agent_host);
+  client->AgentHostClosed(agent_host.get());
 }
 
 void DevToolsSession::ApplySessionStateUpdates(

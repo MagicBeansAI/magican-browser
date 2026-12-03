@@ -45,6 +45,7 @@ class ServiceWorkerContainerHostForClient;
 class ServiceWorkerContextCore;
 class ServiceWorkerVersion;
 class StoragePartitionImpl;
+class WebContents;
 struct GlobalRenderFrameHostId;
 struct PolicyContainerPolicies;
 
@@ -288,6 +289,9 @@ class CONTENT_EXPORT ServiceWorkerClient final
   // commit. See also comments for RenderFrameHost::GetFrameTreeNodeId()
   // for more details.
   GlobalRenderFrameHostId GetRenderFrameHostId() const;
+
+  // Browser-side owner of a window client, including during its navigation.
+  WebContents* GetWindowWebContents() const;
 
   blink::mojom::AncestorFrameType ancestor_frame_type() const {
     return ancestor_frame_type_;

@@ -6,9 +6,12 @@
 
 #include <memory>
 #include <string>
+#include <string_view>
 #include <utility>
 
+#include "base/containers/span.h"
 #include "base/functional/bind.h"
+#include "base/run_loop.h"
 #include "base/test/test_future.h"
 #include "chrome/browser/magican/menus/contextual_assist_control.h"
 #include "chrome/browser/magican/menus/visible_tab_capture.h"
@@ -58,6 +61,28 @@ class TestDevToolsClient final : public content::DevToolsAgentHostClient {
   AttachmentSource source_;
   bool was_closed_ = false;
 };
+
+scoped_refptr<content::DevToolsAgentHost> FindWorkerTarget(
+    std::string_view type,
+    const GURL& url) {
+  for (auto& host : content::DevToolsAgentHost::GetOrCreateAll()) {
+    if (host->GetType() == type && host->GetURL() == url) {
+      return host;
+    }
+  }
+  return nullptr;
+}
+
+void ExpectWorkerAttachment(content::DevToolsAgentHost& host,
+                            TestDevToolsClient::AttachmentSource source,
+                            bool expected) {
+  TestDevToolsClient client(source);
+  const bool attached = host.AttachClient(&client);
+  EXPECT_EQ(attached, expected);
+  if (attached) {
+    EXPECT_TRUE(host.DetachClient(&client));
+  }
+}
 
 class NoAiTabBrowserTest : public InProcessBrowserTest,
                            public testing::WithParamInterface<bool> {
@@ -203,6 +228,103 @@ IN_PROC_BROWSER_TEST_P(NoAiTabBrowserTest, DetachesOnlyRestrictedClients) {
   EXPECT_TRUE(host->DetachClient(&extension));
   EXPECT_TRUE(host->DetachClient(&devtools));
   EXPECT_FALSE(host->IsAttached());
+}
+
+IN_PROC_BROWSER_TEST_P(NoAiTabBrowserTest, ServiceWorkerRespectsClientPrivacy) {
+  using Host = content::DevToolsAgentHost;
+  using Source = TestDevToolsClient::AttachmentSource;
+  auto* window = Window();
+  ASSERT_TRUE(ui_test_utils::NavigateToURL(
+      window, embedded_test_server()->GetURL("/service_worker/empty.html")));
+  auto* controlled = window->GetTabStripModel()->GetActiveWebContents();
+  constexpr char kWorkerPath[] =
+      "/service_worker/skip_waiting_and_clients_claim_worker.js";
+  ASSERT_TRUE(content::ExecJs(controlled, content::JsReplace(R"(
+        (async () => {
+          await navigator.serviceWorker.register($1);
+          await navigator.serviceWorker.ready;
+          if (!navigator.serviceWorker.controller) {
+            await new Promise(resolve => navigator.serviceWorker.addEventListener(
+                'controllerchange', resolve, {once: true}));
+          }
+        })()
+      )",
+                                                             kWorkerPath)));
+  auto worker = FindWorkerTarget(Host::kTypeServiceWorker,
+                                 embedded_test_server()->GetURL(kWorkerPath));
+  ASSERT_TRUE(worker);
+
+  TestDevToolsClient remote(Source::kRemoteDebugger);
+  ASSERT_TRUE(worker->AttachClient(&remote));
+  SetNoAiTab(controlled, true);
+  EXPECT_TRUE(remote.was_closed());
+  worker->DetachClient(&remote);
+  ExpectWorkerAttachment(*worker, Source::kRemoteDebugger, false);
+  ExpectWorkerAttachment(*worker, Source::kUnspecified, false);
+  ExpectWorkerAttachment(*worker, Source::kEmbedderAutomation, false);
+  ExpectWorkerAttachment(*worker, Source::kDevToolsWindow, true);
+  ExpectWorkerAttachment(*worker, Source::kExtensionDebugger, true);
+  SetNoAiTab(controlled, false);
+
+  // A tab outside the registration's scope is still a window client at the
+  // same storage key. Test entering that key with No AI already enabled,
+  // since no privacy toggle runs when those clients change.
+  chrome::NewTab(window, NewTabTypes::kNewTabCommand);
+  auto* other = window->GetTabStripModel()->GetActiveWebContents();
+  SetNoAiTab(other, true);
+  TestDevToolsClient before_navigation(Source::kRemoteDebugger);
+  ASSERT_TRUE(worker->AttachClient(&before_navigation));
+  EXPECT_TRUE(ui_test_utils::NavigateToURL(
+      window, embedded_test_server()->GetURL("/title1.html")));
+  EXPECT_EQ(true, content::EvalJs(
+                      other, "navigator.serviceWorker.controller === null"));
+  constexpr std::string_view kEnableRuntime =
+      R"({"id":1,"method":"Runtime.enable"})";
+  worker->DispatchProtocolMessage(&before_navigation,
+                                  base::as_byte_span(kEnableRuntime));
+  base::RunLoop().RunUntilIdle();
+  EXPECT_TRUE(before_navigation.was_closed());
+  worker->DetachClient(&before_navigation);
+  ExpectWorkerAttachment(*worker, Source::kRemoteDebugger, false);
+
+  SetNoAiTab(other, false);
+  ExpectWorkerAttachment(*worker, Source::kRemoteDebugger, true);
+}
+
+IN_PROC_BROWSER_TEST_P(NoAiTabBrowserTest, SharedWorkerRespectsClientPrivacy) {
+  using Host = content::DevToolsAgentHost;
+  using Source = TestDevToolsClient::AttachmentSource;
+  auto* window = Window();
+  ASSERT_TRUE(ui_test_utils::NavigateToURL(
+      window, embedded_test_server()->GetURL("/title1.html")));
+  auto* contents = window->GetTabStripModel()->GetActiveWebContents();
+  constexpr char kWorkerPath[] = "/devtools/shared_worker.js";
+  ASSERT_EQ("reply ready",
+            content::EvalJs(contents, content::JsReplace(R"(
+        (async () => {
+          window.testWorker = new SharedWorker($1);
+          const port = window.testWorker.port;
+          const reply = new Promise(resolve => {
+            port.onmessage = event => resolve(event.data);
+          });
+          port.postMessage('ready');
+          return reply;
+        })()
+      )",
+                                                         kWorkerPath)));
+  auto worker = FindWorkerTarget(Host::kTypeSharedWorker,
+                                 embedded_test_server()->GetURL(kWorkerPath));
+  ASSERT_TRUE(worker);
+  TestDevToolsClient remote(Source::kRemoteDebugger);
+  ASSERT_TRUE(worker->AttachClient(&remote));
+  SetNoAiTab(contents, true);
+  EXPECT_TRUE(remote.was_closed());
+  worker->DetachClient(&remote);
+  ExpectWorkerAttachment(*worker, Source::kRemoteDebugger, false);
+  ExpectWorkerAttachment(*worker, Source::kDevToolsWindow, true);
+
+  SetNoAiTab(contents, false);
+  ExpectWorkerAttachment(*worker, Source::kRemoteDebugger, true);
 }
 
 IN_PROC_BROWSER_TEST_P(NoAiTabBrowserTest, RefusesNativePageCapture) {
