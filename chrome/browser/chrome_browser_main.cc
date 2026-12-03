@@ -245,7 +245,11 @@
 #include "chrome/browser/magican/automation/default_socket_policy.h"
 #endif
 
-#if BUILDFLAG(IS_MAC) || BUILDFLAG(IS_LINUX)
+#if BUILDFLAG(IS_LINUX)
+#include "build/config/linux/dbus/buildflags.h"
+#endif
+
+#if BUILDFLAG(IS_MAC) || (BUILDFLAG(IS_LINUX) && BUILDFLAG(USE_DBUS))
 #include "chrome/browser/magican/credential/credential_service.h"
 #endif
 
@@ -1782,11 +1786,12 @@ void ChromeBrowserMainParts::PostBrowserStart() {
   }
 #endif
 
-#if BUILDFLAG(IS_LINUX)
+#if BUILDFLAG(IS_LINUX) && BUILDFLAG(USE_DBUS)
   // Magican on the Linux desktop (P7-linux L5): the credential socket, under
   // the same skip rules as on macOS, so a headless, test, scratch-profile or
   // third-party-driven launch binds nothing. It stays off unless this host
-  // can verify Magician's root-owned binary as the peer.
+  // can verify Magician's root-owned binary as the peer. A build without
+  // D-Bus has no Linux credential store and omits it.
   if (!magican::automation::ShouldSkipDefaultSockets()) {
     magican::credential::MaybeStartCredentialBridge();
   }
