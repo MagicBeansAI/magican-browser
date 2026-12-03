@@ -83,6 +83,7 @@ source_set("settings_ui") {
     "//components/sync/base",
     "//components/sync_device_info",
     "//chrome/common:magican_ui_origin",
+    "//chrome/common:chrome_features",
     "//net",
     "//services/network/public/mojom",
     "//ui/base",

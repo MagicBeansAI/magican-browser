@@ -288,7 +288,9 @@ async function refreshSyncProfiles() {
     const created = document.createElement('button');
     created.type = 'button';
     created.textContent = 'New browser profile';
-    created.disabled = syncBusy || syncState?.occupants_unreadable || Boolean(usedBy);
+    const creationOff = syncState?.profile_creation_allowed === false;
+    created.hidden = creationOff;
+    created.disabled = creationOff || syncBusy || syncState?.occupants_unreadable || Boolean(usedBy);
     created.addEventListener('click', () => {
       newBrowserProfileId = profile.id;
       syncNewBrowser.hidden = false;
@@ -435,6 +437,10 @@ syncCreate.addEventListener('submit', async event => {
 syncNewBrowser.addEventListener('submit', async event => {
   event.preventDefault();
   if (syncBusy || !newBrowserProfileId) {
+    return;
+  }
+  if (syncState?.profile_creation_allowed === false) {
+    showSyncError('New browser profiles are turned off.');
     return;
   }
   const route = routeChosen();

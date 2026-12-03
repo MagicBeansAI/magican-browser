@@ -43,6 +43,7 @@
 #include "chrome/browser/profiles/profile_attributes_storage.h"
 #include "chrome/browser/profiles/profile_manager.h"
 #include "chrome/browser/sync/device_info_sync_service_factory.h"
+#include "chrome/common/pref_names.h"
 #include "components/prefs/pref_service.h"
 #include "components/sync/base/pref_names.h"
 #include "components/sync_device_info/device_info.h"
@@ -110,6 +111,16 @@ class SyncIdHold : public base::RefCounted<SyncIdHold> {
 
   const std::string id_;
 };
+
+bool ProfileCreationAllowed() {
+  // The same pref as profiles::IsProfileCreationAllowed(). That function is
+  // compiled into //chrome/browser/profiles:misc, which already depends on
+  // the browser library, so this target reads the pref itself.
+  const PrefService* local_state =
+      g_browser_process ? g_browser_process->local_state() : nullptr;
+  return local_state &&
+         local_state->GetBoolean(prefs::kBrowserAddPersonEnabled);
+}
 
 bool MappingStillFree(Profile& self, const std::string& id) {
   if (!g_browser_process || !g_browser_process->profile_manager()) {
@@ -754,6 +765,11 @@ void NewAfterJoin(base::WeakPtr<Profile> requester,
     std::move(reply).Run(Fail(kUnreachable));
     return;
   }
+  if (!ProfileCreationAllowed()) {
+    requester->RemoveUserData(kCreatingProfileKey);
+    std::move(reply).Run(Fail("New browser profiles are turned off."));
+    return;
+  }
   if (!MappingStillFree(*requester, id)) {
     requester->RemoveUserData(kCreatingProfileKey);
     std::move(reply).Run(Fail(kAlreadyMapped));
@@ -822,6 +838,10 @@ void NewBrowserProfile(Profile& profile,
   }
   if (profile.GetUserData(kCreatingProfileKey)) {
     std::move(reply).Run(Fail("A browser profile is already being created."));
+    return;
+  }
+  if (!ProfileCreationAllowed()) {
+    std::move(reply).Run(Fail("New browser profiles are turned off."));
     return;
   }
   base::expected<magican::sync::SyncRoute, std::string> route =
@@ -1146,7 +1166,8 @@ void FinishState(base::WeakPtr<Profile> profile,
           .Set("message", status.message)
           .Set("role", role)
           .Set("occupants", std::move(occupants))
-          .Set("occupants_unreadable", scan.unreadable);
+          .Set("occupants_unreadable", scan.unreadable)
+          .Set("profile_creation_allowed", ProfileCreationAllowed());
   if (magican::sync::ActiveSyncSettings(*profile)) {
     result.Set("devices", Devices(*profile));
   } else {
