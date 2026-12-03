@@ -5,7 +5,13 @@
 #ifndef CHROME_BROWSER_MAGICAN_POWER_POWER_HOLDS_H_
 #define CHROME_BROWSER_MAGICAN_POWER_POWER_HOLDS_H_
 
+#include <optional>
+
 #include "services/device/public/mojom/wake_lock.mojom-shared.h"
+
+namespace base {
+class FilePath;
+}
 
 namespace magican::power {
 
@@ -33,12 +39,19 @@ void SetPowerHold(PowerHold hold, bool held);
 // Any thread: posts SetPowerHold to the UI thread.
 void PostSetPowerHold(PowerHold hold, bool held);
 
+// The hold general.prevent_sleep implies for `path`, or nullopt when the
+// file cannot be read or parsed. A missing file is Desktop's default
+// (true). A FIFO, another non-regular file, or a parent that is not a
+// directory is nullopt, and the caller releases. The read never blocks.
+std::optional<bool> PreventSleepHoldForConfigFile(const base::FilePath& path);
+
 // UI thread, once, for the user's own browser. Applies general.prevent_sleep
-// from magician.toml now and again whenever the file changes, whichever
-// process wrote it (browser Settings, the settings socket or Desktop). The
-// file is watched before it is read, re-read on every event and once a
-// minute, and the hold is released whenever the file cannot be read or
-// parsed or the watch fails (the watch is then retried with backoff).
+// from magician.toml now and again every two seconds, whichever process
+// wrote it (browser Settings, the settings socket or Desktop). The path is
+// polled with a bounded non-blocking read, not watched: a macOS kqueue
+// watch opens the path without O_NONBLOCK and can stall on a FIFO before
+// the read. The hold is released whenever the file cannot be read or
+// parsed.
 void MaybeStartPreventSleep();
 
 }  // namespace magican::power

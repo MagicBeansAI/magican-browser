@@ -4,20 +4,15 @@
 
 #include "chrome/browser/magican/power/power_holds.h"
 
-#include <algorithm>
 #include <array>
-#include <memory>
 #include <optional>
-#include <utility>
 
 #include "base/files/file_path.h"
-#include "base/files/file_path_watcher.h"
 #include "base/files/file_util.h"
 #include "base/functional/bind.h"
 #include "base/location.h"
 #include "base/memory/weak_ptr.h"
 #include "base/no_destructor.h"
-#include "base/task/sequenced_task_runner.h"
 #include "base/task/thread_pool.h"
 #include "base/threading/sequence_bound.h"
 #include "base/time/time.h"
@@ -101,15 +96,17 @@ Holds& GetHolds() {
   return *holds;
 }
 
-constexpr auto kInitialWatchRetry = base::Seconds(1);
-constexpr auto kMaxWatchRetry = base::Minutes(1);
-// A backstop for an event the watcher never delivers.
-constexpr auto kRereadInterval = base::Minutes(1);
+// Two seconds, not the old one-minute backstop. There is no event watch
+// behind this timer, so a minute would leave the display held after the
+// setting turned off.
+constexpr auto kRereadInterval = base::Seconds(2);
 
-// Lives on its own blocking sequence. It holds the lock only while it can
-// both read the file and watch it: every event, every watcher error and
-// every periodic re-read reads the file again, and any failure releases the
-// lock. Only changes of the effective value are posted.
+// Lives on its own blocking sequence. The config path is polled, not
+// watched: macOS kqueue opens each component with O_EVTONLY and without
+// O_NONBLOCK, so a FIFO at the path stalls Watch() before the hardened
+// read, and a stalled task blocks shutdown (X1 r2 I3). Each tick is one
+// bounded non-blocking read. A failure releases. Only a changed value is
+// posted.
 class PreventSleepWatcher {
  public:
   PreventSleepWatcher() = default;
@@ -123,71 +120,16 @@ class PreventSleepWatcher {
     if (path_.empty()) {
       return;
     }
-    Watch();
-  }
-
- private:
-  // Register before reading, so a save between the two is never missed.
-  // The settings writers replace the file by rename; the watcher follows the
-  // path, not the old inode.
-  void Watch() {
-    watcher_ = std::make_unique<base::FilePathWatcher>();
-    if (!watcher_->Watch(path_, base::FilePathWatcher::Type::kNonRecursive,
-                         base::BindRepeating(&PreventSleepWatcher::OnChanged,
-                                             weak_factory_.GetWeakPtr()))) {
-      Lost();
-      return;
-    }
-    retry_delay_ = kInitialWatchRetry;
+    Apply();
     reread_.Start(FROM_HERE, kRereadInterval,
                   base::BindRepeating(&PreventSleepWatcher::Apply,
                                       weak_factory_.GetWeakPtr()));
-    Apply();
   }
 
-  void OnChanged(const base::FilePath&, bool error) {
-    if (error) {
-      // macOS cancels the subscription after reporting an error (including
-      // an event overflow): watch again with a fresh watcher. Release now;
-      // replace the watcher outside its own callback.
-      Post(false);
-      base::SequencedTaskRunner::GetCurrentDefault()->PostTask(
-          FROM_HERE, base::BindOnce(&PreventSleepWatcher::Lost,
-                                    weak_factory_.GetWeakPtr()));
-      return;
-    }
-    Apply();
-  }
-
-  // Unwatched, a later save could not be followed: release now, and retry
-  // with backoff. The retry reads the file again once it is watching.
-  void Lost() {
-    watcher_.reset();
-    reread_.Stop();
-    Post(false);
-    if (retry_pending_) {
-      return;
-    }
-    retry_pending_ = true;
-    base::SequencedTaskRunner::GetCurrentDefault()->PostDelayedTask(
-        FROM_HERE,
-        base::BindOnce(&PreventSleepWatcher::Retry, weak_factory_.GetWeakPtr()),
-        retry_delay_);
-    retry_delay_ = std::min(retry_delay_ * 2, kMaxWatchRetry);
-  }
-
-  void Retry() {
-    retry_pending_ = false;
-    Watch();
-  }
-
+ private:
   void Apply() {
-    const auto document = settings::ReadConfigFile(path_);
-    const std::optional<bool> prevent =
-        document.has_value() ? settings::ReadPreventSleep(*document)
-                             : std::nullopt;
     // An unreadable, oversize, non-regular or malformed file releases.
-    Post(prevent.value_or(false));
+    Post(PreventSleepHoldForConfigFile(path_).value_or(false));
   }
 
   void Post(bool held) {
@@ -199,15 +141,20 @@ class PreventSleepWatcher {
   }
 
   base::FilePath path_;
-  std::unique_ptr<base::FilePathWatcher> watcher_;
   base::RepeatingTimer reread_;
-  base::TimeDelta retry_delay_ = kInitialWatchRetry;
-  bool retry_pending_ = false;
   std::optional<bool> applied_;
   base::WeakPtrFactory<PreventSleepWatcher> weak_factory_{this};
 };
 
 }  // namespace
+
+std::optional<bool> PreventSleepHoldForConfigFile(const base::FilePath& path) {
+  const auto document = settings::ReadConfigFile(path);
+  if (!document.has_value()) {
+    return std::nullopt;
+  }
+  return settings::ReadPreventSleep(*document);
+}
 
 device::mojom::WakeLockType WakeLockTypeFor(PowerHold hold) {
   switch (hold) {
@@ -233,6 +180,9 @@ void MaybeStartPreventSleep() {
   if (!watcher->is_null()) {
     return;
   }
+  // Each tick is a bounded non-blocking read, so a task that has started
+  // finishes and shutdown can proceed. SKIP_ON_SHUTDOWN drops a tick that
+  // has not started.
   *watcher = base::SequenceBound<PreventSleepWatcher>(
       base::ThreadPool::CreateSequencedTaskRunner(
           {base::MayBlock(), base::TaskPriority::USER_VISIBLE,

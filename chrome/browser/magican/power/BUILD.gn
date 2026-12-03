@@ -26,6 +26,7 @@ source_set("unit_tests") {
   sources = [ "power_holds_unittest.cc" ]
   deps = [
     ":power",
+    "//base",
     "//testing/gtest",
   ]
 }
