@@ -252,7 +252,7 @@ IN_PROC_BROWSER_TEST_F(ChromeContentBrowserClientBrowserTest,
     auto entry = content::NavigationController::CreateNavigationEntry(
         url, content::Referrer(), /*initiator_origin=*/std::nullopt,
         /*initiator_base_url=*/std::nullopt, ui::PAGE_TRANSITION_TYPED,
-        /*is_renderer_initiated=*/false, std::string(), browser()->profile(),
+        /*is_renderer_initiated=*/false, std::string(), browser()->GetProfile(),
         /*blob_url_loader_factory=*/nullptr);
     EXPECT_EQ(url, entry->GetURL());
   }
@@ -261,7 +261,7 @@ IN_PROC_BROWSER_TEST_F(ChromeContentBrowserClientBrowserTest,
       GURL("magican://task/example?filter=1#selection"), content::Referrer(),
       /*initiator_origin=*/std::nullopt, /*initiator_base_url=*/std::nullopt,
       ui::PAGE_TRANSITION_TYPED, /*is_renderer_initiated=*/false, std::string(),
-      browser()->profile(), /*blob_url_loader_factory=*/nullptr);
+      browser()->GetProfile(), /*blob_url_loader_factory=*/nullptr);
   EXPECT_EQ(GURL("http://127.0.0.1:3002/task/example?filter=1#selection"),
             page_entry->GetURL());
 }
@@ -288,7 +288,7 @@ IN_PROC_BROWSER_TEST_P(MagicanUiOriginBrowserTest, MatchesWebShell) {
       GURL("magican://home"), content::Referrer(),
       /*initiator_origin=*/std::nullopt, /*initiator_base_url=*/std::nullopt,
       ui::PAGE_TRANSITION_TYPED, /*is_renderer_initiated=*/false, std::string(),
-      browser()->profile(), /*blob_url_loader_factory=*/nullptr);
+      browser()->GetProfile(), /*blob_url_loader_factory=*/nullptr);
   EXPECT_EQ(GURL(GetParam().home), entry->GetURL());
 }
 
@@ -326,7 +326,7 @@ IN_PROC_BROWSER_TEST_P(MagicanPhase3NewTabBrowserTest, ResolvesNtpAndRoutes) {
         GURL(chrome::kChromeUINewTabURL), content::Referrer(),
         /*initiator_origin=*/std::nullopt, /*initiator_base_url=*/std::nullopt,
         ui::PAGE_TRANSITION_TYPED, /*is_renderer_initiated=*/false,
-        std::string(), browser()->profile(),
+        std::string(), browser()->GetProfile(),
         /*blob_url_loader_factory=*/nullptr);
   };
   auto ntp_entry = create_entry();
@@ -336,7 +336,7 @@ IN_PROC_BROWSER_TEST_P(MagicanPhase3NewTabBrowserTest, ResolvesNtpAndRoutes) {
   GURL::Replacements offer;
   offer.SetRefStr("import-browser");
   EXPECT_EQ(expected.ReplaceComponents(offer), ntp_entry->GetURL());
-  browser()->profile()->GetPrefs()->SetBoolean(
+  browser()->GetProfile()->GetPrefs()->SetBoolean(
       importer::kBrowserImportCompletedPref, true);
   EXPECT_EQ(expected, create_entry()->GetURL());
 #else
@@ -350,7 +350,7 @@ IN_PROC_BROWSER_TEST_P(MagicanPhase3NewTabBrowserTest, CommitsNtpDisplayAlias) {
 #if BUILDFLAG(IS_MAC)
   // This case exercises a profile that finished setup. First-use fragment
   // behavior is covered separately by ResolvesNtpAndRoutes.
-  browser()->profile()->GetPrefs()->SetBoolean(
+  browser()->GetProfile()->GetPrefs()->SetBoolean(
       importer::kBrowserImportCompletedPref, true);
 #endif
   embedded_test_server()->RegisterRequestHandler(base::BindRepeating(
@@ -1318,7 +1318,8 @@ IN_PROC_BROWSER_TEST_F(ChromeContentBrowserClientBrowserTest,
     const GURL desktop_url = link.ReplaceComponents(scheme);
     ASSERT_TRUE(desktop_url.SchemeIs(chrome::kMagicanDesktopScheme));
     ASSERT_FALSE(
-        content::GetContentClient()->browser()->IsHandledURL(desktop_url));
+        content::GetContentClientForTesting()->browser()->IsHandledURL(
+            desktop_url));
     ASSERT_TRUE(ui_test_utils::NavigateToURL(browser(), page_url));
 
     ScopedFakeExternalProtocolHandlerDelegate delegate;
