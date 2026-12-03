@@ -59,7 +59,9 @@
 #include "components/history/core/test/test_history_database.h"
 #include "components/history/core/test/visit_annotations_test_utils.h"
 #include "components/sync/base/features.h"
+#include "sql/database.h"
 #include "sql/sqlite_result_code_values.h"
+#include "sql/test/scoped_error_expecter.h"
 #include "sql/test/test_helpers.h"
 #include "sql/transaction.h"
 #include "testing/gmock/include/gmock/gmock.h"
@@ -239,6 +241,7 @@ class HistoryBackendTestDelegate : public HistoryBackend::Delegate {
 class TestHistoryBackend : public HistoryBackend {
  public:
   using HistoryBackend::AddPageVisit;
+  using HistoryBackend::Commit;
   using HistoryBackend::DeleteAllHistory;
   using HistoryBackend::GetDBForTesting;
   using HistoryBackend::HistoryBackend;
@@ -977,6 +980,104 @@ TEST_F(HistoryBackendTest, DeleteAll) {
   ASSERT_EQ(1u, urls_deleted_notifications().size());
   EXPECT_TRUE(urls_deleted_notifications()[0].IsAllHistory());
   EXPECT_FALSE(urls_deleted_notifications()[0].is_from_expiration());
+}
+
+// Importing the same source twice adds each visit once (Magican): an imported
+// visit at the same time is not added again, a newer one is, and browsing
+// keeps adding visits as before.
+TEST_F(HistoryBackendTest, AddPagesWithDetailsSkipsReimportedVisits) {
+  ASSERT_TRUE(backend_.get());
+
+  const GURL url("https://import.example/");
+  const base::Time visit_time = base::Time::Now() - base::Days(1);
+  URLRow row(url);
+  row.set_visit_count(3);
+  row.set_last_visit(visit_time);
+
+  backend_->AddPagesWithDetails({row}, SOURCE_BROWSER_IMPORTED);
+  backend_->AddPagesWithDetails({row}, SOURCE_BROWSER_IMPORTED);
+  // A different importer at the same time is a re-import too.
+  backend_->AddPagesWithDetails({row}, SOURCE_SAFARI_IMPORTED);
+
+  const URLID url_id = backend_->db_->GetRowForURL(url, nullptr);
+  ASSERT_NE(0, url_id);
+  VisitVector visits;
+  backend_->db_->GetVisitsForURL(url_id, &visits);
+  ASSERT_EQ(1u, visits.size());
+  EXPECT_EQ(SOURCE_BROWSER_IMPORTED,
+            backend_->db_->GetVisitSource(visits[0].visit_id));
+
+  // A newer visit from the source is new.
+  row.set_last_visit(visit_time + base::Hours(1));
+  backend_->AddPagesWithDetails({row}, SOURCE_BROWSER_IMPORTED);
+  backend_->db_->GetVisitsForURL(url_id, &visits);
+  EXPECT_EQ(2u, visits.size());
+
+  // Non-import sources are unchanged.
+  backend_->AddPagesWithDetails({row}, SOURCE_BROWSED);
+  backend_->db_->GetVisitsForURL(url_id, &visits);
+  EXPECT_EQ(3u, visits.size());
+}
+
+// Magican: AddImportedPages() reports what it stored, skipped and refused.
+TEST_F(HistoryBackendTest, AddImportedPagesReportsResult) {
+  ASSERT_TRUE(backend_.get());
+
+  URLRow fresh(GURL("https://fresh.example/"));
+  fresh.set_last_visit(base::Time::Now() - base::Days(1));
+  URLRow expired(GURL("https://old.example/"));
+  expired.set_last_visit(base::Time::Now() - base::Days(400));
+
+  AddPagesResult first =
+      backend_->AddImportedPages({fresh, expired}, SOURCE_BROWSER_IMPORTED);
+  EXPECT_EQ(1u, first.visits_added);
+  EXPECT_EQ(1u, first.expired);
+  EXPECT_EQ(0u, first.already_present);
+  EXPECT_EQ(0u, first.failed);
+
+  AddPagesResult again =
+      backend_->AddImportedPages({fresh}, SOURCE_BROWSER_IMPORTED);
+  EXPECT_EQ(0u, again.visits_added);
+  EXPECT_EQ(1u, again.already_present);
+  EXPECT_NE(0, backend_->db_->GetRowForURL(fresh.url(), nullptr));
+  EXPECT_EQ(0, backend_->db_->GetRowForURL(expired.url(), nullptr));
+}
+
+TEST_F(HistoryBackendTest, AddImportedPagesReportsFailedDedupedCommit) {
+  // Enable a deferred constraint outside the singleton transaction.
+  ASSERT_TRUE(backend_->singleton_transaction_);
+  ASSERT_TRUE(backend_->singleton_transaction_->Commit());
+  backend_->singleton_transaction_.reset();
+  sql::Database& db = backend_->GetDBForTesting();
+  ASSERT_TRUE(db.Execute("PRAGMA foreign_keys = ON"));
+  ASSERT_TRUE(db.Execute("CREATE TABLE parent (id INTEGER PRIMARY KEY)"));
+  ASSERT_TRUE(db.Execute(
+      "CREATE TABLE child (parent_id INTEGER REFERENCES parent(id)"
+      " DEFERRABLE INITIALLY DEFERRED)"));
+  backend_->Commit();
+
+  URLRow row(GURL("https://pending.example/"));
+  row.set_last_visit(base::Time::Now() - base::Days(1));
+  backend_->AddPagesWithDetails({row}, SOURCE_BROWSER_IMPORTED);
+  ASSERT_TRUE(db.Execute("INSERT INTO child VALUES (1)"));
+
+  {
+    sql::test::ScopedErrorExpecter expecter;
+    expecter.ExpectError(sql::SqliteResultCode::kConstraintForeignKey);
+    // The batch dedupes against a visit added by an earlier write, but the
+    // failed commit rolls back that visit too. The importer must retry it.
+    AddPagesResult failed =
+        backend_->AddImportedPages({row}, SOURCE_BROWSER_IMPORTED);
+    EXPECT_TRUE(expecter.SawExpectedErrors());
+    EXPECT_EQ(0u, failed.visits_added);
+    EXPECT_EQ(0u, failed.already_present);
+    EXPECT_EQ(1u, failed.failed);
+  }
+  EXPECT_EQ(0, backend_->db_->GetRowForURL(row.url(), nullptr));
+  AddPagesResult retry =
+      backend_->AddImportedPages({row}, SOURCE_BROWSER_IMPORTED);
+  EXPECT_EQ(1u, retry.visits_added);
+  EXPECT_EQ(0u, retry.failed);
 }
 
 // Test that clearing all history does not delete bookmark favicons in the

@@ -194,7 +194,11 @@ enum class ProfileKeepAliveOrigin {
   // every window closed.
   kMagicanShell = 47,
 
-  kMaxValue = kMagicanShell,
+  // Magican: a magican://import run keeps its target profiles loaded until
+  // its writes and password sessions are done, even after the page closes.
+  kMagicanImport = 48,
+
+  kMaxValue = kMagicanImport,
 };
 // LINT.ThenChange(/tools/metrics/histograms/metadata/profile/enums.xml)
 

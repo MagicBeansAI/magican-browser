@@ -932,6 +932,40 @@ void HistoryService::AddPagesWithDetails(const URLRows& info,
                               history_backend_, info, visit_source));
 }
 
+void HistoryService::AddImportedPages(
+    const URLRows& info,
+    VisitSource visit_source,
+    base::OnceCallback<void(const AddPagesResult&)> callback) {
+  TRACE_EVENT0("browser", "HistoryService::AddImportedPages");
+  DCHECK(backend_runner_) << "History service being called after cleanup";
+  DCHECK_CALLED_ON_VALID_SEQUENCE(sequence_checker_);
+
+  if (!info.empty() && visit_delegate_) {
+    std::vector<GURL> urls;
+    urls.reserve(info.size());
+    for (const auto& row : info) {
+      urls.push_back(row.url());
+    }
+    visit_delegate_->AddURLs(urls);
+    LogTransitionMetricsForVisit(ui::PageTransition::PAGE_TRANSITION_LINK);
+  }
+
+  // The reply is bound to this service, so it is dropped at shutdown.
+  GetBackendTaskRunner()->PostTaskAndReplyWithResult(
+      FROM_HERE,
+      base::BindOnce(&HistoryBackend::AddImportedPages, history_backend_, info,
+                     visit_source),
+      base::BindOnce(
+          [](base::WeakPtr<HistoryService> service,
+             base::OnceCallback<void(const AddPagesResult&)> callback,
+             const AddPagesResult& result) {
+            if (service) {
+              std::move(callback).Run(result);
+            }
+          },
+          weak_ptr_factory_.GetWeakPtr(), std::move(callback)));
+}
+
 base::CancelableTaskTracker::TaskId HistoryService::GetFavicon(
     const GURL& icon_url,
     favicon_base::IconType icon_type,

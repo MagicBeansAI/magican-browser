@@ -226,6 +226,7 @@
 
 #include "chrome/browser/infobars/browser_infobar_manager.h"
 #include "chrome/browser/infobars/infobar_features.h"
+#include "chrome/browser/importer/chromium_import_snapshot_dir.h"
 #include "chrome/browser/mac/chrome_browser_main_extra_parts_mac.h"
 #include "chrome/browser/shutdown_watchdog_mac.h"
 #include "chrome/browser/ui/browser_window/public/browser_window_interface.h"
@@ -1819,6 +1820,9 @@ void ChromeBrowserMainParts::PostBrowserStart() {
       std::move(start_owned_services).Run();
     }
   }
+  // Browser import: delete copies of other browsers' files that a crash
+  // left in the temporary directory.
+  importer::ScheduleChromiumImportSnapshotSweep();
   if (auto* profiles = browser_process_->profile_manager()) {
     magican::edge::RegisterEdgeBrowserPlatform(
         magican::edge::CreateNativeEdgeBrowserPlatform());

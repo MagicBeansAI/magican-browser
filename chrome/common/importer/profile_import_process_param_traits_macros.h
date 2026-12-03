@@ -20,15 +20,10 @@
 #undef IPC_MESSAGE_EXPORT
 #define IPC_MESSAGE_EXPORT
 
-#if BUILDFLAG(IS_WIN)
+// TYPE_CHROMIUM is the highest value on every platform.
 IPC_ENUM_TRAITS_MIN_MAX_VALUE(user_data_importer::ImporterType,
                               user_data_importer::TYPE_UNKNOWN,
-                              user_data_importer::TYPE_EDGE)
-#else
-IPC_ENUM_TRAITS_MIN_MAX_VALUE(user_data_importer::ImporterType,
-                              user_data_importer::TYPE_UNKNOWN,
-                              user_data_importer::TYPE_BOOKMARKS_FILE)
-#endif
+                              user_data_importer::TYPE_CHROMIUM)
 
 IPC_ENUM_TRAITS_MIN_MAX_VALUE(user_data_importer::ImportItem,
                               user_data_importer::NONE,
@@ -41,6 +36,15 @@ IPC_STRUCT_TRAITS_BEGIN(user_data_importer::SourceProfile)
   IPC_STRUCT_TRAITS_MEMBER(app_path)
   IPC_STRUCT_TRAITS_MEMBER(services_supported)
   IPC_STRUCT_TRAITS_MEMBER(locale)
+  // The profile's display name: the Chromium importer names its bookmark
+  // import folder after it.
+  IPC_STRUCT_TRAITS_MEMBER(profile)
+  IPC_STRUCT_TRAITS_MEMBER(browser_id)
+  IPC_STRUCT_TRAITS_MEMBER(profile_dir)
+  IPC_STRUCT_TRAITS_MEMBER(account_label)
+  IPC_STRUCT_TRAITS_MEMBER(bookmarks_watermark)
+  IPC_STRUCT_TRAITS_MEMBER(history_watermark)
+  IPC_STRUCT_TRAITS_MEMBER(snapshot_dir)
 IPC_STRUCT_TRAITS_END()
 
 IPC_STRUCT_TRAITS_BEGIN(user_data_importer::ImporterURLRow)
@@ -59,6 +63,7 @@ IPC_STRUCT_TRAITS_BEGIN(user_data_importer::ImportedBookmarkEntry)
   IPC_STRUCT_TRAITS_MEMBER(path)
   IPC_STRUCT_TRAITS_MEMBER(title)
   IPC_STRUCT_TRAITS_MEMBER(creation_time)
+  IPC_STRUCT_TRAITS_MEMBER(source_guid)
 IPC_STRUCT_TRAITS_END()
 
 IPC_STRUCT_TRAITS_BEGIN(favicon_base::FaviconUsageData)

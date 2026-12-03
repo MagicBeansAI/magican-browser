@@ -1690,6 +1690,7 @@ source_set("core") {
   # credential socket.
   if (is_mac) {
     deps += [
+      "//chrome/browser/importer",
       "//chrome/browser/magican/credential",
       "//chrome/browser/magican/desktop_retire",
       "//chrome/browser/magican/host",
@@ -1865,6 +1866,7 @@ source_set("core") {
       ":global_keyboard_shortcuts_mac",
       ":shutdown_watchdog_mac",
       "//chrome/app_shim",
+      "//chrome/browser/magican/import:constants",
       "//chrome/browser/magican/os:url_handler",
       "//chrome/browser/magican/setup",
       "//chrome/browser/apps/app_shim",

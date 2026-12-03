@@ -836,6 +836,14 @@ class HistoryService : public KeyedService,
   // The same as AddPageWithDetails() but takes a vector.
   void AddPagesWithDetails(const URLRows& info, VisitSource visit_source);
 
+  // Magican: AddPagesWithDetails() for importers. `callback` gets what the
+  // backend did with the rows once they are committed to disk. It is not run
+  // if the service shuts down first.
+  void AddImportedPages(
+      const URLRows& info,
+      VisitSource visit_source,
+      base::OnceCallback<void(const AddPagesResult&)> callback);
+
   base::SafeRef<HistoryService> AsSafeRef();
 
   base::WeakPtr<HistoryService> AsWeakPtr();

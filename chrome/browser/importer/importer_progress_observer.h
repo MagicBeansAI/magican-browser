@@ -5,6 +5,7 @@
 #ifndef CHROME_BROWSER_IMPORTER_IMPORTER_PROGRESS_OBSERVER_H_
 #define CHROME_BROWSER_IMPORTER_IMPORTER_PROGRESS_OBSERVER_H_
 
+#include "chrome/common/importer/importer_bridge.h"
 #include "components/user_data_importer/common/importer_data_types.h"
 
 namespace importer {
@@ -22,6 +23,11 @@ class ImporterProgressObserver {
   // Invoked when data for the specified item has been collected from the
   // source profile and is now ready for further processing.
   virtual void ImportItemEnded(user_data_importer::ImportItem item) = 0;
+
+  // Invoked when data for `item` could not be read, fully or in part.
+  // ImportItemEnded() still follows for the item.
+  virtual void ImportItemFailed(user_data_importer::ImportItem item,
+                                ImportItemError error) {}
 
   // Invoked when the source profile has been imported.
   virtual void ImportEnded() = 0;

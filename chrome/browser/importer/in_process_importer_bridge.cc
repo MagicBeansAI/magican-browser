@@ -6,13 +6,18 @@
 
 #include <stddef.h>
 
+#include <algorithm>
 #include <iterator>
 
+#include "base/functional/bind.h"
+#include "base/memory/scoped_refptr.h"
 #include "base/strings/string_util.h"
 #include "base/strings/utf_string_conversions.h"
 #include "build/build_config.h"
+#include "chrome/browser/importer/chromium_password_import_session.h"
 #include "chrome/browser/importer/external_process_importer_host.h"
 #include "chrome/browser/search_engines/ui_thread_search_terms_data.h"
+#include "chrome/common/importer/imported_encrypted_login.h"
 #include "chrome/common/importer/importer_autofill_form_data_entry.h"
 #include "components/autofill/core/browser/webdata/autocomplete/autocomplete_entry.h"
 #include "components/favicon_base/favicon_usage_data.h"
@@ -53,6 +58,8 @@ history::VisitSource ConvertImporterVisitSourceToHistoryVisitSource(
       return history::SOURCE_IE_IMPORTED;
     case user_data_importer::VISIT_SOURCE_SAFARI_IMPORTED:
       return history::SOURCE_SAFARI_IMPORTED;
+    case user_data_importer::VISIT_SOURCE_BROWSER_IMPORTED:
+      return history::SOURCE_BROWSER_IMPORTED;
   }
   NOTREACHED();
 }
@@ -115,10 +122,27 @@ InProcessImporterBridge::InProcessImporterBridge(
 void InProcessImporterBridge::AddBookmarks(
     const std::vector<user_data_importer::ImportedBookmarkEntry>& bookmarks,
     const std::u16string& first_folder_name) {
+  if (!chromium_source_key_.empty()) {
+    chromium_run_.bookmarks_count += bookmarks.size();
+    for (const user_data_importer::ImportedBookmarkEntry& bookmark :
+         bookmarks) {
+      chromium_run_.newest_bookmark =
+          std::max(chromium_run_.newest_bookmark, bookmark.creation_time);
+    }
+    writer_->AddBookmarksUnderImportRoot(bookmarks, first_folder_name,
+                                         chromium_source_key_);
+    return;
+  }
   writer_->AddBookmarks(bookmarks, first_folder_name);
 }
 
 void InProcessImporterBridge::AddHomePage(const GURL& home_page) {
+  // The Chromium importer only sends a home page the source actually used
+  // instead of the New Tab page; keep it active here too.
+  if (is_chromium_source_) {
+    writer_->AddHomepageAndUseIt(home_page);
+    return;
+  }
   writer_->AddHomepage(home_page);
 }
 
@@ -134,12 +158,29 @@ void InProcessImporterBridge::SetHistoryItems(
       ConvertImporterURLRowsToHistoryURLRows(rows);
   history::VisitSource converted_visit_source =
       ConvertImporterVisitSourceToHistoryVisitSource(visit_source);
+  if (!chromium_source_key_.empty()) {
+    // The ledger's history watermark may only move once the backend says the
+    // rows are on disk; until then the run is not recorded.
+    base::Time newest;
+    for (const user_data_importer::ImporterURLRow& row : rows) {
+      newest = std::max(newest, row.last_visit);
+    }
+    ++pending_history_writes_;
+    writer_->AddImportedHistoryPages(
+        converted_rows, converted_visit_source,
+        base::BindOnce(&InProcessImporterBridge::OnHistoryWritten,
+                       base::WrapRefCounted(this), newest));
+    return;
+  }
   writer_->AddHistoryPage(converted_rows, converted_visit_source);
 }
 
 void InProcessImporterBridge::SetKeywords(
     const std::vector<user_data_importer::SearchEngineInfo>& search_engines,
     bool unique_on_host_and_path) {
+  if (!chromium_source_key_.empty()) {
+    chromium_run_.search_engines_count += search_engines.size();
+  }
   TemplateURLService::OwnedTemplateURLVector owned_template_urls;
   for (const auto& search_engine : search_engines) {
     std::unique_ptr<TemplateURL> owned_template_url = CreateTemplateURL(
@@ -152,11 +193,20 @@ void InProcessImporterBridge::SetKeywords(
 
 void InProcessImporterBridge::SetPasswordForm(
     const user_data_importer::ImportedPasswordForm& form) {
+  // Chromium-family passwords only ever arrive encrypted, through
+  // SetEncryptedLogins() and the consented session. A plaintext form for such
+  // an import is not expected and is never written.
+  if (is_chromium_source_) {
+    return;
+  }
   writer_->AddPasswordForm(ConvertImportedPasswordForm(form));
 }
 
 void InProcessImporterBridge::SetAutofillFormData(
     const std::vector<ImporterAutofillFormDataEntry>& entries) {
+  if (!chromium_source_key_.empty()) {
+    chromium_run_.autofill_count += entries.size();
+  }
   std::vector<autofill::AutocompleteEntry> autocomplete_entries;
   for (const ImporterAutofillFormDataEntry& entry : entries) {
     // Using method c_str() in order to avoid data which contains null
@@ -172,6 +222,16 @@ void InProcessImporterBridge::SetAutofillFormData(
   writer_->AddAutocompleteFormDataEntries(autocomplete_entries);
 }
 
+void InProcessImporterBridge::SetEncryptedLogins(
+    const std::vector<ImportedEncryptedLogin>& logins) {
+  // Never through ProfileWriter::AddPasswordForm(), which would overwrite
+  // saved passwords silently: the session decrypts after consent and imports
+  // through PasswordImporter, which hands conflicts to the user.
+  if (chromium_password_session_) {
+    chromium_password_session_->OnEncryptedLogins(logins);
+  }
+}
+
 void InProcessImporterBridge::NotifyStarted() {
   host_->NotifyImportStarted();
 }
@@ -183,7 +243,57 @@ void InProcessImporterBridge::NotifyItemStarted(
 
 void InProcessImporterBridge::NotifyItemEnded(
     user_data_importer::ImportItem item) {
+  ended_items_ |= item;
   host_->NotifyImportItemEnded(item);
+}
+
+void InProcessImporterBridge::NotifyItemFailed(
+    user_data_importer::ImportItem item,
+    importer::ImportItemError error) {
+  failed_items_ |= item;
+  host_->NotifyImportItemFailed(item, error);
+}
+
+void InProcessImporterBridge::OnImportFinished(bool succeeded) {
+  if (chromium_password_session_) {
+    chromium_password_session_->OnSourceReadFinished(
+        !succeeded || (failed_items_ & user_data_importer::PASSWORDS));
+  }
+  if (chromium_source_key_.empty() || !succeeded) {
+    return;
+  }
+  import_finished_ = true;
+  MaybeRecordLedger();
+}
+
+void InProcessImporterBridge::OnHistoryWritten(
+    base::Time newest_visit,
+    const history::AddPagesResult& result) {
+  --pending_history_writes_;
+  if (result.failed > 0) {
+    // Some rows are not stored: keep the old watermark so the next import
+    // reads them again.
+    history_write_failed_ = true;
+  } else {
+    // Expired rows can never be stored and already-present ones are there:
+    // both are behind the watermark legitimately.
+    chromium_run_.newest_history_visit =
+        std::max(chromium_run_.newest_history_visit, newest_visit);
+  }
+  chromium_run_.history_count += result.visits_added;
+  MaybeRecordLedger();
+}
+
+void InProcessImporterBridge::MaybeRecordLedger() {
+  if (!import_finished_ || pending_history_writes_ > 0 || ledger_recorded_) {
+    return;
+  }
+  ledger_recorded_ = true;
+  chromium_run_.clean_items = ended_items_ & ~failed_items_;
+  if (history_write_failed_) {
+    chromium_run_.clean_items &= ~user_data_importer::HISTORY;
+  }
+  writer_->RecordChromiumImport(chromium_source_key_, chromium_run_);
 }
 
 void InProcessImporterBridge::NotifyEnded() {

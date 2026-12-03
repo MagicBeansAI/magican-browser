@@ -65,9 +65,14 @@ class ExternalProcessImporterBridge : public ImporterBridge {
   void SetAutofillFormData(
       const std::vector<ImporterAutofillFormDataEntry>& entries) override;
 
+  void SetEncryptedLogins(
+      const std::vector<ImportedEncryptedLogin>& logins) override;
+
   void NotifyStarted() override;
   void NotifyItemStarted(user_data_importer::ImportItem item) override;
   void NotifyItemEnded(user_data_importer::ImportItem item) override;
+  void NotifyItemFailed(user_data_importer::ImportItem item,
+                        importer::ImportItemError error) override;
   void NotifyEnded() override;
 
   std::u16string GetLocalizedString(int message_id) override;

@@ -14,6 +14,7 @@
 #include "base/memory/ref_counted.h"
 #include "base/memory/weak_ptr.h"
 #include "build/build_config.h"
+#include "chrome/common/importer/imported_encrypted_login.h"
 #include "chrome/common/importer/importer_autofill_form_data_entry.h"
 #include "chrome/common/importer/profile_import.mojom.h"
 #include "components/favicon_base/favicon_usage_data.h"
@@ -58,6 +59,8 @@ class ExternalProcessImporterClient
   void OnImportFinished(bool succeeded, const std::string& error_msg) override;
   void OnImportItemStart(user_data_importer::ImportItem item) override;
   void OnImportItemFinished(user_data_importer::ImportItem item) override;
+  void OnImportItemFailed(user_data_importer::ImportItem item,
+                          int32_t error) override;
   void OnHistoryImportStart(uint32_t total_history_rows_count) override;
   void OnHistoryImportGroup(
       const std::vector<user_data_importer::ImporterURLRow>& history_rows_group,
@@ -81,6 +84,9 @@ class ExternalProcessImporterClient
   void OnAutofillFormDataImportGroup(
       const std::vector<ImporterAutofillFormDataEntry>&
           autofill_form_data_entry_group) override;
+  void OnEncryptedLoginsImportStart(uint32_t total_logins_count) override;
+  void OnEncryptedLoginsImportGroup(
+      std::vector<chrome::mojom::EncryptedLoginPtr> logins_group) override;
 
  protected:
   ~ExternalProcessImporterClient() override;
@@ -90,6 +96,9 @@ class ExternalProcessImporterClient
 
   // Invoked if the ProfileImport service process crashes.
   void OnProcessCrashed();
+
+  // True for a Chromium-family import that asked for PASSWORDS.
+  bool AcceptsEncryptedLogins() const;
 
   // Notifies the importerhost that import has finished, and calls Release().
   void Cleanup();
@@ -105,6 +114,7 @@ class ExternalProcessImporterClient
   std::vector<user_data_importer::ImportedBookmarkEntry> bookmarks_;
   favicon_base::FaviconUsageDataList favicons_;
   std::vector<ImporterAutofillFormDataEntry> autofill_form_data_;
+  std::vector<ImportedEncryptedLogin> encrypted_logins_;
 
   // Usually some variation on IDS_BOOKMARK_GROUP_...; the name of the folder
   // under which imported bookmarks will be placed.
@@ -121,6 +131,13 @@ class ExternalProcessImporterClient
 
   // Total number of autofill form data entries to import.
   size_t total_autofill_form_data_entry_count_;
+
+  // Total number of encrypted logins to collect; 0 until announced.
+  size_t total_encrypted_logins_count_ = 0;
+  // Rows received so far, including malformed ones that were dropped.
+  size_t encrypted_logins_received_ = 0;
+  // True once the announced rows were all received and handed on.
+  bool encrypted_logins_forwarded_ = false;
 
   // Notifications received from the ProfileImportProcessHost are passed back
   // to process_importer_host_, which calls the ProfileWriter to record the

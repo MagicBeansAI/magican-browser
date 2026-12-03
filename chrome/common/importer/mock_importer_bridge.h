@@ -8,6 +8,7 @@
 #include <string>
 #include <vector>
 
+#include "chrome/common/importer/imported_encrypted_login.h"
 #include "chrome/common/importer/importer_autofill_form_data_entry.h"
 #include "chrome/common/importer/importer_bridge.h"
 #include "components/user_data_importer/common/imported_bookmark_entry.h"
@@ -33,9 +34,13 @@ class MockImporterBridge : public ImporterBridge {
                void(const user_data_importer::ImportedPasswordForm&));
   MOCK_METHOD1(SetAutofillFormData,
                void(const std::vector<ImporterAutofillFormDataEntry>&));
+  MOCK_METHOD1(SetEncryptedLogins,
+               void(const std::vector<ImportedEncryptedLogin>&));
   MOCK_METHOD0(NotifyStarted, void());
   MOCK_METHOD1(NotifyItemStarted, void(user_data_importer::ImportItem));
   MOCK_METHOD1(NotifyItemEnded, void(user_data_importer::ImportItem));
+  MOCK_METHOD2(NotifyItemFailed,
+               void(user_data_importer::ImportItem, importer::ImportItemError));
   MOCK_METHOD0(NotifyEnded, void());
   MOCK_METHOD1(GetLocalizedString, std::u16string(int));
 
