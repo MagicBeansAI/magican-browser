@@ -106,7 +106,7 @@ suite('ProfilePickerAppTest', function() {
     const restriction =
         mainView.shadowRoot.querySelector('#managedSigninRestriction');
     assertTrue(!!restriction);
-    assertTrue(restriction.textContent!.includes('requires browser sign-in'));
+    assertTrue(restriction.textContent.includes('requires browser sign-in'));
     assertTrue(mainView.$.addProfile.hidden);
     assertEquals(0, browserProxy.getCallCount('selectNewAccount'));
     assertEquals(0, browserProxy.getCallCount('continueWithoutAccount'));

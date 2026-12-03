@@ -37,6 +37,7 @@ source_set("bookmarks") {
 
 source_set("safari_data_importer") {
   sources = [
+    "safari_data_import_client.cc",
     "safari_data_import_client.h",
     "safari_data_importer.cc",
     "safari_data_importer.h",
