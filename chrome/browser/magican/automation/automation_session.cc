@@ -1455,6 +1455,14 @@ void AutomationSession::CreateTarget(int id, const base::DictValue& params) {
   const std::string* url_param = params.FindString("url");
   const std::string url =
       url_param && !url_param->empty() ? *url_param : "about:blank";
+  // GURL strips ASCII whitespace before it parses, so "https://exa mple.com"
+  // would become a real host. Refuse the raw string first.
+  if (std::ranges::any_of(url, [](char c) {
+        return base::IsAsciiWhitespace(c);
+      })) {
+    SendError(id, kErrorGeneric, "Cannot navigate to invalid URL");
+    return;
+  }
   // A schemeless string parses to an empty GURL, and Navigate() DCHECKs on
   // empty URLs; refuse anything invalid, as Page.navigate does
   // (page_handler.cc:1022-1026).

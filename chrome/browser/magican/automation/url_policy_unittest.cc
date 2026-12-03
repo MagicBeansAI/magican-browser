@@ -34,8 +34,7 @@ TEST(MagicanUrlPolicyTest, PrivilegedAndLocalPagesAreRefused) {
 
 TEST(MagicanUrlPolicyTest, InvalidUrlsAreRefused) {
   for (const char* url :
-       {"example.com", "https://exa mple.com", "https://example.com:99999",
-        "http://"}) {
+       {"example.com", "https://example.com:99999", "http://"}) {
     EXPECT_FALSE(GURL(url).is_valid()) << url;
     if (GURL(url).is_empty()) {
       // A schemeless string parses to an empty GURL; CreateTarget refuses it
@@ -44,6 +43,11 @@ TEST(MagicanUrlPolicyTest, InvalidUrlsAreRefused) {
     }
     EXPECT_FALSE(MayAttachToURL(GURL(url), /*is_webui=*/false)) << url;
   }
+  // GURL removes the space, so the policy only sees https://example.com/.
+  // CreateTarget refuses the raw string before it builds a GURL.
+  EXPECT_TRUE(GURL("https://exa mple.com").is_valid());
+  EXPECT_TRUE(
+      MayAttachToURL(GURL("https://exa mple.com"), /*is_webui=*/false));
 }
 
 TEST(MagicanUrlPolicyTest, WebUiIsRefusedWhateverTheUrl) {
