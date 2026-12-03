@@ -160,3 +160,470 @@ try {
 } catch {
   server.textContent = 'Magican Settings is unavailable.';
 }
+
+const syncStatus = document.querySelector('#sync-status');
+const syncPending = document.querySelector('#sync-pending');
+const syncRelaunch = document.querySelector('#sync-relaunch');
+const syncRelaunchDismiss = document.querySelector('#sync-relaunch-dismiss');
+let newProfileRelaunchPending = false;
+// Ignore handoff snapshots from requests started before a successful create
+// or dismissal in this document.
+let relaunchChange = 0;
+
+function paintRelaunch(currentProfilePending) {
+  const pending = currentProfilePending || newProfileRelaunchPending;
+  syncPending.hidden = !pending;
+  syncRelaunch.hidden = !pending;
+  syncRelaunchDismiss.hidden = currentProfilePending || !newProfileRelaunchPending;
+  syncPending.textContent = currentProfilePending
+      ? 'Relaunch Magican to apply this change.'
+      : 'Relaunch Magican to start sync in the new browser profile.';
+}
+const syncRouteNote = document.querySelector('#sync-route-note');
+const syncRouteLocal = document.querySelector('#sync-route-local');
+const syncRoutePipe = document.querySelector('#sync-route-pipe');
+const syncMapped = document.querySelector('#sync-mapped');
+const syncMappedLabel = document.querySelector('#sync-mapped-label');
+const syncOff = document.querySelector('#sync-off');
+const syncChooser = document.querySelector('#sync-chooser');
+const syncProfiles = document.querySelector('#sync-profiles');
+const syncCreate = document.querySelector('#sync-create');
+const syncLabel = document.querySelector('#sync-label');
+const syncNewBrowser = document.querySelector('#sync-new-browser');
+const syncBrowserName = document.querySelector('#sync-browser-name');
+const syncNewBrowserCancel = document.querySelector('#sync-new-browser-cancel');
+const syncCode = document.querySelector('#sync-code');
+const syncCodeNote = document.querySelector('#sync-code-note');
+const syncCodeValue = document.querySelector('#sync-code-value');
+const syncShowCode = document.querySelector('#sync-show-code');
+const syncCreateCode = document.querySelector('#sync-create-code');
+const syncCodeInput = document.querySelector('#sync-code-input');
+const syncJoinCode = document.querySelector('#sync-join-code');
+const syncBookmarks = document.querySelector('#sync-bookmarks');
+const syncTabs = document.querySelector('#sync-tabs');
+const syncPreferences = document.querySelector('#sync-preferences');
+const syncDevicesNote = document.querySelector('#sync-devices-note');
+const syncDevices = document.querySelector('#sync-devices');
+const syncError = document.querySelector('#sync-error');
+
+let syncState = null;
+let syncPainting = false;
+let syncBusy = false;
+let newBrowserProfileId = '';
+
+function showSyncError(message) {
+  syncError.textContent = message || 'Sync is unavailable.';
+  syncError.hidden = !message;
+}
+
+function routeChosen() {
+  if (syncState?.on && syncState.route) {
+    return syncState.route;
+  }
+  if (syncRouteLocal.checked) {
+    return 'local';
+  }
+  if (syncRoutePipe.checked) {
+    return 'pipe';
+  }
+  return '';
+}
+
+function occupantName(profileId) {
+  const occupant = syncState?.occupants?.find(item => item.profile_id === profileId);
+  return occupant ? occupant.name : '';
+}
+
+async function refreshSyncProfiles() {
+  syncProfiles.replaceChildren();
+  const route = routeChosen();
+  if (!route || syncState?.on) {
+    return;
+  }
+  let reply;
+  try {
+    reply = await magicanHost.syncListProfiles(route);
+  } catch (error) {
+    showSyncError(error.message);
+    return;
+  }
+  if (!reply.ok) {
+    showSyncError(reply.error);
+    return;
+  }
+  for (const profile of reply.profiles || []) {
+    const item = document.createElement('li');
+    const usedBy = occupantName(profile.id);
+    const title = document.createElement('span');
+    title.textContent = profile.label || profile.id;
+    item.append(title);
+    if (usedBy) {
+      const note = document.createElement('span');
+      note.textContent = ` Used by ${usedBy}.`;
+      item.append(note);
+    }
+    const use = document.createElement('button');
+    use.type = 'button';
+    use.textContent = 'Use this profile';
+    use.disabled = syncBusy || syncState?.occupants_unreadable || Boolean(usedBy);
+    use.addEventListener('click', async () => {
+      if (syncBusy) {
+        return;
+      }
+      syncBusy = true;
+      showSyncError('');
+      try {
+        await mapSyncProfile(profile.id);
+      } catch (error) {
+        showSyncError(error.message);
+      } finally {
+        syncBusy = false;
+        await refreshSync();
+      }
+    });
+    const created = document.createElement('button');
+    created.type = 'button';
+    created.textContent = 'New browser profile';
+    const creationOff = syncState?.profile_creation_allowed === false;
+    created.hidden = creationOff;
+    created.disabled = creationOff || syncBusy || syncState?.occupants_unreadable || Boolean(usedBy);
+    created.addEventListener('click', () => {
+      newBrowserProfileId = profile.id;
+      syncNewBrowser.hidden = false;
+      syncBrowserName.focus();
+    });
+    item.append(use, created);
+    syncProfiles.append(item);
+  }
+  if (syncState?.occupants_unreadable) {
+    showSyncError(
+        'Another profile\'s sync settings could not be read, so this Mac will not join a sync profile.');
+  }
+}
+
+async function refreshSync() {
+  const relaunchChangeAtRequest = relaunchChange;
+  let reply;
+  try {
+    reply = await magicanHost.syncGetState();
+  } catch (error) {
+    syncStatus.textContent = 'Sync is unavailable.';
+    showSyncError(error.message);
+    return;
+  }
+  if (!reply.ok) {
+    syncStatus.textContent = 'Sync is unavailable.';
+    showSyncError(reply.error);
+    return;
+  }
+  syncState = reply;
+  syncPainting = true;
+  const statusLabel = reply.message ||
+      (reply.on ? (reply.status === 'ok' ? 'Sync is on.' :
+                   reply.status === 'paused' ? 'Sync is paused.' :
+                   reply.status === 'unreachable' ? 'Sync cannot reach the Magician.' :
+                   'Sync is starting.')
+                : 'Sync is off for this profile.');
+  syncStatus.textContent = statusLabel;
+  if (relaunchChangeAtRequest === relaunchChange) {
+    newProfileRelaunchPending = reply.new_profile_relaunch_pending === true;
+  }
+  paintRelaunch(reply.pending_relaunch);
+  syncRouteLocal.checked = reply.route === 'local';
+  syncRoutePipe.checked = reply.route === 'pipe';
+  syncRouteLocal.disabled = reply.on || !reply.local_available;
+  syncRoutePipe.disabled = reply.on || !reply.pipe_available;
+  const notes = [];
+  if (!reply.local_available) {
+    notes.push('The Magician on this Mac is not connected.');
+  }
+  if (!reply.pipe_available) {
+    notes.push('The device pipe is not connected.');
+  }
+  syncRouteNote.textContent = notes.join(' ');
+  syncMapped.hidden = !reply.on;
+  syncChooser.hidden = reply.on;
+  syncMappedLabel.textContent = reply.on ? `Sync profile ${reply.profile_id}` : '';
+  syncCode.hidden = !reply.on;
+  syncShowCode.hidden = reply.role !== 'created';
+  syncCreateCode.hidden = reply.role !== '';
+  const joining = reply.role !== 'created';
+  document.querySelector('#sync-join-warning').hidden = !reply.on || !joining;
+  document.querySelector('#sync-code-entry').hidden = !joining;
+  syncJoinCode.hidden = !joining;
+  syncCodeNote.textContent = reply.role === 'joined'
+      ? 'This Mac joined with a sync code.'
+      : reply.role === 'created'
+          ? 'This Mac created the sync code.'
+          : 'Create a sync code on this Mac, or enter the code from the Mac that created the profile.';
+  if (reply.role === 'created') {
+    syncCodeValue.textContent = '';
+  }
+  syncBookmarks.checked = reply.bookmarks === true;
+  syncTabs.checked = reply.tabs === true;
+  syncPreferences.checked = reply.preferences === true;
+  syncDevices.replaceChildren();
+  if (reply.devices) {
+    syncDevicesNote.textContent = reply.devices.length ? '' : 'No other devices yet.';
+    for (const device of reply.devices) {
+      const item = document.createElement('li');
+      item.textContent = device.this_device ? `${device.name} (this device)` : device.name;
+      syncDevices.append(item);
+    }
+  } else {
+    syncDevicesNote.textContent = reply.devices_note || '';
+  }
+  syncPainting = false;
+  if (!reply.on) {
+    await refreshSyncProfiles();
+  }
+}
+
+async function mapSyncProfile(id) {
+  const route = routeChosen();
+  if (!route) {
+    showSyncError('Choose where this profile syncs.');
+    return;
+  }
+  const reply = await magicanHost.syncUseProfile(id, route);
+  if (!reply.ok) {
+    throw new Error(reply.error);
+  }
+  if (reply.message) {
+    syncStatus.textContent = reply.message;
+  }
+}
+
+for (const radio of [syncRouteLocal, syncRoutePipe]) {
+  radio.addEventListener('change', () => {
+    if (!syncPainting) {
+      showSyncError('');
+      void refreshSyncProfiles();
+    }
+  });
+}
+
+syncCreate.addEventListener('submit', async event => {
+  event.preventDefault();
+  if (syncBusy) {
+    return;
+  }
+  const route = routeChosen();
+  if (!route) {
+    showSyncError('Choose where this profile syncs.');
+    return;
+  }
+  syncBusy = true;
+  showSyncError('');
+  try {
+    const reply = await magicanHost.syncCreateProfile(syncLabel.value, route);
+    if (!reply.ok) {
+      throw new Error(reply.error);
+    }
+    syncLabel.value = '';
+    if (reply.id) {
+      await mapSyncProfile(reply.id);
+    }
+  } catch (error) {
+    showSyncError(error.message);
+  } finally {
+    syncBusy = false;
+    await refreshSync();
+  }
+});
+
+syncNewBrowser.addEventListener('submit', async event => {
+  event.preventDefault();
+  if (syncBusy || !newBrowserProfileId) {
+    return;
+  }
+  if (syncState?.profile_creation_allowed === false) {
+    showSyncError('New browser profiles are turned off.');
+    return;
+  }
+  const route = routeChosen();
+  if (!route) {
+    showSyncError('Choose where this profile syncs.');
+    return;
+  }
+  syncBusy = true;
+  showSyncError('');
+  try {
+    const reply = await magicanHost.syncNewBrowserProfile(
+        newBrowserProfileId, syncBrowserName.value, route);
+    if (!reply.ok) {
+      throw new Error(reply.error);
+    }
+    syncBrowserName.value = '';
+    syncNewBrowser.hidden = true;
+    newBrowserProfileId = '';
+    if (reply.new_profile_relaunch_pending) {
+      ++relaunchChange;
+      newProfileRelaunchPending = true;
+      paintRelaunch(syncState?.pending_relaunch);
+    }
+  } catch (error) {
+    showSyncError(error.message);
+  } finally {
+    syncBusy = false;
+    await refreshSync();
+  }
+});
+
+syncNewBrowserCancel.addEventListener('click', () => {
+  syncNewBrowser.hidden = true;
+  newBrowserProfileId = '';
+});
+
+syncOff.addEventListener('click', async () => {
+  if (syncBusy) {
+    return;
+  }
+  syncBusy = true;
+  showSyncError('');
+  syncCodeValue.textContent = '';
+  try {
+    const reply = await magicanHost.syncTurnOff();
+    if (!reply.ok) {
+      throw new Error(reply.error);
+    }
+    if (reply.message) {
+      syncStatus.textContent = reply.message;
+    }
+  } catch (error) {
+    showSyncError(error.message);
+  } finally {
+    syncBusy = false;
+    await refreshSync();
+  }
+});
+
+async function setSyncTypes() {
+  if (syncPainting || syncBusy) {
+    return;
+  }
+  syncBusy = true;
+  showSyncError('');
+  try {
+    const reply = await magicanHost.syncSetTypes({
+      bookmarks: syncBookmarks.checked,
+      tabs: syncTabs.checked,
+      preferences: syncPreferences.checked,
+    });
+    if (!reply.ok) {
+      throw new Error(reply.error);
+    }
+  } catch (error) {
+    showSyncError(error.message);
+  } finally {
+    syncBusy = false;
+  }
+}
+
+for (const box of [syncBookmarks, syncTabs, syncPreferences]) {
+  box.addEventListener('change', () => {
+    void setSyncTypes();
+  });
+}
+
+syncShowCode.addEventListener('click', async () => {
+  showSyncError('');
+  try {
+    const reply = await magicanHost.syncShowCode();
+    if (!reply.ok) {
+      throw new Error(reply.error);
+    }
+    syncCodeValue.textContent = reply.code || '';
+  } catch (error) {
+    showSyncError(error.message);
+  }
+});
+
+syncCreateCode.addEventListener('click', async () => {
+  if (syncBusy) {
+    return;
+  }
+  syncBusy = true;
+  showSyncError('');
+  try {
+    const reply = await magicanHost.syncCreateCode();
+    if (!reply.ok) {
+      throw new Error(reply.error);
+    }
+    // Refresh hides the entry field once the role is created, and clears the
+    // value. Put the code back so the creator can copy it.
+    await refreshSync();
+    syncCodeValue.textContent = reply.code || '';
+  } catch (error) {
+    showSyncError(error.message);
+  } finally {
+    syncBusy = false;
+  }
+});
+
+syncJoinCode.addEventListener('click', async () => {
+  if (syncBusy) {
+    return;
+  }
+  const code = syncCodeInput.value;
+  if (code.length > 128) {
+    showSyncError('Enter the sync code from the other Mac.');
+    return;
+  }
+  syncBusy = true;
+  showSyncError('');
+  try {
+    const reply = await magicanHost.syncJoinCode(code);
+    if (!reply.ok) {
+      throw new Error(reply.error);
+    }
+    syncCodeInput.value = '';
+    await refreshSync();
+  } catch (error) {
+    showSyncError(error.message);
+  } finally {
+    syncBusy = false;
+  }
+});
+
+syncRelaunchDismiss.addEventListener('click', async () => {
+  if (syncBusy) {
+    return;
+  }
+  syncBusy = true;
+  syncRelaunchDismiss.disabled = true;
+  try {
+    const reply = await magicanHost.syncDismissNewProfileRelaunch();
+    if (!reply.ok) {
+      throw new Error(reply.error);
+    }
+    ++relaunchChange;
+    newProfileRelaunchPending = false;
+    paintRelaunch(syncState?.pending_relaunch);
+  } catch (error) {
+    showSyncError(error.message);
+  } finally {
+    syncRelaunchDismiss.disabled = false;
+    syncBusy = false;
+  }
+});
+
+syncRelaunch.addEventListener('click', async () => {
+  syncRelaunch.disabled = true;
+  try {
+    const reply = await magicanHost.syncRelaunch();
+    if (!reply.ok) {
+      throw new Error(reply.error);
+    }
+  } catch (error) {
+    syncRelaunch.disabled = false;
+    showSyncError(error.message);
+  }
+});
+
+if (location.pathname === '/sync') {
+  document.title = 'Sync · Magican Settings';
+  document.querySelector('#sync').scrollIntoView();
+}
+
+void refreshSync();

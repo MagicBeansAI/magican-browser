@@ -199,6 +199,14 @@ void ProcessClientCommand(const sync_pb::ClientCommand& command,
     if (interval.is_zero()) {
       DLOG(WARNING) << "Received zero poll interval from server. Ignoring.";
     } else {
+      // Magican: a positive interval shorter than this connection's floor is
+      // raised to the floor. The default floor is zero, so other servers keep
+      // the interval they sent. Zero was ignored above.
+      if (ServerConnectionManager* connection =
+              cycle->context()->connection_manager()) {
+        interval = ApplyMagicanPollFloor(interval,
+                                         connection->GetMinPollInterval());
+      }
       cycle->context()->set_poll_interval(interval);
       cycle->delegate()->OnReceivedPollIntervalUpdate(interval);
     }

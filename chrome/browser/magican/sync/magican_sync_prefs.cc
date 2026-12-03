@@ -20,6 +20,11 @@ void RegisterProfilePrefs(user_prefs::PrefRegistrySyncable* registry) {
   // never travel through sync (design §6).
   registry->RegisterStringPref(kSyncProfileIdPref, std::string());
   registry->RegisterStringPref(kSyncRoutePref, std::string());
+  // Default on. The passphrase glue still selects nothing until the custom
+  // passphrase is in use, and never selects a type outside these three.
+  registry->RegisterBooleanPref(kSyncBookmarksPref, true);
+  registry->RegisterBooleanPref(kSyncTabsPref, true);
+  registry->RegisterBooleanPref(kSyncPreferencesPref, true);
 }
 
 bool IsValidSyncProfileId(std::string_view id) {

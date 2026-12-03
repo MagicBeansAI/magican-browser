@@ -55,13 +55,26 @@ syncer::CreateMagicanSyncTransport CreateTransportFactory(
   return base::BindRepeating(&MakeTransport, std::move(routes), user_agent);
 }
 
-SyncStatus GetSyncStatus(Profile& profile) {
+scoped_refptr<MagicanSyncRoutes> RoutesFor(Profile& profile) {
   auto* data = static_cast<RoutesData*>(profile.GetUserData(kRoutesKey));
+  return data ? data->routes : nullptr;
+}
+
+std::optional<SyncSettings> ActiveSyncSettings(Profile& profile) {
+  scoped_refptr<MagicanSyncRoutes> routes = RoutesFor(profile);
+  if (!routes) {
+    return std::nullopt;
+  }
+  return routes->settings();
+}
+
+SyncStatus GetSyncStatus(Profile& profile) {
+  scoped_refptr<MagicanSyncRoutes> routes = RoutesFor(profile);
   SyncStatus status;
-  if (!data) {
+  if (!routes) {
     return status;
   }
-  switch (data->routes->status()) {
+  switch (routes->status()) {
     case MagicanSyncRoutes::Status::kStarting:
       status.state = SyncStatus::State::kStarting;
       break;
@@ -77,7 +90,7 @@ SyncStatus GetSyncStatus(Profile& profile) {
     case MagicanSyncRoutes::Status::kUnreachable:
       status.state = SyncStatus::State::kUnreachable;
       status.message = base::StrCat(
-          {"Sync paused: can't reach ", data->routes->ServerLabel()});
+          {"Sync paused: can't reach ", routes->ServerLabel()});
       break;
   }
   return status;

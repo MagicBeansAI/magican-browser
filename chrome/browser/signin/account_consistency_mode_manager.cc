@@ -132,6 +132,12 @@ AccountConsistencyModeManager::AccountConsistencyModeManager(Profile* profile)
     signin_allowed = false;
   }
 
+  // Magican: Google sign-in stays off. Sync is the Magican hub, not a Google
+  // account. The registered default of kSigninAllowedOnNextStartup stays
+  // true so upstream pref-default tests are unchanged; this run forces both.
+  signin_allowed = false;
+  prefs->SetBoolean(prefs::kSigninAllowedOnNextStartup, false);
+
   prefs->SetBoolean(prefs::kSigninAllowed, signin_allowed);
 
   UMA_HISTOGRAM_BOOLEAN("Signin.SigninAllowed", signin_allowed);

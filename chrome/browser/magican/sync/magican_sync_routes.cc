@@ -8,6 +8,7 @@
 
 #include "base/functional/bind.h"
 #include "base/strings/strcat.h"
+#include "base/strings/string_util.h"
 #include "chrome/browser/magican/sync/magican_sync_endpoint.h"
 #include "content/public/browser/browser_thread.h"
 #include "content/public/browser/network_service_instance.h"
@@ -20,6 +21,7 @@
 #include "services/network/public/cpp/wrapper_shared_url_loader_factory.h"
 #include "services/network/public/mojom/network_service.mojom.h"
 #include "services/network/public/mojom/url_loader_factory.mojom.h"
+#include "url/origin.h"
 
 #if BUILDFLAG(IS_MAC)
 #include "chrome/browser/magican/iroh/pipe_supervisor.h"  // nogncheck
@@ -139,8 +141,62 @@ void MagicanSyncRoutes::Refresh() {
   // `next` now holds the previous route; it is released here, on UI.
 }
 
-std::optional<MagicanSyncRoutes::Request> MagicanSyncRoutes::TakeRequest() {
-  base::AutoLock lock(lock_);
+namespace {
+
+// Registry and long-poll paths the settings page and the nudge may request.
+// The command path stays on TakeRequest(), which the sync engine uses.
+bool IsAllowedBrowserSyncPath(std::string_view path) {
+  constexpr std::string_view kPrefix = "/api/magician/v2/browser-sync/";
+  if (!path.starts_with(kPrefix) || path.find('\\') != std::string_view::npos ||
+      path.find("..") != std::string_view::npos ||
+      path.find('\r') != std::string_view::npos ||
+      path.find('\n') != std::string_view::npos ||
+      path.find('#') != std::string_view::npos ||
+      path.find('@') != std::string_view::npos ||
+      path.find(' ') != std::string_view::npos) {
+    return false;
+  }
+  const std::string_view rest = path.substr(kPrefix.size());
+  const size_t query_at = rest.find('?');
+  const std::string_view path_only = rest.substr(0, query_at);
+  const std::string_view query =
+      query_at == std::string_view::npos ? std::string_view()
+                                         : rest.substr(query_at + 1);
+  if (path_only == "profiles") {
+    return query.empty();
+  }
+  const size_t slash = path_only.find('/');
+  if (slash == std::string_view::npos) {
+    return false;
+  }
+  const std::string_view id = path_only.substr(0, slash);
+  const std::string_view action = path_only.substr(slash + 1);
+  if (!IsValidSyncProfileId(id)) {
+    return false;
+  }
+  if (action == "join" || action == "leave") {
+    return query.empty();
+  }
+  if (action != "wait" || !query.starts_with("since=")) {
+    return false;
+  }
+  const std::string_view since = query.substr(6);
+  // A non-negative integer that fits in an int64, including 0.
+  if (since.empty() || since.size() > 18) {
+    return false;
+  }
+  for (const char c : since) {
+    if (!base::IsAsciiDigit(c)) {
+      return false;
+    }
+  }
+  return true;
+}
+
+}  // namespace
+
+std::optional<MagicanSyncRoutes::Request> MagicanSyncRoutes::TakeLocked(
+    std::string_view path) {
   if (!route_ || !route_->factory) {
     PostRefreshLocked();
     return std::nullopt;
@@ -151,9 +207,16 @@ std::optional<MagicanSyncRoutes::Request> MagicanSyncRoutes::TakeRequest() {
     return std::nullopt;
   }
 #endif
+  const GURL url = route_->origin.Resolve(path);
+  // An absolute path replaces the origin's path. Anything that leaves the
+  // origin (or does not parse) is fail-closed: the other route is not tried.
+  if (!url.is_valid() || !route_->origin.is_valid() ||
+      !url::Origin::Create(url).IsSameOriginWith(route_->origin)) {
+    PostRefreshLocked();
+    return std::nullopt;
+  }
   Request request;
-  request.url = route_->origin.Resolve(base::StrCat(
-      {kCommandPathPrefix, settings_.sync_profile_id, kCommandPathSuffix}));
+  request.url = url;
   request.headers.SetHeader(net::HttpRequestHeaders::kAuthorization,
                             route_->authorization);
   if (!route_->device_id.empty()) {
@@ -166,6 +229,21 @@ std::optional<MagicanSyncRoutes::Request> MagicanSyncRoutes::TakeRequest() {
   request.lease = route_->lease;
 #endif
   return request;
+}
+
+std::optional<MagicanSyncRoutes::Request> MagicanSyncRoutes::TakeRequest() {
+  base::AutoLock lock(lock_);
+  return TakeLocked(base::StrCat(
+      {kCommandPathPrefix, settings_.sync_profile_id, kCommandPathSuffix}));
+}
+
+std::optional<MagicanSyncRoutes::Request>
+MagicanSyncRoutes::TakeRequestForPath(std::string_view path) {
+  if (!IsAllowedBrowserSyncPath(path)) {
+    return std::nullopt;
+  }
+  base::AutoLock lock(lock_);
+  return TakeLocked(path);
 }
 
 void MagicanSyncRoutes::ReportHttpStatus(int http_status) {

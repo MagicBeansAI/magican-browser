@@ -9,6 +9,7 @@
 #include <memory>
 #include <optional>
 #include <string>
+#include <string_view>
 
 #include "base/callback_list.h"
 #include "base/memory/ref_counted_delete_on_sequence.h"
@@ -94,10 +95,16 @@ class MagicanSyncRoutes
   // pipe lease. Cheap when nothing changed.
   void Refresh();
 
-  // Any thread: the route for one request, or nullopt (fail closed). When
-  // there is none, a Refresh() is posted to the UI thread, so the engine's
-  // retry finds a route that came up meanwhile.
+  // Any thread: the route for one command request, or nullopt (fail closed).
+  // When there is none, a Refresh() is posted to the UI thread, so the
+  // engine's retry finds a route that came up meanwhile.
   std::optional<Request> TakeRequest();
+
+  // Any thread: the same route, for one absolute hub path under
+  // `/api/magician/v2/browser-sync/` (the registry and the long-poll). A path
+  // outside that allowlist is nullopt and does not try the other route. The
+  // sync profile id in `settings()` is not put on the wire: `path` is.
+  std::optional<Request> TakeRequestForPath(std::string_view path);
 
   // Any thread: the outcome of a request, and a Refresh() after a failure.
   void ReportHttpStatus(int http_status);
@@ -129,6 +136,8 @@ class MagicanSyncRoutes
   ~MagicanSyncRoutes();
 
   void PostRefreshLocked() EXCLUSIVE_LOCKS_REQUIRED(lock_);
+  std::optional<Request> TakeLocked(std::string_view path)
+      EXCLUSIVE_LOCKS_REQUIRED(lock_);
   // UI thread.
   std::unique_ptr<Network> CreateNetwork();
   void RetireNetwork(std::unique_ptr<Network> network);

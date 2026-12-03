@@ -327,6 +327,10 @@ export class SettingsPeoplePageElement extends SettingsPeoplePageElementBase {
     Router.getInstance().navigateTo(routes.SYNC);
   }
 
+  protected onMagicanSyncClick_() {
+    OpenWindowProxyImpl.getInstance().openUrl('chrome://magican-settings/sync');
+  }
+
   protected onAccountClick_() {
     Router.getInstance().navigateTo(routes.ACCOUNT);
   }

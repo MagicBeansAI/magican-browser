@@ -14,6 +14,7 @@
 #include "base/observer_list.h"
 #include "base/observer_list_types.h"
 #include "base/sequence_checker.h"
+#include "base/time/time.h"
 #include "components/signin/public/identity_manager/access_token_info.h"
 
 namespace syncer {
@@ -132,6 +133,12 @@ class ServerConnectionManager {
   // Returns true if the cached access token is not empty.
   bool HasCachedAccessToken() const;
 
+  // Magican: shortest poll interval this connection will apply. Zero keeps the
+  // server's interval. A positive value is a floor, not a ceiling.
+  virtual base::TimeDelta GetMinPollInterval() const {
+    return base::TimeDelta();
+  }
+
  protected:
   // Updates `server_response_` and notifies listeners if the server status
   // changed.
@@ -166,6 +173,18 @@ class ServerConnectionManager {
 };
 
 std::ostream& operator<<(std::ostream& s, const struct HttpResponse& hr);
+
+// Magican: raise a positive `requested` interval that is shorter than `floor`.
+// A zero or negative request, a zero floor, or a request already at or above
+// the floor is returned unchanged, so a connection with no floor (the default)
+// behaves as upstream.
+inline base::TimeDelta ApplyMagicanPollFloor(base::TimeDelta requested,
+                                              base::TimeDelta floor) {
+  if (!requested.is_positive() || !floor.is_positive() || requested >= floor) {
+    return requested;
+  }
+  return floor;
+}
 
 }  // namespace syncer
 

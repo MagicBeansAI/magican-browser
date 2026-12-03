@@ -28,3 +28,61 @@
   </div>
   <p id="edge-error" role="alert" hidden></p>
 </section>
+<section id="sync" aria-labelledby="sync-title">
+  <h2 id="sync-title">Sync</h2>
+  <p><a href="/sync">Open this page at chrome://magican-settings/sync</a></p>
+  <p id="sync-status" role="status">Checking sync…</p>
+  <p id="sync-pending" hidden>Relaunch Magican to apply this change.</p>
+  <button id="sync-relaunch" type="button" hidden>Relaunch</button>
+  <button id="sync-relaunch-dismiss" type="button" hidden>Not now</button>
+  <fieldset id="sync-route">
+    <legend>Where this profile syncs</legend>
+    <label><input id="sync-route-local" name="sync-route" type="radio" value="local"> This Mac</label>
+    <label><input id="sync-route-pipe" name="sync-route" type="radio" value="pipe"> A remote Magician</label>
+    <p id="sync-route-note"></p>
+  </fieldset>
+  <div id="sync-mapped" hidden>
+    <p id="sync-mapped-label"></p>
+    <button id="sync-off" type="button">Turn sync off</button>
+  </div>
+  <div id="sync-chooser">
+    <h3>Sync profiles</h3>
+    <ul id="sync-profiles" aria-label="Sync profiles"></ul>
+    <form id="sync-create">
+      <label>New sync profile
+        <input id="sync-label" maxlength="80" autocomplete="off">
+      </label>
+      <button type="submit">Create</button>
+    </form>
+    <form id="sync-new-browser" hidden>
+      <label>Name for the new browser profile
+        <input id="sync-browser-name" maxlength="100" autocomplete="off">
+      </label>
+      <button type="submit">Create browser profile</button>
+      <button id="sync-new-browser-cancel" type="button">Cancel</button>
+    </form>
+  </div>
+  <div id="sync-code" hidden>
+    <p id="sync-code-note"></p>
+    <p id="sync-join-warning">The first merge of two bookmark sets can duplicate folders.</p>
+    <p id="sync-code-value"></p>
+    <button id="sync-show-code" type="button" hidden>Show sync code</button>
+    <button id="sync-create-code" type="button" hidden>Create a sync code</button>
+    <label id="sync-code-entry">Sync code
+      <input id="sync-code-input" maxlength="128" autocomplete="off" spellcheck="false">
+    </label>
+    <button id="sync-join-code" type="button">Use this sync code</button>
+  </div>
+  <fieldset id="sync-types">
+    <legend>What syncs</legend>
+    <label><input id="sync-bookmarks" type="checkbox"> Bookmarks</label>
+    <label><input id="sync-tabs" type="checkbox"> Open tabs</label>
+    <label><input id="sync-preferences" type="checkbox"> Settings</label>
+    <label><input type="checkbox" disabled> Passwords <span>Coming</span></label>
+    <label><input type="checkbox" disabled> History <span>Coming</span></label>
+  </fieldset>
+  <h3>Devices</h3>
+  <p id="sync-devices-note"></p>
+  <ul id="sync-devices" aria-label="Devices"></ul>
+  <p id="sync-error" role="alert" hidden></p>
+</section>

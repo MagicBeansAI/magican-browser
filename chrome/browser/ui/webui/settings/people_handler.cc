@@ -151,6 +151,12 @@ bool IsSyncSubpage(const GURL& current_url) {
   return current_url == chrome::GetSettingsUrl(chrome::kSyncSetupSubPage);
 }
 
+// Magican: a setup-in-progress handle pauses the sync engine. With Google
+// sign-in off, that would pause Magican sync, so the handle is not taken.
+bool MagicanSignInAllowsSetupHandle(Profile* profile) {
+  return profile && profile->GetPrefs()->GetBoolean(prefs::kSigninAllowed);
+}
+
 SyncConfigInfo::SyncConfigInfo() = default;
 
 SyncConfigInfo::~SyncConfigInfo() = default;
@@ -781,7 +787,7 @@ void PeopleHandler::HandleShowSyncSetupUI(const base::ListValue& args) {
 
   syncer::SyncService* service = GetSyncService();
 
-  if (service && !sync_blocker_) {
+  if (service && !sync_blocker_ && MagicanSignInAllowsSetupHandle(profile_)) {
     sync_blocker_ = service->GetSetupInProgressHandle();
   }
 
@@ -1092,7 +1098,8 @@ void PeopleHandler::InitializeSyncBlocker() {
   // clicked "Settings" in the browser sync consent dialog or because they
   // clicked "Review sync options" in the Chrome OS out-of-box experience.
   // Don't start syncing until they finish setup.
-  if (IsSyncSubpage(web_contents->GetVisibleURL())) {
+  if (IsSyncSubpage(web_contents->GetVisibleURL()) &&
+      MagicanSignInAllowsSetupHandle(profile_)) {
     sync_blocker_ = service->GetSetupInProgressHandle();
   }
 }
@@ -1105,7 +1112,8 @@ void PeopleHandler::OnPrimaryAccountChanged(
       // SetupInProgressHandle right now to avoid a temporary "missing Sync
       // confirmation" error in the avatar menu. See crbug.com/41439343.
       syncer::SyncService* service = GetSyncService();
-      if (service && !sync_blocker_) {
+      if (service && !sync_blocker_ &&
+          MagicanSignInAllowsSetupHandle(profile_)) {
         sync_blocker_ = service->GetSetupInProgressHandle();
       }
       UpdateSyncStatus();

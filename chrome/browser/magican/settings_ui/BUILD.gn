@@ -47,6 +47,10 @@ source_set("settings_ui") {
     "server_settings_document.h",
     "settings_local_state.cc",
     "settings_local_state.h",
+    "sync_settings_handler.cc",
+    "sync_settings_handler.h",
+    "sync_settings_state.cc",
+    "sync_settings_state.h",
     "settings_ui.cc",
     "settings_ui.h",
     "settings_ui_service.cc",
@@ -60,16 +64,29 @@ source_set("settings_ui") {
   deps = [
     "//base",
     "//chrome/browser:resources",
+    "//chrome/browser/lifetime",
     "//chrome/browser/magican/common:no_ai_tab",
     "//chrome/browser/magican/credential",
     "//chrome/browser/magican/edge",
     "//chrome/browser/magican/host",
     "//chrome/browser/magican/settings",
+    "//chrome/browser/magican/sync",
+    # The handler includes these headers directly. They are private deps of
+    # the umbrella target, so GN's header check needs them here too.
+    "//chrome/browser/magican/sync:endpoint",
+    "//chrome/browser/magican/sync:key",
     "//chrome/browser/magican/shell",
     "//chrome/browser/profiles:profile",
+    "//chrome/browser/profiles:profile_manager",
+    "//chrome/browser/profiles:profile_manager_impl",
+    "//chrome/browser/profiles:profile_util",
+    "//chrome/browser/sync",
+    "//chrome/browser:browser_process",
     "//chrome/common:constants",
     "//chrome/common:magican_ui_origin",
     "//components/prefs",
+    "//components/sync/base",
+    "//components/sync_device_info",
     "//net",
     "//services/network/public/mojom",
     "//ui/base",
@@ -79,4 +96,17 @@ source_set("settings_ui") {
     deps += [ ":this_mac_bundle" ]
     defines = [ "MAGICAN_WITH_THIS_MAC_SETTINGS" ]
   }
+}
+
+source_set("unit_tests") {
+  testonly = true
+  sources = [ "sync_settings_state_unittest.cc" ]
+  deps = [
+    ":settings_ui",
+    "//base",
+    "//chrome/common:constants",
+    "//components/prefs:test_support",
+    "//content/test:test_support",
+    "//testing/gtest",
+  ]
 }

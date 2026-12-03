@@ -71,6 +71,7 @@
 #include "chrome/common/chrome_paths.h"
 #if BUILDFLAG(IS_MAC) || BUILDFLAG(IS_LINUX)
 // Magican
+#include "chrome/browser/magican/sync/magican_sync_nudge.h"  // nogncheck
 #include "chrome/browser/magican/sync/magican_sync_passphrase.h"  // nogncheck
 #include "chrome/browser/magican/sync/magican_sync_service.h"  // nogncheck
 #endif
@@ -503,9 +504,11 @@ std::unique_ptr<KeyedService> BuildSyncService(
 
 #if BUILDFLAG(IS_MAC) || BUILDFLAG(IS_LINUX)
   // Magican: the sync key as the custom passphrase, and the v1 types once it
-  // is in use (magican_sync_passphrase.h).
+  // is in use (magican_sync_passphrase.h). The nudge long-polls this profile's
+  // hub and refreshes when the version moves (magican_sync_nudge.h).
   if (magican_sync_enabled) {
     magican::sync::AttachPassphraseGlue(*profile, sync_service.get());
+    magican::sync::StartNudge(*profile, sync_service.get());
   }
 #endif
 

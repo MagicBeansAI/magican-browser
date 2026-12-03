@@ -7,7 +7,8 @@ import '/strings.m.js';
 import {loadTimeData} from 'chrome://resources/js/load_time_data.js';
 
 export function isProfileCreationAllowed(): boolean {
-  return loadTimeData.getBoolean('isProfileCreationAllowed');
+  return loadTimeData.getBoolean('isProfileCreationAllowed') &&
+      !isForceSigninEnabled();
 }
 
 export function isBrowserSigninAllowed(): boolean {

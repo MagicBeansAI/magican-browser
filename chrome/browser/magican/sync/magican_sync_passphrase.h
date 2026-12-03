@@ -22,10 +22,11 @@ namespace magican::sync {
 // The passphrase glue (slice F3). For a profile in Magican sync, it:
 //
 // - keeps the selected types empty until the custom passphrase is in use and
-//   the key is accepted, then selects the v1 types: bookmarks, open tabs and
-//   settings. (SyncUserSettingsImpl::RestrictToMagicanSyncTypes() also keeps
-//   every never-encrypted type but DEVICE_INFO off, so "Settings" is
-//   PREFERENCES only, and holds all user types back until the passphrase.)
+//   the key is accepted, then selects the intersection of the v1 type prefs
+//   (bookmarks, open tabs, PREFERENCES), each defaulting on and applied live
+//   when its pref changes. (SyncUserSettingsImpl::RestrictToMagicanSyncTypes()
+//   also keeps every never-encrypted type but DEVICE_INFO off, so "Settings"
+//   is PREFERENCES only, and holds all user types back until the passphrase.)
 // - on the Mac that made the key, sets it as the custom passphrase once the
 //   hub's Nigori is known and not custom yet;
 // - whenever the service asks for the passphrase, supplies it again: without a
@@ -47,7 +48,8 @@ void CreateSyncKey(Profile& profile,
 void JoinWithSyncCode(Profile& profile,
                       std::string_view code,
                       base::OnceCallback<void(bool)> reply);
-// The code of the key this Mac holds, to show again; nullopt without one.
+// The code of the key this Mac made, to show again. nullopt when this Mac has
+// no key, or it joined with a code (a joiner must not be able to display it).
 void GetSyncCode(Profile& profile,
                  base::OnceCallback<void(std::optional<std::string>)> reply);
 

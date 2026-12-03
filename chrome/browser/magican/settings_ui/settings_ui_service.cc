@@ -838,8 +838,11 @@ void CheckServerSettingsOrigin(content::RenderFrameHost& frame,
 }
 
 bool IsLocalSettingsUrl(const GURL& url) {
+  // `/` is This Mac. `/sync` is Magican Sync. Nothing else on this host, and
+  // no query, so a crafted URL cannot ride the settings command channel.
   return url.SchemeIs(content::kChromeUIScheme) &&
-         url.host() == kSettingsHost && url.path() == "/" && !url.has_query();
+         url.host() == kSettingsHost && !url.has_query() &&
+         (url.path() == "/" || url.path() == "/sync");
 }
 
 bool IsActiveRegularPrimaryFrame(content::RenderFrameHost& frame) {
