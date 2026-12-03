@@ -21,6 +21,7 @@
 #include "services/network/public/cpp/wrapper_shared_url_loader_factory.h"
 #include "services/network/public/mojom/network_service.mojom.h"
 #include "services/network/public/mojom/url_loader_factory.mojom.h"
+#include "url/origin.h"
 
 #if BUILDFLAG(IS_MAC)
 #include "chrome/browser/magican/edge/edge_browser.h"  // nogncheck
@@ -211,7 +212,7 @@ std::optional<MagicanSyncRoutes::Request> MagicanSyncRoutes::TakeLocked(
   // An absolute path replaces the origin's path. Anything that leaves the
   // origin (or does not parse) is fail-closed: the other route is not tried.
   if (!url.is_valid() || !route_->origin.is_valid() ||
-      url.GetOrigin() != route_->origin.GetOrigin()) {
+      !url::Origin::Create(url).IsSameOriginWith(route_->origin)) {
     PostRefreshLocked();
     return std::nullopt;
   }

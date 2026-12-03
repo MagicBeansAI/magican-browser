@@ -23,6 +23,7 @@
 #include "services/network/public/mojom/fetch_api.mojom.h"
 #include "services/network/public/mojom/url_response_head.mojom.h"
 #include "url/gurl.h"
+#include "url/origin.h"
 
 #if BUILDFLAG(IS_MAC)
 #include "chrome/browser/magican/iroh/pipe_supervisor.h"  // nogncheck
@@ -133,8 +134,9 @@ class HubCall : public base::RefCounted<HubCall> {
 #else
     const bool lease_dead = false;
 #endif
-    const bool off_origin = !final_url.is_valid() ||
-                            final_url.GetOrigin() != request_.url.GetOrigin();
+    const bool off_origin =
+        !final_url.is_valid() || !request_.url.is_valid() ||
+        !url::Origin::Create(final_url).IsSameOriginWith(request_.url);
     if (lease_dead || off_origin) {
       // The body is not from the hub this request was allowed to use.
       response.rejected = true;
