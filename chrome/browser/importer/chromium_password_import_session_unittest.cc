@@ -227,14 +227,12 @@ TEST_F(ChromiumPasswordImportSessionTest, WrongKeyDecryptsNothing) {
   session_->OnEncryptedLogins(
       {Login("https://a.example/", u"alice", "pw", "a different password")});
   Summary summary = summaries_.Take();
-  // A wrong key can, rarely, unpad garbage; either way nothing correct lands.
-  if (summary.outcome == Outcome::kNothingDecrypted) {
-    EXPECT_EQ(1u, summary.undecryptable);
-    EXPECT_TRUE(summary.offer_csv_fallback);
-  }
-  for (const PasswordForm& form : SavedFor("https://a.example/")) {
-    EXPECT_FALSE(form.password_value == std::u16string(u"pw"));
-  }
+  // This key/ciphertext pair fails the padding check (verified outside
+  // Chromium).
+  EXPECT_EQ(Outcome::kNothingDecrypted, summary.outcome);
+  EXPECT_EQ(1u, summary.undecryptable);
+  EXPECT_TRUE(summary.offer_csv_fallback);
+  EXPECT_TRUE(SavedFor("https://a.example/").empty());
 }
 
 TEST_F(ChromiumPasswordImportSessionTest,

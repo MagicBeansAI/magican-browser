@@ -5,7 +5,6 @@
 #include "chrome/browser/importer/chromium_password_decryptor.h"
 
 #include <array>
-#include <optional>
 #include <string>
 #include <utility>
 #include <vector>
@@ -78,11 +77,10 @@ TEST(ChromiumPasswordDecryptorTest, RejectsOtherBlobs) {
   SafeStorageKey wrong_key =
       DeriveSafeStorageKey(base::as_byte_span(std::string("wrong password")));
 
-  // Wrong key: bad padding (or, rarely, garbage that the caller can't tell
-  // apart; the import counts it as undecryptable either way).
-  std::optional<std::string> wrong =
-      DecryptChromiumPasswordV10(wrong_key, V10(kStapleCiphertextHex));
-  EXPECT_NE(std::optional<std::string>("correct horse battery staple"), wrong);
+  // Wrong key: the padding check fails (verified outside Chromium for this
+  // key and ciphertext; in general a wrong key unpads garbage ~1/256 times).
+  EXPECT_FALSE(
+      DecryptChromiumPasswordV10(wrong_key, V10(kStapleCiphertextHex)));
 
   // Other versions, plaintext rows, damaged blobs.
   std::vector<uint8_t> v11 = V10(kHunter2CiphertextHex);

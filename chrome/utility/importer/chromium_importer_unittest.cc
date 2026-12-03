@@ -474,6 +474,8 @@ TEST_F(ChromiumImporterTest, PasswordsNotRequestedAreNotRead) {
   login.password = "pw-a";
   ASSERT_TRUE(profile_->WriteLogins({login}, key));
   EXPECT_CALL(*bridge_, SetEncryptedLogins(_)).Times(0);
+  // Other items may start; PASSWORDS must not (later expectations win).
+  EXPECT_CALL(*bridge_, NotifyItemStarted(_)).Times(testing::AnyNumber());
   EXPECT_CALL(*bridge_, NotifyItemStarted(user_data_importer::PASSWORDS))
       .Times(0);
   RunImport(user_data_importer::HISTORY | user_data_importer::FAVORITES);
