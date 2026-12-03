@@ -657,6 +657,15 @@ TEST(MagicanSettingsDocument, PreventSleepDefaultsOnLikeDesktop) {
   EXPECT_FALSE(
       ReadPreventSleep("[general]\nprevent_sleep = \"no\"\n").has_value());
   EXPECT_FALSE(ReadPreventSleep("[general\n").has_value());
+  // Desktop's serde also takes an inline general table.
+  EXPECT_EQ(true, ReadPreventSleep("general = { prevent_sleep = true }\n"));
+  EXPECT_EQ(false, ReadPreventSleep("general = { prevent_sleep = false }\n"));
+  EXPECT_EQ(false, ReadPreventSleep("general = { launch_at_login = true, "
+                                    "prevent_sleep = false }\n"));
+  EXPECT_EQ(true, ReadPreventSleep("general = { launch_at_login = true }\n"));
+  EXPECT_FALSE(ReadPreventSleep("general = 1\n").has_value());
+  EXPECT_FALSE(
+      ReadPreventSleep("[[general]]\nprevent_sleep = false\n").has_value());
   EXPECT_FALSE(ReadPreventSleep(
                    "[general]\nprevent_sleep = true\nprevent_sleep = false\n")
                    .has_value());

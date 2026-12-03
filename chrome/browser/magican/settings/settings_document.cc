@@ -1338,18 +1338,24 @@ std::optional<bool> ReadPreventSleep(std::string_view on_disk) {
   if (on_disk.size() > kMaxSettingsDocumentBytes) {
     return std::nullopt;
   }
-  auto doc = Parser(std::string(on_disk)).Parse();
-  if (!doc || DuplicateFields(*doc) || DisallowedApiKeysShape(*doc)) {
+  // The route-table parse, as in ReadRouteSettings: Desktop's serde accepts
+  // `general = { prevent_sleep = false }` as well as a [general] section.
+  const std::optional<Doc> doc =
+      Parser(std::string(on_disk), /*read_route_tables=*/true).Parse();
+  if (!doc || DuplicateFields(*doc) || DisallowedApiKeysShape(*doc) ||
+      FindKey(*doc, "", "general")) {
     return std::nullopt;
   }
-  const auto* prevent = FindField(*doc, "general", "prevent_sleep");
-  if (!prevent) {
-    return true;
+  for (const Section& section : doc->sections) {
+    if (section.array_table && section.name == "general") {
+      return std::nullopt;
+    }
   }
-  const auto value = RawValue(*doc, *prevent);
-  return value == "true"    ? std::optional<bool>(true)
-         : value == "false" ? std::optional<bool>(false)
-                            : std::nullopt;
+  bool prevent_sleep = true;
+  if (!ApplyBool(*doc, &prevent_sleep, "general", "prevent_sleep")) {
+    return std::nullopt;
+  }
+  return prevent_sleep;
 }
 
 base::expected<std::string, DocumentError> KeepRunSetupOwnedFields(
