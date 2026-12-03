@@ -991,6 +991,9 @@ if (!is_android) {
       "//ui/gfx",
       "//ui/gfx/geometry",
     ]
+    if (is_mac) {
+      deps += [ "//chrome/browser/magican/welcome" ]
+    }
     if (is_win || is_mac || is_linux) {
       deps += [ "//chrome/browser/ui/views/scheduled_restart" ]
     }
@@ -1916,6 +1919,8 @@ if (!is_android) {
       sources += [ "fullscreen_util_mac_browsertest.cc" ]
       deps += [
         ":fullscreen_util_mac",
+        "//chrome/browser/magican/welcome",
+        "//chrome/browser/magican/welcome:policy",
         "//chrome/browser/ui/cocoa/test:test_support",
         "//ui/accelerated_widget_mac",
         "//ui/base:test_support",

@@ -40,6 +40,9 @@ class AppearanceHandler : public SettingsPageUIHandler {
                       const base::ListValue& args);
   // Opens the Customize Chrome side panel.
   void OpenCustomizeChrome(const base::ListValue& args);
+#if BUILDFLAG(IS_MAC)
+  void OpenMagicanWelcome(const base::ListValue& args);
+#endif
   // Opens the Customize Chrome side panel to the toolbar section.
   void OpenCustomizeChromeToolbarSection(const base::ListValue& args);
   // Reset toolbar pinning to the default settings.

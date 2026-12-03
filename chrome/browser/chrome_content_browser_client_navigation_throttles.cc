@@ -185,6 +185,7 @@
 #if BUILDFLAG(IS_MAC)
 #include "chrome/browser/mac/auth_session_request.h"
 #include "chrome/browser/magican/offline/offline_ui.h"
+#include "chrome/browser/magican/welcome/welcome_window.h"
 #endif  // BUILDFLAG(IS_MAC)
 
 #if BUILDFLAG(ENABLE_OFFLINE_PAGES)
@@ -669,6 +670,9 @@ void CreateAndAddChromeThrottlesForNavigation(
   magican::shell::MaybeAddAttentionNavigationThrottle(registry);
 #endif
 #if BUILDFLAG(IS_MAC)
+  magican::welcome::MaybeAddWelcomeNavigationThrottle(registry);
+#endif
+#if BUILDFLAG(IS_MAC)
   magican::offline::MaybeAddNavigationThrottle(registry);
 #endif
 }
@@ -702,6 +706,9 @@ void CreateAndAddChromeThrottlesForCommitWithoutUrlLoader(
 #if BUILDFLAG(IS_MAC) || BUILDFLAG(IS_LINUX)
   magican::shell::MaybeAddQuickBoxNavigationThrottle(registry);
   magican::shell::MaybeAddAttentionNavigationThrottle(registry);
+#endif
+#if BUILDFLAG(IS_MAC)
+  magican::welcome::MaybeAddWelcomeNavigationThrottle(registry);
 #endif
 
 #if !BUILDFLAG(ENABLE_EXTENSIONS_CORE) && BUILDFLAG(ENABLE_GUEST_VIEW)

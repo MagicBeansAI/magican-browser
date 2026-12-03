@@ -5,14 +5,29 @@
 #ifndef CHROME_BROWSER_MAGICAN_THEME_MAGICAN_THEME_DOCUMENT_H_
 #define CHROME_BROWSER_MAGICAN_THEME_MAGICAN_THEME_DOCUMENT_H_
 
+#include <string>
+#include <string_view>
+
 #include "chrome/common/magican_theme.mojom.h"
 #include "mojo/public/cpp/bindings/pending_receiver.h"
+
+class Profile;
 
 namespace content {
 class RenderFrameHost;
 }
 
 namespace magican::theme {
+
+struct Appearance {
+  std::string theme;
+  std::string auto_family;
+};
+
+Appearance ReadAppearance(Profile& profile);
+bool SaveAppearance(Profile& profile,
+                    std::string_view theme_id,
+                    std::string_view auto_family);
 
 // Binds only for an admitted document. The receiver is dropped otherwise.
 void BindTheme(content::RenderFrameHost* frame,

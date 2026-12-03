@@ -64,6 +64,7 @@
 #include "chrome/browser/magican/setup/setup_constants.h"
 #include "chrome/browser/magican/setup/setup_ui.h"
 #include "chrome/browser/magican/shell/magican_shell_controller.h"
+#include "chrome/browser/magican/welcome/welcome_window.h"
 #include "chrome/browser/magican_url.h"
 #include "chrome/browser/policy/chrome_browser_policy_connector.h"
 #include "chrome/browser/prefs/incognito_mode_prefs.h"
@@ -292,6 +293,10 @@ BrowserWindowInterface* CreateBrowser(Profile* profile) {
   BrowserWindowInterface* browser =
       GlobalBrowserCollection::GetInstance()->GetLastActiveBrowser();
   CHECK(browser);
+  if (browser->GetProfile() == profile &&
+      browser->GetType() == BrowserWindowInterface::Type::TYPE_NORMAL) {
+    magican::welcome::MaybeShowWelcomeForNativeWindow(*profile);
+  }
   return browser;
 }
 
@@ -318,7 +323,7 @@ void AttemptSessionRestore(Profile* profile) {
   if (sessionService &&
       sessionService->RestoreIfNecessary(StartupTabs(),
                                          /*restore_apps=*/false)) {
-    // Session was restored.
+    magican::welcome::MaybeShowWelcomeForNativeWindow(*profile);
     return;
   }
   // No session to restore, proceed with normal startup.
@@ -388,7 +393,7 @@ NSSet<NSWindow*>* GetBrowserWindows() {
   return result;
 }
 
-void FocusWindowSetOnCurrentSpace(NSSet<NSWindow*>* windows) {
+NSWindow* FocusWindowSetOnCurrentSpace(NSSet<NSWindow*>* windows) {
   // This callback runs before AppKit picks its own window to
   // deminiaturize, so we get to pick one from the right set. Limit to
   // the windows on the current workspace. Otherwise we jump spaces
@@ -450,6 +455,7 @@ void FocusWindowSetOnCurrentSpace(NSSet<NSWindow*>* windows) {
     }
     [NSApp activateIgnoringOtherApps:YES];
   }
+  return frontmost_window;
 }
 
 // Returns the profile path to be used at startup.
@@ -1904,7 +1910,16 @@ class AppControllerProfileObserver : public ProfileAttributesStorage::Observer,
   if (hasVisibleWindows) {
     NSSet<NSWindow*>* browserWindows = GetBrowserWindows();
     if (browserWindows.count) {
-      FocusWindowSetOnCurrentSpace(browserWindows);
+      if (NSWindow* window = FocusWindowSetOnCurrentSpace(browserWindows)) {
+        auto* browser =
+            GlobalBrowserCollection::GetInstance()->FindBrowserWithWindow(
+                gfx::NativeWindow(window));
+        if (browser &&
+            browser->GetType() == BrowserWindowInterface::Type::TYPE_NORMAL) {
+          magican::welcome::MaybeShowWelcomeForNativeWindow(
+              *browser->GetProfile());
+        }
+      }
       // We've performed the unminimize, so AppKit shouldn't do anything.
       return NO;
     }

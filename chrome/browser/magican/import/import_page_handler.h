@@ -76,6 +76,7 @@ class ImportPageHandler : public content::WebUIMessageHandler,
   };
 
  private:
+  void HandleReturnToWelcome(const base::ListValue& args);
   void HandleInvoke(const base::ListValue& args);
   // The page's primary main frame on the import origin, or null.
   content::RenderFrameHost* PageFrame();

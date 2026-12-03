@@ -476,6 +476,12 @@ export class SettingsAppearancePageElement extends
     this.appearanceBrowserProxy_.openCustomizeChrome();
   }
 
+  // <if expr="is_macosx">
+  protected onMagicanWelcomeClick_() {
+    chrome.send('openMagicanWelcome');
+  }
+  // </if>
+
   protected onCustomizeToolbarClick_() {
     this.appearanceBrowserProxy_.openCustomizeChromeToolbarSection();
   }

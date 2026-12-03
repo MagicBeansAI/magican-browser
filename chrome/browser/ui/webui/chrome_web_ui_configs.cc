@@ -13,6 +13,7 @@
 #include "chrome/browser/glic/host/glic_ui.h"
 #if BUILDFLAG(IS_MAC)
 #include "chrome/browser/magican/import/import_ui.h"
+#include "chrome/browser/magican/welcome/welcome_ui.h"
 #endif
 #if BUILDFLAG(IS_MAC) || BUILDFLAG(IS_LINUX)
 #include "chrome/browser/magican/setup/setup_ui.h"
@@ -282,6 +283,8 @@ void RegisterChromeWebUIConfigs() {
   // magican://import: bring data from other browsers (browser import).
   content::WebUIConfigMap::GetInstance().AddWebUIConfig(
       std::make_unique<magican::browser_import::ImportUIConfig>());
+  content::WebUIConfigMap::GetInstance().AddWebUIConfig(
+      std::make_unique<magican::welcome::WelcomeUIConfig>());
 #endif
 
   // Don't add calls to `AddWebUIConfig()` for Ash-specific WebUIs here. Add

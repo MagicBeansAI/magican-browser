@@ -6,6 +6,7 @@
 
 #include <array>
 #include <string>
+#include <tuple>
 #include <utility>
 
 #include "base/feature_list.h"
@@ -32,7 +33,7 @@ constexpr size_t kMaxThemeIdLength = 64;
 // Adds theme.setTheme on the existing window.magican object when that
 // object is absent or is a plain object without its own theme property.
 constexpr char kInstallTheme[] = R"js(
-  (setTheme) => {
+  (setTheme, getPreference, setPreference) => {
     const existing = window.magican;
     let root = existing;
     if (existing == null) {
@@ -45,6 +46,15 @@ constexpr char kInstallTheme[] = R"js(
       return false;
     }
     const theme = Object.freeze({
+      getPreference() {
+        return new Promise(resolve => getPreference(
+            (theme, autoFamily) => resolve({theme, autoFamily})));
+      },
+      setPreference(id, autoFamily) {
+        if (typeof id === 'string' && typeof autoFamily === 'string') {
+          setPreference(id, autoFamily);
+        }
+      },
       setTheme(id) {
         if (typeof id === 'string') {
           setTheme(id);
@@ -124,12 +134,24 @@ void ThemeBindings::Install(bool admitted) {
   const auto context = context_.Get(isolate);
   v8::Context::Scope entered(context);
   v8::TryCatch try_catch(isolate);
-  v8::Local<v8::Function> native;
+  v8::Local<v8::Function> set_theme;
+  v8::Local<v8::Function> get_preference;
+  v8::Local<v8::Function> set_preference;
   if (!gin::CreateFunctionTemplate(
            isolate, base::BindRepeating(&ThemeBindings::SetTheme,
                                         weak_factory_.GetWeakPtr()))
            ->GetFunction(context)
-           .ToLocal(&native)) {
+           .ToLocal(&set_theme) ||
+      !gin::CreateFunctionTemplate(
+           isolate, base::BindRepeating(&ThemeBindings::GetPreference,
+                                        weak_factory_.GetWeakPtr()))
+           ->GetFunction(context)
+           .ToLocal(&get_preference) ||
+      !gin::CreateFunctionTemplate(
+           isolate, base::BindRepeating(&ThemeBindings::SetPreference,
+                                        weak_factory_.GetWeakPtr()))
+           ->GetFunction(context)
+           .ToLocal(&set_preference)) {
     return;
   }
   v8::Local<v8::Script> script;
@@ -139,7 +161,8 @@ void ThemeBindings::Install(bool admitted) {
       !script->Run(context).ToLocal(&factory) || !factory->IsFunction()) {
     return;
   }
-  std::array<v8::Local<v8::Value>, 1> args = {native};
+  std::array<v8::Local<v8::Value>, 3> args = {set_theme, get_preference,
+                                              set_preference};
   v8::Local<v8::Value> installed;
   if (!factory.As<v8::Function>()
            ->Call(context, v8::Undefined(isolate), args.size(), args.data())
@@ -159,6 +182,52 @@ void ThemeBindings::SetTheme(gin::Arguments* arguments) {
     return;
   }
   remote_->SetTheme(id);
+}
+
+void ThemeBindings::GetPreference(gin::Arguments* arguments) {
+  v8::Local<v8::Function> callback;
+  if (!arguments->GetNext(&callback)) {
+    return;
+  }
+  v8::Global<v8::Function> persistent(v8::Isolate::GetCurrent(), callback);
+  if (!remote_.is_connected()) {
+    ReplyWithPreference(std::move(persistent), "", "");
+    return;
+  }
+  remote_->GetPreference(mojo::WrapCallbackWithDefaultInvokeIfNotRun(
+      base::BindOnce(&ThemeBindings::ReplyWithPreference,
+                     weak_factory_.GetWeakPtr(), std::move(persistent)),
+      std::string(), std::string()));
+}
+
+void ThemeBindings::ReplyWithPreference(v8::Global<v8::Function> callback,
+                                        const std::string& theme_id,
+                                        const std::string& auto_family) {
+  if (context_.IsEmpty()) {
+    return;
+  }
+  v8::Isolate* isolate =
+      render_frame()->GetWebFrame()->GetAgentGroupScheduler()->Isolate();
+  v8::HandleScope handles(isolate);
+  const auto context = context_.Get(isolate);
+  v8::Context::Scope entered(context);
+  v8::TryCatch try_catch(isolate);
+  std::array<v8::Local<v8::Value>, 2> args = {
+      gin::StringToV8(isolate, theme_id),
+      gin::StringToV8(isolate, auto_family)};
+  std::ignore = callback.Get(isolate)->Call(context, v8::Undefined(isolate),
+                                            args.size(), args.data());
+}
+
+void ThemeBindings::SetPreference(gin::Arguments* arguments) {
+  std::string id;
+  std::string family;
+  if (!arguments->GetNext(&id) || !arguments->GetNext(&family) ||
+      id.size() > kMaxThemeIdLength || family.size() > kMaxThemeIdLength ||
+      !remote_.is_connected()) {
+    return;
+  }
+  remote_->SetPreference(id, family);
 }
 
 }  // namespace magican

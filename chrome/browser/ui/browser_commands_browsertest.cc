@@ -52,11 +52,51 @@
 #include "ui/base/page_transition_types.h"
 #include "ui/base/ui_base_features.h"
 
+#if BUILDFLAG(IS_MAC)
+#include "base/command_line.h"
+#include "base/test/scoped_command_line.h"
+#include "chrome/browser/magican/welcome/welcome_policy.h"
+#include "chrome/browser/magican/welcome/welcome_ui.h"
+#include "chrome/browser/magican/welcome/welcome_window.h"
+#include "chrome/common/chrome_switches.h"
+#include "content/public/common/content_switches.h"
+#endif
+
 #if BUILDFLAG(GOOGLE_CHROME_BRANDING) && !BUILDFLAG(IS_CHROMEOS)
 #include "chrome/test/base/scoped_channel_override.h"
 #endif  // BUILDFLAG(GOOGLE_CHROME_BRANDING) && !BUILDFLAG(IS_CHROMEOS)
 
 namespace chrome {
+
+#if BUILDFLAG(IS_MAC)
+using PendingWelcomeBrowserTest = InProcessBrowserTest;
+
+IN_PROC_BROWSER_TEST_F(PendingWelcomeBrowserTest,
+                       NewWindowShowsWelcomeAfterSuppressedLaunch) {
+  if (!magican::welcome::HasWelcomeAssets()) {
+    GTEST_SKIP() << "Requires a bundled Welcome page";
+  }
+  Profile& profile = *browser()->GetProfile();
+  magican::welcome::FirstRunWelcomePolicy policy;
+  base::CommandLine ordinary(base::CommandLine::NO_PROGRAM);
+  policy.Prepare(*profile.GetPrefs(), ordinary, /*is_first_run=*/true);
+  ASSERT_TRUE(policy.ShouldShow(*profile.GetPrefs(), ordinary));
+
+  base::test::ScopedCommandLine scoped_command_line;
+  auto* process = scoped_command_line.GetProcessCommandLine();
+  process->RemoveSwitch(switches::kTestType);
+  process->RemoveSwitch(switches::kNoFirstRun);
+
+  base::CommandLine forwarded(ordinary);
+  forwarded.AppendSwitch(switches::kNoFirstRun);
+  magican::welcome::MaybeShowWelcomeOnStartup(profile, forwarded,
+                                              /*allow_dev_preview=*/false);
+  ASSERT_TRUE(policy.ShouldShow(*profile.GetPrefs(), ordinary));
+
+  ASSERT_TRUE(chrome::ExecuteCommand(browser(), IDC_NEW_WINDOW));
+  EXPECT_FALSE(policy.ShouldShow(*profile.GetPrefs(), ordinary));
+}
+#endif
 
 class BrowserCommandsTest : public InProcessBrowserTest {
  public:

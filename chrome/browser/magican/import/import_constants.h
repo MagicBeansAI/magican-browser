@@ -5,6 +5,8 @@
 #ifndef CHROME_BROWSER_MAGICAN_IMPORT_IMPORT_CONSTANTS_H_
 #define CHROME_BROWSER_MAGICAN_IMPORT_IMPORT_CONSTANTS_H_
 
+#include "url/gurl.h"
+
 namespace magican::browser_import {
 
 // The import page (design section 5, appendix A.1): its own WebUI host and
@@ -13,6 +15,10 @@ namespace magican::browser_import {
 inline constexpr char kImportHost[] = "magican-import";
 inline constexpr char kImportUrl[] = "chrome://magican-import/";
 inline constexpr char kImportAliasHost[] = "import";
+
+inline GURL ImportFromWelcomeUrl() {
+  return GURL(kImportUrl).Resolve("#from-welcome");
+}
 
 }  // namespace magican::browser_import
 

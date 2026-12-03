@@ -3763,6 +3763,7 @@ test("unit_tests") {
       "//chrome/browser/magican/runtime:unit_tests",
       "//chrome/browser/magican/settings_ui:unit_tests",
       "//chrome/browser/magican/theme:unit_tests",
+      "//chrome/browser/magican/welcome:unit_tests",
     ]
   }
 

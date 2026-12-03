@@ -10,4 +10,6 @@ module chrome.mojom;
 interface MagicanTheme {
   Probe() => (bool admitted);
   SetTheme(string theme_id);
+  GetPreference() => (string theme_id, string auto_family);
+  SetPreference(string theme_id, string auto_family);
 };

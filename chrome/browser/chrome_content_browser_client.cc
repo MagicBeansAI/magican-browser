@@ -117,6 +117,7 @@
 #include "chrome/browser/loader/keep_alive_request_tracker.h"
 #if BUILDFLAG(IS_MAC)
 #include "chrome/browser/magican/import/import_constants.h"
+#include "chrome/browser/magican/welcome/welcome_constants.h"
 #endif
 #if BUILDFLAG(IS_MAC) || BUILDFLAG(IS_LINUX)
 #include "chrome/browser/magican/setup/setup_constants.h"
@@ -1010,6 +1011,11 @@ bool HandleMagicanURLRewrite(GURL* url, content::BrowserContext*) {
     return true;
   }
 #if BUILDFLAG(IS_MAC)
+  if (*url == GURL("magican://welcome") ||
+      *url == GURL(magican::welcome::kWelcomeAlias)) {
+    *url = GURL(magican::welcome::kWelcomeUrl);
+    return true;
+  }
   // Browser import is macOS-only for now.
   if (IsMagicanImportAlias(*url)) {
     *url = WithRefOf(GURL(magican::browser_import::kImportUrl), *url);
@@ -1048,6 +1054,10 @@ bool HandleMagicanURLReverseRewrite(GURL* url,
     return true;
   }
 #if BUILDFLAG(IS_MAC)
+  if (*url == GURL(magican::welcome::kWelcomeUrl)) {
+    *url = GURL(magican::welcome::kWelcomeAlias);
+    return true;
+  }
   if (url->GetWithoutRef() == GURL(magican::browser_import::kImportUrl)) {
     *url = WithRefOf(
         GURL(base::StrCat({chrome::kMagicanScheme, "://",

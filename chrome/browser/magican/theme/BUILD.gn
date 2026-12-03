@@ -53,6 +53,7 @@ if (is_mac) {
       "//chrome/common",
       "//chrome/common:magican_features",
       "//chrome/common:magican_ui_origin",
+      "//components/prefs",
       "//content/public/browser",
       "//url",
     ]

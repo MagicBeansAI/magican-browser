@@ -5,6 +5,8 @@
 #ifndef CHROME_RENDERER_MAGICAN_THEME_BINDINGS_H_
 #define CHROME_RENDERER_MAGICAN_THEME_BINDINGS_H_
 
+#include <string>
+
 #include "base/memory/weak_ptr.h"
 #include "chrome/common/magican_theme.mojom.h"
 #include "content/public/renderer/render_frame_observer.h"
@@ -36,6 +38,11 @@ class ThemeBindings final : public content::RenderFrameObserver {
   void Probe();
   void Install(bool admitted);
   void SetTheme(gin::Arguments* arguments);
+  void GetPreference(gin::Arguments* arguments);
+  void ReplyWithPreference(v8::Global<v8::Function> callback,
+                           const std::string& theme_id,
+                           const std::string& auto_family);
+  void SetPreference(gin::Arguments* arguments);
 
   bool installed_ = false;
   mojo::Remote<chrome::mojom::MagicanTheme> remote_;

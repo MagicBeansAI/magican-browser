@@ -376,6 +376,7 @@ source_set("impl") {
   }
 
   if (is_mac) {
+    deps += [ "//chrome/browser/magican/welcome" ]
     sources += [
       "mac_system_settings_handler.cc",
       "settings_utils_mac.mm",

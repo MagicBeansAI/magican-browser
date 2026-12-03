@@ -25,6 +25,9 @@
 #include "chrome/browser/first_run/first_run.h"
 #include "chrome/browser/headless/headless_command_processor.h"
 #include "chrome/browser/lifetime/application_lifetime_desktop.h"
+#if BUILDFLAG(IS_MAC)
+#include "chrome/browser/magican/welcome/welcome_window.h"
+#endif
 #include "chrome/browser/prefs/session_startup_pref.h"
 #include "chrome/browser/profiles/keep_alive/profile_keep_alive_types.h"
 #include "chrome/browser/profiles/keep_alive/scoped_profile_keep_alive.h"
@@ -283,6 +286,16 @@ void StartupBrowserCreatorImpl::Launch(
   }
 
   MaybeToggleFullscreen(browser);
+
+#if BUILDFLAG(IS_MAC)
+  if (browser->GetProfile() == profile_ &&
+      browser->GetType() == BrowserWindowInterface::Type::TYPE_NORMAL) {
+    magican::welcome::MaybeShowWelcomeOnStartup(
+        *profile_, *command_line_,
+        /*allow_dev_preview=*/
+        process_startup == chrome::startup::IsProcessStartup::kYes);
+  }
+#endif
 }
 
 BrowserWindowInterface* StartupBrowserCreatorImpl::OpenURLsInBrowser(
@@ -548,6 +561,12 @@ void StartupBrowserCreatorImpl::DetermineURLsAndLaunch(
   // Return immediately if we start an async restore, since the remainder of
   // that process is self-contained.
   if (MaybeAsyncRestore(tabs, process_startup, is_post_crash_launch)) {
+#if BUILDFLAG(IS_MAC)
+    // The restore was requested by this invocation. Its eventual window
+    // activation cannot recover the forwarded command line.
+    magican::welcome::MaybeShowWelcomeOnStartup(*profile_, *command_line_,
+                                                /*allow_dev_preview=*/false);
+#endif
     return;
   }
   BrowserOpenBehaviorOptions behavior_options = 0;

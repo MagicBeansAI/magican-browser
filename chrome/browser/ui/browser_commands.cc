@@ -258,6 +258,7 @@
 #endif
 
 #if BUILDFLAG(IS_MAC)
+#include "chrome/browser/magican/welcome/welcome_window.h"
 #include "chrome/browser/web_applications/extensions/launch.h"
 #endif
 
@@ -921,7 +922,10 @@ int GetContentRestrictions(const BrowserWindowInterface* browser) {
   return content_restrictions;
 }
 
-void NewEmptyWindow(Profile* profile, bool should_trigger_session_restore) {
+namespace {
+
+// Report whether a normal window opened or began restoring.
+bool OpenNewEmptyWindow(Profile* profile, bool should_trigger_session_restore) {
   bool off_the_record = profile->IsOffTheRecord();
   if (off_the_record) {
     if (IncognitoModePrefs::GetAvailability(profile) ==
@@ -948,21 +952,25 @@ void NewEmptyWindow(Profile* profile, bool should_trigger_session_restore) {
       base::RecordAction(UserMetricsAction("NewIncognitoWindow2"));
     }
     OpenEmptyWindow(otr_profile, should_trigger_session_restore);
-  } else if (!should_trigger_session_restore) {
-    base::RecordAction(UserMetricsAction("NewWindow"));
-    OpenEmptyWindow(profile->GetOriginalProfile(),
-                    /*should_trigger_session_restore=*/false);
-  } else {
-    base::RecordAction(UserMetricsAction("NewWindow"));
-    SessionService* session_service =
-        SessionServiceFactory::GetForProfileForSessionRestore(
-            profile->GetOriginalProfile());
-    if (!session_service ||
-        !session_service->RestoreIfNecessary(StartupTabs(),
-                                             /* restore_apps */ false)) {
-      OpenEmptyWindow(profile->GetOriginalProfile());
-    }
+    return false;
   }
+  base::RecordAction(UserMetricsAction("NewWindow"));
+  Profile* original = profile->GetOriginalProfile();
+  if (!should_trigger_session_restore) {
+    return OpenEmptyWindow(original, /*should_trigger_session_restore=*/false);
+  }
+  SessionService* session_service =
+      SessionServiceFactory::GetForProfileForSessionRestore(original);
+  return (session_service &&
+          session_service->RestoreIfNecessary(StartupTabs(),
+                                              /*restore_apps=*/false)) ||
+         OpenEmptyWindow(original);
+}
+
+}  // namespace
+
+void NewEmptyWindow(Profile* profile, bool should_trigger_session_restore) {
+  OpenNewEmptyWindow(profile, should_trigger_session_restore);
 }
 
 BrowserWindowInterface* OpenEmptyWindow(Profile* profile,
@@ -1339,7 +1347,16 @@ void NewWindow(BrowserWindowInterface* browser) {
   }
 #endif  // BUILDFLAG(ENABLE_EXTENSIONS)
 #endif  // BUILDFLAG(IS_MAC)
-  NewEmptyWindow(profile->GetOriginalProfile());
+  if (!OpenNewEmptyWindow(profile->GetOriginalProfile(),
+                          /*should_trigger_session_restore=*/true)) {
+    return;
+  }
+#if BUILDFLAG(IS_MAC)
+  // File > New Window and Cmd+N are independent of a forwarded launch.
+  if (browser->GetType() == BrowserWindowInterface::Type::TYPE_NORMAL) {
+    magican::welcome::MaybeShowWelcomeForNativeWindow(*profile);
+  }
+#endif
 }
 
 void NewIncognitoWindow(Profile* profile) {

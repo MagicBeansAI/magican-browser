@@ -22,6 +22,7 @@
 #include "chrome/browser/importer/chromium_import_ledger.h"
 #include "chrome/browser/importer/chromium_profile_discovery.h"
 #include "chrome/browser/magican/import/import_constants.h"
+#include "chrome/browser/magican/welcome/welcome_window.h"
 #include "chrome/browser/profiles/profile.h"
 #include "chrome/browser/profiles/profile_attributes_entry.h"
 #include "chrome/browser/profiles/profile_attributes_storage.h"
@@ -171,6 +172,20 @@ void ImportPageHandler::RegisterMessages() {
   web_ui()->RegisterMessageCallback(
       kInvokeMessage, base::BindRepeating(&ImportPageHandler::HandleInvoke,
                                           base::Unretained(this)));
+  web_ui()->RegisterMessageCallback(
+      "magicanImportReturnToWelcome",
+      base::BindRepeating(&ImportPageHandler::HandleReturnToWelcome,
+                          base::Unretained(this)));
+}
+
+void ImportPageHandler::HandleReturnToWelcome(const base::ListValue& args) {
+  auto* frame = PageFrame();
+  if (!args.empty() || !frame || !frame->IsActive() ||
+      frame->GetLastCommittedURL() != browser_import::ImportFromWelcomeUrl() ||
+      !frame->ConsumeTransientUserActivation()) {
+    return;
+  }
+  welcome::FocusWelcomeWindow(*profile_);
 }
 
 void ImportPageHandler::OnJavascriptDisallowed() {

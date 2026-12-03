@@ -13,6 +13,7 @@ declare_args() {
 
 source_set("constants") {
   sources = [ "import_constants.h" ]
+  public_deps = [ "//url" ]
 }
 
 action("import_resources") {
@@ -59,6 +60,7 @@ source_set("import") {
   deps = [
     ":import_resources",
     "//chrome/browser:browser_process",
+    "//chrome/browser/magican/welcome",
     "//chrome/browser:shell_integration",
     "//chrome/browser/profiles:profile_manager",
     "//chrome/browser/profiles:profile_util",
