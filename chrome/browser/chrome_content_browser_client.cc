@@ -1110,13 +1110,13 @@ bool HandleMagicanNewTabURLRewrite(GURL* url,
   *url = GURL(base::FeatureList::IsEnabled(chrome::features::kMagicanPhase3)
                   ? "magican://feed"
                   : "magican://home");
+#if BUILDFLAG(IS_MAC)
   if (profile->IsRegularProfile() &&
       magican::welcome::ConsumeNewDesktopLite(*profile->GetPrefs())) {
     GURL::Replacements marker;
     marker.SetQueryStr("new-desktop=1");
     *url = url->ReplaceComponents(marker);
   }
-#if BUILDFLAG(IS_MAC)
   const PrefService& prefs = *profile->GetPrefs();
   if (profile->IsRegularProfile() &&
       !prefs.GetBoolean(importer::kBrowserImportCompletedPref) &&
