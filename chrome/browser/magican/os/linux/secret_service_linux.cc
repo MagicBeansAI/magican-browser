@@ -5,6 +5,7 @@
 #include "chrome/browser/magican/os/linux/secret_service_linux.h"
 
 #include <stdint.h>
+#include <sys/stat.h>
 
 #include <algorithm>
 #include <array>
@@ -24,6 +25,8 @@
 #include "base/synchronization/lock.h"
 #include "base/synchronization/waitable_event.h"
 #include "base/thread_annotations.h"
+#include "chrome/browser/magican/common/linux_peer_rules.h"
+#include "chrome/browser/magican/common/linux_peer_verifier.h"
 #include "dbus/message.h"
 #include "dbus/object_path.h"
 
@@ -85,31 +88,38 @@ std::atomic<int>& PromptCount() {
   return count;
 }
 
-// Process names (/proc/<pid>/comm, truncated to 15 characters) of Secret
-// Service providers that never show a dialog for search, property reads or
-// GetSecret on an unlocked collection. KeePassXC is absent on purpose: its
-// SearchItems can raise the database unlock dialog and its GetSecret can ask
-// to confirm access.
+// Executable names of Secret Service providers that never show a dialog for
+// search, property reads or GetSecret on an unlocked collection. KeePassXC
+// is absent on purpose: its SearchItems can raise the database unlock
+// dialog and its GetSecret can ask to confirm access.
 constexpr auto kQuietProviders = std::to_array<std::string_view>({
-    "gnome-keyring-d",  // gnome-keyring-daemon
-    "ksecretd",         // KDE Plasma 6
+    "gnome-keyring-daemon",
+    "ksecretd",  // KDE Plasma 6
     "kwalletd6",
     "kwalletd5",
 });
 
-std::optional<std::string> ReadProcessName(uint32_t pid) {
-  std::string name;
-  if (!base::ReadFileToStringWithMaxSize(
-          base::FilePath("/proc")
-              .Append(base::NumberToString(pid))
-              .Append("comm"),
-          &name, 64)) {
-    return std::nullopt;
+// Whether `pid` runs a quiet provider: /proc/<pid>/exe names a binary
+// IsQuietSecretServiceProvider admits, every component of that path is one
+// only root can change (the shared Linux peer rules), and the running
+// executable is that very file (device and inode), not a same-named copy.
+bool RunsQuietProviderExecutable(uint32_t pid) {
+  const base::FilePath exe = base::FilePath("/proc")
+                                 .Append(base::NumberToString(pid))
+                                 .Append("exe");
+  base::FilePath target;
+  if (!base::ReadSymbolicLink(exe, &target) || !target.IsAbsolute() ||
+      !IsQuietSecretServiceProvider(target.BaseName().value())) {
+    return false;
   }
-  if (name.ends_with('\n')) {
-    name.pop_back();
+  const std::optional<linux_peer::FileId> trusted =
+      linux_peer::TrustedBinaryId(target.value());
+  struct stat running = {};
+  if (!trusted || stat(exe.value().c_str(), &running) != 0) {
+    return false;
   }
-  return name;
+  return *trusted == linux_peer::FileId{static_cast<uint64_t>(running.st_dev),
+                                        static_cast<uint64_t>(running.st_ino)};
 }
 
 bool Contains(const std::vector<dbus::ObjectPath>& paths,
@@ -211,24 +221,47 @@ class Operation {
   ~Operation() = default;
 
   bool Connect() {
-    bus_ = PrivateSessionBus::Connect(options_->bus_factory);
+    bus_ = PrivateSessionBus::Connect(options_->bus_factory,
+                                      options_->call_hook);
     return !!bus_;
   }
 
-  // Whether the owner of org.freedesktop.secrets is a provider that answers
-  // quietly (IsQuietSecretServiceProvider). Asked of the bus daemon, so it
-  // neither reaches the provider nor starts one by D-Bus activation. Runs
-  // before every quiet operation's first Secret Service call.
-  OsResult<void> RequireQuietProvider() {
+  // Resolves the unique bus name that owns org.freedesktop.secrets and pins
+  // the whole operation to it. Asked of the bus daemon, so it never reaches
+  // a provider. `may_start`: an explicit authorization may start the service
+  // by D-Bus activation; a quiet operation never does, and finds no owner
+  // kUnavailable.
+  OsResult<void> ResolveOwner(bool may_start) {
+    std::optional<std::string> owner = NameOwner();
+    if (!owner && may_start) {
+      auto start = std::make_unique<dbus::MethodCall>(kBusDaemonInterface,
+                                                      "StartServiceByName");
+      dbus::MessageWriter writer(start.get());
+      writer.AppendString(kSecretsName);
+      writer.AppendUint32(0);
+      CallBusDaemon(std::move(start));
+      owner = NameOwner();
+    }
+    if (!owner) {
+      return base::unexpected(kUnavailable);
+    }
+    owner_ = std::move(*owner);
+    return base::ok();
+  }
+
+  // Whether the resolved owner is a provider known to answer quietly: its
+  // running executable must be the very file of a root-owned, read-only
+  // binary whose name IsQuietSecretServiceProvider admits. Runs before every
+  // quiet operation's first Secret Service call. The pid comes from the bus
+  // daemon for the unique name, which later calls are addressed to.
+  OsResult<void> VerifyQuietProvider() {
     auto call = std::make_unique<dbus::MethodCall>(
         kBusDaemonInterface, "GetConnectionUnixProcessID");
     dbus::MessageWriter writer(call.get());
-    writer.AppendString(kSecretsName);
-    BusCallOutcome outcome =
-        bus_->Call(kBusDaemonName, dbus::ObjectPath(kBusDaemonPath),
-                   std::move(call), kCallTimeout);
+    writer.AppendString(owner_);
+    BusCallOutcome outcome = CallBusDaemon(std::move(call));
     if (!outcome.response) {
-      // NameHasNoOwner: no daemon is running. A quiet call does not start one.
+      // The owner has gone since it was resolved.
       return base::unexpected(kUnavailable);
     }
     dbus::MessageReader reader(outcome.response.get());
@@ -236,13 +269,22 @@ class Operation {
     if (!reader.PopUint32(&pid) || pid == 0) {
       return base::unexpected(kUnavailable);
     }
-    const std::optional<std::string> name =
-        options_->process_name ? options_->process_name.Run(pid)
-                               : ReadProcessName(pid);
-    if (!name || !IsQuietSecretServiceProvider(*name)) {
+    const bool quiet = options_->quiet_provider_check
+                           ? options_->quiet_provider_check.Run(pid)
+                           : RunsQuietProviderExecutable(pid);
+    if (!quiet) {
       return base::unexpected(kNeedsAuthorization);
     }
     return base::ok();
+  }
+
+  // ResolveOwner, then VerifyQuietProvider for a quiet operation.
+  OsResult<void> Begin(bool quiet) {
+    OsResult<void> resolved = ResolveOwner(/*may_start=*/!quiet);
+    if (!resolved.has_value() || !quiet) {
+      return resolved;
+    }
+    return VerifyQuietProvider();
   }
 
   // The collection behind the "default" alias, or std::nullopt when there is
@@ -559,7 +601,34 @@ class Operation {
  private:
   BusCallOutcome Call(const dbus::ObjectPath& path,
                       std::unique_ptr<dbus::MethodCall> call) {
-    return bus_->Call(kSecretsName, path, std::move(call), kCallTimeout);
+    // Every Secret Service call goes to the unique name resolved at the
+    // start of the operation, never the well-known name. If that owner
+    // exits, the call fails (unique names are never reused) instead of
+    // reaching, or activating, a provider this operation did not check.
+    return bus_->Call(owner_, path, std::move(call), kCallTimeout);
+  }
+
+  BusCallOutcome CallBusDaemon(std::unique_ptr<dbus::MethodCall> call) {
+    return bus_->Call(kBusDaemonName, dbus::ObjectPath(kBusDaemonPath),
+                      std::move(call), kCallTimeout);
+  }
+
+  // org.freedesktop.DBus.GetNameOwner of the well-known name.
+  std::optional<std::string> NameOwner() {
+    auto call =
+        std::make_unique<dbus::MethodCall>(kBusDaemonInterface, "GetNameOwner");
+    dbus::MessageWriter writer(call.get());
+    writer.AppendString(kSecretsName);
+    BusCallOutcome outcome = CallBusDaemon(std::move(call));
+    if (!outcome.response) {
+      return std::nullopt;
+    }
+    dbus::MessageReader reader(outcome.response.get());
+    std::string owner;
+    if (!reader.PopString(&owner) || !owner.starts_with(':')) {
+      return std::nullopt;
+    }
+    return owner;
   }
 
   // Shows `prompt` and waits for Completed. Quiet reads see the in-flight
@@ -568,30 +637,42 @@ class Operation {
     ScopedSecretServicePrompt in_flight;
     auto waiter = base::MakeRefCounted<PromptWaiter>();
     // Subscribe before Prompt, so a fast Completed is not missed.
-    if (!bus_->ConnectToSignal(
-            kSecretsName, prompt, kPromptInterface, "Completed",
+    // Only the resolved owner's Completed for this prompt counts.
+    if (!bus_->WatchSignal(
+            owner_, prompt, kPromptInterface, "Completed",
             base::BindRepeating(&PromptWaiter::OnCompleted, waiter))) {
       Dismiss(prompt);
       return base::unexpected(kUnavailable);
     }
+    std::optional<PromptResult> result = ShowAndWait(prompt, *waiter);
+    bus_->StopWatchingSignal();
+    if (!result) {
+      return base::unexpected(kUnavailable);
+    }
+    if (result->dismissed) {
+      return base::unexpected(kDismissed);
+    }
+    return std::move(*result);
+  }
+
+  // Calls Prompt and waits for Completed. Nullopt when Prompt failed. A
+  // prompt that outlives the timeout is dismissed and counts as dismissed.
+  std::optional<PromptResult> ShowAndWait(const dbus::ObjectPath& prompt,
+                                          PromptWaiter& waiter) {
     auto call = std::make_unique<dbus::MethodCall>(kPromptInterface, "Prompt");
     dbus::MessageWriter writer(call.get());
     // No parent window id: the browser has no stable one to offer here.
     writer.AppendString(std::string());
     BusCallOutcome shown = Call(prompt, std::move(call));
     if (!shown.response) {
-      return base::unexpected(kUnavailable);
+      return std::nullopt;
     }
-    std::optional<PromptResult> result =
-        waiter->Wait(options_->prompt_timeout);
+    std::optional<PromptResult> result = waiter.Wait(options_->prompt_timeout);
     if (!result) {
       Dismiss(prompt);
-      return base::unexpected(kDismissed);
+      return PromptResult();
     }
-    if (result->dismissed) {
-      return base::unexpected(kDismissed);
-    }
-    return std::move(*result);
+    return result;
   }
 
   void Dismiss(const dbus::ObjectPath& prompt) {
@@ -601,6 +682,8 @@ class Operation {
 
   const raw_ref<const SecretServiceOptions> options_;
   std::unique_ptr<PrivateSessionBus> bus_;
+  // The unique name pinned by ResolveOwner. Calls before it fail.
+  std::string owner_;
 };
 
 std::string ItemLabel(std::string_view service) {
@@ -633,11 +716,9 @@ OsResult<std::optional<std::string>> ReadItem(
   if (!operation.Connect()) {
     return base::unexpected(kUnavailable);
   }
-  if (!authorize) {
-    OsResult<void> quiet = operation.RequireQuietProvider();
-    if (!quiet.has_value()) {
-      return base::unexpected(quiet.error());
-    }
+  OsResult<void> begun = operation.Begin(/*quiet=*/!authorize);
+  if (!begun.has_value()) {
+    return base::unexpected(begun.error());
   }
   OsResult<std::optional<dbus::ObjectPath>> collection =
       operation.ReadDefaultCollection();
@@ -692,11 +773,9 @@ OsResult<void> StoreItem(const SecretServiceOptions& options,
   if (!operation.Connect()) {
     return base::unexpected(kUnavailable);
   }
-  if (!allow_ui) {
-    OsResult<void> quiet = operation.RequireQuietProvider();
-    if (!quiet.has_value()) {
-      return quiet;
-    }
+  OsResult<void> begun = operation.Begin(/*quiet=*/!allow_ui);
+  if (!begun.has_value()) {
+    return begun;
   }
   OsResult<dbus::ObjectPath> collection =
       operation.DefaultCollection(allow_ui);
@@ -740,11 +819,9 @@ OsResult<void> DeleteItems(const SecretServiceOptions& options,
   if (!operation.Connect()) {
     return base::unexpected(kUnavailable);
   }
-  if (!allow_ui) {
-    OsResult<void> quiet = operation.RequireQuietProvider();
-    if (!quiet.has_value()) {
-      return quiet;
-    }
+  OsResult<void> begun = operation.Begin(/*quiet=*/!allow_ui);
+  if (!begun.has_value()) {
+    return begun;
   }
   const OsResult<void> missing =
       missing_ok ? OsResult<void>(base::ok())
@@ -863,9 +940,9 @@ std::map<std::string, std::string> SecretServiceAttributes(
   };
 }
 
-bool IsQuietSecretServiceProvider(std::string_view process_name) {
-  return !process_name.empty() &&
-         std::ranges::find(kQuietProviders, process_name) !=
+bool IsQuietSecretServiceProvider(std::string_view executable_name) {
+  return !executable_name.empty() &&
+         std::ranges::find(kQuietProviders, executable_name) !=
              kQuietProviders.end();
 }
 

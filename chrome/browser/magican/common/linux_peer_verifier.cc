@@ -94,25 +94,6 @@ std::optional<Node> Lstat(const std::string& path) {
   return node;
 }
 
-// The identity of the admitted binary at `path`, or std::nullopt when it is
-// missing or any component of its path is one a non-root user could change.
-// Each component is root-owned and not writable by others, so none can be
-// swapped between these lstat calls without root.
-std::optional<FileId> TrustedBinaryId(std::string_view path) {
-  const std::vector<std::string> prefixes = PathPrefixes(path);
-  if (prefixes.empty()) {
-    return std::nullopt;
-  }
-  std::optional<Node> node;
-  for (size_t i = 0; i < prefixes.size(); ++i) {
-    node = Lstat(prefixes[i]);
-    if (!node || !IsTrustedNode(node->info, i + 1 == prefixes.size())) {
-      return std::nullopt;
-    }
-  }
-  return node->id;
-}
-
 // A pidfd for the peer (SO_PEERPIDFD, Linux 6.5): the process that called
 // connect(), or listen() when this end connected, even if its pid has since
 // been reused. There is no fallback: pidfd_open()
@@ -192,6 +173,25 @@ std::optional<std::string> ReadSmallFile(const std::string& path,
 }
 
 }  // namespace
+
+// The identity of the binary at `path`, or std::nullopt when it is
+// missing or any component of its path is one a non-root user could change.
+// Each component is root-owned and not writable by others, so none can be
+// swapped between these lstat calls without root.
+std::optional<FileId> TrustedBinaryId(std::string_view path) {
+  const std::vector<std::string> prefixes = PathPrefixes(path);
+  if (prefixes.empty()) {
+    return std::nullopt;
+  }
+  std::optional<Node> node;
+  for (size_t i = 0; i < prefixes.size(); ++i) {
+    node = Lstat(prefixes[i]);
+    if (!node || !IsTrustedNode(node->info, i + 1 == prefixes.size())) {
+      return std::nullopt;
+    }
+  }
+  return node->id;
+}
 
 // static
 std::unique_ptr<Verifier> Verifier::Create(

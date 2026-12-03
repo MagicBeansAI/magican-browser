@@ -56,7 +56,10 @@ source_set("credential_store_mutation") {
       "linux/secret_service_linux.h",
     ]
     public_deps += [ "//chrome/browser/magican/os/linux" ]
-    deps = [ "//dbus" ]
+    deps = [
+      "//chrome/browser/magican/common:linux_peer",
+      "//dbus",
+    ]
   }
 }
 

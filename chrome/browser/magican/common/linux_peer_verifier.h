@@ -58,6 +58,12 @@ class Verifier {
   const std::string log_prefix_;
 };
 
+// The identity of the binary at `path`, or std::nullopt when it is missing
+// or any component of its path is one a non-root user could change (a
+// symlink, not root-owned, or group/other writable). Linux only. Also used
+// to identify the Secret Service provider (os/linux/secret_service_linux).
+std::optional<FileId> TrustedBinaryId(std::string_view path);
+
 }  // namespace magican::linux_peer
 
 #endif  // CHROME_BROWSER_MAGICAN_COMMON_LINUX_PEER_VERIFIER_H_

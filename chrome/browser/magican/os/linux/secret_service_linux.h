@@ -33,18 +33,22 @@
 //
 // Quiet operations (Read, and Store and Delete without `allow_ui`) never
 // unlock and never prompt:
-//  - They run only when the Secret Service owner is a provider known not to
-//    prompt on search or retrieval (IsQuietSecretServiceProvider). Any other
-//    provider (KeePassXC can prompt on SearchItems and on GetSecret) gets
-//    kAuthorizationRequired before any Secret Service call, and an absent
-//    owner is kUnavailable without D-Bus activation.
+//  - They resolve the unique bus name owning org.freedesktop.secrets and run
+//    only when its executable is a provider known not to prompt on search or
+//    retrieval (IsQuietSecretServiceProvider). Every later call goes to that
+//    unique name, so an owner change fails the operation instead of reaching
+//    an unchecked provider. Any other provider (KeePassXC can prompt on
+//    SearchItems and on GetSecret) gets kAuthorizationRequired before any
+//    Secret Service call, and an absent owner is kUnavailable without D-Bus
+//    activation.
 //  - They read the collection's Locked property first; a locked collection
 //    is kAuthorizationRequired with no Unlock and no search.
 //  - A read while one of this process's prompts is up is kBusy without any
 //    D-Bus call.
 // Only AuthorizeRead, and Store and Delete with `allow_ui`, may call Unlock
 // and show its prompt. No secret, account or raw D-Bus error text reaches a
-// log or an OsFailure detail: calls bypass ObjectProxy's error logging.
+// log or an OsFailure detail, and no provider-chosen object path or signal
+// reaches a transport log (PrivateSessionBus).
 namespace magican::os {
 
 // The per-item byte cap for `service`, or std::nullopt when this process
@@ -65,19 +69,21 @@ struct SecretServiceOptions {
   // Tests only: the bus each operation connects to. Runs on the bus
   // sequence. Null is the user's session bus.
   PrivateSessionBus::BusFactory bus_factory;
-  // Tests only: the process name of the Secret Service owner's pid. Null
-  // reads /proc/<pid>/comm.
-  base::RepeatingCallback<std::optional<std::string>(uint32_t pid)>
-      process_name;
+  // Tests only: answers method calls in place of the bus.
+  PrivateSessionBus::CallHook call_hook;
+  // Tests only: whether the owner's pid runs a quiet provider. Null checks
+  // the running executable (see IsQuietSecretServiceProvider).
+  base::RepeatingCallback<bool(uint32_t pid)> quiet_provider_check;
 };
 
-// Whether a Secret Service owner, named by its /proc/<pid>/comm (at most 15
-// characters), is known to answer search, property reads and GetSecret on
-// an unlocked collection without any dialog: gnome-keyring-daemon and KDE's
-// ksecretd and kwalletd. Not a security boundary (a same-uid process picks
-// its own name); it only decides whether a background call may run without
-// risking a dialog. Pure, unit-tested.
-bool IsQuietSecretServiceProvider(std::string_view process_name);
+// Whether an executable name is a Secret Service provider known to answer
+// search, property reads and GetSecret on an unlocked collection without any
+// dialog: gnome-keyring-daemon and KDE's ksecretd and kwalletd5/6. A quiet
+// operation runs only when the owner's running executable is the very file
+// (device and inode) of a root-owned, read-only binary with such a name
+// (the shared Linux peer rules), and every call goes to that owner's unique
+// bus name. Pure, unit-tested.
+bool IsQuietSecretServiceProvider(std::string_view executable_name);
 
 // The attributes that name one item: xdg:schema, service and account.
 // Pure, unit-tested.

@@ -30,7 +30,6 @@
 #include "dbus/error.h"
 #include "dbus/message.h"
 #include "dbus/mock_bus.h"
-#include "dbus/mock_object_proxy.h"
 #include "dbus/object_path.h"
 #include "testing/gmock/include/gmock/gmock.h"
 #include "testing/gtest/include/gtest/gtest.h"
@@ -47,7 +46,9 @@ using ::testing::Not;
 using ::testing::Return;
 
 constexpr char kSecretsName[] = "org.freedesktop.secrets";
-constexpr char kBusDaemonPath[] = "/org/freedesktop/DBus";
+constexpr char kBusDaemonName[] = "org.freedesktop.DBus";
+// The unique name the bus daemon reports for org.freedesktop.secrets.
+constexpr char kOwner[] = ":1.7";
 constexpr char kCollectionPath[] = "/org/freedesktop/secrets/collection/login";
 constexpr char kOldCollectionPath[] =
     "/org/freedesktop/secrets/collection/old";
@@ -124,7 +125,8 @@ class FakeKeyring {
     std::string value;
   };
 
-  CallResult Answer(const std::string& path,
+  CallResult Answer(const std::string& destination,
+                    const std::string& path,
                     const std::string& member,
                     dbus::MethodCall* call) {
     base::AutoLock guard(lock_);
@@ -133,16 +135,18 @@ class FakeKeyring {
     if (member == "Prompt") {
       prompt_marked_ = SecretServicePromptInFlight();
     }
+    if (destination == kBusDaemonName) {
+      return AnswerBusDaemon(member, call);
+    }
+    destinations_.push_back(destination);
+    // The bus routes a unique name only to that connection: once it is gone
+    // (or was never the owner) the call fails, as on a real bus.
+    if (!has_owner_ || destination != owner_) {
+      return Fail("org.freedesktop.DBus.Error.ServiceUnknown",
+                  "The name was not provided by any .service files");
+    }
     if (!error_message_.empty()) {
       return Fail("org.freedesktop.Secret.Error.NoSuchObject", error_message_);
-    }
-    if (path == kBusDaemonPath && member == "GetConnectionUnixProcessID") {
-      if (!has_owner_) {
-        return Fail("org.freedesktop.DBus.Error.NameHasNoOwner", "no owner");
-      }
-      auto response = Empty();
-      dbus::MessageWriter(response.get()).AppendUint32(4242);
-      return response;
     }
     if (member == "ReadAlias") {
       return OnePath(alias_.empty() ? std::string("/") : alias_);
@@ -231,6 +235,20 @@ class FakeKeyring {
   }
 
   // Test setup and inspection, before and after an operation.
+  void SetStartActivates(bool activates) {
+    base::AutoLock guard(lock_);
+    start_activates_ = activates;
+  }
+  // The owner exits right after the browser asks for its pid; a new
+  // connection takes the name.
+  void ChangeOwnerAfterCheck() {
+    base::AutoLock guard(lock_);
+    change_owner_after_check_ = true;
+  }
+  std::vector<std::string> Destinations() {
+    base::AutoLock guard(lock_);
+    return destinations_;
+  }
   void AddCollection(const std::string& path, bool locked) {
     base::AutoLock guard(lock_);
     locked_[path] = locked;
@@ -284,6 +302,41 @@ class FakeKeyring {
   }
 
  private:
+  CallResult AnswerBusDaemon(const std::string& member, dbus::MethodCall* call)
+      EXCLUSIVE_LOCKS_REQUIRED(lock_) {
+    dbus::MessageReader reader(call);
+    std::string name;
+    reader.PopString(&name);
+    if (member == "GetNameOwner") {
+      if (!has_owner_ || name != kSecretsName) {
+        return Fail("org.freedesktop.DBus.Error.NameHasNoOwner", "no owner");
+      }
+      auto response = Empty();
+      dbus::MessageWriter(response.get()).AppendString(owner_);
+      return response;
+    }
+    if (member == "StartServiceByName") {
+      if (start_activates_) {
+        has_owner_ = true;
+      }
+      auto response = Empty();
+      dbus::MessageWriter(response.get()).AppendUint32(1);
+      return response;
+    }
+    if (member == "GetConnectionUnixProcessID") {
+      if (!has_owner_ || name != owner_) {
+        return Fail("org.freedesktop.DBus.Error.NameHasNoOwner", "no owner");
+      }
+      if (change_owner_after_check_) {
+        owner_ = ":1.8";
+      }
+      auto response = Empty();
+      dbus::MessageWriter(response.get()).AppendUint32(4242);
+      return response;
+    }
+    return Fail("org.freedesktop.DBus.Error.UnknownMethod", member);
+  }
+
   CallResult CreateItem(const std::string& collection, dbus::MethodCall* call)
       EXCLUSIVE_LOCKS_REQUIRED(lock_) {
     dbus::MessageReader reader(call);
@@ -336,6 +389,10 @@ class FakeKeyring {
   std::map<std::string, Item> items_ GUARDED_BY(lock_);
   std::string alias_ GUARDED_BY(lock_) = kCollectionPath;
   bool has_owner_ GUARDED_BY(lock_) = true;
+  std::string owner_ GUARDED_BY(lock_) = kOwner;
+  bool start_activates_ GUARDED_BY(lock_) = false;
+  bool change_owner_after_check_ GUARDED_BY(lock_) = false;
+  std::vector<std::string> destinations_ GUARDED_BY(lock_);
   bool unlock_needs_prompt_ GUARDED_BY(lock_) = true;
   bool prompt_dismissed_ GUARDED_BY(lock_) = false;
   std::string pending_unlock_ GUARDED_BY(lock_);
@@ -347,6 +404,14 @@ class FakeKeyring {
   std::vector<std::string> paths_ GUARDED_BY(lock_);
 };
 
+// How the next prompt completes: the Completed signal the fixture emits,
+// through the browser's own signal filter, once Prompt is called.
+struct Completion {
+  std::string sender = kOwner;
+  bool dismissed = false;
+  std::vector<dbus::ObjectPath> paths;
+};
+
 class MagicanSecretServiceTest : public testing::Test {
  protected:
   void SetUp() override {
@@ -355,23 +420,27 @@ class MagicanSecretServiceTest : public testing::Test {
       return connect_result_.load();
     });
     EXPECT_CALL(*bus_, ShutdownAndBlock()).Times(AnyNumber());
-    // Method calls reach the bus directly, as in production, so the real
-    // PrivateSessionBus error handling runs. Only prompts use a proxy, for
-    // their Completed signal.
-    EXPECT_CALL(*bus_, SendWithReplyAndBlock(_, _))
-        .WillRepeatedly([this](DBusMessage* raw, int) {
-          // FromRawMessage adopts a reference; keep the caller's.
-          dbus_message_ref(raw);
-          std::unique_ptr<dbus::MethodCall> call =
-              dbus::MethodCall::FromRawMessage(raw);
-          return keyring_.Answer(call->GetPath().value(), call->GetMember(),
-                                 call.get());
+    // Signals reach the browser's own filter, as in production; no
+    // ObjectProxy is involved.
+    EXPECT_CALL(*bus_, SetUpAsyncOperations()).WillRepeatedly(Return(true));
+    EXPECT_CALL(*bus_, AddMatch(_, _))
+        .WillRepeatedly([this](const std::string& rule, dbus::Error*) {
+          base::AutoLock guard(lock_);
+          match_rules_.push_back(rule);
         });
-    prompt_proxy_ = base::MakeRefCounted<dbus::MockObjectProxy>(
-        bus_.get(), kSecretsName, dbus::ObjectPath(kPromptPath));
-    EXPECT_CALL(*bus_,
-                GetObjectProxy(kSecretsName, dbus::ObjectPath(kPromptPath)))
-        .WillRepeatedly(Return(prompt_proxy_.get()));
+    EXPECT_CALL(*bus_, RemoveMatch(_, _)).WillRepeatedly(Return(true));
+    EXPECT_CALL(*bus_, AddFilterFunction(_, _))
+        .WillRepeatedly([this](DBusHandleMessageFunction filter, void* data) {
+          base::AutoLock guard(lock_);
+          filter_ = filter;
+          filter_data_ = data;
+        });
+    EXPECT_CALL(*bus_, RemoveFilterFunction(_, _))
+        .WillRepeatedly([this](DBusHandleMessageFunction, void*) {
+          base::AutoLock guard(lock_);
+          filter_ = nullptr;
+          filter_data_ = nullptr;
+        });
     keyring_.AddCollection(kCollectionPath, /*locked=*/false);
   }
 
@@ -385,43 +454,67 @@ class MagicanSecretServiceTest : public testing::Test {
           return test->bus_;
         },
         base::Unretained(this));
-    options.process_name = base::BindRepeating(
-        [](MagicanSecretServiceTest* test,
-           uint32_t pid) -> std::optional<std::string> {
+    options.call_hook = base::BindRepeating(
+        &MagicanSecretServiceTest::AnswerCall, base::Unretained(this));
+    options.quiet_provider_check = base::BindRepeating(
+        [](MagicanSecretServiceTest* test, uint32_t pid) {
           EXPECT_EQ(4242u, pid);
-          base::AutoLock guard(test->provider_lock_);
-          return test->provider_;
+          return test->provider_is_quiet_.load();
         },
         base::Unretained(this));
     return options;
   }
 
-  void SetProvider(std::string name) {
-    base::AutoLock guard(provider_lock_);
-    provider_ = std::move(name);
+  // Runs on the bus sequence for every method call.
+  CallResult AnswerCall(dbus::MethodCall* call) {
+    const std::string member = call->GetMember();
+    CallResult result = keyring_.Answer(
+        call->GetDestination(), call->GetPath().value(), member, call);
+    if (member == "Prompt" && result.has_value()) {
+      EmitCompleted(call->GetPath());
+    }
+    return result;
   }
 
-  // The prompt at kPromptPath completes as `dismissed` as soon as the
-  // browser subscribes to Completed.
+  void EmitCompleted(const dbus::ObjectPath& prompt) {
+    DBusHandleMessageFunction filter = nullptr;
+    void* data = nullptr;
+    std::optional<Completion> completion;
+    {
+      base::AutoLock guard(lock_);
+      filter = filter_;
+      data = filter_data_;
+      completion = completion_;
+    }
+    if (!filter || !completion) {
+      return;
+    }
+    dbus::Signal signal("org.freedesktop.Secret.Prompt", "Completed");
+    signal.SetSender(completion->sender);
+    signal.SetPath(prompt);
+    dbus::MessageWriter writer(&signal);
+    writer.AppendBool(completion->dismissed);
+    dbus::MessageWriter variant(nullptr);
+    writer.OpenVariant("ao", &variant);
+    variant.AppendArrayOfObjectPaths(completion->paths);
+    writer.CloseContainer(&variant);
+    filter(nullptr, signal.raw_message(), data);
+  }
+
   void CompletePrompt(bool dismissed, std::vector<dbus::ObjectPath> paths) {
-    EXPECT_CALL(*prompt_proxy_,
-                ConnectToSignal("org.freedesktop.Secret.Prompt", "Completed",
-                                _, _))
-        .WillOnce([dismissed, paths](
-                      const std::string& interface_name,
-                      const std::string& signal_name,
-                      dbus::ObjectProxy::SignalCallback signal_callback,
-                      dbus::ObjectProxy::OnConnectedCallback on_connected) {
-          std::move(on_connected).Run(interface_name, signal_name, true);
-          dbus::Signal signal(interface_name, signal_name);
-          dbus::MessageWriter writer(&signal);
-          writer.AppendBool(dismissed);
-          dbus::MessageWriter variant(nullptr);
-          writer.OpenVariant("ao", &variant);
-          variant.AppendArrayOfObjectPaths(paths);
-          writer.CloseContainer(&variant);
-          signal_callback.Run(&signal);
-        });
+    base::AutoLock guard(lock_);
+    completion_ = Completion{kOwner, dismissed, std::move(paths)};
+  }
+
+  void CompletePromptFrom(std::string sender) {
+    base::AutoLock guard(lock_);
+    completion_ = Completion{std::move(sender), false,
+                             {dbus::ObjectPath(kCollectionPath)}};
+  }
+
+  std::vector<std::string> MatchRules() {
+    base::AutoLock guard(lock_);
+    return match_rules_;
   }
 
   OsResult<std::optional<std::string>> QuietRead() {
@@ -431,12 +524,16 @@ class MagicanSecretServiceTest : public testing::Test {
 
   base::test::TaskEnvironment task_environment_;
   scoped_refptr<dbus::MockBus> bus_;
-  scoped_refptr<dbus::MockObjectProxy> prompt_proxy_;
   FakeKeyring keyring_;
   std::atomic<bool> connect_result_{true};
+  std::atomic<bool> provider_is_quiet_{true};
   std::atomic<int> factory_calls_{0};
-  base::Lock provider_lock_;
-  std::string provider_ GUARDED_BY(provider_lock_) = "gnome-keyring-d";
+
+  base::Lock lock_;
+  std::optional<Completion> completion_ GUARDED_BY(lock_);
+  DBusHandleMessageFunction filter_ GUARDED_BY(lock_) = nullptr;
+  void* filter_data_ GUARDED_BY(lock_) = nullptr;
+  std::vector<std::string> match_rules_ GUARDED_BY(lock_);
 };
 
 TEST(MagicanSecretServiceRulesTest, AttributesNameOneItem) {
@@ -449,12 +546,14 @@ TEST(MagicanSecretServiceRulesTest, AttributesNameOneItem) {
 }
 
 TEST(MagicanSecretServiceRulesTest, OnlyKnownQuietProvidersRunQuietly) {
-  EXPECT_TRUE(IsQuietSecretServiceProvider("gnome-keyring-d"));
+  EXPECT_TRUE(IsQuietSecretServiceProvider("gnome-keyring-daemon"));
   EXPECT_TRUE(IsQuietSecretServiceProvider("ksecretd"));
   EXPECT_TRUE(IsQuietSecretServiceProvider("kwalletd6"));
   EXPECT_TRUE(IsQuietSecretServiceProvider("kwalletd5"));
   EXPECT_FALSE(IsQuietSecretServiceProvider("keepassxc"));
   EXPECT_FALSE(IsQuietSecretServiceProvider("gnome-keyring"));
+  // The 15-character comm truncation is not an executable name.
+  EXPECT_FALSE(IsQuietSecretServiceProvider("gnome-keyring-d"));
   EXPECT_FALSE(IsQuietSecretServiceProvider(""));
 }
 
@@ -465,8 +564,13 @@ TEST_F(MagicanSecretServiceTest, QuietReadReturnsAnUnlockedItem) {
   ASSERT_TRUE(result->has_value());
   EXPECT_EQ(kSecret, **result);
   EXPECT_THAT(keyring_.Calls(),
-              ElementsAre("GetConnectionUnixProcessID", "ReadAlias", "Get",
-                          "SearchItems", "OpenSession", "GetSecret", "Close"));
+              ElementsAre("GetNameOwner", "GetConnectionUnixProcessID",
+                          "ReadAlias", "Get", "SearchItems", "OpenSession",
+                          "GetSecret", "Close"));
+  // Every Secret Service call went to the checked unique name.
+  for (const std::string& destination : keyring_.Destinations()) {
+    EXPECT_EQ(kOwner, destination);
+  }
 }
 
 TEST_F(MagicanSecretServiceTest, QuietReadOfALockedStoreNeverUnlocksOrSearches) {
@@ -477,19 +581,22 @@ TEST_F(MagicanSecretServiceTest, QuietReadOfALockedStoreNeverUnlocksOrSearches) 
   ASSERT_FALSE(result.has_value());
   EXPECT_EQ(OsError::kAuthorizationRequired, result.error().code);
   EXPECT_THAT(keyring_.Calls(),
-              ElementsAre("GetConnectionUnixProcessID", "ReadAlias", "Get"));
+              ElementsAre("GetNameOwner", "GetConnectionUnixProcessID",
+                          "ReadAlias", "Get"));
   EXPECT_TRUE(keyring_.Locked(kCollectionPath));
 }
 
 TEST_F(MagicanSecretServiceTest, QuietReadOnAnotherProviderMakesNoServiceCall) {
   // KeePassXC can raise a dialog on SearchItems or GetSecret.
-  SetProvider("keepassxc");
+  provider_is_quiet_ = false;
   keyring_.AddItem(kCollectionPath, kSecret);
   auto result = QuietRead();
   ASSERT_FALSE(result.has_value());
   EXPECT_EQ(OsError::kAuthorizationRequired, result.error().code);
   // Only the bus daemon was asked; the provider saw nothing.
-  EXPECT_THAT(keyring_.Calls(), ElementsAre("GetConnectionUnixProcessID"));
+  EXPECT_THAT(keyring_.Calls(),
+              ElementsAre("GetNameOwner", "GetConnectionUnixProcessID"));
+  EXPECT_TRUE(keyring_.Destinations().empty());
 }
 
 TEST_F(MagicanSecretServiceTest, QuietReadDoesNotStartTheService) {
@@ -497,7 +604,9 @@ TEST_F(MagicanSecretServiceTest, QuietReadDoesNotStartTheService) {
   auto result = QuietRead();
   ASSERT_FALSE(result.has_value());
   EXPECT_EQ(OsError::kUnavailable, result.error().code);
-  EXPECT_THAT(keyring_.Calls(), ElementsAre("GetConnectionUnixProcessID"));
+  // No StartServiceByName, and no call that D-Bus could activate a
+  // provider for.
+  EXPECT_THAT(keyring_.Calls(), ElementsAre("GetNameOwner"));
 }
 
 TEST_F(MagicanSecretServiceTest, QuietReadDuringAPromptIsBusy) {
@@ -562,8 +671,9 @@ TEST_F(MagicanSecretServiceTest, AuthorizeReadUnlocksThroughOnePrompt) {
   ASSERT_TRUE(result->has_value());
   EXPECT_EQ(kSecret, **result);
   EXPECT_THAT(keyring_.Calls(),
-              ElementsAre("ReadAlias", "Get", "Unlock", "Prompt",
-                          "SearchItems", "OpenSession", "GetSecret", "Close"));
+              ElementsAre("GetNameOwner", "ReadAlias", "Get", "Unlock",
+                          "Prompt", "SearchItems", "OpenSession", "GetSecret",
+                          "Close"));
   // Quiet reads saw the prompt in flight while it was up, and not after.
   EXPECT_TRUE(keyring_.PromptWasMarked());
   EXPECT_FALSE(SecretServicePromptInFlight());
@@ -587,8 +697,9 @@ TEST_F(MagicanSecretServiceTest, StoreCreatesOneReplacingItem) {
   EXPECT_TRUE(result.has_value());
   EXPECT_TRUE(keyring_.last_replace());
   EXPECT_THAT(keyring_.Calls(),
-              ElementsAre("GetConnectionUnixProcessID", "ReadAlias", "Get",
-                          "OpenSession", "CreateItem", "Close"));
+              ElementsAre("GetNameOwner", "GetConnectionUnixProcessID",
+                          "ReadAlias", "Get", "OpenSession", "CreateItem",
+                          "Close"));
   auto read = QuietRead();
   ASSERT_TRUE(read.has_value());
   ASSERT_TRUE(read->has_value());
@@ -605,7 +716,8 @@ TEST_F(MagicanSecretServiceTest, NoUiStoreNeverCallsUnlock) {
   ASSERT_FALSE(result.has_value());
   EXPECT_EQ(OsError::kAuthorizationRequired, result.error().code);
   EXPECT_THAT(keyring_.Calls(),
-              ElementsAre("GetConnectionUnixProcessID", "ReadAlias", "Get"));
+              ElementsAre("GetNameOwner", "GetConnectionUnixProcessID",
+                          "ReadAlias", "Get"));
   EXPECT_TRUE(keyring_.Locked(kCollectionPath));
   EXPECT_EQ(0u, keyring_.ItemCount());
 }
@@ -651,8 +763,8 @@ TEST_F(MagicanSecretServiceTest, DeleteRemovesTheItem) {
                   .has_value());
   EXPECT_EQ(0u, keyring_.ItemCount());
   EXPECT_THAT(keyring_.Calls(),
-              ElementsAre("GetConnectionUnixProcessID", "ReadAlias", "Get",
-                          "SearchItems", "Delete"));
+              ElementsAre("GetNameOwner", "GetConnectionUnixProcessID",
+                          "ReadAlias", "Get", "SearchItems", "Delete"));
 }
 
 TEST_F(MagicanSecretServiceTest, ReadAfterWriteUsesTheDefaultCollectionOnly) {
@@ -677,6 +789,67 @@ TEST_F(MagicanSecretServiceTest, AnOldUnlockedCopyNeverBeatsALockedStore) {
   auto read = QuietRead();
   ASSERT_FALSE(read.has_value());
   EXPECT_EQ(OsError::kAuthorizationRequired, read.error().code);
+}
+
+TEST_F(MagicanSecretServiceTest, AnOwnerChangeAfterTheCheckFailsQuietly) {
+  // The checked owner exits between the quiet-provider check and the first
+  // Secret Service call; another connection takes the name.
+  keyring_.AddItem(kCollectionPath, kSecret);
+  keyring_.ChangeOwnerAfterCheck();
+  auto result = QuietRead();
+  ASSERT_FALSE(result.has_value());
+  EXPECT_EQ(OsError::kUnavailable, result.error().code);
+  EXPECT_THAT(keyring_.Calls(),
+              ElementsAre("GetNameOwner", "GetConnectionUnixProcessID",
+                          "ReadAlias"));
+  // The call went to the checked name and failed; the new owner was never
+  // addressed.
+  EXPECT_THAT(keyring_.Destinations(), ElementsAre(kOwner));
+}
+
+TEST_F(MagicanSecretServiceTest, AnAuthorizedReadMayStartTheService) {
+  keyring_.SetOwner(false);
+  keyring_.SetStartActivates(true);
+  keyring_.AddItem(kCollectionPath, kSecret);
+  auto result = CreateSecretServiceMutation(Options(), /*allow_ui=*/true)
+                    ->AuthorizeRead(kAllowedService, kAccount);
+  ASSERT_TRUE(result.has_value());
+  ASSERT_TRUE(result->has_value());
+  EXPECT_EQ(kSecret, **result);
+  EXPECT_THAT(keyring_.Calls(),
+              ElementsAre("GetNameOwner", "StartServiceByName",
+                          "GetNameOwner", "ReadAlias", "Get", "SearchItems",
+                          "OpenSession", "GetSecret", "Close"));
+}
+
+TEST_F(MagicanSecretServiceTest, ACompletedFromAnotherSenderIsIgnored) {
+  keyring_.AddCollection(kCollectionPath, /*locked=*/true);
+  keyring_.AddItem(kCollectionPath, kSecret);
+  keyring_.SetUnlockNeedsPrompt(/*needs=*/true, /*dismissed=*/true);
+  CompletePromptFrom(":1.99");
+  SecretServiceOptions options = Options();
+  options.prompt_timeout = base::Milliseconds(200);
+  auto result = CreateSecretServiceMutation(std::move(options),
+                                            /*allow_ui=*/true)
+                    ->AuthorizeRead(kAllowedService, kAccount);
+  ASSERT_FALSE(result.has_value());
+  EXPECT_EQ(OsError::kPermissionDenied, result.error().code);
+  EXPECT_THAT(keyring_.Calls(), Contains("Dismiss"));
+  EXPECT_THAT(keyring_.Calls(), Not(Contains("GetSecret")));
+}
+
+TEST_F(MagicanSecretServiceTest, TheMatchRuleHoldsNoProviderPath) {
+  // Bus::AddMatch logs a rule it cannot add, so the rule names only fixed
+  // strings and the daemon-assigned sender; the filter checks the path.
+  keyring_.AddCollection(kCollectionPath, /*locked=*/true);
+  keyring_.AddItem(kCollectionPath, kSecret);
+  CompletePrompt(/*dismissed=*/false, {dbus::ObjectPath(kCollectionPath)});
+  ASSERT_TRUE(CreateSecretServiceMutation(Options(), /*allow_ui=*/true)
+                  ->AuthorizeRead(kAllowedService, kAccount)
+                  .has_value());
+  ASSERT_THAT(MatchRules(), ElementsAre(_));
+  EXPECT_THAT(MatchRules()[0], Not(HasSubstr(kPromptPath)));
+  EXPECT_THAT(MatchRules()[0], HasSubstr(std::string("sender='") + kOwner));
 }
 
 TEST_F(MagicanSecretServiceTest, ProviderErrorTextNeverReachesALog) {
