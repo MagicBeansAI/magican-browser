@@ -62,6 +62,27 @@ TEST(WelcomePolicyTest, ExplicitForceReopensShownProfileOncePerProcess) {
   EXPECT_TRUE(next_process.ShouldShow(profile, forced));
 }
 
+TEST(WelcomePolicyTest, FirstRunArmsOneNewDesktopTab) {
+  TestingPrefServiceSimple profile;
+  RegisterWelcomePrefs(*profile.registry());
+  FirstRunWelcomePolicy policy;
+  base::CommandLine ordinary(base::CommandLine::NO_PROGRAM);
+  EXPECT_FALSE(ConsumeNewDesktopLite(profile));
+  policy.Prepare(profile, ordinary, /*is_first_run=*/false);
+  EXPECT_FALSE(ConsumeNewDesktopLite(profile));
+
+  base::CommandLine suppressed(base::CommandLine::NO_PROGRAM);
+  suppressed.AppendSwitch(switches::kNoFirstRun);
+  policy.Prepare(profile, suppressed, /*is_first_run=*/true);
+  EXPECT_FALSE(ConsumeNewDesktopLite(profile));
+
+  policy.Prepare(profile, ordinary, /*is_first_run=*/true);
+  EXPECT_TRUE(ConsumeNewDesktopLite(profile));
+  EXPECT_FALSE(ConsumeNewDesktopLite(profile));
+  policy.Prepare(profile, ordinary, /*is_first_run=*/true);
+  EXPECT_FALSE(ConsumeNewDesktopLite(profile));
+}
+
 TEST(WelcomePolicyTest, PreviewExcludesCurrentLiveOrigin) {
   const GURL live_ui("http://127.0.0.1:3002");
   EXPECT_FALSE(IsIsolatedWelcomePreviewUrl(
