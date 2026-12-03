@@ -63,9 +63,12 @@ class PrivateSessionBus {
   PrivateSessionBus& operator=(const PrivateSessionBus&) = delete;
   ~PrivateSessionBus();
 
-  // CallMethodAndBlock on `service` at `path`. `timeout` bounds the call; a
-  // bus sequence that does not answer within it plus a margin gives
-  // `timed_out`.
+  // A blocking method call to `service` at `path`. `timeout` bounds the
+  // call; a bus sequence that does not answer within it plus a margin gives
+  // `timed_out`. It goes straight to Bus::SendWithReplyAndBlock, so a
+  // failure logs nothing: ObjectProxy::CallMethodAndBlock would log the
+  // service's raw error message, which may carry caller data. Only the
+  // error name comes back.
   BusCallOutcome Call(std::string_view service,
                       const dbus::ObjectPath& path,
                       std::unique_ptr<dbus::MethodCall> call,

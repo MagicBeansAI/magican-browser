@@ -7,15 +7,19 @@
 #include <stdint.h>
 
 #include <algorithm>
+#include <array>
 #include <atomic>
 #include <utility>
 #include <vector>
 
 #include "base/containers/span.h"
+#include "base/files/file_path.h"
+#include "base/files/file_util.h"
 #include "base/functional/bind.h"
 #include "base/memory/raw_ref.h"
 #include "base/memory/ref_counted.h"
 #include "base/strings/strcat.h"
+#include "base/strings/string_number_conversions.h"
 #include "base/strings/string_view_util.h"
 #include "base/synchronization/lock.h"
 #include "base/synchronization/waitable_event.h"
@@ -42,6 +46,11 @@ constexpr char kItemAttributesProperty[] =
 constexpr char kCollectionLabelProperty[] =
     "org.freedesktop.Secret.Collection.Label";
 constexpr char kIsLockedError[] = "org.freedesktop.Secret.Error.IsLocked";
+constexpr char kLockedProperty[] = "Locked";
+constexpr char kPropertiesInterface[] = "org.freedesktop.DBus.Properties";
+constexpr char kBusDaemonName[] = "org.freedesktop.DBus";
+constexpr char kBusDaemonPath[] = "/org/freedesktop/DBus";
+constexpr char kBusDaemonInterface[] = "org.freedesktop.DBus";
 constexpr char kDefaultAlias[] = "default";
 constexpr char kDefaultCollectionLabel[] = "Login";
 constexpr char kNoPrompt[] = "/";
@@ -63,6 +72,9 @@ constexpr OsFailure kUnavailable{
     OsError::kUnavailable, "The desktop credential store is unavailable"};
 constexpr OsFailure kLocked{OsError::kAuthorizationRequired,
                             "The desktop credential store is locked"};
+constexpr OsFailure kNeedsAuthorization{
+    OsError::kAuthorizationRequired,
+    "The desktop credential store needs an explicit authorization"};
 constexpr OsFailure kBusy{
     OsError::kBusy, "A desktop credential prompt is already in progress"};
 constexpr OsFailure kDismissed{OsError::kPermissionDenied,
@@ -71,6 +83,33 @@ constexpr OsFailure kDismissed{OsError::kPermissionDenied,
 std::atomic<int>& PromptCount() {
   static std::atomic<int> count{0};
   return count;
+}
+
+// Process names (/proc/<pid>/comm, truncated to 15 characters) of Secret
+// Service providers that never show a dialog for search, property reads or
+// GetSecret on an unlocked collection. KeePassXC is absent on purpose: its
+// SearchItems can raise the database unlock dialog and its GetSecret can ask
+// to confirm access.
+constexpr auto kQuietProviders = std::to_array<std::string_view>({
+    "gnome-keyring-d",  // gnome-keyring-daemon
+    "ksecretd",         // KDE Plasma 6
+    "kwalletd6",
+    "kwalletd5",
+});
+
+std::optional<std::string> ReadProcessName(uint32_t pid) {
+  std::string name;
+  if (!base::ReadFileToStringWithMaxSize(
+          base::FilePath("/proc")
+              .Append(base::NumberToString(pid))
+              .Append("comm"),
+          &name, 64)) {
+    return std::nullopt;
+  }
+  if (name.ends_with('\n')) {
+    name.pop_back();
+  }
+  return name;
 }
 
 bool Contains(const std::vector<dbus::ObjectPath>& paths,
@@ -162,11 +201,6 @@ class PromptWaiter : public base::RefCountedThreadSafe<PromptWaiter> {
                             base::WaitableEvent::InitialState::NOT_SIGNALED};
 };
 
-struct SearchResult {
-  std::vector<dbus::ObjectPath> unlocked;
-  std::vector<dbus::ObjectPath> locked;
-};
-
 // One operation's connection to the Secret Service. Every method blocks.
 class Operation {
  public:
@@ -181,30 +215,104 @@ class Operation {
     return !!bus_;
   }
 
-  // Service.SearchItems. Searching never unlocks and never prompts.
-  OsResult<SearchResult> Search(
-      const std::map<std::string, std::string>& attributes) {
-    auto call =
-        std::make_unique<dbus::MethodCall>(kServiceInterface, "SearchItems");
+  // Whether the owner of org.freedesktop.secrets is a provider that answers
+  // quietly (IsQuietSecretServiceProvider). Asked of the bus daemon, so it
+  // neither reaches the provider nor starts one by D-Bus activation. Runs
+  // before every quiet operation's first Secret Service call.
+  OsResult<void> RequireQuietProvider() {
+    auto call = std::make_unique<dbus::MethodCall>(
+        kBusDaemonInterface, "GetConnectionUnixProcessID");
     dbus::MessageWriter writer(call.get());
-    AppendAttributes(writer, attributes);
+    writer.AppendString(kSecretsName);
     BusCallOutcome outcome =
-        Call(dbus::ObjectPath(kServicePath), std::move(call));
+        bus_->Call(kBusDaemonName, dbus::ObjectPath(kBusDaemonPath),
+                   std::move(call), kCallTimeout);
+    if (!outcome.response) {
+      // NameHasNoOwner: no daemon is running. A quiet call does not start one.
+      return base::unexpected(kUnavailable);
+    }
+    dbus::MessageReader reader(outcome.response.get());
+    uint32_t pid = 0;
+    if (!reader.PopUint32(&pid) || pid == 0) {
+      return base::unexpected(kUnavailable);
+    }
+    const std::optional<std::string> name =
+        options_->process_name ? options_->process_name.Run(pid)
+                               : ReadProcessName(pid);
+    if (!name || !IsQuietSecretServiceProvider(*name)) {
+      return base::unexpected(kNeedsAuthorization);
+    }
+    return base::ok();
+  }
+
+  // The collection behind the "default" alias, or std::nullopt when there is
+  // none. ReadAlias never unlocks and never prompts.
+  OsResult<std::optional<dbus::ObjectPath>> ReadDefaultCollection() {
+    auto read =
+        std::make_unique<dbus::MethodCall>(kServiceInterface, "ReadAlias");
+    dbus::MessageWriter writer(read.get());
+    writer.AppendString(kDefaultAlias);
+    BusCallOutcome alias = Call(dbus::ObjectPath(kServicePath), std::move(read));
+    if (!alias.response) {
+      return base::unexpected(FailureFor(alias));
+    }
+    dbus::MessageReader reader(alias.response.get());
+    dbus::ObjectPath collection;
+    if (!reader.PopObjectPath(&collection) || !collection.IsValid()) {
+      return base::unexpected(kUnavailable);
+    }
+    if (collection.value() == kNoPrompt) {
+      return base::ok(std::optional<dbus::ObjectPath>());
+    }
+    return base::ok(std::optional<dbus::ObjectPath>(std::move(collection)));
+  }
+
+  // The collection's Locked property. A property read never unlocks.
+  OsResult<bool> IsLocked(const dbus::ObjectPath& collection) {
+    auto call =
+        std::make_unique<dbus::MethodCall>(kPropertiesInterface, "Get");
+    dbus::MessageWriter writer(call.get());
+    writer.AppendString(kCollectionInterface);
+    writer.AppendString(kLockedProperty);
+    BusCallOutcome outcome = Call(collection, std::move(call));
     if (!outcome.response) {
       return base::unexpected(FailureFor(outcome));
     }
     dbus::MessageReader reader(outcome.response.get());
-    SearchResult result;
-    if (!reader.PopArrayOfObjectPaths(&result.unlocked) ||
-        !reader.PopArrayOfObjectPaths(&result.locked)) {
+    bool locked = true;
+    if (!reader.PopVariantOfBool(&locked)) {
       return base::unexpected(kUnavailable);
     }
-    return result;
+    return locked;
   }
 
-  // Service.Unlock of one item or collection. Only an authorized caller
-  // gets here. Without `allow_ui` a needed prompt is dismissed unshown.
-  OsResult<void> Unlock(const dbus::ObjectPath& object, bool allow_ui) {
+  // Collection.SearchItems in the one authoritative collection. Searching
+  // never unlocks.
+  OsResult<std::vector<dbus::ObjectPath>> Search(
+      const dbus::ObjectPath& collection,
+      const std::map<std::string, std::string>& attributes) {
+    auto call =
+        std::make_unique<dbus::MethodCall>(kCollectionInterface, "SearchItems");
+    dbus::MessageWriter writer(call.get());
+    AppendAttributes(writer, attributes);
+    BusCallOutcome outcome = Call(collection, std::move(call));
+    if (!outcome.response) {
+      return base::unexpected(FailureFor(outcome));
+    }
+    dbus::MessageReader reader(outcome.response.get());
+    std::vector<dbus::ObjectPath> items;
+    if (!reader.PopArrayOfObjectPaths(&items)) {
+      return base::unexpected(kUnavailable);
+    }
+    return items;
+  }
+
+  // Service.Unlock of one collection, showing its prompt if one is needed.
+  // Only an explicit authorization gets here: AuthorizeRead, or Store and
+  // Delete with `allow_ui`. A quiet operation never calls Unlock, because a
+  // provider may unlock at once (an empty-password keyring) and dismissing
+  // a prompt afterwards cannot undo that.
+  OsResult<void> UnlockWithPrompt(const dbus::ObjectPath& object) {
     auto call = std::make_unique<dbus::MethodCall>(kServiceInterface, "Unlock");
     dbus::MessageWriter writer(call.get());
     writer.AppendArrayOfObjectPaths({object});
@@ -220,15 +328,10 @@ class Operation {
         !reader.PopObjectPath(&prompt)) {
       return base::unexpected(kUnavailable);
     }
-    // Already unlocked objects come back at once, with no prompt.
     if (Contains(unlocked, object)) {
       return base::ok();
     }
     if (prompt.value() == kNoPrompt) {
-      return base::unexpected(kLocked);
-    }
-    if (!allow_ui) {
-      Dismiss(prompt);
       return base::unexpected(kLocked);
     }
     OsResult<PromptResult> result = RunPrompt(prompt);
@@ -303,28 +406,21 @@ class Operation {
     return std::string(base::as_string_view(base::as_chars(value)));
   }
 
-  // The collection behind the "default" alias. A fresh keyring has none;
-  // creating it shows the daemon's new-password prompt.
+  // The default collection, created when the keyring has none. Creating it
+  // shows the daemon's new-password prompt, so it needs `allow_ui`.
   OsResult<dbus::ObjectPath> DefaultCollection(bool allow_ui) {
-    auto read =
-        std::make_unique<dbus::MethodCall>(kServiceInterface, "ReadAlias");
-    dbus::MessageWriter read_writer(read.get());
-    read_writer.AppendString(kDefaultAlias);
-    BusCallOutcome alias = Call(dbus::ObjectPath(kServicePath), std::move(read));
-    if (!alias.response) {
-      return base::unexpected(FailureFor(alias));
+    OsResult<std::optional<dbus::ObjectPath>> existing =
+        ReadDefaultCollection();
+    if (!existing.has_value()) {
+      return base::unexpected(existing.error());
     }
-    dbus::MessageReader alias_reader(alias.response.get());
-    dbus::ObjectPath collection;
-    if (!alias_reader.PopObjectPath(&collection)) {
-      return base::unexpected(kUnavailable);
-    }
-    if (collection.value() != kNoPrompt) {
-      return collection;
+    if (existing->has_value()) {
+      return std::move(**existing);
     }
     if (!allow_ui) {
       return base::unexpected(kLocked);
     }
+    dbus::ObjectPath collection;
     auto create = std::make_unique<dbus::MethodCall>(kServiceInterface,
                                                      "CreateCollection");
     dbus::MessageWriter writer(create.get());
@@ -537,28 +633,46 @@ OsResult<std::optional<std::string>> ReadItem(
   if (!operation.Connect()) {
     return base::unexpected(kUnavailable);
   }
-  OsResult<SearchResult> found =
-      operation.Search(SecretServiceAttributes(service, account));
-  if (!found.has_value()) {
-    return base::unexpected(found.error());
+  if (!authorize) {
+    OsResult<void> quiet = operation.RequireQuietProvider();
+    if (!quiet.has_value()) {
+      return base::unexpected(quiet.error());
+    }
   }
-  dbus::ObjectPath item;
-  if (!found->unlocked.empty()) {
-    item = found->unlocked.front();
-  } else if (!found->locked.empty()) {
-    // A quiet read never calls Unlock: that could show a prompt.
+  OsResult<std::optional<dbus::ObjectPath>> collection =
+      operation.ReadDefaultCollection();
+  if (!collection.has_value()) {
+    return base::unexpected(collection.error());
+  }
+  // No default collection: nothing was ever stored here.
+  if (!collection->has_value()) {
+    return base::ok(std::optional<std::string>());
+  }
+  OsResult<bool> locked = operation.IsLocked(**collection);
+  if (!locked.has_value()) {
+    return base::unexpected(locked.error());
+  }
+  if (*locked) {
+    // A quiet read never calls Unlock and never searches a locked store.
     if (!authorize) {
       return base::unexpected(kLocked);
     }
-    item = found->locked.front();
-    OsResult<void> unlocked = operation.Unlock(item, /*allow_ui=*/true);
+    OsResult<void> unlocked = operation.UnlockWithPrompt(**collection);
     if (!unlocked.has_value()) {
       return base::unexpected(unlocked.error());
     }
-  } else {
+  }
+  OsResult<std::vector<dbus::ObjectPath>> items =
+      operation.Search(**collection, SecretServiceAttributes(service, account));
+  if (!items.has_value()) {
+    return base::unexpected(items.error());
+  }
+  // CreateItem with replace=true keeps at most one match per collection.
+  if (items->empty()) {
     return base::ok(std::optional<std::string>());
   }
-  OsResult<std::string> secret = operation.ReadSecret(item, *max_bytes);
+  OsResult<std::string> secret =
+      operation.ReadSecret(items->front(), *max_bytes);
   if (!secret.has_value()) {
     return base::unexpected(secret.error());
   }
@@ -578,14 +692,30 @@ OsResult<void> StoreItem(const SecretServiceOptions& options,
   if (!operation.Connect()) {
     return base::unexpected(kUnavailable);
   }
+  if (!allow_ui) {
+    OsResult<void> quiet = operation.RequireQuietProvider();
+    if (!quiet.has_value()) {
+      return quiet;
+    }
+  }
   OsResult<dbus::ObjectPath> collection =
       operation.DefaultCollection(allow_ui);
   if (!collection.has_value()) {
     return base::unexpected(collection.error());
   }
-  OsResult<void> unlocked = operation.Unlock(*collection, allow_ui);
-  if (!unlocked.has_value()) {
-    return unlocked;
+  OsResult<bool> locked = operation.IsLocked(*collection);
+  if (!locked.has_value()) {
+    return base::unexpected(locked.error());
+  }
+  if (*locked) {
+    // Without UI, never Unlock: the provider might unlock at once.
+    if (!allow_ui) {
+      return base::unexpected(kLocked);
+    }
+    OsResult<void> unlocked = operation.UnlockWithPrompt(*collection);
+    if (!unlocked.has_value()) {
+      return unlocked;
+    }
   }
   OsResult<dbus::ObjectPath> session = operation.OpenSession();
   if (!session.has_value()) {
@@ -610,26 +740,47 @@ OsResult<void> DeleteItems(const SecretServiceOptions& options,
   if (!operation.Connect()) {
     return base::unexpected(kUnavailable);
   }
-  OsResult<SearchResult> found =
-      operation.Search(SecretServiceAttributes(service, account));
-  if (!found.has_value()) {
-    return base::unexpected(found.error());
-  }
-  if (found->unlocked.empty() && found->locked.empty()) {
-    if (missing_ok) {
-      return base::ok();
+  if (!allow_ui) {
+    OsResult<void> quiet = operation.RequireQuietProvider();
+    if (!quiet.has_value()) {
+      return quiet;
     }
-    return base::unexpected(kUnavailable);
   }
-  for (const dbus::ObjectPath& item : found->locked) {
-    OsResult<void> unlocked = operation.Unlock(item, allow_ui);
+  const OsResult<void> missing =
+      missing_ok ? OsResult<void>(base::ok())
+                 : OsResult<void>(base::unexpected(kUnavailable));
+  OsResult<std::optional<dbus::ObjectPath>> collection =
+      operation.ReadDefaultCollection();
+  if (!collection.has_value()) {
+    return base::unexpected(collection.error());
+  }
+  if (!collection->has_value()) {
+    return missing;
+  }
+  // Refuse a locked store before any item changes. Without UI, never
+  // Unlock.
+  OsResult<bool> locked = operation.IsLocked(**collection);
+  if (!locked.has_value()) {
+    return base::unexpected(locked.error());
+  }
+  if (*locked) {
+    if (!allow_ui) {
+      return base::unexpected(kLocked);
+    }
+    OsResult<void> unlocked = operation.UnlockWithPrompt(**collection);
     if (!unlocked.has_value()) {
       return unlocked;
     }
   }
-  std::vector<dbus::ObjectPath> items = std::move(found->unlocked);
-  items.insert(items.end(), found->locked.begin(), found->locked.end());
-  for (const dbus::ObjectPath& item : items) {
+  OsResult<std::vector<dbus::ObjectPath>> items =
+      operation.Search(**collection, SecretServiceAttributes(service, account));
+  if (!items.has_value()) {
+    return base::unexpected(items.error());
+  }
+  if (items->empty()) {
+    return missing;
+  }
+  for (const dbus::ObjectPath& item : *items) {
     OsResult<void> deleted = operation.DeleteItem(item, allow_ui);
     if (!deleted.has_value()) {
       return deleted;
@@ -710,6 +861,12 @@ std::map<std::string, std::string> SecretServiceAttributes(
       {kServiceAttribute, std::string(service)},
       {kAccountAttribute, std::string(account)},
   };
+}
+
+bool IsQuietSecretServiceProvider(std::string_view process_name) {
+  return !process_name.empty() &&
+         std::ranges::find(kQuietProviders, process_name) !=
+             kQuietProviders.end();
 }
 
 std::unique_ptr<CredentialStore> CreateSecretServiceStore(

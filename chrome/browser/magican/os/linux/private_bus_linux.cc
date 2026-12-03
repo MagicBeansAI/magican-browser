@@ -132,16 +132,15 @@ class PrivateSessionBus::Core : public base::RefCountedThreadSafe<Core> {
             std::unique_ptr<dbus::MethodCall> call,
             base::TimeDelta timeout,
             scoped_refptr<Slot<BusCallOutcome>> outcome) {
-    if (!bus) {
+    if (!bus || !call->SetDestination(service) || !call->SetPath(path)) {
       return;
     }
-    dbus::ObjectProxy* proxy = bus->GetObjectProxy(service, path);
-    if (!proxy) {
-      return;
-    }
+    // Straight to the bus, not through ObjectProxy::CallMethodAndBlock: the
+    // proxy logs a failed call's raw error message, which the service
+    // writes and may echo caller data into. Only the error name is kept.
     base::expected<std::unique_ptr<dbus::Response>, dbus::Error> result =
-        proxy->CallMethodAndBlock(call.get(),
-                                  static_cast<int>(timeout.InMilliseconds()));
+        bus->SendWithReplyAndBlock(call->raw_message(),
+                                   static_cast<int>(timeout.InMilliseconds()));
     if (result.has_value()) {
       outcome->value.response = std::move(result.value());
     } else {
