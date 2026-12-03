@@ -354,7 +354,8 @@ base::DictValue GetPublicEdgeStatus(Profile& profile) {
 
 bool RouteEdgeEnrollmentFromOs(
     const GURL& link,
-    base::OnceCallback<void(bool browser_owned, Profile*)> done) {
+    base::OnceCallback<void(bool browser_owned, Profile*)> done,
+    std::optional<base::WeakPtr<Profile>> required_profile) {
   auto ticket = ParseEnrollmentLink(link);
   if (!ticket) {
     return false;
@@ -365,16 +366,23 @@ bool RouteEdgeEnrollmentFromOs(
       }),
       base::BindOnce(
           [](EnrollmentTicket ticket,
-             base::OnceCallback<void(bool, Profile*)> done, bool owner) {
+             base::OnceCallback<void(bool, Profile*)> done,
+             std::optional<base::WeakPtr<Profile>> required_profile,
+             bool owner) {
             if (BrowserState().terminating()) {
+              return;
+            }
+            Profile* selected = BrowserState().selected_profile();
+            if (required_profile &&
+                (!*required_profile || required_profile->get() != selected)) {
               return;
             }
             if (owner) {
               BrowserState().OfferTicket(std::move(ticket));
             }
-            std::move(done).Run(owner, BrowserState().selected_profile());
+            std::move(done).Run(owner, selected);
           },
-          std::move(*ticket), std::move(done)));
+          std::move(*ticket), std::move(done), std::move(required_profile)));
   return true;
 }
 

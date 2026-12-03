@@ -78,8 +78,12 @@ void RouteOsUrl(const GURL& url,
   if (!url.SchemeIs(chrome::kMagicanScheme)) {
     return;
   }
-  // First: a one-time enrollment link. The owner decides; the link is
-  // consumed here and never becomes a tab. It names no launch profile.
+  Profile* profile = profile_allowed ? launch_profile.get() : nullptr;
+  if (!profile || !profile->IsRegularProfile() || profile->IsOffTheRecord()) {
+    return;
+  }
+  // An enrollment link is consumed without navigating to it. Pin the
+  // regular launch profile until Edge has checked ownership.
   if (edge::RouteEdgeEnrollmentFromOs(
           url, base::BindOnce([](bool browser_owned, Profile* selected) {
             if (browser_owned) {
@@ -91,7 +95,7 @@ void RouteOsUrl(const GURL& url,
                               "this browser does not own Edge and Linux has "
                               "no desktop app to forward it to";
             }
-          }))) {
+          }), launch_profile)) {
     return;
   }
   const OsUrlRoute route = ClassifyOsUrl(url);
@@ -108,16 +112,6 @@ void RouteOsUrl(const GURL& url,
     case OsUrlRoute::kUiTab:
       break;
   }
-  // The rest opens Magican's UI in a profile. A launch that may not use the
-  // regular profile (a private launch, the profile picker) gets nothing, and
-  // so does one whose profile has gone since it was queued.
-  Profile* profile = profile_allowed ? launch_profile.get() : nullptr;
-  if (!profile) {
-    LOG(WARNING) << "Magican: dropped a magican: link; this launch has no "
-                    "profile Magican's UI may open in";
-    return;
-  }
-  profile = profile->GetOriginalProfile();
   switch (route) {
     case OsUrlRoute::kQuickAutomate:
       if (!ShowQuickAutomate(profile)) {
