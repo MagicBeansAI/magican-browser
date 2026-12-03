@@ -10,6 +10,7 @@
 #include <vector>
 
 #include "base/functional/bind.h"
+#include "base/no_destructor.h"
 #include "testing/gtest/include/gtest/gtest.h"
 
 namespace magican::helpers {
@@ -80,6 +81,53 @@ class WakeCheckpointTest : public testing::Test {
   std::vector<std::string> gestures_;
   bool refuse_cancel_ = false;
 };
+
+std::vector<bool>& PowerHolds() {
+  static base::NoDestructor<std::vector<bool>> holds;
+  return *holds;
+}
+
+class ScopedPowerHoldCapture {
+ public:
+  ScopedPowerHoldCapture() {
+    PowerHolds().clear();
+    RegisterVoicePowerHold(
+        base::BindRepeating([](bool held) { PowerHolds().push_back(held); }));
+  }
+  ~ScopedPowerHoldCapture() { RegisterVoicePowerHold({}); }
+};
+
+TEST_F(WakeCheckpointTest, HoldsTheMacAwakeWhileArmedForTheWakePhrase) {
+  ScopedPowerHoldCapture capture;
+  ASSERT_TRUE(Poll());
+  ASSERT_TRUE(Poll());
+  EXPECT_EQ(PowerHolds(), std::vector<bool>({true}));
+
+  // A normal end rearms in the same poll: the hold is not dropped.
+  VoiceError("capture_ended");
+  ASSERT_TRUE(Poll());
+  ASSERT_TRUE(Poll());
+  EXPECT_EQ(PowerHolds(), std::vector<bool>({true}));
+
+  VoiceError("microphone_lost");
+  ASSERT_TRUE(Poll());
+  ASSERT_TRUE(Poll());
+  EXPECT_EQ(PowerHolds(), std::vector<bool>({true, false}));
+}
+
+TEST_F(WakeCheckpointTest, ADestroyedCheckpointReleasesItsHold) {
+  ScopedPowerHoldCapture capture;
+  {
+    VoiceCheckpoint replacement(
+        "wake", "hey assistant", base::MakeRefCounted<GestureQueue>(),
+        "orb-lease", base::MakeRefCounted<WakeRecovery>());
+    replacement.OnMicrophoneStatus("granted");
+    ASSERT_TRUE(replacement.Start(request_, {}));
+    ASSERT_TRUE(replacement.Poll(request_, send_));
+    EXPECT_EQ(PowerHolds(), std::vector<bool>({true}));
+  }
+  EXPECT_EQ(PowerHolds(), std::vector<bool>({true, false}));
+}
 
 TEST_F(WakeCheckpointTest, FailedWakeDoesNotLoopOrRearmOnUnchangedGrant) {
   for (const auto* code :

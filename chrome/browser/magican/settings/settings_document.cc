@@ -1334,6 +1334,24 @@ std::optional<bool> ReadHostGatewayEnabled(std::string_view on_disk) {
                             : std::nullopt;
 }
 
+std::optional<bool> ReadPreventSleep(std::string_view on_disk) {
+  if (on_disk.size() > kMaxSettingsDocumentBytes) {
+    return std::nullopt;
+  }
+  auto doc = Parser(std::string(on_disk)).Parse();
+  if (!doc || DuplicateFields(*doc) || DisallowedApiKeysShape(*doc)) {
+    return std::nullopt;
+  }
+  const auto* prevent = FindField(*doc, "general", "prevent_sleep");
+  if (!prevent) {
+    return true;
+  }
+  const auto value = RawValue(*doc, *prevent);
+  return value == "true"    ? std::optional<bool>(true)
+         : value == "false" ? std::optional<bool>(false)
+                            : std::nullopt;
+}
+
 base::expected<std::string, DocumentError> KeepRunSetupOwnedFields(
     std::string_view current,
     std::string_view proposed) {

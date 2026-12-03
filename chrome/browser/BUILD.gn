@@ -1682,6 +1682,7 @@ source_set("core") {
       "//chrome/browser/magican/desktop_retire",
       "//chrome/browser/magican/host",
       "//chrome/browser/magican/offline",
+      "//chrome/browser/magican/power",
       "//chrome/browser/magican/runtime",
       "//chrome/browser/magican/settings_ui",
       "//chrome/browser/magican/theme",

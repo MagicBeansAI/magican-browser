@@ -649,5 +649,18 @@ TEST(MagicanSettingsDocument, ASetKeepsTheLanOptInFromTheFile) {
   EXPECT_NE(off.document.find("expose_lan = true"), std::string::npos);
 }
 
+TEST(MagicanSettingsDocument, PreventSleepDefaultsOnLikeDesktop) {
+  EXPECT_EQ(true, ReadPreventSleep(""));
+  EXPECT_EQ(true, ReadPreventSleep("[general]\nlaunch_at_login = true\n"));
+  EXPECT_EQ(true, ReadPreventSleep("[general]\nprevent_sleep = true\n"));
+  EXPECT_EQ(false, ReadPreventSleep("[general]\nprevent_sleep = false\n"));
+  EXPECT_FALSE(
+      ReadPreventSleep("[general]\nprevent_sleep = \"no\"\n").has_value());
+  EXPECT_FALSE(ReadPreventSleep("[general\n").has_value());
+  EXPECT_FALSE(ReadPreventSleep(
+                   "[general]\nprevent_sleep = true\nprevent_sleep = false\n")
+                   .has_value());
+}
+
 }  // namespace
 }  // namespace magican::settings
