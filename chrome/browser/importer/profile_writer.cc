@@ -201,6 +201,19 @@ void ProfileWriter::AddHomepage(const GURL& home_page) {
   }
 }
 
+void ProfileWriter::AddHomepageAndUseIt(const GURL& home_page) {
+  CHECK(profile_);
+  AddHomepage(home_page);
+  PrefService* prefs = profile_->GetPrefs();
+  const PrefService::Preference* is_ntp =
+      prefs->FindPreference(prefs::kHomePageIsNewTabPage);
+  const PrefService::Preference* home = prefs->FindPreference(prefs::kHomePage);
+  // Only switch the home button to the page if the page itself was set.
+  if (is_ntp && !is_ntp->IsManaged() && home && !home->IsManaged()) {
+    prefs->SetBoolean(prefs::kHomePageIsNewTabPage, false);
+  }
+}
+
 void ProfileWriter::AddBookmarks(
     const std::vector<user_data_importer::ImportedBookmarkEntry>& bookmarks,
     const std::u16string& top_level_folder_name) {

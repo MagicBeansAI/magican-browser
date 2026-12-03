@@ -137,6 +137,12 @@ void InProcessImporterBridge::AddBookmarks(
 }
 
 void InProcessImporterBridge::AddHomePage(const GURL& home_page) {
+  // The Chromium importer only sends a home page the source actually used
+  // instead of the New Tab page; keep it active here too.
+  if (is_chromium_source_) {
+    writer_->AddHomepageAndUseIt(home_page);
+    return;
+  }
   writer_->AddHomepage(home_page);
 }
 

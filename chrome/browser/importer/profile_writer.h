@@ -65,6 +65,11 @@ class ProfileWriter : public base::RefCountedThreadSafe<ProfileWriter> {
 
   virtual void AddHomepage(const GURL& homepage);
 
+  // Chromium-family imports: the source used `homepage` as its home page
+  // (not the New Tab page), so the target does too. Each pref is left alone
+  // when policy manages it.
+  virtual void AddHomepageAndUseIt(const GURL& homepage);
+
   // Adds the |bookmarks| to the bookmark model.
   //
   // (a) If the bookmarks bar is empty:

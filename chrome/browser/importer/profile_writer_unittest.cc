@@ -18,6 +18,7 @@
 #include "chrome/browser/history/history_service_factory.h"
 #include "chrome/browser/password_manager/password_manager_test_util.h"
 #include "chrome/browser/search_engines/template_url_service_factory.h"
+#include "chrome/common/pref_names.h"
 #include "chrome/test/base/testing_profile.h"
 #include "components/bookmarks/browser/bookmark_model.h"
 #include "components/bookmarks/browser/bookmark_node.h"
@@ -35,6 +36,7 @@
 #include "components/prefs/pref_service.h"
 #include "components/query_parser/query_parser.h"
 #include "components/signin/public/base/signin_switches.h"
+#include "components/sync_preferences/testing_pref_service_syncable.h"
 #include "components/user_data_importer/common/imported_bookmark_entry.h"
 #include "content/public/test/browser_task_environment.h"
 #include "testing/gtest/include/gtest/gtest.h"
@@ -458,4 +460,24 @@ TEST_F(ProfileWriterTest, ChromiumImportSourcesGetSeparateRoots) {
   // Same title, so the second root is uniquified.
   EXPECT_EQ(u"Google Chrome (1)",
             model->bookmark_bar_node()->children()[1]->GetTitle());
+}
+
+TEST_F(ProfileWriterTest, ChromiumHomepageBecomesActive) {
+  PrefService* prefs = profile()->GetPrefs();
+  ASSERT_TRUE(prefs->GetBoolean(prefs::kHomePageIsNewTabPage));
+  auto writer = base::MakeRefCounted<TestProfileWriter>(profile());
+  writer->AddHomepageAndUseIt(GURL("https://home.example/"));
+  EXPECT_EQ("https://home.example/", prefs->GetString(prefs::kHomePage));
+  EXPECT_FALSE(prefs->GetBoolean(prefs::kHomePageIsNewTabPage));
+}
+
+TEST_F(ProfileWriterTest, ManagedHomepageIsLeftAlone) {
+  sync_preferences::TestingPrefServiceSyncable* prefs =
+      profile()->GetTestingPrefService();
+  prefs->SetManagedPref(prefs::kHomePage,
+                        base::Value("https://policy.example/"));
+  auto writer = base::MakeRefCounted<TestProfileWriter>(profile());
+  writer->AddHomepageAndUseIt(GURL("https://home.example/"));
+  EXPECT_EQ("https://policy.example/", prefs->GetString(prefs::kHomePage));
+  EXPECT_TRUE(prefs->GetBoolean(prefs::kHomePageIsNewTabPage));
 }
