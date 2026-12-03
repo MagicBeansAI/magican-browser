@@ -14,3 +14,8 @@ TabStripModelDelegate::NewStripContents::NewStripContents(NewStripContents&&) =
 
 void TabStripModelDelegate::GlicUnpinTabsFromAllConversations(
     base::span<const tabs::TabHandle> tab_handles) {}
+
+bool TabStripModelDelegate::CanCreateHistoricalTab(
+    content::WebContents* contents) {
+  return false;
+}

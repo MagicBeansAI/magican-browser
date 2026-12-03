@@ -536,7 +536,7 @@ base::expected<std::string, std::string> ContainerApiKeys::EnvFileContents()
     }
     base::StrAppend(&contents, {name, "=", value, "\n"});
   }
-  return contents;
+  return base::ok(std::move(contents));
 }
 
 }  // namespace magican::runtime

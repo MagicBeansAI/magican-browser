@@ -480,4 +480,10 @@ DevToolsAgentHostClient::PeerMetadata DevToolsPipeHandler::GetPeerMetadata() {
   return {.transport_type = PeerMetadata::TransportType::kPipe};
 }
 
+
+DevToolsAgentHostClient::AttachmentSource
+DevToolsPipeHandler::GetAttachmentSource() {
+  return AttachmentSource::kRemoteDebugger;
+}
+
 }  // namespace content

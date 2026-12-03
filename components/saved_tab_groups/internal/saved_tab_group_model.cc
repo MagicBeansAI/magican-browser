@@ -1154,4 +1154,9 @@ void SavedTabGroupModel::HandleTabGroupRemovedFromSync(int index) {
     observer.SavedTabGroupRemovedFromSync(removed_group);
   }
 }
+void SavedTabGroupModelObserver::SavedTabGroupLocalPurposeUpdated(
+    const base::Uuid& group_guid) {
+  SavedTabGroupLastUserInteractionTimeUpdated(group_guid);
+}
+
 }  // namespace tab_groups

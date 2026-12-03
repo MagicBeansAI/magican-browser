@@ -10,6 +10,7 @@
 #include "base/memory/ref_counted_memory.h"
 #include "base/no_destructor.h"
 #include "build/build_config.h"
+#include "chrome/browser/themes/browser_theme_provider_delegate.h"
 #include "chrome/browser/themes/custom_theme_supplier.h"
 #include "chrome/browser/themes/theme_properties.h"
 #include "chrome/browser/themes/theme_service.h"
@@ -225,3 +226,8 @@ gfx::Image ThemeHelper::GetImageNamed(
   return image;
 }
 #endif  // !BUILDFLAG(IS_ANDROID)
+
+CustomThemeSupplier* BrowserThemeProviderDelegate::GetPaintThemeSupplier()
+    const {
+  return GetThemeSupplier();
+}

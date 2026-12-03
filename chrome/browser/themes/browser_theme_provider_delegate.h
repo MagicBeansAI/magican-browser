@@ -14,9 +14,7 @@ class BrowserThemeProviderDelegate {
   virtual CustomThemeSupplier* GetThemeSupplier() const = 0;
   // Image, tint, and display lookups. The browser frame uses this so a baked
   // palette can hide an installed image theme without swapping it out.
-  virtual CustomThemeSupplier* GetPaintThemeSupplier() const {
-    return GetThemeSupplier();
-  }
+  virtual CustomThemeSupplier* GetPaintThemeSupplier() const;
   virtual bool ShouldUseCustomFrame() const = 0;
 };
 

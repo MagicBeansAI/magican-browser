@@ -36,9 +36,7 @@ class DevToolsPipeHandler : public DevToolsAgentHostClient {
   bool UsesBinaryProtocol() override;
   bool AllowUnsafeOperations() override;
   std::string GetTypeForMetrics() override;
-  AttachmentSource GetAttachmentSource() override {
-    return AttachmentSource::kRemoteDebugger;
-  }
+  AttachmentSource GetAttachmentSource() override;
   PeerMetadata GetPeerMetadata() override;
 
   void Shutdown();

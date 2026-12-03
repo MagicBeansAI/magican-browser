@@ -144,4 +144,10 @@ std::string TabAttachment::GetTypeForMetrics() {
   return "Other";
 }
 
+
+content::DevToolsAgentHostClient::AttachmentSource
+TabAttachment::GetAttachmentSource() {
+  return AttachmentSource::kEmbedderAutomation;
+}
+
 }  // namespace magican::automation

@@ -3385,3 +3385,8 @@ DevToolsUIBindings::GetDevToolsUIBindings() {
       bindings;
   return *bindings;
 }
+
+content::DevToolsAgentHostClient::AttachmentSource
+DevToolsUIBindings::GetAttachmentSource() {
+  return AttachmentSource::kDevToolsWindow;
+}

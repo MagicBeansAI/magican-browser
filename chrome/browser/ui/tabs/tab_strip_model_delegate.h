@@ -133,9 +133,7 @@ class TabStripModelDelegate {
   virtual void MoveGroupToNewWindow(const tab_groups::TabGroupId& group) = 0;
 
   // Preflights a close that requires a restorable individual tab.
-  virtual bool CanCreateHistoricalTab(content::WebContents* contents) {
-    return false;
-  }
+  virtual bool CanCreateHistoricalTab(content::WebContents* contents);
 
   // Creates an entry in the historical tab database for the specified
   // WebContents. Returns the tab's unique SessionID if a historical tab was

@@ -2007,4 +2007,8 @@ TabRestoreServiceImpl::command_storage_manager_for_testing() {
              : nullptr;
 }
 
+bool TabRestoreService::CanCreateHistoricalTab(LiveTab* live_tab, int index) {
+  return false;
+}
+
 }  // namespace sessions

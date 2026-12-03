@@ -34,9 +34,7 @@ class SavedTabGroupModelObserver {
 
   // The interaction hook already persists a full local record. Reuse it for
   // purpose changes while preserving the recorded interaction timestamp.
-  virtual void SavedTabGroupLocalPurposeUpdated(const base::Uuid& group_guid) {
-    SavedTabGroupLastUserInteractionTimeUpdated(group_guid);
-  }
+  virtual void SavedTabGroupLocalPurposeUpdated(const base::Uuid& group_guid);
 
   // Called whenever the user is interacted with the group.
   virtual void SavedTabGroupLastUserInteractionTimeUpdated(

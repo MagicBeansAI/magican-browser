@@ -62,9 +62,7 @@ class SESSIONS_EXPORT TabRestoreService : public KeyedService {
 
   // Whether an individual close would create a historical tab entry under
   // the current history policy and restore state. Does not write an entry.
-  virtual bool CanCreateHistoricalTab(LiveTab* live_tab, int index) {
-    return false;
-  }
+  virtual bool CanCreateHistoricalTab(LiveTab* live_tab, int index);
 
   // Creates a Tab to represent |live_tab| and notifies observers the list of
   // entries has changed.
