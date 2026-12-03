@@ -54,6 +54,14 @@ class SyncUserSettingsImpl : public SyncUserSettings, public SyncPrefObserver {
 
   DataTypeSet GetPreferredDataTypes() const;
   bool IsEncryptedDatatypePreferred() const;
+
+  // Magican: profile sync with the Magican hub (SyncServiceImpl calls this
+  // when its transport is the Magican one). From then on the preferred types
+  // never include a never-encrypted type except DEVICE_INFO (and the control
+  // types), and until the custom passphrase is in use they are DEVICE_INFO
+  // and the control types only. The hub refuses everything else, and one
+  // refusal backs off the whole syncer.
+  void RestrictToMagicanSyncTypes();
   // The encryption bootstrap token is used for explicit passphrase users
   // (usually custom passphrase) and represents a user-entered passphrase.
   CustomPassphraseBootstrapToken GetEncryptionBootstrapToken(
@@ -124,6 +132,8 @@ class SyncUserSettingsImpl : public SyncUserSettings, public SyncPrefObserver {
   const raw_ptr<SyncServiceCrypto> crypto_;
   const raw_ptr<SyncPrefs> prefs_;
   const DataTypeSet registered_data_types_;
+  // Magican: see RestrictToMagicanSyncTypes().
+  bool magican_sync_ = false;
   base::ScopedObservation<SyncPrefs, SyncPrefObserver> prefs_observation_{this};
 
   bool suppress_notifications_ = false;

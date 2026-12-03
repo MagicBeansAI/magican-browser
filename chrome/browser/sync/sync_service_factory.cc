@@ -70,7 +70,8 @@
 #include "chrome/common/channel_info.h"
 #include "chrome/common/chrome_paths.h"
 #if BUILDFLAG(IS_MAC) || BUILDFLAG(IS_LINUX)
-#include "chrome/browser/magican/sync/magican_sync_service.h"  // Magican
+#include "chrome/browser/magican/sync/magican_sync_passphrase.h"  // Magican
+#include "chrome/browser/magican/sync/magican_sync_service.h"     // Magican
 #endif
 #include "components/autofill/core/browser/data_manager/addresses/address_data_manager.h"
 #include "components/autofill/core/browser/data_manager/personal_data_manager.h"
@@ -498,6 +499,14 @@ std::unique_ptr<KeyedService> BuildSyncService(
   auto sync_service =
       std::make_unique<syncer::SyncServiceImpl>(std::move(init_params));
   sync_service->Initialize(CreateControllers(profile, sync_service.get()));
+
+#if BUILDFLAG(IS_MAC) || BUILDFLAG(IS_LINUX)
+  // Magican: the sync key as the custom passphrase, and the v1 types once it
+  // is in use (magican_sync_passphrase.h).
+  if (magican_sync_enabled) {
+    magican::sync::AttachPassphraseGlue(*profile, sync_service.get());
+  }
+#endif
 
   // Notify the PasswordStore of complete initialisation to resolve a circular
   // dependency.

@@ -36,6 +36,10 @@ source_set("endpoint") {
 
 source_set("sync") {
   sources = [
+    "magican_sync_key_store.cc",
+    "magican_sync_key_store.h",
+    "magican_sync_passphrase.cc",
+    "magican_sync_passphrase.h",
     "magican_sync_routes.cc",
     "magican_sync_routes.h",
     "magican_sync_service.cc",
@@ -54,28 +58,45 @@ source_set("sync") {
   ]
   deps = [
     ":endpoint",
+    ":key",
     "//chrome/browser/profiles:profile",
     "//components/prefs",
+    "//components/sync/base",
+    "//components/sync/service",
     "//content/public/browser",
     "//services/cert_verifier/public/mojom",
     "//services/network/public/cpp",
   ]
   if (is_mac) {
     deps += [
+      "//chrome/browser/magican/credential",
       "//chrome/browser/magican/edge",
       "//chrome/browser/magican/iroh:supervisor",
     ]
   }
 }
 
+# The sync key, its code and its Keychain encoding (F3). No browser
+# dependencies.
+source_set("key") {
+  sources = [
+    "magican_sync_key.cc",
+    "magican_sync_key.h",
+  ]
+  public_deps = [ "//base" ]
+  deps = [ "//crypto" ]
+}
+
 source_set("unit_tests") {
   testonly = true
   sources = [
     "magican_sync_endpoint_unittest.cc",
+    "magican_sync_key_unittest.cc",
     "magican_sync_prefs_unittest.cc",
   ]
   deps = [
     ":endpoint",
+    ":key",
     ":prefs",
     "//base",
     "//components/pref_registry",

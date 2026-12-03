@@ -924,6 +924,50 @@ TEST_F(SyncUserSettingsImplTest, SetInitialSyncFeatureSetupComplete) {
 }
 #endif  // BUILDFLAG(IS_CHROMEOS)
 
+// Magican: profile sync with the Magican hub only ever prefers what the hub
+// stores (encrypted types, DEVICE_INFO, NIGORI), and no user type before the
+// custom passphrase.
+TEST_F(SyncUserSettingsImplTest, MagicanSyncPrefersOnlyWhatTheHubStores) {
+  pref_service_.SetBoolean(prefs::kEnableLocalSyncBackend, true);
+  sync_prefs_ = std::make_unique<SyncPrefs>(&pref_service_);
+  std::unique_ptr<SyncUserSettingsImpl> sync_user_settings =
+      MakeSyncUserSettings(GetUserTypes());
+  sync_user_settings->RestrictToMagicanSyncTypes();
+  sync_user_settings->SetSelectedTypes(
+      /*sync_everything=*/false,
+      {UserSelectableType::kBookmarks, UserSelectableType::kTabs,
+       UserSelectableType::kPreferences});
+
+  // Before the custom passphrase: DEVICE_INFO and the control types only.
+  DataTypeSet expected = ControlTypes();
+  expected.Put(DEVICE_INFO);
+  EXPECT_EQ(sync_user_settings->GetPreferredDataTypes(), expected);
+
+  ON_CALL(sync_service_crypto_delegate_, GetPassphraseType)
+      .WillByDefault(Return(PassphraseType::kCustomPassphrase));
+  const DataTypeSet preferred = sync_user_settings->GetPreferredDataTypes();
+  EXPECT_TRUE(preferred.Has(BOOKMARKS));
+  EXPECT_TRUE(preferred.Has(SESSIONS));
+  EXPECT_TRUE(preferred.Has(PREFERENCES));
+  EXPECT_TRUE(preferred.Has(DEVICE_INFO));
+  EXPECT_TRUE(preferred.Has(NIGORI));
+  // "Settings" is PREFERENCES only; never-encrypted types stay off.
+  EXPECT_FALSE(preferred.Has(PRIORITY_PREFERENCES));
+  EXPECT_FALSE(preferred.Has(SUPERVISED_USER_SETTINGS));
+  EXPECT_FALSE(preferred.Has(HISTORY));
+  for (DataType type : preferred) {
+    EXPECT_TRUE(type == DEVICE_INFO || ControlTypes().Has(type) ||
+                EncryptableUserTypes().Has(type))
+        << DataTypeToDebugString(type);
+  }
+
+  // Without the restriction (plain local sync), PRIORITY_PREFERENCES is
+  // preferred as upstream has it.
+  EXPECT_TRUE(MakeSyncUserSettings(GetUserTypes())
+                  ->GetPreferredDataTypes()
+                  .Has(PRIORITY_PREFERENCES));
+}
+
 }  // namespace
 
 }  // namespace syncer

@@ -1,0 +1,56 @@
+// Copyright 2026 The Chromium Authors
+// Use of this source code is governed by a BSD-style license that can be
+// found in the LICENSE file.
+
+#ifndef CHROME_BROWSER_MAGICAN_SYNC_MAGICAN_SYNC_PASSPHRASE_H_
+#define CHROME_BROWSER_MAGICAN_SYNC_MAGICAN_SYNC_PASSPHRASE_H_
+
+#include <optional>
+#include <string>
+#include <string_view>
+
+#include "base/functional/callback_forward.h"
+
+class Profile;
+
+namespace syncer {
+class SyncService;
+}
+
+namespace magican::sync {
+
+// The passphrase glue (slice F3). For a profile in Magican sync, it:
+//
+// - keeps the selected types empty until the custom passphrase is in use and
+//   the key is accepted, then selects the v1 types: bookmarks, open tabs and
+//   settings. (SyncUserSettingsImpl::RestrictToMagicanSyncTypes() also keeps
+//   every never-encrypted type but DEVICE_INFO off, so "Settings" is
+//   PREFERENCES only, and holds all user types back until the passphrase.)
+// - on the Mac that made the key, sets it as the custom passphrase once the
+//   hub's Nigori is known and not custom yet;
+// - whenever the service asks for the passphrase, supplies it again: without a
+//   Gaia ID the bootstrap token is never stored (design §5).
+//
+// BuildSyncService attaches it after the service is initialised. UI thread.
+void AttachPassphraseGlue(Profile& profile, syncer::SyncService* service);
+
+// For the sync page (slice F4). All UI thread; the Keychain work is
+// asynchronous.
+//
+// Makes a sync key for the profile's sync profile on this, the first, Mac,
+// and replies with its code to show. nullopt if Magican sync is not on for
+// the profile, or this Mac already holds a key for it.
+void CreateSyncKey(Profile& profile,
+                   base::OnceCallback<void(std::optional<std::string>)> reply);
+// Stores the key from a sync code typed on another Mac. False for a malformed
+// code, or when this Mac already holds a key for the sync profile.
+void JoinWithSyncCode(Profile& profile,
+                      std::string_view code,
+                      base::OnceCallback<void(bool)> reply);
+// The code of the key this Mac holds, to show again; nullopt without one.
+void GetSyncCode(Profile& profile,
+                 base::OnceCallback<void(std::optional<std::string>)> reply);
+
+}  // namespace magican::sync
+
+#endif  // CHROME_BROWSER_MAGICAN_SYNC_MAGICAN_SYNC_PASSPHRASE_H_
