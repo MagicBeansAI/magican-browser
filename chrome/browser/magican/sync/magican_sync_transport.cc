@@ -4,11 +4,13 @@
 
 #include "chrome/browser/magican/sync/magican_sync_transport.h"
 
+#include <cstddef>
 #include <cstdint>
 #include <optional>
 #include <utility>
 
 #include "base/check.h"
+#include "base/task/thread_pool.h"
 #include "build/build_config.h"
 #include "chrome/browser/magican/sync/magican_sync_routes.h"
 #include "components/sync/engine/net/http_bridge.h"
@@ -24,6 +26,8 @@ namespace magican::sync {
 
 namespace {
 constexpr char kContentType[] = "application/octet-stream";
+// The hub budgets 8 MiB of entities, plus the protobuf response overhead.
+constexpr size_t kMaxSyncResponseBytes = 16 * 1024 * 1024;
 }  // namespace
 
 MagicanSyncTransportImpl::MagicanSyncTransportImpl(
@@ -55,7 +59,9 @@ syncer::HttpResponse MagicanSyncTransportImpl::Post(
   }
 
   auto bridge = base::MakeRefCounted<syncer::HttpBridge>(
-      user_agent_, std::move(request->factory));
+      user_agent_, base::ThreadPool::CreateSequencedTaskRunner({base::MayBlock()}),
+      std::move(request->factory), /*allow_redirects=*/false,
+      kMaxSyncResponseBytes);
   bridge->SetURL(request->url);
   bridge->SetExtraRequestHeaders(request->headers);
   bridge->SetPostPayload(kContentType, static_cast<int>(request_body.size()),
