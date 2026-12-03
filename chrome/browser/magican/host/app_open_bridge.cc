@@ -18,6 +18,7 @@ namespace {
 struct HandlerSlot {
   base::Lock lock;
   OpenAppPathHandler handler GUARDED_BY(lock);
+  PendingApprovalsHandler approvals GUARDED_BY(lock);
 };
 
 HandlerSlot& Slot() {
@@ -52,6 +53,30 @@ AppOpenResult OpenRegisteredAppPath(std::string_view path) {
     return AppOpenResult::kShellAbsent;
   }
   return handler.Run(path);
+}
+
+void SetPendingApprovalsHandler(PendingApprovalsHandler handler) {
+  PendingApprovalsHandler replaced;
+  HandlerSlot& slot = Slot();
+  {
+    base::AutoLock guard(slot.lock);
+    replaced = std::move(slot.approvals);
+    slot.approvals = std::move(handler);
+  }
+  replaced.Reset();
+}
+
+AppOpenResult ReportRegisteredPendingApprovals(unsigned int count) {
+  PendingApprovalsHandler handler;
+  {
+    HandlerSlot& slot = Slot();
+    base::AutoLock guard(slot.lock);
+    handler = slot.approvals;
+  }
+  if (!handler) {
+    return AppOpenResult::kShellAbsent;
+  }
+  return handler.Run(count);
 }
 
 }  // namespace magican::host

@@ -117,10 +117,16 @@
 #include "chrome/browser/loader/keep_alive_request_tracker.h"
 #if BUILDFLAG(IS_MAC)
 #include "chrome/browser/magican/import/import_constants.h"
+#endif
+#if BUILDFLAG(IS_MAC) || BUILDFLAG(IS_LINUX)
 #include "chrome/browser/magican/setup/setup_constants.h"
 #endif
 #if BUILDFLAG(IS_MAC) || BUILDFLAG(IS_LINUX)
 #include "chrome/browser/magican/automation/lane_partition.h"
+#endif
+#if BUILDFLAG(IS_LINUX)
+// The macOS build includes it with the Mac-only headers below.
+#include "chrome/browser/magican/edge/edge_enrollment.h"
 #endif
 #include "chrome/browser/magican_url.h"
 #include "chrome/browser/media/audio_service_util.h"
@@ -998,15 +1004,18 @@ bool HandleMagicanURLRewrite(GURL* url, content::BrowserContext*) {
     return false;
   }
 
-#if BUILDFLAG(IS_MAC)
+#if BUILDFLAG(IS_MAC) || BUILDFLAG(IS_LINUX)
   if (*url == GURL(magican::setup::kSetupAlias)) {
     *url = GURL(magican::setup::kSetupUrl);
     return true;
   }
+#if BUILDFLAG(IS_MAC)
+  // Browser import is macOS-only for now.
   if (IsMagicanImportAlias(*url)) {
     *url = WithRefOf(GURL(magican::browser_import::kImportUrl), *url);
     return true;
   }
+#endif
 #endif
 
   // Mirror Desktop's deep_link_path: prepend the host to the path, and use
@@ -1033,11 +1042,12 @@ bool HandleMagicanURLRewrite(GURL* url, content::BrowserContext*) {
 
 bool HandleMagicanURLReverseRewrite(GURL* url,
                                     content::BrowserContext* browser_context) {
-#if BUILDFLAG(IS_MAC)
+#if BUILDFLAG(IS_MAC) || BUILDFLAG(IS_LINUX)
   if (*url == GURL(magican::setup::kSetupUrl)) {
     *url = GURL(magican::setup::kSetupAlias);
     return true;
   }
+#if BUILDFLAG(IS_MAC)
   if (url->GetWithoutRef() == GURL(magican::browser_import::kImportUrl)) {
     *url = WithRefOf(
         GURL(base::StrCat({chrome::kMagicanScheme, "://",
@@ -1045,6 +1055,7 @@ bool HandleMagicanURLReverseRewrite(GURL* url,
         *url);
     return true;
   }
+#endif
 #endif
 
   // Returning true with the URL as-is also clears the old virtual URL on a
@@ -7734,7 +7745,7 @@ bool ChromeContentBrowserClient::HandleExternalProtocol(
   // enrollment link off from an active top-level document. LaunchURL handles
   // the browser route and the Desktop fallback.
   if (url.SchemeIs(chrome::kMagicanScheme)) {
-#if BUILDFLAG(IS_MAC)
+#if BUILDFLAG(IS_MAC) || BUILDFLAG(IS_LINUX)
     if (!is_primary_main_frame || is_in_fenced_frame_tree ||
         !has_user_gesture || !initiator_document ||
         !initiator_document->IsInPrimaryMainFrame() || !initiating_origin ||

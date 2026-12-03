@@ -264,6 +264,18 @@
 #include "chrome/browser/magican/desktop_retire/desktop_retire_service.h"
 #include "chrome/browser/magican/edge/edge_browser.h"
 #include "chrome/browser/magican/edge/edge_native_platform.h"
+#endif
+
+#if BUILDFLAG(IS_LINUX)
+#include "chrome/browser/magican/edge/edge_browser.h"
+#include "chrome/browser/magican/edge/edge_native_platform.h"
+#include "chrome/browser/magican/os/url_handler_linux.h"
+#include "chrome/browser/magican/setup/setup_linux_os.h"
+#include "chrome/browser/magican/shell/magican_os_url.h"
+#include "chrome/browser/platform_util.h"
+#endif
+
+#if BUILDFLAG(IS_MAC)
 #include "chrome/browser/magican/host/host_gateway_service.h"
 #include "chrome/browser/magican/runtime/host_relay_service.h"
 #include "chrome/browser/magican/settings/settings_service.h"
@@ -1845,6 +1857,19 @@ void ChromeBrowserMainParts::PostBrowserStart() {
     magican::host::MaybeStartHostGateway();
   }
 #endif  // BUILDFLAG(USE_DBUS)
+  // P7-linux L12: Edge on Linux, as on macOS (messages_available stays false:
+  // there is no Messages), and the desktop's default URL handler for the OS
+  // seam. Then magican: URLs from the launch (queued until now) are routed,
+  // before the process singleton passes queued launches on.
+  if (auto* profiles = browser_process_->profile_manager()) {
+    magican::edge::RegisterEdgeBrowserPlatform(
+        magican::edge::CreateNativeEdgeBrowserPlatform());
+    magican::edge::MaybeStartEdgeBrowser(*profiles);
+  }
+  magican::os::SetExternalUrlOpener(&platform_util::OpenExternal);
+  // The setup checklist's Linux adapters (PermissionStatus, PermissionRequest).
+  magican::setup::RegisterLinuxSetupOs();
+  magican::shell::StartOsUrlRouting();
 #endif  // BUILDFLAG(IS_LINUX)
 
 #if BUILDFLAG(ENABLE_PROCESS_SINGLETON)

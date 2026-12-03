@@ -2,8 +2,11 @@
 # Use of this source code is governed by a BSD-style license that can be
 # found in the LICENSE file.
 
+# macOS, and Linux (not ChromeOS) since P7-linux L12. On Linux it needs the
+# host target, which P7-linux L9 un-gates; the CuaDriver probe, credentials
+# and iroh pipe have Linux bodies (the pipe reports "unavailable").
 source_set("edge") {
-  assert(is_mac)
+  assert(is_mac || is_linux)
   sources = [
     "edge_browser.cc",
     "edge_browser.h",
@@ -47,7 +50,7 @@ source_set("edge") {
     "//chrome/browser/magican/credential",
     "//chrome/browser/magican/host",
     "//chrome/browser/magican/host:route_process",
-    "//chrome/browser/magican/os:browser_accessibility_control",
+    "//chrome/browser/magican/os",
     "//chrome/browser/magican/settings",
     "//chrome/browser/profiles:profile",
     "//chrome/browser/profiles:profile_manager",
@@ -62,10 +65,13 @@ source_set("edge") {
     "//services/network/public/mojom",
     "//ui/base",
   ]
+  if (is_mac) {
+    deps += [ "//chrome/browser/magican/os:browser_accessibility_control" ]
+  }
 }
 
 source_set("unit_tests") {
-  assert(is_mac)
+  assert(is_mac || is_linux)
   testonly = true
   sources = [
     "../iroh/paired_pipe_target_unittest.cc",
@@ -88,4 +94,9 @@ source_set("unit_tests") {
     "//testing/gtest",
     "//url",
   ]
+  if (is_linux) {
+    # The macOS pipe supervisor's own test. Linux's supervisor only reports
+    # that the pipe is unavailable (iroh/pipe_supervisor_linux.cc).
+    sources -= [ "../iroh/pipe_supervisor_unittest.cc" ]
+  }
 }

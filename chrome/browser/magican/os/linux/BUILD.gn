@@ -106,15 +106,86 @@ if (is_linux) {
     }
   }
 
+  # P7-linux L11: the autostart read, the notification and the tray's
+  # watcher probe. Same callers as :linux.
+  source_set("login_item") {
+    visibility = [
+      ":unit_tests",
+      "//chrome/browser/magican/os:*",
+      "//chrome/browser/magican/setup:*",
+      "//chrome/browser/magican/shell:*",
+    ]
+    sources = [
+      "login_item_linux.cc",
+      "login_item_linux.h",
+    ]
+    public_deps = [ "//chrome/browser/magican/os" ]
+    deps = [
+      "//base",
+      "//chrome/common",
+    ]
+  }
+
+  source_set("notifications") {
+    visibility = [
+      ":unit_tests",
+      "//chrome/browser/magican/shell:*",
+    ]
+    sources = [
+      "notifications_linux.cc",
+      "notifications_linux.h",
+    ]
+    public_deps = [
+      "//base",
+      "//chrome/browser/magican/os",
+    ]
+    deps = [
+      "//chrome/browser/notifications",
+      "//chrome/browser/notifications:magican_approvals",
+      "//chrome/browser/profiles:profile",
+      "//ui/base",
+      "//ui/message_center/public/cpp",
+      "//url",
+    ]
+  }
+
+  if (use_dbus) {
+    # Whether a well-known bus name has a service: the tray's watcher, and
+    # setup's credential-store row.
+    source_set("desktop_bus") {
+      visibility = [
+        ":unit_tests",
+        "//chrome/browser/magican/setup:*",
+        "//chrome/browser/magican/shell:*",
+      ]
+      sources = [
+        "bus_name_linux.cc",
+        "bus_name_linux.h",
+        "tray_linux.cc",
+        "tray_linux.h",
+      ]
+      public_deps = [
+        ":linux",
+        "//base",
+        "//chrome/browser/magican/os",
+      ]
+      deps = [ "//dbus" ]
+    }
+  }
+
   source_set("unit_tests") {
     testonly = true
     sources = [
       "capture_rules_linux_unittest.cc",
+      "login_item_linux_unittest.cc",
+      "notifications_linux_unittest.cc",
       "permission_rules_linux_unittest.cc",
       "session_linux_unittest.cc",
     ]
     deps = [
       ":linux",
+      ":login_item",
+      ":notifications",
       "//base",
       "//testing/gtest",
     ]
@@ -124,9 +195,11 @@ if (is_linux) {
         "screencast_token_linux_unittest.cc",
         "screenshot_portal_linux_unittest.cc",
         "secret_service_linux_unittest.cc",
+        "tray_linux_unittest.cc",
       ]
       deps += [
         ":capture",
+        ":desktop_bus",
         "//base/test:test_support",
         "//chrome/browser/magican/os:credential_store_mutation",
         "//dbus",

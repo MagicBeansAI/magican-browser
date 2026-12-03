@@ -306,6 +306,38 @@ std::optional<RouteReply> ReplyForAppOpen(std::string_view method,
   NOTREACHED();
 }
 
+std::optional<RouteReply> ReplyForPendingApprovals(
+    std::string_view method,
+    std::string_view path,
+    std::string_view body,
+    ReportPendingApprovalsFn report) {
+  if (method != "POST" || path != "/host/app/pending-approvals") {
+    return std::nullopt;
+  }
+  constexpr int kMaxPendingApprovals = 1000000;
+  const std::optional<base::DictValue> request =
+      base::JSONReader::ReadDict(body, base::JSON_PARSE_RFC);
+  const std::optional<int> count =
+      request ? request->FindInt("count") : std::nullopt;
+  if (!count || *count < 0 || *count > kMaxPendingApprovals) {
+    return Fail(400, "Bad Request", "invalid pending-approvals payload");
+  }
+  switch (report ? report(static_cast<unsigned int>(*count))
+                 : AppOpenResult::kShellAbsent) {
+    case AppOpenResult::kPosted: {
+      base::DictValue ok;
+      ok.Set("ok", true);
+      return Ok(Json(ok));
+    }
+    case AppOpenResult::kRefused:
+      return Fail(400, "Bad Request", "refused");
+    case AppOpenResult::kShellAbsent:
+      return Fail(503, "Service Unavailable",
+                  "The attention shell is not running");
+  }
+  NOTREACHED();
+}
+
 std::optional<RouteReply> ReplyForRoute(
     std::string_view method,
     std::string_view path,

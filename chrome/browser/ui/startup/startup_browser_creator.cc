@@ -139,6 +139,11 @@
 #include "chrome/credential_provider/common/gcp_strings.h"
 #endif  // BUILDFLAG(IS_WIN)
 
+#if BUILDFLAG(IS_LINUX)
+// Magican: magican: URLs from the .desktop file (P7-linux L12).
+#include "chrome/browser/magican/shell/magican_os_url_hook.h"
+#endif
+
 #if BUILDFLAG(IS_LINUX) || BUILDFLAG(IS_MAC) || BUILDFLAG(IS_WIN)
 #include "chrome/browser/headless/headless_mode_util.h"
 #include "chrome/browser/ui/startup/web_app_info_recorder_utils.h"
@@ -1072,6 +1077,7 @@ bool StartupBrowserCreator::ProcessCmdLineImpl(
   TRACE_EVENT0("startup", "StartupBrowserCreator::ProcessCmdLineImpl");
   ComputeAndRecordLaunchMode(command_line);
 
+
 #if BUILDFLAG(IS_LINUX) || BUILDFLAG(IS_MAC) || BUILDFLAG(IS_WIN)
   if (headless::IsHeadlessMode() &&
       headless::HeadlessModePolicy::IsHeadlessModeDisabled(
@@ -1096,6 +1102,26 @@ bool StartupBrowserCreator::ProcessCmdLineImpl(
   bool silent_launch = profile_setup.silent_launch;
   bool can_use_profile = profile_setup.can_use_profile;
   Profile* privacy_safe_profile = profile_setup.privacy_safe_profile;
+
+#if BUILDFLAG(IS_LINUX)
+  // Magican: a magican: URL argument (the .desktop file's %U, or its Quick
+  // Automate action) is handed on once per launch, after the launch's profile
+  // and private-browsing decisions: Magican's UI opens only in the regular
+  // profile the launch chose, never in a private launch or the profile
+  // picker. Queued while the browser starts, routed at once afterwards.
+  // magican: is not a web scheme, so the startup tabs below never take it.
+  {
+    const bool magican_profile_allowed = magican::shell::OsUrlProfileAllowed(
+        can_use_profile, privacy_safe_profile != nullptr,
+        privacy_safe_profile && privacy_safe_profile->IsOffTheRecord());
+    magican::shell::QueueOsUrlsFromCommandLine(
+        command_line,
+        magican_profile_allowed ? privacy_safe_profile->GetWeakPtr()
+                                : base::WeakPtr<Profile>(),
+        magican_profile_allowed,
+        process_startup == chrome::startup::IsProcessStartup::kYes);
+  }
+#endif
 
 #if !BUILDFLAG(IS_ANDROID)
   // Try to focus an existing window/tab if --focus is present.

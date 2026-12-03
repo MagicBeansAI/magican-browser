@@ -13,6 +13,8 @@
 #include "chrome/browser/glic/host/glic_ui.h"
 #if BUILDFLAG(IS_MAC)
 #include "chrome/browser/magican/import/import_ui.h"
+#endif
+#if BUILDFLAG(IS_MAC) || BUILDFLAG(IS_LINUX)
 #include "chrome/browser/magican/setup/setup_ui.h"
 #endif
 #include "chrome/browser/optimization_guide/optimization_guide_internals_ui.h"
@@ -246,7 +248,7 @@
 #include "chrome/browser/ui/webui/watermark/watermark_ui.h"
 #endif
 
-#if BUILDFLAG(IS_MAC)
+#if BUILDFLAG(IS_MAC) || BUILDFLAG(IS_LINUX)
 #include "chrome/browser/magican/edge/edge_settings_ui.h"
 #endif
 
@@ -266,9 +268,11 @@
 #endif
 
 void RegisterChromeWebUIConfigs() {
-#if BUILDFLAG(IS_MAC)
+#if BUILDFLAG(IS_MAC) || BUILDFLAG(IS_LINUX)
   content::WebUIConfigMap::GetInstance().AddWebUIConfig(
       std::make_unique<magican::setup::SetupUIConfig>());
+#endif
+#if BUILDFLAG(IS_MAC)
   // P4-setup-split: "Run Magician on this Mac" and "Connect to a Magician".
   content::WebUIConfigMap::GetInstance().AddWebUIConfig(
       std::make_unique<magican::setup::RunSetupUIConfig>());
@@ -296,8 +300,10 @@ void RegisterChromeWebUIConfigs() {
 #endif  // BUILDFLAG(IS_CHROMEOS)
 
   auto& map = content::WebUIConfigMap::GetInstance();
-#if BUILDFLAG(IS_MAC)
+#if BUILDFLAG(IS_MAC) || BUILDFLAG(IS_LINUX)
   map.AddWebUIConfig(std::make_unique<magican::edge::EdgeSettingsUIConfig>());
+#endif
+#if BUILDFLAG(IS_MAC)
   map.AddWebUIConfig(std::make_unique<magican::offline::OfflineUIConfig>());
   // Magican: This Mac stays available when the engine is offline.
   map.AddWebUIConfig(

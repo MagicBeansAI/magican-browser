@@ -49,7 +49,7 @@ source_set("impl") {
     "//url",
   ]
 
-  if (is_mac) {
+  if (is_mac || is_linux) {
     deps += [ "//chrome/browser/magican/edge" ]
   }
 

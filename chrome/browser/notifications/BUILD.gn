@@ -161,6 +161,20 @@ source_set("notifications") {
   }
 }
 
+if (is_linux) {
+  # Shared by NotificationDisplayService and the Magican Linux shell adapter.
+  source_set("magican_approvals") {
+    sources = [
+      "magican_approvals_notification_handler.cc",
+      "magican_approvals_notification_handler.h",
+    ]
+    public_deps = [
+      ":notifications",
+      "//base",
+    ]
+  }
+}
+
 source_set("impl") {
   sources = [
     "metrics/notification_metrics_logger.cc",
@@ -243,6 +257,10 @@ source_set("impl") {
       "//chrome/browser/webapps/installable:android",
       "//components/browser_ui/notifications/android",
     ]
+  }
+
+  if (is_linux) {
+    deps += [ ":magican_approvals" ]
   }
 
   if (!is_android) {
@@ -439,7 +457,6 @@ source_set("unit_tests") {
     "persistent_notification_handler_unittest.cc",
     "platform_notification_service_unittest.cc",
   ]
-
   deps = [
     ":impl",
     ":notifications",
@@ -461,6 +478,13 @@ source_set("unit_tests") {
     "//testing/gtest",
     "//ui/message_center/public/cpp",
   ]
+  if (is_linux) {
+    sources += [ "magican_approvals_notification_handler_unittest.cc" ]
+    deps += [
+      ":magican_approvals",
+      "//chrome/test/base:testing_profile",
+    ]
+  }
 
   if (safe_browsing_mode != 0) {
     deps += [ "//components/safe_browsing/content/browser/notification_content_detection:test_utils" ]

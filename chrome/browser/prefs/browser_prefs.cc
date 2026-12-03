@@ -516,6 +516,10 @@
 #endif  // BUILDFLAG(USE_CUPS)
 #endif  // BUILDFLAG(IS_CHROMEOS)
 
+#if BUILDFLAG(IS_LINUX)
+#include "chrome/browser/magican/setup/setup_constants.h"
+#endif
+
 #if BUILDFLAG(IS_MAC)
 #include "chrome/browser/magican/setup/setup_constants.h"
 #include "chrome/browser/media/webrtc/system_media_capture_permissions_stats_mac.h"
@@ -2053,9 +2057,11 @@ void RegisterLocalState(PrefRegistrySimple* registry) {
 void RegisterProfilePrefs(user_prefs::PrefRegistrySyncable* registry,
                           const std::string& locale) {
   TRACE_EVENT0("browser", "chrome::RegisterProfilePrefs");
-#if BUILDFLAG(IS_MAC)
+#if BUILDFLAG(IS_MAC) || BUILDFLAG(IS_LINUX)
   registry->RegisterDictionaryPref(prefs::kMagicanEdgeBrowserControl);
   registry->RegisterDictionaryPref(prefs::kMagicanEdgeIrohSelection);
+#endif
+#if BUILDFLAG(IS_MAC) || BUILDFLAG(IS_LINUX)
   registry->RegisterDictionaryPref(magican::setup::kPendingPref);
   registry->RegisterDictionaryPref(magican::setup::kSkippedPref);
 #endif

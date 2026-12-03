@@ -12,6 +12,7 @@
 #include "base/functional/callback.h"
 #include "base/functional/callback_helpers.h"
 #include "base/memory/scoped_refptr.h"
+#include "base/memory/weak_ptr.h"
 #include "base/types/expected.h"
 #include "base/values.h"
 #include "chrome/browser/magican/edge/edge_service.h"
@@ -66,9 +67,11 @@ scoped_refptr<iroh::VerifiedPipeLease> GetSelectedIrohPipeLease(
 
 // The platform router forwards to the normal Desktop handler while Desktop
 // owns Edge, or opens the fixed local Settings URL after browser handover.
+// A launch with a required profile can stage a ticket only in that profile.
 bool RouteEdgeEnrollmentFromOs(
     const GURL& link,
-    base::OnceCallback<void(bool browser_owned, Profile*)> done);
+    base::OnceCallback<void(bool browser_owned, Profile*)> done,
+    std::optional<base::WeakPtr<Profile>> required_profile = std::nullopt);
 
 enum class PageEnrollmentRoute { kPassThrough, kShowSetup, kDiscard };
 PageEnrollmentRoute RouteEdgeEnrollmentFromPage(Profile& profile,

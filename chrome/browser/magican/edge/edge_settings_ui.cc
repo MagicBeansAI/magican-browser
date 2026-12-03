@@ -213,7 +213,7 @@ void EdgeSettingsUI::HandleAction(Action action, const base::ListValue& args) {
       service->RevokeEnrollment();
       break;
     case Action::kIroh:
-      if (service->GetStatus().peer_advertised) {
+      if (EdgeService::PeerRouteSelectable(service->GetStatus())) {
         service->SelectIrohTransport();
       }
       break;
