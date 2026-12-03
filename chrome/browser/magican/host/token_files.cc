@@ -7,7 +7,6 @@
 #include <fcntl.h>
 #include <pwd.h>
 #include <stdio.h>
-#include <sys/mount.h>
 #include <sys/stat.h>
 #include <unistd.h>
 
@@ -30,6 +29,7 @@
 #include "base/strings/string_util.h"
 #include "base/strings/string_view_util.h"
 #include "base/strings/utf_string_conversions.h"
+#include "build/build_config.h"
 #include "chrome/browser/magican/settings/settings_document.h"
 #include "chrome/browser/magican/settings/settings_store.h"
 #include "crypto/random.h"
@@ -72,9 +72,13 @@ base::expected<void, TokenPublishError> CheckVolume(
   if (stat_volume(dir, &volume) != 0) {
     return base::unexpected(TokenPublishError::kUnavailable);
   }
+#if BUILDFLAG(IS_MAC)
   if (volume.f_flags & MNT_IGNORE_OWNERSHIP) {
     return base::unexpected(TokenPublishError::kOwnershipIgnored);
   }
+#endif
+  // Linux has no mount flag that marks ownership as ignored, so the run
+  // directory's owner and mode check in PublishGatewayTokens is the guard.
   return {};
 }
 

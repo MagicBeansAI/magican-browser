@@ -5,7 +5,13 @@
 #ifndef CHROME_BROWSER_MAGICAN_HOST_TOKEN_FILES_H_
 #define CHROME_BROWSER_MAGICAN_HOST_TOKEN_FILES_H_
 
+#include "build/build_config.h"
+
+#if BUILDFLAG(IS_MAC)
 #include <sys/mount.h>
+#else
+#include <sys/vfs.h>
+#endif
 
 #include <string>
 
