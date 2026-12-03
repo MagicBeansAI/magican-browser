@@ -15,6 +15,9 @@ struct RouteReply {
   std::string reason = "OK";
   std::string body;
   std::optional<unsigned> retry_after_seconds = std::nullopt;
+  // Sent as Access-Control-Allow-Origin with Vary: Origin. Only a handler
+  // that validated the request's Origin sets it, to that exact value.
+  std::optional<std::string> allow_origin = std::nullopt;
 };
 
 }  // namespace magican::host

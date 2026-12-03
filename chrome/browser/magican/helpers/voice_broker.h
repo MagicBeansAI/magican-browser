@@ -119,6 +119,14 @@ using BrowserVoiceTransportFactory =
 void RegisterBrowserVoiceTransportFactory(BrowserVoiceTransportFactory factory);
 BrowserVoiceTransportFactory GetBrowserVoiceTransportFactory();
 
+// Desktop held a power assertion while the orb's session ran
+// (orb_window.rs:3098-3110). Register at browser startup. It is invoked on
+// the supervisor's worker each time a voice session starts or stops holding
+// the Mac awake, and never twice in a row with the same value.
+using VoicePowerHold = base::RepeatingCallback<void(bool held)>;
+void RegisterVoicePowerHold(VoicePowerHold hold);
+VoicePowerHold GetVoicePowerHold();
+
 }  // namespace magican::helpers
 
 #endif  // CHROME_BROWSER_MAGICAN_HELPERS_VOICE_BROKER_H_

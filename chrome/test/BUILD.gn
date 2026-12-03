@@ -3755,6 +3755,7 @@ test("unit_tests") {
       "//chrome/browser/magican/desktop_retire:unit_tests",
       "//chrome/browser/magican/helpers:unit_tests",
       "//chrome/browser/magican/host:unit_tests",
+      "//chrome/browser/magican/power:unit_tests",
       "//chrome/browser/magican/runtime:unit_tests",
       "//chrome/browser/magican/theme:unit_tests",
     ]

@@ -93,6 +93,40 @@ VoiceCheckpoint::~VoiceCheckpoint() {
     transport_->Close();
   }
   gestures_->Clear();
+  // A helper disconnect or restart ends the session: never leave the Mac
+  // held awake by a checkpoint that no longer exists.
+  if (power_held_) {
+    if (auto hold = GetVoicePowerHold()) {
+      hold.Run(false);
+    }
+  }
+}
+
+void VoiceCheckpoint::SyncPowerHold() {
+  // Desktop's orb window was open while armed for the wake phrase, through
+  // a conversation and while a press-to-talk session was parked
+  // (orb_state.rs:158-169).
+  bool live = wake_armed_;
+  if (transport_) {
+    switch (transport_->state()) {
+      case VoiceConnectionState::kStarting:
+      case VoiceConnectionState::kReengaging:
+      case VoiceConnectionState::kReady:
+        live = true;
+        break;
+      case VoiceConnectionState::kIdle:
+      case VoiceConnectionState::kIdleEnded:
+      case VoiceConnectionState::kFailed:
+        break;
+    }
+  }
+  if (live == power_held_) {
+    return;
+  }
+  power_held_ = live;
+  if (auto hold = GetVoicePowerHold()) {
+    hold.Run(live);
+  }
 }
 
 bool VoiceCheckpoint::Start(const Request& request,
@@ -160,6 +194,9 @@ bool VoiceCheckpoint::ArmWake(const Request& request) {
   auto result = request.Run(
       "voice.wake.arm",
       base::DictValue().Set("lease", lease_).Set("phrase", wake_phrase_));
+  if (Accepted(result)) {
+    wake_armed_ = true;
+  }
   if (result && !Accepted(result)) {
     const auto* error = result->payload.FindString("code");
     if (error && *error == "microphone_not_granted") {
@@ -188,6 +225,7 @@ bool VoiceCheckpoint::RefreshWakePower(const Request& request) {
     return true;
   }
   wake_pending_ = false;
+  wake_armed_ = false;
   RequestStop(StopReason::kCancel);
   return Accepted(
       request.Run("voice.wake.disarm", base::DictValue().Set("lease", lease_)));
@@ -274,9 +312,13 @@ bool VoiceCheckpoint::Stop(StopReason reason, const Request& request) {
           base::DictValue().Set("lease", lease_).Set("gesture", "cancel")))) {
     return false;
   }
-  if (duty_ == "wake" &&
-      (reason == StopReason::kCancel || reason == StopReason::kEnd)) {
-    pending_arm_ = true;
+  if (duty_ == "wake") {
+    // The cancel released the helper's input. Listening resumes only after
+    // the next accepted voice.wake.arm.
+    wake_armed_ = false;
+    if (reason == StopReason::kCancel || reason == StopReason::kEnd) {
+      pending_arm_ = true;
+    }
   }
   return true;
 }
@@ -447,6 +489,7 @@ bool VoiceCheckpoint::FinishTransportStart(const Request& request,
 }
 
 bool VoiceCheckpoint::Poll(const Request& request, const SendEvent& event) {
+  SyncPowerHold();
   if (!active_ || (duty_ != "ptt" && duty_ != "speech" && duty_ != "wake" &&
                    duty_ != "note")) {
     return PollOrb(request);
@@ -465,10 +508,12 @@ bool VoiceCheckpoint::Poll(const Request& request, const SendEvent& event) {
       reason && !Stop(*reason, request)) {
     return false;
   }
-  if (std::exchange(pending_disarm_, false) && duty_ == "wake" &&
-      !Accepted(request.Run("voice.wake.disarm",
-                            base::DictValue().Set("lease", lease_)))) {
-    return false;
+  if (std::exchange(pending_disarm_, false) && duty_ == "wake") {
+    wake_armed_ = false;
+    if (!Accepted(request.Run("voice.wake.disarm",
+                              base::DictValue().Set("lease", lease_)))) {
+      return false;
+    }
   }
   if (!PollOrb(request) ||
       (std::exchange(pending_arm_, false) && !ArmWake(request))) {

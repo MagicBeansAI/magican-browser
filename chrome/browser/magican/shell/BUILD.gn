@@ -169,6 +169,10 @@ source_set("shell") {
     "//ui/views/controls/webview",
   ]
 
+  if (is_mac) {
+    deps += [ "//chrome/browser/magican/android_observation" ]
+  }
+
   if (is_linux) {
     # P7-linux L13: the desktop notification and the tray watcher probe.
     deps += [

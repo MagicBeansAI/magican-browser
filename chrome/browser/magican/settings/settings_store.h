@@ -29,8 +29,12 @@ base::FilePath ConfigPathForHome(const base::FilePath& home,
 base::FilePath SettingsSocketForHome(const base::FilePath& home,
                                      std::string_view os);
 
-// Missing file is an empty document, not an error. A file over the cap is
-// kTooLarge. A short read is kIo and the bytes are not returned.
+// A missing file (POSIX ENOENT) is an empty document, not an error. ENOTDIR
+// is kIo: a parent component is not a directory, which is not an absent
+// file. A file over the cap is kTooLarge. A short read is kIo and the bytes
+// are not returned. On POSIX the open never blocks, and anything but a
+// regular file (a FIFO, device or directory) is kIo. Blocking: call off the
+// UI thread.
 base::expected<std::string, DocumentError> ReadConfigFile(
     const base::FilePath& path);
 

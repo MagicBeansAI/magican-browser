@@ -1,0 +1,32 @@
+# Copyright 2026 The Chromium Authors
+# Use of this source code is governed by a BSD-style license that can be
+# found in the LICENSE file.
+
+# Desktop's keep-awake duties (desktop-removal B5): general.prevent_sleep and
+# the orb's voice-session hold, through the device service's WakeLock.
+
+assert(is_mac)
+
+source_set("power") {
+  sources = [
+    "power_holds.cc",
+    "power_holds.h",
+  ]
+  public_deps = [ "//services/device/public/mojom" ]
+  deps = [
+    "//base",
+    "//chrome/browser/magican/settings:core",
+    "//content/public/browser",
+    "//mojo/public/cpp/bindings",
+  ]
+}
+
+source_set("unit_tests") {
+  testonly = true
+  sources = [ "power_holds_unittest.cc" ]
+  deps = [
+    ":power",
+    "//base",
+    "//testing/gtest",
+  ]
+}

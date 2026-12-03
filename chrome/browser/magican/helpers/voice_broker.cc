@@ -17,6 +17,7 @@ namespace {
 struct Registration {
   base::Lock lock;
   BrowserVoiceTransportFactory factory GUARDED_BY(lock);
+  VoicePowerHold power_hold GUARDED_BY(lock);
 };
 
 Registration& GetRegistration() {
@@ -134,6 +135,18 @@ BrowserVoiceTransportFactory GetBrowserVoiceTransportFactory() {
   auto& registration = GetRegistration();
   base::AutoLock lock(registration.lock);
   return registration.factory;
+}
+
+void RegisterVoicePowerHold(VoicePowerHold hold) {
+  auto& registration = GetRegistration();
+  base::AutoLock lock(registration.lock);
+  registration.power_hold = std::move(hold);
+}
+
+VoicePowerHold GetVoicePowerHold() {
+  auto& registration = GetRegistration();
+  base::AutoLock lock(registration.lock);
+  return registration.power_hold;
 }
 
 }  // namespace magican::helpers

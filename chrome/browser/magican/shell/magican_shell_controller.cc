@@ -56,6 +56,11 @@
 #include "ui/gfx/paint_vector_icon.h"
 #include "url/gurl.h"
 
+#if BUILDFLAG(IS_MAC)
+#include "chrome/browser/magican/android_observation/android_observation_ui.h"
+#include "chrome/browser/magican/host/android_observation_route.h"
+#endif
+
 #if BUILDFLAG(IS_LINUX)
 #include "chrome/browser/magican/os/linux/notifications_linux.h"
 #include "chrome/browser/magican/os/linux/tray_linux.h"
@@ -536,6 +541,24 @@ void MagicanShellController::Start(Profile* profile) {
                       : magican::host::AppOpenResult::kShellAbsent;
       },
       weak_factory_.GetWeakPtr(), app_open_generation_));
+#if BUILDFLAG(IS_MAC)
+  // The gateway's /host/ui/android-observation route (desktop-removal B4)
+  // reaches the approval page through this hook, under the same generation.
+  // The route has already checked the caller's origin and the trust mode;
+  // the request only records the mode and opens the page, and nothing is
+  // approved without a user gesture there.
+  magican::host::SetAndroidObservationOpener(base::BindRepeating(
+      [](base::WeakPtr<MagicanShellController> controller, uint64_t generation,
+         std::string_view trust_mode) {
+        return content::GetUIThreadTaskRunner({})->PostTask(
+            FROM_HERE,
+            base::BindOnce(&MagicanShellController::
+                               OpenAndroidObservationApprovalIfCurrent,
+                           std::move(controller), generation,
+                           std::string(trust_mode)));
+      },
+      weak_factory_.GetWeakPtr(), app_open_generation_));
+#endif
 }
 
 void MagicanShellController::OpenAppPathIfCurrent(uint64_t generation,
@@ -547,11 +570,35 @@ void MagicanShellController::OpenAppPathIfCurrent(uint64_t generation,
   OpenAppPath(path);
 }
 
+#if BUILDFLAG(IS_MAC)
+void MagicanShellController::OpenAndroidObservationApprovalIfCurrent(
+    uint64_t generation,
+    const std::string& trust_mode) {
+  DCHECK_CURRENTLY_ON(content::BrowserThread::UI);
+  if (generation != app_open_generation_ || !profile_ ||
+      !magican::android_observation::RequestApproval(trust_mode)) {
+    return;
+  }
+  // One approval tab: a repeated request focuses it rather than stacking
+  // tabs, as Desktop focused its one Settings window.
+  NavigateParams params(
+      profile_.get(),
+      GURL(magican::android_observation::kAndroidObservationUrl),
+      ui::PAGE_TRANSITION_AUTO_TOPLEVEL);
+  params.disposition = WindowOpenDisposition::kSingletonTab;
+  params.window_action = NavigateParams::WindowAction::kShowWindow;
+  ::Navigate(&params);
+}
+#endif  // BUILDFLAG(IS_MAC)
+
 void MagicanShellController::Stop() {
   // The route answers "shell absent" again until the next Start(), and any
   // open still in flight from this registration is dropped (X1 r2 I6).
   ++app_open_generation_;
   magican::host::SetOpenAppPathHandler({});
+#if BUILDFLAG(IS_MAC)
+  magican::host::SetAndroidObservationOpener({});
+#endif
 #if BUILDFLAG(IS_LINUX)
   magican::host::SetPendingApprovalsHandler({});
   // They hold the profile, which goes with this Stop().

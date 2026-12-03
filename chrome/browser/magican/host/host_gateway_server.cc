@@ -49,6 +49,8 @@
 
 #if BUILDFLAG(IS_MAC)
 #include "chrome/browser/magican/helpers/desktop_duties.h"
+#include "chrome/browser/magican/host/android_observation_route.h"
+#include "chrome/browser/magican/host/host_automation_status.h"
 #include "chrome/browser/magican/host/host_group2.h"
 #include "chrome/browser/magican/host/host_group3.h"
 #include "chrome/browser/magican/host/host_group4.h"
@@ -211,11 +213,16 @@ void SendRouteReply(int fd, int wake, const RouteReply& reply) {
                           base::NumberToString(*reply.retry_after_seconds),
                           "\r\n"})
           : std::string();
+  const auto allow_origin =
+      reply.allow_origin
+          ? base::StrCat({"Access-Control-Allow-Origin: ", *reply.allow_origin,
+                          "\r\nVary: Origin\r\n"})
+          : std::string();
   const auto head = base::StrCat(
       {"HTTP/1.1 ", base::NumberToString(reply.status), " ", reply.reason,
-       "\r\nContent-Type: application/json\r\nContent-Length: ",
-       base::NumberToString(reply.body.size()), "\r\n", retry_after,
-       "Connection: close\r\n\r\n"});
+       "\r\nContent-Type: application/json\r\n", allow_origin,
+       "Content-Length: ", base::NumberToString(reply.body.size()), "\r\n",
+       retry_after, "Connection: close\r\n\r\n"});
   const auto deadline = base::TimeTicks::Now() + kIoDeadline;
   if (SendAll(fd, head, wake, deadline)) {
     SendAll(fd, reply.body, wake, deadline);
@@ -468,9 +475,11 @@ void ServeChecked(int fd, int wake, std::string_view request) {
     words = MergePermissionWords(std::move(*desktop),
                                  ReadBrowserPermissionWords(browser_rows),
                                  browser_rows);
-  } else if (head.method == "GET" && (head.path == "/host/runtime/endpoints" ||
-                                      head.path == "/host/status" ||
-                                      head.path == "/host/presence/status")) {
+  } else if ((head.method == "GET" && (head.path == "/host/runtime/endpoints" ||
+                                       head.path == "/host/status" ||
+                                       head.path == "/host/presence/status")) ||
+             (head.method == "POST" &&
+              head.path == "/host/ui/android-observation")) {
     settings = LoadRouteSettings();
   }
 
@@ -487,6 +496,13 @@ void ServeChecked(int fd, int wake, std::string_view request) {
   }
   if (!reply) {
     reply = ReplyForHostGroup4(head.method, head.path, body, wake);
+  }
+  if (!reply) {
+    reply = ReplyForAutomationStatus(head.method, head.path, wake);
+  }
+  if (!reply && settings) {
+    reply =
+        ReplyForAndroidObservation(head.method, head.path, request, *settings);
   }
   if (!reply) {
     SendError(fd, wake, "502 Bad Gateway", "browser handler unavailable");

@@ -1,0 +1,28 @@
+# Copyright 2026 The Chromium Authors
+# Use of this source code is governed by a BSD-style license that can be
+# found in the LICENSE file.
+
+# The browser's trusted Android observation approval (desktop-removal B4).
+# The host gateway's /host/ui/android-observation route requests it through
+# the shell; only a user gesture on this page approves it.
+
+assert(is_mac)
+
+source_set("android_observation") {
+  sources = [
+    "android_observation_approval.cc",
+    "android_observation_approval.h",
+    "android_observation_ui.cc",
+    "android_observation_ui.h",
+  ]
+  public_deps = [
+    "//base",
+    "//content/public/browser",
+  ]
+  deps = [
+    "//chrome/browser/magican/apps_owner",
+    "//chrome/browser/profiles:profile",
+    "//content/public/common",
+    "//url",
+  ]
+}

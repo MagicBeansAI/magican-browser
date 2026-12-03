@@ -84,6 +84,10 @@ class VoiceCheckpoint {
   void OnOrbControl(std::string_view command, const base::DictValue& payload);
   void OrbAction(std::string_view action);
   bool PollOrb(const Request& request);
+  // Holds the Mac awake while the helper listens for the wake phrase or the
+  // browser transport has a live session, as Desktop held its orb assertion
+  // while the orb window was open.
+  void SyncPowerHold();
 
   std::string duty_;
   std::string wake_phrase_;
@@ -116,6 +120,9 @@ class VoiceCheckpoint {
   std::string note_wav_;
   base::TimeTicks note_deadline_;
   bool uploading_note_ = false;
+  // Set by an accepted voice.wake.arm, cleared by each disarm or stop.
+  bool wake_armed_ = false;
+  bool power_held_ = false;
 };
 
 }  // namespace magican::helpers

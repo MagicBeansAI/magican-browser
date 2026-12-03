@@ -36,7 +36,8 @@ enum class DocumentError {
 const char* DocumentErrorText(DocumentError error);
 
 // Side effects Tauri still applies. The browser reports them and does not
-// register shortcuts, gestures, or keep-awake itself.
+// register shortcuts or gestures itself. Its own keep-awake follows the file
+// (power/power_holds.h), whoever writes it.
 struct DocumentResult {
   std::string document;
   bool gesture = false;
@@ -188,6 +189,11 @@ std::optional<AssistPolicy> ReadAssistPolicy(std::string_view on_disk);
 
 // Matches Desktop's default when the setting is absent.
 std::optional<bool> ReadHostGatewayEnabled(std::string_view on_disk);
+
+// general.prevent_sleep. Absent is true, Desktop's default (config.rs:715).
+// nullopt for a document that cannot be loaded or a value that is not a
+// TOML boolean.
+std::optional<bool> ReadPreventSleep(std::string_view on_disk);
 
 enum class FrameStatus {
   kOk,

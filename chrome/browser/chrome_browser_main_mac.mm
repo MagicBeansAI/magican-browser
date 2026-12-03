@@ -33,7 +33,9 @@
 #include "chrome/browser/mac/metrics.h"
 #include "chrome/browser/magican/helpers/desktop_duties.h"
 #include "chrome/browser/magican/helpers/supervisor.h"
+#include "chrome/browser/magican/helpers/voice_broker.h"
 #include "chrome/browser/magican/helpers/voice_transport_mac.h"
+#include "chrome/browser/magican/power/power_holds.h"
 #include "chrome/browser/magican/shell/magican_shell_controller.h"
 #include "chrome/browser/profiles/profile.h"
 #include "chrome/browser/ui/cocoa/main_menu_builder.h"
@@ -188,6 +190,10 @@ void ChromeBrowserMainPartsMac::PostProfileInit(Profile* profile,
 #if !BUILDFLAG(GOOGLE_CHROME_BRANDING)
   if (is_initial_profile && profile->IsRegularProfile()) {
     magican::helpers::RegisterMacBrowserVoiceTransport();
+    // The orb's keep-awake hold while it listens or talks (B5).
+    magican::helpers::RegisterVoicePowerHold(
+        base::BindRepeating(&magican::power::PostSetPowerHold,
+                            magican::power::PowerHold::kVoiceSession));
     magican::helpers::RegisterDesktopShell(
         base::BindRepeating(&magican::shell::OpenAppPath),
         base::BindRepeating([](int count) {

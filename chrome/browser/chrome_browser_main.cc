@@ -277,6 +277,7 @@
 
 #if BUILDFLAG(IS_MAC)
 #include "chrome/browser/magican/host/host_gateway_service.h"
+#include "chrome/browser/magican/power/power_holds.h"
 #include "chrome/browser/magican/runtime/host_relay_service.h"
 #include "chrome/browser/magican/settings/settings_service.h"
 #endif
@@ -1793,6 +1794,9 @@ void ChromeBrowserMainParts::PostBrowserStart() {
   if (!skip_default_sockets) {
     magican::settings::MaybeStartSettingsBridge();
     magican::credential::MaybeStartCredentialBridge();
+    // general.prevent_sleep, applied live (desktop-removal B5). Only the
+    // user's browser holds the Mac awake.
+    magican::power::MaybeStartPreventSleep();
   }
   {
     const base::CommandLine& command_line =
