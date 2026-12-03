@@ -13,6 +13,7 @@
 #include "base/files/file_path.h"
 #include "base/functional/callback.h"
 #include "components/sync/engine/engine_components_factory.h"
+#include "components/sync/engine/net/magican_sync_transport.h"  // Magican
 #include "url/gurl.h"
 
 namespace syncer {
@@ -36,6 +37,14 @@ class EngineComponentsFactoryImpl : public EngineComponentsFactory {
   static std::unique_ptr<EngineComponentsFactoryImpl> CreateForLocalSync(
       const Switches& switches,
       const base::FilePath& local_sync_backend_folder);
+
+  // Magican: factory method for account-less sync against the Magican sync
+  // hub. Behaves like local sync (no credentials, no access token fetcher),
+  // but the connection manager posts through the transport `transport_getter`
+  // builds instead of to the in-process LoopbackServer.
+  static std::unique_ptr<EngineComponentsFactoryImpl> CreateForMagicanSync(
+      const Switches& switches,
+      MagicanSyncTransportGetter transport_getter);
 
   EngineComponentsFactoryImpl(const EngineComponentsFactoryImpl&) = delete;
   EngineComponentsFactoryImpl& operator=(const EngineComponentsFactoryImpl&) =
@@ -69,12 +78,25 @@ class EngineComponentsFactoryImpl : public EngineComponentsFactory {
       const Switches& switches,
       const GURL& service_url,
       HttpPostProviderFactoryGetter http_factory_getter,
-      const std::optional<base::FilePath>& local_sync_backend_folder);
+      const std::optional<base::FilePath>& local_sync_backend_folder,
+      // Magican: set only by CreateForMagicanSync().
+      MagicanSyncTransportGetter magican_transport_getter =
+          MagicanSyncTransportGetter());
+
+  // Magican: true for local sync and for Magican sync, which both run without
+  // a signed-in account or an access token.
+  bool IsAccountless() const;
 
   const Switches switches_;
   const GURL service_url_;
   HttpPostProviderFactoryGetter http_factory_getter_;
   const std::optional<base::FilePath> local_sync_backend_folder_;
+  // Magican: begin
+  // `magican_transport_getter_` is consumed by BuildConnectionManager(), so
+  // the mode is kept separately.
+  MagicanSyncTransportGetter magican_transport_getter_;
+  const bool is_magican_sync_;
+  // Magican: end
 };
 
 }  // namespace syncer

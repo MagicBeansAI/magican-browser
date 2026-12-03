@@ -98,21 +98,11 @@ def main() -> None:
         inst = installer.Installer(config)
 
         inst.prep_staging_common()
-        (staging_dir / "etc/cron.daily").mkdir(parents=True, exist_ok=True)
-        (staging_dir / "etc/cron.daily").chmod(
-            installer.StandardPermissions.EXECUTABLE
-        )
-
         inst.stage_install_common()
 
         logging.info(f"Staging RPM install files in '{staging_dir}'...")
-        cron_file = staging_dir / "etc/cron.daily" / config.info_vars["PACKAGE"]
-        installer.process_template(
-            output_dir / "installer/common/rpmrepo.cron",
-            cron_file,
-            config.get_template_context(),
-        )
-        cron_file.chmod(installer.StandardPermissions.EXECUTABLE)
+        # Magican: no /etc/cron.daily script (the upstream one maintained a
+        # vendor package repository).
 
         # do_package logic
         logging.info(f"Packaging {args.arch}...")

@@ -247,6 +247,14 @@ bool IsNamedKeychainService(std::string_view service) {
          service == kMacosIdentityService || service == kAndroidOwnerService;
 }
 
+std::optional<size_t> StoredSecretLimit(std::string_view service) {
+  if (!IsNamedKeychainService(service)) {
+    return std::nullopt;
+  }
+  return service == kEdgeGatewayService ? kMaxEdgeGatewayEncodedBytes
+                                        : kMaxStoredSecretBytes;
+}
+
 bool IsKeychainAccount(std::string_view account) {
   if (account.size() != 64) {
     return false;

@@ -174,7 +174,8 @@ void ForwardMagicanDesktopUrl(NSURL* url) {
                                              resolvingAgainstBaseURL:NO];
   components.scheme = base::SysUTF8ToNSString(chrome::kMagicanDesktopScheme);
   if (NSURL* desktop_url = components.URL) {
-    magican::os::BrowserUrlHandler().OpenAsync(
+    // Desktop itself only, never another registrant of the scheme.
+    magican::os::BrowserUrlHandler().OpenWithDesktopAsync(
         desktop_url, base::BindOnce([](magican::os::OsResult<void> result) {
           if (!result) {
             LogMagicanDesktopLaunchFailure();

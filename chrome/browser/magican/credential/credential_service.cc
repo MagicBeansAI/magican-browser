@@ -18,18 +18,19 @@
 #include "base/path_service.h"
 #include "build/build_config.h"
 
-#if BUILDFLAG(IS_MAC)
+#if BUILDFLAG(IS_MAC) || BUILDFLAG(IS_LINUX)
 #include "chrome/browser/lifetime/termination_notification.h"
-#include "chrome/browser/magican/credential/credential_mac.h"
+#include "chrome/browser/magican/credential/credential_platform.h"
 #include "chrome/browser/magican/credential/credential_policy.h"
 #include "chrome/browser/magican/credential/credential_server.h"
+#include "chrome/browser/magican/settings/settings_store.h"
 #endif
 
 namespace magican::credential {
 
 namespace {
 
-#if BUILDFLAG(IS_MAC)
+#if BUILDFLAG(IS_MAC) || BUILDFLAG(IS_LINUX)
 struct Service {
   std::unique_ptr<CredentialServer> server;
   base::CallbackListSubscription on_terminating;
@@ -59,7 +60,7 @@ base::FilePath HomeDir() {
 }  // namespace
 
 void MaybeStartCredentialBridge() {
-#if !BUILDFLAG(IS_MAC)
+#if !BUILDFLAG(IS_MAC) && !BUILDFLAG(IS_LINUX)
   return;
 #else
   if (Slot()) {
@@ -70,14 +71,17 @@ void MaybeStartCredentialBridge() {
     LOG(ERROR) << "magican credential: no home directory; not listening";
     return;
   }
-  const base::FilePath socket_path = CredentialSocketForHome(home, "macos");
+  const base::FilePath socket_path =
+      CredentialSocketForHome(home, settings::CurrentOsName());
   if (socket_path.empty() || !socket_path.IsAbsolute()) {
     LOG(ERROR) << "magican credential: the socket path must be absolute";
     return;
   }
+  // The platform's store, transport and permission words (on macOS the
+  // login keychain, NSURLSession and TCC, exactly as before).
   std::unique_ptr<CredentialServer> server = CredentialServer::Start(
-      socket_path, CreateLoginKeychain(), CreateUrlSessionTransport(),
-      CreateMacTccStatus());
+      socket_path, CreateSessionSource(), CreateFetchTransport(),
+      CreatePermissionStatusSource());
   if (!server) {
     return;
   }

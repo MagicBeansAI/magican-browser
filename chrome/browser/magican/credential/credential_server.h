@@ -22,7 +22,11 @@ namespace magican::credential {
 // Magician, Desktop, or the desktop helper. An unsigned browser fails
 // closed. A refused peer is closed with no reply. There is no developer
 // escape. Not the settings socket and not the host-gateway listener.
-// macOS only.
+// macOS and Linux. On Linux (P7-linux L5) the peer must instead be running
+// Magician's root-owned /opt/magician/bin/magician, checked by the shared
+// Linux peer verifier (common/linux_peer_verifier.h); a host that cannot
+// verify peers keeps the socket off, and the typed Apps operations admit no
+// one.
 
 // Signing identifiers admitted on this socket. This is not lane Z's
 // automation list: `agent-browser` is absent.
@@ -33,9 +37,10 @@ std::vector<std::string> AdmittedCredentialPeerIdentifiers();
 std::vector<std::string> AdmittedAppsPeerIdentifiers();
 //
 // The accept loop waits on poll() of the listen socket and a wake pipe.
-// An authorize frame is handed to one worker so a Keychain dialog does
-// not stall fetch or status. shutdown() on a listening socket does not
-// unblock accept() on macOS, so the destructor writes the pipe instead.
+// An authorize frame is handed to one worker so a Keychain or Secret
+// Service dialog does not stall fetch or status. shutdown() on a listening
+// socket does not unblock accept() on macOS, so the destructor closes the
+// wake pipe instead.
 // The accept thread is joined on the pool, not on the UI thread. It
 // stops the authorize worker before it returns.
 class CredentialServer {
