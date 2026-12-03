@@ -147,10 +147,10 @@ base::DictValue ImportPlan::ToValue() const {
     run_value.Set("target_kind", TargetKindName(run.target_kind));
     run_value.Set("target_name", run.target_name);
     run_value.Set("items", ItemsToList(run.items));
-    if (run.source_home_page) {
-      run_value.Set("source_home_page", *run.source_home_page);
+    if (run.home_page_url) {
+      run_value.Set("home_page_url", *run.home_page_url);
     } else {
-      run_value.Set("source_home_page", base::Value());
+      run_value.Set("home_page_url", base::Value());
     }
     runs_value.Append(std::move(run_value));
   }
@@ -181,9 +181,9 @@ base::DictValue ImportPlan::ToValue() const {
   value.Set("runs", std::move(runs_value));
   value.Set("files", std::move(files));
   value.Set("new_profiles", std::move(new_profiles));
-  // An expectation, not a promise: one Safe Storage read per browser for the
-  // whole import, and macOS decides whether it asks (X1 r1, I-4).
-  value.Set("keychain_prompts", passwords ? 1 : 0);
+  // Reads, not prompts: one Safe Storage read per browser for the whole
+  // import, and macOS decides whether it asks (X1 r1, I-4).
+  value.Set("keychain_reads", passwords ? 1 : 0);
   if (passwords && !keychain_item.empty()) {
     value.Set("keychain_item", keychain_item);
   } else {

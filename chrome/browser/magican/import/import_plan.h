@@ -51,9 +51,10 @@ struct PlannedRun {
   // ImportItem bits: the page's choice intersected with what the source
   // profile supplies.
   uint16_t items = 0;
-  // The source's custom home page, shown on the plan screen before it is
-  // imported (only when `items` has HOME_PAGE and the source has one).
-  std::optional<std::string> source_home_page;
+  // The source's custom http(s) home page, shown on the plan screen before
+  // it is imported (only when `items` has HOME_PAGE, the source has one, and
+  // it holds no user name or password).
+  std::optional<std::string> home_page_url;
 };
 
 // The page's current plan (ImportPlan, A.3). One source per plan (A.10).
@@ -88,7 +89,7 @@ inline constexpr size_t kMaxNewProfileNameLength = 100;
 
 // Validates an import_get_plan request (A.4) against browser-side state and
 // builds the plan, without the parts that need file reads
-// (`source_running`, `source_home_page`, `offer_default_browser`).
+// (`source_running`, `home_page_url`, `offer_default_browser`).
 //
 // `source_profiles` are the discovered profiles of the request's source, in
 // order. Every one must be mapped exactly once; at least one mapping must

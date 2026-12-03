@@ -291,9 +291,12 @@ void ImportRun::StartRun(size_t index) {
           *password_consent_, profile, planned.source, key_cache_,
           base::BindRepeating(&ImportRun::OnPasswordSummary,
                               weak_factory_.GetWeakPtr(), index));
-      run.session->set_keychain_check_started_callback(
-          base::BindOnce(&ImportRun::OnKeychainCheckStarted,
-                         weak_factory_.GetWeakPtr(), index));
+      run.session->set_keychain_check_callbacks(
+          base::BindOnce(&ImportRun::OnKeychainCheck,
+                         weak_factory_.GetWeakPtr(), index, /*started=*/true),
+          base::BindOnce(&ImportRun::OnKeychainCheck,
+                         weak_factory_.GetWeakPtr(), index,
+                         /*started=*/false));
     } else {
       // "Skip passwords": no session, no keychain, the login databases are
       // not even copied.
@@ -425,10 +428,16 @@ void ImportRun::ImportEnded() {
 
 // Passwords -------------------------------------------------------------------
 
-void ImportRun::OnKeychainCheckStarted(size_t run) {
+void ImportRun::OnKeychainCheck(size_t run, bool started) {
   std::optional<size_t> row = RowIndexFor(run, user_data_importer::PASSWORDS);
-  if (row && !rows_[*row].IsTerminal()) {
-    SetRow(*row, RowState::kWaitingForMacos, std::nullopt);
+  if (!row || rows_[*row].IsTerminal()) {
+    return;
+  }
+  // checking_keychain while the key is read, then back to active while the
+  // rows are decrypted and imported (A.5).
+  if (started || rows_[*row].state == RowState::kCheckingKeychain) {
+    SetRow(*row, started ? RowState::kCheckingKeychain : RowState::kActive,
+           std::nullopt);
     SendProgress(*row);
   }
 }
@@ -664,9 +673,8 @@ void ImportRun::SetRow(size_t row,
                        std::optional<ItemError> error) {
   rows_[row].state = state;
   rows_[row].error = error;
-  if (state != RowState::kDone) {
-    rows_[row].counts.reset();
-  }
+  // Counts belong to the password outcome (ApplyPasswordSummary()).
+  rows_[row].counts.reset();
   if (state != RowState::kSkipped && state != RowState::kFailed) {
     rows_[row].offer_csv = false;
   }

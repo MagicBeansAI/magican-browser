@@ -52,7 +52,7 @@ using user_data_importer::SourceProfile;
 constexpr char kInvokeMessage[] = "magicanInvoke";
 constexpr char kChromiumSourcePrefix[] = "chromium:";
 
-// A home page is shown, never followed; keep the display bounded.
+// A home page is shown, never followed; longer ones are not sent.
 constexpr size_t kMaxHomePageDisplayLength = 2048;
 
 enum class Method {
@@ -111,16 +111,14 @@ ImportPageHandler::Discovery Discover() {
   return discovery;
 }
 
-std::string HomePageForDisplay(const GURL& url) {
-  GURL::Replacements replacements;
-  replacements.ClearUsername();
-  replacements.ClearPassword();
-  std::string spec = url.ReplaceComponents(replacements).spec();
-  // GURL specs are ASCII: cutting can't split a character.
-  if (spec.size() > kMaxHomePageDisplayLength) {
-    spec.resize(kMaxHomePageDisplayLength);
+// The plan shows the home page as text. A URL with a user name or password
+// is not sent at all (A.4), and the display is bounded.
+std::optional<std::string> HomePageForDisplay(const GURL& url) {
+  if (url.has_username() || url.has_password() ||
+      url.spec().size() > kMaxHomePageDisplayLength) {
+    return std::nullopt;
   }
-  return spec;
+  return url.spec();
 }
 
 // Worker thread: what the plan needs from disk and the system, right now
@@ -138,7 +136,7 @@ ImportPlan ReadPlanFacts(ImportPlan plan) {
     }
     if (std::optional<GURL> home_page =
             importer::ReadChromiumProfileHomePage(run.source.source_path)) {
-      run.source_home_page = HomePageForDisplay(*home_page);
+      run.home_page_url = HomePageForDisplay(*home_page);
     }
   }
   plan.offer_default_browser =
@@ -641,8 +639,10 @@ void ImportPageHandler::OnConflictsResolved(
     Reject(callback_id, ErrorCode::kInternal);
     return;
   }
-  ResolveJavascriptCallback(callback_id,
-                            base::DictValue().Set("row", std::move(*row)));
+  // `deletable` is for the passwords CSV run (slice 15); never here.
+  ResolveJavascriptCallback(
+      callback_id,
+      base::DictValue().Set("row", std::move(*row)).Set("deletable", false));
 }
 
 // import_set_default_browser --------------------------------------------------

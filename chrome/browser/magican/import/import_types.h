@@ -41,9 +41,9 @@ enum class ErrorCode {
 enum class RowState {
   kPending,
   kActive,
-  // The password row's keychain check is running. macOS may show its prompt
-  // (it decides), or the key may already be known for this run.
-  kWaitingForMacos,
+  // The password row's Safe Storage key is being read. macOS decides whether
+  // that shows a prompt, and the run may already hold the key.
+  kCheckingKeychain,
   kNeedsChoice,
   kDone,
   kSkipped,
@@ -104,28 +104,39 @@ base::Value TimeToValue(base::Time time);
 
 ItemError ItemErrorFromImporter(importer::ImportItemError error);
 
-// Counts on a finished password row. Only what the core reports:
-// PasswordImporter does not tell new passwords from identical ones already
-// saved, so `imported` covers both.
-struct PasswordCounts {
-  // Written, or identical to a saved password (PasswordImporter's
-  // number_imported).
-  size_t imported = 0;
+// ItemCounts (A.3, A.5): only what the core reports; every other count is
+// null. Today only password rows carry counts: the import process reports
+// start, end and failure per item, not per-item written or deduplicated
+// counts.
+struct ItemCounts {
+  ItemCounts();
+  ItemCounts(const ItemCounts&);
+  ItemCounts& operator=(const ItemCounts&);
+  ~ItemCounts();
+
+  // Rows the source sent.
+  std::optional<size_t> read;
+  // Written. For passwords this is PasswordImporter's number_imported, which
+  // also counts passwords identical to one already saved
+  // (`imported_includes_existing`).
+  std::optional<size_t> imported;
+  std::optional<size_t> already_there;
   // Deliberately not imported: "never save" rows, sites the target profile
   // never saves, non-website logins, older duplicates of the same login in
   // the source.
-  size_t skipped = 0;
+  std::optional<size_t> skipped;
   // Could not be imported: undecryptable rows (a stray row from another
   // key) and rows PasswordImporter rejected.
-  size_t failed = 0;
+  std::optional<size_t> failed;
+  bool imported_includes_existing = false;
 };
 
 struct ProgressRow {
   std::string run_id;
   user_data_importer::ImportItem item = user_data_importer::NONE;
   RowState state = RowState::kPending;
-  // Password rows that ended `done` only.
-  std::optional<PasswordCounts> counts;
+  // Password rows once terminal or waiting for a choice; null otherwise.
+  std::optional<ItemCounts> counts;
   std::optional<ItemError> error;
   bool offer_csv = false;
 
@@ -133,9 +144,9 @@ struct ProgressRow {
   base::DictValue ToValue() const;
 };
 
-// Updates a password row from a session summary (A.5 mapping). kCancelled
-// becomes `cancelled`; the caller turns it into `failed` / `internal` when
-// the cancel was not the user's.
+// Updates a password row from a session summary (A.5 mapping), with its
+// counts. kCancelled becomes `cancelled`; the caller turns it into
+// `failed` / `internal` when the cancel was not the user's.
 void ApplyPasswordSummary(const ChromiumPasswordImportSession::Summary& summary,
                           ProgressRow& row);
 

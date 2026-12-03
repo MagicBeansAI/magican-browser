@@ -101,7 +101,7 @@ TEST_F(MagicanImportPlanTest, MapsEachProfileAndIntersectsItems) {
   EXPECT_EQ(plan->NewProfileNames(), std::vector<std::string>{"Chrome Work"});
 
   base::DictValue value = plan->ToValue();
-  EXPECT_EQ(value.FindInt("keychain_prompts"), 1);
+  EXPECT_EQ(value.FindInt("keychain_reads"), 1);
   EXPECT_EQ(value.FindBool("passwords_sync_enabled"), false);
   const base::ListValue* files = value.FindList("files");
   ASSERT_TRUE(files);
@@ -119,7 +119,7 @@ TEST_F(MagicanImportPlanTest, ExistingCurrentIdIsCurrent) {
   ASSERT_TRUE(plan.has_value());
   ASSERT_EQ(plan->runs.size(), 1u);
   EXPECT_EQ(plan->runs[0].target_kind, TargetKind::kCurrent);
-  EXPECT_EQ(plan->ToValue().FindInt("keychain_prompts"), 0);
+  EXPECT_EQ(plan->ToValue().FindInt("keychain_reads"), 0);
 }
 
 TEST_F(MagicanImportPlanTest, RejectsBadMappings) {

@@ -33,8 +33,8 @@ constexpr ImportItem kSupportedItems[] = {
 };
 
 // JSON numbers carry counts; base::Value has no unsigned 64-bit integer.
-base::Value CountToValue(size_t count) {
-  return base::Value(static_cast<double>(count));
+base::Value CountToValue(const std::optional<size_t>& count) {
+  return count ? base::Value(static_cast<double>(*count)) : base::Value();
 }
 
 }  // namespace
@@ -69,8 +69,8 @@ std::string_view RowStateName(RowState state) {
       return "pending";
     case RowState::kActive:
       return "active";
-    case RowState::kWaitingForMacos:
-      return "waiting_for_macos";
+    case RowState::kCheckingKeychain:
+      return "checking_keychain";
     case RowState::kNeedsChoice:
       return "needs_choice";
     case RowState::kDone:
@@ -207,6 +207,11 @@ ItemError ItemErrorFromImporter(importer::ImportItemError error) {
   return ItemError::kSourceUnreadable;
 }
 
+ItemCounts::ItemCounts() = default;
+ItemCounts::ItemCounts(const ItemCounts&) = default;
+ItemCounts& ItemCounts::operator=(const ItemCounts&) = default;
+ItemCounts::~ItemCounts() = default;
+
 bool ProgressRow::IsTerminal() const {
   return state == RowState::kDone || state == RowState::kSkipped ||
          state == RowState::kFailed || state == RowState::kCancelled;
@@ -218,10 +223,15 @@ base::DictValue ProgressRow::ToValue() const {
   value.Set("item", ItemName(item));
   value.Set("state", RowStateName(state));
   if (counts) {
-    value.Set("counts", base::DictValue()
-                            .Set("imported", CountToValue(counts->imported))
-                            .Set("skipped", CountToValue(counts->skipped))
-                            .Set("failed", CountToValue(counts->failed)));
+    value.Set("counts",
+              base::DictValue()
+                  .Set("read", CountToValue(counts->read))
+                  .Set("imported", CountToValue(counts->imported))
+                  .Set("already_there", CountToValue(counts->already_there))
+                  .Set("skipped", CountToValue(counts->skipped))
+                  .Set("failed", CountToValue(counts->failed))
+                  .Set("imported_includes_existing",
+                       counts->imported_includes_existing));
   } else {
     value.Set("counts", base::Value());
   }
@@ -239,16 +249,21 @@ void ApplyPasswordSummary(const ChromiumPasswordImportSession::Summary& summary,
   row.counts.reset();
   row.error.reset();
   row.offer_csv = summary.offer_csv_fallback;
+  // Every outcome but a cancel reports what the source sent (A.5).
+  if (summary.outcome != Outcome::kCancelled) {
+    row.counts.emplace();
+    row.counts->read = summary.rows_read;
+  }
   switch (summary.outcome) {
     case Outcome::kImported:
     case Outcome::kNothingToImport:
       row.state = RowState::kDone;
-      row.counts = PasswordCounts{
-          .imported = summary.imported,
-          .skipped = summary.blocklisted_skipped + summary.blocked_in_target +
-                     summary.unsupported_skipped + summary.duplicates_in_source,
-          .failed = summary.undecryptable + summary.invalid_rows,
-      };
+      row.counts->imported = summary.imported;
+      row.counts->imported_includes_existing = true;
+      row.counts->skipped =
+          summary.blocklisted_skipped + summary.blocked_in_target +
+          summary.unsupported_skipped + summary.duplicates_in_source;
+      row.counts->failed = summary.undecryptable + summary.invalid_rows;
       return;
     case Outcome::kConflicts:
       row.state = RowState::kNeedsChoice;

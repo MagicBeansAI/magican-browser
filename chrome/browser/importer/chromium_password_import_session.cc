@@ -398,6 +398,13 @@ void ChromiumPasswordImportSession::OnDecrypted(DecryptResult result) {
   if (finished_ || result.cancelled) {
     return;
   }
+  if (keychain_check_finished_callback_) {
+    std::move(keychain_check_finished_callback_).Run();
+    // The owner may have cancelled from inside the callback.
+    if (finished_) {
+      return;
+    }
+  }
   if (result.key_error) {
     summary_.offer_csv_fallback = true;
     Finish(OutcomeForKeyStatus(*result.key_error));

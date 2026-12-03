@@ -179,7 +179,7 @@ class ImportRun : public importer::ImporterProgressObserver,
   void OnTargetProfile(size_t index, Profile* profile);
   void StartNextRun();
   void StartRun(size_t index);
-  void OnKeychainCheckStarted(size_t run);
+  void OnKeychainCheck(size_t run, bool started);
   void OnPasswordSummary(size_t run,
                          const ChromiumPasswordImportSession::Summary& summary);
   void DestroySessionSoon(size_t run);

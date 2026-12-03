@@ -418,22 +418,25 @@ TEST_F(ChromiumPasswordImportSessionTest, CancelStopsBeforeKeychain) {
   EXPECT_FALSE(summaries_.IsReady());
 }
 
-TEST_F(ChromiumPasswordImportSessionTest, KeychainCheckIsAnnouncedFirst) {
+TEST_F(ChromiumPasswordImportSessionTest, KeychainCheckIsAnnouncedAroundRead) {
   CreateSession(KeyFromKeychainPassword());
-  int announced_with_reads = -1;
-  session_->set_keychain_check_started_callback(base::BindLambdaForTesting(
-      [&] { announced_with_reads = key_reads_.load(); }));
+  int reads_at_start = -1;
+  int reads_at_finish = -1;
+  session_->set_keychain_check_callbacks(
+      base::BindLambdaForTesting([&] { reads_at_start = key_reads_.load(); }),
+      base::BindLambdaForTesting([&] { reads_at_finish = key_reads_.load(); }));
   session_->OnEncryptedLogins({Login("https://a.example/", u"alice", "pw")});
   EXPECT_EQ(Outcome::kImported, summaries_.Take().outcome);
-  // Announced on the UI sequence before the worker read the key.
-  EXPECT_EQ(0, announced_with_reads);
-  EXPECT_EQ(1, key_reads_);
+  // Both on the UI sequence: before the worker read the key, and after.
+  EXPECT_EQ(0, reads_at_start);
+  EXPECT_EQ(1, reads_at_finish);
 }
 
 TEST_F(ChromiumPasswordImportSessionTest, NoKeychainCheckWithoutARead) {
   CreateSession(KeyFromKeychainPassword());
   bool announced = false;
-  session_->set_keychain_check_started_callback(
+  session_->set_keychain_check_callbacks(
+      base::BindLambdaForTesting([&] { announced = true; }),
       base::BindLambdaForTesting([&] { announced = true; }));
   ImportedEncryptedLogin blocked = Login("https://never.example/", u"", "");
   blocked.blocked_by_user = true;

@@ -45,6 +45,7 @@ TEST(MagicanImportTypesTest, RejectionIsACodeOnly) {
 TEST(MagicanImportTypesTest, ImportedRowCarriesOnlyCoreCounts) {
   Summary summary;
   summary.outcome = Outcome::kImported;
+  summary.rows_read = 12;
   summary.imported = 5;
   summary.blocklisted_skipped = 1;
   summary.blocked_in_target = 1;
@@ -56,16 +57,22 @@ TEST(MagicanImportTypesTest, ImportedRowCarriesOnlyCoreCounts) {
   ApplyPasswordSummary(summary, row);
   EXPECT_EQ(row.state, RowState::kDone);
   ASSERT_TRUE(row.counts);
+  EXPECT_EQ(row.counts->read, 12u);
   EXPECT_EQ(row.counts->imported, 5u);
   EXPECT_EQ(row.counts->skipped, 4u);
   EXPECT_EQ(row.counts->failed, 3u);
+  EXPECT_FALSE(row.counts->already_there);
+  EXPECT_TRUE(row.counts->imported_includes_existing);
   EXPECT_FALSE(row.error);
 
   base::DictValue value = row.ToValue();
   const base::DictValue* counts = value.FindDict("counts");
   ASSERT_TRUE(counts);
-  EXPECT_FALSE(counts->contains("already_there"));
+  // Not reported by the core: null, never a guessed zero.
+  ASSERT_TRUE(counts->Find("already_there"));
+  EXPECT_TRUE(counts->Find("already_there")->is_none());
   EXPECT_EQ(counts->FindDouble("imported"), 5.0);
+  EXPECT_EQ(counts->FindBool("imported_includes_existing"), true);
 }
 
 TEST(MagicanImportTypesTest, KeychainOutcomesSkipAndOfferCsv) {
@@ -88,7 +95,10 @@ TEST(MagicanImportTypesTest, KeychainOutcomesSkipAndOfferCsv) {
     EXPECT_EQ(row.state, RowState::kSkipped);
     EXPECT_EQ(row.error, test_case.error);
     EXPECT_TRUE(row.offer_csv);
-    EXPECT_FALSE(row.counts);
+    // What the source sent, nothing else.
+    ASSERT_TRUE(row.counts);
+    EXPECT_EQ(row.counts->read, 0u);
+    EXPECT_FALSE(row.counts->imported);
   }
 }
 
@@ -115,6 +125,7 @@ TEST(MagicanImportTypesTest, OtherPasswordOutcomes) {
   ApplyPasswordSummary(summary, row);
   EXPECT_EQ(row.state, RowState::kCancelled);
   EXPECT_FALSE(row.offer_csv);
+  EXPECT_FALSE(row.counts);
   EXPECT_TRUE(row.IsTerminal());
 }
 
