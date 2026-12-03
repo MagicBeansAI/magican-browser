@@ -47,6 +47,13 @@ update_defaults_list() {
 
 update_defaults_list "@@PACKAGE.desktop"
 
+# Magican (P7-linux L15): x-scheme-handler/magican is in the desktop file's
+# MimeType, so update-desktop-database (above) puts it in the system
+# mimeinfo.cache and update_defaults_list adds it to defaults.list where that
+# legacy file exists. A per-user "xdg-mime default" would only affect root here.
+# The user's own default can be set later from setup with
+# shell_integration::SetAsDefaultClientForScheme("magican").
+
 # This function uses sed to insert the contents of one file into another file,
 # after the first line matching a given regular expression. If there is no
 # matching line, then the file is unchanged.
