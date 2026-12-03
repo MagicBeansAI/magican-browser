@@ -43,7 +43,6 @@
 #include "chrome/browser/profiles/profile_attributes_storage.h"
 #include "chrome/browser/profiles/profile_manager.h"
 #include "chrome/browser/sync/device_info_sync_service_factory.h"
-#include "chrome/common/pref_names.h"
 #include "components/prefs/pref_service.h"
 #include "components/sync/base/pref_names.h"
 #include "components/sync_device_info/device_info.h"
@@ -79,13 +78,8 @@ constexpr char kAlreadyMapped[] =
     "Another browser profile is already using that sync profile.";
 
 bool ProfileCreationAllowed() {
-  // The same pref as profiles::IsProfileCreationAllowed(). That function is
-  // compiled into //chrome/browser/profiles:misc, which already depends on
-  // the browser library, so this target reads the pref itself.
-  const PrefService* local_state =
-      g_browser_process ? g_browser_process->local_state() : nullptr;
-  return local_state &&
-         local_state->GetBoolean(prefs::kBrowserAddPersonEnabled);
+  return CanCreateSyncBrowserProfile(
+      g_browser_process ? g_browser_process->local_state() : nullptr);
 }
 
 bool MappingStillFree(Profile& self, const std::string& id) {
@@ -761,6 +755,11 @@ void NewAfterScan(scoped_refptr<SyncIdHold> hold,
   if (std::optional<std::string> conflict = Conflict(scan, id)) {
     requester->RemoveUserData(kCreatingProfileKey);
     std::move(reply).Run(Fail(*conflict));
+    return;
+  }
+  if (!ProfileCreationAllowed()) {
+    requester->RemoveUserData(kCreatingProfileKey);
+    std::move(reply).Run(Fail("New browser profiles are turned off."));
     return;
   }
   auto pending = base::MakeRefCounted<PendingHub>();

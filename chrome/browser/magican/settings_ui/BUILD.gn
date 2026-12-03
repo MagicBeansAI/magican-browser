@@ -85,7 +85,7 @@ source_set("settings_ui") {
     "//components/sync/base",
     "//components/sync_device_info",
     "//chrome/common:magican_ui_origin",
-    "//chrome/common:chrome_features",
+    "//chrome/common:constants",
     "//net",
     "//services/network/public/mojom",
     "//ui/base",
@@ -102,6 +102,8 @@ source_set("unit_tests") {
   sources = [ "sync_settings_state_unittest.cc" ]
   deps = [
     ":settings_ui",
+    "//chrome/common:constants",
+    "//components/prefs:test_support",
     "//content/test:test_support",
     "//testing/gtest",
   ]

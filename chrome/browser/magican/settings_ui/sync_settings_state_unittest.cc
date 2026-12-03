@@ -4,11 +4,28 @@
 
 #include "chrome/browser/magican/settings_ui/sync_settings_state.h"
 
+#include "chrome/common/pref_names.h"
+#include "components/prefs/testing_pref_service.h"
 #include "content/public/test/browser_task_environment.h"
 #include "testing/gtest/include/gtest/gtest.h"
 
 namespace magican::settings_ui {
 namespace {
+
+TEST(SyncSettingsStateTest, CreationReadsPolicyAgainAfterProfileScan) {
+  TestingPrefServiceSimple local_state;
+  local_state.registry()->RegisterBooleanPref(prefs::kBrowserAddPersonEnabled,
+                                              true);
+  local_state.registry()->RegisterBooleanPref(prefs::kForceBrowserSignin,
+                                              false);
+  EXPECT_TRUE(CanCreateSyncBrowserProfile(&local_state));
+
+  local_state.SetBoolean(prefs::kBrowserAddPersonEnabled, false);
+  EXPECT_FALSE(CanCreateSyncBrowserProfile(&local_state));
+  local_state.SetBoolean(prefs::kBrowserAddPersonEnabled, true);
+  local_state.SetBoolean(prefs::kForceBrowserSignin, true);
+  EXPECT_FALSE(CanCreateSyncBrowserProfile(&local_state));
+}
 
 TEST(SyncSettingsStateTest, ReservationLastsUntilTheFinalOperationReference) {
   content::BrowserTaskEnvironment task_environment;

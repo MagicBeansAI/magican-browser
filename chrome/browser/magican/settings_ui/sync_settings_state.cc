@@ -7,9 +7,19 @@
 #include <utility>
 
 #include "base/no_destructor.h"
+#include "chrome/common/pref_names.h"
+#include "components/prefs/pref_service.h"
 #include "content/public/browser/browser_thread.h"
 
 namespace magican::settings_ui {
+
+bool CanCreateSyncBrowserProfile(const PrefService* local_state) {
+  // Read on each checkpoint. Enterprise policy can change across an async
+  // scan or a hub request. A profile created here has no Google sign-in.
+  return local_state &&
+         local_state->GetBoolean(prefs::kBrowserAddPersonEnabled) &&
+         !local_state->GetBoolean(prefs::kForceBrowserSignin);
+}
 
 // static
 scoped_refptr<SyncIdHold> SyncIdHold::TryAcquire(const std::string& id) {

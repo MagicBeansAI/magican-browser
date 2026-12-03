@@ -11,7 +11,11 @@
 #include "base/memory/ref_counted.h"
 #include "base/memory/scoped_refptr.h"
 
+class PrefService;
+
 namespace magican::settings_ui {
+
+bool CanCreateSyncBrowserProfile(const PrefService* local_state);
 
 // Allow one in-flight join per hub ID on the UI thread. The last operation
 // reference releases the ID, including when its callback is cancelled.
