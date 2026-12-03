@@ -4,6 +4,7 @@
 
 #include "chrome/browser/magican/sync/magican_sync_transport.h"
 
+#include <cstdint>
 #include <optional>
 #include <utility>
 
