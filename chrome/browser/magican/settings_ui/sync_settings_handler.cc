@@ -6,6 +6,7 @@
 
 #include <memory>
 #include <optional>
+#include <set>
 #include <string>
 #include <utility>
 #include <vector>
@@ -71,6 +72,68 @@ constexpr char kUnreachable[] = "Couldn't reach the Magician.";
 constexpr char kUnreadable[] =
     "Another profile's sync settings could not be read, so this Mac will not "
     "join that sync profile.";
+constexpr char kJoinInProgress[] =
+    "Another browser profile is already joining that sync profile.";
+constexpr char kAlreadyMapped[] =
+    "Another browser profile is already using that sync profile.";
+
+// One in-flight join for a hub id on this browser. The scan and the hub
+// callback both run on the UI thread, so a set is enough. The last ref
+// releases the id, including when the callback fails.
+class SyncIdHold : public base::RefCounted<SyncIdHold> {
+ public:
+  static scoped_refptr<SyncIdHold> TryAcquire(const std::string& id) {
+    DCHECK_CURRENTLY_ON(content::BrowserThread::UI);
+    if (!Reserved().insert(id).second) {
+      return nullptr;
+    }
+    return base::MakeRefCounted<SyncIdHold>(id);
+  }
+
+  explicit SyncIdHold(std::string id) : id_(std::move(id)) {}
+  SyncIdHold(const SyncIdHold&) = delete;
+  SyncIdHold& operator=(const SyncIdHold&) = delete;
+
+ private:
+  friend class base::RefCounted<SyncIdHold>;
+
+  ~SyncIdHold() {
+    DCHECK_CURRENTLY_ON(content::BrowserThread::UI);
+    Reserved().erase(id_);
+  }
+
+  static std::set<std::string>& Reserved() {
+    DCHECK_CURRENTLY_ON(content::BrowserThread::UI);
+    static std::set<std::string> ids;
+    return ids;
+  }
+
+  const std::string id_;
+};
+
+bool MappingStillFree(Profile& self, const std::string& id) {
+  if (!g_browser_process || !g_browser_process->profile_manager()) {
+    return false;
+  }
+  for (Profile* other :
+       g_browser_process->profile_manager()->GetLoadedProfiles()) {
+    if (!other || !other->IsRegularProfile() || other->IsOffTheRecord() ||
+        other->GetPath() == self.GetPath()) {
+      continue;
+    }
+    if (std::optional<magican::sync::SyncSettings> settings =
+            magican::sync::ReadSyncSettings(*other->GetPrefs());
+        settings && settings->sync_profile_id == id) {
+      return false;
+    }
+  }
+  if (std::optional<magican::sync::SyncSettings> own =
+          magican::sync::ReadSyncSettings(*self.GetPrefs());
+      own && own->sync_profile_id != id) {
+    return false;
+  }
+  return true;
+}
 
 struct Occupant {
   std::string name;
@@ -553,6 +616,10 @@ void WriteMapped(base::WeakPtr<Profile> profile,
     std::move(reply).Run(Fail(kUnreachable));
     return;
   }
+  if (!MappingStillFree(*profile, id)) {
+    std::move(reply).Run(Fail(kAlreadyMapped));
+    return;
+  }
   magican::sync::SyncSettings settings;
   settings.sync_profile_id = std::move(id);
   settings.route = route;
@@ -562,7 +629,8 @@ void WriteMapped(base::WeakPtr<Profile> profile,
           .Set("message", "Relaunch Magican to start sync for this profile."));
 }
 
-void UseAfterScan(base::WeakPtr<Profile> profile,
+void UseAfterScan(scoped_refptr<SyncIdHold> hold,
+                  base::WeakPtr<Profile> profile,
                   magican::sync::SyncRoute route,
                   std::string id,
                   SettingsReply reply,
@@ -587,14 +655,17 @@ void UseAfterScan(base::WeakPtr<Profile> profile,
   pending->request = magican::sync::StartHubRequest(
       RoutesFor(route), "POST", JoinPath(id), std::string(), kHubTimeout,
       base::BindOnce(
-          [](scoped_refptr<PendingHub> pending, base::WeakPtr<Profile> profile,
-             magican::sync::SyncRoute route, std::string id, SettingsReply reply,
+          [](scoped_refptr<PendingHub> pending, scoped_refptr<SyncIdHold> hold,
+             base::WeakPtr<Profile> profile, magican::sync::SyncRoute route,
+             std::string id, SettingsReply reply,
              magican::sync::HubResponse response) {
             pending->request.reset();
+            DCHECK(hold);
             WriteMapped(std::move(profile), route, std::move(id),
                         std::move(reply), std::move(response));
           },
-          pending, std::move(profile), route, id, std::move(reply)));
+          pending, std::move(hold), std::move(profile), route, id,
+          std::move(reply)));
 }
 
 void UseProfile(Profile& profile, base::DictValue args, SettingsReply reply) {
@@ -609,9 +680,14 @@ void UseProfile(Profile& profile, base::DictValue args, SettingsReply reply) {
     std::move(reply).Run(Fail(route.error()));
     return;
   }
+  scoped_refptr<SyncIdHold> hold = SyncIdHold::TryAcquire(*id);
+  if (!hold) {
+    std::move(reply).Run(Fail(kJoinInProgress));
+    return;
+  }
   ScanOthers(profile.GetWeakPtr(),
-             base::BindOnce(&UseAfterScan, profile.GetWeakPtr(), *route, *id,
-                            std::move(reply)));
+             base::BindOnce(&UseAfterScan, std::move(hold), profile.GetWeakPtr(),
+                            *route, *id, std::move(reply)));
 }
 
 void CreateBrowserProfile(base::WeakPtr<Profile> requester,
@@ -619,7 +695,9 @@ void CreateBrowserProfile(base::WeakPtr<Profile> requester,
                           std::string id,
                           std::u16string name,
                           SettingsReply reply,
+                          scoped_refptr<SyncIdHold> hold,
                           Profile* created) {
+  DCHECK(hold);
   if (!created) {
     // Join already happened. Clear the flag so the user can try again.
     if (requester) {
@@ -630,6 +708,13 @@ void CreateBrowserProfile(base::WeakPtr<Profile> requester,
   }
   // Prefs set here do not affect this run: the sync service was already
   // built. The user relaunches.
+  if (!MappingStillFree(*created, id)) {
+    if (requester) {
+      requester->RemoveUserData(kCreatingProfileKey);
+    }
+    std::move(reply).Run(Fail(kAlreadyMapped));
+    return;
+  }
   magican::sync::SyncSettings settings;
   settings.sync_profile_id = std::move(id);
   settings.route = route;
@@ -650,6 +735,7 @@ void NewAfterJoin(base::WeakPtr<Profile> requester,
                   std::string id,
                   std::u16string name,
                   SettingsReply reply,
+                  scoped_refptr<SyncIdHold> hold,
                   magican::sync::HubResponse response) {
   if (!requester) {
     std::move(reply).Run(Fail("Sync is unavailable."));
@@ -668,13 +754,19 @@ void NewAfterJoin(base::WeakPtr<Profile> requester,
     std::move(reply).Run(Fail(kUnreachable));
     return;
   }
+  if (!MappingStillFree(*requester, id)) {
+    requester->RemoveUserData(kCreatingProfileKey);
+    std::move(reply).Run(Fail(kAlreadyMapped));
+    return;
+  }
   ProfileManager::CreateMultiProfileAsync(
       name, /*icon_index=*/0, /*is_hidden=*/false,
       base::BindOnce(&CreateBrowserProfile, std::move(requester), route,
-                     std::move(id), name, std::move(reply)));
+                     std::move(id), name, std::move(reply), std::move(hold)));
 }
 
-void NewAfterScan(base::WeakPtr<Profile> requester,
+void NewAfterScan(scoped_refptr<SyncIdHold> hold,
+                  base::WeakPtr<Profile> requester,
                   magican::sync::SyncRoute route,
                   std::string id,
                   std::u16string name,
@@ -693,15 +785,17 @@ void NewAfterScan(base::WeakPtr<Profile> requester,
   pending->request = magican::sync::StartHubRequest(
       RoutesFor(route), "POST", JoinPath(id), std::string(), kHubTimeout,
       base::BindOnce(
-          [](scoped_refptr<PendingHub> pending, base::WeakPtr<Profile> requester,
-             magican::sync::SyncRoute route, std::string id, std::u16string name,
-             SettingsReply reply, magican::sync::HubResponse response) {
+          [](scoped_refptr<PendingHub> pending, scoped_refptr<SyncIdHold> hold,
+             base::WeakPtr<Profile> requester, magican::sync::SyncRoute route,
+             std::string id, std::u16string name, SettingsReply reply,
+             magican::sync::HubResponse response) {
             pending->request.reset();
             NewAfterJoin(std::move(requester), route, std::move(id),
-                         std::move(name), std::move(reply), std::move(response));
+                         std::move(name), std::move(reply), std::move(hold),
+                         std::move(response));
           },
-          pending, std::move(requester), route, id, std::move(name),
-          std::move(reply)));
+          pending, std::move(hold), std::move(requester), route, id,
+          std::move(name), std::move(reply)));
 }
 
 void NewBrowserProfile(Profile& profile,
@@ -736,10 +830,16 @@ void NewBrowserProfile(Profile& profile,
     std::move(reply).Run(Fail(route.error()));
     return;
   }
+  scoped_refptr<SyncIdHold> hold = SyncIdHold::TryAcquire(*id);
+  if (!hold) {
+    std::move(reply).Run(Fail(kJoinInProgress));
+    return;
+  }
   profile.SetUserData(kCreatingProfileKey, std::make_unique<CreatingFlag>());
   ScanOthers(profile.GetWeakPtr(),
-             base::BindOnce(&NewAfterScan, profile.GetWeakPtr(), *route, *id,
-                            base::UTF8ToUTF16(*normalized), std::move(reply)));
+             base::BindOnce(&NewAfterScan, std::move(hold), profile.GetWeakPtr(),
+                            *route, *id, base::UTF8ToUTF16(*normalized),
+                            std::move(reply)));
 }
 
 void TurnOffAfterLeave(base::WeakPtr<Profile> profile,
