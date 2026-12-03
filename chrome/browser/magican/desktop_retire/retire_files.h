@@ -59,14 +59,28 @@ bool AtomicReplaceFile(const base::FilePath& path,
                        std::string_view contents,
                        int mode);
 
-// Moves `file` into `backup_dir` (created 0700) as a unique name, renaming
-// when it can and copying then unlinking otherwise. The backup's path, or
-// nullopt when nothing was moved.
-std::optional<base::FilePath> MoveToBackup(const base::FilePath& file,
-                                           const base::FilePath& backup_dir);
-// The same, but `file` stays where it is.
-std::optional<base::FilePath> CopyToBackup(const base::FilePath& file,
-                                           const base::FilePath& backup_dir);
+// A unique, not yet existing path for `file` under `backup_dir` (created
+// 0700), chosen before anything moves so it can be recorded first (write
+// ahead, Fable r1 #4). nullopt when the folder cannot be made.
+std::optional<base::FilePath> BackupPathFor(const base::FilePath& file,
+                                            const base::FilePath& backup_dir);
+// Moves `file` to `destination`, renaming when it can and copying then
+// unlinking otherwise.
+bool MoveFileTo(const base::FilePath& file, const base::FilePath& destination);
+// Copies `file` to `destination`; `file` stays.
+bool CopyFileTo(const base::FilePath& file, const base::FilePath& destination);
+
+// The real path of `bundle` when the browser may move it to the Trash: the
+// bundle itself is a real folder (not a symlink), and its resolved path is
+// inside /Applications or <home>/Applications, each of which must itself be
+// a real folder, not a symlink to elsewhere, and passes IsRemovableLocation.
+// nullopt otherwise (Fable r1 #6).
+std::optional<base::FilePath> ResolvedRemovableBundle(
+    const base::FilePath& bundle,
+    const base::FilePath& home);
+
+// The path lies on a read-only volume (a mounted disk image).
+bool OnReadOnlyVolume(const base::FilePath& path);
 
 // Copies `moved.backup` back to `moved.original` with mode 0644, replacing
 // whatever is there only when `overwrite`. False when the backup is gone or

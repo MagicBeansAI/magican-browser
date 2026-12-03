@@ -832,8 +832,8 @@ are declared in tools/grit/grit_args.gni.
         <message name="IDS_MAGICAN_RETIRE_DESKTOP_NOT_NOW" desc="Button that changes nothing; the dialog is shown again later. Magican: the native dialog, shown once on the first run of the Magican browser, that offers to replace the old Magican desktop app (a separate, older app with the same name). Magican is a product name and is not translated.">
           Not Now
         </message>
-        <message name="IDS_MAGICAN_RETIRE_DESKTOP_LEFT_IN_PLACE" desc="One line of the body, listing copies of the old app outside Applications that are not moved. PATHS is a comma-separated list of file paths. Magican: the native dialog, shown once on the first run of the Magican browser, that offers to replace the old Magican desktop app (a separate, older app with the same name). Magican is a product name and is not translated.">
-          Other copies of the old app stay where they are: <ph name="PATHS">$1<ex>/Users/me/Downloads/Magican.app</ex></ph>.
+        <message name="IDS_MAGICAN_RETIRE_DESKTOP_LEFT_IN_PLACE" desc="One line of the body, listing copies of the old app that are not moved (outside Applications, for example on another drive). PATHS is a comma-separated list of file paths. Magican: the native dialog, shown once on the first run of the Magican browser, that offers to replace the old Magican desktop app (a separate, older app with the same name). Magican is a product name and is not translated.">
+          These copies of the old Magican app stay where they are: <ph name="PATHS">$1<ex>/Users/me/Downloads/Magican.app</ex></ph>.
         </message>
         <message name="IDS_CONTENT_CONTEXT_ACCESSIBILITY_LABELS_DIALOG_TITLE" desc="The title of a dialog that asks whether to integrate the accessibility image labeling service of Google to Chrome.">
           Get image descriptions from Google?

@@ -5,9 +5,12 @@
 #include "chrome/browser/magican/os/url_handler_mac.h"
 
 #import <AppKit/AppKit.h>
+#import <Security/Security.h>
 
 #include <utility>
 
+#include "base/apple/bridging.h"
+#include "base/apple/scoped_cftyperef.h"
 #include "base/functional/callback.h"
 #include "base/memory/ref_counted.h"
 #include "base/no_destructor.h"
@@ -46,11 +49,60 @@ void MacUrlHandler::OpenAsync(NSURL* url, OpenReply reply) {
       }];
 }
 
+bool IsSignedDesktopBundle(NSURL* bundle) {
+  if (!bundle) {
+    return false;
+  }
+  static const base::NoDestructor<
+      base::apple::ScopedCFTypeRef<SecRequirementRef>>
+      requirement([] {
+        base::apple::ScopedCFTypeRef<SecRequirementRef> result;
+        if (SecRequirementCreateWithString(
+                CFSTR("anchor apple generic and "
+                      "certificate leaf[subject.OU] = \"5DA85B4AXM\" and "
+                      "identifier \"ai.magicbeans.magican.desktop\""),
+                kSecCSDefaultFlags, result.InitializeInto()) != errSecSuccess) {
+          result.reset();
+        }
+        return result;
+      }());
+  if (!*requirement) {
+    return false;
+  }
+  base::apple::ScopedCFTypeRef<SecStaticCodeRef> code;
+  return SecStaticCodeCreateWithPath(base::apple::NSToCFPtrCast(bundle),
+                                     kSecCSDefaultFlags,
+                                     code.InitializeInto()) == errSecSuccess &&
+         // The signature and its requirement, not a scan of every resource:
+         // this runs on the UI thread for the link forward, and Desktop
+         // bundles a large speech model.
+         SecStaticCodeCheckValidity(code.get(),
+                                    kSecCSCheckAllArchitectures |
+                                        kSecCSDoNotValidateResources |
+                                        kSecCSNoNetworkAccess,
+                                    requirement->get()) == errSecSuccess;
+}
+
+NSURL* SignedDesktopApplicationURL() {
+  for (NSURL* candidate in
+       [NSWorkspace.sharedWorkspace URLsForApplicationsWithBundleIdentifier:
+                                        @"ai.magicbeans.magican.desktop"]) {
+    NSString* path = candidate.path;
+    if (!path || [path containsString:@"/.Trash/"] ||
+        [path containsString:@"/.Trashes/"] ||
+        [path containsString:@"/AppTranslocation/"]) {
+      continue;
+    }
+    if (IsSignedDesktopBundle(candidate)) {
+      return candidate;
+    }
+  }
+  return nil;
+}
+
 void MacUrlHandler::OpenWithDesktopAsync(NSURL* url, OpenReply reply) {
   NSWorkspace* workspace = NSWorkspace.sharedWorkspace;
-  NSURL* desktop = [workspace URLsForApplicationsWithBundleIdentifier:
-                                  @"ai.magicbeans.magican.desktop"]
-                       .firstObject;
+  NSURL* desktop = SignedDesktopApplicationURL();
   if (!url || !desktop) {
     std::move(reply).Run(
         base::unexpected(OsFailure{OsError::kUnavailable, {}}));

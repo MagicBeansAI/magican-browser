@@ -110,15 +110,24 @@ std::optional<base::FilePath> SupervisorQuitMarker(
 std::optional<std::string> WithoutDesktopSupervision(
     std::string_view backend_plist);
 
-// A Desktop bundle the browser may move to the Trash: under /Applications
-// or <home>/Applications, not translocated, not in a Trash, not on /Volumes.
+// By text only: under /Applications or <home>/Applications, not
+// translocated, not in a Trash. Necessary, never sufficient: the file layer
+// also requires the resolved real path to be inside a real (not symlinked)
+// Applications folder (ResolvedRemovableBundle, Fable r1 #6).
 bool IsRemovableLocation(const base::FilePath& bundle,
                          const base::FilePath& home);
 
-// A location that is not an installed copy at all (a mounted disk image or
-// a Trash): ignored by detection.
+// A location that is not an installed copy at all: a Trash or a Gatekeeper
+// translocation. A read-only disk image is ignored by the file layer
+// (statfs). Any other /Volumes copy counts as installed (Fable r1 #5).
 bool IsIgnoredLocation(const base::FilePath& bundle,
                        const base::FilePath& home);
+
+// A path as the consent dialog may show it: control characters, Unicode
+// line and paragraph separators and bidirectional controls removed, and at
+// most kMaxDialogPathChars characters, the middle elided (Fable r1 #7).
+inline constexpr size_t kMaxDialogPathChars = 120;
+std::string DialogPath(const base::FilePath& path);
 
 // ---------------------------------------------------------------------------
 // The record (<support>/retirement/desktop-retire.json). Names and paths
@@ -130,9 +139,13 @@ enum class RetireState {
   // "Not Now": asked again after kAskAgainAfter.
   kDeclined,
   kDone,
-  // --magican-restore-desktop ran: never asked again until the record is
-  // deleted.
+  // --magican-restore-desktop restored everything. Nothing of retirement
+  // runs again, not even a silent marker write, until the record is
+  // deleted (Fable r1 #3).
   kRolledBack,
+  // A rollback that left something to restore: suppressed like kRolledBack,
+  // and the next --magican-restore-desktop resumes it (Fable r1 #2).
+  kRollbackPartial,
 };
 
 enum class OwnerMarker {
@@ -177,6 +190,7 @@ struct TrashedBundle {
   friend bool operator==(const TrashedBundle&, const TrashedBundle&) = default;
 
   base::FilePath from;
+  // Empty while the move is only intended (written ahead, Fable r1 #4).
   base::FilePath to;
 };
 
@@ -210,7 +224,13 @@ struct RetireRecord {
   std::vector<MarkerPrior> markers;
   // The browser registered itself as a login item (SMAppService).
   bool registered_login_item = false;
+  // Desktop's login item was on when it was moved: the browser registers
+  // itself, also when a crash interrupted that and a later run resumes.
+  bool login_item_enabled = false;
 };
+
+// kRolledBack or kRollbackPartial: retirement does nothing at all.
+bool FlowSuppressed(const std::optional<RetireRecord>& record);
 
 std::string SerializeRecord(const RetireRecord& record);
 // nullopt for anything that is not a version 1 record.
@@ -260,6 +280,10 @@ struct Footprint {
   std::optional<std::string> backend_plist;
   // The bundle the backend supervises carries kDesktopBundleId now.
   bool supervised_bundle_is_desktop = false;
+  // A bundle or a running app with Desktop's ID that fails Desktop's code
+  // signature (a dev build, or a planted copy): never shown, quit or moved,
+  // but it blocks the silent marker handover.
+  bool unverified_present = false;
   std::vector<MarkerState> markers;
   std::optional<RetireRecord> record;
 };
@@ -297,6 +321,9 @@ struct RetirePlan {
   std::vector<base::FilePath> bundles_to_trash;
   // Found but not removable, and not yet reported.
   std::vector<base::FilePath> bundles_left_in_place;
+  // Any verified Desktop bundle was found, removable or not: the dialog
+  // never says the old app "was replaced" then (Fable r1 #5).
+  bool desktop_bundle_found = false;
   std::vector<OwnerMarker> markers_to_write;
 
   bool Has(Step step) const;
@@ -349,9 +376,9 @@ struct ConsentContent {
   ~ConsentContent();
 
   std::vector<ConsentLine> lines;
-  // At most kMaxListedCopies paths; `more_left_in_place` when there were
-  // more.
-  std::vector<base::FilePath> left_in_place;
+  // At most kMaxListedCopies paths, each DialogPath()-safe;
+  // `more_left_in_place` when there were more.
+  std::vector<std::string> left_in_place;
   bool more_left_in_place = false;
 };
 
@@ -360,13 +387,17 @@ inline constexpr size_t kMaxListedCopies = 3;
 ConsentContent ConsentContentFor(const RetirePlan& plan, bool desktop_running);
 
 // What rollback does with `record`, in order.
+// The markers go back first, so no Desktop can start under `browser`
+// markers; the agent plists are restored as files only (launchd loads them
+// at the next login), and the backend, whose supervisor may launch Desktop
+// after its boot grace, is reloaded last (Fable r1 #1).
 enum class RollbackStep {
+  kRestoreMarkers,
   kPutBackBundles,
   kRestoreLoginItem,
   kRestoreLegacyAgent,
-  kRestoreBackendPlist,
-  kRestoreMarkers,
   kUnregisterLoginItem,
+  kRestoreBackendPlist,
   kRestartBrowser,
 };
 std::vector<RollbackStep> PlanRollback(const RetireRecord& record);

@@ -7,8 +7,10 @@
 #include <string>
 #include <vector>
 
+#include "base/containers/contains.h"
 #include "base/files/file_path.h"
 #include "base/strings/strcat.h"
+#include "base/strings/utf_string_conversions.h"
 #include "base/time/time.h"
 #include "testing/gtest/include/gtest/gtest.h"
 
@@ -215,10 +217,31 @@ TEST(DesktopRetireLocationTest, RemovableOnlyInApplications) {
   EXPECT_FALSE(
       IsRemovableLocation(base::FilePath("/Applications/../tmp/M.app"), kHome));
   EXPECT_FALSE(IsRemovableLocation(base::FilePath("/Applications"), kHome));
-  EXPECT_TRUE(
+  // A copy on another drive is installed, not ignored (Fable r1 #5); a
+  // read-only disk image is ignored by the file layer (statfs).
+  EXPECT_FALSE(
       IsIgnoredLocation(base::FilePath("/Volumes/Magican/Magican.app"), kHome));
+  EXPECT_TRUE(IsIgnoredLocation(kHome.Append(".Trash/Magican.app"), kHome));
+  EXPECT_TRUE(IsIgnoredLocation(
+      base::FilePath("/private/var/folders/x/AppTranslocation/y/d/Magican.app"),
+      kHome));
   EXPECT_FALSE(
       IsIgnoredLocation(base::FilePath("/Applications/Magican.app"), kHome));
+}
+
+TEST(DesktopRetireLocationTest, DialogPathsCannotForgeLines) {
+  EXPECT_EQ(DialogPath(base::FilePath("/Volumes/Data/Magican.app")),
+            "/Volumes/Data/Magican.app");
+  EXPECT_EQ(DialogPath(base::FilePath("/x/Mag\nican\r\t.app")),
+            "/x/Magican.app");
+  // U+2028 line separator, U+202E right-to-left override, U+0085.
+  EXPECT_EQ(DialogPath(base::FilePath("/x/a\u2028b\u202Ec\u0085d.app")),
+            "/x/abcd.app");
+  const std::string shown =
+      DialogPath(base::FilePath("/" + std::string(300, 'a') + "/M.app"));
+  EXPECT_EQ(base::UTF8ToUTF16(shown).size(), kMaxDialogPathChars);
+  EXPECT_NE(shown.find("\u2026"), std::string::npos);
+  EXPECT_TRUE(shown.ends_with("/M.app"));
 }
 
 TEST(DesktopRetireRecordTest, RoundTrips) {
@@ -240,6 +263,9 @@ TEST(DesktopRetireRecordTest, RoundTrips) {
                             base::FilePath("/d/app-owners/active-owner"),
                             "desktop\n"});
   record.registered_login_item = true;
+  record.login_item_enabled = true;
+  record.trashed.push_back(
+      {base::FilePath("/Applications/Intended.app"), base::FilePath()});
 
   const std::optional<RetireRecord> parsed =
       ParseRecord(SerializeRecord(record));
@@ -253,6 +279,10 @@ TEST(DesktopRetireRecordTest, RoundTrips) {
   EXPECT_EQ(parsed->backend_plist, record.backend_plist);
   EXPECT_EQ(parsed->markers, record.markers);
   EXPECT_TRUE(parsed->registered_login_item);
+  EXPECT_TRUE(parsed->login_item_enabled);
+  record.state = RetireState::kRollbackPartial;
+  EXPECT_EQ(ParseRecord(SerializeRecord(record))->state,
+            RetireState::kRollbackPartial);
 }
 
 TEST(DesktopRetireRecordTest, RefusesOtherShapes) {
@@ -376,7 +406,9 @@ TEST(DesktopRetirePlanTest, CopiesOutsideApplicationsAreReportedOnce) {
   EXPECT_EQ(plan.bundles_left_in_place, std::vector<base::FilePath>{build});
   ConsentContent content = ConsentContentFor(plan, false);
   EXPECT_EQ(content.lines.back(), ConsentLine::kLeftInPlace);
-  EXPECT_EQ(content.left_in_place, std::vector<base::FilePath>{build});
+  EXPECT_EQ(content.left_in_place, std::vector<std::string>{build.value()});
+  EXPECT_FALSE(base::Contains(content.lines, ConsentLine::kLeftovers))
+      << "a copy that stays is never called replaced";
   EXPECT_FALSE(content.more_left_in_place);
   for (int i = 0; i < 4; ++i) {
     plan.bundles_left_in_place.push_back(build);
@@ -424,14 +456,42 @@ TEST(DesktopRetirePlanTest, RollbackUndoesWhatWasRecorded) {
   record.markers.push_back(
       {OwnerMarker::kRuntimeLifecycle, base::FilePath("/m"), std::nullopt});
   record.registered_login_item = true;
+  // Markers first, the backend last (Fable r1 #1).
   EXPECT_EQ(
       PlanRollback(record),
       (std::vector<RollbackStep>{
-          RollbackStep::kPutBackBundles, RollbackStep::kRestoreLoginItem,
-          RollbackStep::kRestoreBackendPlist, RollbackStep::kRestoreMarkers,
-          RollbackStep::kUnregisterLoginItem, RollbackStep::kRestartBrowser}));
+          RollbackStep::kRestoreMarkers, RollbackStep::kPutBackBundles,
+          RollbackStep::kRestoreLoginItem, RollbackStep::kUnregisterLoginItem,
+          RollbackStep::kRestoreBackendPlist, RollbackStep::kRestartBrowser}));
+  record.state = RetireState::kRollbackPartial;
+  EXPECT_FALSE(PlanRollback(record).empty()) << "a partial rollback resumes";
   record.state = RetireState::kRolledBack;
   EXPECT_TRUE(PlanRollback(record).empty());
+}
+
+TEST(DesktopRetirePlanTest, ARollbackSuppressesEverything) {
+  Footprint footprint;
+  footprint.markers = AllMarkers(std::nullopt);
+  footprint.backend_plist = Backend(kSupervising);
+  for (RetireState state :
+       {RetireState::kRolledBack, RetireState::kRollbackPartial}) {
+    RetireRecord record;
+    record.state = state;
+    footprint.record = record;
+    EXPECT_TRUE(FlowSuppressed(footprint.record));
+    EXPECT_TRUE(PlanRetirement(footprint).empty());
+    EXPECT_FALSE(RelaunchGuardNeeded(footprint));
+    EXPECT_EQ(ShouldAsk(footprint.record, base::Time::Now()),
+              PromptDecision::kNever);
+  }
+}
+
+TEST(DesktopRetirePlanTest, AnUnverifiedCopyBlocksTheSilentHandover) {
+  Footprint footprint;
+  footprint.markers = AllMarkers(std::nullopt);
+  footprint.unverified_present = true;
+  EXPECT_FALSE(DesktopPresent(footprint)) << "never shown in the dialog";
+  EXPECT_TRUE(PlanRetirement(footprint).empty());
 }
 
 }  // namespace

@@ -10,6 +10,7 @@
 #include <utility>
 
 #include "base/containers/contains.h"
+#include "base/files/file_util.h"
 #include "base/files/scoped_file.h"
 #include "base/strings/strcat.h"
 #include "base/strings/string_number_conversions.h"
@@ -30,7 +31,9 @@ constexpr char kDesktopBundleName[] = "Magican.app";
 
 // How long a booted-out backend may take to leave launchd before it is
 // bootstrapped again.
-constexpr int kBootoutPolls = 50;
+// 15 s: the supervisor gives each child up to 10 s to stop
+// (magic-supervisor main.rs) before the job leaves launchd (Fable r1 note).
+constexpr int kBootoutPolls = 150;
 constexpr base::TimeDelta kBootoutPoll = base::Milliseconds(100);
 
 bool NamesBrowser(const std::optional<std::string>& contents) {
@@ -49,27 +52,54 @@ bool IsDesktopIdentifier(const std::optional<std::string>& identifier) {
   return identifier == kDesktopBundleId;
 }
 
-// Unloads the agent at `plist`, while its contents still satisfy `matches`,
-// and moves the file under backup/. True when nothing is left to do.
+constexpr char kRecordFailure[] =
+    "Magican couldn't save its record of the change, so nothing more was "
+    "changed. Check that there is free disk space, then open Magican again.";
+
+bool PathPresent(const base::FilePath& path) {
+  return !path.empty() && base::PathExists(path);
+}
+
+// Unloads the agent at `plist` (while its contents still satisfy
+// `matches`) and moves it under backup/, writing the move ahead in the
+// record first. False with a failure when something could not be done; on
+// a record failure `*record_failed` is set and nothing has changed.
 template <typename Matches>
 bool UnloadAndBackUp(const base::FilePath& plist,
                      Matches matches,
                      const RetirePaths& paths,
                      RetireOs& os,
-                     std::optional<MovedPlist>* moved) {
+                     RetireRecord& record,
+                     std::optional<MovedPlist> RetireRecord::* field,
+                     bool* record_failed) {
   const std::optional<std::string> contents =
       ReadSmallRegularFile(plist, kPlistLimit);
   if (!contents || !matches(*contents)) {
     return true;
   }
-  // Fails harmlessly when the agent is not loaded.
-  os.Launchctl().Run({"bootout", runtime::GuiDomain(os.Uid()), plist.value()});
-  std::optional<base::FilePath> backup =
-      MoveToBackup(plist, BackupDirectory(paths.support));
+  const std::optional<base::FilePath> backup =
+      BackupPathFor(plist, BackupDirectory(paths.support));
   if (!backup) {
     return false;
   }
-  *moved = MovedPlist{plist, std::move(*backup)};
+  // Write ahead: a crash after the move still finds the plist (Fable r1 #4).
+  const std::optional<MovedPlist> previous = record.*field;
+  record.*field = MovedPlist{plist, *backup};
+  if (field == &RetireRecord::login_item) {
+    record.login_item_enabled = !PlistDisabled(*contents);
+  }
+  if (!WriteRecord(paths.support, record)) {
+    record.*field = previous;
+    *record_failed = true;
+    return false;
+  }
+  // Fails harmlessly when the agent is not loaded.
+  os.Launchctl().Run({"bootout", runtime::GuiDomain(os.Uid()), plist.value()});
+  if (!MoveFileTo(plist, *backup)) {
+    record.*field = previous;
+    WriteRecord(paths.support, record);
+    return false;
+  }
   return true;
 }
 
@@ -164,7 +194,17 @@ Footprint CollectFootprint(const BundleProbe& probe,
     return footprint;
   }
   footprint.record = ReadRecord(paths.support);
-  footprint.running = probe.running || os.DesktopRunning();
+
+  // Running: a signed Desktop is Desktop; anything else with its ID (or an
+  // unbundled build) only blocks the silent handover (Fable r1 #7).
+  for (const base::FilePath& bundle : probe.running_bundles) {
+    if (os.IsSignedDesktop(bundle)) {
+      footprint.running = true;
+    }
+  }
+  if (!footprint.running && (probe.running || os.DesktopRunning())) {
+    footprint.unverified_present = true;
+  }
 
   std::vector<base::FilePath> candidates;
   for (const base::FilePath& path : probe.registered) {
@@ -201,14 +241,22 @@ Footprint CollectFootprint(const BundleProbe& probe,
   }
 
   for (const base::FilePath& candidate : candidates) {
+    // Not installed copies: a Trash, a translocation, a read-only disk
+    // image. Any other location, /Volumes included, counts (Fable r1 #5).
     if (!candidate.IsAbsolute() || candidate == paths.own_bundle ||
         (!paths.own_bundle.empty() && paths.own_bundle.IsParent(candidate)) ||
         IsIgnoredLocation(candidate, paths.home) ||
-        !IsDesktopIdentifier(os.BundleIdentifier(candidate))) {
+        !IsDesktopIdentifier(os.BundleIdentifier(candidate)) ||
+        OnReadOnlyVolume(candidate)) {
+      continue;
+    }
+    if (!os.IsSignedDesktop(candidate)) {
+      footprint.unverified_present = true;
       continue;
     }
     footprint.bundles.push_back(
-        {candidate, IsRemovableLocation(candidate, paths.home)});
+        {candidate,
+         ResolvedRemovableBundle(candidate, paths.home).has_value()});
   }
 
   for (OwnerMarker marker : kAllOwnerMarkers) {
@@ -243,14 +291,27 @@ RunResult RunRetirement(const RetirePlan& plan,
                         RetireOs& os,
                         base::Time now) {
   RunResult result;
-  if (plan.empty() || paths.home.empty()) {
+  if (plan.empty() || paths.home.empty() || FlowSuppressed(footprint.record)) {
     return result;
   }
   RetireRecord record = footprint.record.value_or(RetireRecord());
-  const auto save = [&paths, &record] { WriteRecord(paths.support, record); };
+  // Every change below is written ahead; a record that cannot be saved
+  // stops the run before the next change (Fable r1 #4).
+  const auto abort_run = [&result] {
+    result.aborted = true;
+    result.failures.push_back(kRecordFailure);
+    return result;
+  };
+  const auto save = [&paths, &record] {
+    return WriteRecord(paths.support, record);
+  };
 
   if (plan.needs_consent) {
     record.asked_at = now;
+    record.state = RetireState::kPending;
+    if (!save()) {
+      return abort_run();
+    }
     // Live, whatever the plan saw: Desktop may have started since.
     const bool running = os.DesktopRunning();
     if (plan.Has(Step::kWriteQuitMarker) || running) {
@@ -263,19 +324,21 @@ RunResult RunRetirement(const RetirePlan& plan,
       result.failures.push_back(
           "The old Magican app didn't quit, so nothing was changed. Quit it "
           "from its menu-bar icon, then open Magican again.");
-      record.state = RetireState::kPending;
-      save();
       return result;
     }
   }
 
+  bool record_failed = false;
   if (plan.Has(Step::kUnloadLoginItem) &&
       !UnloadAndBackUp(
           paths.login_item_plist,
           [](std::string_view contents) {
             return IsDesktopLoginItem(contents);
           },
-          paths, os, &record.login_item)) {
+          paths, os, record, &RetireRecord::login_item, &record_failed)) {
+    if (record_failed) {
+      return abort_run();
+    }
     result.failures.push_back(
         base::StrCat({"Couldn't remove the old app's login item at ",
                       paths.login_item_plist.value(), "."}));
@@ -283,48 +346,74 @@ RunResult RunRetirement(const RetirePlan& plan,
   if (plan.Has(Step::kRemoveLegacyAgent) &&
       !UnloadAndBackUp(
           paths.legacy_agent_plist, [](std::string_view) { return true; },
-          paths, os, &record.legacy_agent)) {
+          paths, os, record, &RetireRecord::legacy_agent, &record_failed)) {
+    if (record_failed) {
+      return abort_run();
+    }
     result.failures.push_back(
         base::StrCat({"Couldn't remove the old app's launch agent at ",
                       paths.legacy_agent_plist.value(), "."}));
   }
-  save();
 
   if (plan.Has(Step::kStopSupervisingDesktop)) {
     const std::optional<std::string> contents =
         ReadSmallRegularFile(paths.backend_plist, kPlistLimit);
     const std::optional<std::string> rewritten =
         contents ? WithoutDesktopSupervision(*contents) : std::nullopt;
-    if (rewritten) {
-      std::optional<base::FilePath> backup =
-          CopyToBackup(paths.backend_plist, BackupDirectory(paths.support));
-      if (!backup ||
+    const std::optional<base::FilePath> backup =
+        rewritten
+            ? BackupPathFor(paths.backend_plist, BackupDirectory(paths.support))
+            : std::nullopt;
+    if (rewritten && !backup) {
+      result.failures.push_back(
+          "Couldn't update Magican's background service, so it may still "
+          "reopen the old app.");
+    } else if (rewritten) {
+      const std::optional<MovedPlist> previous = record.backend_plist;
+      record.backend_plist = MovedPlist{paths.backend_plist, *backup};
+      if (!save()) {
+        return abort_run();
+      }
+      if (!CopyFileTo(paths.backend_plist, *backup) ||
           !AtomicReplaceFile(paths.backend_plist, *rewritten, 0644)) {
+        record.backend_plist = previous;
+        save();
         result.failures.push_back(
             "Couldn't update Magican's background service, so it may still "
             "reopen the old app.");
       } else {
-        record.backend_plist = MovedPlist{paths.backend_plist, *backup};
-        save();
         ReloadBackend(paths, os, result);
       }
     }
   }
 
   for (const base::FilePath& bundle : plan.bundles_to_trash) {
-    // Replaced (a DMG drag) or removed since the plan: not Desktop any more.
-    if (!IsDesktopIdentifier(os.BundleIdentifier(bundle))) {
+    // Re-checked now: still Desktop, still signed, and its real path still
+    // inside a real Applications folder (Fable r1 #6, #7).
+    const std::optional<base::FilePath> real =
+        ResolvedRemovableBundle(bundle, paths.home);
+    if (!real || !IsDesktopIdentifier(os.BundleIdentifier(*real)) ||
+        !os.IsSignedDesktop(*real)) {
       continue;
     }
-    if (std::optional<base::FilePath> trashed = os.MoveToTrash(bundle)) {
-      record.trashed.push_back({bundle, std::move(*trashed)});
+    // Write ahead: `to` stays empty until the move is done.
+    record.trashed.push_back({*real, base::FilePath()});
+    if (!save()) {
+      record.trashed.pop_back();
+      return abort_run();
+    }
+    if (std::optional<base::FilePath> trashed = os.MoveToTrash(*real)) {
+      record.trashed.back().to = std::move(*trashed);
     } else {
+      record.trashed.pop_back();
       result.failures.push_back(
-          base::StrCat({"Couldn't move ", bundle.value(),
+          base::StrCat({"Couldn't move ", DialogPath(*real),
                         " to the Trash. Drag it there from Applications."}));
       AddUnique(record.left_in_place, bundle);
     }
-    save();
+    if (!save()) {
+      return abort_run();
+    }
   }
   for (const base::FilePath& bundle : plan.bundles_left_in_place) {
     AddUnique(record.left_in_place, bundle);
@@ -342,7 +431,9 @@ RunResult RunRetirement(const RetirePlan& plan,
     }
     // The prior state is on disk before the marker changes.
     SetPrior(record, MarkerPrior{marker, path, std::move(contents)});
-    save();
+    if (!save()) {
+      return abort_run();
+    }
     if (!WriteOwnerMarker(marker, kBrowserMarkerContents, paths.support,
                           paths.runtime_root, paths.app_data)) {
       if (plan.needs_consent) {
@@ -367,13 +458,10 @@ RunResult RunRetirement(const RetirePlan& plan,
   }
 
   result.restart_browser = plan.Has(Step::kRestartBrowser) && ownership_moved;
-  // A silent run (no Desktop left) after a rollback keeps that state, so a
-  // reinstalled Desktop is still never asked about.
-  if (plan.needs_consent || !footprint.record ||
-      record.state != RetireState::kRolledBack) {
-    record.state = RetireState::kDone;
+  record.state = RetireState::kDone;
+  if (!save()) {
+    return abort_run();
   }
-  save();
   return result;
 }
 
@@ -388,75 +476,154 @@ bool RecordDeclined(const std::optional<RetireRecord>& record,
 
 RunResult RunRollback(const RetirePaths& paths, RetireOs& os) {
   RunResult result;
-  std::optional<RetireRecord> record = ReadRecord(paths.support);
-  if (!record) {
+  std::optional<RetireRecord> loaded = ReadRecord(paths.support);
+  if (!loaded) {
+    // Reported, not silently ignored (Fable r1 #2).
+    result.failures.push_back(
+        "There is no record of replacing the old Magican on this Mac, so "
+        "there is nothing to restore.");
     return result;
   }
-  const uid_t uid = os.Uid();
-  for (RollbackStep step : PlanRollback(*record)) {
+  RetireRecord& record = *loaded;
+  if (record.state == RetireState::kRolledBack) {
+    return result;
+  }
+  // Each restored item leaves the record, and the record is saved after
+  // every step, so a later run resumes whatever is left (Fable r1 #2).
+  const auto save = [&paths, &record] {
+    return WriteRecord(paths.support, record);
+  };
+  record.state = RetireState::kRollbackPartial;
+  if (!save()) {
+    result.aborted = true;
+    result.failures.push_back(kRecordFailure);
+    return result;
+  }
+  bool markers_restored = false;
+  for (RollbackStep step : PlanRollback(record)) {
     switch (step) {
-      case RollbackStep::kPutBackBundles:
-        for (const TrashedBundle& bundle : record->trashed) {
-          if (!os.PutBack(bundle)) {
-            result.failures.push_back(base::StrCat(
-                {"Couldn't put ", bundle.from.value(),
-                 " back from the Trash. Use Put Back in the Trash."}));
-          }
-        }
-        break;
-      case RollbackStep::kRestoreLoginItem:
-      case RollbackStep::kRestoreLegacyAgent: {
-        const MovedPlist& moved = step == RollbackStep::kRestoreLoginItem
-                                      ? *record->login_item
-                                      : *record->legacy_agent;
-        if (RestoreFromBackup(moved, /*overwrite=*/false)) {
-          os.Launchctl().Run(runtime::BootstrapArgs(uid, moved.original));
-        } else {
-          result.failures.push_back(
-              base::StrCat({"Couldn't restore ", moved.original.value(), "."}));
-        }
-        break;
-      }
-      case RollbackStep::kRestoreBackendPlist: {
-        const std::optional<std::string> original =
-            ReadSmallRegularFile(record->backend_plist->backup, kPlistLimit);
-        const std::optional<base::FilePath> watched =
-            original ? SupervisedDesktopBundle(*original) : std::nullopt;
-        // Never point the supervisor back at a path that is now the
-        // browser (desktop_app.rs would refuse it anyway).
-        if (!watched || !IsDesktopIdentifier(os.BundleIdentifier(*watched))) {
-          result.failures.push_back(
-              "Magican's background service was left as it is: the app it "
-              "watched is no longer the old Magican.");
-          break;
-        }
-        if (!RestoreFromBackup(*record->backend_plist, /*overwrite=*/true)) {
-          result.failures.push_back(
-              "Couldn't restore Magican's background service settings.");
-          break;
-        }
-        ReloadBackend(paths, os, result);
-        break;
-      }
-      case RollbackStep::kRestoreMarkers:
-        for (const MarkerPrior& prior : record->markers) {
-          if (!RestoreOwnerMarker(prior)) {
+      case RollbackStep::kRestoreMarkers: {
+        std::vector<MarkerPrior> left;
+        for (const MarkerPrior& prior : record.markers) {
+          if (RestoreOwnerMarker(prior)) {
+            markers_restored = true;
+          } else {
+            left.push_back(prior);
             result.failures.push_back(
                 base::StrCat({"Couldn't restore ", prior.path.value(), "."}));
           }
         }
+        record.markers = std::move(left);
         break;
+      }
+      case RollbackStep::kPutBackBundles: {
+        std::vector<TrashedBundle> left;
+        for (const TrashedBundle& bundle : record.trashed) {
+          // A move written ahead but never made: the bundle is where it was.
+          if (bundle.to.empty() ? PathPresent(bundle.from)
+                                : os.PutBack(bundle)) {
+            continue;
+          }
+          left.push_back(bundle);
+          result.failures.push_back(base::StrCat(
+              {"Couldn't put ", DialogPath(bundle.from),
+               " back from the Trash. Use Put Back in the Trash."}));
+        }
+        record.trashed = std::move(left);
+        break;
+      }
+      case RollbackStep::kRestoreLoginItem:
+      case RollbackStep::kRestoreLegacyAgent: {
+        std::optional<MovedPlist>& moved =
+            step == RollbackStep::kRestoreLoginItem ? record.login_item
+                                                    : record.legacy_agent;
+        // Files only: launchd loads them at the next login, so Desktop never
+        // starts here while this browser still holds :3017 (Fable r1 #1).
+        // A move written ahead but never made left the original in place.
+        const bool restored =
+            (!PathPresent(moved->backup) && PathPresent(moved->original)) ||
+            RestoreFromBackup(*moved, /*overwrite=*/false);
+        if (restored) {
+          moved.reset();
+        } else {
+          result.failures.push_back(base::StrCat(
+              {"Couldn't restore ", moved->original.value(), "."}));
+        }
+        break;
+      }
       case RollbackStep::kUnregisterLoginItem:
-        os.UnregisterLoginItem();
-        record->registered_login_item = false;
+        if (os.UnregisterLoginItem()) {
+          record.registered_login_item = false;
+        } else {
+          result.failures.push_back(
+              "Magican couldn't remove itself from the login items. Turn it "
+              "off in System Settings, General, Login Items.");
+        }
         break;
+      case RollbackStep::kRestoreBackendPlist: {
+        const std::optional<std::string> original =
+            ReadSmallRegularFile(record.backend_plist->backup, kPlistLimit);
+        if (!original) {
+          // Written ahead but never changed: the plist is as it was.
+          if (!PathPresent(record.backend_plist->backup)) {
+            record.backend_plist.reset();
+          } else {
+            result.failures.push_back(
+                "Couldn't read the saved settings of Magican's background "
+                "service.");
+          }
+          break;
+        }
+        const std::optional<base::FilePath> watched =
+            SupervisedDesktopBundle(*original);
+        // Never point the supervisor at a path that is not the old app now
+        // (desktop_app.rs would refuse it anyway). Kept for a retry once the
+        // old app is reinstalled.
+        if (!watched || !IsDesktopIdentifier(os.BundleIdentifier(*watched))) {
+          result.failures.push_back(
+              "Magican's background service was left as it is: the app it "
+              "watched is not the old Magican now. Reinstall the old app, "
+              "then restore again.");
+          break;
+        }
+        if (!RestoreFromBackup(*record.backend_plist, /*overwrite=*/true)) {
+          result.failures.push_back(
+              "Couldn't restore Magican's background service settings.");
+          break;
+        }
+        record.backend_plist.reset();
+        if (!save()) {
+          break;
+        }
+        // Last: its supervisor may launch the old app after its boot grace,
+        // by which time the markers are back.
+        ReloadBackend(paths, os, result);
+        break;
+      }
       case RollbackStep::kRestartBrowser:
-        result.restart_browser = true;
         break;
     }
+    if (!save()) {
+      result.aborted = true;
+      result.failures.push_back(kRecordFailure);
+      return result;
+    }
   }
-  record->state = RetireState::kRolledBack;
-  WriteRecord(paths.support, *record);
+  // Rolled back only when nothing is left (Fable r1 #2).
+  const bool complete = record.markers.empty() && record.trashed.empty() &&
+                        !record.login_item && !record.legacy_agent &&
+                        !record.backend_plist && !record.registered_login_item;
+  if (complete) {
+    record.state = RetireState::kRolledBack;
+    record.left_in_place.clear();
+  }
+  if (!save()) {
+    result.aborted = true;
+    result.failures.push_back(kRecordFailure);
+    return result;
+  }
+  // The host gateway and Edge drop ownership only on a fresh start.
+  result.restart_browser = markers_restored;
   return result;
 }
 

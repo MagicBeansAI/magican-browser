@@ -13,6 +13,7 @@
 
 #include <array>
 #include <utility>
+#include <vector>
 
 #include "base/files/file_util.h"
 #include "base/files/scoped_file.h"
@@ -151,15 +152,10 @@ bool SetMarkerFile(OwnerMarker marker,
       .has_value();
 }
 
-std::optional<base::FilePath> UniqueBackupPath(
-    const base::FilePath& file,
-    const base::FilePath& backup_dir) {
-  if (!base::CreateDirectory(backup_dir)) {
-    return std::nullopt;
-  }
-  return backup_dir.AppendASCII(
-      base::StrCat({file.BaseName().value(), ".",
-                    base::Uuid::GenerateRandomV4().AsLowercaseString()}));
+// `path` is a real folder: lstat, so a symlink is not.
+bool IsRealDirectory(const base::FilePath& path) {
+  struct stat info = {};
+  return lstat(path.value().c_str(), &info) == 0 && S_ISDIR(info.st_mode);
 }
 
 }  // namespace
@@ -305,34 +301,76 @@ bool AtomicReplaceFile(const base::FilePath& path,
   return true;
 }
 
-std::optional<base::FilePath> MoveToBackup(const base::FilePath& file,
-                                           const base::FilePath& backup_dir) {
+std::optional<base::FilePath> BackupPathFor(const base::FilePath& file,
+                                            const base::FilePath& backup_dir) {
   base::ScopedBlockingCall blocking(FROM_HERE, base::BlockingType::MAY_BLOCK);
-  std::optional<base::FilePath> backup = UniqueBackupPath(file, backup_dir);
-  if (!backup) {
+  if (backup_dir.empty() || !base::CreateDirectory(backup_dir)) {
     return std::nullopt;
   }
-  if (rename(file.value().c_str(), backup->value().c_str()) == 0) {
-    return backup;
-  }
-  if (errno != EXDEV || !base::CopyFile(file, *backup)) {
-    return std::nullopt;
-  }
-  if (!base::DeleteFile(file)) {
-    base::DeleteFile(*backup);
-    return std::nullopt;
-  }
-  return backup;
+  return backup_dir.AppendASCII(
+      base::StrCat({file.BaseName().value(), ".",
+                    base::Uuid::GenerateRandomV4().AsLowercaseString()}));
 }
 
-std::optional<base::FilePath> CopyToBackup(const base::FilePath& file,
-                                           const base::FilePath& backup_dir) {
+bool MoveFileTo(const base::FilePath& file, const base::FilePath& destination) {
   base::ScopedBlockingCall blocking(FROM_HERE, base::BlockingType::MAY_BLOCK);
-  std::optional<base::FilePath> backup = UniqueBackupPath(file, backup_dir);
-  if (!backup || !base::CopyFile(file, *backup)) {
+  if (rename(file.value().c_str(), destination.value().c_str()) == 0) {
+    return true;
+  }
+  if (errno != EXDEV || !base::CopyFile(file, destination)) {
+    return false;
+  }
+  if (!base::DeleteFile(file)) {
+    base::DeleteFile(destination);
+    return false;
+  }
+  return true;
+}
+
+bool CopyFileTo(const base::FilePath& file, const base::FilePath& destination) {
+  base::ScopedBlockingCall blocking(FROM_HERE, base::BlockingType::MAY_BLOCK);
+  return base::CopyFile(file, destination);
+}
+
+std::optional<base::FilePath> ResolvedRemovableBundle(
+    const base::FilePath& bundle,
+    const base::FilePath& home) {
+  base::ScopedBlockingCall blocking(FROM_HERE, base::BlockingType::MAY_BLOCK);
+  if (!bundle.IsAbsolute() || !IsRemovableLocation(bundle, home) ||
+      !IsRealDirectory(bundle)) {
     return std::nullopt;
   }
-  return backup;
+  const base::FilePath real = base::MakeAbsoluteFilePath(bundle);
+  const base::FilePath real_home =
+      home.empty() ? home : base::MakeAbsoluteFilePath(home);
+  if (real.empty() || real.Extension() != ".app" ||
+      IsIgnoredLocation(real, real_home)) {
+    return std::nullopt;
+  }
+  // An Applications folder counts only when it is itself a real folder: a
+  // symlinked one points somewhere this check cannot vouch for, such as
+  // another volume or a build output.
+  std::vector<base::FilePath> roots = {base::FilePath("/Applications")};
+  if (!home.empty()) {
+    roots.push_back(home.AppendASCII("Applications"));
+  }
+  for (const base::FilePath& root : roots) {
+    if (!IsRealDirectory(root)) {
+      continue;
+    }
+    const base::FilePath real_root = base::MakeAbsoluteFilePath(root);
+    if (!real_root.empty() && real_root.IsParent(real)) {
+      return real;
+    }
+  }
+  return std::nullopt;
+}
+
+bool OnReadOnlyVolume(const base::FilePath& path) {
+  base::ScopedBlockingCall blocking(FROM_HERE, base::BlockingType::MAY_BLOCK);
+  struct statfs volume = {};
+  return statfs(path.value().c_str(), &volume) == 0 &&
+         (volume.f_flags & MNT_RDONLY);
 }
 
 bool RestoreFromBackup(const MovedPlist& moved, bool overwrite) {

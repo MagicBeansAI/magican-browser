@@ -15,6 +15,7 @@
 #include "base/threading/platform_thread.h"
 #include "base/threading/scoped_blocking_call.h"
 #include "base/time/time.h"
+#include "chrome/browser/magican/os/url_handler_mac.h"
 #include "chrome/grit/generated_resources.h"
 #include "ui/base/l10n/l10n_util.h"
 
@@ -76,8 +77,9 @@ std::u16string ConsentLineText(ConsentLine line,
       return l10n_util::GetStringUTF16(IDS_MAGICAN_RETIRE_DESKTOP_PERMISSIONS);
     case ConsentLine::kLeftInPlace: {
       std::vector<std::u16string> paths;
-      for (const base::FilePath& path : content.left_in_place) {
-        paths.push_back(base::UTF8ToUTF16(path.value()));
+      // Already DialogPath()-safe: no control or bidi characters, bounded.
+      for (const std::string& path : content.left_in_place) {
+        paths.push_back(base::UTF8ToUTF16(path));
       }
       std::u16string list = base::JoinString(paths, u", ");
       if (content.more_left_in_place) {
@@ -151,6 +153,12 @@ std::optional<std::string> MacRetireOs::BundleIdentifier(
     return std::nullopt;
   }
   return base::SysNSStringToUTF8(identifier);
+}
+
+bool MacRetireOs::IsSignedDesktop(const base::FilePath& bundle) {
+  base::ScopedBlockingCall blocking(FROM_HERE, base::BlockingType::MAY_BLOCK);
+  return magican::os::IsSignedDesktopBundle(
+      base::apple::FilePathToNSURL(bundle));
 }
 
 bool MacRetireOs::DesktopRunning() {

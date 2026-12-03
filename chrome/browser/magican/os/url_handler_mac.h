@@ -23,13 +23,25 @@ class MacUrlHandler final : public UrlHandler {
   // pass. The caller admits the destination and owns any user-facing errors.
   void OpenAsync(NSURL* url, OpenReply reply);
 
-  // OpenAsync, but only with Magican Desktop itself
-  // (ai.magicbeans.magican.desktop), never LaunchServices' default handler
-  // for the scheme: a magican-desktop: link can carry a one-time enrollment
-  // credential, and once Desktop is retired any app could register the
-  // scheme. kUnavailable when no Desktop is installed.
+  // OpenAsync, but only with Magican Desktop itself, verified by code
+  // signature (SignedDesktopApplicationURL), never LaunchServices' default
+  // handler for the scheme nor any app that merely claims Desktop's bundle
+  // ID: a magican-desktop: link can carry a one-time enrollment credential.
+  // kUnavailable when no signed Desktop is installed.
   void OpenWithDesktopAsync(NSURL* url, OpenReply reply);
 };
+
+// Whether `bundle` is Magican Desktop as Magic Beans signs it: anchored to
+// Apple, Team ID 5DA85B4AXM, identifier ai.magicbeans.magican.desktop (the
+// requirement contextual_assist_focus_mac.mm checks on a running process).
+// A static check of the bundle's signature on disk (all architectures, no
+// resource scan, no network access). Blocking, but short.
+bool IsSignedDesktopBundle(NSURL* bundle);
+
+// The first copy LaunchServices knows of ai.magicbeans.magican.desktop that
+// is signed as above and not in a Trash or a Gatekeeper translocation; nil
+// when there is none.
+NSURL* SignedDesktopApplicationURL();
 
 MacUrlHandler& BrowserUrlHandler();
 

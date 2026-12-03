@@ -13,6 +13,7 @@
 #include "base/json/values_util.h"
 #include "base/strings/strcat.h"
 #include "base/strings/string_util.h"
+#include "base/strings/utf_string_conversions.h"
 #include "base/values.h"
 
 namespace magican::desktop_retire {
@@ -154,13 +155,16 @@ std::string_view StateName(RetireState state) {
       return "done";
     case RetireState::kRolledBack:
       return "rolled_back";
+    case RetireState::kRollbackPartial:
+      return "rollback_partial";
   }
   return "pending";
 }
 
 std::optional<RetireState> StateFromName(std::string_view name) {
-  for (RetireState state : {RetireState::kPending, RetireState::kDeclined,
-                            RetireState::kDone, RetireState::kRolledBack}) {
+  for (RetireState state :
+       {RetireState::kPending, RetireState::kDeclined, RetireState::kDone,
+        RetireState::kRolledBack, RetireState::kRollbackPartial}) {
     if (StateName(state) == name) {
       return state;
     }
@@ -325,8 +329,7 @@ std::optional<std::string> WithoutDesktopSupervision(
 bool IsIgnoredLocation(const base::FilePath& bundle,
                        const base::FilePath& home) {
   const std::string& text = bundle.value();
-  return text.starts_with("/Volumes/") ||
-         text.find("/AppTranslocation/") != std::string::npos ||
+  return text.find("/AppTranslocation/") != std::string::npos ||
          text.find("/.Trash/") != std::string::npos ||
          text.find("/.Trashes/") != std::string::npos ||
          (!home.empty() && IsUnder(bundle, home.Append(".Trash")));
@@ -340,6 +343,31 @@ bool IsRemovableLocation(const base::FilePath& bundle,
   }
   return IsUnder(bundle, base::FilePath("/Applications")) ||
          (!home.empty() && IsUnder(bundle, home.Append("Applications")));
+}
+
+std::string DialogPath(const base::FilePath& path) {
+  std::u16string shown;
+  for (char16_t c : base::UTF8ToUTF16(path.value())) {
+    const bool hidden = c < 0x20 || (c >= 0x7F && c <= 0x9F) || c == 0x061C ||
+                        c == 0x200E || c == 0x200F ||
+                        (c >= 0x2028 && c <= 0x202E) ||
+                        (c >= 0x2066 && c <= 0x2069) || c == 0xFEFF;
+    if (!hidden) {
+      shown.push_back(c);
+    }
+  }
+  if (shown.size() > kMaxDialogPathChars) {
+    const size_t head = (kMaxDialogPathChars - 1) / 2;
+    const size_t tail = kMaxDialogPathChars - 1 - head;
+    shown =
+        shown.substr(0, head) + u"\u2026" + shown.substr(shown.size() - tail);
+  }
+  return base::UTF16ToUTF8(shown);
+}
+
+bool FlowSuppressed(const std::optional<RetireRecord>& record) {
+  return record && (record->state == RetireState::kRolledBack ||
+                    record->state == RetireState::kRollbackPartial);
 }
 
 std::string_view OwnerMarkerName(OwnerMarker marker) {
@@ -435,6 +463,7 @@ std::string SerializeRecord(const RetireRecord& record) {
   }
   dict.Set("markers", std::move(markers));
   dict.Set("registered_login_item", record.registered_login_item);
+  dict.Set("login_item_enabled", record.login_item_enabled);
   return base::WriteJsonWithOptions(dict, base::OPTIONS_PRETTY_PRINT)
       .value_or("{}");
 }
@@ -468,7 +497,9 @@ std::optional<RetireRecord> ParseRecord(std::string_view json) {
       }
       auto from = base::ValueToFilePath(item->Find("from"));
       auto to = base::ValueToFilePath(item->Find("to"));
-      if (!from || !to || !from->IsAbsolute() || !to->IsAbsolute()) {
+      // An empty `to` is a move written ahead but not yet done.
+      if (!from || !to || !from->IsAbsolute() ||
+          (!to->empty() && !to->IsAbsolute())) {
         return std::nullopt;
       }
       record.trashed.push_back({std::move(*from), std::move(*to)});
@@ -521,6 +552,8 @@ std::optional<RetireRecord> ParseRecord(std::string_view json) {
   }
   record.registered_login_item =
       dict->FindBool("registered_login_item").value_or(false);
+  record.login_item_enabled =
+      dict->FindBool("login_item_enabled").value_or(false);
   return record;
 }
 
@@ -552,27 +585,47 @@ bool DesktopPresent(const Footprint& footprint) {
 }
 
 bool RelaunchGuardNeeded(const Footprint& footprint) {
-  return footprint.backend_plist &&
+  return !FlowSuppressed(footprint.record) && footprint.backend_plist &&
          SupervisesDesktop(*footprint.backend_plist) &&
          !footprint.supervised_bundle_is_desktop;
 }
 
 RetirePlan PlanRetirement(const Footprint& footprint) {
   RetirePlan plan;
+  // After a rollback nothing runs, not even a silent marker write; deleting
+  // the record re-arms retirement (Fable r1 #3).
+  if (FlowSuppressed(footprint.record)) {
+    return plan;
+  }
   for (const MarkerState& marker : footprint.markers) {
     if (marker.location_available && !NamesBrowser(marker.contents) &&
         !base::Contains(plan.markers_to_write, marker.marker)) {
       plan.markers_to_write.push_back(marker.marker);
     }
   }
+  // A consented run moved Desktop's enabled login item but did not get to
+  // register the browser (a crash): finish it (Fable r1 #4).
+  const bool resume_login_item =
+      footprint.record && footprint.record->login_item &&
+      footprint.record->login_item_enabled &&
+      !footprint.record->registered_login_item &&
+      footprint.record->state != RetireState::kDeclined;
   if (!DesktopPresent(footprint)) {
-    if (!plan.markers_to_write.empty()) {
+    // A copy with Desktop's ID but not its signature may be a Desktop this
+    // browser cannot vouch for: no silent handover (Fable r1 #5, #7).
+    if (!plan.markers_to_write.empty() && !footprint.unverified_present) {
       plan.steps.push_back(Step::kWriteOwnerMarkers);
+    } else {
+      plan.markers_to_write.clear();
+    }
+    if (resume_login_item) {
+      plan.steps.push_back(Step::kRegisterLoginItem);
     }
     return plan;
   }
 
   plan.needs_consent = true;
+  plan.desktop_bundle_found = !footprint.bundles.empty();
   const bool supervised =
       footprint.backend_plist && SupervisesDesktop(*footprint.backend_plist);
   if (footprint.running || supervised) {
@@ -609,8 +662,9 @@ RetirePlan PlanRetirement(const Footprint& footprint) {
   if (!plan.markers_to_write.empty()) {
     plan.steps.push_back(Step::kWriteOwnerMarkers);
   }
-  if (footprint.login_item_plist &&
-      !PlistDisabled(*footprint.login_item_plist)) {
+  if ((footprint.login_item_plist &&
+       !PlistDisabled(*footprint.login_item_plist)) ||
+      resume_login_item) {
     plan.steps.push_back(Step::kRegisterLoginItem);
   }
   // The host gateway reads its marker once at start; Edge's configuration
@@ -629,6 +683,7 @@ PromptDecision ShouldAsk(const std::optional<RetireRecord>& record,
   }
   switch (record->state) {
     case RetireState::kRolledBack:
+    case RetireState::kRollbackPartial:
       return PromptDecision::kNever;
     case RetireState::kDeclined:
       // A clock set back counts as "just asked".
@@ -651,7 +706,9 @@ ConsentContent ConsentContentFor(const RetirePlan& plan, bool desktop_running) {
                                             : ConsentLine::kTrash);
   } else if (desktop_running) {
     content.lines.push_back(ConsentLine::kQuit);
-  } else {
+  } else if (!plan.desktop_bundle_found) {
+    // Only when no Desktop bundle exists anywhere (Fable r1 #5); a copy
+    // that stays is listed under kLeftInPlace instead.
     content.lines.push_back(ConsentLine::kLeftovers);
   }
   if (plan.Has(Step::kUnloadLoginItem) || plan.Has(Step::kRemoveLegacyAgent)) {
@@ -673,7 +730,7 @@ ConsentContent ConsentContentFor(const RetirePlan& plan, bool desktop_running) {
         content.more_left_in_place = true;
         break;
       }
-      content.left_in_place.push_back(path);
+      content.left_in_place.push_back(DialogPath(path));
     }
   }
   return content;
@@ -684,6 +741,9 @@ std::vector<RollbackStep> PlanRollback(const RetireRecord& record) {
   if (record.state == RetireState::kRolledBack) {
     return steps;
   }
+  if (!record.markers.empty()) {
+    steps.push_back(RollbackStep::kRestoreMarkers);
+  }
   if (!record.trashed.empty()) {
     steps.push_back(RollbackStep::kPutBackBundles);
   }
@@ -693,14 +753,11 @@ std::vector<RollbackStep> PlanRollback(const RetireRecord& record) {
   if (record.legacy_agent) {
     steps.push_back(RollbackStep::kRestoreLegacyAgent);
   }
-  if (record.backend_plist) {
-    steps.push_back(RollbackStep::kRestoreBackendPlist);
-  }
-  if (!record.markers.empty()) {
-    steps.push_back(RollbackStep::kRestoreMarkers);
-  }
   if (record.registered_login_item) {
     steps.push_back(RollbackStep::kUnregisterLoginItem);
+  }
+  if (record.backend_plist) {
+    steps.push_back(RollbackStep::kRestoreBackendPlist);
   }
   if (!record.markers.empty()) {
     // The host gateway and Edge drop ownership only on a fresh start.

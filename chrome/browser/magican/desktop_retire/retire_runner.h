@@ -66,6 +66,10 @@ class RetireOs {
   // CFBundleIdentifier from <bundle>/Contents/Info.plist, never cached.
   virtual std::optional<std::string> BundleIdentifier(
       const base::FilePath& bundle) = 0;
+  // `bundle` carries Desktop's code signature (Team ID 5DA85B4AXM and
+  // identifier kDesktopBundleId, magican::os::IsSignedDesktopBundle). Only
+  // such a bundle is shown, quit for, or moved (Fable r1 #7).
+  virtual bool IsSignedDesktop(const base::FilePath& bundle) = 0;
   // Running Desktop instances, live.
   virtual bool DesktopRunning() = 0;
   // Asks every running Desktop instance to quit, then force-quits what is
@@ -98,9 +102,12 @@ struct BundleProbe {
 
 // Everything PlanRetirement needs. Bundle candidates are the probe's,
 // /Applications/Magican.app, <home>/Applications/Magican.app, the login
-// item's bundle and the backend's recorded --desktop-app; each is kept only
-// when its identifier is kDesktopBundleId, it is not `own_bundle` and its
-// location is not ignored.
+// item's bundle and the backend's recorded --desktop-app. A candidate that
+// is `own_bundle` or inside it, in a Trash or translocation, on a read-only
+// volume, or without identifier kDesktopBundleId is skipped. One with the
+// identifier but not Desktop's code signature sets `unverified_present`.
+// The rest are Desktop bundles, removable only when
+// ResolvedRemovableBundle accepts their real path.
 Footprint CollectFootprint(const BundleProbe& probe,
                            const RetirePaths& paths,
                            RetireOs& os);
@@ -122,7 +129,11 @@ struct RunResult {
 // its precondition first, so a second run, or a run after a crash, does
 // only what is left. With consent, Desktop is quit (live check, whatever
 // the plan saw) before any marker is written; if it does not quit, nothing
-// else runs. The record is written after every step that changed anything.
+// else runs. Every change is written ahead in the record (the backup path,
+// the Trash move with an empty `to`, the marker's prior state) and the
+// record is saved before the change; a save that fails aborts the run
+// (`aborted`) before the next change. Nothing runs when the record says a
+// rollback happened (FlowSuppressed).
 RunResult RunRetirement(const RetirePlan& plan,
                         const Footprint& footprint,
                         const RetirePaths& paths,
@@ -145,8 +156,14 @@ bool RecordDeclined(const std::optional<RetireRecord>& record,
                     const RetirePaths& paths,
                     base::Time now);
 
-// --magican-restore-desktop. A missing record, or one already rolled back,
-// does nothing.
+// --magican-restore-desktop. Markers first, then the bundles, the agent
+// plists as files (launchd loads them at the next login), the browser's
+// login item, and the backend last (Fable r1 #1). Each restored item leaves
+// the record, which is saved after every step: the state is kRolledBack
+// only when nothing is left, otherwise kRollbackPartial, which a later run
+// resumes (Fable r1 #2). A missing record is reported as a failure; one
+// already rolled back does nothing. `restart_browser` when a marker was
+// restored.
 RunResult RunRollback(const RetirePaths& paths, RetireOs& os);
 
 }  // namespace magican::desktop_retire

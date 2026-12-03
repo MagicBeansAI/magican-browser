@@ -17,6 +17,7 @@
 #include "base/logging.h"
 #include "base/strings/strcat.h"
 #include "base/strings/sys_string_conversions.h"
+#include "chrome/browser/magican/os/url_handler_mac.h"
 #include "chrome/browser/platform_util_internal.h"
 #include "chrome/common/url_constants.h"
 #include "content/public/browser/browser_task_traits.h"
@@ -119,13 +120,11 @@ void OpenExternal(const GURL& url) {
         }
       };
   if (url.SchemeIs(chrome::kMagicanDesktopScheme)) {
-    // Only Magican Desktop itself, by bundle ID: LaunchServices' default
-    // handler is whichever app registered the scheme, and once Desktop is
-    // retired (one Magican.app) nothing Magican-signed owns it. With no
-    // Desktop installed the link goes nowhere.
-    NSURL* desktop = [workspace URLsForApplicationsWithBundleIdentifier:
-                                    @"ai.magicbeans.magican.desktop"]
-                         .firstObject;
+    // Only Magican Desktop itself, verified by code signature:
+    // LaunchServices' default handler is whichever app registered the
+    // scheme, and any app can claim Desktop's bundle ID. Once Desktop is
+    // retired (one Magican.app) the link goes nowhere.
+    NSURL* desktop = magican::os::SignedDesktopApplicationURL();
     if (!desktop) {
       LOG(WARNING) << "No Magican Desktop to open " << url_for_diagnostics;
       return;
