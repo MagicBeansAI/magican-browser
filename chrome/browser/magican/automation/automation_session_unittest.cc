@@ -3752,9 +3752,25 @@ TEST_F(MagicanAutomationSessionTest, WheelProtectsBootstrapAndScopedCloses) {
                            R"("params":{"targetId":"T1"}})")));
   EXPECT_TRUE(host_.closed_tabs.empty());
 
-  auto reply = Call(R"({"id":118,"method":"Magican.closeLane",)"
-                    R"("params":{"lane":"thread-1"}})");
-  EXPECT_EQ(1, reply.FindIntByDottedPath("result.closedTabs"));
+  // closeLane detaches the attached tab before the result, so the reply is
+  // not the only message on the connection.
+  received_.clear();
+  Send(R"({"id":118,"method":"Magican.closeLane",)"
+       R"("params":{"lane":"thread-1"}})");
+  const base::DictValue* reply = nullptr;
+  bool saw_detach = false;
+  for (const base::DictValue& message : received_) {
+    if (message.FindInt("id").value_or(0) == 118) {
+      reply = &message;
+    }
+    const std::string* method = message.FindString("method");
+    if (method && *method == "Target.detachedFromTarget") {
+      saw_detach = true;
+    }
+  }
+  EXPECT_TRUE(saw_detach);
+  ASSERT_TRUE(reply);
+  EXPECT_EQ(1, reply->FindIntByDottedPath("result.closedTabs"));
   EXPECT_EQ(std::vector<TabKey>{2}, host_.closed_tabs);
   EXPECT_FALSE(host_.registry().IsOwned("thread-1", 1));
 }
