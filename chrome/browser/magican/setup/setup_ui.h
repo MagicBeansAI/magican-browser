@@ -9,6 +9,8 @@
 
 #include "base/memory/weak_ptr.h"
 #include "base/values.h"
+#include "build/build_config.h"
+#include "chrome/browser/magican/os/permission_status.h"
 #include "content/public/browser/web_ui_controller.h"
 #include "content/public/browser/webui_config.h"
 
@@ -32,6 +34,12 @@ class SetupUI : public content::WebUIController {
   void FinishProbe(std::string row, std::string status);
   void Reply(base::DictValue status);
   void Relaunch();
+#if BUILDFLAG(IS_LINUX)
+  // The reply to an explicit request (setup_ui_linux.cc): says what happened,
+  // then re-reads every row.
+  void FinishRequest(std::string row,
+                     os::OsResult<os::PermissionGrant> grant);
+#endif
 
   bool busy_ = false;
   std::string message_;
@@ -45,6 +53,7 @@ class SetupUIConfig : public content::DefaultWebUIConfig<SetupUI> {
   bool IsWebUIEnabled(content::BrowserContext* context) override;
 };
 
+#if BUILDFLAG(IS_MAC)
 // The runtime setup flows (P4-setup-split): the same three built-in
 // resources as the checklist, on their own host, with their own
 // LifecycleMessageHandler allowlist and placements (C2 review I-1).
@@ -94,6 +103,8 @@ class ConnectSetupUIConfig
   ConnectSetupUIConfig();
   bool IsWebUIEnabled(content::BrowserContext* context) override;
 };
+
+#endif  // BUILDFLAG(IS_MAC)
 
 void ShowSetupWindow(Profile* profile);
 

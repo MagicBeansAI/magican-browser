@@ -34,6 +34,7 @@
 #include "chrome/browser/magican/runtime/lifecycle_message_handler.h"
 #include "chrome/browser/magican/setup/setup_constants.h"
 #include "chrome/browser/magican/setup/setup_resources.h"
+#include "chrome/browser/magican/setup/setup_shared.h"
 #include "chrome/browser/profiles/profile.h"
 #include "chrome/browser/ui/browser_window/public/browser_window_interface.h"
 #include "chrome/browser/ui/browser_window/public/create_browser_window.h"
@@ -98,37 +99,7 @@ const Row* FindRow(std::string_view id) {
   return nullptr;
 }
 
-Profile* LocalProfile(content::BrowserContext* context) {
-  auto* profile = context ? Profile::FromBrowserContext(context) : nullptr;
-  return profile && profile->IsRegularProfile() && !profile->IsOffTheRecord()
-             ? profile
-             : nullptr;
-}
-
-std::string_view Resource(std::string_view path) {
-  if (path.empty()) {
-    return kSetupHtml;
-  }
-  if (path == "setup.js") {
-    return kSetupJs;
-  }
-  if (path == "setup.css") {
-    return kSetupCss;
-  }
-  return {};
-}
-
 using Grant = os::PermissionGrant;
-
-std::string PermissionWord(const os::OsResult<Grant>& grant) {
-  if (grant == Grant::kGranted) {
-    return "granted";
-  }
-  if (grant == Grant::kMissing) {
-    return "missing";
-  }
-  return "unknown";
-}
 
 CGEventRef IgnoreEvent(CGEventTapProxy, CGEventType, CGEventRef event, void*) {
   return event;
@@ -247,53 +218,6 @@ std::string RunProbe(Probe probe) {
     return PermissionWord(result);
   }
   return "unknown";
-}
-
-const std::string& BrowserRunId() {
-  static const base::NoDestructor<std::string> run_id(
-      base::Uuid::GenerateRandomV4().AsLowercaseString());
-  return *run_id;
-}
-
-content::RenderFrameHost* SetupFrame(content::WebUI* web_ui) {
-  auto* frame = web_ui->GetWebContents()->GetPrimaryMainFrame();
-  return frame && frame->GetLastCommittedURL() == GURL(kSetupUrl) ? frame
-                                                                  : nullptr;
-}
-
-// The checklist's primary main frame on kSetupUrl with any fragment, as
-// the #runtime screen is.
-content::RenderFrameHost* SetupDocumentFrame(content::WebUI* web_ui) {
-  auto* frame = web_ui->GetWebContents()->GetPrimaryMainFrame();
-  return frame && frame == web_ui->GetRenderFrameHost() &&
-                 frame->GetLastCommittedURL().GetWithoutRef() == GURL(kSetupUrl)
-             ? frame
-             : nullptr;
-}
-
-// The three built-in resources on `host`, with the setup pages' CSP. The
-// runtime pages read nothing over the network themselves: every read goes
-// through the browser (connect-src 'none').
-void AddSetupSource(Profile* profile, const char* host) {
-  auto* source = content::WebUIDataSource::CreateAndAdd(profile, host);
-  source->SetRequestFilter(
-      base::BindRepeating(
-          [](const std::string& path) { return !Resource(path).empty(); }),
-      base::BindRepeating([](const std::string& path,
-                             content::WebUIDataSource::GotDataCallback reply) {
-        std::move(reply).Run(base::MakeRefCounted<base::RefCountedString>(
-            std::string(Resource(path))));
-      }));
-  // Svelte instantiates its compiled templates through innerHTML. Scripts
-  // come from the three built-in resources on this dedicated WebUI origin.
-  source->DisableTrustedTypesCSP();
-  using Directive = network::mojom::CSPDirectiveName;
-  source->OverrideContentSecurityPolicy(Directive::ScriptSrc,
-                                        "script-src 'self';");
-  source->OverrideContentSecurityPolicy(Directive::ConnectSrc,
-                                        "connect-src 'none';");
-  source->OverrideContentSecurityPolicy(Directive::FrameSrc,
-                                        "frame-src 'none';");
 }
 
 // The Connect page's primary main frame, on its own URL.
@@ -659,42 +583,6 @@ ConnectSetupUIConfig::ConnectSetupUIConfig()
 
 bool ConnectSetupUIConfig::IsWebUIEnabled(content::BrowserContext* context) {
   return LocalProfile(context) != nullptr;
-}
-
-void ShowSetupWindow(Profile* profile) {
-  if (!LocalProfile(profile)) {
-    return;
-  }
-  auto* collection = ProfileBrowserCollection::GetForProfile(profile);
-  bool found = false;
-  collection->ForEach([&found](BrowserWindowInterface* window) {
-    auto* tabs = window->GetTabStripModel();
-    for (int index = 0; tabs && index < tabs->count(); ++index) {
-      const auto* tab = tabs->GetWebContentsAt(index);
-      if (tab->GetLastCommittedURL() == GURL(kSetupUrl) ||
-          tab->GetVisibleURL() == GURL(kSetupUrl) ||
-          tab->GetVisibleURL() == GURL(kSetupAlias)) {
-        tabs->ActivateTabAt(index);
-        window->GetWindow()->Show();
-        window->GetWindow()->Activate();
-        found = true;
-        return false;
-      }
-    }
-    return true;
-  });
-  if (found) {
-    return;
-  }
-  BrowserWindowCreateParams params(BrowserWindowInterface::TYPE_POPUP, profile,
-                                   /*from_user_gesture=*/true);
-  params.initial_bounds = gfx::Rect(860, 760);
-  auto* window = CreateBrowserWindow(std::move(params));
-  NavigateParams navigate(window, GURL(kSetupUrl),
-                          ui::PAGE_TRANSITION_AUTO_BOOKMARK);
-  navigate.disposition = WindowOpenDisposition::kNewForegroundTab;
-  navigate.window_action = NavigateParams::WindowAction::kShowWindow;
-  Navigate(&navigate);
 }
 
 }  // namespace magican::setup

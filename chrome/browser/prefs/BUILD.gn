@@ -363,6 +363,11 @@ source_set("impl") {
     ]
   }
 
+  # The setup checklist's pref names (P7-linux L14).
+  if (is_linux) {
+    deps += [ "//chrome/browser/magican/setup:constants" ]
+  }
+
   if (is_win) {
     deps += [
       "//chrome/browser:font_prewarmer_tab_helper",

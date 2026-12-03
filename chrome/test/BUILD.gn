@@ -3723,6 +3723,7 @@ test("unit_tests") {
     deps += [
       "//chrome/browser/magican/edge:unit_tests",
       "//chrome/browser/magican/os/linux:unit_tests",
+      "//chrome/browser/magican/setup:unit_tests",
     ]
   }
 

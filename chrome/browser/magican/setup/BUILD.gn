@@ -2,7 +2,9 @@
 # Use of this source code is governed by a BSD-style license that can be
 # found in the LICENSE file.
 
-assert(is_mac)
+# macOS, and Linux (not ChromeOS) since P7-linux L14. The runtime flows (Run and
+# Connect) stay macOS.
+assert(is_mac || is_linux)
 
 declare_args() {
   # Absolute path to unified-ui's build-desktop-setup/ output.
@@ -27,44 +29,107 @@ action("setup_resources") {
   }
 }
 
-source_set("setup") {
+# What the checklist shares across platforms: its profile rule, its resources
+# and CSP, the frame checks, the status words and the window (P7-linux L14).
+source_set("shared") {
   sources = [
-    "setup_ui.h",
-    "setup_ui_mac.mm",
+    "setup_shared.cc",
+    "setup_shared.h",
   ]
-  public_deps = [ ":constants" ]
+  public_deps = [
+    ":constants",
+    "//chrome/browser/magican/os",
+  ]
   deps = [
     ":setup_resources",
     "//base",
-    "//chrome/browser/lifetime",
-    "//chrome/browser/magican/edge",
-    "//chrome/browser/magican/os",
-    "//chrome/browser/magican/os:permission_request",
-    "//chrome/browser/magican/os:url_handler",
-    "//chrome/browser/magican/runtime",
     "//chrome/browser/profiles:profile",
     "//chrome/browser/ui/browser_window",
     "//chrome/browser/ui/browser_window:create_browser_window",
     "//chrome/browser/ui/navigator",
     "//chrome/browser/ui/tabs:tab_strip",
-    "//components/prefs",
     "//content/public/browser",
-    "//content/public/common",
     "//services/network/public/mojom:mojom_content_security_policy",
     "//ui/base",
     "//ui/gfx/geometry",
     "//url",
   ]
-  if (magican_setup_assets_dir != "") {
-    deps += [
-      "//chrome/browser/magican/credential",
-      "//chrome/browser/magican/helpers:supervisor",
-    ]
-    defines = [ "MAGICAN_SETUP_WITH_BAND3" ]
-  }
-  frameworks = [
-    "CoreGraphics.framework",
-    "CoreServices.framework",
-    "Foundation.framework",
+}
+
+source_set("setup") {
+  sources = [ "setup_ui.h" ]
+  public_deps = [
+    ":constants",
+    ":shared",
   ]
+  if (is_mac) {
+    sources += [ "setup_ui_mac.mm" ]
+    deps = [
+      ":setup_resources",
+      "//base",
+      "//chrome/browser/lifetime",
+      "//chrome/browser/magican/edge",
+      "//chrome/browser/magican/os",
+      "//chrome/browser/magican/os:permission_request",
+      "//chrome/browser/magican/os:url_handler",
+      "//chrome/browser/magican/runtime",
+      "//chrome/browser/profiles:profile",
+      "//chrome/browser/ui/browser_window",
+      "//chrome/browser/ui/browser_window:create_browser_window",
+      "//chrome/browser/ui/navigator",
+      "//chrome/browser/ui/tabs:tab_strip",
+      "//components/prefs",
+      "//content/public/browser",
+      "//content/public/common",
+      "//services/network/public/mojom:mojom_content_security_policy",
+      "//ui/base",
+      "//ui/gfx/geometry",
+      "//url",
+    ]
+    if (magican_setup_assets_dir != "") {
+      deps += [
+        "//chrome/browser/magican/credential",
+        "//chrome/browser/magican/helpers:supervisor",
+      ]
+      defines = [ "MAGICAN_SETUP_WITH_BAND3" ]
+    }
+    frameworks = [
+      "CoreGraphics.framework",
+      "CoreServices.framework",
+      "Foundation.framework",
+    ]
+  }
+  if (is_linux) {
+    sources += [
+      "setup_linux_os.h",
+      "setup_linux_rules.cc",
+      "setup_linux_rules.h",
+      "setup_ui_linux.cc",
+    ]
+    deps = [
+      ":setup_resources",
+      "//base",
+      "//chrome/browser/magican/os",
+      "//chrome/browser/magican/os/linux:desktop_bus",
+      "//chrome/browser/magican/os:permission_request",
+      "//chrome/browser/profiles:profile",
+      "//components/prefs",
+      "//content/public/browser",
+      "//content/public/common",
+      "//url",
+    ]
+  }
+}
+
+if (is_linux) {
+  source_set("unit_tests") {
+    testonly = true
+    sources = [ "setup_linux_rules_unittest.cc" ]
+    deps = [
+      ":setup",
+      "//base",
+      "//chrome/browser/magican/os",
+      "//testing/gtest",
+    ]
+  }
 }

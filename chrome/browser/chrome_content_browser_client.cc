@@ -115,7 +115,7 @@
 #include "chrome/browser/language_detection/language_detection_model_service_factory.h"
 #include "chrome/browser/lifetime/browser_shutdown.h"
 #include "chrome/browser/loader/keep_alive_request_tracker.h"
-#if BUILDFLAG(IS_MAC)
+#if BUILDFLAG(IS_MAC) || BUILDFLAG(IS_LINUX)
 #include "chrome/browser/magican/setup/setup_constants.h"
 #endif
 #if BUILDFLAG(IS_MAC) || BUILDFLAG(IS_LINUX)
@@ -966,7 +966,7 @@ bool HandleMagicanURLRewrite(GURL* url, content::BrowserContext*) {
     return false;
   }
 
-#if BUILDFLAG(IS_MAC)
+#if BUILDFLAG(IS_MAC) || BUILDFLAG(IS_LINUX)
   if (*url == GURL(magican::setup::kSetupAlias)) {
     *url = GURL(magican::setup::kSetupUrl);
     return true;
@@ -997,7 +997,7 @@ bool HandleMagicanURLRewrite(GURL* url, content::BrowserContext*) {
 
 bool HandleMagicanURLReverseRewrite(GURL* url,
                                     content::BrowserContext* browser_context) {
-#if BUILDFLAG(IS_MAC)
+#if BUILDFLAG(IS_MAC) || BUILDFLAG(IS_LINUX)
   if (*url == GURL(magican::setup::kSetupUrl)) {
     *url = GURL(magican::setup::kSetupAlias);
     return true;
