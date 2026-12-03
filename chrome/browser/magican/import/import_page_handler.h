@@ -59,6 +59,7 @@ class ImportPageHandler : public content::WebUIMessageHandler,
   void OnJavascriptDisallowed() override;
 
   // browser_import::ImportRunRegistry::Page:
+  const base::FilePath& GetPageProfilePath() const override;
   void OnImportEvent(std::string_view name,
                      const base::DictValue& payload) override;
 
@@ -109,6 +110,8 @@ class ImportPageHandler : public content::WebUIMessageHandler,
   // list show.
   bool IsPlanCurrent(const browser_import::ImportPlan& plan) const;
   base::DictValue SourcesValue() const;
+  // The registry's current import if this page's profile started it.
+  browser_import::ImportRun* OwnRun(const std::string* import_id);
 
   const raw_ptr<Profile> profile_;
   // The last discovery this page document asked for. Plans pick source

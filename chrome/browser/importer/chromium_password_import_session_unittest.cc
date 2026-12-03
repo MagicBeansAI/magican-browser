@@ -14,6 +14,7 @@
 #include "base/functional/bind.h"
 #include "base/memory/scoped_refptr.h"
 #include "base/strings/string_number_conversions.h"
+#include "base/test/bind.h"
 #include "base/test/task_environment.h"
 #include "base/test/test_future.h"
 #include "chrome/browser/importer/chromium_password_decryptor.h"
@@ -415,6 +416,50 @@ TEST_F(ChromiumPasswordImportSessionTest, CancelStopsBeforeKeychain) {
   EXPECT_EQ(0, key_reads_);
   EXPECT_TRUE(SavedFor("https://a.example/").empty());
   EXPECT_FALSE(summaries_.IsReady());
+}
+
+TEST_F(ChromiumPasswordImportSessionTest, KeychainCheckIsAnnouncedFirst) {
+  CreateSession(KeyFromKeychainPassword());
+  int announced_with_reads = -1;
+  session_->set_keychain_check_started_callback(base::BindLambdaForTesting(
+      [&] { announced_with_reads = key_reads_.load(); }));
+  session_->OnEncryptedLogins({Login("https://a.example/", u"alice", "pw")});
+  EXPECT_EQ(Outcome::kImported, summaries_.Take().outcome);
+  // Announced on the UI sequence before the worker read the key.
+  EXPECT_EQ(0, announced_with_reads);
+  EXPECT_EQ(1, key_reads_);
+}
+
+TEST_F(ChromiumPasswordImportSessionTest, NoKeychainCheckWithoutARead) {
+  CreateSession(KeyFromKeychainPassword());
+  bool announced = false;
+  session_->set_keychain_check_started_callback(
+      base::BindLambdaForTesting([&] { announced = true; }));
+  ImportedEncryptedLogin blocked = Login("https://never.example/", u"", "");
+  blocked.blocked_by_user = true;
+  session_->OnEncryptedLogins({blocked});
+  EXPECT_EQ(Outcome::kNothingToImport, summaries_.Take().outcome);
+  task_environment_.RunUntilIdle();
+  EXPECT_FALSE(announced);
+}
+
+TEST_F(ChromiumPasswordImportSessionTest,
+       CancelWhileConflictsWaitWritesNothing) {
+  SaveExisting("https://a.example/", u"alice", u"old-pw");
+  CreateSession(KeyFromKeychainPassword());
+  session_->OnEncryptedLogins({Login("https://a.example/", u"alice", "new-pw"),
+                               Login("https://b.example/", u"bob", "b-pw")});
+  ASSERT_EQ(Outcome::kConflicts, summaries_.Take().outcome);
+  session_->Cancel();
+  EXPECT_EQ(Outcome::kCancelled, summaries_.Take().outcome);
+  // PasswordImporter is gone; resolving afterwards does nothing.
+  session_->ResolveConflicts({0});
+  task_environment_.RunUntilIdle();
+  EXPECT_FALSE(summaries_.IsReady());
+  std::vector<PasswordForm> a = SavedFor("https://a.example/");
+  ASSERT_EQ(1u, a.size());
+  EXPECT_TRUE(a[0].password_value == std::u16string(u"old-pw"));
+  EXPECT_TRUE(SavedFor("https://b.example/").empty());
 }
 
 }  // namespace

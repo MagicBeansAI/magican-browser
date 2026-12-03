@@ -185,6 +185,20 @@ void ImportPageHandler::OnJavascriptDisallowed() {
   plan_.reset();
 }
 
+const base::FilePath& ImportPageHandler::GetPageProfilePath() const {
+  return profile_->GetPath();
+}
+
+browser_import::ImportRun* ImportPageHandler::OwnRun(
+    const std::string* import_id) {
+  ImportRun* run = ImportRunRegistry::Get().current();
+  if (!run || run->owner_profile_path() != profile_->GetPath() ||
+      (import_id && run->import_id() != *import_id)) {
+    return nullptr;
+  }
+  return run;
+}
+
 void ImportPageHandler::OnImportEvent(std::string_view name,
                                       const base::DictValue& payload) {
   if (IsJavascriptAllowed() && PageFrame()) {
@@ -265,8 +279,7 @@ void ImportPageHandler::HandleInvoke(const base::ListValue& args) {
   }
 }
 
-// import_get_sources
-// -----------------------------------------------------------
+// import_get_sources ----------------------------------------------------------
 
 void ImportPageHandler::GetSources(base::Value callback_id) {
   base::ThreadPool::PostTaskAndReplyWithResult(
@@ -406,8 +419,7 @@ std::vector<SourceProfile> ImportPageHandler::ProfilesOfSource(
   return profiles;
 }
 
-// import_scan_source
-// -----------------------------------------------------------
+// import_scan_source ----------------------------------------------------------
 
 void ImportPageHandler::ScanSource(const base::Value& callback_id,
                                    const base::DictValue& args) {
@@ -433,8 +445,7 @@ void ImportPageHandler::ScanSource(const base::Value& callback_id,
                                 .Set("profiles", std::move(result)));
 }
 
-// import_get_plan
-// --------------------------------------------------------------
+// import_get_plan -------------------------------------------------------------
 
 void ImportPageHandler::GetPlan(base::Value callback_id,
                                 const base::DictValue& args) {
@@ -504,8 +515,7 @@ bool ImportPageHandler::IsPlanCurrent(const ImportPlan& plan) const {
   return true;
 }
 
-// import_start
-// -----------------------------------------------------------------
+// import_start ----------------------------------------------------------------
 
 void ImportPageHandler::Start(const base::Value& callback_id,
                               const base::DictValue& args,
@@ -558,14 +568,12 @@ void ImportPageHandler::Start(const base::Value& callback_id,
                                              .Set("rows", run->RowsValue()));
 }
 
-// import_cancel, import_get_session
-// --------------------------------------------
+// import_cancel, import_get_session -------------------------------------------
 
 void ImportPageHandler::CancelImport(const base::Value& callback_id,
                                      const base::DictValue& args) {
   const std::string* import_id = args.FindString("import_id");
-  ImportRun* run =
-      import_id ? ImportRunRegistry::Get().FindById(*import_id) : nullptr;
+  ImportRun* run = import_id ? OwnRun(import_id) : nullptr;
   if (!run || (!run->IsRunning() && !run->HasPendingConflicts())) {
     Reject(callback_id, ErrorCode::kUnknownImport);
     return;
@@ -575,7 +583,7 @@ void ImportPageHandler::CancelImport(const base::Value& callback_id,
 }
 
 void ImportPageHandler::GetSession(const base::Value& callback_id) {
-  ImportRun* run = ImportRunRegistry::Get().current();
+  ImportRun* run = OwnRun(nullptr);
   base::Value session;
   if (run && (run->IsRunning() || run->HasPendingConflicts())) {
     session = base::Value(run->Snapshot());
@@ -584,8 +592,7 @@ void ImportPageHandler::GetSession(const base::Value& callback_id) {
       callback_id, base::DictValue().Set("session", std::move(session)));
 }
 
-// import_resolve_password_conflicts
-// --------------------------------------------
+// import_resolve_password_conflicts -------------------------------------------
 
 void ImportPageHandler::ResolveConflicts(const base::Value& callback_id,
                                          const base::DictValue& args,
@@ -611,7 +618,7 @@ void ImportPageHandler::ResolveConflicts(const base::Value& callback_id,
     Reject(callback_id, ErrorCode::kNeedsUserActivation);
     return;
   }
-  ImportRun* run = ImportRunRegistry::Get().FindById(*import_id);
+  ImportRun* run = OwnRun(import_id);
   if (!run) {
     Reject(callback_id, ErrorCode::kUnknownImport);
     return;
@@ -638,8 +645,7 @@ void ImportPageHandler::OnConflictsResolved(
                             base::DictValue().Set("row", std::move(*row)));
 }
 
-// import_set_default_browser
-// ---------------------------------------------------
+// import_set_default_browser --------------------------------------------------
 
 void ImportPageHandler::SetDefaultBrowser(const base::Value& callback_id,
                                           content::RenderFrameHost* frame) {

@@ -54,6 +54,8 @@ ImportRun::ImportRun(ImportPlan plan,
       plan_(std::move(plan)),
       page_profile_(page_profile ? page_profile->GetWeakPtr()
                                  : base::WeakPtr<Profile>()),
+      owner_profile_path_(page_profile ? page_profile->GetPath()
+                                       : base::FilePath()),
       password_consent_(std::move(password_consent)),
       registry_(registry),
       key_cache_(base::MakeRefCounted<ChromiumSafeStorageKeyCache>()) {
@@ -100,6 +102,10 @@ ImportRun::ImportRun(ImportPlan plan,
 }
 
 ImportRun::~ImportRun() {
+  // Nothing below may call back into this half-destroyed run: a host's
+  // Cancel() cancels its password session, whose summary callback is bound
+  // to a weak pointer.
+  weak_factory_.InvalidateWeakPtrs();
   conflict_timer_.Stop();
   if (host_) {
     // Only reached at teardown; the host deletes itself.
@@ -448,7 +454,7 @@ void ImportRun::OnPasswordSummary(
           base::BindOnce(&ImportRun::ResolveAllConflictsKeepingSaved,
                          weak_factory_.GetWeakPtr()));
     }
-    if (!registry_->HasPages()) {
+    if (!registry_->HasPagesFor(owner_profile_path_)) {
       // Nobody can choose: keep every saved password.
       PostToSelf(base::BindOnce(&ImportRun::ResolveAllConflictsKeepingSaved,
                                 weak_factory_.GetWeakPtr()));
@@ -677,7 +683,7 @@ void ImportRun::SendProgress(size_t row) {
 void ImportRun::SendEvent(std::string_view name, base::DictValue payload) {
   payload.Set("import_id", import_id_);
   payload.Set("seq", ++seq_);
-  registry_->Dispatch(name, payload);
+  registry_->Dispatch(*this, name, payload);
 }
 
 std::optional<size_t> ImportRun::RowIndexFor(size_t run,
@@ -758,19 +764,24 @@ void ImportRunRegistry::AddPage(Page* page) {
 
 void ImportRunRegistry::RemovePage(Page* page) {
   pages_.RemoveObserver(page);
-  if (pages_.empty() && current_) {
-    // The last import page closed: nobody can choose any more.
+  if (current_ && !HasPagesFor(current_->owner_profile_path())) {
+    // The last import page of its profile closed: nobody can choose any
+    // more.
     current_->ResolveAllConflictsKeepingSaved();
   }
 }
 
-bool ImportRunRegistry::IsBusy() const {
-  return current_ && current_->IsRunning();
+bool ImportRunRegistry::HasPagesFor(const base::FilePath& profile_path) {
+  for (Page& page : pages_) {
+    if (page.GetPageProfilePath() == profile_path) {
+      return true;
+    }
+  }
+  return false;
 }
 
-ImportRun* ImportRunRegistry::FindById(const std::string& import_id) {
-  return current_ && current_->import_id() == import_id ? current_.get()
-                                                        : nullptr;
+bool ImportRunRegistry::IsBusy() const {
+  return current_ && current_->IsRunning();
 }
 
 ImportRun* ImportRunRegistry::StartRun(std::unique_ptr<ImportRun> run) {
@@ -790,10 +801,13 @@ ImportRun* ImportRunRegistry::StartRun(std::unique_ptr<ImportRun> run) {
   return current_.get();
 }
 
-void ImportRunRegistry::Dispatch(std::string_view name,
+void ImportRunRegistry::Dispatch(const ImportRun& run,
+                                 std::string_view name,
                                  const base::DictValue& payload) {
   for (Page& page : pages_) {
-    page.OnImportEvent(name, payload);
+    if (page.GetPageProfilePath() == run.owner_profile_path()) {
+      page.OnImportEvent(name, payload);
+    }
   }
 }
 

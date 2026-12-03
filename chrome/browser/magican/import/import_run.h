@@ -14,6 +14,7 @@
 #include <utility>
 #include <vector>
 
+#include "base/files/file_path.h"
 #include "base/functional/callback.h"
 #include "base/memory/raw_ptr.h"
 #include "base/memory/scoped_refptr.h"
@@ -92,6 +93,12 @@ class ImportRun : public importer::ImporterProgressObserver,
   void Start();
 
   const std::string& import_id() const { return import_id_; }
+  // The profile of the page that started this import. Only import pages of
+  // this profile see its events, snapshot and conflicts, and may cancel or
+  // resolve it: conflicts name sites and usernames of that profile.
+  const base::FilePath& owner_profile_path() const {
+    return owner_profile_path_;
+  }
   // Still importing (not finished).
   bool IsRunning() const { return !finished_; }
   // Finished, with conflicts waiting for the user.
@@ -192,6 +199,7 @@ class ImportRun : public importer::ImporterProgressObserver,
   const std::string import_id_;
   const ImportPlan plan_;
   const base::WeakPtr<Profile> page_profile_;
+  const base::FilePath owner_profile_path_;
   const std::optional<ConsentKey> password_consent_;
   const raw_ptr<ImportRunRegistry> registry_;
   // One per import: each browser's Safe Storage key is read once.
@@ -227,6 +235,9 @@ class ImportRunRegistry {
  public:
   class Page : public base::CheckedObserver {
    public:
+    // The profile this page belongs to.
+    virtual const base::FilePath& GetPageProfilePath() const = 0;
+    // An event of an import started from a page of this page's profile.
     virtual void OnImportEvent(std::string_view name,
                                const base::DictValue& payload) = 0;
   };
@@ -239,24 +250,26 @@ class ImportRunRegistry {
   ~ImportRunRegistry();
 
   void AddPage(Page* page);
-  // When the last page goes, waiting conflicts are resolved keeping the
-  // saved passwords.
+  // When the last page of the current import's profile goes, its waiting
+  // conflicts are resolved keeping the saved passwords.
   void RemovePage(Page* page);
-  bool HasPages() const { return !pages_.empty(); }
+  // An import page of `profile_path` is open.
+  bool HasPagesFor(const base::FilePath& profile_path);
 
   // A run is importing.
   bool IsBusy() const;
   // The running import, or the finished one whose conflicts wait.
   ImportRun* current() { return current_.get(); }
-  ImportRun* FindById(const std::string& import_id);
 
   // Makes `run` the current import and starts it. A finished import with
   // waiting conflicts is resolved keeping the saved passwords and kept until
   // its sessions are done. Must not be called while IsBusy().
   ImportRun* StartRun(std::unique_ptr<ImportRun> run);
 
-  // From ImportRun.
-  void Dispatch(std::string_view name, const base::DictValue& payload);
+  // From ImportRun: `run`'s event to the pages of its profile.
+  void Dispatch(const ImportRun& run,
+                std::string_view name,
+                const base::DictValue& payload);
   void OnRunMaybeIdle(ImportRun* run);
 
  private:
