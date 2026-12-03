@@ -110,6 +110,26 @@ TEST_F(MagicanImportPlanTest, MapsEachProfileAndIntersectsItems) {
   }
 }
 
+TEST_F(MagicanImportPlanTest, SafariZipOffersReadingListWithoutKeychain) {
+  auto source = MakeProfile(
+      "zip", user_data_importer::READING_LIST | user_data_importer::PASSWORDS);
+  source.importer_type = user_data_importer::TYPE_UNKNOWN;
+  source.browser_id = "safari-zip";
+  source.importer_name = u"Safari export";
+  std::vector<SourceProfile> profiles = {source};
+  base::ListValue mappings;
+  mappings.Append(Mapping("zip", Kind("current")));
+  const auto plan = BuildImportPlan(
+      base::DictValue()
+          .Set("mappings", std::move(mappings))
+          .Set("items", Items({"passwords", "reading_list", "autofill"})),
+      "file:fixture", profiles, targets_, "plan");
+  ASSERT_TRUE(plan.has_value());
+  EXPECT_EQ(plan->runs[0].items,
+            user_data_importer::READING_LIST | user_data_importer::PASSWORDS);
+  EXPECT_EQ(plan->ToValue().FindInt("keychain_reads"), 0);
+}
+
 TEST_F(MagicanImportPlanTest, ExistingCurrentIdIsCurrent) {
   base::ListValue mappings;
   mappings.Append(

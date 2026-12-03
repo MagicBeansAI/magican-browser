@@ -158,13 +158,26 @@ base::DictValue ImportPlan::ToValue() const {
 
   base::ListValue files;
   std::set<std::string_view> seen_files;
-  for (const ItemFiles& entry : kItemFiles) {
-    if (!(all_items & entry.item)) {
-      continue;
+  if (browser_id == "safari-zip") {
+    files.Append("Safari export ZIP");
+  } else if (browser_id == "safari") {
+    if (all_items & user_data_importer::FAVORITES) {
+      files.Append("Bookmarks.plist");
     }
-    for (std::string_view file : entry.files) {
-      if (!file.empty() && seen_files.insert(file).second) {
-        files.Append(file);
+    if (all_items & user_data_importer::HISTORY) {
+      files.Append("History.db");
+    }
+  } else if (browser_id == "bookmarks-html") {
+    files.Append("Bookmarks HTML");
+  } else {
+    for (const ItemFiles& entry : kItemFiles) {
+      if (!(all_items & entry.item)) {
+        continue;
+      }
+      for (std::string_view file : entry.files) {
+        if (!file.empty() && seen_files.insert(file).second) {
+          files.Append(file);
+        }
       }
     }
   }
@@ -184,7 +197,7 @@ base::DictValue ImportPlan::ToValue() const {
   value.Set("new_profiles", std::move(new_profiles));
   // Reads, not prompts: one Safe Storage read per browser for the whole
   // import, and macOS decides whether it asks (X1 r1, I-4).
-  value.Set("keychain_reads", passwords ? 1 : 0);
+  value.Set("keychain_reads", passwords && browser_id != "safari-zip" ? 1 : 0);
   if (passwords && !keychain_item.empty()) {
     value.Set("keychain_item", keychain_item);
   } else {

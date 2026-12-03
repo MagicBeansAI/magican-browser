@@ -126,6 +126,11 @@ class PasswordImporter {
   // importer is in the kFinished state.
   void DeleteFile(base::OnceClosure completion = base::DoNothing());
 
+  // Uses the caller's file identity check and reports the result on the
+  // caller's sequence. For user-facing deletion from an opaque file token.
+  void DeleteFile(DeleteFileCallback delete_if_current,
+                  base::OnceCallback<void(bool)> completion);
+
   bool IsState(PasswordImporter::State state) const { return state_ == state; }
 
   // Returns the file extensions corresponding to supported formats.

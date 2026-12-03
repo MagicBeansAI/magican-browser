@@ -67,6 +67,7 @@ source_set("setup") {
     deps = [
       ":setup_resources",
       "//base",
+      "//chrome/browser/importer",
       "//chrome/browser/lifetime",
       "//chrome/browser/magican/edge",
       "//chrome/browser/magican/os",
@@ -78,6 +79,7 @@ source_set("setup") {
       "//chrome/browser/ui/browser_window:create_browser_window",
       "//chrome/browser/ui/navigator",
       "//chrome/browser/ui/tabs:tab_strip",
+      "//chrome/common/importer",
       "//components/prefs",
       "//content/public/browser",
       "//content/public/common",

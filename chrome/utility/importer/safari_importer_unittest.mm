@@ -151,3 +151,41 @@ TEST_F(SafariImporterTest, CanImport) {
   ASSERT_TRUE(fake_library_dir.CreateUniqueTempDir());
   EXPECT_FALSE(SafariImporterCanImport(fake_library_dir.GetPath(), &items));
 }
+
+TEST_F(SafariImporterTest, HistoryImport) {
+  base::ScopedTempDir library;
+  base::ScopedTempDir snapshots;
+  ASSERT_TRUE(library.CreateUniqueTempDir());
+  ASSERT_TRUE(snapshots.CreateUniqueTempDir());
+  const auto safari = library.GetPath().AppendASCII("Safari");
+  ASSERT_TRUE(base::CreateDirectory(safari));
+  sql::Database db(sql::Database::Tag("SafariImportTest"));
+  ASSERT_TRUE(db.Open(safari.AppendASCII("History.db")));
+  ASSERT_TRUE(db.Execute("PRAGMA journal_mode=WAL"));
+  ASSERT_TRUE(db.Execute("CREATE TABLE history_items(id INTEGER, url TEXT)"));
+  ASSERT_TRUE(db.Execute(
+      "CREATE TABLE history_visits(history_item INTEGER, visit_time REAL, "
+      "title TEXT, load_successful INTEGER, redirect_source INTEGER, "
+      "redirect_destination INTEGER)"));
+  ASSERT_TRUE(db.Execute(
+      "INSERT INTO history_items VALUES (1, 'https://example.test/'), "
+      "(2, 'https://redirect.test/'), (3, 'https://failed.test/')"));
+  ASSERT_TRUE(db.Execute("INSERT INTO history_visits VALUES "
+                         "(1, 12.25, 'Example', 1, NULL, NULL), "
+                         "(1, 0, 'Older', 1, 0, 0), "
+                         "(1, 50, 'Destination', 1, 1, NULL), "
+                         "(2, 49, 'Redirect', 1, NULL, 1), "
+                         "(3, 51, 'Failed', 0, NULL, NULL)"));
+  uint16_t items = 0;
+  ASSERT_TRUE(SafariImporterCanImport(library.GetPath(), &items));
+  EXPECT_EQ(items, user_data_importer::HISTORY);
+  scoped_refptr<SafariImporter> importer(new SafariImporter(library.GetPath()));
+  const auto rows = importer->ReadHistory(snapshots.GetPath());
+  ASSERT_TRUE(rows);
+  ASSERT_EQ(rows->size(), 1u);
+  EXPECT_EQ((*rows)[0].url, GURL("https://example.test/"));
+  EXPECT_EQ((*rows)[0].title, u"Example");
+  EXPECT_EQ((*rows)[0].visit_count, 2);
+  EXPECT_EQ((*rows)[0].last_visit,
+            base::Time::FromSecondsSinceUnixEpoch(978307212.25));
+}

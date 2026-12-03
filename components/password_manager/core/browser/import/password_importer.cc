@@ -677,6 +677,15 @@ void PasswordImporter::DeleteFile(base::OnceClosure completion) {
           .Then(std::move(completion)));
 }
 
+void PasswordImporter::DeleteFile(DeleteFileCallback delete_if_current,
+                                  base::OnceCallback<void(bool)> completion) {
+  CHECK(IsState(kFinished));
+  base::ThreadPool::PostTaskAndReplyWithResult(
+      FROM_HERE, {base::MayBlock(), base::TaskPriority::USER_VISIBLE},
+      base::BindOnce(std::move(delete_if_current), file_path_),
+      std::move(completion));
+}
+
 void PasswordImporter::SetServiceForTesting(
     mojo::PendingRemote<mojom::CSVPasswordParser> parser) {
   parser_.Bind(std::move(parser));

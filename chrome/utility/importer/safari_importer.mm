@@ -6,6 +6,7 @@
 
 #include <Cocoa/Cocoa.h>
 
+#include <cmath>
 #include <string>
 #include <vector>
 
@@ -17,9 +18,12 @@
 #include "chrome/common/importer/importer_bridge.h"
 #include "chrome/common/url_constants.h"
 #include "chrome/grit/generated_resources.h"
+#include "chrome/utility/importer/chromium_file_snapshot.h"
 #include "components/strings/grit/components_strings.h"
 #include "components/user_data_importer/common/imported_bookmark_entry.h"
 #include "net/base/data_url.h"
+#include "sql/database.h"
+#include "sql/statement.h"
 #include "url/gurl.h"
 
 namespace {
@@ -154,7 +158,77 @@ void SafariImporter::StartImport(
     bridge_->NotifyItemEnded(user_data_importer::FAVORITES);
   }
 
+  if ((items & user_data_importer::HISTORY) && !cancelled()) {
+    bridge_->NotifyItemStarted(user_data_importer::HISTORY);
+    ImportHistory(source_profile.snapshot_dir);
+    bridge_->NotifyItemEnded(user_data_importer::HISTORY);
+  }
+
   bridge_->NotifyEnded();
+}
+
+void SafariImporter::ImportHistory(const base::FilePath& snapshot_dir) {
+  auto rows = ReadHistory(snapshot_dir);
+  if (cancelled()) {
+    return;
+  }
+  if (!rows) {
+    bridge_->NotifyItemFailed(user_data_importer::HISTORY,
+                              importer::ImportItemError::kSourceUnreadable);
+  } else if (!rows->empty()) {
+    bridge_->SetHistoryItems(*rows,
+                             user_data_importer::VISIT_SOURCE_SAFARI_IMPORTED);
+  }
+}
+
+std::optional<std::vector<user_data_importer::ImporterURLRow>>
+SafariImporter::ReadHistory(const base::FilePath& snapshot_dir) {
+  constexpr int64_t kMaxHistoryBytes = 512 * 1024 * 1024;
+  constexpr int kMaxHistoryRows = 100000;
+  constexpr double kSafariEpochSeconds = 978307200;
+  ChromiumFileSnapshot snapshot(library_dir_.AppendASCII("Safari"));
+  if (!snapshot.Init(snapshot_dir)) {
+    return std::nullopt;
+  }
+  auto db = snapshot.OpenSqliteCopy("History.db", kMaxHistoryBytes,
+                                    /*copy_shared_memory=*/true);
+  if (!db.has_value()) {
+    return std::nullopt;
+  }
+  sql::Statement statement((*db)->GetUniqueStatement(
+      "SELECT items.url, visits.title, COUNT(*), MAX(visits.visit_time) "
+      "FROM history_visits AS visits "
+      "JOIN history_items AS items ON items.id = visits.history_item "
+      "WHERE visits.load_successful = 1 "
+      "AND IFNULL(visits.redirect_source, 0) = 0 "
+      "AND IFNULL(visits.redirect_destination, 0) = 0 "
+      "GROUP BY items.id ORDER BY MAX(visits.visit_time) DESC LIMIT ?"));
+  if (!statement.is_valid()) {
+    return std::nullopt;
+  }
+  statement.BindInt(0, kMaxHistoryRows);
+  std::vector<user_data_importer::ImporterURLRow> rows;
+  while (!cancelled() && statement.Step()) {
+    GURL url(statement.ColumnStringView(0));
+    const double seconds = statement.ColumnDouble(3);
+    if (!url.is_valid() || !url.SchemeIsHTTPOrHTTPS() || url.has_username() ||
+        url.has_password() || !std::isfinite(seconds) ||
+        seconds < -kSafariEpochSeconds || seconds > 250000000000.0) {
+      continue;
+    }
+    user_data_importer::ImporterURLRow row(url);
+    row.title = statement.ColumnString16(1);
+    row.visit_count = statement.ColumnInt(2);
+    row.typed_count = 0;
+    row.last_visit =
+        base::Time::FromSecondsSinceUnixEpoch(kSafariEpochSeconds + seconds);
+    row.hidden = false;
+    rows.push_back(std::move(row));
+  }
+  if (!cancelled() && !statement.Succeeded()) {
+    return std::nullopt;
+  }
+  return rows;
 }
 
 void SafariImporter::ImportBookmarks() {

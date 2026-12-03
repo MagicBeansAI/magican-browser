@@ -3,22 +3,18 @@
 // found in the LICENSE file.
 
 use crate::ffi;
-use crate::json::{self, ZipEntryBufReader};
+use crate::json::{self, STREAM_BUFFER_SIZE};
 use crate::models::SafariHistoryJSONEntry;
 use crate::{utils::should_process_file, ZipFileArchive};
 use cxx::{CxxVector, UniquePtr};
-use std::io::Read;
+use std::io::{self, BufReader, Read};
 use std::mem;
 use std::pin::Pin;
 
 #[cfg(target_family = "unix")]
-use crate::json::STREAM_BUFFER_SIZE;
-#[cfg(target_family = "unix")]
 use crate::models::StablePortabilityHistoryJSONEntry;
 #[cfg(target_family = "unix")]
 use std::fs;
-#[cfg(target_family = "unix")]
-use std::io::BufReader;
 
 // A trait for history callbacks to allow for generic implementation of
 // batching.
@@ -91,19 +87,66 @@ pub fn batch_and_send<T, U, C>(
     }
 }
 
+// Bound decompression before giving bytes to the JSON parser. Share the
+// remaining budget across history candidates in the archive.
+fn deserialize_safari_history(
+    file: impl Read,
+    remaining_bytes: &mut Option<u64>,
+    callback: impl FnMut(SafariHistoryJSONEntry),
+    metadata_only: bool,
+) -> Result<(), String> {
+    let Some(remaining) = remaining_bytes else {
+        return json::deserialize_top_level(
+            BufReader::with_capacity(STREAM_BUFFER_SIZE, file),
+            ffi::FileType::SafariHistory,
+            callback,
+            metadata_only,
+        );
+    };
+
+    let mut limited = file.take(*remaining);
+    let result = json::deserialize_top_level(
+        BufReader::with_capacity(STREAM_BUFFER_SIZE, &mut limited),
+        ffi::FileType::SafariHistory,
+        callback,
+        metadata_only,
+    );
+    let result = if result.is_ok() && !metadata_only {
+        // The parser stops at the end of the history array. Count the rest of
+        // the entry too, including verifying EOF when it reaches the limit.
+        io::copy(&mut limited, &mut io::sink()).map(|_| ()).map_err(|error| error.to_string())
+    } else {
+        result
+    };
+
+    *remaining = limited.limit();
+    // Take reports EOF at its limit. Probe one extra byte to distinguish an
+    // exact fit from excess output without exposing that byte to the parser.
+    if *remaining == 0
+        && limited.into_inner().read(&mut [0u8; 1]).map_err(|error| error.to_string())? != 0
+    {
+        return Err("Safari history exceeds the uncompressed byte limit".to_string());
+    }
+    result
+}
+
 // Attempts to parse a file in the Safari history format.
 pub fn parse_safari_history(
     archive: &mut ZipFileArchive,
     mut history_callback: UniquePtr<ffi::SafariHistoryCallbackFromRust>,
     history_size_threshold: usize,
+    max_output_bytes: usize,
 ) {
+    let mut remaining_bytes = (max_output_bytes != 0).then_some(max_output_bytes as u64);
     let mut history = CxxVector::<ffi::SafariHistoryEntry>::new();
     let result = archive.fold_files(true, |acc, file, outpath| {
+        if max_output_bytes != 0 && !acc {
+            return false;
+        }
         if should_process_file(outpath, ffi::FileType::SafariHistory) {
-            let stream_reader = ZipEntryBufReader::new(file);
-            let result = json::deserialize_top_level::<SafariHistoryJSONEntry, _>(
-                stream_reader.inner,
-                ffi::FileType::SafariHistory,
+            let result = deserialize_safari_history(
+                file,
+                &mut remaining_bytes,
                 |history_item| {
                     batch_and_send(
                         history_item,
@@ -173,12 +216,6 @@ pub fn parse_stable_portability_history(
 }
 
 // Returns whether the file used by the stream reader is a history file.
-pub fn is_safari_history_file<'a, R: Read>(stream_reader: ZipEntryBufReader<'a, R>) -> bool {
-    json::deserialize_top_level::<SafariHistoryJSONEntry, zip::read::ZipFile<'a, R>>(
-        stream_reader.inner,
-        ffi::FileType::SafariHistory,
-        |_| {},
-        /* metadata_only= */ true,
-    )
-    .is_ok()
+pub fn is_safari_history_file(file: impl Read, remaining_bytes: &mut Option<u64>) -> bool {
+    deserialize_safari_history(file, remaining_bytes, |_| {}, /* metadata_only= */ true).is_ok()
 }

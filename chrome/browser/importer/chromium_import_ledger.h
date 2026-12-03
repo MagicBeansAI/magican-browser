@@ -30,6 +30,9 @@ namespace importer {
 
 // Dictionary pref: source key -> entry.
 inline constexpr char kChromiumImportLedgerPref[] = "magican.import.ledger";
+// Local to a profile. Used to retire the first-run import suggestion.
+inline constexpr char kBrowserImportCompletedPref[] =
+    "magican.import.completed";
 
 void RegisterChromiumImportLedgerPrefs(
     user_prefs::PrefRegistrySyncable* registry);

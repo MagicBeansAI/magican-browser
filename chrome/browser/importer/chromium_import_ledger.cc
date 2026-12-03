@@ -50,6 +50,7 @@ void RegisterChromiumImportLedgerPrefs(
     user_prefs::PrefRegistrySyncable* registry) {
   // Local to this device: it describes files on this Mac.
   registry->RegisterDictionaryPref(kChromiumImportLedgerPref);
+  registry->RegisterBooleanPref(kBrowserImportCompletedPref, false);
 }
 
 std::optional<ChromiumImportLedgerEntry> ReadChromiumImportLedgerEntry(

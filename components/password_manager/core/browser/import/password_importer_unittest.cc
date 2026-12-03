@@ -136,6 +136,12 @@ class PasswordImporterTest : public testing::Test {
     run_loop.Run();
   }
 
+  bool TryGuardedDelete(PasswordImporter::DeleteFileCallback guard) {
+    TestFuture<bool> result;
+    importer_.DeleteFile(std::move(guard), result.GetCallback());
+    return result.Get();
+  }
+
   std::vector<CredentialUIEntry> stored_passwords() {
     return presenter_.GetSavedCredentials();
   }
@@ -235,6 +241,22 @@ TEST_F(PasswordImporterTest, CanDeleteFileAfterImportWithNoErrors) {
   AssertFinishedState();
 
   ASSERT_NO_FATAL_FAILURE(TriggerDeleteFile());
+}
+
+TEST_F(PasswordImporterTest, ReportsGuardedFileDeletionResult) {
+  const base::FilePath path = temp_file_path();
+  ASSERT_TRUE(base::WriteFile(path,
+                              "Url,Username,Password\n"
+                              "https://example.test,user,synthetic\n"));
+  StartImportAndWaitForCompletion(path);
+  AssertFinishedState();
+
+  EXPECT_FALSE(TryGuardedDelete(
+      base::BindRepeating([](const base::FilePath&) { return false; })));
+  EXPECT_TRUE(base::PathExists(path));
+  EXPECT_TRUE(TryGuardedDelete(base::BindRepeating(
+      [](const base::FilePath& path) { return base::DeleteFile(path); })));
+  EXPECT_FALSE(base::PathExists(path));
 }
 
 TEST_F(PasswordImporterTest, CSVImportWithNote) {

@@ -16,6 +16,7 @@
 
 #include "base/files/file_path.h"
 #include "base/functional/callback.h"
+#include "base/functional/callback_helpers.h"
 #include "base/memory/raw_ptr.h"
 #include "base/memory/scoped_refptr.h"
 #include "base/memory/weak_ptr.h"
@@ -43,6 +44,7 @@ class ImportPageHandler;
 namespace magican::browser_import {
 
 class ImportRunRegistry;
+class SafariZipImportClient;
 
 // One import started from magican://import (design sections 3 and 5,
 // appendix A.5): creates the plan's new profiles first, then runs one
@@ -154,6 +156,7 @@ class ImportRun : public importer::ImporterProgressObserver,
     // Indexes into `rows_`, by item.
     std::vector<size_t> rows;
     std::unique_ptr<ChromiumPasswordImportSession> session;
+    std::unique_ptr<SafariZipImportClient> safari_zip;
     std::vector<ChromiumPasswordImportSession::ConflictEntry> conflicts;
     ResolveCallback resolve_callback;
     // Errors the import process reported, until the item ends (bitmask
@@ -179,13 +182,20 @@ class ImportRun : public importer::ImporterProgressObserver,
   void OnTargetProfile(size_t index, Profile* profile);
   void StartNextRun();
   void StartRun(size_t index);
+  void OnZipItem(size_t run,
+                 user_data_importer::ImportItem item,
+                 std::optional<size_t> count,
+                 std::optional<ItemError> error);
+  void OnZipPasswords(size_t run,
+                      const ChromiumPasswordImportSession::Summary& summary);
+  void AdvanceZipIfReady(size_t run);
   void OnKeychainCheck(size_t run, bool started);
   void OnPasswordSummary(size_t run,
                          const ChromiumPasswordImportSession::Summary& summary);
   void DestroySessionSoon(size_t run);
   void DoCancel();
-  // Ends every row that is not terminal or waiting for a choice as
-  // cancelled (or `error` when given, as failed).
+  // Ends each open row as cancelled (or failed if an error was given).
+  // Preserves rows whose conflict choices remain available.
   void EndOpenRows(size_t run, std::optional<ItemError> error);
   void FailRunsOfTarget(size_t target, ItemError error);
   void MaybeFinish();
@@ -258,6 +268,7 @@ class ImportRunRegistry {
 
   // A run is importing.
   bool IsBusy() const;
+  base::ScopedClosureRunner ReserveCsv();
   // The running import, or the finished one whose conflicts wait.
   ImportRun* current() { return current_.get(); }
 
@@ -275,6 +286,7 @@ class ImportRunRegistry {
  private:
   void DeleteIdleRuns();
 
+  bool csv_busy_ = false;
   std::unique_ptr<ImportRun> current_;
   std::vector<std::unique_ptr<ImportRun>> retired_;
   base::ObserverList<Page> pages_;

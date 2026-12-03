@@ -24,12 +24,14 @@ constexpr ItemNameRow kItemNames[] = {
     {user_data_importer::SEARCH_ENGINES, "search_engines"},
     {user_data_importer::AUTOFILL_FORM_DATA, "autofill"},
     {user_data_importer::HOME_PAGE, "home_page"},
+    {user_data_importer::READING_LIST, "reading_list"},
 };
 
 constexpr ImportItem kSupportedItems[] = {
     user_data_importer::FAVORITES,          user_data_importer::HISTORY,
     user_data_importer::PASSWORDS,          user_data_importer::SEARCH_ENGINES,
     user_data_importer::AUTOFILL_FORM_DATA, user_data_importer::HOME_PAGE,
+    user_data_importer::READING_LIST,
 };
 
 // JSON numbers carry counts; base::Value has no unsigned 64-bit integer.

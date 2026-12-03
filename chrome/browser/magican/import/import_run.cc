@@ -4,6 +4,7 @@
 
 #include "chrome/browser/magican/import/import_run.h"
 
+#include <algorithm>
 #include <utility>
 
 #include "base/check.h"
@@ -13,14 +14,17 @@
 #include "base/task/sequenced_task_runner.h"
 #include "base/uuid.h"
 #include "chrome/browser/browser_process.h"
+#include "chrome/browser/importer/chromium_import_ledger.h"
 #include "chrome/browser/importer/chromium_safe_storage_key_cache.h"
 #include "chrome/browser/importer/external_process_importer_host.h"
 #include "chrome/browser/importer/profile_writer.h"
+#include "chrome/browser/magican/import/safari_zip_import_client.h"
 #include "chrome/browser/profiles/keep_alive/profile_keep_alive_types.h"
 #include "chrome/browser/profiles/keep_alive/scoped_profile_keep_alive.h"
 #include "chrome/browser/profiles/profile.h"
 #include "chrome/browser/profiles/profile_avatar_icon_util.h"
 #include "chrome/browser/profiles/profile_manager.h"
+#include "components/prefs/pref_service.h"
 
 namespace magican::browser_import {
 
@@ -137,7 +141,7 @@ bool ImportRun::IsIdle() const {
     return false;
   }
   for (const Run& run : runs_) {
-    if (run.session) {
+    if (run.session || run.safari_zip) {
       return false;
     }
   }
@@ -284,7 +288,8 @@ void ImportRun::StartRun(size_t index) {
 
   uint16_t items = planned.items;
   if (items & user_data_importer::PASSWORDS) {
-    if (password_consent_) {
+    if (password_consent_ &&
+        planned.source.importer_type == user_data_importer::TYPE_CHROMIUM) {
       // The user consented on the page (a verified click on its top-level
       // frame): only now may a session that reads the keychain exist.
       run.session = ChromiumPasswordImportSession::CreateAfterUserConsent(
@@ -297,7 +302,7 @@ void ImportRun::StartRun(size_t index) {
           base::BindOnce(&ImportRun::OnKeychainCheck,
                          weak_factory_.GetWeakPtr(), index,
                          /*started=*/false));
-    } else {
+    } else if (!password_consent_) {
       // "Skip passwords": no session, no keychain, the login databases are
       // not even copied.
       items &= ~user_data_importer::PASSWORDS;
@@ -317,6 +322,21 @@ void ImportRun::StartRun(size_t index) {
   }
 
   current_run_ = index;
+  if (planned.source.browser_id == "safari-zip") {
+    for (ImportItem item : SupportedItems()) {
+      if (items & item) {
+        ImportItemStarted(item);
+      }
+    }
+    run.safari_zip = std::make_unique<SafariZipImportClient>(
+        profile, planned.source.source_path, items,
+        base::BindRepeating(&ImportRun::OnZipItem, weak_factory_.GetWeakPtr(),
+                            index),
+        base::BindRepeating(&ImportRun::OnZipPasswords,
+                            weak_factory_.GetWeakPtr(), index));
+    run.safari_zip->Start();
+    return;
+  }
   auto* host = new ExternalProcessImporterHost();
   host_ = host;
   host->set_headless();
@@ -328,6 +348,50 @@ void ImportRun::StartRun(size_t index) {
   // after this call.
   host->StartImportSettings(planned.source, profile, items,
                             new ProfileWriter(profile));
+}
+
+void ImportRun::OnZipItem(size_t run,
+                          ImportItem item,
+                          std::optional<size_t> count,
+                          std::optional<ItemError> error) {
+  const auto row = RowIndexFor(run, item);
+  if (!row || rows_[*row].IsTerminal()) {
+    return;
+  }
+  SetRow(*row, error ? RowState::kFailed : RowState::kDone, error);
+  if (count) {
+    rows_[*row].counts.emplace().imported = *count;
+  }
+  failed_ |= error.has_value();
+  SendProgress(*row);
+  AdvanceZipIfReady(run);
+}
+
+void ImportRun::OnZipPasswords(
+    size_t run,
+    const ChromiumPasswordImportSession::Summary& summary) {
+  failed_ |= summary.outcome == Outcome::kImportFailed;
+  OnPasswordSummary(run, summary);
+  AdvanceZipIfReady(run);
+}
+
+void ImportRun::AdvanceZipIfReady(size_t index) {
+  Run& run = runs_[index];
+  for (size_t index_in_rows : run.rows) {
+    const ProgressRow& row = rows_[index_in_rows];
+    if (!row.IsTerminal() && row.state != RowState::kNeedsChoice) {
+      return;
+    }
+  }
+  if (!run.ended) {
+    run.ended = true;
+    current_run_.reset();
+    if (run.conflicts.empty() && !run.resolve_callback) {
+      DestroySessionSoon(index);
+    }
+    PostToSelf(
+        base::BindOnce(&ImportRun::StartNextRun, weak_factory_.GetWeakPtr()));
+  }
 }
 
 void ImportRun::ImportStarted() {}
@@ -474,6 +538,10 @@ void ImportRun::OnPasswordSummary(
 
   run.conflicts.clear();
   ApplyPasswordSummary(summary, row);
+  if (finished_ && row.state == RowState::kDone && page_profile_) {
+    page_profile_->GetPrefs()->SetBoolean(importer::kBrowserImportCompletedPref,
+                                          true);
+  }
   if (summary.outcome == Outcome::kCancelled && !cancelling_) {
     // Not the user's cancel: the import process died or never sent the
     // logins.
@@ -488,7 +556,9 @@ void ImportRun::OnPasswordSummary(
     SendProgress(*row_index);
   }
   // Called from inside the session: destroy it later.
-  DestroySessionSoon(run_index);
+  if (!run.safari_zip || run.ended) {
+    DestroySessionSoon(run_index);
+  }
   MaybeFinish();
 }
 
@@ -499,6 +569,7 @@ void ImportRun::DestroySessionSoon(size_t run) {
           return;
         }
         self->runs_[run].session.reset();
+        self->runs_[run].safari_zip.reset();
         self->registry_->OnRunMaybeIdle(self.get());
       },
       weak_factory_.GetWeakPtr(), run));
@@ -519,7 +590,8 @@ std::optional<ImportRun::ResolveError> ImportRun::ResolveConflicts(
     return ResolveError::kUnknownRun;
   }
   Run& run = runs_[*index];
-  if (!run.session || run.conflicts.empty() || run.resolve_callback) {
+  if ((!run.session && !run.safari_zip) || run.conflicts.empty() ||
+      run.resolve_callback) {
     return ResolveError::kUnknownRun;
   }
   for (int id : ids) {
@@ -538,15 +610,24 @@ std::optional<ImportRun::ResolveError> ImportRun::ResolveConflicts(
   if (!HasPendingConflicts()) {
     conflict_timer_.Stop();
   }
-  run.session->ResolveConflicts(ids);
+  if (run.safari_zip) {
+    run.safari_zip->ResolveConflicts(ids);
+  } else {
+    run.session->ResolveConflicts(ids);
+  }
   return std::nullopt;
 }
 
 void ImportRun::ResolveAllConflictsKeepingSaved() {
   conflict_timer_.Stop();
   for (Run& run : runs_) {
-    if (run.session && !run.conflicts.empty() && !run.resolve_callback) {
-      run.conflicts.clear();
+    if (run.conflicts.empty() || run.resolve_callback) {
+      continue;
+    }
+    run.conflicts.clear();
+    if (run.safari_zip) {
+      run.safari_zip->ResolveConflicts({});
+    } else if (run.session) {
       run.session->ResolveConflicts({});
     }
   }
@@ -591,6 +672,18 @@ void ImportRun::DoCancel() {
       // decrypted rows are freed.
       run.session->Cancel();
     }
+    if (run.safari_zip) {
+      run.safari_zip.reset();
+      run.ended = true;
+      if (const auto row = RowIndexFor(i, user_data_importer::PASSWORDS);
+          row && rows_[*row].state == RowState::kNeedsChoice) {
+        SetRow(*row, RowState::kCancelled, std::nullopt);
+        SendProgress(*row);
+      }
+      if (run.resolve_callback) {
+        std::move(run.resolve_callback).Run(std::nullopt);
+      }
+    }
     EndOpenRows(i, std::nullopt);
   }
   MaybeFinish();
@@ -599,7 +692,8 @@ void ImportRun::DoCancel() {
 void ImportRun::EndOpenRows(size_t run, std::optional<ItemError> error) {
   for (size_t row_index : runs_[run].rows) {
     const ProgressRow& row = rows_[row_index];
-    if (row.IsTerminal() || row.state == RowState::kNeedsChoice) {
+    if (row.IsTerminal() || (row.state == RowState::kNeedsChoice &&
+                             !runs_[run].conflicts.empty())) {
       continue;
     }
     if (error) {
@@ -630,10 +724,15 @@ void ImportRun::OnProfileWillBeDestroyed(Profile* profile) {
       }
       if (current_run_ == i && host_) {
         host_->Cancel();
+      } else if (current_run_ == i && run.safari_zip) {
+        current_run_.reset();
+        PostToSelf(base::BindOnce(&ImportRun::StartNextRun,
+                                  weak_factory_.GetWeakPtr()));
       }
       // The session's password stores belong to `profile`: it must go now.
       run.conflicts.clear();
       run.session.reset();
+      run.safari_zip.reset();
       if (run.resolve_callback) {
         std::move(run.resolve_callback).Run(std::nullopt);
       }
@@ -661,6 +760,12 @@ void ImportRun::MaybeFinish() {
     }
   }
   outcome_cancelled_ = cancelling_;
+  if (page_profile_ && std::ranges::any_of(rows_, [](const ProgressRow& row) {
+        return row.state == RowState::kDone;
+      })) {
+    page_profile_->GetPrefs()->SetBoolean(importer::kBrowserImportCompletedPref,
+                                          true);
+  }
   // `import-finished` is the last event of this import (A.5).
   SendEvent("import-finished",
             base::DictValue().Set("summary", SummaryValue()));
@@ -789,7 +894,21 @@ bool ImportRunRegistry::HasPagesFor(const base::FilePath& profile_path) {
 }
 
 bool ImportRunRegistry::IsBusy() const {
-  return current_ && current_->IsRunning();
+  return csv_busy_ || (current_ && current_->IsRunning());
+}
+
+base::ScopedClosureRunner ImportRunRegistry::ReserveCsv() {
+  if (IsBusy()) {
+    return {};
+  }
+  csv_busy_ = true;
+  return base::ScopedClosureRunner(base::BindOnce(
+      [](base::WeakPtr<ImportRunRegistry> registry) {
+        if (registry) {
+          registry->csv_busy_ = false;
+        }
+      },
+      weak_factory_.GetWeakPtr()));
 }
 
 ImportRun* ImportRunRegistry::StartRun(std::unique_ptr<ImportRun> run) {

@@ -107,7 +107,12 @@ void ExternalProcessImporterHost::StartImportSettings(
 
   CheckForLoadedModels(items_);
 
-  if (source_profile_.importer_type == user_data_importer::TYPE_CHROMIUM) {
+  if (source_profile_.importer_type == user_data_importer::TYPE_CHROMIUM
+#if BUILDFLAG(IS_MAC)
+      || (source_profile_.importer_type == user_data_importer::TYPE_SAFARI &&
+          (items_ & user_data_importer::HISTORY))
+#endif
+  ) {
     // The browser owns the directory the import process copies into, so a
     // dead import process can't leave the copies behind.
     waiting_for_snapshot_dir_ = true;

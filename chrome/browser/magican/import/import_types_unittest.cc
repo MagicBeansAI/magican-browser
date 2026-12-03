@@ -30,7 +30,7 @@ TEST(MagicanImportTypesTest, ItemNamesRoundTripInDisplayOrder) {
     EXPECT_EQ(ItemFromName(ItemName(item)), item);
   }
   // Page items with no Chromium-family import yet, and cookies.
-  EXPECT_FALSE(ItemFromName("reading_list"));
+  EXPECT_EQ(ItemFromName("reading_list"), user_data_importer::READING_LIST);
   EXPECT_FALSE(ItemFromName("cookies"));
   EXPECT_EQ(ItemName(user_data_importer::COOKIES), "");
 }

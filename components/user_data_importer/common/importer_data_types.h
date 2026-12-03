@@ -29,7 +29,8 @@ enum ImportItem {
   SEARCH_ENGINES = 1 << 4,
   HOME_PAGE = 1 << 5,
   AUTOFILL_FORM_DATA = 1 << 6,
-  ALL = (1 << 7) - 1  // All the bits should be 1, hence the -1.
+  ALL = (1 << 7) - 1,     // The items available to the legacy importer.
+  READING_LIST = 1 << 7,  // Safari export ZIP, handled in the browser.
 };
 
 // Information about a profile needed by an importer to do import work.
