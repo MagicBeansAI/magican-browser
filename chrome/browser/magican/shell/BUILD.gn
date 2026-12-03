@@ -169,6 +169,9 @@ source_set("shell") {
     "//ui/views/controls/webview",
   ]
 
+  # ShellCanServeLaunchProfile (the controller uses it on every platform).
+  deps += [ ":os_url_rules" ]
+
   if (is_mac) {
     deps += [ "//chrome/browser/magican/android_observation" ]
   }
