@@ -4,8 +4,8 @@
 
 // The Linux credential platform (P7-linux L4): the login-keychain
 // equivalents over the Secret Service (L3), the SimpleURLLoader fetch
-// transport, and the permission words. The Edge provider over these is the
-// shared credential_edge_provider.cc.
+// transport, and the permission words from the Linux PermissionStatus (L6).
+// The Edge provider over these is the shared credential_edge_provider.cc.
 
 #include <memory>
 #include <optional>
@@ -22,8 +22,10 @@
 #include "chrome/browser/magican/os/credential_store.h"
 #include "chrome/browser/magican/os/credential_store_mutation.h"
 #include "chrome/browser/magican/os/os_capability.h"
+#include "chrome/browser/magican/os/permission_status.h"
 
 #if BUILDFLAG(USE_DBUS)
+#include "chrome/browser/magican/os/linux/permission_status_linux.h"
 #include "chrome/browser/magican/os/linux/secret_service_linux.h"
 #endif
 
@@ -122,12 +124,39 @@ class SecretServiceSessionSource : public SessionSource {
   }
 };
 
-// P7-linux L6 brings the Linux PermissionStatus. Until then every word is
-// "unknown", which callers already treat as not granted. Linux has no Full
-// Disk Access, so that row stays "unknown" for good.
+#if BUILDFLAG(USE_DBUS)
+std::string PermissionWord(os::OsResult<os::PermissionGrant> grant) {
+  switch (grant.value_or(os::PermissionGrant::kUnknown)) {
+    case os::PermissionGrant::kGranted:
+      return "granted";
+    case os::PermissionGrant::kMissing:
+      return "missing";
+    case os::PermissionGrant::kUnknown:
+      return "unknown";
+  }
+  return "unknown";
+}
+#endif  // BUILDFLAG(USE_DBUS)
+
+// The Linux PermissionStatus (P7-linux L6), read quietly on the caller's
+// worker. Linux has no Full Disk Access, so that row stays "unknown" for
+// good (the adapter answers kUnsupported). A build without D-Bus has no
+// adapter, and every word stays "unknown".
 class LinuxPermissionStatusSource : public TccStatusSource {
  public:
-  TccStatuses Read() override { return TccStatuses(); }
+  TccStatuses Read() override {
+    TccStatuses words;
+#if BUILDFLAG(USE_DBUS)
+    const os::PermissionStatus& status = os::LinuxPermissionStatus();
+    words.microphone =
+        PermissionWord(status.Read(os::PermissionKind::kMicrophone));
+    words.accessibility =
+        PermissionWord(status.Read(os::PermissionKind::kAccessibility));
+    words.screen_recording =
+        PermissionWord(status.Read(os::PermissionKind::kScreenRecording));
+#endif  // BUILDFLAG(USE_DBUS)
+    return words;
+  }
 };
 
 }  // namespace

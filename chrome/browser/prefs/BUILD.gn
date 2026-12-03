@@ -490,6 +490,7 @@ source_set("impl") {
 
   if (!is_android) {
     deps += [
+      "//chrome/browser/importer",
       "//chrome/browser/indigo",
       "//chrome/browser/magican/overlay",
       "//chrome/browser/ui/read_anything:prefs",

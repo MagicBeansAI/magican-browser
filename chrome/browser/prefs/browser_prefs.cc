@@ -312,6 +312,7 @@
 #include "chrome/browser/child_module/child_module_manager.h"
 #include "chrome/browser/desktop_to_mobile_promos/promos_utils.h"  // nogncheck crbug.com/40147906
 #include "chrome/browser/gcm/gcm_product_util.h"
+#include "chrome/browser/importer/chromium_import_ledger.h"
 #include "chrome/browser/indigo/indigo_prefs.h"
 #include "chrome/browser/magican/overlay/automation_overlay_controller.h"
 #include "chrome/browser/magican/theme/magican_frame_palette.h"
@@ -2171,6 +2172,7 @@ void RegisterProfilePrefs(user_prefs::PrefRegistrySyncable* registry,
   indigo::prefs::RegisterProfilePrefs(registry);
   magican::AutomationOverlayController::RegisterProfilePrefs(registry);
   magican::theme::RegisterProfilePrefs(registry);
+  importer::RegisterChromiumImportLedgerPrefs(registry);
 #endif
 #if BUILDFLAG(IS_MAC) || BUILDFLAG(IS_LINUX)
   magican::sync::RegisterProfilePrefs(registry);

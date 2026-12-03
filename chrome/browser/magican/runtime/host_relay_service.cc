@@ -26,6 +26,7 @@
 #include "base/threading/scoped_blocking_call.h"
 #include "base/threading/thread.h"
 #include "chrome/browser/lifetime/termination_notification.h"
+#include "chrome/browser/magican/common/headless_gate.h"
 #include "chrome/browser/magican/runtime/container_create.h"
 #include "chrome/browser/magican/runtime/container_runtime.h"
 #include "chrome/browser/magican/runtime/host_relay_session.h"
@@ -182,6 +183,11 @@ void Stop() {
 
 void MaybeStartHostRelay() {
   if (Slot()) {
+    return;
+  }
+  // T5: the per-user relay lock and the runtime lifecycle belong to the
+  // user's own browser.
+  if (SkipDesktopSingletonWhenHeadless("host relay")) {
     return;
   }
   std::unique_ptr<HostRelay> relay = HostRelay::Start();

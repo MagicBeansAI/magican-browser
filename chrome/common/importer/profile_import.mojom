@@ -57,11 +57,28 @@ struct ImportedPasswordForm {
 // These are messages sent from the profile import process to the browser.
 // These messages send information about the status of the import and individual
 // import tasks.
+// A Chromium-family browser's saved login, password still encrypted. The
+// import process never holds a key; the browser decrypts after consent.
+struct EncryptedLogin {
+  string origin_url;
+  string signon_realm;
+  mojo_base.mojom.String16 username;
+  array<uint8> encrypted_password;
+  bool blocked_by_user;
+  // Chromium's PasswordForm::Scheme as stored (0 is an HTML form).
+  int32 scheme;
+  // Newest of the row's times, microseconds since 1601; 0 if unknown.
+  int64 recency;
+};
+
 interface ProfileImportObserver {
   OnImportStart();
   OnImportFinished(bool succeeded, string error_msg);
   OnImportItemStart(ImportItem item);
   OnImportItemFinished(ImportItem item);
+  // `item` could not be read, fully or in part. `error` is an
+  // importer::ImportItemError value; OnImportItemFinished still follows.
+  OnImportItemFailed(ImportItem item, int32 error);
 
   // These messages send data from the external importer process back to the
   // process host so it can be written to the profile.
@@ -83,6 +100,8 @@ interface ProfileImportObserver {
   OnAutofillFormDataImportStart(uint32 total_autofill_form_data_entry_count);
   OnAutofillFormDataImportGroup(
       array<ImporterAutofillFormDataEntry> autofill_form_data_entry_group);
+  OnEncryptedLoginsImportStart(uint32 total_logins_count);
+  OnEncryptedLoginsImportGroup(array<EncryptedLogin> logins_group);
 };
 
 // This interface is used to control the import process.

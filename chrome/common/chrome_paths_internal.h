@@ -79,6 +79,24 @@ bool GetUserVideosDirectory(base::FilePath* result);
 // Chromium.app/Contents/Frameworks/Chromium Framework.framework/Versions/X.
 base::FilePath GetFrameworkBundlePath();
 
+// Magican (T5; C1, 4 Dec 05:50): the fenced headless browser runs from
+// Magican.app/Contents/Helpers/Magican Fenced Browser.app, whose Info.plist
+// sets this key to true. It is a browser process (no --type) but LSUIElement,
+// so base::apple::IsBackgroundOnlyProcess() is true for it as for a child
+// helper; this tells the two apart.
+inline constexpr char kMagicanFencedBrowserInfoKey[] = "MagicanFencedBrowser";
+bool IsMagicanFencedBrowserBundle();
+
+// GetFrameworkBundlePath() from the running bundle's Contents directory:
+// - the main app: Contents/Frameworks/<framework>/Versions/<version>;
+// - a child helper (`background_only`), inside the versioned framework's
+//   Helpers: up three to the versioned framework directory;
+// - the fenced browser (`fenced`), in the outer app's Contents/Helpers: up
+//   three to the outer Contents, then as the main app.
+base::FilePath FrameworkBundlePathForContents(const base::FilePath& contents,
+                                              bool background_only,
+                                              bool fenced);
+
 // Get the local library directory.
 bool GetLocalLibraryDirectory(base::FilePath* result);
 

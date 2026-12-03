@@ -10,10 +10,12 @@
 #include "base/check_op.h"
 #include "base/debug/dump_without_crashing.h"
 #include "base/functional/bind.h"
+#include "base/numerics/safe_conversions.h"
 #include "base/strings/string_number_conversions.h"
 #include "base/strings/utf_string_conversions.h"
 #include "base/task/task_runner.h"
 #include "build/build_config.h"
+#include "chrome/common/importer/imported_encrypted_login.h"
 #include "chrome/common/importer/importer_autofill_form_data_entry.h"
 #include "components/user_data_importer/common/imported_bookmark_entry.h"
 #include "components/user_data_importer/common/importer_data_types.h"
@@ -27,6 +29,7 @@ const int kNumBookmarksToSend = 100;
 const int kNumHistoryRowsToSend = 100;
 const int kNumFaviconsToSend = 100;
 const int kNumAutofillFormDataToSend = 100;
+const size_t kNumEncryptedLoginsToSend = 100;
 
 } // namespace
 
@@ -135,6 +138,27 @@ void ExternalProcessImporterBridge::SetAutofillFormData(
   DCHECK_EQ(0, autofill_form_data_entries_left);
 }
 
+void ExternalProcessImporterBridge::SetEncryptedLogins(
+    const std::vector<ImportedEncryptedLogin>& logins) {
+  observer_->OnEncryptedLoginsImportStart(
+      base::checked_cast<uint32_t>(logins.size()));
+  for (size_t start = 0; start < logins.size();
+       start += kNumEncryptedLoginsToSend) {
+    const size_t end =
+        std::min(logins.size(), start + kNumEncryptedLoginsToSend);
+    std::vector<chrome::mojom::EncryptedLoginPtr> group;
+    group.reserve(end - start);
+    for (size_t i = start; i < end; ++i) {
+      const ImportedEncryptedLogin& login = logins[i];
+      group.push_back(chrome::mojom::EncryptedLogin::New(
+          login.origin_url, login.signon_realm, login.username,
+          login.encrypted_password, login.blocked_by_user, login.scheme,
+          login.recency));
+    }
+    observer_->OnEncryptedLoginsImportGroup(std::move(group));
+  }
+}
+
 void ExternalProcessImporterBridge::NotifyStarted() {
   observer_->OnImportStart();
 }
@@ -147,6 +171,12 @@ void ExternalProcessImporterBridge::NotifyItemStarted(
 void ExternalProcessImporterBridge::NotifyItemEnded(
     user_data_importer::ImportItem item) {
   observer_->OnImportItemFinished(item);
+}
+
+void ExternalProcessImporterBridge::NotifyItemFailed(
+    user_data_importer::ImportItem item,
+    importer::ImportItemError error) {
+  observer_->OnImportItemFailed(item, static_cast<int32_t>(error));
 }
 
 void ExternalProcessImporterBridge::NotifyEnded() {

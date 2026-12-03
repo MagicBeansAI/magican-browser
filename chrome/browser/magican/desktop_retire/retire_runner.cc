@@ -9,7 +9,6 @@
 #include <algorithm>
 #include <utility>
 
-#include "base/containers/contains.h"
 #include "base/files/file_util.h"
 #include "base/files/scoped_file.h"
 #include "base/strings/strcat.h"
@@ -43,7 +42,7 @@ bool NamesBrowser(const std::optional<std::string>& contents) {
 
 void AddUnique(std::vector<base::FilePath>& paths, base::FilePath path) {
   path = path.StripTrailingSeparators();
-  if (!path.empty() && !base::Contains(paths, path)) {
+  if (!path.empty() && !std::ranges::contains(paths, path)) {
     paths.push_back(std::move(path));
   }
 }

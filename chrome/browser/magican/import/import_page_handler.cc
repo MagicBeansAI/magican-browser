@@ -1,0 +1,662 @@
+// Copyright 2026 The Chromium Authors
+// Use of this source code is governed by a BSD-style license that can be
+// found in the LICENSE file.
+
+#include "chrome/browser/magican/import/import_page_handler.h"
+
+#include <algorithm>
+#include <memory>
+#include <utility>
+
+#include "base/feature_list.h"
+#include "base/functional/bind.h"
+#include "base/functional/callback_helpers.h"
+#include "base/memory/scoped_refptr.h"
+#include "base/strings/strcat.h"
+#include "base/strings/string_util.h"
+#include "base/strings/utf_string_conversions.h"
+#include "base/task/thread_pool.h"
+#include "base/types/pass_key.h"
+#include "base/uuid.h"
+#include "chrome/browser/browser_process.h"
+#include "chrome/browser/importer/chromium_import_ledger.h"
+#include "chrome/browser/importer/chromium_profile_discovery.h"
+#include "chrome/browser/magican/import/import_constants.h"
+#include "chrome/browser/profiles/profile.h"
+#include "chrome/browser/profiles/profile_attributes_entry.h"
+#include "chrome/browser/profiles/profile_attributes_storage.h"
+#include "chrome/browser/profiles/profile_manager.h"
+#include "chrome/browser/shell_integration.h"
+#include "chrome/common/importer/chromium_browser_registry.h"
+#include "components/prefs/pref_service.h"
+#include "content/public/browser/render_frame_host.h"
+#include "content/public/browser/web_contents.h"
+#include "content/public/browser/web_ui.h"
+#include "url/gurl.h"
+#include "url/origin.h"
+
+namespace magican {
+
+namespace {
+
+using browser_import::ErrorCode;
+using browser_import::ImportPlan;
+using browser_import::ImportRun;
+using browser_import::ImportRunRegistry;
+using browser_import::PasswordChoice;
+using browser_import::PlannedRun;
+using browser_import::TargetInfo;
+using browser_import::TargetKind;
+using user_data_importer::SourceProfile;
+
+constexpr char kInvokeMessage[] = "magicanInvoke";
+constexpr char kChromiumSourcePrefix[] = "chromium:";
+
+// A home page is shown, never followed; longer ones are not sent.
+constexpr size_t kMaxHomePageDisplayLength = 2048;
+
+enum class Method {
+  kGetSources,
+  kScanSource,
+  kGetPlan,
+  kStart,
+  kCancel,
+  kGetSession,
+  kResolvePasswordConflicts,
+  kSetDefaultBrowser,
+  // Later slices (Safari ZIP, Full Disk Access, passwords CSV): answered
+  // `not_available` until they land.
+  kNotYetAvailable,
+};
+
+struct MethodRow {
+  std::string_view name;
+  Method method;
+};
+
+constexpr MethodRow kMethods[] = {
+    {"import_get_sources", Method::kGetSources},
+    {"import_scan_source", Method::kScanSource},
+    {"import_get_plan", Method::kGetPlan},
+    {"import_start", Method::kStart},
+    {"import_cancel", Method::kCancel},
+    {"import_get_session", Method::kGetSession},
+    {"import_resolve_password_conflicts", Method::kResolvePasswordConflicts},
+    {"import_set_default_browser", Method::kSetDefaultBrowser},
+    {"import_pick_file", Method::kNotYetAvailable},
+    {"import_passwords_csv", Method::kNotYetAvailable},
+    {"import_delete_file", Method::kNotYetAvailable},
+    {"import_open_full_disk_access_settings", Method::kNotYetAvailable},
+    {"import_relaunch_and_resume", Method::kNotYetAvailable},
+};
+
+std::optional<Method> FindMethod(std::string_view name) {
+  for (const MethodRow& row : kMethods) {
+    if (row.name == name) {
+      return row.method;
+    }
+  }
+  return std::nullopt;
+}
+
+// Worker thread: file reads and app lookups only, never the keychain.
+ImportPageHandler::Discovery Discover() {
+  ImportPageHandler::Discovery discovery;
+  discovery.default_browser_bundle_id = importer::GetDefaultBrowserBundleId();
+  discovery.profiles = importer::DetectChromiumProfiles(
+      importer::GetDefaultChromiumImportRoot(),
+      base::FeatureList::IsEnabled(importer::kMagicanImportUnconfirmedBrowsers),
+      discovery.default_browser_bundle_id,
+      base::BindRepeating(&importer::IsBundleRunning));
+  return discovery;
+}
+
+// The plan shows the home page as text. A URL with a user name or password
+// is not sent at all (A.4), and the display is bounded.
+std::optional<std::string> HomePageForDisplay(const GURL& url) {
+  if (url.has_username() || url.has_password() ||
+      url.spec().size() > kMaxHomePageDisplayLength) {
+    return std::nullopt;
+  }
+  return url.spec();
+}
+
+// Worker thread: what the plan needs from disk and the system, right now
+// (A.4: get_plan re-reads `running`).
+ImportPlan ReadPlanFacts(ImportPlan plan) {
+  const importer::ChromiumBrowserInfo* browser =
+      importer::FindChromiumBrowser(plan.browser_id);
+  plan.source_running =
+      browser && importer::IsBundleRunning(browser->bundle_id);
+  plan.keychain_item =
+      browser ? std::string(browser->keychain_service) : std::string();
+  for (PlannedRun& run : plan.runs) {
+    if (!(run.items & user_data_importer::HOME_PAGE)) {
+      continue;
+    }
+    if (std::optional<GURL> home_page =
+            importer::ReadChromiumProfileHomePage(run.source.source_path)) {
+      run.home_page_url = HomePageForDisplay(*home_page);
+    }
+  }
+  plan.offer_default_browser =
+      shell_integration::GetDefaultBrowser() != shell_integration::IS_DEFAULT;
+  return plan;
+}
+
+std::string SourceIdFor(std::string_view browser_id) {
+  return base::StrCat({kChromiumSourcePrefix, browser_id});
+}
+
+}  // namespace
+
+ImportPageHandler::Discovery::Discovery() = default;
+ImportPageHandler::Discovery::Discovery(Discovery&&) = default;
+ImportPageHandler::Discovery& ImportPageHandler::Discovery::operator=(
+    Discovery&&) = default;
+ImportPageHandler::Discovery::~Discovery() = default;
+
+ImportPageHandler::ImportPageHandler(Profile* profile)
+    : profile_(profile), profile_path_(profile->GetPath()) {
+  ImportRunRegistry::Get().AddPage(this);
+}
+
+ImportPageHandler::~ImportPageHandler() {
+  // The last page closing resolves waiting conflicts (keeping saved
+  // passwords).
+  ImportRunRegistry::Get().RemovePage(this);
+}
+
+void ImportPageHandler::RegisterMessages() {
+  web_ui()->RegisterMessageCallback(
+      kInvokeMessage, base::BindRepeating(&ImportPageHandler::HandleInvoke,
+                                          base::Unretained(this)));
+}
+
+void ImportPageHandler::OnJavascriptDisallowed() {
+  // A reload or navigation: replies in flight are dropped, and the next
+  // document starts without discovery, plan or picked state. A running
+  // import and its waiting conflicts stay (import_get_session).
+  weak_factory_.InvalidateWeakPtrs();
+  discovered_.clear();
+  default_browser_bundle_id_.clear();
+  plan_.reset();
+}
+
+const base::FilePath& ImportPageHandler::GetPageProfilePath() const {
+  return profile_path_;
+}
+
+browser_import::ImportRun* ImportPageHandler::OwnRun(
+    const std::string* import_id) {
+  ImportRun* run = ImportRunRegistry::Get().current();
+  if (!run || run->owner_profile_path() != profile_path_ ||
+      (import_id && run->import_id() != *import_id)) {
+    return nullptr;
+  }
+  return run;
+}
+
+void ImportPageHandler::OnImportEvent(std::string_view name,
+                                      const base::DictValue& payload) {
+  if (IsJavascriptAllowed() && PageFrame()) {
+    FireWebUIListener(name, payload);
+  }
+}
+
+content::RenderFrameHost* ImportPageHandler::PageFrame() {
+  content::RenderFrameHost* frame = web_ui()->GetRenderFrameHost();
+  if (!frame || frame != web_ui()->GetWebContents()->GetPrimaryMainFrame() ||
+      !frame->GetLastCommittedOrigin().IsSameOriginWith(
+          url::Origin::Create(GURL(browser_import::kImportUrl)))) {
+    return nullptr;
+  }
+  return frame;
+}
+
+void ImportPageHandler::Reject(const base::Value& callback_id, ErrorCode code) {
+  RejectJavascriptCallback(callback_id, browser_import::MakeRejection(code));
+}
+
+void ImportPageHandler::HandleInvoke(const base::ListValue& args) {
+  content::RenderFrameHost* frame = PageFrame();
+  // Without the page's frame or a callback id there is no one to answer.
+  if (!frame || args.empty() || !args[0].is_string()) {
+    return;
+  }
+  AllowJavascript();
+  const base::Value& callback_id = args[0];
+  if (args.size() < 2 || args.size() > 3 || !args[1].is_string()) {
+    Reject(callback_id, ErrorCode::kNotAvailable);
+    return;
+  }
+  std::optional<Method> method = FindMethod(args[1].GetString());
+  if (!method) {
+    Reject(callback_id, ErrorCode::kNotAvailable);
+    return;
+  }
+  // `args` is always a dictionary when present (A.1).
+  const base::DictValue no_args;
+  const base::DictValue* method_args = &no_args;
+  if (args.size() == 3) {
+    method_args = args[2].GetIfDict();
+    if (!method_args) {
+      Reject(callback_id, ErrorCode::kBadArguments);
+      return;
+    }
+  }
+
+  switch (*method) {
+    case Method::kGetSources:
+      GetSources(callback_id.Clone());
+      return;
+    case Method::kScanSource:
+      ScanSource(callback_id, *method_args);
+      return;
+    case Method::kGetPlan:
+      GetPlan(callback_id.Clone(), *method_args);
+      return;
+    case Method::kStart:
+      Start(callback_id, *method_args, frame);
+      return;
+    case Method::kCancel:
+      CancelImport(callback_id, *method_args);
+      return;
+    case Method::kGetSession:
+      GetSession(callback_id);
+      return;
+    case Method::kResolvePasswordConflicts:
+      ResolveConflicts(callback_id, *method_args, frame);
+      return;
+    case Method::kSetDefaultBrowser:
+      SetDefaultBrowser(callback_id, frame);
+      return;
+    case Method::kNotYetAvailable:
+      Reject(callback_id, ErrorCode::kNotAvailable);
+      return;
+  }
+}
+
+// import_get_sources ----------------------------------------------------------
+
+void ImportPageHandler::GetSources(base::Value callback_id) {
+  base::ThreadPool::PostTaskAndReplyWithResult(
+      FROM_HERE,
+      {base::MayBlock(), base::TaskPriority::USER_VISIBLE,
+       base::TaskShutdownBehavior::SKIP_ON_SHUTDOWN},
+      base::BindOnce(&Discover),
+      base::BindOnce(&ImportPageHandler::OnDiscovered,
+                     weak_factory_.GetWeakPtr(), std::move(callback_id)));
+}
+
+void ImportPageHandler::OnDiscovered(base::Value callback_id,
+                                     Discovery discovery) {
+  discovered_ = std::move(discovery.profiles);
+  default_browser_bundle_id_ = std::move(discovery.default_browser_bundle_id);
+  ResolveJavascriptCallback(callback_id, SourcesValue());
+}
+
+base::DictValue ImportPageHandler::SourcesValue() const {
+  const PrefService& prefs = *profile_->GetPrefs();
+  base::ListValue sources;
+  std::vector<std::string> browser_order;
+  for (const SourceProfile& profile : discovered_) {
+    if (std::ranges::find(browser_order, profile.browser_id) ==
+        browser_order.end()) {
+      browser_order.push_back(profile.browser_id);
+    }
+  }
+  for (const std::string& browser_id : browser_order) {
+    const importer::ChromiumBrowserInfo* browser =
+        importer::FindChromiumBrowser(browser_id);
+    if (!browser) {
+      continue;
+    }
+    base::ListValue profiles;
+    base::Time source_last_import;
+    bool running = false;
+    for (const SourceProfile& profile : discovered_) {
+      if (profile.browser_id != browser_id) {
+        continue;
+      }
+      running |= profile.source_running;
+      std::optional<importer::ChromiumImportLedgerEntry> ledger =
+          importer::ReadChromiumImportLedgerEntry(
+              prefs, importer::MakeChromiumImportSourceKey(
+                         profile.browser_id, profile.profile_dir));
+      const base::Time last_import =
+          ledger ? ledger->last_import : base::Time();
+      source_last_import = std::max(source_last_import, last_import);
+      profiles.Append(
+          base::DictValue()
+              .Set("id", browser_import::SourceProfileId(profile))
+              .Set("name", base::UTF16ToUTF8(profile.profile))
+              .Set("account_label", base::UTF16ToUTF8(profile.account_label))
+              .Set("last_used", profile.last_used)
+              .Set("last_imported_ms", browser_import::TimeToValue(last_import))
+              .Set("items",
+                   browser_import::ItemsToList(profile.services_supported)));
+    }
+    sources.Append(
+        base::DictValue()
+            .Set("id", SourceIdFor(browser_id))
+            .Set("kind", "chromium")
+            .Set("browser_id", browser_id)
+            .Set("name", browser->display_name)
+            .Set("is_default_browser",
+                 !default_browser_bundle_id_.empty() &&
+                     base::EqualsCaseInsensitiveASCII(
+                         browser->bundle_id, default_browser_bundle_id_))
+            .Set("running", running)
+            .Set("profiles", std::move(profiles))
+            .Set("last_imported_ms",
+                 browser_import::TimeToValue(source_last_import))
+            .Set("full_disk_access", base::Value())
+            .Set("keychain_item", browser->keychain_service));
+  }
+
+  base::ListValue targets;
+  for (const TargetInfo& target : ListTargets()) {
+    targets.Append(base::DictValue()
+                       .Set("id", target.id)
+                       .Set("name", target.name)
+                       .Set("current", target.current));
+  }
+  return base::DictValue()
+      .Set("sources", std::move(sources))
+      .Set("targets", std::move(targets));
+}
+
+std::vector<TargetInfo> ImportPageHandler::ListTargets() const {
+  std::vector<TargetInfo> targets;
+  const base::FilePath& current_path = profile_path_;
+  ProfileManager* manager =
+      g_browser_process ? g_browser_process->profile_manager() : nullptr;
+  bool has_current = false;
+  if (manager) {
+    for (ProfileAttributesEntry* entry :
+         manager->GetProfileAttributesStorage()
+             .GetAllProfilesAttributesSortedForDisplay()) {
+      const bool current = entry->GetPath() == current_path;
+      // Hidden, locked and throwaway profiles are not import targets.
+      if (!current && (entry->IsOmitted() || entry->IsSigninRequired() ||
+                       entry->IsEphemeral())) {
+        continue;
+      }
+      has_current |= current;
+      targets.push_back({.id = entry->GetPath().BaseName().AsUTF8Unsafe(),
+                         .name = base::UTF16ToUTF8(entry->GetName()),
+                         .path = entry->GetPath(),
+                         .current = current});
+    }
+  }
+  if (!has_current) {
+    TargetInfo current;
+    current.id = current_path.BaseName().AsUTF8Unsafe();
+    current.name = current.id;
+    current.path = current_path;
+    current.current = true;
+    targets.insert(targets.begin(), std::move(current));
+  }
+  return targets;
+}
+
+std::vector<SourceProfile> ImportPageHandler::ProfilesOfSource(
+    std::string_view source_id) const {
+  std::vector<SourceProfile> profiles;
+  if (!base::StartsWith(source_id, kChromiumSourcePrefix)) {
+    return profiles;
+  }
+  const std::string_view browser_id =
+      source_id.substr(std::string_view(kChromiumSourcePrefix).size());
+  for (const SourceProfile& profile : discovered_) {
+    if (profile.browser_id == browser_id) {
+      profiles.push_back(profile);
+    }
+  }
+  return profiles;
+}
+
+// import_scan_source ----------------------------------------------------------
+
+void ImportPageHandler::ScanSource(const base::Value& callback_id,
+                                   const base::DictValue& args) {
+  const std::string* source_id = args.FindString("source_id");
+  std::vector<SourceProfile> profiles =
+      source_id ? ProfilesOfSource(*source_id) : std::vector<SourceProfile>();
+  if (profiles.empty()) {
+    Reject(callback_id, ErrorCode::kUnknownSource);
+    return;
+  }
+  // The importer has no counting pass: every count is unknown and left out
+  // (A.4), rather than guessed.
+  base::ListValue result;
+  for (const SourceProfile& profile : profiles) {
+    result.Append(
+        base::DictValue()
+            .Set("profile_id", browser_import::SourceProfileId(profile))
+            .Set("counts", base::DictValue()));
+  }
+  ResolveJavascriptCallback(callback_id,
+                            base::DictValue()
+                                .Set("source_id", *source_id)
+                                .Set("profiles", std::move(result)));
+}
+
+// import_get_plan -------------------------------------------------------------
+
+void ImportPageHandler::GetPlan(base::Value callback_id,
+                                const base::DictValue& args) {
+  const std::string* source_id = args.FindString("source_id");
+  std::vector<SourceProfile> profiles =
+      source_id ? ProfilesOfSource(*source_id) : std::vector<SourceProfile>();
+  if (profiles.empty()) {
+    Reject(callback_id, ErrorCode::kUnknownSource);
+    return;
+  }
+  const std::vector<TargetInfo> targets = ListTargets();
+  base::expected<ImportPlan, ErrorCode> plan = browser_import::BuildImportPlan(
+      args, *source_id, profiles, targets,
+      base::Uuid::GenerateRandomV4().AsLowercaseString());
+  if (!plan.has_value()) {
+    Reject(callback_id, plan.error());
+    return;
+  }
+  const uint64_t request = ++plan_requests_;
+  base::ThreadPool::PostTaskAndReplyWithResult(
+      FROM_HERE,
+      {base::MayBlock(), base::TaskPriority::USER_VISIBLE,
+       base::TaskShutdownBehavior::SKIP_ON_SHUTDOWN},
+      base::BindOnce(&ReadPlanFacts, std::move(*plan)),
+      base::BindOnce(&ImportPageHandler::OnPlanReady,
+                     weak_factory_.GetWeakPtr(), std::move(callback_id),
+                     request));
+}
+
+void ImportPageHandler::OnPlanReady(base::Value callback_id,
+                                    uint64_t request,
+                                    ImportPlan plan) {
+  base::DictValue value = plan.ToValue();
+  // A newer plan replaces this page's plan; an older answer arriving late
+  // does not.
+  if (request > plan_applied_) {
+    plan_applied_ = request;
+    plan_ = std::move(plan);
+  }
+  ResolveJavascriptCallback(callback_id, value);
+}
+
+bool ImportPageHandler::IsPlanCurrent(const ImportPlan& plan) const {
+  const std::vector<TargetInfo> targets = ListTargets();
+  for (const PlannedRun& run : plan.runs) {
+    const bool source_found =
+        std::ranges::any_of(discovered_, [&run](const SourceProfile& profile) {
+          return profile.browser_id == run.source.browser_id &&
+                 profile.profile_dir == run.source.profile_dir &&
+                 profile.source_path == run.source.source_path;
+        });
+    if (!source_found) {
+      return false;
+    }
+    if (run.target_kind == TargetKind::kNew) {
+      continue;
+    }
+    const bool target_found =
+        std::ranges::any_of(targets, [&run](const TargetInfo& target) {
+          return target.path == run.target_path &&
+                 target.current == (run.target_kind == TargetKind::kCurrent);
+        });
+    if (!target_found) {
+      return false;
+    }
+  }
+  return true;
+}
+
+// import_start ----------------------------------------------------------------
+
+void ImportPageHandler::Start(const base::Value& callback_id,
+                              const base::DictValue& args,
+                              content::RenderFrameHost* frame) {
+  const std::string* plan_id = args.FindString("plan_id");
+  const std::string* choice_name = args.FindString("passwords");
+  const std::optional<PasswordChoice> choice =
+      choice_name ? browser_import::PasswordChoiceFromName(*choice_name)
+                  : std::nullopt;
+  if (!plan_id || !choice) {
+    Reject(callback_id, ErrorCode::kBadArguments);
+    return;
+  }
+  // The click on the plan or consent step: a real user gesture on this
+  // page's top-level frame, spent here so it can start one import only.
+  if (!frame->ConsumeTransientUserActivation()) {
+    Reject(callback_id, ErrorCode::kNeedsUserActivation);
+    return;
+  }
+  if (!plan_ || plan_->plan_id != *plan_id || !IsPlanCurrent(*plan_)) {
+    Reject(callback_id, ErrorCode::kPlanStale);
+    return;
+  }
+  const bool imports_passwords = plan_->ImportsPasswords();
+  if (imports_passwords ? *choice == PasswordChoice::kNone
+                        : *choice != PasswordChoice::kNone) {
+    Reject(callback_id, ErrorCode::kBadArguments);
+    return;
+  }
+  ImportRunRegistry& registry = ImportRunRegistry::Get();
+  if (registry.IsBusy()) {
+    Reject(callback_id, ErrorCode::kBusy);
+    return;
+  }
+
+  // "Continue" on the consent step, verified above as a click on this page:
+  // the only place a password session's pass key is made. "Skip passwords"
+  // makes none, so no keychain can be read.
+  std::optional<ImportRun::ConsentKey> consent;
+  if (*choice == PasswordChoice::kConsented) {
+    consent.emplace(base::PassKey<ImportPageHandler>());
+  }
+  ImportPlan plan = std::move(*plan_);
+  plan_.reset();
+  ImportRun* run = registry.StartRun(std::make_unique<ImportRun>(
+      std::move(plan), profile_, std::move(consent), &registry));
+  // Answered before the first event, which comes from a later task.
+  ResolveJavascriptCallback(callback_id, base::DictValue()
+                                             .Set("import_id", run->import_id())
+                                             .Set("rows", run->RowsValue()));
+}
+
+// import_cancel, import_get_session -------------------------------------------
+
+void ImportPageHandler::CancelImport(const base::Value& callback_id,
+                                     const base::DictValue& args) {
+  const std::string* import_id = args.FindString("import_id");
+  ImportRun* run = import_id ? OwnRun(import_id) : nullptr;
+  if (!run || (!run->IsRunning() && !run->HasPendingConflicts())) {
+    Reject(callback_id, ErrorCode::kUnknownImport);
+    return;
+  }
+  run->Cancel();
+  ResolveJavascriptCallback(callback_id, base::DictValue());
+}
+
+void ImportPageHandler::GetSession(const base::Value& callback_id) {
+  ImportRun* run = OwnRun(nullptr);
+  base::Value session;
+  if (run && (run->IsRunning() || run->HasPendingConflicts())) {
+    session = base::Value(run->Snapshot());
+  }
+  ResolveJavascriptCallback(
+      callback_id, base::DictValue().Set("session", std::move(session)));
+}
+
+// import_resolve_password_conflicts -------------------------------------------
+
+void ImportPageHandler::ResolveConflicts(const base::Value& callback_id,
+                                         const base::DictValue& args,
+                                         content::RenderFrameHost* frame) {
+  const std::string* import_id = args.FindString("import_id");
+  const std::string* run_id = args.FindString("run_id");
+  const base::ListValue* selected = args.FindList("selected_ids");
+  if (!import_id || !run_id || !selected) {
+    Reject(callback_id, ErrorCode::kBadArguments);
+    return;
+  }
+  std::vector<int> ids;
+  for (const base::Value& id : *selected) {
+    if (!id.is_int() || id.GetInt() < 0) {
+      Reject(callback_id, ErrorCode::kBadArguments);
+      return;
+    }
+    if (std::ranges::find(ids, id.GetInt()) == ids.end()) {
+      ids.push_back(id.GetInt());
+    }
+  }
+  if (!frame->ConsumeTransientUserActivation()) {
+    Reject(callback_id, ErrorCode::kNeedsUserActivation);
+    return;
+  }
+  ImportRun* run = OwnRun(import_id);
+  if (!run) {
+    Reject(callback_id, ErrorCode::kUnknownImport);
+    return;
+  }
+  std::optional<ImportRun::ResolveError> error = run->ResolveConflicts(
+      *run_id, ids,
+      base::BindOnce(&ImportPageHandler::OnConflictsResolved,
+                     weak_factory_.GetWeakPtr(), callback_id.Clone()));
+  if (error) {
+    Reject(callback_id, *error == ImportRun::ResolveError::kBadIds
+                            ? ErrorCode::kBadArguments
+                            : ErrorCode::kUnknownImport);
+  }
+}
+
+void ImportPageHandler::OnConflictsResolved(
+    base::Value callback_id,
+    std::optional<base::DictValue> row) {
+  if (!row) {
+    Reject(callback_id, ErrorCode::kInternal);
+    return;
+  }
+  // `deletable` is for the passwords CSV run (slice 15); never here.
+  ResolveJavascriptCallback(
+      callback_id,
+      base::DictValue().Set("row", std::move(*row)).Set("deletable", false));
+}
+
+// import_set_default_browser --------------------------------------------------
+
+void ImportPageHandler::SetDefaultBrowser(const base::Value& callback_id,
+                                          content::RenderFrameHost* frame) {
+  if (!frame->ConsumeTransientUserActivation()) {
+    Reject(callback_id, ErrorCode::kNeedsUserActivation);
+    return;
+  }
+  // macOS asks the user to confirm.
+  base::MakeRefCounted<shell_integration::DefaultBrowserWorker>()
+      ->StartSetAsDefault(base::DoNothing());
+  ResolveJavascriptCallback(callback_id, base::DictValue());
+}
+
+}  // namespace magican

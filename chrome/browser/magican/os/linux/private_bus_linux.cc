@@ -207,6 +207,12 @@ class PrivateSessionBus::Core : public base::RefCountedThreadSafe<Core> {
     outcome->value.response = dbus::Response::FromRawMessage(reply);
   }
 
+  void Name(scoped_refptr<Slot<std::string>> name) {
+    if (bus) {
+      name->value = bus->GetConnectionName();
+    }
+  }
+
   void Watch(std::string sender,
              dbus::ObjectPath path,
              std::string interface_name,
@@ -301,6 +307,16 @@ BusCallOutcome PrivateSessionBus::Call(std::string_view destination,
     return late;
   }
   return std::move(outcome->value);
+}
+
+std::string PrivateSessionBus::ConnectionName() {
+  auto name = base::MakeRefCounted<Slot<std::string>>();
+  if (!RunOnBusSequence(*core_->runner,
+                        base::BindOnce(&Core::Name, core_, name),
+                        kSetupLimit)) {
+    return std::string();
+  }
+  return name->value;
 }
 
 bool PrivateSessionBus::WatchSignal(std::string_view sender,

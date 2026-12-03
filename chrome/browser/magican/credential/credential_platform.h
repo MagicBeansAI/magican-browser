@@ -19,7 +19,7 @@
 // §6). macOS: the login keychain, NSURLSession and TCC; credential_mac.h
 // keeps the macOS names, which these forward to. Linux: the Secret Service
 // (os/linux/secret_service_linux.h), network::SimpleURLLoader on the system
-// network context, and "unknown" permission words until L6.
+// network context, and the Linux PermissionStatus words (L6).
 //
 // Everything here may block. Never call it on the UI thread. On Linux the
 // store and the transport wait on WaitableEvents, so a ThreadPool caller

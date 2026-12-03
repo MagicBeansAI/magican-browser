@@ -4,6 +4,7 @@
 
 #include "chrome/browser/importer/external_process_importer_client.h"
 
+#include <algorithm>
 #include <utility>
 
 #include "base/functional/bind.h"
@@ -12,6 +13,7 @@
 #include "chrome/browser/importer/external_process_importer_host.h"
 #include "chrome/browser/importer/in_process_importer_bridge.h"
 #include "chrome/common/importer/firefox_importer_utils.h"
+#include "chrome/common/importer/imported_encrypted_login.h"
 #include "chrome/common/importer/profile_import.mojom.h"
 #include "chrome/grit/generated_resources.h"
 #include "components/strings/grit/components_strings.h"
@@ -19,6 +21,13 @@
 #include "components/user_data_importer/mojom/bookmark_html_parser.mojom.h"
 #include "content/public/browser/service_process_host.h"
 #include "ui/base/l10n/l10n_util.h"
+
+namespace {
+
+// More saved logins than any real profile has.
+constexpr size_t kMaxEncryptedLogins = 100'000;
+
+}  // namespace
 
 ExternalProcessImporterClient::ExternalProcessImporterClient(
     base::WeakPtr<ExternalProcessImporterHost> importer_host,
@@ -72,8 +81,10 @@ void ExternalProcessImporterClient::Start() {
 
   mojo::PendingRemote<user_data_importer::mojom::BookmarkHtmlParser>
       bookmark_html_parser;
-  // Note: `FAVORITES` corresponds to bookmarks.
-  if (items_ & user_data_importer::FAVORITES) {
+  // Note: `FAVORITES` corresponds to bookmarks. Chromium-family profiles keep
+  // bookmarks in JSON and never need the HTML parser.
+  if ((items_ & user_data_importer::FAVORITES) &&
+      source_profile_.importer_type != user_data_importer::TYPE_CHROMIUM) {
     content::ServiceProcessHost::Launch(
         bookmark_html_parser.InitWithNewPipeAndPassReceiver(),
         content::ServiceProcessHost::Options()
@@ -123,6 +134,13 @@ void ExternalProcessImporterClient::OnImportFinished(
 
   if (!succeeded)
     LOG(WARNING) << "Import failed.  Error: " << error_msg;
+  // Magican: fewer encrypted logins than announced means the login database
+  // was not fully read.
+  if (total_encrypted_logins_count_ > 0 && !encrypted_logins_forwarded_) {
+    bridge_->NotifyItemFailed(user_data_importer::PASSWORDS,
+                              importer::ImportItemError::kSourceUnreadable);
+  }
+  bridge_->OnImportFinished(succeeded);
   Cleanup();
 }
 
@@ -141,6 +159,24 @@ void ExternalProcessImporterClient::OnImportItemFinished(
 
   bridge_->NotifyItemEnded(import_item);
   profile_import_->ReportImportItemFinished(import_item);
+}
+
+void ExternalProcessImporterClient::OnImportItemFailed(
+    user_data_importer::ImportItem import_item,
+    int32_t error) {
+  if (cancelled_) {
+    return;
+  }
+
+  // `error` comes from the unsandboxed import process: map anything unknown
+  // to the generic code rather than trusting it.
+  importer::ImportItemError checked_error =
+      importer::ImportItemError::kSourceUnreadable;
+  if (error >= 0 &&
+      error <= static_cast<int32_t>(importer::ImportItemError::kMaxValue)) {
+    checked_error = static_cast<importer::ImportItemError>(error);
+  }
+  bridge_->NotifyItemFailed(import_item, checked_error);
 }
 
 void ExternalProcessImporterClient::OnHistoryImportStart(
@@ -223,6 +259,11 @@ void ExternalProcessImporterClient::OnPasswordFormImportReady(
     const user_data_importer::ImportedPasswordForm& form) {
   if (cancelled_)
     return;
+  // Magican: passwords that were not asked for are never written, whatever
+  // the import process sends.
+  if (!(items_ & user_data_importer::PASSWORDS)) {
+    return;
+  }
 
   bridge_->SetPasswordForm(form);
 }
@@ -255,6 +296,60 @@ void ExternalProcessImporterClient::OnAutofillFormDataImportGroup(
                              autofill_form_data_entry_group.end());
   if (autofill_form_data_.size() >= total_autofill_form_data_entry_count_)
     bridge_->SetAutofillFormData(autofill_form_data_);
+}
+
+bool ExternalProcessImporterClient::AcceptsEncryptedLogins() const {
+  return !cancelled_ &&
+         source_profile_.importer_type == user_data_importer::TYPE_CHROMIUM &&
+         (items_ & user_data_importer::PASSWORDS);
+}
+
+void ExternalProcessImporterClient::OnEncryptedLoginsImportStart(
+    uint32_t total_logins_count) {
+  // Only a Chromium-family import that asked for passwords gets these; any
+  // other run ignores them without buffering.
+  if (!AcceptsEncryptedLogins() || total_encrypted_logins_count_ > 0) {
+    return;
+  }
+  // The count comes from the unsandboxed import process: cap it.
+  total_encrypted_logins_count_ =
+      std::min<size_t>(total_logins_count, kMaxEncryptedLogins);
+  encrypted_logins_received_ = 0;
+  encrypted_logins_.clear();
+  encrypted_logins_.reserve(total_encrypted_logins_count_);
+}
+
+void ExternalProcessImporterClient::OnEncryptedLoginsImportGroup(
+    std::vector<chrome::mojom::EncryptedLoginPtr> logins_group) {
+  if (!AcceptsEncryptedLogins() || encrypted_logins_forwarded_ ||
+      total_encrypted_logins_count_ == 0) {
+    return;
+  }
+  for (chrome::mojom::EncryptedLoginPtr& login : logins_group) {
+    if (encrypted_logins_received_ >= total_encrypted_logins_count_) {
+      break;
+    }
+    ++encrypted_logins_received_;
+    ImportedEncryptedLogin row;
+    row.origin_url = std::move(login->origin_url);
+    row.signon_realm = std::move(login->signon_realm);
+    row.username = std::move(login->username);
+    row.encrypted_password = std::move(login->encrypted_password);
+    row.blocked_by_user = login->blocked_by_user;
+    row.scheme = login->scheme;
+    row.recency = login->recency;
+    // Same caps as the import process, checked again here.
+    if (IsWellFormedEncryptedLogin(row)) {
+      encrypted_logins_.push_back(std::move(row));
+    }
+  }
+  if (encrypted_logins_received_ >= total_encrypted_logins_count_) {
+    encrypted_logins_forwarded_ = true;
+    bridge_->SetEncryptedLogins(encrypted_logins_);
+    // The ciphertext is not needed here any more.
+    encrypted_logins_.clear();
+    encrypted_logins_.shrink_to_fit();
+  }
 }
 
 ExternalProcessImporterClient::~ExternalProcessImporterClient() = default;

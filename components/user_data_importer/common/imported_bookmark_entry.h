@@ -30,6 +30,10 @@ struct ImportedBookmarkEntry {
   std::optional<base::Time> last_visit_time;
   std::optional<base::Uuid> uuid;
   std::optional<bool> synced;
+  // Lowercase GUID of the node in the source browser, for Chromium-family
+  // imports (re-import dedupe); empty otherwise. Unlike `uuid`, it is sent
+  // from the import process to the browser.
+  std::string source_guid;
 };
 
 }  // namespace user_data_importer

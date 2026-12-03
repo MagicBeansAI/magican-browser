@@ -21,6 +21,7 @@
 #include "chrome/browser/browser_process.h"
 #include "chrome/browser/global_features.h"
 #include "chrome/browser/lifetime/application_lifetime.h"
+#include "chrome/browser/magican/common/headless_gate.h"
 #include "chrome/browser/magican/host/app_open_bridge.h"
 #include "chrome/browser/magican/shell/magican_app_path.h"
 #include "chrome/browser/magican/shell/magican_attention_window.h"
@@ -201,6 +202,12 @@ MagicanShellController::MagicanShellController() {
                           std::move(quit)}),
       true);
 
+  // T5: no menu-bar item, quick box, global hotkey or profile keep-alive in
+  // a headless browser. Without a profile the shell never starts, and its
+  // links go back to the caller (OnBrowserStartupComplete()).
+  if (SkipDesktopSingletonWhenHeadless("menu-bar shell")) {
+    return;
+  }
   ProfileManager* profile_manager = g_browser_process->profile_manager();
   if (!profile_manager) {
     return;

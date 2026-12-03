@@ -846,6 +846,17 @@ WebDatabase::State AutofillWebDataBackendImpl::UpdateAutocompleteEntries(
   return WebDatabase::COMMIT_NEEDED;
 }
 
+WebDatabase::State AutofillWebDataBackendImpl::MergeImportedAutocompleteEntries(
+    const std::vector<AutocompleteEntry>& autocomplete_entries,
+    WebDatabase* db) {
+  DCHECK(owning_task_runner()->RunsTasksInCurrentSequence());
+  if (!AutocompleteTable::FromWebDatabase(db)->MergeImportedAutocompleteEntries(
+          autocomplete_entries)) {
+    return WebDatabase::COMMIT_NOT_NEEDED;
+  }
+  return WebDatabase::COMMIT_NEEDED;
+}
+
 WebDatabase::State AutofillWebDataBackendImpl::AddCreditCard(
     const CreditCard& credit_card,
     WebDatabase* db) {

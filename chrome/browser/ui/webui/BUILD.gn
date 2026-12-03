@@ -239,6 +239,7 @@ source_set("configs") {
 
   if (is_mac) {
     deps += [
+      "//chrome/browser/magican/import",
       "//chrome/browser/magican/setup",
       "//chrome/browser/ui/webui/unexportable_keys_internals",
     ]

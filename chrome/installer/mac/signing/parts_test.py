@@ -104,6 +104,15 @@ class TestGetParts(unittest.TestCase):
         config = test_config.TestConfigNonChromeBranded()
         all_parts = parts.get_parts(config)
         self.assertNotIn('libchromecompaneros.dylib', all_parts)
+        # T5: the fenced browser helper, in the outer app's Contents/Helpers.
+        fenced = all_parts['magican-fenced-browser']
+        self.assertEqual(
+            'App Product.app/Contents/Helpers/Magican Fenced Browser.app',
+            fenced.path,
+        )
+        self.assertEqual(config.base_bundle_id + '.fenced', fenced.identifier)
+        self.assertNotIn('magican-fenced-browser',
+                         parts.get_parts(test_config.TestConfig()))
 
     def test_part_options(self):
         all_parts = parts.get_parts(test_config.TestConfig())
@@ -361,12 +370,19 @@ class TestSignChrome(unittest.TestCase):
             [part.path for part in signed],
             [
                 'App Product.app/Contents/Helpers/Magican Helper.app',
+                'App Product.app/Contents/Helpers/Magican Fenced Browser.app',
                 'App Product.app',
             ],
         )
         self.assertEqual(
             signed[0].identifier, 'ai.magicbeans.magican.desktop-helper'
         )
+        # T5: the fenced browser, sealed before the outer app, under its own
+        # identifier and the app's entitlements.
+        self.assertEqual(
+            signed[1].identifier, config.base_bundle_id + '.fenced'
+        )
+        self.assertEqual(signed[1].entitlements, 'app-entitlements.plist')
 
     @mock.patch('signing.parts._sanity_check_version_keys')
     def test_stage_iroh_entitlements_before_signing(self, *args, **kwargs):

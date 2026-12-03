@@ -91,7 +91,11 @@
 #include "content/public/browser/download_item_utils.h"
 #include "content/public/browser/download_manager.h"
 #include "content/public/browser/page_navigator.h"
+#include "content/public/browser/render_frame_host.h"
 #include "content/public/browser/service_process_host.h"
+#include "content/public/browser/storage_partition.h"
+#include "content/public/browser/storage_partition_config.h"
+#include "content/public/browser/web_contents.h"
 #include "content/public/common/buildflags.h"
 #include "content/public/common/origin_util.h"
 #include "extensions/buildflags/buildflags.h"
@@ -205,6 +209,25 @@ using extensions::CrxInstallError;
 #endif
 
 namespace {
+
+// Magican (contract v1.3.1, T5 H2): an isolated visible lane's jar never
+// downloads, as a tab-less lane's never does (D3). Its slot's partition has
+// domain "magicanlane" and a name starting "isolated" (Magican's
+// tabless_policy.h); spelled out here, as sessions does, because downloads
+// do not depend on Magican's automation target. Both web download paths
+// (navigation and content-initiated) ask CheckDownloadAllowed.
+bool IsMagicanIsolatedLaneContents(content::WebContents* contents) {
+  content::RenderFrameHost* frame =
+      contents ? contents->GetPrimaryMainFrame() : nullptr;
+  content::StoragePartition* partition =
+      frame ? frame->GetStoragePartition() : nullptr;
+  if (!partition) {
+    return false;
+  }
+  const content::StoragePartitionConfig& config = partition->GetConfig();
+  return config.partition_domain() == "magicanlane" &&
+         config.partition_name().starts_with("isolated");
+}
 
 // How long an ephemeral warning lasts before being automatically canceled (if
 // there is no user interaction).
@@ -2548,6 +2571,11 @@ void ChromeDownloadManagerDelegate::CheckDownloadAllowed(
 #endif
   content::WebContents* web_contents = web_contents_getter.Run();
   if (!web_contents) {
+    OnCheckDownloadAllowedFailed(std::move(check_download_allowed_cb));
+    return;
+  }
+
+  if (IsMagicanIsolatedLaneContents(web_contents)) {
     OnCheckDownloadAllowedFailed(std::move(check_download_allowed_cb));
     return;
   }

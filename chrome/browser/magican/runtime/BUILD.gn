@@ -142,6 +142,7 @@ source_set("runtime") {
   ]
   deps = [
     "//chrome/browser/lifetime:termination_notification",
+    "//chrome/browser/magican/common:headless_gate",
     "//chrome/browser/magican/credential",
     "//chrome/browser/magican/settings:core",
     "//net",

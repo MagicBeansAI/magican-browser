@@ -14,6 +14,7 @@
 #include "base/scoped_observation.h"
 #include "base/task/thread_pool.h"
 #include "chrome/browser/lifetime/termination_notification.h"
+#include "chrome/browser/magican/common/headless_gate.h"
 #include "chrome/browser/magican/edge/edge_host.h"
 #include "chrome/browser/magican/host/token_files.h"
 #include "chrome/browser/profiles/profile.h"
@@ -282,6 +283,12 @@ void RegisterEdgeBrowserPlatform(
 }
 
 void MaybeStartEdgeBrowser(ProfileManager& profiles) {
+  // T5: the Edge worker, its iroh pipe and its enrollment are the user's
+  // own browser's. Without Start no profile is selected, so the platform
+  // RegisterEdgeBrowserPlatform installed makes no service either.
+  if (SkipDesktopSingletonWhenHeadless("edge")) {
+    return;
+  }
   BrowserState().Start(profiles);
 }
 

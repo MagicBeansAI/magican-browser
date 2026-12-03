@@ -225,6 +225,11 @@ class AutofillWebDataBackendImpl final
       const std::vector<AutocompleteEntry>& autocomplete_entries,
       WebDatabase* db);
 
+  // Magican: adds imported autocomplete entries that don't exist yet.
+  WebDatabase::State MergeImportedAutocompleteEntries(
+      const std::vector<AutocompleteEntry>& autocomplete_entries,
+      WebDatabase* db);
+
   // Adds a credit card to the web database. Valid only for local cards.
   WebDatabase::State AddCreditCard(const CreditCard& credit_card,
                                    WebDatabase* db);

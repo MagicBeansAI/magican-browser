@@ -7,6 +7,7 @@
 #include <poll.h>
 
 #include <algorithm>
+#include <atomic>
 #include <string>
 #include <utility>
 
@@ -19,26 +20,47 @@
 #include "base/strings/string_split.h"
 #include "base/strings/string_util.h"
 #include "base/strings/utf_string_conversions.h"
+#include "base/threading/platform_thread.h"
 #include "base/threading/scoped_blocking_call.h"
 #include "base/time/time.h"
 #include "base/types/expected.h"
 #include "base/values.h"
-#include "chrome/browser/magican/apps_owner/owner_store.h"
+#include "build/build_config.h"
 #include "chrome/browser/magican/host/host_route_process.h"
+#include "chrome/browser/magican/os/accessibility_control.h"
+
+#if BUILDFLAG(IS_MAC)
+#include "chrome/browser/magican/apps_owner/owner_store.h"
 #include "chrome/browser/magican/os/browser_accessibility_control_mac.h"
+#endif
+
+#if BUILDFLAG(IS_LINUX)
+#include "chrome/browser/magican/os/linux/accessibility_control_linux.h"
+#endif
 
 namespace magican::host {
 namespace {
 
 constexpr std::string_view kAxPrefix = "/host/ax/";
+#if BUILDFLAG(IS_MAC)
 constexpr char kDriverName[] = "cua-driver";
 constexpr char kBundledDriver[] =
     "/Applications/CuaDriver.app/Contents/MacOS/cua-driver";
+#endif
 // Keep queue wait + startup + CLI below the gateway's 130-second response
 // deadline. Start each execution budget after its preceding phase.
 constexpr auto kAxLeaseWait = base::Seconds(40);
 constexpr auto kAxStartupBudget = base::Seconds(25);
 
+const os::AccessibilityControl& PlatformAccessibilityControl() {
+#if BUILDFLAG(IS_MAC)
+  return os::BrowserAccessibilityControl();
+#else
+  return os::LinuxAccessibilityControl();
+#endif
+}
+
+#if BUILDFLAG(IS_MAC)
 std::optional<base::FilePath> ExecutablePath(base::FilePath path) {
   if (path.empty()) {
     return std::nullopt;
@@ -59,6 +81,60 @@ std::optional<base::FilePath> ExecutablePath(base::FilePath path) {
   }
   return path;
 }
+#endif  // BUILDFLAG(IS_MAC)
+
+#if BUILDFLAG(IS_LINUX)
+// Linux has no typed Apps owner or private daemon (they stay macOS-only in
+// P7), so legacy AX calls only take turns among themselves, in this
+// process. Held for the whole call, like the macOS cua-io lease.
+std::atomic<bool> g_linux_ax_busy{false};
+
+class LinuxAxLease {
+ public:
+  LinuxAxLease() = default;
+  LinuxAxLease(LinuxAxLease&& other)
+      : held_(std::exchange(other.held_, false)) {}
+  LinuxAxLease& operator=(LinuxAxLease&&) = delete;
+  ~LinuxAxLease() {
+    if (held_) {
+      g_linux_ax_busy.store(false);
+    }
+  }
+
+  // nullopt when `wake_fd` closes or `deadline` passes first.
+  static std::optional<LinuxAxLease> Acquire(base::TimeTicks deadline,
+                                             int wake_fd) {
+    pollfd wake = {wake_fd, POLLIN, 0};
+    for (;;) {
+      if (wake_fd >= 0 && HANDLE_EINTR(poll(&wake, 1, 0)) != 0) {
+        return std::nullopt;
+      }
+      if (!g_linux_ax_busy.exchange(true)) {
+        LinuxAxLease lease;
+        lease.held_ = true;
+        return lease;
+      }
+      const auto remaining = deadline - base::TimeTicks::Now();
+      if (!remaining.is_positive()) {
+        return std::nullopt;
+      }
+      const auto delay = std::min(remaining, base::Milliseconds(50));
+      if (wake_fd >= 0 &&
+          HANDLE_EINTR(poll(
+              &wake, 1, static_cast<int>(delay.InMillisecondsRoundedUp()))) !=
+              0) {
+        return std::nullopt;
+      }
+      if (wake_fd < 0) {
+        base::PlatformThread::Sleep(delay);
+      }
+    }
+  }
+
+ private:
+  bool held_ = false;
+};
+#endif  // BUILDFLAG(IS_LINUX)
 
 RouteReply Error(std::string_view message) {
   base::DictValue error;
@@ -125,7 +201,7 @@ bool DriverRunning(const base::FilePath& binary,
                    base::TimeDelta timeout,
                    int wake_fd,
                    base::TimeTicks deadline) {
-  const auto probe = os::BrowserAccessibilityControl().DriverProbeCommand(
+  const auto probe = PlatformAccessibilityControl().DriverProbeCommand(
       binary, os::DriverProbe::kStatus, timeout);
   if (!probe) {
     return false;
@@ -142,7 +218,8 @@ bool EnsureDriverRunning(const base::FilePath& binary,
   }
   // Use Launch Services so the installed app keeps its own TCC identity.
   // A custom configured binary can also connect to an already-running daemon.
-  const auto launch = os::BrowserAccessibilityControl().SharedDriverCommand();
+  // Linux detaches `cua-driver serve` into its own session instead.
+  const auto launch = PlatformAccessibilityControl().SharedDriverCommand();
   if (!launch) {
     return false;
   }
@@ -236,6 +313,13 @@ RouteReply RunLegacyAx(std::string_view action,
   }
   base::ScopedBlockingCall blocking(FROM_HERE, base::BlockingType::MAY_BLOCK);
   const auto deadline = base::TimeTicks::Now() + kAxLeaseWait;
+#if BUILDFLAG(IS_LINUX)
+  const auto lease = LinuxAxLease::Acquire(deadline, wake_fd);
+  if (!lease) {
+    return Error("CuaDriver wait cancelled, unavailable, or timed out");
+  }
+  return RunLegacyAxWithLock(action, args, lifecycle, wake_fd);
+#else
   const auto home = base::GetHomeDir();
   if (!home.IsAbsolute()) {
     return Error("CuaDriver desktop I/O lock unavailable");
@@ -256,6 +340,7 @@ RouteReply RunLegacyAx(std::string_view action,
     return Error("CuaDriver wait cancelled, unavailable, or timed out");
   }
   return RunLegacyAxWithLock(action, args, lifecycle, wake_fd);
+#endif
 }
 
 }  // namespace
@@ -269,6 +354,10 @@ bool IsLegacyAxActionName(std::string_view action) {
 }
 
 std::optional<base::FilePath> ResolveHostCuaDriver() {
+#if BUILDFLAG(IS_LINUX)
+  // The same candidates, without the macOS app bundle.
+  return os::ResolveLinuxCuaDriver();
+#else
   auto env = base::Environment::Create();
   if (const auto configured = env->GetVar("MAGICIAN_CUA_DRIVER_BIN")) {
     if (auto path = ExecutablePath(base::FilePath(*configured))) {
@@ -291,6 +380,7 @@ std::optional<base::FilePath> ResolveHostCuaDriver() {
     }
   }
   return ExecutablePath(base::FilePath(kBundledDriver));
+#endif
 }
 
 std::optional<RouteReply> ReplyForHostGroup4(std::string_view method,

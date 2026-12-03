@@ -67,12 +67,16 @@ mojom("interfaces") {
         "profile_import_process_param_mojom_traits.h",
         "profile_import_process_param_traits_macros.h",
       ]
-      traits_sources = [ "profile_import_process_param_mojom_traits.cc" ]
+      traits_sources = [
+        "profile_import_process_param_mojom_traits.cc",
+        "profile_import_process_param_traits_macros.h",
+      ]
       traits_public_deps = [
         "//chrome/common",
         "//components/autofill/core/common",
         "//components/favicon_base",
         "//components/user_data_importer/common",
+        "//content/public/common",
         "//ipc",
       ]
     },
@@ -81,8 +85,12 @@ mojom("interfaces") {
 
 source_set("importer") {
   sources = [
+    "chromium_browser_registry.cc",
+    "chromium_browser_registry.h",
     "firefox_importer_utils.cc",
     "firefox_importer_utils.h",
+    "imported_encrypted_login.cc",
+    "imported_encrypted_login.h",
     "importer_autofill_form_data_entry.cc",
     "importer_autofill_form_data_entry.h",
     "importer_bridge.cc",
@@ -124,6 +132,8 @@ if (!is_android) {
   source_set("test_support") {
     testonly = true
     sources = [
+      "chromium_import_test_util.cc",
+      "chromium_import_test_util.h",
       "mock_importer_bridge.cc",
       "mock_importer_bridge.h",
     ]
@@ -132,21 +142,32 @@ if (!is_android) {
       ":importer",
       "//base",
       "//components/user_data_importer/common",
+      "//crypto",
+      "//sql",
+      "//sql:test_support",
       "//testing/gmock",
     ]
   }
 
   source_set("unit_tests") {
     testonly = true
-    sources = [ "firefox_importer_utils_unittest.cc" ]
+    sources = [
+      "chromium_browser_registry_unittest.cc",
+      "firefox_importer_utils_unittest.cc",
+      "profile_import_traits_unittest.cc",
+    ]
     deps = [
       ":importer",
+      ":interfaces",
       "//base",
       "//base/test:test_support",
       "//chrome/app:generated_resources",
+      "//components/user_data_importer/common",
+      "//mojo/public/cpp/test_support:test_utils",
       "//testing/gmock",
       "//testing/gtest",
       "//ui/base",
+      "//url",
     ]
   }
 }

@@ -39,6 +39,8 @@ chromium-metrics-reviews@google.com.
   <variant name="BackgroundRequestQueue" summary="BackgroundRequestQueue"/>
   <variant name="BrowsingTopics" summary="BrowsingTopics"/>
   <variant name="CdmStorage" summary="CdmStorage"/>
+  <variant name="ChromiumImporter"
+      summary="ChromiumImporter (Magican Chromium-family browser import)"/>
   <variant name="Chromoting" summary="Chromoting"/>
   <variant name="CodeCache"/>
   <variant name="CollaborationMessageStorage"

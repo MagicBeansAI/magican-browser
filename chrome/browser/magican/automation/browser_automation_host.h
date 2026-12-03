@@ -24,6 +24,7 @@
 #include "chrome/browser/magican/automation/automation_session.h"
 #include "chrome/browser/magican/automation/lane_registry.h"
 #include "chrome/browser/magican/automation/rendering_probe.h"
+#include "chrome/browser/magican/automation/tabless_policy.h"
 #include "chrome/browser/magican/menus/menus_bridge.h"
 #include "chrome/browser/profiles/profile.h"
 #include "chrome/browser/profiles/profile_observer.h"
@@ -32,6 +33,7 @@
 #include "chrome/browser/ui/tabs/tab_strip_model_observer.h"
 #include "components/sessions/core/session_id.h"
 #include "components/tab_groups/tab_group_id.h"
+#include "content/public/browser/storage_partition_config.h"
 #include "content/public/browser/weak_document_ptr.h"
 
 namespace base {
@@ -47,6 +49,7 @@ class WebInputEvent;
 
 namespace content {
 class RenderFrameHost;
+class StoragePartition;
 class WebContents;
 class RenderWidgetHost;
 }  // namespace content
@@ -206,6 +209,11 @@ class BrowserAutomationHost : public AutomationHost,
       bool focus) override;
   base::ListValue ListTablessTargets() override;
   bool InLanePartition(TabKey tab) const override;
+  // Contract v1.3.1, isolated visible lanes (tabless_lanes.h).
+  bool IsolatedVisibleAvailable() const override;
+  bool IsHeadless() const override;
+  TablessGrant GrantIsolatedLane(const std::string& lane) override;
+  bool IsIsolatedLane(const std::string& lane) const override;
   // SD7 for lane_partition.h's escape rule (review I3).
   bool LatestInputWasUser(content::WebContents* initiator) const;
 
@@ -369,6 +377,35 @@ class BrowserAutomationHost : public AutomationHost,
   void OnTablessPopup(TabKey opener,
                       TabKey key,
                       content::WebContents* contents);
+  // Contract v1.3.1: a tab for an isolated visible lane, in its own window
+  // and slot partition. Null when the lane cannot open one; never a tab in
+  // the user's jar.
+  content::WebContents* CreateIsolatedTab(const std::string& lane,
+                                          Profile* profile,
+                                          const GURL& url);
+  // Closes every tab of the automation profile whose contents lives in
+  // `partition`, in any window (the slot of isolated `lane` at its end).
+  // The lane's own tabs close now. A tab the user keeps
+  // (tabless::KeptThroughClose) shows tabless::kCloseNoticeText and closes
+  // after tabless::kCloseNoticeDelay (C1, 4 Dec 05:50).
+  // `slot` and `generation` name the drain (X1 T5 r2 I-3): each notice is
+  // keyed to it and does nothing once a later reservation of the slot came.
+  void CloseTabsInPartition(content::StoragePartition* partition,
+                            const std::string& lane,
+                            int slot,
+                            uint64_t generation);
+  // Closes the kept tabs whose notice has run its delay, and re-arms. Each
+  // close is bound to the noticed contents and the retiring partition
+  // (tabless::DecideNoticeDelivery). Once a partition has no notice left,
+  // any tab still in it is force-closed, so its slot drains.
+  void CloseNoticedTabs();
+  // Closes `tab` now, without its page's beforeunload or unload handlers
+  // (the lane has ended and its jar is about to be wiped), as the tab-less
+  // path destroys an offscreen target. Records no tab-restore entry.
+  void ForceCloseTab(tabs::TabInterface* tab);
+  // Force-closes every tab of the automation profile on `partition`.
+  void ForceCloseTabsInPartition(
+      const content::StoragePartitionConfig& partition);
 
   // The target for `contents` if the restricted client may see it.
   std::optional<TabTarget> TargetFor(content::WebContents* contents);
@@ -429,14 +466,36 @@ class BrowserAutomationHost : public AutomationHost,
   std::vector<raw_ptr<AutomationSession>> lane_sessions_;
   base::RepeatingCallbackList<void(bool)> control_connection_observers_;
   std::unique_ptr<tabs_ui::TabManagement> tab_management_;
-  // Contract v1.3. Null unless kMagicanTablessLanes is on. Destroyed first
-  // in the destructor, while its contents' watchers can still run.
+  // Contract v1.3. Null unless kMagicanTablessLanes is on (by default on
+  // macOS). Destroyed first in the destructor, while its contents' watchers
+  // can still run.
   std::unique_ptr<TablessLaneStore> tabless_;
   // Promoted tab-less keys and the tab keys they became, for attachments
   // made before the promotion (their detach callback names the old key).
   std::map<TabKey, TabKey> promoted_keys_;
   // Visible tabs in a lane slot's partition (X1 C-2).
   std::set<TabKey> lane_partition_tabs_;
+  // Kept tabs of an ended isolated lane, showing the closing notice. The
+  // timer dies with the host, so browser shutdown drops a pending close.
+  tabless::CloseNotices close_notices_;
+  // What each noticed tab's close is bound to (X1 T5 r1 I-3).
+  struct NoticeTarget {
+    NoticeTarget(base::WeakPtr<content::WebContents> contents,
+                 content::StoragePartitionConfig partition,
+                 int slot,
+                 uint64_t generation);
+    NoticeTarget(const NoticeTarget&);
+    NoticeTarget& operator=(const NoticeTarget&);
+    ~NoticeTarget();
+
+    base::WeakPtr<content::WebContents> contents;
+    content::StoragePartitionConfig partition;
+    // The drain the notice belongs to (X1 T5 r2 I-3).
+    int slot = 0;
+    uint64_t generation = 0;
+  };
+  std::map<TabKey, NoticeTarget> notice_targets_;
+  base::OneShotTimer close_notice_timer_;
   base::WeakPtrFactory<BrowserAutomationHost> weak_factory_{this};
 };
 

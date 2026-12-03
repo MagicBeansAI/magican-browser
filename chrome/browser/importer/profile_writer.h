@@ -8,6 +8,7 @@
 #include <string>
 #include <vector>
 
+#include "base/functional/callback.h"
 #include "base/memory/raw_ptr.h"
 #include "base/memory/ref_counted.h"
 #include "build/build_config.h"
@@ -25,6 +26,10 @@ class AutocompleteEntry;
 namespace password_manager {
 struct PasswordForm;
 }  // namespace password_manager
+
+namespace importer {
+struct ChromiumImportRunSummary;
+}  // namespace importer
 
 namespace user_data_importer {
 struct ImportedBookmarkEntry;
@@ -51,7 +56,19 @@ class ProfileWriter : public base::RefCountedThreadSafe<ProfileWriter> {
   virtual void AddHistoryPage(const history::URLRows& page,
                               history::VisitSource visit_source);
 
+  // Like AddHistoryPage(), and reports what the history backend stored once
+  // it is committed. `callback` is dropped if history shuts down first.
+  virtual void AddImportedHistoryPages(
+      const history::URLRows& pages,
+      history::VisitSource visit_source,
+      base::OnceCallback<void(const history::AddPagesResult&)> callback);
+
   virtual void AddHomepage(const GURL& homepage);
+
+  // Chromium-family imports: the source used `homepage` as its home page
+  // (not the New Tab page), so the target does too. Each pref is left alone
+  // when policy manages it.
+  virtual void AddHomepageAndUseIt(const GURL& homepage);
 
   // Adds the |bookmarks| to the bookmark model.
   //
@@ -75,6 +92,38 @@ class ProfileWriter : public base::RefCountedThreadSafe<ProfileWriter> {
       const std::vector<user_data_importer::ImportedBookmarkEntry>& bookmarks,
       const std::u16string& top_level_folder_name);
 
+  // Bookmark meta info keys for Chromium-family imports (Magican).
+  //
+  // On the import root folder: the source key (browser id + profile dir).
+  static constexpr char kImportSourceMetaInfoKey[] = "magican_import_source";
+  // On each imported node: the node's GUID in the source browser.
+  static constexpr char kImportGuidMetaInfoKey[] = "magican_import_guid";
+
+  // Adds Chromium-family `bookmarks` under the import root folder of
+  // `source_key`, so importing the same profile again adds nothing twice:
+  //
+  // - The root is found by its kImportSourceMetaInfoKey meta info, not by its
+  //   title, so renaming or moving it is harmless. It is created at the end of
+  //   the bookmark bar, named `root_folder_name`, when there is none.
+  // - Inside the root, folders merge by (parent, title).
+  // - A URL is skipped when a node under the root already carries its source
+  //   GUID, or when the same URL already sits in its target folder. An empty
+  //   folder is skipped when its target folder already has one by that name.
+  //
+  // Bookmarks the user deleted come back only if the importer sends them
+  // again; it sends only entries newer than the ledger watermark.
+  // Returns the number of nodes added.
+  virtual size_t AddBookmarksUnderImportRoot(
+      const std::vector<user_data_importer::ImportedBookmarkEntry>& bookmarks,
+      const std::u16string& root_folder_name,
+      const std::string& source_key);
+
+  // Folds a finished Chromium-family import into the target profile's import
+  // ledger (chromium_import_ledger.h). Holds no URLs.
+  virtual void RecordChromiumImport(
+      const std::string& source_key,
+      const importer::ChromiumImportRunSummary& run);
+
   virtual void AddFavicons(const favicon_base::FaviconUsageDataList& favicons);
 
   // Adds the TemplateURLs in |template_urls| to the local store.
@@ -88,7 +137,8 @@ class ProfileWriter : public base::RefCountedThreadSafe<ProfileWriter> {
       TemplateURLService::OwnedTemplateURLVector template_urls,
       bool unique_on_host_and_path);
 
-  // Adds the imported autocomplete entries to the autofill database.
+  // Adds the imported autocomplete entries that don't exist yet to the
+  // autofill database; existing entries keep their local usage data.
   virtual void AddAutocompleteFormDataEntries(
       const std::vector<autofill::AutocompleteEntry>& autocomplete_entries);
 

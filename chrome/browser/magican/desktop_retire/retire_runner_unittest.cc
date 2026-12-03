@@ -6,11 +6,11 @@
 
 #include <unistd.h>
 
+#include <algorithm>
 #include <optional>
 #include <string>
 #include <vector>
 
-#include "base/containers/contains.h"
 #include "base/files/file_path.h"
 #include "base/files/file_util.h"
 #include "base/files/scoped_temp_dir.h"
@@ -40,7 +40,7 @@ class FakeLaunchctl : public runtime::LaunchctlRunner {
     runtime::LaunchctlResult result;
     const std::string& verb = args.front();
     const bool backend =
-        base::Contains(args.back(), "ai.magicbeans.magican.backend");
+        args.back().find("ai.magicbeans.magican.backend") != std::string::npos;
     if (verb == "print") {
       result.success = backend_loaded;
     } else if (verb == "bootout") {
@@ -88,7 +88,7 @@ class FakeOs : public RetireOs {
     return Known(signed_bundles, bundle);
   }
   bool IsSignedDesktopProcess(pid_t pid) override {
-    return base::Contains(signed_pids, pid);
+    return std::ranges::contains(signed_pids, pid);
   }
   bool DesktopRunning() override { return running; }
   bool QuitDesktop() override {
@@ -141,11 +141,11 @@ class FakeOs : public RetireOs {
   // symlinked folder).
   static bool Known(const std::vector<base::FilePath>& list,
                     const base::FilePath& path) {
-    if (base::Contains(list, path)) {
+    if (std::ranges::contains(list, path)) {
       return true;
     }
     const base::FilePath real = base::MakeAbsoluteFilePath(path);
-    return !real.empty() && base::Contains(list, real);
+    return !real.empty() && std::ranges::contains(list, real);
   }
 
   base::FilePath trash_;
@@ -303,7 +303,7 @@ TEST_F(DesktopRetireRunnerTest, RetiresARunningInstalledDesktop) {
   // Both agents unloaded and moved under backup/.
   EXPECT_FALSE(base::PathExists(paths_.login_item_plist));
   EXPECT_FALSE(base::PathExists(paths_.legacy_agent_plist));
-  EXPECT_TRUE(base::Contains(
+  EXPECT_TRUE(std::ranges::contains(
       os_->launchctl.calls,
       base::StrCat({"bootout gui/501 ", paths_.login_item_plist.value()})));
   // The backend no longer watches Desktop and was reloaded once.
@@ -312,8 +312,8 @@ TEST_F(DesktopRetireRunnerTest, RetiresARunningInstalledDesktop) {
   EXPECT_FALSE(SupervisesDesktop(*backend));
   EXPECT_NE(backend->find("--manage-desktop=0"), std::string::npos);
   EXPECT_TRUE(os_->launchctl.backend_loaded);
-  EXPECT_TRUE(base::Contains(os_->launchctl.calls,
-                             "bootout gui/501/ai.magicbeans.magican.backend"));
+  EXPECT_TRUE(std::ranges::contains(
+      os_->launchctl.calls, "bootout gui/501/ai.magicbeans.magican.backend"));
   // The bundle is in the Trash.
   EXPECT_FALSE(base::PathExists(desktop));
   for (OwnerMarker marker : kAllOwnerMarkers) {
@@ -665,8 +665,8 @@ TEST_F(DesktopRetireRunnerTest,
   RunRetirement(plan, footprint, paths_, *os_, now_);
   EXPECT_TRUE(base::PathExists(copy)) << "never moved";
   EXPECT_EQ(MarkerContents(OwnerMarker::kRuntimeLifecycle), "browser\n");
-  EXPECT_TRUE(
-      base::Contains(ReadRecord(paths_.support)->unverified_reported, copy));
+  EXPECT_TRUE(std::ranges::contains(
+      ReadRecord(paths_.support)->unverified_reported, copy));
   // Named once: the next start has nothing to do.
   EXPECT_TRUE(
       PlanRetirement(CollectFootprint(BundleProbe(), paths_, *os_)).empty());
@@ -688,16 +688,18 @@ TEST_F(DesktopRetireRunnerTest,
   EXPECT_TRUE(plan.markers_to_write.empty());
   EXPECT_FALSE(plan.Has(Step::kQuitDesktop));
   const ConsentContent content = ConsentContentFor(plan, footprint.running);
-  EXPECT_FALSE(base::Contains(content.lines, ConsentLine::kLeftovers))
+  EXPECT_FALSE(std::ranges::contains(content.lines, ConsentLine::kLeftovers))
       << "never \"was replaced\" while a copy exists";
-  EXPECT_TRUE(base::Contains(content.lines, ConsentLine::kUnverifiedCopies));
-  EXPECT_TRUE(base::Contains(content.lines, ConsentLine::kUnverifiedRunning));
+  EXPECT_TRUE(
+      std::ranges::contains(content.lines, ConsentLine::kUnverifiedCopies));
+  EXPECT_TRUE(
+      std::ranges::contains(content.lines, ConsentLine::kUnverifiedRunning));
   RunRetirement(plan, footprint, paths_, *os_, now_);
   EXPECT_EQ(os_->quit_calls, 0);
   // Its login item is moved but its job is not booted out, which could end
   // the copy the dialog says is unchanged.
   EXPECT_FALSE(base::PathExists(paths_.login_item_plist));
-  EXPECT_FALSE(base::Contains(
+  EXPECT_FALSE(std::ranges::contains(
       os_->launchctl.calls,
       base::StrCat({"bootout gui/501 ", paths_.login_item_plist.value()})));
   for (OwnerMarker marker : kAllOwnerMarkers) {
@@ -718,7 +720,7 @@ TEST_F(DesktopRetireRunnerTest, ACopyOutsideApplicationsIsListedNotMoved) {
   EXPECT_TRUE(plan.needs_consent) << "never a silent handover";
   EXPECT_TRUE(plan.bundles_to_trash.empty());
   const ConsentContent content = ConsentContentFor(plan, false);
-  EXPECT_FALSE(base::Contains(content.lines, ConsentLine::kLeftovers));
+  EXPECT_FALSE(std::ranges::contains(content.lines, ConsentLine::kLeftovers));
   EXPECT_EQ(content.left_in_place, std::vector<std::string>{DialogPath(copy)});
 }
 
