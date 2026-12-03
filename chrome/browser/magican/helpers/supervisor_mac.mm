@@ -408,6 +408,10 @@ bool Supervise(Channel& channel,
   if (speech_wake->read_fd() < 0) {
     return false;
   }
+  if (connected && !has_voice_duty) {
+    voice.EnableDropSpeech(
+        base::BindRepeating(&HostSpeechWake::Signal, speech_wake));
+  }
   std::array<HostSpeechClient, kHostSpeechOperations.size()> speech = {
       HostSpeechClient(HostSpeechOperation::kStatus, speech_wake),
       HostSpeechClient(HostSpeechOperation::kTranscribe, speech_wake),

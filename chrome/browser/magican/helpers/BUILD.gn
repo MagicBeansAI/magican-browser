@@ -76,6 +76,17 @@ source_set("ipc") {
   libs = [ "bsm" ]
 }
 
+source_set("drop_speech") {
+  sources = [
+    "drop_speech.cc",
+    "drop_speech.h",
+  ]
+  public_deps = [
+    ":ipc",
+    "//base",
+  ]
+}
+
 source_set("supervisor") {
   sources = [
     "assist_generate.cc",
@@ -102,6 +113,7 @@ source_set("supervisor") {
     "voice_transport_mac.mm",
   ]
   deps = [
+    ":drop_speech",
     ":ipc",
     "//chrome/browser/magican/common:contextual_assist_target",
     "//chrome/browser/magican/common:headless_gate",
@@ -223,11 +235,13 @@ source_set("unit_tests") {
   sources = [
     "assist_bridge_unittest.cc",
     "desktop_duties_unittest.cc",
+    "drop_speech_unittest.cc",
     "voice_broker_unittest.cc",
     "voice_checkpoint_unittest.cc",
     "wire_unittest.cc",
   ]
   deps = [
+    ":drop_speech",
     ":ipc",
     ":supervisor",
     "//base/test:test_support",

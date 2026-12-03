@@ -19,6 +19,8 @@
 
 namespace magican::helpers {
 
+class DropSpeechWorker;
+
 class GestureQueue : public base::RefCountedThreadSafe<GestureQueue> {
  public:
   GestureQueue();
@@ -64,7 +66,8 @@ class VoiceCheckpoint {
   void OnEvent(const Message& message);
   void OnMicrophoneStatus(std::string_view status);
   void Control(VoiceControl control);
-  bool active() const { return active_; }
+  bool active() const;
+  void EnableDropSpeech(base::RepeatingClosure wake);
 
  private:
   using StopReason = VoiceStopReason;
@@ -123,6 +126,7 @@ class VoiceCheckpoint {
   // Set by an accepted voice.wake.arm, cleared by each disarm or stop.
   bool wake_armed_ = false;
   bool power_held_ = false;
+  std::unique_ptr<DropSpeechWorker> drop_speech_;
 };
 
 }  // namespace magican::helpers
