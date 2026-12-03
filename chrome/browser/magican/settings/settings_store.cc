@@ -75,7 +75,11 @@ base::expected<std::string, DocumentError> ReadConfigFile(
   base::ScopedFD fd(HANDLE_EINTR(open(
       path.value().c_str(), O_RDONLY | O_NONBLOCK | O_CLOEXEC | O_NOCTTY)));
   if (!fd.is_valid()) {
-    if (errno == ENOENT || errno == ENOTDIR) {
+    // ENOENT is an absent file: callers keep their default. ENOTDIR means a
+    // parent is not a directory (a file where the config directory should
+    // be). That is not absent. Treating it as empty made the keep-awake
+    // poll apply prevent_sleep's default and hold the display (X1 r2 I2).
+    if (errno == ENOENT) {
       return std::string();
     }
     return base::unexpected(DocumentError::kIo);

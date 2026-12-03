@@ -60,6 +60,13 @@ TEST(MagicanSettingsStore, ReadsOnlyARegularFileWithinTheCap) {
   const base::FilePath directory = dir.GetPath().AppendASCII("dir.toml");
   ASSERT_TRUE(base::CreateDirectory(directory));
   EXPECT_EQ(DocumentError::kIo, ReadConfigFile(directory).error());
+
+  // A file sitting where the config directory should be. open() of the
+  // child path returns ENOTDIR. That is not a missing document.
+  const base::FilePath not_a_directory = dir.GetPath().AppendASCII("config");
+  ASSERT_TRUE(base::WriteFile(not_a_directory, "not a directory"));
+  const base::FilePath child = not_a_directory.AppendASCII("magician.toml");
+  EXPECT_EQ(DocumentError::kIo, ReadConfigFile(child).error());
 }
 
 #if BUILDFLAG(IS_POSIX)
