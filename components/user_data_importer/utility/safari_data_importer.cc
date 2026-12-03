@@ -470,7 +470,9 @@ std::string SafariDataImporter::BlockingWorker::Unzip(FileType filetype) {
 
 size_t SafariDataImporter::BlockingWorker::GetUncompressedFileSizeInBytes(
     FileType filetype) {
-  return zip_file_archive_ ? (*zip_file_archive_)->get_file_size_bytes(filetype)
+  return zip_file_archive_ ? (*zip_file_archive_)
+                                 ->get_file_size_bytes(
+                                     filetype, max_uncompressed_entry_bytes_)
                            : 0u;
 }
 
@@ -554,7 +556,8 @@ void SafariDataImporter::BlockingWorker::ImportHistory(
   }
 
   (*zip_file_archive_)
-      ->parse_safari_history(std::move(callback), history_size_threshold);
+      ->parse_safari_history(std::move(callback), history_size_threshold,
+                             max_uncompressed_entry_bytes_);
 
   CloseZipFileArchive();
 }

@@ -105,6 +105,7 @@ class MockSafariDataImportClient : public SafariDataImportClient {
   MOCK_METHOD(void, OnPaymentCardsReady, (CountOrError), (override));
   MOCK_METHOD(void, OnBookmarksImported, (size_t count), (override));
   MOCK_METHOD(void, OnHistoryImported, (size_t count), (override));
+  MOCK_METHOD(void, OnHistoryImportFailed, (size_t count), (override));
   MOCK_METHOD(void,
               OnPasswordsImported,
               (const ImportResults& results),
@@ -849,6 +850,29 @@ TEST_F(SafariDataImporterWithoutCardsTest, SkipsCardsInExport) {
   CompleteImport({});
 }
 
+class SafariDataImporterHistoryLimitTest : public SafariDataImporterTest {
+  SafariImportOptions ImportOptions() const override {
+    SafariImportOptions options;
+    options.payment_cards = false;
+    // Each history file in the valid test archive fits individually. Together
+    // they exceed the budget.
+    options.max_uncompressed_entry_bytes = 2500;
+    return options;
+  }
+};
+
+TEST_F(SafariDataImporterHistoryLimitTest, FailsWhenHistoryExceedsByteLimit) {
+  ExpectBookmarksReady(_);
+  EXPECT_CALL(client_, OnHistoryReady(_));
+  EXPECT_CALL(client_, OnPasswordsReady(_));
+  EXPECT_CALL(client_, OnBookmarksImported(_));
+  EXPECT_CALL(client_, OnHistoryImportFailed(0));
+  EXPECT_CALL(client_, OnPasswordsImported(_));
+
+  PrepareImportFromFile();
+  CompleteImport({});
+}
+
 TEST_F(SafariDataImporterTest, PasswordImportConflicts) {
   constexpr char kTestCSVInput[] =
       "Url,Username,Password,Note\n"
@@ -926,7 +950,7 @@ TEST_F(SafariDataImporterTest, HandleGarbageFile) {
                                                  ImportResults::Status::NONE)));
   EXPECT_CALL(client_, OnBookmarksImported(0));
   EXPECT_CALL(client_, OnPaymentCardsImported(0));
-  EXPECT_CALL(client_, OnHistoryImported(0));  // Actual.
+  EXPECT_CALL(client_, OnHistoryImportFailed(0));
 
   CompleteImport({});
 }

@@ -52,7 +52,8 @@ struct SafariImportOptions {
   bool payment_cards = true;
   bool profile_password_store = false;
   bool report_preparation_errors = false;
-  // Zero uses the legacy behavior. Desktop bounds the actual unzip output.
+  // Zero uses the legacy behavior. Desktop bounds raw entry output and the
+  // total decompressed bytes processed for ZIP history.
   size_t max_uncompressed_entry_bytes = 0;
 };
 

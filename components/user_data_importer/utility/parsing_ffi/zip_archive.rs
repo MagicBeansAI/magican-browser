@@ -113,15 +113,19 @@ impl ZipFileArchive {
         acc
     }
 
-    pub fn get_file_size_bytes(&mut self, file_type: ffi::FileType) -> u64 {
+    pub fn get_file_size_bytes(
+        &mut self,
+        file_type: ffi::FileType,
+        max_output_bytes: usize,
+    ) -> u64 {
         // Since there can be multiple history files, we need to sum the sizes of all of
         // them.
         if file_type == ffi::FileType::SafariHistory {
+            let mut remaining_bytes = (max_output_bytes != 0).then_some(max_output_bytes as u64);
             return self.fold_files(0u64, |mut total_file_size_bytes, file, outpath| {
-                if should_process_file(outpath, file_type) {
+                if remaining_bytes != Some(0) && should_process_file(outpath, file_type) {
                     let file_size_bytes = file.size();
-                    let stream_reader = ZipEntryBufReader::new(file);
-                    if history::is_safari_history_file(stream_reader) {
+                    if history::is_safari_history_file(file, &mut remaining_bytes) {
                         total_file_size_bytes += file_size_bytes;
                     }
                 }
@@ -193,8 +197,14 @@ impl ZipFileArchive {
         self: &mut ZipFileArchive,
         history_callback: cxx::UniquePtr<ffi::SafariHistoryCallbackFromRust>,
         history_size_threshold: usize,
+        max_output_bytes: usize,
     ) {
-        history::parse_safari_history(self, history_callback, history_size_threshold);
+        history::parse_safari_history(
+            self,
+            history_callback,
+            history_size_threshold,
+            max_output_bytes,
+        );
     }
 
     pub fn parse_payment_cards(

@@ -85,7 +85,11 @@ mod ffi {
         fn unwrap(self: &mut ResultOfZipFileArchive) -> Box<ZipFileArchive>;
 
         type ZipFileArchive;
-        fn get_file_size_bytes(self: &mut ZipFileArchive, file_type: FileType) -> u64;
+        fn get_file_size_bytes(
+            self: &mut ZipFileArchive,
+            file_type: FileType,
+            max_output_bytes: usize,
+        ) -> u64;
         fn unzip(
             self: &mut ZipFileArchive,
             file_type: FileType,
@@ -96,6 +100,7 @@ mod ffi {
             self: &mut ZipFileArchive,
             history_callback: UniquePtr<SafariHistoryCallbackFromRust>,
             history_size_threshold: usize,
+            max_output_bytes: usize,
         );
         fn parse_payment_cards(
             self: &mut ZipFileArchive,
