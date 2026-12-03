@@ -198,8 +198,13 @@ base::DictValue ProfileAppearanceValue(Profile& profile) {
   const bool dark =
       ui::NativeTheme::GetInstanceForNativeUi()->preferred_color_scheme() ==
       ui::NativeTheme::PreferredColorScheme::kDark;
+  // A native scheme notification can reach the WebUI before ThemeService
+  // updates the stored Auto variant. Resolve the whole snapshot consistently.
+  const auto* resolved = preference.auto_family.empty()
+                             ? nullptr
+                             : ResolveFramePalette(preference.auto_family, dark);
   return base::DictValue()
-      .Set("theme", preference.theme)
+      .Set("theme", resolved ? resolved->id : std::string_view(preference.theme))
       .Set("autoFamily", preference.auto_family)
       .Set("committed", preference.committed)
       .Set("systemDark", dark);
