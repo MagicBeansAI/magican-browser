@@ -41,22 +41,22 @@ bool WatcherPresentForOwner(const std::string& new_owner) {
 // is not missed.
 class LinuxTray::Watcher {
  public:
-  using Report = base::RepeatingCallback<void(bool)>;
+  using Report = base::RepeatingCallback<void(StateSource, bool)>;
 
   explicit Watcher(Report report) : report_(std::move(report)) {}
 
   void Start() {
-    bus_ = PrivateSessionBus::Connect();
+    bus_ = PrivateSessionBus::Connect(
+        {}, {}, base::BindOnce(report_, StateSource::kBusEvent, false));
     if (!bus_) {
-      report_.Run(false);
+      report_.Run(StateSource::kInitialQuery, false);
       return;
     }
     const dbus::ObjectPath path(kBusPath);
-    bus_->ConnectToSignal(
+    const bool watching = bus_->WatchSignal(
         kBusService, path, kBusInterface, "NameOwnerChanged",
         base::BindRepeating(
             [](Report report, dbus::Signal* signal) {
-              // Runs on the bus sequence.
               dbus::MessageReader reader(signal);
               std::string name;
               std::string old_owner;
@@ -64,10 +64,16 @@ class LinuxTray::Watcher {
               if (reader.PopString(&name) && reader.PopString(&old_owner) &&
                   reader.PopString(&new_owner) &&
                   name == kStatusNotifierWatcherName) {
-                report.Run(WatcherPresentForOwner(new_owner));
+                report.Run(StateSource::kBusEvent,
+                           WatcherPresentForOwner(new_owner));
               }
             },
             report_));
+    if (!watching) {
+      bus_.reset();
+      report_.Run(StateSource::kBusEvent, false);
+      return;
+    }
     auto call = std::make_unique<dbus::MethodCall>(kBusInterface,
                                                    "NameHasOwner");
     dbus::MessageWriter(call.get()).AppendString(kStatusNotifierWatcherName);
@@ -77,7 +83,7 @@ class LinuxTray::Watcher {
     if (outcome.response) {
       dbus::MessageReader(outcome.response.get()).PopBool(&owned);
     }
-    report_.Run(owned);
+    report_.Run(StateSource::kInitialQuery, owned);
   }
 
  private:
@@ -110,7 +116,12 @@ void LinuxTray::Watch(WatchCallback on_change) {
   watcher_.AsyncCall(&Watcher::Start);
 }
 
-void LinuxTray::OnWatcherState(bool available) {
+void LinuxTray::OnWatcherState(StateSource source, bool available) {
+  // A bus event can arrive before the worker publishes its initial reply.
+  if (source == StateSource::kInitialQuery && received_bus_event_) {
+    return;
+  }
+  received_bus_event_ = source == StateSource::kBusEvent;
   available_ = available;
   if (on_change_) {
     on_change_.Run(available);

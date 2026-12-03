@@ -134,6 +134,7 @@ class PrivateSessionBus::Core : public base::RefCountedThreadSafe<Core> {
 
   void Open(BusFactory factory,
             CallHook hook,
+            base::OnceClosure on_disconnect,
             scoped_refptr<Slot<bool>> connected) {
     call_hook = std::move(hook);
     if (factory) {
@@ -143,7 +144,8 @@ class PrivateSessionBus::Core : public base::RefCountedThreadSafe<Core> {
       options.bus_type = dbus::Bus::SESSION;
       options.connection_type = dbus::Bus::PRIVATE;
       // Without this a lost session bus is fatal. Later calls just fail.
-      options.disconnected_callback = base::DoNothing();
+      options.disconnected_callback =
+          on_disconnect ? std::move(on_disconnect) : base::DoNothing();
       bus = base::MakeRefCounted<dbus::Bus>(std::move(options));
     }
     connected->value = bus && bus->Connect();
@@ -267,13 +269,14 @@ class PrivateSessionBus::Core : public base::RefCountedThreadSafe<Core> {
 // static
 std::unique_ptr<PrivateSessionBus> PrivateSessionBus::Connect(
     BusFactory factory,
-    CallHook call_hook) {
+    CallHook call_hook,
+    base::OnceClosure on_disconnect) {
   auto core = base::MakeRefCounted<Core>();
   auto connected = base::MakeRefCounted<Slot<bool>>();
   const bool finished = RunOnBusSequence(
       *core->runner,
       base::BindOnce(&Core::Open, core, std::move(factory),
-                     std::move(call_hook), connected),
+                     std::move(call_hook), std::move(on_disconnect), connected),
       kSetupLimit);
   if (!finished || !connected->value) {
     // Shut down whatever opened, on the bus sequence, without waiting.

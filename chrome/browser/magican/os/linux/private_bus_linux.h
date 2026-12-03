@@ -72,10 +72,12 @@ class PrivateSessionBus {
   using SignalCallback = base::RepeatingCallback<void(dbus::Signal*)>;
 
   // Null when there is no session bus (no DBUS_SESSION_BUS_ADDRESS, the
-  // daemon is gone) or the connection did not open in time.
+  // daemon is gone) or the connection did not open in time. If supplied,
+  // on_disconnect runs on the bus sequence when the session bus disconnects.
   static std::unique_ptr<PrivateSessionBus> Connect(
       BusFactory factory = BusFactory(),
-      CallHook call_hook = CallHook());
+      CallHook call_hook = CallHook(),
+      base::OnceClosure on_disconnect = {});
 
   PrivateSessionBus(const PrivateSessionBus&) = delete;
   PrivateSessionBus& operator=(const PrivateSessionBus&) = delete;
@@ -94,8 +96,8 @@ class PrivateSessionBus {
   // Portal request paths are derived from it (P7-linux L8).
   std::string ConnectionName();
 
-  // Delivers `interface_name`.`signal_name` signals that `sender` (a unique
-  // bus name) emits at `path` to `callback` until StopWatchingSignal or
+  // Delivers `interface_name`.`signal_name` signals from the bus daemon or
+  // a unique sender at `path` to `callback` until StopWatchingSignal or
   // destruction. One watch at a time. False when the match rule could not
   // be added.
   bool WatchSignal(std::string_view sender,

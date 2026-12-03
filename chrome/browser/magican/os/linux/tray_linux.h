@@ -54,8 +54,11 @@ class LinuxTray final : public Tray {
  private:
   class Watcher;
 
-  void OnWatcherState(bool available);
+  enum class StateSource { kInitialQuery, kBusEvent };
 
+  void OnWatcherState(StateSource source, bool available);
+
+  bool received_bus_event_ = false;
   bool available_ = false;
   WatchCallback on_change_;
   base::SequenceBound<Watcher> watcher_;
