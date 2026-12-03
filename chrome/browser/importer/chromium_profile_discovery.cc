@@ -5,6 +5,7 @@
 #include "chrome/browser/importer/chromium_profile_discovery.h"
 
 #include <algorithm>
+#include <initializer_list>
 #include <optional>
 #include <set>
 #include <utility>

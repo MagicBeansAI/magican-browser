@@ -37,7 +37,7 @@ using testing::Return;
 using testing::SaveArg;
 using user_data_importer::ImportedBookmarkEntry;
 
-const base::Time kT0 = base::Time::FromSecondsSinceUnixEpoch(1'700'000'000);
+constexpr base::Time kT0 = base::Time::FromSecondsSinceUnixEpoch(1'700'000'000);
 
 bool IsEmptyDir(const base::FilePath& dir) {
   base::FileEnumerator enumerator(
