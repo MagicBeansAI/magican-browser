@@ -1293,14 +1293,14 @@ TEST_F(ThemeServiceTest, MagicanThemeKeepsTheUserSchemeAndHidesImages) {
   SetInstalledSupplierForTest(base::MakeRefCounted<FrameImageSupplier>());
   const ui::ThemeProvider& provider =
       ThemeService::GetThemeProviderForProfile(profile());
-  EXPECT_TRUE(provider.HasCustomImage(IDR_THEME_FRAME));
-  EXPECT_FALSE(theme_service()->SetMagicanTheme("sorbet"));
+  // kMagicanPhase3 is on by default. Init applies the stored frame theme,
+  // whose default id is sorbet, so the extension frame image is already
+  // hidden. The user's color-scheme pref is not written.
+  EXPECT_FALSE(provider.HasCustomImage(IDR_THEME_FRAME));
   EXPECT_EQ(theme_service()->GetBrowserColorScheme(),
             ThemeService::BrowserColorScheme::kSystem);
   EXPECT_EQ(theme_service()->GetThemeSupplier(), installed_supplier());
 
-  base::test::ScopedFeatureList features;
-  features.InitAndEnableFeature(chrome::features::kMagicanPhase3);
   ASSERT_TRUE(theme_service()->SetMagicanTheme("sorbet"));
   EXPECT_EQ(theme_service()->GetBrowserColorScheme(),
             ThemeService::BrowserColorScheme::kSystem);
