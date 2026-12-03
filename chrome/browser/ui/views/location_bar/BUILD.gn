@@ -113,6 +113,7 @@ source_set("impl") {
 
     deps += [
       "//chrome/app:generated_resources",
+      "//components/vector_icons",
       "//chrome/app/vector_icons",
       "//chrome/browser:primitives",
       "//chrome/browser/actor/ui",
@@ -124,6 +125,7 @@ source_set("impl") {
       "//chrome/browser/extensions/api/omnibox",
       "//chrome/browser/glic",
       "//chrome/browser/history_embeddings",
+      "//chrome/browser/magican/common:no_ai_tab",
       "//chrome/browser/page_info",
       "//chrome/browser/search_engines",
       "//chrome/browser/sharing_hub",

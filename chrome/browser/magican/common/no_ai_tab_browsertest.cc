@@ -1,0 +1,131 @@
+// Copyright 2026 The Chromium Authors
+// Use of this source code is governed by a BSD-style license that can be
+// found in the LICENSE file.
+
+#include "chrome/browser/magican/common/no_ai_tab.h"
+
+#include <utility>
+
+#include "chrome/browser/profiles/profile.h"
+#include "chrome/browser/ui/browser_commands.h"
+#include "chrome/browser/ui/browser_window/public/browser_window_interface.h"
+#include "chrome/browser/ui/tabs/alert/tab_alert_controller.h"
+#include "chrome/browser/ui/tabs/tab_strip_model.h"
+#include "chrome/test/base/in_process_browser_test.h"
+#include "chrome/test/base/ui_test_utils.h"
+#include "components/tabs/public/tab_alert.h"
+#include "content/public/browser/web_contents.h"
+#include "content/public/test/browser_test.h"
+#include "content/public/test/browser_test_utils.h"
+#include "net/dns/mock_host_resolver.h"
+#include "net/test/embedded_test_server/embedded_test_server.h"
+#include "testing/gtest/include/gtest/gtest.h"
+
+namespace magican {
+namespace {
+
+class NoAiTabBrowserTest : public InProcessBrowserTest,
+                           public testing::WithParamInterface<bool> {
+ protected:
+  void SetUpOnMainThread() override {
+    host_resolver()->AddRule("*", "127.0.0.1");
+    ASSERT_TRUE(embedded_test_server()->Start());
+  }
+
+  BrowserWindowInterface* Window() {
+    return GetParam() ? CreateIncognitoBrowser(browser()->GetProfile())
+                      : browser();
+  }
+};
+
+IN_PROC_BROWSER_TEST_P(NoAiTabBrowserTest,
+                       KeepsStateAcrossNavigationAndDiscard) {
+  auto* window = Window();
+  auto* strip = window->GetTabStripModel();
+  auto* contents = strip->GetActiveWebContents();
+  SetNoAiTab(contents, true);
+  ASSERT_TRUE(ui_test_utils::NavigateToURL(
+      window, embedded_test_server()->GetURL("/title1.html")));
+  EXPECT_TRUE(NoAiTab(contents));
+  EXPECT_TRUE(tabs::TabAlertController::From(strip->GetActiveTab())
+                  ->IsAlertActive(tabs::TabAlert::kMagicanNoAi));
+
+  auto replacement = content::WebContents::Create(
+      content::WebContents::CreateParams(window->GetProfile()));
+  auto* replaced = replacement.get();
+  auto discarded = strip->DiscardWebContents(contents, std::move(replacement));
+  ASSERT_EQ(contents, discarded.get());
+  EXPECT_TRUE(NoAiTab(replaced));
+  EXPECT_TRUE(tabs::TabAlertController::From(strip->GetActiveTab())
+                  ->IsAlertActive(tabs::TabAlert::kMagicanNoAi));
+}
+
+IN_PROC_BROWSER_TEST_P(NoAiTabBrowserTest, NewTabsAndNoOpenerPopupsInherit) {
+  auto* window = Window();
+  ASSERT_TRUE(ui_test_utils::NavigateToURL(
+      window, embedded_test_server()->GetURL("/title1.html")));
+  auto* opener = window->GetTabStripModel()->GetActiveWebContents();
+  SetNoAiTab(opener, true);
+  content::WebContentsAddedObserver opened;
+  ASSERT_TRUE(content::ExecJs(
+      opener, "window.open('/title2.html', '_blank', 'noopener')"));
+  auto* popup = opened.GetWebContents();
+  ASSERT_NE(opener, popup);
+  EXPECT_TRUE(NoAiTab(popup));
+
+  chrome::NewTab(window, NewTabTypes::kNewTabCommand);
+  auto* new_tab = window->GetTabStripModel()->GetActiveWebContents();
+  ASSERT_NE(opener, new_tab);
+  ASSERT_NE(popup, new_tab);
+  EXPECT_TRUE(NoAiTab(new_tab));
+}
+
+IN_PROC_BROWSER_TEST_P(NoAiTabBrowserTest, SiteRuleAndExplicitOff) {
+  const GURL origin =
+      embedded_test_server()->GetURL("sub.example.test", "/title1.html");
+  ASSERT_TRUE(ui_test_utils::NavigateToURL(browser(), origin));
+  auto* original = browser()->GetTabStripModel()->GetActiveWebContents();
+  ASSERT_TRUE(CanChangeNoAiSiteRule(original));
+  ToggleNoAiSiteRule(original);
+  EXPECT_TRUE(HasNoAiSiteRule(original));
+  EXPECT_TRUE(NoAiTab(original));
+
+  Profile* profile = browser()->GetProfile();
+  auto* window =
+      GetParam() ? CreateIncognitoBrowser(profile) : CreateBrowser(profile);
+  auto* contents = window->GetTabStripModel()->GetActiveWebContents();
+  ASSERT_TRUE(ui_test_utils::NavigateToURL(
+      window,
+      embedded_test_server()->GetURL("other.example.test", "/title2.html")));
+  EXPECT_TRUE(NoAiTab(contents));
+  EXPECT_EQ(CanChangeNoAiSiteRule(contents), !GetParam());
+
+  SetNoAiTab(contents, false);
+  auto replacement = content::WebContents::Create(
+      content::WebContents::CreateParams(window->GetProfile()));
+  auto* replaced = replacement.get();
+  auto discarded = window->GetTabStripModel()->DiscardWebContents(
+      contents, std::move(replacement));
+  ASSERT_EQ(contents, discarded.get());
+  ASSERT_TRUE(ui_test_utils::NavigateToURL(window, origin));
+  EXPECT_FALSE(NoAiTab(replaced));
+  EXPECT_EQ("off", NoAiTabSessionValue(replaced));
+}
+
+IN_PROC_BROWSER_TEST_P(NoAiTabBrowserTest, RestoresPrivacyBeforeNavigation) {
+  auto* window = Window();
+  auto restored = content::WebContents::Create(
+      content::WebContents::CreateParams(window->GetProfile()));
+  RestoreNoAiTabSessionValue(restored.get(), "on");
+  EXPECT_TRUE(NoAiTab(restored.get()));
+  RestoreNoAiTabSessionValue(restored.get(), "off");
+  EXPECT_FALSE(NoAiTab(restored.get()));
+  EXPECT_EQ("off", NoAiTabSessionValue(restored.get()));
+}
+
+INSTANTIATE_TEST_SUITE_P(RegularAndIncognito,
+                         NoAiTabBrowserTest,
+                         testing::Bool());
+
+}  // namespace
+}  // namespace magican

@@ -25,6 +25,7 @@
 #include "chrome/browser/autocomplete/autocomplete_classifier_factory.h"
 #include "chrome/browser/browser_process.h"
 #include "chrome/browser/command_updater.h"
+#include "chrome/browser/magican/common/no_ai_tab.h"
 #include "chrome/browser/page_info/merchant_trust_service_factory.h"
 #include "chrome/browser/profiles/profile.h"
 #include "chrome/browser/search_engines/template_url_service_factory.h"
@@ -117,6 +118,7 @@
 #include "components/search_engines/template_url_service.h"
 #include "components/security_state/core/security_state.h"
 #include "components/startup_metric_utils/common/startup_metric_utils.h"
+#include "components/vector_icons/vector_icons.h"
 #include "content/public/browser/navigation_controller.h"
 #include "content/public/browser/navigation_entry.h"
 #include "content/public/browser/render_widget_host_view.h"
@@ -160,6 +162,7 @@
 #include "ui/views/controls/button/label_button.h"
 #include "ui/views/controls/focus_ring.h"
 #include "ui/views/controls/highlight_path_generator.h"
+#include "ui/views/controls/image_view.h"
 #include "ui/views/controls/label.h"
 #include "ui/views/focus/focus_manager.h"
 #include "ui/views/interaction/element_tracker_views.h"
@@ -629,6 +632,26 @@ void LocationBarView::Init() {
     }
   }
 
+  if (browser_) {
+    no_ai_icon_ = AddChildView(
+        std::make_unique<views::ImageView>(ui::ImageModel::FromVectorIcon(
+            vector_icons::kVisibilityOffIcon, kColorOmniboxActionIcon, 16)));
+    const auto label = l10n_util::GetStringUTF16(IDS_MAGICAN_NO_AI_LABEL);
+    no_ai_icon_->SetTooltipText(label);
+    no_ai_icon_->GetViewAccessibility().SetName(label);
+    no_ai_icon_->SetVisible(false);
+    no_ai_tab_subscription_ =
+        magican::ObserveNoAiTabChanges(base::BindRepeating(
+            [](LocationBarView* view,
+               base::WeakPtr<content::WebContents> contents) {
+              if (contents && contents.get() == view->GetWebContents()) {
+                view->InvalidateLayout();
+                view->SchedulePaint();
+              }
+            },
+            base::Unretained(this)));
+  }
+
   auto clear_all_button = views::CreateVectorImageButton(base::BindRepeating(
       static_cast<void (OmniboxView::*)(const std::u16string&)>(
           &OmniboxView::SetUserText),
@@ -1061,6 +1084,11 @@ void LocationBarView::Layout(PassKey) {
             ? GetLayoutConstant(
                   LayoutConstant::kLocationBarTrailingDecorationAimEdgePadding)
             : trailing_decorations_edge_padding);
+  }
+  if (no_ai_icon_) {
+    no_ai_icon_->SetVisible(magican::NoAiTab(GetWebContents()));
+    add_trailing_decoration(no_ai_icon_, /*intra_item_padding=*/0,
+                            trailing_decorations_edge_padding);
   }
   add_trailing_decoration(ai_mode_hint_label_, /*intra_item_padding=*/0,
                           /*edge_padding=*/trailing_decorations_edge_padding);

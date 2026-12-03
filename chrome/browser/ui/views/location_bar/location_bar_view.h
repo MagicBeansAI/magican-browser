@@ -609,6 +609,8 @@ class LocationBarView
   // Magican Go · Do · Teach trio: the group, and its three segments in
   // OmniboxViewViews::MagicanVerb order. Null unless CanUseMagicanVerbs().
   raw_ptr<views::View> magican_verb_chip_ = nullptr;
+  raw_ptr<views::View> no_ai_icon_ = nullptr;
+  base::CallbackListSubscription no_ai_tab_subscription_;
   std::array<raw_ptr<views::LabelButton>, 3> magican_verb_buttons_{};
 
   // The content setting views.

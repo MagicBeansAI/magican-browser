@@ -53,6 +53,7 @@ ui::ColorId GetTabAlertColor(tabs::TabAlert alert_state) {
     case tabs::TabAlert::kGlicAccessing:
     case tabs::TabAlert::kGlicSharing:
     case tabs::TabAlert::kAiModeSharing:
+    case tabs::TabAlert::kMagicanNoAi:
       icon_color = kColorHoverCardTabAlertPipPlayingIcon;
       break;
     case tabs::TabAlert::kAudioPlaying:

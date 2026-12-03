@@ -1750,7 +1750,11 @@ if (!is_android) {
     }
 
     if (is_mac || is_linux) {
-      deps += [ "//chrome/browser/magican/tabs:browser_tests" ]
+      deps += [
+        "//chrome/browser/magican/common:browser_tests",
+        "//chrome/browser/magican/common:no_ai_tab",
+        "//chrome/browser/magican/tabs:browser_tests",
+      ]
     }
 
     if (enable_compose) {

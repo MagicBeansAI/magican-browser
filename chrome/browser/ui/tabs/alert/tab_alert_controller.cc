@@ -16,6 +16,7 @@
 #include "base/metrics/user_metrics.h"
 #include "base/metrics/user_metrics_action.h"
 #include "base/notreached.h"
+#include "build/build_config.h"
 #include "chrome/browser/actor/ui/actor_ui_tab_controller_interface.h"
 #include "chrome/browser/glic/browser_ui/glic_tab_indicator_helper.h"
 #include "chrome/browser/glic/public/context/glic_sharing_manager.h"
@@ -35,6 +36,10 @@
 #include "ui/base/l10n/l10n_util.h"
 #include "ui/base/unowned_user_data/scoped_unowned_user_data.h"
 
+#if !BUILDFLAG(IS_ANDROID)
+#include "chrome/browser/magican/common/no_ai_tab.h"
+#endif
+
 namespace tabs {
 
 DEFINE_USER_DATA(TabAlertController);
@@ -44,20 +49,21 @@ bool CompareAlerts::operator()(TabAlert first, TabAlert second) const {
   // Alerts are ordered from highest priority to be shown to lowest priority.
   static constexpr auto tab_alert_priority =
       base::MakeFixedFlatMap<TabAlert, int>(
-          {{TabAlert::kDesktopCapturing, 18},
-           {TabAlert::kTabCapturing, 17},
-           {TabAlert::kMediaRecording, 16},
-           {TabAlert::kAudioRecording, 15},
-           {TabAlert::kVideoRecording, 14},
-           {TabAlert::kBluetoothConnected, 13},
-           {TabAlert::kBluetoothScanActive, 12},
-           {TabAlert::kUsbConnected, 11},
-           {TabAlert::kHidConnected, 10},
-           {TabAlert::kSerialConnected, 9},
-           {TabAlert::kActorWaitingOnUser, 8},
-           {TabAlert::kActorAccessing, 7},
-           {TabAlert::kGlicAccessing, 6},
-           {TabAlert::kGlicSharing, 5},
+          {{TabAlert::kDesktopCapturing, 19},
+           {TabAlert::kTabCapturing, 18},
+           {TabAlert::kMediaRecording, 17},
+           {TabAlert::kAudioRecording, 16},
+           {TabAlert::kVideoRecording, 15},
+           {TabAlert::kBluetoothConnected, 14},
+           {TabAlert::kBluetoothScanActive, 13},
+           {TabAlert::kUsbConnected, 12},
+           {TabAlert::kHidConnected, 11},
+           {TabAlert::kSerialConnected, 10},
+           {TabAlert::kActorWaitingOnUser, 9},
+           {TabAlert::kActorAccessing, 8},
+           {TabAlert::kGlicAccessing, 7},
+           {TabAlert::kGlicSharing, 6},
+           {TabAlert::kMagicanNoAi, 5},
            {TabAlert::kAiModeSharing, 4},
            // NOTE: VR must take priority over the audio alert ones
            // because most VR content has audio and its usage is implied by the
@@ -97,6 +103,11 @@ class TabAlertController::ScopedAlertNotifier {
 TabAlertController::TabAlertController(TabInterface& tab)
     : tabs::ContentsObservingTabFeature(tab),
       scoped_unowned_user_data_(tab.GetUnownedUserDataHost(), *this) {
+#if !BUILDFLAG(IS_ANDROID)
+  UpdateAlertState(TabAlert::kMagicanNoAi, magican::NoAiTab(tab.GetContents()));
+  no_ai_tab_subscription_ = magican::ObserveNoAiTabChanges(base::BindRepeating(
+      &TabAlertController::OnNoAiTabChanged, base::Unretained(this)));
+#endif
   media_stream_capture_indicator_observation_.Observe(
       MediaCaptureDevicesDispatcher::GetInstance()
           ->GetMediaStreamCaptureIndicator()
@@ -222,6 +233,8 @@ std::u16string TabAlertController::GetTabAlertStateText(
     case TabAlert::kAiModeSharing:
       return l10n_util::GetStringUTF16(
           IDS_TOOLTIP_TAB_ALERT_STATE_AI_MODE_SHARING);
+    case TabAlert::kMagicanNoAi:
+      return l10n_util::GetStringUTF16(IDS_MAGICAN_NO_AI_LABEL);
     case TabAlert::kNone:
       NOTREACHED();
   }
@@ -268,6 +281,8 @@ int TabAlertController::GetAccessibleAlertStringId(const TabAlert alert_state) {
       return IDS_TAB_AX_LABEL_GLIC_SHARING;
     case TabAlert::kAiModeSharing:
       return IDS_TAB_AX_LABEL_AI_MODE_SHARING;
+    case TabAlert::kMagicanNoAi:
+      return IDS_MAGICAN_NO_AI_TAB_AX_LABEL;
     case TabAlert::kNone:
       NOTREACHED();
   }
@@ -300,6 +315,7 @@ void TabAlertController::RecordCloseTabMetrics(const TabAlert alert_state) {
     case TabAlert::kGlicAccessing:
     case TabAlert::kGlicSharing:
     case TabAlert::kAiModeSharing:
+    case TabAlert::kMagicanNoAi:
     case TabAlert::kNone:
       break;
   }
@@ -332,6 +348,9 @@ void TabAlertController::OnDiscardContents(TabInterface* tab_interface,
                                            content::WebContents* new_contents) {
   tabs::ContentsObservingTabFeature::OnDiscardContents(
       tab_interface, old_contents, new_contents);
+#if !BUILDFLAG(IS_ANDROID)
+  OnNoAiTabChanged(new_contents->GetWeakPtr());
+#endif
   vr_tab_helper_observation_.Reset();
   if (auto* vr_tab_helper = vr::VrTabHelper::From(tab_interface)) {
     vr_tab_helper_observation_.Observe(vr_tab_helper);
@@ -499,6 +518,17 @@ void TabAlertController::OnRecentlyAudibleStateChanged(bool was_audible) {
   UpdateAlertState(TabAlert::kAudioMuting,
                    was_audible && tab().GetContents()->IsAudioMuted());
 }
+
+#if !BUILDFLAG(IS_ANDROID)
+void TabAlertController::OnNoAiTabChanged(
+    base::WeakPtr<content::WebContents> contents) {
+  if (contents && contents.get() == web_contents()) {
+    ScopedAlertNotifier notifier(this);
+    UpdateAlertState(TabAlert::kMagicanNoAi, magican::NoAiTab(contents.get()));
+  }
+}
+
+#endif
 
 void TabAlertController::OnChildAlertsStateChange() {
   ScopedAlertNotifier notifier(this);

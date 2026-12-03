@@ -46,6 +46,7 @@
 #include "chrome/browser/extensions/tab_helper.h"
 #include "chrome/browser/glic/public/glic_enabling.h"
 #include "chrome/browser/lifetime/browser_shutdown.h"
+#include "chrome/browser/magican/common/no_ai_tab.h"
 #include "chrome/browser/profiles/profile.h"
 #include "chrome/browser/reading_list/reading_list_model_factory.h"
 #include "chrome/browser/resource_coordinator/tab_helper.h"
@@ -2762,6 +2763,10 @@ bool TabStripModel::IsContextMenuCommandEnabled(
     case CommandAddToReadLater:
       return true;
 
+    case CommandMagicanToggleNoAi:
+      return true;
+    case CommandMagicanToggleNoAiSite:
+      return magican::CanChangeNoAiSiteRule(GetWebContentsAt(context_index));
     case CommandMagicanGroupLooseTabs:
 #if BUILDFLAG(IS_MAC)
       return magican::purposes::CanClusterLooseTabs(*this);
@@ -3089,6 +3094,14 @@ void TabStripModel::ExecuteContextMenuCommand(int context_index,
       break;
     }
 
+    case CommandMagicanToggleNoAi: {
+      auto* contents = GetWebContentsAt(context_index);
+      magican::SetNoAiTab(contents, !magican::NoAiTab(contents));
+      break;
+    }
+    case CommandMagicanToggleNoAiSite:
+      magican::ToggleNoAiSiteRule(GetWebContentsAt(context_index));
+      break;
     case CommandMagicanGroupLooseTabs:
 #if BUILDFLAG(IS_MAC)
       magican::purposes::ClusterLooseTabs(*this);

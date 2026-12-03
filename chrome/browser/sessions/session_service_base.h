@@ -10,6 +10,7 @@
 #include <string>
 #include <utility>
 
+#include "base/callback_list.h"
 #include "base/functional/callback.h"
 #include "base/memory/raw_ptr.h"
 #include "base/memory/weak_ptr.h"
@@ -328,6 +329,8 @@ class SessionServiceBase : public sessions::CommandStorageManagerDelegate,
       const std::string& restored_platform_session_id,
       const std::set<SessionID>& discarded_window_ids);
 
+  void OnNoAiTabChanged(base::WeakPtr<content::WebContents> contents);
+
   // This is always non-null.
   raw_ptr<Profile> profile_;
 
@@ -369,6 +372,7 @@ class SessionServiceBase : public sessions::CommandStorageManagerDelegate,
   base::ScopedObservation<ProfileBrowserCollection, BrowserCollectionObserver>
       browser_collection_observer_{this};
 
+  base::CallbackListSubscription no_ai_tab_subscription_;
   base::WeakPtrFactory<SessionServiceBase> weak_factory_{this};
 };
 

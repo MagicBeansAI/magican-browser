@@ -22,6 +22,7 @@
 #include "chrome/browser/glic/public/glic_keyed_service_factory.h"
 #include "chrome/browser/glic/public/service/glic_instance_coordinator.h"
 #include "chrome/browser/glic/resources/grit/glic_browser_resources.h"
+#include "chrome/browser/magican/common/no_ai_tab.h"
 #include "chrome/browser/profiles/profile.h"
 #include "chrome/browser/send_tab_to_self/send_tab_to_self_util.h"
 #include "chrome/browser/ui/browser_element_identifiers.h"
@@ -111,6 +112,19 @@ TabMenuModel::TabMenuModel(ui::SimpleMenuModel::Delegate* delegate,
 
 TabMenuModel::~TabMenuModel() = default;
 
+void TabMenuModel::AppendNoAiItems(int index) {
+  auto* contents = tab_strip_->GetWebContentsAt(index);
+  AddItemWithStringId(TabStripModel::CommandMagicanToggleNoAi,
+                      magican::NoAiTab(contents) ? IDS_MAGICAN_NO_AI_DISABLE
+                                                 : IDS_MAGICAN_NO_AI_ENABLE);
+  if (magican::CanChangeNoAiSiteRule(contents)) {
+    AddItemWithStringId(TabStripModel::CommandMagicanToggleNoAiSite,
+                        magican::HasNoAiSiteRule(contents)
+                            ? IDS_MAGICAN_NO_AI_SITE_DISABLE
+                            : IDS_MAGICAN_NO_AI_SITE_ENABLE);
+  }
+}
+
 void TabMenuModel::BuildForWebApp(int index) {
   auto* browser = tab_strip_->delegate()->GetBrowserWindowInterface();
   auto* app_controller =
@@ -151,6 +165,8 @@ void TabMenuModel::BuildForWebApp(int index) {
   if (commands.contains(tabs::CommandGoBack)) {
     AddItemWithStringId(TabStripModel::CommandGoBack, IDS_CONTENT_CONTEXT_BACK);
   }
+
+  AppendNoAiItems(index);
 
   // 3. Add "Move" actions (not available to pinned home tab).
   const bool has_pinned_home = web_app::HasPinnedHomeTab(tab_strip_);
@@ -602,6 +618,8 @@ void TabMenuModel::Build(int index) {
                 : vector_icons::kVolumeUpChromeRefreshOldIcon,
             ui::kColorMenuIcon, ui::SimpleMenuModel::kDefaultIconSize));
   }
+
+  AppendNoAiItems(index);
 
   const bool show_glic_items =
       glic::GlicEnabling::IsReadyForProfile(tab_strip_->profile());

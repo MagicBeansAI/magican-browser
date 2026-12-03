@@ -62,6 +62,7 @@
 #include "chrome/browser/login_detection/login_detection_tab_helper.h"
 #include "chrome/browser/lookalikes/safety_tip_web_contents_observer.h"
 #include "chrome/browser/magican/common/automation_link.h"
+#include "chrome/browser/magican/common/no_ai_tab.h"
 #include "chrome/browser/magican/signals/page_signals_tab_helper.h"
 #include "chrome/browser/media/media_engagement_service.h"
 #include "chrome/browser/metrics/variations/google_groups_manager_factory.h"
@@ -434,6 +435,7 @@ void TabFeatures::Init(TabInterface& tab, Profile* profile) {
   tab_subscriptions_.push_back(webui::InitEmbeddingContext(&tab));
 
   CreateSessionServiceTabHelper(tab.GetContents());
+  magican::InitializeNoAiTab(tab.GetContents());
 
   zoom::ZoomController::CreateForWebContents(tab.GetContents());
 
@@ -1518,6 +1520,7 @@ void TabFeatures::WillDiscardContents(tabs::TabInterface* tab,
   Profile* profile = tab->GetBrowserWindowInterface()->GetProfile();
 
   CreateSessionServiceTabHelper(new_contents);
+  magican::CopyNoAiTabState(old_contents, new_contents);
 
   zoom::ZoomController::CreateForWebContents(new_contents);
 

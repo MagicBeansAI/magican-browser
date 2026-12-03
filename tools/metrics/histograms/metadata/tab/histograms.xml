@@ -111,6 +111,8 @@ chromium-metrics-reviews@google.com.
   <variant name="TogglePinned" summary="the Toggle Pinned command"/>
   <variant name="ToggleVertical" summary="the Toggle Vertical tabs command"/>
   <variant name="MagicanGroupLooseTabs" summary="Group loose tabs by purpose"/>
+  <variant name="MagicanToggleNoAi" summary="Toggle No AI for a tab"/>
+  <variant name="MagicanToggleNoAiSite" summary="Toggle the No AI site rule"/>
 </variants>
 
 <!-- LINT.ThenChange(//components/tabs/public/tab_context_menu_command.h:TabContextMenuCommand) -->

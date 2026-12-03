@@ -30,6 +30,7 @@ enum class TabAlert {
   kAiModeSharing,          // The tab's contents are shared with AI Mode.
   kActorAccessing,         // Actor is accessing the tab's contents.
   kActorWaitingOnUser,     // Actor is waiting on user to respond.
+  kMagicanNoAi,            // Magican AI access is disabled for the tab.
 };
 // Any changes to the TabAlert enum needs to be updated in CompareAlerts as
 // well.

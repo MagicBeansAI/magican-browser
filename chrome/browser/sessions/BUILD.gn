@@ -142,6 +142,7 @@ source_set("impl") {
       "//chrome/browser/content_settings:content_settings_factory",
       "//chrome/browser/devtools",
       "//chrome/browser/extensions",
+      "//chrome/browser/magican/common:no_ai_tab",
       "//chrome/browser/media/webrtc",
       "//chrome/browser/notifications",
       "//chrome/browser/performance_manager",

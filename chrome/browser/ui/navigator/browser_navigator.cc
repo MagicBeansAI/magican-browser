@@ -24,6 +24,7 @@
 #include "chrome/browser/apps/app_service/web_contents_app_id_utils.h"
 #include "chrome/browser/apps/link_capturing/link_capturing_tab_data.h"
 #include "chrome/browser/browser_about_handler.h"
+#include "chrome/browser/magican/common/no_ai_tab.h"
 #include "chrome/browser/picture_in_picture/picture_in_picture_window_manager.h"
 #include "chrome/browser/platform_util.h"
 #include "chrome/browser/prefs/incognito_mode_prefs.h"
@@ -981,6 +982,7 @@ base::WeakPtr<content::NavigationHandle> NavigateImpl(
 #endif
 
   // Navigate() must not return early after this point.
+  const bool inherit_no_ai = magican::NoAiTab(params->source_contents);
 
   if (GetSourceProfile(params) != params->browser->GetProfile()) {
     // A tab is being opened from a link from a different profile, we must reset
@@ -1022,6 +1024,9 @@ base::WeakPtr<content::NavigationHandle> NavigateImpl(
 
   std::unique_ptr<tabs::TabModel> tab_to_insert;
   if (params->contents_to_insert) {
+    if (inherit_no_ai) {
+      magican::SetNoAiTab(params->contents_to_insert.get(), true);
+    }
     tab_to_insert =
         std::make_unique<tabs::TabModel>(std::move(params->contents_to_insert),
                                          params->browser->GetTabStripModel());
@@ -1039,9 +1044,12 @@ base::WeakPtr<content::NavigationHandle> NavigateImpl(
   if (!contents_to_navigate_or_insert) {
     DCHECK(!params->url.is_empty());
     if (params->disposition != WindowOpenDisposition::kCurrentTab) {
+      auto contents = CreateTargetContents(*params, params->url);
+      if (inherit_no_ai) {
+        magican::SetNoAiTab(contents.get(), true);
+      }
       tab_to_insert = std::make_unique<tabs::TabModel>(
-          CreateTargetContents(*params, params->url),
-          params->browser->GetTabStripModel());
+          std::move(contents), params->browser->GetTabStripModel());
       if (params->source_contents &&
           ((params->tabstrip_add_types & AddTabTypes::ADD_INHERIT_OPENER) ||
            params->user_gesture)) {

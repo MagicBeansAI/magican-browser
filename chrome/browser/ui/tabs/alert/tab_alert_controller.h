@@ -11,6 +11,7 @@
 
 #include "base/callback_list.h"
 #include "base/containers/flat_set.h"
+#include "base/memory/weak_ptr.h"
 #include "base/scoped_observation.h"
 #include "chrome/browser/contextual_tasks/active_task_context_provider.h"
 #include "chrome/browser/media/webrtc/media_stream_capture_indicator.h"
@@ -119,6 +120,7 @@ class TabAlertController
       actor::ui::TabIndicatorStatus tab_indicator_state);
   void OnRecentlyAudibleStateChanged(bool was_audible);
   void OnChildAlertsStateChange();
+  void OnNoAiTabChanged(base::WeakPtr<content::WebContents> contents);
   void MaybeObserveActiveTaskContextProvider();
   void OnTabWillDetach(TabInterface* tab_interface,
                        TabInterface::DetachReason reason);
@@ -138,6 +140,7 @@ class TabAlertController
 
   // Maintains a sorted collection of all active tab alerts from highest
   // priority to lowest priority to be shown.
+  base::CallbackListSubscription no_ai_tab_subscription_;
   base::flat_set<TabAlert, CompareAlerts> active_alerts_;
 
   // Observes the MediaStreamCaptureIndicator so the alert controller will be

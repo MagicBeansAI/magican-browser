@@ -65,6 +65,22 @@ source_set("common") {
   ]
 }
 
+source_set("no_ai_tab") {
+  sources = [
+    "no_ai_tab.cc",
+    "no_ai_tab.h",
+  ]
+  public_deps = [ "//base" ]
+  deps = [
+    "//chrome/browser/profiles:profile",
+    "//chrome/common:constants",
+    "//components/prefs",
+    "//content/public/browser",
+    "//net",
+    "//url",
+  ]
+}
+
 # T5: a --headless browser starts no desktop singleton (headless_gate.h).
 source_set("headless_gate") {
   sources = [
@@ -75,4 +91,24 @@ source_set("headless_gate") {
   public_deps = [ "//base" ]
 
   deps = [ "//chrome/browser/headless" ]
+}
+
+source_set("browser_tests") {
+  testonly = true
+  defines = [ "HAS_OUT_OF_PROC_TEST_RUNNER" ]
+  sources = [ "no_ai_tab_browsertest.cc" ]
+  deps = [
+    ":no_ai_tab",
+    "//chrome/browser/profiles:profile",
+    "//chrome/browser/ui:browser_commands",
+    "//chrome/browser/ui/browser_window",
+    "//chrome/browser/ui/tabs:tab_strip",
+    "//chrome/browser/ui/tabs/alert:tab_alert",
+    "//chrome/test:test_support",
+    "//components/tabs:public",
+    "//content/public/browser",
+    "//content/test:test_support",
+    "//net:test_support",
+    "//testing/gtest",
+  ]
 }

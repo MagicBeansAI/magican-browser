@@ -32,6 +32,7 @@ ui::ColorId GetAlertIndicatorColor(TabAlert state,
     case tabs::TabAlert::kGlicAccessing:
     case tabs::TabAlert::kGlicSharing:
     case tabs::TabAlert::kAiModeSharing:
+    case tabs::TabAlert::kMagicanNoAi:
     case tabs::TabAlert::kActorWaitingOnUser:
     case tabs::TabAlert::kActorAccessing:
       group = 1;
@@ -122,6 +123,8 @@ const gfx::VectorIcon& GetAlertIcon(TabAlert alert_state) {
     case TabAlert::kAiModeSharing:
       return glic::GlicVectorIconManager::GetVectorIcon(
           IDR_GLIC_ACCESSING_ICON);
+    case TabAlert::kMagicanNoAi:
+      return vector_icons::kVisibilityOffIcon;
     case TabAlert::kNone:
       NOTREACHED();
   }

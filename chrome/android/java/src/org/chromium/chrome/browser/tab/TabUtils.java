@@ -360,7 +360,7 @@ public class TabUtils {
 
     // LINT.IfChange(TabAlertPriority)
     /** The maximum alert priority value returned by {@link #getTabAlertPriority(int)}. */
-    public static final int MAX_TAB_ALERT_PRIORITY = 18;
+    public static final int MAX_TAB_ALERT_PRIORITY = 19;
 
     /**
      * Returns the priority of a given tab alert (higher number = higher priority to show).
@@ -372,19 +372,20 @@ public class TabUtils {
     public static int getTabAlertPriority(@TabAlert int alertState) {
         return switch (alertState) {
             case TabAlert.DESKTOP_CAPTURING -> MAX_TAB_ALERT_PRIORITY;
-            case TabAlert.TAB_CAPTURING -> 17;
-            case TabAlert.MEDIA_RECORDING -> 16;
-            case TabAlert.AUDIO_RECORDING -> 15;
-            case TabAlert.VIDEO_RECORDING -> 14;
-            case TabAlert.BLUETOOTH_CONNECTED -> 13;
-            case TabAlert.BLUETOOTH_SCAN_ACTIVE -> 12;
-            case TabAlert.USB_CONNECTED -> 11;
-            case TabAlert.HID_CONNECTED -> 10;
-            case TabAlert.SERIAL_CONNECTED -> 9;
-            case TabAlert.ACTOR_WAITING_ON_USER -> 8;
-            case TabAlert.ACTOR_ACCESSING -> 7;
-            case TabAlert.GLIC_ACCESSING -> 6;
-            case TabAlert.GLIC_SHARING -> 5;
+            case TabAlert.TAB_CAPTURING -> 18;
+            case TabAlert.MEDIA_RECORDING -> 17;
+            case TabAlert.AUDIO_RECORDING -> 16;
+            case TabAlert.VIDEO_RECORDING -> 15;
+            case TabAlert.BLUETOOTH_CONNECTED -> 14;
+            case TabAlert.BLUETOOTH_SCAN_ACTIVE -> 13;
+            case TabAlert.USB_CONNECTED -> 12;
+            case TabAlert.HID_CONNECTED -> 11;
+            case TabAlert.SERIAL_CONNECTED -> 10;
+            case TabAlert.ACTOR_WAITING_ON_USER -> 9;
+            case TabAlert.ACTOR_ACCESSING -> 8;
+            case TabAlert.GLIC_ACCESSING -> 7;
+            case TabAlert.GLIC_SHARING -> 6;
+            case TabAlert.MAGICAN_NO_AI -> 5;
             case TabAlert.AI_MODE_SHARING -> 4;
             case TabAlert.VR_PRESENTING_IN_HEADSET -> 3;
             case TabAlert.PIP_PLAYING -> 2;
