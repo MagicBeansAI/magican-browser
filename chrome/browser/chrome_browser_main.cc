@@ -226,6 +226,7 @@
 
 #include "chrome/browser/infobars/browser_infobar_manager.h"
 #include "chrome/browser/infobars/infobar_features.h"
+#include "chrome/browser/importer/chromium_import_snapshot_dir.h"
 #include "chrome/browser/mac/chrome_browser_main_extra_parts_mac.h"
 #include "chrome/browser/shutdown_watchdog_mac.h"
 #include "chrome/browser/ui/browser_window/public/browser_window_interface.h"
@@ -241,7 +242,6 @@
 #endif  // BUILDFLAG(IS_MAC)
 
 #if BUILDFLAG(IS_MAC) || BUILDFLAG(IS_LINUX)
-#include "chrome/browser/importer/chromium_import_snapshot_dir.h"
 #include "chrome/browser/magican/automation/automation_service.h"
 #include "chrome/browser/magican/automation/default_socket_policy.h"
 #endif
