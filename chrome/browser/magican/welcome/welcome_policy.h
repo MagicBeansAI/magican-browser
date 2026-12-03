@@ -17,6 +17,8 @@ namespace magican::welcome {
 
 void RegisterWelcomePrefs(PrefRegistrySimple& registry);
 bool AllowsWelcomeOnStartup(const base::CommandLine& command_line);
+bool HasPendingWelcomeImportRelaunch(const PrefService& prefs);
+void SetPendingWelcomeImportRelaunch(PrefService& prefs, bool pending);
 
 // The automatic display marker belongs to the profile. An explicit force
 // switch can override it once in this browser process.

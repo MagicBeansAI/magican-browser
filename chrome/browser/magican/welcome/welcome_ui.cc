@@ -192,9 +192,12 @@ class WelcomeMessageHandler : public content::WebUIMessageHandler {
     auto* frame = web_ui()->GetRenderFrameHost();
     if (!contents || !frame || frame != contents->GetPrimaryMainFrame() ||
         frame->GetWebUI() != web_ui() || !frame->IsActive() ||
-        frame->GetLastCommittedURL() != GURL(kWelcomeUrl) ||
         !IsRegularProfile(contents->GetBrowserContext()) || values.empty() ||
         !IsShortString(&values[0])) {
+      return;
+    }
+    const GURL& url = frame->GetLastCommittedURL();
+    if (url != GURL(kWelcomeUrl) && url != GURL(kWelcomeImportResumeUrl)) {
       return;
     }
 

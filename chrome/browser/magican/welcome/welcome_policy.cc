@@ -15,6 +15,8 @@ namespace magican::welcome {
 namespace {
 
 constexpr char kWelcomeDisplayState[] = "magican.welcome.display_state";
+constexpr char kWelcomeImportRelaunchPending[] =
+    "magican.welcome.import_relaunch_pending";
 
 enum class DisplayState { kUnscheduled = 0, kPending = 1, kShown = 2 };
 
@@ -27,6 +29,19 @@ int Stored(DisplayState state) {
 void RegisterWelcomePrefs(PrefRegistrySimple& registry) {
   registry.RegisterIntegerPref(kWelcomeDisplayState,
                                Stored(DisplayState::kUnscheduled));
+  registry.RegisterBooleanPref(kWelcomeImportRelaunchPending, false);
+}
+
+bool HasPendingWelcomeImportRelaunch(const PrefService& prefs) {
+  return prefs.GetBoolean(kWelcomeImportRelaunchPending);
+}
+
+void SetPendingWelcomeImportRelaunch(PrefService& prefs, bool pending) {
+  if (HasPendingWelcomeImportRelaunch(prefs) == pending) {
+    return;
+  }
+  prefs.SetBoolean(kWelcomeImportRelaunchPending, pending);
+  prefs.CommitPendingWrite();
 }
 
 bool AllowsWelcomeOnStartup(const base::CommandLine& command_line) {

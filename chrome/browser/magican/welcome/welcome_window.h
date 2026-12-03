@@ -23,6 +23,9 @@ namespace magican::welcome {
 void ShowWelcomeWindow(Profile& profile);
 // Focus an existing packaged window without opening or restarting Welcome.
 void FocusWelcomeWindow(Profile& profile);
+// Preserve a packaged Welcome continuation across Safari's browser restart.
+void PrepareWelcomeImportRelaunch(Profile& profile);
+void ResumeWelcomeAfterImport(Profile& profile);
 // Records the sentinel decision before background startup can return.
 void PrepareFirstRunWelcome(Profile& profile,
                             const base::CommandLine& command_line,
