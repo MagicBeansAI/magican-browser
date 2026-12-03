@@ -81,4 +81,17 @@ std::optional<std::string_view> MatchAdmitted(
   return std::nullopt;
 }
 
+ProcessVerdict EvaluateProcess(const ProcessFacts& facts) {
+  if (!facts.same_mount_namespace || !facts.same_user_namespace) {
+    return ProcessVerdict::kNoNamespace;
+  }
+  if (!*facts.same_mount_namespace || !*facts.same_user_namespace) {
+    return ProcessVerdict::kOtherNamespace;
+  }
+  if (!facts.environ_block || EnvironHasLoaderOverride(*facts.environ_block)) {
+    return ProcessVerdict::kLoaderOverride;
+  }
+  return ProcessVerdict::kAdmitted;
+}
+
 }  // namespace magican::linux_peer

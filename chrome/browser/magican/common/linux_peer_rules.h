@@ -90,6 +90,32 @@ std::optional<std::string_view> MatchAdmitted(
     base::span<const AdmittedBinary> admitted,
     const std::vector<std::optional<FileId>>& trusted_ids);
 
+// What /proc said about one process, beyond its executable: whether it
+// shares this browser's mount and user namespaces (std::nullopt when a
+// namespace link could not be read) and its environment block (std::nullopt
+// when /proc/<pid>/environ could not be read or was too large).
+struct ProcessFacts {
+  std::optional<bool> same_mount_namespace;
+  std::optional<bool> same_user_namespace;
+  std::optional<std::string> environ_block;
+};
+
+enum class ProcessVerdict {
+  kAdmitted,
+  // A namespace link could not be read: identity is inconclusive.
+  kNoNamespace,
+  // Another mount or user namespace (an app jail, or one that could repoint
+  // /proc/<pid>/exe).
+  kOtherNamespace,
+  // A dynamic loader override is set, or the environment could not be read
+  // (inconclusive, so refused as if it were set).
+  kLoaderOverride,
+};
+
+// The process checks every Linux peer admission applies after the executable
+// check, in this order. Fails closed: anything unread is not admitted.
+ProcessVerdict EvaluateProcess(const ProcessFacts& facts);
+
 }  // namespace magican::linux_peer
 
 #endif  // CHROME_BROWSER_MAGICAN_COMMON_LINUX_PEER_RULES_H_

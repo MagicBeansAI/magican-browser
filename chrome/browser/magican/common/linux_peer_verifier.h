@@ -12,6 +12,7 @@
 #include <vector>
 
 #include "base/containers/span.h"
+#include "base/files/scoped_file.h"
 #include "chrome/browser/magican/common/linux_peer_rules.h"
 
 namespace magican::linux_peer {
@@ -63,6 +64,19 @@ class Verifier {
 // symlink, not root-owned, or group/other writable). Linux only. Also used
 // to identify the Secret Service provider (os/linux/secret_service_linux).
 std::optional<FileId> TrustedBinaryId(std::string_view path);
+
+// The namespace and environment facts of the process whose /proc directory
+// is `proc_dir` ("/proc/<pid>"). The caller pins the process (a pidfd) before
+// and confirms it is still running after, so the reads were about it.
+// Linux only. Also used for Secret Service provider admission.
+ProcessFacts ReadProcessFacts(const std::string& proc_dir);
+
+// A pidfd for `pid` (pidfd_open, Linux 5.3), or an invalid fd.
+base::ScopedFD OpenProcessFd(int pid);
+
+// Whether the process behind `pidfd` is still running, so its pid still
+// names it.
+bool ProcessStillRunning(int pidfd);
 
 }  // namespace magican::linux_peer
 

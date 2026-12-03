@@ -16,6 +16,7 @@
 
 #include "base/functional/callback.h"
 #include "base/time/time.h"
+#include "chrome/browser/magican/common/linux_peer_rules.h"
 #include "chrome/browser/magican/os/credential_store.h"
 #include "chrome/browser/magican/os/credential_store_mutation.h"
 #include "chrome/browser/magican/os/linux/private_bus_linux.h"
@@ -56,6 +57,21 @@ namespace magican::os {
 // allowlist and size caps live in credential_policy).
 using SecretServiceLimit = std::optional<size_t> (*)(std::string_view service);
 
+// What a quiet operation learns about the Secret Service owner's process
+// before trusting it not to prompt.
+struct SecretServiceProviderFacts {
+  // The basename of /proc/<pid>/exe, or std::nullopt when unreadable.
+  std::optional<std::string> executable_name;
+  // Every component of that path is one only root can change, and the
+  // running executable is that very file (device and inode).
+  bool executable_trusted = false;
+  // Namespaces and environment, as the shared Linux peer check reads them.
+  linux_peer::ProcessFacts process;
+  // The process, pinned by a pidfd before these reads, still runs after
+  // them, so they were all about it.
+  bool still_running = false;
+};
+
 struct SecretServiceOptions {
   SecretServiceOptions();
   SecretServiceOptions(const SecretServiceOptions&);
@@ -71,18 +87,27 @@ struct SecretServiceOptions {
   PrivateSessionBus::BusFactory bus_factory;
   // Tests only: answers method calls in place of the bus.
   PrivateSessionBus::CallHook call_hook;
-  // Tests only: whether the owner's pid runs a quiet provider. Null checks
-  // the running executable (see IsQuietSecretServiceProvider).
-  base::RepeatingCallback<bool(uint32_t pid)> quiet_provider_check;
+  // Tests only: what /proc says about the owner's pid. Null reads
+  // ReadSecretServiceProviderFacts.
+  base::RepeatingCallback<SecretServiceProviderFacts(uint32_t pid)>
+      provider_facts;
 };
+
+// Reads SecretServiceProviderFacts for `pid`. Linux only; blocks on /proc.
+SecretServiceProviderFacts ReadSecretServiceProviderFacts(uint32_t pid);
+
+// Whether a quiet operation may use this owner: an admitted executable name
+// (IsQuietSecretServiceProvider), a trusted executable, the browser's mount
+// and user namespaces, no loader override (LD_PRELOAD, LD_LIBRARY_PATH,
+// LD_AUDIT) and still running. Anything unread or inconclusive is refused,
+// and the operation returns kAuthorizationRequired. Pure, unit-tested.
+bool QuietProviderAdmitted(const SecretServiceProviderFacts& facts);
 
 // Whether an executable name is a Secret Service provider known to answer
 // search, property reads and GetSecret on an unlocked collection without any
 // dialog: gnome-keyring-daemon and KDE's ksecretd and kwalletd5/6. A quiet
-// operation runs only when the owner's running executable is the very file
-// (device and inode) of a root-owned, read-only binary with such a name
-// (the shared Linux peer rules), and every call goes to that owner's unique
-// bus name. Pure, unit-tested.
+// operation runs only when QuietProviderAdmitted holds for the owner, and
+// every call goes to that owner's unique bus name. Pure, unit-tested.
 bool IsQuietSecretServiceProvider(std::string_view executable_name);
 
 // The attributes that name one item: xdg:schema, service and account.

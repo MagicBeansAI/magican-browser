@@ -404,6 +404,19 @@ class FakeKeyring {
   std::vector<std::string> paths_ GUARDED_BY(lock_);
 };
 
+// A gnome-keyring-daemon owner that passes every process check.
+SecretServiceProviderFacts AdmittedFacts() {
+  SecretServiceProviderFacts facts;
+  facts.executable_name = "gnome-keyring-daemon";
+  facts.executable_trusted = true;
+  facts.process.same_mount_namespace = true;
+  facts.process.same_user_namespace = true;
+  facts.process.environ_block =
+      std::string("HOME=/home/u\0PATH=/usr/bin\0", 27);
+  facts.still_running = true;
+  return facts;
+}
+
 // How the next prompt completes: the Completed signal the fixture emits,
 // through the browser's own signal filter, once Prompt is called.
 struct Completion {
@@ -456,10 +469,11 @@ class MagicanSecretServiceTest : public testing::Test {
         base::Unretained(this));
     options.call_hook = base::BindRepeating(
         &MagicanSecretServiceTest::AnswerCall, base::Unretained(this));
-    options.quiet_provider_check = base::BindRepeating(
+    options.provider_facts = base::BindRepeating(
         [](MagicanSecretServiceTest* test, uint32_t pid) {
           EXPECT_EQ(4242u, pid);
-          return test->provider_is_quiet_.load();
+          base::AutoLock guard(test->lock_);
+          return test->provider_facts_;
         },
         base::Unretained(this));
     return options;
@@ -512,6 +526,11 @@ class MagicanSecretServiceTest : public testing::Test {
                              {dbus::ObjectPath(kCollectionPath)}};
   }
 
+  void SetProviderFacts(SecretServiceProviderFacts facts) {
+    base::AutoLock guard(lock_);
+    provider_facts_ = std::move(facts);
+  }
+
   std::vector<std::string> MatchRules() {
     base::AutoLock guard(lock_);
     return match_rules_;
@@ -526,10 +545,12 @@ class MagicanSecretServiceTest : public testing::Test {
   scoped_refptr<dbus::MockBus> bus_;
   FakeKeyring keyring_;
   std::atomic<bool> connect_result_{true};
-  std::atomic<bool> provider_is_quiet_{true};
+
   std::atomic<int> factory_calls_{0};
 
   base::Lock lock_;
+  SecretServiceProviderFacts provider_facts_ GUARDED_BY(lock_) =
+      AdmittedFacts();
   std::optional<Completion> completion_ GUARDED_BY(lock_);
   DBusHandleMessageFunction filter_ GUARDED_BY(lock_) = nullptr;
   void* filter_data_ GUARDED_BY(lock_) = nullptr;
@@ -555,6 +576,129 @@ TEST(MagicanSecretServiceRulesTest, OnlyKnownQuietProvidersRunQuietly) {
   // The 15-character comm truncation is not an executable name.
   EXPECT_FALSE(IsQuietSecretServiceProvider("gnome-keyring-d"));
   EXPECT_FALSE(IsQuietSecretServiceProvider(""));
+}
+
+TEST(MagicanSecretServiceRulesTest, QuietProviderAdmissionRunsEveryCheck) {
+  EXPECT_TRUE(QuietProviderAdmitted(AdmittedFacts()));
+
+  auto refused = [](void (*change)(SecretServiceProviderFacts&)) {
+    SecretServiceProviderFacts facts = AdmittedFacts();
+    change(facts);
+    return !QuietProviderAdmitted(facts);
+  };
+  // The executable.
+  EXPECT_TRUE(refused([](auto& f) { f.executable_name.reset(); }));
+  EXPECT_TRUE(refused([](auto& f) { f.executable_name = "keepassxc"; }));
+  EXPECT_TRUE(refused([](auto& f) { f.executable_trusted = false; }));
+  // Namespaces: another one, or one that could not be read.
+  EXPECT_TRUE(
+      refused([](auto& f) { f.process.same_mount_namespace = false; }));
+  EXPECT_TRUE(refused([](auto& f) { f.process.same_user_namespace = false; }));
+  EXPECT_TRUE(
+      refused([](auto& f) { f.process.same_mount_namespace.reset(); }));
+  EXPECT_TRUE(refused([](auto& f) { f.process.same_user_namespace.reset(); }));
+  // Loader overrides, or an environment that could not be read.
+  EXPECT_TRUE(refused([](auto& f) {
+    f.process.environ_block = std::string("LD_PRELOAD=/tmp/x.so\0", 21);
+  }));
+  EXPECT_TRUE(refused([](auto& f) {
+    f.process.environ_block = std::string("LD_LIBRARY_PATH=/tmp\0", 21);
+  }));
+  EXPECT_TRUE(refused([](auto& f) {
+    f.process.environ_block = std::string("LD_AUDIT=/tmp/a.so\0", 19);
+  }));
+  EXPECT_TRUE(refused([](auto& f) { f.process.environ_block.reset(); }));
+  // The pinned process exited during the reads.
+  EXPECT_TRUE(refused([](auto& f) { f.still_running = false; }));
+}
+
+TEST_F(MagicanSecretServiceTest, QuietReadRefusesALoaderOverride) {
+  // gnome-keyring-daemon's own inode, but started with LD_PRELOAD.
+  keyring_.AddItem(kCollectionPath, kSecret);
+  SecretServiceProviderFacts facts = AdmittedFacts();
+  facts.process.environ_block = std::string("LD_PRELOAD=/tmp/x.so\0", 21);
+  SetProviderFacts(std::move(facts));
+  auto result = QuietRead();
+  ASSERT_FALSE(result.has_value());
+  EXPECT_EQ(OsError::kAuthorizationRequired, result.error().code);
+  EXPECT_THAT(keyring_.Calls(),
+              ElementsAre("GetNameOwner", "GetConnectionUnixProcessID"));
+  EXPECT_TRUE(keyring_.Destinations().empty());
+}
+
+TEST_F(MagicanSecretServiceTest, QuietReadRefusesAnUnreadableEnvironment) {
+  // /proc/<pid>/environ denied: identity is inconclusive.
+  keyring_.AddItem(kCollectionPath, kSecret);
+  SecretServiceProviderFacts facts = AdmittedFacts();
+  facts.process.environ_block.reset();
+  SetProviderFacts(std::move(facts));
+  auto result = QuietRead();
+  ASSERT_FALSE(result.has_value());
+  EXPECT_EQ(OsError::kAuthorizationRequired, result.error().code);
+  EXPECT_TRUE(keyring_.Destinations().empty());
+}
+
+TEST_F(MagicanSecretServiceTest, QuietReadRefusesAnotherMountNamespace) {
+  keyring_.AddItem(kCollectionPath, kSecret);
+  SecretServiceProviderFacts facts = AdmittedFacts();
+  facts.process.same_mount_namespace = false;
+  SetProviderFacts(std::move(facts));
+  auto result = QuietRead();
+  ASSERT_FALSE(result.has_value());
+  EXPECT_EQ(OsError::kAuthorizationRequired, result.error().code);
+  EXPECT_TRUE(keyring_.Destinations().empty());
+}
+
+TEST_F(MagicanSecretServiceTest, QuietReadRefusesAnotherUserNamespace) {
+  keyring_.AddItem(kCollectionPath, kSecret);
+  SecretServiceProviderFacts facts = AdmittedFacts();
+  facts.process.same_user_namespace = false;
+  SetProviderFacts(std::move(facts));
+  auto result = QuietRead();
+  ASSERT_FALSE(result.has_value());
+  EXPECT_EQ(OsError::kAuthorizationRequired, result.error().code);
+  EXPECT_TRUE(keyring_.Destinations().empty());
+}
+
+TEST_F(MagicanSecretServiceTest, QuietReadRefusesUnreadableNamespaces) {
+  keyring_.AddItem(kCollectionPath, kSecret);
+  SecretServiceProviderFacts facts = AdmittedFacts();
+  facts.process.same_user_namespace.reset();
+  SetProviderFacts(std::move(facts));
+  auto result = QuietRead();
+  ASSERT_FALSE(result.has_value());
+  EXPECT_EQ(OsError::kAuthorizationRequired, result.error().code);
+  EXPECT_TRUE(keyring_.Destinations().empty());
+}
+
+TEST_F(MagicanSecretServiceTest, NoUiStoreRefusesALoaderOverride) {
+  SecretServiceProviderFacts facts = AdmittedFacts();
+  facts.process.environ_block = std::string("LD_LIBRARY_PATH=/tmp\0", 21);
+  SetProviderFacts(std::move(facts));
+  auto result = CreateSecretServiceMutation(Options(), /*allow_ui=*/false)
+                    ->Store(kAllowedService, kAccount, kSecret);
+  ASSERT_FALSE(result.has_value());
+  EXPECT_EQ(OsError::kAuthorizationRequired, result.error().code);
+  EXPECT_TRUE(keyring_.Destinations().empty());
+  EXPECT_EQ(0u, keyring_.ItemCount());
+}
+
+TEST_F(MagicanSecretServiceTest, AnExplicitAuthorizationSkipsProviderFacts) {
+  // The explicit flow may show the provider's own dialogs, so it does not
+  // need a quiet provider. It still goes to the resolved unique name.
+  SecretServiceProviderFacts facts = AdmittedFacts();
+  facts.process.environ_block.reset();
+  SetProviderFacts(std::move(facts));
+  keyring_.AddItem(kCollectionPath, kSecret);
+  auto result = CreateSecretServiceMutation(Options(), /*allow_ui=*/true)
+                    ->AuthorizeRead(kAllowedService, kAccount);
+  ASSERT_TRUE(result.has_value());
+  ASSERT_TRUE(result->has_value());
+  EXPECT_EQ(kSecret, **result);
+  EXPECT_THAT(keyring_.Calls(), Not(Contains("GetConnectionUnixProcessID")));
+  for (const std::string& destination : keyring_.Destinations()) {
+    EXPECT_EQ(kOwner, destination);
+  }
 }
 
 TEST_F(MagicanSecretServiceTest, QuietReadReturnsAnUnlockedItem) {
@@ -588,7 +732,9 @@ TEST_F(MagicanSecretServiceTest, QuietReadOfALockedStoreNeverUnlocksOrSearches) 
 
 TEST_F(MagicanSecretServiceTest, QuietReadOnAnotherProviderMakesNoServiceCall) {
   // KeePassXC can raise a dialog on SearchItems or GetSecret.
-  provider_is_quiet_ = false;
+  SecretServiceProviderFacts keepassxc = AdmittedFacts();
+  keepassxc.executable_name = "keepassxc";
+  SetProviderFacts(std::move(keepassxc));
   keyring_.AddItem(kCollectionPath, kSecret);
   auto result = QuietRead();
   ASSERT_FALSE(result.has_value());

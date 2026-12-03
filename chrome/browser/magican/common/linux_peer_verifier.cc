@@ -65,6 +65,9 @@
 #ifndef __NR_pidfd_send_signal
 #define __NR_pidfd_send_signal 424
 #endif
+#ifndef __NR_pidfd_open
+#define __NR_pidfd_open 434
+#endif
 
 namespace magican::linux_peer {
 
@@ -193,6 +196,26 @@ std::optional<FileId> TrustedBinaryId(std::string_view path) {
   return node->id;
 }
 
+ProcessFacts ReadProcessFacts(const std::string& proc_dir) {
+  ProcessFacts facts;
+  facts.same_mount_namespace = SharesNamespace(proc_dir, "mnt");
+  facts.same_user_namespace = SharesNamespace(proc_dir, "user");
+  facts.environ_block = ReadSmallFile(proc_dir + "/environ", kMaxEnvironBytes);
+  return facts;
+}
+
+base::ScopedFD OpenProcessFd(int pid) {
+  if (pid <= 0) {
+    return base::ScopedFD();
+  }
+  const long fd = syscall(__NR_pidfd_open, pid, 0);
+  return base::ScopedFD(fd < 0 ? -1 : static_cast<int>(fd));
+}
+
+bool ProcessStillRunning(int pidfd) {
+  return StillRunning(pidfd);
+}
+
 // static
 std::unique_ptr<Verifier> Verifier::Create(
     base::span<const AdmittedBinary> admitted,
@@ -277,21 +300,20 @@ std::optional<std::string_view> Verifier::Check(int fd) const {
     LOG(WARNING) << log_prefix_ << ": method=peer_check code=not_admitted";
     return std::nullopt;
   }
-  const std::optional<bool> same_mount = SharesNamespace(proc_dir, "mnt");
-  const std::optional<bool> same_user = SharesNamespace(proc_dir, "user");
-  if (!same_mount || !same_user) {
-    LOG(WARNING) << log_prefix_ << ": method=peer_check code=no_ns";
-    return std::nullopt;
-  }
-  if (!*same_mount || !*same_user) {
-    LOG(WARNING) << log_prefix_ << ": method=peer_check code=other_namespace";
-    return std::nullopt;
-  }
-  std::optional<std::string> environ_block =
-      ReadSmallFile(proc_dir + "/environ", kMaxEnvironBytes);
-  if (!environ_block || EnvironHasLoaderOverride(*environ_block)) {
-    LOG(WARNING) << log_prefix_ << ": method=peer_check code=loader_override";
-    return std::nullopt;
+  switch (EvaluateProcess(ReadProcessFacts(proc_dir))) {
+    case ProcessVerdict::kAdmitted:
+      break;
+    case ProcessVerdict::kNoNamespace:
+      LOG(WARNING) << log_prefix_ << ": method=peer_check code=no_ns";
+      return std::nullopt;
+    case ProcessVerdict::kOtherNamespace:
+      LOG(WARNING) << log_prefix_
+                   << ": method=peer_check code=other_namespace";
+      return std::nullopt;
+    case ProcessVerdict::kLoaderOverride:
+      LOG(WARNING) << log_prefix_
+                   << ": method=peer_check code=loader_override";
+      return std::nullopt;
   }
   // The pid still names the peer, so everything read under /proc/<pid>
   // above was about it.

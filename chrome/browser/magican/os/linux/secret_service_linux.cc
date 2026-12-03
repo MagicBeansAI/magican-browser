@@ -14,6 +14,7 @@
 #include <vector>
 
 #include "base/containers/span.h"
+#include "base/files/scoped_file.h"
 #include "base/files/file_path.h"
 #include "base/files/file_util.h"
 #include "base/functional/bind.h"
@@ -98,29 +99,6 @@ constexpr auto kQuietProviders = std::to_array<std::string_view>({
     "kwalletd6",
     "kwalletd5",
 });
-
-// Whether `pid` runs a quiet provider: /proc/<pid>/exe names a binary
-// IsQuietSecretServiceProvider admits, every component of that path is one
-// only root can change (the shared Linux peer rules), and the running
-// executable is that very file (device and inode), not a same-named copy.
-bool RunsQuietProviderExecutable(uint32_t pid) {
-  const base::FilePath exe = base::FilePath("/proc")
-                                 .Append(base::NumberToString(pid))
-                                 .Append("exe");
-  base::FilePath target;
-  if (!base::ReadSymbolicLink(exe, &target) || !target.IsAbsolute() ||
-      !IsQuietSecretServiceProvider(target.BaseName().value())) {
-    return false;
-  }
-  const std::optional<linux_peer::FileId> trusted =
-      linux_peer::TrustedBinaryId(target.value());
-  struct stat running = {};
-  if (!trusted || stat(exe.value().c_str(), &running) != 0) {
-    return false;
-  }
-  return *trusted == linux_peer::FileId{static_cast<uint64_t>(running.st_dev),
-                                        static_cast<uint64_t>(running.st_ino)};
-}
 
 bool Contains(const std::vector<dbus::ObjectPath>& paths,
               const dbus::ObjectPath& path) {
@@ -249,11 +227,11 @@ class Operation {
     return base::ok();
   }
 
-  // Whether the resolved owner is a provider known to answer quietly: its
-  // running executable must be the very file of a root-owned, read-only
-  // binary whose name IsQuietSecretServiceProvider admits. Runs before every
-  // quiet operation's first Secret Service call. The pid comes from the bus
-  // daemon for the unique name, which later calls are addressed to.
+  // Whether the resolved owner is a provider known to answer quietly
+  // (QuietProviderAdmitted: executable, namespaces, loader environment).
+  // Runs before every quiet operation's first Secret Service call. The pid
+  // comes from the bus daemon for the unique name, which later calls are
+  // addressed to.
   OsResult<void> VerifyQuietProvider() {
     auto call = std::make_unique<dbus::MethodCall>(
         kBusDaemonInterface, "GetConnectionUnixProcessID");
@@ -269,10 +247,10 @@ class Operation {
     if (!reader.PopUint32(&pid) || pid == 0) {
       return base::unexpected(kUnavailable);
     }
-    const bool quiet = options_->quiet_provider_check
-                           ? options_->quiet_provider_check.Run(pid)
-                           : RunsQuietProviderExecutable(pid);
-    if (!quiet) {
+    const SecretServiceProviderFacts facts =
+        options_->provider_facts ? options_->provider_facts.Run(pid)
+                                 : ReadSecretServiceProviderFacts(pid);
+    if (!QuietProviderAdmitted(facts)) {
       return base::unexpected(kNeedsAuthorization);
     }
     return base::ok();
@@ -938,6 +916,43 @@ std::map<std::string, std::string> SecretServiceAttributes(
       {kServiceAttribute, std::string(service)},
       {kAccountAttribute, std::string(account)},
   };
+}
+
+SecretServiceProviderFacts ReadSecretServiceProviderFacts(uint32_t pid) {
+  SecretServiceProviderFacts facts;
+  // Pin the process first, so a pid reused during the reads is caught.
+  const base::ScopedFD pidfd =
+      linux_peer::OpenProcessFd(static_cast<int>(pid));
+  if (!pidfd.is_valid()) {
+    return facts;
+  }
+  const base::FilePath proc_dir =
+      base::FilePath("/proc").Append(base::NumberToString(pid));
+  const base::FilePath exe = proc_dir.Append("exe");
+  base::FilePath target;
+  if (base::ReadSymbolicLink(exe, &target) && target.IsAbsolute()) {
+    facts.executable_name = target.BaseName().value();
+    const std::optional<linux_peer::FileId> trusted =
+        linux_peer::TrustedBinaryId(target.value());
+    struct stat running = {};
+    facts.executable_trusted =
+        trusted && stat(exe.value().c_str(), &running) == 0 &&
+        *trusted ==
+            linux_peer::FileId{static_cast<uint64_t>(running.st_dev),
+                               static_cast<uint64_t>(running.st_ino)};
+  }
+  facts.process = linux_peer::ReadProcessFacts(proc_dir.value());
+  facts.still_running = linux_peer::ProcessStillRunning(pidfd.get());
+  return facts;
+}
+
+bool QuietProviderAdmitted(const SecretServiceProviderFacts& facts) {
+  return facts.executable_name &&
+         IsQuietSecretServiceProvider(*facts.executable_name) &&
+         facts.executable_trusted &&
+         linux_peer::EvaluateProcess(facts.process) ==
+             linux_peer::ProcessVerdict::kAdmitted &&
+         facts.still_running;
 }
 
 bool IsQuietSecretServiceProvider(std::string_view executable_name) {
