@@ -357,6 +357,12 @@ void MagicanShellController::Start(Profile* profile) {
         base::BindOnce(&MagicanShellController::OpenHeldAttentionLink,
                        weak_factory_.GetWeakPtr()));
   }
+  if (held_quick_automate_) {
+    base::SequencedTaskRunner::GetCurrentDefault()->PostTask(
+        FROM_HERE,
+        base::BindOnce(&MagicanShellController::ShowHeldQuickAutomate,
+                       weak_factory_.GetWeakPtr()));
+  }
   // G2's /host/app/open route (host_routes, app_open_bridge.h) reaches the
   // shell through this hook. The gateway's accept thread runs it and never
   // waits. A path ResolveAppPath refuses (a pure parse, safe on that
@@ -580,9 +586,44 @@ bool MagicanShellController::HandleAttentionDeepLink(const GURL& link,
   NOTREACHED();
 }
 
+bool MagicanShellController::HandleQuickAutomate() {
+  DCHECK_CURRENTLY_ON(content::BrowserThread::UI);
+  if (profile_) {
+    held_quick_automate_ = false;
+    ShowQuickBox();
+    return true;
+  }
+  if (!browser_startup_complete_) {
+    held_quick_automate_ = true;
+    return true;
+  }
+  return false;
+}
+
+void MagicanShellController::ShowHeldQuickAutomate() {
+  // Like a held attention link: a Stop() since Start() posted this, or a
+  // startup that finished without it, leaves nothing to show.
+  if (!held_quick_automate_) {
+    return;
+  }
+  if (!profile_) {
+    if (browser_startup_complete_) {
+      held_quick_automate_ = false;
+    }
+    return;
+  }
+  held_quick_automate_ = false;
+  ShowQuickBox();
+}
+
 std::optional<GURL> MagicanShellController::OnBrowserStartupComplete() {
   DCHECK_CURRENTLY_ON(content::BrowserThread::UI);
   browser_startup_complete_ = true;
+  // A Quick Automate request nobody could show is not kept for a later
+  // profile: it would pop the box unprompted.
+  if (!profile_) {
+    held_quick_automate_ = false;
+  }
   // With a profile, Start() has already posted OpenHeldAttentionLink().
   if (profile_) {
     return std::nullopt;
@@ -642,6 +683,11 @@ bool OpenAttentionDeepLink(const GURL& url) {
   }
   MagicanShellController* controller = GetShellController();
   return controller && controller->HandleAttentionDeepLink(url, *path);
+}
+
+bool ShowQuickAutomate() {
+  MagicanShellController* controller = GetShellController();
+  return controller && controller->HandleQuickAutomate();
 }
 
 std::optional<GURL> OnBrowserStartupComplete() {

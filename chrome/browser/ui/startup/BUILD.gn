@@ -332,6 +332,11 @@ source_set("impl") {
     sources += [ "chrome_for_testing_infobar_delegate.cc" ]
   }
 
+  if (is_linux) {
+    # magican: URLs from the .desktop file (P7-linux L12).
+    deps += [ "//chrome/browser/magican/shell:os_url" ]
+  }
+
   if (is_win || is_mac || is_linux || is_chromeos) {
     sources += [ "web_app_startup_utils.cc" ]
     deps += [

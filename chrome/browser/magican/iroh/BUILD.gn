@@ -4,26 +4,30 @@
 
 import("args.gni")
 
-assert(is_mac)
+assert(is_mac || is_linux)
 
 source_set("supervisor") {
   sources = [
     "paired_pipe_target.cc",
     "paired_pipe_target.h",
-    "pipe_supervisor.cc",
     "pipe_supervisor.h",
   ]
   public_deps = [
     "//base",
     "//url",
   ]
-  deps = [
-    "//chrome/browser/magican/helpers:ipc",
-    "//net",
-  ]
+  deps = [ "//net" ]
+  if (is_mac) {
+    sources += [ "pipe_supervisor.cc" ]
+    deps += [ "//chrome/browser/magican/helpers:ipc" ]
+  }
+  if (is_linux) {
+    # No helper app on Linux: the supervisor reports "helper_unavailable".
+    sources += [ "pipe_supervisor_linux.cc" ]
+  }
 }
 
-if (magican_iroh_artifacts_dir != "") {
+if (is_mac && magican_iroh_artifacts_dir != "") {
   bundle_data("executable") {
     sources = [ "$magican_iroh_artifacts_dir/magican-iroh-helper" ]
     outputs = [ "{{bundle_executable_dir}}/{{source_file_part}}" ]

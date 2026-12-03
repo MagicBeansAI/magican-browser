@@ -139,6 +139,11 @@
 #include "chrome/credential_provider/common/gcp_strings.h"
 #endif  // BUILDFLAG(IS_WIN)
 
+#if BUILDFLAG(IS_LINUX)
+// Magican: magican: URLs from the .desktop file (P7-linux L12).
+#include "chrome/browser/magican/shell/magican_os_url.h"
+#endif
+
 #if BUILDFLAG(IS_LINUX) || BUILDFLAG(IS_MAC) || BUILDFLAG(IS_WIN)
 #include "chrome/browser/headless/headless_mode_util.h"
 #include "chrome/browser/ui/startup/web_app_info_recorder_utils.h"
@@ -1071,6 +1076,14 @@ bool StartupBrowserCreator::ProcessCmdLineImpl(
            base::NotFatalUntil::M162);
   TRACE_EVENT0("startup", "StartupBrowserCreator::ProcessCmdLineImpl");
   ComputeAndRecordLaunchMode(command_line);
+
+#if BUILDFLAG(IS_LINUX)
+  // Magican: a magican: URL argument (the .desktop file's %U, or its Quick
+  // Automate action) is routed here, once per launch. magican: is not a web
+  // scheme, so the startup tabs below never take it.
+  magican::shell::RouteOsUrlsFromCommandLine(command_line,
+                                             profile_info.profile);
+#endif
 
 #if BUILDFLAG(IS_LINUX) || BUILDFLAG(IS_MAC) || BUILDFLAG(IS_WIN)
   if (headless::IsHeadlessMode() &&

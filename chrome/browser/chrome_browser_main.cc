@@ -249,9 +249,18 @@
 #include "chrome/browser/magican/credential/credential_service.h"
 #endif
 
-#if BUILDFLAG(IS_MAC)
+#if BUILDFLAG(IS_MAC) || BUILDFLAG(IS_LINUX)
 #include "chrome/browser/magican/edge/edge_browser.h"
 #include "chrome/browser/magican/edge/edge_native_platform.h"
+#endif
+
+#if BUILDFLAG(IS_LINUX)
+#include "chrome/browser/magican/os/url_handler_linux.h"
+#include "chrome/browser/magican/shell/magican_os_url.h"
+#include "chrome/browser/platform_util.h"
+#endif
+
+#if BUILDFLAG(IS_MAC)
 #include "chrome/browser/magican/host/host_gateway_service.h"
 #include "chrome/browser/magican/runtime/host_relay_service.h"
 #include "chrome/browser/magican/settings/settings_service.h"
@@ -1790,6 +1799,18 @@ void ChromeBrowserMainParts::PostBrowserStart() {
   if (!magican::automation::ShouldSkipDefaultSockets()) {
     magican::credential::MaybeStartCredentialBridge();
   }
+  // P7-linux L12: Edge on Linux, as on macOS (messages_available stays false:
+  // there is no Messages), and the desktop's default URL handler for the OS
+  // seam. A held magican: attention link is handed back now if the shell
+  // never got a profile, before the process singleton passes queued
+  // launches on.
+  if (auto* profiles = browser_process_->profile_manager()) {
+    magican::edge::RegisterEdgeBrowserPlatform(
+        magican::edge::CreateNativeEdgeBrowserPlatform());
+    magican::edge::MaybeStartEdgeBrowser(*profiles);
+  }
+  magican::os::SetExternalUrlOpener(&platform_util::OpenExternal);
+  magican::shell::OnOsUrlStartupComplete();
 #endif
 
 #if BUILDFLAG(ENABLE_PROCESS_SINGLETON)

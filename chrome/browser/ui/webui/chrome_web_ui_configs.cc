@@ -245,7 +245,7 @@
 #include "chrome/browser/ui/webui/watermark/watermark_ui.h"
 #endif
 
-#if BUILDFLAG(IS_MAC)
+#if BUILDFLAG(IS_MAC) || BUILDFLAG(IS_LINUX)
 #include "chrome/browser/magican/edge/edge_settings_ui.h"
 #endif
 
@@ -292,8 +292,10 @@ void RegisterChromeWebUIConfigs() {
 #endif  // BUILDFLAG(IS_CHROMEOS)
 
   auto& map = content::WebUIConfigMap::GetInstance();
-#if BUILDFLAG(IS_MAC)
+#if BUILDFLAG(IS_MAC) || BUILDFLAG(IS_LINUX)
   map.AddWebUIConfig(std::make_unique<magican::edge::EdgeSettingsUIConfig>());
+#endif
+#if BUILDFLAG(IS_MAC)
   map.AddWebUIConfig(std::make_unique<magican::offline::OfflineUIConfig>());
   // Magican: This Mac stays available when the engine is offline.
   map.AddWebUIConfig(

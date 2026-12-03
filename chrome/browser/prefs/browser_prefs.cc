@@ -2052,9 +2052,11 @@ void RegisterLocalState(PrefRegistrySimple* registry) {
 void RegisterProfilePrefs(user_prefs::PrefRegistrySyncable* registry,
                           const std::string& locale) {
   TRACE_EVENT0("browser", "chrome::RegisterProfilePrefs");
-#if BUILDFLAG(IS_MAC)
+#if BUILDFLAG(IS_MAC) || BUILDFLAG(IS_LINUX)
   registry->RegisterDictionaryPref(prefs::kMagicanEdgeBrowserControl);
   registry->RegisterDictionaryPref(prefs::kMagicanEdgeIrohSelection);
+#endif
+#if BUILDFLAG(IS_MAC)
   registry->RegisterDictionaryPref(magican::setup::kPendingPref);
   registry->RegisterDictionaryPref(magican::setup::kSkippedPref);
 #endif

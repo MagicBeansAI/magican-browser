@@ -121,6 +121,10 @@
 #if BUILDFLAG(IS_MAC) || BUILDFLAG(IS_LINUX)
 #include "chrome/browser/magican/automation/lane_partition.h"
 #endif
+#if BUILDFLAG(IS_LINUX)
+// The macOS build includes it with the Mac-only headers below.
+#include "chrome/browser/magican/edge/edge_enrollment.h"
+#endif
 #include "chrome/browser/magican_url.h"
 #include "chrome/browser/media/audio_service_util.h"
 #include "chrome/browser/media/autoplay_policy_status_observer.h"
@@ -7679,7 +7683,7 @@ bool ChromeContentBrowserClient::HandleExternalProtocol(
   // enrollment link off from an active top-level document. LaunchURL handles
   // the browser route and the Desktop fallback.
   if (url.SchemeIs(chrome::kMagicanScheme)) {
-#if BUILDFLAG(IS_MAC)
+#if BUILDFLAG(IS_MAC) || BUILDFLAG(IS_LINUX)
     if (!is_primary_main_frame || is_in_fenced_frame_tree ||
         !has_user_gesture || !initiator_document ||
         !initiator_document->IsInPrimaryMainFrame() || !initiating_origin ||

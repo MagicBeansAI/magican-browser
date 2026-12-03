@@ -101,6 +101,13 @@ source_set("url_handler") {
     ]
     frameworks = [ "AppKit.framework" ]
   }
+  if (is_linux) {
+    # P7-linux L12: platform_util::OpenExternal, registered by the browser.
+    sources += [
+      "url_handler_linux.cc",
+      "url_handler_linux.h",
+    ]
+  }
   public_deps = [
     ":os",
     "//url",

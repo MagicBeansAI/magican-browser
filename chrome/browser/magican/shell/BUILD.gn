@@ -2,13 +2,14 @@
 # Use of this source code is governed by a BSD-style license that can be
 # found in the LICENSE file.
 
-# Magican: the menu-bar item, its quick box and the attention window (macOS).
-# Off unless --enable-features=MagicanMenuBarItem. Designs:
-# plans/work/out/design-P1quick.md, plans/work/out/design-C2-p2-06.md.
+# Magican: the menu-bar item (macOS) or tray item (Linux), its quick box and
+# the attention window. Off unless --enable-features=MagicanMenuBarItem
+# (P7-linux: Linux, not ChromeOS). Designs: plans/work/out/design-P1quick.md,
+# plans/work/out/design-C2-p2-06.md, plans/work/out/design-C1impl-p7-linux.md.
 
 import("//build/config/ui.gni")
 
-assert(is_mac)
+assert(is_mac || is_linux)
 assert(toolkit_views)
 
 # Pure path, URL and bounds logic, kept apart for unit tests.
@@ -27,6 +28,46 @@ source_set("app_path") {
     "//chrome/common",
     "//net",
   ]
+}
+
+# The pure part of routing a magican: URL the OS hands the browser (P7-linux
+# L12). Builds everywhere, so its unit test runs on macOS too.
+source_set("os_url_rules") {
+  sources = [
+    "magican_os_url_rules.cc",
+    "magican_os_url_rules.h",
+  ]
+  public_deps = [ "//url" ]
+  deps = [
+    ":app_path",
+    "//base",
+    "//chrome/browser:magican_url",
+    "//chrome/common",
+  ]
+}
+
+if (is_linux) {
+  # The router that acts on it: Edge enrollment, Quick Automate, the
+  # attention window and tabs. macOS keeps its own handler in AppController.
+  source_set("os_url") {
+    sources = [
+      "magican_os_url.cc",
+      "magican_os_url.h",
+    ]
+    public_deps = [ "//url" ]
+    deps = [
+      ":os_url_rules",
+      ":shell",
+      "//base",
+      "//chrome/browser/magican/edge",
+      "//chrome/browser/profiles:profile",
+      "//chrome/browser/profiles:profile_manager",
+      "//chrome/browser/ui/navigator",
+      "//chrome/common",
+      "//content/public/browser",
+      "//ui/base",
+    ]
+  }
 }
 
 # Pure menu-bar item logic: the menu's composition and the count's text.
@@ -113,10 +154,12 @@ source_set("unit_tests") {
   testonly = true
   sources = [
     "magican_app_path_unittest.cc",
+    "magican_os_url_rules_unittest.cc",
     "magican_tray_unittest.cc",
   ]
   deps = [
     ":app_path",
+    ":os_url_rules",
     ":tray",
     "//base",
     "//base/test:test_support",

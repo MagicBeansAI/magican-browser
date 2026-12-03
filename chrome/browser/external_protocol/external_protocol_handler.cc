@@ -30,7 +30,7 @@
 #include "chrome/browser/external_protocol/constants.h"
 #include "chrome/browser/external_protocol/features.h"
 #include "chrome/browser/platform_util.h"
-#if BUILDFLAG(IS_MAC)
+#if BUILDFLAG(IS_MAC) || BUILDFLAG(IS_LINUX)
 #include "chrome/browser/magican/edge/edge_browser.h"
 #include "content/public/browser/page_navigator.h"
 #endif
@@ -580,7 +580,7 @@ void ExternalProtocolHandler::LaunchUrl(
 
   g_accept_requests = false;
 
-#if BUILDFLAG(IS_MAC)
+#if BUILDFLAG(IS_MAC) || BUILDFLAG(IS_LINUX)
   if (profile && web_contents && !g_external_protocol_handler_delegate) {
     const auto* initiator = initiator_document.AsRenderFrameHostIfValid();
     const bool trusted_view = has_user_gesture && !is_in_fenced_frame_tree &&

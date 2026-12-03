@@ -99,6 +99,11 @@ source_set("configs") {
     "//ui/webui:buildflags",
   ]
 
+  if (is_linux) {
+    # P7-linux L12: Edge's settings page.
+    deps += [ "//chrome/browser/magican/edge" ]
+  }
+
   if (is_mac) {
     deps += [
       "//chrome/browser/magican/edge",

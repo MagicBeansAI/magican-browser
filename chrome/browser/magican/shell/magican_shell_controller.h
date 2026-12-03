@@ -71,6 +71,14 @@ class MagicanShellController : public ProfileManagerObserver,
   // only.
   bool HandleAttentionDeepLink(const GURL& link, std::string_view path);
 
+  // The desktop's Quick Automate action (magican://quick-automate, P7-linux
+  // L12): shows the quick box now when the shell has its profile. During
+  // startup, before it has one, holds the request and shows the box once the
+  // shell starts on a profile. Returns false when there is nothing to show it
+  // with: startup is over and the shell has no eligible profile. UI thread
+  // only.
+  bool HandleQuickAutomate();
+
   // Called once AppController has finished launching. Returns the held link
   // if the shell still has no profile, for the caller to open as a tab; from
   // now on a shell without a profile hands its links straight back.
@@ -150,6 +158,8 @@ class MagicanShellController : public ProfileManagerObserver,
   // Opens the link HandleAttentionDeepLink() held, now that the shell has a
   // profile. Posted by Start().
   void OpenHeldAttentionLink();
+  // Shows the quick box HandleQuickAutomate() held. Posted by Start().
+  void ShowHeldQuickAutomate();
   // Opens `url` in a new foreground tab of the shell's profile,
   // browser-initiated so a magican:// alias resolves to the UI origin.
   void OpenInTab(const GURL& url);
@@ -162,6 +172,9 @@ class MagicanShellController : public ProfileManagerObserver,
   // An attention deep link delivered during startup before the shell had a
   // profile; the latest wins.
   std::optional<GURL> held_attention_link_;
+  // A Quick Automate request delivered during startup before the shell had a
+  // profile.
+  bool held_quick_automate_ = false;
   // Set by OnBrowserStartupComplete().
   bool browser_startup_complete_ = false;
   raw_ptr<StatusIcon> status_icon_ = nullptr;
@@ -208,6 +221,12 @@ bool SetPendingApprovalCount(uint32_t count);
 // link, when the shell is off (kMagicanMenuBarItem), or when the shell hands
 // it back, so the caller opens the link in a tab as before.
 bool OpenAttentionDeepLink(const GURL& url);
+
+// MagicanShellController::HandleQuickAutomate() on the shell, for the OS-URL
+// router (magican_os_url.h). False when the shell is off
+// (kMagicanMenuBarItem) or has nothing to show the box with, so the caller
+// opens Home in a tab. UI thread only.
+bool ShowQuickAutomate();
 
 // MagicanShellController::OnBrowserStartupComplete() on the shell, for
 // AppController's -applicationDidFinishLaunching:. Nullopt when the shell is
