@@ -48,6 +48,9 @@
 #include "chrome/browser/lifetime/application_lifetime.h"
 #include "chrome/browser/lifetime/application_lifetime_desktop.h"
 #include "chrome/browser/prefs/session_startup_pref.h"
+#if BUILDFLAG(IS_MAC) || BUILDFLAG(IS_LINUX)
+#include "chrome/browser/magican/common/no_ai_tab.h"
+#endif
 #include "chrome/browser/preloading/scoped_prewarm_feature_list.h"
 #include "chrome/browser/profiles/keep_alive/profile_keep_alive_types.h"
 #include "chrome/browser/profiles/keep_alive/scoped_profile_keep_alive.h"
@@ -540,6 +543,21 @@ class SessionRestoreWithURLInCommandLineTest : public SessionRestoreTest {
 // Verifies that restored tabs have a root window. This is important
 // otherwise the wrong information is communicated to the renderer.
 // (http://crbug.com/41089037).
+#if BUILDFLAG(IS_MAC) || BUILDFLAG(IS_LINUX)
+IN_PROC_BROWSER_TEST_F(SessionRestoreTest, RestoresNoAiTab) {
+  ASSERT_TRUE(embedded_test_server()->Start());
+  ASSERT_TRUE(ui_test_utils::NavigateToURL(
+      browser(), embedded_test_server()->GetURL("/title1.html")));
+  magican::SetNoAiTab(browser()->GetTabStripModel()->GetActiveWebContents(),
+                      true);
+
+  auto* restored = QuitBrowserAndRestore(browser());
+  ASSERT_TRUE(restored);
+  EXPECT_TRUE(
+      magican::NoAiTab(restored->GetTabStripModel()->GetActiveWebContents()));
+}
+#endif
+
 IN_PROC_BROWSER_TEST_F(SessionRestoreTest, RestoredTabsShouldHaveWindow) {
   // Create tabs.
   ui_test_utils::NavigateToURLWithDisposition(

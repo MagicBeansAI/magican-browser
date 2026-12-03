@@ -43,6 +43,7 @@
 #include "chrome/browser/feedback/report_unsafe_site_dialog.h"
 #include "chrome/browser/feedback/show_feedback_page.h"
 #include "chrome/browser/lifetime/application_lifetime.h"
+#include "chrome/browser/magican/common/no_ai_tab.h"
 #include "chrome/browser/media/router/media_router_feature.h"
 #include "chrome/browser/prefs/incognito_mode_prefs.h"
 #include "chrome/browser/profiles/profile.h"
@@ -392,6 +393,7 @@ content::WebContents* DuplicateTabAt(BrowserWindowInterface* browser,
       browser->GetTabStripModel()->GetWebContentsAt(index);
   CHECK(contents);
   std::unique_ptr<content::WebContents> contents_dupe = contents->Clone();
+  magican::InheritNoAiTab(contents, contents_dupe.get());
   content::WebContents* raw_contents_dupe = contents_dupe.get();
 
   bool pinned = false;
@@ -682,6 +684,7 @@ tabs::TabInterface* GetTabAndRevertIfNecessaryHelper(
     case WindowOpenDisposition::kNewForegroundTab:
     case WindowOpenDisposition::kNewBackgroundTab: {
       std::unique_ptr<WebContents> new_tab = current_contents->Clone();
+      magican::InheritNoAiTab(current_contents, new_tab.get());
       WebContents* raw_new_tab = new_tab.get();
       if (disposition == WindowOpenDisposition::kNewBackgroundTab) {
         new_tab->WasHidden();
@@ -696,6 +699,7 @@ tabs::TabInterface* GetTabAndRevertIfNecessaryHelper(
     }
     case WindowOpenDisposition::kNewWindow: {
       std::unique_ptr<WebContents> new_tab = current_contents->Clone();
+      magican::InheritNoAiTab(current_contents, new_tab.get());
       WebContents* raw_new_tab = new_tab.get();
       BrowserWindowInterface* new_browser = CreateNewBrowser(browser, true);
       new_browser->GetTabStripModel()->AddWebContents(std::move(new_tab), -1,

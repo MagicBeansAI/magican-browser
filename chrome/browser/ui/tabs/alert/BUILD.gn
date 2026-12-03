@@ -55,6 +55,9 @@ source_set("impl") {
     "//components/tabs:public",
     "//components/vector_icons",
   ]
+  if (!is_android) {
+    deps += [ "//chrome/browser/magican/common:no_ai_tab" ]
+  }
 }
 
 source_set("unit_tests") {

@@ -14,11 +14,13 @@
 #include "base/uuid.h"
 #include "base/values.h"
 #include "build/build_config.h"
+#include "chrome/browser/magican/common/no_ai_tab.h"
 #include "chrome/browser/magican/menus/contextual_assist_control.h"
 #include "chrome/browser/magican/menus/contextual_assist_dom.h"
 #include "chrome/browser/magican/menus/host_gateway_client.h"
 #include "chrome/browser/magican/menus/menus_bridge.h"
 #include "content/public/browser/render_frame_host.h"
+#include "content/public/browser/web_contents.h"
 
 namespace magican::menus {
 
@@ -29,8 +31,16 @@ namespace {
 // generous; past it the frame counts as unverified.
 constexpr base::TimeDelta kAskContextTimeout = base::Seconds(2);
 
-void PostMenuOpen(base::DictValue payload,
-                  [[maybe_unused]] content::RenderFrameHost& frame) {
+bool MayReadMenuSource(content::RenderFrameHost* frame) {
+  auto* contents =
+      frame ? content::WebContents::FromRenderFrameHost(frame) : nullptr;
+  return contents && !NoAiTab(contents->GetOutermostWebContents());
+}
+
+void PostMenuOpen(base::DictValue payload, content::RenderFrameHost& frame) {
+  if (!MayReadMenuSource(&frame)) {
+    return;
+  }
 #if BUILDFLAG(IS_MAC)
   if (auto token = PrepareContextualAssistMenuProbe(frame, payload)) {
     payload.Set("browserAssistProbe", std::move(*token));
@@ -48,7 +58,7 @@ void OnAskContext(MenuClick click,
   // (contextual_assist_context.js:50-56, :128-147). Without its affirmative
   // "not secure" answer (no answer in time, a frame it cannot run in, a
   // script error), nothing is sent.
-  if (!frame || frame->GetNavigationId() != navigation_id ||
+  if (!MayReadMenuSource(frame) || frame->GetNavigationId() != navigation_id ||
       (!click.frame_url.is_empty() &&
        click.frame_url != frame->GetLastCommittedURL()) ||
       !context || context->FindBool("secure") != false) {
@@ -71,7 +81,7 @@ void RunAskFromMenu(MenuClick click, content::GlobalRenderFrameHostId frame) {
   auto* host = click.document.AsRenderFrameHostIfValid();
   // Only the automation profile's pages are read, as only its pages had the
   // extension's content script.
-  if (!host || host->GetGlobalId() != frame ||
+  if (!MayReadMenuSource(host) || host->GetGlobalId() != frame ||
       !IsAutomationProfile(host->GetBrowserContext()) ||
       (!click.frame_url.is_empty() &&
        click.frame_url != host->GetLastCommittedURL())) {
@@ -84,7 +94,8 @@ void RunAskFromMenu(MenuClick click, content::GlobalRenderFrameHostId frame) {
 
 void RunAskAboutPage(MenuClick click) {
   auto* frame = click.document.AsRenderFrameHostIfValid();
-  if (!frame || !IsAutomationProfile(frame->GetBrowserContext()) ||
+  if (!MayReadMenuSource(frame) ||
+      !IsAutomationProfile(frame->GetBrowserContext()) ||
       click.frame_url != frame->GetLastCommittedURL()) {
     return;
   }
@@ -96,6 +107,9 @@ void RunAskAboutPage(MenuClick click) {
 }
 
 void RunSaveSelectionToNotes(MenuClick click) {
+  if (!MayReadMenuSource(click.document.AsRenderFrameHostIfValid())) {
+    return;
+  }
   // One id per click, so Magician files a resent capture once
   // (notes_capture_menu.js:59-69).
   std::optional<base::DictValue> payload = BuildNotesPayload(

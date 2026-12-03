@@ -195,6 +195,7 @@ class DevToolsSession : public protocol::FrontendChannel,
                   Mode mode);
 
   void MojoConnectionDestroyed();
+  bool RecheckWorkerClientAccess();
   void DispatchToAgent(const PendingMessage& message);
   void HandleCommand(base::span<const uint8_t> message);
   void HandleCommandInternal(crdtp::Dispatchable dispatchable,
@@ -278,6 +279,8 @@ class DevToolsSession : public protocol::FrontendChannel,
   bool use_io_session_{false};
   raw_ptr<DevToolsAgentHostImpl> agent_host_ = nullptr;
   bool browser_only_ = false;
+  bool recheck_worker_client_access_ = false;
+  bool worker_client_access_revoked_ = false;
   HandlersMap handlers_;
   std::unique_ptr<protocol::UberDispatcher> dispatcher_{
       new protocol::UberDispatcher(this)};

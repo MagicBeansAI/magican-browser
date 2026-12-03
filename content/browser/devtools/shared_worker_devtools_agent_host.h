@@ -41,6 +41,7 @@ class CONTENT_EXPORT SharedWorkerDevToolsAgentHost
   // DevToolsAgentHost override.
   BrowserContext* GetBrowserContext() override;
   std::string GetType() override;
+  std::vector<WebContents*> GetWorkerClientTabs() override;
   std::string GetTitle() override;
   std::string GetDescription() override;
   GURL GetURL() override;

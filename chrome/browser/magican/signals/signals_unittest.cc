@@ -207,6 +207,26 @@ TEST(MagicanSignalsTest, RingReportsKeepThePayloadRules) {
   EXPECT_EQ("Ada", *join.FindString("caller"));
 }
 
+TEST(MagicanSignalsTest, PrivacyFlipDiscardsOnlyRevokedSignals) {
+  base::test::TaskEnvironment task_environment;
+  FakeLink link;
+  AmbientCollector collector(
+      base::BindRepeating(&FakeLink::Send, base::Unretained(&link)));
+  auto revocation = base::MakeRefCounted<AmbientCollector::Revocation>();
+  collector.Enqueue(Signal(1), revocation);
+  collector.Enqueue(Signal(2));
+  revocation->data.Set();
+
+  collector.DiscardRevoked();
+  EXPECT_EQ(1u, collector.queue_size());
+  collector.Flush();
+  ASSERT_EQ(1u, link.sent.size());
+  const auto* signals = link.sent[0].second.FindList("signals");
+  ASSERT_TRUE(signals);
+  ASSERT_EQ(1u, signals->size());
+  EXPECT_EQ("s2", *(*signals)[0].GetDict().FindString("signal_id"));
+}
+
 TEST(MagicanSignalsTest, AmbientQueueDropsTheOldestPastTwoHundred) {
   base::test::TaskEnvironment task_environment;
   FakeLink link;

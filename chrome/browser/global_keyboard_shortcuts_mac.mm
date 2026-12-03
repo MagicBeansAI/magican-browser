@@ -114,6 +114,7 @@ const std::vector<KeyboardShortcutData>& GetShortcutsNotPresentInMainMenu() {
     std::vector<KeyboardShortcutData> keys({
     // cmd    shift  cntrl  option vkeycode               command
     // ---    -----  -----  ------ --------               -------
+      {true,  true,  false, false, kVK_ANSI_Y,            IDC_MAGICAN_TOGGLE_NO_AI},
       {true,  true,  false, false, kVK_ANSI_RightBracket, IDC_SELECT_NEXT_TAB},
       {true,  true,  false, false, kVK_ANSI_LeftBracket,  IDC_SELECT_PREVIOUS_TAB},
       {false, false, true,  false, kVK_PageDown,          IDC_SELECT_NEXT_TAB},

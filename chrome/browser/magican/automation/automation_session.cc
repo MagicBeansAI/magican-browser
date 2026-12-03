@@ -7,6 +7,7 @@
 #include <algorithm>
 #include <utility>
 
+#include "base/auto_reset.h"
 #include "base/functional/bind.h"
 #include "base/json/json_reader.h"
 #include "base/json/json_writer.h"
@@ -290,6 +291,20 @@ void AutomationHost::CutScopedSessions(const std::string&) {}
 
 void AutomationHost::CutDelegatedSessions(const std::string&) {}
 
+scoped_refptr<TabOutputCancellation> AutomationHost::GetTabOutputCancellation(
+    TabKey) {
+  return nullptr;
+}
+
+scoped_refptr<TabOutputCancellation>
+AutomationHost::GetSnapshotOutputCancellation() {
+  return nullptr;
+}
+
+bool AutomationHost::IsTabPrivate(TabKey) const {
+  return false;
+}
+
 std::optional<std::string> AutomationHost::TargetIdFor(TabKey) const {
   return std::nullopt;
 }
@@ -373,6 +388,10 @@ AutomationSession::AutomationSession(AutomationHost* host,
       send_(std::move(send)),
       close_(std::move(close)),
       next_internal_id_(kFirstInternalId) {}
+
+void AutomationSession::SetCancellableSender(SendCancellableCallback send) {
+  send_cancellable_ = std::move(send);
+}
 
 AutomationSession::~AutomationSession() {
   // An observer leaves its lane (contract v1 §4.8).
@@ -908,8 +927,9 @@ void AutomationSession::HandleBrowserLevel(int id,
       pending_control_replies_.insert(id);
       host_->HandleTabManagementRequest(
           this, action, params,
-          base::BindOnce(&AutomationSession::ReplyControl,
-                         weak_factory_.GetWeakPtr(), id));
+          base::BindOnce(&AutomationSession::ReplyPrivacySensitiveControl,
+                         weak_factory_.GetWeakPtr(), id,
+                         host_->GetSnapshotOutputCancellation()));
       return;
     case BrowserLevelAction::kPromoteTarget:
       PromoteTarget(id, params);
@@ -1360,6 +1380,8 @@ void AutomationSession::UnpinClosedTab(int id, const base::DictValue& params) {
 }
 
 void AutomationSession::GetTargets(int id) {
+  base::AutoReset output_scope(&output_cancellation_,
+                               host_->GetSnapshotOutputCancellation());
   base::ListValue infos;
   for (const TabTarget& target : host_->ListTabs()) {
     // A3, O5, O6: a lane sees only what it owns; MagicVault's unscoped
@@ -2088,7 +2110,8 @@ void AutomationSession::GrantFill(int id, const base::DictValue& params) {
     const std::string& requested_target_id = target->GetString();
     const std::optional<TabTarget> found =
         host_->FindTarget(requested_target_id);
-    if (!found || !host_->registry().IsOwned(*lane, found->tab)) {
+    if (!found || host_->IsTabPrivate(found->tab) ||
+        !host_->registry().IsOwned(*lane, found->tab)) {
       SendError(id, kErrorInvalidParams, "targetId is invalid");
       return;
     }
@@ -2262,6 +2285,36 @@ void AutomationSession::ListTablessTargets(int id) {
   SendResult(id, std::move(result));
 }
 
+void AutomationSession::OnTabPrivacyEnabled(TabKey tab,
+                                            const std::string& target_id,
+                                            bool lane_owned_tab) {
+  if (prepared_scroll_ && prepared_scroll_->tab == tab) {
+    prepared_scroll_.reset();
+  }
+  if (prepared_control_ && prepared_control_->tab == tab) {
+    prepared_control_.reset();
+  }
+
+  std::vector<std::string> affected;
+  for (const auto& [id, attachment] : attachments_) {
+    if (attachment->target.tab == tab) {
+      affected.push_back(id);
+    }
+  }
+  for (const std::string& id : affected) {
+    DetachAndNotify(id);
+  }
+
+  if (lane_owned_tab || !affected.empty()) {
+    base::DictValue params;
+    params.Set("targetId", target_id);
+    SendEvent("Magican.noAi", std::move(params));
+  }
+  if (viewer_root_ == tab) {
+    RequestClose();
+  }
+}
+
 void AutomationSession::OnTabRekeyed(TabKey from, TabKey to) {
   for (auto& [main_id, attachment] : attachments_) {
     if (attachment->target.tab != from) {
@@ -2327,6 +2380,10 @@ void AutomationSession::ObserveLane(int id, const base::DictValue& params) {
 
 void AutomationSession::SendTraceFrame(std::string_view method,
                                        base::DictValue params) {
+  const auto tab = params.FindInt("tabId");
+  base::AutoReset output_scope(
+      &output_cancellation_,
+      tab ? host_->GetTabOutputCancellation(*tab) : nullptr);
   if (!closing_) {
     SendEvent(method, std::move(params));
   }
@@ -2777,7 +2834,8 @@ void AutomationSession::HandleProbeContextualAssist(int id) {
   }
   pending_control_replies_.insert(id);
   host_->ProbeContextualAssist(base::BindOnce(
-      &AutomationSession::ReplyControl, weak_factory_.GetWeakPtr(), id));
+      &AutomationSession::ReplyPrivacySensitiveControl,
+      weak_factory_.GetWeakPtr(), id, host_->GetSnapshotOutputCancellation()));
 }
 
 void AutomationSession::HandleCaptureContextualAssistTab(
@@ -2812,8 +2870,10 @@ void AutomationSession::HandleCaptureContextualAssistTab(
   }
   pending_control_replies_.insert(id);
   host_->CaptureContextualAssistTab(
-      std::move(target), base::BindOnce(&AutomationSession::ReplyControl,
-                                        weak_factory_.GetWeakPtr(), id));
+      std::move(target),
+      base::BindOnce(&AutomationSession::ReplyPrivacySensitiveControl,
+                     weak_factory_.GetWeakPtr(), id,
+                     host_->GetSnapshotOutputCancellation()));
 }
 
 void AutomationSession::HandleSetWhatsAppRing(int id,
@@ -2891,6 +2951,21 @@ void AutomationSession::HandleSetSyncEndpoint(int id,
   SendResult(id, base::DictValue());
 }
 
+void AutomationSession::ReplyPrivacySensitiveControl(
+    int id,
+    scoped_refptr<TabOutputCancellation> cancellation,
+    base::expected<base::DictValue, std::string> result) {
+  if (cancellation && cancellation->data.IsSet()) {
+    if (result.has_value()) {
+      result =
+          base::unexpected(std::string("Tab context is no longer current"));
+    }
+    cancellation.reset();
+  }
+  base::AutoReset output_scope(&output_cancellation_, std::move(cancellation));
+  ReplyControl(id, std::move(result));
+}
+
 void AutomationSession::ReplyControl(
     int id,
     base::expected<base::DictValue, std::string> result) {
@@ -2942,12 +3017,15 @@ void AutomationSession::EndEdgeLanes() {
   }
 }
 
-bool AutomationSession::SendControlEvent(std::string_view method,
-                                         const base::DictValue& params) {
+bool AutomationSession::SendControlEvent(
+    std::string_view method,
+    const base::DictValue& params,
+    scoped_refptr<TabOutputCancellation> cancellation) {
   if (closing_ || destroying_ || client_gone_ || transport_refused_ ||
       !hello_done_ || !control_only_ || edge_control_ || observe_only_) {
     return false;
   }
+  base::AutoReset output_scope(&output_cancellation_, std::move(cancellation));
   return SendEvent(method, params.Clone());
 }
 
@@ -2979,6 +3057,9 @@ void AutomationSession::OnTabMessage(TabChannel* channel,
   if (!attachment) {
     return;
   }
+  base::AutoReset output_scope(
+      &output_cancellation_,
+      host_->GetTabOutputCancellation(attachment->target.tab));
   if (!LaneAuthorityHolds()) {
     // The lane was revoked: nothing more reaches this connection. Closing
     // is asynchronous, so this is safe inside the agent host's dispatch.
@@ -3534,6 +3615,9 @@ bool AutomationSession::LaneStillOwns(const Attachment& attachment) const {
 }
 
 bool AutomationSession::MaySeeTab(TabKey tab) const {
+  if (host_->IsTabPrivate(tab)) {
+    return false;
+  }
   if (!viewer_root_) {
     return true;
   }
@@ -3670,6 +3754,9 @@ bool AutomationSession::SendEvent(std::string_view method,
 }
 
 bool AutomationSession::SendToClient(base::DictValue message) {
+  if (output_cancellation_ && output_cancellation_->data.IsSet()) {
+    return false;
+  }
   std::optional<std::string> json = ToJson(message);
   if (!json) {
     return false;
@@ -3690,7 +3777,11 @@ bool AutomationSession::SendToClient(base::DictValue message) {
     // The reply went out as an error, not as itself.
     return false;
   }
-  if (send_.Run(std::move(*json))) {
+  const bool sent =
+      output_cancellation_ && send_cancellable_
+          ? send_cancellable_.Run(std::move(*json), output_cancellation_)
+          : send_.Run(std::move(*json));
+  if (sent) {
     return true;
   }
   // The transport refused the frame: the connection is over its outbound cap

@@ -408,6 +408,13 @@ class DevToolsAgentHostClientImpl : public DevToolsAgentHostClient {
   const net::IPEndPoint peer_address_;
 };
 
+static bool RemoteClientCanAccess(DevToolsAgentHost* host) {
+  auto* delegate = DevToolsManager::GetInstance()->delegate();
+  return !delegate ||
+         delegate->AllowClientAccessToTarget(
+             host, DevToolsAgentHostClient::AttachmentSource::kRemoteDebugger);
+}
+
 static bool TimeComparator(scoped_refptr<DevToolsAgentHost> host1,
                            scoped_refptr<DevToolsAgentHost> host2) {
   return host1->GetLastActivityTime() > host2->GetLastActivityTime();
@@ -713,7 +720,7 @@ void DevToolsHttpHandler::OnJsonRequest(
   if (command == "activate" || command == "close") {
     scoped_refptr<DevToolsAgentHost> agent_host =
         DevToolsAgentHost::GetForId(target_id);
-    if (!agent_host) {
+    if (!agent_host || !RemoteClientCanAccess(agent_host.get())) {
       SendJson(connection_id, net::HTTP_NOT_FOUND, std::nullopt,
                "No such target id: " + target_id);
       return;
@@ -779,7 +786,8 @@ void DevToolsHttpHandler::RespondToJsonList(int connection_id,
   std::sort(agent_hosts.begin(), agent_hosts.end(), TimeComparator);
   base::ListValue list_value;
   for (auto& agent_host : agent_hosts) {
-    if (agent_host->GetType() != DevToolsAgentHost::kTypeTab || for_tab) {
+    if (RemoteClientCanAccess(agent_host.get()) &&
+        (agent_host->GetType() != DevToolsAgentHost::kTypeTab || for_tab)) {
       list_value.Append(SerializeDescriptor(agent_host, host));
     }
   }
@@ -905,7 +913,7 @@ void DevToolsHttpHandler::OnWebSocketRequest(
   std::string target_id = request.path.substr(strlen(kPageUrlPrefix));
   scoped_refptr<DevToolsAgentHost> agent =
       DevToolsAgentHost::GetForId(target_id);
-  if (!agent) {
+  if (!agent || !RemoteClientCanAccess(agent.get())) {
     Send500(connection_id, "No such target id: " + target_id);
     return;
   }

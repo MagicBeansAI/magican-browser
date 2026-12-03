@@ -89,6 +89,7 @@ source_set("impl") {
     deps += [
       "//chrome/browser/apps/app_service",
       "//chrome/browser/apps/link_capturing",
+      "//chrome/browser/magican/common:no_ai_tab",
       "//chrome/browser/ui:browser_init_state",
       "//chrome/browser/ui:browser_window_header",
       "//chrome/browser/ui:singleton_tabs",

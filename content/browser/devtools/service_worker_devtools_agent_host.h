@@ -69,6 +69,7 @@ class ServiceWorkerDevToolsAgentHost : public DevToolsAgentHostImpl,
   // DevToolsAgentHost overrides.
   BrowserContext* GetBrowserContext() override;
   std::string GetType() override;
+  std::vector<WebContents*> GetWorkerClientTabs() override;
   std::string GetTitle() override;
   GURL GetURL() override;
   bool Activate() override;

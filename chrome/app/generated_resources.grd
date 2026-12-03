@@ -632,6 +632,13 @@ are declared in tools/grit/grit_args.gni.
         </message>
       </if>
 
+        <message name="IDS_MAGICAN_NO_AI_LABEL" desc="Tooltip for the tab and address bar indicator when Magican AI cannot access a tab.">
+          No AI
+        </message>
+        <message name="IDS_MAGICAN_NO_AI_TAB_AX_LABEL" desc="Accessible tab title when Magican AI cannot access the tab.">
+          <ph name="TITLE">$1<ex>example.com</ex></ph> (No AI)
+        </message>
+
        <!-- content area context menus. Android does not use it -->
       <if expr="not is_android">
         <message name="IDS_CONTENT_CONTEXT_INSPECTELEMENT" desc="The name of the Inspect Element command in the content area context menu">
@@ -648,6 +655,18 @@ are declared in tools/grit/grit_args.gni.
         </message>
         <message name="IDS_MAGICAN_GROUP_LOOSE_TABS" desc="A tab context menu command that organizes ungrouped tabs into groups on this computer.">
           Group loose tabs by purpose
+        </message>
+        <message name="IDS_MAGICAN_NO_AI_ENABLE" desc="Tab context menu action that blocks Magican AI access to this tab.">
+          Turn on No AI for this tab
+        </message>
+        <message name="IDS_MAGICAN_NO_AI_DISABLE" desc="Tab context menu action that allows Magican AI to access this tab again.">
+          Turn off No AI for this tab
+        </message>
+        <message name="IDS_MAGICAN_NO_AI_SITE_ENABLE" desc="Tab context menu action to start new visits to the current site with No AI enabled.">
+          Always No AI on this site
+        </message>
+        <message name="IDS_MAGICAN_NO_AI_SITE_DISABLE" desc="Tab context menu action to remove the rule that starts visits to this site with No AI enabled.">
+          Remove No AI rule for this site
         </message>
         <message name="IDS_MAGICAN_OMNIBOX_GO" desc="The Go mode in the Magican address bar for browsing and searching.">
           Go

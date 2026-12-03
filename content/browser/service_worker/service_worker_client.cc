@@ -873,6 +873,16 @@ ChildProcessId ServiceWorkerClient::GetProcessId() const {
   return process_id_for_worker_client_;
 }
 
+WebContents* ServiceWorkerClient::GetWindowWebContents() const {
+  DCHECK(IsContainerForWindowClient());
+  if (const auto id = GetRenderFrameHostId()) {
+    auto* frame = RenderFrameHost::FromID(id);
+    return frame ? WebContents::FromRenderFrameHost(frame) : nullptr;
+  }
+  return WebContents::FromFrameTreeNodeId(
+      ongoing_navigation_frame_tree_node_id_);
+}
+
 NavigationRequest* ServiceWorkerClient::GetOngoingNavigationRequestBeforeCommit(
     base::PassKey<StoragePartitionImpl>) const {
   DCHECK(IsContainerForWindowClient());

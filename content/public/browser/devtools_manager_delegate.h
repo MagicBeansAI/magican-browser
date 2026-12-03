@@ -14,6 +14,7 @@
 #include "base/memory/weak_ptr.h"
 #include "content/common/content_export.h"
 #include "content/public/browser/devtools_agent_host.h"
+#include "content/public/browser/devtools_agent_host_client.h"
 #include "url/gurl.h"
 
 namespace base {
@@ -157,6 +158,11 @@ class CONTENT_EXPORT DevToolsManagerDelegate {
 
   // Returns whether embedder allows to inspect given |agent_host|.
   virtual bool AllowInspectingTarget(DevToolsAgentHost* agent_host);
+
+  // Source-specific policy for attachment, discovery, and operations by id.
+  virtual bool AllowClientAccessToTarget(
+      DevToolsAgentHost* agent_host,
+      DevToolsAgentHostClient::AttachmentSource source);
 
   // Call callback if command was not handled.
   using NotHandledCallback =

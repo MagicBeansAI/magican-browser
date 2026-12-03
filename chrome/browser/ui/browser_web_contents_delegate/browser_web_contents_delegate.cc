@@ -20,6 +20,7 @@
 #include "chrome/browser/devtools/devtools_window.h"
 #include "chrome/browser/file_select_helper.h"
 #include "chrome/browser/headless/headless_mode_util.h"
+#include "chrome/browser/magican/common/no_ai_tab.h"
 #include "chrome/browser/media/webrtc/media_capture_devices_dispatcher.h"
 #include "chrome/browser/picture_in_picture/picture_in_picture_window_manager.h"
 #include "chrome/browser/preloading/preloading_prefs.h"
@@ -1139,6 +1140,9 @@ void BrowserWebContentsDelegate::WebContentsCreated(
   // to track `new_contents` after it is added to its TabModel this override can
   // be removed.
   CreateSessionServiceTabHelper(new_contents);
+
+  // A renderer can begin using the popup before it joins the tab strip.
+  magican::InheritNoAiTab(source_contents, new_contents);
 }
 
 void BrowserWebContentsDelegate::RendererUnresponsive(

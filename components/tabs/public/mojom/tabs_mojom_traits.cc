@@ -83,6 +83,8 @@ MojoTabAlertState EnumTraits<MojoTabAlertState, NativeTabAlertState>::ToMojom(
       return MojoTabAlertState::kGlicSharing;
     case NativeTabAlertState::kAiModeSharing:
       return MojoTabAlertState::kAiModeSharing;
+    case NativeTabAlertState::kMagicanNoAi:
+      return MojoTabAlertState::kMagicanNoAi;
   }
   NOTREACHED();
 }
@@ -131,6 +133,8 @@ EnumTraits<MojoTabAlertState, NativeTabAlertState>::FromMojom(
       return NativeTabAlertState::kGlicSharing;
     case MojoTabAlertState::kAiModeSharing:
       return NativeTabAlertState::kAiModeSharing;
+    case MojoTabAlertState::kMagicanNoAi:
+      return NativeTabAlertState::kMagicanNoAi;
   }
   NOTREACHED();
 }

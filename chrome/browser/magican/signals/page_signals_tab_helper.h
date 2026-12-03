@@ -62,6 +62,8 @@ class PageSignalsTabHelper
   // Drops the current page's binding and binds the primary page, if a duty
   // applies to it.
   void RebindPrimaryPage();
+  void OnNoAiTabChanged(base::WeakPtr<content::WebContents> contents);
+  base::CallbackListSubscription no_ai_tab_subscription_;
   // Shows, replaces or hides the call infobar to match the controller.
   void SyncInfoBar();
   void RemoveInfoBar();

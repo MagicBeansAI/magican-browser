@@ -4,6 +4,7 @@
 
 #include "content/browser/devtools/devtools_agent_host_impl.h"
 
+#include <algorithm>
 #include <map>
 #include <vector>
 
@@ -176,6 +177,61 @@ DevToolsAgentHost::List DevToolsAgentHost::GetAll() {
   return result;
 }
 
+WebContents* DevToolsAgentHost::GetTabForClientAccess() {
+  scoped_refptr<DevToolsAgentHost> host(this);
+  // Dedicated workers may be nested. Bound the walk even when an external
+  // target provides inconsistent parent IDs.
+  for (int depth = 0; host && depth < 32; ++depth) {
+    if (auto* contents = host->GetWebContents()) {
+      return contents->GetOutermostWebContents();
+    }
+    const std::string parent = host->GetParentId();
+    if (parent.empty()) {
+      break;
+    }
+    host = GetForId(parent);
+  }
+  return nullptr;
+}
+
+std::vector<WebContents*> DevToolsAgentHost::GetWorkerClientTabs() {
+  return {};
+}
+
+std::vector<WebContents*>
+DevToolsAgentHost::GetWorkerClientTabsForClientAccess() {
+  scoped_refptr<DevToolsAgentHost> host(this);
+  for (int depth = 0; host && depth < 32; ++depth) {
+    auto tabs = host->GetWorkerClientTabs();
+    if (!tabs.empty()) {
+      return tabs;
+    }
+    const std::string parent = host->GetParentId();
+    if (parent.empty()) {
+      break;
+    }
+    host = GetForId(parent);
+  }
+  return {};
+}
+
+// static
+void DevToolsAgentHost::NotifyClientAccessChanged(WebContents* tab) {
+  auto live_tab = tab->GetWeakPtr();
+  for (const auto& host : GetAll()) {
+    if (!live_tab) {
+      return;
+    }
+    const auto worker_tabs = host->GetWorkerClientTabsForClientAccess();
+    if (host->GetTabForClientAccess() == live_tab.get() ||
+        std::ranges::find(worker_tabs, live_tab.get()) != worker_tabs.end()) {
+      for (auto& observer : GetDevtoolsObservers()) {
+        observer.DevToolsAgentHostClientAccessChanged(host.get());
+      }
+    }
+  }
+}
+
 // static
 DevToolsAgentHost::List DevToolsAgentHost::GetOrCreateAll() {
   List result;
@@ -317,7 +373,9 @@ bool DevToolsAgentHostImpl::AttachInternal(
   DevToolsSession* session = session_owned.get();
   DevToolsManager* manager = DevToolsManager::GetInstance();
   if (manager->delegate() &&
-      !manager->delegate()->AllowInspectingTarget(this)) {
+      (!manager->delegate()->AllowInspectingTarget(this) ||
+       !manager->delegate()->AllowClientAccessToTarget(
+           this, session->GetClient()->GetAttachmentSource()))) {
     return false;
   }
   session->SetAgentHost(this);

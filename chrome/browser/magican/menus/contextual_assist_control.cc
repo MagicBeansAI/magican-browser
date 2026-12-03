@@ -21,6 +21,7 @@
 #include "base/time/time.h"
 #include "base/unguessable_token.h"
 #include "build/build_config.h"
+#include "chrome/browser/magican/common/no_ai_tab.h"
 #include "chrome/browser/magican/menus/contextual_assist_dom.h"
 #include "chrome/browser/magican/menus/visible_tab_capture.h"
 #include "chrome/browser/profiles/profile.h"
@@ -126,6 +127,18 @@ class ForegroundDocument final : public base::RefCounted<ForegroundDocument>,
         tab_detach_subscription_(tab.RegisterWillDetach(
             base::BindRepeating(&ForegroundDocument::OnTabDetached,
                                 base::Unretained(this)))) {
+    no_ai_tab_subscription_ = ObserveNoAiTabChanges(base::BindRepeating(
+        [](ForegroundDocument* document,
+           base::WeakPtr<content::WebContents> changed) {
+          if (changed && changed.get() == document->web_contents() &&
+              NoAiTab(changed.get())) {
+            document->InvalidateTab();
+            document->snapshot_.title.clear();
+            document->snapshot_.url = GURL();
+            document->snapshot_.identity = {};
+          }
+        },
+        base::Unretained(this)));
 #if BUILDFLAG(IS_MAC)
     platform_inactive_subscription_ = ObserveMacCaptureFocusLoss(
         window.GetWindow()->GetNativeWindow(),
@@ -179,9 +192,9 @@ class ForegroundDocument final : public base::RefCounted<ForegroundDocument>,
     auto* frame = document_.AsRenderFrameHostIfValid();
     auto* context = context_document_.AsRenderFrameHostIfValid();
     auto* active_tab = window_->GetActiveTabInterface();
-    if (tab_changed_ || !frame || !web_contents() || !frame->IsActive() ||
-        !frame->IsRenderFrameLive() || !context || !context->IsActive() ||
-        !context->IsRenderFrameLive() ||
+    if (tab_changed_ || !frame || !web_contents() || NoAiTab(web_contents()) ||
+        !frame->IsActive() || !frame->IsRenderFrameLive() || !context ||
+        !context->IsActive() || !context->IsRenderFrameLive() ||
         context->GetNavigationId() != context_navigation_id_ ||
         web_contents()->GetPrimaryMainFrame() != frame ||
         frame->GetNavigationId() != navigation_id_ ||
@@ -261,6 +274,7 @@ class ForegroundDocument final : public base::RefCounted<ForegroundDocument>,
   base::CallbackListSubscription window_inactive_subscription_;
   base::CallbackListSubscription tab_inactive_subscription_;
   base::CallbackListSubscription tab_detach_subscription_;
+  base::CallbackListSubscription no_ai_tab_subscription_;
   base::WeakPtrFactory<ForegroundDocument> weak_factory_{this};
 };
 
@@ -278,8 +292,8 @@ PinForegroundDocument(tabs::TabInterface* tab,
   }
   auto* contents = tab->GetContents();
   auto* frame = contents ? contents->GetPrimaryMainFrame() : nullptr;
-  if (window->GetActiveTabInterface() != tab || !frame || !frame->IsActive() ||
-      !frame->IsRenderFrameLive()) {
+  if (window->GetActiveTabInterface() != tab || NoAiTab(contents) || !frame ||
+      !frame->IsActive() || !frame->IsRenderFrameLive()) {
     return base::unexpected(kTargetChanged);
   }
   if (context_frame &&
@@ -307,6 +321,7 @@ struct PendingMenuProbe {
   base::DictValue probe;
   std::string token;
   base::TimeTicks expires;
+  base::CallbackListSubscription no_ai_tab_subscription;
 };
 
 std::optional<PendingMenuProbe>& PendingMenuAdmission() {
@@ -515,9 +530,19 @@ std::optional<std::string> PrepareContextualAssistMenuProbe(
   }
   std::string token = base::UnguessableToken::Create().ToString();
   constexpr auto kMenuProbeLifetime = base::Seconds(20);
-  pending.emplace(
-      PendingMenuProbe{std::move(*target), std::move(probe), token,
-                       base::TimeTicks::Now() + kMenuProbeLifetime});
+  pending.emplace(PendingMenuProbe{std::move(*target),
+                                   std::move(probe),
+                                   token,
+                                   base::TimeTicks::Now() + kMenuProbeLifetime,
+                                   {}});
+  pending->no_ai_tab_subscription = ObserveNoAiTabChanges(
+      base::BindRepeating([](base::WeakPtr<content::WebContents> contents) {
+        auto& queued = PendingMenuAdmission();
+        if (queued && contents && NoAiTab(contents.get()) &&
+            queued->target->web_contents() == contents.get()) {
+          queued.reset();
+        }
+      }));
   base::SequencedTaskRunner::GetCurrentDefault()->PostDelayedTask(
       FROM_HERE,
       base::BindOnce(

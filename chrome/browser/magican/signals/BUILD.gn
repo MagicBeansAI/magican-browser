@@ -62,6 +62,7 @@ source_set("signals") {
     "//chrome/app:generated_resources",
     "//chrome/browser/infobars",
     "//chrome/browser/magican/common",
+    "//chrome/browser/magican/common:no_ai_tab",
     "//components/infobars/content",
     "//components/tabs:public",
     "//content/public/common",

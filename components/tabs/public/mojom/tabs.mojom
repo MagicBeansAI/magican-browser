@@ -27,6 +27,7 @@ enum TabAlertState {
   kUsbConnected,
   kVideoRecording,
   kVrPresentingInHeadset,
+  kMagicanNoAi,
 };
 
 // Typemapped to "//components/tabs/public/tab_network_state.h".

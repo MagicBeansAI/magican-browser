@@ -8,6 +8,8 @@
 # automation host implements AutomationLink; the menus (P1-menus) and the
 # page signals (P1-signals) use it.
 
+import("//content/browser/devtools/features.gni")
+
 assert(!is_android)
 
 # The Linux peer check, first written for browser.sock (P5-headless S2) and
@@ -65,6 +67,24 @@ source_set("common") {
   ]
 }
 
+source_set("no_ai_tab") {
+  sources = [
+    "no_ai_tab.cc",
+    "no_ai_tab.h",
+  ]
+  public_deps = [ "//base" ]
+  deps = [
+    "//chrome/browser/magican/automation:url_policy",
+    "//chrome/browser/profiles:profile",
+    "//chrome/common:constants",
+    "//chrome/common:magican_ui_origin",
+    "//components/prefs",
+    "//content/public/browser",
+    "//net",
+    "//url",
+  ]
+}
+
 # T5: a --headless browser starts no desktop singleton (headless_gate.h).
 source_set("headless_gate") {
   sources = [
@@ -75,4 +95,36 @@ source_set("headless_gate") {
   public_deps = [ "//base" ]
 
   deps = [ "//chrome/browser/headless" ]
+}
+
+source_set("browser_tests") {
+  testonly = true
+  defines = [ "HAS_OUT_OF_PROC_TEST_RUNNER" ]
+  sources = [ "no_ai_tab_browsertest.cc" ]
+  deps = [
+    ":no_ai_tab",
+    "//base/test:test_support",
+    "//chrome/browser/magican/menus",
+    "//chrome/browser/magican/purposes",
+    "//chrome/browser/magican/thread_binding",
+    "//chrome/browser/profiles:profile",
+    "//chrome/browser/ui:browser_commands",
+    "//chrome/browser/ui/browser_window",
+    "//chrome/browser/ui/tabs:tab_strip",
+    "//chrome/browser/ui/tabs/alert:tab_alert",
+    "//chrome/test:test_support",
+    "//components/tabs:public",
+    "//content/public/browser",
+    "//content/public/common:buildflags",
+    "//url",
+    "//content/test:test_support",
+    "//net:test_support",
+    "//testing/gtest",
+  ]
+  if (enable_devtools_frontend) {
+    deps += [
+      "//chrome/browser/devtools",
+      "//chrome/browser/devtools:test_support",
+    ]
+  }
 }

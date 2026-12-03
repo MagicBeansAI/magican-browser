@@ -1,0 +1,33 @@
+<!doctype html>
+<html lang="en">
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>No AI sites · Magican Settings</title>
+<style>
+  :root { color-scheme: light dark; font: 16px system-ui, sans-serif; }
+  body { margin: 3rem auto; max-width: 42rem; padding: 0 1.25rem; }
+  input, button { font: inherit; padding: .45rem .65rem; }
+  form > div { display: flex; flex-wrap: wrap; gap: .5rem; margin-top: .4rem; }
+  ul { list-style: none; padding: 0; }
+  li { display: flex; justify-content: space-between; align-items: center;
+       gap: 1rem; padding: .7rem 0; border-bottom: 1px solid GrayText; }
+  li span { overflow-wrap: anywhere; }
+  [role="alert"] { font-weight: 600; }
+</style>
+<script type="module" src="no_ai_sites.js"></script>
+<a href="/">Back to This Mac</a>
+<h1>No AI sites</h1>
+<p>Visits to these sites turn on No AI for the tab. The rule also applies to
+incognito visits. You can turn No AI off for an individual tab.</p>
+<form id="add-site">
+  <label for="site">Website or IP address</label>
+  <div>
+    <input id="site" name="site" maxlength="1024" placeholder="example.com"
+           autocapitalize="none" spellcheck="false" required>
+    <button type="submit">Add site</button>
+  </div>
+</form>
+<p id="error" role="alert"></p>
+<p id="empty" hidden>No sites added.</p>
+<ul id="sites" aria-label="Sites with No AI"></ul>
+</html>

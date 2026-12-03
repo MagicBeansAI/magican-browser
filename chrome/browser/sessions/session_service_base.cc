@@ -21,6 +21,7 @@
 #include "build/build_config.h"
 #include "chrome/browser/apps/app_service/web_contents_app_id_utils.h"
 #include "chrome/browser/browser_process.h"
+#include "chrome/browser/magican/common/no_ai_tab.h"
 #include "chrome/browser/profiles/profile.h"
 #include "chrome/browser/sessions/session_service_base_observer.h"
 #include "chrome/browser/sessions/session_service_log.h"
@@ -176,6 +177,8 @@ SessionServiceBase::SessionServiceBase(Profile* profile,
 
   // We should never be created when incognito.
   DCHECK(!profile->IsOffTheRecord());
+  no_ai_tab_subscription_ = magican::ObserveNoAiTabChanges(base::BindRepeating(
+      &SessionServiceBase::OnNoAiTabChanged, weak_factory_.GetWeakPtr()));
   if (profile->AllowsBrowserWindows()) {
     browser_collection_observer_.Observe(
         ProfileBrowserCollection::GetForProfile(profile));
@@ -304,6 +307,23 @@ void SessionServiceBase::TabInserted(WebContents* contents) {
   contents->SetUserData(&kSessionServiceBaseUserDataKey,
                         std::make_unique<SessionServiceBaseUserData>(
                             GetDesiredBrowserTypeForWebContents()));
+  OnNoAiTabChanged(contents->GetWeakPtr());
+}
+
+void SessionServiceBase::OnNoAiTabChanged(
+    base::WeakPtr<content::WebContents> contents) {
+  if (!contents || contents->GetBrowserContext() != profile()) {
+    return;
+  }
+  auto* tab = sessions::SessionTabHelper::FromWebContents(contents.get());
+  if (!tab || !ShouldTrackChangesToWindow(tab->window_id())) {
+    return;
+  }
+  const auto value = magican::NoAiTabSessionValue(contents.get());
+  if (!value.empty()) {
+    ScheduleCommand(sessions::CreateAddTabExtraDataCommand(
+        tab->session_id(), magican::kNoAiTabSessionKey, std::string(value)));
+  }
 }
 
 void SessionServiceBase::TabClosing(WebContents* contents) {
@@ -618,6 +638,11 @@ void SessionServiceBase::BuildCommandsForTab(
   const SessionID session_id(session_tab_helper->session_id());
   command_storage_manager()->AppendRebuildCommand(
       sessions::CreateSetTabWindowCommand(window_id, session_id));
+  if (const auto value = magican::NoAiTabSessionValue(tab); !value.empty()) {
+    command_storage_manager()->AppendRebuildCommand(
+        sessions::CreateAddTabExtraDataCommand(
+            session_id, magican::kNoAiTabSessionKey, std::string(value)));
+  }
 
   const int current_index = tab->GetController().GetCurrentEntryIndex();
   const int min_index =

@@ -87,6 +87,14 @@ void BindTicketStore::Revoke(std::string_view ticket) {
   }
 }
 
+void BindTicketStore::RevokeTab(int tab_id, const void* profile_key) {
+  DCHECK_CALLED_ON_VALID_SEQUENCE(sequence_checker_);
+  std::erase_if(entries_, [tab_id, profile_key](const Entry& entry) {
+    return entry.tab_id == tab_id &&
+           entry.profile_key == reinterpret_cast<uintptr_t>(profile_key);
+  });
+}
+
 void BindTicketStore::Purge(base::TimeTicks now) {
   std::erase_if(entries_, [now](const Entry& entry) {
     return now - entry.minted > kLifetime;

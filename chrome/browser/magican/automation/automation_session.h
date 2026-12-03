@@ -20,7 +20,9 @@
 #include "base/callback_list.h"
 #include "base/functional/callback.h"
 #include "base/memory/raw_ptr.h"
+#include "base/memory/ref_counted.h"
 #include "base/memory/weak_ptr.h"
+#include "base/synchronization/atomic_flag.h"
 #include "base/time/time.h"
 #include "base/timer/timer.h"
 #include "base/types/expected.h"
@@ -39,6 +41,7 @@ namespace magican::automation {
 
 class AutomationSession;
 enum class BrowserLevelAction;
+using TabOutputCancellation = base::RefCountedData<base::AtomicFlag>;
 
 // One restricted DevTools client on one tab. Destroying it detaches.
 class TabChannel {
@@ -125,6 +128,10 @@ class AutomationHost {
   // gone. The default fails closed. A viewer does not follow a contents
   // swap that keeps the handle and replaces this id.
   virtual std::optional<std::string> TargetIdFor(TabKey tab) const;
+  virtual bool IsTabPrivate(TabKey tab) const;
+  virtual scoped_refptr<TabOutputCancellation> GetTabOutputCancellation(
+      TabKey tab);
+  virtual scoped_refptr<TabOutputCancellation> GetSnapshotOutputCancellation();
   // Opens `url` in a new tab on `lane`'s task surface (contract v1 §4.1):
   // a background tab in the lane's group, made on first use. The URL has
   // already passed url_policy.
@@ -320,6 +327,10 @@ class AutomationSession : public TabChannelClient, public LaneTraceSink {
   // Sends one message (JSON, no framing) to the client. False when the
   // transport did not take it (its outbound queue is over its cap).
   using SendCallback = base::RepeatingCallback<bool(std::string)>;
+  using SendCancellableCallback =
+      base::RepeatingCallback<bool(std::string,
+                                   scoped_refptr<TabOutputCancellation>)>;
+  void SetCancellableSender(SendCancellableCallback send);
 
   // `peer` is what the socket verified about the connected process; the
   // hello's client must match it. `close` asks the owner to close the
@@ -359,12 +370,18 @@ class AutomationSession : public TabChannelClient, public LaneTraceSink {
   // oversize event or a full outbound queue return false, so the caller
   // keeps what it sent or reports the action as not delivered (contract v1
   // §9.3; swap-codex-P1signals-r2 #5, swap-X3-C2-followups-r2).
-  bool SendControlEvent(std::string_view method, const base::DictValue& params);
+  bool SendControlEvent(
+      std::string_view method,
+      const base::DictValue& params,
+      scoped_refptr<TabOutputCancellation> cancellation = nullptr);
 
   // Contract v1.3: a tab-less target became a tab. The same WebContents
   // and DevTools target, so attachments stay; only the browser-side key
   // changes. Prepared native actions on the old key are dropped.
   void OnTabRekeyed(TabKey from, TabKey to);
+  void OnTabPrivacyEnabled(TabKey tab,
+                           const std::string& target_id,
+                           bool lane_owned_tab);
 
   // TabChannelClient:
   void OnTabMessage(TabChannel* channel, std::string_view message) override;
@@ -540,6 +557,10 @@ class AutomationSession : public TabChannelClient, public LaneTraceSink {
   // Contract v1.1 §14 (P1-signals): Magician only.
   void HandleSetWhatsAppRing(int id, const base::DictValue& params);
   void HandleSetSyncEndpoint(int id, const base::DictValue& params);
+  void ReplyPrivacySensitiveControl(
+      int id,
+      scoped_refptr<TabOutputCancellation> cancellation,
+      base::expected<base::DictValue, std::string> result);
   void ReplyControl(int id, base::expected<base::DictValue, std::string> result);
   // False once the lane's grant no longer covers this connection: the lane
   // was revoked, or granted after this connection said hello without its
@@ -630,6 +651,8 @@ class AutomationSession : public TabChannelClient, public LaneTraceSink {
   const raw_ptr<AutomationHost> host_;
   const PeerIdentity peer_;
   SendCallback send_;
+  SendCancellableCallback send_cancellable_;
+  scoped_refptr<TabOutputCancellation> output_cancellation_;
   base::OnceClosure close_;
   bool closing_ = false;
   // In the host's control-session list (OnControlSessionOpened): from a

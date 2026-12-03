@@ -336,6 +336,11 @@ class BrowserAutomationHost : public AutomationHost,
   BrowserWindowInterface* CreateOwnWindow(Profile* profile);
   // An attachment to `tab` went away.
   void OnDetached(TabKey tab);
+  void OnNoAiTabChanged(base::WeakPtr<content::WebContents> contents);
+  bool IsTabPrivate(TabKey tab) const override;
+  scoped_refptr<TabOutputCancellation> GetTabOutputCancellation(
+      TabKey tab) override;
+  scoped_refptr<TabOutputCancellation> GetSnapshotOutputCancellation() override;
   // The background-rendering check (rendering_probe.h) of an `in_window`
   // lane, on one of its attached tabs; a lane that fails moves to a window of
   // its own (automation_surface.js:212-248).
@@ -496,6 +501,7 @@ class BrowserAutomationHost : public AutomationHost,
   };
   std::map<TabKey, NoticeTarget> notice_targets_;
   base::OneShotTimer close_notice_timer_;
+  base::CallbackListSubscription no_ai_tab_subscription_;
   base::WeakPtrFactory<BrowserAutomationHost> weak_factory_{this};
 };
 

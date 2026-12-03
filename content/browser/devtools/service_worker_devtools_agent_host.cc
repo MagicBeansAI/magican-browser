@@ -20,6 +20,8 @@
 #include "content/browser/devtools/protocol/storage_handler.h"
 #include "content/browser/devtools/protocol/target_handler.h"
 #include "content/browser/devtools/service_worker_devtools_manager.h"
+#include "content/browser/service_worker/service_worker_client.h"
+#include "content/browser/service_worker/service_worker_context_core.h"
 #include "content/browser/service_worker/service_worker_context_wrapper.h"
 #include "content/browser/service_worker/service_worker_version.h"
 #include "content/browser/storage_partition_impl.h"
@@ -27,6 +29,7 @@
 #include "content/common/features.h"
 #include "content/public/browser/browser_task_traits.h"
 #include "content/public/browser/browser_thread.h"
+#include "content/public/browser/web_contents.h"
 #include "content/public/common/child_process_id_util.h"
 #include "ipc/constants.mojom.h"
 #include "mojo/public/cpp/bindings/pending_remote.h"
@@ -206,6 +209,26 @@ BrowserContext* ServiceWorkerDevToolsAgentHost::GetBrowserContext() {
 
 std::string ServiceWorkerDevToolsAgentHost::GetType() {
   return kTypeServiceWorker;
+}
+
+std::vector<WebContents*>
+ServiceWorkerDevToolsAgentHost::GetWorkerClientTabs() {
+  std::vector<WebContents*> tabs;
+  auto* version = context_wrapper_->GetLiveVersion(version_id_);
+  if (!version || !version->context()) {
+    return tabs;
+  }
+  // The Clients API sees uncontrolled windows too. Include a window whose
+  // navigation has started because its request can reach this worker.
+  auto& owner = version->context()->service_worker_client_owner();
+  for (auto it = owner.GetWindowServiceWorkerClients(
+           version->key(), /*include_reserved_clients=*/true);
+       !it.IsAtEnd(); ++it) {
+    if (auto* contents = it->GetWindowWebContents()) {
+      tabs.push_back(contents->GetOutermostWebContents());
+    }
+  }
+  return tabs;
 }
 
 std::string ServiceWorkerDevToolsAgentHost::GetTitle() {

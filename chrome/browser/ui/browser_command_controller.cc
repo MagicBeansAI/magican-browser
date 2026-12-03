@@ -41,6 +41,7 @@
 #include "chrome/browser/glic/public/glic_keyed_service_factory.h"
 #include "chrome/browser/glic/public/service/glic_instance_coordinator.h"
 #include "chrome/browser/lifetime/application_lifetime.h"
+#include "chrome/browser/magican/common/no_ai_tab.h"
 #include "chrome/browser/prefs/incognito_mode_prefs.h"
 #include "chrome/browser/profiles/profile.h"
 #include "chrome/browser/profiles/profile_manager.h"
@@ -867,6 +868,12 @@ void BrowserCommandController::HandleCommandWithDisposition(
       break;
     case IDC_DUPLICATE_TAB:
       DuplicateTab(browser_);
+      break;
+    case IDC_MAGICAN_TOGGLE_NO_AI:
+      if (auto* contents =
+              browser_->tab_strip_model()->GetActiveWebContents()) {
+        magican::SetNoAiTab(contents, !magican::NoAiTab(contents));
+      }
       break;
     case IDC_RESTORE_TAB:
       RestoreTab(browser_);
@@ -1913,6 +1920,7 @@ void BrowserCommandController::InitCommandState() {
 
   command_updater_->UpdateCommandEnabled(IDC_OPEN_FILE, CanOpenFile(browser_));
 
+  command_updater_->UpdateCommandEnabled(IDC_MAGICAN_TOGGLE_NO_AI, true);
   command_updater_->UpdateCommandEnabled(IDC_DEV_TOOLS, true);
   command_updater_->UpdateCommandEnabled(IDC_DEV_TOOLS_CONSOLE, true);
   command_updater_->UpdateCommandEnabled(IDC_DEV_TOOLS_DEVICES, true);

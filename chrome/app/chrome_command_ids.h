@@ -564,6 +564,8 @@
 #define IDC_CONTENT_CONTEXT_ASK_GOOGLE_ABOUT_THIS_PAGE 54034
 #define IDC_ASK_GOOGLE_ABOUT_THIS_PAGE 54035
 
+#define IDC_MAGICAN_TOGGLE_NO_AI 54036
+
 
 // NOTE: The last valid command value is 57343 (0xDFFF)
 // See http://msdn.microsoft.com/en-us/library/t2zechd4(VS.71).aspx

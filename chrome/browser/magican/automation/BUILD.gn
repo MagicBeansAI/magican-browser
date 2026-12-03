@@ -12,6 +12,20 @@ source_set("tab_key") {
   sources = [ "tab_key.h" ]
 }
 
+source_set("url_policy") {
+  sources = [
+    "url_policy.cc",
+    "url_policy.h",
+  ]
+  deps = [
+    "//base",
+    "//chrome/common:magican_ui_origin",
+    "//content/public/common",
+    "//net",
+    "//url",
+  ]
+}
+
 source_set("core") {
   sources = [
     "automation_session.cc",
@@ -41,8 +55,6 @@ source_set("core") {
     "surface_title.h",
     "tabless_policy.cc",
     "tabless_policy.h",
-    "url_policy.cc",
-    "url_policy.h",
     "user_input.cc",
     "user_input.h",
     "world_guard.cc",
@@ -50,6 +62,7 @@ source_set("core") {
   ]
   public_deps = [
     ":tab_key",
+    ":url_policy",
     "//base",
     "//chrome/browser/magican/common:contextual_assist_target",
     "//chrome/browser/magican/common:linux_peer",
@@ -195,6 +208,7 @@ source_set("automation") {
     "//chrome/browser:browser_process",
     "//chrome/browser/bookmarks",
     "//chrome/browser/headless",
+    "//chrome/browser/magican/common:no_ai_tab",
     "//chrome/browser/infobars",
     "//chrome/browser/lifetime",
     "//chrome/browser/lifetime:termination_notification",
@@ -252,6 +266,8 @@ source_set("browser_tests") {
     "tabless_lanes_browsertest.cc",
   ]
   deps = [
+    "//chrome/browser/magican/common:no_ai_tab",
+    "//components/sessions",
     ":automation",
     "//base",
     "//base/test:test_support",

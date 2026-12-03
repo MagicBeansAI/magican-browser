@@ -4,6 +4,7 @@
 
 #include "chrome/browser/devtools/chrome_devtools_manager_delegate.h"
 
+#include <algorithm>
 #include <memory>
 #include <utility>
 
@@ -28,6 +29,7 @@
 #include "chrome/browser/infobars/browser_infobar_manager.h"
 #include "chrome/browser/infobars/infobar_features.h"
 #include "chrome/browser/lifetime/application_lifetime.h"
+#include "chrome/browser/magican/common/no_ai_tab.h"
 #include "chrome/browser/magican/wheel/foreign_devtools_state.h"
 #include "chrome/browser/magican/wheel/wheel_state.h"
 #include "chrome/browser/policy/developer_tools_policy_handler.h"
@@ -181,6 +183,20 @@ bool GetExtensionInfo(content::WebContents* wc,
   return true;
 }
 
+content::WebContents* PrivacyTabForTarget(DevToolsAgentHost& target) {
+  auto* contents = target.GetTabForClientAccess();
+  // The frontend can relay commands to the tab it inspects. Apply the tab's
+  // policy even when an external client targets the already-open frontend.
+  while (auto* window = DevToolsWindow::AsDevToolsWindow(contents)) {
+    auto* inspected = window->GetInspectedWebContents();
+    if (!inspected || inspected == contents) {
+      break;
+    }
+    contents = inspected->GetOutermostWebContents();
+  }
+  return contents;
+}
+
 ChromeDevToolsManagerDelegate* g_instance;
 
 }  // namespace
@@ -193,6 +209,9 @@ ChromeDevToolsManagerDelegate* ChromeDevToolsManagerDelegate::GetInstance() {
 ChromeDevToolsManagerDelegate::ChromeDevToolsManagerDelegate() {
   CHECK(!g_instance, base::NotFatalUntil::M161);
   g_instance = this;
+  no_ai_tab_subscription_ = magican::ObserveNoAiTabChanges(
+      base::BindRepeating(&ChromeDevToolsManagerDelegate::OnNoAiTabChanged,
+                          base::Unretained(this)));
 
 #if !BUILDFLAG(IS_CHROMEOS)
   // Only create and hold keep alive for automation test for non ChromeOS.
@@ -431,6 +450,71 @@ bool ChromeDevToolsManagerDelegate::AllowInspectingTarget(
   return IsInspectionAllowed(profile, agent_host);
 }
 
+bool ChromeDevToolsManagerDelegate::AllowClientAccessToTarget(
+    DevToolsAgentHost* agent_host,
+    content::DevToolsAgentHostClient::AttachmentSource source) {
+  using Source = content::DevToolsAgentHostClient::AttachmentSource;
+  if (source == Source::kExtensionDebugger ||
+      source == Source::kDevToolsWindow) {
+    return true;
+  }
+  if (magican::NoAiTab(PrivacyTabForTarget(*agent_host))) {
+    return false;
+  }
+  return std::ranges::none_of(agent_host->GetWorkerClientTabsForClientAccess(),
+                              magican::NoAiTab);
+}
+
+void ChromeDevToolsManagerDelegate::OnNoAiTabChanged(
+    base::WeakPtr<content::WebContents> contents) {
+  if (contents && magican::NoAiTab(contents.get())) {
+    DetachClientsDeniedAccess(contents.get());
+  }
+  if (contents) {
+    DevToolsAgentHost::NotifyClientAccessChanged(contents.get());
+  }
+  if (contents) {
+    if (auto* window = DevToolsWindow::GetInstanceForInspectedWebContents(
+            contents.get())) {
+      if (auto* frontend = window->GetDevToolsWebContents().get()) {
+        DevToolsAgentHost::NotifyClientAccessChanged(frontend);
+      }
+    }
+  }
+}
+
+void ChromeDevToolsManagerDelegate::DetachClientsDeniedAccess(
+    content::WebContents* tab) {
+  auto live_tab = tab->GetWeakPtr();
+  // Closing a channel can also tear down its DevTools child sessions.
+  // Find the next channel again after each detach.
+  while (live_tab) {
+    auto it = std::ranges::find_if(sessions_, [&](const auto& entry) {
+      auto* channel = entry.first;
+      auto* host = channel->GetAgentHost();
+      if (AllowClientAccessToTarget(
+              host, channel->GetClient()->GetAttachmentSource())) {
+        return false;
+      }
+      if (PrivacyTabForTarget(*host) == live_tab.get()) {
+        return true;
+      }
+      const auto worker_tabs = host->GetWorkerClientTabsForClientAccess();
+      return std::ranges::find(worker_tabs, live_tab.get()) !=
+             worker_tabs.end();
+    });
+    if (it == sessions_.end()) {
+      break;
+    }
+    scoped_refptr<DevToolsAgentHost> host(it->first->GetAgentHost());
+    auto* client = it->first->GetClient();
+    if (!host->DetachClient(client)) {
+      break;
+    }
+    client->AgentHostClosed(host.get());
+  }
+}
+
 void ChromeDevToolsManagerDelegate::ClientAttached(
     content::DevToolsAgentHostClientChannel* channel) {
   CHECK(sessions_.find(channel) == sessions_.end(), base::NotFatalUntil::M161);
@@ -456,6 +540,9 @@ void ChromeDevToolsManagerDelegate::ClientDetached(
 
 void ChromeDevToolsManagerDelegate::AgentHostWebContentsChanged(
     DevToolsAgentHost* agent_host) {
+  if (auto* tab = PrivacyTabForTarget(*agent_host); magican::NoAiTab(tab)) {
+    DetachClientsDeniedAccess(tab);
+  }
   for (auto& [channel, attachment] : foreign_attachments_) {
     if (channel->GetAgentHost() == agent_host) {
       UpdateForeignAttachment(*agent_host, attachment);
