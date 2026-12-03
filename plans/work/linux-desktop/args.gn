@@ -28,6 +28,10 @@ use_dbus = true
 use_pulseaudio = true
 rtc_use_pipewire = true
 
+# For packages with the Linux setup checklist, point this at unified-ui's
+# build-desktop-setup/ output with the Linux rows and consent text.
+# magican_setup_assets_dir = "/absolute/path/to/build-desktop-setup"
+
 # Left at the defaults, to confirm on the first gn gen: cups, widevine.
 # The deb and rpm builders read the sysroot and shared-library deps
 # (chrome/installer/linux/debian/calculate_package_deps.py); the sandbox helper

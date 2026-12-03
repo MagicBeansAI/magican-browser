@@ -33,6 +33,17 @@ TEST(MagicanSettingsStore, ConfigPathFollowsTheManifest) {
   EXPECT_TRUE(ConfigPathForHome(Home(), "windows").empty());
 }
 
+TEST(MagicanSettingsStore, CurrentOsNameNamesThisBuild) {
+#if BUILDFLAG(IS_MAC)
+  EXPECT_EQ("macos", CurrentOsName());
+#elif BUILDFLAG(IS_LINUX)
+  EXPECT_EQ("linux", CurrentOsName());
+#else
+  EXPECT_TRUE(CurrentOsName().empty());
+  EXPECT_TRUE(ConfigPathForHome(Home(), CurrentOsName()).empty());
+#endif
+}
+
 TEST(MagicanSettingsStore, SocketPathIsTheSupportRunDir) {
   EXPECT_EQ(
       base::FilePath("/Users/someone/Library/Application "

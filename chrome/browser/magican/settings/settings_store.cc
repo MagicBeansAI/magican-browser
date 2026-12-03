@@ -47,6 +47,16 @@ base::FilePath SupportDir(const base::FilePath& home, std::string_view os) {
 
 }  // namespace
 
+std::string_view CurrentOsName() {
+#if BUILDFLAG(IS_MAC)
+  return "macos";
+#elif BUILDFLAG(IS_LINUX)
+  return "linux";
+#else
+  return {};
+#endif
+}
+
 base::FilePath ConfigPathForHome(const base::FilePath& home,
                                  std::string_view os) {
   const base::FilePath support = SupportDir(home, os);

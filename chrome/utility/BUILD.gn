@@ -107,6 +107,10 @@ static_library("utility") {
     ]
     if (!is_chromeos) {
       sources += [
+        "importer/chromium_file_snapshot.cc",
+        "importer/chromium_file_snapshot.h",
+        "importer/chromium_importer.cc",
+        "importer/chromium_importer.h",
         "importer/firefox_importer.cc",
         "importer/firefox_importer.h",
       ]
@@ -281,7 +285,11 @@ if (!is_android) {
 
     sources = [ "importer/bookmarks_file_importer_unittest.cc" ]
     if (!is_chromeos) {
-      sources += [ "importer/firefox_importer_unittest.cc" ]
+      sources += [
+        "importer/chromium_file_snapshot_unittest.cc",
+        "importer/chromium_importer_unittest.cc",
+        "importer/firefox_importer_unittest.cc",
+      ]
     }
     if (is_mac) {
       sources += [ "importer/safari_importer_unittest.mm" ]
@@ -297,6 +305,7 @@ if (!is_android) {
       "//chrome/common/importer",
       "//chrome/common/importer:test_support",
       "//components/favicon_base",
+      "//components/strings",
       "//components/user_data_importer/common",
       "//components/user_data_importer/content:test_support",
       "//components/user_data_importer/utility:safari_data_importer",

@@ -99,6 +99,14 @@ source_set("configs") {
     "//ui/webui:buildflags",
   ]
 
+  if (is_linux) {
+    # P7-linux L12: Edge's settings page. L14: the setup checklist.
+    deps += [
+      "//chrome/browser/magican/edge",
+      "//chrome/browser/magican/setup",
+    ]
+  }
+
   if (is_mac) {
     deps += [
       "//chrome/browser/magican/android_observation",
@@ -240,6 +248,7 @@ source_set("configs") {
 
   if (is_mac) {
     deps += [
+      "//chrome/browser/magican/import",
       "//chrome/browser/magican/setup",
       "//chrome/browser/ui/webui/unexportable_keys_internals",
     ]

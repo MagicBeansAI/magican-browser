@@ -347,7 +347,23 @@ class FakeHost : public AutomationHost {
   }
   void EndTablessLane(const std::string& lane) override {
     tabless_lanes.erase(lane);
+    isolated_lanes.erase(lane);
     ended_tabless_lanes.push_back(lane);
+  }
+  // Contract v1.3.1: isolated visible lanes.
+  bool IsolatedVisibleAvailable() const override {
+    return tabless_available && !headless;
+  }
+  bool IsHeadless() const override { return headless; }
+  TablessGrant GrantIsolatedLane(const std::string& lane) override {
+    if (tabless_no_capacity && !isolated_lanes.contains(lane)) {
+      return TablessGrant::kNoCapacity;
+    }
+    isolated_lanes.insert(lane);
+    return TablessGrant::kOk;
+  }
+  bool IsIsolatedLane(const std::string& lane) const override {
+    return isolated_lanes.contains(lane);
   }
   base::expected<TabTarget, TablessCreateError> CreateTablessTarget(
       const std::string& lane,
@@ -390,6 +406,8 @@ class FakeHost : public AutomationHost {
   bool tabless_no_capacity = false;
   bool tabless_target_cap_reached = false;
   std::set<std::string> tabless_lanes;
+  std::set<std::string> isolated_lanes;
+  bool headless = false;
   std::vector<std::string> ended_tabless_lanes;
   std::set<TabKey> lane_partition_tabs;
   std::vector<gfx::Size> tabless_sizes;
@@ -1679,6 +1697,207 @@ TEST_F(MagicanAutomationSessionTest, PromoteTargetIsVerifiedControlOnly) {
   EXPECT_EQ(-32602, ErrorCode(reply));
   // The refusal is the host's fixed text, never the params.
   EXPECT_EQ(std::string::npos, raw_received_.back().find("T-9"));
+}
+
+// Contract v1.3.1: the tab-less capability gains isolatedVisible, only on a
+// browser with windows.
+TEST_F(MagicanAutomationSessionTest, ControlHelloAdvertisesIsolatedVisible) {
+  host_.tabless_available = true;
+  CreateSession(PeerIdentity::Verified("com.magicbeans.magician"));
+  base::DictValue reply =
+      Call(R"({"id":0,"method":"Magican.hello","params":{"protocol":0,)"
+           R"("client":"magician","lane":null}})");
+  EXPECT_EQ(true, reply.FindBoolByDottedPath("result.tabless.isolatedVisible"))
+      << reply;
+
+  // Headless: tab-less lanes, but no window for an isolated one.
+  host_.headless = true;
+  CreateSession(PeerIdentity::Verified("com.magicbeans.magician"));
+  reply = Call(R"({"id":0,"method":"Magican.hello","params":{"protocol":0,)"
+               R"("client":"magician","lane":null}})");
+  ASSERT_TRUE(reply.FindDictByDottedPath("result.tabless")) << reply;
+  EXPECT_FALSE(reply.FindByDottedPath("result.tabless.isolatedVisible"))
+      << reply;
+
+  // The developer escape sees no tab-less object at all.
+  host_.headless = false;
+  CreateSession();
+  reply = Call(R"({"id":0,"method":"Magican.hello","params":{"protocol":0,)"
+               R"("client":"magician","lane":null}})");
+  EXPECT_FALSE(reply.FindByDottedPath("result.tabless.isolatedVisible"))
+      << reply;
+}
+
+// Every refusal comes before the mint, with its fixed text.
+TEST_F(MagicanAutomationSessionTest, IsolatedGrantRefusals) {
+  host_.tabless_available = true;
+  CreateSession(PeerIdentity::Verified("com.magicbeans.magician"));
+  Hello("magician", "null");
+  auto message = [](const base::DictValue& reply) {
+    const std::string* text = reply.FindStringByDottedPath("error.message");
+    return text ? *text : std::string();
+  };
+  base::DictValue reply = Call(R"({"id":1,"method":"Magican.grantLane",)"
+                               R"("params":{"lane":"i1","partition":7}})");
+  EXPECT_EQ(-32602, ErrorCode(reply));
+  EXPECT_EQ("partition must be a string", message(reply));
+  reply = Call(R"({"id":2,"method":"Magican.grantLane","params":)"
+               R"({"lane":"i1","surface":"own_window","partition":"x"}})");
+  EXPECT_EQ("unknown partition", message(reply));
+  reply = Call(R"({"id":3,"method":"Magican.grantLane",)"
+               R"("params":{"lane":"i1","partition":"isolated"}})");
+  EXPECT_EQ(-32602, ErrorCode(reply));
+  EXPECT_EQ("partition isolated needs surface own_window", message(reply));
+  reply = Call(R"({"id":4,"method":"Magican.grantLane","params":)"
+               R"({"lane":"i1","surface":"tabless","partition":"isolated"}})");
+  EXPECT_EQ("partition isolated needs surface own_window", message(reply));
+  host_.headless = true;
+  reply = Call(R"({"id":5,"method":"Magican.grantLane","params":{"lane":"i1",)"
+               R"("surface":"own_window","partition":"isolated"}})");
+  EXPECT_EQ(-32602, ErrorCode(reply));
+  EXPECT_EQ("no window on a headless browser", message(reply));
+  EXPECT_FALSE(host_.registry().IsGranted("i1"));
+  EXPECT_FALSE(host_.IsIsolatedLane("i1"));
+
+  // The developer escape (an unverified peer) never gets one.
+  host_.headless = false;
+  CreateSession();
+  Hello("magician", "null");
+  reply = Call(R"({"id":6,"method":"Magican.grantLane","params":{"lane":"i1",)"
+               R"("surface":"own_window","partition":"isolated"}})");
+  EXPECT_EQ(-32602, ErrorCode(reply));
+  EXPECT_EQ("isolated lanes are unavailable", message(reply));
+  EXPECT_FALSE(host_.registry().IsGranted("i1"));
+  EXPECT_FALSE(host_.IsIsolatedLane("i1"));
+}
+
+TEST_F(MagicanAutomationSessionTest, IsolatedGrantReservesThenMints) {
+  host_.tabless_available = true;
+  CreateSession(PeerIdentity::Verified("com.magicbeans.magician"));
+  Hello("magician", "null");
+  base::DictValue reply =
+      Call(R"({"id":1,"method":"Magican.grantLane","params":{"lane":"i1",)"
+           R"("surface":"own_window","partition":"isolated"}})");
+  ASSERT_TRUE(reply.FindStringByDottedPath("result.token")) << reply;
+  EXPECT_TRUE(host_.IsIsolatedLane("i1"));
+  EXPECT_FALSE(host_.IsTablessLane("i1"));
+  EXPECT_TRUE(host_.registry().IsGranted("i1"));
+  EXPECT_EQ(SurfaceKind::kOwnWindow, host_.presentations["i1"].surface);
+
+  // A repeat grant naming nothing, or the same pair, keeps the run.
+  ASSERT_TRUE(Call(R"({"id":2,"method":"Magican.grantLane","params":)"
+                   R"({"lane":"i1","label":"Look"}})")
+                  .FindDict("result"));
+  ASSERT_TRUE(Call(R"({"id":3,"method":"Magican.grantLane","params":)"
+                   R"({"lane":"i1","surface":"own_window",)"
+                   R"("partition":"isolated"}})")
+                  .FindDict("result"));
+  EXPECT_TRUE(host_.IsIsolatedLane("i1"));
+  // Another surface during the run is refused, the user's jar included.
+  EXPECT_EQ(-32602, ErrorCode(Call(R"({"id":4,"method":"Magican.grantLane",)"
+                                   R"("params":{"lane":"i1",)"
+                                   R"("surface":"own_window"}})")));
+  EXPECT_EQ(-32602, ErrorCode(Call(R"({"id":5,"method":"Magican.grantLane",)"
+                                   R"("params":{"lane":"i1",)"
+                                   R"("surface":"tabless"}})")));
+  EXPECT_TRUE(host_.IsIsolatedLane("i1"));
+  EXPECT_FALSE(host_.IsTablessLane("i1"));
+
+  // Only a verified Magician control connection renews the run.
+  CreateSession();
+  Hello("magician", "null");
+  EXPECT_EQ(-32602, ErrorCode(Call(R"({"id":6,"method":"Magican.grantLane",)"
+                                   R"("params":{"lane":"i1"}})")));
+  EXPECT_TRUE(host_.IsIsolatedLane("i1"));
+}
+
+// The same pool as tab-less lanes: none free is -32009.
+TEST_F(MagicanAutomationSessionTest, IsolatedGrantAtCapacityIs32009) {
+  host_.tabless_available = true;
+  host_.tabless_no_capacity = true;
+  CreateSession(PeerIdentity::Verified("com.magicbeans.magician"));
+  Hello("magician", "null");
+  base::DictValue reply =
+      Call(R"({"id":1,"method":"Magican.grantLane","params":{"lane":"i1",)"
+           R"("surface":"own_window","partition":"isolated"}})");
+  EXPECT_EQ(-32009, ErrorCode(reply));
+  EXPECT_FALSE(host_.registry().IsGranted("i1"));
+}
+
+// A visible lane whose tabs are in the user's jar cannot become isolated,
+// and a tab-less run cannot either.
+TEST_F(MagicanAutomationSessionTest, IsolatedGrantRefusedForALaneWithTabs) {
+  host_.tabless_available = true;
+  host_.registry().GrantLane("i1");
+  host_.registry().Own("i1", 7);
+  host_.tabless_lanes.insert("t1");
+  host_.registry().GrantLane("t1");
+  CreateSession(PeerIdentity::Verified("com.magicbeans.magician"));
+  Hello("magician", "null");
+  EXPECT_EQ(-32602,
+            ErrorCode(Call(R"({"id":1,"method":"Magican.grantLane","params":)"
+                           R"({"lane":"i1","surface":"own_window",)"
+                           R"("partition":"isolated"}})")));
+  EXPECT_FALSE(host_.IsIsolatedLane("i1"));
+  EXPECT_EQ(-32602,
+            ErrorCode(Call(R"({"id":2,"method":"Magican.grantLane","params":)"
+                           R"({"lane":"t1","surface":"own_window",)"
+                           R"("partition":"isolated"}})")));
+  EXPECT_FALSE(host_.IsIsolatedLane("t1"));
+  EXPECT_TRUE(host_.IsTablessLane("t1"));
+}
+
+// Without `partition`, own_window is today's visible lane in the user's jar.
+TEST_F(MagicanAutomationSessionTest, OwnWindowWithoutPartitionIsUnchanged) {
+  host_.tabless_available = true;
+  CreateSession(PeerIdentity::Verified("com.magicbeans.magician"));
+  Hello("magician", "null");
+  ASSERT_TRUE(Call(R"({"id":1,"method":"Magican.grantLane","params":)"
+                   R"({"lane":"v1","surface":"own_window"}})")
+                  .FindDict("result"));
+  EXPECT_FALSE(host_.IsIsolatedLane("v1"));
+  EXPECT_FALSE(host_.IsTablessLane("v1"));
+  EXPECT_EQ(SurfaceKind::kOwnWindow, host_.presentations["v1"].surface);
+}
+
+// A new run after the isolated one ended starts in the user's jar.
+TEST_F(MagicanAutomationSessionTest, VisibleGrantAfterAnIsolatedRunEndsIt) {
+  host_.tabless_available = true;
+  CreateSession(PeerIdentity::Verified("com.magicbeans.magician"));
+  Hello("magician", "null");
+  ASSERT_TRUE(Call(R"({"id":1,"method":"Magican.grantLane","params":)"
+                   R"({"lane":"i1","surface":"own_window",)"
+                   R"("partition":"isolated"}})")
+                  .FindDict("result"));
+  ASSERT_TRUE(Call(R"({"id":2,"method":"Magican.closeLane",)"
+                   R"("params":{"lane":"i1"}})")
+                  .FindDict("result"));
+  ASSERT_TRUE(Call(R"({"id":3,"method":"Magican.grantLane","params":)"
+                   R"({"lane":"i1","surface":"own_window"}})")
+                  .FindDict("result"));
+  EXPECT_EQ(std::vector<std::string>({"i1"}), host_.ended_tabless_lanes);
+  EXPECT_FALSE(host_.IsIsolatedLane("i1"));
+}
+
+// Its targets are tabs in its window (the host's CreateTab), never
+// offscreen ones, and the user's tab never joins it.
+TEST_F(MagicanAutomationSessionTest, IsolatedLaneOpensTabsAndBindsNone) {
+  host_.isolated_lanes.insert("i1");
+  Hello("agent-browser", R"("i1")");
+  base::DictValue reply =
+      Call(R"({"id":1,"method":"Target.createTarget","params":)"
+           R"({"url":"https://example.com/"}})");
+  ASSERT_TRUE(reply.FindDict("result")) << reply;
+  EXPECT_EQ(std::vector<std::string>({"i1"}), host_.created_lanes);
+  EXPECT_TRUE(host_.tabless_sizes.empty());
+
+  CreateSession(PeerIdentity::Verified("com.magicbeans.magician"));
+  Hello("magician", "null");
+  reply = Call(R"({"id":2,"method":"Magican.bindTab",)"
+               R"("params":{"lane":"i1","tabId":3}})");
+  EXPECT_EQ(-32602, ErrorCode(reply));
+  EXPECT_EQ("an isolated lane cannot bind a tab",
+            *reply.FindStringByDottedPath("error.message"));
 }
 
 TEST_F(MagicanAutomationSessionTest, ListTablessTargetsIsVerifiedControlOnly) {

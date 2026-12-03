@@ -68,11 +68,13 @@ with `--magican-desktop-helper --magican-desktop-helper-window=<label>`.
 | `magician-notch-orb` | `/orb` | Nonactivating status panel at the right bezel |
 | `notch-attention` | `/attention?native_attention=1&notch_attention=1` | Nonactivating status panel next to the orb |
 
-The helper loads each selected page from `magican://desktop-helpers`. Bundle
-the existing unified UI with `VITE_MAGICAN_HELPER_BUILD=true npm run build`
-and the existing desktop Vite application with `pnpm build` in `desktop`.
-Stage the full outputs in a fresh directory, with unified UI
-`build-desktop-helper/` under `ui/` and desktop `dist/` under `orb/`.
+The helper loads each selected page from `magican://desktop-helpers`. In
+Magician's `ui/unified-ui`, bundle the helper UI with
+`VITE_MAGICAN_HELPER_BUILD=true npm run build` and the notch orb with
+`npm run build:helper-orb`. The orb sources moved there from the Tauri
+Desktop app; its `desktop/dist` is no longer an input. Stage the full
+outputs in a fresh directory, with `build-desktop-helper/` under `ui/` and
+`build-helper-orb/` under `orb/`.
 Set GN's `magican_helper_assets_dir` to the staged directory's absolute path.
 The directory is copied into the helper's signed resources. Leave the GN
 argument empty for a transport-only build. Replace the staging directory by
@@ -174,7 +176,10 @@ the staged attachment metadata to the HUD.
 
 Stage the same-architecture `libmagican_helper_voice.a` from Magician's
 `magican-helper-voice` package, the existing `libvosk.dylib` and
-`vosk-model/`, and the unchanged `magician-macos-speech-helper.bin`. Set
+`vosk-model/`, and the unchanged `magician-macos-speech-helper.bin`. The
+package is the standalone crate `native/helper-voice` (it moved there from
+`desktop/src-tauri/crates`); build it with
+`cargo build --manifest-path native/helper-voice/Cargo.toml --release`. Set
 `magican_helper_voice_dir` to that directory. The signer signs the two
 nested executables before the accessory app and signs the accessory app
 before the browser.

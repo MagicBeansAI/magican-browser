@@ -16,6 +16,7 @@ source_set("core") {
     "settings_store.h",
   ]
   public_deps = [ "//base" ]
+  deps = [ "//build:buildflag_header_h" ]
 }
 
 source_set("unit_tests") {
@@ -34,6 +35,11 @@ source_set("unit_tests") {
     sources += [ "settings_server_unittest.cc" ]
     deps += [ ":settings" ]
   }
+  if (is_mac) {
+    # T5: the bridge stays off in a headless browser.
+    sources += [ "settings_service_unittest.cc" ]
+    deps += [ "//ui/gfx:gfx_switches" ]
+  }
 }
 
 source_set("settings") {
@@ -51,5 +57,6 @@ source_set("settings") {
   deps = [
     "//base",
     "//chrome/browser/lifetime:termination_notification",
+    "//chrome/browser/magican/common:headless_gate",
   ]
 }

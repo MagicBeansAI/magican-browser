@@ -998,6 +998,21 @@ source_set("process_singleton_internal") {
   public_deps = [ ":process_singleton" ]
 }
 
+# Magican: which magican:// links are Desktop actions. A leaf so the shell's
+# OS-URL router can use it without a cycle through :core (P7-linux L12).
+source_set("magican_url") {
+  sources = [
+    "magican_url.cc",
+    "magican_url.h",
+  ]
+  deps = [
+    "//base",
+    "//chrome/common",
+    "//net",
+    "//url",
+  ]
+}
+
 source_set("core") {
   sources = [
     "about_flags.cc",
@@ -1026,8 +1041,6 @@ source_set("core") {
     "global_features.cc",
     "icon_manager.cc",
     "intranet_redirect_detector.cc",
-    "magican_url.cc",
-    "magican_url.h",
     "memory_details.cc",
     "net_benchmarking.cc",
     "platform_util_internal.cc",
@@ -1077,6 +1090,7 @@ source_set("core") {
     ":icon_loader",
     ":icon_manager",
     ":intranet_redirect_detector",
+    ":magican_url",
     ":main_extra_parts",
     ":memory_details",
     ":net_benchmarking",
@@ -1670,14 +1684,42 @@ source_set("core") {
       "//chrome/browser/magican/settings",
     ]
   }
-  if (is_mac) {
+  # Edge: macOS, and Linux (not ChromeOS) since P7-linux L12. On Linux it
+  # needs the host target, which P7-linux L9 un-gates.
+  if (is_mac || is_linux) {
     deps += [ "//chrome/browser/magican/edge" ]
   }
 
-  # Credential socket is macOS only. It is not the :3017 host gateway. The
-  # runtime lifecycle's container host relay starts beside it.
+  # Credential socket: macOS, and Linux (not ChromeOS) since P7-linux L5. It
+  # is not the :3017 host gateway, which Linux gains in P7-linux L9. Its
+  # Linux store is the Secret Service over D-Bus, and the gateway's Linux
+  # adapters read the session bus too, so a Linux build with use_dbus=false
+  # omits both (chrome_browser_main.cc checks BUILDFLAG(USE_DBUS)).
+  if (is_linux && use_dbus) {
+    deps += [
+      "//chrome/browser/magican/credential",
+      "//chrome/browser/magican/host",
+    ]
+  }
+  if (is_linux) {
+    deps += [
+      # P7-linux L12: the desktop's default URL handler and magican: URLs.
+      "//chrome/browser/magican/os:url_handler",
+      "//chrome/browser/magican/shell:os_url",
+
+      # P7-linux L13: the tray item, quick box and attention window.
+      "//chrome/browser/magican/shell",
+
+      # P7-linux L14: the setup checklist's adapter registration.
+      "//chrome/browser/magican/setup",
+    ]
+  }
+
+  # The runtime lifecycle's container host relay starts beside the macOS
+  # credential socket.
   if (is_mac) {
     deps += [
+      "//chrome/browser/importer",
       "//chrome/browser/magican/credential",
       "//chrome/browser/magican/desktop_retire",
       "//chrome/browser/magican/host",
@@ -1854,6 +1896,7 @@ source_set("core") {
       ":global_keyboard_shortcuts_mac",
       ":shutdown_watchdog_mac",
       "//chrome/app_shim",
+      "//chrome/browser/magican/import:constants",
       "//chrome/browser/magican/os:url_handler",
       "//chrome/browser/magican/setup",
       "//chrome/browser/apps/app_shim",

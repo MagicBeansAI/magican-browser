@@ -10,6 +10,42 @@
 
 assert(!is_android)
 
+# The Linux peer check, first written for browser.sock (P5-headless S2) and
+# shared by the credential socket and the desktop control channel (P7-linux
+# L2). The rules are platform-neutral and unit-tested everywhere; the
+# verifier, which reads /proc and the socket's peer, is Linux only (is_linux
+# is false on ChromeOS).
+source_set("linux_peer") {
+  sources = [
+    "linux_peer_rules.cc",
+    "linux_peer_rules.h",
+  ]
+  if (is_linux) {
+    sources += [
+      "linux_peer_verifier.cc",
+      "linux_peer_verifier.h",
+    ]
+  }
+  public_deps = [ "//base" ]
+}
+
+source_set("unit_tests") {
+  testonly = true
+  sources = [
+    "headless_gate_unittest.cc",
+    "linux_peer_rules_unittest.cc",
+  ]
+  deps = [
+    ":headless_gate",
+    ":linux_peer",
+    "//base",
+    "//base/test:test_support",
+    "//testing/gmock",
+    "//testing/gtest",
+    "//ui/gfx:gfx_switches",
+  ]
+}
+
 source_set("contextual_assist_target") {
   public = [ "contextual_assist_target.h" ]
 }
@@ -27,4 +63,16 @@ source_set("common") {
     "//chrome/common:magican_features",
     "//content/public/browser",
   ]
+}
+
+# T5: a --headless browser starts no desktop singleton (headless_gate.h).
+source_set("headless_gate") {
+  sources = [
+    "headless_gate.cc",
+    "headless_gate.h",
+  ]
+
+  public_deps = [ "//base" ]
+
+  deps = [ "//chrome/browser/headless" ]
 }

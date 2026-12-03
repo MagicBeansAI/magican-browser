@@ -8,7 +8,7 @@
 #include <string>
 
 #include "base/containers/span.h"
-#include "chrome/browser/magican/credential/credential_mac.h"
+#include "chrome/browser/magican/credential/credential_platform.h"
 #include "chrome/browser/magican/credential/credential_policy.h"
 #include "crypto/hash.h"
 #include "url/gurl.h"
@@ -24,8 +24,8 @@ std::optional<EngineSessionTag> ReadEngineSessionTag(const GURL& origin) {
   if (!IsKeychainAccount(account)) {
     return std::nullopt;
   }
-  auto item = CopyGenericPassword(kEngineSessionService, account,
-                                  /*allow_ui=*/false);
+  auto item = CopyStoredSecret(kEngineSessionService, account,
+                               /*allow_ui=*/false);
   if (!item || !*item) {
     return std::nullopt;
   }

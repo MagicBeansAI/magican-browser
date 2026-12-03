@@ -3,6 +3,7 @@
 // found in the LICENSE file.
 
 #include <memory>
+#include <optional>
 #include <set>
 #include <string>
 #include <vector>
@@ -20,6 +21,7 @@
 #include "chrome/browser/magican/automation/automation_session.h"
 #include "chrome/browser/magican/automation/browser_automation_host.h"
 #include "chrome/browser/magican/automation/client_identity.h"
+#include "chrome/browser/magican/automation/surface_title.h"
 #include "chrome/browser/magican/automation/tabless_lanes.h"
 #include "chrome/browser/magican/automation/tabless_policy.h"
 #include "chrome/browser/profiles/profile.h"
@@ -28,19 +30,26 @@
 #include "chrome/browser/ui/tabs/tab_strip_model.h"
 #include "chrome/common/magican_features.h"
 #include "chrome/test/base/in_process_browser_test.h"
+#include "components/infobars/content/content_infobar_manager.h"
+#include "components/infobars/core/infobar.h"
+#include "components/infobars/core/infobar_delegate.h"
 #include "components/sessions/content/content_live_tab.h"
 #include "components/sessions/content/session_tab_helper.h"
 #include "components/tabs/public/tab_interface.h"
+#include "content/public/browser/browser_context.h"
 #include "content/public/browser/devtools_agent_host.h"
+#include "content/public/browser/download_manager.h"
 #include "content/public/browser/navigation_controller.h"
 #include "content/public/browser/render_frame_host.h"
 #include "content/public/browser/storage_partition.h"
+#include "content/public/browser/storage_partition_config.h"
 #include "content/public/browser/web_contents.h"
 #include "content/public/test/browser_test.h"
 #include "content/public/common/referrer.h"
 #include "content/public/test/browser_test_utils.h"
 #include "net/test/embedded_test_server/embedded_test_server.h"
 #include "net/test/embedded_test_server/http_request.h"
+#include "ui/base/base_window.h"
 #include "ui/base/page_transition_types.h"
 #include "url/gurl.h"
 
@@ -195,6 +204,39 @@ class TablessLanesBrowserTest : public InProcessBrowserTest {
     host_->ReleaseLaneSurface(lane, closed.owned);
     host_->registry().EndRun(lane, keep_tabs);
   }
+  // Contract v1.3.1: an isolated visible lane, granted as the session
+  // grants it (slot, token, own_window presentation).
+  void GrantIsolated(const std::string& lane) {
+    ASSERT_EQ(AutomationHost::TablessGrant::kOk,
+              host_->GrantIsolatedLane(lane));
+    host_->registry().GrantLane(lane);
+    LanePresentation presentation;
+    presentation.surface = SurfaceKind::kOwnWindow;
+    host_->SetLanePresentation(lane, presentation);
+  }
+  // A tab of the isolated lane on `path`, owned as createTarget owns it.
+  std::optional<TabTarget> CreateIsolatedTab(const std::string& lane,
+                                             const std::string& path) {
+    std::optional<TabTarget> created = host_->CreateTab(
+        lane, embedded_test_server()->GetURL(path).spec(),
+        /*background=*/true);
+    if (!created) {
+      return std::nullopt;
+    }
+    EXPECT_TRUE(host_->registry().Own(lane, created->tab));
+    EXPECT_TRUE(content::WaitForLoadStop(ContentsFor(created->tab)));
+    return created;
+  }
+  BrowserWindowInterface* WindowOf(TabKey key) {
+    content::WebContents* contents = ContentsFor(key);
+    tabs::TabInterface* tab =
+        contents ? tabs::TabInterface::MaybeGetFromContents(contents) : nullptr;
+    return tab ? tab->GetBrowserWindowInterface() : nullptr;
+  }
+  // As a control closeLane does, with the observer the session's EndRun
+  // reaches.
+  void EndIsolatedRun(const std::string& lane) { CloseRun(lane, false); }
+
   // As the tab's WillDiscardContents callback does, for a replacement.
   void ReplaceLaneTabContents(TabKey tab, content::WebContents* replacement) {
     host_->OnLaneTabContentsReplacing(tab, replacement);
@@ -567,6 +609,323 @@ IN_PROC_BROWSER_TEST_F(TablessLanesBrowserTest, RegrantNeverInheritsTheJar) {
   EXPECT_TRUE(
       base::test::RunUntil([&] { return !ContentsFor(target.tab); }));
   EXPECT_EQ(second, SlotOf(kLane));
+}
+
+// Contract v1.3.1 (T5 H2): isolated visible lanes. Written for the first
+// build; not run yet.
+
+// Its tabs open in a window of the lane's own, on a slot partition: the
+// user's cookies are not there and the lane's never reach the user.
+IN_PROC_BROWSER_TEST_F(TablessLanesBrowserTest, IsolatedLaneOwnWindowOwnJar) {
+  const GURL url = embedded_test_server()->GetURL("/title1.html");
+  ASSERT_TRUE(content::SetCookie(GetProfile(), url, "user=1"));
+  GrantIsolated(kLane);
+  EXPECT_TRUE(host_->IsIsolatedLane(kLane));
+  EXPECT_FALSE(host_->IsTablessLane(kLane));
+  std::optional<TabTarget> first = CreateIsolatedTab(kLane, "/title1.html");
+  ASSERT_TRUE(first);
+  EXPECT_FALSE(tabless::IsTablessKey(first->tab));
+  BrowserWindowInterface* window = WindowOf(first->tab);
+  ASSERT_TRUE(window);
+  EXPECT_NE(browser(), window);
+  content::WebContents* contents = ContentsFor(first->tab);
+  const content::StoragePartitionConfig& config =
+      contents->GetPrimaryMainFrame()->GetStoragePartition()->GetConfig();
+  EXPECT_EQ(tabless::kPartitionDomain, config.partition_domain());
+  EXPECT_EQ("isolated0", config.partition_name());
+  EXPECT_TRUE(config.in_memory());
+  EXPECT_TRUE(host_->InLanePartition(first->tab));
+  // Session and tab restore never record it.
+  EXPECT_TRUE(IsMagicanLanePartitionContents(contents));
+  EXPECT_TRUE(sessions::IsExcludedFromSessionPersistence(contents));
+  EXPECT_EQ("", content::EvalJs(contents, "document.cookie"));
+  ASSERT_TRUE(content::ExecJs(contents, "document.cookie = 'lane=1'"));
+  EXPECT_EQ("user=1", content::GetCookies(GetProfile(), url));
+  // A second target joins the same window and jar.
+  std::optional<TabTarget> second = CreateIsolatedTab(kLane, "/title2.html");
+  ASSERT_TRUE(second);
+  EXPECT_EQ(window, WindowOf(second->tab));
+  EXPECT_EQ("lane=1",
+            content::EvalJs(ContentsFor(second->tab), "document.cookie"));
+  // Not offscreen: promotion does not apply, and Magician's offscreen list
+  // leaves the lane out.
+  EXPECT_FALSE(host_->PromoteTarget(kLane, first->target_id, false)
+                   .has_value());
+  EXPECT_TRUE(host_->ListTablessTargets().empty());
+}
+
+// Tab-less and isolated lanes share the pool of four slots.
+IN_PROC_BROWSER_TEST_F(TablessLanesBrowserTest, IsolatedLanesShareThePool) {
+  for (int i = 0; i < 3; ++i) {
+    EXPECT_EQ(AutomationHost::TablessGrant::kOk,
+              host_->GrantTablessLane("lane-" + base::NumberToString(i)));
+  }
+  EXPECT_EQ(AutomationHost::TablessGrant::kOk,
+            host_->GrantIsolatedLane("isolated"));
+  EXPECT_EQ(AutomationHost::TablessGrant::kNoCapacity,
+            host_->GrantIsolatedLane("isolated-2"));
+  EXPECT_EQ(AutomationHost::TablessGrant::kNoCapacity,
+            host_->GrantTablessLane("lane-4"));
+  // A lane never changes kind while it holds a slot.
+  EXPECT_EQ(AutomationHost::TablessGrant::kUnavailable,
+            host_->GrantIsolatedLane("lane-0"));
+  EXPECT_EQ(AutomationHost::TablessGrant::kUnavailable,
+            host_->GrantTablessLane("isolated"));
+}
+
+// closeLane closes the window, then the slot is wiped and returned: no
+// slot is retired, and the next lane's jar is empty.
+IN_PROC_BROWSER_TEST_F(TablessLanesBrowserTest, IsolatedCloseLaneWipesSlot) {
+  GrantIsolated(kLane);
+  std::optional<TabTarget> target = CreateIsolatedTab(kLane, "/title1.html");
+  ASSERT_TRUE(target);
+  ASSERT_TRUE(
+      content::ExecJs(ContentsFor(target->tab), "document.cookie = 'lane=1'"));
+  EndIsolatedRun(kLane);
+  EXPECT_TRUE(base::test::RunUntil([&] { return !ContentsFor(target->tab); }));
+  EXPECT_FALSE(host_->IsIsolatedLane(kLane));
+  ASSERT_TRUE(base::test::RunUntil(
+      [&] { return FreeSlots() == tabless::kMaxLanes; }));
+  GrantIsolated("next-lane");
+  std::optional<TabTarget> next =
+      CreateIsolatedTab("next-lane", "/title1.html");
+  ASSERT_TRUE(next);
+  EXPECT_EQ("", content::EvalJs(ContentsFor(next->tab), "document.cookie"));
+}
+
+// keepTabs cannot keep an isolated lane's tab: the slot must drain. C1
+// 05:50: the kept tab first shows the closing notice, then closes after the
+// fixed delay; the run has ended at once and the delay holds the slot.
+IN_PROC_BROWSER_TEST_F(TablessLanesBrowserTest, IsolatedKeepTabsStillCloses) {
+  GrantIsolated(kLane);
+  std::optional<TabTarget> target = CreateIsolatedTab(kLane, "/title1.html");
+  ASSERT_TRUE(target);
+  const base::TimeTicks closed_at = base::TimeTicks::Now();
+  CloseRun(kLane, /*keep_tabs=*/true);
+  EXPECT_FALSE(host_->registry().RunIsOpen(kLane));
+  content::WebContents* contents = ContentsFor(target->tab);
+  ASSERT_TRUE(contents);
+  ASSERT_TRUE(base::test::RunUntil([&] {
+    infobars::ContentInfoBarManager* manager =
+        infobars::ContentInfoBarManager::FromWebContents(contents);
+    return manager && !manager->infobars().empty();
+  }));
+  EXPECT_EQ(infobars::InfoBarDelegate::MAGICAN_LANE_CLOSING_INFOBAR_DELEGATE,
+            infobars::ContentInfoBarManager::FromWebContents(contents)
+                ->infobars()
+                .front()
+                ->delegate()
+                ->GetIdentifier());
+  EXPECT_EQ(tabless::kMaxLanes - 1, FreeSlots());
+  EXPECT_TRUE(base::test::RunUntil([&] { return !ContentsFor(target->tab); }));
+  EXPECT_GE(base::TimeTicks::Now() - closed_at, tabless::kCloseNoticeDelay);
+  EXPECT_TRUE(base::test::RunUntil(
+      [&] { return FreeSlots() == tabless::kMaxLanes; }));
+}
+
+// The user closes the window during the notice: nothing is closed twice and
+// the slot still returns.
+IN_PROC_BROWSER_TEST_F(TablessLanesBrowserTest, IsolatedNoticeWindowClosed) {
+  GrantIsolated(kLane);
+  std::optional<TabTarget> target = CreateIsolatedTab(kLane, "/title1.html");
+  ASSERT_TRUE(target);
+  BrowserWindowInterface* window = WindowOf(target->tab);
+  ASSERT_TRUE(window);
+  CloseRun(kLane, /*keep_tabs=*/true);
+  ASSERT_TRUE(base::test::RunUntil([&] {
+    infobars::ContentInfoBarManager* manager =
+        infobars::ContentInfoBarManager::FromWebContents(
+            ContentsFor(target->tab));
+    return manager && !manager->infobars().empty();
+  }));
+  window->GetWindow()->Close();
+  EXPECT_TRUE(base::test::RunUntil([&] { return !ContentsFor(target->tab); }));
+  EXPECT_TRUE(base::test::RunUntil(
+      [&] { return FreeSlots() == tabless::kMaxLanes; }));
+  // The notice's timer fires on a gone tab and does nothing.
+  base::RunLoop wait;
+  base::SingleThreadTaskRunner::GetCurrentDefault()->PostDelayedTask(
+      FROM_HERE, wait.QuitClosure(), tabless::kCloseNoticeDelay);
+  wait.Run();
+  EXPECT_EQ(tabless::kMaxLanes, FreeSlots());
+}
+
+// revokeLane closes the window and returns the slot at once; the lane stays
+// isolated, so a late createTarget is refused, never opened in the user's
+// jar.
+IN_PROC_BROWSER_TEST_F(TablessLanesBrowserTest, IsolatedRevokeClosesWindow) {
+  GrantIsolated(kLane);
+  std::optional<TabTarget> target = CreateIsolatedTab(kLane, "/title1.html");
+  ASSERT_TRUE(target);
+  host_->registry().RevokeLane(kLane);
+  EXPECT_TRUE(base::test::RunUntil([&] { return !ContentsFor(target->tab); }));
+  EXPECT_TRUE(base::test::RunUntil(
+      [&] { return FreeSlots() == tabless::kMaxLanes; }));
+  EXPECT_TRUE(host_->IsIsolatedLane(kLane));
+  EXPECT_FALSE(host_->CreateTab(
+      kLane, embedded_test_server()->GetURL("/title2.html").spec(), true));
+  // A new grant of the lane takes a fresh slot.
+  GrantIsolated(kLane);
+  EXPECT_TRUE(CreateIsolatedTab(kLane, "/title2.html"));
+}
+
+// The user closes the window: the lane's targets end as closed tabs, the
+// run keeps its slot and jar, and the next target opens a new window.
+IN_PROC_BROWSER_TEST_F(TablessLanesBrowserTest, IsolatedUserClosesWindow) {
+  GrantIsolated(kLane);
+  std::optional<TabTarget> target = CreateIsolatedTab(kLane, "/title1.html");
+  ASSERT_TRUE(target);
+  ASSERT_TRUE(
+      content::ExecJs(ContentsFor(target->tab), "document.cookie = 'lane=1'"));
+  const std::optional<int> slot = SlotOf(kLane);
+  ASSERT_TRUE(slot);
+  WindowOf(target->tab)->GetWindow()->Close();
+  ASSERT_TRUE(base::test::RunUntil(
+      [&] { return host_->registry().OwnedTabs(kLane).empty(); }));
+  EXPECT_EQ(slot, SlotOf(kLane));
+  EXPECT_EQ(tabless::kMaxLanes - 1, FreeSlots());
+  std::optional<TabTarget> again = CreateIsolatedTab(kLane, "/title2.html");
+  ASSERT_TRUE(again);
+  EXPECT_EQ("lane=1",
+            content::EvalJs(ContentsFor(again->tab), "document.cookie"));
+}
+
+// D3 for isolated lanes: a navigation download and a page-initiated one
+// are both refused, and nothing reaches the user's download list.
+IN_PROC_BROWSER_TEST_F(TablessLanesBrowserTest, IsolatedLaneRefusesDownloads) {
+  GrantIsolated(kLane);
+  std::optional<TabTarget> target = CreateIsolatedTab(kLane, "/title1.html");
+  ASSERT_TRUE(target);
+  content::WebContents* contents = ContentsFor(target->tab);
+  content::DownloadManager* downloads = GetProfile()->GetDownloadManager();
+  content::NavigationController::LoadURLParams load(
+      embedded_test_server()->GetURL(
+          "/set-header?Content-Disposition: attachment"));
+  contents->GetController().LoadURLWithParams(load);
+  // The refused download navigation never commits: the page stays.
+  EXPECT_TRUE(content::WaitForLoadStop(contents));
+  ASSERT_TRUE(content::ExecJs(
+      contents,
+      "const a = document.createElement('a');"
+      "a.href = URL.createObjectURL(new Blob(['x']));"
+      "a.download = 'x.txt'; document.body.appendChild(a); a.click();"));
+  base::RunLoop wait;
+  base::SingleThreadTaskRunner::GetCurrentDefault()->PostDelayedTask(
+      FROM_HERE, wait.QuitClosure(), base::Seconds(2));
+  wait.Run();
+  content::DownloadManager::DownloadVector items;
+  downloads->GetAllDownloads(&items);
+  EXPECT_TRUE(items.empty());
+}
+
+// X1 T5 r1 I-3: a discard during the notice swaps the tab's contents; the
+// delayed close is bound to the noticed contents, so the replacement stays,
+// and the old contents' end lets the slot drain.
+IN_PROC_BROWSER_TEST_F(TablessLanesBrowserTest, IsolatedNoticeSkipsDiscard) {
+  GrantIsolated(kLane);
+  std::optional<TabTarget> target = CreateIsolatedTab(kLane, "/title1.html");
+  ASSERT_TRUE(target);
+  content::WebContents* noticed = ContentsFor(target->tab);
+  CloseRun(kLane, /*keep_tabs=*/true);
+  ASSERT_TRUE(base::test::RunUntil([&] {
+    infobars::ContentInfoBarManager* manager =
+        infobars::ContentInfoBarManager::FromWebContents(noticed);
+    return manager && !manager->infobars().empty();
+  }));
+  // As a discard does: a default-partition contents takes the tab's place.
+  tabs::TabInterface* tab = tabs::TabInterface::MaybeGetFromContents(noticed);
+  ASSERT_TRUE(tab);
+  const tabs::TabHandle handle = tab->GetHandle();
+  TabStripModel* strip = tab->GetBrowserWindowInterface()->GetTabStripModel();
+  std::unique_ptr<content::WebContents> old = strip->DiscardWebContents(
+      noticed, content::WebContents::Create(
+                   content::WebContents::CreateParams(GetProfile())));
+  old.reset();
+  base::RunLoop wait;
+  base::SingleThreadTaskRunner::GetCurrentDefault()->PostDelayedTask(
+      FROM_HERE, wait.QuitClosure(),
+      tabless::kCloseNoticeDelay + base::Seconds(1));
+  wait.Run();
+  // The replacement is not the lane's: still open, and the slot is back.
+  ASSERT_TRUE(handle.Get());
+  EXPECT_FALSE(host_->InLanePartition(handle.raw_value()));
+  EXPECT_TRUE(base::test::RunUntil(
+      [&] { return FreeSlots() == tabless::kMaxLanes; }));
+}
+
+// X1 T5 r1 I-3: a kept page that cancels its close with beforeunload is
+// closed anyway after the notice, and the slot drains.
+IN_PROC_BROWSER_TEST_F(TablessLanesBrowserTest,
+                       IsolatedNoticeClosesPastBeforeUnload) {
+  GrantIsolated(kLane);
+  std::optional<TabTarget> target = CreateIsolatedTab(kLane, "/title1.html");
+  ASSERT_TRUE(target);
+  // ExecJs runs with a user gesture, so the page may ask to stay.
+  ASSERT_TRUE(content::ExecJs(ContentsFor(target->tab),
+                              "window.onbeforeunload = e => {"
+                              "  e.preventDefault(); e.returnValue = '';"
+                              "};"));
+  CloseRun(kLane, /*keep_tabs=*/true);
+  EXPECT_TRUE(base::test::RunUntil([&] { return !ContentsFor(target->tab); }));
+  EXPECT_TRUE(base::test::RunUntil(
+      [&] { return FreeSlots() == tabless::kMaxLanes; }));
+}
+
+// The lane's own tab (a revoke during the run) closes at once past its
+// beforeunload too: nothing pins the slot.
+IN_PROC_BROWSER_TEST_F(TablessLanesBrowserTest,
+                       IsolatedRevokeClosesPastBeforeUnload) {
+  GrantIsolated(kLane);
+  std::optional<TabTarget> target = CreateIsolatedTab(kLane, "/title1.html");
+  ASSERT_TRUE(target);
+  ASSERT_TRUE(content::ExecJs(ContentsFor(target->tab),
+                              "window.onbeforeunload = e => {"
+                              "  e.preventDefault(); e.returnValue = '';"
+                              "};"));
+  host_->registry().RevokeLane(kLane);
+  EXPECT_TRUE(base::test::RunUntil([&] { return !ContentsFor(target->tab); }));
+  EXPECT_TRUE(base::test::RunUntil(
+      [&] { return FreeSlots() == tabless::kMaxLanes; }));
+}
+
+// X1 T5 r2 I-3: an earlier run's queued notice never touches a later run at
+// the same reused slot, even when that slot is draining again by the time
+// the old notice comes due.
+IN_PROC_BROWSER_TEST_F(TablessLanesBrowserTest, IsolatedOldNoticeSparesReuse) {
+  GrantIsolated(kLane);
+  std::optional<TabTarget> first = CreateIsolatedTab(kLane, "/title1.html");
+  ASSERT_TRUE(first);
+  const std::optional<int> slot = SlotOf(kLane);
+  ASSERT_TRUE(slot);
+  BrowserWindowInterface* first_window = WindowOf(first->tab);
+  CloseRun(kLane, /*keep_tabs=*/true);
+  ASSERT_TRUE(base::test::RunUntil([&] {
+    infobars::ContentInfoBarManager* manager =
+        infobars::ContentInfoBarManager::FromWebContents(
+            ContentsFor(first->tab));
+    return manager && !manager->infobars().empty();
+  }));
+  // The user closes the window early: the slot wipes and is free again
+  // while the first notice is still queued.
+  first_window->GetWindow()->Close();
+  ASSERT_TRUE(base::test::RunUntil(
+      [&] { return FreeSlots() == tabless::kMaxLanes; }));
+  // A later run takes the same slot and ends with a kept tab of its own.
+  GrantIsolated("later-lane");
+  ASSERT_EQ(slot, SlotOf("later-lane"));
+  std::optional<TabTarget> later =
+      CreateIsolatedTab("later-lane", "/title2.html");
+  ASSERT_TRUE(later);
+  const base::TimeTicks later_closed_at = base::TimeTicks::Now();
+  CloseRun("later-lane", /*keep_tabs=*/true);
+  // The first notice comes due first; the later run's tab outlives it and
+  // closes only after its own full delay.
+  EXPECT_TRUE(
+      base::test::RunUntil([&] { return !ContentsFor(later->tab); }));
+  EXPECT_GE(base::TimeTicks::Now() - later_closed_at,
+            tabless::kCloseNoticeDelay);
+  EXPECT_TRUE(base::test::RunUntil(
+      [&] { return FreeSlots() == tabless::kMaxLanes; }));
 }
 
 }  // namespace magican::automation

@@ -317,6 +317,23 @@ bool AutomationHost::IsTablessLane(const std::string&) const {
 
 void AutomationHost::EndTablessLane(const std::string&) {}
 
+bool AutomationHost::IsolatedVisibleAvailable() const {
+  return false;
+}
+
+bool AutomationHost::IsHeadless() const {
+  return false;
+}
+
+AutomationHost::TablessGrant AutomationHost::GrantIsolatedLane(
+    const std::string&) {
+  return TablessGrant::kUnavailable;
+}
+
+bool AutomationHost::IsIsolatedLane(const std::string&) const {
+  return false;
+}
+
 base::expected<TabTarget, AutomationHost::TablessCreateError>
 AutomationHost::CreateTablessTarget(const std::string&,
                                     const std::string&,
@@ -645,6 +662,11 @@ void AutomationSession::HandleHello(int id, const base::DictValue& params) {
     tabless_info.Set("maxLanes", static_cast<int>(tabless::kMaxLanes));
     tabless_info.Set("maxTargetsPerLane",
                      static_cast<int>(tabless::kMaxTargetsPerLane));
+    // Contract v1.3.1: isolated visible lanes, absent on an old browser and
+    // on a headless one, which has no window.
+    if (host_->IsolatedVisibleAvailable()) {
+      tabless_info.Set("isolatedVisible", true);
+    }
     result.Set("tabless", std::move(tabless_info));
   }
   if (lane_ && client_ == kClientAgentBrowser) {
@@ -1862,17 +1884,56 @@ void AutomationSession::GrantLane(int id, const base::DictValue& params) {
               "label and surface must be strings, focus a boolean");
     return;
   }
+  // Contract v1.3.1: `partition:"isolated"` with `surface:"own_window"`
+  // makes the run's tabs open in a window of its own on a partition slot.
+  const base::Value* partition = FindOptional(params, "partition");
+  if (partition && !partition->is_string()) {
+    SendError(id, kErrorInvalidParams, "partition must be a string");
+    return;
+  }
+  const bool wants_isolated = partition != nullptr;
+  if (wants_isolated) {
+    tabless::IsolatedGrantRequest request;
+    if (surface) {
+      request.surface = surface->GetString();
+    }
+    request.partition = partition->GetString();
+    request.headless = host_->IsHeadless();
+    request.available = !edge_control_ && peer_.verified &&
+                        host_->IsolatedVisibleAvailable();
+    if (std::optional<std::string_view> refusal =
+            tabless::IsolatedGrantRefusal(request)) {
+      SendError(id, kErrorInvalidParams, std::string(*refusal));
+      return;
+    }
+  }
   // Contract v1.3: `surface:"tabless"` makes the run's targets offscreen.
   // The surface is fixed for the run, and the check runs before the token
   // is minted, so a refused grant changes nothing.
   const bool wants_tabless =
       surface && surface->GetString() == tabless::kSurfaceName;
   bool is_tabless = host_->IsTablessLane(*lane);
-  if (is_tabless && !wants_tabless && !host_->registry().RunIsOpen(*lane)) {
-    // A new run of a lane whose tab-less run ended or was revoked: that run
-    // is over, and this grant does not ask for another.
+  bool is_isolated = host_->IsIsolatedLane(*lane);
+  if (((is_tabless && !wants_tabless) || (is_isolated && !wants_isolated)) &&
+      !host_->registry().RunIsOpen(*lane)) {
+    // A new run of a lane whose tab-less or isolated run ended or was
+    // revoked: that run is over, and this grant does not ask for another.
     host_->EndTablessLane(*lane);
     is_tabless = false;
+    is_isolated = false;
+  }
+  // An isolated run keeps its window and jar: a grant that names another
+  // surface during it is refused; one that names none keeps the run, and
+  // only a verified Magician control connection may renew it (as a
+  // tab-less run).
+  if (is_isolated && !wants_isolated && surface) {
+    SendError(id, kErrorInvalidParams,
+              "surface cannot change during an isolated run");
+    return;
+  }
+  if (is_isolated && (edge_control_ || !peer_.verified)) {
+    SendError(id, kErrorInvalidParams, "isolated lanes are unavailable");
+    return;
   }
   if (wants_tabless || is_tabless) {
     if (edge_control_ || !peer_.verified || !host_->TablessAvailable()) {
@@ -1897,6 +1958,26 @@ void AutomationSession::GrantLane(int id, const base::DictValue& params) {
         return;
       case AutomationHost::TablessGrant::kUnavailable:
         SendError(id, kErrorInvalidParams, "tab-less lanes are unavailable");
+        return;
+    }
+  }
+  if (wants_isolated) {
+    // A visible lane that already holds tabs in the user's jar cannot move
+    // them into a partition.
+    if (!is_isolated && !host_->registry().OwnedTabs(*lane).empty()) {
+      SendError(id, kErrorInvalidParams,
+                "surface cannot change while the lane holds tabs");
+      return;
+    }
+    // Same accounting as a tab-less lane: one slot from the same pool.
+    switch (host_->GrantIsolatedLane(*lane)) {
+      case AutomationHost::TablessGrant::kOk:
+        break;
+      case AutomationHost::TablessGrant::kNoCapacity:
+        SendError(id, kErrorTablessCapacity, "tab-less capacity reached");
+        return;
+      case AutomationHost::TablessGrant::kUnavailable:
+        SendError(id, kErrorInvalidParams, "isolated lanes are unavailable");
         return;
     }
   }
@@ -2106,6 +2187,12 @@ void AutomationSession::BindTab(int id, const base::DictValue& params) {
   // never joins it.
   if (host_->IsTablessLane(*lane)) {
     SendError(id, kErrorInvalidParams, "a tab-less lane cannot bind a tab");
+    return;
+  }
+  // Contract v1.3.1: nor an isolated one. The user's tab lives in their own
+  // jar, which the lane never shares.
+  if (host_->IsIsolatedLane(*lane)) {
+    SendError(id, kErrorInvalidParams, "an isolated lane cannot bind a tab");
     return;
   }
   // The user's consent (C1, 1 Dec 03:50): a one-time ticket the side panel

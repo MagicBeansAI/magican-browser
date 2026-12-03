@@ -56,6 +56,22 @@ enum VisitSource {
   SOURCE_SAFARI_IMPORTED = 5,
   SOURCE_ACTOR = 6,  // Added by the GLIC actor.
   SOURCE_OS_MIGRATION_IMPORTED = 7,
+  // Imported from a Chromium-family browser (Chrome, Brave, Edge, ...).
+  // Magican.
+  SOURCE_BROWSER_IMPORTED = 8,
+};
+
+// Magican: what HistoryBackend did with imported rows
+// (HistoryService::AddImportedPages()).
+struct AddPagesResult {
+  // Visits written, and committed to disk before the result was sent.
+  size_t visits_added = 0;
+  // Rows older than the history retention window, never stored.
+  size_t expired = 0;
+  // Rows whose imported visit was already there (an earlier import).
+  size_t already_present = 0;
+  // Rows that could not be confirmed stored, including a failed commit.
+  size_t failed = 0;
 };
 
 // Corresponds to the "id" column of the "visited_links" SQL table.

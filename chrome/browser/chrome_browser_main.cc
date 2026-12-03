@@ -226,6 +226,7 @@
 
 #include "chrome/browser/infobars/browser_infobar_manager.h"
 #include "chrome/browser/infobars/infobar_features.h"
+#include "chrome/browser/importer/chromium_import_snapshot_dir.h"
 #include "chrome/browser/mac/chrome_browser_main_extra_parts_mac.h"
 #include "chrome/browser/shutdown_watchdog_mac.h"
 #include "chrome/browser/ui/browser_window/public/browser_window_interface.h"
@@ -245,6 +246,16 @@
 #include "chrome/browser/magican/automation/default_socket_policy.h"
 #endif
 
+// The D-Bus flag header and its check stay inside IS_LINUX: an undefined
+// BUILDFLAG is not a valid preprocessor expression on other platforms.
+#if BUILDFLAG(IS_LINUX)
+#include "build/config/linux/dbus/buildflags.h"
+#if BUILDFLAG(USE_DBUS)
+#include "chrome/browser/magican/credential/credential_service.h"
+#include "chrome/browser/magican/host/host_gateway_service.h"
+#endif  // BUILDFLAG(USE_DBUS)
+#endif  // BUILDFLAG(IS_LINUX)
+
 #if BUILDFLAG(IS_MAC)
 #include "base/functional/bind.h"
 #include "base/functional/callback.h"
@@ -253,6 +264,18 @@
 #include "chrome/browser/magican/desktop_retire/desktop_retire_service.h"
 #include "chrome/browser/magican/edge/edge_browser.h"
 #include "chrome/browser/magican/edge/edge_native_platform.h"
+#endif
+
+#if BUILDFLAG(IS_LINUX)
+#include "chrome/browser/magican/edge/edge_browser.h"
+#include "chrome/browser/magican/edge/edge_native_platform.h"
+#include "chrome/browser/magican/os/url_handler_linux.h"
+#include "chrome/browser/magican/setup/setup_linux_os.h"
+#include "chrome/browser/magican/shell/magican_os_url.h"
+#include "chrome/browser/platform_util.h"
+#endif
+
+#if BUILDFLAG(IS_MAC)
 #include "chrome/browser/magican/host/host_gateway_service.h"
 #include "chrome/browser/magican/power/power_holds.h"
 #include "chrome/browser/magican/runtime/host_relay_service.h"
@@ -1813,12 +1836,45 @@ void ChromeBrowserMainParts::PostBrowserStart() {
       std::move(start_owned_services).Run();
     }
   }
+  // Browser import: delete copies of other browsers' files that a crash
+  // left in the temporary directory.
+  importer::ScheduleChromiumImportSnapshotSweep();
   if (auto* profiles = browser_process_->profile_manager()) {
     magican::edge::RegisterEdgeBrowserPlatform(
         magican::edge::CreateNativeEdgeBrowserPlatform());
     magican::edge::MaybeStartEdgeBrowser(*profiles);
   }
 #endif
+
+#if BUILDFLAG(IS_LINUX)
+#if BUILDFLAG(USE_DBUS)
+  // Magican on the Linux desktop (P7-linux L5): the credential socket, under
+  // the same skip rules as on macOS, so a headless, test, scratch-profile or
+  // third-party-driven launch binds nothing. It stays off unless this host
+  // can verify Magician's root-owned binary as the peer. The :3017 host
+  // gateway (L9) follows the same rules, and binds only when Magician's
+  // run/host-gateway.owner names the browser. A build without D-Bus has
+  // neither the Linux credential store nor the gateway's adapters, and
+  // omits both.
+  if (!magican::automation::ShouldSkipDefaultSockets()) {
+    magican::credential::MaybeStartCredentialBridge();
+    magican::host::MaybeStartHostGateway();
+  }
+#endif  // BUILDFLAG(USE_DBUS)
+  // P7-linux L12: Edge on Linux, as on macOS (messages_available stays false:
+  // there is no Messages), and the desktop's default URL handler for the OS
+  // seam. Then magican: URLs from the launch (queued until now) are routed,
+  // before the process singleton passes queued launches on.
+  if (auto* profiles = browser_process_->profile_manager()) {
+    magican::edge::RegisterEdgeBrowserPlatform(
+        magican::edge::CreateNativeEdgeBrowserPlatform());
+    magican::edge::MaybeStartEdgeBrowser(*profiles);
+  }
+  magican::os::SetExternalUrlOpener(&platform_util::OpenExternal);
+  // The setup checklist's Linux adapters (PermissionStatus, PermissionRequest).
+  magican::setup::RegisterLinuxSetupOs();
+  magican::shell::StartOsUrlRouting();
+#endif  // BUILDFLAG(IS_LINUX)
 
 #if BUILDFLAG(ENABLE_PROCESS_SINGLETON)
   // Allow ProcessSingleton to process messages.

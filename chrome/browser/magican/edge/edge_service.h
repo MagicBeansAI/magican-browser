@@ -20,6 +20,7 @@
 #include "base/memory/ref_counted.h"
 #include "base/memory/weak_ptr.h"
 #include "base/time/time.h"
+#include "build/build_config.h"
 #include "base/timer/timer.h"
 #include "chrome/browser/magican/edge/edge_browser_control.h"
 #include "chrome/browser/magican/edge/edge_enrollment.h"
@@ -108,6 +109,17 @@ class EdgeService final
                                       std::string_view expected_device,
                                       bool allowed);
 
+  // Whether this browser can open the peer-to-peer route at all, apart from
+  // whether the engine advertises it. macOS runs the signed iroh helper app;
+  // Linux has no helper (P7-linux: its supervisor only answers
+  // helper_unavailable), so there the route is never selectable and a stored
+  // peer preference is ignored. HTTPS is unaffected.
+#if BUILDFLAG(IS_MAC)
+  static constexpr bool kPeerRouteSupportedLocally = true;
+#else
+  static constexpr bool kPeerRouteSupportedLocally = false;
+#endif
+
   struct Status {
     GURL origin;
     bool owner = false;
@@ -119,11 +131,21 @@ class EdgeService final
     bool iroh_selected = false;
     bool lan_advertised = false;
     bool https_advertised = false;
+    // The engine advertises the peer route. Says nothing of local support.
     bool peer_advertised = false;
+    // This browser can open it (kPeerRouteSupportedLocally). A caller offers
+    // or selects the route only when both are true.
+    bool peer_supported = kPeerRouteSupportedLocally;
     bool confirmation_pending = false;
     bool working = false;
     std::string_view message;
   };
+
+  // Pure, unit-tested: the peer route is offered or selectable only when the
+  // engine advertises it and this browser can open it.
+  static bool PeerRouteSelectable(const Status& status) {
+    return status.peer_advertised && status.peer_supported;
+  }
 
   Status GetStatus() const;
   void RefreshRouteAdvertisement();

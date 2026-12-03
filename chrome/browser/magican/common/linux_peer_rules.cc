@@ -2,12 +2,13 @@
 // Use of this source code is governed by a BSD-style license that can be
 // found in the LICENSE file.
 
-#include "chrome/browser/magican/automation/linux_peer_rules.h"
+#include "chrome/browser/magican/common/linux_peer_rules.h"
 
 #include <algorithm>
 #include <array>
+#include <limits>
 
-namespace magican::automation::linux_peer {
+namespace magican::linux_peer {
 
 namespace {
 
@@ -70,14 +71,63 @@ bool PtraceScopeIsRestricted(std::string_view contents) {
 
 std::optional<std::string_view> MatchAdmitted(
     const FileId& executable,
+    base::span<const AdmittedBinary> admitted,
     const std::vector<std::optional<FileId>>& trusted_ids) {
-  const size_t count = std::min(trusted_ids.size(), kAdmittedBinaries.size());
+  const size_t count = std::min(trusted_ids.size(), admitted.size());
   for (size_t i = 0; i < count; ++i) {
     if (trusted_ids[i] && *trusted_ids[i] == executable) {
-      return kAdmittedBinaries[i].signing_identifier;
+      return admitted[i].signing_identifier;
     }
   }
   return std::nullopt;
 }
 
-}  // namespace magican::automation::linux_peer
+std::optional<int> PidFromFdinfo(std::string_view contents) {
+  constexpr std::string_view kPidKey = "Pid:";
+  while (!contents.empty()) {
+    const size_t end = std::min(contents.find('\n'), contents.size());
+    std::string_view line = contents.substr(0, end);
+    contents.remove_prefix(std::min(end + 1, contents.size()));
+    if (!line.starts_with(kPidKey)) {
+      continue;
+    }
+    line.remove_prefix(kPidKey.size());
+    while (!line.empty() && (line.front() == ' ' || line.front() == '\t')) {
+      line.remove_prefix(1);
+    }
+    int pid = 0;
+    if (line.empty() || line.size() > 10) {
+      return std::nullopt;
+    }
+    for (char c : line) {
+      if (c < '0' || c > '9') {
+        return std::nullopt;  // Includes "-1": the process has exited.
+      }
+      const int digit = c - '0';
+      if (pid > (std::numeric_limits<int>::max() - digit) / 10) {
+        return std::nullopt;
+      }
+      pid = pid * 10 + digit;
+    }
+    if (pid <= 0) {
+      return std::nullopt;
+    }
+    return pid;
+  }
+  return std::nullopt;
+}
+
+ProcessVerdict EvaluateProcess(const ProcessFacts& facts) {
+  if (!facts.same_mount_namespace || !facts.same_user_namespace) {
+    return ProcessVerdict::kNoNamespace;
+  }
+  if (!*facts.same_mount_namespace || !*facts.same_user_namespace) {
+    return ProcessVerdict::kOtherNamespace;
+  }
+  if (!facts.environ_block || EnvironHasLoaderOverride(*facts.environ_block)) {
+    return ProcessVerdict::kLoaderOverride;
+  }
+  return ProcessVerdict::kAdmitted;
+}
+
+}  // namespace magican::linux_peer

@@ -14,6 +14,7 @@
 #include <ranges>
 #include <set>
 #include <string_view>
+#include <tuple>
 #include <utility>
 #include <vector>
 
@@ -112,6 +113,43 @@ namespace {
 
 using OsType = syncer::DeviceInfo::OsType;
 using FormFactor = syncer::DeviceInfo::FormFactor;
+
+// True for visits that an importer added rather than the user or sync.
+bool IsImportedVisitSource(VisitSource source) {
+  switch (source) {
+    case SOURCE_FIREFOX_IMPORTED:
+    case SOURCE_IE_IMPORTED:
+    case SOURCE_SAFARI_IMPORTED:
+    case SOURCE_OS_MIGRATION_IMPORTED:
+    case SOURCE_BROWSER_IMPORTED:
+      return true;
+    case SOURCE_SYNCED:
+    case SOURCE_BROWSED:
+    case SOURCE_EXTENSION:
+    case SOURCE_ACTOR:
+      return false;
+  }
+  return false;
+}
+
+// True if `url_id` already has a visit at exactly `visit_time` that an
+// importer added. AddPagesWithDetails() uses it so that importing the same
+// source twice adds each visit once.
+bool HasImportedVisitAt(HistoryDatabase& db,
+                        URLID url_id,
+                        base::Time visit_time) {
+  VisitVector visits;
+  if (!db.GetVisitsForURL(url_id, &visits)) {
+    return false;
+  }
+  for (const VisitRow& visit : visits) {
+    if (visit.visit_time == visit_time &&
+        IsImportedVisitSource(db.GetVisitSource(visit.visit_id))) {
+      return true;
+    }
+  }
+  return false;
+}
 
 #if DCHECK_IS_ON()
 // Use to keep track of paths used to host HistoryBackends. This class
@@ -1562,10 +1600,31 @@ std::pair<URLID, VisitID> HistoryBackend::AddPageVisit(
 // VisitedLinkDatabase, and if so, plumb the correct value for `top_level_site`.
 void HistoryBackend::AddPagesWithDetails(const URLRows& urls,
                                          VisitSource visit_source) {
+  std::ignore = AddPagesWithDetailsInternal(urls, visit_source);
+}
+
+AddPagesResult HistoryBackend::AddImportedPages(const URLRows& urls,
+                                               VisitSource visit_source) {
+  AddPagesResult result = AddPagesWithDetailsInternal(urls, visit_source);
+  // A matching visit may also belong to the still-open transaction.
+  if ((result.visits_added > 0 || result.already_present > 0) &&
+      !CommitPendingWrites()) {
+    result.failed += result.visits_added + result.already_present;
+    result.visits_added = 0;
+    result.already_present = 0;
+  }
+  return result;
+}
+
+AddPagesResult HistoryBackend::AddPagesWithDetailsInternal(
+    const URLRows& urls,
+    VisitSource visit_source) {
   TRACE_EVENT0("browser", "HistoryBackend::AddPagesWithDetails");
 
+  AddPagesResult result;
   if (!db_) {
-    return;
+    result.failed = urls.size();
+    return result;
   }
 
   URLRows changed_urls;
@@ -1574,17 +1633,20 @@ void HistoryBackend::AddPagesWithDetails(const URLRows& urls,
 
     // As of M37, we no longer maintain an archived database, ignore old visits.
     if (IsExpiredVisitTime(i->last_visit())) {
+      ++result.expired;
       continue;
     }
 
     URLRow existing_url;
     URLID url_id = db_->GetRowForURL(i->url(), &existing_url);
+    const bool url_existed = url_id != 0;
     if (!url_id) {
       // Add the page if it doesn't exist.
       url_id = db_->AddURL(*i);
       if (!url_id) {
         DLOG(ERROR) << "AddPagesWithDetails: Adding URL failed: " << i->url();
-        return;
+        result.failed += static_cast<size_t>(urls.end() - i);
+        break;
       }
 
       changed_urls.push_back(*i);
@@ -1593,6 +1655,12 @@ void HistoryBackend::AddPagesWithDetails(const URLRows& urls,
 
     // Sync code manages the visits itself.
     if (visit_source != SOURCE_SYNCED) {
+      // Importing the same source again must not add the same visit again.
+      if (url_existed && IsImportedVisitSource(visit_source) &&
+          HasImportedVisitAt(*db_, url_id, i->last_visit())) {
+        ++result.already_present;
+        continue;
+      }
       // Make up a visit to correspond to the last visit to the page.
       VisitRow visit_info(
           url_id, i->last_visit(), /*arg_referring_visit=*/0,
@@ -1604,8 +1672,10 @@ void HistoryBackend::AddPagesWithDetails(const URLRows& urls,
       visit_info.source = visit_source;
       if (!db_->AddVisit(&visit_info)) {
         DLOG(ERROR) << "AddPagesWithDetails: Adding visit failed: " << i->url();
-        return;
+        result.failed += static_cast<size_t>(urls.end() - i);
+        break;
       }
+      ++result.visits_added;
 
       if (visit_info.visit_time < first_recorded_time_) {
         first_recorded_time_ = visit_info.visit_time;
@@ -1620,6 +1690,7 @@ void HistoryBackend::AddPagesWithDetails(const URLRows& urls,
   // views can keep in sync.
   NotifyURLsModified(changed_urls, /*is_from_expiration=*/false);
   ScheduleCommit();
+  return result;
 }
 
 bool HistoryBackend::IsExpiredVisitTime(const base::Time& time) const {
@@ -3575,9 +3646,13 @@ void HistoryBackend::SendFaviconChangedNotificationForIconURL(
 }
 
 void HistoryBackend::Commit() {
+  std::ignore = CommitPendingWrites();
+}
+
+bool HistoryBackend::CommitPendingWrites() {
   TRACE_EVENT0("browser", "HistoryBackend::Commit");
   if (!db_) {
-    return;
+    return false;
   }
 
 #if BUILDFLAG(IS_IOS) && !BUILDFLAG(IS_IOS_APP_EXTENSION)
@@ -3595,13 +3670,14 @@ void HistoryBackend::Commit() {
   // some cases) but it hasn't been important yet.
   CancelScheduledCommit();
 
-  CommitSingletonTransactionIfItExists();
+  const bool committed = CommitSingletonTransactionIfItExists();
   BeginSingletonTransaction();
 
   // `FaviconBackend` has its OWN internal long-running transaction.
   if (favicon_backend_) {
     favicon_backend_->Commit();
   }
+  return committed;
 }
 
 void HistoryBackend::ScheduleCommit() {
@@ -3688,14 +3764,14 @@ void HistoryBackend::BeginSingletonTransaction() {
   }
 }
 
-void HistoryBackend::CommitSingletonTransactionIfItExists() {
+bool HistoryBackend::CommitSingletonTransactionIfItExists() {
   TRACE_EVENT0("browser",
                "HistoryBackend::CommitSingletonTransactionIfItExists");
 
   if (!singleton_transaction_) {
     DCHECK(!db_->HasActiveTransactions())
         << "There should not be any transactions other than the singleton one.";
-    return;
+    return true;
   }
 
   DCHECK(db_->HasActiveTransactions())
@@ -3709,6 +3785,7 @@ void HistoryBackend::CommitSingletonTransactionIfItExists() {
   // The crash reports are again predominantly on Windows. More discussion in
   // https://crbug.com/40874369 and https://crbug.com/385734240#comment4.
   singleton_transaction_.reset();
+  return success;
 }
 
 ////////////////////////////////////////////////////////////////////////////////

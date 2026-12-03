@@ -17,8 +17,9 @@
 #include "base/task/thread_pool.h"
 #include "base/time/time.h"
 #include "base/timer/timer.h"
+#include "build/build_config.h"
 #include "chrome/browser/magican/credential/credential_engine_snapshot.h"
-#include "chrome/browser/magican/credential/credential_mac.h"
+#include "chrome/browser/magican/credential/credential_platform.h"
 #include "chrome/browser/magican/credential/credential_policy.h"
 #include "chrome/browser/magican/edge/edge_browser.h"
 #include "chrome/browser/magican/edge/edge_host.h"
@@ -26,13 +27,18 @@
 #include "chrome/browser/magican/host/host_group4.h"
 #include "chrome/browser/magican/host/host_route_process.h"
 #include "chrome/browser/magican/host/token_files.h"
-#include "chrome/browser/magican/os/browser_accessibility_control_mac.h"
+#include "chrome/browser/magican/os/accessibility_control.h"
+#include "chrome/browser/magican/os/command.h"
 #include "chrome/browser/magican/settings/settings_document.h"
 #include "chrome/browser/magican/settings/settings_service.h"
 #include "chrome/browser/magican/settings/settings_store.h"
 #include "chrome/browser/profiles/profile.h"
 #include "content/public/browser/storage_partition.h"
 #include "url/gurl.h"
+
+#if BUILDFLAG(IS_MAC)
+#include "chrome/browser/magican/os/browser_accessibility_control_mac.h"
+#endif
 
 namespace magican::edge {
 namespace {
@@ -61,14 +67,29 @@ struct EngineSnapshot {
   std::optional<HostReadiness> readiness;
 };
 
+// The CuaDriver probe, `<driver> status` or `<driver> list-tools`. On macOS it
+// comes from the browser's accessibility control. On Linux the accessibility
+// control is P7-linux L6's and this target does not depend on it: the two
+// arguments are the same there, so the command is built here (P7-linux L12).
+os::OsResult<os::Command> CuaProbeCommand(const base::FilePath& binary,
+                                          os::DriverProbe probe) {
+#if BUILDFLAG(IS_MAC)
+  return os::BrowserAccessibilityControl().DriverProbeCommand(binary, probe,
+                                                              kCuaProbeTimeout);
+#else
+  base::CommandLine command(binary);
+  command.AppendArg(probe == os::DriverProbe::kStatus ? "status"
+                                                      : "list-tools");
+  return os::Command{std::move(command), kCuaProbeTimeout};
+#endif
+}
+
 std::vector<std::string> ProbeCuaInventory() {
   const auto binary = host::ResolveHostCuaDriver();
   if (!binary) {
     return {};
   }
-  const auto& control = os::BrowserAccessibilityControl();
-  const auto status = control.DriverProbeCommand(
-      *binary, os::DriverProbe::kStatus, kCuaProbeTimeout);
+  const auto status = CuaProbeCommand(*binary, os::DriverProbe::kStatus);
   if (!status) {
     return {};
   }
@@ -76,8 +97,7 @@ std::vector<std::string> ProbeCuaInventory() {
   if (!live || live->exit_code != 0) {
     return {};
   }
-  const auto list = control.DriverProbeCommand(
-      *binary, os::DriverProbe::kListTools, kCuaProbeTimeout);
+  const auto list = CuaProbeCommand(*binary, os::DriverProbe::kListTools);
   if (!list) {
     return {};
   }

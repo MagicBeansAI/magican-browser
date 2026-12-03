@@ -312,6 +312,7 @@
 #include "chrome/browser/child_module/child_module_manager.h"
 #include "chrome/browser/desktop_to_mobile_promos/promos_utils.h"  // nogncheck crbug.com/40147906
 #include "chrome/browser/gcm/gcm_product_util.h"
+#include "chrome/browser/importer/chromium_import_ledger.h"
 #include "chrome/browser/indigo/indigo_prefs.h"
 #include "chrome/browser/magican/overlay/automation_overlay_controller.h"
 #include "chrome/browser/magican/theme/magican_frame_palette.h"
@@ -514,6 +515,10 @@
 #include "chrome/browser/extensions/api/printing/printing_api_handler.h"
 #endif  // BUILDFLAG(USE_CUPS)
 #endif  // BUILDFLAG(IS_CHROMEOS)
+
+#if BUILDFLAG(IS_LINUX)
+#include "chrome/browser/magican/setup/setup_constants.h"
+#endif
 
 #if BUILDFLAG(IS_MAC)
 #include "chrome/browser/magican/setup/setup_constants.h"
@@ -2052,9 +2057,11 @@ void RegisterLocalState(PrefRegistrySimple* registry) {
 void RegisterProfilePrefs(user_prefs::PrefRegistrySyncable* registry,
                           const std::string& locale) {
   TRACE_EVENT0("browser", "chrome::RegisterProfilePrefs");
-#if BUILDFLAG(IS_MAC)
+#if BUILDFLAG(IS_MAC) || BUILDFLAG(IS_LINUX)
   registry->RegisterDictionaryPref(prefs::kMagicanEdgeBrowserControl);
   registry->RegisterDictionaryPref(prefs::kMagicanEdgeIrohSelection);
+#endif
+#if BUILDFLAG(IS_MAC) || BUILDFLAG(IS_LINUX)
   registry->RegisterDictionaryPref(magican::setup::kPendingPref);
   registry->RegisterDictionaryPref(magican::setup::kSkippedPref);
 #endif
@@ -2167,6 +2174,7 @@ void RegisterProfilePrefs(user_prefs::PrefRegistrySyncable* registry,
   indigo::prefs::RegisterProfilePrefs(registry);
   magican::AutomationOverlayController::RegisterProfilePrefs(registry);
   magican::theme::RegisterProfilePrefs(registry);
+  importer::RegisterChromiumImportLedgerPrefs(registry);
 #endif
   RegisterPrefersDefaultScrollbarStylesPrefs(registry);
   RegisterSafetyHubProfilePrefs(registry);

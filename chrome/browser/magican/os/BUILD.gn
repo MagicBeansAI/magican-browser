@@ -2,6 +2,8 @@
 # Use of this source code is governed by a BSD-style license that can be
 # found in the LICENSE file.
 
+import("//build/config/features.gni")
+
 source_set("os") {
   sources = [
     "accessibility_control.h",
@@ -33,15 +35,73 @@ source_set("permission_request") {
     "permission_request.h",
   ]
   public_deps = [ ":os" ]
+
+  # Linux (not ChromeOS): the AT-SPI toggle, the ScreenCast consent and the
+  # status-only rows, behind this target's visibility (P7-linux L8).
+  if (is_linux && use_dbus) {
+    sources += [
+      "linux/permission_request_linux.cc",
+      "linux/permission_request_linux.h",
+    ]
+    deps = [
+      "//base",
+      "//chrome/browser/magican/os/linux",
+      "//chrome/browser/magican/os/linux:capture",
+      "//dbus",
+    ]
+  }
 }
 
 source_set("credential_store_mutation") {
-  visibility = [ "//chrome/browser/magican/credential:credential" ]
+  visibility = [
+    "//chrome/browser/magican/credential:credential",
+    "//chrome/browser/magican/os/linux:unit_tests",
+  ]
   sources = [
     "credential_store_mutation.cc",
     "credential_store_mutation.h",
   ]
   public_deps = [ ":os" ]
+
+  # Linux (not ChromeOS): the Secret Service store and its mutation, quiet
+  # reads included, behind this target's visibility (P7-linux L3).
+  if (is_linux && use_dbus) {
+    sources += [
+      "linux/secret_service_linux.cc",
+      "linux/secret_service_linux.h",
+    ]
+    public_deps += [
+      # secret_service_linux.h names linux_peer::ProcessFacts.
+      "//chrome/browser/magican/common:linux_peer",
+      "//chrome/browser/magican/os/linux",
+    ]
+    deps = [ "//dbus" ]
+  }
+}
+
+# P7-linux L11 (approved by C1): turning "start at login" on or off. Setup and
+# the shell's settings only, each after a user's click.
+source_set("login_item_mutation") {
+  visibility = [
+    "//chrome/browser/magican/os/linux:unit_tests",
+    "//chrome/browser/magican/setup:setup",
+    "//chrome/browser/magican/shell:shell",
+  ]
+  sources = [
+    "login_item_mutation.cc",
+    "login_item_mutation.h",
+  ]
+  public_deps = [ ":os" ]
+  if (is_linux) {
+    sources += [
+      "linux/login_item_mutation_linux.cc",
+      "linux/login_item_mutation_linux.h",
+    ]
+    deps = [
+      "//chrome/browser/magican/os/linux:login_item",
+      "//chrome/common",
+    ]
+  }
 }
 
 source_set("url_handler") {
@@ -62,6 +122,13 @@ source_set("url_handler") {
     frameworks = [
       "AppKit.framework",
       "Security.framework",
+    ]
+  }
+  if (is_linux) {
+    # P7-linux L12: platform_util::OpenExternal, registered by the browser.
+    sources += [
+      "url_handler_linux.cc",
+      "url_handler_linux.h",
     ]
   }
   public_deps = [

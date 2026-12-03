@@ -3690,13 +3690,16 @@ test("unit_tests") {
     deps += [ "//chrome/browser/chrome_for_testing:unit_tests" ]
   }
 
-  # Magican's menu-bar shell is built on mac only
+  # Magican's menu-bar shell is built on mac, and on Linux since P7-linux L13
   # (//chrome/browser/magican/shell).
   if (is_mac) {
     deps += [
+      "//chrome/browser/magican/import:unit_tests",
       "//chrome/browser/magican/offline:unit_tests",
-      "//chrome/browser/magican/shell:unit_tests",
     ]
+  }
+  if (is_mac || is_linux) {
+    deps += [ "//chrome/browser/magican/shell:unit_tests" ]
   }
 
   fuzztests = [
@@ -3709,11 +3712,28 @@ test("unit_tests") {
   if (is_mac || is_linux) {
     deps += [
       "//chrome/browser/magican/automation:unit_tests",
+      "//chrome/browser/magican/common:unit_tests",
       "//chrome/browser/magican/credential:unit_tests",
       "//chrome/browser/magican/purposes:unit_tests",
       "//chrome/browser/magican/settings:unit_tests",
       "//chrome/browser/magican/wheel:unit_tests",
     ]
+  }
+
+  # Magican's Linux desktop adapters behind the OS seam (P7-linux). Linux
+  # only; is_linux is false on ChromeOS.
+  if (is_linux) {
+    deps += [
+      "//chrome/browser/magican/edge:unit_tests",
+      "//chrome/browser/magican/os/linux:unit_tests",
+      "//chrome/browser/magican/setup:unit_tests",
+    ]
+  }
+
+  # The Linux :3017 gateway (P7-linux L9) reads the session bus, so it is
+  # built only with D-Bus, as chrome/browser/BUILD.gn builds it.
+  if (is_linux && use_dbus) {
+    deps += [ "//chrome/browser/magican/host:unit_tests" ]
   }
 
   # Magican's context menus and contextual assist (P1-menus), built wherever

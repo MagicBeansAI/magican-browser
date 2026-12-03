@@ -95,6 +95,8 @@ std::ostream& operator<<(std::ostream& out,
       return out << "kOmniboxEverywhere";
     case ProfileKeepAliveOrigin::kMagicanShell:
       return out << "kMagicanShell";
+    case ProfileKeepAliveOrigin::kMagicanImport:
+      return out << "kMagicanImport";
   }
   NOTREACHED();
 }

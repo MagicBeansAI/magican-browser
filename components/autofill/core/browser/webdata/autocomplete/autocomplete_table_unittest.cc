@@ -412,6 +412,44 @@ TEST_F(AutocompleteTableTest, Autocomplete_UpdateOneWithTwoTimestamps) {
   EXPECT_THAT(all_entries, ElementsAre(entry));
 }
 
+// Magican: an import merges; it never rewrites local usage data, and
+// importing the same entries again changes nothing.
+TEST_F(AutocompleteTableTest, Autocomplete_MergeImportedKeepsLocalRows) {
+  AutocompleteChangeList changes;
+  FormFieldData field;
+  field.set_name(u"email");
+  field.set_value(u"a@example.com");
+  for (int i = 0; i < 4; ++i) {
+    EXPECT_TRUE(table().AddFormFieldValues({field}, &changes));
+    AdvanceClock(base::Days(1));
+  }
+  std::optional<AutocompleteEntry> local =
+      table().GetAutocompleteEntry(u"email", u"a@example.com");
+  ASSERT_TRUE(local);
+  ASSERT_EQ(GetAutocompleteEntryCount(u"email", u"a@example.com", &db()), 4);
+
+  // The source has the same value with older dates, plus a new one.
+  std::vector<AutocompleteEntry> imported = {
+      MakeAutocompleteEntry(u"email", u"a@example.com", 1, 2),
+      MakeAutocompleteEntry(u"city", u"Lisbon", 3, 4)};
+  ASSERT_TRUE(table().MergeImportedAutocompleteEntries(imported));
+  ASSERT_TRUE(table().MergeImportedAutocompleteEntries(imported));
+
+  std::optional<AutocompleteEntry> after =
+      table().GetAutocompleteEntry(u"email", u"a@example.com");
+  ASSERT_TRUE(after);
+  EXPECT_EQ(local->date_created(), after->date_created());
+  EXPECT_EQ(local->date_last_used(), after->date_last_used());
+  EXPECT_EQ(GetAutocompleteEntryCount(u"email", u"a@example.com", &db()), 4);
+
+  std::optional<AutocompleteEntry> city =
+      table().GetAutocompleteEntry(u"city", u"Lisbon");
+  ASSERT_TRUE(city);
+  EXPECT_EQ(Time::FromTimeT(3), city->date_created());
+  EXPECT_EQ(Time::FromTimeT(4), city->date_last_used());
+  EXPECT_EQ(GetAutocompleteEntryCount(u"city", u"Lisbon", &db()), 2);
+}
+
 TEST_F(AutocompleteTableTest, Autocomplete_GetAutofillTimestamps) {
   AutocompleteEntry entry(MakeAutocompleteEntry(u"foo", u"bar", 1, 2));
   std::vector<AutocompleteEntry> entries;

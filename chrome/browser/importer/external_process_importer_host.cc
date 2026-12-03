@@ -5,9 +5,14 @@
 #include "chrome/browser/importer/external_process_importer_host.h"
 
 #include <memory>
+#include <optional>
 
 #include "base/functional/bind.h"
+#include "base/task/thread_pool.h"
 #include "chrome/browser/bookmarks/bookmark_model_factory.h"
+#include "chrome/browser/importer/chromium_import_ledger.h"
+#include "chrome/browser/importer/chromium_import_snapshot_dir.h"
+#include "chrome/browser/importer/chromium_password_import_session.h"
 #include "chrome/browser/importer/external_process_importer_client.h"
 #include "chrome/browser/importer/firefox_profile_lock.h"
 #include "chrome/browser/importer/importer_lock_dialog.h"
@@ -15,12 +20,32 @@
 #include "chrome/browser/importer/in_process_importer_bridge.h"
 #include "chrome/browser/profiles/profile.h"
 #include "chrome/browser/search_engines/template_url_service_factory.h"
+#include "chrome/common/importer/chromium_browser_registry.h"
 #include "components/bookmarks/browser/bookmark_model.h"
+#include "components/prefs/pref_service.h"
 #include "components/search_engines/template_url_service.h"
 #include "content/public/browser/browser_thread.h"
 
 using bookmarks::BookmarkModel;
 using content::BrowserThread;
+
+namespace {
+
+// Deletes `dir` (may be null) on a worker, then sweeps leftovers.
+void DeleteSnapshotDirSoon(std::unique_ptr<ChromiumImportSnapshotDir> dir) {
+  base::ThreadPool::PostTask(
+      FROM_HERE,
+      {base::MayBlock(), base::TaskPriority::USER_VISIBLE,
+       base::TaskShutdownBehavior::BLOCK_SHUTDOWN},
+      base::BindOnce(
+          [](std::unique_ptr<ChromiumImportSnapshotDir> dir) {
+            dir.reset();
+            ChromiumImportSnapshotDir::SweepStale(base::FilePath());
+          },
+          std::move(dir)));
+}
+
+}  // namespace
 
 ExternalProcessImporterHost::ExternalProcessImporterHost()
     : headless_(false),
@@ -34,6 +59,10 @@ ExternalProcessImporterHost::ExternalProcessImporterHost()
 
 void ExternalProcessImporterHost::Cancel() {
   cancelled_ = true;
+  // A cancelled import (or a dead import process) writes no passwords later.
+  if (chromium_password_session_) {
+    chromium_password_session_->Cancel();
+  }
   // There is only a |client_| if the import was started.
   if (client_)
     client_->Cancel();
@@ -54,13 +83,70 @@ void ExternalProcessImporterHost::StartImportSettings(
   source_profile_ = source_profile;
   items_ = items;
 
+  if (source_profile_.importer_type == user_data_importer::TYPE_CHROMIUM) {
+    // Passwords need the user's consent, expressed by a password session
+    // bound to exactly this source and target. Otherwise they are not read.
+    DropPasswordsUnlessSessionBound();
+    // Import again: read only what is newer than the last import into this
+    // profile.
+    std::optional<importer::ChromiumImportLedgerEntry> ledger =
+        importer::ReadChromiumImportLedgerEntry(
+            *target_profile->GetPrefs(),
+            importer::MakeChromiumImportSourceKey(source_profile_.browser_id,
+                                                  source_profile_.profile_dir));
+    source_profile_.bookmarks_watermark =
+        ledger ? ledger->bookmarks_watermark : base::Time();
+    source_profile_.history_watermark =
+        ledger ? ledger->history_watermark : base::Time();
+  }
+
   if (!CheckForFirefoxLock(source_profile)) {
     Cancel();
     return;
   }
 
-  CheckForLoadedModels(items);
+  CheckForLoadedModels(items_);
 
+  if (source_profile_.importer_type == user_data_importer::TYPE_CHROMIUM) {
+    // The browser owns the directory the import process copies into, so a
+    // dead import process can't leave the copies behind.
+    waiting_for_snapshot_dir_ = true;
+    base::ThreadPool::PostTaskAndReplyWithResult(
+        FROM_HERE,
+        {base::MayBlock(), base::TaskPriority::USER_VISIBLE,
+         base::TaskShutdownBehavior::SKIP_ON_SHUTDOWN},
+        base::BindOnce(&ChromiumImportSnapshotDir::Create, base::FilePath()),
+        base::BindOnce(
+            [](base::WeakPtr<ExternalProcessImporterHost> host,
+               std::unique_ptr<ChromiumImportSnapshotDir> dir) {
+              if (host) {
+                host->OnSnapshotDirCreated(std::move(dir));
+                return;
+              }
+              // The import was cancelled meanwhile: delete off the UI thread.
+              DeleteSnapshotDirSoon(std::move(dir));
+            },
+            weak_ptr_factory_.GetWeakPtr()));
+  }
+
+  LaunchImportIfReady();
+}
+
+void ExternalProcessImporterHost::DropPasswordsUnlessSessionBound() {
+  if (!chromium_password_session_ ||
+      !chromium_password_session_->IsBoundTo(source_profile_, profile_)) {
+    chromium_password_session_ = nullptr;
+    items_ &= ~user_data_importer::PASSWORDS;
+  }
+}
+
+void ExternalProcessImporterHost::OnSnapshotDirCreated(
+    std::unique_ptr<ChromiumImportSnapshotDir> dir) {
+  waiting_for_snapshot_dir_ = false;
+  snapshot_dir_ = std::move(dir);
+  // Without a directory the import process reports every item unreadable.
+  source_profile_.snapshot_dir =
+      snapshot_dir_ ? snapshot_dir_->path() : base::FilePath();
   LaunchImportIfReady();
 }
 
@@ -81,6 +167,14 @@ void ExternalProcessImporterHost::NotifyImportItemEnded(
     observer_->ImportItemEnded(item);
 }
 
+void ExternalProcessImporterHost::NotifyImportItemFailed(
+    user_data_importer::ImportItem item,
+    importer::ImportItemError error) {
+  if (observer_) {
+    observer_->ImportItemFailed(item, error);
+  }
+}
+
 void ExternalProcessImporterHost::NotifyImportEnded() {
   CHECK_CURRENTLY_ON(BrowserThread::UI, base::NotFatalUntil::M161);
   firefox_lock_.reset();
@@ -89,12 +183,27 @@ void ExternalProcessImporterHost::NotifyImportEnded() {
   delete this;
 }
 
-ExternalProcessImporterHost::~ExternalProcessImporterHost() = default;
+ExternalProcessImporterHost::~ExternalProcessImporterHost() {
+  // Delete this import's copies off the UI thread, and sweep anything an
+  // earlier crash left behind (this runs on a normal end, a cancel, and when
+  // the import process died).
+  if (snapshot_dir_ ||
+      source_profile_.importer_type == user_data_importer::TYPE_CHROMIUM) {
+    DeleteSnapshotDirSoon(std::move(snapshot_dir_));
+  }
+}
 
 void ExternalProcessImporterHost::LaunchImportIfReady() {
   if (bookmark_model_observation_for_loading_.IsObserving() ||
-      template_service_subscription_ || !is_source_readable_ || cancelled_) {
+      template_service_subscription_ || !is_source_readable_ || cancelled_ ||
+      waiting_for_snapshot_dir_) {
     return;
+  }
+
+  if (source_profile_.importer_type == user_data_importer::TYPE_CHROMIUM) {
+    // Again, right before anything is copied: the session may have been
+    // destroyed, used or cancelled since StartImportSettings().
+    DropPasswordsUnlessSessionBound();
   }
 
   // This is the in-process half of the bridge, which catches data from the IPC
@@ -105,6 +214,14 @@ void ExternalProcessImporterHost::LaunchImportIfReady() {
   InProcessImporterBridge* bridge =
       new InProcessImporterBridge(writer_.get(),
                                   weak_ptr_factory_.GetWeakPtr());
+  if (source_profile_.importer_type == user_data_importer::TYPE_CHROMIUM) {
+    bridge->mark_chromium_source();
+    bridge->set_chromium_source_key(importer::MakeChromiumImportSourceKey(
+        source_profile_.browser_id, source_profile_.profile_dir));
+    if (items_ & user_data_importer::PASSWORDS) {
+      bridge->set_chromium_password_session(chromium_password_session_);
+    }
+  }
   client_ = new ExternalProcessImporterClient(
       weak_ptr_factory_.GetWeakPtr(), source_profile_, items_, bridge);
   client_->Start();

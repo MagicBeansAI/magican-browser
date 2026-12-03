@@ -143,7 +143,9 @@ void EdgeService::NoteRouteAdvertisement(const std::string& response) {
 void EdgeService::RestorePipeSelection() {
   iroh_selected_ = false;
   iroh_target_.reset();
-  if (!prefs_) {
+  // A stored peer preference means nothing where the route cannot open: stay
+  // on HTTPS and leave the stored value alone.
+  if (!prefs_ || !kPeerRouteSupportedLocally) {
     return;
   }
   const auto* saved = prefs_->GetDict(prefs::kMagicanEdgeIrohSelection)
@@ -283,7 +285,7 @@ void EdgeService::RetirePipeSelection() {
 }
 
 void EdgeService::SelectIrohTransport() {
-  if (!browser_profile_ || !prefs_ || !configuration_ || !profile_ ||
+  if (!kPeerRouteSupportedLocally || !browser_profile_ || !prefs_ || !configuration_ || !profile_ ||
       !ownership_ || iroh_selected_ || credential_operation_pending_) {
     return;
   }

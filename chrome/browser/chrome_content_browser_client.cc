@@ -116,10 +116,17 @@
 #include "chrome/browser/lifetime/browser_shutdown.h"
 #include "chrome/browser/loader/keep_alive_request_tracker.h"
 #if BUILDFLAG(IS_MAC)
+#include "chrome/browser/magican/import/import_constants.h"
+#endif
+#if BUILDFLAG(IS_MAC) || BUILDFLAG(IS_LINUX)
 #include "chrome/browser/magican/setup/setup_constants.h"
 #endif
 #if BUILDFLAG(IS_MAC) || BUILDFLAG(IS_LINUX)
 #include "chrome/browser/magican/automation/lane_partition.h"
+#endif
+#if BUILDFLAG(IS_LINUX)
+// The macOS build includes it with the Mac-only headers below.
+#include "chrome/browser/magican/edge/edge_enrollment.h"
 #endif
 #include "chrome/browser/magican_url.h"
 #include "chrome/browser/media/audio_service_util.h"
@@ -955,6 +962,41 @@ GURL GetMagicanUiOrigin() {
           switches::kMagicanUiOrigin));
 }
 
+#if BUILDFLAG(IS_MAC)
+// magican://import, with an optional fragment (#safari, A.1), and nothing
+// else under that host.
+bool IsMagicanImportAlias(const GURL& url) {
+  return url.SchemeIs(chrome::kMagicanScheme) &&
+         url.host() == magican::browser_import::kImportAliasHost &&
+         (url.path().empty() || url.path() == "/") && !url.has_query() &&
+         !url.has_username() && !url.has_password() && !url.has_port();
+}
+
+// `base` with `fragment_source`'s fragment, if it has one.
+GURL WithRefOf(const GURL& base, const GURL& fragment_source) {
+  if (!fragment_source.has_ref()) {
+    return base;
+  }
+  GURL::Replacements replacements;
+  replacements.SetRefStr(fragment_source.ref());
+  return base.ReplaceComponents(replacements);
+}
+
+// Magican: the stock import dialog's entry points, chrome://settings/
+// importData and the Import menu command (which opens it), go to
+// magican://import, the only import UI with a consent step (browser import
+// slice 9).
+bool HandleMagicanImportSettingsRewrite(GURL* url, content::BrowserContext*) {
+  if (!url->SchemeIs(content::kChromeUIScheme) ||
+      url->host() != chrome::kChromeUISettingsHost ||
+      url->path() != base::StrCat({"/", chrome::kImportDataSubPage})) {
+    return false;
+  }
+  *url = GURL(magican::browser_import::kImportUrl);
+  return true;
+}
+#endif
+
 bool HandleMagicanURLRewrite(GURL* url, content::BrowserContext*) {
   // Desktop actions use the native or external protocol route.
   if (!url->SchemeIs(chrome::kMagicanScheme) ||
@@ -962,11 +1004,18 @@ bool HandleMagicanURLRewrite(GURL* url, content::BrowserContext*) {
     return false;
   }
 
-#if BUILDFLAG(IS_MAC)
+#if BUILDFLAG(IS_MAC) || BUILDFLAG(IS_LINUX)
   if (*url == GURL(magican::setup::kSetupAlias)) {
     *url = GURL(magican::setup::kSetupUrl);
     return true;
   }
+#if BUILDFLAG(IS_MAC)
+  // Browser import is macOS-only for now.
+  if (IsMagicanImportAlias(*url)) {
+    *url = WithRefOf(GURL(magican::browser_import::kImportUrl), *url);
+    return true;
+  }
+#endif
 #endif
 
   // Mirror Desktop's deep_link_path: prepend the host to the path, and use
@@ -993,11 +1042,20 @@ bool HandleMagicanURLRewrite(GURL* url, content::BrowserContext*) {
 
 bool HandleMagicanURLReverseRewrite(GURL* url,
                                     content::BrowserContext* browser_context) {
-#if BUILDFLAG(IS_MAC)
+#if BUILDFLAG(IS_MAC) || BUILDFLAG(IS_LINUX)
   if (*url == GURL(magican::setup::kSetupUrl)) {
     *url = GURL(magican::setup::kSetupAlias);
     return true;
   }
+#if BUILDFLAG(IS_MAC)
+  if (url->GetWithoutRef() == GURL(magican::browser_import::kImportUrl)) {
+    *url = WithRefOf(
+        GURL(base::StrCat({chrome::kMagicanScheme, "://",
+                           magican::browser_import::kImportAliasHost})),
+        *url);
+    return true;
+  }
+#endif
 #endif
 
   // Returning true with the URL as-is also clears the old virtual URL on a
@@ -5369,6 +5427,14 @@ void ChromeContentBrowserClient::BrowserURLHandlerCreated(
   handler->AddHandlerPair(&HandleChromeAboutAndChromeSyncRewrite,
                           BrowserURLHandler::null_handler());
 
+#if BUILDFLAG(IS_MAC)
+  // Magican: chrome://settings/importData opens magican://import. Before the
+  // settings WebUI handler below, which would otherwise take it.
+  handler->AddHandlerPair(
+      &HandleMagicanImportSettingsRewrite, &HandleMagicanURLReverseRewrite,
+      BrowserURLHandler::HandlerScope::kBrowserInitiatedTopLevel);
+#endif
+
   // Magican: Only browser-initiated top-level loads can reach the UI alias.
   handler->AddHandlerPair(
       &HandleMagicanURLRewrite, &HandleMagicanURLReverseRewrite,
@@ -7679,7 +7745,7 @@ bool ChromeContentBrowserClient::HandleExternalProtocol(
   // enrollment link off from an active top-level document. LaunchURL handles
   // the browser route and the Desktop fallback.
   if (url.SchemeIs(chrome::kMagicanScheme)) {
-#if BUILDFLAG(IS_MAC)
+#if BUILDFLAG(IS_MAC) || BUILDFLAG(IS_LINUX)
     if (!is_primary_main_frame || is_in_fenced_frame_tree ||
         !has_user_gesture || !initiator_document ||
         !initiator_document->IsInPrimaryMainFrame() || !initiating_origin ||

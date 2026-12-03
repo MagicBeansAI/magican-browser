@@ -42,7 +42,11 @@ class NotificationHandler {
     DEFAULT_BROWSER_CHANGED = 11,
     EXTENSION_REQUEST = 12,
     GLIC_ACTOR_TASK = 13,
-    MAX = GLIC_ACTOR_TASK,
+    // Magican: the waiting-approvals notification on Linux. TRANSIENT is not
+    // taken by the Linux system bridge, so this type has its own handler
+    // (magican_approvals_notification_handler.h).
+    MAGICAN_APPROVALS = 14,
+    MAX = MAGICAN_APPROVALS,
   };
 
   virtual ~NotificationHandler();

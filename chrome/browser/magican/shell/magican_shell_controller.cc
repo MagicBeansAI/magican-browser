@@ -21,11 +21,11 @@
 #include "chrome/browser/browser_process.h"
 #include "chrome/browser/global_features.h"
 #include "chrome/browser/lifetime/application_lifetime.h"
-#include "chrome/browser/magican/android_observation/android_observation_ui.h"
-#include "chrome/browser/magican/host/android_observation_route.h"
+#include "chrome/browser/magican/common/headless_gate.h"
 #include "chrome/browser/magican/host/app_open_bridge.h"
 #include "chrome/browser/magican/shell/magican_app_path.h"
 #include "chrome/browser/magican/shell/magican_attention_window.h"
+#include "chrome/browser/magican/shell/magican_os_url_rules.h"
 #include "chrome/browser/magican/shell/magican_quick_box.h"
 #include "chrome/browser/magican/shell/magican_shell_features.h"
 #include "chrome/browser/prefs/incognito_mode_prefs.h"
@@ -56,6 +56,18 @@
 #include "ui/gfx/paint_vector_icon.h"
 #include "url/gurl.h"
 
+#if BUILDFLAG(IS_MAC)
+#include "chrome/browser/magican/android_observation/android_observation_ui.h"
+#include "chrome/browser/magican/host/android_observation_route.h"
+#endif
+
+#if BUILDFLAG(IS_LINUX)
+#include "chrome/browser/magican/os/linux/notifications_linux.h"
+#include "chrome/browser/magican/os/linux/tray_linux.h"
+#include "components/keep_alive_registry/keep_alive_types.h"
+#include "components/keep_alive_registry/scoped_keep_alive.h"
+#endif
+
 namespace magican::shell {
 
 namespace {
@@ -64,14 +76,25 @@ namespace {
 // (desktop/src-tauri/src/tray.rs:159-216,352,375-382).
 constexpr char16_t kQuickAutomateLabel[] = u"Quick Automate…";
 constexpr char16_t kOpenAppLabel[] = u"Open App";
+#if !BUILDFLAG(IS_LINUX)
 constexpr char16_t kViewLogsLabel[] = u"View Logs…";
+#endif
 
 // Open App lands on Home, as Desktop's open_app (tray.rs:1053) does.
 constexpr char kHomeUrl[] = "magican://home";
 
 // A template image: macOS tints it for the menu bar. Placeholder glyph until
 // lane A supplies the Magican menu-bar icon.
+#if BUILDFLAG(IS_LINUX)
+// A StatusNotifierItem is drawn at the panel's size (usually 22 to 24 px),
+// and no host tints it, so the glyph is a mid grey that reads on both light
+// and dark panels. The packaging's symbolic icon (P7-linux L15) replaces it.
+constexpr int kIconDipSize = 22;
+constexpr SkColor kIconColor = SkColorSetRGB(0x88, 0x88, 0x88);
+#else
 constexpr int kIconDipSize = 16;
+constexpr SkColor kIconColor = SK_ColorBLACK;
+#endif
 
 ui::Accelerator HotkeyFromCommandLine() {
   const std::string value =
@@ -191,10 +214,22 @@ class MagicanShellController::HotkeyRegistrar
 MagicanShellController::MagicanShellController() {
   // Restart and Quit are the browser's own: always owned. Desktop shows the
   // ⌘Q it binds for Quit (tray.rs:379-382).
+#if BUILDFLAG(IS_LINUX)
+  // Releases the keep-alive the tray holds first.
+  TrayItem quit(TraySlot::kApp,
+                l10n_util::GetStringUTF16(IDS_MAGICAN_TRAY_QUIT),
+                base::BindRepeating(&MagicanShellController::QuitFromTray,
+                                    base::Unretained(this)));
+#else
   TrayItem quit(TraySlot::kApp,
                 l10n_util::GetStringUTF16(IDS_MAGICAN_TRAY_QUIT),
                 base::BindRepeating(&QuitBrowser));
+#endif
+#if BUILDFLAG(IS_LINUX)
+  quit.accelerator = ui::Accelerator(ui::VKEY_Q, ui::EF_CONTROL_DOWN);
+#else
   quit.accelerator = ui::Accelerator(ui::VKEY_Q, ui::EF_COMMAND_DOWN);
+#endif
   tray_menu_.SetOwned(
       tray_menu_.AddDuty({TrayItem(TraySlot::kApp,
                                    l10n_util::GetStringUTF16(
@@ -203,6 +238,12 @@ MagicanShellController::MagicanShellController() {
                           std::move(quit)}),
       true);
 
+  // T5: no menu-bar item, quick box, global hotkey or profile keep-alive in
+  // a headless browser. Without a profile the shell never starts, and its
+  // links go back to the caller (OnBrowserStartupComplete()).
+  if (SkipDesktopSingletonWhenHeadless("menu-bar shell")) {
+    return;
+  }
   ProfileManager* profile_manager = g_browser_process->profile_manager();
   if (!profile_manager) {
     return;
@@ -314,9 +355,77 @@ void MagicanShellController::SetPendingApprovalCount(uint32_t raw_count) {
   if (count == pending_approval_count_) {
     return;
   }
+#if BUILDFLAG(IS_LINUX)
+  const int previous_count = pending_approval_count_;
+#endif
   pending_approval_count_ = count;
   ApplyPendingApprovalCount();
+#if BUILDFLAG(IS_LINUX)
+  ApplyNotification(previous_count);
+#endif
 }
+
+#if BUILDFLAG(IS_LINUX)
+void MagicanShellController::ApplyNotification(int previous_count) {
+  if (!notifications_) {
+    return;
+  }
+  notifications_->SetPendingCount(
+      static_cast<uint32_t>(pending_approval_count_));
+  if (pending_approval_count_ == 0) {
+    (void)notifications_->SetVisible(false);
+  } else if (pending_approval_count_ > previous_count) {
+    (void)notifications_->SetVisible(true);
+  }
+}
+
+void MagicanShellController::OpenApprovals() {
+  OpenAppPath("/approvals");
+}
+
+void MagicanShellController::OnTrayWatcher(bool available) {
+  tray_watcher_present_ = available;
+  if (!available) {
+    LOG(WARNING) << "Magican: no StatusNotifierWatcher on the session bus, so "
+                    "the tray item may not show and the browser will close "
+                    "with its last window; Open App stays reachable through "
+                    "the desktop actions and notifications";
+  }
+  UpdateKeepAlive();
+}
+
+void MagicanShellController::UpdateKeepAlive() {
+  // The item is the user's way back to the browser, so it must outlive the
+  // last window, but only while it can be seen: it exists, and a watcher
+  // owns its name. If the desktop's tray host goes, so does the hold; if it
+  // comes back, StatusIconLinuxDbus registers again and the hold returns.
+  // BACKGROUND_MODE_MANAGER is the origin for "keep running in the
+  // background with a tray icon"; a Magican origin would need a histogram
+  // enum entry. Restart stays allowed.
+  const bool want = status_icon_ && tray_watcher_present_;
+  if (want && !keep_alive_) {
+    keep_alive_ = std::make_unique<ScopedKeepAlive>(
+        KeepAliveOrigin::BACKGROUND_MODE_MANAGER,
+        KeepAliveRestartOption::ENABLED);
+  } else if (!want) {
+    keep_alive_.reset();
+  }
+}
+
+void MagicanShellController::SetPendingApprovalCountIfCurrent(
+    uint64_t generation,
+    uint32_t count) {
+  DCHECK_CURRENTLY_ON(content::BrowserThread::UI);
+  if (generation == app_open_generation_) {
+    SetPendingApprovalCount(count);
+  }
+}
+
+void MagicanShellController::QuitFromTray() {
+  keep_alive_.reset();
+  QuitBrowser();
+}
+#endif
 
 void MagicanShellController::Start(Profile* profile) {
   profile_ = profile;
@@ -342,21 +451,46 @@ void MagicanShellController::Start(Profile* profile) {
   if (hotkey_registrar_ && hotkey_registrar_->registered()) {
     quick_automate.accelerator = hotkey_;
   }
-  shell_duty_ = tray_menu_.AddDuty(
-      {std::move(quick_automate),
-       TrayItem(TraySlot::kOpenApp, kOpenAppLabel,
-                base::BindRepeating(&MagicanShellController::OpenApp,
-                                    base::Unretained(this))),
-       TrayItem(TraySlot::kLogs, kViewLogsLabel,
-                base::BindRepeating(&MagicanShellController::ViewLogs,
-                                    base::Unretained(this)))});
+  std::vector<TrayItem> shell_items;
+  shell_items.push_back(std::move(quick_automate));
+  shell_items.emplace_back(
+      TraySlot::kOpenApp, kOpenAppLabel,
+      base::BindRepeating(&MagicanShellController::OpenApp,
+                          base::Unretained(this)));
+#if !BUILDFLAG(IS_LINUX)
+  // View Logs opens "This Mac", a macOS page: Linux has no such page, so the
+  // item is not offered there (P7-linux L13).
+  shell_items.emplace_back(
+      TraySlot::kLogs, kViewLogsLabel,
+      base::BindRepeating(&MagicanShellController::ViewLogs,
+                          base::Unretained(this)));
+#endif
+  shell_duty_ = tray_menu_.AddDuty(std::move(shell_items));
   tray_menu_.SetOwned(shell_duty_, true);
   ShowStatusIcon();
+#if BUILDFLAG(IS_LINUX)
+  // The tray may be missing (GNOME without the AppIndicator extension), so a
+  // waiting approval also reaches the user as a desktop notification, whose
+  // Open action leads to the attention window.
+  notifications_ = std::make_unique<os::LinuxNotifications>(
+      profile, base::BindRepeating(&MagicanShellController::OpenApprovals,
+                                   weak_factory_.GetWeakPtr()));
+  ApplyNotification(/*previous_count=*/0);
+  tray_ = std::make_unique<os::LinuxTray>();
+  tray_->Watch(base::BindRepeating(&MagicanShellController::OnTrayWatcher,
+                                   weak_factory_.GetWeakPtr()));
+#endif
   if (held_attention_link_) {
     // Not from inside the profile manager's notification.
     base::SequencedTaskRunner::GetCurrentDefault()->PostTask(
         FROM_HERE,
         base::BindOnce(&MagicanShellController::OpenHeldAttentionLink,
+                       weak_factory_.GetWeakPtr()));
+  }
+  if (held_quick_automate_) {
+    base::SequencedTaskRunner::GetCurrentDefault()->PostTask(
+        FROM_HERE,
+        base::BindOnce(&MagicanShellController::ShowHeldQuickAutomate,
                        weak_factory_.GetWeakPtr()));
   }
   // G2's /host/app/open route (host_routes, app_open_bridge.h) reaches the
@@ -371,6 +505,23 @@ void MagicanShellController::Start(Profile* profile) {
   // (X1 r2 I6). The accept thread only copies the WeakPtr; it is
   // dereferenced on the UI thread, where the task runs.
   ++app_open_generation_;
+#if BUILDFLAG(IS_LINUX)
+  // The engine's count of approvals waiting reaches this shell through the
+  // gateway; macOS gets it from the notify overlay instead. Tied to this
+  // registration, like /host/app/open.
+  magican::host::SetPendingApprovalsHandler(base::BindRepeating(
+      [](base::WeakPtr<MagicanShellController> controller,
+         uint64_t generation, unsigned int count) {
+        const bool posted = content::GetUIThreadTaskRunner({})->PostTask(
+            FROM_HERE,
+            base::BindOnce(
+                &MagicanShellController::SetPendingApprovalCountIfCurrent,
+                std::move(controller), generation, count));
+        return posted ? magican::host::AppOpenResult::kPosted
+                      : magican::host::AppOpenResult::kShellAbsent;
+      },
+      weak_factory_.GetWeakPtr(), app_open_generation_));
+#endif
   magican::host::SetOpenAppPathHandler(base::BindRepeating(
       [](base::WeakPtr<MagicanShellController> controller, uint64_t generation,
          std::string_view path) {
@@ -390,6 +541,7 @@ void MagicanShellController::Start(Profile* profile) {
                       : magican::host::AppOpenResult::kShellAbsent;
       },
       weak_factory_.GetWeakPtr(), app_open_generation_));
+#if BUILDFLAG(IS_MAC)
   // The gateway's /host/ui/android-observation route (desktop-removal B4)
   // reaches the approval page through this hook, under the same generation.
   // The route has already checked the caller's origin and the trust mode;
@@ -406,6 +558,7 @@ void MagicanShellController::Start(Profile* profile) {
                            std::string(trust_mode)));
       },
       weak_factory_.GetWeakPtr(), app_open_generation_));
+#endif
 }
 
 void MagicanShellController::OpenAppPathIfCurrent(uint64_t generation,
@@ -417,6 +570,7 @@ void MagicanShellController::OpenAppPathIfCurrent(uint64_t generation,
   OpenAppPath(path);
 }
 
+#if BUILDFLAG(IS_MAC)
 void MagicanShellController::OpenAndroidObservationApprovalIfCurrent(
     uint64_t generation,
     const std::string& trust_mode) {
@@ -435,13 +589,24 @@ void MagicanShellController::OpenAndroidObservationApprovalIfCurrent(
   params.window_action = NavigateParams::WindowAction::kShowWindow;
   ::Navigate(&params);
 }
+#endif  // BUILDFLAG(IS_MAC)
 
 void MagicanShellController::Stop() {
   // The route answers "shell absent" again until the next Start(), and any
   // open still in flight from this registration is dropped (X1 r2 I6).
   ++app_open_generation_;
   magican::host::SetOpenAppPathHandler({});
+#if BUILDFLAG(IS_MAC)
   magican::host::SetAndroidObservationOpener({});
+#endif
+#if BUILDFLAG(IS_LINUX)
+  magican::host::SetPendingApprovalsHandler({});
+  // They hold the profile, which goes with this Stop().
+  notifications_.reset();
+  tray_.reset();
+  // With no item left, nothing is a reason to keep the process up.
+  keep_alive_.reset();
+#endif
   HideStatusIcon();
   tray_menu_.RemoveDuty(shell_duty_);
   shell_duty_ = TrayMenu::DutyId();
@@ -463,7 +628,7 @@ void MagicanShellController::ShowStatusIcon() {
     return;
   }
   const gfx::ImageSkia icon = gfx::CreateVectorIcon(
-      vector_icons::kButtonMagicIcon, kIconDipSize, SK_ColorBLACK);
+      vector_icons::kButtonMagicIcon, kIconDipSize, kIconColor);
   status_icon_ = status_tray->CreateStatusIcon(
       StatusTray::OTHER_ICON, icon, TrayToolTip(pending_approval_count_));
   if (!status_icon_) {
@@ -600,8 +765,12 @@ bool MagicanShellController::OpenAppPath(std::string_view path) {
 }
 
 bool MagicanShellController::HandleAttentionDeepLink(const GURL& link,
-                                                     std::string_view path) {
+                                                     std::string_view path,
+                                                     Profile* launch_profile) {
   DCHECK_CURRENTLY_ON(content::BrowserThread::UI);
+  if (!ShellCanServeLaunchProfile(profile_.get(), launch_profile)) {
+    return false;
+  }
   switch (DecideAttentionDeepLink(/*shell_has_profile=*/profile_ != nullptr,
                                   browser_startup_complete_)) {
     case AttentionDeepLinkAction::kOpen:
@@ -618,9 +787,47 @@ bool MagicanShellController::HandleAttentionDeepLink(const GURL& link,
   NOTREACHED();
 }
 
+bool MagicanShellController::HandleQuickAutomate(Profile* launch_profile) {
+  DCHECK_CURRENTLY_ON(content::BrowserThread::UI);
+  if (!ShellCanServeLaunchProfile(profile_.get(), launch_profile)) {
+    return false;
+  }
+  if (profile_) {
+    held_quick_automate_ = false;
+    ShowQuickBox();
+    return true;
+  }
+  if (!browser_startup_complete_) {
+    held_quick_automate_ = true;
+    return true;
+  }
+  return false;
+}
+
+void MagicanShellController::ShowHeldQuickAutomate() {
+  // Like a held attention link: a Stop() since Start() posted this, or a
+  // startup that finished without it, leaves nothing to show.
+  if (!held_quick_automate_) {
+    return;
+  }
+  if (!profile_) {
+    if (browser_startup_complete_) {
+      held_quick_automate_ = false;
+    }
+    return;
+  }
+  held_quick_automate_ = false;
+  ShowQuickBox();
+}
+
 std::optional<GURL> MagicanShellController::OnBrowserStartupComplete() {
   DCHECK_CURRENTLY_ON(content::BrowserThread::UI);
   browser_startup_complete_ = true;
+  // A Quick Automate request nobody could show is not kept for a later
+  // profile: it would pop the box unprompted.
+  if (!profile_) {
+    held_quick_automate_ = false;
+  }
   // With a profile, Start() has already posted OpenHeldAttentionLink().
   if (profile_) {
     return std::nullopt;
@@ -668,7 +875,7 @@ bool SetPendingApprovalCount(uint32_t count) {
   return true;
 }
 
-bool OpenAttentionDeepLink(const GURL& url) {
+bool OpenAttentionDeepLink(const GURL& url, Profile* launch_profile) {
   const std::optional<std::string> path = AppPathFromDeepLink(url);
   if (!path) {
     return false;
@@ -679,7 +886,13 @@ bool OpenAttentionDeepLink(const GURL& url) {
     return false;
   }
   MagicanShellController* controller = GetShellController();
-  return controller && controller->HandleAttentionDeepLink(url, *path);
+  return controller &&
+         controller->HandleAttentionDeepLink(url, *path, launch_profile);
+}
+
+bool ShowQuickAutomate(Profile* launch_profile) {
+  MagicanShellController* controller = GetShellController();
+  return controller && controller->HandleQuickAutomate(launch_profile);
 }
 
 std::optional<GURL> OnBrowserStartupComplete() {

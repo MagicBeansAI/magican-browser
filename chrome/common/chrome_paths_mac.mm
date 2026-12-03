@@ -149,19 +149,9 @@ base::FilePath GetFrameworkBundlePath() {
   path = path.DirName().DirName();
   DCHECK_EQ(path.BaseName().value(), "Contents");
 
-  if (base::apple::IsBackgroundOnlyProcess()) {
-    // |path| is Chromium.app/Contents/Frameworks/Chromium Framework.framework/
-    // Versions/X/Helpers/Chromium Helper.app/Contents. Go up three times to
-    // the versioned framework directory.
-    path = path.DirName().DirName().DirName();
-  } else {
-    // |path| is Chromium.app/Contents, so go down to
-    // Chromium.app/Contents/Frameworks/Chromium Framework.framework/Versions/X.
-    path = path.Append("Frameworks")
-               .Append(kFrameworkName)
-               .Append("Versions")
-               .Append(kChromeVersion);
-  }
+  path = FrameworkBundlePathForContents(
+      path, base::apple::IsBackgroundOnlyProcess(),
+      IsMagicanFencedBrowserBundle());
   DCHECK_EQ(path.BaseName().value(), kChromeVersion);
   DCHECK_EQ(path.DirName().BaseName().value(), "Versions");
   DCHECK_EQ(path.DirName().DirName().BaseName().value(), kFrameworkName);
@@ -176,6 +166,38 @@ base::FilePath GetFrameworkBundlePath() {
                 .Extension(),
             ".app");
   return path;
+}
+
+base::FilePath FrameworkBundlePathForContents(const base::FilePath& contents,
+                                              bool background_only,
+                                              bool fenced) {
+  base::FilePath path = contents;
+  if (background_only && !fenced) {
+    // |path| is Chromium.app/Contents/Frameworks/Chromium Framework.framework/
+    // Versions/X/Helpers/Chromium Helper.app/Contents. Go up three times to
+    // the versioned framework directory.
+    return path.DirName().DirName().DirName();
+  }
+  if (fenced) {
+    // Magican: |path| is Magican.app/Contents/Helpers/Magican Fenced
+    // Browser.app/Contents. Go up three times to Magican.app/Contents; the
+    // fenced browser runs the outer app's framework.
+    path = path.DirName().DirName().DirName();
+  }
+  // |path| is Chromium.app/Contents, so go down to
+  // Chromium.app/Contents/Frameworks/Chromium Framework.framework/Versions/X.
+  return path.Append("Frameworks")
+      .Append(kFrameworkName)
+      .Append("Versions")
+      .Append(kChromeVersion);
+}
+
+bool IsMagicanFencedBrowserBundle() {
+  @autoreleasepool {
+    // The running .app's own Info.plist, as IsBackgroundOnlyProcess() reads.
+    NSDictionary* info = [base::apple::MainBundle() infoDictionary];
+    return [info[@(kMagicanFencedBrowserInfoKey)] boolValue] != NO;
+  }
 }
 
 bool GetLocalLibraryDirectory(base::FilePath* result) {

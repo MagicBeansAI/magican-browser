@@ -1,0 +1,211 @@
+# Copyright 2026 The Chromium Authors
+# Use of this source code is governed by a BSD-style license that can be
+# found in the LICENSE file.
+
+# The Linux desktop session behind the OS seam (P7-linux,
+# plans/work/out/design-C1impl-p7-linux.md). Linux only: is_linux is false
+# on ChromeOS, which gets none of this. The D-Bus pieces also need use_dbus.
+
+import("//build/config/features.gni")
+import("//build/config/ozone.gni")
+import("//third_party/webrtc/webrtc.gni")
+
+if (is_linux) {
+  source_set("linux") {
+    # The callers that come to Linux in P7, and the visibility-restricted
+    # seam targets that gain Linux sources in //chrome/browser/magican/os.
+    visibility = [
+      ":capture",
+      ":unit_tests",
+      "//chrome/browser/magican/credential:*",
+      "//chrome/browser/magican/edge:*",
+      "//chrome/browser/magican/host:*",
+      "//chrome/browser/magican/os:*",
+      "//chrome/browser/magican/setup:*",
+      "//chrome/browser/magican/shell:*",
+    ]
+    sources = [
+      "capture_rules_linux.cc",
+      "capture_rules_linux.h",
+      "permission_rules_linux.cc",
+      "permission_rules_linux.h",
+      "session_linux.cc",
+      "session_linux.h",
+      "x11_session_linux.h",
+    ]
+    public_deps = [
+      "//base",
+      "//chrome/browser/magican/os",
+    ]
+    deps = []
+
+    # The X11 probes open their own short-lived connections (L6).
+    if (ozone_platform_x11) {
+      sources += [ "x11_session_linux.cc" ]
+      deps += [ "//ui/gfx/x" ]
+    } else {
+      sources += [ "x11_session_stub_linux.cc" ]
+    }
+
+    if (use_dbus) {
+      sources += [
+        # PermissionStatus, AccessibilityControl (AT-SPI) and Input (L6).
+        "a11y_bus_linux.cc",
+        "a11y_bus_linux.h",
+        "accessibility_control_linux.cc",
+        "accessibility_control_linux.h",
+        "input_linux.cc",
+        "input_linux.h",
+        "permission_status_linux.cc",
+        "permission_status_linux.h",
+        "private_bus_linux.cc",
+        "private_bus_linux.h",
+
+        # The Wayland restore token from the screen-recording consent (L8).
+        "screencast_token_linux.cc",
+        "screencast_token_linux.h",
+      ]
+      public_deps += [ "//dbus" ]
+      deps += [ "//chrome/common:constants" ]
+    }
+  }
+
+  if (use_dbus) {
+    # In-process screen capture through webrtc (L7), and on Wayland through
+    # PipeWire or the Screenshot portal (L8). Kept out of :linux so the
+    # credential socket does not link the capturers.
+    source_set("capture") {
+      visibility = [
+        ":unit_tests",
+        "//chrome/browser/magican/host:*",
+        "//chrome/browser/magican/os:permission_request",
+      ]
+      sources = [
+        "capture_linux.cc",
+        "capture_linux.h",
+        "screenshot_portal_linux.cc",
+        "screenshot_portal_linux.h",
+      ]
+      public_deps = [ "//chrome/browser/magican/os" ]
+      deps = [
+        ":linux",
+        "//base",
+        "//content/public/browser",
+        "//dbus",
+        "//net",
+        "//skia",
+        "//third_party/webrtc_overrides:webrtc_component",
+        "//ui/gfx/codec",
+        "//ui/gfx/geometry",
+        "//url",
+      ]
+      if (rtc_use_pipewire) {
+        configs +=
+            [ "//third_party/webrtc/modules/desktop_capture:pipewire_config" ]
+      }
+    }
+  }
+
+  # P7-linux L11: the autostart read, the notification and the tray's
+  # watcher probe. Same callers as :linux.
+  source_set("login_item") {
+    visibility = [
+      ":unit_tests",
+      "//chrome/browser/magican/os:*",
+      "//chrome/browser/magican/setup:*",
+      "//chrome/browser/magican/shell:*",
+    ]
+    sources = [
+      "login_item_linux.cc",
+      "login_item_linux.h",
+    ]
+    public_deps = [ "//chrome/browser/magican/os" ]
+    deps = [
+      "//base",
+      "//chrome/common",
+    ]
+  }
+
+  source_set("notifications") {
+    visibility = [
+      ":unit_tests",
+      "//chrome/browser/magican/shell:*",
+    ]
+    sources = [
+      "notifications_linux.cc",
+      "notifications_linux.h",
+    ]
+    public_deps = [
+      "//base",
+      "//chrome/browser/magican/os",
+    ]
+    deps = [
+      "//chrome/browser/notifications",
+      "//chrome/browser/notifications:magican_approvals",
+      "//chrome/browser/profiles:profile",
+      "//ui/base",
+      "//ui/message_center/public/cpp",
+      "//url",
+    ]
+  }
+
+  if (use_dbus) {
+    # Whether a well-known bus name has a service: the tray's watcher, and
+    # setup's credential-store row.
+    source_set("desktop_bus") {
+      visibility = [
+        ":unit_tests",
+        "//chrome/browser/magican/setup:*",
+        "//chrome/browser/magican/shell:*",
+      ]
+      sources = [
+        "bus_name_linux.cc",
+        "bus_name_linux.h",
+        "tray_linux.cc",
+        "tray_linux.h",
+      ]
+      public_deps = [
+        ":linux",
+        "//base",
+        "//chrome/browser/magican/os",
+      ]
+      deps = [ "//dbus" ]
+    }
+  }
+
+  source_set("unit_tests") {
+    testonly = true
+    sources = [
+      "capture_rules_linux_unittest.cc",
+      "login_item_linux_unittest.cc",
+      "notifications_linux_unittest.cc",
+      "permission_rules_linux_unittest.cc",
+      "session_linux_unittest.cc",
+    ]
+    deps = [
+      ":linux",
+      ":login_item",
+      ":notifications",
+      "//base",
+      "//testing/gtest",
+    ]
+    if (use_dbus) {
+      sources += [
+        "accessibility_control_linux_unittest.cc",
+        "screencast_token_linux_unittest.cc",
+        "screenshot_portal_linux_unittest.cc",
+        "secret_service_linux_unittest.cc",
+        "tray_linux_unittest.cc",
+      ]
+      deps += [
+        ":capture",
+        ":desktop_bus",
+        "//base/test:test_support",
+        "//chrome/browser/magican/os:credential_store_mutation",
+        "//dbus",
+        "//dbus:test_support",
+        "//testing/gmock",
+      ]
+    }
+  }
+}

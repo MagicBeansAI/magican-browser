@@ -12,6 +12,9 @@
 #include "chrome/browser/glic/experimental_opt_in/glic_experimental_opt_in_ui.h"
 #include "chrome/browser/glic/host/glic_ui.h"
 #if BUILDFLAG(IS_MAC)
+#include "chrome/browser/magican/import/import_ui.h"
+#endif
+#if BUILDFLAG(IS_MAC) || BUILDFLAG(IS_LINUX)
 #include "chrome/browser/magican/setup/setup_ui.h"
 #endif
 #include "chrome/browser/optimization_guide/optimization_guide_internals_ui.h"
@@ -245,8 +248,7 @@
 #include "chrome/browser/ui/webui/watermark/watermark_ui.h"
 #endif
 
-#if BUILDFLAG(IS_MAC)
-#include "chrome/browser/magican/android_observation/android_observation_ui.h"
+#if BUILDFLAG(IS_MAC) || BUILDFLAG(IS_LINUX)
 #include "chrome/browser/magican/edge/edge_settings_ui.h"
 #endif
 
@@ -261,19 +263,25 @@
         // BUILDFLAG(IS_CHROMEOS)
 
 #if BUILDFLAG(IS_MAC)
+#include "chrome/browser/magican/android_observation/android_observation_ui.h"
 #include "chrome/browser/magican/offline/offline_ui.h"
 #include "chrome/browser/magican/settings_ui/settings_ui.h"
 #endif
 
 void RegisterChromeWebUIConfigs() {
-#if BUILDFLAG(IS_MAC)
+#if BUILDFLAG(IS_MAC) || BUILDFLAG(IS_LINUX)
   content::WebUIConfigMap::GetInstance().AddWebUIConfig(
       std::make_unique<magican::setup::SetupUIConfig>());
+#endif
+#if BUILDFLAG(IS_MAC)
   // P4-setup-split: "Run Magician on this Mac" and "Connect to a Magician".
   content::WebUIConfigMap::GetInstance().AddWebUIConfig(
       std::make_unique<magican::setup::RunSetupUIConfig>());
   content::WebUIConfigMap::GetInstance().AddWebUIConfig(
       std::make_unique<magican::setup::ConnectSetupUIConfig>());
+  // magican://import: bring data from other browsers (browser import).
+  content::WebUIConfigMap::GetInstance().AddWebUIConfig(
+      std::make_unique<magican::browser_import::ImportUIConfig>());
 #endif
 
   // Don't add calls to `AddWebUIConfig()` for Ash-specific WebUIs here. Add
@@ -293,8 +301,10 @@ void RegisterChromeWebUIConfigs() {
 #endif  // BUILDFLAG(IS_CHROMEOS)
 
   auto& map = content::WebUIConfigMap::GetInstance();
-#if BUILDFLAG(IS_MAC)
+#if BUILDFLAG(IS_MAC) || BUILDFLAG(IS_LINUX)
   map.AddWebUIConfig(std::make_unique<magican::edge::EdgeSettingsUIConfig>());
+#endif
+#if BUILDFLAG(IS_MAC)
   // Magican: the trusted Android observation approval (desktop-removal B4).
   map.AddWebUIConfig(
       std::make_unique<

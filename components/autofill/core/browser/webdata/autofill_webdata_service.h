@@ -166,6 +166,11 @@ class AutofillWebDataService : public WebDataServiceBase {
   void UpdateAutocompleteEntries(
       const std::vector<AutocompleteEntry>& autocomplete_entries);
 
+  // Magican: schedules a task that adds imported autocomplete entries which
+  // don't exist yet, leaving existing rows (and their usage data) untouched.
+  void MergeImportedAutocompleteEntries(
+      const std::vector<AutocompleteEntry>& autocomplete_entries);
+
   // Schedules a task to add a local IBAN to the web database.
   void AddLocalIban(const Iban& iban);
 

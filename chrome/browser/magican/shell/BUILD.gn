@@ -2,14 +2,19 @@
 # Use of this source code is governed by a BSD-style license that can be
 # found in the LICENSE file.
 
-# Magican: the menu-bar item, its quick box and the attention window (macOS).
-# Off unless --enable-features=MagicanMenuBarItem. Designs:
-# plans/work/out/design-P1quick.md, plans/work/out/design-C2-p2-06.md.
+# Magican: the menu-bar item (macOS) or tray item (Linux), its quick box and
+# the attention window. Off unless --enable-features=MagicanMenuBarItem
+# (P7-linux: Linux, not ChromeOS). Designs: plans/work/out/design-P1quick.md,
+# plans/work/out/design-C2-p2-06.md, plans/work/out/design-C1impl-p7-linux.md.
 
+import("//build/config/features.gni")
 import("//build/config/ui.gni")
 
-assert(is_mac)
+assert(is_mac || is_linux)
 assert(toolkit_views)
+if (is_linux) {
+  assert(use_dbus, "Magican's Linux tray and notifications need use_dbus")
+}
 
 # Pure path, URL and bounds logic, kept apart for unit tests.
 source_set("app_path") {
@@ -27,6 +32,61 @@ source_set("app_path") {
     "//chrome/common",
     "//net",
   ]
+}
+
+# The pure part of routing a magican: URL the OS hands the browser (P7-linux
+# L12). Builds everywhere, so its unit test runs on macOS too.
+source_set("os_url_rules") {
+  sources = [
+    "magican_os_url_rules.cc",
+    "magican_os_url_rules.h",
+  ]
+  public_deps = [ "//url" ]
+  deps = [
+    ":app_path",
+    "//base",
+    "//chrome/browser:magican_url",
+    "//chrome/common",
+  ]
+}
+
+if (is_linux) {
+  # What StartupBrowserCreator calls: a leaf, so it does not pull the shell
+  # and Edge into //chrome/browser/ui/startup (P7-linux L12).
+  source_set("os_url_hook") {
+    sources = [
+      "magican_os_url_hook.cc",
+      "magican_os_url_hook.h",
+    ]
+    public_deps = [
+      "//base",
+      "//url",
+    ]
+    deps = [ "//base" ]
+  }
+
+  # The router that acts on it: Edge enrollment, Quick Automate, the
+  # attention window and tabs. macOS keeps its own handler in AppController.
+  source_set("os_url") {
+    sources = [
+      "magican_os_url.cc",
+      "magican_os_url.h",
+    ]
+    public_deps = [ "//url" ]
+    deps = [
+      ":os_url_hook",
+      ":os_url_rules",
+      ":shell",
+      "//base",
+      "//chrome/browser/magican/edge",
+      "//chrome/browser/profiles:profile",
+      "//chrome/browser/profiles:profile_manager",
+      "//chrome/browser/ui/navigator",
+      "//chrome/common",
+      "//content/public/browser",
+      "//ui/base",
+    ]
+  }
 }
 
 # Pure menu-bar item logic: the menu's composition and the count's text.
@@ -80,7 +140,7 @@ source_set("shell") {
     "//chrome/browser/content_settings",
     "//chrome/browser/content_settings:content_settings_factory",
     "//chrome/browser/lifetime",
-    "//chrome/browser/magican/android_observation",
+    "//chrome/browser/magican/common:headless_gate",
     "//chrome/browser/magican/host",
     "//chrome/browser/media/webrtc",
     "//chrome/browser/prefs",
@@ -108,16 +168,31 @@ source_set("shell") {
     "//ui/events",
     "//ui/views/controls/webview",
   ]
+
+  if (is_mac) {
+    deps += [ "//chrome/browser/magican/android_observation" ]
+  }
+
+  if (is_linux) {
+    # P7-linux L13: the desktop notification and the tray watcher probe.
+    deps += [
+      "//chrome/browser/magican/os/linux:desktop_bus",
+      "//chrome/browser/magican/os/linux:notifications",
+      "//components/keep_alive_registry",
+    ]
+  }
 }
 
 source_set("unit_tests") {
   testonly = true
   sources = [
     "magican_app_path_unittest.cc",
+    "magican_os_url_rules_unittest.cc",
     "magican_tray_unittest.cc",
   ]
   deps = [
     ":app_path",
+    ":os_url_rules",
     ":tray",
     "//base",
     "//base/test:test_support",
@@ -128,6 +203,11 @@ source_set("unit_tests") {
     "//ui/gfx/geometry",
     "//url",
   ]
+  if (is_linux) {
+    # The launch hook's queue and the profile gate (P7-linux L12).
+    sources += [ "magican_os_url_hook_unittest.cc" ]
+    deps += [ ":os_url_hook" ]
+  }
 }
 
 # The tray's View Logs… end to end, with the engine down. Joined to

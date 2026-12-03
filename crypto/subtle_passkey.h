@@ -28,6 +28,10 @@ namespace chromeos::onc {
 crypto::SubtlePassKey MakeCryptoPassKey();
 }
 
+namespace importer {
+crypto::SubtlePassKey MakeCryptoPassKeyForChromiumSafeStorage();
+}
+
 namespace os_crypt_async {
 class FreedesktopSecretKeyProvider;
 class KeychainKeyProvider;
@@ -82,6 +86,10 @@ class CRYPTO_EXPORT SubtlePassKey final {
   // compatibility with existing persisted data.
   friend class os_crypt_async::FreedesktopSecretKeyProvider;
   friend class os_crypt_async::KeychainKeyProvider;
+
+  // Magican's browser import decrypts passwords another Chromium-family
+  // browser saved, so it must use that browser's fixed PBKDF2 parameters.
+  friend SubtlePassKey importer::MakeCryptoPassKeyForChromiumSafeStorage();
 
   // This class uses custom scrypt parameters and has to keep doing so for
   // compatibility with a server-side implementation.

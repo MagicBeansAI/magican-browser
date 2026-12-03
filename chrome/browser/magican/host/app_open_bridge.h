@@ -44,6 +44,20 @@ void SetOpenAppPathHandler(OpenAppPathHandler handler);
 // ServeChecked passes this to ReplyForAppOpen.
 AppOpenResult OpenRegisteredAppPath(std::string_view path);
 
+// The count of approvals waiting for the user, pushed by the engine for the
+// shell's tray and notification (P7-linux: nothing else produces it there; on
+// macOS the notify overlay does). Same contract as the app-open hook: the
+// shell installs it, the gateway accept thread runs it and never waits, an
+// empty callback clears it. kPosted means the count was handed to the UI
+// thread; kShellAbsent means no shell is running.
+using PendingApprovalsHandler =
+    base::RepeatingCallback<AppOpenResult(unsigned int count)>;
+
+void SetPendingApprovalsHandler(PendingApprovalsHandler handler);
+
+// ServeChecked passes this to ReplyForPendingApprovals.
+AppOpenResult ReportRegisteredPendingApprovals(unsigned int count);
+
 }  // namespace magican::host
 
 #endif  // CHROME_BROWSER_MAGICAN_HOST_APP_OPEN_BRIDGE_H_

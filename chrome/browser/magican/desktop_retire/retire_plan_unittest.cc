@@ -4,10 +4,10 @@
 
 #include "chrome/browser/magican/desktop_retire/retire_plan.h"
 
+#include <algorithm>
 #include <string>
 #include <vector>
 
-#include "base/containers/contains.h"
 #include "base/files/file_path.h"
 #include "base/strings/strcat.h"
 #include "base/strings/utf_string_conversions.h"
@@ -412,7 +412,7 @@ TEST(DesktopRetirePlanTest, CopiesOutsideApplicationsAreReportedOnce) {
   ConsentContent content = ConsentContentFor(plan, false);
   EXPECT_EQ(content.lines.back(), ConsentLine::kLeftInPlace);
   EXPECT_EQ(content.left_in_place, std::vector<std::string>{build.value()});
-  EXPECT_FALSE(base::Contains(content.lines, ConsentLine::kLeftovers))
+  EXPECT_FALSE(std::ranges::contains(content.lines, ConsentLine::kLeftovers))
       << "a copy that stays is never called replaced";
   EXPECT_FALSE(content.more_left_in_place);
   for (int i = 0; i < 4; ++i) {
@@ -534,7 +534,7 @@ TEST(DesktopRetirePlanTest, NeverReplacedWhileAnUnverifiedCopyExists) {
   EXPECT_TRUE(plan.desktop_bundle_found);
   EXPECT_TRUE(plan.bundles_to_trash.empty()) << "never moved";
   const ConsentContent content = ConsentContentFor(plan, false);
-  EXPECT_FALSE(base::Contains(content.lines, ConsentLine::kLeftovers));
+  EXPECT_FALSE(std::ranges::contains(content.lines, ConsentLine::kLeftovers));
   EXPECT_EQ(content.lines.back(), ConsentLine::kUnverifiedCopies);
   EXPECT_EQ(content.unverified,
             std::vector<std::string>{"/Applications/Magican.app"});

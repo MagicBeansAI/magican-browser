@@ -15,6 +15,10 @@
 
 namespace magican::settings {
 
+// The `os` word for this build: "macos" on macOS, "linux" on Linux (not
+// ChromeOS), and empty elsewhere, which the path helpers below refuse.
+std::string_view CurrentOsName();
+
 // `os` is "macos" or "linux". Empty when `home` is empty or `os` is neither.
 // macOS: ~/Library/Application Support/dev.magician.desktop/config/magician.toml
 // Linux: ~/.config/magician/config/magician.toml

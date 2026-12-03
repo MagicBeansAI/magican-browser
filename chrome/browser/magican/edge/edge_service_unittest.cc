@@ -18,6 +18,7 @@
 #include "base/json/json_writer.h"
 #include "base/memory/raw_ptr.h"
 #include "base/test/task_environment.h"
+#include "build/build_config.h"
 #include "chrome/browser/magican/automation/client_identity.h"
 #include "chrome/browser/magican/automation/private_endpoint.h"
 #include "chrome/browser/magican/edge/edge_browser_control.h"
@@ -366,6 +367,39 @@ TEST_F(EdgeServiceOwnershipTest, PairedIrohSelectionWaitsForLiveLease) {
   EXPECT_FALSE(service_.GetStatus().iroh_selected);
   EXPECT_EQ(service_.EffectiveEngineBaseUrl(), origin);
   EXPECT_EQ(1, credentials_.background_reads);
+}
+
+TEST(EdgeServicePeerRouteTest, LocalSupportIsPerPlatform) {
+#if BUILDFLAG(IS_MAC)
+  EXPECT_TRUE(EdgeService::kPeerRouteSupportedLocally);
+#else
+  // Linux has no iroh helper app: the route can never be opened there.
+  EXPECT_FALSE(EdgeService::kPeerRouteSupportedLocally);
+#endif
+  EXPECT_EQ(EdgeService::Status().peer_supported,
+            EdgeService::kPeerRouteSupportedLocally);
+}
+
+TEST(EdgeServicePeerRouteTest, PeerNeedsBothTheAdvertisementAndLocalSupport) {
+  EdgeService::Status status;
+  for (const bool advertised : {false, true}) {
+    for (const bool supported : {false, true}) {
+      status.peer_advertised = advertised;
+      status.peer_supported = supported;
+      EXPECT_EQ(EdgeService::PeerRouteSelectable(status),
+                advertised && supported);
+    }
+  }
+}
+
+TEST(EdgeServicePeerRouteTest, HttpsIsIndependentOfPeerSupport) {
+  EdgeService::Status status;
+  status.https_advertised = true;
+  status.peer_advertised = true;
+  status.peer_supported = false;
+  EXPECT_FALSE(EdgeService::PeerRouteSelectable(status));
+  // The HTTPS offer reads its own advertisement only.
+  EXPECT_TRUE(status.https_advertised);
 }
 
 }  // namespace

@@ -1,0 +1,87 @@
+# Copyright 2026 The Chromium Authors
+# Use of this source code is governed by a BSD-style license that can be
+# found in the LICENSE file.
+
+# magican://import (browser import slices 9, 11 and 12). Chromium-family
+# import, and so this page, is macOS-only for v1.
+assert(is_mac)
+
+declare_args() {
+  # Absolute path to unified-ui's build-desktop-import/ output.
+  magican_import_assets_dir = ""
+}
+
+source_set("constants") {
+  sources = [ "import_constants.h" ]
+}
+
+action("import_resources") {
+  script = "generate_resources.py"
+  outputs = [ "$target_gen_dir/import_resources.h" ]
+  args = [
+    "--output",
+    rebase_path(outputs[0], root_build_dir),
+  ]
+  if (magican_import_assets_dir != "") {
+    inputs = [
+      "$magican_import_assets_dir/import.css",
+      "$magican_import_assets_dir/import.js",
+      "$magican_import_assets_dir/index.html",
+    ]
+    args += [
+      "--assets",
+      rebase_path(magican_import_assets_dir, root_build_dir),
+    ]
+  }
+}
+
+source_set("import") {
+  sources = [
+    "import_page_handler.cc",
+    "import_page_handler.h",
+    "import_plan.cc",
+    "import_plan.h",
+    "import_run.cc",
+    "import_run.h",
+    "import_types.cc",
+    "import_types.h",
+    "import_ui.cc",
+    "import_ui.h",
+  ]
+  public_deps = [
+    ":constants",
+    "//base",
+    "//chrome/browser/importer",
+    "//chrome/browser/profiles:profile",
+    "//components/user_data_importer/common",
+    "//content/public/browser",
+  ]
+  deps = [
+    ":import_resources",
+    "//chrome/browser:browser_process",
+    "//chrome/browser:shell_integration",
+    "//chrome/browser/profiles:profile_manager",
+    "//chrome/browser/profiles:profile_util",
+    "//chrome/browser/profiles/keep_alive",
+    "//chrome/common/importer",
+    "//components/prefs",
+    "//content/public/common",
+    "//services/network/public/mojom:mojom_content_security_policy",
+    "//url",
+  ]
+}
+
+source_set("unit_tests") {
+  testonly = true
+  sources = [
+    "import_plan_unittest.cc",
+    "import_types_unittest.cc",
+  ]
+  deps = [
+    ":import",
+    "//base",
+    "//chrome/browser/importer",
+    "//components/user_data_importer/common",
+    "//testing/gtest",
+  ]
+}

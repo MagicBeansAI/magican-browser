@@ -9,6 +9,10 @@
 #include "chrome/utility/importer/bookmarks_file_importer.h"
 #include "chrome/utility/importer/firefox_importer.h"
 
+#if !BUILDFLAG(IS_CHROMEOS)
+#include "chrome/utility/importer/chromium_importer.h"
+#endif
+
 #if BUILDFLAG(IS_WIN)
 #include "chrome/common/importer/edge_importer_utils_win.h"
 #include "chrome/utility/importer/edge_importer_win.h"
@@ -39,6 +43,8 @@ scoped_refptr<Importer> CreateImporterByType(
 #if !BUILDFLAG(IS_CHROMEOS)
     case user_data_importer::TYPE_FIREFOX:
       return new FirefoxImporter();
+    case user_data_importer::TYPE_CHROMIUM:
+      return new ChromiumImporter();
 #endif
 #if BUILDFLAG(IS_MAC)
     case user_data_importer::TYPE_SAFARI:

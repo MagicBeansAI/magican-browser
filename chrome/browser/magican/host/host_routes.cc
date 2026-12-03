@@ -17,6 +17,7 @@
 #include "base/strings/string_util.h"
 #include "base/strings/utf_string_conversions.h"
 #include "base/values.h"
+#include "build/build_config.h"
 #include "url/gurl.h"
 #include "url/origin.h"
 
@@ -133,6 +134,11 @@ std::string StatusBody(const settings::RouteSettings& settings) {
   gateway.Set("app_url", AppUrl(settings));
   base::DictValue body;
   body.Set("gateway", std::move(gateway));
+#if BUILDFLAG(IS_LINUX)
+  // The macOS body stays as Tauri wrote it. Linux names its platform, as
+  // the desktop's automation status does.
+  body.Set("platform", "linux");
+#endif
   return Json(body);
 }
 
@@ -293,6 +299,38 @@ std::optional<RouteReply> ReplyForAppOpen(std::string_view method,
       // why, so the route is not an oracle.
       return Fail(400, "Bad Request", "refused");
     }
+    case AppOpenResult::kShellAbsent:
+      return Fail(503, "Service Unavailable",
+                  "The attention shell is not running");
+  }
+  NOTREACHED();
+}
+
+std::optional<RouteReply> ReplyForPendingApprovals(
+    std::string_view method,
+    std::string_view path,
+    std::string_view body,
+    ReportPendingApprovalsFn report) {
+  if (method != "POST" || path != "/host/app/pending-approvals") {
+    return std::nullopt;
+  }
+  constexpr int kMaxPendingApprovals = 1000000;
+  const std::optional<base::DictValue> request =
+      base::JSONReader::ReadDict(body, base::JSON_PARSE_RFC);
+  const std::optional<int> count =
+      request ? request->FindInt("count") : std::nullopt;
+  if (!count || *count < 0 || *count > kMaxPendingApprovals) {
+    return Fail(400, "Bad Request", "invalid pending-approvals payload");
+  }
+  switch (report ? report(static_cast<unsigned int>(*count))
+                 : AppOpenResult::kShellAbsent) {
+    case AppOpenResult::kPosted: {
+      base::DictValue ok;
+      ok.Set("ok", true);
+      return Ok(Json(ok));
+    }
+    case AppOpenResult::kRefused:
+      return Fail(400, "Bad Request", "refused");
     case AppOpenResult::kShellAbsent:
       return Fail(503, "Service Unavailable",
                   "The attention shell is not running");
