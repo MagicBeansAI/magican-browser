@@ -41,6 +41,7 @@
 #include "chrome/browser/ui/webui/settings/settings_localized_strings_provider.h"
 #include "chrome/common/chrome_switches.h"
 #include "chrome/common/pref_names.h"
+#include "components/signin/public/base/signin_pref_names.h"
 #include "chrome/common/url_constants.h"
 #include "chrome/test/base/test_chrome_web_ui_controller_factory.h"
 #include "chrome/test/base/testing_browser_process.h"
@@ -705,8 +706,16 @@ TEST_F(PeopleHandlerTest, AcquireSyncBlockerWhenLoadingSyncSettingsSubpage) {
   auto navigation = content::NavigationSimulator::CreateBrowserInitiated(
       chrome::GetSettingsUrl(chrome::kSyncSetupSubPage), web_contents());
   navigation->Start();
-  handler_->InitializeSyncBlocker();
 
+  // Google sign-in is forced off for the run. A setup-in-progress handle
+  // would pause Magican sync, so the stock sub-page does not take one
+  // (people_handler.cc, account_consistency_mode_manager.cc).
+  profile()->GetPrefs()->SetBoolean(prefs::kSigninAllowed, false);
+  handler_->InitializeSyncBlocker();
+  EXPECT_FALSE(handler_->sync_blocker_);
+
+  profile()->GetPrefs()->SetBoolean(prefs::kSigninAllowed, true);
+  handler_->InitializeSyncBlocker();
   EXPECT_TRUE(handler_->sync_blocker_);
 }
 
