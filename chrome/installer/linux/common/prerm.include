@@ -9,15 +9,33 @@ for icon in @@logo_resources_png; do
   "$XDG_ICON_RESOURCE" uninstall --size "${size}" "@@PACKAGE"
 done
 
-# Magican (P7-linux L15): drop our handler entries from the legacy system
-# defaults list on removal ("remove" for Debian/Ubuntu, "0" for RPM), so no
-# MIME type is left pointing at a desktop file that is gone.
+# Magican (P7-linux L15): on final removal ("remove" for Debian/Ubuntu, "0" for
+# RPM) take our desktop ids out of the legacy system defaults list. Only exact
+# ids are removed, in any position of an entry; the other apps in an entry keep
+# their order, an entry that becomes empty is dropped, and every other line is
+# written back unchanged.
 if [ "$1" = "remove" ] || [ "$1" = "0" ]; then
   MAGICAN_DEFAULTS_LIST="/usr/share/applications/defaults.list"
   if [ -f "$MAGICAN_DEFAULTS_LIST" ]; then
-    sed -i -e 's/;@@PACKAGE\.desktop//g' -e 's/=@@PACKAGE\.desktop;\{0,1\}$/=/' \
-      "$MAGICAN_DEFAULTS_LIST" || true
-    sed -i -e '/^[^=]*=$/d' "$MAGICAN_DEFAULTS_LIST" || true
+    MAGICAN_DEFAULTS_NEW="$MAGICAN_DEFAULTS_LIST.magican.$$"
+    if awk -v id1="@@PACKAGE.desktop" -v id2="@@rdn_desktop.desktop" '
+      /^[ \t]*#/ || index($0, "=") == 0 { print; next }
+      {
+        eq = index($0, "=")
+        key = substr($0, 1, eq - 1)
+        n = split(substr($0, eq + 1), tok, ";")
+        out = ""; kept = 0; dropped = 0
+        for (i = 1; i <= n; i++) {
+          if (tok[i] == id1 || tok[i] == id2) { dropped = 1; continue }
+          if (tok[i] == "") continue
+          out = out tok[i] ";"; kept++
+        }
+        if (!dropped) { print; next }
+        if (kept > 0) print key "=" out
+      }' "$MAGICAN_DEFAULTS_LIST" > "$MAGICAN_DEFAULTS_NEW"; then
+      cat "$MAGICAN_DEFAULTS_NEW" > "$MAGICAN_DEFAULTS_LIST" || true
+    fi
+    rm -f "$MAGICAN_DEFAULTS_NEW"
   fi
 fi
 
