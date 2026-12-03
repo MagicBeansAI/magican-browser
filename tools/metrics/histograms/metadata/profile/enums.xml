@@ -436,6 +436,7 @@ chromium-metrics-reviews@google.com.
   <int value="45" label="kFetchKeepAlive"/>
   <int value="46" label="kOmniboxEverywhere"/>
   <int value="47" label="kMagicanShell"/>
+  <int value="48" label="kMagicanImport"/>
 </enum>
 
 <!-- LINT.IfChange(ProfileLockStatus) -->

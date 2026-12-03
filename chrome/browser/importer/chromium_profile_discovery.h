@@ -7,6 +7,7 @@
 
 #include <stdint.h>
 
+#include <optional>
 #include <string>
 #include <string_view>
 #include <vector>
@@ -16,6 +17,7 @@
 #include "base/functional/callback.h"
 #include "build/build_config.h"
 #include "components/user_data_importer/common/importer_data_types.h"
+#include "url/gurl.h"
 
 namespace importer {
 
@@ -60,6 +62,14 @@ std::vector<user_data_importer::SourceProfile> DetectChromiumProfiles(
     bool include_unconfirmed,
     std::string_view default_browser_bundle_id,
     const IsBundleRunningCallback& is_running);
+
+// The custom home page `profile_path`'s Preferences select, read the same way
+// the importer does (HOME_PAGE): nullopt when the profile uses the New Tab
+// page, has no home page, or it is not http(s). File reads only. For the
+// magican://import plan, so the user sees the page before it is imported (a
+// hijacked home page must not carry over silently).
+std::optional<GURL> ReadChromiumProfileHomePage(
+    const base::FilePath& profile_path);
 
 // The registry row whose bundle id matches `bundle_id` (case-insensitive),
 // confirmed or not; nullptr if none.

@@ -194,7 +194,9 @@ class ChromiumPasswordImportSession {
   void ResolveConflicts(const std::vector<int>& selected_ids);
 
   // Stops everything still pending and reports kCancelled (unless the session
-  // already finished).
+  // already finished). Also drops PasswordImporter, so plaintext it holds for
+  // conflicts that were never resolved is freed; ResolveConflicts() then does
+  // nothing.
   void Cancel();
 
   base::WeakPtr<ChromiumPasswordImportSession> GetWeakPtr();

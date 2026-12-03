@@ -29,6 +29,9 @@ namespace {
 // Local State is small; anything larger is not a real one.
 constexpr size_t kMaxLocalStateBytes = 16 * 1024 * 1024;
 
+// The importer's cap for Preferences (chromium_importer.cc).
+constexpr size_t kMaxPreferencesBytes = 32 * 1024 * 1024;
+
 // Directories Chromium keeps next to real profiles that are never imported.
 constexpr std::string_view kNonProfileDirs[] = {"Guest Profile",
                                                 "System Profile"};
@@ -303,6 +306,36 @@ std::vector<user_data_importer::SourceProfile> DetectChromiumProfiles(
     }
   }
   return profiles;
+}
+
+std::optional<GURL> ReadChromiumProfileHomePage(
+    const base::FilePath& profile_path) {
+  base::ScopedBlockingCall scoped_blocking_call(FROM_HERE,
+                                                base::BlockingType::MAY_BLOCK);
+  // Preferences is a JSON file Chromium replaces atomically, so reading the
+  // live file is safe (unlike the SQLite databases, which are only ever read
+  // from a private copy).
+  std::string contents;
+  if (profile_path.empty() || !base::ReadFileToStringWithMaxSize(
+                                  profile_path.AppendASCII("Preferences"),
+                                  &contents, kMaxPreferencesBytes)) {
+    return std::nullopt;
+  }
+  std::optional<base::DictValue> prefs =
+      base::JSONReader::ReadDict(contents, base::JSON_PARSE_RFC);
+  // Same rules as ChromiumImporter::ImportHomePage().
+  if (!prefs || prefs->FindBool("homepage_is_newtabpage").value_or(true)) {
+    return std::nullopt;
+  }
+  const std::string* homepage = prefs->FindString("homepage");
+  if (!homepage) {
+    return std::nullopt;
+  }
+  GURL url(*homepage);
+  if (!url.is_valid() || !url.SchemeIsHTTPOrHTTPS()) {
+    return std::nullopt;
+  }
+  return url;
 }
 
 const ChromiumBrowserInfo* FindChromiumBrowserByBundleId(

@@ -259,7 +259,7 @@ void ChromiumPasswordImportSession::OnSourceReadFinished(bool read_failed) {
 void ChromiumPasswordImportSession::ResolveConflicts(
     const std::vector<int>& selected_ids) {
   DCHECK_CALLED_ON_VALID_SEQUENCE(sequence_checker_);
-  if (!awaiting_conflicts_ ||
+  if (!awaiting_conflicts_ || !importer_ ||
       !importer_->IsState(
           password_manager::PasswordImporter::kUserInteractionRequired)) {
     return;
@@ -287,6 +287,9 @@ void ChromiumPasswordImportSession::Cancel() {
   weak_ptr_factory_.InvalidateWeakPtrs();
   pending_rows_.clear();
   awaiting_conflicts_ = false;
+  // PasswordImporter keeps every decrypted row while conflicts wait: free it
+  // now rather than when the owner gets round to destroying the session.
+  importer_.reset();
   Finish(Outcome::kCancelled);
 }
 
@@ -401,6 +404,9 @@ void ChromiumPasswordImportSession::OnDecrypted(DecryptResult result) {
   if (result.wrong_key) {
     summary_.offer_csv_fallback = true;
     Finish(Outcome::kSkippedWrongKey);
+    return;
+  }
+  if (!importer_) {
     return;
   }
   importer_->Import(
