@@ -288,12 +288,12 @@ void StartupBrowserCreatorImpl::Launch(
   MaybeToggleFullscreen(browser);
 
 #if BUILDFLAG(IS_MAC)
-  if (process_startup == chrome::startup::IsProcessStartup::kYes &&
-      browser->GetProfile() == profile_ &&
+  if (browser->GetProfile() == profile_ &&
       browser->GetType() == BrowserWindowInterface::Type::TYPE_NORMAL) {
     magican::welcome::MaybeShowWelcomeOnStartup(
         *profile_, *command_line_,
-        is_first_run_ == chrome::startup::IsFirstRun::kYes);
+        /*allow_dev_preview=*/
+        process_startup == chrome::startup::IsProcessStartup::kYes);
   }
 #endif
 }

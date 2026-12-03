@@ -476,6 +476,7 @@ source_set("impl") {
   }
 
   if (is_mac) {
+    deps += [ "//chrome/browser/magican/welcome:policy" ]
     deps += [
       "//chrome/browser/magican/setup:constants",
       "//chrome/browser/ui/cocoa",

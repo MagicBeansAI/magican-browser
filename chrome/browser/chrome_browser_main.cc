@@ -57,6 +57,9 @@
 #include "chrome/browser/performance_monitor/chrome_browser_main_extra_parts_performance_monitor.h"
 #include "chrome/browser/policy/chrome_browser_policy_connector.h"
 #include "chrome/browser/profiles/chrome_browser_main_extra_parts_profiles.h"
+#if BUILDFLAG(IS_MAC)
+#include "chrome/browser/magican/welcome/welcome_window.h"
+#endif
 #include "chrome/browser/profiles/profile.h"
 #include "extensions/buildflags/buildflags.h"
 
@@ -2064,6 +2067,15 @@ int ChromeBrowserMainParts::PreMainMessageLoopRunImpl() {
   if (profile_info.mode == StartupProfileMode::kError) {
     return content::RESULT_CODE_NORMAL_EXIT;
   }
+
+#if BUILDFLAG(IS_MAC)
+  // Keep Welcome pending even when this launch creates no browser window.
+  if (profile_info.profile) {
+    magican::welcome::PrepareFirstRunWelcome(
+        *profile_info.profile, *base::CommandLine::ForCurrentProcess(),
+        first_run::IsChromeFirstRun());
+  }
+#endif
 
 #if !BUILDFLAG(IS_ANDROID)
   // The first run sentinel must be created after the process singleton was

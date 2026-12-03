@@ -13,6 +13,17 @@ source_set("constants") {
   sources = [ "welcome_constants.h" ]
 }
 
+source_set("policy") {
+  sources = [
+    "welcome_policy.cc",
+    "welcome_policy.h",
+  ]
+  deps = [
+    "//components/prefs",
+    "//url",
+  ]
+}
+
 action("welcome_resources") {
   script = "generate_resources.py"
   inputs = [ "welcome_bridge.js" ]
@@ -48,12 +59,15 @@ source_set("welcome") {
     "//content/public/browser",
   ]
   deps = [
+    ":policy",
     ":welcome_resources",
     "//base",
     "//chrome/browser/magican/common:headless_gate",
     "//chrome/browser/magican/import:constants",
     "//chrome/browser/magican/theme",
     "//chrome/browser/profiles:profile",
+    "//chrome/browser/profiles:profile_manager",
+    "//chrome/browser/ui/browser_window",
     "//chrome/browser/ui/navigator",
     "//chrome/common:constants",
     "//chrome/common:magican_ui_origin",
@@ -71,4 +85,16 @@ source_set("welcome") {
   if (is_debug && !is_official_build) {
     defines = [ "MAGICAN_ENABLE_WELCOME_DEV_URL" ]
   }
+}
+
+
+source_set("unit_tests") {
+  testonly = true
+  sources = [ "welcome_policy_unittest.cc" ]
+  deps = [
+    ":policy",
+    "//components/prefs:test_support",
+    "//testing/gtest",
+    "//url",
+  ]
 }

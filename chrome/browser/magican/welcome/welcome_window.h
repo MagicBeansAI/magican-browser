@@ -23,12 +23,16 @@ namespace magican::welcome {
 void ShowWelcomeWindow(Profile& profile);
 // Focus an existing packaged window without opening or restarting Welcome.
 void FocusWelcomeWindow(Profile& profile);
+// Records the sentinel decision before background startup can return.
+void PrepareFirstRunWelcome(Profile& profile,
+                            const base::CommandLine& command_line,
+                            bool is_first_run);
 bool ShouldShowWelcomeOnStartup(Profile& profile,
                                 const base::CommandLine& command_line,
-                                bool is_first_run);
+                                bool allow_dev_preview);
 void MaybeShowWelcomeOnStartup(Profile& profile,
                                const base::CommandLine& command_line,
-                               bool is_first_run);
+                               bool allow_dev_preview);
 
 // Both loader and loaderless navigations in the dedicated WebContents are
 // checked. Ordinary tabs are unaffected.
@@ -37,6 +41,7 @@ void MaybeAddWelcomeNavigationThrottle(
 
 // Preview URLs served by the dev server never have the packaged bridge.
 bool IsPackagedWelcomeWindow(content::WebContents& contents);
+bool IsWelcomePreviewWindow(content::WebContents& contents);
 
 }  // namespace magican::welcome
 

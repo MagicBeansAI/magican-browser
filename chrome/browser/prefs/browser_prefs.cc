@@ -520,6 +520,10 @@
 #include "chrome/browser/magican/setup/setup_constants.h"
 #endif
 
+#if BUILDFLAG(IS_MAC)
+#include "chrome/browser/magican/welcome/welcome_policy.h"
+#endif
+
 #if BUILDFLAG(IS_MAC) || BUILDFLAG(IS_LINUX)
 #include "chrome/browser/magican/sync/magican_sync_prefs.h"  // nogncheck
 #endif
@@ -2182,6 +2186,9 @@ void RegisterProfilePrefs(user_prefs::PrefRegistrySyncable* registry,
 #endif
 #if BUILDFLAG(IS_MAC) || BUILDFLAG(IS_LINUX)
   magican::sync::RegisterProfilePrefs(registry);
+#endif
+#if BUILDFLAG(IS_MAC)
+  magican::welcome::RegisterWelcomePrefs(*registry);
 #endif
   RegisterPrefersDefaultScrollbarStylesPrefs(registry);
   RegisterSafetyHubProfilePrefs(registry);

@@ -6,21 +6,21 @@ the absolute directory containing `index.html`, `welcome.js`, and
 `welcome.css`. The regular-profile alias is `magican://welcome`, backed by
 `chrome://magican-welcome/`.
 
-On a normal process startup, Chromium's cached first-run sentinel decision
-controls automatic display. When eligible, Welcome takes the place of the
-stock first-run dialog. The browser opens a centered frameless window for
-the regular profile and leaves ordinary browser startup intact. The window
-skips headless, testing, app, kiosk and suppressed first-run/startup windows.
-Use **Settings → Appearance → Welcome to Magican** to reopen it. Escape and
-Browse for now return to the browser. Browser import opens in a normal tab
-and leaves the Welcome page alive. An unbundled build skips automatic
-display and offers a fallback page when opened explicitly from Settings.
+Chromium's first-run sentinel schedules Welcome for the initial profile.
+The pending display is saved separately, so a background launch can hand
+off to the first normal browser window in the same process or after a
+restart. Showing the packaged window completes the display state. Setup
+progress belongs to the setup engine. Headless, test, app and kiosk paths
+skip automatic display. Settings → Appearance → Welcome to Magican can
+reopen the frameless window. Browser import opens in a separate tab.
 
 Non-official debug builds can open the Vite preview with
-`--magican-onboarding-dev-url=http://127.0.0.1:5173/`. A valid explicit
-preview also works for an existing profile. Automatic startup still respects
-the skip flags. Only literal loopback hosts are accepted. Both loader and
-loaderless navigations are kept on the chosen origin and popups are denied.
+`--magican-onboarding-dev-url=http://127.0.0.1:5173/`. The preview accepts
+literal loopback URLs outside the configured live Magician UI origin.
+It uses a separate off-the-record context and receives only fixture data
+from the bundle. Its WebContents receives no production Magican document
+bindings. The navigation throttles keep it on its own origin, and popup
+creation is blocked.
 Other builds ignore the flag. The packaged host uses bundled assets and system
 font fallbacks for remote theme fonts.
 

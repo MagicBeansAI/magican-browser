@@ -19,9 +19,15 @@
 #include "chrome/browser/magican/common/headless_gate.h"
 #include "chrome/browser/magican/import/import_constants.h"
 #include "chrome/browser/magican/welcome/welcome_constants.h"
+#include "chrome/browser/magican/welcome/welcome_policy.h"
 #include "chrome/browser/magican/welcome/welcome_ui.h"
 #include "chrome/browser/profiles/profile.h"
+#include "chrome/browser/profiles/profile_destroyer.h"
 #include "chrome/browser/profiles/profile_observer.h"
+#include "chrome/browser/ui/browser_window/public/browser_collection_observer.h"
+#include "chrome/browser/ui/browser_window/public/browser_window_interface.h"
+#include "chrome/browser/ui/browser_window/public/global_browser_collection.h"
+#include "chrome/browser/ui/browser_window/public/profile_browser_collection.h"
 #include "chrome/browser/ui/navigator/browser_navigator.h"
 #include "chrome/browser/ui/navigator/browser_navigator_params.h"
 #include "chrome/common/chrome_switches.h"
@@ -57,6 +63,7 @@ constexpr char kContentsKey[] = "magican.welcome.contents";
 constexpr char kNewTabUrl[] = "chrome://newtab/";
 constexpr char kImportFromWelcomeAlias[] = "magican://import/#from-welcome";
 constexpr char kHarnessSettingsAlias[] = "magican://settings#harness-auth";
+bool preview_auto_opened = false;
 
 GURL HarnessSettingsUrl() {
   const auto& command_line = *base::CommandLine::ForCurrentProcess();
@@ -70,11 +77,11 @@ std::optional<GURL> DevUrl(const base::CommandLine& command_line) {
     return std::nullopt;
   }
 #if defined(MAGICAN_ENABLE_WELCOME_DEV_URL)
-  GURL url(command_line.GetSwitchValueASCII(kWelcomeDevUrlSwitch));
-  if (url.is_valid() && url.SchemeIsHTTPOrHTTPS() && !url.has_username() &&
-      !url.has_password() &&
-      (url.host() == "localhost" || url.host() == "127.0.0.1" ||
-       url.HostNoBracketsPiece() == "::1")) {
+  const GURL url(command_line.GetSwitchValueASCII(kWelcomeDevUrlSwitch));
+  const GURL live_ui = chrome::ResolveMagicanUiOrigin(
+      base::CommandLine::ForCurrentProcess()->GetSwitchValueASCII(
+          switches::kMagicanUiOrigin));
+  if (IsIsolatedWelcomePreviewUrl(url, live_ui)) {
     return url;
   }
 #endif
@@ -112,6 +119,7 @@ class ContentsTag : public base::SupportsUserData::Data {
 class WelcomeWindow : public base::SupportsUserData::Data,
                       public content::WebContentsDelegate,
                       public ProfileObserver,
+                      public BrowserCollectionObserver,
                       public views::WidgetObserver {
  public:
   explicit WelcomeWindow(Profile& profile) : profile_(&profile) {
@@ -125,25 +133,38 @@ class WelcomeWindow : public base::SupportsUserData::Data,
     return tag ? tag->window.get() : nullptr;
   }
 
-  void Show(const std::optional<GURL>& dev_url) {
+  bool Show(const std::optional<GURL>& dev_url) {
     if (!profile_) {
-      return;
+      return false;
     }
     if (widget_ && !widget_->IsClosed()) {
+      if (dev_url.has_value() != IsPreview()) {
+        return false;
+      }
       widget_->Show();
       widget_->Activate();
-      return;
+      return true;
     }
     ResetWindow();
     const gfx::Rect bounds = CenteredBounds();
     if (bounds.IsEmpty()) {
-      return;
+      return false;
     }
 
     dev_origin_ = dev_url ? std::make_optional(url::Origin::Create(*dev_url))
                           : std::nullopt;
+    Profile* context = profile_.get();
+    if (dev_url) {
+      preview_profile_ = profile_->GetOffTheRecordProfile(
+          Profile::OTRProfileID::CreateUnique("MagicanWelcomePreview"),
+          /*create_if_needed=*/true);
+      if (!preview_profile_) {
+        return false;
+      }
+      context = preview_profile_.get();
+    }
     contents_ = content::WebContents::Create(
-        content::WebContents::CreateParams(profile_.get()));
+        content::WebContents::CreateParams(context));
     contents_->SetDelegate(this);
     contents_->SetUserData(kContentsKey, std::make_unique<ContentsTag>(
                                              weak_factory_.GetWeakPtr()));
@@ -152,7 +173,7 @@ class WelcomeWindow : public base::SupportsUserData::Data,
     delegate->SetTitle(u"Welcome to Magican");
     delegate->SetCanActivate(true);
     delegate->SetHasWindowSizeControls(false);
-    auto view = std::make_unique<views::WebView>(profile_.get());
+    auto view = std::make_unique<views::WebView>(context);
     view->SetWebContents(contents_.get());
     web_view_ = delegate->SetContentsView(std::move(view));
     delegate_ = std::move(delegate);
@@ -175,6 +196,32 @@ class WelcomeWindow : public base::SupportsUserData::Data,
     contents_->GetController().LoadURLWithParams(load);
     widget_->Show();
     web_view_->RequestFocus();
+    return widget_->IsVisible();
+  }
+
+  bool IsPreview() const { return dev_origin_.has_value(); }
+
+  void WatchForActivation() {
+    if (!browser_observation_.IsObserving()) {
+      if (auto* collection =
+              ProfileBrowserCollection::GetForProfile(profile_)) {
+        browser_observation_.Observe(collection);
+      }
+    }
+  }
+
+  void StopWatchingActivation() { browser_observation_.Reset(); }
+
+  void OnBrowserActivated(BrowserWindowInterface* browser) override {
+    if (browser->GetProfile() != profile_ ||
+        browser->GetType() != BrowserWindowInterface::Type::TYPE_NORMAL) {
+      return;
+    }
+    // Showing Welcome also changes activation. Wait until the browser
+    // collection has finished dispatching this notification.
+    base::SequencedTaskRunner::GetCurrentDefault()->PostTask(
+        FROM_HERE, base::BindOnce(&WelcomeWindow::OnActiveBrowser,
+                                  weak_factory_.GetWeakPtr()));
   }
 
   bool IsPackaged() const {
@@ -266,11 +313,24 @@ class WelcomeWindow : public base::SupportsUserData::Data,
 
   void OnProfileWillBeDestroyed(Profile* profile) override {
     profile_observation_.Reset();
-    ResetWindow();
+    browser_observation_.Reset();
+    // The parent owns the still-live OTR context during profile teardown.
     profile_ = nullptr;
+    ResetWindow();
   }
 
  private:
+  void OnActiveBrowser() {
+    auto* collection = GlobalBrowserCollection::GetInstance();
+    auto* browser = collection ? collection->GetActiveBrowser() : nullptr;
+    if (profile_ && browser && browser->GetProfile() == profile_ &&
+        browser->GetType() == BrowserWindowInterface::Type::TYPE_NORMAL) {
+      MaybeShowWelcomeOnStartup(*profile_,
+                                *base::CommandLine::ForCurrentProcess(),
+                                /*allow_dev_preview=*/false);
+    }
+  }
+
   bool IsAllowedWindowUrl(const GURL& target) const {
     if (dev_origin_) {
       return target.SchemeIsHTTPOrHTTPS() && !target.has_username() &&
@@ -353,9 +413,18 @@ class WelcomeWindow : public base::SupportsUserData::Data,
       contents_->SetDelegate(nullptr);
       contents_.reset();
     }
+    Profile* preview = preview_profile_.get();
+    preview_profile_ = nullptr;
+    if (preview && profile_) {
+      ProfileDestroyer::DestroyOTRProfileWhenAppropriate(preview);
+    }
+    dev_origin_.reset();
   }
 
   raw_ptr<Profile> profile_;
+  raw_ptr<Profile> preview_profile_ = nullptr;
+  base::ScopedObservation<ProfileBrowserCollection, BrowserCollectionObserver>
+      browser_observation_{this};
   base::ScopedObservation<Profile, ProfileObserver> profile_observation_{this};
   std::optional<url::Origin> dev_origin_;
   std::unique_ptr<content::WebContents> contents_;
@@ -371,14 +440,19 @@ ContentsTag::ContentsTag(base::WeakPtr<WelcomeWindow> window)
     : window(std::move(window)) {}
 ContentsTag::~ContentsTag() = default;
 
-void Show(Profile& profile, const std::optional<GURL>& dev_url) {
+WelcomeWindow& GetOrCreateWindow(Profile& profile) {
   auto* window = static_cast<WelcomeWindow*>(profile.GetUserData(kWindowKey));
   if (!window) {
     auto owned = std::make_unique<WelcomeWindow>(profile);
     window = owned.get();
     profile.SetUserData(kWindowKey, std::move(owned));
   }
-  window->Show(dev_url);
+  return *window;
+}
+
+void ConsumePackagedWelcome(Profile& profile, WelcomeWindow& window) {
+  MarkWelcomeShown(*profile.GetPrefs());
+  window.StopWatchingActivation();
 }
 
 class WelcomeNavigationThrottle : public content::NavigationThrottle {
@@ -408,8 +482,13 @@ class WelcomeNavigationThrottle : public content::NavigationThrottle {
 
 void ShowWelcomeWindow(Profile& profile) {
   const auto& command_line = *base::CommandLine::ForCurrentProcess();
-  if (CanShow(profile, command_line)) {
-    Show(profile, DevUrl(command_line));
+  if (!CanShow(profile, command_line)) {
+    return;
+  }
+  const auto dev_url = DevUrl(command_line);
+  auto& window = GetOrCreateWindow(profile);
+  if (window.Show(dev_url) && !dev_url) {
+    ConsumePackagedWelcome(profile, window);
   }
 }
 
@@ -420,30 +499,56 @@ void FocusWelcomeWindow(Profile& profile) {
   }
 }
 
+void PrepareFirstRunWelcome(Profile& profile,
+                            const base::CommandLine& command_line,
+                            bool is_first_run) {
+  if (!CanShow(profile, command_line) ||
+      command_line.HasSwitch(switches::kNoFirstRun)) {
+    return;
+  }
+  if (is_first_run) {
+    QueueFirstRunWelcome(*profile.GetPrefs());
+  }
+  if (HasPendingWelcome(*profile.GetPrefs())) {
+    GetOrCreateWindow(profile).WatchForActivation();
+  }
+}
+
 bool ShouldShowWelcomeOnStartup(Profile& profile,
                                 const base::CommandLine& command_line,
-                                bool is_first_run) {
-  return CanShow(profile, command_line) &&
-         !command_line.HasSwitch(switches::kNoFirstRun) &&
-         !command_line.HasSwitch(switches::kNoStartupWindow) &&
-         !command_line.HasSwitch(switches::kKioskMode) &&
-         !command_line.HasSwitch(switches::kApp) &&
-         !command_line.HasSwitch(switches::kAppId) &&
-         ((is_first_run && HasWelcomeAssets()) || DevUrl(command_line));
+                                bool allow_dev_preview) {
+  if (!CanShow(profile, command_line) ||
+      command_line.HasSwitch(switches::kNoFirstRun) ||
+      command_line.HasSwitch(switches::kKioskMode) ||
+      command_line.HasSwitch(switches::kApp) ||
+      command_line.HasSwitch(switches::kAppId)) {
+    return false;
+  }
+  // The caller has entered the foreground launch path or activated a real
+  // browser window. The original --no-startup-window may remain in the
+  // process command line after a background launch.
+  if (DevUrl(command_line)) {
+    return allow_dev_preview && !preview_auto_opened;
+  }
+  return HasWelcomeAssets() && HasPendingWelcome(*profile.GetPrefs());
 }
 
 void MaybeShowWelcomeOnStartup(Profile& profile,
                                const base::CommandLine& command_line,
-                               bool is_first_run) {
-  // Startup supplies Chromium's cached sentinel decision. Settings remains
-  // available if the user closes this window or browses before setup is ready.
-  static bool auto_opened = false;
-  if (auto_opened ||
-      !ShouldShowWelcomeOnStartup(profile, command_line, is_first_run)) {
+                               bool allow_dev_preview) {
+  if (!ShouldShowWelcomeOnStartup(profile, command_line, allow_dev_preview)) {
     return;
   }
-  auto_opened = true;
-  Show(profile, DevUrl(command_line));
+  const auto dev_url = DevUrl(command_line);
+  auto& window = GetOrCreateWindow(profile);
+  if (!window.Show(dev_url)) {
+    return;
+  }
+  if (dev_url) {
+    preview_auto_opened = true;
+  } else {
+    ConsumePackagedWelcome(profile, window);
+  }
 }
 
 void MaybeAddWelcomeNavigationThrottle(
@@ -457,6 +562,11 @@ void MaybeAddWelcomeNavigationThrottle(
 bool IsPackagedWelcomeWindow(content::WebContents& contents) {
   auto* window = WelcomeWindow::FromContents(contents);
   return window && window->IsPackaged();
+}
+
+bool IsWelcomePreviewWindow(content::WebContents& contents) {
+  auto* window = WelcomeWindow::FromContents(contents);
+  return window && window->IsPreview();
 }
 
 }  // namespace magican::welcome
