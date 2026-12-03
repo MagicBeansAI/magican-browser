@@ -75,6 +75,32 @@ class ProfileWriter : public base::RefCountedThreadSafe<ProfileWriter> {
       const std::vector<user_data_importer::ImportedBookmarkEntry>& bookmarks,
       const std::u16string& top_level_folder_name);
 
+  // Bookmark meta info keys for Chromium-family imports (Magican).
+  //
+  // On the import root folder: the source key (browser id + profile dir).
+  static constexpr char kImportSourceMetaInfoKey[] = "magican_import_source";
+  // On each imported node: the node's GUID in the source browser.
+  static constexpr char kImportGuidMetaInfoKey[] = "magican_import_guid";
+
+  // Adds Chromium-family `bookmarks` under the import root folder of
+  // `source_key`, so importing the same profile again adds nothing twice:
+  //
+  // - The root is found by its kImportSourceMetaInfoKey meta info, not by its
+  //   title, so renaming or moving it is harmless. It is created at the end of
+  //   the bookmark bar, named `root_folder_name`, when there is none.
+  // - Inside the root, folders merge by (parent, title).
+  // - A URL is skipped when a node under the root already carries its source
+  //   GUID, or when the same URL already sits in its target folder. An empty
+  //   folder is skipped when its target folder already has one by that name.
+  //
+  // Bookmarks the user deleted come back only if the importer sends them
+  // again; it sends only entries newer than the ledger watermark.
+  // Returns the number of nodes added.
+  virtual size_t AddBookmarksUnderImportRoot(
+      const std::vector<user_data_importer::ImportedBookmarkEntry>& bookmarks,
+      const std::u16string& root_folder_name,
+      const std::string& source_key);
+
   virtual void AddFavicons(const favicon_base::FaviconUsageDataList& favicons);
 
   // Adds the TemplateURLs in |template_urls| to the local store.

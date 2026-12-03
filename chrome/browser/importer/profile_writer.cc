@@ -76,6 +76,71 @@ void ShowBookmarkBar(Profile* profile) {
   profile->GetPrefs()->SetBoolean(bookmarks::prefs::kShowBookmarkBar, true);
 }
 
+// Returns the folder under `node` (inclusive) whose meta info `key` equals
+// `value`, or nullptr.
+const BookmarkNode* FindFolderWithMetaInfo(const BookmarkNode* node,
+                                           const std::string& key,
+                                           const std::string& value) {
+  std::string node_value;
+  if (node->is_folder() && node->GetMetaInfo(key, &node_value) &&
+      node_value == value) {
+    return node;
+  }
+  for (const auto& child : node->children()) {
+    if (child->is_folder()) {
+      if (const BookmarkNode* found =
+              FindFolderWithMetaInfo(child.get(), key, value)) {
+        return found;
+      }
+    }
+  }
+  return nullptr;
+}
+
+// Collects the values of meta info `key` under `node` (exclusive).
+void CollectMetaInfo(const BookmarkNode* node,
+                     const std::string& key,
+                     std::set<std::string>* values) {
+  for (const auto& child : node->children()) {
+    std::string value;
+    if (child->GetMetaInfo(key, &value) && !value.empty()) {
+      values->insert(value);
+    }
+    if (child->is_folder()) {
+      CollectMetaInfo(child.get(), key, values);
+    }
+  }
+}
+
+const BookmarkNode* FindChildFolder(const BookmarkNode* parent,
+                                    const std::u16string& title) {
+  const auto it =
+      std::ranges::find_if(parent->children(), [&title](const auto& node) {
+        return node->is_folder() && node->GetTitle() == title;
+      });
+  return it == parent->children().cend() ? nullptr : it->get();
+}
+
+bool HasChildURL(const BookmarkNode* parent, const GURL& url) {
+  return std::ranges::any_of(parent->children(), [&url](const auto& node) {
+    return node->is_url() && node->url() == url;
+  });
+}
+
+// Follows `path` from `root` without creating anything. Returns nullptr if a
+// folder on the way is missing.
+const BookmarkNode* FindPath(const BookmarkNode* root,
+                             const std::vector<std::u16string>& path) {
+  const BookmarkNode* node = root;
+  for (const std::u16string& title : path) {
+    node = FindChildFolder(node, title);
+    if (!node) {
+      return nullptr;
+    }
+  }
+  return node;
+}
+
 }  // namespace
 
 ProfileWriter::ProfileWriter(Profile* profile) : profile_(profile) {}
@@ -224,6 +289,95 @@ void ProfileWriter::AddBookmarks(
   // If the user was previously using a toolbar, we should show the bar.
   if (import_to_top_level && !add_all_to_top_level)
     ShowBookmarkBar(profile_);
+}
+
+size_t ProfileWriter::AddBookmarksUnderImportRoot(
+    const std::vector<user_data_importer::ImportedBookmarkEntry>& bookmarks,
+    const std::u16string& root_folder_name,
+    const std::string& source_key) {
+  if (bookmarks.empty() || source_key.empty()) {
+    return 0;
+  }
+
+  BookmarkModel* model = BookmarkModelFactory::GetForBrowserContext(profile_);
+  CHECK(model->loaded());
+
+  const BookmarkNode* root = FindFolderWithMetaInfo(
+      model->root_node(), kImportSourceMetaInfoKey, source_key);
+  std::set<std::string> known_guids;
+  if (root) {
+    CollectMetaInfo(root, kImportGuidMetaInfoKey, &known_guids);
+  }
+
+  model->BeginExtensiveChanges();
+
+  std::set<const BookmarkNode*> folders_added_to;
+  size_t added = 0;
+  for (const user_data_importer::ImportedBookmarkEntry& bookmark : bookmarks) {
+    if (!bookmark.is_folder && !bookmark.url.is_valid()) {
+      continue;
+    }
+    if (!bookmark.source_guid.empty() &&
+        known_guids.contains(bookmark.source_guid)) {
+      continue;
+    }
+    if (root) {
+      // Skip what the target folder already holds, before creating any
+      // folder on the way to it.
+      const BookmarkNode* existing_parent = FindPath(root, bookmark.path);
+      if (existing_parent &&
+          (bookmark.is_folder
+               ? FindChildFolder(existing_parent, bookmark.title) != nullptr
+               : HasChildURL(existing_parent, bookmark.url))) {
+        continue;
+      }
+    } else {
+      const BookmarkNode* bookmark_bar =
+          model->account_bookmark_bar_node()
+              ? model->account_bookmark_bar_node()
+              : model->bookmark_bar_node();
+      BookmarkNode::MetaInfoMap root_meta_info;
+      root_meta_info[kImportSourceMetaInfoKey] = source_key;
+      root = model->AddFolder(
+          bookmark_bar, bookmark_bar->children().size(),
+          GenerateUniqueFolderName(bookmark_bar, root_folder_name),
+          &root_meta_info);
+    }
+
+    const BookmarkNode* parent = root;
+    for (const std::u16string& title : bookmark.path) {
+      const BookmarkNode* folder = FindChildFolder(parent, title);
+      parent = folder
+                   ? folder
+                   : model->AddFolder(parent, parent->children().size(), title);
+    }
+
+    BookmarkNode::MetaInfoMap meta_info;
+    if (!bookmark.source_guid.empty()) {
+      meta_info[kImportGuidMetaInfoKey] = bookmark.source_guid;
+      known_guids.insert(bookmark.source_guid);
+    }
+    const BookmarkNode::MetaInfoMap* meta_info_ptr =
+        meta_info.empty() ? nullptr : &meta_info;
+    if (bookmark.is_folder) {
+      model->AddFolder(parent, parent->children().size(), bookmark.title,
+                       meta_info_ptr, bookmark.creation_time);
+    } else {
+      model->AddURL(parent, parent->children().size(), bookmark.title,
+                    bookmark.url, meta_info_ptr, bookmark.creation_time);
+    }
+    folders_added_to.insert(parent);
+    ++added;
+  }
+
+  // Keep the imported-to folders out of the "recently added to" list, as
+  // AddBookmarks() does.
+  for (const BookmarkNode* folder : folders_added_to) {
+    model->ResetDateFolderModified(folder);
+  }
+
+  model->EndExtensiveChanges();
+  return added;
 }
 
 void ProfileWriter::AddFavicons(

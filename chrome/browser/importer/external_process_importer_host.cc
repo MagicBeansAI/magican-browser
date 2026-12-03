@@ -15,6 +15,7 @@
 #include "chrome/browser/importer/in_process_importer_bridge.h"
 #include "chrome/browser/profiles/profile.h"
 #include "chrome/browser/search_engines/template_url_service_factory.h"
+#include "chrome/common/importer/chromium_browser_registry.h"
 #include "components/bookmarks/browser/bookmark_model.h"
 #include "components/search_engines/template_url_service.h"
 #include "content/public/browser/browser_thread.h"
@@ -113,6 +114,10 @@ void ExternalProcessImporterHost::LaunchImportIfReady() {
   InProcessImporterBridge* bridge =
       new InProcessImporterBridge(writer_.get(),
                                   weak_ptr_factory_.GetWeakPtr());
+  if (source_profile_.importer_type == user_data_importer::TYPE_CHROMIUM) {
+    bridge->set_chromium_source_key(importer::MakeChromiumImportSourceKey(
+        source_profile_.browser_id, source_profile_.profile_dir));
+  }
   client_ = new ExternalProcessImporterClient(
       weak_ptr_factory_.GetWeakPtr(), source_profile_, items_, bridge);
   client_->Start();

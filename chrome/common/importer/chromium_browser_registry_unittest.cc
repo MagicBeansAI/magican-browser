@@ -72,6 +72,14 @@ TEST(ChromiumBrowserRegistryTest, UserDataDirUnderRoot) {
   EXPECT_TRUE(GetChromiumUserDataDir(base::FilePath(), *brave).empty());
 }
 
+TEST(ChromiumBrowserRegistryTest, SourceKey) {
+  EXPECT_EQ("chrome/Profile 1",
+            MakeChromiumImportSourceKey("chrome", "Profile 1"));
+  EXPECT_EQ("opera/.", MakeChromiumImportSourceKey("opera", "."));
+  EXPECT_EQ("", MakeChromiumImportSourceKey("", "Default"));
+  EXPECT_EQ("", MakeChromiumImportSourceKey("chrome", ""));
+}
+
 TEST(ChromiumBrowserRegistryTest, ImportRootOverride) {
   const base::FilePath root(FILE_PATH_LITERAL("/fixture-root"));
   {

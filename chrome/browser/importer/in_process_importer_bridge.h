@@ -6,6 +6,7 @@
 #define CHROME_BROWSER_IMPORTER_IN_PROCESS_IMPORTER_BRIDGE_H_
 
 #include <string>
+#include <utility>
 #include <vector>
 
 #include "base/memory/raw_ptr.h"
@@ -62,11 +63,19 @@ class InProcessImporterBridge : public ImporterBridge {
   std::u16string GetLocalizedString(int message_id) override;
   // End ImporterBridge implementation.
 
+  // Marks this import as coming from the Chromium-family source profile
+  // `source_key` (MakeChromiumImportSourceKey()). Its bookmarks then go under
+  // the source's import root, deduplicated, instead of AddBookmarks().
+  void set_chromium_source_key(std::string source_key) {
+    chromium_source_key_ = std::move(source_key);
+  }
+
  private:
   ~InProcessImporterBridge() override;
 
   const raw_ptr<ProfileWriter, DanglingUntriaged> writer_;  // weak
   const base::WeakPtr<ExternalProcessImporterHost> host_;
+  std::string chromium_source_key_;
 };
 
 #endif  // CHROME_BROWSER_IMPORTER_IN_PROCESS_IMPORTER_BRIDGE_H_

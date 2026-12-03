@@ -20,9 +20,11 @@
 #include "chrome/browser/search_engines/template_url_service_factory.h"
 #include "chrome/test/base/testing_profile.h"
 #include "components/bookmarks/browser/bookmark_model.h"
+#include "components/bookmarks/browser/bookmark_node.h"
 #include "components/bookmarks/browser/bookmark_utils.h"
 #include "components/bookmarks/browser/titled_url_match.h"
 #include "components/bookmarks/browser/url_and_title.h"
+#include "components/bookmarks/common/bookmark_metrics.h"
 #include "components/bookmarks/test/bookmark_test_helpers.h"
 #include "components/history/core/browser/history_service.h"
 #include "components/history/core/browser/history_types.h"
@@ -325,4 +327,135 @@ TEST_F(ProfileWriterTest, AddPasswordDisabled) {
 
   base::RunLoop().RunUntilIdle();
   EXPECT_THAT(GetAllLoginsSync(store.get()), testing::IsEmpty());
+}
+
+namespace {
+
+user_data_importer::ImportedBookmarkEntry MakeChromiumBookmark(
+    const char* url,
+    std::u16string title,
+    std::vector<std::u16string> path,
+    std::string guid) {
+  user_data_importer::ImportedBookmarkEntry entry;
+  entry.url = GURL(url);
+  entry.title = std::move(title);
+  entry.path = std::move(path);
+  entry.in_toolbar = !entry.path.empty() && entry.path[0] == u"Bookmarks bar";
+  entry.is_folder = false;
+  entry.creation_time = base::Time::Now();
+  entry.source_guid = std::move(guid);
+  return entry;
+}
+
+std::vector<user_data_importer::ImportedBookmarkEntry> ChromiumBookmarks() {
+  std::vector<user_data_importer::ImportedBookmarkEntry> bookmarks = {
+      MakeChromiumBookmark("https://news.example/", u"News", {u"Bookmarks bar"},
+                           "a1b2c3d4-0000-4000-8000-000000000001"),
+      MakeChromiumBookmark("https://docs.example/", u"Docs",
+                           {u"Bookmarks bar", u"Work"},
+                           "a1b2c3d4-0000-4000-8000-000000000002"),
+      MakeChromiumBookmark("https://food.example/", u"Recipes", {}, ""),
+  };
+  user_data_importer::ImportedBookmarkEntry empty_folder;
+  empty_folder.is_folder = true;
+  empty_folder.title = u"Empty";
+  empty_folder.path = {u"Bookmarks bar"};
+  empty_folder.creation_time = base::Time::Now();
+  empty_folder.source_guid = "a1b2c3d4-0000-4000-8000-000000000003";
+  bookmarks.push_back(empty_folder);
+  return bookmarks;
+}
+
+size_t CountNodes(const bookmarks::BookmarkNode* node) {
+  size_t count = 0;
+  for (const auto& child : node->children()) {
+    count += 1 + CountNodes(child.get());
+  }
+  return count;
+}
+
+}  // namespace
+
+TEST_F(ProfileWriterTest, ChromiumImportTwiceAddsNothing) {
+  BookmarkModel* model = BookmarkModelFactory::GetForBrowserContext(profile());
+  bookmarks::test::WaitForBookmarkModelToLoad(model);
+  auto writer = base::MakeRefCounted<TestProfileWriter>(profile());
+
+  EXPECT_EQ(4u, writer->AddBookmarksUnderImportRoot(
+                    ChromiumBookmarks(), u"Google Chrome", "chrome/Default"));
+  ASSERT_EQ(1u, model->bookmark_bar_node()->children().size());
+  const bookmarks::BookmarkNode* root =
+      model->bookmark_bar_node()->children()[0].get();
+  EXPECT_EQ(u"Google Chrome", root->GetTitle());
+  std::string source;
+  ASSERT_TRUE(
+      root->GetMetaInfo(ProfileWriter::kImportSourceMetaInfoKey, &source));
+  EXPECT_EQ("chrome/Default", source);
+  // root: "Bookmarks bar" > {News, "Work" > Docs, Empty}, Recipes.
+  const size_t nodes = CountNodes(model->root_node());
+  EXPECT_EQ(6u, CountNodes(root));
+
+  EXPECT_EQ(0u, writer->AddBookmarksUnderImportRoot(
+                    ChromiumBookmarks(), u"Google Chrome", "chrome/Default"));
+  EXPECT_EQ(nodes, CountNodes(model->root_node()));
+}
+
+TEST_F(ProfileWriterTest, ChromiumImportRootFoundAfterRenameAndMove) {
+  BookmarkModel* model = BookmarkModelFactory::GetForBrowserContext(profile());
+  bookmarks::test::WaitForBookmarkModelToLoad(model);
+  auto writer = base::MakeRefCounted<TestProfileWriter>(profile());
+  writer->AddBookmarksUnderImportRoot(ChromiumBookmarks(), u"Google Chrome",
+                                      "chrome/Default");
+  const bookmarks::BookmarkNode* root =
+      model->bookmark_bar_node()->children()[0].get();
+  model->SetTitle(root, u"From my old browser",
+                  bookmarks::metrics::BookmarkEditSource::kUser);
+  model->Move(root, model->other_node(), 0);
+
+  std::vector<user_data_importer::ImportedBookmarkEntry> again =
+      ChromiumBookmarks();
+  again.push_back(MakeChromiumBookmark("https://new.example/", u"New", {},
+                                       "a1b2c3d4-0000-4000-8000-000000000009"));
+  EXPECT_EQ(1u, writer->AddBookmarksUnderImportRoot(again, u"Google Chrome",
+                                                    "chrome/Default"));
+  EXPECT_TRUE(model->bookmark_bar_node()->children().empty());
+  ASSERT_EQ(1u, model->other_node()->children().size());
+  EXPECT_EQ(u"New", root->children().back()->GetTitle());
+}
+
+TEST_F(ProfileWriterTest, ChromiumImportDedupesByGuidAndUrl) {
+  BookmarkModel* model = BookmarkModelFactory::GetForBrowserContext(profile());
+  bookmarks::test::WaitForBookmarkModelToLoad(model);
+  auto writer = base::MakeRefCounted<TestProfileWriter>(profile());
+  writer->AddBookmarksUnderImportRoot(ChromiumBookmarks(), u"Google Chrome",
+                                      "chrome/Default");
+  const bookmarks::BookmarkNode* root =
+      model->bookmark_bar_node()->children()[0].get();
+  const size_t before = CountNodes(root);
+
+  // Same guid, moved and renamed in the source: still known.
+  std::vector<user_data_importer::ImportedBookmarkEntry> moved = {
+      MakeChromiumBookmark("https://news.example/", u"Renamed news",
+                           {u"Elsewhere"},
+                           "a1b2c3d4-0000-4000-8000-000000000001"),
+      // No guid, same URL in the same folder: already there.
+      MakeChromiumBookmark("https://food.example/", u"Recipes", {}, ""),
+  };
+  EXPECT_EQ(0u, writer->AddBookmarksUnderImportRoot(moved, u"Google Chrome",
+                                                    "chrome/Default"));
+  EXPECT_EQ(before, CountNodes(root));
+}
+
+TEST_F(ProfileWriterTest, ChromiumImportSourcesGetSeparateRoots) {
+  BookmarkModel* model = BookmarkModelFactory::GetForBrowserContext(profile());
+  bookmarks::test::WaitForBookmarkModelToLoad(model);
+  auto writer = base::MakeRefCounted<TestProfileWriter>(profile());
+  writer->AddBookmarksUnderImportRoot(ChromiumBookmarks(), u"Google Chrome",
+                                      "chrome/Default");
+  EXPECT_EQ(4u, writer->AddBookmarksUnderImportRoot(
+                    ChromiumBookmarks(), u"Google Chrome", "chrome/Profile 1"));
+  ASSERT_EQ(2u, model->bookmark_bar_node()->children().size());
+  // Same title, so the second root is uniquified.
+  EXPECT_EQ(u"Google Chrome (1)",
+            model->bookmark_bar_node()->children()[1]->GetTitle());
 }

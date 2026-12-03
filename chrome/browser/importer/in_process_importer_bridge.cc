@@ -115,6 +115,11 @@ InProcessImporterBridge::InProcessImporterBridge(
 void InProcessImporterBridge::AddBookmarks(
     const std::vector<user_data_importer::ImportedBookmarkEntry>& bookmarks,
     const std::u16string& first_folder_name) {
+  if (!chromium_source_key_.empty()) {
+    writer_->AddBookmarksUnderImportRoot(bookmarks, first_folder_name,
+                                         chromium_source_key_);
+    return;
+  }
   writer_->AddBookmarks(bookmarks, first_folder_name);
 }
 

@@ -5,6 +5,7 @@
 #ifndef CHROME_COMMON_IMPORTER_CHROMIUM_BROWSER_REGISTRY_H_
 #define CHROME_COMMON_IMPORTER_CHROMIUM_BROWSER_REGISTRY_H_
 
+#include <string>
 #include <string_view>
 #include <vector>
 
@@ -95,6 +96,12 @@ inline constexpr std::string_view kChromiumRootProfileDir = ".";
 
 // Opera's side profiles directory (ChromiumProfileLayout::kOperaFlat).
 inline constexpr std::string_view kOperaSideProfilesDir = "_side_profiles";
+
+// The stable key of one source profile: "<browser id>/<profile dir>". It
+// marks the profile's bookmark import root and keys its import ledger entry.
+// It holds no URL and no user name.
+std::string MakeChromiumImportSourceKey(std::string_view browser_id,
+                                        std::string_view profile_dir);
 
 }  // namespace importer
 

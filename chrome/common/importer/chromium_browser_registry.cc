@@ -7,6 +7,7 @@
 #include <array>
 
 #include "base/check.h"
+#include "base/strings/strcat.h"
 #include "build/build_config.h"
 
 #if BUILDFLAG(IS_MAC)
@@ -173,6 +174,14 @@ base::FilePath GetChromiumUserDataDir(const base::FilePath& import_root,
     return base::FilePath();
   }
   return import_root.AppendASCII(browser.user_data_dir);
+}
+
+std::string MakeChromiumImportSourceKey(std::string_view browser_id,
+                                        std::string_view profile_dir) {
+  if (browser_id.empty() || profile_dir.empty()) {
+    return std::string();
+  }
+  return base::StrCat({browser_id, "/", profile_dir});
 }
 
 base::FilePath GetDefaultChromiumImportRoot() {
