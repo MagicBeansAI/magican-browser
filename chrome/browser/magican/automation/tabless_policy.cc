@@ -105,6 +105,21 @@ bool KeptThroughClose(bool user_held,
   return user_held || !owned_by_lane || ended_run_keep_tabs.value_or(false);
 }
 
+NoticeDelivery DecideNoticeDelivery(bool tab_present,
+                                    bool same_contents,
+                                    bool same_partition) {
+  if (!tab_present) {
+    return NoticeDelivery::kGone;
+  }
+  if (!same_contents) {
+    return NoticeDelivery::kSwapped;
+  }
+  if (!same_partition) {
+    return NoticeDelivery::kForeignPartition;
+  }
+  return NoticeDelivery::kClose;
+}
+
 CloseNotices::CloseNotices() = default;
 CloseNotices::~CloseNotices() = default;
 

@@ -33,6 +33,7 @@
 #include "chrome/browser/ui/tabs/tab_strip_model_observer.h"
 #include "components/sessions/core/session_id.h"
 #include "components/tab_groups/tab_group_id.h"
+#include "content/public/browser/storage_partition_config.h"
 #include "content/public/browser/weak_document_ptr.h"
 
 namespace base {
@@ -387,8 +388,18 @@ class BrowserAutomationHost : public AutomationHost,
   // after tabless::kCloseNoticeDelay (C1, 4 Dec 05:50).
   void CloseTabsInPartition(content::StoragePartition* partition,
                             const std::string& lane);
-  // Closes the kept tabs whose notice has run its delay, and re-arms.
+  // Closes the kept tabs whose notice has run its delay, and re-arms. Each
+  // close is bound to the noticed contents and the retiring partition
+  // (tabless::DecideNoticeDelivery). Once a partition has no notice left,
+  // any tab still in it is force-closed, so its slot drains.
   void CloseNoticedTabs();
+  // Closes `tab` now, without its page's beforeunload or unload handlers
+  // (the lane has ended and its jar is about to be wiped), as the tab-less
+  // path destroys an offscreen target. Records no tab-restore entry.
+  void ForceCloseTab(tabs::TabInterface* tab);
+  // Force-closes every tab of the automation profile on `partition`.
+  void ForceCloseTabsInPartition(
+      const content::StoragePartitionConfig& partition);
 
   // The target for `contents` if the restricted client may see it.
   std::optional<TabTarget> TargetFor(content::WebContents* contents);
@@ -461,6 +472,18 @@ class BrowserAutomationHost : public AutomationHost,
   // Kept tabs of an ended isolated lane, showing the closing notice. The
   // timer dies with the host, so browser shutdown drops a pending close.
   tabless::CloseNotices close_notices_;
+  // What each noticed tab's close is bound to (X1 T5 r1 I-3).
+  struct NoticeTarget {
+    NoticeTarget(base::WeakPtr<content::WebContents> contents,
+                 content::StoragePartitionConfig partition);
+    NoticeTarget(const NoticeTarget&);
+    NoticeTarget& operator=(const NoticeTarget&);
+    ~NoticeTarget();
+
+    base::WeakPtr<content::WebContents> contents;
+    content::StoragePartitionConfig partition;
+  };
+  std::map<TabKey, NoticeTarget> notice_targets_;
   base::OneShotTimer close_notice_timer_;
   base::WeakPtrFactory<BrowserAutomationHost> weak_factory_{this};
 };

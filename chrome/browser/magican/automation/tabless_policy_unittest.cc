@@ -138,6 +138,23 @@ TEST(MagicanTablessCloseNoticesTest, DueAfterTheFixedDelayOnce) {
   EXPECT_TRUE(notices.Add(7, start + base::Seconds(20)));
 }
 
+// X1 T5 r1 I-3: a due notice closes only the contents it noticed, and only
+// while that contents is still in the retiring partition.
+TEST(MagicanTablessPolicyTest, NoticeDeliveryIsBoundToContentsAndPartition) {
+  EXPECT_EQ(NoticeDelivery::kClose, DecideNoticeDelivery(true, true, true));
+  // The user closed the tab or its window during the delay.
+  EXPECT_EQ(NoticeDelivery::kGone, DecideNoticeDelivery(false, false, false));
+  EXPECT_EQ(NoticeDelivery::kGone, DecideNoticeDelivery(false, true, true));
+  // A discard swapped the tab's contents: the replacement is not closed,
+  // whatever its partition.
+  EXPECT_EQ(NoticeDelivery::kSwapped, DecideNoticeDelivery(true, false, true));
+  EXPECT_EQ(NoticeDelivery::kSwapped,
+            DecideNoticeDelivery(true, false, false));
+  // The same contents, in another jar: not the retiring lane's.
+  EXPECT_EQ(NoticeDelivery::kForeignPartition,
+            DecideNoticeDelivery(true, true, false));
+}
+
 TEST(MagicanTablessPolicyTest, ReasonNames) {
   EXPECT_EQ("idle", ReclaimReasonName(ReclaimReason::kIdle));
   EXPECT_EQ("orphaned", ReclaimReasonName(ReclaimReason::kOrphaned));

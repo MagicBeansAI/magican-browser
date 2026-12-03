@@ -10,6 +10,7 @@
 
 #include "base/auto_reset.h"
 #include "base/command_line.h"
+#include "base/containers/contains.h"
 #include "base/feature_list.h"
 #include "base/functional/bind.h"
 #include "base/logging.h"
@@ -72,6 +73,7 @@
 #include "content/public/browser/navigation_controller.h"
 #include "content/public/browser/navigation_handle.h"
 #include "content/public/browser/render_frame_host.h"
+#include "content/public/browser/storage_partition.h"
 #include "content/public/browser/weak_document_ptr.h"
 #include "content/public/browser/web_contents.h"
 #include "content/public/browser/web_contents_observer.h"
@@ -2819,9 +2821,11 @@ void BrowserAutomationHost::CloseTabsInPartition(
       (keeps ? kept : to_close).push_back(tab->GetHandle());
     }
   }
+  // The lane's own tabs close now, past any beforeunload: a page that
+  // cancels its close would otherwise pin the slot (X1 T5 r1 I-3).
   for (const tabs::TabHandle& handle : to_close) {
     if (tabs::TabInterface* tab = handle.Get()) {
-      tab->Close();
+      ForceCloseTab(tab);
     }
   }
   // C1, 4 Dec 05:50: a tab the user keeps shows why it is going, then goes
@@ -2831,9 +2835,13 @@ void BrowserAutomationHost::CloseTabsInPartition(
   const base::TimeTicks now = base::TimeTicks::Now();
   for (const tabs::TabHandle& handle : kept) {
     tabs::TabInterface* tab = handle.Get();
-    if (!tab || !close_notices_.Add(handle.raw_value(), now)) {
+    if (!tab || !tab->GetContents() ||
+        !close_notices_.Add(handle.raw_value(), now)) {
       continue;
     }
+    notice_targets_.insert_or_assign(
+        handle.raw_value(),
+        NoticeTarget(tab->GetContents()->GetWeakPtr(), partition->GetConfig()));
     if (infobars::ContentInfoBarManager* manager =
             infobars::ContentInfoBarManager::FromWebContents(
                 tab->GetContents())) {
@@ -2855,12 +2863,45 @@ void BrowserAutomationHost::CloseTabsInPartition(
 
 void BrowserAutomationHost::CloseNoticedTabs() {
   const base::TimeTicks now = base::TimeTicks::Now();
+  std::vector<content::StoragePartitionConfig> retiring;
   for (TabKey key : close_notices_.TakeDue(now)) {
-    // The user may have closed it, or its window, during the delay: then
-    // there is nothing to close twice. Its slot use went with it.
+    auto node = notice_targets_.extract(key);
+    if (node.empty()) {
+      continue;
+    }
+    const NoticeTarget target = node.mapped();
+    if (!base::Contains(retiring, target.partition)) {
+      retiring.push_back(target.partition);
+    }
     tabs::TabInterface* tab = tabs::TabHandle(key).Get();
-    if (tab && tab->GetContents() && !tab->GetContents()->IsBeingDestroyed()) {
-      tab->Close();
+    content::WebContents* current = tab ? tab->GetContents() : nullptr;
+    content::StoragePartition* partition = PartitionOf(current);
+    switch (tabless::DecideNoticeDelivery(
+        current != nullptr, current && current == target.contents.get(),
+        partition && partition->GetConfig() == target.partition)) {
+      case tabless::NoticeDelivery::kClose:
+        ForceCloseTab(tab);
+        break;
+      case tabless::NoticeDelivery::kGone:
+        // The user closed it, or its window, during the delay: nothing to
+        // close twice; its slot use went with it.
+      case tabless::NoticeDelivery::kSwapped:
+        // A discard replaced the noticed contents: the replacement is not
+        // the lane's (the swap guard already dropped it from the lane).
+      case tabless::NoticeDelivery::kForeignPartition:
+        break;
+    }
+  }
+  // A partition whose notices are all delivered is retired in full: any tab
+  // still on it (one a kept page opened during the delay) closes now, so
+  // the slot never stays draining.
+  for (const content::StoragePartitionConfig& config : retiring) {
+    const bool pending =
+        std::ranges::any_of(notice_targets_, [&config](const auto& item) {
+          return item.second.partition == config;
+        });
+    if (!pending) {
+      ForceCloseTabsInPartition(config);
     }
   }
   if (std::optional<base::TimeTicks> next = close_notices_.NextDeadline()) {
@@ -2868,6 +2909,55 @@ void BrowserAutomationHost::CloseNoticedTabs() {
         FROM_HERE, std::max(*next - now, base::TimeDelta()),
         base::BindOnce(&BrowserAutomationHost::CloseNoticedTabs,
                        base::Unretained(this)));
+  }
+}
+
+BrowserAutomationHost::NoticeTarget::NoticeTarget(
+    base::WeakPtr<content::WebContents> contents,
+    content::StoragePartitionConfig partition)
+    : contents(std::move(contents)), partition(std::move(partition)) {}
+BrowserAutomationHost::NoticeTarget::NoticeTarget(const NoticeTarget&) =
+    default;
+BrowserAutomationHost::NoticeTarget&
+BrowserAutomationHost::NoticeTarget::operator=(const NoticeTarget&) = default;
+BrowserAutomationHost::NoticeTarget::~NoticeTarget() = default;
+
+void BrowserAutomationHost::ForceCloseTab(tabs::TabInterface* tab) {
+  BrowserWindowInterface* window =
+      tab ? tab->GetBrowserWindowInterface() : nullptr;
+  TabStripModel* strip = window ? window->GetTabStripModel() : nullptr;
+  const int index = strip ? strip->GetIndexOfTab(tab) : TabStripModel::kNoTab;
+  if (index == TabStripModel::kNoTab) {
+    return;
+  }
+  // Detached and deleted at once: no beforeunload or unload handler runs and
+  // no historical tab is recorded. The window closes with its last tab.
+  strip->DetachAndDeleteWebContentsAt(index);
+}
+
+void BrowserAutomationHost::ForceCloseTabsInPartition(
+    const content::StoragePartitionConfig& partition) {
+  Profile* profile = AutomationProfile();
+  if (!profile) {
+    return;
+  }
+  std::vector<tabs::TabHandle> to_close;
+  for (BrowserWindowInterface* window : GetAllBrowserWindowInterfaces()) {
+    if (window->GetProfile() != profile) {
+      continue;
+    }
+    for (tabs::TabInterface* tab : window->GetAllTabInterfaces()) {
+      content::StoragePartition* tab_partition =
+          tab ? PartitionOf(tab->GetContents()) : nullptr;
+      if (tab_partition && tab_partition->GetConfig() == partition) {
+        to_close.push_back(tab->GetHandle());
+      }
+    }
+  }
+  for (const tabs::TabHandle& handle : to_close) {
+    if (tabs::TabInterface* tab = handle.Get()) {
+      ForceCloseTab(tab);
+    }
   }
 }
 

@@ -120,6 +120,21 @@ bool KeptThroughClose(bool user_held,
                       bool owned_by_lane,
                       std::optional<bool> ended_run_keep_tabs);
 
+// X1 T5 r1 I-3: what a due notice does. The close is bound to the contents
+// that was noticed and the partition being retired: a tab the user closed
+// is gone; a tab whose contents was swapped (a discard) keeps its
+// replacement; a contents that no longer lives in the retiring partition is
+// not the lane's to close.
+enum class NoticeDelivery {
+  kClose,
+  kGone,
+  kSwapped,
+  kForeignPartition,
+};
+NoticeDelivery DecideNoticeDelivery(bool tab_present,
+                                    bool same_contents,
+                                    bool same_partition);
+
 // The kept tabs waiting out their notice. A tab is noticed once: a second
 // Add is refused, so it never gets a second notice or a second close.
 // UI thread.
